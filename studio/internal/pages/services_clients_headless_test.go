@@ -15,18 +15,34 @@ import (
 
 const clientsTestGateway = "http://127.0.0.1:11435/v1"
 
+type clientLaunchCall struct {
+	id   string
+	opts clientconnect.LaunchOptions
+}
+
+type clientApplyCall struct {
+	id    string
+	model string
+}
+
 type clientsFixture struct {
-	s        *viewState
-	tt       *ui.Tester
-	updates  chan func()
-	magpie   core.MagpieStatus
-	extras   []core.ClientStatus
-	routes   []core.GatewayRoute
-	opened   []string
-	openErr  error
-	applyErr *core.ApiError
-	applied  []string
-	calls    atomic.Int32
+	s          *viewState
+	tt         *ui.Tester
+	updates    chan func()
+	magpie     core.MagpieStatus
+	extras     []core.ClientStatus
+	routes     []core.GatewayRoute
+	gwRunning  bool
+	gwError    string
+	opened     []string
+	openErr    error
+	applyErr   *core.ApiError
+	restoreErr *core.ApiError
+	launchErr  *core.ApiError
+	applied    []clientApplyCall
+	restored   []string
+	launched   []clientLaunchCall
+	calls      atomic.Int32
 }
 
 func magpieImportedStatus() core.MagpieStatus {
@@ -82,9 +98,11 @@ func magpieTestClientStatus(st core.MagpieStatus, routes []core.GatewayRoute) co
 		"launch_command": slices.Clone(st.LaunchCommand), "shown_models": slices.Clone(st.ShownModels),
 	}
 	return core.ClientStatus{
-		ClientID: "magpie", DisplayName: "Magpie", Installed: st.Installed, Running: st.Running,
-		Configured: st.ProviderConfigured, Ready: cPhase == clientconnect.PhaseReady || cPhase == clientconnect.PhaseNoModel,
-		UsesGateway: usesGW, Version: st.Version, Phase: cPhase, PrimaryAction: act, Extra: extra,
+		ClientID: "magpie", DisplayName: "Magpie", Kind: clientconnect.ClientKindDesktop,
+		Installed: st.Installed, Running: st.Running, Configured: st.ProviderConfigured,
+		Ready: cPhase == clientconnect.PhaseReady || cPhase == clientconnect.PhaseNoModel,
+		UsesGateway: usesGW, CanLaunch: len(st.LaunchCommand) > 0,
+		Version: st.Version, Phase: cPhase, PrimaryAction: act, Extra: extra,
 	}
 }
 
@@ -92,8 +110,11 @@ func newClientsFixture(t *testing.T) *clientsFixture {
 	t.Helper()
 	const eng = "llama.cpp · Metal"
 	f := &clientsFixture{
-		magpie: magpieImportedStatus(),
-		routes: []core.GatewayRoute{{ModelID: "qwen3-8b", UpstreamModel: "qwen3-8b", DisplayName: "Qwen3 8B", Scope: "local", IsCurrent: true}},
+		magpie:    magpieImportedStatus(),
+		gwRunning: true,
+		routes: []core.GatewayRoute{
+			{ModelID: "qwen3-8b", UpstreamModel: "qwen3-8b", DisplayName: "Qwen3 8B", Scope: "local", IsCurrent: true},
+		},
 	}
 	f.s = newRegistryState("services", []core.EngineAsset{{Name: eng, Family: "llama-cpp", Path: "/engines/llama-server"}}, []core.ModelAsset{{Name: "Qwen3-8B-Q4.gguf", Format: "gguf", Available: true, Path: "/models/qwen3.gguf"}})
 	f.s.ctx = t.Context()
@@ -102,21 +123,60 @@ func newClientsFixture(t *testing.T) *clientsFixture {
 		f.calls.Add(1)
 		return append([]core.ClientStatus{magpieTestClientStatus(f.magpie, f.routes)}, f.extras...)
 	}
-	f.s.applyClientFn = func(_ context.Context, id string) (core.ClientApplyResult, *core.ApiError) {
-		f.applied = append(f.applied, id)
+	markConfigured := func(id string) {
+		for i := range f.extras {
+			if f.extras[i].ClientID == id {
+				f.extras[i].Configured = true
+				f.extras[i].Ready = true
+				f.extras[i].UsesGateway = true
+				f.extras[i].CanRestore = f.extras[i].CanConfigure
+				f.extras[i].Phase = clientconnect.PhaseReady
+				if f.extras[i].CanLaunch {
+					f.extras[i].PrimaryAction = core.ClientConnectAction{Kind: clientconnect.ActionLaunch, LabelKey: "client.action.launch"}
+				} else {
+					f.extras[i].PrimaryAction = core.ClientConnectAction{Kind: clientconnect.ActionCopySnippet, LabelKey: "client.action.copy_command", Snippet: f.extras[i].CommandSnippet}
+				}
+			}
+		}
+	}
+	f.s.applyClientWithModelFn = func(_ context.Context, id, model string) (core.ClientApplyResult, *core.ApiError) {
+		f.applied = append(f.applied, clientApplyCall{id: id, model: model})
 		if f.applyErr != nil {
 			return core.ClientApplyResult{}, f.applyErr
 		}
-		for i := range f.extras {
-			if f.extras[i].ClientID == id {
-				f.extras[i].Configured, f.extras[i].Ready, f.extras[i].UsesGateway, f.extras[i].Phase = true, true, true, clientconnect.PhaseReady
-				f.extras[i].PrimaryAction = core.ClientConnectAction{Kind: clientconnect.ActionCopySnippet, LabelKey: "client.action.copy_command", Snippet: f.extras[i].CommandSnippet}
-			}
-		}
+		markConfigured(id)
 		return core.ClientApplyResult{ConfigPath: "/tmp/" + id + ".json", Message: "ok"}, nil
 	}
+	f.s.restoreClientFn = func(_ context.Context, id string) (core.ClientRestoreResult, *core.ApiError) {
+		f.restored = append(f.restored, id)
+		if f.restoreErr != nil {
+			return core.ClientRestoreResult{}, f.restoreErr
+		}
+		for i := range f.extras {
+			if f.extras[i].ClientID == id {
+				f.extras[i].Configured = false
+				f.extras[i].Ready = false
+				f.extras[i].UsesGateway = false
+				f.extras[i].CanRestore = false
+				f.extras[i].Phase = clientconnect.PhaseNeedsConnect
+				f.extras[i].PrimaryAction = core.ClientConnectAction{Kind: clientconnect.ActionWriteConfig, LabelKey: "client.action.connect"}
+			}
+		}
+		return core.ClientRestoreResult{ConfigPath: "/tmp/" + id + ".json", Removed: true, Message: "restored"}, nil
+	}
+	f.s.launchClientPlanFn = func(_ context.Context, id string, opts clientconnect.LaunchOptions) (core.ClientLaunchPlan, *core.ApiError) {
+		f.launched = append(f.launched, clientLaunchCall{id: id, opts: opts})
+		if f.launchErr != nil {
+			return core.ClientLaunchPlan{}, f.launchErr
+		}
+		markConfigured(id)
+		return core.ClientLaunchPlan{
+			ClientID: id, Binary: "/usr/local/bin/" + id, Interactive: id != "magpie",
+			Model: cmp.Or(opts.Model, core.LocalGatewayCurrentModel), GatewayURL: clientsTestGateway,
+		}, nil
+	}
 	f.s.gatewayStatusFn = func() core.GatewayStatus {
-		return core.GatewayStatus{Running: true, BaseURL: clientsTestGateway, CurrentModel: core.LocalGatewayCurrentModel, Routes: f.routes}
+		return core.GatewayStatus{Running: f.gwRunning, Error: f.gwError, BaseURL: clientsTestGateway, CurrentModel: core.LocalGatewayCurrentModel, Routes: f.routes}
 	}
 	f.updates, f.tt = t1Updates(f.s), t1Render(t, f.s.view, 1240, 900)
 	return f
@@ -124,7 +184,9 @@ func newClientsFixture(t *testing.T) *clientsFixture {
 
 func (f *clientsFixture) drain(t *testing.T, desc string) {
 	t.Helper()
-	drainNodeUpdates(t, f.updates, desc, func() bool { return !f.s.clients.detecting && !f.s.clients.applying })
+	drainNodeUpdates(t, f.updates, desc, func() bool {
+		return !f.s.clients.detecting && !f.s.clients.anyBusy()
+	})
 	settleFrames(f.tt)
 }
 
@@ -134,94 +196,150 @@ func (f *clientsFixture) focus(t *testing.T, desc string) {
 	f.drain(t, desc)
 }
 
-func TestClientsMultiClientSwitchAndApplyHeadless(t *testing.T) {
+func TestClientsPageNavigationLaunchModelPickerAndDetailDrawerHeadless(t *testing.T) {
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
 	f := newClientsFixture(t)
 	f.magpie.ProviderConfigured = false
+	f.routes = []core.GatewayRoute{
+		{ModelID: "qwen3-8b", UpstreamModel: "qwen3-8b", DisplayName: "Qwen3 8B", Scope: "local", IsCurrent: true},
+		{ModelID: "gemma-27b", UpstreamModel: "gemma-27b", DisplayName: "Gemma 27B", Scope: "local"},
+	}
 	f.extras = []core.ClientStatus{
 		{
-			ClientID: "dima", DisplayName: "Dima", Installed: true, Version: "0.4.2",
-			Phase: clientconnect.PhaseNeedsConnect, ConfigPath: "~/.inferyard/clients/dima-model-config.json",
-			CommandSnippet: "INFERYARD_API_KEY=not-needed dima --model-config ~/.inferyard/clients/dima-model-config.json",
-			ConfigSnippet:  `{"defaultModel":{"providerId":"inferyard","modelId":"current"}}`,
-			PrimaryAction:  core.ClientConnectAction{Kind: clientconnect.ActionWriteConfig, LabelKey: "client.action.connect"},
-		},
-		{
-			ClientID: "codex", DisplayName: "Codex", Installed: true, Version: "codex-cli 0.180.0",
+			ClientID: "codex", DisplayName: "Codex", Kind: clientconnect.ClientKindCLI, Installed: true, Version: "codex-cli 0.180.0",
+			CanConfigure: true, CanLaunch: true, CanRestore: false,
 			Phase: clientconnect.PhaseNeedsConnect, ConfigPath: "~/.codex/config.toml",
 			CommandSnippet: `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`,
+			LaunchSnippet:  "inferyard launch codex",
 			ConfigSnippet:  "[model_providers.inferyard]\nbase_url = \"http://127.0.0.1:11435/v1\"",
 			PrimaryAction:  core.ClientConnectAction{Kind: clientconnect.ActionWriteConfig, LabelKey: "client.action.connect"},
 		},
 		{
-			ClientID: "pi", DisplayName: "Pi", Installed: true, Version: "1.2.0",
+			ClientID: "pi", DisplayName: "Pi", Kind: clientconnect.ClientKindCLI, Installed: true, Version: "1.2.0",
+			CanConfigure: true, CanLaunch: true, CanRestore: true, Configured: true,
 			Phase: clientconnect.PhaseNeedsUpdate, ConfigPath: "~/.pi/agent/models.json",
 			CommandSnippet: "pi --model inferyard/current",
+			LaunchSnippet:  "inferyard launch pi",
 			ConfigSnippet:  `{"providers":{"inferyard":{"baseUrl":"http://127.0.0.1:11435/v1"}}}`,
 			PrimaryAction:  core.ClientConnectAction{Kind: clientconnect.ActionWriteConfig, LabelKey: "client.action.update"},
 		},
 		{
-			ClientID: "dsh", DisplayName: "DSH", Installed: false, Phase: clientconnect.PhaseMissing,
+			ClientID: "dsh", DisplayName: "DSH", Kind: clientconnect.ClientKindCLI, Installed: false, Phase: clientconnect.PhaseMissing,
 			PrimaryAction: core.ClientConnectAction{Kind: clientconnect.ActionOpenURL, LabelKey: "client.action.download", URL: "https://github.com/deepseek-ai/deepseek-harness"},
 		},
 		{
-			ClientID: "acme-cli", DisplayName: "Acme CLI", Installed: true, Version: "2.0.0",
+			ClientID: "acme-cli", DisplayName: "Acme CLI", Kind: clientconnect.ClientKindCLI, Installed: true, Version: "2.0.0",
+			CanConfigure: true, CanLaunch: false, CanRestore: false,
 			Phase: clientconnect.PhaseNeedsConnect, ConfigPath: "~/.acme/config.yaml",
+			Summary:        "Custom external coding CLI.",
 			CommandSnippet: "acme --provider inferyard",
 			ConfigSnippet:  "provider: inferyard\nbase_url: http://127.0.0.1:11435/v1",
-			PrimaryAction:  core.ClientConnectAction{Kind: clientconnect.ActionWriteConfig, LabelKey: "custom.unknown.key", Label: "Apply Acme"},
+			PrimaryAction:  core.ClientConnectAction{Kind: clientconnect.ActionWriteConfig, LabelKey: "client.action.connect"},
+		},
+	}
+
+	// Services page shortcut jumps directly to the dedicated Clients page.
+	click(t, f.tt, tr("services.clients.connect"))
+	f.drain(t, "navigate to clients page")
+	t1Must(t, f.s.selected == "clients", "selected=%q, want clients", f.s.selected)
+	requireTexts(t, f.tt, tr("nav.clients"), tr("services.clients.section.installed"), tr("services.clients.section.available"),
+		"Magpie", "Codex", "Pi", "DSH", "Acme CLI", "0.180.0", "127.0.0.1:11435", "Custom external coding CLI.")
+	requireNoTexts(t, f.tt, "codex-cli 0.180.0", "~/.codex/config.toml", `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`)
+
+	// Pick Gemma 27B in the top model selector and verify 1-click Launch on Codex from needs_connect auto-configures + launches with selected model.
+	rlSelectOption(t, f.tt, tr("services.clients.model.label"), "Gemma 27B")
+	t1Must(t, f.s.clients.selectedModel == "gemma-27b", "selectedModel=%q", f.s.clients.selectedModel)
+
+	click(t, f.tt, trf("services.clients.action.launch", "client", "Codex"))
+	f.drain(t, "1-click launch codex from needs_connect")
+	t1Must(t, len(f.launched) == 1 && f.launched[0].id == "codex" && f.launched[0].opts.Model == "gemma-27b", "launched=%+v", f.launched)
+	requireTexts(t, f.tt, tr("services.clients.status.ready"), trf("services.clients.toast.launched", "client", "Codex"))
+
+	// Sidebar connected count badge reflects 1 connected client (Codex).
+	countText, live := f.s.sidebarNavCount("clients")
+	t1Must(t, countText == "1" && !live, "sidebarNavCount(clients) = (%q, %v), want (\"1\", false)", countText, live)
+
+	// Re-launching Codex from ready state also calls LaunchClient with the selected model.
+	click(t, f.tt, trf("services.clients.action.launch", "client", "Codex"))
+	f.drain(t, "1-click launch codex from ready")
+	t1Must(t, len(f.launched) == 2 && f.launched[1].id == "codex" && f.launched[1].opts.Model == "gemma-27b", "launched=%+v", f.launched)
+
+	// Open Codex detail drawer: verify clean inferyard launch shortcut reflects selected model, and raw path/env command stay hidden inside Advanced fold.
+	overlayClickSettle(t, f.tt, trf("services.clients.action.details_for", "client", "Codex"))
+	t1Must(t, f.s.clients.detailOpen && f.s.clients.detailID == "codex", "detail=%v/%q", f.s.clients.detailOpen, f.s.clients.detailID)
+	requireTexts(t, f.tt, tr("services.clients.launch_shortcut_label"), "inferyard launch codex --model gemma-27b", tr("services.clients.action.update_config_only"), tr("services.clients.action.restore"))
+	requireNoTexts(t, f.tt, "~/.codex/config.toml", `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`)
+
+	// Copy terminal shortcut.
+	overlayClickSettle(t, f.tt, tr("common.copy")+" "+tr("services.clients.launch_shortcut_label"))
+	t1Must(t, f.tt.Clipboard() == "inferyard launch codex --model gemma-27b", "shortcut clipboard=%q", f.tt.Clipboard())
+
+	// Expand Advanced fold -> reveals gateway URL, config file path, raw command, and config snippet.
+	overlayClickSettle(t, f.tt, tr("services.clients.advanced"))
+	requireTexts(t, f.tt, tr("services.clients.gateway_label"), "~/.codex/config.toml", `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`, tr("services.clients.config_snippet_label"))
+	overlayClickSettle(t, f.tt, tr("common.copy")+" "+tr("services.clients.config_path_label"))
+	t1Must(t, f.tt.Clipboard() == "~/.codex/config.toml", "path clipboard=%q", f.tt.Clipboard())
+
+	// Configure-only inside detail drawer passes selected model; error notice displays inline, then retry succeeds.
+	f.applyErr = &core.ApiError{Code: "client_connect_failed", Message: "permission denied writing config.toml"}
+	click(t, f.tt, tr("services.clients.action.update_config_only"))
+	f.drain(t, "configure-only error")
+	requireTexts(t, f.tt, "permission denied writing config.toml")
+	f.applyErr = nil
+	click(t, f.tt, tr("services.clients.action.update_config_only"))
+	f.drain(t, "configure-only success")
+	t1Must(t, len(f.applied) == 2 && f.applied[1] == (clientApplyCall{id: "codex", model: "gemma-27b"}), "applied=%+v", f.applied)
+	requireNoTexts(t, f.tt, "permission denied writing config.toml")
+
+	// Disconnect & Restore inside detail drawer restores Codex back to needs_connect and clears sidebar count.
+	click(t, f.tt, tr("services.clients.action.restore"))
+	f.drain(t, "restore codex")
+	t1Must(t, slices.Equal(f.restored, []string{"codex"}), "restored=%v", f.restored)
+	requireTexts(t, f.tt, tr("services.clients.status.needs_connect"), trf("services.clients.toast.restored", "client", "Codex"))
+	countText, _ = f.s.sidebarNavCount("clients")
+	t1Must(t, countText == "", "sidebarNavCount after restore = %q, want empty", countText)
+
+	// Switch model back to follow-current inside drawer -> launch shortcut drops --model flag.
+	followCurrent := trf("services.clients.model.follow_current", "model", "Qwen3 8B")
+	rlSelectOption(t, f.tt, tr("services.clients.detail.model_label"), followCurrent)
+	t1Must(t, f.s.clients.selectedModel == "", "selectedModel=%q, want empty", f.s.clients.selectedModel)
+	requireTexts(t, f.tt, "inferyard launch codex")
+	requireNoTexts(t, f.tt, "inferyard launch codex --model gemma-27b")
+
+	// Close drawer and verify Download on missing client DSH opens its website.
+	overlayClickSettle(t, f.tt, tr("common.close"))
+	t1Must(t, !f.s.clients.detailOpen, "close closes detail drawer")
+	click(t, f.tt, trf("services.clients.action.download", "client", "DSH"))
+	t1Must(t, slices.Equal(f.opened, []string{"https://github.com/deepseek-ai/deepseek-harness"}), "opened=%v", f.opened)
+
+	// Sidebar nav button navigation directly from Overview -> Clients works.
+	f.s.selectPage("overview")
+	settleFrames(f.tt)
+	click(t, f.tt, tr("nav.clients"))
+	f.drain(t, "sidebar click nav.clients")
+	t1Must(t, f.s.selected == "clients", "selected=%q after sidebar click", f.s.selected)
+}
+
+func TestClientsNoModelAllowsConfigureOnlyHeadless(t *testing.T) {
+	f := newClientsFixture(t)
+	f.routes = nil
+	f.magpie.ProviderConfigured = false
+	f.extras = []core.ClientStatus{
+		{
+			ClientID: "codex", DisplayName: "Codex", Kind: clientconnect.ClientKindCLI, Installed: true,
+			CanConfigure: true, CanLaunch: true, Phase: clientconnect.PhaseNeedsConnect,
+			ConfigPath: "~/.codex/config.toml",
 		},
 	}
 
 	click(t, f.tt, tr("services.clients.connect"))
-	f.drain(t, "multi-client dialog opens")
-	requireTexts(t, f.tt, tr("services.clients.dialog.title"), "Magpie", "Dima", "Codex", "Pi", "DSH", "Acme CLI")
+	f.drain(t, "clients page with zero running routes")
+	requireTexts(t, f.tt, tr("services.clients.model.none_running"))
 
-	// Switch to Codex: verify trimmed version, config path copy, run command copy, and 1-click ApplyClientConnect -> Ready.
-	codexAction := trf("services.clients.action.configure", "client", "Codex")
-	overlayClickSettle(t, f.tt, "Codex")
-	requireTexts(t, f.tt, "0.180.0", "~/.codex/config.toml", `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`, codexAction)
-	requireNoTexts(t, f.tt, "codex-cli 0.180.0")
-	overlayClickSettle(t, f.tt, tr("common.copy")+" "+tr("services.clients.config_path_label"))
-	t1Must(t, f.tt.Clipboard() == "~/.codex/config.toml", "path clipboard=%q", f.tt.Clipboard())
-	overlayClickSettle(t, f.tt, tr("common.copy")+" "+tr("services.clients.command_label"))
-	t1Must(t, f.tt.Clipboard() == `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`, "cmd clipboard=%q", f.tt.Clipboard())
-
-	// Failure path on ApplyClientConnect shows warning notice and stays unconfigured; success transitions to Ready + Copy Run Command.
-	f.applyErr = &core.ApiError{Code: "client_connect_failed", Message: "permission denied writing config.toml"}
-	click(t, f.tt, codexAction)
-	f.drain(t, "apply error")
-	requireTexts(t, f.tt, "permission denied writing config.toml")
-	f.applyErr = nil
-	click(t, f.tt, codexAction)
-	f.drain(t, "apply success + recheck")
-	t1Must(t, slices.Equal(f.applied, []string{"codex", "codex"}), "applied=%v", f.applied)
-	requireTexts(t, f.tt, tr("services.clients.status.ready"), tr("services.clients.action.copy_command"), trf("services.clients.connected_count", "count", 1))
-	requireNoTexts(t, f.tt, "permission denied writing config.toml")
-	click(t, f.tt, tr("services.clients.action.copy_command"))
-	t1Must(t, f.tt.Clipboard() == `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`, "primary copy=%q", f.tt.Clipboard())
-
-	// Pi (NeedsUpdate) renders personalized update label; dynamic external client applies and localizes missing download fallback in zh-Hans.
-	overlayClickSettle(t, f.tt, "Pi")
-	requireTexts(t, f.tt, trf("services.clients.action.update", "client", "Pi"))
-	overlayClickSettle(t, f.tt, "Acme CLI")
-	wantAcmeAction := trf("services.clients.action.configure", "client", "Acme CLI")
-	requireTexts(t, f.tt, "~/.acme/config.yaml", "acme --provider inferyard", wantAcmeAction)
-	overlayClickSettle(t, f.tt, tr("services.clients.advanced"))
-	requireTexts(t, f.tt, tr("services.clients.config_snippet_label"), tr("services.clients.gateway_label"))
-	click(t, f.tt, wantAcmeAction)
-	f.drain(t, "external client apply")
-	requireTexts(t, f.tt, trf("services.clients.connected_count", "count", 2))
-	f.extras[4] = core.ClientStatus{
-		ClientID: "acme-cli", DisplayName: "Acme CLI", Phase: clientconnect.PhaseMissing,
-		PrimaryAction: core.ClientConnectAction{Kind: clientconnect.ActionOpenURL, Label: "Download Acme CLI", URL: "https://acme.example/download"},
-	}
-	f.focus(t, "missing external client download label")
-	wantDownload := trf("services.clients.action.download", "client", "Acme CLI")
-	requireTexts(t, f.tt, wantDownload)
-	requireNoTexts(t, f.tt, "Download Acme CLI")
-	click(t, f.tt, wantDownload)
-	t1Must(t, slices.Equal(f.opened, []string{"https://acme.example/download"}), "opened=%v", f.opened)
+	// With 0 running routes, unconfigured CLI client offers Configure action on its row.
+	click(t, f.tt, trf("services.clients.action.configure", "client", "Codex"))
+	f.drain(t, "configure codex without running model")
+	t1Must(t, len(f.applied) == 1 && f.applied[0].id == "codex" && f.applied[0].model == "", "applied=%+v", f.applied)
 }
 
 func TestClientsQuitHintAndCurrentSwitchHeadless(t *testing.T) {

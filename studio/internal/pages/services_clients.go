@@ -5,7 +5,6 @@ import (
 	"context"
 	"net/url"
 	"slices"
-	"strings"
 
 	sy "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -16,104 +15,42 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-type (
-	clientConnectState struct {
-		detecting, checked, opening, applying, dialogOpen, openFailed bool
-		seq                                                           uint64
-		selectedID                                                    string
-		statuses                                                      []core.ClientStatus
-		applyErr                                                      string
-	}
-	magpiePhase string
-	// magpiePhaseView holds the badge key, copy key, and state color for one Magpie phase.
-	magpiePhaseView struct {
-		badge, text string
-		kind        design.StateKind
-	}
-)
-
-const (
-	magpieMissing        magpiePhase = "missing"
-	magpieGatewayDown    magpiePhase = "gateway_down"
-	magpieConnect        magpiePhase = "connect"
-	magpieUpdate         magpiePhase = "update"
-	magpieDisabled       magpiePhase = "disabled"
-	magpiePluginDisabled magpiePhase = "plugin_disabled"
-	magpiePluginSignIn   magpiePhase = "plugin_sign_in"
-	magpieNotRunning     magpiePhase = "not_running"
-	magpieNoModel        magpiePhase = "no_model"
-	magpiePluginStale    magpiePhase = "plugin_stale"
-	magpieReady          magpiePhase = "ready"
-	magpiePluginReady    magpiePhase = "plugin_ready"
-)
-
-var magpiePhaseViews = map[magpiePhase]magpiePhaseView{
-	magpieMissing:        {"services.magpie.status.not_found", "services.magpie.text.missing", design.StateNeutral},
-	magpieGatewayDown:    {"services.magpie.status.gateway_unavailable", "services.magpie.text.gateway_unavailable", design.StateWarning},
-	magpieConnect:        {"services.magpie.status.needs_connect", "services.magpie.text.connect", design.StateInfo},
-	magpieUpdate:         {"services.magpie.status.needs_update", "services.magpie.text.update", design.StateWarning},
-	magpieDisabled:       {"services.magpie.status.disabled", "services.magpie.text.disabled", design.StateWarning},
-	magpiePluginDisabled: {"services.magpie.status.disabled", "services.magpie.text.plugin_disabled", design.StateWarning},
-	magpiePluginSignIn:   {"services.magpie.status.needs_sign_in", "services.magpie.text.plugin_sign_in", design.StateWarning},
-	magpieNotRunning:     {"services.magpie.status.not_running", "services.magpie.text.not_running", design.StateWarning},
-	magpieNoModel:        {"services.magpie.status.ready", "services.magpie.text.no_model", design.StateSuccess},
-	magpiePluginStale:    {"services.magpie.status.models_outdated", "services.magpie.text.plugin_stale", design.StateWarning},
-	magpieReady:          {"services.magpie.status.ready", "services.magpie.text.ready", design.StateSuccess},
-	magpiePluginReady:    {"services.magpie.status.ready", "services.magpie.text.plugin_ready", design.StateSuccess},
+type clientConnectState struct {
+	detecting, checked, openFailed, detailOpen bool
+	seq                                        uint64
+	selectedModel, detailModel, detailID       string // selectedModel "" follows current; detailModel mirrors for drawer select
+	launchingID, restoringID, applyingID       string
+	actionErr, actionErrID                     string
+	statuses                                   []core.ClientStatus
 }
 
-func (p magpiePhase) connected() bool {
-	return p == magpieReady || p == magpiePluginReady || p == magpieNoModel
+var clientPhaseBadgeKeys = map[clientconnect.ConnectPhase]string{
+	clientconnect.PhaseMissing:        "services.clients.status.missing",
+	clientconnect.PhaseGatewayDown:    "services.clients.status.gateway_down",
+	clientconnect.PhaseNeedsConnect:   "services.clients.status.needs_connect",
+	clientconnect.PhaseNeedsUpdate:    "services.clients.status.needs_update",
+	clientconnect.PhaseDisabled:       "services.clients.status.disabled",
+	clientconnect.PhaseNeedsSignIn:    "services.clients.status.needs_sign_in",
+	clientconnect.PhaseNotRunning:     "services.clients.status.not_running",
+	clientconnect.PhaseNoModel:        "services.clients.status.no_model",
+	clientconnect.PhaseModelsOutdated: "services.clients.status.models_outdated",
 }
 
-func (p magpiePhase) needsRepair() bool {
-	return p == magpieUpdate || p == magpieDisabled || p == magpiePluginDisabled || p == magpiePluginSignIn
+func (c *clientConnectState) busyFor(id string) bool {
+	return sameClientID(c.launchingID, id) || sameClientID(c.applyingID, id) || sameClientID(c.restoringID, id)
+}
+func (c *clientConnectState) anyBusy() bool       { return c.launchingID != "" || c.applyingID != "" || c.restoringID != "" }
+func (c *clientConnectState) clearError()         { c.actionErr, c.actionErrID, c.openFailed = "", "", false }
+func (c *clientConnectState) setError(id, m string) { c.actionErr, c.actionErrID = m, id }
+
+func sameClientID(a, b string) bool {
+	na, nb := clientconnect.NormalizeID(a), clientconnect.NormalizeID(b)
+	return na != "" && na == nb
 }
 
-func (p magpiePhase) introducesMagpie() bool { return p == magpieMissing || p == magpieConnect }
-
-func magpiePhaseOf(st core.MagpieStatus, routes []core.GatewayRoute) magpiePhase {
-	switch {
-	case !st.Installed && !st.Running:
-		return magpieMissing
-	case st.PluginOff:
-		return magpiePluginDisabled
-	case st.ViaPlugin && !st.PluginSignedIn:
-		return magpiePluginSignIn
-	case !st.ViaPlugin && trim(st.GatewayError) != "":
-		return magpieGatewayDown
-	case !st.ProviderConfigured:
-		return magpieConnect
-	case !st.ProviderEnabled:
-		return magpieDisabled
-	case !st.ViaPlugin && (!st.ProviderURLMatches || !st.ProviderCurrentExposed):
-		return magpieUpdate
-	case !st.Running:
-		return magpieNotRunning
-	case len(routes) == 0:
-		return magpieNoModel
-	case st.ProviderCurrentExposed:
-		return magpieReady
-	case len(st.PluginModels(routes).Missing) > 0:
-		return magpiePluginStale
-	}
-	return magpiePluginReady
-}
-
-func isMagpieClient(cs core.ClientStatus) bool {
-	return clientconnect.NormalizeID(cs.ClientID) == "magpie"
-}
-
-func clientDisplayName(cs core.ClientStatus) string {
-	return cmp.Or(trim(cs.DisplayName), trim(cs.ClientID), "—")
-}
-
-func magpieStatusFromClient(cs core.ClientStatus) (core.MagpieStatus, bool) {
-	if !isMagpieClient(cs) || len(cs.Extra) == 0 {
-		return core.MagpieStatus{}, false
-	}
-	return core.MagpieStatusFromClientStatus(cs)
-}
+func isMagpieClient(cs core.ClientStatus) bool      { return clientconnect.NormalizeID(cs.ClientID) == "magpie" }
+func clientDisplayName(cs core.ClientStatus) string { return cmp.Or(trim(cs.DisplayName), trim(cs.ClientID), "—") }
+func gatewayRouteName(r core.GatewayRoute) string   { return cmp.Or(trim(r.DisplayName), trim(r.ModelID)) }
 
 func clientIsConnected(cs core.ClientStatus, routes []core.GatewayRoute) bool {
 	if mst, ok := magpieStatusFromClient(cs); ok {
@@ -151,8 +88,11 @@ func clientStateKind(cs core.ClientStatus, routes []core.GatewayRoute) design.St
 	}
 }
 
-func gatewayRouteName(r core.GatewayRoute) string {
-	return cmp.Or(trim(r.DisplayName), trim(r.ModelID))
+func clientPhaseBadgeKey(cs core.ClientStatus, routes []core.GatewayRoute) string {
+	if mst, ok := magpieStatusFromClient(cs); ok {
+		return magpiePhaseViews[magpiePhaseOf(mst, routes)].badge
+	}
+	return cmp.Or(clientPhaseBadgeKeys[cs.Phase], "services.clients.status.ready")
 }
 
 func (s *viewState) currentGatewayModelName() string {
@@ -164,25 +104,50 @@ func (s *viewState) currentGatewayModelName() string {
 	return gatewayRouteName(routes[idx])
 }
 
-func (s *viewState) magpieText(st core.MagpieStatus, phase magpiePhase) string {
-	key, routes := magpiePhaseViews[phase].text, s.gatewayStatusSnapshot().Routes
-	models := st.PluginModels(routes)
-	switch phase {
-	case magpieReady:
-		return trf(key, "model", s.currentGatewayModelName())
-	case magpiePluginReady:
-		return trf(key, "models", strings.Join(models.Usable, ", "))
-	case magpiePluginStale:
-		return trf(key, "models", strings.Join(models.Missing, ", "))
+func (s *viewState) effectiveClientModel(routes []core.GatewayRoute) string {
+	sel := trim(s.clients.selectedModel)
+	if sel != "" && slices.ContainsFunc(routes, func(r core.GatewayRoute) bool { return trim(r.ModelID) == sel }) {
+		return sel
 	}
-	return tr(key)
+	return ""
 }
 
-func (s *viewState) magpieStoppedModels(st core.MagpieStatus, phase magpiePhase) []string {
-	if st.ViaPlugin && (phase.connected() || phase == magpiePluginStale) {
-		return st.PluginModels(s.gatewayStatusSnapshot().Routes).Stopped
+func (s *viewState) effectiveClientDisplayModel(routes []core.GatewayRoute) string {
+	if sel := s.effectiveClientModel(routes); sel != "" {
+		if idx := slices.IndexFunc(routes, func(r core.GatewayRoute) bool { return trim(r.ModelID) == sel }); idx >= 0 {
+			return gatewayRouteName(routes[idx])
+		}
+		return sel
 	}
-	return nil
+	return s.currentGatewayModelName()
+}
+
+func (s *viewState) clientModelOptions(routes []core.GatewayRoute) []richSelectOption[string] {
+	if len(routes) == 0 {
+		return nil
+	}
+	curLbl := trf("services.clients.model.follow_current", "model", cmp.Or(s.currentGatewayModelName(), core.LocalGatewayCurrentModel))
+	opts := make([]richSelectOption[string], 0, len(routes)+1)
+	opts = append(opts, richSelectOption[string]{Value: "", Label: curLbl, Display: curLbl})
+	seen := map[string]bool{}
+	for _, r := range routes {
+		if id := trim(r.ModelID); id != "" && !seen[id] {
+			seen[id] = true
+			name := gatewayRouteName(r)
+			opts = append(opts, richSelectOption[string]{Value: id, Label: name, Display: name})
+		}
+	}
+	return opts
+}
+
+func (s *viewState) connectedClientsCount() int {
+	routes, count := s.gatewayStatusSnapshot().Routes, 0
+	for _, cs := range s.clients.statuses {
+		if clientIsConnected(cs, routes) {
+			count++
+		}
+	}
+	return count
 }
 
 // anyClientUsesGateway reports whether any detected local client depends on Studio's local gateway.
@@ -209,40 +174,36 @@ func (s *viewState) noteCurrentModelSwitch(prev, next core.GatewayStatus) {
 	}
 }
 
-func (s *viewState) selectedClientStatus() (core.ClientStatus, bool) {
-	list := s.clients.statuses
-	if len(list) == 0 {
-		return core.ClientStatus{}, false
-	}
-	want := clientconnect.NormalizeID(s.clients.selectedID)
-	if i := slices.IndexFunc(list, func(cs core.ClientStatus) bool { return clientconnect.NormalizeID(cs.ClientID) == want }); i >= 0 {
-		return list[i], true
-	}
-	return list[0], true
-}
-
-func (s *viewState) selectClientID(id string) {
-	norm := clientconnect.NormalizeID(id)
-	if norm == "" || clientconnect.NormalizeID(s.clients.selectedID) == norm {
+func (s *viewState) openClientDetail(clientID string) {
+	if clientconnect.NormalizeID(clientID) == "" {
 		return
 	}
-	s.clients.selectedID = id
-	s.clients.applyErr = ""
-	s.clients.openFailed = false
+	if !sameClientID(s.clients.actionErrID, clientID) {
+		s.clients.clearError()
+	}
+	s.clients.detailID, s.clients.detailOpen = clientID, true
 }
 
-// startClientsConnect opens the Connect Clients dialog: at once when the state is already
-// known, otherwise as soon as the first check returns.
+func (s *viewState) detailClientStatus() (core.ClientStatus, bool) {
+	want := clientconnect.NormalizeID(s.clients.detailID)
+	if i := slices.IndexFunc(s.clients.statuses, func(cs core.ClientStatus) bool {
+		return want != "" && clientconnect.NormalizeID(cs.ClientID) == want
+	}); i >= 0 {
+		return s.clients.statuses[i], true
+	}
+	return core.ClientStatus{}, false
+}
+
+// startClientsConnect jumps straight to the dedicated Clients page and refreshes detection.
 func (s *viewState) startClientsConnect() {
-	cl := &s.clients
-	cl.openFailed, cl.applyErr = false, ""
-	cl.dialogOpen, cl.opening = cl.dialogOpen || cl.checked, !cl.checked
+	s.serviceUsage.open = false
+	s.clients.clearError()
+	s.navigateTo("clients", "")
 	s.probeClientsStatus(false)
 }
 
 func (s *viewState) recheckClients() {
-	s.clients.openFailed = false
-	s.clients.applyErr = ""
+	s.clients.clearError()
 	s.probeClientsStatus(true)
 }
 
@@ -265,13 +226,7 @@ func (s *viewState) probeClientsStatus(force bool) {
 			return
 		}
 		cl.detecting, cl.checked, cl.statuses = false, true, list
-		if len(list) == 0 {
-			cl.selectedID = ""
-		} else if want := clientconnect.NormalizeID(cl.selectedID); want == "" || !slices.ContainsFunc(list, func(cs core.ClientStatus) bool { return clientconnect.NormalizeID(cs.ClientID) == want }) {
-			cl.selectedID = list[0].ClientID
-		}
-		cl.dialogOpen, cl.opening = cl.dialogOpen || cl.opening, false
-		if sel, ok := s.selectedClientStatus(); ok && clientIsConnected(sel, s.gatewayStatusSnapshot().Routes) {
+		if det, ok := s.detailClientStatus(); ok && clientIsConnected(det, s.gatewayStatusSnapshot().Routes) {
 			cl.openFailed = false
 		}
 	})
@@ -279,14 +234,17 @@ func (s *viewState) probeClientsStatus(force bool) {
 
 // refreshVisibleClientsStatus re-checks quietly when client connection state is on screen.
 func (s *viewState) refreshVisibleClientsStatus() {
-	visible := s.selected == "services" || s.serviceUsage.open || s.clients.dialogOpen
+	visible := s.selected == "services" || s.selected == "clients" || s.serviceUsage.open || s.clients.detailOpen
 	if visible && !s.isHeadlessView() && (s.service != nil || s.detectClientsFn != nil) {
+		if s.gatewayStatusFn == nil && s.service != nil {
+			s.setGatewayStatus(s.service.GatewayStatus())
+		}
 		s.probeClientsStatus(false)
 	}
 }
 
 // refreshClientsOnFocus also makes the first check on any page so gateway notices work
-// without opening Services first.
+// without opening Services or Clients first.
 func (s *viewState) refreshClientsOnFocus() {
 	if !s.clients.checked && (s.service != nil || s.detectClientsFn != nil) {
 		s.probeClientsStatus(false)
@@ -295,42 +253,100 @@ func (s *viewState) refreshClientsOnFocus() {
 	s.refreshVisibleClientsStatus()
 }
 
-func (s *viewState) applyClientConnect(clientID string) {
+func (s *viewState) runClientAsyncOp(cs core.ClientStatus, busySlot *string, okToastKey, failToastKey string, fn func(context.Context) *core.ApiError) {
 	cl := &s.clients
-	if cl.applying {
+	if cl.busyFor(cs.ClientID) {
 		return
 	}
-	applyFn := s.applyClientFn
-	if applyFn == nil && s.service != nil {
-		applyFn = s.service.ApplyClientConnect
-	}
-	if applyFn == nil {
-		return
-	}
-	name := clientID
-	if idx := slices.IndexFunc(cl.statuses, func(cs core.ClientStatus) bool {
-		return clientconnect.NormalizeID(cs.ClientID) == clientconnect.NormalizeID(clientID)
-	}); idx >= 0 {
-		name = clientDisplayName(cl.statuses[idx])
-	}
-	cl.applying, cl.applyErr, cl.openFailed = true, "", false
-	type applyOutcome struct {
-		res core.ClientApplyResult
-		err *core.ApiError
-	}
-	runAsyncUI(s, s.ctx, func(ctx context.Context) applyOutcome {
-		res, apiErr := applyFn(ctx, clientID)
-		return applyOutcome{res: res, err: apiErr}
-	}, func(out applyOutcome) {
-		cl.applying = false
-		if out.err != nil {
-			cl.applyErr = cmp.Or(trim(out.err.Message), l10n.TRf("services.clients.toast.configure_failed", "client", name))
-			s.enqueueErrorToast(l10n.TRf("services.clients.toast.configure_failed", "client", name))
+	name := clientDisplayName(cs)
+	*busySlot = cs.ClientID
+	cl.clearError()
+	runAsyncUI(s, s.ctx, fn, func(apiErr *core.ApiError) {
+		if sameClientID(*busySlot, cs.ClientID) {
+			*busySlot = ""
+		}
+		if apiErr != nil {
+			cl.setError(cs.ClientID, cmp.Or(trim(apiErr.Message), l10n.TRf(failToastKey, "client", name)))
+			s.enqueueErrorToast(l10n.TRf(failToastKey, "client", name))
 			return
 		}
-		cl.applyErr = ""
-		s.enqueueStatusToast(l10n.TRf("services.clients.toast.configured", "client", name))
+		cl.clearError()
+		s.enqueueStatusToast(l10n.TRf(okToastKey, "client", name))
 		s.recheckClients()
+	})
+}
+
+func (s *viewState) launchClientFromUI(cs core.ClientStatus) {
+	if s.clients.busyFor(cs.ClientID) {
+		return
+	}
+	routes := s.gatewayStatusSnapshot().Routes
+	if mst, ok := magpieStatusFromClient(cs); ok {
+		switch magpiePhaseOf(mst, routes) {
+		case magpieMissing:
+			s.openClientURL(cs, core.MagpieWebsiteURL)
+			return
+		case magpiePluginDisabled, magpiePluginSignIn:
+			s.openClientURL(cs, core.MagpiePluginLink)
+			return
+		case magpieConnect, magpieUpdate:
+			link := cmp.Or(trim(cs.PrimaryAction.URL), trim(mst.ImportDeepLink), core.MagpieImportDeepLink(s.clientGatewayURL(cs)))
+			s.openClientURL(cs, link)
+			return
+		}
+		if s.launchClientPlanFn == nil && s.launchClientFn != nil {
+			cmd := slices.Clone(mst.LaunchCommand)
+			if len(cmd) == 0 {
+				cmd = slices.Clone(cs.PrimaryAction.LaunchCommand)
+			}
+			s.launchLegacyClient(cs, cmd)
+			return
+		}
+	}
+	launchFn := s.launchClientPlanFn
+	if launchFn == nil && s.service != nil {
+		launchFn = s.service.LaunchClient
+	}
+	if launchFn == nil {
+		if len(cs.PrimaryAction.LaunchCommand) > 0 {
+			s.launchLegacyClient(cs, cs.PrimaryAction.LaunchCommand)
+		}
+		return
+	}
+	opts := clientconnect.LaunchOptions{Model: s.effectiveClientModel(routes)}
+	s.runClientAsyncOp(cs, &s.clients.launchingID, "services.clients.toast.launched", "services.clients.toast.launch_failed", func(ctx context.Context) *core.ApiError {
+		_, apiErr := launchFn(ctx, cs.ClientID, opts)
+		return apiErr
+	})
+}
+
+func (s *viewState) configureClientFromUI(cs core.ClientStatus) {
+	model := s.effectiveClientModel(s.gatewayStatusSnapshot().Routes)
+	var op func(context.Context) *core.ApiError
+	switch {
+	case s.applyClientWithModelFn != nil:
+		op = func(ctx context.Context) *core.ApiError { _, err := s.applyClientWithModelFn(ctx, cs.ClientID, model); return err }
+	case s.applyClientFn != nil:
+		op = func(ctx context.Context) *core.ApiError { _, err := s.applyClientFn(ctx, cs.ClientID); return err }
+	case s.service != nil:
+		op = func(ctx context.Context) *core.ApiError { _, err := s.service.ApplyClientConnectWithModel(ctx, cs.ClientID, model); return err }
+	default:
+		return
+	}
+	s.runClientAsyncOp(cs, &s.clients.applyingID, "services.clients.toast.configured", "services.clients.toast.configure_failed", op)
+}
+
+func (s *viewState) restoreClientFromUI(cs core.ClientStatus) {
+	restoreFn := s.restoreClientFn
+	if restoreFn == nil && s.service != nil {
+		restoreFn = s.service.RestoreClientConnect
+	}
+	if restoreFn == nil {
+		return
+	}
+	s.runClientAsyncOp(cs, &s.clients.restoringID, "services.clients.toast.restored", "services.clients.toast.restore_failed", func(ctx context.Context) *core.ApiError {
+		_, err := restoreFn(ctx, cs.ClientID)
+		return err
 	})
 }
 
@@ -346,6 +362,7 @@ func (s *viewState) openClientURL(cs core.ClientStatus, raw string) {
 	}
 	done := func(err error) {
 		s.clients.openFailed = err != nil && u.Scheme == "magpie"
+		s.clients.actionErrID = pick(s.clients.openFailed, cs.ClientID, "")
 		if err != nil {
 			s.enqueueErrorToast(l10n.TRf(errKey, "client", name))
 		} else {
@@ -360,19 +377,27 @@ func (s *viewState) openClientURL(cs core.ClientStatus, raw string) {
 	ui.Current().OpenURLThen(u.String(), done)
 }
 
-func (s *viewState) launchClient(cs core.ClientStatus, command []string) {
+func (s *viewState) launchLegacyClient(cs core.ClientStatus, command []string) {
+	if len(command) == 0 {
+		return
+	}
 	launch := s.launchClientFn
 	if launch == nil {
 		launch = core.LaunchMagpie
 	}
-	name := clientDisplayName(cs)
-	cmd := slices.Clone(command)
+	name, cmd := clientDisplayName(cs), slices.Clone(command)
+	s.clients.launchingID = cs.ClientID
 	runAsyncUI(s, s.ctx, func(context.Context) error { return launch(cmd) }, func(err error) {
+		if sameClientID(s.clients.launchingID, cs.ClientID) {
+			s.clients.launchingID = ""
+		}
 		s.clients.openFailed = err != nil
 		if err != nil {
+			s.clients.actionErrID = cs.ClientID
 			s.enqueueErrorToast(l10n.TRf("services.clients.toast.open_failed", "client", name))
 			return
 		}
+		s.clients.clearError()
 		s.enqueueStatusToast(l10n.TRf("services.clients.toast.opened", "client", name))
 	})
 }
@@ -385,14 +410,9 @@ func (s *viewState) clientGatewayURL(cs core.ClientStatus) string {
 }
 
 func (s *viewState) renderClientsConnectTrigger(key string) {
-	if s.clients.opening {
-		secondaryActionButton(tr("services.clients.connect"), true).Key(key + "-busy").Style(svcNoShr).Disabled(true)
-		return
-	}
 	label, icon := tr("services.clients.connect"), remixicon.Link
 	if s.clients.checked {
-		routes := s.gatewayStatusSnapshot().Routes
-		readyCount, attentionCount := 0, 0
+		routes, readyCount, attentionCount := s.gatewayStatusSnapshot().Routes, 0, 0
 		for _, cs := range s.clients.statuses {
 			if clientIsConnected(cs, routes) {
 				readyCount++

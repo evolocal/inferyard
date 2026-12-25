@@ -231,7 +231,9 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 	if st := dima.Detect(context.Background(), gwNewPort); st.Phase != PhaseNeedsUpdate || st.PrimaryAction.Kind != ActionWriteConfig {
 		t.Fatalf("needs_update status unexpected: %+v", st)
 	}
-	if st := dima.Detect(context.Background(), gwRunning); st.Phase != PhaseReady || !st.Ready || !st.UsesGateway || st.PrimaryAction.Kind != ActionCopySnippet {
+	if st := dima.Detect(context.Background(), gwRunning); st.Phase != PhaseReady || !st.Ready || !st.UsesGateway ||
+		st.PrimaryAction.Kind != ActionLaunch || st.PrimaryAction.LabelKey != "client.action.launch" ||
+		st.Kind != ClientKindCLI || !st.CanConfigure || !st.CanLaunch || !st.CanRestore || st.LaunchSnippet != "inferyard launch dima" {
 		t.Fatalf("ready status unexpected: %+v", st)
 	}
 
@@ -379,7 +381,8 @@ func TestCustomYAMLProviderBlockConnector(t *testing.T) {
 			"provider_id": "inferyard",
 			"yaml_section_path": ["llm-pi-ai", "providers"],
 			"template": "inferyard:\n  api: openai-completions\n  baseURL: \"{{gateway_base_url}}\""
-		}
+		},
+		"command_template": "custom-yaml --provider inferyard"
 	}`))
 	if err != nil {
 		t.Fatalf("ParseClientSpec: %v", err)
@@ -407,7 +410,7 @@ func TestCustomYAMLProviderBlockConnector(t *testing.T) {
 	if !strings.Contains(string(fresh), "llm-pi-ai:") || !strings.Contains(string(fresh), "# inferyard:begin") || !strings.Contains(string(fresh), gw1.BaseURL) {
 		t.Fatalf("fresh yaml_provider_block unexpected:\n%s", fresh)
 	}
-	if st := conn.Detect(context.Background(), gw1); st.Phase != PhaseReady {
+	if st := conn.Detect(context.Background(), gw1); st.Phase != PhaseReady || st.PrimaryAction.Kind != ActionCopySnippet || st.CanLaunch || !st.CanRestore || st.Kind != ClientKindCLI || st.LaunchSnippet != "" {
 		t.Fatalf("Detect after fresh apply: %+v", st)
 	}
 

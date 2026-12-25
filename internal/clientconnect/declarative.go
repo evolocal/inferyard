@@ -27,16 +27,18 @@ type ClientSpec struct {
 	SchemaVersion       int              `json:"schema_version"`
 	ID                  string           `json:"id"`
 	DisplayName         string           `json:"display_name"`
-	Description         string           `json:"description,omitempty"`
-	WebsiteURL          string           `json:"website_url,omitempty"`
-	WireAPI             string           `json:"wire_api"`
-	Priority            int              `json:"priority,omitempty"`
-	ProcessExcludes     []string         `json:"process_excludes,omitempty"`
-	ExecutableExcludes  []string         `json:"executable_excludes,omitempty"`
-	StripHeaderPrefixes []string         `json:"strip_header_prefixes,omitempty"`
-	Detect              ClientDetectSpec `json:"detect"`
-	ConfigWrite         ClientWriteSpec  `json:"config_write,omitempty"`
-	CommandTemplate     string           `json:"command_template,omitempty"`
+	Description         string            `json:"description,omitempty"`
+	WebsiteURL          string            `json:"website_url,omitempty"`
+	Kind                string            `json:"kind,omitempty"`
+	WireAPI             string            `json:"wire_api"`
+	Priority            int               `json:"priority,omitempty"`
+	ProcessExcludes     []string          `json:"process_excludes,omitempty"`
+	ExecutableExcludes  []string          `json:"executable_excludes,omitempty"`
+	StripHeaderPrefixes []string          `json:"strip_header_prefixes,omitempty"`
+	Detect              ClientDetectSpec  `json:"detect"`
+	ConfigWrite         ClientWriteSpec   `json:"config_write,omitempty"`
+	CommandTemplate     string            `json:"command_template,omitempty"`
+	Launch              *ClientLaunchSpec `json:"launch,omitempty"`
 }
 
 // ClientDetectSpec declares binary detection and configuration inspection rules.
@@ -92,6 +94,16 @@ func (s *ClientSpec) Validate() error {
 	if s.DisplayName == "" {
 		return fmt.Errorf("client spec %q: display_name is required", s.ID)
 	}
+	s.Kind = strings.ToLower(strings.TrimSpace(s.Kind))
+	if s.Kind == "" {
+		s.Kind = ClientKindCLI
+	}
+	if s.Kind != ClientKindCLI && s.Kind != ClientKindDesktop {
+		return fmt.Errorf("client spec %q: invalid kind %q (want %q or %q)", s.ID, s.Kind, ClientKindCLI, ClientKindDesktop)
+	}
+	if err := validateLaunchSpec(s.ID, s.Launch); err != nil {
+		return err
+	}
 	s.WireAPI = strings.TrimSpace(s.WireAPI)
 	if s.WireAPI == "" {
 		s.WireAPI = WireAPIChatCompletions
@@ -142,6 +154,7 @@ func cloneClientSpec(s ClientSpec) ClientSpec {
 	s.Detect.ConfiguredSubstrings = slices.Clone(s.Detect.ConfiguredSubstrings)
 	s.ConfigWrite.JSONPath = slices.Clone(s.ConfigWrite.JSONPath)
 	s.ConfigWrite.YAMLSectionPath = slices.Clone(s.ConfigWrite.YAMLSectionPath)
+	s.Launch = cloneLaunchSpec(s.Launch)
 	return s
 }
 
@@ -151,6 +164,7 @@ type declarativeDeps struct {
 	getenv       func(string) string
 	readFile     func(string) ([]byte, error)
 	writeFile    func(string, []byte, os.FileMode) error
+	removeFile   func(string) error
 	probeVersion func(context.Context, string, []string) string
 }
 
@@ -161,6 +175,7 @@ func defaultDeclarativeDeps() declarativeDeps {
 		getenv:       os.Getenv,
 		readFile:     os.ReadFile,
 		writeFile:    atomicWriteFile,
+		removeFile:   os.Remove,
 		probeVersion: defaultProbeVersion,
 	}
 }
@@ -227,6 +242,7 @@ func (c *DeclarativeConnector) Meta() ClientMeta {
 		DisplayName:         c.spec.DisplayName,
 		Description:         c.spec.Description,
 		WebsiteURL:          c.spec.WebsiteURL,
+		Kind:                c.spec.Kind,
 		WireAPI:             c.spec.WireAPI,
 		Priority:            c.spec.Priority,
 		ProcessExcludes:     slices.Clone(c.spec.ProcessExcludes),
@@ -249,11 +265,20 @@ func (c *DeclarativeConnector) Detect(ctx context.Context, gw GatewayInfo) Clien
 	cmdSnippet := strings.TrimSpace(renderTemplate(c.spec.CommandTemplate, vars, false))
 	cfgSnippet := buildConfigSnippet(&c.spec, vars)
 
+	canWrite := c.spec.ConfigWrite.Mode != ""
+	var launchSnippet string
+	if c.spec.Launch != nil {
+		launchSnippet = FormatLaunchSnippet(c.spec.ID, gw.CurrentModel)
+	}
+
 	st := ClientStatus{
 		ClientID:       c.spec.ID,
 		DisplayName:    c.spec.DisplayName,
+		Kind:           c.spec.Kind,
+		CanConfigure:   canWrite,
 		ConfigPath:     cfgPath,
 		CommandSnippet: cmdSnippet,
+		LaunchSnippet:  launchSnippet,
 		ConfigSnippet:  cfgSnippet,
 	}
 
@@ -273,14 +298,15 @@ func (c *DeclarativeConnector) Detect(ctx context.Context, gw GatewayInfo) Clien
 	}
 
 	st.Installed = true
+	st.CanLaunch = c.spec.Launch != nil
 	if c.deps.probeVersion != nil {
 		st.Version = c.deps.probeVersion(ctx, binPath, c.spec.Detect.VersionArgs)
 	}
 
 	configured, urlMatches := c.inspectConfig(cfgPath, vars)
 	st.Configured = configured
+	st.CanRestore = configured && canWrite
 
-	canWrite := c.spec.ConfigWrite.Mode != ""
 	switch {
 	case !gw.Running:
 		st.Phase = PhaseGatewayDown
@@ -336,7 +362,13 @@ func (c *DeclarativeConnector) Detect(ctx context.Context, gw GatewayInfo) Clien
 		st.Ready = true
 		st.Phase = PhaseReady
 		st.Summary = fmt.Sprintf("%s is configured for InferYard", c.spec.DisplayName)
-		if cmdSnippet != "" {
+		if c.spec.Launch != nil {
+			st.PrimaryAction = ConnectAction{
+				Kind:     ActionLaunch,
+				LabelKey: "client.action.launch",
+				Label:    "Launch " + c.spec.DisplayName,
+			}
+		} else if cmdSnippet != "" {
 			st.PrimaryAction = ConnectAction{
 				Kind:     ActionCopySnippet,
 				LabelKey: "client.action.copy_command",

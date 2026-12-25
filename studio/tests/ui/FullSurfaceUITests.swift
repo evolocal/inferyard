@@ -227,10 +227,14 @@ final class FullSurfaceUITests: StudioUITestCase {
         }
 
         if clickOptionalButton("接入客户端", timeout: 8) {
-            expectText("接入客户端与 Agent", timeout: 10)
-            if !clickOptionalButton("关闭", timeout: 5) {
-                sendKey(app, .escape)
+            expectText("客户端", timeout: 10)
+            wait("Clients page shows installed or available apps", timeout: 10) {
+                self.anyTextContains("已安装")
+                    || self.anyTextContains("未安装")
+                    || self.anyTextContains("尚未启动模型")
+                    || self.anyTextContains("本地网关")
             }
+            navigateSidebar("服务", workspace: "推理工作区")
         }
     }
 

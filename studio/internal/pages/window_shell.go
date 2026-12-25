@@ -67,12 +67,13 @@ type navItem struct {
 var (
 	navigation = []navItem{
 		{"overview", "nav.overview", remixicon.Star}, {"services", "nav.services", remixicon.Server},
-		{"models", "nav.models", remixicon.Box}, {"engines", "nav.engines", remixicon.Cpu},
+		{"clients", "nav.clients", remixicon.Link}, {"models", "nav.models", remixicon.Box},
+		{"engines", "nav.engines", remixicon.Cpu},
 		{"benchmarks", "nav.benchmarks", remixicon.Play}, {"optimize", "nav.optimize", remixicon.SlidersHorizontal},
 		{"reports", "nav.reports", remixicon.FileText}, {"leaderboard", "shell.nav.leaderboard", remixicon.Globe},
 	}
-	inferenceNavigation = navigation[:4]
-	benchmarkNavigation = navigation[4:]
+	inferenceNavigation = navigation[:5]
+	benchmarkNavigation = navigation[5:]
 )
 
 // --- Workspace Mode & Navigation ---
@@ -108,7 +109,7 @@ func (s *viewState) switchWorkspace(ws string) {
 		target = pick(slices.Contains([]string{"benchmarks", "optimize", "reports", "leaderboard"}, p), p, "benchmarks")
 	} else if p := canonicalPageID(s.lastInferencePage); p == "chat" {
 		target = pick(s.hasRunningChatTargets(), p, "overview")
-	} else if slices.Contains([]string{"overview", "services", "models", "engines"}, p) {
+	} else if slices.Contains([]string{"overview", "services", "clients", "models", "engines"}, p) {
 		target = p
 	}
 	s.selectPage(target)
@@ -124,6 +125,10 @@ func (s *viewState) sidebarNavCount(id string) (string, bool) {
 	switch id {
 	case "services":
 		n, live = len(s.activeManagedServices()), true
+	case "clients":
+		if s.clients.checked {
+			n = s.connectedClientsCount()
+		}
 	case "models":
 		n = len(s.activeRegistry().Models)
 	case "engines":
@@ -310,6 +315,8 @@ func (s *viewState) resetActivePage(resolved string) {
 		clearSpeedAndReport()
 	case "services":
 		s.serviceParams.open, s.serviceUsage.open, s.extCheckDialog.open = false, false, false
+	case "clients":
+		s.clients.detailOpen = false
 	case "chat":
 		s.chat.historyOpen, s.chat.paramsOpen, s.chat.autoFollow = false, false, true
 		return
@@ -793,7 +800,7 @@ func (s *viewState) activePageHeader() pageHeaderSpec {
 		"chat": func() pageHeaderSpec {
 			return pick(s.hasRunningChatTargets(), s.chatPageHeader, s.servicesPageHeader)()
 		},
-		"services": s.servicesPageHeader, "models": func() pageHeaderSpec { return s.assetPageHeader("nav.models") },
+		"services": s.servicesPageHeader, "clients": s.clientsPageHeader, "models": func() pageHeaderSpec { return s.assetPageHeader("nav.models") },
 		"engines": func() pageHeaderSpec { return s.assetPageHeader("nav.engines") }, "benchmarks": s.benchmarksPageHeader,
 		"optimize": s.optimizePageHeader, "reports": s.reportsPageHeader, "leaderboard": s.leaderboardPageHeader, "space": s.spacePageHeader,
 		"settings": func() pageHeaderSpec { return pageHeaderSpec{title: tr("nav.settings")} },

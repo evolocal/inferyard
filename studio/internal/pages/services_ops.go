@@ -703,5 +703,5 @@ func (s *viewState) serviceDrawersAndDialogs() {
 	alertDialogScaffold(&s.quitDialog.open, alertDialogSpec{Key: "quit-service-confirm-dialog", Title: tr("services.quit_dialog.title"), WidthSpaces: 135, Body: qBody, Actions: qActs})
 	s.extConnCheckDialog()
 	s.processCloseDialog()
-	s.clientsConnectDialog()
+	s.clientsDetailDrawer()
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/clientconnect"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -143,6 +144,9 @@ type servicesViewState struct {
 	clients                                                                                                                              clientConnectState
 	detectClientsFn                                                                                                                      func(context.Context) []core.ClientStatus
 	applyClientFn                                                                                                                        func(context.Context, string) (core.ClientApplyResult, *core.ApiError)
+	applyClientWithModelFn                                                                                                               func(context.Context, string, string) (core.ClientApplyResult, *core.ApiError)
+	restoreClientFn                                                                                                                      func(context.Context, string) (core.ClientRestoreResult, *core.ApiError)
+	launchClientPlanFn                                                                                                                   func(context.Context, string, clientconnect.LaunchOptions) (core.ClientLaunchPlan, *core.ApiError)
 	launchClientFn                                                                                                                       func([]string) error
 	openExternalFn                                                                                                                       func(string) error
 	gatewayStatus                                                                                                                        core.GatewayStatus
@@ -572,7 +576,7 @@ func (s *viewState) handleEventBusWake(ctx context.Context, cursor uint64) (uint
 // --- Async Work & Task Selection ---
 
 var canonicalPageMap = map[string]string{
-	"overview": "overview", "chat": "chat", "services": "services", "models": "models", "engines": "engines",
+	"overview": "overview", "chat": "chat", "services": "services", "clients": "clients", "apps": "clients", "models": "models", "engines": "engines",
 	"benchmarks": "benchmarks", "optimize": "optimize", "reports": "reports", "leaderboard": "leaderboard", "space": "space", "settings": "settings",
 	"me": "space", "dashboard": "benchmarks", "library": "models", "downloads": "models",
 }
@@ -977,7 +981,7 @@ func (s *viewState) renderContentView(withRecede bool) {
 						return
 					}
 					pageViews := map[string]func(){
-						"services": s.servicesView, "models": s.modelsPageView, "engines": s.enginesPageView,
+						"services": s.servicesView, "clients": s.clientsPageView, "models": s.modelsPageView, "engines": s.enginesPageView,
 						"optimize": s.optimizeView, "reports": s.reportsView, "leaderboard": s.leaderboardView, "space": s.spaceView, "settings": s.settingsView,
 					}
 					if fn := pageViews[page]; fn != nil {
@@ -1428,7 +1432,7 @@ func (s *viewState) engineVerifyVisible() bool {
 	switch canonicalPageID(s.selected) {
 	case "overview", "models", "engines", "optimize":
 		return true
-	case "services":
+	case "services", "clients":
 		return s.serviceParams.open || s.standalone.drawerOpen || hasUnverifiedLocalEngine(s.registry, s.checks)
 	case "benchmarks":
 		return s.task.stage == "prepare_candidate" || (s.progress != nil && !s.progress.DefaultScopeComplete &&
@@ -1570,7 +1574,7 @@ func (s *viewState) applyRefreshNodeAndProgress(b refreshBatch, mask refreshMask
 	s.applyEnvironmentState(b.envState)
 }
 func (s *viewState) pageNeedsDiscovery() bool {
-	return slices.Contains([]string{"services", "benchmarks", "chat", "models", "engines"}, canonicalPageID(s.selected))
+	return slices.Contains([]string{"services", "clients", "benchmarks", "chat", "models", "engines"}, canonicalPageID(s.selected))
 }
 func (s *viewState) syncDiscoveryForReadyCLI(ready core.Readiness) {
 	emitIf(emptyText(ready.CLI.Path)+"|"+emptyText(ready.CLI.Version)+"|"+ready.CLI.Status != s.discoveryCLI, func() {
