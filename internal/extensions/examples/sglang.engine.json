@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "id": "sglang",
+  "aliases": [
+    "sglang-server"
+  ],
+  "display_name": "SGLang",
+  "description": "Structured Generation Language (SGLang) local LLM serving runtime",
+  "homepage_url": "https://github.com/sgl-project/sglang",
+  "releases_url": "https://github.com/sgl-project/sglang/releases",
+  "primary_format": "directory",
+  "model_formats": [
+    "directory"
+  ],
+  "platforms": {
+    "linux": [
+      "cuda"
+    ]
+  },
+  "capabilities": {
+    "directory_model": true,
+    "supports_live_queue": true,
+    "supports_context_speed": true,
+    "uses_local_context_speed": true,
+    "supports_extra_args": true,
+    "supports_formal_extra_args": true,
+    "supports_formal_benchmark": true,
+    "supports_param_tuning": true,
+    "supports_context_tuning": true,
+    "supports_service_reuse": true,
+    "offline_hub_env": true
+  },
+  "protocol": {
+    "default_adapter_id": "local_openai_v1",
+    "formal_adapter_id": "local_openai_v1",
+    "health": {
+      "path": "/health",
+      "allow_models_fallback": true,
+      "status_endpoint": "/get_server_info",
+      "unload_timeout_ms": 2000
+    },
+    "version_path": "/get_server_info",
+    "queue": {
+      "prometheus_path": "/metrics",
+      "metric_prefixes": [
+        "sglang:"
+      ]
+    },
+    "reasoning": "chat_template_thinking",
+    "serve_binary_hint": "sglang"
+  },
+  "detection": {
+    "serve_binary_names": [
+      "sglang"
+    ],
+    "python_site_markers": [
+      "sglang/launch_server.py"
+    ],
+    "python_entrypoint_modules": [
+      "sglang.launch_server"
+    ],
+    "allows_positional_model": false,
+    "command_preview_prefix": [
+      "python",
+      "-m",
+      "sglang.launch_server"
+    ]
+  },
+  "hardware": {
+    "min_vram_mib": 8192,
+    "default_backend": "cuda"
+  },
+  "launch_args": [
+    "-m",
+    "sglang.launch_server",
+    "--model-path",
+    "{model_path}",
+    "--served-model-name",
+    "{served_model}",
+    "--context-length",
+    "{context_size}",
+    "--host",
+    "{host}",
+    "--port",
+    "{port}"
+  ],
+  "standalone_args": [
+    "-m",
+    "sglang.launch_server",
+    "--model-path",
+    "{model_path}",
+    "--context-length",
+    "{context_size}"
+  ],
+  "context_flags": [
+    "--context-length"
+  ],
+  "model_option_flags": [
+    "--model-path"
+  ],
+  "default_env": {
+    "HF_HUB_OFFLINE": "1",
+    "SGLANG_DISABLE_TELEMETRY": "1"
+  },
+  "http_observed": {
+    "context_size": {
+      "endpoint": "/get_server_info",
+      "path": "model_info.context_length",
+      "source": "http_sglang_info"
+    },
+    "tp_size": {
+      "endpoint": "/get_server_info",
+      "path": "tp_size",
+      "source": "http_sglang_info"
+    },
+    "mem_fraction_static": {
+      "endpoint": "/get_server_info",
+      "path": "mem_fraction_static",
+      "source": "http_sglang_info"
+    }
+  },
+  "log_observed": {
+    "context_size": {
+      "pattern": "(?i)\\bcontext_len(?:gth)?\\s*[=:]\\s*(\\d+)",
+      "source": "startup_log"
+    },
+    "mem_fraction_static": {
+      "pattern": "(?i)\\bmem_fraction_static\\s*[=:]\\s*([0-9]+(?:\\.[0-9]+)?)",
+      "source": "startup_log"
+    },
+    "tp_size": {
+      "pattern": "(?i)\\btp_size\\s*[=:]\\s*(\\d+)",
+      "source": "startup_log"
+    },
+    "kv_cache_dtype": {
+      "pattern": "(?i)\\bkv_cache_dtype\\s*[=:]\\s*['\"]?([A-Za-z0-9_.-]+)['\"]?",
+      "source": "startup_log"
+    }
+  }
+}

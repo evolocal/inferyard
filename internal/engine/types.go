@@ -1,17 +1,17 @@
-// Package engine defines the contract and static built-in table for local
-// inference engine drivers.
+// Package engine defines the contract and driver registry for local inference engines.
 package engine
 
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
-// ReasoningStyle declares how an engine expects thinking/reasoning toggles on
-// OpenAI-compatible chat completion requests.
+// ReasoningStyle declares thinking/reasoning toggle styles on OpenAI chat requests.
 type ReasoningStyle string
 
 const (
@@ -47,8 +47,7 @@ type Metadata struct {
 	BackendDisplayNames map[string]string   // optional backend -> display name override (e.g. metal -> vllm-metal)
 }
 
-// Capabilities declares opt-in runtime and lifecycle behaviors so callers
-// dispatch by capability rather than hardcoding engine names.
+// Capabilities declares opt-in runtime and lifecycle behaviors for driver dispatch.
 type Capabilities struct {
 	DirectoryModel           bool
 	RequiresRuntimeConfig    bool // e.g. strata-*.json config file
@@ -109,13 +108,11 @@ type ProtocolSpec struct {
 
 // ObservedParam captures one runtime-observed startup parameter and its provenance.
 type ObservedParam struct {
-	Value  string
-	Source string
-	Full   bool // true when gpu_layers offloaded N/N (all layers on GPU)
+	Value, Source string
+	Full          bool // true when gpu_layers offloaded N/N (all layers on GPU)
 }
 
-// RequestedParamsInput carries engine config, CLI args, and expected context
-// for driver-owned requested startup parameter extraction.
+// RequestedParamsInput carries inputs for driver-owned requested parameter extraction.
 type RequestedParamsInput struct {
 	EngineConfig map[string]any
 	Args         []string
@@ -123,15 +120,12 @@ type RequestedParamsInput struct {
 	HasCtx       bool
 }
 
-// HTTPObservedInput carries captured HTTP capability endpoints for driver-owned
-// observed parameter extraction.
+// HTTPObservedInput carries captured HTTP endpoints for observed parameter extraction.
 type HTTPObservedInput struct {
-	EngineConfig map[string]any
-	Endpoints    map[string]any
+	EngineConfig, Endpoints map[string]any
 }
 
-// LogObservedInput carries captured server startup logs for driver-owned
-// observed parameter extraction.
+// LogObservedInput carries captured startup logs for observed parameter extraction.
 type LogObservedInput struct {
 	RawLog   string
 	HasDraft bool
@@ -156,6 +150,27 @@ type LaunchArgRequest struct {
 	UseMLXVLM          bool     // mlx-lm vision server mode
 	HasMTP             bool     // ninfer MTP container flag
 	VLLMEager          bool     // vLLM enforce-eager mode
+}
+
+// CommonLaunchSpec holds the engine-agnostic launch inputs shared across drivers.
+type CommonLaunchSpec struct {
+	Executable, WorkingDirectory, ModelPath, ServedModel string
+	ContextSize                                          int
+	NetworkArgs                                          []string
+	System, Backend                                      string
+	Standalone                                           bool
+	RuntimeConfig                                        string
+}
+
+// CommonSpec extracts the engine-agnostic launch inputs from r.
+func (r LaunchArgRequest) CommonSpec() CommonLaunchSpec {
+	return CommonLaunchSpec{
+		Executable: r.Executable, WorkingDirectory: r.WorkingDirectory,
+		ModelPath: r.ModelPath, ServedModel: r.ServedModel,
+		ContextSize: r.ContextSize, NetworkArgs: slices.Clone(r.NetworkArgs),
+		System: r.System, Backend: r.Backend,
+		Standalone: r.Standalone, RuntimeConfig: r.RuntimeConfig,
+	}
 }
 
 // UpdateStrategy identifies how an engine is upgraded by CLI / Studio.
@@ -222,10 +237,10 @@ type DetectionSpec struct {
 	PythonSiteMarkers       []string            // relative paths under site-packages
 	PythonEntrypointModules []string            // python -m <module> entrypoints
 	RewrittenProcessTitles  []string            // setproctitle binary aliases (e.g. omlx-server)
-	AllowsPositionalModel   bool     // accepts positional <model> argument
-	CommandPreviewPrefix    []string // tokens preceding model/flags in copy-paste previews
-	PreviewGPULayersFlag    string   // optional standalone CLI flag for GPU layers (e.g. "--n-gpu-layers")
-	PreviewThreadsFlag      string   // optional standalone CLI flag for CPU threads (e.g. "--threads")
+	AllowsPositionalModel   bool                // accepts positional <model> argument
+	CommandPreviewPrefix    []string            // tokens preceding model/flags in copy-paste previews
+	PreviewGPULayersFlag    string              // optional standalone CLI flag for GPU layers (e.g. "--n-gpu-layers")
+	PreviewThreadsFlag      string              // optional standalone CLI flag for CPU threads (e.g. "--threads")
 }
 
 // HardwareSpec declares hardware/platform constraints owned by one engine driver.
@@ -239,33 +254,27 @@ type HardwareSpec struct {
 	DefaultBackend         string
 }
 
-// DetectionSpecProvider exposes a driver's installation and process detection metadata.
-type DetectionSpecProvider interface {
-	DetectionSpec() DetectionSpec
+// Optional driver capability interfaces.
+type DetectionSpecProvider interface{ DetectionSpec() DetectionSpec }
+type HardwareSpecProvider interface{ HardwareSpec() HardwareSpec }
+type EnvHookProvider interface{ DefaultLaunchEnv() map[string]string }
+type GracefulUnloader interface {
+	UnloadBeforeStop(ctx context.Context, endpoint string) error
 }
-
-// HardwareSpecProvider exposes a driver's hardware/platform requirements.
-type HardwareSpecProvider interface {
-	HardwareSpec() HardwareSpec
+type StartupParamMatcher interface {
+	MatchStartupParam(key, requested string, observed ObservedParam) (matched bool, handled bool)
 }
+type UpdateStrategyProvider interface{ UpdateSpec() UpdateSpec }
+type TuningSpecProvider interface{ TuningSpec() TuningSpec }
+type AutoTuneSpecProvider interface{ AutoTuneSpec() AutoTuneSpec }
 
-// Driver is the core lifecycle contract implemented by every built-in engine driver.
+// Driver is the core lifecycle contract implemented by every engine driver.
 type Driver interface {
 	ID() string
 	Aliases() []string
 	Meta() Metadata
 	Capabilities() Capabilities
 	Protocol() ProtocolSpec
-}
-
-// EnvHookProvider is implemented by drivers that inject default process env vars.
-type EnvHookProvider interface {
-	DefaultLaunchEnv() map[string]string
-}
-
-// GracefulUnloader is implemented by drivers supporting HTTP unload before SIGTERM.
-type GracefulUnloader interface {
-	UnloadBeforeStop(ctx context.Context, endpoint string) error
 }
 
 // StartupEvidenceParser owns wire-level CLI flag tables, HTTP endpoint parsers,
@@ -276,11 +285,6 @@ type StartupEvidenceParser interface {
 	ExtractLogObservedParams(in LogObservedInput) map[string]ObservedParam
 }
 
-// StartupParamMatcher applies engine-specific startup parameter verification tolerances.
-type StartupParamMatcher interface {
-	MatchStartupParam(key, requested string, observed ObservedParam) (matched bool, handled bool)
-}
-
 // LaunchArgBuilder owns startup argv assembly and context/model CLI flag declarations.
 type LaunchArgBuilder interface {
 	BuildLaunchArgs(req LaunchArgRequest) ([]string, error)
@@ -288,34 +292,14 @@ type LaunchArgBuilder interface {
 	ModelOptionFlags() []string
 }
 
-// UpdateStrategyProvider exposes a driver's authoritative upgrade specification.
-type UpdateStrategyProvider interface {
-	UpdateSpec() UpdateSpec
-}
-
-// TuningSpecProvider exposes a driver's Studio UI tuning metadata.
-type TuningSpecProvider interface {
-	TuningSpec() TuningSpec
-}
-
-// AutoTuneSpecProvider exposes a driver's declarative native auto-tuning specification.
-type AutoTuneSpecProvider interface {
-	AutoTuneSpec() AutoTuneSpec
-}
-
-// canonicalIDPattern matches the cross-repo canonical engine identifier contract
-// (lowercase ASCII, 1..40 chars).
+// canonicalIDPattern matches the canonical engine ID contract (lowercase ASCII, 1..40 chars).
 var canonicalIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
 
 // NormalizeID trims and lowercases an engine family or alias identifier.
-func NormalizeID(raw string) string {
-	return strings.ToLower(strings.TrimSpace(raw))
-}
+func NormalizeID(raw string) string { return strings.ToLower(strings.TrimSpace(raw)) }
 
 // IsValidCanonicalID reports whether id conforms to the canonical engine ID contract.
-func IsValidCanonicalID(id string) bool {
-	return canonicalIDPattern.MatchString(id)
-}
+func IsValidCanonicalID(id string) bool { return canonicalIDPattern.MatchString(id) }
 
 // ValidateDriver checks structural invariants of a driver definition.
 func ValidateDriver(d Driver) error {
@@ -355,86 +339,151 @@ func As[T any](d Driver) (T, bool) {
 	return v, ok
 }
 
-// Static compile-time table of all built-in engine drivers.
+type driverTable struct {
+	byID, byAlias          map[string]Driver
+	sortedIDs, externalIDs []string
+	all                    []Driver
+}
+
 var (
 	builtinDrivers = []Driver{
-		&llamaCppDriver{},
-		&mlxLMDriver{},
-		&vllmDriver{},
-		&omlxDriver{},
-		&splashDriver{},
-		polystrataDriver,
-		strataDriver,
-		&ninferDriver{},
+		&llamaCppDriver{}, &mlxLMDriver{}, &vllmDriver{}, &omlxDriver{},
+		&splashDriver{}, polystrataDriver, strataDriver, &ninferDriver{},
 	}
-	driversByID    map[string]Driver
-	driversByAlias map[string]Driver
-	sortedIDs      []string
+	builtinByID, builtinByAlias map[string]Driver
+	builtinTable                *driverTable
+	activeDrivers               atomic.Pointer[driverTable]
 )
 
 func init() {
-	driversByID = make(map[string]Driver, len(builtinDrivers))
-	driversByAlias = make(map[string]Driver, len(builtinDrivers))
-	sortedIDs = make([]string, 0, len(builtinDrivers))
+	builtinByID = make(map[string]Driver, len(builtinDrivers))
+	builtinByAlias = make(map[string]Driver, len(builtinDrivers))
+	sorted := make([]string, 0, len(builtinDrivers))
 	for _, d := range builtinDrivers {
-		id := d.ID()
-		driversByID[id] = d
-		sortedIDs = append(sortedIDs, id)
+		builtinByID[d.ID()] = d
+		sorted = append(sorted, d.ID())
 		for _, alias := range d.Aliases() {
-			driversByAlias[NormalizeID(alias)] = d
+			builtinByAlias[NormalizeID(alias)] = d
 		}
 	}
-	slices.Sort(sortedIDs)
+	slices.Sort(sorted)
+	builtinTable = &driverTable{byID: builtinByID, byAlias: builtinByAlias, sortedIDs: sorted, all: slices.Clone(builtinDrivers)}
+	activeDrivers.Store(builtinTable)
 }
+
+// SetExternalDrivers validates and registers external drivers alongside built-ins
+// as an immutable snapshot. Passing nil or empty restores built-ins only.
+func SetExternalDrivers(drivers []Driver) []error {
+	if len(drivers) == 0 {
+		activeDrivers.Store(builtinTable)
+		return nil
+	}
+	byID, byAlias := maps.Clone(builtinByID), maps.Clone(builtinByAlias)
+	var accepted []Driver
+	var errs []error
+	for _, d := range drivers {
+		if err := ValidateDriver(d); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := checkDriverConflict(d, byID, byAlias); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		byID[d.ID()] = d
+		for _, alias := range d.Aliases() {
+			byAlias[NormalizeID(alias)] = d
+		}
+		accepted = append(accepted, d)
+	}
+	if len(accepted) == 0 {
+		activeDrivers.Store(builtinTable)
+		return errs
+	}
+	slices.SortFunc(accepted, func(a, b Driver) int { return strings.Compare(a.ID(), b.ID()) })
+	extIDs := make([]string, len(accepted))
+	for i, d := range accepted {
+		extIDs[i] = d.ID()
+	}
+	sorted := append(slices.Clone(builtinTable.sortedIDs), extIDs...)
+	slices.Sort(sorted)
+	activeDrivers.Store(&driverTable{
+		byID: byID, byAlias: byAlias, sortedIDs: sorted, externalIDs: extIDs,
+		all: append(slices.Clone(builtinDrivers), accepted...),
+	})
+	return errs
+}
+
+func checkDriverConflict(d Driver, byID, byAlias map[string]Driver) error {
+	id := d.ID()
+	if _, ok := byID[id]; ok {
+		return fmt.Errorf("engine: external driver id %q conflicts with existing driver", id)
+	}
+	if prev, ok := byAlias[id]; ok {
+		return fmt.Errorf("engine: external driver id %q conflicts with alias of %q", id, prev.ID())
+	}
+	for _, alias := range d.Aliases() {
+		norm := NormalizeID(alias)
+		if prev, ok := byID[norm]; ok {
+			return fmt.Errorf("engine: external driver %q alias %q conflicts with driver id %q", id, alias, prev.ID())
+		}
+		if prev, ok := byAlias[norm]; ok {
+			return fmt.Errorf("engine: external driver %q alias %q conflicts with alias of %q", id, alias, prev.ID())
+		}
+	}
+	return nil
+}
+
+// IsBuiltin reports whether idOrAlias resolves to a built-in driver.
+func IsBuiltin(idOrAlias string) bool {
+	norm := NormalizeID(idOrAlias)
+	_, okID := builtinByID[norm]
+	_, okAlias := builtinByAlias[norm]
+	return okID || okAlias
+}
+
+// ExternalIDs returns a sorted snapshot of registered external canonical driver IDs.
+func ExternalIDs() []string { return slices.Clone(activeDrivers.Load().externalIDs) }
 
 // Get returns the driver matching exact canonical ID (after trim/lowercase).
 func Get(id string) (Driver, bool) {
-	d, ok := driversByID[NormalizeID(id)]
+	d, ok := activeDrivers.Load().byID[NormalizeID(id)]
 	return d, ok
 }
 
 // Lookup resolves either a canonical ID or a compatibility alias.
 func Lookup(idOrAlias string) (Driver, bool) {
-	norm := NormalizeID(idOrAlias)
-	if d, ok := driversByID[norm]; ok {
+	t, norm := activeDrivers.Load(), NormalizeID(idOrAlias)
+	if d, ok := t.byID[norm]; ok {
 		return d, true
 	}
-	d, ok := driversByAlias[norm]
+	d, ok := t.byAlias[norm]
 	return d, ok
 }
 
-// Has reports whether id is a canonical built-in driver ID.
-func Has(id string) bool {
-	_, ok := Get(id)
-	return ok
-}
+// Has reports whether id is a registered canonical driver ID.
+func Has(id string) bool { _, ok := Get(id); return ok }
 
-// IDs returns a sorted snapshot of canonical built-in driver IDs.
-func IDs() []string {
-	return slices.Clone(sortedIDs)
-}
+// IDs returns a sorted snapshot of registered canonical driver IDs.
+func IDs() []string { return slices.Clone(activeDrivers.Load().sortedIDs) }
 
-// All returns all built-in drivers in deterministic order.
-func All() []Driver {
-	return slices.Clone(builtinDrivers)
-}
+// All returns all registered drivers (built-ins in baseline order, then external sorted by ID).
+func All() []Driver { return slices.Clone(activeDrivers.Load().all) }
 
 // CapabilitiesOf returns the capabilities of the driver matching idOrAlias.
 func CapabilitiesOf(idOrAlias string) (Capabilities, bool) {
-	d, ok := Lookup(idOrAlias)
-	if !ok {
-		return Capabilities{}, false
+	if d, ok := Lookup(idOrAlias); ok {
+		return d.Capabilities(), true
 	}
-	return d.Capabilities(), true
+	return Capabilities{}, false
 }
 
 // ProtocolOf returns the protocol specification of the driver matching idOrAlias.
 func ProtocolOf(idOrAlias string) (ProtocolSpec, bool) {
-	d, ok := Lookup(idOrAlias)
-	if !ok {
-		return ProtocolSpec{}, false
+	if d, ok := Lookup(idOrAlias); ok {
+		return d.Protocol(), true
 	}
-	return d.Protocol(), true
+	return ProtocolSpec{}, false
 }
 
 func offlineHubEnv() map[string]string {

@@ -350,6 +350,16 @@ func TestQualityRoundingUTF16NotesVisibilityAndHardwareBackfill(t *testing.T) {
 	if _, err := ProjectStudioRun(roundDir, StudioRunInput{Diagnostic: true}, ProjectOptions{}); err == nil || !strings.Contains(err.Error(), "diagnostic_run_not_eligible") {
 		t.Fatalf("expected diagnostic_run_not_eligible, got %v", err)
 	}
+	if _, err := ProjectStudioRun(roundDir, StudioRunInput{
+		Model: "model-qwen3-0.6b-q8", BundleLabel: "ext:echo-demo · 1.0.0", EngineFamily: "llama-cpp", EngineBackend: "metal",
+	}, ProjectOptions{}); err == nil || !strings.Contains(err.Error(), "external_extension_not_submittable") {
+		t.Fatalf("expected external_extension_not_submittable for ext suite, got %v", err)
+	}
+	if _, err := ProjectStudioRun(roundDir, StudioRunInput{
+		Model: "model-qwen3-0.6b-q8", BundleLabel: "zh-smoke · 3.1.0", ScorerVersion: "ext:judge@1.0.0", EngineFamily: "llama-cpp", EngineBackend: "metal",
+	}, ProjectOptions{}); err == nil || !strings.Contains(err.Error(), "external_extension_not_submittable") {
+		t.Fatalf("expected external_extension_not_submittable for ext scorer, got %v", err)
+	}
 
 	// Hardware label integrated chip dedup vs discrete GPU + observations.jsonl backfill.
 	mem64 := int64(64) << 30

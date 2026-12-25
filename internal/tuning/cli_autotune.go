@@ -116,8 +116,13 @@ func registerCLITuneStrategy(family string, strat cliTuneStrategy) {
 
 func lookupCLITuneStrategy(family string) (string, cliTuneStrategy, bool) {
 	fam := engine.CanonicalID(family)
-	strat, ok := cliTuneStrategies[fam]
-	return fam, strat, ok
+	if strat, ok := cliTuneStrategies[fam]; ok {
+		return fam, strat, true
+	}
+	if strat, ok := lookupExternalTuneStrategy(fam); ok {
+		return fam, strat, true
+	}
+	return fam, nil, false
 }
 
 // PlanCLITune builds a model-aware and goal-aware CLI auto-tune plan without booting the engine.
@@ -213,8 +218,9 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 		budgetDeadline = startTime.Add(time.Duration(req.Options.Minutes * float64(time.Minute)))
 	}
 
+	adaptive, isAdaptive := asAdaptiveTuneStrategy(strat)
 	totalSteps := 1 + len(plannedArms)
-	if mode == "thorough" && len(plannedArms) > 0 {
+	if mode == "thorough" && (len(plannedArms) > 0 || isAdaptive) {
 		totalSteps++ // ABBA confirmation
 	}
 	completedSteps := 0
@@ -279,45 +285,52 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 	bestGainVal = &zeroGain
 	emit("baseline", "baseline", fmt.Sprintf("baseline %.2f tok/s", baseRes.DecodeTokS))
 
-	// Step 2: Evaluate each candidate arm.
+	// Step 2: Evaluate each candidate arm (plus optional adaptive iterations).
 	var evaluated []cliEvaluatedArm
 	armErrors := map[string]string{}
 	armsAttempted := 0
 	armsFailed := 0
 	budgetExhausted := false
+	var observations []ExternalTuneObservation
+	if isAdaptive {
+		observations = append(observations, buildExternalObservation("baseline", nil, "exact", baseRes, ""))
+	}
 
-	for _, planned := range plannedArms {
-		if ctx.Err() != nil {
-			return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
-		}
-		if !budgetDeadline.IsZero() && time.Now().After(budgetDeadline) {
-			budgetExhausted = true
-			break
-		}
+	evalArm := func(planned cliPlannedArm) (cancelled bool) {
 		armsAttempted++
 		armName := planned.Arm.Name
 		emit("evaluating", armName, "testing "+armName)
 		armFlags := plannedArmFlags(planned)
 		candRes, candErr := probe(ctx, req, armName, armFlags, pairsPerProbe)
 		if ctx.Err() != nil || errors.Is(candErr, context.Canceled) {
-			return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
+			return true
 		}
 		completedSteps++
 		if candErr != nil {
 			armsFailed++
-			armErrors[armName] = redaction.RedactSensitiveText(candErr.Error())
+			errMsg := redaction.RedactSensitiveText(candErr.Error())
+			armErrors[armName] = errMsg
+			if isAdaptive {
+				observations = append(observations, buildExternalObservation(armName, armFlags, planned.Arm.AnswerClass, CLITuneProbeResult{}, errMsg))
+			}
 			emit("evaluating", armName, "arm skipped (probe failed)")
-			continue
+			return false
 		}
 		candRes = normalizeCLIProbeResult(candRes, pairsPerProbe)
 		if !isFinite(candRes.DecodeTokS) || candRes.DecodeTokS <= 0 {
 			armsFailed++
 			armErrors[armName] = "non-positive decode throughput"
+			if isAdaptive {
+				observations = append(observations, buildExternalObservation(armName, armFlags, planned.Arm.AnswerClass, candRes, "non-positive decode throughput"))
+			}
 			emit("evaluating", armName, "arm skipped (invalid throughput)")
-			continue
+			return false
 		}
 		ev := evaluateCLIArm(armName, armFlags, planned.Arm.AnswerClass, baseRes, candRes, use, roomGoal)
 		evaluated = append(evaluated, ev)
+		if isAdaptive {
+			observations = append(observations, buildExternalObservation(armName, armFlags, planned.Arm.AnswerClass, candRes, ""))
+		}
 		if ev.scoreGainPct > *bestGainVal {
 			g := ev.scoreGainPct
 			bestGainVal = &g
@@ -327,9 +340,66 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 			bestTokSVal = &t
 		}
 		emit("evaluating", armName, fmt.Sprintf("%s: %.2f tok/s (%+.1f%%)", armName, candRes.DecodeTokS, ev.scoreGainPct))
+		return false
 	}
 
-	if len(plannedArms) > 0 && armsAttempted > 0 && len(evaluated) == 0 && armsFailed > 0 {
+	for _, planned := range plannedArms {
+		if ctx.Err() != nil {
+			return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
+		}
+		if !budgetDeadline.IsZero() && time.Now().After(budgetDeadline) {
+			budgetExhausted = true
+			break
+		}
+		if evalArm(planned) {
+			return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
+		}
+	}
+
+	if isAdaptive && !budgetExhausted {
+		for iter := range maxAdaptiveTuneArms {
+			if ctx.Err() != nil {
+				return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
+			}
+			if !budgetDeadline.IsZero() && time.Now().After(budgetDeadline) {
+				budgetExhausted = true
+				break
+			}
+			nextArm, more, suggestErr := adaptive.SuggestNextArm(ctx, req, cloneExternalObservations(observations))
+			if ctx.Err() != nil || errors.Is(suggestErr, context.Canceled) {
+				return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
+			}
+			if suggestErr != nil {
+				msg := redaction.RedactSensitiveText(suggestErr.Error())
+				armErrors["adaptive_suggest"] = msg
+				if len(evaluated) == 0 {
+					emit("done", "", msg)
+					return AutoTuneResult{
+						Outcome:   "failed",
+						Supported: true,
+						ErrorCode: famSlug + "_tune_suggest_failed",
+						Message:   msg,
+						RawResult: map[string]any{
+							"mode":       mode,
+							"goal":       goal,
+							"use":        use,
+							"arm_errors": armErrors,
+						},
+					}, suggestErr
+				}
+				break
+			}
+			if !more || nextArm == nil {
+				break
+			}
+			totalSteps++
+			if evalArm(externalArmToPlanned(*nextArm, iter+1)) {
+				return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
+			}
+		}
+	}
+
+	if armsAttempted > 0 && len(evaluated) == 0 && armsFailed > 0 {
 		allErr := fmt.Errorf("all %d candidate %s tune arms failed", armsFailed, displayName)
 		rawSummary := map[string]any{
 			"mode":             mode,

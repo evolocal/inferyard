@@ -12,6 +12,7 @@ import (
 	"inferyard/internal/cleanup"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/embedded"
+	"inferyard/internal/extensions"
 	"inferyard/internal/fileio"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/platforms"
@@ -468,6 +469,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	}
 	s.updater, s.engineUpdater = newUpdateManager(s, o.Update), newEngineUpdateManager(s, o.EngineUpdate)
 	s.chat = &chatStore{service: s, hasDB: strings.TrimSpace(o.SettingsPath) != "", client: &http.Client{Transport: &http.Transport{IdleConnTimeout: chatDefaultClientIdle}}}
+	s.reloadExtensions()
 	if s.nodes, err = newNodeManager(s, o.RemoteHub); err != nil {
 		_ = localOwner.disconnect(ctx, false)
 		cancel()
@@ -1181,7 +1183,21 @@ func (s *Service) launchDeviceRefresh(withAssets bool) *ApiError {
 	}()
 	return nil
 }
-func (s *Service) RefreshDevice() *ApiError { return s.launchDeviceRefresh(false) }
+func (s *Service) reloadExtensions() {
+	if s == nil {
+		return
+	}
+	extDir := ""
+	if strings.TrimSpace(os.Getenv(extensions.EnvExtDir)) == "" && strings.TrimSpace(s.settingsPath) != "" {
+		extDir = filepath.Join(filepath.Dir(s.settingsPath), "extensions")
+	}
+	_, _ = extensions.Reload(extDir)
+}
+
+func (s *Service) RefreshDevice() *ApiError {
+	s.reloadExtensions()
+	return s.launchDeviceRefresh(false)
+}
 func (s *Service) refreshDeviceAndAssets() {
 	if scanAssetsStubbed || inspectDeviceStubbed {
 		_ = s.RefreshDevice()

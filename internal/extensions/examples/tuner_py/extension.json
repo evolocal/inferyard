@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "ext-tuner-demo",
+  "source_id": "ext_tuner_demo",
+  "version": "1.0.0",
+  "display_name": "Demo Adaptive Tuner",
+  "engines": [
+    "sglang"
+  ],
+  "command": "python3",
+  "args": [
+    "tuner.py"
+  ],
+  "adaptive": true
+}
