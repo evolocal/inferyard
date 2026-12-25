@@ -171,7 +171,7 @@ func deviceHardwareSpecGrid(hw deviceObject) {
 		return
 	}
 	host := ui.Box().Style(fillMin0)
-	w, lblSize := containerWidth(host, 0), currentTheme().Rem(.84)
+	w, lblSize := containerWidth(host, 0), t.Type.ShellLabel
 	cols := pick(w >= 620, 4, pick(w >= 340, 2, 1))
 	type specCell struct {
 		item hardwareSpecItem
@@ -551,8 +551,8 @@ func (s *viewState) appearanceSettingRows() {
 				innerW, labelEl := containerWidth(item, estTileW)-t.Space.Rel.Tight*2, ui.Element{}
 				item.Children(func() {
 					vStack(t.Space.Rel.Tight, func() {
-						accent := design.AccentFor()
-						ui.Box().Style(wFill, style.Height(72), style.Radius(6)).Draw(func(p *ui.Painter, r ui.Rect) { drawThemePreview(p, r, opt.value, accent, t.Color.BorderDefault) })
+						accent, prevRad := design.AccentFor(), design.ConcentricRadius(t.Radius.Floating, t.Space.Inset.NestedY)
+						ui.Box().Style(wFill, style.Height(72), style.Radius(prevRad)).Draw(func(p *ui.Painter, r ui.Rect) { drawThemePreview(p, r, opt.value, accent, t.Color.BorderDefault) })
 						hRow(t.Space.Rel.Tight, func() {
 							fg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary)
 							emitIf(!(innerW > 0 && innerW < 115), func() { svgGlyph(opt.icon, 14, fg) })
@@ -584,10 +584,10 @@ func (s *viewState) appearanceSettingRows() {
 				ui.RadioGroup(func() {
 					for _, cand := range design.AllAccentSpecs() {
 						active, swatch, label := cand.ID == selAccent, pick(dark, cand.Dark.Accent, cand.Light.Accent), tr(cand.LabelKey)
-						ring := ui.RadioBase(chosenSig, cand.ID).Key("accent-"+cand.ID).Style(style.Width(30), style.Height(30), style.Radius(t.Radius.Full), centerXY, style.BorderWidth(2),
+						ring := ui.RadioBase(chosenSig, cand.ID).Key("accent-"+cand.ID).Style(style.Width(t.Control.MD), style.Height(t.Control.MD), style.Radius(t.Radius.Full), centerXY, style.BorderWidth(2),
 							pick(active, style.Of(style.BorderColor(swatch), style.Background(t.Color.Surface)), style.Of(style.BorderColor(style.Transparent), style.Hover(style.BorderColor(t.Color.BorderStrong))))).Label(label)
 						ring.Children(func() {
-							ui.Box().Style(style.Width(22), style.Height(22), style.Radius(t.Radius.Full), style.Background(swatch), border1(rim))
+							ui.Box().Style(style.Width(t.Control.XS), style.Height(t.Control.XS), style.Radius(t.Radius.Full), style.Background(swatch), border1(rim))
 						})
 						design.Tooltip(ring, label)
 					}
@@ -647,17 +647,17 @@ func drawThemePreview(p *ui.Painter, r ui.Rect, mode, accent string, frameBorder
 	}
 	if m := normalizeThemeMode(mode); m == core.ThemeLight || m == core.ThemeDark {
 		pal := pick(m == core.ThemeLight, lightPal, darkPal)
-		p.Clip(inner, 5, func() { drawMock(pal) })
+		p.Clip(inner, 4, func() { drawMock(pal) })
 		frameBorder = pal.Border
 	} else {
 		mid := r.W / 2
-		p.Clip(inner, 5, func() {
+		p.Clip(inner, 4, func() {
 			p.Clip(ui.Rect{X: inner.X, Y: inner.Y, W: mid - 1, H: inner.H}, 0, func() { drawMock(lightPal) })
 			p.Clip(ui.Rect{X: r.X + mid, Y: inner.Y, W: r.W - mid - 1, H: inner.H}, 0, func() { drawMock(darkPal) })
 			p.Fill(ui.Rect{X: r.X + mid - 0.5, Y: inner.Y, W: 1, H: inner.H}, frameBorder, 0)
 		})
 	}
-	p.Border(r, frameBorder, 1, 6)
+	p.Border(r, frameBorder, 1, 4)
 }
 
 // --- CLI Link ---
@@ -711,6 +711,21 @@ func cliLinkDisplayProfileFile(st core.CLILinkStatus) string {
 	}
 	return target
 }
+func cliLinkStateText(loc string, state core.CLILinkState) string {
+	switch state {
+	case core.CLILinkNotInstalled:
+		return l10n.T(loc, "settings.cli.status.not_installed")
+	case core.CLILinkStaleLink:
+		return l10n.T(loc, "settings.cli.status.stale")
+	case core.CLILinkNotBundled:
+		return l10n.T(loc, "settings.cli.status.missing_release")
+	default:
+		if b, ok := cliLinkBadges[state]; ok && b.key != "" {
+			return l10n.T(loc, b.key)
+		}
+		return l10n.T(loc, "err.operation_failed")
+	}
+}
 func (s *viewState) runCLILinkAction(action func(*core.Service) (core.CLILinkStatus, *core.ApiError)) {
 	if s.service == nil || s.cliLink.busy {
 		return
@@ -722,14 +737,18 @@ func (s *viewState) runCLILinkAction(action func(*core.Service) (core.CLILinkSta
 		s.updateViewIfActive(func() {
 			s.cliLink.busy, s.cliLink.status, s.cliLink.loaded = false, st, true
 			if apiErr != nil {
-				s.enqueueErrorToast(l10n.Tf(loc, "settings.cli.toast.install_failed", "error", cmp.Or(stringDetail(apiErr.Details, "detail"), apiErr.Error())))
+				errText := resolveErrorHeadlineText(apiErr)
+				if msg, ok := humanKnownFor(loc, apiErr.Code); ok {
+					errText = msg
+				}
+				s.enqueueErrorToast(l10n.Tf(loc, "settings.cli.toast.install_failed", "error", cmp.Or(errText, l10n.T(loc, "err.operation_failed"))))
 			} else if st.State == core.CLILinkLinked {
 				f := cliLinkDisplayProfileFile(st)
 				s.enqueueStatusToast(pick(f != "", l10n.Tf(loc, "settings.cli.toast.linked_profile_updated", "file", f), l10n.T(loc, "settings.cli.toast.linked")))
 			} else if st.State == core.CLILinkLinkedNotInPATH {
 				s.enqueueStatusToast(l10n.Tf(loc, "settings.cli.toast.linked_not_in_path", "dir", cliLinkDisplayDir(st.LinkPath)))
 			} else {
-				s.enqueueErrorToast(pick(st.State == core.CLILinkConflict, l10n.Tf(loc, "settings.cli.toast.conflict_remains", "path", cliLinkConflictPath(st)), l10n.Tf(loc, "settings.cli.toast.install_failed", "error", string(st.State))))
+				s.enqueueErrorToast(pick(st.State == core.CLILinkConflict, l10n.Tf(loc, "settings.cli.toast.conflict_remains", "path", cliLinkConflictPath(st)), l10n.Tf(loc, "settings.cli.toast.install_failed", "error", cliLinkStateText(loc, st.State))))
 			}
 		})
 	}()
@@ -784,13 +803,13 @@ func (s *viewState) cliSettingRow() {
 				emitIf(!loading && bMeta.key != "", func() { smBadge(tr(bMeta.key), bMeta.kind, badgeSoft) })
 			})
 			emitIf(desc != "", func() {
-				capTxt(desc, pick(descState != design.StateNeutral, t.State.ForKind(descState), t.Color.FgSecondary), style.Pretty(true))
+				capTxt(desc, pick(descState != design.StateNeutral, t.State.ForKind(descState), t.Color.FgSecondary), style.Pretty(true), style.FontFeatures("tnum"))
 			})
 		})
 		emitIf(s.service != nil && !loading && st.State != core.CLILinkNotBundled, func() {
 			keyRow("settings-cli-actions", t.Space.Rel.Tight, func() {
 				act := func(key string, fn func(*core.Service) (core.CLILinkStatus, *core.ApiError)) {
-					primaryActionButton(tr(key), s.cliLink.busy).Disabled(s.cliLink.busy).OnClick(s.withNotify(func() { s.runCLILinkAction(fn) }))
+					secondaryActionButton(tr(key), s.cliLink.busy).Disabled(s.cliLink.busy).OnClick(s.withNotify(func() { s.runCLILinkAction(fn) }))
 				}
 				switch st.State {
 				case core.CLILinkNotInstalled, core.CLILinkStaleLink:
@@ -916,7 +935,7 @@ func (s *viewState) proxySettingRows() {
 						s.applySettingsPatch("save-proxy", map[string]json.RawMessage{"download_proxy": json.RawMessage("null")}, tr("settings.proxy.cleared"))
 					})
 				}))
-				primaryActionButton(tr("settings.proxy.save"), s.actionBusy("save-proxy")).Style(noShrink).Disabled(!canSave).OnClick(saveProxy)
+				pick(s.proxyEdited(), primaryActionButton, secondaryActionButton)(tr("settings.proxy.save"), s.actionBusy("save-proxy")).Style(noShrink).Disabled(!canSave).OnClick(saveProxy)
 			})
 		})
 		collapseReveal("settings-proxy-err", invalid, 0, func() {

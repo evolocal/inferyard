@@ -78,7 +78,7 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 		return
 	}
 	t, reg, nodeID := design.TokensOf(), s.activeRegistry(), s.activeNodeID()
-	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
+	g, c, ty := t.Space.Rel, t.Color, t.Type
 	m := cand.model
 	inv := s.modelEngineInventory(reg.Engines)
 	ch := s.modelEngineChoices(m, inv)
@@ -140,7 +140,7 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 							secondaryCaption(trf(pick(hasReady, "overview.local_ready.engine_ready", "overview.local_ready.engine_missing"), "engine", engLbl)).Style(singleMin0).TruncateMiddle()
 						}).Style(style.MinWidth(0))
 					} else if ch.checking {
-						inlineBadge(tr("engine.badge.checking"), design.StateActive, badgeOptions{Size: design.SizeSM, Live: true})
+						inlineBadge(tr("engine.badge.checking"), design.StateActive, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true})
 					} else {
 						secondaryCaption(tr("models.card.no_compatible_engine"))
 					}
@@ -155,19 +155,19 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 							leadingIconButton(design.ButtonGhost, remixicon.SlidersHorizontal, tr("sweep.entry.overview_action")).Key("overview-local-optimize").Style(noShrink).Disabled(s.busy || !s.activeNodeOnline()).OnClick(s.withNotify(func() { s.openOptimizePage(chosenEng.Name, m.Name, true) }))
 						})
 						ghostButton(tr("overview.rec.action.configure_run")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.openServiceParamsDrawerForModelEngine(m, chosenEng.Name) }))
-						btn := sizedIconLabelButton(design.ButtonPrimary, design.SizeMD, buttonIconLeading, remixicon.Play, tr("common.action.start_model")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, chosenEng.Name) }))
+						btn := sizedIconLabelButton(design.ButtonSecondary, design.SizeMD, buttonIconLeading, remixicon.Play, tr("common.action.start_model")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, chosenEng.Name) }))
 						design.WithDisabledTooltip(rsn, func() ui.Element { return btn })
 					case ch.checking:
 						outlineButton(tr("engine.badge.checking")).Style(noShrink).Disabled(true)
 					case len(ch.install) > 0:
 						engLbl := modelEngineLabel(chosenEng)
 						ghostButton(tr("downloads.action.view_installed")).Style(noShrink).OnClick(s.withNotify(func() { s.openInstalledModel(m) }))
-						sizedIconLabelButton(design.ButtonPrimary, design.SizeMD, buttonIconLeading, remixicon.Download, trf("models.card.install_engine", "engine", engLbl)).Style(noShrink).Disabled(!s.activeNodeOnline() || s.busy).OnClick(s.withNotify(func() { s.openModelEngineInstall(chosenEng, ch.releases[chosenEng.Name]) }))
+						sizedIconLabelButton(design.ButtonSecondary, design.SizeMD, buttonIconLeading, remixicon.Download, trf("models.card.install_engine", "engine", engLbl)).Style(noShrink).Disabled(!s.activeNodeOnline() || s.busy).OnClick(s.withNotify(func() { s.openModelEngineInstall(chosenEng, ch.releases[chosenEng.Name]) }))
 					default:
 						ghostButton(tr("downloads.action.view_installed")).Style(noShrink).OnClick(s.withNotify(func() { s.openInstalledModel(m) }))
 					}
 				}).Style(style.AlignSelf(style.Center), style.Justify(style.End), noShrink)
-			}, wFill, style.Wrap(true), style.Align(style.Center), style.Padding(0, in.MicroX, 0, 0))
+			}, wFill, style.Wrap(true), style.Align(style.Center))
 		})
 	}).Key("overview-local-ready-" + nodeID)
 }

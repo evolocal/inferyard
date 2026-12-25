@@ -137,7 +137,7 @@ func (s *viewState) workspaceModeSwitcher() {
 	t, activeWS, inSettings := design.TokensOf(), s.activeWorkspace(), isGlobalShellPage(s.selected)
 	initialWS := pick(inSettings, "", activeWS)
 	chosenSig := ui.NewSignal(initialWS)
-	trackR, trackPad, iconSz, itemPadX := sidebar.InsetControlRadius, t.Space.Inset.ControlY, float32(14), float32(2)
+	trackR, trackPad, iconSz, itemPadX := sidebar.InsetControlRadius, t.Space.Inset.ControlY, float32(14), t.Space.Inset.ControlY
 	minH, itemR := max(s.sidebarRowHeight()-trackPad*2, currentTheme().Rem(2.0)), design.ConcentricRadius(trackR, trackPad)
 	textThresh := float32(math.Ceil(float64(max(cachedMeasureTextWidth(tr("workspace.inference"), t.Type.Caption, 500, false), cachedMeasureTextWidth(tr("workspace.benchmark"), t.Type.Caption, 500, false))))) + iconSz + t.Space.Rel.Atomic + itemPadX*2
 	modes := [2]struct {
@@ -158,7 +158,7 @@ func (s *viewState) workspaceModeSwitcher() {
 			if selected {
 				item.Style(style.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.Accent)), design.ButtonTransition(false))
 			} else {
-				item.Group().Style(style.Background(style.Transparent), style.Hover(style.Background(t.Color.Surface.Mix(t.Color.Sunken, 0.5))), style.Pressed(style.Background(t.Color.Surface.Mix(t.Color.Sunken, 0.25))), design.ButtonTransition(false))
+				item.Group().Style(style.Background(style.Transparent), style.Hover(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.5))), style.Pressed(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.25))), design.ButtonTransition(false))
 			}
 			item.OnClick(s.withNotify(func() { chosenSig.Set(mode.id); s.closeSidebarPopoversExcept(nil); s.switchWorkspace(mode.id) }))
 			itemW := item.LayoutBounds().W
@@ -193,7 +193,7 @@ func (s *viewState) workspaceModeSwitcher() {
 				tooltipOnParentIfTruncated(item, txt, mode.label, t.Type.Caption, 500)
 			}
 		}
-	}).Key("workspace-mode-switcher").Style(style.Direction(style.Horizontal), wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(trackPad), style.Radius(trackR), style.Background(t.Color.Sunken), styleIf(currentPreferences().HighContrast, border1(t.Color.BorderDefault))).Label(tr("workspace.switcher.aria"))
+	}).Key("workspace-mode-switcher").Style(style.Direction(style.Horizontal), wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(trackPad), style.Radius(trackR), style.Background(t.Color.Canvas), border1(pick(currentPreferences().HighContrast, t.Color.BorderDefault, t.Color.BorderSubtle))).Label(tr("workspace.switcher.aria"))
 }
 func renderPulsingCornerDot(key string, size, offset float32, baseColor style.Color, pulse bool, minAlpha float32) {
 	dot := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Top(offset), style.Right(offset), style.Width(size), style.Height(size), noShrink, style.Radius(design.TokensOf().Radius.Full)).PassThrough(true)
@@ -398,7 +398,7 @@ func (s *viewState) leftNav() {
 					}).Role(ui.RoleGroup).Label(tr(pick(activeWS == workspaceBenchmark, "workspace.benchmark.aria", "workspace.inference.aria")))
 				}).Style(style.PaddingTop(t.Space.Inset.ControlY), style.PaddingBottom(t.Space.Inset.ControlY), style.PaddingStart(sidebar.SidebarOuterPad), style.PaddingEnd(max(sidebar.SidebarOuterPad, scrollbarGutter)))
 			})
-			design.RenderOverlayScrollbars(navHost, sc, design.OverlayScrollbarOptions{Key: "sidebar-nav", Scroll: navScroll, Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: t.Color.Canvas})
+			design.RenderOverlayScrollbars(navHost, sc, design.OverlayScrollbarOptions{Key: "sidebar-nav", Scroll: navScroll, Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: t.Color.Sunken})
 		})
 		vStack(t.Space.Rel.Tight, func() {
 			s.sidebarAccountBar()
@@ -453,7 +453,7 @@ func renderSidebarCountPill(countText string, countLive bool) {
 	if countText == "" {
 		return
 	}
-	t, bg, txtFg := design.TokensOf(), design.TokensOf().Color.Sunken, design.TokensOf().Color.FgSecondary
+	t, bg, txtFg := design.TokensOf(), design.TokensOf().Color.Canvas, design.TokensOf().Color.FgSecondary
 	if countLive {
 		sc := design.StateScale(design.StateSuccess)
 		bg, txtFg = sc.SubtleBg, sc.Fg
@@ -494,7 +494,7 @@ func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 		renderButton(row, row)
 		return
 	}
-	row := ui.Row().Key("nav-"+spec.id).Style(wFill, style.MinHeight(rowH), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.PaddingEnd(6), style.Radius(sidebar.InsetControlRadius), siblingPositionTransition())
+	row := ui.Row().Key("nav-"+spec.id).Style(wFill, style.MinHeight(rowH), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.PaddingEnd(t.Space.Inset.ControlY), style.Radius(sidebar.InsetControlRadius), siblingPositionTransition())
 	row.Children(func() {
 		btn := ui.Row().Key("nav-btn-"+spec.id).Style(growMin0, style.MinHeight(rowH), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.PaddingStart(t.Space.Rel.Tight), style.PaddingEnd(t.Space.Inset.ControlY), style.Radius(sidebar.InsetControlRadius)).Role(ui.RoleButton).Focusable().AccessSelected(active).Label(aria)
 		renderButton(btn, row)
@@ -894,10 +894,10 @@ func (s *viewState) benchmarksListPageHeader() pageHeaderSpec {
 			emitIf(s.hasActiveBenchmarkFlow(), func() {
 				keyRow("bench-open-flow-action", design.TokensOf().Space.Rel.Atomic, func() {
 					headerPlainIconButton(remixicon.Play, tr("benchmarks.action.open_flow")).OnClick(s.withNotify(func() { s.benchFlowOpen, s.benchmarksTab = true, benchmarksTabTasks }))
-					headerActionDivider()
 				}, collapseTransition())
 			})
-			leadingIconButton(design.ButtonOutline, remixicon.SlidersHorizontal, tr("nav.optimize")).Key("benchmarks-header-optimize").Style(style.AlignSelf(style.Center)).OnClick(s.withNotify(func() { s.openOptimizePage("", "", false) }))
+			headerPlainIconButton(remixicon.SlidersHorizontal, tr("nav.optimize")).Key("benchmarks-header-optimize").OnClick(s.withNotify(func() { s.openOptimizePage("", "", false) }))
+			headerActionDivider()
 			s.headerNewBenchmarkCTA(tr("benchmarks.action.new"), s.newBenchmark, s.openRemoteNewBenchmark)
 		},
 	}
@@ -915,7 +915,8 @@ func (s *viewState) sweepResultPageHeader() pageHeaderSpec {
 			if node, ok := s.findNode(rec.NodeID); ok && rec.NodeID != core.LocalNodeID {
 				smBadge(s.nodeName(node), design.StateNeutral, badgeSoft).Style(styleIf(tight, style.MaxWidth(120)))
 			}
-			adaptiveStatusBadge(sweepStateLabelFor(rec.State), sweepStateKind(rec.State), badgeOptions{Size: design.SizeSM, Style: badgeDot}, tight).Style(styleIf(!tight, style.MinWidth(sweepStateBadgeMinWidth())))
+			running := rec.State == core.SweepStateRunning
+			adaptiveStatusBadge(sweepStateLabelFor(rec.State), sweepStateKind(rec.State), badgeOptions{Size: design.SizeSM, Style: pick(running, badgeDot, badgeSoft), Live: running}, tight).Style(styleIf(!tight, style.MinWidth(sweepStateBadgeMinWidth())))
 		},
 		actions: func() {
 			hasDone := slices.ContainsFunc(rec.Items, func(it core.SweepItem) bool { return it.Status == core.SweepItemDone && it.Metrics != nil })
@@ -1059,10 +1060,11 @@ func (s *viewState) sidebarStatusArea() {
 	s.sidebarTunnelRow()
 }
 func sidebarCornerBadge(text string, bg style.Color, fixedH bool) {
-	t, theme := design.TokensOf(), currentTheme()
-	boxOf(func() { txtOf(text, theme.Rem(.68), solidContrastFg(bg), style.FontWeight(style.Bold), tnumSingle) },
-		style.Position(style.Absolute), style.Top(1), style.Right(1), style.MinWidth(14),
-		pick(fixedH, style.Height(14), style.MinHeight(max(float32(14), theme.Rem(1.1)))),
+	t := design.TokensOf()
+	h := max(float32(16), singleLineTextHeight(t.Type.ShellDetail)+2)
+	boxOf(func() { txtOf(text, t.Type.ShellDetail, solidContrastFg(bg), style.FontWeight(style.Bold), tnumSingle) },
+		style.Position(style.Absolute), style.Top(0), style.Right(0), style.MinWidth(h),
+		pick(fixedH, style.Height(h), style.MinHeight(h)),
 		style.Padding(0, t.Space.Rel.Atomic), style.Radius(t.Radius.Full), style.Background(bg), centerXY)
 }
 func (s *viewState) sidebarServiceRow() {
@@ -1078,6 +1080,7 @@ func (s *viewState) sidebarServiceRow() {
 		state = "starting"
 	}
 	exitedAlert, runningLike := len(exited) > 0 && len(active) == 0, len(active) > 0 || state == "running" || state == "starting" || state == "stopping"
+	transitioning := state == "starting" || state == "stopping" || slices.ContainsFunc(active, func(st core.EngineState) bool { return st.State == "starting" || st.State == "stopping" })
 	kind, highlight, label, badgeText := engineStateKind(state), false, "", ""
 	var onClick func()
 	switch {
@@ -1096,7 +1099,7 @@ func (s *viewState) sidebarServiceRow() {
 	aria := pick(exitedAlert || len(active) > 1, label, trf("shell.header.engine_label", "status", stateLabelFor(design.ContextLocale(), state)))
 	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-engine-status", label: label, ariaLabel: aria, badgeText: badgeText,
-		dot: !exitedAlert && badgeText == "" && runningLike, dotPulse: !exitedAlert && runningLike,
+		dot: !exitedAlert && badgeText == "" && runningLike, dotPulse: !exitedAlert && transitioning,
 		kind: kind, highlight: highlight, popNoPadding: true, progress: -1, popWidth: currentTheme().Space(92), onClick: onClick,
 		leadingWith: func(hovered bool) {
 			t := design.TokensOf()
@@ -1266,7 +1269,7 @@ func (s *viewState) sidebarDownloadRow() {
 		key: "sidebar-download-status", label: pick(pct >= 0, fmt.Sprintf("%s · %d%%", label, int(pct*100)), label), ariaLabel: label, badgeText: fmt.Sprintf("%d", n), kind: design.StateActive, progress: pct,
 		leadingFor: func(anchor ui.Element) { remixicon.Icon(remixicon.Download, 15, design.TokensOf().State.ForKind(design.StateActive), anchor) }, open: &s.sidebarDownloadOpen,
 		pop: func(close func()) {
-			ui.Text(label)
+			ui.Text(label).Style(style.FontFeatures("tnum"))
 			button(tr("sidebar.status.open_downloads")).Style(style.AlignSelf(style.Start)).OnClick(s.withNotify(func() { s.navigateTo(s.downloadsPage(), ""); close() }))
 		},
 	})
@@ -1274,8 +1277,8 @@ func (s *viewState) sidebarDownloadRow() {
 func (s *viewState) sidebarStatusRow(sp sidebarStatusSpec) {
 	t, theme, scale, sz, rad := design.TokensOf(), currentTheme(), design.StateScale(sp.kind), s.sidebarFooterButtonSize(), s.sidebarFooterButtonRadius()
 	aria, tip, isOpen := cmp.Or(sp.ariaLabel, sp.label), cmp.Or(sp.label, sp.ariaLabel), sp.open != nil && *sp.open
-	hoverBg := t.Color.Surface.Mix(t.Color.Canvas, 0.5)
-	pressedBg := t.Color.Surface.Mix(t.Color.Canvas, 0.25)
+	hoverBg := t.Color.Surface.Mix(t.Color.Sunken, 0.55)
+	pressedBg := t.Color.Surface.Mix(t.Color.Sunken, 0.3)
 	anchor := ui.Box().Key(sp.key).Group().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(rad), centerXY, noShrink,
 		style.Background(style.Transparent), style.Y(0),
 		style.Pressed(style.Background(pressedBg), style.Y(1)),
@@ -1306,7 +1309,7 @@ func (s *viewState) sidebarStatusRow(sp sidebarStatusSpec) {
 			renderPulsingCornerDot("sidebar-status-dot-"+sp.key, 7, 4, t.State.ForKind(sp.kind), sp.dotPulse, 0.55)
 		}
 		emitIf(sp.progress >= 0, func() {
-			boxOf(func() { progressBar(sp.progress, sp.label).Style(style.Height(2)) }, style.Position(style.Absolute), style.Left(4), style.Right(4), style.Bottom(2))
+			boxOf(func() { progressBar(sp.progress, sp.label).Style(style.Height(2)) }, style.Position(style.Absolute), style.Left(t.Space.Inset.ControlY), style.Right(t.Space.Inset.ControlY), style.Bottom(t.Space.Inset.ControlY))
 		})
 	})
 	emitIf(!isOpen, func() { design.Tooltip(anchor, tip) })
@@ -1315,12 +1318,12 @@ func (s *viewState) sidebarStatusRow(sp sidebarStatusSpec) {
 		if winW := currentWindowSize().Width; winW > 0 {
 			width = min(width, max(float32(220), winW-t.Space.Rel.Chapter))
 		}
-		studioPopover(anchor, sp.open, popoverMotion{kind: design.MotionSubmenu, width: width}, func(panel ui.Element) {
-			panel.Style(style.Margin(0, 0, 0, t.Space.Rel.Group), style.Width(width), maxFill,
+		studioPopover(anchor, sp.open, popoverMotion{kind: design.MotionMenu, width: width}, func(panel ui.Element) {
+			panel.Style(style.Width(width), maxFill,
 				styleIf(sp.popNoPadding, style.Of(style.Padding(0), style.Gap(0))),
 			).Label(trf("shell.header.status_panel_label", "label", aria))
 			popoverBody(panel, func() { sp.pop(func() { *sp.open = false; notifyActiveView() }) })
-		})
+		}, ui.Placement{Side: ui.SideTop, Align: style.Start, Offset: t.Space.Rel.Tight, EdgeMargin: t.Space.Rel.Group})
 	})
 }
 func (s *viewState) notificationBell(maxCanvasWidth float32) {
@@ -1329,7 +1332,7 @@ func (s *viewState) notificationBell(maxCanvasWidth float32) {
 	label := pick(unread > 0, trf("notif.bell_unread", "count", unread), tr("notif.title"))
 	ui.Column().Key("notification-bell").Style(noShrink).Children(func() {
 		sz, rad, glyph := s.sidebarFooterButtonSize(), s.sidebarFooterButtonRadius(), s.sidebarFooterIconGlyphSize()
-		hoverBg, pressedBg := t.Color.Surface.Mix(t.Color.Canvas, 0.5), t.Color.Surface.Mix(t.Color.Canvas, 0.25)
+		hoverBg, pressedBg := t.Color.Surface.Mix(t.Color.Sunken, 0.55), t.Color.Surface.Mix(t.Color.Sunken, 0.3)
 		restFg := pick(unread > 0 || nc.bellOpen, t.Color.FgPrimary, t.Color.FgSecondary)
 		anchor := ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(rad), centerXY,
 			style.Background(style.Transparent), style.Y(0),
@@ -1628,14 +1631,16 @@ func (s *viewState) updateHeaderBadgeCompact(compact, withDivider bool) {
 		}
 	}
 	keyRow("update-header-slot", t.Space.Rel.Atomic, func() {
-		sz, r := headerControlSize(), max(t.Radius.SM, t.Radius.Control-1)
-		b := design.Button("", design.ButtonGhost).Key("update-header-badge").Label(label)
+		m := design.TactileButtonMetricsFor(design.SizeMD)
+		m.Radius = t.Radius.SM
+		b := ui.ButtonBase().Key("update-header-badge").Style(style.Height(m.Height), noShrink, style.AlignSelf(style.Center), centerXY).Label(label)
+		applyTactileButtonMaterial(b, design.TactileGhostTokens(currentTheme().Dark), m)
 		if compact {
-			b.Style(style.Width(sz), style.Height(sz), style.Padding(0), style.Radius(r), centerXY).Children(renderGlyph)
+			b.Style(style.Width(m.Height), style.Padding(0)).Children(renderGlyph)
 			design.Tooltip(b, label)
 		} else {
 			maxLabelW := dotBadgeMinWidth(t.Type.Caption, 0, label, tr("update.badge.downloading"), trf("update.badge.downloading_pct", "pct", 100), tr("update.badge.verifying"), tr("update.badge.applying"))
-			b.Style(style.Height(sz), style.Padding(0, t.Space.Inset.ControlCompact), style.Radius(r), style.MinWidth(maxLabelW+iconSlot+t.Space.Rel.Atomic+t.Space.Inset.ControlCompact*2)).Children(func() {
+			b.Style(style.Padding(0, t.Space.Inset.ControlCompact), style.MinWidth(maxLabelW+iconSlot+t.Space.Rel.Atomic+t.Space.Inset.ControlCompact*2)).Children(func() {
 				hCenter(t.Space.Rel.Atomic, func() { centeredSlot(iconSlot, iconSlot, renderGlyph); capTxt(label, color, tnumSingle) })
 			})
 		}
@@ -1802,7 +1807,7 @@ func (s *viewState) updateDialog() {
 							usePal := bp.DangerBg.A > 0 && !currentPreferences().HighContrast
 							bg, fg, bdr, hov, press := pick(usePal, bp.DangerBg, theme.Surface.Mix(danger, .10)), pick(usePal, bp.DangerFg, danger.Mix(theme.Text, .2)), pick(usePal, bp.DangerBorder, danger.Alpha(.7)), pick(usePal, bp.DangerHover, theme.Surface.Mix(danger, .18)), pick(usePal, bp.DangerPressed, theme.Surface.Mix(danger, .28))
 							btn.Style(style.Background(bg), style.TextColor(fg), border1(bdr), style.Disabled(style.Background(bg), style.BorderColor(bdr), style.TextColor(fg)))
-							design.ApplyDeferredButtonFace(btn, t.Radius.Control, hov, press, bdr, bdr)
+							design.ApplyDeferredButtonFace(btn, t.Radius.SM, hov, press, bdr, bdr)
 						})
 						btn.OnClick(s.withNotify(func() { s.triggerUpdateApply(stop) }))
 					})
@@ -2006,7 +2011,7 @@ func (s *viewState) workspacePathControls(wsLabel string, minInputW float32) {
 		studioTextBox(&s.workspace, design.TextBoxOptions{OnSubmit: save}).Style(style.Grow(1), style.MinWidth(minInputW)).Label(wsLabel)
 		hShrink(t.Space.Rel.Tight, func() {
 			button(tr("browse.button")).Style(noShrink).Label(trf("browse.button_label", "label", wsLabel)).Disabled(s.busy || !s.canBrowse()).OnClick(s.withNotify(func() { s.browsePath(&s.workspace, browseWorkspace) }))
-			primaryActionButton(tr("common.save"), s.actionBusy("save-workspace")).Style(noShrink).Disabled(!s.canSaveWorkspace()).OnClick(save)
+			pick(s.workspaceEdited(), primaryActionButton, secondaryActionButton)(tr("common.save"), s.actionBusy("save-workspace")).Style(noShrink).Disabled(!s.canSaveWorkspace()).OnClick(save)
 		})
 	})
 }

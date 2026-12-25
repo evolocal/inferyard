@@ -173,8 +173,8 @@ func sidebarRowSurfaceStyle(active bool) style.Attr {
 	if active {
 		return style.Of(style.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.Accent)), tr)
 	}
-	hoverBg := t.Color.Surface.Mix(t.Color.Canvas, 0.5)
-	pressedBg := t.Color.Surface.Mix(t.Color.Canvas, 0.25)
+	hoverBg := t.Color.Surface.Mix(t.Color.Sunken, 0.55)
+	pressedBg := t.Color.Surface.Mix(t.Color.Sunken, 0.3)
 	return style.Of(style.Background(style.Transparent), style.Hover(style.Background(hoverBg)), style.Pressed(style.Background(pressedBg)), tr)
 }
 func svgGlyph(icon func() *ui.SVG, sz float32, fg style.Color) ui.Element {
@@ -293,10 +293,10 @@ func cardColumn(gap float32, fn func()) ui.Element {
 }
 func compactListRowCard(key string, build func(iconR float32) listRowOptions, extra func(rowR float32)) {
 	t := design.TokensOf()
-	outer, pad := t.Radius.LG, t.Space.Inset.ControlY
-	rowR := design.ConcentricRadius(outer, pad)
-	iconR := design.ConcentricRadius(rowR, t.Space.Rel.Tight)
-	design.ApplyMaterial(ui.Column().Key(key).Style(wFill, style.Padding(pad)), design.MaterialCard).Style(style.Radius(outer)).Children(func() {
+	outer := t.Radius.Surface
+	rowR := design.ConcentricRadius(outer, t.Card.Edge)
+	iconR := design.ConcentricRadius(outer, t.Space.Inset.NestedY)
+	design.ApplyMaterial(ui.Column().Key(key).Style(wFill, style.Overflow(style.Clip)), design.MaterialCard).Children(func() {
 		opts := build(iconR)
 		opts.Radius, opts.BoldTitle = rowR, true
 		listRow(opts)
@@ -344,7 +344,7 @@ func dangerSection(title string, body func()) {
 			tipTrunc(txtOf(title, t.Type.Section, t.Color.Danger.Fg, style.FontWeight(600), singleMin0), title, t.Type.Section, true)
 		})
 		box := ui.Column().Style(fillMin0, style.Gap(t.Space.Rel.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX),
-			style.Radius(t.Radius.Surface), style.Background(t.Color.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.BorderSubtle), sizeHeightTransition())
+			style.Radius(t.Radius.Surface), style.Background(t.Color.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.Danger.Border), sizeHeightTransition())
 		if currentPreferences().HighContrast {
 			design.ApplyBorderOverlay(box, 1.5, t.Color.Danger.Solid, t.Radius.Surface)
 		}
@@ -1165,8 +1165,8 @@ func kpiStrip(items []kpiStripItem) {
 	host.Children(func() {
 		gridCols(cols, t.Space.Rel.Group).Children(func() {
 			for _, item := range items {
-				tile := ui.Column().Style(fillMin0, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), style.Radius(t.Radius.Floating), style.Background(t.Color.Surface))
-				emitIf(currentPreferences().HighContrast, func() { design.ApplyBorderOverlay(tile, 1.5, t.Color.BorderDefault, t.Radius.Floating) })
+				tile := design.ApplyMaterial(ui.Column().Style(fillMin0, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)), design.MaterialCard)
+				emitIf(currentPreferences().HighContrast, func() { design.ApplyBorderOverlay(tile, 1.5, t.Color.BorderDefault, t.Radius.Surface) })
 				tile.Children(func() {
 					hRow(t.Space.Rel.Atomic, func() {
 						tipTrunc(capTxt(item.Label, t.Color.FgSecondary, singleMin0), item.Label, t.Type.Caption, false)

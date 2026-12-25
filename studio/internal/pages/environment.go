@@ -119,7 +119,7 @@ func (s *viewState) environmentStrip() {
 								svgGlyph(pick(failed, remixicon.CircleAlert, remixicon.SlidersHorizontal), 15, pick(failed, t.State.ForKind(design.StateDanger), pick(running, t.Color.Active.Solid, t.Color.FgSecondary)))
 							}
 						})
-						bodyTxt(s.envStripTitle(st), t.Color.FgPrimary, style.FontWeight(600), growMin0)
+						bodyTxt(s.envStripTitle(st), t.Color.FgPrimary, style.FontWeight(600), style.FontFeatures("tnum"), growMin0)
 					}).Style(style.Grow(1), style.MinWidth(200))
 					tipRow(t.Space.Rel.Atomic, func() {
 						emitIf(!inSettings && !bound, func() {
@@ -128,7 +128,7 @@ func (s *viewState) environmentStrip() {
 									Expanded(s.envConfigOpen).OnClick(s.flagClick(&s.envConfigOpen, !s.envConfigOpen))
 							})
 						})
-						lbl, variant, onClick, ok := tr(cmp.Or(map[core.EnvironmentPhase]string{core.EnvPhaseRunning: "common.cancel", core.EnvPhaseFailed: "common.retry", core.EnvPhaseCancelled: "env.action.resume_setup"}[st.Phase], "env.action.start_setup")), pick(running, design.ButtonSecondary, design.ButtonPrimary), pick(running, s.cancelEnvironmentSetup, s.startEnvironmentSetup), !running || st.Cancelable
+						lbl, variant, onClick, ok := tr(cmp.Or(map[core.EnvironmentPhase]string{core.EnvPhaseRunning: "common.cancel", core.EnvPhaseFailed: "common.retry", core.EnvPhaseCancelled: "env.action.resume_setup"}[st.Phase], "env.action.start_setup")), design.ButtonSecondary, pick(running, s.cancelEnvironmentSetup, s.startEnvironmentSetup), !running || st.Cancelable
 						emitIf(ok, func() {
 							collapseSlot("env-strip-primary-wrap", func() {
 								morphingLabelButton("env-strip-primary-btn", variant, design.SizeMD, lbl).OnClick(s.withNotify(func() { emitIf(onClick != nil, onClick) }))
@@ -398,10 +398,10 @@ func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, 
 		})
 		emitIf(canClose, func() {
 			closeLabel, dangerScale := trf("device.interference.close.action", "name", item.Name), design.StateScale(design.StateDanger)
-			btn := ui.ButtonBase().Group().Role(ui.RoleButton).Style(style.Width(16), style.Height(16), noShrink, style.Radius(t.Radius.Full), centerXY, style.Cursor(style.CursorPointer),
+			btn := ui.ButtonBase().Group().Role(ui.RoleButton).Style(style.Width(t.Control.XS), style.Height(t.Control.XS), noShrink, style.Radius(t.Radius.Full), centerXY, style.Cursor(style.CursorPointer),
 				styleIf(!s.busy, style.Hover(style.Background(dangerScale.SubtleBg)))).Label(closeLabel).Disabled(s.busy)
 			btn.Children(func() {
-				design.Icon(remixicon.X).Style(style.Width(10), style.Height(10), style.TextColor(t.Color.FgTertiary), styleIf(!s.busy, style.GroupHover(style.TextColor(dangerScale.Fg)))).Role(ui.RoleNone)
+				design.Icon(remixicon.X).Style(style.Width(12), style.Height(12), style.TextColor(t.Color.FgTertiary), styleIf(!s.busy, style.GroupHover(style.TextColor(dangerScale.Fg)))).Role(ui.RoleNone)
 			})
 			design.Tooltip(btn, closeLabel)
 			btn.OnClick(s.withNotify(func() {
@@ -410,7 +410,7 @@ func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, 
 				})
 			}))
 		})
-	}, maxFill, style.MinWidth(0), style.MinHeight(16+t.Space.Inset.MicroY*2+2), style.Padding(t.Space.Inset.MicroY, pick(canClose, t.Space.Inset.MicroY, t.Space.Inset.MicroX), t.Space.Inset.MicroY, t.Space.Inset.MicroX),
+	}, maxFill, style.MinWidth(0), style.MinHeight(t.Control.XS), style.Padding(t.Space.Inset.MicroY, pick(canClose, t.Space.Inset.MicroY, t.Space.Inset.MicroX), t.Space.Inset.MicroY, t.Space.Inset.MicroX),
 		style.Radius(t.Radius.SM), style.Background(pick(theme.Dark, t.Color.Elevated, t.Color.Surface)), border1(t.Color.BorderSubtle)).Label(tip)
 	design.Tooltip(chip, tip)
 }

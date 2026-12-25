@@ -57,8 +57,8 @@ type (
 		StudioDark, HideHardware, RankByScore bool
 	}
 	shareCardPalette struct {
-		bg, ink, muted, faint, rule, grid, soft, logoBg, accent s.Color
-		bars                                                    [4]s.Color
+		bg, ink, muted, faint, rule, grid, soft, logoBg, logoInk, accent s.Color
+		bars                                                             [4]s.Color
 	}
 	shareCardDialogState struct {
 		open, rendering, exporting, zoomed bool
@@ -381,6 +381,12 @@ func scDrawBrandIcon(p *ui.Painter, r ui.Rect, sz float32, hint string, mono s.C
 	}
 }
 func (pal shareCardPalette) brandBox(sz, rad, iSz float32, hint string) {
+	svg, _ := resolveBrandModelIcon(hint)
+	_, hasBmp := resolveBrandOrgAvatar(hint)
+	if svg != nil || hasBmp {
+		ui.Box().Style(s.Width(sz), s.Height(sz), rptNS, rptCenter).Draw(func(p *ui.Painter, r ui.Rect) { scDrawBrandIcon(p, r, min(sz, iSz+4), hint, pal.ink) })
+		return
+	}
 	scBox(sz, sz, rad, pal.soft).Draw(func(p *ui.Painter, r ui.Rect) { scDrawBrandIcon(p, r, iSz, hint, pal.ink) })
 }
 func (pal shareCardPalette) barBox(h float32, cfg scVBarChart) {
@@ -410,7 +416,7 @@ func (pal shareCardPalette) paintBars(p *ui.Painter, r ui.Rect, c scVBarChart) {
 	sw := pw / float32(n)
 	barW := pick(hasX, pick(!c.checkCrowd, min(float32(72), max(float32(12), sw-8)), min(min(float32(76), max(pick(n <= 12 && sw > 18, float32(12), float32(6)), sw*pick(n <= 12 && sw > 18, float32(0.58), float32(0.68)))), max(float32(4), sw-2))), min(pick(c.compact, float32(42), float32(78)), (pw-barGap*float32(n-1))/float32(n)))
 	startX, maxValW, slotW := pick(hasX, px, px+max(float32(0), (pw-(barW*float32(n)+barGap*float32(max(0, n-1))))/2)), pick(hasX, max(float32(14), sw-2), max(float32(16), barW+barGap-4)), pick(hasX, sw, barW+barGap)
-	step, lastR, dashSt, bk := pick(hasX && n > 12 && slotW > 0, min(n, max(1, int(math.Ceil(float64(pick(c.portrait, float32(36), float32(44)))/float64(slotW))))), 1), px-100, scFont(pick(c.checkCrowd, float32(12), float32(11.5)), 500, pal.faint, false), s.Hex("#18181b")
+	step, lastR, dashSt, bk := pick(hasX && n > 12 && slotW > 0, min(n, max(1, int(math.Ceil(float64(pick(c.portrait, float32(36), float32(44)))/float64(slotW))))), 1), px-100, scFont(pick(c.checkCrowd, float32(12), float32(11.5)), 500, pal.faint, false), pal.logoInk
 	for i, vp := range c.ptrs {
 		bx := pick(hasX, px+(float32(i)+0.5)*slotW-barW/2, startX+float32(i)*slotW)
 		if i < len(c.xLabels) && (step == 1 || i%step == 0 || (i == n-1 && (n-1)%step >= max(1, step/2))) {
@@ -422,7 +428,7 @@ func (pal shareCardPalette) paintBars(p *ui.Painter, r ui.Rect, c scVBarChart) {
 			continue
 		}
 		val, isHero := *vp, i < len(c.entries) && c.entries[i].Hero
-		sz, wt, fg := pick(c.checkCrowd, pick(c.portrait, float32(11.5), float32(13)), pick(c.compact, float32(12), float32(13))), s.Weight(pick(c.checkCrowd, 750, pick(isHero, 700, 600))), pick(c.checkCrowd || isHero, pal.ink, pal.muted)
+		sz, wt, fg := pick(c.checkCrowd, pick(c.portrait, float32(11.5), float32(13)), pick(c.compact, float32(12), float32(13))), s.Weight(pick(c.checkCrowd, 700, pick(isHero, 700, 600))), pick(c.checkCrowd || isHero, pal.ink, pal.muted)
 		txt, st := c.fmtFn(i, val), scFont(sz, wt, fg, true)
 		vw, vh := scMeasure(p, txt, st, 0)
 		meas := func() { vw, vh = scMeasure(p, txt, st, 0) }
@@ -443,12 +449,12 @@ func (pal shareCardPalette) paintBars(p *ui.Painter, r ui.Rect, c scVBarChart) {
 func renderShareCardView(spec shareCardSpec, opts shareCardOptions, onM func(float32)) {
 	norm, dark := core.NormalizeAccent(opts.Accent), pick(core.NormalizeTheme(opts.ThemeMode) == core.ThemeLight, false, pick(core.NormalizeTheme(opts.ThemeMode) == core.ThemeDark, true, opts.StudioDark))
 	ensureGeistFont()
-	th, p := design.BasePalette(dark), design.PaletteForAccent(norm, dark)
+	th, p, lightP := design.BasePalette(dark), design.PaletteForAccent(norm, dark), design.PaletteForAccent(norm, false)
 	th.Dark, th.Radius, th.Spacing, th.Font, th.FontSize = dark, 8, 4, geistFontFamily, 13
 	design.ApplyPalette(th, p)
 	bg, hero := pick(dark, p.Background, p.Surface), pick(dark && norm != core.AccentMono, p.Chart[0], p.Accent)
 	bars := pick(norm == core.AccentMono, [4]s.Color{hero, hero.Mix(bg, .25), hero.Mix(bg, .46), hero.Mix(bg, .66)}, [4]s.Color{hero, hero.Mix(bg, pick[float32](dark, .24, .34)), hero.Mix(bg, pick[float32](dark, .46, .61)), p.Muted.Mix(bg, .12)})
-	pal, portrait, loc := shareCardPalette{bg, p.Text, p.Muted, p.Tertiary.Mix(p.Muted, .45), p.Border, p.BorderSubtle, p.Sunken, s.Hex("#f8fafc"), hero, bars}, opts.Ratio == shareRatioPortrait, cmp.Or(opts.Locale, l10n.CurrentLocale())
+	pal, portrait, loc := shareCardPalette{bg, p.Text, p.Muted, p.Tertiary.Mix(p.Muted, .45), p.Border, p.BorderSubtle, p.Sunken, lightP.Surface, lightP.Text, hero, bars}, opts.Ratio == shareRatioPortrait, cmp.Or(opts.Locale, l10n.CurrentLocale())
 	if spec.Agent != nil {
 		ui.Themed(th).Style(rptWFill, s.Background(pal.bg), pick(onM == nil, s.Height(s.Fill), s.Of())).Children(func() {
 			renderShareCardAgentView(pal, spec, opts, loc, portrait, onM)
@@ -462,8 +468,8 @@ func renderShareCardView(spec shareCardSpec, opts shareCardOptions, onM func(flo
 		padH, hdrSt, showB := pick(portrait, in.Page, sc.S9), s.Of(rptWFill, pick(portrait, s.Gap(g.Tight), s.Of(s.Align(s.End), s.Justify(s.SpaceBetween), s.Gap(g.Section)))), opts.Template == shareTemplateSingle && len(spec.Entries) > 0
 		titleTxt, subTxt := pick(showB, func() string { return spec.Entries[0].Name }, func() string { return spec.Title })(), pick(showB, func() string { return cmp.Or(spec.Entries[0].Subtitle, spec.Subtitle) }, func() string { return spec.Subtitle })()
 		tplFns := [4]func(){func() { renderShareCardQwenGrid(pal, spec, loc, portrait) }, func() { drawParetoScatterChart(pal, spec.Entries, loc, metric, portrait) }, func() { renderShareCardSingle(pal, spec, loc, portrait) }, func() { renderShareCardLeaderboard(pal, spec, metric, portrait) }}
-		hdrBody := rptDo(scLay(hCenter, g.Group, s.Of(rptM0, pick(!portrait, rptG1, s.Of())), rptFn(showB && spec.Entries[0].BrandHint != "", func() { pal.brandBox(44, 11, 26, spec.Entries[0].BrandHint) }), scLay(vStack, g.Atomic, rptM0, scBal(titleTxt, pick(portrait, float32(22), float32(26)), 750, pal.ink, 2, true), scOpt(subTxt, 13, 400, pal.muted, true, rpt1L))), scOpt(shareCardHardwareText(spec, opts), pick(portrait, float32(12), float32(12.5)), 500, pal.muted, true, s.MaxWidth(pick(portrait, float32(9999), float32(360))), rptM0, rpt1L))
-		foot := scLay(vStack, g.Group, s.Of(), func() { scRule(pal.rule) }, scLay(fillRow, g.Group, s.Justify(s.SpaceBetween), scLay(hCenter, g.Tight, s.Of(rptM0, s.Shrink(1)), func() { scBox(18, 18, 5, pal.ink).Children(func() { scLine("IY", 9, 800, pal.bg, false) }) }, scOpt(joinNonEmptyParts(l10n.T(loc, "share_card.footer.brand"), spec.BundleLabel), 12.5, 600, pal.muted, false, rptM0, s.Shrink(1), rpt1L)), scOpt(spec.DateLabel, 12.5, 400, pal.faint, true, rptM0, s.Shrink(1), rpt1L)))
+		hdrBody := rptDo(scLay(hCenter, g.Group, s.Of(rptM0, pick(!portrait, rptG1, s.Of())), rptFn(showB && spec.Entries[0].BrandHint != "", func() { pal.brandBox(44, 11, 26, spec.Entries[0].BrandHint) }), scLay(vStack, g.Atomic, rptM0, scBal(titleTxt, pick(portrait, float32(22), float32(26)), 700, pal.ink, 2, true), scOpt(subTxt, 13, 400, pal.muted, true, rpt1L))), scOpt(shareCardHardwareText(spec, opts), pick(portrait, float32(12), float32(12.5)), 500, pal.muted, true, s.MaxWidth(pick(portrait, float32(9999), float32(360))), rptM0, rpt1L))
+		foot := scLay(vStack, g.Group, s.Of(), func() { scRule(pal.rule) }, scLay(fillRow, g.Group, s.Justify(s.SpaceBetween), scLay(hCenter, g.Tight, s.Of(rptM0, s.Shrink(1)), func() { scBox(20, 20, 5, pal.ink).Children(func() { scLine("IY", 10.5, 700, pal.bg, false) }) }, scOpt(joinNonEmptyParts(l10n.T(loc, "share_card.footer.brand"), spec.BundleLabel), 12.5, 600, pal.muted, false, rptM0, s.Shrink(1), rpt1L)), scOpt(spec.DateLabel, 12.5, 400, pal.faint, true, rptM0, s.Shrink(1), rpt1L)))
 		ui.Column().Lang(loc).Style(rptWFill, s.Background(pal.bg), s.TextColor(pal.ink), s.Padding(pick(portrait, sc.S7, sc.S8), padH, pick(portrait, in.Page, sc.S7), padH), s.Gap(g.Chapter), pick(portrait, s.Of(s.MinHeight(636), s.Justify(s.SpaceBetween)), s.Of())).Draw(func(_ *ui.Painter, r ui.Rect) { rptWhen(onM != nil && r.H > 0, func() { onM(r.Y + r.H) }) }).Children(rptDo(func() { pick(portrait, ui.Column, ui.Row)().Style(hdrSt).Children(hdrBody) }, rptFn(len(spec.Entries) > 0, tplFns[pick(int(opts.Template) < 4, int(opts.Template), 0)]), foot))
 	})
 }
@@ -473,7 +479,7 @@ func renderShareCardQwenGrid(pal shareCardPalette, spec shareCardSpec, loc strin
 	legend := func() {
 		scColGrid(min(len(entries), pick(portrait, 2, 4)), g.Section, len(entries), func(i int) {
 			e := entries[i]
-			hRow(g.Tight, rptDo(func() { scBox(18, 9, 3, pal.bars[i], s.Margin(g.Atomic, 0, 0, 0)) }, scLay(vStack, g.Atomic, rptM0, scBal(e.Name, 13.5, s.Weight(pick(e.Hero, 700, 600)), pal.ink, 3, true), scOpt(e.Subtitle, 11.5, 400, pal.muted, false, s.MaxLines(2))))).Style(rptM0)
+			hRow(g.Tight, rptDo(func() { scBox(18, 9, 3, pal.bars[i], s.Margin(g.Atomic, 0, 0, 0)) }, scLay(vStack, g.Atomic, rptM0, scBal(e.Name, 13.5, s.Weight(pick(e.Hero, 700, 600)), pal.ink, 3, true), scOpt(e.Subtitle, 11.5, 400, pal.muted, true, s.MaxLines(2))))).Style(rptM0)
 		})
 	}
 	rptWhen(portrait, legend)
@@ -506,11 +512,11 @@ func renderShareCardQwenGrid(pal shareCardPalette, spec shareCardSpec, loc strin
 		maxNote := pick(commonMax, l10n.Tf(loc, "share_card.section.categories_max", "max", int64(cats[0].total)), "")
 		vStack(g.Section, func() {
 			scRule(pal.rule)
-			pal.catHeader(loc, maxNote, 0, false)
+			pal.catHeader(loc, maxNote, 0, true)
 			scColGrid(min(len(cats), pick(portrait, 3, 6)), s5, len(cats), func(i int) {
 				pn, tot := cats[i], cats[i].total
 				pn.fmtFn = pick(tot < 0, func(_ int, v float64) string { return rptFmt("%.1f", v*100) }, func(_ int, v float64) string { return rptFmt("%.0f", math.Round(v*tot)) })
-				lbl := scLay(hCenter, g.Atomic, s.Of(rptWFill, s.Justify(s.Center)), scOpt(pn.title, 12, 600, pal.ink, false, rptM0, rpt1L), scOpt(pick(commonMax, "", pick(tot < 0, "%", rptFmt("/ %.0f", tot))), 11.5, 400, pal.muted, false, rpt1L, rptNS))
+				lbl := scLay(hCenter, g.Atomic, s.Of(rptWFill, s.Justify(s.Center)), scOpt(pn.title, 12, 600, pal.ink, false, rptM0, rpt1L), scOpt(pick(commonMax, "", pick(tot < 0, "%", rptFmt("/ %.0f", tot))), 11.5, 400, pal.muted, true, rpt1L, rptNS))
 				vStack(g.Atomic, rptDo(func() { pal.barBox(116, pn) }, lbl)).Style(rptM0)
 			})
 		})
@@ -529,7 +535,7 @@ func renderShareCardSingle(pal shareCardPalette, spec shareCardSpec, loc string,
 	valSz, kCols := pick(portrait, pick(len(kpis) == 3, float32(23), float32(27)), float32(34)), pick(portrait && len(kpis) == 4, 2, len(kpis))
 	kpiCell := func(i int) {
 		k, col, u := kpis[i], pick(kpis[i][1] == "—", pal.faint, pick(i == 0, pal.accent, pal.ink)), pick(kpis[i][1] != "—", kpis[i][2], "")
-		scLay(vStack, g.Atomic, rptM0, func() { scLine(k[0], 13, 500, pal.muted, false) }, scLay(hCenter, g.Atomic, s.Align(s.End), func() { scLine(k[1], valSz, 800, col, true) }, scOpt(u, 13, 600, pal.muted, false, rpt1L, s.Padding(0, 0, in.ControlY, 0), rptNS)), scOpt(k[3], 12, 400, pal.muted, true, rpt1L))()
+		scLay(vStack, g.Atomic, rptM0, func() { scLine(k[0], 13, 500, pal.muted, false) }, scLay(hCenter, g.Atomic, s.Align(s.End), func() { scLine(k[1], valSz, 700, col, true) }, scOpt(u, 13, 600, pal.muted, false, rpt1L, s.Padding(0, 0, in.ControlY, 0), rptNS)), scOpt(k[3], 12, 400, pal.muted, true, rpt1L))()
 	}
 	vStack(0, rptDo(func() { scRule(pal.rule) }, func() { scColGrid(kCols, g.Section, len(kpis), kpiCell, s.Padding(in.Surface, 0)) }, func() { scRule(pal.rule) }))
 	if len(e.Categories) > 0 {
@@ -552,22 +558,22 @@ func renderShareCardSingle(pal shareCardPalette, spec shareCardSpec, loc string,
 }
 func renderLeaderboardRowIdentity(pal shareCardPalette, r shareCardLeaderboardRow) {
 	g, e := design.TokensOf().Space.Rel, r.entry
-	hCenter(g.Group, rptDo(func() { pal.brandBox(36, 8, 22, e.BrandHint) }, scLay(vStack, g.Atomic, rptM0, scBal(e.Name, 15, s.Weight(pick(r.isLead, 750, 650)), pal.ink, 2, true), scOpt(e.Subtitle, 12, 400, pal.muted, true, s.MaxLines(2))))).Style(rptM0)
+	hCenter(g.Group, rptDo(func() { pal.brandBox(36, 8, 22, e.BrandHint) }, scLay(vStack, g.Atomic, rptM0, scBal(e.Name, 15, s.Weight(pick(r.isLead, 700, 600)), pal.ink, 2, true), scOpt(e.Subtitle, 12, 400, pal.muted, true, s.MaxLines(2))))).Style(rptM0)
 }
 func renderShareCardLeaderboard(pal shareCardPalette, spec shareCardSpec, metric string, portrait bool) {
 	c, g, useSp, maxV := ui.Current(), design.TokensOf().Space.Rel, metric != "" && metric != "score", 0.0
 	rows, mainS, subS, maxMW, maxSW := make([]shareCardLeaderboardRow, len(spec.Entries)), make([]string, len(spec.Entries)), make([]string, 0, len(spec.Entries)), float32(0), float32(0)
-	unitPad := pick(useSp, c.ShapeText("tok/s", scFont(11.5, 550, pal.muted, false), 0).Width+4, float32(0))
+	unitPad := pick(useSp, c.ShapeText("tok/s", scFont(11.5, 500, pal.muted, false), 0).Width+4, float32(0))
 	for i, e := range spec.Entries {
 		v := e.metricVal(metric)
 		val, mTxt, uTxt := pick(v != nil, float32(max(0, rptPtr(v))), 0), pick(v == nil, "—", pick(useSp, rptFmt("%.1f", rptPtr(v)), rptFmt("%.1f%%", rptPtr(v)))), pick(v != nil && useSp, "tok/s", "")
 		maxV = pick(v != nil, max(maxV, rptPtr(v)), maxV)
 		sTxt := joinNonEmptyParts(pick(!useSp, "", pick(e.Passed != nil && rptPtr(e.Total) > 0, rptFmt("%d/%d", rptPtr(e.Passed), rptPtr(e.Total)), scFmtPtr(e.ScorePct, "%.1f%%", ""))), scFmtPtr(e.PeakMemGiB, "%.1f GiB", ""))
 		rows[i], mainS[i] = shareCardLeaderboardRow{e, val, i == 0, pick(i == 0, pal.accent, pal.muted.Mix(pal.bg, .22)), mTxt, uTxt, sTxt}, mTxt
-		maxMW, maxSW, subS = max(maxMW, c.ShapeText(mTxt, scFont(16, 750, pal.ink, true), 0).Width+pick(uTxt != "", unitPad, 0)), max(maxSW, c.ShapeText(sTxt, scFont(11, 400, pal.muted, true), 0).Width), appendNonEmpty(subS, sTxt)
+		maxMW, maxSW, subS = max(maxMW, c.ShapeText(mTxt, scFont(16, 700, pal.ink, true), 0).Width+pick(uTxt != "", unitPad, 0)), max(maxSW, c.ShapeText(sTxt, scFont(11, 400, pal.muted, true), 0).Width), appendNonEmpty(subS, sTxt)
 	}
 	scaleV, numW := float32(pick(!useSp, 100.0, pick(maxV <= 0, 1.0, maxV))), scClamp(max(maxMW, maxSW)+6, 132, 216)
-	mainSz, subSz := fitMetricScale(mainS, 16, 750, max(60, numW-unitPad)), fitMetricScale(subS, 11, 400, numW)
+	mainSz, subSz := fitMetricScale(mainS, 16, 700, max(60, numW-unitPad)), fitMetricScale(subS, 11, 400, numW)
 	for _, row := range rows {
 		idFn, fg, barSt := func() { renderLeaderboardRowIdentity(pal, row) }, pick(row.isLead, pal.accent, pal.ink), pick(portrait, s.Of(rptWFill), s.Of(rptG1, rptM0))
 		drawB := func(p *ui.Painter, rect ui.Rect) {
@@ -577,7 +583,7 @@ func renderShareCardLeaderboard(pal shareCardPalette, spec shareCardSpec, metric
 			}
 		}
 		bar := func() { ui.Box().Style(s.Height(20), s.Radius(5), s.Background(pal.soft), barSt).Draw(drawB) }
-		num := scLay(vStack, g.Atomic, s.Of(s.Align(s.End), rptNS, pick(portrait, s.Width(s.Auto), s.Width(numW))), scLay(hCenter, g.Atomic, s.Align(s.End), func() { scLine(row.mainText, mainSz, 750, fg, true) }, scOpt(row.unitText, 11.5, 550, pal.muted, false, rpt1L, rptNS)), scOpt(row.subText, subSz, 400, pal.muted, true, rpt1L))
+		num := scLay(vStack, g.Atomic, s.Of(s.Align(s.End), rptNS, pick(portrait, s.Width(s.Auto), s.Width(numW))), scLay(hCenter, g.Atomic, s.Align(s.End), func() { scLine(row.mainText, mainSz, 700, fg, true) }, scOpt(row.unitText, 11.5, 500, pal.muted, false, rpt1L, rptNS)), scOpt(row.subText, subSz, 400, pal.muted, true, rpt1L))
 		pick(portrait, scLay(vStack, g.Tight, s.Of(), scLay(hRow, g.Group, s.Justify(s.SpaceBetween), rptWrap(idFn, rptG1, rptM0), num), bar), scLay(hRow, g.Section, s.Of(), rptWrap(idFn, s.Width(296), rptNS, rptM0), bar, num))()
 	}
 }
@@ -633,12 +639,12 @@ func drawParetoScatterChart(pal shareCardPalette, entries []shareCardEntry, loc,
 				circ := scRect(q.x-q.rd, q.y-q.rd, q.rd*2, q.rd*2)
 				p.Fill(circ, pal.logoBg, q.rd)
 				p.Border(circ, pick(q.e.Hero || q.pr, pal.accent, pal.faint), pick(q.e.Hero, float32(2.5), pick(q.pr, float32(1.8), float32(1.3))), q.rd)
-				scDrawBrandIcon(p, circ, q.rd*1.1, q.e.BrandHint, s.Hex("#18181b"))
+				scDrawBrandIcon(p, circ, q.rd*1.1, q.e.BrandHint, pal.logoInk)
 			}
 			maxW, dirs := scClamp(pw*0.46, 120, 180), [8][2]float32{{1, 0}, {-1, 0}, {0, -1}, {0, 1}, {1, -1}, {-1, -1}, {1, 1}, {-1, 1}}
 			for _, q := range pts {
 				lR, sub := pick(q.e.Hero, float32(18), float32(15)), rptFmt("%.1f%% · %.1f\u00a0tok/s%s", q.sc, q.sp, scFmtPtr(q.e.PeakMemGiB, " · %.1f\u00a0GiB", ""))
-				nSt, sSt := scFont(11.5, s.Weight(pick(q.e.Hero, 750, pick(q.pr, 700, 550))), pick(q.e.Hero || q.pr, pal.ink, pal.muted), false), scFont(10, 500, pal.faint, true)
+				nSt, sSt := scFont(11.5, s.Weight(pick(q.e.Hero, 700, pick(q.pr, 700, 500))), pick(q.e.Hero || q.pr, pal.ink, pal.muted), false), scFont(11, 500, pal.faint, true)
 				nl, sl := rptPtr(p.ShapeText(q.e.Name, nSt, maxW)), rptPtr(p.ShapeText(sub, sSt, maxW))
 				lw, lh := max(nl.Width, sl.Width), nl.Height+sl.Height+4
 				ch, best := scRect(scClamp(q.x+lR+8, px+4, r.X+r.W-lw-4), scClamp(q.y-lh/2, py, py+ph-lh), lw, lh), float32(math.MaxFloat32)
@@ -739,7 +745,7 @@ func (vs *viewState) shareCardDialog() {
 			return func() { leadingIconButton(v, ic, l).Style(ex...).Disabled(dis).OnClick(on) }
 		}
 		spinB := rptDo(func() { design.DotLoader(dots.PatternOrbit, 14, c.Accent, "") }, func() { scLine(statTxt, ty.Caption, 400, c.FgSecondary, false) })
-		hdrRow := rptDo(func() { truncText(title, ty.CardTitle, 650, c.FgPrimary, false) }, rptFn(busy, spinB), rptFn(!busy && st.preview != nil && modalW >= 570, func() { scLine(statTxt, ty.Caption, 400, c.FgSecondary, true) }), func() { ui.Spacer() }, mkB(design.ButtonGhost, zIc, zLbl, st.preview == nil, func() { st.zoomed = st.preview != nil && !st.zoomed; notifyActiveView() }, s.MinWidth(zW)), func() { outlineIconButton(remixicon.X, clsLbl).OnClick(closeD) })
+		hdrRow := rptDo(func() { truncText(title, ty.CardTitle, 600, c.FgPrimary, false) }, rptFn(busy, spinB), rptFn(!busy && st.preview != nil && modalW >= 570, func() { scLine(statTxt, ty.Caption, 400, c.FgSecondary, true) }), func() { ui.Spacer() }, mkB(design.ButtonGhost, zIc, zLbl, st.preview == nil, func() { st.zoomed = st.preview != nil && !st.zoomed; notifyActiveView() }, s.MinWidth(zW)), func() { outlineIconButton(remixicon.X, clsLbl).OnClick(closeD) })
 		twoCol := rptDo(func() { renderStage(previewH, rptG1, rptM0) }, func() { vs.renderShareCardControls(st, s.Width(224), rptNS) })
 		bodyFn := pick(st.zoomed || modalW < 600, rptDo(func() { renderStage(pick(st.zoomed, previewH, min(previewH, 300))) }, rptFn(!st.zoomed, func() { vs.renderShareCardControls(st) })), func() { ui.Row().Style(rptFill, s.Align(s.Start), s.Gap(g.Section)).Children(twoCol) })
 		hideL, onHide := trs("field.hide_hardware"), func(hide bool) { st.preview = pick(hide, nil, st.preview); vs.triggerShareCardRender() }
@@ -760,7 +766,7 @@ func (vs *viewState) renderShareCardControls(st *shareCardDialogState, ex ...s.A
 					act, lbl := st.opts.Template == tpl, tr(shareCardTemplateKeys[pick(int(tpl) < len(shareCardTemplateKeys), tpl, shareTemplateQwenGrid)])
 					item := ui.RadioBase(tplSig, tpl).Style(rptFill, s.Height(t.Control.SM), s.Radius(t.Radius.Control), s.Padding(0, in.ControlX), s.Gap(g.Tight), s.Align(s.Center), s.Justify(s.Start), s.BorderWidth(1), pick(act, s.Of(s.Background(c.AccentSelection), s.BorderColor(pick(hc, c.Accent, c.Accent.Alpha(0.45)))), s.Of(s.Background(c.Surface), s.BorderColor(c.BorderDefault), s.Hover(s.Background(c.SurfaceHover), s.BorderColor(c.BorderDefault)), s.Pressed(s.Background(c.SurfacePressed), s.BorderColor(c.BorderStrong))))).Label(lbl)
 					var txt ui.Element
-					fg, w, tfg, op := pick(act, c.Chart[0], c.FgSecondary), pick(act, 650, 400), pick(act, c.Chart[0], c.FgPrimary), pick(act, float32(1), float32(0))
+					fg, w, tfg, op := pick(act, c.Accent, c.FgSecondary), pick(act, 600, 400), pick(act, c.Accent, c.FgPrimary), pick(act, float32(1), float32(0))
 					item.Children(rptDo(func() { rptIcon(icons[tpl], 14, fg).Role(ui.RoleNone) }, func() { txt = scLine(lbl, ty.Caption, s.Weight(w), tfg, false, rptG1, rptM0) }, func() { rptIcon(remixicon.Check, 14, fg).Style(s.Opacity(op)).Role(ui.RoleNone) }))
 					tooltipOnParentIfTruncated(item, txt, lbl, ty.Caption, w)
 				}
@@ -788,7 +794,8 @@ func scSeg[T comparable](wrapKey, title string, sel *T, onChange func(), opts ..
 		col := vStack(g.Tight, func() {
 			balancedText(title).Style(scFont(ty.Caption, 600, c.FgSecondary, false))
 			seg, itemR := ui.SegmentedBase(idxSig), design.ConcentricRadius(t.Radius.Control, in.ControlY)
-			seg.Group.Style(rptWFill, s.Align(s.Center), s.Gap(g.Atomic), s.Padding(in.ControlY), s.Radius(t.Radius.Control), s.Background(c.Sunken), s.BorderWidth(1), s.BorderColor(c.BorderSubtle)).Label(title).Children(func() {
+			bdr := pick(currentPreferences().HighContrast, c.BorderStrong, c.BorderSubtle)
+			seg.Group.Style(rptWFill, s.MinHeight(t.Control.MD), s.Align(s.Center), s.Gap(g.Atomic), s.Padding(in.ControlY), s.Radius(t.Radius.Control), s.Background(c.Sunken), s.BorderWidth(1), s.BorderColor(bdr)).Label(title).Children(func() {
 				for i, opt := range opts {
 					fg, w := pick(i == idx, c.FgPrimary, c.FgSecondary), s.Weight(pick(i == idx, 600, 400))
 					item := seg.Segment().Style(rptG1, s.Basis(0), s.MinWidth(boldStableWidth(opt.Label, ty.Caption)+in.ControlCompact*2), rptCenter, s.Padding(in.ControlY, in.ControlCompact), s.Radius(itemR)).Label(opt.Label)

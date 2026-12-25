@@ -339,7 +339,7 @@ func lbFetch[T any](s *viewState, busy, done *bool, errDst *string, skip bool, f
 	*busy, *errDst = true, ""
 	goAsync(s, fetch, func(res T, err error) {
 		*busy, *done = false, true
-		lbDo(err != nil, func() { *errDst = err.Error() }, func() { *errDst = ""; onOK(res) })
+		lbDo(err != nil, func() { *errDst = communityErrorKey(err) }, func() { *errDst = ""; onOK(res) })
 	})
 }
 func (s *viewState) ensureLeaderboardPublicLoaded(force bool) {
@@ -396,7 +396,7 @@ func renderDividedCardList[T any](k string, items []T, fn func(int, T)) {
 func (s *viewState) lbRetryBanner(k, tmpl, errMsg string, retry func()) {
 	if errMsg != "" {
 		rLbl, onR := tr("common.retry"), s.lbN(retry)
-		noticeBanner(noticeBannerOptions{Key: k, Kind: lbSDng, Size: bannerCompact, Message: trf(tmpl, "error", errMsg), Actions: func() { inlineButton(lbBSec, rLbl).OnClick(onR) }})
+		noticeBanner(noticeBannerOptions{Key: k, Kind: lbSDng, Size: bannerCompact, Message: trf(tmpl, "error", localizeCommunityError(errMsg)), Actions: func() { inlineButton(lbBSec, rLbl).OnClick(onR) }})
 	}
 }
 func communityEmptyCard(ic func() *ui.SVG, t, d string, a func()) {
@@ -426,7 +426,6 @@ func (s *viewState) renderLightboxDialog(k, title string, open *bool, modalW flo
 		emitIf(onPanel != nil, func() { onPanel(panel) })
 		design.DialogScrollScaffold(k+"-scroll", func() { hdr(closeFn) }, body, func() {
 			outlineButton(cLbl).Key(k + "-close").OnClick(closeFn)
-			ui.Spacer()
 			emitIf(rFoot != nil, rFoot)
 		})
 	})
@@ -464,7 +463,7 @@ func (s *viewState) renderLeaderboardResultsCard(listK, head string, groups []le
 	pgs, cur, total := paginateSlice(groups, page, leaderboardPageSize)
 	hasTog := grouped && lbAny(pgs, func(g leaderboardGroup) bool { return len(g.Rest) > 0 })
 	vStack(t.Space.Rel.Tight, func() {
-		tipTrunc(lbT(head, st.FontWeight(600), st.FontSize(t.Type.Section), st.TextColor(t.Color.FgSecondary), lbMin0, lb1Line), head, t.Type.Section, true)
+		tipTrunc(lbT(head, st.FontWeight(600), st.FontSize(t.Type.Section), st.TextColor(t.Color.FgSecondary), lbTnum, lbMin0, lb1Line), head, t.Type.Section, true)
 		responsiveHost(func(w float32) {
 			lay, anchors := computeLeaderboardTableLayout(w, osCols, hasTog), []scrollGroupAnchor(nil)
 			design.ApplyMaterial(lbCol(func() {
@@ -632,18 +631,27 @@ func (s *viewState) renderLeaderboardFilterBar(lb *leaderboardUIState, hwLbl map
 			design.Tooltip(dirBtn, dirLbl)
 			dirFg, _, _, _ := applyTactileButtonMaterial(dirBtn, neutralTactileIconFace(), m)
 			dirBtn.Children(func() { remixicon.IconWithHover(dirIc, m.IconSize, dirFg, neutralTactileIconFace().Hover.Label, dirBtn) }).OnClick(s.lbN(func() { f.SortAsc, lb.page = !f.SortAsc, 0 }))
-			trig := styleButtonSize(design.Button("", lbBSec), design.SizeLG).Key("lb-filters-btn").Label(fLbl).Expanded(openSig).Style(st.AlignSelf(st.Center))
-			trigTok := design.TactileSecondaryTokens(ui.Current().Theme().Dark)
-			fg, _, _, _ := applyTactileButtonMaterial(trig, trigTok, m)
-			applyButtonOpticalPaddingWithMetrics(trig, m, buttonIconLeading)
-			cnt, fSt := leaderboardSecondaryFilterCount(*f), st.Of(st.FontSize(m.LabelSize), st.FontWeight(600), lb1Line)
-			trig.Children(func() {
-				hCenter(m.IconGap, func() {
-					remixicon.IconWithHover(remixicon.SlidersHorizontal, m.IconSize, fg, trigTok.Hover.Label, trig)
-					lbT(fLbl, fSt)
-					emitIf(cnt > 0, func() { lbSoft(lbFmt("%d", cnt), lbSAct) })
+			cnt := leaderboardSecondaryFilterCount(*f)
+			var trig ui.Element
+			if cnt > 0 {
+				trig = sizedButton(lbBSec, design.SizeLG, "").Key("lb-filters-btn").Label(fLbl).Expanded(openSig).Style(st.AlignSelf(st.Center))
+				applyButtonOpticalPaddingWithMetrics(trig, m, buttonIconLeading)
+				trigTok := design.TactileSecondaryTokens(ui.Current().Theme().Dark)
+				if currentPreferences().HighContrast {
+					trigTok = design.HighContrastVariantTokens(trigTok)
+				}
+				fSt := st.Of(st.FontSize(m.LabelSize), st.FontWeight(600), lb1Line)
+				trig.Children(func() {
+					hCenter(m.IconGap, func() {
+						remixicon.IconWithHover(remixicon.SlidersHorizontal, m.IconSize, trigTok.Rest.Label, trigTok.Hover.Label, trig)
+						lbT(fLbl, fSt)
+						lbSoft(lbFmt("%d", cnt), lbSAct)
+					})
 				})
-			}).OnClick(func() { openSig.Set(!openSig.Peek()) })
+			} else {
+				trig = sizedIconLabelButton(lbBSec, design.SizeLG, buttonIconLeading, remixicon.SlidersHorizontal, fLbl).Key("lb-filters-btn").Expanded(openSig).Style(st.AlignSelf(st.Center))
+			}
+			trig.OnClick(func() { openSig.Set(!openSig.Peek()) })
 			studioPopoverSig(trig, openSig, popoverMotion{kind: design.MotionMenu, width: 312}, func(panel ui.Element) {
 				panel.Key("lb-filters-popover").Label(fLbl).Style(st.Width(312), st.MaxWidth(st.Percent(100)))
 				popoverBody(panel, func() {
@@ -707,16 +715,16 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 				})
 			})
 			hWrap(t.Space.Rel.Atomic, func() {
-				truncTextMiddle(row.HardwareLabel, t.Type.Caption, 400, t.Color.FgSecondary, false).Style(st.MaxWidth(st.Percent(100)))
-				lbMuted1("· " + row.Suite + pick(row.BundleVersion != "", "@"+row.BundleVersion, ""))
+				truncTextMiddle(row.HardwareLabel, t.Type.Caption, 400, t.Color.FgSecondary, true).Style(st.MaxWidth(st.Percent(100)))
+				lbMuted1("· " + row.Suite + pick(row.BundleVersion != "", "@"+row.BundleVersion, "")).Style(lbTnum)
 				if row.SampleCount > 0 {
-					lbMuted1("· " + trf("models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount))
+					lbMuted1("· " + trf("models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount)).Style(lbTnum)
 				}
 				if row.Submitter != "" {
 					lbMuted1("·")
-					sizedButton(design.ButtonLink, design.SizeSM, "@"+row.Submitter).Key("lb-submitter-"+row.Key).Style(st.MinHeight(0), st.AlignSelf(st.Center)).OnClick(func() { s.openPublicUserProfile(row.Submitter, "leaderboard") })
+					sizedButton(design.ButtonLink, design.SizeSM, "@"+row.Submitter).Key("lb-submitter-"+row.Key).Style(st.AlignSelf(st.Center)).OnClick(func() { s.openPublicUserProfile(row.Submitter, "leaderboard") })
 				} else if row.Date != "" {
-					lbMuted1("· " + formatShortISODate(row.Date))
+					lbMuted1("· " + formatShortISODate(row.Date)).Style(lbTnum)
 				}
 			})
 			emitIf(!osOpsCols && osOps.Any, func() { renderOSOpsInlineStrip(osOps, false) })
@@ -773,7 +781,7 @@ func (s *viewState) renderPelicanGallery() {
 	}
 	toolbarRow(func() {
 		lbSearch("pelican-search", "community.pelican.search_placeholder", &lb.pelicanQuery, 260, nil)
-		lbMuted1(pick(lb.pelicanHasTotal && lb.pelicanTotal > 0, trf("community.pelican.count_total", "loaded", len(lb.pelicanRows), "total", lb.pelicanTotal), trf("community.pelican.count", "loaded", len(lb.pelicanRows))))
+		lbMuted1(pick(lb.pelicanHasTotal && lb.pelicanTotal > 0, trf("community.pelican.count_total", "loaded", len(lb.pelicanRows), "total", lb.pelicanTotal), trf("community.pelican.count", "loaded", len(lb.pelicanRows)))).Style(lbTnum)
 	}).Key("pelican-toolbar")
 	q, filtered := lbLow(lb.pelicanQuery), lb.pelicanRows
 	if q != "" {
@@ -793,7 +801,7 @@ func (s *viewState) renderPelicanGallery() {
 					ident := resolveModelIdentityFromMeta(mm.Title, mm.Publisher, mm.ArtifactPublisher, mm.BaseModel, mm.SourceURL)
 					k, svg := lbFmt("pelican-%d-%s", item.SubmissionID, item.CaseID), lb.cachedPelicanSVG(item)
 					design.ApplyMaterial(lbCol(func() {
-						ui.Box().Key(k+"-preview").Style(lbFill, st.Height(164), st.Radius(t.Radius.Control), st.Background(st.Hex("#ffffff")), centerXY, st.Overflow(st.Clip), st.Cursor(st.CursorZoomIn)).Role(ui.RoleButton).Focusable().Label(trf("community.pelican.preview_aria", "model", title)).
+						ui.Box().Key(k+"-preview").Style(lbFill, st.Height(164), st.Radius(design.ConcentricRadius(t.Radius.Surface, t.Space.Inset.NestedX)), st.Background(design.PaletteFor(false).Background), centerXY, st.Overflow(st.Clip), st.Cursor(st.CursorZoomIn)).Role(ui.RoleButton).Focusable().Label(trf("community.pelican.preview_aria", "model", title)).
 							OnClick(s.lbN(func() { cp := item; lb.lightboxItem, lb.lightboxOpen = &cp, true })).Children(func() {
 							if svg != nil {
 								ui.Box().Style(lbFill, st.Height(st.Fill), st.Padding(t.Space.Inset.ControlY)).Draw(func(p *ui.Painter, r ui.Rect) { p.Image(svg, r, ui.Contain) })
@@ -817,9 +825,9 @@ func (s *viewState) renderPelicanGallery() {
 							emitIf(item.SpeedTPS != nil, func() { captionNum(lbFmt("%.1f tok/s", *item.SpeedTPS)).Style(sFg, lb1Line) })
 							ui.Spacer()
 							sl, onSub := lbTrim(item.SubmitterLogin), func() { s.openPublicUserProfile(item.SubmitterLogin, "leaderboard") }
-							lbDo(sl != "", func() { textButton("@" + item.SubmitterLogin).Key(k + "-submitter").OnClick(onSub) }, func() { lbMuted1(formatShortISODate(item.VerifiedAt)) })
+							lbDo(sl != "", func() { textButton("@" + item.SubmitterLogin).Key(k + "-submitter").OnClick(onSub) }, func() { lbMuted1(formatShortISODate(item.VerifiedAt)).Style(lbTnum) })
 						})
-					}, fillMin0, st.Gap(rel.Atomic), st.Padding(t.Space.Inset.NestedY)).Key(k), design.MaterialCard)
+					}, fillMin0, st.Gap(rel.Atomic), st.Padding(t.Space.Inset.NestedX)).Key(k), design.MaterialCard)
 				}
 			})
 		}).Key("pelican-grid-host")
@@ -855,7 +863,7 @@ func (s *viewState) renderPelicanLightboxDialog() {
 	}
 	hdrBody := func() { truncText(title, ct, 600, fp, false); lbOpt(quant); lbNeut(it.CaseID) }
 	s.renderLightboxDialog("pelican-lightbox", title, &lb.lightboxOpen, modalW, onClose, nil, func(func()) { hCenter(rel.Atomic, hdrBody) }, func() {
-		ui.Box().Key("pelican-lightbox-stage").Style(lbFill, st.Height(stageH), st.Radius(t.Radius.Control), st.Background(st.Hex("#ffffff")), border1(t.Color.BorderSubtle), centerXY, st.Overflow(st.Clip)).Children(func() {
+		ui.Box().Key("pelican-lightbox-stage").Style(lbFill, st.Height(stageH), st.Radius(t.Radius.Control), st.Background(design.PaletteFor(false).Background), border1(pick(currentPreferences().HighContrast, t.Color.BorderStrong, t.Color.BorderSubtle)), centerXY, st.Overflow(st.Clip)).Children(func() {
 			if stageReady() {
 				ui.WebView(lb.lightboxStage.native()).Key("pelican-lightbox-webview").Style(lbFill, st.Height(st.Fill))
 			} else if svg := lb.cachedPelicanSVG(it); svg != nil {
@@ -869,7 +877,7 @@ func (s *viewState) renderPelicanLightboxDialog() {
 				lbNeut(it.Engine + "/" + it.Backend)
 				lbCap1(resolveHardwareLabel(it.HardwareLabel, it.HardwareClass))
 				emitIf(it.SpeedTPS != nil, func() { captionNum(lbFmt("%.1f tok/s", *it.SpeedTPS)).Style(lb1Line) })
-				emitIf(it.VerifiedAt != "", func() { lbMuted1(formatShortISODate(it.VerifiedAt)) })
+				emitIf(it.VerifiedAt != "", func() { lbMuted1(formatShortISODate(it.VerifiedAt)).Style(lbTnum) })
 				ui.Spacer()
 				sl, onS := it.SubmitterLogin, func() { onClose(); s.openPublicUserProfile(it.SubmitterLogin, "leaderboard") }
 				emitIf(lbTrim(sl) != "", func() { textButton("@" + sl).Key("pelican-lightbox-submitter").OnClick(onS) })
@@ -907,7 +915,7 @@ func (s *viewState) ensurePublicUserLoaded(force bool) {
 			if cur := &s.community.publicUser; cur.reqGen == gen && strings.EqualFold(cur.login, login) {
 				cur.loading, cur.loadedLogin = false, login
 				err := cmp.Or(pe, se)
-				lbDo(err != nil, func() { cur.loadErr = err.Error() }, func() { cur.loadErr, cur.profile, cur.submissions = "", p, subs })
+				lbDo(err != nil, func() { cur.loadErr = communityErrorKey(err) }, func() { cur.loadErr, cur.profile, cur.submissions = "", p, subs })
 			}
 		})
 	}()
@@ -934,7 +942,7 @@ func (s *viewState) publicUserView() {
 	p, lb := lbPtr(pu.profile), s.ensureLeaderboardInited()
 	name, bio, avURL, joined := cmp.Or(lbTrim(p.DisplayName), pu.login), lbTrim(p.Bio), lbTrim(p.AvatarURL), formatShortISODate(p.CreatedAt)
 	jLbl, sbLbl := trf("community.public_user.joined", "date", joined), trf("community.public_user.submissions_badge", "count", len(pu.submissions))
-	s.renderCommunityProfileCard("public-user-profile-card", "public-user-avatar", avURL, pu.login, name, bio, "", func() { emitIf(joined != "—", func() { lbMuted1("· " + jLbl) }) }, func() { lbNeut(sbLbl) }, nil)
+	s.renderCommunityProfileCard("public-user-profile-card", "public-user-avatar", avURL, pu.login, name, bio, "", func() { emitIf(joined != "—", func() { lbMuted1("· " + jLbl).Style(lbTnum) }) }, func() { lbNeut(sbLbl) }, nil)
 	hw, ph := buildHardwareIndex(lb.officialRows, pu.submissions, lb.aggregates), "community.public_user.search_placeholder"
 	rows := lbMap(pu.submissions, func(sub community.PublicSubmission) leaderboardRow {
 		return submissionToLeaderboardRow(sub, lb.metaIdx, hw, true)

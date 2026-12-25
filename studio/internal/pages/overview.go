@@ -103,40 +103,51 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 	subText := pick(len(subParts) > 0, strings.Join(subParts, " · "), tr("overview.hw.empty_hint"))
 	statusMinW := dotBadgeMinWidth(currentTheme().Rem(.86), max(12+t.Space.Rel.Atomic, t.Space.Rel.Tight*2+2),
 		tr("nodes.lib.hw_cached"), tr("library.hw.ready"), tr("downloads.starter.badge.detecting"), tr("overview.hw.ready_to_pick"))
-	strip := design.ApplyMaterial(ui.Column().Key("overview-hw-strip").Style(wFill, style.Gap(0), style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX)), design.MaterialCard)
-	stripInnerW := max(float32(200), containerWidth(strip, 0)-t.Card.PaddingX*2-2)
-	strip.Children(func() {
-		withContainerWidthHint(stripInnerW, func() {
-			rowOf(t.Space.Rel.Group, func() {
-				centeredSlot(36, 36, func() { renderBrandHardwareIcon(hwHint, 18, remixicon.Cpu, t.Color.Accent) }).Style(style.Radius(t.Radius.Control), style.Background(t.Color.Sunken))
-				hwCol := ui.Column().Style(style.Grow(1), style.MinWidth(180), maxFill, style.Gap(t.Space.Rel.Atomic))
-				tightHw := compactForWidth(containerWidth(hwCol, max(float32(180), estimatedContentWidth()-36-t.Space.Rel.Group*2-pick(isRemote, float32(220), float32(130)))), 340)
-				hwCol.Children(func() {
-					hWrap(t.Space.Rel.Tight, func() {
-						truncTextMiddle(title, t.Type.Body, 700, t.Color.FgPrimary, true).Style(style.Shrink(1))
-						rowOf(0, func() {
-							adaptiveStatusBadge(statusText, statusKind, badgeOptions{Size: design.SizeSM, Style: pick(refreshing, badgeDot, badgeSoft), Live: refreshing}, tightHw).Style(style.AlignSelf(style.Center))
-						}, noShrink, style.MinHeight(badgeRowMinHeight()), styleIf(!tightHw, style.MinWidth(statusMinW)))
-					}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
-					tipTrunc(capTxt(subText, t.Color.FgSecondary, style.FontFeatures("tnum"), style.MinWidth(0), style.MaxLines(2)), subText, t.Type.Caption, false)
+	deviceErr := pick[*core.ApiError](isRemote || s.suppressOutdatedCLIError(s.device.LastError), nil, s.device.LastError)
+	hasInlineDetails := pick(isRemote, len(remoteHW) > 0 && parseErr == nil, (snapshot != nil && parseErr == nil) || parseErr != nil || (snapshot == nil && s.device.LastError == nil && !s.device.Refreshing))
+	vStack(0, func() {
+		strip := design.ApplyMaterial(ui.Column().Key("overview-hw-strip").Style(wFill, style.Gap(0), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
+		stripInnerW := max(float32(200), containerWidth(strip, 0)-t.Card.PaddingX*2-2)
+		strip.Children(func() {
+			withContainerWidthHint(stripInnerW, func() {
+				rowOf(t.Space.Rel.Group, func() {
+					centeredSlot(t.Control.SM, t.Control.SM, func() { renderBrandHardwareIcon(hwHint, 20, remixicon.Cpu, t.Color.Accent) })
+					hwCol := ui.Column().Style(style.Grow(1), style.MinWidth(180), maxFill, style.Gap(t.Space.Rel.Atomic))
+					tightHw := compactForWidth(containerWidth(hwCol, max(float32(180), estimatedContentWidth()-t.Control.SM-t.Space.Rel.Group*2-pick(isRemote, float32(220), float32(130)))), 340)
+					hwCol.Children(func() {
+						hWrap(t.Space.Rel.Tight, func() {
+							truncTextMiddle(title, t.Type.Body, 700, t.Color.FgPrimary, true).Style(style.Shrink(1))
+							rowOf(0, func() {
+								adaptiveStatusBadge(statusText, statusKind, badgeOptions{Size: design.SizeSM, Style: pick(refreshing, badgeDot, badgeSoft), Live: refreshing}, tightHw).Style(style.AlignSelf(style.Center))
+							}, noShrink, style.MinHeight(badgeRowMinHeight()), styleIf(!tightHw, style.MinWidth(statusMinW)))
+						}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
+						tipTrunc(capTxt(subText, t.Color.FgSecondary, style.FontFeatures("tnum"), style.MinWidth(0), style.MaxLines(2)), subText, t.Type.Caption, false)
+					})
+					tipRow(t.Space.Rel.Atomic, func() {
+						emitIf(len(reg.Models) > 0, func() {
+							leadingIconButton(design.ButtonGhost, remixicon.Box, trf("overview.hw.open_installed_models", "count", len(reg.Models))).OnClick(s.withNotify(func() { s.browseInstalledModels("all", "") }))
+						})
+						emitIf(isRemote, func() {
+							ghostButton(tr("nodes.action.config")).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
+						})
+						emitIf(canExpand, func() {
+							trailingIconButton(design.ButtonGhost, tr("downloads.starter.device_details"), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)).Expanded(expanded).OnClick(s.flagClick(&s.overviewHwExpanded, !expanded))
+						})
+					}, maxFill, style.Wrap(true))
+				}, fillMin0, style.Wrap(true))
+				collapseReveal("overview-hw-details-"+nodeID, expanded && hasInlineDetails, 0, func() {
+					keyCol("overview-hw-details-inner-"+nodeID, t.Space.Rel.Group, func() {
+						cardDivider()
+						s.renderOverviewHardwareDetails(isRemote, snapshot, remoteHW, parseErr)
+					}, style.Padding(t.Space.Inset.NestedX, 0, 0, 0), sizeHeightTransition())
 				})
-				tipRow(t.Space.Rel.Atomic, func() {
-					emitIf(len(reg.Models) > 0, func() {
-						leadingIconButton(design.ButtonGhost, remixicon.Box, trf("overview.hw.open_installed_models", "count", len(reg.Models))).OnClick(s.withNotify(func() { s.browseInstalledModels("all", "") }))
-					})
-					emitIf(isRemote, func() {
-						ghostButton(tr("nodes.action.config")).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
-					})
-					emitIf(canExpand, func() {
-						trailingIconButton(design.ButtonGhost, tr("downloads.starter.device_details"), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)).Expanded(expanded).OnClick(s.flagClick(&s.overviewHwExpanded, !expanded))
-					})
-				}, maxFill, style.Wrap(true))
-			}, fillMin0, style.Wrap(true))
-			collapseReveal("overview-hw-details-"+nodeID, expanded, 0, func() {
-				keyCol("overview-hw-details-inner-"+nodeID, t.Space.Rel.Group, func() {
-					cardDivider()
-					s.renderOverviewHardwareDetails(isRemote, snapshot, remoteHW, parseErr)
-				}, style.Padding(t.Space.Rel.Group, 0, 0, 0), sizeHeightTransition())
+			})
+		})
+		collapseRevealPadded("overview-hw-error-"+nodeID, expanded && deviceErr != nil, collapseSpacing{Top: t.Space.Rel.Group}, func() {
+			openSettings := s.withNotify(s.openGeneralSettings)
+			errorRecoveryBannerInReveal(deviceErr, func() {
+				s.libraryDeviceRefreshButton(tr("common.retry"))
+				button(tr("common.action.go_settings")).OnClick(openSettings)
 			})
 		})
 	})
@@ -155,12 +166,8 @@ func (s *viewState) renderOverviewHardwareDetails(isRemote bool, snapshot, remot
 		return
 	}
 	emitIf(snapshot != nil && parseErr == nil, func() { renderWell(snapshot.object("hardware"), "local") })
-	deviceErr, openSettings := pick[*core.ApiError](s.suppressOutdatedCLIError(s.device.LastError), nil, s.device.LastError), s.withNotify(s.openGeneralSettings)
-	errorRecoveryBanner(deviceErr, func() {
-		s.libraryDeviceRefreshButton(tr("common.retry"))
-		button(tr("common.action.go_settings")).OnClick(openSettings)
-	})
 	if parseErr != nil {
+		openSettings := s.withNotify(s.openGeneralSettings)
 		noticeBanner(noticeBannerOptions{
 			Kind: design.StateDanger, Message: tr("device.error.unreadable_snapshot"),
 			Actions: func() {
@@ -298,7 +305,7 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 					heading(tr("models.recommended.more_heading"), 2)
 					mutedNum(fmt.Sprintf("%d", len(more)))
 				}).Style(style.MinWidth(0))
-				inlineButton(design.ButtonGhost, tr("models.catalog.browse_all")+" →").Style(noShrink).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
+				trailingIconButton(design.ButtonGhost, tr("models.catalog.browse_all"), remixicon.ArrowRight).Style(noShrink).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
 			}, fillMin0, style.Wrap(true), style.Justify(style.SpaceBetween))
 			renderModelCardGrid("models-recommended-grid-"+opts.nodeKey, modelCardGridColumns(len(more)), func() {
 				for _, fam := range more {
@@ -323,8 +330,8 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 			emitIf(len(reg.Models) > 0, func() {
 				keyRow("installed-models-search-wrap", t.Space.Rel.Tight, func() {
 					modelCardSearchControl("installed-models-search", &s.modelLibrary.installedQuery, tr("models.search.installed_placeholder"))
-					emitIf(!isRemote, func() { s.renderInstalledSourceSelect(reg.Models) })
 					s.renderInstalledEngineSelect(reg.Models)
+					emitIf(!isRemote, func() { s.renderInstalledSourceSelect(reg.Models) })
 					s.renderEngineVersionFilterPill(s.modelLibrary.installedEngineName, s.withNotify(func() { s.modelLibrary.installedEngineName = "" }))
 				}, noShrink, maxFill, style.Wrap(true), collapseTransition())
 			})

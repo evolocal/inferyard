@@ -45,7 +45,7 @@ type (
 		selected, sweep, reading, driversLoading                 bool
 		typeTab, typeTabSeen, context                            int
 		agentID, driversNodeID                                   string
-		driversLoaded                                            bool
+		driversLoaded, returnToBenchmarks                        bool
 		drivers                                                  []inferyard.AgentDriverInfo
 		readSeq, driversSeq                                      uint64
 		current, opened                                          *agentTask
@@ -489,7 +489,10 @@ func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 	agentContextTierField(&w.context, spec.maxCtx)
 
 	spTxt := trf("agent_bench.select.spec_summary", "range", agentContextTierRampRange(w.context))
-	hWrap(rel.Tight, func() { svgGlyph(remixicon.Code, 14, col.FgSecondary); lbPre(spTxt, cs, col.FgSecondary) })
+	hWrap(rel.Tight, func() {
+		svgGlyph(remixicon.Code, 14, col.FgSecondary)
+		prettyText(spTxt).Style(st.FontSize(cs), st.TextColor(col.FgSecondary), lbTnum)
+	})
 
 	showNotice := spec.stopAction != nil || (spec.reason != "" && !isQuietAgentBenchSelectionReason(spec.reason))
 	collapseReveal(spec.noticeKey, showNotice, 0, func() { lbNotice(spec.noticeKey+"-notice", lbSWarn, spec.reason, spec.stopAction) })
@@ -634,7 +637,7 @@ func (s *viewState) agentBenchTaskView() {
 					balancedText(lbFmt("%s · %s · %s", r.model, r.engine, agentContextLabel(r.context))).Style(st.FontWeight(st.Bold), st.FontSize(t.Type.Body), lbTnum, st.TextColor(col.FgPrimary), lbMin0)
 					agentDriverBadge(r.agentID, agentDriverLabel(r.agentID), lbSInfo)
 					computeBackendBadge(s.agentBenchTaskBackend(r))
-					smBadge(tr(agentStageKeys[r.stage]), stKind, pick(r.active(), badgeDot, badgeSoft)).Style(st.MinWidth(stMinW))
+					inlineBadge(tr(agentStageKeys[r.stage]), stKind, badgeOptions{Size: design.SizeSM, Style: pick(r.active(), badgeDot, badgeSoft), Live: r.active()}).Style(st.MinWidth(stMinW))
 				})
 				hWrapCenter(rel.Tight, func() {
 					captionNum(joinNonEmptyParts(tr("common.agent_interaction"), r.scenario, r.id))
@@ -650,13 +653,18 @@ func (s *viewState) agentBenchTaskView() {
 		turnTxt := trf("agent_bench.live.turns", "turn", max(r.currentTurn, r.primaryTurns), "primary", r.primaryTurns)
 		depthTxt := trf("agent_bench.live.depth", "current", agentTokensKLabel(r.currentPromptTokens), "target", agentContextLabel(r.context))
 		hWrapCenter(rel.Tight, func() {
-			centeredSlot(15, 15, pick(r.active() && r.stage != agentQueued && r.stage != agentCancelling, func() {
-				if r.stage == agentRunning {
-					design.DotEqualizer("agent-run-eq-"+r.id, 15, col.Active.Solid, "")
-				} else {
-					design.DotLoader(dots.PatternOrbit, 14, col.Active.Solid, "")
-				}
-			}, func() { design.StaticStatusDot(stFg) }))
+			emitIf(r.active() && r.stage != agentQueued, func() {
+				centeredSlot(15, 15, func() {
+					switch r.stage {
+					case agentRunning:
+						design.DotEqualizer("agent-run-eq-"+r.id, 15, col.Active.Solid, "")
+					case agentCancelling:
+						design.DotLoader(dots.PatternPulse, 14, col.Active.Solid, "")
+					default:
+						design.DotLoader(dots.PatternOrbit, 14, col.Active.Solid, "")
+					}
+				})
+			})
 			lbT(turnTxt, st.FontWeight(st.Bold), lbTnum, lbNoShr, lb1Line)
 			tertiaryCaption("·").Style(lbNoShr, lb1Line)
 			lbT(depthTxt, lbTnum, lbNoShr, lb1Line, st.TextColor(col.FgSecondary))
@@ -754,13 +762,16 @@ func (s *viewState) openNewAgentBench() {
 
 func (s *viewState) openAgentBench(id string) {
 	if w := s.agentBench; w != nil {
+		fromBenchmarks := canonicalPageID(s.selected) == "benchmarks" || (w.opened != nil && w.opened.id == id && w.returnToBenchmarks)
 		i := lbIdx(w.history, func(r *agentTask) bool { return r != nil && r.id == id })
 		sel := pick(i >= 0, func() *agentTask { return w.history[i] }, func() *agentTask {
 			return pick(w.current != nil && w.current.id == id, w.current, (*agentTask)(nil))
 		})()
 		if sel != nil && sel.nodeID != "" {
+			w.returnToBenchmarks = fromBenchmarks
 			s.openRemoteAgentBenchTask(sel)
 		} else if sel != nil && s.service != nil {
+			w.returnToBenchmarks = fromBenchmarks
 			s.closeOpenedReport()
 			s.selected, s.reportsTab = "reports", reportsTabAgentBench
 			ctx, svc, tid := s.ctx, s.service, sel.id
@@ -933,7 +944,7 @@ func agentIdentity(tk *agentTask) {
 func agentDriverCell(tk *agentTask) {
 	t := lbTok()
 	hCenter(t.Space.Rel.Tight, func() {
-		centeredSlot(22, 22, func() { renderAgentBrandIcon(tk.agentID, 22, t.Color.FgPrimary) })
+		centeredSlot(24, 24, func() { renderAgentBrandIcon(tk.agentID, 16, t.Color.FgPrimary) })
 		vStack(t.Space.Rel.Atomic, func() {
 			truncTextMiddle(agentDriverLabel(tk.agentID), t.Type.Body, 600, t.Color.FgPrimary, false)
 			if ver := strings.TrimSpace(tk.agentVersion); ver != "" {
@@ -1012,7 +1023,7 @@ func (s *viewState) agentBenchHistoryView() {
 						if r.stage == agentDone {
 							capTxt(lbl, t.Color.Success.Fg, lb1Line).Label(lbl)
 						} else {
-							smBadge(lbl, k, pick(r.active(), badgeDot, badgeSoft))
+							inlineBadge(lbl, k, badgeOptions{Size: design.SizeSM, Style: pick(r.active(), badgeDot, badgeSoft), Live: r.active()})
 						}
 					}
 				}).Style(st.MaxHeight(rem(4) * 6))

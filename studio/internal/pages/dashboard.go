@@ -106,7 +106,7 @@ func human(code string) string {
 	if msg, ok := humanKnown(code); ok {
 		return msg
 	}
-	return l10n.TRf("err.unknown_code", "code", code)
+	return l10n.TR("err.operation_failed")
 }
 func humanKnown(code string) (string, bool)                       { return humanKnownFor("", code) }
 func (s *viewState) guideWork(fn func() (string, *core.ApiError)) { s.guideWorkAs("", fn) }
@@ -381,7 +381,7 @@ func (s *viewState) dashboardView() {
 		emitIf(delayedVisible(host, "new-task-pending", true), func() {
 			host.Children(func() {
 				card(tr("dashboard.cancelling.title"), func() {
-					ui.Text(tr("dashboard.cancelling.body")).Style(style.TextColor(style.Palette.TextMuted))
+					ui.Text(tr("dashboard.cancelling.body")).Style(style.TextColor(design.TokensOf().Color.FgSecondary))
 					progressBar(-1, tr("dashboard.cancelling.progress"))
 				})
 			})
@@ -395,9 +395,9 @@ func (s *viewState) dashboardView() {
 	t := design.TokensOf()
 	s.workflowView()
 	collapseReveal("dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Space.Rel.Atomic, func() {
-		noticeBanner(noticeBannerOptions{Key: "dashboard-retry-notice", Kind: design.StateWarning, Message: tr("dashboard.retry.completed_kept"), NoTransition: true,
+		noticeBanner(noticeBannerOptions{Key: "dashboard-retry-notice", Kind: design.StateWarning, Size: bannerCompact, Message: tr("dashboard.retry.completed_kept"), NoTransition: true,
 			Actions: func() {
-				primaryIconButton(remixicon.RotateCw, tr("dashboard.retry.button")).OnClick(s.withNotify(s.retryBenchmark))
+				leadingIconButton(design.ButtonSecondary, remixicon.RotateCw, tr("dashboard.retry.button")).OnClick(s.withNotify(s.retryBenchmark))
 			}})
 	})
 	notices := s.dashboardTaskNotices()
@@ -469,13 +469,15 @@ func (s *viewState) workflowView() {
 					}
 					samples[len(suffixes)] = trf("dashboard.bundle.failed_badge", "bundle", b.Bundle)
 					minW := min(dotBadgeMinWidth(t.Type.Caption, 14+t.Space.Rel.Atomic, samples...), max(float32(180), estimatedContentWidth()*0.45))
+					live := false
 					lbl, kind := b.Bundle+" · "+stateLabel(b.Phase), bundlePhaseKind(b.Phase)
 					if task := s.liveBundleTask(b.Bundle); task != nil {
-						lbl, kind = b.Bundle+" · "+taskLabel(*task), pick(task.Queued && task.State == "starting", design.StateNeutral, design.StateActive)
+						isQueued := task.Queued || task.State == "queued"
+						lbl, kind, live = b.Bundle+" · "+taskLabel(*task), pick(isQueued, design.StateNeutral, design.StateActive), !isQueued
 					} else if failedMap[b.Bundle] {
 						lbl, kind = samples[len(suffixes)], design.StateDanger
 					}
-					badge(lbl, kind, badgeOptions{Style: badgeDot}).Style(style.MinWidth(minW))
+					badge(lbl, kind, badgeOptions{Style: pick(live, badgeDot, badgeSoft), Live: live}).Style(style.MinWidth(minW))
 				}
 			}
 		}
@@ -583,23 +585,25 @@ func (s *viewState) renderStageBody(action string, embedBar bool) {
 					for _, b := range s.task.bundles {
 						smBadge(b, design.StateNeutral, badgeOutline)
 					}
-					smBadge(tr("benchmarks.badge.active_flow"), design.StateActive, badgeDot)
+					inlineBadge(tr("benchmarks.badge.active_flow"), design.StateActive, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true})
 				})
 				emitIf(embedBar, func() { progressBar(-1, tr("sidebar.status.queue_preparing")) })
 			})
 			return
 		}
+		retryNote := pick(len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, "", tr("dashboard.retry.completed_kept"))
 		collapseReveal("dashboard-configure-failure", s.task.failure != nil && (s.agentBench == nil || (!s.agentBench.selected && !s.agentBench.sweep)), t.Space.Rel.Atomic, func() {
-			failureView(tr("dashboard.stage.configure_failed"), s.task.failure, tr("dashboard.retry.completed_kept"))
+			failureView(tr("dashboard.stage.configure_failed"), s.task.failure, retryNote)
 		})
 		s.candidateFields()
 	case "bind":
 		s.serviceViewWithBar(embedBar)
 	case "run", "resume":
+		retryNote := pick(len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, "", tr("dashboard.retry.completed_kept"))
 		collapseReveal("dashboard-run-service-view", s.serviceCardVisible(), t.Space.Rel.Group, func() { s.serviceViewWithBar(embedBar) })
 		collapseReveal("run-step-failed", s.stepFailed() && s.running() == nil && !s.serviceCardVisible(), t.Space.Rel.Atomic, func() {
 			heading(tr("dashboard.run.heading"), 3)
-			failureView(tr("common.state.run_incomplete"), s.activeTaskFailure(), tr("dashboard.retry.completed_kept"))
+			failureView(tr("common.state.run_incomplete"), s.activeTaskFailure(), retryNote)
 		})
 		if task := s.running(); task != nil {
 			s.activeRunViewWithBar(task, embedBar)
@@ -696,7 +700,7 @@ func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core
 	})
 	w.recordCandidateSelection()
 	collapseReveal("candidate-verifying-engines", w.checks.Checking > 0, t.Space.Rel.Atomic, func() {
-		capTxt(trf("dashboard.candidate.verifying_engines", "count", w.checks.Checking), t.Color.FgSecondary, style.Pretty(true))
+		capTxt(trf("dashboard.candidate.verifying_engines", "count", w.checks.Checking), t.Color.FgSecondary, style.Pretty(true), style.FontFeatures("tnum"))
 	})
 	meta := ""
 	if m := w.selectedModel(); m != nil {
@@ -712,7 +716,7 @@ func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core
 		emitIf(meta != "", func() { capTxt(meta, t.Color.FgPrimary, style.FontFeatures("tnum")) })
 		emitIf(summary != "", func() {
 			emitIf(meta != "", func() { tertiaryCaption("·").Style(singleEnd) })
-			capTxt(summary, t.Color.FgSecondary, style.Pretty(true))
+			capTxt(summary, t.Color.FgSecondary, style.Pretty(true), style.FontFeatures("tnum"))
 		})
 	})
 	return revoked, hasEligible, engineReady, compatModels
@@ -977,9 +981,9 @@ func (w *viewState) engineLogDiagnosticsView() {
 					follow.sync(activeFn())
 					follow.watchScroll(activeFn)
 					_, bodyBg, bdrCol := studioCodeSurfaceColors(false)
-					logHost := ui.Column().Key("engine-log-tail-host").Style(wFill, style.MaxHeight(260), style.Radius(t.Radius.Floating), style.Overflow(style.Clip), style.Background(bodyBg)).Busy(activeFn())
+					logHost := ui.Column().Key("engine-log-tail-host").Style(wFill, style.MaxHeight(260), style.Radius(t.Radius.Inset), style.Overflow(style.Clip), style.Background(bodyBg)).Busy(activeFn())
 					if currentPreferences().HighContrast {
-						design.ApplyBorderOverlay(logHost, 1.5, bdrCol, t.Radius.Floating)
+						design.ApplyBorderOverlay(logHost, 1.5, bdrCol, t.Radius.Inset)
 					} else {
 						logHost.Style(border1(bdrCol))
 					}
@@ -987,7 +991,7 @@ func (w *viewState) engineLogDiagnosticsView() {
 						sc := ui.ScrollView().Key("engine-log-tail-scroll").TrackScroll(follow.scrollState()).Scrollbars(false).Style(wFill, style.MaxHeight(260)).Label(tr("dashboard.engine_log.tail_label"))
 						sc.Children(func() {
 							boxOf(func() {
-								renderStudioStreamCode("engine-log-"+logPath, logBuf.VisibleText(), "log", ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()}, 1.55, t.Color.FgPrimary, false, logBuf)
+								renderStudioStreamCode("engine-log-"+logPath, logBuf.VisibleText(), "log", ui.Font{Family: "monospace", Size: t.Type.ShellLabel, Lang: uiLang()}, 1.55, t.Color.FgPrimary, false, logBuf)
 							}, wFill, style.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX))
 						})
 						design.RenderOverlayScrollbars(logHost, sc, design.OverlayScrollbarOptions{Key: "engine-log-" + logPath, Scroll: follow.scrollState(), Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: bodyBg})
@@ -1026,9 +1030,14 @@ func (w *viewState) serviceViewWithBar(embedBar bool) {
 	})
 	rev("service-log-diag", showLogIcon, w.engineLogDiagnosticsView)
 	rev("service-orphaned-block", w.engineState.State == "orphaned", func() {
-		noticeBanner(noticeBannerOptions{Key: "service-orphaned-notice", Kind: design.StateWarning, Size: bannerCompact, Message: tr("dashboard.service.orphaned_notice"), NoTransition: true})
-		errorRecoveryBannerInReveal(w.engineState.Error, nil)
-		w.stopOrphanButton()
+		if w.engineState.Error != nil {
+			errorRecoveryBannerInReveal(w.engineState.Error, w.stopOrphanButton)
+		} else {
+			noticeBanner(noticeBannerOptions{
+				Key: "service-orphaned-notice", Kind: design.StateWarning, Size: bannerCompact,
+				Message: tr("dashboard.service.orphaned_notice"), Actions: w.stopOrphanButton, NoTransition: true,
+			})
+		}
 	})
 	rev("service-starting-block", w.engineState.State == "starting", func() {
 		host := ui.Column().Key("engine-starting").Style(wFill, style.Gap(t.Space.Rel.Atomic))
@@ -1786,7 +1795,7 @@ func (s *viewState) completionView() {
 				hWrap(t.Space.Rel.Tight, func() {
 					title := pick(emptyText(r.ModelName) != "", emptyText(r.ModelName)+" · "+text(r.Bundle), text(r.Bundle))
 					boxOf(func() { truncTextMiddle(title, t.Type.Body, 700, t.Color.FgPrimary, false) }, style.Grow(1), style.MinWidth(140), maxFill)
-					smBadge(stateLabel(r.Status), historyStatusKind(r.Status), badgeDot)
+					smBadge(stateLabel(r.Status), historyStatusKind(r.Status), badgeSoft)
 				})
 				gridCols(contentColumns(200, 2), t.Space.Rel.Group).Children(func() {
 					for _, cell := range [2][2]string{{tr("common.metric.pass_rate"), runPassRate(r)}, {tr("common.duration"), runDuration(r)}} {
@@ -1889,7 +1898,7 @@ func (s *viewState) taskAssetsView() {
 					return (d.Kind == a.kind || d.Kind == "polystrata") && d.State == "downloading"
 				})
 				st := tr(pick(a.available, "onboarding.assets.found", pick(dl, "common.state.downloading", "onboarding.assets.pending")))
-				badge(a.label+" · "+st, pick(a.available, design.StateSuccess, pick(dl, design.StateActive, design.StateNeutral)), badgeOptions{Style: badgeDot})
+				badge(a.label+" · "+st, pick(a.available, design.StateSuccess, pick(dl, design.StateActive, design.StateNeutral)), badgeOptions{Style: pick(dl, badgeDot, badgeSoft), Live: dl})
 			}
 		})
 		collapseReveal("onboarding-assets-refreshing", s.registry.Refreshing, 0, func() { secondaryCaption(tr("onboarding.assets.refreshing")) })
@@ -1971,7 +1980,7 @@ func (s *viewState) resumeDialog() {
 			func() { heading(trf("dashboard.resume.heading", "id", s.resumeSource.RunId), 2) },
 			func() {
 				p := s.resumeSource.Path
-				tipTrunc(ui.Text(p).Style(singleMin0, style.TextColor(style.Palette.TextMuted)).TruncateMiddle().Selectable(), p, design.TokensOf().Type.Body, false)
+				tipTrunc(ui.Text(p).Style(singleMin0, style.TextColor(design.TokensOf().Color.FgSecondary)).TruncateMiddle().Selectable(), p, design.TokensOf().Type.Body, false)
 				ee, pe := resumeErrors(s.endpoint, s.pid)
 				monoField(tr("dashboard.resume.endpoint_label"), tr("dashboard.resume.endpoint_desc"), "", ee, &s.endpoint)
 				monoField(tr("dashboard.resume.pid_label"), tr("dashboard.resume.pid_desc"), "", pe, &s.pid)
@@ -2195,7 +2204,7 @@ func (s *viewState) localEngineWizardView() {
 				for _, cand := range w.candidates {
 					cand := cand
 					sel := w.family == cand.Family && strings.TrimSpace(w.executable) == cand.Executable
-					pick(sel, primaryButton, outlineButton)(cand.Label).AccessSelected(sel).Disabled(s.busy).OnClick(s.withNotify(func() {
+					pick(sel, button, outlineButton)(cand.Label).AccessSelected(sel).Disabled(s.busy).OnClick(s.withNotify(func() {
 						w.family, w.executable, w.workingDir, w.runtimeRoots, w.candidateFamily, w.candidateExec, w.dataDir = cand.Family, cand.Executable, cand.WorkingDirectory, slices.Clone(cand.RuntimeRoots), cand.Family, cand.Executable, emptyText(cand.DataDir)
 					}))
 				}

@@ -255,7 +255,7 @@ func (v *viewState) reportHeaderCard(rep *reportViewState, facets reportBatchFac
 		header := ui.Row().Style(rptWFill, s.Wrap(true), s.Align(s.Center), s.Gap(g.Group))
 		ident := v.modelIdentityForName(reportModel(run))
 		header.Children(func() {
-			modelIconBox(ident.Org, 38, design.ConcentricRadius(t.Radius.Surface, t.Card.Padding))
+			modelIconBox(ident.Org, 36, design.ConcentricRadius(t.Radius.Surface, t.Card.Padding))
 			ui.Column().Style(rptG1, s.MinWidth(220), s.Gap(g.Atomic)).Children(func() {
 				bs, ls, sib := []func(){}, []string(nil), siblingPositionTransition()
 				addB := func(ok bool, l, k string, fn func()) {
@@ -263,7 +263,10 @@ func (v *viewState) reportHeaderCard(rep *reportViewState, facets reportBatchFac
 				}
 				stop, dLbl, swLbl, swOn := rptTrim(run.Summary.StopReason), tr("reports.detail.diagnostic_badge"), tr("sweep.history.badge"), func() { v.openSweepFromReports(sweepID, ref); notifyActiveView() }
 				showStop := stop != "" && stop != "plan_finished" && stop != "completed"
-				addB(showStop, stopReasonLabelFor(stop), "report-hdr-stop", func() { rptDotB(stopReasonLabelFor(stop), stopReasonStateKind(stop)) })
+				addB(showStop, stopReasonLabelFor(stop), "report-hdr-stop", func() {
+					isLive := stop == "run_in_progress"
+					inlineBadge(stopReasonLabelFor(stop), stopReasonStateKind(stop), badgeOptions{Size: design.SizeSM, Style: pick(isLive, badgeDot, badgeSoft), Live: isLive})
+				})
 				addB(run.Diagnostic, dLbl, "report-hdr-diag", func() { rptSoft(dLbl, rptSW) })
 				addB(sweepID != "", swLbl, "report-hdr-sweep", func() { reportSweepHistoryBadge("report-detail-sweep-"+ref, swOn) })
 				if excl := rptTrim(v.reportExclusivity(ref)); excl == core.ExclusivityExclusive || excl == core.ExclusivityExternal {
@@ -433,7 +436,7 @@ func (r *reportViewState) runPicker(facets reportBatchFacets) {
 									act, sub, score, mdl, sp := i == r.run, strings.Join(reportRunSubtitleParts(run, facets), " · "), reportRunScoreSummaryFor(run), reportModel(run), reportRunSpeedValue(run, facets.allDecodeSpeed)
 									perf, wt, item := joinNonEmptyParts(pick(sp != nil, reportDecimal(rptPtr(sp))+" tok/s", ""), pick(run.Dashboard.SampledPeakRSSBytes != nil, reportScaled(run.Dashboard.SampledPeakRSSBytes, 1<<30, "GiB"), "")), pick(act, 700, 400), sel.Item(i).Label(reportRunLabelFor(i, run, facets))
 									var tEl, sEl ui.Element
-									mid := rptDo(func() { tEl = scLine(mdl, ty.Body, s.Weight(wt), fg1, false, rptM0).TruncateMiddle() }, rptFn(sub != "", func() { sEl = captionNum(sub).Style(rptM0, rpt1L) }))
+									mid := rptDo(func() { tEl = scLine(mdl, ty.Body, s.Weight(wt), fg1, true, rptM0).TruncateMiddle() }, rptFn(sub != "", func() { sEl = captionNum(sub).Style(rptM0, rpt1L) }))
 									rhs, chk := rptDo(func() { rptNum(score, ty.Caption, true, false) }, rptFn(perf != "", func() { rptCap(perf) })), func() { rptWhen(act, func() { rptIcon(remixicon.Check, 13, c.Accent).Role(ui.RoleNone) }) }
 									rCol := func() { ui.Column().Style(rptNS, s.Align(s.End), s.Gap(g.Atomic)).Children(rhs) }
 									rowF := rptDo(func() { leadRun(run, i, 15) }, func() { vGrow(g.Atomic, mid) }, rCol, func() { rptBox(14, 0, chk) })
@@ -567,7 +570,7 @@ func reportMetrics(run core.ReportRun) {
 		miss := m.value == "—" || m.value == "— / —"
 		nFg, ml2 := pick(m.nk != rptSN, design.StateScale(m.nk).Fg, c.FgSecondary), s.MaxLines(2)
 		longN := func() {
-			design.TooltipIfTruncated(scTxt(m.note, ty.Caption, 400, nFg, false, rptM0, ml2), m.note, m.note, ty.Caption, false)
+			design.TooltipIfTruncated(scTxt(m.note, ty.Caption, 400, nFg, true, rptM0, ml2), m.note, m.note, ty.Caption, false)
 		}
 		detRow := rptDo(rptFn(m.detail != "", func() { renderD(m.detail) }), rptFn(m.detail != "" && m.subDetail != "", func() { tertiaryCaption("·").Style(rptNS, rpt1L) }), rptFn(m.subDetail != "", func() { renderD(m.subDetail) }), rptFn(m.note != "", pick(ctx.ShapeText(m.note, s.FontSize(ty.Caption), 0).Width > 110, longN, func() { rptSoft(m.note, m.nk) })))
 		hdrRow := func() { rptTip(m.label, 2, rptG1) }
@@ -585,7 +588,7 @@ func reportMetrics(run core.ReportRun) {
 	})
 	minR, noSum := memR(d.MinimumAvailableReason), q.Numerator == nil && q.Denominator == nil && comp.Numerator == nil && comp.Denominator == nil && d.Latency.P50 == nil && d.SampledPeakRSSBytes == nil
 	rptWhen(minR != "", func() { infoBanner(trf("reports.metrics.system_available_memory_note", "reason", minR)) })
-	rptWhen(noSum, func() { prettyText(tr("reports.metrics.no_summary")).Style(s.TextColor(s.Palette.TextMuted)) })
+	rptWhen(noSum, func() { prettyText(tr("reports.metrics.no_summary")).Style(s.TextColor(c.FgSecondary)) })
 }
 func reportStatRow(label, value string, muted bool) {
 	t, isM := design.TokensOf(), muted || value == "" || value == "—"
@@ -661,7 +664,7 @@ func (r *reportViewState) categoryView(run core.ReportRun) {
 					ratio, ok := countsRatio(cat.Rate.Numerator, cat.Rate.Denominator)
 					bFn := func() {
 						rptCap(rptFmt("%.0f%%", ratio*100)).Style(rptNS)
-						reportRatioBar(ratio, 64, 6, pick(ratio < 0.5, c.Warning.Solid, c.Success.Solid))
+						reportRatioBar(ratio, 64, 4, pick(ratio < 0.5, c.Warning.Solid, c.Success.Solid))
 					}
 					hCenter(g.Tight, rptDo(func() { ui.Text(reportRate(cat.Rate)).Style(s.FontWeight(s.Bold), rptTNum, rptNS) }, rptFn(run.Dashboard.Quality.Complete && ok, bFn)))
 				case 2:
@@ -735,7 +738,9 @@ func (r *reportViewState) requestView(run core.ReportRun) {
 						cl := categoryLabelFor(req.CategoryLabel)
 						rptCell(reportText(cl), 0, pick(cl == "", c.FgTertiary, c.FgSecondary), false, false, false, false, pick(cl != "", reportText(cl), ""))
 					case 2:
-						rptDotB(reportText(stateLabelFor(design.ContextLocale(), req.State)), caseStateKind(req.State))
+						stKind := caseStateKind(req.State)
+						isLive := stKind == rptSA
+						inlineBadge(reportText(stateLabelFor(design.ContextLocale(), req.State)), stKind, badgeOptions{Size: design.SizeSM, Style: pick(isLive, badgeDot, badgeSoft), Live: isLive})
 					case 3:
 						rptQualityCell(req.Quality, reportQualityFor(req.Quality), false)
 					case 4:
@@ -863,7 +868,7 @@ func (v *viewState) reportSVGSection(rep *reportViewState, run core.ReportRun) {
 		validSVG, stageBox, stH, rad := item.Status == "ok" && item.SVG != nil, ui.Box().Key("report-svg-stage"), s.Height(svgStageHeight), s.Radius(t.Radius.Inset)
 		if validSVG && v.ensureSVGStage(rep, item) {
 			aria, wv := trf("reports.svg.stage_aria", "case_id", item.CaseID), rep.svgStage.native()
-			stageBox.Style(rptWFill, stH, s.Background(s.Hex("#ffffff")), s.BorderWidth(1), s.BorderColor(c.BorderDefault), rad, s.Overflow(s.Clip)).Children(func() { ui.WebView(wv).Key("report-svg-webview").Style(rptWFill, stH, rad).Label(aria) })
+			stageBox.Style(rptWFill, stH, s.Background(design.PaletteFor(false).Background), s.BorderWidth(1), s.BorderColor(pick(currentPreferences().HighContrast, c.BorderStrong, c.BorderDefault)), rad, s.Overflow(s.Clip)).Children(func() { ui.WebView(wv).Key("report-svg-webview").Style(rptWFill, stH, rad).Label(aria) })
 		} else {
 			rptWhen(!validSVG, rep.releaseSVGStage)
 			msg, unav := rptMsg("reports.svg.message.", item.Status, tr("reports.svg.message.not_found")), tr("reports.svg.webview_unavailable")

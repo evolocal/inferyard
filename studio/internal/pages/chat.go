@@ -324,11 +324,15 @@ func (v *viewState) renderChatNavRow() {
 		})
 		fg := pick(active, clr.Accent, clr.FgSecondary)
 		bgStream := v.chatIsStreaming() && !active
-		trW, lbA := max(float32(24), tabularSampleWidth("99+", currentTheme().Rem(.80), 600)+12), s.Of(s.FontWeight(500), styleIf(!active, s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary)), design.ButtonTransition(false)))
+		trW, lbA := max(t.Control.XS, tabularSampleWidth("99+", t.Type.ShellDetail, 600)+12), s.Of(s.FontWeight(500), styleIf(!active, s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary)), design.ButtonTransition(false)))
 		trF := pick(bgStream, func() { design.DotTyping(10, clr.Accent, "") }, func() { renderSidebarCountPill(strconv.Itoa(len(c.sessions)), false) })
 		c3 := swpFn(bgStream || len(c.sessions) > 0, func() { centeredSlot(trW, 20, trF).Key("nav-chat-trail") })
 		row := ui.Row().Key("nav-chat").Group().FocusRing(true).FocusRingOffset(-2).Style(swpWFill, s.MinHeight(rowH), s.Align(s.Center), s.Gap(rel.Tight), s.Padding(0, rel.Tight), s.Radius(sidebar.InsetControlRadius), sidebarRowSurfaceStyle(active), collapseTransition()).Role(ui.RoleButton).Focusable().AccessSelected(active).Current(pick(active, ui.CurrentPage, ui.CurrentNone)).Label(label).OnClick(onNav)
-		c1, c2 := func() { sidebarIconSlot(func() { remixicon.IconWithHover(remixicon.MessageSquare, sidebar.ControlIconSize, fg, pick(active, fg, clr.FgPrimary), row) }) }, func() { txt = bodyTxt(label, fg, swpGrow1L, lbA) }
+		c1, c2 := func() {
+			sidebarIconSlot(func() {
+				remixicon.IconWithHover(remixicon.MessageSquare, sidebar.ControlIconSize, fg, pick(active, fg, clr.FgPrimary), row)
+			})
+		}, func() { txt = bodyTxt(label, fg, swpGrow1L, lbA) }
 		row.Children(swpDo(c1, c2, c3))
 		tooltipOnParentIfTruncated(row, txt, label, t.Type.Body, 500)
 	}
@@ -355,17 +359,26 @@ func (v *viewState) chatPageHeader() pageHeaderSpec {
 			ratio := min(1.0, float64(used)/float64(max(1, lim)))
 			sc, txt, mw := design.StateScale(pick(ratio >= 0.9, swpSD, swpSW)), chatFormatK(used)+" / "+chatFormatK(lim), tabularSampleWidth("999.9K / "+chatFormatK(lim), t.Type.ShellDetail, 400)+18
 			bg, bdr, fg := pick(ratio >= 0.75, sc.SubtleBg, clr.Sunken), pick(ratio >= 0.75, sc.Border, clr.BorderSubtle), pick(ratio >= 0.75, sc.Fg, clr.FgSecondary)
-			m := swpRow("chat-context-meter", func() { swpTxt(txt, t.Type.ShellDetail, 400, fg, true, swp1L) }, swpNoShr, s.Height(24), s.MinWidth(mw), centerXY, s.Padding(0, in.MicroX), s.Radius(t.Radius.Full), s.Background(bg), border1(bdr))
+			m := swpRow("chat-context-meter", func() { swpTxt(txt, t.Type.ShellDetail, 400, fg, true, swp1L) }, swpNoShr, s.Height(t.Control.XS), s.MinWidth(mw), centerXY, s.Padding(0, in.MicroX), s.Radius(t.Radius.Full), s.Background(bg), border1(bdr))
 			design.Tooltip(m, swpFmt("%s · %s (%.0f%%)", tr("chat.context.label"), txt, ratio*100))
 		}
-		histBtn := headerPlainIconButton(remixicon.History, tr("chat.action.history")).AccessSelected(v.chat.historyOpen).OnClick(v.withNotify(func() {
+		toggleBtn := func(ic func() *ui.SVG, lbl string, active bool, fn func()) {
+			b, glyph := headerPlainIconButtonBase(lbl)
+			emitIf(active, func() { b.Style(s.Background(clr.AccentSelection)) })
+			b.AccessSelected(active).OnClick(fn).Children(func() {
+				if active {
+					svgGlyph(ic, glyph, clr.Accent)
+				} else {
+					remixicon.IconWithHover(ic, glyph, clr.FgSecondary, clr.FgPrimary, b)
+				}
+			})
+		}
+		toggleBtn(remixicon.History, tr("chat.action.history"), v.chat.historyOpen, v.withNotify(func() {
 			next := !v.chat.historyOpen
 			v.chat.paramsOpen = false
 			v.chat.historyOpen = next
 		}))
-		emitIf(v.chat.historyOpen, func() { histBtn.Style(s.Background(clr.AccentSelection), s.TextColor(clr.Accent)) })
-		paramsBtn := headerPlainIconButton(remixicon.SlidersHorizontal, tr("chat.action.params")).AccessSelected(v.chat.paramsOpen).OnClick(v.chatOpenParams())
-		emitIf(v.chat.paramsOpen, func() { paramsBtn.Style(s.Background(clr.AccentSelection), s.TextColor(clr.Accent)) })
+		toggleBtn(remixicon.SlidersHorizontal, tr("chat.action.params"), v.chat.paramsOpen, v.chatOpenParams())
 		headerPlainIconButton(remixicon.Plus, tr("chat.action.new_chat")).OnClick(v.withNotify(v.chatNewSession))
 	}
 	return pageHeaderSpec{title: tr("chat.nav.label"), badges: badges, actions: actions}
@@ -383,14 +396,18 @@ func (v *viewState) renderChatHeaderModelPicker(targets []chatTarget, target *ch
 			}
 		})
 		sel, trigTxt := studioSelect(&ch.selectedTargetID), ui.Element{}
-		sel.Trigger.Key("chat-target-picker").Style(s.MinHeight(t.Control.SM), s.Shrink(1), swpMin0, s.MaxWidth(maxW), s.Padding(in.ControlY, t.Space.Scale.S7, in.ControlY, in.ControlX), s.Radius(t.Radius.Control), siblingPositionTransition()).Label(pLbl).Value(curLbl).Children(func() { trigTxt = capTxt(curLbl, clr.FgPrimary, swpGrow1L).TruncateMiddle() })
+		sel.Trigger.Key("chat-target-picker").Style(s.MinHeight(t.Control.SM), s.Shrink(1), swpMin0, s.MaxWidth(maxW), s.Padding(in.ControlY, t.Space.Scale.S7, in.ControlY, in.ControlX), s.Radius(t.Radius.Control), siblingPositionTransition()).Label(pLbl).Value(curLbl).Children(func() { trigTxt = capTxt(curLbl, clr.FgPrimary, s.FontFeatures("tnum"), swpGrow1L).TruncateMiddle() })
 		tooltipOnParentIfTruncated(sel.Trigger, trigTxt, curLbl, t.Type.Caption, 400)
 		sel.Popup(func(panel ui.Element) {
 			panel.Style(selectPopupWidthAttrs(sel.Trigger, min(maxW, 240), 420))
 			menuVerticalFadeScroll("chat-target-list", 280, pLbl, func() {
 				for _, cand := range targets {
 					lbl, active, ov := cand.displayLabel(), cand.ID == ch.selectedTargetID, false
-					r1, r2 := func() { _, ov = fadedMenuText(lbl, t.Type.Caption, pick(active, 600, 400), clr.FgPrimary) }, func() {
+					r1, r2 := func() {
+						var txt ui.Element
+						txt, ov = fadedMenuText(lbl, t.Type.Caption, pick(active, 600, 400), clr.FgPrimary)
+						txt.Style(s.FontFeatures("tnum"))
+					}, func() {
 						centeredSlot(14, 14, func() { emitIf(active, func() { svgGlyph(remixicon.Check, 14, clr.Accent) }) })
 					}
 					item := sel.Item(cand.ID).Label(lbl).Children(func() { fillRow(rel.Tight, swpDo(r1, r2)) })
@@ -408,7 +425,7 @@ func (v *viewState) chatUserMsg(msg *core.ChatMessage, idx int, target *ui.Eleme
 	col.Children(func() {
 		if c.editingMsgID == msg.ID {
 			editSig, clrEd := bindSignal(&c.editingDraft, false), func() { c.editingMsgID, c.editingDraft = "", "" }
-			card := ui.Column().Key("chat-edit-"+msg.ID).Style(swpWFill, s.Gap(rel.Tight), s.Padding(in.NestedX, in.NestedX), s.Radius(16), s.Background(clr.Surface), border1(clr.BorderStrong))
+			card := ui.Column().Key("chat-edit-"+msg.ID).Style(swpWFill, s.Gap(rel.Tight), s.Padding(in.NestedX, in.NestedX), s.Radius(t.Radius.Surface), s.Background(clr.Surface), border1(clr.BorderStrong))
 			commit := v.withNotify(func() {
 				s, tx := v.activeChatSession(), swpTrim(c.editingDraft)
 				emitIf(s != nil && c.editingMsgID != "" && tx != "" && v.chatSubmitTurn(s, 1, c.editingMsgID, tx), clrEd)
@@ -418,11 +435,13 @@ func (v *viewState) chatUserMsg(msg *core.ChatMessage, idx int, target *ui.Eleme
 			card.Children(swpDo(func() { studioTextBox(&c.editingDraft, edO).Key(edK).Style(edSt).FocusRing(false).Label(edL) }, func() { dialogActionsRow(acts) }))
 		} else {
 			design.TooltipGroup(ui.Row().Key("chat-user-row-"+msg.ID).Group().Style(fillMin0, s.Align(s.Center), s.Justify(s.End), s.Gap(rel.Tight)), func() {
-				actions := ui.Row().Key("chat-user-actions-"+msg.ID).Style(s.Width(52), s.MinHeight(24), swpNoShr, s.Align(s.Center), s.Justify(s.End), s.Gap(rel.Atomic), s.Opacity(0))
+				actions := ui.Row().Key("chat-user-actions-"+msg.ID).Style(s.Width(52), s.MinHeight(t.Control.XS), swpNoShr, s.Align(s.Center), s.Justify(s.End), s.Gap(rel.Atomic), s.Opacity(0))
 				cpL, edL, edIc, onEd, rad := tr("chat.action.copy"), tr("chat.action.edit"), remixicon.SlidersHorizontal, v.withNotify(func() { v.chatStartEdit(msg.ID) }), t.Radius.SM
-				a1, a2 := func() { v.chatCopyBtn("user-"+msg.ID, cpL, msg.Content) }, func() { chatGhostBtn(edIc, edL, 24, 12, rad, clr.FgTertiary, clr.FgPrimary, false).OnClick(onEd) }
+				a1, a2 := func() { v.chatCopyBtn("user-"+msg.ID, cpL, msg.Content) }, func() {
+					chatGhostBtn(edIc, edL, t.Control.XS, 12, rad, clr.FgTertiary, clr.FgPrimary, false).OnClick(onEd)
+				}
 				swpElse(v.chatIsStreaming(), func() { actions.PassThrough(true) }, func() { actions.Style(s.GroupHover(s.Opacity(1))).Children(swpDo(a1, a2)) })
-				swpCol("", func() { bodyTxt(msg.Content, clr.FgPrimary, s.LineHeight(1.55), swpMin0).Selectable() }, swpMin0, s.Shrink(1), s.MaxWidth(560), s.Padding(in.NestedX, in.Surface), s.Radius(18), s.Background(pick(currentTheme().Dark, clr.SurfaceHover, clr.Sunken)))
+				swpCol("", func() { bodyTxt(msg.Content, clr.FgPrimary, s.LineHeight(1.55), swpMin0).Selectable() }, swpMin0, s.Shrink(1), s.MaxWidth(560), s.Padding(in.NestedX, in.Surface), s.Radius(t.Radius.Modal), s.Background(pick(currentTheme().Dark, clr.SurfaceHover, clr.Sunken)))
 			})
 		}
 	})
@@ -456,7 +475,7 @@ func (v *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 							title := pick(isThinking, pick(msg.Metrics.ThinkingMs >= 100, trf("chat.thinking.active_timed", "sec", sec), tr("chat.status.thinking")), pick(msg.Metrics.ThinkingMs > 0, trf("chat.thinking.header_timed", "sec", sec), tr("chat.thinking.header")))
 							vStack(rel.Atomic, func() {
 								fg, ic := s.Of(s.TextColor(clr.FgSecondary), styleIf(!isThinking, s.GroupHover(s.TextColor(clr.FgPrimary)))), pick(expanded, remixicon.ChevronDown, remixicon.ChevronRight)
-								toggle := ui.Row().Key("chat-think-toggle-"+msg.ID).Group().Style(s.AlignSelf(s.Start), s.MinHeight(26), s.Align(s.Center), s.Gap(rel.Atomic), s.Padding(0, in.ControlCompact, 0, in.ControlY), s.Radius(t.Radius.SM), styleIf(!isThinking, s.Hover(s.Background(clr.SurfaceHover)))).Role(ui.RoleButton).Focusable().Label(title)
+								toggle := ui.Row().Key("chat-think-toggle-"+msg.ID).Group().Style(s.AlignSelf(s.Start), s.MinHeight(t.Control.SM), s.Align(s.Center), s.Gap(rel.Atomic), s.Padding(0, in.ControlCompact, 0, in.ControlY), s.Radius(t.Radius.SM), styleIf(!isThinking, s.Hover(s.Background(clr.SurfaceHover)))).Role(ui.RoleButton).Focusable().Label(title)
 								onTog := v.withNotify(func() { setMap(&v.chat.expandedThinking, msg.ID, !v.chatThinkingExpanded(msg.ID)) })
 								emitIf(!isThinking, func() { toggle.OnClick(onTog) })
 								tSt := s.Of(s.FontWeight(500), s.FontSize(t.Type.Caption), s.FontFeatures("tnum"), fg, swp1L)
@@ -485,21 +504,41 @@ func (v *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 		}
 		swpRev("chat-err-reveal-"+msg.ID, msg.Status == core.ChatStatusError, func() {
 			sc, retL, onRet := design.StateScale(swpSD), tr("chat.action.retry"), v.withNotify(v.chatRegenLast)
-			e1, e2, e3 := func() { svgGlyph(remixicon.CircleAlert, 15, sc.Fg) }, func() { capTxt(msg.ErrorText, sc.Fg, s.LineHeight(1.5), s.Grow(1), s.MinWidth(160)).Selectable() }, swpFn(isLast && !v.chatIsStreaming(), func() { inlineButton(design.ButtonSecondary, retL).OnClick(onRet) })
-			hWrap(rel.Tight, swpDo(e1, e2, e3)).Key("chat-err-"+msg.ID).Style(s.Padding(in.NestedY, in.NestedX), s.Radius(10), s.Background(sc.SubtleBg), border1(sc.Border))
+			errDisp := humanizeChatError(msg.ErrorText)
+			e1, e2 := func() { svgGlyph(remixicon.CircleAlert, 15, sc.Fg) }, func() { capTxt(errDisp, sc.Fg, s.LineHeight(1.5), s.Grow(1), s.MinWidth(160)).Selectable() }
+			e3 := swpFn(msg.ErrorText != "" || (isLast && !v.chatIsStreaming()), func() {
+				hCenter(rel.Atomic, swpDo(swpFn(msg.ErrorText != "", func() { v.chatCopyBtn("err-"+msg.ID, tr("common.error.copy_diagnostics"), msg.ErrorText) }), swpFn(isLast && !v.chatIsStreaming(), func() { inlineButton(design.ButtonSecondary, retL).OnClick(onRet) })))
+			})
+			hcBorderOr(hWrap(rel.Tight, swpDo(e1, e2, e3)).Key("chat-err-"+msg.ID).Style(s.Padding(in.NestedY, in.NestedX), s.Radius(t.Radius.Control)), t.Radius.Control, sc.Solid, sc.SubtleBg, sc.Border)
 		})
 		if msg.Status != core.ChatStatusError {
 			m := msg.Metrics
 			parts := appendNonEmpty(nil, chatFmtNum(m.TTFTMs, "chat.metric.ttft", "sec", "%.2f", 1000), cmp.Or(chatFmtNum(m.DecodeTokPerSec, "chat.metric.decode", "rate", "%.1f", 1), chatFmtNum(m.OutputThroughputTokPerSec, "chat.metric.throughput", "rate", "%.1f", 1)), pick(m.CompletionTokens > 0, trf("chat.metric.tokens", "count", m.CompletionTokens), ""))
-			fSt := s.Of(s.Align(s.Center), s.Gap(rel.Atomic), styleIf(design.MotionAnimated(), s.Enter(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}, Opacity: true})))
+			fSt := s.Of(s.Align(s.Center), s.Gap(rel.Atomic), styleIf(design.MotionAnimated(), s.Enter(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.MotionDuration(design.MotionPage.Tokens().Fade), Ease: design.MotionEaseOut}, Opacity: true})))
 			cpL, rgL, rgIc, onRg, rad := tr("chat.action.copy"), tr("chat.action.regenerate"), remixicon.RotateCw, v.withNotify(v.chatRegenLast), t.Radius.SM
-			f1, f2 := swpFn(msg.Content != "", func() { v.chatCopyBtn("msg-"+msg.ID, cpL, msg.Content) }), swpFn(isLast, func() { chatGhostBtn(rgIc, rgL, 24, 13, rad, clr.FgTertiary, clr.FgPrimary, false).OnClick(onRg) })
+			f1, f2 := swpFn(msg.Content != "", func() { v.chatCopyBtn("msg-"+msg.ID, cpL, msg.Content) }), swpFn(isLast, func() {
+				chatGhostBtn(rgIc, rgL, t.Control.XS, 13, rad, clr.FgTertiary, clr.FgPrimary, false).OnClick(onRg)
+			})
 			fActs := swpFn(!isActive && !v.chatIsStreaming() && (msg.Content != "" || isLast), func() { swpRow("chat-footer-actions-"+msg.ID, swpDo(f1, f2), fSt) })
 			mText, shSz, mSt := strings.Join(parts, " · "), t.Type.ShellLabel, s.Of(s.FontFeatures("tnum"), s.Shrink(1), swp1LMin0)
 			mEl := swpFn(len(parts) > 0, func() { tipTrunc(shellTxt(mText, clr.FgTertiary, mSt), mText, shSz, false) })
-			design.TooltipGroup(ui.Row().Key("chat-footer-"+msg.ID).Style(fillMin0, s.MinHeight(26), s.Align(s.Center), s.Gap(rel.Atomic), s.Padding(in.ControlY, 0, 0, 0)), swpDo(fActs, func() { ui.Spacer() }, mEl))
+			design.TooltipGroup(ui.Row().Key("chat-footer-"+msg.ID).Style(fillMin0, s.MinHeight(t.Control.SM), s.Align(s.Center), s.Gap(rel.Atomic), s.Padding(in.ControlY, 0, 0, 0)), swpDo(fActs, func() { ui.Spacer() }, mEl))
 		}
 	})
+}
+func humanizeChatError(raw string) string {
+	trimmed := swpTrim(raw)
+	low := strings.ToLower(trimmed)
+	switch {
+	case strings.Contains(low, "context deadline exceeded") || strings.Contains(low, "i/o timeout"):
+		return tr("err.network_timeout")
+	case strings.Contains(low, "connection refused"):
+		return tr("err.local.service_unavailable")
+	case strings.Contains(low, "unexpected eof") || low == "eof":
+		return tr("err.connection_error")
+	default:
+		return trimmed
+	}
 }
 func (v *viewState) chatCopyBtn(copyKey, label, text string) {
 	t, c := design.TokensOf(), &v.chat
@@ -515,7 +554,7 @@ func (v *viewState) chatCopyBtn(copyKey, label, text string) {
 		}
 		time.AfterFunc(1500*time.Millisecond, func() { v.updateViewIfActive(rst) })
 	}
-	chatGhostBtn(pick(copied, remixicon.Check, remixicon.Copy), pick(copied, tr("chat.action.copied"), label), 24, 13, t.Radius.SM, fg, pick(copied, fg, t.Color.FgPrimary), false).OnClick(v.withNotify(func() { v.copyToClipboard(text, okL, failL, onDone) }))
+	chatGhostBtn(pick(copied, remixicon.Check, remixicon.Copy), pick(copied, tr("chat.action.copied"), label), t.Control.XS, 13, t.Radius.SM, fg, pick(copied, fg, t.Color.FgPrimary), false).OnClick(v.withNotify(func() { v.copyToClipboard(text, okL, failL, onDone) }))
 }
 func (v *viewState) chatComposer() {
 	if target := v.activeChatTarget(); target != nil {
@@ -527,8 +566,7 @@ func (v *viewState) chatComposer() {
 				f := ready && composer.Valid() && composer.FocusWithin()
 				return pick(c.Preferences().HighContrast, pick(f, clr.Accent, clr.BorderStrong), pick(f, clr.BorderStrong, clr.BorderDefault))
 			}
-			composer = ui.Column().Key("chat-composer").Style(swpWFill, s.MaxWidth(760), s.AlignSelf(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedX, in.NestedX, in.NestedX, in.Surface), s.Radius(20), s.Background(clr.Surface), s.BorderWidth(1), s.BorderColor(bdrC))
-			design.ApplyShadow(composer, t.Elevation.XS)
+			composer = ui.Column().Key("chat-composer").Style(swpWFill, s.MaxWidth(760), s.AlignSelf(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedX, in.Surface), s.Radius(t.Radius.Modal), s.Background(clr.Surface), s.BorderWidth(1), s.BorderColor(bdrC))
 			composer.Children(func() {
 				ph := tr("chat.composer.placeholder")
 				onKey := func(k ui.TextKey) bool {
@@ -536,17 +574,17 @@ func (v *viewState) chatComposer() {
 					emitIf(ok && ready && swpTrim(k.Text()) != "" && !v.chatIsStreaming(), func() { v.chatSendPrompt(k.Text()); k.SetText(""); v.notify() })
 					return ok
 				}
-				studioTextBox(&ch.draft, design.TextBoxOptions{Multiline: true, Placeholder: ph, OnTextKey: onKey}).Key("chat-composer-input").Style(swpWFill, s.MinHeight(36), s.MaxHeight(160), s.Background(s.Transparent), s.BorderWidth(0), s.BorderColor(s.Transparent), s.Padding(0, scrollbarGutter, 0, 0)).Disabled(!ready).FocusRing(false).Label(ph)
+				studioTextBox(&ch.draft, design.TextBoxOptions{Multiline: true, Placeholder: ph, OnTextKey: onKey}).Key("chat-composer-input").Style(swpWFill, s.MinHeight(t.Control.LG), s.MaxHeight(160), s.Background(s.Transparent), s.BorderWidth(0), s.BorderColor(s.Transparent), s.Padding(0, scrollbarGutter, 0, 0)).Disabled(!ready).FocusRing(false).Label(ph)
 				design.TooltipGroup(ui.Row().Key("chat-composer-toolbar").Style(fillMin0, s.Wrap(true), s.Align(s.Center), s.Gap(rel.Tight)), func() {
 					if sess != nil {
 						design.Switch(bindSignal(&sess.Params.ThinkingMode, true, func(bool) { v.chatSaveParams() }), tr("chat.thinking.label")).Key("chat-thinking-switch")
 						summary, pLbl, slIc, fg := trf("chat.composer.params_chip", "temp", swpFmt("%.2g", sess.Params.Temperature), "max", sess.Params.MaxTokens), tr("chat.action.params"), remixicon.SlidersHorizontal, s.Of(s.TextColor(clr.FgSecondary), s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary)))
 						p1, p2 := func() { design.Icon(slIc).Style(s.Width(12), s.Height(12), swpNoShr, fg).Role(ui.RoleNone) }, func() { ui.Text(summary).Style(s.FontSize(t.Type.ShellLabel), s.FontFeatures("tnum"), fg, swp1LMin0) }
-						chip := ui.Row().Key("chat-composer-params").Group().Style(s.MinHeight(26), swpMax100, swpMin0, s.Align(s.Center), s.Gap(rel.Atomic), s.Padding(in.MicroY, in.MicroX), s.Radius(t.Radius.Full), s.Hover(s.Background(clr.SurfaceHover)), s.Pressed(s.Background(clr.SurfacePressed))).Role(ui.RoleButton).Focusable().Label(pLbl).OnClick(v.chatOpenParams()).Children(swpDo(p1, p2))
+						chip := ui.Row().Key("chat-composer-params").Group().Style(s.MinHeight(t.Control.SM), swpMax100, swpMin0, s.Align(s.Center), s.Gap(rel.Atomic), s.Padding(in.MicroY, in.MicroX), s.Radius(t.Radius.Full), s.Hover(s.Background(clr.SurfaceHover)), s.Pressed(s.Background(clr.SurfacePressed))).Role(ui.RoleButton).Focusable().Label(pLbl).OnClick(v.chatOpenParams()).Children(swpDo(p1, p2))
 						design.Tooltip(chip, pLbl+" · "+summary)
 						if len(sess.Messages) > 0 {
 							st, syncSnap := v.chatIsStreaming(), func() { v.applyChatSnapshot(v.service.ChatSnapshot()) }
-							btn := chatGhostBtn(remixicon.Trash, tr("chat.action.clear"), 26, 13, t.Radius.Full, pick(st, clr.FgDisabled, clr.FgTertiary), pick(st, clr.FgDisabled, clr.FgPrimary), st)
+							btn := chatGhostBtn(remixicon.Trash, tr("chat.action.clear"), t.Control.SM, 13, t.Radius.Full, pick(st, clr.FgDisabled, clr.FgTertiary), pick(st, clr.FgDisabled, clr.FgPrimary), st)
 							cLoc, cSvc := func() { sess.Messages, sess.Title = nil, "" }, func() { emitIf(v.service.ClearChatSession(sess.ID), syncSnap) }
 							emitIf(!st, func() {
 								btn.OnClick(v.withNotify(swpDo(func() { ch.editingMsgID, ch.editingDraft = "", "" }, func() { swpElse(v.service == nil || sess.ID == "", cLoc, cSvc) })))
@@ -555,7 +593,7 @@ func (v *viewState) chatComposer() {
 					}
 					ui.Spacer()
 					circleBtn := func(key, label, tip string, ic func() *ui.SVG, icoSz float32, en bool, fn func()) {
-						btn := ui.ButtonBase().Key(key).Style(s.Width(32), s.Height(32), swpNoShr, s.Radius(t.Radius.Full), centerXY, s.Background(pick(en, clr.FgPrimary, clr.Sunken)), s.Y(0), styleIf(en, s.Hover(s.Opacity(0.86)), s.Pressed(s.Y(1)), design.ButtonTransition(true))).Disabled(!en).Label(label)
+						btn := ui.ButtonBase().Key(key).Style(s.Width(t.Control.MD), s.Height(t.Control.MD), swpNoShr, s.Radius(t.Radius.Full), centerXY, s.Background(pick(en, clr.FgPrimary, clr.Sunken)), s.Y(0), styleIf(en, s.Hover(s.Opacity(0.86)), s.Pressed(s.Y(1)), design.ButtonTransition(true))).Disabled(!en).Label(label)
 						btn.Children(func() { remixicon.Icon(ic, icoSz, pick(en, clr.Surface, clr.FgTertiary), btn) })
 						emitIf(en, func() { btn.OnClick(fn) })
 						design.Tooltip(btn, tip)
@@ -690,7 +728,7 @@ func (v *viewState) chatParamsDrawer() {
 									v.chatSaveParams()
 								}
 							})
-							studioTextBox(p).Key(k).Style(swpWFill).Label(lbl)
+							studioTextBox(p).Key(k).Style(swpWFill, s.FontFeatures("tnum")).Label(lbl)
 						})
 					}
 					grid := func() {
@@ -703,7 +741,6 @@ func (v *viewState) chatParamsDrawer() {
 			}, func() {
 				onRst := v.withNotify(func() { sess.Params = core.DefaultChatParams(); v.chatSyncParamInputs(); v.chatSaveParams() })
 				outlineButton(tr("chat.params.reset")).OnClick(onRst)
-				ui.Spacer()
 				primaryButton(tr("chat.action.done")).OnClick(v.flagClick(&c.paramsOpen, false))
 			})
 		})
@@ -780,12 +817,12 @@ func (v *viewState) chatMessagesStage() {
 							t1, t2, t3 := func() { svgGlyph(remixicon.Link, 15, sc.Fg) }, func() {
 								prettyText(trf("chat.notice.remote_unmapped", "machine", target.MachineName)).Style(s.FontSize(t.Type.Caption), s.TextColor(clr.FgPrimary), s.Grow(1), s.MinWidth(180))
 							}, func() { tactileLabeledButton(labeledActionPrimary, remixicon.Link, otL).OnClick(onTun) }
-							hWrap(rel.Tight, swpDo(t1, t2, t3)).Key("chat-remote-tunnel-banner").Style(s.Padding(in.NestedY, in.NestedX), s.Radius(12), s.Background(sc.SubtleBg), border1(sc.Border))
+							hcBorderOr(hWrap(rel.Tight, swpDo(t1, t2, t3)).Key("chat-remote-tunnel-banner").Style(s.Padding(in.NestedY, in.NestedX), s.Radius(t.Radius.Surface)), t.Radius.Surface, sc.Solid, sc.SubtleBg, sc.Border)
 						})
 						compactNoticeReveal("chat-bench-busy-reveal", target != nil && target.BusyBenchmark, rel.Atomic, swpSW, tr("chat.notice.benchmark_busy"))
 						if sess == nil || len(sess.Messages) == 0 {
 							dis, host := target == nil || !target.ready() || v.chatIsStreaming(), ui.Column().Key("chat-empty-ready").Style(fillMin0, s.Gap(rel.Chapter), s.Padding(t.Space.Scale.S12, 0, 0, 0))
-							cols, cSt := gridColumnsForWidth(containerWidth(host, 0), 240, rel.Group, 2), s.Of(fillMin0, s.Gap(rel.Atomic), s.Padding(in.NestedX, in.Surface), s.Radius(14), s.Background(clr.Surface), border1(clr.BorderSubtle), styleIf(!dis, s.Hover(s.Background(clr.SurfaceHover), s.BorderColor(clr.BorderDefault)), s.Pressed(s.Background(clr.SurfacePressed), s.BorderColor(clr.BorderStrong))))
+							cols, cSt := gridColumnsForWidth(containerWidth(host, 0), 240, rel.Group, 2), s.Of(fillMin0, s.Gap(rel.Atomic), s.Padding(t.Card.PaddingY, t.Card.PaddingX), s.Radius(t.Radius.Surface), s.Background(clr.Surface), border1(clr.BorderSubtle), styleIf(!dis, s.Hover(s.Background(clr.SurfaceHover), s.BorderColor(clr.BorderDefault)), s.Pressed(s.Background(clr.SurfacePressed), s.BorderColor(clr.BorderStrong)), design.ButtonTransition(false)))
 							host.Children(func() {
 								if target != nil {
 									hT, mT := trf(pick(target.ready(), "chat.empty.ready_heading", "chat.empty.pending_heading"), "model", target.ModelName), trf("chat.empty.ready_meta", "engine", target.EngineName, "ctx", chatFormatK(target.ContextLength))
@@ -812,17 +849,18 @@ func (v *viewState) chatMessagesStage() {
 				})
 			})
 		})
-		topSt := s.Of(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(16), s.Height(18), ui.GradientFill(ui.LinearGradient{From: clr.Canvas, To: clr.Canvas.Alpha(0), Angle: 180}))
+		topSt := s.Of(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(scrollbarGutter), s.Height(t.Space.Scale.S4), ui.GradientFill(ui.LinearGradient{From: clr.Canvas, To: clr.Canvas.Alpha(0), Angle: 180}))
 		ui.Show(func() bool { return scSt.Y() > 4 }, func() { ui.Box().Style(topSt).PassThrough(true) })
 		landmarks := swpIf(sess != nil && len(sess.Messages) > 0, func() []design.ScrollbarLandmark { return buildChatTurnLandmarks(sess.Messages, msgTargets) })
 		design.RenderOverlayScrollbars(stageHost, sc, design.OverlayScrollbarOptions{Key: "chat-" + c.activeSessionID, Scroll: scSt, Vertical: true, SurfaceColor: clr.Canvas, Landmarks: landmarks, OnUserScroll: v.flagClick(&c.autoFollow, false)})
 		ui.Show(func() bool { return !c.autoFollow && scSt.MaxY() > 72 && (scSt.MaxY()-scSt.Y()) > 72 }, func() {
-			jumpLbl, jSt := tr("chat.action.scroll_bottom"), s.Of(s.MinHeight(30), s.Padding(0, in.ControlX, 0, in.ControlCompact), centerXY, s.Radius(t.Radius.Full), s.Background(clr.Elevated), border1(clr.BorderDefault), s.Hover(s.Background(clr.SurfaceHover), s.BorderColor(clr.BorderStrong)))
+			hc := currentPreferences().HighContrast
+			jumpLbl, jSt := tr("chat.action.scroll_bottom"), s.Of(s.MinHeight(t.Control.SM), s.Padding(0, in.ControlX, 0, in.ControlCompact), centerXY, s.Radius(t.Radius.Full), s.Background(clr.Elevated), border1(pick(hc, clr.BorderStrong, clr.BorderDefault)), s.Hover(s.Background(clr.SurfaceHover), s.BorderColor(clr.BorderStrong)))
 			jIn, jClick := swpDo(func() { svgGlyph(remixicon.ChevronDown, 14, clr.FgPrimary) }, func() { capTxt(jumpLbl, clr.FgPrimary, s.FontWeight(500), swp1L) }), v.flagClick(&c.autoFollow, true)
 			jC := func() { hCenter(rel.Atomic, jIn) }
 			swpRow("", func() {
-				design.ApplyShadow(ui.ButtonBase().Key("chat-scroll-bottom").Style(jSt).Label(jumpLbl).OnClick(jClick).Children(jC), t.Elevation.XS)
-			}, s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(10), s.Justify(s.Center)).PassThrough(true)
+				design.ApplyShadow(ui.ButtonBase().Key("chat-scroll-bottom").Style(jSt).Label(jumpLbl).OnClick(jClick).Children(jC), pick(hc, design.ShadowSpec{}, t.Elevation.MD))
+			}, s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(rel.Tight), s.Justify(s.Center)).PassThrough(true)
 		})
 	})
 }
@@ -889,12 +927,12 @@ func (v *viewState) chatMarkdownBlocks(msgID, raw string, buf *design.StreamBuff
 		swpCol(swpFmt("md-blk-%s-%d-%d", msgID, idx, blk.kind), func() {
 			switch blk.kind {
 			case mdHeading:
-				sz := pick(blk.level <= 2, t.Type.Section*1.12, bSz*1.04)
+				sz := pick(blk.level <= 2, t.Type.CardTitle, t.Type.Section)
 				swpKBox("md-h-"+key, func() { cur.inline("h-"+key, blk.text, sz, 600, "", 1.4, clr.FgPrimary) }, swpWFill, s.Padding(pick(idx == 0, float32(0), rel.Tight), 0, 0, 0))
 			case mdParagraph:
 				cur.inline("p-"+key, blk.text, bSz, 0, "", 1.65, clr.FgPrimary)
 			case mdBulletList, mdOrderedList:
-				ord, pfx, oSt, bPad := blk.kind == mdOrderedList, pick(blk.kind == mdOrderedList, "ol", "ul"), s.Of(s.FontSize(bSz), s.LineHeight(1.6), s.FontFeatures("tnum"), s.TextColor(clr.FgTertiary), s.MinWidth(20), swpFix1L), s.Of(s.Width(14), swpNoShr, s.Padding(in.NestedY, 0, 0, in.ControlY))
+				ord, pfx, oSt, bPad := blk.kind == mdOrderedList, pick(blk.kind == mdOrderedList, "ol", "ul"), s.Of(s.FontSize(bSz), s.LineHeight(1.6), s.FontFeatures("tnum"), s.TextColor(clr.FgTertiary), s.MinWidth(20), swpFix1L), s.Of(s.Width(t.Space.Scale.S4), swpNoShr, s.Padding(in.NestedY, 0, 0, in.ControlY))
 				dSt := s.Of(s.Width(4.5), s.Height(4.5), s.Radius(t.Radius.Full), swpNoShr, s.AlignSelf(s.Center), s.Background(clr.FgTertiary))
 				mBul := func() { swpBox(func() { ui.Box().Style(dSt) }, bPad) }
 				vStack(rel.Atomic, func() {

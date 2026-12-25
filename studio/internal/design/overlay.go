@@ -311,8 +311,10 @@ func fullOverlayRect() s.Attr {
 }
 
 func overlayPanel(label string, extra ...s.Attr) ui.Element {
-	t := TokensOf()
-	p := ApplyShadow(ui.Column().Lang(ContextLocale()).Role(ui.RoleDialog).Label(label).Style(append([]s.Attr{s.Padding(t.Space.Inset.Surface), s.Gap(t.Space.Rel.Group), s.Background(t.Color.Elevated), s.BorderWidth(1), s.BorderColor(t.Color.BorderDefault), s.TextColor(t.Color.FgPrimary)}, extra...)...), t.Elevation.LG)
+	c, t := safeCurrentContext(), TokensOf()
+	hc := c != nil && ui.Untrack(c.Preferences).HighContrast
+	bdr := pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)
+	p := ApplyShadow(ui.Column().Lang(ContextLocale()).Role(ui.RoleDialog).Label(label).Style(append([]s.Attr{s.Padding(t.Space.Inset.Surface), s.Gap(t.Space.Rel.Group), s.Background(t.Color.Elevated), s.BorderWidth(1), s.BorderColor(bdr), s.TextColor(t.Color.FgPrimary)}, extra...)...), pick(hc, ShadowSpec{}, t.Elevation.LG))
 	p.OnClick(func() {})
 	return p
 }

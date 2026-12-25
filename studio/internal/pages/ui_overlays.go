@@ -79,10 +79,9 @@ func drawerSig(sig *ui.Signal[bool], options drawerOptions, build func(panel ui.
 				})
 				tipRow(t.Space.Rel.Atomic, func() {
 					emitIf(options.HeaderTools != nil, options.HeaderTools)
-					closeBtn := design.Button("", design.ButtonGhost).FocusRing(true).FocusRingOffset(-2).Style(s.Width(28), s.Height(28), noShrink, s.Padding(0), s.Radius(design.ConcentricRadius(sidebar.InsetCardRadius, t.Space.Inset.Surface))).
-						Label(pick(label != "", trf("common.drawer.close_title", "title", label), tr("common.close"))).OnClick(requestClose)
-					closeBtn.Children(func() { remixicon.IconWithHover(remixicon.X, 16, t.Color.FgSecondary, t.Color.FgPrimary, closeBtn) })
-					design.Tooltip(closeBtn, tr("common.close"))
+					tactileGhostIconButton(t.Control.SM, t.Radius.Control, pick(label != "", trf("common.drawer.close_title", "title", label), tr("common.close")), tr("common.close"), func(b ui.Element) {
+						remixicon.IconWithHover(remixicon.X, 16, t.Color.FgSecondary, t.Color.FgPrimary, b)
+					}).OnClick(requestClose)
 				}, noShrink)
 			})
 		}
@@ -147,7 +146,7 @@ func studioAlertDialogStyledSig(open *ui.Signal[bool], options design.AlertDialo
 		panel.Role(ui.RoleAlertDialog)
 		design.DialogScrollScaffold("alert-dlg-"+opts.Label,
 			func() {
-				emitIf(options.Title != "", func() { design.Text(options.Title).Style(s.FontWeight(s.Bold), s.Balance(true)) })
+				emitIf(options.Title != "", func() { heading(options.Title, 2) })
 			},
 			func() {
 				emitIf(options.Message != "", func() {

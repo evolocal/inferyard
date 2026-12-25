@@ -1057,15 +1057,21 @@ func (s *viewState) activeBackAction() (string, func()) {
 		}
 	case "optimize":
 		if s.openedSweepID() != "" {
-			return tr("benchmarks.action.back_list"), func() { s.closeSweep() }
+			return tr("reports.sweeps.back"), func() { s.closeSweep() }
 		}
 	case "reports":
 		if s.nodes.compareOpen {
 			return tr("reports.detail.back"), func() { s.nodes.compareOpen = false }
 		}
 		if s.agentBench != nil && s.agentBench.opened != nil {
-			return tr("agent_bench.action.back_history"), func() {
-				s.agentBench.opened, s.agentBench.readError, s.agentBench.readErr, s.agentBench.reading, s.reportsTab = nil, "", nil, false, reportsTabAgentBench
+			retBench := s.agentBench.returnToBenchmarks
+			return tr(pick(retBench, "benchmarks.action.back_list", "agent_bench.action.back_history")), func() {
+				s.agentBench.opened, s.agentBench.readError, s.agentBench.readErr, s.agentBench.reading, s.agentBench.returnToBenchmarks = nil, "", nil, false, false
+				if retBench {
+					s.selected = "benchmarks"
+				} else {
+					s.reportsTab = reportsTabAgentBench
+				}
 			}
 		}
 		if s.openedReport != nil {

@@ -3,21 +3,21 @@
 ## 1. 布局与密度（原生桌面优先）
 - 保持 macOS 原生专业桌面工具的高信息密度与紧凑秩序，不照搬营销落地页式 1.5× 放大留白。
 - 卡片、浅凹槽（`Sunken`）与细分割线按信息分组克制使用，靠紧凑留白、对齐和三级明度区分层级。
-- 统一卡片布局原语（`studio/internal/pages/card_layout.go`）：采用画布外置分组标题 + 单张 `Surface` 分组卡（`groupedSection`）、独立暗红边框 `dangerSection` 危险操作区、顶部三栏 `kpiStrip` 概览条、单一全宽多列表格卡（报告列表）、三段紧凑模型卡、全宽横向对比推荐行（左信息 + 竖线 + 右对齐等宽指标列），以及置于卡片外画布层的页面级下划线模式 Tab。
+- 统一卡片布局原语（`studio/internal/pages/ui_primitives.go`）：采用画布外置分组标题 + 单张 `Surface` 分组卡（`groupedSection`）、独立暗红边框 `dangerSection` 危险操作区、顶部三栏 `kpiStrip` 概览条、单一全宽多列表格卡（报告列表）、三段紧凑模型卡、全宽横向对比推荐行（左信息 + 竖线 + 右对齐等宽指标列），以及置于卡片外画布层的页面级下划线模式 Tab。
 - 界面不平铺防御性免责声明或底层实现解释；状态、单位与操作入口直接、清晰呈现。
 
 ## 2. 视觉、色彩与表面层级
 - 保留 5 套低饱和专业主题色板（工程钴蓝默认、深曜靛蓝、石墨松石、暖纸陶土、克制黑白），支持浅色 / 深色 / 跟随系统。
-- 保持 `Canvas → Sunken → Surface → Elevated` 表面层次与清晰的三级文字灰（`FgPrimary` / `FgSecondary` / `FgTertiary`）；常规卡片（`MaterialCard`）与表单控件默认采用无阴影扁平表面配极浅描边（`BorderSubtle`），仅浮层菜单与弹窗保留单层克制投影（`Elevation.MD` / `Elevation.LG`），避免卡片内套小卡片与装饰性彩边。
+- 保持四级表面层次：`Sunken` 侧栏窗口底板 → `Canvas` 内嵌圆角主内容卡 → `Surface` + `1px BorderSubtle` 页面卡片与 `kpiStrip` → `Elevated` 浮层/弹窗，配清晰的三级文字灰（`FgPrimary` / `FgSecondary` / `FgTertiary`）；常规卡片（`MaterialCard`）与表单控件默认采用无阴影扁平表面配极浅描边（`BorderSubtle`），仅浮层菜单与弹窗保留单层克制投影（`Elevation.MD` / `Elevation.LG`），避免卡片内套小卡片与装饰性彩边。
 - 禁止装饰性彩色渐变、背景光晕、高饱和霓虹色与厚重多段投影。
 
 ## 3. 字体、字阶与可调字号
 - **字体**：全局内置并使用 **Geist** 静态字体（400 / 500 / 600 / 700），数值统一开启 `tnum` 等宽数字特性。
-- **字阶体系**：采用比例 `Rem` 字阶（`PageTitle 1.57rem`、`MetricLarge 1.71rem`、`Metric 1.29rem`、`HeaderTitle / CardTitle 1.14rem`、`Section / Body 1.0rem`、`Caption ~0.96rem`、`ShellLabel 0.84rem`、`ShellDetail 0.80rem`）；顶部内容标题栏使用 `HeaderTitle`（`600` 半粗）与 48px 窗口顶栏高度匹配，收敛过小角落辅助字。
+- **字阶体系**：采用比例 `Rem` 字阶（`PageTitle 1.57rem`、`MetricLarge 1.71rem`、`Metric 1.29rem`、`HeaderTitle / CardTitle 1.14rem`、`Section / Body 1.0rem`、`Caption ~0.96rem`、`ShellLabel 0.84rem`、`ShellDetail 0.80rem`）；顶部内容标题栏使用 `HeaderTitle`（`600` 半粗）与 `52px` 内嵌主内容卡顶栏高度匹配，收敛过小角落辅助字。
 - **五档字号设置**：「设置 → 外观 → 字号」提供 **更小 / 小 / 默认 / 大 / 更大** 五档等距缩放；其中「默认」对齐 `t.FontSize × 0.96`（macOS 为 `12.48px`），「更大」对应 `14.0px`。
 
 ## 4. 栅格、控件与图标
-- **格式塔 4px 间距体系与控件**：以 `4px` 为严格整数步长（`studio/internal/design/spacing.go` 统一定义 `SpaceTokens`，全仓间距零非 4px 字面量），按格式塔原则分为 **接近性关系层（`Space.Rel.*`）** 与 **共同区域嵌套内边距层（`Space.Inset.*`）**：接近性严格递增（`Atomic = 4px` 不可分单元内部、`Tight = 8px` 同组相邻项、`Group = 12px` 容器内子块/卡片栅格、`Section = 16px` 独立功能分区、`Chapter = 24px` 主结构分隔）；嵌套内边距随层级递减且满足外包内不倒挂（`Page = 24px` → `Surface = 16px` 统一主表面/卡片/弹窗/抽屉内边距 → `NestedX = 12px / NestedY = 8px` 浅凹槽与列表行 → `ControlLargeX = 16px / ControlX = 12px / ControlCompact = 8px / ControlY = 4px` 控件 → `MicroX = 8px / MicroY = 4px` 徽标胶囊，空状态垂直留白 `Empty = 32px`）。标准控件高度采用 `Control` 标尺（`Control.XS = 24px`、`SM = 28px`、`MD = 32px`、`LG = 36px`），同心圆角按层级紧凑收敛（`4px–16px`，其中控件 `8px`、卡片 `12px`、弹窗 `16px`）。
+- **格式塔 4px 间距体系与控件**：以 `4px` 为严格整数步长（`studio/internal/design/tokens.go` 统一定义 `SpaceTokens`，全仓间距零非 4px 字面量），按格式塔原则分为 **接近性关系层（`Space.Rel.*`）** 与 **共同区域嵌套内边距层（`Space.Inset.*`）**：接近性严格递增（`Atomic = 4px` 不可分单元内部、`Tight = 8px` 同组相邻项、`Group = 12px` 容器内子块/卡片栅格、`Section = 16px` 独立功能分区、`Chapter = 24px` 主结构分隔）；嵌套内边距随层级递减且满足外包内不倒挂（`Page = 24px` → `Surface = 16px` 统一主表面/卡片/弹窗/抽屉内边距 → `NestedX = 12px / NestedY = 8px` 浅凹槽与列表行 → `ControlLargeX = 16px / ControlX = 12px / ControlCompact = 8px / ControlY = 4px` 控件 → `MicroX = 8px / MicroY = 4px` 徽标胶囊，空状态垂直留白 `Empty = 32px`）。标准控件高度采用 `Control` 标尺（`Control.XS = 24px`、`SM = 28px`、`MD = 32px`、`LG = 36px`）；macOS 内嵌浮岛壳层采用 `20px` 外卡圆角、`52px` 卡片顶栏高度与 `36px` 桌面侧栏导航行（`12px` 侧栏行圆角），而页面内部控件、卡片与弹窗严格收敛在 `4px–16px` 同心圆角标尺（控件 `8px`、卡片 `12px`、弹窗 `16px`），顶栏左右纯图标按钮统一为 `28×28`（`8px` 圆角）并以 `1px` 细竖线分隔主 CTA。
 - **图标**：统一使用 **Kubai Icons** Line 风格线性图标库（`https://icons.kubai.design/`，24×24 网格、2px 圆端描边），按桌面控件语境采用紧凑尺寸（常规按钮与行内图标 `14–16px`），避免大图标压过正文。
 - **点阵状态与加载指示（Dots Engine）**：异步加载与运行中活跃态反馈统一使用基于 `studio/internal/dots` 与 `studio/internal/design/dots.go` 的原生点阵组件（默认关闭彩色光晕 `glow = 0`，循环态按 `20fps`、变形/终态按 `30fps` 节流刷新），按语义收敛且同任务单视口保持唯一动态焦点：按钮与行内短忙碌用 `Spinner`、区块加载与服务过渡用 `Orbit`、网络/远端/镜像连通探测统一用 `Radar`（`>=14px` 5×5）、持续算力运行用 `DotEqualizer`（统一 5×5 `LatticeRounded`）、流式思考与后台对话生成用 `DotTyping`（宽形 `LatticeCapsule`，仅跨页或非当前会话在侧栏/列表提示）、校验/组合调优/硬件采样等待/紧凑进度分别用 `Scan`/`Helix`/`Heartbeat`/`ProgressRing`，进度 Toast 与更新终态原地变形为无扩散 `Check`/`Cross`（`18px`）；稳态/已完成项不堆砌装饰圆点，并在「减少动效」下停在各模式最佳可辨识静帧相位（`StaticT`）、在「高对比度」下增强底点。
 - **按钮表面与工具按钮**：常规按钮按强到弱形成清晰的四级主次——`ButtonPrimary` 采用当前主题 `Accent` 实心纯色突出页面唯一主角，`ButtonSecondary` 采用无渐变无投影的扁平中性面，`ButtonOutline` 采用透明底配极浅细框的轻轮廓，`ButtonGhost` 与 `ButtonLink` 无框无投影退为次级辅助操作；在 `studio/internal/design/buttons.go` 统一管理颜色与尺寸 Token，禁止在网格卡片或列表每行重复放置多个 `ButtonPrimary`。按钮尺寸对齐桌面 `Control` 栅格并随五档字号与系统 `TextScale` 联动——常规 `MD` 全站统一高度 `28px`（`Control.SM`、`Caption` 字号、圆角 `6px`、水平内边距 `12px / 8px`、图标 `14px`）、行内微操 `SM` 高度 `24px`（`Control.XS`、`0.92rem` 字号、圆角 `6px`、水平内边距 `8px / 8px`、图标 `13px`）、大号 `LG` 高度 `32px`（`Control.MD`、`Body` 字号、圆角 `8px`、水平内边距 `16px / 12px`、图标 `14px`），字重统一 `600`，动效时长由 `studio/internal/design/motion.go` 统一提供。品牌图标直接裸排展示，不再套额外方框与描边。
@@ -29,7 +29,7 @@
 - 壳层双工作区切换（推理 ⇄ 测评）、顶栏与侧栏统一返回、测评图导出与图表、社区推送、推荐/已安装模型与引擎筛选细则、顶部环境准备条及三级报错诊断规范已按主题拆分至 [studio/DESIGN_SHELL.md](studio/DESIGN_SHELL.md)。
 
 ## 6. 入场与切换动效
-- **统一 Token 与入场原语**：所有时长、曲线与弹簧 Token 集中在 `studio/internal/design/motion_layout.go`，入场与退场转场逻辑集中在 `studio/internal/design/motion_entrance.go`；组件只读 Token，不在页面里散写毫秒数。
+- **统一 Token 与入场原语**：所有时长、曲线、弹簧 Token 与入场/退场转场逻辑集中在 `studio/internal/design/motion.go`，悬停跟踪、延迟显示与布局过渡辅助集中在 `studio/internal/design/hover_layout.go`；组件只读 Token，不在页面里散写毫秒数。
 - **从触发处出现**：弹层、下拉与侧弹面板以触发器一侧为原点，沿展开方向轻微压扁并回弹（面积越大回弹越小）；Tooltip 只位移不回弹；点击内容打开的预览从点击点展开。
 - **容器先行、内容随后**：表面先入场，内容延后约 25ms 滑入；列表首屏逐项上浮（最多前 8 项错开），新增项先撑开高度再淡入。
 - **周边联动**：对话框、预览与抽屉打开时主内容区后退（缩小并轻微模糊）；折叠区、列表与通知堆叠的让位与主体同曲线。抽屉、整页与 Tab 切换不回弹。

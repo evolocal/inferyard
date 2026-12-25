@@ -363,19 +363,20 @@ func scAgentPill(label string, bg, bdr, fg s.Color, bold bool) {
 	if strings.TrimSpace(label) == "" {
 		return
 	}
-	in := design.TokensOf().Space.Inset
-	ui.Row().Style(rptNS, s.Align(s.Center), s.Height(24), s.Padding(0, in.NestedY), s.Radius(6), s.Background(bg), border1(bdr)).Children(func() {
-		scLine(label, 11.5, s.Weight(pick(bold, 650, 550)), fg, hasDigit(label))
+	t := design.TokensOf()
+	ui.Row().Style(rptNS, s.Align(s.Center), s.Height(t.Control.XS), s.Padding(0, t.Space.Inset.NestedY), s.Radius(t.Radius.SM), s.Background(bg), border1(bdr)).Children(func() {
+		scLine(label, 11.5, s.Weight(pick(bold, 600, 500)), fg, hasDigit(label))
 	})
 }
 
 func scAgentIdentityPill(pal shareCardPalette, agentID, name, ver string) {
-	sp := design.TokensOf().Space
-	ui.Row().Style(rptNS, s.Align(s.Center), s.Gap(sp.Rel.Atomic), s.Height(24), s.Padding(0, sp.Inset.NestedY), s.Radius(999), s.Background(pal.soft), border1(pal.rule)).Children(func() {
+	t := design.TokensOf()
+	sp := t.Space
+	ui.Row().Style(rptNS, s.Align(s.Center), s.Gap(sp.Rel.Atomic), s.Height(t.Control.XS), s.Padding(0, sp.Inset.NestedY), s.Radius(t.Radius.Full), s.Background(pal.soft), border1(pal.rule)).Children(func() {
 		ui.Box().Style(s.Width(14), s.Height(14), rptNS).Draw(func(p *ui.Painter, r ui.Rect) {
 			scDrawAgentIcon(p, r, 14, agentID, pal.ink)
 		})
-		scLine(name, 12, 650, pal.ink, false)
+		scLine(name, 12, 600, pal.ink, false)
 		if ver != "" {
 			scLine("· "+ver, 11.5, 400, pal.muted, true)
 		}
@@ -452,7 +453,7 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 							pal.brandBox(iconSz, iconRad, glyphSz, a.ModelBrandHint)
 						}
 						vStack(g.Atomic, func() {
-							balancedText(a.ModelName).Style(scFont(titleSz, 750, pal.ink, false), s.MaxLines(2)).TruncateMiddle()
+							balancedText(a.ModelName).Style(scFont(titleSz, 700, pal.ink, false), s.MaxLines(2)).TruncateMiddle()
 						}).Style(rptG1, rptM0)
 					}).Style(rptWFill)
 					metaPills()
@@ -468,7 +469,7 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 						pal.brandBox(iconSz, iconRad, glyphSz, a.ModelBrandHint)
 					}
 					vStack(g.Tight, func() {
-						balancedText(a.ModelName).Style(scFont(titleSz, 750, pal.ink, false), s.MaxLines(2)).TruncateMiddle()
+						balancedText(a.ModelName).Style(scFont(titleSz, 700, pal.ink, false), s.MaxLines(2)).TruncateMiddle()
 						metaPills()
 					}).Style(rptG1, rptM0)
 				})
@@ -522,7 +523,7 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 						vStack(g.Atomic, func() {
 							scLine(tl("agent_bench.kpi.cold_prefill"), 12.5, 500, pal.muted, false)
 							hCenter(g.Atomic, func() {
-								scLine(coldVal, valSz, 800, pick(coldVal == "—", pal.faint, pal.accent), true)
+								scLine(coldVal, valSz, 700, pick(coldVal == "—", pal.faint, pal.accent), true)
 								if coldVal != "—" {
 									scLine("tok/s", 12.5, 600, pal.muted, false, s.Padding(0, 0, in.ControlY, 0), rptNS)
 								}
@@ -535,7 +536,7 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 						vStack(g.Atomic, func() {
 							scLine(tl("agent_bench.kpi.warm_feel"), 12.5, 500, pal.muted, false)
 							hCenter(g.Atomic, func() {
-								scLine(warmVal, valSz, 800, pick(warmVal == "—", pal.faint, pal.ink), true)
+								scLine(warmVal, valSz, 700, pick(warmVal == "—", pal.faint, pal.ink), true)
 								if warmUnit != "" {
 									scLine(warmUnit, 12.5, 600, pal.muted, false, s.Padding(0, 0, in.ControlY, 0), rptNS)
 								}
@@ -546,10 +547,10 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 							if a.CacheHitRate != nil {
 								rate := scF(*a.CacheHitRate)
 								fillCol := pick(*a.CacheHitRate >= 0.70, colors.Success.Solid, pal.accent)
-								ui.Box().Style(rptWFill, s.MaxWidth(180), s.Height(5), s.Margin(g.Atomic, 0, 0, 0)).Draw(func(p *ui.Painter, r ui.Rect) {
-									p.Fill(r, pal.soft, 2.5)
+								ui.Box().Style(rptWFill, s.MaxWidth(180), s.Height(4), s.Margin(g.Atomic, 0, 0, 0)).Draw(func(p *ui.Painter, r ui.Rect) {
+									p.Fill(r, pal.soft, 2)
 									if w := r.W * rate; w > 0.5 {
-										p.Fill(scRect(r.X, r.Y, max(4, w), r.H), fillCol, 2.5)
+										p.Fill(scRect(r.X, r.Y, max(4, w), r.H), fillCol, 2)
 									}
 								})
 							}
@@ -558,7 +559,7 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 						vStack(g.Atomic, func() {
 							scLine(tl("agent_bench.kpi.long_decode"), 12.5, 500, pal.muted, false)
 							hCenter(g.Atomic, func() {
-								scLine(decVal, valSz, 800, pick(decVal == "—", pal.faint, pal.ink), true)
+								scLine(decVal, valSz, 700, pick(decVal == "—", pal.faint, pal.ink), true)
 								if decVal != "—" {
 									scLine("tok/s", 12.5, 600, pal.muted, false, s.Padding(0, 0, in.ControlY, 0), rptNS)
 								}
@@ -582,7 +583,7 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 					case 3:
 						vStack(g.Atomic, func() {
 							scLine(tl("agent_bench.kpi.task_tools"), 12.5, 500, pal.muted, false)
-							scLine(taskVal, valSz, 800, pick(taskVal == "—", pal.faint, pal.ink), true)
+							scLine(taskVal, valSz, 700, pick(taskVal == "—", pal.faint, pal.ink), true)
 							if toolSub != "" || a.ProtocolErrors > 0 {
 								hWrapCenter(g.Atomic, func() {
 									if toolSub != "" {
@@ -631,11 +632,11 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 				{tl("agent_bench.meta.time_split"), timeVal},
 				{tl("agent_bench.kpi.peak_memory"), memVal},
 			}
-			ui.Box().Style(rptWFill, s.Radius(10), s.Background(pal.soft), border1(pal.rule.Alpha(0.65)), s.Padding(in.NestedX, in.Surface)).Children(func() {
+			ui.Box().Style(rptWFill, s.Radius(design.TokensOf().Radius.Floating), s.Background(pal.soft), border1(pal.rule.Alpha(0.65)), s.Padding(in.NestedX, in.Surface)).Children(func() {
 				scColGrid(pick(portrait, 2, 4), g.Group, 4, func(i int) {
 					vStack(g.Atomic, func() {
 						scLine(specs[i][0], 11, 500, pal.muted, false)
-						scLine(specs[i][1], pick(portrait, float32(12), float32(13)), 650, pick(specs[i][1] == "—", pal.faint, pal.ink), true, rptM0).TruncateMiddle()
+						scLine(specs[i][1], pick(portrait, float32(12), float32(13)), 600, pick(specs[i][1] == "—", pal.faint, pal.ink), true, rptM0).TruncateMiddle()
 					}).Style(rptM0)
 				})
 			})
@@ -657,7 +658,7 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 			scRule(pal.rule)
 			fillRow(g.Group, func() {
 				hCenter(g.Tight, func() {
-					scBox(18, 18, 5, pal.ink).Children(func() { scLine("IY", 9, 800, pal.bg, false) })
+					scBox(20, 20, 5, pal.ink).Children(func() { scLine("IY", 10.5, 700, pal.bg, false) })
 					scLine(joinNonEmptyParts(tl("share_card.agent.footer.brand"), a.ScenarioID), 12, 600, pal.muted, false, rptM0, s.Shrink(1)).TruncateMiddle()
 				}).Style(rptM0, s.Shrink(1))
 				if spec.DateLabel != "" {
@@ -750,8 +751,8 @@ func renderAgentTurnsTrajectory(pal shareCardPalette, a *shareCardAgentSpec, loc
 				p.StrokePath((&ui.Path{}).MoveTo(x128, rowsTop+2).LineTo(x128, rowsBot-2).Dash(0, 3, 3), 1, pal.faint.Alpha(0.65))
 			}
 
-			turnSt := scFont(pick(portrait, float32(11), float32(12)), 650, pal.ink, true)
-			coldTagSt := scFont(9.5, 700, pal.accent, false)
+			turnSt := scFont(pick(portrait, float32(11), float32(12)), 600, pal.ink, true)
+			coldTagSt := scFont(10.5, 700, pal.accent, false)
 			metaSt := scFont(pick(portrait, float32(10.5), float32(12)), 500, pal.muted, true)
 			decSt := scFont(pick(portrait, float32(11), float32(12.5)), 700, pal.ink, true)
 
@@ -873,7 +874,7 @@ func renderAgentCurveChart(pal shareCardPalette, colors design.ColorTokens, a *s
 
 			bktSt := scFont(12.5, 700, pal.ink, true)
 			subSt := scFont(10.5, 400, pal.muted, true)
-			valSt := scFont(pick(portrait, float32(12), float32(13.5)), 750, pal.ink, true)
+			valSt := scFont(pick(portrait, float32(12), float32(13.5)), 700, pal.ink, true)
 			ttftSt := scFont(11, 500, pal.muted, true)
 
 			for i, pt := range a.DecodeCurve {
@@ -916,7 +917,7 @@ func renderAgentCurveChart(pal shareCardPalette, colors design.ColorTokens, a *s
 					deltaCol = pick(d >= -1.0, colors.Success.Fg, colors.Warning.Fg)
 				}
 				if deltaTxt != "" {
-					dSt := scFont(11, 650, deltaCol, true)
+					dSt := scFont(11, 600, deltaCol, true)
 					dw, _ := scMeasure(p, deltaTxt, dSt, 0)
 					scPaintText(p, rightEnd, ry+12, 1, 0.5, deltaTxt, dSt)
 					scPaintText(p, rightEnd-dw-8, ry+12, 1, 0.5, speedTxt, valSt)
@@ -954,7 +955,7 @@ func renderAgentDepthGauge(pal shareCardPalette, a *shareCardAgentSpec, loc stri
 				return
 			}
 			rulerSt := scFont(11, 500, pal.faint, true)
-			lblSt := scFont(11.5, 650, pal.ink, true)
+			lblSt := scFont(11.5, 600, pal.ink, true)
 			barY, barH := r.Y+20, float32(12)
 
 			p.Fill(scRect(r.X, barY, r.W, barH), pal.soft, 6)

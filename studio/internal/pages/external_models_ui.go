@@ -259,7 +259,7 @@ func (s *viewState) renderInstalledExternalServicesBar() {
 	rowOf(g.Tight, func() {
 		hCenter(g.Atomic, func() {
 			mdlIcon(remixicon.Server, 14, c.FgSecondary)
-			secondaryCaption(summary).Style(mdlMin0)
+			secondaryCaption(summary).Style(mdlMin0, sy.FontFeatures("tnum"))
 		}).Style(growMin0)
 		inlineButton(design.ButtonGhost, tr("models.external_services.view")+" →").Style(noShrink).OnClick(s.withNotify(func() {
 			s.navigateTo("services", "")

@@ -101,14 +101,14 @@ func (s *viewState) renderDiscoveredLocalEnginesSection(reg core.Registry) {
 				s.triggerAutoDetectLocalEngines(st, true)
 			}))
 		}, wFill, sy.Wrap(true))
-		cardColumn(0, func() {
+		design.ApplyMaterial(ui.Column().Key("engines-discovered-local-card").Style(fillMin0, sy.Padding(in.ControlY, 0), sy.Gap(0)), design.MaterialCard).Children(func() {
 			for idx, cand := range unregistered {
 				cand := cand
-				emitIf(idx > 0, func() { design.Divider() })
+				emitIf(idx > 0, func() { cardDivider() })
 				title := engineFamilyTitle(cand.Family, cand.Family)
 				linkLabel := trf("engines.discovered.link_label", "label", title+" · "+cand.Executable)
-				rowOf(g.Tight, func() {
-					engineIconBox(cand.Family, 32, t.Radius.Control)
+				rowOf(g.Group, func() {
+					engineIconBox(cand.Family, engineRowIconSize, t.Radius.Control)
 					vGrow(g.Atomic, func() {
 						mdlTxt(title, ty.Body, 600, c.FgPrimary, mdlOneLn).TruncateMiddle()
 						mdlIfTip(captionNum(cand.Executable).Style(mdlOneLine).TruncateMiddle(), cand.Executable, ty.Caption)
@@ -117,9 +117,9 @@ func (s *viewState) renderDiscoveredLocalEnginesSection(reg core.Registry) {
 						Label(linkLabel).
 						Disabled(s.busy).
 						OnClick(s.withNotify(func() { s.linkDetectedLocalEngine(cand) }))
-				}, wFill, sy.Align(sy.Center), sy.Padding(in.NestedY, in.NestedX)).Key("discovered-local-engine-" + cand.Family + "-" + cand.Executable)
+				}, wFill, sy.Align(sy.Center), sy.Padding(in.NestedX, t.Card.PaddingX)).Key("discovered-local-engine-" + cand.Family + "-" + cand.Executable)
 			}
-		}).Key("engines-discovered-local-card")
+		})
 	})
 }
 
@@ -191,10 +191,10 @@ func (s *viewState) renderExternalAppsSection(reg core.Registry) {
 			heading(tr("engines.external_apps.heading"), 2)
 			mutedNum(strconv.Itoa(len(apps)))
 		}, wFill, sy.Wrap(true))
-		cardColumn(0, func() {
+		design.ApplyMaterial(ui.Column().Key("engines-external-apps-card").Style(fillMin0, sy.Padding(in.ControlY, 0), sy.Gap(0)), design.MaterialCard).Children(func() {
 			for idx, app := range apps {
 				app := app
-				emitIf(idx > 0, func() { design.Divider() })
+				emitIf(idx > 0, func() { cardDivider() })
 				var metaParts []string
 				if app.Running && app.Endpoint != "" {
 					metaParts = append(metaParts, loopbackEndpoint(app.Endpoint))
@@ -209,8 +209,8 @@ func (s *viewState) renderExternalAppsSection(reg core.Registry) {
 					}
 				}
 				meta := strings.Join(metaParts, " · ")
-				rowOf(g.Tight, func() {
-					engineIconBox(app.ID+" "+app.Name, 32, t.Radius.Control)
+				rowOf(g.Group, func() {
+					engineIconBox(app.ID+" "+app.Name, engineRowIconSize, t.Radius.Control)
 					vGrow(g.Atomic, func() {
 						hWrapCenter(g.Tight, func() {
 							mdlTxt(app.Name, ty.Body, 600, c.FgPrimary, mdlOneLn)
@@ -248,8 +248,8 @@ func (s *viewState) renderExternalAppsSection(reg core.Registry) {
 								}))
 						}
 					}).Style(noShrink)
-				}, wFill, sy.Align(sy.Center), sy.Padding(in.NestedY, in.NestedX)).Key("external-app-row-" + app.ID)
+				}, wFill, sy.Align(sy.Center), sy.Padding(in.NestedX, t.Card.PaddingX)).Key("external-app-row-" + app.ID)
 			}
-		}).Key("engines-external-apps-card")
+		})
 	})
 }

@@ -136,7 +136,7 @@ func (s *viewState) clientsPageView() {
 		cardColumn(g.Tight, func() {
 			if s.clients.detecting {
 				hCenter(g.Tight, func() {
-					design.DotLoader(dots.PatternSpinner, 16, c.Accent, "")
+					design.DotLoader(dots.PatternOrbit, 16, c.Active.Solid, "")
 					ui.Text(tr("services.clients.loading")).Style(sy.FontSize(t.Type.Body), sy.TextColor(c.FgSecondary))
 				}).Key("clients-loading").Style(sy.Padding(t.Space.Inset.NestedY, 0))
 				return
@@ -213,7 +213,6 @@ func (s *viewState) renderClientsModelGatewayBar(gw core.GatewayStatus) {
 				})
 				return
 			}
-			colorDot(8, c.FgTertiary)
 			ui.Text(tr("services.clients.model.none_running")).Key("clients-no-model-label").Style(sy.FontSize(ty.Body), sy.TextColor(c.FgSecondary), svc1L)
 		})
 
@@ -222,7 +221,7 @@ func (s *viewState) renderClientsModelGatewayBar(gw core.GatewayStatus) {
 			if gw.Running {
 				hostPort := cmp.Or(gatewayHostPort(gw.BaseURL), trim(gw.BaseURL))
 				hCenter(g.Atomic, func() {
-					colorDot(8, c.Success.Solid)
+					colorDot(6, c.Success.Solid)
 					gwTxt := ui.Text(hostPort).Key("clients-gateway-host").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary), sy.Font("monospace"), svcTNum, svc1L)
 					if trim(gw.BaseURL) != "" {
 						design.Tooltip(gwTxt, trim(gw.BaseURL))
@@ -233,7 +232,7 @@ func (s *viewState) renderClientsModelGatewayBar(gw core.GatewayStatus) {
 				}
 				return
 			}
-			b := smBadge(tr("services.clients.status.gateway_down"), design.StateWarning, badgeDot)
+			b := smBadge(tr("services.clients.status.gateway_down"), design.StateWarning, badgeSoft)
 			design.Tooltip(b, cmp.Or(trim(gw.Error), tr("services.clients.text.gateway_down")))
 		})
 	})
@@ -284,7 +283,7 @@ func (s *viewState) renderInstalledClientRow(cs core.ClientStatus, gw core.Gatew
 					tooltipOnParentIfTruncated(rowBtn, descEl, desc, ty.Caption, 400)
 				}
 				if hasErr {
-					ui.Text(trim(s.clients.actionErr)).Key("client-row-err-"+cs.ClientID).Style(sy.FontSize(ty.Caption), sy.TextColor(c.Warning.Fg), svcFill0)
+					ui.Text(trim(s.clients.actionErr)).Key("client-row-err-"+cs.ClientID).Style(sy.FontSize(ty.Caption), sy.TextColor(c.Danger.Fg), svcFill0)
 				}
 			})
 		})

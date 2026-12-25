@@ -336,7 +336,7 @@ func renderOrgMonogram(label string, size float32) {
 		return
 	}
 	boxSz := max(float32(14), float32(math.Round(float64(size))))
-	fontSz := max(float32(8), float32(math.Round(float64(boxSz*0.44))))
+	fontSz := max(float32(9), float32(math.Round(float64(boxSz*0.48))))
 	rad := pick(boxSz <= 18, t.Radius.XS, t.Radius.SM)
 	ui.Box().Style(
 		style.Width(boxSz), style.Height(boxSz), noShrink, centerXY,
@@ -359,12 +359,9 @@ func renderOrgAvatarBitmap(bmp *ui.Bitmap, size float32) {
 	ui.Box().Style(
 		style.Width(boxSz), style.Height(boxSz), noShrink,
 		style.Radius(rad),
-		style.BorderWidth(1),
-		style.BorderColor(func() style.Color { return design.TokensOf().Color.BorderSubtle }),
 	).Draw(func(p *ui.Painter, r ui.Rect) {
-		inner := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(float32(0), r.W-2), H: max(float32(0), r.H-2)}
-		p.Clip(inner, max(float32(0), rad-1), func() {
-			p.Image(bmp, inner, ui.Cover)
+		p.Clip(r, rad, func() {
+			p.Image(bmp, r, ui.Cover)
 		})
 	})
 }

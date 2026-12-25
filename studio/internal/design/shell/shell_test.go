@@ -157,13 +157,13 @@ func TestShellTrailingToggleSmoothTransition(t *testing.T) {
 		return r
 	}
 
-	// Verify Inset geometry: sidebar=240, toggle at X=240-16-36=188, Y=16, 36x36; card starts at 240 (+1px border -> Body.X=241), card top=8.
+	// Verify Inset geometry: sidebar=240, toggle at X=240-16-28=196, Y=20, 28x28; card starts at 240 (+1px border -> Body.X=241), card top=8.
 	toggle0 := requireRect("Toggle sidebar")
 	title0 := requireRect("PageTitle")
 	body0 := requireRect("Body")
 	requireRect("Back")
-	if !approxEq(toggle0.X, 188, 0.5) || !approxEq(toggle0.Y, 16, 0.5) || !approxEq(toggle0.W, 36, 0.5) || !approxEq(toggle0.H, 36, 0.5) {
-		t.Fatalf("initial toggle rect = %+v, want X=188 Y=16 W=36 H=36", toggle0)
+	if !approxEq(toggle0.X, 196, 0.5) || !approxEq(toggle0.Y, 20, 0.5) || !approxEq(toggle0.W, 28, 0.5) || !approxEq(toggle0.H, 28, 0.5) {
+		t.Fatalf("initial toggle rect = %+v, want X=196 Y=20 W=28 H=28", toggle0)
 	}
 	if !approxEq(body0.X, 241, 0.5) || !approxEq(title0.X, 265, 0.5) {
 		t.Fatalf("initial card geometry = (body.X=%.1f, title.X=%.1f), want (241, 265)", body0.X, title0.X)
@@ -182,7 +182,7 @@ func TestShellTrailingToggleSmoothTransition(t *testing.T) {
 		if toggleR.X > prevToggleX+0.1 {
 			t.Fatalf("collapse toggle moved backward: %.1f -> %.1f", prevToggleX, toggleR.X)
 		}
-		if toggleR.X > 16.5 && toggleR.X < 187.5 {
+		if toggleR.X > 16.5 && toggleR.X < 195.5 {
 			midCollapseFrames++
 		}
 		prevToggleX = toggleR.X

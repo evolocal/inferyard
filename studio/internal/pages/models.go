@@ -169,7 +169,7 @@ func mdlSunk(fn func()) {
 	sunkenColumn(design.TokensOf().Space.Inset.NestedY, design.TokensOf().Space.Inset.NestedX, design.TokensOf().Space.Rel.Atomic, fn)
 }
 func mdlChatBtn(lbl, aria string, dis bool, fn func()) {
-	tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, lbl).Label(aria).Style(mdlNoShr).Disabled(dis).OnClick(fn)
+	tactileLabeledButton(labeledActionSecondary, remixicon.MessageSquare, lbl).Label(aria).Style(mdlNoShr).Disabled(dis).OnClick(fn)
 }
 func mdlFn(ok bool, fn func()) func()              { return pick(ok, fn, nil) }
 func mdlStyle(e ui.Element, ok bool, a ...sy.Attr) { mdlWhen(ok, func() { e.Style(a...) }) }
@@ -502,7 +502,7 @@ func (s *viewState) installedModelCardEngineTrigger(isRem bool, m mdlModel, ch m
 			return
 		}
 		mdlIf(ch.checking, func() {
-			inlineBadge(tr("engine.badge.checking"), mdlSA, badgeOptions{Size: mdlSM, Live: true})
+			inlineBadge(tr("engine.badge.checking"), mdlSA, badgeOptions{Size: mdlSM, Style: badgeDot, Live: true})
 		}, func() {
 			secondaryCaption(tr("models.card.no_compatible_engine")).Style(mdlOneLine).TruncateMiddle()
 		})
@@ -585,7 +585,7 @@ func (s *viewState) installedModelCardActions(isRem bool, node core.NodeSnapshot
 	if !hc {
 		quietAttrs = append(quietAttrs, sy.Opacity(0.48), sy.GroupHover(sy.Opacity(1)), sy.Hover(sy.Opacity(1)))
 		if design.MotionAnimated() {
-			quietAttrs = append(quietAttrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}, Opacity: true}))
+			quietAttrs = append(quietAttrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.MotionDuration(design.ButtonColorDuration), Ease: design.MotionEaseOut}, Opacity: true}))
 		}
 	}
 
@@ -798,19 +798,19 @@ func modelCardShellLabeled(key, ariaLabel string, sel bool, body func()) ui.Elem
 	return withCardInnerWidth(box, t.Card.PaddingX, body)
 }
 func modelGridCardShell(key, ariaLabel string, sel bool, body func()) ui.Element {
-	dk, t := ui.Current().Theme().Dark, design.TokensOf()
-	c, in, sc := t.Color, t.Space.Inset, t.Space.Scale
+	dk, hc, t := ui.Current().Theme().Dark, currentPreferences().HighContrast, design.TokensOf()
+	c, in := t.Color, t.Space.Inset
 	box := ui.Column().Key(key).Group().Style(
 		fillMin0,
 		sy.Gap(t.Space.Rel.Section),
-		sy.Padding(in.Surface, sc.S5, in.Surface, sc.S5),
+		sy.Padding(in.Surface),
 		sy.Radius(t.Radius.Surface),
 		sy.Background(pick(sel && dk, c.Elevated, c.Surface)),
 		styleIf(sel, border1(c.BorderStrong)),
-		styleIf(!sel, border1(c.BorderSubtle), sy.Hover(sy.BorderColor(c.BorderStrong), styleIf(dk, sy.Background(c.Elevated)))),
+		styleIf(!sel, border1(pick(hc, c.BorderDefault, c.BorderSubtle)), sy.Hover(sy.BorderColor(c.BorderStrong), styleIf(dk, sy.Background(c.Elevated)))),
 	)
 	mdlWhen(ariaLabel != "", func() { box.Role(ui.RoleGroup).Label(ariaLabel) })
-	return withCardInnerWidth(box, sc.S5, body)
+	return withCardInnerWidth(box, in.Surface, body)
 }
 func (s *viewState) modelCardHomepageButtons(title string, links []modelHomepageLink) {
 	mdlWhen(len(links) > 0, func() {
@@ -861,42 +861,39 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 	card := modelGridCardShell(cardKey, title, sel, func() {
 		ident := s.modelIdentityForAsset(m, catM)
 		bs := pick(isRem, pick(remRun, "running", ""), sub.rowState)
-		// 1. Identity block (tight 8px Gestalt grouping: top title row + single quiet spec line)
+		// 1. Identity block (tight 8px Gestalt grouping: 24px title row + single deduplicated spec line)
 		mdlFillCol(g.Tight, func() {
 			fillRow(g.Tight, func() {
 				rowOf(g.Tight, func() {
-					modelIconBox(ident.Org, 26, t.Radius.SM)
-					te := mdlTxt(title, ty.Body*1.04, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
-					mdlIf(sumTxt != "" && m.Available, func() { design.TooltipVisual(te, title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, title, title, ty.Body*1.04, true) })
+					modelIconBox(ident.Org, t.Space.Scale.S6, t.Radius.SM)
+					te := mdlTxt(title, ty.Body, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
+					mdlIf(sumTxt != "" && m.Available, func() { design.TooltipVisual(te, title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, title, title, ty.Body, true) })
 					mdlIf(!m.Available, func() { mdlBadge("common.unavailable", mdlSW, badgeDot) }, mdlFn(bs != "", func() {
 						smBadge(tr("models.serve.badge."+bs), pick(bs == "running", mdlSS, pick(bs == "failed", mdlSD, mdlSA)), badgeDot)
 					}))
 				}, growMin0, sy.Align(sy.Center))
 				mdlWhen(sizeVal != "", func() { mdlTxt(sizeVal, ty.Caption, 500, c.FgSecondary, mdlTnum, noShrink, mdlOneLn) })
-			}).Style(sy.MinHeight(26))
+			}).Style(sy.MinHeight(t.Control.XS))
 
 			fl := mdlCond(isRem || m.Format != "", func() string { return core.ModelFormatLabel(m.Format) })
 			srcLbl, roLbl := installedModelSourceParts(isRem, m)
 			specTail := joinParts(nonEmptyStrings(fl, params, quant, archVal, ctxVal, srcLbl, roLbl))
+			hasDerived := ident.Derived != nil && mdlTrim(ident.Derived.ModelName) != ""
+			hasLead := ident.Org != "" || hasDerived
 			fillRow(g.Tight, func() {
 				ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
 					mdlWhen(ident.Org != "", func() {
 						mdlTxt(ident.Org, ty.Caption, 500, c.FgSecondary, mdlNoShr, mdlOneLn)
 					})
-					mdlWhen(ident.Derived != nil, func() {
+					mdlWhen(hasDerived, func() {
 						mdlWhen(ident.Org != "", func() { mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr) })
 						renderDerivedFromInline(ident.Derived, c.FgSecondary)
 					})
-					mdlWhen(ident.Org == "" && ident.Derived == nil && srcLbl != "", func() {
-						mdlTxt(srcLbl, ty.Caption, 400, c.FgSecondary, mdlNoShr, mdlOneLn)
+					mdlWhen(specTail != "", func() {
+						mdlWhen(hasLead, func() { mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr) })
+						spEl := mdlTxt(specTail, ty.Caption, 400, c.FgTertiary, mdlTnum, mdlGrow0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
+						mdlIfTip(spEl, specTail, ty.Caption)
 					})
-				})
-			}).Style(sy.MinHeight(captionLineHeight()))
-
-			fillRow(g.Tight, func() {
-				mdlWhen(specTail != "", func() {
-					spEl := mdlTxt(specTail, ty.Caption, 400, c.FgTertiary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
-					mdlIfTip(spEl, specTail, ty.Caption)
 				})
 			}).Style(sy.MinHeight(captionLineHeight()))
 		})
@@ -1002,7 +999,7 @@ func (s *viewState) renderEngineUpdateBadge(e core.EngineAsset) {
 		disp := displayEngineUpdateVersion(e, raw)
 		aLbl, uLbl, tip := pick(rep, tr("models.engine.repair_needed"), trf("models.engine.update_available", "version", disp)), tr(pick(rep, "models.engine.action.repairing", "models.engine.action.updating")), pick(rep, strings.Join(upd.MissingComponents, ", "), pick(disp != raw, raw, ""))
 		mw, st := sy.MinWidth(dotBadgeMinWidth(mdlDetailSz(), 2*design.TokensOf().Space.Rel.Tight+2, aLbl, trf("models.engine.update_available", "version", "v0.0.00"), uLbl)), pick(rep, mdlSW, mdlSI)
-		onAct, onUpd := func() { inlineBadge(uLbl, mdlSA, badgeOptions{Size: mdlSM, Live: true}).Style(mw) }, func() { mdlTipVis(inlineBadge(aLbl, st, badgeOptions{Size: mdlSM}).Style(mw), tip) }
+		onAct, onUpd := func() { inlineBadge(uLbl, mdlSA, badgeOptions{Size: mdlSM, Style: badgeDot, Live: true}).Style(mw) }, func() { mdlTipVis(inlineBadge(aLbl, st, badgeOptions{Size: mdlSM}).Style(mw), tip) }
 		boxOf(func() { mdlIf(s.activeEngineUpdateTaskActive(e, upd), onAct, onUpd) }, mdlNoShr, mdlSelfC, collapseTransition()).Key("eng-update-badge-" + e.Name)
 	})
 }
@@ -1106,7 +1103,9 @@ func modelCardSearchControl(key string, query *string, ph string) ui.Element {
 		sig, clrL := bindSignal(query, false), tr("models.search.clear")
 		clrQ, boxS := func() { *query = ""; sig.Set(""); notifyActiveView() }, sy.Of(mdlFill, sy.Padding(in.ControlY, t.Space.Scale.S8, in.ControlY, t.Space.Scale.S9))
 		studioTextBox(query, design.TextBoxOptions{Placeholder: pick(hostW > 0 && phW+70 > hostW, tr("common.select.search_placeholder"), ph), LeadingIcon: remixicon.Search(), OnSubmit: notifyActiveView}).Style(boxS).Label(ph).OnShortcut(0, ui.KeyEscape, func() { mdlWhen(sig.Peek() != "", clrQ) })
-		clrS, xBtn := sy.Of(sy.Position(sy.Absolute), sy.Top(0), sy.Bottom(0), sy.Right(7), sy.Justify(sy.Center)), func() { mdlHoverXBtn(key+"-clear", clrL+" · "+ph, clrL, 20, 12, c.Sunken, c.FgSecondary, false, clrQ) }
+		clrS, xBtn := sy.Of(sy.Position(sy.Absolute), sy.Top(0), sy.Bottom(0), sy.Right(t.Space.Rel.Tight), sy.Justify(sy.Center)), func() {
+			mdlHoverXBtn(key+"-clear", clrL+" · "+ph, clrL, t.Control.XS, 12, c.Sunken, c.FgSecondary, false, clrQ)
+		}
 		ui.Show(func() bool { return mdlTrim(sig.Get()) != "" }, func() { rowOf(0, xBtn, clrS).PassThrough(true) })
 	})
 }
@@ -1494,12 +1493,14 @@ func (s *viewState) modelStorageAndRootsView() {
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 	extra := slices.DeleteFunc(slices.Clone(s.registry.ModelRoots), func(d string) bool { return mdlTrim(prim) != "" && sameModelRoot(d, prim) })
 	free, sug := cmp.Or(mdlCond(s.registry.DiskFreeBytes != nil, func() string { return compactAssetBytes(*s.registry.DiskFreeBytes) }), "—"), s.suggestedDirsForView()
-	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(26), sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.Full), sy.Background(c.Sunken)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
+	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(t.Control.XS), sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.Full), sy.Background(c.Sunken)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
 	sumT, szH := mdlTRf("models.storage.summary", "used", compactAssetBytes(s.registry.TotalModelBytes), "free", free), sizeHeightTransition()
 	extFn := func() {
 		for _, d := range extra {
 			rm, rl, trn := s.withNotify(func() { s.mutateExtraModelsRoot(d, true) }), trf("models.roots.remove_label", "dir", d), sy.Transparent
-			r1, r2, r3 := func() { mdlIcon(remixicon.Folder, 12, c.FgSecondary) }, func() { mdlIfTip(mdlTxt(d, ty.ShellLabel, 400, c.FgPrimary, dS).TruncateMiddle(), d, ty.ShellLabel) }, func() { mdlHoverXBtn("remove-extra-root-"+d, rl, rmTip, 18, 11, trn, c.FgTertiary, s.busy, rm) }
+			r1, r2, r3 := func() { mdlIcon(remixicon.Folder, 12, c.FgSecondary) }, func() { mdlIfTip(mdlTxt(d, ty.ShellLabel, 400, c.FgPrimary, dS).TruncateMiddle(), d, ty.ShellLabel) }, func() {
+				mdlHoverXBtn("remove-extra-root-"+d, rl, rmTip, t.Control.XS, 12, trn, c.FgTertiary, s.busy, rm)
+			}
 			rowOf(g.Atomic, mdlDo(r1, r2, r3), chipS).Key("extra-model-root-" + d)
 		}
 	}
@@ -1796,16 +1797,20 @@ func (s *viewState) standaloneDrawer() {
 				})
 			}
 			drawerScrollScaffold("standalone-drawer-scroll", func() {
+				t := design.TokensOf()
 				keyValueRowWithIcon(tr("common.model"), modelLabel(m), false, func() { renderBrandModelIcon(s.modelIdentityForAsset(m, nil).Org, 15) })
 				mdlCol(0, func() {
 					if len(eOpts) > 0 {
 						s.engineSelectField("standalone-drawer-engine-select", tr("common.engine"), "", &st.engineName, eOpts)
 					} else if s.checks.Checking > 0 {
-						ui.Text(trf("dashboard.candidate.verifying_engines", "count", s.checks.Checking)).Style(mdlTnum, sy.TextColor(sy.Palette.TextMuted))
+						hCenter(t.Space.Rel.Tight, func() {
+							design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
+							ui.Text(trf("dashboard.candidate.verifying_engines", "count", s.checks.Checking)).Style(mdlTnum, sy.TextColor(t.Color.FgSecondary))
+						})
 					} else {
 						mdlWhen(!s.engineVerifyPending, func() { compactNotice(mdlSW, tr("models.serve.drawer.no_engine")) })
 					}
-				}, mdlFill, sy.MinHeight(62), sizeHeightTransition()).Key("standalone-drawer-engine-slot")
+				}, mdlFill, sy.MinHeight(t.Space.Scale.S8*2), sizeHeightTransition()).Key("standalone-drawer-engine-slot")
 				selectFieldStableHint(tr("common.context_length"), pick(cl > 0, trf("models.serve.drawer.context_limit", "limit", strconv.FormatInt(cl, 10)), ""), &st.contextPreset, standaloneContextOptions(m))
 				mdlRev("standalone-drawer-custom-ctx", st.contextPreset == standaloneCustomContext, func() { field(tr("models.serve.drawer.context_custom_label"), &st.customContext) })
 				revN("standalone-drawer-ctx-err", func() string { _, ce, _, _, _, _ := compute(); return ce })
