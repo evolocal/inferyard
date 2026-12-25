@@ -486,11 +486,23 @@ func (s *viewState) syncDefaultDownloadSource(src string) {
 	emitIf(s.downloadsUI != nil && !s.downloadsUI.sourceCustomized, func() { s.downloadsUI.applyDefaultModelSource(src) })
 }
 func (s *viewState) languageSettingRow() {
-	sel := core.NormalizeLanguage(s.languageMode)
-	segSettingRow(tr("settings.language.heading"), pick(sel == core.LanguageSystem, trf("settings.language.current", "language", l10n.ResolvedLanguageName(design.ContextLocale())), ""),
-		tr("settings.language.label"), sel, languageOptions, true, func(m string) {
+	t, sel := design.TokensOf(), core.NormalizeLanguage(s.languageMode)
+	opts := make([]design.NativeSelectOption[string], len(languageOptions))
+	for i, p := range languageOptions {
+		opts[i] = design.NativeSelectOption[string]{Label: tr(p[1]), Value: p[0]}
+	}
+	hWrap(t.Space.Rel.Section, func() {
+		rowOf(t.Space.Rel.Tight, func() {
+			balancedText(tr("settings.language.heading")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))
+			emitIf(sel == core.LanguageSystem, func() {
+				cur := trf("settings.language.current", "language", l10n.ResolvedLanguageName(design.ContextLocale()))
+				tipTrunc(secondaryCaption(cur).Style(singleMin0), cur, t.Type.Caption, false)
+			})
+		}, style.Grow(1), style.MinWidth(180))
+		segmentedControl(tr("settings.language.label"), bindSettingDraft(sel, func(m string) {
 			s.saveStrPref(&s.languagePersist, "language", m, s.languageMode, false, core.NormalizeLanguage, s.applyLangVal)
-		})
+		}), opts)
+	}).Style(style.MinWidth(0))
 }
 func (s *viewState) downloadSourceSettingRow() {
 	opts := [2]design.NativeSelectOption[string]{{Label: downloadSourceOptions[0][1], Value: downloadSourceOptions[0][0]}, {Label: downloadSourceOptions[1][1], Value: downloadSourceOptions[1][0]}}
@@ -846,6 +858,7 @@ func (s *viewState) traySettingRows() {
 			func(r core.SettingsResponse) { setTray(r.Settings.MinimizeToTray) }, func() { setTray(s.settings.Settings.MinimizeToTray) })
 	})
 	labeledSwitchRowDisabledKeyed("settings-minimize-to-tray", tr("settings.tray.minimize_label"), tr("settings.tray.minimize_desc"), tr("settings.tray.switch_label"), pick(s.trayUnavailable, tr("settings.tray.unavailable"), ""), enabled, s.trayUnavailable)
+	cardDivider()
 	keep := bindSettingDraft(s.keepServicesOnQuit, func(next bool) {
 		emitIf(next != s.keepServicesOnQuit, func() {
 			s.keepServicesOnQuit = next
@@ -857,6 +870,7 @@ func (s *viewState) traySettingRows() {
 		})
 	})
 	labeledSwitchRowKeyed("settings-keep-services-on-quit", tr("settings.keep_services.label"), tr("settings.keep_services.desc"), tr("settings.keep_services.switch_label"), keep)
+	cardDivider()
 	segSettingRow(tr("settings.notifications.heading"), tr("settings.notifications.desc"), tr("settings.notifications.label"), core.NormalizeNotificationMode(s.notificationMode), notificationModeOptions, false, s.changeNotificationMode)
 }
 func (s *viewState) waitMinimizeToTrayPersist() { s.minimizeToTrayPersist.wait() }
@@ -895,15 +909,19 @@ func (s *viewState) proxySettingRows() {
 		})
 		hWrap(t.Space.Rel.Tight, func() {
 			studioTextBox(&s.downloadProxy, design.TextBoxOptions{Placeholder: "http://127.0.0.1:7890", OnSubmit: saveProxy}).Style(style.Grow(1), style.MinWidth(220)).Label(tr("settings.proxy.url_label"))
-			button(tr("settings.proxy.clear")).Style(noShrink).Disabled(s.busy || (trimmed == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(s.withNotify(func() {
-				s.downloadProxy = ""
-				emitIf(s.settings.Settings.DownloadProxy != nil, func() {
-					s.applySettingsPatch("save-proxy", map[string]json.RawMessage{"download_proxy": json.RawMessage("null")}, tr("settings.proxy.cleared"))
-				})
-			}))
-			primaryActionButton(tr("settings.proxy.save"), s.actionBusy("save-proxy")).Style(noShrink).Disabled(!canSave).OnClick(saveProxy)
+			hShrink(t.Space.Rel.Tight, func() {
+				button(tr("settings.proxy.clear")).Style(noShrink).Disabled(s.busy || (trimmed == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(s.withNotify(func() {
+					s.downloadProxy = ""
+					emitIf(s.settings.Settings.DownloadProxy != nil, func() {
+						s.applySettingsPatch("save-proxy", map[string]json.RawMessage{"download_proxy": json.RawMessage("null")}, tr("settings.proxy.cleared"))
+					})
+				}))
+				primaryActionButton(tr("settings.proxy.save"), s.actionBusy("save-proxy")).Style(noShrink).Disabled(!canSave).OnClick(saveProxy)
+			})
 		})
-		stableFieldMessageSlot("", pick(invalid, l10n.T(design.ContextLocale(), "settings.proxy.invalid"), ""))
+		collapseReveal("settings-proxy-err", invalid, 0, func() {
+			prettyText(l10n.T(design.ContextLocale(), "settings.proxy.invalid")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.Danger.Fg)).Role(ui.RoleAlert)
+		})
 	})
 }
 func (s *viewState) nodeCleanupDangerRows() {
@@ -916,8 +934,10 @@ func (s *viewState) nodeCleanupDangerRows() {
 			}, siblingPositionTransition())
 		}
 		keyCol("settings-node-cleanup-rows", design.TokensOf().Space.Rel.Group, func() {
+			cardDivider()
 			row("settings-node-cleanup-current", tr("nodes.settings.cleanup_title"), trf("nodes.settings.clean_current_desc", "node", nodeDisplayName(node)), tr("nodes.settings.clean_current"), s.busy || !node.Online || (isLocal && !s.canCleanWorkspaceArtifacts()), s.flagClick(pick(isLocal, &s.cleanArtifactsConfirm, &s.nodes.cleanNodeConfirm), true))
-			row("settings-node-cleanup-cache", tr("nodes.settings.clean_cache_title"), tr("nodes.settings.clean_cache_desc"), tr("nodes.settings.clean_cache"), s.busy, s.flagClick(&s.nodes.cleanCacheConfirm, true))
+			cardDivider()
+			row("settings-node-cleanup-cache", tr("nodes.settings.clean_cache_row_title"), tr("nodes.settings.clean_cache_desc"), tr("nodes.settings.clean_cache"), s.busy, s.flagClick(&s.nodes.cleanCacheConfirm, true))
 		}, sizeHeightTransition())
 	})
 }
@@ -1013,30 +1033,32 @@ func (s *viewState) aboutSettingsView() {
 	copyAbout := func(v string) {
 		s.copyToClipboardKeys(v, "settings.about.toast.copied", "settings.about.toast.copy_failed")
 	}
-	cardColumn(t.Space.Rel.Group, func() {
-		hRow(t.Space.Rel.Tight, func() {
-			heading(tr("settings.about.title"), 2).Style(style.Grow(1))
-			leadingIconButton(design.ButtonGhost, remixicon.MessageSquare, tr("feedback.action.send")).OnClick(s.withNotify(s.openFeedbackDialogGeneral))
-			cardGhostIconButton(remixicon.Copy, tr("settings.about.copy")).OnClick(func() {
-				copyAbout(fmt.Sprintf("InferYard Studio (%s/%s)\n%s: %s\n%s: %s\n%s: %s\n%s: %s", runtime.GOOS, runtime.GOARCH, rows[0][0], rows[0][1], rows[1][0], rows[1][1], rows[2][0], rows[2][1], rows[3][0], rows[3][1]))
+	renderPageLandmarkSection("settings-about-section", tr("settings.about.title"), func() {
+		groupedSection(tr("settings.about.title"), nil, func() {
+			for _, r := range rows[:3] {
+				keyValueRow(r[0], r[1], true)
+			}
+			base := strings.TrimSpace(info.GitCommit)
+			if disp := truncateCodeGroups(base, 2, 2) + pick(info.Dirty && base != "", "-dirty", ""); base != "" && disp != rows[3][1] {
+				kvRow := ui.Row().Style(fillMin0, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Section), style.Padding(t.Space.Inset.ControlY, 0))
+				kvRow.Children(func() {
+					boxOf(func() { secondaryCaption(rows[3][0]) }, style.Width(kvLabelWidthFor(containerWidth(kvRow, 0))), noShrink)
+					hCenter(t.Space.Rel.Atomic, func() {
+						design.TooltipIfTruncatedStyled(bodyTxt(disp, t.Color.FgPrimary, style.Font("monospace"), tnumSingle, style.MinWidth(0)).Selectable(), disp, rows[3][1], design.TooltipStyleOptions{FontSize: t.Type.Body, Monospace: true, AlignStart: true, ShowArrow: true})
+						cardGhostIconButton(remixicon.Copy, tr("common.copy")).OnClick(func() { copyAbout(rows[3][1]) })
+					}).Style(growMin0)
+				})
+			} else {
+				keyValueRow(rows[3][0], rows[3][1], true)
+			}
+			cardDivider()
+			hWrap(t.Space.Rel.Tight, func() {
+				leadingIconButton(design.ButtonSecondary, remixicon.Copy, tr("settings.about.copy")).OnClick(func() {
+					copyAbout(fmt.Sprintf("InferYard Studio (%s/%s)\n%s: %s\n%s: %s\n%s: %s\n%s: %s", runtime.GOOS, runtime.GOARCH, rows[0][0], rows[0][1], rows[1][0], rows[1][1], rows[2][0], rows[2][1], rows[3][0], rows[3][1]))
+				})
+				leadingIconButton(design.ButtonGhost, remixicon.MessageSquare, tr("feedback.action.send")).OnClick(s.withNotify(s.openFeedbackDialogGeneral))
 			})
 		})
-		for _, r := range rows[:3] {
-			keyValueRow(r[0], r[1], true)
-		}
-		base := strings.TrimSpace(info.GitCommit)
-		if disp := truncateCodeGroups(base, 2, 2) + pick(info.Dirty && base != "", "-dirty", ""); base != "" && disp != rows[3][1] {
-			kvRow := ui.Row().Style(fillMin0, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Section), style.Padding(t.Space.Inset.ControlY, 0))
-			kvRow.Children(func() {
-				boxOf(func() { secondaryCaption(rows[3][0]) }, style.Width(kvLabelWidthFor(containerWidth(kvRow, 0))), noShrink)
-				hCenter(t.Space.Rel.Atomic, func() {
-					design.TooltipIfTruncatedStyled(bodyTxt(disp, t.Color.FgPrimary, style.Font("monospace"), tnumSingle, style.MinWidth(0)).Selectable(), disp, rows[3][1], design.TooltipStyleOptions{FontSize: t.Type.Body, Monospace: true, AlignStart: true, ShowArrow: true})
-					cardGhostIconButton(remixicon.Copy, tr("common.copy")).OnClick(func() { copyAbout(rows[3][1]) })
-				}).Style(growMin0)
-			})
-		} else {
-			keyValueRow(rows[3][0], rows[3][1], true)
-		}
 	})
 }
 

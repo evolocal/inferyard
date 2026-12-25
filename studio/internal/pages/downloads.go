@@ -1037,7 +1037,7 @@ func (v *viewState) modelDownloadErrorHint(t core.DownloadTask) downloadErrorHin
 	}
 	btnK := pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action", "downloads.polystrata.proxy_hint.action")
 	ariaK := pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action_label", "downloads.polystrata.proxy_hint.action_label")
-	return downloadErrorHint{text: hint, actionLabel: tr(btnK), ariaLabel: trf(ariaK, "taskId", t.TaskId), onAction: v.openGeneralSettings}
+	return downloadErrorHint{text: hint, actionLabel: tr(btnK), ariaLabel: trf(ariaK, "taskId", t.TaskId), onAction: v.openNetworkSettings}
 }
 func (v *viewState) polystrataProxyErrorHint(task core.DownloadTask) downloadErrorHint {
 	if task.Kind != "polystrata" || task.State != "failed" || task.Error == nil {
@@ -1052,7 +1052,7 @@ func (v *viewState) polystrataProxyErrorHint(task core.DownloadTask) downloadErr
 	if hint == "" {
 		return downloadErrorHint{}
 	}
-	return downloadErrorHint{text: hint, actionLabel: tr("downloads.polystrata.proxy_hint.action"), ariaLabel: trf("downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId), onAction: v.act(v.openGeneralSettings)}
+	return downloadErrorHint{text: hint, actionLabel: tr("downloads.polystrata.proxy_hint.action"), ariaLabel: trf("downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId), onAction: v.act(v.openNetworkSettings)}
 }
 func (v *viewState) modelDownloadSourceGuidance(t core.DownloadTask) {
 	v.modelMirrorFallbackNotice(t)
@@ -1060,7 +1060,7 @@ func (v *viewState) modelDownloadSourceGuidance(t core.DownloadTask) {
 		return
 	}
 	mm := effectiveHFMirrorMode(v.settings)
-	v.dlSettingsHint("model-source-guidance", t.TaskId, modelDownloadSourceHint(t, emptyTrim(v.settings.Settings.DownloadProxy) != "", mm), pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action", "downloads.polystrata.proxy_hint.action"), pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action_label", "downloads.polystrata.proxy_hint.action_label"), v.openGeneralSettings)
+	v.dlSettingsHint("model-source-guidance", t.TaskId, modelDownloadSourceHint(t, emptyTrim(v.settings.Settings.DownloadProxy) != "", mm), pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action", "downloads.polystrata.proxy_hint.action"), pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action_label", "downloads.polystrata.proxy_hint.action_label"), v.openNetworkSettings)
 }
 func starterOptions(rec core.StarterRecommendation) (opts []starterOption) {
 	pushIf(&opts, rec.Status != "blocked" && trim(rec.Engine) != "" && trim(rec.ModelID) != "", starterOption{Engine: rec.Engine, Backend: rec.Backend, ModelID: rec.ModelID, ModelTitle: rec.ModelTitle, Family: rec.Family, Size: rec.Size, EngineCore: rec.EngineCore, ModelFormat: rec.ModelFormat, FitLevel: rec.FitLevel, Tier: rec.Tier, RecommendedContext: rec.RecommendedContext, EstimatedDownloadBytes: rec.EstimatedDownloadBytes, EstimatedRAMBytes: rec.EstimatedRAMBytes, Benchmark: rec.Benchmark, RecommendedArgs: slices.Clone(rec.RecommendedArgs)})

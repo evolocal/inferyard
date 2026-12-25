@@ -359,6 +359,7 @@ func TestShellOverlaysNotificationsHeadless(t *testing.T) {
 		wantEng := tr("nav.engines") + pick(func() bool { c, _ := ss.sidebarNavCount("engines"); return c != "" }(), func() string { c, _ := ss.sidebarNavCount("engines"); return " · " + c }(), "") + " · " + trf("nav.engines.updates_available", "count", 1)
 		requireRole(t, navTT, ui.RoleButton, wantEng)
 		stt := t1Render(t, ss.view, 1120, 1500)
+		overlayClickSettle(t, stt, tr("settings.tab.desktop"))
 		click(t, stt, tr("settings.notifications.errors_only"))
 		ss.waitNotificationModePersist()
 		waitUpd(t, 1)

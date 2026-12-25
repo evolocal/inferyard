@@ -873,7 +873,14 @@ func (s *viewState) pageScroll() *ui.ScrollState {
 	case "space":
 		key = s.spaceScrollKey()
 	case "settings":
-		emitIf(s.settingsTab == settingsTabAbout, func() { key = "settings/about" })
+		if sub := map[int]string{
+			settingsTabNetwork:   "settings/network",
+			settingsTabDesktop:   "settings/desktop",
+			settingsTabWorkspace: "settings/workspace",
+			settingsTabAbout:     "settings/about",
+		}[s.settingsTab]; sub != "" {
+			key = sub
+		}
 	}
 	return s.touchPageScroll(key)
 }

@@ -78,6 +78,7 @@
   "nodes.settings.clean_current": "Clean Current Machine Artifacts",
   "nodes.settings.clean_current_desc": "Clean benchmark artifacts on {node} without touching cached remote reports on this machine.",
   "nodes.settings.clean_cache": "Clean Cached Remote Reports",
+  "nodes.settings.clean_cache_row_title": "Cached Remote Reports",
   "nodes.settings.clean_cache_desc": "Remove only remote report copies cached on this machine.",
   "nodes.settings.clean_node_title": "Clean artifacts on {node}?",
   "nodes.settings.clean_node_message": "This removes generated workspace artifacts on the selected machine.",
