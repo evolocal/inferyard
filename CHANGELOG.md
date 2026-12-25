@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.74
+
+- fix(engine-gate): classify model geometry/architecture errors as upstream block and fix stale driver paths (#816)
+- chore(engines): promote verified upgrades (ninfer 2026-12-24.7) (#815)
+- fix(engine-gate): always use pinned tiny ninfer fixture unless overridden by env (#814)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13707, llama-cpp-prism prism-b12397-30256a2, polystrata v0.2.20-poly.18) (#812)
+- fix(remotenode): preserve primary mirror error and remote version context on node CLI upgrade failure (#810)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13696) (#811)
+- fix(studio-ui): match joined spec line in expectInstalledModelCard (#809)
+- refactor(studio): unify installed model card height and scroll layout (#807)
+- ci(e2e,r2): unify tiny ModelScope E2E models and budget-guarded Windows R2 staging (#806)
+
 ## 0.0.73
 
 - feat(catalog): import 64GB native auto-tune zh-core evidence (#804)
