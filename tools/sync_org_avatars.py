@@ -18,7 +18,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -160,118 +159,146 @@ def http_get_bytes(url: str, timeout: int = HTTP_TIMEOUT_SECONDS) -> bytes:
         return data
 
 
+def _is_not_found_error(exc: BaseException) -> bool:
+    return isinstance(exc, urllib.error.HTTPError) and exc.code in (404, 410)
+
+
 def resolve_hf_avatar_url(
     owner: str,
     fetch_fn: Callable[[str], bytes] = http_get_bytes,
-) -> str | None:
+) -> tuple[str | None, str | None]:
+    """Return (custom_avatar_url, fatal_fetch_error)."""
     quoted = urllib.parse.quote(owner, safe="")
+    found_definitive = False
+    last_err: str | None = None
     for kind in ("organizations", "users"):
         api_url = f"https://huggingface.co/api/{kind}/{quoted}/avatar"
         try:
             payload = json.loads(fetch_fn(api_url).decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            if not _is_not_found_error(exc):
+                last_err = f"{api_url}: {exc}"
             continue
+        found_definitive = True
         avatar_url = str(payload.get("avatarUrl") or "").strip()
         if avatar_url and not is_default_avatar_url(avatar_url):
-            return avatar_url
-    return None
+            return avatar_url, None
+    return None, (None if found_definitive else last_err)
 
 
 def resolve_ms_avatar_url(
     owner: str,
     fetch_fn: Callable[[str], bytes] = http_get_bytes,
-) -> str | None:
+) -> tuple[str | None, str | None]:
+    """Return (custom_avatar_url, fatal_fetch_error)."""
     quoted = urllib.parse.quote(owner, safe="")
     api_url = f"https://modelscope.cn/api/v1/users/{quoted}"
     try:
         payload = json.loads(fetch_fn(api_url).decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
-        return None
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+        if _is_not_found_error(exc):
+            return None, None
+        return None, f"{api_url}: {exc}"
     data = payload.get("Data") if isinstance(payload, dict) else None
     avatar_url = str((data or {}).get("Avatar") or "").strip() if isinstance(data, dict) else ""
     if avatar_url and not is_default_avatar_url(avatar_url):
-        return avatar_url
-    return None
+        return avatar_url, None
+    return None, None
 
 
 def resolve_org_avatar_url(
     hf_owners: list[str],
     ms_owners: list[str],
     fetch_fn: Callable[[str], bytes] = http_get_bytes,
-) -> tuple[str | None, str]:
+) -> tuple[str | None, str, str | None]:
+    last_err: str | None = None
     for owner in hf_owners:
-        url = resolve_hf_avatar_url(owner, fetch_fn=fetch_fn)
+        url, err = resolve_hf_avatar_url(owner, fetch_fn=fetch_fn)
         if url:
-            return url, f"hf:{owner}"
+            return url, f"hf:{owner}", None
+        if err:
+            last_err = err
     for owner in ms_owners:
-        url = resolve_ms_avatar_url(owner, fetch_fn=fetch_fn)
+        url, err = resolve_ms_avatar_url(owner, fetch_fn=fetch_fn)
         if url:
-            return url, f"ms:{owner}"
-    return None, ""
+            return url, f"ms:{owner}", None
+        if err:
+            last_err = err
+    return None, "", last_err
+
+
+def _normalize_with_pillow(raw: bytes, size: int) -> bytes:
+    pil_image = importlib.import_module("PIL.Image")
+    with pil_image.open(io.BytesIO(raw)) as img:
+        rgba = img.convert("RGBA")
+        w, h = rgba.size
+        side = min(w, h)
+        left = (w - side) // 2
+        top = (h - side) // 2
+        cropped = rgba.crop((left, top, left + side, top + side))
+        resampling = getattr(pil_image, "Resampling", pil_image).LANCZOS
+
+        # Composite transparent-background marks onto a contrasting opaque canvas
+        # so dark transparent logos (e.g. PrismML) remain crisp in Dark Mode too.
+        alpha_min, _ = cropped.getchannel("A").getextrema()
+        if alpha_min < 250:
+            get_pixels = getattr(cropped, "get_flattened_data", cropped.getdata)
+            pixels = list(get_pixels())
+            opaque = [px for px in pixels if px[3] >= 128]
+            avg_luma = (
+                sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b, _ in opaque) / len(opaque)
+                if opaque
+                else 0.0
+            )
+            bg = (255, 255, 255, 255) if avg_luma < 140 else (24, 24, 27, 255)
+            bbox = cropped.getbbox()
+            touches_edge = bbox is not None and (
+                bbox[0] <= 2 or bbox[1] <= 2 or bbox[2] >= side - 2 or bbox[3] >= side - 2
+            )
+            pad = max(4, size // 10) if touches_edge else 0
+            inner = size - pad * 2
+            fg = cropped.resize((inner, inner), resampling)
+            canvas = pil_image.new("RGBA", (size, size), bg)
+            canvas.alpha_composite(fg, (pad, pad))
+            resized = canvas
+        else:
+            resized = cropped.resize((size, size), resampling)
+
+        out = io.BytesIO()
+        resized.save(out, format="PNG", optimize=True)
+        return out.getvalue()
 
 
 def normalize_png_bytes(raw: bytes, size: int = DEFAULT_AVATAR_SIZE) -> bytes:
-    """Center-crop to square and encode as an optimized RGBA PNG."""
+    """Center-crop to square and encode as an optimized opaque-backed RGBA PNG via Pillow."""
     try:
-        pil_image = importlib.import_module("PIL.Image")
+        return _normalize_with_pillow(raw, size)
     except ModuleNotFoundError:
-        pil_image = None
+        pass
 
-    if pil_image is not None:
-        with pil_image.open(io.BytesIO(raw)) as img:
-            rgba = img.convert("RGBA")
-            w, h = rgba.size
-            side = min(w, h)
-            left = (w - side) // 2
-            top = (h - side) // 2
-            cropped = rgba.crop((left, top, left + side, top + side))
-            resampling = getattr(pil_image, "Resampling", pil_image).LANCZOS
+    uv_bin = shutil.which("uv")
+    if uv_bin:
+        proc = subprocess.run(
+            [
+                uv_bin,
+                "run",
+                "--with",
+                "pillow",
+                "python",
+                str(pathlib.Path(__file__).resolve()),
+                "--normalize-stdin",
+                str(size),
+            ],
+            input=raw,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        return proc.stdout
 
-            # Composite transparent-background marks onto a contrasting opaque canvas
-            # so dark transparent logos (e.g. PrismML) remain crisp in Dark Mode too.
-            alpha_min, _ = cropped.getchannel("A").getextrema()
-            if alpha_min < 250:
-                get_pixels = getattr(cropped, "get_flattened_data", cropped.getdata)
-                pixels = list(get_pixels())
-                opaque = [px for px in pixels if px[3] >= 128]
-                avg_luma = (
-                    sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b, _ in opaque) / len(opaque)
-                    if opaque
-                    else 0.0
-                )
-                bg = (255, 255, 255, 255) if avg_luma < 140 else (24, 24, 27, 255)
-                bbox = cropped.getbbox()
-                touches_edge = (
-                    bbox is not None
-                    and (bbox[0] <= 2 or bbox[1] <= 2 or bbox[2] >= side - 2 or bbox[3] >= side - 2)
-                )
-                pad = max(4, size // 10) if touches_edge else 0
-                inner = size - pad * 2
-                fg = cropped.resize((inner, inner), resampling)
-                canvas = pil_image.new("RGBA", (size, size), bg)
-                canvas.alpha_composite(fg, (pad, pad))
-                resized = canvas
-            else:
-                resized = cropped.resize((size, size), resampling)
-
-            out = io.BytesIO()
-            resized.save(out, format="PNG", optimize=True)
-            return out.getvalue()
-
-    if shutil.which("sips"):
-        with tempfile.TemporaryDirectory() as tmp:
-            src = pathlib.Path(tmp) / "in.img"
-            dst = pathlib.Path(tmp) / "out.png"
-            src.write_bytes(raw)
-            subprocess.run(
-                ["sips", "-s", "format", "png", "-Z", str(size), str(src), "--out", str(dst)],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            return dst.read_bytes()
-
-    raise RuntimeError("Pillow (PIL) or macOS sips is required to normalize avatar PNGs")
+    raise RuntimeError(
+        "Pillow is required to normalize avatar PNGs; run via: uv run --with pillow python tools/sync_org_avatars.py"
+    )
 
 
 def write_avatar_outputs(
@@ -341,13 +368,23 @@ def sync_org_avatars(
     files: dict[str, bytes] = {}
     aliases: dict[str, str] = {}
     skipped: list[str] = []
+    failures: list[str] = []
 
     for pub, owners in missing.items():
-        avatar_url, source = resolve_org_avatar_url(owners["hf"], owners["ms"], fetch_fn=fetch_fn)
+        avatar_url, source, err = resolve_org_avatar_url(
+            owners["hf"], owners["ms"], fetch_fn=fetch_fn
+        )
+        if err:
+            failures.append(f"{pub} ({err})")
+            continue
         if not avatar_url:
             skipped.append(pub)
             continue
-        raw = fetch_fn(avatar_url)
+        try:
+            raw = fetch_fn(avatar_url)
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+            failures.append(f"{pub} ({avatar_url}: {exc})")
+            continue
         png = normalize_png_bytes(raw, size=size)
         filename = f"{slugify_org(pub)}.png"
         files[filename] = png
@@ -356,6 +393,11 @@ def sync_org_avatars(
             if clean and clean not in builtin_aliases:
                 aliases[clean] = filename
         print(f"synced {pub:28s} -> {filename:28s} ({len(png):5d} B, {source})")
+
+    if failures:
+        raise RuntimeError(
+            "aborted avatar sync before writing due to fetch errors: " + "; ".join(failures)
+        )
 
     write_avatar_outputs(studio_out, studio_manifest, files, aliases)
     if website_dir is not None:
@@ -391,7 +433,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Verify existing manifest and avatar files without network access",
     )
+    parser.add_argument(
+        "--normalize-stdin",
+        type=int,
+        default=None,
+        help=argparse.SUPPRESS,
+    )
     args = parser.parse_args(argv)
+
+    if args.normalize_stdin is not None:
+        sys.stdout.buffer.write(_normalize_with_pillow(sys.stdin.buffer.read(), args.normalize_stdin))
+        return 0
 
     repo_root = args.repo_root.resolve()
     studio_out = repo_root / "studio" / "internal" / "pages" / "brand_icons" / "org_avatars"
@@ -413,7 +465,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     website_dir = args.website_dir.resolve() if args.website_dir is not None else None
-    aliases, skipped = sync_org_avatars(repo_root, website_dir, size=args.size)
+    try:
+        aliases, skipped = sync_org_avatars(repo_root, website_dir, size=args.size)
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     print(f"\nSynced {len(set(aliases.values()))} avatars ({len(aliases)} aliases).")
     if skipped:
         print(f"Kept monogram fallback ({len(skipped)}): {', '.join(skipped)}")
