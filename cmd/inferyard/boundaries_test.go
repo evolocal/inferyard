@@ -46,7 +46,7 @@ func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
 	}
 	assertNoForbiddenDeps(t, "headless target", []string{
 		"./cmd/inferyard", "./studio/cmd/inferyardd", "./studio/internal/l10n", "./studio/internal/core",
-		"./internal/bundles", "./internal/catalog", "./internal/cleanup", "./internal/config", "./internal/community",
+		"./internal/bundles", "./internal/catalog", "./internal/cleanup", "./internal/clientconnect", "./internal/config", "./internal/community",
 		"./internal/contracts/...", "./internal/evidence", "./internal/engine", "./internal/engines", "./internal/extensions", "./internal/hostlock",
 		"./internal/matrix", "./internal/platforms", "./internal/analysis", "./internal/preparation", "./internal/progress",
 		"./internal/provisioning", "./internal/redaction", "./internal/reporting", "./internal/adapters",
@@ -68,7 +68,9 @@ func TestEngineContractDoesNotImportHighLevel(t *testing.T) {
 
 func TestExtensionsDirectImportsAreStdlibOnly(t *testing.T) {
 	allowedInternal := map[string]bool{
+		"inferyard/internal/agentbench":          true,
 		"inferyard/internal/bundles":             true,
+		"inferyard/internal/clientconnect":       true,
 		"inferyard/internal/engine":              true,
 		"inferyard/internal/supervisor":          true,
 		"inferyard/internal/supervisor/proctree": true,

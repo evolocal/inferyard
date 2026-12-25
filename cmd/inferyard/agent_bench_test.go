@@ -129,7 +129,9 @@ func TestAgentBenchCLICommandsAndLegacyRemovals(t *testing.T) {
 	drivers, _ := det["drivers"].(S)
 	want(t, len(drivers) >= 2, "expected at least dima & codex in drivers: %+v", drivers)
 
-	// 5. agent-bench run validates unsupported context tier, unknown engine family, reasoning-mode=on, and occupied --out.
+	// 5. agent-bench run validates unknown agent, unsupported context tier, unknown engine family, reasoning-mode=on, and occupied --out.
+	code, out, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "unknown-agent", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m")
+	want(t, code == exitBlocked && strings.Contains(out, "dima") && strings.Contains(out, "codex"), "expected exitBlocked listing available drivers for unknown agent, got code=%d out=%s", code, out)
 	code, _, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "65536")
 	want(t, code == exitBlocked, "expected exitBlocked for 65536 tier, got %d", code)
 	code, _, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--engine-family", "unknown-eng")
@@ -157,4 +159,31 @@ func TestAgentBenchCLICommandsAndLegacyRemovals(t *testing.T) {
 	want(t, code == exitBlocked, "expected exitBlocked for tampered run, got %d", code)
 	errEnv := decodeJSONEnv(t, out)
 	want(t, errEnv["kind"] == agentbench.ResultKind && errEnv["read_state"] == agentbench.ReadStateError, "expected schema-valid error result: %+v", errEnv)
+}
+
+func TestAgentBenchCLIDynamicExternalDriverDiscovery(t *testing.T) {
+	bin := sharedInferyardBin(t)
+	extDir := stageExampleExtensions(t)
+	env := []string{"INFERYARD_EXT_DIR=" + extDir}
+
+	code, out, _ := runCLICmd(t, bin, env, "agent-bench", "drivers")
+	want(t, code == exitOK, "agent-bench drivers with ext dir failed: code=%d out=%s", code, out)
+	doc := decodeJSONEnv(t, out)
+	det, _ := doc["details"].(M)
+	drivers, _ := det["drivers"].(S)
+	var seenPi, seenDSH bool
+	for _, raw := range drivers {
+		m, _ := raw.(M)
+		if m["id"] == "pi" {
+			seenPi = true
+		}
+		if m["id"] == "dsh" {
+			seenDSH = true
+		}
+	}
+	want(t, seenPi && seenDSH, "expected external pi and dsh drivers in agent-bench drivers, got %+v", drivers)
+
+	// Passing external agent "pi" passes CLI driver validation (fails on context tier check rather than closed enum).
+	code, out, _ = runCLICmd(t, bin, env, "agent-bench", "run", "--agent", "pi", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "65536")
+	want(t, code == exitBlocked && strings.Contains(out, "context-size"), "expected external agent pi to pass driver lookup and reach context-size check: code=%d out=%s", code, out)
 }

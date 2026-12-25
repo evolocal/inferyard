@@ -226,8 +226,8 @@ final class FullSurfaceUITests: StudioUITestCase {
                 || self.anyTextContains("external-demo-model")
         }
 
-        if clickOptionalButton("接入 Magpie", timeout: 8) {
-            expectText("接入 Magpie", timeout: 10)
+        if clickOptionalButton("接入客户端", timeout: 8) {
+            expectText("接入客户端与 Agent", timeout: 10)
             if !clickOptionalButton("关闭", timeout: 5) {
                 sendKey(app, .escape)
             }

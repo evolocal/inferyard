@@ -245,7 +245,7 @@ func (s *viewState) navigateToNow(page, detail string) {
 	s.pendingDestructive, s.pendingModelDownload, s.selected, s.detailID, s.promptPage = destructiveRequest{}, nil, resolved, detail, resolved
 	s.recordFeedbackEventForNode(s.requestedNodeID(), "nav", resolved)
 	s.rememberPageForWorkspace(resolved)
-	s.refreshVisibleMagpieStatus()
+	s.refreshVisibleClientsStatus()
 	emitIf(!s.isHeadlessView() && s.loaded && s.service != nil && !s.discoveryLoaded && !s.discovering && s.pageNeedsDiscovery(), func() { s.syncDiscoveryForReadyCLI(s.ready) })
 }
 func (s *viewState) navigateTo(page, detail string) {
@@ -552,7 +552,7 @@ func (s *viewState) openServiceParamsFromSweepItem(rec core.SweepRecord, it core
 }
 func (s *viewState) resetWorkspace() {
 	s.clearBenchmark()
-	s.agentBench = &agentBenchWorkspace{context: inferyard.DefaultAgentInteractionTier, agentID: "dima"}
+	s.agentBench = &agentBenchWorkspace{context: inferyard.DefaultAgentInteractionTier, agentID: defaultAgentDriverID(nil)}
 	s.sweeps, s.sweepResult, s.strataTune, s.deviceChecked, s.model, s.registry = nil, nil, nil, "", "", core.Registry{}
 	s.initDir, s.engine, s.process, s.bindEndpoint, s.candidate = "", "", "", "", ""
 	s.candidateInvalid, s.bindingStale, s.cleanArtifactsConfirm = false, false, false

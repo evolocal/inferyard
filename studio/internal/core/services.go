@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"inferyard/internal/catalog"
+	"inferyard/internal/clientconnect"
 	"inferyard/internal/engines"
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
+	"inferyard/internal/proxy"
 	"inferyard/internal/supervisor"
 	"inferyard/internal/supervisor/proctree"
 	"inferyard/internal/tuning"
@@ -1493,14 +1495,15 @@ type GatewayStatus struct {
 	Error         string         `json:"error,omitempty"`
 }
 type LocalGateway struct {
-	service    *Service
-	httpServer *http.Server
-	transport  *http.Transport
-	listener   net.Listener
-	port       int
-	baseURL    string
-	running    atomic.Bool
-	closeOnce  sync.Once
+	service         *Service
+	httpServer      *http.Server
+	transport       *http.Transport
+	responsesBridge *proxy.ResponsesGatewayBridge
+	listener        net.Listener
+	port            int
+	baseURL         string
+	running         atomic.Bool
+	closeOnce       sync.Once
 }
 
 func GatewayTargetKeyLocal(id string, port int) string {
@@ -1749,10 +1752,12 @@ func StartLocalGateway(svc *Service, opts LocalGatewayOptions) (*LocalGateway, e
 		_ = ln.Close()
 		return nil, errors.New("local gateway listener did not bind a loopback TCP address")
 	}
+	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: localGatewayDialTimeout, KeepAlive: 30 * time.Second}).DialContext, MaxIdleConns: 16, IdleConnTimeout: localGatewayIdleTimeout}
 	gw := &LocalGateway{
 		service: svc, listener: ln, port: tcpAddr.Port,
-		baseURL:   fmt.Sprintf("http://%s/v1", net.JoinHostPort(pickStr(tcpAddr.IP.To4() == nil, "::1", "127.0.0.1"), strconv.Itoa(tcpAddr.Port))),
-		transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: localGatewayDialTimeout, KeepAlive: 30 * time.Second}).DialContext, MaxIdleConns: 16, IdleConnTimeout: localGatewayIdleTimeout},
+		baseURL:         fmt.Sprintf("http://%s/v1", net.JoinHostPort(pickStr(tcpAddr.IP.To4() == nil, "::1", "127.0.0.1"), strconv.Itoa(tcpAddr.Port))),
+		transport:       transport,
+		responsesBridge: proxy.NewResponsesGatewayBridge(transport),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -1763,6 +1768,7 @@ func StartLocalGateway(svc *Service, opts LocalGatewayOptions) (*LocalGateway, e
 	})
 	mux.HandleFunc("/v1/models", gw.handleModels)
 	mux.HandleFunc("/models", gw.handleModels)
+	mux.HandleFunc("/v1/responses", gw.handleResponses)
 	for _, ep := range []string{"/chat/completions", "/completions", "/embeddings"} {
 		mux.HandleFunc("/v1"+ep, gw.handleProxy(ep))
 	}
@@ -1858,42 +1864,73 @@ func (g *LocalGateway) handleModels(w http.ResponseWriter, r *http.Request) {
 	}
 	writeGatewayJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
 }
+func (g *LocalGateway) shouldStripHeader(canonicalKey string) bool {
+	switch canonicalKey {
+	case "Authorization", "X-Api-Key", "Origin":
+		return true
+	}
+	lower := strings.ToLower(canonicalKey)
+	for _, prefix := range clientconnect.AllStripHeaderPrefixes() {
+		if prefix != "" && strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+func (g *LocalGateway) prepareGatewayRoute(w http.ResponseWriter, r *http.Request) ([]byte, map[string]json.RawMessage, GatewayRoute, string, bool) {
+	if !requireGatewayMethod(w, r, http.MethodPost) {
+		return nil, nil, GatewayRoute{}, "", false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, localGatewayMaxBodyBytes)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		if maxErr := (*http.MaxBytesError)(nil); errors.As(err, &maxErr) {
+			writeGatewayError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large", "request body exceeds 32 MiB limit")
+		} else {
+			writeGatewayError(w, http.StatusBadRequest, "invalid_request_error", "invalid_request_body", "failed to read request body")
+		}
+		return nil, nil, GatewayRoute{}, "", false
+	}
+	payload, ok := unjson[map[string]json.RawMessage](body)
+	if !ok || payload == nil {
+		writeGatewayError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "request body must be a JSON object")
+		return nil, nil, GatewayRoute{}, "", false
+	}
+	reqModel, mOK := unjson[string](payload["model"])
+	if !mOK || strings.TrimSpace(reqModel) == "" {
+		writeGatewayError(w, http.StatusBadRequest, "invalid_request_error", "missing_model", "request must include a non-empty model string")
+		return nil, nil, GatewayRoute{}, "", false
+	}
+	route, ok := g.service.ResolveGatewayRoute(reqModel)
+	if !ok {
+		msg := pickStr(strings.TrimSpace(reqModel) == LocalGatewayCurrentModel,
+			"No model service is currently running in InferYard Studio. Start a model in InferYard Studio and retry.",
+			fmt.Sprintf("Model %q is not running in InferYard Studio. Start it in InferYard Studio or request %q.", strings.TrimSpace(reqModel), LocalGatewayCurrentModel))
+		writeGatewayError(w, http.StatusServiceUnavailable, "server_error", "model_not_running", msg)
+		return nil, nil, GatewayRoute{}, "", false
+	}
+	upBase, ok := normalizeGatewayURL(route.BaseURL, true, false)
+	if !ok {
+		writeGatewayError(w, http.StatusServiceUnavailable, "server_error", "invalid_upstream", "upstream service endpoint must be loopback HTTP")
+		return nil, nil, GatewayRoute{}, "", false
+	}
+	return body, payload, route, upBase, true
+}
+func (g *LocalGateway) handleResponses(w http.ResponseWriter, r *http.Request) {
+	body, _, route, upBase, ok := g.prepareGatewayRoute(w, r)
+	if !ok {
+		return
+	}
+	g.responsesBridge.ServeHTTP(w, r, upBase, route.UpstreamModel, body, g.shouldStripHeader)
+}
 func (g *LocalGateway) handleProxy(upstreamSuffix string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !requireGatewayMethod(w, r, http.MethodPost) {
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, localGatewayMaxBodyBytes)
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			if maxErr := (*http.MaxBytesError)(nil); errors.As(err, &maxErr) {
-				writeGatewayError(w, http.StatusRequestEntityTooLarge, "invalid_request_error", "request_too_large", "request body exceeds 32 MiB limit")
-			} else {
-				writeGatewayError(w, http.StatusBadRequest, "invalid_request_error", "invalid_request_body", "failed to read request body")
-			}
-			return
-		}
-		payload, ok := unjson[map[string]json.RawMessage](body)
-		if !ok || payload == nil {
-			writeGatewayError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "request body must be a JSON object")
-			return
-		}
-		reqModel, mOK := unjson[string](payload["model"])
-		if !mOK || strings.TrimSpace(reqModel) == "" {
-			writeGatewayError(w, http.StatusBadRequest, "invalid_request_error", "missing_model", "request must include a non-empty model string")
-			return
-		}
-		route, ok := g.service.ResolveGatewayRoute(reqModel)
+		_, payload, route, upBase, ok := g.prepareGatewayRoute(w, r)
 		if !ok {
-			msg := pickStr(strings.TrimSpace(reqModel) == LocalGatewayCurrentModel,
-				"No model service is currently running in InferYard Studio. Start a model in InferYard Studio and retry.",
-				fmt.Sprintf("Model %q is not running in InferYard Studio. Start it in InferYard Studio or request %q.", strings.TrimSpace(reqModel), LocalGatewayCurrentModel))
-			writeGatewayError(w, http.StatusServiceUnavailable, "server_error", "model_not_running", msg)
 			return
 		}
-		upBase, ok := normalizeGatewayURL(route.BaseURL, true, false)
 		upURL, uErr := url.Parse(upBase + upstreamSuffix)
-		if !ok || uErr != nil {
+		if uErr != nil {
 			writeGatewayError(w, http.StatusServiceUnavailable, "server_error", "invalid_upstream", "upstream service endpoint must be loopback HTTP")
 			return
 		}
@@ -1909,7 +1946,7 @@ func (g *LocalGateway) handleProxy(upstreamSuffix string) http.HandlerFunc {
 			Director: func(req *http.Request) {
 				req.URL, req.Host, req.Body, req.ContentLength = upURL, upURL.Host, io.NopCloser(bytes.NewReader(fwdBody)), int64(len(fwdBody))
 				for k := range req.Header {
-					if c := http.CanonicalHeaderKey(k); c == "Authorization" || c == "X-Api-Key" || c == "Origin" || strings.HasPrefix(strings.ToLower(c), "x-magpie-") {
+					if g.shouldStripHeader(http.CanonicalHeaderKey(k)) {
 						req.Header.Del(k)
 					}
 				}

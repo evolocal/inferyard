@@ -27,7 +27,7 @@
 - **知道你的电脑适合跑什么：** 按本机硬件自动推荐合适的模型与引擎，通过 Cloudflare R2 镜像一键安装或升级引擎（自动回退上游），并从 Hugging Face（默认走 `hf-mirror`，失败自动回退官方）或 ModelScope 下载模型。
 - **结果可信且可复现：** 基于人工审核的冻结测评题集按固定规则评分，不靠模型当裁判；质量、速度与实时资源曲线分维度呈现，原始答案完整留存本地可核验。
 - **自动找出本机最佳组合：** 支持常规质量测评、**长上下文速度**（`64K`–`256K`）与 **调优** 对比，帮你快速选出当前硬件下又快又准的配置。
-- **本地运行与对话体验：** 并行运行本地 OpenAI 兼容模型服务，提供统一本地网关（`127.0.0.1:11435/v1`）与一键接入 Magpie，实时查看资源占用，并在内置 **对话** 中直接体验（支持 **思考模式**）。
+- **本地运行与对话体验：** 并行运行本地 OpenAI 兼容模型服务，提供统一本地网关（`127.0.0.1:11435/v1`）与一键接入本地客户端（Magpie、Dima、Codex、Pi、DSH 及自定义客户端扩展），实时查看资源占用，并在内置 **对话** 中直接体验（支持 **思考模式**）。
 - **轻量原生，开箱即用：** 原生桌面应用（[InferYard Studio](studio/README.md)）内置同版本 `inferyard` CLI，另提供面向服务器与 CI 的独立无头 CLI，无需先配 Python 环境即可上手。
 - **多机统一管理与跨机对比：** 在同一工作台接入多台 macOS / Windows / Linux 远端机器，直接本地调用远端模型服务，并同屏对比不同硬件的实测表现。
 - **一键分享与 MCP 自动化：** 一键导出[测评图](studio/README.md#export-a-benchmark-image)，在应用内浏览社区榜单与 Pelican 展厅，按需将实测结果[推送到社区](studio/README.md#share-results-with-the-community)，支持通过内置反馈（`inferyard feedback`）提交脱敏诊断，并通过内置[本地 MCP 服务](studio/README.md#local-mcp-server)让 AI 客户端直接调度。
@@ -80,7 +80,7 @@ inferyard matrix run --plan ./matrix-plan.json --out ./mx-out --prune-raw
 | 测评题集 | 重点 |
 | --- | --- |
 | `zh-core` *(默认)* | 120 道中文综合题，覆盖指令遵循、信息提取、知识问答、数学计算、文本分类与结构化输出 6 个类别 |
-| `agent-interaction` | 在 `128K`、`200K`、`256K` 档位驱动真实本地编码 Agent（`dima` / `codex`）完成多轮工具调用、冷启动预填充、热轮次 TTFT、KV 缓存命中率、解码曲线与任务验证的 Agent 交互测评 |
+| `agent-interaction` | 在 `128K`、`200K`、`256K` 档位驱动真实本地编码 Agent（`dima`、`codex` 及外部 Agent 扩展）完成多轮工具调用、冷启动预填充、热轮次 TTFT、KV 缓存命中率、解码曲线与任务验证的 Agent 交互测评 |
 | `zh-smoke` | 24 道轻量题（覆盖全部 6 类质量题），用于快速检查 |
 | `zh-svg-pelican` | 动画 SVG 绘图题，支持在 Studio 内实时预览（不计质量分） |
 | `zh-os-ops` | 30 道跨平台（Windows / Linux / macOS）虚拟系统多轮 Tool Calling 操作与安全防御题 |

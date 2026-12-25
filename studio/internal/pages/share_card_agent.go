@@ -72,8 +72,20 @@ func agentDriverLabelFor(loc, id string) string {
 		return l10n.T(loc, "agent_bench.agent.dima")
 	case "codex":
 		return l10n.T(loc, "agent_bench.agent.codex")
+	case "pi":
+		return l10n.T(loc, "agent_bench.agent.pi")
+	case "dsh":
+		return l10n.T(loc, "agent_bench.agent.dsh")
 	default:
-		return cmp.Or(strings.TrimSpace(id), "—")
+		trimmed := strings.TrimSpace(id)
+		if trimmed != "" {
+			if drv, err := agentbench.LookupDriver(trimmed); err == nil {
+				if name := strings.TrimSpace(drv.DisplayName()); name != "" {
+					return name
+				}
+			}
+		}
+		return cmp.Or(trimmed, "—")
 	}
 }
 
@@ -198,7 +210,7 @@ func buildAgentBenchShareCard(loc string, task *agentTask, hw string) shareCardS
 	if task.result != nil && task.result.Engine != nil {
 		eng = cmp.Or(eng, core.FormatAgentBenchEngineDisplay(task.result.Engine.Adapter, task.result.Engine.Release))
 	}
-	agentID, agentVer, scenarioID := cmp.Or(strings.TrimSpace(task.agentID), "dima"), strings.TrimSpace(task.agentVersion), strings.TrimSpace(task.scenario)
+	agentID, agentVer, scenarioID := cmp.Or(strings.TrimSpace(task.agentID), defaultAgentDriverID(nil)), strings.TrimSpace(task.agentVersion), strings.TrimSpace(task.scenario)
 	ctxTier := task.context
 	protoMode := proxy.ProtocolMode("")
 	status := agentStatusFromStage(task.stage)

@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"inferyard/internal/clientconnect"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/engine"
 )
@@ -222,17 +223,7 @@ func discoverServicesWith(ctx context.Context, collectFn func(context.Context) (
 	}
 }
 func isExcludedLocalService(processName, executable string) bool {
-	stem := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(processName)), ".exe")
-	if stem == "magpie" || strings.HasPrefix(stem, "magpie-") || strings.HasPrefix(stem, "magpie_") || strings.HasPrefix(stem, "magpie ") {
-		return true
-	}
-	parts := strings.FieldsFunc(strings.ToLower(strings.TrimSpace(executable)), func(r rune) bool { return r == '/' || r == '\\' })
-	for i, part := range parts {
-		if part == "magpie.app" || (i > 0 && part == "magpie" && (parts[i-1] == ".cache" || parts[i-1] == "application support")) {
-			return true
-		}
-	}
-	return false
+	return clientconnect.IsExcludedProcess(processName, executable)
 }
 func newDiscoveryHTTPClient() (*http.Client, func()) {
 	tr := &http.Transport{Proxy: nil, ForceAttemptHTTP2: false, MaxIdleConns: 16, IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: discoveryProbeTimeout, ExpectContinueTimeout: 1 * time.Second, DialContext: (&net.Dialer{Timeout: discoveryProbeTimeout, KeepAlive: 30 * time.Second}).DialContext}

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"inferyard/internal/evidence"
+	"inferyard/internal/proxy"
 )
 
 const codexBaseOverheadBytes = 36226
@@ -24,6 +25,9 @@ type codexDriver struct{}
 func (codexDriver) ID() string             { return "codex" }
 func (codexDriver) DisplayName() string    { return "Codex" }
 func (codexDriver) BaseOverheadBytes() int { return codexBaseOverheadBytes }
+func (codexDriver) DefaultProtocolMode(_ map[string]string) proxy.ProtocolMode {
+	return proxy.ProtocolModeNativeResponses
+}
 
 func (d codexDriver) Detect(ctx context.Context, binaryOverride string) DriverInfo {
 	info := DriverInfo{

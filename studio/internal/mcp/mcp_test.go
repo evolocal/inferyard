@@ -15,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
+	"inferyard/internal/proxy"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
@@ -120,6 +122,16 @@ func TestToolCatalogSchemasAndBatchLimits(t *testing.T) {
 		if enumVals, _ := rmProp["enum"].([]string); len(enumVals) != 1 || enumVals[0] != "off" {
 			t.Fatalf("agent_bench_start reasoning_mode enum = %#v, want [off]", rmProp["enum"])
 		}
+		aidProp, _ := abProps["agent_id"].(M)
+		if _, hasEnum := aidProp["enum"]; hasEnum {
+			t.Fatalf("agent_bench_start agent_id must not have closed enum, got %#v", aidProp["enum"])
+		}
+		if aidProp["type"] != "string" {
+			t.Fatalf("agent_bench_start agent_id type = %#v, want string", aidProp["type"])
+		}
+	}
+	if !strings.Contains(seen["agent_bench_drivers"].Description, "pi") || !strings.Contains(seen["agent_bench_start"].Description, "external") {
+		t.Fatalf("unexpected agent_bench descriptions: drivers=%q start=%q", seen["agent_bench_drivers"].Description, seen["agent_bench_start"].Description)
 	}
 
 	// Oversized batch -> -32600; canceled context batch -> empty.
@@ -510,4 +522,33 @@ func TestCoreToolsPresetsSettingsGuardsAndSweeps(t *testing.T) {
 	if res, isErr := callTool(t, h, "agent_bench_start", M{"model": reg.Models[0].Name, "engine": reg.Engines[0].Name, "agent_id": "dima", "repeats": -1}); !isErr || res["code"] != "invalid_repeats" {
 		t.Fatalf("agent_bench_start repeats=-1 want invalid_repeats, got isErr=%v res=%+v", isErr, res)
 	}
+
+	// agent_bench_start accepts dynamic external agent IDs without closed MCP enum rejection.
+	t.Cleanup(func() { agentbench.SetExternalDrivers(nil) })
+	if errs := agentbench.SetExternalDrivers([]agentbench.Driver{testExternalMCPAgentDriver{id: "ext-mcp-agent"}}); len(errs) != 0 {
+		t.Fatalf("SetExternalDrivers: %v", errs)
+	}
+	if res, isErr := callTool(t, h, "agent_bench_start", M{"model": reg.Models[0].Name, "engine": reg.Engines[0].Name, "agent_id": "ext-mcp-agent", "repeats": 2}); !isErr || res["code"] != "invalid_repeats" {
+		t.Fatalf("agent_bench_start with external agent_id should pass MCP schema and driver lookup, got isErr=%v res=%+v", isErr, res)
+	}
+	if res, isErr := callTool(t, h, "agent_bench_start", M{"model": reg.Models[0].Name, "engine": reg.Engines[0].Name, "agent_id": "unknown-ext-agent"}); !isErr || res["code"] != "agent_driver_unsupported" {
+		t.Fatalf("agent_bench_start with unregistered agent_id should return core agent_driver_unsupported (not MCP enum invalid_request), got isErr=%v res=%+v", isErr, res)
+	}
+}
+
+type testExternalMCPAgentDriver struct{ id string }
+
+func (d testExternalMCPAgentDriver) ID() string          { return d.id }
+func (d testExternalMCPAgentDriver) DisplayName() string { return "Ext MCP Agent" }
+func (d testExternalMCPAgentDriver) BaseOverheadBytes() int {
+	return 0
+}
+func (d testExternalMCPAgentDriver) DefaultProtocolMode(map[string]string) proxy.ProtocolMode {
+	return agentbench.ProtocolModeNativeChat
+}
+func (d testExternalMCPAgentDriver) Detect(context.Context, string) agentbench.DriverInfo {
+	return agentbench.DriverInfo{ID: d.id, DisplayName: "Ext MCP Agent", External: true}
+}
+func (d testExternalMCPAgentDriver) Run(context.Context, agentbench.DriverRunRequest) (agentbench.DriverRunOutcome, error) {
+	return agentbench.DriverRunOutcome{}, errors.New("not implemented")
 }

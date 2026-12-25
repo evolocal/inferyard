@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -238,6 +239,14 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		timeout = defaultRunTimeout
 	}
 
+	driverOpts := maps.Clone(opts.DriverOptions)
+	if pk := strings.TrimSpace(opts.DimaProviderKind); pk != "" && strings.TrimSpace(driverOpts["provider_kind"]) == "" {
+		if driverOpts == nil {
+			driverOpts = map[string]string{}
+		}
+		driverOpts["provider_kind"] = pk
+	}
+
 	emitProgress("stage", "running_agent", fmt.Sprintf("Running %s agent driver", driver.DisplayName()), nil)
 	startedAt := time.Now().UTC()
 	monoStart := time.Now()
@@ -250,6 +259,7 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		ContextTier:      tier.ContextTier,
 		CompactLimit:     tier.CompactLimit,
 		DimaProviderKind: opts.DimaProviderKind,
+		DriverOptions:    driverOpts,
 		InitialPrompt:    mat.InitialPrompt,
 		BinaryPath:       driverInfo.BinaryPath,
 		Timeout:          timeout,
@@ -283,7 +293,7 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	}
 
 	observedModes := proxySrv.ProtocolModes()
-	defaultMode := defaultProtocolModeForDriver(driver.ID(), opts.DimaProviderKind)
+	defaultMode := driver.DefaultProtocolMode(driverOpts)
 	primaryMode := defaultMode
 	if len(observedModes) > 0 {
 		primaryMode = observedModes[0]
@@ -398,16 +408,6 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 
 	emitProgress("done", "done", "Benchmark run completed", nil)
 	return res, nil
-}
-
-func defaultProtocolModeForDriver(driverID, dimaProviderKind string) proxy.ProtocolMode {
-	if driverID == "codex" {
-		return proxy.ProtocolModeNativeResponses
-	}
-	if strings.EqualFold(strings.TrimSpace(dimaProviderKind), "openai-responses") {
-		return proxy.ProtocolModeNativeResponses
-	}
-	return proxy.ProtocolModeNativeChat
 }
 
 func sealRunManifest(runDir, runID string, relPaths []string) error {

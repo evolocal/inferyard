@@ -141,7 +141,7 @@ func benchmarkAndReportTools() []Tool {
 					return apiNodeEnv(id, "tasks", t, err)
 				}
 			}),
-		toolDef("agent_bench_drivers", "List detected coding-agent CLIs (dima / codex), versions, and availability on this machine or a remote node.", annRO("List Agent Benchmark Drivers", false),
+		toolDef("agent_bench_drivers", "List detected coding-agent CLI drivers (dima, codex, pi, dsh, or external extensions), versions, and availability on this machine or a remote node.", annRO("List Agent Benchmark Drivers", false),
 			func(ctx context.Context, svc *core.Service, a struct {
 				NodeID string `json:"node_id"`
 			}) (any, error) {
@@ -149,12 +149,12 @@ func benchmarkAndReportTools() []Tool {
 				drivers, err := svc.DetectNodeAgentDrivers(ctx, id)
 				return apiNodeEnv(id, "drivers", drivers, err)
 			}),
-		toolDef("agent_bench_start", "Start a 128K–256K Agent Interaction benchmark (dima or codex) on this machine or a remote node.", annW("Start Agent Interaction Benchmark", false, false),
+		toolDef("agent_bench_start", "Start a 128K–256K Agent Interaction benchmark with any built-in or external coding-agent CLI driver (dima, codex, pi, dsh, or external extensions) on this machine or a remote node.", annW("Start Agent Interaction Benchmark", false, false),
 			func(ctx context.Context, svc *core.Service, a struct {
 				NodeID        string `json:"node_id"`
 				Model         string `json:"model" req:"1" desc:"Model name."`
 				Engine        string `json:"engine" req:"1" desc:"Engine name."`
-				AgentID       string `json:"agent_id" req:"1" enum:"dima,codex" desc:"Coding-agent CLI driver (dima or codex)."`
+				AgentID       string `json:"agent_id" req:"1" desc:"Coding-agent CLI driver ID (dima, codex, pi, dsh, or an installed external extension ID from agent_bench_drivers)."`
 				Context       int    `json:"context" desc:"Target context tier (131072, 204800 default, or 262144)."`
 				Scenario      string `json:"scenario" desc:"Optional scenario ID (default agent-repo-debug-v1)."`
 				ReasoningMode string `json:"reasoning_mode" enum:"off" desc:"Thinking/reasoning mode (only 'off' is supported; agent-interaction does not override per-request thinking mode)."`

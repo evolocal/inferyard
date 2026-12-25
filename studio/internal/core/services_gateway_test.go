@@ -8,7 +8,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"inferyard/internal/clientconnect"
 )
 
 func TestLocalGatewayRoutingSecurityAndSSE(t *testing.T) {
@@ -199,5 +202,239 @@ func TestLocalGatewayToolCallsPassthrough(t *testing.T) {
 	}
 	if string(gotBody) != upstreamResp {
 		t.Fatalf("gateway mutated tool_calls response:\ngot:  %s\nwant: %s", string(gotBody), upstreamResp)
+	}
+}
+
+func TestLocalGatewayResponsesNativeAndDynamicHeaderStripping(t *testing.T) {
+	var lastPath, lastModel string
+	var lastHeaders http.Header
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastPath = r.URL.Path
+		lastHeaders = r.Header.Clone()
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		lastModel, _ = req["model"].(string)
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"chat-1","choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}]}`)
+		case "/v1/responses":
+			if stream, _ := req["stream"].(bool); stream {
+				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+				flusher, _ := w.(http.Flusher)
+				for _, ev := range []string{
+					"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n",
+					"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_native_stream\",\"status\":\"completed\"}}\n\n",
+				} {
+					_, _ = io.WriteString(w, ev)
+					if flusher != nil {
+						flusher.Flush()
+					}
+				}
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"resp_native_1","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"native ok"}]}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	s := newTestService(t, initTestWorkspace(t))
+	t.Cleanup(func() { clientconnect.SetExternalConnectors(nil) })
+	if errs := clientconnect.SetExternalConnectors([]clientconnect.Connector{
+		stubClientConnector{meta: clientconnect.ClientMeta{
+			ID: "custom-client", DisplayName: "Custom Client", WireAPI: clientconnect.WireAPIResponses,
+			StripHeaderPrefixes: []string{"x-custom-client-"}, External: true,
+		}},
+	}); len(errs) != 0 {
+		t.Fatalf("SetExternalConnectors: %v", errs)
+	}
+	svcID := ServiceIDFor("qwen.gguf", "llama-cpp")
+	s.mu.Lock()
+	s.services[svcID] = &engineEntry{
+		state: EngineState{
+			ServiceID: svcID, State: "running", Endpoint: upstream.URL,
+			ModelName: "qwen.gguf", ServedModel: "qwen3-8b", EngineName: "llama-cpp", StartedAt: now(),
+		},
+		stop: make(chan struct{}),
+		done: make(chan struct{}),
+	}
+	close(s.services[svcID].done)
+	s.mu.Unlock()
+
+	gw, err := StartLocalGateway(s, LocalGatewayOptions{ListenAddr: "127.0.0.1:0"})
+	must(t, err)
+	defer func() { _ = gw.Close(t.Context()) }()
+	base := fmt.Sprintf("http://127.0.0.1:%d", gw.Port())
+
+	send := func(path, body string) (*http.Response, string) {
+		req, err := http.NewRequest(http.MethodPost, base+path, strings.NewReader(body))
+		must(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer secret-tok")
+		req.Header.Set("X-Api-Key", "secret-key")
+		req.Header.Set("X-Magpie-Secret", "drop-magpie")
+		req.Header.Set("X-Custom-Client-Token", "drop-custom")
+		req.Header.Set("X-Safe-Trace", "keep-me")
+		resp, err := http.DefaultClient.Do(req)
+		must(t, err)
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp, string(raw)
+	}
+
+	assertStripped := func(label string) {
+		t.Helper()
+		for _, hdr := range []string{"Authorization", "X-Api-Key", "Origin", "X-Magpie-Secret", "X-Custom-Client-Token"} {
+			if got := lastHeaders.Get(hdr); got != "" {
+				t.Fatalf("%s leaked header %s=%q", label, hdr, got)
+			}
+		}
+		if got := lastHeaders.Get("X-Safe-Trace"); got != "keep-me" {
+			t.Fatalf("%s dropped safe header X-Safe-Trace=%q", label, got)
+		}
+	}
+
+	// 1. /v1/chat/completions strips dynamic client header prefix.
+	resp, _ := send("/v1/chat/completions", `{"model":"current","messages":[{"role":"user","content":"hi"}]}`)
+	if resp.StatusCode != http.StatusOK || lastPath != "/v1/chat/completions" || lastModel != "qwen3-8b" {
+		t.Fatalf("chat completions mismatch: status=%d path=%q model=%q", resp.StatusCode, lastPath, lastModel)
+	}
+	assertStripped("/v1/chat/completions")
+
+	// 2. /v1/responses non-streaming native passthrough with "current" + dynamic header stripping.
+	resp, raw := send("/v1/responses", `{"model":"current","input":"hello"}`)
+	if resp.StatusCode != http.StatusOK || lastPath != "/v1/responses" || lastModel != "qwen3-8b" || !strings.Contains(raw, "native ok") {
+		t.Fatalf("responses native mismatch: status=%d path=%q model=%q body=%q", resp.StatusCode, lastPath, lastModel, raw)
+	}
+	assertStripped("/v1/responses")
+
+	// 3. /v1/responses streaming native passthrough with explicit running model ID.
+	resp, raw = send("/v1/responses", `{"model":"qwen3-8b","input":"stream","stream":true}`)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") || !strings.Contains(raw, "resp_native_stream") {
+		t.Fatalf("responses stream mismatch: status=%d ct=%q body=%q", resp.StatusCode, resp.Header.Get("Content-Type"), raw)
+	}
+
+	// 4. Unknown model -> 503, missing model -> 400, GET -> 405.
+	resp, _ = send("/v1/responses", `{"model":"not-running","input":"hi"}`)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for unknown responses model, got %d", resp.StatusCode)
+	}
+	resp, _ = send("/v1/responses", `{"input":"hi"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing responses model, got %d", resp.StatusCode)
+	}
+	getResp, err := http.Get(base + "/v1/responses")
+	must(t, err)
+	_ = getResp.Body.Close()
+	if getResp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for GET /v1/responses, got %d", getResp.StatusCode)
+	}
+}
+
+func TestLocalGatewayResponsesFallbackStreamingNonStreamingAndMultiTurn(t *testing.T) {
+	var responsesHits atomic.Int32
+	var chatCalls [][]any
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/responses":
+			responsesHits.Add(1)
+			http.NotFound(w, r)
+		case "/v1/chat/completions":
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			msgs, _ := req["messages"].([]any)
+			chatCalls = append(chatCalls, msgs)
+			if stream, _ := req["stream"].(bool); stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"checking \"},\"finish_reason\":null}]}\n\n")
+				_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n")
+				_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\n")
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"c2","choices":[{"index":0,"message":{"role":"assistant","content":"It is 12:00 UTC."},"finish_reason":"stop"}],"usage":{"prompt_tokens":18,"completion_tokens\":7}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	s := newTestService(t, initTestWorkspace(t))
+	svcID := ServiceIDFor("llama.gguf", "llama-cpp")
+	s.mu.Lock()
+	s.services[svcID] = &engineEntry{
+		state: EngineState{
+			ServiceID: svcID, State: "running", Endpoint: upstream.URL,
+			ModelName: "llama.gguf", ServedModel: "llama3-8b", EngineName: "llama-cpp", StartedAt: now(),
+		},
+		stop: make(chan struct{}),
+		done: make(chan struct{}),
+	}
+	close(s.services[svcID].done)
+	s.mu.Unlock()
+
+	gw, err := StartLocalGateway(s, LocalGatewayOptions{ListenAddr: "127.0.0.1:0"})
+	must(t, err)
+	defer func() { _ = gw.Close(t.Context()) }()
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/v1/responses", gw.Port())
+
+	// Turn 1: streaming fallback to /v1/chat/completions.
+	resp1, err := http.Post(endpoint, "application/json", strings.NewReader(`{"model":"current","instructions":"Be concise","input":"what time is it?","stream":true,"tools":[{"type":"function","name":"get_time","parameters":{"type":"object"}}]}`))
+	must(t, err)
+	sseBytes, _ := io.ReadAll(resp1.Body)
+	_ = resp1.Body.Close()
+	sse := string(sseBytes)
+	if resp1.StatusCode != http.StatusOK || !strings.Contains(resp1.Header.Get("Content-Type"), "text/event-stream") ||
+		!strings.Contains(sse, "response.output_text.delta") || !strings.Contains(sse, "response.function_call_arguments.done") || !strings.Contains(sse, "response.completed") {
+		t.Fatalf("bridged SSE failed: status=%d ct=%q body=%s", resp1.StatusCode, resp1.Header.Get("Content-Type"), sse)
+	}
+
+	var respID string
+	for _, line := range strings.Split(sse, "\n") {
+		if strings.HasPrefix(line, "data: ") && strings.Contains(line, `"response.completed"`) {
+			var ev struct {
+				Response struct {
+					ID string `json:"id"`
+				} `json:"response"`
+			}
+			if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev) == nil {
+				respID = ev.Response.ID
+			}
+		}
+	}
+	if respID == "" {
+		t.Fatalf("missing response id in bridged SSE:\n%s", sse)
+	}
+
+	// Turn 2: non-streaming with previous_response_id uses cached fallback and preserves conversation history.
+	turn2Req, _ := json.Marshal(map[string]any{
+		"model":                "current",
+		"previous_response_id": respID,
+		"input":                []any{map[string]any{"type": "function_call_output", "call_id": "call_1", "output": "12:00 UTC"}},
+		"stream":               false,
+	})
+	resp2, err := http.Post(endpoint, "application/json", bytes.NewReader(turn2Req))
+	must(t, err)
+	raw2, _ := io.ReadAll(resp2.Body)
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK || responsesHits.Load() != 1 {
+		t.Fatalf("turn 2 fallback failed: status=%d responsesHits=%d body=%s", resp2.StatusCode, responsesHits.Load(), string(raw2))
+	}
+	var turn2 struct {
+		Object string `json:"object"`
+		Status string `json:"status"`
+		Model  string `json:"model"`
+	}
+	must(t, json.Unmarshal(raw2, &turn2))
+	if turn2.Object != "response" || turn2.Status != "completed" || turn2.Model != "llama3-8b" {
+		t.Fatalf("unexpected turn 2 bridged response: %+v", turn2)
+	}
+	if len(chatCalls) != 2 || len(chatCalls[1]) < 4 {
+		t.Fatalf("expected previous_response_id history forwarded to chat completions, got %+v", chatCalls)
 	}
 }

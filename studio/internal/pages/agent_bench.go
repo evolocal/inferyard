@@ -95,14 +95,45 @@ func (r *agentTask) label() string       { return l10n.TR(agentStageKeys[r.stage
 func agentBadgeKind(s agentStage) bmKind { return pick(s == agentCancelling, lbSAct, agentStageK[s]) }
 
 func agentDriverLabel(id string) string {
-	switch strings.ToLower(strings.TrimSpace(id)) {
-	case "dima":
-		return tr("agent_bench.agent.dima")
-	case "codex":
-		return tr("agent_bench.agent.codex")
+	return agentDriverLabelFor(design.ContextLocale(), id)
+}
+
+func agentDriverLabelForDriver(d inferyard.AgentDriverInfo) string {
+	switch strings.ToLower(strings.TrimSpace(d.ID)) {
+	case "dima", "codex", "pi", "dsh":
+		return agentDriverLabelFor(design.ContextLocale(), d.ID)
 	default:
-		return cmp.Or(strings.TrimSpace(id), "—")
+		return cmp.Or(strings.TrimSpace(d.DisplayName), strings.TrimSpace(d.ID), "—")
 	}
+}
+
+func defaultAgentDriverID(drivers []inferyard.AgentDriverInfo) string {
+	for _, d := range drivers {
+		if d.Available && strings.TrimSpace(d.ID) != "" {
+			return d.ID
+		}
+	}
+	for _, d := range drivers {
+		if strings.TrimSpace(d.ID) != "" {
+			return d.ID
+		}
+	}
+	if registered := agentbench.ListDrivers(); len(registered) > 0 {
+		return registered[0].ID()
+	}
+	return "dima"
+}
+
+func registeredAgentDriverStubs() []inferyard.AgentDriverInfo {
+	registered := agentbench.ListDrivers()
+	out := make([]inferyard.AgentDriverInfo, 0, len(registered))
+	for _, d := range registered {
+		out = append(out, inferyard.AgentDriverInfo{
+			ID:          d.ID(),
+			DisplayName: d.DisplayName(),
+		})
+	}
+	return out
 }
 
 func agentContextLabel(n int) string {
@@ -313,16 +344,8 @@ func (s *viewState) refreshAgentDrivers(force bool) {
 		w.driversLoaded = true
 		w.driversLoading = false
 		w.driversNodeID = nid
-		if w.agentID == "" {
-			w.agentID = "dima"
-		}
 		if cur, ok := w.driverInfo(w.agentID); !ok || !cur.Available {
-			for _, d := range list {
-				if d.Available {
-					w.agentID = d.ID
-					break
-				}
-			}
+			w.agentID = defaultAgentDriverID(list)
 		}
 	}
 	if s.win == nil && s.updateWindow == nil {
@@ -421,10 +444,23 @@ func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 	s.refreshAgentDrivers(false)
 	col, cs, rel := t.Color, t.Type.Caption, t.Space.Rel
 
-	// Coding Agent selector (dima / codex) + live status badge + redetect button.
-	agentOpts := []design.NativeSelectOption[string]{
-		{Value: "dima", Label: tr("agent_bench.agent.dima")},
-		{Value: "codex", Label: tr("agent_bench.agent.codex")},
+	// Coding Agent selector (dynamic from detected or registered drivers) + live status badge + redetect button.
+	drivers := w.drivers
+	if len(drivers) == 0 {
+		drivers = registeredAgentDriverStubs()
+	}
+	agentOpts := make([]design.NativeSelectOption[string], 0, len(drivers))
+	for _, d := range drivers {
+		if strings.TrimSpace(d.ID) == "" {
+			continue
+		}
+		agentOpts = append(agentOpts, design.NativeSelectOption[string]{
+			Value: d.ID,
+			Label: agentDriverLabelForDriver(d),
+		})
+	}
+	if len(agentOpts) > 0 && !slices.ContainsFunc(agentOpts, func(o design.NativeSelectOption[string]) bool { return o.Value == w.agentID }) {
+		w.agentID = defaultAgentDriverID(drivers)
 	}
 	fieldWithOptionalStableHint(tr("agent_bench.select.agent_driver"), "", false, func() {
 		vStack(rel.Atomic, func() {
@@ -440,7 +476,11 @@ func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 				refreshIconButton(tr("agent_bench.agent.refresh"), w.driversLoading).Disabled(w.driversLoading).OnClick(s.lbN(func() { s.refreshAgentDrivers(true) }))
 			})
 			if info, ok := w.driverInfo(w.agentID); w.driversLoaded && (!ok || !info.Available) {
-				compactNotice(lbSWarn, trf("agent_bench.agent.missing_hint", "agent", agentDriverLabel(w.agentID)))
+				lbl := agentDriverLabel(w.agentID)
+				if ok {
+					lbl = agentDriverLabelForDriver(info)
+				}
+				compactNotice(lbSWarn, trf("agent_bench.agent.missing_hint", "agent", lbl))
 			}
 		})
 	})
@@ -795,7 +835,7 @@ func (s *viewState) startAgentBench() {
 		req := core.StartAgentBenchRequest{
 			Model:         s.model,
 			Engine:        s.engine,
-			AgentID:       cmp.Or(w.agentID, "dima"),
+			AgentID:       cmp.Or(w.agentID, defaultAgentDriverID(w.drivers)),
 			Context:       w.context,
 			Scenario:      inferyard.AgentInteractionDefaultScenario,
 			ReasoningMode: "off",
@@ -820,7 +860,7 @@ func agentBenchFromTask(t bmTask) *agentTask {
 		r.engine = cmp.Or(core.FormatAgentBenchEngineDisplay(v.Engine, v.DisplayEngine), core.FormatAgentBenchEngineDisplay(t.EngineFamily, t.EngineName), l10n.TR("agent_bench.error.engine_missing"))
 		r.backend = core.NormalizeComputeBackend(t.Backend)
 		r.startedAt = emptyText(t.StartedAt)
-		r.agentID = cmp.Or(v.AgentID, "dima")
+		r.agentID = cmp.Or(v.AgentID, defaultAgentDriverID(nil))
 		r.agentVersion = v.AgentVersion
 		r.scenario = cmp.Or(v.Scenario, inferyard.AgentInteractionDefaultScenario)
 		r.context = v.Context

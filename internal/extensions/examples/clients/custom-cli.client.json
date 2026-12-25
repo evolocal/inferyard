@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "custom-cli",
+  "display_name": "Custom CLI",
+  "description": "Declarative client connector example writing an OpenAI-compatible provider entry into ~/.custom-cli/config.json.",
+  "website_url": "https://example.com/custom-cli",
+  "wire_api": "chat_completions",
+  "process_excludes": ["custom-cli-helper"],
+  "strip_header_prefixes": ["x-custom-cli-"],
+  "detect": {
+    "binary": "custom-cli",
+    "version_args": ["--version"],
+    "config_path": "~/.custom-cli/config.json",
+    "configured_substrings": ["\"inferyard\"", "\"openai\""]
+  },
+  "config_write": {
+    "mode": "json_merge",
+    "path": "~/.custom-cli/config.json",
+    "provider_id": "inferyard",
+    "json_path": ["providers", "inferyard"],
+    "template": "{\"type\":\"openai\",\"baseUrl\":\"{{gateway_base_url}}\",\"apiKey\":\"{{api_key}}\",\"defaultModel\":\"{{current_model}}\"}"
+  },
+  "command_template": "custom-cli --provider inferyard --model {{current_model}}"
+}

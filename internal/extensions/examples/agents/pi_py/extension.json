@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "pi",
+  "version": "1.0.0",
+  "display_name": "Pi",
+  "description": "Zero-dependency Python stdlib NDJSON JSON-RPC 2.0 Agent Bench driver for the Pi coding agent.",
+  "protocol_mode": "native_chat",
+  "base_overhead_bytes": 40960,
+  "command": "python3",
+  "args": ["pi_agent.py"]
+}

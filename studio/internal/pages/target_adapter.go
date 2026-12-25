@@ -132,10 +132,10 @@ func (v *viewState) activeTaskProgress(t core.RunTask) *core.RunProgress {
 }
 func (v *viewState) ensureAgentBenchWorkspace() *agentBenchWorkspace {
 	callIf(v.agentBench == nil, func() {
-		v.agentBench = &agentBenchWorkspace{context: inferyard.DefaultAgentInteractionTier, agentID: "dima"}
+		v.agentBench = &agentBenchWorkspace{context: inferyard.DefaultAgentInteractionTier, agentID: defaultAgentDriverID(nil)}
 	})
 	v.agentBench.context = cmp.Or(v.agentBench.context, inferyard.DefaultAgentInteractionTier)
-	v.agentBench.agentID = cmp.Or(v.agentBench.agentID, "dima")
+	v.agentBench.agentID = cmp.Or(v.agentBench.agentID, defaultAgentDriverID(v.agentBench.drivers))
 	return v.agentBench
 }
 func remoteWorkspaceBundles() []inferyard.BundleProgress {
@@ -240,7 +240,7 @@ func (v *viewState) startRemoteBenchmark(isAgent bool) {
 			req := core.StartAgentBenchRequest{
 				Model:         v.model,
 				Engine:        v.engine,
-				AgentID:       cmp.Or(w.agentID, "dima"),
+				AgentID:       cmp.Or(w.agentID, defaultAgentDriverID(w.drivers)),
 				Context:       w.context,
 				Scenario:      inferyard.AgentInteractionDefaultScenario,
 				ReasoningMode: "off",
@@ -469,7 +469,7 @@ func (v *viewState) renderServiceCardActionsAndTunnel(st core.EngineState, model
 	svcKey, served := serviceKey(st), cmp.Or(trim(st.ServedModel), modelName)
 	canChat, canLogs := st.State == "running" && (!rt.IsRemote || rt.Online) && !v.busy && !v.chatTargetSwitchBlocked(v.chatServiceTargetID(st)), (!rt.IsRemote && st.LogPath != "") || (rt.IsRemote && rt.Online && st.ServiceID != "")
 	overflow := []moreMenuItem{{Label: tr("workspace.benchmark"), Icon: remixicon.Gauge, Disabled: (rt.IsRemote && !rt.Online) || v.probingReuse || v.busy, OnClick: func() { v.startBenchmarkForManagedService(st) }}, {Label: tr("common.usage_examples"), Icon: remixicon.Code, Disabled: !hasLoc, OnClick: func() { callIf(hasLoc, func() { v.openServiceUsageDrawer(locURL, served, engineTitle) }) }}}
-	pushIf(&overflow, tgtKey != "" && len(gw.Routes) > 1 && gatewayHasRoute(gw, tgtKey) && !isCurrentGatewayTarget(gw, tgtKey), moreMenuItem{Label: tr("services.magpie.action.set_current"), Icon: remixicon.Star, OnClick: func() { v.setCurrentGatewayTarget(tgtKey) }})
+	pushIf(&overflow, tgtKey != "" && len(gw.Routes) > 1 && gatewayHasRoute(gw, tgtKey) && !isCurrentGatewayTarget(gw, tgtKey), moreMenuItem{Label: tr("services.gateway.action.set_current"), Icon: remixicon.Star, OnClick: func() { v.setCurrentGatewayTarget(tgtKey) }})
 	overflow = append(overflow, moreMenuItem{Label: tr("services.card.action.log"), Icon: remixicon.FileText, Disabled: !canLogs, OnClick: func() { callIf(canLogs, func() { v.openServiceLog(st) }) }})
 	best, _ := v.bestSpeedForService(st)
 	pushIf(&overflow, best != nil && best.ReportRef != "", moreMenuItem{Label: tr("common.action.view_report"), Icon: remixicon.FileSearch, DividerBefore: true, OnClick: func() { v.openReport(best.ReportRef) }})

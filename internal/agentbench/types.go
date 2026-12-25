@@ -114,6 +114,7 @@ type DriverInfo struct {
 	Version           string  `json:"version,omitempty"`
 	BinarySHA256      *string `json:"binary_sha256"`
 	BaseOverheadBytes int     `json:"base_overhead_bytes"`
+	External          bool    `json:"external,omitempty"`
 	DetectError       string  `json:"detect_error,omitempty"`
 }
 
@@ -127,6 +128,7 @@ type DriverRunRequest struct {
 	ContextTier      int64
 	CompactLimit     int64
 	DimaProviderKind string
+	DriverOptions    map[string]string
 	InitialPrompt    string
 	BinaryPath       string
 	Timeout          time.Duration
@@ -166,6 +168,7 @@ type RunOptions struct {
 	AgentID                   string
 	AgentBinary               string
 	DimaProviderKind          string
+	DriverOptions             map[string]string
 	ScenarioID                string
 	ContextTier               int64
 	UpstreamSupportsResponses *bool

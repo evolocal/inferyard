@@ -10,7 +10,9 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/bundles"
+	"inferyard/internal/clientconnect"
 	"inferyard/internal/engine"
 	"inferyard/internal/tuning"
 )
@@ -32,6 +34,8 @@ type Registry struct {
 	Engines     []*DeclarativeDriver
 	Evals       []*EvalExtension
 	Tuners      []*TunerExtension
+	Agents      []*AgentExtension
+	Clients     []clientconnect.Connector
 	Diagnostics []Diagnostic
 }
 
@@ -57,7 +61,7 @@ func ResolveDir(override string) string {
 	return DefaultDir()
 }
 
-// LoadAll scans dir/{engines,evals,tuners} without mutating global core registries.
+// LoadAll scans dir/{engines,evals,tuners,agents,clients} without mutating global core registries.
 // Missing root or subdirectories are treated cleanly as empty.
 func LoadAll(dir string) (*Registry, error) {
 	reg := &Registry{Dir: strings.TrimSpace(dir)}
@@ -78,10 +82,14 @@ func LoadAll(dir string) (*Registry, error) {
 	loadEngineSpecs(filepath.Join(reg.Dir, "engines"), reg)
 	loadEvalExtensions(filepath.Join(reg.Dir, "evals"), reg)
 	loadTunerExtensions(filepath.Join(reg.Dir, "tuners"), reg)
+	loadAgentExtensions(filepath.Join(reg.Dir, "agents"), reg)
+	loadClientExtensions(filepath.Join(reg.Dir, "clients"), reg)
 
 	slices.SortFunc(reg.Engines, func(a, b *DeclarativeDriver) int { return cmp.Compare(a.ID(), b.ID()) })
 	slices.SortFunc(reg.Evals, func(a, b *EvalExtension) int { return cmp.Compare(a.Manifest().ID, b.Manifest().ID) })
 	slices.SortFunc(reg.Tuners, func(a, b *TunerExtension) int { return cmp.Compare(a.Manifest().ID, b.Manifest().ID) })
+	slices.SortFunc(reg.Agents, func(a, b *AgentExtension) int { return cmp.Compare(a.ID(), b.ID()) })
+	slices.SortFunc(reg.Clients, func(a, b clientconnect.Connector) int { return cmp.Compare(a.Meta().ID, b.Meta().ID) })
 	return reg, nil
 }
 
@@ -245,11 +253,25 @@ func ApplyToCore(reg *Registry) []Diagnostic {
 		diags = append(diags, Diagnostic{Kind: "tuner", Message: err.Error()})
 	}
 
+	agentDrivers := make([]agentbench.Driver, 0, len(reg.Agents))
+	for _, a := range reg.Agents {
+		agentDrivers = append(agentDrivers, a)
+	}
+	for _, err := range agentbench.SetExternalDrivers(agentDrivers) {
+		diags = append(diags, Diagnostic{Kind: "agent", Message: err.Error()})
+	}
+
+	for _, err := range clientconnect.SetExternalConnectors(reg.Clients) {
+		diags = append(diags, Diagnostic{Kind: "client", Message: err.Error()})
+	}
+
 	snap := &Registry{
 		Dir:         reg.Dir,
 		Engines:     slices.Clone(reg.Engines),
 		Evals:       slices.Clone(reg.Evals),
 		Tuners:      slices.Clone(reg.Tuners),
+		Agents:      slices.Clone(reg.Agents),
+		Clients:     slices.Clone(reg.Clients),
 		Diagnostics: append(slices.Clone(reg.Diagnostics), diags...),
 	}
 	activeRegistry.Store(snap)
@@ -297,8 +319,30 @@ func LookupTuner(id string) (*TunerExtension, bool) {
 	return nil, false
 }
 
+// LookupAgent returns the loaded AgentExtension matching canonical id.
+func LookupAgent(id string) (*AgentExtension, bool) {
+	norm := strings.ToLower(strings.TrimSpace(id))
+	for _, ext := range ActiveRegistry().Agents {
+		if ext.ID() == norm {
+			return ext, true
+		}
+	}
+	return nil, false
+}
+
+// LookupClient returns the loaded external client Connector matching canonical id.
+func LookupClient(id string) (clientconnect.Connector, bool) {
+	norm := clientconnect.NormalizeID(id)
+	for _, c := range ActiveRegistry().Clients {
+		if c.Meta().ID == norm {
+			return c, true
+		}
+	}
+	return nil, false
+}
+
 // CheckAll verifies every discovered extension, including live short-lived RPC
-// manifest handshakes for eval and tuner extensions.
+// manifest handshakes for eval, tuner, agent, and RPC client extensions.
 func CheckAll(ctx context.Context, reg *Registry) []Diagnostic {
 	if reg == nil {
 		return nil
@@ -319,6 +363,24 @@ func CheckAll(ctx context.Context, reg *Registry) []Diagnostic {
 		m := ext.Manifest()
 		if err := ext.Check(ctx); err != nil {
 			diags = append(diags, Diagnostic{Kind: "tuner", Path: ext.Dir(), ID: m.ID, Message: err.Error()})
+		}
+	}
+	for _, ext := range reg.Agents {
+		m := ext.Manifest()
+		if err := ext.Check(ctx); err != nil {
+			diags = append(diags, Diagnostic{Kind: "agent", Path: ext.Dir(), ID: m.ID, Message: err.Error()})
+		}
+	}
+	for _, c := range reg.Clients {
+		meta := c.Meta()
+		if rpcExt, ok := c.(*ClientExtension); ok {
+			if err := rpcExt.Check(ctx); err != nil {
+				diags = append(diags, Diagnostic{Kind: "client", Path: rpcExt.Dir(), ID: meta.ID, Message: err.Error()})
+			}
+			continue
+		}
+		if !clientconnect.ValidClientID(meta.ID) || strings.TrimSpace(meta.DisplayName) == "" || !clientconnect.ValidWireAPI(meta.WireAPI) {
+			diags = append(diags, Diagnostic{Kind: "client", ID: meta.ID, Message: "invalid declarative client metadata"})
 		}
 	}
 	return diags

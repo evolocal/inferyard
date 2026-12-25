@@ -1,0 +1,382 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"inferyard/internal/agentbench"
+	"inferyard/internal/clientconnect"
+	"inferyard/internal/extensions"
+	"inferyard/internal/platforms"
+)
+
+type stubClientConnector struct {
+	meta     clientconnect.ClientMeta
+	detectFn func(ctx context.Context, gw clientconnect.GatewayInfo) clientconnect.ClientStatus
+	applyFn  func(ctx context.Context, gw clientconnect.GatewayInfo) (clientconnect.ApplyResult, error)
+}
+
+func (c stubClientConnector) Meta() clientconnect.ClientMeta { return c.meta }
+
+func (c stubClientConnector) Detect(ctx context.Context, gw clientconnect.GatewayInfo) clientconnect.ClientStatus {
+	if c.detectFn != nil {
+		return c.detectFn(ctx, gw)
+	}
+	return clientconnect.ClientStatus{ClientID: c.meta.ID, DisplayName: c.meta.DisplayName, Phase: clientconnect.PhaseReady, Ready: true}
+}
+
+func (c stubClientConnector) Apply(ctx context.Context, gw clientconnect.GatewayInfo) (clientconnect.ApplyResult, error) {
+	if c.applyFn != nil {
+		return c.applyFn(ctx, gw)
+	}
+	return clientconnect.ApplyResult{ConfigPath: "/tmp/" + c.meta.ID + ".json", Message: "configured"}, nil
+}
+
+func TestMagpieConnectorRegistrationAndOrder(t *testing.T) {
+	t.Cleanup(func() { clientconnect.SetExternalConnectors(nil) })
+
+	conn, ok := clientconnect.Lookup("magpie")
+	if !ok {
+		t.Fatal("magpie built-in connector not registered")
+	}
+	meta := conn.Meta()
+	if meta.ID != "magpie" || meta.DisplayName != "Magpie" || meta.WebsiteURL != MagpieWebsiteURL ||
+		meta.WireAPI != clientconnect.WireAPIChatCompletions || meta.Priority != 10 || !meta.Builtin ||
+		!slices.Equal(meta.ProcessExcludes, []string{"magpie"}) ||
+		!slices.Equal(meta.ExecutableExcludes, []string{"magpie.app"}) ||
+		!slices.Equal(meta.StripHeaderPrefixes, []string{"x-magpie-"}) {
+		t.Fatalf("unexpected magpie meta: %+v", meta)
+	}
+
+	if errs := clientconnect.SetExternalConnectors([]clientconnect.Connector{
+		stubClientConnector{meta: clientconnect.ClientMeta{ID: "zeta-cli", DisplayName: "Zeta", WireAPI: clientconnect.WireAPIChatCompletions, External: true}},
+		stubClientConnector{meta: clientconnect.ClientMeta{ID: "alpha-cli", DisplayName: "Alpha", WireAPI: clientconnect.WireAPIResponses, External: true}},
+	}); len(errs) != 0 {
+		t.Fatalf("SetExternalConnectors errors: %v", errs)
+	}
+
+	var svc *Service
+	metas := svc.ListClientConnectors()
+	ids := make([]string, 0, len(metas))
+	for _, m := range metas {
+		ids = append(ids, m.ID)
+	}
+	wantOrder := []string{"magpie", "dima", "codex", "pi", "dsh", "alpha-cli", "zeta-cli"}
+	if !slices.Equal(ids, wantOrder) {
+		t.Fatalf("connector order = %v, want %v", ids, wantOrder)
+	}
+
+	if _, err := conn.Apply(t.Context(), clientconnect.GatewayInfo{}); err == nil || !strings.Contains(err.Error(), "deep link") {
+		t.Fatalf("expected descriptive magpie Apply error, got %v", err)
+	}
+}
+
+func TestMagpieConnectorAllTwelveConditionsAndRoundTrip(t *testing.T) {
+	const gwURL = "http://127.0.0.1:11435/v1"
+	imported := func() MagpieStatus {
+		return MagpieStatus{
+			Installed:              true,
+			Running:                true,
+			Version:                "0.9.4",
+			Port:                   3425,
+			LaunchCommand:          []string{"open", "/Applications/Magpie.app"},
+			ProviderConfigured:     true,
+			ProviderEnabled:        true,
+			ProviderChatURL:        gwURL,
+			ProviderURLMatches:     true,
+			ProviderCurrentExposed: true,
+			GatewayBaseURL:         gwURL,
+			GatewayRunning:         true,
+			ImportDeepLink:         MagpieImportDeepLink(gwURL),
+		}
+	}
+	with := func(fn func(*MagpieStatus)) MagpieStatus {
+		st := imported()
+		fn(&st)
+		return st
+	}
+	pluginBase := MagpieStatus{
+		Installed:          true,
+		Running:            true,
+		Port:               3425,
+		LaunchCommand:      []string{"open", "/Applications/Magpie.app"},
+		ViaPlugin:          true,
+		PluginSignedIn:     true,
+		ShownModels:        []string{"qwen3-8b"},
+		ProviderConfigured: true,
+		ProviderEnabled:    true,
+		GatewayBaseURL:     gwURL,
+		GatewayRunning:     true,
+	}
+	routes := []GatewayRoute{{ModelID: "qwen3-8b", UpstreamModel: "qwen3-8b", Scope: "local", IsCurrent: true}}
+
+	cases := []struct {
+		name            string
+		status          MagpieStatus
+		routes          []GatewayRoute
+		wantPhase       clientconnect.ConnectPhase
+		wantMagpiePhase string
+		wantReady       bool
+		wantUsesGW      bool
+		wantAction      clientconnect.ActionKind
+		wantURL         string
+	}{
+		{"missing", MagpieStatus{Port: 3425, GatewayBaseURL: gwURL}, routes, clientconnect.PhaseMissing, "missing", false, false, clientconnect.ActionOpenURL, MagpieWebsiteURL},
+		{"plugin disabled", func() MagpieStatus { p := pluginBase; p.PluginOff, p.ProviderEnabled = true, false; return p }(), routes, clientconnect.PhaseDisabled, "plugin_disabled", false, false, clientconnect.ActionOpenURL, MagpiePluginLink},
+		{"plugin needs sign in", func() MagpieStatus { p := pluginBase; p.PluginSignedIn = false; return p }(), routes, clientconnect.PhaseNeedsSignIn, "plugin_sign_in", false, false, clientconnect.ActionOpenURL, MagpiePluginLink},
+		{"gateway down", with(func(s *MagpieStatus) { s.GatewayError = "port in use"; s.GatewayRunning = false; s.ImportDeepLink = "" }), routes, clientconnect.PhaseGatewayDown, "gateway_down", false, true, clientconnect.ActionNone, ""},
+		{"needs connect", with(func(s *MagpieStatus) { s.ProviderConfigured, s.ProviderEnabled = false, false }), routes, clientconnect.PhaseNeedsConnect, "connect", false, false, clientconnect.ActionOpenURL, MagpieImportDeepLink(gwURL)},
+		{"disabled imported", with(func(s *MagpieStatus) { s.ProviderEnabled = false }), routes, clientconnect.PhaseDisabled, "disabled", false, false, clientconnect.ActionLaunch, ""},
+		{"disabled plugin removed", func() MagpieStatus { p := pluginBase; p.ProviderEnabled = false; return p }(), routes, clientconnect.PhaseDisabled, "disabled", false, false, clientconnect.ActionLaunch, ""},
+		{"needs update url", with(func(s *MagpieStatus) { s.ProviderURLMatches = false }), routes, clientconnect.PhaseNeedsUpdate, "update", false, true, clientconnect.ActionOpenURL, MagpieImportDeepLink(gwURL)},
+		{"needs update current hidden", with(func(s *MagpieStatus) { s.ProviderCurrentExposed = false }), routes, clientconnect.PhaseNeedsUpdate, "update", false, true, clientconnect.ActionOpenURL, MagpieImportDeepLink(gwURL)},
+		{"not running", with(func(s *MagpieStatus) { s.Running = false }), routes, clientconnect.PhaseNotRunning, "not_running", false, true, clientconnect.ActionLaunch, ""},
+		{"no model imported", imported(), nil, clientconnect.PhaseNoModel, "no_model", true, true, clientconnect.ActionStartModel, ""},
+		{"no model plugin", pluginBase, nil, clientconnect.PhaseNoModel, "no_model", true, false, clientconnect.ActionStartModel, ""},
+		{"ready imported", imported(), routes, clientconnect.PhaseReady, "ready", true, true, clientconnect.ActionLaunch, ""},
+		{"plugin models outdated", func() MagpieStatus { p := pluginBase; p.ShownModels = []string{"old-model"}; return p }(), routes, clientconnect.PhaseModelsOutdated, "plugin_stale", false, false, clientconnect.ActionLaunch, ""},
+		{"plugin ready", pluginBase, routes, clientconnect.PhaseReady, "plugin_ready", true, false, clientconnect.ActionLaunch, ""},
+		{"plugin ignores gateway error", func() MagpieStatus { p := pluginBase; p.GatewayError = "port busy"; return p }(), routes, clientconnect.PhaseReady, "plugin_ready", true, false, clientconnect.ActionLaunch, ""},
+		{"plugin current uses gateway", func() MagpieStatus {
+			p := pluginBase
+			p.ShownModels = []string{"current", "old-model"}
+			p.ProviderCurrentExposed = true
+			return p
+		}(), routes, clientconnect.PhaseReady, "ready", true, true, clientconnect.ActionLaunch, ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cs := magpieStatusToClientStatus(tc.status, tc.routes)
+			if cs.Phase != tc.wantPhase || cs.Ready != tc.wantReady || cs.UsesGateway != tc.wantUsesGW {
+				t.Fatalf("status mismatch: phase=%q(want %q) ready=%v(want %v) usesGW=%v(want %v)",
+					cs.Phase, tc.wantPhase, cs.Ready, tc.wantReady, cs.UsesGateway, tc.wantUsesGW)
+			}
+			if cs.Extra["magpie_phase"] != tc.wantMagpiePhase {
+				t.Fatalf("magpie_phase=%v, want %q", cs.Extra["magpie_phase"], tc.wantMagpiePhase)
+			}
+			if cs.PrimaryAction.Kind != tc.wantAction || (tc.wantURL != "" && cs.PrimaryAction.URL != tc.wantURL) {
+				t.Fatalf("primary_action=%+v, want kind=%q url=%q", cs.PrimaryAction, tc.wantAction, tc.wantURL)
+			}
+			if tc.wantAction == clientconnect.ActionLaunch && !slices.Equal(cs.PrimaryAction.LaunchCommand, tc.status.LaunchCommand) {
+				t.Fatalf("launch command=%v, want %v", cs.PrimaryAction.LaunchCommand, tc.status.LaunchCommand)
+			}
+		})
+	}
+
+	// Verify model lists in Extra and lossless MagpieStatusFromClientStatus (direct + JSON round-trip).
+	stale := pluginBase
+	stale.ShownModels = []string{"qwen3-8b", "old-model"}
+	cs := magpieStatusToClientStatus(stale, []GatewayRoute{
+		{ModelID: "qwen3-8b", UpstreamModel: "qwen3-8b", Scope: "local", IsCurrent: true},
+		{ModelID: "gemma-27b", UpstreamModel: "gemma-27b", Scope: "local"},
+	})
+	if !slices.Equal(extraStringSlice(cs.Extra, "usable_models"), []string{"qwen3-8b"}) ||
+		!slices.Equal(extraStringSlice(cs.Extra, "missing_models"), []string{"gemma-27b"}) ||
+		!slices.Equal(extraStringSlice(cs.Extra, "stopped_models"), []string{"old-model"}) {
+		t.Fatalf("unexpected model lists in Extra: %+v", cs.Extra)
+	}
+
+	raw, err := json.Marshal(cs)
+	must(t, err)
+	var decoded ClientStatus
+	must(t, json.Unmarshal(raw, &decoded))
+	rt, ok := MagpieStatusFromClientStatus(decoded)
+	if !ok || !rt.ViaPlugin || !rt.PluginSignedIn || rt.Port != 3425 || !slices.Equal(rt.ShownModels, stale.ShownModels) || !slices.Equal(rt.LaunchCommand, stale.LaunchCommand) {
+		t.Fatalf("MagpieStatusFromClientStatus JSON round-trip mismatch: ok=%v got=%+v", ok, rt)
+	}
+	if _, ok := MagpieStatusFromClientStatus(ClientStatus{ClientID: "codex"}); ok {
+		t.Fatal("MagpieStatusFromClientStatus should return false for non-magpie status")
+	}
+}
+
+func TestServiceClientConnectAPIsConcurrencyAndTimeout(t *testing.T) {
+	t.Cleanup(func() { clientconnect.SetExternalConnectors(nil) })
+	prevTimeout := clientDetectTimeout
+	clientDetectTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { clientDetectTimeout = prevTimeout })
+
+	svc := newTestService(t, initTestWorkspace(t))
+	svcID := ServiceIDFor("qwen.gguf", "llama-cpp")
+	svc.mu.Lock()
+	svc.services[svcID] = &engineEntry{
+		state: EngineState{
+			ServiceID: svcID, State: "running", Endpoint: "http://127.0.0.1:18080",
+			ModelName: "qwen.gguf", ServedModel: "qwen3-8b", EngineName: "llama-cpp", StartedAt: now(),
+		},
+		stop: make(chan struct{}),
+		done: make(chan struct{}),
+	}
+	close(svc.services[svcID].done)
+	svc.mu.Unlock()
+
+	gw, err := StartLocalGateway(svc, LocalGatewayOptions{ListenAddr: "127.0.0.1:0"})
+	must(t, err)
+	defer func() { _ = gw.Close(t.Context()) }()
+
+	info := svc.ClientGatewayInfo()
+	if !info.Running || info.BaseURL != gw.BaseURL() || info.CurrentModel != LocalGatewayCurrentModel || len(info.Routes) != 1 || info.Routes[0].UpstreamModel != "qwen3-8b" {
+		t.Fatalf("unexpected ClientGatewayInfo: %+v", info)
+	}
+
+	if errs := clientconnect.SetExternalConnectors([]clientconnect.Connector{
+		stubClientConnector{
+			meta: clientconnect.ClientMeta{ID: "ext-fast", DisplayName: "Fast Ext", WireAPI: clientconnect.WireAPIChatCompletions, External: true},
+			detectFn: func(_ context.Context, g clientconnect.GatewayInfo) clientconnect.ClientStatus {
+				return clientconnect.ClientStatus{Installed: true, Configured: true, Ready: g.Running, Phase: clientconnect.PhaseReady}
+			},
+			applyFn: func(_ context.Context, g clientconnect.GatewayInfo) (clientconnect.ApplyResult, error) {
+				return clientconnect.ApplyResult{ConfigPath: "/tmp/ext-fast.json", Message: "connected to " + g.BaseURL}, nil
+			},
+		},
+		stubClientConnector{
+			meta: clientconnect.ClientMeta{ID: "ext-slow", DisplayName: "Slow Ext", WireAPI: clientconnect.WireAPIResponses, External: true},
+			detectFn: func(ctx context.Context, _ clientconnect.GatewayInfo) clientconnect.ClientStatus {
+				<-ctx.Done()
+				return clientconnect.ClientStatus{Phase: clientconnect.PhaseMissing, Summary: "timed out"}
+			},
+			applyFn: func(context.Context, clientconnect.GatewayInfo) (clientconnect.ApplyResult, error) {
+				return clientconnect.ApplyResult{}, errors.New("write denied")
+			},
+		},
+	}); len(errs) != 0 {
+		t.Fatalf("SetExternalConnectors: %v", errs)
+	}
+
+	start := time.Now()
+	statuses := svc.DetectClients(t.Context())
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("DetectClients took too long (%v); per-client timeout should bound slow clients", elapsed)
+	}
+	metas := svc.ListClientConnectors()
+	if len(statuses) != len(metas) {
+		t.Fatalf("DetectClients len=%d, want %d", len(statuses), len(metas))
+	}
+	for i, m := range metas {
+		if statuses[i].ClientID != m.ID || statuses[i].DisplayName != m.DisplayName {
+			t.Fatalf("DetectClients[%d] = (%q,%q), want (%q,%q)", i, statuses[i].ClientID, statuses[i].DisplayName, m.ID, m.DisplayName)
+		}
+	}
+	if slow := statuses[len(statuses)-1]; slow.ClientID != "ext-slow" || slow.Summary != "timed out" {
+		t.Fatalf("expected slow client bounded by timeout, got %+v", slow)
+	}
+
+	// DetectClient lookups.
+	if st, apiErr := svc.DetectClient(t.Context(), "EXT-FAST"); apiErr != nil || !st.Ready || st.ClientID != "ext-fast" {
+		t.Fatalf("DetectClient(EXT-FAST) = %+v, err=%+v", st, apiErr)
+	}
+	if _, apiErr := svc.DetectClient(t.Context(), "   "); apiErr == nil || apiErr.Code != "invalid_request" {
+		t.Fatalf("expected invalid_request for empty id, got %+v", apiErr)
+	}
+	if _, apiErr := svc.DetectClient(t.Context(), "missing-client"); apiErr == nil || apiErr.Code != "not_found" {
+		t.Fatalf("expected not_found for unknown id, got %+v", apiErr)
+	}
+
+	// ApplyClientConnect success + error paths.
+	if res, apiErr := svc.ApplyClientConnect(t.Context(), "ext-fast"); apiErr != nil || res.ConfigPath != "/tmp/ext-fast.json" || !strings.Contains(res.Message, gw.BaseURL()) {
+		t.Fatalf("ApplyClientConnect(ext-fast) = %+v, err=%+v", res, apiErr)
+	}
+	if _, apiErr := svc.ApplyClientConnect(t.Context(), "magpie"); apiErr == nil || apiErr.Code != "client_connect_failed" || !strings.Contains(apiErr.Message, "deep link") {
+		t.Fatalf("expected client_connect_failed for magpie, got %+v", apiErr)
+	}
+	if _, apiErr := svc.ApplyClientConnect(t.Context(), ""); apiErr == nil || apiErr.Code != "invalid_request" {
+		t.Fatalf("expected invalid_request for empty apply id, got %+v", apiErr)
+	}
+	if _, apiErr := svc.ApplyClientConnect(t.Context(), "missing-client"); apiErr == nil || apiErr.Code != "not_found" {
+		t.Fatalf("expected not_found for missing apply id, got %+v", apiErr)
+	}
+}
+
+func TestServiceDiscoverExcludesDynamicClientConnectors(t *testing.T) {
+	prevDiscover := discoverServices
+	discoverServices = func(context.Context) (*platforms.ServiceDiscoveryExecution, error) {
+		return &platforms.ServiceDiscoveryExecution{
+			ExitCode: 0, Status: "discovered", Completeness: "complete", Limitations: []string{},
+			Result: &platforms.ServiceDiscovery{
+				Status: "discovered",
+				Services: []platforms.DiscoveredService{
+					{PID: 101, ProcessName: "magpie-helper", Endpoints: []platforms.DiscoveredEndpoint{{URL: "http://127.0.0.1:3425"}}},
+					{PID: 102, ProcessName: "ext-client-daemon", Endpoints: []platforms.DiscoveredEndpoint{{URL: "http://127.0.0.1:3426"}}},
+					{PID: 103, ProcessName: "llama-server", Endpoints: []platforms.DiscoveredEndpoint{{URL: "http://127.0.0.1:8080"}}},
+				},
+			},
+		}, nil
+	}
+	t.Cleanup(func() { discoverServices = prevDiscover })
+
+	svc := newTestService(t, initTestWorkspace(t))
+	t.Cleanup(func() { clientconnect.SetExternalConnectors(nil) })
+	if errs := clientconnect.SetExternalConnectors([]clientconnect.Connector{
+		stubClientConnector{meta: clientconnect.ClientMeta{
+			ID: "ext-client", DisplayName: "Ext Client", WireAPI: clientconnect.WireAPIChatCompletions,
+			ProcessExcludes: []string{"ext-client"}, External: true,
+		}},
+	}); len(errs) != 0 {
+		t.Fatalf("SetExternalConnectors: %v", errs)
+	}
+	disc, apiErr := svc.Discover(t.Context())
+	if apiErr != nil {
+		t.Fatalf("Discover failed: %+v", apiErr)
+	}
+	if len(disc.Services) != 1 || disc.Services[0].ProcessName != "llama-server" {
+		t.Fatalf("expected only llama-server after dynamic client exclusion, got %+v", disc.Services)
+	}
+}
+
+func TestStudioStartupLoadsAgentAndClientExtensions(t *testing.T) {
+	t.Cleanup(func() { extensions.ApplyToCore(nil) })
+
+	extDir := t.TempDir()
+	agentManifest := `{
+		"schema_version": 1,
+		"id": "demo-agent",
+		"version": "1.0.0",
+		"display_name": "Demo Agent",
+		"protocol_mode": "native_chat",
+		"command": "python3",
+		"args": ["agent.py"]
+	}`
+	clientSpec := `{
+		"schema_version": 1,
+		"id": "demo-client",
+		"display_name": "Demo Client",
+		"wire_api": "responses",
+		"process_excludes": ["demo-client"],
+		"strip_header_prefixes": ["x-demo-client-"],
+		"detect": {
+			"binary": "demo-client",
+			"config_path": "~/.demo-client/config.json"
+		},
+		"config_write": {
+			"mode": "file_template",
+			"path": "~/.demo-client/config.json",
+			"template": "{\"baseUrl\":\"{{gateway_base_url}}\"}"
+		}
+	}`
+	mustWriteFile(t, filepath.Join(extDir, "agents", "demo_agent", "extension.json"), []byte(agentManifest), 0o644)
+	mustWriteFile(t, filepath.Join(extDir, "clients", "demo-client.client.json"), []byte(clientSpec), 0o644)
+	t.Setenv(extensions.EnvExtDir, extDir)
+
+	svc := newTestService(t, t.TempDir())
+	if _, err := agentbench.LookupDriver("demo-agent"); err != nil {
+		t.Fatalf("Service.New did not load external agent extension demo-agent: %v", err)
+	}
+	if conn, ok := clientconnect.Lookup("demo-client"); !ok || !conn.Meta().External || conn.Meta().WireAPI != clientconnect.WireAPIResponses {
+		t.Fatalf("Service.New did not load external client extension demo-client: ok=%v", ok)
+	}
+	if !slices.ContainsFunc(svc.ListClientConnectors(), func(m ClientMeta) bool { return m.ID == "demo-client" }) {
+		t.Fatal("ListClientConnectors missing loaded external client demo-client")
+	}
+	if !slices.Contains(clientconnect.AllStripHeaderPrefixes(), "x-demo-client-") {
+		t.Fatalf("AllStripHeaderPrefixes missing x-demo-client-: %v", clientconnect.AllStripHeaderPrefixes())
+	}
+	if !clientconnect.IsExcludedProcess("demo-client-helper", "") {
+		t.Fatal("IsExcludedProcess did not exclude loaded external client process")
+	}
+}
