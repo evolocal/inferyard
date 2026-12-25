@@ -1130,9 +1130,9 @@ func renderDownloadIconAndDot(dotKey, kind, hint, stage, _ string, spin bool, pr
 	t := design.TokensOf()
 	pick(kind == "engine" || kind == "engine_update", engineIconBox, modelIconBox)(hint, 22, t.Radius.XS)
 	actC := t.Color.Active.Solid
-	f1, f2 := func() { design.DotProgressMorph(dotKey, dots.PatternScan, 0, 14, actC, "") }, func() { design.DotProgressRing(dotKey, prog, 14, actC, "") }
+	f1, f2 := func() { design.DotProgressMorph(dotKey, dots.PatternScan, 0, 16, actC, "") }, func() { design.DotProgressRing(dotKey, prog, 16, actC, "") }
 	mdlWhen(spin, func() {
-		centeredSlot(14, 14, pick(stage == "verifying" || stage == "verifying_installation", f1, f2))
+		centeredSlot(16, 16, pick(stage == "verifying" || stage == "verifying_installation", f1, f2))
 	})
 }
 func (s *viewState) downloadsView(scope downloadsScope) {
@@ -1845,8 +1845,8 @@ func (s *viewState) renderModelStandalonePrimaryAction(m mdlModel, canCfg bool) 
 		rs, _, _, _, _ := s.standaloneRowState(m)
 		if rs == "preparing" {
 			t, lbl, sz := design.TokensOf(), tr("models.serve.badge.preparing"), squareIconButtonSize()
-			st := sy.Of(sy.Width(sz), sy.Height(sz), mdlNoShr, sy.Radius(max(t.Radius.SM, t.Radius.Control-2)), mdlSelfC, mdlCtrAll, sy.Background(t.Color.AccentSubtleBg), sy.BorderWidth(1), sy.BorderColor(t.Color.Accent.Alpha(.28)), sy.TextColor(t.Color.Accent))
-			mdlTip(ui.ButtonBase().Style(st).Label(lbl+" · "+m.Name).Disabled(true).Children(func() { design.DotLoader(dots.PatternOrbit, 14, t.Color.Accent, lbl) }), lbl)
+			st := sy.Of(sy.Width(sz), sy.Height(sz), mdlNoShr, sy.Radius(max(t.Radius.SM, t.Radius.Control-2)), mdlSelfC, mdlCtrAll, sy.Background(t.Color.AccentSubtleBg), sy.BorderWidth(1), sy.BorderColor(t.Color.Accent.Alpha(.34)), sy.TextColor(t.Color.Accent))
+			mdlTip(ui.Box().Style(st).Role(ui.RoleStatus).Label(lbl+" · "+m.Name).Children(func() { design.DotLoader(dots.PatternOrbit, 14, t.Color.Accent, "") }), lbl)
 		} else if rs == "starting" || rs == "running" || rs == "stopping" {
 			modelRowButton(cardActiveDangerIconButton, remixicon.Square, tr("common.stop"), m.Name, pick(rs == "stopping", tr("models.serve.badge.stopping"), pick(s.busy, tr("models.action.blocked.busy"), "")), s.withNotify(func() { s.pendingDestructive = destructiveRequest{kind: string(destructiveStopStandalone), id: m.Name} }))
 		} else {

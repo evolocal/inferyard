@@ -918,11 +918,12 @@ func badge(label string, kind design.StateKind, opts badgeOptions) ui.Element {
 	c, t, scale := ui.Current(), design.TokensOf(), design.StateScale(kind)
 	fontSize, padY, padX := pick(opts.Size == design.SizeSM, c.Theme().Rem(.86), t.Type.Caption), t.Space.Inset.MicroY, pick(opts.Size == design.SizeSM, t.Space.Inset.MicroX, t.Space.Inset.NestedX)
 	if opts.Style == badgeDot {
-		slotSize, txtEl := dotBadgeSlotSize(opts.Size), ui.Element{}
+		pat := pick(opts.LivePattern != "", opts.LivePattern, dots.PatternOrbit)
+		slotSize, txtEl := pick(opts.Live && pat == dots.PatternRadar, max(dotBadgeSlotSize(opts.Size), float32(14)), dotBadgeSlotSize(opts.Size)), ui.Element{}
 		row := rowOf(t.Space.Rel.Atomic, func() {
 			centeredSlot(slotSize, slotSize, func() {
 				if opts.Live {
-					design.DotLoader(pick(opts.LivePattern != "", opts.LivePattern, dots.PatternOrbit), slotSize, scale.Solid, "")
+					design.DotLoader(pat, slotSize, scale.Solid, "")
 				} else {
 					colorDot(pick(opts.Size == design.SizeSM, float32(5), float32(6)), scale.Solid)
 				}
@@ -953,7 +954,8 @@ func adaptiveStatusBadge(label string, kind design.StateKind, opts badgeOptions,
 	t, scale := design.TokensOf(), design.StateScale(kind)
 	slot := centeredSlot(18, 18, func() {
 		if opts.Live {
-			design.DotLoader(pick(opts.LivePattern != "", opts.LivePattern, dots.PatternOrbit), 12, scale.Solid, "")
+			pat := pick(opts.LivePattern != "", opts.LivePattern, dots.PatternOrbit)
+			design.DotLoader(pat, pick(pat == dots.PatternRadar, float32(14), float32(12)), scale.Solid, "")
 		} else {
 			colorDot(7, scale.Solid)
 		}

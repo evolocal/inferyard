@@ -39,8 +39,22 @@ type ScenePattern struct {
 	DurationMs       float64
 	Most, InputSteps int
 	Once             bool
+	StaticT          float64
 	Outcome          Outcome
 	light, tint      sampleFunc
+}
+
+func (p *ScenePattern) StaticPhase() float64 {
+	if p == nil {
+		return 0.25
+	}
+	if p.Once {
+		return 1.0
+	}
+	if p.StaticT > 0 {
+		return Clamp01(p.StaticT)
+	}
+	return 0.25
 }
 
 func coverage(d, unit float64) float64 { return Clamp01(0.75 - d/unit) }
@@ -90,14 +104,14 @@ var (
 
 var builtinPatterns = map[PatternName]*ScenePattern{
 	PatternOrbit: {
-		Key: "orbit", DurationMs: 1400,
+		Key: "orbit", DurationMs: 1400, StaticT: 0.18,
 		light: withFit(withTrail(0.3, 8, func(s *sampleState) float64 {
 			cx, cy := math.Sin(s.t*tau)*0.62, -math.Cos(s.t*tau)*0.62
 			return paint(min(math.Hypot(s.u-cx, s.v-cy), math.Hypot(s.u+cx, s.v+cy))-0.17, s.unit, 1, 0)
 		})),
 	},
 	PatternSpinner: {
-		Key: "spinner", DurationMs: 1600,
+		Key: "spinner", DurationMs: 1600, StaticT: 0.35,
 		light: withFit(func(s *sampleState) float64 {
 			const growth = 3.9
 			sweep, tailBump := 0.5+growth*easeInOut(s.t*2), 0.0
@@ -110,7 +124,7 @@ var builtinPatterns = map[PatternName]*ScenePattern{
 		}),
 	},
 	PatternPulse: {
-		Key: "pulse", DurationMs: 1800,
+		Key: "pulse", DurationMs: 1800, StaticT: 0.30,
 		light: withFit(func(s *sampleState) float64 {
 			r := math.Hypot(s.u, s.v)
 			ring := func(off float64) float64 {
@@ -121,7 +135,7 @@ var builtinPatterns = map[PatternName]*ScenePattern{
 		}),
 	},
 	PatternScan: {
-		Key: "scan", DurationMs: 1800,
+		Key: "scan", DurationMs: 1800, StaticT: 0.25,
 		light: withTrail(0.14, 6, func(s *sampleState) float64 {
 			pos := -1 + 2*easeInOut(s.t*2)
 			if s.t > 0.5 {
@@ -131,7 +145,7 @@ var builtinPatterns = map[PatternName]*ScenePattern{
 		}),
 	},
 	PatternRadar: {
-		Key: "radar", DurationMs: 2000,
+		Key: "radar", DurationMs: 2000, StaticT: 0.15,
 		light: withFit(func(s *sampleState) float64 {
 			r := math.Hypot(s.u, s.v)
 			behind := wrap(s.t*tau-wrap(angleOf(s.u, s.v), tau), tau)
@@ -141,7 +155,7 @@ var builtinPatterns = map[PatternName]*ScenePattern{
 		}),
 	},
 	PatternEqualizer: {
-		Key: "equalizer", DurationMs: 1600,
+		Key: "equalizer", DurationMs: 1600, StaticT: 0.35,
 		light: func(s *sampleState) float64 {
 			level := 0.12 + 0.78*math.Pow(math.Abs(noise3(float64(s.col)*1.7, 0.3, s.t*5, 5)), 1.6)
 			top := s.height - level*2*(s.height+s.unit*0.5)
@@ -149,18 +163,24 @@ var builtinPatterns = map[PatternName]*ScenePattern{
 		},
 	},
 	PatternTyping: {
-		Key: "typing", DurationMs: 1400,
+		Key: "typing", DurationMs: 1400, StaticT: 0.36,
 		light: func(s *sampleState) float64 {
-			xStep, yLift, d := min(0.55, s.width*0.55), min(0.42, s.height*0.9), math.Inf(1)
+			wide := s.width > s.height*1.35
+			xStep := pickFloat(wide, s.width*0.66, min(0.55, s.width*0.55))
+			yBase := pickFloat(wide, s.height, 0)
+			yLift := pickFloat(wide, s.height*2.0, min(0.42, s.height*0.9))
+			rad := pickFloat(wide, s.unit*0.25, 0.2)
+			d := math.Inf(1)
 			for i := 0; i < 3; i++ {
 				hop := math.Sin(math.Pi * min(1.0, wrap(s.t-float64(i)*0.14, 1)/0.45))
-				d = min(d, math.Hypot(s.u-float64(i-1)*xStep, s.v+hop*hop*yLift)-0.2)
+				vDot := yBase - hop*hop*yLift
+				d = min(d, math.Hypot(s.u-float64(i-1)*xStep, s.v-vDot)-rad)
 			}
 			return paint(d, s.unit, 1, 0)
 		},
 	},
 	PatternHelix: {
-		Key: "helix", DurationMs: 2000,
+		Key: "helix", DurationMs: 2000, StaticT: 0.20,
 		light: func(s *sampleState) float64 {
 			phase := s.t*tau + s.v*2.6
 			strand, depth := math.Sin(phase)*min(0.7, s.width*0.8), 0.45*math.Cos(phase)
@@ -170,14 +190,14 @@ var builtinPatterns = map[PatternName]*ScenePattern{
 		},
 	},
 	PatternHeartbeat: {
-		Key: "heartbeat", DurationMs: 1800,
+		Key: "heartbeat", DurationMs: 1800, StaticT: 0.48,
 		light: withTrail(0.3, 12, func(s *sampleState) float64 {
 			pt := pointAlong(heartbeatPts, s.t)
 			return paint(math.Hypot(s.u-pt[0]*s.width, s.v-pt[1]*s.height)-s.unit*0.45, s.unit, 1, 0)
 		}),
 	},
 	PatternProgressRing: {
-		Key: "progressRing", DurationMs: 1600, InputSteps: 33,
+		Key: "progressRing", DurationMs: 1600, InputSteps: 33, StaticT: 0.25,
 		light: withFit(func(s *sampleState) float64 {
 			d := sdArc(s.u, s.v, 0.66, s.input*math.Pi, s.input*tau) - 0.12
 			return paint(d, s.unit, 0.75+0.25*pulseWave(0, 1, s.t, 2), 0)
@@ -191,7 +211,7 @@ var builtinPatterns = map[PatternName]*ScenePattern{
 			if s.t > 0.55 {
 				lit = 1.0 - 0.08*easeInOut(Clamp01((s.t-0.55)/0.45))
 			}
-			return paint(sdPolyline(s.u, s.v, checkPts, upTo)-0.135, s.unit, lit, 0.5)
+			return paint(sdPolyline(s.u, s.v, checkPts, upTo)-0.135, s.unit, lit, 0)
 		}),
 	},
 	PatternCross: {
@@ -201,9 +221,16 @@ var builtinPatterns = map[PatternName]*ScenePattern{
 			x := s.u - math.Sin(late*40)*0.12*(1-easeOut(Clamp01(late/0.4)))
 			d1 := sdPolyline(x, s.v, crossPts[0], easeOut(Clamp01((s.t-0.05)/0.30)))
 			d2 := sdPolyline(x, s.v, crossPts[1], easeOut(Clamp01((s.t-0.30)/0.30)))
-			return paint(min(d1, d2)-0.135, s.unit, 1, 0.5)
+			return paint(min(d1, d2)-0.135, s.unit, 1, 0)
 		}),
 	},
+}
+
+func pickFloat(cond bool, a, b float64) float64 {
+	if cond {
+		return a
+	}
+	return b
 }
 
 func PatternOf(name PatternName) *ScenePattern {

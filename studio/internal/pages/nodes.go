@@ -619,8 +619,7 @@ func (v *viewState) openRemoteServiceLog(nid string, svc core.EngineState) {
 	})
 }
 func sidebarQueueLeading(running bool) {
-	o := design.DotMatrixOptions{Key: "sidebar-queue-equalizer", Pattern: dots.PatternEqualizer, Lattice: dots.LatticeRounded, Size: 15, Grid: 5, Color: stateCol(dlSA), Decorative: true}
-	ndIf(running, func() { design.DotMatrix(o) }, func() { decorIcon(remixicon.Activity, 15, stateCol(dlSA)) })
+	ndIf(running, func() { design.DotEqualizer("sidebar-queue-equalizer", 15, stateCol(dlSA), "") }, func() { decorIcon(remixicon.Activity, 15, stateCol(dlSA)) })
 }
 func queueTaskIndicator(running bool) {
 	a, n := func() { ndDot(dots.PatternOrbit, 12, stateCol(dlSA)) }, func() { design.StaticStatusDot(stateCol(dlSN)) }
@@ -1341,8 +1340,8 @@ func (v *viewState) nodeSwitcher() {
 		}
 		trigger := ui.Row().Key("node-switcher-trigger").FocusRing(true).FocusRingOffset(-2).Style(trigAttrs...).Role(ui.RolePopUpButton).Focusable().Expanded(nd.switcherOpen).Label(tr("nodes.switcher.list_aria")).Value(actNm).OnClick(v.act(func() { next := !nd.switcherOpen; v.closeSidebarPopoversExcept(nil); nd.switcherOpen = next }))
 		nameEl, hwEl, aGH, bSt, chev := dlEl{}, dlEl{}, distinctNodeGPUHint(active, actHW), s.Of(s.FontWeight(s.Bold), s.FontSize(bodySz), dlGrow, dlMin0, dlSingle), pick(nd.switcherOpen, remixicon.ChevronUp, remixicon.ChevronDown)
-		d1, d2, oIc, nT, hF := func() { ndDot(dots.PatternRadar, 12, stateCol(dlSA)) }, func() { statusDot(7, dotK(false, active.Online)) }, func() { renderBrandOSIcon(nodeOSHint(active), 13, fg2) }, func() { nameEl = ui.Text(actNm).Style(bSt).TruncateMiddle() }, func() { hwEl = renderHardwareCaptionLine(aGH, actHW, false) }
-		c1, c2 := func() { centerBox(12, 12, func() { ndIf(actChk, d1, d2) }) }, func() { centerBox(14, 14, oIc) }
+		d1, d2, oIc, nT, hF := func() { ndDot(dots.PatternRadar, 14, stateCol(dlSA)) }, func() { statusDot(7, dotK(false, active.Online)) }, func() { renderBrandOSIcon(nodeOSHint(active), 13, fg2) }, func() { nameEl = ui.Text(actNm).Style(bSt).TruncateMiddle() }, func() { hwEl = renderHardwareCaptionLine(aGH, actHW, false) }
+		c1, c2 := func() { centerBox(14, 14, func() { ndIf(actChk, d1, d2) }) }, func() { centerBox(14, 14, oIc) }
 		tTop, tHW := func() { fillRow(at, dlDo(c1, c2, nT)) }, func() { ndBox(func() { callIf(actHW != "", hF) }, dlFM, s.MinHeight(mH)) }
 		trigger.Children(dlDo(func() { vGrow(at, dlDo(tTop, tHW)) }, func() { decorIcon(chev, 14, pick(nd.switcherOpen, fg1, fg2)) }))
 		tooltipIfAnyTruncated(trigger, nameEl, actNm, bodySz, 700, hwEl, actHW, cap, 400)

@@ -110,12 +110,13 @@ func (s *viewState) environmentStrip() {
 			withContainerWidthHint(hostInnerW, func() {
 				hWrapCenter(t.Space.Rel.Tight, func() {
 					hRow(t.Space.Rel.Tight, func() {
+						hasRunStep := slices.ContainsFunc(st.Steps, func(step core.SetupStep) bool { return step.Status == core.StepRunning })
 						centeredSlot(15, 15, func() {
-							if running {
+							if running && !hasRunStep {
 								design.DotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 							} else {
 								failed := st.Phase == core.EnvPhaseFailed
-								svgGlyph(pick(failed, remixicon.CircleAlert, remixicon.SlidersHorizontal), 15, pick(failed, t.State.ForKind(design.StateDanger), t.Color.FgSecondary))
+								svgGlyph(pick(failed, remixicon.CircleAlert, remixicon.SlidersHorizontal), 15, pick(failed, t.State.ForKind(design.StateDanger), pick(running, t.Color.Active.Solid, t.Color.FgSecondary)))
 							}
 						})
 						bodyTxt(s.envStripTitle(st), t.Color.FgPrimary, style.FontWeight(600), growMin0)
@@ -207,9 +208,10 @@ func (s *viewState) renderEnvStepChip(step core.SetupStep) {
 	weight, labelEl := pick(step.Status == core.StepRunning || step.Status == core.StepFailed, 600, 500), ui.Element{}
 	pill := keyRow("env-step-"+string(step.ID), t.Space.Rel.Atomic, func() {
 		emitIf(step.Status == core.StepDone || step.Status == core.StepSkipped || step.Status == core.StepFailed || step.Status == core.StepRunning, func() {
-			centeredSlot(12, 12, func() {
+			slotSz := pick(step.Status == core.StepRunning, float32(14), float32(12))
+			centeredSlot(slotSz, slotSz, func() {
 				if step.Status == core.StepRunning {
-					design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
+					design.DotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 				} else {
 					svgGlyph(pick(step.Status == core.StepFailed, remixicon.CircleAlert, remixicon.Check), 12, fg)
 				}
@@ -228,11 +230,7 @@ func (s *viewState) sidebarEnvironmentRow() {
 	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-env-status", label: label, ariaLabel: label, dot: !failed, dotPulse: running, kind: kind, highlight: failed, progress: -1, popWidth: currentTheme().Space(80),
 		leadingWith: func(hovered bool) {
-			if running {
-				design.DotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
-			} else {
-				svgGlyph(pick(failed, remixicon.CircleAlert, remixicon.SlidersHorizontal), 15, pick(failed, t.State.ForKind(kind), pick(hovered, t.Color.FgPrimary, t.Color.FgSecondary)))
-			}
+			svgGlyph(pick(failed, remixicon.CircleAlert, remixicon.SlidersHorizontal), 15, pick(failed, t.State.ForKind(kind), pick(running, t.Color.Active.Solid, pick(hovered, t.Color.FgPrimary, t.Color.FgSecondary))))
 		},
 		open: &s.sidebarEnvOpen,
 		pop: func(close func()) {

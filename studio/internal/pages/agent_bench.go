@@ -647,11 +647,16 @@ func (s *viewState) agentBenchTaskView() {
 
 	body := func(embedBar bool) {
 		stFg := t.State.ForKind(stKind)
-		dotPat := pick(r.stage == agentRunning, dots.PatternEqualizer, dots.PatternOrbit)
 		turnTxt := trf("agent_bench.live.turns", "turn", max(r.currentTurn, r.primaryTurns), "primary", r.primaryTurns)
 		depthTxt := trf("agent_bench.live.depth", "current", agentTokensKLabel(r.currentPromptTokens), "target", agentContextLabel(r.context))
 		hWrapCenter(rel.Tight, func() {
-			centeredSlot(14, 14, pick(r.active() && r.stage != agentQueued && r.stage != agentCancelling, func() { design.DotLoader(dotPat, 14, col.Active.Solid, "") }, func() { design.StaticStatusDot(stFg) }))
+			centeredSlot(15, 15, pick(r.active() && r.stage != agentQueued && r.stage != agentCancelling, func() {
+				if r.stage == agentRunning {
+					design.DotEqualizer("agent-run-eq-"+r.id, 15, col.Active.Solid, "")
+				} else {
+					design.DotLoader(dots.PatternOrbit, 14, col.Active.Solid, "")
+				}
+			}, func() { design.StaticStatusDot(stFg) }))
 			lbT(turnTxt, st.FontWeight(st.Bold), lbTnum, lbNoShr, lb1Line)
 			tertiaryCaption("·").Style(lbNoShr, lb1Line)
 			lbT(depthTxt, lbTnum, lbNoShr, lb1Line, st.TextColor(col.FgSecondary))

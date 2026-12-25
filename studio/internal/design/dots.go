@@ -29,6 +29,7 @@ type DotMatrixOptions struct {
 	Active      *bool
 	Enter       bool
 	Morph       dots.MorphName
+	FPS         float32
 	Label       string
 	Decorative  bool
 }
@@ -38,6 +39,7 @@ type dotMatrixState struct {
 	patternKey, latticeKey, lookSig                   string
 	color, fromColor                                  s.Color
 	outcome                                           dots.Outcome
+	staticT                                           float64
 	target, display                                   *dots.Track
 	morphEndMs, startMs, pausedAt, lastIn             float64
 }
@@ -90,13 +92,28 @@ func DotLoaderGrid(size float32) int {
 	if size >= 26 {
 		return 7
 	}
-	return pick(size >= 15, 5, 3)
+	return pick(size >= 14, 5, 3)
 }
 
 func DotStatusGrid(size float32) int { return pick(size >= 24, 7, 5) }
 
 func DotLoader(pattern dots.PatternName, size float32, color s.Color, label string) ui.Element {
+	if pattern == dots.PatternTyping {
+		return DotTyping(size, color, label)
+	}
+	if pattern == dots.PatternEqualizer {
+		return DotEqualizer("", size, color, label)
+	}
 	return DotMatrix(DotMatrixOptions{Pattern: pattern, Lattice: dots.LatticeCircle, Size: size, Grid: DotLoaderGrid(size), Color: color, Label: label, Decorative: label == ""})
+}
+
+func DotTyping(size float32, color s.Color, label string) ui.Element {
+	floor := 0.25
+	return DotMatrix(DotMatrixOptions{Pattern: dots.PatternTyping, Lattice: dots.LatticeCapsule, Size: max(size, 10), Grid: 3, Color: color, Floor: &floor, Label: label, Decorative: label == ""})
+}
+
+func DotEqualizer(key string, size float32, color s.Color, label string) ui.Element {
+	return DotMatrix(DotMatrixOptions{Key: key, Pattern: dots.PatternEqualizer, Lattice: dots.LatticeRounded, Size: max(size, 15), Grid: 5, Color: color, Label: label, Decorative: label == ""})
 }
 
 func DotStatusMorph(key string, pattern dots.PatternName, size float32, color s.Color, label string) ui.Element {
@@ -226,7 +243,7 @@ func DotMatrix(opts DotMatrixOptions) ui.Element {
 		st.display, st.morphing, st.hasStart, st.startMs, st.morphEndMs, st.fromColor = morphed, true, true, nowMs, nowMs+morphed.DurationMs/speed, fromCol
 	}
 	if !st.initialized {
-		*st = dotMatrixState{initialized: true, patternKey: patternKey, latticeKey: lattice.Key, active: active, color: color, lookSig: lookSig, outcome: scene.Outcome, target: target, lastIn: input}
+		*st = dotMatrixState{initialized: true, patternKey: patternKey, latticeKey: lattice.Key, active: active, color: color, lookSig: lookSig, outcome: scene.Outcome, staticT: scene.StaticPhase(), target: target, lastIn: input}
 		if opts.Enter && active && !reduced && morphKind != dots.MorphNone {
 			startMorph(dots.Showing{Track: dots.DarkTrack(lattice, scene.DurationMs), HasStart: true, StartMs: nowMs, Input: input}, s.Color{})
 		} else {
@@ -247,7 +264,7 @@ func DotMatrix(opts DotMatrixOptions) ui.Element {
 			} else {
 				st.display, st.morphing, st.hasStart, st.startMs, st.fromColor = target, false, target.Once, nowMs, s.Color{}
 			}
-			st.patternKey, st.latticeKey, st.active, st.color, st.lookSig, st.outcome, st.target = patternKey, lattice.Key, active, color, lookSig, scene.Outcome, target
+			st.patternKey, st.latticeKey, st.active, st.color, st.lookSig, st.outcome, st.staticT, st.target = patternKey, lattice.Key, active, color, lookSig, scene.Outcome, scene.StaticPhase(), target
 		}
 		st.lastIn = input
 	}
@@ -268,13 +285,17 @@ func DotMatrix(opts DotMatrixOptions) ui.Element {
 		var prog float64
 		switch {
 		case reduced:
-			prog = pick(tr.Once, 1.0, 0.25)
+			prog = pick(tr.Once, 1.0, st.staticT)
 		case opts.Paused:
 			prog = st.pausedAt
 		default:
 			prog = dotTrackProgress(tr, st.hasStart, st.startMs, drawNowMs, speed)
 			if !tr.Once || prog < 1.0 {
-				p.AnimationFrame()
+				fps := opts.FPS
+				if fps <= 0 {
+					fps = pick(st.morphing || tr.Once, float32(30), float32(20))
+				}
+				p.AnimationFrameRate(fps)
 			}
 		}
 		floorAlpha := float32(dots.FloorOf(pitch, dark) * floorScale)

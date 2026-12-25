@@ -1174,7 +1174,7 @@ func (s *viewState) hfMirrorSettingRow() {
 		emitIf(snap.probing || snap.hasResult, func() {
 			hCenter(t.Space.Rel.Atomic, func() {
 				if snap.probing {
-					design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
+					design.DotLoader(dots.PatternRadar, 14, t.Color.Active.Solid, "")
 					capTxt(tr("settings.hf_mirror.status.probing"), t.Color.FgSecondary)
 					return
 				}
