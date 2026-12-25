@@ -209,7 +209,12 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 		var parsed struct{ Error struct{ Message string } }
 		_ = json.Unmarshal(raw, &parsed)
 		errMsg := truncateErrorText(cmp.Or(strings.TrimSpace(parsed.Error.Message), strings.TrimSpace(string(raw)), fmt.Sprintf("HTTP %d", resp.StatusCode)))
-		coreLog().Warn("studio_chat_http_error", "endpoint", endpoint, "model", strings.TrimSpace(req.Model), "http_status", resp.StatusCode, "error", errMsg)
+		coreLog().Warn("studio_chat_http_error",
+			"endpoint", endpoint,
+			"model", strings.TrimSpace(req.Model),
+			"http_status", resp.StatusCode,
+			"body_bytes", len(raw),
+		)
 		return ChatTurnMetrics{}, errors.New(errMsg)
 	}
 	metrics, splitter, thinkStartedAt := ChatTurnMetrics{}, thinkTagSplitter{}, time.Time{}

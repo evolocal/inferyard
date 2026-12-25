@@ -31,10 +31,10 @@ func TestProbeHealthDiagnostics(t *testing.T) {
 		}
 	})
 
-	t.Run("HTTP 503 with secret redacted in detail", func(t *testing.T) {
+	t.Run("HTTP 503 omits raw response body from detail", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte("loading model with Bearer secret-token-999"))
+			_, _ = w.Write([]byte(`{"status":"loading","api_key":"secret-token-999"}`))
 		}))
 		defer srv.Close()
 
@@ -42,7 +42,7 @@ func TestProbeHealthDiagnostics(t *testing.T) {
 		if res.Ready || res.FailureReason != "http_status" || res.HTTPStatus != http.StatusServiceUnavailable {
 			t.Fatalf("expected http_status 503, got %+v", res)
 		}
-		if strings.Contains(res.Detail, "secret-token-999") || !strings.Contains(res.Detail, "HTTP 503") {
+		if res.Detail != "HTTP 503" || strings.Contains(res.Detail, "secret-token-999") {
 			t.Fatalf("unexpected detail: %q", res.Detail)
 		}
 	})

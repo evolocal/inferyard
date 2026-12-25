@@ -346,3 +346,45 @@ func TestComponentOverrideHasNoDuplicateJSONKey(t *testing.T) {
 		t.Fatalf("expected top-level component and nested meta group, got: %s", rawLines[2])
 	}
 }
+
+func TestSharedFileReopensAfterPeerRotations(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "shared.log")
+	l1, c1, err := New(Config{
+		Component:    "writer-1",
+		Level:        slog.LevelInfo,
+		Format:       FormatJSON,
+		FilePath:     logPath,
+		MaxFileBytes: 512,
+	})
+	if err != nil {
+		t.Fatalf("New writer-1: %v", err)
+	}
+	defer c1.Close()
+
+	l2, c2, err := New(Config{
+		Component:    "writer-2",
+		Level:        slog.LevelInfo,
+		Format:       FormatJSON,
+		FilePath:     logPath,
+		MaxFileBytes: 512,
+	})
+	if err != nil {
+		t.Fatalf("New writer-2: %v", err)
+	}
+	defer c2.Close()
+
+	// Writer 2 rotates the shared file multiple times, unlinking writer 1's original inode.
+	for i := range 6 {
+		l2.Info("peer_fill", "i", i, "pad", strings.Repeat("x", 240))
+	}
+	l1.Error("after_peer_rotations")
+
+	cur, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read active log: %v", err)
+	}
+	bak, _ := os.ReadFile(logPath + ".1")
+	if !strings.Contains(string(cur), "after_peer_rotations") && !strings.Contains(string(bak), "after_peer_rotations") {
+		t.Fatalf("event after peer rotations lost; active=%q backup=%q", string(cur), string(bak))
+	}
+}

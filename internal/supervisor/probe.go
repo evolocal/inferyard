@@ -141,7 +141,7 @@ func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptio
 					ProbeURL:      target,
 					HTTPStatus:    status,
 					FailureReason: "not_ready",
-					Detail:        sanitizeProbeDetail(string(body)),
+					Detail:        "engine reported not ready",
 				}
 			}
 			if loadedModel == "" && opts.FetchServedModel {
@@ -309,15 +309,11 @@ func probeHTTPErrorResult(target string, status int, body []byte, ok bool, err e
 			UseModelsFallback: fallback,
 		}
 	}
-	detail := fmt.Sprintf("HTTP %d", status)
-	if snippet := sanitizeProbeDetail(string(body)); snippet != "" {
-		detail += ": " + snippet
-	}
 	return HealthProbeResult{
 		ProbeURL:          target,
 		HTTPStatus:        status,
 		FailureReason:     "http_status",
-		Detail:            detail,
+		Detail:            fmt.Sprintf("HTTP %d", status),
 		UseModelsFallback: fallback,
 	}
 }
