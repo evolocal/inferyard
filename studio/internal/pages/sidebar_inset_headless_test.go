@@ -169,13 +169,16 @@ func TestSidebarInsetSection8AuditHeadless(t *testing.T) {
 		// Verify native MinWidth allows shrinking to 390px phone breakpoint, and rapid async saves preserve final state.
 		opts := s2.shellOptions("InferYard Studio")
 		t1Must(t, opts.MinWidth > 0 && opts.MinWidth <= 390, "shell MinWidth=%d must allow reaching 390px phone breakpoint", opts.MinWidth)
-		s2.updateWindow = func(f func()) { f() }
-		s2.shell.SetLeftExpanded(false)
-		s2.shell.SetLeftExpanded(true)
+		sAsync := readyState("overview")
+		sAsync.service = svc
+		sAsync.updateWindow = func(f func()) { f() }
+		sAsync.shell, _ = sidebar.NewHeadless(sAsync.shellOptions("InferYard Studio"))
+		sAsync.shell.SetLeftExpanded(false)
+		sAsync.shell.SetLeftExpanded(true)
 		for deadline := time.Now().Add(3 * time.Second); ; {
-			s2.sidebarSaveMu.Lock()
-			done := !s2.sidebarSaveRunning && !s2.sidebarSaveDirty
-			s2.sidebarSaveMu.Unlock()
+			sAsync.sidebarSaveMu.Lock()
+			done := !sAsync.sidebarSaveRunning && !sAsync.sidebarSaveDirty
+			sAsync.sidebarSaveMu.Unlock()
 			if done {
 				break
 			}
