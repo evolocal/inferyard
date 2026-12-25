@@ -183,8 +183,17 @@ func computeMetricsAndSummary(
 	if isFiniteInRange(runMeta.WallTimeS, 0, maxWallTimeS) {
 		wallTimeS = float64Ptr(runMeta.WallTimeS)
 	}
-	if hasModelTime {
-		modelTimeS = boundedFloatPtr(modelTimeMS/1000.0, 0, maxWallTimeS, false)
+	if mergedS, ok := computeUnionModelTimeS(turns); ok {
+		if wallTimeS != nil && mergedS > *wallTimeS {
+			mergedS = *wallTimeS
+		}
+		modelTimeS = boundedFloatPtr(mergedS, 0, maxWallTimeS, false)
+	} else if hasModelTime {
+		ms := modelTimeMS / 1000.0
+		if wallTimeS != nil && ms > *wallTimeS {
+			ms = *wallTimeS
+		}
+		modelTimeS = boundedFloatPtr(ms, 0, maxWallTimeS, false)
 	}
 	if wallTimeS != nil && modelTimeS != nil {
 		agentOverheadS = boundedFloatPtr(max(*wallTimeS-*modelTimeS, 0), 0, maxWallTimeS, false)
@@ -418,4 +427,47 @@ func findDecodeCurveBucket(tokens int64) int {
 		}
 	}
 	return -1
+}
+
+// computeUnionModelTimeS merges overlapping monotonic request intervals (e.g. an async
+// auxiliary title call overlapping Turn 1) so model_time_s never double-counts concurrent turns.
+func computeUnionModelTimeS(turns []proxy.TurnRecord) (float64, bool) {
+	type interval struct{ start, end int64 }
+	var intervals []interval
+	var fallbackMS float64
+	var hasFallback bool
+	for _, t := range turns {
+		if t.MonotonicStartNS > 0 && t.MonotonicEndNS > t.MonotonicStartNS {
+			intervals = append(intervals, interval{start: t.MonotonicStartNS, end: t.MonotonicEndNS})
+		} else if t.TotalMS != nil && isFiniteNonNeg(*t.TotalMS) {
+			fallbackMS += *t.TotalMS
+			hasFallback = true
+		}
+	}
+	if len(intervals) == 0 {
+		if hasFallback {
+			return fallbackMS / 1000.0, true
+		}
+		return 0, false
+	}
+	sort.Slice(intervals, func(i, j int) bool {
+		if intervals[i].start != intervals[j].start {
+			return intervals[i].start < intervals[j].start
+		}
+		return intervals[i].end < intervals[j].end
+	})
+	var totalNS int64
+	curStart, curEnd := intervals[0].start, intervals[0].end
+	for _, iv := range intervals[1:] {
+		if iv.start <= curEnd {
+			if iv.end > curEnd {
+				curEnd = iv.end
+			}
+		} else {
+			totalNS += curEnd - curStart
+			curStart, curEnd = iv.start, iv.end
+		}
+	}
+	totalNS += curEnd - curStart
+	return float64(totalNS)/1e9 + fallbackMS/1000.0, true
 }
