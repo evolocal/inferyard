@@ -9,6 +9,8 @@ import (
 	"os"
 	"runtime"
 	"testing"
+
+	"inferyard/internal/clientconnect"
 )
 
 func TestServiceDiscoveryProbingExclusionAndTypedResult(t *testing.T) {
@@ -103,5 +105,44 @@ func TestTCPSocketProbeLoopback(t *testing.T) {
 	}
 	if !sawListen || !sawEstab {
 		t.Fatalf("expected LISTEN and ESTABLISHED on port %d, got listen=%v estab=%v", port, sawListen, sawEstab)
+	}
+}
+
+type testExcludeConnector struct {
+	meta clientconnect.ClientMeta
+}
+
+func (c testExcludeConnector) Meta() clientconnect.ClientMeta { return c.meta }
+func (c testExcludeConnector) Detect(context.Context, clientconnect.GatewayInfo) clientconnect.ClientStatus {
+	return clientconnect.ClientStatus{ClientID: c.meta.ID}
+}
+func (c testExcludeConnector) Apply(context.Context, clientconnect.GatewayInfo) (clientconnect.ApplyResult, error) {
+	return clientconnect.ApplyResult{}, nil
+}
+
+func TestServiceDiscoveryDynamicExternalClientExclusions(t *testing.T) {
+	t.Cleanup(func() { clientconnect.SetExternalConnectors(nil) })
+
+	if isExcludedLocalService("custom-chat-helper", "/Applications/CustomChat.app/Contents/MacOS/helper") {
+		t.Fatal("unexpected pre-registration exclusion")
+	}
+	errs := clientconnect.SetExternalConnectors([]clientconnect.Connector{
+		testExcludeConnector{meta: clientconnect.ClientMeta{
+			ID:                 "custom-chat",
+			DisplayName:        "Custom Chat",
+			WireAPI:            clientconnect.WireAPIChatCompletions,
+			External:           true,
+			ProcessExcludes:    []string{"custom-chat"},
+			ExecutableExcludes: []string{"CustomChat.app"},
+		}},
+	})
+	if len(errs) != 0 {
+		t.Fatalf("SetExternalConnectors: %v", errs)
+	}
+	if !isExcludedLocalService("custom-chat-helper", "") ||
+		!isExcludedLocalService("worker", "/Applications/CustomChat.app/Contents/MacOS/worker") ||
+		!isExcludedLocalService("magpie", "") ||
+		isExcludedLocalService("llama-server", "/usr/bin/llama-server") {
+		t.Fatal("dynamic clientconnect exclusion check failed")
 	}
 }

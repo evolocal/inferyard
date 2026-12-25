@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"inferyard/internal/evidence"
+	"inferyard/internal/proxy"
 )
 
 const dimaBaseOverheadBytes = 65040
@@ -27,6 +28,13 @@ type dimaDriver struct{}
 func (dimaDriver) ID() string             { return "dima" }
 func (dimaDriver) DisplayName() string    { return "Dima" }
 func (dimaDriver) BaseOverheadBytes() int { return dimaBaseOverheadBytes }
+
+func (dimaDriver) DefaultProtocolMode(opts map[string]string) proxy.ProtocolMode {
+	if strings.EqualFold(strings.TrimSpace(opts["provider_kind"]), "openai-responses") {
+		return proxy.ProtocolModeNativeResponses
+	}
+	return proxy.ProtocolModeNativeChat
+}
 
 func (d dimaDriver) Detect(ctx context.Context, binaryOverride string) DriverInfo {
 	info := DriverInfo{
@@ -76,7 +84,10 @@ func (d dimaDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOut
 		_ = os.RemoveAll(shortHome)
 	}()
 
-	providerKind := strings.TrimSpace(req.DimaProviderKind)
+	providerKind := strings.TrimSpace(req.DriverOptions["provider_kind"])
+	if providerKind == "" {
+		providerKind = strings.TrimSpace(req.DimaProviderKind)
+	}
 	if providerKind == "" {
 		providerKind = "openai-chat"
 	}

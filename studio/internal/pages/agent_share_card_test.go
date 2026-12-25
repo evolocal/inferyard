@@ -43,9 +43,13 @@ func dumpTestPNGIfConfigured(t *testing.T, name string, data []byte) {
 func TestAgentBrandSVGsRenderAndCodexCutout(t *testing.T) {
 	dimaSVG, dimaMono := resolveAgentBrandIcon("Dima")
 	codexSVG, codexMono := resolveAgentBrandIcon("codex")
+	piSVG, piMono := resolveAgentBrandIcon("Pi")
+	dshSVG, dshMono := resolveAgentBrandIcon("DSH")
 	unkSVG, unkMono := resolveAgentBrandIcon("unknown-agent")
 	t3Assert(t, dimaSVG != nil && !dimaMono, "expected full-color dima svg")
 	t3Assert(t, codexSVG != nil && !codexMono, "expected full-color codex svg")
+	t3Assert(t, piSVG != nil && !piMono, "expected full-color pi svg")
+	t3Assert(t, dshSVG != nil && !dshMono, "expected full-color dsh svg")
 	t3Assert(t, unkSVG == nil && !unkMono, "expected nil svg for unknown agent")
 
 	const sz = 128
@@ -54,8 +58,12 @@ func TestAgentBrandSVGsRenderAndCodexCutout(t *testing.T) {
 	isMatte := func(c color.RGBA) bool { return c.R > 240 && c.G < 15 && c.B > 240 }
 	dimaImg := renderAgentSVGToRGBA(dimaSVG, sz, matte)
 	codexImg := renderAgentSVGToRGBA(codexSVG, sz, matte)
+	piImg := renderAgentSVGToRGBA(piSVG, sz, matte)
+	dshImg := renderAgentSVGToRGBA(dshSVG, sz, matte)
 	t3Assert(t, dimaImg != nil && !dimaImg.Bounds().Empty(), "dima svg rendered empty")
 	t3Assert(t, codexImg != nil && !codexImg.Bounds().Empty(), "codex svg rendered empty")
+	t3Assert(t, piImg != nil && !piImg.Bounds().Empty(), "pi svg rendered empty")
+	t3Assert(t, dshImg != nil && !dshImg.Bounds().Empty(), "dsh svg rendered empty")
 
 	if dir := strings.TrimSpace(os.Getenv("INFERYARD_DUMP_AGENT_CARD_DIR")); dir != "" {
 		for name, img := range map[string]*image.RGBA{"svg-dima.png": dimaImg, "svg-codex.png": codexImg} {

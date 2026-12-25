@@ -57,6 +57,11 @@ func stageExampleExtensions(t *testing.T) string {
 	copyOne(filepath.Join("eval_echo_py", "eval_echo.py"), filepath.Join("evals", "echo", "eval_echo.py"))
 	copyOne(filepath.Join("tuner_py", "extension.json"), filepath.Join("tuners", "demo", "extension.json"))
 	copyOne(filepath.Join("tuner_py", "tuner.py"), filepath.Join("tuners", "demo", "tuner.py"))
+	copyOne(filepath.Join("agents", "pi_py", "extension.json"), filepath.Join("agents", "pi_py", "extension.json"))
+	copyOne(filepath.Join("agents", "pi_py", "pi_agent.py"), filepath.Join("agents", "pi_py", "pi_agent.py"))
+	copyOne(filepath.Join("agents", "dsh_py", "extension.json"), filepath.Join("agents", "dsh_py", "extension.json"))
+	copyOne(filepath.Join("agents", "dsh_py", "dsh_agent.py"), filepath.Join("agents", "dsh_py", "dsh_agent.py"))
+	copyOne(filepath.Join("clients", "custom-cli.client.json"), filepath.Join("clients", "custom-cli.client.json"))
 	return root
 }
 
@@ -84,6 +89,15 @@ func TestCLIExtListAndCheck(t *testing.T) {
 			Tuners []struct {
 				ID string `json:"id"`
 			} `json:"tuners"`
+			Agents []struct {
+				ID         string `json:"id"`
+				Registered bool   `json:"registered"`
+			} `json:"agents"`
+			Clients []struct {
+				ID         string `json:"id"`
+				Kind       string `json:"kind"`
+				Registered bool   `json:"registered"`
+			} `json:"clients"`
 			Diagnostics []any `json:"diagnostics"`
 		} `json:"details"`
 	}
@@ -98,6 +112,12 @@ func TestCLIExtListAndCheck(t *testing.T) {
 	}
 	if len(doc.Details.Tuners) != 1 || doc.Details.Tuners[0].ID != "ext-tuner-demo" {
 		t.Fatalf("unexpected ext list tuners: %+v", doc.Details.Tuners)
+	}
+	if len(doc.Details.Agents) != 2 || doc.Details.Agents[0].ID != "dsh" || !doc.Details.Agents[0].Registered || doc.Details.Agents[1].ID != "pi" || !doc.Details.Agents[1].Registered {
+		t.Fatalf("unexpected ext list agents: %+v", doc.Details.Agents)
+	}
+	if len(doc.Details.Clients) != 1 || doc.Details.Clients[0].ID != "custom-cli" || doc.Details.Clients[0].Kind != "declarative" || !doc.Details.Clients[0].Registered {
+		t.Fatalf("unexpected ext list clients: %+v", doc.Details.Clients)
 	}
 	if len(doc.Details.Diagnostics) != 0 {
 		t.Fatalf("expected 0 diagnostics, got %+v", doc.Details.Diagnostics)

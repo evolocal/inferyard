@@ -438,7 +438,7 @@ func (s *viewState) setCurrentGatewayTarget(tk string) {
 	k := trim(tk)
 	callIf(k != "" && ((s.setCurrentGatewayFn != nil && s.setCurrentGatewayFn(k)) || (s.setCurrentGatewayFn == nil && s.service != nil && s.service.SetCurrentGatewayTarget(k))), func() {
 		callIf(s.setCurrentGatewayFn == nil, func() { s.bumpServiceSnapshotSeq(); s.gatewayStatus = s.service.GatewayStatus() })
-		s.enqueueStatusToast(l10n.TR("services.magpie.toast.current_updated"))
+		s.enqueueStatusToast(l10n.TR("services.clients.toast.current_updated"))
 	})
 }
 func (s *viewState) serviceCopyRow(rk, lbl, val, hint, bk, tip, aria string, sz float32, lc sy.Color, onCopy func()) {
@@ -454,7 +454,7 @@ func (s *viewState) serviceCopyRow(rk, lbl, val, hint, bk, tip, aria string, sz 
 func (s *viewState) openServiceUsageDrawer(ep, m, e string) {
 	su := &s.serviceUsage
 	su.open, su.external, su.testing, su.testResult, su.baseURL, su.model, su.engine, su.tab, su.testSeq = true, false, false, nil, normalizeOpenAIBaseURL(ep), trim(m), trim(e), cmp.Or(su.tab, "curl"), su.testSeq+1
-	s.refreshVisibleMagpieStatus()
+	s.refreshVisibleClientsStatus()
 }
 func (s *viewState) openExternalServiceUsageDrawer(ep, m, e string) {
 	s.openServiceUsageDrawer(ep, m, e)
@@ -524,7 +524,7 @@ func (s *viewState) serviceUsageDrawer() {
 					}).Key("service-usage-probe-wrap").Style(sy.MinHeight(32), sizeHeightTransition())
 				}, sizeHeightTransition())
 				callIf(!st.external, func() {
-					s.magpieDrawerSection()
+					s.clientsDrawerSection()
 				})
 			})
 		}, nil)
@@ -691,8 +691,8 @@ func (s *viewState) serviceDrawersAndDialogs() {
 	qBody := func() {
 		act := s.localStandaloneServices()
 		prettyText(pick(len(act) == 1, func() string { return trf("services.quit_dialog.message", "model", s.serviceModelTitle(act[0])) }, func() string { return trf("services.quit_dialog.message_multi", "count", max(1, len(act))) })()).Style(sy.TextColor(design.TokensOf().Color.FgSecondary))
-		callIf(s.magpieUsesGateway(), func() {
-			prettyText(tr("services.magpie.quit_hint")).Key("quit-magpie-hint").Style(sy.TextColor(design.TokensOf().Color.FgSecondary))
+		callIf(s.anyClientUsesGateway(), func() {
+			prettyText(tr("services.clients.quit_hint")).Key("quit-clients-hint").Style(sy.TextColor(design.TokensOf().Color.FgSecondary))
 		})
 	}
 	qActs := func() {
@@ -703,5 +703,5 @@ func (s *viewState) serviceDrawersAndDialogs() {
 	alertDialogScaffold(&s.quitDialog.open, alertDialogSpec{Key: "quit-service-confirm-dialog", Title: tr("services.quit_dialog.title"), WidthSpaces: 135, Body: qBody, Actions: qActs})
 	s.extConnCheckDialog()
 	s.processCloseDialog()
-	s.magpieConnectDialog()
+	s.clientsConnectDialog()
 }

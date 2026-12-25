@@ -10,6 +10,7 @@ import (
 	"errors"
 	"github.com/BurntSushi/toml"
 	"inferyard/internal/cleanup"
+	"inferyard/internal/clientconnect"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/embedded"
 	"inferyard/internal/extensions"
@@ -1485,8 +1486,7 @@ func (s *Service) Discover(ctx context.Context) (inferyard.ServiceDiscovery, *Ap
 		return 0
 	})
 	result.Services = slices.DeleteFunc(result.Services, func(svc inferyard.DiscoveredService) bool {
-		stem := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(svc.ProcessName)), ".exe")
-		if stem == "magpie" || strings.HasPrefix(stem, "magpie-") || strings.HasPrefix(stem, "magpie_") || strings.HasPrefix(stem, "magpie ") {
+		if clientconnect.IsExcludedProcess(svc.ProcessName, "") {
 			return true
 		}
 		if gwPort > 0 {

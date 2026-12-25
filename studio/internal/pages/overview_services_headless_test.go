@@ -621,9 +621,9 @@ func TestServicesMagpieAndGatewayHeadless(t *testing.T) {
 	s.setCurrentGatewayFn = func(k string) bool { switchedTo = append(switchedTo, k); activeKey = k; return true }
 	s.managedServices, s.engineState, s.expandedServices = []core.EngineState{svc1, svc2}, svc1, map[string]bool{serviceKey(svc1): true, serviceKey(svc2): true}
 	settleFrames(tt)
-	requireTexts(t, tt, tr("services.magpie.badge.current"))
+	requireTexts(t, tt, tr("services.gateway.badge.current"))
 	for _, m := range []string{"DeepSeek-R1-8B.gguf", "Qwen3-8B-Q4.gguf"} {
-		t1ClickSeq(t, tt, tr("common.more")+" · "+m, tr("services.magpie.action.set_current"))
+		t1ClickSeq(t, tt, tr("common.more")+" · "+m, tr("services.gateway.action.set_current"))
 	}
 	t1Must(t, slices.Equal(switchedTo, []string{k2, k1}), "switchedTo=%v", switchedTo)
 }

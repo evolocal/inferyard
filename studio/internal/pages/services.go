@@ -174,12 +174,12 @@ func (s *viewState) servicesView() {
 	kpiStrip([]kpiStripItem{{Icon: remixicon.Server, Label: tr("services.kpi.active"), Value: svcFmt("%d", len(act)), Sub: sub, DotKind: dot, ShowDot: true}, uI, aI})
 	s.renderExitedServiceCard()
 	rl, dis, rfA := tr("engine.discovery.refresh"), s.discovering || s.busy, s.act(s.refreshDiscovery)
-	mg, rf := func() { s.renderMagpieConnectTrigger("services-magpie-connect") }, func() { refreshIconButton(rl, s.discovering).Disabled(dis).OnClick(rfA) }
+	cl, rf := func() { s.renderClientsConnectTrigger("services-clients-connect") }, func() { refreshIconButton(rl, s.discovering).Disabled(dis).OnClick(rfA) }
 	sec := func(gap float32, tk string, trl, body func()) {
 		hd := func() { heading(tr(tk), 3).Style(svcGrow0) }
 		svcV(gap, func() { svcH(g.Tight, hd, trl) }, body)
 	}
-	sec(g.Group, "services.section.managed", mg, s.managedServiceSection)
+	sec(g.Group, "services.section.managed", cl, s.managedServiceSection)
 	callIf(!rt.IsRemote, func() { sec(g.Tight, "services.section.discovered", rf, s.discoveredServicesSection) })
 }
 func (s *viewState) managedServiceSection() {
@@ -250,7 +250,7 @@ func (s *viewState) renderRunningServiceCard(st core.EngineState, idx int, multi
 			appendTruncatedTip(&tips, engEl, et, ty.Caption, 400)
 			pushIf(&tips, ml != "" && isElementTextTruncated(metaEl, ml, ml, ty.Caption, 400), strings.TrimPrefix(ml, "· "))
 			svcTip(tog, strings.Join(tips, "\n"))
-			loc, bLbl, bTip := design.ContextLocale(), tr(pick(isCur, "services.magpie.badge.current", "services.card.badge.lan")), pick(isCur && st.LANAccess, tr("services.card.badge.lan"), "")
+			loc, bLbl, bTip := design.ContextLocale(), tr(pick(isCur, "services.gateway.badge.current", "services.card.badge.lan")), pick(isCur && st.LANAccess, tr("services.card.badge.lan"), "")
 			minW, bOpt, stL, stK := dotBadgeMinWidth(currentTheme().Rem(.86), 12+g.Atomic, stateLabelFor(loc, "running"), stateLabelFor(loc, "starting"), stateLabelFor(loc, "stopping"), stateLabelFor(loc, "stopped"), stateLabelFor(loc, "failed")), badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: st.State == "starting" || st.State == "stopping"}, stateLabelFor(loc, st.State), engineStateKind(st.State)
 			hShrink(g.Atomic, svcDo(func() { inlineBadge(stL, stK, bOpt).Style(sy.MinWidth(minW)) }, svcFn(isCur || st.LANAccess, func() { svcTip(smBadge(bLbl, svcSN, badgeSoft), bTip) })))
 		}).Style(sy.MinHeight(40))

@@ -8,11 +8,24 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"inferyard/internal/evidence"
+	"inferyard/internal/proxy"
+)
+
+// ProtocolMode aliases proxy.ProtocolMode so extension packages can implement Driver
+// without directly importing internal/proxy.
+type ProtocolMode = proxy.ProtocolMode
+
+const (
+	ProtocolModeNativeChat      = proxy.ProtocolModeNativeChat
+	ProtocolModeNativeResponses = proxy.ProtocolModeNativeResponses
 )
 
 // Driver abstracts a real external coding-agent CLI driven against the observing proxy.
@@ -20,13 +33,102 @@ type Driver interface {
 	ID() string
 	DisplayName() string
 	BaseOverheadBytes() int
+	DefaultProtocolMode(opts map[string]string) proxy.ProtocolMode
 	Detect(ctx context.Context, binaryOverride string) DriverInfo
 	Run(ctx context.Context, req DriverRunRequest) (DriverRunOutcome, error)
 }
 
-var registeredDrivers = []Driver{
-	dimaDriver{},
-	codexDriver{},
+var driverIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+
+type driverRegistry struct {
+	byID map[string]Driver
+	all  []Driver
+}
+
+var (
+	builtinDrivers = []Driver{
+		dimaDriver{},
+		codexDriver{},
+	}
+	builtinDriverByID map[string]Driver
+	builtinRegistry   *driverRegistry
+	activeDrivers     atomic.Pointer[driverRegistry]
+)
+
+func init() {
+	builtinDriverByID = make(map[string]Driver, len(builtinDrivers))
+	for _, d := range builtinDrivers {
+		builtinDriverByID[d.ID()] = d
+	}
+	builtinRegistry = &driverRegistry{
+		byID: builtinDriverByID,
+		all:  slices.Clone(builtinDrivers),
+	}
+	activeDrivers.Store(builtinRegistry)
+}
+
+// ValidDriverID reports whether id matches the canonical agent driver identifier contract.
+func ValidDriverID(id string) bool {
+	return driverIDPattern.MatchString(id)
+}
+
+// IsBuiltin reports whether id (case-insensitive) identifies a built-in agent driver.
+func IsBuiltin(id string) bool {
+	_, ok := builtinDriverByID[strings.ToLower(strings.TrimSpace(id))]
+	return ok
+}
+
+// SetExternalDrivers atomically replaces registered external agent drivers without ever
+// overriding built-in drivers. Invalid, nil, colliding, or duplicate entries are skipped
+// and reported in the returned error slice.
+func SetExternalDrivers(drivers []Driver) []error {
+	if len(drivers) == 0 {
+		activeDrivers.Store(builtinRegistry)
+		return nil
+	}
+	byID := make(map[string]Driver, len(builtinDriverByID)+len(drivers))
+	for id, d := range builtinDriverByID {
+		byID[id] = d
+	}
+	var accepted []Driver
+	var errs []error
+	for _, d := range drivers {
+		if d == nil {
+			errs = append(errs, errors.New("agentbench: nil external driver"))
+			continue
+		}
+		id := d.ID()
+		if !ValidDriverID(id) {
+			errs = append(errs, fmt.Errorf("agentbench: invalid external driver id %q (must match %s)", id, driverIDPattern.String()))
+			continue
+		}
+		if _, isBuiltin := builtinDriverByID[id]; isBuiltin {
+			errs = append(errs, fmt.Errorf("agentbench: external driver id %q conflicts with built-in driver", id))
+			continue
+		}
+		if _, dup := byID[id]; dup {
+			errs = append(errs, fmt.Errorf("agentbench: duplicate external driver id %q", id))
+			continue
+		}
+		byID[id] = d
+		accepted = append(accepted, d)
+	}
+	if len(accepted) == 0 {
+		activeDrivers.Store(builtinRegistry)
+		return errs
+	}
+	slices.SortFunc(accepted, func(a, b Driver) int { return strings.Compare(a.ID(), b.ID()) })
+	all := make([]Driver, 0, len(builtinDrivers)+len(accepted))
+	all = append(all, builtinDrivers...)
+	all = append(all, accepted...)
+	activeDrivers.Store(&driverRegistry{byID: byID, all: all})
+	return errs
+}
+
+// ListDrivers returns all registered drivers: built-ins in canonical order followed by
+// external drivers sorted by ID.
+func ListDrivers() []Driver {
+	return slices.Clone(activeDrivers.Load().all)
 }
 
 // DetectDrivers probes all registered coding-agent CLIs on the local machine.
@@ -34,8 +136,9 @@ func DetectDrivers(ctx context.Context) []DriverInfo {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	out := make([]DriverInfo, 0, len(registeredDrivers))
-	for _, d := range registeredDrivers {
+	drivers := ListDrivers()
+	out := make([]DriverInfo, 0, len(drivers))
+	for _, d := range drivers {
 		out = append(out, d.Detect(ctx, ""))
 	}
 	return out
@@ -44,10 +147,8 @@ func DetectDrivers(ctx context.Context) []DriverInfo {
 // LookupDriver returns the driver matching id (case-insensitive).
 func LookupDriver(id string) (Driver, error) {
 	norm := strings.ToLower(strings.TrimSpace(id))
-	for _, d := range registeredDrivers {
-		if d.ID() == norm {
-			return d, nil
-		}
+	if d, ok := activeDrivers.Load().byID[norm]; ok {
+		return d, nil
 	}
 	return nil, fmt.Errorf("unsupported agent driver %q", id)
 }

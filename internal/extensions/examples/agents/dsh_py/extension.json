@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "dsh",
+  "version": "1.0.0",
+  "display_name": "DSH",
+  "description": "Zero-dependency Python stdlib NDJSON JSON-RPC 2.0 Agent Bench driver for DeepSeek Harness (dsh).",
+  "protocol_mode": "native_chat",
+  "base_overhead_bytes": 42113,
+  "command": "python3",
+  "args": ["dsh_agent.py"]
+}

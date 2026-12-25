@@ -114,6 +114,8 @@ var (
 	svgBrandModelScope  = brandSVG("modelscope-color.svg")
 	svgBrandDima        = brandSVG("dima-color.svg")
 	svgBrandCodex       = brandSVG("codex-color.svg")
+	svgBrandPi          = brandSVG("pi-color.svg")
+	svgBrandDSH         = brandSVG("dsh-color.svg")
 )
 
 func magpieBrandIcon() *ui.SVG { return svgBrandMagpie.get() }
@@ -287,12 +289,36 @@ func brandIconBox(size, _ float32, render func()) {
 func engineIconBox(name string, size, radius float32) {
 	brandIconBox(size, radius, func() { renderBrandEngineIcon(name, size*0.72, design.TokensOf().Color.FgPrimary) })
 }
+func resolveClientBrandIcon(clientID string) (*ui.SVG, bool) {
+	switch strings.ToLower(strings.TrimSpace(clientID)) {
+	case "magpie":
+		return svgBrandMagpie.get(), true
+	case "dima":
+		return svgBrandDima.get(), false
+	case "codex":
+		return svgBrandCodex.get(), false
+	case "pi":
+		return svgBrandPi.get(), false
+	case "dsh":
+		return svgBrandDSH.get(), false
+	default:
+		return nil, false
+	}
+}
+func renderClientBrandIcon(clientID string, size float32, tint style.Color) {
+	svg, mono := resolveClientBrandIcon(clientID)
+	renderBrandIconWithFallback(svg, mono, size, remixicon.Code, tint)
+}
 func resolveAgentBrandIcon(agentID string) (*ui.SVG, bool) {
 	switch strings.ToLower(strings.TrimSpace(agentID)) {
 	case "dima":
 		return svgBrandDima.get(), false
 	case "codex":
 		return svgBrandCodex.get(), false
+	case "pi":
+		return svgBrandPi.get(), false
+	case "dsh":
+		return svgBrandDSH.get(), false
 	default:
 		return nil, false
 	}

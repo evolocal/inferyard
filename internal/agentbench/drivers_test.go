@@ -1,0 +1,169 @@
+package agentbench
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"inferyard/internal/proxy"
+)
+
+type stubExternalDriver struct {
+	id           string
+	displayName  string
+	overhead     int
+	protocolMode proxy.ProtocolMode
+	available    bool
+	onRun        func(ctx context.Context, req DriverRunRequest) (DriverRunOutcome, error)
+}
+
+func (s *stubExternalDriver) ID() string             { return s.id }
+func (s *stubExternalDriver) DisplayName() string    { return s.displayName }
+func (s *stubExternalDriver) BaseOverheadBytes() int { return s.overhead }
+func (s *stubExternalDriver) DefaultProtocolMode(_ map[string]string) proxy.ProtocolMode {
+	if s.protocolMode != "" {
+		return s.protocolMode
+	}
+	return proxy.ProtocolModeNativeChat
+}
+func (s *stubExternalDriver) Detect(_ context.Context, _ string) DriverInfo {
+	return DriverInfo{
+		ID:                s.id,
+		DisplayName:       s.displayName,
+		Available:         s.available,
+		Version:           "1.0.0-stub",
+		BaseOverheadBytes: s.overhead,
+		External:          true,
+	}
+}
+func (s *stubExternalDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOutcome, error) {
+	if s.onRun != nil {
+		return s.onRun(ctx, req)
+	}
+	return DriverRunOutcome{ExitCode: 0}, nil
+}
+
+func TestDriverRegistryAndDefaultProtocolMode(t *testing.T) {
+	t.Cleanup(func() { SetExternalDrivers(nil) })
+
+	if !ValidDriverID("pi") || !ValidDriverID("dsh-1.0_beta") || ValidDriverID("") || ValidDriverID("Pi") || ValidDriverID("-bad") || ValidDriverID(strings.Repeat("a", 33)) {
+		t.Fatal("ValidDriverID checks failed")
+	}
+	if !IsBuiltin("dima") || !IsBuiltin("CODEX") || IsBuiltin("pi") {
+		t.Fatal("IsBuiltin checks failed")
+	}
+
+	dima, err := LookupDriver("dima")
+	if err != nil || dima.DefaultProtocolMode(nil) != proxy.ProtocolModeNativeChat {
+		t.Fatalf("dima default mode: drv=%v err=%v", dima, err)
+	}
+	if dima.DefaultProtocolMode(map[string]string{"provider_kind": "openai-responses"}) != proxy.ProtocolModeNativeResponses {
+		t.Fatal("dima openai-responses protocol mode mismatch")
+	}
+	codex, err := LookupDriver("codex")
+	if err != nil || codex.DefaultProtocolMode(nil) != proxy.ProtocolModeNativeResponses {
+		t.Fatalf("codex default mode: drv=%v err=%v", codex, err)
+	}
+
+	errs := SetExternalDrivers([]Driver{
+		nil,
+		&stubExternalDriver{id: "Invalid_ID", displayName: "Bad"},
+		&stubExternalDriver{id: "dima", displayName: "Shadow Dima"},
+		&stubExternalDriver{id: "zeta", displayName: "Zeta", available: true},
+		&stubExternalDriver{id: "alpha", displayName: "Alpha", available: true, protocolMode: proxy.ProtocolModeNativeResponses},
+		&stubExternalDriver{id: "alpha", displayName: "Dup Alpha"},
+	})
+	if len(errs) != 4 {
+		t.Fatalf("expected 4 rejection errors (nil, invalid, builtin collision, dup), got %d: %v", len(errs), errs)
+	}
+
+	// Built-in order preserved, followed by sorted externals.
+	all := ListDrivers()
+	gotIDs := make([]string, len(all))
+	for i, d := range all {
+		gotIDs[i] = d.ID()
+	}
+	wantIDs := []string{"dima", "codex", "alpha", "zeta"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("ListDrivers IDs = %v, want %v", gotIDs, wantIDs)
+	}
+
+	// Built-in dima was not overridden.
+	d, err := LookupDriver("DIMA")
+	if err != nil || d.DisplayName() != "Dima" {
+		t.Fatalf("built-in dima overwritten or missing: drv=%v err=%v", d, err)
+	}
+	ext, err := LookupDriver("ALPHA")
+	if err != nil || ext.DisplayName() != "Alpha" || ext.DefaultProtocolMode(nil) != proxy.ProtocolModeNativeResponses {
+		t.Fatalf("LookupDriver(ALPHA) unexpected: drv=%v err=%v", ext, err)
+	}
+	if _, err := LookupDriver("missing-agent"); err == nil {
+		t.Fatal("expected error for unknown driver")
+	}
+
+	// DetectDrivers includes externals with External=true.
+	detected := DetectDrivers(context.Background())
+	if len(detected) != 4 || detected[2].ID != "alpha" || !detected[2].External || !detected[2].Available {
+		t.Fatalf("DetectDrivers unexpected: %+v", detected)
+	}
+
+	// Clearing restores built-ins only.
+	if clearErrs := SetExternalDrivers(nil); len(clearErrs) != 0 {
+		t.Fatalf("SetExternalDrivers(nil) errs: %v", clearErrs)
+	}
+	if len(ListDrivers()) != 2 {
+		t.Fatalf("expected 2 built-ins after clear, got %d", len(ListDrivers()))
+	}
+}
+
+func TestRunUsesExternalDriverOptionsAndDefaultProtocolMode(t *testing.T) {
+	t.Cleanup(func() { SetExternalDrivers(nil) })
+
+	var seenOpts map[string]string
+	stub := &stubExternalDriver{
+		id:           "pi-stub",
+		displayName:  "Pi Stub",
+		overhead:     4096,
+		protocolMode: proxy.ProtocolModeNativeResponses,
+		available:    true,
+		onRun: func(_ context.Context, req DriverRunRequest) (DriverRunOutcome, error) {
+			seenOpts = req.DriverOptions
+			return DriverRunOutcome{ExitCode: 0}, nil
+		},
+	}
+	if errs := SetExternalDrivers([]Driver{stub}); len(errs) != 0 {
+		t.Fatalf("SetExternalDrivers: %v", errs)
+	}
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+
+	runDir := filepath.Join(t.TempDir(), "ext-run")
+	res, err := Run(context.Background(), RunOptions{
+		RunDir:                    runDir,
+		UpstreamBaseURL:           upstream.URL + "/v1",
+		ServedModel:               "demo",
+		AgentID:                   "pi-stub",
+		DriverOptions:             map[string]string{"mode": "fast"},
+		DimaProviderKind:          "openai-responses",
+		ContextTier:               Tier128K,
+		Timeout:                   15 * time.Second,
+		TargetStartOverrideTokens: 512,
+	})
+	if err != nil {
+		t.Fatalf("Run with external driver: %v", err)
+	}
+	if seenOpts["mode"] != "fast" || seenOpts["provider_kind"] != "openai-responses" {
+		t.Fatalf("unexpected DriverOptions passed to driver: %+v", seenOpts)
+	}
+	if res.Agent == nil || res.Agent.ID != "pi-stub" || res.Agent.ProtocolMode != proxy.ProtocolModeNativeResponses {
+		t.Fatalf("unexpected agent info/protocol mode: %+v", res.Agent)
+	}
+}

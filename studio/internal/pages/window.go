@@ -140,9 +140,10 @@ type servicesViewState struct {
 	logTails                                                                                                                             logTailCache
 	probeServiceConnFunc, probeEndpointConnFunc                                                                                          func(context.Context, string) core.ExternalConnProbe
 	stopEngineAPI                                                                                                                        func() (core.EngineState, *core.ApiError)
-	magpie                                                                                                                               magpieConnectState
-	launchMagpieFn                                                                                                                       func([]string) error
-	detectMagpieFn                                                                                                                       func(context.Context) core.MagpieStatus
+	clients                                                                                                                              clientConnectState
+	detectClientsFn                                                                                                                      func(context.Context) []core.ClientStatus
+	applyClientFn                                                                                                                        func(context.Context, string) (core.ClientApplyResult, *core.ApiError)
+	launchClientFn                                                                                                                       func([]string) error
 	openExternalFn                                                                                                                       func(string) error
 	gatewayStatus                                                                                                                        core.GatewayStatus
 	gatewayStatusFn                                                                                                                      func() core.GatewayStatus
@@ -429,7 +430,7 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 	s := &viewState{
 		ctx: ctx, service: service,
 		navigationViewState: navigationViewState{selected: pick(strings.TrimPrefix(page, "/") != "", canonicalPageID(page), "overview"), windowTitle: title},
-		benchmarksViewState: benchmarksViewState{denied: map[string]bool{}, agentBench: &agentBenchWorkspace{context: inferyard.DefaultAgentInteractionTier, agentID: "dima"}},
+		benchmarksViewState: benchmarksViewState{denied: map[string]bool{}, agentBench: &agentBenchWorkspace{context: inferyard.DefaultAgentInteractionTier, agentID: defaultAgentDriverID(nil)}},
 		settingsViewState: settingsViewState{
 			downloadSource: initSource, useHFMirror: initHFMirror, themeMode: initTheme, appliedThemeMode: initTheme,
 			accentMode: initAccent, fontSizeMode: initFont, languageMode: initLang, appliedLanguageMode: initLang,
@@ -500,7 +501,7 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 	offs := [14]func(){
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { s.quitDialog.appQuitting = true }),
 		mygo.App.OnQuitCanceled(func() { s.quitDialog.appQuitting = false }),
-		w.OnClose(s.handleWindowClose), w.OnFocus(func() { refreshScrollbars(); s.runOnUI(s.refreshMagpieOnFocus) }), offHide, offShow, s.closeOpenedReport, offLocale,
+		w.OnClose(s.handleWindowClose), w.OnFocus(func() { refreshScrollbars(); s.runOnUI(s.refreshClientsOnFocus) }), offHide, offShow, s.closeOpenedReport, offLocale,
 		s.clearHFMirrorProbe, cancel, s.waitHFMirrorPersist, s.waitMinimizeToTrayPersist, s.waitKeepServicesPersist, s.waitNotificationModePersist,
 	}
 	w.OnClosed(func() {

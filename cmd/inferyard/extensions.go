@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"inferyard/internal/agentbench"
+	"inferyard/internal/clientconnect"
 	"inferyard/internal/engine"
 	"inferyard/internal/extensions"
 )
@@ -88,6 +90,23 @@ type extTunerSummary struct {
 	Adaptive    bool     `json:"adaptive"`
 }
 
+type extAgentSummary struct {
+	ID                string `json:"id"`
+	Version           string `json:"version"`
+	DisplayName       string `json:"display_name"`
+	ProtocolMode      string `json:"protocol_mode"`
+	BaseOverheadBytes int    `json:"base_overhead_bytes,omitempty"`
+	Registered        bool   `json:"registered"`
+}
+
+type extClientSummary struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name"`
+	WireAPI     string `json:"wire_api"`
+	Kind        string `json:"kind"`
+	Registered  bool   `json:"registered"`
+}
+
 func summarizeExtensionsRegistry(reg *extensions.Registry, diags []extensions.Diagnostic) map[string]any {
 	enginesOut := make([]extEngineSummary, 0, len(reg.Engines))
 	for _, d := range reg.Engines {
@@ -124,6 +143,35 @@ func summarizeExtensionsRegistry(reg *extensions.Registry, diags []extensions.Di
 			Adaptive:    m.Adaptive,
 		})
 	}
+	agentsOut := make([]extAgentSummary, 0, len(reg.Agents))
+	for _, a := range reg.Agents {
+		m := a.Manifest()
+		_, err := agentbench.LookupDriver(m.ID)
+		agentsOut = append(agentsOut, extAgentSummary{
+			ID:                m.ID,
+			Version:           m.Version,
+			DisplayName:       m.DisplayName,
+			ProtocolMode:      m.ProtocolMode,
+			BaseOverheadBytes: m.BaseOverheadBytes,
+			Registered:        !agentbench.IsBuiltin(m.ID) && err == nil,
+		})
+	}
+	clientsOut := make([]extClientSummary, 0, len(reg.Clients))
+	for _, c := range reg.Clients {
+		m := c.Meta()
+		kind := "declarative"
+		if _, isRPC := c.(*extensions.ClientExtension); isRPC {
+			kind = "rpc"
+		}
+		_, found := clientconnect.Lookup(m.ID)
+		clientsOut = append(clientsOut, extClientSummary{
+			ID:          m.ID,
+			DisplayName: m.DisplayName,
+			WireAPI:     m.WireAPI,
+			Kind:        kind,
+			Registered:  !clientconnect.IsBuiltin(m.ID) && found,
+		})
+	}
 	if diags == nil {
 		diags = []extensions.Diagnostic{}
 	}
@@ -132,6 +180,8 @@ func summarizeExtensionsRegistry(reg *extensions.Registry, diags []extensions.Di
 		"engines":     enginesOut,
 		"evals":       evalsOut,
 		"tuners":      tunersOut,
+		"agents":      agentsOut,
+		"clients":     clientsOut,
 		"diagnostics": diags,
 	}
 }

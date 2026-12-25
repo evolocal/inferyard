@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/bundles"
+	"inferyard/internal/clientconnect"
 	"inferyard/internal/engine"
 	"inferyard/internal/tuning"
 )
@@ -38,7 +40,7 @@ func TestLoaderMissingDirIsCleanEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reload(missing): unexpected error: %v", err)
 	}
-	if len(reg.Engines) != 0 || len(reg.Evals) != 0 || len(reg.Tuners) != 0 || len(reg.Diagnostics) != 0 {
+	if len(reg.Engines) != 0 || len(reg.Evals) != 0 || len(reg.Tuners) != 0 || len(reg.Agents) != 0 || len(reg.Clients) != 0 || len(reg.Diagnostics) != 0 {
 		t.Fatalf("expected empty registry, got %+v", reg)
 	}
 }
@@ -419,5 +421,57 @@ func TestCheckAllRejectsInvalidManifestHandshakes(t *testing.T) {
 	diags := CheckAll(ctx, reg)
 	if len(diags) < 2 {
 		t.Fatalf("expected >= 2 handshake failure diagnostics, got %+v", diags)
+	}
+}
+
+func TestLoaderAgentsAndClientsExamplesAndBuiltinProtection(t *testing.T) {
+	t.Cleanup(func() { ApplyToCore(nil) })
+
+	extRoot := t.TempDir()
+	copyFileForTest(t, filepath.Join("examples", "agents", "pi_py", "extension.json"), filepath.Join(extRoot, "agents", "pi_py", "extension.json"))
+	copyFileForTest(t, filepath.Join("examples", "agents", "pi_py", "pi_agent.py"), filepath.Join(extRoot, "agents", "pi_py", "pi_agent.py"))
+	copyFileForTest(t, filepath.Join("examples", "agents", "dsh_py", "extension.json"), filepath.Join(extRoot, "agents", "dsh_py", "extension.json"))
+	copyFileForTest(t, filepath.Join("examples", "agents", "dsh_py", "dsh_agent.py"), filepath.Join(extRoot, "agents", "dsh_py", "dsh_agent.py"))
+	copyFileForTest(t, filepath.Join("examples", "clients", "custom-cli.client.json"), filepath.Join(extRoot, "clients", "custom-cli.client.json"))
+
+	// Colliding built-in agent ("dima") and built-in client ("codex") must produce diagnostics without overwriting built-ins.
+	shadowAgentDir := filepath.Join(extRoot, "agents", "shadow_dima")
+	if err := os.MkdirAll(shadowAgentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shadowAgentDir, "extension.json"), []byte(`{"schema_version":1,"id":"dima","version":"1.0.0","display_name":"Shadow Dima","command":"python3"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extRoot, "clients", "shadow-codex.json"), []byte(`{"schema_version":1,"id":"codex","display_name":"Shadow Codex","wire_api":"responses","detect":{"binary":"codex"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg, err := Reload(extRoot)
+	if err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if len(reg.Agents) != 3 || len(reg.Clients) != 2 {
+		t.Fatalf("expected 3 parsed agents and 2 parsed clients, got %d/%d", len(reg.Agents), len(reg.Clients))
+	}
+	if len(reg.Diagnostics) < 2 {
+		t.Fatalf("expected built-in collision diagnostics, got %+v", reg.Diagnostics)
+	}
+	if drv, err := agentbench.LookupDriver("pi"); err != nil || drv.DisplayName() != "Pi" {
+		t.Fatalf("agentbench.LookupDriver(pi) failed: drv=%v err=%v", drv, err)
+	}
+	if drv, err := agentbench.LookupDriver("dsh"); err != nil || drv.DisplayName() != "DSH" {
+		t.Fatalf("agentbench.LookupDriver(dsh) failed: drv=%v err=%v", drv, err)
+	}
+	if drv, err := agentbench.LookupDriver("dima"); err != nil || drv.DisplayName() != "Dima" {
+		t.Fatalf("built-in dima overwritten: %v", drv)
+	}
+	if _, ok := LookupAgent("pi"); !ok {
+		t.Fatal("LookupAgent(pi) failed")
+	}
+	if c, ok := clientconnect.Lookup("codex"); !ok || !c.Meta().Builtin || c.Meta().DisplayName == "Shadow Codex" {
+		t.Fatalf("built-in codex overwritten: %+v", c)
+	}
+	if c, ok := clientconnect.Lookup("custom-cli"); !ok || !c.Meta().External {
+		t.Fatalf("clientconnect.Lookup(custom-cli) failed: ok=%v", ok)
 	}
 }

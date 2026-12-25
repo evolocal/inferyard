@@ -19,7 +19,7 @@ func init() {
 			"drivers": optCmd("agent-bench drivers", "", handleAgentBenchDrivers),
 			"run": optCmd(
 				"agent-bench run",
-				fmt.Sprintf("agent!{dima|codex} endpoint!%% model!%% context-size:i=%d scenario=%s reasoning-mode{off}=off engine-family backend server-pid:i=0 repeats:i=1 out@ timeout-seconds:i=900", agentbench.Tier200K, agentbench.DefaultScenarioID),
+				fmt.Sprintf("agent! endpoint!%% model!%% context-size:i=%d scenario=%s reasoning-mode{off}=off engine-family backend server-pid:i=0 repeats:i=1 out@ timeout-seconds:i=900", agentbench.Tier200K, agentbench.DefaultScenarioID),
 				handleAgentBenchRun,
 			),
 			"results": optCmd("agent-bench results", "run#%", handleAgentBenchResults),
@@ -36,6 +36,14 @@ func handleAgentBenchDrivers(_ *parsedOpts) int {
 
 func handleAgentBenchRun(a *parsedOpts) int {
 	const cmd = "agent-bench run"
+	agentID := strings.TrimSpace(a.s("agent"))
+	if _, err := agentbench.LookupDriver(agentID); err != nil {
+		avail := make([]string, 0, len(agentbench.ListDrivers()))
+		for _, d := range agentbench.ListDrivers() {
+			avail = append(avail, d.ID())
+		}
+		return emitBlocked(cmd, "agent", fmt.Sprintf("unsupported --agent %q (available: %s)", agentID, strings.Join(avail, ", ")))
+	}
 	ctxTier := int64(a.i("context-size"))
 	scenarioID, scenarioErr := agentbench.ValidateScenarioID(a.s("scenario"))
 	repeats := a.i("repeats")
@@ -100,7 +108,7 @@ func handleAgentBenchRun(a *parsedOpts) int {
 			ServedModel:               a.s("model"),
 			ModelDisplayName:          a.s("model"),
 			EngineAdapter:             family,
-			AgentID:                   a.s("agent"),
+			AgentID:                   agentID,
 			ScenarioID:                scenarioID,
 			ContextTier:               ctxTier,
 			UpstreamSupportsResponses: upstreamSupportsResponses,
