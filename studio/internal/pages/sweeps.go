@@ -408,7 +408,7 @@ func (v *viewState) swpStart(stopRunning bool) {
 }
 func swpScrollBox(well bool, hostKey, scKey string, bg s.Color, persist bool, hostA, scA []s.Attr, fn func()) {
 	host, scSt := ui.Column().Key(hostKey).Style(hostA...), cmp.Or(swpIf(persist, func() *ui.ScrollState { return swpPtr(pageWindowState(swpWinKey{"scroll", scKey}, ui.NewScrollState)) }), ui.NewScrollState())
-	swpSet(&host, well, cardInsetWell(host))
+	emitIf(well, func() { cardInsetWell(host) })
 	o := design.OverlayScrollbarOptions{Key: "sweep-sb-" + scKey, Scroll: scSt, Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: bg}
 	host.Children(func() {
 		design.RenderOverlayScrollbars(host, design.ScrollView(design.ScrollViewOptions{}).Key("sweep-scroll-"+scKey).Style(scA...).TrackScroll(scSt).Scrollbars(false).Children(fn), o)
@@ -655,31 +655,60 @@ func swpPick(kind, short, title string, icon func() *ui.SVG, items []swpPickItem
 		swpEach(swpKeep(items, func(it swpPickItem) bool { return selectQueryMatches(q, it.name, it.a11y) }), func(it swpPickItem) { sel[it.name] = true })
 		notifyActiveView()
 	}
-	hIc, hBd := func() { svgGlyph(icon, 14, clr.FgSecondary) }, func() { smBadge(cnt, swpSN, badgeSoft).Style(s.MinWidth(minW)) }
-	barK, allOn, noneOn, clrAll, fTB, qP := "combo-"+short+"-bar", picked == len(items), picked == 0, func() { clear(sel); notifyActiveView() }, multiSelectFilterToolbar, &search.query
-	hdr, tb := func() { swpSectionHeader(title, hIc, hBd) }, func() { fTB(barK, title, qP, len(items), allOn, noneOn, selAll, clrAll) }
+	barK, allOn, noneOn, clrAll, qP := "combo-"+short+"-bar", picked == len(items), picked == 0, func() { clear(sel); notifyActiveView() }, &search.query
+	hasSearch := len(items) >= selectSearchThreshold
+	panelR := t.Radius.Control
+	rowR := design.ConcentricRadius(panelR, in.ControlY)
+	hdr := func() {
+		swpRow(barK, func() {
+			hCenter(rel.Tight, func() {
+				svgGlyph(icon, 14, clr.FgSecondary)
+				swpTxt(title, t.Type.Caption, s.Bold, clr.FgPrimary, false, swp1LMin0)
+				smBadge(cnt, pick(picked > 0, swpSA, swpSN), badgeSoft).Style(s.MinWidth(minW))
+			}).Style(swpGrow0)
+			emitIf(len(items) > 1, func() {
+				hShrink(rel.Atomic, func() {
+					inlineButton(design.ButtonGhost, tr("common.select_all")).Disabled(allOn).OnClick(selAll)
+					inlineButton(design.ButtonGhost, tr("common.clear_selection")).Disabled(noneOn).OnClick(clrAll)
+				})
+			})
+		}, fillMin0, s.Height(40), s.Align(s.Center), s.Gap(rel.Tight), s.Padding(0, in.NestedX), s.Background(clr.Sunken))
+	}
+	searchBar := func() {
+		emitIf(hasSearch, func() {
+			ph := tr("common.select.search_placeholder")
+			swpBox(func() {
+				studioTextBox(qP, design.TextBoxOptions{LeadingIcon: remixicon.Search(), Placeholder: ph}).Style(swpWFill).Label(title + " · " + ph)
+			}, fillMin0, s.Padding(in.NestedY, in.NestedX))
+			cardDivider()
+		})
+	}
 	list := func() {
-		swpScrollBox(true, "sweep-combo-scroll-host-"+cardKey, "combo-"+cardKey, clr.Sunken, true, []s.Attr{swpWFill, s.Height(196), s.Overflow(s.Clip)}, []s.Attr{swpWFill, s.Grow(1), s.MinHeight(0)}, func() {
+		swpScrollBox(false, "sweep-combo-scroll-host-"+cardKey, "combo-"+cardKey, clr.Surface, true, []s.Attr{swpWFill, s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)}, []s.Attr{swpWFill, s.Grow(1), s.MinHeight(0)}, func() {
 			ui.Dynamic(func() {
 				q, matched, cbR := querySig.Get(), 0, max(float32(4), t.Radius.SM-1)
-				vStack(0, func() {
+				vStack(t.Space.Scale.Zero, func() {
 					for _, it := range items {
 						if selectQueryMatches(q, it.name, it.a11y) {
 							matched++
 							on, name, txt := sel[it.name], it.name, ui.Element{}
-							w, fg := s.Weight(pick(on, 700, 400)), pick(on, clr.FgPrimary, clr.FgSecondary)
-							row := ui.CheckboxBase(swpMapSig(sel, name)).Key("combo-"+short+"-"+name).Label(it.a11y).Style(swpWFill, s.Align(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedY, in.NestedX), s.Radius(t.Radius.None), s.Background(pick(on, clr.AccentSelection, s.Transparent)), s.Hover(s.Background(pick(on, clr.AccentSelection, clr.SurfaceHover))), s.Pressed(s.Background(clr.SurfacePressed)))
+							w, fg := s.Weight(pick(on, 600, 400)), clr.FgPrimary
+							row := ui.CheckboxBase(swpMapSig(sel, name)).Key("combo-"+short+"-"+name).Label(it.a11y).Style(swpWFill, s.Align(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedY, in.NestedY), s.Radius(rowR), s.Background(pick(on, clr.AccentSelection, s.Transparent)), s.Hover(s.Background(pick(on, clr.AccentSelection, clr.SurfaceHover))), s.Pressed(s.Background(clr.SurfacePressed)))
 							txF := func() { txt = swpTxt(name, t.Type.Caption, w, fg, false, swpGrow1L).TruncateMiddle() }
 							row.Children(swpDo(func() { swpCheckBox(on, 15, 11, cbR) }, it.leading, txF, it.trailing))
-							tooltipOnParentIfTruncated(row, txt, name, t.Type.Caption, pick(on, 700, 400))
+							tooltipOnParentIfTruncated(row, txt, name, t.Type.Caption, pick(on, 600, 400))
 						}
 					}
 					emitIf(matched == 0, func() { studioSelectNoMatch(q, len(items)) })
-				}).Style(s.PaddingEnd(max(in.ControlY, scrollbarGutter)))
+				}).Style(s.PaddingTop(in.ControlY), s.PaddingBottom(in.ControlY), s.PaddingStart(in.ControlY), s.PaddingEnd(max(in.ControlY, scrollbarGutter)))
 			})
 		})
 	}
-	swpCol(cardKey, swpDo(hdr, tb, list), fillMin0, s.Gap(rel.Tight)).Role(ui.RoleGroup).Label(title)
+	body := func() {
+		swpCol(cardKey+"-body", swpDo(searchBar, list), fillMin0, s.Height(228), s.Overflow(s.Clip), s.Background(clr.Surface))
+	}
+	bdr := pick(currentPreferences().HighContrast, clr.BorderStrong, clr.BorderSubtle)
+	swpCol(cardKey, swpDo(hdr, swpDiv, body), fillMin0, s.Gap(0), s.Radius(panelR), border1(bdr), s.Overflow(s.Clip)).Role(ui.RoleGroup).Label(title)
 	return picked
 }
 func swpRenderAxisSection(kp, title string, leading func(), fam string, values swpValMap, custom swpCustMap, model swpMA, hasModel bool) {

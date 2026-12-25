@@ -1254,7 +1254,8 @@ func refreshIconButton(label string, active bool) ui.Element {
 }
 func headerHeading(title string) ui.Element {
 	t := design.TokensOf()
-	el := txtOf(title, t.Type.HeaderTitle, t.Color.FgPrimary, s.FontWeight(600), singleMin0).Role(ui.RoleHeading).Level(1).TruncateMiddle()
+	el := txtOf(title, t.Type.HeaderTitle, t.Color.FgPrimary, s.FontWeight(600), singleMin0,
+		styleIf(containsCJK(title), s.Translate(0, -1))).Role(ui.RoleHeading).Level(1).TruncateMiddle()
 	tipTrunc(el, title, t.Type.HeaderTitle, true)
 	return el
 }

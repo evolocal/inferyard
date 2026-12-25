@@ -133,16 +133,22 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 				}, maxFill, style.Wrap(true))
 			}, fillMin0, style.Wrap(true))
 			collapseReveal("overview-hw-details-"+nodeID, expanded, 0, func() {
-				keyCol("overview-hw-details-inner-"+nodeID, t.Space.Rel.Tight, func() { s.renderOverviewHardwareDetails(isRemote, snapshot, remoteHW, parseErr) }, style.Padding(t.Space.Inset.NestedX, 0, 0, 0), sizeHeightTransition())
+				keyCol("overview-hw-details-inner-"+nodeID, t.Space.Rel.Group, func() {
+					cardDivider()
+					s.renderOverviewHardwareDetails(isRemote, snapshot, remoteHW, parseErr)
+				}, style.Padding(t.Space.Rel.Group, 0, 0, 0), sizeHeightTransition())
 			})
 		})
 	})
 }
 func (s *viewState) renderOverviewHardwareDetails(isRemote bool, snapshot, remoteHW deviceObject, parseErr error) {
-	wellInnerW := max(float32(200), estimatedContentWidth()-design.TokensOf().Space.Rel.Section*2-2)
+	t := design.TokensOf()
+	wellInnerW := max(float32(200), estimatedContentWidth()-t.Space.Rel.Section*2-2)
 	renderWell := func(hw deviceObject, suffix string) {
-		ui.Column().Style(wFill).Children(func() { withContainerWidthHint(wellInnerW, func() { deviceHardwareSpecGrid(hw) }) })
-		s.renderProcessInterferenceNotice("overview-hw-interference-"+suffix, true, snapshot, deviceDetailInterferenceMaxShown, false)
+		ui.Column().Style(wFill, style.Gap(t.Space.Rel.Group)).Children(func() {
+			withContainerWidthHint(wellInnerW, func() { deviceHardwareSpecGrid(hw) })
+			s.renderProcessInterferenceNotice("overview-hw-interference-"+suffix, true, snapshot, deviceDetailInterferenceMaxShown, false)
+		})
 	}
 	if isRemote {
 		emitIf(len(remoteHW) > 0 && parseErr == nil, func() { renderWell(remoteHW, "remote") })

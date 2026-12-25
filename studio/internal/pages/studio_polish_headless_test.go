@@ -1,0 +1,253 @@
+package pages
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"inferyard/internal/platforms"
+	"inferyard/internal/tuning"
+	"inferyard/studio/internal/core"
+	sidebar "inferyard/studio/internal/design/shell"
+	"inferyard/studio/internal/l10n"
+)
+
+const polishM4Snapshot = `{
+	"hardware": {
+		"os": "darwin",
+		"architecture": "arm64",
+		"cpu_model": "Apple M4",
+		"logical_cpus": 10,
+		"physical_cpus": 10,
+		"memory_total_bytes": 17179869184,
+		"memory_available_bytes": 4144644096,
+		"disk_free_bytes": 44936095334,
+		"apple_silicon": true,
+		"unified_memory": true,
+		"ac_online": true,
+		"gpu": {
+			"vendor": "apple",
+			"backend": "metal",
+			"devices": [{
+				"name": "Apple M4",
+				"cores": 10,
+				"metal_supported": true,
+				"memory_kind": "shared_host"
+			}]
+		}
+	},
+	"process_interference": {
+		"status": "detected",
+		"total_matched": 4,
+		"processes": [
+			{"name": "Microsoft Edge", "pids": [101], "reasons": ["high_memory"], "rss_bytes": 1148903751, "closable": true, "targets": [{"pid": 101, "start_ticks": 1}]},
+			{"name": "Lody Nightly", "pids": [102], "reasons": ["high_memory"], "rss_bytes": 768606208, "closable": true, "targets": [{"pid": 102, "start_ticks": 2}]},
+			{"name": "Lark", "pids": [103], "reasons": ["high_memory"], "rss_bytes": 668991488, "closable": true, "targets": [{"pid": 103, "start_ticks": 3}]},
+			{"name": "Grok Bot", "pids": [104], "reasons": ["high_memory"], "rss_bytes": 614465536, "closable": true, "targets": [{"pid": 104, "start_ticks": 4}]}
+		]
+	}
+}`
+
+func TestStudioStylePolishHeadless(t *testing.T) {
+	t.Run("shell_header_without_left_brand_and_hardware_details_card", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		s := readyState("overview")
+		s.device = core.DeviceResponse{Snapshot: json.RawMessage(polishM4Snapshot)}
+		s.closeInterferenceProcessFn = func(context.Context, platforms.ProcessCloseRequest) (platforms.ProcessCloseResult, *core.ApiError) {
+			return platforms.ProcessCloseResult{}, nil
+		}
+		s.registry = core.Registry{
+			Engines: []core.EngineAsset{
+				{Name: "llama.cpp · PrismML · b12397", Family: "llama-cpp", Backend: "metal"},
+				{Name: "llama.cpp · PrismML · b12368", Family: "llama-cpp", Backend: "metal"},
+				{Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Backend: "metal"},
+			},
+			Models: []core.ModelAsset{
+				{Name: "Qwen3-0.6B-4bit", Format: "directory", QuantFormat: "mlx", Available: true, SizeBytes: ptr(int64(351 << 20))},
+				{Name: "SmolLM2-135M-Instruct-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(105 << 20))},
+				{Name: "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(5991 << 20))},
+				{Name: "qwen2.5-0.5b-instruct-q4_k_m.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(420 << 20))},
+				{Name: "Qwen3-0.6B-Q8_0.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(640 << 20))},
+				{Name: "Qwen3-4B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(2500 << 20))},
+			},
+		}
+		s.nodes.snapshots = []core.NodeSnapshot{
+			{
+				Record: core.NodeRecord{
+					NodeID: core.LocalNodeID, DisplayName: core.LocalNodeID,
+					OS: "darwin", Arch: "arm64", HardwareSummary: "Apple M4 · 16GB RAM",
+				},
+				Online:         true,
+				DeviceSnapshot: s.device,
+			},
+		}
+		s.overviewHwExpanded = true
+
+		var view func()
+		s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+		tt := ui.NewTesterWith(view, 1120, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		defer tt.Close()
+		tt.Frame()
+		advanceSettle(tt, time.Second)
+
+		// 1. Left-top "InferYard Studio" brand title must be removed.
+		requireNoTexts(t, tt, tr("app.name"))
+
+		// 2. Overview title and fold button share aligned header line.
+		toggleR := requireFind(t, tt, tr("common.shell.toggle_sidebar"))
+		titleAcc := requireRole(t, tt, ui.RoleHeading, tr("nav.overview"))
+		toggleMid := toggleR.Y + toggleR.H/2
+		titleMid := titleAcc.Bounds.Y + titleAcc.Bounds.H/2
+		t1Must(t, math.Abs(float64(titleMid-toggleMid)) <= 1.5, "overview heading center %.1f misaligned with toggle center %.1f", titleMid, toggleMid)
+
+		// 3. Hardware details card renders all key specs cleanly.
+		requireTexts(t, tt,
+			tr("device.hardware.cpu"), tr("common.memory"), "GPU",
+			tr("device.hardware.disk_free"), tr("device.hardware.architecture"),
+			tr("device.hardware.physical_cores"), tr("device.hardware.power"),
+			"Microsoft Edge", "Lody Nightly",
+		)
+		dumpVisualPNG(t, tt, "01_overview_hw_expanded_zh.png")
+
+		// Also verify collapsed sidebar alignment.
+		s.shell.SetLeftExpanded(false)
+		advanceSettle(tt, time.Second)
+		dumpVisualPNG(t, tt, "02_overview_collapsed_zh.png")
+
+		// 6a. Connected machines popover (single local machine).
+		s.shell.SetLeftExpanded(true)
+		advanceSettle(tt, time.Second)
+		s.nodes.switcherOpen = true
+		s.notify()
+		advanceSettle(tt, time.Second)
+		dumpVisualPNG(t, tt, "03_nodes_popover_single_zh.png")
+
+		// Verify row action icons are vertically centered with the machine row.
+		chkR := requireFind(t, tt, tr("nodes.action.check")+" · "+tr("nodes.role.local"))
+		cfgR := requireFind(t, tt, tr("nodes.action.config")+" · "+tr("nodes.role.local"))
+		t1Must(t, math.Abs(float64((chkR.Y+chkR.H/2)-(cfgR.Y+cfgR.H/2))) <= 0.5, "action buttons not vertically aligned: check=%+v config=%+v", chkR, cfgR)
+
+		// 6b. Connected machines popover (multi-machine: online + offline + outdated).
+		lat := 12
+		lastSeen := time.Now().Add(-15 * time.Minute)
+		s.nodes.snapshots = append(s.nodes.snapshots,
+			core.NodeSnapshot{
+				Record:    core.NodeRecord{NodeID: "win-4090", DisplayName: "Win-RTX4090", OS: "windows", Arch: "amd64", HardwareSummary: "NVIDIA RTX 4090 · 24GB VRAM", CLIVersion: "0.0.1"},
+				Online:    true,
+				LatencyMS: &lat,
+			},
+			core.NodeSnapshot{
+				Record: core.NodeRecord{NodeID: "linux-h100", DisplayName: "Lab-H100", OS: "linux", Arch: "amd64", HardwareSummary: "2× NVIDIA H100 · 160GB VRAM", LastSeenAt: &lastSeen},
+				Online: false,
+			},
+		)
+		s.notify()
+		advanceSettle(tt, time.Second)
+		dumpVisualPNG(t, tt, "04_nodes_popover_multi_zh.png")
+	})
+
+	t.Run("tune_combo_aligned_cards_and_tuning_depth_no_clipping", func(t *testing.T) {
+		seedOpt := func(dark bool) *viewState {
+			s := readyState("optimize")
+			s.uiWorkspace = workspaceBenchmark
+			s.themeMode = pick(dark, core.ThemeDark, core.ThemeLight)
+			s.appliedThemeMode = s.themeMode
+			s.registry = core.Registry{
+				Engines: []core.EngineAsset{
+					{Name: "llama.cpp · PrismML · b12397", Family: "llama-cpp", Backend: "metal", Path: "/engines/llama1"},
+					{Name: "llama.cpp · PrismML · b12368", Family: "llama-cpp", Backend: "metal", Path: "/engines/llama2"},
+					{Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Backend: "metal", Path: "/engines/mlx"},
+				},
+				Models: []core.ModelAsset{
+					{Name: "Qwen3-0.6B-4bit", Format: "directory", QuantFormat: "mlx", Available: true, SizeBytes: ptr(int64(351 << 20))},
+					{Name: "SmolLM2-135M-Instruct-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(105 << 20))},
+					{Name: "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(5991 << 20))},
+					{Name: "qwen2.5-0.5b-instruct-q4_k_m.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(420 << 20))},
+					{Name: "Qwen3-0.6B-Q8_0.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(640 << 20))},
+					{Name: "Qwen3-4B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(2500 << 20))},
+				},
+			}
+			s.checks = core.EngineCheckOverview{
+				Engines: map[string]core.EngineEligibility{
+					"llama.cpp · PrismML · b12397": {State: core.EngineCheckEligible},
+					"llama.cpp · PrismML · b12368": {State: core.EngineCheckEligible},
+					"mlx-lm · 0.32.2":              {State: core.EngineCheckEligible},
+				},
+			}
+			s.engine = "llama.cpp · PrismML · b12397"
+			s.model = "Qwen3-0.6B-Q8_0.gguf"
+			s.sweepState().mode = sweepModeCombo
+			s.sweepState().combo.init()
+			s.sweepState().combo.engines["llama.cpp · PrismML · b12397"] = true
+			s.sweepState().combo.models["Qwen3-0.6B-4bit"] = true
+			est := 8.0
+			s.strataTuneState().planFn = func(_ context.Context, _, _ string, _ int64, opts tuning.StrataTuneOptions) (tuning.StrataTunePlan, *core.ApiError) {
+				return tuning.StrataTunePlan{
+					Supported: true, Mode: opts.Mode, Use: opts.Use, Goal: opts.Goal, EstimatedMinutes: &est,
+					Try: []tuning.StrataTunePlanArm{
+						{Name: "flash_attn_on", Description: "Flash Attention", AnswerClass: "exact"},
+						{Name: "batch_2048", Description: "Batch 2048", AnswerClass: "exact"},
+					},
+				}, nil
+			}
+			return s
+		}
+
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		s := seedOpt(false)
+		var view func()
+		s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+		tt := ui.NewTesterWith(view, 1120, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		defer tt.Close()
+		tt.Frame()
+		advanceSettle(tt, time.Second)
+
+		// 4. Dual picker cards ("候选引擎" with 3 items vs "候选模型" with 6 items + search) must align top and bottom.
+		requireTexts(t, tt, "llama.cpp · PrismML · b12397", "mlx-lm · 0.32.2", "Qwen3-0.6B-4bit")
+		engGrp := requireRole(t, tt, ui.RoleGroup, tr("sweep.combo.engines"))
+		mdlGrp := requireRole(t, tt, ui.RoleGroup, tr("sweep.combo.models"))
+		t1Must(t, math.Abs(float64(engGrp.Bounds.Y-mdlGrp.Bounds.Y)) <= 0.5,
+			"combo picker top misaligned: engines.Y=%.1f models.Y=%.1f", engGrp.Bounds.Y, mdlGrp.Bounds.Y)
+		t1Must(t, math.Abs(float64((engGrp.Bounds.Y+engGrp.Bounds.H)-(mdlGrp.Bounds.Y+mdlGrp.Bounds.H))) <= 0.5,
+			"combo picker bottom misaligned: engines.Bottom=%.1f models.Bottom=%.1f",
+			engGrp.Bounds.Y+engGrp.Bounds.H, mdlGrp.Bounds.Y+mdlGrp.Bounds.H)
+		dumpVisualPNG(t, tt, "05_optimize_combo_aligned_zh.png")
+
+		// 5. Auto-tune "调优深度" segmented control must render completely with zero horizontal overflow arrow.
+		s.sweepState().mode = sweepModeParams
+		s.notify()
+		advanceSettle(tt, time.Second)
+
+		requireTexts(t, tt, tr("sweep.strata.mode.quick"), tr("sweep.strata.mode.thorough"))
+		requireNoRole(t, tt, ui.RoleButton, tr("common.scroll_right"))
+		dumpVisualPNG(t, tt, "06_optimize_tuning_depth_zh.png")
+
+		// Verify English locale also fits without horizontal scroll arrow.
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+		sEn := seedOpt(false)
+		sEn.sweepState().mode = sweepModeParams
+		var viewEn func()
+		sEn.shell, viewEn = sidebar.NewHeadless(sEn.shellOptions("InferYard Studio"))
+		ttEn := ui.NewTesterWith(viewEn, 1120, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		defer ttEn.Close()
+		ttEn.Frame()
+		advanceSettle(ttEn, time.Second)
+		requireTexts(t, ttEn, tr("sweep.strata.mode.quick"), tr("sweep.strata.mode.thorough"))
+		requireNoRole(t, ttEn, ui.RoleButton, tr("common.scroll_right"))
+		dumpVisualPNG(t, ttEn, "07_optimize_tuning_depth_en.png")
+
+		// Verify Dark mode rendering cleanly on fresh shell.
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		sDark := seedOpt(true)
+		var viewDark func()
+		sDark.shell, viewDark = sidebar.NewHeadless(sDark.shellOptions("InferYard Studio"))
+		ttDark := ui.NewTesterWith(viewDark, 1120, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		defer ttDark.Close()
+		ttDark.Frame()
+		advanceSettle(ttDark, time.Second)
+		dumpVisualPNG(t, ttDark, "08_optimize_combo_dark_zh.png")
+	})
+}

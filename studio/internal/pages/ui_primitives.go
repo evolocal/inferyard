@@ -189,6 +189,14 @@ func bodyTxt(s string, fg style.Color, a ...style.Attr) ui.Element {
 func shellTxt(s string, fg style.Color, a ...style.Attr) ui.Element {
 	return txtOf(s, design.TokensOf().Type.ShellLabel, fg, a...)
 }
+func containsCJK(str string) bool {
+	for _, r := range str {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
+}
 func txtOf(s string, sz float32, fg style.Color, a ...style.Attr) ui.Element {
 	return ui.Text(s).Style(append([]style.Attr{style.FontSize(sz), style.TextColor(fg)}, a...)...)
 }

@@ -605,7 +605,7 @@ func (s *Shell) build() {
 							style.Position(style.Absolute), style.Top(toggleTop), style.InsetStart(topBarStart),
 							style.Width(topBarW), style.Height(ControlHeight),
 							style.Align(style.Center), style.Gap(6), style.Overflow(style.Clip),
-						).Children(func() {
+						).DragWindow().Children(func() {
 							if s.options.LeftBrand != nil {
 								ui.Row().Key("left-brand").Style(
 									style.Grow(1), style.MinWidth(0), style.Height(ControlHeight),
@@ -640,10 +640,11 @@ func (s *Shell) build() {
 		)
 		pageCard.Children(func() {
 			// Card top bar aligned with the persistent fold button line.
+			// Compensate for pageCard's 1px top border so inner content shares toggleBtn's exact center.
 			ui.Row().Key("card-header").Style(
-				style.Width(style.Fill), style.Height(CardHeaderHeight), style.NoShrink(true),
+				style.Width(style.Fill), style.Height(func() float32 { return CardHeaderHeight() - 1 }), style.NoShrink(true),
 				style.Align(style.Center),
-				style.PaddingTop(InsetGap), style.PaddingBottom(InsetGap),
+				style.PaddingTop(InsetGap-1), style.PaddingBottom(InsetGap),
 				style.PaddingStart(func() float32 {
 					pagePad := design.TokensOf().Space.Inset.Page
 					clearEnd := toggleStart() + ControlHeight + InsetGap - curCardStart()
