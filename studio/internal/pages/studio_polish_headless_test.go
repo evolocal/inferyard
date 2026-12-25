@@ -13,6 +13,7 @@ import (
 	"inferyard/studio/internal/core"
 	sidebar "inferyard/studio/internal/design/shell"
 	"inferyard/studio/internal/l10n"
+	"inferyard/studio/internal/remote"
 )
 
 const polishM4Snapshot = `{
@@ -342,5 +343,94 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		requireNoRole(t, tt, ui.RoleButton, "下载设置")
 		requireNoRole(t, tt, ui.RoleButton, "Download Settings")
 		dumpVisualPNG(t, tt, "12_engines_header_clean_zh.png")
+	})
+
+	t.Run("chat_header_actions_stay_inside_card_with_docked_history_pane", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		for _, tc := range []struct {
+			w   float32
+			png string
+		}{
+			{1120, "13_chat_docked_history_1120_zh.png"},
+			{960, "14_chat_docked_history_960_zh.png"},
+		} {
+			s := readyState("chat")
+			s.managedServices = []core.EngineState{{
+				ServiceID: "svc-demo", ModelName: "Demo-Small-Q4_K_M.gguf",
+				EngineName: "llama-cpp-fake · llama-server", Family: "llama-cpp",
+				State: "running", Port: 18080, ContextSize: 32768,
+			}}
+			s.engineState = s.managedServices[0]
+			s.chat.sessions = []core.ChatSession{{ID: "sess-1", Title: "Seeded UI Chat", TargetID: "svc-svc-demo"}}
+			s.chat.historyOpen = true
+
+			var view func()
+			s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+			tt := ui.NewTesterWith(view, tc.w, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			defer tt.Close()
+			tt.Frame()
+			advanceSettle(tt, time.Second)
+
+			t1Must(t, s.shell.SecondPaneDocked() && !s.shell.LeftExpanded(), "width=%.0f expected docked history pane with auto-folded sidebar", tc.w)
+			cardRight := tc.w - sidebar.InsetGap - s.shell.SecondPaneWidth() - sidebar.InsetGap
+			// Header "新对话" button (first match in DOM order) must stay strictly inside pageCard and never collide with docked pane.
+			newChatR := requireFind(t, tt, tr("chat.action.new_chat"))
+			t1Must(t, newChatR.W > 0 && newChatR.H > 0, "width=%.0f empty header New Chat bounds: %+v", tc.w, newChatR)
+			t1Must(t, newChatR.X+newChatR.W <= cardRight-16,
+				"width=%.0f header New Chat overflows pageCard right edge %.1f: %+v", tc.w, cardRight, newChatR)
+			dumpVisualPNG(t, tt, tc.png)
+
+			// Clicking the unclipped header New Chat button must close the History drawer and restore the sidebar.
+			click(t, tt, tr("chat.action.new_chat"))
+			advanceSettle(tt, time.Second)
+			t1Must(t, !s.chat.historyOpen && s.shell.LeftExpanded(),
+				"width=%.0f clicking header New Chat should close history drawer and restore sidebar (historyOpen=%v leftExpanded=%v)",
+				tc.w, s.chat.historyOpen, s.shell.LeftExpanded())
+		}
+	})
+
+	t.Run("sidebar_footer_all_six_icons_fit_without_scroll_overflow", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		s := readyState("services")
+		s.device = core.DeviceResponse{Snapshot: json.RawMessage(polishM4Snapshot)}
+		s.nodes.snapshots = []core.NodeSnapshot{
+			{
+				Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: core.LocalNodeID, OS: "darwin", Arch: "arm64", HardwareSummary: "Apple M4 · 16GB RAM"},
+				Online: true, DeviceSnapshot: s.device,
+			},
+			{
+				Record:   core.NodeRecord{NodeID: "remote-1", DisplayName: "Loopback Mac", OS: "darwin", Arch: "arm64", HardwareSummary: "Apple M4 · 16GB RAM"},
+				Online:   true,
+				Services: []core.EngineState{{ServiceID: "svc-r1", ModelName: "Demo-Small-Q4_K_M.gguf", EngineName: "llama.cpp", Family: "llama-cpp", State: "running", Port: 18001}},
+			},
+		}
+		s.nodes.activeID = "remote-1"
+		s.nodes.tunnels = []remote.TunnelInfo{{
+			TunnelID: "tun-1", NodeID: "remote-1", NodeName: "Loopback Mac",
+			ServiceID: "svc-r1", ModelName: "Demo-Small-Q4_K_M.gguf",
+			RemotePort: 18001, LocalPort: 18001, LocalURL: "http://127.0.0.1:18001",
+		}}
+
+		var view func()
+		s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+		tt := ui.NewTesterWith(view, 1120, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		defer tt.Close()
+		tt.Frame()
+		advanceSettle(tt, time.Second)
+
+		// All 3 status buttons (Hardware + Service + Tunnel) + 3 trailing icons must fit at default 240px width with no scroll arrow.
+		requireNoRole(t, tt, ui.RoleButton, tr("common.scroll_right"))
+		tunLbl := trf("nodes.tunnels.status", "count", 1)
+		tunR := requireFind(t, tt, tunLbl)
+		fbR := requireFind(t, tt, tr("feedback.action.sidebar"))
+		t1Must(t, tunR.W > 0 && tunR.H > 0 && tunR.X+tunR.W <= fbR.X,
+			"tunnel footer button (%+v) overlaps or overflows trailing feedback button (%+v)", tunR, fbR)
+		dumpVisualPNG(t, tt, "15_sidebar_footer_tunnel_240_zh.png")
+
+		// Clicking the tunnel footer button directly must open the Port Tunnels popover.
+		click(t, tt, tunLbl)
+		advanceSettle(tt, time.Second)
+		t1Must(t, s.nodes.tunnelsOpen, "clicking tunnel footer button should open Port Tunnels popover")
+		requireTexts(t, tt, tr("nodes.tunnels.title"))
 	})
 }

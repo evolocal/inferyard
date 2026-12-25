@@ -153,6 +153,7 @@ final class FullSurfaceUITests: StudioUITestCase {
             if !btn.isHittable { self.dismissFloatingNotificationsIfPresent() }
             return btn.isHittable
         }) else { return false }
+        waitForElementFrameToSettle(btn)
         btn.click()
         return true
     }
@@ -170,6 +171,7 @@ final class FullSurfaceUITests: StudioUITestCase {
             if !target.isHittable { self.dismissFloatingNotificationsIfPresent() }
             return target.isHittable
         }
+        waitForElementFrameToSettle(target)
         target.click()
     }
 

@@ -25,11 +25,10 @@ import (
 )
 
 const (
-	workspaceInference            = "inference"
-	workspaceBenchmark            = "benchmark"
-	sidebarFooterIconSize float32 = sidebar.ControlHeight
-	settingsTabGeneral            = 0
-	settingsTabAbout              = 1
+	workspaceInference = "inference"
+	workspaceBenchmark = "benchmark"
+	settingsTabGeneral = 0
+	settingsTabAbout   = 1
 )
 
 func (s *viewState) sidebarRowHeight() float32 {
@@ -37,6 +36,24 @@ func (s *viewState) sidebarRowHeight() float32 {
 		return sidebar.MobileControlHeight
 	}
 	return sidebar.ControlHeight
+}
+func (s *viewState) sidebarFooterButtonSize() float32 {
+	if s.shell != nil && s.shell.IsMobile() {
+		return sidebar.MobileControlHeight
+	}
+	return design.TokensOf().Control.SM
+}
+func (s *viewState) sidebarFooterButtonRadius() float32 {
+	if s.shell != nil && s.shell.IsMobile() {
+		return sidebar.InsetControlRadius
+	}
+	return design.TokensOf().Radius.Control
+}
+func (s *viewState) sidebarFooterIconGlyphSize() float32 {
+	if s.shell != nil && s.shell.IsMobile() {
+		return sidebar.ControlIconSize
+	}
+	return 16
 }
 
 type navItem struct {
@@ -395,14 +412,14 @@ func (s *viewState) sidebarFooterBar() {
 	}, wFill, style.PaddingStart(sidebar.SidebarOuterPad), style.PaddingEnd(sidebar.SidebarOuterPad)).Key("sidebar-footer-bar")
 }
 func (s *viewState) sidebarFooterIconBtn(key, label string, icon func() *ui.SVG, active bool, onClick func()) {
-	t, sz := design.TokensOf(), s.sidebarRowHeight()
+	t, sz, rad, glyph := design.TokensOf(), s.sidebarFooterButtonSize(), s.sidebarFooterButtonRadius(), s.sidebarFooterIconGlyphSize()
 	fg := pick(active, t.Color.Accent, t.Color.FgSecondary)
-	btn := ui.Box().Key(key).FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(sidebar.InsetControlRadius), centerXY, noShrink, sidebarRowSurfaceStyle(active), style.Y(0), style.Pressed(style.Y(1)), style.Disabled(style.Y(0)), design.ButtonTransition(true)).Role(ui.RoleButton).Focusable().Label(label)
+	btn := ui.Box().Key(key).FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(rad), centerXY, noShrink, sidebarRowSurfaceStyle(active), style.Y(0), style.Pressed(style.Y(1)), style.Disabled(style.Y(0)), design.ButtonTransition(true)).Role(ui.RoleButton).Focusable().Label(label)
 	if active {
 		btn.AccessSelected(true).Current(ui.CurrentPage)
 	}
 	guardElementPress(btn)
-	btn.OnClick(s.withNotify(onClick)).Children(func() { remixicon.IconWithHover(icon, sidebar.ControlIconSize, fg, pick(active, fg, t.Color.FgPrimary), btn) })
+	btn.OnClick(s.withNotify(onClick)).Children(func() { remixicon.IconWithHover(icon, glyph, fg, pick(active, fg, t.Color.FgPrimary), btn) })
 	design.Tooltip(btn, label)
 }
 func (s *viewState) sidebarSettingsIcon() {
@@ -717,13 +734,17 @@ type pageHeaderSpec struct {
 
 func (s *viewState) shellContentTitle(trailingMeta func()) {
 	defer s.bindFrameViewState()()
-	spec, t, collapsed := s.activePageHeader(), design.TokensOf(), s.shell != nil && !s.shell.LeftExpanded()
+	t := design.TokensOf()
+	if areaW := s.shellContentAreaWidth(); areaW > 0 {
+		setContentWidthHint(max(float32(280), areaW-t.Space.Inset.Page*2))
+	}
+	spec, collapsed := s.activePageHeader(), s.shell != nil && !s.shell.LeftExpanded()
 	sidePad := max(float32(0), t.Space.Inset.Page-t.Space.Inset.Surface)
 	padAttr := style.Padding(0)
 	if s.shell == nil {
 		padAttr = style.Padding(0, sidePad, 0, sidePad)
 	}
-	row := ui.Row().Key("content-title-bar").Lang(uiLang()).Style(wFill, style.Height(style.Fill), style.Align(style.Center), padAttr, style.Gap(t.Space.Rel.Tight))
+	row := ui.Row().Key("content-title-bar").Lang(uiLang()).Style(wFill, style.MinWidth(0), style.Shrink(1), style.Height(style.Fill), style.Align(style.Center), padAttr, style.Gap(t.Space.Rel.Tight))
 	compactHeader := compactForWidth(containerWidth(row, max(float32(280), s.shellContentAreaWidth()-t.Space.Inset.Page*2)), 560)
 	design.TooltipGroup(row, func() {
 		rowOf(t.Space.Rel.Tight, func() {
@@ -1198,11 +1219,11 @@ func (s *viewState) sidebarDownloadRow() {
 	})
 }
 func (s *viewState) sidebarStatusRow(sp sidebarStatusSpec) {
-	t, theme, scale, sz := design.TokensOf(), currentTheme(), design.StateScale(sp.kind), s.sidebarRowHeight()
+	t, theme, scale, sz, rad := design.TokensOf(), currentTheme(), design.StateScale(sp.kind), s.sidebarFooterButtonSize(), s.sidebarFooterButtonRadius()
 	aria, tip, isOpen := cmp.Or(sp.ariaLabel, sp.label), cmp.Or(sp.label, sp.ariaLabel), sp.open != nil && *sp.open
 	hoverBg := t.Color.Surface.Mix(t.Color.Canvas, 0.5)
 	pressedBg := t.Color.Surface.Mix(t.Color.Canvas, 0.25)
-	anchor := ui.Box().Key(sp.key).Group().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(sidebar.InsetControlRadius), centerXY, noShrink,
+	anchor := ui.Box().Key(sp.key).Group().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(rad), centerXY, noShrink,
 		style.Background(style.Transparent), style.Y(0),
 		style.Pressed(style.Background(pressedBg), style.Y(1)),
 		style.Disabled(style.Y(0)),
@@ -1249,17 +1270,17 @@ func (s *viewState) notificationBell(maxCanvasWidth float32) {
 	unread := s.visibleAttentionUnreadCount()
 	label := pick(unread > 0, trf("notif.bell_unread", "count", unread), tr("notif.title"))
 	ui.Column().Key("notification-bell").Style(noShrink).Children(func() {
-		sz := s.sidebarRowHeight()
+		sz, rad, glyph := s.sidebarFooterButtonSize(), s.sidebarFooterButtonRadius(), s.sidebarFooterIconGlyphSize()
 		hoverBg, pressedBg := t.Color.Surface.Mix(t.Color.Canvas, 0.5), t.Color.Surface.Mix(t.Color.Canvas, 0.25)
 		restFg := pick(unread > 0 || nc.bellOpen, t.Color.FgPrimary, t.Color.FgSecondary)
-		anchor := ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(sidebar.InsetControlRadius), centerXY,
+		anchor := ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(rad), centerXY,
 			style.Background(style.Transparent), style.Y(0),
 			style.Hover(style.Background(hoverBg)), style.Pressed(style.Background(pressedBg), style.Y(1)), style.Disabled(style.Y(0)),
 			styleIf(nc.bellOpen, style.Background(t.Color.Surface)),
 			design.ButtonTransition(true)).Label(label)
 		guardElementPress(anchor)
 		anchor.Children(func() {
-			remixicon.IconWithHover(remixicon.Bell, sidebar.ControlIconSize, restFg, t.Color.FgPrimary, anchor)
+			remixicon.IconWithHover(remixicon.Bell, glyph, restFg, t.Color.FgPrimary, anchor)
 			emitIf(unread > 0, func() {
 				sidebarCornerBadge(pick(unread > 99, "99+", fmt.Sprintf("%d", unread)), firstColor(design.PaletteFor(theme.Dark).Buttons.DangerSolid, t.Color.Danger.Solid), true)
 			})

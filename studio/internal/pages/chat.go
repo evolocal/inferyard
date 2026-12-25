@@ -374,7 +374,7 @@ func (v *viewState) renderChatHeaderModelPicker(targets []chatTarget, target *ch
 	if len(targets) > 0 && target != nil {
 		ch, curLbl, pLbl := &v.chat, target.displayLabel(), tr("chat.target.label")
 		t, clr, in, rel := swpTok()
-		maxW := max(float32(160), min(float32(380), estimatedContentWidth()*0.42))
+		maxW := max(float32(120), min(float32(340), estimatedContentWidth()*0.36))
 		bindSignal(&ch.selectedTargetID, true, func(next string) {
 			ch.selectedTargetID = next
 			if sess := v.activeChatSession(); sess != nil {
@@ -383,7 +383,7 @@ func (v *viewState) renderChatHeaderModelPicker(targets []chatTarget, target *ch
 			}
 		})
 		sel, trigTxt := studioSelect(&ch.selectedTargetID), ui.Element{}
-		sel.Trigger.Key("chat-target-picker").Style(s.MinHeight(t.Control.SM), swpMin0, s.MaxWidth(maxW), s.Padding(in.ControlY, t.Space.Scale.S7, in.ControlY, in.ControlX), s.Radius(t.Radius.Control), siblingPositionTransition()).Label(pLbl).Value(curLbl).Children(func() { trigTxt = capTxt(curLbl, clr.FgPrimary, swpGrow1L).TruncateMiddle() })
+		sel.Trigger.Key("chat-target-picker").Style(s.MinHeight(t.Control.SM), s.Shrink(1), swpMin0, s.MaxWidth(maxW), s.Padding(in.ControlY, t.Space.Scale.S7, in.ControlY, in.ControlX), s.Radius(t.Radius.Control), siblingPositionTransition()).Label(pLbl).Value(curLbl).Children(func() { trigTxt = capTxt(curLbl, clr.FgPrimary, swpGrow1L).TruncateMiddle() })
 		tooltipOnParentIfTruncated(sel.Trigger, trigTxt, curLbl, t.Type.Caption, 400)
 		sel.Popup(func(panel ui.Element) {
 			panel.Style(selectPopupWidthAttrs(sel.Trigger, min(maxW, 240), 420))

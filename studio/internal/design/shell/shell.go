@@ -658,8 +658,8 @@ func (s *Shell) build() {
 			// Card top bar aligned with the persistent fold button line.
 			// Compensate for pageCard's 1px top border so inner content shares toggleBtn's exact center.
 			ui.Row().Key("card-header").Style(
-				style.Width(style.Fill), style.Height(func() float32 { return CardHeaderHeight() - 1 }), style.NoShrink(true),
-				style.Align(style.Center),
+				style.Width(style.Fill), style.MinWidth(0), style.Height(func() float32 { return CardHeaderHeight() - 1 }), style.NoShrink(true),
+				style.Align(style.Center), style.Overflow(style.Clip),
 				style.PaddingTop(InsetGap-1), style.PaddingBottom(InsetGap),
 				style.PaddingStart(func() float32 {
 					pagePad := design.TokensOf().Space.Inset.Page
