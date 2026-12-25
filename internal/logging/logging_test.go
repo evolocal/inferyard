@@ -388,3 +388,47 @@ func TestSharedFileReopensAfterPeerRotations(t *testing.T) {
 		t.Fatalf("event after peer rotations lost; active=%q backup=%q", string(cur), string(bak))
 	}
 }
+
+func TestPostRotationWritesAlwaysAppendWithoutClobberingPeer(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "shared.log")
+	l1, c1, err := New(Config{
+		Component:    "rotator",
+		Level:        slog.LevelInfo,
+		Format:       FormatJSON,
+		FilePath:     logPath,
+		MaxFileBytes: 1024,
+	})
+	if err != nil {
+		t.Fatalf("New rotator: %v", err)
+	}
+	defer c1.Close()
+
+	l2, c2, err := New(Config{
+		Component:    "peer",
+		Level:        slog.LevelInfo,
+		Format:       FormatJSON,
+		FilePath:     logPath,
+		MaxFileBytes: 1024,
+	})
+	if err != nil {
+		t.Fatalf("New peer: %v", err)
+	}
+	defer c2.Close()
+
+	// Trigger rotation on l1 so l1 reopens the new generation file.
+	l1.Info("seed", "pad", strings.Repeat("a", 700))
+	l1.Info("trigger_rotate", "pad", strings.Repeat("b", 400))
+
+	// Peer appends to the newly rotated file, then rotator writes again.
+	l2.Info("peer_unique_event")
+	l1.Info("rotator_follow_up")
+
+	cur, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read active log: %v", err)
+	}
+	text := string(cur)
+	if !strings.Contains(text, "peer_unique_event") || !strings.Contains(text, "rotator_follow_up") {
+		t.Fatalf("expected both peer and rotator events intact in active log, got:\n%s", text)
+	}
+}

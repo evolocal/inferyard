@@ -46,7 +46,7 @@ func newRotatingFileWriter(rawPath string, maxBytes int64) (*rotatingFileWriter,
 		return nil, err
 	}
 	defer unlockLogFile(lockFile)
-	if err := w.openLocked(os.O_CREATE | os.O_WRONLY | os.O_APPEND); err != nil {
+	if err := w.openLocked(); err != nil {
 		return nil, err
 	}
 	if runtime.GOOS == "windows" {
@@ -57,11 +57,11 @@ func newRotatingFileWriter(rawPath string, maxBytes int64) (*rotatingFileWriter,
 	return w, nil
 }
 
-func (w *rotatingFileWriter) openLocked(flags int) error {
+func (w *rotatingFileWriter) openLocked() error {
 	if err := rejectSymlinkPath(w.path); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(w.path, flags, 0o600)
+	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return fmt.Errorf("open log file %s: %w", w.path, err)
 	}
@@ -104,7 +104,7 @@ func (w *rotatingFileWriter) syncActiveFileLocked() error {
 	diskInfo, err := os.Lstat(w.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return w.openLocked(os.O_CREATE | os.O_WRONLY | os.O_APPEND)
+			return w.openLocked()
 		}
 		return err
 	}
@@ -115,7 +115,7 @@ func (w *rotatingFileWriter) syncActiveFileLocked() error {
 		return fmt.Errorf("log file path %s is not a regular file", w.path)
 	}
 	if w.file == nil || w.fileInfo == nil || !os.SameFile(diskInfo, w.fileInfo) {
-		return w.openLocked(os.O_CREATE | os.O_WRONLY | os.O_APPEND)
+		return w.openLocked()
 	}
 	w.size = diskInfo.Size()
 	return nil
@@ -166,10 +166,10 @@ func (w *rotatingFileWriter) rotateLocked() error {
 		_ = os.Remove(backup)
 	}
 	if err := os.Rename(w.path, backup); err != nil && !errors.Is(err, os.ErrNotExist) {
-		_ = w.openLocked(os.O_CREATE | os.O_WRONLY | os.O_APPEND)
+		_ = w.openLocked()
 		return fmt.Errorf("rotate log file %s: %w", w.path, err)
 	}
-	return w.openLocked(os.O_CREATE | os.O_WRONLY | os.O_TRUNC)
+	return w.openLocked()
 }
 
 func (w *rotatingFileWriter) Close() error {
