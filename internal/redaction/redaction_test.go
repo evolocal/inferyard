@@ -97,6 +97,11 @@ func TestRedactBoundaryAndLinearTimeEdgeCases(t *testing.T) {
 			"1hf_12345678 ahf_12345678 _hf_12345678 密钥sk-12345678 !ghp_12345678!gho_87654321",
 			"1hf_12345678 ahf_12345678 _*** 密钥*** !***!***",
 		},
+		{
+			"unicode_mc_allows_boundary_while_zwj_zwnj_block",
+			"त्रुटिBearer secret1 त्रुटि--token=secret2 \u200CBearer keep1 \u200D--token=keep2",
+			"त्रुटिBearer *** त्रुटि--token=*** \u200CBearer keep1 \u200D--token=keep2",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

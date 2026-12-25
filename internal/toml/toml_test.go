@@ -551,3 +551,41 @@ func TestDecodeAndEncodeTargetValidation(t *testing.T) {
 		t.Fatal("expected error encoding uint64 overflow")
 	}
 }
+
+func TestUTF8BOMAndNonLeakingScalarErrors(t *testing.T) {
+	var doc map[string]any
+	if _, err := Decode("\uFEFF[section]\nkey = \"val\uFEFFue\"\n", &doc); err != nil {
+		t.Fatalf("Decode with leading UTF-8 BOM failed: %v", err)
+	}
+	sec, ok := doc["section"].(map[string]any)
+	if !ok || sec["key"] != "val\uFEFFue" {
+		t.Fatalf("unexpected BOM decode result: %#v", doc)
+	}
+	if _, err := Decode("\uFEFF\uFEFFa = 1\n", &doc); err == nil {
+		t.Fatal("expected error for double leading BOM")
+	}
+
+	secretCases := []struct {
+		name  string
+		input string
+		leak  string
+	}{
+		{"float_like_secret", "api_key = sk-super-secret-value-12345\n", "sk-super-secret-value-12345"},
+		{"int_like_secret", "api_key = tok-999999-xyz\n", "tok-999999-xyz"},
+		{"hex_like_secret", "api_key = 0xdead-secret-token\n", "secret-token"},
+		{"datetime_like_secret", "api_key = 2026-01-01Xsecret99\n", "secret99"},
+		{"time_like_secret", "api_key = 12:34:56secret99\n", "secret99"},
+	}
+	for _, tc := range secretCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out map[string]any
+			_, err := Decode(tc.input, &out)
+			if err == nil {
+				t.Fatalf("expected parse error for %q", tc.name)
+			}
+			if strings.Contains(err.Error(), tc.leak) {
+				t.Fatalf("parse error leaked raw scalar value: %v", err)
+			}
+		})
+	}
+}

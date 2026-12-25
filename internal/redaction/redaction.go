@@ -20,7 +20,7 @@ const (
 	extractSanitizeLimit = 8192
 	redactedPlaceholder  = "[REDACTED]"
 
-	reWordChar         = `\p{L}\p{Nd}\p{Pc}\p{Mn}\p{Mc}`
+	reWordChar         = `\p{L}\p{Nd}\p{Pc}\p{Mn}\x{200C}\x{200D}`
 	reNotWord          = `[^` + reWordChar + `]`
 	reNotWordOrHyphen  = `[^` + reWordChar + `-]`
 	reSpace            = `[\s\v\p{Z}\x{0085}]`
@@ -45,7 +45,7 @@ func compileBoundaryRule(flags, delimClass, body string, forbidPrev func(rune) b
 }
 
 func isUnicodeWord(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.Is(unicode.Pc, r) || unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Mc, r)
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.Is(unicode.Pc, r) || unicode.Is(unicode.Mn, r) || r == '\u200C' || r == '\u200D'
 }
 
 func isUnicodeWordOrHyphen(r rune) bool {

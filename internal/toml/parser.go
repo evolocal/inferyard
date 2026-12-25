@@ -64,6 +64,7 @@ func parseTOML(src string) (*astTable, error) {
 	if !utf8.ValidString(src) {
 		return nil, fmt.Errorf("toml: invalid UTF-8 input")
 	}
+	src = strings.TrimPrefix(src, "\uFEFF")
 	p := &parser{src: src, line: 1}
 	root := newTable(tableRoot, nil)
 	cur := root
@@ -875,19 +876,19 @@ func (p *parser) parseDateOrDateTime(tok string) (time.Time, error) {
 	}
 	sep := tok[10]
 	if sep != 'T' && sep != 't' && sep != ' ' {
-		return time.Time{}, p.errf("invalid date-time %q", tok)
+		return time.Time{}, p.errf("invalid date-time")
 	}
 	rest := tok[11:]
 	h, m, s, ns, afterTime, err := parseTimePart(rest)
 	if err != nil {
-		return time.Time{}, p.errf("invalid date-time %q: %v", tok, err)
+		return time.Time{}, p.errf("invalid date-time: %v", err)
 	}
 	if afterTime == "" {
 		return time.Date(year, time.Month(month), day, h, m, s, ns, localTZ), nil
 	}
 	loc, err := parseTZOffset(afterTime)
 	if err != nil {
-		return time.Time{}, p.errf("invalid date-time %q: %v", tok, err)
+		return time.Time{}, p.errf("invalid date-time: %v", err)
 	}
 	return time.Date(year, time.Month(month), day, h, m, s, ns, loc), nil
 }
@@ -895,7 +896,7 @@ func (p *parser) parseDateOrDateTime(tok string) (time.Time, error) {
 func (p *parser) parseLocalTime(tok string) (time.Time, error) {
 	h, m, s, ns, rest, err := parseTimePart(tok)
 	if err != nil || rest != "" {
-		return time.Time{}, p.errf("invalid local time %q", tok)
+		return time.Time{}, p.errf("invalid local time")
 	}
 	return time.Date(0, 1, 1, h, m, s, ns, localTZ), nil
 }
@@ -905,11 +906,11 @@ func parseYMD(s string) (int, int, int, error) {
 	m, _ := strconv.Atoi(s[5:7])
 	d, _ := strconv.Atoi(s[8:10])
 	if m < 1 || m > 12 {
-		return 0, 0, 0, fmt.Errorf("month out of range in %q", s)
+		return 0, 0, 0, fmt.Errorf("month out of range")
 	}
 	maxDay := daysInMonth(y, m)
 	if d < 1 || d > maxDay {
-		return 0, 0, 0, fmt.Errorf("day out of range in %q", s)
+		return 0, 0, 0, fmt.Errorf("day out of range")
 	}
 	return y, m, d, nil
 }
@@ -965,12 +966,12 @@ func parseTZOffset(s string) (*time.Location, error) {
 		return time.UTC, nil
 	}
 	if len(s) != 6 || (s[0] != '+' && s[0] != '-') || !isDigit(s[1]) || !isDigit(s[2]) || s[3] != ':' || !isDigit(s[4]) || !isDigit(s[5]) {
-		return nil, fmt.Errorf("malformed timezone offset %q", s)
+		return nil, fmt.Errorf("malformed timezone offset")
 	}
 	oh, _ := strconv.Atoi(s[1:3])
 	om, _ := strconv.Atoi(s[4:6])
 	if oh > 23 || om > 59 {
-		return nil, fmt.Errorf("timezone offset out of range %q", s)
+		return nil, fmt.Errorf("timezone offset out of range")
 	}
 	secs := (oh*60 + om) * 60
 	if s[0] == '-' {
@@ -1015,15 +1016,15 @@ func (p *parser) parseBaseInt(tok string) (int64, error) {
 	case 'b':
 		base, check = 2, isBinDigit
 	default:
-		return 0, p.errf("invalid integer %q", tok)
+		return 0, p.errf("invalid integer")
 	}
 	clean, ok := stripValidatedUnderscores(tok[2:], check)
 	if !ok {
-		return 0, p.errf("invalid integer %q", tok)
+		return 0, p.errf("invalid integer")
 	}
 	v, err := strconv.ParseInt(clean, base, 64)
 	if err != nil {
-		return 0, p.errf("integer out of range %q", tok)
+		return 0, p.errf("integer out of range")
 	}
 	return v, nil
 }
@@ -1037,14 +1038,14 @@ func (p *parser) parseDecInt(tok string) (int64, error) {
 	}
 	clean, ok := stripValidatedUnderscores(body, isDigit)
 	if !ok {
-		return 0, p.errf("invalid integer %q", tok)
+		return 0, p.errf("invalid integer")
 	}
 	if len(clean) > 1 && clean[0] == '0' {
-		return 0, p.errf("leading zero not allowed in integer %q", tok)
+		return 0, p.errf("leading zero not allowed in integer")
 	}
 	v, err := strconv.ParseInt(sign+clean, 10, 64)
 	if err != nil {
-		return 0, p.errf("integer out of range %q", tok)
+		return 0, p.errf("integer out of range")
 	}
 	return v, nil
 }
@@ -1057,7 +1058,7 @@ func (p *parser) parseFloat(tok string) (float64, error) {
 		rest = rest[1:]
 	}
 	if rest == "" {
-		return 0, p.errf("invalid float %q", tok)
+		return 0, p.errf("invalid float")
 	}
 
 	// Split exponent part if present.
@@ -1077,33 +1078,33 @@ func (p *parser) parseFloat(tok string) (float64, error) {
 		intStr := mantissa[:dotIdx]
 		fracStr := mantissa[dotIdx+1:]
 		if strings.ContainsRune(fracStr, '.') {
-			return 0, p.errf("invalid float %q", tok)
+			return 0, p.errf("invalid float")
 		}
 		intClean, ok := stripValidatedUnderscores(intStr, isDigit)
 		if !ok || (len(intClean) > 1 && intClean[0] == '0') {
-			return 0, p.errf("invalid float %q", tok)
+			return 0, p.errf("invalid float")
 		}
 		fracClean, ok := stripValidatedUnderscores(fracStr, isDigit)
 		if !ok {
-			return 0, p.errf("invalid float %q", tok)
+			return 0, p.errf("invalid float")
 		}
 		b.WriteString(intClean)
 		b.WriteByte('.')
 		b.WriteString(fracClean)
 	} else {
 		if expIdx < 0 {
-			return 0, p.errf("invalid float %q", tok)
+			return 0, p.errf("invalid float")
 		}
 		intClean, ok := stripValidatedUnderscores(mantissa, isDigit)
 		if !ok || (len(intClean) > 1 && intClean[0] == '0') {
-			return 0, p.errf("invalid float %q", tok)
+			return 0, p.errf("invalid float")
 		}
 		b.WriteString(intClean)
 	}
 
 	if expIdx >= 0 {
 		if expPart == "" {
-			return 0, p.errf("invalid float %q", tok)
+			return 0, p.errf("invalid float")
 		}
 		expSign := ""
 		if expPart[0] == '+' || expPart[0] == '-' {
@@ -1112,7 +1113,7 @@ func (p *parser) parseFloat(tok string) (float64, error) {
 		}
 		expClean, ok := stripValidatedUnderscores(expPart, isDigit)
 		if !ok {
-			return 0, p.errf("invalid float %q", tok)
+			return 0, p.errf("invalid float")
 		}
 		b.WriteByte('e')
 		b.WriteString(expSign)
@@ -1121,7 +1122,7 @@ func (p *parser) parseFloat(tok string) (float64, error) {
 
 	v, err := strconv.ParseFloat(b.String(), 64)
 	if err != nil {
-		return 0, p.errf("float out of range %q", tok)
+		return 0, p.errf("float out of range")
 	}
 	return v, nil
 }
