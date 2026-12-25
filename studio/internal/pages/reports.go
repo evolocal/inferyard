@@ -224,8 +224,17 @@ func (v *viewState) sweepsReportsTabView() {
 	}
 	rptLoadHost("reports-sweeps-host", "reports-sweeps-load", 220, g.Group, !v.loaded || v.hydrating, lCard, func() {
 		if len(v.sweeps) == 0 {
-			can, start := (!v.remoteView() && v.newTaskEntryHint() == "") || (v.remoteView() && v.activeNode().Online && !v.busy), tr("sweep.action.start")
-			emptyGuideCard(emptyGuideOptions{Icon: remixicon.SlidersHorizontal, Title: tr("reports.sweeps.empty_title"), Description: tr("reports.sweeps.empty_description"), Surface: emptyCard, Action: rptFn(can, func() { rptClick(primaryButton(start), v.openNewSweepBenchmark) })})
+			tip, onClick := v.benchmarkCreateAction(design.ContextLocale(), v.openNewSweepBenchmark, v.openNewSweepBenchmark)
+			emptyGuideCard(emptyGuideOptions{
+				Icon:        remixicon.SlidersHorizontal,
+				Title:       tr("reports.sweeps.empty_title"),
+				Description: tr("reports.sweeps.empty_description"),
+				Surface:     emptyCard,
+				Action: func() {
+					btn := design.WithDisabledTooltip(tip, func() ui.Element { return primaryButton(tr("sweep.action.start")).Disabled(tip != "") })
+					rptWhen(tip == "" && onClick != nil, func() { rptClick(btn, onClick) })
+				},
+			})
 			return
 		}
 		multi := len(v.nodes.snapshots) > 1 || slices.ContainsFunc(v.sweeps, func(r core.SweepRecord) bool { return cmp.Or(rptTrim(r.NodeID), core.LocalNodeID) != core.LocalNodeID })
