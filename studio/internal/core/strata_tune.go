@@ -218,7 +218,7 @@ func (s *Service) resolveNativeAutoTuneAssets(engineName, modelRef string) (nati
 		return nativeAutoTuneAssets{}, Err("not_found")
 	}
 	fam := s.resolveEngineFamilyFast(&eng)
-	spec, okSpec := engine.AutoTuneSpecOf(fam)
+	spec, okSpec := tuning.AutoTuneSpecFor(fam)
 	if !okSpec || !spec.Supported {
 		return nativeAutoTuneAssets{}, Err("sweep_engine_unsupported")
 	}
@@ -580,7 +580,7 @@ func (s *Service) executeStrataTuneBenchmark(ctx context.Context, jobID string) 
 func (s *Service) defaultRunStrataTuneBenchmark(ctx context.Context, job StrataAutoTuneJob) (string, string, string, *ReportCompareMetrics, *ApiError) {
 	target := s.sweepTargetFor(LocalNodeID)
 	fam := s.autoTuneJobFamily(job)
-	spec, _ := engine.AutoTuneSpecOf(fam)
+	spec, _ := tuning.AutoTuneSpecFor(fam)
 	caps, _ := engine.CapabilitiesOf(fam)
 	ctxSize := clampAutoTuneMaxContext(fam, max(job.ContextSize, int64(8192)))
 	req := StandaloneStartRequest{
@@ -699,7 +699,7 @@ func (s *Service) SaveStrataAutoTunePreset(jobID, presetName string, overwrite b
 		return ServicePreset{}, Err("invalid_request")
 	}
 	fam := s.autoTuneJobFamily(*job)
-	spec, _ := engine.AutoTuneSpecOf(fam)
+	spec, _ := tuning.AutoTuneSpecFor(fam)
 	caps, _ := engine.CapabilitiesOf(fam)
 	name := cmp.Or(strings.TrimSpace(presetName), spec.DefaultPresetName, "auto-tuned")
 	preset := ServicePreset{

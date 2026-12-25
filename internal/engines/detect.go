@@ -64,7 +64,6 @@ var (
 	}
 	defaultStandardOMLXPaths   = standardPathsForDriver("omlx", "darwin")
 	defaultStandardSplashPaths = standardPathsForDriver("splash", "darwin")
-	pythonPackageFamilies      = engine.IDsByStrategy(engine.UpdateStrategyManagedVenv)
 	toolVenvRoots              = [][]string{
 		{".local", "share", "uv", "tools"},
 		{".local", "pipx", "venvs"},

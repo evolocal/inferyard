@@ -43,7 +43,7 @@ func handleTuneCLI(
 	runFn func(context.Context, tuning.CLITuneRequest, func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error),
 ) int {
 	fam := engine.CanonicalID(family)
-	autoSpec, ok := engine.AutoTuneSpecOf(fam)
+	autoSpec, ok := tuning.AutoTuneSpecFor(fam)
 	if !ok || !autoSpec.Supported || autoSpec.UsesOverlayConfig {
 		_, _ = fmt.Fprintf(os.Stderr, "CLI auto-tune is not supported for engine %q.\n", family)
 		return exitBlocked

@@ -133,6 +133,9 @@ func localMetricsForFamily(family string) ([]string, []string, bool) {
 	if !ok {
 		return nil, nil, false
 	}
+	if len(proto.Queue.RequiredMetrics) > 0 {
+		return proto.Queue.RequiredMetrics, proto.Queue.OptionalMetrics, true
+	}
 	for _, prefix := range proto.Queue.MetricPrefixes {
 		if req, found := prefixRequiredMetrics[prefix]; found {
 			return req, prefixOptionalMetrics[prefix], true

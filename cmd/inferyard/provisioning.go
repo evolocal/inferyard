@@ -62,14 +62,17 @@ func init() {
 						Resume: a.b("resume"), Timeout: parseTransferTimeout(a.f("timeout-seconds")), Emitter: progressEmitterIfEnabled(a.b("progress-stream")),
 					})
 				}),
-			"prepare-venv": prepCmd("engine prepare-venv", "family!{"+strings.Join(engine.IDsByStrategy(engine.UpdateStrategyManagedVenv), "|")+"} out!@ package:ss wheel-url:ss python=3.12 version release-id build-id upgrade:b+ proxy-origin progress-stream:b+",
-				cmdErrCfg{label: "engine venv preparation failed", successStatus: "prepared", includeCause: true, catchOSError: true}, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
-					return provisioning.PrepareManagedVenv(ctx, provisioning.ManagedVenvOptions{
-						OutDir: a.s("out"), Family: a.s("family"), Packages: a.ss("package"), WheelURLs: a.ss("wheel-url"), Python: a.s("python"),
-						Version: a.s("version"), ReleaseID: a.s("release-id"), BuildID: a.s("build-id"), ProxyOrigin: a.s("proxy-origin"),
-						Upgrade: a.b("upgrade"), Emitter: progressEmitterIfEnabled(a.b("progress-stream")),
-					})
-				}),
+			"prepare-venv": func(args []string) int {
+				spec := "family!{" + strings.Join(engine.IDsByStrategy(engine.UpdateStrategyManagedVenv), "|") + "} out!@ package:ss wheel-url:ss python=3.12 version release-id build-id upgrade:b+ proxy-origin progress-stream:b+"
+				return prepCmd("engine prepare-venv", spec,
+					cmdErrCfg{label: "engine venv preparation failed", successStatus: "prepared", includeCause: true, catchOSError: true}, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
+						return provisioning.PrepareManagedVenv(ctx, provisioning.ManagedVenvOptions{
+							OutDir: a.s("out"), Family: a.s("family"), Packages: a.ss("package"), WheelURLs: a.ss("wheel-url"), Python: a.s("python"),
+							Version: a.s("version"), ReleaseID: a.s("release-id"), BuildID: a.s("build-id"), ProxyOrigin: a.s("proxy-origin"),
+							Upgrade: a.b("upgrade"), Emitter: progressEmitterIfEnabled(a.b("progress-stream")),
+						})
+					})(args)
+			},
 			"prepare-strata": prepCmd("engine prepare-strata", "out!@ data-dir@ terminal expected-sha256* feed release-version skip-engine:b+ proxy-origin* resume:b+ progress-stream:b+ timeout-seconds:f=3600",
 				cmdErrCfg{label: "Strata preparation failed", successStatus: "prepared", includeCause: true, dedupeCause: true}, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
 					return provisioning.PrepareStrata(ctx, provisioning.StrataPrepareOptions{
@@ -90,7 +93,10 @@ func init() {
 				}),
 			"detect":            optCmd("engine detect", "extra-path:ss", handleEngineDetect),
 			"check":             optCmdEx("engine check", "engine@ runtime-receipt@ installation@", 0, "engine check failed: io_error", handleEngineCheck),
-			"init-installation": optCmdEx("engine init-installation", "family!{"+strings.Join(engine.IDs(), "|")+"} executable!@ out!@ working-directory@ runtime-root:ss data-dir@", 0, "engine installation init failed: io_error", handleEngineInitInstallation),
+			"init-installation": func(args []string) int {
+				spec := "family!{" + strings.Join(engine.IDs(), "|") + "} executable!@ out!@ working-directory@ runtime-root:ss data-dir@"
+				return optCmdEx("engine init-installation", spec, 0, "engine installation init failed: io_error", handleEngineInitInstallation)(args)
+			},
 			"list":              optCmd("engine list", "json:b+", handleEngineList),
 			"mirror-manifest":   optCmd("engine mirror-manifest", "mirror-base="+provisioning.DefaultEngineMirrorBase+" out~", handleEngineMirrorManifest),
 			"verify-catalog":    optCmd("engine verify-catalog", "file@", handleEngineVerifyCatalog),

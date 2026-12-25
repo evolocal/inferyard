@@ -176,7 +176,6 @@ type (
 var (
 	pyDistNamePrefixRE, nvidiaRTXSeriesRE = regexp.MustCompile(`^[A-Za-z0-9._-]+`), regexp.MustCompile(`(?i)\brtx\s*(50|40|30|20)(?:\d{2}|\b)`)
 	llamaBuildNumRE, llamaVerSemverRE     = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{4,6})(?:$|[^a-z0-9])`), regexp.MustCompile(`(?i)(?:^|[^a-z0-9])v?(\d+)\.(\d+)(?:\.(\d+))?(?:$|[^a-z0-9])`)
-	directoryAutoEngines                  = stringSet(engine.IDsByCapability(func(c engine.Capabilities) bool { return c.DirectoryModel })...)
 )
 
 func activeBuildForTrack(track, platform, backend string) (enginecatalog.EngineRelease, enginecatalog.EngineBuild, bool) {
@@ -303,7 +302,8 @@ func ResolveAutoInstallEngine(req AutoEngineResolveRequest) AutoEngineResolution
 			family = "llama-cpp"
 		}
 	case "directory":
-		if !directoryAutoEngines[pref] && !(pref != "" && engine.SupportsFormat(pref, engine.ModelFormatDirectory)) {
+		caps, hasCaps := engine.CapabilitiesOf(pref)
+		if !(hasCaps && caps.DirectoryModel) && !(pref != "" && engine.SupportsFormat(pref, engine.ModelFormatDirectory)) {
 			family = pick(platform == "darwin/arm64", "mlx-lm", "vllm")
 		}
 	case "ninfer":

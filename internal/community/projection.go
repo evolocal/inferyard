@@ -695,6 +695,9 @@ func buildSubmission(
 		return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
 	}
 	rawSuite, bver := parseBundleLabelParts(in.BundleLabel)
+	if bundles.IsExternalName(rawSuite) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawSuite)), bundles.ExternalPrefix) {
+		return SubmissionPayload{}, fmt.Errorf("external_extension_not_submittable: suite %s", strings.TrimSpace(rawSuite))
+	}
 	suite := normalizeSuiteName(rawSuite)
 	wantMajor, ok := catalog.SupportedSuiteMajors()[suite]
 	if major, _, _ := strings.Cut(bver, "."); !ok || major != wantMajor {
@@ -723,6 +726,9 @@ func buildSubmission(
 	scorerVer := cmp.Or(strings.TrimSpace(in.ScorerVersion), "phase2.v3")
 	if runDir != "" {
 		scorerVer = readRunScorerVersion(runDir, in.ScorerVersion)
+	}
+	if bundles.IsExternalName(scorerVer) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(scorerVer)), bundles.ExternalPrefix) {
+		return SubmissionPayload{}, fmt.Errorf("external_extension_not_submittable: scorer %s", scorerVer)
 	}
 	speedMetric, speedTPS := extractSpeed(in.DecodeTokensPerSecond, in.OutputTokensPerSecond)
 	passed, total, passRate := extractQuality(in.QualityNumerator, in.QualityDenominator, in.QualityComplete)

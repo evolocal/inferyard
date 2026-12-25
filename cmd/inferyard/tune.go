@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/tuning"
 )
@@ -20,14 +22,37 @@ var (
 
 func init() {
 	registerCmds(map[string]func([]string) int{
-		"tune": sub("tune", "strata|splash|llama-cpp|mlx-lm|vllm", map[string]func([]string) int{
-			"strata":    handleTuneStrata,
-			"splash":    handleTuneSplash,
-			"llama-cpp": handleTuneCLIFamily("llama-cpp"),
-			"mlx-lm":    handleTuneCLIFamily("mlx-lm"),
-			"vllm":      handleTuneCLIFamily("vllm"),
-		}),
+		"tune": handleTune,
 	})
+}
+
+func handleTune(args []string) int {
+	builtins := map[string]func([]string) int{
+		"strata":    handleTuneStrata,
+		"splash":    handleTuneSplash,
+		"llama-cpp": handleTuneCLIFamily("llama-cpp"),
+		"mlx-lm":    handleTuneCLIFamily("mlx-lm"),
+		"vllm":      handleTuneCLIFamily("vllm"),
+	}
+	supportedList := "strata|splash|llama-cpp|mlx-lm|vllm"
+	if ext := tuning.ExternalTuneStrategyFamilies(); len(ext) > 0 {
+		supportedList += "|" + strings.Join(ext, "|")
+	}
+	if len(args) == 0 {
+		return emitArgumentError("tune", "expected subcommand: "+supportedList)
+	}
+	if isHelpArg(args[0]) {
+		_, _ = fmt.Fprintf(os.Stdout, "usage: inferyard tune <%s> [options]\n", supportedList)
+		return exitOK
+	}
+	if fn, ok := builtins[args[0]]; ok {
+		return fn(args[1:])
+	}
+	fam := engine.CanonicalID(args[0])
+	if spec, ok := tuning.AutoTuneSpecFor(fam); ok && spec.Supported && !spec.UsesOverlayConfig {
+		return handleTuneCLIFamily(fam)(args[1:])
+	}
+	return emitArgumentError("tune", "unknown subcommand: "+args[0])
 }
 
 func detectedEngineToInstMap(c engines.DetectedEngine) map[string]any {

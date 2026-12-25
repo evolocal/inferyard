@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "ext:echo-demo",
+  "version": "1.0.0",
+  "display_name": "Echo Demo Eval",
+  "command": "python3",
+  "args": [
+    "eval_echo.py"
+  ],
+  "needs_judge": false
+}

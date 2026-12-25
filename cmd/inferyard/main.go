@@ -173,10 +173,11 @@ func checkArgs(cmd string, cs ...argCheck) int {
 
 func run(args []string) int {
 	if len(args) == 0 || isHelpArg(args[0]) || args[0] == "help" {
-		_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)\nusage: inferyard [--version | --versions | --schema <name> | <command> ...]\ncommands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, feedback, plan, probe, run, resume, verify, agent-bench, report, compare, compare-engines, compare-plan, assets, service, serve, tune, model, runtime, engine, matrix, clean, doctor, update, mcp")
+		_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)\nusage: inferyard [--version | --versions | --schema <name> | <command> ...]\ncommands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, feedback, plan, probe, run, resume, verify, agent-bench, report, compare, compare-engines, compare-plan, assets, service, serve, tune, model, runtime, engine, ext, matrix, clean, doctor, update, mcp")
 		return exitOK
 	}
 	if h, ok := commandHandlers[args[0]]; ok {
+		ensureExtensionsLoaded(args[0])
 		return h(args[1:])
 	}
 	if name, ok := strings.CutPrefix(args[0], "--schema="); ok {

@@ -47,7 +47,7 @@ func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
 	assertNoForbiddenDeps(t, "headless target", []string{
 		"./cmd/inferyard", "./studio/cmd/inferyardd", "./studio/internal/l10n", "./studio/internal/core",
 		"./internal/bundles", "./internal/catalog", "./internal/cleanup", "./internal/config", "./internal/community",
-		"./internal/contracts/...", "./internal/evidence", "./internal/engine", "./internal/engines", "./internal/hostlock",
+		"./internal/contracts/...", "./internal/evidence", "./internal/engine", "./internal/engines", "./internal/extensions", "./internal/hostlock",
 		"./internal/matrix", "./internal/platforms", "./internal/analysis", "./internal/preparation", "./internal/progress",
 		"./internal/provisioning", "./internal/redaction", "./internal/reporting", "./internal/adapters",
 		"./internal/runtime", "./internal/scoring", "./internal/embedded",
@@ -60,10 +60,34 @@ func TestRootInternalAndCLIDoNotDependOnStudio(t *testing.T) {
 
 func TestEngineContractDoesNotImportHighLevel(t *testing.T) {
 	assertNoForbiddenDeps(t, "engine contract target", []string{"./internal/engine"}, []string{
-		"inferyard/internal/engines", "inferyard/internal/config", "inferyard/internal/evidence",
+		"inferyard/internal/engines", "inferyard/internal/extensions", "inferyard/internal/config", "inferyard/internal/evidence",
 		"inferyard/internal/provisioning", "inferyard/internal/preparation", "inferyard/internal/supervisor",
 		"inferyard/internal/adapters", "inferyard/internal/runtime", "inferyard/internal/matrix", "inferyard/studio",
 	}, false)
+}
+
+func TestExtensionsDirectImportsAreStdlibOnly(t *testing.T) {
+	allowedInternal := map[string]bool{
+		"inferyard/internal/bundles":             true,
+		"inferyard/internal/engine":              true,
+		"inferyard/internal/supervisor":          true,
+		"inferyard/internal/supervisor/proctree": true,
+		"inferyard/internal/tuning":              true,
+	}
+	cmd := exec.Command("go", "list", "-f", `{{join .Imports "\n"}}`, "./internal/extensions")
+	cmd.Dir = repoRoot(t)
+	out, err := cmd.CombinedOutput()
+	want(t, err == nil, "go list ./internal/extensions failed: %v\n%s", err, out)
+	for _, imp := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		imp = strings.TrimSpace(imp)
+		if imp == "" || allowedInternal[imp] {
+			continue
+		}
+		first, _, _ := strings.Cut(imp, "/")
+		if strings.Contains(first, ".") || strings.HasPrefix(imp, "inferyard/") {
+			t.Errorf("internal/extensions must only directly import Go stdlib or approved core seams; forbidden import %q", imp)
+		}
+	}
 }
 
 func TestNoCrossEnginePredicatesInOrchestration(t *testing.T) {

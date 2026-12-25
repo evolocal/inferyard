@@ -45,16 +45,7 @@
     },
     "family": {
       "type": "string",
-      "enum": [
-        "llama-cpp",
-        "mlx-lm",
-        "vllm",
-        "omlx",
-        "splash",
-        "polystrata",
-        "strata",
-        "ninfer"
-      ]
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$"
     },
     "adapter": {
       "type": "string",
