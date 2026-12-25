@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -304,6 +305,19 @@ func TestSettingsUpdateDialogStatesHeadless(t *testing.T) {
 		drain(t, n)
 		settleFrames(tt)
 	}
+	dialogRect := func() ui.Rect { return requireRole(t, tt, ui.RoleDialog, tr("update.title")).Bounds }
+	inDialog := func(role ui.AccessRole, name string) ui.Rect {
+		dlg := dialogRect()
+		for _, info := range tt.AccessAll() {
+			if info.Role == role && info.Name == name && info.Bounds.W > 0 && info.Bounds.H > 0 {
+				if pt := info.Bounds.Center(); pt.X >= dlg.X && pt.X <= dlg.X+dlg.W && pt.Y >= dlg.Y && pt.Y <= dlg.Y+dlg.H {
+					return info.Bounds
+				}
+			}
+		}
+		t.Fatalf("missing %v %q inside update dialog %+v", role, name, dlg)
+		return ui.Rect{}
+	}
 
 	// Row Check -> UpToDate + changelog -> Close -> Idle Check -> Checking + Close -> Row View.
 	btn("update.action.check", false, 1)
@@ -316,6 +330,12 @@ func TestSettingsUpdateDialogStatesHeadless(t *testing.T) {
 	s.updateState, s.updateDialogOpen = core.UpdateState{State: core.UpdateIdle, Seq: 10, CurrentVersion: "0.9.8"}, true
 	settleFrames(tt)
 	requireTexts(t, tt, tr("update.dialog.idle_msg"))
+	idleTitleRect := inDialog(ui.RoleHeading, tr("update.title"))
+	idleMsgRect := inDialog(ui.RoleText, tr("update.dialog.idle_msg"))
+	t.Logf("layout: UpdateIdle titleX=%.2f idleMsgX=%.2f (delta=%.2fpx)", idleTitleRect.X, idleMsgRect.X, math.Abs(float64(idleTitleRect.X-idleMsgRect.X)))
+	if math.Abs(float64(idleTitleRect.X-idleMsgRect.X)) > 2.0 {
+		t.Errorf("UpdateIdle title misaligned with body text: titleX=%.2f msgX=%.2f (want delta <= 2.0)", idleTitleRect.X, idleMsgRect.X)
+	}
 	btn("update.action.check", true, 1)
 	apply(core.UpdateState{State: core.UpdateChecking, Seq: 20, CurrentVersion: "0.9.8", ManualCheck: true})
 	requireRole(t, tt, ui.RoleProgress, tr("update.progress.checking"))
@@ -323,6 +343,15 @@ func TestSettingsUpdateDialogStatesHeadless(t *testing.T) {
 	btn("common.close", true, 0)
 	apply(mk(core.UpdateAvailable, 21))
 	btn("update.action.view", false, 0)
+	openRelRect := inDialog(ui.RoleButton, tr("update.action.open_release"))
+	changelogSubRect := inDialog(ui.RoleText, trf("update.changelog.subtitle_dated", "date", "2026-12-18"))
+	changelogBottom := max(openRelRect.Y+openRelRect.H, changelogSubRect.Y+changelogSubRect.H)
+	updateNowRect := inDialog(ui.RoleButton, tr("update.action.update_now"))
+	availGap := updateNowRect.Y - changelogBottom
+	t.Logf("layout: UpdateAvailable gap=%.2fpx (changelog bottom=%.2f, open_release gap=%.2fpx, update_now top=%.2f, dialogH=%.2f)", availGap, changelogBottom, updateNowRect.Y-(openRelRect.Y+openRelRect.H), updateNowRect.Y, dialogRect().H)
+	if availGap < 12 || availGap > 36 {
+		t.Errorf("UpdateAvailable vertical gap out of compact range: gap=%.2fpx (want [12, 36])", availGap)
+	}
 	btn("update.action.open_release", true, 0)
 	btn("update.action.update_now", true, 0)
 	if !s.updateDialogOpen || checkCalls != 2 || startCalls != 1 || !slices.Contains(tt.OpenedURLs(), rel.ReleaseURL) {
@@ -331,8 +360,16 @@ func TestSettingsUpdateDialogStatesHeadless(t *testing.T) {
 	apply(core.UpdateState{State: core.UpdateAvailable, Seq: 22, CurrentVersion: "0.9.8", SelfUpdateBlock: "Install manually via Homebrew Cask", Release: rel})
 	requireTexts(t, tt, "Install manually via Homebrew Cask")
 	requireNoRole(t, tt, ui.RoleButton, tr("update.action.update_now"))
-	apply(core.UpdateState{State: core.UpdateDownloading, Seq: 23, CurrentVersion: "0.9.8", CanSelfUpdate: true, Release: rel, DownloadedBytes: 5 << 20, TotalBytes: ptr(int64(10 << 20)), BytesPerSecond: ptr(float64(1 << 20))})
+	dlState := core.UpdateState{State: core.UpdateDownloading, Seq: 23, CurrentVersion: "0.9.8", CanSelfUpdate: true, Release: rel, DownloadedBytes: 5 << 20, TotalBytes: ptr(int64(10 << 20)), BytesPerSecond: ptr(float64(1 << 20))}
+	apply(dlState)
 	requireRole(t, tt, ui.RoleProgress, tr("update.progress.downloading"))
+	progTextRect := inDialog(ui.RoleText, formatUpdateProgress(dlState))
+	cancelDLRect := inDialog(ui.RoleButton, tr("common.action.cancel_download"))
+	dlGap := cancelDLRect.Y - (progTextRect.Y + progTextRect.H)
+	t.Logf("layout: UpdateDownloading gap=%.2fpx (progress bottom=%.2f, cancel_download top=%.2f, dialogH=%.2f)", dlGap, progTextRect.Y+progTextRect.H, cancelDLRect.Y, dialogRect().H)
+	if dlGap < 12 || dlGap > 32 {
+		t.Errorf("UpdateDownloading gap out of compact range: gap=%.2fpx (want [12, 32])", dlGap)
+	}
 	btn("common.action.cancel_download", true, 0)
 	apply(mk(core.UpdateVerifying, 30))
 	requireRole(t, tt, ui.RoleProgress, tr("update.progress.verifying"))
@@ -361,6 +398,31 @@ func TestSettingsUpdateDialogStatesHeadless(t *testing.T) {
 	}
 	requireRole(t, tt, ui.RoleProgress, tr("update.progress.applying"))
 	requireTexts(t, tt, tr("update.status.applying"))
+
+	// UpdateApplying omits the empty footer so bottom padding stays compact and symmetric.
+	apply(mk(core.UpdateApplying, 61))
+	applyingDlg := dialogRect()
+	applyingText := inDialog(ui.RoleText, tr("update.status.applying"))
+	applyingBottomGap := (applyingDlg.Y + applyingDlg.H) - (applyingText.Y + applyingText.H)
+	t.Logf("layout: UpdateApplying bottomGap=%.2fpx (dialogH=%.2f)", applyingBottomGap, applyingDlg.H)
+	if applyingBottomGap < 12 || applyingBottomGap > 24 {
+		t.Errorf("UpdateApplying bottom gap out of compact symmetric range: gap=%.2fpx (want [12, 24])", applyingBottomGap)
+	}
+
+	// Opening the dialog directly in UpdateDownloading renders the same compact spacing cleanly.
+	s.updateDialogOpen = false
+	settleFrames(tt)
+	dlDirect := core.UpdateState{State: core.UpdateDownloading, Seq: 70, CurrentVersion: "0.9.8", CanSelfUpdate: true, Release: rel, DownloadedBytes: 5 << 20, TotalBytes: ptr(int64(10 << 20)), BytesPerSecond: ptr(float64(1 << 20))}
+	s.applyUpdateState(dlDirect)
+	s.updateDialogOpen = true
+	settleFrames(tt)
+	directProgRect := inDialog(ui.RoleText, formatUpdateProgress(dlDirect))
+	directCancelRect := inDialog(ui.RoleButton, tr("common.action.cancel_download"))
+	directGap := directCancelRect.Y - (directProgRect.Y + directProgRect.H)
+	t.Logf("layout: direct-open UpdateDownloading gap=%.2fpx (dialogH=%.2f)", directGap, dialogRect().H)
+	if directGap < 12 || directGap > 32 {
+		t.Errorf("direct-open UpdateDownloading gap out of compact range: gap=%.2fpx (want [12, 32])", directGap)
+	}
 }
 
 func TestSettingsCLILinkHeadless(t *testing.T) {

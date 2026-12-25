@@ -1650,11 +1650,11 @@ func (s *viewState) updateDialog() {
 		design.DialogScrollScaffold("update-dialog-scroll",
 			func() {
 				hRow(t.Space.Rel.Tight, func() {
-					centeredSlot(18, 18, func() {
-						if pat, val, dotCol, ok := updateDotSpec(st); ok {
+					if pat, val, dotCol, ok := updateDotSpec(st); ok {
+						centeredSlot(18, 18, func() {
 							design.DotMatrix(design.DotMatrixOptions{Key: "update-dialog-status-dots", Pattern: pat, Lattice: dots.LatticeCircle, Size: 18, Grid: design.DotStatusGrid(18), Color: dotCol, Value: val, Enter: true, Morph: dots.MorphFly, Decorative: true})
-						}
-					})
+						})
+					}
 					tipTrunc(heading(title, 2).Style(growMin0, style.SingleLine(true)), title, t.Type.CardTitle, true)
 					curVer := "v" + strings.TrimPrefix(st.CurrentVersion, "v")
 					if st.Release != nil {
@@ -1685,15 +1685,16 @@ func (s *viewState) updateDialog() {
 					})
 				})
 				compactNoticeReveal("update-workloads-wrap", showWorkloads, 0, design.StateWarning, formatUpdateWorkloadWarningFor(loc, workloads))
-				keyCol("update-dialog-state-body", t.Space.Rel.Group, func() {
+				hasStateBody := st.State != core.UpdateAvailable || (!st.CanSelfUpdate && st.SelfUpdateBlock != "")
+				collapseReveal("update-dialog-state-body", hasStateBody, t.Space.Rel.Tight, func() {
 					switch st.State {
 					case core.UpdateIdle, core.UpdateUpToDate:
 						prettyText(tr(pick(st.State == core.UpdateUpToDate, "update.dialog.up_to_date_msg", "update.dialog.idle_msg"))).Style(style.TextColor(t.Color.FgSecondary))
 					case core.UpdateChecking:
 						progressBar(-1, tr("update.progress.checking"))
-						prettyText(tr("update.dialog.checking_msg")).Style(style.TextColor(t.Color.FgSecondary))
+						secondaryCaption(tr("update.dialog.checking_msg"))
 					case core.UpdateAvailable:
-						emitIf(!st.CanSelfUpdate && st.SelfUpdateBlock != "", func() { compactNotice(design.StateInfo, st.SelfUpdateBlock) })
+						compactNotice(design.StateInfo, st.SelfUpdateBlock)
 					case core.UpdateDownloading:
 						progressBar(progressValue(st.DownloadedBytes, st.TotalBytes), tr("update.progress.downloading"))
 						captionNum(formatUpdateProgress(st))
@@ -1711,10 +1712,10 @@ func (s *viewState) updateDialog() {
 					case core.UpdateError:
 						compactNotice(design.StateDanger, cmp.Or(st.ErrorMessage, tr("update.dialog.error_fallback")))
 					}
-				}, style.MinHeight(max(float32(80), captionLineHeight()*4)), sizeHeightTransition())
+				})
 			},
-			func() {
-				emitIf(st.State != core.UpdateVerifying && st.State != core.UpdateApplying, func() {
+			pick(st.State != core.UpdateApplying, func() {
+				emitIf(st.State != core.UpdateVerifying, func() {
 					ui.Box().Key("update-footer-dismiss").Style(noShrink).Children(func() {
 						button(tr(pick(st.State == core.UpdateReadyToApply, "update.action.later", "common.close"))).OnClick(s.flagClick(&s.updateDialogOpen, false))
 					})
@@ -1767,7 +1768,7 @@ func (s *viewState) updateDialog() {
 						}))
 					})
 				}
-			},
+			}, nil),
 		)
 	})
 }
