@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"inferyard/internal/evidence"
+	"inferyard/internal/logging"
 	"inferyard/internal/platforms"
 	"inferyard/internal/proxy"
 )
@@ -185,11 +186,18 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	if err != nil {
 		return nil, fmt.Errorf("start observing proxy: %w", err)
 	}
-	defer func() {
-		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer closeCancel()
-		_ = proxySrv.Close(closeCtx)
-	}()
+	abLog := logging.Component("agentbench").With("run_id", runID)
+	var proxyCloseOnce sync.Once
+	closeProxy := func() {
+		proxyCloseOnce.Do(func() {
+			closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer closeCancel()
+			if cErr := proxySrv.Close(closeCtx); cErr != nil {
+				abLog.Warn("agentbench_proxy_close_failed", "error", cErr)
+			}
+		})
+	}
+	defer closeProxy()
 
 	emitProgress("stage", "calibrating", "Calibrating tokenizer bytes-per-token", nil)
 	cal := CalibrateTokenizer(ctx, opts.UpstreamBaseURL, "", opts.ServedModel, opts.HTTPClient)
@@ -210,7 +218,9 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 
 	var sampler platforms.LiveSampler
 	if opts.ServerPID > 0 {
-		if ticks, tErr := platforms.ProcessStartTicks(opts.ServerPID); tErr == nil && ticks > 0 {
+		if ticks, tErr := platforms.ProcessStartTicks(opts.ServerPID); tErr != nil || ticks <= 0 {
+			abLog.Warn("agentbench_telemetry_ticks_failed", "server_pid", opts.ServerPID, "ticks", ticks, "error", tErr)
+		} else {
 			sink := newTelemetryJSONLSink(telemetryPath)
 			sampler = platforms.NewMemorySampler(platforms.LiveSamplerOptions{
 				Sink:              sink,
@@ -220,6 +230,7 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 				DisableSensors:    true,
 			})
 			if sErr := sampler.Start(ctx); sErr != nil {
+				abLog.Warn("agentbench_telemetry_start_failed", "server_pid", opts.ServerPID, "error", sErr)
 				sampler = nil
 			} else {
 				sampler.SetPhase("agent_run")
@@ -228,7 +239,9 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	}
 	stopSampler := func() {
 		if sampler != nil {
-			_ = sampler.Stop()
+			if sErr := sampler.Stop(); sErr != nil {
+				abLog.Warn("agentbench_telemetry_stop_failed", "error", sErr)
+			}
 			sampler = nil
 		}
 	}
@@ -268,9 +281,7 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	finishedAt := time.Now().UTC()
 
 	stopSampler()
-	closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = proxySrv.Close(closeCtx)
-	closeCancel()
+	closeProxy()
 
 	if drvErr != nil && outcome.ErrorMessage == "" {
 		outcome.ErrorMessage = drvErr.Error()

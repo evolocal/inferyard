@@ -681,6 +681,7 @@ func (s *Service) beginRunCtx(t *runEntry, agentStage string) (context.Context, 
 	return ctx, cancel
 }
 func (s *Service) executeStandardRun(t *runEntry) {
+	runStartedAt := time.Now()
 	ctx, cancel := s.beginRunCtx(t, "")
 	defer cancel()
 	if t.local != nil {
@@ -743,9 +744,11 @@ func (s *Service) executeStandardRun(t *runEntry) {
 	}
 	s.withLock(func() {
 		t.commandActive, t.Task.FinishedAt, t.Task.Exit = false, ptr(now()), buildRunExit(outcome.res, mon.agg)
+		runID := cmp.Or(str(t.Task.RunId), t.Task.TaskId)
+		engineLabel := cmp.Or(t.Task.EngineName, t.Task.EngineFamily)
 		switch {
 		case mon.tailErr != nil, outcome.err != nil && outcome.res.ExitCode != inferyard.ExitCancelled && ctx.Err() == nil:
-			t.Task.State, t.Task.Error = "failed", Err("internal_error")
+			t.Task.State, t.Task.Error = "failed", buildRunFailureError(runID, engineLabel, outcome.res.ExitCode, mon.tailErr, outcome.err, time.Since(runStartedAt))
 		case outcome.res.ExitCode == inferyard.ExitCancelled || ctx.Err() != nil:
 			t.Task.State, t.Task.Error = "cancelled", nil
 			if ctx.Err() != nil {
@@ -754,6 +757,7 @@ func (s *Service) executeStandardRun(t *runEntry) {
 		case outcome.res.ExitCode == inferyard.ExitComplete || outcome.res.ExitCode == inferyard.ExitIncomplete:
 			t.Task.State, t.Task.Error = "done", nil
 		default:
+			logRunResultFailure(runID, engineLabel, outcome.res, time.Since(runStartedAt))
 			t.Task.State, t.Task.Error = "failed", runtimeResultError(outcome.res)
 		}
 		s.pruneTerminalRunsLocked()

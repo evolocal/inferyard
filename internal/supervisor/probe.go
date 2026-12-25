@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"inferyard/internal/engine"
+	"inferyard/internal/logging"
+	"inferyard/internal/redaction"
 )
 
 const (
@@ -20,6 +23,7 @@ const (
 	maxProbeBodyBytes       = 64 * 1024
 	defaultProbeReqTimeout  = 1500 * time.Millisecond
 	defaultPreloadDetailMax = 400
+	maxProbeDetailRunes     = 256
 )
 
 var (
@@ -76,6 +80,10 @@ type HealthProbeResult struct {
 	ServedModel       string
 	FatalErr          string
 	UseModelsFallback bool
+	ProbeURL          string
+	HTTPStatus        int
+	FailureReason     string
+	Detail            string
 }
 
 // ProbeHealth runs the unified engine readiness state machine:
@@ -86,7 +94,7 @@ type HealthProbeResult struct {
 func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptions) HealthProbeResult {
 	base := strings.TrimRight(LoopbackEndpoint(opts.Endpoint), "/")
 	if base == "" {
-		return HealthProbeResult{}
+		return HealthProbeResult{FailureReason: "invalid_endpoint", Detail: "empty endpoint"}
 	}
 	if client == nil {
 		client = defaultProbeClient
@@ -107,39 +115,57 @@ func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptio
 			healthPath = proto.Health.Path
 		}
 	}
-	status, body, truncated, ok := probeHTTPGet(ctx, client, base+"/"+strings.TrimLeft(healthPath, "/"), opts.Timeout)
+	target := base + "/" + strings.TrimLeft(healthPath, "/")
+	status, body, truncated, ok, err := probeHTTPGet(ctx, client, target, opts.Timeout)
 	if ok && status >= 200 && status < 300 {
 		if truncated && (looksLikeJSONBody(body) || hasTruncatedHealthErrorIndicator(body)) {
-			return HealthProbeResult{}
+			return HealthProbeResult{
+				ProbeURL:      target,
+				HTTPStatus:    status,
+				FailureReason: "body_truncated",
+				Detail:        "health response exceeded 64 KiB",
+			}
 		}
 		if handled, ready, loadedModel, preloadErr := InspectHealthPayload(body); handled {
 			if preloadErr != "" {
-				return HealthProbeResult{FatalErr: preloadErr}
+				return HealthProbeResult{
+					FatalErr:      preloadErr,
+					ProbeURL:      target,
+					HTTPStatus:    status,
+					FailureReason: "preload_failed",
+					Detail:        preloadErr,
+				}
 			}
 			if !ready {
-				return HealthProbeResult{}
+				return HealthProbeResult{
+					ProbeURL:      target,
+					HTTPStatus:    status,
+					FailureReason: "not_ready",
+					Detail:        "engine reported not ready",
+				}
 			}
 			if loadedModel == "" && opts.FetchServedModel {
 				loadedModel = ProbeServedModel(ctx, client, base, opts.Timeout)
 			}
-			return HealthProbeResult{Ready: true, ServedModel: loadedModel}
+			return HealthProbeResult{Ready: true, ServedModel: loadedModel, ProbeURL: target, HTTPStatus: status}
 		}
 		var served string
 		if opts.FetchServedModel {
 			served = ProbeServedModel(ctx, client, base, opts.Timeout)
 		}
-		return HealthProbeResult{Ready: true, ServedModel: served}
+		return HealthProbeResult{Ready: true, ServedModel: served, ProbeURL: target, HTTPStatus: status}
 	}
 	if !opts.AllowModelsFallback || !ok || (status != http.StatusNotFound && status != http.StatusMethodNotAllowed) {
-		return HealthProbeResult{}
+		return probeHTTPErrorResult(target, status, body, ok, err, false)
 	}
 	return probeModelsEndpoint(ctx, client, base, opts.Timeout, true)
 }
 
 func probeMLXVLMHealth(ctx context.Context, client *http.Client, base string, timeout time.Duration, fetchServed bool) HealthProbeResult {
-	status, raw, _, ok := probeHTTPGet(ctx, client, base+"/health", timeout)
+	target := base + "/health"
+	status, raw, _, ok, err := probeHTTPGet(ctx, client, target, timeout)
 	if !ok || status < 200 || status >= 300 {
-		return HealthProbeResult{}
+		return probeHTTPErrorResult(target, status, raw, ok, err, false)
 	}
 	var payload struct {
 		LoadedModel       string          `json:"loaded_model"`
@@ -147,20 +173,41 @@ func probeMLXVLMHealth(ctx context.Context, client *http.Client, base string, ti
 		PreloadInProgress *bool           `json:"preload_in_progress"`
 		PreloadFailures   json.RawMessage `json:"preload_failures"`
 	}
-	if json.Unmarshal(raw, &payload) != nil {
-		return HealthProbeResult{}
+	if uErr := json.Unmarshal(raw, &payload); uErr != nil {
+		return HealthProbeResult{
+			ProbeURL:      target,
+			HTTPStatus:    status,
+			FailureReason: "invalid_json",
+			Detail:        sanitizeProbeDetail(uErr.Error()),
+		}
 	}
 	if failure := FormatPreloadFailures(payload.PreloadFailures, defaultPreloadDetailMax); failure != "" {
-		return HealthProbeResult{FatalErr: failure}
+		return HealthProbeResult{
+			FatalErr:      failure,
+			ProbeURL:      target,
+			HTTPStatus:    status,
+			FailureReason: "preload_failed",
+			Detail:        failure,
+		}
 	}
 	modelReady := payload.ModelReady != nil && *payload.ModelReady
 	inProgress := payload.PreloadInProgress != nil && *payload.PreloadInProgress
 	ready := modelReady && !inProgress
 	loaded := strings.TrimSpace(payload.LoadedModel)
-	if ready && loaded == "" && fetchServed {
+	if !ready {
+		return HealthProbeResult{
+			Ready:         false,
+			ServedModel:   loaded,
+			ProbeURL:      target,
+			HTTPStatus:    status,
+			FailureReason: "not_ready",
+			Detail:        fmt.Sprintf("model_ready=%t preload_in_progress=%t", modelReady, inProgress),
+		}
+	}
+	if loaded == "" && fetchServed {
 		loaded = ProbeServedModel(ctx, client, base, timeout)
 	}
-	return HealthProbeResult{Ready: ready, ServedModel: loaded}
+	return HealthProbeResult{Ready: true, ServedModel: loaded, ProbeURL: target, HTTPStatus: status}
 }
 
 func resolveStrictHealthSpec(opts HealthProbeOptions) (string, map[string]any, bool) {
@@ -190,39 +237,89 @@ func resolveStrictHealthSpec(opts HealthProbeOptions) (string, map[string]any, b
 
 func probeStrictJSONHealth(ctx context.Context, client *http.Client, base, path string, required map[string]any, timeout time.Duration, fetchServed bool) HealthProbeResult {
 	target := base + "/" + strings.TrimLeft(path, "/")
-	status, raw, _, ok := probeHTTPGet(ctx, client, target, timeout)
+	status, raw, _, ok, err := probeHTTPGet(ctx, client, target, timeout)
 	if !ok || status < 200 || status >= 300 {
-		return HealthProbeResult{}
+		return probeHTTPErrorResult(target, status, raw, ok, err, false)
 	}
 	var payload map[string]any
-	if json.Unmarshal(raw, &payload) != nil || payload == nil {
-		return HealthProbeResult{}
+	if uErr := json.Unmarshal(raw, &payload); uErr != nil || payload == nil {
+		detail := "null JSON payload"
+		if uErr != nil {
+			detail = sanitizeProbeDetail(uErr.Error())
+		}
+		return HealthProbeResult{
+			ProbeURL:      target,
+			HTTPStatus:    status,
+			FailureReason: "invalid_json",
+			Detail:        detail,
+		}
 	}
 	ready := true
+	mismatchKey := ""
 	for k, want := range required {
 		got, exists := payload[k]
 		if !exists || !reflect.DeepEqual(got, want) {
 			ready = false
+			mismatchKey = k
 			break
 		}
 	}
+	if !ready {
+		return HealthProbeResult{
+			Ready:         false,
+			ProbeURL:      target,
+			HTTPStatus:    status,
+			FailureReason: "not_ready",
+			Detail:        fmt.Sprintf("required field %q did not match expected value", mismatchKey),
+		}
+	}
 	var served string
-	if ready && fetchServed {
+	if fetchServed {
 		served = ProbeServedModel(ctx, client, base, timeout)
 	}
-	return HealthProbeResult{Ready: ready, ServedModel: served}
+	return HealthProbeResult{Ready: true, ServedModel: served, ProbeURL: target, HTTPStatus: status}
 }
 
 func probeModelsEndpoint(ctx context.Context, client *http.Client, base string, timeout time.Duration, fallback bool) HealthProbeResult {
-	status, body, _, ok := probeHTTPGet(ctx, client, base+"/v1/models", timeout)
+	target := base + "/v1/models"
+	status, body, _, ok, err := probeHTTPGet(ctx, client, target, timeout)
 	if ok && status >= 200 && status < 300 {
 		return HealthProbeResult{
 			Ready:             true,
 			ServedModel:       ExtractServedModel(body),
 			UseModelsFallback: fallback,
+			ProbeURL:          target,
+			HTTPStatus:        status,
 		}
 	}
-	return HealthProbeResult{UseModelsFallback: fallback}
+	return probeHTTPErrorResult(target, status, body, ok, err, fallback)
+}
+
+func probeHTTPErrorResult(target string, status int, body []byte, ok bool, err error, fallback bool) HealthProbeResult {
+	if !ok {
+		detail := ""
+		if err != nil {
+			detail = sanitizeProbeDetail(err.Error())
+		}
+		return HealthProbeResult{
+			ProbeURL:          target,
+			HTTPStatus:        status,
+			FailureReason:     "transport_error",
+			Detail:            detail,
+			UseModelsFallback: fallback,
+		}
+	}
+	return HealthProbeResult{
+		ProbeURL:          target,
+		HTTPStatus:        status,
+		FailureReason:     "http_status",
+		Detail:            fmt.Sprintf("HTTP %d", status),
+		UseModelsFallback: fallback,
+	}
+}
+
+func sanitizeProbeDetail(raw string) string {
+	return redaction.SanitizeText(raw, maxProbeDetailRunes, true)
 }
 
 // ProbeServedModel queries GET <endpoint>/v1/models and returns the first model ID.
@@ -234,14 +331,14 @@ func ProbeServedModel(ctx context.Context, client *http.Client, endpoint string,
 	if client == nil {
 		client = defaultProbeClient
 	}
-	status, body, _, ok := probeHTTPGet(ctx, client, base+"/v1/models", timeout)
+	status, body, _, ok, _ := probeHTTPGet(ctx, client, base+"/v1/models", timeout)
 	if !ok || status < 200 || status >= 300 {
 		return ""
 	}
 	return ExtractServedModel(body)
 }
 
-func probeHTTPGet(ctx context.Context, client *http.Client, rawURL string, timeout time.Duration) (int, []byte, bool, bool) {
+func probeHTTPGet(ctx context.Context, client *http.Client, rawURL string, timeout time.Duration) (int, []byte, bool, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -253,23 +350,23 @@ func probeHTTPGet(ctx context.Context, client *http.Client, rawURL string, timeo
 	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return 0, nil, false, false
+		return 0, nil, false, false, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, false, false
+		return 0, nil, false, false, err
 	}
 	defer resp.Body.Close()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxProbeBodyBytes+1))
 	if readErr != nil {
-		return resp.StatusCode, nil, false, false
+		return resp.StatusCode, nil, false, false, readErr
 	}
 	truncated := len(body) > maxProbeBodyBytes
 	if truncated {
 		body = body[:maxProbeBodyBytes]
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	}
-	return resp.StatusCode, body, truncated, true
+	return resp.StatusCode, body, truncated, true, nil
 }
 
 // WaitReadyOptions configures WaitForReady polling for a starting engine.
@@ -307,6 +404,7 @@ func WaitForReady(ctx context.Context, client *http.Client, opts WaitReadyOption
 		75 * time.Millisecond,
 	}
 	useModelsFallback := false
+	var lastRes HealthProbeResult
 	isAlive := func() bool {
 		if opts.ExitedCh != nil {
 			select {
@@ -316,6 +414,17 @@ func WaitForReady(ctx context.Context, client *http.Client, opts WaitReadyOption
 			}
 		}
 		return opts.IsAlive == nil || opts.IsAlive()
+	}
+	logTimeout := func(attempts int) {
+		logging.Component("supervisor").Warn("engine_wait_ready_timeout",
+			"endpoint", opts.Endpoint,
+			"family", opts.Family,
+			"probe_url", lastRes.ProbeURL,
+			"http_status", lastRes.HTTPStatus,
+			"failure_reason", lastRes.FailureReason,
+			"detail", lastRes.Detail,
+			"attempts", attempts,
+		)
 	}
 
 	for attempt := 0; ; attempt++ {
@@ -327,6 +436,7 @@ func WaitForReady(ctx context.Context, client *http.Client, opts WaitReadyOption
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
+			logTimeout(attempt)
 			return false, "", "timeout"
 		}
 		reqTimeout := min(defaultProbeReqTimeout, max(remaining, 100*time.Millisecond))
@@ -340,6 +450,7 @@ func WaitForReady(ctx context.Context, client *http.Client, opts WaitReadyOption
 			FetchServedModel:    opts.FetchServedModel,
 			Timeout:             reqTimeout,
 		})
+		lastRes = res
 		if res.UseModelsFallback {
 			useModelsFallback = true
 		}
@@ -360,6 +471,7 @@ func WaitForReady(ctx context.Context, client *http.Client, opts WaitReadyOption
 		}
 		remaining = time.Until(deadline)
 		if remaining <= 0 {
+			logTimeout(attempt + 1)
 			return false, "", "timeout"
 		}
 		step := min(backoff[min(attempt, len(backoff)-1)], interval, remaining)

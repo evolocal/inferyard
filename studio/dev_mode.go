@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
+	"inferyard/internal/logging"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -43,7 +43,7 @@ func (r devStatusReporter) report(state, errMsg string) {
 		payload["error"] = errMsg
 	}
 	if err := atomicWriteJSONNoSymlink(r.path, payload); err != nil {
-		log.Printf("dev status write failed: %v", err)
+		logging.Component("studio.dev").Warn("dev_status_write_failed", "path", r.path, "error", err)
 	}
 }
 

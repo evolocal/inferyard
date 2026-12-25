@@ -7,7 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -18,6 +18,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"inferyard/internal/embedded"
+	"inferyard/internal/logging"
 	"inferyard/internal/matrix"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
@@ -45,15 +46,47 @@ func resolveStudioVersion() (string, bool) {
 	}
 	version := strings.TrimSpace(studioVersionRaw)
 	if version == "" || strings.ContainsAny(version, "\r\n") {
-		log.Print("studio/VERSION must contain one version")
+		_, _ = fmt.Fprintln(os.Stderr, "studio/VERSION must contain one version")
 		return "", false
 	}
 	return version, true
 }
 
+func resolveStudioConfigDir(boundPaths *core.BoundPaths) string {
+	if boundPaths != nil && strings.TrimSpace(boundPaths.Settings) != "" {
+		return filepath.Dir(boundPaths.Settings)
+	}
+	if d, err := os.UserConfigDir(); err == nil && strings.TrimSpace(d) != "" {
+		return filepath.Join(d, "InferYard Studio")
+	}
+	return ""
+}
+
+func initStudioLogging(boundPaths *core.BoundPaths) (*slog.Logger, io.Closer) {
+	cfg := logging.FromEnv("studio")
+	cfg.Writer = os.Stderr
+	cfgDir := resolveStudioConfigDir(boundPaths)
+	if cfg.FilePath == "" && cfgDir != "" {
+		cfg.FilePath = filepath.Join(cfgDir, "logs", "studio.log")
+	}
+	logger, closer, err := logging.New(cfg)
+	if err != nil {
+		fallbackCfg := cfg
+		fallbackCfg.FilePath = ""
+		if fb, fbCloser, fbErr := logging.New(fallbackCfg); fbErr == nil {
+			fb.Warn("studio_log_file_open_failed", "path", cfg.FilePath, "error", err)
+			logger, closer = fb, fbCloser
+		} else {
+			logger, closer = logging.Nop(), io.NopCloser(nil)
+		}
+	}
+	logging.SetDefault(logger)
+	return logger, closer
+}
+
 func runMCPStdioBridge(ctx context.Context, options startupOptions) int {
 	if err := mcp.RunStdioBridge(ctx, mcp.BridgeOptions{EndpointPath: options.mcpEndpointFile}, os.Stdin, os.Stdout, os.Stderr); err != nil {
-		log.Print(err)
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	return 0
@@ -101,27 +134,29 @@ func runInternalSampleMemory(args []string, stdout, stderr io.Writer) int {
 }
 
 func shutdownStudio(service *core.Service, mcpServer *mcp.LocalServer, localGateway *core.LocalGateway, status devStatusReporter) bool {
+	studioLog := logging.Component("studio")
 	if localGateway != nil {
 		gwCloseCtx, gwStop := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := localGateway.Close(gwCloseCtx); err != nil {
-			log.Printf("Studio local gateway shutdown: %v", err)
+			studioLog.Warn("studio_local_gateway_shutdown_failed", "error", err)
 		}
 		gwStop()
 	}
 	if mcpServer != nil {
 		mcpCloseCtx, mcpStop := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := mcpServer.Close(mcpCloseCtx); err != nil {
-			log.Printf("Studio MCP shutdown: %v", err)
+			studioLog.Warn("studio_mcp_shutdown_failed", "error", err)
 		}
 		mcpStop()
 	}
 	shutdownCtx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 	defer stop()
 	if err := service.Shutdown(shutdownCtx); err != nil {
-		log.Printf("Studio shutdown: %v", err)
+		studioLog.Error("studio_shutdown_failed", "error", err)
 		status.report("shutdown_failed", err.Error())
 		return false
 	}
+	studioLog.Info("studio_stopped")
 	status.report("stopped", "")
 	return true
 }
@@ -165,6 +200,9 @@ func startDesktopUI(ctx context.Context, service *core.Service, mcpServer *mcp.L
 		navigate    func(string)
 		requestQuit func()
 	)
+	desktopLogf := func(format string, args ...any) {
+		logging.Component("studio.desktop").Warn("desktop_notice", "message", fmt.Sprintf(format, args...))
+	}
 	suppress := pages.New(ctx, service, "", pages.WindowHooks{
 		BindTray: func(win *mygo.Window) func(bool) error {
 			tray = desktop.NewTrayController(desktop.TrayConfig{
@@ -177,7 +215,7 @@ func startDesktopUI(ctx context.Context, service *core.Service, mcpServer *mcp.L
 					}
 					mygo.App.Quit()
 				},
-				Logf: log.Printf,
+				Logf: desktopLogf,
 			})
 			return tray.SetEnabled
 		},
@@ -227,7 +265,7 @@ func startDesktopUI(ctx context.Context, service *core.Service, mcpServer *mcp.L
 	service.StartBackgroundEngineUpdateCheck()
 	desktop.SubscribeWithFilter(ctx, service.Bus, suppress, func(message desktop.Message) error {
 		return mygo.NewNotification(mygo.NotificationOptions{Title: message.Title, Body: message.Body}).Show()
-	}, log.Printf)
+	}, desktopLogf)
 	status.report("ready", "")
 }
 
@@ -237,7 +275,7 @@ func runMain() (exitCode int) {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
-		log.Print(err)
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 	if options.internalMode {
@@ -256,7 +294,7 @@ func runMain() (exitCode int) {
 	mygo.App.SetLanguages(l10n.SupportedLanguages()...)
 	boundPaths, windowStates, status, err := developmentBindings(options)
 	if err != nil {
-		log.Print(err)
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
 	if options.deepLink != "" {
@@ -268,21 +306,24 @@ func runMain() (exitCode int) {
 			return 0
 		}
 	}
+	studioLog, logCloser := initStudioLogging(boundPaths)
+	defer func() { _ = logCloser.Close() }()
+	studioLog.Info("studio_starting", "version", version, "config_dir", resolveStudioConfigDir(boundPaths))
 	coreOpts := core.Options{Paths: boundPaths}
 	applyDevelopmentOptions(&coreOpts)
 	service, err := core.New(ctx, coreOpts)
 	if err != nil {
-		log.Print(err)
+		studioLog.Error("studio_service_init_failed", "error", err)
 		return 1
 	}
 	mcpServer, mcpErr := mcp.StartLocalServer(service, mcp.ServerOptions{})
 	if mcpErr != nil {
-		log.Printf("Studio MCP server disabled: %v", mcpErr)
+		studioLog.Warn("studio_mcp_server_disabled", "error", mcpErr)
 	}
 	localGateway, gwErr := core.StartLocalGateway(service, core.LocalGatewayOptions{})
 	if gwErr != nil {
 		service.RecordLocalGatewayError(gwErr)
-		log.Printf("Studio local gateway disabled: %v", gwErr)
+		studioLog.Warn("studio_local_gateway_disabled", "error", gwErr)
 	}
 	service.StartAutoEnvironmentSetup()
 	service.StartBackgroundCLILinkRepair()
@@ -302,14 +343,15 @@ func runMain() (exitCode int) {
 }
 
 func runApp(ctx context.Context, ready func()) {
+	studioLog := logging.Component("studio")
 	mygo.App.WhenReady(func() {
 		if err := mygo.App.Dock.SetIcon(appIconPNG); err != nil {
-			log.Printf("Studio dock icon: %v", err)
+			studioLog.Warn("studio_dock_icon_failed", "error", err)
 		}
 		ready()
 	})
 	go func() { <-ctx.Done(); mygo.App.Quit() }()
 	if err := mygo.App.Run(); err != nil {
-		log.Print(err)
+		studioLog.Error("studio_app_run_failed", "error", err)
 	}
 }

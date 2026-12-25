@@ -198,7 +198,8 @@ func IsExcludedProcess(processName, executable string) bool {
 	exeNorm := strings.ToLower(strings.TrimSpace(executable))
 	exeParts := strings.FieldsFunc(exeNorm, func(r rune) bool { return r == '/' || r == '\\' })
 
-	if matchesProcessName(stem, "magpie") || matchesMagpieExecutable(exeParts) {
+	if matchesProcessName(stem, "magpie") || matchesMagpieExecutable(exeParts) ||
+		matchesStudioProcess(stem, exeParts) {
 		return true
 	}
 
@@ -217,6 +218,20 @@ func IsExcludedProcess(processName, executable string) bool {
 		}
 	}
 	return false
+}
+
+func matchesStudioProcess(stem string, exeParts []string) bool {
+	if matchesProcessName(stem, "inferyard-studio") || stem == "inferyard studio" {
+		return true
+	}
+	if len(exeParts) == 0 {
+		return false
+	}
+	if slices.Contains(exeParts, "inferyard studio.app") {
+		return true
+	}
+	baseStem := strings.TrimSuffix(exeParts[len(exeParts)-1], ".exe")
+	return matchesProcessName(baseStem, "inferyard-studio") || baseStem == "inferyard studio"
 }
 
 func matchesProcessName(stem, pat string) bool {

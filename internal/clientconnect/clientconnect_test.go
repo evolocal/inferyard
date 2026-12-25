@@ -105,8 +105,13 @@ func TestRegistryOrderingHeadersAndProcessExcludes(t *testing.T) {
 	if !IsExcludedProcess("Magpie", "") ||
 		!IsExcludedProcess("svc", "/Applications/Magpie.app/Contents/MacOS/svc") ||
 		!IsExcludedProcess("helper", "/Users/u/Library/Application Support/Magpie/helper") ||
+		!IsExcludedProcess("inferyard-studio", "") ||
+		!IsExcludedProcess("InferYard Studio", "") ||
+		!IsExcludedProcess("studio", "/Applications/InferYard Studio.app/Contents/MacOS/InferYard Studio") ||
+		!IsExcludedProcess("bin", "/tmp/inferyard-studio") ||
 		!IsExcludedProcess("zed-helper-worker", "") ||
 		!IsExcludedProcess("bin", "/Applications/Zed.app/Contents/MacOS/bin") ||
+		IsExcludedProcess("fake-engine", "/Users/u/inferyard-2/studio/build/fake-engine") ||
 		IsExcludedProcess("llama-server", "/usr/local/bin/llama-server") {
 		t.Fatal("IsExcludedProcess mismatch")
 	}

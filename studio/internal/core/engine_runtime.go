@@ -282,27 +282,63 @@ func (s *Service) startEngineEntry(st Startup, origin, ref, serviceID string, re
 	var entry *engineEntry
 	var failure *ApiError
 	if ln, lErr := net.Listen("tcp", addr); lErr != nil {
+		coreLog().Warn("engine_start_failed",
+			"stage", "bind_port",
+			"service_id", serviceID,
+			"engine", st.EngineName,
+			"addr", addr,
+			"error", lErr,
+		)
 		failure = portErr
 	} else {
 		_ = ln.Close()
 		var logFile *os.File
-		if os.MkdirAll(filepath.Dir(logPath), 0o700) == nil {
-			logFile, _ = os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		var logStage string
+		var logOpenErr error
+		if mkErr := os.MkdirAll(filepath.Dir(logPath), 0o700); mkErr != nil {
+			logStage, logOpenErr = "mkdir_logs", mkErr
+		} else if f, openErr := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); openErr != nil {
+			logStage, logOpenErr = "open_log", openErr
+		} else {
+			logFile = f
 		}
 		if logFile == nil {
+			coreLog().Error("engine_start_failed",
+				"stage", logStage,
+				"service_id", serviceID,
+				"engine", st.EngineName,
+				"log_path", logPath,
+				"error", logOpenErr,
+			)
 			failure = Err("internal_error")
+			if logOpenErr != nil {
+				attachErrorDetail(failure, logOpenErr.Error())
+			}
 		} else {
 			cmd := exec.Command(st.Path, st.Args...)
 			cmd.Stdout, cmd.Stderr = logFile, logFile
-			if configureEngineProcess(cmd, st) != nil {
+			if isoErr := configureEngineProcess(cmd, st); isoErr != nil {
 				_ = logFile.Close()
+				coreLog().Error("engine_start_failed",
+					"stage", "process_isolation",
+					"service_id", serviceID,
+					"engine", st.EngineName,
+					"log_path", logPath,
+					"error", isoErr,
+				)
 				failure = Err("engine_process_isolation_failed")
+				attachErrorDetail(failure, isoErr.Error())
 			} else if sErr := cmd.Start(); sErr != nil {
 				_ = logFile.Close()
+				coreLog().Error("engine_start_failed",
+					"stage", "exec_start",
+					"service_id", serviceID,
+					"engine", st.EngineName,
+					"log_path", logPath,
+					"error", sErr,
+				)
 				failure = apiErrTR("engine_start_failed", "core.engine.err.start_failed")
-				if d := sanitizeErrorDetail(sErr.Error()); d != "" {
-					failure.Details = map[string]any{"detail": d}
-				}
+				attachErrorDetail(failure, sErr.Error())
 			} else {
 				entry = &engineEntry{
 					family: st.Family, processPort: port, cmd: cmd, logFile: logFile,
@@ -1296,6 +1332,7 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 		}
 	}
 	probeInFlight, useModelsFallback := false, false
+	lastProbeDiag := ""
 	launchProbe := func(local bool, fam string, vlm bool) {
 		probeInFlight = true
 		fb := useModelsFallback
@@ -1305,10 +1342,10 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 	}
 	handleProbe := func(res supervisor.HealthProbeResult) bool {
 		useModelsFallback = useModelsFallback || res.UseModelsFallback
-		var state, logPath string
+		var state, logPath, serviceID, engineName string
 		var timedOut, activeRuns bool
 		s.withLock(func() {
-			if state, logPath = e.state.State, e.state.LogPath; state != "starting" {
+			if state, logPath, serviceID, engineName = e.state.State, e.state.LogPath, e.state.ServiceID, e.state.EngineName; state != "starting" {
 				return
 			}
 			switch {
@@ -1329,6 +1366,18 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 			return false
 		case res.FatalErr != "" || timedOut:
 			cancelProbe()
+			coreLog().Warn("engine_readiness_failed",
+				"service_id", serviceID,
+				"engine", engineName,
+				"endpoint", endpoint,
+				"timed_out", timedOut,
+				"fatal_err", res.FatalErr,
+				"probe_url", res.ProbeURL,
+				"http_status", res.HTTPStatus,
+				"failure_reason", res.FailureReason,
+				"detail", res.Detail,
+				"elapsed_ms", time.Since(startedAt).Milliseconds(),
+			)
 			failErr := engineErrorWithLogTail("engine_start_timeout", l10n.TR("core.engine.err.start_timeout"), logPath, nil, false)
 			if res.FatalErr != "" {
 				d := cmp.Or(sanitizeErrorDetail(res.FatalErr), "model preload failed")
@@ -1347,6 +1396,17 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 		case e.adopted:
 			s.maybeSampleRuntimeMemory(e, &lastMemSample, false)
 			return false
+		}
+		if diagKey := fmt.Sprintf("%s|%d|%s", res.ProbeURL, res.HTTPStatus, res.FailureReason); diagKey != lastProbeDiag {
+			lastProbeDiag = diagKey
+			coreLog().Debug("engine_health_probe_not_ready",
+				"service_id", serviceID,
+				"engine", engineName,
+				"probe_url", res.ProbeURL,
+				"http_status", res.HTTPStatus,
+				"failure_reason", res.FailureReason,
+				"detail", res.Detail,
+			)
 		}
 		elapsed := time.Since(startedAt)
 		nextTick := pick(elapsed < 300*time.Millisecond, engineMinStartProbeTick, pick(elapsed < time.Second, 35*time.Millisecond, pick(elapsed < 5*time.Second, 65*time.Millisecond, 100*time.Millisecond)))
