@@ -372,14 +372,6 @@ def resolve_model_fixture(
         )
 
     if plan.model_kind == "ninfer" and default_dst is not None:
-        ninfer_cache = cache_dir / "ninfer"
-        if ninfer_cache.is_dir():
-            for nf in sorted(ninfer_cache.rglob("*.ninfer")):
-                if nf.is_file() and nf != default_dst:
-                    return nf
-        for nf in sorted(cache_dir.rglob("*.ninfer")):
-            if nf.is_file() and nf != default_dst:
-                return nf
         with _model_cache_lock(f"ninfer:{default_dst}"):
             return ensure_cached_file(NINFER_MODEL_URL, default_dst, expected_sha256=NINFER_MODEL_SHA256, fallback_urls=(NINFER_MODEL_FALLBACK_URL,))
 

@@ -313,14 +313,27 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             hf_names = tuple(dest.name for _, dest, _, _ in calls if dest.parent == hf_got)
             self.assertEqual(hf_names, HF_MODEL_FILES)
 
-            # Pre-staged custom .ninfer takes precedence without calling ensure_cached_file.
-            custom_nf = cache / "ninfer" / "custom-user.ninfer"
-            custom_nf.write_bytes(b"USER")
+            # Stale unrelated .ninfer files in cache_dir must not shadow the pinned tiny fixture;
+            # explicit INFERYARD_GATE_NINFER_MODEL override still takes precedence.
+            stale_nf = cache / "ninfer" / "qwen3_5_4b_v3.ninfer"
+            stale_nf.write_bytes(b"STALE")
             calls.clear()
             with patch.dict(os.environ, clean_env, clear=False), patch.object(engines, "ensure_cached_file", side_effect=fake_ensure):
                 self.assertEqual(
                     resolve_model_fixture(ninfer_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={}),
-                    custom_nf,
+                    cache / "ninfer" / NINFER_MODEL_FILENAME,
+                )
+            self.assertEqual([dest.name for _, dest, _, _ in calls], [NINFER_MODEL_FILENAME])
+
+            override_nf = Path(tmp) / "custom-user.ninfer"
+            override_nf.write_bytes(b"USER")
+            calls.clear()
+            with patch.dict(os.environ, {"INFERYARD_GATE_NINFER_MODEL": str(override_nf)}, clear=False), patch.object(
+                engines, "ensure_cached_file", side_effect=fake_ensure
+            ):
+                self.assertEqual(
+                    resolve_model_fixture(ninfer_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={}),
+                    override_nf.resolve(),
                 )
             self.assertEqual(calls, [])
 
