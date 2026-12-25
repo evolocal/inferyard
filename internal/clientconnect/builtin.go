@@ -32,11 +32,15 @@ var builtinDeclarativeSpecs = []ClientSpec{
       "kind": "openai-chat",
       "baseUrl": "{{gateway_base_url}}",
       "apiKeyEnv": "INFERYARD_API_KEY",
+      "headers": {},
       "models": [
         {
           "id": "{{current_model}}",
           "contextWindow": 131072,
-          "maxOutputTokens": 8192
+          "maxOutputTokens": 8192,
+          "config": {
+            "maxTokens": 4096
+          }
         }
       ]
     }
@@ -76,7 +80,7 @@ env_key = "INFERYARD_API_KEY"`,
 		ID:            "pi",
 		DisplayName:   "Pi",
 		Description:   "Connect the Pi coding agent CLI to InferYard's local gateway via ~/.pi/agent/models.json.",
-		WebsiteURL:    "https://github.com/badlogic/pi-mono",
+		WebsiteURL:    "https://github.com/earendil-works/pi",
 		WireAPI:       WireAPIChatCompletions,
 		Priority:      40,
 		Detect: ClientDetectSpec{
@@ -94,6 +98,10 @@ env_key = "INFERYARD_API_KEY"`,
   "baseUrl": "{{gateway_base_url}}",
   "api": "openai-completions",
   "apiKey": "not-needed",
+  "compat": {
+    "supportsDeveloperRole": false,
+    "maxTokensField": "max_tokens"
+  },
   "models": [
     {
       "id": "{{current_model}}",
@@ -110,33 +118,39 @@ env_key = "INFERYARD_API_KEY"`,
 		SchemaVersion: ClientSpecSchemaVersion,
 		ID:            "dsh",
 		DisplayName:   "DSH",
-		Description:   "Connect DeepSeek Harness (dsh) to InferYard's local gateway via ~/.dsh/settings.yaml.",
+		Description:   "Connect DeepSeek Harness (dsh) to InferYard's local gateway via ~/.dsh/cordis.patch.yml.",
 		WebsiteURL:    "https://github.com/deepseek-ai/deepseek-harness",
 		WireAPI:       WireAPIChatCompletions,
 		Priority:      50,
 		Detect: ClientDetectSpec{
 			Binary:               "dsh",
 			VersionArgs:          []string{"--version"},
-			ConfigPath:           "~/.dsh/settings.yaml",
-			ConfiguredSubstrings: []string{"inferyard:", "openai-completions"},
+			ConfigPath:           "~/.dsh/cordis.patch.yml",
+			ConfiguredSubstrings: []string{"llm-pi-ai-inferyard", "openai-completions"},
 		},
 		ConfigWrite: ClientWriteSpec{
-			Mode:            "yaml_provider_block",
-			Path:            "~/.dsh/settings.yaml",
-			ProviderID:      "inferyard",
-			YAMLSectionPath: []string{"llm-pi-ai", "providers"},
-			Template: `inferyard:
-  displayName: "InferYard"
-  apiKeyEnv: INFERYARD_API_KEY
-  api: openai-completions
-  baseURL: "{{gateway_base_url}}"
-  models:
-    - id: "{{current_model}}"
-      name: "InferYard ({{current_model}})"
-      input:
-        - text`,
+			Mode:       "yaml_delimited_block",
+			Path:       "~/.dsh/cordis.patch.yml",
+			ProviderID: "inferyard",
+			Template: `- insert:
+    - id: llm-pi-ai-inferyard
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: inferyard
+        displayName: "InferYard"
+        apiKeyEnv: INFERYARD_API_KEY
+        api: openai-completions
+        baseURL: "{{gateway_base_url}}"
+        compat:
+          maxTokensField: max_tokens
+        models:
+          - id: "{{current_model}}"
+            name: "InferYard ({{current_model}})"
+            contextWindow: 131072
+            maxTokens: 8192
+            input: [text]`,
 		},
-		CommandTemplate: "INFERYARD_API_KEY=not-needed dsh --model inferyard/{{current_model}}",
+		CommandTemplate: "INFERYARD_API_KEY=not-needed dsh web",
 	},
 }
 

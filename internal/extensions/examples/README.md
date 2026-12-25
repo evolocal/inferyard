@@ -51,7 +51,7 @@ cp internal/extensions/examples/clients/custom-cli.client.json "$EXT_DIR/clients
 2. **`eval_echo_py/`** — External eval suite (`ext:echo-demo`, `needs_judge: false`) with 3 deterministic cases (`exact`, `contains`, `json_kv`) and optional loopback `JudgeProxy` invocation via `urllib.request`.
 3. **`tuner_py/`** — Adaptive CLI tuner (`ext-tuner-demo` / `ext_tuner_demo`, `engines: ["sglang"]`) supporting static planning, 1-round throughput-guided follow-up arm suggestion, and strict overlay flag sanitization.
 4. **`agents/pi_py/`** — External Agent Bench driver (`pi`, `protocol_mode: native_chat`) isolating `PI_CODING_AGENT_DIR` with `models.json` pointing to InferYard's observing proxy.
-5. **`agents/dsh_py/`** — External Agent Bench driver (`dsh`, `protocol_mode: native_chat`) isolating `DSH_HOME` with `settings.yaml` pointing to InferYard's observing proxy.
+5. **`agents/dsh_py/`** — External Agent Bench driver (`dsh`, `protocol_mode: native_chat`) isolating `DSH_HOME` with `cordis.patch.yml` and `headless-model.patch.yml` pointing to InferYard's observing proxy.
 6. **`clients/custom-cli.client.json`** — Declarative `ClientSpec` (`schema_version: 1`) merging an `inferyard` provider into `~/.custom-cli/config.json` via `json_merge`.
 
 ## Zero-SDK Wire Protocol / 线协议 (NDJSON JSON-RPC 2.0)

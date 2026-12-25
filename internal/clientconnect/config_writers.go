@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	defaultGatewayBaseURL = "http://127.0.0.1:48857/v1"
+	defaultGatewayBaseURL = "http://127.0.0.1:11435/v1"
 	defaultCurrentModel   = "current"
 	defaultPlaceholderKey = "not-needed"
 )
@@ -267,6 +267,12 @@ func buildConfigSnippet(spec *ClientSpec, vars templateVars) string {
 	case "yaml_provider_block":
 		rendered := renderTemplate(cw.Template, vars, true)
 		if merged, err := applyYAMLProviderBlock(nil, cw.YAMLSectionPath, cw.ProviderID, rendered); err == nil {
+			return strings.TrimSpace(string(merged))
+		}
+		return strings.TrimSpace(rendered)
+	case "yaml_delimited_block":
+		rendered := renderTemplate(cw.Template, vars, true)
+		if merged, err := applyYAMLDelimitedBlock(nil, cw.ProviderID, rendered); err == nil {
 			return strings.TrimSpace(string(merged))
 		}
 		return strings.TrimSpace(rendered)

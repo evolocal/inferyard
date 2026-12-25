@@ -132,6 +132,19 @@ func TestParseClientSpecValidation(t *testing.T) {
 	if err != nil || spec.ID != "custom-cli" {
 		t.Fatalf("ParseClientSpec(valid): spec=%+v err=%v", spec, err)
 	}
+	if _, err := ParseClientSpec([]byte(`{
+		"schema_version": 1,
+		"id": "yaml-delim",
+		"display_name": "YAML Delim",
+		"wire_api": "chat_completions",
+		"detect": {"binary": "yaml-delim", "config_path": "~/.yaml-delim/patch.yml"},
+		"config_write": {"mode": "yaml_delimited_block", "template": "- insert: []"}
+	}`)); err != nil {
+		t.Fatalf("ParseClientSpec(yaml_delimited_block): %v", err)
+	}
+	if vars := buildTemplateVars(GatewayInfo{}, ""); vars.GatewayBaseURL != "http://127.0.0.1:11435/v1" {
+		t.Fatalf("default gateway base URL = %q, want http://127.0.0.1:11435/v1", vars.GatewayBaseURL)
+	}
 
 	cases := []string{
 		``,
@@ -275,6 +288,14 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 	if piDoc["theme"] != "dark" || provs["openai"] == nil || provs["inferyard"] == nil {
 		t.Fatalf("pi JSON merge lost sibling keys: %+v", piDoc)
 	}
+	iyProv, _ := provs["inferyard"].(map[string]any)
+	compat, _ := iyProv["compat"].(map[string]any)
+	if compat["supportsDeveloperRole"] != false || compat["maxTokensField"] != "max_tokens" {
+		t.Fatalf("pi compat fields missing or unexpected: %+v", iyProv)
+	}
+	if piConn.Meta().WebsiteURL != "https://github.com/earendil-works/pi" {
+		t.Fatalf("pi WebsiteURL = %q", piConn.Meta().WebsiteURL)
+	}
 	if st := piConn.Detect(context.Background(), gwRunning); st.Phase != PhaseReady {
 		t.Fatalf("pi Detect after Apply: %+v", st)
 	}
@@ -290,8 +311,8 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 		t.Fatalf("corrupt JSON was overwritten: %q", string(raw))
 	}
 
-	// Verify dsh YAML provider block across empty, existing providers, unmanaged block, and idempotent re-apply.
-	dshPath := filepath.Join(home, ".dsh", "settings.yaml")
+	// Verify dsh yaml_delimited_block on ~/.dsh/cordis.patch.yml (fresh, merge preserving user insert, idempotent, update).
+	dshPath := filepath.Join(home, ".dsh", "cordis.patch.yml")
 	dshConn, err := newDeclarativeConnectorWithDeps(&builtinDeclarativeSpecs[3], false, makeDeps(true))
 	if err != nil {
 		t.Fatal(err)
@@ -301,14 +322,14 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 		t.Fatalf("dsh Apply fresh: %v", err)
 	}
 	dsh1, _ := os.ReadFile(dshPath)
-	if !strings.Contains(string(dsh1), "llm-pi-ai:") || !strings.Contains(string(dsh1), "# inferyard:begin") || !strings.Contains(string(dsh1), gwRunning.BaseURL) {
-		t.Fatalf("dsh fresh YAML unexpected:\n%s", dsh1)
+	if !strings.Contains(string(dsh1), "# inferyard:begin") || !strings.Contains(string(dsh1), "# inferyard:end") || !strings.Contains(string(dsh1), "id: llm-pi-ai-inferyard") || !strings.Contains(string(dsh1), "maxTokensField: max_tokens") || !strings.Contains(string(dsh1), gwRunning.BaseURL) {
+		t.Fatalf("dsh fresh cordis.patch.yml unexpected:\n%s", dsh1)
 	}
-	if st := dshConn.Detect(context.Background(), gwRunning); st.Phase != PhaseReady {
+	if st := dshConn.Detect(context.Background(), gwRunning); st.Phase != PhaseReady || st.CommandSnippet != "INFERYARD_API_KEY=not-needed dsh web" || !strings.Contains(st.ConfigSnippet, "# inferyard:begin") {
 		t.Fatalf("dsh Detect after Apply: %+v", st)
 	}
-	// 2) Existing file with sibling providers and unrelated keys.
-	existingDSH := "theme: dark\nllm-pi-ai:\n  defaultModel: deepseek/chat\n  providers:\n    deepseek:\n      displayName: DeepSeek\n      baseURL: \"https://api.deepseek.com/v1\"\n"
+	// 2) Existing file with user Cordis patch insert entry.
+	existingDSH := "- insert:\n    - id: llm-pi-ai-user\n      name: '@deepseek-ai/dsh-llm-pi-ai/provider'\n      config:\n        provider: user\n        baseURL: \"https://api.example.com/v1\"\n\n"
 	if err := os.WriteFile(dshPath, []byte(existingDSH), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -316,8 +337,8 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 		t.Fatalf("dsh Apply merge existing: %v", err)
 	}
 	dshMerged1, _ := os.ReadFile(dshPath)
-	if !strings.Contains(string(dshMerged1), "theme: dark") || !strings.Contains(string(dshMerged1), "deepseek:") || !strings.Contains(string(dshMerged1), "# inferyard:begin") {
-		t.Fatalf("dsh merged YAML lost sibling content:\n%s", dshMerged1)
+	if !strings.Contains(string(dshMerged1), "id: llm-pi-ai-user") || !strings.Contains(string(dshMerged1), "id: llm-pi-ai-inferyard") || !strings.Contains(string(dshMerged1), "# inferyard:begin") {
+		t.Fatalf("dsh merged cordis.patch.yml lost user entry:\n%s", dshMerged1)
 	}
 	// 3) Idempotent re-apply.
 	if _, err := dshConn.Apply(context.Background(), gwRunning); err != nil {
@@ -332,7 +353,80 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 		t.Fatalf("dsh Apply update URL: %v", err)
 	}
 	dshUpdated, _ := os.ReadFile(dshPath)
-	if strings.Count(string(dshUpdated), "# inferyard:begin") != 1 || !strings.Contains(string(dshUpdated), gwNewPort.BaseURL) || !strings.Contains(string(dshUpdated), "deepseek:") {
+	if strings.Count(string(dshUpdated), "# inferyard:begin") != 1 || !strings.Contains(string(dshUpdated), gwNewPort.BaseURL) || strings.Contains(string(dshUpdated), gwRunning.BaseURL) || !strings.Contains(string(dshUpdated), "id: llm-pi-ai-user") {
 		t.Fatalf("dsh update URL unexpected:\n%s", dshUpdated)
+	}
+}
+
+func TestCustomYAMLProviderBlockConnector(t *testing.T) {
+	home := t.TempDir()
+	spec, err := ParseClientSpec([]byte(`{
+		"schema_version": 1,
+		"id": "custom-yaml",
+		"display_name": "Custom YAML",
+		"wire_api": "chat_completions",
+		"detect": {"binary": "custom-yaml", "config_path": "~/.custom-yaml/settings.yaml", "configured_substrings": ["inferyard:", "openai-completions"]},
+		"config_write": {
+			"mode": "yaml_provider_block",
+			"path": "~/.custom-yaml/settings.yaml",
+			"provider_id": "inferyard",
+			"yaml_section_path": ["llm-pi-ai", "providers"],
+			"template": "inferyard:\n  api: openai-completions\n  baseURL: \"{{gateway_base_url}}\""
+		}
+	}`))
+	if err != nil {
+		t.Fatalf("ParseClientSpec: %v", err)
+	}
+	deps := declarativeDeps{
+		lookPath:     func(bin string) (string, error) { return "/usr/local/bin/" + bin, nil },
+		userHomeDir:  func() (string, error) { return home, nil },
+		getenv:       func(string) string { return "" },
+		readFile:     os.ReadFile,
+		writeFile:    atomicWriteFile,
+		probeVersion: func(context.Context, string, []string) string { return "1.0.0" },
+	}
+	conn, err := newDeclarativeConnectorWithDeps(spec, true, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw1 := GatewayInfo{BaseURL: "http://127.0.0.1:11435/v1", Running: true, CurrentModel: "current", Routes: []GatewayRoute{{ModelID: "m", IsCurrent: true}}}
+	gw2 := GatewayInfo{BaseURL: "http://127.0.0.1:11436/v1", Running: true, CurrentModel: "current", Routes: gw1.Routes}
+	cfgPath := filepath.Join(home, ".custom-yaml", "settings.yaml")
+
+	if _, err := conn.Apply(context.Background(), gw1); err != nil {
+		t.Fatalf("Apply fresh: %v", err)
+	}
+	fresh, _ := os.ReadFile(cfgPath)
+	if !strings.Contains(string(fresh), "llm-pi-ai:") || !strings.Contains(string(fresh), "# inferyard:begin") || !strings.Contains(string(fresh), gw1.BaseURL) {
+		t.Fatalf("fresh yaml_provider_block unexpected:\n%s", fresh)
+	}
+	if st := conn.Detect(context.Background(), gw1); st.Phase != PhaseReady {
+		t.Fatalf("Detect after fresh apply: %+v", st)
+	}
+
+	existing := "theme: dark\nllm-pi-ai:\n  defaultModel: deepseek/chat\n  providers:\n    deepseek:\n      baseURL: \"https://api.deepseek.com/v1\"\n"
+	if err := os.WriteFile(cfgPath, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Apply(context.Background(), gw1); err != nil {
+		t.Fatalf("Apply merge: %v", err)
+	}
+	merged1, _ := os.ReadFile(cfgPath)
+	if !strings.Contains(string(merged1), "theme: dark") || !strings.Contains(string(merged1), "deepseek:") || !strings.Contains(string(merged1), "# inferyard:begin") {
+		t.Fatalf("merged yaml_provider_block lost siblings:\n%s", merged1)
+	}
+	if _, err := conn.Apply(context.Background(), gw1); err != nil {
+		t.Fatalf("Apply idempotent: %v", err)
+	}
+	merged2, _ := os.ReadFile(cfgPath)
+	if string(merged1) != string(merged2) {
+		t.Fatalf("yaml_provider_block not idempotent:\n---1---\n%s\n---2---\n%s", merged1, merged2)
+	}
+	if _, err := conn.Apply(context.Background(), gw2); err != nil {
+		t.Fatalf("Apply update URL: %v", err)
+	}
+	updated, _ := os.ReadFile(cfgPath)
+	if strings.Count(string(updated), "# inferyard:begin") != 1 || !strings.Contains(string(updated), gw2.BaseURL) || !strings.Contains(string(updated), "deepseek:") {
+		t.Fatalf("yaml_provider_block update unexpected:\n%s", updated)
 	}
 }

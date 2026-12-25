@@ -14,6 +14,67 @@ func yamlBlockMarkers(providerID string) (string, string) {
 	return "# inferyard:" + pid + ":begin", "# inferyard:" + pid + ":end"
 }
 
+func makeYAMLManagedBlock(beginMarker, endMarker string, rawLines []string, indent int) []string {
+	pad := strings.Repeat(" ", indent)
+	res := make([]string, 0, len(rawLines)+2)
+	res = append(res, pad+beginMarker)
+	for _, ln := range rawLines {
+		if strings.TrimSpace(ln) == "" {
+			res = append(res, "")
+		} else {
+			res = append(res, pad+ln)
+		}
+	}
+	res = append(res, pad+endMarker)
+	return res
+}
+
+func findYAMLDelimitedRange(lines []string, beginMarker, endMarker string) (int, int) {
+	beginIdx, endIdx := -1, -1
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		if t == beginMarker && beginIdx < 0 {
+			beginIdx = i
+		} else if t == endMarker && beginIdx >= 0 {
+			endIdx = i
+			break
+		}
+	}
+	return beginIdx, endIdx
+}
+
+func applyYAMLDelimitedBlock(existing []byte, providerID, renderedBlock string) ([]byte, error) {
+	beginMarker, endMarker := yamlBlockMarkers(providerID)
+	rawLines := splitNonEmptyTrimmedBlock(renderedBlock)
+	if len(rawLines) == 0 {
+		return nil, errors.New("clientconnect: yaml_delimited_block template rendered empty")
+	}
+
+	src := strings.ReplaceAll(string(existing), "\r\n", "\n")
+	if strings.TrimSpace(src) == "" {
+		out := makeYAMLManagedBlock(beginMarker, endMarker, rawLines, 0)
+		return []byte(strings.Join(out, "\n") + "\n"), nil
+	}
+
+	lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
+
+	if beginIdx, endIdx := findYAMLDelimitedRange(lines, beginMarker, endMarker); beginIdx >= 0 && endIdx >= beginIdx {
+		indent := countLeadingSpaces(lines[beginIdx])
+		var out []string
+		out = append(out, lines[:beginIdx]...)
+		out = append(out, makeYAMLManagedBlock(beginMarker, endMarker, rawLines, indent)...)
+		out = append(out, lines[endIdx+1:]...)
+		return []byte(strings.Join(out, "\n") + "\n"), nil
+	}
+
+	last := lastNonBlankLine(lines)
+	var out []string
+	out = append(out, lines[:last+1]...)
+	out = append(out, "")
+	out = append(out, makeYAMLManagedBlock(beginMarker, endMarker, rawLines, 0)...)
+	return []byte(strings.Join(out, "\n") + "\n"), nil
+}
+
 func applyYAMLProviderBlock(existing []byte, sectionPath []string, providerID, renderedBlock string) ([]byte, error) {
 	if len(sectionPath) == 0 {
 		sectionPath = []string{"llm-pi-ai", "providers"}
@@ -32,18 +93,7 @@ func applyYAMLProviderBlock(existing []byte, sectionPath []string, providerID, r
 	}
 
 	makeManaged := func(indent int) []string {
-		pad := strings.Repeat(" ", indent)
-		res := make([]string, 0, len(rawLines)+2)
-		res = append(res, pad+beginMarker)
-		for _, ln := range rawLines {
-			if strings.TrimSpace(ln) == "" {
-				res = append(res, "")
-			} else {
-				res = append(res, pad+ln)
-			}
-		}
-		res = append(res, pad+endMarker)
-		return res
+		return makeYAMLManagedBlock(beginMarker, endMarker, rawLines, indent)
 	}
 
 	src := strings.ReplaceAll(string(existing), "\r\n", "\n")
@@ -56,17 +106,7 @@ func applyYAMLProviderBlock(existing []byte, sectionPath []string, providerID, r
 	lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
 
 	// 1. Replace existing delimited block in place (guaranteed idempotent).
-	beginIdx, endIdx := -1, -1
-	for i, line := range lines {
-		t := strings.TrimSpace(line)
-		if t == beginMarker && beginIdx < 0 {
-			beginIdx = i
-		} else if t == endMarker && beginIdx >= 0 {
-			endIdx = i
-			break
-		}
-	}
-	if beginIdx >= 0 && endIdx >= beginIdx {
+	if beginIdx, endIdx := findYAMLDelimitedRange(lines, beginMarker, endMarker); beginIdx >= 0 && endIdx >= beginIdx {
 		indent := countLeadingSpaces(lines[beginIdx])
 		var out []string
 		out = append(out, lines[:beginIdx]...)

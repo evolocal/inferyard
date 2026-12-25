@@ -116,6 +116,7 @@ func (s *ClientSpec) Validate() error {
 		if len(s.ConfigWrite.YAMLSectionPath) != 0 && len(s.ConfigWrite.YAMLSectionPath) != 2 {
 			return fmt.Errorf("client spec %q: config_write.yaml_section_path must have 2 elements when set", s.ID)
 		}
+	case "yaml_delimited_block":
 	case "file_template":
 	default:
 		return fmt.Errorf("client spec %q: unsupported config_write.mode %q", s.ID, s.ConfigWrite.Mode)
@@ -415,6 +416,9 @@ func (c *DeclarativeConnector) Apply(_ context.Context, gw GatewayInfo) (ApplyRe
 	case "yaml_provider_block":
 		rendered := renderTemplate(c.spec.ConfigWrite.Template, vars, true)
 		out, err = applyYAMLProviderBlock(existing, c.spec.ConfigWrite.YAMLSectionPath, c.spec.ConfigWrite.ProviderID, rendered)
+	case "yaml_delimited_block":
+		rendered := renderTemplate(c.spec.ConfigWrite.Template, vars, true)
+		out, err = applyYAMLDelimitedBlock(existing, c.spec.ConfigWrite.ProviderID, rendered)
 	default:
 		return ApplyResult{}, fmt.Errorf("clientconnect: unsupported config_write mode %q", mode)
 	}

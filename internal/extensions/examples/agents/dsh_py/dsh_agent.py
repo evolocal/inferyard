@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-BASE_OVERHEAD_BYTES = 40960
+BASE_OVERHEAD_BYTES = 42113
 
 MANIFEST = {
     "schema_version": 1,
@@ -31,7 +31,7 @@ class RPCError(Exception):
 
 def sanitized_env(extra: dict[str, str]) -> dict[str, str]:
     strip_prefixes = ("OPENAI_", "ANTHROPIC_", "GEMINI_", "DSH_", "DEEPSEEK_", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
-    override_upper = {k.upper() for k in extra} | {"NO_PROXY"}
+    override_upper = {k.upper() for k in extra} | {"NO_PROXY", "FORCE_COLOR"}
     out: dict[str, str] = {}
     for k, v in os.environ.items():
         uk = k.upper()
@@ -79,7 +79,7 @@ def probe_version(bin_path: str) -> str:
             capture_output=True,
             text=True,
             timeout=5,
-            env=sanitized_env({"NO_COLOR": "1"}),
+            env=sanitized_env({"NO_COLOR": "1", "DSH_TELEMETRY_MODE": "DISABLED"}),
             check=False,
         )
         raw = (proc.stdout or "").strip() or (proc.stderr or "").strip()
@@ -147,22 +147,42 @@ def handle_detect(params: dict) -> dict:
     }
 
 
-def render_dsh_settings_yaml(proxy_base_url: str, served_model: str) -> str:
+def render_dsh_cordis_patch_yaml(
+    proxy_base_url: str,
+    served_model: str,
+    context_window: int,
+    max_tokens: int,
+) -> str:
     url_q = json.dumps(proxy_base_url)
     model_q = json.dumps(served_model)
     return (
-        "llm-pi-ai:\n"
-        "  providers:\n"
-        "    inferyard:\n"
-        '      displayName: "InferYard"\n'
-        "      apiKeyEnv: INFERYARD_PROXY_TOKEN\n"
-        "      api: openai-completions\n"
-        f"      baseURL: {url_q}\n"
-        "      models:\n"
-        f"        - id: {model_q}\n"
-        f"          name: {model_q}\n"
-        "          input:\n"
-        "            - text\n"
+        "- insert:\n"
+        "    - id: llm-pi-ai-inferyard\n"
+        "      name: '@deepseek-ai/dsh-llm-pi-ai/provider'\n"
+        "      config:\n"
+        "        provider: inferyard\n"
+        '        displayName: "InferYard"\n'
+        "        apiKeyEnv: INFERYARD_PROXY_TOKEN\n"
+        "        api: openai-completions\n"
+        f"        baseURL: {url_q}\n"
+        "        compat:\n"
+        "          maxTokensField: max_tokens\n"
+        "        models:\n"
+        f"          - id: {model_q}\n"
+        f"            name: {model_q}\n"
+        f"            contextWindow: {context_window}\n"
+        f"            maxTokens: {max_tokens}\n"
+        "            input: [text]\n"
+    )
+
+
+def render_dsh_model_patch_yaml(served_model: str) -> str:
+    model_q = json.dumps(served_model)
+    return (
+        "- id: agent-default-model\n"
+        "  config:\n"
+        "    provider: inferyard\n"
+        f"    model: {model_q}\n"
     )
 
 
@@ -172,6 +192,7 @@ def handle_run(params: dict) -> dict:
     proxy_base_url = str(params.get("proxy_base_url") or "").strip()
     proxy_auth_token = str(params.get("proxy_auth_token") or "not-needed")
     served_model = str(params.get("served_model") or "").strip()
+    context_tier = int(params.get("context_tier") or 131072)
     initial_prompt = str(params.get("initial_prompt") or "")
     binary_path = str(params.get("binary_path") or "")
     timeout_ms = int(params.get("timeout_ms") or 0)
@@ -188,19 +209,41 @@ def handle_run(params: dict) -> dict:
     events_path = os.path.join(run_dir, events_rel)
     stderr_path = os.path.join(run_dir, stderr_rel)
 
+    effective_ctx = context_tier if context_tier > 0 else 131072
+    max_tokens = 8192
+    if max_tokens > effective_ctx // 4:
+        max_tokens = max(1024, effective_ctx // 4)
+
     dsh_home = tempfile.mkdtemp(prefix="iy-dsh-")
     try:
-        with open(os.path.join(dsh_home, "settings.yaml"), "w", encoding="utf-8") as fh:
-            fh.write(render_dsh_settings_yaml(proxy_base_url, served_model))
+        cordis_patch_path = os.path.join(dsh_home, "cordis.patch.yml")
+        model_patch_path = os.path.join(dsh_home, "headless-model.patch.yml")
+        with open(cordis_patch_path, "w", encoding="utf-8") as fh:
+            fh.write(render_dsh_cordis_patch_yaml(proxy_base_url, served_model, effective_ctx, max_tokens))
+        with open(model_patch_path, "w", encoding="utf-8") as fh:
+            fh.write(render_dsh_model_patch_yaml(served_model))
 
         env = sanitized_env(
             {
                 "DSH_HOME": dsh_home,
+                "DSH_TELEMETRY_MODE": "DISABLED",
                 "INFERYARD_PROXY_TOKEN": proxy_auth_token,
                 "NO_COLOR": "1",
             }
         )
-        cmd = [bin_path, "--profile", "headless", "--json", "--model", f"inferyard/{served_model}"]
+        cmd = [
+            bin_path,
+            "--profile",
+            "headless",
+            "--patch",
+            model_patch_path,
+            "--json",
+            "--permission-mode",
+            "workspace-write",
+            "--approval-policy",
+            "never",
+            "-",
+        ]
         timeout_s = (timeout_ms / 1000.0) if timeout_ms > 0 else None
 
         timed_out = False

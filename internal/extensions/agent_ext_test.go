@@ -101,7 +101,7 @@ func TestAgentExtensionReferencePiAndDSHDrivers(t *testing.T) {
 	fakePi := filepath.Join(t.TempDir(), "fake-pi")
 	fakePiScript := `#!/bin/sh
 if [ "$1" = "--version" ]; then
-  echo "pi 0.9.1"
+  echo "1.11.0"
   exit 0
 fi
 PROMPT=$(cat)
@@ -109,15 +109,19 @@ if [ ! -f "$PI_CODING_AGENT_DIR/models.json" ]; then
   echo "missing models.json" >&2
   exit 2
 fi
+if [ "$PI_OFFLINE" != "1" ] || [ -n "$FORCE_COLOR" ]; then
+  echo "bad pi env: PI_OFFLINE=$PI_OFFLINE FORCE_COLOR=$FORCE_COLOR" >&2
+  exit 3
+fi
 CFG=$(cat "$PI_CODING_AGENT_DIR/models.json")
-echo "{\"type\":\"session\",\"session_id\":\"pi-sess-42\",\"args\":\"$*\",\"prompt\":\"$PROMPT\",\"has_cfg\":true}"
+echo "{\"type\":\"session\",\"id\":\"pi-sess-42\",\"args\":\"$*\",\"prompt\":\"$PROMPT\",\"has_cfg\":true}"
 echo "$CFG" >&2
 `
 	if err := os.WriteFile(fakePi, []byte(fakePiScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	piInfo := piExt.Detect(ctx, fakePi)
-	if !piInfo.Available || piInfo.ID != "pi" || !piInfo.External || piInfo.Version != "pi 0.9.1" || piInfo.BinarySHA256 == nil || len(*piInfo.BinarySHA256) != 64 {
+	if !piInfo.Available || piInfo.ID != "pi" || !piInfo.External || piInfo.Version != "1.11.0" || piInfo.BaseOverheadBytes != 5623 || piInfo.BinarySHA256 == nil || len(*piInfo.BinarySHA256) != 64 {
 		t.Fatalf("unexpected pi Detect: %+v", piInfo)
 	}
 	piRunDir := t.TempDir()
@@ -140,13 +144,22 @@ echo "$CFG" >&2
 		t.Fatalf("unexpected pi Run outcome: %+v", piOut)
 	}
 	piEvents, _ := os.ReadFile(filepath.Join(piRunDir, piOut.EventsFile))
-	if !strings.Contains(string(piEvents), "--model inferyard/qwen3-8b") || !strings.Contains(string(piEvents), "fix bug") {
-		t.Fatalf("unexpected pi events: %s", piEvents)
+	for _, wantFlag := range []string{
+		"--print --mode json --agent-dir ",
+		"--no-session --offline --no-extensions --no-mcp --no-skills --no-prompt-templates --no-themes --no-context-files --no-approve --thinking off --model inferyard/qwen3-8b",
+		"fix bug",
+	} {
+		if !strings.Contains(string(piEvents), wantFlag) {
+			t.Fatalf("pi events missing %q: %s", wantFlag, piEvents)
+		}
 	}
 	piStderr, _ := os.ReadFile(filepath.Join(piRunDir, piOut.StderrFile))
 	var piModels map[string]any
-	if err := json.Unmarshal(piStderr, &piModels); err != nil || !strings.Contains(string(piStderr), "http://127.0.0.1:41234/v1") {
-		t.Fatalf("pi models.json invalid or missing proxy URL: err=%v raw=%s", err, piStderr)
+	if err := json.Unmarshal(piStderr, &piModels); err != nil ||
+		!strings.Contains(string(piStderr), "http://127.0.0.1:41234/v1") ||
+		!strings.Contains(string(piStderr), `"supportsDeveloperRole": false`) ||
+		!strings.Contains(string(piStderr), `"maxTokensField": "max_tokens"`) {
+		t.Fatalf("pi models.json invalid or missing expected fields: err=%v raw=%s", err, piStderr)
 	}
 
 	// 2. Test dsh_py reference driver end-to-end with a fake dsh binary.
@@ -170,22 +183,28 @@ echo "$CFG" >&2
 	fakeDSH := filepath.Join(t.TempDir(), "fake-dsh")
 	fakeDSHScript := `#!/bin/sh
 if [ "$1" = "--version" ]; then
-  echo "dsh 0.4.0"
+  echo "0.3.0-rc.4"
   exit 0
 fi
 PROMPT=$(cat)
-if [ ! -f "$DSH_HOME/settings.yaml" ]; then
-  echo "missing settings.yaml" >&2
+if [ ! -f "$DSH_HOME/cordis.patch.yml" ] || [ ! -f "$DSH_HOME/headless-model.patch.yml" ]; then
+  echo "missing cordis patch files" >&2
   exit 2
 fi
-echo "{\"type\":\"session\",\"session_id\":\"dsh-sess-7\",\"args\":\"$*\",\"prompt\":\"$PROMPT\",\"tok\":\"$INFERYARD_PROXY_TOKEN\"}"
-cat "$DSH_HOME/settings.yaml" >&2
+if [ "$DSH_TELEMETRY_MODE" != "DISABLED" ] || [ -n "$FORCE_COLOR" ]; then
+  echo "bad dsh env: DSH_TELEMETRY_MODE=$DSH_TELEMETRY_MODE FORCE_COLOR=$FORCE_COLOR" >&2
+  exit 3
+fi
+echo "{\"type\":\"session\",\"sessionId\":\"dsh-sess-7\",\"args\":\"$*\",\"prompt\":\"$PROMPT\",\"tok\":\"$INFERYARD_PROXY_TOKEN\"}"
+cat "$DSH_HOME/cordis.patch.yml" >&2
+echo "---MODEL_PATCH---" >&2
+cat "$DSH_HOME/headless-model.patch.yml" >&2
 `
 	if err := os.WriteFile(fakeDSH, []byte(fakeDSHScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	dshInfo := dshExt.Detect(ctx, fakeDSH)
-	if !dshInfo.Available || dshInfo.ID != "dsh" || !dshInfo.External || dshInfo.Version != "dsh 0.4.0" {
+	if !dshInfo.Available || dshInfo.ID != "dsh" || !dshInfo.External || dshInfo.Version != "0.3.0-rc.4" || dshInfo.BaseOverheadBytes != 42113 {
 		t.Fatalf("unexpected dsh Detect: %+v", dshInfo)
 	}
 	dshRunDir := t.TempDir()
@@ -208,11 +227,31 @@ cat "$DSH_HOME/settings.yaml" >&2
 		t.Fatalf("unexpected dsh Run outcome: %+v", dshOut)
 	}
 	dshEvents, _ := os.ReadFile(filepath.Join(dshRunDir, dshOut.EventsFile))
-	if !strings.Contains(string(dshEvents), "--profile headless --json --model inferyard/deepseek-r1") || !strings.Contains(string(dshEvents), "tok-dsh") {
-		t.Fatalf("unexpected dsh events: %s", dshEvents)
+	for _, want := range []string{
+		"--profile headless --patch ",
+		"headless-model.patch.yml --json --permission-mode workspace-write --approval-policy never -",
+		"tok-dsh",
+		"debug tests",
+	} {
+		if !strings.Contains(string(dshEvents), want) {
+			t.Fatalf("dsh events missing %q: %s", want, dshEvents)
+		}
 	}
 	dshStderr, _ := os.ReadFile(filepath.Join(dshRunDir, dshOut.StderrFile))
-	if !strings.Contains(string(dshStderr), "llm-pi-ai:") || !strings.Contains(string(dshStderr), "http://127.0.0.1:45678/v1") {
-		t.Fatalf("unexpected dsh settings.yaml: %s", dshStderr)
+	for _, want := range []string{
+		"id: llm-pi-ai-inferyard",
+		"@deepseek-ai/dsh-llm-pi-ai/provider",
+		"http://127.0.0.1:45678/v1",
+		"maxTokensField: max_tokens",
+		"contextWindow: 131072",
+		"maxTokens: 8192",
+		"---MODEL_PATCH---",
+		"- id: agent-default-model",
+		"provider: inferyard",
+		`model: "deepseek-r1"`,
+	} {
+		if !strings.Contains(string(dshStderr), want) {
+			t.Fatalf("dsh patch output missing %q:\n%s", want, dshStderr)
+		}
 	}
 }

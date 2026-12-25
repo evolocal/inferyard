@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-BASE_OVERHEAD_BYTES = 40960
+BASE_OVERHEAD_BYTES = 5623
 
 MANIFEST = {
     "schema_version": 1,
@@ -31,7 +31,7 @@ class RPCError(Exception):
 
 def sanitized_env(extra: dict[str, str]) -> dict[str, str]:
     strip_prefixes = ("OPENAI_", "ANTHROPIC_", "GEMINI_", "PI_", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
-    override_upper = {k.upper() for k in extra} | {"NO_PROXY"}
+    override_upper = {k.upper() for k in extra} | {"NO_PROXY", "FORCE_COLOR"}
     out: dict[str, str] = {}
     for k, v in os.environ.items():
         uk = k.upper()
@@ -104,6 +104,10 @@ def extract_session_id(events_path: str) -> str:
                 except json.JSONDecodeError:
                     continue
                 if isinstance(obj, dict):
+                    if obj.get("type") == "session":
+                        val = obj.get("id")
+                        if isinstance(val, str) and val.strip():
+                            return val.strip()
                     for key in ("session_id", "sessionId", "session"):
                         val = obj.get(key)
                         if isinstance(val, str) and val.strip():
@@ -182,6 +186,10 @@ def handle_run(params: dict) -> dict:
                     "baseUrl": proxy_base_url,
                     "api": "openai-completions",
                     "apiKey": proxy_auth_token,
+                    "compat": {
+                        "supportsDeveloperRole": False,
+                        "maxTokensField": "max_tokens",
+                    },
                     "models": [
                         {
                             "id": served_model,
@@ -200,11 +208,32 @@ def handle_run(params: dict) -> dict:
         env = sanitized_env(
             {
                 "PI_CODING_AGENT_DIR": agent_dir,
+                "PI_OFFLINE": "1",
                 "INFERYARD_PROXY_TOKEN": proxy_auth_token,
                 "NO_COLOR": "1",
             }
         )
-        cmd = [bin_path, "--print", "--mode", "json", "--model", f"inferyard/{served_model}"]
+        cmd = [
+            bin_path,
+            "--print",
+            "--mode",
+            "json",
+            "--agent-dir",
+            agent_dir,
+            "--no-session",
+            "--offline",
+            "--no-extensions",
+            "--no-mcp",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--no-themes",
+            "--no-context-files",
+            "--no-approve",
+            "--thinking",
+            "off",
+            "--model",
+            f"inferyard/{served_model}",
+        ]
         timeout_s = (timeout_ms / 1000.0) if timeout_ms > 0 else None
 
         timed_out = False
