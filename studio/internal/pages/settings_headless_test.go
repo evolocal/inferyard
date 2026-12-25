@@ -16,6 +16,9 @@ import (
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
+	"inferyard/studio/internal/l10n"
+	"inferyard/studio/internal/remote"
 )
 
 func t4SettingsState(t *testing.T, initial core.UserSettings) (*core.Service, *viewState, func(*testing.T, int)) {
@@ -102,7 +105,7 @@ func t4MountCLI(t *testing.T, o t4CLIOpts) (t4CLIFixture, *viewState, func(*test
 	}
 	t.Cleanup(core.SetTestCLILinkEnv(env))
 	_, s, drain := t4SettingsState(t, core.UserSettings{})
-	tt := renderThemed(s.generalSettingsView, 980, 1400)
+	tt := renderThemed(s.desktopSettingsView, 980, 1400)
 	t.Cleanup(tt.Close)
 	settleFrames(tt)
 	return f, s, drain, tt
@@ -164,6 +167,8 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 	}
 
 	t.Run("appearance_preferences_and_community_account", func(t *testing.T) {
+		requireNoRole(t, tt, ui.RoleTextField, tr("settings.proxy.url_label"))
+		requireNoRole(t, tt, ui.RoleTextField, tr("settings.workspace.label"))
 		for _, g := range []struct {
 			name, group string
 			items       [][2]string
@@ -173,7 +178,6 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 			{"accent", tr("settings.appearance.accent_label"), [][2]string{{tr("settings.appearance.accent." + design.AccentTeal), design.AccentTeal}, {tr("settings.appearance.accent." + design.AccentTerracotta), design.AccentTerracotta}}, func() (string, string) { return s.accentMode, svc.Accent() }},
 			{"font_size", tr("settings.appearance.font_size_label"), [][2]string{{tr("settings.appearance.font_size.large"), design.FontSizeLarge}, {tr("settings.appearance.font_size.smaller"), design.FontSizeSmaller}}, func() (string, string) { return s.fontSizeMode, svc.FontSize() }},
 			{"language", tr("settings.language.label"), [][2]string{{tr("settings.language.en"), core.LanguageEn}, {tr("common.follow_system"), core.LanguageSystem}}, func() (string, string) { return s.languageMode, svc.Language() }},
-			{"download_source", tr("settings.download_source.label"), [][2]string{{"Hugging Face", core.DownloadSourceHuggingFace}, {"ModelScope", core.DownloadSourceModelScope}}, func() (string, string) { return s.downloadSource, svc.DownloadSource() }},
 		} {
 			for _, tc := range g.items {
 				t4ClickWithinGroup(t, tt, g.group, tc[0])
@@ -190,12 +194,6 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 				t.Fatalf("reasoning_mode mismatch: ui=%q svc=%q want=%q", s.reasoningMode, svc.ReasoningMode(), want)
 			}
 		}
-		toggleSw("settings.tray.switch_label")
-		toggleSw("settings.keep_services.switch_label")
-		if !slices.Equal(nativeThemes, []string{core.ThemeLight, core.ThemeDark, core.ThemeSystem}) || !slices.Equal(nativeLocales, []string{core.LanguageEn, core.LanguageSystem}) ||
-			!s.minimizeToTray || !svc.MinimizeToTray() || !slices.Equal(trayApplied, []bool{true}) || !s.keepServicesOnQuit || !svc.EffectiveKeepServicesOnQuit() {
-			t.Fatalf("settings callbacks/switches mismatch: themes=%v locales=%v tray=%v/%v keep=%v", nativeThemes, nativeLocales, s.minimizeToTray, trayApplied, s.keepServicesOnQuit)
-		}
 
 		// Community account section: signed-out -> signed-in -> sign-out.
 		requireTexts(t, tt, tr("settings.community.signed_out_desc"))
@@ -211,11 +209,47 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 			t.Fatal("expected Sign Out to clear authenticated state")
 		}
 		requireRole(t, tt, ui.RoleButton, tr("settings.community.sign_in"))
+
+		// Network tab: download source selector & proxy field live here.
+		overlayClickSettle(t, tt, tr("settings.tab.network"))
+		if s.settingsTab != settingsTabNetwork {
+			t.Fatalf("expected network tab (%d), got %d", settingsTabNetwork, s.settingsTab)
+		}
+		requireRole(t, tt, ui.RoleTextField, tr("settings.proxy.url_label"))
+		for _, tc := range [][2]string{{"Hugging Face", core.DownloadSourceHuggingFace}, {"ModelScope", core.DownloadSourceModelScope}} {
+			t4ClickWithinGroup(t, tt, tr("settings.download_source.label"), tc[0])
+			drain(t, 1)
+			settleFrames(tt)
+			if s.downloadSource != tc[1] || svc.DownloadSource() != tc[1] {
+				t.Fatalf("download_source mismatch: ui=%q svc=%q want=%q", s.downloadSource, svc.DownloadSource(), tc[1])
+			}
+		}
+
+		// Desktop tab: tray and keep-services switches live here.
+		overlayClickSettle(t, tt, tr("settings.tab.desktop"))
+		if s.settingsTab != settingsTabDesktop {
+			t.Fatalf("expected desktop tab (%d), got %d", settingsTabDesktop, s.settingsTab)
+		}
+		toggleSw("settings.tray.switch_label")
+		toggleSw("settings.keep_services.switch_label")
+		if !slices.Equal(nativeThemes, []string{core.ThemeLight, core.ThemeDark, core.ThemeSystem}) || !slices.Equal(nativeLocales, []string{core.LanguageEn, core.LanguageSystem}) ||
+			!s.minimizeToTray || !svc.MinimizeToTray() || !slices.Equal(trayApplied, []bool{true}) || !s.keepServicesOnQuit || !svc.EffectiveKeepServicesOnQuit() {
+			t.Fatalf("settings callbacks/switches mismatch: themes=%v locales=%v tray=%v/%v keep=%v", nativeThemes, nativeLocales, s.minimizeToTray, trayApplied, s.keepServicesOnQuit)
+		}
 	})
 	t.Run("workspace_leave_guard_about_tab_and_multinode_danger_zone", func(t *testing.T) {
+		overlayClickSettle(t, tt, tr("settings.tab.workspace"))
+		if s.settingsTab != settingsTabWorkspace {
+			t.Fatalf("expected workspace tab (%d), got %d", settingsTabWorkspace, s.settingsTab)
+		}
 		dirtyRoot := origRoot + "/draft"
 		replaceTextBoxInput(t, tt, tr("settings.workspace.label"), dirtyRoot, false)
 		requireTexts(t, tt, tr("common.unsaved_changes"))
+		// Switching tabs inside Settings preserves the unsaved draft and still guards leaving Settings.
+		overlayClickSettle(t, tt, tr("settings.tab.general"))
+		if !s.workspaceEdited() || !s.settingsUnsaved() || s.workspace != dirtyRoot {
+			t.Fatalf("tab switch dropped unsaved workspace draft: edited=%v ws=%q", s.workspaceEdited(), s.workspace)
+		}
 		clickBtn(tr("nav.overview"), false)
 		requireRole(t, tt, ui.RoleAlertDialog, tr("settings.discard.label"))
 		requireTexts(t, tt, tr("settings.discard.title"))
@@ -229,9 +263,40 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 			t.Fatalf("leave-guard Discard failed: confirm=%v selected=%q ws=%q", s.settingsLeaveConfirm, s.selected, s.workspace)
 		}
 
-		// About tab (version/commit/copy/feedback) & multi-node Danger Zone dialogs.
-		s.selected = "settings"
+		// Download proxy hint action routes directly to the Downloads & Network tab.
+		proxyHint := s.polystrataProxyErrorHint(core.DownloadTask{
+			TaskId: "dl-proxy-route", Kind: "polystrata", State: "failed", Stage: "downloading_runtime",
+			Error: &core.ApiError{Code: "network_timeout", Details: map[string]any{"failure_cause": "network_timeout"}},
+		})
+		if proxyHint.onAction == nil {
+			t.Fatal("expected polystrataProxyErrorHint to provide settings action")
+		}
+		proxyHint.onAction()
 		settleFrames(tt)
+		if s.selected != "settings" || s.settingsTab != settingsTabNetwork {
+			t.Fatalf("proxy hint action failed: selected=%q tab=%d", s.selected, s.settingsTab)
+		}
+		// Feedback diagnostics record each settings tab accurately.
+		for _, tc := range []struct {
+			tab  int
+			want string
+		}{
+			{settingsTabGeneral, "general"},
+			{settingsTabNetwork, "network"},
+			{settingsTabDesktop, "desktop"},
+			{settingsTabWorkspace, "workspace"},
+			{settingsTabAbout, "about"},
+		} {
+			s.settingsTab = tc.tab
+			ctx := s.buildStudioFeedbackContext(s.activeNode(), false)
+			if got, _ := ctx["subtab"].(string); got != tc.want {
+				t.Fatalf("settings tab %d feedback subtab = %q, want %q", tc.tab, got, tc.want)
+			}
+		}
+		s.settingsTab = settingsTabNetwork
+		settleFrames(tt)
+
+		// About tab (version/commit/copy/feedback) & multi-node Danger Zone dialogs on Workspace tab.
 		overlayClickSettle(t, tt, tr("settings.tab.about"))
 		requireTexts(t, tt, tr("settings.about.title"), "v1.4.2", "v1.4.0", "2026-12-18 10:20:30 UTC")
 		t4RequireSubstr(t, tt, "0123", "-dirty")
@@ -242,7 +307,7 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 		}
 		requireTexts(t, tt, tr("feedback.dialog.title"))
 		overlayClickSettle(t, tt, tr("common.close"))
-		overlayClickSettle(t, tt, tr("settings.tab.general"))
+		overlayClickSettle(t, tt, tr("settings.tab.workspace"))
 		for _, d := range []struct {
 			btn, title string
 			openFlag   *bool
@@ -298,6 +363,7 @@ func TestSettingsUpdateDialogStatesHeadless(t *testing.T) {
 	tt := renderThemed(s.view, 1280, 2400)
 	defer tt.Close()
 	settleFrames(tt)
+	overlayClickSettle(t, tt, tr("settings.tab.desktop"))
 	apply := func(st core.UpdateState) { s.applyUpdateState(st); settleFrames(tt) }
 	btn := func(key string, last bool, n int) {
 		clickMatchedRole(t, tt, ui.RoleButton, tr(key), last)
@@ -367,7 +433,7 @@ func TestSettingsCLILinkHeadless(t *testing.T) {
 	t.Run("nil_service_and_release_missing_cli", func(t *testing.T) {
 		s := readyState("settings")
 		s.ctx, s.service = t.Context(), nil
-		tt := renderThemed(s.generalSettingsView, 980, 1400)
+		tt := renderThemed(s.desktopSettingsView, 980, 1400)
 		defer tt.Close()
 		settleFrames(tt)
 		t4RequireSubstr(t, tt, tr("settings.cli.title"), tr("settings.cli.status.not_bundled"))
@@ -479,7 +545,7 @@ func TestSettingsHFMirrorHeadless(t *testing.T) {
 			}
 			return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeActive, HTTPStatus: 200}
 		}))
-		tt := renderThemed(s.generalSettingsView, 980, 1200)
+		tt := renderThemed(s.networkSettingsView, 980, 1200)
 		defer tt.Close()
 		settleFrames(tt)
 		act := func(uiT *ui.Tester, d func(*testing.T, int), key string, n int) {
@@ -514,7 +580,7 @@ func TestSettingsHFMirrorHeadless(t *testing.T) {
 		t.Setenv("HF_ENDPOINT", "https://mirror.corp.example/hf")
 		wantUnreachable.Store(false)
 		_, sEnv, drainEnv := t4SettingsState(t, core.UserSettings{})
-		ttEnv := renderThemed(sEnv.generalSettingsView, 980, 1100)
+		ttEnv := renderThemed(sEnv.networkSettingsView, 980, 1100)
 		defer ttEnv.Close()
 		settleFrames(ttEnv)
 		t4RequireSubstr(t, ttEnv, "https://mirror.corp.example/hf")
@@ -553,7 +619,7 @@ func TestSettingsHFMirrorHeadless(t *testing.T) {
 					}
 				}))
 				if tc.triggerUI {
-					tt := renderThemed(s.generalSettingsView, 980, 1100)
+					tt := renderThemed(s.networkSettingsView, 980, 1100)
 					defer tt.Close()
 					settleFrames(tt)
 					click(t, tt, tr("settings.hf_mirror.switch_label"))
@@ -589,5 +655,177 @@ func TestSettingsHFMirrorHeadless(t *testing.T) {
 				}
 			})
 		}
+	})
+}
+
+func TestSettingsTabsVisualAuditHeadless(t *testing.T) {
+	t.Setenv("INFERYARD_AUTH_PATH", filepath.Join(t.TempDir(), "auth.json"))
+	t.Setenv("INFERYARD_SUPABASE_URL", "off")
+	invalidateCommunityAuthDiskCache()
+	t.Cleanup(func() {
+		invalidateCommunityAuthDiskCache()
+		design.SetDefaultAccent(core.AccentCobalt)
+		setActiveFontSize(core.FontSizeDefault)
+	})
+
+	seedSettingsShell := func(theme, lang string) (*viewState, func()) {
+		svc, _ := newTestService(t, core.UserSettings{})
+		s := readyState("settings")
+		s.ctx, s.service = t.Context(), svc
+		s.settingsLoaded = true
+		s.themeMode, s.accentMode, s.fontSizeMode, s.languageMode = theme, core.AccentCobalt, design.FontSizeDefault, lang
+		s.reasoningMode, s.downloadSource, s.useHFMirror, s.notificationMode = core.ReasoningModeOn, core.DownloadSourceModelScope, true, core.NotificationModeAll
+		s.minimizeToTray, s.appliedMinimizeToTray, s.keepServicesOnQuit = true, true, true
+		ws := "/Users/dev/.inferyard/workspace"
+		proxy := "http://127.0.0.1:7890"
+		s.workspace, s.downloadProxy = ws, proxy
+		s.settings = core.SettingsResponse{
+			Settings: core.UserSettings{
+				Theme: theme, Accent: core.AccentCobalt, FontSize: design.FontSizeDefault, Language: lang,
+				ReasoningMode: core.ReasoningModeOn, DownloadSource: core.DownloadSourceModelScope,
+				UseHFMirror: ptr(true), DownloadProxy: ptr(proxy), WorkspaceRoot: ptr(ws),
+				MinimizeToTray: true, KeepServicesOnQuit: ptr(true), NotificationMode: core.NotificationModeAll,
+			},
+			Effective: core.EffectiveSettings{
+				Theme: theme, Accent: core.AccentCobalt, FontSize: design.FontSizeDefault, Language: lang,
+				ReasoningMode: core.ReasoningModeOn, DownloadSource: core.DownloadSourceModelScope,
+				UseHFMirror: true, DownloadProxy: ptr(proxy), WorkspaceRoot: ptr(ws),
+				MinimizeToTray: true, KeepServicesOnQuit: true, NotificationMode: core.NotificationModeAll,
+				EffectiveHFEndpoint: core.HFMirrorEndpoint, HFEndpointSource: core.HFEndpointSourceMirrorSetting,
+			},
+		}
+		s.ready.Workspace = core.DirectoryReadiness{Path: ptr(ws), Exists: true, Initialized: true}
+		s.ready.CLI = core.InferyardProbe{Status: "ok", Version: ptr("0.0.75"), Source: "builtin"}
+		s.hfMirrorProbe.hasResult = true
+		s.hfMirrorProbe.result = core.HFMirrorProbeResponse{Endpoint: core.HFMirrorEndpoint, Status: provisioning.HFMirrorProbeActive, HTTPStatus: 200}
+		s.cliLink = cliLinkUIState{
+			loaded: true,
+			status: core.CLILinkStatus{
+				State:      core.CLILinkLinked,
+				ActivePath: "/Users/dev/.local/bin/inferyard",
+				LinkPath:   "/Users/dev/.local/bin/inferyard",
+			},
+		}
+		s.updateState = core.UpdateState{State: core.UpdateUpToDate, CurrentVersion: "0.0.75"}
+		s.buildInfo = func() core.BuildInfo {
+			return core.BuildInfo{Version: "0.0.75", GitCommit: "c36be2339a7d4f10", BuildTime: "2026-12-25T10:00:00Z"}
+		}
+		s.nodes.tsnetStatus = remote.TSNetStatus{
+			Enabled:     true,
+			State:       remote.TSNetStateConnected,
+			IPv4:        "100.64.9.10",
+			DNSName:     "mac-studio.tailnet.ts.net",
+			Account:     "dev@evolocal.ai",
+			TailnetName: "evolocal.ts.net",
+		}
+		s.nodes.activeID = core.LocalNodeID
+		s.nodes.snapshots = []core.NodeSnapshot{
+			{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Mac Studio M4 Max"}, Online: true},
+			{Record: core.NodeRecord{NodeID: "node-gpu", DisplayName: "Linux RTX 5090", Platform: "linux/amd64"}, Online: true},
+		}
+		s.nodes.unifiedReports = []core.UnifiedReportSummary{{ReportRef: "remote://node-gpu/r1", IsRemote: true, NodeID: "node-gpu"}}
+		var view func()
+		s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+		return s, view
+	}
+
+	assertAllTabsSingleRow := func(t *testing.T, tt *ui.Tester) {
+		t.Helper()
+		keys := []string{"settings.tab.general", "settings.tab.network", "settings.tab.desktop", "settings.tab.workspace", "settings.tab.about"}
+		var firstY, prevRight float32
+		for i, k := range keys {
+			r := requireFind(t, tt, tr(k))
+			if i == 0 {
+				firstY = r.Y
+			} else {
+				if diff := r.Y - firstY; diff < -1.5 || diff > 1.5 {
+					t.Fatalf("settings tab %q wrapped vertically: y=%.1f firstY=%.1f", k, r.Y, firstY)
+				}
+				if r.X < prevRight-0.5 {
+					t.Fatalf("settings tab %q overlaps previous tab: x=%.1f prevRight=%.1f", k, r.X, prevRight)
+				}
+			}
+			prevRight = r.X + r.W
+		}
+	}
+
+	t.Run("zh_light_and_dark_all_tabs", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		s, view := seedSettingsShell(core.ThemeLight, core.LanguageZhHans)
+		tt := ui.NewTesterWith(view, 1280, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: false}})
+		defer tt.Close()
+		tt.Frame()
+		advanceSettle(tt, time.Second)
+		assertAllTabsSingleRow(t, tt)
+		firstSectionY := requireFind(t, tt, tr("settings.group.display")).Y
+		dumpVisualPNG(t, tt, "01_general_light_zh.png")
+
+		for _, step := range []struct {
+			key, sectionKey, png string
+			tab                  int
+		}{
+			{"settings.tab.network", "settings.group.downloads", "02_network_light_zh.png", settingsTabNetwork},
+			{"settings.tab.desktop", "settings.group.desktop_behavior", "03_desktop_light_zh.png", settingsTabDesktop},
+			{"settings.tab.workspace", "settings.group.workspace_path", "04_workspace_light_zh.png", settingsTabWorkspace},
+			{"settings.tab.about", "settings.about.title", "05_about_light_zh.png", settingsTabAbout},
+		} {
+			click(t, tt, tr(step.key))
+			advanceSettle(tt, time.Second)
+			if s.settingsTab != step.tab {
+				t.Fatalf("clicking %s switched to tab %d, want %d", step.key, s.settingsTab, step.tab)
+			}
+			secY := requireFind(t, tt, tr(step.sectionKey)).Y
+			if diff := secY - firstSectionY; diff < -2 || diff > 2 {
+				t.Fatalf("tab %s first section top misaligned: y=%.1f want ~%.1f", step.key, secY, firstSectionY)
+			}
+			if step.tab == settingsTabNetwork {
+				inputB := requireRole(t, tt, ui.RoleTextField, tr("settings.proxy.url_label")).Bounds
+				saveB := requireRole(t, tt, ui.RoleButton, tr("settings.proxy.save")).Bounds
+				if diff := saveB.Y - inputB.Y; diff < -4 || diff > 4 {
+					t.Fatalf("wide proxy input and save button should stay on one row: inputY=%.1f saveY=%.1f", inputB.Y, saveB.Y)
+				}
+			}
+			if step.tab == settingsTabWorkspace {
+				inputB := requireRole(t, tt, ui.RoleTextField, tr("settings.workspace.label")).Bounds
+				saveB := requireRole(t, tt, ui.RoleButton, tr("common.save")).Bounds
+				if diff := saveB.Y - inputB.Y; diff < -4 || diff > 4 {
+					t.Fatalf("wide workspace input and save button should stay on one row: inputY=%.1f saveY=%.1f", inputB.Y, saveB.Y)
+				}
+			}
+			dumpVisualPNG(t, tt, step.png)
+		}
+
+		// Narrow mobile width check on Workspace tab.
+		click(t, tt, tr("settings.tab.workspace"))
+		tt.Resize(420, 844)
+		advanceSettle(tt, time.Second)
+		dumpVisualPNG(t, tt, "09_workspace_narrow_420_zh.png")
+
+		// Dark mode check on General and Network tabs.
+		sDark, viewDark := seedSettingsShell(core.ThemeDark, core.LanguageZhHans)
+		ttDark := ui.NewTesterWith(viewDark, 1280, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: false}})
+		defer ttDark.Close()
+		ttDark.Frame()
+		advanceSettle(ttDark, time.Second)
+		dumpVisualPNG(t, ttDark, "06_general_dark_zh.png")
+		click(t, ttDark, tr("settings.tab.network"))
+		advanceSettle(ttDark, time.Second)
+		if sDark.settingsTab != settingsTabNetwork {
+			t.Fatalf("dark network tab mismatch: %d", sDark.settingsTab)
+		}
+		dumpVisualPNG(t, ttDark, "07_network_dark_zh.png")
+	})
+
+	t.Run("en_1024_all_tabs_fit", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+		_, viewEn := seedSettingsShell(core.ThemeLight, core.LanguageEn)
+		ttEn := ui.NewTesterWith(viewEn, 1024, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: false}})
+		defer ttEn.Close()
+		ttEn.Frame()
+		advanceSettle(ttEn, time.Second)
+		assertAllTabsSingleRow(t, ttEn)
+		click(t, ttEn, tr("settings.tab.network"))
+		advanceSettle(ttEn, time.Second)
+		dumpVisualPNG(t, ttEn, "08_network_light_en_1024.png")
 	})
 }

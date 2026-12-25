@@ -25,10 +25,13 @@ import (
 )
 
 const (
-	workspaceInference = "inference"
-	workspaceBenchmark = "benchmark"
-	settingsTabGeneral = 0
-	settingsTabAbout   = 1
+	workspaceInference   = "inference"
+	workspaceBenchmark   = "benchmark"
+	settingsTabGeneral   = 0
+	settingsTabNetwork   = 1
+	settingsTabDesktop   = 2
+	settingsTabWorkspace = 3
+	settingsTabAbout     = 4
 )
 
 func (s *viewState) sidebarRowHeight() float32 {
@@ -251,10 +254,15 @@ func (s *viewState) navigateToNow(page, detail string) {
 func (s *viewState) navigateTo(page, detail string) {
 	emitIf(!s.guardLeaveSettings(page, func() { s.navigateToNow(page, detail) }), func() { s.navigateToNow(page, detail) })
 }
-func (s *viewState) openGeneralSettings() {
-	s.settingsTab = settingsTabGeneral
+func (s *viewState) openSettingsTab(tab int) {
+	if tab < settingsTabGeneral || tab > settingsTabAbout {
+		tab = settingsTabGeneral
+	}
+	s.settingsTab = tab
 	s.navigateTo("settings", "")
 }
+func (s *viewState) openGeneralSettings() { s.openSettingsTab(settingsTabGeneral) }
+func (s *viewState) openNetworkSettings() { s.openSettingsTab(settingsTabNetwork) }
 func (s *viewState) selectPageNow(id string) {
 	s.clearModelsReturn()
 	resolved := s.resolvePageRedirect(id)
@@ -1835,36 +1843,65 @@ func (s *viewState) applySettings(value core.SettingsResponse) {
 }
 func (s *viewState) settingsView() {
 	emitIf(s.settingsTab < settingsTabGeneral || s.settingsTab > settingsTabAbout, func() { s.settingsTab = settingsTabGeneral })
+	tabs := [5]func(){s.generalSettingsView, s.networkSettingsView, s.desktopSettingsView, s.workspaceSettingsView, s.aboutSettingsView}
 	ui.Column().Key("settings-tabs").Style(style.Gap(design.TokensOf().Space.Rel.Section)).Children(func() {
-		s.pageUnderlineTabs(&s.settingsTab, tr("settings.tab.general"), tr("settings.tab.about"))
-		design.TabPanel("settings", s.settingsTab, design.TokensOf().Space.Rel.Section, pick(s.settingsTab == settingsTabAbout, s.aboutSettingsView, s.generalSettingsView))
+		s.pageUnderlineTabs(
+			&s.settingsTab,
+			tr("settings.tab.general"),
+			tr("settings.tab.network"),
+			tr("settings.tab.desktop"),
+			tr("settings.tab.workspace"),
+			tr("settings.tab.about"),
+		)
+		design.TabPanel("settings", s.settingsTab, design.TokensOf().Space.Rel.Section, tabs[s.settingsTab])
 	})
+}
+func settingsGroupedSection(key, titleKey string, body func()) {
+	renderPageLandmarkSection(key, tr(titleKey), func() { groupedSection(tr(titleKey), nil, body) })
 }
 func (s *viewState) generalSettingsView() {
 	t := design.TokensOf()
-	grpSec := func(key, titleKey string, body func()) {
-		renderPageLandmarkSection(key, tr(titleKey), func() { groupedSection(tr(titleKey), nil, body) })
-	}
 	keyCol("settings-general-sections", t.Space.Rel.Section, func() {
-		grpSec("settings-display-section", "settings.group.display", func() {
+		settingsGroupedSection("settings-display-section", "settings.group.display", func() {
 			s.appearanceSettingRows()
 			cardDivider()
 			s.languageSettingRow()
 			cardDivider()
 			s.reasoningModeSettingRow()
 		})
-		grpSec("settings-network-section", "settings.group.network", func() {
+		renderPageLandmarkSection("settings-community-lm", tr("settings.group.community"), s.settingsCommunitySection)
+	})
+}
+func (s *viewState) networkSettingsView() {
+	t := design.TokensOf()
+	keyCol("settings-network-sections", t.Space.Rel.Section, func() {
+		settingsGroupedSection("settings-downloads-section", "settings.group.downloads", func() {
 			s.downloadSourceSettingRow()
 			cardDivider()
 			s.hfMirrorSettingRow()
-			cardDivider()
+		})
+		settingsGroupedSection("settings-connectivity-section", "settings.group.connectivity", func() {
 			keyCol("settings-network-proxy", 0, s.proxySettingRows, siblingPositionTransition())
 			cardDivider()
 			s.tsnetSettingRow()
 		})
-		renderPageLandmarkSection("settings-community-lm", tr("settings.group.community"), s.settingsCommunitySection)
-		grpSec("settings-desktop-section", "settings.group.desktop", func() { s.traySettingRows(); cardDivider(); s.cliSettingRow(); cardDivider(); s.updateSettingRow() })
-		grpSec("settings-storage-section", "settings.group.storage", func() {
+	})
+}
+func (s *viewState) desktopSettingsView() {
+	t := design.TokensOf()
+	keyCol("settings-desktop-sections", t.Space.Rel.Section, func() {
+		settingsGroupedSection("settings-desktop-behavior-section", "settings.group.desktop_behavior", s.traySettingRows)
+		settingsGroupedSection("settings-cli-updates-section", "settings.group.cli_updates", func() {
+			s.cliSettingRow()
+			cardDivider()
+			s.updateSettingRow()
+		})
+	})
+}
+func (s *viewState) workspaceSettingsView() {
+	t := design.TokensOf()
+	keyCol("settings-workspace-sections", t.Space.Rel.Section, func() {
+		settingsGroupedSection("settings-storage-section", "settings.group.workspace_path", func() {
 			if s.service != nil && s.service.BoundPaths() != nil {
 				p := s.service.BoundPaths()
 				vStack(t.Space.Rel.Tight, func() {
@@ -1903,7 +1940,10 @@ func (s *viewState) generalSettingsView() {
 				}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
 				secondaryCaption(tr("settings.workspace.description"))
 				s.workspacePathControls(wsLabel, 220)
-				stableFieldMessageSlot("", s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot)))
+				wsErr := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot))
+				collapseReveal("settings-workspace-err", wsErr != "", 0, func() {
+					prettyText(wsErr).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.Danger.Fg)).Role(ui.RoleAlert)
+				})
 			})
 		})
 		renderPageLandmarkSection("settings-danger-section", tr("settings.group.danger"), func() {
@@ -1917,11 +1957,13 @@ func (s *viewState) generalSettingsView() {
 	})
 }
 func (s *viewState) workspacePathControls(wsLabel string, minInputW float32) {
-	save := s.withNotify(s.saveWorkspaceSettings)
-	hWrap(design.TokensOf().Space.Rel.Tight, func() {
+	t, save := design.TokensOf(), s.withNotify(s.saveWorkspaceSettings)
+	hWrap(t.Space.Rel.Tight, func() {
 		studioTextBox(&s.workspace, design.TextBoxOptions{OnSubmit: save}).Style(style.Grow(1), style.MinWidth(minInputW)).Label(wsLabel)
-		button(tr("browse.button")).Style(noShrink).Label(trf("browse.button_label", "label", wsLabel)).Disabled(s.busy || !s.canBrowse()).OnClick(s.withNotify(func() { s.browsePath(&s.workspace, browseWorkspace) }))
-		primaryActionButton(tr("common.save"), s.actionBusy("save-workspace")).Style(noShrink).Disabled(!s.canSaveWorkspace()).OnClick(save)
+		hShrink(t.Space.Rel.Tight, func() {
+			button(tr("browse.button")).Style(noShrink).Label(trf("browse.button_label", "label", wsLabel)).Disabled(s.busy || !s.canBrowse()).OnClick(s.withNotify(func() { s.browsePath(&s.workspace, browseWorkspace) }))
+			primaryActionButton(tr("common.save"), s.actionBusy("save-workspace")).Style(noShrink).Disabled(!s.canSaveWorkspace()).OnClick(save)
+		})
 	})
 }
 func (s *viewState) saveWorkspaceSettings() {

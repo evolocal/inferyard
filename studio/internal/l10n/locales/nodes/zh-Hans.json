@@ -78,6 +78,7 @@
   "nodes.settings.clean_current": "清理当前机器运行产物",
   "nodes.settings.clean_current_desc": "清理 {node} 上的测评产物，不影响本机缓存的远端报告。",
   "nodes.settings.clean_cache": "清理本机缓存的远端报告副本",
+  "nodes.settings.clean_cache_row_title": "清理远端报告缓存",
   "nodes.settings.clean_cache_desc": "仅删除本机保存的远端报告副本。",
   "nodes.settings.clean_node_title": "清理 {node} 的运行产物？",
   "nodes.settings.clean_node_message": "此操作会删除所选机器工作区中生成的运行产物。",

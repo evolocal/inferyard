@@ -39,7 +39,7 @@ func TestTSNetSettingsAndAddNodeHeadless(t *testing.T) {
 			return remote.TSNetStatus{State: remote.TSNetStateDisabled}, nil
 		}
 
-		tt := renderThemed(s.generalSettingsView, 980, 1600)
+		tt := renderThemed(s.networkSettingsView, 980, 1600)
 		t.Cleanup(tt.Close)
 		settleFrames(tt)
 		requireTexts(t, tt, tr("settings.tsnet.title"), tr("settings.tsnet.badge.disabled"))
