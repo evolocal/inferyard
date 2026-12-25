@@ -1,0 +1,1 @@
+{"name":"search","fx":[{"t":"orbit","on":"all","R":0.9}],"layers":[{"d":"M4 10A6 6 0 1 1 16 10A6 6 0 1 1 4 10Z","k":"shell","key":"lens","part":"#0"},{"d":"M14.243 14.243L20 20","k":"line","key":"handle","part":"#1"}]}

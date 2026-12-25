@@ -629,7 +629,7 @@ func queueTaskIndicator(running bool) {
 func (v *viewState) sidebarRemoteServiceRow() {
 	run := countWhere(v.activeNode().Services, func(svc ndSvc) bool { return svc.State == "running" || svc.State == "starting" })
 	lbl, kind := pick(run > 0, trf("sidebar.status.services_running_count", "count", run), tr("sidebar.status.service_idle")), pick(run > 0, dlSS, dlSN)
-	v.sidebarStatusRow(sidebarStatusSpec{key: "sidebar-remote-engine-status", label: lbl, ariaLabel: lbl, badgeText: pick(run > 1, strconv.Itoa(run), ""), dot: run == 1, kind: kind, progress: -1, onClick: v.act(func() { v.navigateTo("services", "") }), leading: func() { decorIcon(remixicon.Server, 15, stateCol(kind)) }})
+	v.sidebarStatusRow(sidebarStatusSpec{key: "sidebar-remote-engine-status", label: lbl, ariaLabel: lbl, badgeText: pick(run > 1, strconv.Itoa(run), ""), dot: run == 1, kind: kind, progress: -1, onClick: v.act(func() { v.navigateTo("services", "") }), leadingFor: func(a dlEl) { remixicon.Icon(remixicon.Server, 15, stateCol(kind), a) }})
 }
 func (v *viewState) sidebarTunnelRow() {
 	tunnels := v.nodes.tunnels
@@ -645,7 +645,7 @@ func (v *viewState) sidebarTunnelRow() {
 		}
 		scr := func() { verticalFadeScrollBleed("sidebar-tunnels", 320, title, pad, func() { vStack(ti, rows) }) }
 		pop := func(func()) { vStack(ti, dlDo(func() { heading(title, 3) }, scr)) }
-		v.sidebarStatusRow(sidebarStatusSpec{key: "sidebar-tunnel-status", label: lbl, ariaLabel: lbl, badgeText: strconv.Itoa(len(tunnels)), kind: dlSA, highlight: true, progress: -1, leading: func() { decorIcon(remixicon.Link, 15, stateCol(dlSA)) }, open: &v.nodes.tunnelsOpen, pop: pop})
+		v.sidebarStatusRow(sidebarStatusSpec{key: "sidebar-tunnel-status", label: lbl, ariaLabel: lbl, badgeText: strconv.Itoa(len(tunnels)), kind: dlSA, highlight: true, progress: -1, leadingFor: func(a dlEl) { remixicon.Icon(remixicon.Link, 15, stateCol(dlSA), a) }, open: &v.nodes.tunnelsOpen, pop: pop})
 	})
 }
 func (v *viewState) remoteTunnelBar(nid, sid string, _ int) {
@@ -1311,8 +1311,7 @@ func ndGhost(pat dots.PatternName, bCol s.Color, ic ndIc, col, hoverCol s.Color,
 	b := design.Button("", design.ButtonGhost).Group().Style(s.Width(28), s.Height(28), s.Padding(0), s.Radius(design.TokensOf().Radius.Control)).Label(tip + " · " + nm).Disabled(dis)
 	a := func() { ndDot(pat, 14, bCol) }
 	n := func() {
-		el := design.Icon(ic).Style(s.Width(14), s.Height(14), dlNoSh, s.TextColor(col), styleIf(hoverCol.IsSet() && !dis, s.GroupHover(s.TextColor(hoverCol)), s.GroupPressed(s.TextColor(hoverCol)))).Role(ui.RoleNone)
-		_ = el
+		remixicon.IconWithHover(ic, 14, col, pick(hoverCol.IsSet() && !dis, hoverCol, col), b)
 	}
 	b.Children(func() { ndIf(pat != "", a, n) }).OnClick(fn)
 	design.Tooltip(b, tip)
@@ -1356,7 +1355,7 @@ func (v *viewState) nodeSwitcher() {
 				pH2 := func() { smBadge(sumT, pick(online == len(nodes) && online > 0, dlSS, dlSN), badgeSoft) }
 				pH3 := func() {
 					b := design.Button("", design.ButtonGhost).Group().Style(sq28, s.Padding(0), s.Radius(r)).Label(chkL).Disabled(chkDis).OnClick(onChkAll)
-					b.Children(func() { renderRefreshGlyph(14, fg2, nd.checkAllBusy) })
+					b.Children(func() { renderRefreshGlyphWithHover(14, fg2, fg1, nd.checkAllBusy, b) })
 					design.Tooltip(b, chkL)
 				}
 				so, sLbl := design.TextBoxOptions{LeadingIcon: remixicon.Search(), Placeholder: ph}, popT+" · "+ph
@@ -1376,8 +1375,9 @@ func (v *viewState) nodeSwitcher() {
 						stTxt := pick(chk, tr("nodes.status.checking"), pick(isL && nm != tr("nodes.role.local"), tr("nodes.role.local"), pick(!node.Online, tr("nodes.remote.offline"), pick(node.LatencyMS != nil, trf("nodes.status.latency_short", "ms", derefOr(node.LatencyMS)), ""))))
 						hwT := joinParts(nonEmptyStrings(v.nodeHardwareLabel(node), pick(!node.Online, pick(node.Record.LastSeenAt != nil && !derefOr(node.Record.LastSeenAt).IsZero(), trf("nodes.last_seen", "time", v.formatNodeAgo(derefOr(node.Record.LastSeenAt))), tr("nodes.last_seen_unknown")), pick(svcs > 0, trf("nodes.activity.services", "count", svcs), "")), pick(dls > 0, trf("nodes.activity.downloads", "count", dls), "")))
 						selBdr := pick(hc, acc, t.Color.Active.Border)
-						rSt := append([]s.Attr{dlFill, s.Align(s.Center), s.Gap(at), s.Padding(0, ny, 0, 0), s.Radius(r), siblingPositionTransition()},
-							pick(sel, []s.Attr{s.Background(t.Color.AccentSelection), border1(selBdr)}, []s.Attr{border1(s.Transparent), s.Hover(s.Background(t.Color.SurfaceHover)), s.Pressed(s.Background(t.Color.SurfacePressed))})...)
+						rSt := append([]s.Attr{dlFill, s.Align(s.Center), s.Gap(at), s.Padding(0, ny, 0, 0), s.Radius(r)},
+							pick(sel, []s.Attr{s.Background(t.Color.AccentSelection), border1(selBdr)}, []s.Attr{s.Background(s.Transparent), border1(s.Transparent), s.Hover(s.Background(t.Color.SurfaceHover)), s.Pressed(s.Background(t.Color.SurfacePressed))})...)
+						rSt = append(rSt, design.ButtonTransition(false), siblingPositionTransition())
 						ui.Row().Key("switcher-row-" + nid).Style(rSt...).Children(func() {
 							selBtn := ui.Row().Key("switcher-sel-"+nid).Style(dlGrow, dlMin0, s.Align(s.Center), s.Gap(ti), s.Padding(ny, t.Space.Inset.ControlY, ny, ny), s.Radius(r)).FocusRingOffset(-2).Role(ui.RoleButton).Focusable().AccessSelected(sel).Label(tr("nodes.action.switch")+" · "+nm).OnClick(closeSw(func() { v.selectViewNode(nid) }))
 							rNE, rHE, gH, outV := dlEl{}, dlEl{}, distinctNodeGPUHint(node, hwT), v.nodeCLIOutdated(node) && ver != ""
@@ -1413,7 +1413,7 @@ func (v *viewState) nodeSwitcher() {
 					verticalFadeScrollBleed("node-switcher-list", 310, tr("nodes.switcher.list_aria"), t.Card.Padding, func() { vStack(at, func() { dlEach(filt, renderRow) }) })
 					dlDo(func() { callIf(len(filt) == 0, func() { studioSelectNoMatch(sSt.query, len(nodes)) }) }, func() { cardDivider() })()
 					addL, addR := tr("nodes.switcher.add"), ui.Row().Key("popover-add-node").Style(dlFill, s.Align(s.Center), s.Gap(ti), s.Padding(ny, ny), s.Radius(r), border1(s.Transparent)).Role(ui.RoleButton).Focusable()
-					applyHoverPressBg(addR.Label(addL), s.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).OnClick(onAdd).Children(dlDo(func() { centerBox(34, 24, func() { decorIcon(remixicon.Plus, 15, acc) }) }, func() { tooltipOnParentIfTruncated(addR, ndTxt(addL, bodySz, fg1, s.FontWeight(500), dlGrow), addL, bodySz, 500) }))
+					applyHoverPressBg(addR.Label(addL), s.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).OnClick(onAdd).Children(dlDo(func() { centerBox(34, 24, func() { remixicon.Icon(remixicon.Plus, 15, acc, addR) }) }, func() { tooltipOnParentIfTruncated(addR, ndTxt(addL, bodySz, fg1, s.FontWeight(500), dlGrow), addL, bodySz, 500) }))
 				}, sizeHeightTransition())
 			})
 		}, ui.Placement{Side: ui.SideBottom, Align: s.Start, EdgeMargin: t.Space.Rel.Group})

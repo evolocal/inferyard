@@ -254,21 +254,39 @@ func ApplyTactileButtonMaterial(b ui.Element, vt TactileVariantTokens, m Tactile
 	return vt.Rest.Label, pick(vt.IsText, vt.Underline, s.Color{}), false, false
 }
 
-func ApplyDeferredButtonFace(b ui.Element, rad float32, hoverBg, pressedBg, hoverBorder, pressedBorder s.Color) {
-	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		var bg, bdr s.Color
-		if !p.Disabled() {
-			if p.Pressed() {
-				bg, bdr = pressedBg, pressedBorder
-			} else if p.Hovered() {
-				bg, bdr = hoverBg, hoverBorder
-			}
-		}
-		if bg.A > 0 {
-			p.Fill(r, bg, rad)
-		}
-		if bdr.A > 0 {
-			p.Border(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: max(0, r.W-1), H: max(0, r.H-1)}, bdr, 1, max(0, rad-0.5))
-		}
+func ButtonTransition(withPose bool) s.Attr {
+	if MotionInstant() {
+		return s.Attr{}
+	}
+	return ui.Animate(&ui.Transition{
+		Animation: ui.Animation{Duration: ScaledButtonDuration(ButtonColorDuration), Ease: MotionEaseOut},
+		Colors:    true,
+		Pose:      withPose,
 	})
+}
+
+func ApplyDeferredButtonFace(b ui.Element, rad float32, hoverBg, pressedBg, hoverBorder, pressedBorder s.Color) {
+	var hovAttrs, prsAttrs []s.Attr
+	if hoverBg.IsSet() && hoverBg.A > 0 {
+		hovAttrs = append(hovAttrs, s.Background(hoverBg))
+	}
+	if hoverBorder.IsSet() && hoverBorder.A > 0 {
+		hovAttrs = append(hovAttrs, s.BorderColor(hoverBorder))
+	}
+	if pressedBg.IsSet() && pressedBg.A > 0 {
+		prsAttrs = append(prsAttrs, s.Background(pressedBg))
+	}
+	if pressedBorder.IsSet() && pressedBorder.A > 0 {
+		prsAttrs = append(prsAttrs, s.BorderColor(pressedBorder))
+	}
+	prsAttrs = append(prsAttrs, s.Y(1))
+	attrs := []s.Attr{s.Radius(rad), s.Y(0)}
+	if len(hovAttrs) > 0 {
+		attrs = append(attrs, s.Hover(hovAttrs...))
+	}
+	attrs = append(attrs, s.Pressed(prsAttrs...), s.Disabled(s.Y(0)))
+	if tr := ButtonTransition(true); tr != (s.Attr{}) {
+		attrs = append(attrs, tr)
+	}
+	b.Style(attrs...)
 }

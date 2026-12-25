@@ -1,0 +1,1 @@
+{"name":"code","fx":[{"t":"draw","on":["left","slash","right"],"stagger":120}],"layers":[{"d":"M7.5 7L3 12L7.5 17","k":"line","key":"left","part":"#0"},{"d":"M13 4L11 20","k":"line","key":"slash","part":"#1"},{"d":"M16.5 7L21 12L16.5 17","k":"line","key":"right","part":"#2"}]}

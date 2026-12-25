@@ -165,17 +165,17 @@ func setMap[K comparable, V any](m *map[K]V, k K, v V) {
 	(*m)[k] = v
 }
 func hoverSelStyle(active bool) style.Attr {
-	t := design.TokensOf()
-	return pick(active, style.Background(t.Color.AccentSelection), style.Of(style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(t.Color.SurfacePressed))))
+	t, tr := design.TokensOf(), design.ButtonTransition(false)
+	return pick(active, style.Of(style.Background(t.Color.AccentSelection), tr), style.Of(style.Background(style.Transparent), style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(t.Color.SurfacePressed)), tr))
 }
 func sidebarRowSurfaceStyle(active bool) style.Attr {
-	t := design.TokensOf()
+	t, tr := design.TokensOf(), design.ButtonTransition(false)
 	if active {
-		return style.Of(style.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.Accent)))
+		return style.Of(style.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.Accent)), tr)
 	}
 	hoverBg := t.Color.Surface.Mix(t.Color.Canvas, 0.5)
 	pressedBg := t.Color.Surface.Mix(t.Color.Canvas, 0.25)
-	return style.Of(style.Hover(style.Background(hoverBg)), style.Pressed(style.Background(pressedBg)))
+	return style.Of(style.Background(style.Transparent), style.Hover(style.Background(hoverBg)), style.Pressed(style.Background(pressedBg)), tr)
 }
 func svgGlyph(icon func() *ui.SVG, sz float32, fg style.Color) ui.Element {
 	return design.Icon(icon).Style(style.Width(sz), style.Height(sz), noShrink, style.TextColor(fg)).Role(ui.RoleNone)
@@ -717,26 +717,33 @@ func applyButtonOpticalPaddingWithMetrics(b ui.Element, m design.TactileButtonMe
 	return b.Style(pick(side == buttonIconLeading, style.Padding(0, m.PaddingX, 0, m.IconPaddingX), pick(side == buttonIconTrailing, style.Padding(0, m.IconPaddingX, 0, m.PaddingX), style.Padding(0, m.PaddingX))))
 }
 func buildLinkButton(size design.ControlSize, leadingIcon func() *ui.SVG, label string) ui.Element {
-	m := design.TactileButtonMetricsFor(size)
+	m, vt := design.TactileButtonMetricsFor(size), design.TactileButtonTokensFor(design.ButtonLink, ui.Current().Theme().Dark)
 	b := styleButtonSize(ui.ButtonBase().Role(ui.RoleButton).Style(style.Cursor(style.CursorPointer)), size).Style(style.Padding(0, design.TokensOf().Space.Rel.Atomic, 0, 0))
 	emitIf(label != "", func() { b.Label(label) })
-	labelColor, underlineColor, _, _ := applyTactileButtonMaterial(b, design.TactileButtonTokensFor(design.ButtonLink, ui.Current().Theme().Dark), m)
+	labelColor, underlineColor, _, _ := applyTactileButtonMaterial(b, vt, m)
 	if label != "" {
 		b.Group()
 		var labelEl ui.Element
 		b.Children(func() {
 			rowOf(m.ArrowGap, func() {
 				emitIf(leadingIcon != nil, func() {
-					centeredSlot(m.IconSize, m.IconSize, func() { svgGlyph(leadingIcon, m.IconSize, labelColor) }).Style(style.Padding(0, 0, m.UnderlineOffset, 0))
+					centeredSlot(m.IconSize, m.IconSize, func() { remixicon.IconWithHover(leadingIcon, m.IconSize, labelColor, vt.Hover.Label, b) }).Style(style.Padding(0, 0, m.UnderlineOffset, 0))
 				})
-				boxOf(func() { labelEl = ui.Text(label).Style(style.FontSize(m.LabelSize), style.FontWeight(600), singleMin0) }, style.MinWidth(0), style.Padding(0, 0, m.UnderlineOffset, 0)).Draw(func(p *ui.Painter, r ui.Rect) {
-					if underlineColor.A > 0 && r.W > 0 {
-						p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - m.UnderlineThickness, W: r.W, H: m.UnderlineThickness}, underlineColor, 0)
-					}
-				})
+				boxOf(func() {
+					labelEl = ui.Text(label).Style(style.FontSize(m.LabelSize), style.FontWeight(600), singleMin0)
+					emitIf(underlineColor.A > 0, func() {
+						ui.Box().Style(
+							style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(m.UnderlineThickness),
+							style.Background(underlineColor),
+							style.GroupHover(style.Background(vt.UnderlineHover)),
+							style.GroupPressed(style.Background(vt.UnderlinePressed)),
+							design.ButtonTransition(false),
+						).PassThrough(true).Role(ui.RoleNone)
+					})
+				}, style.MinWidth(0), style.Padding(0, 0, m.UnderlineOffset, 0))
 				centeredSlot(m.ArrowSize, m.ArrowSize, func() { svgGlyph(remixicon.ArrowRight, m.ArrowSize, labelColor) }).Style(
-					style.Margin(0, 0, m.UnderlineOffset, 0), style.GroupHover(style.X(m.ArrowNudgeX)),
-					styleIf(!design.MotionInstant(), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.ScaledButtonDuration(design.ButtonTransformDuration), Ease: design.MotionEaseOut}, Pose: true})),
+					style.Margin(0, 0, m.UnderlineOffset, 0), style.GroupHover(style.X(m.ArrowNudgeX), style.TextColor(vt.Hover.Label)), style.GroupPressed(style.TextColor(vt.Pressed.Label)),
+					styleIf(!design.MotionInstant(), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.ScaledButtonDuration(design.ButtonTransformDuration), Ease: design.MotionEaseOut}, Colors: true, Pose: true})),
 				)
 			}, style.MinWidth(0))
 		})
@@ -759,10 +766,10 @@ func renderCustomTactileButton(variant design.ButtonVariant, vt design.TactileVa
 	var lblEl ui.Element
 	b.Children(func() {
 		rowOf(m.IconGap, func() {
-			emitIf(side == buttonIconLeading && icon != nil, func() { svgGlyph(icon, m.IconSize, fg) })
-			lblEl = ui.Text(label).Style(style.FontSize(m.LabelSize), style.FontWeight(600), singleMin0, styleIf(truncTip, style.TextColor(fg)))
+			emitIf(side == buttonIconLeading && icon != nil, func() { remixicon.IconWithHover(icon, m.IconSize, fg, vt.Hover.Label, b) })
+			lblEl = ui.Text(label).Style(style.FontSize(m.LabelSize), style.FontWeight(600), singleMin0)
 			emitIf(truncTip, func() { lblEl.Role(ui.RoleNone) })
-			emitIf(side == buttonIconTrailing && icon != nil, func() { svgGlyph(icon, m.IconSize, fg) })
+			emitIf(side == buttonIconTrailing && icon != nil, func() { remixicon.IconWithHover(icon, m.IconSize, fg, vt.Hover.Label, b) })
 		}, style.MinWidth(0))
 	})
 	emitIf(truncTip, func() { tooltipOnParentIfTruncated(b, lblEl, label, m.LabelSize, 600) })

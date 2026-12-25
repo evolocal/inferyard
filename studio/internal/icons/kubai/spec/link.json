@@ -1,0 +1,1 @@
+{"name":"link","fx":[{"t":"keys","on":["left"],"x":[-1,0.2]},{"t":"keys","on":["right"],"x":[1,-0.2]}],"layers":[{"d":"M10.25 8H7A4 4 0 0 0 7 16H10.25","k":"line","key":"left","part":"#0"},{"d":"M13.75 8H17A4 4 0 0 1 17 16H13.75","k":"line","key":"right","part":"#1"},{"d":"M8 12L16 12","k":"line","key":"bar","part":"#2"}]}

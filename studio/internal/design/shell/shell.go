@@ -259,30 +259,46 @@ func IconButton(icon *ui.SVG, label string) ui.Element {
 		style.Radius(InsetControlRadius),
 		style.Dynamic(func() style.Attr {
 			t := design.TokensOf()
-			return style.Of(
+			attrs := []style.Attr{
+				style.Background(style.Transparent),
 				style.TextColor(t.Color.FgSecondary),
+				style.Y(0),
 				style.Hover(style.Background(t.Color.SurfaceHover), style.TextColor(t.Color.FgPrimary)),
-				style.Pressed(style.Background(t.Color.SurfacePressed), style.TextColor(t.Color.FgPrimary)),
-				style.Disabled(style.Background(style.Transparent), style.Opacity(0.45)),
-			)
+				style.Pressed(style.Background(t.Color.SurfacePressed), style.TextColor(t.Color.FgPrimary), style.Y(1)),
+				style.Disabled(style.Background(style.Transparent), style.Opacity(0.45), style.Y(0)),
+			}
+			if tr := design.ButtonTransition(true); tr != (style.Attr{}) {
+				attrs = append(attrs, tr)
+			}
+			return style.Of(attrs...)
 		}),
 	).Label(label)
 	b.Children(func() {
-		design.Icon(icon).Style(style.Width(ControlIconSize), style.Height(ControlIconSize)).Role(ui.RoleNone)
+		if _, ok := kubai.NameOf(icon); ok {
+			kubai.IconWithHover(func() *ui.SVG { return icon }, ControlIconSize, style.Palette.TextMuted, style.Palette.Text, b)
+		} else {
+			design.Icon(icon).Style(style.Width(ControlIconSize), style.Height(ControlIconSize)).Role(ui.RoleNone)
+		}
 	})
 	design.Tooltip(b, label)
 	return b
 }
 
 func headerBtn(c *ui.Context) ui.Element {
-	return ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(
+	attrs := []style.Attr{
 		style.Width(ControlHeight), style.Height(ControlHeight),
 		style.Radius(InsetControlRadius),
+		style.Background(style.Transparent),
 		style.TextColor(style.Palette.TextMuted),
+		style.Y(0),
 		style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
-		style.Pressed(style.Background(style.Palette.Text.Alpha(0.14))),
-		style.Disabled(style.Background(style.Transparent), style.Opacity(0.45)),
-	)
+		style.Pressed(style.Background(style.Palette.Text.Alpha(0.14)), style.Y(1)),
+		style.Disabled(style.Background(style.Transparent), style.Opacity(0.45), style.Y(0)),
+	}
+	if tr := design.ButtonTransition(true); tr != (style.Attr{}) {
+		attrs = append(attrs, tr)
+	}
+	return ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(attrs...)
 }
 
 func (s *Shell) view() {
@@ -749,11 +765,18 @@ func (s *Shell) build() {
 				style.Radius(InsetControlRadius),
 				style.Dynamic(func() style.Attr {
 					t := design.TokensOf()
-					return style.Of(
+					attrs := []style.Attr{
+						style.Background(style.Transparent),
 						style.TextColor(t.Color.FgSecondary),
+						style.Y(0),
 						style.Hover(style.Background(t.Color.SurfaceHover), style.TextColor(t.Color.FgPrimary)),
-						style.Pressed(style.Background(t.Color.SurfacePressed), style.TextColor(t.Color.FgPrimary)),
-					)
+						style.Pressed(style.Background(t.Color.SurfacePressed), style.TextColor(t.Color.FgPrimary), style.Y(1)),
+						style.Disabled(style.Background(style.Transparent), style.Y(0)),
+					}
+					if tr := design.ButtonTransition(true); tr != (style.Attr{}) {
+						attrs = append(attrs, tr)
+					}
+					return style.Of(attrs...)
 				}),
 			).
 			OnClick(func() {

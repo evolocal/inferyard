@@ -56,7 +56,16 @@ func Button(label string, variant ButtonVariant) ui.Element {
 		bg := pick(variant == ButtonPrimary, s.Palette.Accent, pick(variant == ButtonSecondary, t.Background.Mix(t.Text, .08), s.Transparent))
 		fg := pick(variant == ButtonPrimary, s.Palette.AccentText, s.Palette.Text)
 		bdr := pick(variant == ButtonPrimary, s.Palette.Accent, pick(variant == ButtonGhost, s.Transparent, s.Palette.Border))
-		return s.Of(s.Padding(t.Space(1), t.Space(3)), s.Radius(t.Radius), s.Background(bg), s.TextColor(fg), s.BorderWidth(1), s.BorderColor(bdr), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
+		attrs := []s.Attr{
+			s.Padding(t.Space(1), t.Space(3)), s.Radius(t.Radius), s.Background(bg), s.TextColor(fg), s.BorderWidth(1), s.BorderColor(bdr), s.Y(0),
+			s.Hover(s.Background(s.Palette.SurfaceHover)),
+			s.Pressed(s.Background(s.Palette.SurfacePressed), s.Y(1)),
+			s.Disabled(s.Background(bg), s.BorderColor(bdr), s.TextColor(fg), s.Y(0)),
+		}
+		if tr := ButtonTransition(true); tr != (s.Attr{}) {
+			attrs = append(attrs, tr)
+		}
+		return s.Of(attrs...)
 	}))
 	if label != "" {
 		b.Label(label).Children(func() { Text(label).Style(s.SingleLine(true)) })
@@ -72,8 +81,24 @@ func IconButton(icon *ui.SVG, label string, st IconButtonStyle) ui.Element {
 		return pick(st == IconButtonCompact, max(20, c.Theme().Rem(1.25)), max(32, c.Theme().Rem(2)))
 	}
 	gsz := func() float32 { return pick(st == IconButtonCompact, c.Theme().Rem(.875), c.Theme().Rem(1.25)) }
-	b := ui.ButtonBase().Style(s.Width(sz), s.Height(sz), s.Radius(func() float32 { return c.Theme().Radius }), s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.Text.Alpha(0.08))), s.Pressed(s.Background(s.Palette.Text.Alpha(0.14))), s.Disabled(s.Background(s.Transparent), s.Opacity(0.45))).Label(label)
-	b.Children(func() { Icon(icon).Style(s.Width(gsz), s.Height(gsz)) })
+	attrs := []s.Attr{
+		s.Width(sz), s.Height(sz), s.Radius(func() float32 { return c.Theme().Radius }),
+		s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted), s.Y(0),
+		s.Hover(s.Background(s.Palette.Text.Alpha(0.08)), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.Text.Alpha(0.14)), s.TextColor(s.Palette.Text), s.Y(1)),
+		s.Disabled(s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted), s.Opacity(0.45), s.Y(0)),
+	}
+	if tr := ButtonTransition(true); tr != (s.Attr{}) {
+		attrs = append(attrs, tr)
+	}
+	b := ui.ButtonBase().Style(attrs...).Label(label)
+	b.Children(func() {
+		if _, ok := kubai.NameOf(icon); ok {
+			kubai.IconWithHover(func() *ui.SVG { return icon }, gsz(), s.Palette.TextMuted, s.Palette.Text, b)
+		} else {
+			Icon(icon).Style(s.Width(gsz), s.Height(gsz))
+		}
+	})
 	Tooltip(b, label)
 	return b
 }

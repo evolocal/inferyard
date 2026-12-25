@@ -324,11 +324,12 @@ func (v *viewState) renderChatNavRow() {
 			v.selectPage("chat")
 		})
 		fg := pick(active, clr.Accent, clr.FgSecondary)
-		trW, lbA := max(float32(24), tabularSampleWidth("99+", currentTheme().Rem(.80), 600)+12), s.Of(s.FontWeight(500), styleIf(!active, s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary))))
-		c1, c2 := func() { sidebarIconSlot(func() { svgGlyph(remixicon.MessageSquare, sidebar.ControlIconSize, fg) }) }, func() { txt = bodyTxt(label, fg, swpGrow1L, lbA) }
+		trW, lbA := max(float32(24), tabularSampleWidth("99+", currentTheme().Rem(.80), 600)+12), s.Of(s.FontWeight(500), styleIf(!active, s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary)), design.ButtonTransition(false)))
 		trF := pick(v.chatIsStreaming(), func() { design.DotLoader(dots.PatternTyping, 12, clr.Accent, "") }, func() { renderSidebarCountPill(strconv.Itoa(len(c.sessions)), false) })
 		c3 := swpFn(v.chatIsStreaming() || len(c.sessions) > 0, func() { centeredSlot(trW, 20, trF).Key("nav-chat-trail") })
-		row := ui.Row().Key("nav-chat").Group().FocusRing(true).FocusRingOffset(-2).Style(swpWFill, s.MinHeight(rowH), s.Align(s.Center), s.Gap(rel.Tight), s.Padding(0, rel.Tight), s.Radius(sidebar.InsetControlRadius), collapseTransition(), sidebarRowSurfaceStyle(active)).Role(ui.RoleButton).Focusable().AccessSelected(active).Current(pick(active, ui.CurrentPage, ui.CurrentNone)).Label(label).OnClick(onNav).Children(swpDo(c1, c2, c3))
+		row := ui.Row().Key("nav-chat").Group().FocusRing(true).FocusRingOffset(-2).Style(swpWFill, s.MinHeight(rowH), s.Align(s.Center), s.Gap(rel.Tight), s.Padding(0, rel.Tight), s.Radius(sidebar.InsetControlRadius), sidebarRowSurfaceStyle(active), collapseTransition()).Role(ui.RoleButton).Focusable().AccessSelected(active).Current(pick(active, ui.CurrentPage, ui.CurrentNone)).Label(label).OnClick(onNav)
+		c1, c2 := func() { sidebarIconSlot(func() { remixicon.IconWithHover(remixicon.MessageSquare, sidebar.ControlIconSize, fg, pick(active, fg, clr.FgPrimary), row) }) }, func() { txt = bodyTxt(label, fg, swpGrow1L, lbA) }
+		row.Children(swpDo(c1, c2, c3))
 		tooltipOnParentIfTruncated(row, txt, label, t.Type.Body, 500)
 	}
 }
@@ -554,7 +555,8 @@ func (v *viewState) chatComposer() {
 					}
 					ui.Spacer()
 					circleBtn := func(key, label, tip string, ic func() *ui.SVG, icoSz float32, en bool, fn func()) {
-						btn := ui.ButtonBase().Key(key).Style(s.Width(32), s.Height(32), swpNoShr, s.Radius(t.Radius.Full), centerXY, s.Background(pick(en, clr.FgPrimary, clr.Sunken)), styleIf(en, s.Hover(s.Opacity(0.86)))).Disabled(!en).Label(label).Children(func() { svgGlyph(ic, icoSz, pick(en, clr.Surface, clr.FgTertiary)) })
+						btn := ui.ButtonBase().Key(key).Style(s.Width(32), s.Height(32), swpNoShr, s.Radius(t.Radius.Full), centerXY, s.Background(pick(en, clr.FgPrimary, clr.Sunken)), s.Y(0), styleIf(en, s.Hover(s.Opacity(0.86)), s.Pressed(s.Y(1)), design.ButtonTransition(true))).Disabled(!en).Label(label)
+						btn.Children(func() { remixicon.Icon(ic, icoSz, pick(en, clr.Surface, clr.FgTertiary), btn) })
 						emitIf(en, func() { btn.OnClick(fn) })
 						design.Tooltip(btn, tip)
 					}

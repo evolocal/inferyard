@@ -327,7 +327,8 @@ func caseModalIconButton(variant design.ButtonVariant, icon func() *ui.SVG, sz f
 		c := t.Color
 		icCol := pick(dis, c.FgTertiary, pick(isOut, c.FgPrimary, c.FgSecondary))
 		attrs := rptPushIf(rptPushIf(rptPushIf([]s.Attr{s.Width(28), s.Height(28), s.Padding(0), s.Radius(t.Radius.Control)}, isOut, s.BorderWidth(1), s.BorderColor(c.BorderDefault), s.Background(pick(dis, c.Sunken, c.Surface))), !dis && isOut, s.Hover(s.Background(c.SurfaceHover)), s.Pressed(s.Background(c.SurfacePressed))), !dis && !isOut, s.TextColor(c.FgSecondary), s.Hover(s.TextColor(c.FgPrimary)), s.Pressed(s.TextColor(c.FgPrimary)))
-		b := design.Button("", variant).Style(attrs...).Label(label).Disabled(dis).Children(func() { rptIcon(icon, sz, icCol).Role(ui.RoleNone) })
+		b := design.Button("", variant).Style(attrs...).Label(label).Disabled(dis)
+		b.Children(func() { remixicon.IconWithHover(icon, sz, icCol, pick(dis, icCol, c.FgPrimary), b) })
 		rptWhen(onClick != nil, func() { b.OnClick(onClick) })
 		return b
 	})

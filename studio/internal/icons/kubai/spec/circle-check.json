@@ -1,0 +1,1 @@
+{"name":"circle-check","fx":[{"t":"draw","on":["check"]}],"layers":[{"d":"M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12Z","k":"shell","key":"ring","part":"#0"},{"d":"M7.652 12.385L10.705 15.438L16.348 9.24","k":"line","key":"check","part":"#1"}]}

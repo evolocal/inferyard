@@ -278,7 +278,7 @@ func (s *viewState) sidebarAccountBar() {
 				fg = hoverPressColor(btn, col.FgSecondary, col.FgPrimary, col.FgPrimary, false)
 				btn.OnClick(func() { s.closeMobileShellDrawer(); s.startCommunityGitHubSignIn() })
 			})
-			ic := func() { svgGlyph(remixicon.Globe, sidebar.ControlIconSize, fg) }
+			ic := func() { remixicon.IconWithHover(remixicon.Globe, sidebar.ControlIconSize, fg, pick(s.community.signingIn, fg, col.FgPrimary), btn) }
 			btn.Children(func() { sidebarIconSlot(ic); bodyTxt(lbl, fg, st.FontWeight(500), st.Grow(1), lbMin0, lb1Line) })
 		} else {
 			handle, wsHint, active, outLbl, sd, f3, c1, w5 := "@"+as.GitHubLogin, tr("shell.account.workspace_hint"), canonicalPageID(s.selected) == "space", tr("shell.account.sign_out"), st.FontSize(t.Type.ShellDetail), st.TextColor(col.FgTertiary), pick(canonicalPageID(s.selected) == "space", col.Accent, col.FgPrimary), st.FontWeight(500)
@@ -291,7 +291,7 @@ func (s *viewState) sidebarAccountBar() {
 				outBtn := mk(ui.Box(), "sidebar-account-sign-out", outLbl, st.Width(rowH), st.Height(rowH), st.Radius(sidebar.InsetControlRadius), centerXY, lbNoShr)
 				hov(outBtn)
 				outFg := hoverPressColor(outBtn, col.FgTertiary, col.FgPrimary, col.FgPrimary, false)
-				design.Tooltip(outBtn.OnClick(s.signOutCommunity).Children(func() { svgGlyph(remixicon.Unlink, 16, outFg) }), outLbl)
+				design.Tooltip(outBtn.OnClick(s.signOutCommunity).Children(func() { remixicon.IconWithHover(remixicon.Unlink, 16, outFg, col.FgPrimary, outBtn) }), outLbl)
 			}).Key("sidebar-account-signed-in")
 		}
 	}, lbFill, st.MinHeight(minH), st.Justify(st.Center), st.PaddingStart(sidebar.SidebarOuterPad), st.PaddingEnd(sidebar.SidebarOuterPad)).Key("sidebar-account-wrap")

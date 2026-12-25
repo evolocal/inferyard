@@ -1,0 +1,1 @@
+{"name":"message-square","fx":[{"t":"keys","on":["line1","line2"],"y":[-0.8],"ms":420}],"layers":[{"d":"M21 11.5C21 15.642 17.642 19 13.5 19H7L3 21V11.5C3 7.358 6.358 4 10.5 4H13.5C17.642 4 21 7.358 21 11.5Z","k":"shell","key":"bubble","part":"#0"},{"d":"M8 10H16","k":"line","key":"line1","part":"#1"},{"d":"M8 14H13","k":"line","key":"line2","part":"#2"}]}

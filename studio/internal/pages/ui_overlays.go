@@ -67,10 +67,10 @@ func drawerSig(sig *ui.Signal[bool], options drawerOptions, build func(panel ui.
 									return
 								}
 								btn := ui.ButtonBase().Style(maxFill, s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), s.Radius(t.Radius.XS),
-									s.Background(t.Color.Sunken), s.Hover(s.Background(t.Color.SurfaceHover)), s.Pressed(s.Background(t.Color.SurfacePressed))).Label(tr("common.copy") + " " + options.ID).OnClick(copyStudioTextAction(options.ID))
+									s.Background(t.Color.Sunken), s.Y(0), s.Hover(s.Background(t.Color.SurfaceHover)), s.Pressed(s.Background(t.Color.SurfacePressed), s.Y(1)), s.Disabled(s.Y(0)), design.ButtonTransition(true)).Label(tr("common.copy") + " " + options.ID).OnClick(copyStudioTextAction(options.ID))
 								btn.Children(func() {
 									truncTextMiddleNoFocus(options.ID, t.Type.ShellLabel, 400, t.Color.FgSecondary, true).Style(s.MinWidth(0))
-									svgGlyph(remixicon.Copy, 12, t.Color.FgTertiary)
+									remixicon.IconWithHover(remixicon.Copy, 12, t.Color.FgTertiary, t.Color.FgPrimary, btn)
 								})
 								design.Tooltip(btn, tr("common.copy"))
 							})
@@ -81,7 +81,7 @@ func drawerSig(sig *ui.Signal[bool], options drawerOptions, build func(panel ui.
 					emitIf(options.HeaderTools != nil, options.HeaderTools)
 					closeBtn := design.Button("", design.ButtonGhost).FocusRing(true).FocusRingOffset(-2).Style(s.Width(28), s.Height(28), noShrink, s.Padding(0), s.Radius(design.ConcentricRadius(sidebar.InsetCardRadius, t.Space.Inset.Surface))).
 						Label(pick(label != "", trf("common.drawer.close_title", "title", label), tr("common.close"))).OnClick(requestClose)
-					closeBtn.Children(func() { svgGlyph(remixicon.X, 16, t.Color.FgSecondary) })
+					closeBtn.Children(func() { remixicon.IconWithHover(remixicon.X, 16, t.Color.FgSecondary, t.Color.FgPrimary, closeBtn) })
 					design.Tooltip(closeBtn, tr("common.close"))
 				}, noShrink)
 			})

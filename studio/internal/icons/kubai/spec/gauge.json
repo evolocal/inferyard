@@ -1,0 +1,1 @@
+{"name":"gauge","fx":[{"t":"keys","on":["needle"],"o":[12,14],"r":[70,0],"ms":640}],"layers":[{"d":"M4.628 19.162A9 9 0 1 1 19.372 19.162","k":"line","key":"dial","part":"#0"},{"d":"M12 14L8.32 9.913","k":"line","key":"needle","part":"needle"},{"d":"M10 14A2 2 0 1 1 14 14A2 2 0 1 1 10 14Z","k":"solid","key":"hub","part":"needle"}]}
