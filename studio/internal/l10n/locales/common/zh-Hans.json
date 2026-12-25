@@ -298,6 +298,8 @@
   "common.date.month_day": "1月2日",
   "common.date.year_month_day": "2006年1月2日",
   "common.loading_content": "正在加载内容",
+  "common.shell.sidebar_nav": "侧边栏导航",
+  "common.shell.close_sidebar": "关闭侧边栏",
   "common.shell.toggle_sidebar": "展开或收起侧边栏",
   "common.shell.resize_sidebar": "调整侧边栏宽度",
   "common.shell.minimize_window": "最小化窗口",

@@ -705,14 +705,53 @@ func (s *viewState) historyView() {
 		Table: func() {
 			c, t, loc := ui.Current(), lbTok(), design.ContextLocale()
 			rem, openedSweep, tblLbl, resLbl := c.Theme().Rem, false, tr("dashboard.history.table_label"), tr("dashboard.history.badge_resumable")
-			cols := []ui.TableColumn{
-				{Title: tr("common.model"), MinWidth: rem(22)}, {Title: tr("common.task_set"), Width: rem(9.5), MinWidth: rem(8.5)}, {Title: tr("common.status"), Width: rem(11), MinWidth: rem(9.5)},
-				numericColumnOf(ui.TableColumn{Title: tr("common.metric.score"), Width: rem(11.5), MinWidth: rem(10)}), numericColumnOf(ui.TableColumn{Title: tr("dashboard.history.col_started"), Width: rem(14.5), MinWidth: rem(13)}),
+			availW := estimatedContentWidth()
+			// Progressively omit least-important columns as the page narrows so nothing is cut in half.
+			type histCol struct {
+				id  int
+				col ui.TableColumn
+			}
+			var activeCols []histCol
+			switch {
+			case availW >= 920:
+				activeCols = []histCol{
+					{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(20)}},
+					{1, ui.TableColumn{Title: tr("common.task_set"), Width: rem(9.5), MinWidth: rem(8.5)}},
+					{2, ui.TableColumn{Title: tr("common.status"), Width: rem(10.5), MinWidth: rem(9)}},
+					{3, numericColumnOf(ui.TableColumn{Title: tr("common.metric.score"), Width: rem(10.5), MinWidth: rem(9.5)})},
+					{4, numericColumnOf(ui.TableColumn{Title: tr("dashboard.history.col_started"), Width: rem(13.5), MinWidth: rem(12)})},
+				}
+			case availW >= 720:
+				activeCols = []histCol{
+					{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(19)}},
+					{1, ui.TableColumn{Title: tr("common.task_set"), Width: rem(9), MinWidth: rem(8)}},
+					{2, ui.TableColumn{Title: tr("common.status"), Width: rem(10.5), MinWidth: rem(9)}},
+					{3, numericColumnOf(ui.TableColumn{Title: tr("common.metric.score"), Width: rem(11.5), MinWidth: rem(10)})},
+				}
+			case availW >= 550:
+				activeCols = []histCol{
+					{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(16)}},
+					{2, ui.TableColumn{Title: tr("common.status"), Width: rem(10.5), MinWidth: rem(9)}},
+					{3, numericColumnOf(ui.TableColumn{Title: tr("common.metric.score"), Width: rem(11.5), MinWidth: rem(10)})},
+				}
+			default:
+				activeCols = []histCol{
+					{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(11)}},
+					{2, ui.TableColumn{Title: tr("common.status"), Width: rem(9.5), MinWidth: rem(8.5)}},
+				}
+			}
+			cols := make([]ui.TableColumn, len(activeCols))
+			for i, ac := range activeCols {
+				cols[i] = ac.col
+			}
+			if s.historyDetailPath != "" {
+				s.historyTable.selectedKey = s.historyDetailPath
 			}
 			selectableTable(&s.historyTable, func(i int) any { return filtered[i].Path }, func(i int) string { return filtered[i].RunId })
+			lastIdx := len(activeCols) - 1
 			pageTable(&s.historyTable, tblLbl, cols, len(filtered), func(row, col int) {
-				r := filtered[row]
-				switch col {
+				r, colID, isLast := filtered[row], activeCols[col].id, col == lastIdx
+				switch colID {
 				case 0:
 					mdl := historyModel(r)
 					hCenter(t.Space.Rel.Tight, func() {
@@ -736,10 +775,18 @@ func (s *viewState) historyView() {
 						swClick := s.lbN(func() { openedSweep = true; s.openSweepFromHistory(sid, true) })
 						emitIf(sid != "", func() { sweepHistoryBadge("history-sweep-"+r.Path, swClick) })
 						emitIf(s.canResumeHistoryRun(r), func() { lbSoft(resLbl, lbSWarn) })
+						emitIf(isLast, func() { ui.Spacer(); svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary) })
 					}, fillMin0, st.Align(st.Center), st.Gap(t.Space.Rel.Atomic), st.Overflow(st.ClipX))
 				case 3:
 					sc := runScore(r)
-					tipTrunc(lbT(sc, lbTnum, lbMin0, lb1Line), sc, t.Type.Body, false)
+					if isLast {
+						lbRow(func() {
+							tipTrunc(lbT(sc, lbTnum, st.Shrink(1), lbMin0, lb1Line), sc, t.Type.Body, false)
+							svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary)
+						}, fillMin0, st.Align(st.Center), st.Justify(st.End), st.Gap(t.Space.Rel.Atomic))
+					} else {
+						tipTrunc(lbT(sc, lbTnum, lbMin0, lb1Line), sc, t.Type.Body, false)
+					}
 				case 4:
 					fullTS, tsRow := historyStarted(r), ui.Row().Style(fillMin0, st.Align(st.Center), st.Justify(st.End), st.Gap(t.Space.Rel.Atomic))
 					shown := compactTimestamp(fullTS, t.Type.Caption, max(60, containerWidth(tsRow, rem(12.5))-14-t.Space.Rel.Atomic))

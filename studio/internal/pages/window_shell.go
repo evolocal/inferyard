@@ -27,10 +27,17 @@ import (
 const (
 	workspaceInference            = "inference"
 	workspaceBenchmark            = "benchmark"
-	sidebarFooterIconSize float32 = 30
+	sidebarFooterIconSize float32 = sidebar.ControlHeight
 	settingsTabGeneral            = 0
 	settingsTabAbout              = 1
 )
+
+func (s *viewState) sidebarRowHeight() float32 {
+	if s.shell != nil && s.shell.IsMobile() {
+		return sidebar.MobileControlHeight
+	}
+	return sidebar.ControlHeight
+}
 
 type navItem struct {
 	id, labelKey string
@@ -110,9 +117,9 @@ func (s *viewState) workspaceModeSwitcher() {
 	t, activeWS, inSettings := design.TokensOf(), s.activeWorkspace(), isGlobalShellPage(s.selected)
 	initialWS := pick(inSettings, "", activeWS)
 	chosenSig := ui.NewSignal(initialWS)
-	trackR, trackPad := t.Radius.Control+1, t.Space.Inset.ControlY
-	minH, itemR := max(float32(28), currentTheme().Rem(2.1)), design.ConcentricRadius(trackR, trackPad)
-	textThresh := float32(math.Ceil(float64(max(cachedMeasureTextWidth(tr("workspace.inference"), t.Type.Caption, 700, false), cachedMeasureTextWidth(tr("workspace.benchmark"), t.Type.Caption, 700, false))))) + 13 + t.Space.Rel.Atomic + t.Space.Inset.ControlY*2 + 2
+	trackR, trackPad, iconSz, itemPadX := sidebar.InsetControlRadius, t.Space.Inset.ControlY, float32(14), float32(2)
+	minH, itemR := max(s.sidebarRowHeight()-trackPad*2, currentTheme().Rem(2.0)), design.ConcentricRadius(trackR, trackPad)
+	textThresh := float32(math.Ceil(float64(max(cachedMeasureTextWidth(tr("workspace.inference"), t.Type.Caption, 500, false), cachedMeasureTextWidth(tr("workspace.benchmark"), t.Type.Caption, 500, false))))) + iconSz + t.Space.Rel.Atomic + itemPadX*2
 	modes := [2]struct {
 		id, label, aria string
 		icon            func() *ui.SVG
@@ -125,31 +132,34 @@ func (s *viewState) workspaceModeSwitcher() {
 	ui.RadioGroup(func() {
 		for _, mode := range modes {
 			selected := !inSettings && initialWS == mode.id
-			item := ui.RadioBase(chosenSig, mode.id).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MinHeight(minH), centerXY, style.Padding(0, t.Space.Inset.ControlY), style.Radius(itemR)).Label(mode.aria)
+			item := ui.RadioBase(chosenSig, mode.id).FocusRing(true).FocusRingOffset(-2).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MinHeight(minH), centerXY, style.Padding(0, itemPadX), style.Radius(itemR)).Label(mode.aria)
 			guardElementPress(item)
-			fg := pick(selected, t.Color.FgPrimary, t.Color.FgSecondary)
+			fg := pick(selected, t.Color.Accent, t.Color.FgSecondary)
 			if selected {
-				design.ApplyShadow(item.Style(style.Background(t.Color.Surface), border1(pick(currentPreferences().HighContrast, t.Color.Accent, t.Color.BorderSubtle))), t.Elevation.XS)
+				item.Style(style.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.Accent)))
 			} else {
-				item.Group().Style(border1(style.Transparent), style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(t.Color.SurfacePressed)))
+				item.Group().Style(style.Hover(style.Background(t.Color.Surface.Mix(t.Color.Sunken, 0.5))), style.Pressed(style.Background(t.Color.Surface.Mix(t.Color.Sunken, 0.25))))
 			}
 			item.OnClick(s.withNotify(func() { chosenSig.Set(mode.id); s.closeSidebarPopoversExcept(nil); s.switchWorkspace(mode.id) }))
 			itemW := item.LayoutBounds().W
 			if itemW <= 0 {
 				sw := s.shellSidebarWidth()
+				if sw <= 0 {
+					sw = float32(sidebar.DefaultLeftWidth)
+				}
 				if winW := currentWindowSize().Width; winW > 0 && winW < sw {
 					sw = winW
 				}
-				itemW = max(float32(0), (sw-t.Space.Rel.Tight*2-11)/2)
+				itemW = max(float32(0), (sw-sidebar.SidebarOuterPad*2-12)/2)
 			}
 			iconOnly, txt := itemW > 0 && itemW < textThresh, ui.Element{}
 			hoverFG := styleIf(!selected, style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary)))
 			item.Children(func() {
 				hCenter(t.Space.Rel.Atomic, func() {
-					design.Icon(mode.icon).Style(style.Width(13), style.Height(13), noShrink, style.TextColor(pick(selected, t.Color.Accent, fg)), hoverFG).Role(ui.RoleNone)
+					design.Icon(mode.icon).Style(style.Width(iconSz), style.Height(iconSz), noShrink, style.TextColor(fg), hoverFG).Role(ui.RoleNone)
 					emitIf(!iconOnly, func() {
 						boxOf(func() {
-							txt = capTxt(mode.label, fg, singleMin0, styleIf(selected, style.FontWeight(style.Bold)), hoverFG)
+							txt = capTxt(mode.label, fg, singleMin0, style.FontWeight(500), hoverFG)
 						}, style.Basis(boldStableWidth(mode.label, t.Type.Caption)), style.Shrink(1), style.MinWidth(0), style.Align(style.Center))
 					})
 				}).Style(maxFill, style.MinWidth(0), style.Justify(style.Center))
@@ -160,10 +170,10 @@ func (s *viewState) workspaceModeSwitcher() {
 			if iconOnly {
 				design.Tooltip(item, mode.label)
 			} else {
-				tooltipOnParentIfTruncated(item, txt, mode.label, t.Type.Caption, pick(selected, 700, 400))
+				tooltipOnParentIfTruncated(item, txt, mode.label, t.Type.Caption, 500)
 			}
 		}
-	}).Key("workspace-mode-switcher").Style(style.Direction(style.Horizontal), wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(trackPad), style.Radius(trackR), style.Background(t.Color.Canvas), styleIf(currentPreferences().HighContrast, border1(t.Color.BorderDefault))).Label(tr("workspace.switcher.aria"))
+	}).Key("workspace-mode-switcher").Style(style.Direction(style.Horizontal), wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(trackPad), style.Radius(trackR), style.Background(t.Color.Sunken), styleIf(currentPreferences().HighContrast, border1(t.Color.BorderDefault))).Label(tr("workspace.switcher.aria"))
 }
 func renderPulsingCornerDot(key string, size, offset float32, baseColor style.Color, pulse bool, minAlpha float32) {
 	dot := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Top(offset), style.Right(offset), style.Width(size), style.Height(size), noShrink, style.Radius(design.TokensOf().Radius.Full)).PassThrough(true)
@@ -208,6 +218,7 @@ func (s *viewState) resolvePageRedirect(page string) string {
 	}
 }
 func (s *viewState) navigateToNow(page, detail string) {
+	s.closeMobileShellDrawer()
 	emitIf(canonicalPageID(s.selected) != "" && !isGlobalShellPage(s.selected), func() { s.rememberPageForWorkspace(s.selected) })
 	resolved := s.resolvePageRedirect(page)
 	emitIf(resolved != "reports" && s.openedReport != nil, func() { s.openedReport.releaseSVGStage() })
@@ -296,6 +307,7 @@ func (s *viewState) resetActivePage(resolved string) {
 	s.pageScroll().ScrollTo(0, 0)
 }
 func (s *viewState) selectPage(id string) {
+	s.closeMobileShellDrawer()
 	resolved := canonicalPageID(id)
 	if canonicalPageID(s.selected) == resolved && id == resolved {
 		s.resetActivePage(resolved)
@@ -309,23 +321,35 @@ func (s *viewState) selectPage(id string) {
 func (s *viewState) leftNav() {
 	defer s.bindFrameViewState()()
 	t, navScroll := design.TokensOf(), *pageStateOr("sidebar-nav-scroll", ui.NewScrollState)
-	ui.Column().Lang(uiLang()).Style(fillMin0, style.Padding(sidebar.HeaderHeight(), 0, t.Space.Inset.NestedY, 0), style.Height(style.Fill)).Children(func() {
+	outer := ui.Column().Lang(uiLang()).Style(fillMin0, style.Padding(sidebar.HeaderHeight(), 0, sidebar.SidebarOuterPad, 0), style.Height(style.Fill))
+	if s.shell == nil {
+		outer.Role(ui.RoleNavigation).Label(tr("common.shell.sidebar_nav"))
+	}
+	outer.Children(func() {
 		navHost := ui.Column().Key("sidebar-nav-scroll-host").Style(style.Grow(1), style.MinHeight(0), wFill)
 		navHost.Children(func() {
 			sc := ui.ScrollView().Key("sidebar-nav-scroll").Style(style.Grow(1), style.MinHeight(0), wFill).TrackScroll(navScroll).Scrollbars(false)
+			ui.Effect(func() {
+				y, maxY, hostH := navScroll.Y(), navScroll.MaxY(), cmp.Or(navHost.Size().Get().Height, float32(240))
+				if g, ok := verticalFadeMask(y > 1, maxY > 1 && y < maxY-1, min(float32(0.14), max(float32(0.04), 18/hostH))); ok {
+					sc.Mask(ui.Mask{Image: g})
+				} else {
+					sc.Mask()
+				}
+			})
 			sc.Children(func() {
-				vStack(t.Space.Rel.Tight, func() {
+				vStack(t.Space.Rel.Group, func() {
 					s.nodeSwitcher()
 					s.workspaceModeSwitcher()
 					if s.service != nil && s.service.BoundPaths() != nil {
 						paths := s.service.BoundPaths()
 						vStack(t.Space.Rel.Atomic, func() {
-							design.Text(tr("shell.nav.dev_env")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.ShellLabel), style.Balance(true))
+							design.Text(tr("shell.nav.dev_env")).Style(style.FontWeight(500), style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.Balance(true))
 							tipTrunc(design.Text(paths.SourceLabel).Style(style.FontSize(t.Type.ShellDetail), style.TextColor(t.Color.FgSecondary), singleMin0).TruncateMiddle(), paths.SourceLabel, t.Type.ShellDetail, false)
 						}).Style(style.MinWidth(0), style.Padding(0, t.Space.Inset.NestedY, t.Space.Inset.ControlY, t.Space.Inset.NestedY))
 					}
 					activeWS := s.activeWorkspace()
-					keyCol("nav-list-"+activeWS, t.Space.Rel.Atomic, func() {
+					keyCol("nav-list-"+activeWS, 0, func() {
 						for _, n := range pick(activeWS == workspaceBenchmark, benchmarkNavigation, inferenceNavigation) {
 							trailing := pick[func()](n.id == "benchmarks", s.newTaskPlusButton, nil)
 							countText, countLive := s.sidebarNavCount(n.id)
@@ -342,15 +366,15 @@ func (s *viewState) leftNav() {
 							s.sidebarNavRow(sidebarNavRowSpec{n.id, tr(n.labelKey), countText, act, upd, n.icon, countLive, trailing})
 							emitIf(n.id == "overview" && activeWS == workspaceInference, s.renderChatNavRow)
 						}
-					}).Role(ui.RoleNavigation).Label(tr("workspace.switcher.aria"))
-				}).Style(style.Padding(t.Space.Inset.ControlY, max(t.Space.Inset.NestedY, scrollbarGutter), t.Space.Inset.ControlY, t.Space.Inset.NestedY))
+					}).Role(ui.RoleGroup).Label(tr(pick(activeWS == workspaceBenchmark, "workspace.benchmark.aria", "workspace.inference.aria")))
+				}).Style(style.PaddingTop(t.Space.Inset.ControlY), style.PaddingBottom(t.Space.Inset.ControlY), style.PaddingStart(sidebar.SidebarOuterPad), style.PaddingEnd(max(sidebar.SidebarOuterPad, scrollbarGutter)))
 			})
 			design.RenderOverlayScrollbars(navHost, sc, design.OverlayScrollbarOptions{Key: "sidebar-nav", Scroll: navScroll, Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: t.Color.Canvas})
 		})
-		cardDivider()
-		s.sidebarAccountBar()
-		cardDivider()
-		s.sidebarFooterBar()
+		vStack(t.Space.Rel.Tight, func() {
+			s.sidebarAccountBar()
+			s.sidebarFooterBar()
+		}).Style(style.PaddingTop(t.Space.Rel.Tight))
 	})
 }
 func (s *viewState) sidebarFooterBar() {
@@ -360,18 +384,24 @@ func (s *viewState) sidebarFooterBar() {
 			hShrink(t.Space.Rel.Atomic, s.sidebarStatusArea)
 		}).Style(style.Grow(1), style.Shrink(1))
 		hShrink(t.Space.Rel.Atomic, func() {
-			s.sidebarFooterIconBtn("nav-feedback", tr("feedback.action.sidebar"), remixicon.MessageSquare, false, func() { s.closeSidebarPopoversExcept(nil); s.openFeedbackDialogGeneral() })
+			s.sidebarFooterIconBtn("nav-feedback", tr("feedback.action.sidebar"), remixicon.MessageSquare, false, func() {
+				s.closeSidebarPopoversExcept(nil)
+				s.closeMobileShellDrawer()
+				s.openFeedbackDialogGeneral()
+			})
 			s.notificationBell(0)
 			s.sidebarSettingsIcon()
 		})
-	}, wFill, style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, t.Space.Inset.NestedY)).Key("sidebar-footer-bar")
+	}, wFill, style.PaddingStart(sidebar.SidebarOuterPad), style.PaddingEnd(sidebar.SidebarOuterPad)).Key("sidebar-footer-bar")
 }
 func (s *viewState) sidebarFooterIconBtn(key, label string, icon func() *ui.SVG, active bool, onClick func()) {
-	t := design.TokensOf()
-	btn := ui.Box().Key(key).Style(style.Width(sidebarFooterIconSize), style.Height(sidebarFooterIconSize), style.Radius(t.Radius.Control), centerXY, noShrink, hoverSelStyle(active)).Role(ui.RoleButton).Focusable().Label(label)
-	emitIf(active, func() { btn.AccessSelected(true) })
+	t, sz := design.TokensOf(), s.sidebarRowHeight()
+	btn := ui.Box().Key(key).FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(sidebar.InsetControlRadius), centerXY, noShrink, sidebarRowSurfaceStyle(active)).Role(ui.RoleButton).Focusable().Label(label)
+	if active {
+		btn.AccessSelected(true).Current(ui.CurrentPage)
+	}
 	guardElementPress(btn)
-	btn.OnClick(s.withNotify(onClick)).Children(func() { svgGlyph(icon, 15, pick(active, t.Color.FgPrimary, t.Color.FgSecondary)) })
+	btn.OnClick(s.withNotify(onClick)).Children(func() { svgGlyph(icon, sidebar.ControlIconSize, pick(active, t.Color.Accent, t.Color.FgSecondary)) })
 	design.Tooltip(btn, label)
 }
 func (s *viewState) sidebarSettingsIcon() {
@@ -393,32 +423,32 @@ func renderSidebarCountPill(countText string, countLive bool) {
 	if countText == "" {
 		return
 	}
-	t, bg, txtFg := design.TokensOf(), design.TokensOf().Color.Canvas, design.TokensOf().Color.FgSecondary
+	t, bg, txtFg := design.TokensOf(), design.TokensOf().Color.Sunken, design.TokensOf().Color.FgSecondary
 	if countLive {
 		sc := design.StateScale(design.StateSuccess)
 		bg, txtFg = sc.SubtleBg, sc.Fg
 	}
-	pillFont := currentTheme().Rem(.78)
-	pillMinW := max(float32(24), tabularSampleWidth("99+", pillFont, 700)+t.Space.Inset.MicroX*2)
-	ui.Box().Key("sidebar-count-pill").Style(noShrink, style.MinWidth(pillMinW), centerXY, style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), style.Radius(t.Radius.Full), style.Background(bg), collapseTransition()).Children(func() {
-		txtOf(countText, pillFont, txtFg, tnumSingle, styleIf(countLive, style.FontWeight(style.Bold)))
+	pillFont := currentTheme().Rem(.80)
+	pillMinW := max(float32(20), tabularSampleWidth("99+", pillFont, 600)+t.Space.Inset.MicroX*2)
+	ui.Box().Key("sidebar-count-pill").Style(noShrink, style.Height(20), style.MinWidth(pillMinW), centerXY, style.Padding(0, t.Space.Inset.MicroX), style.Radius(t.Radius.SM), style.Background(bg), collapseTransition()).Children(func() {
+		txtOf(countText, pillFont, txtFg, tnumSingle, style.FontWeight(600))
 	})
 }
 func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
-	t, active := design.TokensOf(), canonicalPageID(s.selected) == spec.id
-	fg, iconFg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary), pick(active, t.Color.Accent, t.Color.FgSecondary)
+	t, active, rowH := design.TokensOf(), canonicalPageID(s.selected) == spec.id, s.sidebarRowHeight()
+	fg := pick(active, t.Color.Accent, t.Color.FgSecondary)
 	renderButton := func(btn, bgTarget ui.Element) {
 		emitIf(!active, func() { btn.Group() })
-		bgTarget.Style(hoverSelStyle(active))
-		btn.OnClick(s.withNotify(func() {
+		bgTarget.Style(sidebarRowSurfaceStyle(active))
+		btn.FocusRing(true).FocusRingOffset(-2).Current(pick(active, ui.CurrentPage, ui.CurrentNone)).OnClick(s.withNotify(func() {
 			s.pendingDestructive = destructiveRequest{}
 			emitIf(spec.id == "benchmarks", func() { s.detailID = "" })
 			s.selectPage(spec.id)
 		}))
 		var txt ui.Element
 		btn.Children(func() {
-			sidebarIconSlot(func() { svgGlyph(spec.icon, 15, iconFg) })
-			txt = bodyTxt(spec.label, fg, growMin0, style.SingleLine(true), styleIf(active, style.FontWeight(style.Bold)), styleIf(!active, style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary))))
+			sidebarIconSlot(func() { svgGlyph(spec.icon, sidebar.ControlIconSize, fg) })
+			txt = bodyTxt(spec.label, fg, growMin0, style.SingleLine(true), style.FontWeight(500), styleIf(!active, style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary))))
 			if spec.activity != "" {
 				collapseSlot("nav-act-"+spec.id, func() { design.DotLoader(dots.PatternSpinner, 12, t.Color.Active.Fg, "") })
 			} else if spec.updateHint != "" {
@@ -426,17 +456,17 @@ func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 			}
 			renderSidebarCountPill(spec.countText, spec.countLive)
 		})
-		tooltipOnParentIfTruncated(btn, txt, spec.label, t.Type.Body, pick(active, 700, 400))
+		tooltipOnParentIfTruncated(btn, txt, spec.label, t.Type.Body, 500)
 	}
 	aria := joinParts(appendNonEmpty(nil, spec.label, spec.countText, cmp.Or(spec.activity, spec.updateHint)))
 	if spec.trailing == nil {
-		row := ui.Row().Key("nav-"+spec.id).Style(wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY), style.Radius(t.Radius.Control), siblingPositionTransition()).Role(ui.RoleButton).Focusable().AccessSelected(active).Label(aria)
+		row := ui.Row().Key("nav-"+spec.id).Style(wFill, style.MinHeight(rowH), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(0, t.Space.Rel.Tight), style.Radius(sidebar.InsetControlRadius), siblingPositionTransition()).Role(ui.RoleButton).Focusable().AccessSelected(active).Label(aria)
 		renderButton(row, row)
 		return
 	}
-	row := ui.Row().Key("nav-"+spec.id).Style(wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(0, t.Space.Inset.NestedY, 0, 0), style.Radius(t.Radius.Control), siblingPositionTransition())
+	row := ui.Row().Key("nav-"+spec.id).Style(wFill, style.MinHeight(rowH), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.PaddingEnd(6), style.Radius(sidebar.InsetControlRadius), siblingPositionTransition())
 	row.Children(func() {
-		btn := ui.Row().Key("nav-btn-"+spec.id).Style(growMin0, style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control)).Role(ui.RoleButton).Focusable().AccessSelected(active).Label(aria)
+		btn := ui.Row().Key("nav-btn-"+spec.id).Style(growMin0, style.MinHeight(rowH), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.PaddingStart(t.Space.Rel.Tight), style.PaddingEnd(t.Space.Inset.ControlY), style.Radius(sidebar.InsetControlRadius)).Role(ui.RoleButton).Focusable().AccessSelected(active).Label(aria)
 		renderButton(btn, row)
 		spec.trailing()
 	})
@@ -688,12 +718,12 @@ func (s *viewState) shellContentTitle(trailingMeta func()) {
 	defer s.bindFrameViewState()()
 	spec, t, collapsed := s.activePageHeader(), design.TokensOf(), s.shell != nil && !s.shell.LeftExpanded()
 	sidePad := max(float32(0), t.Space.Inset.Page-t.Space.Inset.Surface)
-	padAttr := style.Padding(0, sidePad, 0, sidePad)
-	if s.shell != nil {
-		padAttr = style.Padding(func() style.Edges { return style.Pad(0, sidePad, 0, sidePad*s.shell.LeftProgress()) })
+	padAttr := style.Padding(0)
+	if s.shell == nil {
+		padAttr = style.Padding(0, sidePad, 0, sidePad)
 	}
 	row := ui.Row().Key("content-title-bar").Lang(uiLang()).Style(wFill, style.Height(style.Fill), style.Align(style.Center), padAttr, style.Gap(t.Space.Rel.Tight))
-	compactHeader := compactForWidth(containerWidth(row, max(float32(280), s.shellContentAreaWidth()-sidePad-pick(collapsed, float32(0), sidePad))), 560)
+	compactHeader := compactForWidth(containerWidth(row, max(float32(280), s.shellContentAreaWidth()-t.Space.Inset.Page*2)), 560)
 	design.TooltipGroup(row, func() {
 		rowOf(t.Space.Rel.Tight, func() {
 			if collapsed {
@@ -1167,11 +1197,13 @@ func (s *viewState) sidebarDownloadRow() {
 	})
 }
 func (s *viewState) sidebarStatusRow(sp sidebarStatusSpec) {
-	t, theme, scale := design.TokensOf(), currentTheme(), design.StateScale(sp.kind)
+	t, theme, scale, sz := design.TokensOf(), currentTheme(), design.StateScale(sp.kind), s.sidebarRowHeight()
 	aria, tip, isOpen := cmp.Or(sp.ariaLabel, sp.label), cmp.Or(sp.label, sp.ariaLabel), sp.open != nil && *sp.open
-	anchor := ui.Box().Key(sp.key).Group().Style(style.Width(sidebarFooterIconSize), style.Height(sidebarFooterIconSize), style.Radius(t.Radius.Control), centerXY, noShrink, collapseTransition(),
-		style.Pressed(style.Background(t.Color.SurfacePressed)),
-		pick(sp.highlight, style.Background(scale.SubtleBg), pick(isOpen, style.Background(t.Color.SurfaceHover), style.Hover(style.Background(t.Color.SurfaceHover))))).Role(ui.RoleButton).Focusable().Label(aria)
+	hoverBg := t.Color.Surface.Mix(t.Color.Canvas, 0.5)
+	pressedBg := t.Color.Surface.Mix(t.Color.Canvas, 0.25)
+	anchor := ui.Box().Key(sp.key).Group().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(sidebar.InsetControlRadius), centerXY, noShrink, collapseTransition(),
+		style.Pressed(style.Background(pressedBg)),
+		pick(sp.highlight, style.Background(scale.SubtleBg), pick(isOpen, style.Background(t.Color.Surface), style.Hover(style.Background(hoverBg))))).Role(ui.RoleButton).Focusable().Label(aria)
 	anchor.OnClick(s.withNotify(func() {
 		if sp.onClick != nil {
 			s.closeSidebarPopoversExcept(nil)
@@ -1211,13 +1243,14 @@ func (s *viewState) notificationBell(maxCanvasWidth float32) {
 	unread := s.visibleAttentionUnreadCount()
 	label := pick(unread > 0, trf("notif.bell_unread", "count", unread), tr("notif.title"))
 	ui.Column().Key("notification-bell").Style(noShrink).Children(func() {
-		hoveredSig := ui.NewSignal(false)
-		anchor := ui.ButtonBase().Style(style.Width(sidebarFooterIconSize), style.Height(sidebarFooterIconSize), style.Radius(t.Radius.Control), centerXY,
-			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))), style.Pressed(style.Background(style.Palette.Text.Alpha(0.14))),
-			styleIf(nc.bellOpen, style.Background(style.Palette.Text.Alpha(0.10)))).Label(label).OnHover(hoveredSig.Set)
+		hoveredSig, sz := ui.NewSignal(false), s.sidebarRowHeight()
+		hoverBg, pressedBg := t.Color.Surface.Mix(t.Color.Canvas, 0.5), t.Color.Surface.Mix(t.Color.Canvas, 0.25)
+		anchor := ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(sidebar.InsetControlRadius), centerXY,
+			style.Hover(style.Background(hoverBg)), style.Pressed(style.Background(pressedBg)),
+			styleIf(nc.bellOpen, style.Background(t.Color.Surface))).Label(label).OnHover(hoveredSig.Set)
 		anchor.Children(func() {
 			ui.Dynamic(func() {
-				svgGlyph(remixicon.Bell, 15, pick(unread > 0 || nc.bellOpen || hoveredSig.Get(), t.Color.FgPrimary, t.Color.FgSecondary))
+				svgGlyph(remixicon.Bell, sidebar.ControlIconSize, pick(unread > 0 || nc.bellOpen || hoveredSig.Get(), t.Color.FgPrimary, t.Color.FgSecondary))
 			})
 			emitIf(unread > 0, func() {
 				sidebarCornerBadge(pick(unread > 99, "99+", fmt.Sprintf("%d", unread)), firstColor(design.PaletteFor(theme.Dark).Buttons.DangerSolid, t.Color.Danger.Solid), true)

@@ -168,6 +168,15 @@ func hoverSelStyle(active bool) style.Attr {
 	t := design.TokensOf()
 	return pick(active, style.Background(t.Color.AccentSelection), style.Of(style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(t.Color.SurfacePressed))))
 }
+func sidebarRowSurfaceStyle(active bool) style.Attr {
+	t := design.TokensOf()
+	if active {
+		return style.Of(style.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.Accent)))
+	}
+	hoverBg := t.Color.Surface.Mix(t.Color.Canvas, 0.5)
+	pressedBg := t.Color.Surface.Mix(t.Color.Canvas, 0.25)
+	return style.Of(style.Hover(style.Background(hoverBg)), style.Pressed(style.Background(pressedBg)))
+}
 func svgGlyph(icon func() *ui.SVG, sz float32, fg style.Color) ui.Element {
 	return design.Icon(icon).Style(style.Width(sz), style.Height(sz), noShrink, style.TextColor(fg)).Role(ui.RoleNone)
 }

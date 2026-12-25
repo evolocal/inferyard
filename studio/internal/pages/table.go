@@ -504,7 +504,6 @@ func renderSpeedTokens(val string, weight style.Weight) {
 
 // --- Unified Reports Flex Table ---
 
-const reportTableSidebarW float32 = 232
 
 type reportTableLayout struct {
 	compact, hasActions                                          bool
@@ -1099,7 +1098,7 @@ func (s *viewState) computeSweepTableLayout() sweepTableLayout {
 	speedW, memW, toggleW := max(roundW(112, 9.0), tabularSampleWidth("1024.00 tok/s", t.Type.Caption, 700)+4), max(roundW(88, 7.2), tabularSampleWidth("1024.00 GiB", t.Type.Caption, 400)+4), float32(28)
 	availW := c.Size().Get().Width
 	if availW > 0 {
-		availW -= pick(s.shell != nil && s.shell.LeftExpanded(), reportTableSidebarW, float32(0)) + 2*t.Space.Inset.Page + 2*padX
+		availW = max(float32(0), s.shellContentAreaWidth()-2*t.Space.Inset.Page-2*padX)
 	}
 	return sweepTableLayout{c.Preferences().TextScale > 1 || (availW > 0 && availW-(idxW+statusW+passW+speedW+memW+toggleW+6*colGap) < 220*fontScaleFactor()), padX, colGap, idxW, statusW, passW, speedW, memW, toggleW}
 }

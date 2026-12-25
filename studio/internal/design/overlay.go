@@ -75,6 +75,96 @@ const (
 )
 
 const (
+	SecondPaneMinWidth     float32 = 288
+	SecondPaneMaxWidth     float32 = 328
+	SecondPaneDefaultWidth float32 = 320
+)
+
+type SecondPaneHost struct {
+	active  bool
+	slot    *ui.Signal[*overlaySlot]
+	docked  *ui.Signal[bool]
+	cardGap float32
+	cardRad float32
+}
+
+func SecondPaneHostFor() *SecondPaneHost {
+	return windowState("design.overlay.second_pane_host", func() SecondPaneHost {
+		return SecondPaneHost{
+			slot:   ui.NewSignal[*overlaySlot](nil).OwnedWrite(),
+			docked: ui.NewSignal(false).OwnedWrite(),
+		}
+	})
+}
+
+func RegisterSecondPaneHost(cardGap, cardRad float32) *SecondPaneHost {
+	h := SecondPaneHostFor()
+	if h == nil {
+		return nil
+	}
+	h.active = true
+	h.cardGap = cardGap
+	h.cardRad = cardRad
+	if oh := overlayHostFor(); oh != nil {
+		syncSecondPaneHost(oh)
+	}
+	ui.OnCleanup(func() {
+		h.active = false
+		h.slot.Set(nil)
+		h.docked.Set(false)
+	})
+	return h
+}
+
+func (h *SecondPaneHost) ActiveSlot() *overlaySlot {
+	if h == nil {
+		return nil
+	}
+	return h.slot.Get()
+}
+
+func (h *SecondPaneHost) HasActive() bool {
+	return h.ActiveSlot() != nil
+}
+
+func (h *SecondPaneHost) Width() float32 {
+	sl := h.ActiveSlot()
+	if sl == nil {
+		return SecondPaneDefaultWidth
+	}
+	return ClampSecondPaneWidth(sl.drawerWidth.Get())
+}
+
+func (h *SecondPaneHost) SetDocked(docked bool) {
+	if h != nil && h.docked.Peek() != docked {
+		h.docked.Set(docked)
+	}
+}
+
+func ClampSecondPaneWidth(w float32) float32 {
+	if w <= 0 {
+		return SecondPaneDefaultWidth
+	}
+	return min(SecondPaneMaxWidth, max(SecondPaneMinWidth, w))
+}
+
+func syncSecondPaneHost(host *overlayHost) {
+	sp := SecondPaneHostFor()
+	if sp == nil || !sp.active || host == nil {
+		return
+	}
+	var latest *overlaySlot
+	for _, sl := range host.slots.Peek() {
+		if sl != nil && sl.key.kind == overlayDrawer {
+			latest = sl
+		}
+	}
+	if sp.slot.Peek() != latest {
+		sp.slot.Set(latest)
+	}
+}
+
+const (
 	overlayDialog overlayKind = iota
 	overlayDrawer
 )
@@ -139,11 +229,22 @@ func OverlayHost() {
 		if len(host.slots.Peek()) > 0 {
 			host.slots.Set(nil)
 		}
+		syncSecondPaneHost(host)
 	})
 	ui.For(host.slots, func(sl *overlaySlot) *overlaySlot { return sl }, func(sl *overlaySlot) {
-		if sl != nil {
-			renderOverlaySlot(sl)
+		if sl == nil {
+			return
 		}
+		if sl.key.kind == overlayDrawer {
+			ui.Show(func() bool {
+				sp := SecondPaneHostFor()
+				return sp == nil || !sp.active || !sp.docked.Get() || sp.slot.Get() != sl
+			}, func() {
+				renderOverlaySlot(sl)
+			})
+			return
+		}
+		renderOverlaySlot(sl)
 	})
 }
 
@@ -180,6 +281,7 @@ func mountOverlay(kind overlayKind, open *ui.Signal[bool], explicitKey string, u
 				host.slots.Set(append(slices.Clone(list[:idx]), list[idx+1:]...))
 			}
 		}
+		syncSecondPaneHost(host)
 	}
 	ui.OnCleanup(release)
 	ui.Watch(open.Get, func(isOpen, _ bool) {
@@ -197,6 +299,7 @@ func mountOverlay(kind overlayKind, open *ui.Signal[bool], explicitKey string, u
 				host.byKey[slotKey] = claimed
 				host.slots.Set(append(slices.Clone(host.slots.Peek()), claimed))
 			}
+			syncSecondPaneHost(host)
 		} else if !open.Peek() {
 			release()
 		}
@@ -303,60 +406,140 @@ func renderOverlaySlot(sl *overlaySlot) {
 		return
 	}
 	pwFor := func(base, w float32) float32 {
+		if sp := SecondPaneHostFor(); sp != nil && sp.active {
+			pw := ClampSecondPaneWidth(base)
+			if w > 0 {
+				return min(pw, max(float32(240), w-2*sp.cardGap))
+			}
+			return pw
+		}
 		if base <= 0 {
 			base = ui.Untrack(func() float32 { return c.Theme().Space(130) })
 		}
 		return pick(w > 0, min(base, max(320, w-48)), base)
 	}
 	closeWith := func(checkSuspend bool) {
-		o := sl.drawerOpts
-		if checkSuspend && o.SuspendDismiss {
-			return
-		}
-		if o.GuardClose && o.OnCloseAttempt != nil {
-			o.OnCloseAttempt()
-			return
-		}
-		sl.openSig.Set(false)
+		closeDrawerSlot(sl, checkSuspend)
 	}
 	runThemed(func() {
-		ui.Box().Style(fullOverlayRect(), s.Background(TokensOf().Color.Backdrop), ScrimTransition(MotionSheet))
-		ui.Row().Style(fullOverlayRect(), s.Justify(s.End)).Modal().OnClick(func() { closeWith(true) }).OverlayShortcut(0, ui.KeyEscape, func() { closeWith(true) }).Children(func() {
+		sp := SecondPaneHostFor()
+		insetCard := sp != nil && sp.active
+		ui.Box().Style(fullOverlayRect(), s.Background(func() s.Color { return TokensOf().Color.Backdrop }), ScrimTransition(MotionSheet))
+		rowAttrs := []s.Attr{fullOverlayRect(), s.Justify(s.End)}
+		if insetCard {
+			rowAttrs = append(rowAttrs, s.Padding(sp.cardGap))
+		}
+		ui.Row().Style(rowAttrs...).Modal().OnClick(func() { closeWith(true) }).OverlayShortcut(0, ui.KeyEscape, func() { closeWith(true) }).Children(func() {
 			shell := ui.Column().Style(s.Width(func() float32 { return pwFor(sl.drawerWidth.Get(), size.Get().Width) }), s.MaxWidth(s.Percent(92)), s.Height(s.Fill), s.NoShrink(true))
-			SheetEntrance(shell, pwFor(sl.drawerWidth.Peek(), size.Peek().Width)).OnClick(func() {}).Children(func() {
-				ui.DynamicOn(sl.headerRev.Get, func(_ uint64) {
-					opts, dt := sl.drawerOpts, TokensOf()
+			slideW := pwFor(sl.drawerWidth.Peek(), size.Peek().Width)
+			if ui.Untrack(c.Direction) == ui.RightToLeft {
+				slideW = -slideW
+			}
+			SheetEntrance(shell, slideW).OnClick(func() {}).Children(func() {
+				renderDrawerSlotInner(sl, false, pick(insetCard, sp.cardRad, float32(0)), func() float32 {
+					w := pwFor(sl.drawerWidth.Peek(), size.Peek().Width)
+					if ww := size.Peek().Width; ww > 0 {
+						w = min(w, ww*0.92)
+					}
+					return w
+				})
+			})
+		})
+	})
+}
+
+func closeDrawerSlot(sl *overlaySlot, checkSuspend bool) {
+	if sl == nil {
+		return
+	}
+	o := sl.drawerOpts
+	if checkSuspend && o.SuspendDismiss {
+		return
+	}
+	if o.GuardClose && o.OnCloseAttempt != nil {
+		o.OnCloseAttempt()
+		return
+	}
+	sl.openSig.Set(false)
+}
+
+func RenderDockedSecondPane(sl *overlaySlot, width, cardRadius float32) {
+	if sl == nil {
+		return
+	}
+	render := func() {
+		ui.Column().Key("docked-second-pane").Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Shortcut(0, ui.KeyEscape, func() { closeDrawerSlot(sl, true) })
+			renderDrawerSlotInner(sl, true, cardRadius, func() float32 { return width })
+		})
+	}
+	if sl.hosted && sl.theme.Peek() != nil {
+		ui.Themed(sl.theme.Get).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent)).Children(render)
+		return
+	}
+	render()
+}
+
+type drawerRenderKey struct {
+	rev   uint64
+	theme *ui.Theme
+	prefs ui.Preferences
+}
+
+func renderDrawerSlotInner(sl *overlaySlot, docked bool, cardRadius float32, fallbackWidth func() float32) {
+	c := safeCurrentContext()
+	keyOf := func(rev *ui.Signal[uint64]) func() drawerRenderKey {
+		return func() drawerRenderKey {
+			k := drawerRenderKey{rev: rev.Get()}
+			if c != nil {
+				k.theme, k.prefs = c.Theme(), c.Preferences()
+			}
+			return k
+		}
+	}
+	ui.DynamicOn(keyOf(sl.headerRev), func(hk drawerRenderKey) {
+		opts, dt := sl.drawerOpts, ui.Untrack(TokensOf)
+		withOverlaySlot(sl, func() {
+			var panel ui.Element
+			if docked {
+				bdr := pick(hk.prefs.HighContrast, dt.Color.BorderStrong, dt.Color.BorderSubtle)
+				panel = ui.Column().Lang(ContextLocale()).Role(ui.RoleRegion).Label(opts.Label).Style(
+					s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0),
+					s.Padding(dt.Space.Inset.Surface), s.Gap(dt.Space.Rel.Group),
+					s.Background(dt.Color.Surface), s.Radius(cardRadius),
+					s.BorderWidth(1), s.BorderColor(bdr), s.TextColor(dt.Color.FgPrimary),
+					s.Overflow(s.Clip),
+				)
+			} else {
+				extra := []s.Attr{s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0)}
+				if cardRadius > 0 {
+					extra = append(extra, s.Radius(cardRadius), s.Overflow(s.Clip))
+				}
+				panel = ui.Untrack(func() ui.Element { return overlayPanel(opts.Label, extra...) })
+			}
+			innerW := func() float32 {
+				w := panel.LayoutBounds().W
+				if w <= 0 && fallbackWidth != nil {
+					w = fallbackWidth()
+				}
+				return max(float32(200), w-dt.Space.Inset.Surface*2-2)
+			}
+			panel.Children(func() {
+				if opts.Header != nil {
+					WithContainerWidthHint(innerW(), func() { opts.Header(func() { closeDrawerSlot(sl, false) }) })
+				}
+				ui.DynamicOn(keyOf(sl.rev), func(_ drawerRenderKey) {
+					animate := !sl.contentShown
+					sl.contentShown = true
 					withOverlaySlot(sl, func() {
-						panel := overlayPanel(opts.Label, s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0))
-						innerW := func() float32 {
-							w := panel.LayoutBounds().W
-							if w <= 0 {
-								w = pwFor(sl.drawerWidth.Peek(), size.Peek().Width)
-								if ww := size.Peek().Width; ww > 0 {
-									w = min(w, ww*0.92)
-								}
-							}
-							return max(float32(240), w-dt.Space.Inset.Surface*2-2)
+						body := ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(ui.Untrack(TokensOf).Space.Rel.Group))
+						if animate && !docked {
+							ContentEntrance(body, MotionSheet, 8, 0)
 						}
-						panel.Children(func() {
-							if opts.Header != nil {
-								WithContainerWidthHint(innerW(), func() { opts.Header(func() { closeWith(false) }) })
+						body.Children(func() {
+							if sl.build != nil {
+								WithContainerWidthHint(innerW(), func() { sl.build(panel) })
 							}
-							ui.DynamicOn(sl.rev.Get, func(_ uint64) {
-								animate := !sl.contentShown
-								sl.contentShown = true
-								withOverlaySlot(sl, func() {
-									body := ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(TokensOf().Space.Rel.Group))
-									if animate {
-										ContentEntrance(body, MotionSheet, 8, 0)
-									}
-									body.Children(func() {
-										if sl.build != nil {
-											WithContainerWidthHint(innerW(), func() { sl.build(panel) })
-										}
-									})
-								})
-							})
 						})
 					})
 				})

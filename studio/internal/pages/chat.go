@@ -14,6 +14,7 @@ import (
 	"inferyard/internal/engine"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -301,12 +302,19 @@ func (v *viewState) chatSaveParams() {
 	emitIf(v.service != nil && v.activeChatSession() != nil && v.activeChatSession().ID != "", func() { s := v.activeChatSession(); _, _ = v.service.UpdateChatSessionParams(s.ID, s.Params) })
 }
 func (v *viewState) chatOpenParams() func() {
-	return v.withNotify(func() { v.chatSyncParamInputs(); v.chat.paramsOpen = true })
+	return v.withNotify(func() {
+		next := !v.chat.paramsOpen
+		v.chat.historyOpen = false
+		if next {
+			v.chatSyncParamInputs()
+		}
+		v.chat.paramsOpen = next
+	})
 }
 func (v *viewState) renderChatNavRow() {
 	if v.hasRunningChatTargets() {
-		t, clr, in, rel := swpTok()
-		c, active, label, txt := &v.chat, canonicalPageID(v.selected) == "chat", tr("chat.nav.label"), ui.Element{}
+		t, clr, _, rel := swpTok()
+		c, active, label, rowH, txt := &v.chat, canonicalPageID(v.selected) == "chat", tr("chat.nav.label"), v.sidebarRowHeight(), ui.Element{}
 		onNav := v.withNotify(func() {
 			v.pendingDestructive = destructiveRequest{}
 			if cur, targets := v.activeChatSession(), v.chatTargets(); !v.chatIsStreaming() && !c.blankActive && len(c.sessions) > 0 && len(targets) > 0 && cur != nil && len(cur.Messages) > 0 {
@@ -315,12 +323,13 @@ func (v *viewState) renderChatNavRow() {
 			}
 			v.selectPage("chat")
 		})
-		trW, icC, lbC, lbA := max(float32(28), tabularSampleWidth("99+", currentTheme().Rem(.78), 700)+12), pick(active, clr.Accent, clr.FgSecondary), pick(active, clr.FgPrimary, clr.FgSecondary), pick(active, s.FontWeight(s.Bold), s.GroupHover(s.TextColor(clr.FgPrimary)))
-		c1, c2 := func() { sidebarIconSlot(func() { svgGlyph(remixicon.MessageSquare, 15, icC) }) }, func() { txt = bodyTxt(label, lbC, swpGrow1L, lbA) }
+		fg := pick(active, clr.Accent, clr.FgSecondary)
+		trW, lbA := max(float32(24), tabularSampleWidth("99+", currentTheme().Rem(.80), 600)+12), s.Of(s.FontWeight(500), styleIf(!active, s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary))))
+		c1, c2 := func() { sidebarIconSlot(func() { svgGlyph(remixicon.MessageSquare, sidebar.ControlIconSize, fg) }) }, func() { txt = bodyTxt(label, fg, swpGrow1L, lbA) }
 		trF := pick(v.chatIsStreaming(), func() { design.DotLoader(dots.PatternTyping, 12, clr.Accent, "") }, func() { renderSidebarCountPill(strconv.Itoa(len(c.sessions)), false) })
-		c3 := swpFn(v.chatIsStreaming() || len(c.sessions) > 0, func() { centeredSlot(trW, 16, trF).Key("nav-chat-trail") })
-		row := ui.Row().Key("nav-chat").Group().Style(swpWFill, s.Align(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedY, in.NestedY), s.Radius(t.Radius.Control), collapseTransition(), hoverSelStyle(active)).Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label).OnClick(onNav).Children(swpDo(c1, c2, c3))
-		tooltipOnParentIfTruncated(row, txt, label, t.Type.Body, pick(active, 700, 400))
+		c3 := swpFn(v.chatIsStreaming() || len(c.sessions) > 0, func() { centeredSlot(trW, 20, trF).Key("nav-chat-trail") })
+		row := ui.Row().Key("nav-chat").Group().FocusRing(true).FocusRingOffset(-2).Style(swpWFill, s.MinHeight(rowH), s.Align(s.Center), s.Gap(rel.Tight), s.Padding(0, rel.Tight), s.Radius(sidebar.InsetControlRadius), collapseTransition(), sidebarRowSurfaceStyle(active)).Role(ui.RoleButton).Focusable().AccessSelected(active).Current(pick(active, ui.CurrentPage, ui.CurrentNone)).Label(label).OnClick(onNav).Children(swpDo(c1, c2, c3))
+		tooltipOnParentIfTruncated(row, txt, label, t.Type.Body, 500)
 	}
 }
 func (v *viewState) chatPageHeader() pageHeaderSpec {
@@ -348,8 +357,14 @@ func (v *viewState) chatPageHeader() pageHeaderSpec {
 			m := swpRow("chat-context-meter", func() { swpTxt(txt, t.Type.ShellDetail, 400, fg, true, swp1L) }, swpNoShr, s.Height(24), s.MinWidth(mw), centerXY, s.Padding(0, in.MicroX), s.Radius(t.Radius.Full), s.Background(bg), border1(bdr))
 			design.Tooltip(m, swpFmt("%s · %s (%.0f%%)", tr("chat.context.label"), txt, ratio*100))
 		}
-		headerPlainIconButton(remixicon.History, tr("chat.action.history")).OnClick(v.flagClick(&v.chat.historyOpen, true))
-		headerPlainIconButton(remixicon.SlidersHorizontal, tr("chat.action.params")).OnClick(v.chatOpenParams())
+		histBtn := headerPlainIconButton(remixicon.History, tr("chat.action.history")).AccessSelected(v.chat.historyOpen).OnClick(v.withNotify(func() {
+			next := !v.chat.historyOpen
+			v.chat.paramsOpen = false
+			v.chat.historyOpen = next
+		}))
+		emitIf(v.chat.historyOpen, func() { histBtn.Style(s.Background(clr.AccentSelection), s.TextColor(clr.Accent)) })
+		paramsBtn := headerPlainIconButton(remixicon.SlidersHorizontal, tr("chat.action.params")).AccessSelected(v.chat.paramsOpen).OnClick(v.chatOpenParams())
+		emitIf(v.chat.paramsOpen, func() { paramsBtn.Style(s.Background(clr.AccentSelection), s.TextColor(clr.Accent)) })
 		headerPlainIconButton(remixicon.Plus, tr("chat.action.new_chat")).OnClick(v.withNotify(v.chatNewSession))
 	}
 	return pageHeaderSpec{title: tr("chat.nav.label"), badges: badges, actions: actions}
