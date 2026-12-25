@@ -186,7 +186,7 @@ func (v *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 	acc, ic := semanticAccentColor(scale), pick(taskKindIcons[kind] != nil, taskKindIcons[kind], remixicon.FileText)
 	badgeIcon := pick(active, func() { design.DotEqualizer("detail-task-active-"+t.TaskId, 20, acc, "") }, func() { rptIcon(ic, 16, acc) })
 	lbl, rm, whole := taskLabelFor(design.ContextLocale(), t), currentTheme().Rem(.86), !v.remoteView() && v.task.stage != ""
-	dotB := rptDo(rptFn(active, func() { rptBox(12, 12, func() { design.DotLoader(dots.PatternOrbit, 12, scale.Solid, "") }) }), func() { scLine(lbl, rm, 400, scale.Fg, true) })
+	dotB := func() { scLine(lbl, rm, 400, scale.Fg, true) }
 	opt := destructiveOption{kind: destructiveCancelRun, id: t.TaskId, label: tr("common.confirm.cancel_run.label"), confirmLabel: tr("common.confirm.cancel_run.confirm"), prompt: cancelRunPrompt(whole), disabled: (v.remoteView() && !v.activeNodeOnline()) || (v.busy && v.task.stage == "") || terminal(t.State) || t.State == "cancelling"}
 	pillA := []s.Attr{s.MinWidth(taskStatusBadgeMinWidth()), s.AlignSelf(s.Center), s.Justify(s.Center), s.Padding(in.ControlY, in.NestedY), s.Radius(tok.Radius.Full), s.Background(pick(hc, c.Surface, scale.SubtleBg)), s.BorderWidth(1), s.BorderColor(pick(hc, scale.Border, s.Transparent))}
 	midCol := rptDo(func() {

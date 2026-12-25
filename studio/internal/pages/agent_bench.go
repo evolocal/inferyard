@@ -637,7 +637,7 @@ func (s *viewState) agentBenchTaskView() {
 					balancedText(lbFmt("%s · %s · %s", r.model, r.engine, agentContextLabel(r.context))).Style(st.FontWeight(st.Bold), st.FontSize(t.Type.Body), lbTnum, st.TextColor(col.FgPrimary), lbMin0)
 					agentDriverBadge(r.agentID, agentDriverLabel(r.agentID), lbSInfo)
 					computeBackendBadge(s.agentBenchTaskBackend(r))
-					inlineBadge(tr(agentStageKeys[r.stage]), stKind, badgeOptions{Size: design.SizeSM, Style: pick(r.active(), badgeDot, badgeSoft), Live: r.active()}).Style(st.MinWidth(stMinW))
+					smBadge(tr(agentStageKeys[r.stage]), stKind, badgeSoft).Style(st.MinWidth(stMinW))
 				})
 				hWrapCenter(rel.Tight, func() {
 					captionNum(joinNonEmptyParts(tr("common.agent_interaction"), r.scenario, r.id))
