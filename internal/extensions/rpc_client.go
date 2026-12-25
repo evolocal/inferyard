@@ -60,7 +60,7 @@ type rpcResponse struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      *int64          `json:"id"`
 	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *RPCError       `json:"error,omitempty"`
+	Error   json.RawMessage `json:"error,omitempty"`
 }
 
 // RPCClient communicates with an isolated child process using NDJSON JSON-RPC 2.0 over stdio.
@@ -191,13 +191,23 @@ func (c *RPCClient) Call(ctx context.Context, method string, params any, result 
 		return fmt.Errorf("rpc response id mismatch for %q: version=%q want=%d", method, resp.JSONRPC, reqID)
 	}
 	hasResult := len(bytes.TrimSpace(resp.Result)) > 0
-	hasError := resp.Error != nil
+	trimmedErr := bytes.TrimSpace(resp.Error)
+	hasError := len(trimmedErr) > 0
 	if hasResult == hasError {
 		_ = c.Close()
 		return fmt.Errorf("rpc invalid response for %q: must contain exactly one of result or error", method)
 	}
 	if hasError {
-		return resp.Error
+		if bytes.Equal(trimmedErr, []byte("null")) {
+			_ = c.Close()
+			return fmt.Errorf("rpc invalid error object for %q: null error", method)
+		}
+		var rpcErr RPCError
+		if err := json.Unmarshal(trimmedErr, &rpcErr); err != nil {
+			_ = c.Close()
+			return fmt.Errorf("rpc decode error %q: %w", method, err)
+		}
+		return &rpcErr
 	}
 	if result != nil {
 		if err := json.Unmarshal(resp.Result, result); err != nil {

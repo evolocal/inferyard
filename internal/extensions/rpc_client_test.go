@@ -400,6 +400,8 @@ func TestRPCClientRejectsMalformedResultErrorAndAllowsNull(t *testing.T) {
 	}{
 		{name: "neither_result_nor_error", payload: `{"jsonrpc":"2.0","id":1}`, wantErr: true},
 		{name: "both_result_and_error", payload: `{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":-32000,"message":"boom"}}`, wantErr: true},
+		{name: "result_with_null_error", payload: `{"jsonrpc":"2.0","id":1,"result":{"id":"ext:echo-demo"},"error":null}`, wantErr: true},
+		{name: "only_null_error", payload: `{"jsonrpc":"2.0","id":1,"error":null}`, wantErr: true},
 		{name: "valid_null_result", payload: `{"jsonrpc":"2.0","id":1,"result":null}`, wantErr: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

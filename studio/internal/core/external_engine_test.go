@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -79,7 +80,7 @@ func TestStudioInitAndRegisterExternalEngine(t *testing.T) {
 	}
 	mustWriteFile(t, selfExe, []byte("#!/bin/sh\nexit 0\n"), 0o755)
 	selfInst := filepath.Join(selfDir, "installation.json")
-	mustWriteFile(t, selfInst, []byte(`{"family":"ext-studio-rt","executable":"ext-server"}`), 0o644)
+	mustWriteFile(t, selfInst, []byte(fmt.Sprintf(`{"family":"ext-studio-rt","executable":%q}`, filepath.Base(selfExe))), 0o644)
 	if !isSelfContainedEngineInstallation(selfDir, selfInst) {
 		t.Fatal("isSelfContainedEngineInstallation rejected dynamically registered external family")
 	}
