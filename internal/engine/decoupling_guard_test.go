@@ -19,7 +19,7 @@ var zeroCouplingPaths = []string{
 	"internal/supervisor/probe_payload.go",
 	"internal/analysis/compare_trials.go",
 	"internal/matrix/trial.go",
-	"internal/matrix/trial_context_speed.go",
+	"internal/matrix/trial_agent_bench.go",
 	"internal/matrix/trial_helpers.go",
 	"internal/matrix/trial_tuning.go",
 	"internal/community/launch_config.go",
@@ -128,6 +128,17 @@ func TestDriverHelpersAndManifestExport(t *testing.T) {
 		}
 		if m.DisplayName == "" || m.PrimaryFormat == "" || m.UpdateStrategy == "" {
 			t.Fatalf("manifest[%d] (%q) missing required fields: %+v", i, m.ID, m)
+		}
+		if !m.SupportsAgentBench {
+			t.Fatalf("manifest[%d] (%q) must declare SupportsAgentBench=true", i, m.ID)
+		}
+		wantNativeResp := m.ID == "splash"
+		if m.SupportsNativeResponsesAPI != wantNativeResp {
+			t.Fatalf("manifest[%d] (%q) SupportsNativeResponsesAPI=%v, want %v", i, m.ID, m.SupportsNativeResponsesAPI, wantNativeResp)
+		}
+		wantCached := slices.Contains([]string{"llama-cpp", "splash", "omlx", "polystrata", "strata", "vllm"}, m.ID)
+		if m.ReportsCachedTokens != wantCached {
+			t.Fatalf("manifest[%d] (%q) ReportsCachedTokens=%v, want %v", i, m.ID, m.ReportsCachedTokens, wantCached)
 		}
 	}
 

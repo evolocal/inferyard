@@ -658,7 +658,7 @@ func (s *viewState) renderUnifiedReportRow(rep core.UnifiedReportSummary, multiS
 		modelHint = cmp.Or(pick(totalRuns > 0, s.modelIconHint(reportText(report.RunSummaries[0].Model)), ""), s.modelIconHint(headingText))
 	})
 	allDecode := totalRuns > 0 && !slices.ContainsFunc(report.RunSummaries, func(r core.ReportListRun) bool { return r.DecodeTPS == nil })
-	speedLabel, engines, firstEng, backend, ctxText := tr(pick(allDecode, "speed.metric.decode", "common.metric.output_throughput")), map[string]bool{}, "", "", ""
+	speedLabel, engines, firstEng, backend, ctxText := tr(pick(allDecode, "common.metric.decode_short", "common.metric.output_throughput")), map[string]bool{}, "", "", ""
 	if bs := reportSummaryBackends(report); len(bs) == 1 {
 		backend = core.ComputeBackendLabel(bs[0])
 	}

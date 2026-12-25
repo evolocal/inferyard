@@ -78,6 +78,7 @@ type (
 		svg                  bool
 		svgCount             int
 		launchConfig         *community.LaunchConfig
+		projectFn            func(vis, note string) (csPay, error)
 	}
 	spaceUIState struct {
 		epoch, loadGen, attachmentUseSeq                                                                                                        uint64
@@ -445,7 +446,9 @@ func (src *shareSource) project(vis, note string) (csPay, error) {
 		p   csPay
 		err error
 	)
-	if src.reportRun != nil {
+	if src.projectFn != nil {
+		p, err = src.projectFn(vis, note)
+	} else if src.reportRun != nil {
 		p, err = buildSubmissionFromReportRunWithService(src.service, src.dir, *src.reportRun, vis, note)
 	} else {
 		bg, opts := context.Background(), community.ProjectOptions{Visibility: vis, Note: note, RunID: src.runID}

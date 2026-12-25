@@ -242,8 +242,28 @@ func TestParseBundleAcceptsAllBenchmarkCatalogSuites(t *testing.T) {
 	artID := catDoc.Models[0].Artifacts[0].ID
 
 	majors := SupportedSuiteMajors()
-	if len(majors) != len(benchCatalog.Bundles) {
-		t.Fatalf("SupportedSuiteMajors drift: got %d entries, benchmarks/catalog.json has %d", len(majors), len(benchCatalog.Bundles))
+	if len(majors) != len(benchCatalog.Bundles)+1 {
+		t.Fatalf("SupportedSuiteMajors drift: got %d entries, expected %d (benchmarks/catalog.json %d + agent-interaction)", len(majors), len(benchCatalog.Bundles)+1, len(benchCatalog.Bundles))
+	}
+	if majors["agent-interaction"] != "1" {
+		t.Fatalf("expected agent-interaction major 1, got %q", majors["agent-interaction"])
+	}
+	if _, hasLegacy := majors["zh-context-speed"]; hasLegacy {
+		t.Fatalf("legacy zh-context-speed must not exist in SupportedSuiteMajors")
+	}
+	agentEntry := map[string]any{
+		"engine": "llama-cpp", "backends": []string{"metal"},
+		"suite": "agent-interaction", "bundle_version": "1.0.0", "scorer_version": "phase2.v3",
+		"passed": 4, "total": 4, "pass_rate": 1.0,
+		"speed_tps": 42.0, "speed_metric": "decode_tps",
+		"peak_mem_bytes": 1024, "hardware_label": "Apple M4",
+	}
+	rawAgent, _ := json.Marshal(map[string]any{
+		"catalog":  catDoc,
+		"evidence": map[string]any{artID: []any{agentEntry}},
+	})
+	if _, evMap, err := ParseBundle(rawAgent); err != nil || len(evMap[artID]) != 1 {
+		t.Fatalf("expected ParseBundle to accept agent-interaction@1.0.0, err=%v", err)
 	}
 	for _, b := range benchCatalog.Bundles {
 		bundleBytes, err := os.ReadFile(filepath.Join(repoRoot, "benchmarks", b.File))

@@ -17,6 +17,7 @@ const (
 	LanguageZhHans = "zh-Hans"
 )
 
+//go:embed locales/agent_bench/*.json
 //go:embed locales/chat/*.json
 //go:embed locales/common/*.json
 //go:embed locales/community/*.json
@@ -39,7 +40,6 @@ const (
 //go:embed locales/services_recent/*.json
 //go:embed locales/settings/*.json
 //go:embed locales/share_card/*.json
-//go:embed locales/speed/*.json
 //go:embed locales/sweep/*.json
 var localeFiles embed.FS
 

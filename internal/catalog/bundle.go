@@ -177,10 +177,11 @@ var (
 
 	loadSuiteMajors = sync.OnceValue(func() map[string]string {
 		raw := bundles.SuiteMajorVersions()
-		majors := make(map[string]string, len(raw))
+		majors := make(map[string]string, len(raw)+1)
 		for k, v := range raw {
 			majors[k] = strconv.Itoa(v)
 		}
+		majors["agent-interaction"] = "1"
 		return majors
 	})
 	compiledCatalogSchema  = sync.OnceValues(func() (*jsonschema.Schema, error) { return schemas.Compile("model_catalog") })

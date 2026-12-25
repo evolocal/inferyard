@@ -453,29 +453,3 @@ func TestValidateLocalModelsRootAlias(t *testing.T) {
 		t.Fatalf("ValidateLocalModels(strata root-only) = %v, want FitTransportError(served_model_unverified)", err)
 	}
 }
-
-func TestLocalRequestBodySplashContextSpeedSampling(t *testing.T) {
-	baseCfg := func(cachePolicy string) map[string]any {
-		return map[string]any{
-			"engine": map[string]any{"family": "splash", "served_model": "muse"},
-			"generation": map[string]any{
-				"temperature": int64(0), "top_p": int64(1), "top_k": int64(1), "min_p": int64(0),
-				"presence_penalty": int64(0), "repeat_penalty": int64(1), "seed": int64(0),
-				"reasoning_mode": "off", "max_tokens": int64(256),
-			},
-			"conditions": map[string]any{"cache_policy": cachePolicy},
-		}
-	}
-	csBody := LocalRequestBody(baseCfg("disabled"), "hi", true)
-	for _, k := range []string{"top_p", "top_k", "min_p", "presence_penalty", "repeat_penalty", "seed", "reasoning_effort"} {
-		if _, ok := csBody[k]; !ok {
-			t.Fatalf("expected %q in splash cold-cache request body: %+v", k, csBody)
-		}
-	}
-	normalBody := LocalRequestBody(baseCfg("unknown"), "hi", true)
-	for _, k := range []string{"top_p", "top_k", "min_p", "presence_penalty", "repeat_penalty", "seed"} {
-		if _, ok := normalBody[k]; ok {
-			t.Fatalf("unexpected %q in normal splash request body: %+v", k, normalBody)
-		}
-	}
-}

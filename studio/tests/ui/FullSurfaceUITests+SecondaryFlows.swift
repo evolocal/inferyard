@@ -37,9 +37,9 @@ extension FullSurfaceUITests {
             timeout: 20
         )
 
-        selectTab("长上下文速度", timeout: 15)
+        selectTab("Agent 交互", timeout: 15)
         chooseMenuOption(menuLabel: "测评模型", exactItem: Self.longCtxModelOption, timeout: 20)
-        for tier in ["64K", "128K", "256K"] {
+        for tier in ["128K", "200K（默认）", "256K"] {
             _ = selectSegment(tier, reveal: true, timeout: 10)
         }
 
@@ -63,12 +63,12 @@ extension FullSurfaceUITests {
     private func verifyReportsAndCompare() {
         navigateSidebar("报告", workspace: "测评工作区")
 
-        selectTab("长上下文速度", timeout: 15)
-        let speedRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "speed-demo-1", "speed-demo-1")).firstMatch
-        if poll(timeout: 10.0, condition: { speedRow.exists }) {
-            revealIfNeeded(speedRow)
-            speedRow.click()
-            click("打开长上下文速度结果", timeout: 15)
+        selectTab("Agent 交互", timeout: 15)
+        let agentRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "agent-demo-1", "agent-demo-1")).firstMatch
+        if poll(timeout: 10.0, condition: { agentRow.exists }) {
+            revealIfNeeded(agentRow)
+            agentRow.click()
+            click("打开 Agent 交互结果", timeout: 15)
             expectExists(buttonMatching("返回历史任务"), timeout: 15)
             click("返回历史任务", timeout: 15)
         }

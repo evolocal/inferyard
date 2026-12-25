@@ -1,0 +1,358 @@
+package proxy
+
+import (
+	"io"
+	"net/http"
+	"time"
+
+	"inferyard/internal/contracts/canonicaljson"
+)
+
+func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	rawBody, ok := readRequestBody(w, r)
+	if !ok {
+		return
+	}
+	payload, ok := decodeJSONMap(rawBody)
+	if !ok {
+		writeProxyError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "request body must be a JSON object")
+		return
+	}
+
+	reqBytes := int64(len(rawBody))
+	toolsCount := sliceLen(payload["tools"])
+	if s.cfg.ServedModel != "" {
+		payload["model"] = s.cfg.ServedModel
+	}
+	streaming, _ := payload["stream"].(bool)
+	if streaming {
+		injectStreamIncludeUsage(payload)
+	}
+	prefixBytes, prefixSHA := canonicalPromptPrefix(false, payload)
+	fwdBody, err := canonicaljson.Marshal(payload, canonicaljson.Options{})
+	if err != nil {
+		writeProxyError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "failed to encode request")
+		return
+	}
+
+	startedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	tSendNS := s.nowMonoNS()
+	obs := newTurnObserver(tSendNS, streaming)
+	base := TurnRecord{
+		APIEndpoint:       "/v1/chat/completions",
+		ProtocolMode:      ProtocolModeNativeChat,
+		StartedAt:         startedAt,
+		RequestBytes:      reqBytes,
+		PrefixSHA256:      prefixSHA,
+		RequestToolsCount: toolsCount,
+	}
+
+	resp, err := s.doUpstreamPost(r.Context(), "/v1/chat/completions", fwdBody, r.Header)
+	if err != nil {
+		cat := classifyTransportError(r.Context(), err)
+		base.ErrorCategory = stringPtr(cat)
+		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+		writeProxyError(w, http.StatusBadGateway, "server_error", cat, err.Error())
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		base.HTTPStatus = http.StatusBadGateway
+		base.ErrorCategory = stringPtr("upstream_redirect")
+		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+		writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_redirect", "upstream redirects are not allowed")
+		return
+	}
+
+	base.HTTPStatus = resp.StatusCode
+	if resp.StatusCode != http.StatusOK {
+		base.ErrorCategory = stringPtr(classifyHTTPStatusError(resp.StatusCode))
+		forwardBoundedResponse(w, resp)
+		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+		return
+	}
+
+	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
+		if streamErr := s.passthroughSSE(w, resp, func(ev sseEvent, now int64) {
+			obs.observeChatEvent(ev.Data, now)
+		}); streamErr != nil {
+			base.ErrorCategory = stringPtr("stream_error")
+		}
+	} else {
+		obs.streaming = false
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+		endNS := s.nowMonoNS()
+		if readErr != nil {
+			base.ErrorCategory = stringPtr("upstream_read_error")
+			s.recordTurn(obs.finalize(base, endNS), prefixBytes)
+			writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_read_error", readErr.Error())
+			return
+		}
+		writeUpstreamBytes(w, resp, body)
+		obs.observeChatResponse(body, endNS)
+	}
+	s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+}
+
+func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	rawBody, ok := readRequestBody(w, r)
+	if !ok {
+		return
+	}
+	payload, ok := decodeJSONMap(rawBody)
+	if !ok {
+		writeProxyError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "request body must be a JSON object")
+		return
+	}
+
+	mode := s.responsesSupport.Load()
+	if mode == -1 {
+		s.handleResponsesBridge(w, r, payload, int64(len(rawBody)))
+		return
+	}
+
+	nativePayload := cloneMapShallow(payload)
+	if s.cfg.ServedModel != "" {
+		nativePayload["model"] = s.cfg.ServedModel
+	}
+	streaming, _ := nativePayload["stream"].(bool)
+	prefixBytes, prefixSHA := canonicalPromptPrefix(true, nativePayload)
+	fwdBody, err := canonicaljson.Marshal(nativePayload, canonicaljson.Options{})
+	if err != nil {
+		writeProxyError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "failed to encode request")
+		return
+	}
+
+	startedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	tSendNS := s.nowMonoNS()
+	resp, err := s.doUpstreamPost(r.Context(), "/v1/responses", fwdBody, r.Header)
+	if err != nil {
+		obs := newTurnObserver(tSendNS, streaming)
+		cat := classifyTransportError(r.Context(), err)
+		base := TurnRecord{
+			APIEndpoint:       "/v1/responses",
+			ProtocolMode:      ProtocolModeNativeResponses,
+			StartedAt:         startedAt,
+			ErrorCategory:     stringPtr(cat),
+			RequestBytes:      int64(len(rawBody)),
+			PrefixSHA256:      prefixSHA,
+			RequestToolsCount: sliceLen(payload["tools"]),
+		}
+		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+		writeProxyError(w, http.StatusBadGateway, "server_error", cat, err.Error())
+		return
+	}
+
+	// Auto-detect fallback on 404/405/501 before writing anything to the client.
+	if mode == 0 && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented) {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		s.responsesSupport.Store(-1)
+		s.handleResponsesBridge(w, r, payload, int64(len(rawBody)))
+		return
+	}
+	defer resp.Body.Close()
+	if mode == 0 && resp.StatusCode >= 200 && resp.StatusCode < 500 {
+		s.responsesSupport.Store(1)
+	}
+
+	obs := newTurnObserver(tSendNS, streaming)
+	base := TurnRecord{
+		APIEndpoint:       "/v1/responses",
+		ProtocolMode:      ProtocolModeNativeResponses,
+		StartedAt:         startedAt,
+		HTTPStatus:        resp.StatusCode,
+		RequestBytes:      int64(len(rawBody)),
+		PrefixSHA256:      prefixSHA,
+		RequestToolsCount: sliceLen(payload["tools"]),
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		base.HTTPStatus = http.StatusBadGateway
+		base.ErrorCategory = stringPtr("upstream_redirect")
+		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+		writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_redirect", "upstream redirects are not allowed")
+		return
+	}
+	if resp.StatusCode != http.StatusOK {
+		base.ErrorCategory = stringPtr(classifyHTTPStatusError(resp.StatusCode))
+		forwardBoundedResponse(w, resp)
+		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+		return
+	}
+
+	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
+		if streamErr := s.passthroughSSE(w, resp, func(ev sseEvent, now int64) {
+			obs.observeResponsesSSE(ev, now)
+		}); streamErr != nil {
+			base.ErrorCategory = stringPtr("stream_error")
+		}
+	} else {
+		obs.streaming = false
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+		endNS := s.nowMonoNS()
+		if readErr != nil {
+			base.ErrorCategory = stringPtr("upstream_read_error")
+			s.recordTurn(obs.finalize(base, endNS), prefixBytes)
+			writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_read_error", readErr.Error())
+			return
+		}
+		writeUpstreamBytes(w, resp, body)
+		obs.observeResponsesBody(body, endNS)
+	}
+	s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+}
+
+func (s *Server) handleResponsesBridge(w http.ResponseWriter, r *http.Request, payload map[string]any, reqBytes int64) {
+	var prevMsgs []any
+	if prevID, ok := payload["previous_response_id"].(string); ok && prevID != "" {
+		s.mu.Lock()
+		prevMsgs = s.responseHistory[prevID]
+		s.mu.Unlock()
+	}
+
+	chatReq, canonicalBody, inputMsgs, err := translateResponsesToChat(payload, s.cfg.ServedModel, prevMsgs)
+	if err != nil {
+		writeProxyError(w, http.StatusBadRequest, "invalid_request_error", "bridge_error", err.Error())
+		return
+	}
+	streaming, _ := payload["stream"].(bool)
+	prefixBytes, prefixSHA := canonicalPromptPrefix(false, chatReq)
+	respModel, _ := chatReq["model"].(string)
+
+	startedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	tSendNS := s.nowMonoNS()
+	obs := newTurnObserver(tSendNS, streaming)
+	base := TurnRecord{
+		APIEndpoint:       "/v1/responses",
+		ProtocolMode:      ProtocolModeResponsesToChatBridge,
+		StartedAt:         startedAt,
+		RequestBytes:      reqBytes,
+		PrefixSHA256:      prefixSHA,
+		RequestToolsCount: sliceLen(payload["tools"]),
+	}
+
+	resp, err := s.doUpstreamPost(r.Context(), "/v1/chat/completions", canonicalBody, r.Header)
+	if err != nil {
+		cat := classifyTransportError(r.Context(), err)
+		base.ErrorCategory = stringPtr(cat)
+		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+		writeProxyError(w, http.StatusBadGateway, "server_error", cat, err.Error())
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		base.HTTPStatus = http.StatusBadGateway
+		base.ErrorCategory = stringPtr("upstream_redirect")
+		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+		writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_redirect", "upstream redirects are not allowed")
+		return
+	}
+	base.HTTPStatus = resp.StatusCode
+	if resp.StatusCode != http.StatusOK {
+		base.ErrorCategory = stringPtr(classifyHTTPStatusError(resp.StatusCode))
+		forwardBoundedResponse(w, resp)
+		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+		return
+	}
+
+	respID := newPrefixedID("resp_")
+	createdAt := time.Now().Unix()
+
+	var assistantContent string
+	var assistantCalls []*observedToolCall
+
+	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
+		var bridgeErr error
+		assistantContent, assistantCalls, bridgeErr = bridgeChatStreamToResponsesSSE(
+			w, resp.Body, respID, respModel, createdAt, obs, s.nowMonoNS,
+		)
+		if bridgeErr != nil {
+			base.ErrorCategory = stringPtr("stream_error")
+		}
+	} else {
+		obs.streaming = false
+		rawChat, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+		endNS := s.nowMonoNS()
+		if readErr != nil {
+			base.ErrorCategory = stringPtr("upstream_read_error")
+			s.recordTurn(obs.finalize(base, endNS), prefixBytes)
+			writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_read_error", readErr.Error())
+			return
+		}
+		obs.observeChatResponse(rawChat, endNS)
+		outputs, content, calls := buildNonStreamingResponsesOutputs(rawChat)
+		assistantContent, assistantCalls = content, calls
+		respObj := buildResponsesObject(respID, respModel, createdAt, outputs, obs)
+		writeJSON(w, http.StatusOK, respObj)
+	}
+
+	s.saveResponseHistory(respID, inputMsgs, assistantContent, assistantCalls)
+	s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+}
+
+func (s *Server) saveResponseHistory(respID string, inputMsgs []any, content string, calls []*observedToolCall) {
+	hist := cloneMessages(inputMsgs)
+	if assistantMsg := buildAssistantHistoryMessage(content, calls); assistantMsg != nil {
+		hist = append(hist, assistantMsg)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.responseHistoryOrder) >= maxHistoryEntries {
+		oldest := s.responseHistoryOrder[0]
+		s.responseHistoryOrder = s.responseHistoryOrder[1:]
+		delete(s.responseHistory, oldest)
+	}
+	s.responseHistory[respID] = hist
+	s.responseHistoryOrder = append(s.responseHistoryOrder, respID)
+}
+
+func (s *Server) recordTurn(rec TurnRecord, canonicalPrefix []byte) {
+	s.mu.Lock()
+	rec.TurnIndex = len(s.turns) + 1
+	rec.Role = classifyTurnRole(
+		s.cfg.ExpectTools,
+		s.cfg.TargetFloorTokens,
+		rec.RequestToolsCount,
+		rec.PromptTokens,
+		rec.RequestBytes,
+		s.hasPrevPrimary,
+		s.prevPrimaryPromptTokens,
+		s.prevPrimaryReqBytes,
+	)
+	if s.hasPrevPrimary {
+		rec.CommonPrefixRatio = commonPrefixRatio(s.prevPrimaryCanonical, canonicalPrefix)
+	}
+	if rec.Role == TurnRolePrimary {
+		s.primaryCount++
+		rec.PrimaryIndex = s.primaryCount
+		s.hasPrevPrimary = true
+		if rec.PromptTokens != nil {
+			s.prevPrimaryPromptTokens = *rec.PromptTokens
+		}
+		s.prevPrimaryReqBytes = rec.RequestBytes
+		s.prevPrimaryCanonical = canonicalPrefix
+	} else {
+		rec.PrimaryIndex = 0
+	}
+	if _, seen := s.protocolModeSeen[rec.ProtocolMode]; !seen {
+		s.protocolModeSeen[rec.ProtocolMode] = struct{}{}
+		s.protocolModes = append(s.protocolModes, rec.ProtocolMode)
+	}
+	stored := cloneTurnRecord(rec)
+	s.turns = append(s.turns, stored)
+	_ = appendTurnJSONL(s.cfg.TurnsLogPath, stored)
+	cb := s.cfg.OnTurn
+	s.mu.Unlock()
+
+	if cb != nil {
+		cb(cloneTurnRecord(stored))
+	}
+}

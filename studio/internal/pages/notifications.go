@@ -364,7 +364,7 @@ func (s *viewState) syncLiveRunState() {
 		return
 	}
 	s.tasks = s.service.RunTasks()
-	s.syncLiveSpeedCurrent(s.tasks)
+	s.syncLiveAgentBenchCurrent(s.tasks)
 	prevID := runTaskDetailID(s.activeRunDetail)
 	if active := activeRunTask(s.tasks); active != nil {
 		if d, e := s.service.RunDetail(active.TaskId); e == nil {
@@ -468,11 +468,11 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		if !ok || !terminal(t.State) || strings.TrimSpace(t.SweepID) != "" || t.State == "cancelled" || (t.State == "done" && t.AutoReport && cleanDone) || s.onAnyPage("benchmarks") {
 			return
 		}
-		name := pick(t.Kind == "context_speed", l10n.TR("common.context_speed"), pick(strings.TrimSpace(emptyText(t.Bundle)) != "", l10n.TRf("desktop.notif.run.name_bundle", "bundle", emptyText(t.Bundle)), l10n.TR("desktop.notif.run.name_default")))
+		name := pick(t.Kind == "agent_bench", l10n.TR("common.agent_interaction"), pick(strings.TrimSpace(emptyText(t.Bundle)) != "", l10n.TRf("desktop.notif.run.name_bundle", "bundle", emptyText(t.Bundle)), l10n.TR("desktop.notif.run.name_default")))
 		if t.State == "done" && cleanDone {
 			s.pushActionNotification("run:"+t.TaskId+":done", l10n.TRf("desktop.notif.run.done.title", "name", name), l10n.TR("notif.run.done.body"), design.StateSuccess, false, l10n.TR("notif.action.view_details"), func() {
-				if t.Kind == "context_speed" {
-					s.openSpeed(t.TaskId)
+				if t.Kind == "agent_bench" {
+					s.openAgentBench(t.TaskId)
 				} else {
 					s.navigateTo("benchmarks", "")
 					s.selectTask(t.TaskId)
@@ -481,7 +481,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		} else if t.State == "done" || t.State == "failed" {
 			s.pushActionNotification("run:"+t.TaskId+pick(t.State == "failed", ":failed", ":incomplete"), l10n.TRf("desktop.notif.run.failed.title", "name", name), l10n.TR("notif.run.failed.body"), design.StateDanger, true, l10n.TR("notif.action.troubleshoot"), func() {
 				s.navigateTo("benchmarks", "")
-				emitIf(t.Kind != "context_speed", func() { s.selectTask(t.TaskId) })
+				emitIf(t.Kind != "agent_bench", func() { s.selectTask(t.TaskId) })
 			})
 		}
 	case "sweep.updated":

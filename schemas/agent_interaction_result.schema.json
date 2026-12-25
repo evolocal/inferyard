@@ -1,0 +1,801 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:local-ai-bench:schema:v3:agent_interaction_result",
+  "title": "InferYard agent_interaction_result v3",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "const": 3
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "agent_interaction_result.v1"
+          ]
+        },
+        "read_state": {
+          "type": "string",
+          "enum": [
+            "readable"
+          ]
+        },
+        "profile": {
+          "type": "string",
+          "enum": [
+            "agent-interaction.v1"
+          ]
+        },
+        "suite": {
+          "type": "string",
+          "enum": [
+            "agent-interaction"
+          ]
+        },
+        "run_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "started_at": {
+          "type": "string",
+          "minLength": 1
+        },
+        "finished_at": {
+          "type": "string",
+          "minLength": 1
+        },
+        "manifest_sha256": {
+          "$ref": "#/$defs/nullable_sha256"
+        },
+        "sealed": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": "object",
+          "properties": {
+            "display_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "served_model": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "display_name",
+            "served_model"
+          ],
+          "additionalProperties": false
+        },
+        "engine": {
+          "type": "object",
+          "properties": {
+            "adapter": {
+              "type": "string",
+              "minLength": 1
+            },
+            "release": {
+              "type": "string",
+              "minLength": 1
+            },
+            "base_url": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "adapter",
+            "release",
+            "base_url"
+          ],
+          "additionalProperties": false
+        },
+        "agent": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
+            },
+            "display_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "binary_sha256": {
+              "$ref": "#/$defs/nullable_sha256"
+            },
+            "protocol_mode": {
+              "$ref": "#/$defs/protocol_mode"
+            },
+            "protocol_modes_observed": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/protocol_mode"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "display_name",
+            "version",
+            "binary_sha256",
+            "protocol_mode",
+            "protocol_modes_observed"
+          ],
+          "additionalProperties": false
+        },
+        "scenario": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "context_tier": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000000
+            },
+            "target_start_tokens": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000000
+            },
+            "target_max_tokens": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000000
+            },
+            "sweet_spot_min_peak_tokens": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000000
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "context_tier",
+            "target_start_tokens",
+            "target_max_tokens",
+            "sweet_spot_min_peak_tokens"
+          ],
+          "additionalProperties": false
+        },
+        "calibration": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "enum": [
+                "tokenize_endpoint",
+                "chat_completion_probe",
+                "fallback_heuristic"
+              ]
+            },
+            "sample_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sample_tokens": {
+              "$ref": "#/$defs/nullable_non_negative_integer"
+            },
+            "bytes_per_token": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "driver_base_overhead_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "seed_prompt_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "source",
+            "sample_bytes",
+            "sample_tokens",
+            "bytes_per_token",
+            "driver_base_overhead_bytes",
+            "seed_prompt_bytes"
+          ],
+          "additionalProperties": false
+        },
+        "metrics": {
+          "$ref": "#/$defs/agent_metrics_record"
+        },
+        "turns_summary": {
+          "type": "object",
+          "properties": {
+            "total_requests": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "primary_turns": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "auxiliary_turns": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "compaction_turns": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "http_errors": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total_prompt_tokens": {
+              "$ref": "#/$defs/nullable_non_negative_integer"
+            },
+            "total_cached_tokens": {
+              "$ref": "#/$defs/nullable_non_negative_integer"
+            },
+            "total_completion_tokens": {
+              "$ref": "#/$defs/nullable_non_negative_integer"
+            },
+            "total_reasoning_tokens": {
+              "$ref": "#/$defs/nullable_non_negative_integer"
+            },
+            "decode_tps_p50": {
+              "$ref": "#/$defs/nullable_positive_decode_tps"
+            },
+            "decode_tps_p95": {
+              "$ref": "#/$defs/nullable_positive_decode_tps"
+            },
+            "decode_tps_min": {
+              "$ref": "#/$defs/nullable_positive_decode_tps"
+            },
+            "decode_tps_max": {
+              "$ref": "#/$defs/nullable_positive_decode_tps"
+            },
+            "first_answer_ttft_p50_ms": {
+              "$ref": "#/$defs/nullable_latency_ms"
+            }
+          },
+          "required": [
+            "total_requests",
+            "primary_turns",
+            "auxiliary_turns",
+            "compaction_turns",
+            "http_errors",
+            "total_prompt_tokens",
+            "total_cached_tokens",
+            "total_completion_tokens",
+            "total_reasoning_tokens",
+            "decode_tps_p50",
+            "decode_tps_p95",
+            "decode_tps_min",
+            "decode_tps_max",
+            "first_answer_ttft_p50_ms"
+          ],
+          "additionalProperties": false
+        },
+        "verification": {
+          "type": "object",
+          "properties": {
+            "passed": {
+              "type": "boolean"
+            },
+            "passed_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "score": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "assertions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "passed": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "passed",
+                  "message"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "diff_sha256": {
+              "$ref": "#/$defs/nullable_sha256"
+            },
+            "diff_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "passed",
+            "passed_count",
+            "total_count",
+            "score",
+            "assertions",
+            "diff_sha256",
+            "diff_bytes"
+          ],
+          "additionalProperties": false
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "samples_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "peak_rss_bytes": {
+              "$ref": "#/$defs/nullable_non_negative_integer"
+            },
+            "peak_vram_bytes": {
+              "$ref": "#/$defs/nullable_non_negative_integer"
+            },
+            "min_mem_available_bytes": {
+              "$ref": "#/$defs/nullable_non_negative_integer"
+            }
+          },
+          "required": [
+            "samples_count",
+            "peak_rss_bytes",
+            "peak_vram_bytes",
+            "min_mem_available_bytes"
+          ],
+          "additionalProperties": false
+        },
+        "execution": {
+          "type": "object",
+          "properties": {
+            "driver_exit_code": {
+              "type": "integer"
+            },
+            "timed_out": {
+              "type": "boolean"
+            },
+            "cancelled": {
+              "type": "boolean"
+            },
+            "stop_reason": {
+              "$ref": "#/$defs/nullable_non_empty_string"
+            },
+            "error_message": {
+              "$ref": "#/$defs/nullable_non_empty_string"
+            },
+            "session_id": {
+              "$ref": "#/$defs/nullable_non_empty_string"
+            }
+          },
+          "required": [
+            "driver_exit_code",
+            "timed_out",
+            "cancelled",
+            "stop_reason",
+            "error_message",
+            "session_id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "read_state",
+        "profile",
+        "suite",
+        "run_id",
+        "started_at",
+        "finished_at",
+        "manifest_sha256",
+        "sealed",
+        "model",
+        "engine",
+        "agent",
+        "scenario",
+        "calibration",
+        "metrics",
+        "turns_summary",
+        "verification",
+        "resources",
+        "execution"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "const": 3
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "agent_interaction_result.v1"
+          ]
+        },
+        "read_state": {
+          "type": "string",
+          "enum": [
+            "error"
+          ]
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source_path": {
+              "$ref": "#/$defs/nullable_non_empty_string"
+            }
+          },
+          "required": [
+            "code",
+            "source_path"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "read_state",
+        "error"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "protocol_mode": {
+      "type": "string",
+      "enum": [
+        "native_chat",
+        "native_responses",
+        "responses_to_chat_bridge"
+      ]
+    },
+    "prefill_source": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "engine",
+            "client_ttft"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "completion_status": {
+      "type": "string",
+      "enum": [
+        "completed",
+        "task_failed",
+        "tool_protocol_error",
+        "context_overflow",
+        "timeout",
+        "cancelled",
+        "engine_error"
+      ]
+    },
+    "decode_curve_point": {
+      "type": "object",
+      "properties": {
+        "bucket": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "min_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "turns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "decode_tps_median": {
+          "$ref": "#/$defs/nullable_positive_decode_tps"
+        },
+        "warm_ttft_median_ms": {
+          "$ref": "#/$defs/nullable_latency_ms"
+        }
+      },
+      "required": [
+        "bucket",
+        "min_tokens",
+        "max_tokens",
+        "turns",
+        "decode_tps_median",
+        "warm_ttft_median_ms"
+      ],
+      "additionalProperties": false
+    },
+    "agent_metrics_record": {
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
+        },
+        "agent_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "protocol_mode": {
+          "$ref": "#/$defs/protocol_mode"
+        },
+        "scenario_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "context_tier": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000
+        },
+        "actual_context_min_tokens": {
+          "$ref": "#/$defs/nullable_context_tokens"
+        },
+        "actual_context_median_tokens": {
+          "$ref": "#/$defs/nullable_context_tokens"
+        },
+        "actual_context_max_tokens": {
+          "$ref": "#/$defs/nullable_context_tokens"
+        },
+        "sweet_spot_reached": {
+          "type": "boolean"
+        },
+        "cold_prefill_tps": {
+          "$ref": "#/$defs/nullable_positive_prefill_tps"
+        },
+        "cold_ttft_s": {
+          "$ref": "#/$defs/nullable_duration_s"
+        },
+        "prefill_source": {
+          "$ref": "#/$defs/prefill_source"
+        },
+        "warm_ttft_p50_ms": {
+          "$ref": "#/$defs/nullable_latency_ms"
+        },
+        "warm_ttft_p95_ms": {
+          "$ref": "#/$defs/nullable_latency_ms"
+        },
+        "incremental_prefill_tps": {
+          "$ref": "#/$defs/nullable_positive_prefill_tps"
+        },
+        "cache_hit_rate": {
+          "$ref": "#/$defs/nullable_unit_ratio"
+        },
+        "agent_prefix_stability": {
+          "$ref": "#/$defs/nullable_unit_ratio"
+        },
+        "decode_tps_median": {
+          "$ref": "#/$defs/nullable_positive_decode_tps"
+        },
+        "decode_curve": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "$ref": "#/$defs/decode_curve_point"
+          }
+        },
+        "primary_turns": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "total_tool_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "valid_tool_call_rate": {
+          "$ref": "#/$defs/nullable_unit_ratio"
+        },
+        "protocol_errors": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "compaction_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "completion_status": {
+          "$ref": "#/$defs/completion_status"
+        },
+        "wall_time_s": {
+          "$ref": "#/$defs/nullable_duration_s"
+        },
+        "model_time_s": {
+          "$ref": "#/$defs/nullable_duration_s"
+        },
+        "agent_overhead_s": {
+          "$ref": "#/$defs/nullable_duration_s"
+        }
+      },
+      "required": [
+        "agent_id",
+        "agent_version",
+        "protocol_mode",
+        "scenario_id",
+        "context_tier",
+        "actual_context_min_tokens",
+        "actual_context_median_tokens",
+        "actual_context_max_tokens",
+        "sweet_spot_reached",
+        "cold_prefill_tps",
+        "cold_ttft_s",
+        "prefill_source",
+        "warm_ttft_p50_ms",
+        "warm_ttft_p95_ms",
+        "incremental_prefill_tps",
+        "cache_hit_rate",
+        "agent_prefix_stability",
+        "decode_tps_median",
+        "decode_curve",
+        "primary_turns",
+        "total_tool_calls",
+        "valid_tool_call_rate",
+        "protocol_errors",
+        "compaction_count",
+        "completion_status",
+        "wall_time_s",
+        "model_time_s",
+        "agent_overhead_s"
+      ],
+      "additionalProperties": false
+    },
+    "nullable_sha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_non_empty_string": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_non_negative_integer": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_context_tokens": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_positive_prefill_tps": {
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10000000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_positive_decode_tps": {
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_latency_ms": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_duration_s": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 604800
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nullable_unit_ratio": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

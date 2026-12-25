@@ -25,14 +25,14 @@ FAKE_ENGINE_DIR_NAME = "llama-cpp-fake"
 FAKE_ENGINE_RELEASE = "prism-b10743-adfffbe"
 FAKE_ENGINE_SOURCE_URL = f"https://github.com/PrismML-Eng/llama.cpp/releases/download/{FAKE_ENGINE_RELEASE}/llama-{FAKE_ENGINE_RELEASE}-bin-macos-arm64.tar.gz"
 SYNTHETIC_GGUF_FILENAME = "Remote-Demo-Q4_K_M.gguf"
-_AGENT_DB_SCHEMA_V1_SQL = """
+_AGENT_DB_SCHEMA_V2_SQL = """
 CREATE TABLE IF NOT EXISTS agent_config_kv (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS remote_services (service_id TEXT PRIMARY KEY, receipt_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_remote_services_status ON remote_services(status);
 CREATE INDEX IF NOT EXISTS idx_remote_services_port ON remote_services(port);
-CREATE TABLE IF NOT EXISTS remote_jobs (job_id TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT '', cancel_requested INTEGER NOT NULL DEFAULT 0, job_json TEXT NOT NULL, context_speed_result_json TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS remote_jobs (job_id TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT '', cancel_requested INTEGER NOT NULL DEFAULT 0, job_json TEXT NOT NULL, agent_bench_result_json TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_remote_jobs_state ON remote_jobs(state);
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 """
 
 
@@ -40,7 +40,7 @@ def _seed_agent_workspace_db(state_dir: Path, agent_workspace: Path) -> Path:
     db_path = state_dir / "remote-agent.db"
     payload = json.dumps({"path": str(agent_workspace), "previous": []}, ensure_ascii=False)
     with contextlib.closing(sqlite3.connect(db_path)) as conn:
-        conn.executescript(_AGENT_DB_SCHEMA_V1_SQL)
+        conn.executescript(_AGENT_DB_SCHEMA_V2_SQL)
         conn.execute(
             "INSERT OR REPLACE INTO agent_config_kv (key, value_json, updated_at) VALUES ('workspace', ?, '2026-06-01T08:00:00Z')",
             (payload,),

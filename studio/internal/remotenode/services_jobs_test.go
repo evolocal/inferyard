@@ -255,18 +255,32 @@ func TestServiceManagerLifecycleProbeStopAndCrash(t *testing.T) {
 }
 
 func TestJobManagerFIFOQueueCancelAndParamValidation(t *testing.T) {
-	// Validate candidate_run & context_speed parameter guards
+	// Validate candidate_run & agent_bench parameter guards
 	if _, err := validateCandidateRunParams(map[string]any{"model_path": "/m.gguf", "engine_path": "/e", "bundles": []any{"b1", "b1"}}); err == nil {
 		t.Fatalf("expected duplicate bundle error")
 	}
 	if _, err := validateCandidateRunParams(map[string]any{"model_path": "/m.gguf", "engine_path": "/e", "bundles": []any{"b1"}, "reasoning_mode": "invalid"}); err == nil {
 		t.Fatalf("expected invalid reasoning_mode error")
 	}
-	if _, err := validateContextSpeedParams(map[string]any{"model_path": "/m.gguf", "engine_path": "/e", "installation": "/inst/installation.json", "context_size": json.Number("8192")}); err == nil || err.Message != "local_engine_context_speed_unsupported" {
-		t.Fatalf("expected local_engine_context_speed_unsupported, got %+v", err)
+	if spec, err := validateAgentBenchParams(map[string]any{"model_path": "/m.gguf", "engine_path": "/e", "installation": "/inst/installation.json", "engine_family": "mlx-lm", "agent_id": "dima", "context_tier": json.Number("204800")}); err != nil || spec.AgentID != "dima" || spec.ContextTier != 204800 || spec.EngineFamily != "mlx-lm" {
+		t.Fatalf("expected local_installation engine allowed for agent_bench, got spec=%+v err=%+v", spec, err)
 	}
-	if _, err := validateContextSpeedParams(map[string]any{"model_path": "/m.gguf", "engine_path": "/e", "context_size": json.Number("12345")}); err == nil || err.Message != "context_unsupported" {
+	if _, err := validateAgentBenchParams(map[string]any{"model_path": "/m.gguf", "engine_path": "/e", "agent_id": "unknown", "context_tier": json.Number("204800")}); err == nil || err.Message != "agent_driver_unsupported" {
+		t.Fatalf("expected agent_driver_unsupported, got %+v", err)
+	}
+	if _, err := validateAgentBenchParams(map[string]any{"model_path": "/m.gguf", "engine_path": "/e", "agent_id": "codex", "context_tier": json.Number("65536")}); err == nil || err.Message != "context_unsupported" {
 		t.Fatalf("expected context_unsupported, got %+v", err)
+	}
+	if _, err := validateAgentBenchParams(map[string]any{"model_path": "/m.gguf", "engine_path": "/e", "agent_id": "dima", "context_tier": json.Number("204800"), "reasoning_mode": "on"}); err == nil || err.Message != "invalid_reasoning_mode" {
+		t.Fatalf("expected invalid_reasoning_mode for reasoning_mode=on, got %+v", err)
+	}
+	for _, badRep := range []any{json.Number("2"), json.Number("-1"), "2"} {
+		if _, err := validateAgentBenchParams(map[string]any{"model_path": "/m.gguf", "engine_path": "/e", "agent_id": "dima", "context_tier": json.Number("204800"), "repeats": badRep}); err == nil || err.Message != "invalid_repeats" {
+			t.Fatalf("expected invalid_repeats for repeats=%v, got %+v", badRep, err)
+		}
+	}
+	if spec, err := validateAgentBenchParams(map[string]any{"model_path": "/m.gguf", "engine_path": "/e", "agent_id": "dima", "context_tier": json.Number("204800"), "reasoning_mode": "off", "repeats": json.Number("1")}); err != nil || spec.ReasoningMode != "off" || spec.Repeats != 1 {
+		t.Fatalf("expected reasoning_mode=off repeats=1 allowed, got spec=%+v err=%+v", spec, err)
 	}
 
 	// FIFO execution + Cancel queued + Cancel running

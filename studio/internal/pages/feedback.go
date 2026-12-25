@@ -83,7 +83,7 @@ type (
 	}
 	fbEvItem struct {
 		Family, Kind, State, Stage string
-		ContextSpeed               *struct{ Stage string } `json:"context_speed"`
+		AgentBench                 *struct{ Stage string } `json:"agent_bench"`
 		Error                      *fbErr
 	}
 	fbEvDoc struct {
@@ -304,7 +304,7 @@ func summarizeCoreEventForFeedback(ev core.Event) (string, string, string, bool)
 	switch ev.Type {
 	case "download.state", "run.state", "node.job.updated":
 		if t := pick(isNode, doc.Job, doc.Task); t != nil {
-			d := strings.Join(appendNonEmpty(nil, t.Kind, t.State, pick(ev.Type == "download.state", t.Stage, ""), pick(t.ContextSpeed != nil, lbPtr(t.ContextSpeed).Stage, ""), errStr(t.Error)), " ")
+			d := strings.Join(appendNonEmpty(nil, t.Kind, t.State, pick(ev.Type == "download.state", t.Stage, ""), pick(t.AgentBench != nil, lbPtr(t.AgentBench).Stage, ""), errStr(t.Error)), " ")
 			return nid, map[string]string{"download.state": "download", "run.state": "run", "node.job.updated": "node.job"}[ev.Type], d, d != ""
 		}
 	case "engine.state":
@@ -325,7 +325,7 @@ func (s *viewState) buildStudioFeedbackContext(node core.NodeSnapshot, isLocal b
 	ctx := fbMap{"target_node": pick(isLocal, "local", "remote")}
 	if s.feedbackMatchesActiveNode(node, isLocal) {
 		page := canonicalPageID(s.selected)
-		subtab := map[string]string{"models": cmp.Or(map[int]string{modelsTabInstalled: "installed", modelsTabDownloadable: "downloadable"}[s.modelsTab], "recommended"), "benchmarks": pick(s.speed != nil && s.speed.sweep, "sweep", pick(s.speed != nil && s.speed.selected, "context_speed", "standard")), "reports": cmp.Or(map[int]string{reportsTabSpeed: "context_speed", reportsTabSweeps: "sweeps"}[s.reportsTab], "standard"), "settings": pick(s.settingsTab == settingsTabAbout, "about", "general")}[page]
+		subtab := map[string]string{"models": cmp.Or(map[int]string{modelsTabInstalled: "installed", modelsTabDownloadable: "downloadable"}[s.modelsTab], "recommended"), "benchmarks": pick(s.agentBench != nil && s.agentBench.sweep, "sweep", pick(s.agentBench != nil && s.agentBench.selected, "agent_bench", "standard")), "reports": cmp.Or(map[int]string{reportsTabAgentBench: "agent_bench", reportsTabSweeps: "sweeps"}[s.reportsTab], "standard"), "settings": pick(s.settingsTab == settingsTabAbout, "about", "general")}[page]
 		ctx["page"], ctx["hf_mirror_mode"] = page, cmp.Or(map[hfMirrorMode]string{hfMirrorBySetting: "setting", hfMirrorByEnv: "env"}[effectiveHFMirrorMode(s.settings)], "off")
 		putNonEmpty(ctx, "subtab", subtab, "download_source", s.settings.Effective.DownloadSource)
 		emitIf(lbTrim(emptyText(s.settings.Effective.DownloadProxy)) != "", func() { ctx["proxy_configured"] = true })
@@ -338,21 +338,21 @@ func (s *viewState) buildStudioFeedbackContext(node core.NodeSnapshot, isLocal b
 			emitIf(lbPtr(selM.ContextLength) > 0, func() { ctx["selected_model_context_length"] = *selM.ContextLength })
 			ctx["selected_model_available"] = selM.Available
 		}
-		if page == "benchmarks" && s.speed != nil && s.speed.selected {
-			emitIf(s.speed.context > 0, func() { ctx["speed_context_tier"] = s.speed.context })
-			putNonEmpty(ctx, "speed_block_reason", pick(isLocal, s.speedStartBlockReason, func() string { return s.remoteSpeedBlockReason(node, selM, hasM) })())
-			if cur := s.activeSpeedCurrent(); cur != nil {
-				emitIf(int(cur.stage) >= 0 && int(cur.stage) < len(speedStageWireNames), func() { ctx["speed_task_stage"] = speedStageWireNames[cur.stage] })
-				ctx["speed_task_completed"] = cur.completed
+		if page == "benchmarks" && s.agentBench != nil && s.agentBench.selected {
+			emitIf(s.agentBench.context > 0, func() { ctx["agent_context_tier"] = s.agentBench.context })
+			putNonEmpty(ctx, "agent_block_reason", pick(isLocal, s.agentBenchStartBlockReason, func() string { return s.remoteAgentBenchBlockReason(node, selM, hasM) })())
+			if cur := s.activeAgentBenchCurrent(); cur != nil {
+				emitIf(int(cur.stage) >= 0 && int(cur.stage) < len(agentStageWireNames), func() { ctx["agent_task_stage"] = agentStageWireNames[cur.stage] })
+				ctx["agent_task_turns"] = cur.currentTurn
 			}
 		}
 	}
 	ec, mk := apiErrCode, func(st string, kv ...string) fbMap { m := fbMap{"state": st}; putNonEmpty(m, kv...); return m }
 	dl := func(s, k, g string, e *fbErr) fbMap { return mk(s, "kind", k, "stage", g, "error_code", ec(e)) }
 	runItem := func(t core.RunTask) fbMap {
-		cs := lbPtr(t.ContextSpeed)
-		m := dl(t.State, t.Kind, cs.Stage, t.Error)
-		emitIf(cs.Context > 0, func() { m["context"] = cs.Context })
+		ab := lbPtr(t.AgentBench)
+		m := dl(t.State, t.Kind, ab.Stage, t.Error)
+		emitIf(ab.Context > 0, func() { m["context"] = ab.Context })
 		return m
 	}
 	if isLocal {
@@ -393,8 +393,8 @@ func (s *viewState) recentFeedbackErrorForGeneral() (fbRec, bool) {
 	tid, out := pick(isLocal, "", node.Record.NodeID), fbRec{}
 	mk := func(e *fbErr, h, k string) (fbRec, bool) { return fbRec{tid, h, k, e}, e != nil }
 	hit, hit3 := func(r fbRec, ok bool) bool { emitIf(ok, func() { out = r }); return ok }, func(r fbRec, _ string, ok bool) bool { emitIf(ok, func() { out = r }); return ok }
-	speedErr := func(act bool) (fbRec, bool) {
-		if w := s.speed; w == nil {
+	agentErr := func(act bool) (fbRec, bool) {
+		if w := s.agentBench; w == nil {
 			return fbRec{}, false
 		} else if act && w.current != nil && w.current.apiErr != nil && w.current.nodeID == tid {
 			return mk(w.current.apiErr, w.current.reason, "")
@@ -437,14 +437,14 @@ func (s *viewState) recentFeedbackErrorForGeneral() (fbRec, bool) {
 		runs := pick(isLocal, s.tasks, lbMap(node.Jobs, func(j core.RemoteNodeJob) core.RunTask { return j.Task }))
 		if i := newestIdx(runs, func(_ int, t core.RunTask) (string, bool) { return fbTS(t.FinishedAt, emptyText(t.StartedAt)), true }); i >= 0 && runs[i].State == "failed" && runs[i].Error != nil {
 			b := runs[i]
-			return fbRec{tid, pick(b.Kind == "context_speed", formatSpeedErrorText(b.Error), ""), "", b.Error}, fbTS(b.FinishedAt, emptyText(b.StartedAt)), true
+			return fbRec{tid, pick(b.Kind == "agent_bench", formatAgentBenchErrorText(b.Error), ""), "", b.Error}, fbTS(b.FinishedAt, emptyText(b.StartedAt)), true
 		}
 		return fbRec{}, "", false
 	}
 	pg := canonicalPageID(s.selected)
 	if (slices.Contains([]string{"downloads", "models", "engines"}, pg) && hit3(latestDL())) ||
-		(pg == "benchmarks" && ((s.speed != nil && (s.speed.selected || (s.benchFlowOpen && s.activeSpeedCurrent() != nil)) && hit(speedErr(true))) || hit3(latestRun()))) ||
-		(pg == "services" && hit(svcErr())) || (pg == "reports" && (hit(speedErr(false)) || hit(mk(cmp.Or(s.reportsError, s.sweepsError, s.detailError), "", "")))) || hit(mk(s.failure, "", "")) {
+		(pg == "benchmarks" && ((s.agentBench != nil && (s.agentBench.selected || (s.benchFlowOpen && s.activeAgentBenchCurrent() != nil)) && hit(agentErr(true))) || hit3(latestRun()))) ||
+		(pg == "services" && hit(svcErr())) || (pg == "reports" && (hit(agentErr(false)) || hit(mk(cmp.Or(s.reportsError, s.sweepsError, s.detailError), "", "")))) || hit(mk(s.failure, "", "")) {
 		return out, true
 	}
 	dl, dlTS, hasDL := latestDL()
@@ -452,7 +452,7 @@ func (s *viewState) recentFeedbackErrorForGeneral() (fbRec, bool) {
 	if hasDL || hasRun {
 		return pick(hasDL && (!hasRun || compareFeedbackTimestamps(dlTS, runTS) >= 0), dl, run), true
 	}
-	if hit(speedErr(true)) || hit(svcErr()) {
+	if hit(agentErr(true)) || hit(svcErr()) {
 		return out, true
 	}
 	return mk(pick(isLocal, cmp.Or(s.refreshFailure, s.reportsError, s.sweepsError, s.detailError), cmp.Or(node.LastProbeErr, node.EngineUpdateErr, node.CLIUpgrade.Error)), "", "")

@@ -31,7 +31,7 @@ func init() {
 		"probe":           optCmd("probe", "config!$ recovery-confirm recovery-note", handleProbe),
 		"run":             optCmd("run", "config$ rerun-from$ plan$ diagnostic:b+ output-root$ "+execBindSpec, handleExec),
 		"resume":          optCmd("resume", "from-run!$ "+execBindSpec, handleResume),
-		"plan":            optCmd("plan", "experiment$ preset config$ dry-run:b+ out$", handlePlan),
+		"plan":            optCmd("plan", "experiment!$ dry-run:b+ out$", handlePlan),
 		"compare":         optCmd("compare", "left# right# out# mode", handleCompare),
 		"compare-engines": optCmd("compare-engines", "plan# batch# block:ss out# ledger#", handleCompareEngines),
 		"compare-plan":    optCmd("compare-plan", "left-config:ss right-config:ss bundle:ss mode=engine schedule experiment-id dry-run:b+ out$", handleComparePlan),
@@ -50,7 +50,7 @@ func init() {
 			"assets": prepCmd("config assets", "model!@ engine!@ out!@", prepCfg, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
 				return provisioning.ExportConfigAssets(ctx, provisioning.ConfigAssetsOptions{ModelPath: a.s("model"), EnginePath: a.s("engine"), OutDir: a.s("out")})
 			}),
-			"create": optCmd("config create", fmt.Sprintf("profile context-size:i workspace@ preflight@ bundle:ss results@ engine@ runtime-receipt@ installation@ model@ served-model max-tokens:i timeout-seconds:f prompt-cache reasoning-mode service-pid:i out:ss port:i=%d model-repo model-revision model-source@", preparation.DefaultServePort), handleConfigCreate),
+			"create": optCmd("config create", fmt.Sprintf("context-size:i workspace@ preflight@ bundle:ss results@ engine@ runtime-receipt@ installation@ model@ served-model max-tokens:i timeout-seconds:f prompt-cache reasoning-mode service-pid:i out:ss port:i=%d model-repo model-revision model-source@", preparation.DefaultServePort), handleConfigCreate),
 			"bind":   optCmd("config bind", "candidate!@ pid:i! endpoint! out!@", handleConfigBind),
 			"describe": optCmd("config describe", "candidate%", func(a *parsedOpts) int {
 				absCand, err := evidence.AbsolutePreserveLinks(a.s("candidate"))
@@ -169,24 +169,9 @@ func emitPlanResult(cmd string, dryRun bool, out string, plan map[string]any, er
 
 func handlePlan(a *parsedOpts) int {
 	const cmd = "plan"
-	hasExp, hasPreset, hasCfg := a.has("experiment"), a.has("preset"), a.has("config")
-	if c := checkArgs(cmd,
-		argCheck{!hasExp && !hasPreset, "one of the arguments --experiment --preset is required"},
-		argCheck{hasExp && hasPreset, "arguments --experiment and --preset are mutually exclusive"},
-		argCheck{hasPreset && a.s("preset") != "context-speed", fmt.Sprintf("invalid --preset %q: choose from 'context-speed'", a.s("preset"))},
-	); c >= 0 {
-		return c
-	}
 	dryRun, resolvedOut, c := checkDryRunOrOut(cmd, a)
 	if c >= 0 {
 		return c
-	}
-	if hasPreset != hasCfg {
-		return emitArgumentError(cmd, "--config requires --preset and vice versa")
-	}
-	if hasPreset {
-		plan, err := pick(dryRun, config.PrepareContextSpeedPlan, config.WriteContextSpeedPlan)(config.ContextSpeedPlanOptions{ConfigPath: a.s("config"), OutDir: resolvedOut})
-		return emitPlanResult(cmd, dryRun, resolvedOut, plan, err)
 	}
 	plan, err := config.PlanFromExperiment(a.s("experiment"), resolvedOut)
 	return emitPlanResult(cmd, dryRun, resolvedOut, plan, err)
@@ -349,25 +334,21 @@ func handleConfigCreate(a *parsedOpts) int {
 	if c := checkEngineSourceFlags(a, cmd); c >= 0 {
 		return c
 	}
-	isSpeed, ctxSz, maxTok, toSec, svcPID, port := a.has("profile") && a.s("profile") == "context-speed", a.ip("context-size"), a.ip("max-tokens"), a.fp("timeout-seconds"), a.ip("service-pid"), a.i("port")
-	isLocal := a.has("installation") || (!isSpeed && !(a.has("preflight") || a.has("workspace")) && a.has("model"))
+	ctxSz, maxTok, toSec, svcPID, port := a.ip("context-size"), a.ip("max-tokens"), a.fp("timeout-seconds"), a.ip("service-pid"), a.i("port")
+	isLocal := a.has("installation") || (!(a.has("preflight") || a.has("workspace")) && a.has("model"))
 	if c := checkArgs(cmd,
-		argCheck{a.has("profile") && a.s("profile") != "context-speed", "invalid --profile: " + a.s("profile")},
 		argCheck{a.has("prompt-cache") && a.s("prompt-cache") != "disabled", "invalid --prompt-cache: " + a.s("prompt-cache")},
 		argCheck{a.has("reasoning-mode") && a.s("reasoning-mode") != "off" && a.s("reasoning-mode") != "on", "invalid --reasoning-mode: " + a.s("reasoning-mode")},
 		argCheck{len(bundles) != len(outs), "each --bundle requires a matching --out"},
-		argCheck{isSpeed && a.has("reasoning-mode") && a.s("reasoning-mode") == "on", "context-speed profile requires reasoning off"},
 		argCheck{isLocal && (!a.has("model") || !a.has("results")), "--installation requires --model and --results"},
-		argCheck{isLocal && (a.has("profile") || a.has("preflight") || a.has("model-source")), "local installations do not accept --profile, --preflight or --model-source"},
+		argCheck{isLocal && (a.has("preflight") || a.has("model-source")), "local installations do not accept --preflight or --model-source"},
 		argCheck{isLocal && ctxSz != nil && (*ctxSz < 1 || *ctxSz > 524288), "--context-size must be in 1..524288"},
 		argCheck{isLocal && maxTok != nil && (*maxTok < 1 || *maxTok > 32768), "--max-tokens must be in 1..32768"},
 		argCheck{isLocal && toSec != nil && (math.IsNaN(*toSec) || math.IsInf(*toSec, 0) || *toSec <= 0), "--timeout-seconds must be positive and finite"},
 		argCheck{isLocal && svcPID != nil && *svcPID <= 0, "--service-pid must be positive"},
 		argCheck{!isLocal && len(bundles) != 1, "multiple --bundle targets require --model and --results"},
-		argCheck{!isLocal && (a.has("served-model") || maxTok != nil || toSec != nil || svcPID != nil || (!isSpeed && a.has("model"))), "local model options require --installation"},
-		argCheck{!isLocal && a.has("profile") != (ctxSz != nil && *ctxSz != 0), "--profile and --context-size must be provided together"},
-		argCheck{!isLocal && ctxSz != nil && *ctxSz != 65536 && *ctxSz != 131072 && *ctxSz != 262144, "unsupported context-speed context size"},
-		argCheck{!isLocal && !a.has("workspace") && (!(a.has("preflight") || (isSpeed && a.has("model"))) || !a.has("results")), "--preflight and --results are required without --workspace"},
+		argCheck{!isLocal && (a.has("served-model") || ctxSz != nil || maxTok != nil || toSec != nil || svcPID != nil || a.has("model")), "local model options require --installation"},
+		argCheck{!isLocal && !a.has("workspace") && (!a.has("preflight") || !a.has("results")), "--preflight and --results are required without --workspace"},
 		argCheck{port < 1 || port > 65535, "invalid port"},
 		argCheck{(a.has("model-repo") && strings.TrimSpace(a.s("model-repo")) == "") || (a.has("model-revision") && strings.TrimSpace(a.s("model-revision")) == ""), "model declaration must be nonempty"},
 	); c >= 0 {
@@ -384,7 +365,7 @@ func handleConfigCreate(a *parsedOpts) int {
 		}
 	}
 	opts := preparation.CreateCandidateOptions{
-		Engine: a.s("engine"), RuntimeReceipt: a.s("runtime-receipt"), Installation: a.s("installation"), Profile: a.s("profile"), Port: &port,
+		Engine: a.s("engine"), RuntimeReceipt: a.s("runtime-receipt"), Installation: a.s("installation"), Port: &port,
 		Workspace: a.s("workspace"), Preflight: a.s("preflight"), Results: a.s("results"), Model: a.s("model"),
 		ModelSourceRecord: a.s("model-source"), ContextSize: ctxSz, MaxTokens: maxTok, TimeoutSeconds: toSec, ServicePID: svcPID,
 		ServedModel: a.s("served-model"), PromptCache: a.s("prompt-cache"), ReasoningMode: a.s("reasoning-mode"),

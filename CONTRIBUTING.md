@@ -33,7 +33,7 @@ Check and update the corresponding docs whenever a PR changes user-visible behav
 | Studio pages, UI/navigation conventions, settings, i18n, themes, tray, updates, downloads, or `mise` Studio tasks | `studio/README.md`, `DESIGN.md` (when UI/navigation conventions change), and `README.md` / `README.zh-CN.md` if user-facing |
 | Studio native macOS UI E2E workflows or launch flags | `studio/tests/ui/README.md` |
 | CLI commands, flags, install scripts, or task set presets | `README.md`, `README.zh-CN.md`, `scripts/install.sh`, `scripts/install.ps1`, and `benchmarks/README.md` |
-| External JSON schemas (`schemas/*.schema.json`: `bundle`, `config_input`, `context_speed_result`, `engine_check`, `manifest`, `matrix_plan`, `matrix_summary`, `model_catalog`, `serve_plan`, `studio_report`) | Edit `schemas/*.schema.json` directly, run `mise run schemas` (`go run ./cmd/export-schemas --check`), and check affected docs |
+| External JSON schemas (`schemas/*.schema.json`: `agent_interaction_result`, `bundle`, `config_input`, `engine_check`, `manifest`, `matrix_plan`, `matrix_summary`, `model_catalog`, `serve_plan`, `studio_report`) | Edit `schemas/*.schema.json` directly, run `mise run schemas` (`go run ./cmd/export-schemas --check`), and check affected docs |
 | Tooling, `mise.toml` tasks, or release process | `tools/README.md`, `CONTRIBUTING.md`, `AGENTS.md` |
 
 ### 3. Pre-PR Verification Steps

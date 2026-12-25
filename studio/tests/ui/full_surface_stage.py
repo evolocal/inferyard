@@ -40,8 +40,8 @@ class StagedFullSurfaceEnv:
     report_alpha_path: Path
     report_beta_path: Path
     sweep_path: Path
-    speed_task_path: Path
-    speed_result_path: Path
+    agent_task_path: Path
+    agent_result_path: Path
     history_run_dir: Path
     presets_path: Path
     chat_sessions_path: Path
@@ -179,7 +179,7 @@ def _seed_studio_presets_db(settings_dir: Path, workspace: Path) -> Path:
     return db_path
 
 
-def _seed_sweep_and_speed(workspace: Path) -> tuple[Path, Path, Path]:
+def _seed_sweep_and_agent_bench(workspace: Path) -> tuple[Path, Path, Path]:
     base_req: dict[str, JsonData] = {"model": SMALL_MODEL_NAME, "engine": FAKE_ENGINE_NAME, "context_size": 8192, "port": 0, "lan_access": False, "preset_name": ""}
     sweep_path = write_json(workspace / "sweeps/sweep-demo-1/sweep.json", {
         "schema_version": 1, "id": "sweep-demo-1", "node_id": "", "state": "completed", "created_at": "2026-06-01T08:00:00Z", "updated_at": "2026-06-01T08:05:00Z",
@@ -188,27 +188,49 @@ def _seed_sweep_and_speed(workspace: Path) -> tuple[Path, Path, Path]:
         "items": [{"index": 0, "status": "done", "round": 1, "values": {"flash_attention": "on"}, "params": {"flash_attention": True}, "request": base_req, "finished_at": "2026-06-01T08:05:00Z", "metrics": {"passed": 3, "valid": 4, "rate": 0.75, "decode_tokens_per_second": 88.5, "output_tokens_per_second": 84.0, "peak_memory_bytes": 1610612736.0, "quality_complete": True}}],
         "recommendation": {"index": 0, "reason": "only_qualified", "speed_metric": "decode_tps"},
     })
-    plan_sha, tids = hashlib.sha256(b"speed-demo-1-plan").hexdigest(), ["t1", "t2", "t3", "t4", "t5"]
-    batch_dir, sdir = workspace / "results/speed-demo-1", workspace / "logs/context-speed-tasks"
-    task_p = write_json(sdir / "speed-demo-1.json", {
-        "version": 1, "task": {"task_id": "speed-demo-1", "kind": "context_speed", "state": "done", "backend": "metal", "model_name": LONGCTX_MODEL_NAME, "engine_name": FAKE_ENGINE_NAME, "created_at": "2026-06-01T09:00:00Z", "started_at": "2026-06-01T09:00:01Z", "finished_at": "2026-06-01T09:01:00Z", "context_speed": {"display_model": LONGCTX_MODEL_NAME, "display_engine": FAKE_ENGINE_NAME, "completed": 5, "model": LONGCTX_MODEL_NAME, "engine": FAKE_ENGINE_NAME, "context": 65536, "stage": "done", "plan": {"path": str(batch_dir / "frozen-plan/plan.json"), "sha256": plan_sha, "trial_ids": tids, "max_wall_seconds": 600.0}, "batch": {"path": str(batch_dir), "runs": []}}},
+    run_dir, adir = workspace / "results/agent-demo-1", workspace / "logs/agent-bench-tasks"
+    manifest_sha = hashlib.sha256(b"agent-demo-1-manifest").hexdigest()
+    agent_result: dict[str, JsonData] = {
+        "schema_version": 1, "kind": "agent_interaction_result.v1", "read_state": "readable",
+        "run_id": "agent-demo-1", "suite": "agent-interaction", "profile": "agent-interaction.v1",
+        "sealed": True, "manifest_sha256": manifest_sha,
+        "started_at": "2026-06-01T09:00:01Z", "finished_at": "2026-06-01T09:02:05Z",
+        "model": {"display_name": LONGCTX_MODEL_NAME, "served_model": LONGCTX_MODEL_NAME, "context_length": 262144},
+        "engine": {"adapter": "llama-cpp", "release": FAKE_ENGINE_RELEASE, "backend": "metal"},
+        "agent": {"id": "dima", "display_name": "Dima", "version": "0.4.2", "base_overhead_bytes": 65040},
+        "scenario": {"id": "agent-repo-debug-v1", "context_tier": 204800, "target_start_tokens": 131072, "target_max_tokens": 196608, "sweet_spot_min_peak_tokens": 155648, "compact_limit_tokens": 198656},
+        "metrics": {
+            "agent_id": "dima", "agent_version": "0.4.2", "protocol_mode": "native_chat",
+            "scenario_id": "agent-repo-debug-v1", "context_tier": 204800,
+            "actual_context_min_tokens": 131072, "actual_context_median_tokens": 168000, "actual_context_max_tokens": 198400,
+            "sweet_spot_reached": True, "cold_prefill_tps": 3280.4, "cold_ttft_s": 39.8, "prefill_source": "engine_timings",
+            "warm_ttft_p50_ms": 184.0, "warm_ttft_p95_ms": 248.0, "incremental_prefill_tps": 2640.0,
+            "cache_hit_rate": 0.914, "agent_prefix_stability": 0.952, "decode_tps_median": 54.6,
+            "decode_curve": [
+                {"bucket": "128K-160K", "min_tokens": 131072, "max_tokens": 163840, "turns": 3, "decode_tps_median": 56.2, "warm_ttft_median_ms": 172.0},
+                {"bucket": "160K-200K", "min_tokens": 163840, "max_tokens": 204800, "turns": 3, "decode_tps_median": 53.1, "warm_ttft_median_ms": 198.0},
+            ],
+            "primary_turns": 6, "auxiliary_turns": 0, "compaction_count": 0,
+            "total_tool_calls": 4, "valid_tool_call_rate": 1.0,
+            "task_passed": True, "task_score": 1.0, "completion_status": "completed",
+            "wall_time_s": 124.0, "model_time_s": 109.5, "agent_overhead_s": 14.5,
+        },
+        "turns_summary": {"total_turns": 6, "primary_turns": 6, "auxiliary_turns": 0, "compaction_count": 0, "total_prompt_tokens": 996000, "total_cached_tokens": 785000, "total_completion_tokens": 4200, "total_tool_calls": 4, "valid_tool_calls": 4, "error_turns": 0},
+        "verification": {"passed": True, "passed_count": 3, "total_count": 3, "score": 1.0, "assertions": [{"id": "repo-tests-pass", "passed": True, "message": "all unit tests passed"}], "diff_sha256": None, "diff_bytes": 128},
+        "resources": {"peak_rss_bytes": 25769803776, "peak_vram_bytes": None, "min_available_bytes": 34359738368, "sample_count": 12},
+        "execution": {"exit_code": 0, "cancelled": False, "timed_out": False, "events_file": "agent-events.jsonl", "stderr_file": "agent-stderr.log"},
+    }
+    task_p = write_json(adir / "agent-demo-1.json", {
+        "version": 1, "task": {"task_id": "agent-demo-1", "kind": "agent_bench", "state": "done", "backend": "metal", "model_name": LONGCTX_MODEL_NAME, "engine_name": FAKE_ENGINE_NAME, "created_at": "2026-06-01T09:00:00Z", "started_at": "2026-06-01T09:00:01Z", "finished_at": "2026-06-01T09:02:05Z", "agent_bench": {"display_model": LONGCTX_MODEL_NAME, "display_engine": FAKE_ENGINE_NAME, "model": LONGCTX_MODEL_NAME, "engine": FAKE_ENGINE_NAME, "agent_id": "dima", "agent_version": "0.4.2", "scenario": "agent-repo-debug-v1", "context": 204800, "reasoning_mode": "off", "stage": "done", "current_turn": 6, "primary_turns": 6, "current_prompt_tokens": 198400, "last_cache_hit_rate": 0.914, "last_ttft_ms": 184.0, "last_decode_tps": 54.6, "tool_calls_count": 4, "run_dir": str(run_dir), "result": agent_result}},
     })
-    res_p = write_json(sdir / "speed-demo-1.result.json", {
-        "schema_version": 3, "kind": "context_speed_result.v1", "read_state": "readable", "profile": "context-speed.v1",
-        "source": {"plan_sha256": plan_sha, "batch_path": str(batch_dir)},
-        "metadata": {"model": {"display_name": LONGCTX_MODEL_NAME, "format": "gguf"}, "engine": {"family": "llama-cpp", "release": FAKE_ENGINE_RELEASE, "backend": "metal"}, "selected_context_tokens": 65536},
-        "execution": {"counts": {"completed": 5, "not_executed": 0, "cancelled": 0, "invalid": 0}},
-        "measurement": {"status": "complete", "valid_count": 5, "reasons": []},
-        "samples": [{"trial_id": tid, "measurement": {"status": "valid", "reasons": []}, "columns": {"context": {"value": 65536}, "prompt_length": {"value": 49152}, "time": {"value": 12.0 + i * 0.2}, "prefill": {"value": 4100.0 - i * 15.0}, "decode": {"value": 64.5 + i * 0.4}}} for i, tid in enumerate(tids)],
-        "summary": {"columns": {"context": {"value": 65536}, "prompt_length": {"value": 49152}, "time": {"min": 12.0, "median": 12.4, "max": 12.8}, "prefill": {"min": 4040.0, "median": 4070.0, "max": 4100.0}, "decode": {"min": 64.5, "median": 65.3, "max": 66.1}}},
-    })
+    res_p = write_json(adir / "agent-demo-1.result.json", agent_result)
     return sweep_path, task_p, res_p
 
 
 def stage_full_surface_environment(output_dir: Path, *, supabase_url: str, build_engine: bool = True) -> StagedFullSurfaceEnv:
     root = output_dir.resolve()
     workspace, home, host_lock_dir = root / "workspace", root / "home", root / "host"
-    for d in (workspace / "engines", workspace / "models", workspace / "results", workspace / "reports", workspace / "sweeps", workspace / "logs/context-speed-tasks", workspace / "assets", workspace / "preflight", workspace / "candidates", workspace / "bound", home, host_lock_dir):
+    for d in (workspace / "engines", workspace / "models", workspace / "results", workspace / "reports", workspace / "sweeps", workspace / "logs/agent-bench-tasks", workspace / "assets", workspace / "preflight", workspace / "candidates", workspace / "bound", home, host_lock_dir):
         d.mkdir(parents=True, exist_ok=True)
     _seed_workspace_bundles(workspace)
     if build_engine:
@@ -225,7 +247,7 @@ def stage_full_surface_environment(output_dir: Path, *, supabase_url: str, build
     hist_dir = _seed_history_run(workspace, engine_path, small)
     rep_a = write_json(workspace / "reports/rep-alpha/studio.json", _build_studio_report(run_id="hist-run-1", source_path=str(hist_dir), model_name=SMALL_MODEL_NAME, engine_bin=engine_path, decode_tps=88.5, output_tps=84.0, pass_math_second=False))
     rep_b = write_json(workspace / "reports/rep-beta/studio.json", _build_studio_report(run_id="hist-run-2", source_path=str(workspace / "results/hist-batch-2/hist-run-2"), model_name=LONGCTX_MODEL_NAME, engine_bin=engine_path, decode_tps=96.2, output_tps=91.4, pass_math_second=True))
-    sweep_p, speed_tp, speed_rp = _seed_sweep_and_speed(workspace)
+    sweep_p, agent_tp, agent_rp = _seed_sweep_and_agent_bench(workspace)
     settings_p = write_studio_settings(home, workspace, keep_services_on_quit=False)
     presets_p = _seed_studio_presets_db(settings_p.parent, workspace)
     chats_p = write_json(studio_settings_path(home).parent / "chat-sessions.json", {
@@ -237,4 +259,4 @@ def stage_full_surface_environment(output_dir: Path, *, supabase_url: str, build
         "expires_at": "2035-01-01T00:00:00Z", "user_id": SEED_USER_ID, "github_login": SEED_LOGIN,
         "avatar_url": f"{clean_sb}/storage/v1/object/public/avatars/{SEED_LOGIN}.png", "updated_at": "2026-06-01T08:00:00Z",
     }, mode=0o600)
-    return StagedFullSurfaceEnv(workspace, home, host_lock_dir, engine_path, small, longctx, auth_p, settings_p, rep_a, rep_b, sweep_p, speed_tp, speed_rp, hist_dir, presets_p, chats_p)
+    return StagedFullSurfaceEnv(workspace, home, host_lock_dir, engine_path, small, longctx, auth_p, settings_p, rep_a, rep_b, sweep_p, agent_tp, agent_rp, hist_dir, presets_p, chats_p)

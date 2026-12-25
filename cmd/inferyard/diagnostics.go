@@ -56,15 +56,8 @@ var (
 
 func init() {
 	registerCmds(map[string]func([]string) int{
-		"verify": optCmd("verify", "path#% source-root:ss", func(a *parsedOpts) int { return dispatchVerify(a.s("path"), a.ss("source-root")) }),
-		"report": runReport,
-		"speed-results": optCmd("speed-results", "batch#%", func(a *parsedOpts) int {
-			execRes, err := analysis.ExecuteContextSpeed(context.Background(), a.s("batch"))
-			if err != nil {
-				return emitFailure("speed-results", exitError, "error", "tool_internal_error", fmt.Sprintf("internal tool error: %v", err), map[string]any{"detail": err.Error()})
-			}
-			return writeRawCanonical("speed-results", execRes.CommandPayload(), execRes.ExitCode, exitError, false)
-		}),
+		"verify":       optCmd("verify", "path#% source-root:ss", func(a *parsedOpts) int { return dispatchVerify(a.s("path"), a.ss("source-root")) }),
+		"report":       runReport,
 		"progress":     runProgress,
 		"_internal":    runInternal,
 		"device-check": runDeviceCheck,

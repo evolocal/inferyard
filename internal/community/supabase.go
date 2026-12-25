@@ -34,6 +34,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/catalog"
 	"inferyard/internal/redaction"
 )
@@ -46,6 +47,7 @@ const (
 	cliUserAgent                   = "InferYard-CLI/1"
 	SubmissionSchemaVersion        = "community-submission.v1"
 	SVGSuite                       = "zh-svg-pelican"
+	AgentInteractionSuite          = agentbench.SuiteID
 	aggregatesCacheFile            = "community-aggregates.json"
 	leaderboardAggregatesCacheFile = "community-leaderboard-aggregates.json"
 	postgRESTPageSize              = 1000
@@ -77,10 +79,10 @@ var (
 	defaultStorageHTTPClient   = &http.Client{Timeout: 30 * time.Second, Transport: sharedHTTPTransport}
 	defaultFeedbackHTTPClient  = &http.Client{Timeout: 60 * time.Second, Transport: sharedHTTPTransport}
 
-	aggregateProjections        = []string{aggMetricCols + ",median_category_pass_rates,recommended_launch_config", aggMetricCols + ",median_category_pass_rates", aggMetricCols, aggBaseCols}
-	publicSubmissionProjections = []string{pubSubFullCols + ",category_scores,launch_config", pubSubFullCols + ",category_scores", pubSubFullCols, pubSubMetCols, pubSubBaseCols}
+	aggregateProjections        = []string{aggMetricCols + ",median_category_pass_rates,recommended_launch_config,agent_id,median_agent_metrics", aggMetricCols + ",median_category_pass_rates,recommended_launch_config", aggMetricCols + ",median_category_pass_rates", aggMetricCols, aggBaseCols}
+	publicSubmissionProjections = []string{pubSubFullCols + ",category_scores,launch_config,agent_id,agent_metrics", pubSubFullCols + ",category_scores,launch_config", pubSubFullCols + ",category_scores", pubSubFullCols, pubSubMetCols, pubSubBaseCols}
 	svgGalleryProjections       = []string{svgBaseCols + ",model_title,model_quantization,model_publisher", svgBaseCols}
-	mySubmissionProjections     = []string{mySubMetCols + ",category_scores,launch_config", mySubMetCols + ",category_scores", mySubMetCols, mySubBaseCols}
+	mySubmissionProjections     = []string{mySubMetCols + ",category_scores,launch_config,agent_id,agent_metrics", mySubMetCols + ",category_scores,launch_config", mySubMetCols + ",category_scores", mySubMetCols, mySubBaseCols}
 	myFeedbackProjections       = []string{myFbBaseCols + ",attachments", myFbBaseCols}
 )
 
@@ -151,8 +153,10 @@ type AggregateEntry struct {
 	MedianPeakMemBytes      *int64             `json:"median_peak_mem_bytes,omitempty"`
 	MedianPeakGPUMemBytes   *int64             `json:"median_peak_gpu_mem_bytes,omitempty"`
 	MedianLatencyP50Ms      *float64           `json:"median_latency_p50_ms,omitempty"`
-	MedianCategoryPassRates map[string]float64 `json:"median_category_pass_rates,omitempty"`
-	RecommendedLaunchConfig *LaunchConfig      `json:"recommended_launch_config,omitempty"`
+	MedianCategoryPassRates map[string]float64                `json:"median_category_pass_rates,omitempty"`
+	RecommendedLaunchConfig *LaunchConfig                     `json:"recommended_launch_config,omitempty"`
+	AgentID                 string                            `json:"agent_id,omitempty"`
+	MedianAgentMetrics      *agentbench.CommunityAgentMetrics `json:"median_agent_metrics,omitempty"`
 }
 
 type SubmissionPayload struct {
@@ -185,10 +189,12 @@ type SubmissionPayload struct {
 	ContextSize          *int64                   `json:"context_size"`
 	HardwareLabel        string                   `json:"hardware_label"`
 	HardwareClass        string                   `json:"hardware_class"`
-	Visibility           string                   `json:"visibility"`
-	Note                 string                   `json:"note"`
-	SVGOutputs           []SubmissionSVG          `json:"svg_outputs,omitempty"`
-	LaunchConfig         *LaunchConfig            `json:"launch_config,omitempty"`
+	Visibility           string                            `json:"visibility"`
+	Note                 string                            `json:"note"`
+	SVGOutputs           []SubmissionSVG                   `json:"svg_outputs,omitempty"`
+	LaunchConfig         *LaunchConfig                     `json:"launch_config,omitempty"`
+	AgentID              *string                           `json:"agent_id,omitempty"`
+	AgentMetrics         *agentbench.CommunityAgentMetrics `json:"agent_metrics,omitempty"`
 }
 
 type SubmitResult struct {
@@ -256,8 +262,10 @@ type PublicSubmission struct {
 	CreatedAt          string                   `json:"created_at"`
 	ModelTitle         string                   `json:"model_title"`
 	ModelQuantization  string                   `json:"model_quantization"`
-	ModelPublisher     string                   `json:"model_publisher"`
-	LaunchConfig       *LaunchConfig            `json:"launch_config,omitempty"`
+	ModelPublisher     string                            `json:"model_publisher"`
+	LaunchConfig       *LaunchConfig                     `json:"launch_config,omitempty"`
+	AgentID            *string                           `json:"agent_id,omitempty"`
+	AgentMetrics       *agentbench.CommunityAgentMetrics `json:"agent_metrics,omitempty"`
 }
 
 type PublicSVGEntry struct {
@@ -349,9 +357,11 @@ type MySubmission struct {
 	NoteUpdatedAt     string                   `json:"note_updated_at"`
 	Status            string                   `json:"status"`
 	RejectReason      string                   `json:"reject_reason"`
-	ReviewedAt        string                   `json:"reviewed_at"`
-	CreatedAt         string                   `json:"created_at"`
-	LaunchConfig      *LaunchConfig            `json:"launch_config,omitempty"`
+	ReviewedAt        string                            `json:"reviewed_at"`
+	CreatedAt         string                            `json:"created_at"`
+	LaunchConfig      *LaunchConfig                     `json:"launch_config,omitempty"`
+	AgentID           *string                           `json:"agent_id,omitempty"`
+	AgentMetrics      *agentbench.CommunityAgentMetrics `json:"agent_metrics,omitempty"`
 }
 
 type MyFeedbackTicket struct {

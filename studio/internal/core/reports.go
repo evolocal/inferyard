@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"inferyard/internal/agentbench"
 	"inferyard/internal/analysis"
 	"inferyard/internal/bundles"
 	"inferyard/internal/evidence"
@@ -130,7 +131,7 @@ type (
 	}
 	scannedRun struct {
 		batchPath, id, path, trialID, relation, parentRunID string
-		isContextSpeed, sealed, resumableByEvents           bool
+		sealed, resumableByEvents                           bool
 		planTrialIDs                                        []string
 		baseSummary                                         RunSummary
 	}
@@ -326,10 +327,6 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 		if err != nil {
 			return
 		}
-		if evidence.IsContextSpeedRun(r.Inputs) {
-			slots[i] = scannedRun{batchPath: runs[i][1], isContextSpeed: true, id: r.ID, path: runs[i][0]}
-			return
-		}
 		rows, _, tailErr := evidence.TailLog(r.Path, "events.jsonl", evidence.Cursor{})
 		if tailErr != nil && !os.IsNotExist(tailErr) {
 			return
@@ -357,7 +354,7 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 	})
 	for i := range slots {
 		seenDisk[cleanOrCanonical(runs[i][0])] = true
-		if sl := &slots[i]; sl.path != "" && !sl.isContextSpeed {
+		if sl := &slots[i]; sl.path != "" {
 			sl.baseSummary.Status = evidence.RunStatus(sl.baseSummary.Sealed, str(sl.baseSummary.Completeness), str(sl.baseSummary.StopReason), dirtyRunID != "" && sl.id == dirtyRunID)
 			if sl.batchPath == "" {
 				h.StandaloneRuns = append(h.StandaloneRuns, sl.baseSummary)
@@ -365,9 +362,9 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 		}
 	}
 	_ = s.withWorkspaceDBRead(func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		rows, _ := wdb.ListRuns(ctx, store.RunListOptions{Budget: store.Budget{MaxRows: 10000, MaxBytes: 64 << 20}})
+		rows, _ := wdb.ListRuns(ctx, store.RunListOptions{Budget: store.Budget{MaxRows: 10000, MaxBytes: 64 << 20}, ExcludeAgentBench: true})
 		for _, row := range rows {
-			if row.SourceMTimeNS == 0 && strings.HasPrefix(row.RunPath, "db://") && !row.IsContextSpeed && !seenDisk[row.RunPath] {
+			if row.SourceMTimeNS == 0 && strings.HasPrefix(row.RunPath, "db://") && !row.IsAgentBench && !seenDisk[row.RunPath] {
 				h.StandaloneRuns = append(h.StandaloneRuns, RunSummary{RunId: row.RunID, Path: row.RunPath, Status: evidence.RunStatus(row.Sealed, row.Completeness, row.StopReason, dirtyRunID != "" && row.RunID == dirtyRunID), Sealed: row.Sealed, Completeness: optStrPtr(row.Completeness), StopReason: optStrPtr(row.StopReason), StartedAt: optStrPtr(row.StartedAt), FinishedAt: optStrPtr(row.FinishedAt), Relation: optStrPtr(row.Relation), ParentRunId: optStrPtr(row.ParentRunID), ModelName: optStrPtr(row.ModelName), ModelPath: optStrPtr(row.ModelPath), Engine: optStrPtr(row.EngineName), EngineFamily: optStrPtr(row.EngineFamily), Backend: optStrPtr(row.Backend), ServedModel: optStrPtr(row.ServedModel), Bundle: optStrPtr(row.BundleID), BatchId: optStrPtr(row.BatchID), Score: pick(row.ValidCases > 0, &RunScore{Valid: row.ValidCases, Passed: row.PassedCases, Rate: cmp.Or(cloneValPtr(row.PassRate), pick(row.Completeness == "complete", ptr(float64(row.PassedCases)/float64(max(row.ValidCases, 1))), (*float64)(nil)))}, (*RunScore)(nil))})
 			}
 		}
@@ -375,15 +372,11 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 	})
 	cmpDesc := func(a, b RunSummary) int { return compareRFC3339(str(b.StartedAt), str(a.StartedAt)) }
 	for bi, bp := range batchPaths {
-		if evidence.IsContextSpeedBatch(bp) {
-			continue
-		}
 		bs, okInBatch, validRuns := BatchSummary{BatchId: filepath.Base(bp), Path: bp, Runs: []RunSummary{}}, 0, []scannedRun(nil)
 		for _, sl := range slots[batchSpans[bi][0]:batchSpans[bi][1]] {
 			if sl.path != "" {
-				if okInBatch++; !sl.isContextSpeed {
-					bs.Runs, validRuns = append(bs.Runs, sl.baseSummary), append(validRuns, sl)
-				}
+				okInBatch++
+				bs.Runs, validRuns = append(bs.Runs, sl.baseSummary), append(validRuns, sl)
 			}
 		}
 		if len(bs.Runs) == 0 && okInBatch > 0 {
@@ -675,8 +668,8 @@ func (s *Service) createReportDetailed(ctx context.Context, req CreateReportRequ
 		if !filepath.IsAbs(rawPath) || e != nil || seen[p] {
 			return r, repRes, Err("invalid_request")
 		}
-		if raw, rerr := os.ReadFile(filepath.Join(p, "inputs.json")); rerr == nil && evidence.IsContextSpeedRun(raw) {
-			return r, repRes, Err("context_speed_report_forbidden")
+		if raw, rerr := os.ReadFile(filepath.Join(p, "manifest.json")); rerr == nil && str(text(document(raw)["kind"])) == agentbench.ManifestKind {
+			return r, repRes, Err("agent_bench_report_forbidden")
 		}
 		seen[p], paths = true, append(paths, p)
 	}

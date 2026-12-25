@@ -9,18 +9,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"golang.org/x/text/cases"
 
-	"inferyard/internal/bundles"
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/engines"
@@ -29,11 +26,6 @@ import (
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
 )
-
-type csOptGroup struct {
-	canonical string
-	names     []string
-}
 
 var (
 	candGGUFPacking       = map[int64]string{15: "Q4_K_M", 7: "Q8_0", 0: "F32", 1: "F16"}
@@ -46,27 +38,6 @@ var (
 	candBudgetKeys        = []string{"total_seconds", "read_seconds", "cleanup_seconds", "max_bytes"}
 	candCompanionKeys     = []string{"role", "path", "platform", "repository", "revision", "remote_path", "bytes", "sha256"}
 	candShardEntryKeys    = []string{"path", "sha256", "size"}
-
-	csFixedVariantOpts = map[string]bool{
-		"-m": true, "--model": true, "-c": true, "--ctx-size": true, "-np": true, "--parallel": true,
-		"--reasoning": true, "--host": true, "-H": true, "--port": true, "-p": true,
-		"--cache-ram": true, "-cram": true, "--chat-template-kwargs": true, "--alias": true, "-a": true,
-	}
-	csTunableValuedGroups = []csOptGroup{
-		{"-ngl", []string{"-ngl", "--gpu-layers", "--n-gpu-layers"}},
-		{"-t", []string{"-t", "--threads"}}, {"-tb", []string{"-tb", "--threads-batch"}},
-		{"-b", []string{"-b", "--batch-size"}}, {"-ub", []string{"-ub", "--ubatch-size"}},
-		{"-fa", []string{"-fa", "--flash-attn"}}, {"-ctk", []string{"-ctk", "--cache-type-k"}},
-		{"-ctv", []string{"-ctv", "--cache-type-v"}}, {"--device", []string{"--device"}},
-		{"--log-verbosity", []string{"--log-verbosity"}}, {"--ple", []string{"--ple"}},
-	}
-	csTunableBoolFlags = map[string]bool{
-		"--no-webui": true, "--jinja": true, "--no-cache-prompt": true, "--no-cache-idle-slots": true,
-		"--slots": true, "--no-mmap": true, "--mlock": true, "--no-warmup": true, "--no-context-shift": true, "--metrics": true,
-	}
-	csBundleOnce sync.Once
-	csBundleDoc  map[string]any
-	csBundleErr  error
 )
 
 func candStatIdentity(rawPath string) (config.FileIdentity, error) {
@@ -245,38 +216,6 @@ func buildPrismCandidateConfig(p prismConfigParams) map[string]any {
 	}
 }
 
-func checkGGUFContextCapacity(metadata map[string]any, reqCtx int) error {
-	if maximum := ggufMaxContext(metadata); maximum <= 0 {
-		return provisioning.NewPrepError("model_context_unsupported", 2, nil)
-	} else if maximum < int64(reqCtx) {
-		return provisioning.NewPrepError("model_context_unsupported", 2, map[string]any{"requested_context_size": int64(reqCtx), "max_context_size": maximum})
-	}
-	return nil
-}
-
-func classifyContextSpeed(cfg, bundle map[string]any, caseID string) error {
-	gen, _ := asMap(cfg["generation"])
-	_, err := config.ClassifyWorkloadInputs(map[string]any{
-		"workload_id": "context-speed", "purpose": "performance", "repeats": int64(5),
-		"output_mode": config.FixedOutputMode, "protocol": map[string]any{"kind": "fixed", "case_ids": []any{caseID}},
-		"input_target_tokens": nil, "output_budget_tokens": gen["max_tokens"],
-	}, cfg, bundle, config.ContextSpeedProfile)
-	return err
-}
-
-func candVerifyContextSpeedExperiment(cfg, bundle map[string]any) error {
-	if err := config.ValidateRuntimeConfig(cfg); err != nil {
-		return err
-	}
-	cond, _ := asMap(cfg["conditions"])
-	ctxVal, ok := strictInt(cond["context_size"])
-	caseID, supported := config.ContextSpeedCases()[int(ctxVal)]
-	if !ok || !supported {
-		return &evidence.ContractError{Field: "context_speed.profile", Reason: "context_unsupported"}
-	}
-	return classifyContextSpeed(cfg, bundle, caseID)
-}
-
 func candQueryLlamaRelease(ctx context.Context, enginePath string, pattern *regexp.Regexp, probe func(context.Context, string, time.Duration) (string, string, error)) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -386,17 +325,11 @@ func candPreparePrismAssets(modelPath, rawOut, resultsRaw string, inputs []strin
 	return modelID, outPath, resultsDir, metadata, templateRaw, err
 }
 
-func candContextSpeedExecOverrides() map[string]any {
-	return map[string]any{"repeats": int64(1), "concurrency": int64(1), "warmup_count": int64(0), "order": "fixed", "require_fresh_process": false}
-}
-func candTargetContextSize(opts CreateCandidateOptions) (int64, error) {
+func candTargetContextSize(opts CreateCandidateOptions) int64 {
 	if opts.ContextSize == nil {
-		return 0, nil
+		return 0
 	}
-	if opts.Profile == "context-speed" && config.ContextSpeedCases()[*opts.ContextSize] == "" {
-		return 0, provisioning.NewPrepError("context_unsupported", 2, nil)
-	}
-	return max(int64(0), int64(*opts.ContextSize)), nil
+	return max(int64(0), int64(*opts.ContextSize))
 }
 
 func candCheckModelsContextCapacity(models []map[string]any, preferredPath string, targetContext int64) error {
@@ -454,10 +387,7 @@ func candRecommendModel(ctx context.Context, modelPath, results string, opts Cre
 	if err != nil {
 		return nil, err
 	}
-	targetCtx, err := candTargetContextSize(opts)
-	if err != nil {
-		return nil, err
-	}
+	targetCtx := candTargetContextSize(opts)
 	if err := candCheckModelsContextCapacity(models, "", targetCtx); err != nil {
 		return nil, err
 	}
@@ -711,7 +641,7 @@ func candSourceDeclaration(recordPath string, model config.FileIdentity, repo, r
 	return source.Repository, source.Revision, nil
 }
 
-// CreateCommunityCandidate creates an unbound community / context-speed candidate directory on Darwin arm64 and Windows x64.
+// CreateCommunityCandidate creates an unbound community candidate directory on Darwin arm64 and Windows x64.
 func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) (map[string]any, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
@@ -728,7 +658,7 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 	}
 	pairs, pairErr := candRequestedTargetPairs(opts)
 	if pairErr != nil || len(pairs) != 1 || opts.ServedModel != "" || opts.MaxTokens != nil || opts.TimeoutSeconds != nil || opts.ServicePID != nil ||
-		(opts.Profile != "" && opts.Profile != "context-speed") || ((opts.Profile != "") != (opts.ContextSize != nil)) ||
+		opts.ContextSize != nil ||
 		(opts.ModelRepo != "" && strings.TrimSpace(opts.ModelRepo) == "") || (opts.ModelRevision != "" && strings.TrimSpace(opts.ModelRevision) == "") ||
 		(plat.System == "Darwin" && (opts.Engine == "" || opts.RuntimeReceipt != "")) ||
 		(plat.System == "Windows" && (opts.RuntimeReceipt == "" || opts.Engine != "")) {
@@ -771,9 +701,7 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 		} else if selected, err = candExtractSelected(rec, plat.System, true); err != nil {
 			return nil, err
 		}
-	} else if targetCtx, cErr := candTargetContextSize(opts); cErr != nil {
-		return nil, cErr
-	} else if selected, err = candSelectedPreflight(preflight, plat.System, targetCtx); err != nil {
+	} else if selected, err = candSelectedPreflight(preflight, plat.System, candTargetContextSize(opts)); err != nil {
 		return nil, err
 	}
 	if bundleRaw == nil {
@@ -848,21 +776,19 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 		return nil, err
 	}
 	if reasoningMode == "" {
-		reasoningMode = map[bool]string{true: "off", false: "on"}[opts.Profile == "context-speed"]
+		reasoningMode = "on"
 	}
-	if (reasoningMode != "off" && reasoningMode != "on") || (opts.Profile == "context-speed" && reasoningMode == "on") {
+	if reasoningMode != "off" && reasoningMode != "on" {
 		return nil, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
-	if opts.Profile != "context-speed" {
-		targetTok := int64(min(candBundleTargetMaxTokens(bundleDoc, reasoningMode), MaxGenerationTokens))
-		if curCtx, _ := strictInt(selected["context_size"]); targetTok > curCtx {
-			raised := targetTok
-			if modelCtx := ggufMaxContext(metadata); modelCtx > 0 {
-				raised = max(curCtx, min(targetTok, modelCtx))
-			}
-			selected = deepCopyMap(selected)
-			selected["context_size"] = raised
+	targetTok := int64(min(candBundleTargetMaxTokens(bundleDoc, reasoningMode), MaxGenerationTokens))
+	if curCtx, _ := strictInt(selected["context_size"]); targetTok > curCtx {
+		raised := targetTok
+		if modelCtx := ggufMaxContext(metadata); modelCtx > 0 {
+			raised = max(curCtx, min(targetTok, modelCtx))
 		}
+		selected = deepCopyMap(selected)
+		selected["context_size"] = raised
 	}
 	port, err := candEffectivePort(opts)
 	if err != nil {
@@ -915,392 +841,13 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 		generation: gen, conditions: cond, execOverrides: execOverrides, evOverride: evOverride, serviceRSSRequired: plat.System == "Darwin",
 	})
 	execSec := cfg["execution"].(map[string]any)
-	if opts.Profile == "context-speed" {
-		if opts.ContextSize == nil || config.ContextSpeedCases()[*opts.ContextSize] == "" {
-			return nil, provisioning.NewPrepError("context_unsupported", 2, nil)
-		}
-		if err := checkGGUFContextCapacity(metadata, *opts.ContextSize); err != nil {
-			return nil, err
-		}
-		reqCtx := *opts.ContextSize
-		cond["context_size"], cond["slots"], cond["cache_policy"] = int64(reqCtx), int64(1), "disabled"
-		cfg["generation"] = config.ContextSpeedGeneration()
-		for k, v := range candContextSpeedExecOverrides() {
-			execSec[k] = v
-		}
-		ctxStr := strconv.Itoa(reqCtx)
-		cfg["engine"].(map[string]any)["startup_args"] = stringsToAny(engines.ReplaceStartupArguments(startupArgs, map[string]string{"-c": ctxStr, "--ctx-size": ctxStr}))
-		if err := candVerifyContextSpeedExperiment(cfg, bundleDoc); err != nil {
-			return nil, err
-		}
-	} else {
-		execSec["timeout_seconds"] = int64(candDefaultBundleTimeoutSeconds(bundleDoc, reasoningMode))
-		if err := config.ValidateRuntimeConfig(cfg); err != nil {
-			return nil, err
-		}
+	execSec["timeout_seconds"] = int64(candDefaultBundleTimeoutSeconds(bundleDoc, reasoningMode))
+	if err := config.ValidateRuntimeConfig(cfg); err != nil {
+		return nil, err
 	}
 	_, _, details, err := candWritePrismCandidateDir(
 		ctx, rawOut, preflight, strVal(bundleDoc["bundle_id"])+".json", templatePath, manifestPath, resolvedBundlePath, results, mode,
 		inputsWithModel, cfg, bundleRaw, templateRaw, plat.System == "Darwin", libraryMap, engineID, modelID,
 	)
 	return details, err
-}
-
-// --- Context-Speed Candidate Builder & Startup Arg Validation ---
-
-func lookupCSValuedGroup(opt string) *csOptGroup {
-	for i := range csTunableValuedGroups {
-		if slices.Contains(csTunableValuedGroups[i].names, opt) {
-			return &csTunableValuedGroups[i]
-		}
-	}
-	return nil
-}
-
-// MergeContextSpeedStartupArgs merges group gpuLayers and variant extraArgs into baseArgs in place.
-func MergeContextSpeedStartupArgs(baseArgs []string, gpuLayers *int, extraArgs []string) ([]string, error) {
-	updated := append([]string(nil), baseArgs...)
-	if gpuLayers != nil {
-		if *gpuLayers < -1 {
-			return nil, errors.New("invalid_gpu_layers")
-		}
-		nglVal := map[bool]string{true: "999", false: strconv.Itoa(*gpuLayers)}[*gpuLayers == -1]
-		updated = rewriteStartupOption(updated, lookupCSValuedGroup("-ngl").names, "-ngl", nglVal)
-	}
-	cleaned, err := SanitizeExtraArgsWithLAN(extraArgs, false)
-	if err != nil {
-		return nil, err
-	}
-	seenValued, seenBool := map[string]bool{}, map[string]bool{}
-	for i := 0; i < len(cleaned); i++ {
-		opt, val, hasEq := strings.Cut(cleaned[i], "=")
-		if csFixedVariantOpts[opt] {
-			return nil, errors.New("context_speed_startup_option_forbidden: " + opt)
-		}
-		if group := lookupCSValuedGroup(opt); group != nil {
-			if !hasEq {
-				if i+1 >= len(cleaned) {
-					return nil, errors.New("startup_value_missing: " + opt)
-				}
-				i++
-				val = cleaned[i]
-			}
-			valOpt, _, _ := strings.Cut(val, "=")
-			if val == "" || strings.HasPrefix(val, "--") || csFixedVariantOpts[valOpt] || lookupCSValuedGroup(valOpt) != nil || csTunableBoolFlags[valOpt] || !isValueToken(val) {
-				return nil, errors.New("startup_value_missing: " + opt)
-			}
-			if seenValued[group.canonical] {
-				return nil, errors.New("startup_option_ambiguous: " + group.canonical)
-			}
-			if group.canonical == "--log-verbosity" && val != "4" {
-				return nil, errors.New("startup_recipe_mismatch")
-			}
-			if (group.canonical == "-t" || group.canonical == "-tb") && func() bool { n, e := strconv.Atoi(val); return e != nil || n <= 0 }() {
-				return nil, errors.New("startup_recipe_mismatch: " + group.canonical)
-			}
-			if group.canonical == "-ngl" && val != "auto" && val != "all" && func() bool { n, e := strconv.Atoi(val); return e != nil || n < 0 }() {
-				return nil, errors.New("startup_recipe_mismatch: " + group.canonical)
-			}
-			seenValued[group.canonical] = true
-			updated = rewriteStartupOption(updated, group.names, group.canonical, val)
-		} else if csTunableBoolFlags[opt] {
-			if hasEq {
-				return nil, errors.New("startup_option_unsupported: " + cleaned[i])
-			}
-			if seenBool[opt] {
-				return nil, errors.New("startup_option_ambiguous: " + opt)
-			}
-			seenBool[opt] = true
-			if !slices.Contains(updated, opt) {
-				updated = append(updated, opt)
-			}
-		} else {
-			return nil, errors.New("startup_option_unsupported: " + cleaned[i])
-		}
-	}
-	return updated, nil
-}
-
-// ValidateContextSpeedStartupArgs validates startup_args against the config context-speed.v1 contract.
-func ValidateContextSpeedStartupArgs(args []string, contextSize int, backend string) error {
-	caseID, supported := config.ContextSpeedCases()[contextSize]
-	if !supported {
-		return &evidence.ContractError{Field: "context_speed.profile", Reason: "context_unsupported"}
-	}
-	if slices.ContainsFunc(args, func(tok string) bool { opt, _, _ := strings.Cut(tok, "="); return opt == "--alias" || opt == "-a" }) {
-		return &evidence.ContractError{Field: "context_speed.profile", Reason: "startup_option_unsupported"}
-	}
-	csBundleOnce.Do(func() { _, _, csBundleDoc, csBundleErr = candResolveRegisteredBundle(bundles.ContextSpeedBundleID) })
-	if csBundleErr != nil {
-		return csBundleErr
-	}
-	effBackend := strings.TrimSpace(backend)
-	if effBackend == "" {
-		_, hasDev := startupOptionValue(args, []string{"--device"})
-		effBackend = map[bool]string{true: "cuda", false: "cpu"}[hasDev]
-	}
-	return classifyContextSpeed(map[string]any{
-		"bundle":     map[string]any{"version": config.ContextSpeedBundleVersion},
-		"engine":     map[string]any{"adapter": PrismLlamaServerAdapter, "backend": effBackend, "startup_args": stringsToAny(args)},
-		"conditions": map[string]any{"context_size": int64(contextSize), "slots": int64(1), "cache_policy": "disabled"},
-		"generation": config.ContextSpeedGeneration(),
-		"execution":  map[string]any{"repeats": int64(1), "concurrency": int64(1), "warmup_count": int64(0), "order": "fixed", "require_fresh_process": false},
-	}, csBundleDoc, caseID)
-}
-
-// ValidateContextSpeedVariantArgs verifies that matrix variant args fit the context-speed.v1 contract.
-func ValidateContextSpeedVariantArgs(args []string) error {
-	merged, err := MergeContextSpeedStartupArgs([]string{
-		"-m", "/synthetic/model.gguf", "-ngl", "99", "-t", "4", "-tb", "4", "-c", "65536", "-np", "1",
-		"--host", "127.0.0.1", "--port", "8080", "--reasoning", "off", "--jinja",
-		"--chat-template-kwargs", `{"enable_thinking":false}`, "--no-cache-prompt", "--no-cache-idle-slots", "--cache-ram", "0", "--slots",
-	}, nil, args)
-	if err != nil {
-		return err
-	}
-	backend := "metal"
-	if ngl, ok := startupOptionValue(merged, []string{"-ngl", "--gpu-layers", "--n-gpu-layers"}); ok && ngl == "0" {
-		backend = "cpu"
-	} else if _, hasDev := startupOptionValue(merged, []string{"--device"}); hasDev {
-		backend = "cuda"
-	}
-	return ValidateContextSpeedStartupArgs(merged, 65536, backend)
-}
-
-var splashCSFixedVariantOpts = map[string]bool{
-	"--model": true, "--model-dir": true, "--served-model-name": true, "--announce-served-name": true,
-	"--max-context": true, "--host": true, "--port": true, "--no-webui": true,
-	"--max-concurrent-requests": true, "--max-cache-disk": true, "--persistent-cache": true, "--cache-dir": true,
-	"--reasoning-effort": true, "--default-reasoning-effort": true,
-	"--api-key": true, "--allowed-host": true, "--allowed-origin": true,
-}
-
-var splashCSTunableBoolOpts = map[string]bool{
-	"--disable-ane": true, "--recalibrate-ane": true, "--language-only": true, "--offline": true, "--allow-idle-sleep": true,
-}
-
-// ValidateSplashContextSpeedVariantArgs verifies that Splash matrix variant args do not override fixed context-speed invariants.
-func ValidateSplashContextSpeedVariantArgs(args []string) error {
-	cleaned, err := SanitizeExtraArgsWithLAN(args, false)
-	if err != nil {
-		return err
-	}
-	seen := make(map[string]bool, len(cleaned))
-	for i := 0; i < len(cleaned); i++ {
-		opt, _, hasEq := strings.Cut(cleaned[i], "=")
-		if !strings.HasPrefix(opt, "--") {
-			return errors.New("startup_option_unsupported: " + cleaned[i])
-		}
-		if splashCSFixedVariantOpts[opt] {
-			return errors.New("context_speed_startup_option_forbidden: " + opt)
-		}
-		if seen[opt] {
-			return errors.New("startup_option_ambiguous: " + opt)
-		}
-		seen[opt] = true
-		if splashCSTunableBoolOpts[opt] {
-			if hasEq {
-				return errors.New("startup_option_unsupported: " + cleaned[i])
-			}
-			continue
-		}
-		if !hasEq {
-			if i+1 >= len(cleaned) || !isValueToken(cleaned[i+1]) {
-				return errors.New("startup_value_missing: " + opt)
-			}
-			i++
-		}
-	}
-	return nil
-}
-
-func resolveContextSpeedEngineBinary(enginePath, runtimeReceipt string) (string, error) {
-	fromJSON := func(p, errReason, key string, checkFamily bool) (string, error) {
-		parsed, err := readStrictJSON(p, errReason)
-		doc, ok := asMap(parsed)
-		if err != nil || !ok {
-			return "", provisioning.NewPrepError(errReason, 2, nil)
-		}
-		if fam := strings.ToLower(strings.TrimSpace(strVal(doc["family"]))); checkFamily && fam != "" && fam != "llama-cpp" {
-			return "", provisioning.NewPrepError("context_speed_requires_llama_cpp", 2, nil)
-		}
-		val := strings.TrimSpace(strVal(doc[key]))
-		if val == "" {
-			return "", provisioning.NewPrepError("engine_binary_not_found", 2, nil)
-		}
-		if key == "engine_binary" {
-			val = filepath.Join(filepath.Dir(p), filepath.FromSlash(val))
-		}
-		return evidence.ResolvePathStrict(val)
-	}
-	raw := firstNonEmpty(strings.TrimSpace(runtimeReceipt), strings.TrimSpace(enginePath))
-	if strings.TrimSpace(runtimeReceipt) != "" || (filepath.Base(raw) == "runtime-receipt.json" && fileio.IsRegularFile(raw)) {
-		return fromJSON(raw, "runtime_receipt_invalid", "engine_binary", false)
-	}
-	if filepath.Base(raw) == "installation.json" && fileio.IsRegularFile(raw) {
-		return fromJSON(raw, "invalid_input", "executable", true)
-	}
-	if fileio.IsDir(raw) {
-		if p := filepath.Join(raw, "installation.json"); fileio.IsRegularFile(p) {
-			return fromJSON(p, "invalid_input", "executable", true)
-		}
-		if p := filepath.Join(raw, "runtime-receipt.json"); fileio.IsRegularFile(p) {
-			return fromJSON(p, "runtime_receipt_invalid", "engine_binary", false)
-		}
-		if bin := ResolveEngineDirBinary(raw); bin != "" {
-			return evidence.ResolvePathStrict(bin)
-		}
-	} else if raw != "" && fileio.IsRegularFile(raw) {
-		return evidence.ResolvePathStrict(raw)
-	}
-	return "", provisioning.NewPrepError("engine_binary_not_found", 2, nil)
-}
-
-// CreateContextSpeedCandidate builds and atomically writes an unbound prism_llama_server_v1 candidate for zh-context-speed.
-func CreateContextSpeedCandidate(ctx context.Context, opts ContextSpeedCandidateOptions) (*ContextSpeedCandidateResult, error) {
-	if err := checkCtx(ctx); err != nil {
-		return nil, err
-	}
-	plat, err := candRequirePlatform(opts.System, opts.Arch,
-		provisioning.PlatformPair{System: "Darwin", Arch: "arm64"},
-		provisioning.PlatformPair{System: "Linux", Arch: "x64"},
-		provisioning.PlatformPair{System: "Windows", Arch: "x64"},
-	)
-	if err != nil {
-		return nil, err
-	}
-	if _, supported := config.ContextSpeedCases()[opts.ContextSize]; !supported {
-		return nil, provisioning.NewPrepError("context_unsupported", 2, nil)
-	}
-	port, err := validatePort(&opts.Port)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(opts.ModelPath) == "" || strings.TrimSpace(opts.OutDir) == "" || strings.TrimSpace(opts.ResultsDir) == "" {
-		return nil, provisioning.NewPrepError("invalid_input", 2, nil)
-	}
-	engineBin, err := resolveContextSpeedEngineBinary(opts.EnginePath, opts.RuntimeReceipt)
-	if err != nil {
-		return nil, err
-	}
-	engineID, err := config.HashFile(ctx, engineBin, "")
-	if err != nil {
-		return nil, wrapPrepError(err)
-	}
-	modelID, outPath, resultsDir, metadata, templateRaw, err := candPreparePrismAssets(opts.ModelPath, opts.OutDir, opts.ResultsDir, []string{opts.EnginePath, opts.RuntimeReceipt, engineID.Path})
-	if err != nil {
-		return nil, err
-	}
-	inputs := []string{opts.EnginePath, opts.RuntimeReceipt, engineID.Path, modelID.Path}
-	if err := checkGGUFContextCapacity(metadata, opts.ContextSize); err != nil {
-		return nil, err
-	}
-	_, bundleRaw, bundleDoc, err := candResolveRegisteredBundle(bundles.ContextSpeedBundleID)
-	if err != nil {
-		return nil, err
-	}
-	libMap, err := candCollectSharedLibraries(ctx, engineID, plat.System, false)
-	if err != nil {
-		return nil, err
-	}
-	release := engines.Release
-	if rel, rErr := candQueryLlamaRelease(ctx, engineID.Path, candLlamaServerVerRe, opts.VersionProbe); rErr == nil && rel != "" {
-		release = rel
-	}
-
-	threads, minMem, minDisk, gpuIdx := int64(max(1, runtime.NumCPU()/2)), int64(platforms.MinAvailableMemoryBytes), int64(5<<30), 0
-	if rec, rErr := candRecommendModel(ctx, modelID.Path, resultsDir, CreateCandidateOptions{HardwareProbe: opts.HardwareProbe}); rErr == nil {
-		if sel, ok := asMap(rec["selected"]); ok {
-			setPos := func(k string, dst *int64) {
-				if v, okV := strictInt(sel[k]); okV && v > 0 {
-					*dst = v
-				}
-			}
-			setPos("threads", &threads)
-			setPos("min_available_memory_bytes", &minMem)
-			setPos("min_disk_bytes", &minDisk)
-			if g, okG := strictInt(sel["gpu_index"]); okG && g >= 0 {
-				gpuIdx = int(g)
-			}
-		}
-	}
-	bundled, backend, ngl := LlamaCppBundledBackends(engineID.Path, plat.System), "cpu", "0"
-	if plat.System == "Darwin" {
-		if (bundled == nil || bundled["metal"]) && !darwinConfirmedNoMetal(ctx, plat.System, opts.DarwinNoMetal) {
-			backend, ngl = "metal", "99"
-		}
-	} else {
-		nvProbe := opts.NVIDIAProbe
-		if nvProbe == nil {
-			nvProbe = platforms.NVIDIASnapshot
-		}
-		if (bundled == nil || bundled["cuda"]) && strVal(nvProbe(ctx)["status"]) == "observed" {
-			backend, ngl = "cuda", "999"
-		}
-	}
-	var trailing []string
-	if backend == "cuda" {
-		trailing = []string{"--device", "CUDA" + strconv.Itoa(gpuIdx)}
-	}
-	mergedArgs, err := MergeContextSpeedStartupArgs(
-		candBuildLlamaCommunityArgs(modelID.Path, ngl, threads, int64(opts.ContextSize), port, "off", []string{"--chat-template-kwargs", `{"enable_thinking":false}`}, trailing),
-		opts.GPULayers, opts.ExtraArgs,
-	)
-	if err != nil {
-		return nil, provisioning.NewPrepError(err.Error(), 2, nil)
-	}
-	if nglVal, ok := startupOptionValue(mergedArgs, []string{"-ngl", "--gpu-layers", "--n-gpu-layers"}); ok && nglVal == "0" {
-		backend = "cpu"
-		if _, explicitDev := startupOptionValue(opts.ExtraArgs, []string{"--device"}); !explicitDev {
-			mergedArgs = rewriteStartupOption(mergedArgs, []string{"--device"})
-		}
-	}
-	threadsBatch := threads
-	for _, spec := range []struct {
-		names []string
-		dst   *int64
-	}{{[]string{"-t", "--threads"}, &threads}, {[]string{"-tb", "--threads-batch"}, &threadsBatch}} {
-		if raw, ok := startupOptionValue(mergedArgs, spec.names); ok {
-			if n, pErr := strconv.ParseInt(raw, 10, 64); pErr != nil || n <= 0 {
-				return nil, errors.New("startup_recipe_mismatch")
-			} else {
-				*spec.dst = n
-				if spec.dst == &threads {
-					threadsBatch = n
-				}
-			}
-		}
-	}
-
-	deviceID := candDeviceIDs[plat.System]
-	if plat.System == "Windows" && backend == "cuda" {
-		deviceID = "LAB-WINDOWS-GPU-001"
-	}
-	cond := candPrismConditions(int64(opts.ContextSize), threads, threadsBatch, plat.System+" matrix context-speed run",
-		candEnvironmentSnapshot(ctx, opts.EnvSnapshot), plat.System, true)
-	bundlePath, templatePath, manifestPath := filepath.Join(outPath, bundles.ContextSpeedBundleID+".json"), filepath.Join(outPath, "chat-template.jinja"), filepath.Join(outPath, "engine-sha256.json")
-	cfg := buildPrismCandidateConfig(prismConfigParams{
-		bundlePath: bundlePath, bundleVer: strVal(bundleDoc["version"]), deviceID: deviceID, release: release,
-		backend: backend, manifestPath: manifestPath, displayName: firstNonEmpty(strVal(metadata["general.name"]), pathStem(modelID.Path)),
-		packing: candGGUFPackingLabel(metadata, modelID.Path, false), templatePath: templatePath, templateSHA: evidence.SHA256Bytes(templateRaw),
-		resultsDir: resultsDir, port: port, minMem: minMem, minDisk: minDisk, engineID: engineID, modelID: modelID, startupArgs: mergedArgs,
-		generation: config.ContextSpeedGeneration(), conditions: cond, execOverrides: candContextSpeedExecOverrides(),
-	})
-	if err := ValidateContextSpeedStartupArgs(mergedArgs, opts.ContextSize, backend); err != nil {
-		return nil, err
-	}
-	if err := candVerifyContextSpeedExperiment(cfg, bundleDoc); err != nil {
-		return nil, err
-	}
-	candPath, outDir, details, err := candWritePrismCandidateDir(
-		ctx, opts.OutDir, "", bundles.ContextSpeedBundleID+".json", templatePath, manifestPath, bundlePath, resultsDir, backend,
-		inputs, cfg, bundleRaw, templateRaw, true, libMap, engineID, modelID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return &ContextSpeedCandidateResult{
-		CandidatePath: candPath, OutDir: outDir, EnginePath: engineID.Path,
-		Backend: backend, StartupArgs: append([]string(nil), mergedArgs...), Details: details,
-	}, nil
 }

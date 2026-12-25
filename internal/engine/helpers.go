@@ -294,10 +294,12 @@ type DriverManifest struct {
 	VersionTagPrefix       string              `json:"version_tag_prefix,omitempty"`
 	ServeBinaryNames       []string            `json:"serve_binary_names,omitempty"`
 	CommandPreviewPrefix   []string            `json:"command_preview_prefix,omitempty"`
-	SupportsFormalMode     bool                `json:"supports_formal_mode"`
-	SupportsFormalBench    bool                `json:"supports_formal_benchmark"`
-	SupportsContextSpeed   bool                `json:"supports_context_speed"`
-	SupportsLiveQueue      bool                `json:"supports_live_queue"`
+	SupportsFormalMode         bool                `json:"supports_formal_mode"`
+	SupportsFormalBench        bool                `json:"supports_formal_benchmark"`
+	SupportsAgentBench         bool                `json:"supports_agent_bench"`
+	SupportsNativeResponsesAPI bool                `json:"supports_native_responses_api"`
+	ReportsCachedTokens        bool                `json:"reports_cached_tokens"`
+	SupportsLiveQueue          bool                `json:"supports_live_queue"`
 	SupportsWebUI          bool                `json:"supports_web_ui"`
 	WebUIPathSuffix        string              `json:"web_ui_path_suffix,omitempty"`
 	RequiresRuntimeConfig  bool                `json:"requires_runtime_config"`
@@ -342,10 +344,12 @@ func ExportManifest() []DriverManifest {
 			VersionTagPrefix:       upd.VersionTagPrefix,
 			ServeBinaryNames:       det.ServeBinaryNames,
 			CommandPreviewPrefix:   det.CommandPreviewPrefix,
-			SupportsFormalMode:     caps.SupportsFormalMode,
-			SupportsFormalBench:    caps.SupportsFormalBenchmark,
-			SupportsContextSpeed:   caps.SupportsContextSpeed,
-			SupportsLiveQueue:      caps.SupportsLiveQueue,
+			SupportsFormalMode:         caps.SupportsFormalMode,
+			SupportsFormalBench:        caps.SupportsFormalBenchmark,
+			SupportsAgentBench:         caps.SupportsAgentBench,
+			SupportsNativeResponsesAPI: caps.SupportsNativeResponsesAPI,
+			ReportsCachedTokens:        caps.ReportsCachedTokens,
+			SupportsLiveQueue:          caps.SupportsLiveQueue,
 			SupportsWebUI:          caps.SupportsWebUI,
 			WebUIPathSuffix:        caps.WebUIPathSuffix,
 			RequiresRuntimeConfig:  caps.RequiresRuntimeConfig,

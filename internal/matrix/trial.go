@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
@@ -29,7 +30,7 @@ type NodeTrialExecutor struct {
 	ReadyTimeout                          time.Duration
 	SingleRunOptionsHook                  func(*rt.SingleRunOptions)
 	BatchRunOptionsHook                   func(*rt.BatchRunOptions)
-	ContextSpeedCandidateOptionsHook      func(*preparation.ContextSpeedCandidateOptions)
+	AgentBenchRunHook                     func(context.Context, agentbench.RunOptions) (*agentbench.Result, error)
 
 	Supervisor *ServiceSupervisor
 	execMu     sync.Mutex
@@ -116,7 +117,7 @@ func (e *NodeTrialExecutor) ReleaseKeptService(removeClean bool) {
 }
 
 func engineStartupFingerprint(params map[string]any) string {
-	if params == nil || isContextSpeedTrialParams(params) || asBool(params["cold_start"]) || asBool(params["isolate_service"]) {
+	if params == nil || isAgentBenchTrialParams(params) || asBool(params["cold_start"]) || asBool(params["isolate_service"]) {
 		return ""
 	}
 	normPath := func(raw string) string {
@@ -188,9 +189,9 @@ func (e *NodeTrialExecutor) RunTrial(ctx context.Context, jobDir string, params 
 			}
 		}
 	}
-	if isContextSpeedTrialParams(params) {
+	if isAgentBenchTrialParams(params) {
 		stopPrev(prevKept)
-		return e.runContextSpeedTrial(ctx, jobDir, params)
+		return e.runAgentBenchTrial(ctx, jobDir, params)
 	}
 
 	var (

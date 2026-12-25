@@ -442,7 +442,7 @@ func CompareTrials(left, right *TrialData, opts CompareTrialsOptions) (map[strin
 		}
 		if eff := asMap(pathGet(raw, "identity.effective_parameters.parameters")); !(engineMode && localProfile) && len(eff) > 0 {
 			gen := asMap(td.Config["generation"])
-			for _, k := range csGenKeys {
+			for _, k := range effectiveGenKeys {
 				obs, req := asMap(eff[k]), gen[k]
 				var actual any
 				if asString(obs["verification"]) == "verified" {

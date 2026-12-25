@@ -80,7 +80,7 @@ inferyard matrix run --plan ./matrix-plan.json --out ./mx-out --prune-raw
 | 测评题集 | 重点 |
 | --- | --- |
 | `zh-core` *(默认)* | 120 道中文综合题，覆盖指令遵循、信息提取、知识问答、数学计算、文本分类与结构化输出 6 个类别 |
-| `zh-context-speed` | `64K`、`128K`、`256K` 档位的长上下文预填充速度与解码速度测评 |
+| `agent-interaction` | 在 `128K`、`200K`、`256K` 档位驱动真实本地编码 Agent（`dima` / `codex`）完成多轮工具调用、冷启动预填充、热轮次 TTFT、KV 缓存命中率、解码曲线与任务验证的 Agent 交互测评 |
 | `zh-smoke` | 24 道轻量题（覆盖全部 6 类质量题），用于快速检查 |
 | `zh-svg-pelican` | 动画 SVG 绘图题，支持在 Studio 内实时预览（不计质量分） |
 | `zh-os-ops` | 30 道跨平台（Windows / Linux / macOS）虚拟系统多轮 Tool Calling 操作与安全防御题 |

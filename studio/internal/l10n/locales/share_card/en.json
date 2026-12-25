@@ -52,7 +52,7 @@
   "share_card.kpi.completed_sub": "{done}/{total} completed",
   "share_card.section.categories": "Category Breakdown",
   "share_card.section.categories_max": "Max {max} per category",
-  "share_card.section.speed_samples": "{metric} per Sample (tok/s)",
+  "share_card.section.decode_curve": "Context Depth {metric} (tok/s)",
   "share_card.axis.score": "↑ Score (%)",
   "share_card.axis.speed": "{metric} (tok/s) →",
   "share_card.category.instruction": "Instruction Following",

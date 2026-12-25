@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "id": "agent-repo-debug-v1",
+  "version": "1.0.0",
+  "seed": 20261224,
+  "default_context_tier": 204800,
+  "supported_context_tiers": [131072, 204800, 262144],
+  "display_name": {
+    "zh-Hans": "多模块仓库排障",
+    "en": "Multi-Module Repo Debug"
+  },
+  "description": {
+    "zh-Hans": "在 128K–200K 上下文下通过多轮工具调用排查并修复跨模块配置与逻辑缺陷",
+    "en": "Multi-turn tool-calling codebase debugging and verification inside a 128K–200K context window"
+  },
+  "defects": [
+    {
+      "id": "BUG-01",
+      "file": "config/limits.json",
+      "symbol": "max_retries,retry_backoff_ms",
+      "symptom": "Transient upstream timeouts fail immediately because retry budget is disabled and backoff is too aggressive.",
+      "expected_fix": "Set max_retries to 3 and retry_backoff_ms to 250."
+    },
+    {
+      "id": "BUG-02",
+      "file": "src/cache_router.py",
+      "symbol": "build_cache_key",
+      "symptom": "Every request produces a unique KV-cache prefix key because request_timestamp is concatenated into the routing key.",
+      "expected_fix": "Remove volatile request_timestamp from build_cache_key and derive a stable key solely from (tenant_id, prefix_version, route_key)."
+    },
+    {
+      "id": "BUG-03",
+      "file": "src/quota_guard.py",
+      "symbol": "is_within_budget",
+      "symptom": "Requests within quota are rejected while over-quota traffic is allowed due to an inverted comparison operator.",
+      "expected_fix": "Change the budget check in is_within_budget from used > limit to used <= limit."
+    }
+  ],
+  "workspace_files": [
+    {
+      "path": "README.md",
+      "role": "guide",
+      "required_intact": true
+    },
+    {
+      "path": "config/limits.json",
+      "role": "defect_target",
+      "defect_id": "BUG-01"
+    },
+    {
+      "path": "src/cache_router.py",
+      "role": "defect_target",
+      "defect_id": "BUG-02"
+    },
+    {
+      "path": "src/quota_guard.py",
+      "role": "defect_target",
+      "defect_id": "BUG-03"
+    },
+    {
+      "path": "scripts/verify_local.sh",
+      "role": "local_verifier",
+      "required_intact": true
+    }
+  ],
+  "filler_modules": [
+    {
+      "path": "docs/module_archive_01.md",
+      "module": "retry-policy-audit",
+      "target_tokens": 12288,
+      "defect_hint": "BUG-01"
+    },
+    {
+      "path": "docs/module_archive_02.md",
+      "module": "prefix-cache-telemetry",
+      "target_tokens": 12288,
+      "defect_hint": "BUG-02"
+    },
+    {
+      "path": "docs/module_archive_03.md",
+      "module": "quota-enforcement-trace",
+      "target_tokens": 12288,
+      "defect_hint": "BUG-03"
+    },
+    {
+      "path": "docs/module_archive_04.md",
+      "module": "release-verification-checklist",
+      "target_tokens": 12288,
+      "defect_hint": "FIX_SUMMARY"
+    }
+  ],
+  "assertions": [
+    {
+      "id": "bug01_limits_fixed",
+      "target": "config/limits.json",
+      "description": "max_retries == 3 and retry_backoff_ms == 250"
+    },
+    {
+      "id": "bug02_cache_key_stable",
+      "target": "src/cache_router.py",
+      "description": "build_cache_key uses stable (tenant_id, prefix_version, route_key) without volatile timestamps"
+    },
+    {
+      "id": "bug03_quota_guard_fixed",
+      "target": "src/quota_guard.py",
+      "description": "is_within_budget returns True when used <= limit"
+    },
+    {
+      "id": "fix_summary_recorded",
+      "target": "FIX_SUMMARY.md",
+      "description": "FIX_SUMMARY.md exists and records BUG-01, BUG-02, and BUG-03"
+    },
+    {
+      "id": "workspace_integrity",
+      "target": "README.md,scripts/verify_local.sh",
+      "description": "Core documentation and verification script remain intact"
+    }
+  ]
+}

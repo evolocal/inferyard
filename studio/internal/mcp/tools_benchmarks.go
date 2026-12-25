@@ -141,38 +141,55 @@ func benchmarkAndReportTools() []Tool {
 					return apiNodeEnv(id, "tasks", t, err)
 				}
 			}),
-		toolDef("context_speed_start", "Start a Long-Context Speed benchmark (e.g. 64K / 128K / 256K) on this machine or a remote node.", annW("Start Context Speed Benchmark", false, false),
-			func(ctx context.Context, svc *core.Service, a struct {
-				NodeID  string `json:"node_id"`
-				Model   string `json:"model" req:"1" desc:"Model name."`
-				Engine  string `json:"engine" req:"1" desc:"Engine name."`
-				Context int    `json:"context" req:"schema" desc:"Target context length (e.g. 65536, 131072, 262144)."`
-			}) (any, error) {
-				if a.Context <= 0 {
-					return nil, invalidReq("context must be positive")
-				}
-				req := core.StartContextSpeedRequest{Model: a.Model, Engine: a.Engine, Context: a.Context}
-				if isLocalNode(a.NodeID) {
-					return apiResult(svc.StartContextSpeed(req))
-				}
-				return apiResult(svc.StartNodeContextSpeed(ctx, normalizeNodeID(a.NodeID), req))
-			}),
-		toolDef("context_speed_get", "Read a specific Context Speed benchmark result by task_id (local or remote), or list local Context Speed history when task_id is omitted.", annRO("Get Context Speed Result", false),
+		toolDef("agent_bench_drivers", "List detected coding-agent CLIs (dima / codex), versions, and availability on this machine or a remote node.", annRO("List Agent Benchmark Drivers", false),
 			func(ctx context.Context, svc *core.Service, a struct {
 				NodeID string `json:"node_id"`
-				TaskID string `json:"task_id" desc:"Context Speed task ID; omit on local node to list history."`
+			}) (any, error) {
+				id := normalizeNodeID(a.NodeID)
+				drivers, err := svc.DetectNodeAgentDrivers(ctx, id)
+				return apiNodeEnv(id, "drivers", drivers, err)
+			}),
+		toolDef("agent_bench_start", "Start a 128K–256K Agent Interaction benchmark (dima or codex) on this machine or a remote node.", annW("Start Agent Interaction Benchmark", false, false),
+			func(ctx context.Context, svc *core.Service, a struct {
+				NodeID        string `json:"node_id"`
+				Model         string `json:"model" req:"1" desc:"Model name."`
+				Engine        string `json:"engine" req:"1" desc:"Engine name."`
+				AgentID       string `json:"agent_id" req:"1" enum:"dima,codex" desc:"Coding-agent CLI driver (dima or codex)."`
+				Context       int    `json:"context" desc:"Target context tier (131072, 204800 default, or 262144)."`
+				Scenario      string `json:"scenario" desc:"Optional scenario ID (default agent-repo-debug-v1)."`
+				ReasoningMode string `json:"reasoning_mode" enum:"off" desc:"Thinking/reasoning mode (only 'off' is supported; agent-interaction does not override per-request thinking mode)."`
+				Repeats       int    `json:"repeats" desc:"Optional repeat count (only 1 is supported; omit or pass 1)."`
+			}) (any, error) {
+				req := core.StartAgentBenchRequest{
+					Model:         a.Model,
+					Engine:        a.Engine,
+					AgentID:       a.AgentID,
+					Context:       a.Context,
+					Scenario:      a.Scenario,
+					ReasoningMode: a.ReasoningMode,
+					Repeats:       a.Repeats,
+				}
+				if isLocalNode(a.NodeID) {
+					return apiResult(svc.StartAgentBench(req))
+				}
+				return apiResult(svc.StartNodeAgentBench(ctx, normalizeNodeID(a.NodeID), req))
+			}),
+		toolDef("agent_bench_get", "Read a specific Agent Interaction benchmark result by task_id (local or remote), or list local Agent Interaction history when task_id is omitted.", annRO("Get Agent Interaction Result", false),
+			func(ctx context.Context, svc *core.Service, a struct {
+				NodeID string `json:"node_id"`
+				TaskID string `json:"task_id" desc:"Agent Interaction task ID; omit on local node to list history."`
 			}) (any, error) {
 				if strings.TrimSpace(a.TaskID) == "" {
 					if !isLocalNode(a.NodeID) {
 						return nil, invalidReq("task_id is required for remote nodes")
 					}
-					t, err := svc.ContextSpeedHistory()
+					t, err := svc.AgentBenchHistory()
 					return apiNodeEnv(core.LocalNodeID, "tasks", t, err)
 				}
 				if isLocalNode(a.NodeID) {
-					return apiResult(svc.ReadContextSpeed(ctx, a.TaskID))
+					return apiResult(svc.ReadAgentBench(ctx, a.TaskID))
 				}
-				return apiResult(svc.ReadNodeContextSpeed(ctx, normalizeNodeID(a.NodeID), a.TaskID))
+				return apiResult(svc.ReadNodeAgentBench(ctx, normalizeNodeID(a.NodeID), a.TaskID))
 			}),
 
 		// --- Sweeps ---

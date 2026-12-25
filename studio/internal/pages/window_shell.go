@@ -97,7 +97,7 @@ func (s *viewState) inferenceWorkspaceActive() bool {
 	return len(s.activeManagedServices()) > 0 || len(s.pendingStandalonePreparations()) > 0 || s.activeDownloadCount() > 0 || s.chatIsStreaming()
 }
 func (s *viewState) benchmarkWorkspaceActive() bool {
-	return s.activeQueueActivity().active() || s.optimizeWorkspaceActive() || (s.activeSpeedCurrent() != nil && s.activeSpeedCurrent().active()) || (!s.remoteView() && s.binding)
+	return s.activeQueueActivity().active() || s.optimizeWorkspaceActive() || (s.activeAgentBenchCurrent() != nil && s.activeAgentBenchCurrent().active()) || (!s.remoteView() && s.binding)
 }
 func (s *viewState) sidebarNavCount(id string) (string, bool) {
 	n, live := 0, false
@@ -266,7 +266,7 @@ func (s *viewState) resetInferenceAssetPage() {
 }
 func (s *viewState) resetActivePage(resolved string) {
 	clearSpeedAndReport := func() {
-		emitIf(s.speed != nil, func() { s.speed.opened = nil })
+		emitIf(s.agentBench != nil, func() { s.agentBench.opened = nil })
 		emitIf(s.reportDialogOpen && s.reportChoices.Len() == 0, func() { s.reportDialogOpen = false })
 	}
 	switch resolved {
@@ -499,7 +499,7 @@ func (s *viewState) newTaskEntryHintFor(locale string) string {
 		return l10n.T(locale, "shell.nav.new_task_hint.env_missing")
 	case s.roundWorkActive():
 		return l10n.T(locale, "shell.nav.new_task_hint.round_active")
-	case canonicalPageID(s.selected) == "benchmarks" && s.benchFlowOpen && s.detailID == "" && s.resumeSource == nil && s.activeSpeedCurrent() == nil && s.preparingTask():
+	case canonicalPageID(s.selected) == "benchmarks" && s.benchFlowOpen && s.detailID == "" && s.resumeSource == nil && s.activeAgentBenchCurrent() == nil && s.preparingTask():
 		return l10n.T(locale, "shell.nav.new_task_hint.already_preparing")
 	}
 	return ""
@@ -509,7 +509,7 @@ func (s *viewState) roundWorkActive() bool {
 		(s.engineState.Origin != core.EngineOriginStandalone && (s.engineState.State == "starting" || s.engineState.State == "stopping")) {
 		return true
 	}
-	if cur := s.localSpeedCurrent(); cur != nil && cur.active() {
+	if cur := s.localAgentBenchCurrent(); cur != nil && cur.active() {
 		return true
 	}
 	switch s.task.stage {
@@ -534,7 +534,7 @@ func (s *viewState) openServiceParamsFromSweepItem(rec core.SweepRecord, it core
 }
 func (s *viewState) resetWorkspace() {
 	s.clearBenchmark()
-	s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
+	s.agentBench = &agentBenchWorkspace{context: inferyard.DefaultAgentInteractionTier, agentID: "dima"}
 	s.sweeps, s.sweepResult, s.strataTune, s.deviceChecked, s.model, s.registry = nil, nil, nil, "", "", core.Registry{}
 	s.initDir, s.engine, s.process, s.bindEndpoint, s.candidate = "", "", "", "", ""
 	s.candidateInvalid, s.bindingStale, s.cleanArtifactsConfirm = false, false, false
@@ -600,7 +600,7 @@ func (s *viewState) newBenchmarkWithSelection(engine, model string) {
 	})
 	s.closeSweep()
 	s.benchmarksTab, s.historyDetailPath = benchmarksTabTasks, ""
-	emitIf(s.speed != nil, func() { s.speed.selected, s.speed.sweep = false, false })
+	emitIf(s.agentBench != nil, func() { s.agentBench.selected, s.agentBench.sweep = false, false })
 	if s.newTaskPending {
 		return
 	}
@@ -609,7 +609,7 @@ func (s *viewState) newBenchmarkWithSelection(engine, model string) {
 	finish := func() {
 		s.clearBenchmark()
 		s.engine, s.model = engine, model
-		emitIf(s.speed != nil, func() { s.speed.current, s.speed.opened = nil, nil })
+		emitIf(s.agentBench != nil, func() { s.agentBench.current, s.agentBench.opened = nil, nil })
 		s.task.stage, s.detailID, s.focusedRun, s.resumeSource, s.failure = "prepare_candidate", "", "", nil, nil
 		lockDo(&s.detailMu, func() { s.requestedDetail = "" })
 		emitIf(s.openedReport != nil, func() { s.openedReport.releaseSVGStage() })
@@ -806,12 +806,12 @@ func (s *viewState) benchmarksPageHeader() pageHeaderSpec {
 	if s.detailID != "" {
 		return pageHeaderSpec{title: tr("shell.page.run_detail")}
 	}
-	localTitle := tr(pick(s.localSpeedCurrent() != nil, "common.context_speed", "dashboard.title"))
+	localTitle := tr(pick(s.localAgentBenchCurrent() != nil, "common.agent_interaction", "dashboard.title"))
 	if s.remoteView() {
 		if s.benchFlowOpen {
 			node := s.activeNode()
-			isSpeed := s.speed != nil && s.speed.current != nil && s.speed.current.nodeID == node.Record.NodeID
-			return pageHeaderSpec{title: tr(pick(isSpeed, "common.context_speed", "dashboard.title")), badges: s.remoteNodeHeaderBadges(node)}
+			isAgent := s.agentBench != nil && s.agentBench.current != nil && s.agentBench.current.nodeID == node.Record.NodeID
+			return pageHeaderSpec{title: tr(pick(isAgent, "common.agent_interaction", "dashboard.title")), badges: s.remoteNodeHeaderBadges(node)}
 		}
 		if s.openedSweepID() != "" {
 			return s.sweepResultPageHeader()
@@ -897,13 +897,13 @@ func (s *viewState) reportsPageHeader() pageHeaderSpec {
 			headerPlainIconButton(remixicon.Layers, tr("nodes.compare.action")).Disabled(s.nodes.compareLoading || len(s.reportSummaries()) < 2).OnClick(s.withNotify(s.openReportComparePicker))
 		}}
 	}
-	if s.speed != nil && s.speed.opened != nil {
-		r := s.speed.opened
-		return pageHeaderSpec{title: tr("speed.result.title"), actions: func() {
-			s.headerShareCardButton(r.summary != nil || len(r.samples) > 0, func() shareCardSpec {
-				return buildSpeedShareCard(design.ContextLocale(), r, s.shareCardHardwareForNode(r.nodeID))
+	if s.agentBench != nil && s.agentBench.opened != nil {
+		r := s.agentBench.opened
+		return pageHeaderSpec{title: tr("agent_bench.result.title"), actions: func() {
+			s.headerShareCardButton(r.result != nil && r.result.Metrics != nil, func() shareCardSpec {
+				return buildAgentBenchShareCard(design.ContextLocale(), r, s.shareCardHardwareForNode(r.nodeID))
 			})
-			headerPlainIconButton(remixicon.RotateCw, tr("speed.action.new_with_combo")).Disabled(s.busy).OnClick(s.withNotify(func() { s.newSpeedTask(r) }))
+			headerPlainIconButton(remixicon.RotateCw, tr("agent_bench.action.new_with_combo")).Disabled(s.busy).OnClick(s.withNotify(func() { s.newAgentBenchTask(r) }))
 		}}
 	}
 	if s.openedReport != nil {
@@ -958,16 +958,16 @@ type queueActivity struct{ running, waiting int }
 
 func (q queueActivity) active() bool { return q.running+q.waiting > 0 }
 func (s *viewState) runtimeQueueState(rt core.NodeRuntimeSlice) (q queueActivity, activeTasks []core.RunTask) {
-	localSpeed, speedListed := pick[*speedTask](!rt.IsRemote, s.localSpeedCurrent(), nil), false
+	localAgent, agentListed := pick[*agentTask](!rt.IsRemote, s.localAgentBenchCurrent(), nil), false
 	for _, task := range rt.Tasks {
 		if terminal(task.State) {
 			continue
 		}
 		activeTasks = append(activeTasks, task)
 		*pick(task.Queued || task.State == "queued", &q.waiting, &q.running)++
-		speedListed = speedListed || (localSpeed != nil && task.TaskId == localSpeed.id)
+		agentListed = agentListed || (localAgent != nil && task.TaskId == localAgent.id)
 	}
-	emitIf(!speedListed && localSpeed != nil && localSpeed.active(), func() { *pick(localSpeed.stage == speedQueued, &q.waiting, &q.running)++ })
+	emitIf(!agentListed && localAgent != nil && localAgent.active(), func() { *pick(localAgent.stage == agentQueued, &q.waiting, &q.running)++ })
 	return q, activeTasks
 }
 func (s *viewState) queueActivity() queueActivity {
@@ -1149,7 +1149,7 @@ func (s *viewState) sidebarQueueRow() {
 							qItems.Item("sidebar-queue-"+task.TaskId, func() {
 								vStack(0, func() {
 									emitIf(idx > 0, func() { cardDivider() })
-									isRunning, title := rt.Online && !task.Queued && task.State != "queued", tr("common.context_speed")
+									isRunning, title := rt.Online && !task.Queued && task.State != "queued", tr("common.agent_interaction")
 									if rt.IsRemote {
 										task = s.effectiveLiveTask(s.enrichTaskForDisplay(task))
 										title = benchmarkTaskTitle(task)

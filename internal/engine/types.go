@@ -53,10 +53,11 @@ type Capabilities struct {
 	DirectoryModel           bool
 	RequiresRuntimeConfig    bool // e.g. strata-*.json config file
 	SupportsDataDir          bool
-	SupportsLiveQueue        bool
-	SupportsContextSpeed     bool
-	UsesLocalContextSpeed    bool // context-speed uses local_openai_v1 + per-request cache_salt instead of legacy prism_llama_server_v1
-	SupportsExtraArgs        bool
+	SupportsLiveQueue          bool
+	SupportsAgentBench         bool // supports 128K-200K Agent Interaction benchmark runs via observing proxy
+	SupportsNativeResponsesAPI bool // engine natively serves /v1/responses without needing the Responses<->Chat bridge
+	ReportsCachedTokens        bool // engine emits cache_n or prompt_tokens_details.cached_tokens
+	SupportsExtraArgs          bool
 	SupportsFormalExtraArgs  bool // whether formal benchmark runs accept extra_args
 	SupportsFormalMode       bool // e.g. mlx-lm formal wrapper mode
 	SupportsFormalBenchmark  bool // whether formal benchmark runs are supported

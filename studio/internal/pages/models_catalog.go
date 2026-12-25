@@ -404,11 +404,11 @@ func (s *viewState) renderDownloadCompatibleModelsButton(engineName string, ret 
 func (s *viewState) mdlMissingModelsAction(reason string) func() {
 	return mdlFn(reason == l10n.TR("dashboard.candidate.no_compatible_models_hint") && s.engine != "" && len(s.compatibleModelsForSelectedEngine()) == 0, func() { s.renderDownloadCompatibleModelsButton(s.engine, s.modelsReturnToBenchmark()) })
 }
-func (s *viewState) speedConfigNoticeAction(reason string) func() {
+func (s *viewState) agentBenchConfigNoticeAction(reason string) func() {
 	if act := s.mdlMissingModelsAction(reason); act != nil {
 		return act
 	}
-	opt := destructiveOption{kind: destructiveStopEngine, label: tr("speed.stop_engine.label"), confirmLabel: tr("speed.stop_engine.confirm"), prompt: tr("speed.stop_engine.prompt"), disabled: s.busy || s.engineState.State == "stopping"}
+	opt := destructiveOption{kind: destructiveStopEngine, label: tr("agent_bench.stop_engine.label"), confirmLabel: tr("agent_bench.stop_engine.confirm"), prompt: tr("agent_bench.stop_engine.prompt"), disabled: s.busy || s.engineState.State == "stopping"}
 	return mdlFn(engineLocked(s.engineState.State), func() { s.dangerIconDestructiveDialog(remixicon.Square, opt, s.withNotify(s.stopEngine)) })
 }
 func (s *viewState) renderSweepStartReasonBanner(show bool, reason string) {

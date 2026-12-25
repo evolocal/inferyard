@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -36,8 +35,8 @@ func TestCandidateCreateLocalBatchFamiliesAndGuards(t *testing.T) {
 
 	// Prompt-cache guard on community route + automatic local routing.
 	_, err := CreateCandidate(context.Background(), CreateCandidateOptions{
-		Profile: "context-speed", ContextSize: IntPtr(65536), Model: gguf, Engine: llamaExe,
-		Bundle: "zh-context-speed", Results: results, Out: filepath.Join(tmp, "cand-pc-err"), PromptCache: "disabled",
+		Preflight: filepath.Join(tmp, "pf.json"), Engine: llamaExe,
+		Bundle: "zh-smoke", Results: results, Out: filepath.Join(tmp, "cand-pc-err"), PromptCache: "disabled",
 	})
 	assertPrepReason(t, err, "local_engine_installation_required")
 	routeRes, err := CreateCandidate(context.Background(), CreateCandidateOptions{
@@ -435,21 +434,21 @@ func TestCandidateCreateCommunityReceiptBundleAndTightMemory(t *testing.T) {
 	results := filepath.Join(tmp, "results")
 	hw32 := mockDarwinHW(32 << 30)
 
-	// 1. Darwin context-speed + Windows x64 receipt community candidate.
-	csOut := filepath.Join(tmp, "cand-cs")
-	csRes, err := CreateCandidate(context.Background(), CreateCandidateOptions{
-		Profile: "context-speed", ContextSize: IntPtr(65536), Model: gguf, Engine: llamaExe,
-		Bundle: "zh-context-speed", Results: results, Out: csOut, System: "Darwin", Arch: "arm64",
+	// 1. Darwin community candidate + Windows x64 receipt community candidate.
+	commOut := filepath.Join(tmp, "cand-comm")
+	commRes, err := CreateCommunityCandidate(context.Background(), CreateCandidateOptions{
+		Model: gguf, Engine: llamaExe,
+		Bundle: "zh-smoke", Results: results, Out: commOut, System: "Darwin", Arch: "arm64",
 		EnvSnapshot: candStubEnv, HardwareProbe: hw32, VersionProbe: mockLlamaVer,
 	})
-	if err != nil || csRes["description"].(map[string]any)["definition"] != "engine-description.v1" {
-		t.Fatalf("Darwin community context-speed failed: %v err=%v", csRes, err)
+	if err != nil || commRes["description"].(map[string]any)["definition"] != "engine-description.v1" {
+		t.Fatalf("Darwin community candidate failed: %v err=%v", commRes, err)
 	}
 	recPath := makeTestRuntimeReceipt(t, filepath.Join(tmp, "win-rt"), "prism-b10743-adfffbe-win-cpu-x64")
 	winOut := filepath.Join(tmp, "cand-win")
 	winRes, err := CreateCommunityCandidate(context.Background(), CreateCandidateOptions{
-		Profile: "context-speed", ContextSize: IntPtr(65536), Model: gguf, RuntimeReceipt: recPath,
-		Bundle: "zh-context-speed", Results: results, Out: winOut, System: "Windows", Arch: "x64", VersionProbe: mockLlamaVer,
+		Model: gguf, RuntimeReceipt: recPath,
+		Bundle: "zh-smoke", Results: results, Out: winOut, System: "Windows", Arch: "x64", VersionProbe: mockLlamaVer,
 		HardwareProbe: func(_ context.Context, diskPath string) (map[string]any, error) {
 			return map[string]any{"platform": "Windows", "logical_cpus": int64(8), "memory_available_bytes": int64(32) << 30, "disk_free_bytes": int64(100) << 30, "disk_path": diskPath, "gpu": map[string]any{"devices": []any{}}}, nil
 		},
@@ -462,7 +461,7 @@ func TestCandidateCreateCommunityReceiptBundleAndTightMemory(t *testing.T) {
 		t.Fatalf("invalid win preparation.json: %v", err)
 	}
 
-	// 2. Acquired v3 gguf_bundle with PLE companion + context-speed --ple verification + tamper rejection.
+	// 2. Acquired v3 gguf_bundle with PLE companion + community candidate --ple wiring.
 	stageDir := filepath.Join(tmp, "stage")
 	mainBytes, _ := os.ReadFile(writeTestGGUF(t, filepath.Join(stageDir, "Fable.gguf"), 911,
 		ggufKV{"general.name", "Fable"}, ggufKV{"general.architecture", "qwen4exp"},
@@ -500,131 +499,18 @@ func TestCandidateCreateCommunityReceiptBundleAndTightMemory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AcquireModel gguf_bundle: %v", err)
 	}
-	pleCSOut := filepath.Join(tmp, "cand-ple-cs")
-	if _, err := CreateCandidate(context.Background(), CreateCandidateOptions{
-		Profile: "context-speed", ContextSize: IntPtr(65536), Model: strVal(acq["model"]), ModelSourceRecord: strVal(acq["source_record"]),
-		Engine: llamaExe, Bundle: "zh-context-speed", Results: results, Out: pleCSOut, System: "Darwin", Arch: "arm64",
+	pleOut := filepath.Join(tmp, "cand-ple")
+	if _, err := CreateCommunityCandidate(context.Background(), CreateCandidateOptions{
+		Model: strVal(acq["model"]), ModelSourceRecord: strVal(acq["source_record"]),
+		Engine: llamaExe, Bundle: "zh-smoke", Results: results, Out: pleOut, System: "Darwin", Arch: "arm64",
 		EnvSnapshot: candStubEnv, HardwareProbe: hw32, VersionProbe: mockLlamaVer,
 	}); err != nil {
-		t.Fatalf("context-speed with gguf_bundle + PLE: %v", err)
+		t.Fatalf("community candidate with gguf_bundle + PLE: %v", err)
 	}
-	pleCfg, _ := config.LoadConfig(filepath.Join(pleCSOut, "candidate.toml"))
-	bundleDoc, _ := candLoadLocalBundle(filepath.Join(pleCSOut, "zh-context-speed.json"))
-	if err := candVerifyContextSpeedExperiment(pleCfg, bundleDoc); err != nil {
-		t.Fatalf("candVerifyContextSpeedExperiment valid PLE: %v", err)
-	}
+	pleCfg, _ := config.LoadConfig(filepath.Join(pleOut, "candidate.toml"))
 	rawArgs := pleCfg["engine"].(map[string]any)["startup_args"].([]any)
-	for i, a := range rawArgs {
-		if a == "--ple" && i+1 < len(rawArgs) {
-			rawArgs[i+1] = writeBytes(t, filepath.Join(tmp, "bogus.gguf"), pleBytes, 0o644)
-		}
-	}
-	var ce *evidence.ContractError
-	if err := candVerifyContextSpeedExperiment(pleCfg, bundleDoc); !errors.As(err, &ce) || ce.Reason != "startup_recipe_mismatch" {
-		t.Fatalf("expected startup_recipe_mismatch for tampered --ple, got %v", err)
-	}
-
-	// 3. Tight 2.50 GiB memory blocks 64K context-speed with insufficient_host_memory; 8K-max model hits model_context_unsupported first.
-	sparseGGUF := writeTestGGUF(t, filepath.Join(tmp, "llama-1b.gguf"), 64,
-		ggufKV{"general.name", "Llama-1B"}, ggufKV{"general.architecture", "llama"}, ggufKV{"general.file_type", uint32(15)},
-		ggufKV{"llama.context_length", uint32(131072)}, ggufKV{"llama.block_count", uint32(16)},
-		ggufKV{"llama.attention.head_count", uint32(32)}, ggufKV{"llama.attention.head_count_kv", uint32(8)},
-		ggufKV{"llama.attention.key_length", uint32(64)}, ggufKV{"tokenizer.chat_template", "{{ messages }}"},
-	)
-	_ = os.Truncate(sparseGGUF, 807_694_464)
-	tightHW := mockDarwinHW(25 * platforms.GIB / 10)
-	_, err = CreateCandidate(context.Background(), CreateCandidateOptions{
-		Profile: "context-speed", ContextSize: IntPtr(65536), Model: sparseGGUF, Engine: llamaExe,
-		Bundle: "zh-context-speed", Results: results, Out: filepath.Join(tmp, "cand-tight"), System: "Darwin", Arch: "arm64",
-		EnvSnapshot: candStubEnv, HardwareProbe: tightHW, VersionProbe: mockLlamaVer,
-	})
-	assertPrepReason(t, err, "insufficient_host_memory")
-	smallGGUF := candTestGGUFWithTemplate(t, filepath.Join(tmp, "small.gguf"), "Small", 8192)
-	_, err = CreateCandidate(context.Background(), CreateCandidateOptions{
-		Profile: "context-speed", ContextSize: IntPtr(65536), Model: smallGGUF, Engine: llamaExe,
-		Bundle: "zh-context-speed", Results: results, Out: filepath.Join(tmp, "cand-small"), System: "Darwin", Arch: "arm64",
-		EnvSnapshot: candStubEnv, HardwareProbe: tightHW, VersionProbe: mockLlamaVer,
-	})
-	assertPrepReason(t, err, "model_context_unsupported")
-	_, err = CreateCandidate(context.Background(), CreateCandidateOptions{
-		Profile: "context-speed", ContextSize: IntPtr(12345), Model: sparseGGUF, Engine: llamaExe,
-		Bundle: "zh-context-speed", Results: results, Out: filepath.Join(tmp, "cand-bad-tier"), System: "Darwin", Arch: "arm64",
-		EnvSnapshot: candStubEnv, HardwareProbe: tightHW, VersionProbe: mockLlamaVer,
-	})
-	assertPrepReason(t, err, "context_unsupported")
-}
-
-func TestContextSpeedCandidateAndVariantArgs(t *testing.T) {
-	// MergeContextSpeedStartupArgs & ValidateContextSpeedVariantArgs.
-	baseArgs := []string{"-m", "/m.gguf", "-ngl", "99", "-t", "6", "-tb", "6", "-c", "65536", "-np", "1", "--host", "127.0.0.1", "--port", "48857", "--reasoning", "off", "--jinja", "--chat-template-kwargs", `{"enable_thinking":false}`, "--no-cache-prompt", "--no-cache-idle-slots", "--cache-ram", "0", "--slots"}
-	merged, err := MergeContextSpeedStartupArgs(baseArgs, IntPtr(-1), []string{"-fa", "on", "--cache-type-k=q8_0", "-ctv", "q8_0", "--batch-size=1024", "--threads", "8", "--no-mmap", "--jinja"})
-	if err != nil {
-		t.Fatalf("MergeContextSpeedStartupArgs: %v", err)
-	}
-	if got, _ := startupOptionValue(merged, []string{"-ngl"}); got != "999" {
-		t.Fatalf("expected -ngl 999, got %q", got)
-	}
-	if err := ValidateContextSpeedStartupArgs(merged, 65536, "metal"); err != nil {
-		t.Fatalf("ValidateContextSpeedStartupArgs: %v", err)
-	}
-	for _, okArgs := range [][]string{{}, {"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-b", "1024"}, {"--device", "CUDA0", "--log-verbosity", "4"}, {"-ngl", "0", "-t", "4", "-tb", "8"}} {
-		if err := ValidateContextSpeedVariantArgs(okArgs); err != nil {
-			t.Fatalf("expected valid variant %v, got %v", okArgs, err)
-		}
-	}
-	for _, badArgs := range [][]string{
-		{"--alias", "foo"}, {"--reasoning", "on"}, {"-np", "2"}, {"-c", "65536"}, {"--spec-type", "draft-mtp"},
-		{"--log-verbosity", "3"}, {"-b", "512", "--batch-size", "1024"}, {"--no-mmap", "--no-mmap"}, {"-b"}, {"-ngl", "0", "--device", "CUDA0"}, {"-t", "0"},
-	} {
-		if err := ValidateContextSpeedVariantArgs(badArgs); err == nil {
-			t.Fatalf("expected error for invalid variant %v", badArgs)
-		}
-	}
-
-	// CreateContextSpeedCandidate across Darwin (metal & no-metal), Linux (gpu_layers=0 -> cpu), Windows (capacity check).
-	tmp := t.TempDir()
-	model262 := candTestGGUFWithTemplate(t, filepath.Join(tmp, "m262.gguf"), "Speed-262K", 262144)
-	model32 := candTestGGUFWithTemplate(t, filepath.Join(tmp, "m32.gguf"), "Speed-32K", 32768)
-	macBin := candTestLlamaBin(t, filepath.Join(tmp, "eng-mac"))
-	fakeVer := func(context.Context, string, time.Duration) (string, string, error) {
-		return "version: 13171 (abcdef1)", "", nil
-	}
-	fakeEnv := func(context.Context) (map[string]any, error) {
-		return map[string]any{"profile": "balanced", "ac_online": true, "governor": "powersave"}, nil
-	}
-
-	resMac, err := CreateContextSpeedCandidate(context.Background(), ContextSpeedCandidateOptions{
-		EnginePath: macBin, ModelPath: model262, ContextSize: 65536, Port: 48860, OutDir: filepath.Join(tmp, "out-mac"), ResultsDir: filepath.Join(tmp, "res-mac"),
-		ExtraArgs: []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-t", "8"}, System: "Darwin", Arch: "arm64", DarwinNoMetal: BoolPtr(false),
-		EnvSnapshot: fakeEnv, HardwareProbe: mockDarwinHW(48 << 30), VersionProbe: fakeVer,
-	})
-	if err != nil || resMac.Backend != "metal" {
-		t.Fatalf("Darwin context-speed failed: %+v err=%v", resMac, err)
-	}
-	resNoMetal, err := CreateContextSpeedCandidate(context.Background(), ContextSpeedCandidateOptions{
-		EnginePath: macBin, ModelPath: model262, ContextSize: 65536, Port: 48860, OutDir: filepath.Join(tmp, "out-mac-cpu"), ResultsDir: filepath.Join(tmp, "res-mac-cpu"),
-		System: "Darwin", Arch: "arm64", DarwinNoMetal: BoolPtr(true), EnvSnapshot: fakeEnv, HardwareProbe: mockDarwinHW(48 << 30), VersionProbe: fakeVer,
-	})
-	if err != nil || resNoMetal.Backend != "cpu" {
-		t.Fatalf("Darwin NoMetal context-speed failed: %+v err=%v", resNoMetal, err)
-	}
-
-	linBin := writeBytes(t, filepath.Join(tmp, "eng-lin", "llama-server"), []byte("lin"), 0o755)
-	linInst := writeJSONFixture(t, filepath.Join(tmp, "eng-lin", "installation.json"), map[string]any{"family": "llama-cpp", "executable": linBin})
-	resLin, err := CreateContextSpeedCandidate(context.Background(), ContextSpeedCandidateOptions{
-		EnginePath: linInst, ModelPath: model262, ContextSize: 131072, Port: 48861, OutDir: filepath.Join(tmp, "out-lin"), ResultsDir: filepath.Join(tmp, "res-lin"),
-		GPULayers: IntPtr(0), ExtraArgs: []string{"--no-mmap"}, System: "Linux", Arch: "x64", EnvSnapshot: fakeEnv,
-		NVIDIAProbe: func(context.Context) map[string]any { return map[string]any{"status": "observed"} }, VersionProbe: fakeVer,
-	})
-	if err != nil || resLin.Backend != "cpu" || slices.Contains(resLin.StartupArgs, "--device") {
-		t.Fatalf("Linux gpu_layers=0 context-speed failed: %+v err=%v", resLin, err)
-	}
-	winBin := writeBytes(t, filepath.Join(tmp, "eng-win", "llama-server.exe"), []byte("win"), 0o755)
-	if _, err := CreateContextSpeedCandidate(context.Background(), ContextSpeedCandidateOptions{
-		EnginePath: winBin, ModelPath: model32, ContextSize: 65536, Port: 48862, OutDir: filepath.Join(tmp, "out-win-err"), ResultsDir: filepath.Join(tmp, "res-win"),
-		System: "Windows", Arch: "x64", EnvSnapshot: fakeEnv, VersionProbe: fakeVer,
-	}); err == nil {
-		t.Fatal("expected model_context_unsupported for 32K model at 64K")
+	if !slices.Contains(rawArgs, any("--ple")) {
+		t.Fatalf("expected --ple in startup_args, got %v", rawArgs)
 	}
 }
 

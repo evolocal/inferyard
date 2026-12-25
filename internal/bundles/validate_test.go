@@ -306,32 +306,6 @@ func buildNestedArray(depth int) any {
 	return cur
 }
 
-func TestValidateContextSpeedFrozenProfile(t *testing.T) {
-	bad := baseQualityBundle(map[string]any{
-		"case_id":          "perf-01",
-		"category":         "performance",
-		"prompt":           "hello",
-		"reference_answer": "",
-		"rules":            map[string]any{"output_target_tokens": 256},
-	})
-	bad["bundle_id"] = "fake-speed"
-	bad["task_protocol"] = "performance"
-	bad["execution_hints"] = map[string]any{"profile": ContextSpeedProfile}
-	assertContractFail(t, "fake_context_speed_id", mustMarshal(t, bad), "execution_hints.profile", "frozen zh-context-speed")
-
-	// Tampering with the real zh-context-speed bundle content must also fail.
-	raw, err := BundleBytes("zh-context-speed")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := ValidateBundleBytes(raw)
-	if err != nil {
-		t.Fatalf("real zh-context-speed should pass: %v", err)
-	}
-	doc["license_note"] = "tampered"
-	assertContractFail(t, "tampered_context_speed", mustMarshal(t, doc), "execution_hints.profile", "frozen zh-context-speed")
-}
-
 func TestValidateBundleSchemaErrorSanitization(t *testing.T) {
 	// Missing required field maps cleanly to bundle.bundle_id
 	missingID := baseQualityBundle(validInstructionCase("c1"))

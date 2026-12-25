@@ -122,11 +122,14 @@ func TestWorkspaceDBCRUDClearArtifactsAndBudget(t *testing.T) {
 	}); err != nil || n != 1 {
 		t.Fatalf("AppendTuningLedgerRows = (%d, %v), want 1", n, err)
 	}
-	if err := wdb.UpsertContextSpeedTask(ctx, ContextSpeedTaskRow{TaskID: "cs1", State: "done", Stage: "done", CreatedAt: "2026-12-01T00:00:00Z", TaskJSON: `{"task_id":"cs1"}`}); err != nil {
+	if err := wdb.UpsertAgentBenchTask(ctx, AgentBenchTaskRow{TaskID: "ab1", State: "done", Stage: "done", AgentID: "dima", ScenarioID: "agent-repo-debug-v1", ContextTier: 204800, RunPath: "/results/ab1", CreatedAt: "2026-12-01T00:00:00Z", TaskJSON: `{"task_id":"ab1"}`}); err != nil {
 		t.Fatal(err)
 	}
-	if err := wdb.SaveContextSpeedResult(ctx, "cs1", `{"read_state":"readable"}`); err != nil {
+	if err := wdb.SaveAgentBenchResult(ctx, "ab1", `{"read_state":"readable"}`); err != nil {
 		t.Fatal(err)
+	}
+	if gotRes, ok, err := wdb.GetAgentBenchResult(ctx, "ab1"); err != nil || !ok || !strings.Contains(gotRes, "readable") {
+		t.Fatalf("GetAgentBenchResult = (%q, %v, %v)", gotRes, ok, err)
 	}
 	if err := wdb.UpsertBatch(ctx, BatchRecord{BatchID: "b1", BatchPath: "/batches/b1", Status: "done"}); err != nil {
 		t.Fatal(err)
@@ -156,8 +159,8 @@ func TestWorkspaceDBCRUDClearArtifactsAndBudget(t *testing.T) {
 	if sweeps, _ := wdb.ListSweeps(ctx, Budget{}); len(sweeps) != 0 {
 		t.Fatalf("sweeps not cleared")
 	}
-	if cs, _ := wdb.ListContextSpeedTasks(ctx, Budget{}); len(cs) != 0 {
-		t.Fatalf("context_speed_tasks not cleared")
+	if ab, _ := wdb.ListAgentBenchTasks(ctx, Budget{}); len(ab) != 0 {
+		t.Fatalf("agent_bench_tasks not cleared")
 	}
 	if m, ok, err := wdb.GetModelMeta(ctx, "/models/qwen.gguf", 4096, 123456, 3); err != nil || !ok || !m.HasTensorCount || m.TensorCount != 42 {
 		t.Fatalf("model metadata lost: ok=%v m=%+v err=%v", ok, m, err)

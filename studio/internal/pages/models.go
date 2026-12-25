@@ -1547,7 +1547,7 @@ func (st *standaloneServeState) resetNodeScopedState() {
 	st.lastModel, st.lastParams, st.lastErrors, st.lastErrorTargets, st.bannerRepairTarget, st.dismissedSvcErrors = "", nil, nil, nil, standaloneRepairTarget{}, nil
 }
 func engineOriginLabel(o string) string {
-	return mdlTR(pick(o == core.EngineOriginStandalone, "engine.origin.standalone", pick(o == core.EngineOriginContextSpeed, "common.context_speed", "workspace.benchmark")))
+	return mdlTR(pick(o == core.EngineOriginStandalone, "engine.origin.standalone", pick(o == core.EngineOriginAgentBench, "common.agent_interaction", "workspace.benchmark")))
 }
 func (s *viewState) checkedStandaloneEngines(engines []mdlEng) (ready, pending []mdlEng) {
 	mdlEach(engines, func(e mdlEng) {

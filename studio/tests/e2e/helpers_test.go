@@ -37,7 +37,6 @@ const (
 	fakeAnswer           = "假引擎固定应答"
 	fakeNCtx             = 4096
 	DisplayName          = "Fake E2E Model"
-	speedFixtureTemplate = "fixture-template"
 )
 
 type Env struct {
@@ -88,6 +87,9 @@ func (b *sharedBinary) cleanup() {
 func TestMain(m *testing.M) {
 	args, sidecar := os.Args[1:], fakeModeBesideExecutable()
 	switch {
+	case sidecar == "dima":
+		runFakeDimaDriver(args)
+		return
 	case os.Getenv("INFERYARD_E2E_ECHO") == "1":
 		serveRemoteNodeEchoServer()
 		return
@@ -500,7 +502,7 @@ func fakeModeBesideExecutable() string {
 type fakeEngineSpec struct {
 	host, port, alias, modelPath, chatTemplate, buildInfo string
 	nCtx                                                  int64
-	nodeMode, speedMode                                   bool
+	nodeMode                                              bool
 	params                                                map[string]any
 }
 type fakeEngineServer struct {
@@ -528,7 +530,7 @@ func newFakeEngineHandler(spec fakeEngineSpec) (*fakeEngineServer, http.Handler)
 	if fe.params == nil {
 		fe.params = map[string]any{}
 	}
-	prism, mux := spec.nodeMode || spec.speedMode, http.NewServeMux()
+	prism, mux := spec.nodeMode, http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		if prism {
 			writeJSON(w, map[string]any{"status": "ok"})
@@ -561,24 +563,12 @@ func newFakeEngineHandler(spec fakeEngineSpec) (*fakeEngineServer, http.Handler)
 		writeJSON(w, []map[string]any{slot})
 	})
 	mux.HandleFunc("/apply-template", func(w http.ResponseWriter, r *http.Request) {
-		rendered, first := renderMessages(readBodyMap(r)["messages"])
-		if (spec.speedMode && len(first) > 1000) || (spec.nodeMode && len(rendered) > 1000) {
-			rendered = "formal-rendered"
-		} else if spec.speedMode {
-			rendered = "probe-rendered"
-		}
+		rendered, _ := renderMessages(readBodyMap(r)["messages"])
 		writeJSON(w, map[string]any{"prompt": rendered})
 	})
 	mux.HandleFunc("/tokenize", func(w http.ResponseWriter, r *http.Request) {
 		content, _ := readBodyMap(r)["content"].(string)
-		n := len(content)
-		if prism && content == "formal-rendered" {
-			n = 100
-		} else if spec.speedMode {
-			n = 1
-		} else if spec.nodeMode {
-			n = max(1, n)
-		}
+		n := max(1, len(content)/4)
 		toks := make([]int, n)
 		for i := range toks {
 			toks[i] = i
@@ -587,15 +577,34 @@ func newFakeEngineHandler(spec fakeEngineSpec) (*fakeEngineServer, http.Handler)
 	})
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		body := readBodyMap(r)
-		rendered, first := renderMessages(body["messages"])
+		rawMsgs, _ := body["messages"].([]any)
+		rendered, _ := renderMessages(body["messages"])
 		stream := body["stream"] == true
+		promptN := max(1, len(rendered))
+		if len(rendered) > 1000 {
+			promptN = max(100, len(rendered)/4)
+		}
+		cachedN := 0
+		if len(rawMsgs) > 1 && promptN > 10 {
+			cachedN = int(float64(promptN) * 0.85)
+		}
+		uncachedN := max(1, promptN-cachedN)
+		timings := map[string]any{
+			"cache_n": cachedN, "prompt_n": uncachedN, "prompt_ms": 120.0,
+			"predicted_n": 32, "predicted_ms": 500.0,
+			"prompt_per_second": 2500.0, "predicted_per_second": 64.0,
+		}
 		if !prism {
-			usage := map[string]any{"prompt_tokens": len(rendered), "completion_tokens": len(fakeAnswer)}
+			usage := map[string]any{
+				"prompt_tokens":         promptN,
+				"completion_tokens":     len(fakeAnswer),
+				"prompt_tokens_details": map[string]any{"cached_tokens": cachedN},
+			}
 			if stream {
 				writeStreamDone(w, map[string]any{"choices": []map[string]any{{"index": 0, "delta": map[string]any{"role": "assistant", "content": fakeAnswer}}}},
-					map[string]any{"choices": []map[string]any{{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}, "usage": usage})
+					map[string]any{"choices": []map[string]any{{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}, "usage": usage, "timings": timings})
 			} else {
-				writeJSON(w, map[string]any{"choices": []map[string]any{{"index": 0, "message": map[string]any{"role": "assistant", "content": fakeAnswer}, "finish_reason": "stop"}}, "usage": usage})
+				writeJSON(w, map[string]any{"choices": []map[string]any{{"index": 0, "message": map[string]any{"role": "assistant", "content": fakeAnswer}, "finish_reason": "stop"}}, "usage": usage, "timings": timings})
 			}
 			return
 		}
@@ -603,25 +612,21 @@ func newFakeEngineHandler(spec fakeEngineSpec) (*fakeEngineServer, http.Handler)
 		fe.requests = append(fe.requests, body)
 		maps.Copy(fe.params, body)
 		fe.mu.Unlock()
-		promptN := max(1, len(rendered))
-		if (spec.speedMode && len(first) > 1000) || (!spec.speedMode && len(rendered) > 1000) {
-			promptN = 100
-		} else if spec.speedMode {
-			promptN = 1
-		}
 		outText := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>`
 		compN, finish := len(outText), "stop"
-		if maxTok, _ := body["max_tokens"].(float64); spec.speedMode || int(maxTok) == 256 {
-			outText, compN, finish = "fixture", 256, "length"
-		}
 		choice := map[string]any{"index": 0, "finish_reason": finish, "message": map[string]any{"role": "assistant", "content": outText}}
 		if stream {
 			delete(choice, "message")
 			choice["delta"] = map[string]any{"content": outText}
 		}
 		resp := map[string]any{
-			"choices": []map[string]any{choice}, "usage": map[string]any{"prompt_tokens": promptN, "completion_tokens": compN},
-			"timings": map[string]any{"cache_n": 0, "prompt_n": promptN, "prompt_ms": 400.0, "predicted_n": compN, "predicted_ms": 500.0},
+			"choices": []map[string]any{choice},
+			"usage": map[string]any{
+				"prompt_tokens":         promptN,
+				"completion_tokens":     compN,
+				"prompt_tokens_details": map[string]any{"cached_tokens": cachedN},
+			},
+			"timings": timings,
 		}
 		if stream {
 			writeStreamDone(w, resp)
@@ -637,12 +642,106 @@ func newFakeEngineHandler(spec fakeEngineSpec) (*fakeEngineServer, http.Handler)
 	})
 }
 
-func newFakeSpeedPrism(t *testing.T, modelPath string, nCtx int) *fakeEngineServer {
+func newFakeAgentEngine(t *testing.T, modelPath string, nCtx int) *fakeEngineServer {
 	t.Helper()
-	fe, h := newFakeEngineHandler(fakeEngineSpec{modelPath: modelPath, chatTemplate: speedFixtureTemplate, buildInfo: evidence.PrismBuild, nCtx: int64(nCtx), speedMode: true})
+	fe, h := newFakeEngineHandler(fakeEngineSpec{modelPath: modelPath, alias: "synthetic-agent-model", buildInfo: evidence.PrismBuild, nCtx: int64(nCtx), nodeMode: true})
 	fe.srv = httptest.NewServer(h)
 	t.Cleanup(fe.srv.Close)
 	return fe
+}
+
+func stageFakeDimaBinary(t *testing.T, dir string) string {
+	t.Helper()
+	dst := filepath.Join(dir, exeName("dima"))
+	stageFakeEngineBinary(t, dst, "dima")
+	return dst
+}
+
+func runFakeDimaDriver(args []string) {
+	if slices.Contains(args, "--version") {
+		fmt.Println("dima 0.4.2-e2e")
+		return
+	}
+	if !slices.Contains(args, "exec") {
+		return
+	}
+	cfgPath := ""
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--model-config" {
+			cfgPath = args[i+1]
+		}
+	}
+	rawCfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fake dima: read config: %v\n", err)
+		os.Exit(1)
+	}
+	var cfg struct {
+		DefaultModel struct {
+			ModelID string `json:"modelId"`
+		} `json:"defaultModel"`
+		Providers []struct {
+			BaseURL string `json:"baseUrl"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(rawCfg, &cfg); err != nil || len(cfg.Providers) == 0 {
+		fmt.Fprintf(os.Stderr, "fake dima: invalid config\n")
+		os.Exit(1)
+	}
+	promptBytes, _ := io.ReadAll(io.LimitReader(os.Stdin, 4*1024*1024))
+	prompt := cmp.Or(strings.TrimSpace(string(promptBytes)), "Inspect repository and summarize.")
+	endpoint := strings.TrimRight(cfg.Providers[0].BaseURL, "/") + "/chat/completions"
+	token := os.Getenv("INFERYARD_PROXY_TOKEN")
+
+	doTurn := func(messages []map[string]any) string {
+		payload := map[string]any{
+			"model":    cmp.Or(cfg.DefaultModel.ModelID, "synthetic-agent-model"),
+			"stream":   false,
+			"messages": messages,
+		}
+		body, _ := json.Marshal(payload)
+		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "fake dima: build req: %v\n", err)
+			os.Exit(1)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "fake dima: post %s: %v\n", endpoint, err)
+			os.Exit(1)
+		}
+		defer resp.Body.Close()
+		respBytes, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			fmt.Fprintf(os.Stderr, "fake dima: status %d: %s\n", resp.StatusCode, string(respBytes))
+			os.Exit(1)
+		}
+		var parsed struct {
+			Choices []struct {
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		_ = json.Unmarshal(respBytes, &parsed)
+		if len(parsed.Choices) > 0 && parsed.Choices[0].Message.Content != "" {
+			return parsed.Choices[0].Message.Content
+		}
+		return "acknowledged"
+	}
+
+	msgs := []map[string]any{{"role": "user", "content": prompt}}
+	reply1 := doTurn(msgs)
+	msgs = append(msgs,
+		map[string]any{"role": "assistant", "content": reply1},
+		map[string]any{"role": "user", "content": "Verify the changes and summarize."},
+	)
+	_ = doTurn(msgs)
+	fmt.Println(`{"type":"done","session_id":"e2e-dima-sess-1"}`)
 }
 func serveFakeEngineSpec(spec fakeEngineSpec) {
 	_, h := newFakeEngineHandler(spec)

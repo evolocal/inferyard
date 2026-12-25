@@ -59,7 +59,8 @@ func (*llamaCppDriver) Meta() Metadata {
 func (*llamaCppDriver) Capabilities() Capabilities {
 	return Capabilities{
 		SupportsLiveQueue:       true,
-		SupportsContextSpeed:    true,
+		SupportsAgentBench:      true,
+		ReportsCachedTokens:     true,
 		SupportsExtraArgs:       true,
 		SupportsFormalExtraArgs: true,
 		SupportsFormalBenchmark: true,

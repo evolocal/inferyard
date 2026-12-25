@@ -12,6 +12,8 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/agentbench"
+	"inferyard/internal/proxy"
 	iyruntime "inferyard/internal/runtime"
 	"inferyard/internal/tuning"
 	"inferyard/studio/internal/core"
@@ -101,7 +103,7 @@ func (f *t3TaskBackend) RunTasks() []core.RunTask { return f.tasks }
 
 func t3SweepState(engine core.EngineAsset, model core.ModelAsset) *viewState {
 	s := newRegistryState("benchmarks", []core.EngineAsset{engine}, []core.ModelAsset{model})
-	s.speed, s.engine, s.model = &speedWorkspace{sweep: true}, engine.Name, model.Name
+	s.agentBench, s.engine, s.model = &agentBenchWorkspace{sweep: true, context: inferyard.DefaultAgentInteractionTier, agentID: "dima"}, engine.Name, model.Name
 	s.sweepState().mode = sweepModeParams
 	return s
 }
@@ -388,25 +390,38 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 		click(t, t3UI(t, s2.extConnCheckDialog, 1120, 1000), tr("services.ext_check.action.benchmark_anyway"))
 		t3Assert(t, !s2.pendingExclusivityMatchesService(nil) && !s2.pendingExclusivityMatchesService(&otherSvc), "discovered service leaked exclusivity")
 	})
-	t.Run("context_speed_stages_tiers_result_bundles_and_cancel", func(t *testing.T) {
+	t.Run("agent_bench_stages_tiers_drivers_result_and_cancel", func(t *testing.T) {
 		for _, tc := range []struct {
 			state, stage string
 			want         int
-		}{{"failed", "preparing", 1}, {"failed", "binding", 2}, {"failed", "planning", 3}, {"failed", "measuring", 4}, {"failed", "reading", 5}, {"failed", "failed", 0}, {"cancelled", "preparing", 1}} {
-			got := speedFromTask(core.RunTask{TaskId: "cs-" + tc.stage, Kind: "context_speed", State: tc.state, ContextSpeed: &core.ContextSpeedTask{Model: "Qwen4-35B.gguf", Engine: "llama.cpp", Context: 262144, Stage: tc.stage}})
+		}{{"failed", "preparing", 1}, {"failed", "starting_service", 2}, {"failed", "calibrating", 3}, {"failed", "running", 4}, {"failed", "verifying", 5}, {"failed", "failed", 0}, {"cancelled", "preparing", 1}} {
+			got := agentBenchFromTask(core.RunTask{TaskId: "ab-" + tc.stage, Kind: "agent_bench", State: tc.state, AgentBench: &core.AgentBenchTask{Model: "Qwen4-35B.gguf", Engine: "llama.cpp", AgentID: "dima", Context: 204800, Stage: tc.stage}})
 			t3Assert(t, got.stoppedPhase == tc.want, "%s/%s phase=%d want %d", tc.state, tc.stage, got.stoppedPhase, tc.want)
 		}
 		sf := setupFeedbackFixture(t, "benchmarks")
 		sf.ready.CLI.Status = "ok"
-		failedPrep := core.RunTask{TaskId: "cs-prep-fail", Kind: "context_speed", State: "failed", FinishedAt: ptr("2026-12-19T13:52:00Z"), ContextSpeed: &core.ContextSpeedTask{Model: "Qwen4-35B.gguf", Engine: "llama.cpp", Context: 262144, Stage: "preparing"}, Error: &core.ApiError{Code: "cli_blocked", Message: tr("core.context_speed.err.resource_budget_blocked"), Limitations: []string{"insufficient_host_memory"}}}
+		failedPrep := core.RunTask{TaskId: "ab-prep-fail", Kind: "agent_bench", State: "failed", FinishedAt: ptr("2026-12-19T13:52:00Z"), AgentBench: &core.AgentBenchTask{Model: "Qwen4-35B.gguf", Engine: "llama.cpp", AgentID: "dima", Context: 204800, Stage: "preparing"}, Error: &core.ApiError{Code: "agent_driver_unavailable", Message: tr("core.agent_bench.err.driver_unavailable")}}
 		sf.tasks = []core.RunTask{failedPrep}
-		w := sf.ensureSpeedWorkspace()
-		w.selected, w.typeTab, w.typeTabSeen, w.current, sf.benchFlowOpen = true, 1, 1, speedFromTask(failedPrep), true
+		w := sf.ensureAgentBenchWorkspace()
+		w.selected, w.typeTab, w.typeTabSeen, w.current, sf.benchFlowOpen = true, 1, 1, agentBenchFromTask(failedPrep), true
 		ttFail := t3Render(t, sf.view, 1120, 820)
 		t3Assert(t, hasTextContaining(ttFail, "1 / 5") && !hasTextContaining(ttFail, "4 / 5"), "step badge = %v", ttFail.Texts())
+
 		model := t3LlamaModel(262144)
-		s := newRegistryState("benchmarks", []core.EngineAsset{t3LlamaEng}, []core.ModelAsset{model})
-		s.engine, s.model, s.benchFlowOpen, s.task.stage, s.speed = t3LlamaEng.Name, model.Name, true, "prepare_candidate", &speedWorkspace{context: inferyard.ContextSpeed64K}
+		mlxEng := core.EngineAsset{Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Kind: "local_installation", Backend: "metal", Path: "/engines/mlx-lm/installation.json"}
+		s := newRegistryState("benchmarks", []core.EngineAsset{t3LlamaEng, mlxEng}, []core.ModelAsset{model})
+		s.engine, s.model, s.benchFlowOpen, s.task.stage = t3LlamaEng.Name, model.Name, true, "prepare_candidate"
+		s.agentBench = &agentBenchWorkspace{
+			context:       inferyard.DefaultAgentInteractionTier,
+			agentID:       "dima",
+			driversLoaded: true,
+			driversNodeID: core.LocalNodeID,
+			drivers: []inferyard.AgentDriverInfo{
+				{ID: "dima", DisplayName: "dima", Available: true, Version: "0.4.2"},
+				{ID: "codex", DisplayName: "codex", Available: true, Version: "0.9.1"},
+			},
+		}
+		t3Assert(t, s.engineSupportsAgentBench(t3LlamaEng.Name) && s.engineSupportsAgentBench(mlxEng.Name), "both llama.cpp and mlx-lm must support Agent Interaction")
 		s.progress = &inferyard.WorkspaceProgress{NextAction: "prepare_candidate", Bundles: []inferyard.BundleProgress{{Bundle: "zh-core", Phase: "bound_missing"}, {Bundle: "zh-svg-pelican", Phase: "bound_missing"}}}
 		tt := t3Render(t, s.dashboardView, 1120, 960)
 		overlayClickSettle(t, tt, "zh-svg-pelican")
@@ -415,20 +430,120 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 		overlayClickSettle(t, tt, "zh-svg-pelican")
 		t3Assert(t, len(s.checkedBundles()) == 0 && requireRole(t, tt, ui.RoleButton, tr("dashboard.candidate.start")).Disabled, "start should be disabled")
 		requireTexts(t, tt, tr("dashboard.candidate.select_bundle_required"))
-		overlayClickSettle(t, tt, tr("common.context_speed"))
+		overlayClickSettle(t, tt, tr("common.agent_interaction"))
+		requireTexts(t, tt, tr("agent_bench.select.agent_driver"))
+		requireNoTexts(t, tt, tr("dashboard.candidate.reasoning_mode_switch"))
+		overlayClickSettle(t, tt, tr("agent_bench.agent.codex"))
+		t3Assert(t, s.agentBench.agentID == "codex", "agentID = %q", s.agentBench.agentID)
+		overlayClickSettle(t, tt, tr("agent_bench.agent.dima"))
+		t3Assert(t, s.agentBench.agentID == "dima", "agentID = %q", s.agentBench.agentID)
 		for _, tc := range []struct {
-			lbl  string
-			want int
-		}{{"128K", inferyard.ContextSpeed128K}, {"256K", inferyard.ContextSpeed256K}, {"64K", inferyard.ContextSpeed64K}} {
+			lbl       string
+			want      int
+			wantRange string
+		}{
+			{"128K", inferyard.AgentInteractionTier128K, "96K→122K"},
+			{"256K", inferyard.AgentInteractionTier256K, "192K→244K"},
+			{tr("agent_bench.select.tier_200k_default"), inferyard.AgentInteractionTier200K, "128K→192K"},
+		} {
 			overlayClickSettle(t, tt, tc.lbl)
-			t3Assert(t, s.speed.context == tc.want, "tier %s -> %d", tc.lbl, s.speed.context)
+			t3Assert(t, s.agentBench.context == tc.want, "tier %s -> %d", tc.lbl, s.agentBench.context)
+			requireTexts(t, tt, trf("agent_bench.select.spec_summary", "range", tc.wantRange))
 		}
-		sample := speedSample{context: ptr(65536), prompt: ptr(61000), seconds: ptr(18.5), prefill: ptr(3297.3), decode: ptr(42.1)}
-		s.speed.opened = &speedTask{id: "sp-done-1", model: model.Name, engine: t3LlamaEng.Name, context: inferyard.ContextSpeed64K, stage: speedDone, completed: 5, summary: &sample, samples: []speedSample{sample}}
-		ttRes := t3Render(t, s.speedResultView, 1120, 960)
-		requireTexts(t, ttRes, tr("speed.result.card_title"), tr("speed.result.valid_median"), "3297.30", "42.10")
-		overlayClickSettle(t, ttRes, tr("speed.result.samples_fold"))
-		requireRole(t, ttRes, ui.RoleTable, tr("speed.table.samples_label"))
+
+		// Quiet UX when only missing engine/model selection: start button disabled, no warning notice banner.
+		savedModel := s.model
+		s.model = ""
+		t3Notify(s, tt)
+		t3Assert(t, requireRole(t, tt, ui.RoleButton, tr("agent_bench.action.start")).Disabled, "start should be disabled without model")
+		requireNoTexts(t, tt, tr("agent_bench.block.no_model"))
+		s.model = savedModel
+		t3Notify(s, tt)
+
+		res := &agentbench.Result{
+			Kind:             inferyard.AgentInteractionResultKind,
+			ReadState:        agentbench.ReadStateReadable,
+			RunID:            "ab-done-1",
+			Sealed:           true,
+			Suite:            inferyard.AgentInteractionSuiteID,
+			Engine:           &agentbench.EngineInfo{Adapter: "llama-cpp", Release: "unknown"},
+			Agent:            &agentbench.AgentInfo{ID: "dima", Version: "0.4.2"},
+			Scenario:         &agentbench.ScenarioInfo{ID: inferyard.AgentInteractionDefaultScenario, ContextTier: 204800},
+			Metrics: &agentbench.CommunityAgentMetrics{
+				AgentID:                "dima",
+				AgentVersion:           "0.4.2",
+				ScenarioID:             inferyard.AgentInteractionDefaultScenario,
+				ContextTier:            204800,
+				ProtocolMode:           proxy.ProtocolModeNativeChat,
+				CompletionStatus:       agentbench.CompletionStatusCompleted,
+				PrimaryTurns:           6,
+				ColdPrefillTPS:         ptr(3120.5),
+				ColdTTFTS:              ptr(41.2),
+				WarmTTFTP50MS:          ptr(185.0),
+				CacheHitRate:           ptr(0.912),
+				DecodeTPSMedian:        ptr(44.8),
+				ValidToolCallRate:      ptr(1.0),
+				ActualContextMinTokens: ptr(int64(131072)),
+				ActualContextMaxTokens: ptr(int64(200704)),
+				AgentPrefixStability:   ptr(0.945),
+				WallTimeS:              ptr(124.5),
+				ModelTimeS:             ptr(110.2),
+				AgentOverheadS:         ptr(14.3),
+				DecodeCurve: []agentbench.DecodeCurvePoint{
+					{Bucket: "128k-160k", MinTokens: 131072, MaxTokens: 163840, Turns: 3, DecodeTPSMedian: ptr(46.2), WarmTTFTMedianMS: ptr(170.0)},
+					{Bucket: "160k-200k", MinTokens: 163840, MaxTokens: 204800, Turns: 3, DecodeTPSMedian: ptr(42.5), WarmTTFTMedianMS: ptr(205.0)},
+				},
+			},
+			Verification: &agentbench.VerificationResult{
+				Passed:      true,
+				PassedCount: 3,
+				TotalCount:  3,
+				Assertions: []agentbench.AssertionResult{
+					{ID: "bug01_limits_fixed", Passed: true, Message: "config/limits.json sets max_retries=3 and retry_backoff_ms=250"},
+					{ID: "go-test-pass", Passed: true, Message: "all tests passed"},
+				},
+			},
+			Resources: &agentbench.ResourceSummary{PeakRSSBytes: ptr(int64(24 << 30))},
+		}
+		turns := []proxy.TurnRecord{
+			{TurnIndex: 1, Role: proxy.TurnRolePrimary, PromptTokens: ptr(int64(142000)), CachedTokens: ptr(int64(128000)), TTFTMS: ptr(173900.0), ClientDecodeTPS: ptr(44.8), ToolCallsCount: 2, ToolCallsValidJSON: 2},
+			{TurnIndex: 2, Role: proxy.TurnRoleAuxiliary, PromptTokens: ptr(int64(139270)), CachedTokens: ptr(int64(130000)), TTFTMS: ptr(1090.0), ClientDecodeTPS: ptr(45.1)},
+			{TurnIndex: 3, Role: proxy.TurnRoleCompaction, PromptTokens: ptr(int64(98000)), CachedTokens: ptr(int64(80000)), TTFTMS: ptr(870.0), ClientDecodeTPS: ptr(46.0)},
+		}
+
+		// Loading a result whose Engine.Release is "unknown" must never overwrite a known engine label.
+		seedTask := &agentTask{
+			id: "ab-done-1", model: model.Name, engine: t3LlamaEng.Name, selectionEngine: "llama-cpp",
+			agentID: "dima", agentVersion: "0.4.2", context: inferyard.AgentInteractionTier200K, stage: agentDone,
+		}
+		s.loadAgentBenchTaskAsync(seedTask, func() (agentRes, []proxy.TurnRecord, *bmErr) {
+			return *res, turns, nil
+		})
+		t3Assert(t, s.agentBench.opened != nil && s.agentBench.opened.engine == t3LlamaEng.Name, "opened engine = %q", s.agentBench.opened.engine)
+
+		ttRes := t3Render(t, s.agentBenchResultView, 1120, 1200)
+		requireTexts(t, ttRes, tr("agent_bench.kpi.cold_prefill"), "3120.5", "44.8", "3 / 3", "128K-160K", trf("agent_bench.kpi.primary_turns_sub", "count", 6))
+		requireRole(t, ttRes, ui.RoleTable, tr("agent_bench.curve.table_label"))
+		overlayClickSettle(t, ttRes, trf("agent_bench.turns.fold", "count", 3))
+		requireRole(t, ttRes, ui.RoleTable, tr("agent_bench.turns.table_label"))
+		requireTexts(t, ttRes, tr("agent_bench.turns.role.primary"), tr("agent_bench.turns.role.auxiliary"), tr("agent_bench.turns.role.compaction"), "142,000", "139,270", "173.9 s", "1.09 s", "870 ms")
+		overlayClickSettle(t, ttRes, trf("agent_bench.assertions.fold", "passed", 3, "total", 3))
+		requireRole(t, ttRes, ui.RoleTable, tr("agent_bench.assertions.table_label"))
+		requireTexts(t, ttRes, tr("agent_bench.assertion.bug01_limits_fixed"), "go-test-pass")
+
+		// History table column order, metrics summary, and labeled View Results button.
+		s.agentBench.history = []*agentTask{s.agentBench.opened}
+		ttHist := t3Render(t, s.agentBenchHistoryView, 1120, 600)
+		requireTexts(t, ttHist, tr("agent_bench.history.col_metrics"), "3/3 · 44.8 tok/s", tr("agent_bench.action.view_result"))
+
+		// Recent task subtitle must not duplicate agent driver name and must normalize "unknown" engine.
+		recentTk := core.RunTask{
+			TaskId: "ab-recent-1", Kind: "agent_bench", State: "done", FinishedAt: ptr("2026-12-25T02:00:00Z"),
+			AgentBench: &core.AgentBenchTask{DisplayModel: model.Name, Engine: "llama-cpp", DisplayEngine: "unknown", AgentID: "dima", Context: inferyard.AgentInteractionTier200K, Stage: "done"},
+		}
+		_, recentSub := s.benchmarkTaskSubtitleLive(recentTk)
+		t3Assert(t, strings.Contains(recentSub, "llama.cpp") && !strings.Contains(recentSub, "unknown") && !strings.Contains(recentSub, tr("agent_bench.agent.dima")), "recentSub = %q", recentSub)
+
 		s2 := readyState("benchmarks")
 		live := core.RunTask{TaskId: "run-live-1", State: "running", Bundle: ptr("zh-core")}
 		s2.detailID, s2.task.stage, s2.tasks, s2.detail = live.TaskId, "run", []core.RunTask{live}, &core.RunTaskDetail{Task: live}

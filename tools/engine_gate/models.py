@@ -59,7 +59,9 @@ class DriverManifest:
     command_preview_prefix: tuple[str, ...] = ()
     supports_formal_mode: bool = False
     supports_formal_benchmark: bool = False
-    supports_context_speed: bool = False
+    supports_agent_bench: bool = False
+    supports_native_responses_api: bool = False
+    reports_cached_tokens: bool = False
     supports_live_queue: bool = False
     supports_web_ui: bool = False
     web_ui_path_suffix: str = ""
@@ -134,7 +136,9 @@ class DriverManifest:
             command_preview_prefix=_str_tuple("command_preview_prefix"),
             supports_formal_mode=_bool("supports_formal_mode"),
             supports_formal_benchmark=_bool("supports_formal_benchmark"),
-            supports_context_speed=_bool("supports_context_speed"),
+            supports_agent_bench=_bool("supports_agent_bench"),
+            supports_native_responses_api=_bool("supports_native_responses_api"),
+            reports_cached_tokens=_bool("reports_cached_tokens"),
             supports_live_queue=_bool("supports_live_queue"),
             supports_web_ui=_bool("supports_web_ui"),
             web_ui_path_suffix=_str("web_ui_path_suffix"),

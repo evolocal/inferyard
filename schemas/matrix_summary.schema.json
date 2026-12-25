@@ -178,6 +178,25 @@
           "valid_samples": {
             "$ref": "#/$defs/nullable_non_negative_integer"
           },
+          "agent_id": {
+            "$ref": "#/$defs/nullable_non_empty_string"
+          },
+          "scenario_id": {
+            "$ref": "#/$defs/nullable_non_empty_string"
+          },
+          "context_tier": {
+            "$ref": "#/$defs/nullable_non_negative_integer"
+          },
+          "agent_metrics": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "speed_metric": {
             "anyOf": [
               {

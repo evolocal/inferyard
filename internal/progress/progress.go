@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"inferyard/internal/agentbench"
 	"inferyard/internal/analysis"
 	"inferyard/internal/bundles"
 	"inferyard/internal/config"
@@ -488,9 +488,6 @@ func buildBundleState(
 		meta := bundles.EffectiveMetadata(bundleMap, name)
 		result.DisplayName, result.Description = marshalLocalizedMeta(meta["display_name"]), marshalLocalizedMeta(meta["description"])
 	}
-	if bundles.IsContextSpeedBundle(bundleMap, name) {
-		return result, nil, updateContextSpeed(ctx, workspace, &result, bundleVal, bound, resultsRoot, externalResults)
-	}
 	return result, reportRuns, nil
 }
 
@@ -653,6 +650,35 @@ func runRecordFromTrialData(rawPath, resolved string, data *analysis.TrialData, 
 	}, nil
 }
 
+func isAgentInteractionRunDir(dir string) bool {
+	readHeader := func(name string, dst any) bool {
+		p := filepath.Join(dir, name)
+		info, err := os.Stat(p)
+		if err != nil || info.IsDir() || info.Size() > maxPreparationBytes {
+			return false
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return false
+		}
+		return json.Unmarshal(raw, dst) == nil
+	}
+	var manifest struct {
+		Kind string `json:"kind"`
+	}
+	if readHeader("manifest.json", &manifest) && manifest.Kind == agentbench.ManifestKind {
+		return true
+	}
+	var runMeta struct {
+		Suite string `json:"suite"`
+		Kind  string `json:"kind"`
+	}
+	if readHeader("run.json", &runMeta) && (runMeta.Suite == agentbench.SuiteID || runMeta.Kind == agentbench.ManifestKind) {
+		return true
+	}
+	return false
+}
+
 func loadRunRecords(ctx context.Context, workspace, resultsRoot string, wdb *store.WorkspaceDB) ([]runRecord, error) {
 	resultsRoot = cmp.Or(resultsRoot, filepath.Join(workspace, "results"))
 	entries, err := readOptionalDir(resultsRoot, "results root is not a directory")
@@ -666,7 +692,7 @@ func loadRunRecords(ctx context.Context, workspace, resultsRoot string, wdb *sto
 			return nil, err
 		}
 		child := filepath.Join(resultsRoot, entry.Name())
-		if !fileio.IsDir(child) {
+		if !fileio.IsDir(child) || isAgentInteractionRunDir(child) {
 			continue
 		}
 		if runsDir := filepath.Join(child, "runs"); fileio.IsDir(runsDir) {
@@ -806,121 +832,6 @@ func buildResumeCommand(attempt *runRecord, bound map[string]any) (string, strin
 		return "resume", formatCommand("resume", "--from-run", attempt.path), "", nil
 	}
 	return "run", batchCmd, "batch_plan_not_finished", nil
-}
-
-// --- Context-Speed Bundle Progression ---
-
-func scanContextSpeedArtifacts(ctx context.Context, workspace, results, marker string, external bool, planPathFn func(string) string, requireBundle any, onMatch func(string, *config.FrozenPlan) error) error {
-	files, err := artifactPaths(results, marker)
-	if err != nil {
-		return err
-	}
-	for _, mf := range files {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		frozen, err := config.ReadFrozenPlan(planPathFn(mf))
-		if err != nil {
-			return err
-		}
-		if external && !slices.ContainsFunc(mapSlice(frozen.Plan["runtime_bindings"]), func(item map[string]any) bool { return pathInWorkspace(workspace, item["source_directory"]) }) {
-			continue
-		}
-		if ok, err := matchContextSpeedWorkloads(frozen, requireBundle); err != nil {
-			return err
-		} else if ok {
-			if err := onMatch(mf, frozen); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func updateContextSpeed(ctx context.Context, workspace string, result *BundleProgress, bundleVal any, bound map[string]any, resultsRoot string, external bool) error {
-	results := cmp.Or(resultsRoot, filepath.Join(workspace, "results"))
-	setStep := func(phase, action string, cmdParts ...string) error {
-		result.Phase, result.NextAction, result.BlockedReason = phase, action, nil
-		result.NextCommand = optStr(formatCommand(cmdParts...))
-		return nil
-	}
-	var batches []string
-	if err := scanContextSpeedArtifacts(ctx, workspace, results, "batch.json", external,
-		func(bf string) string { return filepath.Join(filepath.Dir(bf), "frozen-plan", "plan.json") }, nil,
-		func(batchFile string, frozen *config.FrozenPlan) error {
-			p := filepath.Dir(batchFile)
-			if hasUnsealedRunDir(filepath.Join(p, "runs")) {
-				batchDoc, err := evidence.ReadJSONObject(batchFile)
-				if err != nil {
-					return err
-				}
-				return evidence.ValidateBatchEnvelope(batchDoc, strVal(frozen.Plan, "plan_sha256"))
-			}
-			csInputs, err := analysis.ReadContextSpeedInputs(ctx, p)
-			if err != nil {
-				return err
-			}
-			for _, item := range csInputs.Workloads {
-				if evidence.ValuesEqual(item.Bundle, bundleVal) {
-					batches = append(batches, p)
-					break
-				}
-			}
-			return nil
-		}); err != nil {
-		return err
-	}
-	if batch, err := latestPath(batches); err != nil {
-		return err
-	} else if batch != "" {
-		return setStep("results_available", "speed_results", "speed-results", "--batch", batch)
-	}
-	if bound != nil {
-		var plans []string
-		if err := scanContextSpeedArtifacts(ctx, workspace, results, "plan.json", external, func(pf string) string { return pf }, bundleVal,
-			func(pf string, _ *config.FrozenPlan) error { plans = append(plans, pf); return nil }); err != nil {
-			return err
-		}
-		if frozenPlan, err := latestPath(plans); err != nil {
-			return err
-		} else if frozenPlan != "" {
-			return setStep("run_missing", "run", "run", "--plan", frozenPlan, "--output-root", newOutput(results, "speed-batch"))
-		}
-		cfgFile, err := requiredPath(bound, "config")
-		if err != nil {
-			return err
-		}
-		return setStep("plan_missing", "freeze_plan", "plan", "--preset", "context-speed", "--config", cfgFile, "--out", newOutput(results, "speed-plan"))
-	}
-	if result.NextAction == "prepare_candidate" && result.NextCommand != nil {
-		result.NextCommand = optStr(*result.NextCommand + ` --profile context-speed --context-size "${INFERYARD_CONTEXT_SIZE:?Choose 65536, 131072 or 262144}"`)
-	}
-	return nil
-}
-
-func matchContextSpeedWorkloads(frozen *config.FrozenPlan, requireBundle any) (bool, error) {
-	for _, wid := range slices.Sorted(maps.Keys(frozen.Workloads)) {
-		item := frozen.Workloads[wid]
-		prof, err := config.ClassifyVerifiedInputs(frozen.Plan, item.Config, item.Bundle)
-		if err != nil {
-			return false, err
-		}
-		if requireBundle == nil && prof != "" {
-			return true, nil
-		}
-		if requireBundle != nil && (prof == "" || !evidence.ValuesEqual(item.Bundle, requireBundle)) {
-			return false, nil
-		}
-	}
-	return requireBundle != nil, nil
-}
-
-func hasUnsealedRunDir(runsDir string) bool {
-	entries, err := os.ReadDir(runsDir)
-	return err == nil && slices.ContainsFunc(entries, func(e os.DirEntry) bool {
-		r := filepath.Join(runsDir, e.Name())
-		return fileio.IsDir(r) && (pathExists(filepath.Join(r, "inputs.json")) || pathExists(filepath.Join(r, "run.json"))) && !pathExists(filepath.Join(r, "manifest.json"))
-	})
 }
 
 // --- IO, Path & Formatting Helpers ---
