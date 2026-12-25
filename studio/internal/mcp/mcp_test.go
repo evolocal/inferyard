@@ -115,6 +115,12 @@ func TestToolCatalogSchemasAndBatchLimits(t *testing.T) {
 	if sw := seen["sweep_start"]; !strings.Contains(sw.Description, "(0, 1]") || !strings.Contains(sw.Description, "0.75") {
 		t.Fatalf("unexpected sweep_start description: %q", sw.Description)
 	}
+	if abProps, _ := seen["agent_bench_start"].InputSchema["properties"].(M); abProps != nil {
+		rmProp, _ := abProps["reasoning_mode"].(M)
+		if enumVals, _ := rmProp["enum"].([]string); len(enumVals) != 1 || enumVals[0] != "off" {
+			t.Fatalf("agent_bench_start reasoning_mode enum = %#v, want [off]", rmProp["enum"])
+		}
+	}
 
 	// Oversized batch -> -32600; canceled context batch -> empty.
 	tooMany := make([]M, maxRPCBatchSize+1)
@@ -492,5 +498,16 @@ func TestCoreToolsPresetsSettingsGuardsAndSweeps(t *testing.T) {
 	}
 	if id, _ := res["id"].(string); id != "" {
 		_ = svc.CancelSweep(id)
+	}
+
+	// agent_bench_start rejects reasoning_mode=on and repeats != 1.
+	if res, isErr := callTool(t, h, "agent_bench_start", M{"model": reg.Models[0].Name, "engine": reg.Engines[0].Name, "agent_id": "dima", "reasoning_mode": "on"}); !isErr || res["code"] != "invalid_request" {
+		t.Fatalf("agent_bench_start reasoning_mode=on want invalid_request, got isErr=%v res=%+v", isErr, res)
+	}
+	if res, isErr := callTool(t, h, "agent_bench_start", M{"model": reg.Models[0].Name, "engine": reg.Engines[0].Name, "agent_id": "dima", "repeats": 2}); !isErr || res["code"] != "invalid_repeats" {
+		t.Fatalf("agent_bench_start repeats=2 want invalid_repeats, got isErr=%v res=%+v", isErr, res)
+	}
+	if res, isErr := callTool(t, h, "agent_bench_start", M{"model": reg.Models[0].Name, "engine": reg.Engines[0].Name, "agent_id": "dima", "repeats": -1}); !isErr || res["code"] != "invalid_repeats" {
+		t.Fatalf("agent_bench_start repeats=-1 want invalid_repeats, got isErr=%v res=%+v", isErr, res)
 	}
 }

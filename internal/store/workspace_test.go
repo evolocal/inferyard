@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-func TestWorkspaceDBLegacyMigrationsV1ToV5(t *testing.T) {
+func TestWorkspaceDBLegacyMigrationsV1ToV4(t *testing.T) {
 	ctx := context.Background()
 
 	// Seed a genuine minimal v1 workspace.db (including legacy diagnostics table and user sweep/model rows).

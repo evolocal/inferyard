@@ -465,3 +465,137 @@ func TestProbeResponsesSupportAndOMLXTimings(t *testing.T) {
 		t.Fatalf("unexpected oMLX timings: %+v", et)
 	}
 }
+
+func TestResponsesSSEBridgeTerminalEvents(t *testing.T) {
+	cases := []struct {
+		name             string
+		ssePayload       string
+		wantEvent        string
+		wantStatus       string
+		wantFinishReason string
+		wantErrCategory  string
+		checkExtra       func(t *testing.T, respObj map[string]any)
+	}{
+		{
+			name:             "finish_reason_length_emits_incomplete",
+			ssePayload:       "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n",
+			wantEvent:        "response.incomplete",
+			wantStatus:       "incomplete",
+			wantFinishReason: "length",
+			checkExtra: func(t *testing.T, respObj map[string]any) {
+				details, ok := respObj["incomplete_details"].(map[string]any)
+				if !ok || details["reason"] != "max_output_tokens" {
+					t.Fatalf("expected incomplete_details.reason=max_output_tokens, got %+v", respObj["incomplete_details"])
+				}
+			},
+		},
+		{
+			name:             "upstream_error_chunk_emits_failed",
+			ssePayload:       "data: {\"error\":{\"type\":\"server_error\",\"message\":\"inference failed\"}}\n\ndata: [DONE]\n\n",
+			wantEvent:        "response.failed",
+			wantStatus:       "failed",
+			wantFinishReason: "failed",
+			wantErrCategory:  "stream_error",
+			checkExtra: func(t *testing.T, respObj map[string]any) {
+				errObj, ok := respObj["error"].(map[string]any)
+				if !ok || errObj["message"] != "inference failed" || errObj["type"] != "server_error" {
+					t.Fatalf("unexpected response.error: %+v", respObj["error"])
+				}
+			},
+		},
+		{
+			name:             "finish_reason_stop_emits_completed",
+			ssePayload:       "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+			wantEvent:        "response.completed",
+			wantStatus:       "completed",
+			wantFinishReason: "stop",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, tc.ssePayload)
+			}))
+			defer upstream.Close()
+
+			srv, err := Start(context.Background(), Config{
+				UpstreamBaseURL:           upstream.URL,
+				ServedModel:               "demo",
+				UpstreamSupportsResponses: boolPtr(false),
+			})
+			if err != nil {
+				t.Fatalf("Start failed: %v", err)
+			}
+			defer srv.Close(context.Background())
+
+			req, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/responses", strings.NewReader(`{"model":"demo","input":"hello","stream":true}`))
+			req.Header.Set("Authorization", "Bearer "+srv.AuthToken())
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+			if err != nil {
+				t.Fatalf("POST /responses failed: %v", err)
+			}
+			raw, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+
+			_, byType := parseResponsesSSEStream(raw)
+			if _, hasCompleted := byType["response.completed"]; hasCompleted != (tc.wantEvent == "response.completed") {
+				t.Fatalf("has response.completed=%v, wantEvent=%s; raw=\n%s", hasCompleted, tc.wantEvent, string(raw))
+			}
+			evObj, ok := byType[tc.wantEvent]
+			if !ok {
+				t.Fatalf("missing terminal event %q; raw=\n%s", tc.wantEvent, string(raw))
+			}
+			respObj, _ := evObj["response"].(map[string]any)
+			if respObj["status"] != tc.wantStatus {
+				t.Fatalf("terminal response status=%v want %q", respObj["status"], tc.wantStatus)
+			}
+			if tc.checkExtra != nil {
+				tc.checkExtra(t, respObj)
+			}
+
+			turns := srv.Turns()
+			if len(turns) != 1 {
+				t.Fatalf("expected 1 turn recorded, got %d", len(turns))
+			}
+			if turns[0].FinishReason == nil || *turns[0].FinishReason != tc.wantFinishReason {
+				t.Fatalf("turn finish_reason=%v want %q", turns[0].FinishReason, tc.wantFinishReason)
+			}
+			gotErrCat := ""
+			if turns[0].ErrorCategory != nil {
+				gotErrCat = *turns[0].ErrorCategory
+			}
+			if gotErrCat != tc.wantErrCategory {
+				t.Fatalf("turn error_category=%q want %q", gotErrCat, tc.wantErrCategory)
+			}
+		})
+	}
+
+	t.Run("mid_stream_read_error_emits_failed", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		go func() {
+			_, _ = io.WriteString(pw, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n")
+			_ = pw.CloseWithError(io.ErrUnexpectedEOF)
+		}()
+		rec := httptest.NewRecorder()
+		obs := newTurnObserver(0, true)
+		_, _, err := bridgeChatStreamToResponsesSSE(rec, pr, "resp_err", "demo", 1700000000, obs, func() int64 { return 1000 })
+		if err == nil {
+			t.Fatal("expected stream read error")
+		}
+		_, byType := parseResponsesSSEStream(rec.Body.Bytes())
+		if _, hasCompleted := byType["response.completed"]; hasCompleted {
+			t.Fatalf("must not emit response.completed on read error: %s", rec.Body.String())
+		}
+		failedEv, ok := byType["response.failed"]
+		if !ok {
+			t.Fatalf("expected response.failed on read error: %s", rec.Body.String())
+		}
+		respObj, _ := failedEv["response"].(map[string]any)
+		if respObj["status"] != "failed" || respObj["error"] == nil {
+			t.Fatalf("unexpected failed response envelope: %+v", respObj)
+		}
+	})
+}

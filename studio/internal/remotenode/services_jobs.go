@@ -2257,12 +2257,21 @@ func validateAgentBenchParams(params map[string]any) (agentBenchSpec, *remote.RP
 		scenarioID, scErr := agentbench.ValidateScenarioID(scenarioRaw)
 		assertRPC(scErr == nil, "", "invalid_scenario")
 
-		reasoningMode := strings.ToLower(cmp.Or(trimField(params, "reasoning_mode"), "off"))
-		assertRPC(reasoningMode == "off" || reasoningMode == "on", "", "invalid_reasoning_mode")
+		reasoningMode := "off"
+		if rawMode, exists := params["reasoning_mode"]; exists && rawMode != nil {
+			modeStr, ok := rawMode.(string)
+			assertRPC(ok, "", "invalid_reasoning_mode")
+			modeStr = strings.ToLower(strings.TrimSpace(modeStr))
+			if modeStr != "" {
+				reasoningMode = modeStr
+			}
+		}
+		assertRPC(reasoningMode == "off", "", "invalid_reasoning_mode")
 
 		repeats := 1
-		if repPtr := extractOptionalInt(params["repeats"]); repPtr != nil && *repPtr > 0 {
-			repeats = *repPtr
+		if rawRep, exists := params["repeats"]; exists && rawRep != nil {
+			repVal, ok := jsonNumberInt(rawRep)
+			assertRPC(ok && (repVal == 0 || repVal == 1), "", "invalid_repeats")
 		}
 		fam := iyengine.CanonicalID(cmp.Or(trimField(params, "engine_family"), pick(instRaw == "", "llama-cpp", "")))
 		if fam != "" {

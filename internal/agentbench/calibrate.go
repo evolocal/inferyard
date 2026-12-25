@@ -20,11 +20,11 @@ const (
 	maxSaneBytesPerToken   = 16.0
 )
 
-// CalibrateTokenizer probes the model tokenizer through the observing proxy to estimate
-// bytes-per-token on a deterministic 4,096-byte mixed code, Chinese, and log payload.
+// CalibrateTokenizer probes the upstream engine directly (bypassing the observing proxy)
+// to estimate bytes-per-token on a deterministic 4,096-byte mixed code, Chinese, and log payload.
 func CalibrateTokenizer(
 	ctx context.Context,
-	proxyBaseURL, authToken, servedModel string,
+	upstreamBaseURL, authToken, servedModel string,
 	client *http.Client,
 ) CalibrationResult {
 	sample := buildCalibrationSample()
@@ -33,9 +33,14 @@ func CalibrateTokenizer(
 		SampleBytes:   len(sample),
 		BytesPerToken: defaultBytesPerToken,
 	}
-	base := strings.TrimRight(strings.TrimSpace(proxyBaseURL), "/")
+	base := strings.TrimRight(strings.TrimSpace(upstreamBaseURL), "/")
 	if base == "" {
 		return res
+	}
+	origin := strings.TrimSuffix(base, "/v1")
+	v1Base := base
+	if !strings.HasSuffix(base, "/v1") {
+		v1Base = base + "/v1"
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -48,19 +53,24 @@ func CalibrateTokenizer(
 				Proxy:       nil,
 				DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 			},
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		}
 	}
 
-	if tokens, ok := probeTokenizeEndpoint(ctx, httpClient, base+"/tokenize", authToken, sample); ok {
-		if bpt, valid := computeBytesPerToken(len(sample), tokens); valid {
-			res.Source = CalibrationSourceTokenize
-			res.SampleTokens = int64Ptr(tokens)
-			res.BytesPerToken = bpt
-			return res
+	for _, tokEndpoint := range []string{origin + "/tokenize", v1Base + "/tokenize"} {
+		if tokens, ok := probeTokenizeEndpoint(ctx, httpClient, tokEndpoint, authToken, sample); ok {
+			if bpt, valid := computeBytesPerToken(len(sample), tokens); valid {
+				res.Source = CalibrationSourceTokenize
+				res.SampleTokens = int64Ptr(tokens)
+				res.BytesPerToken = bpt
+				return res
+			}
 		}
 	}
 
-	if tokens, ok := probeChatCompletionTokens(ctx, httpClient, base+"/chat/completions", authToken, servedModel, sample); ok {
+	if tokens, ok := probeChatCompletionTokens(ctx, httpClient, v1Base+"/chat/completions", authToken, servedModel, sample); ok {
 		if bpt, valid := computeBytesPerToken(len(sample), tokens); valid {
 			res.Source = CalibrationSourceChatProbe
 			res.SampleTokens = int64Ptr(tokens)

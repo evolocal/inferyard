@@ -159,6 +159,18 @@ func TestAgentBenchValidationPersistenceAndHistory(t *testing.T) {
 	if _, err := normalizeAgentBenchRequest(StartAgentBenchRequest{Model: "m1", Engine: "mlx-lm", AgentID: "codex", Context: 65536}); err == nil || err.Code != "context_unsupported" {
 		t.Fatalf("expected context_unsupported for legacy 64K tier, got %+v", err)
 	}
+	if _, err := normalizeAgentBenchRequest(StartAgentBenchRequest{Model: "m1", Engine: "mlx-lm", AgentID: "dima", ReasoningMode: "on"}); err == nil || err.Code != "invalid_reasoning_mode" {
+		t.Fatalf("expected invalid_reasoning_mode for reasoning_mode=on, got %+v", err)
+	}
+	if _, err := normalizeAgentBenchRequest(StartAgentBenchRequest{Model: "m1", Engine: "mlx-lm", AgentID: "dima", ReasoningMode: "auto"}); err == nil || err.Code != "invalid_reasoning_mode" {
+		t.Fatalf("expected invalid_reasoning_mode for unsupported reasoning_mode, got %+v", err)
+	}
+	if _, err := normalizeAgentBenchRequest(StartAgentBenchRequest{Model: "m1", Engine: "mlx-lm", AgentID: "dima", Repeats: 2}); err == nil || err.Code != "invalid_repeats" {
+		t.Fatalf("expected invalid_repeats for repeats=2, got %+v", err)
+	}
+	if _, err := normalizeAgentBenchRequest(StartAgentBenchRequest{Model: "m1", Engine: "mlx-lm", AgentID: "dima", Repeats: -1}); err == nil || err.Code != "invalid_repeats" {
+		t.Fatalf("expected invalid_repeats for repeats=-1, got %+v", err)
+	}
 
 	// Driver detection hook.
 	t.Cleanup(SetTestDetectAgentDrivers(func(context.Context) []agentbench.DriverInfo {

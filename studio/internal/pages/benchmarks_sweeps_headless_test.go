@@ -432,6 +432,7 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 		requireTexts(t, tt, tr("dashboard.candidate.select_bundle_required"))
 		overlayClickSettle(t, tt, tr("common.agent_interaction"))
 		requireTexts(t, tt, tr("agent_bench.select.agent_driver"))
+		requireNoTexts(t, tt, tr("dashboard.candidate.reasoning_mode_switch"))
 		overlayClickSettle(t, tt, tr("agent_bench.agent.codex"))
 		t3Assert(t, s.agentBench.agentID == "codex", "agentID = %q", s.agentBench.agentID)
 		overlayClickSettle(t, tt, tr("agent_bench.agent.dima"))

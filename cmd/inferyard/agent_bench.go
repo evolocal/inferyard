@@ -19,7 +19,7 @@ func init() {
 			"drivers": optCmd("agent-bench drivers", "", handleAgentBenchDrivers),
 			"run": optCmd(
 				"agent-bench run",
-				fmt.Sprintf("agent!{dima|codex} endpoint!%% model!%% context-size:i=%d scenario=%s reasoning-mode{off|on}=off engine-family backend server-pid:i=0 repeats:i=1 out@ timeout-seconds:i=900", agentbench.Tier200K, agentbench.DefaultScenarioID),
+				fmt.Sprintf("agent!{dima|codex} endpoint!%% model!%% context-size:i=%d scenario=%s reasoning-mode{off}=off engine-family backend server-pid:i=0 repeats:i=1 out@ timeout-seconds:i=900", agentbench.Tier200K, agentbench.DefaultScenarioID),
 				handleAgentBenchRun,
 			),
 			"results": optCmd("agent-bench results", "run#%", handleAgentBenchResults),
@@ -54,9 +54,11 @@ func handleAgentBenchRun(a *parsedOpts) int {
 		upstreamSupportsResponses = &v
 	}
 
+	reasoningMode := strings.ToLower(strings.TrimSpace(a.s("reasoning-mode")))
 	if c := checkArgs(cmd,
 		argCheck{!agentbench.ValidContextTier(ctxTier), fmt.Sprintf("unsupported --context-size %d (choose 131072, 204800, or 262144)", ctxTier)},
 		argCheck{scenarioErr != nil, fmt.Sprintf("invalid --scenario: %v", scenarioErr)},
+		argCheck{reasoningMode != "off", "unsupported --reasoning-mode (only 'off' is supported for agent-bench run; the observing proxy does not mutate agent request payloads)"},
 		argCheck{repeats < 1 || repeats > 10, "--repeats must be in 1..10"},
 		argCheck{timeoutSec < 1, "--timeout-seconds must be positive"},
 		argCheck{serverPID < 0, "--server-pid must be non-negative"},
@@ -108,6 +110,9 @@ func handleAgentBenchRun(a *parsedOpts) int {
 		if err != nil {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return emitCancelled(cmd)
+			}
+			if errors.Is(err, agentbench.ErrRunDirOccupied) {
+				return emitBlocked(cmd, "out", err.Error())
 			}
 			lastErr = err
 			continue

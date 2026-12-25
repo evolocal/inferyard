@@ -127,6 +127,10 @@ func (o *turnObserver) observeChatMap(obj map[string]any, nowNS int64, streaming
 	if usage, ok := obj["usage"].(map[string]any); ok {
 		o.observeUsage(usage)
 	}
+	if rawErr, exists := obj["error"]; exists && rawErr != nil {
+		o.finishReason = stringPtr("failed")
+		return
+	}
 	choices, ok := obj["choices"].([]any)
 	if !ok || len(choices) == 0 {
 		return

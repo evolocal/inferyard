@@ -178,7 +178,7 @@ func normalizeAgentBenchRequest(req StartAgentBenchRequest) (StartAgentBenchRequ
 	if req.ReasoningMode == "" {
 		req.ReasoningMode = "off"
 	}
-	if req.Repeats <= 0 {
+	if req.Repeats == 0 {
 		req.Repeats = 1
 	}
 	if req.Model == "" || req.Engine == "" || req.AgentID == "" {
@@ -195,8 +195,11 @@ func normalizeAgentBenchRequest(req StartAgentBenchRequest) (StartAgentBenchRequ
 		return req, Err("invalid_request")
 	}
 	req.Scenario = scenarioID
-	if req.ReasoningMode != "off" && req.ReasoningMode != "on" {
-		return req, Err("invalid_request")
+	if req.ReasoningMode != "off" {
+		return req, &ApiError{Code: "invalid_reasoning_mode", Message: "agent interaction benchmarks only support reasoning_mode=off", Limitations: []string{}}
+	}
+	if req.Repeats != 1 {
+		return req, &ApiError{Code: "invalid_repeats", Message: "agent interaction benchmarks only support repeats=1", Limitations: []string{}}
 	}
 	return req, nil
 }

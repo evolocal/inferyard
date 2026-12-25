@@ -397,9 +397,6 @@ func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 	// Context tier selector: 128K / 200K (Default) / 256K.
 	agentContextTierField(&w.context, spec.maxCtx)
 
-	// Thinking Mode toggle (off / on).
-	s.benchmarkReasoningView()
-
 	spTxt := trf("agent_bench.select.spec_summary", "range", agentContextTierRampRange(w.context))
 	hWrap(rel.Tight, func() { svgGlyph(remixicon.Code, 14, col.FgSecondary); lbPre(spTxt, cs, col.FgSecondary) })
 
@@ -750,7 +747,7 @@ func (s *viewState) startAgentBench() {
 			AgentID:       cmp.Or(w.agentID, "dima"),
 			Context:       w.context,
 			Scenario:      inferyard.AgentInteractionDefaultScenario,
-			ReasoningMode: s.effectiveReasoningMode(),
+			ReasoningMode: "off",
 			Repeats:       1,
 		}
 		set := func(at *agentTask) { s.agentBench.current, s.agentBench.opened, s.benchFlowOpen = at, nil, true }

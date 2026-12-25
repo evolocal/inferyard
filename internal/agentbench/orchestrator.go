@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +22,42 @@ const (
 	defaultRunTimeout          = 20 * time.Minute
 	defaultTelemetryIntervalMS = 500
 )
+
+// ErrRunDirOccupied is returned when opts.RunDir already contains run artifacts.
+var ErrRunDirOccupied = errors.New("run directory already contains run artifacts")
+
+var existingRunArtifacts = []string{
+	"manifest.json",
+	"run.json",
+	"result.json",
+	"turns.jsonl",
+	"agent-events.jsonl",
+	"telemetry.jsonl",
+	"verification.json",
+	"workspace.diff",
+	"workspace",
+}
+
+func checkRunDirAvailable(runDir string) error {
+	info, err := os.Stat(runDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stat run dir: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("agentbench: run directory %q is not a directory", runDir)
+	}
+	for _, name := range existingRunArtifacts {
+		if _, err := os.Lstat(filepath.Join(runDir, name)); err == nil {
+			return fmt.Errorf("agentbench: run directory %q %w (%s); choose an empty directory", runDir, ErrRunDirOccupied, name)
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("stat run artifact %q: %w", name, err)
+		}
+	}
+	return nil
+}
 
 type manifestFileEntry struct {
 	SHA256 string `json:"sha256"`
@@ -85,6 +122,13 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 		return nil, fmt.Errorf("unsupported context tier %d (supported: %d, %d, %d)", contextTier, Tier128K, Tier200K, Tier256K)
 	}
 
+	runDir := strings.TrimSpace(opts.RunDir)
+	if runDir != "" {
+		if err := checkRunDirAvailable(runDir); err != nil {
+			return nil, err
+		}
+	}
+
 	driverInfo := driver.Detect(ctx, opts.AgentBinary)
 	if !driverInfo.Available {
 		return nil, fmt.Errorf("agent driver %q unavailable: %s", driver.ID(), driverInfo.DetectError)
@@ -94,7 +138,6 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	if runID == "" {
 		runID = generateRunID(driver.ID())
 	}
-	runDir := strings.TrimSpace(opts.RunDir)
 	if runDir == "" {
 		dir, mkErr := os.MkdirTemp("", "inferyard-agent-*")
 		if mkErr != nil {
@@ -148,7 +191,7 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	}()
 
 	emitProgress("stage", "calibrating", "Calibrating tokenizer bytes-per-token", nil)
-	cal := CalibrateTokenizer(ctx, proxySrv.BaseURL(), proxySrv.AuthToken(), opts.ServedModel, opts.HTTPClient)
+	cal := CalibrateTokenizer(ctx, opts.UpstreamBaseURL, "", opts.ServedModel, opts.HTTPClient)
 	cal.DriverBaseOverheadBytes = driver.BaseOverheadBytes()
 	cal.SeedPromptBytes = ComputeSeedPromptBytes(effectiveTargetStart, tier.ContextTier, driver.BaseOverheadBytes(), cal.BytesPerToken)
 

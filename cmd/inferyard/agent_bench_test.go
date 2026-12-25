@@ -129,15 +129,24 @@ func TestAgentBenchCLICommandsAndLegacyRemovals(t *testing.T) {
 	drivers, _ := det["drivers"].(S)
 	want(t, len(drivers) >= 2, "expected at least dima & codex in drivers: %+v", drivers)
 
-	// 5. agent-bench run validates unsupported context tier and unknown engine family.
+	// 5. agent-bench run validates unsupported context tier, unknown engine family, reasoning-mode=on, and occupied --out.
 	code, _, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "65536")
 	want(t, code == exitBlocked, "expected exitBlocked for 65536 tier, got %d", code)
 	code, _, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--engine-family", "unknown-eng")
 	want(t, code == exitBlocked, "expected exitBlocked for unknown engine family, got %d", code)
+	code, _, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--reasoning-mode", "on")
+	want(t, code == exitBlocked, "expected exitBlocked for --reasoning-mode on, got %d", code)
 
-	// 6. agent-bench results projects sealed run and fails closed when tampered.
+	// 6. agent-bench results projects sealed run, refuses occupied --out reuse, and fails closed when tampered.
 	runDir := filepath.Join(t.TempDir(), "sealed-run")
 	writeCLIAgentRunFixture(t, runDir)
+	origManifest, err := os.ReadFile(filepath.Join(runDir, "manifest.json"))
+	noErr(t, err)
+	code, _, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--out", runDir)
+	want(t, code == exitBlocked, "expected exitBlocked for occupied --out, got %d", code)
+	afterManifest, err := os.ReadFile(filepath.Join(runDir, "manifest.json"))
+	noErr(t, err)
+	want(t, string(afterManifest) == string(origManifest), "occupied --out manifest.json was modified")
 	code, out, _ = runCLICmd(t, bin, nil, "agent-bench", "results", "--run", runDir)
 	want(t, code == exitOK, "agent-bench results failed: code=%d out=%s", code, out)
 	resEnv := decodeJSONEnv(t, out)

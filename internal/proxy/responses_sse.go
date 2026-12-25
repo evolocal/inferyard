@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -42,8 +43,10 @@ type responsesSSEBridge struct {
 	messageItemID string
 	messageText   strings.Builder
 
-	toolSlots map[int]*bridgeToolSlot
-	outputs   map[int]map[string]any
+	toolSlots    map[int]*bridgeToolSlot
+	outputs      map[int]map[string]any
+	finishReason string
+	upstreamErr  map[string]any
 }
 
 func newResponsesSSEBridge(w http.ResponseWriter, respID, model string, createdAt int64) *responsesSSEBridge {
@@ -93,6 +96,28 @@ func (b *responsesSSEBridge) start() {
 	b.emit("response.in_progress", map[string]any{"response": inProgress})
 }
 
+func normalizeBridgeError(raw any) map[string]any {
+	if v, ok := raw.(map[string]any); ok {
+		out := maps.Clone(v)
+		if _, has := out["message"]; !has {
+			out["message"] = "upstream error"
+		}
+		if _, has := out["code"]; !has {
+			code, _ := out["type"].(string)
+			if code == "" {
+				code = "server_error"
+			}
+			out["code"] = code
+		}
+		return out
+	}
+	msg := strings.TrimSpace(fmt.Sprint(raw))
+	if msg == "" {
+		msg = "upstream error"
+	}
+	return map[string]any{"code": "server_error", "type": "server_error", "message": msg}
+}
+
 func (b *responsesSSEBridge) handleChatSSEData(data string) {
 	trimmed := strings.TrimSpace(data)
 	if trimmed == "" || trimmed == "[DONE]" {
@@ -102,6 +127,10 @@ func (b *responsesSSEBridge) handleChatSSEData(data string) {
 	if !ok {
 		return
 	}
+	if rawErr, exists := obj["error"]; exists && rawErr != nil {
+		b.upstreamErr = normalizeBridgeError(rawErr)
+		return
+	}
 	choices, ok := obj["choices"].([]any)
 	if !ok || len(choices) == 0 {
 		return
@@ -109,6 +138,9 @@ func (b *responsesSSEBridge) handleChatSSEData(data string) {
 	choice, ok := choices[0].(map[string]any)
 	if !ok {
 		return
+	}
+	if fr, ok := choice["finish_reason"].(string); ok && fr != "" {
+		b.finishReason = fr
 	}
 	delta, ok := choice["delta"].(map[string]any)
 	if !ok {
@@ -377,7 +409,31 @@ func (b *responsesSSEBridge) finish(obs *turnObserver) (string, []*observedToolC
 	}
 
 	respObj := buildResponsesObject(b.respID, b.model, b.createdAt, orderedOutputs, obs)
-	b.emit("response.completed", map[string]any{"response": respObj})
+	finishReason := b.finishReason
+	if finishReason == "" && obs != nil && obs.finishReason != nil {
+		finishReason = *obs.finishReason
+	}
+	switch {
+	case b.upstreamErr != nil:
+		respObj["status"] = "failed"
+		delete(respObj, "incomplete_details")
+		respObj["error"] = b.upstreamErr
+		if obs != nil {
+			obs.finishReason = stringPtr("failed")
+		}
+		b.emit("response.failed", map[string]any{"response": respObj})
+		if b.writeErr != nil {
+			return "", nil, b.writeErr
+		}
+		msg, _ := b.upstreamErr["message"].(string)
+		return "", nil, fmt.Errorf("upstream stream error: %s", msg)
+	case finishReason == "length":
+		respObj["status"] = "incomplete"
+		respObj["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
+		b.emit("response.incomplete", map[string]any{"response": respObj})
+	default:
+		b.emit("response.completed", map[string]any{"response": respObj})
+	}
 	return b.messageText.String(), calls, b.writeErr
 }
 
@@ -417,6 +473,14 @@ func bridgeChatStreamToResponsesSSE(
 			break
 		}
 		if readErr != nil {
+			if bridge.upstreamErr == nil {
+				bridge.upstreamErr = map[string]any{
+					"code":    "stream_error",
+					"type":    "server_error",
+					"message": readErr.Error(),
+				}
+			}
+			_, _, _ = bridge.finish(obs)
 			return "", nil, readErr
 		}
 	}

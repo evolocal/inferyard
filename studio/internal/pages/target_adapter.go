@@ -243,7 +243,7 @@ func (v *viewState) startRemoteBenchmark(isAgent bool) {
 				AgentID:       cmp.Or(w.agentID, "dima"),
 				Context:       w.context,
 				Scenario:      inferyard.AgentInteractionDefaultScenario,
-				ReasoningMode: v.effectiveReasoningMode(),
+				ReasoningMode: "off",
 				Repeats:       1,
 			}
 			callIf(fn != nil, func() {

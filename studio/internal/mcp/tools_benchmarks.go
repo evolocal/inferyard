@@ -157,8 +157,8 @@ func benchmarkAndReportTools() []Tool {
 				AgentID       string `json:"agent_id" req:"1" enum:"dima,codex" desc:"Coding-agent CLI driver (dima or codex)."`
 				Context       int    `json:"context" desc:"Target context tier (131072, 204800 default, or 262144)."`
 				Scenario      string `json:"scenario" desc:"Optional scenario ID (default agent-repo-debug-v1)."`
-				ReasoningMode string `json:"reasoning_mode" enum:"off,on" desc:"Optional thinking/reasoning mode (off or on)."`
-				Repeats       int    `json:"repeats" desc:"Optional repeat count (default 1)."`
+				ReasoningMode string `json:"reasoning_mode" enum:"off" desc:"Thinking/reasoning mode (only 'off' is supported; agent-interaction does not override per-request thinking mode)."`
+				Repeats       int    `json:"repeats" desc:"Optional repeat count (only 1 is supported; omit or pass 1)."`
 			}) (any, error) {
 				req := core.StartAgentBenchRequest{
 					Model:         a.Model,
