@@ -73,7 +73,16 @@ class TestSmokeCrossOS(unittest.TestCase):
             self.assertEqual((lin.env["MYGO_LOCALE"], lin.env["GTK_A11Y"]), ("zh-Hans", "atspi"))
 
             self.assertEqual(smoke_common.find_leaked_i18n_keys(["InferYard Studio", "总览", "settings.json", "https://a/nav.benchmarks", "model.gguf"]), ())
-            self.assertEqual(smoke_common.find_leaked_i18n_keys(["nav.benchmarks", "common.state.done", "app.title.dev"]), ("nav.benchmarks", "common.state.done", "app.title.dev"))
+            self.assertEqual(
+                smoke_common.find_leaked_i18n_keys(["nav.benchmarks", "common.state.done", "app.title.dev", "client.action.launch"]),
+                ("nav.benchmarks", "common.state.done", "app.title.dev", "client.action.launch"),
+            )
+            locale_prefixes = {
+                key.split(".", 1)[0]
+                for path in (smoke_common.STUDIO_DIR / "internal" / "l10n" / "locales").glob("*/*.json")
+                for key in json.loads(path.read_text(encoding="utf-8"))
+            }
+            self.assertEqual(smoke_common.I18N_KEY_PREFIXES, frozenset(locale_prefixes))
 
             hh = root / "hh"
             hh.mkdir()

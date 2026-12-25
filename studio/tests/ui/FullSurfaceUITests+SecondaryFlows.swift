@@ -494,7 +494,9 @@ extension FullSurfaceUITests {
 
     private func verifySettingsAndAppUpdate() {
         navigateSidebar("设置")
-        expectTab("通用", timeout: 15)
+        for tab in ["通用", "下载与网络", "桌面与后台", "工作区", "关于"] {
+            expectTab(tab, timeout: 15)
+        }
 
         let accentSwatch = app.radioButtons["深曜靛蓝"].firstMatch
         if poll(timeout: 10.0, condition: { accentSwatch.exists }) {
@@ -504,11 +506,13 @@ extension FullSurfaceUITests {
         _ = selectSegment("大", reveal: true, timeout: 10)
         _ = selectSegment("小", reveal: true, timeout: 10)
 
-        selectTab("下载与网络", timeout: 10)
+        selectTab("下载与网络", timeout: 15)
         _ = selectSegment("Hugging Face", reveal: true, timeout: 10)
         _ = selectSegment("ModelScope", reveal: true, timeout: 10)
+        expectText("Hugging Face 镜像", timeout: 10)
+        expectText("下载代理", timeout: 10)
 
-        selectTab("桌面与后台", timeout: 10)
+        selectTab("桌面与后台", timeout: 15)
         let trayPred = NSPredicate(format: "title == %@ OR label == %@", "最小化到系统托盘", "最小化到系统托盘")
         let traySwitch = app.switches.matching(trayPred).firstMatch
         let trayBox = app.checkBoxes.matching(trayPred).firstMatch
@@ -516,21 +520,24 @@ extension FullSurfaceUITests {
             toggleCheckbox("最小化到系统托盘", timeout: 8)
             toggleCheckbox("最小化到系统托盘", timeout: 8)
         }
+        expectText("软件更新", timeout: 10)
 
-        selectTab("工作区", timeout: 10)
-        if let wsField = optionalInputField(labeled: "工作区目录", timeout: 10) {
-            revealIfNeeded(wsField)
-            wsField.click()
-            sendKey(wsField, .rightArrow, modifierFlags: .command)
-            typeLiteralText(wsField, "-dirty")
-            click(buttonMatching("总览").exists ? "总览" : "报告", timeout: 15)
-            expectExists(buttonMatching("放弃修改并离开"), timeout: 15)
-            click("放弃修改并离开", timeout: 15)
-            wait("Dirty settings leave dialog dismisses", timeout: 10) { !self.buttonMatching("放弃修改并离开").exists }
-            navigateSidebar("设置")
-        }
+        selectTab("工作区", timeout: 15)
+        let wsField = waitForInputField(labeled: "工作区目录", timeout: 10)
+        revealIfNeeded(wsField)
+        wsField.click()
+        sendKey(wsField, .rightArrow, modifierFlags: .command)
+        typeLiteralText(wsField, "-dirty")
+        click(buttonMatching("总览").exists ? "总览" : "报告", timeout: 15)
+        expectExists(buttonMatching("放弃修改并离开"), timeout: 15)
+        click("放弃修改并离开", timeout: 15)
+        wait("Dirty settings leave dialog dismisses", timeout: 10) { !self.buttonMatching("放弃修改并离开").exists }
+        navigateSidebar("设置")
 
-        selectTab("桌面与后台", timeout: 10)
+        selectTab("关于", timeout: 15)
+        expectText("关于 InferYard Studio", timeout: 10)
+
+        selectTab("桌面与后台", timeout: 15)
         if !clickOptionalButton("查看更新", timeout: 5) && !clickOptionalButton("重启更新", timeout: 5) {
             click("检查更新", timeout: 15)
         }

@@ -107,28 +107,24 @@ final class FullSurfaceUITests: StudioUITestCase {
         target.click()
     }
 
-    func verifyManagedServiceConnectivity(label: String, screenshotName: String? = nil, timeout: TimeInterval = 45) {
-        let moreBtn = app.buttons.matching(
-            NSPredicate(format: "title == %@ OR label == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@",
-                        "更多", "更多", "更多 · ", "更多 · ")
-        ).firstMatch
-        waitForHittableStable(moreBtn, description: "Managed service overflow button exists and becomes hittable", requireEnabled: true, reveal: true, timeout: 15)
-        moreBtn.click()
-        clickPopoverMenuItem("调用示例", timeout: 10)
-        expectText("连通性测试", timeout: 10)
-        click("发一条测试请求", timeout: 15)
-        let okLine = descendantStartingWith("HTTP 200 · 延迟 "), replyLine = descendantStartingWith("回复：")
-        wait("Connectivity test on \(label) returns HTTP 200 and non-empty reply", timeout: timeout) {
-            if self.anyTextContains("请求失败：") || self.anyTextContains("HTTP 4") || self.anyTextContains("HTTP 5") {
-                XCTFail("Connectivity test failed on running \(label) service")
-                return true
-            }
-            guard okLine.exists && replyLine.exists else { return false }
-            let raw = replyLine.label.isEmpty ? replyLine.title : replyLine.label
-            return !raw.replacingOccurrences(of: "回复：", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    func verifySidebarRunningServicePopover() {
+        let engineBtn = buttonMatching("引擎 · 运行中")
+        let fallbackBtn = buttonMatching("服务运行中")
+        var trigger = engineBtn
+        wait("Sidebar running service status button is hittable", timeout: 10) {
+            if engineBtn.exists && engineBtn.isEnabled { trigger = engineBtn }
+            else if fallbackBtn.exists && fallbackBtn.isEnabled { trigger = fallbackBtn }
+            else { return false }
+            if !trigger.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return trigger.isHittable
         }
-        if let screenshotName { keepScreenshot(screenshotName) }
-        closeDrawer(closeLabel: "关闭调用示例", markerText: "连通性测试")
+        trigger.click()
+        expectText("运行中的服务（1）", timeout: 10)
+        expectExists(app.buttons["打开服务页"], timeout: 10)
+        sendKey(app, .escape)
+        wait("Sidebar running service popover closes on Escape", timeout: 10) {
+            !self.textExists("运行中的服务（1）")
+        }
     }
 
     func clickFirstMatching(prefix: String, timeout: TimeInterval = 15) {
@@ -217,7 +213,8 @@ final class FullSurfaceUITests: StudioUITestCase {
         expectText("受管服务", timeout: 15)
         expectText("运行服务", timeout: 15)
 
-        verifyManagedServiceConnectivity(label: "fake llama-server", screenshotName: "2-Services-Connectivity", timeout: 45)
+        verifySidebarRunningServicePopover()
+        verifyServiceConnectivity(label: "fake llama-server", screenshotName: "2-Services-Connectivity", timeout: 45)
 
         _ = clickOptionalButton("刷新服务列表", timeout: 5)
         wait("External discovered service appears on Services page", timeout: 25) {
