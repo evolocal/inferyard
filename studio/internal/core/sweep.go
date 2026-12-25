@@ -13,7 +13,6 @@ import (
 	"inferyard/internal/engine"
 	"inferyard/internal/store"
 	"inferyard/internal/tuning"
-	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -1070,7 +1069,7 @@ func (s *Service) CancelSweep(id string) *ApiError {
 }
 func (s *Service) persistSweep(rec *SweepRecord) bool {
 	if err := s.saveSweep(rec); err != nil {
-		log.Printf("sweep %s: save failed: %s", rec.ID, err.Code)
+		coreLog().Error("studio_sweep_save_failed", "sweep_id", rec.ID, "code", err.Code, "error", err)
 		return false
 	}
 	payload := map[string]any{"id": rec.ID, "state": rec.State}
@@ -2685,7 +2684,7 @@ func (s *Service) appendSweepLedger(rec SweepRecord) {
 	_, _ = s.withSweepDB(true, func(ctx context.Context, wdb *store.WorkspaceDB) error {
 		if has, err := wdb.HasTuningLedgerRun(ctx, "sweep", rec.ID); err == nil && !has {
 			if _, err := wdb.AppendTuningLedgerRows(ctx, rows); err != nil {
-				log.Printf("sweep %s: append tuning ledger failed: %v", rec.ID, err)
+				coreLog().Error("studio_sweep_ledger_append_failed", "sweep_id", rec.ID, "error", err)
 			}
 		}
 		return nil

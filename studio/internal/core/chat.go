@@ -192,10 +192,15 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 		return ChatTurnMetrics{}, rErr
 	} else {
 		httpReq.Header = http.Header{"Content-Type": {"application/json"}, "Accept": {"text/event-stream"}}
-		resp, err = cmp.Or(client, &http.Client{}).Do(httpReq)
+		httpClient := client
+		if httpClient == nil {
+			httpClient = newStreamingHTTPClient()
+		}
+		resp, err = httpClient.Do(httpReq)
 	}
 	startedAt := time.Now()
 	if err != nil {
+		coreLog().Warn("studio_chat_transport_failed", "endpoint", endpoint, "model", strings.TrimSpace(req.Model), "error", err)
 		return ChatTurnMetrics{}, err
 	}
 	defer resp.Body.Close()
@@ -203,7 +208,9 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8*1024))
 		var parsed struct{ Error struct{ Message string } }
 		_ = json.Unmarshal(raw, &parsed)
-		return ChatTurnMetrics{}, errors.New(truncateErrorText(cmp.Or(strings.TrimSpace(parsed.Error.Message), strings.TrimSpace(string(raw)), fmt.Sprintf("HTTP %d", resp.StatusCode))))
+		errMsg := truncateErrorText(cmp.Or(strings.TrimSpace(parsed.Error.Message), strings.TrimSpace(string(raw)), fmt.Sprintf("HTTP %d", resp.StatusCode)))
+		coreLog().Warn("studio_chat_http_error", "endpoint", endpoint, "model", strings.TrimSpace(req.Model), "http_status", resp.StatusCode, "error", errMsg)
+		return ChatTurnMetrics{}, errors.New(errMsg)
 	}
 	metrics, splitter, thinkStartedAt := ChatTurnMetrics{}, thinkTagSplitter{}, time.Time{}
 	firstTokenRecorded, sawFinish, isJSON := false, false, strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "application/json")

@@ -34,7 +34,7 @@ func defaultMemAvailableBytes(_ context.Context) (int64, error) {
 	if err != nil {
 		return 0, preflightErr("system_memory_unavailable")
 	}
-	defer f.Close()
+	defer closeReadOnlyFile(f, "/proc/meminfo")
 	for sc := bufio.NewScanner(f); sc.Scan(); {
 		if line := sc.Text(); strings.HasPrefix(line, "MemAvailable:") {
 			if fields := strings.Fields(line); len(fields) >= 2 {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"inferyard/internal/logging"
 )
 
 const (
@@ -59,26 +62,44 @@ func CalibrateTokenizer(
 		}
 	}
 
+	var lastEndpoint string
+	var lastStatus int
+	var lastErr error
 	for _, tokEndpoint := range []string{origin + "/tokenize", v1Base + "/tokenize"} {
-		if tokens, ok := probeTokenizeEndpoint(ctx, httpClient, tokEndpoint, authToken, sample); ok {
+		tokens, status, pErr := probeTokenizeEndpoint(ctx, httpClient, tokEndpoint, authToken, sample)
+		if pErr == nil {
 			if bpt, valid := computeBytesPerToken(len(sample), tokens); valid {
 				res.Source = CalibrationSourceTokenize
 				res.SampleTokens = int64Ptr(tokens)
 				res.BytesPerToken = bpt
 				return res
 			}
+			pErr = fmt.Errorf("out-of-range tokenize count: %d", tokens)
 		}
+		lastEndpoint, lastStatus, lastErr = tokEndpoint, status, pErr
 	}
 
-	if tokens, ok := probeChatCompletionTokens(ctx, httpClient, v1Base+"/chat/completions", authToken, servedModel, sample); ok {
+	chatEndpoint := v1Base + "/chat/completions"
+	if tokens, status, pErr := probeChatCompletionTokens(ctx, httpClient, chatEndpoint, authToken, servedModel, sample); pErr == nil {
 		if bpt, valid := computeBytesPerToken(len(sample), tokens); valid {
 			res.Source = CalibrationSourceChatProbe
 			res.SampleTokens = int64Ptr(tokens)
 			res.BytesPerToken = bpt
 			return res
 		}
+		lastEndpoint, lastStatus, lastErr = chatEndpoint, status, fmt.Errorf("out-of-range prompt_tokens: %d", tokens)
+	} else {
+		lastEndpoint, lastStatus, lastErr = chatEndpoint, status, pErr
 	}
 
+	logging.Component("agentbench").Warn("agentbench_calibration_heuristic_fallback",
+		"upstream", base,
+		"served_model", servedModel,
+		"fallback_bytes_per_token", defaultBytesPerToken,
+		"endpoint", lastEndpoint,
+		"http_status", lastStatus,
+		"error", lastErr,
+	)
 	return res
 }
 
@@ -111,14 +132,14 @@ func probeTokenizeEndpoint(
 	ctx context.Context,
 	client *http.Client,
 	endpoint, authToken, sample string,
-) (int64, bool) {
+) (int64, int, error) {
 	body, err := json.Marshal(map[string]any{"content": sample})
 	if err != nil {
-		return 0, false
+		return 0, 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return 0, false
+		return 0, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if authToken != "" {
@@ -126,33 +147,36 @@ func probeTokenizeEndpoint(
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, false
+		return 0, 0, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		return 0, false
+	if err != nil {
+		return 0, resp.StatusCode, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return 0, resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	var obj map[string]any
-	if json.Unmarshal(raw, &obj) != nil {
-		return 0, false
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return 0, resp.StatusCode, err
 	}
 	if toks, ok := obj["tokens"].([]any); ok && len(toks) > 0 {
-		return int64(len(toks)), true
+		return int64(len(toks)), resp.StatusCode, nil
 	}
 	for _, key := range []string{"count", "token_count", "n_tokens"} {
 		if v, ok := jsonNumberAsInt64(obj[key]); ok && v > 0 {
-			return v, true
+			return v, resp.StatusCode, nil
 		}
 	}
-	return 0, false
+	return 0, resp.StatusCode, fmt.Errorf("missing token count in response")
 }
 
 func probeChatCompletionTokens(
 	ctx context.Context,
 	client *http.Client,
 	endpoint, authToken, servedModel, sample string,
-) (int64, bool) {
+) (int64, int, error) {
 	payload := map[string]any{
 		"model":      servedModel,
 		"max_tokens": 1,
@@ -163,11 +187,11 @@ func probeChatCompletionTokens(
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return 0, false
+		return 0, 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return 0, false
+		return 0, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if authToken != "" {
@@ -175,27 +199,30 @@ func probeChatCompletionTokens(
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, false
+		return 0, 0, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		return 0, false
+	if err != nil {
+		return 0, resp.StatusCode, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return 0, resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	var obj map[string]any
-	if json.Unmarshal(raw, &obj) != nil {
-		return 0, false
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return 0, resp.StatusCode, err
 	}
 	usage, ok := obj["usage"].(map[string]any)
 	if !ok {
-		return 0, false
+		return 0, resp.StatusCode, fmt.Errorf("missing usage object in chat probe response")
 	}
 	for _, key := range []string{"prompt_tokens", "input_tokens"} {
 		if v, ok := jsonNumberAsInt64(usage[key]); ok && v > 0 {
-			return v, true
+			return v, resp.StatusCode, nil
 		}
 	}
-	return 0, false
+	return 0, resp.StatusCode, fmt.Errorf("missing prompt_tokens in chat probe usage")
 }
 
 func computeBytesPerToken(sampleBytes int, tokens int64) (float64, bool) {

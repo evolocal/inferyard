@@ -6,15 +6,41 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
 
+	"inferyard/internal/logging"
 	"inferyard/studio/internal/localnode"
 	"inferyard/studio/internal/remotenode"
 )
+
+func initDaemonLogging(component string, stderr io.Writer) (*slog.Logger, func()) {
+	cfg := logging.FromEnv(component)
+	if stderr != nil {
+		cfg.Writer = stderr
+	}
+	logger, closer, err := logging.New(cfg)
+	if err != nil {
+		fallbackCfg := cfg
+		fallbackCfg.FilePath = ""
+		if fb, fbCloser, fbErr := logging.New(fallbackCfg); fbErr == nil {
+			fb.Warn("daemon_log_file_open_failed", "path", cfg.FilePath, "error", err)
+			logger, closer = fb, fbCloser
+		} else {
+			return logging.Nop(), func() {}
+		}
+	}
+	prev := logging.Default()
+	logging.SetDefault(logger)
+	return logger, func() {
+		logging.SetDefault(prev)
+		_ = closer.Close()
+	}
+}
 
 type hubListFlag struct{ addrs []string }
 
@@ -71,21 +97,35 @@ func runNodeServe(args []string, stdout, stderr io.Writer) int {
 	if lockDir == "" {
 		lockDir = localnode.DefaultHostLockDir()
 	}
-	daemon, err := localnode.Start(localnode.Config{StateDir: resolvedDir, SocketPath: *socketPath, HostLockDir: lockDir})
+	logger, cleanupLog := initDaemonLogging("inferyardd.localnode", stderr)
+	defer cleanupLog()
+	logger.Info("inferyardd_localnode_starting",
+		"version", effectiveVersion(),
+		"state_dir", resolvedDir,
+		"socket_path", localnode.ResolveSocketPath(resolvedDir, *socketPath),
+		"host_lock_dir", lockDir,
+	)
+	daemon, err := localnode.Start(localnode.Config{StateDir: resolvedDir, SocketPath: *socketPath, HostLockDir: lockDir, Logger: logger})
 	if err != nil {
 		if errors.Is(err, localnode.ErrAlreadyRunning) {
+			logger.Warn("inferyardd_localnode_already_running", "state_dir", resolvedDir, "error", err)
 			return failf(stderr, localnode.ExitCodeAlreadyRunning, "%s", err.Error())
 		}
+		logger.Error("inferyardd_localnode_start_failed", "state_dir", resolvedDir, "error", err)
 		return failf(stderr, 1, "start inferyardd: %v", err)
 	}
+	logger.Info("inferyardd_localnode_ready", "pid", os.Getpid(), "socket_path", daemon.SocketPath(), "state_dir", resolvedDir)
 	_ = emitJSON(stdout, stderr, "ready", map[string]any{"ready": true, "pid": os.Getpid(), "socket": daemon.SocketPath(), "state_dir": resolvedDir})
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	<-sigCh
+	sig := <-sigCh
 	signal.Stop(sigCh)
+	logger.Info("inferyardd_localnode_stopping", "signal", sig.String(), "socket_path", daemon.SocketPath())
 	if err := daemon.Close(); err != nil {
+		logger.Error("inferyardd_localnode_close_failed", "socket_path", daemon.SocketPath(), "error", err)
 		return failf(stderr, 1, "close inferyardd: %v", err)
 	}
+	logger.Info("inferyardd_localnode_stopped", "socket_path", daemon.SocketPath())
 	return 0
 }
 
@@ -106,16 +146,26 @@ func runNodeConnect(args []string, stderr io.Writer) int {
 	if err != nil {
 		return failf(stderr, 1, "resolve state dir: %v", err)
 	}
-	agent, err := remotenode.NewAgent(remotenode.AgentOptions{StateDir: resolvedDir, HubAddrs: hubs.addrs, CLIVersion: effectiveVersion()})
+	logger, cleanupLog := initDaemonLogging("inferyardd.remotenode", stderr)
+	defer cleanupLog()
+	logger.Info("inferyardd_remotenode_starting",
+		"version", effectiveVersion(),
+		"state_dir", resolvedDir,
+		"hub_overrides", hubs.addrs,
+	)
+	agent, err := remotenode.NewAgent(remotenode.AgentOptions{StateDir: resolvedDir, HubAddrs: hubs.addrs, CLIVersion: effectiveVersion(), Logger: logger})
 	if err != nil {
+		logger.Error("inferyardd_remotenode_init_failed", "state_dir", resolvedDir, "error", err)
 		return failf(stderr, 1, "init remote node agent: %v", err)
 	}
 	defer func() { _ = agent.Close() }()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := agent.Run(ctx); err != nil {
+		logger.Error("inferyardd_remotenode_failed", "state_dir", resolvedDir, "error", err)
 		return failf(stderr, 1, "remote node agent: %v", err)
 	}
+	logger.Info("inferyardd_remotenode_stopped", "state_dir", resolvedDir)
 	return 0
 }
 

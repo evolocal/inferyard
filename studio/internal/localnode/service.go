@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"inferyard/internal/engine"
 	"inferyard/internal/hostlock"
+	"inferyard/internal/logging"
 	"inferyard/internal/supervisor"
 	"inferyard/internal/supervisor/proctree"
 )
@@ -34,6 +36,7 @@ type (
 		StateDir, SocketPath, HostLockDir, HostLockPath, HostStatePath string
 		ProcessOps                                                     ProcessOps
 		AdoptPollInterval                                              time.Duration
+		Logger                                                         *slog.Logger
 	}
 	managedService struct {
 		rec                   ServiceRecord
@@ -48,6 +51,7 @@ type (
 		graceful             bool
 	}
 	Daemon struct {
+		log                                         *slog.Logger
 		lock                                        *InstanceLock
 		ln                                          net.Listener
 		stateDir, sockPath, hostLockPath, hostState string
@@ -157,8 +161,12 @@ func Start(cfg Config) (*Daemon, error) {
 	if hd := strings.TrimSpace(cfg.HostLockDir); hd != "" {
 		hl, hs = cmp.Or(hl, filepath.Join(hd, hostlock.LockFileName)), cmp.Or(hs, filepath.Join(hd, hostlock.StateFileName))
 	}
+	baseLog := cfg.Logger
+	if baseLog == nil {
+		baseLog = logging.Component("localnode")
+	}
 	d := &Daemon{
-		stateDir: cfg.StateDir, lock: lock, hostLockPath: hl, hostState: hs, adoptPoll: cmp.Or(cfg.AdoptPollInterval, 2*time.Second),
+		log: baseLog, stateDir: cfg.StateDir, lock: lock, hostLockPath: hl, hostState: hs, adoptPoll: cmp.Or(cfg.AdoptPollInterval, 2*time.Second),
 		store: st, ops: cfg.ProcessOps, stopCh: make(chan struct{}), activeClients: map[string]uint64{},
 		services: map[string]*managedService{}, starting: map[string]struct{}{}, conns: map[*connSession]struct{}{},
 	}
@@ -170,10 +178,25 @@ func Start(cfg Config) (*Daemon, error) {
 		_ = lock.Close()
 		return nil, err
 	}
+	d.log = baseLog.With("socket_path", d.sockPath)
+	d.log.Info("localnode_started", "state_dir", cfg.StateDir, "adopted_services", len(d.services))
 	d.wg.Add(2)
 	go d.acceptLoop()
 	go d.adoptLivenessLoop()
 	return d, nil
+}
+
+func (d *Daemon) logger() *slog.Logger {
+	if d != nil && d.log != nil {
+		return d.log
+	}
+	return logging.Component("localnode")
+}
+
+func (d *Daemon) isClosing() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.closing
 }
 
 func (d *Daemon) SocketPath() string { return d.sockPath }
@@ -199,15 +222,28 @@ func (d *Daemon) Close() error {
 	if d.ln != nil {
 		if e := d.ln.Close(); e != nil && !errors.Is(e, net.ErrClosed) {
 			lnErr = e
+			d.logger().Warn("localnode_close_error", "stage", "listener", "error", e)
 		}
 	}
 	for _, c := range conns {
-		_ = c.conn.Close()
+		if e := c.conn.Close(); e != nil && !errors.Is(e, net.ErrClosed) {
+			d.logger().Debug("localnode_close_error", "stage", "conn", "conn_id", c.id, "error", e)
+		}
 	}
 	d.wg.Wait()
 	d.dbUpdateWG.Wait()
-	_ = os.Remove(d.sockPath)
-	return cmp.Or(lnErr, d.store.Close(), d.lock.Close())
+	if rmErr := os.Remove(d.sockPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		d.logger().Warn("localnode_close_error", "stage", "remove_socket", "error", rmErr)
+	}
+	storeErr := d.store.Close()
+	if storeErr != nil {
+		d.logger().Warn("localnode_close_error", "stage", "store", "error", storeErr)
+	}
+	lockErr := d.lock.Close()
+	if lockErr != nil {
+		d.logger().Warn("localnode_close_error", "stage", "lock", "error", lockErr)
+	}
+	return cmp.Or(lnErr, storeErr, lockErr)
 }
 
 func (d *Daemon) acceptLoop() {
@@ -223,6 +259,9 @@ func (d *Daemon) acceptLoop() {
 			}
 			if done {
 				return
+			}
+			if err != nil {
+				d.logger().Warn("localnode_accept_failed", "error", err)
 			}
 			continue
 		}
@@ -246,30 +285,52 @@ func (d *Daemon) serveConn(sess *connSession) {
 		}
 		d.mu.Unlock()
 		if sess.clientID != "" && !sess.graceful && !closing {
-			_, _ = d.handleDisconnect(sess.id, sess.clientID, sess.clientKind, false, true)
+			res, discErr := d.handleDisconnect(sess.id, sess.clientID, sess.clientKind, false, true)
+			if discErr != nil || len(res.FailedServices) > 0 {
+				d.logger().Warn("localnode_disconnect_cleanup_failed",
+					"conn_id", sess.id,
+					"client_id", sess.clientID,
+					"client_kind", sess.clientKind,
+					"failed_services", res.FailedServices,
+					"error", discErr,
+				)
+			}
 		}
 		d.wg.Done()
 	}()
-	for sc := newLineScanner(sess.conn); sc.Scan(); {
+	sc := newLineScanner(sess.conn)
+	for sc.Scan() {
 		var req struct {
 			ID     string          `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params,omitempty"`
 		}
-		if json.Unmarshal(sc.Bytes(), &req) != nil {
+		if uErr := json.Unmarshal(sc.Bytes(), &req); uErr != nil {
+			d.logger().Warn("localnode_ipc_decode_failed",
+				"conn_id", sess.id,
+				"client_id", sess.clientID,
+				"error", uErr,
+			)
 			return
 		}
 		resp := rpcResp{ID: req.ID}
 		if res, err := d.dispatch(sess, req.Method, req.Params); err != nil {
 			resp.Error = err.Error()
 		} else if raw, mErr := json.Marshal(res); mErr != nil {
+			d.logger().Error("localnode_ipc_marshal_failed", "conn_id", sess.id, "client_id", sess.clientID, "method", req.Method, "error", mErr)
 			resp.Error = mErr.Error()
 		} else {
 			resp.OK, resp.Result = true, raw
 		}
-		if writeJSONLine(sess.conn, resp) != nil {
+		if wErr := writeJSONLine(sess.conn, resp); wErr != nil {
+			if !d.isClosing() {
+				d.logger().Warn("localnode_ipc_write_failed", "conn_id", sess.id, "client_id", sess.clientID, "method", req.Method, "error", wErr)
+			}
 			return
 		}
+	}
+	if sErr := sc.Err(); sErr != nil && !d.isClosing() {
+		d.logger().Warn("localnode_ipc_read_failed", "conn_id", sess.id, "client_id", sess.clientID, "error", sErr)
 	}
 }
 
@@ -421,11 +482,22 @@ func (d *Daemon) adoptPersistedServices() error {
 	ctx, cancel := dbCtx()
 	defer cancel()
 	records, err := d.store.ListServices(ctx)
+	if err != nil {
+		d.logger().Error("localnode_adopt_list_failed", "error", err)
+		return err
+	}
 	now := nowRFC3339()
 	for _, rec := range records {
 		if rec.State == ServiceStateRunning || rec.State == ServiceStateIdentityUnverified {
 			if next := d.probeState(rec.PID, rec.StartTicks); next != rec.State {
-				_, _ = d.store.UpdateServiceStateIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, next, now)
+				if _, uErr := d.store.UpdateServiceStateIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, next, now); uErr != nil {
+					d.logger().Warn("localnode_adopt_state_update_failed",
+						"service_id", rec.ServiceID,
+						"pid", rec.PID,
+						"next_state", next,
+						"error", uErr,
+					)
+				}
 				rec.State, rec.UpdatedAt = next, now
 			}
 			if rec.State != ServiceStateExited {
@@ -434,7 +506,7 @@ func (d *Daemon) adoptPersistedServices() error {
 			}
 		}
 	}
-	return err
+	return nil
 }
 
 func (d *Daemon) recordExit(id string, pid, ticks int64, state string, adoptedOnly bool) {
@@ -450,7 +522,9 @@ func (d *Daemon) recordExit(id string, pid, ticks int64, state string, adoptedOn
 	}
 	d.dbUpdateWG.Add(1)
 	d.mu.Unlock()
-	_, _ = d.updateServiceDB(id, pid, ticks, state, ts)
+	if _, uErr := d.updateServiceDB(id, pid, ticks, state, ts); uErr != nil {
+		d.logger().Error("localnode_record_exit_db_failed", "service_id", id, "pid", pid, "state", state, "error", uErr)
+	}
 	d.dbUpdateWG.Done()
 	d.bumpRevision()
 }
@@ -516,7 +590,12 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 		delete(d.starting, p.ServiceID)
 		d.mu.Unlock()
 		if !committed && cmd != nil && cmd.Process != nil {
-			if pid <= 0 || ticks <= 0 || VerifyAndStop(d.ops, pid, ticks, nil) != nil {
+			if pid <= 0 || ticks <= 0 {
+				if kErr := cmd.Process.Kill(); kErr != nil && !errors.Is(kErr, os.ErrProcessDone) {
+					d.logger().Warn("localnode_start_cleanup_failed", "service_id", p.ServiceID, "pid", pid, "error", kErr)
+				}
+			} else if stopErr := VerifyAndStop(d.ops, pid, ticks, nil); stopErr != nil {
+				d.logger().Warn("localnode_start_cleanup_failed", "service_id", p.ServiceID, "pid", pid, "error", stopErr)
 				_ = cmd.Process.Kill()
 			}
 			_ = cmd.Wait()
@@ -529,14 +608,17 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 		iso = d.ops.Isolate
 	}
 	if err := iso(cmd); err != nil {
+		d.logger().Error("localnode_service_start_failed", "stage", "isolate", "service_id", p.ServiceID, "engine", p.Engine, "error", err)
 		return ServiceRecord{}, err
 	}
 	if err := cmd.Start(); err != nil {
+		d.logger().Error("localnode_service_start_failed", "stage", "exec_start", "service_id", p.ServiceID, "engine", p.Engine, "error", err)
 		return ServiceRecord{}, err
 	}
 	pid = int64(cmd.Process.Pid)
 	var err error
 	if ticks, err = d.ops.readTicks(pid); err != nil || ticks <= 0 {
+		d.logger().Error("localnode_service_start_failed", "stage", "read_ticks", "service_id", p.ServiceID, "pid", pid, "error", err)
 		return ServiceRecord{}, fmt.Errorf("read process ticks: %w", err)
 	}
 	now := nowRFC3339()
@@ -546,6 +628,7 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 		Engine: p.Engine, Port: p.Port, LogFile: p.LogFile, ExtraArgs: slices.Clone(p.ExtraArgs), Origin: p.Origin, CreatedAt: now, UpdatedAt: now,
 	}
 	if err = d.store.UpsertService(ctx, rec); err != nil {
+		d.logger().Error("localnode_service_start_failed", "stage", "upsert_db", "service_id", p.ServiceID, "pid", pid, "error", err)
 		return ServiceRecord{}, err
 	}
 	leases := map[string]struct{}{}
@@ -556,15 +639,23 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 	d.mu.Lock()
 	if d.closing {
 		d.mu.Unlock()
-		_, _ = d.updateServiceDB(p.ServiceID, pid, ticks, ServiceStateStopped, nowRFC3339())
+		if _, uErr := d.updateServiceDB(p.ServiceID, pid, ticks, ServiceStateStopped, nowRFC3339()); uErr != nil {
+			d.logger().Warn("localnode_service_closing_db_failed", "service_id", p.ServiceID, "pid", pid, "error", uErr)
+		}
 		d.bumpRevision()
 		return ServiceRecord{}, errors.New("daemon is shutting down")
 	}
 	d.services[p.ServiceID], rec.LeaseHolders, committed = ms, slices.Sorted(maps.Keys(leases)), true
 	d.revision++
 	d.mu.Unlock()
+	d.logger().Info("localnode_service_started", "service_id", p.ServiceID, "pid", pid, "engine", p.Engine, "client_id", clientID)
 	go func() {
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
+		if waitErr != nil {
+			d.logger().Warn("localnode_service_exited", "service_id", p.ServiceID, "pid", pid, "error", waitErr)
+		} else {
+			d.logger().Info("localnode_service_exited", "service_id", p.ServiceID, "pid", pid)
+		}
 		close(ms.reaped)
 		d.recordExit(p.ServiceID, pid, ticks, ServiceStateExited, false)
 	}()
@@ -657,6 +748,7 @@ func (d *Daemon) handleDisconnect(connID uint64, clientID, clientKind string, st
 		if errs[i] == nil {
 			res.StoppedServiceIDs = append(res.StoppedServiceIDs, ms.rec.ServiceID)
 		} else {
+			d.logger().Warn("localnode_disconnect_stop_failed", "client_id", clientID, "service_id", ms.rec.ServiceID, "error", errs[i])
 			if res.FailedServices == nil {
 				res.FailedServices = map[string]string{}
 			}
@@ -670,7 +762,9 @@ func (d *Daemon) handleDisconnect(connID uint64, clientID, clientKind string, st
 		ctx, cancel := dbCtx()
 		res.CancelledJobIDs, err = d.store.CancelQueuedJobsByOwner(ctx, clientID, nowRFC3339())
 		cancel()
-		if err == nil && len(res.CancelledJobIDs) > 0 {
+		if err != nil {
+			d.logger().Warn("localnode_disconnect_cancel_jobs_failed", "client_id", clientID, "error", err)
+		} else if len(res.CancelledJobIDs) > 0 {
 			d.bumpRevision()
 		}
 	}

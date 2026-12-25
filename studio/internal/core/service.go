@@ -8,7 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"inferyard/internal/toml"
+	"fmt"
 	"inferyard/internal/cleanup"
 	"inferyard/internal/clientconnect"
 	"inferyard/internal/contracts/canonicaljson"
@@ -19,15 +19,14 @@ import (
 	"inferyard/internal/platforms"
 	"inferyard/internal/redaction"
 	"inferyard/internal/supervisor/proctree"
+	"inferyard/internal/toml"
 	"inferyard/internal/tuning"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/localnode"
 	"inferyard/studio/internal/remote"
-	"log"
 	"math"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -441,8 +440,14 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	}
 	var settings UserSettings
 	if raw, err := os.ReadFile(o.SettingsPath); err == nil {
-		if json.Unmarshal(raw, &settings) != nil {
-			log.Print("settings: invalid JSON or field types; using defaults")
+		if uErr := json.Unmarshal(raw, &settings); uErr != nil {
+			backupPath, backupErr := backupCorruptSettings(o.SettingsPath, raw)
+			coreLog().Error("studio_settings_load_failed",
+				"path", o.SettingsPath,
+				"error", uErr,
+				"backup_path", backupPath,
+				"backup_error", backupErr,
+			)
 			settings = UserSettings{}
 		}
 	} else if !os.IsNotExist(err) {
@@ -469,7 +474,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		wake:    make(chan struct{}, 1), reportSem: make(chan struct{}, 1),
 	}
 	s.updater, s.engineUpdater = newUpdateManager(s, o.Update), newEngineUpdateManager(s, o.EngineUpdate)
-	s.chat = &chatStore{service: s, hasDB: strings.TrimSpace(o.SettingsPath) != "", client: &http.Client{Transport: &http.Transport{IdleConnTimeout: chatDefaultClientIdle}}}
+	s.chat = &chatStore{service: s, hasDB: strings.TrimSpace(o.SettingsPath) != "", client: newStreamingHTTPClient()}
 	s.reloadExtensions()
 	if s.nodes, err = newNodeManager(s, o.RemoteHub); err != nil {
 		_ = localOwner.disconnect(ctx, false)
@@ -1164,13 +1169,31 @@ func (s *Service) launchDeviceRefresh(withAssets bool) *ApiError {
 		} else if res, err := inspectFn(cachedCtx, platforms.InspectDeviceOptions{ModelsRoots: roots, NoModelsRoots: len(roots) == 0, OnPreliminary: onPrelim, PreScannedModels: preScanned}); isContextCancelled(cachedCtx, err) {
 			devErr = Err("cancelled")
 		} else if err != nil || res == nil {
+			cause := cmp.Or(err, errors.New("nil device check result"))
+			coreLog().Error("studio_device_refresh_failed", "error", cause, "roots_count", len(roots))
 			devErr = Err("internal_error")
+			attachErrorDetail(devErr, cause.Error())
 		} else if res.ExitCode != 0 && res.ExitCode != 2 {
 			devErr = cmp.Or(directExitError(res.ExitCode, res.Limitations, res.Details), Err("cli_error"))
-		} else if raw, err := canonicaljson.MarshalCompact(res.Details); res.Status == "" || res.Completeness == "" || platforms.ValidateDevicePreflightDetails(res.Details) != nil || err != nil {
-			devErr = Err("internal_error")
 		} else {
-			devSnap = raw
+			valErr := platforms.ValidateDevicePreflightDetails(res.Details)
+			raw, marshalErr := canonicaljson.MarshalCompact(res.Details)
+			if res.Status == "" || res.Completeness == "" || valErr != nil || marshalErr != nil {
+				coreLog().Error("studio_device_refresh_invalid",
+					"status", res.Status,
+					"completeness", res.Completeness,
+					"validation_error", valErr,
+					"marshal_error", marshalErr,
+				)
+				devErr = Err("internal_error")
+				if cause := cmp.Or(valErr, marshalErr); cause != nil {
+					attachErrorDetail(devErr, cause.Error())
+				} else {
+					attachErrorDetail(devErr, "incomplete device check response")
+				}
+			} else {
+				devSnap = raw
+			}
 		}
 		s.withLock(func() {
 			if devGen == s.deviceGeneration {
@@ -1671,13 +1694,29 @@ func writeFileAtomicPath(destPath string, payload []byte, dirMode, fileMode os.F
 func writeFileAtomic(dir, destPath string, payload []byte, mode os.FileMode) error {
 	tmp, err := os.CreateTemp(dir, ".inferyard-atomic-*.tmp")
 	if err != nil {
-		return err
+		return fmt.Errorf("atomic write create_temp %s: %w", destPath, err)
 	}
 	tmpPath := tmp.Name()
-	if (mode != 0 && tmp.Chmod(mode) != nil) || func() bool { _, e := tmp.Write(payload); return e != nil }() || tmp.Sync() != nil || tmp.Close() != nil {
-		_ = tmp.Close()
+	fail := func(op string, opErr error, closeFirst bool) error {
+		if closeFirst {
+			_ = tmp.Close()
+		}
 		_ = os.Remove(tmpPath)
-		return os.ErrInvalid
+		return fmt.Errorf("atomic write %s %s: %w", op, destPath, opErr)
+	}
+	if mode != 0 {
+		if err = tmp.Chmod(mode); err != nil {
+			return fail("chmod", err, true)
+		}
+	}
+	if _, err = tmp.Write(payload); err != nil {
+		return fail("write", err, true)
+	}
+	if err = tmp.Sync(); err != nil {
+		return fail("sync", err, true)
+	}
+	if err = tmp.Close(); err != nil {
+		return fail("close", err, false)
 	}
 	for i := range pick(runtime.GOOS == "windows", 6, 1) {
 		if err = os.Rename(tmpPath, destPath); err == nil {
@@ -1688,7 +1727,7 @@ func writeFileAtomic(dir, destPath string, payload []byte, mode os.FileMode) err
 		}
 	}
 	_ = os.Remove(tmpPath)
-	return err
+	return fmt.Errorf("atomic write rename %s: %w", destPath, err)
 }
 func Resolve(root, p string) (string, error) {
 	if root == "" || p == "" || strings.ContainsRune(p, 0) {

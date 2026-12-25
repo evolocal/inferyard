@@ -148,7 +148,7 @@ func NewLoopbackClient(origin string, opts LoopbackClientOptions) (*LoopbackClie
 	if tr == nil {
 		tr = &http.Transport{
 			Proxy:                 nil, // Never inherit HTTP_PROXY / HTTPS_PROXY env vars.
-			DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			ForceAttemptHTTP2:     false,
 			MaxIdleConns:          16,
 			IdleConnTimeout:       90 * time.Second,

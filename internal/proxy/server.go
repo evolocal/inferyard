@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"inferyard/internal/logging"
 )
 
 const (
@@ -140,7 +142,12 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 	}
-	go func() { _ = s.httpServer.Serve(ln) }()
+	listenAddr := ln.Addr().String()
+	go func() {
+		if err := s.httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logging.Component("proxy").Error("http_server_failed", "addr", listenAddr, "error", err)
+		}
+	}()
 	return s, nil
 }
 

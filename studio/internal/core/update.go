@@ -14,7 +14,6 @@ import (
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/l10n"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -287,7 +286,7 @@ func (s *Service) StartBackgroundUpdateCheck() {
 				if err == nil {
 					m.maybeAutoDownload(s.ctx, st, false)
 				} else if !errors.Is(err, context.Canceled) && s.ctx.Err() == nil {
-					log.Printf("update: background check failed: %v", err)
+					coreLog().Warn("studio_update_check_failed", "error", err)
 				}
 				if delay := pick(err != nil && !errors.Is(err, context.Canceled) && m.opts.CheckRetryDelay > 0 && (m.opts.CheckInterval == 0 || m.opts.CheckRetryDelay < m.opts.CheckInterval), m.opts.CheckRetryDelay, m.opts.CheckInterval); delay <= 0 || !sleepContext(s.ctx, delay) {
 					return

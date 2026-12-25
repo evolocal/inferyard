@@ -12,6 +12,7 @@ import (
 	"inferyard/internal/catalog"
 	"inferyard/internal/clientconnect"
 	"inferyard/internal/engines"
+	"inferyard/internal/logging"
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
 	"inferyard/internal/proxy"
@@ -278,6 +279,17 @@ func (s *Service) prepareAdoptedStandaloneService(workspace string, ref engineOw
 	var pr supervisor.HealthProbeResult
 	if owner.Endpoint != "" {
 		pr = supervisor.ProbeHealth(context.Background(), &http.Client{Timeout: 500 * time.Millisecond}, supervisor.HealthProbeOptions{Endpoint: owner.Endpoint, Family: owner.Family, AllowModelsFallback: owner.Local, RequireMLXVLM: ownerUsesMLXVLMServer(owner)})
+		if !pr.Ready {
+			coreLog().Debug("adopted_engine_probe_not_ready",
+				"service_id", owner.ServiceID,
+				"engine", owner.Family,
+				"endpoint", owner.Endpoint,
+				"probe_url", pr.ProbeURL,
+				"http_status", pr.HTTPStatus,
+				"failure_reason", pr.FailureReason,
+				"detail", pr.Detail,
+			)
+		}
 	}
 	st := ownerToEngineState(owner, pickStr(pr.Ready, "running", "starting"), EngineOriginStandalone, owner.ServiceID, logPath, port, true, nil)
 	if pr.Ready && pr.ServedModel != "" {
@@ -1775,7 +1787,12 @@ func StartLocalGateway(svc *Service, opts LocalGatewayOptions) (*LocalGateway, e
 	gw.httpServer = &http.Server{Handler: gw.guardLoopback(mux), ReadHeaderTimeout: localGatewayReadHeaderTimeout, IdleTimeout: localGatewayIdleTimeout}
 	gw.running.Store(true)
 	svc.setLocalGateway(gw, nil)
-	go func() { _ = gw.httpServer.Serve(ln) }()
+	listenAddr := ln.Addr().String()
+	go func() {
+		if err := gw.httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logging.Component("studio.gateway").Error("http_server_failed", "addr", listenAddr, "error", err)
+		}
+	}()
 	return gw, nil
 }
 func (g *LocalGateway) Port() int {

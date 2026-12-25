@@ -28,6 +28,7 @@ import (
 	"inferyard/internal/contracts/schemas"
 	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
+	"inferyard/internal/hostlock"
 	"inferyard/internal/provisioning"
 	"inferyard/internal/redaction"
 )
@@ -94,10 +95,25 @@ func optCmd(cmd, spec string, fn func(*parsedOpts) int) func([]string) int {
 	return optCmdEx(cmd, spec, 0, "", fn)
 }
 func emitIOError(cmd string, err error) int {
-	return emitFailure(cmd, exitError, "error", "io_error", fmt.Sprintf("%s: %v", cmd, err), nil)
+	logCLIFailure(cmd, exitError, "error", "io_error", err)
+	return emitFailure(cmd, exitError, "error", "io_error", fmt.Sprintf("%s: %v", cmd, err), safeCauseDetails("io_error", errString(err)))
 }
 func emitIOFailure(cmd, msg string) int {
-	return emitFailure(cmd, exitError, "error", "io_error", cmp.Or(msg, "local input/output error; check file accessibility"), nil)
+	return emitIOFailureWithErr(cmd, msg, nil)
+}
+func emitIOFailureWithErr(cmd, msg string, err error) int {
+	logCLIFailure(cmd, exitError, "error", "io_error", err)
+	var det any
+	if err != nil {
+		det = safeCauseDetails("io_error", err.Error())
+	}
+	return emitFailure(cmd, exitError, "error", "io_error", cmp.Or(msg, "local input/output error; check file accessibility"), det)
+}
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 func emitCancelled(cmd string) int {
 	return emitFailure(cmd, exitInterrupted, "interrupted", "cancelled", "cancelled", nil)
@@ -172,6 +188,8 @@ func checkArgs(cmd string, cs ...argCheck) int {
 }
 
 func run(args []string) int {
+	cleanupLog := initCLILogging()
+	defer cleanupLog()
 	if len(args) == 0 || isHelpArg(args[0]) || args[0] == "help" {
 		_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)\nusage: inferyard [--version | --versions | --schema <name> | <command> ...]\ncommands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, feedback, plan, probe, run, resume, verify, agent-bench, report, compare, compare-engines, compare-plan, assets, service, serve, tune, model, runtime, engine, ext, matrix, clean, doctor, update, mcp")
 		return exitOK
@@ -481,6 +499,7 @@ func emitCmdError(cmd string, err error, cfg cmdErrCfg) int {
 		auf    *analysis.UnsupportedFormatError
 		ce     *evidence.ContractError // alias of bundles.ContractError
 		pfe    *evidence.PreflightError
+		hl     *hostlock.Error
 		ee     *evidence.EvidenceError
 		aee    *analysis.EvidenceError
 	)
@@ -500,11 +519,15 @@ func emitCmdError(cmd string, err error, cfg cmdErrCfg) int {
 				suf = " (" + c + ")"
 			}
 		}
-		return emitFailure(cmd, code, cmp.Or(map[int]string{exitInterrupted: "interrupted", exitBlocked: "blocked"}[code], "error"),
+		status := cmp.Or(map[int]string{exitInterrupted: "interrupted", exitBlocked: "blocked"}[code], "error")
+		logCLIFailure(cmd, code, status, reason, err)
+		return emitFailure(cmd, code, status,
 			reason, fmt.Sprintf("%s: %s%s", cmp.Or(cfg.label, "preparation failed"), reason, suf), pick[any](pe.Details != nil, pe.Details, nil))
 	case canceled:
+		logCLIFailure(cmd, exitInterrupted, "interrupted", "cancelled", err)
 		return emitCancelled(cmd)
 	case errors.As(err, &uf):
+		logCLIFailure(cmd, exitBlocked, "blocked", "unsupported_format", err)
 		sup := pick[any](cfg.rawIOStderr,
 			pick[any](len(uf.SupportedLabels) > 0, uf.SupportedLabels, pick[any](len(uf.SupportedVersions) > 0, uf.SupportedVersions, []int{})),
 			pick[any](len(uf.SupportedVersions) > 0, uf.SupportedVersions, pick[any](len(uf.SupportedLabels) > 0, uf.SupportedLabels, []int{})))
@@ -512,28 +535,46 @@ func emitCmdError(cmd string, err error, cfg cmdErrCfg) int {
 			pick(cfg.rawIOStderr, fmt.Sprintf("%s: %s", cmd, uf.Error()), "unsupported_format; use the original project for historical data"),
 			map[string]any{"artifact": uf.Artifact, "saved_version": uf.SavedVersion, "supported_versions": sup})
 	case errors.As(err, &auf):
+		logCLIFailure(cmd, exitBlocked, "blocked", "unsupported_format", err)
 		return emitFailure(cmd, exitBlocked, "blocked", "unsupported_format", fmt.Sprintf("%s: %s", cmd, auf.Error()),
 			map[string]any{"artifact": auf.Artifact, "saved_version": auf.Found, "supported_versions": pick[any](auf.Supported != nil, auf.Supported, []any{})})
 	case errors.As(err, &ce):
+		logCLIFailure(cmd, exitBlocked, "blocked", "invalid_input", err)
 		return emitFailure(cmd, exitBlocked, "blocked", "invalid_input", redaction.RedactSensitiveText(ce.Error()),
 			map[string]any{"field": ce.Field, "reason": cmp.Or(redaction.RedactSensitiveText(strings.TrimSpace(ce.Reason)), "invalid_input")})
 	case errors.As(err, &pfe):
 		code := safeReason(cmp.Or(pfe.Code, pfe.Message), "preflight_blocked")
+		logCLIFailure(cmd, exitBlocked, "blocked", code, err)
 		return emitFailure(cmd, exitBlocked, "blocked", code,
-			pick(code == "windows_phase2_live_not_supported", "Windows live experiments are not supported yet", "preflight blocked; verify configuration, identity and service readiness"), nil)
+			pick(code == "windows_phase2_live_not_supported", "Windows live experiments are not supported yet", "preflight blocked; verify configuration, identity and service readiness"),
+			safeCauseDetails(code, cmp.Or(pfe.Message, pfe.Error())))
+	case errors.As(err, &hl):
+		code := safeReason(cmp.Or(hl.Code, hl.Message), "preflight_blocked")
+		logCLIFailure(cmd, exitBlocked, "blocked", code, err)
+		return emitFailure(cmd, exitBlocked, "blocked", code,
+			"preflight blocked; verify configuration, identity and service readiness",
+			safeCauseDetails(code, cmp.Or(hl.Message, hl.Error())))
 	case errors.As(err, &ee):
-		return emitFailure(cmd, exitError, "error", safeReason(cmp.Or(ee.Code, ee.Message), "evidence_error"), "evidence integrity or storage error", nil)
+		code := safeReason(cmp.Or(ee.Code, ee.Message), "evidence_error")
+		logCLIFailure(cmd, exitError, "error", code, err)
+		return emitFailure(cmd, exitError, "error", code, "evidence integrity or storage error",
+			safeCauseDetails(code, cmp.Or(ee.Message, ee.Error())))
 	case errors.As(err, &aee):
-		return emitFailure(cmd, exitError, "error", safeReason(aee.Code, "evidence_error"), "evidence integrity or storage error", nil)
+		code := safeReason(aee.Code, "evidence_error")
+		logCLIFailure(cmd, exitError, "error", code, err)
+		return emitFailure(cmd, exitError, "error", code, "evidence integrity or storage error",
+			safeCauseDetails(code, aee.Error()))
 	case isOSError(err):
 		if cfg.rawIOStderr {
 			return emitIOError(cmd, err)
 		}
-		return emitIOFailure(cmd, pick(cfg.catchOSError && cfg.label != "", cfg.label+": io_error", ""))
+		return emitIOFailureWithErr(cmd, pick(cfg.catchOSError && cfg.label != "", cfg.label+": io_error", ""), err)
 	case cfg.unknownBlocked:
+		logCLIFailure(cmd, exitBlocked, "blocked", "invalid_input", err)
 		return emitBlocked(cmd, cmd, err.Error())
 	default:
 		det := redaction.RedactSensitiveText(strings.TrimSpace(err.Error()))
+		logCLIFailure(cmd, exitError, "error", "tool_internal_error", err)
 		return emitFailure(cmd, exitError, "error", "tool_internal_error", "internal tool error: "+det, map[string]any{"detail": det})
 	}
 }
@@ -550,10 +591,14 @@ func runProvisioned(cmd string, cfg cmdErrCfg, fn func(context.Context) (map[str
 }
 func emitExecStatus(cmd, ioMsg string, ctx context.Context, err error, code int, status, comp string, ev *string, lim []string, det map[string]any, hasExec bool) int {
 	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) || (hasExec && code == exitInterrupted) {
+		logCLIFailure(cmd, exitInterrupted, "interrupted", "cancelled", err)
 		return emitCancelled(cmd)
 	}
 	if err != nil || !hasExec {
-		return emitIOFailure(cmd, ioMsg)
+		return emitIOFailureWithErr(cmd, ioMsg, cmp.Or(err, errors.New("execution produced no result")))
+	}
+	if code != exitOK {
+		logCLIFailure(cmd, code, status, strings.Join(lim, ","), err)
 	}
 	if code == exitError && ioMsg != "" {
 		_, _ = fmt.Fprintln(os.Stderr, ioMsg)

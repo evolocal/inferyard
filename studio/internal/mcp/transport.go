@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"inferyard/internal/logging"
 	"inferyard/studio/internal/core"
 )
 
@@ -182,7 +183,12 @@ func StartLocalServer(svc *core.Service, opts ServerOptions) (*LocalServer, erro
 		_ = ln.Close()
 		return nil, fmt.Errorf("write MCP endpoint record: %w", err)
 	}
-	go func() { _ = srv.httpServer.Serve(ln) }()
+	boundAddr := ln.Addr().String()
+	go func() {
+		if err := srv.httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logging.Component("mcp").Error("http_server_failed", "addr", boundAddr, "error", err)
+		}
+	}()
 	return srv, nil
 }
 
