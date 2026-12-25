@@ -165,9 +165,13 @@ class StudioUITestCase: XCTestCase {
         // Scope strictly to containers whose text identifies a Local Network prompt so unrelated
         // NotificationCenter or CoreServicesUIAgent alerts are never clicked.
         let promptMarkers = ["local network", "devices on your networks", "本地网络", "局域网"]
+        let markerPred = NSCompoundPredicate(orPredicateWithSubpredicates: promptMarkers.map {
+            NSPredicate(format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@ OR value CONTAINS[c] %@", $0, $0, $0)
+        })
         let allowLabels = ["Allow", "允许"]
-        let allLabels = allowLabels + ["Don’t Allow", "Don't Allow", "不允许"]
-        let buttonPred = NSPredicate(format: "title IN %@ OR label IN %@", allLabels, allLabels)
+        let denyLabels = ["Don’t Allow", "Don't Allow", "不允许"]
+        let allowPred = NSPredicate(format: "title IN %@ OR label IN %@", allowLabels, allowLabels)
+        let denyPred = NSPredicate(format: "title IN %@ OR label IN %@", denyLabels, denyLabels)
         let bundleIDs = ["com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent", "com.apple.notificationcenterui"]
         var anyDismissed = false
         for _ in 0..<maxAlerts {
@@ -176,21 +180,19 @@ class StudioUITestCase: XCTestCase {
                 let sys = XCUIApplication(bundleIdentifier: bid)
                 guard sys.state != .notRunning, sys.state != .unknown,
                       sys.windows.firstMatch.exists || sys.dialogs.firstMatch.exists else { continue }
-                let containers = sys.dialogs.allElementsBoundByIndex + sys.windows.allElementsBoundByIndex
+                let containers = (sys.dialogs.firstMatch.exists ? sys.dialogs.allElementsBoundByIndex : [])
+                    + (sys.windows.firstMatch.exists ? sys.windows.allElementsBoundByIndex : [])
                 var targetButton: XCUIElement?
                 var targetScore = -1
                 for container in containers where container.exists {
-                    let isLocalNetworkPrompt = container.staticTexts.allElementsBoundByIndex.contains { st in
-                        guard st.exists else { return false }
-                        let text = [st.label, st.title, st.value as? String ?? ""].joined(separator: "\n").lowercased()
-                        return promptMarkers.contains { text.contains($0) }
-                    }
-                    guard isLocalNetworkPrompt else { continue }
-                    let matches = container.buttons.matching(buttonPred).allElementsBoundByIndex.filter {
-                        $0.exists && $0.frame.width > 1 && $0.frame.height > 1
-                    }
-                    for btn in matches {
-                        let isAllow = allowLabels.contains(btn.title) || allowLabels.contains(btn.label)
+                    // Use .firstMatch.exists (never .allElementsBoundByIndex on a transient container)
+                    // so a system dialog disappearing mid-query returns false instead of throwing XCTest snapshot errors.
+                    guard container.staticTexts.matching(markerPred).firstMatch.exists else { continue }
+                    let allowBtn = container.buttons.matching(allowPred).firstMatch
+                    let denyBtn = container.buttons.matching(denyPred).firstMatch
+                    for (isAllow, btn) in [(true, allowBtn), (false, denyBtn)] where btn.exists {
+                        let f = btn.frame
+                        guard f.width > 1 && f.height > 1 else { continue }
                         // Priority: hittable Allow (3) > hittable other (2) > non-hittable Allow (1) > non-hittable other (0).
                         let score = (btn.isHittable ? 2 : 0) + (isAllow ? 1 : 0)
                         if score > targetScore {
@@ -201,7 +203,7 @@ class StudioUITestCase: XCTestCase {
                     }
                     if targetScore == 3 { break }
                 }
-                guard let target = targetButton else { continue }
+                guard let target = targetButton, target.exists else { continue }
                 if target.isHittable {
                     target.click()
                 } else {
@@ -353,6 +355,10 @@ class StudioUITestCase: XCTestCase {
             closeBtn.click()
         } else {
             sendKey(app, .escape)
+            if !poll(timeout: 1.0, condition: { !self.textExists(markerText) }) {
+                // First Escape can be consumed by an open hover tooltip (layerEscape runs before shortcutFor).
+                sendKey(app, .escape)
+            }
         }
         wait("Drawer closes (\(markerText))", timeout: 10) { !self.textExists(markerText) }
         waitForElementFrameToSettle(contentScrollView, timeout: 1.5)

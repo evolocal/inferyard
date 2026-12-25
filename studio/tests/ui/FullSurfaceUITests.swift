@@ -293,7 +293,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         if poll(timeout: 8.0, condition: { compareBtn.exists }) {
             click("比较引擎 · \(Self.smallModelName)", timeout: 10)
             expectText("比较引擎", timeout: 10)
-            closeDrawer(closeLabel: "关闭", markerText: "比较引擎")
+            closeDrawer(closeLabel: "关闭比较引擎", markerText: "比较引擎")
         }
 
         let moreLabel = "更多 · \(Self.smallModelName)"
