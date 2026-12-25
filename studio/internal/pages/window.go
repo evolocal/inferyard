@@ -117,6 +117,7 @@ type navigationViewState struct {
 	modelsReturn                                                                                        *modelsReturnTarget
 }
 type servicesViewState struct {
+	servicesTab                                                                                                                          int
 	engineState                                                                                                                          core.EngineState
 	managedServices                                                                                                                      []core.EngineState
 	serveSupported, serveProbing, discovering, discoveryLoaded, dismissingAllNotices, probingReuse, stoppingForHandoff, processesLoading bool
@@ -446,6 +447,9 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 		},
 	}
 	s.loadSidebarPrefs()
+	if raw := strings.TrimPrefix(strings.TrimSpace(page), "/"); raw == "clients" || raw == "apps" {
+		s.selected, s.servicesTab = "services", servicesTabClients
+	}
 	emitIf(service != nil, func() { s.bindNodeReadAPI(service) })
 	return s, title, initTray
 }
@@ -576,7 +580,7 @@ func (s *viewState) handleEventBusWake(ctx context.Context, cursor uint64) (uint
 // --- Async Work & Task Selection ---
 
 var canonicalPageMap = map[string]string{
-	"overview": "overview", "chat": "chat", "services": "services", "clients": "clients", "apps": "clients", "models": "models", "engines": "engines",
+	"overview": "overview", "chat": "chat", "services": "services", "models": "models", "engines": "engines",
 	"benchmarks": "benchmarks", "optimize": "optimize", "reports": "reports", "leaderboard": "leaderboard", "space": "space", "settings": "settings",
 	"me": "space", "dashboard": "benchmarks", "library": "models", "downloads": "models",
 }
@@ -855,6 +859,8 @@ func terminal(state string) bool { return state == "done" || state == "failed" |
 func (s *viewState) pageScroll() *ui.ScrollState {
 	key := canonicalPageID(s.selected)
 	switch key {
+	case "services":
+		emitIf(s.servicesTab == servicesTabClients, func() { key = "services/clients" })
 	case "models":
 		key = pick(s.modelsTab == modelsTabInstalled, "models/installed", pick(s.modelsTab == modelsTabDownloadable, "models/downloadable", key))
 	case "benchmarks":
@@ -981,7 +987,7 @@ func (s *viewState) renderContentView(withRecede bool) {
 						return
 					}
 					pageViews := map[string]func(){
-						"services": s.servicesView, "clients": s.clientsPageView, "models": s.modelsPageView, "engines": s.enginesPageView,
+						"services": s.servicesView, "models": s.modelsPageView, "engines": s.enginesPageView,
 						"optimize": s.optimizeView, "reports": s.reportsView, "leaderboard": s.leaderboardView, "space": s.spaceView, "settings": s.settingsView,
 					}
 					if fn := pageViews[page]; fn != nil {
@@ -1432,7 +1438,7 @@ func (s *viewState) engineVerifyVisible() bool {
 	switch canonicalPageID(s.selected) {
 	case "overview", "models", "engines", "optimize":
 		return true
-	case "services", "clients":
+	case "services":
 		return s.serviceParams.open || s.standalone.drawerOpen || hasUnverifiedLocalEngine(s.registry, s.checks)
 	case "benchmarks":
 		return s.task.stage == "prepare_candidate" || (s.progress != nil && !s.progress.DefaultScopeComplete &&
@@ -1574,7 +1580,7 @@ func (s *viewState) applyRefreshNodeAndProgress(b refreshBatch, mask refreshMask
 	s.applyEnvironmentState(b.envState)
 }
 func (s *viewState) pageNeedsDiscovery() bool {
-	return slices.Contains([]string{"services", "clients", "benchmarks", "chat", "models", "engines"}, canonicalPageID(s.selected))
+	return slices.Contains([]string{"services", "benchmarks", "chat", "models", "engines"}, canonicalPageID(s.selected))
 }
 func (s *viewState) syncDiscoveryForReadyCLI(ready core.Readiness) {
 	emitIf(emptyText(ready.CLI.Path)+"|"+emptyText(ready.CLI.Version)+"|"+ready.CLI.Status != s.discoveryCLI, func() {

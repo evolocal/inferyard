@@ -55,8 +55,8 @@ func TestMagpieConnectUpdatesOnReturnHeadless(t *testing.T) {
 	f := newClientsFixture(t)
 	link := core.MagpieImportDeepLink(clientsTestGateway)
 	f.magpie.ProviderConfigured = false
-	click(t, f.tt, tr("services.clients.connect"))
-	f.drain(t, "jump to clients page")
+	click(t, f.tt, tr("services.tab.clients"))
+	f.drain(t, "switch to clients tab")
 	overlayClickSettle(t, f.tt, trf("services.clients.action.details_for", "client", "Magpie"))
 	requireTexts(t, f.tt, tr("services.magpie.status.needs_connect"), tr("services.magpie.purpose"), tr("services.magpie.text.connect"))
 	requireNoTexts(t, f.tt, clientsTestGateway)
@@ -90,8 +90,8 @@ func TestMagpieAdvancedCopyHeadless(t *testing.T) {
 	f := newClientsFixture(t)
 	f.magpie.ProviderURLMatches = false
 	f.focus(t, "initial check")
-	click(t, f.tt, tr("services.clients.repair"))
-	f.drain(t, "open clients page")
+	click(t, f.tt, tr("services.tab.clients"))
+	f.drain(t, "open clients tab")
 	overlayClickSettle(t, f.tt, trf("services.clients.action.details_for", "client", "Magpie"))
 	requireTexts(t, f.tt, tr("services.magpie.text.update"), tr("services.magpie.action.update"))
 	overlayClickSettle(t, f.tt, tr("services.clients.advanced"))
@@ -104,8 +104,8 @@ func TestMagpiePluginNeverOffersImportHeadless(t *testing.T) {
 	f := newClientsFixture(t)
 	f.magpie = core.MagpieStatus{Installed: true, Running: true, ViaPlugin: true, PluginSignedIn: true, ShownModels: []string{"qwen3-8b"}, ProviderConfigured: true, ProviderEnabled: true, GatewayBaseURL: clientsTestGateway}
 	f.focus(t, "plugin check")
-	click(t, f.tt, trf("services.clients.connected_count", "count", 1))
-	f.drain(t, "clients page")
+	click(t, f.tt, trf("services.tab.clients_count", "count", 1))
+	f.drain(t, "clients tab")
 	overlayClickSettle(t, f.tt, trf("services.clients.action.details_for", "client", "Magpie"))
 	requireTexts(t, f.tt, tr("services.magpie.status.ready"), trf("services.magpie.text.plugin_ready", "models", "qwen3-8b"))
 	requireNoTexts(t, f.tt, tr("services.clients.advanced"), tr("services.magpie.action.update"), tr("services.magpie.action.connect"))
@@ -120,8 +120,8 @@ func TestMagpiePluginModelSwitchHeadless(t *testing.T) {
 	f := newClientsFixture(t)
 	f.magpie = core.MagpieStatus{Installed: true, Running: true, ViaPlugin: true, PluginSignedIn: true, ShownModels: []string{"smollm2"}, LaunchCommand: []string{"open", "/Applications/Magpie.app"}, ProviderConfigured: true, ProviderEnabled: true}
 	f.focus(t, "another model is running than Magpie lists")
-	click(t, f.tt, tr("services.clients.repair"))
-	f.drain(t, "clients page")
+	click(t, f.tt, tr("services.tab.clients"))
+	f.drain(t, "clients tab")
 	overlayClickSettle(t, f.tt, trf("services.clients.action.details_for", "client", "Magpie"))
 	stopped := trf("services.magpie.stopped_models", "models", "smollm2")
 	requireTexts(t, f.tt, tr("services.magpie.status.models_outdated"), trf("services.magpie.text.plugin_stale", "models", "qwen3-8b"), stopped)
@@ -154,9 +154,9 @@ func TestMagpieNotRunningAndDisabledOpenAppHeadless(t *testing.T) {
 	}
 	f.magpie.Running = false
 	f.focus(t, "added, Magpie closed")
-	requireNoTexts(t, f.tt, trf("services.clients.connected_count", "count", 1))
-	click(t, f.tt, tr("services.clients.repair"))
-	f.drain(t, "clients page")
+	requireNoTexts(t, f.tt, trf("services.tab.clients_count", "count", 1))
+	click(t, f.tt, tr("services.tab.clients"))
+	f.drain(t, "clients tab")
 	overlayClickSettle(t, f.tt, trf("services.clients.action.details_for", "client", "Magpie"))
 	requireTexts(t, f.tt, tr("services.magpie.text.not_running"))
 	command := f.magpie.LaunchCommand
@@ -221,7 +221,7 @@ func TestMagpieDrawerChecksOnOtherPagesHeadless(t *testing.T) {
 func TestMagpieMissingAndNoModelHeadless(t *testing.T) {
 	f := newClientsFixture(t)
 	f.magpie = core.MagpieStatus{GatewayBaseURL: clientsTestGateway}
-	click(t, f.tt, tr("services.clients.connect"))
+	click(t, f.tt, tr("services.tab.clients"))
 	f.drain(t, "missing")
 	overlayClickSettle(t, f.tt, trf("services.clients.action.details_for", "client", "Magpie"))
 	requireTexts(t, f.tt, tr("services.magpie.purpose"), tr("services.magpie.text.missing"))
@@ -245,9 +245,9 @@ func TestMagpieDrawerEntryHeadless(t *testing.T) {
 	f.s.openServiceUsageDrawer("http://127.0.0.1:8080", "Qwen3-8B-Q4.gguf", "llama.cpp · Metal")
 	settleFrames(f.tt)
 	requireTexts(t, f.tt, tr("services.clients.drawer.title"), tr("services.clients.drawer.desc"))
-	f.s.startClientsConnect()
-	f.drain(t, "navigate from usage drawer to clients page")
-	t1Must(t, f.s.selected == "clients" && !f.s.serviceUsage.open, "selected=%q usageOpen=%v", f.s.selected, f.s.serviceUsage.open)
+	click(t, f.tt, trf("services.clients.connected_count", "count", 1))
+	f.drain(t, "navigate from usage drawer to clients tab")
+	t1Must(t, f.s.selected == "services" && f.s.servicesTab == servicesTabClients && !f.s.serviceUsage.open, "selected=%q tab=%d usageOpen=%v", f.s.selected, f.s.servicesTab, f.s.serviceUsage.open)
 	f.s.openExternalServiceUsageDrawer("http://127.0.0.1:11434", "qwen3:8b", "Ollama")
 	settleFrames(f.tt)
 	requireNoTexts(t, f.tt, tr("services.clients.drawer.title"))

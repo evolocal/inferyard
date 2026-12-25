@@ -150,6 +150,15 @@ func (s *viewState) connectedClientsCount() int {
 	return count
 }
 
+func (s *viewState) clientsTabLabel() string {
+	if s.clients.checked {
+		if n := s.connectedClientsCount(); n > 0 {
+			return trf("services.tab.clients_count", "count", n)
+		}
+	}
+	return tr("services.tab.clients")
+}
+
 // anyClientUsesGateway reports whether any detected local client depends on Studio's local gateway.
 func (s *viewState) anyClientUsesGateway() bool {
 	return slices.ContainsFunc(s.clients.statuses, func(cs core.ClientStatus) bool { return cs.UsesGateway })
@@ -194,11 +203,12 @@ func (s *viewState) detailClientStatus() (core.ClientStatus, bool) {
 	return core.ClientStatus{}, false
 }
 
-// startClientsConnect jumps straight to the dedicated Clients page and refreshes detection.
+// startClientsConnect jumps straight to the Clients tab inside Services and refreshes detection.
 func (s *viewState) startClientsConnect() {
 	s.serviceUsage.open = false
 	s.clients.clearError()
-	s.navigateTo("clients", "")
+	s.servicesTab = servicesTabClients
+	s.navigateTo("services", "")
 	s.probeClientsStatus(false)
 }
 
@@ -234,7 +244,7 @@ func (s *viewState) probeClientsStatus(force bool) {
 
 // refreshVisibleClientsStatus re-checks quietly when client connection state is on screen.
 func (s *viewState) refreshVisibleClientsStatus() {
-	visible := s.selected == "services" || s.selected == "clients" || s.serviceUsage.open || s.clients.detailOpen
+	visible := s.selected == "services" || s.serviceUsage.open || s.clients.detailOpen
 	if visible && !s.isHeadlessView() && (s.service != nil || s.detectClientsFn != nil) {
 		if s.gatewayStatusFn == nil && s.service != nil {
 			s.setGatewayStatus(s.service.GatewayStatus())

@@ -122,22 +122,6 @@ func clientActionBtn(variant design.ButtonVariant, icon func() *ui.SVG, visibleL
 	return b
 }
 
-func (s *viewState) clientsPageHeader() pageHeaderSpec {
-	noRoutes := len(s.gatewayStatusSnapshot().Routes) == 0
-	return pageHeaderSpec{
-		title: tr("nav.clients"),
-		actions: func() {
-			headerRefreshIconButton(tr("services.clients.action.recheck"), s.clients.detecting).
-				Key("clients-recheck").
-				Disabled(s.clients.detecting || s.clients.anyBusy()).
-				OnClick(s.act(s.recheckClients))
-			if noRoutes {
-				s.headerStartModelButton(false)
-			}
-		},
-	}
-}
-
 func (s *viewState) clientsPageView() {
 	t := design.TokensOf()
 	g, c := t.Space.Rel, t.Color

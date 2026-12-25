@@ -96,5 +96,8 @@
   "services.clients.toast.website_failed": "打开 {client} 页面失败",
   "services.clients.toast.website_opened": "已打开 {client} 页面",
   "services.gateway.action.set_current": "设为 current",
-  "services.gateway.badge.current": "current"
+  "services.gateway.badge.current": "current",
+  "services.tab.clients": "客户端",
+  "services.tab.clients_count": "客户端 ({count})",
+  "services.tab.services": "模型服务"
 }

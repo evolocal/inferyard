@@ -67,13 +67,12 @@ type navItem struct {
 var (
 	navigation = []navItem{
 		{"overview", "nav.overview", remixicon.Star}, {"services", "nav.services", remixicon.Server},
-		{"clients", "nav.clients", remixicon.Link}, {"models", "nav.models", remixicon.Box},
-		{"engines", "nav.engines", remixicon.Cpu},
+		{"models", "nav.models", remixicon.Box}, {"engines", "nav.engines", remixicon.Cpu},
 		{"benchmarks", "nav.benchmarks", remixicon.Play}, {"optimize", "nav.optimize", remixicon.SlidersHorizontal},
 		{"reports", "nav.reports", remixicon.FileText}, {"leaderboard", "shell.nav.leaderboard", remixicon.Globe},
 	}
-	inferenceNavigation = navigation[:5]
-	benchmarkNavigation = navigation[5:]
+	inferenceNavigation = navigation[:4]
+	benchmarkNavigation = navigation[4:]
 )
 
 // --- Workspace Mode & Navigation ---
@@ -109,7 +108,7 @@ func (s *viewState) switchWorkspace(ws string) {
 		target = pick(slices.Contains([]string{"benchmarks", "optimize", "reports", "leaderboard"}, p), p, "benchmarks")
 	} else if p := canonicalPageID(s.lastInferencePage); p == "chat" {
 		target = pick(s.hasRunningChatTargets(), p, "overview")
-	} else if slices.Contains([]string{"overview", "services", "clients", "models", "engines"}, p) {
+	} else if slices.Contains([]string{"overview", "services", "models", "engines"}, p) {
 		target = p
 	}
 	s.selectPage(target)
@@ -125,10 +124,6 @@ func (s *viewState) sidebarNavCount(id string) (string, bool) {
 	switch id {
 	case "services":
 		n, live = len(s.activeManagedServices()), true
-	case "clients":
-		if s.clients.checked {
-			n = s.connectedClientsCount()
-		}
 	case "models":
 		n = len(s.activeRegistry().Models)
 	case "engines":
@@ -235,6 +230,9 @@ func (s *viewState) resolvePageRedirect(page string) string {
 		return "models"
 	case "downloads":
 		return pick(s.downloadsUI != nil && s.downloadsUI.activeTab == 0, "engines", "models")
+	case "clients", "apps":
+		s.servicesTab = servicesTabClients
+		return "services"
 	case "device":
 		s.openOverviewHardwareDetails()
 		return "overview"
@@ -314,9 +312,8 @@ func (s *viewState) resetActivePage(resolved string) {
 		emitIf(s.openedReport != nil, func() { s.closeOpenedReport(); s.reportsTab = reportsTabList })
 		clearSpeedAndReport()
 	case "services":
+		s.servicesTab, s.clients.detailOpen = servicesTabServices, false
 		s.serviceParams.open, s.serviceUsage.open, s.extCheckDialog.open = false, false, false
-	case "clients":
-		s.clients.detailOpen = false
 	case "chat":
 		s.chat.historyOpen, s.chat.paramsOpen, s.chat.autoFollow = false, false, true
 		return
@@ -578,7 +575,8 @@ func (s *viewState) resetWorkspace() {
 	s.reportDialogOpen, s.reportDiscardConfirm, s.resumeDiscardConfirm, s.settingsLeaveConfirm, s.pendingNavAction = false, false, false, false, nil
 	s.clearModelsReturn()
 	s.installedFocusModel, s.installedFocusScroll = "", false
-	s.benchmarksTab, s.reportsTab, s.settingsTab = benchmarksTabTasks, reportsTabList, settingsTabGeneral
+	s.servicesTab, s.benchmarksTab, s.reportsTab, s.settingsTab = servicesTabServices, benchmarksTabTasks, reportsTabList, settingsTabGeneral
+	s.clients.detailOpen = false
 	s.restoreOrDefaultModelsTab()
 	s.historyQuery, s.historyStatusFilter, s.historyDetailPath = "", "", ""
 	s.reportsUI, s.reports, s.reportsError, s.nodes.unifiedReports, s.nodes.reportsLoaded = reportsListUIState{}, nil, nil, nil, false
@@ -800,7 +798,7 @@ func (s *viewState) activePageHeader() pageHeaderSpec {
 		"chat": func() pageHeaderSpec {
 			return pick(s.hasRunningChatTargets(), s.chatPageHeader, s.servicesPageHeader)()
 		},
-		"services": s.servicesPageHeader, "clients": s.clientsPageHeader, "models": func() pageHeaderSpec { return s.assetPageHeader("nav.models") },
+		"services": s.servicesPageHeader, "models": func() pageHeaderSpec { return s.assetPageHeader("nav.models") },
 		"engines": func() pageHeaderSpec { return s.assetPageHeader("nav.engines") }, "benchmarks": s.benchmarksPageHeader,
 		"optimize": s.optimizePageHeader, "reports": s.reportsPageHeader, "leaderboard": s.leaderboardPageHeader, "space": s.spacePageHeader,
 		"settings": func() pageHeaderSpec { return pageHeaderSpec{title: tr("nav.settings")} },
@@ -823,7 +821,19 @@ func (s *viewState) headerStartModelButton(isRemote bool) {
 }
 func (s *viewState) servicesPageHeader() pageHeaderSpec {
 	isRemote := s.remoteView()
-	return pageHeaderSpec{title: tr("nav.services"), badges: pick[func()](isRemote, s.remoteNodeHeaderBadges(s.activeNode()), nil), actions: func() { s.headerStartModelButton(isRemote) }}
+	return pageHeaderSpec{
+		title:  tr("nav.services"),
+		badges: pick[func()](isRemote, s.remoteNodeHeaderBadges(s.activeNode()), nil),
+		actions: func() {
+			if s.servicesTab == servicesTabClients {
+				headerRefreshIconButton(tr("services.clients.action.recheck"), s.clients.detecting).
+					Key("clients-recheck").
+					Disabled(s.clients.detecting || s.clients.anyBusy()).
+					OnClick(s.act(s.recheckClients))
+			}
+			s.headerStartModelButton(isRemote)
+		},
+	}
 }
 func (s *viewState) assetPageHeader(titleKey string) pageHeaderSpec {
 	isRemote, node, reg := s.remoteView(), s.activeNode(), s.activeRegistry()

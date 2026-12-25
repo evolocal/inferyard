@@ -6,10 +6,12 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/clientconnect"
 	"inferyard/studio/internal/core"
+	sidebar "inferyard/studio/internal/design/shell"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -108,6 +110,11 @@ func magpieTestClientStatus(st core.MagpieStatus, routes []core.GatewayRoute) co
 
 func newClientsFixture(t *testing.T) *clientsFixture {
 	t.Helper()
+	return newClientsFixtureMode(t, false)
+}
+
+func newClientsFixtureMode(t *testing.T, dockedShell bool) *clientsFixture {
+	t.Helper()
 	const eng = "llama.cpp · Metal"
 	f := &clientsFixture{
 		magpie:    magpieImportedStatus(),
@@ -178,7 +185,17 @@ func newClientsFixture(t *testing.T) *clientsFixture {
 	f.s.gatewayStatusFn = func() core.GatewayStatus {
 		return core.GatewayStatus{Running: f.gwRunning, Error: f.gwError, BaseURL: clientsTestGateway, CurrentModel: core.LocalGatewayCurrentModel, Routes: f.routes}
 	}
-	f.updates, f.tt = t1Updates(f.s), t1Render(t, f.s.view, 1240, 900)
+	f.updates = t1Updates(f.s)
+	if dockedShell {
+		var view func()
+		f.s.shell, view = sidebar.NewHeadless(f.s.shellOptions("InferYard Studio"))
+		f.tt = ui.NewTesterWith(view, 1440, 900, ui.TesterOptions{})
+		t.Cleanup(f.tt.Close)
+		f.tt.Frame()
+		advanceSettle(f.tt, time.Second)
+	} else {
+		f.tt = t1Render(t, f.s.view, 1240, 900)
+	}
 	return f
 }
 
@@ -238,13 +255,20 @@ func TestClientsPageNavigationLaunchModelPickerAndDetailDrawerHeadless(t *testin
 		},
 	}
 
-	// Services page shortcut jumps directly to the dedicated Clients page.
-	click(t, f.tt, tr("services.clients.connect"))
-	f.drain(t, "navigate to clients page")
-	t1Must(t, f.s.selected == "clients", "selected=%q, want clients", f.s.selected)
-	requireTexts(t, f.tt, tr("nav.clients"), tr("services.clients.section.installed"), tr("services.clients.section.available"),
+	// Services page defaults to Model Services tab with Clients tab available and no redundant section connect button.
+	t1Must(t, f.s.selected == "services" && f.s.servicesTab == servicesTabServices, "selected=%q tab=%d", f.s.selected, f.s.servicesTab)
+	requireTexts(t, f.tt, tr("services.tab.services"), tr("services.tab.clients"))
+	requireNoTexts(t, f.tt, tr("services.clients.connect"))
+
+	// Switch to Clients tab inside Services.
+	click(t, f.tt, tr("services.tab.clients"))
+	f.drain(t, "switch to clients tab")
+	t1Must(t, f.s.selected == "services" && f.s.servicesTab == servicesTabClients, "selected=%q tab=%d, want services/clients", f.s.selected, f.s.servicesTab)
+	requireTexts(t, f.tt, tr("nav.services"), tr("services.clients.section.installed"), tr("services.clients.section.available"),
 		"Magpie", "Codex", "Pi", "DSH", "Acme CLI", "0.180.0", "127.0.0.1:11435", "Custom external coding CLI.")
 	requireNoTexts(t, f.tt, "codex-cli 0.180.0", "~/.codex/config.toml", `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`)
+	_, hasRecheck := f.tt.AccessByRole(ui.RoleButton, tr("services.clients.action.recheck"))
+	t1Must(t, hasRecheck, "header recheck button should appear on Clients tab")
 
 	// Pick Gemma 27B in the top model selector and verify 1-click Launch on Codex from needs_connect auto-configures + launches with selected model.
 	rlSelectOption(t, f.tt, tr("services.clients.model.label"), "Gemma 27B")
@@ -255,9 +279,10 @@ func TestClientsPageNavigationLaunchModelPickerAndDetailDrawerHeadless(t *testin
 	t1Must(t, len(f.launched) == 1 && f.launched[0].id == "codex" && f.launched[0].opts.Model == "gemma-27b", "launched=%+v", f.launched)
 	requireTexts(t, f.tt, tr("services.clients.status.ready"), trf("services.clients.toast.launched", "client", "Codex"))
 
-	// Sidebar connected count badge reflects 1 connected client (Codex).
-	countText, live := f.s.sidebarNavCount("clients")
-	t1Must(t, countText == "1" && !live, "sidebarNavCount(clients) = (%q, %v), want (\"1\", false)", countText, live)
+	// Clients tab label updates to reflect 1 connected client (Codex).
+	clientsCountTab := trf("services.tab.clients_count", "count", 1)
+	t1Must(t, f.s.clientsTabLabel() == clientsCountTab, "clientsTabLabel=%q, want %q", f.s.clientsTabLabel(), clientsCountTab)
+	requireTexts(t, f.tt, clientsCountTab)
 
 	// Re-launching Codex from ready state also calls LaunchClient with the selected model.
 	click(t, f.tt, trf("services.clients.action.launch", "client", "Codex"))
@@ -291,13 +316,13 @@ func TestClientsPageNavigationLaunchModelPickerAndDetailDrawerHeadless(t *testin
 	t1Must(t, len(f.applied) == 2 && f.applied[1] == (clientApplyCall{id: "codex", model: "gemma-27b"}), "applied=%+v", f.applied)
 	requireNoTexts(t, f.tt, "permission denied writing config.toml")
 
-	// Disconnect & Restore inside detail drawer restores Codex back to needs_connect and clears sidebar count.
+	// Disconnect & Restore inside detail drawer restores Codex back to needs_connect and resets Clients tab label.
 	click(t, f.tt, tr("services.clients.action.restore"))
 	f.drain(t, "restore codex")
 	t1Must(t, slices.Equal(f.restored, []string{"codex"}), "restored=%v", f.restored)
 	requireTexts(t, f.tt, tr("services.clients.status.needs_connect"), trf("services.clients.toast.restored", "client", "Codex"))
-	countText, _ = f.s.sidebarNavCount("clients")
-	t1Must(t, countText == "", "sidebarNavCount after restore = %q, want empty", countText)
+	t1Must(t, f.s.clientsTabLabel() == tr("services.tab.clients"), "clientsTabLabel after restore = %q, want %q", f.s.clientsTabLabel(), tr("services.tab.clients"))
+	requireNoTexts(t, f.tt, clientsCountTab)
 
 	// Switch model back to follow-current inside drawer -> launch shortcut drops --model flag.
 	followCurrent := trf("services.clients.model.follow_current", "model", "Qwen3 8B")
@@ -312,12 +337,51 @@ func TestClientsPageNavigationLaunchModelPickerAndDetailDrawerHeadless(t *testin
 	click(t, f.tt, trf("services.clients.action.download", "client", "DSH"))
 	t1Must(t, slices.Equal(f.opened, []string{"https://github.com/deepseek-ai/deepseek-harness"}), "opened=%v", f.opened)
 
-	// Sidebar nav button navigation directly from Overview -> Clients works.
+	// Switching back to Model Services tab hides header recheck button.
+	click(t, f.tt, tr("services.tab.services"))
+	settleFrames(f.tt)
+	t1Must(t, f.s.servicesTab == servicesTabServices, "tab=%d, want servicesTabServices", f.s.servicesTab)
+	_, hasRecheck = f.tt.AccessByRole(ui.RoleButton, tr("services.clients.action.recheck"))
+	t1Must(t, !hasRecheck, "header recheck button should hide on Model Services tab")
+
+	// Legacy page redirects ("clients" / "apps") land on Services -> Clients tab, and re-clicking Services nav resets to Model Services.
 	f.s.selectPage("overview")
 	settleFrames(f.tt)
-	click(t, f.tt, tr("nav.clients"))
-	f.drain(t, "sidebar click nav.clients")
-	t1Must(t, f.s.selected == "clients", "selected=%q after sidebar click", f.s.selected)
+	f.s.navigateTo("apps", "")
+	f.drain(t, "redirect apps to services clients tab")
+	t1Must(t, f.s.selected == "services" && f.s.servicesTab == servicesTabClients, "after apps redirect: selected=%q tab=%d", f.s.selected, f.s.servicesTab)
+	f.s.selectPage("services")
+	settleFrames(f.tt)
+	t1Must(t, f.s.selected == "services" && f.s.servicesTab == servicesTabServices, "after services reset: selected=%q tab=%d", f.s.selected, f.s.servicesTab)
+}
+
+func TestClientsTabSwitchClosesDockedDetailDrawerHeadless(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	f := newClientsFixtureMode(t, true)
+	f.magpie.ProviderConfigured = false
+	f.extras = []core.ClientStatus{
+		{
+			ClientID: "codex", DisplayName: "Codex", Kind: clientconnect.ClientKindCLI, Installed: true, Version: "codex-cli 0.180.0",
+			CanConfigure: true, CanLaunch: true, Phase: clientconnect.PhaseNeedsConnect,
+		},
+	}
+
+	click(t, f.tt, tr("services.tab.clients"))
+	f.drain(t, "switch to Apps tab in docked shell")
+	requireTexts(t, f.tt, "Apps", "Model Services")
+
+	click(t, f.tt, trf("services.clients.action.launch", "client", "Codex"))
+	f.drain(t, "launch codex in English locale")
+	requireTexts(t, f.tt, "Apps (1)")
+
+	click(t, f.tt, trf("services.clients.action.details_for", "client", "Codex"))
+	advanceSettle(f.tt, time.Second)
+	t1Must(t, f.s.clients.detailOpen && f.s.shell.SecondPaneDocked(), "detailOpen=%v docked=%v", f.s.clients.detailOpen, f.s.shell.SecondPaneDocked())
+
+	click(t, f.tt, tr("services.tab.services"))
+	advanceSettle(f.tt, time.Second)
+	t1Must(t, f.s.servicesTab == servicesTabServices && !f.s.clients.detailOpen && !f.s.shell.SecondPaneOpen(),
+		"tab=%d detailOpen=%v paneOpen=%v", f.s.servicesTab, f.s.clients.detailOpen, f.s.shell.SecondPaneOpen())
 }
 
 func TestClientsNoModelAllowsConfigureOnlyHeadless(t *testing.T) {
@@ -332,8 +396,8 @@ func TestClientsNoModelAllowsConfigureOnlyHeadless(t *testing.T) {
 		},
 	}
 
-	click(t, f.tt, tr("services.clients.connect"))
-	f.drain(t, "clients page with zero running routes")
+	click(t, f.tt, tr("services.tab.clients"))
+	f.drain(t, "clients tab with zero running routes")
 	requireTexts(t, f.tt, tr("services.clients.model.none_running"))
 
 	// With 0 running routes, unconfigured CLI client offers Configure action on its row.
