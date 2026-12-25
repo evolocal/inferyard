@@ -79,7 +79,7 @@ func drawerSig(sig *ui.Signal[bool], options drawerOptions, build func(panel ui.
 				})
 				tipRow(t.Space.Rel.Atomic, func() {
 					emitIf(options.HeaderTools != nil, options.HeaderTools)
-					closeBtn := design.Button("", design.ButtonGhost).Style(s.Width(28), s.Height(28), noShrink, s.Padding(0), s.Radius(t.Radius.Control)).
+					closeBtn := design.Button("", design.ButtonGhost).FocusRing(true).FocusRingOffset(-2).Style(s.Width(28), s.Height(28), noShrink, s.Padding(0), s.Radius(design.ConcentricRadius(sidebar.InsetCardRadius, t.Space.Inset.Surface))).
 						Label(pick(label != "", trf("common.drawer.close_title", "title", label), tr("common.close"))).OnClick(requestClose)
 					closeBtn.Children(func() { svgGlyph(remixicon.X, 16, t.Color.FgSecondary) })
 					design.Tooltip(closeBtn, tr("common.close"))

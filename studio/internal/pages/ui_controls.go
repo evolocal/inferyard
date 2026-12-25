@@ -1411,7 +1411,8 @@ func filterableTable(opts filterableTableOptions) {
 		activeFilter := (opts.Query != nil && *opts.Query != "") || opts.HasActiveFilters
 		emitIf(opts.Query != nil || opts.Filters != nil || opts.Actions != nil, func() {
 			hWrap(t.Space.Rel.Tight, func() {
-				emitIf(opts.Query != nil, func() { searchQueryBox(opts.Query, opts.SearchPlaceholder, 240) })
+				searchW := min(float32(240), max(float32(160), estimatedContentWidth()*0.30))
+				emitIf(opts.Query != nil, func() { searchQueryBox(opts.Query, opts.SearchPlaceholder, searchW) })
 				emitIf(opts.Filters != nil, opts.Filters)
 				emitIf(opts.Actions != nil, opts.Actions)
 				emitIf(onClear != nil, func() {

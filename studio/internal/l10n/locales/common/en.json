@@ -299,6 +299,8 @@
   "common.date.month_day": "Jan 2",
   "common.date.year_month_day": "Jan 2, 2006",
   "common.loading_content": "Loading content",
+  "common.shell.sidebar_nav": "Sidebar navigation",
+  "common.shell.close_sidebar": "Close sidebar",
   "common.shell.toggle_sidebar": "Toggle sidebar",
   "common.shell.resize_sidebar": "Resize sidebar",
   "common.shell.minimize_window": "Minimize window",

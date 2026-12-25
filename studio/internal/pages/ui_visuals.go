@@ -354,7 +354,7 @@ func chevronBox(expanded bool) {
 		design.Icon(pick(expanded, remixicon.ChevronDown, remixicon.ChevronRight)).Style(style.Width(14), style.Height(14), style.TextColor(func() style.Color { return design.TokensOf().Color.FgSecondary }))
 	}).Style(style.AlignSelf(style.Center))
 }
-func sidebarIconSlot(fn func()) { centeredSlot(16, 16, fn).Style(style.AlignSelf(style.Center)) }
+func sidebarIconSlot(fn func()) { centeredSlot(18, 18, fn).Style(style.AlignSelf(style.Center)) }
 
 // --- Resource Chart & Sample Table ---
 

@@ -916,7 +916,7 @@ func renderPageScrollOverlay(page string, pageSt *ui.ScrollState, swap design.Vi
 				}
 				groupLabel = reg.groupLabel
 			})
-			design.RenderOverlayScrollbars(host, scroll, design.OverlayScrollbarOptions{Key: "page-" + page, Scroll: pageSt, Vertical: true, SurfaceColor: design.TokensOf().Color.Canvas, Landmarks: landmarks, GroupLabel: groupLabel})
+			design.RenderOverlayScrollbars(host, scroll, design.OverlayScrollbarOptions{Key: "page-" + page, Scroll: pageSt, Vertical: true, SurfaceColor: design.TokensOf().Color.Surface, Landmarks: landmarks, GroupLabel: groupLabel})
 		})
 	})
 }

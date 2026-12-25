@@ -103,6 +103,11 @@ func runBatch(fns ...func()) {
 
 type navigationViewState struct {
 	windowTitle, selected, uiWorkspace, lastInferencePage, lastBenchmarkPage, announcedPage, promptPage string
+	initSidebarCollapsed                                                                                bool
+	initSidebarWidth                                                                                    int
+	sidebarSaveMu                                                                                       sync.Mutex
+	sidebarSavePending                                                                                  core.SidebarPrefs
+	sidebarSaveDirty, sidebarSaveRunning                                                                bool
 	announcedErrors                                                                                     map[string]bool
 	scrolls                                                                                             map[string]*ui.ScrollState
 	scrollOrder                                                                                         []string
@@ -435,8 +440,17 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 			},
 		},
 	}
+	s.loadSidebarPrefs()
 	emitIf(service != nil, func() { s.bindNodeReadAPI(service) })
 	return s, title, initTray
+}
+func (s *viewState) loadSidebarPrefs() {
+	if s.service == nil {
+		return
+	}
+	prefs := s.service.SidebarPrefs()
+	s.initSidebarCollapsed = prefs.Collapsed
+	s.initSidebarWidth = int(prefs.Width)
 }
 func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initTray bool, cancel context.CancelFunc) {
 	s.shell = sidebar.NewShell(s.shellOptions(title))
@@ -662,7 +676,8 @@ func (s *viewState) selectTask(id string) {
 
 type reactiveSectionKey struct {
 	rev, hubRev, streamTick, delayedTick uint64
-	leftExpanded                         bool
+	leftExpanded, isMobile, paneDocked   bool
+	paneWidth, pageWidth                 float32
 	theme                                *ui.Theme
 	prefs                                ui.Preferences
 	size                                 ui.Size
@@ -681,7 +696,15 @@ func (s *viewState) reactiveSectionWith(opts reactiveSectionOpts, fn func()) fun
 		ui.DynamicOn(func() reactiveSectionKey {
 			k := reactiveSectionKey{rev: s.revSig().Get()}
 			emitIf(opts.trackStreams, func() { k.streamTick = s.streams.Tick().Get() })
-			emitIf(opts.trackSidebar && s.shell != nil, func() { k.leftExpanded = s.shell.LeftExpanded() })
+			emitIf(opts.trackSidebar && s.shell != nil, func() {
+				k.leftExpanded = s.shell.LeftExpanded()
+				k.isMobile = s.shell.IsMobile()
+				k.paneDocked = s.shell.SecondPaneDocked()
+				k.pageWidth = s.shell.PageWidth()
+				if k.paneDocked {
+					k.paneWidth = s.shell.SecondPaneWidth()
+				}
+			})
 			emitIf(hub != nil, func() { k.hubRev = hub.rev.Get() })
 			emitIf(delayedTick != nil, func() { k.delayedTick = delayedTick.Get() })
 			emitIf(c != nil, func() { k.theme, k.prefs, k.size = c.Theme(), c.Preferences(), c.Size().Get() })
@@ -694,17 +717,46 @@ func (s *viewState) reactiveSectionWith(opts reactiveSectionOpts, fn func()) fun
 	}
 }
 func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
+	initW := s.initSidebarWidth
+	if initW <= 0 {
+		initW = sidebar.DefaultLeftWidth
+	}
 	return sidebar.ShellOptions{
-		Title: title, Width: 1120, Height: 800, MinWidth: 800, MinHeight: 600,
-		StateKey: "inferyard-studio-main", LeftWidth: 232, LeftMinWidth: 204, LeftMaxWidth: 320, LeftToggleTrailing: true,
-		Left:         s.reactiveSectionWith(reactiveSectionOpts{}, s.leftNav),
+		Title: title, Width: 1120, Height: 800, MinWidth: 360, MinHeight: 600,
+		StateKey: "inferyard-studio-main",
+		LeftCollapsed: s.initSidebarCollapsed,
+		LeftWidth: initW, LeftMinWidth: sidebar.DefaultLeftMinWidth, LeftMaxWidth: sidebar.DefaultLeftMaxWidth, LeftToggleTrailing: true,
+		Left:         s.reactiveSectionWith(reactiveSectionOpts{trackSidebar: true}, s.leftNav),
 		LeftHeader:   s.reactiveSectionWith(reactiveSectionOpts{}, s.shellLeftHeader),
+		LeftBrand:    s.reactiveSectionWith(reactiveSectionOpts{}, s.shellLeftBrand),
 		ContentTitle: s.reactiveSectionWith(reactiveSectionOpts{trackSidebar: true}, func() { s.shellContentTitle(nil) }),
 		Content: func() {
 			root := ui.Column().Style(growMin0, wFill, style.Height(style.Fill))
-			root.Children(s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true}, func() { s.renderContentView(false) }))
+			root.Children(s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true, trackSidebar: true}, func() { s.renderContentView(false) }))
 			design.ApplyRecede(root)
-			design.OverlayHost()
+		},
+		OnLeftStateChange: func(collapsed bool, width float32) {
+			s.initSidebarCollapsed, s.initSidebarWidth = collapsed, int(width)
+			if s.service == nil {
+				return
+			}
+			prefs := core.SidebarPrefs{Collapsed: collapsed, Width: width}
+			if s.isHeadlessView() {
+				s.service.SaveSidebarPrefs(prefs)
+				return
+			}
+			s.sidebarSaveMu.Lock()
+			s.sidebarSavePending = prefs
+			s.sidebarSaveDirty = true
+			startWorker := !s.sidebarSaveRunning
+			if startWorker {
+				s.sidebarSaveRunning = true
+			}
+			s.sidebarSaveMu.Unlock()
+			if startWorker {
+				svc := s.service
+				go s.drainSidebarPrefsSave(svc)
+			}
 		},
 		Theme: func() *ui.Theme {
 			s.revSig().Get()
@@ -714,6 +766,29 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 			return s.themeFor()
 		},
 	}
+}
+func (s *viewState) drainSidebarPrefsSave(svc *core.Service) {
+	for {
+		s.sidebarSaveMu.Lock()
+		if !s.sidebarSaveDirty {
+			s.sidebarSaveRunning = false
+			s.sidebarSaveMu.Unlock()
+			return
+		}
+		next := s.sidebarSavePending
+		s.sidebarSaveDirty = false
+		s.sidebarSaveMu.Unlock()
+		svc.SaveSidebarPrefs(next)
+	}
+}
+func (s *viewState) shellLeftBrand() {
+	defer s.bindFrameViewState()()
+	t, name := design.TokensOf(), tr("app.name")
+	el := ui.Text(name).Style(style.FontSize(16), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.Grow(1), singleMin0)
+	design.TooltipIfTruncated(el, name, name, 16, true)
+}
+func (s *viewState) closeMobileShellDrawer() {
+	emitIf(s.shell != nil && s.shell.MobileDrawerOpen(), func() { s.shell.CloseMobileDrawer() })
 }
 func (s *viewState) view() {
 	design.OverlayHost()
@@ -726,7 +801,7 @@ func (s *viewState) view() {
 			boxOf(func() {
 				s.leftNav()
 				hdrBar(func() { ui.Spacer(); s.shellLeftHeader() }, style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.Surface))
-			}, style.Width(232), noShrink, style.Height(style.Fill))
+			}, style.Width(sidebar.DefaultLeftWidth), noShrink, style.Height(style.Fill))
 			boxOf(func() {
 				s.contentView()
 				hdrBar(func() { s.shellContentTitle(nil) }, style.Padding(t.Space.Inset.NestedY, t.Space.Inset.Surface))
@@ -822,12 +897,23 @@ func (s *viewState) openLocalEngineWizard(family string) {
 }
 func (s *viewState) shellSidebarWidth() float32 {
 	if s.shell == nil {
-		return 232
+		return float32(sidebar.DefaultLeftWidth)
 	}
-	return pick(s.shell.LeftExpanded(), cmp.Or(s.shell.LeftWidth(), float32(232)), float32(0))
+	return s.shell.EffectiveSidebarWidth()
 }
 func (s *viewState) shellContentAreaWidth() float32 {
 	if winW := ui.Current().Size().Get().Width; winW > 0 {
+		if s.shell != nil {
+			startInset := sidebar.InsetGap
+			if sw := s.shell.EffectiveSidebarWidth(); sw > 0 {
+				startInset = sw
+			}
+			endInset := sidebar.InsetGap
+			if s.shell.SecondPaneDocked() {
+				endInset += s.shell.SecondPaneWidth() + sidebar.InsetGap
+			}
+			return max(float32(280), winW-startInset-endInset-2)
+		}
 		return max(float32(280), winW-s.shellSidebarWidth())
 	}
 	return 520
@@ -846,7 +932,8 @@ func (s *viewState) renderContentView(withRecede bool) {
 	s.consumeFeedback()
 	s.dropStaleStopPrompt()
 	s.clearPromptOnNavigation()
-	root := ui.Column().Lang(uiLang()).Style(growMin0, wFill, style.Height(style.Fill), style.Padding(sidebar.HeaderHeight(), 0, 0, 0))
+	topPad := pick(s.shell != nil, float32(0), sidebar.HeaderHeight())
+	root := ui.Column().Lang(uiLang()).Style(growMin0, wFill, style.Height(style.Fill), style.Padding(topPad, 0, 0, 0))
 	order := pick(page == "overview", 0, pick(page == "chat", 1, len(navigation)+1))
 	if order > 1 {
 		if idx := slices.IndexFunc(navigation, func(n navItem) bool { return n.id == page }); idx >= 0 {

@@ -217,6 +217,42 @@ func (s *Service) setStudioKV(key, valueJSON, expiresAt string) (ran bool) {
 		return sdb.execWrite(ctx, `INSERT INTO kv_cache (cache_key, value_json, expires_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET value_json=excluded.value_json, expires_at=excluded.expires_at, updated_at=excluded.updated_at;`, key, valueJSON, expiresAt, now())
 	}) == nil && ran
 }
+
+type SidebarPrefs struct {
+	Collapsed bool    `json:"collapsed"`
+	Width     float32 `json:"width,omitempty"`
+}
+
+const studioMetaSidebarPrefsKey = "ui:sidebar_prefs"
+
+func (s *Service) SidebarPrefs() SidebarPrefs {
+	var prefs SidebarPrefs
+	if s == nil {
+		return prefs
+	}
+	_ = s.withStudioDB(false, func(ctx context.Context, sdb *studioDB) error {
+		raw, ok, err := sdb.queryOneStr(ctx, `SELECT value FROM studio_meta WHERE key = ?;`, studioMetaSidebarPrefsKey)
+		if err != nil || !ok || strings.TrimSpace(raw) == "" {
+			return err
+		}
+		_ = json.Unmarshal([]byte(raw), &prefs)
+		return nil
+	})
+	return prefs
+}
+
+func (s *Service) SaveSidebarPrefs(prefs SidebarPrefs) {
+	if s == nil {
+		return
+	}
+	raw, err := json.Marshal(prefs)
+	if err != nil {
+		return
+	}
+	_ = s.withStudioDB(true, func(ctx context.Context, sdb *studioDB) error {
+		return sdb.execWrite(ctx, `INSERT INTO studio_meta (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at;`, studioMetaSidebarPrefsKey, string(raw), now())
+	})
+}
 func (d *studioDB) loadChatSessions(ctx context.Context, limit int) (sessions []ChatSession, err error) {
 	err = d.scanRows(ctx, `SELECT session_id, title, target_id, params_json, updated_at FROM chat_sessions ORDER BY updated_at DESC, session_id ASC LIMIT ?;`, func(r *sql.Rows) error {
 		var s ChatSession

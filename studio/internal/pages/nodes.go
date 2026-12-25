@@ -17,6 +17,7 @@ import (
 	"inferyard/internal/proxy"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -1317,17 +1318,17 @@ func statusDot(sz float32, kind design.StateKind) {
 }
 func (v *viewState) nodeSwitcher() {
 	t, nd, active, nodes := design.TokensOf(), &v.nodes, v.activeNode(), v.nodes.snapshots
-	at, ti, ny, nx, r, cap, bodySz, shSz, fg1, fg2, fg3, acc := t.Space.Rel.Atomic, t.Space.Rel.Tight, t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Radius.Control, t.Type.Caption, t.Type.Body, t.Type.ShellLabel, t.Color.FgPrimary, t.Color.FgSecondary, t.Color.FgTertiary, t.Color.Accent
+	at, ti, ny, r, cap, bodySz, shSz, fg1, fg2, fg3, acc := t.Space.Rel.Atomic, t.Space.Rel.Tight, t.Space.Inset.NestedY, t.Radius.Control, t.Type.Caption, t.Type.Body, t.Type.ShellLabel, t.Color.FgPrimary, t.Color.FgSecondary, t.Color.FgTertiary, t.Color.Accent
 	setIf(&nodes, len(nodes) == 0, []ndSnap{active})
 	sq28, mH, bmH, dotK, closeSw, icSt, popW := s.Of(s.Width(28), s.Height(28)), captionLineHeight(), badgeRowMinHeight(), func(chk, on bool) design.StateKind { return pick(chk, dlSA, pick(on, dlSS, dlSN)) }, func(fn ndF) ndF { return v.act(func() { nd.switcherOpen = false; fn() }) }, s.Of(s.Width(24), s.Height(24), s.Padding(0)), currentTheme().Space(112)
 	vStack(at, func() {
 		ndIB, onCfg, onAdd, actChk, actNm, actHW := func(ic ndIc, l string, fn ndF) { iconButton(ic, l, design.IconButtonCompact).Style(icSt).OnClick(fn) }, closeSw(func() { v.openNodeConfig(active.Record.NodeID) }), closeSw(v.openAddNodeDialog), v.nodeChecking(active.Record.NodeID), v.nodeName(active), v.nodeHardwareLabel(active)
-		ndTipGrp(dlDo(func() { ndTxt(tr("nodes.switcher.label"), shSz, fg3, dlGrow) }, func() { ndIB(remixicon.Eye, tr("nodes.action.config_current"), onCfg) }, func() { ndIB(remixicon.Plus, tr("nodes.dialog.title"), onAdd) }), dlFill, s.Align(s.Center), s.Padding(0, t.Space.Inset.ControlY), s.Gap(at))
+		ndTipGrp(dlDo(func() { ndTxt(tr("nodes.switcher.label"), shSz, fg3, s.FontWeight(500), dlGrow) }, func() { ndIB(remixicon.Eye, tr("nodes.action.config_current"), onCfg) }, func() { ndIB(remixicon.Plus, tr("nodes.dialog.title"), onAdd) }), dlFill, s.MinHeight(32), s.Align(s.Center), s.PaddingStart(ti), s.PaddingEnd(0), s.Gap(at))
 		hc := currentPreferences().HighContrast
-		trigBdr := pick(nd.switcherOpen, t.Color.BorderStrong, t.Color.BorderDefault)
+		trigBdr := pick(nd.switcherOpen, t.Color.BorderStrong, pick(hc, t.Color.BorderDefault, t.Color.BorderSubtle))
 		trigBg := pick(nd.switcherOpen && !hc, t.Color.SurfaceHover.Mix(t.Color.Surface, .55), t.Color.Surface)
 		trigAttrs := []s.Attr{
-			dlFM, s.Align(s.Center), s.Gap(at), s.Padding(ny, nx), s.Radius(r),
+			dlFM, s.Align(s.Center), s.Gap(at), s.Padding(ny, ti), s.Radius(sidebar.InsetControlRadius),
 			s.Background(trigBg), s.BorderWidth(1), s.BorderColor(trigBdr),
 			s.Hover(s.Background(t.Color.SurfaceHover), s.BorderColor(t.Color.BorderStrong)),
 			s.Pressed(s.Background(t.Color.SurfacePressed), s.BorderColor(t.Color.BorderStrong)),
@@ -1335,7 +1336,7 @@ func (v *viewState) nodeSwitcher() {
 		if !design.MotionInstant() {
 			trigAttrs = append(trigAttrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.ScaledButtonDuration(design.ButtonColorDuration), Ease: design.MotionEaseOut}, Colors: true}))
 		}
-		trigger := ui.Row().Key("node-switcher-trigger").Style(trigAttrs...).Role(ui.RolePopUpButton).Focusable().Expanded(nd.switcherOpen).Label(tr("nodes.switcher.list_aria")).Value(actNm).OnClick(v.act(func() { next := !nd.switcherOpen; v.closeSidebarPopoversExcept(nil); nd.switcherOpen = next }))
+		trigger := ui.Row().Key("node-switcher-trigger").FocusRing(true).FocusRingOffset(-2).Style(trigAttrs...).Role(ui.RolePopUpButton).Focusable().Expanded(nd.switcherOpen).Label(tr("nodes.switcher.list_aria")).Value(actNm).OnClick(v.act(func() { next := !nd.switcherOpen; v.closeSidebarPopoversExcept(nil); nd.switcherOpen = next }))
 		nameEl, hwEl, aGH, bSt, chev := dlEl{}, dlEl{}, distinctNodeGPUHint(active, actHW), s.Of(s.FontWeight(s.Bold), s.FontSize(bodySz), dlGrow, dlMin0, dlSingle), pick(nd.switcherOpen, remixicon.ChevronUp, remixicon.ChevronDown)
 		d1, d2, oIc, nT, hF := func() { ndDot(dots.PatternRadar, 12, stateCol(dlSA)) }, func() { statusDot(7, dotK(false, active.Online)) }, func() { renderBrandOSIcon(nodeOSHint(active), 13, fg2) }, func() { nameEl = ui.Text(actNm).Style(bSt).TruncateMiddle() }, func() { hwEl = renderHardwareCaptionLine(aGH, actHW, false) }
 		c1, c2 := func() { centerBox(12, 12, func() { ndIf(actChk, d1, d2) }) }, func() { centerBox(14, 14, oIc) }

@@ -1674,7 +1674,7 @@ func cancellingDownloadsStore() *cancellingDownloadsState {
 	return pageWindowState("pages.cancelling_downloads", func() cancellingDownloadsState { return cancellingDownloadsState{ids: map[string]bool{}} })
 }
 
-const downloadTaskStackWidth float32 = 560
+const downloadTaskStackWidth float32 = 548
 
 func downloadTaskLead(dotKey, kind, hint, stage, state string, spin bool, prog float64, name string, titleSize float32) {
 	t := design.TokensOf()

@@ -26,6 +26,7 @@ import (
 	"inferyard/internal/community"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -260,40 +261,40 @@ func renderAvatarCircle(k string, bmp *ui.Bitmap, login string, sz, fs float32) 
 	}
 }
 func (s *viewState) sidebarAccountBar() {
-	t, as := lbTok(), s.ensureCommunityAuthLoaded()
+	t, as, rowH := lbTok(), s.ensureCommunityAuthLoaded(), s.sidebarRowHeight()
 	rel, in, col := t.Space.Rel, t.Space.Inset, t.Color
-	hov := func(e ui.Element) { applyHoverPressBg(e, st.Transparent, col.SurfaceHover, col.SurfacePressed, false) }
+	hoverBg, pressedBg := col.Surface.Mix(col.Canvas, 0.5), col.Surface.Mix(col.Canvas, 0.25)
+	hov := func(e ui.Element) { applyHoverPressBg(e, st.Transparent, hoverBg, pressedBg, false) }
 	mk := func(e ui.Element, k, l string, a ...st.Attr) ui.Element {
-		return e.Key(k).Style(a...).Role(ui.RoleButton).Focusable().Label(l)
+		return e.Key(k).FocusRing(true).FocusRingOffset(-2).Style(a...).Role(ui.RoleButton).Focusable().Label(l)
 	}
-	minH := float32(math.Ceil(float64(max(max(26, max(24, singleLineTextHeight(t.Type.Caption)+1+singleLineTextHeight(t.Type.ShellDetail))+rel.Atomic*2), max(16, singleLineTextHeight(t.Type.Body))+rel.Tight*2) + rel.Atomic*2)))
+	minH := max(rowH, float32(math.Ceil(float64(max(float32(36), singleLineTextHeight(t.Type.Caption)+singleLineTextHeight(t.Type.ShellDetail)+rel.Atomic)))))
 	lbBox(func() {
 		if !as.Authenticated {
 			lbl, fg := tr(pick(s.community.signingIn, "shell.account.signing_in", "shell.account.sign_in")), col.FgSecondary
-			btn := mk(ui.Row(), "sidebar-account-sign-in", lbl, lbFill, st.Align(st.Center), st.Gap(rel.Tight), st.Padding(in.NestedY, in.NestedY), st.Radius(t.Radius.Control))
+			btn := mk(ui.Row(), "sidebar-account-sign-in", lbl, lbFill, st.MinHeight(rowH), st.Align(st.Center), st.Gap(rel.Tight), st.Padding(0, rel.Tight), st.Radius(sidebar.InsetControlRadius))
 			emitIf(!s.community.signingIn, func() {
 				hov(btn)
 				fg = hoverPressColor(btn, col.FgSecondary, col.FgPrimary, col.FgPrimary, false)
-				btn.OnClick(s.startCommunityGitHubSignIn)
+				btn.OnClick(func() { s.closeMobileShellDrawer(); s.startCommunityGitHubSignIn() })
 			})
-			ic := func() { svgGlyph(remixicon.Globe, 15, fg) }
-			btn.Children(func() { sidebarIconSlot(ic); bodyTxt(lbl, fg, st.Grow(1), lbMin0, lb1Line) })
+			ic := func() { svgGlyph(remixicon.Globe, sidebar.ControlIconSize, fg) }
+			btn.Children(func() { sidebarIconSlot(ic); bodyTxt(lbl, fg, st.FontWeight(500), st.Grow(1), lbMin0, lb1Line) })
 		} else {
-			handle, wsHint, active, outLbl, sd, f3, c1, w6 := "@"+as.GitHubLogin, tr("shell.account.workspace_hint"), canonicalPageID(s.selected) == "space", tr("shell.account.sign_out"), st.FontSize(t.Type.ShellDetail), st.TextColor(col.FgTertiary), col.FgPrimary, st.FontWeight(600)
+			handle, wsHint, active, outLbl, sd, f3, c1, w5 := "@"+as.GitHubLogin, tr("shell.account.workspace_hint"), canonicalPageID(s.selected) == "space", tr("shell.account.sign_out"), st.FontSize(t.Type.ShellDetail), st.TextColor(col.FgTertiary), pick(canonicalPageID(s.selected) == "space", col.Accent, col.FgPrimary), st.FontWeight(500)
 			hRow(rel.Atomic, func() {
-				btn := mk(ui.Row(), "sidebar-account-profile", handle+" · "+wsHint, st.Grow(1), lbMin0, st.Align(st.Center), st.Gap(rel.Tight), st.Padding(in.ControlY, in.NestedY), st.Radius(t.Radius.Control), styleIf(active, st.Background(col.AccentSelection))).AccessSelected(active)
-				emitIf(!active, func() { hov(btn) })
-				design.Tooltip(btn.OnClick(s.lbN(func() { s.openMySpace(spaceTabSubmissions, 0) })).Children(func() {
-					renderAvatarCircle("account-avatar", s.ensureAvatar(&s.community.avatar, as.AvatarURL), as.GitHubLogin, 24, t.Type.ShellDetail)
-					vGrow(rel.Atomic, func() { capTxt(handle, c1, w6, lbMin0, lb1Line); lbT(wsHint, sd, f3, lbMin0, lb1Line) })
+				btn := mk(ui.Row(), "sidebar-account-profile", handle+" · "+wsHint, st.Grow(1), lbMin0, st.MinHeight(minH), st.Align(st.Center), st.Gap(rel.Tight), st.Padding(in.ControlY, rel.Tight), st.Radius(sidebar.InsetControlRadius), sidebarRowSurfaceStyle(active)).AccessSelected(active).Current(pick(active, ui.CurrentPage, ui.CurrentNone))
+				design.Tooltip(btn.OnClick(s.lbN(func() { s.closeMobileShellDrawer(); s.openMySpace(spaceTabSubmissions, 0) })).Children(func() {
+					renderAvatarCircle("account-avatar", s.ensureAvatar(&s.community.avatar, as.AvatarURL), as.GitHubLogin, 36, t.Type.Body)
+					vGrow(rel.Atomic, func() { capTxt(handle, c1, w5, lbMin0, lb1Line); lbT(wsHint, sd, f3, lbMin0, lb1Line) })
 				}), wsHint)
-				outBtn := mk(ui.Box(), "sidebar-account-sign-out", outLbl, st.Width(26), st.Height(26), st.Radius(t.Radius.Control), centerXY, lbNoShr)
+				outBtn := mk(ui.Box(), "sidebar-account-sign-out", outLbl, st.Width(rowH), st.Height(rowH), st.Radius(sidebar.InsetControlRadius), centerXY, lbNoShr)
 				hov(outBtn)
 				outFg := hoverPressColor(outBtn, col.FgTertiary, col.FgPrimary, col.FgPrimary, false)
-				design.Tooltip(outBtn.OnClick(s.signOutCommunity).Children(func() { svgGlyph(remixicon.Unlink, 14, outFg) }), outLbl)
+				design.Tooltip(outBtn.OnClick(s.signOutCommunity).Children(func() { svgGlyph(remixicon.Unlink, 16, outFg) }), outLbl)
 			}).Key("sidebar-account-signed-in")
 		}
-	}, lbFill, st.MinHeight(minH), st.Justify(st.Center), st.Padding(in.ControlY, in.NestedY)).Key("sidebar-account-wrap")
+	}, lbFill, st.MinHeight(minH), st.Justify(st.Center), st.PaddingStart(sidebar.SidebarOuterPad), st.PaddingEnd(sidebar.SidebarOuterPad)).Key("sidebar-account-wrap")
 }
 func (s *viewState) renderDrawerCommunityBenchmarks(artifactID, preferredHW string) {
 	c := &s.community
