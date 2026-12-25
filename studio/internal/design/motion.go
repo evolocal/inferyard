@@ -52,7 +52,7 @@ var (
 		MotionPanel:     {StartScale: 0.94, Offset: 8, DampingRatio: 0.68, Duration: 180 * time.Millisecond, Fade: 80 * time.Millisecond, Exit: 150 * time.Millisecond, Lag: 25 * time.Millisecond},
 		MotionPreview:   {StartScale: 0.78, Stiffness: 600, Damping: 26, Fade: 110 * time.Millisecond, Exit: 160 * time.Millisecond, Lag: 60 * time.Millisecond},
 		MotionTooltip:   {Offset: 4, StartScale: 0.97, Duration: 140 * time.Millisecond, Fade: 100 * time.Millisecond, Exit: 80 * time.Millisecond},
-		MotionAccordion: {Offset: 6, Duration: 280 * time.Millisecond, Fade: 160 * time.Millisecond, Exit: 200 * time.Millisecond, Lag: 40 * time.Millisecond},
+		MotionAccordion: {Offset: 6, Duration: 280 * time.Millisecond, Fade: 160 * time.Millisecond, Exit: 150 * time.Millisecond, Lag: 40 * time.Millisecond},
 		MotionList:      {Offset: 8, Duration: 280 * time.Millisecond, Fade: 160 * time.Millisecond, Exit: 160 * time.Millisecond, Stagger: 30 * time.Millisecond},
 		MotionToast:     {Offset: 12, StartScale: 0.96, Stiffness: 600, Damping: 30, Fade: 120 * time.Millisecond, Exit: 160 * time.Millisecond, Lag: 30 * time.Millisecond},
 		MotionPage:      {Offset: 8, Duration: 240 * time.Millisecond, Fade: 160 * time.Millisecond, Exit: 120 * time.Millisecond},
@@ -239,7 +239,7 @@ func ApplyRecede(root ui.Element) {
 		}
 		return s.Transform{}
 	})).Blur(func() float64 {
-		if r := anim.Get(); r > 0.001 {
+		if r := anim.Get(); !c.Preferences().ReduceMotion && r > 0.001 {
 			return float64(4 * r)
 		}
 		return 0
@@ -281,7 +281,11 @@ func SheetEntrance(panel ui.Element, width float32) ui.Element {
 		return panel
 	}
 	tk := MotionSheet.Tokens()
-	panel.Style(ExitTransition(MotionSheet, s.Opacity(1), s.X(width)))
+	if MotionAnimated() {
+		panel.Style(ExitTransition(MotionSheet, s.Opacity(1), s.X(width)))
+	} else {
+		panel.Style(ExitTransition(MotionSheet, s.Opacity(0)))
+	}
 	return Entrance{Kind: MotionSheet, X: width, FadeFrom: 0.4, Move: MotionSheet.Curve(tk.Duration, MotionEaseOut), Fade: MotionSheet.Curve(tk.Fade, ui.EaseOut)}.Play(panel)
 }
 
@@ -383,8 +387,11 @@ func (l *StaggerList) Item(key string, fn func()) {
 		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(l.gap)).Children(fn)
 		return
 	}
-	tk := MotionList.Tokens()
-	attrs := []s.Attr{s.Width(s.Fill), s.Gap(l.gap), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: tk.Duration, Ease: MotionEaseOut}, ExitDuration: tk.Exit, ExitEase: MotionEaseIn, Position: true}), s.Exit(s.Collapse(true))}
+	tk, animated := MotionList.Tokens(), MotionAnimated()
+	attrs := []s.Attr{s.Width(s.Fill), s.Gap(l.gap)}
+	if animated {
+		attrs = append(attrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: tk.Duration, Ease: MotionEaseOut}, ExitDuration: tk.Exit, ExitEase: MotionEaseIn, Position: true}), s.Exit(s.Collapse(true)))
+	}
 	if l.settledOnly || (l.state != nil && !l.fresh && func() bool { _, ok := l.state.seenKeys[key]; return ok }()) {
 		ui.Column().Key(key).Style(attrs...).Children(fn)
 		return
@@ -392,7 +399,7 @@ func (l *StaggerList) Item(key string, fn func()) {
 	e := Entrance{Kind: MotionList, Move: MotionList.Curve(tk.Duration, MotionEaseOut), Fade: MotionList.Curve(tk.Fade, ui.EaseOut)}
 	if l.fresh {
 		e.Y, e.Delay = float32(tk.Offset), time.Duration(min(l.n-1, 8))*tk.Stagger
-	} else {
+	} else if animated {
 		attrs, e.Delay = append(attrs, s.Enter(s.Collapse(true))), tk.Duration/2
 	}
 	e.Play(ui.Column().Key(key).Style(attrs...)).Children(fn)
@@ -455,7 +462,7 @@ func FoldKeyedWith(key, title string, compact, withDivider bool, fn func()) {
 			st.animatedOpen = true
 			attrs := []s.Attr{s.Width(s.Fill), pick(compact, s.Padding(t.Space.Inset.ControlY, 0, 0, 0), s.Padding(t.Space.Inset.ControlY, 0, t.Space.Inset.ControlY, t.Space.Inset.ControlY)), s.Gap(t.Space.Rel.Tight)}
 			if !instant {
-				attrs = append(attrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: tk.Duration, Ease: MotionEaseOut}, ExitDuration: tk.Exit, ExitEase: MotionEaseOut, Position: true, Height: true, Opacity: true}), s.Exit(s.Collapse(true), s.Opacity(0)))
+				attrs = append(attrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: tk.Duration, Ease: MotionEaseOut}, ExitDuration: tk.Exit, ExitEase: MotionEaseIn, Position: true, Height: true, Opacity: true}), s.Exit(s.Collapse(true), s.Opacity(0)))
 				if animEnter {
 					attrs = append(attrs, s.Enter(s.Collapse(true)))
 				}

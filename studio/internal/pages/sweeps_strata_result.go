@@ -119,13 +119,17 @@ func strataOverlayChips(ov *tuning.StrataTuneOverlay) []string {
 }
 
 func renderStrataOverlayChips(ov *tuning.StrataTuneOverlay) {
+	renderStrataOverlayChipsOn(ov, false)
+}
+
+func renderStrataOverlayChipsOn(ov *tuning.StrataTuneOverlay, onSunken bool) {
 	chips := strataOverlayChips(ov)
 	if len(chips) == 0 {
 		return
 	}
 	t, clr, in, rel := swpTok()
-	sz := currentTheme().Rem(.84)
-	chipSt := s.Of(swpNoShr, swpMax100, swpMin0, s.Padding(in.MicroY, in.MicroX), s.Radius(t.Radius.SM), s.Background(clr.Sunken), border1(clr.BorderSubtle))
+	sz, bg := t.Type.ShellLabel, pick(onSunken, clr.Surface, clr.Sunken)
+	chipSt := s.Of(swpNoShr, swpMax100, swpMin0, s.Padding(in.MicroY, in.MicroX), s.Radius(t.Radius.SM), s.Background(bg), border1(clr.BorderSubtle))
 	hWrap(rel.Atomic, func() {
 		for _, ch := range chips {
 			var el ui.Element
@@ -139,7 +143,7 @@ func renderStrataOverlayChips(ov *tuning.StrataTuneOverlay) {
 
 func (v *viewState) renderStrataAutoTuneProgressCard(job *core.StrataAutoTuneJob) {
 	st := v.strataTuneState()
-	t, clr, in, rel := swpTok()
+	t, _, in, rel := swpTok()
 	actSc := design.StateScale(swpSA)
 	isBench := job.State == core.StrataTuneStateBenchmarking
 	engDisplay := autoTuneEngineDisplayName(v.autoTuneJobFamily(job, v.engine))
@@ -148,8 +152,7 @@ func (v *viewState) renderStrataAutoTuneProgressCard(job *core.StrataAutoTuneJob
 	if !isBench && job.Progress.Step > 0 && job.Progress.TotalSteps > 0 {
 		frac = min(1.0, float64(job.Progress.Step)/float64(job.Progress.TotalSteps))
 	}
-	cardEl := ui.Column().Key("strata-progress-card").Style(fillMin0, s.Gap(rel.Tight), s.Padding(in.Surface), s.Radius(t.Radius.Surface), s.Background(clr.Surface), border1(actSc.Border))
-	design.ApplyShadow(cardEl, t.Elevation.XS)
+	cardEl := cardInsetWell(ui.Column().Key("strata-progress-card").Style(fillMin0, s.Gap(rel.Tight), s.Padding(in.NestedX, in.Surface)))
 	cardEl.Children(func() {
 		hWrap(rel.Tight, func() {
 			if frac >= 0 {
@@ -157,7 +160,7 @@ func (v *viewState) renderStrataAutoTuneProgressCard(job *core.StrataAutoTuneJob
 			} else {
 				design.DotLoader(dots.PatternOrbit, 18, actSc.Solid, title)
 			}
-			swpTxt(title, t.Type.Section, 600, clr.FgPrimary, false, s.Grow(1), s.MinWidth(160))
+			swpTxt(title, t.Type.Section, 600, actSc.Fg, false, s.Grow(1), s.MinWidth(160))
 			if !isBench && job.Progress.Step > 0 && job.Progress.TotalSteps > 0 {
 				smBadge(trf("sweep.strata.progress.step", "step", job.Progress.Step, "total", job.Progress.TotalSteps), swpSA, badgeSoft)
 			}
@@ -208,10 +211,18 @@ func strataTuneOutcomeHeadline(res *tuning.StrataTuneResult, engDisplay string) 
 	return trf("sweep.strata.result.faster", "gain", gain)
 }
 
+func strataAutoTuneResultCardVisible(job *core.StrataAutoTuneJob, fam, eng string) bool {
+	return job != nil &&
+		(job.Family == "" || job.Family == fam || job.Engine == eng) &&
+		job.State != core.StrataTuneStateCancelled &&
+		!(job.State == core.StrataTuneStateFailed && job.Result == nil) &&
+		job.Result != nil && job.Result.Supported && job.Result.Outcome != "unsupported"
+}
+
 func humanizeStrataErr(raw string) string {
 	code := strings.TrimSpace(raw)
 	if code == "" {
-		return ""
+		return tr("common.state.failed")
 	}
 	if msg, ok := humanKnown(code); ok {
 		return msg
@@ -221,7 +232,7 @@ func humanizeStrataErr(raw string) string {
 
 func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) {
 	st := v.strataTuneState()
-	t, clr, in, rel := swpTok()
+	t, _, in, rel := swpTok()
 	jobFam := v.autoTuneJobFamily(job, v.engine)
 	engDisplay := autoTuneEngineDisplayName(jobFam)
 	defPreset := autoTuneDefaultPresetName(jobFam)
@@ -230,7 +241,21 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 		noticeBanner(noticeBannerOptions{Key: "strata-res-cancelled", Kind: swpSN, Size: bannerCompact, NoTransition: true, Message: trf("sweep.strata.result.cancelled", "engine", engDisplay)})
 		return
 	case job.State == core.StrataTuneStateFailed && job.Result == nil:
-		noticeBanner(noticeBannerOptions{Key: "strata-res-failed", Kind: swpSD, Size: bannerCompact, NoTransition: true, Message: trf("sweep.strata.result.failed", "engine", engDisplay, "error", cmp.Or(humanizeStrataErr(job.Error), "unknown error"))})
+		raw := strings.TrimSpace(job.Error)
+		knownMsg, known := humanKnown(raw)
+		apiErr := &core.ApiError{Code: pick(known, raw, "auto_tune_failed"), Message: pick(known, knownMsg, tr("err.internal_error"))}
+		if !known && raw != "" {
+			apiErr.Details = map[string]any{"detail": raw}
+		}
+		headline := trf("sweep.strata.result.failed", "engine", engDisplay, "error", pick(known, knownMsg, tr("common.state.failed")))
+		canRetry := job.Engine != "" && job.Model != "" && v.strataTuneStartBlockReason(job.Engine, job.Model) == ""
+		renderErrorRecoveryBanner(errorRecoveryBannerSpec{
+			customHeadline: headline,
+			err:            apiErr,
+			actions: swpFn(canRetry, func() {
+				refreshIconButton(tr("common.retry"), false).OnClick(v.withNotify(func() { v.startStrataAutoTune(job.Engine, job.Model, false) }))
+			}),
+		})
 		return
 	case job.Result != nil && (!job.Result.Supported || job.Result.Outcome == "unsupported"):
 		noticeBanner(noticeBannerOptions{Key: "strata-res-unsupported", Kind: swpSI, Size: bannerCompact, NoTransition: true, Title: tr("sweep.strata.result.unsupported"), Message: job.Result.Message})
@@ -239,20 +264,19 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 		return
 	}
 	res, okSc := job.Result, design.StateScale(swpSS)
-	cardEl := ui.Column().Key("strata-result-card").Style(fillMin0, s.Gap(0), s.Radius(t.Radius.Surface), s.Background(clr.Surface), border1(okSc.Border), s.Overflow(s.Clip))
-	design.ApplyShadow(cardEl, t.Elevation.XS)
+	cardEl := cardInsetWell(ui.Column().Key("strata-result-card").Style(fillMin0, s.Gap(0), s.Overflow(s.Clip)))
 	cardEl.Children(func() {
 		hWrap(rel.Tight, func() {
-			svgGlyph(remixicon.CircleCheck, 15, semanticAccentColor(okSc))
+			svgGlyph(remixicon.CircleCheck, 16, semanticAccentColor(okSc))
 			swpTxt(strataTuneOutcomeHeadline(res, engDisplay), t.Type.Section, 600, okSc.Fg, true, s.Grow(1), s.MinWidth(180))
 			renderStrataAnswerClassBadge(res.AnswerClass)
-		}).Style(s.Padding(in.NestedX, in.Surface), s.Background(okSc.SubtleBg))
-		ui.Box().Style(swpWFill, s.Height(1), s.Background(okSc.Border.Alpha(.55)))
+		}).Style(s.Padding(in.NestedX, in.Surface))
+		cardDivider()
 		vStack(rel.Group, func() {
 			if desc := strataAnswerClassDesc(res.AnswerClass, res.AnswerNotice); desc != "" {
 				secondaryCaption(desc)
 			}
-			renderStrataOverlayChips(&res.Overlay)
+			renderStrataOverlayChipsOn(&res.Overlay, true)
 			if job.Error != "" {
 				compactNotice(swpSD, trf("sweep.strata.result.benchmark_failed", "error", humanizeStrataErr(job.Error)))
 			}
@@ -276,7 +300,7 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 			swpConfirmBanner("strata-bench-confirm", st.confirmForBench && len(st.confirmServices) > 0, st.confirmServices, "sweep.confirm.stop_and_start", false,
 				v.withNotify(func() { st.confirmServices, st.confirmForBench = nil, false }),
 				v.withNotify(func() { v.benchmarkStrataAutoTune(job.ID, true) }))
-			launchRole := pick(job.RunPath != "", labeledActionSecondary, labeledActionPrimary)
+			launchRole := pick(st.saveOpen || (st.confirmForBench && len(st.confirmServices) > 0), labeledActionSecondary, labeledActionPrimary)
 			hWrap(rel.Tight, func() {
 				if job.ReportPath != "" {
 					tactileLabeledButton(labeledActionSecondary, remixicon.Eye, tr("common.action.view_report")).OnClick(v.withNotify(func() { v.openReport(job.ReportPath) }))
@@ -317,6 +341,6 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 					})
 				}, swpWFill, s.Gap(rel.Tight), s.Padding(in.NestedY, 0))
 			})
-		}).Style(swpMin0, s.Padding(in.Surface))
+		}).Style(swpMin0, s.Padding(in.NestedX, in.Surface))
 	})
 }

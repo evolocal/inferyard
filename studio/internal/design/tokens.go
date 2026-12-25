@@ -215,9 +215,11 @@ func ApplyMaterial(el ui.Element, kind MaterialKind) ui.Element {
 	case MaterialControl:
 		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Control), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault), style.Shadow(style.BoxShadow{}))
 	case MaterialFloating:
-		return ApplyShadow(el.Style(style.Background(t.Color.Elevated), style.Radius(t.Radius.Floating), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault)), t.Elevation.MD)
+		bdr := pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)
+		return ApplyShadow(el.Style(style.Background(t.Color.Elevated), style.Radius(t.Radius.Floating), style.BorderWidth(1), style.BorderColor(bdr)), pick(hc, ShadowSpec{}, t.Elevation.MD))
 	case MaterialModal:
-		return ApplyShadow(el.Style(style.Background(t.Color.Elevated), style.Radius(t.Radius.Modal), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault)), t.Elevation.LG)
+		bdr := pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)
+		return ApplyShadow(el.Style(style.Background(t.Color.Elevated), style.Radius(t.Radius.Modal), style.BorderWidth(1), style.BorderColor(bdr)), pick(hc, ShadowSpec{}, t.Elevation.LG))
 	default:
 		return el
 	}

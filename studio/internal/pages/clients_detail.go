@@ -125,9 +125,9 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.Gateway
 	badgeText := tr(clientPhaseBadgeKey(cs, routes))
 
 	vStack(g.Section, func() {
-		// Identity header: bare brand logo (22px), display name, version pill, phase badge.
+		// Identity header: bare brand logo (20px), display name, version pill, phase badge.
 		hWrapCenter(g.Tight, func() {
-			renderClientBrandIcon(cs.ClientID, 22, c.FgPrimary)
+			renderClientBrandIcon(cs.ClientID, 20, c.FgPrimary)
 			heading(name, 2)
 			callIf(ver != "", func() { smBadge(ver, design.StateNeutral, badgeSoft) })
 			smBadge(badgeText, kind, badgeSoft)
@@ -158,7 +158,7 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.Gateway
 			}
 
 			if trim(s.clients.actionErr) != "" && sameClientID(s.clients.actionErrID, cs.ClientID) {
-				compactNotice(design.StateWarning, trim(s.clients.actionErr))
+				compactNotice(design.StateDanger, trim(s.clients.actionErr))
 			}
 			if s.clients.openFailed && sameClientID(s.clients.actionErrID, cs.ClientID) {
 				compactNotice(design.StateWarning, trf("services.clients.dialog.open_failed_hint", "client", name))
@@ -215,10 +215,9 @@ func (s *viewState) renderClientQuickLaunch(cs core.ClientStatus, routes []core.
 
 		if launchCmd != "" {
 			lbl := tr("services.clients.launch_shortcut_label")
-			ui.Column().Key("client-launch-shortcut-"+cs.ClientID).Style(
+			cardInsetWell(ui.Column().Key("client-launch-shortcut-"+cs.ClientID).Style(
 				svcFill0, sy.Gap(g.Atomic), sy.Padding(in.NestedY, in.NestedX),
-				sy.Radius(t.Radius.SM), sy.Background(c.Sunken), border1(c.BorderSubtle),
-			).Children(func() {
+			)).Children(func() {
 				ui.Row().Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
 					ui.Text(lbl).Style(svcGrow0, sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
 					clientCopyIconBtn("client-copy-launch-"+cs.ClientID, tr("common.copy")+" "+lbl, s.svcCp(launchCmd, "services.clients.toast.command_copied"))
@@ -274,10 +273,9 @@ func (s *viewState) renderClientAdvanced(cs core.ClientStatus, isMagpie bool) {
 
 	ui.Column().Key("client-advanced-box-"+cs.ClientID).Style(svcFill0, sy.Gap(g.Tight), sy.Padding(in.NestedY, 0)).Children(func() {
 		if gwURL != "" || cfgPath != "" || rawCmd != "" {
-			ui.Column().Style(
+			cardInsetWell(ui.Column().Style(
 				svcFill0, sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX),
-				sy.Radius(t.Radius.SM), sy.Background(c.Sunken), border1(c.BorderSubtle),
-			).Children(func() {
+			)).Children(func() {
 				needDiv := false
 				if gwURL != "" {
 					needDiv = true

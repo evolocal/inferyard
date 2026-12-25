@@ -791,7 +791,7 @@ func (s *viewState) renderNotifOverlayStack(st *notifOverlayState, cardWidth flo
 	for id := range st.enteredKeys {
 		emitIf(!activeIDs[id], func() { delete(st.enteredKeys, id) })
 	}
-	heights, roots, t := make([]float32, n), make([]ui.Element, n), design.TokensOf()
+	heights, roots, t, hc := make([]float32, n), make([]ui.Element, n), design.TokensOf(), currentPreferences().HighContrast
 	stack.Children(func() {
 		for i := n - 1; i >= 0; i-- {
 			item, depth := vis[i], i
@@ -799,11 +799,11 @@ func (s *viewState) renderNotifOverlayStack(st *notifOverlayState, cardWidth flo
 			st.enteredKeys[item.ID] = struct{}{}
 			animAttr := styleIf(!design.MotionInstant(), pick(reduced,
 				style.Of(style.Exit(style.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.MotionDuration(design.CardEnterDuration), Ease: ui.EaseOut}, ExitDuration: design.MotionDuration(design.CardExitDuration), Colors: true, Opacity: true})),
-				style.Of(style.Exit(style.X(48), style.Opacity(0)), ui.Animate(&ui.Transition{Animation: design.ToastSpring(), ExitDuration: design.MotionToast.Dur(design.MotionToast.Tokens().Exit), ExitEase: design.MotionEaseIn, Height: true, Shadow: true, Opacity: true, Pose: true})),
+				style.Of(style.Exit(style.X(48), style.Opacity(0)), ui.Animate(&ui.Transition{Animation: design.ToastSpring(), ExitDuration: design.MotionDuration(design.MotionToast.Tokens().Exit), ExitEase: design.MotionEaseIn, Height: true, Shadow: !hc, Opacity: true, Pose: true})),
 			))
-			root := ui.Box().Key("notif-card-"+item.ID).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Radius(t.Radius.Surface), style.Background(t.Color.Elevated), border1(t.Color.BorderDefault), style.Overflow(style.Clip), style.Origin(0.5, 0), animAttr).Role(ui.RoleStatus).Label(item.Title).OnHover(func(bool) {})
+			root := ui.Box().Key("notif-card-"+item.ID).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Radius(t.Radius.Surface), style.Background(t.Color.Elevated), border1(pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)), style.Overflow(style.Clip), style.Origin(0.5, 0), animAttr).Role(ui.RoleStatus).Label(item.Title).OnHover(func(bool) {})
 			emitIf(!seen, func() { design.EdgeEntrance(root, -1) })
-			if expanded || depth == 0 {
+			if !hc && (expanded || depth == 0) {
 				design.ApplyShadow(root, pick(expanded, t.Elevation.XS, t.Elevation.LG))
 			} else {
 				root.Style(style.Shadow(style.BoxShadow{}))
@@ -831,8 +831,12 @@ func (s *viewState) renderNotifOverlayStack(st *notifOverlayState, cardWidth flo
 		st.clearShown = expanded && n > 0
 		emitIf(st.clearShown, func() {
 			ee := pick(reduced, style.Opacity(0), style.Of(style.Opacity(0), style.Y(-4)))
-			clearRow := ui.Row().Key("notif-clear-all").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Justify(style.End), style.Exit(ee), styleIf(!wasShown, style.Enter(ee)),
-				ui.Animate(&ui.Transition{Animation: design.ToastSpring(), ExitDuration: design.CardExitDuration, Colors: reduced, Opacity: true, Pose: true})).PassThrough(true).Children(func() {
+			clearAnim := styleIf(!design.MotionInstant(), ui.Animate(&ui.Transition{
+				Animation:    pick(reduced, ui.Animation{Duration: design.MotionDuration(design.CardEnterDuration), Ease: ui.EaseOut}, design.ToastSpring()),
+				ExitDuration: design.MotionDuration(design.CardExitDuration), ExitEase: design.MotionEaseIn,
+				Colors: reduced, Opacity: true, Pose: !reduced,
+			}))
+			clearRow := ui.Row().Key("notif-clear-all").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Justify(style.End), style.Exit(ee), styleIf(!wasShown, style.Enter(ee)), clearAnim).PassThrough(true).Children(func() {
 				inlineButton(design.ButtonGhost, tr("notif.clear_all")).OnClick(s.withNotify(func() { s.clearNotifications(true) }))
 			})
 			roots = append(roots, clearRow)
@@ -867,9 +871,9 @@ func (s *viewState) notificationCardInner(item *studioNotification, onScreen boo
 				tipTrunc(bodyTxt(item.Title, t.Color.FgPrimary, style.FontWeight(style.Bold), growMin0, style.SingleLine(true)), item.Title, t.Type.Body, true)
 				hShrink(t.Space.Rel.Atomic, func() {
 					rowOf(0, func() { mutedNum(relativeNotificationTimeFor(design.ContextLocale(), item.CreatedAt)).Style(singleEnd) }, style.MinWidth(tabularSampleWidth("12-30 23:59", t.Type.Caption, 400)), style.Justify(style.End), noShrink)
-					closeBtn := design.Button("", design.ButtonGhost).Style(style.Width(24), style.Height(24), style.Padding(0), style.Radius(t.Radius.Full), noShrink).Label(trf("notif.dismiss_title", "title", item.Title)).OnClick(s.withNotify(func() { s.dismissNotification(item.ID) }))
-					closeBtn.Children(func() { remixicon.IconWithHover(remixicon.X, 12, t.Color.FgSecondary, t.Color.FgPrimary, closeBtn) })
-					design.Tooltip(closeBtn, tr("notif.dismiss"))
+					tactileGhostIconButton(t.Control.XS, t.Radius.SM, trf("notif.dismiss_title", "title", item.Title), tr("notif.dismiss"), func(b ui.Element) {
+						remixicon.IconWithHover(remixicon.X, 12, t.Color.FgSecondary, t.Color.FgPrimary, b)
+					}).OnClick(s.withNotify(func() { s.dismissNotification(item.ID) }))
 				})
 			})
 			emitIf(item.Body != "", func() {
@@ -902,7 +906,7 @@ func (s *viewState) notificationCardInner(item *studioNotification, onScreen boo
 							continue
 						}
 						act, prim := pair.a, pair.primary
-						sizedButton(pick(prim, design.ButtonPrimary, design.ButtonSecondary), design.SizeSM, act.Label).OnClick(s.withNotify(func() {
+						sizedButton(pick(prim, design.ButtonSecondary, design.ButtonOutline), design.SizeSM, act.Label).OnClick(s.withNotify(func() {
 							s.dismissNotification(item.ID)
 							emitIf(prim && !onScreen, func() { s.notifications().bellOpen = false })
 							emitIf(act.OnClick != nil, act.OnClick)
@@ -982,7 +986,7 @@ func (s *viewState) failProgressToast(id, title string) {
 
 type toastThemeKey struct {
 	design.TokensCacheKey
-	reduced bool
+	reduced, highContrast bool
 }
 type toastRenderStore struct {
 	byID            map[string]toastRenderData
@@ -1052,7 +1056,7 @@ func (s *viewState) flushToasts() {
 func studioToasts() {
 	st, curTheme, curTokens := toastRenderDataStore(), currentTheme(), design.TokensOf()
 	baseKey, _ := design.CurrentTokensCacheKey()
-	curKey := toastThemeKey{baseKey, currentPreferences().ReduceMotion}
+	curKey := toastThemeKey{baseKey, currentPreferences().ReduceMotion, currentPreferences().HighContrast}
 	if st == nil {
 		st = &toastRenderStore{byID: map[string]toastRenderData{}}
 	}
@@ -1093,17 +1097,20 @@ func studioToasts() {
 		pausedFn, cd := func() bool { return interactive && (hovered.Get() || parts.Root.FocusWithin()) }, &toastCountdownState{phase: data.Phase, lastFrame: design.FrameNow()}
 		pill := parts.Root.Style(style.MaxWidth(560), style.Overflow(style.Clip), style.BorderWidth(1), style.Origin(0.5, 0),
 			pick(reduced, style.Exit(style.Opacity(0)), style.Exit(style.Y(-6), style.Scale(0.96), style.Opacity(0))),
-			ui.Animate(&ui.Transition{
+			styleIf(!design.MotionInstant(), ui.Animate(&ui.Transition{
 				Animation:    ui.Animation{Duration: design.MotionDuration(pick(reduced, design.ToastReducedDuration, design.ToastResizeDuration)), Ease: toastResizeEase},
 				ExitDuration: design.MotionDuration(design.MotionToast.Tokens().Exit), ExitEase: ui.EaseIn,
 				Position: !reduced, Width: true, Height: true, Colors: reduced, Opacity: true, Pose: !reduced,
-			}),
+			})),
 			style.Dynamic(func() style.Attr {
-				t, sh := tokensSig.Get(), style.BoxShadow{}
-				if s := t.Elevation.MD; s.Color.IsSet() && s.Color.A > 0 {
-					sh = style.BoxShadow{X: s.X, Y: s.Y, Blur: s.Blur, Spread: s.Spread, Color: s.Color}
+				t, hc, sh := tokensSig.Get(), themeKeySig.Get().highContrast, style.BoxShadow{}
+				if !hc {
+					if s := t.Elevation.MD; s.Color.IsSet() && s.Color.A > 0 {
+						sh = style.BoxShadow{X: s.X, Y: s.Y, Blur: s.Blur, Spread: s.Spread, Color: s.Color}
+					}
 				}
-				return style.Of(style.MinHeight(t.Control.MD+4), style.Padding(t.Space.Inset.NestedY, pick(interactive, t.Space.Inset.NestedY, t.Space.Inset.NestedX), t.Space.Inset.NestedY, t.Space.Inset.NestedY), style.Radius(t.Radius.Floating), style.Background(t.Color.Elevated), style.BorderColor(t.Color.BorderDefault), style.Shadow(sh))
+				bdr := pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)
+				return style.Of(style.MinHeight(t.Control.MD+4), style.Padding(t.Space.Inset.NestedY, pick(interactive, t.Space.Inset.NestedY, t.Space.Inset.NestedX), t.Space.Inset.NestedY, t.Space.Inset.NestedY), style.Radius(t.Radius.Floating), style.Background(t.Color.Elevated), style.BorderColor(bdr), style.Shadow(sh))
 			}),
 		)
 		design.EdgeEntrance(pill, -1)

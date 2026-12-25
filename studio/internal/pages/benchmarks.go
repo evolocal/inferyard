@@ -97,7 +97,7 @@ func (s *viewState) benchmarksTasksTabView() {
 				afLbl, be := tr("benchmarks.badge.active_flow"), s.engineComputeBackendByName(s.engine)
 				items.Item("active-flow", func() {
 					compactListRowCard("bench-active-flow", func(r float32) listRowOptions {
-						return listRowOptions{Leading: func() { engineIconBox(s.engineIconHint(s.engine), 32, r) }, Title: cmp.Or(s.model, tr("dashboard.title")), Subtitle: joinNonEmptyParts(s.engine, afLbl), MiddleTruncate: true, OnClick: s.flagClick(&s.benchFlowOpen, true), Trailing: func() { computeBackendBadge(be); smBadge(afLbl, lbSAct, badgeDot) }}
+						return listRowOptions{Leading: func() { engineIconBox(s.engineIconHint(s.engine), 32, r) }, Title: cmp.Or(s.model, tr("dashboard.title")), Subtitle: joinNonEmptyParts(s.engine, afLbl), MiddleTruncate: true, OnClick: s.flagClick(&s.benchFlowOpen, true), Trailing: func() { computeBackendBadge(be); inlineBadge(afLbl, lbSAct, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true}) }}
 					}, nil)
 				})
 			} else if !found {
@@ -143,7 +143,7 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(tk bmTask, lookup sweepRunL
 			if tk.Kind != "agent_bench" {
 				s.selectTask(tk.TaskId)
 			} else if terminal(tk.State) {
-				lbDo(s.remoteView(), func() { s.openRemoteAgentBench(s.activeNodeID(), tk) }, func() { s.openAgentBench(tk.TaskId) })
+				lbDo(s.remoteView(), func() { s.ensureAgentBenchWorkspace().returnToBenchmarks = true; s.openRemoteAgentBench(s.activeNodeID(), tk) }, func() { s.openAgentBench(tk.TaskId) })
 			} else {
 				w, nid := s.ensureAgentBenchWorkspace(), pick(s.remoteView(), s.activeNodeID(), "")
 				emitIf(w.current == nil || w.current.id != tk.TaskId, func() { c := agentBenchFromTask(tk); c.nodeID = nid; w.current = c })
@@ -157,7 +157,7 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(tk bmTask, lookup sweepRunL
 			capTxt(lbl, t.Color.Success.Fg, lbTnum, lb1Line, st.MinWidth(stW)).Label(lbl)
 			return
 		}
-		smBadge(lbl, k, pick(dot, badgeDot, badgeSoft)).Style(st.MinWidth(stW))
+		inlineBadge(lbl, k, badgeOptions{Size: design.SizeSM, Style: pick(dot, badgeDot, badgeSoft), Live: dot}).Style(st.MinWidth(stW))
 	}
 	compactListRowCard("bench-task-"+tk.TaskId, func(iconR float32) listRowOptions {
 		return listRowOptions{
@@ -409,7 +409,9 @@ func (s *viewState) historyRunDrawer() {
 			if !s.remoteView() && lbTrim(run.Path) != "" {
 				add(remixicon.FolderOpen, tr("models.card.open_dir_action"), "", false, func() {
 					err := openLogPathFunc(run.Path)
-					emitIf(err != nil, func() { s.failure, s.failurePage = &bmErr{Code: "io_error", Message: err.Error()}, s.selected })
+					emitIf(err != nil, func() {
+						s.failure, s.failurePage = &bmErr{Code: "io_error", Message: l10n.TR("err.io_error"), Details: map[string]any{"detail": err.Error()}}, s.selected
+					})
 				})
 			}
 			if canRes := s.canResumeHistoryRun(run); canRes || (run.BatchId != nil && !bmRunDone(run.Status)) {

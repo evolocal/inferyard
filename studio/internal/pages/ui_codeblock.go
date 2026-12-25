@@ -96,7 +96,7 @@ func studioCodeSurfaceColors(onCanvas bool) (headBg, bodyBg, borderCol s.Color) 
 	if onCanvas {
 		return t.Color.Sunken, t.Color.Surface, borderCol
 	}
-	return t.Color.Sunken, t.Color.Canvas, borderCol
+	return t.Color.Canvas, t.Color.Sunken, borderCol
 }
 
 func renderStudioCodeCopyButton(copyKey, label, ariaLabel, text string, onCopy func(string)) {
@@ -265,7 +265,7 @@ func renderStudioCodeBlock(opts studioCodeBlockOptions) ui.Element {
 				emitIf(showLangPill, func() {
 					boxOf(func() {
 						txtOf(langTag, ty.ShellDetail, clr.FgTertiary, s.Font("monospace"), s.FontWeight(500), s.SingleLine(true))
-					}, noShrink, s.MinHeight(18), centerXY, s.Padding(t.Space.Scale.Zero, in.MicroX), s.Radius(t.Radius.XS), s.Background(pick(dark, clr.SurfaceHover, clr.Canvas)), border1(clr.BorderSubtle))
+					}, noShrink, s.MinHeight(18), centerXY, s.Padding(t.Space.Scale.Zero, in.MicroX), s.Radius(t.Radius.XS), s.Background(pick(dark, clr.SurfaceHover, pick(opts.OnCanvas, clr.Canvas, clr.Sunken))), border1(clr.BorderSubtle))
 				})
 				ui.Spacer()
 				emitIf(showCopy, func() {

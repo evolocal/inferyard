@@ -469,8 +469,9 @@ func (v *viewState) renderStrataAutoTunePanel(eng, mod string) {
 			v.withNotify(func() { v.startStrataAutoTune(eng, mod, true) }))
 		if !showConf {
 			swpDiv()
+			startVariant := pick(strataAutoTuneResultCardVisible(job, fam, eng), design.ButtonSecondary, design.ButtonPrimary)
 			swpRow("", func() {
-				btn := leadingIconButton(design.ButtonPrimary, remixicon.Play, trf("sweep.strata.action.start", "engine", engDisplay)).Key("strata-autotune-start").Disabled(reason != "").OnClick(v.withNotify(func() { v.startStrataAutoTune(eng, mod, false) }))
+				btn := leadingIconButton(startVariant, remixicon.Play, trf("sweep.strata.action.start", "engine", engDisplay)).Key("strata-autotune-start").Disabled(reason != "").OnClick(v.withNotify(func() { v.startStrataAutoTune(eng, mod, false) }))
 				swpTip(btn, reason)
 			}, swpWFill, s.Justify(s.End), s.Align(s.Center))
 		}

@@ -442,13 +442,13 @@ func Switch(on *ui.Signal[bool], label string, options ...SwitchOptions) ui.Elem
 	row.Children(func() {
 		sw := ui.SwitchBase(on).Style(s.Dynamic(func() s.Attr {
 			t := c.Theme()
-			w, h := pick(o.Compact, float32(30), t.Space(10)), pick(o.Compact, t.Space(4), t.Space(5))
+			w, h := pick(o.Compact, t.Space(8), t.Space(10)), pick(o.Compact, t.Space(4), t.Space(5))
 			return s.Of(s.Width(w), s.Height(h), s.Radius(h/2))
 		})).Label(label)
-		now, curTarget := FrameNow(), on != nil && on.Peek()
+		now, curTarget, animated := FrameNow(), on != nil && on.Peek(), MotionAnimated()
 		targetPos, startPos, rem := boolToFloat(curTarget), boolToFloat(curTarget), time.Duration(0)
 		if st != nil {
-			if !st.inited {
+			if !st.inited || !animated {
 				*st = switchAnimState{inited: true, pos: targetPos, target: curTarget}
 			} else {
 				cur := st.pos
@@ -465,27 +465,36 @@ func Switch(on *ui.Signal[bool], label string, options ...SwitchOptions) ui.Elem
 				}
 			}
 		}
-		knob := ui.NewAnimated(startPos, ui.Animation{Duration: switchDuration, Ease: ui.EaseInOut})
-		if rem > 0 && absDiff(startPos, targetPos) > 0.001 {
+		knob := ui.NewAnimated(startPos, ui.Animation{Duration: MotionDuration(switchDuration), Ease: ui.EaseInOut})
+		if animated && rem > 0 && absDiff(startPos, targetPos) > 0.001 {
 			knob.Animate(targetPos, ui.Animation{Duration: rem, Ease: ui.EaseInOut})
 		}
 		var pressed, grab, moved, suppressClick, watchInited bool
 		var startX, fromPos, dragPos float32
+		moveKnob := func(from float32, next bool) {
+			if MotionAnimated() {
+				startAnim(from, next, FrameNow())
+				knob.Set(boolToFloat(next))
+			} else {
+				if st != nil {
+					*st = switchAnimState{inited: true, target: next, pos: boolToFloat(next)}
+				}
+				knob.Jump(boolToFloat(next))
+			}
+		}
 		commit := func(from float32, next bool) {
-			startAnim(from, next, FrameNow())
 			if next != on.Peek() {
 				on.Set(next)
 				sw.SetChanged()
 				row.SetChanged()
 			}
-			knob.Set(boolToFloat(next))
+			moveKnob(from, next)
 		}
 		ui.Watch(on.Get, func(v, _ bool) {
 			if !watchInited {
 				watchInited = true
 			} else if !moved {
-				startAnim(knob.Peek(), v, FrameNow())
-				knob.Set(boolToFloat(v))
+				moveKnob(knob.Peek(), v)
 			}
 		})
 		ui.Effect(func() {
@@ -542,9 +551,8 @@ func Switch(on *ui.Signal[bool], label string, options ...SwitchOptions) ui.Elem
 			kw, kh, travel := switchTrackGeom(r)
 			k := ui.Rect{X: r.X + switchInset + pos*travel, Y: r.Y + switchInset, W: kw, H: kh}
 			rad := min(k.W, k.H) / 2
-			p.Shadow(k, rad, 0, .5, 1, 0, s.RGBA(0, 0, 0, .08))
-			p.Shadow(k, rad, 0, 1.5, 6, 0, s.RGBA(0, 0, 0, .10))
 			p.Fill(k, s.RGB(255, 255, 255), rad)
+			p.Border(k, s.RGBA(0, 0, 0, pick(t.Dark, float32(.22), float32(.12))), 1, rad)
 		})
 		if label != "" && !o.HideLabel {
 			Text(label)

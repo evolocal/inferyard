@@ -21,7 +21,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-const engineRowIconSize float32 = 34
+const engineRowIconSize float32 = 32
 
 var (
 	engineStateKinds = map[string]design.StateKind{"running": svcSS, "starting": svcSA, "stopping": svcSA, "failed": svcSD, "orphaned": svcSW}
@@ -679,7 +679,7 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 								ccs, cDis := strconv.Itoa(grp.CleanableCount), s.busy || st.cleanupPending.inspecting
 								cSum, cBtn, cAria, cA := trf("models.engine.cleanup.bar_summary", "count", grp.CleanableCount), trf("models.engine.action.cleanup_old", "count", ccs), trf("models.engine.action.cleanup_old_label", "name", grp.Title, "count", ccs), s.act(func() { s.engCleanupConfirm(st.cleanupPending, grp.FamilyID, grp.Title) })
 								mkC := func() { tactileLabeledButton(qd, icT, cBtn).Style(cS).Label(cAria).Disabled(cDis).OnClick(cA) }
-								collapseReveal("eng-grp-cleanup-"+grp.FamilyID, !st.isRemote && grp.CleanableCount > 0, 0, func() { svcH(g.Tight, func() { secondaryCaption(cSum).Style(svcGrow0) }, mkC).Style(pN) })
+								collapseReveal("eng-grp-cleanup-"+grp.FamilyID, !st.isRemote && grp.CleanableCount > 0, 0, func() { svcH(g.Tight, func() { secondaryCaption(cSum).Style(svcGrow0, svcTNum) }, mkC).Style(pN) })
 								for _, e := range grp.Engines {
 									ui.Column().Key("eng-sub-item-"+pick(st.isRemote, e.Path, e.Name)).Style(svcWFill, sy.Gap(0), siblingPositionTransition()).Children(func() { rLeaf(grp, e, true) })
 								}

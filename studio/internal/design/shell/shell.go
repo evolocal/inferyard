@@ -253,10 +253,16 @@ func HeaderHeight() float32 {
 	return InsetGap + CardHeaderHeight()
 }
 
+func headerControlSize() float32   { return design.TactileButtonMetricsFor(design.SizeMD).Height }
+func headerControlRadius() float32 { return design.TokensOf().Radius.Control }
+func headerControlIconSize() float32 {
+	return max(float32(15), ui.Current().Theme().Rem(1.25))
+}
+
 func IconButton(icon *ui.SVG, label string) ui.Element {
 	b := ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(
-		style.Width(ControlHeight), style.Height(ControlHeight),
-		style.Radius(InsetControlRadius),
+		style.Width(headerControlSize), style.Height(headerControlSize),
+		style.Radius(headerControlRadius),
 		style.Dynamic(func() style.Attr {
 			t := design.TokensOf()
 			attrs := []style.Attr{
@@ -275,9 +281,9 @@ func IconButton(icon *ui.SVG, label string) ui.Element {
 	).Label(label)
 	b.Children(func() {
 		if _, ok := kubai.NameOf(icon); ok {
-			kubai.IconWithHover(func() *ui.SVG { return icon }, ControlIconSize, style.Palette.TextMuted, style.Palette.Text, b)
+			kubai.IconWithHover(func() *ui.SVG { return icon }, ui.Untrack(headerControlIconSize), style.Palette.TextMuted, style.Palette.Text, b)
 		} else {
-			design.Icon(icon).Style(style.Width(ControlIconSize), style.Height(ControlIconSize)).Role(ui.RoleNone)
+			design.Icon(icon).Style(style.Width(headerControlIconSize), style.Height(headerControlIconSize)).Role(ui.RoleNone)
 		}
 	})
 	design.Tooltip(b, label)
@@ -286,8 +292,8 @@ func IconButton(icon *ui.SVG, label string) ui.Element {
 
 func headerBtn(c *ui.Context) ui.Element {
 	attrs := []style.Attr{
-		style.Width(ControlHeight), style.Height(ControlHeight),
-		style.Radius(InsetControlRadius),
+		style.Width(headerControlSize), style.Height(headerControlSize),
+		style.Radius(headerControlRadius),
 		style.Background(style.Transparent),
 		style.TextColor(style.Palette.TextMuted),
 		style.Y(0),
@@ -514,7 +520,7 @@ func (s *Shell) build() {
 		}
 		in := max(SidebarOuterPad, edge)
 		if captions {
-			in += 3*ControlHeight + InsetGap
+			in += 3*headerControlSize() + InsetGap
 		}
 		return in
 	}
@@ -545,7 +551,7 @@ func (s *Shell) build() {
 	}
 
 	toggleTop := func() float32 {
-		return InsetGap + (CardHeaderHeight()-ControlHeight)/2
+		return InsetGap + (CardHeaderHeight()-headerControlSize())/2
 	}
 	collapsedToggleStart := func() float32 {
 		return max(InsetGap+InsetGap, startBarInset())
@@ -554,7 +560,7 @@ func (s *Shell) build() {
 		if !s.options.LeftToggleTrailing {
 			return collapsedToggleStart()
 		}
-		return max(collapsedToggleStart(), leftW()-SidebarOuterPad-ControlHeight)
+		return max(collapsedToggleStart(), leftW()-SidebarOuterPad-headerControlSize())
 	}
 	toggleStart := func() float32 {
 		if isMobile.Get() {
@@ -573,8 +579,8 @@ func (s *Shell) build() {
 			return col()
 		}
 	}
-	groundColor := func() style.Color { return design.TokensOf().Color.Canvas }
-	cardColor := func() style.Color { return design.TokensOf().Color.Surface }
+	groundColor := func() style.Color { return design.TokensOf().Color.Sunken }
+	cardColor := func() style.Color { return design.TokensOf().Color.Canvas }
 	cardBorderColor := func() style.Color {
 		t := design.TokensOf()
 		if c.Preferences().HighContrast {
@@ -607,24 +613,24 @@ func (s *Shell) build() {
 					if s.options.LeftBrand != nil || s.options.LeftHeader != nil {
 						topBarStart := func() float32 {
 							if !s.options.LeftToggleTrailing {
-								return collapsedToggleStart() + ControlHeight + InsetGap
+								return collapsedToggleStart() + headerControlSize() + InsetGap
 							}
 							return startBarInset()
 						}
 						topBarW := func() float32 {
 							if !s.options.LeftToggleTrailing {
-								return max(float32(0), leftW()-(collapsedToggleStart()+ControlHeight+InsetGap)-SidebarOuterPad)
+								return max(float32(0), leftW()-(collapsedToggleStart()+headerControlSize()+InsetGap)-SidebarOuterPad)
 							}
-							return max(float32(0), expandedToggleStart()-startBarInset()-4)
+							return max(float32(0), expandedToggleStart()-startBarInset()-design.TokensOf().Space.Rel.Atomic)
 						}
 						ui.Row().Key("left-top-bar").Style(
 							style.Position(style.Absolute), style.Top(toggleTop), style.InsetStart(topBarStart),
-							style.Width(topBarW), style.Height(ControlHeight),
-							style.Align(style.Center), style.Gap(6), style.Overflow(style.Clip),
+							style.Width(topBarW), style.Height(headerControlSize),
+							style.Align(style.Center), style.Gap(func() float32 { return design.TokensOf().Space.Rel.Tight }), style.Overflow(style.Clip),
 						).DragWindow().Children(func() {
 							if s.options.LeftBrand != nil {
 								ui.Row().Key("left-brand").Style(
-									style.Grow(1), style.MinWidth(0), style.Height(ControlHeight),
+									style.Grow(1), style.MinWidth(0), style.Height(headerControlSize),
 									style.Align(style.Center), style.Overflow(style.Clip),
 								).Children(s.options.LeftBrand)
 							} else if s.options.LeftToggleTrailing {
@@ -632,7 +638,7 @@ func (s *Shell) build() {
 							}
 							if s.options.LeftHeader != nil {
 								ui.Row().Key("left-header").Style(
-									style.NoShrink(true), style.Height(ControlHeight), style.Align(style.Center),
+									style.NoShrink(true), style.Height(headerControlSize), style.Align(style.Center),
 								).Children(s.options.LeftHeader)
 							}
 						})
@@ -663,7 +669,7 @@ func (s *Shell) build() {
 				style.PaddingTop(InsetGap-1), style.PaddingBottom(InsetGap),
 				style.PaddingStart(func() float32 {
 					pagePad := design.TokensOf().Space.Inset.Page
-					clearEnd := toggleStart() + ControlHeight + InsetGap - curCardStart()
+					clearEnd := toggleStart() + headerControlSize() + InsetGap - curCardStart()
 					return max(pagePad, clearEnd)
 				}),
 				style.PaddingEnd(func() float32 {
@@ -761,8 +767,8 @@ func (s *Shell) build() {
 			}).
 			Style(
 				style.Position(style.Absolute), style.Top(toggleTop), style.InsetStart(toggleStart),
-				style.Width(ControlHeight), style.Height(ControlHeight),
-				style.Radius(InsetControlRadius),
+				style.Width(headerControlSize), style.Height(headerControlSize),
+				style.Radius(headerControlRadius),
 				style.Dynamic(func() style.Attr {
 					t := design.TokensOf()
 					attrs := []style.Attr{
@@ -787,14 +793,14 @@ func (s *Shell) build() {
 				s.ToggleLeft()
 			})
 		toggleBtn.Children(func() {
-			design.Icon(panelLeftSVG).Style(style.Width(ControlIconSize), style.Height(ControlIconSize)).Role(ui.RoleNone)
+			design.Icon(panelLeftSVG).Style(style.Width(headerControlIconSize), style.Height(headerControlIconSize)).Role(ui.RoleNone)
 		})
 		design.Tooltip(toggleBtn, toggleTooltip)
 
 		if captions {
 			ui.Row().Key("window-controls-layer").Style(
 				style.Position(style.Absolute), style.Top(toggleTop), style.InsetEnd(InsetGap),
-				style.Height(ControlHeight), style.Align(style.Center),
+				style.Height(headerControlSize), style.Align(style.Center),
 			).Children(func() { s.captionButtons(c) })
 		}
 
@@ -868,7 +874,7 @@ func (s *Shell) build() {
 					panel.Children(func() {
 						ui.Row().Key("mobile-drawer-header").Style(
 							style.Position(style.Absolute), style.Top(toggleTop), style.InsetStart(SidebarOuterPad), style.InsetEnd(SidebarOuterPad),
-							style.Height(ControlHeight), style.Align(style.Center),
+							style.Height(headerControlSize), style.Align(style.Center),
 						).Children(func() {
 							if s.options.LeftBrand != nil {
 								ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center)).Children(s.options.LeftBrand)

@@ -521,7 +521,7 @@ func (s *viewState) serviceUsageDrawer() {
 							callIf(!st.testing && !okR, func() { txt.Selectable() })
 						}
 						svcCol(svcFmt("service-usage-probe-box-%d", st.testSeq), g.Atomic, svcDo(func() { svcH(g.Tight, dot, stFn) }, svcFn(repTxt != "", func() { svcTxt(repTxt, ty.Caption, c.FgSecondary, svcMin0).Selectable() })), sizeHeightTransition())
-					}).Key("service-usage-probe-wrap").Style(sy.MinHeight(32), sizeHeightTransition())
+					}).Key("service-usage-probe-wrap").Style(sy.MinHeight(t.Control.MD), sizeHeightTransition())
 				}, sizeHeightTransition())
 				callIf(!st.external, func() {
 					s.clientsDrawerSection()
@@ -649,8 +649,8 @@ func (s *viewState) extConnCheckDialog() {
 		s.notify()
 	}
 	acts := func() {
-		svcLblBtn(true, button, "common.cancel", false, s.act(func() { s.extCheckDialog.open = false }))
-		svcLblBtn(true, outlineButton, "services.ext_check.action.benchmark_anyway", false, func() { apply("reuse", core.ExclusivityExternal, core.InitialExclusivityEvidenceFromProbe(d.probe)) })
+		svcLblBtn(true, outlineButton, "common.cancel", false, s.act(func() { s.extCheckDialog.open = false }))
+		svcLblBtn(true, button, "services.ext_check.action.benchmark_anyway", false, func() { apply("reuse", core.ExclusivityExternal, core.InitialExclusivityEvidenceFromProbe(d.probe)) })
 		svcLblBtn(canDed, primaryButton, "services.ext_check.action.dedicated_instance", false, func() { apply("isolated", "", nil) })
 	}
 	alertDialogScaffold(&s.extCheckDialog.open, alertDialogSpec{Key: "ext-conn-check-dialog", Title: tr("services.ext_check.title"), WidthSpaces: 135, Body: bd, Actions: acts})

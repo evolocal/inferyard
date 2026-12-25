@@ -124,9 +124,68 @@ func csEditActions(kp string, saving, canSave bool, onCancel, onSave func()) {
 		primaryActionButton(tr(pick(saving, "community.space.profile.saving", "community.space.profile.save")), saving).Key(kp + "-save").Disabled(!canSave).OnClick(guardClick(!canSave, onSave))
 	})
 }
+func communityErrorKey(err error) string {
+	if err == nil {
+		return ""
+	}
+	switch {
+	case errors.Is(err, community.ErrNotAuthenticated), errors.Is(err, community.ErrAuthExpired), errors.Is(err, community.ErrAccountChanged):
+		return "reports.community.error_auth"
+	case errors.Is(err, community.ErrAccountBlocked):
+		return "feedback.error.account_blocked"
+	case errors.Is(err, community.ErrRateLimited):
+		return "err.rate_limited"
+	case errors.Is(err, community.ErrRecordNotFound):
+		return "err.not_found"
+	case errors.Is(err, context.Canceled):
+		return "err.cancelled"
+	case errors.Is(err, context.DeadlineExceeded), os.IsTimeout(err):
+		return "err.network_timeout"
+	}
+	return classifyCommunityErrorKey(err.Error())
+}
+func classifyCommunityErrorKey(raw string) string {
+	low := strings.ToLower(lbTrim(raw))
+	switch {
+	case low == "":
+		return ""
+	case strings.Contains(low, "timeout"), strings.Contains(low, "deadline exceeded"):
+		return "err.network_timeout"
+	case strings.Contains(low, "canceled"), strings.Contains(low, "cancelled"):
+		return "err.cancelled"
+	case strings.Contains(low, "401"), strings.Contains(low, "403"), strings.Contains(low, "not_authenticated"), strings.Contains(low, "token_refresh_failed"), strings.Contains(low, "oauth_"), strings.Contains(low, "invalid_token"):
+		return "err.auth_required"
+	case strings.Contains(low, "429"), strings.Contains(low, "rate_limit"):
+		return "err.rate_limited"
+	case strings.Contains(low, "404"), strings.Contains(low, "not_found"):
+		return "err.not_found"
+	case strings.Contains(low, "postgrest_error"), strings.Contains(low, "status=5"), strings.Contains(low, "status=4"), strings.Contains(low, " (5"), strings.Contains(low, " (4"):
+		return "err.upstream_http_error"
+	case strings.Contains(low, "dial "), strings.Contains(low, "no such host"), strings.Contains(low, "connection"), strings.Contains(low, "eof"), strings.Contains(low, "tls"), strings.Contains(low, "fetch_"), strings.Contains(low, "http"):
+		return "err.connection_error"
+	default:
+		return "err.operation_failed"
+	}
+}
+func localizeCommunityError(raw string) string {
+	trimmed := lbTrim(raw)
+	if trimmed == "" {
+		return ""
+	}
+	loc := design.ContextLocale()
+	if strings.HasPrefix(trimmed, "err.") || strings.HasPrefix(trimmed, "reports.community.") || strings.HasPrefix(trimmed, "feedback.error.") {
+		if msg := l10n.T(loc, trimmed); msg != "" && msg != trimmed {
+			return msg
+		}
+	}
+	if msg, ok := humanKnownFor(loc, trimmed); ok {
+		return msg
+	}
+	return l10n.T(loc, classifyCommunityErrorKey(trimmed))
+}
 func csErrNotice(tmpl, msg string) {
 	if msg != "" {
-		compactNotice(lbSDng, pick(tmpl == "", func() string { return msg }, func() string { return trf(tmpl, "error", msg) })())
+		compactNotice(lbSDng, pick(tmpl == "", func() string { return msg }, func() string { return trf(tmpl, "error", localizeCommunityError(msg)) })())
 	}
 }
 func csUpdateFirst[T any](xs []T, m func(T) bool, fn func(*T)) {
@@ -169,7 +228,7 @@ func (s *viewState) ensureCommunityAuthLoaded() csAuth {
 func (s *viewState) startCommunityGitHubSignIn() {
 	if !s.community.signingIn {
 		failTmpl, okTmpl, bf := tr("settings.community.toast.auth_failed"), tr("settings.community.toast.signed_in"), atomic.Bool{}
-		fail := func(e error) { s.enqueueErrorToast(strings.ReplaceAll(failTmpl, "{error}", e.Error())) }
+		fail := func(e error) { s.enqueueErrorToast(strings.ReplaceAll(failTmpl, "{error}", localizeCommunityError(communityErrorKey(e)))) }
 		if pending, err := community.StartGitHubLogin(); err != nil {
 			fail(err)
 			s.notify()
@@ -210,7 +269,7 @@ func (s *viewState) settingsCommunitySection() {
 	as, b, gap := s.ensureCommunityAuthLoaded(), s.community.signingIn, lbTok().Space.Rel.Tight
 	desc, rT, gT := pick(as.Authenticated, trf("settings.community.signed_in_desc", "login", as.GitHubLogin), tr("settings.community.signed_out_desc")), tr("settings.community.row_title"), tr("settings.group.community")
 	siL, oL, sL, onSI, openS, signOut := tr("settings.community.sign_in"), tr("settings.community.open_workspace"), tr("settings.community.sign_out"), guardClick(b, s.startCommunityGitHubSignIn), s.lbN(func() { s.openMySpace(spaceTabSubmissions, 0) }), s.signOutCommunity
-	ctrl := pick(as.Authenticated, func() { inlineButton(lbBSec, oL).OnClick(openS); ghostButton(sL).OnClick(signOut) }, func() { primaryActionButton(siL, b).Disabled(b).OnClick(onSI) })
+	ctrl := pick(as.Authenticated, func() { inlineButton(lbBSec, oL).OnClick(openS); ghostButton(sL).OnClick(signOut) }, func() { secondaryActionButton(siL, b).Disabled(b).OnClick(onSI) })
 	row := func() { cardSettingRow(rT, desc, func() { hWrapCenter(gap, ctrl) }) }
 	lbCol(func() { groupedSection(gT, nil, row) }, fillMin0, siblingPositionTransition()).Key("settings-community-section")
 }
@@ -337,7 +396,7 @@ func (s *viewState) renderDrawerCommunityBenchmarks(artifactID, preferredHW stri
 						aggRow := row
 						vStack(rel.Atomic, func() {
 							hWrap(rel.Atomic, top)
-							lbMuted1(sub)
+							lbMuted1(sub).Style(lbTnum)
 							emitIf(cfg != nil, func() {
 								hWrapCenter(rel.Atomic, func() {
 									for _, chip := range chips {
@@ -535,7 +594,7 @@ func (s *viewState) ensureSpaceLoaded(force bool) {
 					if s.spaceStateMatches(uid, epoch) && sp.loadGen == gen {
 						sp.loading, sp.loadedForUserID, sp.loadErr, sp.profile, sp.submissions, sp.tickets = false, uid, "", pick(pE == nil && p != nil, p, sp.profile), pick(sE == nil, subs, sp.submissions), pick(tE == nil, tix, sp.tickets)
 						if err := cmp.Or(pE, sE, tE); err != nil {
-							sp.loadErr = err.Error()
+							sp.loadErr = communityErrorKey(err)
 							emitIf(errors.Is(err, community.ErrNotAuthenticated) || errors.Is(err, community.ErrAccountChanged), func() { s.community.authLoaded = false; rst(true) })
 						}
 					}
@@ -549,7 +608,7 @@ func (s *viewState) runSpaceAction(toastKey string, work func(context.Context, s
 		uid, epoch, okMsg := auth.UserID, sp.epoch, tr(toastKey)
 		goAsync(s, func(c context.Context) (func(*spaceUIState), error) { return work(c, uid) }, func(apply func(*spaceUIState), err error) {
 			if s.spaceStateMatches(uid, epoch) {
-				finish(sp, pick(err != nil, func() string { return err.Error() }, func() string { return "" })())
+				finish(sp, pick(err != nil, func() string { return communityErrorKey(err) }, func() string { return "" })())
 				emitIf(err == nil, func() { emitIf(apply != nil, func() { apply(sp) }); s.enqueueStatusToast(okMsg) })
 			}
 		})
@@ -598,10 +657,15 @@ func (s *viewState) spaceView() {
 					nR, bR := lbRunes(sp.draftDisplayName), lbRunes(sp.draftBio)
 					field := func(k, lK, phK string, val *string, runes, maxR int, multi bool) {
 						lbl, ph := tr(lK), tr(phK)
-						validatedField(validatedFieldOptions{Label: lbl, Description: lbFmt("%d / %d", runes, maxR), Input: func() {
+						vStack(t.Space.Rel.Atomic, func() {
+							var cnt ui.Element
+							hRow(t.Space.Rel.Tight, func() {
+								secondaryCaption(lbl).Style(st.FontWeight(600), st.Grow(1), lb1Line)
+								cnt = captionNum(lbFmt("%d / %d", runes, maxR)).Style(lbNoShr, st.TextColor(pick(runes > maxR, design.StateScale(lbSDng).Fg, t.Color.FgSecondary)))
+							})
 							bindSignal(val, true)
-							studioTextBox(val, design.TextBoxOptions{Multiline: multi, Placeholder: ph}).Key(k).Style(lbFill, styleIf(multi, st.MinHeight(72), st.MaxHeight(140))).Label(lbl)
-						}})
+							studioTextBox(val, design.TextBoxOptions{Multiline: multi, Placeholder: ph}).Key(k).Style(lbFill, styleIf(multi, st.MinHeight(72), st.MaxHeight(140))).Label(lbl).DescribedBy(cnt)
+						})
 					}
 					field("space-profile-display-name", "community.space.profile.display_name", "community.space.profile.display_name_placeholder", &sp.draftDisplayName, nR, community.MaxProfileDisplayRunes, false)
 					field("space-profile-bio", "community.space.profile.bio", "community.space.profile.bio_placeholder", &sp.draftBio, bR, community.MaxProfileBioRunes, true)
@@ -670,7 +734,7 @@ func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
 						csBadge(sub.Status)
 						lbNeut(visLbl)
 					})
-					lbMuted1(lbFmt("%s/%s · %s · %s@%s · %s", sub.Engine, sub.Backend, resolveHardwareLabel(sub.HardwareLabel, sub.HardwareClass), sub.Suite, sub.BundleVersion, formatShortISODate(sub.CreatedAt))).Style(lbMin0).TruncateMiddle()
+					lbMuted1(lbFmt("%s/%s · %s · %s@%s · %s", sub.Engine, sub.Backend, resolveHardwareLabel(sub.HardwareLabel, sub.HardwareClass), sub.Suite, sub.BundleVersion, formatShortISODate(sub.CreatedAt))).Style(lbTnum, lbMin0).TruncateMiddle()
 					osOps := osOpsBreakdownFromCategoryScores(sub.CategoryScores)
 					emitIf(osOps.Any, func() { renderOSOpsInlineStrip(osOps, false) })
 				}, st.Grow(1), st.MinWidth(220), st.Gap(rel.Atomic))
@@ -730,8 +794,10 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 	c, t, newLbl, onNew := ui.Current(), lbTok(), tr("community.space.feedback.new"), s.lbN(s.openFeedbackDialogGeneral)
 	rel, col, w6, cls, tK := t.Space.Rel, t.Color, st.FontWeight(600), community.CloseMyFeedbackTicket, "community.space.toast.feedback_closed"
 	hRow(rel.Tight, func() {
-		lbMuted1(trf("community.space.feedback.count", "count", len(sp.tickets))).Style(st.Grow(1), lbMin0)
-		leadingIconButton(lbBSec, remixicon.MessageSquare, newLbl).Key("space-feedback-new").OnClick(onNew)
+		lbMuted1(trf("community.space.feedback.count", "count", len(sp.tickets))).Style(lbTnum, st.Grow(1), lbMin0)
+		emitIf(len(sp.tickets) > 0, func() {
+			leadingIconButton(lbBSec, remixicon.MessageSquare, newLbl).Key("space-feedback-new").OnClick(onNew)
+		})
 	}).Key("space-feedback-toolbar")
 	csErrNotice("community.space.action_failed", sp.ticketActionErr)
 	if len(sp.tickets) == 0 {
@@ -749,7 +815,7 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 				csBadge(tk.Status)
 			})
 			meta, desc := joinNonEmptyParts(tk.Source, pick(tk.AppVersion != "", "v"+strings.TrimPrefix(tk.AppVersion, "v"), ""), tk.OSPlatform, tk.HardwareLabel, tk.ErrorCode, pick(tk.CreatedAt != "", formatShortISODate(tk.CreatedAt), "")), lbTrim(tk.Description)
-			emitIf(meta != "", func() { tertiaryCaption(meta).Style(lbMin0) })
+			emitIf(meta != "", func() { mutedNum(meta).Style(lbMin0) })
 			emitIf(desc != "", func() { lbPre(desc, t.Type.Caption, col.FgSecondary) })
 			if len(tk.Attachments) > 0 {
 				showA, aK := idx < spaceAttachmentAutoLoadTicketLimit || (sp.highlightTicketID != 0 && sp.highlightTicketID == tk.ID) || sp.loadedAttachments[tk.ID], k+"-attachments-load"
@@ -759,7 +825,7 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 			if reply := lbTrim(tk.AdminReply); reply != "" {
 				rm, rT := joinNonEmptyParts(pick(tk.AdminRepliedBy != "", "@"+tk.AdminRepliedBy, ""), pick(tk.AdminRepliedAt != "", formatShortISODate(tk.AdminRepliedAt), "")), tr("community.space.feedback.admin_reply")
 				lbCol(func() {
-					hCenter(rel.Atomic, func() { capTxt(rT, col.FgPrimary, w6, lb1Line); emitIf(rm != "", func() { lbMuted1(rm) }) })
+					hCenter(rel.Atomic, func() { capTxt(rT, col.FgPrimary, w6, lb1Line); emitIf(rm != "", func() { lbMuted1(rm).Style(lbTnum) }) })
 					lbPre(reply, t.Type.Caption, col.FgPrimary)
 				}, fillMin0, st.Gap(rel.Atomic), st.Padding(t.Space.Inset.NestedY, 0), st.PaddingStart(t.Space.Inset.NestedX)).Key(k + "-admin-reply")
 			}
@@ -772,7 +838,7 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 					diagnosticLogBlock(k+"-diag-body", "", string(trimmed), false)
 				}
 			}
-			hWrap(rel.Atomic, func() {
+			hWrap(rel.Tight, func() {
 				if lbTrim(tk.GitHubIssueURL) != "" {
 					lbl := tr("community.space.feedback.github_issue") + pick(lbPtr(tk.GitHubIssueNumber) > 0, lbFmt(" #%d", lbPtr(tk.GitHubIssueNumber)), "")
 					trailingIconButton(lbBGhost, lbl, remixicon.ExternalLink).Key(k + "-github-issue").OnClick(func() { c.OpenURLThen(tk.GitHubIssueURL, nil) })

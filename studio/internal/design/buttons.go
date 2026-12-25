@@ -31,38 +31,10 @@ type (
 		PressOffsetY, TextShadowY, ArrowSize, ArrowGap, ArrowNudgeX                     float32
 		UnderlineThickness, UnderlineOffset                                             float32
 	}
-	tactileFilledPalette struct {
-		restFrom, restTo, hovFrom, hovTo, restEdge, hovEdge, prsEdge s.Color
-		restLabel, hovLabel, prsLabel, labelShadow                   s.Color
-		topHi, topHiHov, botShade, prsInset, prsPaperLine            s.Color
-		contact, contactHov, lift, liftHov                           s.Color
-	}
 )
 
 func (l TactileShadowLayer) Scaled(u float32) TactileShadowLayer {
 	return TactileShadowLayer{l.X * u, l.Y * u, l.Blur * u, l.Spread * u, l.Color}
-}
-
-func buildFilledVariantTokens(p tactileFilledPalette) TactileVariantTokens {
-	return TactileVariantTokens{
-		LabelShadow: p.labelShadow,
-		Rest: TactileMaterialState{
-			FaceFrom: p.restFrom, FaceTo: p.restFrom, Edge: p.restEdge, Label: p.restLabel,
-			Inset: [2]TactileShadowLayer{{Y: 1, Color: p.topHi}, {}},
-			Drop:  [2]TactileShadowLayer{{Y: 1, Blur: 2, Color: p.contact}, {}},
-		},
-		Hover: TactileMaterialState{
-			FaceFrom: p.hovFrom, FaceTo: p.hovFrom, Edge: p.hovEdge, Label: p.hovLabel,
-			Inset: [2]TactileShadowLayer{{Y: 1, Color: p.topHiHov}, {}},
-			Drop:  [2]TactileShadowLayer{{Y: 1, Blur: 2, Color: p.contactHov}, {}},
-		},
-		Pressed: TactileMaterialState{
-			FaceFrom: p.restTo, FaceTo: p.restTo, Edge: p.prsEdge, Label: p.prsLabel,
-			Inset:  [2]TactileShadowLayer{{Y: 1, Blur: 2, Color: p.prsInset}, {}},
-			Drop:   [2]TactileShadowLayer{},
-			PressY: 1,
-		},
-	}
 }
 
 func buildFlatVariantTokens(restBg, hovBg, prsBg, restEdge, hovEdge, prsEdge, restLabel, hovLabel, prsLabel s.Color) TactileVariantTokens {
@@ -73,61 +45,39 @@ func buildFlatVariantTokens(restBg, hovBg, prsBg, restEdge, hovEdge, prsEdge, re
 	}
 }
 
-var (
-	tactileSecondaryTable = [2]TactileVariantTokens{
-		buildFlatVariantTokens(
-			s.Hex("#FFFFFF"), s.Hex("#F4F6FA"), s.Hex("#EAEEF5"),
-			s.RGBA(15, 23, 42, .12), s.RGBA(15, 23, 42, .20), s.RGBA(15, 23, 42, .24),
-			s.Hex("#1F2937"), s.Hex("#111827"), s.Hex("#111827"),
-		),
-		buildFlatVariantTokens(
-			s.Hex("#262B35"), s.Hex("#2F3542"), s.Hex("#384050"),
-			s.RGBA(255, 255, 255, .10), s.RGBA(255, 255, 255, .18), s.RGBA(255, 255, 255, .22),
-			s.Hex("#E5E7EB"), s.Hex("#F9FAFB"), s.Hex("#FFFFFF"),
-		),
-	}
-	tactileTertiaryTable = [2]TactileVariantTokens{
-		buildFlatVariantTokens(
-			s.Transparent, s.RGBA(15, 23, 42, .04), s.RGBA(15, 23, 42, .08),
-			s.RGBA(15, 23, 42, .10), s.RGBA(15, 23, 42, .18), s.RGBA(15, 23, 42, .22),
-			s.Hex("#374151"), s.Hex("#111827"), s.Hex("#111827"),
-		),
-		buildFlatVariantTokens(
-			s.Transparent, s.RGBA(255, 255, 255, .05), s.RGBA(255, 255, 255, .09),
-			s.RGBA(255, 255, 255, .10), s.RGBA(255, 255, 255, .18), s.RGBA(255, 255, 255, .22),
-			s.Hex("#CBD5E1"), s.Hex("#F3F4F6"), s.Hex("#FFFFFF"),
-		),
-	}
-	tactileGhostTable = [2]TactileVariantTokens{
-		{
-			Rest:    TactileMaterialState{Label: s.Hex("#4B5563")},
-			Hover:   TactileMaterialState{FaceFrom: s.RGBA(15, 23, 42, .05), FaceTo: s.RGBA(15, 23, 42, .05), Label: s.Hex("#111827")},
-			Pressed: TactileMaterialState{FaceFrom: s.RGBA(15, 23, 42, .09), FaceTo: s.RGBA(15, 23, 42, .09), Label: s.Hex("#111827"), PressY: 1},
-		},
-		{
-			Rest:    TactileMaterialState{Label: s.Hex("#9CA3AF")},
-			Hover:   TactileMaterialState{FaceFrom: s.RGBA(255, 255, 255, .06), FaceTo: s.RGBA(255, 255, 255, .06), Label: s.Hex("#F9FAFB")},
-			Pressed: TactileMaterialState{FaceFrom: s.RGBA(255, 255, 255, .10), FaceTo: s.RGBA(255, 255, 255, .10), Label: s.Hex("#FFFFFF"), PressY: 1},
-		},
-	}
-	tactileTextTable = [2]TactileVariantTokens{
-		{IsText: true, Underline: s.RGBA(75, 85, 99, .38), UnderlineHover: s.RGBA(17, 24, 39, .75), UnderlinePressed: s.RGBA(17, 24, 39, .90), Rest: TactileMaterialState{Label: s.Hex("#4B5563")}, Hover: TactileMaterialState{Label: s.Hex("#1F2937")}, Pressed: TactileMaterialState{Label: s.Hex("#111827"), PressY: 1}},
-		{IsText: true, Underline: s.RGBA(209, 213, 219, .36), UnderlineHover: s.RGBA(243, 244, 246, .75), UnderlinePressed: s.RGBA(243, 244, 246, .90), Rest: TactileMaterialState{Label: s.Hex("#B6BECB")}, Hover: TactileMaterialState{Label: s.Hex("#F3F4F6")}, Pressed: TactileMaterialState{Label: s.Hex("#FFFFFF"), PressY: 1}},
-	}
-)
-
 func TactilePrimaryTokens(dark bool) TactileVariantTokens {
 	p := PaletteFor(dark)
 	return TactileSolidVariantTokens(p.Accent, p.AccentHover, p.AccentPressed, p.AccentText, dark)
 }
 func TactileSecondaryTokens(dark bool) TactileVariantTokens {
-	return tactileSecondaryTable[pick(dark, 1, 0)]
+	p := PaletteFor(dark)
+	b := p.Buttons
+	prsBdr := b.SecondaryBorderHover.Mix(p.Text, pick(dark, float32(.14), float32(.12)))
+	restLbl := p.Text.Mix(p.Muted, pick(dark, float32(.10), float32(.12)))
+	return buildFlatVariantTokens(b.SecondaryBg, b.SecondaryHover, b.SecondaryPressed, b.SecondaryBorder, b.SecondaryBorderHover, prsBdr, restLbl, p.Text, p.Text)
 }
 func TactileTertiaryTokens(dark bool) TactileVariantTokens {
-	return tactileTertiaryTable[pick(dark, 1, 0)]
+	p := PaletteFor(dark)
+	prsBdr := p.BorderStrong.Mix(p.Text, pick(dark, float32(.14), float32(.12)))
+	return buildFlatVariantTokens(s.Transparent, p.SurfaceHover, p.SurfacePressed, p.Border, p.BorderStrong, prsBdr, p.Text.Mix(p.Muted, .30), p.Text, p.Text)
 }
-func TactileGhostTokens(dark bool) TactileVariantTokens { return tactileGhostTable[pick(dark, 1, 0)] }
-func TactileTextTokens(dark bool) TactileVariantTokens  { return tactileTextTable[pick(dark, 1, 0)] }
+func TactileGhostTokens(dark bool) TactileVariantTokens {
+	p := PaletteFor(dark)
+	return TactileVariantTokens{
+		Rest:    TactileMaterialState{Label: p.Muted},
+		Hover:   TactileMaterialState{FaceFrom: p.SurfaceHover, FaceTo: p.SurfaceHover, Label: p.Text},
+		Pressed: TactileMaterialState{FaceFrom: p.SurfacePressed, FaceTo: p.SurfacePressed, Label: p.Text, PressY: 1},
+	}
+}
+func TactileTextTokens(dark bool) TactileVariantTokens {
+	p := PaletteFor(dark)
+	return TactileVariantTokens{
+		IsText: true, Underline: p.Muted.Alpha(.38), UnderlineHover: p.Text.Alpha(.75), UnderlinePressed: p.Text.Alpha(.90),
+		Rest:    TactileMaterialState{Label: p.Muted},
+		Hover:   TactileMaterialState{Label: p.Text.Mix(p.Muted, .20)},
+		Pressed: TactileMaterialState{Label: p.Text, PressY: 1},
+	}
+}
 
 func TactileButtonTokensFor(variant ButtonVariant, dark bool) TactileVariantTokens {
 	switch variant {
@@ -145,13 +95,12 @@ func TactileButtonTokensFor(variant ButtonVariant, dark bool) TactileVariantToke
 }
 
 func TactileSolidVariantTokens(restBg, hoverBg, pressedBg, fg s.Color, dark bool) TactileVariantTokens {
-	cA := pick(dark, float32(.22), float32(.14))
-	vt := buildFilledVariantTokens(tactileFilledPalette{
-		restBg, pressedBg, hoverBg, hoverBg, restBg.Mix(s.Hex("#000000"), .12), hoverBg.Mix(s.Hex("#000000"), .12), pressedBg.Mix(s.Hex("#000000"), .16),
-		fg, fg, fg, s.Color{}, s.RGBA(255, 255, 255, .14), s.RGBA(255, 255, 255, .16), s.Color{}, s.RGBA(0, 0, 0, .20), s.Color{},
-		s.RGBA(15, 23, 42, cA), s.RGBA(15, 23, 42, cA), s.Color{}, s.Color{},
-	})
-	return vt
+	_ = dark
+	return buildFlatVariantTokens(
+		restBg, hoverBg, pressedBg,
+		restBg.Mix(s.Hex("#000000"), .12), hoverBg.Mix(s.Hex("#000000"), .12), pressedBg.Mix(s.Hex("#000000"), .16),
+		fg, fg, fg,
+	)
 }
 
 func TactileLightTintedTokens(restBg, hoverBg, pressedBg, restEdge, hoverEdge, pressedEdge, fg s.Color, dark bool) TactileVariantTokens {
@@ -164,7 +113,10 @@ func HighContrastVariantTokens(vt TactileVariantTokens) TactileVariantTokens {
 	vt.Rest.Inset, vt.Rest.Drop = [2]TactileShadowLayer{}, [2]TactileShadowLayer{}
 	vt.Hover.Inset, vt.Hover.Drop = [2]TactileShadowLayer{}, [2]TactileShadowLayer{}
 	vt.Pressed.Inset, vt.Pressed.Drop = [2]TactileShadowLayer{}, [2]TactileShadowLayer{}
-	if !vt.IsText {
+	if vt.IsText {
+		vt.Rest.Label, vt.Hover.Label, vt.Pressed.Label = t.Color.FgPrimary, t.Color.FgPrimary, t.Color.FgPrimary
+		vt.Underline, vt.UnderlineHover, vt.UnderlinePressed = t.Color.FgPrimary, t.Color.FgPrimary, t.Color.FgPrimary
+	} else {
 		if vt.Rest.Edge.A == 0 {
 			vt.Rest.Edge = t.Color.BorderDefault
 		}
@@ -248,7 +200,7 @@ func ApplyTactileButtonMaterial(b ui.Element, vt TactileVariantTokens, m Tactile
 	}
 	attrs = append(attrs, rest, s.Hover(stateAttrs(vt.Hover)), s.Pressed(stateAttrs(vt.Pressed)), s.Disabled(rest))
 	if !MotionInstant() {
-		attrs = append(attrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: ScaledButtonDuration(pick(vt.IsText, ButtonColorDuration, ButtonShadowDuration)), Ease: MotionEaseOut}, Colors: true, Shadow: !vt.IsText, Pose: true}))
+		attrs = append(attrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: ScaledButtonDuration(pick(vt.IsText, ButtonColorDuration, ButtonShadowDuration)), Ease: MotionEaseOut}, Colors: true, Shadow: hasShadows, Pose: true}))
 	}
 	b.Style(attrs...)
 	return vt.Rest.Label, pick(vt.IsText, vt.Underline, s.Color{}), false, false

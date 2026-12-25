@@ -184,7 +184,7 @@ func (s *viewState) modelDownloadConfirmDialog() {
 						keyValueRow(tr("downloads.confirm.field.model"), p.ModelTitle, false)
 					}
 					k, v := tr(pick(isRep, "downloads.confirm.field.component", "downloads.confirm.field.engine")), pick(isRep, "mlx-vlm "+engines.MinMLXVLMVersion, p.EngineLabel)
-					mdlWhen(p.Kind != modelDownloadSiblingExists && (isRep || p.EngineLabel != ""), func() { keyValueRow(k, v, isRep) })
+					mdlWhen(p.Kind != modelDownloadSiblingExists && (isRep || p.EngineLabel != ""), func() { keyValueRow(k, v, true) })
 				})
 			})
 		}, func() {

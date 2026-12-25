@@ -139,9 +139,32 @@ func tsnetStatusBadgeInfo(st remote.TSNetStatus) (string, design.StateKind, badg
 	case remote.TSNetStateStarting:
 		return tr("settings.tsnet.badge.starting"), design.StateInfo, badgeDot, true
 	case remote.TSNetStateError:
-		return tr("settings.tsnet.badge.error"), design.StateDanger, badgeDot, false
+		return tr("settings.tsnet.badge.error"), design.StateDanger, badgeSoft, false
 	default:
 		return tr("settings.tsnet.badge.disabled"), design.StateNeutral, badgeSoft, false
+	}
+}
+
+func tsnetErrorHeadline(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return tr("settings.tsnet.toast.failed")
+	}
+	if msg, ok := humanKnownFor(design.ContextLocale(), trimmed); ok {
+		return msg
+	}
+	low := strings.ToLower(trimmed)
+	switch {
+	case strings.Contains(low, "timeout"), strings.Contains(low, "deadline exceeded"):
+		return tr("err.network_timeout")
+	case strings.Contains(low, "permission denied"):
+		return tr("err.permission_denied")
+	case strings.Contains(low, "401"), strings.Contains(low, "403"), strings.Contains(low, "unauthorized"):
+		return tr("err.auth_required")
+	case strings.Contains(low, "dial "), strings.Contains(low, "connection"), strings.Contains(low, "no such host"), strings.Contains(low, "eof"), strings.Contains(low, "tls"):
+		return tr("err.connection_error")
+	default:
+		return tr("settings.tsnet.toast.failed")
 	}
 }
 
@@ -195,7 +218,7 @@ func (s *viewState) tsnetSettingRow() {
 						prettyText(tr("settings.tsnet.needs_login_hint")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), dlGrow, dlMin0)
 					})
 					hWrap(at, func() {
-						primaryActionButton(tr("settings.tsnet.action.login"), false).Key("settings-tsnet-login").OnClick(s.withNotify(func() {
+						secondaryActionButton(tr("settings.tsnet.action.login"), false).Key("settings-tsnet-login").OnClick(s.withNotify(func() {
 							s.openTSNetAuthURL(st.AuthURL)
 						}))
 						button(tr("settings.tsnet.action.copy_login")).Key("settings-tsnet-copy-login").OnClick(s.withNotify(func() {
@@ -214,7 +237,7 @@ func (s *viewState) tsnetSettingRow() {
 			ui.Row().Style(dlFM, style.Align(style.Center), style.Gap(ti), style.Padding(t.Space.Inset.ControlY, 0)).Children(func() {
 				ui.Column().Style(dlGrow, dlMin0, style.Gap(at)).Children(func() {
 					if primaryMeta != "" {
-						el := ui.Text(primaryMeta).Style(style.Font("monospace"), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), dlMin0, dlSingle).TruncateMiddle().Selectable()
+						el := ui.Text(primaryMeta).Style(style.Font("monospace"), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), dlMin0, dlSingle).TruncateMiddle().Selectable()
 						ndTip(el, primaryMeta, primaryMeta, t.Type.Caption, false)
 					}
 					if secondaryMeta != "" {
@@ -227,7 +250,7 @@ func (s *viewState) tsnetSettingRow() {
 			dangerNoticeStrip(ti, func(acc style.Color) {
 				ui.Row().Style(style.Align(style.Center), style.Gap(ti), dlFM).Children(func() {
 					ndBox(func() { decorIcon(remixicon.CircleAlert, 15, acc) }, dlNoSh)
-					errMsg := cmp.Or(strings.TrimSpace(st.Error), tr("settings.tsnet.toast.failed"))
+					errMsg := tsnetErrorHeadline(st.Error)
 					capTxt(errMsg, t.Color.FgPrimary, style.Pretty(true), style.LineHeight(1.45), dlGrow, dlMin0).Selectable()
 					button(tr("settings.tsnet.action.retry")).Key("settings-tsnet-retry").Style(dlNoSh).Disabled(s.nodes.tsnetBusy).OnClick(s.withNotify(func() {
 						s.setTSNetEnabled(true)
@@ -293,7 +316,7 @@ func (v *viewState) addNodeTSNetBody(sess *remote.PairingSession, active bool) {
 			dangerNoticeStrip(ti, func(acc style.Color) {
 				ui.Row().Style(style.Align(style.Center), style.Gap(ti), dlFM).Children(func() {
 					ndBox(func() { decorIcon(remixicon.CircleAlert, 15, acc) }, dlNoSh)
-					capTxt(st.Error, t.Color.FgPrimary, style.Pretty(true), style.LineHeight(1.45), dlGrow, dlMin0).Selectable()
+					capTxt(tsnetErrorHeadline(st.Error), t.Color.FgPrimary, style.Pretty(true), style.LineHeight(1.45), dlGrow, dlMin0).Selectable()
 				})
 				primaryActionButton(tr("settings.tsnet.action.retry"), v.nodes.tsnetBusy).Key("pairing-tsnet-enable").OnClick(v.act(func() {
 					v.setTSNetEnabled(true)

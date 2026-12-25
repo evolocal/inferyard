@@ -427,11 +427,11 @@ func sweepOptionChip(k, l string, c *bool) { swpOptionChipSig(k, l, bindSignal(c
 func swpOptionChipSig(key, label string, sig *ui.Signal[bool]) {
 	t, clr, in, rel := swpTok()
 	sc, on, mw := design.StateScale(swpSA), sig.Peek(), s.MinWidth(boldStableWidth(label, t.Type.Caption))
-	chip := ui.CheckboxBase(sig).Key(key).Label(label).Style(swpNoShr, s.Align(s.Center), s.Gap(rel.Atomic), s.MinHeight(28), s.Padding(in.ControlY, in.ControlX), s.Radius(t.Radius.Control))
+	chip := ui.CheckboxBase(sig).Key(key).Label(label).Style(swpNoShr, s.Align(s.Center), s.Gap(rel.Atomic), s.MinHeight(t.Control.SM), s.Padding(in.ControlY, in.ControlX), s.Radius(t.Radius.Control))
 	applySweepSelectableStyle(chip, on, clr.BorderStrong, clr.BorderDefault)
 	w, fg := s.Weight(pick(on, 700, 400)), pick(on, sc.Fg, clr.FgPrimary)
 	tx := func() { swpTxt(label, t.Type.Caption, w, fg, true, swp1L) }
-	chip.Children(swpDo(func() { swpCheckBox(on, 12, 9, 3) }, func() { swpBox(tx, mw) }))
+	chip.Children(swpDo(func() { swpCheckBox(on, 12, 9, t.Radius.XS) }, func() { swpBox(tx, mw) }))
 }
 func swpSectionHeader(title string, leading, trailing func()) {
 	t, clr, in, rel := swpTok()
@@ -683,7 +683,7 @@ func swpPick(kind, short, title string, icon func() *ui.SVG, items []swpPickItem
 					smBadge(cnt, pick(picked > 0, swpSA, swpSN), badgeSoft).Style(s.MinWidth(minW))
 				}).Style(swpGrow0)
 				emitIf(len(items) > 1, actions)
-			}, fillMin0, s.MinHeight(40), s.Align(s.Center), s.Gap(rel.Tight), s.Padding(in.ControlY, in.NestedX), s.Background(clr.Sunken))
+			}, fillMin0, s.MinHeight(t.Space.Scale.S10), s.Align(s.Center), s.Gap(rel.Tight), s.Padding(in.ControlY, in.NestedX), s.Background(clr.Sunken))
 			return
 		}
 		actRowH := singleLineTextHeight(t.Type.Caption) + in.ControlY*2
@@ -698,7 +698,7 @@ func swpPick(kind, short, title string, icon func() *ui.SVG, items []swpPickItem
 			emitIf(anyMulti, func() {
 				swpRow("", func() { emitIf(len(items) > 1, actions) }, fillMin0, s.MinHeight(actRowH), s.Align(s.Center), s.Justify(s.End))
 			})
-		}, fillMin0, s.MinHeight(40), s.Gap(rel.Atomic), s.Padding(in.NestedY, in.NestedX), s.Background(clr.Sunken))
+		}, fillMin0, s.MinHeight(t.Space.Scale.S10), s.Gap(rel.Atomic), s.Padding(in.NestedY, in.NestedX), s.Background(clr.Sunken))
 	}
 	searchBar := func() {
 		emitIf(hasSearch, func() {
@@ -712,7 +712,7 @@ func swpPick(kind, short, title string, icon func() *ui.SVG, items []swpPickItem
 	list := func() {
 		swpScrollBox(false, "sweep-combo-scroll-host-"+cardKey, "combo-"+cardKey, clr.Surface, true, []s.Attr{swpWFill, s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)}, []s.Attr{swpWFill, s.Grow(1), s.MinHeight(0)}, func() {
 			ui.Dynamic(func() {
-				q, matched, cbR := querySig.Get(), 0, max(float32(4), t.Radius.SM-1)
+				q, matched := querySig.Get(), 0
 				vStack(t.Space.Scale.Zero, func() {
 					for _, it := range items {
 						if selectQueryMatches(q, it.name, it.a11y) {
@@ -721,7 +721,7 @@ func swpPick(kind, short, title string, icon func() *ui.SVG, items []swpPickItem
 							w, fg := s.Weight(pick(on, 600, 400)), clr.FgPrimary
 							row := ui.CheckboxBase(swpMapSig(sel, name)).Key("combo-"+short+"-"+name).Label(it.a11y).Style(swpWFill, s.Align(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedY, in.NestedY), s.Radius(rowR), s.Background(pick(on, clr.AccentSelection, s.Transparent)), s.Hover(s.Background(pick(on, clr.AccentSelection, clr.SurfaceHover))), s.Pressed(s.Background(clr.SurfacePressed)))
 							txF := func() { txt = swpTxt(name, t.Type.Caption, w, fg, false, swpGrow1L).TruncateMiddle() }
-							row.Children(swpDo(func() { swpCheckBox(on, 15, 11, cbR) }, it.leading, txF, it.trailing))
+							row.Children(swpDo(func() { swpCheckBox(on, 15, 11, t.Radius.XS) }, it.leading, txF, it.trailing))
 							tooltipOnParentIfTruncated(row, txt, name, t.Type.Caption, pick(on, 600, 400))
 						}
 					}
@@ -742,7 +742,7 @@ func swpRenderAxisSection(kp, title string, leading func(), fam string, values s
 		c, compact := ui.Current(), isCompactContent(600)
 		t, clr, in, rel := swpTok()
 		leading, lblW, chip, ms := pick(leading != nil, leading, func() { svgGlyph(remixicon.SlidersHorizontal, 14, clr.FgSecondary) }), s.Width(currentTheme().Rem(9.2)), swpOptionChipSig, swpMapSig
-		tbSt, rowSt := s.Of(s.Radius(t.Radius.Control), s.MinHeight(28), s.Padding(in.ControlY, in.NestedY), s.FontSize(t.Type.Caption), s.Width(240), swpMax100), s.Of(swpGrow0, s.Wrap(true), s.Align(s.Center), s.Gap(rel.Tight))
+		tbSt, rowSt := s.Of(s.Radius(t.Radius.Control), s.MinHeight(t.Control.SM), s.Padding(in.ControlY, in.NestedY), s.FontSize(t.Type.Caption), s.Width(240), swpMax100), s.Of(swpGrow0, s.Wrap(true), s.Align(s.Center), s.Gap(rel.Tight))
 		swpCol(kp+"sweep-axes-box", func() {
 			cardDivider()
 			swpSectionHeader(title, leading, nil)
@@ -886,7 +886,7 @@ func (v *viewState) swpRecentRow(key, badgeKey, sweepID string, sel bool, title,
 }
 func (v *viewState) renderRecentHistoryRunRowWithLookup(r core.RunSummary, lookup sweepRunLookup) {
 	loc, mdl, started := uiLang(), historyModel(r), historyStarted(r)
-	b1, b2 := swpBadgeSpec{v.canResumeHistoryRun(r), tr("dashboard.history.badge_resumable"), swpSW, badgeSoft}, swpBadgeSpec{true, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeDot}
+	b1, b2 := swpBadgeSpec{v.canResumeHistoryRun(r), tr("dashboard.history.badge_resumable"), swpSW, badgeSoft}, swpBadgeSpec{true, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeSoft}
 	v.swpRecentRow("bench-recent-run-"+r.Path, "bench-recent-sweep-"+r.Path, lookup.sweepIDForRun(r), v.historyDetailPath != "" && v.historyDetailPath == r.Path, joinNonEmptyParts(mdl, swpTrim(emptyText(r.Bundle))), runScore(r)+pick(started != "—", " · "+started, ""), func(rad float32) { modelIconBox(v.modelIconHint(mdl), 32, rad) }, func() { swpBadges(b1, b2) }, func() { v.openHistoryRunDetail(r.Path) })
 }
 func (v *viewState) renderRecentReportRowWithLookup(rep core.ReportSummary, lookup sweepRunLookup) {
@@ -920,7 +920,8 @@ func (v *viewState) swpListRowWithTask(rec swpRec, liveTask *swpRT) {
 	}
 	tabL, stL, stK, stW, cL, cDis, bSz := tr("sweep.tab"), sweepStateLabelFor(rec.State), sweepStateKind(rec.State), s.MinWidth(sweepStateBadgeMinWidth()), tr("sweep.action.continue"), v.busy || v.activeSweepID() != "", squareIconButtonSize()
 	onCont, onOpen := v.withNotify(func() { v.continueSweep(rec.ID, false) }), v.withNotify(func() { v.openSweep(rec.ID) })
-	t1, t2, t3 := swpFn(!multi && single != "", func() { computeBackendBadge(v.engineComputeBackendByName(single)) }), func() { smBadge(tabL, swpSN, badgeOutline) }, func() { smBadge(stL, stK, badgeDot).Style(stW) }
+	isRun := rec.State == core.SweepStateRunning
+	t1, t2, t3 := swpFn(!multi && single != "", func() { computeBackendBadge(v.engineComputeBackendByName(single)) }), func() { smBadge(tabL, swpSN, badgeOutline) }, func() { inlineBadge(stL, stK, badgeOptions{Size: design.SizeSM, Style: pick(isRun, badgeDot, badgeSoft), Live: isRun}).Style(stW) }
 	t4 := pick(rec.State == core.SweepStateInterrupted && !v.sweepContinueBlocked(rec), func() { outlineIconButton(remixicon.Play, cL).Disabled(cDis).OnClick(onCont) }, func() { ui.Box().Style(s.Width(bSz), s.Height(bSz), swpNoShr) })
 	baseO := listRowOptions{Title: title, Subtitle: sub, SubtitleSignal: subSig, MiddleTruncate: true, Trailing: swpDo(t1, t2, t3, t4), OnClick: onOpen}
 	pF := func() { progressBar(float64(finished)/float64(total), title).Style(s.Height(4)) }
@@ -959,13 +960,14 @@ func (v *viewState) swpActiveTrialStrip(rec swpRec, liveTask *swpRT, rad float32
 		var headEl, subEl ui.Element
 		mw, stW, bH, iR, posT, capSz, fgP := s.MinWidth(pick(compactForWidth(containerWidth(strip, 0), 560), float32(180), float32(140))), s.MinWidth(taskStatusBadgeMinWidth()), s.MinHeight(badgeRowMinHeight()), design.ConcentricRadius(rad, rel.Atomic), siblingPositionTransition(), t.Type.Caption, clr.FgPrimary
 		sub1, sub2 := swpFn(subSig != nil, func() { subEl = captionNumSignal(subSig).Style(swp1LMin0) }), swpFn(subSig == nil && sub != "", func() { subEl = captionNum(sub).Style(swp1LMin0) })
-		h1, h2 := func() { headEl = swpTxt(heading, capSz, s.Bold, fgP, false, swp1LMin0).TruncateMiddle() }, func() { swpBox(swpDo(sub1, sub2), swpWFill, s.MinHeight(captionLineHeight())) }
+		h1, h2 := func() { headEl = swpTxt(heading, capSz, s.Bold, fgP, true, swp1LMin0).TruncateMiddle() }, func() { swpBox(swpDo(sub1, sub2), swpWFill, s.MinHeight(captionLineHeight())) }
 		headCol, stSt := func() { swpCol("", swpDo(h1, h2), s.Grow(1), mw, s.Gap(rel.Atomic)) }, s.Of(stW, bH, swpNoShr, s.Align(s.End), s.Justify(s.Center), posT)
-		beF, stF := func() { computeBackendBadge(backend) }, swpFn(stLbl != "", func() { smBadge(stLbl, stKind, badgeDot).Style(stW) })
+		trialLive := rec.State == core.SweepStateRunning && liveTask != nil && !terminal(eff.State) && !eff.Queued && eff.State != "queued"
+		beF, stF := func() { computeBackendBadge(backend) }, swpFn(stLbl != "", func() { inlineBadge(stLbl, stKind, badgeOptions{Size: design.SizeSM, Style: pick(trialLive, badgeDot, badgeSoft), Live: trialLive}).Style(stW) })
 		bIn := swpDo(swpFn(core.ComputeBackendLabel(backend) != "", func() { swpKBox("sweep-trial-backend-"+rec.ID, beF, swpNoShr, posT) }), func() { collapseExclusivityBadge("sweep-trial-excl-"+rec.ID, excl) }, func() { swpKBox("sweep-trial-status-"+rec.ID, stF, stSt) })
 		wIn := swpDo(headCol, func() { hWrapCenter(rel.Atomic, bIn).Style(swpMax100) })
 		icF, wrF := func() { engineIconBox(v.engineIconHint(cmp.Or(eng, fam)), 24, iR) }, func() { hWrapCenter(rel.Tight, wIn).Style(swpGrow0) }
-		strip.Children(swpDo(func() { hCenter(rel.Tight, swpDo(icF, wrF)).Style(fillMin0) }, func() { progressBar(progV, heading).Style(s.Height(3)) }))
+		strip.Children(swpDo(func() { hCenter(rel.Tight, swpDo(icF, wrF)).Style(fillMin0) }, func() { progressBar(progV, heading).Style(s.Height(4)) }))
 		var tips []string
 		appendTruncatedTip(&tips, headEl, heading, capSz, 700)
 		emitIf(sub != "", func() { appendTruncatedTip(&tips, subEl, sub, capSz, 400) })

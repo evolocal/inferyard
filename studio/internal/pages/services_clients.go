@@ -276,7 +276,11 @@ func (s *viewState) runClientAsyncOp(cs core.ClientStatus, busySlot *string, okT
 			*busySlot = ""
 		}
 		if apiErr != nil {
-			cl.setError(cs.ClientID, cmp.Or(trim(apiErr.Message), l10n.TRf(failToastKey, "client", name)))
+			msg, known := resolveErrorHeadline(apiErr)
+			if !known && trim(apiErr.Message) == "" {
+				msg = ""
+			}
+			cl.setError(cs.ClientID, cmp.Or(msg, l10n.TRf(failToastKey, "client", name)))
 			s.enqueueErrorToast(l10n.TRf(failToastKey, "client", name))
 			return
 		}

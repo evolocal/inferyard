@@ -1194,7 +1194,8 @@ func (s *viewState) renderSweepTableSection(spec sweepTableSectionSpec) {
 						}
 						renderStatus := func(w float32, asCell bool) {
 							rw := rowOf(t.Space.Rel.Atomic, func() {
-								badge(sweepItemStatusLabelFor(it.Status), sweepItemStateKind(it.Status), badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: spec.rec.State == core.SweepStateRunning && it.Status == core.SweepItemRunning})
+								isRun := spec.rec.State == core.SweepStateRunning && it.Status == core.SweepItemRunning
+								badge(sweepItemStatusLabelFor(it.Status), sweepItemStateKind(it.Status), badgeOptions{Size: design.SizeSM, Style: pick(isRun, badgeDot, badgeSoft), Live: isRun})
 								if flags := sweepStatusWarningFlags(spec.rec, it); len(flags) > 0 {
 									tip := strings.Join(flags, tr("common.list_separator"))
 									if chip := overflowBadgeChip(len(flags), tip); chip.Valid() {

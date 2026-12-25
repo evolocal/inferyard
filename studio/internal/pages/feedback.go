@@ -28,7 +28,6 @@ import (
 
 const (
 	maxFeedbackBreadcrumbs, maxFeedbackBreadcrumbScopes, maxFeedbackContextItems, feedbackThumbMaxSide                         = 40, 16, 5, 240
-	feedbackCaptureRecedeSettle                                                                                                = 260 * time.Millisecond
 	spaceAttachmentCacheMax, spaceAttachmentAutoLoadTicketLimit, spaceAttachmentMaxConcurrent, spaceAttachmentMaxManualTickets = 60, 6, 4, 13
 )
 
@@ -487,6 +486,7 @@ func (s *viewState) runAttachmentFetch(capture bool) {
 			s.notify()
 		}
 		capSeq, syncMode, opts := d.captureSeq, s.win == nil && s.updateWindow == nil, mygo.OpenDialogOptions{Parent: win, Title: tr("feedback.attachments.pick_title"), Multiple: true, Filters: []mygo.FileFilter{{Name: tr("feedback.attachments.filter_name"), Extensions: []string{"png", "jpg", "jpeg", "webp"}}}}
+		settle := pick(design.MotionAnimated(), design.MotionPanel.Tokens().Exit+80*time.Millisecond, time.Duration(0))
 		run := func() {
 			raw, paths, err := []byte(nil), []string(nil), error(nil)
 			if !capture {
@@ -494,12 +494,17 @@ func (s *viewState) runAttachmentFetch(capture bool) {
 			} else if hook != nil {
 				raw, err = hook()
 			} else {
-				select {
-				case <-time.After(feedbackCaptureRecedeSettle):
-					raw, err = win.CapturePage()
-				case <-ctx.Done():
+				if settle > 0 {
+					select {
+					case <-time.After(settle):
+					case <-ctx.Done():
+						return
+					}
+				}
+				if ctx.Err() != nil {
 					return
 				}
+				raw, err = win.CapturePage()
 			}
 			apply := func() {
 				if cur := &s.feedbackDialog; cur.open && cur.submitSeq == subSeq && (!capture || cur.captureSeq == capSeq) {
@@ -632,7 +637,8 @@ func deleteSpaceAttachmentCacheKey(sp *spaceUIState, key string) {
 }
 func renderAttachmentThumbTile(k string, tileW, previewH float32, filename, subtitle string, bmp *ui.Bitmap, failed bool, onPreview, onRetry, onRemove func(), removeDis bool) {
 	t := lbTok()
-	sd, fg3, base := st.FontSize(t.Type.ShellDetail), st.TextColor(t.Color.FgTertiary), []st.Attr{lbFill, st.Height(previewH), st.Radius(t.Radius.SM), st.Background(t.Color.Canvas)}
+	thumbRad := design.ConcentricRadius(t.Radius.Control, t.Space.Inset.ControlY)
+	sd, fg3, base := st.FontSize(t.Type.ShellDetail), st.TextColor(t.Color.FgTertiary), []st.Attr{lbFill, st.Height(previewH), st.Radius(thumbRad), st.Background(t.Color.Canvas)}
 	lbCol(func() {
 		if bmp != nil {
 			ui.ButtonBase().Key(k + "-btn").Style(append(base, st.Overflow(st.Clip), st.Cursor(st.CursorZoomIn))...).Label(trf("feedback.attachments.preview_aria", "name", filename)).OnClick(onPreview).Draw(func(p *ui.Painter, r ui.Rect) { p.Image(bmp, r, ui.Contain) })
@@ -648,7 +654,7 @@ func renderAttachmentThumbTile(k string, tileW, previewH float32, filename, subt
 			rmL, rmK, onRm := trf("feedback.attachments.remove_aria", "name", filename), k+"-remove", guardClick(removeDis, onRemove)
 			emitIf(onRemove != nil, func() { cardGhostIconButton(remixicon.X, rmL).Key(rmK).Disabled(removeDis).OnClick(onRm) })
 		})
-	}, st.Width(tileW), st.Padding(t.Space.Scale.S1), st.Gap(t.Space.Rel.Atomic), st.Radius(t.Radius.Control), st.Background(t.Color.Sunken)).Key(k)
+	}, st.Width(tileW), st.Padding(t.Space.Inset.ControlY), st.Gap(t.Space.Rel.Atomic), st.Radius(t.Radius.Control), st.Background(t.Color.Sunken), styleIf(currentPreferences().HighContrast, border1(t.Color.BorderStrong))).Key(k)
 }
 func (s *viewState) renderFeedbackAttachmentsSection(d *feedbackDialogState) {
 	c, t, busy, atLimit := ui.Current(), lbTok(), d.submitting || d.capturingWindow, len(d.attachments) >= community.MaxFeedbackAttachments
@@ -668,7 +674,8 @@ func (s *viewState) renderFeedbackAttachmentsSection(d *feedbackDialogState) {
 		})
 		if len(d.attachments) == 0 {
 			hint, hCol := tr(pick(d.dragOver, "feedback.attachments.drop_hint", "feedback.attachments.empty_hint")), pick(d.dragOver, t.Color.Accent, t.Color.FgTertiary)
-			lbBox(func() { capTxt(hint, hCol, lb1Line) }, lbFill, st.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), st.Radius(t.Radius.Control), st.Background(pick(d.dragOver, t.Color.AccentSelection, t.Color.Sunken)), border1(pick(d.dragOver, t.Color.Accent, t.Color.BorderSubtle.Alpha(0.5))), centerXY).Key("feedback-attach-dropzone")
+			restBdr := pick(currentPreferences().HighContrast, t.Color.BorderStrong, t.Color.BorderSubtle.Alpha(0.5))
+			lbBox(func() { capTxt(hint, hCol, lb1Line) }, lbFill, st.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), st.Radius(t.Radius.Control), st.Background(pick(d.dragOver, t.Color.AccentSelection, t.Color.Sunken)), border1(pick(d.dragOver, t.Color.Accent, restBdr)), centerXY).Key("feedback-attach-dropzone")
 		} else {
 			lbRow(func() {
 				for i, att := range d.attachments {
@@ -680,7 +687,7 @@ func (s *viewState) renderFeedbackAttachmentsSection(d *feedbackDialogState) {
 					})
 					renderAttachmentThumbTile(lbFmt("feedback-attach-item-%d", id), 148, 80, att.upload.Filename, formatAttachmentSize(int64(len(att.upload.Data))), att.thumb, false, s.lbN(func() { s.openDraftAttachmentLightbox(idx) }), nil, onRm, busy)
 				}
-			}, lbFill, st.Wrap(true), st.Gap(t.Space.Rel.Tight), st.Radius(t.Radius.Control), st.Padding(pick(d.dragOver, t.Space.Scale.S1, float32(0))), st.Background(pick(d.dragOver, t.Color.AccentSelection, st.Transparent)), st.BorderWidth(pick(d.dragOver, float32(1), float32(0))), st.BorderColor(t.Color.Accent)).Key("feedback-attach-strip")
+			}, lbFill, st.Wrap(true), st.Gap(t.Space.Rel.Tight), st.Radius(t.Radius.Control), st.Padding(t.Space.Inset.ControlY), st.Background(pick(d.dragOver, t.Color.AccentSelection, st.Transparent)), border1(pick(d.dragOver, t.Color.Accent, st.Transparent))).Key("feedback-attach-strip")
 		}
 		csErrNotice("", d.attachErr)
 	})
@@ -783,8 +790,8 @@ func (s *viewState) renderFeedbackDialog() {
 					vStack(t.Space.Rel.Group, func() {
 						if d.result.TicketID > 0 {
 							rt, c, sz, fp, idS := tr("feedback.receipt.title"), design.StateScale(lbSSuc).Fg, st.FontSize(t.Type.CardTitle), st.TextColor(t.Color.FgPrimary), lbFmt("#%d", d.result.TicketID)
-							hWrapCenter(t.Space.Rel.Tight, func() { svgGlyph(remixicon.CircleCheck, 18, c); lbT(rt, sz, w6, fp); lbSoft(idS, lbSSuc) })
-							lbPre(trf("feedback.receipt.summary", "id", d.result.TicketID), t.Type.Body, t.Color.FgSecondary)
+							hWrapCenter(t.Space.Rel.Tight, func() { svgGlyph(remixicon.CircleCheck, 16, c); lbT(rt, sz, w6, fp); lbSoft(idS, lbSSuc) })
+							prettyText(trf("feedback.receipt.summary", "id", d.result.TicketID)).Style(st.FontSize(t.Type.Body), st.TextColor(t.Color.FgSecondary), lbTnum)
 						} else if !in {
 							lbPre(tr("feedback.auth.prompt"), t.Type.Body, t.Color.FgSecondary)
 							hRow(t.Space.Rel.Tight, func() { s.renderCommunitySignInButton(false, "settings.community.sign_in", true) })

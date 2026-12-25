@@ -184,9 +184,9 @@ func (v *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 	g, in, c, ty := tok.Space.Rel, tok.Space.Inset, tok.Color, tok.Type
 	scale, active, hc := design.StateScale(kind), !terminal(t.State) && t.State != "cancelling" && !t.Queued, currentPreferences().HighContrast
 	acc, ic := semanticAccentColor(scale), pick(taskKindIcons[kind] != nil, taskKindIcons[kind], remixicon.FileText)
-	badgeIcon := pick(active, func() { design.DotEqualizer("detail-task-active-"+t.TaskId, 20, acc, "") }, func() { rptIcon(ic, 17, acc) })
+	badgeIcon := pick(active, func() { design.DotEqualizer("detail-task-active-"+t.TaskId, 20, acc, "") }, func() { rptIcon(ic, 16, acc) })
 	lbl, rm, whole := taskLabelFor(design.ContextLocale(), t), currentTheme().Rem(.86), !v.remoteView() && v.task.stage != ""
-	dotB := rptDo(func() { rptBox(10, 10, func() { design.StaticStatusDot(scale.Solid) }) }, func() { scLine(lbl, rm, 400, scale.Fg, true) })
+	dotB := func() { scLine(lbl, rm, 400, scale.Fg, true) }
 	opt := destructiveOption{kind: destructiveCancelRun, id: t.TaskId, label: tr("common.confirm.cancel_run.label"), confirmLabel: tr("common.confirm.cancel_run.confirm"), prompt: cancelRunPrompt(whole), disabled: (v.remoteView() && !v.activeNodeOnline()) || (v.busy && v.task.stage == "") || terminal(t.State) || t.State == "cancelling"}
 	pillA := []s.Attr{s.MinWidth(taskStatusBadgeMinWidth()), s.AlignSelf(s.Center), s.Justify(s.Center), s.Padding(in.ControlY, in.NestedY), s.Radius(tok.Radius.Full), s.Background(pick(hc, c.Surface, scale.SubtleBg)), s.BorderWidth(1), s.BorderColor(pick(hc, scale.Border, s.Transparent))}
 	midCol := rptDo(func() {
@@ -255,7 +255,7 @@ func (v *viewState) detailProgress(d *core.RunTaskDetail) {
 	g, in, c, ty := tok.Space.Rel, tok.Space.Inset, tok.Color, tok.Type
 	if p == nil {
 		detailWaitingProgressRow("detail-waiting-elapsed-"+d.Task.TaskId, live)
-		progressBar(-1, tr("detail.progress_bar_label")).Style(s.Height(10))
+		progressBar(-1, tr("detail.progress_bar_label")).Style(s.Height(tok.Space.Scale.S2))
 		return
 	}
 	baseLbl, val := l10n.TRf("dashboard.run.cases_progress", "done", p.Done, "total", progressTotal(p.Total)), progressValue(p.Done, p.Total)
@@ -267,8 +267,8 @@ func (v *viewState) detailProgress(d *core.RunTaskDetail) {
 	}
 	hWrap(g.Tight, rptDo(func() {
 		balancedText(hdrTxt).Style(s.FontWeight(s.Bold), s.FontSize(ty.Section), s.FontFeatures("tnum"))
-	}, func() { ui.Spacer(); pctRow() })).Key("detail-elapsed-" + d.Task.TaskId).Style(s.MinHeight(max(float32(28), float32(math.Ceil(float64(mH))))))
-	progressBar(val, tr("detail.progress_bar_label")).Style(s.Height(10))
+	}, func() { ui.Spacer(); pctRow() })).Key("detail-elapsed-" + d.Task.TaskId).Style(s.MinHeight(max(tok.Control.SM, float32(math.Ceil(float64(mH))))))
+	progressBar(val, tr("detail.progress_bar_label")).Style(s.Height(tok.Space.Scale.S2))
 	leadIcon := pick(live, func() { design.DotLoader(dots.PatternOrbit, 14, c.Active.Solid, "") }, func() { rptIcon(remixicon.Play, 13, c.FgTertiary) })
 	curLbl := trf("detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId)))
 	hWrap(g.Tight, rptDo(func() { rptBox(14, 14, leadIcon) }, func() { truncTextMiddle(curLbl, ty.Caption, 400, c.FgPrimary, true).Style(rptG1, rptMaxW) }, func() { detailOutcomeBadges(countCaseOutcomes(p.Cases), p.Total) })).Style(s.Padding(in.NestedY, 0))
@@ -283,7 +283,7 @@ func (v *viewState) detailCasesTable(p *core.RunProgress, live bool) {
 	collapseReveal("detail-cases-pagination", pages > 1, 0, func() { renderPagerBar(&v.casesTablePage, pages, pgS, prevT, nextT, tok.Control.MD) })
 	cols := []ui.TableColumn{{Title: tr("common.col.case"), MinWidth: rem(14)}, {Title: tr("common.status"), MinWidth: rem(9.5)}, {Title: tr("common.col.category"), MinWidth: rem(11.5)}, {Title: tr("common.col.quality"), MinWidth: rem(7.5)}, numericColumnOf(ui.TableColumn{Title: tr("common.duration"), MinWidth: rem(6.5)}), {Title: tr("detail.col.error_category"), MinWidth: rem(12)}}
 	selectableTable(&v.casesTable, func(i int) any { return vis[i].CaseId }, func(i int) string { return vis[i].CaseId })
-	lbl, rowMinH, emptyH := tr("detail.cases_table_label"), max(float32(36)-currentTheme().Space(3), captionLineHeight()+g.Atomic*2+2), min(ui.Current().Theme().Space(8)*2+1, maxH)
+	lbl, rowMinH, emptyH := tr("detail.cases_table_label"), max(tok.Control.LG-currentTheme().Space(3), captionLineHeight()+g.Atomic*2+2), min(ui.Current().Theme().Space(8)*2+1, maxH)
 	insetTableBox("detail-cases-inset", true, func() {
 		pageTable(&v.casesTable, lbl, cols, len(vis), func(row, col int) {
 			it := vis[row]
@@ -291,7 +291,8 @@ func (v *viewState) detailCasesTable(p *core.RunProgress, live bool) {
 			[6]func(){
 				func() { rptCell(it.CaseId, 0, s.Color{}, false, true, true, true, it.CaseId) },
 				func() {
-					inlineBadge(stateLabelFor(design.ContextLocale(), it.State), caseStateKind(it.State), badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: live && (it.State == "running" || it.State == "starting")})
+					isRun := live && (it.State == "running" || it.State == "starting")
+					inlineBadge(stateLabelFor(design.ContextLocale(), it.State), caseStateKind(it.State), badgeOptions{Size: design.SizeSM, Style: pick(isRun, badgeDot, badgeSoft), Live: isRun})
 				},
 				func() {
 					rptCell(cmp.Or(cat, "—"), 0, pick(cat != "", c.FgSecondary, c.FgTertiary), false, false, false, true, cat)
@@ -322,12 +323,17 @@ func (m *caseDetailModalState) scrollState(k string) *ui.ScrollState {
 }
 func caseModalIconButton(variant design.ButtonVariant, icon func() *ui.SVG, sz float32, label string, dis bool, onClick func()) ui.Element {
 	return design.WithDisabledTooltip(label, func() ui.Element {
-		t, isOut := design.TokensOf(), variant == design.ButtonOutline
-		c := t.Color
-		icCol := pick(dis, c.FgTertiary, pick(isOut, c.FgPrimary, c.FgSecondary))
-		attrs := rptPushIf(rptPushIf(rptPushIf([]s.Attr{s.Width(28), s.Height(28), s.Padding(0), s.Radius(t.Radius.Control)}, isOut, s.BorderWidth(1), s.BorderColor(c.BorderDefault), s.Background(pick(dis, c.Sunken, c.Surface))), !dis && isOut, s.Hover(s.Background(c.SurfaceHover)), s.Pressed(s.Background(c.SurfacePressed))), !dis && !isOut, s.TextColor(c.FgSecondary), s.Hover(s.TextColor(c.FgPrimary)), s.Pressed(s.TextColor(c.FgPrimary)))
-		b := design.Button("", variant).Style(attrs...).Label(label).Disabled(dis)
-		b.Children(func() { remixicon.IconWithHover(icon, sz, icCol, pick(dis, icCol, c.FgPrimary), b) })
+		t := design.TokensOf()
+		var b ui.Element
+		if variant == design.ButtonOutline {
+			b = outlineIconButton(icon, "").Label(label).Disabled(dis)
+		} else {
+			c := t.Color
+			icCol := pick(dis, c.FgTertiary, c.FgSecondary)
+			b = tactileGhostIconButton(t.Control.SM, t.Radius.SM, label, "", func(el ui.Element) {
+				remixicon.IconWithHover(icon, sz, icCol, pick(dis, icCol, c.FgPrimary), el)
+			}).Disabled(dis)
+		}
 		rptWhen(onClick != nil, func() { b.OnClick(onClick) })
 		return b
 	})
@@ -391,8 +397,10 @@ func (v *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 		nav := func(ic func() *ui.SVG, k string, fn func()) {
 			caseModalIconButton(design.ButtonOutline, ic, 13, trd(k), fn == nil, rptFn(fn != nil, func() { fn(); notifyActiveView() }))
 		}
-		ttl, rem125 := cmp.Or(item.CaseID, ariaTitle), currentTheme().Rem(1.25)
-		topRow := rptDo(func() { truncTextMiddle(ttl, rem125, 700, c.FgPrimary, true).Style(rptMaxW).Selectable() }, rptFn(item.StateLabel != "", func() { rptDotB(item.StateLabel, item.StateKind) }), rptFn(item.QualityText != "" && (item.HasQualityBadge || item.QualityText != "—"), func() { rptSoft(item.QualityText, qKind) }))
+		ttl := cmp.Or(item.CaseID, ariaTitle)
+		topRow := rptDo(func() { truncTextMiddle(ttl, ty.CardTitle, 700, c.FgPrimary, true).Style(rptMaxW).Selectable() }, rptFn(item.StateLabel != "", func() {
+			inlineBadge(item.StateLabel, item.StateKind, badgeOptions{Size: design.SizeSM, Style: pick(item.IsLiveStreaming, badgeDot, badgeSoft), Live: item.IsLiveStreaming})
+		}), rptFn(item.QualityText != "" && (item.HasQualityBadge || item.QualityText != "—"), func() { rptSoft(item.QualityText, qKind) }))
 		metaRow := rptDo(func() { meta(remixicon.Layers, item.Category, secondaryCaption) }, func() { meta(remixicon.Clock, item.DurationText, captionNum) }, rptFn(item.ErrorCategory != "", func() { rptSoft(item.ErrorCategory, rptSD) }))
 		fillRow(g.Group, func() {
 			vGrow(g.Tight, rptDo(func() { hWrap(g.Tight, topRow).Style(s.MinHeight(rowH)) }, func() { hWrap(g.Group, metaRow).Style(s.MinHeight(rowH)) }))
@@ -401,7 +409,7 @@ func (v *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 			design.TooltipGroup(ctl, rptDo(rptFn(item.Total > 1, func() {
 				cntW, cntS := tabularSampleWidth(rptFmt("%d / %d", item.Total, item.Total), ty.Caption, 400), rptFmt("%d / %d", item.Index+1, item.Total)
 				hCenter(g.Tight, rptDo(func() { nav(remixicon.ArrowLeft, "prev_case", item.OnPrev) }, func() { ui.Box().Style(s.MinWidth(cntW), rptCenter).Children(func() { rptCap(cntS) }) }, func() { nav(remixicon.ArrowRight, "next_case", item.OnNext) }))
-				ui.Box().Style(s.Width(1), s.Height(18), rptNS, s.Background(c.BorderSubtle))
+				ui.Box().Style(s.Width(1), s.Height(t.Space.Scale.S4), rptNS, s.Background(c.BorderSubtle))
 			}), func() {
 				caseModalIconButton(design.ButtonGhost, remixicon.X, 15, tr("common.close"), false, func() { rptWhen(st.openSig.Peek(), func() { st.openSig.Set(false) }); closeReset() })
 			}))

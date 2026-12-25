@@ -294,17 +294,28 @@ func TestTactileButtonsAndBasicControls(t *testing.T) {
 			for _, dark := range []bool{false, true} {
 				for _, v := range []ButtonVariant{ButtonPrimary, ButtonSecondary, ButtonOutline, ButtonGhost, ButtonLink} {
 					tok := TactileButtonTokensFor(v, dark)
-					if v == ButtonPrimary && (tok.Rest.Inset[0].Color.A == 0 || tok.Rest.Drop[0].Color.A == 0) {
-						t.Errorf("dark=%v primary button expected tactile inset & drop shadows", dark)
+					if v == ButtonPrimary && (tok.Rest.Inset[0].Color.A != 0 || tok.Rest.Drop[0].Color.A != 0 || tok.Rest.Edge.A == 0 || tok.Pressed.PressY != 1) {
+						t.Errorf("dark=%v primary button expected flat solid surface with edge & press offset", dark)
 					}
 					hc := HighContrastVariantTokens(tok)
+					if v == ButtonLink && (hc.Rest.Label != TokensOf().Color.FgPrimary || hc.Underline != TokensOf().Color.FgPrimary) {
+						t.Errorf("dark=%v link button high contrast did not boost label/underline to FgPrimary", dark)
+					}
 					if hc.Rest.Edge.A == 0 && v != ButtonLink && v != ButtonGhost {
 						t.Errorf("dark=%v variant=%d high contrast missing edge color", dark, v)
 					}
 				}
 				solid := TactileSolidVariantTokens(s.RGB(30, 90, 200), s.RGB(40, 100, 210), s.RGB(20, 70, 180), s.RGB(255, 255, 255), dark)
-				if solid.Rest.Inset[0].Color.A == 0 || solid.Rest.Drop[0].Color.A == 0 {
-					t.Errorf("dark=%v solid variant expected tactile shadow layers", dark)
+				if solid.Rest.Inset[0].Color.A != 0 || solid.Rest.Drop[0].Color.A != 0 || solid.Rest.Edge.A == 0 {
+					t.Errorf("dark=%v solid variant expected flat shadow-free surface with edge", dark)
+				}
+				SetWindowAccent(AccentCobalt)
+				cobSec := TactileSecondaryTokens(dark)
+				SetWindowAccent(AccentTerracotta)
+				terSec := TactileSecondaryTokens(dark)
+				SetWindowAccent(AccentCobalt)
+				if cobSec.Rest.FaceFrom == terSec.Rest.FaceFrom || cobSec.Rest.Edge == terSec.Rest.Edge {
+					t.Errorf("dark=%v secondary button tokens did not follow active palette", dark)
 				}
 				tinted := TactileLightTintedTokens(s.RGB(230, 240, 255), s.RGB(220, 235, 255), s.RGB(210, 225, 255), s.RGB(180, 200, 240), s.RGB(150, 180, 230), s.RGB(130, 160, 220), s.RGB(20, 60, 140), dark)
 				if tinted.Rest.Label.A == 0 {

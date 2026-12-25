@@ -18,6 +18,7 @@ import (
 	"inferyard/internal/tuning"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -274,7 +275,10 @@ func (s *viewState) serviceParamsDrawer() {
 						if len(eOpts) == 0 {
 							st.engine = ""
 							if !s.remoteView() && s.checks.Checking > 0 {
-								prettyText(trf("dashboard.candidate.verifying_engines", "count", s.checks.Checking)).Style(sy.TextColor(sy.Palette.TextMuted))
+								hCenter(g.Tight, func() {
+									design.DotLoader(dots.PatternOrbit, 12, c.Active.Solid, "")
+									prettyText(trf("dashboard.candidate.verifying_engines", "count", s.checks.Checking)).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary), svcTNum)
+								})
 							} else if s.remoteView() || !s.engineVerifyPending {
 								warn("service-params-no-engine", tr("models.serve.drawer.no_engine"), "services.params.go_engines", nil, func() { s.navigateTo("engines", "") })
 							}
@@ -339,7 +343,7 @@ func (s *viewState) serviceParamsDrawer() {
 				bindSignal(&st.contextPreset, true, func(string) { st.tier = serviceParamsTierCustom })
 				tLbl, pLbl, pDesc, cLbl, ctxL, lanL, lanD, lanW := tr("services.params.tier.label"), tr("services.params.port_label"), tr("services.params.port_desc"), tr("common.context_length"), tr("models.serve.drawer.context_custom_label"), tr("services.params.lan_label"), tr("services.params.lan_desc"), tr("services.params.lan_warning")
 				tOpts, pOpt, ch, cOpts, tk, stS := svcTuningOpts(st, serviceParamsTierBalanced+"=@services.params.tier.balanced|"+serviceParamsTierMemory+"=@services.params.tier.memory|"+serviceParamsTierThroughput+"=@services.params.tier.throughput", ""), design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")}, pick(hm && derefOr(ma.ContextLength) > 0, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(ma.ContextLength))), ""), standaloneContextOptions(ma), "service-params-tier", sy.AlignSelf(sy.Start)
-				t1, tS, pBox := func() { secondaryCaption(tLbl).Style(sy.FontWeight(500), svcNoShr, svc1L) }, func() { segmentedControlNoClamp(tk, tLbl, &st.tier, tOpts).Style(stS) }, func() { studioTextBox(&st.portText, pOpt) }
+				t1, tS, pBox := func() { secondaryCaption(tLbl).Style(sy.FontWeight(500), svcNoShr, svc1L) }, func() { segmentedControlNoClamp(tk, tLbl, &st.tier, tOpts).Style(stS) }, func() { studioTextBox(&st.portText, pOpt).Style(svcTNum) }
 				optBtn := func() {
 					emitIf(hm && st.engine != "" && engineSupportsOptimization(fam, s.remoteView()), func() {
 						ui.Spacer()
@@ -351,7 +355,7 @@ func (s *viewState) serviceParamsDrawer() {
 				}
 				svcV(g.Atomic, func() { ui.Row().Style(svcWFill, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(svcDo(t1, optBtn)) }, tS)
 				twoCol(svcDo(func() { selectFieldStableHint(cLbl, ch, &st.contextPreset, cOpts) }, func() { ui.Field(pLbl, pBox).Description(pDesc) }))
-				svcRev("service-params-custom-ctx", st.contextPreset == standaloneCustomContext, func() { field(ctxL, &st.customContext) })
+				svcRev("service-params-custom-ctx", st.contextPreset == standaloneCustomContext, func() { ui.Field(ctxL, func() { studioTextBox(&st.customContext).Style(svcTNum) }) })
 				svcV(g.Atomic, func() { labeledCheckboxRow(lanL, lanD, &st.lanAccess) }, func() { compactNoticeReveal("service-params-lan-warn", st.lanAccess, g.Atomic, svcSW, lanW) })
 			})
 			fields := []svcTF{
@@ -394,7 +398,7 @@ func (s *viewState) serviceParamsDrawer() {
 					balancedText(tr(cmp.Or(tuningSpec.SectionTitleKey, "services.params.tuning.llama_title"))).Style(sy.FontWeight(sy.Bold), sy.FontSize(ty.Section), sy.TextColor(c.FgPrimary))
 					tf, def, off, gl, gd := pick(fam == "vllm" || fam == "omlx" || fam == "mlx-lm" || fam == "splash", fam, "llama-cpp"), tr("services.params.opt.engine_default"), cmp.Or(gpuLayersToOffload[trim(st.gpuLayersText)], "custom"), tr("services.params.gpu_custom_layers_label"), tr("services.params.gpu_layers_desc")
 					setIf(&st.gpuOffloadMode, tf == "llama-cpp" && (st.gpuOffloadMode != "custom" || off != "default"), off)
-					setCus, setCusB, mkSel, gF := func(string) { st.tier = serviceParamsTierCustom }, func(bool) { st.tier = serviceParamsTierCustom }, pick(tf == "llama-cpp" || tf == "splash", selectField[string], segmentedField[string]), func() { field(gl, &st.gpuLayersText).Description(gd) }
+					setCus, setCusB, mkSel, gF := func(string) { st.tier = serviceParamsTierCustom }, func(bool) { st.tier = serviceParamsTierCustom }, pick(tf == "llama-cpp" || tf == "splash", selectField[string], segmentedField[string]), func() { ui.Field(gl, func() { studioTextBox(&st.gpuLayersText).Style(svcTNum) }).Description(gd) }
 					onOff := func(nx string) {
 						st.tier, st.gpuOffloadMode, st.gpuLayersText = serviceParamsTierCustom, nx, pick(nx != "custom", gpuOffloadToLayers[nx], pick(gpuLayersToOffload[st.gpuLayersText] != "", "32", st.gpuLayersText))
 					}
@@ -414,7 +418,7 @@ func (s *viewState) serviceParamsDrawer() {
 				tl, td, el, ed, exOpt, advL := tr("services.params.threads_label"), tr("services.params.threads_desc"), tr("services.params.extra_args_label"), tr("services.params.extra_args_desc"), design.TextBoxOptions{Placeholder: "--temp 0.6"}, tr("services.params.advanced_fold")
 				cmdToks, cmdWin := s.buildServiceParamsCommandTokens(ma, hm, req)
 				cmd, cmdDisp, cmdL := formatCommand(cmdToks, pick(cmdWin, 1, 0), true), formatShellCommandMultiline(cmdToks, cmdWin, true), tr("services.params.cmd_preview_label")
-				tF, exF, thOn := func() { field(tl, &st.threadsText).Description(td) }, func() { ui.Field(el, func() { studioTextBox(&st.extraArgsText, exOpt) }).Description(ed) }, fam == "" || fam == "llama-cpp"
+				tF, exF, thOn := func() { ui.Field(tl, func() { studioTextBox(&st.threadsText).Style(svcTNum) }).Description(td) }, func() { ui.Field(el, func() { studioTextBox(&st.extraArgsText, exOpt) }).Description(ed) }, fam == "" || fam == "llama-cpp"
 				thF := func() { svcRev("service-params-threads", thOn, tF) }
 				design.FoldKeyed("service-params-advanced", advL, func() { svcV(g.Group, thF, exF) })
 				s.studioCodeBlock(studioCodeBlockOptions{

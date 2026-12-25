@@ -20,7 +20,7 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-const reportsTabList, reportsTabAgentBench, reportsTabSweeps, compareMissing, shareIconWidth = 0, 1, 2, "—", 38
+const reportsTabList, reportsTabAgentBench, reportsTabSweeps, compareMissing, shareIconWidth = 0, 1, 2, "—", 36
 
 type (
 	reportsListUIState struct{ query, sourceFilter string }
@@ -270,8 +270,10 @@ func (v *viewState) renderReportSweepCard(rec core.SweepRecord, multiNode bool) 
 					rptDotJoin(capI(trf("sweep.result.counts", "done", done, "total", len(rec.Items), "failed", failed, "excluded", excluded), countsW), capI(trf("sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS)), 0), capI(trf("sweep.result.elapsed", "duration", sweepElapsedText(rec, time.Now)), 0))
 				})
 			})
-			contDis, stW, cLbl, aCtr := v.busy || v.activeSweepID() != "", sweepStateBadgeMinWidth(), tr("sweep.action.continue"), s.AlignSelf(s.Center)
-			cont, stFn := func() { v.continueSweep(rec.ID, false) }, func() { rptDotB(sweepStateLabelFor(rec.State), sweepStateKind(rec.State)).Style(s.MinWidth(stW)) }
+			contDis, stW, cLbl, aCtr, running := v.busy || v.activeSweepID() != "", sweepStateBadgeMinWidth(), tr("sweep.action.continue"), s.AlignSelf(s.Center), rec.State == core.SweepStateRunning
+			cont, stFn := func() { v.continueSweep(rec.ID, false) }, func() {
+				inlineBadge(sweepStateLabelFor(rec.State), sweepStateKind(rec.State), badgeOptions{Size: design.SizeSM, Style: pick(running, badgeDot, badgeSoft), Live: running}).Style(s.MinWidth(stW))
+			}
 			cFn := func() { rptClick(outlineIconButton(remixicon.Play, cLbl).Style(aCtr).Disabled(contDis), cont) }
 			design.TooltipGroup(ui.Row().Style(rptNS, s.Align(s.Center), s.Gap(g.Tight)), rptDo(stFn, rptFn(rec.State == core.SweepStateInterrupted && !v.sweepContinueBlocked(rec), cFn)))
 		})
@@ -283,7 +285,7 @@ func (v *viewState) renderReportSweepCard(rec core.SweepRecord, multiNode bool) 
 					w, hasW := rec.ItemByIndex(rptPtr(rc.Index))
 					if rc.Index == nil || !hasW {
 						rptIcon(remixicon.TriangleAlert, 14, t.State.ForKind(rptSW))
-						truncText(tr("sweep.recommend.none_title")+" · "+trf("sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS)), ty.Caption, 400, c.FgSecondary, false).Style(rptG1)
+						truncText(tr("sweep.recommend.none_title")+" · "+trf("sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS)), ty.Caption, 400, c.FgSecondary, true).Style(rptG1)
 						return
 					}
 					combo, pSub, met := pick(rec.IsCombo(), sweepItemCombo(w), cmp.Or(sweepItemParamSummary(rec, w), rptFmt("#%d", w.Index+1))), pick(rec.IsCombo() && len(w.Values) > 0, sweepItemParamSummary(rec, w), ""), core.SweepDisplayMetric(rec)
@@ -296,7 +298,7 @@ func (v *viewState) renderReportSweepCard(rec core.SweepRecord, multiNode bool) 
 					hWrapCenter(g.Tight, rptDo(rptFn(pass != "—", func() { rptNum(pass, ty.Caption, true, false) }), rptFn(spd != "—", func() { design.Tooltip(smBadge(spd, rptSN, badgeOutline), mLbl+" · "+spd) }), rptFn(mem != "—", func() { rptCap(mem) }))).Style(rptNS)
 				}).Style(s.Padding(in.NestedY, 0))
 			}
-			rptCol("", s.MinHeight(40), s.Justify(s.Center), sizeHeightTransition()).Children(pick(showProg, func() { progressBar(float64(finished)/float64(total), pLbl).Style(s.Height(5)) }, recWell))
+			rptCol("", s.MinHeight(40), s.Justify(s.Center), sizeHeightTransition()).Children(pick(showProg, func() { progressBar(float64(finished)/float64(total), pLbl).Style(s.Height(4)) }, recWell))
 		})
 	})
 }
@@ -312,12 +314,16 @@ func (v *viewState) reportSourceView(report *reportViewState, run core.ReportRun
 			return strings.Join(rptPushIf([]string{unifiedReportNodeName(u), tr(pick(u.VerifiedFromRaw, "nodes.reports.verified", "nodes.reports.unverified"))}, !u.SourceOnline, tr("nodes.remote.offline")), " · ")
 		}, func() string { return "" })()})
 		items = rptPushIf(append(items, factGridItem{Label: tr("common.stage.run"), Value: rptTrim(run.Source.RunID), Monospace: true, SingleLine: true}), sweepID != "", factGridItem{Label: tr("reports.detail.source.batch"), Value: trf("sweep.history.mode", "id", sweepShortID(sweepID)), Monospace: true})
-		factGrid(rptPushIf(append(items, factGridItem{Label: tr("common.stop_reason"), ValueNode: rptFn(stop != "", func() { rptDotB(stopReasonLabelFor(stop), stopReasonStateKind(stop)) })}), srcPath != "", factGridItem{Label: tr("dashboard.history.run_path_label"), Value: srcPath, FullWidth: true, Monospace: true, SingleLine: true, Copyable: true}))
+		factGrid(rptPushIf(append(items, factGridItem{Label: tr("common.stop_reason"), ValueNode: rptFn(stop != "", func() {
+			isLive := stop == "run_in_progress"
+			inlineBadge(stopReasonLabelFor(stop), stopReasonStateKind(stop), badgeOptions{Size: design.SizeSM, Style: pick(isLive, badgeDot, badgeSoft), Live: isLive})
+		})}), srcPath != "", factGridItem{Label: tr("dashboard.history.run_path_label"), Value: srcPath, FullWidth: true, Monospace: true, SingleLine: true, Copyable: true}))
 	})
 }
 func reportSweepHistoryBadge(key string, onClick func()) {
 	t, scale, lbl := design.TokensOf(), design.StateScale(rptSI), tr("sweep.history.badge")
-	ui.ButtonBase().Key(key).Label(lbl).Style(rptNS, s.AlignSelf(s.Center), rptCenter, s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), s.Radius(t.Radius.Full), s.Background(t.Color.Surface), s.BorderWidth(1), s.BorderColor(scale.Border), s.Hover(s.Background(t.Color.SurfaceHover))).OnClick(onClick).OnShortcut(0, ui.KeyEnter, onClick).Children(func() { scLine(lbl, currentTheme().Rem(.86), 400, scale.Fg, true) })
+	bdr := pick(currentPreferences().HighContrast, t.Color.BorderStrong, t.Color.BorderSubtle)
+	ui.ButtonBase().Key(key).Label(lbl).Style(rptNS, s.AlignSelf(s.Center), rptCenter, s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), s.Radius(t.Radius.Full), s.Background(t.Color.Surface), s.BorderWidth(1), s.BorderColor(bdr), s.Hover(s.Background(t.Color.SurfaceHover))).OnClick(onClick).OnShortcut(0, ui.KeyEnter, onClick).Children(func() { scLine(lbl, t.Type.ShellLabel, 400, scale.Fg, true) })
 }
 
 func (v *viewState) reportSourcesDialog() {
@@ -582,7 +588,7 @@ func (v *viewState) renderCommunityShare(src *shareSource) {
 	rptWhen(share == nil, func() { share = &shareState{visibility: "public"}; setMap(&v.community.shares, key, share) })
 	rptWhen(share.problem == "reports.community.error_auth" && share.authStamp != v.community.authStamp, func() { share.problem = "" })
 	signedIn, prob := auth.Authenticated && key.userID != "" && rptTrim(auth.GitHubLogin) != "", strings.TrimPrefix(share.problem, "reports.community.error_")
-	sIcon := func(ic func() *ui.SVG, fg s.Color) { rptBox(shareIconWidth, 32, func() { rptIcon(ic, 18, fg) }) }
+	sIcon := func(ic func() *ui.SVG, fg s.Color) { rptBox(shareIconWidth, 32, func() { rptIcon(ic, 16, fg) }) }
 	rptCol("community-share-"+key.manifest+"-"+key.userID, s.Gap(g.Tight), sizeHeightTransition()).Children(func() {
 		if res := share.result; res.Outcome != "" {
 			rej := res.Status == "rejected"
@@ -599,7 +605,7 @@ func (v *viewState) renderCommunityShare(src *shareSource) {
 			basisW := max(currentTheme().Rem(18), cachedMeasureTextWidth(attr, ty.Caption, 0, false)+shareIconWidth+g.Group)
 			subCap := pick(src.svgCount > 0, trf("reports.community.includes_svg", "count", src.svgCount), pick(src.svg, trc("svg_gallery"), pick(anon, trc("summary_anonymous"), trc(pick(signedIn, "summary", "signed_out")))))
 			hdrRow := rptDo(func() { heading(hTxt, 3).Style(rptNS) }, rptFn(signedIn && !anon, func() { secondaryCaption(attr).Style(rptMaxW) }))
-			infoCol := rptDo(func() { hWrapCenter(g.Tight, hdrRow).Style(rptFill) }, func() { secondaryCaption(subCap) })
+			infoCol := rptDo(func() { hWrapCenter(g.Tight, hdrRow).Style(rptFill) }, func() { captionNum(subCap) })
 			ui.Row().Style(s.Align(s.Center), s.Gap(g.Group), rptG1, s.Basis(basisW), rptM0, rptMaxW).Children(rptDo(func() { sIcon(remixicon.Globe, c.FgSecondary) }, func() { vGrow(g.Atomic, infoCol) }))
 			ui.Row().Style(rptNS, rptMaxW, s.Wrap(true), s.Align(s.Center), s.Justify(s.End), s.Gap(g.Tight)).Children(func() {
 				switch {
@@ -619,13 +625,22 @@ func (v *viewState) renderCommunityShare(src *shareSource) {
 					nBtn := pick(compact, func() ui.Element { return cardGhostIconButton(msgIc, noteLbl) }, fullN)()
 					nBtn.Expanded(share.noteOpen).Disabled(noteDis).OnClick(func() { rptWhen(!noteDis, func() { share.noteOpen = !share.noteOpen; notifyActiveView() }) })
 					m, idleLbl, busyLbl := design.TactileButtonMetricsFor(design.SizeMD), trc(pick(share.problem != "", "retry", "share_button")), trc("submitting")
-					b := styleButtonSize(design.Button("", design.ButtonPrimary).Key("community-share-submit-"+key.manifest), design.SizeMD).Style(s.MinWidth(leadingIconButtonMinWidth(trc("share_button"), trc("retry"))), rptCenter)
-					fg, _, _, _ := applyTactileButtonMaterial(b, design.TactileButtonTokensFor(design.ButtonPrimary, currentTheme().Dark), m)
-					showSpin := delayedVisible(b, "share-submit-spinner", share.busy)
+					minW := leadingIconButtonMinWidth(trc("share_button"), trc("retry"))
+					showSpin := delayedVisible(row, "share-submit-spinner-"+key.manifest, share.busy)
 					busyHold := share.busy || showSpin
-					applyButtonOpticalPaddingWithMetrics(b.Label(pick(busyHold, busyLbl, idleLbl)).Disabled(tooLong || busyHold), m, pick(showSpin, buttonIconNone, buttonIconLeading))
-					idle := rptDo(func() { remixicon.Icon(remixicon.CircleArrowUp, m.IconSize, fg, b) }, func() { scLine(idleLbl, m.LabelSize, 600, fg, false) })
-					b.Children(pick(showSpin, func() { design.DotLoader(dots.PatternSpinner, m.IconSize, fg, busyLbl) }, func() { hCenter(m.IconGap, idle) }))
+					var b ui.Element
+					if showSpin {
+						vt := design.TactileButtonTokensFor(design.ButtonSecondary, currentTheme().Dark)
+						if currentPreferences().HighContrast {
+							vt = design.HighContrastVariantTokens(vt)
+						}
+						b = sizedButton(design.ButtonSecondary, design.SizeMD, "").Key("community-share-submit-"+key.manifest).Label(busyLbl).Style(s.MinWidth(minW), rptCenter)
+						b.Children(func() { design.DotLoader(dots.PatternSpinner, m.IconSize, vt.Rest.Label, busyLbl) })
+					} else {
+						b = sizedIconLabelButton(design.ButtonSecondary, design.SizeMD, buttonIconLeading, remixicon.CircleArrowUp, idleLbl).Key("community-share-submit-"+key.manifest).Style(s.MinWidth(minW), rptCenter)
+						b.Label(pick(busyHold, busyLbl, idleLbl))
+					}
+					b.Disabled(tooLong || busyHold)
 					rptWhen(!showSpin && !tooLong && !busyHold, func() { rptClick(b, func() { v.submitCommunityShare(src, key, share) }) })
 				}
 			})

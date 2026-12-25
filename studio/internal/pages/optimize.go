@@ -110,7 +110,7 @@ func (s *viewState) openOptimizePage(engineName, modelName string, preferParams 
 	s.pendingDestructive = destructiveRequest{}
 	s.serviceParams.open, s.standalone.drawerOpen, s.serviceUsage.open = false, false, false
 	emitIf(s.sweepResult != nil, func() {
-		s.sweepResult.returnToReports, s.sweepResult.returnReportRef, s.sweepResult.returnReportRun = false, "", 0
+		s.sweepResult.returnToReports, s.sweepResult.returnToOptimize, s.sweepResult.returnReportRef, s.sweepResult.returnReportRun = false, false, "", 0
 	})
 	s.closeSweep()
 	s.detailID, s.benchFlowOpen = "", false

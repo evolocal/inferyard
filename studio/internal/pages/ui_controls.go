@@ -96,7 +96,7 @@ func listRow(opts listRowOptions) ui.Element {
 	row := ui.Row().Style(fillMin0, s.Align(s.Center), s.Gap(t.Space.Rel.Group), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), s.Radius(rad), bgAttr).Label(opts.Title)
 	rowW := containerWidth(row, 0)
 	wrapTrailing := opts.Trailing != nil && compactForWidth(rowW, 560)
-	emitIf(opts.OnClick != nil, func() { row.Role(ui.RoleButton).Focusable().OnClick(opts.OnClick) })
+	emitIf(opts.OnClick != nil, func() { row.Role(ui.RoleButton).Focusable().FocusRingOffset(-2).OnClick(opts.OnClick) })
 	var titleEl, subEl ui.Element
 	row.Children(func() {
 		emitIf(opts.Leading != nil, opts.Leading)
@@ -1195,6 +1195,16 @@ func primaryIconButton(icon func() *ui.SVG, label string) ui.Element {
 func dangerIconButton(icon func() *ui.SVG, label string) ui.Element {
 	return studioSquareIconButton(icon, label, quietDangerButtonTokens(.10, .18, .45, .62))
 }
+func tactileGhostIconButton(sz, rad float32, label, tip string, render func(b ui.Element)) ui.Element {
+	m := design.TactileButtonMetricsFor(design.SizeMD)
+	m.Radius = rad
+	b := ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(s.Width(sz), s.Height(sz), noShrink, s.AlignSelf(s.Center), centerXY)
+	emitIf(label != "", func() { b.Label(label) })
+	emitIf(tip != "", func() { design.Tooltip(b, tip) })
+	applyTactileButtonMaterial(b, design.TactileGhostTokens(ui.Current().Theme().Dark), m)
+	emitIf(render != nil, func() { b.Children(func() { render(b) }) })
+	return b
+}
 
 type cardSquareButtonStyle struct {
 	size, rad, iconSize                float32
@@ -1278,13 +1288,14 @@ func headerHeading(title string) ui.Element {
 	return el
 }
 func headerActionDivider() {
-	ui.Box().Style(s.Width(design.TokensOf().Space.Rel.Atomic), s.Height(1), noShrink)
+	t := design.TokensOf()
+	ui.Box().Style(s.Width(1), s.Height(t.Space.Scale.S4), s.Margin(0, t.Space.Rel.Atomic), noShrink, s.Background(t.Color.BorderSubtle))
 }
 func headerPlainIconButtonBase(label string) (ui.Element, float32) {
 	t, trp, hc := design.TokensOf(), s.RGBA(0, 0, 0, 0), currentPreferences().HighContrast
 	glyph := headerIconSize()
 	return cardSquareIconButtonR(nil, label, cardSquareButtonStyle{
-		headerControlSize(), max(t.Radius.SM, t.Radius.Control-2), glyph, trp, t.Color.FgPrimary.Alpha(0.08), t.Color.FgPrimary.Alpha(0.14),
+		headerControlSize(), t.Radius.Control, glyph, trp, t.Color.FgPrimary.Alpha(0.08), t.Color.FgPrimary.Alpha(0.14),
 		pick(hc, t.Color.BorderDefault, trp), pick(hc, t.Color.BorderStrong, trp), pick(hc, t.Color.BorderStrong, trp), t.Color.FgSecondary, t.Color.FgPrimary,
 	}), glyph
 }
@@ -1302,7 +1313,7 @@ func headerDangerIconButton(icon func() *ui.SVG, label string) ui.Element {
 	t, theme, hc := design.TokensOf(), currentTheme(), currentPreferences().HighContrast
 	danger := t.State.Danger
 	return cardSquareIconButtonR(icon, label, cardSquareButtonStyle{
-		headerControlSize(), max(t.Radius.SM, t.Radius.Control-2), 13, theme.Surface.Mix(danger, .10), theme.Surface.Mix(danger, .18), theme.Surface.Mix(danger, .26),
+		headerControlSize(), t.Radius.Control, 13, theme.Surface.Mix(danger, .10), theme.Surface.Mix(danger, .18), theme.Surface.Mix(danger, .26),
 		pick(hc, danger, danger.Alpha(.30)), pick(hc, danger, danger.Alpha(.55)), danger, danger, danger,
 	})
 }
