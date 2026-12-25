@@ -354,7 +354,7 @@ func CollapseTransition() s.Attr {
 		return s.Attr{}
 	}
 	tk, col := MotionAccordion.Tokens(), s.Of(s.Collapse(true), s.Opacity(0))
-	return s.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: tk.Duration, Ease: MotionEaseOut}, ExitDuration: tk.Exit, ExitEase: MotionEaseOut, Position: true, Height: true, Opacity: true}), s.Enter(col), s.Exit(col))
+	return s.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: tk.Duration, Ease: MotionEaseOut}, ExitDuration: tk.Exit, ExitEase: MotionEaseOut, Position: true, Height: true, Opacity: true, Colors: true, Pose: true}), s.Enter(col), s.Exit(col))
 }
 func SizeHeightTransition() s.Attr {
 	if !MotionAnimated() {
@@ -367,7 +367,7 @@ func SiblingPositionTransition() s.Attr {
 		return s.Attr{}
 	}
 	tk := MotionAccordion.Tokens()
-	return ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: tk.Duration, Ease: MotionEaseOut}, ExitDuration: tk.Exit, ExitEase: MotionEaseIn, Position: true})
+	return ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: tk.Duration, Ease: MotionEaseOut}, ExitDuration: tk.Exit, ExitEase: MotionEaseIn, Position: true, Colors: true})
 }
 
 func CollapseReveal(key string, visible bool, gap float32, fn func()) {

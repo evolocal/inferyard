@@ -259,30 +259,46 @@ func IconButton(icon *ui.SVG, label string) ui.Element {
 		style.Radius(InsetControlRadius),
 		style.Dynamic(func() style.Attr {
 			t := design.TokensOf()
-			return style.Of(
+			attrs := []style.Attr{
+				style.Background(style.Transparent),
 				style.TextColor(t.Color.FgSecondary),
+				style.Y(0),
 				style.Hover(style.Background(t.Color.SurfaceHover), style.TextColor(t.Color.FgPrimary)),
-				style.Pressed(style.Background(t.Color.SurfacePressed), style.TextColor(t.Color.FgPrimary)),
-				style.Disabled(style.Background(style.Transparent), style.Opacity(0.45)),
-			)
+				style.Pressed(style.Background(t.Color.SurfacePressed), style.TextColor(t.Color.FgPrimary), style.Y(1)),
+				style.Disabled(style.Background(style.Transparent), style.Opacity(0.45), style.Y(0)),
+			}
+			if tr := design.ButtonTransition(true); tr != (style.Attr{}) {
+				attrs = append(attrs, tr)
+			}
+			return style.Of(attrs...)
 		}),
 	).Label(label)
 	b.Children(func() {
-		design.Icon(icon).Style(style.Width(ControlIconSize), style.Height(ControlIconSize)).Role(ui.RoleNone)
+		if _, ok := kubai.NameOf(icon); ok {
+			kubai.IconWithHover(func() *ui.SVG { return icon }, ControlIconSize, style.Palette.TextMuted, style.Palette.Text, b)
+		} else {
+			design.Icon(icon).Style(style.Width(ControlIconSize), style.Height(ControlIconSize)).Role(ui.RoleNone)
+		}
 	})
 	design.Tooltip(b, label)
 	return b
 }
 
 func headerBtn(c *ui.Context) ui.Element {
-	return ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(
+	attrs := []style.Attr{
 		style.Width(ControlHeight), style.Height(ControlHeight),
 		style.Radius(InsetControlRadius),
+		style.Background(style.Transparent),
 		style.TextColor(style.Palette.TextMuted),
+		style.Y(0),
 		style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
-		style.Pressed(style.Background(style.Palette.Text.Alpha(0.14))),
-		style.Disabled(style.Background(style.Transparent), style.Opacity(0.45)),
-	)
+		style.Pressed(style.Background(style.Palette.Text.Alpha(0.14)), style.Y(1)),
+		style.Disabled(style.Background(style.Transparent), style.Opacity(0.45), style.Y(0)),
+	}
+	if tr := design.ButtonTransition(true); tr != (style.Attr{}) {
+		attrs = append(attrs, tr)
+	}
+	return ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(attrs...)
 }
 
 func (s *Shell) view() {
@@ -605,7 +621,7 @@ func (s *Shell) build() {
 							style.Position(style.Absolute), style.Top(toggleTop), style.InsetStart(topBarStart),
 							style.Width(topBarW), style.Height(ControlHeight),
 							style.Align(style.Center), style.Gap(6), style.Overflow(style.Clip),
-						).Children(func() {
+						).DragWindow().Children(func() {
 							if s.options.LeftBrand != nil {
 								ui.Row().Key("left-brand").Style(
 									style.Grow(1), style.MinWidth(0), style.Height(ControlHeight),
@@ -640,10 +656,11 @@ func (s *Shell) build() {
 		)
 		pageCard.Children(func() {
 			// Card top bar aligned with the persistent fold button line.
+			// Compensate for pageCard's 1px top border so inner content shares toggleBtn's exact center.
 			ui.Row().Key("card-header").Style(
-				style.Width(style.Fill), style.Height(CardHeaderHeight), style.NoShrink(true),
-				style.Align(style.Center),
-				style.PaddingTop(InsetGap), style.PaddingBottom(InsetGap),
+				style.Width(style.Fill), style.MinWidth(0), style.Height(func() float32 { return CardHeaderHeight() - 1 }), style.NoShrink(true),
+				style.Align(style.Center), style.Overflow(style.Clip),
+				style.PaddingTop(InsetGap-1), style.PaddingBottom(InsetGap),
 				style.PaddingStart(func() float32 {
 					pagePad := design.TokensOf().Space.Inset.Page
 					clearEnd := toggleStart() + ControlHeight + InsetGap - curCardStart()
@@ -748,11 +765,18 @@ func (s *Shell) build() {
 				style.Radius(InsetControlRadius),
 				style.Dynamic(func() style.Attr {
 					t := design.TokensOf()
-					return style.Of(
+					attrs := []style.Attr{
+						style.Background(style.Transparent),
 						style.TextColor(t.Color.FgSecondary),
+						style.Y(0),
 						style.Hover(style.Background(t.Color.SurfaceHover), style.TextColor(t.Color.FgPrimary)),
-						style.Pressed(style.Background(t.Color.SurfacePressed), style.TextColor(t.Color.FgPrimary)),
-					)
+						style.Pressed(style.Background(t.Color.SurfacePressed), style.TextColor(t.Color.FgPrimary), style.Y(1)),
+						style.Disabled(style.Background(style.Transparent), style.Y(0)),
+					}
+					if tr := design.ButtonTransition(true); tr != (style.Attr{}) {
+						attrs = append(attrs, tr)
+					}
+					return style.Of(attrs...)
 				}),
 			).
 			OnClick(func() {

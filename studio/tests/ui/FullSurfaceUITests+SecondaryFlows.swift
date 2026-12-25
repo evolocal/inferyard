@@ -24,7 +24,7 @@ extension FullSurfaceUITests {
             wait("History detail drawer opens", timeout: 10) {
                 self.textExists("运行目录") || self.textExists("独立运行")
             }
-            closeDrawer(closeLabel: "关闭", markerText: "运行目录")
+            closeDrawer(closeLabel: "关闭运行详情", markerText: "运行目录")
         }
         _ = clickOptionalButton("清空筛选", timeout: 3)
 

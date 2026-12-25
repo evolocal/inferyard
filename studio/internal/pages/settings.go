@@ -117,20 +117,23 @@ func parseDeviceSnapshot(raw json.RawMessage) (deviceObject, error) {
 }
 
 type hardwareSpecItem struct {
-	label, value string
-	icon         func()
+	label, value, iconHint string
+	icon                   func()
+	wide                   bool
 }
 
 func collectDeviceHardwareSpecs(hw deviceObject, pairForGrid bool) (out []hardwareSpecItem) {
 	t := design.TokensOf()
 	brandIcon := func(hint string) func() {
 		svg, _ := resolveBrandHardwareIcon(hint)
-		return pick[func()](svg != nil, func() { renderBrandHardwareIcon(hint, 14, remixicon.Cpu, t.Color.FgPrimary) }, nil)
+		return pick[func()](svg != nil, func() { renderBrandHardwareIcon(hint, 13, remixicon.Cpu, t.Color.FgSecondary) }, nil)
 	}
 	m := func(k string, c bool) string { return deviceMeasurementFor(hw, k, c) }
 	cpuModel := m("cpu_model", false)
-	cpuSpec := hardwareSpecItem{tr("device.hardware.cpu"), trf("device.hardware.cpu_value", "model", cpuModel, "cores", m("logical_cpus", false)), brandIcon(pick(hw.flag("apple_silicon"), "apple "+cpuModel, cpuModel))}
-	memSpec, diskSpec := hardwareSpecItem{tr("common.memory"), trf("device.hardware.memory_value", "total", m("memory_total_bytes", true), "available", m("memory_available_bytes", true)), nil}, hardwareSpecItem{tr("device.hardware.disk_free"), m("disk_free_bytes", true), nil}
+	cpuHint := pick(hw.flag("apple_silicon"), "apple "+cpuModel, cpuModel)
+	cpuSpec := hardwareSpecItem{label: tr("device.hardware.cpu"), value: trf("device.hardware.cpu_value", "model", cpuModel, "cores", m("logical_cpus", false)), iconHint: cpuHint, icon: brandIcon(cpuHint), wide: true}
+	memSpec := hardwareSpecItem{label: tr("common.memory"), value: trf("device.hardware.memory_value", "total", m("memory_total_bytes", true), "available", m("memory_available_bytes", true)), wide: true}
+	diskSpec := hardwareSpecItem{label: tr("device.hardware.disk_free"), value: m("disk_free_bytes", true)}
 	gpu, devices, gpuSpecs := hw.object("gpu"), hw.object("gpu").list("devices"), []hardwareSpecItem(nil)
 	for i, item := range devices {
 		v := deviceItem(item)
@@ -138,19 +141,25 @@ func collectDeviceHardwareSpecs(hw deviceObject, pairForGrid bool) (out []hardwa
 		parts := appendNonEmpty([]string{name}, arch, pick(v["cores"] != nil, trf("common.gpu_cores", "cores", v.valueFor("cores")), ""), pick(v.flag("metal_supported"), tr("device.hardware.metal_supported"), ""), pick(drv != "", trf("device.hardware.driver_version", "version", drv), ""))
 		lbl := pick(len(devices) > 1, fmt.Sprintf("GPU %d", i+1), "GPU")
 		vram := pick(v["memory_total_bytes"] == nil && strings.TrimSpace(v.valueWithMissing("memory_kind", "")) == "shared_host", tr("device.label.shared_host_memory"), deviceMeasurementFor(v, "memory_total_bytes", true))
-		gpuSpecs = append(gpuSpecs, hardwareSpecItem{lbl, joinParts(parts), brandIcon(strings.Join(appendNonEmpty([]string{name}, arch, pick(v.flag("metal_supported"), "apple metal", "")), " "))}, hardwareSpecItem{trf("device.hardware.gpu_vram", "label", lbl), vram, nil})
+		gpuHint := strings.Join(appendNonEmpty([]string{name}, arch, pick(v.flag("metal_supported"), "apple metal", "")), " ")
+		gpuSpecs = append(gpuSpecs, hardwareSpecItem{label: lbl, value: joinParts(parts), iconHint: gpuHint, icon: brandIcon(gpuHint), wide: true}, hardwareSpecItem{label: trf("device.hardware.gpu_vram", "label", lbl), value: vram})
 	}
 	emitIf(len(devices) == 0, func() {
-		gpuSpecs = append(gpuSpecs, hardwareSpecItem{"GPU", cmp.Or(emptyGPUReasonLabel(gpu), "—"), nil})
+		gpuSpecs = append(gpuSpecs, hardwareSpecItem{label: "GPU", value: cmp.Or(emptyGPUReasonLabel(gpu), "—"), wide: true})
 	})
 	arch, appleSil := hw.valueFor("architecture"), hw.flag("apple_silicon")
-	archSpec, feats := hardwareSpecItem{tr("device.hardware.architecture"), pick(appleSil, trf("device.hardware.architecture_apple_silicon", "arch", arch), arch), pick[func()](appleSil, func() { renderBrandHardwareIcon("apple", 14, remixicon.Cpu, t.Color.FgPrimary) }, nil)}, hw.object("cpu_features")
+	feats := hw.object("cpu_features")
 	opt := func(ok bool, l, v string) []hardwareSpecItem {
-		return pick[[]hardwareSpecItem](ok, []hardwareSpecItem{{l, v, nil}}, nil)
+		return pick[[]hardwareSpecItem](ok, []hardwareSpecItem{{label: l, value: v}}, nil)
 	}
 	flags := appendNonEmpty(nil, pick(feats.flag("avx2"), "AVX2", ""), pick(feats.flag("avx512f") || feats.flag("avx512"), "AVX-512", ""))
 	online, hasPower := hw["ac_online"].(bool)
 	phys, instr, power := opt(hw["physical_cpus"] != nil, tr("device.hardware.physical_cores"), m("physical_cpus", false)), opt(len(flags) > 0, tr("device.hardware.instruction_set"), joinParts(flags)), opt(hasPower, tr("device.hardware.power"), tr(pick(online, "device.hardware.power_ac", "device.hardware.power_battery")))
+	archSpec := hardwareSpecItem{
+		label: tr("device.hardware.architecture"),
+		value: pick(appleSil, trf("device.hardware.architecture_apple_silicon", "arch", arch), arch),
+		wide:  len(phys)+len(instr)+len(power) <= 2,
+	}
 	for _, g := range pick(pairForGrid, [][]hardwareSpecItem{{cpuSpec, memSpec}, gpuSpecs, {diskSpec, archSpec}, phys, instr, power}, [][]hardwareSpecItem{{cpuSpec}, phys, {memSpec}, gpuSpecs, instr, {diskSpec}, power, {archSpec}}) {
 		out = append(out, g...)
 	}
@@ -162,22 +171,53 @@ func deviceHardwareSpecGrid(hw deviceObject) {
 		return
 	}
 	host := ui.Box().Style(fillMin0)
-	cols, lblSize := gridColumnsForWidth(containerWidth(host, 0), 220, t.Space.Rel.Group, 2), currentTheme().Rem(.86)
+	w, lblSize := containerWidth(host, 0), currentTheme().Rem(.84)
+	cols := pick(w >= 620, 4, pick(w >= 340, 2, 1))
+	type specCell struct {
+		item hardwareSpecItem
+		span int
+	}
+	var rows [][]specCell
+	var curRow []specCell
+	used := 0
+	for _, item := range items {
+		span := pick(cols == 4 && item.wide, 2, 1)
+		if used > 0 && used+span > cols {
+			rows = append(rows, curRow)
+			curRow, used = nil, 0
+		}
+		curRow = append(curRow, specCell{item: item, span: span})
+		used += span
+		if used >= cols {
+			rows = append(rows, curRow)
+			curRow, used = nil, 0
+		}
+	}
+	emitIf(len(curRow) > 0, func() { rows = append(rows, curRow) })
 	host.Children(func() {
-		gridCols(cols, t.Space.Rel.Group).Children(func() {
-			for _, item := range items {
-				aria := trf("device.row.aria_label", "label", item.label, "value", item.value)
-				vStack(t.Space.Rel.Atomic, func() {
-					tipTrunc(txtOf(item.label, lblSize, t.Color.FgTertiary, singleMin0), item.label, lblSize, false)
-					val := func(g style.Attr) {
-						bodyTxt(item.value, t.Color.FgPrimary, style.FontWeight(500), style.FontFeatures("tnum"), style.MinWidth(0), g).Selectable().Label(aria)
+		vStack(0, func() {
+			for ri, row := range rows {
+				emitIf(ri > 0, func() { cardDivider() })
+				padTop := pick(ri == 0, t.Space.Scale.Zero, t.Space.Inset.NestedY)
+				padBot := pick(ri == len(rows)-1, t.Space.Scale.Zero, t.Space.Inset.NestedY)
+				gridCols(cols, t.Space.Rel.Section, style.MinWidth(0), style.Padding(padTop, 0, padBot, 0)).Children(func() {
+					for _, cell := range row {
+						item := cell.item
+						aria := trf("device.row.aria_label", "label", item.label, "value", item.value)
+						hasHintIcon := item.iconHint != "" && item.icon != nil
+						ui.Column().Style(style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), styleIf(cell.span > 1 && cols > 1, style.ColumnSpan(cell.span))).Children(func() {
+							if hasHintIcon {
+								hRow(t.Space.Rel.Atomic, func() {
+									centeredSlot(12, 12, func() { renderBrandHardwareIcon(item.iconHint, 12, remixicon.Cpu, t.Color.FgTertiary) })
+									tipTrunc(txtOf(item.label, lblSize, t.Color.FgTertiary, style.FontWeight(500), singleMin0, style.Grow(1)), item.label, lblSize, false)
+								}).Style(style.MinWidth(0))
+							} else {
+								tipTrunc(txtOf(item.label, lblSize, t.Color.FgTertiary, style.FontWeight(500), singleMin0), item.label, lblSize, false)
+							}
+							bodyTxt(item.value, t.Color.FgPrimary, style.FontWeight(500), style.FontFeatures("tnum"), style.MinWidth(0)).Selectable().Label(aria)
+						})
 					}
-					if item.icon == nil {
-						val(style.Of())
-					} else {
-						hRow(t.Space.Rel.Atomic, func() { centeredSlot(14, 14, item.icon); val(style.Grow(1)) }).Style(style.MinWidth(0))
-					}
-				}).Style(style.MinWidth(0))
+				})
 			}
 		})
 	})

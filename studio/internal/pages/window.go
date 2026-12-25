@@ -728,7 +728,6 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 		LeftWidth: initW, LeftMinWidth: sidebar.DefaultLeftMinWidth, LeftMaxWidth: sidebar.DefaultLeftMaxWidth, LeftToggleTrailing: true,
 		Left:         s.reactiveSectionWith(reactiveSectionOpts{trackSidebar: true}, s.leftNav),
 		LeftHeader:   s.reactiveSectionWith(reactiveSectionOpts{}, s.shellLeftHeader),
-		LeftBrand:    s.reactiveSectionWith(reactiveSectionOpts{}, s.shellLeftBrand),
 		ContentTitle: s.reactiveSectionWith(reactiveSectionOpts{trackSidebar: true}, func() { s.shellContentTitle(nil) }),
 		Content: func() {
 			root := ui.Column().Style(growMin0, wFill, style.Height(style.Fill))
@@ -780,12 +779,6 @@ func (s *viewState) drainSidebarPrefsSave(svc *core.Service) {
 		s.sidebarSaveMu.Unlock()
 		svc.SaveSidebarPrefs(next)
 	}
-}
-func (s *viewState) shellLeftBrand() {
-	defer s.bindFrameViewState()()
-	t, name := design.TokensOf(), tr("app.name")
-	el := ui.Text(name).Style(style.FontSize(16), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.Grow(1), singleMin0)
-	design.TooltipIfTruncated(el, name, name, 16, true)
 }
 func (s *viewState) closeMobileShellDrawer() {
 	emitIf(s.shell != nil && s.shell.MobileDrawerOpen(), func() { s.shell.CloseMobileDrawer() })

@@ -25,11 +25,10 @@ import (
 )
 
 const (
-	workspaceInference            = "inference"
-	workspaceBenchmark            = "benchmark"
-	sidebarFooterIconSize float32 = sidebar.ControlHeight
-	settingsTabGeneral            = 0
-	settingsTabAbout              = 1
+	workspaceInference = "inference"
+	workspaceBenchmark = "benchmark"
+	settingsTabGeneral = 0
+	settingsTabAbout   = 1
 )
 
 func (s *viewState) sidebarRowHeight() float32 {
@@ -37,6 +36,24 @@ func (s *viewState) sidebarRowHeight() float32 {
 		return sidebar.MobileControlHeight
 	}
 	return sidebar.ControlHeight
+}
+func (s *viewState) sidebarFooterButtonSize() float32 {
+	if s.shell != nil && s.shell.IsMobile() {
+		return sidebar.MobileControlHeight
+	}
+	return design.TokensOf().Control.SM
+}
+func (s *viewState) sidebarFooterButtonRadius() float32 {
+	if s.shell != nil && s.shell.IsMobile() {
+		return sidebar.InsetControlRadius
+	}
+	return design.TokensOf().Radius.Control
+}
+func (s *viewState) sidebarFooterIconGlyphSize() float32 {
+	if s.shell != nil && s.shell.IsMobile() {
+		return sidebar.ControlIconSize
+	}
+	return 16
 }
 
 type navItem struct {
@@ -136,9 +153,9 @@ func (s *viewState) workspaceModeSwitcher() {
 			guardElementPress(item)
 			fg := pick(selected, t.Color.Accent, t.Color.FgSecondary)
 			if selected {
-				item.Style(style.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.Accent)))
+				item.Style(style.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.Accent)), design.ButtonTransition(false))
 			} else {
-				item.Group().Style(style.Hover(style.Background(t.Color.Surface.Mix(t.Color.Sunken, 0.5))), style.Pressed(style.Background(t.Color.Surface.Mix(t.Color.Sunken, 0.25))))
+				item.Group().Style(style.Background(style.Transparent), style.Hover(style.Background(t.Color.Surface.Mix(t.Color.Sunken, 0.5))), style.Pressed(style.Background(t.Color.Surface.Mix(t.Color.Sunken, 0.25))), design.ButtonTransition(false))
 			}
 			item.OnClick(s.withNotify(func() { chosenSig.Set(mode.id); s.closeSidebarPopoversExcept(nil); s.switchWorkspace(mode.id) }))
 			itemW := item.LayoutBounds().W
@@ -156,7 +173,7 @@ func (s *viewState) workspaceModeSwitcher() {
 			hoverFG := styleIf(!selected, style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary)))
 			item.Children(func() {
 				hCenter(t.Space.Rel.Atomic, func() {
-					design.Icon(mode.icon).Style(style.Width(iconSz), style.Height(iconSz), noShrink, style.TextColor(fg), hoverFG).Role(ui.RoleNone)
+					remixicon.IconWithHover(mode.icon, iconSz, fg, pick(selected, fg, t.Color.FgPrimary), item)
 					emitIf(!iconOnly, func() {
 						boxOf(func() {
 							txt = capTxt(mode.label, fg, singleMin0, style.FontWeight(500), hoverFG)
@@ -395,13 +412,14 @@ func (s *viewState) sidebarFooterBar() {
 	}, wFill, style.PaddingStart(sidebar.SidebarOuterPad), style.PaddingEnd(sidebar.SidebarOuterPad)).Key("sidebar-footer-bar")
 }
 func (s *viewState) sidebarFooterIconBtn(key, label string, icon func() *ui.SVG, active bool, onClick func()) {
-	t, sz := design.TokensOf(), s.sidebarRowHeight()
-	btn := ui.Box().Key(key).FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(sidebar.InsetControlRadius), centerXY, noShrink, sidebarRowSurfaceStyle(active)).Role(ui.RoleButton).Focusable().Label(label)
+	t, sz, rad, glyph := design.TokensOf(), s.sidebarFooterButtonSize(), s.sidebarFooterButtonRadius(), s.sidebarFooterIconGlyphSize()
+	fg := pick(active, t.Color.Accent, t.Color.FgSecondary)
+	btn := ui.Box().Key(key).FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(rad), centerXY, noShrink, sidebarRowSurfaceStyle(active), style.Y(0), style.Pressed(style.Y(1)), style.Disabled(style.Y(0)), design.ButtonTransition(true)).Role(ui.RoleButton).Focusable().Label(label)
 	if active {
 		btn.AccessSelected(true).Current(ui.CurrentPage)
 	}
 	guardElementPress(btn)
-	btn.OnClick(s.withNotify(onClick)).Children(func() { svgGlyph(icon, sidebar.ControlIconSize, pick(active, t.Color.Accent, t.Color.FgSecondary)) })
+	btn.OnClick(s.withNotify(onClick)).Children(func() { remixicon.IconWithHover(icon, glyph, fg, pick(active, fg, t.Color.FgPrimary), btn) })
 	design.Tooltip(btn, label)
 }
 func (s *viewState) sidebarSettingsIcon() {
@@ -439,7 +457,7 @@ func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 	fg := pick(active, t.Color.Accent, t.Color.FgSecondary)
 	renderButton := func(btn, bgTarget ui.Element) {
 		emitIf(!active, func() { btn.Group() })
-		bgTarget.Style(sidebarRowSurfaceStyle(active))
+		bgTarget.Style(sidebarRowSurfaceStyle(active), siblingPositionTransition())
 		btn.FocusRing(true).FocusRingOffset(-2).Current(pick(active, ui.CurrentPage, ui.CurrentNone)).OnClick(s.withNotify(func() {
 			s.pendingDestructive = destructiveRequest{}
 			emitIf(spec.id == "benchmarks", func() { s.detailID = "" })
@@ -447,8 +465,8 @@ func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 		}))
 		var txt ui.Element
 		btn.Children(func() {
-			sidebarIconSlot(func() { svgGlyph(spec.icon, sidebar.ControlIconSize, fg) })
-			txt = bodyTxt(spec.label, fg, growMin0, style.SingleLine(true), style.FontWeight(500), styleIf(!active, style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary))))
+			sidebarIconSlot(func() { remixicon.IconWithHover(spec.icon, sidebar.ControlIconSize, fg, pick(active, fg, t.Color.FgPrimary), btn) })
+			txt = bodyTxt(spec.label, fg, growMin0, style.SingleLine(true), style.FontWeight(500), styleIf(!active, style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary)), design.ButtonTransition(false)))
 			if spec.activity != "" {
 				collapseSlot("nav-act-"+spec.id, func() { design.DotLoader(dots.PatternSpinner, 12, t.Color.Active.Fg, "") })
 			} else if spec.updateHint != "" {
@@ -716,13 +734,17 @@ type pageHeaderSpec struct {
 
 func (s *viewState) shellContentTitle(trailingMeta func()) {
 	defer s.bindFrameViewState()()
-	spec, t, collapsed := s.activePageHeader(), design.TokensOf(), s.shell != nil && !s.shell.LeftExpanded()
+	t := design.TokensOf()
+	if areaW := s.shellContentAreaWidth(); areaW > 0 {
+		setContentWidthHint(max(float32(280), areaW-t.Space.Inset.Page*2))
+	}
+	spec, collapsed := s.activePageHeader(), s.shell != nil && !s.shell.LeftExpanded()
 	sidePad := max(float32(0), t.Space.Inset.Page-t.Space.Inset.Surface)
 	padAttr := style.Padding(0)
 	if s.shell == nil {
 		padAttr = style.Padding(0, sidePad, 0, sidePad)
 	}
-	row := ui.Row().Key("content-title-bar").Lang(uiLang()).Style(wFill, style.Height(style.Fill), style.Align(style.Center), padAttr, style.Gap(t.Space.Rel.Tight))
+	row := ui.Row().Key("content-title-bar").Lang(uiLang()).Style(wFill, style.MinWidth(0), style.Shrink(1), style.Height(style.Fill), style.Align(style.Center), padAttr, style.Gap(t.Space.Rel.Tight))
 	compactHeader := compactForWidth(containerWidth(row, max(float32(280), s.shellContentAreaWidth()-t.Space.Inset.Page*2)), 560)
 	design.TooltipGroup(row, func() {
 		rowOf(t.Space.Rel.Tight, func() {
@@ -799,7 +821,6 @@ func (s *viewState) assetPageHeader(titleKey string) pageHeaderSpec {
 	}
 	return pageHeaderSpec{title: tr(titleKey), actions: func() {
 		headerRefreshIconButton(tr("models.action.rescan"), reg.Refreshing || s.refreshing).Disabled(s.busy || reg.Refreshing || s.refreshing).OnClick(s.withNotify(s.refreshAssetsAction))
-		headerPlainIconButton(remixicon.Settings, tr("downloads.page.settings")).OnClick(s.withNotify(s.openGeneralSettings))
 	}}
 }
 func (s *viewState) benchmarksPageHeader() pageHeaderSpec {
@@ -989,6 +1010,7 @@ type sidebarStatusSpec struct {
 	popWidth                         float32
 	leading                          func()
 	leadingWith                      func(hovered bool)
+	leadingFor                       func(trigger ui.Element)
 	onClick                          func()
 	open                             *bool
 	pop                              func(close func())
@@ -1189,7 +1211,7 @@ func (s *viewState) sidebarDownloadRow() {
 	emitIf(total > 0, func() { pct = max(0.0, min(1.0, float64(done)/float64(total))) })
 	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-download-status", label: pick(pct >= 0, fmt.Sprintf("%s · %d%%", label, int(pct*100)), label), ariaLabel: label, badgeText: fmt.Sprintf("%d", n), kind: design.StateActive, progress: pct,
-		leading: func() { svgGlyph(remixicon.Download, 15, design.TokensOf().State.ForKind(design.StateActive)) }, open: &s.sidebarDownloadOpen,
+		leadingFor: func(anchor ui.Element) { remixicon.Icon(remixicon.Download, 15, design.TokensOf().State.ForKind(design.StateActive), anchor) }, open: &s.sidebarDownloadOpen,
 		pop: func(close func()) {
 			ui.Text(label)
 			button(tr("sidebar.status.open_downloads")).Style(style.AlignSelf(style.Start)).OnClick(s.withNotify(func() { s.navigateTo(s.downloadsPage(), ""); close() }))
@@ -1197,13 +1219,16 @@ func (s *viewState) sidebarDownloadRow() {
 	})
 }
 func (s *viewState) sidebarStatusRow(sp sidebarStatusSpec) {
-	t, theme, scale, sz := design.TokensOf(), currentTheme(), design.StateScale(sp.kind), s.sidebarRowHeight()
+	t, theme, scale, sz, rad := design.TokensOf(), currentTheme(), design.StateScale(sp.kind), s.sidebarFooterButtonSize(), s.sidebarFooterButtonRadius()
 	aria, tip, isOpen := cmp.Or(sp.ariaLabel, sp.label), cmp.Or(sp.label, sp.ariaLabel), sp.open != nil && *sp.open
 	hoverBg := t.Color.Surface.Mix(t.Color.Canvas, 0.5)
 	pressedBg := t.Color.Surface.Mix(t.Color.Canvas, 0.25)
-	anchor := ui.Box().Key(sp.key).Group().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(sidebar.InsetControlRadius), centerXY, noShrink, collapseTransition(),
-		style.Pressed(style.Background(pressedBg)),
-		pick(sp.highlight, style.Background(scale.SubtleBg), pick(isOpen, style.Background(t.Color.Surface), style.Hover(style.Background(hoverBg))))).Role(ui.RoleButton).Focusable().Label(aria)
+	anchor := ui.Box().Key(sp.key).Group().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(rad), centerXY, noShrink,
+		style.Background(style.Transparent), style.Y(0),
+		style.Pressed(style.Background(pressedBg), style.Y(1)),
+		style.Disabled(style.Y(0)),
+		pick(sp.highlight, style.Background(scale.SubtleBg), pick(isOpen, style.Background(t.Color.Surface), style.Hover(style.Background(hoverBg)))),
+		design.ButtonTransition(true), collapseTransition()).Role(ui.RoleButton).Focusable().Label(aria)
 	anchor.OnClick(s.withNotify(func() {
 		if sp.onClick != nil {
 			s.closeSidebarPopoversExcept(nil)
@@ -1215,7 +1240,9 @@ func (s *viewState) sidebarStatusRow(sp sidebarStatusSpec) {
 		}
 	}))
 	anchor.Children(func() {
-		if sp.leadingWith != nil {
+		if sp.leadingFor != nil {
+			sp.leadingFor(anchor)
+		} else if sp.leadingWith != nil {
 			sp.leadingWith(isOpen)
 		} else if sp.leading != nil {
 			sp.leading()
@@ -1243,15 +1270,17 @@ func (s *viewState) notificationBell(maxCanvasWidth float32) {
 	unread := s.visibleAttentionUnreadCount()
 	label := pick(unread > 0, trf("notif.bell_unread", "count", unread), tr("notif.title"))
 	ui.Column().Key("notification-bell").Style(noShrink).Children(func() {
-		hoveredSig, sz := ui.NewSignal(false), s.sidebarRowHeight()
+		sz, rad, glyph := s.sidebarFooterButtonSize(), s.sidebarFooterButtonRadius(), s.sidebarFooterIconGlyphSize()
 		hoverBg, pressedBg := t.Color.Surface.Mix(t.Color.Canvas, 0.5), t.Color.Surface.Mix(t.Color.Canvas, 0.25)
-		anchor := ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(sidebar.InsetControlRadius), centerXY,
-			style.Hover(style.Background(hoverBg)), style.Pressed(style.Background(pressedBg)),
-			styleIf(nc.bellOpen, style.Background(t.Color.Surface))).Label(label).OnHover(hoveredSig.Set)
+		restFg := pick(unread > 0 || nc.bellOpen, t.Color.FgPrimary, t.Color.FgSecondary)
+		anchor := ui.ButtonBase().FocusRing(true).FocusRingOffset(-2).Style(style.Width(sz), style.Height(sz), style.Radius(rad), centerXY,
+			style.Background(style.Transparent), style.Y(0),
+			style.Hover(style.Background(hoverBg)), style.Pressed(style.Background(pressedBg), style.Y(1)), style.Disabled(style.Y(0)),
+			styleIf(nc.bellOpen, style.Background(t.Color.Surface)),
+			design.ButtonTransition(true)).Label(label)
+		guardElementPress(anchor)
 		anchor.Children(func() {
-			ui.Dynamic(func() {
-				svgGlyph(remixicon.Bell, sidebar.ControlIconSize, pick(unread > 0 || nc.bellOpen || hoveredSig.Get(), t.Color.FgPrimary, t.Color.FgSecondary))
-			})
+			remixicon.IconWithHover(remixicon.Bell, glyph, restFg, t.Color.FgPrimary, anchor)
 			emitIf(unread > 0, func() {
 				sidebarCornerBadge(pick(unread > 99, "99+", fmt.Sprintf("%d", unread)), firstColor(design.PaletteFor(theme.Dark).Buttons.DangerSolid, t.Color.Danger.Solid), true)
 			})
@@ -1502,10 +1531,10 @@ func (s *viewState) updateHeaderBadgeCompact(compact, withDivider bool) {
 			fg, _, _, _ := applyTactileButtonMaterial(b, vt, m)
 			b.Children(func() {
 				if compact {
-					svgGlyph(remixicon.RotateCw, m.IconSize, fg)
+					remixicon.Icon(remixicon.RotateCw, m.IconSize, fg, b)
 				} else {
 					rowOf(m.IconGap, func() {
-						svgGlyph(remixicon.RotateCw, m.IconSize, fg)
+						remixicon.Icon(remixicon.RotateCw, m.IconSize, fg, b)
 						txtOf(label, m.LabelSize, fg, style.FontWeight(600), style.SingleLine(true)).Role(ui.RoleNone)
 					})
 				}
@@ -1713,7 +1742,7 @@ func (s *viewState) updateDialog() {
 							bp := design.PaletteFor(theme.Dark).Buttons
 							usePal := bp.DangerBg.A > 0 && !currentPreferences().HighContrast
 							bg, fg, bdr, hov, press := pick(usePal, bp.DangerBg, theme.Surface.Mix(danger, .10)), pick(usePal, bp.DangerFg, danger.Mix(theme.Text, .2)), pick(usePal, bp.DangerBorder, danger.Alpha(.7)), pick(usePal, bp.DangerHover, theme.Surface.Mix(danger, .18)), pick(usePal, bp.DangerPressed, theme.Surface.Mix(danger, .28))
-							btn.Style(style.Background(bg), style.TextColor(fg), border1(bdr))
+							btn.Style(style.Background(bg), style.TextColor(fg), border1(bdr), style.Disabled(style.Background(bg), style.BorderColor(bdr), style.TextColor(fg)))
 							design.ApplyDeferredButtonFace(btn, t.Radius.Control, hov, press, bdr, bdr)
 						})
 						btn.OnClick(s.withNotify(func() { s.triggerUpdateApply(stop) }))

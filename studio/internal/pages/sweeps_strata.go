@@ -440,11 +440,15 @@ func (v *viewState) renderStrataAutoTunePanel(eng, mod string) {
 		modeOpts := []swpOpt{{Value: "quick", Label: tr("sweep.strata.mode.quick")}, {Value: "thorough", Label: tr("sweep.strata.mode.thorough")}}
 		useOpts := []swpOpt{{Value: "chat", Label: tr("sweep.strata.use.chat")}, {Value: "coding", Label: tr("sweep.strata.use.coding")}}
 		goalOpts := []swpOpt{{Value: "speed", Label: tr("sweep.strata.goal.speed")}, {Value: "room", Label: tr("sweep.strata.goal.room")}}
-		gridCols(contentColumns(220, 3), rel.Group).Children(func() {
-			segmentedField(tr("sweep.strata.mode.label"), "", &st.mode, modeOpts)
-			segmentedField(tr("sweep.strata.use.label"), "", &st.use, useOpts)
-			segmentedField(tr("sweep.strata.goal.label"), "", &st.goal, goalOpts)
-		})
+		optField := func(label string, dst *string, opts []swpOpt) {
+			f := ui.Field(label, func() { segmentedControl(label, dst, opts).Style(s.AlignSelf(s.Start)) })
+			f.Style(s.Width(s.Auto), s.MinWidth(0), swpMax100)
+		}
+		swpRow("strata-autotune-options-row", func() {
+			optField(tr("sweep.strata.mode.label"), &st.mode, modeOpts)
+			optField(tr("sweep.strata.use.label"), &st.use, useOpts)
+			optField(tr("sweep.strata.goal.label"), &st.goal, goalOpts)
+		}, fillMin0, s.Wrap(true), s.Align(s.Start), s.GapY(rel.Group), s.GapX(rel.Chapter))
 		vStack(rel.Tight, func() {
 			if spec.SupportsAllowSmallDiffs {
 				labeledCheckboxRow(tr("sweep.strata.allow_small_diffs"), tr("sweep.strata.allow_small_diffs_desc"), &st.allowSmallDiffs)

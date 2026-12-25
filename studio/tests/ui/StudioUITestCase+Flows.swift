@@ -42,11 +42,7 @@ extension StudioUITestCase {
 
     private func setCheckbox(_ box: XCUIElement, name: String, wanted: String) {
         if String(describing: box.value ?? "") == wanted { return }
-        wait("\(name) checkbox becomes hittable", timeout: 10) {
-            self.revealIfNeeded(box)
-            if !box.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return box.isHittable
-        }
+        waitForHittableStable(box, description: "\(name) checkbox becomes hittable", requireEnabled: true, reveal: true, timeout: 10)
         box.click()
     }
 

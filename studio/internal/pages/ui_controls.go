@@ -887,26 +887,32 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 	if len(options) == 0 {
 		return ui.Element{}
 	}
-	selSig := bindSignal(selected, true)
-	_, _, itemRadius, segHeight, trackAttr := segmentedTrackMetrics()
-	var stateHost, activeEl ui.Element
+	selSig, t := bindSignal(selected, true), design.TokensOf()
+	trackPad, trackRadius, itemRadius, segHeight, _ := segmentedTrackMetrics()
 	curVal := selSig.Peek()
-	stripHost := horizontalFadeStrip("segnc-"+key+"-"+name, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
-		stateHost = ui.Box().Style(noShrink)
-		emitIf(key != "", func() { stateHost.Key(key) })
-		stateHost.Children(func() {
-			ui.RadioGroup(func() {
-				for _, o := range options {
-					item, active := ui.RadioBase(selSig, o.Value), curVal == o.Value
-					guardElementPress(item)
-					styleSegmentedItem(item, o.Label, active, o.Disabled, segHeight, itemRadius)
-					emitIf(active, func() { activeEl = item })
-				}
-			}).Style(s.Direction(s.Horizontal), trackAttr).Label(name)
-		})
+	host := ui.Box().Style(maxFill, s.MinWidth(0))
+	emitIf(key != "", func() { host.Key(key) })
+	host.Children(func() {
+		ui.RadioGroup(func() {
+			for _, o := range options {
+				item, active := ui.RadioBase(selSig, o.Value), curVal == o.Value
+				guardElementPress(item)
+				numOpt := hasDigit(o.Label)
+				boldW := cachedMeasureTextWidth(o.Label, t.Type.Caption, 600, numOpt)
+				item.Style(noShrink, centerXY, s.MinWidth(float32(math.Ceil(float64(boldW)))+t.Space.Inset.ControlCompact*2+2), s.MinHeight(segHeight),
+					s.Padding(0, t.Space.Inset.ControlCompact), s.Radius(itemRadius), s.FontSize(t.Type.Caption), s.FontWeight(500), s.TextColor(t.Color.FgSecondary), s.Checked(s.FontWeight(600), s.TextColor(t.Color.FgPrimary))).
+					Label(o.Label).Disabled(o.Disabled)
+				applySegmentedItemBg(item, active, o.Disabled)
+				item.Children(func() { ui.Text(o.Label).Style(s.SingleLine(true), styleIf(numOpt, s.FontFeatures("tnum"))) })
+			}
+		}).Style(
+			s.Direction(s.Horizontal), s.Wrap(true), maxFill, s.MinWidth(0),
+			s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.MinHeight(t.Control.MD),
+			s.Padding(trackPad), s.Radius(trackRadius), s.Background(t.Color.Sunken),
+			border1(pick(currentPreferences().HighContrast, t.Color.BorderStrong, s.Transparent)),
+		).Label(name)
 	})
-	ensureSelectedVisible(stripHost, stateHost, activeEl, "segnc-last", curVal)
-	return stripHost
+	return host
 }
 func segmentedField[T comparable](name, description string, selected *T, options []design.NativeSelectOption[T]) {
 	emitIf(len(options) > 0, func() {
@@ -1095,7 +1101,7 @@ func moreMenuButton(opts moreMenuOptions) ui.Element {
 	})).OnClick(func() { openSig.Set(!openSig.Peek()) })
 	trigger.Children(func() {
 		if opts.Icon != nil {
-			svgGlyph(opts.Icon, iconSz, t.Color.FgSecondary)
+			remixicon.IconWithHover(opts.Icon, iconSz, t.Color.FgSecondary, t.Color.FgPrimary, trigger)
 			return
 		}
 		hovered, box := false, ui.Box().Style(s.Width(14), s.Height(14), noShrink).Role(ui.RoleNone)
@@ -1133,11 +1139,12 @@ func moreMenuButton(opts moreMenuOptions) ui.Element {
 					if !design.MotionInstant() {
 						menuItemAttrs = append(menuItemAttrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.ScaledButtonDuration(design.ButtonColorDuration), Ease: design.MotionEaseOut}, Colors: true}))
 					}
-					ui.ButtonBase().Key(fmt.Sprintf("more-menu-item-%s-%d", key, i)).Role(ui.RoleMenuItem).Label(it.Label).Disabled(it.Disabled).Style(menuItemAttrs...).OnClick(func() {
+					itemBtn := ui.ButtonBase().Key(fmt.Sprintf("more-menu-item-%s-%d", key, i)).Role(ui.RoleMenuItem).Label(it.Label).Disabled(it.Disabled).Style(menuItemAttrs...).OnClick(func() {
 						emitIf(!it.Disabled, func() { openSig.Set(false); emitIf(it.OnClick != nil, it.OnClick); notifyActiveView() })
-					}).Children(func() {
+					})
+					itemBtn.Children(func() {
 						emitIf(hasIcon, func() {
-							centeredSlot(14, 14, func() { emitIf(it.Icon != nil, func() { svgGlyph(it.Icon, 14, iconFg) }) })
+							centeredSlot(14, 14, func() { emitIf(it.Icon != nil, func() { remixicon.Icon(it.Icon, 14, iconFg, itemBtn) }) })
 						})
 						bodyTxt(it.Label, fg, growMin0, s.SingleLine(true))
 					})
@@ -1157,7 +1164,7 @@ func applyHoverPressBg(el ui.Element, rest, hover, pressed s.Color, disabled boo
 	if disabled {
 		return el.Style(s.Background(restBg))
 	}
-	return el.Style(s.Background(restBg), styleIf(hover.IsSet() && hover.A > 0, s.Hover(s.Background(hover))), styleIf(pressed.IsSet() && pressed.A > 0, s.Pressed(s.Background(pressed))), s.Disabled(s.Background(restBg)))
+	return el.Style(s.Background(restBg), styleIf(hover.IsSet() && hover.A > 0, s.Hover(s.Background(hover))), styleIf(pressed.IsSet() && pressed.A > 0, s.Pressed(s.Background(pressed))), s.Disabled(s.Background(restBg)), design.ButtonTransition(false))
 }
 func squareIconButtonSize() float32 { return design.TactileButtonMetricsFor(design.SizeMD).Height }
 func neutralTactileIconFace() design.TactileVariantTokens {
@@ -1177,7 +1184,7 @@ func studioSquareIconButtonRender(label string, vt design.TactileVariantTokens, 
 	return b
 }
 func studioSquareIconButton(icon func() *ui.SVG, label string, vt design.TactileVariantTokens) ui.Element {
-	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) { b.Children(func() { svgGlyph(icon, 14, fg) }) })
+	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) { b.Children(func() { remixicon.IconWithHover(icon, 14, fg, vt.Hover.Label, b) }) })
 }
 func outlineIconButton(icon func() *ui.SVG, label string) ui.Element {
 	return studioSquareIconButton(icon, label, design.TactileTertiaryTokens(ui.Current().Theme().Dark))
@@ -1197,12 +1204,15 @@ type cardSquareButtonStyle struct {
 }
 
 func cardSquareIconButtonR(icon func() *ui.SVG, label string, st cardSquareButtonStyle) ui.Element {
+	restBg, restBdr := resolvedHoverBg(st.bg), resolvedHoverBg(st.border)
 	b := ui.ButtonBase().Style(s.Width(st.size), s.Height(st.size), noShrink, s.Radius(st.rad), s.AlignSelf(s.Center), centerXY,
-		s.Background(resolvedHoverBg(st.bg)), border1(resolvedHoverBg(st.border)), s.TextColor(st.fg),
-		styleIf(st.hoverFg.IsSet() && st.hoverFg.A > 0, s.Hover(s.TextColor(st.hoverFg)), s.Pressed(s.TextColor(st.hoverFg)), s.Disabled(s.TextColor(st.fg))))
+		s.Background(restBg), border1(restBdr), s.TextColor(st.fg),
+		styleIf(st.hoverFg.IsSet() && st.hoverFg.A > 0, s.Hover(s.TextColor(st.hoverFg)), s.Pressed(s.TextColor(st.hoverFg))),
+		s.Disabled(s.Background(restBg), s.BorderColor(restBdr), s.TextColor(st.fg)))
 	emitIf(label != "", func() { b.Label(label); design.Tooltip(b, label) })
 	design.ApplyDeferredButtonFace(b, st.rad, st.hoverBg, st.pressedBg, st.hoverBorder, st.pressedBorder)
-	emitIf(icon != nil, func() { b.Children(func() { svgGlyph(icon, st.iconSize, st.fg) }) })
+	guardElementPress(b)
+	emitIf(icon != nil, func() { b.Children(func() { remixicon.IconWithHover(icon, st.iconSize, st.fg, st.hoverFg, b) }) })
 	return b
 }
 func cardSquareIconButton(icon func() *ui.SVG, label string, st cardSquareButtonStyle) ui.Element {
@@ -1229,9 +1239,16 @@ func cardActiveDangerIconButton(icon func() *ui.SVG, label string) ui.Element {
 	prsBg := danger.Mix(c.Theme().Text, .14)
 	return cardSquareIconButton(icon, label, cardSquareButtonStyle{0, 0, 13, c.Theme().Surface.Mix(danger, .10), danger, prsBg, danger.Alpha(.34), danger, prsBg, danger, solidContrastFg(danger)})
 }
-func renderRefreshGlyph(size float32, fg s.Color, active bool) {
+func renderRefreshGlyph(size float32, fg s.Color, active bool, trigger ...ui.Element) {
+	renderRefreshGlyphWithHover(size, fg, s.Color{}, active, trigger...)
+}
+func renderRefreshGlyphWithHover(size float32, fg, hoverFg s.Color, active bool, trigger ...ui.Element) {
 	if !active {
-		svgGlyph(remixicon.RefreshCw, size, fg)
+		if len(trigger) > 0 && trigger[0].Valid() {
+			remixicon.IconWithHover(remixicon.RefreshCw, size, fg, hoverFg, trigger[0])
+		} else {
+			svgGlyph(remixicon.RefreshCw, size, fg)
+		}
 		return
 	}
 	svg := remixicon.RefreshCw()
@@ -1250,11 +1267,13 @@ func renderRefreshGlyph(size float32, fg s.Color, active bool) {
 	})
 }
 func refreshIconButton(label string, active bool) ui.Element {
-	return studioSquareIconButtonRender(label, neutralTactileIconFace(), func(b ui.Element, fg s.Color) { b.Children(func() { renderRefreshGlyph(14, fg, active) }) })
+	vt := neutralTactileIconFace()
+	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) { b.Children(func() { renderRefreshGlyphWithHover(14, fg, vt.Hover.Label, active, b) }) })
 }
 func headerHeading(title string) ui.Element {
 	t := design.TokensOf()
-	el := txtOf(title, t.Type.HeaderTitle, t.Color.FgPrimary, s.FontWeight(600), singleMin0).Role(ui.RoleHeading).Level(1).TruncateMiddle()
+	el := txtOf(title, t.Type.HeaderTitle, t.Color.FgPrimary, s.FontWeight(600), singleMin0,
+		styleIf(containsCJK(title), s.Translate(0, -1))).Role(ui.RoleHeading).Level(1).TruncateMiddle()
 	tipTrunc(el, title, t.Type.HeaderTitle, true)
 	return el
 }
@@ -1266,16 +1285,18 @@ func headerPlainIconButtonBase(label string) (ui.Element, float32) {
 	glyph := headerIconSize()
 	return cardSquareIconButtonR(nil, label, cardSquareButtonStyle{
 		headerControlSize(), max(t.Radius.SM, t.Radius.Control-2), glyph, trp, t.Color.FgPrimary.Alpha(0.08), t.Color.FgPrimary.Alpha(0.14),
-		pick(hc, t.Color.BorderDefault, trp), pick(hc, t.Color.BorderStrong, trp), pick(hc, t.Color.BorderStrong, trp), t.Color.FgSecondary, s.Color{},
+		pick(hc, t.Color.BorderDefault, trp), pick(hc, t.Color.BorderStrong, trp), pick(hc, t.Color.BorderStrong, trp), t.Color.FgSecondary, t.Color.FgPrimary,
 	}), glyph
 }
 func headerPlainIconButton(icon func() *ui.SVG, label string) ui.Element {
+	t := design.TokensOf()
 	b, glyph := headerPlainIconButtonBase(label)
-	return b.Children(func() { svgGlyph(icon, glyph, design.TokensOf().Color.FgSecondary) })
+	return b.Children(func() { remixicon.IconWithHover(icon, glyph, t.Color.FgSecondary, t.Color.FgPrimary, b) })
 }
 func headerRefreshIconButton(label string, active bool) ui.Element {
+	t := design.TokensOf()
 	b, glyph := headerPlainIconButtonBase(label)
-	return b.Children(func() { renderRefreshGlyph(glyph, design.TokensOf().Color.FgSecondary, active) })
+	return b.Children(func() { renderRefreshGlyphWithHover(glyph, t.Color.FgSecondary, t.Color.FgPrimary, active, b) })
 }
 func headerDangerIconButton(icon func() *ui.SVG, label string) ui.Element {
 	t, theme, hc := design.TokensOf(), currentTheme(), currentPreferences().HighContrast
@@ -1291,7 +1312,7 @@ func headerPrimaryCTAButton(icon func() *ui.SVG, visibleLabel, accessibleLabel s
 	fg, _, _, _ := applyTactileButtonMaterial(b, design.TactilePrimaryTokens(ui.Current().Theme().Dark), m)
 	b.Children(func() {
 		hCenter(m.IconGap, func() {
-			emitIf(icon != nil, func() { svgGlyph(icon, m.IconSize, fg) })
+			emitIf(icon != nil, func() { remixicon.Icon(icon, m.IconSize, fg, b) })
 			txtOf(visibleLabel, m.LabelSize, fg, s.FontWeight(600), s.SingleLine(true))
 		})
 	})

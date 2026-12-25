@@ -615,7 +615,7 @@ func (v *viewState) renderCommunityShare(src *shareSource) {
 					showSpin := delayedVisible(b, "share-submit-spinner", share.busy)
 					busyHold := share.busy || showSpin
 					applyButtonOpticalPaddingWithMetrics(b.Label(pick(busyHold, busyLbl, idleLbl)).Disabled(tooLong || busyHold), m, pick(showSpin, buttonIconNone, buttonIconLeading))
-					idle := rptDo(func() { rptIcon(remixicon.CircleArrowUp, m.IconSize, fg).Role(ui.RoleNone) }, func() { scLine(idleLbl, m.LabelSize, 600, fg, false) })
+					idle := rptDo(func() { remixicon.Icon(remixicon.CircleArrowUp, m.IconSize, fg, b) }, func() { scLine(idleLbl, m.LabelSize, 600, fg, false) })
 					b.Children(pick(showSpin, func() { design.DotLoader(dots.PatternSpinner, m.IconSize, fg, busyLbl) }, func() { hCenter(m.IconGap, idle) }))
 					rptWhen(!showSpin && !tooLong && !busyHold, func() { rptClick(b, func() { v.submitCommunityShare(src, key, share) }) })
 				}

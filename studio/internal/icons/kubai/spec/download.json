@@ -1,0 +1,1 @@
+{"name":"download","fx":[{"t":"draw","on":["shaft","head"]}],"layers":[{"d":"M4 14.25V17.25A2.75 2.75 0 0 0 6.75 20H17.25A2.75 2.75 0 0 0 20 17.25V14.25","k":"line","key":"tray","part":"#0"},{"d":"M12 4L12 15.6","k":"line","key":"shaft","part":"#1"},{"d":"M7 10.6L12 15.6L17 10.6","k":"line","key":"head","part":"#2"}]}

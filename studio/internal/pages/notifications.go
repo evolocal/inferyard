@@ -868,7 +868,7 @@ func (s *viewState) notificationCardInner(item *studioNotification, onScreen boo
 				hShrink(t.Space.Rel.Atomic, func() {
 					rowOf(0, func() { mutedNum(relativeNotificationTimeFor(design.ContextLocale(), item.CreatedAt)).Style(singleEnd) }, style.MinWidth(tabularSampleWidth("12-30 23:59", t.Type.Caption, 400)), style.Justify(style.End), noShrink)
 					closeBtn := design.Button("", design.ButtonGhost).Style(style.Width(24), style.Height(24), style.Padding(0), style.Radius(t.Radius.Full), noShrink).Label(trf("notif.dismiss_title", "title", item.Title)).OnClick(s.withNotify(func() { s.dismissNotification(item.ID) }))
-					closeBtn.Children(func() { svgGlyph(remixicon.X, 12, t.Color.FgSecondary) })
+					closeBtn.Children(func() { remixicon.IconWithHover(remixicon.X, 12, t.Color.FgSecondary, t.Color.FgPrimary, closeBtn) })
 					design.Tooltip(closeBtn, tr("notif.dismiss"))
 				})
 			})

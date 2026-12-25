@@ -629,7 +629,7 @@ func queueTaskIndicator(running bool) {
 func (v *viewState) sidebarRemoteServiceRow() {
 	run := countWhere(v.activeNode().Services, func(svc ndSvc) bool { return svc.State == "running" || svc.State == "starting" })
 	lbl, kind := pick(run > 0, trf("sidebar.status.services_running_count", "count", run), tr("sidebar.status.service_idle")), pick(run > 0, dlSS, dlSN)
-	v.sidebarStatusRow(sidebarStatusSpec{key: "sidebar-remote-engine-status", label: lbl, ariaLabel: lbl, badgeText: pick(run > 1, strconv.Itoa(run), ""), dot: run == 1, kind: kind, progress: -1, onClick: v.act(func() { v.navigateTo("services", "") }), leading: func() { decorIcon(remixicon.Server, 15, stateCol(kind)) }})
+	v.sidebarStatusRow(sidebarStatusSpec{key: "sidebar-remote-engine-status", label: lbl, ariaLabel: lbl, badgeText: pick(run > 1, strconv.Itoa(run), ""), dot: run == 1, kind: kind, progress: -1, onClick: v.act(func() { v.navigateTo("services", "") }), leadingFor: func(a dlEl) { remixicon.Icon(remixicon.Server, 15, stateCol(kind), a) }})
 }
 func (v *viewState) sidebarTunnelRow() {
 	tunnels := v.nodes.tunnels
@@ -645,7 +645,7 @@ func (v *viewState) sidebarTunnelRow() {
 		}
 		scr := func() { verticalFadeScrollBleed("sidebar-tunnels", 320, title, pad, func() { vStack(ti, rows) }) }
 		pop := func(func()) { vStack(ti, dlDo(func() { heading(title, 3) }, scr)) }
-		v.sidebarStatusRow(sidebarStatusSpec{key: "sidebar-tunnel-status", label: lbl, ariaLabel: lbl, badgeText: strconv.Itoa(len(tunnels)), kind: dlSA, highlight: true, progress: -1, leading: func() { decorIcon(remixicon.Link, 15, stateCol(dlSA)) }, open: &v.nodes.tunnelsOpen, pop: pop})
+		v.sidebarStatusRow(sidebarStatusSpec{key: "sidebar-tunnel-status", label: lbl, ariaLabel: lbl, badgeText: strconv.Itoa(len(tunnels)), kind: dlSA, highlight: true, progress: -1, leadingFor: func(a dlEl) { remixicon.Icon(remixicon.Link, 15, stateCol(dlSA), a) }, open: &v.nodes.tunnelsOpen, pop: pop})
 	})
 }
 func (v *viewState) remoteTunnelBar(nid, sid string, _ int) {
@@ -1307,9 +1307,12 @@ func tooltipIfAnyTruncated(parent, el1 dlEl, t1 string, s1 float32, w1 int, el2 
 	tip, opt := strings.Join(ps, "\n"), design.TooltipStyleOptions{FontSize: design.TokensOf().Type.Caption, AlignStart: true, ShowArrow: true}
 	callIf(parent.Valid() && len(ps) > 0, func() { parent.Description(tip); design.TooltipVisualStyled(parent, tip, opt) })
 }
-func ndGhost(pat dots.PatternName, bCol s.Color, ic ndIc, col s.Color, tip, nm string, dis bool, fn ndF) {
-	b := design.Button("", design.ButtonGhost).Style(s.Width(28), s.Height(28), s.Padding(0), s.Radius(design.TokensOf().Radius.Control)).Label(tip + " · " + nm).Disabled(dis)
-	a, n := func() { ndDot(pat, 14, bCol) }, func() { decorIcon(ic, 14, col) }
+func ndGhost(pat dots.PatternName, bCol s.Color, ic ndIc, col, hoverCol s.Color, tip, nm string, dis bool, fn ndF) {
+	b := design.Button("", design.ButtonGhost).Group().Style(s.Width(28), s.Height(28), s.Padding(0), s.Radius(design.TokensOf().Radius.Control)).Label(tip + " · " + nm).Disabled(dis)
+	a := func() { ndDot(pat, 14, bCol) }
+	n := func() {
+		remixicon.IconWithHover(ic, 14, col, pick(hoverCol.IsSet() && !dis, hoverCol, col), b)
+	}
 	b.Children(func() { ndIf(pat != "", a, n) }).OnClick(fn)
 	design.Tooltip(b, tip)
 }
@@ -1320,7 +1323,7 @@ func (v *viewState) nodeSwitcher() {
 	t, nd, active, nodes := design.TokensOf(), &v.nodes, v.activeNode(), v.nodes.snapshots
 	at, ti, ny, r, cap, bodySz, shSz, fg1, fg2, fg3, acc := t.Space.Rel.Atomic, t.Space.Rel.Tight, t.Space.Inset.NestedY, t.Radius.Control, t.Type.Caption, t.Type.Body, t.Type.ShellLabel, t.Color.FgPrimary, t.Color.FgSecondary, t.Color.FgTertiary, t.Color.Accent
 	setIf(&nodes, len(nodes) == 0, []ndSnap{active})
-	sq28, mH, bmH, dotK, closeSw, icSt, popW := s.Of(s.Width(28), s.Height(28)), captionLineHeight(), badgeRowMinHeight(), func(chk, on bool) design.StateKind { return pick(chk, dlSA, pick(on, dlSS, dlSN)) }, func(fn ndF) ndF { return v.act(func() { nd.switcherOpen = false; fn() }) }, s.Of(s.Width(24), s.Height(24), s.Padding(0)), currentTheme().Space(112)
+	sq28, mH, dotK, closeSw, icSt, popW := s.Of(s.Width(28), s.Height(28)), captionLineHeight(), func(chk, on bool) design.StateKind { return pick(chk, dlSA, pick(on, dlSS, dlSN)) }, func(fn ndF) ndF { return v.act(func() { nd.switcherOpen = false; fn() }) }, s.Of(s.Width(24), s.Height(24), s.Padding(0)), currentTheme().Space(104)
 	vStack(at, func() {
 		ndIB, onCfg, onAdd, actChk, actNm, actHW := func(ic ndIc, l string, fn ndF) { iconButton(ic, l, design.IconButtonCompact).Style(icSt).OnClick(fn) }, closeSw(func() { v.openNodeConfig(active.Record.NodeID) }), closeSw(v.openAddNodeDialog), v.nodeChecking(active.Record.NodeID), v.nodeName(active), v.nodeHardwareLabel(active)
 		ndTipGrp(dlDo(func() { ndTxt(tr("nodes.switcher.label"), shSz, fg3, s.FontWeight(500), dlGrow) }, func() { ndIB(remixicon.Eye, tr("nodes.action.config_current"), onCfg) }, func() { ndIB(remixicon.Plus, tr("nodes.dialog.title"), onAdd) }), dlFill, s.MinHeight(32), s.Align(s.Center), s.PaddingStart(ti), s.PaddingEnd(0), s.Gap(at))
@@ -1346,43 +1349,71 @@ func (v *viewState) nodeSwitcher() {
 		studioPopover(trigger, &nd.switcherOpen, popoverMotion{kind: design.MotionMenu, width: popW}, func(panel dlEl) {
 			panel.Style(s.Width(popW), s.MaxWidth(s.Percent(96))).Label(tr("nodes.switcher.list_aria"))
 			popoverBody(panel, func() {
-				online, hasRem, hasUpg, sSt, slotW := countWhere(nodes, func(n ndSnap) bool { return n.Online }), dlAny(nodes, func(n ndSnap) bool { return n.Record.NodeID != core.LocalNodeID }), dlAny(nodes, func(n ndSnap) bool { vis, _ := v.nodeUpgradeVisible(n); return vis }), cmp.Or(pageWindowState("node-switcher-search", func() selectSearchState { return selectSearchState{} }), &selectSearchState{}), float32(0)
+				online, hasRem, hasUpg, sSt := countWhere(nodes, func(n ndSnap) bool { return n.Online }), dlAny(nodes, func(n ndSnap) bool { return n.Record.NodeID != core.LocalNodeID }), dlAny(nodes, func(n ndSnap) bool { vis, _ := v.nodeUpgradeVisible(n); return vis }), cmp.Or(pageWindowState("node-switcher-search", func() selectSearchState { return selectSearchState{} }), &selectSearchState{})
 				popT, chkL, ckL, cfL, rmL, saC, sdC, sumT, chkDis, onChkAll, zC, ph, q := tr("nodes.popover.title"), tr("nodes.popover.check_all"), tr("nodes.action.check"), tr("nodes.action.config"), tr("nodes.action.remove"), stateCol(dlSA), stateCol(dlSD), trf("nodes.popover.summary", "online", online, "total", len(nodes)), v.busy || nd.checkAllBusy || len(nd.checking) > 0, v.act(func() { v.probeNodes("", false) }), s.Color{}, tr("common.select.search_placeholder"), &sSt.query
-				dlEach([]string{tr("nodes.status.checking"), tr("nodes.remote.offline"), tr("nodes.role.local"), trf("nodes.status.latency_short", "ms", 999)}, func(smp string) { slotW = max(slotW, tabularSampleWidth(smp, shSz, 400)) })
-				pH1, pH2, pH3, so, sLbl := func() { ndTxt(popT, cap, fg1, s.FontWeight(s.Bold), dlNoSh) }, func() { truncText(sumT, cap, 400, fg2, true).Style(dlGrow) }, func() { refreshIconButton(chkL, nd.checkAllBusy).Style(sq28).Disabled(chkDis).OnClick(onChkAll) }, design.TextBoxOptions{LeadingIcon: remixicon.Search(), Placeholder: ph}, popT+" · "+ph
+				pH1 := func() { ndTxt(popT, bodySz, fg1, s.FontWeight(600), dlNoSh) }
+				pH2 := func() { smBadge(sumT, pick(online == len(nodes) && online > 0, dlSS, dlSN), badgeSoft) }
+				pH3 := func() {
+					b := design.Button("", design.ButtonGhost).Group().Style(sq28, s.Padding(0), s.Radius(r)).Label(chkL).Disabled(chkDis).OnClick(onChkAll)
+					b.Children(func() { renderRefreshGlyphWithHover(14, fg2, fg1, nd.checkAllBusy, b) })
+					design.Tooltip(b, chkL)
+				}
+				so, sLbl := design.TextBoxOptions{LeadingIcon: remixicon.Search(), Placeholder: ph}, popT+" · "+ph
 				sBox := dlDo(func() { bindSignal(q, true) }, func() { studioTextBox(q, so).Key("node-switcher-search-box").Style(dlFill).Label(sLbl) })
 				ndCol("node-switcher-popover-body", ti, func() {
-					ndTipGrp(dlDo(pH1, pH2, pH3), dlFill, s.Align(s.Center), s.Gap(at))
+					ndTipGrp(dlDo(pH1, pH2, func() { ui.Spacer() }, pH3), dlFill, s.Align(s.Center), s.Gap(ti))
+					cardDivider()
 					ndIf(len(nodes) >= selectSearchThreshold, sBox, func() { sSt.query = "" })
 					filt := keepWhere(nodes, func(n ndSnap) bool { return selectQueryMatches(sSt.query, v.nodeName(n), v.nodeHardwareLabel(n)) })
 					renderRow := func(node ndSnap) {
 						nid, nm, sel, isL, chk, ver := node.Record.NodeID, v.nodeName(node), node.Record.NodeID == active.Record.NodeID, node.Record.NodeID == core.LocalNodeID, v.nodeChecking(node.Record.NodeID), v.nodeCLIVersion(node)
-						dk, stCol, svcs, dls, av1St, av2St, s3 := dotK(chk, node.Online), pick(chk, saC, fg3), countWhere(node.Services, func(sv ndSvc) bool { return engineLocked(sv.State) }), countWhere(node.Downloads, func(dl dlRemTask) bool { return !terminal(dl.State) }), s.Of(s.Radius(r), s.Background(pick(sel, t.Color.Elevated, t.Color.Sunken)), s.BorderWidth(1), s.BorderColor(t.Color.BorderSubtle)), s.Of(s.Position(s.Absolute), s.Bottom(0), s.Right(0), s.Radius(t.Radius.Full), s.Background(t.Color.Elevated)), s.Of(s.MinWidth(slotW), dlNoSh, s.Align(s.Start), s.Justify(s.Center))
-						stTxt, hwT, rSt := pick(chk, tr("nodes.status.checking"), pick(isL && nm != tr("nodes.role.local"), tr("nodes.role.local"), pick(!node.Online, tr("nodes.remote.offline"), pick(node.LatencyMS != nil, trf("nodes.status.latency_short", "ms", derefOr(node.LatencyMS)), "")))), joinParts(nonEmptyStrings(v.nodeHardwareLabel(node), pick(!node.Online, pick(node.Record.LastSeenAt != nil && !derefOr(node.Record.LastSeenAt).IsZero(), trf("nodes.last_seen", "time", v.formatNodeAgo(derefOr(node.Record.LastSeenAt))), tr("nodes.last_seen_unknown")), pick(svcs > 0, trf("nodes.activity.services", "count", svcs), "")), pick(dls > 0, trf("nodes.activity.downloads", "count", dls), ""))), append([]s.Attr{dlFill, s.Align(s.Center), s.Gap(at), s.Padding(0, ny, 0, 0), s.Radius(r), siblingPositionTransition()}, pick(sel, []s.Attr{s.Background(t.Color.AccentSelection)}, []s.Attr{s.Hover(s.Background(t.Color.SurfaceHover)), s.Pressed(s.Background(t.Color.SurfacePressed))})...)
+						dk, stCol, svcs, dls := dotK(chk, node.Online), pick(chk, saC, fg3), countWhere(node.Services, func(sv ndSvc) bool { return engineLocked(sv.State) }), countWhere(node.Downloads, func(dl dlRemTask) bool { return !terminal(dl.State) })
+						avBg := pick(sel, t.Color.Surface, t.Color.Sunken)
+						ringBg := pick(sel, t.Color.AccentSelection, t.Color.Elevated)
+						av1St := s.Of(s.Radius(t.Radius.SM), s.Background(avBg), border1(t.Color.BorderSubtle))
+						av2St := s.Of(s.Position(s.Absolute), s.Bottom(0), s.Right(0), s.Radius(t.Radius.Full), s.Background(ringBg))
+						stTxt := pick(chk, tr("nodes.status.checking"), pick(isL && nm != tr("nodes.role.local"), tr("nodes.role.local"), pick(!node.Online, tr("nodes.remote.offline"), pick(node.LatencyMS != nil, trf("nodes.status.latency_short", "ms", derefOr(node.LatencyMS)), ""))))
+						hwT := joinParts(nonEmptyStrings(v.nodeHardwareLabel(node), pick(!node.Online, pick(node.Record.LastSeenAt != nil && !derefOr(node.Record.LastSeenAt).IsZero(), trf("nodes.last_seen", "time", v.formatNodeAgo(derefOr(node.Record.LastSeenAt))), tr("nodes.last_seen_unknown")), pick(svcs > 0, trf("nodes.activity.services", "count", svcs), "")), pick(dls > 0, trf("nodes.activity.downloads", "count", dls), "")))
+						selBdr := pick(hc, acc, t.Color.Active.Border)
+						rSt := append([]s.Attr{dlFill, s.Align(s.Center), s.Gap(at), s.Padding(0, ny, 0, 0), s.Radius(r)},
+							pick(sel, []s.Attr{s.Background(t.Color.AccentSelection), border1(selBdr)}, []s.Attr{s.Background(s.Transparent), border1(s.Transparent), s.Hover(s.Background(t.Color.SurfaceHover)), s.Pressed(s.Background(t.Color.SurfacePressed))})...)
+						rSt = append(rSt, design.ButtonTransition(false), siblingPositionTransition())
 						ui.Row().Key("switcher-row-" + nid).Style(rSt...).Children(func() {
-							selBtn, rNE, rHE, gH, outV := ui.Row().Key("switcher-sel-"+nid).Style(dlGrow, dlMin0, s.Align(s.Center), s.Gap(ti), s.Padding(ny, t.Space.Inset.ControlY, ny, ny), s.Radius(r)).FocusRingOffset(-2).Role(ui.RoleButton).Focusable().AccessSelected(sel).Label(tr("nodes.action.switch")+" · "+nm).OnClick(closeSw(func() { v.selectViewNode(nid) })), dlEl{}, dlEl{}, distinctNodeGPUHint(node, hwT), v.nodeCLIOutdated(node) && ver != ""
-							avB, rN := dlDo(func() { ndCB(32, 32, func() { renderBrandOSIcon(nodeOSHint(node), 16, pick(sel, fg1, fg2)) }, av1St) }, func() { ndCB(10, 10, func() { statusDot(7, dk) }, av2St) }), dlDo(func() { rNE = ndTxt(nm, bodySz, fg1).TruncateMiddle() }, func() { callIf(sel, func() { rNE.Style(s.FontWeight(s.Bold)) }) })
-							r1, r2, r3, r4, r5, hF2 := func() { ndBox(rN, s.Basis(boldStableWidth(nm, bodySz)), s.Shrink(1), dlMin0, s.Align(s.Start)) }, func() { dlCatBadge(outV, "switcher-outdated-"+nid, "v"+ver, dlSW, 0) }, func() { ndBox(func() { callIf(stTxt != "", func() { ndTxt(stTxt, shSz, stCol, dlTN) }) }, s3) }, func() { ui.Spacer() }, func() { centerBox(14, 14, func() { callIf(sel, func() { decorIcon(remixicon.Check, 14, acc) }) }) }, func() { rHE = renderHardwareCaptionLine(gH, hwT, false) }
-							rowTop, rowBot := func() { fillRow(ti, dlDo(r1, r2, r3, r4, r5)).Style(s.MinHeight(bmH)) }, func() { fillRow(at, func() { callIf(hwT != "", hF2) }).Style(s.MinHeight(mH)) }
+							selBtn := ui.Row().Key("switcher-sel-"+nid).Style(dlGrow, dlMin0, s.Align(s.Center), s.Gap(ti), s.Padding(ny, t.Space.Inset.ControlY, ny, ny), s.Radius(r)).FocusRingOffset(-2).Role(ui.RoleButton).Focusable().AccessSelected(sel).Label(tr("nodes.action.switch")+" · "+nm).OnClick(closeSw(func() { v.selectViewNode(nid) }))
+							rNE, rHE, gH, outV := dlEl{}, dlEl{}, distinctNodeGPUHint(node, hwT), v.nodeCLIOutdated(node) && ver != ""
+							avB := dlDo(func() { ndCB(32, 32, func() { renderBrandOSIcon(nodeOSHint(node), 16, pick(sel, fg1, fg2)) }, av1St) }, func() { ndCB(10, 10, func() { statusDot(7, dk) }, av2St) })
+							rN := func() {
+								rNE = ndTxt(nm, bodySz, fg1, s.FontWeight(pick(sel, s.Weight(600), s.Weight(500)))).TruncateMiddle()
+							}
+							r1 := func() { ndBox(rN, s.Shrink(1), dlMin0, s.Align(s.Start)) }
+							rChk := func() { callIf(sel, func() { centerBox(14, 14, func() { decorIcon(remixicon.Check, 13, acc) }) }) }
+							r2 := func() { dlCatBadge(outV, "switcher-outdated-"+nid, "v"+ver, dlSW, 0) }
+							r3 := func() { callIf(stTxt != "", func() { ndTxt(stTxt, shSz, stCol, dlTN, dlNoSh) }) }
+							hF2 := func() { rHE = renderHardwareCaptionLine(gH, hwT, false) }
+							rowTop := func() { fillRow(at, dlDo(r1, rChk, r2, r3)) }
+							rowBot := func() { callIf(hwT != "", func() { fillRow(at, hF2).Style(s.MinHeight(mH)) }) }
 							selBtn.Children(dlDo(func() { centerBox(34, 34, avB) }, func() { vGrow(at, dlDo(rowTop, rowBot)) }))
-							tooltipIfAnyTruncated(selBtn, rNE, nm, bodySz, pick(sel, 700, 400), rHE, hwT, cap, 400)
+							tooltipIfAnyTruncated(selBtn, rNE, nm, bodySz, pick(sel, 600, 500), rHE, hwT, cap, 400)
 							tooltipRow(at, func() {
 								callIf(hasUpg, func() {
 									vis, run := v.nodeUpgradeVisible(node)
 									uTip, uNm, uDis, onUp, uP := tr(pick(run, "nodes.upgrade.running", "nodes.upgrade.action")), nodeDisplayName(node), run || v.busy, v.act(func() { v.upgradeRemoteNode(node) }), pick(run, dots.PatternOrbit, dots.PatternName(""))
-									uB := func() { ndGhost(uP, acc, remixicon.CircleArrowUp, acc, uTip, uNm, uDis, onUp) }
+									uB := func() { ndGhost(uP, acc, remixicon.CircleArrowUp, acc, acc, uTip, uNm, uDis, onUp) }
 									ndCB(28, 28, func() { callIf(vis, uB) }, collapseTransition()).Key("node-upgrade-slot-" + nid)
 								})
 								cDis, cP, onCk, onCf, onRm := chk || v.busy, pick(chk, dots.PatternRadar, dots.PatternName("")), v.act(func() { v.checkNode(nid) }), closeSw(func() { v.openNodeConfig(nid) }), closeSw(func() { v.requestRemoveNode(nid) })
-								a1, a2, a3, a4 := func() { ndGhost(cP, saC, remixicon.RefreshCw, fg2, ckL, nm, cDis, onCk) }, func() { ndGhost("", zC, remixicon.Eye, fg2, cfL, nm, false, onCf) }, func() { callIf(hasRem && !isL, func() { ndGhost("", zC, remixicon.Trash, sdC, rmL, nm, false, onRm) }) }, func() { callIf(hasRem && isL, func() { ui.Box().Style(sq28, dlNoSh) }) }
+								a1 := func() { ndGhost(cP, saC, remixicon.RefreshCw, fg3, fg1, ckL, nm, cDis, onCk) }
+								a2 := func() { ndGhost("", zC, remixicon.Eye, fg3, fg1, cfL, nm, false, onCf) }
+								a3 := func() { callIf(hasRem && !isL, func() { ndGhost("", zC, remixicon.Trash, fg3, sdC, rmL, nm, false, onRm) }) }
+								a4 := func() { callIf(hasRem && isL, func() { ui.Box().Style(sq28, dlNoSh) }) }
 								hShrink(at, dlDo(a1, a2, a3, a4)).Key("node-actions-trailing-" + nid).Style(siblingPositionTransition())
 							})
 						})
 					}
 					verticalFadeScrollBleed("node-switcher-list", 310, tr("nodes.switcher.list_aria"), t.Card.Padding, func() { vStack(at, func() { dlEach(filt, renderRow) }) })
 					dlDo(func() { callIf(len(filt) == 0, func() { studioSelectNoMatch(sSt.query, len(nodes)) }) }, func() { cardDivider() })()
-					addL, addR := tr("nodes.switcher.add"), ui.Row().Key("popover-add-node").Style(dlFill, s.Align(s.Center), s.Gap(ti), s.Padding(ny, ny), s.Radius(r)).Role(ui.RoleButton).Focusable()
-					applyHoverPressBg(addR.Label(addL), s.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).OnClick(onAdd).Children(dlDo(func() { centerBox(34, 20, func() { decorIcon(remixicon.Plus, 14, acc) }) }, func() { tooltipOnParentIfTruncated(addR, ndTxt(addL, bodySz, fg1, dlGrow), addL, bodySz, 400) }))
+					addL, addR := tr("nodes.switcher.add"), ui.Row().Key("popover-add-node").Style(dlFill, s.Align(s.Center), s.Gap(ti), s.Padding(ny, ny), s.Radius(r), border1(s.Transparent)).Role(ui.RoleButton).Focusable()
+					applyHoverPressBg(addR.Label(addL), s.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).OnClick(onAdd).Children(dlDo(func() { centerBox(34, 24, func() { remixicon.Icon(remixicon.Plus, 15, acc, addR) }) }, func() { tooltipOnParentIfTruncated(addR, ndTxt(addL, bodySz, fg1, s.FontWeight(500), dlGrow), addL, bodySz, 500) }))
 				}, sizeHeightTransition())
 			})
 		}, ui.Placement{Side: ui.SideBottom, Align: s.Start, EdgeMargin: t.Space.Rel.Group})

@@ -159,7 +159,6 @@
   "downloads.models.source_label": "Download Source",
   "downloads.models.token_env_desc": "Enter only the variable name, not the secret value.",
   "downloads.models.token_env_label": "Token Environment Variable",
-  "downloads.page.settings": "Download Settings",
   "downloads.platform.supported_line": "Platforms: {platforms}",
   "downloads.polystrata.cancel_install": "Cancel Install",
   "downloads.polystrata.cancel_install_confirm": "Confirm Cancel Install",

@@ -165,9 +165,13 @@ class StudioUITestCase: XCTestCase {
         // Scope strictly to containers whose text identifies a Local Network prompt so unrelated
         // NotificationCenter or CoreServicesUIAgent alerts are never clicked.
         let promptMarkers = ["local network", "devices on your networks", "本地网络", "局域网"]
+        let markerPred = NSCompoundPredicate(orPredicateWithSubpredicates: promptMarkers.map {
+            NSPredicate(format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@ OR value CONTAINS[c] %@", $0, $0, $0)
+        })
         let allowLabels = ["Allow", "允许"]
-        let allLabels = allowLabels + ["Don’t Allow", "Don't Allow", "不允许"]
-        let buttonPred = NSPredicate(format: "title IN %@ OR label IN %@", allLabels, allLabels)
+        let denyLabels = ["Don’t Allow", "Don't Allow", "不允许"]
+        let allowPred = NSPredicate(format: "title IN %@ OR label IN %@", allowLabels, allowLabels)
+        let denyPred = NSPredicate(format: "title IN %@ OR label IN %@", denyLabels, denyLabels)
         let bundleIDs = ["com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent", "com.apple.notificationcenterui"]
         var anyDismissed = false
         for _ in 0..<maxAlerts {
@@ -176,21 +180,19 @@ class StudioUITestCase: XCTestCase {
                 let sys = XCUIApplication(bundleIdentifier: bid)
                 guard sys.state != .notRunning, sys.state != .unknown,
                       sys.windows.firstMatch.exists || sys.dialogs.firstMatch.exists else { continue }
-                let containers = sys.dialogs.allElementsBoundByIndex + sys.windows.allElementsBoundByIndex
+                let containers = (sys.dialogs.firstMatch.exists ? sys.dialogs.allElementsBoundByIndex : [])
+                    + (sys.windows.firstMatch.exists ? sys.windows.allElementsBoundByIndex : [])
                 var targetButton: XCUIElement?
                 var targetScore = -1
                 for container in containers where container.exists {
-                    let isLocalNetworkPrompt = container.staticTexts.allElementsBoundByIndex.contains { st in
-                        guard st.exists else { return false }
-                        let text = [st.label, st.title, st.value as? String ?? ""].joined(separator: "\n").lowercased()
-                        return promptMarkers.contains { text.contains($0) }
-                    }
-                    guard isLocalNetworkPrompt else { continue }
-                    let matches = container.buttons.matching(buttonPred).allElementsBoundByIndex.filter {
-                        $0.exists && $0.frame.width > 1 && $0.frame.height > 1
-                    }
-                    for btn in matches {
-                        let isAllow = allowLabels.contains(btn.title) || allowLabels.contains(btn.label)
+                    // Use .firstMatch.exists (never .allElementsBoundByIndex on a transient container)
+                    // so a system dialog disappearing mid-query returns false instead of throwing XCTest snapshot errors.
+                    guard container.staticTexts.matching(markerPred).firstMatch.exists else { continue }
+                    let allowBtn = container.buttons.matching(allowPred).firstMatch
+                    let denyBtn = container.buttons.matching(denyPred).firstMatch
+                    for (isAllow, btn) in [(true, allowBtn), (false, denyBtn)] where btn.exists {
+                        let f = btn.frame
+                        guard f.width > 1 && f.height > 1 else { continue }
                         // Priority: hittable Allow (3) > hittable other (2) > non-hittable Allow (1) > non-hittable other (0).
                         let score = (btn.isHittable ? 2 : 0) + (isAllow ? 1 : 0)
                         if score > targetScore {
@@ -201,7 +203,7 @@ class StudioUITestCase: XCTestCase {
                     }
                     if targetScore == 3 { break }
                 }
-                guard let target = targetButton else { continue }
+                guard let target = targetButton, target.exists else { continue }
                 if target.isHittable {
                     target.click()
                 } else {
@@ -348,23 +350,147 @@ class StudioUITestCase: XCTestCase {
             if !closeBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
             return closeBtn.isHittable
         }
-        if ready { closeBtn.click() } else { sendKey(app, .escape) }
+        if ready {
+            waitForElementFrameToSettle(closeBtn)
+            closeBtn.click()
+        } else {
+            sendKey(app, .escape)
+            if !poll(timeout: 1.0, condition: { !self.textExists(markerText) }) {
+                // First Escape can be consumed by an open hover tooltip (layerEscape runs before shortcutFor).
+                sendKey(app, .escape)
+            }
+        }
         wait("Drawer closes (\(markerText))", timeout: 10) { !self.textExists(markerText) }
+        waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
+    }
+
+    func scrollContainer(for element: XCUIElement) -> XCUIElement? {
+        let frame = element.frame
+        let winFrame = screenshotWindow.frame
+        let overlapsX: (CGRect) -> Bool = { vp in
+            guard !vp.isEmpty else { return false }
+            if !frame.isEmpty {
+                if vp.minX <= frame.midX && frame.midX <= vp.maxX { return true }
+                return frame.maxX > vp.minX && frame.minX < vp.maxX
+            }
+            return true
+        }
+        let openDialogs = app.dialogs.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
+        if let dialog = openDialogs.last(where: { overlapsX($0.frame) }) {
+            let dialogScrolls = dialog.descendants(matching: .scrollView).allElementsBoundByIndex.filter {
+                $0.exists && $0.frame.height > 80 && overlapsX($0.frame)
+            }
+            if let mainScroll = dialogScrolls.max(by: { $0.frame.height < $1.frame.height }) {
+                return mainScroll
+            }
+        }
+        let windowScrolls = screenshotWindow.descendants(matching: .scrollView).allElementsBoundByIndex.filter {
+            $0.exists && !$0.frame.isEmpty && $0.frame.height > 80 && $0.frame.width > 80
+                && (winFrame.isEmpty || winFrame.intersects($0.frame))
+        }
+        let columnExact = windowScrolls.filter {
+            !frame.isEmpty && $0.frame.minX <= frame.midX && frame.midX <= $0.frame.maxX
+        }
+        if let best = columnExact.max(by: { $0.frame.height < $1.frame.height }) {
+            return best
+        }
+        let columnOverlap = windowScrolls.filter { overlapsX($0.frame) }
+        if let best = columnOverlap.max(by: { $0.frame.height < $1.frame.height }) {
+            return best
+        }
+        let fallback = contentScrollView
+        return fallback.exists ? fallback : nil
     }
 
     func revealIfNeeded(_ element: XCUIElement) {
-        let scroll = contentScrollView
-        guard scroll.exists else { return }
-        for _ in 0..<6 {
+        guard let scroll = scrollContainer(for: element), scroll.exists else { return }
+        let initialViewport = scroll.frame, initialFrame = element.frame
+        if initialFrame.isEmpty || initialViewport.isEmpty
+            || initialFrame.maxX <= initialViewport.minX || initialFrame.minX >= initialViewport.maxX {
+            return
+        }
+        let winFrame = screenshotWindow.frame
+        let outsideViewport = initialFrame.minY >= initialViewport.maxY || initialFrame.maxY <= initialViewport.minY
+        if outsideViewport && !winFrame.isEmpty && winFrame.intersects(initialFrame) && element.isHittable {
+            return
+        }
+        for _ in 0..<10 {
             let viewport = scroll.frame, frame = element.frame
             if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
             if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
-            let delta = frame.maxY > viewport.maxY ? viewport.maxY - frame.maxY : viewport.minY - frame.minY
+            let margin = min(24.0, max(0.0, (viewport.height - frame.height) / 2))
+            let delta = frame.maxY > viewport.maxY
+                ? (viewport.maxY - frame.maxY - margin)
+                : (viewport.minY - frame.minY + margin)
             scroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            if abs(element.frame.minY - frame.minY) < 0.5 { return }
         }
     }
 
     func revealBeforeClick(_ element: XCUIElement) { revealIfNeeded(element) }
+
+    func waitForHittableStable(
+        _ element: XCUIElement,
+        description: String,
+        requireEnabled: Bool = true,
+        reveal: Bool = true,
+        timeout: TimeInterval,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        var lastFrame: CGRect?
+        var stableIntervals = 0
+        wait(description, timeout: timeout, pollInterval: 0.05, file: file, line: line) {
+            if self.dismissSystemLocalNetworkPromptIfPresent() {
+                lastFrame = nil; stableIntervals = 0; return false
+            }
+            guard element.exists else {
+                lastFrame = nil; stableIntervals = 0; return false
+            }
+            if requireEnabled && !element.isEnabled {
+                self.dismissFloatingNotificationsIfPresent()
+                guard element.isEnabled else {
+                    lastFrame = nil; stableIntervals = 0; return false
+                }
+            }
+            let initial = element.frame
+            guard !initial.isEmpty && initial.width > 1 && initial.height > 1
+                && initial.origin.x.isFinite && initial.origin.y.isFinite
+                && initial.width.isFinite && initial.height.isFinite else {
+                lastFrame = nil; stableIntervals = 0; return false
+            }
+            let winFrame = self.screenshotWindow.frame
+            let inWindow = !winFrame.isEmpty && winFrame.intersects(initial)
+            if reveal && (!inWindow || !element.isHittable) {
+                self.revealIfNeeded(element)
+            }
+            if !element.isHittable {
+                self.dismissFloatingNotificationsIfPresent()
+            }
+            guard element.exists && (!requireEnabled || element.isEnabled) && element.isHittable else {
+                lastFrame = nil; stableIntervals = 0; return false
+            }
+            let current = element.frame
+            guard !current.isEmpty && current.width > 1 && current.height > 1
+                && current.origin.x.isFinite && current.origin.y.isFinite
+                && current.width.isFinite && current.height.isFinite else {
+                lastFrame = nil; stableIntervals = 0; return false
+            }
+            if let prev = lastFrame,
+               abs(prev.minX - current.minX) < 0.5,
+               abs(prev.minY - current.minY) < 0.5,
+               abs(prev.width - current.width) < 0.5,
+               abs(prev.height - current.height) < 0.5 {
+                stableIntervals += 1
+                if stableIntervals >= 2 { return true }
+            } else {
+                stableIntervals = 0
+            }
+            lastFrame = current
+            return false
+        }
+    }
 
     func waitForElementFrameToSettle(
         _ element: XCUIElement,
@@ -441,23 +567,21 @@ class StudioUITestCase: XCTestCase {
         return true
     }
 
-    func click(_ label: String, timeout: TimeInterval? = nil) {
+    func click(_ label: String, timeout: TimeInterval? = nil, file: StaticString = #filePath, line: UInt = #line) {
         let button = buttonMatching(label)
-        wait("Button \(label) exists, is enabled, and becomes hittable", timeout: timeout ?? defaultClickTimeout) {
-            guard button.exists else { return false }
-            if !button.isEnabled {
-                self.dismissFloatingNotificationsIfPresent()
-                guard button.isEnabled else { return false }
-            }
-            self.revealIfNeeded(button)
-            if button.isHittable { return true }
-            self.dismissFloatingNotificationsIfPresent()
-            return button.isHittable
-        }
+        waitForHittableStable(
+            button,
+            description: "Button \(label) exists, is enabled, and becomes hittable",
+            requireEnabled: true,
+            reveal: true,
+            timeout: timeout ?? defaultClickTimeout,
+            file: file,
+            line: line
+        )
         button.click()
     }
 
-    func clickSectionSwitch(_ name: String, timeout: TimeInterval = 10) {
+    func clickSectionSwitch(_ name: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
         let titleOrLabel = NSPredicate(format: "title == %@ OR label == %@", name, name)
         let textPred = NSPredicate(format: "label == %@ OR value == %@", name, name)
         let candidates = [
@@ -468,7 +592,7 @@ class StudioUITestCase: XCTestCase {
             app.staticTexts.matching(textPred).firstMatch,
         ]
         var target = candidates[0]
-        wait("Section switch \(name) exists", timeout: timeout) {
+        wait("Section switch \(name) exists", timeout: timeout, file: file, line: line) {
             for candidate in candidates where candidate.exists {
                 self.revealIfNeeded(candidate)
                 if !candidate.isHittable { self.dismissFloatingNotificationsIfPresent() }
@@ -476,6 +600,7 @@ class StudioUITestCase: XCTestCase {
             }
             return false
         }
+        waitForElementFrameToSettle(target)
         target.click()
     }
 
@@ -524,22 +649,31 @@ class StudioUITestCase: XCTestCase {
         line: UInt = #line
     ) -> TimeInterval {
         var lastFrame: CGRect?
-        wait("\(label) is hittable with stable frame", timeout: timeout, pollInterval: 0.03, file: file, line: line) {
-            if self.dismissSystemLocalNetworkPromptIfPresent() { lastFrame = nil; return false }
-            guard element.exists else { lastFrame = nil; return false }
+        var stableIntervals = 0
+        wait("\(label) is hittable with stable frame", timeout: timeout, pollInterval: 0.05, file: file, line: line) {
+            if self.dismissSystemLocalNetworkPromptIfPresent() { lastFrame = nil; stableIntervals = 0; return false }
+            guard element.exists else { lastFrame = nil; stableIntervals = 0; return false }
             let frame = element.frame
-            guard !frame.isEmpty && frame.origin.x.isFinite && frame.origin.y.isFinite else { lastFrame = nil; return false }
+            guard !frame.isEmpty && frame.origin.x.isFinite && frame.origin.y.isFinite else { lastFrame = nil; stableIntervals = 0; return false }
             let winFrame = self.mainWindow.frame
             let inWindow = !winFrame.isEmpty && winFrame.intersects(frame)
             if reveal && (!inWindow || !element.isHittable) { self.revealBeforeClick(element) }
             if !element.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            guard element.exists && element.isHittable else { lastFrame = nil; return false }
+            guard element.exists && element.isHittable else { lastFrame = nil; stableIntervals = 0; return false }
             let current = element.frame
-            guard !current.isEmpty && current.origin.x.isFinite && current.origin.y.isFinite else { lastFrame = nil; return false }
-            defer { lastFrame = current }
-            guard let prev = lastFrame else { return false }
-            return abs(prev.minX - current.minX) < 0.5 && abs(prev.minY - current.minY) < 0.5
-                && abs(prev.width - current.width) < 0.5 && abs(prev.height - current.height) < 0.5
+            guard !current.isEmpty && current.origin.x.isFinite && current.origin.y.isFinite else { lastFrame = nil; stableIntervals = 0; return false }
+            if let prev = lastFrame,
+               abs(prev.minX - current.minX) < 0.5,
+               abs(prev.minY - current.minY) < 0.5,
+               abs(prev.width - current.width) < 0.5,
+               abs(prev.height - current.height) < 0.5 {
+                stableIntervals += 1
+                if stableIntervals >= 2 { lastFrame = current; return true }
+            } else {
+                stableIntervals = 0
+            }
+            lastFrame = current
+            return false
         }
         let clickStartedAt = ProcessInfo.processInfo.systemUptime
         guard let target = lastFrame else { return clickStartedAt }
@@ -652,12 +786,13 @@ class StudioUITestCase: XCTestCase {
         timeout: TimeInterval = 20, closeDescription: String? = nil, assertNonEmptyLabel: Bool = true
     ) -> (matchedRow: Bool, label: String) {
         let menu = app.popUpButtons[menuLabel].firstMatch
-        wait("Menu \(menuLabel) exists and is enabled", timeout: timeout) { menu.exists && menu.isEnabled }
-        revealBeforeClick(menu)
-        if !menu.isHittable { dismissFloatingNotificationsIfPresent() }
+        waitForHittableStable(menu, description: "Menu \(menuLabel) exists and is enabled", requireEnabled: true, reveal: true, timeout: timeout)
         let list = app.scrollViews[menuLabel].firstMatch
         if !list.exists { menu.click() }
-        if !poll(timeout: 2.0, condition: { list.exists }) && !list.exists { menu.click() }
+        if !poll(timeout: 2.0, condition: { list.exists }) && !list.exists {
+            waitForElementFrameToSettle(menu)
+            menu.click()
+        }
         expectExists(list, timeout: 10)
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         let rowItem = list.tableRows.matching(predicate).firstMatch
@@ -669,6 +804,7 @@ class StudioUITestCase: XCTestCase {
             return false
         }
         scrollItemIntoList(item, in: list)
+        waitForElementFrameToSettle(item)
         let pickedLabel = matchedRow
             ? (item.label.isEmpty ? item.title : item.label)
             : (item.label.isEmpty ? String(describing: item.value ?? "") : item.label)
