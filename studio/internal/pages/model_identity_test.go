@@ -109,6 +109,9 @@ func TestOrgIconDoesNotFallbackToBaseModelName(t *testing.T) {
 	if _, _, ok := resolveBrandOrgIcon("banyohavlusu23"); ok {
 		t.Fatalf("individual publisher banyohavlusu23 must not match a built-in org SVG")
 	}
+	if _, _, ok := resolveBaseModelIcon(modelBaseOrigin{ModelName: "Inkling-2-Mini", Publisher: "Thinking Machines Lab"}); ok {
+		t.Fatalf("Inkling-2-Mini must not false-match ling-color.svg")
+	}
 	if got := orgMonogram("Thinking Machines Lab"); got != "TM" {
 		t.Fatalf("monogram(Thinking Machines Lab) = %q, want TM", got)
 	}
@@ -146,6 +149,14 @@ func TestBundledCatalogModelIdentities(t *testing.T) {
 		if m.BaseModel != wantBase {
 			t.Fatalf("model %q base_model = %q, want %q", id, m.BaseModel, wantBase)
 		}
+	}
+	// Verify lowercase "unsloth" publisher / repo owner normalizes to "Unsloth".
+	unslothID := resolveModelIdentityFromMeta("Inkling-2-Mini", "Thinking Machines Lab", "unsloth", "", "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF")
+	if unslothID.Org != "Unsloth" {
+		t.Fatalf("expected canonical org Unsloth, got %q", unslothID.Org)
+	}
+	if unslothID.Derived == nil || unslothID.Derived.ModelName != "Inkling-2-Mini" {
+		t.Fatalf("expected derived Inkling-2-Mini, got %+v", unslothID.Derived)
 	}
 	// Verify new org SVGs parse cleanly.
 	for _, org := range []string{"Google", "Unsloth", "lmstudio-community", "mlx-community", "ggml-org", "Meta", "PolyStrata", "Anthropic", "xAI"} {

@@ -92,7 +92,7 @@ var (
 		bRule("tii-color.svg", false, "falcon|tiiuae", ""),
 		bRule("xiaomimimo.svg", true, "mimo|xiaomi", ""),
 		bRule("longcat-color.svg", false, "longcat|meituan", ""),
-		bRule("ling-color.svg", false, "bailing|inclusionai|ling-|ring-", "ling"),
+		bRule("ling-color.svg", false, "bailing|inclusionai", "ling|ring"),
 		bRule("yi-color.svg", false, "01-ai", "yi"),
 		bRule("qwen-color.svg", false, "qwen|qwq|tongyi|marco-o1", ""),
 		bRule("huggingface-color.svg", false, "smollm|smolvlm|starcoder|zephyr|huggingface", ""),
@@ -362,6 +362,14 @@ func baseModelPublisherFor(baseModel, fallbackModelPub string) string {
 	return ""
 }
 
+func canonicalOrgDisplayName(org string) string {
+	trimmed := strings.TrimSpace(org)
+	if strings.EqualFold(trimmed, "unsloth") {
+		return "Unsloth"
+	}
+	return trimmed
+}
+
 func resolveModelIdentityFromMeta(modelTitle, modelPublisher, artifactPublisher, baseModel, sourceURL string) modelDisplayIdentity {
 	mp := strings.TrimSpace(modelPublisher)
 	ap := strings.TrimSpace(artifactPublisher)
@@ -382,6 +390,7 @@ func resolveModelIdentityFromMeta(modelTitle, modelPublisher, artifactPublisher,
 	case mp != "":
 		org = mp
 	}
+	org = canonicalOrgDisplayName(org)
 
 	var derived *modelBaseOrigin
 	switch {
@@ -469,12 +478,12 @@ func resolveModelIdentityByText(name, sourceURL string) modelDisplayIdentity {
 			}
 		}
 	}
-	org := cmp.Or(
+	org := canonicalOrgDisplayName(cmp.Or(
 		extractRepoOwnerFromURL(sourceURL),
 		extractRepoOwnerFromURL(trimmed),
 		extractRepoOwnerFromSlug(trimmed),
 		extractRepoOwnerFromPath(trimmed),
-	)
+	))
 	return modelDisplayIdentity{Org: org}
 }
 
@@ -482,7 +491,7 @@ func (s *viewState) modelIdentityForAsset(m core.ModelAsset, catM *core.CatalogE
 	if catM != nil {
 		id := resolveCatalogEntryIdentity(*catM)
 		if id.Org == "" {
-			id.Org = cmp.Or(extractRepoOwnerFromURL(m.SourceURL), extractRepoOwnerFromSlug(m.Name), extractRepoOwnerFromPath(m.Path))
+			id.Org = canonicalOrgDisplayName(cmp.Or(extractRepoOwnerFromURL(m.SourceURL), extractRepoOwnerFromSlug(m.Name), extractRepoOwnerFromPath(m.Path)))
 		}
 		return id
 	}
@@ -497,7 +506,7 @@ func (s *viewState) modelIdentityForAsset(m core.ModelAsset, catM *core.CatalogE
 	if id := resolveModelIdentityByText(cmp.Or(strings.TrimSpace(m.Name), displayName(m.Path)), m.SourceURL); id.Org != "" || id.Derived != nil {
 		return id
 	}
-	return modelDisplayIdentity{Org: cmp.Or(extractRepoOwnerFromURL(m.SourceURL), extractRepoOwnerFromSlug(m.Name), extractRepoOwnerFromPath(m.Path))}
+	return modelDisplayIdentity{Org: canonicalOrgDisplayName(cmp.Or(extractRepoOwnerFromURL(m.SourceURL), extractRepoOwnerFromSlug(m.Name), extractRepoOwnerFromPath(m.Path)))}
 }
 
 func (s *viewState) modelIdentityForName(name string) modelDisplayIdentity {

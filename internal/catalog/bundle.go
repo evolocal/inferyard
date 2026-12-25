@@ -596,6 +596,9 @@ func LoadBestCatalog() (*RawCatalog, map[string][]RawEvidence, string, error) {
 	} {
 		if cand.path != "" {
 			if doc, ev, err := cand.load(cand.path); err == nil {
+				if cand.kind == "cache" {
+					backfillEmbeddedBaseModels(doc)
+				}
 				doc.SourceKind = cand.kind
 				return doc, ev, cand.kind, nil
 			}
@@ -606,6 +609,34 @@ func LoadBestCatalog() (*RawCatalog, map[string][]RawEvidence, string, error) {
 		return doc, ev, "bundled", nil
 	}
 	return nil, nil, "", fmt.Errorf("no valid model catalog found")
+}
+
+func backfillEmbeddedBaseModels(doc *RawCatalog) {
+	if doc == nil {
+		return
+	}
+	emb, _, err := LoadFromFS(embeddedmodels.FS())
+	if err != nil || emb == nil {
+		return
+	}
+	baseByID := make(map[string]string, len(emb.Models))
+	for _, m := range emb.Models {
+		if bm := strings.TrimSpace(m.BaseModel); bm != "" {
+			baseByID[m.ID] = bm
+		}
+	}
+	if len(baseByID) == 0 {
+		return
+	}
+	models := slices.Clone(doc.Models)
+	for i := range models {
+		if strings.TrimSpace(models[i].BaseModel) == "" {
+			if bm, ok := baseByID[models[i].ID]; ok {
+				models[i].BaseModel = bm
+			}
+		}
+	}
+	doc.Models = models
 }
 
 func readValidCachedETag(cacheDir, targetURL string) (string, bool) {

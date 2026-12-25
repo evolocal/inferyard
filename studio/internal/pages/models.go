@@ -869,27 +869,26 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 			fl := mdlCond(isRem || m.Format != "", func() string { return core.ModelFormatLabel(m.Format) })
 			srcLbl, roLbl := installedModelSourceParts(isRem, m)
 			specTail := joinParts(nonEmptyStrings(fl, params, quant, archVal, ctxVal, srcLbl, roLbl))
-			specLine := joinParts(nonEmptyStrings(ident.Org, fl, params, quant, archVal, ctxVal, srcLbl, roLbl))
 			fillRow(g.Tight, func() {
-				if ident.Derived != nil {
-					ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
-						mdlWhen(ident.Org != "", func() {
-							mdlTxt(ident.Org, ty.Caption, 400, c.FgSecondary, mdlNoShr, mdlOneLn)
-							mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr)
-						})
+				ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
+					mdlWhen(ident.Org != "", func() {
+						mdlTxt(ident.Org, ty.Caption, 500, c.FgSecondary, mdlNoShr, mdlOneLn)
+					})
+					mdlWhen(ident.Derived != nil, func() {
+						mdlWhen(ident.Org != "", func() { mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr) })
 						renderDerivedFromInline(ident.Derived, c.FgSecondary)
-						mdlWhen(specTail != "", func() {
-							mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr)
-							spEl := mdlTxt(specTail, ty.Caption, 400, c.FgSecondary, mdlTnum, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
-							mdlIfTip(spEl, specTail, ty.Caption)
-						})
 					})
-				} else {
-					mdlWhen(specLine != "", func() {
-						spEl := mdlTxt(specLine, ty.Caption, 400, c.FgSecondary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
-						mdlIfTip(spEl, specLine, ty.Caption)
+					mdlWhen(ident.Org == "" && ident.Derived == nil && srcLbl != "", func() {
+						mdlTxt(srcLbl, ty.Caption, 400, c.FgSecondary, mdlNoShr, mdlOneLn)
 					})
-				}
+				})
+			}).Style(sy.MinHeight(captionLineHeight()))
+
+			fillRow(g.Tight, func() {
+				mdlWhen(specTail != "", func() {
+					spEl := mdlTxt(specTail, ty.Caption, 400, c.FgTertiary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
+					mdlIfTip(spEl, specTail, ty.Caption)
+				})
 			}).Style(sy.MinHeight(captionLineHeight()))
 		})
 
