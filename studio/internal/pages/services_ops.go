@@ -504,7 +504,7 @@ func (s *viewState) serviceUsageDrawer() {
 					})
 				})
 				svcCol("service-usage-test", g.Tight, func() {
-					svcH(g.Tight, func() { heading(tTitle, 3).Style(svcGrow0) }, func() { secondaryActionButton(tAct, st.testing).Disabled(tDis).OnClick(tRun) })
+					svcH(g.Tight, func() { heading(tTitle, 3).Style(svcGrow0) }, func() { secondaryActionButton(tAct, false).Disabled(tDis).OnClick(tRun) })
 					vStack(g.Atomic, func() {
 						if !st.testing && st.testResult == nil {
 							return

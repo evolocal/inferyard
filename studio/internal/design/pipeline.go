@@ -161,13 +161,13 @@ func renderPipelineRail(spec PipelineCardOptions) {
 				stepRow := ui.Row().Key(fmt.Sprintf("pipe-step-%d", i)).Style(s.Grow(weightAnims[i].Get), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)).Label(tipText)
 				var labelEl ui.Element
 				stepRow.Children(func() {
-					ui.Box().Style(s.Width(12), s.Height(12), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 						switch {
 						case i < spec.Current:
 							Icon(remixicon.Check).Style(s.Width(12), s.Height(12), s.TextColor(t.Color.Success.Fg))
 						case i == spec.Current:
 							if spec.Progress.Active && !spec.Progress.Static && !spec.Failed {
-								DotLoader(dots.PatternPulse, 12, activeScale.Solid, "")
+								DotLoader(dots.PatternPulse, 14, activeScale.Solid, "")
 							} else {
 								StaticStatusDot(activeScale.Solid)
 							}

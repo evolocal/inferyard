@@ -153,9 +153,9 @@ func (v *viewState) renderStrataAutoTuneProgressCard(job *core.StrataAutoTuneJob
 	cardEl.Children(func() {
 		hWrap(rel.Tight, func() {
 			if frac >= 0 {
-				design.DotProgressMorph("strata-prog-dots-"+job.ID, dots.PatternProgressRing, frac, 16, actSc.Solid, title)
+				design.DotProgressMorph("strata-prog-dots-"+job.ID, dots.PatternProgressRing, frac, 18, actSc.Solid, title)
 			} else {
-				design.DotLoader(dots.PatternOrbit, 16, actSc.Solid, title)
+				design.DotLoader(dots.PatternOrbit, 18, actSc.Solid, title)
 			}
 			swpTxt(title, t.Type.Section, 600, clr.FgPrimary, false, s.Grow(1), s.MinWidth(160))
 			if !isBench && job.Progress.Step > 0 && job.Progress.TotalSteps > 0 {

@@ -1115,7 +1115,7 @@ func studioToasts() {
 					centeredSlot(slotSize, slotSize, func() {
 						if data.Kind == toastKindProgress || ((data.Kind == toastKindStatus || data.Kind == toastKindDanger) && data.FromProgress) {
 							sc, pat := pick(data.Kind == toastKindStatus, t.Color.Success, pick(data.Kind == toastKindDanger, t.Color.Danger, t.Color.Active)), pick(data.Kind == toastKindStatus, dots.PatternCheck, pick(data.Kind == toastKindDanger, dots.PatternCross, dots.PatternOrbit))
-							centeredSlot(slotSize, slotSize, func() { design.DotStatusMorph("toast-dots-"+data.ID, pat, 16, sc.Fg, "") }).Key("toast-dots-slot-"+data.ID).Style(style.Radius(innerR), style.Background(sc.SubtleBg))
+							centeredSlot(slotSize, slotSize, func() { design.DotStatusMorph("toast-dots-"+data.ID, pat, 18, sc.Fg, "") }).Key("toast-dots-slot-"+data.ID).Style(style.Radius(innerR), style.Background(sc.SubtleBg))
 							return
 						}
 						slot := ui.Box().Key(fmt.Sprintf("toast-icon-%d-%d", data.Kind, data.Phase)).Style(style.Width(slotSize), style.Height(slotSize), style.Radius(innerR), centerXY)

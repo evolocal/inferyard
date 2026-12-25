@@ -475,7 +475,7 @@ func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 		btn.Children(func() {
 			sidebarIconSlot(func() { remixicon.IconWithHover(spec.icon, sidebar.ControlIconSize, fg, pick(active, fg, t.Color.FgPrimary), btn) })
 			txt = bodyTxt(spec.label, fg, growMin0, style.SingleLine(true), style.FontWeight(500), styleIf(!active, style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary)), design.ButtonTransition(false)))
-			if spec.activity != "" {
+			if spec.activity != "" && !active {
 				collapseSlot("nav-act-"+spec.id, func() { design.DotLoader(dots.PatternSpinner, 12, t.Color.Active.Fg, "") })
 			} else if spec.updateHint != "" {
 				design.Tooltip(centeredSlot(14, 14, func() { colorDot(6, t.Color.Active.Solid) }).Key("nav-upd-"+spec.id).Style(collapseTransition()), spec.updateHint)

@@ -824,9 +824,9 @@ func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 	var elapsedStatic string
 	emitIf(liveRun, func() { elapsedSig, elapsedStatic = w.taskElapsedSignal(emptyText(task.StartedAt), "· ") })
 	keyRow("run-elapsed-"+id, t.Space.Rel.Tight, func() {
-		centeredSlot(14, 14, func() {
+		centeredSlot(15, 15, func() {
 			if liveRun {
-				design.DotLoader(dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
+				design.DotEqualizer("dash-run-eq-"+id, 15, t.Color.Active.Solid, "")
 			} else {
 				design.StaticStatusDot(t.Color.Active.Solid)
 			}

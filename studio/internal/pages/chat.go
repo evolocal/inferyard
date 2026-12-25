@@ -15,7 +15,6 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	sidebar "inferyard/studio/internal/design/shell"
-	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -324,9 +323,10 @@ func (v *viewState) renderChatNavRow() {
 			v.selectPage("chat")
 		})
 		fg := pick(active, clr.Accent, clr.FgSecondary)
+		bgStream := v.chatIsStreaming() && !active
 		trW, lbA := max(float32(24), tabularSampleWidth("99+", currentTheme().Rem(.80), 600)+12), s.Of(s.FontWeight(500), styleIf(!active, s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary)), design.ButtonTransition(false)))
-		trF := pick(v.chatIsStreaming(), func() { design.DotLoader(dots.PatternTyping, 12, clr.Accent, "") }, func() { renderSidebarCountPill(strconv.Itoa(len(c.sessions)), false) })
-		c3 := swpFn(v.chatIsStreaming() || len(c.sessions) > 0, func() { centeredSlot(trW, 20, trF).Key("nav-chat-trail") })
+		trF := pick(bgStream, func() { design.DotTyping(10, clr.Accent, "") }, func() { renderSidebarCountPill(strconv.Itoa(len(c.sessions)), false) })
+		c3 := swpFn(bgStream || len(c.sessions) > 0, func() { centeredSlot(trW, 20, trF).Key("nav-chat-trail") })
 		row := ui.Row().Key("nav-chat").Group().FocusRing(true).FocusRingOffset(-2).Style(swpWFill, s.MinHeight(rowH), s.Align(s.Center), s.Gap(rel.Tight), s.Padding(0, rel.Tight), s.Radius(sidebar.InsetControlRadius), sidebarRowSurfaceStyle(active), collapseTransition()).Role(ui.RoleButton).Focusable().AccessSelected(active).Current(pick(active, ui.CurrentPage, ui.CurrentNone)).Label(label).OnClick(onNav)
 		c1, c2 := func() { sidebarIconSlot(func() { remixicon.IconWithHover(remixicon.MessageSquare, sidebar.ControlIconSize, fg, pick(active, fg, clr.FgPrimary), row) }) }, func() { txt = bodyTxt(label, fg, swpGrow1L, lbA) }
 		row.Children(swpDo(c1, c2, c3))
@@ -462,7 +462,7 @@ func (v *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 								tSt := s.Of(s.FontWeight(500), s.FontSize(t.Type.Caption), s.FontFeatures("tnum"), fg, swp1L)
 								t1, t2, t3 := func() {
 									centeredSlot(14, 14, func() { design.Icon(ic).Style(s.Width(13), s.Height(13), swpNoShr, fg).Role(ui.RoleNone) })
-								}, func() { ui.Text(title).Style(tSt) }, swpFn(isThinking, func() { design.DotLoader(dots.PatternTyping, 12, clr.Accent, "") })
+								}, func() { ui.Text(title).Style(tSt) }, swpFn(isThinking, func() { design.DotTyping(10, clr.Accent, "") })
 								toggle.Children(swpDo(t1, t2, t3))
 								opts := design.StreamTextOptions{Key: "think-" + msg.ID, Font: chatFont("", t.Type.Caption, 0, ""), LineHeight: 1.6, Color: clr.FgSecondary, Dark: currentTheme().Dark, Reduced: reduced, Selectable: true, Buffer: thinkBuf}
 								thBar, thB := func() {
@@ -611,8 +611,15 @@ func (v *viewState) chatHistoryDrawer() {
 										cut, fullTip := selectBtn.Truncated(), title+"\n"+fullMeta
 										selectBtn.Description(func() string { return pick(cut.Get(), fullTip, "") })
 										design.TooltipOnParentIfTruncated(selectBtn, selectBtn, fullTip, fullTip, design.TooltipStyleOptions{FontSize: t.Type.Caption})
-										centeredSlot(12, 12, func() {
-											emitIf(c.streamingSessionID == sess.ID && v.chatIsStreaming(), func() { design.DotLoader(dots.PatternTyping, 12, clr.Accent, stLbl) })
+										isSessStream := c.streamingSessionID == sess.ID && v.chatIsStreaming()
+										centeredSlot(pick(isSessStream && !active, float32(24), float32(12)), 12, func() {
+											emitIf(isSessStream, func() {
+												if active {
+													design.StaticStatusDot(clr.Accent)
+												} else {
+													design.DotTyping(10, clr.Accent, stLbl)
+												}
+											})
 										}).Key("chat-sess-stream-" + sess.ID)
 										afterDel := func() { v.applyChatSnapshot(v.service.ChatSnapshot()); v.chatSyncParamInputs() }
 										cardGhostIconButton(remixicon.Trash, delL).Label(delL + " · " + title).OnClick(v.withNotify(func() { emitIf(v.service != nil && v.service.DeleteChatSession(sess.ID), afterDel) }))

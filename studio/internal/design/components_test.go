@@ -10,20 +10,28 @@ import (
 )
 
 func TestDotsEngineVariants(t *testing.T) {
-	if DotLoaderGrid(12) >= DotLoaderGrid(36) {
-		t.Fatalf("DotLoaderGrid should grow with size: 12=%d 36=%d", DotLoaderGrid(12), DotLoaderGrid(36))
+	if DotLoaderGrid(12) != 3 || DotLoaderGrid(14) != 5 || DotLoaderGrid(36) != 7 {
+		t.Fatalf("unexpected DotLoaderGrid thresholds: 12=%d 14=%d 36=%d", DotLoaderGrid(12), DotLoaderGrid(14), DotLoaderGrid(36))
+	}
+	if hb := dots.PatternOf(dots.PatternHeartbeat).StaticPhase(); hb <= 0.35 || hb >= 0.65 {
+		t.Fatalf("PatternHeartbeat StaticPhase should sit on ECG spike, got %v", hb)
+	}
+	if ck := dots.PatternOf(dots.PatternCheck).StaticPhase(); ck != 1.0 {
+		t.Fatalf("PatternCheck StaticPhase should settle at 1.0, got %v", ck)
 	}
 	pat := ui.NewSignal(dots.PatternOrbit)
 	for _, prefs := range []ui.Preferences{{}, {ReduceMotion: true}, {HighContrast: true}} {
 		tt := ui.NewTesterWith(func() {
 			ui.Dynamic(func() {
 				ui.Row().Style(s.Gap(8)).Children(func() {
-					DotLoader(pat.Get(), 16, s.RGB(60, 120, 220), "Loading")
-					DotStatusMorph("st-morph", dots.PatternCheck, 16, s.RGB(30, 160, 90), "Ready")
+					DotLoader(pat.Get(), 14, s.RGB(60, 120, 220), "Loading")
+					DotTyping(10, s.RGB(60, 120, 220), "Typing")
+					DotEqualizer("eq-test", 15, s.RGB(60, 120, 220), "Running")
+					DotStatusMorph("st-morph", dots.PatternCheck, 18, s.RGB(30, 160, 90), "Ready")
 					DotProgressRing("ring", 0.65, 24, s.RGB(60, 120, 220), "65 percent")
 				})
 			})
-		}, 240, 80, ui.TesterOptions{Preferences: prefs})
+		}, 280, 80, ui.TesterOptions{Preferences: prefs})
 		tt.Frame()
 		pat.Set(dots.PatternCheck)
 		tt.Advance(200 * time.Millisecond)

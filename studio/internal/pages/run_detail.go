@@ -184,8 +184,7 @@ func (v *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 	g, in, c, ty := tok.Space.Rel, tok.Space.Inset, tok.Color, tok.Type
 	scale, active, hc := design.StateScale(kind), !terminal(t.State) && t.State != "cancelling" && !t.Queued, currentPreferences().HighContrast
 	acc, ic := semanticAccentColor(scale), pick(taskKindIcons[kind] != nil, taskKindIcons[kind], remixicon.FileText)
-	dm := design.DotMatrixOptions{Key: "detail-task-active-" + t.TaskId, Pattern: dots.PatternEqualizer, Lattice: dots.LatticeRounded, Size: 20, Grid: 5, Color: acc, Decorative: true}
-	badgeIcon := pick(active, func() { design.DotMatrix(dm) }, func() { rptIcon(ic, 17, acc) })
+	badgeIcon := pick(active, func() { design.DotEqualizer("detail-task-active-"+t.TaskId, 20, acc, "") }, func() { rptIcon(ic, 17, acc) })
 	lbl, rm, whole := taskLabelFor(design.ContextLocale(), t), currentTheme().Rem(.86), !v.remoteView() && v.task.stage != ""
 	dotB := rptDo(func() { rptBox(10, 10, func() { design.StaticStatusDot(scale.Solid) }) }, func() { scLine(lbl, rm, 400, scale.Fg, true) })
 	opt := destructiveOption{kind: destructiveCancelRun, id: t.TaskId, label: tr("common.confirm.cancel_run.label"), confirmLabel: tr("common.confirm.cancel_run.confirm"), prompt: cancelRunPrompt(whole), disabled: (v.remoteView() && !v.activeNodeOnline()) || (v.busy && v.task.stage == "") || terminal(t.State) || t.State == "cancelling"}
