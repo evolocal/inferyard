@@ -308,20 +308,28 @@ func TestCodeBlockFormatAndSyntaxHighlight(t *testing.T) {
 		s := readyState("services")
 		s.openServiceUsageDrawer("http://127.0.0.1:8080/v1", "SmolLM2-135M-Instruct-Q4_K_M", "llama.cpp · Metal")
 		tt := t1Render(t, s.view, 1280, 780)
-		codeBody := ui.Rect{X: 744, Y: 332, W: 500, H: 200}
 		for _, tab := range []struct {
 			id      string
+			marker  string
 			minHues int
-		}{{"curl", 3}, {"python", 3}, {"env", 3}} {
+		}{{"curl", "curl ", 3}, {"python", "from openai import", 3}, {"env", "export OPENAI_BASE_URL", 3}} {
 			s.serviceUsage.tab = tab.id
 			for _, dark := range []bool{false, true} {
 				tt.SetDark(dark)
 				settleFrames(tt)
 				mode := pick(dark, "dark", "light")
 				dumpVisualPNG(t, tt, "usage_"+tab.id+"_"+mode+".png")
+				var codeBody ui.Rect
+				for _, info := range tt.AccessAll() {
+					if (strings.Contains(info.Name, tab.marker) || strings.Contains(info.Value, tab.marker)) && info.Bounds.W > 100 && info.Bounds.H > 20 {
+						codeBody = ui.Rect{X: info.Bounds.X - 4, Y: info.Bounds.Y - 4, W: info.Bounds.W + 8, H: info.Bounds.H + 8}
+						break
+					}
+				}
+				t1Must(t, codeBody.W > 0, "usage-%s %s code block bounds not found", tab.id, mode)
 				m := measureCodeBlockHighlightPixels(tt.Image(), codeBody)
-				t.Logf("EMPIRICAL CODE PIXELS [usage-%s %s]: ink=%dpx colored=%dpx (%.1f%%) hueBuckets=%d",
-					tab.id, mode, m.inkPixels, m.coloredPixels, m.coloredPct, m.hueBuckets)
+				t.Logf("EMPIRICAL CODE PIXELS [usage-%s %s] rect=%+v: ink=%dpx colored=%dpx (%.1f%%) hueBuckets=%d",
+					tab.id, mode, codeBody, m.inkPixels, m.coloredPixels, m.coloredPct, m.hueBuckets)
 				t1Must(t, m.inkPixels > 200 && m.coloredPct >= 35 && m.hueBuckets >= tab.minHues,
 					"usage-%s %s highlight too weak: %+v", tab.id, mode, m)
 			}
