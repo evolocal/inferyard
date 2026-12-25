@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"encoding/json"
 	"math"
 	"net/url"
 	"path"
@@ -79,10 +80,39 @@ func buildBrandOrgIconMap() map[string]brandOrgIconSpec {
 	return m
 }
 
+type orgAvatarManifest struct {
+	Aliases map[string]string `json:"aliases"`
+}
+
+func buildBrandOrgAvatarMap(builtin map[string]brandOrgIconSpec) map[string]*lazyBrandBitmap {
+	raw, err := brandIconsFS.ReadFile("brand_icons/org_avatars/manifest.json")
+	if err != nil {
+		return nil
+	}
+	var manifest orgAvatarManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return nil
+	}
+	out := make(map[string]*lazyBrandBitmap, len(manifest.Aliases))
+	for alias, file := range manifest.Aliases {
+		key := strings.ToLower(strings.TrimSpace(alias))
+		cleanFile := strings.TrimSpace(file)
+		if key == "" || cleanFile == "" {
+			continue
+		}
+		if _, hasSVG := builtin[key]; hasSVG {
+			continue
+		}
+		out[key] = brandBitmap(cleanFile)
+	}
+	return out
+}
+
 var (
 	// Strict publishing-organization icon lookup: exact normalized org/publisher aliases only,
 	// preventing community handles (e.g. LiquidYurii) from substring-matching official org logos.
-	brandOrgIconByAlias = buildBrandOrgIconMap()
+	brandOrgIconByAlias   = buildBrandOrgIconMap()
+	brandOrgAvatarByAlias = buildBrandOrgAvatarMap(brandOrgIconByAlias)
 
 	// Base-model icon rules: used exclusively for the small secondary "Based on <model>"
 	// indicator, never for the primary publishing-org logo slot.
@@ -204,6 +234,19 @@ func resolveBrandOrgIcon(org string) (*ui.SVG, bool, bool) {
 	return spec.icon.get(), spec.monochrome, true
 }
 
+func resolveBrandOrgAvatar(org string) (*ui.Bitmap, bool) {
+	clean := normalizeOrgHint(org)
+	if clean == "" {
+		return nil, false
+	}
+	entry, ok := brandOrgAvatarByAlias[strings.ToLower(clean)]
+	if !ok {
+		return nil, false
+	}
+	bmp := entry.get()
+	return bmp, bmp != nil
+}
+
 func resolveBrandModelIcon(orgHint string) (*ui.SVG, bool) {
 	if svg, mono, ok := resolveBrandOrgIcon(orgHint); ok {
 		return svg, mono
@@ -309,6 +352,23 @@ func renderOrgMonogram(label string, size float32) {
 	})
 }
 
+func renderOrgAvatarBitmap(bmp *ui.Bitmap, size float32) {
+	t := design.TokensOf()
+	boxSz := max(float32(14), float32(math.Round(float64(size))))
+	rad := pick(boxSz <= 18, t.Radius.XS, t.Radius.SM)
+	ui.Box().Style(
+		style.Width(boxSz), style.Height(boxSz), noShrink,
+		style.Radius(rad),
+		style.BorderWidth(1),
+		style.BorderColor(func() style.Color { return design.TokensOf().Color.BorderSubtle }),
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		inner := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(float32(0), r.W-2), H: max(float32(0), r.H-2)}
+		p.Clip(inner, max(float32(0), rad-1), func() {
+			p.Image(bmp, inner, ui.Cover)
+		})
+	})
+}
+
 func renderBrandModelIcon(orgHint string, size float32) {
 	clean := normalizeOrgHint(orgHint)
 	if svg, mono, ok := resolveBrandOrgIcon(clean); ok {
@@ -318,6 +378,10 @@ func renderBrandModelIcon(orgHint string, size float32) {
 		} else {
 			ui.Image(svg).Style(sz)
 		}
+		return
+	}
+	if bmp, ok := resolveBrandOrgAvatar(clean); ok {
+		renderOrgAvatarBitmap(bmp, size)
 		return
 	}
 	if clean != "" {
@@ -344,6 +408,12 @@ func renderBaseModelIcon(origin modelBaseOrigin, size float32) {
 			ui.Image(svg).Style(sz)
 		}
 		return
+	}
+	if origin.Publisher != "" {
+		if bmp, ok := resolveBrandOrgAvatar(origin.Publisher); ok {
+			renderOrgAvatarBitmap(bmp, max(size, 14))
+			return
+		}
 	}
 	if fallback := cmp.Or(strings.TrimSpace(origin.Publisher), strings.TrimSpace(origin.ModelName)); fallback != "" {
 		renderOrgMonogram(fallback, max(size, 14))

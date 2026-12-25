@@ -186,4 +186,23 @@ func TestBundledCatalogModelIdentities(t *testing.T) {
 			t.Fatalf("expected org %q to resolve a valid SVG", org)
 		}
 	}
+	// Verify synced static org avatars decode cleanly and unknown handles still fall back to monograms.
+	if len(brandOrgAvatarByAlias) == 0 {
+		t.Fatalf("expected synced org avatar manifest to register aliases")
+	}
+	for alias := range brandOrgAvatarByAlias {
+		if bmp, ok := resolveBrandOrgAvatar(alias); !ok || bmp == nil {
+			t.Fatalf("expected synced org avatar %q to decode a valid bitmap", alias)
+		}
+	}
+	for _, org := range []string{"AtomicChat", "PrismML", "prism-ml", "Yanauto", "ISTA-DASLab", "lethalbeats", "Thinking Machines Lab"} {
+		if bmp, ok := resolveBrandOrgAvatar(org); !ok || bmp == nil {
+			t.Fatalf("expected %q to resolve a synced org avatar bitmap", org)
+		}
+	}
+	for _, fallback := range []string{"LiquidYurii", "lapadatbogdan", "Recursive Superintelligence"} {
+		if _, ok := resolveBrandOrgAvatar(fallback); ok {
+			t.Fatalf("expected %q not to match any synced avatar", fallback)
+		}
+	}
 }
