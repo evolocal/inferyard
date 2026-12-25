@@ -60,6 +60,7 @@
   "services.clients.toast.gateway_copied": "Local gateway URL copied to clipboard.",
   "services.clients.toast.open_failed": "Failed to open {client}.",
   "services.clients.toast.opened": "Opened {client}.",
+  "services.clients.toast.path_copied": "Config file path copied to clipboard.",
   "services.clients.toast.website_failed": "Failed to open {client} website.",
   "services.clients.toast.website_opened": "Opened {client} website.",
   "services.gateway.action.set_current": "Set as current",

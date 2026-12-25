@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/clientconnect"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
 )
 
 const clientsTestGateway = "http://127.0.0.1:11435/v1"
@@ -100,10 +101,7 @@ func newClientsFixture(t *testing.T) *clientsFixture {
 	f.s.openExternalFn = func(u string) error { f.opened = append(f.opened, u); return f.openErr }
 	f.s.detectClientsFn = func(context.Context) []core.ClientStatus {
 		f.calls.Add(1)
-		out := make([]core.ClientStatus, 0, 1+len(f.extras))
-		out = append(out, magpieTestClientStatus(f.magpie, f.routes))
-		out = append(out, f.extras...)
-		return out
+		return append([]core.ClientStatus{magpieTestClientStatus(f.magpie, f.routes)}, f.extras...)
 	}
 	f.s.applyClientFn = func(_ context.Context, id string) (core.ClientApplyResult, *core.ApiError) {
 		f.applied = append(f.applied, id)
@@ -112,14 +110,8 @@ func newClientsFixture(t *testing.T) *clientsFixture {
 		}
 		for i := range f.extras {
 			if f.extras[i].ClientID == id {
-				f.extras[i].Configured = true
-				f.extras[i].Ready = true
-				f.extras[i].UsesGateway = true
-				f.extras[i].Phase = clientconnect.PhaseReady
-				f.extras[i].PrimaryAction = core.ClientConnectAction{
-					Kind: clientconnect.ActionCopySnippet, LabelKey: "client.action.copy_command",
-					Snippet: f.extras[i].CommandSnippet,
-				}
+				f.extras[i].Configured, f.extras[i].Ready, f.extras[i].UsesGateway, f.extras[i].Phase = true, true, true, clientconnect.PhaseReady
+				f.extras[i].PrimaryAction = core.ClientConnectAction{Kind: clientconnect.ActionCopySnippet, LabelKey: "client.action.copy_command", Snippet: f.extras[i].CommandSnippet}
 			}
 		}
 		return core.ClientApplyResult{ConfigPath: "/tmp/" + id + ".json", Message: "ok"}, nil
@@ -289,6 +281,7 @@ func TestClientsMagpieLaunchMissingAndGatewayDownHeadless(t *testing.T) {
 }
 
 func TestClientsMultiClientSwitchAndApplyHeadless(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
 	f := newClientsFixture(t)
 	f.magpie.ProviderConfigured = false
 	f.extras = []core.ClientStatus{
@@ -300,7 +293,7 @@ func TestClientsMultiClientSwitchAndApplyHeadless(t *testing.T) {
 			PrimaryAction:  core.ClientConnectAction{Kind: clientconnect.ActionWriteConfig, LabelKey: "client.action.connect"},
 		},
 		{
-			ClientID: "codex", DisplayName: "Codex", Installed: true, Version: "0.9.1",
+			ClientID: "codex", DisplayName: "Codex", Installed: true, Version: "codex-cli 0.180.0",
 			Phase: clientconnect.PhaseNeedsConnect, ConfigPath: "~/.codex/config.toml",
 			CommandSnippet: `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`,
 			ConfigSnippet:  "[model_providers.inferyard]\nbase_url = \"http://127.0.0.1:11435/v1\"",
@@ -330,29 +323,33 @@ func TestClientsMultiClientSwitchAndApplyHeadless(t *testing.T) {
 	f.drain(t, "multi-client dialog opens")
 	requireTexts(t, f.tt, tr("services.clients.dialog.title"), "Magpie", "Dima", "Codex", "Pi", "DSH", "Acme CLI")
 
-	// Switch to Codex: verify config path, run command copy, and 1-click ApplyClientConnect -> Ready.
+	// Switch to Codex: verify trimmed version, config path copy, run command copy, and 1-click ApplyClientConnect -> Ready.
+	codexAction := trf("services.clients.action.configure", "client", "Codex")
 	overlayClickSettle(t, f.tt, "Codex")
-	requireTexts(t, f.tt, "~/.codex/config.toml", `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`, tr("client.action.connect"))
+	requireTexts(t, f.tt, "0.180.0", "~/.codex/config.toml", `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`, codexAction)
+	requireNoTexts(t, f.tt, "codex-cli 0.180.0")
+	overlayClickSettle(t, f.tt, tr("common.copy")+" "+tr("services.clients.config_path_label"))
+	t1Must(t, f.tt.Clipboard() == "~/.codex/config.toml", "path clipboard=%q", f.tt.Clipboard())
 	overlayClickSettle(t, f.tt, tr("common.copy")+" "+tr("services.clients.command_label"))
 	t1Must(t, f.tt.Clipboard() == `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`, "cmd clipboard=%q", f.tt.Clipboard())
 
-	// Failure path on ApplyClientConnect shows warning notice and stays unconfigured.
+	// Failure path on ApplyClientConnect shows warning notice and stays unconfigured; success transitions to Ready + Copy Run Command.
 	f.applyErr = &core.ApiError{Code: "client_connect_failed", Message: "permission denied writing config.toml"}
-	click(t, f.tt, tr("client.action.connect"))
+	click(t, f.tt, codexAction)
 	f.drain(t, "apply error")
 	requireTexts(t, f.tt, "permission denied writing config.toml")
-
-	// Success path writes config, shows toast, and re-detects into Ready state with Copy Run Command primary action.
 	f.applyErr = nil
-	click(t, f.tt, tr("client.action.connect"))
+	click(t, f.tt, codexAction)
 	f.drain(t, "apply success + recheck")
 	t1Must(t, slices.Equal(f.applied, []string{"codex", "codex"}), "applied=%v", f.applied)
-	requireTexts(t, f.tt, tr("services.clients.status.ready"), tr("client.action.copy_command"), trf("services.clients.connected_count", "count", 1))
+	requireTexts(t, f.tt, tr("services.clients.status.ready"), tr("services.clients.action.copy_command"), trf("services.clients.connected_count", "count", 1))
 	requireNoTexts(t, f.tt, "permission denied writing config.toml")
-	click(t, f.tt, tr("client.action.copy_command"))
+	click(t, f.tt, tr("services.clients.action.copy_command"))
 	t1Must(t, f.tt.Clipboard() == `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`, "primary copy=%q", f.tt.Clipboard())
 
-	// Switch to dynamic external client with unknown LabelKey: fallback label resolves cleanly and applies.
+	// Pi (NeedsUpdate) renders personalized update label; dynamic external client applies and localizes missing download fallback in zh-Hans.
+	overlayClickSettle(t, f.tt, "Pi")
+	requireTexts(t, f.tt, trf("services.clients.action.update", "client", "Pi"))
 	overlayClickSettle(t, f.tt, "Acme CLI")
 	wantAcmeAction := trf("services.clients.action.configure", "client", "Acme CLI")
 	requireTexts(t, f.tt, "~/.acme/config.yaml", "acme --provider inferyard", wantAcmeAction)
@@ -361,6 +358,16 @@ func TestClientsMultiClientSwitchAndApplyHeadless(t *testing.T) {
 	click(t, f.tt, wantAcmeAction)
 	f.drain(t, "external client apply")
 	requireTexts(t, f.tt, trf("services.clients.connected_count", "count", 2))
+	f.extras[4] = core.ClientStatus{
+		ClientID: "acme-cli", DisplayName: "Acme CLI", Phase: clientconnect.PhaseMissing,
+		PrimaryAction: core.ClientConnectAction{Kind: clientconnect.ActionOpenURL, Label: "Download Acme CLI", URL: "https://acme.example/download"},
+	}
+	f.focus(t, "missing external client download label")
+	wantDownload := trf("services.clients.action.download", "client", "Acme CLI")
+	requireTexts(t, f.tt, wantDownload)
+	requireNoTexts(t, f.tt, "Download Acme CLI")
+	click(t, f.tt, wantDownload)
+	t1Must(t, slices.Equal(f.opened, []string{"https://acme.example/download"}), "opened=%v", f.opened)
 }
 
 func TestClientsQuitHintAndCurrentSwitchHeadless(t *testing.T) {

@@ -60,6 +60,7 @@
   "services.clients.toast.gateway_copied": "已复制本地网关地址",
   "services.clients.toast.open_failed": "未能打开 {client}",
   "services.clients.toast.opened": "已打开 {client}",
+  "services.clients.toast.path_copied": "已复制配置文件路径",
   "services.clients.toast.website_failed": "打开 {client} 页面失败",
   "services.clients.toast.website_opened": "已打开 {client} 页面",
   "services.gateway.action.set_current": "设为 current",

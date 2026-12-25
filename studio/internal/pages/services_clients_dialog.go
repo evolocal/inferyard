@@ -29,6 +29,30 @@ func clientActionIcon(clientID string) func() *ui.SVG {
 	return remixicon.ExternalLink
 }
 
+func formatClientVersion(clientID, raw string) string {
+	v := trim(raw)
+	id := clientconnect.NormalizeID(clientID)
+	if v == "" || id == "" {
+		return v
+	}
+	lower := strings.ToLower(v)
+	for _, pfx := range []string{id + "-cli", id} {
+		if strings.HasPrefix(lower, pfx) && len(v) > len(pfx) && (v[len(pfx)] == ' ' || v[len(pfx)] == '\t') {
+			if rest := trim(v[len(pfx):]); rest != "" {
+				return rest
+			}
+		}
+	}
+	return v
+}
+
+func clientCopyIconBtn(key, label string, onCopy func()) ui.Element {
+	t := design.TokensOf()
+	return iconButton(remixicon.Copy, label, design.IconButtonCompact).
+		Key(key).Style(svcNoShr, sy.Width(t.Control.XS), sy.Height(t.Control.XS), sy.Padding(0)).
+		OnClick(onCopy)
+}
+
 func clientConfigSnippetLang(configPath string) string {
 	switch strings.ToLower(filepath.Ext(trim(configPath))) {
 	case ".json":
@@ -111,10 +135,25 @@ func (s *viewState) clientFinished(cs core.ClientStatus, routes []core.GatewayRo
 }
 
 func (s *viewState) clientPrimaryActionLabel(cs core.ClientStatus) string {
-	if key := trim(cs.PrimaryAction.LabelKey); key != "" && hasLocalizedMessage(key) {
+	name := clientDisplayName(cs)
+	key := trim(cs.PrimaryAction.LabelKey)
+	switch key {
+	case "client.action.connect", "client.action.configure":
+		return trf("services.clients.action.configure", "client", name)
+	case "client.action.update":
+		return trf("services.clients.action.update", "client", name)
+	case "client.action.download":
+		return trf("services.clients.action.download", "client", name)
+	case "client.action.copy_command":
+		return tr("services.clients.action.copy_command")
+	case "client.action.copy_config":
+		return tr("services.clients.action.copy_config")
+	case "client.action.start_model":
+		return tr("common.action.start_model")
+	}
+	if key != "" && hasLocalizedMessage(key) {
 		return tr(key)
 	}
-	name := clientDisplayName(cs)
 	switch cs.PrimaryAction.Kind {
 	case clientconnect.ActionWriteConfig:
 		if cs.Phase == clientconnect.PhaseNeedsUpdate {
@@ -122,7 +161,10 @@ func (s *viewState) clientPrimaryActionLabel(cs core.ClientStatus) string {
 		}
 		return trf("services.clients.action.configure", "client", name)
 	case clientconnect.ActionOpenURL:
-		return cmp.Or(trim(cs.PrimaryAction.Label), trf("services.clients.action.download", "client", name))
+		if cs.Phase == clientconnect.PhaseMissing {
+			return trf("services.clients.action.download", "client", name)
+		}
+		return cmp.Or(trim(cs.PrimaryAction.Label), trf("services.clients.action.open", "client", name))
 	case clientconnect.ActionLaunch:
 		return cmp.Or(trim(cs.PrimaryAction.Label), trf("services.clients.action.open", "client", name))
 	case clientconnect.ActionCopySnippet:
@@ -139,7 +181,7 @@ func (s *viewState) clientPrimaryActionLabel(cs core.ClientStatus) string {
 
 func (s *viewState) clientsConnectDialog() {
 	title := tr("services.clients.dialog.title")
-	studioDialogWidth(&s.clients.dialogOpen, design.DialogOptions{Label: title}, currentTheme().Space(144), func(panel ui.Element) {
+	studioDialogWidth(&s.clients.dialogOpen, design.DialogOptions{Label: title}, currentTheme().Space(156), func(panel ui.Element) {
 		panel.Key("clients-connect-dialog")
 		t := design.TokensOf()
 		g, routes := t.Space.Rel, s.gatewayStatusSnapshot().Routes
@@ -147,9 +189,7 @@ func (s *viewState) clientsConnectDialog() {
 
 		header := func() {
 			vStack(g.Tight, func() {
-				svcH(g.Tight, func() {
-					heading(title, 2).Style(svcGrow0)
-				}, func() {
+				svcH(g.Tight, func() { heading(title, 2).Style(svcGrow0) }, func() {
 					refreshIconButton(tr("services.clients.action.recheck"), s.clients.detecting).Key("clients-recheck").Disabled(s.clients.detecting || s.clients.applying).OnClick(s.act(s.recheckClients))
 				})
 				if len(s.clients.statuses) > 0 {
@@ -183,36 +223,70 @@ func (s *viewState) renderClientsPicker(selectedID string, routes []core.Gateway
 	g, in, c := t.Space.Rel, t.Space.Inset, t.Color
 	selNorm := clientconnect.NormalizeID(selectedID)
 
-	horizontalFadeStrip("clients-picker-strip", fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
-		ui.Row().Key("clients-picker-row").Role(ui.RoleGroup).Label(tr("services.clients.picker.label")).Style(sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
-			for _, item := range s.clients.statuses {
-				cs := item
-				selected := clientconnect.NormalizeID(cs.ClientID) == selNorm
-				name := clientDisplayName(cs)
-				kind := clientStateKind(cs, routes)
-				dotColor := t.State.ForKind(kind)
-				fg := pick(selected, c.FgPrimary, c.FgSecondary)
+	ui.Row().Key("clients-picker-row").Role(ui.RoleGroup).Label(tr("services.clients.picker.label")).Style(
+		svcFill0, sy.Wrap(true), sy.Align(sy.Center), sy.Gap(g.Atomic),
+		sy.Padding(g.Atomic), sy.Background(c.Sunken), border1(c.BorderSubtle),
+		sy.Radius(t.Radius.Control+g.Atomic),
+	).Children(func() {
+		for _, item := range s.clients.statuses {
+			cs := item
+			selected := clientconnect.NormalizeID(cs.ClientID) == selNorm
+			name := clientDisplayName(cs)
+			kind := clientStateKind(cs, routes)
+			dotColor := pick(cs.Phase == clientconnect.PhaseMissing || kind == design.StateNeutral, c.BorderStrong, t.State.ForKind(kind))
+			fg := pick(selected, c.FgPrimary, c.FgSecondary)
 
-				pill := ui.ButtonBase().Key("client-tab-"+cs.ClientID).FocusRing(true).FocusRingOffset(-2).
-					Role(ui.RoleButton).AccessSelected(selected).Label(name).
-					Style(
-						svcNoShr, sy.Align(sy.Center), sy.Justify(sy.Center),
-						sy.MinHeight(t.Control.SM), sy.Padding(in.ControlY, in.NestedX),
-						sy.Radius(t.Radius.Control),
-						pick(selected, sy.Background(c.Surface), sy.Background(c.Sunken)),
-						border1(pick(selected, c.BorderStrong, c.BorderSubtle)),
-						styleIf(!selected, sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed))),
-					).OnClick(s.act(func() { s.selectClientID(cs.ClientID) }))
-				guardElementPress(pill)
-				pill.Children(func() {
-					hCenter(g.Atomic, func() {
-						renderClientBrandIcon(cs.ClientID, 15, fg)
-						ui.Text(name).Style(sy.FontSize(t.Type.Caption), sy.FontWeight(sy.Weight(pick(selected, 600, 500))), sy.TextColor(fg), svc1L)
-						colorDot(6, dotColor)
-					})
+			pill := ui.ButtonBase().Key("client-tab-"+cs.ClientID).FocusRing(true).FocusRingOffset(-2).
+				Role(ui.RoleButton).AccessSelected(selected).Label(name).
+				Style(
+					svcNoShr, sy.Align(sy.Center), sy.Justify(sy.Center),
+					sy.MinHeight(t.Control.SM), sy.Padding(in.ControlY, in.ControlCompact),
+					sy.Radius(t.Radius.Control),
+					pick(selected, sy.Background(c.Surface), sy.Background(sy.Transparent)),
+					border1(pick(selected, c.BorderDefault, sy.Transparent)),
+					styleIf(!selected, sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed))),
+				).OnClick(s.act(func() { s.selectClientID(cs.ClientID) }))
+			guardElementPress(pill)
+			pill.Children(func() {
+				hCenter(g.Atomic, func() {
+					renderClientBrandIcon(cs.ClientID, 14, fg)
+					ui.Text(name).Style(sy.FontSize(t.Type.Caption), sy.FontWeight(sy.Weight(pick(selected, 600, 500))), sy.TextColor(fg), svc1L)
+					colorDot(6, dotColor)
 				})
-			}
-		})
+			})
+		}
+	})
+}
+
+func (s *viewState) renderClientInfoCard(cs core.ClientStatus, cfgPath, cmd string) {
+	t := design.TokensOf()
+	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
+	ui.Column().Key("client-info-card-"+cs.ClientID).Style(
+		svcFill0, sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX),
+		sy.Radius(t.Radius.SM), sy.Background(c.Sunken), border1(c.BorderSubtle),
+	).Children(func() {
+		if cfgPath != "" {
+			pathLbl := tr("services.clients.config_path_label")
+			ui.Row().Key("client-cfg-path-row-"+cs.ClientID).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
+				ui.Text(pathLbl).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svcNoShr, svc1L)
+				pathEl := ui.Text(cfgPath).Style(svcGrow0, sy.FontSize(ty.Caption), sy.TextColor(c.FgPrimary), sy.Font("monospace"), svcTNum, svc1L).TruncateMiddle().Selectable()
+				design.Tooltip(pathEl, cfgPath)
+				clientCopyIconBtn("client-copy-path-"+cs.ClientID, tr("common.copy")+" "+pathLbl, s.svcCp(cfgPath, "services.clients.toast.path_copied"))
+			})
+		}
+		if cfgPath != "" && cmd != "" {
+			ui.Box().Style(svcFill0, sy.Height(1), sy.Background(c.BorderSubtle))
+		}
+		if cmd != "" {
+			cmdLbl := tr("services.clients.command_label")
+			ui.Column().Key("client-cmd-row-"+cs.ClientID).Style(svcFill0, sy.Gap(g.Atomic)).Children(func() {
+				ui.Row().Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
+					ui.Text(cmdLbl).Style(svcGrow0, sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
+					clientCopyIconBtn("client-copy-cmd-"+cs.ClientID, tr("common.copy")+" "+cmdLbl, s.svcCp(cmd, "services.clients.toast.command_copied"))
+				})
+				ui.Text(cmd).Style(svcFill0, sy.FontSize(ty.Caption), sy.LineHeight(1.45), sy.TextColor(c.FgPrimary), sy.Font("monospace"), svcTNum).Selectable()
+			})
+		}
 	})
 }
 
@@ -222,23 +296,15 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, routes []core.G
 	name := clientDisplayName(cs)
 	kind := clientStateKind(cs, routes)
 	badgeText := tr(clientPhaseBadgeKey(cs, routes))
+	ver := formatClientVersion(cs.ClientID, cs.Version)
 
-	// Detail header: client icon, name + version pill, phase status badge.
-	svcH(g.Group, func() {
-		brandIconBox(32, t.Radius.SM, func() {
-			renderClientBrandIcon(cs.ClientID, 20, c.FgPrimary)
-		})
-	}, func() {
-		vGrow(g.Atomic, func() {
-			hWrapCenter(g.Tight, func() {
-				heading(name, 3)
-				callIf(trim(cs.Version) != "", func() {
-					smBadge(trim(cs.Version), design.StateNeutral, badgeSoft)
-				})
-				smBadge(badgeText, kind, badgeSoft)
-			})
-		})
-	}).Key("client-detail-header-" + cs.ClientID)
+	// Detail header: bare brand icon, name, clean version pill, and phase status badge.
+	hWrapCenter(g.Tight, func() {
+		renderClientBrandIcon(cs.ClientID, 18, c.FgPrimary)
+		heading(name, 3)
+		callIf(ver != "", func() { smBadge(ver, design.StateNeutral, badgeSoft) })
+		smBadge(badgeText, kind, badgeSoft)
+	}).Key("client-detail-header-" + cs.ClientID).Style(svcFill0)
 
 	mst, isMagpie := magpieStatusFromClient(cs)
 	if isMagpie {
@@ -261,12 +327,10 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, routes []core.G
 				compactNotice(design.StateWarning, gwErr)
 			}
 		}
-		if trim(cs.ConfigPath) != "" {
-			pathKeyValueRow(tr("services.clients.config_path_label"), trim(cs.ConfigPath))
-		}
-		if cmd := trim(cs.CommandSnippet); cmd != "" && cs.Phase != clientconnect.PhaseMissing {
-			cpLbl := tr("common.copy")
-			s.serviceCopyRow("client-cmd-row-"+cs.ClientID, tr("services.clients.command_label"), cmd, "", "client-copy-cmd-"+cs.ClientID, cpLbl, cpLbl+" "+tr("services.clients.command_label"), ty.Body, c.FgSecondary, s.svcCp(cmd, "services.clients.toast.command_copied"))
+		cfgPath := trim(cs.ConfigPath)
+		cmd := pick(cs.Phase != clientconnect.PhaseMissing, trim(cs.CommandSnippet), "")
+		if cfgPath != "" || cmd != "" {
+			s.renderClientInfoCard(cs, cfgPath, cmd)
 		}
 	}
 
@@ -297,10 +361,22 @@ func (s *viewState) clientShowsAdvanced(cs core.ClientStatus, mst core.MagpieSta
 
 func (s *viewState) renderClientAdvanced(cs core.ClientStatus) {
 	t := design.TokensOf()
+	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 	gw := s.clientGatewayURL(cs)
-	ui.Column().Key("client-advanced-box-"+cs.ClientID).Style(svcFill0, sy.Gap(t.Space.Rel.Tight), sy.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
+	ui.Column().Key("client-advanced-box-"+cs.ClientID).Style(svcFill0, sy.Gap(g.Tight), sy.Padding(in.NestedY, 0)).Children(func() {
 		if gw != "" {
-			s.serviceCopyRow("client-gw-row-"+cs.ClientID, tr("services.clients.gateway_label"), gw, "", "client-copy-gw", tr("services.clients.action.copy_gateway"), "", t.Type.Body, t.Color.FgSecondary, s.svcCp(gw, "services.clients.toast.gateway_copied"))
+			ui.Row().Key("client-gw-row-"+cs.ClientID).Style(
+				svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight),
+				sy.Padding(in.NestedY, in.NestedX), sy.Radius(t.Radius.SM),
+				sy.Background(c.Sunken), border1(c.BorderSubtle),
+			).Children(func() {
+				vGrow(g.Atomic, func() {
+					ui.Text(tr("services.clients.gateway_label")).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
+					gwEl := ui.Text(gw).Style(svcFill0, sy.FontSize(ty.Caption), sy.TextColor(c.FgPrimary), sy.Font("monospace"), svcTNum, svc1L).TruncateMiddle().Selectable()
+					design.Tooltip(gwEl, gw)
+				})
+				clientCopyIconBtn("client-copy-gw", tr("services.clients.action.copy_gateway"), s.svcCp(gw, "services.clients.toast.gateway_copied"))
+			})
 		}
 		if snip := trim(cs.ConfigSnippet); snip != "" {
 			s.studioCodeBlock(studioCodeBlockOptions{
@@ -333,30 +409,22 @@ func (s *viewState) clientsDialogActions(cs core.ClientStatus, routes []core.Gat
 
 	switch act.Kind {
 	case clientconnect.ActionWriteConfig:
-		primaryActionButton(label, s.clients.applying).Key("clients-primary").Disabled(s.clients.applying || s.clients.detecting).OnClick(s.act(func() {
-			s.applyClientConnect(cs.ClientID)
-		}))
+		primaryActionButton(label, s.clients.applying).Key("clients-primary").Disabled(s.clients.applying || s.clients.detecting).OnClick(s.act(func() { s.applyClientConnect(cs.ClientID) }))
 	case clientconnect.ActionOpenURL:
 		rawURL := trim(act.URL)
 		if rawURL == "" {
 			return
 		}
 		if strings.HasPrefix(strings.ToLower(rawURL), "https://") {
-			trailingIconButton(design.ButtonPrimary, label, remixicon.ArrowUpRight).Key("clients-primary").OnClick(func() {
-				s.openClientURL(cs, rawURL)
-			})
+			trailingIconButton(design.ButtonPrimary, label, remixicon.ArrowUpRight).Key("clients-primary").OnClick(func() { s.openClientURL(cs, rawURL) })
 		} else {
-			leadingIconButton(design.ButtonPrimary, clientActionIcon(cs.ClientID), label).Key("clients-primary").OnClick(func() {
-				s.openClientURL(cs, rawURL)
-			})
+			leadingIconButton(design.ButtonPrimary, clientActionIcon(cs.ClientID), label).Key("clients-primary").OnClick(func() { s.openClientURL(cs, rawURL) })
 		}
 	case clientconnect.ActionLaunch:
 		if len(act.LaunchCommand) == 0 {
 			return
 		}
-		leadingIconButton(design.ButtonPrimary, clientActionIcon(cs.ClientID), label).Key("clients-primary").OnClick(func() {
-			s.launchClient(cs, act.LaunchCommand)
-		})
+		leadingIconButton(design.ButtonPrimary, clientActionIcon(cs.ClientID), label).Key("clients-primary").OnClick(func() { s.launchClient(cs, act.LaunchCommand) })
 	case clientconnect.ActionCopySnippet:
 		snip := cmp.Or(trim(act.Snippet), trim(cs.CommandSnippet), trim(cs.ConfigSnippet))
 		if snip == "" {
