@@ -280,8 +280,13 @@ func buildAgentBenchShareCard(loc string, task *agentTask, hw string) shareCardS
 		}
 	}
 
+	primarySeen := 0
 	for _, trRec := range task.turns {
-		if trRec.Role != proxy.TurnRolePrimary || trRec.PromptTokens == nil || *trRec.PromptTokens <= 0 {
+		if trRec.Role != proxy.TurnRolePrimary {
+			continue
+		}
+		primarySeen++
+		if trRec.PromptTokens == nil || *trRec.PromptTokens <= 0 {
 			continue
 		}
 		var decPtr *float64
@@ -290,6 +295,7 @@ func buildAgentBenchShareCard(loc string, task *agentTask, hw string) shareCardS
 		} else {
 			decPtr = scNum(trRec.ClientDecodeTPS, 1)
 		}
+		isCold := pick(trRec.PrimaryIndex > 0, trRec.PrimaryIndex == 1, primarySeen == 1)
 		ag.Turns = append(ag.Turns, shareCardAgentTurn{
 			TurnIndex:      trRec.TurnIndex,
 			PromptTokens:   *trRec.PromptTokens,
@@ -297,7 +303,7 @@ func buildAgentBenchShareCard(loc string, task *agentTask, hw string) shareCardS
 			TTFTMS:         scNum(trRec.TTFTMS, 1),
 			DecodeTPS:      decPtr,
 			ToolCallsCount: trRec.ToolCallsCount,
-			IsCold:         len(ag.Turns) == 0,
+			IsCold:         isCold,
 		})
 	}
 	if ag.PrimaryTurns == 0 && len(ag.Turns) > 0 {
@@ -664,6 +670,7 @@ func renderAgentTurnsTrajectory(pal shareCardPalette, a *shareCardAgentSpec, loc
 	show128K := scaleMax >= 131072
 	cachedColor := pal.accent.Mix(pal.bg, 0.50)
 	prefillColor := pal.accent
+	unknownColor := pal.faint.Mix(pal.bg, 0.25)
 
 	countTxt := pick(len(sampled) < len(a.Turns), tlf("share_card.agent.section.turns_sampled", "shown", len(sampled), "total", len(a.Turns)), tlf("share_card.agent.section.turns_count", "count", len(a.Turns)))
 
@@ -767,11 +774,15 @@ func renderAgentTurnsTrajectory(pal shareCardPalette, a *shareCardAgentSpec, loc
 				}
 				cachedW := trackW * scF(float64(cachedTok)/float64(scaleMax))
 				p.Clip(totalR, 4, func() {
-					p.Fill(totalR, prefillColor, 0)
-					if cachedW > 0.5 {
-						p.Fill(scRect(trackX, barY, min(totalW, cachedW), barH), cachedColor, 0)
-						if totalW-cachedW >= 2 {
-							p.Line(trackX+cachedW, barY, trackX+cachedW, barY+barH, 1, pal.bg.Alpha(0.75))
+					if tr.CachedTokens == nil {
+						p.Fill(totalR, unknownColor, 0)
+					} else {
+						p.Fill(totalR, prefillColor, 0)
+						if cachedW > 0.5 {
+							p.Fill(scRect(trackX, barY, min(totalW, cachedW), barH), cachedColor, 0)
+							if totalW-cachedW >= 2 {
+								p.Line(trackX+cachedW, barY, trackX+cachedW, barY+barH, 1, pal.bg.Alpha(0.75))
+							}
 						}
 					}
 				})

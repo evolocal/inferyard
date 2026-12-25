@@ -277,4 +277,30 @@ func TestAgentShareCardVariantsAndControlsHeadless(t *testing.T) {
 	rlClickSettle(t, tt, tr("share_card.dialog.copy"))
 	rlClickSettle(t, tt, tr("share_card.dialog.save"))
 	t3Assert(t, len(sink.copied) == 1 && len(sink.saved) == 1 && strings.HasSuffix(sink.saved[0], "-dima.png"), "export sink copied=%d saved=%v", len(sink.copied), sink.saved)
+
+	// Verify R1-B1: unknown cache (CachedTokens == nil) paints distinctly from measured 0% cache hit.
+	makeCacheImg := func(cached *int64) []byte {
+		task := sampleAgentBenchTask("dima", proxy.ProtocolModeNativeChat, 3, nil)
+		task.turns[1].CachedTokens = cached
+		task.turns[2].CachedTokens = ptr(int64(0))
+		spec := buildAgentBenchShareCard(l10n.LanguageZhHans, task, "Apple M4 Max · 64 GB")
+		b, _, err := renderShareCardPNG(spec, shownOpts)
+		t3Assert(t, err == nil && len(b) > 0, "cache variant render: %v", err)
+		return b
+	}
+	t3Assert(t, !bytes.Equal(makeCacheImg(nil), makeCacheImg(ptr(int64(0)))), "nil CachedTokens must render distinctly from measured 0 cached tokens")
+
+	// Verify R1-B2: missing usage on primary turn #1 must not mislabel primary turn #2 as Cold,
+	// while an auxiliary turn before primary #1 still marks primary #1 as Cold.
+	missingFirstTask := sampleAgentBenchTask("codex", proxy.ProtocolModeResponsesToChatBridge, 3, nil)
+	missingFirstTask.turns[0].PromptTokens, missingFirstTask.turns[0].CachedTokens = nil, nil
+	missingSpec := buildAgentBenchShareCard(l10n.LanguageZhHans, missingFirstTask, "Apple M4 Max · 64 GB")
+	t3Assert(t, missingSpec.Agent != nil && len(missingSpec.Agent.Turns) == 2 && !missingSpec.Agent.Turns[0].IsCold && !missingSpec.Agent.Turns[1].IsCold, "mislabeled warm turn as cold: %+v", missingSpec.Agent.Turns)
+
+	auxFirstTask := sampleAgentBenchTask("dima", proxy.ProtocolModeNativeChat, 2, nil)
+	auxFirstTask.turns = append([]proxy.TurnRecord{{TurnIndex: 1, Role: proxy.TurnRoleAuxiliary, PromptTokens: ptr(int64(800))}}, auxFirstTask.turns...)
+	auxFirstTask.turns[1].TurnIndex, auxFirstTask.turns[1].PrimaryIndex = 2, 1
+	auxFirstTask.turns[2].TurnIndex, auxFirstTask.turns[2].PrimaryIndex = 3, 2
+	auxSpec := buildAgentBenchShareCard(l10n.LanguageZhHans, auxFirstTask, "Apple M4 Max · 64 GB")
+	t3Assert(t, auxSpec.Agent != nil && len(auxSpec.Agent.Turns) == 2 && auxSpec.Agent.Turns[0].IsCold && auxSpec.Agent.Turns[0].TurnIndex == 2 && !auxSpec.Agent.Turns[1].IsCold, "auxiliary prefix cold turn mismatch: %+v", auxSpec.Agent.Turns)
 }
