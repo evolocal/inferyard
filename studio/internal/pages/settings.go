@@ -206,13 +206,16 @@ func deviceHardwareSpecGrid(hw deviceObject) {
 						aria := trf("device.row.aria_label", "label", item.label, "value", item.value)
 						hasHintIcon := item.iconHint != "" && item.icon != nil
 						ui.Column().Style(style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), styleIf(cell.span > 1 && cols > 1, style.ColumnSpan(cell.span))).Children(func() {
+							lblMinH := shellLabelLineHeight()
 							if hasHintIcon {
 								hRow(t.Space.Rel.Atomic, func() {
 									centeredSlot(12, 12, func() { renderBrandHardwareIcon(item.iconHint, 12, remixicon.Cpu, t.Color.FgTertiary) })
 									tipTrunc(txtOf(item.label, lblSize, t.Color.FgTertiary, style.FontWeight(500), singleMin0, style.Grow(1)), item.label, lblSize, false)
-								}).Style(style.MinWidth(0))
+								}).Style(style.MinWidth(0), style.MinHeight(lblMinH))
 							} else {
-								tipTrunc(txtOf(item.label, lblSize, t.Color.FgTertiary, style.FontWeight(500), singleMin0), item.label, lblSize, false)
+								hRow(0, func() {
+									tipTrunc(txtOf(item.label, lblSize, t.Color.FgTertiary, style.FontWeight(500), singleMin0), item.label, lblSize, false)
+								}).Style(style.MinWidth(0), style.MinHeight(lblMinH))
 							}
 							bodyTxt(item.value, t.Color.FgPrimary, style.FontWeight(500), style.FontFeatures("tnum"), style.MinWidth(0)).Selectable().Label(aria)
 						})

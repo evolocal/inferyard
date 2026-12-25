@@ -1263,6 +1263,9 @@ func (s *viewState) sidebarStatusRow(sp sidebarStatusSpec) {
 	emitIf(!isOpen, func() { design.Tooltip(anchor, tip) })
 	emitIf(sp.open != nil && sp.pop != nil, func() {
 		width := cmp.Or(sp.popWidth, theme.Space(78))
+		if winW := currentWindowSize().Width; winW > 0 {
+			width = min(width, max(float32(220), winW-t.Space.Rel.Chapter))
+		}
 		studioPopover(anchor, sp.open, popoverMotion{kind: design.MotionSubmenu, width: width}, func(panel ui.Element) {
 			panel.Style(style.Margin(0, 0, 0, t.Space.Rel.Group), style.Width(width), maxFill).Label(trf("shell.header.status_panel_label", "label", aria))
 			popoverBody(panel, func() { sp.pop(func() { *sp.open = false; notifyActiveView() }) })
