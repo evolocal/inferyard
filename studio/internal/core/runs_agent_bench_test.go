@@ -203,6 +203,9 @@ func TestAgentBenchValidationPersistenceAndHistory(t *testing.T) {
 	}}
 	rawDisk, _ := json.Marshal(diskTask)
 	mustWriteFile(t, filepath.Join(ws, "logs", "agent-bench-tasks", "disk-agent-2.json"), rawDisk, 0o600)
+	// Sidecar *.result.json files in logs/agent-bench-tasks must be ignored as task records.
+	rawSidecar, _ := json.Marshal(sampleReadableAgentResult("disk-agent-2", agentbench.Tier128K))
+	mustWriteFile(t, filepath.Join(ws, "logs", "agent-bench-tasks", "disk-agent-2.result.json"), rawSidecar, 0o600)
 
 	hist, apiErr := s.AgentBenchHistory()
 	if apiErr != nil || len(hist) != 2 || hist[0].TaskId != "db-agent-1" || hist[1].TaskId != "disk-agent-2" {

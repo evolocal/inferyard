@@ -366,18 +366,24 @@ def write_studio_settings(
 
 
 def _matching_pids(needle: str) -> list[int]:
-    proc = subprocess.run(["ps", "-ax", "-o", "pid=,command="], capture_output=True, text=True, check=False)
-    self_pid = os.getpid()
-    pids: list[int] = []
+    proc = subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,command="], capture_output=True, text=True, check=False)
+    rows: list[tuple[int, str]] = []
+    ppid_by_pid: dict[int, int] = {}
     for line in proc.stdout.splitlines():
-        parts = line.strip().split(None, 1)
-        if len(parts) == 2 and needle in parts[1]:
-            try:
-                if (pid := int(parts[0])) != self_pid:
-                    pids.append(pid)
-            except ValueError:
-                continue
-    return pids
+        parts = line.strip().split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            pid, ppid = int(parts[0]), int(parts[1])
+            ppid_by_pid[pid] = ppid
+            rows.append((pid, parts[2]))
+    excluded: set[int] = set()
+    cur = os.getpid()
+    while cur > 1 and cur not in excluded:
+        excluded.add(cur)
+        nxt = ppid_by_pid.get(cur)
+        if nxt is None or nxt <= 1:
+            break
+        cur = nxt
+    return [pid for pid, cmd in rows if pid not in excluded and needle in cmd]
 
 
 def terminate_workspace_processes(workspace: Path, *, force_after: float = 0.0) -> None:

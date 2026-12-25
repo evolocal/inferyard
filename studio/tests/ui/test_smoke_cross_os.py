@@ -141,7 +141,16 @@ class TestSmokeCrossOS(unittest.TestCase):
         self.assertTrue(tree.found and "测评" in tree.texts)
         with tempfile.TemporaryDirectory() as tmp:
             rd = Path(tmp).resolve()
-            self.assertEqual(smoke_linux_atspi.parse_ps_leftovers(f"  100 init\n 31337 /opt/studio\n 31338 {rd}/d\n", 31337, rd, self_pid=100), (31337, 31338))
+            ps_out = (
+                f"   50     1 bash -c 'python3 smoke_linux_atspi.py --out-dir {rd}'\n"
+                f"  100    50 python3 smoke_linux_atspi.py --out-dir {rd}\n"
+                f"31337   100 /opt/studio\n"
+                f"31338 31337 {rd}/d\n"
+            )
+            self.assertEqual(
+                smoke_linux_atspi.parse_ps_leftovers(ps_out, 31337, rd, self_pid=100),
+                (31337, 31338),
+            )
 
         for label, items, has_atspi, want_rc, want_mode, want_leaked in (
             ("pass", ["总览", "测评"], True, smoke_common.EXIT_PASS, "atspi", []),
