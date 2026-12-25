@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -183,7 +184,7 @@ func TestLaunchInTerminalCrossPlatformAndQuoting(t *testing.T) {
 		t.Fatal("stale launch-*.command was not cleaned up")
 	}
 	info, err := os.Stat(openedScript)
-	if err != nil || info.Mode().Perm() != 0o700 || !strings.HasSuffix(openedScript, ".command") {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) || !strings.HasSuffix(openedScript, ".command") {
 		t.Fatalf("darwin script metadata unexpected: path=%q info=%+v err=%v", openedScript, info, err)
 	}
 	body, _ := os.ReadFile(openedScript)

@@ -4,10 +4,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
+
+type stubModeFileInfo struct {
+	os.FileInfo
+	mode os.FileMode
+}
+
+func (f stubModeFileInfo) Mode() os.FileMode { return f.mode }
 
 func TestResolveClientBinaryFallbackAndVersionedDirs(t *testing.T) {
 	home := t.TempDir()
@@ -33,20 +39,35 @@ func TestResolveClientBinaryFallbackAndVersionedDirs(t *testing.T) {
 		}
 	}
 
+	// Simulate POSIX executable bits explicitly so darwin lookup is tested deterministically on Windows too.
+	posixModes := map[string]os.FileMode{
+		nonExec: 0o644,
+		oldBin:  0o755,
+		newBin:  0o755,
+	}
 	deps := binaryLookupDeps{
 		goos:        "darwin",
 		lookPath:    func(string) (string, error) { return "", exec.ErrNotFound },
 		userHomeDir: func() (string, error) { return home, nil },
 		getenv:      func(string) string { return "" },
-		stat:        os.Stat,
-		readDir:     os.ReadDir,
+		stat: func(path string) (os.FileInfo, error) {
+			info, err := os.Stat(path)
+			if err != nil {
+				return nil, err
+			}
+			if mode, ok := posixModes[path]; ok {
+				return stubModeFileInfo{FileInfo: info, mode: mode}, nil
+			}
+			return info, nil
+		},
+		readDir: os.ReadDir,
 	}
 
 	got, err := resolveClientBinaryWithDeps("dima", deps)
 	if err != nil {
 		t.Fatalf("resolveClientBinaryWithDeps(dima) failed: %v", err)
 	}
-	if runtime.GOOS != "windows" && got != newBin {
+	if got != newBin {
 		t.Fatalf("got %q, want newest versioned bin %q", got, newBin)
 	}
 

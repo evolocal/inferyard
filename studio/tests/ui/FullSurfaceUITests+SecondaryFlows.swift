@@ -503,9 +503,12 @@ extension FullSurfaceUITests {
         }
         _ = selectSegment("大", reveal: true, timeout: 10)
         _ = selectSegment("小", reveal: true, timeout: 10)
+
+        selectTab("下载与网络", timeout: 10)
         _ = selectSegment("Hugging Face", reveal: true, timeout: 10)
         _ = selectSegment("ModelScope", reveal: true, timeout: 10)
 
+        selectTab("桌面与后台", timeout: 10)
         let trayPred = NSPredicate(format: "title == %@ OR label == %@", "最小化到系统托盘", "最小化到系统托盘")
         let traySwitch = app.switches.matching(trayPred).firstMatch
         let trayBox = app.checkBoxes.matching(trayPred).firstMatch
@@ -514,6 +517,7 @@ extension FullSurfaceUITests {
             toggleCheckbox("最小化到系统托盘", timeout: 8)
         }
 
+        selectTab("工作区", timeout: 10)
         if let wsField = optionalInputField(labeled: "工作区目录", timeout: 10) {
             revealIfNeeded(wsField)
             wsField.click()
@@ -526,6 +530,7 @@ extension FullSurfaceUITests {
             navigateSidebar("设置")
         }
 
+        selectTab("桌面与后台", timeout: 10)
         if !clickOptionalButton("查看更新", timeout: 5) && !clickOptionalButton("重启更新", timeout: 5) {
             click("检查更新", timeout: 15)
         }

@@ -193,6 +193,7 @@ final class EnginesRealUITests: StudioUITestCase {
     private func cleanWorkspaceArtifactsFromSettings() {
         click("设置", timeout: 15)
         expectTab("通用", timeout: 10)
+        selectTab("工作区", timeout: 10)
         click("清理测评产物", timeout: 15)
         click("确认清理", timeout: 15)
         expectText("已清理工作区测评产物", timeout: 15)

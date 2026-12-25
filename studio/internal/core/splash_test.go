@@ -14,6 +14,10 @@ import (
 
 func TestSplashCatalogEntryAndHardwareGating(t *testing.T) {
 	t.Cleanup(SetTestHostDarwinHardware(func() (string, string) { return "26.4", "Apple M3 Max" }))
+	_, splashRel, ok := enginecatalog.Embedded().Track("splash")
+	if !ok || splashRel.Version == "" {
+		t.Fatalf("expected embedded verified splash release, got ok=%v rel=%+v", ok, splashRel)
+	}
 
 	entry, ok := CatalogEntryByID("engine-splash-macos-arm64")
 	if !ok {
@@ -22,8 +26,9 @@ func TestSplashCatalogEntryAndHardwareGating(t *testing.T) {
 	if entry.Family != "splash" || !entry.Downloadable() || entry.Reason != "" {
 		t.Fatalf("expected Splash entry downloadable on M3/macOS 26.4, got %+v", entry)
 	}
-	if !strings.Contains(entry.URL, "/incoai/splash/releases/download/1.9.1/splash-1.9.1-arm64-macos26.tar.gz") {
-		t.Fatalf("unexpected Splash catalog URL: %q", entry.URL)
+	wantSubstr := "/incoai/splash/releases/download/" + splashRel.Version + "/splash-" + splashRel.Version + "-arm64-macos26.tar.gz"
+	if !strings.Contains(entry.URL, wantSubstr) {
+		t.Fatalf("unexpected Splash catalog URL: %q (want substring %q)", entry.URL, wantSubstr)
 	}
 
 	fam, ok := DefaultEngineCatalog().FamilyByID("splash")
@@ -44,8 +49,8 @@ func TestSplashCatalogEntryAndHardwareGating(t *testing.T) {
 	// Verified feed mapping includes splash track.
 	rem := verifiedCatalogToRemoteReleases(enginecatalog.Embedded(), "darwin/arm64", "", time.Now().UTC())
 	spRem, ok := rem["splash"]
-	if !ok || spRem.Family != "splash" || spRem.Version != "1.9.1" || len(spRem.Assets) == 0 {
-		t.Fatalf("unexpected verifiedCatalogToRemoteReleases splash entry: %+v ok=%v", spRem, ok)
+	if !ok || spRem.Family != "splash" || spRem.Version != splashRel.Version || len(spRem.Assets) == 0 {
+		t.Fatalf("unexpected verifiedCatalogToRemoteReleases splash entry: %+v ok=%v (want version %q)", spRem, ok, splashRel.Version)
 	}
 
 	// Hardware gating: Apple M2 rejected even on macOS 26.4.
@@ -150,10 +155,14 @@ func TestSplashVersionExtractionUpdateEvalAndDiscovery(t *testing.T) {
 	}
 
 	// 3. managedBinaryReceipt infers family=splash from incoai/splash URL.
-	spURL := "https://github.com/incoai/splash/releases/download/1.9.1/splash-1.9.1-arm64-macos26.tar.gz"
+	_, splashRel, ok := enginecatalog.Embedded().Track("splash")
+	if !ok || splashRel.Version == "" || len(splashRel.Builds) == 0 || len(splashRel.Builds[0].Artifacts) == 0 {
+		t.Fatalf("expected embedded verified splash artifact, got ok=%v rel=%+v", ok, splashRel)
+	}
+	spURL := splashRel.Builds[0].Artifacts[0].URL
 	rec := managedBinaryReceipt(spURL)
-	if rec.Family != "splash" || rec.Version != "1.9.1" || rec.BuildID != "engine-splash-macos-arm64" {
-		t.Fatalf("unexpected managedBinaryReceipt for Splash: %+v", rec)
+	if rec.Family != "splash" || rec.Version != splashRel.Version || rec.BuildID != "engine-splash-macos-arm64" {
+		t.Fatalf("unexpected managedBinaryReceipt for Splash: %+v (want version %q)", rec, splashRel.Version)
 	}
 
 	// 4. evaluateEngineUpdates returns EngineUpdateActionDownload for managed Splash and brew upgrade hint for Homebrew Splash.

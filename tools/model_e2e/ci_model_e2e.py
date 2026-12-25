@@ -255,7 +255,12 @@ def assert_scoring(document: StudioDocument, smoke_cases: int) -> dict[str, int]
     if quality["numerator"] != states.count("pass"):
         raise SystemExit(f"dashboard numerator {quality['numerator']} != pass count {states.count('pass')}")
     if svg["requests"][0]["quality"] != "not_applicable":
-        raise SystemExit("svg run lost its not_applicable score")
+        req0 = svg["requests"][0]
+        stop_reason = svg.get("summary", {}).get("stop_reason") if isinstance(svg, dict) else None
+        raise SystemExit(
+            f"svg run lost its not_applicable score: state={req0.get('state')!r} "
+            f"quality={req0.get('quality')!r} stop_reason={stop_reason!r}"
+        )
     if len(document["runs"]) != 2:
         raise SystemExit("Studio document must hold exactly the two measured runs")
     return {"pass": states.count("pass"), "fail": states.count("fail"), "denominator": quality["denominator"]}
