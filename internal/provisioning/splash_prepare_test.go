@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"inferyard/internal/enginecatalog"
 )
 
 func TestPrepareEngineSplashArchiveGeneratesWrapperAndReceipts(t *testing.T) {
@@ -128,6 +130,10 @@ func TestPrepareEngineSplashArchiveGeneratesWrapperAndReceipts(t *testing.T) {
 }
 
 func TestResolveAutoInstallEngineSplash(t *testing.T) {
+	_, splashRel, ok := enginecatalog.Embedded().Track("splash")
+	if !ok || splashRel.Version == "" {
+		t.Fatalf("expected embedded verified splash release, got ok=%v rel=%+v", ok, splashRel)
+	}
 	// GGUF + directory both resolve to engine-splash-macos-arm64 on Apple M3+ darwin/arm64.
 	for _, format := range []string{"gguf", "directory"} {
 		got := ResolveAutoInstallEngine(AutoEngineResolveRequest{
@@ -138,8 +144,8 @@ func TestResolveAutoInstallEngineSplash(t *testing.T) {
 			GPUName:         "Apple M4 Max",
 		})
 		if got.Family != "splash" || got.Build.InstallMode != AutoEngineInstallDirect ||
-			got.Build.BuildID != "engine-splash-macos-arm64" || got.Build.Version != "1.9.1" {
-			t.Fatalf("ResolveAutoInstallEngine(splash, %s) = %+v", format, got)
+			got.Build.BuildID != "engine-splash-macos-arm64" || got.Build.Version != splashRel.Version {
+			t.Fatalf("ResolveAutoInstallEngine(splash, %s) = %+v (want version %q)", format, got, splashRel.Version)
 		}
 	}
 

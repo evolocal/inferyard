@@ -39,6 +39,7 @@ final class ReleaseUITests: StudioUITestCase {
         openAndEscapePairingDialog()
 
         click("设置")
+        selectTab("工作区", timeout: 10)
         expectText("工作区目录")
         guard let workspace = ProcessInfo.processInfo.environment["INFERYARD_RELEASE_WORKSPACE"], !workspace.isEmpty else {
             XCTFail("Missing INFERYARD_RELEASE_WORKSPACE")
@@ -105,7 +106,7 @@ final class ReleaseUITests: StudioUITestCase {
     }
 
     private func verifyAppearanceLiveLanguageAndAbout() {
-        expectTab("通用")
+        selectTab("通用", timeout: 10)
         let darkSeg = selectSegment("深色", in: contentScrollView, reveal: true)
         wait("Dark theme segment becomes selected", timeout: 5) {
             darkSeg.isSelected || String(describing: darkSeg.value ?? "") == "1"

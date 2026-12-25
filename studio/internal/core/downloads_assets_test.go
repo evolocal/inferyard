@@ -183,6 +183,9 @@ func TestAssetDeleteSafetyAndPolystrataGuards(t *testing.T) {
 
 	// Managed model inspect & delete removes file cleanly.
 	s := newTestService(t, ws)
+	// Wait for the initial background refresh spawned by New() to settle before
+	// seeding the synthetic asset scan so it cannot overwrite s.assets.Parsed.
+	pollUntilCond(t, 5*time.Second, func() bool { return !s.Assets().AssetsRefreshing })
 	ggufDir := filepath.Join(modelsDir, "clean-model")
 	ggufPath := filepath.Join(ggufDir, "tiny.gguf")
 	mustWriteFile(t, ggufPath, []byte("GGUFDATA"), 0o600)
