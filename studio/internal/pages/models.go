@@ -283,31 +283,40 @@ func (s *viewState) sidebarHardwareRow() {
 	}
 	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-hardware-status", label: sum, ariaLabel: tr("library.hw.title") + " · " + sum,
-		dot: hasErr || kind == mdlSW, kind: kind, highlight: hasErr, progress: -1, popWidth: currentTheme().Space(96), open: &s.libraryHwExpanded, leadingWith: lead,
+		dot: hasErr || kind == mdlSW, kind: kind, highlight: hasErr, progress: -1, popWidth: currentTheme().Space(120), open: &s.libraryHwExpanded, leadingWith: lead,
 		pop: func(close func()) {
-			verticalFadeScrollBleed("library-hw-popover-scroll", 420, tr("library.hw.title"), t.Card.Padding, func() {
-				goSet, refB := s.withNotify(s.openGeneralSettings), func(k string) func() { return func() { s.libraryDeviceRefreshButton(tr(k)) } }
-				actP := func(rk, sk string) func() { return mdlDo(refB(rk), func() { button(tr(sk)).OnClick(goSet) }) }
+			goSet, refB := s.withNotify(s.openGeneralSettings), func(k string) func() { return func() { s.libraryDeviceRefreshButton(tr(k)) } }
+			actP := func(rk, sk string) func() { return mdlDo(refB(rk), func() { button(tr(sk)).OnClick(goSet) }) }
+			inlineBadge := len(badges) == 1 && badges[0].a == ""
+			bodyMaxH := float32(560)
+			if winH := currentWindowSize().Height; winH > 0 {
+				bodyMaxH = max(float32(220), min(float32(620), winH-180))
+			}
+			mdlFillCol(g.Group, func() {
 				mdlFillCol(g.Tight, func() {
 					fillRow(g.Tight, func() {
-						renderBrandHardwareIcon(hwHint, 15, remixicon.Cpu, mdlStateCol(mdlSA))
-						truncTextMiddle(sum, ty.Body, 700, c.FgPrimary, true).Style(mdlGrow1)
+						hCenter(g.Tight, func() {
+							renderBrandHardwareIcon(hwHint, 15, remixicon.Cpu, mdlStateCol(mdlSA))
+							truncTextMiddle(sum, ty.Body, 700, c.FgPrimary, true).Style(sy.Shrink(1))
+							mdlWhen(inlineBadge, func() { mdlBadge(badges[0].k, badges[0].d, badgeSoft) })
+						}).Style(mdlGrow1)
 						mdlWhen(!isRem, refB("device.action.refresh"))
 					})
-					hWrap(g.Atomic, func() {
-						for _, b := range badges {
-							mdlBadge(b.k, b.d, badgeSoft)
-							mdlWhen(b.a != "", func() { ghostButton(tr(b.a)).OnClick(s.withNotify(func() { s.navigateTo(b.p, ""); close() })) })
-						}
-					}).Key("library-hw-badges").Style(mdlMin0, sy.MinHeight(t.Control.MD))
-					mdlFillCol(g.Tight, func() {
+					mdlWhen(!inlineBadge && len(badges) > 0, func() {
+						hWrap(g.Atomic, func() {
+							for _, b := range badges {
+								mdlBadge(b.k, b.d, badgeSoft)
+								mdlWhen(b.a != "", func() { ghostButton(tr(b.a)).OnClick(s.withNotify(func() { s.navigateTo(b.p, ""); close() })) })
+							}
+						}).Key("library-hw-badges").Style(mdlMin0)
+					})
+				}).Key("library-hw-header")
+				cardDivider()
+				verticalFadeScrollBleed("library-hw-popover-scroll", bodyMaxH, tr("library.hw.title"), t.Card.Padding, func() {
+					mdlFillCol(g.Group, func() {
 						if hw := pick(isRem, nodeHardware(snap), snap.object("hardware")); snap != nil && parseErr == nil && (!isRem || len(hw) > 0) {
 							s.renderProcessInterferenceNotice(pick(isRem, "sidebar-hw-interference-remote", "sidebar-hw-interference-local"), true, snap, sidebarInterferenceMaxShown, false)
-							if specs := collectDeviceHardwareSpecs(hw, true); len(specs) > 0 {
-								factGridWell(mdlMap(specs, func(p hardwareSpecItem) factGridItem {
-									return factGridItem{Label: p.label, Value: p.value, Leading: p.icon}
-								}), factGridOptions{MaxCols: 2, MinColWidth: 140})
-							}
+							deviceHardwareSpecGrid(hw)
 						}
 						if !isRem {
 							errorRecoveryBanner(pick(s.suppressOutdatedCLIError(s.device.LastError), (*mdlErr)(nil), s.device.LastError), actP("common.retry", "common.action.go_settings"))
@@ -315,9 +324,9 @@ func (s *viewState) sidebarHardwareRow() {
 								noticeBanner(noticeBannerOptions{Kind: mdlSD, Message: tr("device.error.unreadable_snapshot"), Actions: actP("device.action.recollect", "device.action.check_settings")})
 							}, mdlFn(snap == nil && s.device.LastError == nil && !s.device.Refreshing, func() { secondaryCaption(tr("library.hw.summary_uncollected")) }))
 						}
-					}).Key("library-hw-details").Style(sy.MinHeight(180), sizeHeightTransition())
-				}).Key("library-hw-popover")
-			})
+					}).Key("library-hw-details").Style(sizeHeightTransition())
+				})
+			}).Key("library-hw-popover")
 		},
 	})
 }

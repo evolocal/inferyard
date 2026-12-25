@@ -412,7 +412,7 @@ func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, 
 				})
 			}))
 		})
-	}, maxFill, style.MinWidth(0), style.Padding(t.Space.Inset.MicroY, pick(canClose, t.Space.Inset.MicroY, t.Space.Inset.MicroX), t.Space.Inset.MicroY, t.Space.Inset.MicroX),
+	}, maxFill, style.MinWidth(0), style.MinHeight(16+t.Space.Inset.MicroY*2+2), style.Padding(t.Space.Inset.MicroY, pick(canClose, t.Space.Inset.MicroY, t.Space.Inset.MicroX), t.Space.Inset.MicroY, t.Space.Inset.MicroX),
 		style.Radius(t.Radius.SM), style.Background(pick(theme.Dark, t.Color.Elevated, t.Color.Surface)), border1(t.Color.BorderSubtle)).Label(tip)
 	design.Tooltip(chip, tip)
 }

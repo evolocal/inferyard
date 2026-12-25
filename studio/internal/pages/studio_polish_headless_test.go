@@ -11,6 +11,7 @@ import (
 	"inferyard/internal/platforms"
 	"inferyard/internal/tuning"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	sidebar "inferyard/studio/internal/design/shell"
 	"inferyard/studio/internal/l10n"
 	"inferyard/studio/internal/remote"
@@ -463,5 +464,237 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		advanceSettle(tt, time.Second)
 		t1Must(t, s.nodes.tunnelsOpen, "clicking tunnel footer button should open Port Tunnels popover")
 		requireTexts(t, tt, tr("nodes.tunnels.title"))
+	})
+
+	t.Run("sidebar_hardware_popover_no_scrollbar_and_clean_layout", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		always := design.ScrollbarModeAlways
+		design.SetSystemScrollbarVisibilityOverride(&always)
+		t.Cleanup(func() { design.SetSystemScrollbarVisibilityOverride(nil) })
+
+		const m5ProSnapshot = `{
+			"hardware": {
+				"os": "darwin",
+				"architecture": "arm64",
+				"cpu_model": "Apple M5 Pro",
+				"logical_cpus": 15,
+				"physical_cpus": 15,
+				"memory_total_bytes": 68719476736,
+				"memory_available_bytes": 43078520013,
+				"disk_free_bytes": 74743173611,
+				"apple_silicon": true,
+				"unified_memory": true,
+				"ac_online": true,
+				"gpu": {
+					"vendor": "apple",
+					"backend": "metal",
+					"devices": [{
+						"name": "Apple M5 Pro",
+						"cores": 16,
+						"metal_supported": true,
+						"memory_kind": "shared_host"
+					}]
+				}
+			},
+			"process_interference": {
+				"status": "detected",
+				"total_matched": 3,
+				"processes": [
+					{"name": "pages.test", "pids": [201], "reasons": ["high_cpu"], "cpu_percent": 8.0, "closable": true, "targets": [{"pid": 201, "start_ticks": 1}]},
+					{"name": "Google Chrome", "pids": [202], "reasons": ["high_memory"], "rss_bytes": 4681514353, "closable": true, "targets": [{"pid": 202, "start_ticks": 2}]},
+					{"name": "python3.13", "pids": [203], "reasons": ["high_cpu"], "cpu_percent": 7.0, "closable": true, "targets": [{"pid": 203, "start_ticks": 3}]}
+				]
+			}
+		}`
+
+		newState := func(snap string, dark, missingAssets bool) *viewState {
+			s := readyState("optimize")
+			s.uiWorkspace = workspaceBenchmark
+			s.themeMode = pick(dark, core.ThemeDark, core.ThemeLight)
+			s.appliedThemeMode = s.themeMode
+			s.device = core.DeviceResponse{Snapshot: json.RawMessage(snap)}
+			s.closeInterferenceProcessFn = func(context.Context, platforms.ProcessCloseRequest) (platforms.ProcessCloseResult, *core.ApiError) {
+				return platforms.ProcessCloseResult{}, nil
+			}
+			if !missingAssets {
+				s.registry = core.Registry{
+					Engines: []core.EngineAsset{{Name: "splash · 1.9.1", Family: "splash", Backend: "metal"}},
+					Models:  []core.ModelAsset{{Name: "Qwen4-35B.gguf", Format: "gguf", Available: true}},
+				}
+			}
+			s.nodes.snapshots = []core.NodeSnapshot{{
+				Record: core.NodeRecord{
+					NodeID: core.LocalNodeID, DisplayName: core.LocalNodeID,
+					OS: "darwin", Arch: "arm64", HardwareSummary: "Apple M5 Pro · 64GB RAM",
+				},
+				Online:         true,
+				DeviceSnapshot: s.device,
+			}}
+			s.libraryHwExpanded = true
+			return s
+		}
+
+		// 1. Default 1120x800 (light & dark) and minimum height 1120x600: all 8 specs + 3 interference chips fit with ZERO scroll overflow.
+		for _, tc := range []struct {
+			name string
+			w, h float32
+			dark bool
+			png  string
+		}{
+			{"default_light", 1120, 800, false, "16_hw_popover_m5_light_zh.png"},
+			{"default_dark", 1120, 800, true, "17_hw_popover_m5_dark_zh.png"},
+			{"min_height_600", 1120, 600, false, "18_hw_popover_m5_600h_zh.png"},
+		} {
+			s := newState(m5ProSnapshot, tc.dark, false)
+			var view func()
+			s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+			tt := ui.NewTesterWith(view, tc.w, tc.h, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			tt.Frame()
+			advanceSettle(tt, time.Second)
+			dumpVisualPNG(t, tt, tc.png)
+
+			requireTexts(t, tt,
+				"Apple M5 Pro · 64.00 GiB", tr("library.hw.ready"),
+				tr("device.interference.title"), "pages.test", "Google Chrome", "python3.13",
+				tr("device.hardware.cpu"), tr("common.memory"), "GPU",
+				tr("device.hardware.disk_free"), tr("device.hardware.architecture"),
+				tr("device.hardware.physical_cores"), tr("device.hardware.power"),
+			)
+
+			// Verify single-line memory & GPU values (no awkward 2-line wrapping on default font size) and aligned row baselines.
+			memVal := trf("device.hardware.memory_value", "total", "64.00 GiB", "available", "40.12 GiB")
+			gpuVal := "Apple M5 Pro · 16 核 · " + tr("device.hardware.metal_supported")
+			memR := requireFind(t, tt, trf("device.row.aria_label", "label", tr("common.memory"), "value", memVal))
+			gpuR := requireFind(t, tt, trf("device.row.aria_label", "label", "GPU", "value", gpuVal))
+			vramR := requireFind(t, tt, trf("device.row.aria_label", "label", trf("device.hardware.gpu_vram", "label", "GPU"), "value", tr("device.label.shared_host_memory")))
+			t1Must(t, memR.H <= 24, "%s memory value wrapped unexpectedly: %+v", tc.name, memR)
+			t1Must(t, gpuR.H <= 24, "%s GPU value wrapped unexpectedly: %+v", tc.name, gpuR)
+			t1Must(t, math.Abs(float64(gpuR.Y-vramR.Y)) <= 0.5, "%s GPU/VRAM row values misaligned: gpu=%+v vram=%+v", tc.name, gpuR, vramR)
+
+			// Verify header badge sits inline on the same row as the refresh button.
+			refR := requireFind(t, tt, tr("device.action.refresh"))
+			cpuR := requireFind(t, tt, tr("device.hardware.cpu"))
+			powerR := requireFind(t, tt, tr("device.hardware.power"))
+			t1Must(t, powerR.Y+powerR.H <= tc.h-40, "%s bottom hardware row clipped near footer: power=%+v h=%.0f", tc.name, powerR, tc.h)
+
+			// Wheel scroll inside the popover body must NOT move any row (proves MaxY == 0, no scrollbar).
+			beforeY := cpuR.Y
+			tt.Wheel(ui.Point{X: cpuR.X + 40, Y: cpuR.Y + 20}, 0, 240, true, 0)
+			advanceSettle(tt, 300*time.Millisecond)
+			afterY := requireFind(t, tt, tr("device.hardware.cpu")).Y
+			t1Must(t, math.Abs(float64(afterY-beforeY)) <= 0.5, "%s popover unexpectedly scrolled (beforeY=%.1f afterY=%.1f, refY=%.1f)", tc.name, beforeY, afterY, refR.Y)
+			tt.Close()
+		}
+
+		// 1b. Largest font size ("更大") at default 1120x800: still zero scrollbar.
+		{
+			s := newState(m5ProSnapshot, false, false)
+			s.fontSizeMode = core.FontSizeLarger
+			setActiveFontSize(core.FontSizeLarger)
+			t.Cleanup(func() { setActiveFontSize(core.FontSizeDefault) })
+			var view func()
+			s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+			tt := ui.NewTesterWith(view, 1120, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			tt.Frame()
+			advanceSettle(tt, time.Second)
+			dumpVisualPNG(t, tt, "22_hw_popover_m5_larger_zh.png")
+			cpuBefore := requireFind(t, tt, tr("device.hardware.cpu"))
+			tt.Wheel(ui.Point{X: cpuBefore.X + 40, Y: cpuBefore.Y + 20}, 0, 240, true, 0)
+			advanceSettle(tt, 300*time.Millisecond)
+			cpuAfter := requireFind(t, tt, tr("device.hardware.cpu"))
+			t1Must(t, math.Abs(float64(cpuAfter.Y-cpuBefore.Y)) <= 0.5, "larger font popover unexpectedly scrolled (before=%.1f after=%.1f)", cpuBefore.Y, cpuAfter.Y)
+			tt.Close()
+			setActiveFontSize(core.FontSizeDefault)
+		}
+
+		// 2. Missing engine & model badges render action row cleanly with no scrollbar.
+		{
+			s := newState(m5ProSnapshot, false, true)
+			var view func()
+			s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+			tt := ui.NewTesterWith(view, 1120, 800, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			tt.Frame()
+			advanceSettle(tt, time.Second)
+			dumpVisualPNG(t, tt, "19_hw_popover_missing_assets_zh.png")
+			requireTexts(t, tt, tr("library.hw.missing_engine"), tr("library.hw.go_engines"), tr("library.hw.missing_model"), tr("common.action.download_model"))
+			cpuBefore := requireFind(t, tt, tr("device.hardware.cpu"))
+			tt.Wheel(ui.Point{X: cpuBefore.X + 40, Y: cpuBefore.Y + 20}, 0, 240, true, 0)
+			advanceSettle(tt, 300*time.Millisecond)
+			cpuAfter := requireFind(t, tt, tr("device.hardware.cpu"))
+			t1Must(t, math.Abs(float64(cpuAfter.Y-cpuBefore.Y)) <= 0.5, "missing-assets popover unexpectedly scrolled (before=%.1f after=%.1f)", cpuBefore.Y, cpuAfter.Y)
+			tt.Close()
+		}
+
+		// 3. Multi-GPU overflow on 600px window: body scrolls smoothly while header stays pinned.
+		const multiGPUSnapshot = `{
+			"hardware": {
+				"os": "linux",
+				"architecture": "amd64",
+				"cpu_model": "AMD EPYC 9654",
+				"logical_cpus": 192,
+				"physical_cpus": 96,
+				"memory_total_bytes": 549755813888,
+				"memory_available_bytes": 412316860416,
+				"disk_free_bytes": 2199023255552,
+				"cpu_features": {"avx2": true, "avx512f": true},
+				"ac_online": true,
+				"gpu": {
+					"vendor": "nvidia",
+					"backend": "cuda",
+					"devices": [
+						{"name": "NVIDIA H100 80GB HBM3", "arch_family": "Hopper", "driver_version": "570.124.04", "memory_total_bytes": 85899345920},
+						{"name": "NVIDIA H100 80GB HBM3", "arch_family": "Hopper", "driver_version": "570.124.04", "memory_total_bytes": 85899345920},
+						{"name": "NVIDIA H100 80GB HBM3", "arch_family": "Hopper", "driver_version": "570.124.04", "memory_total_bytes": 85899345920},
+						{"name": "NVIDIA H100 80GB HBM3", "arch_family": "Hopper", "driver_version": "570.124.04", "memory_total_bytes": 85899345920},
+						{"name": "NVIDIA H100 80GB HBM3", "arch_family": "Hopper", "driver_version": "570.124.04", "memory_total_bytes": 85899345920},
+						{"name": "NVIDIA H100 80GB HBM3", "arch_family": "Hopper", "driver_version": "570.124.04", "memory_total_bytes": 85899345920}
+					]
+				}
+			},
+			"process_interference": {
+				"status": "detected",
+				"total_matched": 3,
+				"processes": [
+					{"name": "vllm-worker-0", "pids": [301], "reasons": ["ai_runtime", "gpu_memory"], "gpu_memory_bytes": 42949672960},
+					{"name": "vllm-worker-1", "pids": [302], "reasons": ["ai_runtime", "gpu_memory"], "gpu_memory_bytes": 42949672960},
+					{"name": "python3.12", "pids": [303], "reasons": ["high_cpu"], "cpu_percent": 45.0}
+				]
+			}
+		}`
+		{
+			s := newState(multiGPUSnapshot, false, false)
+			var view func()
+			s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+			tt := ui.NewTesterWith(view, 1120, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			tt.Frame()
+			advanceSettle(tt, time.Second)
+			dumpVisualPNG(t, tt, "20_hw_popover_multi_gpu_600h_zh.png")
+			refBefore := requireFind(t, tt, tr("device.action.refresh"))
+			cpuBefore := requireFind(t, tt, tr("device.hardware.cpu"))
+			tt.Wheel(ui.Point{X: cpuBefore.X + 40, Y: cpuBefore.Y + 20}, 0, 240, true, 0)
+			advanceSettle(tt, 300*time.Millisecond)
+			refAfter := requireFind(t, tt, tr("device.action.refresh"))
+			cpuAfter := requireFind(t, tt, tr("device.hardware.cpu"))
+			t1Must(t, math.Abs(float64(refAfter.Y-refBefore.Y)) <= 0.5, "pinned header moved on body scroll: before=%.1f after=%.1f", refBefore.Y, refAfter.Y)
+			t1Must(t, cpuAfter.Y < cpuBefore.Y-5, "tall multi-GPU body should scroll when exceeding viewport: before=%.1f after=%.1f", cpuBefore.Y, cpuAfter.Y)
+			tt.Close()
+		}
+
+		// 4. Narrow minimum window 360x600: popover width clamps cleanly within window.
+		{
+			s := newState(m5ProSnapshot, false, false)
+			var view func()
+			s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+			tt := ui.NewTesterWith(view, 360, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			tt.Frame()
+			s.shell.SetLeftExpanded(true)
+			s.libraryHwExpanded = true
+			s.notify()
+			advanceSettle(tt, time.Second)
+			dumpVisualPNG(t, tt, "21_hw_popover_narrow_360_zh.png")
+			refR := requireFind(t, tt, tr("device.action.refresh"))
+			t1Must(t, refR.X+refR.W <= 360, "narrow popover refresh button overflows 360px window: %+v", refR)
+			tt.Close()
+		}
 	})
 }
