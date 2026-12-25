@@ -47,6 +47,7 @@ func TestMagpieConnectorRegistrationAndOrder(t *testing.T) {
 	}
 	meta := conn.Meta()
 	if meta.ID != "magpie" || meta.DisplayName != "Magpie" || meta.WebsiteURL != MagpieWebsiteURL ||
+		meta.Kind != clientconnect.ClientKindDesktop ||
 		meta.WireAPI != clientconnect.WireAPIChatCompletions || meta.Priority != 10 || !meta.Builtin ||
 		!slices.Equal(meta.ProcessExcludes, []string{"magpie"}) ||
 		!slices.Equal(meta.ExecutableExcludes, []string{"magpie.app"}) ||
@@ -154,6 +155,9 @@ func TestMagpieConnectorAllTwelveConditionsAndRoundTrip(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cs := magpieStatusToClientStatus(tc.status, tc.routes)
+			if cs.Kind != clientconnect.ClientKindDesktop || cs.CanConfigure || cs.CanRestore || cs.CanLaunch != (len(tc.status.LaunchCommand) > 0) {
+				t.Fatalf("capability mismatch: kind=%q canCfg=%v canRestore=%v canLaunch=%v", cs.Kind, cs.CanConfigure, cs.CanRestore, cs.CanLaunch)
+			}
 			if cs.Phase != tc.wantPhase || cs.Ready != tc.wantReady || cs.UsesGateway != tc.wantUsesGW {
 				t.Fatalf("status mismatch: phase=%q(want %q) ready=%v(want %v) usesGW=%v(want %v)",
 					cs.Phase, tc.wantPhase, cs.Ready, tc.wantReady, cs.UsesGateway, tc.wantUsesGW)
@@ -396,5 +400,197 @@ func TestNormalizeAgentBenchRequestRemoteScopeAllowsExternalDriver(t *testing.T)
 	bad := StartAgentBenchRequest{Model: "m1", Engine: "llama-cpp", AgentID: "bad driver!"}
 	if _, err := normalizeAgentBenchRequestWithScope(bad, false); err == nil || err.Code != "agent_driver_unsupported" {
 		t.Fatalf("remote scope must reject invalid driver id format, got %+v", err)
+	}
+}
+
+type fullStubClientConnector struct {
+	stubClientConnector
+	restoreFn func(ctx context.Context, gw clientconnect.GatewayInfo) (clientconnect.RestoreResult, error)
+	launchFn  func(ctx context.Context, gw clientconnect.GatewayInfo, opts clientconnect.LaunchOptions) (clientconnect.LaunchPlan, error)
+}
+
+func (c fullStubClientConnector) Restore(ctx context.Context, gw clientconnect.GatewayInfo) (clientconnect.RestoreResult, error) {
+	if c.restoreFn != nil {
+		return c.restoreFn(ctx, gw)
+	}
+	return clientconnect.RestoreResult{ConfigPath: "/tmp/" + c.meta.ID + ".json", Removed: true, Message: "restored"}, nil
+}
+
+func (c fullStubClientConnector) PrepareLaunch(ctx context.Context, gw clientconnect.GatewayInfo, opts clientconnect.LaunchOptions) (clientconnect.LaunchPlan, error) {
+	if c.launchFn != nil {
+		return c.launchFn(ctx, gw, opts)
+	}
+	return clientconnect.LaunchPlan{
+		ClientID: c.meta.ID, DisplayName: c.meta.DisplayName, Binary: "/usr/local/bin/" + c.meta.ID,
+		Args: []string{"--model", gw.CurrentModel}, Interactive: true, Model: gw.CurrentModel, GatewayURL: gw.BaseURL,
+	}, nil
+}
+
+func TestServiceApplyWithModelRestoreAndLaunchClient(t *testing.T) {
+	t.Cleanup(func() { clientconnect.SetExternalConnectors(nil) })
+
+	prevLaunch := launchClientPlan
+	prevMagpieDetect := detectMagpieForLaunch
+	t.Cleanup(func() {
+		launchClientPlan = prevLaunch
+		detectMagpieForLaunch = prevMagpieDetect
+	})
+
+	svc := newTestService(t, initTestWorkspace(t))
+	gw, err := StartLocalGateway(svc, LocalGatewayOptions{ListenAddr: "127.0.0.1:0"})
+	must(t, err)
+	defer func() { _ = gw.Close(t.Context()) }()
+
+	var (
+		applyModels   []string
+		applyOrder    []string
+		restoreCalls  int
+		restoreErr    error
+		applyFail     error
+		launchHookErr error
+		launchedPlans []clientconnect.LaunchPlan
+	)
+	launchClientPlan = func(plan clientconnect.LaunchPlan) error {
+		launchedPlans = append(launchedPlans, plan)
+		return launchHookErr
+	}
+
+	if errs := clientconnect.SetExternalConnectors([]clientconnect.Connector{
+		fullStubClientConnector{
+			stubClientConnector: stubClientConnector{
+				meta: clientconnect.ClientMeta{ID: "ext-launchable", DisplayName: "Launchable CLI", Kind: clientconnect.ClientKindCLI, WireAPI: clientconnect.WireAPIResponses, External: true},
+				applyFn: func(_ context.Context, g clientconnect.GatewayInfo) (clientconnect.ApplyResult, error) {
+					applyModels = append(applyModels, g.CurrentModel)
+					applyOrder = append(applyOrder, "apply:"+g.CurrentModel)
+					if applyFail != nil {
+						return clientconnect.ApplyResult{}, applyFail
+					}
+					return clientconnect.ApplyResult{ConfigPath: "/tmp/ext-launchable.toml", Message: "applied " + g.CurrentModel}, nil
+				},
+			},
+			restoreFn: func(_ context.Context, _ clientconnect.GatewayInfo) (clientconnect.RestoreResult, error) {
+				restoreCalls++
+				if restoreErr != nil {
+					return clientconnect.RestoreResult{}, restoreErr
+				}
+				return clientconnect.RestoreResult{ConfigPath: "/tmp/ext-launchable.toml", Removed: true, Message: "removed"}, nil
+			},
+			launchFn: func(_ context.Context, g clientconnect.GatewayInfo, opts clientconnect.LaunchOptions) (clientconnect.LaunchPlan, error) {
+				applyOrder = append(applyOrder, "prepare:"+g.CurrentModel)
+				return clientconnect.LaunchPlan{
+					ClientID: "ext-launchable", DisplayName: "Launchable CLI", Binary: "/usr/local/bin/ext-launchable",
+					Args: []string{"--model", g.CurrentModel}, Interactive: true, Model: g.CurrentModel, GatewayURL: g.BaseURL,
+					WorkDir: opts.WorkDir,
+				}, nil
+			},
+		},
+		stubClientConnector{
+			meta: clientconnect.ClientMeta{ID: "ext-no-launch", DisplayName: "No Launch", WireAPI: clientconnect.WireAPIChatCompletions, External: true},
+			applyFn: func(_ context.Context, _ clientconnect.GatewayInfo) (clientconnect.ApplyResult, error) {
+				t.Errorf("Apply must not be called when connector does not support launch")
+				return clientconnect.ApplyResult{}, nil
+			},
+		},
+	}); len(errs) != 0 {
+		t.Fatalf("SetExternalConnectors: %v", errs)
+	}
+
+	// ApplyClientConnectWithModel passes explicit model override; empty model falls back to "current".
+	res, apiErr := svc.ApplyClientConnectWithModel(t.Context(), "ext-launchable", "qwen3-8b")
+	if apiErr != nil || res.Message != "applied qwen3-8b" {
+		t.Fatalf("ApplyClientConnectWithModel explicit = %+v, err=%+v", res, apiErr)
+	}
+	res, apiErr = svc.ApplyClientConnect(t.Context(), "ext-launchable")
+	if apiErr != nil || res.Message != "applied "+LocalGatewayCurrentModel {
+		t.Fatalf("ApplyClientConnect default = %+v, err=%+v", res, apiErr)
+	}
+	if !slices.Equal(applyModels, []string{"qwen3-8b", LocalGatewayCurrentModel}) {
+		t.Fatalf("applyModels = %v", applyModels)
+	}
+
+	// RestoreClientConnect success, runtime error, unsupported (magpie), and validation errors.
+	rRes, apiErr := svc.RestoreClientConnect(t.Context(), "ext-launchable")
+	if apiErr != nil || !rRes.Removed || rRes.ConfigPath != "/tmp/ext-launchable.toml" || restoreCalls != 1 {
+		t.Fatalf("RestoreClientConnect = %+v, err=%+v, calls=%d", rRes, apiErr, restoreCalls)
+	}
+	restoreErr = errors.New("disk read-only")
+	if _, apiErr := svc.RestoreClientConnect(t.Context(), "ext-launchable"); apiErr == nil || apiErr.Code != "client_restore_failed" {
+		t.Fatalf("expected client_restore_failed, got %+v", apiErr)
+	}
+	restoreErr = nil
+	if _, apiErr := svc.RestoreClientConnect(t.Context(), "magpie"); apiErr == nil || apiErr.Code != "client_restore_failed" {
+		t.Fatalf("expected magpie restore unsupported error, got %+v", apiErr)
+	}
+	if _, apiErr := svc.RestoreClientConnect(t.Context(), ""); apiErr == nil || apiErr.Code != "invalid_request" {
+		t.Fatalf("expected invalid_request, got %+v", apiErr)
+	}
+	if _, apiErr := svc.RestoreClientConnect(t.Context(), "unknown-id"); apiErr == nil || apiErr.Code != "not_found" {
+		t.Fatalf("expected not_found, got %+v", apiErr)
+	}
+
+	// LaunchClient auto-applies config first, then prepares plan and invokes launchClientPlan hook.
+	applyOrder = nil
+	plan, apiErr := svc.LaunchClient(t.Context(), "ext-launchable", clientconnect.LaunchOptions{Model: "gemma-27b", WorkDir: "/tmp"})
+	if apiErr != nil {
+		t.Fatalf("LaunchClient failed: %+v", apiErr)
+	}
+	if !slices.Equal(applyOrder, []string{"apply:gemma-27b", "prepare:gemma-27b"}) {
+		t.Fatalf("LaunchClient order = %v, want auto-apply before prepare", applyOrder)
+	}
+	if plan.Model != "gemma-27b" || !plan.Interactive || plan.WorkDir != "/tmp" || len(launchedPlans) != 1 {
+		t.Fatalf("unexpected LaunchPlan: %+v (launched=%d)", plan, len(launchedPlans))
+	}
+
+	// Auto-apply failure aborts before invoking terminal launcher.
+	applyFail = errors.New("permission denied")
+	if _, apiErr := svc.LaunchClient(t.Context(), "ext-launchable", clientconnect.LaunchOptions{Model: "gemma-27b"}); apiErr == nil || apiErr.Code != "client_launch_failed" || !strings.Contains(apiErr.Message, "permission denied") {
+		t.Fatalf("expected apply error on LaunchClient, got %+v", apiErr)
+	}
+	if len(launchedPlans) != 1 {
+		t.Fatalf("launcher should not run when auto-apply fails, launched=%d", len(launchedPlans))
+	}
+	applyFail = nil
+
+	// Terminal launcher error surfaces as client_launch_failed.
+	launchHookErr = errors.New("no terminal emulator")
+	if _, apiErr := svc.LaunchClient(t.Context(), "ext-launchable", clientconnect.LaunchOptions{}); apiErr == nil || apiErr.Code != "client_launch_failed" {
+		t.Fatalf("expected client_launch_failed on hook error, got %+v", apiErr)
+	}
+	launchHookErr = nil
+
+	// Connector without Launch capability fails early without calling Apply.
+	if _, apiErr := svc.LaunchClient(t.Context(), "ext-no-launch", clientconnect.LaunchOptions{}); apiErr == nil || apiErr.Code != "client_launch_failed" {
+		t.Fatalf("expected client_launch_failed for non-launchable connector, got %+v", apiErr)
+	}
+	if _, apiErr := svc.LaunchClient(t.Context(), "", clientconnect.LaunchOptions{}); apiErr == nil || apiErr.Code != "invalid_request" {
+		t.Fatalf("expected invalid_request, got %+v", apiErr)
+	}
+	if _, apiErr := svc.LaunchClient(t.Context(), "missing-id", clientconnect.LaunchOptions{}); apiErr == nil || apiErr.Code != "not_found" {
+		t.Fatalf("expected not_found, got %+v", apiErr)
+	}
+
+	// Magpie launch: installed runs non-interactive LaunchPlan; missing returns actionable error.
+	detectMagpieForLaunch = func(context.Context, *Service) MagpieStatus {
+		return MagpieStatus{Installed: true, LaunchCommand: []string{"open", "/Applications/Magpie.app"}}
+	}
+	mPlan, apiErr := svc.LaunchClient(t.Context(), "magpie", clientconnect.LaunchOptions{})
+	if apiErr != nil || mPlan.Binary != "open" || !slices.Equal(mPlan.Args, []string{"/Applications/Magpie.app"}) || mPlan.Interactive {
+		t.Fatalf("Magpie LaunchClient = %+v, err=%+v", mPlan, apiErr)
+	}
+	detectMagpieForLaunch = func(context.Context, *Service) MagpieStatus { return MagpieStatus{} }
+	if _, apiErr := svc.LaunchClient(t.Context(), "magpie", clientconnect.LaunchOptions{}); apiErr == nil || apiErr.Code != "client_launch_failed" || !strings.Contains(apiErr.Message, "Magpie") {
+		t.Fatalf("expected actionable Magpie not installed error, got %+v", apiErr)
+	}
+
+	// Legacy v1 RPC/custom connectors omitting CanConfigure derive it from PrimaryAction.Kind.
+	legacy := normalizeClientStatus(stubClientConnector{
+		meta: clientconnect.ClientMeta{ID: "legacy-rpc", DisplayName: "Legacy RPC", WireAPI: clientconnect.WireAPIChatCompletions},
+	}, clientconnect.ClientStatus{
+		Installed:     true,
+		Phase:         clientconnect.PhaseNeedsConnect,
+		PrimaryAction: clientconnect.ConnectAction{Kind: clientconnect.ActionWriteConfig},
+	})
+	if !legacy.CanConfigure {
+		t.Fatalf("expected CanConfigure=true derived from ActionWriteConfig, got %+v", legacy)
 	}
 }

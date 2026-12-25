@@ -21,6 +21,8 @@ import (
 )
 
 const (
+	servicesTabServices                                           = 0
+	servicesTabClients                                            = 1
 	uiBytesPerGiB                                                 = 1024.0 * 1024.0 * 1024.0
 	recentServicesCollapseThreshold, recentServicesDefaultVisible = 5, 4
 	svcSN, svcSS, svcSW, svcSD, svcSI, svcSA                      = design.StateNeutral, design.StateSuccess, design.StateWarning, design.StateDanger, design.StateInfo, design.StateActive
@@ -156,6 +158,20 @@ func svcTipCap(l string, sz float32, c sy.Color, a ...sy.Attr) {
 	design.TooltipIfTruncated(svcTxt(l, sz, c, append([]sy.Attr{svcOneLine}, a...)...), l, l, sz, false)
 }
 func (s *viewState) servicesView() {
+	emitIf(s.servicesTab < servicesTabServices || s.servicesTab > servicesTabClients, func() { s.servicesTab = servicesTabServices })
+	t := design.TokensOf()
+	vStack(t.Space.Rel.Section, func() {
+		s.pageUnderlineTabsWithChange(&s.servicesTab, func(next int) {
+			if next == servicesTabClients {
+				s.refreshVisibleClientsStatus()
+			} else {
+				s.clients.detailOpen = false
+			}
+		}, tr("services.tab.services"), s.clientsTabLabel())
+		design.TabPanel("services", s.servicesTab, t.Space.Rel.Section, pick(s.servicesTab == servicesTabClients, s.clientsPageView, s.servicesOverviewTabView))
+	}).Key("services-tabs")
+}
+func (s *viewState) servicesOverviewTabView() {
 	g, rt := design.TokensOf().Space.Rel, s.activeRuntimeSlice()
 	collapseReveal("services-remote-offline-"+rt.NodeID, rt.IsRemote && !rt.Online, 0, func() { s.libraryRemoteOfflineStrip(s.runtimeNodeSnapshot(rt)) })
 	act, prep, rem := s.activeManagedServices(), s.pendingStandalonePreparations(), s.remoteView()
@@ -174,12 +190,12 @@ func (s *viewState) servicesView() {
 	kpiStrip([]kpiStripItem{{Icon: remixicon.Server, Label: tr("services.kpi.active"), Value: svcFmt("%d", len(act)), Sub: sub, DotKind: dot, ShowDot: true}, uI, aI})
 	s.renderExitedServiceCard()
 	rl, dis, rfA := tr("engine.discovery.refresh"), s.discovering || s.busy, s.act(s.refreshDiscovery)
-	cl, rf := func() { s.renderClientsConnectTrigger("services-clients-connect") }, func() { refreshIconButton(rl, s.discovering).Disabled(dis).OnClick(rfA) }
+	rf := func() { refreshIconButton(rl, s.discovering).Disabled(dis).OnClick(rfA) }
 	sec := func(gap float32, tk string, trl, body func()) {
 		hd := func() { heading(tr(tk), 3).Style(svcGrow0) }
 		svcV(gap, func() { svcH(g.Tight, hd, trl) }, body)
 	}
-	sec(g.Group, "services.section.managed", cl, s.managedServiceSection)
+	sec(g.Group, "services.section.managed", nil, s.managedServiceSection)
 	callIf(!rt.IsRemote, func() { sec(g.Tight, "services.section.discovered", rf, s.discoveredServicesSection) })
 }
 func (s *viewState) managedServiceSection() {

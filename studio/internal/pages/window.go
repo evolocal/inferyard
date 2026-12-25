@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/clientconnect"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -116,6 +117,7 @@ type navigationViewState struct {
 	modelsReturn                                                                                        *modelsReturnTarget
 }
 type servicesViewState struct {
+	servicesTab                                                                                                                          int
 	engineState                                                                                                                          core.EngineState
 	managedServices                                                                                                                      []core.EngineState
 	serveSupported, serveProbing, discovering, discoveryLoaded, dismissingAllNotices, probingReuse, stoppingForHandoff, processesLoading bool
@@ -143,6 +145,9 @@ type servicesViewState struct {
 	clients                                                                                                                              clientConnectState
 	detectClientsFn                                                                                                                      func(context.Context) []core.ClientStatus
 	applyClientFn                                                                                                                        func(context.Context, string) (core.ClientApplyResult, *core.ApiError)
+	applyClientWithModelFn                                                                                                               func(context.Context, string, string) (core.ClientApplyResult, *core.ApiError)
+	restoreClientFn                                                                                                                      func(context.Context, string) (core.ClientRestoreResult, *core.ApiError)
+	launchClientPlanFn                                                                                                                   func(context.Context, string, clientconnect.LaunchOptions) (core.ClientLaunchPlan, *core.ApiError)
 	launchClientFn                                                                                                                       func([]string) error
 	openExternalFn                                                                                                                       func(string) error
 	gatewayStatus                                                                                                                        core.GatewayStatus
@@ -442,6 +447,9 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 		},
 	}
 	s.loadSidebarPrefs()
+	if raw := strings.TrimPrefix(strings.TrimSpace(page), "/"); raw == "clients" || raw == "apps" {
+		s.selected, s.servicesTab = "services", servicesTabClients
+	}
 	emitIf(service != nil, func() { s.bindNodeReadAPI(service) })
 	return s, title, initTray
 }
@@ -851,6 +859,8 @@ func terminal(state string) bool { return state == "done" || state == "failed" |
 func (s *viewState) pageScroll() *ui.ScrollState {
 	key := canonicalPageID(s.selected)
 	switch key {
+	case "services":
+		emitIf(s.servicesTab == servicesTabClients, func() { key = "services/clients" })
 	case "models":
 		key = pick(s.modelsTab == modelsTabInstalled, "models/installed", pick(s.modelsTab == modelsTabDownloadable, "models/downloadable", key))
 	case "benchmarks":

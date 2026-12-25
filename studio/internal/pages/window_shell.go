@@ -230,6 +230,9 @@ func (s *viewState) resolvePageRedirect(page string) string {
 		return "models"
 	case "downloads":
 		return pick(s.downloadsUI != nil && s.downloadsUI.activeTab == 0, "engines", "models")
+	case "clients", "apps":
+		s.servicesTab = servicesTabClients
+		return "services"
 	case "device":
 		s.openOverviewHardwareDetails()
 		return "overview"
@@ -309,6 +312,7 @@ func (s *viewState) resetActivePage(resolved string) {
 		emitIf(s.openedReport != nil, func() { s.closeOpenedReport(); s.reportsTab = reportsTabList })
 		clearSpeedAndReport()
 	case "services":
+		s.servicesTab, s.clients.detailOpen = servicesTabServices, false
 		s.serviceParams.open, s.serviceUsage.open, s.extCheckDialog.open = false, false, false
 	case "chat":
 		s.chat.historyOpen, s.chat.paramsOpen, s.chat.autoFollow = false, false, true
@@ -571,7 +575,8 @@ func (s *viewState) resetWorkspace() {
 	s.reportDialogOpen, s.reportDiscardConfirm, s.resumeDiscardConfirm, s.settingsLeaveConfirm, s.pendingNavAction = false, false, false, false, nil
 	s.clearModelsReturn()
 	s.installedFocusModel, s.installedFocusScroll = "", false
-	s.benchmarksTab, s.reportsTab, s.settingsTab = benchmarksTabTasks, reportsTabList, settingsTabGeneral
+	s.servicesTab, s.benchmarksTab, s.reportsTab, s.settingsTab = servicesTabServices, benchmarksTabTasks, reportsTabList, settingsTabGeneral
+	s.clients.detailOpen = false
 	s.restoreOrDefaultModelsTab()
 	s.historyQuery, s.historyStatusFilter, s.historyDetailPath = "", "", ""
 	s.reportsUI, s.reports, s.reportsError, s.nodes.unifiedReports, s.nodes.reportsLoaded = reportsListUIState{}, nil, nil, nil, false
@@ -816,7 +821,19 @@ func (s *viewState) headerStartModelButton(isRemote bool) {
 }
 func (s *viewState) servicesPageHeader() pageHeaderSpec {
 	isRemote := s.remoteView()
-	return pageHeaderSpec{title: tr("nav.services"), badges: pick[func()](isRemote, s.remoteNodeHeaderBadges(s.activeNode()), nil), actions: func() { s.headerStartModelButton(isRemote) }}
+	return pageHeaderSpec{
+		title:  tr("nav.services"),
+		badges: pick[func()](isRemote, s.remoteNodeHeaderBadges(s.activeNode()), nil),
+		actions: func() {
+			if s.servicesTab == servicesTabClients {
+				headerRefreshIconButton(tr("services.clients.action.recheck"), s.clients.detecting).
+					Key("clients-recheck").
+					Disabled(s.clients.detecting || s.clients.anyBusy()).
+					OnClick(s.act(s.recheckClients))
+			}
+			s.headerStartModelButton(isRemote)
+		},
+	}
 }
 func (s *viewState) assetPageHeader(titleKey string) pageHeaderSpec {
 	isRemote, node, reg := s.remoteView(), s.activeNode(), s.activeRegistry()

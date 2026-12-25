@@ -27,6 +27,7 @@ var (
 		"config":          true,
 		"doctor":          true,
 		"engine":          true,
+		"launch":          true,
 		"matrix":          true,
 		"mcp":             true,
 		"plan":            true,

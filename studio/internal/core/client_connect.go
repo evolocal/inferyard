@@ -21,6 +21,9 @@ type (
 	ClientMeta          = clientconnect.ClientMeta
 	ClientStatus        = clientconnect.ClientStatus
 	ClientApplyResult   = clientconnect.ApplyResult
+	ClientRestoreResult = clientconnect.RestoreResult
+	ClientLaunchOptions = clientconnect.LaunchOptions
+	ClientLaunchPlan    = clientconnect.LaunchPlan
 	ClientConnectPhase  = clientconnect.ConnectPhase
 	ClientConnectAction = clientconnect.ConnectAction
 	ClientActionKind    = clientconnect.ActionKind
@@ -28,8 +31,12 @@ type (
 )
 
 var (
-	clientDetectTimeout = 5 * time.Second
-	clientApplyTimeout  = 10 * time.Second
+	clientDetectTimeout   = 5 * time.Second
+	clientApplyTimeout    = 10 * time.Second
+	launchClientPlan      = clientconnect.LaunchInTerminal
+	detectMagpieForLaunch = func(ctx context.Context, s *Service) MagpieStatus {
+		return s.DetectMagpie(ctx)
+	}
 )
 
 func init() {
@@ -48,6 +55,7 @@ func (magpieConnector) Meta() clientconnect.ClientMeta {
 		DisplayName:         "Magpie",
 		Description:         "Use local InferYard models directly inside the Magpie desktop app.",
 		WebsiteURL:          MagpieWebsiteURL,
+		Kind:                clientconnect.ClientKindDesktop,
 		WireAPI:             clientconnect.WireAPIChatCompletions,
 		Priority:            10,
 		ProcessExcludes:     []string{"magpie"},
@@ -178,9 +186,10 @@ func magpieStatusToClientStatus(st MagpieStatus, routes []GatewayRoute) clientco
 	}
 
 	return clientconnect.ClientStatus{
-		ClientID: "magpie", DisplayName: "Magpie",
+		ClientID: "magpie", DisplayName: "Magpie", Kind: clientconnect.ClientKindDesktop,
 		Installed: st.Installed, Running: st.Running, Configured: st.ProviderConfigured,
 		Ready: phase == clientconnect.PhaseReady || phase == clientconnect.PhaseNoModel, UsesGateway: usesGateway,
+		CanConfigure: false, CanLaunch: len(st.LaunchCommand) > 0, CanRestore: false,
 		Version: st.Version, Phase: phase, Summary: summary, PrimaryAction: action, Extra: extra,
 	}
 }
@@ -242,6 +251,13 @@ func normalizeClientStatus(c clientconnect.Connector, st clientconnect.ClientSta
 	meta := c.Meta()
 	st.ClientID = cmp.Or(strings.TrimSpace(st.ClientID), meta.ID)
 	st.DisplayName = cmp.Or(strings.TrimSpace(st.DisplayName), meta.DisplayName)
+	st.Kind = cmp.Or(strings.TrimSpace(st.Kind), meta.Kind)
+	if !st.CanConfigure && st.PrimaryAction.Kind == clientconnect.ActionWriteConfig {
+		st.CanConfigure = true
+	}
+	if !st.CanLaunch && st.PrimaryAction.Kind == clientconnect.ActionLaunch && len(st.PrimaryAction.LaunchCommand) > 0 {
+		st.CanLaunch = true
+	}
 	return st
 }
 
@@ -312,6 +328,12 @@ func (s *Service) DetectClient(ctx context.Context, clientID string) (clientconn
 
 // ApplyClientConnect writes or updates the target client's local configuration for InferYard's gateway.
 func (s *Service) ApplyClientConnect(ctx context.Context, clientID string) (clientconnect.ApplyResult, *ApiError) {
+	return s.ApplyClientConnectWithModel(ctx, clientID, "")
+}
+
+// ApplyClientConnectWithModel writes or updates the target client's local configuration
+// targeting an explicit model (or the gateway's current model when model is empty).
+func (s *Service) ApplyClientConnectWithModel(ctx context.Context, clientID, model string) (clientconnect.ApplyResult, *ApiError) {
 	id := clientconnect.NormalizeID(clientID)
 	if id == "" {
 		return clientconnect.ApplyResult{}, Err("invalid_request")
@@ -322,9 +344,122 @@ func (s *Service) ApplyClientConnect(ctx context.Context, clientID string) (clie
 	}
 	applyCtx, cancel := context.WithTimeout(normalizeProgressCtx(ctx), clientApplyTimeout)
 	defer cancel()
-	res, err := conn.Apply(applyCtx, s.ClientGatewayInfo())
+	gw := clientconnect.WithModel(s.ClientGatewayInfo(), model)
+	res, err := conn.Apply(applyCtx, gw)
 	if err != nil {
 		return clientconnect.ApplyResult{}, &ApiError{Code: "client_connect_failed", Message: err.Error(), Limitations: []string{}}
 	}
 	return res, nil
+}
+
+// RestoreClientConnect cleanly removes InferYard's configuration from the target client.
+func (s *Service) RestoreClientConnect(ctx context.Context, clientID string) (clientconnect.RestoreResult, *ApiError) {
+	id := clientconnect.NormalizeID(clientID)
+	if id == "" {
+		return clientconnect.RestoreResult{}, Err("invalid_request")
+	}
+	conn, ok := clientconnect.Lookup(id)
+	if !ok {
+		return clientconnect.RestoreResult{}, Err("not_found")
+	}
+	if !clientconnect.SupportsRestore(conn) {
+		name := cmp.Or(strings.TrimSpace(conn.Meta().DisplayName), id)
+		return clientconnect.RestoreResult{}, &ApiError{
+			Code:        "client_restore_failed",
+			Message:     fmt.Sprintf("%s does not support automatic config restore", name),
+			Limitations: []string{},
+		}
+	}
+	restoreCtx, cancel := context.WithTimeout(normalizeProgressCtx(ctx), clientApplyTimeout)
+	defer cancel()
+	res, err := clientconnect.Restore(restoreCtx, conn, s.ClientGatewayInfo())
+	if err != nil {
+		return clientconnect.RestoreResult{}, &ApiError{Code: "client_restore_failed", Message: err.Error(), Limitations: []string{}}
+	}
+	return res, nil
+}
+
+func connectorSupportsAutoApply(ctx context.Context, conn clientconnect.Connector, gw clientconnect.GatewayInfo) bool {
+	if clientconnect.SupportsRestore(conn) {
+		return true
+	}
+	if _, isDecl := conn.(*clientconnect.DeclarativeConnector); isDecl {
+		return false
+	}
+	detectCtx, cancel := context.WithTimeout(ctx, clientDetectTimeout)
+	defer cancel()
+	return conn.Detect(detectCtx, gw).CanConfigure
+}
+
+// LaunchClient auto-configures (when supported) and launches a desktop app or interactive CLI client.
+func (s *Service) LaunchClient(ctx context.Context, clientID string, opts clientconnect.LaunchOptions) (clientconnect.LaunchPlan, *ApiError) {
+	id := clientconnect.NormalizeID(clientID)
+	if id == "" {
+		return clientconnect.LaunchPlan{}, Err("invalid_request")
+	}
+	conn, ok := clientconnect.Lookup(id)
+	if !ok {
+		return clientconnect.LaunchPlan{}, Err("not_found")
+	}
+	baseCtx := normalizeProgressCtx(ctx)
+	launcher := launchClientPlan
+	if launcher == nil {
+		launcher = clientconnect.LaunchInTerminal
+	}
+
+	if id == "magpie" {
+		detectCtx, cancel := context.WithTimeout(baseCtx, clientDetectTimeout)
+		defer cancel()
+		st := detectMagpieForLaunch(detectCtx, s)
+		if len(st.LaunchCommand) == 0 {
+			return clientconnect.LaunchPlan{}, &ApiError{
+				Code:        "client_launch_failed",
+				Message:     "Magpie is not installed or its launch command is unavailable",
+				Limitations: []string{},
+			}
+		}
+		gw := s.ClientGatewayInfo()
+		plan := clientconnect.LaunchPlan{
+			ClientID:    "magpie",
+			DisplayName: "Magpie",
+			Binary:      st.LaunchCommand[0],
+			Args:        slices.Clone(st.LaunchCommand[1:]),
+			Interactive: false,
+			GatewayURL:  gw.BaseURL,
+		}
+		if err := launcher(plan); err != nil {
+			return clientconnect.LaunchPlan{}, &ApiError{Code: "client_launch_failed", Message: err.Error(), Limitations: []string{}}
+		}
+		return plan, nil
+	}
+
+	if !clientconnect.SupportsLaunch(conn) {
+		name := cmp.Or(strings.TrimSpace(conn.Meta().DisplayName), id)
+		return clientconnect.LaunchPlan{}, &ApiError{
+			Code:        "client_launch_failed",
+			Message:     fmt.Sprintf("%s does not support direct launch", name),
+			Limitations: []string{},
+		}
+	}
+
+	gw := clientconnect.WithModel(s.ClientGatewayInfo(), opts.Model)
+	if connectorSupportsAutoApply(baseCtx, conn, gw) {
+		applyCtx, cancel := context.WithTimeout(baseCtx, clientApplyTimeout)
+		_, err := conn.Apply(applyCtx, gw)
+		cancel()
+		if err != nil {
+			return clientconnect.LaunchPlan{}, &ApiError{Code: "client_launch_failed", Message: err.Error(), Limitations: []string{}}
+		}
+	}
+
+	launchCtx, cancel := context.WithTimeout(baseCtx, clientApplyTimeout)
+	defer cancel()
+	plan, err := clientconnect.PrepareLaunch(launchCtx, conn, gw, opts)
+	if err != nil {
+		return clientconnect.LaunchPlan{}, &ApiError{Code: "client_launch_failed", Message: err.Error(), Limitations: []string{}}
+	}
+	if err := launcher(plan); err != nil {
+		return clientconnect.LaunchPlan{}, &ApiError{Code: "client_launch_failed", Message: err.Error(), Limitations: []string{}}
+	}
+	return plan, nil
 }

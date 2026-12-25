@@ -44,7 +44,7 @@ var (
 	pageCtxBucketsMu sync.Mutex
 	pageCtxBuckets   = map[weak.Pointer[ui.Context]]*pageCtxBucket{}
 	fixedScrollKeys  = map[string]bool{
-		"overview": true, "chat": true, "services": true, "models": true, "models/installed": true, "models/downloadable": true,
+		"overview": true, "chat": true, "services": true, "services/clients": true, "models": true, "models/installed": true, "models/downloadable": true,
 		"engines": true, "benchmarks": true, "benchmarks/history": true, "detail": true, "reports": true,
 		"reports/agent": true, "reports/agent-detail": true, "reports/sweeps": true, "reports/compare": true,
 		"leaderboard": true, "space": true, "settings": true, "settings/network": true, "settings/desktop": true, "settings/workspace": true, "settings/about": true,

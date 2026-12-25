@@ -226,12 +226,42 @@ final class FullSurfaceUITests: StudioUITestCase {
                 || self.anyTextContains("external-demo-model")
         }
 
-        if clickOptionalButton("接入客户端", timeout: 8) {
-            expectText("接入客户端与 Agent", timeout: 10)
-            if !clickOptionalButton("关闭", timeout: 5) {
-                sendKey(app, .escape)
-            }
+        let clientsTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
+        let clientsRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
+        wait("Clients tab exists on Services page", timeout: 15) { clientsTab.exists || clientsRadio.exists }
+        let clientsTarget = clientsTab.exists ? clientsTab : clientsRadio
+        waitForHittableStable(clientsTarget, description: "Tab 客户端 is hittable", requireEnabled: true, reveal: true, timeout: 10)
+        clientsTarget.click()
+        wait("Clients tab shows installed or available apps", timeout: 10) {
+            self.anyTextContains("已安装")
+                || self.anyTextContains("未安装")
+                || self.anyTextContains("尚未启动模型")
+                || self.anyTextContains("本地网关")
         }
+        waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+        keepScreenshot("2b-Clients-Page")
+
+        if clickOptionalButton("详情 · Codex", timeout: 5) || clickOptionalButton("Codex", timeout: 5) {
+            expectText("客户端详情", timeout: 10)
+            waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
+            let drawerClose = buttonMatching("关闭").exists ? buttonMatching("关闭") : buttonMatching("完成")
+            if drawerClose.exists { waitForElementFrameToSettle(drawerClose, timeout: 1.5) }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+            keepScreenshot("2c-Clients-Detail")
+
+            if app.disclosureTriangles["高级"].exists || buttonMatching("高级").exists || textExists("高级") {
+                toggleDisclosure("高级", timeout: 8)
+                _ = poll(timeout: 3.0) { self.anyTextContains("本地网关地址") || self.anyTextContains("配置文件") }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+                keepScreenshot("2d-Clients-Detail-Advanced")
+            }
+            let closeLabel = buttonMatching("完成").exists ? "完成" : "关闭"
+            closeDrawer(closeLabel: closeLabel, markerText: "客户端详情")
+        }
+
+        selectTab("模型服务", timeout: 15)
+        expectText("受管服务", timeout: 15)
     }
 
     private func verifyChatPage() {

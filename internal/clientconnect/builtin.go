@@ -9,6 +9,7 @@ var builtinDeclarativeSpecs = []ClientSpec{
 		DisplayName:   "Dima",
 		Description:   "Connect the Dima coding agent CLI to InferYard's local gateway via a dedicated model config file.",
 		WebsiteURL:    "https://github.com/arcships/dim",
+		Kind:          ClientKindCLI,
 		WireAPI:       WireAPIChatCompletions,
 		Priority:      20,
 		Detect: ClientDetectSpec{
@@ -48,6 +49,11 @@ var builtinDeclarativeSpecs = []ClientSpec{
 }`,
 		},
 		CommandTemplate: "INFERYARD_API_KEY=not-needed dima --model-config {{config_path}}",
+		Launch: &ClientLaunchSpec{
+			Interactive: true,
+			Env:         map[string]string{"INFERYARD_API_KEY": "{{api_key}}"},
+			Args:        []string{"--model-config", "{{config_path}}"},
+		},
 	},
 	{
 		SchemaVersion: ClientSpecSchemaVersion,
@@ -55,6 +61,7 @@ var builtinDeclarativeSpecs = []ClientSpec{
 		DisplayName:   "Codex",
 		Description:   "Connect OpenAI Codex CLI to InferYard's local gateway using the Responses API.",
 		WebsiteURL:    "https://github.com/openai/codex",
+		Kind:          ClientKindCLI,
 		WireAPI:       WireAPIResponses,
 		Priority:      30,
 		Detect: ClientDetectSpec{
@@ -74,6 +81,11 @@ wire_api = "responses"
 env_key = "INFERYARD_API_KEY"`,
 		},
 		CommandTemplate: `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"' -c 'model="{{current_model}}"'`,
+		Launch: &ClientLaunchSpec{
+			Interactive: true,
+			Env:         map[string]string{"INFERYARD_API_KEY": "{{api_key}}"},
+			Args:        []string{"-c", `model_provider="inferyard"`, "-c", `model="{{current_model}}"`},
+		},
 	},
 	{
 		SchemaVersion: ClientSpecSchemaVersion,
@@ -81,6 +93,7 @@ env_key = "INFERYARD_API_KEY"`,
 		DisplayName:   "Pi",
 		Description:   "Connect the Pi coding agent CLI to InferYard's local gateway via ~/.pi/agent/models.json.",
 		WebsiteURL:    "https://github.com/earendil-works/pi",
+		Kind:          ClientKindCLI,
 		WireAPI:       WireAPIChatCompletions,
 		Priority:      40,
 		Detect: ClientDetectSpec{
@@ -113,6 +126,10 @@ env_key = "INFERYARD_API_KEY"`,
 }`,
 		},
 		CommandTemplate: "pi --model inferyard/{{current_model}}",
+		Launch: &ClientLaunchSpec{
+			Interactive: true,
+			Args:        []string{"--model", "inferyard/{{current_model}}"},
+		},
 	},
 	{
 		SchemaVersion: ClientSpecSchemaVersion,
@@ -120,6 +137,7 @@ env_key = "INFERYARD_API_KEY"`,
 		DisplayName:   "DSH",
 		Description:   "Connect DeepSeek Harness (dsh) to InferYard's local gateway via ~/.dsh/cordis.patch.yml.",
 		WebsiteURL:    "https://github.com/deepseek-ai/deepseek-harness",
+		Kind:          ClientKindCLI,
 		WireAPI:       WireAPIChatCompletions,
 		Priority:      50,
 		Detect: ClientDetectSpec{
@@ -151,6 +169,11 @@ env_key = "INFERYARD_API_KEY"`,
             input: [text]`,
 		},
 		CommandTemplate: "INFERYARD_API_KEY=not-needed dsh web",
+		Launch: &ClientLaunchSpec{
+			Interactive: true,
+			Env:         map[string]string{"INFERYARD_API_KEY": "{{api_key}}"},
+			Args:        []string{"web"},
+		},
 	},
 }
 
