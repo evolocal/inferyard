@@ -19,6 +19,7 @@ CLASS_CLI_OR_STARTUP = "cli_flag_or_startup_incompatible"
 CLASS_API_CONTRACT = "api_contract_or_metrics_changed"
 CLASS_BENCHMARK_VERIFY = "benchmark_or_verify_failed"
 CLASS_AUTO_TUNE = "auto_tune_failed"
+CLASS_MODEL_INCOMPATIBLE = "model_architecture_or_geometry_unsupported"
 CLASS_UPSTREAM_CRASH = "upstream_runtime_crash"
 
 ACTION_RETRY_TRANSIENT = "RETRY_TRANSIENT"
@@ -47,6 +48,16 @@ _CRASH_HINTS: tuple[str, ...] = (
     "segmentation fault", "sigsegv", "sigabrt", "sigill", "illegal instruction",
     "bus error", "cuda error: an illegal memory access", "metal command buffer failed",
     "abort trap", "exited early (code -11)", "exited early (code -6)", "exited early (code -4)",
+)
+_MODEL_INCOMPATIBLE_HINTS: tuple[str, ...] = (
+    "unsupported a/b geometry",
+    "gdn control: unsupported",
+    "unknown model architecture",
+    "unsupported model architecture",
+    "unsupported model type",
+    "unsupported tensor type",
+    "unsupported gguf version",
+    "unsupported container version",
 )
 _DEP_HINTS: tuple[str, ...] = (
     "no solution found when resolving dependencies", "modulenotfounderror", "importerror",
@@ -85,7 +96,7 @@ _SUSPECT_FILES_BY_FAMILY: dict[str, tuple[str, ...]] = {
         "engines/verified.json",
     ),
     "mlx-lm": (
-        "internal/engine/drivers_python_ninfer.go",
+        "internal/engine/driver_mlxlm.go",
         "internal/engines/mlx_vlm.go",
         "internal/embedded/data/engine_fit/mlx_server.py",
         "internal/embedded/data/engine_fit/mlx_backend.py",
@@ -93,7 +104,7 @@ _SUSPECT_FILES_BY_FAMILY: dict[str, tuple[str, ...]] = {
         "engines/verified.json",
     ),
     "vllm": (
-        "internal/engine/drivers_python_ninfer.go",
+        "internal/engine/driver_vllm.go",
         "internal/adapters/local_adapter.go",
         "internal/preparation/",
         "internal/provisioning/engine_catalog.go",
@@ -126,7 +137,7 @@ _SUSPECT_FILES_BY_FAMILY: dict[str, tuple[str, ...]] = {
         "engines/verified.json",
     ),
     "ninfer": (
-        "internal/engine/drivers_python_ninfer.go",
+        "internal/engine/driver_ninfer.go",
         "internal/adapters/lab_adapter.go",
         "engines/verified.json",
     ),
@@ -231,6 +242,8 @@ def classify_failure(failed_stage: str, reason: str, server_log_tail: str = "") 
         return CLASS_MISSING_FIXTURE, ACTION_FIX_ENV_FIXTURE
     if any(h in hay for h in _CRASH_HINTS):
         return CLASS_UPSTREAM_CRASH, ACTION_BLOCK_AND_REPORT
+    if any(h in hay for h in _MODEL_INCOMPATIBLE_HINTS):
+        return CLASS_MODEL_INCOMPATIBLE, ACTION_BLOCK_AND_REPORT
     if any(h in hay for h in _TRANSIENT_HINTS):
         return CLASS_INFRA_TRANSIENT, ACTION_RETRY_TRANSIENT
 

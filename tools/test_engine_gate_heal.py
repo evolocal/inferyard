@@ -26,6 +26,7 @@ from engine_gate.diagnose import (
     CLASS_DOWNLOAD_OR_CHECKSUM,
     CLASS_INFRA_TRANSIENT,
     CLASS_MISSING_FIXTURE,
+    CLASS_MODEL_INCOMPATIBLE,
     CLASS_UPSTREAM_CRASH,
     FailureDiagnosis,
     classify_failure,
@@ -154,6 +155,18 @@ class TestDiagnoseAndRedaction(unittest.TestCase):
             (CLASS_UPSTREAM_CRASH, ACTION_BLOCK_AND_REPORT),
         )
         self.assertEqual(
+            classify_failure(
+                "start_health",
+                "start_health: server exited early (code 1): ERROR startup failed | initializing frontend",
+                "2026-12-25 07:38:45.023  ERROR text/layers/0: GDN control: unsupported A/B geometry",
+            ),
+            (CLASS_MODEL_INCOMPATIBLE, ACTION_BLOCK_AND_REPORT),
+        )
+        self.assertEqual(
+            classify_failure("start_health", "server exited early (code 1)", "error: unknown model architecture: custom_moe"),
+            (CLASS_MODEL_INCOMPATIBLE, ACTION_BLOCK_AND_REPORT),
+        )
+        self.assertEqual(
             classify_failure("prepare", "ninfer requires a .ninfer model fixture"),
             (CLASS_MISSING_FIXTURE, ACTION_FIX_ENV_FIXTURE),
         )
@@ -172,8 +185,18 @@ class TestDiagnoseAndRedaction(unittest.TestCase):
             self.assertNotIn(leaked, redacted)
 
         mlx_files = suspect_files_for("mlx-lm", "inference")
+        self.assertIn("internal/engine/driver_mlxlm.go", mlx_files)
         self.assertIn("internal/embedded/data/engine_fit/mlx_server.py", mlx_files)
         self.assertIn("internal/engines/mlx_vlm.go", mlx_files)
+        self.assertIn("internal/engine/driver_ninfer.go", suspect_files_for("ninfer", "start_health"))
+        self.assertIn("internal/engine/driver_vllm.go", suspect_files_for("vllm", "start_health"))
+        from engine_gate import diagnose as diag_mod
+
+        repo_root = Path(__file__).resolve().parents[1]
+        for mapping in (diag_mod._SUSPECT_FILES_BY_FAMILY, diag_mod._STAGE_EXTRA_FILES):
+            for paths in mapping.values():
+                for rel in paths:
+                    self.assertTrue((repo_root / rel).exists(), f"missing suspect path: {rel}")
 
 
 class TestRetryAndDiagnosticCapture(unittest.TestCase):
