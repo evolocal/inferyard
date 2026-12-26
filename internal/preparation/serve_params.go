@@ -16,6 +16,7 @@ import (
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
 	"inferyard/internal/provisioning"
+	"inferyard/internal/redaction"
 )
 
 type replaceableFlagSpec struct {
@@ -26,7 +27,7 @@ type replaceableFlagSpec struct {
 var (
 	forbiddenCredentialFlags = map[string]bool{
 		"--api-key": true, "--api_key": true, "--api-key-file": true, "-k": true,
-		"--password": true, "--token": true, "--auth-token": true, "--bearer-token": true, "-hft": true, "--hf-token": true,
+		"--password": true, "--token": true, "--auth-token": true, "--bearer-token": true, "-hft": true, "--hf-token": true, "--hf_token": true,
 	}
 	forbiddenPortFlags = map[string]bool{
 		"--port": true, "-p": true, "-c": true, "--ctx-size": true, "--context-length": true, "--max-model-len": true,
@@ -90,8 +91,8 @@ var (
 )
 
 func isCredentialArg(val string) (bool, error) {
-	key, eqVal, hasEq := strings.Cut(strings.ToLower(val), "=")
-	if forbiddenCredentialFlags[key] || strings.HasPrefix(key, "sk-") || strings.HasPrefix(eqVal, "sk-") {
+	key, _, hasEq := strings.Cut(strings.ToLower(val), "=")
+	if forbiddenCredentialFlags[key] || redaction.HasCredentialValue(val) {
 		return true, nil
 	}
 	cands := []string{val}
@@ -277,11 +278,8 @@ func FormalMLXScriptPath(argv []string) (string, bool) {
 	return formalMLXScriptPathInStartupArgs(argv[1:])
 }
 
-func IsFormalMLXArgv(argv []string) bool { _, ok := FormalMLXScriptPath(argv); return ok }
-func IsFormalMLXStartupArgs(args []string) bool {
-	_, ok := formalMLXScriptPathInStartupArgs(args)
-	return ok
-}
+func IsFormalMLXArgv(argv []string) bool        { _, ok := FormalMLXScriptPath(argv); return ok }
+func IsFormalMLXStartupArgs(args []string) bool { _, ok := formalMLXScriptPathInStartupArgs(args); return ok }
 
 func StripFormalMLXStandaloneArgs(args []string) []string {
 	out := make([]string, 0, len(args))

@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import release_common as common
+import windows_installer
 from package import package, package_target
 
 SHA = "a" * 40
@@ -242,6 +243,9 @@ class SingleTargetPackageTests(unittest.TestCase):
             self.assertEqual(archive.suffix, ".exe")
             script = scripts[0]
             self.assertIn(f"AppVersion={version}", script)
+            self.assertIn("AppPublisher=EvoLocal Lab", script)
+            self.assertIn("VersionInfoCompany=EvoLocal Lab", script)
+            self.assertNotIn("Xudong Guo", script)
             self.assertIn("PrivilegesRequired=lowest", script)
             self.assertIn("ChangesEnvironment=yes", script)
             self.assertIn("UninstallDisplayName=", script)
@@ -284,6 +288,21 @@ class SingleTargetPackageTests(unittest.TestCase):
             self.assertIn(f"SetupIconFile={icon_path}", script)
             self.assertIn("UninstallDisplayIcon={app}\\icon.ico", script)
             self.assertIn('IconFilename: "{app}\\icon.ico"', script)
+            with patch.dict(os.environ, {"INNO_SETUP_COMPILER": r"D:\Tools\ISCC.exe"}, clear=False):
+                self.assertEqual(windows_installer.resolve_inno_compiler(), r"D:\Tools\ISCC.exe")
+            with (
+                patch.dict(os.environ, {"INNO_SETUP_COMPILER": ""}, clear=False),
+                patch("windows_installer.shutil.which", return_value=r"C:\Tools\ISCC.exe"),
+            ):
+                self.assertEqual(windows_installer.resolve_inno_compiler(), r"C:\Tools\ISCC.exe")
+            with (
+                patch.dict(os.environ, {"INNO_SETUP_COMPILER": ""}, clear=False),
+                patch("windows_installer.shutil.which", return_value=None),
+            ):
+                self.assertEqual(
+                    windows_installer.resolve_inno_compiler(),
+                    windows_installer.DEFAULT_INNO_COMPILER,
+                )
 
     def test_linux_package_includes_icon_png(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

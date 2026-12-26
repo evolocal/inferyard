@@ -82,12 +82,22 @@ class SyncOrgAvatarsTest(unittest.TestCase):
                         }
                     ],
                 },
+                {
+                    "publisher": "ModelScopeOrg",
+                    "artifacts": [
+                        {
+                            "publisher": "ModelScopeOrg",
+                            "sources": {"modelscope": {"repo": "ms-owner/Demo-Model"}},
+                        }
+                    ],
+                },
             ]
         }
         missing = mod.collect_catalog_publishers(catalog, {"unsloth", "qwen"})
         self.assertNotIn("Unsloth", missing)
         self.assertEqual(missing["PrismML"]["hf"], ["prism-ml"])
         self.assertEqual(missing["Thinking Machines Lab"]["hf"], ["thinkingmachines"])
+        self.assertEqual(missing["ModelScopeOrg"], {"hf": [], "ms": ["ms-owner"]})
 
     def test_sync_writes_studio_and_website_and_cleans_stale(self) -> None:
         sample_png = _make_png(64, 40, b"\x14\x1e\x32\xff")
@@ -99,6 +109,10 @@ class SyncOrgAvatarsTest(unittest.TestCase):
             "https://huggingface.co/api/users/defaultuser/avatar": json.dumps(
                 {"avatarUrl": "https://huggingface.co/avatars/abcdef0123456789.svg"}
             ).encode(),
+            "https://modelscope.cn/api/v1/users/ms-owner": json.dumps(
+                {"Data": {"Avatar": "https://modelscope.cn/uploads/ms-owner.png"}}
+            ).encode(),
+            "https://modelscope.cn/uploads/ms-owner.png": sample_png,
         }
 
         def fake_fetch(url: str) -> bytes:
@@ -135,6 +149,10 @@ class SyncOrgAvatarsTest(unittest.TestCase):
                                         "publisher": "defaultuser",
                                         "sources": {"hf": {"repo": "defaultuser/Demo"}},
                                     },
+                                    {
+                                        "publisher": "ModelScopeOrg",
+                                        "sources": {"modelscope": {"repo": "ms-owner/Demo"}},
+                                    },
                                 ],
                             }
                         ]
@@ -154,7 +172,15 @@ class SyncOrgAvatarsTest(unittest.TestCase):
             aliases, skipped = mod.sync_org_avatars(
                 root, web, size=48, fetch_fn=fake_fetch, normalize_fn=normalize_fn
             )
-            self.assertEqual(aliases, {"prism-ml": "prismml.png", "prismml": "prismml.png"})
+            self.assertEqual(
+                aliases,
+                {
+                    "ms-owner": "modelscopeorg.png",
+                    "modelscopeorg": "modelscopeorg.png",
+                    "prism-ml": "prismml.png",
+                    "prismml": "prismml.png",
+                },
+            )
             self.assertEqual(skipped, ["defaultuser"])
             studio_out = root / "studio" / "internal" / "pages" / "brand_icons" / "org_avatars"
             self.assertFalse((studio_out / "stale.png").exists())

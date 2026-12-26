@@ -19,7 +19,11 @@ var (
 	}
 	sensitiveStartupFlags = map[string]bool{
 		"--api-key": true, "--api-key-file": true, "--password": true,
-		"--token": true, "-hft": true, "--hf-token": true,
+		"--token": true, "-hft": true, "--hf-token": true, "--hf_token": true,
+	}
+	sensitiveCredValuePrefixesLower = []string{
+		"sk-", "hf_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_",
+		"ms-", "sb_publishable_", "sb_secret_", "tskey-",
 	}
 	winDriveAbsRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 	winUNCAbsRe   = regexp.MustCompile(`^\\\\[^\\/]+[\\/][^\\/]+`)
@@ -154,13 +158,30 @@ func validateLocalParameters(family string, args []string, contextSize int) erro
 	return nil
 }
 
+func hasCredentialValuePrefix(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(s, "AKIA") || strings.HasPrefix(s, "eyJ") {
+		return true
+	}
+	low := strings.ToLower(s)
+	for _, prefix := range sensitiveCredValuePrefixesLower {
+		if strings.HasPrefix(low, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func RejectCredentialArguments(args []string) error {
 	for _, raw := range args {
 		opt, val, _ := strings.Cut(raw, "=")
 		lowerOpt := strings.ToLower(strings.TrimSpace(opt))
 		if sensitiveStartupFlags[lowerOpt] ||
-			strings.HasPrefix(lowerOpt, "sk-") ||
-			strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "sk-") ||
+			hasCredentialValuePrefix(opt) ||
+			hasCredentialValuePrefix(val) ||
 			proctree.HasEmbeddedURLCredentials(raw) {
 			return &evidence.PreflightError{Code: "engine_credentials_forbidden"}
 		}
@@ -254,7 +275,7 @@ func SanitizedStartupArguments(args []string) []string {
 			continue
 		}
 		opt, _, hasEq := strings.Cut(arg, "=")
-		if sensitiveStartupFlags[opt] {
+		if sensitiveStartupFlags[strings.ToLower(strings.TrimSpace(opt))] {
 			skip = !hasEq
 			continue
 		}

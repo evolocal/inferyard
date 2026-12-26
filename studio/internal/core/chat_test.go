@@ -338,3 +338,47 @@ func TestTruncateErrorTextPreservesValidUTF8(t *testing.T) {
 		t.Fatalf("expected 240 runes + ellipsis (241), got %d", gotRunes)
 	}
 }
+
+func TestStreamChatCompletionUniformReasoningEffort(t *testing.T) {
+	var receivedBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		name     string
+		model    string
+		thinking bool
+		want     string
+	}{
+		{"qwen4_thinking_on", "qwen4-35b-a3b-balanced", true, "medium"},
+		{"other_thinking_on", "qwen3-8b-q4", true, "medium"},
+		{"qwen4_thinking_off", "qwen4-35b-a3b-balanced", false, "none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			receivedBody = nil
+			params := DefaultChatParams()
+			params.ThinkingMode = tc.thinking
+			_, err := StreamChatCompletion(context.Background(), srv.Client(), ChatSendRequest{
+				Endpoint:     srv.URL,
+				EngineFamily: "strata",
+				Model:        tc.model,
+				Prompt:       "hello",
+				Params:       params,
+			}, nil, nil)
+			if err != nil {
+				t.Fatalf("StreamChatCompletion(%s): %v", tc.name, err)
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(receivedBody, &payload); err != nil {
+				t.Fatalf("unmarshal payload: %v", err)
+			}
+			if payload["reasoning_effort"] != tc.want {
+				t.Fatalf("reasoning_effort = %v, want %q", payload["reasoning_effort"], tc.want)
+			}
+		})
+	}
+}

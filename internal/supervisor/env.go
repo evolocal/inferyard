@@ -12,6 +12,7 @@ import (
 
 	"inferyard/internal/engine"
 	"inferyard/internal/preparation"
+	"inferyard/internal/redaction"
 	"inferyard/internal/supervisor/proctree"
 )
 
@@ -28,16 +29,7 @@ type EnvOptions struct {
 }
 
 var (
-	forbiddenCredentialPrefixes = []string{
-		"sk-",
-		"hf_",
-		"ghp_",
-		"gho_",
-		"ghu_",
-		"ghs_",
-		"ghr_",
-		"github_pat_",
-	}
+	forbiddenCredentialPrefixes = append([]string(nil), redaction.CredentialValuePrefixes...)
 	forbiddenSecretFlags = map[string]bool{
 		"--api-key":        true,
 		"--api-key-file":   true,
@@ -148,7 +140,7 @@ func parseSafeEnvPair(pair string) (string, string, bool) {
 }
 
 func ValidateCommandCredentials(cmd string, args []string) error {
-	if proctree.HasEmbeddedURLCredentials(cmd) || hasCredentialToken(strings.ToLower(cmd)) || credentialHeaderRe.MatchString(cmd) {
+	if proctree.HasEmbeddedURLCredentials(cmd) || redaction.HasCredentialValue(cmd) || credentialHeaderRe.MatchString(cmd) {
 		return fmt.Errorf("%w: credential value in command", ErrCredentialArgumentForbidden)
 	}
 	prevIsEnv := false
@@ -174,32 +166,10 @@ func ValidateCommandCredentials(cmd string, args []string) error {
 				return fmt.Errorf("%w: credential value in arguments", ErrCredentialArgumentForbidden)
 			}
 		}
-		if hasCredentialToken(lower) || credentialHeaderRe.MatchString(arg) || proctree.HasEmbeddedURLCredentials(arg) {
+		if redaction.HasCredentialValue(arg) || credentialHeaderRe.MatchString(arg) || proctree.HasEmbeddedURLCredentials(arg) {
 			return fmt.Errorf("%w: credential value in arguments", ErrCredentialArgumentForbidden)
 		}
 		prevIsEnv = !hasEq && (option == "--env" || option == "-e")
 	}
 	return nil
-}
-
-func hasCredentialToken(lower string) bool {
-	tokens := strings.FieldsFunc(lower, func(r rune) bool {
-		return r == '=' || r == '"' || r == '\'' || r == ',' || r == ';' ||
-			r == ' ' || r == '\t' || r == '\n' || r == '\r'
-	})
-	for _, tok := range tokens {
-		if hasCredentialPrefix(tok) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasCredentialPrefix(s string) bool {
-	for _, prefix := range forbiddenCredentialPrefixes {
-		if strings.HasPrefix(s, prefix) {
-			return true
-		}
-	}
-	return false
 }

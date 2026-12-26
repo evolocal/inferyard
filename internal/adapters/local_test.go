@@ -442,3 +442,22 @@ func TestValidateLocalModelsRootAlias(t *testing.T) {
 		t.Fatalf("ValidateLocalModels(strata root-only) = %v, want FitTransportError(served_model_unverified)", err)
 	}
 }
+
+func TestLocalRequestBodyUniformReasoningEffort(t *testing.T) {
+	for _, family := range []string{"splash", "strata"} {
+		for _, tc := range []struct {
+			served, path, mode, want string
+		}{
+			{"Qwen4-35B-A3B", "/models/qwen4-35b-a3b.gguf", "on", "medium"},
+			{"Qwen3-8B", "/models/qwen3-8b.gguf", "on", "medium"},
+			{"Qwen4-35B-A3B", "/models/qwen4-35b-a3b.gguf", "off", "none"},
+		} {
+			cfg := sampleLocalConfig(family, tc.served, tc.path)
+			cfg["generation"].(map[string]any)["reasoning_mode"] = tc.mode
+			body := LocalRequestBody(cfg, "hello", true)
+			if body["reasoning_effort"] != tc.want {
+				t.Fatalf("%s/%s mode=%s: reasoning_effort = %v, want %q", family, tc.served, tc.mode, body["reasoning_effort"], tc.want)
+			}
+		}
+	}
+}

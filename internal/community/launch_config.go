@@ -68,7 +68,7 @@ var (
 		"--serve-record": true, "-md": true, "--model-draft": true, "--draft-model": true, "--ple": true, "--ple-gguf": true,
 	}
 	portOrHostFlags = map[string]bool{
-		"--port": true, "-p": true, "--host": true, "-H": true,
+		"--port": true, "-p": true, "--host": true, "-h": true,
 	}
 	ctxFlags = map[string]bool{
 		"-c": true, "--ctx-size": true, "--context-length": true, "--max-model-len": true,
@@ -96,7 +96,7 @@ func looksLikeLocalPath(s string) bool {
 	if trimmed == "" || trimmed == "<model>" || trimmed == "<config>" {
 		return false
 	}
-	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `\\`) {
+	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, "./") || strings.HasPrefix(trimmed, "../") || strings.HasPrefix(trimmed, `\\`) {
 		return true
 	}
 	if len(trimmed) >= 3 && trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/') {

@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"inferyard/internal/engine"
+	"inferyard/internal/redaction"
 )
 
 var (
@@ -83,9 +84,9 @@ func ValidateRuntimeConfig(cfg map[string]any) error {
 	}
 	args, _ := stringSlice(mapAt(cfg, "engine")["startup_args"])
 	for idx, arg := range args {
-		opt, val, _ := strings.Cut(arg, "=")
+		opt, _, _ := strings.Cut(arg, "=")
 		low := strings.ToLower(strings.TrimSpace(opt))
-		if credentialFlags[low] || strings.HasPrefix(low, "sk-") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "sk-") || hasEmbeddedURLCredentials(arg) {
+		if credentialFlags[low] || redaction.HasCredentialValue(arg) || hasEmbeddedURLCredentials(arg) {
 			return planContractErr(fmt.Sprintf("config.engine.startup_args[%d]", idx), "credential arguments are not allowed; use a reference")
 		}
 	}
@@ -158,7 +159,7 @@ func validateEnvMap(raw any) error {
 		if !envNameRe.MatchString(k) || !ok || strings.ContainsRune(v, '\x00') {
 			return planContractErr("installation.environment", "invalid declared process environment")
 		}
-		if (secretKeyRe.MatchString(strings.ToUpper(k)) && strings.TrimSpace(v) != "") || hasEmbeddedURLCredentials(v) {
+		if (secretKeyRe.MatchString(strings.ToUpper(k)) && strings.TrimSpace(v) != "") || redaction.HasCredentialValue(v) || hasEmbeddedURLCredentials(v) {
 			return planContractErr("installation.environment", "plaintext credentials are not allowed in declared process environment")
 		}
 	}

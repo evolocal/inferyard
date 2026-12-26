@@ -3,7 +3,6 @@ package evidence
 import (
 	"math"
 	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
@@ -400,7 +399,7 @@ func RequestBodyForAdapter(config map[string]any, prompt string, stream bool) (m
 			} else if mode != nil {
 				effort := "none"
 				if mode == "on" {
-					effort = map[bool]string{false: "medium", true: "high"}[strings.Contains(strings.ToLower(strAt(eng, "served_model")+" "+strAt(model, "display_name")+" "+strAt(model, "local_path")), "qwen4-35b-a3b")]
+					effort = "medium"
 				}
 				body["reasoning_effort"] = effort
 			}

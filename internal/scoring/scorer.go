@@ -211,7 +211,7 @@ func (c *Context) Score(caseID, answer string, policy map[string]any, version, f
 	}
 	markTruncated(res, stringField(pc.data, "category"), finishReason)
 	if version != ScorerVersion {
-		reviseResult(res, verID)
+		reviseResult(res, verID, version)
 	}
 	return res, nil
 }
@@ -280,7 +280,7 @@ func identifyResult(res map[string]any, identity, version string) {
 	res["scorer_sha256"] = identity
 }
 
-func reviseResult(res map[string]any, identity string) {
+func reviseResult(res map[string]any, identity, version string) {
 	if stringField(res, "category") == "math" {
 		rr, _ := res["rule_results"].([]map[string]any)
 		if len(rr) > 0 {
@@ -295,7 +295,7 @@ func reviseResult(res map[string]any, identity string) {
 			res["rule_results"] = next
 		}
 	}
-	identifyResult(res, identity, RevisionVersion)
+	identifyResult(res, identity, version)
 }
 
 func markTruncated(res map[string]any, cat, finishReason string) {

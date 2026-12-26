@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -18,7 +20,17 @@ class InstallerRunner(Protocol):
         check: bool = ...,
     ) -> subprocess.CompletedProcess[bytes] | subprocess.CompletedProcess[str]: ...
 
-INNO_COMPILER = r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+DEFAULT_INNO_COMPILER = r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+
+
+def resolve_inno_compiler() -> str:
+    override = os.environ.get("INNO_SETUP_COMPILER", "").strip()
+    if override:
+        return override
+    return shutil.which("ISCC.exe") or DEFAULT_INNO_COMPILER
+
+
+INNO_COMPILER = resolve_inno_compiler()
 
 _INNO_PATH_CODE = r"""
 [Code]
@@ -150,7 +162,7 @@ def render_windows_installer_script(archive: Path, distribution: Path, version: 
 AppName=InferYard Studio
 AppVersion={version}
 AppVerName=InferYard Studio {version}
-AppPublisher=Xudong Guo
+AppPublisher=EvoLocal Lab
 DefaultDirName={{autopf}}\\InferYard Studio
 DefaultGroupName=InferYard Studio
 PrivilegesRequired=lowest
@@ -166,7 +178,7 @@ SetupIconFile={inno_path(distribution / "icon.ico")}
 UninstallDisplayName=InferYard Studio
 UninstallDisplayIcon={{app}}\\icon.ico
 VersionInfoVersion={version}.0
-VersionInfoCompany=Xudong Guo
+VersionInfoCompany=EvoLocal Lab
 VersionInfoDescription=InferYard Studio Installer
 VersionInfoProductName=InferYard Studio
 VersionInfoProductVersion={version}.0
@@ -213,4 +225,4 @@ def compile_windows_installer(
     with tempfile.TemporaryDirectory() as directory:
         script_path = Path(directory) / "installer.iss"
         script_path.write_text(script, encoding="utf-8-sig")
-        run([INNO_COMPILER, "/Qp", str(script_path)], check=True)
+        run([resolve_inno_compiler(), "/Qp", str(script_path)], check=True)

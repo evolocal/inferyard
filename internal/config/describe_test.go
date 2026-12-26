@@ -97,6 +97,20 @@ func TestDescribeCandidatePolystrataQwen4AndNegativeCases(t *testing.T) {
 	if err := CheckNoPlaintextCredentials(map[string]any{"env": map[string]any{"HF_TOKEN": 12345}}); err == nil {
 		t.Fatal("expected non-string env secret rejection")
 	}
+	for _, secretVal := range []string{
+		"sb_publishable_12345678", "sb_secret_12345678", "tskey-auth-12345678",
+		"AKIAIOSFODNN7EXAMPLE", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig12345",
+	} {
+		if err := CheckNoPlaintextCredentials(map[string]any{"args": []any{"--opt=" + secretVal}}); err == nil {
+			t.Fatalf("expected args rejection for %q", secretVal)
+		}
+		if err := CheckNoPlaintextCredentials(map[string]any{"env": map[string]any{"SAFE_KEY": secretVal}}); err == nil {
+			t.Fatalf("expected env rejection for %q", secretVal)
+		}
+	}
+	if err := CheckNoPlaintextCredentials(map[string]any{"args": []any{"--b64=eyJhbGciOiJIUzI1NiJ9"}, "env": map[string]any{"SAFE": "eyJhbGciOiJIUzI1NiJ9"}}); err != nil {
+		t.Fatalf("CheckNoPlaintextCredentials rejected plain base64: %v", err)
+	}
 
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()

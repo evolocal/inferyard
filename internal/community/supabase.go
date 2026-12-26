@@ -29,7 +29,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -50,6 +49,9 @@ const (
 	AgentInteractionSuite          = agentbench.SuiteID
 	aggregatesCacheFile            = "community-aggregates.json"
 	leaderboardAggregatesCacheFile = "community-leaderboard-aggregates.json"
+	publicBenchmarksEdgePath       = "/functions/v1/public-benchmarks"
+	publicAggregateOrderQuery      = "suite=neq." + SVGSuite + "&order=sample_count.desc,artifact_id.asc,hardware_class.asc,engine.asc,backend.asc,suite.asc,bundle_version.asc,scorer_version.asc,reasoning_mode.asc,speed_metric.asc,agent_id.asc"
+	publicSubmissionOrderQuery     = "suite=neq." + SVGSuite + "&order=verified_at.desc,id.desc"
 	postgRESTPageSize              = 1000
 	postgRESTMaxRows               = 5000
 	postgRESTMaxBodyBytes          = 16 << 20
@@ -423,9 +425,11 @@ func resolveCommunityHTTPClient(client, fallback *http.Client) *http.Client {
 
 func supabaseHeaders(token, ua string, extra map[string]string) map[string]string {
 	key := SupabasePublishableKey()
-	h := map[string]string{
-		"apikey": key, "Authorization": "Bearer " + cmp.Or(token, key),
-		"Accept": "application/json", "User-Agent": cmp.Or(ua, studioUserAgent),
+	h := map[string]string{"apikey": key, "Accept": "application/json", "User-Agent": cmp.Or(ua, studioUserAgent)}
+	if token != "" {
+		h["Authorization"] = "Bearer " + token
+	} else if !isNewSupabaseAPIKey(key) && key != "" {
+		h["Authorization"] = "Bearer " + key
 	}
 	maps.Copy(h, extra)
 	return h
@@ -1113,23 +1117,14 @@ func SubmitRunDir(ctx context.Context, runDir string, opts ProjectOptions, dryRu
 }
 
 func FetchPublicBenchmarks(ctx context.Context, client *http.Client) (PublicBenchmarksResult, error) {
-	var res PublicBenchmarksResult
-	var aggErr, subErr error
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		res.Aggregates, res.AggregateTotal, aggErr = fetchPostgRESTPaged[AggregateEntry](ctx, client, "public_community_aggregates",
-			"suite=neq."+SVGSuite+"&order=sample_count.desc,artifact_id.asc,hardware_class.asc,engine.asc,backend.asc,suite.asc,bundle_version.asc,reasoning_mode.asc,speed_metric.asc", aggregateProjections)
-	}()
-	go func() {
-		defer wg.Done()
-		res.Submissions, res.SubmissionTotal, subErr = fetchPostgRESTPaged[PublicSubmission](ctx, client, "public_benchmark_submissions",
-			"suite=neq."+SVGSuite+"&order=verified_at.desc,id.desc", publicSubmissionProjections)
-	}()
-	wg.Wait()
-	if err := cmp.Or(aggErr, subErr); err != nil {
+	res, fallback, err := fetchPublicBenchmarksFromEdge(ctx, client, SupabaseURL()+publicBenchmarksEdgePath)
+	if err != nil {
 		return PublicBenchmarksResult{}, err
+	}
+	if fallback {
+		if res, err = fetchPublicBenchmarksPostgREST(ctx, client); err != nil {
+			return PublicBenchmarksResult{}, err
+		}
 	}
 	if raw, err := json.Marshal(res.Aggregates); len(res.Aggregates) > 0 && err == nil {
 		writeAggCache(leaderboardAggregatesCacheFile, raw)

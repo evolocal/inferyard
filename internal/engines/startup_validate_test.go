@@ -112,6 +112,8 @@ func TestStartupValidateArgumentsFamiliesAndCredentials(t *testing.T) {
 	}{
 		{"llama-cpp", g, "", "engine_credentials_forbidden", 8192, []string{"-m", g, "--api-key", "sec"}},
 		{"omlx", m, "", "engine_credentials_forbidden", 4096, []string{"serve", "--model-dir", m, "--hf-token=x"}},
+		{"omlx", m, "", "engine_credentials_forbidden", 4096, []string{"serve", "--model-dir", m, "--hf_token", "x"}},
+		{"omlx", m, "", "engine_credentials_forbidden", 4096, []string{"serve", "--model-dir", m, "--hf_token=x"}},
 		{"vllm", m, "", "engine_credentials_forbidden", 4096, []string{"/bin/vllm", "serve", m, "sk-123"}},
 		{"mlx-lm", m, "", "engine_credentials_forbidden", 4096, []string{"-m", "mlx_lm", "--model", m, "--u=https://a:b@127.0.0.1"}},
 		{"mlx-lm", m, "", "engine_credentials_forbidden", 4096, []string{"-m", "mlx_vlm.server", "--model", m, "--api-key", "sec"}},
@@ -131,6 +133,24 @@ func TestStartupValidateArgumentsFamiliesAndCredentials(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" {
 		assertPreflightCode(t, ValidateLocalArguments("vllm", []string{`foo\vllm`, "serve", m}, m, 4096, ""), "local_engine_entrypoint_mismatch")
+	}
+
+	for _, tok := range []string{
+		"sk-123456", "hf_abc123", "ghp_abc123", "gho_abc123", "ghu_abc123",
+		"ghs_abc123", "ghr_abc123", "github_pat_11ABC", "ms-abc123",
+		"sb_publishable_abc123", "sb_secret_xyz987", "tskey-auth-123",
+		"AKIAIOSFODNN7EXAMPLE",
+		"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIn0.sig",
+	} {
+		assertPreflightCode(t, RejectCredentialArguments([]string{"--model", m, tok}), "engine_credentials_forbidden")
+		assertPreflightCode(t, RejectCredentialArguments([]string{"--model", m, "--opt=" + tok}), "engine_credentials_forbidden")
+	}
+	if err := RejectCredentialArguments([]string{"--model", m, "--ctx-size", "8192", "-fa", "on"}); err != nil {
+		t.Fatalf("RejectCredentialArguments rejected benign args: %v", err)
+	}
+	san := SanitizedStartupArguments([]string{"-m", g, "--hf_token", "sec", "--hf_token=sec2", "--ctx-size", "8192"})
+	if !slices.Equal(san, []string{"-m", g, "--ctx-size", "8192"}) {
+		t.Fatalf("SanitizedStartupArguments leaked --hf_token: %v", san)
 	}
 }
 

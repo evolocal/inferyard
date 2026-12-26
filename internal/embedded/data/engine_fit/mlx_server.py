@@ -29,12 +29,12 @@ class BackendProtocol(Protocol):
     def synchronize(self) -> None: ...
 
 PROTOCOL, FORMAL_PROTOCOL = "mlx-lm.v1", "mlx-lm-formal.v1"
-MAX_TOKENS, MAX_BODY_BYTES, MAX_OUTPUT_BYTES, QUEUE_CAPACITY, SOCKET_TIMEOUT = 32768, 131072, 4 * 1024**2, 4, 10
+MAX_MESSAGE_BYTES, MAX_BODY_BYTES, MAX_OUTPUT_BYTES, QUEUE_CAPACITY, SOCKET_TIMEOUT = 4 * 1024**2, 8 * 1024**2, 16 * 1024**2, 4, 10
 BACKEND_DEPENDENCY = Path(__file__).resolve().parent / "mlx_backend.py"
 _backend_spec = importlib.util.spec_from_file_location("inferyard_bundled_mlx_backend", BACKEND_DEPENDENCY)
 _backend_mod = importlib.util.module_from_spec(_backend_spec)
 _backend_spec.loader.exec_module(_backend_mod)
-_normalize_tokens, _merge_vlm_final, MLXBackend = _backend_mod._normalize_tokens, _backend_mod._merge_vlm_final, _backend_mod.MLXBackend
+MAX_TOKENS, _normalize_tokens, _merge_vlm_final, MLXBackend = _backend_mod.MAX_TOKENS, _backend_mod._normalize_tokens, _backend_mod._merge_vlm_final, _backend_mod.MLXBackend
 
 def _json(value: WireData) -> bytes: return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 def _object(pairs: list[tuple[str, WireData]]) -> dict[str, WireData]:
@@ -52,7 +52,7 @@ def validate_request(body: WireData, model: str) -> tuple[str, int]:
     if (
         type(msgs) is not list or len(msgs) != 1 or type(msgs[0]) is not dict or set(msgs[0]) != {"role", "content"}
         or msgs[0]["role"] != "user" or type(msgs[0]["content"]) is not str or not msgs[0]["content"].strip()
-        or len(msgs[0]["content"].encode()) > 65536 or type(body["max_tokens"]) is not int or not 1 <= body["max_tokens"] <= MAX_TOKENS
+        or len(msgs[0]["content"].encode()) > MAX_MESSAGE_BYTES or type(body["max_tokens"]) is not int or not 1 <= body["max_tokens"] <= MAX_TOKENS
         or type(body["temperature"]) not in (int, float) or body["temperature"] != 0
         or body["stream"] is not True or type(body["stream_options"]) is not dict
         or set(body["stream_options"]) != {"include_usage"} or body["stream_options"]["include_usage"] is not True

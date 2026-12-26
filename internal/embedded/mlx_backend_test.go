@@ -292,6 +292,52 @@ with tempfile.TemporaryDirectory() as tmp:
         splitter = formal._ThinkingSplitter("<think>", "</think>", initial_reasoning=True)
         segs = splitter.feed("reasoning step</think>\n\n42") + splitter.flush()
         assert segs == [("reasoning", "reasoning step"), ("content", "42")], f"unexpected segs: {segs}"
+
+        assert backend_mod.MAX_TOKENS == 524288
+        assert formal.legacy.MAX_TOKENS == 524288
+        assert formal.validate_context(262144) == 262144
+        assert formal.validate_context(524288) == 524288
+        for bad_ctx in (0, -1, 524289, True, None):
+            try:
+                formal.validate_context(bad_ctx)
+                raise AssertionError(f"expected invalid_max_model_len for {bad_ctx!r}")
+            except ValueError as exc:
+                assert str(exc) == "invalid_max_model_len", f"unexpected err: {exc}"
+
+        b_long = formal.MLXBackend(plain_dir, max_model_len=262144)
+        assert b_long.max_model_len == 262144
+        assert len(b_long.prepare_prompt([1] * 131072, 8192)) == 131072
+        try:
+            b_long.prepare_prompt([1] * 260000, 8192)
+            raise AssertionError("expected context_length_exceeded")
+        except ValueError as exc:
+            assert str(exc) == "context_length_exceeded"
+        try:
+            b_long.prepare_prompt([1] * 524289, 1)
+            raise AssertionError("expected prompt_tokens_out_of_bounds")
+        except ValueError as exc:
+            assert str(exc) == "prompt_tokens_out_of_bounds"
+        try:
+            formal.MLXBackend(plain_dir, max_model_len=524289)
+            raise AssertionError("expected invalid_max_model_len for backend 524289")
+        except ValueError as exc:
+            assert str(exc) == "invalid_max_model_len"
+
+        big_prompt = "x" * 200000
+        req_prompt, req_max, req_stream, req_think = formal.validate_request(
+            {"model": "m", "messages": [{"role": "user", "content": big_prompt}], "max_tokens": 131072, "temperature": 0, "stream": True, "stream_options": {"include_usage": True}},
+            "m",
+        )
+        assert len(req_prompt) == 200000 and req_max == 131072 and req_stream is True and req_think is None
+        for bad_body in (
+            {"model": "m", "messages": [{"role": "user", "content": "x" * (formal.legacy.MAX_MESSAGE_BYTES + 1)}], "max_tokens": 16, "temperature": 0, "stream": True, "stream_options": {"include_usage": True}},
+            {"model": "m", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 524289, "temperature": 0, "stream": True, "stream_options": {"include_usage": True}},
+        ):
+            try:
+                formal.validate_request(bad_body, "m")
+                raise AssertionError("expected invalid_request")
+            except ValueError as exc:
+                assert str(exc) == "invalid_request"
     finally:
         backend_mod.version = orig_version
 `
