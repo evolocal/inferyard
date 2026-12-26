@@ -53,6 +53,10 @@ func TestSanitizeProcessEnvScrubsSecretsAndAppliesDefaults(t *testing.T) {
 		"EXTRA_SAFE=1",
 		"MY_TOKEN=drop-me",
 		"SAFE_OVERRIDDEN=https://carol:pw@evil.local",
+		"LEAK_SB=sb_secret_12345678",
+		"LEAK_TS=tskey-auth-12345678",
+		"LEAK_AWS=AKIAIOSFODNN7EXAMPLE",
+		"LEAK_JWT=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig12345",
 	}
 
 	got := envSliceToMap(SanitizeProcessEnv(EnvOptions{
@@ -81,6 +85,10 @@ func TestSanitizeProcessEnvScrubsSecretsAndAppliesDefaults(t *testing.T) {
 		"OVERRIDE_PROXY",
 		"MY_TOKEN",
 		"SAFE_OVERRIDDEN",
+		"LEAK_SB",
+		"LEAK_TS",
+		"LEAK_AWS",
+		"LEAK_JWT",
 	} {
 		if val, exists := got[forbidden]; exists {
 			t.Fatalf("blocked env %s=%q leaked into sanitized env", forbidden, val)
@@ -172,6 +180,12 @@ func TestValidateCommandCredentials(t *testing.T) {
 		{cmd: "/usr/bin/server", args: []string{"--header", "Authorization: Bearer secret"}},
 		{cmd: "/usr/bin/server", args: []string{"--header=Proxy-Authorization: Basic abc"}},
 		{cmd: "/usr/bin/server", args: []string{"-H", "X-API-Key: abc"}},
+		{cmd: "/usr/bin/server", args: []string{"sb_publishable_12345678"}},
+		{cmd: "/usr/bin/server", args: []string{"--val=sb_secret_12345678"}},
+		{cmd: "/usr/bin/server", args: []string{"tskey-auth-12345678"}},
+		{cmd: "/usr/bin/server", args: []string{"AKIAIOSFODNN7EXAMPLE"}},
+		{cmd: "/usr/bin/server", args: []string{"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig12345"}},
+		{cmd: "/usr/bin/server", args: []string{"Bearer topsecret"}},
 	}
 	for _, tc := range badCases {
 		err := ValidateCommandCredentials(tc.cmd, tc.args)
@@ -179,7 +193,7 @@ func TestValidateCommandCredentials(t *testing.T) {
 			t.Fatalf("ValidateCommandCredentials(%q, %v) = %v, want ErrCredentialArgumentForbidden", tc.cmd, tc.args, err)
 		}
 	}
-	if err := ValidateCommandCredentials("/cache/hf_models/llama-server", []string{"--host", "127.0.0.1", "--port", "8080", "--ctx-size", "4096", "--draft-tokens", "4", "--cache-type-k", "q8_0", "-c", "8192"}); err != nil {
+	if err := ValidateCommandCredentials("/cache/hf_models/llama-server", []string{"--host", "127.0.0.1", "--port", "8080", "--ctx-size", "4096", "--draft-tokens", "4", "--cache-type-k", "q8_0", "-c", "8192", "--b64", "eyJhbGciOiJIUzI1NiJ9"}); err != nil {
 		t.Fatalf("expected clean command to pass, got %v", err)
 	}
 }

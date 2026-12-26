@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"inferyard/internal/redaction"
 )
 
 func ContextErr(ctx context.Context) error {
@@ -59,7 +61,7 @@ func HasEmbeddedURLCredentials(value string) bool {
 
 func IsBlockedEnv(key, value string) bool {
 	upper := strings.ToUpper(key)
-	return blockedLoaderEnv[upper] || (secretEnvPattern.MatchString(upper) && strings.TrimSpace(value) != "") || HasEmbeddedURLCredentials(value)
+	return blockedLoaderEnv[upper] || (secretEnvPattern.MatchString(upper) && strings.TrimSpace(value) != "") || HasEmbeddedURLCredentials(value) || redaction.HasCredentialValue(value)
 }
 
 func UniquePositivePIDs(pids []int) []int {

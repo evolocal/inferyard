@@ -125,7 +125,7 @@ var (
 	)
 	ruleKnownToken = compileBoundaryRule(
 		``, `[^A-Za-z0-9]`,
-		`(?:sk-[A-Za-z0-9_-]{8,}|(?:hf_|gh[pousr]_|github_pat_)`+reTokenSuffix8Plus+`)`,
+		`(?:(?:sk-|tskey-|sb_(?:publishable|secret)_)[A-Za-z0-9_-]{8,}|(?:hf_|gh[pousr]_|github_pat_)`+reTokenSuffix8Plus+`|AKIA[0-9A-Z]{8,}|eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,})`,
 		isASCIIAlnum,
 		onlyStars,
 	)

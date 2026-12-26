@@ -292,6 +292,9 @@ func TestTopologyBidirectionalDriftAgainstCodeAndWorkflows(t *testing.T) {
 	if !ok || !slices.Contains(webNode.Endpoints, community.DefaultWebsiteURL) {
 		t.Errorf("community.DefaultWebsiteURL %q missing from evolocal-community-website node", community.DefaultWebsiteURL)
 	}
+	if ok && webNode.Runtime != "cloudflare-workers" {
+		t.Errorf("evolocal-community-website runtime = %q, want cloudflare-workers", webNode.Runtime)
+	}
 
 	supaRaw, err := os.ReadFile(filepath.Join(root, "internal", "community", "supabase.go"))
 	if err != nil {
@@ -302,10 +305,35 @@ func TestTopologyBidirectionalDriftAgainstCodeAndWorkflows(t *testing.T) {
 	if !ok {
 		t.Fatal("missing supabase-community-functions node")
 	}
-	for _, ep := range []string{"/functions/v1/inferyard-submit", "/functions/v1/inferyard-feedback"} {
+	for _, ep := range []string{
+		"/functions/v1/inferyard-submit",
+		"/functions/v1/inferyard-feedback",
+		"/functions/v1/public-benchmarks",
+		"/auth/v1/authorize",
+		"/auth/v1/token",
+		"/auth/v1/user",
+		"/rest/v1/public_community_aggregates",
+		"/rest/v1/rpc/ensure_my_profile",
+	} {
 		if !strings.Contains(supaSrc, ep) {
 			t.Errorf("internal/community/supabase.go missing expected endpoint %q", ep)
 		}
+		if !slices.Contains(supaNode.Endpoints, ep) {
+			t.Errorf("supabase-community-functions node missing endpoint %q", ep)
+		}
+	}
+	for _, ep := range []string{
+		"/rest/v1/public_benchmark_submissions",
+		"/rest/v1/public_benchmark_svgs",
+		"/rest/v1/public_user_profiles",
+		"/rest/v1/user_profiles",
+		"/rest/v1/benchmark_submissions",
+		"/rest/v1/feedback_tickets",
+		"/rest/v1/rpc/withdraw_submission",
+		"/rest/v1/rpc/delete_withdrawn_submission",
+		"/rest/v1/rpc/close_my_feedback_ticket",
+		"/storage/v1/object/authenticated/" + community.FeedbackAttachmentsBucket,
+	} {
 		if !slices.Contains(supaNode.Endpoints, ep) {
 			t.Errorf("supabase-community-functions node missing endpoint %q", ep)
 		}
@@ -366,8 +394,8 @@ func TestTopologyBidirectionalDriftAgainstCodeAndWorkflows(t *testing.T) {
 		"r2-official-catalog-meta":              {r2MirrorBase + "/catalog/v1/catalog-meta.json", catalog.BundleMetaDefinition},
 		"r2-inferyard-release-manifest":         {maintConsts["defaultUpdateManifestURL"], "inferyard-release-manifest.v1"},
 		"catalog-publish-triggers-website-deploy": {"https://api.github.com/repos/evolocal/website/actions/workflows/deploy-static.yml/dispatches", "github-workflow-dispatch.v1"},
-		"supabase-community-benchmark-submit":   {"/functions/v1/inferyard-submit", "studio-report.v1"},
-		"supabase-community-feedback":           {"/functions/v1/inferyard-feedback", "inferyard-feedback.v1"},
+		"supabase-community-benchmark-submit":   {"/functions/v1/inferyard-submit", community.SubmissionSchemaVersion},
+		"supabase-community-feedback":           {"/functions/v1/inferyard-feedback", community.FeedbackSchemaVersion},
 		"supabase-public-benchmarks":            {"/functions/v1/public-benchmarks", "public-benchmarks.v1"},
 	}
 	for id, want := range requiredContracts {

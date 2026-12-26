@@ -65,12 +65,27 @@ func TestValidateRuntimeConfigRejections(t *testing.T) {
 		t.Fatal("expected error when max_tokens > context_size")
 	}
 
-	for _, badArg := range []string{"--api-key", "sk-secret123", "--proxy=http://u:p@127.0.0.1:8080"} {
+	for _, badArg := range []string{
+		"--api-key", "sk-secret123", "--proxy=http://u:p@127.0.0.1:8080",
+		"sb_publishable_12345678", "--k=sb_secret_12345678", "tskey-auth-12345678",
+		"AKIAIOSFODNN7EXAMPLE", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig12345", "Bearer mytok",
+	} {
 		badCred := deepCopyMap(base)
 		badCred["engine"].(map[string]any)["startup_args"] = []any{badArg}
 		if err := ValidateRuntimeConfig(badCred); err == nil {
 			t.Fatalf("expected credential rejection for %q", badArg)
 		}
+	}
+	for _, badEnv := range []string{
+		"sb_publishable_12345678", "sb_secret_12345678", "tskey-auth-12345678",
+		"AKIAIOSFODNN7EXAMPLE", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig12345",
+	} {
+		if err := validateEnvMap(map[string]any{"SAFE_KEY": badEnv}); err == nil {
+			t.Fatalf("expected validateEnvMap rejection for %q", badEnv)
+		}
+	}
+	if err := validateEnvMap(map[string]any{"SAFE_B64": "eyJhbGciOiJIUzI1NiJ9"}); err != nil {
+		t.Fatalf("validateEnvMap rejected plain base64: %v", err)
 	}
 
 	badInt := deepCopyMap(base)

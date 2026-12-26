@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"inferyard/internal/store"
@@ -211,5 +212,90 @@ func TestSanitizeLaunchTuningSecurityCapsAndLegacyCompat(t *testing.T) {
 		if _, exists := m[k]; exists {
 			t.Fatalf("legacy tuning JSON should omit %q, got %s", k, string(raw))
 		}
+	}
+}
+
+func TestLaunchConfigHostFlagRelativePathTokenizerAndCredentialParity(t *testing.T) {
+	gotCmd := SanitizeLaunchCommand([]string{
+		"/opt/bin/llama-server",
+		"-H", "0.0.0.0",
+		"-h", "127.0.0.1",
+		"-H=192.168.1.2",
+		"-m", "./local/model.gguf",
+		"--extra", "../relative/path",
+		"-fa", "on",
+	})
+	wantCmd := []string{"llama-server", "-m", "<model>", "--extra", "<model>", "-fa", "on"}
+	if !slices.Equal(gotCmd, wantCmd) {
+		t.Fatalf("SanitizeLaunchCommand() = %v, want %v", gotCmd, wantCmd)
+	}
+
+	built := BuildLaunchConfigFromStartupArgs("llama-cpp", nil, []string{
+		"-H", "127.0.0.1", "-h=127.0.0.1", "./rel-arg", "../parent-arg", "-fa", "on",
+	}, nil)
+	if built == nil || !slices.Equal(built.StartupArgs, []string{"-fa", "on"}) {
+		t.Fatalf("BuildLaunchConfigFromStartupArgs() = %+v, want [-fa on]", built)
+	}
+
+	san := SanitizeLaunchConfig(&LaunchConfig{
+		StartupArgs: []string{"-H", "127.0.0.1", "-h", "127.0.0.1", "./local.bin", "../other", "--kv-grow"},
+		Env: map[string]string{
+			"TOKENIZERS_PARALLELISM": "false",
+			"TOKENIZER_MODE":         "auto",
+			"TOKENIZER_API_KEY":      "not-allowed",
+			"SAFE_BASE64":            "eyJhbGciOiJIUzI1NiJ9",
+			"REL_DOT":                "./local-dir",
+			"REL_PARENT":             "../parent-dir",
+			"LEAK_GHP":               "ghp_1234567890abcdef",
+			"LEAK_GHPAT":             "github_pat_1234567890",
+			"LEAK_HF":                "hf_1234567890abcdef",
+			"LEAK_SBPUB":             "sb_publishable_12345678",
+			"LEAK_SBSEC":             "sb_secret_12345678",
+			"LEAK_TSKEY":             "tskey-auth-12345678",
+			"LEAK_AWS":               "AKIAIOSFODNN7EXAMPLE",
+			"LEAK_BEARER":            "Bearer supersecret123",
+			"LEAK_JWT":               "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig12345",
+		},
+		RequestParams: map[string]any{
+			"tokenizer_mode": "fast",
+			"safe_mode":      "balanced",
+			"leak_hf":        "hf_1234567890abcdef",
+			"leak_sb":        "sb_secret_12345678",
+			"leak_jwt":       "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig12345",
+			"rel_path":       "./relative",
+		},
+	})
+	if san == nil {
+		t.Fatal("expected non-nil sanitized LaunchConfig")
+	}
+	if !slices.Equal(san.StartupArgs, []string{"--kv-grow"}) {
+		t.Fatalf("StartupArgs = %v, want [--kv-grow]", san.StartupArgs)
+	}
+	if len(san.Env) != 3 || san.Env["TOKENIZERS_PARALLELISM"] != "false" || san.Env["TOKENIZER_MODE"] != "auto" || san.Env["SAFE_BASE64"] != "eyJhbGciOiJIUzI1NiJ9" {
+		t.Fatalf("unexpected sanitized Env: %+v", san.Env)
+	}
+	if len(san.RequestParams) != 2 || san.RequestParams["tokenizer_mode"] != "fast" || san.RequestParams["safe_mode"] != "balanced" {
+		t.Fatalf("unexpected sanitized RequestParams: %+v", san.RequestParams)
+	}
+
+	inlineCfg := BuildLaunchConfigFromStartupArgs(
+		"vllm",
+		[]string{"python3", "-m", "vllm.entrypoints.openai.api_server", "--model=/opt/models/demo", "--tokenizer=./local-tokenizer", "--extra=../secret-dir", "--enforce-eager"},
+		[]string{"--model=/opt/models/demo", "--tokenizer=./local-tokenizer", "--extra=../secret-dir", "--enforce-eager"},
+		nil,
+	)
+	if inlineCfg == nil {
+		t.Fatal("expected non-nil inlineCfg")
+	}
+	if !slices.Equal(inlineCfg.StartupArgs, []string{"--enforce-eager"}) {
+		t.Fatalf("inlineCfg.StartupArgs = %v, want [--enforce-eager]", inlineCfg.StartupArgs)
+	}
+	for _, tok := range inlineCfg.Command {
+		if strings.Contains(tok, "./local-tokenizer") || strings.Contains(tok, "../secret-dir") {
+			t.Fatalf("inline local path leaked into Command: %v", inlineCfg.Command)
+		}
+	}
+	if !slices.Contains(inlineCfg.Command, "--model=<model>") || !slices.Contains(inlineCfg.Command, "--enforce-eager") {
+		t.Fatalf("expected placeholder and safe flag in Command: %v", inlineCfg.Command)
 	}
 }

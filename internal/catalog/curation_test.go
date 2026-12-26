@@ -92,6 +92,12 @@ func TestCurationMirrorURLAndDirectoryProbe(t *testing.T) {
 	if got := BuildModelScopeMirrorURL(map[string]any{"platform": "huggingface", "repository": "mlx/Demo", "kind": "directory"}); got != "https://modelscope.cn/models/mlx/Demo" {
 		t.Fatalf("dir mirror url = %q", got)
 	}
+	if got := BuildModelScopeMirrorURL(map[string]any{"platform": "huggingface", "repository": "unsloth/Demo-GGUF", "path": "Q4/Demo.gguf"}, "https://ms-mirror.example/"); got != "https://ms-mirror.example/models/unsloth/Demo-GGUF/resolve/master/Q4/Demo.gguf" {
+		t.Fatalf("override file mirror url = %q", got)
+	}
+	if got := BuildModelScopeMirrorURL(map[string]any{"platform": "huggingface", "repository": "mlx/Demo", "kind": "directory"}, "http://127.0.0.1:9999/ms"); got != "http://127.0.0.1:9999/ms/models/mlx/Demo" {
+		t.Fatalf("override dir mirror url = %q", got)
+	}
 
 	hfFiles := []any{
 		map[string]any{"type": "file", "path": "config.json", "size": 120},
@@ -203,6 +209,12 @@ func TestCatalogAddEndToEnd(t *testing.T) {
 	})
 	if err != nil || res.Status != "added" || res.MirrorProbe["status"] != "matched" || res.PreferredSource.Platform != "modelscope" {
 		t.Fatalf("AddCatalogEntry(auto-probe): res=%+v err=%v", res, err)
+	}
+	if !strings.HasPrefix(res.PreferredSource.DownloadURL, msSrv.URL+"/api/v1/models/") {
+		t.Fatalf("PreferredSource.DownloadURL bypassed ModelScopeEndpoint: got %q, want prefix %q", res.PreferredSource.DownloadURL, msSrv.URL)
+	}
+	if checked := asString(res.MirrorProbe["checked_url"]); !strings.HasPrefix(checked, msSrv.URL+"/models/") {
+		t.Fatalf("MirrorProbe.checked_url bypassed ModelScopeEndpoint: got %q, want prefix %q", checked, msSrv.URL)
 	}
 	if _, err := AddCatalogEntry(context.Background(), hfURL, "demo-vllm-mac", modelsDir, CatalogAddOptions{
 		ArtifactID: "model-demo-vllm-mac", Engine: "vllm-metal", NoMirrorProbe: true, HFEndpoint: hfSrv.URL,

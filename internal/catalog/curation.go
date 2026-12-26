@@ -202,28 +202,23 @@ func validateCurationProxyOrigin(raw string) (*url.URL, error) {
 	return url.Parse(strings.ToLower(u.Scheme) + "://" + host)
 }
 
-func parseCurationResolvableURL(rawURL, kind, hfOverride string) (parsedResolvableURL, error) {
+func parseCurationResolvableURL(rawURL, kind, hfOverride, msOverride string) (parsedResolvableURL, error) {
 	kind = cmp.Or(kind, "auto")
 	bad := func() (parsedResolvableURL, error) {
 		return parsedResolvableURL{}, newCurationPrepError("invalid_model_source", nil)
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil || !slices.Contains([]string{"auto", "gguf", "ninfer", "directory"}, kind) ||
-		!isCleanASCIIURL(rawURL) || strings.Contains(rawURL, "#") || u.Scheme != "https" || u.User != nil || strings.Contains(u.Host, "@") {
+		!isCleanASCIIURL(rawURL) || strings.Contains(rawURL, "#") || u.User != nil || strings.Contains(u.Host, "@") {
 		return bad()
 	}
-	host := strings.ToLower(u.Host)
-	platform := knownResolveHosts[host]
-	if platform == "" {
-		if hfU, err := url.Parse(effectiveCurationHFEndpoint(hfOverride)); err == nil && hfU.Host != "" && strings.EqualFold(hfU.Host, host) {
-			platform = "huggingface"
-		}
-	}
+	platform, basePath := resolveCurationURLPlatform(strings.ToLower(u.Scheme), strings.ToLower(u.Host), hfOverride, msOverride)
 	_, rest, _ := strings.Cut(rawURL, "://")
 	rest, _, _ = strings.Cut(rest, "?")
 	_, rawPath, hasSlash := strings.Cut(rest, "/")
+	rawPath, baseMatched := stripCurationBasePath(rawPath, basePath)
 	rawParts := strings.Split(rawPath, "/")
-	if platform == "" || (strings.Contains(rawURL, "?") && u.RawQuery != "download=true" && u.RawQuery != "download=1") || !hasSlash || len(rawParts) < 2 {
+	if platform == "" || !baseMatched || (strings.Contains(rawURL, "?") && u.RawQuery != "download=true" && u.RawQuery != "download=1") || !hasSlash || len(rawParts) < 2 {
 		return bad()
 	}
 	decoded := make([]string, len(rawParts))
@@ -236,7 +231,7 @@ func parseCurationResolvableURL(rawURL, kind, hfOverride string) (parsedResolvab
 		decoded[i] = part
 	}
 	lastLower, segs, defRef, isMSModels := strings.ToLower(decoded[len(decoded)-1]), decoded, "main", false
-	if host == "modelscope.cn" {
+	if platform == "modelscope" {
 		defRef = "master"
 		if len(decoded) >= 3 && decoded[0] == "models" {
 			segs, isMSModels = decoded[1:], true
@@ -531,7 +526,7 @@ func ResolveModelURL(ctx context.Context, req ModelResolveRequest) (map[string]a
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	p, err := parseCurationResolvableURL(req.URL, req.Kind, req.HFEndpoint)
+	p, err := parseCurationResolvableURL(req.URL, req.Kind, req.HFEndpoint, req.ModelScopeEndpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -544,7 +539,7 @@ func ResolveModelURL(ctx context.Context, req ModelResolveRequest) (map[string]a
 			return nil, curationResolveErr("token", "token_env_missing")
 		}
 	}
-	hfBase, msBase := effectiveCurationHFEndpoint(req.HFEndpoint), normalizeEndpoint(req.ModelScopeEndpoint, "https://modelscope.cn", true)
+	hfBase, msBase := effectiveCurationHFEndpoint(req.HFEndpoint), effectiveCurationMSEndpoint(req.ModelScopeEndpoint)
 	authBase := msBase
 	if p.Platform == "huggingface" {
 		authBase = hfBase
@@ -587,7 +582,7 @@ func ResolveModelURL(ctx context.Context, req ModelResolveRequest) (map[string]a
 		probeURL = downloadURL
 	} else {
 		q := fmt.Sprintf("/api/v1/models/%s/repo?Revision=%s&FilePath=%s", p.Repository, url.QueryEscape(rev), url.QueryEscape(p.Path))
-		downloadURL, probeURL = "https://modelscope.cn"+q, msBase+q
+		downloadURL, probeURL = msBase+q, msBase+q
 	}
 	resp, err := doCurationRequest(ctx, client, http.MethodHead, probeURL, headHdrs, "probe")
 	if err != nil {
@@ -635,12 +630,12 @@ func MirrorSizesCompatible(kind string, primaryBytes, mirrorBytes *int64) bool {
 	}
 	return *mirrorBytes == *primaryBytes
 }
-func BuildModelScopeMirrorURL(resolved map[string]any) string {
+func BuildModelScopeMirrorURL(resolved map[string]any, endpoint ...string) string {
 	repo := strings.Trim(asString(resolved["repository"]), "/")
 	if asString(resolved["platform"]) != "huggingface" || repo == "" || !strings.Contains(repo, "/") {
 		return ""
 	}
-	relPath, base := strings.Trim(asString(resolved["path"]), "/"), "https://modelscope.cn/models/"+repo
+	relPath, base := strings.Trim(asString(resolved["path"]), "/"), effectiveCurationMSEndpoint(endpoint...)+"/models/"+repo
 	if ResolvedKind(resolved) == "directory" {
 		if relPath != "" {
 			return base + "/tree/master/" + quoteCurationURLPath(relPath)
@@ -735,7 +730,7 @@ func ProbeModelScopeMirror(ctx context.Context, resolved map[string]any, opts Mi
 	if asString(resolved["platform"]) != "huggingface" {
 		return nil, map[string]any{"status": "skipped", "reason": "primary_not_huggingface"}, nil
 	}
-	candURL := BuildModelScopeMirrorURL(resolved)
+	candURL := BuildModelScopeMirrorURL(resolved, opts.ModelScopeEndpoint)
 	if candURL == "" {
 		return nil, map[string]any{"status": "skipped", "reason": "unmappable_source"}, nil
 	}

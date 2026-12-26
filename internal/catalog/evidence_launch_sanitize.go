@@ -491,6 +491,6 @@ func evLooksLikeLocalPath(s string) bool {
 		strings.Contains(t, `\`) || strings.Count(t, "/") >= 2
 }
 func evIsCredToken(val string) bool {
-	key, eqVal, _ := strings.Cut(strings.ToLower(strings.TrimSpace(val)), "=")
-	return evIsCredFlag(key) || strings.HasPrefix(key, "sk-") || strings.HasPrefix(eqVal, "sk-") || config.HasEmbeddedURLCredentials(val)
+	key, eqVal, _ := strings.Cut(strings.TrimSpace(val), "=")
+	return evIsCredFlag(key) || evHasCredValuePrefix(key) || evHasCredValuePrefix(eqVal) || config.HasEmbeddedURLCredentials(val)
 }

@@ -376,9 +376,9 @@ func inferDefaultPlatforms(artPlatform string) map[string][]string {
 	case strings.HasPrefix(plat, "darwin"):
 		return map[string][]string{"Darwin": {"metal"}}
 	case strings.HasPrefix(plat, "linux"):
-		return map[string][]string{"Linux": {"cuda", "rocm", "cpu"}}
+		return map[string][]string{"Linux": {"cuda", "hip", "rocm", "cpu"}}
 	case strings.HasPrefix(plat, "windows"):
-		return map[string][]string{"Windows": {"cuda", "rocm", "cpu"}}
+		return map[string][]string{"Windows": {"cuda", "hip", "rocm", "cpu"}}
 	}
 	return nil
 }
@@ -395,7 +395,9 @@ func applyPlatformGate(art RawArtifact, profile RawProfile, ctx fitContext) (fit
 		res := ctx.result(FitIncompatible, "platform_unsupported", nil, strings.Join(slices.Sorted(maps.Keys(platforms)), "/"))
 		return ctx, &res
 	}
-	if slices.Contains(allowed, ctx.backend) {
+	if slices.ContainsFunc(allowed, func(a string) bool {
+		return a == ctx.backend || (a == "rocm" && ctx.backend == "hip") || (a == "hip" && ctx.backend == "rocm")
+	}) {
 		return ctx, nil
 	}
 	if slices.Contains(allowed, "cpu") && !ctx.isHybrid {
@@ -412,12 +414,9 @@ func evaluateHybridFit(profile RawProfile, ctx fitContext) FitResult {
 		sizing = *profile.PolystrataSizing
 	}
 	if ctx.system == "Darwin" {
-		macRes, factor := cmp.Or(sizing.MacResidentBytes, ctx.estMem), 0.70
-		if ctx.ramTotal < 64*GiB {
-			factor = 0.75
-		}
-		if ctx.ramTotal <= 0 || macRes > int64(float64(ctx.ramTotal)*factor) {
-			need := int64(float64(macRes) / 0.70)
+		macRes := cmp.Or(sizing.MacResidentBytes, ctx.estMem)
+		if ctx.ramTotal <= 0 || macRes > int64(float64(ctx.ramTotal)*HostMemoryFraction) {
+			need := int64(float64(macRes) / HostMemoryFraction)
 			return ctx.result(FitIncompatible, "insufficient_ram", &need, "")
 		}
 		return ctx.result(FitHybrid, "hybrid_offload", nil, "")
@@ -632,7 +631,7 @@ func (v RecommendedVariant) HardwareFitForInstalled(installed bool) FitResult {
 	return v.HardwareFit()
 }
 func (fit FitResult) UsesVRAMBudget() bool {
-	return fit.Level != FitHybrid && (fit.Backend == "cuda" || fit.Backend == "hip")
+	return fit.Level != FitHybrid && (fit.Backend == "cuda" || fit.Backend == "hip" || fit.Backend == "rocm")
 }
 
 func WithLaunchBudget(fit FitResult, estimatedGB, remainingGB float64, known bool) FitResult {

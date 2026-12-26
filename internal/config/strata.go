@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"inferyard/internal/fileio"
+	"inferyard/internal/redaction"
 )
 
 var (
@@ -231,7 +232,7 @@ func hasSecretMapping(m map[string]any) bool {
 		} else if v != nil {
 			s = fmt.Sprint(v)
 		}
-		if ((secretKeyRe.MatchString(up) || strings.Contains(up, "AUTHORIZATION")) && strings.TrimSpace(s) != "") || hasEmbeddedURLCredentials(s) {
+		if ((secretKeyRe.MatchString(up) || strings.Contains(up, "AUTHORIZATION")) && strings.TrimSpace(s) != "") || hasEmbeddedURLCredentials(s) || redaction.HasCredentialValue(s) {
 			return true
 		}
 	}
@@ -248,8 +249,11 @@ func CheckNoPlaintextCredentials(payload map[string]any) error {
 	args, _ := asSlice(payload["args"])
 	if slices.ContainsFunc(args, func(it any) bool {
 		s, ok := it.(string)
+		if !ok {
+			return false
+		}
 		opt, _, _ := strings.Cut(s, "=")
-		return ok && polystrataSecretFlags[strings.ToLower(opt)]
+		return polystrataSecretFlags[strings.ToLower(opt)] || hasEmbeddedURLCredentials(s) || redaction.HasCredentialValue(s)
 	}) || hasSecretMapping(mapAt(payload, "env")) {
 		return reject
 	}

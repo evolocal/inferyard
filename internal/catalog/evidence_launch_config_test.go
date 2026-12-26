@@ -351,4 +351,52 @@ func TestImportEvidenceStudioRunExtractsLaunchConfigAndRejectsDirtySchema(t *tes
 		!slices.Equal(san.StartupArgs, []string{"--enable-chunked-prefill"}) {
 		t.Fatalf("credential/template sanitization leaked tokens: %+v", san)
 	}
+
+	credValues := []string{
+		"sk-live-secret123",
+		"hf_abc123def456",
+		"ghp_1234567890abcdef",
+		"gho_1234567890abcdef",
+		"ghu_1234567890abcdef",
+		"ghs_1234567890abcdef",
+		"ghr_1234567890abcdef",
+		"github_pat_11ABCDEF123",
+		"ms-abcdef123456",
+		"sb_publishable_abc123",
+		"sb_secret_xyz987",
+		"tskey-auth-k123456789",
+		"AKIAIOSFODNN7EXAMPLE",
+		"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig",
+	}
+	for _, tok := range credValues {
+		if !evIsCredToken(tok) || !evIsCredToken("--custom="+tok) {
+			t.Errorf("evIsCredToken failed to detect %q", tok)
+		}
+		sanCred := sanitizeRawEvidenceLaunchConfig(map[string]any{
+			"command":        []string{"llama-server", "--extra", tok, "--opt=" + tok, "-fa", "on"},
+			"startup_args":   []string{tok, "--opt=" + tok, "-fa", "on"},
+			"env":            map[string]any{"GGML_METAL_FUSION": tok, "STRATA_CUDA_GRAPHS": "1"},
+			"request_params": map[string]any{"draft_len": tok, "fast_path": true},
+		})
+		if sanCred == nil ||
+			!slices.Equal(sanCred.Command, []string{"llama-server", "--extra", "-fa", "on"}) ||
+			!slices.Equal(sanCred.StartupArgs, []string{"-fa", "on"}) ||
+			len(sanCred.Env) != 1 || sanCred.Env["STRATA_CUDA_GRAPHS"] != "1" ||
+			len(sanCred.RequestParams) != 1 || sanCred.RequestParams["fast_path"] != true {
+			t.Fatalf("sanitizeRawEvidenceLaunchConfig leaked %q: %+v", tok, sanCred)
+		}
+		rawBad, _ := json.Marshal(map[string]any{
+			"catalog": catDoc,
+			"evidence": map[string]any{artID: []any{map[string]any{
+				"engine": "llama-cpp", "backends": []string{"metal"}, "suite": "zh-core",
+				"bundle_version": "3.1.0", "scorer_version": "phase2.v3", "passed": 100, "total": 120,
+				"pass_rate": 0.8333, "speed_tps": 80.0, "speed_metric": "decode_tps",
+				"peak_mem_bytes": 1024, "hardware_label": "Apple M4",
+				"launch_config": map[string]any{"startup_args": []string{"--opt=" + tok}},
+			}}},
+		})
+		if _, _, err := ParseBundle(rawBad); err == nil {
+			t.Errorf("ParseBundle accepted credential value %q", tok)
+		}
+	}
 }

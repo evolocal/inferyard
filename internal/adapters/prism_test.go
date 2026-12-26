@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -117,5 +118,33 @@ func TestPrismTemplateSourceAndMatchesTemplateContract(t *testing.T) {
 		if got := MatchesTemplate(model, tc.props, tc.bind); got != tc.want {
 			t.Fatalf("%s: MatchesTemplate=%v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestCheckGPUOffloadBackends(t *testing.T) {
+	ptrStr := func(s string) *string { return &s }
+	assertCode := func(err error, want string) {
+		t.Helper()
+		var pf *evidence.PreflightError
+		if !errors.As(err, &pf) || pf.Code != want {
+			t.Fatalf("err = %v, want PreflightError(%q)", err, want)
+		}
+	}
+	for _, backend := range []string{"cuda", "metal", "hip", "rocm"} {
+		for _, valid := range []string{"auto", "all", "1", "99"} {
+			if err := CheckGPUOffload(backend, ptrStr(valid)); err != nil {
+				t.Fatalf("CheckGPUOffload(%s, %q) = %v, want nil", backend, valid, err)
+			}
+		}
+		wantCode := backend + "_offload_not_requested"
+		for _, invalid := range []*string{nil, ptrStr("0"), ptrStr("-1"), ptrStr("invalid")} {
+			assertCode(CheckGPUOffload(backend, invalid), wantCode)
+		}
+	}
+	if err := CheckGPUOffload("cpu", ptrStr("0")); err != nil {
+		t.Fatalf("CheckGPUOffload(cpu, 0) = %v, want nil", err)
+	}
+	for _, invalid := range []*string{nil, ptrStr("99"), ptrStr("auto")} {
+		assertCode(CheckGPUOffload("cpu", invalid), "required_startup_option_unverified")
 	}
 }

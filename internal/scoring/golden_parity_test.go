@@ -165,11 +165,7 @@ func TestGoldenBundlesEvidenceSchemasAndScorers(t *testing.T) {
 				if res["quality_state"] != "pass" {
 					t.Errorf("reference answer failed: %s/%s@%s => %+v", bname, cid, ver, res)
 				}
-				wantVer := ver
-				if ver == LegacyVersion {
-					wantVer = RevisionVersion
-				}
-				if res["scorer_version"] != wantVer || res["scorer_sha256"] != ScorerHash(ver) {
+				if res["scorer_id"] != stringField(c, "category")+"."+ver || res["scorer_version"] != ver || res["scorer_sha256"] != ScorerHash(ver) {
 					t.Errorf("scorer identity mismatch on %s/%s@%s: %+v", bname, cid, ver, res)
 				}
 			}

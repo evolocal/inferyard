@@ -428,3 +428,41 @@ func TestPostRotationWritesAlwaysAppendWithoutClobberingPeer(t *testing.T) {
 		t.Fatalf("expected both peer and rotator events intact in active log, got:\n%s", text)
 	}
 }
+
+func TestRedactingHandlerExtendedCredentialTokensAndKeys(t *testing.T) {
+	var buf bytes.Buffer
+	logger, closer, err := New(Config{
+		Component: "test.sec04",
+		Level:     slog.LevelDebug,
+		Format:    FormatJSON,
+		Writer:    &buf,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer closer.Close()
+
+	jwt := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.sig12345"
+	plainB64 := "eyJhbGciOiJIUzI1NiJ9"
+	logger.Warn("leaked sb_publishable_1234567890 sb_secret_1234567890 tskey-auth-12345678 AKIAIOSFODNN7EXAMPLE "+jwt,
+		"plain_b64", plainB64,
+		"aws_access_key_id", "raw-access",
+		"private_key", "raw-private",
+		"publishable_key", "raw-pub",
+		"jwt", "raw-jwt",
+		"tskey", "raw-tskey",
+		"cookie", "raw-cookie",
+	)
+	raw := buf.String()
+	for _, leaked := range []string{
+		"sb_publishable_1234567890", "sb_secret_1234567890", "tskey-auth-12345678",
+		"AKIAIOSFODNN7EXAMPLE", jwt, "raw-access", "raw-private", "raw-pub", "raw-jwt", "raw-tskey", "raw-cookie",
+	} {
+		if strings.Contains(raw, leaked) {
+			t.Fatalf("leaked %q in log: %s", leaked, raw)
+		}
+	}
+	if !strings.Contains(raw, plainB64) {
+		t.Fatalf("expected plain base64 %q preserved in log: %s", plainB64, raw)
+	}
+}

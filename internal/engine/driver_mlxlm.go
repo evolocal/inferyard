@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const MinMLXVLMVersion = "0.8.4"
+
 type mlxLMDriver struct{}
 
 var (
@@ -94,7 +96,7 @@ func (*mlxLMDriver) UpdateSpec() UpdateSpec {
 		UpgradePlatforms:     []string{"darwin/arm64"},
 		VenvPackage:          "mlx-lm",
 		CompanionPackages:    []string{"mlx-vlm", "tiktoken"},
-		MinCompanionVersions: map[string]string{"mlx-vlm": "0.8.4"},
+		MinCompanionVersions: map[string]string{"mlx-vlm": MinMLXVLMVersion},
 		PyPIPackage:          "mlx-lm",
 		RequiresInUseGuard:   true,
 	}

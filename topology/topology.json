@@ -135,7 +135,7 @@
     {
       "id": "evolocal-community-website",
       "kind": "web_server",
-      "runtime": "cloudflare-pages-or-nextjs",
+      "runtime": "cloudflare-workers",
       "exposure": "public",
       "endpoints": [
         "https://evolocal.ai"
@@ -153,7 +153,22 @@
       "endpoints": [
         "/functions/v1/inferyard-submit",
         "/functions/v1/inferyard-feedback",
-        "/functions/v1/public-benchmarks"
+        "/functions/v1/public-benchmarks",
+        "/auth/v1/authorize",
+        "/auth/v1/token",
+        "/auth/v1/user",
+        "/rest/v1/public_community_aggregates",
+        "/rest/v1/public_benchmark_submissions",
+        "/rest/v1/public_benchmark_svgs",
+        "/rest/v1/public_user_profiles",
+        "/rest/v1/user_profiles",
+        "/rest/v1/benchmark_submissions",
+        "/rest/v1/feedback_tickets",
+        "/rest/v1/rpc/ensure_my_profile",
+        "/rest/v1/rpc/withdraw_submission",
+        "/rest/v1/rpc/delete_withdrawn_submission",
+        "/rest/v1/rpc/close_my_feedback_ticket",
+        "/storage/v1/object/authenticated/feedback-attachments"
       ],
       "source_refs": [
         "internal/community/supabase.go"
@@ -561,10 +576,10 @@
       "producer": "evolocal/website",
       "consumer": "evolocal/inferyard",
       "endpoint": "/functions/v1/inferyard-submit",
-      "artifact_contract": "studio-report.v1",
+      "artifact_contract": "community-submission.v1",
       "source_refs": [
         "internal/community/supabase.go",
-        "schemas/studio_report.schema.json"
+        "internal/community/projection.go"
       ]
     },
     {
@@ -572,7 +587,7 @@
       "producer": "evolocal/website",
       "consumer": "evolocal/inferyard",
       "endpoint": "/functions/v1/inferyard-feedback",
-      "artifact_contract": "inferyard-feedback.v1",
+      "artifact_contract": "feedback-ticket.v1",
       "source_refs": [
         "internal/community/supabase.go"
       ]
