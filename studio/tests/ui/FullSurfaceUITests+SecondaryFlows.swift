@@ -613,33 +613,20 @@ extension FullSurfaceUITests {
     // MARK: - Phase 5: Real Wide-Window (1740x950) & Dark Mode Visual Audit (5K/Wide Displays Only)
 
     private func resizeStudioWindowTo(width: CGFloat, height: CGFloat) -> Bool {
-        let win = mainWindow
-        guard win.exists else { return false }
-        let cur = win.frame
-        let dx = max(0, width - cur.width)
-        let dy = max(0, height - cur.height)
-        if dx > 20 {
-            let rightEdge = win.coordinate(withNormalizedOffset: CGVector(dx: 1.0, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0))
-            rightEdge.press(forDuration: 0.05, thenDragTo: rightEdge.withOffset(CGVector(dx: dx, dy: 0)))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-        }
-        if dy > 20 {
-            let bottomEdge = win.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.0)).withOffset(CGVector(dx: 0, dy: -1))
-            bottomEdge.press(forDuration: 0.05, thenDragTo: bottomEdge.withOffset(CGVector(dx: 0, dy: dy)))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-        }
-        return win.frame.width >= 1500
+        let updatedW = resizeMainWindow(toWidth: width, tolerance: 40, maxAttempts: 4)
+        return updatedW >= 1650
     }
 
     private func settleWideShot(_ name: String) {
         dismissFloatingNotificationsIfPresent()
         waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
         keepScreenshot(name)
     }
 
     private func captureWideWindowAndDarkVisualsIfScreenAllows() {
-        guard let screen = NSScreen.main, screen.visibleFrame.width >= 1800, screen.visibleFrame.height >= 1000 else {
+        let hasWideScreen = NSScreen.screens.contains { $0.visibleFrame.width >= 1800 && $0.visibleFrame.height >= 960 }
+        guard hasWideScreen else {
             return
         }
         // Reset font size to Default ("默认") and theme to Light ("浅色") before wide shots.

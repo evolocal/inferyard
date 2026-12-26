@@ -189,7 +189,8 @@ func (w *viewState) renderBenchmarkCostSummaryBar(checked []string, createDisabl
 	design.ApplyMaterial(ui.Column().Key("dashboard-cost-summary-bar").Style(
 		fillMin0, style.Gap(t.Space.Rel.Tight),
 		style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface),
-	), design.MaterialSunken).Children(func() {
+		styleIf(len(checked) > 0, border1(t.Color.Accent.Alpha(0.32))),
+	), design.MaterialCard).Children(func() {
 		hWrapCenter(t.Space.Rel.Group, func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				hCenter(t.Space.Rel.Tight, func() {
@@ -219,9 +220,10 @@ func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundle
 						emitIf(s.selectedBundles[name] != v, func() { s.selectedBundles[name] = v; s.notify() })
 					})
 					tile := ui.Column().Key(keyPrefix+name).Style(fillMin0, style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedX), style.Radius(t.Radius.Control),
-						style.Background(pick(checked, t.Color.AccentSubtleBg, t.Color.Sunken)),
-						border1(pick(checked, t.Color.BorderStrong, t.Color.BorderSubtle)),
-						styleIf(!checked, style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong))))
+						style.Background(pick(checked, t.Color.AccentSubtleBg, t.Color.Surface)),
+						border1(pick(checked, t.Color.Accent, t.Color.BorderSubtle)),
+						styleIf(!checked, style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderDefault))),
+						design.ButtonTransition(false))
 					tile.OnClick(s.withNotify(func() { next := !s.selectedBundles[name]; s.selectedBundles[name] = next; cbSig.Set(next) })).Children(func() {
 						hWrap(t.Space.Rel.Tight, func() {
 							design.Checkbox(cbSig, name)
@@ -237,8 +239,8 @@ func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundle
 						})
 						metaText := benchmarkBundleMetaText(name)
 						hCenter(t.Space.Rel.Atomic, func() {
-							svgGlyph(remixicon.Clock, 11, t.Color.FgTertiary)
-							txtOf(metaText, t.Type.ShellLabel, t.Color.FgSecondary, tnumSingle, style.MinWidth(0))
+							svgGlyph(remixicon.Clock, 11, pick(checked, t.Color.AccentFg, t.Color.FgTertiary))
+							txtOf(metaText, t.Type.ShellLabel, pick(checked, t.Color.AccentFg, t.Color.FgSecondary), styleIf(checked, style.FontWeight(600)), tnumSingle, style.MinWidth(0))
 						}).Style(fillMin0)
 					})
 				}

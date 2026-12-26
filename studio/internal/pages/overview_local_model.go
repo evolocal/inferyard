@@ -148,7 +148,7 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 			trailingIconButton(design.ButtonGhost, tr("downloads.action.view_installed"), remixicon.ArrowRight).Style(noShrink).OnClick(s.withNotify(func() { s.openInstalledModel(m) }))
 		}, fillMin0, style.Wrap(true), style.Justify(style.SpaceBetween))
 
-		card := design.ApplyMaterial(ui.Column().Key("overview-local-model-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
+		card := design.ApplyMaterial(ui.Column().Key("overview-local-model-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX), styleIf(hasReady && (!assess.Live.Known || assess.Live.RunnableNow), border1(c.Accent.Alpha(0.24)))), design.MaterialCard)
 		card.Children(func() {
 			rowOf(g.Group, func() {
 				modelIconBox(ident.Org, installedModelIconSize, t.Radius.Control)
@@ -188,8 +188,9 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 						emitIf(engineSupportsOptimization(chosenEng.Family, isRemote), func() {
 							leadingIconButton(design.ButtonGhost, remixicon.SlidersHorizontal, tr("sweep.entry.overview_action")).Key("overview-local-optimize").Style(noShrink).Disabled(s.busy || !s.activeNodeOnline()).OnClick(s.withNotify(func() { s.openOptimizePage(chosenEng.Name, m.Name, true) }))
 						})
-						ghostButton(tr("overview.rec.action.configure_run")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.openServiceParamsDrawerForModelEngine(m, chosenEng.Name) }))
-						btn := sizedIconLabelButton(design.ButtonSecondary, design.SizeMD, buttonIconLeading, remixicon.Play, tr("common.action.start_model")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, chosenEng.Name) }))
+						outlineButton(tr("overview.rec.action.configure_run")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.openServiceParamsDrawerForModelEngine(m, chosenEng.Name) }))
+						btnVar := pick(!assess.Live.Known || assess.Live.RunnableNow, design.ButtonPrimary, design.ButtonSecondary)
+						btn := sizedIconLabelButton(btnVar, design.SizeMD, buttonIconLeading, remixicon.Play, tr("common.action.start_model")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, chosenEng.Name) }))
 						design.WithDisabledTooltip(rsn, func() ui.Element { return btn })
 					case ch.checking:
 						outlineButton(tr("engine.badge.checking")).Style(noShrink).Disabled(true)

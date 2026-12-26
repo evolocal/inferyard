@@ -719,7 +719,7 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 		initW = sidebar.DefaultLeftWidth
 	}
 	return sidebar.ShellOptions{
-		Title: title, Width: 1120, Height: 800, MinWidth: 360, MinHeight: 600,
+		Title: title, Width: 1400, Height: 880, MinWidth: 360, MinHeight: 600,
 		StateKey:      "inferyard-studio-main",
 		LeftCollapsed: s.initSidebarCollapsed,
 		LeftWidth:     initW, LeftMinWidth: sidebar.DefaultLeftMinWidth, LeftMaxWidth: sidebar.DefaultLeftMaxWidth, LeftToggleTrailing: true,

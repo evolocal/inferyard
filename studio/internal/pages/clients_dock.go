@@ -123,10 +123,17 @@ func (s *viewState) renderRunningServiceDockTile(cs core.ClientStatus, isLive bo
 	statusKind := pick(isLive, clientStateKind(cs, routes), design.StateNeutral)
 	iconColor := pick(!isLive || cs.Installed || cs.Running, c.FgPrimary, c.FgTertiary)
 
-	cardInsetWell(ui.Row().Key("svc-dock-client-"+cs.ClientID).Style(
+	tileBg := pick(connected, c.Success.SubtleBg, c.Sunken)
+	tileBdr := pick(connected, c.Success.Border, c.BorderSubtle)
+	ui.Row().Key("svc-dock-client-"+cs.ClientID).Style(
 		svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight),
 		sy.Padding(in.NestedY, in.NestedX),
-	)).Style(sy.Radius(min(innerR, t.Radius.Control))).Children(func() {
+		sy.Radius(min(innerR, t.Radius.Control)),
+		sy.Background(tileBg),
+		border1(tileBdr),
+		sy.Hover(sy.BorderColor(pick(connected, c.Success.Solid, c.BorderDefault))),
+		design.ButtonTransition(false),
+	).Children(func() {
 		openBtn := ui.ButtonBase().Key("svc-dock-open-"+cs.ClientID).
 			FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).Label(trf("services.clients.action.details_for", "client", name)).
 			Style(svcGrow0, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Padding(in.MicroY, in.MicroY), sy.Radius(t.Radius.XS),

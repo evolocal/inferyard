@@ -218,7 +218,12 @@ func (s *viewState) renderServicesEmptyHeroCard(rt core.NodeRuntimeSlice) {
 			title := cmp.Or(trim(m.Name), modelLabel(m))
 			sizeStr := pick(m.SizeBytes != nil && *m.SizeBytes > 0, formatBytes(m.SizeBytes), "")
 			canDirectRun := (!assess.Live.Known || assess.Live.RunnableNow) && !s.busy && rt.Online
-			cardInsetWell(ui.Column().Key("services-empty-preselected").Style(svcFill0, sy.Gap(g.Tight), sy.Padding(in.NestedX, in.Surface))).Children(func() {
+			ui.Column().Key("services-empty-preselected").Style(
+				svcFill0, sy.Gap(g.Tight), sy.Padding(in.NestedX, in.Surface),
+				sy.Radius(t.Radius.Control),
+				sy.Background(pick(canDirectRun, c.AccentSubtleBg, c.Sunken)),
+				border1(pick(canDirectRun, c.Accent.Alpha(0.28), c.BorderSubtle)),
+			).Children(func() {
 				hRow(g.Tight, func() {
 					shellTxt(tr("services.empty.preselected_label"), c.FgTertiary, sy.FontWeight(600), svcOneLine)
 					ui.Spacer()

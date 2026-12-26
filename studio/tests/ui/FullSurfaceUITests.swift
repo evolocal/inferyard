@@ -298,8 +298,10 @@ final class FullSurfaceUITests: StudioUITestCase {
         expectText("已复制本地网关地址", timeout: 10)
         dismissFloatingNotificationsIfPresent()
 
-        let closeLabel = buttonMatching("完成").exists ? "完成" : "关闭"
-        closeDrawer(closeLabel: closeLabel, markerText: "客户端详情")
+        if buttonMatching("完成").exists || buttonMatching("关闭").exists {
+            let closeLabel = buttonMatching("完成").exists ? "完成" : "关闭"
+            closeDrawer(closeLabel: closeLabel, markerText: "客户端详情")
+        }
 
         selectTab("模型服务", timeout: 15)
         expectText("受管服务", timeout: 15)

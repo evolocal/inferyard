@@ -41,22 +41,32 @@ func (s *viewState) overviewWorkbenchAssetsCard(isRemote bool, node core.NodeSna
 	}
 	engText := pick(len(reg.Engines) > 0, trf("engines.overview.ready_count", "ready", len(readyEngs), "total", len(reg.Engines)), tr("engines.overview.none_installed"))
 	mdlText := pick(modelCount > 0, trf("models.overview.installed_count", "count", modelCount), tr("models.overview.no_models_short"))
-	design.ApplyMaterial(ui.Column().Key("overview-assets-card-"+nodeID).Style(wFill, style.Gap(g.Tight), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
+	design.ApplyMaterial(ui.Column().Key("overview-assets-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
 		heading(tr("models.overview.assets_heading"), 3)
-		fillRow(g.Tight, func() {
-			hCenter(g.Tight, func() {
-				svgGlyph(remixicon.Cpu, 15, pick(len(readyEngs) > 0, c.Success.Fg, c.FgSecondary))
-				capTxt(engText, c.FgPrimary, style.FontWeight(500), tnumSingle, growMin0)
-			}).Style(growMin0)
-			trailingIconButton(design.ButtonGhost, tr("engines.overview.manage"), remixicon.ArrowRight).Style(noShrink).OnClick(s.withNotify(func() { s.navigateTo("engines", "") }))
-		})
-		cardDivider()
-		fillRow(g.Tight, func() {
-			hCenter(g.Tight, func() {
-				svgGlyph(remixicon.Box, 15, c.FgSecondary)
-				capTxt(mdlText, c.FgPrimary, style.FontWeight(500), tnumSingle, growMin0)
-			}).Style(growMin0)
-			trailingIconButton(design.ButtonGhost, tr("models.tab.installed"), remixicon.ArrowRight).Style(noShrink).OnClick(s.withNotify(func() { s.browseInstalledModels("all", "") }))
+		statTile := func(key string, icon func() *ui.SVG, iconColor style.Color, valueText, actionText string, onClick func()) {
+			btn := ui.ButtonBase().Key(key).Role(ui.RoleButton).Focusable().Label(valueText + " · " + actionText).Style(
+				fillMin0, style.Direction(style.Vertical), style.Align(style.Start), style.Gap(g.Atomic),
+				style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control),
+				style.Background(c.Sunken), border1(c.BorderSubtle),
+				style.Hover(style.Background(c.SurfaceHover), style.BorderColor(c.BorderDefault)),
+				style.Pressed(style.Background(c.SurfacePressed)), style.Cursor(style.CursorPointer),
+				design.ButtonTransition(false),
+			).OnClick(onClick)
+			guardElementPress(btn)
+			btn.Children(func() {
+				fillRow(g.Atomic, func() {
+					svgGlyph(icon, 14, iconColor)
+					capTxt(valueText, c.FgPrimary, style.FontWeight(600), tnumSingle, growMin0).TruncateMiddle()
+				})
+				fillRow(g.Atomic, func() {
+					txtOf(actionText, t.Type.ShellDetail, c.FgSecondary, growMin0, style.SingleLine(true))
+					svgGlyph(remixicon.ArrowRight, 12, c.FgTertiary)
+				})
+			})
+		}
+		gridCols(2, g.Tight).Children(func() {
+			statTile("overview-stat-engines", remixicon.Cpu, pick(len(readyEngs) > 0, c.Success.Fg, c.FgSecondary), engText, tr("engines.overview.manage"), s.withNotify(func() { s.navigateTo("engines", "") }))
+			statTile("overview-stat-models", remixicon.Box, c.AccentFg, mdlText, tr("models.tab.installed"), s.withNotify(func() { s.browseInstalledModels("all", "") }))
 		})
 		hWrap(g.Tight, func() {
 			if isRemote {

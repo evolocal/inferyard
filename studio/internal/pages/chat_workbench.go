@@ -103,7 +103,7 @@ func (v *viewState) chatOpenParams() func() {
 func (v *viewState) renderChatEmptyReady(target *chatTarget) {
 	t, clr, _, rel := swpTok()
 	dis, host := target == nil || !target.ready() || v.chatIsStreaming(), ui.Column().Key("chat-empty-ready").Style(fillMin0, s.Gap(rel.Chapter), s.Padding(t.Space.Scale.S12, 0, 0, 0))
-	cols, cSt := gridColumnsForWidth(containerWidth(host, 0), 240, rel.Group, 2), s.Of(fillMin0, s.Gap(rel.Atomic), s.Padding(t.Card.PaddingY, t.Card.PaddingX), s.Radius(t.Radius.Surface), s.Background(clr.Surface), border1(clr.BorderSubtle), styleIf(!dis, s.Hover(s.Background(clr.SurfaceHover), s.BorderColor(clr.BorderDefault)), s.Pressed(s.Background(clr.SurfacePressed), s.BorderColor(clr.BorderStrong)), design.ButtonTransition(false)))
+	cols, cSt := gridColumnsForWidth(containerWidth(host, 0), 240, rel.Group, 2), s.Of(fillMin0, s.Gap(rel.Tight), s.Padding(t.Card.PaddingY, t.Card.PaddingX), s.Radius(t.Radius.Surface), s.Background(clr.Surface), border1(clr.BorderSubtle), styleIf(!dis, s.Hover(s.Background(clr.SurfaceHover), s.BorderColor(clr.Accent.Alpha(0.45))), s.Pressed(s.Background(clr.SurfacePressed), s.BorderColor(clr.Accent)), design.ButtonTransition(false)))
 	host.Children(func() {
 		if target != nil {
 			hT, mT := trf(pick(target.ready(), "chat.empty.ready_heading", "chat.empty.pending_heading"), "model", target.ModelName), trf("chat.empty.ready_meta", "engine", target.EngineName, "ctx", chatFormatK(target.ContextLength))
@@ -112,7 +112,7 @@ func (v *viewState) renderChatEmptyReady(target *chatTarget) {
 		gridCols(cols, rel.Group).Children(func() {
 			for i, item := range chatStarterKeys {
 				title, prompt, tag, titleEl := tr(item[0]), tr(item[1]), tr(item[2]), ui.Element{}
-				tagKind := pick(item[2] == "chat.starter.tag.everyday", design.StateInfo, design.StateNeutral)
+				tagKind := pick(item[2] == "chat.starter.tag.everyday", design.StateInfo, design.StateActive)
 				card := ui.Column().Key(swpFmt("chat-starter-%d", i)).Style(cSt).Role(ui.RoleButton).Focusable().Disabled(dis).Label(title)
 				emitIf(!dis, func() { card.OnClick(v.withNotify(func() { v.chatSendPrompt(prompt) })) })
 				card.Children(swpDo(
