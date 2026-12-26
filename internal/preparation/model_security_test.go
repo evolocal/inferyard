@@ -198,9 +198,32 @@ func TestModelSecurityPreservesHFSymlinkAndDeclaredRepo(t *testing.T) {
 		t.Fatalf("InspectDevice on HF snapshot: %v", err)
 	}
 	if pfRes.ExitCode == 0 {
+		pfPath := filepath.Join(pfDir, "device-preflight.json")
+		rawPF, rErr := os.ReadFile(pfPath)
+		if rErr != nil {
+			t.Fatalf("read device-preflight.json: %v", rErr)
+		}
+		var pfDoc map[string]any
+		if uErr := json.Unmarshal(rawPF, &pfDoc); uErr != nil {
+			t.Fatalf("parse device-preflight.json: %v", uErr)
+		}
+		details := pfDoc
+		if d, ok := pfDoc["details"].(map[string]any); ok {
+			details = d
+		}
+		if hw, ok := details["hardware"].(map[string]any); ok {
+			hw["platform"] = "Darwin"
+		}
+		normPF, mErr := json.MarshalIndent(pfDoc, "", "  ")
+		if mErr != nil {
+			t.Fatalf("marshal normalized preflight: %v", mErr)
+		}
+		if wErr := os.WriteFile(pfPath, normPF, 0o600); wErr != nil {
+			t.Fatalf("write normalized preflight: %v", wErr)
+		}
 		pfOpts := commOpts
 		pfOpts.Model = ""
-		pfOpts.Preflight = filepath.Join(pfDir, "device-preflight.json")
+		pfOpts.Preflight = pfPath
 		pfOpts.Out = filepath.Join(tmp, "comm-preflight")
 		_, err = CreateCandidate(context.Background(), pfOpts)
 		assertPrepReason(t, err, modelguard.ErrorCodeBlocked)
