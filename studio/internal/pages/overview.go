@@ -316,7 +316,7 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 	})
 }
 func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
-	t := design.TokensOf()
+	t, installedQuerySig := design.TokensOf(), bindSignal(&s.modelLibrary.installedQuery, false)
 	keyCol("library-installed-models", t.Space.Rel.Group, func() {
 		s.modelLibrary.normalizeInstalledEngineFilter()
 		if s.modelLibrary.installedEngineName != "" {
@@ -352,67 +352,70 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 			s.renderInstalledExternalServicesBar()
 		}
 		keyCol("library-installed-models-results-"+node.Record.NodeID, t.Space.Rel.Group, func() {
-			if len(reg.Models) == 0 {
-				emptyGuideCard(emptyGuideOptions{
-					Icon: remixicon.Layers, Title: tr("models.empty.no_models"), Surface: emptySunken,
-					Action: func() {
-						hWrapCenter(t.Space.Rel.Tight, func() {
-							button(tr("overview.action.view_recommendations")).OnClick(s.withNotify(func() { s.markModelsTabManual(modelsTabRecommended) }))
-							outlineButton(tr("models.catalog.browse_all")).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
-						})
-					},
-				})
-				return
-			}
-			filtered := s.filterInstalledModels(reg.Models, s.modelLibrary.installedQuery)
-			collapseReveal("installed-versions-wrap-"+node.Record.NodeID, s.modelLibrary.installedEngineFilter != "all", 0, func() {
-				s.renderEngineVersionSwitcherRow(s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, len(filtered), func(name string) {
-					s.modelLibrary.installedEngineName = name
-					s.notify()
-				})
-			})
-			if len(filtered) == 0 {
-				filter, srcFilter, hasQuery := s.modelLibrary.normalizeInstalledEngineFilter(), s.modelLibrary.normalizeInstalledSourceFilter(), strings.TrimSpace(s.modelLibrary.installedQuery) != ""
-				if filter == "all" && srcFilter == installedSourceAll {
-					modelCardSearchNoMatch(s.withNotify(func() { s.modelLibrary.installedQuery = "" }))
+			ui.Dynamic(func() {
+				s.modelLibrary.installedQuery = installedQuerySig.Get()
+				if len(reg.Models) == 0 {
+					emptyGuideCard(emptyGuideOptions{
+						Icon: remixicon.Layers, Title: tr("models.empty.no_models"), Surface: emptySunken,
+						Action: func() {
+							hWrapCenter(t.Space.Rel.Tight, func() {
+								button(tr("overview.action.view_recommendations")).OnClick(s.withNotify(func() { s.markModelsTabManual(modelsTabRecommended) }))
+								outlineButton(tr("models.catalog.browse_all")).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
+							})
+						},
+					})
 					return
 				}
-				name, clearAll := cmp.Or(s.modelLibrary.installedEngineName, engineFamilyTitle(filter, filter)), s.withNotify(func() {
-					s.modelLibrary.installedQuery, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedSourceFilter = "", "all", "", installedSourceAll
-				})
-				emptyTitle := pick(filter != "all", trf("models.installed.engine.no_matches", "name", name), tr("models.source.no_matches"))
-				emptyGuideCard(emptyGuideOptions{
-					Icon: remixicon.FileSearch, Title: emptyTitle, Surface: emptySunken, Description: pick(hasQuery, tr("models.search.no_match_desc"), ""),
-					Action: func() {
-						hWrapCenter(t.Space.Rel.Tight, func() {
-							emitIf(hasQuery, func() {
-								ghostButton(tr("models.search.clear")).OnClick(s.withNotify(func() {
-									s.modelLibrary.installedQuery = ""
-								}))
-							})
-							ghostButton(tr("models.installed.show_all")).OnClick(clearAll)
-						})
-					},
-				})
-				return
-			}
-			engines, usable, unavailable := s.modelEngineInventory(reg.Engines), retainSlice(filtered, func(m core.ModelAsset) bool { return m.Available }), retainSlice(filtered, func(m core.ModelAsset) bool { return !m.Available })
-			renderCard := func(m core.ModelAsset) {
-				pick(isRemote, func() { s.remoteInstalledModelCard(node, engines, m, pending) }, func() { s.installedModelCard(m, engines, pending) })()
-			}
-			grid := func(key string, items []core.ModelAsset) {
-				renderModelCardGrid(key, modelCardGridColumns(len(items)), func() { mdlEach(items, renderCard) })
-			}
-			if len(usable) > 0 {
-				grid("library-installed-models-grid", usable)
-				mdlWhen(len(unavailable) > 0, func() {
-					design.FoldKeyedWith("installed-unavailable-fold-"+node.Record.NodeID, trf("models.installed.fold.unavailable", "count", len(unavailable)), true, false, func() {
-						grid("library-installed-models-unavailable-grid", unavailable)
+				filtered := s.filterInstalledModels(reg.Models, s.modelLibrary.installedQuery)
+				collapseReveal("installed-versions-wrap-"+node.Record.NodeID, s.modelLibrary.installedEngineFilter != "all", 0, func() {
+					s.renderEngineVersionSwitcherRow(s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, len(filtered), func(name string) {
+						s.modelLibrary.installedEngineName = name
+						s.notify()
 					})
 				})
-			} else if len(unavailable) > 0 {
-				grid("library-installed-models-grid", unavailable)
-			}
+				if len(filtered) == 0 {
+					filter, srcFilter, hasQuery := s.modelLibrary.normalizeInstalledEngineFilter(), s.modelLibrary.normalizeInstalledSourceFilter(), strings.TrimSpace(s.modelLibrary.installedQuery) != ""
+					if filter == "all" && srcFilter == installedSourceAll {
+						modelCardSearchNoMatch(s.withNotify(func() { s.modelLibrary.installedQuery = "" }))
+						return
+					}
+					name, clearAll := cmp.Or(s.modelLibrary.installedEngineName, engineFamilyTitle(filter, filter)), s.withNotify(func() {
+						s.modelLibrary.installedQuery, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedSourceFilter = "", "all", "", installedSourceAll
+					})
+					emptyTitle := pick(filter != "all", trf("models.installed.engine.no_matches", "name", name), tr("models.source.no_matches"))
+					emptyGuideCard(emptyGuideOptions{
+						Icon: remixicon.FileSearch, Title: emptyTitle, Surface: emptySunken, Description: pick(hasQuery, tr("models.search.no_match_desc"), ""),
+						Action: func() {
+							hWrapCenter(t.Space.Rel.Tight, func() {
+								emitIf(hasQuery, func() {
+									ghostButton(tr("models.search.clear")).OnClick(s.withNotify(func() {
+										s.modelLibrary.installedQuery = ""
+									}))
+								})
+								ghostButton(tr("models.installed.show_all")).OnClick(clearAll)
+							})
+						},
+					})
+					return
+				}
+				engines, usable, unavailable := s.modelEngineInventory(reg.Engines), retainSlice(filtered, func(m core.ModelAsset) bool { return m.Available }), retainSlice(filtered, func(m core.ModelAsset) bool { return !m.Available })
+				renderCard := func(m core.ModelAsset) {
+					pick(isRemote, func() { s.remoteInstalledModelCard(node, engines, m, pending) }, func() { s.installedModelCard(m, engines, pending) })()
+				}
+				grid := func(key string, items []core.ModelAsset) {
+					renderModelCardGrid(key, modelCardGridColumns(len(items)), func() { mdlEach(items, renderCard) })
+				}
+				if len(usable) > 0 {
+					grid("library-installed-models-grid", usable)
+					mdlWhen(len(unavailable) > 0, func() {
+						design.FoldKeyedWith("installed-unavailable-fold-"+node.Record.NodeID, trf("models.installed.fold.unavailable", "count", len(unavailable)), true, false, func() {
+							grid("library-installed-models-unavailable-grid", unavailable)
+						})
+					})
+				} else if len(unavailable) > 0 {
+					grid("library-installed-models-grid", unavailable)
+				}
+			})
 		}, style.MinHeight(220), siblingPositionTransition())
 	})
 }

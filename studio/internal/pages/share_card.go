@@ -216,7 +216,8 @@ func buildBatchReportShareCard(loc string, runs []core.ReportRun, selectedIndex 
 	}
 	selected, m := es[selIdx], runs[selIdx].Profile.Machine
 	scDisambiguate(es)
-	es = append([]shareCardEntry{es[selIdx]}, slices.Delete(es, selIdx, selIdx+1)...)
+	selEntry := es[selIdx]
+	es = append([]shareCardEntry{selEntry}, slices.Delete(es, selIdx, selIdx+1)...)
 	return shareCardSpec{SelectedRun: &selected, Kicker: l10n.T(loc, "share_card.footer.brand"), Title: l10n.T(loc, "share_card.title.batch"), Subtitle: l10n.Tf(loc, "share_card.subtitle.batch", "count", len(runs)), Hardware: cmp.Or(joinNonEmptyParts(rptTrim(emptyText(m.CPU)), pick(rptPtr(m.MemoryTotalBytes) > 0, scGB(rptPtr(m.MemoryTotalBytes)), "")), rptTrim(fallbackHW)), DateLabel: scDate(true, runs[selIdx].Source.RunID), DefaultTemplate: shareTemplateQwenGrid, AllowedTemplates: scAllowedTemplates(es, false, true, true), Entries: es, SuggestedFilename: scFilename("inferyard-batch", selected.Name)}
 }
 func buildCompareShareCard(loc string, cmpData *core.ReportComparison) shareCardSpec {

@@ -9,6 +9,7 @@ final class FullSurfaceUITests: StudioUITestCase {
     static let fakeEngineName = "llama-cpp-fake · llama-server"
     static let smallModelName = "Demo-Small-Q4_K_M.gguf"
     static let longCtxModelName = "Demo-LongCtx-Q4_K_M.gguf"
+    static let dirModelName = "Demo-Dir-Model"
     static let smallModelOption = "\(smallModelName) · GGUF"
     static let longCtxModelOption = "\(longCtxModelName) · GGUF"
 
@@ -70,19 +71,6 @@ final class FullSurfaceUITests: StudioUITestCase {
         return target
     }
 
-    func optionalInputField(labeled label: String, timeout: TimeInterval = 5) -> XCUIElement? {
-        let candidates = matchingInputFields(labeled: label)
-        var target: XCUIElement?
-        _ = poll(timeout: timeout) {
-            for cand in candidates where cand.exists && cand.isEnabled {
-                target = cand
-                return true
-            }
-            return false
-        }
-        return target
-    }
-
     func buttonStartingWith(_ prefix: String) -> XCUIElement {
         let pred = NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", prefix, prefix)
         return app.buttons.matching(pred).firstMatch
@@ -108,22 +96,35 @@ final class FullSurfaceUITests: StudioUITestCase {
     }
 
     func verifySidebarRunningServicePopover() {
+        navigateSidebar("模型", workspace: "推理工作区")
+        expectTab("已安装", timeout: 15)
+
         let engineBtn = buttonMatching("引擎 · 运行中")
         let fallbackBtn = buttonMatching("服务运行中")
-        var trigger = engineBtn
-        wait("Sidebar running service status button is hittable", timeout: 10) {
-            if engineBtn.exists && engineBtn.isEnabled { trigger = engineBtn }
-            else if fallbackBtn.exists && fallbackBtn.isEnabled { trigger = fallbackBtn }
-            else { return false }
-            if !trigger.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return trigger.isHittable
+        let openPopover: () -> Void = {
+            var trigger = engineBtn
+            self.wait("Sidebar running service status button is hittable", timeout: 10) {
+                if engineBtn.exists && engineBtn.isEnabled { trigger = engineBtn }
+                else if fallbackBtn.exists && fallbackBtn.isEnabled { trigger = fallbackBtn }
+                else { return false }
+                if !trigger.isHittable { self.dismissFloatingNotificationsIfPresent() }
+                return trigger.isHittable
+            }
+            trigger.click()
+            self.expectText("运行中的服务（1）", timeout: 10)
+            self.expectExists(self.app.buttons["打开服务页"], timeout: 10)
         }
-        trigger.click()
-        expectText("运行中的服务（1）", timeout: 10)
-        expectExists(app.buttons["打开服务页"], timeout: 10)
+
+        openPopover()
         sendKey(app, .escape)
         wait("Sidebar running service popover closes on Escape", timeout: 10) {
             !self.textExists("运行中的服务（1）")
+        }
+
+        openPopover()
+        click("打开服务页", timeout: 10)
+        wait("Sidebar running service popover navigates to Services page", timeout: 10) {
+            !self.textExists("运行中的服务（1）") && self.textExists("受管服务")
         }
     }
 
@@ -187,10 +188,11 @@ final class FullSurfaceUITests: StudioUITestCase {
         expectText("最近启动过", timeout: 20)
         expectTextContaining("Demo Preset", timeout: 15)
 
-        if clickOptionalButton("硬件详情", timeout: 5) {
-            _ = poll(timeout: 2.0) { self.anyTextContains("Apple") || self.anyTextContains("内存") }
-            _ = clickOptionalButton("硬件详情", timeout: 5)
+        click("硬件详情", timeout: 10)
+        wait("Overview hardware details expand", timeout: 10) {
+            self.textExists("处理器") || self.anyTextContains("内存")
         }
+        click("硬件详情", timeout: 10)
 
         click("调参启动…", timeout: 15)
         expectText("启动模型服务", timeout: 15)
@@ -215,47 +217,83 @@ final class FullSurfaceUITests: StudioUITestCase {
 
         verifySidebarRunningServicePopover()
         verifyServiceConnectivity(label: "fake llama-server", screenshotName: "2-Services-Connectivity", timeout: 45)
+        verifyExternalDiscoveredService()
+        verifyServicesClientsTab()
+    }
 
-        _ = clickOptionalButton("刷新服务列表", timeout: 5)
-        wait("External discovered service appears on Services page", timeout: 25) {
-            self.anyTextContains("外部服务")
-                || self.buttonMatching("去测评").exists
-                || self.anyTextContains("external-demo-model")
+    private func verifyExternalDiscoveredService() {
+        let externalURL = ProcessInfo.processInfo.environment["INFERYARD_FULL_UI_EXTERNAL_URL"] ?? ""
+        let refreshBtn = buttonMatching("刷新服务列表")
+        if poll(timeout: 3.0, condition: { refreshBtn.exists && refreshBtn.isEnabled }) {
+            click("刷新服务列表", timeout: 10)
+        }
+        wait("External OpenAI stub appears in discovered services", timeout: 25) {
+            let hasEndpoint = externalURL.isEmpty || self.anyTextContains(externalURL)
+            let hasFold = self.app.disclosureTriangles["模型列表（1）"].firstMatch.exists
+                || self.buttonMatching("模型列表（1）").exists
+            return hasEndpoint && self.anyTextContains("外部服务") && hasFold
         }
 
+        let foldPred = NSPredicate(format: "label == %@ OR title == %@", "模型列表（1）", "模型列表（1）")
+        let folds = app.disclosureTriangles.matching(foldPred).allElementsBoundByIndex
+            + app.buttons.matching(foldPred).allElementsBoundByIndex
+        for fold in folds where fold.exists && fold.isEnabled {
+            revealIfNeeded(fold)
+            if !fold.isHittable { dismissFloatingNotificationsIfPresent() }
+            if fold.isHittable {
+                waitForElementFrameToSettle(fold)
+                fold.click()
+                if poll(timeout: 3.0, condition: { self.anyTextContains("external-demo-model") }) {
+                    break
+                }
+            }
+        }
+        expectTextContaining("external-demo-model", timeout: 10)
+    }
+
+    private func verifyServicesClientsTab() {
         let clientsTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
         let clientsRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
         wait("Clients tab exists on Services page", timeout: 15) { clientsTab.exists || clientsRadio.exists }
         let clientsTarget = clientsTab.exists ? clientsTab : clientsRadio
         waitForHittableStable(clientsTarget, description: "Tab 客户端 is hittable", requireEnabled: true, reveal: true, timeout: 10)
         clientsTarget.click()
-        wait("Clients tab shows installed or available apps", timeout: 10) {
-            self.anyTextContains("已安装")
-                || self.anyTextContains("未安装")
-                || self.anyTextContains("尚未启动模型")
-                || self.anyTextContains("本地网关")
+
+        let modelMenu = app.popUpButtons["模型"].firstMatch
+        wait("Clients gateway bar shows running model route and local gateway host", timeout: 15) {
+            modelMenu.exists && modelMenu.isEnabled
+                && self.anyTextContains("127.0.0.1:")
+                && self.buttonMatching("复制网关地址").exists
+                && !self.textExists("尚未启动模型")
+        }
+        wait("Clients tab shows installed Codex row", timeout: 15) {
+            self.textExists("已安装") && self.buttonMatching("详情 · Codex").exists
         }
         waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         keepScreenshot("2b-Clients-Page")
 
-        if clickOptionalButton("详情 · Codex", timeout: 5) || clickOptionalButton("Codex", timeout: 5) {
-            expectText("客户端详情", timeout: 10)
-            waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
-            let drawerClose = buttonMatching("关闭").exists ? buttonMatching("关闭") : buttonMatching("完成")
-            if drawerClose.exists { waitForElementFrameToSettle(drawerClose, timeout: 1.5) }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.45))
-            keepScreenshot("2c-Clients-Detail")
+        click("详情 · Codex", timeout: 15)
+        expectText("客户端详情", timeout: 10)
+        expectText("终端快捷启动", timeout: 10)
+        waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
+        keepScreenshot("2c-Clients-Detail")
 
-            if app.disclosureTriangles["高级"].exists || buttonMatching("高级").exists || textExists("高级") {
-                toggleDisclosure("高级", timeout: 8)
-                _ = poll(timeout: 3.0) { self.anyTextContains("本地网关地址") || self.anyTextContains("配置文件") }
-                RunLoop.current.run(until: Date().addingTimeInterval(0.4))
-                keepScreenshot("2d-Clients-Detail-Advanced")
-            }
-            let closeLabel = buttonMatching("完成").exists ? "完成" : "关闭"
-            closeDrawer(closeLabel: closeLabel, markerText: "客户端详情")
-        }
+        toggleDisclosure("高级", timeout: 10)
+        expectText("本地网关地址", timeout: 10)
+        expectText("配置文件", timeout: 10)
+        expectText("配置片段", timeout: 10)
+        keepScreenshot("2d-Clients-Detail-Advanced")
+
+        let copyGWInDrawer = (app.dialogs.allElementsBoundByIndex.last(where: { $0.exists && !$0.frame.isEmpty }) ?? app!)
+            .buttons.matching(NSPredicate(format: "title == %@ OR label == %@", "复制网关地址", "复制网关地址")).firstMatch
+        waitForHittableStable(copyGWInDrawer, description: "Copy gateway URL button inside Codex detail drawer is hittable", requireEnabled: true, reveal: true, timeout: 10)
+        copyGWInDrawer.click()
+        expectText("已复制本地网关地址", timeout: 10)
+        dismissFloatingNotificationsIfPresent()
+
+        let closeLabel = buttonMatching("完成").exists ? "完成" : "关闭"
+        closeDrawer(closeLabel: closeLabel, markerText: "客户端详情")
 
         selectTab("模型服务", timeout: 15)
         expectText("受管服务", timeout: 15)
@@ -271,30 +309,60 @@ final class FullSurfaceUITests: StudioUITestCase {
             self.anyTextContains("本地模拟引擎回复") && self.descendantStartingWith("思考过程").exists
         }
         clickFirstMatching(prefix: "思考过程", timeout: 10)
-        _ = poll(timeout: 2.0) { self.anyTextContains("先确认问题要点") }
-        clickFirstMatching(prefix: "思考过程", timeout: 10)
+        expectTextContaining("先确认问题要点", timeout: 10)
         keepScreenshot("3-Chat-Streamed")
+        clickFirstMatching(prefix: "思考过程", timeout: 10)
+        wait("Thinking body collapses after second click", timeout: 10) {
+            !self.anyTextContains("先确认问题要点")
+        }
 
         click("对话参数", timeout: 15)
         expectText("常用采样档位", timeout: 10)
-        _ = selectSegment("精确 0.2", reveal: true, timeout: 10)
+        let tempField = waitForInputField(labeled: "温度", timeout: 10)
+        let preciseSeg = selectSegment("精确 0.2", reveal: true, timeout: 10)
+        XCTAssertTrue(isControlSelected(preciseSeg), "Precise 0.2 preset must become selected")
+        wait("Precise 0.2 updates temperature input to 0.2", timeout: 10) {
+            (tempField.value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) == "0.2"
+        }
         click("恢复默认", timeout: 10)
+        let balancedSeg = waitForSegmentControl("均衡 0.7", timeout: 10)
+        wait("Reset defaults restores Balanced 0.7 preset and temperature 0.7", timeout: 10) {
+            self.isControlSelected(balancedSeg)
+                && !self.isControlSelected(preciseSeg)
+                && (tempField.value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) == "0.7"
+        }
         closeDrawer(closeLabel: "完成", markerText: "常用采样档位")
 
         click("历史会话", timeout: 15)
         let seededChatBtn = buttonStartingWith("Seeded UI Chat")
         wait("Seeded chat history row appears", timeout: 15) { seededChatBtn.exists }
-        if let histSearch = optionalInputField(labeled: "搜索历史会话…", timeout: 5) {
-            focusAndType(histSearch, "Seeded", clearFirst: true)
-            wait("Filtered seeded chat history row stays visible", timeout: 10) { seededChatBtn.exists }
+        let histSearch = waitForInputField(labeled: "搜索历史会话…", timeout: 10)
+        focusAndType(histSearch, "NoSuchSessionXYZ", clearFirst: true)
+        wait("Non-matching history search hides seeded session and shows empty state", timeout: 10) {
+            !seededChatBtn.exists && self.textExists("没有匹配的会话记录")
         }
+        focusAndType(histSearch, "Seeded", clearFirst: true)
+        wait("Filtered seeded chat history row returns", timeout: 10) { seededChatBtn.exists }
         clickFirstMatching(prefix: "Seeded UI Chat", timeout: 10)
         expectTextContaining("InferYard Studio 提供本地模型服务管理", timeout: 15)
 
         click("清空对话", timeout: 15)
-        expectExists(buttonMatching("技术速答"), timeout: 10)
+        wait("Clear chat returns to empty starter state", timeout: 10) {
+            self.buttonMatching("技术速答").exists && !self.anyTextContains("InferYard Studio 提供本地模型服务管理")
+        }
+
+        let composer = waitForInputField(labeled: "输入消息开始对话…", timeout: 10)
+        focusAndType(composer, "手动输入测试消息", clearFirst: true)
+        click("发送", timeout: 15)
+        wait("Manual chat message sends and receives streamed reply", timeout: 45) {
+            self.anyTextContains("手动输入测试消息") && self.anyTextContains("本地模拟引擎回复")
+        }
+
         click("历史会话", timeout: 15)
         click("新对话", timeout: 15)
+        wait("New chat starts a clean blank session", timeout: 10) {
+            self.buttonMatching("技术速答").exists && !self.anyTextContains("手动输入测试消息")
+        }
     }
 
     // MARK: - Phase 2: Models & Engines
@@ -307,35 +375,43 @@ final class FullSurfaceUITests: StudioUITestCase {
     private func verifyModelsPage() {
         navigateSidebar("模型", workspace: "推理工作区")
         selectTab("推荐", timeout: 15)
+        wait("Recommended tab renders real hardware recommendations", timeout: 15) {
+            self.textExists("下载源")
+                && (self.textExists("为当前机器推荐") || self.textExists("其他可选模型") || self.anyTextContains("个变体"))
+                && !self.textExists("暂无硬件推荐")
+        }
+
         selectTab("已安装", timeout: 15)
         expectInstalledModelCard(title: Self.smallModelName, format: "GGUF", timeout: 20)
+        expectInstalledModelCard(title: Self.longCtxModelName, format: "GGUF", timeout: 20)
+        expectInstalledModelCard(title: Self.dirModelName, format: "目录模型", timeout: 20)
 
-        if let searchField = optionalInputField(labeled: "搜索已安装模型、架构或量化…", timeout: 5) {
-            focusAndType(searchField, "Demo-Small", clearFirst: true)
-            expectInstalledModelCard(title: Self.smallModelName, format: "GGUF", timeout: 10)
-            focusAndType(searchField, "", clearFirst: true)
+        let searchField = waitForInputField(labeled: "搜索已安装模型、架构或量化…", timeout: 10)
+        focusAndType(searchField, "Demo-Small", clearFirst: true)
+        wait("Installed search filters out Demo-LongCtx while keeping Demo-Small", timeout: 10) {
+            self.textExists(Self.smallModelName) && !self.textExists(Self.longCtxModelName)
+        }
+        focusAndType(searchField, "", clearFirst: true)
+        expectInstalledModelCard(title: Self.longCtxModelName, format: "GGUF", timeout: 15)
+
+        click("比较引擎 · \(Self.dirModelName)", timeout: 15)
+        expectText("比较引擎", timeout: 10)
+        wait("Compare Engines dialog lists multiple compatible engine families", timeout: 10) {
+            self.anyTextContains("mlx-lm") && self.anyTextContains("vLLM")
+        }
+        click("关闭", timeout: 10)
+        wait("Compare Engines dialog closes cleanly", timeout: 10) {
+            !self.app.dialogs["比较引擎"].firstMatch.exists && !self.textExists("比较引擎")
         }
 
-        let compareBtn = buttonMatching("比较引擎 · \(Self.smallModelName)")
-        if poll(timeout: 8.0, condition: { compareBtn.exists }) {
-            click("比较引擎 · \(Self.smallModelName)", timeout: 10)
-            expectText("比较引擎", timeout: 10)
-            closeDrawer(closeLabel: "关闭比较引擎", markerText: "比较引擎")
-        }
-
-        let moreLabel = "更多 · \(Self.smallModelName)"
-        if clickOptionalButton(moreLabel, timeout: 10) {
-            let delLabel = "删除 · \(Self.smallModelName)"
-            if clickOptionalPopoverMenuItem(delLabel, timeout: 5.0) {
-                expectExists(buttonMatching("确认删除"), timeout: 10)
-                click("取消", timeout: 10)
-                wait("Delete confirm dialog closes safely", timeout: 10) { !self.buttonMatching("确认删除").exists }
-            } else {
-                sendKey(app, .escape)
-            }
-        }
+        click("更多 · \(Self.smallModelName)", timeout: 15)
+        clickPopoverMenuItem("删除 · \(Self.smallModelName)", timeout: 10)
+        expectExists(buttonMatching("确认删除"), timeout: 10)
+        click("取消", timeout: 10)
+        wait("Delete confirm dialog closes safely", timeout: 10) { !self.buttonMatching("确认删除").exists }
 
         selectTab("可下载", timeout: 15)
+        expectText("可下载模型", timeout: 15)
         toggleDisclosure("自定义模型地址", timeout: 15)
         keepScreenshot("4-Models-Downloadable")
     }
@@ -349,20 +425,18 @@ final class FullSurfaceUITests: StudioUITestCase {
 
         click("注册本地引擎", timeout: 15)
         expectText("引擎类型", timeout: 10)
-        if !clickOptionalButton("收起注册表单", timeout: 5) {
-            _ = clickOptionalButton("收起", timeout: 5)
-        }
+        click("收起注册表单", timeout: 10)
+        wait("Register local engine form collapses", timeout: 10) { !self.textExists("引擎类型") }
 
         expectText("可下载引擎", timeout: 15)
         clickFirstMatchingGroup(prefix: "版本与地址 · ", timeout: 15)
-        wait("Engine install drawer opens", timeout: 10) {
-            self.textExists("引擎详情") || self.anyTextContains("仅正式版")
-        }
+        expectText("引擎详情", timeout: 10)
         if app.checkBoxes["仅正式版"].firstMatch.exists || app.switches["仅正式版"].firstMatch.exists {
             toggleCheckbox("仅正式版", timeout: 5)
             toggleCheckbox("仅正式版", timeout: 5)
         }
         sendKey(app, .escape)
+        wait("Engine install drawer closes on Escape", timeout: 10) { !self.textExists("引擎详情") }
         keepScreenshot("5-Engines-Verified")
     }
 }

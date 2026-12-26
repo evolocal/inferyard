@@ -454,7 +454,7 @@ func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 	orderState, srcLbl, h2 := pageWindowState("catalog-display-order-"+nk, func() []string { return nil }), tr("downloads.models.source_label"), tr("library.section.catalog_models")
 	mdH, srcS := sy.MinHeight(t.Control.MD), sy.Of(mdlFullW, sy.MinHeight(t.Control.MD))
-	hEl, curEl := func() { hCenter(0, func() { heading(h2, 2) }).Style(mdH) }, func() { s.renderCatalogChipGroup("cat-cur-", mdlCatCurations, &st.curationFilter, true, false) }
+	hEl, curEl := func() { hCenter(0, func() { heading(h2, 2) }).Style(mdH) }, func() { s.renderCatalogChipGroup("cat-cur-", mdlCatCurations, &st.curationFilter, true, true) }
 	seg := func() { modelSourceSegmented(srcLbl, opts.source, "ModelScope", opts.onSourceChange) }
 	srcEl := func() { hShrink(0, seg).Key("catalog-source-slot-" + nk).Style(srcS) }
 	mdlFillCol(0, func() {
@@ -469,7 +469,7 @@ func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
 			sIn := func() { modelCardSearchControl("catalog-models-search", q, ph).Style(mdlMin0, sy.Shrink(1)) }
 			sBox, eSel, vPill := func() { withContainerWidthHint(availW, sIn) }, func() { renderEngineFilterSelect("catalog-engine-select", fams, &st.engineFilter, onEng) }, func() { s.renderEngineVersionFilterPill(st.engineName, clearVer) }
 			iChips, ocChip := func() { s.renderCatalogChipGroup("cat-intent-", mdlCatIntents, &st.intentFilter, false, true) }, func() { sweepOptionChip("catalog-only-compat", ocLbl, &st.onlyCompatible) }
-			bar.Children(mdlDo(func() { hCenter(g.Tight, mdlDo(sBox, eSel, vPill)).Style(mdlFullW, mdlMin0) }, func() { hWrapCenter(g.Tight, mdlDo(iChips, ocChip)).Style(mdlMin0, mdlFullW) }))
+			bar.Children(mdlDo(func() { hWrapCenter(g.Tight, mdlDo(sBox, eSel, vPill)).Style(mdlFullW, mdlMin0) }, func() { hWrapCenter(g.Tight, mdlDo(iChips, ocChip)).Style(mdlMin0, mdlFullW) }))
 		}).Key("catalog-filter-section-"+nk).Style(sy.Padding(in.NestedY, 0, 0, 0), siblingPositionTransition())
 		ui.Dynamic(func() {
 			*q = querySig.Get()

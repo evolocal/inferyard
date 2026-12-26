@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -601,4 +606,250 @@ func setupFeedbackFixture(t *testing.T, page string) *viewState {
 	s.buildInfo = func() core.BuildInfo { return core.BuildInfo{Version: "0.9.5", GitCommit: "abc1234def"} }
 	s.device.Snapshot = json.RawMessage(`{"hardware":{"os_version":"15.3.1","cpu_model":"Apple M4 Max","memory_total_bytes":68719476736,"gpu":{"devices":[{"name":"Apple M4 Max"}]}}}`)
 	return s
+}
+
+var (
+	localeNamespacesOnce sync.Once
+	localeNamespaces     []string
+	localeNamespacesErr  error
+	leakedI18nRegexOnce  sync.Once
+	leakedI18nRegex      *regexp.Regexp
+	leakedI18nURLRegex   = regexp.MustCompile(`https?://[^\s"'<>()]+`)
+	leakedI18nFileExts   = map[string]bool{
+		"json": true, "jsonl": true, "gguf": true, "yaml": true, "yml": true, "toml": true,
+		"txt": true, "md": true, "log": true, "db": true, "sqlite": true, "exe": true,
+		"dmg": true, "app": true, "sh": true, "py": true, "go": true, "js": true, "ts": true,
+		"html": true, "css": true, "png": true, "svg": true, "jpg": true, "jpeg": true,
+		"webp": true, "pdf": true, "zip": true, "tar": true, "gz": true, "bin": true,
+		"safetensors": true, "onnx": true, "pt": true, "pth": true, "csv": true, "pem": true,
+		"crt": true, "key": true, "env": true, "pkg": true, "deb": true, "rpm": true,
+		"msi": true, "test": true,
+	}
+	leakedI18nDomainTLDs = map[string]bool{
+		"com": true, "ai": true, "io": true, "org": true, "net": true, "edu": true, "gov": true,
+	}
+)
+
+func allLocaleTopLevelNamespaces(t *testing.T) []string {
+	t.Helper()
+	localeNamespacesOnce.Do(func() {
+		_, thisFile, _, ok := runtime.Caller(0)
+		if !ok {
+			localeNamespacesErr = fmt.Errorf("runtime.Caller failed")
+			return
+		}
+		pattern := filepath.Join(filepath.Dir(thisFile), "..", "l10n", "locales", "*", "*.json")
+		files, err := filepath.Glob(pattern)
+		if err != nil {
+			localeNamespacesErr = fmt.Errorf("glob %s: %w", pattern, err)
+			return
+		}
+		if len(files) == 0 {
+			localeNamespacesErr = fmt.Errorf("no locale files matched %s", pattern)
+			return
+		}
+		seen := make(map[string]struct{}, 64)
+		for _, file := range files {
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				localeNamespacesErr = fmt.Errorf("read %s: %w", file, err)
+				return
+			}
+			var doc map[string]string
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				localeNamespacesErr = fmt.Errorf("parse %s: %w", file, err)
+				return
+			}
+			for key := range doc {
+				if strings.HasPrefix(key, "@") {
+					continue
+				}
+				if ns, _, ok := strings.Cut(key, "."); ok && ns != "" {
+					seen[ns] = struct{}{}
+				}
+			}
+		}
+		out := make([]string, 0, len(seen))
+		for ns := range seen {
+			out = append(out, ns)
+		}
+		slices.Sort(out)
+		localeNamespaces = out
+	})
+	if localeNamespacesErr != nil {
+		t.Fatalf("allLocaleTopLevelNamespaces: %v", localeNamespacesErr)
+	}
+	if len(localeNamespaces) == 0 {
+		t.Fatal("allLocaleTopLevelNamespaces: discovered 0 namespaces")
+	}
+	return slices.Clone(localeNamespaces)
+}
+
+func isI18nIdentBoundary(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+		b == '_' || b == '.' || b == '/' || b == '\\' || b == '-'
+}
+
+func findLeakedI18nKey(re *regexp.Regexp, raw string) string {
+	if raw == "" || !strings.Contains(raw, ".") {
+		return ""
+	}
+	cleaned := leakedI18nURLRegex.ReplaceAllString(raw, " ")
+	for _, loc := range re.FindAllStringIndex(cleaned, -1) {
+		start, end := loc[0], loc[1]
+		if start > 0 && isI18nIdentBoundary(cleaned[start-1]) {
+			continue
+		}
+		if end < len(cleaned) && isI18nIdentBoundary(cleaned[end]) {
+			continue
+		}
+		candidate := cleaned[start:end]
+		parts := strings.Split(candidate, ".")
+		if len(parts) < 2 {
+			continue
+		}
+		if !l10n.HasMessage(l10n.LanguageEn, candidate) {
+			if len(parts) == 2 && leakedI18nFileExts[parts[1]] {
+				continue
+			}
+			if leakedI18nDomainTLDs[parts[len(parts)-1]] {
+				continue
+			}
+		}
+		return candidate
+	}
+	return ""
+}
+
+func assertNoLeakedI18nKeys(t *testing.T, tt *ui.Tester, ctxLabel string) {
+	t.Helper()
+	namespaces := allLocaleTopLevelNamespaces(t)
+	leakedI18nRegexOnce.Do(func() {
+		escaped := make([]string, len(namespaces))
+		for i, ns := range namespaces {
+			escaped[i] = regexp.QuoteMeta(ns)
+		}
+		leakedI18nRegex = regexp.MustCompile(`(?:` + strings.Join(escaped, "|") + `)(?:\.[a-z][a-z0-9_]*)+`)
+	})
+	var leaks []string
+	for _, info := range tt.AccessAll() {
+		for _, field := range []struct {
+			kind string
+			val  string
+		}{
+			{"Name", info.Name},
+			{"Value", info.Value},
+			{"Description", info.Description},
+		} {
+			if leaked := findLeakedI18nKey(leakedI18nRegex, field.val); leaked != "" {
+				leaks = append(leaks, fmt.Sprintf("role=%v %s=%q (matched %q)", info.Role, field.kind, field.val, leaked))
+			}
+		}
+	}
+	if len(leaks) > 0 {
+		t.Errorf("%s: leaked raw i18n keys (%d):\n  %s", ctxLabel, len(leaks), strings.Join(leaks, "\n  "))
+	}
+}
+
+func rectFinite(r ui.Rect) bool {
+	return !math.IsNaN(float64(r.X)) && !math.IsInf(float64(r.X), 0) &&
+		!math.IsNaN(float64(r.Y)) && !math.IsInf(float64(r.Y), 0) &&
+		!math.IsNaN(float64(r.W)) && !math.IsInf(float64(r.W), 0) &&
+		!math.IsNaN(float64(r.H)) && !math.IsInf(float64(r.H), 0)
+}
+
+func isPrimaryBoundsRole(r ui.AccessRole) bool {
+	switch r {
+	case ui.RoleHeading, ui.RoleTab, ui.RoleButton, ui.RoleSwitch, ui.RoleRadio,
+		ui.RoleCheckBox, ui.RoleTextField, ui.RolePopUpButton, ui.RoleLink:
+		return true
+	default:
+		return false
+	}
+}
+
+func assertPageBoundsWithinViewport(t *testing.T, tt *ui.Tester, width, height float32, ctxLabel string) {
+	t.Helper()
+	all := tt.AccessAll()
+	if len(all) == 0 || len(tt.Texts()) == 0 {
+		t.Fatalf("%s: rendered tree is empty (access=%d texts=%d)", ctxLabel, len(all), len(tt.Texts()))
+	}
+	const eps = float32(1.5)
+	desktop := width >= sidebar.MobileBreakpoint
+	visibleHeading := false
+	visibleControls := 0
+	for _, info := range all {
+		if !isPrimaryBoundsRole(info.Role) {
+			continue
+		}
+		if info.Offscreen || info.Bounds.W <= 0 || info.Bounds.H <= 0 {
+			continue
+		}
+		// Skip nodes scrolled completely outside the vertical viewport.
+		if info.Bounds.Y+info.Bounds.H <= 0 || info.Bounds.Y >= height {
+			continue
+		}
+		if !rectFinite(info.Bounds) || !rectFinite(info.UnclippedBounds) {
+			t.Errorf("%s: non-finite bounds on %v %q: bounds=%+v unclipped=%+v", ctxLabel, info.Role, info.Name, info.Bounds, info.UnclippedBounds)
+			continue
+		}
+		visibleControls++
+		if info.Role == ui.RoleHeading {
+			visibleHeading = true
+		}
+		if info.Bounds.X < -eps || info.Bounds.X+info.Bounds.W > width+eps {
+			t.Errorf("%s: visible %v %q spills horizontally outside [0, %.1f]: bounds=%+v unclipped=%+v",
+				ctxLabel, info.Role, info.Name, width, info.Bounds, info.UnclippedBounds)
+		}
+		// On desktop, all visible primary controls must fit unclipped within the viewport.
+		// On mobile (<768px), underline tab bars and segmented radio controls intentionally scroll inside horizontalFadeStrip.
+		checkUnclipped := desktop || (info.Role != ui.RoleTab && info.Role != ui.RoleRadio)
+		if checkUnclipped && (info.UnclippedBounds.X < -eps || info.UnclippedBounds.X+info.UnclippedBounds.W > width+eps) {
+			t.Errorf("%s: visible %v %q unclipped bounds spill horizontally outside [0, %.1f]: bounds=%+v unclipped=%+v",
+				ctxLabel, info.Role, info.Name, width, info.Bounds, info.UnclippedBounds)
+		}
+	}
+	if !visibleHeading {
+		t.Errorf("%s: expected at least one visible RoleHeading within %.0fx%.0f viewport", ctxLabel, width, height)
+	}
+	if visibleControls == 0 {
+		t.Errorf("%s: expected visible primary controls within %.0fx%.0f viewport", ctxLabel, width, height)
+	}
+}
+
+// knownBaselineStaticEffects must remain empty so all Studio pages enforce zero StaticEffects.
+var knownBaselineStaticEffects []string
+
+func isKnownBaselineStaticEffect(loc string) bool {
+	norm := filepath.ToSlash(loc)
+	for _, suffix := range knownBaselineStaticEffects {
+		if strings.HasSuffix(norm, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func assertCleanPageReactive(t *testing.T, tt *ui.Tester, ctxLabel string) {
+	t.Helper()
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Errorf("%s: OwnedWrites (%d): %v", ctxLabel, len(w), w)
+	}
+	if sw := tt.StoreWrites(); len(sw) > 0 {
+		t.Errorf("%s: StoreWrites (%d): %v", ctxLabel, len(sw), sw)
+	}
+	allStatic := tt.StaticEffects()
+	var unexpectedStatic []string
+	for _, loc := range allStatic {
+		if !isKnownBaselineStaticEffect(loc) {
+			unexpectedStatic = append(unexpectedStatic, loc)
+		}
+	}
+	if len(unexpectedStatic) > 0 {
+		t.Errorf("%s: unexpected StaticEffects (%d): %v", ctxLabel, len(unexpectedStatic), unexpectedStatic)
+	}
+	// Untracked reads are expected from DynamicOn-driven TokensOf()/shell getters; track count for visibility.
+	untracked := tt.Untracked()
+	t.Logf("%s: reactive diagnostics: OwnedWrites=0 StoreWrites=0 StaticEffects=%d(baseline) Untracked=%d",
+		ctxLabel, len(allStatic), len(untracked))
 }

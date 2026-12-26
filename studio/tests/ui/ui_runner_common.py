@@ -329,11 +329,17 @@ def write_json(path: Path, payload: JsonData, *, mode: int | None = None) -> Pat
     return path
 
 
+STUDIO_RELEASE_BUILD_TAGS = "release,mygo_noinspector"
+
+
 def build_local_studio_app(studio_dir: Path, output: Path, *, bundle_id: str = "local.inferyard.studio-polystrata-ui") -> Path:
     app = output / "app/InferYard Studio.app"
     macos_dir = app / "Contents/MacOS"
     macos_dir.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["go", "build", "-o", str(macos_dir / "InferYard Studio"), "."], cwd=studio_dir, env=go_build_env(), check=True)
+    subprocess.run(
+        ["go", "build", "-tags", STUDIO_RELEASE_BUILD_TAGS, "-o", str(macos_dir / "InferYard Studio"), "."],
+        cwd=studio_dir, env=go_build_env(), check=True,
+    )
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
         "CFBundleDevelopmentRegion": "en", "CFBundleDisplayName": "InferYard Studio", "CFBundleExecutable": "InferYard Studio",
         "CFBundleIdentifier": bundle_id, "CFBundleInfoDictionaryVersion": "6.0", "CFBundleLocalizations": ["en", "zh-Hans"],

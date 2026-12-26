@@ -25,6 +25,7 @@ FAKE_ENGINE_VERSION = "version: 12232 (f702476)"
 FAKE_ENGINE_RELEASE = "b12232-f702476"
 SMALL_MODEL_NAME = "Demo-Small-Q4_K_M.gguf"
 LONGCTX_MODEL_NAME = "Demo-LongCtx-Q4_K_M.gguf"
+DIR_MODEL_NAME = "Demo-Dir-Model"
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,8 @@ class StagedFullSurfaceEnv:
     history_run_dir: Path
     presets_path: Path
     chat_sessions_path: Path
+    dir_model_path: Path
+    fake_codex_path: Path
 
 
 def _fake_llama_binary_name() -> str:
@@ -227,6 +230,27 @@ def _seed_sweep_and_agent_bench(workspace: Path) -> tuple[Path, Path, Path]:
     return sweep_path, task_p, res_p
 
 
+def _stage_synthetic_dir_model(models_dir: Path) -> Path:
+    model_dir = models_dir / DIR_MODEL_NAME
+    model_dir.mkdir(parents=True, exist_ok=True)
+    write_json(model_dir / "config.json", {"model_type": "qwen3", "max_position_embeddings": 8192})
+    write_json(model_dir / "tokenizer_config.json", {"chat_template": "{{ messages }}"})
+    (model_dir / "model.safetensors").write_bytes(b"weights\n")
+    return model_dir
+
+
+def _stage_fake_codex_cli(home: Path) -> Path:
+    bin_dir = home / ".local/bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    codex_path = bin_dir / ("codex.cmd" if os.name == "nt" else "codex")
+    if os.name == "nt":
+        codex_path.write_text("@echo off\r\necho codex-cli 0.1.0-fake\r\n", encoding="utf-8")
+    else:
+        codex_path.write_text("#!/bin/sh\necho 'codex-cli 0.1.0-fake'\n", encoding="utf-8")
+        codex_path.chmod(0o755)
+    return codex_path
+
+
 def stage_full_surface_environment(output_dir: Path, *, supabase_url: str, build_engine: bool = True) -> StagedFullSurfaceEnv:
     root = output_dir.resolve()
     workspace, home, host_lock_dir = root / "workspace", root / "home", root / "host"
@@ -244,6 +268,8 @@ def stage_full_surface_environment(output_dir: Path, *, supabase_url: str, build
         (ed / "libggml-metal.dylib").write_bytes(b"fake-metal-dylib\n")
     small = write_synthetic_gguf(workspace / "models" / SMALL_MODEL_NAME, name="Demo Small", context_length=8192)
     longctx = write_synthetic_gguf(workspace / "models" / LONGCTX_MODEL_NAME, name="Demo LongCtx", context_length=262144)
+    dir_model = _stage_synthetic_dir_model(workspace / "models")
+    fake_codex = _stage_fake_codex_cli(home)
     hist_dir = _seed_history_run(workspace, engine_path, small)
     rep_a = write_json(workspace / "reports/rep-alpha/studio.json", _build_studio_report(run_id="hist-run-1", source_path=str(hist_dir), model_name=SMALL_MODEL_NAME, engine_bin=engine_path, decode_tps=88.5, output_tps=84.0, pass_math_second=False))
     rep_b = write_json(workspace / "reports/rep-beta/studio.json", _build_studio_report(run_id="hist-run-2", source_path=str(workspace / "results/hist-batch-2/hist-run-2"), model_name=LONGCTX_MODEL_NAME, engine_bin=engine_path, decode_tps=96.2, output_tps=91.4, pass_math_second=True))
@@ -259,4 +285,4 @@ def stage_full_surface_environment(output_dir: Path, *, supabase_url: str, build
         "expires_at": "2035-01-01T00:00:00Z", "user_id": SEED_USER_ID, "github_login": SEED_LOGIN,
         "avatar_url": f"{clean_sb}/storage/v1/object/public/avatars/{SEED_LOGIN}.png", "updated_at": "2026-06-01T08:00:00Z",
     }, mode=0o600)
-    return StagedFullSurfaceEnv(workspace, home, host_lock_dir, engine_path, small, longctx, auth_p, settings_p, rep_a, rep_b, sweep_p, agent_tp, agent_rp, hist_dir, presets_p, chats_p)
+    return StagedFullSurfaceEnv(workspace, home, host_lock_dir, engine_path, small, longctx, auth_p, settings_p, rep_a, rep_b, sweep_p, agent_tp, agent_rp, hist_dir, presets_p, chats_p, dir_model, fake_codex)

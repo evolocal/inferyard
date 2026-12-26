@@ -281,6 +281,9 @@ def _filter_rows(rows: list[JsonRow], query: dict[str, list[str]]) -> list[JsonR
         if expr.startswith("eq."):
             want = expr[3:].lower()
             out = [r for r in out if str(r.get(key, "")).lower() == want]
+        elif expr.startswith("neq."):
+            want = expr[4:].lower()
+            out = [r for r in out if str(r.get(key, "")).lower() != want]
         elif expr.startswith("ilike."):
             needle = expr[6:].strip("*%").lower()
             out = [r for r in out if needle in str(r.get(key, "")).lower()]

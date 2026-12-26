@@ -228,7 +228,9 @@ func (s *viewState) ensureCommunityAuthLoaded() csAuth {
 func (s *viewState) startCommunityGitHubSignIn() {
 	if !s.community.signingIn {
 		failTmpl, okTmpl, bf := tr("settings.community.toast.auth_failed"), tr("settings.community.toast.signed_in"), atomic.Bool{}
-		fail := func(e error) { s.enqueueErrorToast(strings.ReplaceAll(failTmpl, "{error}", localizeCommunityError(communityErrorKey(e)))) }
+		fail := func(e error) {
+			s.enqueueErrorToast(strings.ReplaceAll(failTmpl, "{error}", localizeCommunityError(communityErrorKey(e))))
+		}
 		if pending, err := community.StartGitHubLogin(); err != nil {
 			fail(err)
 			s.notify()
@@ -337,7 +339,9 @@ func (s *viewState) sidebarAccountBar() {
 				fg = hoverPressColor(btn, col.FgSecondary, col.FgPrimary, col.FgPrimary, false)
 				btn.OnClick(func() { s.closeMobileShellDrawer(); s.startCommunityGitHubSignIn() })
 			})
-			ic := func() { remixicon.IconWithHover(remixicon.Globe, sidebar.ControlIconSize, fg, pick(s.community.signingIn, fg, col.FgPrimary), btn) }
+			ic := func() {
+				remixicon.IconWithHover(remixicon.Globe, sidebar.ControlIconSize, fg, pick(s.community.signingIn, fg, col.FgPrimary), btn)
+			}
 			btn.Children(func() { sidebarIconSlot(ic); bodyTxt(lbl, fg, st.FontWeight(500), st.Grow(1), lbMin0, lb1Line) })
 		} else {
 			handle, wsHint, active, outLbl, sd, f3, c1, w5 := "@"+as.GitHubLogin, tr("shell.account.workspace_hint"), canonicalPageID(s.selected) == "space", tr("shell.account.sign_out"), st.FontSize(t.Type.ShellDetail), st.TextColor(col.FgTertiary), pick(canonicalPageID(s.selected) == "space", col.Accent, col.FgPrimary), st.FontWeight(500)
@@ -648,7 +652,7 @@ func (s *viewState) spaceView() {
 				csBtn(!sp.editingProfile, lbBSec, "space-profile-edit", "community.space.profile.edit", sp.profile == nil || sp.loading, s.lbN(func() { sp.editingProfile, sp.draftDisplayName, sp.draftBio, sp.profileErr = true, name, bio, "" }))
 				csBtn(login != "", lbBGhost, "space-profile-public-view", "community.space.profile.public_view", false, func() { s.openPublicUserProfile(login, "space") })
 				csBtn(true, lbBGhost, "space-profile-sign-out", "settings.community.sign_out", false, s.signOutCommunity)
-			}).Style(lbNoShr)
+			}).Style(lbNoShr, maxFill, st.MinWidth(0))
 		}, func() {
 			if sp.editingProfile {
 				cardDivider()
@@ -825,7 +829,10 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 			if reply := lbTrim(tk.AdminReply); reply != "" {
 				rm, rT := joinNonEmptyParts(pick(tk.AdminRepliedBy != "", "@"+tk.AdminRepliedBy, ""), pick(tk.AdminRepliedAt != "", formatShortISODate(tk.AdminRepliedAt), "")), tr("community.space.feedback.admin_reply")
 				lbCol(func() {
-					hCenter(rel.Atomic, func() { capTxt(rT, col.FgPrimary, w6, lb1Line); emitIf(rm != "", func() { lbMuted1(rm).Style(lbTnum) }) })
+					hCenter(rel.Atomic, func() {
+						capTxt(rT, col.FgPrimary, w6, lb1Line)
+						emitIf(rm != "", func() { lbMuted1(rm).Style(lbTnum) })
+					})
 					lbPre(reply, t.Type.Caption, col.FgPrimary)
 				}, fillMin0, st.Gap(rel.Atomic), st.Padding(t.Space.Inset.NestedY, 0), st.PaddingStart(t.Space.Inset.NestedX)).Key(k + "-admin-reply")
 			}

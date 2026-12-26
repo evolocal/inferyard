@@ -439,10 +439,8 @@ func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
 		panel.Lang(uiLang())
 		bindPopupPanelLifecycle(panel, &activePanel, sel.reopen, 220, func() { emitIf(build != nil, func() { build(panel) }) })
 	})
-	ui.Effect(func() {
-		ui.OnCleanup(func() {
-			emitIf(sel.open != nil && sel.open.Peek() && activePanel.Valid(), func() { activePanel.Style(ui.Animate(nil)) })
-		})
+	ui.OnCleanup(func() {
+		emitIf(sel.open != nil && sel.open.Peek() && activePanel.Valid(), func() { activePanel.Style(ui.Animate(nil)) })
 	})
 }
 func (sel *studioSelectParts[T]) Item(value T) ui.Element {
@@ -1031,10 +1029,8 @@ func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], mot
 			attachedExitTransition(panel, motion.kind)
 		}
 	}, pl)
-	ui.Effect(func() {
-		ui.OnCleanup(func() {
-			emitIf(open.Peek() && st != nil && st.activePanel.Valid(), func() { st.activePanel.Style(ui.Animate(nil)) })
-		})
+	ui.OnCleanup(func() {
+		emitIf(open.Peek() && st != nil && st.activePanel.Valid(), func() { st.activePanel.Style(ui.Animate(nil)) })
 	})
 }
 func popoverBody(panel ui.Element, fn func()) {
@@ -1184,7 +1180,9 @@ func studioSquareIconButtonRender(label string, vt design.TactileVariantTokens, 
 	return b
 }
 func studioSquareIconButton(icon func() *ui.SVG, label string, vt design.TactileVariantTokens) ui.Element {
-	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) { b.Children(func() { remixicon.IconWithHover(icon, 14, fg, vt.Hover.Label, b) }) })
+	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) {
+		b.Children(func() { remixicon.IconWithHover(icon, 14, fg, vt.Hover.Label, b) })
+	})
 }
 func outlineIconButton(icon func() *ui.SVG, label string) ui.Element {
 	return studioSquareIconButton(icon, label, design.TactileTertiaryTokens(ui.Current().Theme().Dark))
@@ -1278,7 +1276,9 @@ func renderRefreshGlyphWithHover(size float32, fg, hoverFg s.Color, active bool,
 }
 func refreshIconButton(label string, active bool) ui.Element {
 	vt := neutralTactileIconFace()
-	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) { b.Children(func() { renderRefreshGlyphWithHover(14, fg, vt.Hover.Label, active, b) }) })
+	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) {
+		b.Children(func() { renderRefreshGlyphWithHover(14, fg, vt.Hover.Label, active, b) })
+	})
 }
 func headerHeading(title string) ui.Element {
 	t := design.TokensOf()
