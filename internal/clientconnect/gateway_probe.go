@@ -197,6 +197,8 @@ func fetchGatewayHealth(ctx context.Context, client *http.Client, endpoint strin
 type probedModel struct {
 	ID            string
 	ContextWindow int64
+	AgentReady    *bool
+	AgentReason   string
 }
 
 func parseOptionalInt64(raw json.RawMessage) int64 {
@@ -271,6 +273,8 @@ func fetchGatewayModels(ctx context.Context, client *http.Client, endpoint strin
 		ContextWindow json.RawMessage `json:"context_window"`
 		ContextLength json.RawMessage `json:"context_length"`
 		MaxModelLen   json.RawMessage `json:"max_model_len"`
+		AgentReady    *bool           `json:"agent_ready"`
+		AgentReason   string          `json:"agent_reason"`
 		Limit         *struct {
 			Context json.RawMessage `json:"context"`
 		} `json:"limit"`
@@ -294,7 +298,12 @@ func fetchGatewayModels(ctx context.Context, client *http.Client, endpoint strin
 			parseOptionalInt64(item.MaxModelLen),
 			limitCtx,
 		)
-		out = append(out, probedModel{ID: id, ContextWindow: ctxWindow})
+		out = append(out, probedModel{
+			ID:            id,
+			ContextWindow: ctxWindow,
+			AgentReady:    item.AgentReady,
+			AgentReason:   strings.TrimSpace(item.AgentReason),
+		})
 	}
 	return out, nil
 }
@@ -317,6 +326,8 @@ func buildProbedGatewayInfo(baseURL string, health *gatewayHealthPayload, models
 
 	hasCurrentAlias := false
 	var currentAliasCtx int64
+	var currentAliasReady *bool
+	var currentAliasReason string
 	seen := make(map[string]int, len(models)+1)
 	routes := make([]GatewayRoute, 0, len(models))
 	for _, item := range models {
@@ -329,11 +340,21 @@ func buildProbedGatewayInfo(baseURL string, health *gatewayHealthPayload, models
 			if item.ContextWindow > 0 && currentAliasCtx <= 0 {
 				currentAliasCtx = item.ContextWindow
 			}
+			if item.AgentReady != nil && currentAliasReady == nil {
+				v := *item.AgentReady
+				currentAliasReady = &v
+				currentAliasReason = item.AgentReason
+			}
 			continue
 		}
 		if idx, dup := seen[id]; dup {
 			if routes[idx].ContextWindow <= 0 && item.ContextWindow > 0 {
 				routes[idx].ContextWindow = item.ContextWindow
+			}
+			if routes[idx].AgentReady == nil && item.AgentReady != nil {
+				v := *item.AgentReady
+				routes[idx].AgentReady = &v
+				routes[idx].AgentReason = item.AgentReason
 			}
 			continue
 		}
@@ -343,13 +364,25 @@ func buildProbedGatewayInfo(baseURL string, health *gatewayHealthPayload, models
 			if rt.ContextWindow <= 0 && item.ContextWindow > 0 {
 				rt.ContextWindow = item.ContextWindow
 			}
+			if rt.AgentReady == nil && item.AgentReady != nil {
+				v := *item.AgentReady
+				rt.AgentReady = &v
+				rt.AgentReason = item.AgentReason
+			}
 			routes = append(routes, rt)
 			continue
+		}
+		var ar *bool
+		if item.AgentReady != nil {
+			v := *item.AgentReady
+			ar = &v
 		}
 		routes = append(routes, GatewayRoute{
 			ModelID:       id,
 			UpstreamModel: id,
 			ContextWindow: item.ContextWindow,
+			AgentReady:    ar,
+			AgentReason:   item.AgentReason,
 			IsCurrent:     id == currentTargetID,
 		})
 	}
@@ -358,6 +391,11 @@ func buildProbedGatewayInfo(baseURL string, health *gatewayHealthPayload, models
 			rt := *currentTarget
 			if rt.ContextWindow <= 0 && currentAliasCtx > 0 {
 				rt.ContextWindow = currentAliasCtx
+			}
+			if rt.AgentReady == nil && currentAliasReady != nil {
+				v := *currentAliasReady
+				rt.AgentReady = &v
+				rt.AgentReason = currentAliasReason
 			}
 			routes = append([]GatewayRoute{rt}, routes...)
 		}
@@ -379,19 +417,38 @@ func buildProbedGatewayInfo(baseURL string, health *gatewayHealthPayload, models
 	}
 
 	var gwCtx int64
-	if currentTarget != nil && currentTarget.ContextWindow > 0 {
-		gwCtx = currentTarget.ContextWindow
+	var gwAgentReady *bool
+	var gwAgentReason string
+	if currentTarget != nil {
+		if currentTarget.ContextWindow > 0 {
+			gwCtx = currentTarget.ContextWindow
+		}
+		if currentTarget.AgentReady != nil {
+			v := *currentTarget.AgentReady
+			gwAgentReady = &v
+			gwAgentReason = currentTarget.AgentReason
+		}
 	}
-	if gwCtx <= 0 {
-		for _, r := range routes {
-			if r.IsCurrent && r.ContextWindow > 0 {
+	for _, r := range routes {
+		if r.IsCurrent {
+			if gwCtx <= 0 && r.ContextWindow > 0 {
 				gwCtx = r.ContextWindow
-				break
 			}
+			if gwAgentReady == nil && r.AgentReady != nil {
+				v := *r.AgentReady
+				gwAgentReady = &v
+				gwAgentReason = r.AgentReason
+			}
+			break
 		}
 	}
 	if gwCtx <= 0 && currentAliasCtx > 0 {
 		gwCtx = currentAliasCtx
+	}
+	if gwAgentReady == nil && currentAliasReady != nil {
+		v := *currentAliasReady
+		gwAgentReady = &v
+		gwAgentReason = currentAliasReason
 	}
 	if gwCtx <= 0 && len(routes) > 0 && routes[0].ContextWindow > 0 {
 		gwCtx = routes[0].ContextWindow
@@ -402,6 +459,8 @@ func buildProbedGatewayInfo(baseURL string, health *gatewayHealthPayload, models
 		Running:            true,
 		CurrentModel:       currentModel,
 		ContextWindow:      gwCtx,
+		AgentReady:         gwAgentReady,
+		AgentReason:        gwAgentReason,
 		Routes:             routes,
 		IsInferYardGateway: isInferYardGatewayHealth(health),
 	}

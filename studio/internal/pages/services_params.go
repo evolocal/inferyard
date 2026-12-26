@@ -83,7 +83,7 @@ func (s *viewState) clampTierContext(m core.ModelAsset, hm bool, t int64) int64 
 }
 func svcRunParams(st *serviceParamsDrawerState, ex []string) core.RunParams {
 	return core.RunParams{
-		FlashAttn: pick(st.flashAttn, "on", ""), KVCacheType: st.kvCacheType, ParallelSlots: st.parallelSlots,
+		FlashAttn: pick(hasManualFlashAttnFlag(ex), "", pick(st.flashAttn, "", "off")), KVCacheType: st.kvCacheType, ParallelSlots: st.parallelSlots,
 		GPUMemoryUtil: st.vllmMemUtil, TensorParallel: st.vllmTP, KVCacheDtype: st.vllmKVDtype, MaxNumSeqs: st.vllmMaxSeqs,
 		MaxTokens: st.mlxMaxTokens, OMLXMaxConc: st.omlxMaxConc, OMLXMemGuard: st.omlxMemGuard, OMLXHotCache: st.omlxHotCache,
 		OMLXSSDCache: st.omlxSSDCache, OMLXNoCache: pick(st.omlxNoCache, "on", ""),
@@ -94,7 +94,7 @@ func svcRunParams(st *serviceParamsDrawerState, ex []string) core.RunParams {
 	}
 }
 func svcSetTun(st *serviceParamsDrawerState, p core.RunParams) {
-	st.flashAttn, st.kvCacheType, st.parallelSlots, st.vllmMemUtil, st.vllmTP, st.vllmKVDtype, st.vllmMaxSeqs, st.mlxMaxTokens, st.omlxMaxConc, st.omlxMemGuard, st.omlxHotCache, st.omlxSSDCache, st.omlxNoCache = p.FlashAttn == "on", p.KVCacheType, p.ParallelSlots, p.GPUMemoryUtil, p.TensorParallel, p.KVCacheDtype, p.MaxNumSeqs, p.MaxTokens, p.OMLXMaxConc, p.OMLXMemGuard, p.OMLXHotCache, p.OMLXSSDCache, p.OMLXNoCache == "on"
+	st.flashAttn, st.kvCacheType, st.parallelSlots, st.vllmMemUtil, st.vllmTP, st.vllmKVDtype, st.vllmMaxSeqs, st.mlxMaxTokens, st.omlxMaxConc, st.omlxMemGuard, st.omlxHotCache, st.omlxSSDCache, st.omlxNoCache = p.FlashAttn != "off", p.KVCacheType, p.ParallelSlots, p.GPUMemoryUtil, p.TensorParallel, p.KVCacheDtype, p.MaxNumSeqs, p.MaxTokens, p.OMLXMaxConc, p.OMLXMemGuard, p.OMLXHotCache, p.OMLXSSDCache, p.OMLXNoCache == "on"
 	st.splashKVFormat, st.splashStateFormat, st.splashWeights, st.splashActivations, st.splashVerifyRows, st.splashMaxConc, st.splashMaxMemory, st.splashDisableANE, st.splashLanguageOnly = p.SplashKVFormat, p.SplashStateFormat, p.SplashWeights, p.SplashActivations, p.SplashVerifyRows, p.SplashMaxConc, p.SplashMaxMemory, p.SplashDisableANE == "on", p.SplashLanguageOnly == "on"
 }
 func (s *viewState) svcCompatModels(en string) []svcMA {

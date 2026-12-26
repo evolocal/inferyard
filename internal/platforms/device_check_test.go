@@ -262,3 +262,36 @@ func TestSplashHardwareSupportAndProcessInterference(t *testing.T) {
 		t.Fatalf("expected Windows apple_silicon_required, got reason=%q ok=%v", reason, ok)
 	}
 }
+
+func TestRecommendContextUsesHardwareCapBudget(t *testing.T) {
+	model := map[string]any{
+		"name":                    "Qwen4-35B-A3B-UD-Q4_K_XL.gguf",
+		"path":                    "/models/Qwen4-35B-A3B-UD-Q4_K_XL.gguf",
+		"size_bytes":              int64(36239364384),
+		"block_count":             int64(41),
+		"head_count_kv":           int64(2),
+		"head_dim":                int64(256),
+		"context_length":          int64(1048576),
+		"status":                  "available",
+		"chat_template_available": true,
+	}
+	hw := darwinM5Pro64G()
+	hw["memory_total_bytes"] = int64(64 * GIB)
+	hw["memory_available_bytes"] = int64(48 * GIB)
+	hw["disk_free_bytes"] = int64(30 * GIB)
+	rec48 := Recommend(hw, []map[string]any{model}, false)
+	sel48, ok := rec48["selected"].(map[string]any)
+	if !ok || sel48["context_size"] != int64(32768) {
+		t.Fatalf("48 GiB free recommendation = %+v, want context_size=32768", rec48)
+	}
+	hw["memory_available_bytes"] = int64(40 * GIB)
+	recLoaded := Recommend(hw, []map[string]any{model}, true)
+	selLoaded, ok := recLoaded["selected"].(map[string]any)
+	if !ok || selLoaded["context_size"] != int64(32768) {
+		t.Fatalf("40 GiB free modelLoaded=true recommendation = %+v, want context_size=32768", recLoaded)
+	}
+	rec40 := Recommend(hw, []map[string]any{model}, false)
+	if rec40["selected"] != nil || rec40["reason"] != "insufficient_host_memory" {
+		t.Fatalf("40 GiB free unloaded should stay blocked by live safety check, got %+v", rec40)
+	}
+}

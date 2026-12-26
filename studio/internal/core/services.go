@@ -1495,6 +1495,8 @@ type GatewayRoute struct {
 	BaseURL       string `json:"base_url"`
 	UpstreamModel string `json:"upstream_model"`
 	ContextWindow int64  `json:"context_window,omitempty"`
+	AgentReady    *bool  `json:"agent_ready,omitempty"`
+	AgentReason   string `json:"agent_reason,omitempty"`
 	StartedAt     string `json:"started_at,omitempty"`
 	IsCurrent     bool   `json:"is_current"`
 }
@@ -1605,7 +1607,8 @@ func (s *Service) GatewayRoutes() []GatewayRoute {
 		up, key := cmp.Or(strings.TrimSpace(st.ServedModel), strings.TrimSpace(st.ModelName), strings.TrimSpace(st.Model)), GatewayTargetKeyLocal(st.ServiceID, cmp.Or(st.Port, portFromEndpoint(baseURL)))
 		if ok && up != "" && !seen[key] {
 			seen[key] = true
-			routes = append(routes, GatewayRoute{TargetKey: key, Scope: "local", ServiceID: strings.TrimSpace(st.ServiceID), DisplayName: cmp.Or(strings.TrimSpace(st.ModelName), up), EngineName: strings.TrimSpace(st.EngineName), BaseURL: baseURL, UpstreamModel: up, ContextWindow: st.ContextSize, StartedAt: strings.TrimSpace(st.StartedAt)})
+			ar := AssessServiceAgentReadiness(st)
+			routes = append(routes, GatewayRoute{TargetKey: key, Scope: "local", ServiceID: strings.TrimSpace(st.ServiceID), DisplayName: cmp.Or(strings.TrimSpace(st.ModelName), up), EngineName: strings.TrimSpace(st.EngineName), BaseURL: baseURL, UpstreamModel: up, ContextWindow: st.ContextSize, AgentReady: ptr(ar.Ready), AgentReason: ar.Reason, StartedAt: strings.TrimSpace(st.StartedAt)})
 		}
 	}
 	if tunnels := s.Tunnels(); len(tunnels) > 0 && s.nodes != nil {
@@ -1636,12 +1639,13 @@ func (s *Service) GatewayRoutes() []GatewayRoute {
 			if startedAt == "" && !t.CreatedAt.IsZero() {
 				startedAt = t.CreatedAt.UTC().Format(time.RFC3339)
 			}
+			ar := AssessServiceAgentReadiness(svc)
 			remoteRoutes = append(remoteRoutes, GatewayRoute{
 				TargetKey: key, Scope: "remote", ServiceID: t.ServiceID, NodeID: t.NodeID,
 				NodeName:    cmp.Or(strings.TrimSpace(snap.Record.DisplayName), strings.TrimSpace(t.NodeName), strings.TrimSpace(snap.Record.Hostname), t.NodeID),
 				DisplayName: cmp.Or(strings.TrimSpace(svc.ModelName), strings.TrimSpace(t.ModelName), up),
 				EngineName:  cmp.Or(strings.TrimSpace(svc.EngineName), strings.TrimSpace(t.EngineName)),
-				BaseURL:     baseURL, UpstreamModel: up, ContextWindow: svc.ContextSize, StartedAt: startedAt,
+				BaseURL:     baseURL, UpstreamModel: up, ContextWindow: svc.ContextSize, AgentReady: ptr(ar.Ready), AgentReason: ar.Reason, StartedAt: startedAt,
 			})
 		}
 		sort.SliceStable(remoteRoutes, func(i, j int) bool {

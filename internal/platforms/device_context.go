@@ -1,8 +1,13 @@
 package platforms
 
-import "inferyard/internal/catalog"
+import (
+	"encoding/json"
+
+	"inferyard/internal/catalog"
+)
 
 func recommendedPreflightContext(
+	hardware map[string]any,
 	model map[string]any,
 	size int64,
 	arch catalog.ModelKVArch,
@@ -18,7 +23,20 @@ func recommendedPreflightContext(
 	modelMaxCtx := posOr(asInt64Default(model["context_length"], 0), int64(4096))
 	var budgetGB float64
 	budgetKnown := false
-	if hasAvail {
+	if len(hardware) > 0 {
+		if raw, err := json.Marshal(hardware); err == nil {
+			_, pool := catalog.LaunchMemoryPools(raw)
+			if pool.Known {
+				budgetKnown = true
+				if pool.CapGB > 0 {
+					budgetGB = pool.CapGB
+				} else if pool.AvailableGB > 0 {
+					budgetGB = pool.AvailableGB
+				}
+			}
+		}
+	}
+	if !budgetKnown && hasAvail {
 		budgetKnown = true
 		if availVal > MinAvailableMemoryBytes {
 			budgetBytes := availVal - MinAvailableMemoryBytes

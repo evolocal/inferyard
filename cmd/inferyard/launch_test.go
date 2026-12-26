@@ -446,3 +446,19 @@ func TestLaunchErrorHandling(t *testing.T) {
 		}
 	})
 }
+
+func TestFormatRouteAgentTagAuthoritativeAndUnknown(t *testing.T) {
+	yes, no := true, false
+	if got := formatRouteAgentTag(65536, &yes, ""); got != "64K, Agent Ready" {
+		t.Fatalf("ready tag = %q, want 64K, Agent Ready", got)
+	}
+	if got := formatRouteAgentTag(65536, &no, "tool_calling_disabled"); got != "64K, not Agent-ready: tool calling disabled" {
+		t.Fatalf("disabled tool tag = %q", got)
+	}
+	if got := formatRouteAgentTag(65536, nil, ""); got != "64K" {
+		t.Fatalf("unknown capability tag = %q, must not claim Agent Ready", got)
+	}
+	if got := formatRouteAgentTag(8192, nil, ""); got != "8K, context < 32K" {
+		t.Fatalf("small context unknown capability tag = %q", got)
+	}
+}

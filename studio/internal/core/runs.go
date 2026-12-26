@@ -1267,7 +1267,7 @@ var (
 	drawerRunParamValues = map[string][]string{
 		"-np": {"2", "4"}, "--gpu-memory-utilization": {"0.85", "0.90", "0.95"}, "--tensor-parallel-size": {"2", "4"},
 		"--kv-cache-dtype": {"fp8"}, "--max-num-seqs": {"16", "64", "256"}, "--max-tokens": {"4096", "8192", "16384"},
-		"-ctk": {"f16", "q8_0", "q4_0"}, "-fa": {"on"}, "--max-concurrent-requests": {"1", "2", "4", "8", "16", "32", "64"},
+		"-ctk": {"f16", "q8_0", "q4_0"}, "-fa": {"on", "off"}, "--max-concurrent-requests": {"1", "2", "4", "8", "16", "32", "64"},
 		"--memory-guard": {"safe", "balanced", "aggressive"}, "--hot-cache-max-size": {"2GB", "4GB", "8GB", "16GB"},
 		"--paged-ssd-cache-max-size": {"0", "10GB", "20GB", "50GB"}, "--no-cache": {"on"},
 		"--kv-format": {"int8", "bf16", "nvfp4", "q4_gs32_zpf16"}, "--state-format": {"fp32", "bf16"},
@@ -1499,6 +1499,9 @@ func InferRunParamsTier(family string, p RunParams) string {
 		r.ContextSize, r.GPULayers, r.Threads, r.ExtraArgs = 0, nil, nil, nil
 		if isLlamaFamily(family) && r.KVCacheType == "f16" {
 			r.KVCacheType = ""
+		}
+		if isLlamaFamily(family) && r.FlashAttn == "on" {
+			r.FlashAttn = ""
 		}
 		return r
 	}

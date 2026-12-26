@@ -82,4 +82,50 @@ func TestAgentReadinessAnnotationsAcrossSurfaces(t *testing.T) {
 	}) {
 		t.Fatalf("expected 8K route labeled Not for Agent in %+v", mOpts)
 	}
+
+	remoteCollision := core.GatewayRoute{
+		ModelID: "qwen-peer", ServiceID: "svc-ready", Scope: "remote", NodeID: "peer-1", NodeName: "Peer", DisplayName: "Qwen Peer", ContextWindow: 8192,
+	}
+	if ar := s.gatewayRouteAgentReadiness(remoteCollision); ar.Ready || ar.ContextWindow != 8192 {
+		t.Fatalf("remote route with colliding ServiceID = %+v, want 8K not ready", ar)
+	}
+	if _, ok := s.findRunningServiceForRoute(remoteCollision); ok {
+		t.Fatal("findRunningServiceForRoute must not resolve local service for a remote route")
+	}
+}
+
+func TestFlashAttnUncheckedOverridesStandaloneDefaultAndPreservesManualOverride(t *testing.T) {
+	eng := core.EngineAsset{Name: "llama.cpp", Family: "llama-cpp", Backend: "metal", Path: "/engines/llama-server"}
+	model := core.ModelAsset{Name: "Qwen3-8B.gguf", Format: "gguf", Available: true, Path: "/models/Qwen3-8B.gguf"}
+	s := newRegistryState("services", []core.EngineAsset{eng}, []core.ModelAsset{model})
+	s.serviceParams = serviceParamsDrawerState{engine: eng.Name, model: model.Name, contextPreset: "32768", flashAttn: true}
+
+	reqOn, errMsg := s.parseServiceParamsRequest(model, true)
+	if errMsg != "" {
+		t.Fatalf("flashAttn=true parse error: %s", errMsg)
+	}
+	mergedOn := core.MergeExtraFlags("llama-cpp", []string{"-fa", "on", "--jinja"}, reqOn.ExtraArgs)
+	if !strings.Contains(strings.Join(mergedOn, " "), "-fa on") {
+		t.Fatalf("flashAttn=true merged = %v, want -fa on", mergedOn)
+	}
+
+	s.serviceParams.flashAttn = false
+	reqOff, errMsg := s.parseServiceParamsRequest(model, true)
+	if errMsg != "" {
+		t.Fatalf("flashAttn=false parse error: %s", errMsg)
+	}
+	mergedOff := core.MergeExtraFlags("llama-cpp", []string{"-fa", "on", "--jinja"}, reqOff.ExtraArgs)
+	if !strings.Contains(strings.Join(mergedOff, " "), "-fa off") || strings.Contains(strings.Join(mergedOff, " "), "-fa on") {
+		t.Fatalf("flashAttn=false merged = %v, want -fa off", mergedOff)
+	}
+
+	s.serviceParams.extraArgsText = "--flash-attn auto"
+	reqManual, errMsg := s.parseServiceParamsRequest(model, true)
+	if errMsg != "" {
+		t.Fatalf("manual flash-attn parse error: %s", errMsg)
+	}
+	mergedManual := core.MergeExtraFlags("llama-cpp", []string{"-fa", "on", "--jinja"}, reqManual.ExtraArgs)
+	if !strings.Contains(strings.Join(mergedManual, " "), "-fa auto") {
+		t.Fatalf("manual override merged = %v, want -fa auto", mergedManual)
+	}
 }

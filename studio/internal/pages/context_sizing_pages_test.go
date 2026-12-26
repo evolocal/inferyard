@@ -68,7 +68,7 @@ func TestServiceParamsCommandPreviewsMatchStandaloneDefaults(t *testing.T) {
 
 	s := newRegistryState("services", []core.EngineAsset{llamaEng, mlxEng, vllmEng}, []core.ModelAsset{gguf, mlxDir, hfDir})
 
-	s.serviceParams = serviceParamsDrawerState{engine: llamaEng.Name, model: gguf.Name, portText: "8080"}
+	s.serviceParams = serviceParamsDrawerState{engine: llamaEng.Name, model: gguf.Name, portText: "8080", flashAttn: true}
 	llamaPrev := s.buildServiceParamsCommandPreview(gguf, true, core.StandaloneStartRequest{ContextSize: 32768, Port: 8080})
 	for _, want := range []string{"-c 32768", "-np 1", "-fa on", "--cache-reuse 256", "--jinja"} {
 		if !strings.Contains(llamaPrev, want) {

@@ -268,7 +268,7 @@ func RecommendWithContext(hardware map[string]any, models []map[string]any, mode
 		}
 		size := asInt64Default(model["size_bytes"], 0)
 		arch := catalog.ModelKVArch{BlockCount: asInt64Default(model["block_count"], 0), KVHeadCount: asInt64Default(model["head_count_kv"], 0), HeadDim: asInt64Default(model["head_dim"], 0), KVElementsPerToken: asInt64Default(model["kv_elements_per_token"], 0)}
-		ctxSize, startup := recommendedPreflightContext(model, size, arch, targetContext, availVal, hasAvail, metal, gpus), max(size, 256*MIB)
+		ctxSize, startup := recommendedPreflightContext(hardware, model, size, arch, targetContext, availVal, hasAvail, metal, gpus), max(size, 256*MIB)
 		if _, _, totalGB, ok := catalog.EstimateModelMemoryWithArch(size, ctxSize, 1.0, arch); ok {
 			startup = max(size, int64(totalGB*float64(GIB)))
 		}

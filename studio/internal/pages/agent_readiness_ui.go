@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	sy "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -10,6 +11,13 @@ import (
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
+
+func hasManualFlashAttnFlag(args []string) bool {
+	return slices.ContainsFunc(args, func(raw string) bool {
+		key, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(raw)), "=")
+		return key == "-fa" || key == "--flash-attn" || key == "--flash_attn"
+	})
+}
 
 func agentReadinessReasonText(ar core.AgentReadiness) string {
 	ctx := cmp.Or(formatContextTokens(ar.ContextWindow), "—")
@@ -104,8 +112,18 @@ func (s *viewState) activeClientGatewayRoute(routes []core.GatewayRoute) (core.G
 	return routes[0], true
 }
 
+func (s *viewState) routeMatchesActiveNode(r core.GatewayRoute) bool {
+	if strings.EqualFold(trim(r.Scope), "remote") || (trim(r.NodeID) != "" && core.CanonicalNodeID(r.NodeID) != core.LocalNodeID) {
+		return s.remoteView() && core.CanonicalNodeID(r.NodeID) == s.activeNodeID()
+	}
+	return !s.remoteView()
+}
+
 func (s *viewState) gatewayRouteAgentReadiness(r core.GatewayRoute) core.AgentReadiness {
-	return core.AssessGatewayRouteAgentReadiness(r, s.effectiveManagedServices())
+	if s.routeMatchesActiveNode(r) {
+		return core.AssessGatewayRouteAgentReadiness(r, s.effectiveManagedServices())
+	}
+	return core.AssessGatewayRouteAgentReadiness(r, nil)
 }
 
 func (s *viewState) formatClientModelOptionLabel(r core.GatewayRoute) string {
@@ -122,6 +140,9 @@ func (s *viewState) formatClientModelOptionLabel(r core.GatewayRoute) string {
 }
 
 func (s *viewState) findRunningServiceForRoute(r core.GatewayRoute) (core.EngineState, bool) {
+	if !s.routeMatchesActiveNode(r) {
+		return core.EngineState{}, false
+	}
 	if sid := trim(r.ServiceID); sid != "" {
 		for _, st := range s.effectiveManagedServices() {
 			if trim(st.ServiceID) == sid {

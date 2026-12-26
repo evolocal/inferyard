@@ -132,15 +132,35 @@ func AssessStartRequestAgentReadiness(req StandaloneStartRequest, family string,
 	return AssessAgentReadiness(family, req.ContextSize, modelMaxCtx, req.Formal, req.ExtraArgs)
 }
 
+func isRemoteGatewayRoute(route GatewayRoute) bool {
+	if strings.EqualFold(strings.TrimSpace(route.Scope), "remote") {
+		return true
+	}
+	if nid := strings.TrimSpace(route.NodeID); nid != "" && CanonicalNodeID(nid) != LocalNodeID {
+		return true
+	}
+	return false
+}
+
 func AssessGatewayRouteAgentReadiness(route GatewayRoute, services []EngineState) AgentReadiness {
-	if sid := strings.TrimSpace(route.ServiceID); sid != "" {
-		for _, st := range services {
-			if strings.TrimSpace(st.ServiceID) == sid {
-				ar := AssessServiceAgentReadiness(st)
-				if ar.ContextWindow <= 0 && route.ContextWindow > 0 {
-					ar.ContextWindow = route.ContextWindow
+	if route.AgentReady != nil {
+		return AgentReadiness{
+			Ready:            *route.AgentReady,
+			Reason:           strings.TrimSpace(route.AgentReason),
+			ContextWindow:    route.ContextWindow,
+			MinContextWindow: MinAgentContextWindow,
+		}
+	}
+	if !isRemoteGatewayRoute(route) {
+		if sid := strings.TrimSpace(route.ServiceID); sid != "" {
+			for _, st := range services {
+				if strings.TrimSpace(st.ServiceID) == sid {
+					ar := AssessServiceAgentReadiness(st)
+					if ar.ContextWindow <= 0 && route.ContextWindow > 0 {
+						ar.ContextWindow = route.ContextWindow
+					}
+					return ar
 				}
-				return ar
 			}
 		}
 	}

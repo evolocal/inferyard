@@ -67,6 +67,8 @@ type GatewayRoute struct {
 	NodeID        string `json:"node_id,omitempty"`
 	NodeName      string `json:"node_name,omitempty"`
 	ContextWindow int64  `json:"context_window,omitempty"`
+	AgentReady    *bool  `json:"agent_ready,omitempty"`
+	AgentReason   string `json:"agent_reason,omitempty"`
 	IsCurrent     bool   `json:"is_current,omitempty"`
 }
 
@@ -76,6 +78,8 @@ type GatewayInfo struct {
 	Error              string         `json:"error,omitempty"`
 	CurrentModel       string         `json:"current_model,omitempty"`
 	ContextWindow      int64          `json:"context_window,omitempty"`
+	AgentReady         *bool          `json:"agent_ready,omitempty"`
+	AgentReason        string         `json:"agent_reason,omitempty"`
 	Routes             []GatewayRoute `json:"routes,omitempty"`
 	IsInferYardGateway bool           `json:"-"`
 }

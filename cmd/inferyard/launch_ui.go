@@ -46,25 +46,60 @@ func formatClientStatusLabel(st clientconnect.ClientStatus) string {
 	}
 }
 
-func formatContextAgentTag(ctx int64) string {
-	if ctx <= 0 {
-		return ""
+func formatAgentReasonLabel(reason string) string {
+	switch strings.TrimSpace(reason) {
+	case "tool_calling_disabled":
+		return "tool calling disabled"
+	case "formal_mode":
+		return "formal mode"
+	case "engine_unsupported":
+		return "engine unsupported"
+	case "low_max_tokens":
+		return "max tokens too low"
+	case "context_too_small":
+		return "context < 32K"
+	default:
+		if r := strings.TrimSpace(reason); r != "" {
+			return r
+		}
+		return "not Agent-ready"
 	}
-	ctxStr := fmt.Sprintf("%d", ctx)
-	if ctx >= 1024 && ctx%1024 == 0 {
-		ctxStr = fmt.Sprintf("%dK", ctx/1024)
+}
+
+func formatRouteAgentTag(ctx int64, agentReady *bool, agentReason string) string {
+	ctxStr := ""
+	if ctx > 0 {
+		ctxStr = fmt.Sprintf("%d", ctx)
+		if ctx >= 1024 && ctx%1024 == 0 {
+			ctxStr = fmt.Sprintf("%dK", ctx/1024)
+		}
 	}
-	if ctx >= 32768 {
-		return fmt.Sprintf("%s, Agent Ready", ctxStr)
+	joinTag := func(status string) string {
+		if ctxStr == "" {
+			return status
+		}
+		if status == "" {
+			return ctxStr
+		}
+		return fmt.Sprintf("%s, %s", ctxStr, status)
 	}
-	return fmt.Sprintf("%s, context < 32K", ctxStr)
+	if agentReady != nil {
+		if *agentReady {
+			return joinTag("Agent Ready")
+		}
+		return joinTag("not Agent-ready: " + formatAgentReasonLabel(agentReason))
+	}
+	if ctx > 0 && ctx < 32768 {
+		return joinTag("context < 32K")
+	}
+	return ctxStr
 }
 
 func formatClientListHuman(w io.Writer, resolved resolvedGateway, statuses []clientconnect.ClientStatus) {
 	if resolved.Info.Running {
 		modelLabel := cmp.Or(strings.TrimSpace(resolved.Info.CurrentModel), clientconnect.DefaultCurrentModel)
 		var extras []string
-		if tag := formatContextAgentTag(resolved.Info.ContextWindow); tag != "" {
+		if tag := formatRouteAgentTag(resolved.Info.ContextWindow, resolved.Info.AgentReady, resolved.Info.AgentReason); tag != "" {
 			extras = append(extras, tag)
 		}
 		if resolved.Source == "discovered" {
@@ -161,7 +196,7 @@ func promptSelectModel(reader *bufio.Reader, w io.Writer, gw clientconnect.Gatew
 	}
 	for i, r := range gw.Routes {
 		tag := ""
-		if ctxTag := formatContextAgentTag(r.ContextWindow); ctxTag != "" {
+		if ctxTag := formatRouteAgentTag(r.ContextWindow, r.AgentReady, r.AgentReason); ctxTag != "" {
 			tag += " [" + ctxTag + "]"
 		}
 		if r.IsCurrent && hasCurrentAlias {

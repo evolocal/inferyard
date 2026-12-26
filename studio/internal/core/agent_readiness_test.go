@@ -50,4 +50,14 @@ func TestAssessAgentReadiness(t *testing.T) {
 	if got := AssessGatewayRouteAgentReadiness(route, []EngineState{svcFormal}); got.Ready || got.Reason != AgentReasonFormalMode {
 		t.Fatalf("gateway route formal = %+v, want formal_mode", got)
 	}
+
+	localSvc := EngineState{
+		ServiceID: "svc-shared", Family: "llama-cpp", ContextSize: 65536, State: "running",
+	}
+	remoteRoute := GatewayRoute{
+		ModelID: "qwen (peer)", ServiceID: "svc-shared", Scope: "remote", NodeID: "peer-1", ContextWindow: 8192,
+	}
+	if got := AssessGatewayRouteAgentReadiness(remoteRoute, []EngineState{localSvc}); got.Ready || got.ContextWindow != 8192 || got.Reason != AgentReasonContextTooSmall {
+		t.Fatalf("remote route must not match local service with same ServiceID, got %+v", got)
+	}
 }

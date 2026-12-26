@@ -34,7 +34,7 @@ type engineProbeOutcome struct {
 	contextWindow int64
 }
 
-func gatewayModelEntry(id string, contextWindow int64) map[string]any {
+func gatewayModelEntry(id string, contextWindow int64, agentReady *bool, agentReason string) map[string]any {
 	entry := map[string]any{
 		"id":       id,
 		"object":   "model",
@@ -44,21 +44,31 @@ func gatewayModelEntry(id string, contextWindow int64) map[string]any {
 		entry["context_length"] = contextWindow
 		entry["max_model_len"] = contextWindow
 	}
+	if agentReady != nil {
+		entry["agent_ready"] = *agentReady
+		if r := strings.TrimSpace(agentReason); r != "" {
+			entry["agent_reason"] = r
+		}
+	}
 	return entry
 }
 
 func buildGatewayModelsPayload(routes []GatewayRoute) []map[string]any {
 	var currentCtx int64
+	var currentReady *bool
+	var currentReason string
 	for _, rt := range routes {
 		if rt.IsCurrent {
 			currentCtx = rt.ContextWindow
+			currentReady = rt.AgentReady
+			currentReason = rt.AgentReason
 			break
 		}
 	}
 	data := make([]map[string]any, 1, len(routes)+1)
-	data[0] = gatewayModelEntry(LocalGatewayCurrentModel, currentCtx)
+	data[0] = gatewayModelEntry(LocalGatewayCurrentModel, currentCtx, currentReady, currentReason)
 	for _, rt := range routes {
-		data = append(data, gatewayModelEntry(rt.ModelID, rt.ContextWindow))
+		data = append(data, gatewayModelEntry(rt.ModelID, rt.ContextWindow, rt.AgentReady, rt.AgentReason))
 	}
 	return data
 }
