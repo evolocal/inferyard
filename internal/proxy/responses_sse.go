@@ -120,7 +120,7 @@ func normalizeBridgeError(raw any) map[string]any {
 
 func (b *responsesSSEBridge) handleChatSSEData(data string) {
 	trimmed := strings.TrimSpace(data)
-	if trimmed == "" {
+	if trimmed == "" || b.upstreamErr != nil {
 		return
 	}
 	if trimmed == "[DONE]" {
@@ -129,6 +129,11 @@ func (b *responsesSSEBridge) handleChatSSEData(data string) {
 	}
 	obj, ok := decodeJSONMap([]byte(trimmed))
 	if !ok {
+		b.upstreamErr = map[string]any{
+			"code":    "invalid_upstream_response",
+			"type":    "server_error",
+			"message": "upstream SSE chunk is not valid JSON",
+		}
 		return
 	}
 	if rawErr, exists := obj["error"]; exists && rawErr != nil {

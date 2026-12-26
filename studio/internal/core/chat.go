@@ -340,23 +340,47 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 	} else {
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), chatMaxSSELineBytes)
-		for scanner.Scan() {
-			data, ok := strings.CutPrefix(strings.TrimSpace(scanner.Text()), "data:")
-			if data = strings.TrimSpace(data); !ok || data == "" {
-				continue
+		var eventData []string
+		flushEvent := func() bool {
+			if len(eventData) == 0 {
+				return true
+			}
+			data := strings.TrimSpace(strings.Join(eventData, "\n"))
+			eventData = eventData[:0]
+			if data == "" {
+				return true
 			}
 			if data == "[DONE]" {
 				sawFinish = true
-				break
+				return false
 			}
 			var ev sseChatChunk
 			if uErr := json.Unmarshal([]byte(data), &ev); uErr != nil {
 				err = fmt.Errorf("invalid SSE chunk JSON: %w", uErr)
-				break
+				return false
 			}
 			if err = applyChunk(ev); err != nil {
-				break
+				return false
 			}
+			return true
+		}
+		for scanner.Scan() {
+			line := strings.TrimRight(scanner.Text(), "\r")
+			if line == "" {
+				if !flushEvent() {
+					break
+				}
+				continue
+			}
+			if strings.HasPrefix(line, ":") {
+				continue
+			}
+			if raw, ok := strings.CutPrefix(line, "data:"); ok {
+				eventData = append(eventData, strings.TrimPrefix(raw, " "))
+			}
+		}
+		if err == nil && !sawFinish && len(eventData) > 0 {
+			flushEvent()
 		}
 		if err = cmp.Or(err, ctx.Err(), scanner.Err()); err == nil {
 			ft, fc := splitter.Flush()

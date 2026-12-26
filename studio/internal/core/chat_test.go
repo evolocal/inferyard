@@ -161,6 +161,12 @@ func TestStreamChatCompletionErrorsAndValidResponses(t *testing.T) {
 			body:        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\"}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
 		},
 		{
+			name:        "sse_multiline_data_and_usage_event",
+			contentType: "text/event-stream",
+			body: ": keep-alive\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"multi\"},\ndata: \"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\ndata: \"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4}}\n\ndata: [DONE]\n\n",
+			wantContent: "multi",
+		},
+		{
 			name:        "json_non_streaming_ok",
 			contentType: "application/json",
 			body:        `{"error":null,"choices":[{"message":{"content":"answer"},"finish_reason":"stop"}]}`,

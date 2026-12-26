@@ -178,6 +178,70 @@ func TestResponsesSSEBridgeTruncatedEOFAndLegitimateTerminals(t *testing.T) {
 		}
 	})
 
+	t.Run("corrupt_sse_json_frame_before_done_emits_failed_and_skips_history", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/responses" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"broken\n\n")
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		}))
+		defer upstream.Close()
+
+		srv, err := Start(context.Background(), Config{
+			UpstreamBaseURL:           upstream.URL,
+			UpstreamSupportsResponses: boolPtr(false),
+		})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		defer srv.Close(context.Background())
+
+		resp := postResponsesJSON(t, srv, `{"model":"demo","input":"hello","stream":true}`)
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+
+		_, byType := parseResponsesSSEStream(raw)
+		if _, hasCompleted := byType["response.completed"]; hasCompleted {
+			t.Fatalf("corrupt SSE frame before [DONE] emitted response.completed:\n%s", string(raw))
+		}
+		if _, hasFailed := byType["response.failed"]; !hasFailed {
+			t.Fatalf("corrupt SSE frame before [DONE] missing response.failed:\n%s", string(raw))
+		}
+		turns := srv.Turns()
+		if len(turns) != 1 || turns[0].ErrorCategory == nil || *turns[0].ErrorCategory != "stream_error" {
+			t.Fatalf("expected stream_error turn category, got %+v", turns)
+		}
+		srv.mu.Lock()
+		histLen := len(srv.responseHistory)
+		srv.mu.Unlock()
+		if histLen != 0 {
+			t.Fatalf("expected corrupt SSE stream not saved in responseHistory, got %d", histLen)
+		}
+
+		bridge := NewResponsesGatewayBridge(upstream.Client().Transport)
+		reqBody := []byte(`{"model":"demo","input":"hello","stream":true}`)
+		req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(reqBody))
+		rec := httptest.NewRecorder()
+		bridge.ServeHTTP(rec, req, upstream.URL, "demo", reqBody, nil)
+		_, gwByType := parseResponsesSSEStream(rec.Body.Bytes())
+		if _, hasCompleted := gwByType["response.completed"]; hasCompleted {
+			t.Fatalf("gateway bridge emitted response.completed on corrupt SSE frame:\n%s", rec.Body.String())
+		}
+		if _, hasFailed := gwByType["response.failed"]; !hasFailed {
+			t.Fatalf("gateway bridge missing response.failed on corrupt SSE frame:\n%s", rec.Body.String())
+		}
+		bridge.mu.Lock()
+		gwHistLen := len(bridge.responseHistory)
+		bridge.mu.Unlock()
+		if gwHistLen != 0 {
+			t.Fatalf("expected gateway bridge responseHistory empty on corrupt frame, got %d", gwHistLen)
+		}
+	})
+
 	legitCases := []struct {
 		name string
 		sse  string
@@ -189,6 +253,10 @@ func TestResponsesSSEBridgeTruncatedEOFAndLegitimateTerminals(t *testing.T) {
 		{
 			name: "done_without_finish_reason",
 			sse:  "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"complete\"},\"finish_reason\":null}]}\n\ndata: [DONE]\n\n",
+		},
+		{
+			name: "usage_only_chunk_before_done",
+			sse:  "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"complete\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n",
 		},
 	}
 

@@ -283,6 +283,10 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	stopSampler()
 	closeProxy()
 
+	if turnsLogErr := proxySrv.LastTurnsLogError(); turnsLogErr != nil {
+		return nil, fmt.Errorf("persist turns log (%d write error(s)): %w", proxySrv.TurnsLogErrorCount(), turnsLogErr)
+	}
+
 	if drvErr != nil && outcome.ErrorMessage == "" {
 		outcome.ErrorMessage = drvErr.Error()
 	}
