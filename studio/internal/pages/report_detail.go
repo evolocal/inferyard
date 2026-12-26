@@ -489,7 +489,7 @@ func reportRate(r core.ReportCounts) string {
 	return reportNumber(r.Numerator) + " / " + reportNumber(r.Denominator)
 }
 func reportDecimal(v float64) string {
-	return pick(v >= 0.01 || v <= -0.01, rptFmt("%.2f", v), strconv.FormatFloat(v, 'f', 4, 64))
+	return pick(v == 0, "0", pick(v >= 0.01 || v <= -0.01, rptFmt("%.2f", v), strconv.FormatFloat(v, 'f', 4, 64)))
 }
 func reportScaled[T ~float64 | ~int64](v *T, div float64, u string) string {
 	return pick(v == nil, "—", rptFmt("%.2f %s", float64(rptPtr(v))/div, u))

@@ -348,7 +348,7 @@ func (s *viewState) renderClientListRowShell(cs core.ClientStatus, installed, co
 				FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).
 				Label(trf("services.clients.action.details_for", "client", name)).
 				Style(
-					svcNoShr, sy.AlignSelf(sy.Center), sy.Width(26), sy.Height(26), centerXY,
+					svcNoShr, sy.AlignSelf(sy.Center), sy.Width(t.Control.SM), sy.Height(t.Control.SM), centerXY,
 					sy.Radius(t.Radius.SM), sy.Background(sy.Transparent),
 					sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed)),
 					sy.Cursor(sy.CursorPointer), design.ButtonTransition(false),

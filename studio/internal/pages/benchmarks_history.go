@@ -75,13 +75,14 @@ func (s *viewState) historyView() {
 			searchQueryBox(&s.historyQuery, tr("dashboard.history.search_placeholder"), searchW)
 			segmentedControl(fltLbl, &s.historyStatusFilter, opts)
 			ui.Spacer()
-			refreshIconButton(tr("dashboard.history.refresh"), s.refreshing).Disabled(s.busy).OnClick(s.lbN(s.refreshAction))
-			outlineIconButton(remixicon.Plus, tr("reports.action.create_from_history")).Disabled(len(runs) == 0).OnClick(s.lbN(func() { s.reportDialogOpen, s.reportDiscardConfirm = true, false }))
+			toolBtn := st.Of(st.Width(t.Control.MD), st.Height(t.Control.MD))
+			refreshIconButton(tr("dashboard.history.refresh"), s.refreshing).Style(toolBtn).Disabled(s.busy).OnClick(s.lbN(s.refreshAction))
+			outlineIconButton(remixicon.Plus, tr("reports.action.create_from_history")).Style(toolBtn).Disabled(len(runs) == 0).OnClick(s.lbN(func() { s.reportDialogOpen, s.reportDiscardConfirm = true, false }))
 			ui.Dynamic(func() {
 				curQ := querySig.Get()
 				s.historyQuery = curQ
 				activeFilter := curQ != "" || flt != ""
-				outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Disabled(!activeFilter).OnClick(clearFilters)
+				outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Style(toolBtn).Disabled(!activeFilter).OnClick(clearFilters)
 			})
 		})
 		ui.Dynamic(func() {

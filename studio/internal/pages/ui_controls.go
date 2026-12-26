@@ -1390,7 +1390,7 @@ func filterableTable(opts filterableTableOptions) {
 				emitIf(opts.Filters != nil, opts.Filters)
 				emitIf(opts.Actions != nil, opts.Actions)
 				emitIf(onClear != nil, func() {
-					outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Disabled(!activeFilter).OnClick(onClear)
+					outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Style(s.Width(t.Control.MD), s.Height(t.Control.MD)).Disabled(!activeFilter).OnClick(onClear)
 				})
 			})
 		})

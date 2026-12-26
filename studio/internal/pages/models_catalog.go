@@ -421,7 +421,7 @@ func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
 			clearVer, onEng := s.withNotify(func() { st.engineName = "" }), func(string) { st.engineName = "" }
 			sIn := func() { modelCardSearchControl("catalog-models-search", q, ph).Style(mdlMin0, sy.Shrink(1)) }
 			sBox, eSel, vPill := func() { withContainerWidthHint(availW, sIn) }, func() { renderEngineFilterSelect("catalog-engine-select", fams, &st.engineFilter, onEng) }, func() { s.renderEngineVersionFilterPill(st.engineName, clearVer) }
-			iChips, ocChip := func() { s.renderCatalogChipGroup("cat-intent-", mdlCatIntents, &st.intentFilter, false, true) }, func() { sweepOptionChip("catalog-only-compat", ocLbl, &st.onlyCompatible) }
+			iChips, ocChip := func() { s.renderCatalogChipGroup("cat-intent-", mdlCatIntents, &st.intentFilter, false, true) }, func() { sweepOptionChip("catalog-only-compat", ocLbl, &st.onlyCompatible).Style(sy.MinHeight(t.Control.MD)) }
 			bar.Children(mdlDo(func() { hWrapCenter(g.Tight, mdlDo(sBox, eSel, vPill)).Style(mdlFullW, mdlMin0) }, func() { hWrapCenter(g.Tight, mdlDo(iChips, ocChip)).Style(mdlMin0, mdlFullW) }))
 		}).Key("catalog-filter-section-"+nk).Style(sy.Padding(in.NestedY, 0, 0, 0), siblingPositionTransition())
 		ui.Dynamic(func() {
@@ -489,7 +489,7 @@ func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
 func (s *viewState) renderCatalogChipGroup(keyPrefix string, items [][2]string, target *string, tabularNonAll, wrap bool) {
 	t := design.TokensOf()
 	in, c, ty := t.Space.Inset, t.Color, t.Type
-	cs := sy.Of(sy.MinHeight(t.Control.SM), sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Control))
+	cs := sy.Of(sy.MinHeight(t.Control.MD), sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Control))
 	pick(wrap, hWrapCenter, hShrink)(t.Space.Rel.Atomic, func() {
 		for _, it := range items {
 			id, lbl, act := it[0], tr(it[1]), *target == it[0]

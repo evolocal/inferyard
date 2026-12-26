@@ -52,10 +52,14 @@ func rptHeadingRow(ic func() *ui.SVG, sz float32, c s.Color, ttl string, l int) 
 	return hCenter(design.TokensOf().Space.Rel.Tight, func() { rptIcon(ic, sz, c); heading(ttl, l) })
 }
 func rptDotJoin(parts ...func()) {
-	g, dot := design.TokensOf().Space.Rel.Atomic, func() { tertiaryCaption("·").Style(rptNS) }
+	g, dot, shown := design.TokensOf().Space.Rel.Atomic, func() { tertiaryCaption("·").Style(rptNS) }, 0
 	hWrapCenter(g, func() {
-		for i, fn := range parts {
-			pick(i == 0, fn, func() { hCenter(g, rptDo(dot, fn)).Style(rptM0, rptMaxW) })()
+		for _, fn := range parts {
+			if fn == nil {
+				continue
+			}
+			pick(shown == 0, fn, func() { hCenter(g, rptDo(dot, fn)).Style(rptM0, rptMaxW) })()
+			shown++
 		}
 	}).Style(rptFill)
 }
@@ -224,9 +228,9 @@ func (v *viewState) renderReportSweepCard(rec core.SweepRecord, multiNode bool) 
 						tooltipOnParentIfTruncated(hdr, scLine(title, ty.CardTitle, s.Bold, c.FgPrimary, false, rptM0).TruncateMiddle(), title, ty.CardTitle, 700)
 					}
 					hWrapCenter(g.Tight, rptDo(tFn, func() { smBadge(mLbl, rptSN, badgeOutline) }, rptFn(!multiEng && singleEng != "" && nodeID == core.LocalNodeID, func() { computeBackendBadge(v.engineComputeBackendByName(singleEng)) }), rptFn(multiNode || nodeID != core.LocalNodeID, func() { inlineBadge(nLbl, nKind, sOpt) }), rptFn(v.sweepResultUI().staleIDs[rec.ID], func() { inlineBadge(sLbl, rptSW, sOpt) }))).Style(rptFill)
-					sampleN := max(99, len(rec.Items))
-					countsW, capI := tabularSampleWidth(trf("sweep.result.counts", "done", sampleN, "total", sampleN, "failed", 99, "excluded", 99), ty.Caption, 400), func(txt string, w float32) func() { return func() { captionNum(txt).Style(s.MinWidth(w)) } }
-					rptDotJoin(capI(trf("sweep.result.counts", "done", done, "total", len(rec.Items), "failed", failed, "excluded", excluded), countsW), capI(trf("sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS)), 0), capI(trf("sweep.result.elapsed", "duration", sweepElapsedText(rec, time.Now)), 0))
+					capI := func(txt string) func() { return func() { captionNum(txt) } }
+					floorFn := pick[func()](rec.SpeedFloorTPS > 0, capI(trf("sweep.result.floor", "tps", reportDecimal(rec.SpeedFloorTPS))), nil)
+					rptDotJoin(capI(trf("sweep.result.counts", "done", done, "total", len(rec.Items), "failed", failed, "excluded", excluded)), floorFn, capI(trf("sweep.result.elapsed", "duration", sweepElapsedText(rec, time.Now))))
 				})
 			})
 			contDis, stW, cLbl, aCtr, running := v.busy || v.activeSweepID() != "", sweepStateBadgeMinWidth(), tr("sweep.action.continue"), s.AlignSelf(s.Center), rec.State == core.SweepStateRunning

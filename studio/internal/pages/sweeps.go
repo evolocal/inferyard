@@ -439,15 +439,15 @@ func applySweepSelectableStyle(el ui.Element, sel bool, hoverBdr, defBdr s.Color
 	c, sc := design.TokensOf().Color, design.StateScale(swpSA)
 	el.Style(s.BorderWidth(1), pick(sel, s.Of(s.Background(sc.SubtleBg), s.BorderColor(pick(currentPreferences().HighContrast, sc.Solid, sc.Border))), s.Of(s.Background(c.Surface), s.BorderColor(defBdr), s.Hover(s.Background(c.SurfaceHover), s.BorderColor(hoverBdr)), s.Pressed(s.Background(c.SurfacePressed), s.BorderColor(c.BorderStrong)))))
 }
-func sweepOptionChip(k, l string, c *bool) { swpOptionChipSig(k, l, bindSignal(c, true)) }
-func swpOptionChipSig(key, label string, sig *ui.Signal[bool]) {
+func sweepOptionChip(k, l string, c *bool) ui.Element { return swpOptionChipSig(k, l, bindSignal(c, true)) }
+func swpOptionChipSig(key, label string, sig *ui.Signal[bool]) ui.Element {
 	t, clr, in, rel := swpTok()
 	sc, on, mw := design.StateScale(swpSA), sig.Peek(), s.MinWidth(boldStableWidth(label, t.Type.Caption))
 	chip := ui.CheckboxBase(sig).Key(key).Label(label).Style(swpNoShr, s.Align(s.Center), s.Gap(rel.Atomic), s.MinHeight(t.Control.SM), s.Padding(in.ControlY, in.NestedY), s.Radius(t.Radius.Control))
 	applySweepSelectableStyle(chip, on, clr.BorderStrong, clr.BorderSubtle)
 	w, fg := s.Weight(pick(on, 600, 500)), pick(on, sc.Fg, clr.FgSecondary)
 	tx := func() { swpTxt(label, t.Type.Caption, w, fg, true, swp1L) }
-	chip.Children(swpDo(func() { swpCheckBox(on, 12, 9, t.Radius.XS) }, func() { swpBox(tx, mw) }))
+	return chip.Children(swpDo(func() { swpCheckBox(on, 12, 9, t.Radius.XS) }, func() { swpBox(tx, mw) }))
 }
 func swpSectionHeader(title string, leading, trailing func()) {
 	t, clr, in, rel := swpTok()

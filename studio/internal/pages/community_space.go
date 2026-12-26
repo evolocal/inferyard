@@ -115,7 +115,7 @@ func (s *viewState) bgCtx() context.Context {
 }
 func csBtn(show bool, v design.ButtonVariant, k, lblKey string, dis bool, fn func(), extra ...st.Attr) {
 	if show {
-		pick(v == lbBDng, func() ui.Element { return quietDangerButton(tr(lblKey)) }, func() ui.Element { return inlineButton(v, tr(lblKey)) })().Key(k).Style(extra...).Disabled(dis).OnClick(guardClick(dis, fn))
+		pick(v == lbBDng, func() ui.Element { return quietDangerButton(tr(lblKey)) }, func() ui.Element { return sizedButton(v, design.SizeMD, tr(lblKey)).Style(st.AlignSelf(st.Center)) })().Key(k).Style(extra...).Disabled(dis).OnClick(guardClick(dis, fn))
 	}
 }
 func csEditActions(kp string, saving, canSave bool, onCancel, onSave func()) {
@@ -271,7 +271,7 @@ func (s *viewState) settingsCommunitySection() {
 	as, b, gap := s.ensureCommunityAuthLoaded(), s.community.signingIn, lbTok().Space.Rel.Tight
 	desc, rT, gT := pick(as.Authenticated, trf("settings.community.signed_in_desc", "login", as.GitHubLogin), tr("settings.community.signed_out_desc")), tr("settings.community.row_title"), tr("settings.group.community")
 	siL, oL, sL, onSI, openS, signOut := tr("settings.community.sign_in"), tr("settings.community.open_workspace"), tr("settings.community.sign_out"), guardClick(b, s.startCommunityGitHubSignIn), s.lbN(func() { s.openMySpace(spaceTabSubmissions, 0) }), s.signOutCommunity
-	ctrl := pick(as.Authenticated, func() { inlineButton(lbBSec, oL).OnClick(openS); ghostButton(sL).OnClick(signOut) }, func() { secondaryActionButton(siL, b).Disabled(b).OnClick(onSI) })
+	ctrl := pick(as.Authenticated, func() { button(oL).OnClick(openS); ghostButton(sL).OnClick(signOut) }, func() { secondaryActionButton(siL, b).Disabled(b).OnClick(onSI) })
 	row := func() { cardSettingRow(rT, desc, func() { hWrapCenter(gap, ctrl) }) }
 	lbCol(func() { groupedSection(gT, nil, row) }, fillMin0, siblingPositionTransition()).Key("settings-community-section")
 }
@@ -407,10 +407,10 @@ func (s *viewState) renderDrawerCommunityBenchmarks(artifactID, preferredHW stri
 										smBadge(chip, lbSNeut, badgeOutline)
 									}
 									emitIf(cmdText != "", func() {
-										cpBtn := cardGhostIconButton(remixicon.Copy, tr("community.leaderboard.action.copy_cmd")).Key(lbFmt("comm-agg-copy-%d-%s", i, aggRow.ArtifactID)).OnClick(s.lbN(func() { s.copyUsageText(cmdText) }))
+										cpBtn := cardGhostIconButton(remixicon.Copy, tr("community.leaderboard.action.copy_cmd")).Key(lbFmt("comm-agg-copy-%d-%s", i, aggRow.ArtifactID)).Style(st.Width(t.Control.XS), st.Height(t.Control.XS)).OnClick(s.lbN(func() { s.copyUsageText(cmdText) }))
 										design.Tooltip(cpBtn, cmdText)
 									})
-									sizedButton(design.ButtonGhost, design.SizeSM, tr("community.leaderboard.action.launch")).Key(lbFmt("comm-agg-launch-%d-%s", i, aggRow.ArtifactID)).OnClick(s.lbN(func() {
+									inlineButton(design.ButtonGhost, tr("community.leaderboard.action.launch")).Key(lbFmt("comm-agg-launch-%d-%s", i, aggRow.ArtifactID)).OnClick(s.lbN(func() {
 										s.modelCatalog.drawerOpen = false
 										emitIf(s.downloadsUI != nil, func() { s.downloadsUI.modelDrawerOpen = false })
 										s.launchFromLeaderboardRow(leaderboardRow{ArtifactID: aggRow.ArtifactID, Engine: aggRow.Engine, LaunchConfig: cfg})
