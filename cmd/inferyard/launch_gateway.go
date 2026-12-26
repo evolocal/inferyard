@@ -52,7 +52,13 @@ func resolveLaunchGateway(
 				Source: "explicit",
 			}, err
 		}
-		return resolvedGateway{Info: gw, Source: "explicit", Upstream: gw.BaseURL}, nil
+		res := resolvedGateway{Info: gw, Source: "explicit", Upstream: gw.BaseURL}
+		if needProxy && needsResponsesBridge(res, conn) {
+			if pErr := attachResponsesBridgeProxy(ctx, deps, &res); pErr != nil {
+				return resolvedGateway{}, pErr
+			}
+		}
+		return res, nil
 	}
 
 	if gw, err := deps.probeGateway(ctx, ""); err == nil && gw.Running {
@@ -71,12 +77,17 @@ func resolveLaunchGateway(
 			if sd, tErr := execRes.TypedResult(); tErr == nil {
 				if ep, ok := selectDiscoveredEndpoint(sd); ok {
 					gw := gatewayInfoFromEndpoint(ep)
+					if gw.ContextWindow <= 0 {
+						if probed, pErr := clientconnect.ProbeLocalGateway(ctx, ep.URL); pErr == nil {
+							mergeProbedContextWindow(&gw, probed)
+						}
+					}
 					res := resolvedGateway{
 						Info:     gw,
 						Source:   "discovered",
 						Upstream: ep.URL,
 					}
-					if needProxy && conn != nil && conn.Meta().WireAPI == clientconnect.WireAPIResponses {
+					if needProxy && needsResponsesBridge(res, conn) {
 						if pErr := attachResponsesBridgeProxy(ctx, deps, &res); pErr != nil {
 							return resolvedGateway{}, pErr
 						}
@@ -94,6 +105,51 @@ func resolveLaunchGateway(
 		},
 		Source: "offline",
 	}, errNoRunningGateway
+}
+
+func needsResponsesBridge(res resolvedGateway, conn clientconnect.Connector) bool {
+	if conn == nil || conn.Meta().WireAPI != clientconnect.WireAPIResponses {
+		return false
+	}
+	if res.Source == "discovered" {
+		return true
+	}
+	return res.Source == "explicit" && !res.Info.IsInferYardGateway
+}
+
+func mergeProbedContextWindow(dst *clientconnect.GatewayInfo, probed clientconnect.GatewayInfo) {
+	if dst == nil {
+		return
+	}
+	byID := make(map[string]int64, len(probed.Routes))
+	for _, r := range probed.Routes {
+		if r.ContextWindow > 0 {
+			if id := strings.TrimSpace(r.ModelID); id != "" {
+				byID[id] = r.ContextWindow
+			}
+			if up := strings.TrimSpace(r.UpstreamModel); up != "" {
+				byID[up] = r.ContextWindow
+			}
+		}
+	}
+	for i := range dst.Routes {
+		if dst.Routes[i].ContextWindow <= 0 {
+			if cw := byID[strings.TrimSpace(dst.Routes[i].ModelID)]; cw > 0 {
+				dst.Routes[i].ContextWindow = cw
+			}
+		}
+	}
+	if dst.ContextWindow <= 0 {
+		for _, r := range dst.Routes {
+			if r.IsCurrent && r.ContextWindow > 0 {
+				dst.ContextWindow = r.ContextWindow
+				break
+			}
+		}
+	}
+	if dst.ContextWindow <= 0 && probed.ContextWindow > 0 {
+		dst.ContextWindow = probed.ContextWindow
+	}
 }
 
 func attachResponsesBridgeProxy(ctx context.Context, deps launchDeps, res *resolvedGateway) error {
@@ -195,19 +251,22 @@ func detectAllClients(ctx context.Context, conns []clientconnect.Connector, gw c
 	return statuses
 }
 
-func mergeLaunchEnv(base []string, overrides map[string]string, goos string) []string {
-	out := slices.Clone(base)
+func mergeLaunchEnv(base, unset []string, overrides map[string]string, goos string) []string {
+	sameKey := func(a, b string) bool {
+		return (goos == "windows" && strings.EqualFold(a, b)) || a == b
+	}
+	out := make([]string, 0, len(base)+len(overrides))
+	for _, cur := range base {
+		if curKey, _, ok := strings.Cut(cur, "="); ok && slices.ContainsFunc(unset, func(u string) bool { return sameKey(curKey, u) }) {
+			continue
+		}
+		out = append(out, cur)
+	}
 	for _, k := range slices.Sorted(maps.Keys(overrides)) {
 		entry := k + "=" + overrides[k]
 		idx := slices.IndexFunc(out, func(cur string) bool {
 			curKey, _, ok := strings.Cut(cur, "=")
-			if !ok {
-				return false
-			}
-			if goos == "windows" {
-				return strings.EqualFold(curKey, k)
-			}
-			return curKey == k
+			return ok && sameKey(curKey, k)
 		})
 		if idx >= 0 {
 			out[idx] = entry

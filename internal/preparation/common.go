@@ -75,7 +75,7 @@ type PolystrataResolveOptions struct {
 	ModelInput, OutDir, System, ServedModel, ManagedLogPath string
 	ContextSize, MinContext                                 *int
 	Port                                                    int
-	IncludeVision                                           *bool
+	IncludeVision, Standalone                               *bool
 	StrataTune                                              *tuning.StrataTuneOverlay
 	GPUProbe                                                func(ctx context.Context, system string) map[string]any
 }

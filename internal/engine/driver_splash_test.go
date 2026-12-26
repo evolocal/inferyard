@@ -110,7 +110,7 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 	}
 	wantValid := []string{
 		"serve", "--model", "Qwen/Qwen3-8B:Q4_K_M", "--model-dir", "/models/qwen3-8b.gguf",
-		"--max-context", "16384", "--host", "127.0.0.1", "--port", "8080",
+		"--max-context", "16384", "--strict-thinking", "auto", "--host", "127.0.0.1", "--port", "8080",
 	}
 	if !slices.Equal(args, wantValid) {
 		t.Fatalf("BuildLaunchArgs(valid) = %v, want %v", args, wantValid)
@@ -157,7 +157,7 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 		"serve", "--model", "local/Qwen4-35B-A3B-GSQ-RCO",
 		"--model-dir", "/models/Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.gguf",
 		"--served-model-name", "Qwen4-35B-A3B-GSQ-RCO", "--announce-served-name",
-		"--max-context", "8192", "--host", "127.0.0.1", "--port", "8000",
+		"--max-context", "8192", "--strict-thinking", "auto", "--host", "127.0.0.1", "--port", "8000",
 	}
 	if !slices.Equal(argsSpaced, wantSpaced) {
 		t.Fatalf("BuildLaunchArgs(spaced) = %v, want %v", argsSpaced, wantSpaced)
@@ -176,7 +176,7 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 		"serve", "--model", "local/Qwen4-35B-A3B-GSQ-RCO-Q2",
 		"--model-dir", "/models/demo.gguf",
 		"--served-model-name", "Qwen4-35B-A3B-GSQ-RCO-Q2", "--announce-served-name",
-		"--max-context", "4096",
+		"--max-context", "4096", "--strict-thinking", "auto",
 	}
 	if !slices.Equal(argsDelimited, wantDelimited) {
 		t.Fatalf("BuildLaunchArgs(delimited) = %v, want %v", argsDelimited, wantDelimited)
@@ -211,7 +211,7 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 	}
 	wantLeadingDelimiter := []string{
 		"serve", "--model", "local/Qwen4-35B", "--model-dir", "/models/Qwen4.gguf",
-		"--served-model-name=-Qwen4-35B", "--announce-served-name", "--max-context", "8192",
+		"--served-model-name=-Qwen4-35B", "--announce-served-name", "--max-context", "8192", "--strict-thinking", "auto",
 	}
 	if !slices.Equal(argsLeadingDelimiter, wantLeadingDelimiter) {
 		t.Fatalf("BuildLaunchArgs(leading delimiter) = %v, want %v", argsLeadingDelimiter, wantLeadingDelimiter)

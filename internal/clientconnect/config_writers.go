@@ -21,27 +21,13 @@ const (
 )
 
 type templateVars struct {
-	GatewayBaseURL string
-	CurrentModel   string
-	APIKey         string
-	ConfigPath     string
-}
-
-func buildTemplateVars(gw GatewayInfo, cfgPath string) templateVars {
-	baseURL := strings.TrimRight(strings.TrimSpace(gw.BaseURL), "/")
-	if baseURL == "" {
-		baseURL = defaultGatewayBaseURL
-	}
-	model := strings.TrimSpace(gw.CurrentModel)
-	if model == "" {
-		model = defaultCurrentModel
-	}
-	return templateVars{
-		GatewayBaseURL: baseURL,
-		CurrentModel:   model,
-		APIKey:         defaultPlaceholderKey,
-		ConfigPath:     cfgPath,
-	}
+	GatewayBaseURL   string
+	CurrentModel     string
+	APIKey           string
+	ConfigPath       string
+	ContextWindow    string
+	MaxOutputTokens  string
+	AutoCompactLimit string
 }
 
 func jsonEscapeInner(s string) string {
@@ -65,6 +51,9 @@ func renderTemplate(tmpl string, vars templateVars, escapeForString bool) string
 		"{{current_model}}", model,
 		"{{api_key}}", key,
 		"{{config_path}}", cfgPath,
+		"{{context_window}}", vars.ContextWindow,
+		"{{max_output_tokens}}", vars.MaxOutputTokens,
+		"{{auto_compact_limit}}", vars.AutoCompactLimit,
 	)
 	return repl.Replace(tmpl)
 }

@@ -74,8 +74,12 @@ func TestHelpersKindAndSpecValidation(t *testing.T) {
 	}
 
 	dima, _ := Lookup("dima")
-	if !SupportsRestore(dima) || !SupportsLaunch(dima) || dima.Meta().Kind != ClientKindCLI {
+	if SupportsRestore(dima) || !SupportsLaunch(dima) || dima.Meta().Kind != ClientKindCLI {
 		t.Fatalf("built-in dima capabilities unexpected: meta=%+v", dima.Meta())
+	}
+	codex, _ := Lookup("codex")
+	if !SupportsRestore(codex) || !SupportsLaunch(codex) || codex.Meta().Kind != ClientKindCLI {
+		t.Fatalf("built-in codex capabilities unexpected: meta=%+v", codex.Meta())
 	}
 	noLaunch, _ := NewDeclarativeConnector(desk, true)
 	if SupportsRestore(noLaunch) || SupportsLaunch(noLaunch) {
@@ -102,9 +106,21 @@ func TestRestoreAllFiveModes(t *testing.T) {
 		Routes:       []GatewayRoute{{ModelID: "qwen3-8b", UpstreamModel: "qwen3-8b", IsCurrent: true}},
 	}
 
-	t.Run("file_template_dima", func(t *testing.T) {
+	t.Run("file_template", func(t *testing.T) {
 		home := t.TempDir()
-		conn, _ := newDeclarativeConnectorWithDeps(&builtinDeclarativeSpecs[0], false, testDeclarativeDeps(home, true))
+		spec := ClientSpec{
+			SchemaVersion: ClientSpecSchemaVersion,
+			ID:            "file-tmpl",
+			DisplayName:   "File Tmpl",
+			WireAPI:       WireAPIChatCompletions,
+			Detect:        ClientDetectSpec{Binary: "file-tmpl", ConfigPath: "~/.inferyard/clients/file-tmpl.json", ConfiguredSubstrings: []string{"inferyard"}},
+			ConfigWrite: ClientWriteSpec{
+				Mode:     "file_template",
+				Path:     "~/.inferyard/clients/file-tmpl.json",
+				Template: `{"baseUrl":"{{gateway_base_url}}","model":"{{current_model}}","ctx":{{context_window}},"out":{{max_output_tokens}},"compact":{{auto_compact_limit}}}`,
+			},
+		}
+		conn, _ := newDeclarativeConnectorWithDeps(&spec, false, testDeclarativeDeps(home, true))
 		res0, err := Restore(ctx, conn, gw)
 		if err != nil || res0.Removed {
 			t.Fatalf("restore missing file: res=%+v err=%v", res0, err)
@@ -344,32 +360,63 @@ func TestPrepareLaunchAllBuiltins(t *testing.T) {
 	gw := GatewayInfo{BaseURL: "http://127.0.0.1:11435/v1", Running: true, CurrentModel: "current"}
 
 	cases := []struct {
-		idx      int
-		opts     LaunchOptions
-		wantArgs []string
-		wantEnv  map[string]string
-		wantMod  string
+		idx       int
+		opts      LaunchOptions
+		wantArgs  []string
+		wantEnv   map[string]string
+		wantUnset []string
+		wantMod   string
 	}{
 		{
 			idx:      0,
 			opts:     LaunchOptions{WorkDir: "/repo/app", ExtraArgs: []string{"--verbose"}},
-			wantArgs: []string{"--model-config", filepath.Join(home, ".inferyard", "clients", "dima-model-config.json"), "--verbose"},
-			wantEnv:  map[string]string{"INFERYARD_API_KEY": "not-needed"},
-			wantMod:  "current",
+			wantArgs: []string{"--verbose"},
+			wantEnv: map[string]string{
+				"DIM_BASE_URL":           "http://127.0.0.1:11435/v1",
+				"DIM_API_FORMAT":         "openai-chat",
+				"DIM_MODEL":              "current",
+				"DIM_MAX_CONTEXT_TOKENS": "32768",
+				"DIM_MAX_OUTPUT_TOKENS":  "8192",
+			},
+			wantUnset: []string{"DIM_API_KEY", "DIM_AUTH_TOKEN"},
+			wantMod:   "current",
 		},
 		{
-			idx:      1,
-			opts:     LaunchOptions{},
-			wantArgs: []string{"-c", `model_provider="inferyard"`, "-c", `model="current"`},
-			wantEnv:  map[string]string{"INFERYARD_API_KEY": "not-needed"},
-			wantMod:  "current",
+			idx:  1,
+			opts: LaunchOptions{},
+			wantArgs: []string{
+				"-c", `model_provider="inferyard"`,
+				"-c", `model_providers.inferyard.name="InferYard"`,
+				"-c", `model_providers.inferyard.base_url="http://127.0.0.1:11435/v1"`,
+				"-c", `model_providers.inferyard.wire_api="responses"`,
+				"-c", `model_providers.inferyard.env_key="INFERYARD_API_KEY"`,
+				"-c", `model="current"`,
+				"-c", `web_search="disabled"`,
+				"-c", `features.apps=false`,
+				"-c", `model_context_window=32768`,
+				"-c", `model_auto_compact_token_limit=29491`,
+			},
+			wantEnv: map[string]string{"INFERYARD_API_KEY": "not-needed"},
+			wantMod: "current",
 		},
 		{
-			idx:      1,
-			opts:     LaunchOptions{Model: "qwen3-8b", WorkDir: "/tmp/proj", ExtraArgs: []string{"--full-auto"}},
-			wantArgs: []string{"-c", `model_provider="inferyard"`, "-c", `model="qwen3-8b"`, "--full-auto"},
-			wantEnv:  map[string]string{"INFERYARD_API_KEY": "not-needed"},
-			wantMod:  "qwen3-8b",
+			idx:  1,
+			opts: LaunchOptions{Model: "qwen3-8b", WorkDir: "/tmp/proj", ExtraArgs: []string{"--full-auto"}},
+			wantArgs: []string{
+				"-c", `model_provider="inferyard"`,
+				"-c", `model_providers.inferyard.name="InferYard"`,
+				"-c", `model_providers.inferyard.base_url="http://127.0.0.1:11435/v1"`,
+				"-c", `model_providers.inferyard.wire_api="responses"`,
+				"-c", `model_providers.inferyard.env_key="INFERYARD_API_KEY"`,
+				"-c", `model="qwen3-8b"`,
+				"-c", `web_search="disabled"`,
+				"-c", `features.apps=false`,
+				"-c", `model_context_window=32768`,
+				"-c", `model_auto_compact_token_limit=29491`,
+				"--full-auto",
+			},
+			wantEnv: map[string]string{"INFERYARD_API_KEY": "not-needed"},
+			wantMod: "qwen3-8b",
 		},
 		{
 			idx:      2,
@@ -398,7 +445,7 @@ func TestPrepareLaunchAllBuiltins(t *testing.T) {
 		}
 		if plan.ClientID != spec.ID || plan.Binary != "/usr/local/bin/"+spec.Detect.Binary || !plan.Interactive ||
 			plan.Model != tc.wantMod || plan.GatewayURL != gw.BaseURL || plan.WorkDir != tc.opts.WorkDir ||
-			!slices.Equal(plan.Args, tc.wantArgs) {
+			!slices.Equal(plan.Args, tc.wantArgs) || !slices.Equal(plan.UnsetEnv, tc.wantUnset) {
 			t.Fatalf("%s unexpected plan: %+v", spec.ID, plan)
 		}
 		for k, v := range tc.wantEnv {

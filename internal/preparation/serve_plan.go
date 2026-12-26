@@ -454,7 +454,7 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 	for _, p := range plePaths {
 		argv = append(argv, "--ple", p)
 	}
-	argv = append(argv, "-ngl", ngl, "-c", strconv.Itoa(opts.ContextSize), "--metrics", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--jinja", "--alias", alias)
+	argv = append(argv, "-ngl", ngl, "-c", strconv.Itoa(opts.ContextSize), "-np", "1", "-fa", "on", "--cache-reuse", "256", "--jinja", "--metrics", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--alias", alias)
 	exeDir, _ := splitRawParentBase(exe)
 	return newServePlan(argv, nil, exeDir, port, model, "gguf", opts.ContextSize, "llama-cpp", PrismLlamaServerAdapter, false), nil
 }
@@ -467,7 +467,7 @@ func prepareStrataModel(
 	}
 	resolved, err := ResolvePolystrataModel(PolystrataResolveOptions{
 		Ctx: ctx, Installation: installation, ModelInput: model, OutDir: outDir, ContextSize: &contextSize,
-		System: system, Port: port, IncludeVision: BoolPtr(true), ManagedLogPath: filepath.Join(outDir, "strata-engine.log"),
+		System: system, Port: port, IncludeVision: BoolPtr(true), Standalone: BoolPtr(!opts.Formal), ManagedLogPath: filepath.Join(outDir, "strata-engine.log"),
 		StrataTune: opts.StrataTune, GPUProbe: opts.GPUProbe,
 	})
 	if err != nil {

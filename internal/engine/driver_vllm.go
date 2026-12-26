@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -72,8 +73,52 @@ func (*vllmDriver) DefaultLaunchEnv() map[string]string {
 	return env
 }
 
+const vllmMaxConfigBytes = 256 * 1024
+
+func InferVLLMToolCallParser(modelPath string) string {
+	trimmed := strings.TrimSpace(modelPath)
+	if trimmed == "" {
+		return ""
+	}
+	cfg := readBoundedJSONObject(filepath.Join(trimmed, "config.json"), vllmMaxConfigBytes)
+	if len(cfg) == 0 {
+		return ""
+	}
+	modelType, _ := cfg["model_type"].(string)
+	vocabSize, _ := asInt64(cfg["vocab_size"])
+	if tc, ok := asMap(cfg["text_config"]); ok {
+		if modelType == "" {
+			modelType, _ = tc["model_type"].(string)
+		}
+		if vocabSize == 0 {
+			vocabSize, _ = asInt64(tc["vocab_size"])
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(modelType)) {
+	case "qwen2", "qwen2_moe", "qwen2_5_vl", "qwen3", "qwen3_moe", "qwen3_vl", "qwen3_vl_moe":
+		return "hermes"
+	case "llama", "mllama":
+		if vocabSize >= 128000 {
+			return "llama3_json"
+		}
+		return ""
+	case "llama4":
+		return "llama4_json"
+	case "mistral", "mixtral":
+		return "mistral"
+	case "deepseek_v3":
+		return "deepseek_v3"
+	default:
+		return ""
+	}
+}
+
 func (*vllmDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
 	useEager := req.VLLMEager || req.Backend == "cpu" || req.System == "Darwin"
+	gpuMemUtil := "0.40"
+	if req.Standalone && req.Backend != "cpu" {
+		gpuMemUtil = "0.85"
+	}
 	args := []string{
 		"-m", "vllm.entrypoints.openai.api_server",
 		"--model", req.ModelPath,
@@ -85,7 +130,13 @@ func (*vllmDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
 	if useEager {
 		args = append(args, "--enforce-eager")
 	}
-	args = append(args, "--gpu-memory-utilization", "0.40", "--served-model-name", req.ServedModel)
+	args = append(args, "--gpu-memory-utilization", gpuMemUtil)
+	if req.Standalone {
+		if parser := InferVLLMToolCallParser(req.ModelPath); parser != "" {
+			args = append(args, "--enable-auto-tool-choice", "--tool-call-parser", parser)
+		}
+	}
+	args = append(args, "--served-model-name", req.ServedModel)
 	return append(args, req.NetworkArgs...), nil
 }
 

@@ -85,7 +85,7 @@ func svcFilterMap[T, U any](in []T, fn func(T) (U, bool)) (out []U) {
 	}
 	return
 }
-func defaultServiceContextSize(v int64) int64 { return cmp.Or(v, int64(8192)) }
+func defaultServiceContextSize(v int64) int64 { return cmp.Or(v, core.DefaultStandaloneContext) }
 func nonEmptyOrMissing(v string) string       { return pick(trim(v) == "", "—", v) }
 func roundUIMemoryGB(v float64) float64       { return pick(v <= 0, 0.0, math.Round(v*100)/100) }
 func engineSupportsContextTuning(f string) bool {
@@ -243,7 +243,7 @@ func (s *viewState) renderRunningServiceCard(st core.EngineState, idx int, multi
 			svcTip(tog, strings.Join(tips, "\n"))
 			loc, bLbl, bTip := design.ContextLocale(), tr(pick(isCur, "services.gateway.badge.current", "services.card.badge.lan")), pick(isCur && st.LANAccess, tr("services.card.badge.lan"), "")
 			minW, bOpt, stL, stK := dotBadgeMinWidth(currentTheme().Rem(.86), 12+g.Atomic, stateLabelFor(loc, "running"), stateLabelFor(loc, "starting"), stateLabelFor(loc, "stopping"), stateLabelFor(loc, "stopped"), stateLabelFor(loc, "failed")), badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: st.State == "starting" || st.State == "stopping"}, stateLabelFor(loc, st.State), engineStateKind(st.State)
-			hShrink(g.Atomic, svcDo(func() { inlineBadge(stL, stK, bOpt).Style(sy.MinWidth(minW)) }, svcFn(isCur || st.LANAccess, func() { svcTip(smBadge(bLbl, svcSN, badgeSoft), bTip) })))
+			hShrink(g.Atomic, svcDo(func() { inlineBadge(stL, stK, bOpt).Style(sy.MinWidth(minW)) }, func() { s.renderServiceAgentBadge(st) }, svcFn(isCur || st.LANAccess, func() { svcTip(smBadge(bLbl, svcSN, badgeSoft), bTip) })))
 		}).Style(sy.MinHeight(40))
 		collapseReveal("svc-body-"+sk, exp, g.Group, func() {
 			pCtx, src := nonEmptyOrMissing(joinParts(appendNonEmpty(nil, pick(st.Port > 0, trf("services.recent.port_fixed", "port", svcFmt("%d", st.Port)), ""), ctxStr))), pick(rt.IsRemote, s.nodeName(s.runtimeNodeSnapshot(rt)), pick(st.Adopted, tr("services.card.source.adopted"), tr("services.card.source.managed")))
@@ -592,7 +592,7 @@ func (s *viewState) renderRecentServicesBlock() {
 									svcBox("", func() { modelIconBox(mh, t.Control.MD, t.Radius.SM) }, svcNoShr, sy.Opacity(0.55))
 								}
 							}
-							topB := svcDo(func() { titleEl = truncTextMiddleNoFocus(title, ty.Body, tw, tFg, false).Style(tMin, svcMax100) }, svcFn(av, func() { s.enginePill(p.Engine) }), svcFn(pName != "", func() { presetEl = smBadge(pName, svcSN, badgeOutline) }), func() { svcBadge(p.LANAccess && av, tr("common.lan"), svcSW, badgeSoft) }, func() { svcBadge(!av, tr("services.recent.badge.model_missing"), svcSN, badgeOutline) })
+							topB := svcDo(func() { titleEl = truncTextMiddleNoFocus(title, ty.Body, tw, tFg, false).Style(tMin, svcMax100) }, svcFn(av, func() { hCenter(g.Atomic, func() { s.enginePill(p.Engine); s.renderPresetAgentBadge(p, av) }) }), svcFn(pName != "", func() { presetEl = smBadge(pName, svcSN, badgeOutline) }), func() { svcBadge(p.LANAccess && av, tr("common.lan"), svcSW, badgeSoft) }, func() { svcBadge(!av, tr("services.recent.badge.model_missing"), svcSN, badgeOutline) })
 							metaR := func() {
 								metaCount := 0
 								emitMeta := func(l string, danger bool) {

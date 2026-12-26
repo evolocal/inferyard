@@ -46,14 +46,70 @@ func formatClientStatusLabel(st clientconnect.ClientStatus) string {
 	}
 }
 
+func formatAgentReasonLabel(reason string) string {
+	switch strings.TrimSpace(reason) {
+	case "tool_calling_disabled":
+		return "tool calling disabled"
+	case "formal_mode":
+		return "formal mode"
+	case "engine_unsupported":
+		return "engine unsupported"
+	case "low_max_tokens":
+		return "max tokens too low"
+	case "context_too_small":
+		return "context < 32K"
+	default:
+		if r := strings.TrimSpace(reason); r != "" {
+			return r
+		}
+		return "not Agent-ready"
+	}
+}
+
+func formatRouteAgentTag(ctx int64, agentReady *bool, agentReason string) string {
+	ctxStr := ""
+	if ctx > 0 {
+		ctxStr = fmt.Sprintf("%d", ctx)
+		if ctx >= 1024 && ctx%1024 == 0 {
+			ctxStr = fmt.Sprintf("%dK", ctx/1024)
+		}
+	}
+	joinTag := func(status string) string {
+		if ctxStr == "" {
+			return status
+		}
+		if status == "" {
+			return ctxStr
+		}
+		return fmt.Sprintf("%s, %s", ctxStr, status)
+	}
+	if agentReady != nil {
+		if *agentReady {
+			return joinTag("Agent Ready")
+		}
+		return joinTag("not Agent-ready: " + formatAgentReasonLabel(agentReason))
+	}
+	if ctx > 0 && ctx < 32768 {
+		return joinTag("context < 32K")
+	}
+	return ctxStr
+}
+
 func formatClientListHuman(w io.Writer, resolved resolvedGateway, statuses []clientconnect.ClientStatus) {
 	if resolved.Info.Running {
 		modelLabel := cmp.Or(strings.TrimSpace(resolved.Info.CurrentModel), clientconnect.DefaultCurrentModel)
-		sourceSuffix := ""
-		if resolved.Source == "discovered" {
-			sourceSuffix = ", standalone server"
+		var extras []string
+		if tag := formatRouteAgentTag(resolved.Info.ContextWindow, resolved.Info.AgentReady, resolved.Info.AgentReason); tag != "" {
+			extras = append(extras, tag)
 		}
-		_, _ = fmt.Fprintf(w, "Gateway: %s (model: %s%s)\n\n", resolved.Info.BaseURL, modelLabel, sourceSuffix)
+		if resolved.Source == "discovered" {
+			extras = append(extras, "standalone server")
+		}
+		suffix := ""
+		if len(extras) > 0 {
+			suffix = ", " + strings.Join(extras, ", ")
+		}
+		_, _ = fmt.Fprintf(w, "Gateway: %s (model: %s%s)\n\n", resolved.Info.BaseURL, modelLabel, suffix)
 	} else {
 		_, _ = fmt.Fprintln(w, "Gateway: offline (start a model in InferYard Studio or pass --gateway <url>)")
 		_, _ = fmt.Fprintln(w)
@@ -140,10 +196,13 @@ func promptSelectModel(reader *bufio.Reader, w io.Writer, gw clientconnect.Gatew
 	}
 	for i, r := range gw.Routes {
 		tag := ""
+		if ctxTag := formatRouteAgentTag(r.ContextWindow, r.AgentReady, r.AgentReason); ctxTag != "" {
+			tag += " [" + ctxTag + "]"
+		}
 		if r.IsCurrent && hasCurrentAlias {
-			tag = " (active)"
+			tag += " (active)"
 		} else if !hasCurrentAlias && r.ModelID == defaultModel {
-			tag = " [default]"
+			tag += " [default]"
 		}
 		_, _ = fmt.Fprintf(w, "  %d. %s%s\n", i+1, r.ModelID, tag)
 	}

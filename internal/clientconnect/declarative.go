@@ -262,6 +262,38 @@ func (c *DeclarativeConnector) Detect(ctx context.Context, gw GatewayInfo) Clien
 		st.Version = c.deps.probeVersion(ctx, binPath, c.spec.Detect.VersionArgs)
 	}
 
+	if !canWrite && c.spec.Launch != nil {
+		st.Configured = true
+		st.CanConfigure = false
+		st.CanRestore = false
+		switch {
+		case !gw.Running:
+			st.Phase = PhaseGatewayDown
+			st.UsesGateway = false
+			st.Summary = cmp.Or(strings.TrimSpace(gw.Error), "InferYard local gateway is not running")
+		case len(gw.Routes) == 0:
+			st.UsesGateway = true
+			st.Phase = PhaseNoModel
+			st.Summary = "Start a local model in InferYard to route requests"
+			st.PrimaryAction = ConnectAction{
+				Kind:     ActionStartModel,
+				LabelKey: "client.action.start_model",
+				Label:    "Start a model",
+			}
+		default:
+			st.UsesGateway = true
+			st.Ready = true
+			st.Phase = PhaseReady
+			st.Summary = fmt.Sprintf("%s is ready to launch with InferYard", c.spec.DisplayName)
+			st.PrimaryAction = ConnectAction{
+				Kind:     ActionLaunch,
+				LabelKey: "client.action.launch",
+				Label:    "Launch " + c.spec.DisplayName,
+			}
+		}
+		return st
+	}
+
 	configured, urlMatches := c.inspectConfig(cfgPath, vars)
 	st.Configured = configured
 	st.CanRestore = configured && canWrite

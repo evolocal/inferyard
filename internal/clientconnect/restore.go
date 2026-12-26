@@ -148,6 +148,9 @@ func (c *DeclarativeConnector) matchesFileTemplateOwnership(text, cfgPath string
 		regexp.QuoteMeta("{{current_model}}"), `[^\r\n"]+`,
 		regexp.QuoteMeta("{{api_key}}"), `[^\r\n"]+`,
 		regexp.QuoteMeta("{{config_path}}"), `[^\r\n"]+`,
+		regexp.QuoteMeta("{{context_window}}"), `[0-9]+`,
+		regexp.QuoteMeta("{{max_output_tokens}}"), `[0-9]+`,
+		regexp.QuoteMeta("{{auto_compact_limit}}"), `[0-9]+`,
 	)
 	pattern := `^` + repl.Replace(quoted) + `$`
 	re, err := regexp.Compile(pattern)

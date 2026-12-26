@@ -121,8 +121,12 @@ func TestDeviceCheckOutDirMultiRootAndCancel(t *testing.T) {
 
 func TestDeviceRecommendAndNVIDIAParser(t *testing.T) {
 	model := map[string]any{"path": "/m/test.gguf", "name": "Test", "size_bytes": 2 * GIB, "context_length": int64(16384), "status": "available", "chat_template_available": true}
-	if rec := Recommend(darwinM5Pro64G(), []map[string]any{model}, false); rec["status"] != "recommended" || asString(asMap(rec["selected"])["mode"]) != "metal" {
-		t.Fatalf("expected metal recommendation: %+v", rec)
+	if rec := Recommend(darwinM5Pro64G(), []map[string]any{model}, false); rec["status"] != "recommended" || asString(asMap(rec["selected"])["mode"]) != "metal" || asInt64Default(asMap(rec["selected"])["context_size"], 0) != 16384 {
+		t.Fatalf("expected metal recommendation with 16384 context: %+v", rec)
+	}
+	longModel := map[string]any{"path": "/m/qwen3-8b.gguf", "name": "Qwen3-8B", "size_bytes": 5 * GIB, "context_length": int64(131072), "status": "available", "chat_template_available": true}
+	if rec := Recommend(darwinM5Pro64G(), []map[string]any{longModel}, false); rec["status"] != "recommended" || asInt64Default(asMap(rec["selected"])["context_size"], 0) != 131072 {
+		t.Fatalf("expected 131072 context on 64G Mac for 5GiB 131K model: %+v", rec)
 	}
 	noChat := map[string]any{"path": "/m/nc.gguf", "name": "NC", "size_bytes": GIB, "status": "available", "chat_template_available": false}
 	if rec := Recommend(darwinM5Pro64G(), []map[string]any{noChat}, false); rec["status"] != "blocked" || rec["reason"] != "chat_template_unavailable" {
@@ -256,5 +260,38 @@ func TestSplashHardwareSupportAndProcessInterference(t *testing.T) {
 
 	if reason, ok := CheckEngineHardwareSupport("splash", windowsRTX5090()); ok || reason != "apple_silicon_required" {
 		t.Fatalf("expected Windows apple_silicon_required, got reason=%q ok=%v", reason, ok)
+	}
+}
+
+func TestRecommendContextUsesHardwareCapBudget(t *testing.T) {
+	model := map[string]any{
+		"name":                    "Qwen4-35B-A3B-UD-Q4_K_XL.gguf",
+		"path":                    "/models/Qwen4-35B-A3B-UD-Q4_K_XL.gguf",
+		"size_bytes":              int64(36239364384),
+		"block_count":             int64(41),
+		"head_count_kv":           int64(2),
+		"head_dim":                int64(256),
+		"context_length":          int64(1048576),
+		"status":                  "available",
+		"chat_template_available": true,
+	}
+	hw := darwinM5Pro64G()
+	hw["memory_total_bytes"] = int64(64 * GIB)
+	hw["memory_available_bytes"] = int64(48 * GIB)
+	hw["disk_free_bytes"] = int64(30 * GIB)
+	rec48 := Recommend(hw, []map[string]any{model}, false)
+	sel48, ok := rec48["selected"].(map[string]any)
+	if !ok || sel48["context_size"] != int64(32768) {
+		t.Fatalf("48 GiB free recommendation = %+v, want context_size=32768", rec48)
+	}
+	hw["memory_available_bytes"] = int64(40 * GIB)
+	recLoaded := Recommend(hw, []map[string]any{model}, true)
+	selLoaded, ok := recLoaded["selected"].(map[string]any)
+	if !ok || selLoaded["context_size"] != int64(32768) {
+		t.Fatalf("40 GiB free modelLoaded=true recommendation = %+v, want context_size=32768", recLoaded)
+	}
+	rec40 := Recommend(hw, []map[string]any{model}, false)
+	if rec40["selected"] != nil || rec40["reason"] != "insufficient_host_memory" {
+		t.Fatalf("40 GiB free unloaded should stay blocked by live safety check, got %+v", rec40)
 	}
 }

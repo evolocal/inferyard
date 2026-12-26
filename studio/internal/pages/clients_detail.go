@@ -207,6 +207,9 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.Gateway
 		})
 
 		if !isMagpie && (cs.Installed || cs.Running) {
+			if r, ok := s.activeClientGatewayRoute(routes); ok {
+				s.renderAgentRouteWarningBar("client-detail-agent-warn-"+cs.ClientID, r)
+			}
 			s.renderClientQuickLaunch(cs, routes)
 			s.renderClientSecondaryActions(cs, gw, inlinePrimary)
 		} else if inlinePrimary != nil {
@@ -229,11 +232,12 @@ func (s *viewState) renderClientQuickLaunch(cs core.ClientStatus, routes []core.
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 
 	showSelect := len(routes) > 0
+	showTerm := cs.CanLaunch && !isMagpieClient(cs) && len(s.installedClientTerminals()) > 0
 	launchCmd := ""
 	if cs.CanLaunch || trim(cs.LaunchSnippet) != "" {
 		launchCmd = clientconnect.FormatLaunchSnippet(cs.ClientID, s.effectiveClientModel(routes))
 	}
-	if !showSelect && launchCmd == "" {
+	if !showSelect && !showTerm && launchCmd == "" {
 		return
 	}
 
@@ -255,6 +259,9 @@ func (s *viewState) renderClientQuickLaunch(cs core.ClientStatus, routes []core.
 					MinPopupW: 240,
 				})
 			})
+		}
+		if showTerm {
+			s.renderClientDetailTerminalSelect(cs)
 		}
 
 		if launchCmd != "" {

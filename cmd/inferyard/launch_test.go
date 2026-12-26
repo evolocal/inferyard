@@ -278,7 +278,19 @@ func TestLaunchDirectExecApplyPrepareAndPropagateExitCode(t *testing.T) {
 	want(t, code == 42, "expected child exit code 42, got %d (stderr=%s)", code, errBuf.String())
 	want(t, gotPlan.Binary == fakeBin, "binary=%q want %q", gotPlan.Binary, fakeBin)
 	want(t, gotPlan.WorkDir == workDir, "workdir=%q want %q", gotPlan.WorkDir, workDir)
-	wantArgs := []string{"-c", `model_provider="inferyard"`, "-c", `model="qwen3-8b"`, "--foo", "bar"}
+	wantArgs := []string{
+		"-c", `model_provider="inferyard"`,
+		"-c", `model_providers.inferyard.name="InferYard"`,
+		"-c", `model_providers.inferyard.base_url="` + srv.URL + `/v1"`,
+		"-c", `model_providers.inferyard.wire_api="responses"`,
+		"-c", `model_providers.inferyard.env_key="INFERYARD_API_KEY"`,
+		"-c", `model="qwen3-8b"`,
+		"-c", `web_search="disabled"`,
+		"-c", `features.apps=false`,
+		"-c", `model_context_window=32768`,
+		"-c", `model_auto_compact_token_limit=29491`,
+		"--foo", "bar",
+	}
 	want(t, slices.Equal(gotPlan.Args, wantArgs), "args=%v want %v", gotPlan.Args, wantArgs)
 	want(t, slices.Contains(gotEnv, "EXISTING_VAR=hello") && slices.Contains(gotEnv, "INFERYARD_API_KEY=not-needed") && !slices.Contains(gotEnv, "INFERYARD_API_KEY=stale"),
 		"merged env unexpected: %v", gotEnv)
@@ -433,4 +445,20 @@ func TestLaunchErrorHandling(t *testing.T) {
 			want(t, code == exitBlocked && env["status"] == "blocked", "argv %v: code=%d env=%+v", argv, code, env)
 		}
 	})
+}
+
+func TestFormatRouteAgentTagAuthoritativeAndUnknown(t *testing.T) {
+	yes, no := true, false
+	if got := formatRouteAgentTag(65536, &yes, ""); got != "64K, Agent Ready" {
+		t.Fatalf("ready tag = %q, want 64K, Agent Ready", got)
+	}
+	if got := formatRouteAgentTag(65536, &no, "tool_calling_disabled"); got != "64K, not Agent-ready: tool calling disabled" {
+		t.Fatalf("disabled tool tag = %q", got)
+	}
+	if got := formatRouteAgentTag(65536, nil, ""); got != "64K" {
+		t.Fatalf("unknown capability tag = %q, must not claim Agent Ready", got)
+	}
+	if got := formatRouteAgentTag(8192, nil, ""); got != "8K, context < 32K" {
+		t.Fatalf("small context unknown capability tag = %q", got)
+	}
 }

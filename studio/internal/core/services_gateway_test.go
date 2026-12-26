@@ -37,7 +37,7 @@ func TestLocalGatewayRoutingSecurityAndSSE(t *testing.T) {
 	s.mu.Lock()
 	s.services[svcID] = &engineEntry{
 		state: EngineState{
-			ServiceID: svcID, State: "running", Endpoint: upstream.URL,
+			ServiceID: svcID, State: "running", Endpoint: upstream.URL, ContextSize: 32768,
 			ModelName: "qwen.gguf", ServedModel: "qwen3-8b", EngineName: "llama-cpp", StartedAt: now(),
 		},
 		stop: make(chan struct{}),
@@ -56,17 +56,29 @@ func TestLocalGatewayRoutingSecurityAndSSE(t *testing.T) {
 	base := fmt.Sprintf("http://127.0.0.1:%d", gw.Port())
 	resp, err := http.Get(base + "/health")
 	must(t, err)
+	var healthResp struct {
+		CurrentTarget *GatewayRoute `json:"current_target"`
+	}
+	must(t, json.NewDecoder(resp.Body).Decode(&healthResp))
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("/health status=%d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK || healthResp.CurrentTarget == nil || healthResp.CurrentTarget.ContextWindow != 32768 {
+		t.Fatalf("/health status=%d current_target=%+v", resp.StatusCode, healthResp.CurrentTarget)
 	}
 
 	resp, err = http.Get(base + "/v1/models")
 	must(t, err)
-	var modelsResp struct{ Data []struct{ ID string } }
+	var modelsResp struct {
+		Data []struct {
+			ID            string `json:"id"`
+			ContextLength int64  `json:"context_length"`
+			MaxModelLen   int64  `json:"max_model_len"`
+		} `json:"data"`
+	}
 	must(t, json.NewDecoder(resp.Body).Decode(&modelsResp))
 	_ = resp.Body.Close()
-	if len(modelsResp.Data) != 2 || modelsResp.Data[0].ID != LocalGatewayCurrentModel || modelsResp.Data[1].ID != "qwen3-8b" {
+	if len(modelsResp.Data) != 2 || modelsResp.Data[0].ID != LocalGatewayCurrentModel || modelsResp.Data[1].ID != "qwen3-8b" ||
+		modelsResp.Data[0].ContextLength != 32768 || modelsResp.Data[0].MaxModelLen != 32768 ||
+		modelsResp.Data[1].ContextLength != 32768 || modelsResp.Data[1].MaxModelLen != 32768 {
 		t.Fatalf("unexpected /v1/models: %+v", modelsResp.Data)
 	}
 
@@ -247,7 +259,7 @@ func TestLocalGatewayResponsesNativeAndDynamicHeaderStripping(t *testing.T) {
 	s.mu.Lock()
 	s.services[svcID] = &engineEntry{
 		state: EngineState{
-			ServiceID: svcID, State: "running", Endpoint: upstream.URL,
+			ServiceID: svcID, State: "running", Endpoint: upstream.URL, ContextSize: 32768,
 			ModelName: "qwen.gguf", ServedModel: "qwen3-8b", EngineName: "llama-cpp", StartedAt: now(),
 		},
 		stop: make(chan struct{}),

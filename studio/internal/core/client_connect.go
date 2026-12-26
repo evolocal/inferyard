@@ -82,7 +82,8 @@ func gatewayRoutesFromClientInfo(in []clientconnect.GatewayRoute) []GatewayRoute
 	for _, r := range in {
 		out = append(out, GatewayRoute{
 			ModelID: r.ModelID, UpstreamModel: r.UpstreamModel, DisplayName: r.DisplayName,
-			Scope: r.Scope, NodeID: r.NodeID, NodeName: r.NodeName, IsCurrent: r.IsCurrent,
+			Scope: r.Scope, NodeID: r.NodeID, NodeName: r.NodeName,
+			ContextWindow: r.ContextWindow, IsCurrent: r.IsCurrent,
 		})
 	}
 	return out
@@ -265,12 +266,24 @@ func (s *Service) ClientGatewayInfo() clientconnect.GatewayInfo {
 	for _, r := range gw.Routes {
 		routes = append(routes, clientconnect.GatewayRoute{
 			ModelID: r.ModelID, UpstreamModel: r.UpstreamModel, DisplayName: r.DisplayName,
-			Scope: r.Scope, NodeID: r.NodeID, NodeName: r.NodeName, IsCurrent: r.IsCurrent,
+			Scope: r.Scope, NodeID: r.NodeID, NodeName: r.NodeName,
+			ContextWindow: r.ContextWindow, AgentReady: cloneValPtr(r.AgentReady), AgentReason: r.AgentReason, IsCurrent: r.IsCurrent,
 		})
+	}
+	var ctxWindow int64
+	var agentReady *bool
+	var agentReason string
+	if gw.CurrentTarget != nil {
+		if gw.CurrentTarget.ContextWindow > 0 {
+			ctxWindow = gw.CurrentTarget.ContextWindow
+		}
+		agentReady = cloneValPtr(gw.CurrentTarget.AgentReady)
+		agentReason = gw.CurrentTarget.AgentReason
 	}
 	return clientconnect.GatewayInfo{
 		BaseURL: gw.BaseURL, Running: gw.Running, Error: strings.TrimSpace(gw.Error),
-		CurrentModel: cmp.Or(strings.TrimSpace(gw.CurrentModel), LocalGatewayCurrentModel), Routes: routes,
+		CurrentModel:  cmp.Or(strings.TrimSpace(gw.CurrentModel), LocalGatewayCurrentModel),
+		ContextWindow: ctxWindow, AgentReady: agentReady, AgentReason: agentReason, Routes: routes, IsInferYardGateway: true,
 	}
 }
 
@@ -440,6 +453,7 @@ func (s *Service) LaunchClient(ctx context.Context, clientID string, opts client
 		}
 	}
 
+	opts.Terminal = s.resolveClientLaunchTerminal(opts.Terminal)
 	launchCtx, cancel := context.WithTimeout(baseCtx, clientApplyTimeout)
 	defer cancel()
 	plan, err := clientconnect.PrepareLaunch(launchCtx, conn, gw, opts)

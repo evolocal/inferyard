@@ -105,7 +105,7 @@ func (*llamaCppDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
 	}
 	args = append(args, "-ngl", ngl, "-c", strconv.Itoa(req.ContextSize))
 	if req.Standalone {
-		args = append(args, "--metrics")
+		args = append(args, "-np", "1", "-fa", "on", "--cache-reuse", "256", "--jinja", "--metrics")
 	} else {
 		args = append(args, "-np", "1", "--metrics", "--no-context-shift")
 	}

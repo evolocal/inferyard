@@ -151,6 +151,9 @@ func (s *viewState) clientsPageView() {
 	centeredCanvas(layoutMaxWorkbench, func() {
 		vStack(g.Section, func() {
 			s.renderClientsModelGatewayBar(gw)
+			if r, ok := s.activeClientGatewayRoute(gw.Routes); ok {
+				s.renderAgentRouteWarningBar("clients-page-agent-warn", r)
+			}
 			if !gw.Running && trim(gw.Error) != "" {
 				compactNotice(design.StateWarning, trim(gw.Error))
 			}
@@ -232,10 +235,10 @@ func (s *viewState) renderClientsModelGatewayBar(gw core.GatewayStatus) {
 		design.MaterialCard,
 	)
 	bar.Children(func() {
-		ui.Row().Key("clients-model-bar-left").Style(svcGrow0, sy.MinWidth(220), sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
+		ui.Row().Key("clients-model-bar-left").Style(svcGrow0, sy.MinWidth(pick(len(routes) > 0, float32(320), float32(140))), sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
 			if len(routes) > 0 {
 				ui.Text(tr("services.clients.model.label")).Style(sy.FontSize(ty.Caption), sy.FontWeight(500), sy.TextColor(c.FgSecondary), svcNoShr, svc1L)
-				ui.Box().Style(sy.Grow(1), sy.MinWidth(180), sy.MaxWidth(360)).Children(func() {
+				ui.Box().Style(sy.Grow(1), sy.MinWidth(160), sy.MaxWidth(440)).Children(func() {
 					renderStudioSelect(studioSelectSpec[string]{
 						Key:       "clients-model-select",
 						Name:      tr("services.clients.model.label"),
@@ -244,17 +247,18 @@ func (s *viewState) renderClientsModelGatewayBar(gw core.GatewayStatus) {
 						MinPopupW: 240,
 					})
 				})
+				s.renderClientsBarAgentBadge(routes)
 				return
 			}
 			ui.Text(tr("services.clients.model.none_running")).Key("clients-no-model-label").Style(sy.FontSize(ty.Body), sy.TextColor(c.FgSecondary), svc1L)
 		})
-
+		s.renderClientsBarTerminalSelect()
 		ui.Row().Key("clients-gateway-bar-right").Style(svcNoShr, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
 			if gw.Running {
 				hostPort := cmp.Or(gatewayHostPort(gw.BaseURL), trim(gw.BaseURL))
 				dark := ui.Current().Theme().Dark
 				ui.Row().Style(
-					svcNoShr, sy.Align(sy.Center), sy.Gap(g.Tight),
+					svcNoShr, sy.Align(sy.Center), sy.Gap(g.Tight), sy.MinHeight(t.Control.MD),
 					sy.Padding(in.MicroY, in.ControlCompact, in.MicroY, in.NestedY),
 					sy.Radius(t.Radius.Control),
 					sy.Background(pick(dark, c.Elevated, c.Canvas)),

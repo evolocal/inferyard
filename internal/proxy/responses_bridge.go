@@ -50,10 +50,11 @@ func translateResponsesToChat(
 		"messages": messages,
 	}
 
-	if chatTools := translateResponsesTools(reqMap["tools"]); len(chatTools) > 0 {
+	chatTools := translateResponsesTools(reqMap["tools"])
+	if len(chatTools) > 0 {
 		chatReq["tools"] = chatTools
 	}
-	if tc, ok := translateResponsesToolChoice(reqMap["tool_choice"]); ok {
+	if tc, ok := translateResponsesToolChoiceForChat(reqMap["tools"], chatTools, reqMap["tool_choice"]); ok {
 		chatReq["tool_choice"] = tc
 	}
 	if v, exists := reqMap["parallel_tool_calls"]; exists && v != nil {
@@ -93,7 +94,7 @@ func appendResponsesInputItems(messages []any, historyPrefixLen int, items []any
 		role, _ := m["role"].(string)
 
 		switch {
-		case itemType == "reasoning":
+		case itemType == "reasoning" || itemType == "additional_tools":
 			continue
 
 		case itemType == "function_call":
@@ -309,10 +310,7 @@ func translateResponsesToolChoice(raw any) (any, bool) {
 				return map[string]any{"type": "function", "function": fn}, true
 			}
 			if name, ok := tc["name"].(string); ok && name != "" {
-				return map[string]any{
-					"type":     "function",
-					"function": map[string]any{"name": name},
-				}, true
+				return map[string]any{"type": "function", "function": map[string]any{"name": name}}, true
 			}
 		}
 		if typ == "auto" || typ == "none" || typ == "required" {

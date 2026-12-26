@@ -392,6 +392,7 @@ func (s *Service) stopEngineLocked(e *engineEntry) {
 	}
 }
 func (s *Service) publishEngineLocked(e *engineEntry) {
+	s.invalidateGatewayBridgeForEngineLocked(e)
 	s.pub("engine.state", map[string]any{"engine": clone(e.state)})
 	if e.state.ServiceID != "" || normalizeEngineOrigin(e.state.Origin) == EngineOriginStandalone {
 		s.publishServicesStateLocked()
@@ -1302,7 +1303,7 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 	}
 	probeCtx, cancelProbe := context.WithCancel(context.Background())
 	var waitCh chan error
-	var probeCh chan supervisor.HealthProbeResult
+	var probeCh chan engineProbeOutcome
 	var treeTicker *time.Ticker
 	var treeCh <-chan time.Time
 	startedAt := time.Now()
@@ -1310,7 +1311,7 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 	probeInterval, treeInterval := pick(e.adopted, cmp.Or(s.adoptPollInterval, defaultAdoptPollInterval), engineInitialProbeInterval), 2*time.Second
 	ticker := time.NewTicker(probeInterval)
 	if !e.adopted {
-		waitCh, probeCh, treeTicker = make(chan error, 1), make(chan supervisor.HealthProbeResult, 1), time.NewTicker(treeInterval)
+		waitCh, probeCh, treeTicker = make(chan error, 1), make(chan engineProbeOutcome, 1), time.NewTicker(treeInterval)
 		treeCh = treeTicker.C
 		go func() { waitCh <- e.cmd.Wait() }()
 	}
@@ -1337,10 +1338,11 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 		probeInFlight = true
 		fb := useModelsFallback
 		go func() {
-			probeCh <- supervisor.ProbeHealth(probeCtx, health, supervisor.HealthProbeOptions{Endpoint: endpoint, Family: fam, AllowModelsFallback: local, UseModelsFallback: fb, RequireMLXVLM: vlm})
+			probeCh <- probeEngineHealthWithMetadata(probeCtx, health, supervisor.HealthProbeOptions{Endpoint: endpoint, Family: fam, AllowModelsFallback: local, UseModelsFallback: fb, RequireMLXVLM: vlm})
 		}()
 	}
-	handleProbe := func(res supervisor.HealthProbeResult) bool {
+	handleProbe := func(outcome engineProbeOutcome) bool {
+		res := outcome.health
 		useModelsFallback = useModelsFallback || res.UseModelsFallback
 		var state, logPath, serviceID, engineName string
 		var timedOut, activeRuns bool
@@ -1357,7 +1359,8 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 				timedOut = true
 				s.stopEngineLocked(e)
 			case res.Ready:
-				e.wasHealthy, e.state.State, e.state.ServedModel, activeRuns = true, "running", cmp.Or(res.ServedModel, e.state.ServedModel), s.runsActiveLocked()
+				e.wasHealthy, e.state.State, activeRuns = true, "running", s.runsActiveLocked()
+				applyObservedEngineState(&e.state, outcome.servedModel, outcome.contextWindow)
 				s.publishEngineLocked(e)
 			}
 		})
@@ -1488,7 +1491,7 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 				launchProbe(local, fam, vlm)
 			case ep == "":
 				s.maybeSampleRuntimeMemory(e, &lastMemSample, false)
-			case handleProbe(supervisor.ProbeHealth(context.Background(), health, supervisor.HealthProbeOptions{Endpoint: ep, Family: fam, AllowModelsFallback: local, RequireMLXVLM: vlm})):
+			case handleProbe(probeEngineHealthWithMetadata(context.Background(), health, supervisor.HealthProbeOptions{Endpoint: ep, Family: fam, AllowModelsFallback: local, RequireMLXVLM: vlm})):
 				return
 			}
 		}
@@ -1537,36 +1540,6 @@ func sanitizeSlugPart(raw string, limit int) string {
 		}
 	}
 	return cmp.Or(strings.Trim(b.String(), "-"), "item")
-}
-func defaultServedModelForFamily(family, modelPath string, args []string) string {
-	if served := extractServedModelFromArgs(args); served != "" {
-		return served
-	}
-	switch strings.TrimSpace(family) {
-	case "mlx-lm":
-		return pickStr(engines.MLXArgsUseVLMServer(args), strings.TrimSpace(modelPath), "default_model")
-	case "omlx":
-		dir := ""
-		scanArgFlags(args, func(k, v string, ok bool) {
-			if ok && k == "--model-dir" {
-				dir = cmp.Or(strings.TrimSpace(v), dir)
-			}
-		})
-		baseOf := func(raw string) string {
-			b := filepath.Base(strings.TrimRight(strings.TrimSpace(raw), "/\\"))
-			return pickStr(slices.Contains([]string{"", ".", "..", "/", `\`, string(filepath.Separator)}, b), "", b)
-		}
-		return cmp.Or(baseOf(dir), baseOf(modelPath))
-	case "splash":
-		modelID := ""
-		scanArgFlags(args, func(k, v string, ok bool) {
-			if ok && k == "--model" {
-				modelID = cmp.Or(strings.TrimSpace(v), modelID)
-			}
-		})
-		return modelID
-	}
-	return ""
 }
 func (s *Service) StartStandalone(ctx context.Context, req StandaloneStartRequest) (EngineState, *ApiError) {
 	st, _, err := s.startStandalone(ctx, req, "")

@@ -66,13 +66,27 @@ func (*mlxLMDriver) Protocol() ProtocolSpec {
 
 func (*mlxLMDriver) DefaultLaunchEnv() map[string]string { return offlineHubEnv() }
 
+func StandaloneMLXMaxTokens(ctxSize int) int {
+	if ctxSize <= 0 {
+		return 8192
+	}
+	target := max(4096, min(16384, ctxSize/4))
+	if ctxSize < target {
+		return ctxSize
+	}
+	return target
+}
+
 func (*mlxLMDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
 	if req.Standalone {
 		mod := "mlx_lm.server"
 		if req.UseMLXVLM {
 			mod = "mlx_vlm.server"
 		}
-		args := []string{"-m", mod, "--model", req.ModelPath}
+		args := []string{"-m", mod, "--model", req.ModelPath, "--max-tokens", strconv.Itoa(StandaloneMLXMaxTokens(req.ContextSize))}
+		if !req.UseMLXVLM {
+			args = append(args, "--temp", "0.6")
+		}
 		return append(args, req.NetworkArgs...), nil
 	}
 	if strings.TrimSpace(req.ServerScriptPath) == "" {

@@ -15,6 +15,7 @@ var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 type ClientLaunchSpec struct {
 	Args        []string          `json:"args,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
+	UnsetEnv    []string          `json:"unset_env,omitempty"`
 	Interactive bool              `json:"interactive,omitempty"`
 }
 
@@ -27,6 +28,11 @@ func validateLaunchSpec(clientID string, spec *ClientLaunchSpec) error {
 			return fmt.Errorf("client spec %q: invalid launch.env key %q", clientID, k)
 		}
 	}
+	for _, k := range spec.UnsetEnv {
+		if !envKeyPattern.MatchString(k) {
+			return fmt.Errorf("client spec %q: invalid launch.unset_env key %q", clientID, k)
+		}
+	}
 	return nil
 }
 
@@ -37,6 +43,7 @@ func cloneLaunchSpec(spec *ClientLaunchSpec) *ClientLaunchSpec {
 	cloned := *spec
 	cloned.Args = slices.Clone(spec.Args)
 	cloned.Env = maps.Clone(spec.Env)
+	cloned.UnsetEnv = slices.Clone(spec.UnsetEnv)
 	return &cloned
 }
 
@@ -85,8 +92,10 @@ func (c *DeclarativeConnector) PrepareLaunch(_ context.Context, gw GatewayInfo, 
 		Binary:      strings.TrimSpace(binPath),
 		Args:        args,
 		Env:         env,
+		UnsetEnv:    slices.Clone(c.spec.Launch.UnsetEnv),
 		WorkDir:     strings.TrimSpace(opts.WorkDir),
 		Interactive: c.spec.Launch.Interactive,
+		Terminal:    NormalizeTerminalID(opts.Terminal),
 		ConfigPath:  cfgPath,
 		Model:       vars.CurrentModel,
 		GatewayURL:  vars.GatewayBaseURL,

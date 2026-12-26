@@ -32,10 +32,13 @@ type terminalLaunchDeps struct {
 	goos        string
 	userHomeDir func() (string, error)
 	tempDir     func() string
+	stat        func(string) (os.FileInfo, error)
 	lookPath    func(string) (string, error)
 	now         func() time.Time
+	sleep       func(time.Duration)
 	environ     func() []string
 	runCmd      func(name string, args []string, env []string, dir string) error
+	runCmdOut   func(name string, args []string, env []string, dir string) ([]byte, error)
 	startCmd    func(name string, args []string, env []string, dir string) error
 }
 
@@ -55,10 +58,13 @@ func defaultTerminalLaunchDeps() terminalLaunchDeps {
 		goos:        runtime.GOOS,
 		userHomeDir: os.UserHomeDir,
 		tempDir:     os.TempDir,
+		stat:        os.Stat,
 		lookPath:    exec.LookPath,
 		now:         time.Now,
+		sleep:       time.Sleep,
 		environ:     os.Environ,
 		runCmd:      func(n string, a, e []string, d string) error { return makeExecCmd(n, a, e, d).Run() },
+		runCmdOut:   func(n string, a, e []string, d string) ([]byte, error) { return makeExecCmd(n, a, e, d).Output() },
 		startCmd: func(n string, a, e []string, d string) error {
 			cmd := makeExecCmd(n, a, e, d)
 			if err := cmd.Start(); err != nil {
@@ -85,16 +91,21 @@ func launchInTerminalWithDeps(plan LaunchPlan, deps terminalLaunchDeps) error {
 			return fmt.Errorf("clientconnect: invalid launch env key %q", k)
 		}
 	}
+	for _, k := range plan.UnsetEnv {
+		if !envKeyPattern.MatchString(k) {
+			return fmt.Errorf("clientconnect: invalid launch unset_env key %q", k)
+		}
+	}
 
 	goos := cmp.Or(strings.TrimSpace(deps.goos), runtime.GOOS)
 	if !plan.Interactive {
 		var env []string
-		if len(plan.Env) > 0 {
+		if len(plan.Env) > 0 || len(plan.UnsetEnv) > 0 {
 			var base []string
 			if deps.environ != nil {
 				base = deps.environ()
 			}
-			env = mergeProcessEnv(base, plan.Env, goos)
+			env = mergeProcessEnv(base, plan.UnsetEnv, plan.Env, goos)
 		}
 		if baseBinaryName(plan.Binary, goos) == "open" {
 			return deps.runCmd(plan.Binary, plan.Args, env, strings.TrimSpace(plan.WorkDir))
@@ -118,9 +129,9 @@ func launchInTerminalWithDeps(plan LaunchPlan, deps terminalLaunchDeps) error {
 		if err != nil {
 			return err
 		}
-		if err := deps.runCmd("open", []string{scriptPath}, nil, ""); err != nil {
+		if err := launchDarwinTerminal(plan, scriptPath, deps); err != nil {
 			_ = os.Remove(scriptPath)
-			return fmt.Errorf("clientconnect: open macOS Terminal script: %w", err)
+			return err
 		}
 		return nil
 
@@ -130,7 +141,7 @@ func launchInTerminalWithDeps(plan LaunchPlan, deps terminalLaunchDeps) error {
 		if err != nil {
 			return err
 		}
-		termBin, termArgs, err := resolveLinuxTerminal(deps.lookPath, scriptPath)
+		termBin, termArgs, err := resolveLinuxTerminal(deps.lookPath, plan.Terminal, scriptPath)
 		if err != nil {
 			_ = os.Remove(scriptPath)
 			return err
@@ -147,7 +158,11 @@ func launchInTerminalWithDeps(plan LaunchPlan, deps terminalLaunchDeps) error {
 		if err != nil {
 			return err
 		}
-		termBin, termArgs := resolveWindowsTerminal(deps.lookPath, scriptPath)
+		termBin, termArgs, err := resolveWindowsTerminal(deps.lookPath, plan.Terminal, scriptPath)
+		if err != nil {
+			_ = os.Remove(scriptPath)
+			return err
+		}
 		if err := deps.startCmd(termBin, termArgs, nil, strings.TrimSpace(plan.WorkDir)); err != nil {
 			_ = os.Remove(scriptPath)
 			return fmt.Errorf("clientconnect: start Windows terminal %q: %w", termBin, err)
@@ -240,6 +255,9 @@ func buildPOSIXLaunchScript(plan LaunchPlan) string {
 	if binDir := parentDirForOS(plan.Binary, "unix"); binDir != "" {
 		fmt.Fprintf(&b, "export PATH=%s:\"$PATH\"\n", ShellQuote(binDir))
 	}
+	for _, k := range slices.Compact(slices.Sorted(slices.Values(plan.UnsetEnv))) {
+		fmt.Fprintf(&b, "unset %s\n", k)
+	}
 	for _, k := range slices.Sorted(maps.Keys(plan.Env)) {
 		fmt.Fprintf(&b, "export %s=%s\n", k, ShellQuote(plan.Env[k]))
 	}
@@ -268,6 +286,9 @@ func buildWindowsLaunchScript(plan LaunchPlan) string {
 
 	if binDir := parentDirForOS(plan.Binary, "windows"); binDir != "" {
 		fmt.Fprintf(&b, "set PATH=%s;%%PATH%%\r\n", windowsCmdEscapeValue(binDir))
+	}
+	for _, k := range slices.Compact(slices.Sorted(slices.Values(plan.UnsetEnv))) {
+		fmt.Fprintf(&b, "set %s=\r\n", k)
 	}
 	for _, k := range slices.Sorted(maps.Keys(plan.Env)) {
 		fmt.Fprintf(&b, "set %s=%s\r\n", k, windowsCmdEscapeValue(plan.Env[k]))
@@ -303,49 +324,6 @@ func formatLaunchBanner(plan LaunchPlan) string {
 		return "InferYard -> " + name
 	}
 	return fmt.Sprintf("InferYard -> %s (%s)", name, strings.Join(details, ", "))
-}
-
-type linuxTerminalSpec struct {
-	name string
-	args func(scriptPath string) []string
-}
-
-var linuxTerminalCandidates = []linuxTerminalSpec{
-	{name: "x-terminal-emulator", args: func(s string) []string { return []string{"-e", s} }},
-	{name: "gnome-terminal", args: func(s string) []string { return []string{"--", s} }},
-	{name: "konsole", args: func(s string) []string { return []string{"-e", s} }},
-	{name: "kitty", args: func(s string) []string { return []string{"--", s} }},
-	{name: "alacritty", args: func(s string) []string { return []string{"-e", s} }},
-	{name: "wezterm", args: func(s string) []string { return []string{"start", "--", s} }},
-	{name: "xterm", args: func(s string) []string { return []string{"-e", s} }},
-}
-
-func resolveLinuxTerminal(lookPath func(string) (string, error), scriptPath string) (string, []string, error) {
-	if lookPath == nil {
-		lookPath = exec.LookPath
-	}
-	tried := make([]string, 0, len(linuxTerminalCandidates))
-	for _, cand := range linuxTerminalCandidates {
-		tried = append(tried, cand.name)
-		if p, err := lookPath(cand.name); err == nil && strings.TrimSpace(p) != "" {
-			return strings.TrimSpace(p), cand.args(scriptPath), nil
-		}
-	}
-	return "", nil, fmt.Errorf("clientconnect: no supported Linux terminal emulator found on PATH (tried: %s)", strings.Join(tried, ", "))
-}
-
-func resolveWindowsTerminal(lookPath func(string) (string, error), scriptPath string) (string, []string) {
-	if lookPath == nil {
-		lookPath = exec.LookPath
-	}
-	if p, err := lookPath("wt.exe"); err == nil && strings.TrimSpace(p) != "" {
-		return strings.TrimSpace(p), []string{"cmd.exe", "/k", scriptPath}
-	}
-	cmdBin := "cmd.exe"
-	if p, err := lookPath("cmd.exe"); err == nil && strings.TrimSpace(p) != "" {
-		cmdBin = strings.TrimSpace(p)
-	}
-	return cmdBin, []string{"/c", "start", "", "cmd.exe", "/k", scriptPath}
 }
 
 func parentDirForOS(bin, goos string) string {
@@ -384,19 +362,22 @@ func baseBinaryName(bin, goos string) string {
 	return b
 }
 
-func mergeProcessEnv(base []string, overrides map[string]string, goos string) []string {
-	out := slices.Clone(base)
+func mergeProcessEnv(base, unset []string, overrides map[string]string, goos string) []string {
+	sameKey := func(a, b string) bool {
+		return (goos == "windows" && strings.EqualFold(a, b)) || a == b
+	}
+	out := make([]string, 0, len(base)+len(overrides))
+	for _, cur := range base {
+		if curKey, _, ok := strings.Cut(cur, "="); ok && slices.ContainsFunc(unset, func(u string) bool { return sameKey(curKey, u) }) {
+			continue
+		}
+		out = append(out, cur)
+	}
 	for _, k := range slices.Sorted(maps.Keys(overrides)) {
 		entry := k + "=" + overrides[k]
 		idx := slices.IndexFunc(out, func(cur string) bool {
 			curKey, _, ok := strings.Cut(cur, "=")
-			if !ok {
-				return false
-			}
-			if goos == "windows" {
-				return strings.EqualFold(curKey, k)
-			}
-			return curKey == k
+			return ok && sameKey(curKey, k)
 		})
 		if idx >= 0 {
 			out[idx] = entry
