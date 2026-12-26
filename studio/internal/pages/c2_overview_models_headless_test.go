@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -286,5 +287,124 @@ func TestC2Models400pxGridQuantAndEnginesWideTwoCol(t *testing.T) {
 		}, 420, 100)
 		defer ttOver.Close()
 		requireTexts(t, ttOver, tr("common.memory_status.exceeds_hardware_budget"))
+	})
+}
+
+func TestVisualGridRowHeightAndBaselineParity(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+
+	t.Run("engines_2x2_mixed_update_badges_equal_card_heights_and_baselines", func(t *testing.T) {
+		engs := []core.EngineAsset{
+			{Name: "llama-cpp-b12368", Family: "llama-cpp", Distribution: "prismml", Backend: "metal", Version: "b12368", Path: "/engines/llama-1"},
+			{Name: "llama-cpp-b12300", Family: "llama-cpp", Distribution: "prismml", Backend: "metal", Version: "b12300", Path: "/engines/llama-2"},
+			{Name: "mlx-lm-0.32.2", Family: "mlx-lm", Backend: "metal", Version: "0.32.2", Path: "/engines/mlx-1"},
+			{Name: "mlx-lm-0.31.0", Family: "mlx-lm", Backend: "metal", Version: "0.31.0", Path: "/engines/mlx-2"},
+			{Name: "omlx-0.8.7", Family: "omlx", Backend: "metal", Version: "0.8.7", Path: "/engines/omlx-1"},
+			{Name: "omlx-0.8.5", Family: "omlx", Backend: "metal", Version: "0.8.5", Path: "/engines/omlx-2"},
+			{Name: "vllm-0.35.0", Family: "vllm", Backend: "metal", Version: "0.35.0", Path: "/engines/vllm-1"},
+		}
+		for _, sz := range [][2]int{{1400, 900}, {1740, 1100}} {
+			s := newLOCA24TestState("engines", engs, nil, c2Snap64G22Free)
+			s.device.Snapshot = json.RawMessage(c2Snap64G22Free)
+			s.engineUpdates = map[string]core.EngineUpdateInfo{
+				"llama-cpp-b12368": {Family: "llama-cpp", HasUpdate: true, LatestVersion: "b12397"},
+				"omlx-0.8.7":       {Family: "omlx", HasUpdate: true, LatestVersion: "0.8.9"},
+			}
+			tt := renderThemed(s.view, sz[0], sz[1])
+			cLlama := requireRole(t, tt, ui.RoleGroup, "llama.cpp").Bounds
+			cMlx := requireRole(t, tt, ui.RoleGroup, "mlx-lm").Bounds
+			cOmlx := requireRole(t, tt, ui.RoleGroup, "oMLX").Bounds
+			cVllm := requireRole(t, tt, ui.RoleGroup, "vLLM").Bounds
+
+			t2Assert(t, math.Abs(float64(cLlama.W-cMlx.W)) <= 1 && math.Abs(float64(cLlama.H-cMlx.H)) <= 1 && math.Abs(float64(cLlama.Y-cMlx.Y)) <= 1,
+				"width=%d row1 engines must match size/Y: llama=%+v mlx=%+v", sz[0], cLlama, cMlx)
+			t2Assert(t, math.Abs(float64(cOmlx.W-cVllm.W)) <= 1 && math.Abs(float64(cOmlx.H-cVllm.H)) <= 1 && math.Abs(float64(cOmlx.Y-cVllm.Y)) <= 1,
+				"width=%d row2 engines must match size/Y: omlx=%+v vllm=%+v", sz[0], cOmlx, cVllm)
+
+			leftGap := cOmlx.Y - (cLlama.Y + cLlama.H)
+			rightGap := cVllm.Y - (cMlx.Y + cMlx.H)
+			t2Assert(t, math.Abs(float64(leftGap-rightGap)) <= 1,
+				"width=%d row gaps must match: left=%.1f right=%.1f", sz[0], leftGap, rightGap)
+
+			bLlama := requireRole(t, tt, ui.RoleButton, trf("models.engine.action.supported_models_label", "name", "llama.cpp")).Bounds
+			bMlx := requireRole(t, tt, ui.RoleButton, trf("models.engine.action.supported_models_label", "name", "mlx-lm")).Bounds
+			bOmlx := requireRole(t, tt, ui.RoleButton, trf("models.engine.action.supported_models_label", "name", "oMLX")).Bounds
+			bVllm := requireRole(t, tt, ui.RoleButton, trf("models.engine.action.supported_models_label", "name", "vLLM")).Bounds
+			t2Assert(t, math.Abs(float64(bLlama.Y-bMlx.Y)) <= 1,
+				"width=%d row1 action buttons must share baseline: llama=%+v mlx=%+v", sz[0], bLlama, bMlx)
+			t2Assert(t, math.Abs(float64(bOmlx.Y-bVllm.Y)) <= 1,
+				"width=%d row2 action buttons must share baseline: omlx=%+v vllm=%+v", sz[0], bOmlx, bVllm)
+
+			if sz[0] == 1400 {
+				clickMatchedRole(t, tt, ui.RoleButton, trf("models.engine.expand_versions_label", "name", "llama.cpp", "count", "2"), true)
+				settleMotion(tt)
+				expLlama := requireRole(t, tt, ui.RoleGroup, "llama.cpp").Bounds
+				expMlx := requireRole(t, tt, ui.RoleGroup, "mlx-lm").Bounds
+				expOmlx := requireRole(t, tt, ui.RoleGroup, "oMLX").Bounds
+				expVllm := requireRole(t, tt, ui.RoleGroup, "vLLM").Bounds
+				t2Assert(t, expLlama.H > expMlx.H+20, "expanded llama.cpp should stay taller than collapsed mlx-lm without stretching empty space: llama=%+v mlx=%+v", expLlama, expMlx)
+				t2Assert(t, math.Abs(float64(expOmlx.H-expVllm.H)) <= 1, "unexpanded row2 must remain equal height when row1 expands: omlx=%+v vllm=%+v", expOmlx, expVllm)
+			}
+			tt.Close()
+		}
+	})
+
+	t.Run("installed_models_3col_mixed_running_state_equal_card_heights", func(t *testing.T) {
+		eng := core.EngineAsset{Name: "llama.cpp · b13712", Family: "llama-cpp", Backend: "metal", Version: "b13712", Path: "/engines/llama"}
+		models := []core.ModelAsset{
+			{Name: "Demo-Dir-Model", Format: "directory", Available: true, SizeBytes: ptr(int64(111)), ContextLength: ptr(int64(8192)), Path: "/models/Demo-Dir-Model"},
+			{Name: "Demo-LongCtx-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(239)), ContextLength: ptr(int64(262144)), Path: "/models/Demo-LongCtx-Q4_K_M.gguf"},
+			{Name: "Demo-Small-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(237)), ContextLength: ptr(int64(8192)), Path: "/models/Demo-Small-Q4_K_M.gguf"},
+		}
+		s := newLOCA24TestState("models", []core.EngineAsset{eng}, models, c2Snap64G22Free)
+		s.managedServices = []core.EngineState{runningStandaloneSvc("svc-long", models[1].Name, eng.Name, "llama-cpp", 8192, 48857)}
+		s.markModelsTabManual(modelsTabInstalled)
+
+		tt := renderThemed(s.view, 1740, 1100)
+		defer tt.Close()
+
+		c0 := requireRole(t, tt, ui.RoleGroup, models[0].Name).Bounds
+		c1 := requireRole(t, tt, ui.RoleGroup, models[1].Name).Bounds
+		c2 := requireRole(t, tt, ui.RoleGroup, models[2].Name).Bounds
+		t2Assert(t, math.Abs(float64(c0.W-c1.W)) <= 1 && math.Abs(float64(c0.W-c2.W)) <= 1, "3-col model cards must share width: %+v %+v %+v", c0, c1, c2)
+		t2Assert(t, math.Abs(float64(c0.H-c1.H)) <= 1 && math.Abs(float64(c0.H-c2.H)) <= 1 && math.Abs(float64(c0.Y-c1.Y)) <= 1 && math.Abs(float64(c0.Y-c2.Y)) <= 1,
+			"3-col model cards must share height and top Y: %+v %+v %+v", c0, c1, c2)
+	})
+
+	t.Run("output_reference_side_by_side_equal_heights", func(t *testing.T) {
+		tt := renderThemed(func() {
+			withContainerWidthHint(820, func() {
+				renderOutputReferenceSideBySide(
+					"geom-diff-test",
+					"line 1\nline 2\nline 3\nline 4\nline 5\nline 6",
+					"short expected",
+					true,
+					design.StateDanger,
+					nil, nil,
+				)
+			})
+		}, 840, 400)
+		defer tt.Close()
+		rResp := requireRole(t, tt, ui.RoleGroup, tr("detail.case_drawer.response_title")).Bounds
+		rExp := requireRole(t, tt, ui.RoleGroup, tr("detail.case_drawer.expected_title")).Bounds
+		t2Assert(t, math.Abs(float64(rResp.H-rExp.H)) <= 1 && math.Abs(float64(rResp.Y-rExp.Y)) <= 1,
+			"side-by-side response and reference cards must share height/Y: resp=%+v exp=%+v", rResp, rExp)
+	})
+
+	t.Run("new_task_unselected_engine_and_disabled_model_pickers_equal_height", func(t *testing.T) {
+		eng := core.EngineAsset{Name: "llama.cpp · b13712", Family: "llama-cpp", Backend: "metal", Version: "b13712", Path: "/engines/llama"}
+		s := newLOCA24TestState("benchmarks", []core.EngineAsset{eng}, nil, c2Snap64G22Free)
+		s.engine, s.model = "", ""
+		tt := renderThemed(func() {
+			withContainerWidthHint(1100, func() {
+				_, _, _, _ = s.renderCandidateEngineModelPicker()
+			})
+		}, 1200, 400)
+		defer tt.Close()
+
+		engPop := requireRole(t, tt, ui.RolePopUpButton, tr("common.engine")).Bounds
+		mdlPop := requireRole(t, tt, ui.RolePopUpButton, tr("dashboard.candidate.model")).Bounds
+		t2Assert(t, math.Abs(float64(engPop.H-mdlPop.H)) <= 1 && math.Abs(float64(engPop.Y-mdlPop.Y)) <= 1,
+			"unselected engine and disabled model pickers must share height/Y: eng=%+v mdl=%+v", engPop, mdlPop)
 	})
 }

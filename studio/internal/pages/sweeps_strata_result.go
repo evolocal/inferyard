@@ -272,34 +272,42 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 			renderStrataAnswerClassBadge(res.AnswerClass)
 		}).Style(s.Padding(in.NestedX, in.Surface))
 		cardDivider()
-		vStack(rel.Group, func() {
-			if desc := strataAnswerClassDesc(res.AnswerClass, res.AnswerNotice); desc != "" {
-				secondaryCaption(desc)
-			}
-			renderStrataOverlayChipsOn(&res.Overlay, true)
-			if job.Error != "" {
-				compactNotice(swpSD, trf("sweep.strata.result.benchmark_failed", "error", humanizeStrataErr(job.Error)))
-			}
-			if job.Metrics != nil {
-				pass := summarizeSweepPassRate(job.Metrics)
-				spVal := formatSweepSpeed(job.Metrics, core.SweepSpeedDecode)
-				if spVal == "—" {
-					spVal = formatSweepSpeed(job.Metrics, core.SweepSpeedOutput)
+		vStack(0, func() {
+			vStack(rel.Group, func() {
+				if desc := strataAnswerClassDesc(res.AnswerClass, res.AnswerNotice); desc != "" {
+					secondaryCaption(desc)
 				}
-				memVal := formatSweepPeakMemory(job.Metrics)
-				factGridWell([]factGridItem{
-					{Label: tr("common.metric.pass_rate"), Value: pick(pass.counts != "", pass.primary+" ("+pass.counts+")", pass.primary), Monospace: true},
-					{Label: tr("common.metric.decode_speed"), Value: spVal, Monospace: true},
-					{Label: tr("sweep.table.col.peak_memory"), Value: memVal, Monospace: true},
-				}, factGridOptions{MaxCols: 3, MinColWidth: 140})
-			}
-			if job.RunPath != "" {
-				v.renderStrataTuneCommunityShare(job)
-				cardDivider()
-			}
-			swpConfirmBanner("strata-bench-confirm", st.confirmForBench && len(st.confirmServices) > 0, st.confirmServices, "sweep.confirm.stop_and_start", false,
-				v.withNotify(func() { st.confirmServices, st.confirmForBench = nil, false }),
-				v.withNotify(func() { v.benchmarkStrataAutoTune(job.ID, true) }))
+				renderStrataOverlayChipsOn(&res.Overlay, true)
+				if job.Error != "" {
+					compactNotice(swpSD, trf("sweep.strata.result.benchmark_failed", "error", humanizeStrataErr(job.Error)))
+				}
+				if job.Metrics != nil {
+					pass := summarizeSweepPassRate(job.Metrics)
+					spVal := formatSweepSpeed(job.Metrics, core.SweepSpeedDecode)
+					if spVal == "—" {
+						spVal = formatSweepSpeed(job.Metrics, core.SweepSpeedOutput)
+					}
+					memVal := formatSweepPeakMemory(job.Metrics)
+					factGridWell([]factGridItem{
+						{Label: tr("common.metric.pass_rate"), Value: pick(pass.counts != "", pass.primary+" ("+pass.counts+")", pass.primary), Monospace: true},
+						{Label: tr("common.metric.decode_speed"), Value: spVal, Monospace: true},
+						{Label: tr("sweep.table.col.peak_memory"), Value: memVal, Monospace: true},
+					}, factGridOptions{MaxCols: 3, MinColWidth: 140})
+				}
+				if job.RunPath != "" {
+					v.renderStrataTuneCommunityShare(job)
+					cardDivider()
+				}
+			})
+			collapseRevealPadded("strata-bench-confirm", st.confirmForBench && len(st.confirmServices) > 0, collapseSpacing{Top: rel.Group}, func() {
+				a1 := func() { outlineButton(tr("common.cancel")).OnClick(v.withNotify(func() { st.confirmServices, st.confirmForBench = nil, false })) }
+				a2 := func() { primaryButton(tr("sweep.confirm.stop_and_start")).OnClick(v.withNotify(func() { v.benchmarkStrataAutoTune(job.ID, true) })) }
+				noticeBanner(noticeBannerOptions{
+					Key: "strata-bench-confirm-notice", Kind: swpSW, Size: bannerCompact, NoTransition: true,
+					Message: trf("sweep.confirm.services", "services", strings.Join(st.confirmServices, ", ")),
+					Actions: swpDo(a1, a2),
+				})
+			})
 			launchRole := pick(st.saveOpen || (st.confirmForBench && len(st.confirmServices) > 0), labeledActionSecondary, labeledActionPrimary)
 			hWrap(rel.Tight, func() {
 				if job.ReportPath != "" {
@@ -316,8 +324,8 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 					st.saveConfirmOW, st.saveError = false, ""
 				}))
 				tactileLabeledButton(launchRole, remixicon.Play, tr("sweep.strata.action.launch")).Key("strata-res-launch-btn").OnClick(v.withNotify(func() { v.launchFromStrataTuneJob(job) }))
-			}).Style(s.Justify(s.End))
-			swpRev("strata-save-preset-wrap", st.saveOpen, func() {
+			}).Style(s.Justify(s.End), s.PaddingTop(rel.Group))
+			collapseRevealPadded("strata-save-preset-wrap", st.saveOpen, collapseSpacing{Top: rel.Group}, func() {
 				cardDivider()
 				swpCol("strata-save-preset-box", func() {
 					draftSig := bindSignal(&st.saveNameDraft, false, func(string) { st.saveConfirmOW, st.saveError = false, "" })

@@ -114,6 +114,10 @@ func isASCIIOnly(v string) bool {
 }
 
 func renderRuleChecksPanel(key string, checks []core.RuleCheck, showLegacyFallback bool) {
+	renderRuleChecksPanelBounded(key, checks, showLegacyFallback, 0)
+}
+
+func renderRuleChecksPanelBounded(key string, checks []core.RuleCheck, showLegacyFallback bool, maxListH float32) {
 	t := design.TokensOf()
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 	if len(checks) == 0 {
@@ -131,58 +135,68 @@ func renderRuleChecksPanel(key string, checks []core.RuleCheck, showLegacyFallba
 	allPassed := passed == len(checks)
 	sumKind := pick(allPassed, design.StateSuccess, design.StateDanger)
 
+	rowsFn := func() {
+		for i, chk := range checks {
+			if i > 0 {
+				cardDivider()
+			}
+			rowKind := pick(chk.Passed, design.StateSuccess, design.StateDanger)
+			rowScale := design.StateScale(rowKind)
+			mark := pick(chk.Passed, "✓", "✗")
+			ruleLabel := localizeRuleCheckLabel(chk.Rule, chk.Label)
+			statusLabel := tr(pick(chk.Passed, "detail.rules.pass", "detail.rules.fail"))
+
+			ui.Row().Key(fmt.Sprintf("%s-item-%d", cmp.Or(key, "rc"), i)).Style(
+				fillMin0, s.Align(s.Start), s.Gap(g.Tight), s.Padding(in.NestedY, in.NestedX),
+			).Children(func() {
+				centeredSlot(18, 18, func() {
+					txtOf(mark, ty.Caption, rowScale.Fg, s.FontWeight(700), s.SingleLine(true))
+				}).Style(
+					s.Radius(t.Radius.Full),
+					s.Background(pick(currentPreferences().HighContrast, c.Surface, rowScale.SubtleBg)),
+					border1(rowScale.Border),
+				)
+				ui.Column().Style(growMin0, s.Gap(g.Atomic)).Children(func() {
+					hWrapCenter(g.Tight, func() {
+						bodyTxt(ruleLabel, c.FgPrimary, s.FontWeight(600), s.Pretty(true), s.MinWidth(0))
+						smBadge(statusLabel, rowKind, badgeSoft)
+						emitIf(chk.Rule != "" && !strings.EqualFold(strings.TrimSpace(chk.Rule), ruleLabel), func() {
+							smBadge(chk.Rule, design.StateNeutral, badgeOutline)
+						})
+					}).Style(fillMin0)
+					expVal, actVal := strings.TrimSpace(chk.Expected), strings.TrimSpace(chk.Actual)
+					emitIf(expVal != "" || actVal != "", func() {
+						hWrapCenter(g.Tight, func() {
+							emitIf(expVal != "", func() {
+								renderRuleCheckDiffChip(tr("detail.rules.expected"), expVal, design.StateNeutral)
+							})
+							emitIf(actVal != "", func() {
+								renderRuleCheckDiffChip(tr("detail.rules.actual"), actVal, rowKind)
+							})
+						}).Style(fillMin0)
+					})
+					if msg := strings.TrimSpace(chk.Message); msg != "" {
+						msgFg := pick(chk.Passed, c.FgSecondary, rowScale.Fg)
+						prettyText(msg).Style(s.FontSize(ty.Caption), s.TextColor(msgFg)).Selectable()
+					}
+				})
+			})
+		}
+	}
+
 	keyCol(cmp.Or(key, "rule-checks-panel"), g.Tight, func() {
 		hWrapCenter(g.Tight, func() {
 			txtOf(tr("detail.rules.title"), ty.Caption, c.FgSecondary, s.FontWeight(700), s.SingleLine(true))
 			smBadge(trf("detail.rules.summary", "passed", passed, "total", len(checks)), sumKind, badgeSoft)
 		})
 		design.ApplyMaterial(ui.Column().Style(fillMin0, s.Gap(0), s.Overflow(s.Clip)), design.MaterialSunken).Children(func() {
-			for i, chk := range checks {
-				if i > 0 {
-					cardDivider()
-				}
-				rowKind := pick(chk.Passed, design.StateSuccess, design.StateDanger)
-				rowScale := design.StateScale(rowKind)
-				mark := pick(chk.Passed, "✓", "✗")
-				ruleLabel := localizeRuleCheckLabel(chk.Rule, chk.Label)
-				statusLabel := tr(pick(chk.Passed, "detail.rules.pass", "detail.rules.fail"))
-
-				ui.Row().Key(fmt.Sprintf("%s-item-%d", cmp.Or(key, "rc"), i)).Style(
-					fillMin0, s.Align(s.Start), s.Gap(g.Tight), s.Padding(in.NestedY, in.NestedX),
-				).Children(func() {
-					centeredSlot(18, 18, func() {
-						txtOf(mark, ty.Caption, rowScale.Fg, s.FontWeight(700), s.SingleLine(true))
-					}).Style(
-						s.Radius(t.Radius.Full),
-						s.Background(pick(currentPreferences().HighContrast, c.Surface, rowScale.SubtleBg)),
-						border1(rowScale.Border),
-					)
-					ui.Column().Style(growMin0, s.Gap(g.Atomic)).Children(func() {
-						hWrapCenter(g.Tight, func() {
-							bodyTxt(ruleLabel, c.FgPrimary, s.FontWeight(600), s.Pretty(true), s.MinWidth(0))
-							smBadge(statusLabel, rowKind, badgeSoft)
-							emitIf(chk.Rule != "" && !strings.EqualFold(strings.TrimSpace(chk.Rule), ruleLabel), func() {
-								smBadge(chk.Rule, design.StateNeutral, badgeOutline)
-							})
-						}).Style(fillMin0)
-						expVal, actVal := strings.TrimSpace(chk.Expected), strings.TrimSpace(chk.Actual)
-						emitIf(expVal != "" || actVal != "", func() {
-							hWrapCenter(g.Tight, func() {
-								emitIf(expVal != "", func() {
-									renderRuleCheckDiffChip(tr("detail.rules.expected"), expVal, design.StateNeutral)
-								})
-								emitIf(actVal != "", func() {
-									renderRuleCheckDiffChip(tr("detail.rules.actual"), actVal, rowKind)
-								})
-							}).Style(fillMin0)
-						})
-						if msg := strings.TrimSpace(chk.Message); msg != "" {
-							msgFg := pick(chk.Passed, c.FgSecondary, rowScale.Fg)
-							prettyText(msg).Style(s.FontSize(ty.Caption), s.TextColor(msgFg)).Selectable()
-						}
-					})
+			if maxListH > 0 && len(checks) > 4 {
+				ui.ScrollView().Key(cmp.Or(key, "rc") + "-scroll").Style(wFill, s.MaxHeight(maxListH)).Children(func() {
+					ui.Column().Style(fillMin0, s.Gap(0)).Children(rowsFn)
 				})
+				return
 			}
+			rowsFn()
 		})
 	})
 }
@@ -195,7 +209,7 @@ func renderOutputReferencePaneCard(title, body, emptyFallback string, accentKind
 	muted := trimmed == ""
 	sc := design.StateScale(accentKind)
 
-	design.ApplyMaterial(ui.Column().Style(fillMin0, s.Gap(g.Atomic), s.Padding(in.NestedY, in.NestedX)), design.MaterialSunken).Children(func() {
+	design.ApplyMaterial(ui.Column().Role(ui.RoleGroup).Label(title).Style(fillMin0, s.Gap(g.Atomic), s.Padding(in.NestedY, in.NestedX)), design.MaterialSunken).Children(func() {
 		fillRow(g.Tight, func() {
 			colorDot(6, sc.Solid)
 			txtOf(title, ty.Caption, c.FgSecondary, s.FontWeight(700), growMin0, s.SingleLine(true))
@@ -256,7 +270,7 @@ func renderOutputReferenceSideBySide(
 			vStack(g.Tight, func() { respCard(); expCard() })
 			return
 		}
-		ui.Box().Style(fillMin0, s.Columns(s.Tracks(s.Fr(1), s.Fr(1))), s.Gap(g.Tight), s.Align(s.Start)).Children(func() {
+		ui.Box().Style(fillMin0, s.Columns(s.Tracks(s.Fr(1), s.Fr(1))), s.Gap(g.Tight)).Children(func() {
 			respCard()
 			expCard()
 		})

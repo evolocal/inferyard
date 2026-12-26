@@ -515,12 +515,15 @@ func richSelectFieldWithMinH[T comparable](key, name, description string, select
 	})
 }
 func disabledSelectFieldStableHint(name, description, placeholder string) {
+	disabledSelectFieldStableHintWithMinH(name, description, placeholder, 0)
+}
+func disabledSelectFieldStableHintWithMinH(name, description, placeholder string, minH float32) {
 	t := design.TokensOf()
 	fieldWithOptionalStableHint(name, description, true, func() {
 		boxOf(func() {
 			empty := ""
 			parts, txt := studioSelect(&empty), ui.Element{}
-			parts.Trigger.Style(fillMin0).Disabled(true).Label(name).Value(placeholder).Children(func() { txt = design.Text(placeholder).Style(s.TextColor(t.Color.FgSecondary), singleMin0) })
+			parts.Trigger.Style(fillMin0, styleIf(minH > 0, s.MinHeight(minH))).Disabled(true).Label(name).Value(placeholder).Children(func() { txt = design.Text(placeholder).Style(s.TextColor(t.Color.FgSecondary), singleMin0) })
 			tooltipOnParentIfTruncated(parts.Trigger, txt, placeholder, t.Type.Body, 400)
 		}, wFill).Disabled(true)
 	})

@@ -251,7 +251,6 @@ func (s *viewState) localModelDirDialog() {
 				heading(title, 2)
 				smBadge(tr("models.link_dir.readonly_badge"), design.StateInfo, badgeSoft)
 			})
-			secondaryCaption(tr("models.link_dir.subtitle")).Style(style.Pretty(true))
 		}
 		body := func() {
 			vStack(g.Group, func() {

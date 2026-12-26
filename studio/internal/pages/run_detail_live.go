@@ -176,10 +176,10 @@ func (v *viewState) detailCaseInspectorCard(d *core.RunTaskDetail, est core.RunT
 			rptWhen(hasQ, func() { rptSoft(caseQualityFor(fc), qKind) })
 		})
 		if len(fc.RuleChecks) > 0 {
-			renderRuleChecksPanel("detail-insp-rules-"+fc.CaseId, fc.RuleChecks, false)
+			renderRuleChecksPanelBounded("detail-insp-rules-"+fc.CaseId, fc.RuleChecks, false, 340)
 		} else if latestChecked != nil {
 			capTxt(trf("detail.inspector.latest_checked", "case_id", latestChecked.CaseId), c.FgSecondary, rptTNum)
-			renderRuleChecksPanel("detail-insp-latest-rules-"+latestChecked.CaseId, latestChecked.RuleChecks, false)
+			renderRuleChecksPanelBounded("detail-insp-latest-rules-"+latestChecked.CaseId, latestChecked.RuleChecks, false, 340)
 		}
 		resp, ref := emptyText(fc.Response), emptyText(fc.ReferenceAnswer)
 		showRef := (qRaw == "fail" || qRaw == "failed") && strings.TrimSpace(ref) != ""

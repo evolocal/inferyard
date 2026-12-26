@@ -534,6 +534,7 @@ extension FullSurfaceUITests {
         wait("Notification inbox popover opens", timeout: 10) {
             inboxPanel.exists && (self.buttonMatching("全部已读").exists || self.textExists("暂无未读通知。"))
         }
+        Thread.sleep(forTimeInterval: 0.3)
         keepScreenshot("12b-Notifications-Inbox")
         sendKey(app, .escape)
         wait("Notification inbox popover closes on Escape", timeout: 10) {

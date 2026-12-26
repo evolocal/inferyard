@@ -19,10 +19,10 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 		txt := joinParts(ps)
 		callIf(txt != "", func() { truncTextMiddle(txt, ty.Caption, 400, c.FgSecondary, true).Style(svcWFill) })
 	}
-	rRow := func(k string, grp engineFamilyGroup, sub bool, det, acts func()) {
-		row := ui.Row().Key(k).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Group), sy.Padding(pick(sub, in.NestedY, in.NestedX), pick(sub, float32(0), t.Card.PaddingX)))
+	rRow := func(k string, grp engineFamilyGroup, sub, fillCard bool, det, acts func()) {
+		row := ui.Row().Key(k).Style(svcFill0, svcAttr(!sub && fillCard, svcG1), sy.Align(sy.Center), sy.Gap(g.Group), sy.Padding(pick(sub, in.NestedY, in.NestedX), pick(sub, float32(0), t.Card.PaddingX)))
 		stk := compactForWidth(containerWidth(row, 0), 690)
-		callIf(stk, func() { row.Style(sy.Direction(sy.Vertical), sy.Align(sy.Stretch), sy.Gap(g.Tight)) })
+		callIf(stk, func() { row.Style(sy.Direction(sy.Vertical), sy.Align(sy.Stretch), sy.Gap(g.Tight), svcAttr(!sub && fillCard, sy.Justify(sy.SpaceBetween))) })
 		lA, rA, lFn := []sy.Attr{svcMin0, sy.Align(sy.Center), sy.Gap(g.Group), svcAttr(!stk, svcG1)}, []sy.Attr{svcNoShr, sy.Justify(sy.End), svcAttr(stk, sy.Of(sy.Wrap(true), svcMax100))}, svcDo(svcFn(!sub, func() { engineIconBox(grp.Title+" "+grp.FamilyID, engineRowIconSize, t.Radius.Control) }), func() { vGrow(g.Atomic, det).Style(sizeHeightTransition()) })
 		row.Children(svcDo(func() { ui.Row().Style(lA...).Children(lFn) }, func() { svcTipRow(g.Tight, acts, rA...) }))
 	}
@@ -38,7 +38,8 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 		callIf(wUpd, func() { s.renderEngineUpdateBadge(e) })
 	}
 	hasUpd := func(e svcEA) bool { return hasActionableEngineUpdate(s.activeEngineUpdateMap(), e.Name) }
-	rLeaf := func(grp engineFamilyGroup, e svcEA, sub bool) {
+	titMinH := sy.MinHeight(badgeRowMinHeight())
+	rLeaf := func(grp engineFamilyGroup, e svcEA, sub, fillCard bool) {
 		isDef, dv := grp.DefaultNames[e.Name], core.EngineDisplayVersion(e)
 		title, key, sp := pick(sub, cmp.Or(dv, core.EngineDisambiguatorLabel(e), tr("models.engine.version_unknown")), grp.Title), pick(st.isRemote, pick(sub, "remote-sub-eng-", "remote-inst-eng-")+e.Path, pick(sub, "local-sub-eng-", "local-inst-eng-")+e.Name), s.engSubParts(e, st.isRemote, sub && isDef, sub && grp.DuplicateVer[dv])
 		callIf(sub && len(sp) > 0 && dv != "" && sp[0] == dv, func() { sp = sp[1:] })
@@ -49,12 +50,12 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 			callIf(sub && trim(e.Version) != "" && trim(e.Version) != title, func() { design.TooltipVisual(el, trim(e.Version)) })
 		}
 		acts := svcDo(svcFn(upd, func() { s.renderEngineUpdateAction(e) }), svcFn(!upd && canD, func() { outlineIconButton(stI, sdL).Label(sdA).Disabled(s.busy).OnClick(sdF) }), func() { s.renderSupportedModelsButton(grp, subN) }, func() { moreMenuButton(mOpt) })
-		rRow(key, grp, sub, svcDo(func() { hWrapCenter(g.Tight, svcDo(titFn, func() { rBadges(e, true) })).Style(svcMin0) }, func() { rSub(sp) }), acts)
+		rRow(key, grp, sub, fillCard, svcDo(func() { hWrapCenter(g.Tight, svcDo(titFn, func() { rBadges(e, true) })).Style(svcMin0, titMinH) }, func() { rSub(sp) }), acts)
 	}
 	cS, pN, qd, icT := sy.AlignSelf(sy.Center), sy.Padding(in.NestedY, 0), labeledActionQuietDanger, remixicon.Trash
-	renderGroupBody := func(grp engineFamilyGroup) {
+	renderGroupBody := func(grp engineFamilyGroup, fillCard bool) {
 		if len(grp.Engines) == 1 {
-			rLeaf(grp, grp.Engines[0], false)
+			rLeaf(grp, grp.Engines[0], false, fillCard)
 			return
 		}
 		exp, prim, cs, ver, vars := st.expandedGroups[grp.FamilyID], grp.Primary, strconv.Itoa(len(grp.Engines)), core.EngineDisplayVersion(grp.Primary), strings.Join(grp.Variants, " / ")
@@ -65,7 +66,7 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 		vBtn := func() { sizedIconLabelButton(bs, md, bt, vIc, vLbl).Style(cS).Label(vAria).OnClick(onExp) }
 		hActs := svcDo(svcFn(!exp && hasUpd(prim), func() { s.renderEngineUpdateAction(prim) }), vBtn, func() { s.renderSupportedModelsButton(grp, "") }, func() { moreMenuButton(mOpt) })
 		svcCol("eng-grp-col-"+grp.FamilyID, 0, func() {
-			rRow("eng-grp-hdr-"+grp.FamilyID, grp, false, svcDo(func() { hWrapCenter(g.Tight, hdrB).Style(svcMin0) }, func() { rSub(subP) }), hActs)
+			rRow("eng-grp-hdr-"+grp.FamilyID, grp, false, fillCard && !exp, svcDo(func() { hWrapCenter(g.Tight, hdrB).Style(svcMin0, titMinH) }, func() { rSub(subP) }), hActs)
 			collapseReveal("eng-grp-versions-"+pick(st.isRemote, nid+"-", "local-")+grp.FamilyID, exp, 0, func() {
 				svcCol("", 0, func() {
 					ccs, cDis := strconv.Itoa(grp.CleanableCount), s.busy || st.cleanupPending.inspecting
@@ -73,19 +74,27 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 					mkC := func() { tactileLabeledButton(qd, icT, cBtn).Style(cS).Label(cAria).Disabled(cDis).OnClick(cA) }
 					collapseReveal("eng-grp-cleanup-"+grp.FamilyID, !st.isRemote && grp.CleanableCount > 0, 0, func() { svcH(g.Tight, func() { secondaryCaption(cSum).Style(svcGrow0, svcTNum) }, mkC).Style(pN) })
 					for _, e := range grp.Engines {
-						ui.Column().Key("eng-sub-item-"+pick(st.isRemote, e.Path, e.Name)).Style(svcWFill, sy.Gap(0), siblingPositionTransition()).Children(func() { rLeaf(grp, e, true) })
+						ui.Column().Key("eng-sub-item-"+pick(st.isRemote, e.Path, e.Name)).Style(svcWFill, sy.Gap(0), siblingPositionTransition()).Children(func() { rLeaf(grp, e, true, false) })
 					}
 				}, sy.Background(c.Sunken), sy.PaddingStart(t.Card.PaddingX+engineRowIconSize+g.Group), sy.PaddingEnd(t.Card.PaddingX), sy.PaddingY(in.ControlY), sizeHeightTransition())
 			})
-		})
+		}, svcAttr(fillCard && !exp, svcG1))
 	}
 	effW := estimatedContentWidth()
 	if len(groups) > 1 && !compactForWidth(effW, layoutBreakWorkbench) && adaptiveGridColumns(effW, 460, g.Group, 2) >= 2 {
-		layoutAdaptiveGrid(460, 2, g.Group, func(int) {
-			for _, grp := range groups {
-				grp := grp
-				design.ApplyMaterial(ui.Column().Key("inst-eng-card-"+pick(st.isRemote, "remote-"+nid+"-"+grp.FamilyID, "local-"+grp.FamilyID)).Style(svcFill0, sy.AlignSelf(sy.Start), sy.Padding(in.ControlY, 0), sy.Gap(0), sy.Overflow(sy.Clip)), design.MaterialCard).Children(func() {
-					renderGroupBody(grp)
+		layoutAdaptiveGrid(460, 2, g.Group, func(cols int) {
+			step := max(1, cols)
+			for i, grp := range groups {
+				grp, rowStart := grp, (i/step)*step
+				rowExp := false
+				for j := rowStart; j < min(rowStart+step, len(groups)); j++ {
+					if st.expandedGroups[groups[j].FamilyID] {
+						rowExp = true
+						break
+					}
+				}
+				design.ApplyMaterial(ui.Column().Key("inst-eng-card-"+pick(st.isRemote, "remote-"+nid+"-"+grp.FamilyID, "local-"+grp.FamilyID)).Role(ui.RoleGroup).Label(grp.Title).Style(svcFill0, svcAttr(rowExp, sy.AlignSelf(sy.Start)), sy.Padding(in.ControlY, 0), sy.Gap(0), sy.Overflow(sy.Clip)), design.MaterialCard).Children(func() {
+					renderGroupBody(grp, !rowExp)
 				})
 			}
 		}).Key("library-installed-engines-grid")
@@ -97,7 +106,7 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 				grp := grp
 				items.Item("inst-eng-grp-"+pick(st.isRemote, "remote-"+nid+"-"+grp.FamilyID, "local-"+grp.FamilyID), func() {
 					svcDiv(i > 0)
-					renderGroupBody(grp)
+					renderGroupBody(grp, false)
 				})
 			}
 		})

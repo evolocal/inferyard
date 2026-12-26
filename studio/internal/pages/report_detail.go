@@ -324,7 +324,7 @@ func reportProfileView(run core.ReportRun) {
 		m, cpu := run.Profile.Machine, emptyText(run.Profile.Machine.CPU)
 		svgHW, _ := resolveBrandHardwareIcon(cpu)
 		factGrid(append(rptPushIf([]factGridItem{{Label: tr("common.model"), Value: reportModel(run)}, {Label: tr("common.engine"), Value: engVal, Leading: rptFn(rptTrim(eng) != "", func() { renderBrandEngineIcon(eng, 14, fg) }), Monospace: true}}, rptPtr(run.ContextSize) > 0, factGridItem{Label: tr("common.context_length"), Value: formatContextTokens(rptPtr(run.ContextSize)), Monospace: true}),
-			factGridItem{Label: tr("reports.detail.profile.machine"), Value: trf("reports.detail.profile.machine_value", "cpu", reportText(cpu), "cores", reportNumber(m.LogicalCPUs), "memory", reportScaled(m.MemoryTotalBytes, 1<<30, "GiB")), Leading: rptFn(cpu != "" && svgHW != nil, func() { renderBrandHardwareIcon(cpu, 14, remixicon.Cpu, fg) }), Monospace: true},
+			factGridItem{Label: tr("reports.detail.profile.machine"), Value: trf("reports.detail.profile.machine_value", "cpu", reportText(cpu), "cores", reportNumber(m.LogicalCPUs), "memory", strings.ReplaceAll(reportScaled(m.MemoryTotalBytes, 1<<30, "GiB"), " ", "\u00a0")), Leading: rptFn(cpu != "" && svgHW != nil, func() { renderBrandHardwareIcon(cpu, 14, remixicon.Cpu, fg) }), Monospace: true},
 			factGridItem{Label: tr("common.task_set"), Value: pick(rptTrim(run.Facets.BundleLabel) != "", displayValue(run.Facets.BundleLabel), "")}))
 	})
 }

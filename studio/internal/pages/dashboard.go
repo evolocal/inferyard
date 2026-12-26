@@ -680,14 +680,14 @@ func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core
 	var compatModels []core.ModelAsset
 	gridCols(contentColumns(260, 2), t.Space.Rel.Group).Style(style.Align(style.Start)).Children(func() {
 		if len(engOpts) == 0 {
-			disabledSelectFieldStableHint(tr("common.engine"), engHint, tr("dashboard.candidate.select_engine"))
+			disabledSelectFieldStableHintWithMinH(tr("common.engine"), engHint, tr("dashboard.candidate.select_engine"), richModelPickerTriggerHeight(t))
 		} else {
 			bindSignal(&w.engine, true, func(string) { w.skipAutoModelAdopt = false })
 			w.engineSelectFieldWithMinH("candidate-engine-select", tr("common.engine"), engHint, &w.engine, engOpts, richModelPickerTriggerHeight(t))
 		}
 		engineReady, compatModels = w.hasSelectedUsableEngine(), w.compatibleModelsForSelectedEngine()
 		if !engineReady || len(compatModels) == 0 {
-			disabledSelectFieldStableHint(tr("dashboard.candidate.model"), "", tr(pick(!engineReady, "dashboard.candidate.select_engine_first", "dashboard.candidate.no_compatible_models")))
+			disabledSelectFieldStableHintWithMinH(tr("dashboard.candidate.model"), "", tr(pick(!engineReady, "dashboard.candidate.select_engine_first", "dashboard.candidate.no_compatible_models")), richModelPickerTriggerHeight(t))
 		} else {
 			richOpts := w.buildCandidateRichModelOptions(compatModels)
 			fieldWithOptionalStableHint(tr("dashboard.candidate.model"), "", true, func() {
