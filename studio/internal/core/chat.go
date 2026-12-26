@@ -554,7 +554,8 @@ func (s *Service) startChatTurn(req ChatSendRequest, editMsgID string, regenerat
 		msgID := "a-" + uuid()[:12]
 		sess.Messages, sess.UpdatedAt = append(sess.Messages, ChatMessage{ID: msgID, Role: "assistant", Status: pick(sess.Params.ThinkingMode, ChatStatusThinking, ChatStatusStreaming), ModelLabel: cmp.Or(strings.TrimSpace(req.ModelLabel), strings.TrimSpace(req.Model)), EngineLabel: strings.TrimSpace(req.EngineLabel), CreatedAt: nowUTC}), nowUTC
 		if idx > 0 {
-			c.sessions = append([]ChatSession{c.sessions[idx]}, slices.Delete(c.sessions, idx, idx+1)...)
+			moved := c.sessions[idx]
+			c.sessions = append([]ChatSession{moved}, slices.Delete(c.sessions, idx, idx+1)...)
 		}
 		sessID, params := c.sessions[0].ID, c.sessions[0].Params
 		streamCtx, cancel := context.WithCancel(cmp.Or(s.ctx, context.Background()))

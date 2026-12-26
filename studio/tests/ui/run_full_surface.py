@@ -22,7 +22,24 @@ from ui_runner_common import (
 
 PASS_MARKER = "Test Case '-[PreviewUITests.FullSurfaceUITests testAllPagesAndCoreInteractions]' passed"
 PUBLISHABLE_KEY = "sb_publishable_local_full_surface_test"
-REQUIRED_RECEIPTS = ("submit", "feedback_post", "update_check")
+REQUIRED_RECEIPTS = (
+    "external_health",
+    "external_models",
+    "submit",
+    "aggregates",
+    "public_submissions",
+    "public_svgs",
+    "public_profiles",
+    "profile_ensure",
+    "my_submissions",
+    "profile_patch",
+    "feedback_list",
+    "storage",
+    "feedback_post",
+    "update_check",
+    "update_dmg",
+    "update_checksums",
+)
 
 
 def _snapshot_host_inferyard() -> tuple[Path, dict[str, str]] | None:
@@ -67,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
                 "TEST_RUNNER_INFERYARD_SUPABASE_PUBLISHABLE_KEY": PUBLISHABLE_KEY,
                 "TEST_RUNNER_INFERYARD_AUTH_PATH": str(staged.auth_path.resolve()),
                 "TEST_RUNNER_INFERYARD_APP_UPDATE_URL": stubs.update_url,
+                "TEST_RUNNER_INFERYARD_FULL_UI_EXTERNAL_URL": stubs.external_url,
                 "TEST_RUNNER_INFERYARD_NO_SYSTEM_PROXY": "1",
             }
             print(f"Full-surface UI artifacts: {output}\nStubs: {stubs.supabase_url} / {stubs.external_url}", flush=True)

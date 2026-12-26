@@ -125,11 +125,11 @@ func ValueAt(tr *Track, ch Channel, dot int, t, input float64) float64 {
 		if tr.Once {
 			at := Clamp01(t) * float64(frames-1)
 			from := int(math.Floor(at))
-			a, b, share = min(from, frames-1), min(from+1, frames-1), at-float64(from)
+			a, b, share = min(from, frames-1), min(from+1, frames-1), Clamp01(at-float64(from))
 		} else {
 			at := (t - math.Floor(t)) * float64(frames)
 			from := int(math.Floor(at))
-			a, b, share = from%frames, (from+1)%frames, at-float64(from)
+			a, b, share = from%frames, (from+1)%frames, Clamp01(at-float64(from))
 		}
 	}
 	sample := func(step int) float64 {
@@ -146,7 +146,7 @@ func ValueAt(tr *Track, ch Channel, dot int, t, input float64) float64 {
 	if low == high {
 		return lv / 255.0
 	}
-	return (lv + (sample(high)-lv)*(at-float64(low))) / 255.0
+	return (lv + (sample(high)-lv)*Clamp01(at-float64(low))) / 255.0
 }
 
 func LevelAt(tr *Track, dot int, t, input float64) float64 {

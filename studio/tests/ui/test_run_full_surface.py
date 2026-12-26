@@ -52,10 +52,10 @@ class TestFullSurfaceUI(unittest.TestCase):
                 self.assertEqual(_http(f"{b}/v1/models")[0], 404)
                 st, raw = _http(f"{b}/auth/v1/user")
                 self.assertEqual((st, json.loads(raw)["id"]), (200, full_surface_stub.SEED_USER_ID))
-                for p in ("/rest/v1/public_community_aggregates", "/rest/v1/public_benchmark_submissions", "/rest/v1/public_benchmark_svgs", "/rest/v1/public_user_profiles?github_login=eq.uitester"):
+                for p in ("/rest/v1/public_community_aggregates?suite=neq.zh-svg-pelican", "/rest/v1/public_benchmark_submissions", "/rest/v1/public_benchmark_svgs", "/rest/v1/public_user_profiles?github_login=eq.uitester"):
                     st, body = _http(f"{b}{p}")
                     self.assertEqual(st, 200, p)
-                    self.assertGreaterEqual(len(json.loads(body)), 1)
+                    self.assertEqual(len(json.loads(body)), 1, p)
 
                 st, body = _http(f"{b}/functions/v1/inferyard-submit", method="POST", payload={"suite": "zh-core", "visibility": "public"})
                 self.assertEqual(st, 201)
@@ -101,6 +101,12 @@ class TestFullSurfaceUI(unittest.TestCase):
             for gp in (staged.small_model_path, staged.longctx_model_path):
                 raw = gp.read_bytes()
                 self.assertEqual((raw[:4], struct.unpack("<IQQ", raw[4:24])), (b"GGUF", (3, 1, 5)))
+            self.assertTrue((staged.dir_model_path / "config.json").is_file())
+            self.assertTrue((staged.dir_model_path / "tokenizer_config.json").is_file())
+            self.assertTrue((staged.dir_model_path / "model.safetensors").is_file())
+            self.assertTrue(staged.fake_codex_path.is_file())
+            codex_ver = subprocess.run([str(staged.fake_codex_path), "--version"], capture_output=True, text=True, check=True)
+            self.assertIn("codex-cli", codex_ver.stdout)
             for rp in (staged.report_alpha_path, staged.report_beta_path):
                 run = json.loads(rp.read_text(encoding="utf-8"))["runs"][0]
                 cats, q = run["dashboard"]["categories"], run["dashboard"]["quality"]
@@ -144,14 +150,42 @@ class TestFullSurfaceUI(unittest.TestCase):
             self.assertEqual(full_surface_stage._fake_llama_binary_name(), "llama-server.exe")
 
     def test_cli_build_only_run_receipts_and_failure_codes(self) -> None:
-        def invoke(argv: list[str], *, log_text: str = run_full_surface.PASS_MARKER, hit_stubs: bool = True) -> tuple[int, Mock]:
-            def fake_run(cmd: list[str], *, stdout: TextIO | None = None, stderr: int | None = None, check: bool = False, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-                del stderr, check
+        def invoke(
+            argv: list[str], *, log_text: str = run_full_surface.PASS_MARKER, hit_stubs: bool = True, skip_keys: set[str] | None = None
+        ) -> tuple[int, Mock]:
+            skipped = skip_keys or set()
+
+            def fake_run(cmd: list[str], *, stdout: TextIO | None = None, stderr: int | None = None, check: bool = False, env: Mapping[str, str] | None = None, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+                del stderr, check, cwd
+                if cmd and cmd[0] == "go" and "-o" in cmd:
+                    out_path = Path(cmd[cmd.index("-o") + 1])
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    out_path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                    return subprocess.CompletedProcess(cmd, 0)
                 if hit_stubs and env and "TEST_RUNNER_INFERYARD_SUPABASE_URL" in env:
                     sb = env["TEST_RUNNER_INFERYARD_SUPABASE_URL"]
-                    _http(f"{sb}/functions/v1/inferyard-submit", method="POST", payload={})
-                    _http(f"{sb}/functions/v1/inferyard-feedback", method="POST", payload={"title": "t"})
-                    _http(env["TEST_RUNNER_INFERYARD_APP_UPDATE_URL"])
+                    ext = env["TEST_RUNNER_INFERYARD_FULL_UI_EXTERNAL_URL"]
+                    calls: tuple[tuple[str, str, str, Mapping[str, JsonData] | None], ...] = (
+                        ("external_health", f"{ext}/health", "GET", None),
+                        ("external_models", f"{ext}/v1/models", "GET", None),
+                        ("submit", f"{sb}/functions/v1/inferyard-submit", "POST", {}),
+                        ("aggregates", f"{sb}/rest/v1/public_community_aggregates", "GET", None),
+                        ("public_submissions", f"{sb}/rest/v1/public_benchmark_submissions", "GET", None),
+                        ("public_svgs", f"{sb}/rest/v1/public_benchmark_svgs", "GET", None),
+                        ("public_profiles", f"{sb}/rest/v1/public_user_profiles?github_login=eq.uitester", "GET", None),
+                        ("profile_ensure", f"{sb}/rest/v1/rpc/ensure_my_profile", "POST", {}),
+                        ("my_submissions", f"{sb}/rest/v1/benchmark_submissions", "GET", None),
+                        ("profile_patch", f"{sb}/rest/v1/user_profiles?user_id=eq.uid-uitester-1", "PATCH", {"display_name": "Updated"}),
+                        ("feedback_list", f"{sb}/rest/v1/feedback_tickets", "GET", None),
+                        ("storage", f"{sb}/storage/v1/object/authenticated/feedback-attachments/uid-uitester-1/401/sample.png", "GET", None),
+                        ("feedback_post", f"{sb}/functions/v1/inferyard-feedback", "POST", {"title": "t"}),
+                        ("update_check", env["TEST_RUNNER_INFERYARD_APP_UPDATE_URL"], "GET", None),
+                        ("update_dmg", f"{sb}/update/{full_surface_stub.UPDATE_DMG_NAME}", "GET", None),
+                        ("update_checksums", f"{sb}/update/SHA256SUMS", "GET", None),
+                    )
+                    for key, url, method, payload in calls:
+                        if key not in skipped:
+                            _http(url, method=method, payload=payload)
                 if stdout is not None:
                     stdout.write(log_text)
                 return subprocess.CompletedProcess(cmd, 0)
@@ -180,11 +214,26 @@ class TestFullSurfaceUI(unittest.TestCase):
             self.assertEqual((rc, launch.call_args.args[0][:2]), (0, ["xcodebuild", "test-without-building"]))
             env = launch.call_args.kwargs["env"]
             self.assertEqual(env["TEST_RUNNER_INFERYARD_NO_SYSTEM_PROXY"], "1")
+            self.assertTrue(env["TEST_RUNNER_INFERYARD_FULL_UI_EXTERNAL_URL"].startswith("http://127.0.0.1:"))
             run_dir = next(p for p in out.iterdir() if p.name.startswith("run-"))
-            self.assertEqual(json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["missing_receipts"], [])
+            manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["missing_receipts"], [])
+            for key in run_full_surface.REQUIRED_RECEIPTS:
+                self.assertGreaterEqual(manifest["stub_receipts"][key], 1, key)
+
+            # Omitted --app builds local Studio.app with production release tags.
+            rc_loc, launch_loc = invoke(["--out-dir", str(root / "oloc")])
+            self.assertEqual(rc_loc, 0)
+            go_cmds = [c.args[0] for c in launch_loc.call_args_list if c.args and c.args[0] and c.args[0][0] == "go"]
+            self.assertEqual(len(go_cmds), 1)
+            self.assertEqual(go_cmds[0][:4], ["go", "build", "-tags", "release,mygo_noinspector"])
 
             self.assertEqual(invoke(["--app", str(app), "--out-dir", str(root / "o1")], log_text="")[0], 65)
             self.assertEqual(invoke(["--app", str(app), "--out-dir", str(root / "o2")], hit_stubs=False)[0], 67)
+            o_part = root / "o3"
+            self.assertEqual(invoke(["--app", str(app), "--out-dir", str(o_part)], skip_keys={"external_models"})[0], 67)
+            part_dir = next(p for p in o_part.iterdir() if p.name.startswith("run-"))
+            self.assertEqual(json.loads((part_dir / "run.json").read_text(encoding="utf-8"))["missing_receipts"], ["external_models"])
 
     def test_fake_llama_server_autotune_flash_attn_speedup(self) -> None:
         def probe_server(engine_bin: Path, model_path: Path, extra_args: list[str]) -> tuple[dict[str, JsonData], dict[str, JsonData]]:

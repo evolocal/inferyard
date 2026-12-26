@@ -672,7 +672,8 @@ func drainFastestEntries(es []sweepRankEntry, limit int) []int {
 	out := []int{}
 	for len(es) > 0 && (limit <= 0 || len(out) < limit) {
 		i, _, _ := pickFastestEntry(es)
-		out, es = append(out, es[i].index), slices.Delete(es, i, i+1)
+		picked := es[i].index
+		out, es = append(out, picked), slices.Delete(es, i, i+1)
 	}
 	return out
 }
@@ -711,7 +712,8 @@ func RankSweepItemsBy(items []SweepItem, floor float64, metric string, include f
 	for _, list := range []*[]sweepRankEntry{&lossless, &lossy} {
 		for len(*list) > 0 {
 			i, _ := pickBestEntry(*list)
-			r.Qualified, *list = append(r.Qualified, (*list)[i].index), slices.Delete(*list, i, i+1)
+			picked := (*list)[i].index
+			r.Qualified, *list = append(r.Qualified, picked), slices.Delete(*list, i, i+1)
 		}
 	}
 	return r

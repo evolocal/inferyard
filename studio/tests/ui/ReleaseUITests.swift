@@ -64,9 +64,15 @@ final class ReleaseUITests: StudioUITestCase {
         ).firstMatch
         waitForHittableStable(hardware, description: "Hardware status button is enabled", requireEnabled: true, reveal: false, timeout: 10)
         hardware.click()
-        expectExists(app.buttons["刷新设备"], timeout: 10)
+        let refreshBtn = app.buttons["刷新设备"].firstMatch
+        expectExists(refreshBtn, timeout: 10)
+        click("刷新设备", timeout: 10)
+        wait("Hardware refresh completes inside popover", timeout: 15) {
+            self.textExists("设备信息已更新") || (refreshBtn.exists && refreshBtn.isEnabled && (self.textExists("处理器") || self.anyTextContains("内存")))
+        }
+        dismissFloatingNotificationsIfPresent()
         hardware.click()
-        wait("Hardware popover closes", timeout: 10) { !self.app.buttons["刷新设备"].exists }
+        wait("Hardware popover closes", timeout: 10) { !refreshBtn.exists }
     }
 
     private func openAndCloseEngineStatus() {
@@ -77,6 +83,14 @@ final class ReleaseUITests: StudioUITestCase {
         expectExists(app.buttons["打开服务页"], timeout: 10)
         sendKey(app, XCUIKeyboardKey.escape)
         wait("Engine status popover closes on Escape", timeout: 10) { !self.app.buttons["打开服务页"].exists }
+
+        waitForHittableStable(engineStatus, description: "Engine status button re-opens popover", requireEnabled: true, reveal: false, timeout: 10)
+        engineStatus.click()
+        expectExists(app.buttons["打开服务页"], timeout: 10)
+        click("打开服务页", timeout: 10)
+        wait("Engine status popover navigates to Services page", timeout: 10) {
+            !self.app.buttons["打开服务页"].exists && self.textExists("受管服务")
+        }
     }
 
     private func openAndEscapePairingDialog() {

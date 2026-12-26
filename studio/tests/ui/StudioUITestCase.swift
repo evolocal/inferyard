@@ -585,6 +585,10 @@ class StudioUITestCase: XCTestCase {
             // so the synthesized click does not land on an obsolete mid-animation frame.
             waitForElementFrameToSettle(item)
             item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+            if !poll(timeout: 0.6, condition: { !item.exists }) && item.exists && item.isEnabled {
+                waitForElementFrameToSettle(item)
+                item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+            }
         } else {
             waitForElementFrameToSettle(buttonItem)
             buttonItem.click()
