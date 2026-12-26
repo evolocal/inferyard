@@ -170,55 +170,57 @@ func formatGiB(bytes int64) string {
 }
 func (v *viewState) remoteBenchmarkFlowView() {
 	node, w := v.activeNode(), v.ensureAgentBenchWorkspace()
-	id := node.Record.NodeID
+	id, reg := node.Record.NodeID, v.activeRegistry()
 	v.remoteSelectedBundleIDs()
-	dlRev("remote-bench-offline-"+id, !node.Online, func() { v.libraryRemoteOfflineStrip(node) })
-	if w.current != nil && w.current.nodeID == id {
-		j, ok := findOne(node.Jobs, func(j core.RemoteNodeJob) bool { return j.Task.TaskId == w.current.id && j.Task.AgentBench != nil })
-		callIf(ok, func() { u := ndAgent(id, j.Task); preserveAgentBenchResult(w.current, u); w.current = u })
-		v.agentBenchTaskView()
-		return
-	}
-	reg := v.activeRegistry()
-	mOpts := remoteBenchmarkModelOptions(reg)
-	if len(mOpts) == 0 || len(reg.Engines) == 0 {
-		v.renderRemoteBenchmarkMissingAssetsCard(reg)
-		return
-	}
-	setIf(&v.model, !hasSelectOption(mOpts, v.model), mOpts[0].Value)
-	selM, hasM := v.findModelAsset(v.model)
-	eOpts := mapTo(keepWhere(reg.Engines, func(e core.EngineAsset) bool { return !hasM || v.compatibleBenchmarkEngineForView(selM, e) }), func(e core.EngineAsset) ndOpt {
-		u := w.selected && !v.engineSupportsAgentBench(e.Name)
-		return ndOpt{Value: e.Name, Label: computeBackendChoiceLabel(e.Name, v.engineComputeBackend(e)) + pick(u, " · "+tr("common.unavailable"), ""), Disabled: u}
-	})
-	firstEn, _ := findOne(eOpts, func(o ndOpt) bool { return !o.Disabled })
-	v.engine = pick(len(eOpts) == 0, "", pick(hasSelectOption(eOpts, v.engine), v.engine, pick(w.selected && firstEn.Value != "", firstEn.Value, orDefault(eOpts, nil).Value)))
-	steps, stepCount, stepKind, eL := ([]design.WorkflowStepItem)(nil), "", design.StateKind(0), tr("common.engine")
-	callIf(!w.sweep && w.selected, func() { steps, stepCount, stepKind = agentWorkflowSteps(0, false, nil) })
-	callIf(!w.sweep && !w.selected, func() { steps, _, _, stepCount, stepKind = v.benchmarkWorkflowSteps() })
-	eFld := func() { v.engineSelectField("remote-benchmark-engine-select", eL, "", &v.engine, eOpts) }
-	renderSel := func() {
-		sizeMeta := ""
-		if hasM && selM.SizeBytes != nil && *selM.SizeBytes > 0 {
-			sizeMeta = pick(*selM.SizeBytes < 50*1024*1024, compactAssetBytes(*selM.SizeBytes), dlTRf("dashboard.model_meta.size_gib", "gib", formatGiB(*selM.SizeBytes)))
+	body := func() {
+		dlRev("remote-bench-offline-"+id, !node.Online, func() { v.libraryRemoteOfflineStrip(node) })
+		if w.current != nil && w.current.nodeID == id {
+			j, ok := findOne(node.Jobs, func(j core.RemoteNodeJob) bool { return j.Task.TaskId == w.current.id && j.Task.AgentBench != nil })
+			callIf(ok, func() { u := ndAgent(id, j.Task); preserveAgentBenchResult(w.current, u); w.current = u })
+			v.agentBenchTaskView()
+			return
 		}
-		meta := joinNonEmptyParts(pick(hasM && selM.Architecture != "", dlTRf("dashboard.model_meta.arch", "arch", selM.Architecture), ""), sizeMeta)
-		v.modelSelectField("remote-benchmark-model-select", tr("common.model"), meta, &v.model, mOpts)
-		ndCol("remote-benchmark-engine-slot", 0, dlDo(func() { dlWarn(len(eOpts) == 0, tr("models.serve.drawer.no_engine")) }, func() { callIf(len(eOpts) > 0, eFld) }), s.MinHeight(60), sizeHeightTransition())
+		mOpts := remoteBenchmarkModelOptions(reg)
+		if len(mOpts) == 0 || len(reg.Engines) == 0 {
+			v.renderRemoteBenchmarkMissingAssetsCard(reg)
+			return
+		}
+		setIf(&v.model, !hasSelectOption(mOpts, v.model), mOpts[0].Value)
+		selM, hasM := v.findModelAsset(v.model)
+		eOpts := mapTo(keepWhere(reg.Engines, func(e core.EngineAsset) bool { return !hasM || v.compatibleBenchmarkEngineForView(selM, e) }), func(e core.EngineAsset) ndOpt {
+			u := w.selected && !v.engineSupportsAgentBench(e.Name)
+			return ndOpt{Value: e.Name, Label: computeBackendChoiceLabel(e.Name, v.engineComputeBackend(e)) + pick(u, " · "+tr("common.unavailable"), ""), Disabled: u}
+		})
+		firstEn, _ := findOne(eOpts, func(o ndOpt) bool { return !o.Disabled })
+		v.engine = pick(len(eOpts) == 0, "", pick(hasSelectOption(eOpts, v.engine), v.engine, pick(w.selected && firstEn.Value != "", firstEn.Value, orDefault(eOpts, nil).Value)))
+		steps, stepCount, stepKind, eL := ([]design.WorkflowStepItem)(nil), "", design.StateKind(0), tr("common.engine")
+		callIf(!w.sweep && w.selected, func() { steps, stepCount, stepKind = agentWorkflowSteps(0, false, nil) })
+		callIf(!w.sweep && !w.selected, func() { steps, _, _, stepCount, stepKind = v.benchmarkWorkflowSteps() })
+		eFld := func() { v.engineSelectField("remote-benchmark-engine-select", eL, "", &v.engine, eOpts) }
+		renderSel := func() {
+			sizeMeta := ""
+			if hasM && selM.SizeBytes != nil && *selM.SizeBytes > 0 {
+				sizeMeta = pick(*selM.SizeBytes < 50*1024*1024, compactAssetBytes(*selM.SizeBytes), dlTRf("dashboard.model_meta.size_gib", "gib", formatGiB(*selM.SizeBytes)))
+			}
+			meta := joinNonEmptyParts(pick(hasM && selM.Architecture != "", dlTRf("dashboard.model_meta.arch", "arch", selM.Architecture), ""), sizeMeta)
+			v.modelSelectField("remote-benchmark-model-select", tr("common.model"), meta, &v.model, mOpts)
+			ndCol("remote-benchmark-engine-slot", 0, dlDo(func() { dlWarn(len(eOpts) == 0, tr("models.serve.drawer.no_engine")) }, func() { callIf(len(eOpts) > 0, eFld) }), s.MinHeight(60), sizeHeightTransition())
+		}
+		abSpec := agentConfigPanelSpec{noticeKey: "remote-agent-block-reason", maxCtx: pick(hasM, selM.ContextLength, (*int64)(nil)), reason: v.remoteAgentBenchBlockReason(node, selM, hasM), busy: v.actionBusy("start-remote-agent-bench"), onStart: v.act(func() { v.startRemoteBenchmark(true) })}
+		candBody := func() {
+			avail, selB := remoteWorkspaceBundles(), v.remoteSelectedBundleIDs()
+			v.renderBundlePicker("remote-bundle-", "remote-bundle-required-slot", avail, false, len(selB))
+			dlDo(v.benchmarkReasoningView, func() { v.renderBenchmarkProcessInterference("remote-candidate-process-interference", true) }, func() { cardDivider() })()
+			can, lbl, busy, onGo := node.Online && !v.busy && !remoteNodeHasActiveJob(node) && hasM && v.engine != "" && len(selB) > 0, tr("dashboard.candidate.start"), v.actionBusy("start-remote-candidate"), v.act(func() { v.startRemoteBenchmark(false) })
+			dialogActionsRow(func() { primaryActionButton(lbl, busy).Disabled(!can).OnClick(onGo) })
+		}
+		bd := func(_ bool) {
+			callIf(v.task.failure != nil && !w.sweep, func() { errorView(v.task.failure) })
+			callIf(!v.sweepModeSwitchWithParams(dlDo(renderSel, func() { v.sweepSelection() })), dlDo(renderSel, func() { ndIf(w.selected, func() { v.renderAgentBenchConfigPanel(abSpec) }, candBody) }))
+		}
+		pipelineCard(design.PipelineCardOptions{Key: "remote-benchmark-wizard-" + id, ModeSwitch: func() { v.agentBenchTypeSwitch() }, Steps: steps, Current: 2, Failed: v.task.failure != nil, StepCount: stepCount, StepKind: stepKind, RowLabel: tr(pick(w.sweep, "sweep.tab", pick(w.selected, "agent_bench.task.progress_card", "dashboard.progress.row_label"))), Body: bd})
 	}
-	abSpec := agentConfigPanelSpec{noticeKey: "remote-agent-block-reason", maxCtx: pick(hasM, selM.ContextLength, (*int64)(nil)), reason: v.remoteAgentBenchBlockReason(node, selM, hasM), busy: v.actionBusy("start-remote-agent-bench"), onStart: v.act(func() { v.startRemoteBenchmark(true) })}
-	candBody := func() {
-		avail, selB := remoteWorkspaceBundles(), v.remoteSelectedBundleIDs()
-		v.renderBundlePicker("remote-bundle-", "remote-bundle-required-slot", avail, false, len(selB))
-		dlDo(v.benchmarkReasoningView, func() { v.renderBenchmarkProcessInterference("remote-candidate-process-interference", true) }, func() { cardDivider() })()
-		can, lbl, busy, onGo := node.Online && !v.busy && !remoteNodeHasActiveJob(node) && hasM && v.engine != "" && len(selB) > 0, tr("dashboard.candidate.start"), v.actionBusy("start-remote-candidate"), v.act(func() { v.startRemoteBenchmark(false) })
-		dialogActionsRow(func() { primaryActionButton(lbl, busy).Disabled(!can).OnClick(onGo) })
-	}
-	bd := func(_ bool) {
-		callIf(v.task.failure != nil && !w.sweep, func() { errorView(v.task.failure) })
-		callIf(!v.sweepModeSwitchWithParams(dlDo(renderSel, func() { v.sweepSelection() })), dlDo(renderSel, func() { ndIf(w.selected, func() { v.renderAgentBenchConfigPanel(abSpec) }, candBody) }))
-	}
-	pipelineCard(design.PipelineCardOptions{Key: "remote-benchmark-wizard-" + id, ModeSwitch: func() { v.agentBenchTypeSwitch() }, Steps: steps, Current: 2, Failed: v.task.failure != nil, StepCount: stepCount, StepKind: stepKind, RowLabel: tr(pick(w.sweep, "sweep.tab", pick(w.selected, "agent_bench.task.progress_card", "dashboard.progress.row_label"))), Body: bd})
+	layoutFocusedFlow(func() { vStack(design.TokensOf().Space.Rel.Group, body) })
 }
 func (v *viewState) remoteAgentBenchBlockReason(node core.NodeSnapshot, model core.ModelAsset, hasModel bool) string {
 	_, hasEng := v.findEngineAsset(v.engine)

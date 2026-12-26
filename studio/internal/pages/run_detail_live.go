@@ -153,16 +153,16 @@ func (v *viewState) detailCaseInspectorCard(d *core.RunTaskDetail, est core.RunT
 
 	title := tr(pick(live, "detail.inspector.live_title", "detail.inspector.title"))
 	cardColumn(g.Group, func() {
-		hWrapCenter(g.Tight, func() {
-			heading(title, 3)
+		hWrap(g.Tight, func() {
+			heading(title, 2)
 			ui.Spacer()
 			rptWhen(focusCase != nil, func() {
 				cid := focusCase.CaseId
-				inlineButton(design.ButtonGhost, tr("detail.inspector.open_full")).OnClick(v.withNotify(func() {
+				inlineButton(design.ButtonLink, tr("detail.inspector.open_full")).OnClick(v.withNotify(func() {
 					v.detailCaseID = cid
 				}))
 			})
-		})
+		}).Style(s.MinHeight(badgeRowMinHeight()))
 		if focusCase == nil {
 			capTxt(tr("detail.inspector.empty_hint"), c.FgSecondary, s.Pretty(true))
 			return
@@ -287,7 +287,7 @@ func (v *viewState) detailCasesTable(p *core.RunProgress, live bool) {
 					fillRow(g.Atomic, rptDo(func() { rptCell(cmp.Or(ec, "—"), 0, dFg, false, false, true, true, ec).Style(rptG1) }, func() { rptIcon(remixicon.ChevronRight, 14, c.FgTertiary).Role(ui.RoleNone) }))
 				},
 			}[col]()
-		}).Style(s.Height(pick(len(vis) == 0, emptyH, maxH))).Label(lbl)
+		}).Style(s.MaxHeight(maxH), styleIf(len(vis) == 0, s.MinHeight(emptyH))).Label(lbl)
 	})
 	rptOnRowSelect(&v.casesTable, len(vis), func(idx int) { v.detailCaseID = vis[idx].CaseId })
 }

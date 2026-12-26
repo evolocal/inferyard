@@ -113,9 +113,9 @@ var (
 func (s *viewState) bgCtx() context.Context {
 	return pick(s != nil && s.ctx != nil, func() context.Context { return s.ctx }, context.Background)()
 }
-func csBtn(show bool, v design.ButtonVariant, k, lblKey string, dis bool, fn func()) {
+func csBtn(show bool, v design.ButtonVariant, k, lblKey string, dis bool, fn func(), extra ...st.Attr) {
 	if show {
-		pick(v == lbBDng, func() ui.Element { return quietDangerButton(tr(lblKey)) }, func() ui.Element { return inlineButton(v, tr(lblKey)) })().Key(k).Disabled(dis).OnClick(guardClick(dis, fn))
+		pick(v == lbBDng, func() ui.Element { return quietDangerButton(tr(lblKey)) }, func() ui.Element { return inlineButton(v, tr(lblKey)) })().Key(k).Style(extra...).Disabled(dis).OnClick(guardClick(dis, fn))
 	}
 }
 func csEditActions(kp string, saving, canSave bool, onCancel, onSave func()) {
@@ -638,56 +638,58 @@ func (s *viewState) spaceView() {
 	if s.isViewingPublicUserFrom("space") {
 		s.publicUserView()
 	} else if auth := s.ensureCommunityAuthLoaded(); !auth.Authenticated {
-		communityEmptyCard(remixicon.Globe, tr("community.space.signed_out.title"), tr("community.space.signed_out.desc"), func() { s.renderCommunitySignInButton(false, "settings.community.sign_in", false) })
+		soT, soD, signIn := tr("community.space.signed_out.title"), tr("community.space.signed_out.desc"), func() { s.renderCommunitySignInButton(false, "settings.community.sign_in", false) }
+		layoutDataCanvas(func() { communityEmptyCard(remixicon.Globe, soT, soD, signIn) })
 	} else {
 		s.ensureSpaceLoaded(false)
-		sp, t := &s.community.space, lbTok()
-		s.lbRetryBanner("space-load-error", "community.space.load_failed", sp.loadErr, func() { s.ensureSpaceLoaded(true) })
-		p := lbPtr(sp.profile)
+		sp, t, p := &s.community.space, lbTok(), lbPtr(s.community.space.profile)
 		login := cmp.Or(lbTrim(p.GitHubLogin), auth.GitHubLogin)
 		name, bio, avURL, trust := cmp.Or(lbTrim(p.DisplayName), login), lbTrim(p.Bio), cmp.Or(lbTrim(p.AvatarURL), auth.AvatarURL), lbTrim(p.TrustLevel)
-		showT := trust != "" && trust != "normal"
-		s.renderCommunityProfileCard("space-profile-card", "space-avatar", avURL, login, name, bio, tr("community.space.profile.no_bio"), func() { emitIf(showT, func() { csBadge(trust).Style(st.AlignSelf(st.Center)) }) }, func() {
-			hWrapCenter(t.Space.Rel.Atomic, func() {
-				csBtn(!sp.editingProfile, lbBSec, "space-profile-edit", "community.space.profile.edit", sp.profile == nil || sp.loading, s.lbN(func() { sp.editingProfile, sp.draftDisplayName, sp.draftBio, sp.profileErr = true, name, bio, "" }))
-				csBtn(login != "", lbBGhost, "space-profile-public-view", "community.space.profile.public_view", false, func() { s.openPublicUserProfile(login, "space") })
-				csBtn(true, lbBGhost, "space-profile-sign-out", "settings.community.sign_out", false, s.signOutCommunity)
-			}).Style(lbNoShr, maxFill, st.MinWidth(0))
-		}, func() {
-			if sp.editingProfile {
-				cardDivider()
-				vStack(t.Space.Rel.Tight, func() {
-					csErrNotice("community.space.profile.save_failed", sp.profileErr)
-					nR, bR := lbRunes(sp.draftDisplayName), lbRunes(sp.draftBio)
-					field := func(k, lK, phK string, val *string, runes, maxR int, multi bool) {
-						lbl, ph := tr(lK), tr(phK)
-						vStack(t.Space.Rel.Atomic, func() {
-							var cnt ui.Element
-							hRow(t.Space.Rel.Tight, func() {
-								secondaryCaption(lbl).Style(st.FontWeight(600), st.Grow(1), lb1Line)
-								cnt = captionNum(lbFmt("%d / %d", runes, maxR)).Style(lbNoShr, st.TextColor(pick(runes > maxR, design.StateScale(lbSDng).Fg, t.Color.FgSecondary)))
+		layoutDataCanvas(func() {
+			vStack(t.Space.Rel.Section, func() {
+				s.lbRetryBanner("space-load-error", "community.space.load_failed", sp.loadErr, func() { s.ensureSpaceLoaded(true) })
+				s.renderCommunityProfileCard("space-profile-card", "space-avatar", avURL, login, name, bio, tr("community.space.profile.no_bio"), pick(trust != "" && trust != "normal", func() { csBadge(trust).Style(st.AlignSelf(st.Center)) }, nil), func() {
+					hWrapCenter(t.Space.Rel.Atomic, func() {
+						csBtn(!sp.editingProfile, lbBSec, "space-profile-edit", "community.space.profile.edit", sp.profile == nil || sp.loading, s.lbN(func() { sp.editingProfile, sp.draftDisplayName, sp.draftBio, sp.profileErr = true, name, bio, "" }))
+						csBtn(login != "", lbBGhost, "space-profile-public-view", "community.space.profile.public_view", false, func() { s.openPublicUserProfile(login, "space") })
+						csBtn(true, lbBGhost, "space-profile-sign-out", "settings.community.sign_out", false, s.signOutCommunity, st.MarginEnd(-t.Space.Inset.ControlCompact))
+					}).Style(lbNoShr, maxFill, st.MinWidth(0))
+				}, func() {
+					if sp.editingProfile {
+						cardDivider()
+						vStack(t.Space.Rel.Tight, func() {
+							csErrNotice("community.space.profile.save_failed", sp.profileErr)
+							nR, bR := lbRunes(sp.draftDisplayName), lbRunes(sp.draftBio)
+							field := func(k, lK, phK string, val *string, runes, maxR int, multi bool) {
+								lbl, ph, cnt := tr(lK), tr(phK), ui.Element{}
+								vStack(t.Space.Rel.Atomic, func() {
+									hRow(t.Space.Rel.Tight, func() {
+										secondaryCaption(lbl).Style(st.FontWeight(600), st.Grow(1), lb1Line)
+										cnt = captionNum(lbFmt("%d / %d", runes, maxR)).Style(lbNoShr, st.TextColor(pick(runes > maxR, design.StateScale(lbSDng).Fg, t.Color.FgSecondary)))
+									})
+									bindSignal(val, true)
+									studioTextBox(val, design.TextBoxOptions{Multiline: multi, Placeholder: ph}).Key(k).Style(lbFill, styleIf(multi, st.MinHeight(72), st.MaxHeight(140))).Label(lbl).DescribedBy(cnt)
+								})
+							}
+							field("space-profile-display-name", "community.space.profile.display_name", "community.space.profile.display_name_placeholder", &sp.draftDisplayName, nR, community.MaxProfileDisplayRunes, false)
+							field("space-profile-bio", "community.space.profile.bio", "community.space.profile.bio_placeholder", &sp.draftBio, bR, community.MaxProfileBioRunes, true)
+							csEditActions("space-profile", sp.savingProfile, !sp.savingProfile && nR <= community.MaxProfileDisplayRunes && bR <= community.MaxProfileBioRunes, s.lbN(func() { sp.editingProfile, sp.profileErr = false, "" }), func() {
+								if sp.profile != nil && sp.ownerUserID == auth.UserID {
+									sp.savingProfile, sp.profileErr = true, ""
+									dn, db := sp.draftDisplayName, sp.draftBio
+									s.runSpaceAction("community.space.toast.profile_saved", func(c context.Context, u string) (func(*spaceUIState), error) {
+										prof, err := community.UpdateMyProfile(c, u, dn, db, nil)
+										return func(cur *spaceUIState) { cur.profile, cur.editingProfile = prof, false }, err
+									}, func(cur *spaceUIState, msg string) { cur.savingProfile, cur.profileErr = false, msg })
+								}
 							})
-							bindSignal(val, true)
-							studioTextBox(val, design.TextBoxOptions{Multiline: multi, Placeholder: ph}).Key(k).Style(lbFill, styleIf(multi, st.MinHeight(72), st.MaxHeight(140))).Label(lbl).DescribedBy(cnt)
-						})
+						}).Key("space-profile-editor").Style(lbMin0)
 					}
-					field("space-profile-display-name", "community.space.profile.display_name", "community.space.profile.display_name_placeholder", &sp.draftDisplayName, nR, community.MaxProfileDisplayRunes, false)
-					field("space-profile-bio", "community.space.profile.bio", "community.space.profile.bio_placeholder", &sp.draftBio, bR, community.MaxProfileBioRunes, true)
-					csEditActions("space-profile", sp.savingProfile, !sp.savingProfile && nR <= community.MaxProfileDisplayRunes && bR <= community.MaxProfileBioRunes, s.lbN(func() { sp.editingProfile, sp.profileErr = false, "" }), func() {
-						if sp.profile != nil && sp.ownerUserID == auth.UserID {
-							sp.savingProfile, sp.profileErr = true, ""
-							dn, db := sp.draftDisplayName, sp.draftBio
-							s.runSpaceAction("community.space.toast.profile_saved", func(c context.Context, u string) (func(*spaceUIState), error) {
-								prof, err := community.UpdateMyProfile(c, u, dn, db, nil)
-								return func(cur *spaceUIState) { cur.profile, cur.editingProfile = prof, false }, err
-							}, func(cur *spaceUIState, msg string) { cur.savingProfile, cur.profileErr = false, msg })
-						}
-					})
-				}).Key("space-profile-editor").Style(lbMin0)
-			}
+				})
+				s.pageUnderlineTabs(&sp.tab, trf("community.space.tab.submissions", "count", len(sp.submissions)), trf("community.space.tab.feedback", "count", len(sp.tickets)))
+				design.TabPanel("space", sp.tab, t.Space.Rel.Section, pick(sp.loading && len(sp.submissions) == 0 && len(sp.tickets) == 0, func() { renderCommunityLoadingCard("space-loading", "community.space.loading", 3) }, pick(sp.tab == spaceTabFeedback, func() { s.renderSpaceFeedbackList(sp) }, func() { s.renderSpaceSubmissionsList(sp) })))
+			})
 		})
-		s.pageUnderlineTabs(&sp.tab, trf("community.space.tab.submissions", "count", len(sp.submissions)), trf("community.space.tab.feedback", "count", len(sp.tickets)))
-		design.TabPanel("space", sp.tab, t.Space.Rel.Section, pick(sp.loading && len(sp.submissions) == 0 && len(sp.tickets) == 0, func() { renderCommunityLoadingCard("space-loading", "community.space.loading", 3) }, pick(sp.tab == spaceTabFeedback, func() { s.renderSpaceFeedbackList(sp) }, func() { s.renderSpaceSubmissionsList(sp) })))
 	}
 }
 func (s *viewState) renderSpaceConfirmDialogs() {
@@ -780,14 +782,12 @@ func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
 				}).Key(ek)
 			} else {
 				nk, vis := k+"-note", pick(sub.Visibility == "anonymous", "anonymous", "public")
-				emitIf(note != "", func() {
-					lbCol(func() { secondaryCaption(note) }, fillMin0, st.Padding(in.ControlY, 0), st.PaddingStart(in.NestedY)).Key(nk)
-				})
+				emitIf(note != "", func() { lbCol(func() { secondaryCaption(note) }, fillMin0, st.Padding(in.ControlY, 0)).Key(nk) })
 				hWrap(rel.Atomic, func() {
 					ask := func(c spaceConfirmAction) func() { return s.lbN(func() { sp.confirmKind, sp.confirmID = c, sub.ID }) }
 					onEdit := s.lbN(func() { sp.editSubID, sp.draftSubVis, sp.draftSubNote, sp.subActionErr = sub.ID, vis, sub.Note, "" })
 					csBtn(sub.Status != "withdrawn", lbBSec, k+"-edit", "community.space.submissions.edit", busy, onEdit)
-					csBtn(sub.Status == "pending" || sub.Status == "approved", lbBGhost, k+"-withdraw", "community.space.submissions.withdraw", busy, ask(spaceConfirmWithdrawSubmission))
+					csBtn(sub.Status == "pending" || sub.Status == "approved", lbBGhost, k+"-withdraw", "community.space.submissions.withdraw", busy, ask(spaceConfirmWithdrawSubmission), st.MarginEnd(-in.ControlCompact))
 					csBtn(sub.Status == "withdrawn", lbBDng, k+"-delete", "community.space.submissions.delete", busy, ask(spaceConfirmDeleteSubmission))
 				}).Style(st.Justify(st.End))
 			}
@@ -834,11 +834,10 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 						emitIf(rm != "", func() { lbMuted1(rm).Style(lbTnum) })
 					})
 					lbPre(reply, t.Type.Caption, col.FgPrimary)
-				}, fillMin0, st.Gap(rel.Atomic), st.Padding(t.Space.Inset.NestedY, 0), st.PaddingStart(t.Space.Inset.NestedX)).Key(k + "-admin-reply")
+				}, fillMin0, st.Gap(rel.Atomic), st.Padding(t.Space.Inset.NestedY, 0)).Key(k + "-admin-reply")
 			}
-			if trimmed := bytes.TrimSpace(tk.Diagnostics); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("{}")) {
-				exp := sp.expandedDiag[tk.ID]
-				ghostButton(tr(pick(exp, "community.space.feedback.hide_diag", "community.space.feedback.show_diag"))).Key(k + "-diag-toggle").OnClick(s.lbN(func() { setMap(&sp.expandedDiag, tk.ID, !exp) }))
+			if trimmed, exp := bytes.TrimSpace(tk.Diagnostics), sp.expandedDiag[tk.ID]; len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("{}")) {
+				ghostButton(tr(pick(exp, "community.space.feedback.hide_diag", "community.space.feedback.show_diag"))).Key(k + "-diag-toggle").Style(st.AlignSelf(st.Start)).OnClick(s.lbN(func() { setMap(&sp.expandedDiag, tk.ID, !exp) }))
 				if exp {
 					var out bytes.Buffer
 					emitIf(json.Indent(&out, trimmed, "", "  ") == nil, func() { trimmed = out.Bytes() })

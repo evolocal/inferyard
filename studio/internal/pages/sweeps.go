@@ -467,13 +467,13 @@ func (v *viewState) sweepModeSwitchWithParams(paramsBody func()) bool {
 	l1, l2 := func() { bodyTxt(ml, clr.FgPrimary, s.FontWeight(600), swp1L) }, func() { segmentedControl(ml, &l.mode, opts) }
 	var txtEl ui.Element
 	pIn, lIn := swpDo(func() { svgGlyph(remixicon.SlidersHorizontal, 13, clr.FgSecondary) }, func() { txtEl = captionNum(bt).Style(swp1LMin0).TruncateMiddle() }), swpDo(l1, l2)
-	topIn := swpDo(func() { hWrapCenter(rel.Tight, lIn).Style(swpMax100) }, func() { ui.Box().Style(s.Grow(1)) }, func() {
+	topIn := swpDo(func() { hWrapCenter(rel.Tight, lIn).Style(swpMax100) }, func() {
 		hCenter(rel.Atomic, pIn).Style(swpMax100, swpMin0).Label(bt)
 		tipTrunc(txtEl, bt, t.Type.Caption, false)
 	})
 	swap, body, pk, panSt := design.BeginViewSwapKeyed("pages.sweep.mode", strconv.Itoa(idx), idx, true), pick(l.mode == sweepModeCombo, v.swpComboSelection, paramsBody), swpFmt("sweep-mode-panel-%d", idx), s.Of(swpWFill, s.Gap(rel.Group), s.PaddingTop(in.NestedX))
 	pFn := swpFn(body != nil, func() { p := ui.Column().Key(pk).Style(panSt); swap.Enter(p); p.Children(body) })
-	vStack(0, swpDo(func() { hWrap(rel.Group, topIn) }, func() { swpCol("sweep-mode-panels", pFn, swpWFill, sizeHeightTransition()) }))
+	vStack(0, swpDo(func() { hWrap(rel.Group, topIn).Style(s.Justify(s.SpaceBetween)) }, func() { swpCol("sweep-mode-panels", pFn, swpWFill, sizeHeightTransition()) }))
 	return l.mode == sweepModeCombo || paramsBody != nil
 }
 func (v *viewState) swpRenderSmokeAndReasoning() {
@@ -508,7 +508,7 @@ func (v *viewState) sweepSelection() bool {
 				swpDiv()
 				swpRow("autotune-mode-toggle", func() {
 					segmentedControl(tr("sweep.autotune.toggle.label"), &st.useManualSweep, toggleOpts)
-				}, swpWFill, s.Align(s.Center), s.PaddingTop(in.ControlY))
+				}, swpWFill, s.Align(s.Center))
 			}
 			if !hasManualSweep || !v.strataTuneState().useManualSweep || active {
 				v.renderStrataAutoTunePanel(v.engine, v.model)

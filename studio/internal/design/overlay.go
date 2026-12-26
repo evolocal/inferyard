@@ -102,9 +102,7 @@ func RegisterSecondPaneHost(cardGap, cardRad float32) *SecondPaneHost {
 	if h == nil {
 		return nil
 	}
-	h.active = true
-	h.cardGap = cardGap
-	h.cardRad = cardRad
+	h.active, h.cardGap, h.cardRad = true, cardGap, cardRad
 	if oh := overlayHostFor(); oh != nil {
 		syncSecondPaneHost(oh)
 	}
@@ -115,37 +113,23 @@ func RegisterSecondPaneHost(cardGap, cardRad float32) *SecondPaneHost {
 	})
 	return h
 }
-
 func (h *SecondPaneHost) ActiveSlot() *overlaySlot {
-	if h == nil {
-		return nil
-	}
-	return h.slot.Get()
+	return pick(h != nil, func() *overlaySlot { return h.slot.Get() }, func() *overlaySlot { return nil })()
 }
-
-func (h *SecondPaneHost) HasActive() bool {
-	return h.ActiveSlot() != nil
-}
-
+func (h *SecondPaneHost) HasActive() bool { return h.ActiveSlot() != nil }
 func (h *SecondPaneHost) Width() float32 {
-	sl := h.ActiveSlot()
-	if sl == nil {
-		return SecondPaneDefaultWidth
+	if sl := h.ActiveSlot(); sl != nil {
+		return ClampSecondPaneWidth(sl.drawerWidth.Get())
 	}
-	return ClampSecondPaneWidth(sl.drawerWidth.Get())
+	return SecondPaneDefaultWidth
 }
-
 func (h *SecondPaneHost) SetDocked(docked bool) {
 	if h != nil && h.docked.Peek() != docked {
 		h.docked.Set(docked)
 	}
 }
-
 func ClampSecondPaneWidth(w float32) float32 {
-	if w <= 0 {
-		return SecondPaneDefaultWidth
-	}
-	return min(SecondPaneMaxWidth, max(SecondPaneMinWidth, w))
+	return pick(w <= 0, SecondPaneDefaultWidth, min(SecondPaneMaxWidth, max(SecondPaneMinWidth, w)))
 }
 
 func syncSecondPaneHost(host *overlayHost) {
@@ -451,20 +435,21 @@ func renderOverlaySlot(sl *overlaySlot) {
 }
 
 func closeDrawerSlot(sl *overlaySlot, checkSuspend bool) {
-	if sl == nil {
+	if sl == nil || (checkSuspend && sl.drawerOpts.SuspendDismiss) {
 		return
 	}
-	o := sl.drawerOpts
-	if checkSuspend && o.SuspendDismiss {
-		return
-	}
-	if o.GuardClose && o.OnCloseAttempt != nil {
-		o.OnCloseAttempt()
+	if sl.drawerOpts.GuardClose && sl.drawerOpts.OnCloseAttempt != nil {
+		sl.drawerOpts.OnCloseAttempt()
 		return
 	}
 	sl.openSig.Set(false)
 }
-
+func dockedHeaderHeight(c *ui.Context, gap float32) float32 {
+	if c != nil {
+		return max(gap*2+36, c.TitleBar().Get().Height, c.Theme().Rem(3.25)) - 1
+	}
+	return gap*2 + 35
+}
 func RenderDockedSecondPane(sl *overlaySlot, width, cardRadius float32) {
 	if sl == nil {
 		return
@@ -502,15 +487,17 @@ func renderDrawerSlotInner(sl *overlaySlot, docked bool, cardRadius float32, fal
 	ui.DynamicOn(keyOf(sl.headerRev), func(hk drawerRenderKey) {
 		opts, dt := sl.drawerOpts, ui.Untrack(TokensOf)
 		withOverlaySlot(sl, func() {
+			dockedHdr, gap := docked && opts.Header != nil, dt.Space.Scale.S2
+			if sp := SecondPaneHostFor(); sp != nil && sp.cardGap > 0 {
+				gap = sp.cardGap
+			}
 			var panel ui.Element
 			if docked {
 				bdr := pick(hk.prefs.HighContrast, dt.Color.BorderStrong, dt.Color.BorderSubtle)
+				pad := pick(dockedHdr, s.Padding(0, dt.Space.Inset.Surface, dt.Space.Inset.Surface, dt.Space.Inset.Surface), s.Padding(dt.Space.Inset.Surface))
 				panel = ui.Column().Lang(ContextLocale()).Role(ui.RoleRegion).Label(opts.Label).Style(
-					s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0),
-					s.Padding(dt.Space.Inset.Surface), s.Gap(dt.Space.Rel.Group),
-					s.Background(dt.Color.Surface), s.Radius(cardRadius),
-					s.BorderWidth(1), s.BorderColor(bdr), s.TextColor(dt.Color.FgPrimary),
-					s.Overflow(s.Clip),
+					s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0), pad, s.Gap(pick(dockedHdr, float32(0), dt.Space.Rel.Group)),
+					s.Background(dt.Color.Surface), s.Radius(cardRadius), s.BorderWidth(1), s.BorderColor(bdr), s.TextColor(dt.Color.FgPrimary), s.Overflow(s.Clip),
 				)
 			} else {
 				extra := []s.Attr{s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0)}
@@ -528,7 +515,13 @@ func renderDrawerSlotInner(sl *overlaySlot, docked bool, cardRadius float32, fal
 			}
 			panel.Children(func() {
 				if opts.Header != nil {
-					WithContainerWidthHint(innerW(), func() { opts.Header(func() { closeDrawerSlot(sl, false) }) })
+					hdr := func() { opts.Header(func() { closeDrawerSlot(sl, false) }) }
+					if dockedHdr {
+						hdrH := func() float32 { return dockedHeaderHeight(c, gap) }
+						ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(hdrH), s.NoShrink(true), s.Align(s.Center), s.Padding(gap-1, 0, gap, 0)).Children(func() { WithContainerWidthHint(innerW(), hdr) })
+					} else {
+						WithContainerWidthHint(innerW(), hdr)
+					}
 				}
 				ui.DynamicOn(keyOf(sl.rev), func(_ drawerRenderKey) {
 					animate := !sl.contentShown
@@ -560,24 +553,28 @@ func DrawerScrollScaffold(scrollKey string, body, footer func()) {
 	DrawerScrollScaffoldWithOptions(scrollKey, DrawerScrollOptions{}, body, footer)
 }
 func DrawerScrollScaffoldWithOptions(scrollKey string, opts DrawerScrollOptions, body, footer func()) {
-	renderBledOverlayScroll("drawer-"+scrollKey, scrollKey, TokensOf().Space.Inset.Surface, opts, body)
-	renderOverlayFooter(footer)
+	renderOverlayScrollScaffold("drawer-"+scrollKey, scrollKey, TokensOf().Space.Inset.Surface, opts, body, footer)
 }
 func DialogScrollScaffold(scrollKey string, header, body, footer func()) {
 	t := TokensOf()
 	if header != nil {
 		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.Gap(t.Space.Rel.Tight)).Children(header)
 	}
-	renderBledOverlayScroll("dialog-"+scrollKey, scrollKey, t.Space.Inset.Surface, DrawerScrollOptions{}, body)
-	renderOverlayFooter(footer)
+	renderOverlayScrollScaffold("dialog-"+scrollKey, scrollKey, t.Space.Inset.Surface, DrawerScrollOptions{}, body, footer)
+}
+func renderOverlayScrollScaffold(overlayKey, scrollKey string, parentPad float32, opts DrawerScrollOptions, body, footer func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+		renderBledOverlayScroll(overlayKey, scrollKey, parentPad, opts, footer != nil, body)
+		renderOverlayFooter(footer)
+	})
 }
 func renderOverlayFooter(footer func()) {
 	if footer != nil {
 		t := TokensOf()
-		TooltipGroup(ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Wrap(true), s.Align(s.Center), s.Justify(s.End), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Rel.Tight, 0, 0, 0)), footer)
+		TooltipGroup(ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Wrap(true), s.Align(s.Center), s.Justify(s.End), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Rel.Group, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(t.Color.BorderSubtle)), footer)
 	}
 }
-func renderBledOverlayScroll(overlayKey, scrollKey string, parentPad float32, opts DrawerScrollOptions, body func()) {
+func renderBledOverlayScroll(overlayKey, scrollKey string, parentPad float32, opts DrawerScrollOptions, padBottom bool, body func()) {
 	t := TokensOf()
 	attrs := append([]s.Attr{s.Grow(1), s.MinHeight(0), s.MinWidth(0)}, pick(parentPad >= ScrollbarGutter, s.Of(s.AlignSelf(s.Stretch), s.MarginEnd(-parentPad)), s.Width(s.Fill)))
 	host := ui.Column().Key("bled-scroll-host-" + overlayKey).Style(attrs...)
@@ -596,8 +593,11 @@ func renderBledOverlayScroll(overlayKey, scrollKey string, parentPad float32, op
 	}
 	host.Children(func() {
 		sc := ui.ScrollView().Key(scrollKey).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.PaddingEnd(max(ScrollbarGutter, parentPad))).TrackScroll(st).Scrollbars(false)
+		pad := pick(padBottom, s.Padding(0, 0, t.Space.Rel.Group, 0), s.Of())
 		sc.Children(func() {
-			WithParentScroll(elementRect(sc), st, func() { ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space.Rel.Group)).Children(body) })
+			WithParentScroll(elementRect(sc), st, func() {
+				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space.Rel.Group), pad).Children(body)
+			})
 		})
 		RenderOverlayScrollbars(host, sc, OverlayScrollbarOptions{Key: overlayKey, Scroll: st, Vertical: true, SurfaceColor: t.Color.Elevated, Landmarks: opts.Landmarks, GroupLabel: opts.GroupLabel})
 	})

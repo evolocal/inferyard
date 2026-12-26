@@ -121,30 +121,30 @@ func (s *viewState) clientsDetailDrawer() {
 func (s *viewState) renderClientInlineInspector(cs core.ClientStatus, hasClient bool, gw core.GatewayStatus) {
 	t := design.TokensOf()
 	g, c, ty := t.Space.Rel, t.Color, t.Type
-	cardColumn(g.Group, func() {
-		hRow(g.Tight, func() {
-			ui.Text(tr("services.clients.detail.title")).Style(sy.FontSize(ty.Caption), sy.FontWeight(600), sy.TextColor(c.FgTertiary), svcGrow0, svc1L).Role(ui.RoleHeading).Level(3)
-			refreshIconButton(tr("services.clients.action.recheck"), s.clients.detecting).
-				Key("clients-inspector-recheck").
-				Disabled(s.clients.detecting || s.clients.anyBusy()).
-				OnClick(s.act(s.recheckClients))
-		}).Style(svcFill0)
-		if !hasClient {
-			cardDivider()
-			prettyText(tr("services.clients.inspector.select_prompt")).Key("clients-inspector-empty").Style(sy.FontSize(ty.Body), sy.TextColor(c.FgSecondary))
-			return
-		}
-		s.renderClientDetailBody(cs, gw, func() {
-			s.renderClientPrimaryCTA(cs, gw)
-		})
-		if cs.CanRestore {
-			cardDivider()
-			hRow(g.Atomic, func() {
-				svgGlyph(remixicon.Check, 13, c.Success.Fg)
-				prettyText(tr("services.clients.inspector.lossless_hint")).Key("clients-inspector-lossless-hint").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary), svcGrow0)
-			}).Style(svcFill0, sy.Align(sy.Center))
-		}
-	}).Key("clients-wide-inspector")
+	recheck := func() {
+		refreshIconButton(tr("services.clients.action.recheck"), s.clients.detecting).
+			Key("clients-inspector-recheck").
+			Disabled(s.clients.detecting || s.clients.anyBusy()).
+			OnClick(s.act(s.recheckClients))
+	}
+	workbenchSection(g.Tight, tr("services.clients.detail.title"), recheck, func() {
+		cardColumn(g.Group, func() {
+			if !hasClient {
+				prettyText(tr("services.clients.inspector.select_prompt")).Key("clients-inspector-empty").Style(sy.FontSize(ty.Body), sy.TextColor(c.FgSecondary))
+				return
+			}
+			s.renderClientDetailBody(cs, gw, func() {
+				s.renderClientPrimaryCTA(cs, gw)
+			})
+			if cs.CanRestore {
+				cardDivider()
+				hRow(g.Atomic, func() {
+					svgGlyph(remixicon.Check, 13, c.Success.Fg)
+					prettyText(tr("services.clients.inspector.lossless_hint")).Key("clients-inspector-lossless-hint").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary), svcGrow0)
+				}).Style(svcFill0, sy.Align(sy.Center))
+			}
+		}).Key("clients-wide-inspector").Role(ui.RoleGroup).Label(tr("services.clients.detail.title"))
+	})
 }
 
 func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.GatewayStatus, inlinePrimary func()) {

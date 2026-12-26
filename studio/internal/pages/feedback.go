@@ -658,8 +658,8 @@ func renderAttachmentThumbTile(k string, tileW, previewH float32, filename, subt
 }
 func (s *viewState) renderFeedbackAttachmentsSection(d *feedbackDialogState) {
 	c, t, busy, atLimit := ui.Current(), lbTok(), d.submitting || d.capturingWindow, len(d.attachments) >= community.MaxFeedbackAttachments
-	tb := func(k string, ic func() *ui.SVG, lK string, dis bool, fn func()) {
-		sizedIconLabelButton(lbBGhost, design.SizeSM, buttonIconLeading, ic, tr(lK)).Key(k).Disabled(dis).OnClick(guardClick(dis, fn))
+	tb := func(k string, ic func() *ui.SVG, lK string, dis bool, fn func(), ex ...st.Attr) {
+		sizedIconLabelButton(lbBGhost, design.SizeSM, buttonIconLeading, ic, tr(lK)).Key(k).Style(ex...).Disabled(dis).OnClick(guardClick(dis, fn))
 	}
 	vStack(t.Space.Rel.Tight, func() {
 		toolbarRow(func() {
@@ -669,7 +669,7 @@ func (s *viewState) renderFeedbackAttachmentsSection(d *feedbackDialogState) {
 			hWrapCenter(t.Space.Rel.Atomic, func() {
 				tb("feedback-attach-add", remixicon.Plus, "feedback.attachments.add", busy || atLimit || !s.canBrowse(), func() { s.runAttachmentFetch(false) })
 				tb("feedback-attach-paste", remixicon.Copy, "feedback.attachments.paste", busy || atLimit, func() { s.ingestFeedbackClipboard(c, true) })
-				tb("feedback-attach-capture", remixicon.Monitor, pick(d.capturingWindow, "feedback.attachments.capturing", "feedback.attachments.capture"), busy || atLimit || (s.win == nil && s.captureWindow == nil), func() { s.runAttachmentFetch(true) })
+				tb("feedback-attach-capture", remixicon.Monitor, pick(d.capturingWindow, "feedback.attachments.capturing", "feedback.attachments.capture"), busy || atLimit || (s.win == nil && s.captureWindow == nil), func() { s.runAttachmentFetch(true) }, st.MarginEnd(-t.Space.Inset.ControlCompact))
 			})
 		})
 		if len(d.attachments) == 0 {

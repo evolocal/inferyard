@@ -489,7 +489,7 @@ func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 	spTxt := trf("agent_bench.select.spec_summary", "range", agentContextTierRampRange(w.context))
 	hWrap(rel.Tight, func() {
 		svgGlyph(remixicon.Code, 14, col.FgSecondary)
-		prettyText(spTxt).Style(st.FontSize(cs), st.TextColor(col.FgSecondary), lbTnum)
+		prettyText(spTxt).Style(st.FontSize(cs), st.TextColor(col.FgSecondary), lbTnum, st.Grow(1), lbMin0)
 	})
 
 	showNotice := spec.stopAction != nil || (spec.reason != "" && !isQuietAgentBenchSelectionReason(spec.reason))

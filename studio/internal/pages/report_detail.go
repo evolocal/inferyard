@@ -225,7 +225,7 @@ func (v *viewState) reportView() {
 		}
 		rep.run = clampReportRunIndex(rep.index, rep.run)
 		facets, sweepID, run := rep.batchFacets(), v.findSweepIDForOpenedReport(), rep.index.Runs[rep.run]
-		centeredCanvas(layoutMaxWorkbench, func() {
+		centeredCanvas(layoutMaxDataCanvas, func() {
 			lm("report-lm-header", reportModel(run), func() { v.reportHeaderCard(rep, facets, sweepID) })
 		})
 		if v.openedReport == nil {
@@ -240,7 +240,7 @@ func (v *viewState) reportView() {
 		})
 		run = rep.index.Runs[rep.run]
 		svgFn, profFn, srcFn := func() { v.reportSVGSection(rep, run) }, func() { reportProfileView(run) }, func() { v.reportSourceView(rep, run, sweepID) }
-		layoutWorkbench(
+		layoutWorkbenchRatio(layoutMaxDataCanvas, layoutBreakWorkbench, 7, 5,
 			func() {
 				reportMetrics(run)
 				pick(len(run.SVGOutputs) > 0, func() { lm("report-lm-svg", tr("reports.svg.title"), svgFn) }, svgFn)()
@@ -420,9 +420,9 @@ func (r *reportViewState) batchOverviewView(facets reportBatchFacets) {
 	}
 	g, c, ty, sib := t.Space.Rel, t.Color, t.Type, siblingPositionTransition()
 	sortOpts := []design.NativeSelectOption[int]{{Value: batchOverviewSortDefault, Label: tr("reports.batch.sort_default")}, {Value: batchOverviewSortQuality, Label: tr("reports.batch.sort_quality")}, {Value: batchOverviewSortSpeed, Label: tr("reports.batch.sort_speed")}}
-	cntLbl, sortAria := trf("reports.list.run_count", "count", len(runs)), tr("reports.batch.sort_aria")
-	tog := outlineIconButton(pick(r.overviewCollapsed, remixicon.ChevronDown, remixicon.ChevronUp), tr(pick(r.overviewCollapsed, "reports.batch.expand", "reports.batch.collapse"))).Expanded(!r.overviewCollapsed)
-	tRow := rptDo(rptKBox("batch-overview-count", func() { rptSoft(cntLbl, rptSN) }, rptNS, sib), rptFn(!r.overviewCollapsed, rptKBox("batch-overview-sort", func() { segmentedControl(sortAria, &r.overviewSort, sortOpts) }, rptNS, collapseTransition())), rptKBox("batch-overview-toggle", func() { rptClick(tog, func() { r.overviewCollapsed = !r.overviewCollapsed }) }, rptNS, sib))
+	cntLbl, sortAria, togIc, togLbl, mdSz, onTog := trf("reports.list.run_count", "count", len(runs)), tr("reports.batch.sort_aria"), pick(r.overviewCollapsed, remixicon.ChevronDown, remixicon.ChevronUp), tr(pick(r.overviewCollapsed, "reports.batch.expand", "reports.batch.collapse")), s.Of(s.Width(t.Control.MD), s.Height(t.Control.MD)), func() { r.overviewCollapsed = !r.overviewCollapsed }
+	togFn := func() { rptClick(outlineIconButton(togIc, togLbl).Expanded(!r.overviewCollapsed).Style(mdSz), onTog) }
+	tRow := rptDo(rptKBox("batch-overview-count", func() { rptSoft(cntLbl, rptSN) }, rptNS, sib), rptFn(!r.overviewCollapsed, rptKBox("batch-overview-sort", func() { segmentedControl(sortAria, &r.overviewSort, sortOpts) }, rptNS, collapseTransition())), rptKBox("batch-overview-toggle", togFn, rptNS, sib))
 	trailing := func() { design.TooltipGroup(ui.Row().Style(s.Align(s.Center), s.Gap(g.Tight), rptNS), tRow) }
 	reportSectionCard(remixicon.List, tr("reports.batch.title"), trailing, func() {
 		collapseReveal("report-batch-overview-body", !r.overviewCollapsed, 0, func() {
@@ -530,7 +530,7 @@ func reportMetrics(run core.ReportRun) {
 		}
 		detRow := rptDo(rptFn(m.detail != "", func() { renderD(m.detail) }), rptFn(m.detail != "" && m.subDetail != "", func() { tertiaryCaption("·").Style(rptNS, rpt1L) }), rptFn(m.subDetail != "", func() { renderD(m.subDetail) }), rptFn(m.note != "", pick(ctx.ShapeText(m.note, s.FontSize(ty.Caption), 0).Width > 110, longN, func() { rptSoft(m.note, m.nk) })))
 		hdrRow := func() { rptTip(m.label, 2, rptG1) }
-		vGrow(g.Tight, rptDo(func() { ui.Row().Style(rptFill, s.Align(s.Start), s.Gap(g.Atomic)).Children(hdrRow) }, func() { rptNum(m.value, ty.MetricLarge, true, miss).Selectable() }, rptFn(m.hasRatio, func() { renderHorizontalRatioBar(m.ratio, t.State.ForKind(m.rk)) }), rptFn(m.detail != "" || m.subDetail != "" || m.note != "", func() { hWrapCenter(g.Atomic, detRow).Style(rptFill) }))).Style(s.Padding(in.Surface))
+		vGrow(g.Tight, rptDo(func() { ui.Row().Style(rptFill, s.Align(s.Start), s.Gap(g.Atomic)).Children(hdrRow) }, func() { rptNum(m.value, ty.MetricLarge, true, miss).Selectable() }, rptFn(m.hasRatio, func() { renderHorizontalRatioBar(m.ratio, t.State.ForKind(m.rk)) }), rptFn(m.detail != "" || m.subDetail != "" || m.note != "", func() { hWrapCenter(g.Atomic, detRow).Style(rptFill) }))).Style(s.Basis(0), s.Padding(in.Surface))
 	}
 	osOps, card := osOpsBreakdownFromCategories(d.Categories), design.ApplyMaterial(rptCol("", s.Gap(0)), design.MaterialCard)
 	cols := gridColumnsForWidth(containerWidth(card, 0), 185, 1, 4)
@@ -565,7 +565,7 @@ func reportTelemetryBand(run core.ReportRun) {
 	compact, notM, pad := isCompactContainer(card, 0), tr("reports.metrics.not_measured"), s.Padding(t.Card.PaddingY, t.Card.PaddingX)
 	pane := func(ic func() *ui.SVG, title string, body func()) {
 		h := func() { rptHeadingRow(ic, 14, t.Color.FgTertiary, title, 3).Style(rptWFill) }
-		pick(compact, vStack, vGrow)(t.Space.Rel.Tight, rptDo(h, pick(body == nil, func() { tertiaryCaption(notM) }, body))).Style(pad)
+		pick(compact, vStack, vGrow)(t.Space.Rel.Tight, rptDo(h, pick(body == nil, func() { tertiaryCaption(notM) }, body))).Style(pad, styleIf(!compact, s.Basis(0)))
 	}
 	tpBody := rptFn(tp != nil, func() {
 		i := 0

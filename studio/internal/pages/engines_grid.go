@@ -46,7 +46,6 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 		callIf(wUpd, func() { s.renderEngineUpdateBadge(e) })
 	}
 	hasUpd := func(e svcEA) bool { return hasActionableEngineUpdate(s.activeEngineUpdateMap(), e.Name) }
-	titMinH := sy.MinHeight(badgeRowMinHeight())
 	rLeaf := func(grp engineFamilyGroup, e svcEA, sub, fillCard bool) {
 		isDef, dv := grp.DefaultNames[e.Name], core.EngineDisplayVersion(e)
 		title, key, sp := pick(sub, cmp.Or(dv, core.EngineDisambiguatorLabel(e), tr("models.engine.version_unknown")), grp.Title), pick(st.isRemote, pick(sub, "remote-sub-eng-", "remote-inst-eng-")+e.Path, pick(sub, "local-sub-eng-", "local-inst-eng-")+e.Name), s.engSubParts(e, st.isRemote, sub && isDef, sub && grp.DuplicateVer[dv])
@@ -58,7 +57,7 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 			callIf(sub && trim(e.Version) != "" && trim(e.Version) != title, func() { design.TooltipVisual(el, trim(e.Version)) })
 		}
 		acts := svcDo(svcFn(upd, func() { s.renderEngineUpdateAction(e) }), svcFn(!upd && canD, func() { outlineIconButton(stI, sdL).Label(sdA).Disabled(s.busy).OnClick(sdF) }), func() { s.renderSupportedModelsButton(grp, subN) }, func() { moreMenuButton(mOpt) })
-		rRow(key, grp, sub, fillCard, svcDo(func() { hWrapCenter(g.Tight, svcDo(titFn, func() { rBadges(e, true) })).Style(svcMin0, titMinH) }, func() { rSub(sp, pick(st.isRemote, trim(e.Path), "")) }), acts)
+		rRow(key, grp, sub, fillCard, svcDo(func() { hWrapCenter(g.Tight, svcDo(titFn, func() { rBadges(e, true) })).Style(svcMin0) }, func() { rSub(sp, pick(st.isRemote, trim(e.Path), "")) }), acts)
 	}
 	cS, pN, qd, icT := sy.AlignSelf(sy.Center), sy.Padding(in.NestedY, 0), labeledActionQuietDanger, remixicon.Trash
 	renderGroupBody := func(grp engineFamilyGroup, fillCard bool) {
@@ -74,7 +73,7 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 		vBtn := func() { sizedIconLabelButton(bs, md, bt, vIc, vLbl).Style(cS).Label(vAria).OnClick(onExp) }
 		hActs := svcDo(svcFn(!exp && hasUpd(prim), func() { s.renderEngineUpdateAction(prim) }), vBtn, func() { s.renderSupportedModelsButton(grp, "") }, func() { moreMenuButton(mOpt) })
 		svcCol("eng-grp-col-"+grp.FamilyID, 0, func() {
-			rRow("eng-grp-hdr-"+grp.FamilyID, grp, false, fillCard && !exp, svcDo(func() { hWrapCenter(g.Tight, hdrB).Style(svcMin0, titMinH) }, func() { rSub(subP, pick(!exp && st.isRemote, trim(prim.Path), "")) }), hActs)
+			rRow("eng-grp-hdr-"+grp.FamilyID, grp, false, fillCard && !exp, svcDo(func() { hWrapCenter(g.Tight, hdrB).Style(svcMin0) }, func() { rSub(subP, pick(!exp && st.isRemote, trim(prim.Path), "")) }), hActs)
 			collapseReveal("eng-grp-versions-"+pick(st.isRemote, nid+"-", "local-")+grp.FamilyID, exp, 0, func() {
 				svcCol("", 0, func() {
 					ccs, cDis := strconv.Itoa(grp.CleanableCount), s.busy || st.cleanupPending.inspecting

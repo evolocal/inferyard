@@ -1047,9 +1047,10 @@ func (s *viewState) sidebarStatusArea() {
 }
 func sidebarCornerBadge(text string, bg style.Color, fixedH bool) {
 	t := design.TokensOf()
-	h := max(float32(16), singleLineTextHeight(t.Type.ShellDetail)+2)
-	boxOf(func() { txtOf(text, t.Type.ShellDetail, solidContrastFg(bg), style.FontWeight(style.Bold), tnumSingle) },
-		style.Position(style.Absolute), style.Top(0), style.Right(0), style.MinWidth(h),
+	fs := max(float32(10), t.Type.ShellDetail-1.5)
+	h := max(float32(14), singleLineTextHeight(fs)+1)
+	boxOf(func() { txtOf(text, fs, solidContrastFg(bg), style.FontWeight(style.Bold), tnumSingle) },
+		style.Position(style.Absolute), style.Top(-2), style.Right(-2), style.MinWidth(h),
 		pick(fixedH, style.Height(h), style.MinHeight(h)),
 		style.Padding(0, t.Space.Rel.Atomic), style.Radius(t.Radius.Full), style.Background(bg), centerXY)
 }
@@ -1342,8 +1343,11 @@ func (s *viewState) notificationBell(maxCanvasWidth float32) {
 		}))
 		emitIf(!nc.bellOpen, func() { design.Tooltip(anchor, label) })
 		popWidth := pick(maxCanvasWidth > 0, min(float32(344), max(float32(200), maxCanvasWidth)), float32(344))
+		if winW := currentWindowSize().Width; winW > 0 {
+			popWidth = min(popWidth, max(float32(200), winW-t.Space.Rel.Chapter))
+		}
 		studioPopover(anchor, &nc.bellOpen, popoverMotion{kind: design.MotionSubmenu, width: popWidth}, func(panel ui.Element) {
-			panel.Style(style.Margin(0, 0, 0, t.Space.Rel.Group), style.Padding(0), style.Gap(0), style.Width(popWidth), maxFill).Label(tr("notif.list_label"))
+			panel.Style(style.Padding(0), style.Gap(0), style.Width(popWidth), maxFill).Label(tr("notif.list_label"))
 			popoverBody(panel, func() {
 				inbox := nc.inboxItems()
 				keyCol("notif-inbox-panel", 0, func() {
@@ -1393,7 +1397,7 @@ func (s *viewState) notificationBell(maxCanvasWidth float32) {
 					})
 				}, style.MinHeight(140), sizeHeightTransition())
 			})
-		}, ui.Placement{Side: ui.SideRight, Align: style.End, EdgeMargin: t.Space.Rel.Group})
+		}, ui.Placement{Side: ui.SideTop, Align: style.Start, Offset: t.Space.Rel.Tight, EdgeMargin: t.Space.Rel.Group})
 	})
 }
 
@@ -1654,7 +1658,6 @@ func (s *viewState) updateSettingRow() {
 	outerW := containerWidth(outerRow, 0)
 	subFallback := pick(outerW >= 480, max(float32(180), outerW-260-t.Space.Rel.Section), outerW)
 	outerRow.Children(func() {
-		lineH := captionLineHeight()
 		ui.Column().Style(style.Grow(1), style.MinWidth(180), maxFill, style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			balancedText(tr("update.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))
 			subRow := ui.Row().Style(fillMin0, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
@@ -1665,12 +1668,10 @@ func (s *viewState) updateSettingRow() {
 					design.TooltipIfTruncated(capTxt(sep+cliText, pick(cliHighlighted, t.State.ForKind(cliKind), t.Color.FgSecondary), tnumSingle, style.MinWidth(0)), sep+cliText, cliText, t.Type.Caption, false)
 				})
 			})
-			ui.Box().Key("update-setting-status-slot").Style(fillMin0, style.MinHeight(lineH), style.Align(style.Start), style.Justify(style.Center)).Children(func() {
-				if statusText != "" {
+			emitIf(statusText != "", func() {
+				ui.Box().Key("update-setting-status-slot").Style(fillMin0, style.MinHeight(captionLineHeight()), style.Align(style.Start), style.Justify(style.Center)).Children(func() {
 					tipTrunc(capTxt(statusText, t.State.ForKind(statusKind), tnumSingle, style.MinWidth(0)), statusText, t.Type.Caption, false)
-				} else {
-					ui.Box().Style(style.Height(lineH))
-				}
+				})
 			})
 		})
 		keyRow("update-setting-actions", t.Space.Rel.Tight, func() {
@@ -1877,16 +1878,11 @@ func (s *viewState) applySettings(value core.SettingsResponse) {
 func (s *viewState) settingsView() {
 	emitIf(s.settingsTab < settingsTabGeneral || s.settingsTab > settingsTabAbout, func() { s.settingsTab = settingsTabGeneral })
 	tabs := [5]func(){s.generalSettingsView, s.networkSettingsView, s.desktopSettingsView, s.workspaceSettingsView, s.aboutSettingsView}
-	ui.Column().Key("settings-tabs").Style(style.Gap(design.TokensOf().Space.Rel.Section)).Children(func() {
-		s.pageUnderlineTabs(
-			&s.settingsTab,
-			tr("settings.tab.general"),
-			tr("settings.tab.network"),
-			tr("settings.tab.desktop"),
-			tr("settings.tab.workspace"),
-			tr("settings.tab.about"),
-		)
-		design.TabPanel("settings", s.settingsTab, design.TokensOf().Space.Rel.Section, tabs[s.settingsTab])
+	centeredCanvas(layoutMaxFocusedFlow, func() {
+		ui.Column().Key("settings-tabs").Style(fillMin0, style.Gap(design.TokensOf().Space.Rel.Section)).Children(func() {
+			s.pageUnderlineTabs(&s.settingsTab, tr("settings.tab.general"), tr("settings.tab.network"), tr("settings.tab.desktop"), tr("settings.tab.workspace"), tr("settings.tab.about"))
+			design.TabPanel("settings", s.settingsTab, design.TokensOf().Space.Rel.Section, tabs[s.settingsTab])
+		})
 	})
 }
 func settingsGroupedSection(key, titleKey string, body func()) {
@@ -1963,15 +1959,17 @@ func (s *viewState) workspaceSettingsView() {
 			}
 			dirState := l10n.T(loc, dirKey)
 			vStack(t.Space.Rel.Tight, func() {
-				hRow(t.Space.Rel.Tight, func() {
-					tipTrunc(bodyTxt(wsLabel, t.Color.FgPrimary, style.FontWeight(600), growMin0, style.SingleLine(true)), wsLabel, t.Type.Body, true)
-					if s.workspaceEdited() {
-						smBadge(tr("common.unsaved_changes"), design.StateWarning, badgeSoft)
-					} else if dirState != "" {
-						tipTrunc(tertiaryCaption(dirState).Style(singleMin0), dirState, t.Type.Caption, false)
-					}
-				}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
-				secondaryCaption(tr("settings.workspace.description"))
+				vStack(t.Space.Rel.Atomic, func() {
+					hRow(t.Space.Rel.Tight, func() {
+						tipTrunc(bodyTxt(wsLabel, t.Color.FgPrimary, style.FontWeight(600), growMin0, style.SingleLine(true)), wsLabel, t.Type.Body, true)
+						if s.workspaceEdited() {
+							smBadge(tr("common.unsaved_changes"), design.StateWarning, badgeSoft)
+						} else if dirState != "" {
+							tipTrunc(tertiaryCaption(dirState).Style(singleMin0), dirState, t.Type.Caption, false)
+						}
+					}).Style(style.MinWidth(0))
+					secondaryCaption(tr("settings.workspace.description"))
+				})
 				s.workspacePathControls(wsLabel, 220)
 				wsErr := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot))
 				collapseReveal("settings-workspace-err", wsErr != "", 0, func() {

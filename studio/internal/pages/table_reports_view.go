@@ -187,7 +187,7 @@ func (s *viewState) reportsTableView() {
 					summary := pick(len(filtered) != len(reports), trf("common.table.filtered_count", "filtered", len(filtered), "total", len(reports)), totalTxt)
 					boxOf(func() { captionNum(summary).Style(style.SingleLine(true)) }, style.MinWidth(countMinW), noShrink, style.Align(style.End), siblingPositionTransition()).Key("reports-toolbar-count")
 					siblingSlot("reports-toolbar-clear", func() {
-						outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Disabled(!activeFilter).OnClick(clearFilters)
+						outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Style(style.Width(t.Control.MD), style.Height(t.Control.MD)).Disabled(!activeFilter).OnClick(clearFilters)
 					})
 				})
 			})

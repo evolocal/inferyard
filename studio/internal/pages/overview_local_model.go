@@ -142,13 +142,10 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 		assess = s.assessDualLayerMemoryFor(m, chosenEng.Name, defaultServiceContextSize(s.recommendedStandaloneContext(m)), nil, nil, core.ServiceIDFor(m.Name, chosenEng.Name))
 	}
 
-	vStack(g.Tight, func() {
-		rowOf(g.Tight, func() {
-			heading(tr("overview.local_ready.heading"), 3).Style(style.MinWidth(0))
-			trailingIconButton(design.ButtonGhost, tr("downloads.action.view_installed"), remixicon.ArrowRight).Style(noShrink).OnClick(s.withNotify(func() { s.openInstalledModel(m) }))
-		}, fillMin0, style.Wrap(true), style.Justify(style.SpaceBetween))
-
-		card := design.ApplyMaterial(ui.Column().Key("overview-local-model-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX), styleIf(hasReady && (!assess.Live.Known || assess.Live.RunnableNow), border1(c.Accent.Alpha(0.24)))), design.MaterialCard)
+	workbenchSection(g.Tight, tr("overview.local_ready.heading"), func() {
+		trailingIconButton(design.ButtonGhost, tr("downloads.action.view_installed"), remixicon.ArrowRight).Style(noShrink, style.Margin(0, -design.TactileButtonMetricsFor(design.SizeMD).IconPaddingX, 0, 0)).OnClick(s.withNotify(func() { s.openInstalledModel(m) }))
+	}, func() {
+		card := design.ApplyMaterial(ui.Column().Key("overview-local-model-card-"+nodeID).Role(ui.RoleGroup).Label(tr("overview.local_ready.heading")).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX), styleIf(hasReady && (!assess.Live.Known || assess.Live.RunnableNow), border1(c.Accent.Alpha(0.24)))), design.MaterialCard)
 		card.Children(func() {
 			rowOf(g.Group, func() {
 				modelIconBox(resolveRichModelBrandIconHint(ident.Org, title), installedModelIconSize, t.Radius.Control)
@@ -184,7 +181,7 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 						secondaryCaption(tr("models.card.no_compatible_engine"))
 					}
 				})
-				hWrap(g.Tight, func() {
+				hWrapCenter(g.Tight, func() {
 					switch {
 					case hasReady:
 						rsn := pick(isRemote, "", cmp.Or(s.standaloneStartBlockReason(), pick(s.serveProbing, tr("models.serve.blocked.probing"), "")))

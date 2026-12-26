@@ -203,7 +203,7 @@ func (s *viewState) managedServiceSection() {
 			})
 			emptyGuideCard(emptyGuideOptions{Icon: remixicon.Server, Title: tr("services.empty.title"), Description: tr("services.empty.desc"), Surface: emptySunken, Action: func() { hWrapCenter(g.Tight, bRow) }})
 		}
-	}).Key("managed-service-section").Style(sizeHeightTransition())
+	}).Key("managed-service-section").Role(ui.RoleGroup).Label(tr("services.section.managed")).Style(sizeHeightTransition())
 }
 func (s *viewState) renderServiceEndpointCopyChip(st core.EngineState, innerR float32) {
 	url, ok := serviceEndpointDisplay(st)
@@ -733,7 +733,7 @@ func (s *viewState) discoveredServicesSection() {
 	g, in, c, ty, ch := t.Space.Rel, t.Space.Inset, t.Color, t.Type, sy.MinHeight(captionLineHeight()*2)
 	svcRev("discovered-svc-err", s.discoveryError != nil, func() { errorView(s.discoveryError) })
 	collapseReveal("discovered-svc-list", len(entries) > 0, g.Group, func() {
-		cardColumn(g.Group, func() {
+		design.ApplyMaterial(ui.Column().Key("discovered-svc-group").Style(svcFill0, sy.Padding(in.ControlCompact), sy.Gap(g.Atomic)), design.MaterialCard).Children(func() {
 			for _, entry := range entries {
 				svc, ep, name, id := entry.s, entry.e, displayName(entry.s.ProcessName), svcFmt("%d-%s", entry.s.PID, entry.e.URL)
 				vu, hasU := validLoopbackURL(ep.URL)
@@ -757,7 +757,7 @@ func (s *viewState) discoveredServicesSection() {
 					callIf(len(ep.Models) > 0, func() { svcBox("disc-models-wrap-"+id, mFold, svcFill0, siblingPositionTransition()) })
 				}).Key("disc-svc-"+id).Style(sy.Padding(in.NestedY, in.NestedX), sy.Radius(t.Radius.Inset), sy.Background(bg))
 			}
-		}).Key("discovered-svc-group")
+		})
 	})
 	emFn := svcFn(!s.discovering, func() { secondaryCaption(s.discoveryEmptyMessage()) })
 	svcRev("discovered-svc-empty", len(entries) == 0 && s.discoveryError == nil, func() { svcBox("discovered-svc-empty-slot", emFn, svcFill0, ch, sizeHeightTransition()) })

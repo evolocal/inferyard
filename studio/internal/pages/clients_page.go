@@ -290,11 +290,10 @@ func (s *viewState) isClientRowSelected(clientID string) bool {
 
 func clientListSectionCard(title, listKey string, body func()) {
 	t := design.TokensOf()
-	g, in, c := t.Space.Rel, t.Space.Inset, t.Color
-	vStack(g.Tight, func() {
-		tipTrunc(txtOf(title, t.Type.Section, c.FgSecondary, sy.FontWeight(600), growMin0, sy.SingleLine(true)), title, t.Type.Section, true)
+	g, in := t.Space.Rel, t.Space.Inset
+	workbenchSection(g.Tight, title, nil, func() {
 		design.ApplyMaterial(
-			ui.Column().Key(listKey).Style(svcFill0, sy.Padding(in.ControlCompact), sy.Gap(g.Atomic)),
+			ui.Column().Key(listKey).Role(ui.RoleGroup).Label(title).Style(svcFill0, sy.Padding(in.ControlCompact), sy.Gap(g.Atomic)),
 			design.MaterialCard,
 		).Children(body)
 	})

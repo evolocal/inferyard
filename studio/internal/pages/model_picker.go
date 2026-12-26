@@ -131,12 +131,11 @@ func richModelOptionSubtitle(opt richModelOption) string {
 	return joinNonEmptyParts(parts...)
 }
 
-func richModelOptionFullSubtitle(opt richModelOption) string {
-	base := richModelOptionSubtitle(opt)
-	if liveHint := liveLaunchDetailText(opt.Assessment); liveHint != "" && opt.Assessment.Live.Status != core.LiveLaunchRunnableNow {
-		return joinNonEmptyParts(base, liveHint)
+func richModelOptionLiveHint(opt richModelOption) string {
+	if opt.Assessment.Live.Status == core.LiveLaunchRunnableNow {
+		return ""
 	}
-	return base
+	return liveLaunchDetailText(opt.Assessment)
 }
 
 func modelIconHintFor(org, name string) string {
@@ -175,7 +174,7 @@ func buildRichModelOption(m core.ModelAsset, engineName string, assess core.Dual
 	name := cmp.Or(strings.TrimSpace(m.Name), modelLabel(m))
 	var sz int64
 	emitIf(m.SizeBytes != nil && *m.SizeBytes > 0, func() { sz = *m.SizeBytes })
-	brand := resolveRichModelBrandIconHint(resolveModelIdentityByText(name, m.SourceURL).Org, formatModelBrandArch(m.Architecture))
+	brand := resolveRichModelBrandIconHint(resolveModelIdentityByText(name, m.SourceURL).Org, formatModelBrandArch(m.Architecture), name)
 	return richModelOption{
 		Value: m.Name, DisplayName: name, Family: brand,
 		Quant: inferModelQuantBadge(name), SizeBytes: sz, Engine: strings.TrimSpace(engineName),
@@ -280,9 +279,10 @@ func renderLiveMemoryBar(assess core.DualLayerMemoryAssessment) {
 func renderRichModelSummaryLines(parent ui.Element, opt richModelOption, iconSz float32, active, showTag, showCheck bool) {
 	t := design.TokensOf()
 	title := cmp.Or(opt.DisplayName, opt.Value)
-	sub := pick(showCheck, richModelOptionFullSubtitle(opt), richModelOptionSubtitle(opt))
+	sub := richModelOptionSubtitle(opt)
+	liveHint := pick(showCheck, richModelOptionLiveHint(opt), "")
 	statusLbl, statusKind := richModelOptionStatusBadge(opt)
-	brandHint := resolveRichModelBrandIconHint(opt.Family, resolveModelIdentityByText(title, "").Org)
+	brandHint := resolveRichModelBrandIconHint(opt.Family, resolveModelIdentityByText(title, "").Org, title)
 	var titleEl ui.Element
 	fillRow(t.Space.Rel.Tight, func() {
 		centeredSlot(iconSz+2, iconSz+2, func() { renderBrandModelIcon(brandHint, iconSz) })
@@ -294,6 +294,10 @@ func renderRichModelSummaryLines(parent ui.Element, opt richModelOption, iconSz 
 				smBadge(statusLbl, statusKind, badgeSoft)
 			})
 			emitIf(sub != "", func() { capTxt(sub, t.Color.FgSecondary, tnumSingle, s.MinWidth(0)).TruncateMiddle() })
+			emitIf(liveHint != "", func() {
+				hintFg := pick(opt.Assessment.Live.Status == core.LiveLaunchExceedsHardwareBudget, t.Color.Danger.Fg, t.Color.Warning.Fg)
+				capTxt(liveHint, hintFg, s.FontFeatures("tnum"), s.MinWidth(0))
+			})
 		})
 		emitIf(showCheck, func() {
 			centeredSlot(14, 14, func() { emitIf(active, func() { svgGlyph(remixicon.Check, 14, t.Color.AccentFg) }) })
@@ -350,13 +354,16 @@ func renderRichModelPicker(key string, selected *string, opts []richModelOption,
 		})
 	})
 
+	listKey := "rich-model-list-" + cmp.Or(key, ph)
 	dismissGetterOnParentScroll(open.Get, func() { open.Set(false) })
 	ui.Watch(open.Get, func(isOpen, _ bool) {
+		resetMenuVerticalFadeScroll(listKey)
 		if !isOpen {
 			reopen = false
 			emitIf(query.Peek() != "", func() { query.Set("") })
 		}
 	})
+	ui.Watch(query.Get, func(_, _ string) { resetMenuVerticalFadeScroll(listKey) })
 
 	var activePanel ui.Element
 	ui.PopoverBase(trigger, open, func(panel ui.Element) {
@@ -384,10 +391,11 @@ func renderRichModelPicker(key string, selected *string, opts []richModelOption,
 			searchIn = popoverSearchInput("rich-model-search-"+cmp.Or(key, ph), query, searchPH, ph+" · "+searchPH,
 				func() { focusAt(0) }, func() { focusAt(len(visEls) - 1) },
 				func() { emitIf(len(visVals) > 0, func() { selectVal(visVals[0]) }) }, closeToTrigger)
+			boxOf(func() { cardDivider() }, wFill, s.Padding(0, 0, t.Space.Inset.ControlY, 0))
 			emitIf(reopen, func() { searchIn.Focus() })
 
 			itemRad := design.ConcentricRadius(t.Radius.Surface, t.Space.Inset.ControlY)
-			menuVerticalFadeScroll("rich-model-list-"+cmp.Or(key, ph), 320, ph, func() {
+			menuVerticalFadeScroll(listKey, 320, ph, func() {
 				ui.Dynamic(func() {
 					q, curSel := query.Get(), selSig.Get()
 					visEls, visVals = visEls[:0], visVals[:0]
@@ -413,12 +421,12 @@ func renderRichModelPicker(key string, selected *string, opts []richModelOption,
 						}
 						boxOf(func() {
 							txtOf(trf(headerKey, "count", len(group)), t.Type.ShellLabel, t.Color.FgTertiary, s.FontWeight(600), tnumSingle)
-						}, wFill, s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY))
+						}, wFill, noShrink, s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY))
 						for _, opt := range group {
 							o, active, optIdx := opt, opt.Value == curSel, len(visEls)
 							title := cmp.Or(o.DisplayName, o.Value)
 							item := ui.ButtonBase().Role(ui.RoleOption).Label(title).Checked(active).Style(
-								fillMin0, s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY), s.Radius(itemRad),
+								fillMin0, noShrink, s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), s.Radius(itemRad),
 								s.Align(s.Center), s.Justify(s.Start), s.TextColor(t.Color.FgPrimary),
 								s.Background(pick(active, t.Color.AccentSelection, s.Transparent)),
 								s.Hover(s.Background(pick(active, t.Color.AccentSelection, t.Color.SurfaceHover))),

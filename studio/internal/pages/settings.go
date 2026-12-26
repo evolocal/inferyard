@@ -566,7 +566,7 @@ func (s *viewState) appearanceSettingRows() {
 		rim := t.Color.FgPrimary.Alpha(pick(dark, float32(.20), float32(.12)))
 		hWrap(t.Space.Rel.Tight, func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(140), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-				bodyTxt(tr("settings.appearance.accent_label"), t.Color.FgPrimary)
+				bodyTxt(tr("settings.appearance.accent_label"), t.Color.FgPrimary, style.FontWeight(600))
 				secondaryCaption(tr(design.AccentSpecFor(selAccent).LabelKey))
 			})
 			chosenSig := watchDraftSig(s, selAccent, func(next string) {
@@ -594,7 +594,7 @@ func (s *viewState) appearanceSettingRows() {
 			fontOpts[i] = design.NativeSelectOption[string]{Value: sp.ID, Label: tr(sp.LabelKey)}
 		}
 		hWrap(t.Space.Rel.Tight, func() {
-			tipTrunc(bodyTxt(fieldLabel, t.Color.FgPrimary, style.Grow(1), style.MinWidth(120), style.SingleLine(true)), fieldLabel, t.Type.Body, false)
+			tipTrunc(bodyTxt(fieldLabel, t.Color.FgPrimary, style.FontWeight(600), style.Grow(1), style.MinWidth(120), style.SingleLine(true)), fieldLabel, t.Type.Body, true)
 			segmentedControl(fieldLabel, bindSettingDraft(core.NormalizeFontSize(s.fontSizeMode), func(size string) {
 				emitIf(s.saveStrPref(&s.fontSizePersist, "font_size", size, s.fontSizeMode, false, core.NormalizeFontSize, s.applyFontSizeVal) && s.win != nil, func() { s.win.Update(s.notify) })
 			}), fontOpts)
@@ -908,11 +908,11 @@ func (s *viewState) proxySettingRows() {
 		})
 	})
 	vStack(t.Space.Rel.Tight, func() {
-		vStack(t.Space.Scale.Zero, func() {
+		vStack(pick(s.proxyEdited(), t.Space.Scale.Zero, t.Space.Rel.Atomic), func() {
 			hWrap(t.Space.Rel.Tight, func() {
 				balancedText(tr("settings.proxy.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), growMin0)
 				emitIf(s.proxyEdited(), func() { smBadge(tr("common.unsaved_changes"), design.StateWarning, badgeSoft) })
-			}).Style(style.MinHeight(badgeRowMinHeight()))
+			}).Style(styleIf(s.proxyEdited(), style.MinHeight(badgeRowMinHeight())))
 			capTxt(tr("settings.proxy.description"), t.Color.FgSecondary, style.Pretty(true))
 		})
 		hWrap(t.Space.Rel.Tight, func() {

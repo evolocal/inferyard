@@ -119,8 +119,23 @@ func TestRedesignDualSizeVisualAndGeometryHeadless(t *testing.T) {
 		if linkR.X <= leftR.X+leftR.W || pillR.X+pillR.W > 260 {
 			t.Fatalf("01 overview wide geometry: left=%+v link=%+v pill=%+v", leftR, linkR, pillR)
 		}
+		ovLocalCard := rdNonZero(t, "overview local card", requireRole(t, tt, ui.RoleGroup, tr("overview.local_ready.heading")).Bounds)
+		ovHWCard := rdNonZero(t, "overview hw card", requireRole(t, tt, ui.RoleGroup, tr("device.overview.live_memory_heading")).Bounds)
+		if math.Abs(float64(ovLocalCard.Y-ovHWCard.Y)) > 0.5 {
+			t.Fatalf("01 overview top cards misaligned: local=%+v hw=%+v", ovLocalCard, ovHWCard)
+		}
 		t.Logf("01-overview-wide-light: sidebarW=%.0f left=%+v rightLink=%+v pill=%+v", s.shell.EffectiveSidebarWidth(), leftR, linkR, pillR)
 		rdCapture(t, tt, "01-overview-wide-light.png", 1740, 950)
+
+		sLive, _ := rdSeedOverviewState()
+		svc := runningStandaloneSvc("svc-ov", mod.Name, "llama.cpp · b13712", "llama-cpp", 8192, 8081)
+		sLive.managedServices, sLive.engineState = []core.EngineState{svc}, svc
+		ttLive := rdRenderShell(t, sLive, 1740, 950, false)
+		ovLiveCard := rdNonZero(t, "overview live service card", requireRole(t, ttLive, ui.RoleGroup, tr("services.section.managed")).Bounds)
+		ovLiveMemCard := rdNonZero(t, "overview live memory card", requireRole(t, ttLive, ui.RoleGroup, tr("device.overview.live_memory_heading")).Bounds)
+		if math.Abs(float64(ovLiveCard.Y-ovLiveMemCard.Y)) > 0.5 {
+			t.Fatalf("01 overview running top cards misaligned: live=%+v mem=%+v", ovLiveCard, ovLiveMemCard)
+		}
 	})
 
 	t.Run("02_and_03_services_running_dock_and_clients_wide_light", func(t *testing.T) {
@@ -133,6 +148,11 @@ func TestRedesignDualSizeVisualAndGeometryHeadless(t *testing.T) {
 		dimaR := rdNonZero(t, "Dima", requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Dima")))
 		if memR.X <= svcR.X+svcR.W || codexR.X <= magR.X || dimaR.Y <= magR.Y {
 			t.Fatalf("02 services wide/dock geometry: svc=%+v mem=%+v mag=%+v codex=%+v dima=%+v", svcR, memR, magR, codexR, dimaR)
+		}
+		svcCard := rdNonZero(t, "managed service card", requireRole(t, f.tt, ui.RoleGroup, tr("services.section.managed")).Bounds)
+		memCard := rdNonZero(t, "live memory card", requireRole(t, f.tt, ui.RoleGroup, tr("services.memory_card.title")).Bounds)
+		if math.Abs(float64(svcCard.Y-memCard.Y)) > 0.5 {
+			t.Fatalf("02 services top cards misaligned: svc=%+v mem=%+v", svcCard, memCard)
 		}
 		t.Logf("02-services-running-merged-dock-wide-light: svc=%+v mem=%+v dock(mag=%+v codex=%+v dima=%+v)", svcR, memR, magR, codexR, dimaR)
 		rdCapture(t, f.tt, "02-services-running-merged-dock-wide-light.png", 1740, 950)
@@ -149,6 +169,11 @@ func TestRedesignDualSizeVisualAndGeometryHeadless(t *testing.T) {
 		inspR := rdNonZero(t, "clients inspector", requireFind(t, f.tt, tr("services.clients.detail.title")))
 		if inspR.X <= listR.X+listR.W {
 			t.Fatalf("03 clients inspector must sit right of list: list=%+v insp=%+v", listR, inspR)
+		}
+		listCard := rdNonZero(t, "clients list card", requireRole(t, f.tt, ui.RoleGroup, tr("services.clients.section.installed")).Bounds)
+		inspCard := rdNonZero(t, "clients inspector card", requireRole(t, f.tt, ui.RoleGroup, tr("services.clients.detail.title")).Bounds)
+		if math.Abs(float64(listCard.Y-inspCard.Y)) > 0.5 {
+			t.Fatalf("03 clients top cards misaligned: list=%+v insp=%+v", listCard, inspCard)
 		}
 		t.Logf("03-services-clients-master-detail-wide-light: list=%+v insp=%+v", listR, inspR)
 		rdCapture(t, f.tt, "03-services-clients-master-detail-wide-light.png", 1740, 950)

@@ -57,7 +57,7 @@ func studioTextBox(value *string, opts ...design.TextBoxOptions) ui.Element {
 		})
 		return el.Style(s.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.ControlX, scrollbarGutter), t.Space.Inset.NestedY, leftInset))
 	}
-	return el.Style(s.MinHeight(t.Control.MD), styleIf(o.LeadingIcon == nil && o.LeadingText == "", s.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlX)))
+	return el.Style(s.MinHeight(t.Control.MD), styleIf(o.LeadingIcon == nil && o.LeadingText == "", s.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlX)))
 }
 func validatedField(opts validatedFieldOptions) ui.Element {
 	t, msgEl := design.TokensOf(), ui.Element{}
@@ -237,7 +237,7 @@ func studioUnderlineTabsWithReclick(selected *int, onActiveClick func(), onChang
 			for i, label := range labels {
 				tab, fv := tabs.Tab(), false
 				guardElementPress(tab)
-				tab.Style(noShrink, s.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlX), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.TextColor(t.Color.FgSecondary), s.Checked(s.TextColor(t.Color.FgPrimary))).FocusRing(false)
+				tab.Style(noShrink, s.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlX, t.Space.Inset.NestedY, pick(i == 0, float32(0), t.Space.Inset.ControlX)), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.TextColor(t.Color.FgSecondary), s.Checked(s.TextColor(t.Color.FgPrimary))).FocusRing(false)
 				emitIf(onActiveClick != nil || onChange != nil, func() {
 					idx := i
 					tab.OnClick(func() {
@@ -297,7 +297,7 @@ func labeledSwitchRowDisabledKeyed(key, label, description, switchLabel, disable
 		labelCol := ui.Column().Style(growMin0, s.Gap(t.Space.Rel.Atomic))
 		emitIf(!disabled && on != nil, func() { labelCol.OnClick(func() { sig.Set(!sig.Peek()) }) })
 		labelCol.Children(func() {
-			bodyTxt(label, pick(disabled, t.Color.FgTertiary, t.Color.FgPrimary), s.Pretty(true))
+			bodyTxt(label, pick(disabled, t.Color.FgTertiary, t.Color.FgPrimary), s.FontWeight(600), s.Pretty(true))
 			emitIf(description != "", func() { prettyText(description).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgSecondary)) })
 		})
 		design.Switch(sig, switchLabel, design.SwitchOptions{HideLabel: true, Key: key}).Disabled(disabled)

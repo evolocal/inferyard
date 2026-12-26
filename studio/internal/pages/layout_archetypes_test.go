@@ -126,6 +126,32 @@ func TestLayoutArchetypesHeadless(t *testing.T) {
 		if sN.Y < pN.Y+pN.H {
 			t.Fatalf("narrow workbench should stack vertically: primary=%+v secondary=%+v", pN, sN)
 		}
+
+		ttSections := renderThemed(func() {
+			withContainerWidthHint(1600, func() {
+				g := design.TokensOf().Space.Rel.Group
+				layoutWorkbench(
+					func() {
+						workbenchSection(g, "Left Section", nil, func() {
+							ui.Box().Role(ui.RoleGroup).Label("left-section-card").Style(wFill, style.Height(80))
+						})
+					},
+					func() {
+						workbenchSection(g, "Right Section", func() {
+							refreshIconButton("Refresh", false)
+						}, func() {
+							ui.Box().Role(ui.RoleGroup).Label("right-section-card").Style(wFill, style.Height(80))
+						})
+					},
+				)
+			})
+		}, 1600, 400)
+		defer ttSections.Close()
+		lCard := requireRole(t, ttSections, ui.RoleGroup, "left-section-card").Bounds
+		rCard := requireRole(t, ttSections, ui.RoleGroup, "right-section-card").Bounds
+		if math.Abs(float64(lCard.Y-rCard.Y)) > 0.5 {
+			t.Fatalf("workbenchSection cards misaligned with asymmetric trailing action: left=%+v right=%+v", lCard, rCard)
+		}
 	})
 
 	t.Run("split_inspector_clamping_and_responsive_stack", func(t *testing.T) {

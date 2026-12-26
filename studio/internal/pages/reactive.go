@@ -1146,9 +1146,9 @@ func attachUnderlineTabIndicator(list ui.Element, _ any, sig *ui.Signal[int], ta
 	ui.Effect(func() { _ = sig.Get(); list.Repaint() })
 	list.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if idx := sig.Peek(); idx >= 0 && idx < len(tabEls) && tabEls[idx].Valid() {
-			b := tabEls[idx].LayoutBounds()
-			if w := max(0, b.W-2*in); w > 0 {
-				p.Fill(ui.Rect{X: b.X + in, Y: b.Y + b.H - h, W: w, H: h}, t.Color.Accent, h/2)
+			b, leftIn := tabEls[idx].LayoutBounds(), pick(idx == 0, float32(0), in)
+			if w := max(0, b.W-leftIn-in); w > 0 {
+				p.Fill(ui.Rect{X: b.X + leftIn, Y: b.Y + b.H - h, W: w, H: h}, t.Color.Accent, h/2)
 			}
 		}
 	})

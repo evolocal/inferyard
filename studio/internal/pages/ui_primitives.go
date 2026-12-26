@@ -312,7 +312,7 @@ func cardInsetWell(el ui.Element) ui.Element { return design.InsetWell(el) }
 func cardSettingRow(title, description string, control func()) {
 	t := design.TokensOf()
 	hWrap(t.Space.Rel.Section, func() {
-		ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			balancedText(title).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))
 			emitIf(description != "", func() {
 				prettyText(description).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
@@ -507,21 +507,21 @@ func textExceedsMaxLines(text string, size, maxW float32, maxLines int) bool {
 	return maxLines > 0 && oneH > 0 && shapedMultiLineHeight(text, size, maxW) > oneH*float32(maxLines)+2
 }
 
-func linearFadeMask(angle float32, canStart, canEnd bool, fadeFrac, endClear, maxFade float32) (ui.LinearGradient, bool) {
+func linearFadeMask(angle float32, canStart, canEnd bool, fadeFrac, endClear, edgeInset, maxFade float32) (ui.LinearGradient, bool) {
 	if !canStart && !canEnd {
 		return ui.LinearGradient{}, false
 	}
-	black, clearR := style.RGB(0, 0, 0), max(float32(0), min(float32(0.25), endClear))
-	end, f := 1-clearR, max(float32(0.04), min(maxFade, fadeFrac))
-	emitIf(end < f*2+0.02, func() { f = max(float32(0.02), (end-0.02)/2) })
+	black, clearR, ins := style.RGB(0, 0, 0), max(float32(0), min(float32(0.25), endClear)), max(float32(0), min(float32(0.25), edgeInset))
+	sIn, eIn, end, f := pick(canStart, ins, float32(0)), pick(canEnd, ins, float32(0)), 1-clearR, max(float32(0.04), min(maxFade, fadeFrac))
+	emitIf(end-sIn-eIn < f*2+0.02, func() { f = max(float32(0.02), (end-sIn-eIn-0.02)/2) })
 	stops := make([]ui.GradientStop, 0, 6)
 	if canStart {
-		stops = append(stops, ui.GradientStop{Color: style.Transparent, At: 0}, ui.GradientStop{Color: black, At: f})
+		stops = append(stops, ui.GradientStop{Color: style.Transparent, At: sIn}, ui.GradientStop{Color: black, At: sIn + f})
 	} else {
 		stops = append(stops, ui.GradientStop{Color: black, At: 0})
 	}
 	if canEnd {
-		stops = append(stops, ui.GradientStop{Color: black, At: end - f}, ui.GradientStop{Color: style.Transparent, At: end})
+		stops = append(stops, ui.GradientStop{Color: black, At: end - eIn - f}, ui.GradientStop{Color: style.Transparent, At: end - eIn})
 		emitIf(clearR > 0, func() {
 			stops = append(stops, ui.GradientStop{Color: black, At: end}, ui.GradientStop{Color: black, At: 1})
 		})
@@ -531,13 +531,13 @@ func linearFadeMask(angle float32, canStart, canEnd bool, fadeFrac, endClear, ma
 	return ui.LinearGradient{Angle: angle, Stops: stops}, true
 }
 func horizontalFadeMask(canLeft, canRight bool, fadeFrac float32) (ui.LinearGradient, bool) {
-	return linearFadeMask(90, canLeft, canRight, fadeFrac, 0, 0.18)
+	return linearFadeMask(90, canLeft, canRight, fadeFrac, 0, 0, 0.18)
 }
 func horizontalFadeMaskClearRight(canLeft, canRight bool, fadeFrac, rightClearFrac float32) (ui.LinearGradient, bool) {
-	return linearFadeMask(90, canLeft, canRight, fadeFrac, rightClearFrac, 0.18)
+	return linearFadeMask(90, canLeft, canRight, fadeFrac, rightClearFrac, 0, 0.18)
 }
 func verticalFadeMask(canTop, canBottom bool, fadeFrac float32) (ui.LinearGradient, bool) {
-	return linearFadeMask(180, canTop, canBottom, fadeFrac, 0, 0.16)
+	return linearFadeMask(180, canTop, canBottom, fadeFrac, 0, 0, 0.16)
 }
 func drawQuietChevron(left bool, color style.Color) ui.Element {
 	return drawQuietChevronDynamic(left, func() style.Color { return color })
@@ -588,11 +588,9 @@ func horizontalFadeStrip(key string, opts fadeStripOptions, build func()) ui.Ele
 		sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.MinWidth(0), maxFill).Key("fade-sc-" + key).TrackScroll(st).Scrollbars(false)
 		ui.Effect(func() {
 			x, maxX, hostW := st.X(), st.MaxX(), host.Size().Get().Width
-			if g, ok := horizontalFadeMask(x > 1, maxX > 1 && x < maxX-1, pick(hostW > 0, min(0.18, max(0.05, fadeW/max(1, hostW))), float32(0.10))); ok {
-				sc.Mask(ui.Mask{Image: g})
-			} else {
-				sc.Mask()
-			}
+			fadeFrac, insFrac := pick(hostW > 0, min(0.18, max(0.05, fadeW/max(1, hostW))), float32(0.10)), pick(opts.ShowArrows, pick(hostW > 0, arrowW/max(1, hostW), float32(0.06)), float32(0))
+			g, ok := linearFadeMask(90, x > 1, maxX > 1 && x < maxX-1, fadeFrac, 0, insFrac, 0.18)
+			pick(ok, func() { sc.Mask(ui.Mask{Image: g}) }, func() { sc.Mask() })()
 		})
 		sc.Children(build)
 		emitIf(opts.ShowArrows, func() {
@@ -615,8 +613,10 @@ func menuVerticalFadeScroll(key string, maxH float32, label string, build func()
 func verticalFadeScrollBleed(key string, maxH float32, label string, bleed float32, build func()) ui.Element {
 	return verticalFadeScrollInternal(key, maxH, label, bleed, false, build)
 }
+type vfadeKey struct{ key string }
+
+func resetMenuVerticalFadeScroll(key string) { (*pageStateOr(vfadeKey{key}, ui.NewScrollState)).ScrollTo(0, 0) }
 func verticalFadeScrollInternal(key string, maxH float32, label string, bleed float32, dynamicGutter bool, build func()) ui.Element {
-	type vfadeKey struct{ key string }
 	bleeding, st := bleed >= scrollbarGutter, *pageStateOr(vfadeKey{key}, ui.NewScrollState)
 	host := ui.Column().Key("vfade-host-"+key).Style(style.MinWidth(0), pick(bleeding, style.Of(style.AlignSelf(style.Stretch), style.Margin(0, -bleed, 0, 0)), wFill), styleIf(maxH > 0, style.MaxHeight(maxH)))
 	rightPad := pick(bleeding, bleed, scrollbarGutter)

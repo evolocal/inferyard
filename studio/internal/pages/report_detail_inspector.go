@@ -173,8 +173,8 @@ func (r *reportViewState) runPicker(facets reportBatchFacets) {
 		ui.Effect(func() {
 			ui.OnCleanup(func() { rptWhen(open.Peek() && activePanel.Valid(), func() { activePanel.Style(ui.Animate(nil)) }) })
 		})
-		rptClick(outlineIconButton(remixicon.ArrowLeft, tr("reports.detail.prev_run")).Disabled(r.run <= 0), func() { r.selectRun(r.run - 1) })
-		rptClick(outlineIconButton(remixicon.ArrowRight, tr("reports.detail.next_run")).Disabled(r.run >= len(runs)-1), func() { r.selectRun(r.run + 1) })
+		rptClick(outlineIconButton(remixicon.ArrowLeft, tr("reports.detail.prev_run")).Style(s.Width(t.Control.MD), s.Height(t.Control.MD)).Disabled(r.run <= 0), func() { r.selectRun(r.run - 1) })
+		rptClick(outlineIconButton(remixicon.ArrowRight, tr("reports.detail.next_run")).Style(s.Width(t.Control.MD), s.Height(t.Control.MD)).Disabled(r.run >= len(runs)-1), func() { r.selectRun(r.run + 1) })
 	})
 }
 
@@ -211,7 +211,7 @@ func (v *viewState) reportRequestInspectorPane(r *reportViewState, run core.Repo
 			ui.Spacer()
 			rptWhen(inspIdx >= 0, func() {
 				target := inspIdx
-				inlineButton(design.ButtonGhost, tr("detail.inspector.open_full")).OnClick(v.withNotify(func() {
+				inlineButton(design.ButtonLink, tr("detail.inspector.open_full")).OnClick(v.withNotify(func() {
 					r.detailCaseIndex, r.detailCaseOpen = target, true
 				}))
 			})
@@ -296,8 +296,7 @@ func (v *viewState) reportRequestView(r *reportViewState, run core.ReportRun) {
 				func() { searchQueryBox(&r.requestsQuery, sPh, 220) },
 				rptFn(hasScored || r.requestsFilter != "", func() { segmentedControl(qCol, &r.requestsFilter, qOpts) }),
 				func() {
-					ui.Spacer()
-					outlineIconButton(remixicon.X, clrLbl).Disabled(func() bool { return rptTrim(qSig.Get()) == "" && fSig.Get() == "" }).OnClick(func() { clearF(); notifyActiveView() })
+					outlineIconButton(remixicon.X, clrLbl).Style(s.Width(t.Control.MD), s.Height(t.Control.MD)).Disabled(func() bool { return rptTrim(qSig.Get()) == "" && fSig.Get() == "" }).OnClick(func() { clearF(); notifyActiveView() })
 				},
 			))
 		})
