@@ -35,26 +35,97 @@ func securityBlockedPrepErr(rep modelguard.Report) *provisioning.PreparationErro
 	}
 }
 
+type modelSecurityHints struct {
+	originalPath string
+	repo         string
+	revision     string
+}
+
+func mergeAdvisoryFindings(rep *modelguard.Report, target, modelName string, extra []modelguard.Finding) {
+	if len(extra) == 0 {
+		return
+	}
+	seen := make(map[string]bool, len(rep.Findings)+len(extra))
+	for _, f := range rep.Findings {
+		seen[f.Code+"|"+f.Subject+"|"+f.AdvisoryID] = true
+	}
+	for _, f := range extra {
+		k := f.Code + "|" + f.Subject + "|" + f.AdvisoryID
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		rep.Findings = append(rep.Findings, f)
+	}
+	hasAdvBlock := false
+	verdict := modelguard.VerdictPass
+	for _, f := range rep.Findings {
+		if f.Severity == modelguard.VerdictBlock {
+			verdict = modelguard.VerdictBlock
+			if f.AdvisoryID != "" {
+				hasAdvBlock = true
+			}
+		} else if f.Severity == modelguard.VerdictWarn && verdict == modelguard.VerdictPass {
+			verdict = modelguard.VerdictWarn
+		}
+	}
+	rep.Verdict = verdict
+	rep.CanOverride = verdict != modelguard.VerdictBlock || !hasAdvBlock
+	if rep.Target == "" {
+		rep.Target = target
+	}
+	if rep.ModelName == "" {
+		rep.ModelName = modelName
+	}
+}
+
 func enforceModelSecurity(ctx context.Context, modelPath, modelName, familyHint string, preReadTpl []byte, allowUnsafe bool) (modelguard.Report, bool, error) {
+	return enforceModelSecurityWithHints(ctx, modelPath, modelName, familyHint, modelSecurityHints{}, preReadTpl, allowUnsafe)
+}
+
+func enforceModelSecurityWithHints(ctx context.Context, modelPath, modelName, familyHint string, hints modelSecurityHints, preReadTpl []byte, allowUnsafe bool) (modelguard.Report, bool, error) {
 	if err := checkCtx(ctx); err != nil {
 		return modelguard.Report{}, false, err
 	}
 	trimmedPath := strings.TrimSpace(modelPath)
-	if trimmedPath == "" && len(preReadTpl) == 0 {
+	origPath := strings.TrimSpace(hints.originalPath)
+	declRepo := strings.TrimSpace(hints.repo)
+	declRev := strings.TrimSpace(hints.revision)
+	if trimmedPath == "" && origPath == "" && declRepo == "" && len(preReadTpl) == 0 {
 		return modelguard.Report{}, false, nil
 	}
-	rep, err := modelguard.InspectLocalModel(ctx, modelguard.LocalInspectRequest{
-		ModelPath:     trimmedPath,
-		ModelName:     modelName,
-		FamilyHint:    familyHint,
-		TemplateBytes: preReadTpl,
-	}, modelguard.ActivePolicy())
-	if err != nil {
-		if cerr, ok := unwrapContextErr(ctx, err); ok {
-			return modelguard.Report{}, false, cerr
+	pol := modelguard.ActivePolicy()
+	var rep modelguard.Report
+	if trimmedPath != "" || len(preReadTpl) > 0 {
+		var err error
+		rep, err = modelguard.InspectLocalModel(ctx, modelguard.LocalInspectRequest{
+			ModelPath:      trimmedPath,
+			ModelName:      modelName,
+			FamilyHint:     familyHint,
+			SourceRepo:     declRepo,
+			SourceRevision: declRev,
+			TemplateBytes:  preReadTpl,
+		}, pol)
+		if err != nil {
+			if cerr, ok := unwrapContextErr(ctx, err); ok {
+				return modelguard.Report{}, false, cerr
+			}
+			logging.Component("preparation").Warn("inspect_local_model_failed", slog.String("path", trimmedPath), slog.String("error", err.Error()))
 		}
-		logging.Component("preparation").Warn("inspect_local_model_failed", slog.String("path", trimmedPath), slog.String("error", err.Error()))
-		return rep, false, nil
+	}
+	if origPath != "" && origPath != trimmedPath {
+		origID := modelguard.ReadSourceIdentityFromDir(origPath)
+		if origID.Revision == "" {
+			origID.Revision = declRev
+		}
+		mergeAdvisoryFindings(&rep, origPath, modelName, modelguard.MatchAdvisory(origID, pol))
+	}
+	if declRepo != "" {
+		mergeAdvisoryFindings(&rep, trimmedPath, modelName, modelguard.MatchAdvisory(modelguard.SourceIdentity{
+			Repo:      declRepo,
+			Revision:  declRev,
+			SourceURL: declRepo,
+		}, pol))
 	}
 	if !rep.Blocked() {
 		return rep, false, nil
@@ -71,7 +142,15 @@ func enforceModelSecurity(ctx context.Context, modelPath, modelName, familyHint 
 }
 
 func enforceServeModelSecurity(ctx context.Context, modelPath string, opts ServePrepareOptions) error {
-	_, _, err := enforceModelSecurity(ctx, modelPath, "", "", nil, opts.AllowUnsafeModel)
+	_, _, err := enforceModelSecurityWithHints(ctx, modelPath, "", "", modelSecurityHints{originalPath: opts.ModelPath}, nil, opts.AllowUnsafeModel)
+	return err
+}
+
+func checkDeclaredSourceAdvisory(ctx context.Context, repo, revision string) error {
+	if strings.TrimSpace(repo) == "" {
+		return nil
+	}
+	_, _, err := enforceModelSecurityWithHints(ctx, "", "", "", modelSecurityHints{repo: repo, revision: revision}, nil, false)
 	return err
 }
 
@@ -94,7 +173,11 @@ func finalizeServePlanOutput(ctx context.Context, opts ServePrepareOptions, prim
 }
 
 func checkCandidateModelSecurity(ctx context.Context, modelPath, modelName string, preReadTpl []byte, allowUnsafe bool) (*modelSecurityOverride, error) {
-	rep, overridden, err := enforceModelSecurity(ctx, modelPath, modelName, "", preReadTpl, allowUnsafe)
+	return checkCandidateModelSecurityWithHints(ctx, modelPath, modelName, modelSecurityHints{}, preReadTpl, allowUnsafe)
+}
+
+func checkCandidateModelSecurityWithHints(ctx context.Context, modelPath, modelName string, hints modelSecurityHints, preReadTpl []byte, allowUnsafe bool) (*modelSecurityOverride, error) {
+	rep, overridden, err := enforceModelSecurityWithHints(ctx, modelPath, modelName, "", hints, preReadTpl, allowUnsafe)
 	if err != nil {
 		return nil, err
 	}

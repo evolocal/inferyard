@@ -11,8 +11,10 @@ import (
 	"inferyard/internal/modelguard"
 )
 
-func auditGGUFSecurityNoDiskIO(ctx context.Context, resolved, modelName, tplStr, tplSubj, ollamaManifestPath string) *modelguard.Report {
+func auditGGUFSecurityNoDiskIO(ctx context.Context, origPath, resolved, modelName, tplStr, tplSubj, ollamaManifestPath string) *modelguard.Report {
 	pol := modelguard.ActivePolicy()
+	var findings []modelguard.Finding
+	var tplSHA string
 	if strings.TrimSpace(tplStr) != "" {
 		rep, err := modelguard.InspectLocalModel(ctx, modelguard.LocalInspectRequest{
 			ModelPath:          resolved,
@@ -24,24 +26,28 @@ func auditGGUFSecurityNoDiskIO(ctx context.Context, resolved, modelName, tplStr,
 		}, pol)
 		if err != nil {
 			logging.Component("platforms").Warn("audit_gguf_security_failed", slog.String("path", resolved), slog.String("error", err.Error()))
-			return nil
+		} else {
+			tplSHA = rep.TemplateSHA256
+			findings = append(findings, rep.Findings...)
 		}
-		if rep.Verdict == modelguard.VerdictPass {
-			return nil
+	} else {
+		id := modelguard.ReadSourceIdentityFromDir(resolved)
+		if modelName != "" {
+			id.ModelName = modelName
 		}
-		return &rep
+		findings = append(findings, modelguard.MatchAdvisory(id, pol)...)
+		if ollamaManifestPath != "" {
+			osha, of := modelguard.AuditOllamaManifest(ollamaManifestPath, modelName, "", pol)
+			tplSHA = osha
+			findings = append(findings, of...)
+		}
 	}
-
-	id := modelguard.ReadSourceIdentityFromDir(resolved)
-	if modelName != "" {
-		id.ModelName = modelName
-	}
-	findings := modelguard.MatchAdvisory(id, pol)
-	var tplSHA string
-	if ollamaManifestPath != "" {
-		osha, of := modelguard.AuditOllamaManifest(ollamaManifestPath, modelName, "", pol)
-		tplSHA = osha
-		findings = append(findings, of...)
+	if trimmedOrig := strings.TrimSpace(origPath); trimmedOrig != "" && trimmedOrig != resolved {
+		origID := modelguard.ReadSourceIdentityFromDir(trimmedOrig)
+		if modelName != "" && origID.ModelName == "" {
+			origID.ModelName = modelName
+		}
+		findings = append(findings, modelguard.MatchAdvisory(origID, pol)...)
 	}
 	if len(findings) == 0 {
 		return nil
@@ -90,7 +96,7 @@ func markSplitGGUFIncomplete(info map[string]any) {
 	delete(info, "chat_template_available")
 }
 
-func applyGGUFTemplateAndSecurity(ctx context.Context, resolved string, meta, base map[string]any) (string, string) {
+func applyGGUFTemplateAndSecurity(ctx context.Context, origPath, resolved string, meta, base map[string]any) (string, string) {
 	tplStr := asString(meta["tokenizer.chat_template"])
 	tplSubj := "tokenizer.chat_template"
 	if tplStr == "" {
@@ -98,7 +104,7 @@ func applyGGUFTemplateAndSecurity(ctx context.Context, resolved string, meta, ba
 		tplSubj = "tokenizer.chat_template.default"
 	}
 	base["status"], base["chat_template_available"] = "available", tplStr != ""
-	if rep := auditGGUFSecurityNoDiskIO(ctx, resolved, asString(base["name"]), tplStr, tplSubj, ""); rep != nil {
+	if rep := auditGGUFSecurityNoDiskIO(ctx, origPath, resolved, asString(base["name"]), tplStr, tplSubj, ""); rep != nil {
 		base["security"] = rep
 	}
 	return tplStr, tplSubj
@@ -132,7 +138,7 @@ func scanOllamaCandidates(ctx context.Context, root string, st *modelRootScanSta
 		res := inspectGGUFFileCtx(ctx, cand.BlobPath, cand.DisplayName)
 		info := res.info
 		info["name"] = cand.DisplayName
-		if rep := auditGGUFSecurityNoDiskIO(ctx, cand.BlobPath, cand.DisplayName, res.chatTemplateRaw, res.chatTemplateSubj, cand.ManifestPath); rep != nil {
+		if rep := auditGGUFSecurityNoDiskIO(ctx, cand.BlobPath, cand.BlobPath, cand.DisplayName, res.chatTemplateRaw, res.chatTemplateSubj, cand.ManifestPath); rep != nil {
 			info["security"] = rep
 		} else {
 			delete(info, "security")

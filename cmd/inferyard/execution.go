@@ -132,8 +132,11 @@ func handleExec(a *parsedOpts) int {
 	if hasPlan {
 		return emitRuntimeResult(cmd, rt.ExecuteBatchRun(ctx, makeBatchOpts(a, a.s("plan"), a.s("output-root"), "", a.b("diagnostic"), em)))
 	}
+	secOverridden := false
 	if hasCfg {
-		if rep, _, secErr := enforceRunConfigModelSecurity(ctx, a.s("config"), a.b("allow-unsafe-model")); secErr != nil {
+		var rep modelguard.Report
+		var secErr error
+		if rep, secOverridden, secErr = enforceRunConfigModelSecurity(ctx, a.s("config"), a.b("allow-unsafe-model")); secErr != nil {
 			return emitFailure(cmd, exitBlocked, "blocked", modelguard.ErrorCodeBlocked, secErr.Error(), map[string]any{"security_report": rep.ToMap(), "message": secErr.Error()})
 		}
 	}
@@ -141,6 +144,7 @@ func handleExec(a *parsedOpts) int {
 		ConfigPath: a.s("config"), RerunFrom: a.s("rerun-from"), OutputRoot: a.s("output-root"), Diagnostic: a.b("diagnostic"),
 		EndpointURL: a.s("endpoint-url"), ServerPID: a.ip("server-pid"), APIKeyEnv: a.s("api-key-env"), ServiceBinding: a.s("service-binding"),
 		HandoffNote: a.s("handoff-note"), RecoveryToken: a.s("recovery-confirm"), RecoveryNote: a.s("recovery-note"), LiveEvents: em,
+		SecurityOverride: secOverridden,
 	}))
 }
 

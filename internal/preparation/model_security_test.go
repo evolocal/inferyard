@@ -6,9 +6,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"inferyard/internal/modelguard"
+	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
 )
 
@@ -115,4 +117,63 @@ func TestEnforceModelSecurityHeuristicOverrideRecordsMetadata(t *testing.T) {
 	if prepDoc["security_override"] != true {
 		t.Fatalf("expected security_override=true in preparation.json, got %+v", prepDoc)
 	}
+}
+
+func TestModelSecurityPreservesHFSymlinkAndDeclaredRepo(t *testing.T) {
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "bin")
+	exe := candTestLlamaBin(t, binDir)
+	instPath := writeTestInstallation(t, filepath.Join(binDir, "installation.json"), "llama-cpp", exe, binDir, []string{binDir}, "", nil)
+	cleanGGUF := writeTestGGUF(t, filepath.Join(tmp, "plain", "model.gguf"), 1,
+		ggufKV{"general.architecture", "qwen4exp"},
+		ggufKV{"qwen4exp.context_length", uint32(8192)},
+		ggufKV{"tokenizer.chat_template", "{{ messages[0].content }}"},
+	)
+
+	advisoryRepo := modelguard.DefaultPolicy().Advisories[0].Repo
+	_, err := CreateLocalCandidates(context.Background(), CreateCandidateOptions{
+		Installation:     instPath,
+		Model:            cleanGGUF,
+		ModelRepo:        advisoryRepo,
+		ModelRevision:    strings.Repeat("1", 40),
+		Results:          filepath.Join(tmp, "results"),
+		Bundle:           "zh-smoke",
+		Out:              filepath.Join(tmp, "cand-declared"),
+		EnvSnapshot:      candStubEnv,
+		AllowUnsafeModel: true,
+	})
+	assertPrepReason(t, err, modelguard.ErrorCodeBlocked)
+
+	hfCache := filepath.Join(tmp, "models--"+strings.ReplaceAll(advisoryRepo, "/", "--"))
+	snapDir := filepath.Join(hfCache, "snapshots", strings.Repeat("1", 40))
+	blobPath := filepath.Join(hfCache, "blobs", strings.Repeat("a", 64))
+	linkPath := filepath.Join(snapDir, "model.gguf")
+	if err := os.MkdirAll(snapDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(blobPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(cleanGGUF, blobPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "..", "blobs", filepath.Base(blobPath)), linkPath); err != nil {
+		t.Skipf("symlink unsupported on host: %v", err)
+	}
+
+	scan, err := platforms.ScanAssets(context.Background(), platforms.ScanAssetsOptions{ModelsRoots: []string{snapDir}})
+	if err != nil {
+		t.Fatalf("ScanAssets on HF snapshot: %v", err)
+	}
+	if len(scan.Result.Models) == 0 || scan.Result.Models[0].Security == nil || !scan.Result.Models[0].Security.HasAdvisoryBlock() {
+		t.Fatalf("expected ScanAssets to preserve HF symlink advisory block, got %+v", scan.Result.Models)
+	}
+	_, err = PrepareServePlanTyped(context.Background(), ServePrepareOptions{
+		InstallationPath: instPath,
+		ModelPath:        linkPath,
+		ContextSize:      4096,
+		SkipWritePlan:    true,
+		AllowUnsafeModel: true,
+	})
+	assertPrepReason(t, err, modelguard.ErrorCodeBlocked)
 }

@@ -93,7 +93,7 @@ func inspectAgentTargetModels(ctx context.Context, candidates []string, allowUns
 	}
 
 	for _, root := range resolveOllamaModelsRoots(environ) {
-		for _, oc := range platforms.DiscoverOllamaModels(ctx, root) {
+		for _, oc := range platforms.DiscoverAllOllamaManifests(ctx, root) {
 			if !matchesAnyOllamaCandidate(oc.DisplayName, candidates) {
 				continue
 			}

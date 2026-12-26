@@ -111,7 +111,7 @@ func TestSecurityPropagationInRegistryAndServeOptions(t *testing.T) {
 	opts, apiErr := standaloneServePrepareOptions(
 		StandaloneStartRequest{Model: "m", Engine: "e", ContextSize: 8192, AllowUnsafeModel: true},
 		registryEntry{path: "/tmp/model.gguf"},
-		registryEntry{path: "/tmp/llama-server", family: "llama-cpp"},
+		registryEntry{path: "/tmp/llama-server", family: "llama-cpp", receipt: "/tmp/receipt.json"},
 		8080,
 		"/tmp/serve",
 	)

@@ -967,7 +967,7 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 	if err != nil {
 		return nil, provisioning.NewPrepError("local_engine_model_unreadable", 2, nil)
 	}
-	secOv, err := checkCandidateModelSecurity(ctx, modelInput, opts.ServedModel, nil, opts.AllowUnsafeModel)
+	secOv, err := checkCandidateModelSecurityWithHints(ctx, modelInput, opts.ServedModel, modelSecurityHints{originalPath: opts.Model, repo: opts.ModelRepo, revision: opts.ModelRevision}, nil, opts.AllowUnsafeModel)
 	if err != nil {
 		return nil, err
 	}

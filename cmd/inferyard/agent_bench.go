@@ -89,10 +89,11 @@ func handleAgentBenchRun(a *parsedOpts) int {
 	ctx, cancel := termCtx()
 	defer cancel()
 
-	if rep, _, secErr := inspectAgentTargetModels(ctx, []string{a.s("model")}, a.b("allow-unsafe-model"), os.Environ()); secErr != nil {
+	secRep, secOverridden, secErr := inspectAgentTargetModels(ctx, []string{a.s("model")}, a.b("allow-unsafe-model"), os.Environ())
+	if secErr != nil {
 		return emitFailure(cmd, exitBlocked, "blocked", modelguard.ErrorCodeBlocked, secErr.Error(), map[string]any{
 			"model":           a.s("model"),
-			"security_report": rep.ToMap(),
+			"security_report": secRep.ToMap(),
 		})
 	}
 
@@ -122,6 +123,7 @@ func handleAgentBenchRun(a *parsedOpts) int {
 			UpstreamSupportsResponses: upstreamSupportsResponses,
 			ServerPID:                 serverPID,
 			Timeout:                   time.Duration(timeoutSec) * time.Second,
+			SecurityOverride:          secOverridden,
 		})
 		if err != nil {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {

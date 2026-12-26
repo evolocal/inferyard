@@ -693,7 +693,7 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 	} else if selected, err = candSelectedPreflight(preflight, plat.System, candTargetContextSize(opts)); err != nil {
 		return nil, err
 	}
-	secOv, err := checkCandidateModelSecurity(ctx, strVal(selected["model_path"]), "", nil, opts.AllowUnsafeModel)
+	secOv, err := checkCandidateModelSecurityWithHints(ctx, strVal(selected["model_path"]), "", modelSecurityHints{originalPath: strVal(selected["model_path"]), repo: opts.ModelRepo, revision: opts.ModelRevision}, nil, opts.AllowUnsafeModel)
 	if err != nil {
 		return nil, err
 	}
@@ -762,6 +762,9 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 	inputsWithModel := append(append([]string(nil), inputs...), modelID.Path)
 	repo, revision, err := candSourceDeclaration(opts.ModelSourceRecord, modelID, opts.ModelRepo, opts.ModelRevision)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkDeclaredSourceAdvisory(ctx, repo, revision); err != nil {
 		return nil, err
 	}
 	reasoningMode, err := candEffectiveReasoningMode(opts)

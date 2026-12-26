@@ -303,7 +303,7 @@ func inspectGGUFFileCtx(ctx context.Context, path, fallbackName string) ggufFile
 		markSplitGGUFIncomplete(base)
 		return ggufFileInspect{info: base, splitCount: splitCount, hasSplitCount: hasSplitCount, secondary: true}
 	}
-	tplStr, tplSubj := applyGGUFTemplateAndSecurity(ctx, resolved, meta, base)
+	tplStr, tplSubj := applyGGUFTemplateAndSecurity(ctx, path, resolved, meta, base)
 	return ggufFileInspect{info: base, splitCount: splitCount, hasSplitCount: hasSplitCount, chatTemplateRaw: tplStr, chatTemplateSubj: tplSubj}
 }
 func inspectGGUFEntriesDetailedCtx(ctx context.Context, paths []string, skipSecondarySplit bool) []ggufInspectedEntry {
