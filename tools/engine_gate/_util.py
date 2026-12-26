@@ -467,3 +467,31 @@ def ensure_cached_file(
     if last_exc is not None:
         raise last_exc
     raise ValueError(f"no download URL provided for {dest.name}")
+
+
+_SPLASH_QWEN4_DRAFT_REPOS: tuple[str, ...] = ("incoai/Qwen4-35B-A3B-DFlash2", "RadixArk/Qwen4-35B-A3B-Dflash2")
+
+
+def resolve_splash_draft_model(model_path: Path | None = None) -> str:
+    if draft_raw := os.environ.get("INFERYARD_GATE_SPLASH_DRAFT_MODEL", "").strip():
+        return str(Path(draft_raw).expanduser()) if draft_raw.startswith("~") else draft_raw
+    if model_path is not None and "qwen4" not in str(model_path).lower():
+        return ""
+    roots: list[Path] = [Path(v).expanduser() for k in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE") if (v := os.environ.get(k, "").strip())]
+    if raw := os.environ.get("HF_HOME", "").strip():
+        roots.append(Path(raw).expanduser() / "hub")
+    if raw := os.environ.get("XDG_CACHE_HOME", "").strip():
+        roots.append(Path(raw).expanduser() / "huggingface" / "hub")
+    roots.append(Path.home() / ".cache" / "huggingface" / "hub")
+    for root in dict.fromkeys(roots):
+        for repo in _SPLASH_QWEN4_DRAFT_REPOS:
+            base = root / f"models--{repo.replace('/', '--')}"
+            ref_file = base / "refs" / "main"
+            if not ref_file.is_file():
+                continue
+            commit = ref_file.read_text(encoding="utf-8", errors="ignore").strip().lower()
+            snap = base / "snapshots" / commit
+            cfg = snap / "config.json"
+            if len(commit) == 40 and all(c in "0123456789abcdef" for c in commit) and cfg.is_file() and cfg.stat().st_size > 0 and any(p.is_file() and p.stat().st_size > 0 for p in snap.glob("*.safetensors")):
+                return str(snap)
+    return ""

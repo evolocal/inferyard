@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -102,6 +103,13 @@ func darwinAppBundleDirs(deps terminalLaunchDeps) []string {
 	return dirs
 }
 
+func joinDarwinPath(base, rel string) string {
+	if strings.HasPrefix(base, "/") {
+		return path.Join(base, rel)
+	}
+	return filepath.Join(base, rel)
+}
+
 func resolveDarwinTerminalPath(spec darwinTerminalSpec, deps terminalLaunchDeps) (path string, isBundle bool) {
 	statFn := deps.stat
 	if statFn == nil {
@@ -109,7 +117,7 @@ func resolveDarwinTerminalPath(spec darwinTerminalSpec, deps terminalLaunchDeps)
 	}
 	for _, dir := range darwinAppBundleDirs(deps) {
 		for _, appName := range spec.appNames {
-			cand := filepath.Join(dir, appName)
+			cand := joinDarwinPath(dir, appName)
 			if info, err := statFn(cand); err == nil && info.IsDir() {
 				return cand, true
 			}
@@ -233,7 +241,7 @@ func resolveDarwinBundleCLI(spec darwinTerminalSpec, termPath string, isBundle b
 		statFn = os.Stat
 	}
 	if spec.bundleCLI != "" {
-		cand := filepath.Join(termPath, spec.bundleCLI)
+		cand := joinDarwinPath(termPath, spec.bundleCLI)
 		if info, err := statFn(cand); err == nil && !info.IsDir() {
 			return cand
 		}

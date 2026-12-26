@@ -559,7 +559,7 @@ func publishStudioReport(srcStudioJSON, runID, reportsRoot string) (string, erro
 	if err := f.Close(); err != nil {
 		return "", err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := renameReplaceFile(tmp, dst); err != nil {
 		return "", err
 	}
 	cleanup = false
