@@ -128,10 +128,15 @@ func richModelOptionSubtitle(opt richModelOption) string {
 		parts = append(parts, opt.Quant)
 	}
 	parts = appendNonEmpty(parts, opt.Engine, opt.Detail)
-	if liveHint := liveLaunchDetailText(opt.Assessment); liveHint != "" && opt.Assessment.Live.Status != core.LiveLaunchRunnableNow {
-		parts = append(parts, liveHint)
-	}
 	return joinNonEmptyParts(parts...)
+}
+
+func richModelOptionFullSubtitle(opt richModelOption) string {
+	base := richModelOptionSubtitle(opt)
+	if liveHint := liveLaunchDetailText(opt.Assessment); liveHint != "" && opt.Assessment.Live.Status != core.LiveLaunchRunnableNow {
+		return joinNonEmptyParts(base, liveHint)
+	}
+	return base
 }
 
 // buildRichModelOption builds a richModelOption from a ModelAsset and DualLayerMemoryAssessment.
@@ -139,8 +144,9 @@ func buildRichModelOption(m core.ModelAsset, engineName string, assess core.Dual
 	name := cmp.Or(strings.TrimSpace(m.Name), modelLabel(m))
 	var sz int64
 	emitIf(m.SizeBytes != nil && *m.SizeBytes > 0, func() { sz = *m.SizeBytes })
+	brand := cmp.Or(resolveModelIdentityByText(name, m.SourceURL).Org, formatModelBrandArch(m.Architecture))
 	return richModelOption{
-		Value: m.Name, DisplayName: name, Family: formatModelBrandArch(m.Architecture),
+		Value: m.Name, DisplayName: name, Family: brand,
 		Quant: inferModelQuantBadge(name), SizeBytes: sz, Engine: strings.TrimSpace(engineName),
 		Assessment: assess, Runnable: assess.Live.RunnableNow || !assess.Live.Known, Running: running,
 	}
@@ -248,11 +254,12 @@ func renderLiveMemoryBar(assess core.DualLayerMemoryAssessment) {
 func renderRichModelSummaryLines(parent ui.Element, opt richModelOption, iconSz float32, active, showTag, showCheck bool) {
 	t := design.TokensOf()
 	title := cmp.Or(opt.DisplayName, opt.Value)
-	sub := richModelOptionSubtitle(opt)
+	sub := pick(showCheck, richModelOptionFullSubtitle(opt), richModelOptionSubtitle(opt))
 	statusLbl, statusKind := richModelOptionStatusBadge(opt)
+	brandHint := cmp.Or(opt.Family, resolveModelIdentityByText(title, "").Org, title)
 	var titleEl ui.Element
 	fillRow(t.Space.Rel.Tight, func() {
-		centeredSlot(iconSz+2, iconSz+2, func() { renderBrandModelIcon(cmp.Or(opt.Family, title), iconSz) })
+		centeredSlot(iconSz+2, iconSz+2, func() { renderBrandModelIcon(brandHint, iconSz) })
 		ui.Column().Style(growMin0, s.Gap(t.Space.Rel.Atomic)).Children(func() {
 			fillRow(t.Space.Rel.Tight, func() {
 				titleEl = bodyTxt(title, t.Color.FgPrimary, styleIf(active, s.FontWeight(600)), growMin0, s.SingleLine(true)).TruncateMiddle()

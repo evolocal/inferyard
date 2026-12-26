@@ -194,7 +194,7 @@ func TestSelectPopupWidthAndParentScrollDismissHeadless(t *testing.T) {
 
 	// Open the model dropdown and verify option width & left/right symmetry.
 	rlOpenSelect(t, tt, tr("common.model"))
-	opt := requireRole(t, tt, ui.RoleListItem, "SmolLM2-135M-Instruct-Q4_K_M.gguf · GGUF")
+	opt := requireRole(t, tt, ui.RoleListItem, "SmolLM2-135M-Instruct-Q4_K_M.gguf")
 	leftInset := opt.Bounds.X - trig.Bounds.X
 	rightInset := (trig.Bounds.X + trig.Bounds.W) - (opt.Bounds.X + opt.Bounds.W)
 	widthDelta := math.Abs(float64(trig.Bounds.W - (opt.Bounds.W + leftInset + rightInset)))
@@ -207,10 +207,16 @@ func TestSelectPopupWidthAndParentScrollDismissHeadless(t *testing.T) {
 
 	// Scrolling the parent drawer must automatically dismiss the open select popup
 	// and leave 0 overlapping pixels on the sticky drawer header.
-	drawerMid := ui.Point{X: trig.Bounds.X + trig.Bounds.W - 24, Y: 560}
-	tt.Scroll(drawerMid, 0, 560)
+	scrollY := float32(680)
+	if pop, ok := tt.AccessNamed(tr("common.model")); ok {
+		if b := pop.Bounds.Y + pop.Bounds.H + 24; b > scrollY && b < 740 {
+			scrollY = b
+		}
+	}
+	drawerMid := ui.Point{X: trig.Bounds.X + trig.Bounds.W - 24, Y: scrollY}
+	tt.Scroll(drawerMid, 0, 760)
 	settleFrames(tt)
-	_, stillOpen := tt.AccessNamed("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf · GGUF")
+	_, stillOpen := tt.AccessNamed("Ternary-Bonsai-2.5-27B-PTQ1_0.gguf")
 	t1Must(t, !stillOpen, "expected select popup to dismiss when parent drawer scrolls")
 	afterImg := tt.Image()
 	headerDiffPx := 0

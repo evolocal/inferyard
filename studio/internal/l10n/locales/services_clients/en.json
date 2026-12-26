@@ -100,7 +100,7 @@
   "services.card.clients_dock.detecting": "Check",
   "services.card.clients_dock.disconnect": "Disconnect",
   "services.card.clients_dock.disconnect_for": "Disconnect & restore {client}",
-  "services.card.clients_dock.manage_all": "Manage all & lossless restore ›",
+  "services.card.clients_dock.manage_all": "Manage all & lossless restore",
   "services.card.clients_dock.title": "One-Click Agent Clients",
   "services.clients.inspector.lossless_hint": "Original configuration backup is preserved. Click Disconnect & Restore anytime for a lossless revert.",
   "services.clients.inspector.select_prompt": "Select a client on the left to inspect connection status, default model binding, and config backup.",

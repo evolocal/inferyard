@@ -100,7 +100,7 @@
   "services.card.clients_dock.detecting": "待检测",
   "services.card.clients_dock.disconnect": "断开",
   "services.card.clients_dock.disconnect_for": "断开并恢复 {client}",
-  "services.card.clients_dock.manage_all": "管理全部与无损恢复 ›",
+  "services.card.clients_dock.manage_all": "管理全部与无损恢复",
   "services.card.clients_dock.title": "一键接入 Agent 客户端",
   "services.clients.inspector.lossless_hint": "已保留原始配置备份，点击「断开并恢复」可随时无损还原。",
   "services.clients.inspector.select_prompt": "从左侧选择一个客户端查看连接状态、默认模型绑定与配置备份。",

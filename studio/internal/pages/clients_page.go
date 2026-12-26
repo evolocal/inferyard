@@ -592,8 +592,10 @@ func (s *viewState) renderRunningServiceDockTile(cs core.ClientStatus, isLive bo
 			renderClientBrandIcon(cs.ClientID, 18, iconColor)
 			vGrow(g.Atomic, func() {
 				ui.Text(name).Style(sy.FontSize(ty.Body), sy.FontWeight(600), sy.TextColor(pick(!isLive || cs.Installed || cs.Running, c.FgPrimary, c.FgSecondary)), svcOneLine).TruncateMiddle()
-				smBadge(statusText, statusKind, badgeSoft)
-			})
+				ui.Row().Style(svcFill0, sy.Align(sy.Center), sy.Justify(sy.Start)).Children(func() {
+					smBadge(statusText, statusKind, badgeSoft)
+				})
+			}).Style(sy.Align(sy.Start))
 		})
 		s.renderRunningServiceDockAction(cs, isLive, connected, gw, routes)
 	})
