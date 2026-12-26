@@ -48,7 +48,7 @@ func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
 		"./cmd/inferyard", "./studio/cmd/inferyardd", "./studio/internal/l10n", "./studio/internal/core",
 		"./internal/bundles", "./internal/catalog", "./internal/cleanup", "./internal/clientconnect", "./internal/config", "./internal/community",
 		"./internal/contracts/...", "./internal/evidence", "./internal/engine", "./internal/engines", "./internal/extensions", "./internal/hostlock",
-		"./internal/matrix", "./internal/platforms", "./internal/analysis", "./internal/preparation", "./internal/progress",
+		"./internal/matrix", "./internal/modelguard", "./internal/platforms", "./internal/analysis", "./internal/preparation", "./internal/progress",
 		"./internal/provisioning", "./internal/redaction", "./internal/reporting", "./internal/adapters",
 		"./internal/runtime", "./internal/scoring", "./internal/embedded",
 	}, []string{"github.com/egoist/mygo", "inferyard/studio/internal/pages", "inferyard/studio/internal/design", "inferyard/studio/internal/desktop"}, false)

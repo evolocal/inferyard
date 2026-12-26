@@ -45,7 +45,7 @@ type ServePrepareOptions struct {
 	ModelPath, OutDir, InstallationPath, EnginePath, RuntimeReceiptPath, System, StateDir string
 	ContextSize                                                                           int
 	Port                                                                                  *int
-	Formal, SkipWritePlan                                                                 bool
+	Formal, SkipWritePlan, AllowUnsafeModel                                               bool
 	ExtraArgs                                                                             []string
 	PreflightExtraArgs                                                                    []string
 	StrataTune                                                                            *tuning.StrataTuneOverlay
@@ -95,22 +95,22 @@ type ServiceApplyParams struct {
 }
 
 type CreateCandidateOptions struct {
-	Workspace, Preflight, Model, Engine, RuntimeReceipt, Installation string
-	Bundle, Out, Results, ServedModel, ReasoningMode, ReasoningEffort string
-	PromptCache, Endpoint, ModelRepo, ModelRevision, ModelSourceRecord         string
-	MLXStateDir, System, Arch                                                  string
-	Bundles, Outs, ExtraArgs                                                   []string
-	Port, ContextSize, MaxTokens, ServicePID                                   *int
-	TimeoutSeconds, Temperature                                                *float64
-	DarwinNoMetal                                                              *bool
-	AutoTune                                                                   *tuning.AutoTuneOverlay
-	EnvSnapshot                                                                func(ctx context.Context) (map[string]any, error)
-	HardwareProbe                                                              func(ctx context.Context, diskPath string) (map[string]any, error)
-	GPUProbe                                                                   func(ctx context.Context, system string) map[string]any
-	NVIDIAProbe                                                                func(ctx context.Context) map[string]any
-	AMDProbe                                                                   func(ctx context.Context, system string) map[string]any
-	ProcessProbe                                                               func(pid int) (platforms.LiveProcessSnapshot, error)
-	VersionProbe                                                               func(ctx context.Context, exe string, timeout time.Duration) (string, string, error)
+	Workspace, Preflight, Model, Engine, RuntimeReceipt, Installation                             string
+	Bundle, Out, Results, ServedModel, ReasoningMode, ReasoningEffort                             string
+	PromptCache, Endpoint, ModelRepo, ModelRevision, ModelSourceRecord, MLXStateDir, System, Arch string
+	Bundles, Outs, ExtraArgs                                                                      []string
+	Port, ContextSize, MaxTokens, ServicePID                                                      *int
+	TimeoutSeconds, Temperature                                                                   *float64
+	DarwinNoMetal                                                                                 *bool
+	AllowUnsafeModel                                                                              bool
+	AutoTune                                                                                      *tuning.AutoTuneOverlay
+	EnvSnapshot                                                                                   func(ctx context.Context) (map[string]any, error)
+	HardwareProbe                                                                                 func(ctx context.Context, diskPath string) (map[string]any, error)
+	GPUProbe                                                                                      func(ctx context.Context, system string) map[string]any
+	NVIDIAProbe                                                                                   func(ctx context.Context) map[string]any
+	AMDProbe                                                                                      func(ctx context.Context, system string) map[string]any
+	ProcessProbe                                                                                  func(pid int) (platforms.LiveProcessSnapshot, error)
+	VersionProbe                                                                                  func(ctx context.Context, exe string, timeout time.Duration) (string, string, error)
 }
 
 type BindServiceOptions struct {

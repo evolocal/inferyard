@@ -20,6 +20,9 @@
       "type": "boolean",
       "const": true
     },
+    "security_override": {
+      "type": "boolean"
+    },
     "files": {
       "type": "object",
       "additionalProperties": {

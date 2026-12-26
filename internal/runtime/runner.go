@@ -111,7 +111,7 @@ func runSingle(ctx context.Context, opts SingleRunOptions) (trialOutcome, error)
 		envFn: opts.EnvironmentFn, processStartTicks: opts.ProcessStartTicksFn, lockPath: opts.LockPath, statePath: opts.StatePath,
 		clockNS: adapters.MonotonicNS, scoringCtx: scoring.NewContext(), sourceID: cmp.Or(opts.SourceIdentity, defaultToolSourceID()),
 		liveEvents: opts.LiveEvents, engineLogPath: opts.EngineLogPath, workspaceDB: opts.WorkspaceDB,
-		single: true, singleKind: opts.Kind, allowedSeconds: allowedSec,
+		single: true, singleKind: opts.Kind, allowedSeconds: allowedSec, securityOverride: opts.SecurityOverride,
 	})
 }
 

@@ -73,7 +73,7 @@ type SingleRunOptions struct {
 	LockPath, StatePath, EngineLogPath, SourceIdentity                   string
 	Loaded                                                               *config.LoadedConfig
 	ServerPID                                                            *int
-	Diagnostic, RecoveryConfirm                                          bool
+	Diagnostic, RecoveryConfirm, SecurityOverride                        bool
 	LiveEvents                                                           *evidence.LiveEventEmitter
 	WorkspaceDB                                                          *store.WorkspaceDB
 	AdapterFactory                                                       AdapterFactoryFunc

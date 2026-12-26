@@ -694,7 +694,7 @@ func unwrapDownloadOriginError(err error) error {
 func shouldFallbackToOfficial(ctx context.Context, opts ModelAcquireOptions, sourceURL string, fromHF bool, err error) (string, bool) {
 	h, effEP := endpointHostname(sourceURL), effectiveHFEndpoint(opts.HFEndpoint)
 	if !fromHF || endpointHostname(effEP) != normLower(mirrorFallbackHost) || !(isHFOriginHost(h) || h == HFMirrorHost) ||
-		err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || (ctx != nil && ctx.Err() != nil) {
+		err == nil || isModelSecurityBlockedErr(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || (ctx != nil && ctx.Err() != nil) {
 		return "", false
 	}
 	if oe, ok := errors.AsType[*downloadOriginError](err); ok {

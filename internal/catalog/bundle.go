@@ -30,6 +30,7 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/schemas"
 	embeddedmodels "inferyard/internal/embedded/models"
+	"inferyard/internal/modelguard"
 )
 
 const (
@@ -106,6 +107,7 @@ const (
 type bundleEnvelope struct {
 	Catalog  RawCatalog               `json:"catalog"`
 	Evidence map[string][]RawEvidence `json:"evidence"`
+	Security *modelguard.Policy       `json:"security,omitempty"`
 }
 type cacheMeta struct {
 	ETag   string `json:"etag"`
@@ -164,6 +166,7 @@ type bundleFileCacheEntry struct {
 	size, modTimeNs int64
 	catalog         RawCatalog
 	evidence        map[string][]RawEvidence
+	security        *modelguard.Policy
 }
 type errList []string
 
@@ -505,48 +508,8 @@ func FindArtifactByIDOrURL(doc *RawCatalog, raw string) (*RawArtifact, bool) {
 }
 
 func ParseBundle(raw []byte) (*RawCatalog, map[string][]RawEvidence, error) {
-	bad := func(format string, args ...any) (*RawCatalog, map[string][]RawEvidence, error) {
-		return nil, nil, fmt.Errorf("invalid catalog bundle: "+format, args...)
-	}
-	root, err := decodeJSONObjectUseNumber(raw)
-	if err != nil {
-		if errors.Is(err, errNotJSONObject) {
-			return bad("expected JSON object")
-		}
-		return nil, nil, fmt.Errorf("parse catalog bundle: %w", err)
-	}
-	rawCat := asMap(root["catalog"])
-	if rawCat == nil {
-		return bad("missing catalog envelope")
-	}
-	rawEvDocs := map[string]map[string]any{}
-	if root["evidence"] != nil {
-		evMap := asMap(root["evidence"])
-		if evMap == nil {
-			return bad("evidence must be a JSON object")
-		}
-		for artID, rawEntries := range evMap {
-			if rawEntries == nil {
-				continue
-			}
-			entries, ok := rawEntries.([]any)
-			if !ok {
-				return bad("evidence[%s] must be an array", artID)
-			}
-			rawEvDocs[artID] = map[string]any{"schema_version": json.Number("1"), "definition": "model-evidence.v1", "artifact_id": artID, "entries": entries}
-		}
-	}
-	if errs := ValidateCatalogRaw(rawCat, rawEvDocs); len(errs) > 0 {
-		return bad("%s", strings.Join(errs[:min(len(errs), 5)], "; "))
-	}
-	var env bundleEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return nil, nil, fmt.Errorf("decode catalog bundle: %w", err)
-	}
-	if env.Evidence == nil {
-		env.Evidence = map[string][]RawEvidence{}
-	}
-	return &env.Catalog, env.Evidence, nil
+	cat, ev, _, err := parseBundleWithSecurity(raw)
+	return cat, ev, err
 }
 
 func LoadBundleFile(filePath string) (*RawCatalog, map[string][]RawEvidence, error) {
@@ -557,6 +520,9 @@ func LoadBundleFile(filePath string) (*RawCatalog, map[string][]RawEvidence, err
 		entry, hit := bundleFileCache[cleanPath]
 		bundleFileCacheMu.RUnlock()
 		if hit && entry.size == info.Size() && entry.modTimeNs == info.ModTime().UnixNano() {
+			if entry.security != nil {
+				modelguard.SetRuntimePolicy(*entry.security)
+			}
 			catCopy := entry.catalog
 			return &catCopy, maps.Clone(entry.evidence), nil
 		}
@@ -565,7 +531,7 @@ func LoadBundleFile(filePath string) (*RawCatalog, map[string][]RawEvidence, err
 	if err != nil {
 		return nil, nil, err
 	}
-	doc, evMap, err := ParseBundle(raw)
+	doc, evMap, secPol, err := parseBundleWithSecurity(raw)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -574,7 +540,7 @@ func LoadBundleFile(filePath string) (*RawCatalog, map[string][]RawEvidence, err
 		if len(bundleFileCache) >= maxBundleCacheLength {
 			clear(bundleFileCache)
 		}
-		bundleFileCache[cleanPath] = bundleFileCacheEntry{size: info.Size(), modTimeNs: info.ModTime().UnixNano(), catalog: *doc, evidence: maps.Clone(evMap)}
+		bundleFileCache[cleanPath] = bundleFileCacheEntry{size: info.Size(), modTimeNs: info.ModTime().UnixNano(), catalog: *doc, evidence: maps.Clone(evMap), security: secPol}
 		bundleFileCacheMu.Unlock()
 	}
 	return doc, evMap, nil
@@ -826,24 +792,13 @@ func BuildCatalogBundle(modelsDir string, opts BuildBundleOptions) (BuildBundleR
 	if len(report.Errors) > 0 {
 		return BuildBundleResult{}, fmt.Errorf("catalog validation failed:\n%s", strings.Join(report.Errors[:min(len(report.Errors), 20)], "\n"))
 	}
-	evMap := make(map[string][]map[string]any, len(evFiles))
-	for _, ef := range evFiles {
-		if artID := asString(ef.Doc["artifact_id"]); artID != "" {
-			if _, ok := ef.Doc["entries"].([]any); ok {
-				evMap[artID] = mapSlice(ef.Doc["entries"])
-			}
-		}
-	}
-	raw, err := marshalIndentedJSON(struct {
-		Catalog  map[string]any              `json:"catalog"`
-		Evidence map[string][]map[string]any `json:"evidence"`
-	}{Catalog: catDoc, Evidence: evMap})
+	raw, evCount, err := encodeCatalogBundleJSON(report.ModelsDir, catDoc, evFiles)
 	if err != nil {
-		return BuildBundleResult{}, fmt.Errorf("encode catalog bundle: %w", err)
+		return BuildBundleResult{}, err
 	}
 	meta := BuildBundleMeta{
 		SchemaVersion: 1, Definition: BundleMetaDefinition, SHA256: sha256Hex(raw), Bytes: len(raw),
-		FamilyCount: report.FamilyCount, EvidenceArtifactCount: len(evMap),
+		FamilyCount: report.FamilyCount, EvidenceArtifactCount: evCount,
 		GeneratedAt: nowUTC(opts.Now).Format("2006-01-02T15:04:05.000000+00:00"), SourceCommit: strings.TrimSpace(opts.SourceCommit),
 	}
 	writeOut := func(dst, label string, data []byte) error {
@@ -943,6 +898,7 @@ func verifyModelsDirData(modelsDir string) (VerifyReport, map[string]any, []rawE
 	}
 	errs, seenArtifacts := validateCatalogCore(rawCat)
 	errs = append(errs, validateEvidenceDocs(evFiles, seenArtifacts, true)...)
+	errs = append(errs, verifyCatalogSecurityPolicy(dir, rawCat)...)
 	models, _ := rawCat["models"].([]any)
 	return VerifyReport{ModelsDir: dir, FamilyCount: len(models), EvidenceCount: len(evFiles), Errors: errs}, rawCat, evFiles, nil
 }

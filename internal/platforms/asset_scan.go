@@ -20,6 +20,7 @@ import (
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/fileio"
+	"inferyard/internal/modelguard"
 )
 
 const (
@@ -77,22 +78,23 @@ type (
 		DiscoveredGGUFModels []map[string]any
 	}
 	ScannedModel struct {
-		Path               string  `json:"path"`
-		DeletePath         string  `json:"delete_path,omitempty"`
-		Name               string  `json:"name"`
-		Format             string  `json:"format"`
-		SizeBytes          *int64  `json:"size_bytes"`
-		Architecture       *string `json:"architecture"`
-		ContextLength      *int64  `json:"context_length"`
-		BlockCount         *int64  `json:"block_count,omitempty"`
-		HeadCountKV        *int64  `json:"head_count_kv,omitempty"`
-		HeadDim            *int64  `json:"head_dim,omitempty"`
-		KVElementsPerToken *int64  `json:"kv_elements_per_token,omitempty"`
-		FileType           *int64  `json:"file_type,omitempty"`
-		QuantFormat        string  `json:"quant_format,omitempty"`
-		Available          bool    `json:"available"`
-		Reason             *string `json:"reason"`
-		Deletable          *bool   `json:"deletable,omitempty"`
+		Path               string             `json:"path"`
+		DeletePath         string             `json:"delete_path,omitempty"`
+		Name               string             `json:"name"`
+		Format             string             `json:"format"`
+		SizeBytes          *int64             `json:"size_bytes"`
+		Architecture       *string            `json:"architecture"`
+		ContextLength      *int64             `json:"context_length"`
+		BlockCount         *int64             `json:"block_count,omitempty"`
+		HeadCountKV        *int64             `json:"head_count_kv,omitempty"`
+		HeadDim            *int64             `json:"head_dim,omitempty"`
+		KVElementsPerToken *int64             `json:"kv_elements_per_token,omitempty"`
+		FileType           *int64             `json:"file_type,omitempty"`
+		QuantFormat        string             `json:"quant_format,omitempty"`
+		Available          bool               `json:"available"`
+		Reason             *string            `json:"reason"`
+		Deletable          *bool              `json:"deletable,omitempty"`
+		Security           *modelguard.Report `json:"security,omitempty"`
 	}
 	ScannedEngine struct {
 		Path         string            `json:"path"`
@@ -344,29 +346,7 @@ func scanModelsRoot(ctx context.Context, root string, st *modelRootScanState) (i
 		if rootReal, err := evidence.ResolvePathStrict(root); err == nil {
 			ollamaManifestsDir, ollamaBlobsDir = filepath.Join(rootReal, "manifests"), filepath.Join(rootReal, "blobs")
 		}
-		for _, cand := range DiscoverOllamaModels(ctx, root) {
-			res := inspectGGUFFileCtx(ctx, cand.BlobPath, cand.DisplayName)
-			info := res.info
-			info["name"] = cand.DisplayName
-			p := asString(info["path"])
-			var files []ggufFileSize
-			if sz, ok := strictInt(info["size_bytes"]); ok && sz > 0 {
-				files = append(files, ggufFileSize{p, sz})
-			}
-			if cand.ProjectorPath != "" {
-				if fi, ok := isRegFile(cand.ProjectorPath); ok && fi.Size() > 0 {
-					pk := safeResolveText(cand.ProjectorPath)
-					files = append(files, ggufFileSize{pk, fi.Size()})
-					if asString(info["status"]) == "available" {
-						info["size_bytes"] = asInt64Default(info["size_bytes"], 0) + fi.Size()
-					}
-				}
-			}
-			if !st.seenPaths[p] {
-				st.ggufModels = append(st.ggufModels, info)
-			}
-			st.recordModel(counted, &usage, scannedModelFromInfo(info, cand.DisplayName, "gguf"), files)
-		}
+		scanOllamaCandidates(ctx, root, st, counted, &usage)
 	}
 	err := walkBounded(ctx, root, ModelScanDepth, func(w walkedDir) error {
 		if isOllama && ((ollamaManifestsDir != "" && (w.currentDir == ollamaManifestsDir || fileio.IsWithinRoot(w.currentDir, ollamaManifestsDir))) ||
@@ -435,7 +415,7 @@ func scanModelsRoot(ctx context.Context, root string, st *modelRootScanState) (i
 				if hfName, ok := HFSnapshotDisplayName(w.currentDir); ok {
 					dirName = hfName
 				}
-				m := ScannedModel{Path: w.currentDir, Name: dirName, Format: "directory", SizeBytes: &dirSize, Architecture: optStrPtr(arch), ContextLength: optPosInt64Ptr(ctxLen), QuantFormat: quant, Available: chatOK, Reason: pick(chatOK, nil, strPtr("chat_template_unavailable"))}
+				m := ScannedModel{Path: w.currentDir, Name: dirName, Format: "directory", SizeBytes: &dirSize, Architecture: optStrPtr(arch), ContextLength: optPosInt64Ptr(ctxLen), QuantFormat: quant, Available: chatOK, Reason: pick(chatOK, nil, strPtr("chat_template_unavailable")), Security: auditDirectoryScannedModel(ctx, w.currentDir, dirName)}
 				applyKVArchToModel(&m, kvArch)
 				st.recordModel(counted, &usage, m, nil)
 			}

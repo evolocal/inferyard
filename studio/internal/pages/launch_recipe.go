@@ -305,6 +305,9 @@ func (s *viewState) launchFromCommunityRecipe(target community.DeepLinkLaunchTar
 
 func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunchTarget, directStart bool) {
 	modelAsset, found := s.resolveInstalledModelForRecipe(target.ArtifactID, target.Title)
+	if s.checkLaunchRecipeSecurity(target, pick(found, &modelAsset, (*core.ModelAsset)(nil))) {
+		return
+	}
 	if !found {
 		query := cmp.Or(strings.TrimSpace(target.Title), strings.TrimSpace(target.ArtifactID))
 		cp := target

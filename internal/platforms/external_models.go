@@ -130,6 +130,14 @@ func preferOllamaDisplayName(a, b string) bool {
 }
 
 func DiscoverOllamaModels(ctx context.Context, root string) []OllamaModelCandidate {
+	return discoverOllamaManifests(ctx, root, true)
+}
+
+func DiscoverAllOllamaManifests(ctx context.Context, root string) []OllamaModelCandidate {
+	return discoverOllamaManifests(ctx, root, false)
+}
+
+func discoverOllamaManifests(ctx context.Context, root string, dedupByBlob bool) []OllamaModelCandidate {
 	rootReal, err := evidence.ResolvePathStrict(strings.TrimSpace(root))
 	if err != nil || !fileio.IsDir(rootReal) {
 		return nil
@@ -144,6 +152,7 @@ func DiscoverOllamaModels(ctx context.Context, root string) []OllamaModelCandida
 	}
 
 	byBlob := map[string]OllamaModelCandidate{}
+	var all []OllamaModelCandidate
 	_ = walkBounded(ctx, manifestsReal, ollamaManifestMaxDepth, func(w walkedDir) error {
 		for _, ent := range w.files {
 			if ctx != nil && ctx.Err() != nil {
@@ -200,16 +209,23 @@ func DiscoverOllamaModels(ctx context.Context, root string) []OllamaModelCandida
 				ProjectorPath: projBlob,
 				ManifestPath:  mPath,
 			}
-			if prev, exists := byBlob[modelBlob]; !exists || preferOllamaDisplayName(cand.DisplayName, prev.DisplayName) {
-				byBlob[modelBlob] = cand
+			if dedupByBlob {
+				if prev, exists := byBlob[modelBlob]; !exists || preferOllamaDisplayName(cand.DisplayName, prev.DisplayName) {
+					byBlob[modelBlob] = cand
+				}
+			} else {
+				all = append(all, cand)
 			}
 		}
 		return nil
 	})
 
-	out := make([]OllamaModelCandidate, 0, len(byBlob))
-	for _, c := range byBlob {
-		out = append(out, c)
+	out := all
+	if dedupByBlob {
+		out = make([]OllamaModelCandidate, 0, len(byBlob))
+		for _, c := range byBlob {
+			out = append(out, c)
+		}
 	}
 	slices.SortFunc(out, func(a, b OllamaModelCandidate) int {
 		return cmp.Or(cmp.Compare(a.DisplayName, b.DisplayName), cmp.Compare(a.BlobPath, b.BlobPath))

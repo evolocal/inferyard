@@ -64,16 +64,17 @@ type (
 	ModelAsset struct {
 		Name, Format, Architecture, Reason, Path          string
 		SizeBytes, ResidentBytes, ContextLength, FileType *int64
-		BlockCount                                        *int64 `json:"block_count,omitempty"`
-		HeadCountKV                                       *int64 `json:"head_count_kv,omitempty"`
-		HeadDim                                           *int64 `json:"head_dim,omitempty"`
-		KVElementsPerToken                                *int64 `json:"kv_elements_per_token,omitempty"`
-		QuantFormat                                       string `json:"quant_format,omitempty"`
-		PackFamily                                        string `json:"pack_family,omitempty"`
-		SourceURL                                         string `json:"source_url,omitempty"`
-		SourceKind                                        string `json:"source_kind,omitempty"`
-		SourceLabel                                       string `json:"source_label,omitempty"`
-		DeletePath                                        string `json:"delete_path,omitempty"`
+		BlockCount                                        *int64                         `json:"block_count,omitempty"`
+		HeadCountKV                                       *int64                         `json:"head_count_kv,omitempty"`
+		HeadDim                                           *int64                         `json:"head_dim,omitempty"`
+		KVElementsPerToken                                *int64                         `json:"kv_elements_per_token,omitempty"`
+		QuantFormat                                       string                         `json:"quant_format,omitempty"`
+		PackFamily                                        string                         `json:"pack_family,omitempty"`
+		SourceURL                                         string                         `json:"source_url,omitempty"`
+		SourceKind                                        string                         `json:"source_kind,omitempty"`
+		SourceLabel                                       string                         `json:"source_label,omitempty"`
+		DeletePath                                        string                         `json:"delete_path,omitempty"`
+		Security                                          *inferyard.ModelSecurityReport `json:"security,omitempty"`
 		Available, Deletable                              bool
 		CoveredPaths                                      []string `json:"-"`
 	}
@@ -243,14 +244,7 @@ func (s *Service) registry() registryData {
 		data.modelError, data.scanIncomplete = assets.AssetsError, assets.AssetsError != nil
 		for _, m := range scanned.Models {
 			if p, err := canonical(m.Path); err == nil && filepath.IsAbs(p) && !hasKey(models, p) {
-				disp := ""
-				if trimmed := strings.TrimSpace(m.Name); trimmed != "" && (platforms.IsOllamaBlobPath(m.Path) || platforms.IsOllamaBlobPath(p) || isHFSnapshotPath(m.Path) || isHFSnapshotPath(p)) {
-					disp = trimmed
-				}
-				models[p], data.models = len(data.models), append(data.models, registryEntry{
-					path: p, rawPath: m.Path, displayName: disp, source: l10n.TR(pickStr(m.Format == "directory", "core.registry.source.model_directory", "core.registry.source.local_model")),
-					model: ModelAsset{Name: cmp.Or(disp, filepath.Base(p)), Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat, BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken, Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason)},
-				})
+				models[p], data.models = len(data.models), append(data.models, registryEntryFromScannedModel(p, m))
 			}
 		}
 	} else {

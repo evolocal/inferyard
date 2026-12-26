@@ -65,16 +65,6 @@ type manifestFileEntry struct {
 	Bytes  int64  `json:"bytes"`
 }
 
-type runManifestDoc struct {
-	SchemaVersion         int                          `json:"schema_version"`
-	EvidenceLayoutVersion int                          `json:"evidence_layout_version"`
-	Kind                  string                       `json:"kind"`
-	RunID                 string                       `json:"run_id"`
-	Sealed                bool                         `json:"sealed"`
-	SealedAt              string                       `json:"sealed_at"`
-	Files                 map[string]manifestFileEntry `json:"files"`
-}
-
 type runMetadataDoc struct {
 	SchemaVersion             int               `json:"schema_version"`
 	RunID                     string            `json:"run_id"`
@@ -405,7 +395,7 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			evidenceCandidates = append(evidenceCandidates, optFile)
 		}
 	}
-	if err := sealRunManifest(runDir, runID, evidenceCandidates); err != nil {
+	if err := sealRunManifestWithOverride(runDir, runID, evidenceCandidates, opts.SecurityOverride); err != nil {
 		return nil, fmt.Errorf("seal manifest.json: %w", err)
 	}
 
@@ -423,6 +413,10 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 }
 
 func sealRunManifest(runDir, runID string, relPaths []string) error {
+	return sealRunManifestWithOverride(runDir, runID, relPaths, false)
+}
+
+func sealRunManifestWithOverride(runDir, runID string, relPaths []string, securityOverride bool) error {
 	files := make(map[string]manifestFileEntry, len(relPaths))
 	for _, rel := range relPaths {
 		abs, err := evidence.LocalFile(runDir, rel)
@@ -449,6 +443,7 @@ func sealRunManifest(runDir, runID string, relPaths []string) error {
 		RunID:                 runID,
 		Sealed:                true,
 		SealedAt:              time.Now().UTC().Format(time.RFC3339Nano),
+		SecurityOverride:      securityOverride,
 		Files:                 files,
 	}
 	return writeIndentedJSON(filepath.Join(runDir, "manifest.json"), manifest)

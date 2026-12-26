@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	tuneCLIBaseSpec      = "engine/engine-dir@ installation@ model!@ draft-model@ context:i=8192 plan:b+ mode{quick|thorough}=quick goal~=speed use{chat|coding}=chat allow-lossy:b+ minutes:f=0 boot-timeout:i=0 out@ json:b+"
+	tuneCLIBaseSpec      = "engine/engine-dir@ installation@ model!@ draft-model@ context:i=8192 plan:b+ mode{quick|thorough}=quick goal~=speed use{chat|coding}=chat allow-lossy:b+ allow-unsafe-model:b+ minutes:f=0 boot-timeout:i=0 out@ json:b+"
 	tuneCLISmallDiffFlag = " allow-small-differences:b+"
 )
 
@@ -130,6 +130,7 @@ func handleTuneCLI(
 			Use:                   a.s("use"),
 			AllowSmallDifferences: allowSmallDiffs,
 			AllowLossy:            a.b("allow-lossy"),
+			AllowUnsafeModel:      a.b("allow-unsafe-model"),
 			Minutes:               a.f("minutes"),
 			BootTimeoutSeconds:    a.i("boot-timeout"),
 		},
@@ -168,6 +169,9 @@ func handleTuneCLI(
 	}
 	res, rErr := runFn(ctx, tuneReq, onProgress)
 	if rErr != nil {
+		if code, handled := emitTuneSecurityError(cmd, a.b("json"), rErr); handled {
+			return code
+		}
 		if a.b("json") {
 			return emitFailure(cmd, exitError, "error", cmp.Or(res.ErrorCode, famSlug+"_tune_failed"), rErr.Error(), map[string]any{"detail": rErr.Error()})
 		}

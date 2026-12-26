@@ -418,10 +418,8 @@ func (v *viewState) launchRemoteStandaloneRequestOnPage(origin, nid string, req 
 				v.applyNodeSnapUI(false, func() {
 					sa.setPreparingForNode(nid, req.Model, false, v.activeNodeID())
 					v.onActiveNode(nid, func() {
-						sa.setLastErrorForTarget(req.Model, nid, req.Engine, err)
-						sa.bannerRepairTarget = pick(err != nil, standaloneRepairTarget{nodeID: nid, model: req.Model, engine: req.Engine}, standaloneRepairTarget{})
-						callIf(err != nil, func() { v.failure, v.failurePage = err, origin })
-						callIf(err == nil, dlDo(func() { v.markServiceExpanded(serviceKey(st)) }, func() { v.enqueueStatusToast(dlTR("models.serve.toast.started")) }))
+						callIf(err != nil, func() { v.recordStandaloneStartError(origin, nid, req, err) })
+						callIf(err == nil, dlDo(func() { v.clearStandaloneStartError(nid, req); v.markServiceExpanded(serviceKey(st)) }, func() { v.enqueueStatusToast(dlTR("models.serve.toast.started")) }))
 					})
 				})
 			}()

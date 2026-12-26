@@ -388,5 +388,6 @@ func (*mlxTuneStrategy) DefaultProbe(ctx context.Context, req CLITuneRequest, _ 
 		Stream:              true,
 		StrictFormalMLXBody: true,
 		IncludeVRAM:         false,
+		AllowUnsafeModel:    req.Options.AllowUnsafeModel,
 	})
 }

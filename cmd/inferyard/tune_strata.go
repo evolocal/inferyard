@@ -21,7 +21,7 @@ import (
 	"inferyard/internal/tuning"
 )
 
-const tuneStrataSpec = "engine-dir@ model!@ context:i plan:b+ mode{quick|thorough}=quick goal~=speed leave-ram:i=0 use{chat|coding}=chat concurrency:i=1 allow-small-differences:b+ allow-not-repeatable:b+ minutes:f=0 no-quiet-check:b+ out@ json:b+"
+const tuneStrataSpec = "engine-dir@ model!@ context:i plan:b+ mode{quick|thorough}=quick goal~=speed leave-ram:i=0 use{chat|coding}=chat concurrency:i=1 allow-small-differences:b+ allow-not-repeatable:b+ allow-unsafe-model:b+ minutes:f=0 no-quiet-check:b+ out@ json:b+"
 
 func handleTuneStrata(args []string) int {
 	const cmd = "tune strata"
@@ -90,6 +90,7 @@ func handleTuneStrata(args []string) int {
 		Concurrency:           a.i("concurrency"),
 		AllowSmallDifferences: a.b("allow-small-differences"),
 		AllowNotRepeatable:    a.b("allow-not-repeatable"),
+		AllowUnsafeModel:      a.b("allow-unsafe-model"),
 		Minutes:               a.f("minutes"),
 		NoQuietCheck:          a.b("no-quiet-check"),
 	}
@@ -97,6 +98,9 @@ func handleTuneStrata(args []string) int {
 	if a.b("plan") {
 		plan, pErr := tuning.PlanStrataTune(ctx, inst, baseCfgPath, tuneOpts)
 		if pErr != nil {
+			if code, handled := emitTuneSecurityError(cmd, a.b("json"), pErr); handled {
+				return code
+			}
 			if errors.Is(pErr, context.Canceled) {
 				return emitCancelled(cmd)
 			}
@@ -123,6 +127,9 @@ func handleTuneStrata(args []string) int {
 	}
 	res, rErr := tuning.RunStrataTune(ctx, inst, baseCfgPath, tuneOpts, onProgress)
 	if rErr != nil {
+		if code, handled := emitTuneSecurityError(cmd, a.b("json"), rErr); handled {
+			return code
+		}
 		if a.b("json") {
 			return emitFailure(cmd, exitError, "error", "strata_tune_failed", rErr.Error(), map[string]any{"detail": rErr.Error()})
 		}
@@ -171,14 +178,14 @@ func handleTuneStrata(args []string) int {
 
 	if a.b("json") {
 		return emitOK(cmd, res.Outcome, map[string]any{
-			"model":         resolved.ServedModel,
-			"base_config":   baseCfgPath,
-			"tuned_config":  strPtrIf(writtenPath),
-			"context_size":  resolved.ContextSize,
-			"result":        res,
-			"overlay":       res.Overlay,
-			"engine_root":   stringField(inst, "working_directory"),
-			"installation":  strPtrIf(instPath),
+			"model":        resolved.ServedModel,
+			"base_config":  baseCfgPath,
+			"tuned_config": strPtrIf(writtenPath),
+			"context_size": resolved.ContextSize,
+			"result":       res,
+			"overlay":      res.Overlay,
+			"engine_root":  stringField(inst, "working_directory"),
+			"installation": strPtrIf(instPath),
 		})
 	}
 	printStrataTuneResultHuman(os.Stdout, resolved.ServedModel, resolved.ContextSize, res, writtenPath, cmp.Or(instPath, stringField(inst, "working_directory")), a.s("model"))

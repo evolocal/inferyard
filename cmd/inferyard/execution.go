@@ -15,6 +15,7 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/evidence"
 	"inferyard/internal/matrix"
+	"inferyard/internal/modelguard"
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
 	"inferyard/internal/provisioning"
@@ -29,7 +30,7 @@ var prepCfg = cmdErrCfg{label: "preparation failed", successStatus: "prepared"}
 func init() {
 	registerCmds(map[string]func([]string) int{
 		"probe":           optCmd("probe", "config!$ recovery-confirm recovery-note", handleProbe),
-		"run":             optCmd("run", "config$ rerun-from$ plan$ diagnostic:b+ output-root$ "+execBindSpec, handleExec),
+		"run":             optCmd("run", "config$ rerun-from$ plan$ diagnostic:b+ allow-unsafe-model:b+ output-root$ "+execBindSpec, handleExec),
 		"resume":          optCmd("resume", "from-run!$ "+execBindSpec, handleResume),
 		"plan":            optCmd("plan", "experiment!$ dry-run:b+ out$", handlePlan),
 		"compare":         optCmd("compare", "left# right# out# mode", handleCompare),
@@ -50,7 +51,7 @@ func init() {
 			"assets": prepCmd("config assets", "model!@ engine!@ out!@", prepCfg, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
 				return provisioning.ExportConfigAssets(ctx, provisioning.ConfigAssetsOptions{ModelPath: a.s("model"), EnginePath: a.s("engine"), OutDir: a.s("out")})
 			}),
-			"create": optCmd("config create", fmt.Sprintf("context-size:i workspace@ preflight@ bundle:ss results@ engine@ runtime-receipt@ installation@ model@ served-model max-tokens:i timeout-seconds:f prompt-cache reasoning-mode service-pid:i out:ss port:i=%d model-repo model-revision model-source@", preparation.DefaultServePort), handleConfigCreate),
+			"create": optCmd("config create", fmt.Sprintf("context-size:i workspace@ preflight@ bundle:ss results@ engine@ runtime-receipt@ installation@ model@ served-model max-tokens:i timeout-seconds:f prompt-cache reasoning-mode service-pid:i out:ss port:i=%d model-repo model-revision model-source@ allow-unsafe-model:b+", preparation.DefaultServePort), handleConfigCreate),
 			"bind":   optCmd("config bind", "candidate!@ pid:i! endpoint! out!@", handleConfigBind),
 			"describe": optCmd("config describe", "candidate%", func(a *parsedOpts) int {
 				absCand, err := evidence.AbsolutePreserveLinks(a.s("candidate"))
@@ -61,7 +62,7 @@ func init() {
 				return okOrErr("config describe", "prepared", desc, err, cmdErrCfg{label: "preparation failed", rawIOStderr: true})
 			}),
 		}),
-		"serve":   sub("serve", "prepare", map[string]func([]string) int{"prepare": optCmd("serve prepare", fmt.Sprintf("model!@ engine@ runtime-receipt@ installation@ context-size:i! port:i=%d out!@ json:b+", preparation.DefaultServePort), handleServePrepare)}),
+		"serve":   sub("serve", "prepare", map[string]func([]string) int{"prepare": optCmd("serve prepare", fmt.Sprintf("model!@ engine@ runtime-receipt@ installation@ context-size:i! port:i=%d out!@ allow-unsafe-model:b+ json:b+", preparation.DefaultServePort), handleServePrepare)}),
 		"service": sub("service", "discover", map[string]func([]string) int{"discover": optCmd("service discover", "", handleServiceDiscover)}),
 		"runtime": sub("runtime", "prepare", map[string]func([]string) int{"prepare": prepCmd("runtime prepare", "profile! archive!@ runtime-archive@ out!@", prepCfg, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
 			return provisioning.PrepareRuntime(ctx, provisioning.RuntimePrepareOptions{Profile: a.s("profile"), Archive: a.s("archive"), RuntimeArchive: a.s("runtime-archive"), OutDir: a.s("out")})
@@ -131,10 +132,19 @@ func handleExec(a *parsedOpts) int {
 	if hasPlan {
 		return emitRuntimeResult(cmd, rt.ExecuteBatchRun(ctx, makeBatchOpts(a, a.s("plan"), a.s("output-root"), "", a.b("diagnostic"), em)))
 	}
+	secOverridden := false
+	if hasCfg {
+		var rep modelguard.Report
+		var secErr error
+		if rep, secOverridden, secErr = enforceRunConfigModelSecurity(ctx, a.s("config"), a.b("allow-unsafe-model")); secErr != nil {
+			return emitFailure(cmd, exitBlocked, "blocked", modelguard.ErrorCodeBlocked, secErr.Error(), map[string]any{"security_report": rep.ToMap(), "message": secErr.Error()})
+		}
+	}
 	return emitRuntimeResult(cmd, rt.ExecuteSingleRun(ctx, rt.SingleRunOptions{
 		ConfigPath: a.s("config"), RerunFrom: a.s("rerun-from"), OutputRoot: a.s("output-root"), Diagnostic: a.b("diagnostic"),
 		EndpointURL: a.s("endpoint-url"), ServerPID: a.ip("server-pid"), APIKeyEnv: a.s("api-key-env"), ServiceBinding: a.s("service-binding"),
 		HandoffNote: a.s("handoff-note"), RecoveryToken: a.s("recovery-confirm"), RecoveryNote: a.s("recovery-note"), LiveEvents: em,
+		SecurityOverride: secOverridden,
 	}))
 }
 
@@ -369,7 +379,7 @@ func handleConfigCreate(a *parsedOpts) int {
 		Workspace: a.s("workspace"), Preflight: a.s("preflight"), Results: a.s("results"), Model: a.s("model"),
 		ModelSourceRecord: a.s("model-source"), ContextSize: ctxSz, MaxTokens: maxTok, TimeoutSeconds: toSec, ServicePID: svcPID,
 		ServedModel: a.s("served-model"), PromptCache: a.s("prompt-cache"), ReasoningMode: a.s("reasoning-mode"),
-		ModelRepo: a.s("model-repo"), ModelRevision: a.s("model-revision"), Bundles: normBundles, Outs: absOuts, Bundle: normBundles[0], Out: absOuts[0],
+		ModelRepo: a.s("model-repo"), ModelRevision: a.s("model-revision"), AllowUnsafeModel: a.b("allow-unsafe-model"), Bundles: normBundles, Outs: absOuts, Bundle: normBundles[0], Out: absOuts[0],
 	}
 	return runProvisioned(cmd, prepCfg, func(ctx context.Context) (map[string]any, error) { return preparation.CreateCandidate(ctx, opts) })
 }
@@ -418,7 +428,7 @@ func handleServePrepare(a *parsedOpts) int {
 		return c
 	}
 	return runProvisioned(cmd, prepCfg, func(ctx context.Context) (map[string]any, error) {
-		return preparation.PrepareServePlan(ctx, preparation.ServePrepareOptions{ModelPath: a.s("model"), ContextSize: a.i("context-size"), Port: &port, OutDir: a.s("out"), InstallationPath: a.s("installation"), EnginePath: a.s("engine"), RuntimeReceiptPath: a.s("runtime-receipt")})
+		return preparation.PrepareServePlan(ctx, preparation.ServePrepareOptions{ModelPath: a.s("model"), ContextSize: a.i("context-size"), Port: &port, OutDir: a.s("out"), InstallationPath: a.s("installation"), EnginePath: a.s("engine"), RuntimeReceiptPath: a.s("runtime-receipt"), AllowUnsafeModel: a.b("allow-unsafe-model")})
 	})
 }
 

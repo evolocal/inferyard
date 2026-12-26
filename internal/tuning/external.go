@@ -242,20 +242,21 @@ func (a *externalTuneAdapter) DefaultProbe(ctx context.Context, req CLITuneReque
 	}
 
 	return runStandardServerProbe(ctx, cliServerProbeSpec{
-		EngineLabel: label,
-		Executable:  exe,
-		WorkingDir:  req.WorkingDir,
-		LaunchArgs:  launchArgs,
-		Env:         buildStandardProbeEnv(drv, nil),
-		Port:        port,
-		ReadyPaths:  externalProbeReadyPaths(drv),
-		BootTimeout: bootTimeout,
-		ServedModel: served,
-		Use:         req.Options.Use,
-		ContextSize: ctxSize,
-		Pairs:       pairs,
-		Stream:      true,
-		IncludeVRAM: backend == "cuda",
+		EngineLabel:      label,
+		Executable:       exe,
+		WorkingDir:       req.WorkingDir,
+		LaunchArgs:       launchArgs,
+		Env:              buildStandardProbeEnv(drv, nil),
+		Port:             port,
+		ReadyPaths:       externalProbeReadyPaths(drv),
+		BootTimeout:      bootTimeout,
+		ServedModel:      served,
+		Use:              req.Options.Use,
+		ContextSize:      ctxSize,
+		Pairs:            pairs,
+		Stream:           true,
+		IncludeVRAM:      backend == "cuda",
+		AllowUnsafeModel: req.Options.AllowUnsafeModel,
 	})
 }
 

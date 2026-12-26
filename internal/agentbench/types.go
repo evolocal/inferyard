@@ -168,6 +168,18 @@ type RunOptions struct {
 	HTTPClient                *http.Client
 	OnProgress                func(ProgressEvent)
 	TargetStartOverrideTokens int64
+	SecurityOverride          bool
+}
+
+type runManifestDoc struct {
+	SchemaVersion         int                          `json:"schema_version"`
+	EvidenceLayoutVersion int                          `json:"evidence_layout_version"`
+	Kind                  string                       `json:"kind"`
+	RunID                 string                       `json:"run_id"`
+	Sealed                bool                         `json:"sealed"`
+	SealedAt              string                       `json:"sealed_at"`
+	SecurityOverride      bool                         `json:"security_override,omitempty"`
+	Files                 map[string]manifestFileEntry `json:"files"`
 }
 
 type CalibrationResult struct {

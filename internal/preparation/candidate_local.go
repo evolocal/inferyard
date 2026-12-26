@@ -221,6 +221,7 @@ type candBatchContext struct {
 	port, batchContext                                                                         int
 	reusingManaged                                                                             bool
 	polystrataMinCtx                                                                           *int
+	securityOverride                                                                           *modelSecurityOverride
 }
 
 type candPreparedLaunch struct {
@@ -966,6 +967,10 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 	if err != nil {
 		return nil, provisioning.NewPrepError("local_engine_model_unreadable", 2, nil)
 	}
+	secOv, err := checkCandidateModelSecurityWithHints(ctx, modelInput, opts.ServedModel, modelSecurityHints{originalPath: opts.Model, repo: opts.ModelRepo, revision: opts.ModelRevision}, nil, opts.AllowUnsafeModel)
+	if err != nil {
+		return nil, err
+	}
 	results, err := candValidateResultsDir(opts.Results, "")
 	if err != nil {
 		return nil, err
@@ -1006,7 +1011,7 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 		opts: opts, installation: inst, runtime: rt, inferredMode: inferredMode, engineLocator: engineLocator,
 		family: family, system: plat.System, modelInput: modelInput, results: results, port: port,
 		reusingManaged: reusingManaged, environment: candEnvironmentSnapshot(ctx, opts.EnvSnapshot),
-		resolvedMode: resolvedMode, budgetMode: budgetMode, batchContext: batchCtx, polystrataMinCtx: psMinCtx,
+		resolvedMode: resolvedMode, budgetMode: budgetMode, batchContext: batchCtx, polystrataMinCtx: psMinCtx, securityOverride: secOv,
 	}
 
 	var (
@@ -1030,6 +1035,9 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 				return nil, err
 			}
 			cachedTplSHA = evidence.SHA256Bytes(cachedTplRaw)
+		}
+		if err := checkSecondaryCandidateModelSecurity(ctx, bctx, spec.model, cachedDisplay, cachedTplRaw); err != nil {
+			return nil, err
 		}
 		cfg, runtimeBytes, declSHA, err := candBuildLocalConfig(bctx, target, spec, cachedDisplay, cachedTplSHA)
 		if err != nil {
@@ -1091,19 +1099,5 @@ func candWriteLocalTarget(
 	if err := config.WriteVerifiedTOML(candidatePath, cfg); err != nil {
 		return nil, nil, provisioning.NewPrepError("serialization_mismatch", 4, nil)
 	}
-	details := candBaseDetails(outDir.path)
-	details["candidate"], details["installation"], details["declaration_sha256"] = candidatePath, filepath.Join(target.out, "installation.json"), declSHA
-	details["family"], details["model"], details["bundle"] = bctx.family, spec.model, target.resolvedPath
-	if spec.polystrataCfgPath != "" {
-		details["polystrata_config"] = spec.polystrataCfgPath
-	}
-	saved, err := outDir.finish("preparation.json", "local-engine-candidate.v1", details)
-	if err != nil {
-		return nil, nil, err
-	}
-	desc, err := config.DescribeCandidate(ctx, candidatePath, config.DescribeOptions{StateDir: bctx.opts.MLXStateDir})
-	return deepCopyMap(saved), map[string]any{
-		"bundle": target.resolvedPath, "bundle_id": firstNonEmpty(strVal(target.bundle["bundle_id"]), pathStem(target.resolvedPath)),
-		"out": outDir.path, "candidate": candidatePath, "description": desc,
-	}, wrapPrepError(err)
+	return finalizeLocalCandidateDetails(ctx, outDir, bctx, target, spec, candidatePath, declSHA)
 }

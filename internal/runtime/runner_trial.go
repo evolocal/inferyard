@@ -30,7 +30,7 @@ type trialRun struct {
 	loaded                                                                                    *config.LoadedConfig
 	parent, rerunParent                                                                       *analysis.TrialData
 	resumeCaseIDs, selected                                                                   []string
-	diagnostic, recoveryConfirm, single, strictOutput, locked, finalizing                     bool
+	diagnostic, recoveryConfirm, single, strictOutput, locked, finalizing, securityOverride   bool
 	defaultPreflight, defaultGuardUsed, defaultEnvUsed, initialGuardChecked                   bool
 	preflightLocalBound, preflightPrismBound, idlePending, endServiceFail                     bool
 	allowedSeconds                                                                            float64
@@ -414,6 +414,9 @@ func (tr *trialRun) finishAndSeal(biSummary M) {
 		var sealOpts evidence.TrialSealOptions
 		if tr.adapter != nil && tr.adapter.CapabilityEvidence() != nil {
 			sealOpts.EngineObservation = compactCopyMap(tr.adapter.CapabilityEvidence())
+		}
+		if tr.securityOverride {
+			sealOpts.Extra = map[string]any{"security_override": true}
 		}
 		_, err := tr.store.Seal(sealOpts)
 		return err

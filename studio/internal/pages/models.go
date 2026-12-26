@@ -598,6 +598,9 @@ func (s *viewState) installedModelCardActions(isRem bool, node core.NodeSnapshot
 	}
 
 	ui.Row().Key("model-engine-action-"+mk).Style(sy.Align(sy.Center), sy.Gap(g.Tight), noShrink).Children(func() {
+		if s.renderModelSecurityBlockedActions(isRem, node, m, title, mOpt, quietAttrs, pending) {
+			return
+		}
 		tipRow(g.Atomic, mdlDo(cfgBtn, benchBtn, func() { moreMenuButton(mOpt) }), quietAttrs...)
 		if !m.Available {
 			return
@@ -829,6 +832,7 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 					mdlIf(!m.Available, func() { mdlBadge("common.unavailable", mdlSW, badgeDot) }, mdlFn(bs != "", func() {
 						smBadge(tr("models.serve.badge."+bs), pick(bs == "running", mdlSS, pick(bs == "failed", mdlSD, mdlSA)), badgeDot)
 					}))
+					s.renderModelSecurityBadge(isRem, node, m, title, pending)
 				}, growMin0, sy.Align(sy.Center))
 				mdlWhen(sizeVal != "", func() { mdlTxt(sizeVal, ty.Caption, 500, c.FgSecondary, mdlTnum, noShrink, mdlOneLn) })
 			}).Style(sy.MinHeight(t.Control.XS))
@@ -889,7 +893,9 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 		mdlCol(0, func() {
 			fillRow(g.Tight, func() {
 				ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Justify(sy.Start)).Children(func() {
-					s.installedModelCardEngineTrigger(isRem, m, engines, catM, sub)
+					if !s.renderModelSecurityBlockedReason(m) {
+						s.installedModelCardEngineTrigger(isRem, m, engines, catM, sub)
+					}
 				})
 				s.installedModelCardActions(isRem, node, m, title, engines, homepages, sub, runSvc, remRun, pending)
 			}).Style(sy.MinHeight(t.Control.MD))
@@ -1118,7 +1124,7 @@ func (s *viewState) downloadTaskCard(tk core.DownloadTask) {
 		return
 	}
 	t, loc := design.TokensOf(), design.ContextLocale()
-	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
+	g, in, ty := t.Space.Rel, t.Space.Inset, t.Type
 	kind := tr(pick(tk.Kind == "engine", "common.engine", pick(tk.Kind == "engine_update", "downloads.kind.engine_update", "common.model")))
 	indet := (tk.Kind == "engine" && tk.TotalBytes == nil && tk.DownloadedBytes == 0 && tk.BytesPerSecond == nil && tk.Stage == "") || tk.Kind == "engine_update"
 	meta, cStore := downloadTaskMetaLine(tk, indet), cancellingDownloadsStore()
@@ -1133,12 +1139,14 @@ func (s *viewState) downloadTaskCard(tk core.DownloadTask) {
 			downloadTaskLead("dl-dots-"+tk.TaskId, tk.Kind, hint, tk.Stage, tk.State, tk.State == "downloading", prog, name, ty.Caption)
 			smBadge(kind, mdlSN, badgeOutline)
 			mdlWhen(hfOnly, renderHuggingFaceOnlyBadge)
-			smBadge(stateLabel(bState), downloadStateKind(bState), badgeSoft).Style(sy.MinWidth(sMinW))
+			renderDownloadTaskStatusBadge(tk, bState, sMinW)
 		}, func() { s.downloadActions(tk, cancelling, cStore) })
-		mS := sy.Of(mdlTnum, mdlOneLine)
-		hRow(0, mdlDo(mdlFn(meta != "", func() { mdlIfTip(mdlTxt(meta, ty.ShellLabel, 400, c.FgSecondary, mS), meta, ty.ShellLabel) }))).Style(mdlMin0, sy.MinHeight(shellLabelLineHeight()))
+		renderDownloadTaskMetaRow(tk, meta)
 		mdlRev("dl-progress-"+tk.TaskId, tk.State == "downloading" && tk.TotalBytes != nil, func() { progressBar(pVal, pLbl).Style(sy.Height(4)) })
 		mdlRev("dl-error-"+tk.TaskId, tk.Error != nil, func() {
+			if s.renderDownloadSecurityBlockedError(tk, name) {
+				return
+			}
 			e, pk := s.downloadErrorForTask(tk)
 			s.downloadErrorViewWithOptions(e, true, directHF, pk, s.modelDownloadErrorHint(tk))
 		})
@@ -1184,7 +1192,7 @@ func (s *viewState) downloadActions(tk core.DownloadTask, cancelling bool, cStor
 			return rMsg, e
 		}
 		goR := s.withNotify(func() { s.workDownload(doRetry) })
-		rBtn := mdlFn(tk.Kind != "engine_update", func() { button(rLbl).Disabled(s.busy || s.downloadRetryActive(tk)).OnClick(goR) })
+		rBtn := mdlFn(tk.Kind != "engine_update" && !isSecurityBlockedApiError(tk.Error), func() { button(rLbl).Disabled(s.busy || s.downloadRetryActive(tk)).OnClick(goR) })
 		mdlIf(tk.State == "done", func() { s.renderDownloadCompletionAction(tk) }, rBtn)
 		outlineIconButton(remixicon.X, lbl).Label(lbl + " · " + downloadDisplayName(tk)).OnClick(s.withNotify(func() { s.dismissDownloadTask(tk) }))
 	})

@@ -12,6 +12,7 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/engine"
 	"inferyard/internal/engines"
+	"inferyard/internal/modelguard"
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
 	"inferyard/internal/progress"
@@ -43,6 +44,8 @@ const (
 
 type (
 	ScannedModel               = platforms.ScannedModel
+	ModelSecurityReport        = modelguard.Report
+	ModelSecurityFinding       = modelguard.Finding
 	ScannedEngine              = platforms.ScannedEngine
 	ScannedRoot                = platforms.ScannedRoot
 	AssetScan                  = platforms.AssetScan

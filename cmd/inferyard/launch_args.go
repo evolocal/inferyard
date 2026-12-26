@@ -20,8 +20,9 @@ Flags:
       --list           List all registered clients and their status
   -y, --yes            Non-interactive mode (skip prompts)
       --gateway <url>  Explicit local gateway base URL (skip auto-probe)
-      --workdir <dir>  Working directory for launched client (defaults to current directory)
-      --json           Emit structured JSON output for --list, --config, --restore, and errors
+      --workdir <dir>      Working directory for launched client (defaults to current directory)
+      --allow-unsafe-model Override heuristic model security blocks (never overrides confirmed advisories)
+      --json               Emit structured JSON output for --list, --config, --restore, and errors
   -h, --help           Show this help text
 
 Examples:
@@ -35,16 +36,17 @@ Examples:
 `
 
 type launchOptions struct {
-	Client     string
-	Model      string
-	ConfigOnly bool
-	Restore    bool
-	List       bool
-	Yes        bool
-	GatewayURL string
-	WorkDir    string
-	JSON       bool
-	ExtraArgs  []string
+	Client           string
+	Model            string
+	ConfigOnly       bool
+	Restore          bool
+	List             bool
+	Yes              bool
+	GatewayURL       string
+	WorkDir          string
+	AllowUnsafeModel bool
+	JSON             bool
+	ExtraArgs        []string
 }
 
 func parseLaunchArgs(args []string) (launchOptions, bool, error) {
@@ -62,12 +64,13 @@ func parseLaunchArgs(args []string) (launchOptions, bool, error) {
 		"--workdir": &opts.WorkDir,
 	}
 	boolFlags := map[string]*bool{
-		"--config":  &opts.ConfigOnly,
-		"--restore": &opts.Restore,
-		"--list":    &opts.List,
-		"--yes":     &opts.Yes,
-		"-y":        &opts.Yes,
-		"--json":    &opts.JSON,
+		"--config":             &opts.ConfigOnly,
+		"--restore":            &opts.Restore,
+		"--list":               &opts.List,
+		"--yes":                &opts.Yes,
+		"-y":                   &opts.Yes,
+		"--allow-unsafe-model": &opts.AllowUnsafeModel,
+		"--json":               &opts.JSON,
 	}
 
 	for i := 0; i < len(before); i++ {

@@ -1998,7 +1998,7 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 			}
 			del = t != "" && t != r && strings.HasPrefix(t, r+"/")
 		}
-		reg.Models = append(reg.Models, ModelAsset{Name: name, Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat, BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken, Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason), Path: m.Path, DeletePath: strings.TrimSpace(m.DeletePath), Deletable: del})
+		reg.Models = append(reg.Models, ModelAsset{Name: name, Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat, BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken, Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason), Security: m.Security, Path: m.Path, DeletePath: strings.TrimSpace(m.DeletePath), Deletable: del})
 	}
 	for i := range reg.Models {
 		if m := &reg.Models[i]; names[m.Name] > 1 {

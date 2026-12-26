@@ -162,5 +162,6 @@
   "err.directory_quant_incompatible": "Selected directory model quantization format is not compatible with this engine.",
   "err.python_runtime_unavailable": "This action requires the inferyard Python CLI on the target machine. Install it on that machine and retry.",
   "err.mlx_vlm_required": "This model architecture requires mlx-vlm (>= 0.8.4) in the mlx-lm virtual environment. Repair or update the mlx-lm engine and retry.",
-  "err.tiktoken_required": "This model tokenizer requires tiktoken in the mlx-lm virtual environment. Update or repair the mlx-lm engine and retry."
+  "err.tiktoken_required": "This model tokenizer requires tiktoken in the mlx-lm virtual environment. Update or repair the mlx-lm engine and retry.",
+  "err.model_security_blocked": "Model blocked by security policy due to detected poisoning or unsafe code execution risk."
 }

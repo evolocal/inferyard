@@ -244,6 +244,10 @@ func runLaunchConnect(ctx context.Context, opts launchOptions, deps launchDeps) 
 		}
 	}
 
+	if secCode := enforceLaunchModelSecurity(ctx, opts, deps, resolved, selectedModel); secCode >= 0 {
+		return secCode
+	}
+
 	meta := conn.Meta()
 	targetGW := clientconnect.WithModel(resolved.Info, selectedModel)
 

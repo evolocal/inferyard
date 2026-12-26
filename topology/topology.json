@@ -534,6 +534,10 @@
       "artifact_contract": "catalog-bundle.v1",
       "source_refs": [
         "internal/catalog/bundle.go",
+        "internal/catalog/security_policy.go",
+        "internal/modelguard/policy.go",
+        "models/security-policy.json",
+        "schemas/security_policy.schema.json",
         ".github/workflows/publish-catalog.yml"
       ]
     },
@@ -579,7 +583,9 @@
       "artifact_contract": "community-submission.v1",
       "source_refs": [
         "internal/community/supabase.go",
-        "internal/community/projection.go"
+        "internal/community/projection.go",
+        "internal/community/model_security.go",
+        "schemas/studio_report.schema.json"
       ]
     },
     {

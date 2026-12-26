@@ -214,9 +214,9 @@ func ImportEvidence(reportPath string, opts ImportEvidenceOptions) (ImportEviden
 	if err != nil {
 		return ImportEvidenceResult{}, err
 	}
-	reportDoc, err := readJSONObject(reportPath)
+	reportDoc, err := readAndCheckImportReport(reportPath)
 	if err != nil {
-		return ImportEvidenceResult{}, fmt.Errorf("parse report %s: %w", reportPath, err)
+		return ImportEvidenceResult{}, err
 	}
 	catalogDoc, err := readJSONObject(filepath.Join(modelsDir, "catalog.json"))
 	if err != nil {

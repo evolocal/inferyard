@@ -28,6 +28,7 @@ var ExportedSchemas = []string{
 	"matrix_plan",
 	"matrix_summary",
 	"model_catalog",
+	"security_policy",
 	"serve_plan",
 	"studio_report",
 }
