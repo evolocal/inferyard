@@ -310,22 +310,22 @@ extension FullSurfaceUITests {
                 return true
             }
             return self.descendantStartingWith("待测试 ").exists
-                && self.anyTextContains("Enable Flash Attention")
+                && self.anyTextContains("开启 Flash Attention")
                 && startAutoTuneBtn.exists
                 && startAutoTuneBtn.isEnabled
         }
 
         setToggleControl("允许量化调优", checked: true, timeout: 10)
         wait("Plan re-check includes lossy Q8_0 KV cache candidate", timeout: 15) {
-            self.anyTextContains("Quantize K/V cache to Q8_0")
+            self.anyTextContains("KV 缓存量化 q8_0")
                 && self.anyTextContains("· 有损")
                 && startAutoTuneBtn.exists
                 && startAutoTuneBtn.isEnabled
         }
         setToggleControl("允许量化调优", checked: false, timeout: 10)
         wait("Plan re-check restores lossless candidate set", timeout: 15) {
-            !self.anyTextContains("Quantize K/V cache to Q8_0")
-                && self.anyTextContains("Enable Flash Attention")
+            !self.anyTextContains("KV 缓存量化 q8_0")
+                && self.anyTextContains("开启 Flash Attention")
                 && startAutoTuneBtn.exists
                 && startAutoTuneBtn.isEnabled
         }
