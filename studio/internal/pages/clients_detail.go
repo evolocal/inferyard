@@ -78,6 +78,9 @@ func (s *viewState) clientShowsAdvanced(cs core.ClientStatus, mst core.MagpieSta
 }
 
 func (s *viewState) clientsDetailDrawer() {
+	if canonicalPageID(s.selected) == "services" && s.servicesTab == servicesTabClients && s.clientsWideMasterDetail() {
+		return
+	}
 	cs, hasClient := s.detailClientStatus()
 	gw := s.gatewayStatusSnapshot()
 	title := tr("services.clients.detail.title")
@@ -113,6 +116,33 @@ func (s *viewState) clientsDetailDrawer() {
 		}
 		s.renderClientDetailBody(cs, gw)
 	})
+}
+
+func (s *viewState) renderClientInlineInspector(cs core.ClientStatus, hasClient bool, gw core.GatewayStatus) {
+	t := design.TokensOf()
+	g, c, ty := t.Space.Rel, t.Color, t.Type
+	cardColumn(g.Group, func() {
+		hRow(g.Tight, func() {
+			heading(tr("services.clients.detail.title"), 3).Style(svcGrow0)
+			refreshIconButton(tr("services.clients.action.recheck"), s.clients.detecting).
+				Key("clients-inspector-recheck").
+				Disabled(s.clients.detecting || s.clients.anyBusy()).
+				OnClick(s.act(s.recheckClients))
+		}).Style(svcFill0)
+		cardDivider()
+		if !hasClient {
+			prettyText(tr("services.clients.inspector.select_prompt")).Key("clients-inspector-empty").Style(sy.FontSize(ty.Body), sy.TextColor(c.FgSecondary))
+			return
+		}
+		s.renderClientDetailBody(cs, gw)
+		if cs.CanRestore {
+			prettyText(tr("services.clients.inspector.lossless_hint")).Key("clients-inspector-lossless-hint").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary))
+		}
+		cardDivider()
+		ui.Row().Key("clients-inspector-actions-"+cs.ClientID).Style(svcFill0, sy.Wrap(true), sy.Align(sy.Center), sy.Justify(sy.End), sy.Gap(g.Tight)).Children(func() {
+			s.renderClientPrimaryCTA(cs, gw)
+		})
+	}).Key("clients-wide-inspector")
 }
 
 func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.GatewayStatus) {
@@ -339,17 +369,20 @@ func (s *viewState) renderClientAdvanced(cs core.ClientStatus, isMagpie bool) {
 }
 
 func (s *viewState) renderClientDetailFooter(cs core.ClientStatus, gw core.GatewayStatus) {
-	cl := &s.clients
-	routes := gw.Routes
-	name := clientDisplayName(cs)
-	finished := s.clientFinished(cs, routes)
-	busy := cl.busyFor(cs.ClientID)
-	launching := sameClientID(cl.launchingID, cs.ClientID)
-	applying := sameClientID(cl.applyingID, cs.ClientID)
-
+	finished := s.clientFinished(cs, gw.Routes)
 	button(tr(pick(finished, "services.clients.action.done", "common.close"))).
 		Key("clients-detail-close").
 		OnClick(s.act(func() { s.clients.detailOpen = false }))
+	s.renderClientPrimaryCTA(cs, gw)
+}
+
+func (s *viewState) renderClientPrimaryCTA(cs core.ClientStatus, gw core.GatewayStatus) {
+	cl := &s.clients
+	routes := gw.Routes
+	name := clientDisplayName(cs)
+	busy := cl.busyFor(cs.ClientID)
+	launching := sameClientID(cl.launchingID, cs.ClientID)
+	applying := sameClientID(cl.applyingID, cs.ClientID)
 
 	// Missing client -> Download CTA.
 	if !cs.Installed && !cs.Running {

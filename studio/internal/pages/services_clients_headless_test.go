@@ -189,7 +189,7 @@ func newClientsFixtureMode(t *testing.T, dockedShell bool) *clientsFixture {
 	if dockedShell {
 		var view func()
 		f.s.shell, view = sidebar.NewHeadless(f.s.shellOptions("InferYard Studio"))
-		f.tt = ui.NewTesterWith(view, 1440, 900, ui.TesterOptions{})
+		f.tt = ui.NewTesterWith(view, 1200, 900, ui.TesterOptions{})
 		t.Cleanup(f.tt.Close)
 		f.tt.Frame()
 		advanceSettle(f.tt, time.Second)
