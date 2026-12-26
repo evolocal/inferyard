@@ -68,6 +68,7 @@ type StrataTuneOptions struct {
 	AllowSmallDifferences bool
 	AllowLossy            bool
 	AllowNotRepeatable    bool
+	AllowUnsafeModel      bool
 	Minutes               float64
 	NoQuietCheck          bool
 	BootTimeoutSeconds    int
@@ -180,6 +181,9 @@ func PlanStrataTune(ctx context.Context, inst map[string]any, configPath string,
 	if err != nil {
 		return StrataTunePlan{}, err
 	}
+	if err := enforceStrataConfigModelSecurity(ctx, cfg, opts.AllowUnsafeModel); err != nil {
+		return StrataTunePlan{}, err
+	}
 	workDir, cleanup, err := prepareTuneWorkDir(opts.WorkDir)
 	if err != nil {
 		return StrataTunePlan{}, err
@@ -221,6 +225,9 @@ func RunStrataTune(ctx context.Context, inst map[string]any, configPath string, 
 	cliCmd, cfg, err := prepareStrataCLI(inst, configPath)
 	if err != nil {
 		return StrataTuneResult{}, err
+	}
+	if err := enforceStrataConfigModelSecurity(ctx, cfg, opts.AllowUnsafeModel); err != nil {
+		return tuningSecurityBlockedResult(err)
 	}
 	workDir, cleanup, err := prepareTuneWorkDir(opts.WorkDir)
 	if err != nil {

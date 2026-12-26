@@ -67,7 +67,7 @@ type SubmissionSVG struct {
 }
 
 type StudioRunInput struct {
-	Diagnostic, QualityComplete                      bool
+	Diagnostic, QualityComplete, SecurityOverride    bool
 	Model, BundleLabel, ScorerVersion, ReasoningMode string
 	EngineAdapter, EngineFamily, EngineBackend       string
 	MachineGPU, MachineCPU, MachineRAMLabel          string
@@ -784,6 +784,7 @@ func buildSubmission(
 		LatencyP50Ms: finiteFloat(in.LatencyP50Ms, false), LatencyP95Ms: finiteFloat(in.LatencyP95Ms, false),
 		ContextSize: ctx, HardwareLabel: hwLabel, HardwareClass: NormalizeHardwareClass(hwLabel),
 		Visibility: visibility, Note: note, SVGOutputs: svgOutputs, LaunchConfig: launchCfg,
+		SecurityOverride: in.SecurityOverride || detectRunSecurityOverride(runDir, ""),
 	}, nil
 }
 
@@ -932,6 +933,7 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 		Note:                 note,
 		AgentID:              &agentIDCopy,
 		AgentMetrics:         metrics,
+		SecurityOverride:     detectRunSecurityOverride(runDir, ""),
 	}, nil
 }
 
@@ -1075,12 +1077,6 @@ func canonicalDirPath(p string) string {
 	return filepath.Clean(abs)
 }
 
-func unmarshalNonEmptyJSON(s string, dst any) {
-	if t := strings.TrimSpace(s); t != "" && t != "{}" {
-		_ = json.Unmarshal([]byte(t), dst)
-	}
-}
-
 func nonNegInt64Ptr(p *int64) *int64 {
 	if p == nil || *p < 0 {
 		return nil
@@ -1176,7 +1172,7 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 	}
 	engineName := cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family), strings.TrimSpace(run.EngineName), strings.TrimSpace(cfg.Engine.Adapter))
 	in := StudioRunInput{
-		Diagnostic: run.Diagnostic, Model: run.ModelName, BundleLabel: suite + " · " + bundleVer,
+		Diagnostic: run.Diagnostic, SecurityOverride: detectRunSecurityOverride("", run.ConfigSnapshotJSON), Model: run.ModelName, BundleLabel: suite + " · " + bundleVer,
 		ScorerVersion: cmp.Or(strings.TrimSpace(run.ScorerVersion), scoring.ScorerVersion),
 		ReasoningMode: cmp.Or(run.ReasoningMode, cfg.Generation.ReasoningMode),
 		EngineFamily:  cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family)),

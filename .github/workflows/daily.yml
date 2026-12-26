@@ -1728,3 +1728,61 @@ jobs:
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
             --extra-key "engines/staging/${SOURCE_SHA256}/repo-source.tar.gz" \
             --max-age-hours 24
+
+  catalog-security-patrol:
+    name: Daily catalog Hugging Face security patrol
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Run Hugging Face catalog securityStatus patrol
+        id: patrol
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          python3 tools/check_catalog_hf_security.py \
+            --catalog models/catalog.json \
+            --policy models/security-policy.json \
+            --workers 5 \
+            --out-json /tmp/hf-security-patrol.json \
+            --out-markdown /tmp/hf-security-patrol.md \
+            --fail-on-findings >/dev/null
+          rc=$?
+          set -e
+          cat /tmp/hf-security-patrol.md >> "$GITHUB_STEP_SUMMARY"
+          echo "exit_code=${rc}" >> "$GITHUB_OUTPUT"
+      - name: Upload Hugging Face security patrol report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: catalog-hf-security-patrol
+          path: |
+            /tmp/hf-security-patrol.json
+            /tmp/hf-security-patrol.md
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Open or update security-triage issue on findings
+        if: steps.patrol.outputs.exit_code != '0' && github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          title="[modelguard] Catalog HF security patrol findings"
+          gh label create "security-triage" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --color "d93f0b" \
+            --description "Daily Hugging Face catalog security patrol triage" >/dev/null 2>&1 || true
+          existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --label "security-triage" --state open --json number,title --jq '.[] | select(.title == "'"${title}"'") | .number' | head -n 1)"
+          if [ -n "${existing}" ]; then
+            gh issue comment "${existing}" --repo "${GITHUB_REPOSITORY}" --body-file /tmp/hf-security-patrol.md
+          else
+            gh issue create --repo "${GITHUB_REPOSITORY}" --title "${title}" --label "security-triage" --body-file /tmp/hf-security-patrol.md
+          fi

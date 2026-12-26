@@ -137,6 +137,9 @@ func (s *viewState) requestModelDownload(intent modelDownloadIntent) {
 	if s.busy || (intent.Remote && (!intent.Node.Online || strings.TrimSpace(intent.RemoteReq.SourceURL) == "")) || (!intent.Remote && !intent.IsPolystrataPack && (intent.SourceURL == "" || !core.IsSupportedModelURL(intent.SourceURL) || (intent.TokenEnv != "" && !environmentName.MatchString(intent.TokenEnv)))) {
 		return
 	}
+	if s.checkDownloadIntentSecurity(intent) {
+		return
+	}
 	plan := s.resolveModelDownloadPlan(intent)
 	mdlIf(plan.Kind == modelDownloadProceedDirect, func() { s.executeModelDownloadPlan(intent, plan, false) }, func() { s.pendingModelDownload = &pendingModelDownloadConfirm{intent, plan}; s.notify() })
 }

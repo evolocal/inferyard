@@ -91,7 +91,7 @@ type (
 	ModelAcquireOptions struct {
 		Source, OutDir, Kind, Mirror, TokenEnv, ProxyOrigin, HFEndpoint, ExpectedSHA256 string
 		Timeout                                                                         time.Duration
-		Resume, RestartInPlace, RequirePinned                                           bool
+		Resume, RestartInPlace, RequirePinned, AllowUnsafeModel                         bool
 		Companions                                                                      []ModelCompanionSpec
 		ProgressStream                                                                  io.Writer
 		OnProgress                                                                      ProgressCallback
@@ -796,6 +796,9 @@ func preflightModelAcquire(opts ModelAcquireOptions) (modelAcquirePreflight, err
 			finalName = sourceFilename(src.Path)
 		}
 	}
+	if secErr := checkAcquireSourceAdvisory(sourceURL, opts.Source, primarySHA, opts.HFEndpoint); secErr != nil {
+		return modelAcquirePreflight{}, secErr
+	}
 	compSpecs := opts.Companions
 	if compSpecs == nil && catalogArt != nil && len(catalogArt.CompanionFiles) > 0 {
 		compSpecs = companionSpecsForArtifact(*catalogArt, strings.Contains(strings.ToLower(sourceURL), "://modelscope.cn/"))
@@ -872,6 +875,9 @@ func acquireModelOnce(ctx context.Context, opts ModelAcquireOptions) (map[string
 		if sourceURL, kind, err = maybeResolveUnpinnedURL(ctx, sourceURL, kind, opts, client); err != nil {
 			return nil, pre.sourceURL, isHF, err
 		}
+		if secErr := checkAcquireSourceAdvisory(sourceURL, opts.Source, opts.ExpectedSHA256, opts.HFEndpoint); secErr != nil {
+			return nil, sourceURL, isHF, secErr
+		}
 		isHF = sourceURLIsHuggingFace(sourceURL, opts.HFEndpoint)
 	}
 	emitter := NewProgressEmitter(opts.ProgressStream, opts.OnProgress)
@@ -943,18 +949,8 @@ func executeModelBundle(ctx context.Context, client *HTTPClient, items []stagedB
 	}
 	var publishedFiles []string
 	defer func() {
-		if retErr == nil {
-			return
-		}
-		if opts.Resume {
-			cleanupParts(outPath, "source.json.part")
-		} else {
-			for k := range allowedParts {
-				cleanupParts(outPath, k)
-			}
-		}
-		for i := len(publishedFiles) - 1; i >= 0; i-- {
-			_ = os.Remove(filepath.Join(outPath, filepath.FromSlash(publishedFiles[i])))
+		if retErr != nil {
+			cleanupFailedBundle(outPath, opts.Resume, allowedParts, publishedFiles)
 		}
 	}()
 	var combinedTotal *int64
@@ -972,6 +968,9 @@ func executeModelBundle(ctx context.Context, client *HTTPClient, items []stagedB
 	downloaded, totalOff, err := downloadBundleItems(ctx, client, outPath, items, opts, token, authOrigin, emitter, combinedTotal, recordFields["kind"] == "directory")
 	if err != nil {
 		return "", nil, 0, "", err
+	}
+	if secErr := auditStagedBundleDownload(ctx, outPath, downloaded, recordFields, opts.AllowUnsafeModel); secErr != nil {
+		return "", nil, 0, "", secErr
 	}
 	offset = totalOff
 	prepTotal := pick(combinedTotal != nil && *combinedTotal > 0, derefOr(combinedTotal, offset), offset)

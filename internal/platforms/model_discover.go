@@ -60,9 +60,10 @@ type (
 	}
 	ggufKVArch      struct{ blockCount, headCountKV, headDim, kvElementsPerToken int64 }
 	ggufFileInspect struct {
-		info                     map[string]any
-		splitCount               int64
-		hasSplitCount, secondary bool
+		info                              map[string]any
+		splitCount                        int64
+		hasSplitCount, secondary          bool
+		chatTemplateRaw, chatTemplateSubj string
 	}
 	ggufInspectedEntry struct {
 		info  map[string]any
@@ -276,10 +277,6 @@ func parseGGUFMetadataFields(meta map[string]any) (arch, ctxLen, fileType any, e
 	}
 	return
 }
-func markSplitGGUFIncomplete(info map[string]any) {
-	info["status"], info["reason"] = "unavailable", "split_gguf_incomplete"
-	delete(info, "chat_template_available")
-}
 func inspectGGUFFileCtx(ctx context.Context, path, fallbackName string) ggufFileInspect {
 	resolved := safeResolveText(path)
 	fail := func() ggufFileInspect {
@@ -300,14 +297,14 @@ func inspectGGUFFileCtx(ctx context.Context, path, fallbackName string) ggufFile
 	applyKVArchFields(base, parseGGUFKVArch(meta, asString(arch)))
 	if config.IsAuxiliaryGGUF(path, meta, tensorPtr) || (resolved != path && config.IsAuxiliaryGGUF(resolved, meta, tensorPtr)) {
 		base["status"], base["reason"] = "unavailable", "auxiliary_gguf_not_standalone"
-		return ggufFileInspect{base, splitCount, hasSplitCount, false}
+		return ggufFileInspect{info: base, splitCount: splitCount, hasSplitCount: hasSplitCount}
 	}
 	if config.IsSecondarySplitGGUFMetadata(meta) {
 		markSplitGGUFIncomplete(base)
-		return ggufFileInspect{base, splitCount, hasSplitCount, true}
+		return ggufFileInspect{info: base, splitCount: splitCount, hasSplitCount: hasSplitCount, secondary: true}
 	}
-	base["status"], base["chat_template_available"] = "available", asString(meta["tokenizer.chat_template"]) != "" || asString(meta["tokenizer.chat_template.default"]) != ""
-	return ggufFileInspect{base, splitCount, hasSplitCount, false}
+	tplStr, tplSubj := applyGGUFTemplateAndSecurity(ctx, resolved, meta, base)
+	return ggufFileInspect{info: base, splitCount: splitCount, hasSplitCount: hasSplitCount, chatTemplateRaw: tplStr, chatTemplateSubj: tplSubj}
 }
 func inspectGGUFEntriesDetailedCtx(ctx context.Context, paths []string, skipSecondarySplit bool) []ggufInspectedEntry {
 	type shardKey struct {
@@ -770,7 +767,7 @@ func hasDirectoryChatTemplate(dir, tokenizerConfigPath, chatTemplatePath string)
 	return false
 }
 func scannedModelFromInfo(info map[string]any, stem, fmtName string) ScannedModel {
-	out := ScannedModel{Path: asString(info["path"]), Name: asString(info["name"]), Format: fmtName, SizeBytes: optInt64Ptr(info["size_bytes"]), Architecture: optStrPtr(info["architecture"]), ContextLength: optPosInt64Ptr(info["context_length"]), FileType: optInt64Ptr(info["file_type"]), BlockCount: optPosInt64Ptr(info["block_count"]), HeadCountKV: optPosInt64Ptr(info["head_count_kv"]), HeadDim: optPosInt64Ptr(info["head_dim"]), KVElementsPerToken: optPosInt64Ptr(info["kv_elements_per_token"])}
+	out := ScannedModel{Path: asString(info["path"]), Name: asString(info["name"]), Format: fmtName, SizeBytes: optInt64Ptr(info["size_bytes"]), Architecture: optStrPtr(info["architecture"]), ContextLength: optPosInt64Ptr(info["context_length"]), FileType: optInt64Ptr(info["file_type"]), BlockCount: optPosInt64Ptr(info["block_count"]), HeadCountKV: optPosInt64Ptr(info["head_count_kv"]), HeadDim: optPosInt64Ptr(info["head_dim"]), KVElementsPerToken: optPosInt64Ptr(info["kv_elements_per_token"]), Security: extractScannedModelSecurity(info)}
 	if asString(info["status"]) == "available" {
 		if out.Available, _ = info["chat_template_available"].(bool); !out.Available {
 			out.Reason = strPtr("chat_template_unavailable")

@@ -98,6 +98,10 @@ func TestValidateJSONFileEnforcesFullDraft202012Schema(t *testing.T) {
 	if err := ValidateJSONFile("bundle", smokeBundle); err != nil {
 		t.Fatalf("expected built-in zh-smoke.json to pass bundle schema: %v", err)
 	}
+	securityPolicy := filepath.Clean(filepath.Join(repoSchemasDir(t), "..", "models", "security-policy.json"))
+	if err := ValidateJSONFile("security_policy", securityPolicy); err != nil {
+		t.Fatalf("expected built-in models/security-policy.json to pass security_policy schema: %v", err)
+	}
 
 	tmp := t.TempDir()
 	badPath := filepath.Join(tmp, "studio_report.bad_kind.json")

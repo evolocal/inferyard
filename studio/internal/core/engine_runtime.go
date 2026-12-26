@@ -1496,18 +1496,19 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 }
 
 type StandaloneStartRequest struct {
-	PresetName   string                    `json:"preset_name,omitempty"`
-	Model        string                    `json:"model"`
-	Engine       string                    `json:"engine"`
-	ContextSize  int64                     `json:"context_size"`
-	Port         int                       `json:"port,omitempty"`
-	LANAccess    bool                      `json:"lan_access,omitempty"`
-	GPULayers    *int                      `json:"gpu_layers,omitempty"`
-	Threads      *int                      `json:"threads,omitempty"`
-	ExtraArgs    []string                  `json:"extra_args,omitempty"`
-	Formal       bool                      `json:"formal,omitempty"`
-	StrataTuning *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
-	AutoTune     *tuning.AutoTuneOverlay   `json:"-"`
+	PresetName       string                    `json:"preset_name,omitempty"`
+	Model            string                    `json:"model"`
+	Engine           string                    `json:"engine"`
+	ContextSize      int64                     `json:"context_size"`
+	Port             int                       `json:"port,omitempty"`
+	LANAccess        bool                      `json:"lan_access,omitempty"`
+	GPULayers        *int                      `json:"gpu_layers,omitempty"`
+	Threads          *int                      `json:"threads,omitempty"`
+	ExtraArgs        []string                  `json:"extra_args,omitempty"`
+	Formal           bool                      `json:"formal,omitempty"`
+	AllowUnsafeModel bool                      `json:"allow_unsafe_model,omitempty"`
+	StrataTuning     *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
+	AutoTune         *tuning.AutoTuneOverlay   `json:"-"`
 }
 
 func buildServicePreset(req StandaloneStartRequest, model, engName, family string, extraArgs []string) ServicePreset {
@@ -1673,19 +1674,9 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 			s.releaseReservedPort(reservedPort)
 		}
 	}()
-	opts := preparation.ServePrepareOptions{ModelPath: mod.path, ContextSize: int(req.ContextSize), Port: &reservedPort, OutDir: serveDir, Formal: req.Formal, SkipWritePlan: true, InstallationPath: eng.installation, StrataTune: cloneStrataTuneOverlay(req.StrataTuning)}
-	if strings.EqualFold(eng.family, "splash") || strings.EqualFold(eng.engine.Family, "splash") {
-		opts.PreflightExtraArgs = slices.Clone(req.ExtraArgs)
-	}
-	if eng.installation == "" {
-		if runtime.GOOS == "windows" {
-			if eng.receipt == "" {
-				return EngineState{}, Startup{}, Err("runtime_receipt_missing")
-			}
-			opts.RuntimeReceiptPath = eng.receipt
-		} else {
-			opts.EnginePath = eng.path
-		}
+	opts, optsErr := standaloneServePrepareOptions(req, mod, eng, reservedPort, serveDir)
+	if optsErr != nil {
+		return EngineState{}, Startup{}, optsErr
 	}
 	plan, prepErr := runTrackedExec(s, ctx, func(c context.Context) (preparation.ServePlan, error) { return prepareServePlan(c, opts) })
 	switch {

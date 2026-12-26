@@ -270,12 +270,8 @@ func (s *viewState) markStandalonePreparing(req core.StandaloneStartRequest) {
 }
 func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, restartID string) {
 	orig, nodeID, stopID := s.selected, pick(s.remoteView(), s.activeNodeID(), ""), trim(restartID)
-	if nodeID == "" {
-		s.refreshDrawerMemorySnapshotSync()
-		if b, _, _ := s.estimateLocalMemoryBudgetWithFactor(req.Model, req.Engine, req.ContextSize, req.GPULayers, core.ExtraArgsKVFactor(s.serviceParamsEngineFamily(req.Engine), req.ExtraArgs)); b.Known && !b.Enough {
-			s.failure, s.failurePage = &core.ApiError{Code: "insufficient_memory", Message: l10n.TRf("core.engine.err.insufficient_memory", "required", svcFmt("%.1f", b.EstimatedGB), "remaining", svcFmt("%.1f", b.RemainingGB))}, orig
-			return
-		}
+	if !s.preflightStandaloneStart(orig, nodeID, req) {
+		return
 	}
 	if ex, ok := s.findRunningServiceByModelEngine(req.Model, req.Engine); stopID == "" && ok {
 		stopID = trim(ex.ServiceID)
@@ -325,8 +321,7 @@ func (s *viewState) launchStandaloneOnPage(orig, nodeID string, req core.Standal
 				s.standalone.setPreparingForNode(core.LocalNodeID, req.Model, false, s.activeNodeID())
 				s.applyServiceStateSnapshot(snap)
 				if s.activeNodeID() == core.LocalNodeID && err != nil {
-					s.standalone.setLastErrorForTarget(req.Model, core.LocalNodeID, req.Engine, err)
-					s.standalone.bannerRepairTarget, s.failure, s.failurePage = standaloneRepairTarget{core.LocalNodeID, req.Model, req.Engine}, err, orig
+					s.recordStandaloneStartError(orig, core.LocalNodeID, req, err)
 				} else if s.activeNodeID() == core.LocalNodeID {
 					s.standalone.setLastError(req.Model, nil)
 					s.standalone.bannerRepairTarget = standaloneRepairTarget{}

@@ -162,5 +162,6 @@
   "err.directory_quant_incompatible": "所选目录模型的量化格式与当前引擎不兼容。",
   "err.python_runtime_unavailable": "此操作需要目标机器安装 inferyard Python CLI，请在该机器安装后重试。",
   "err.mlx_vlm_required": "该模型架构需要在 mlx-lm 虚拟环境中安装 mlx-vlm（>= 0.8.4）。请修复或更新 mlx-lm 引擎后重试。",
-  "err.tiktoken_required": "该模型的分词器需要在 mlx-lm 虚拟环境中安装 tiktoken。请更新或修复 mlx-lm 引擎后重试。"
+  "err.tiktoken_required": "该模型的分词器需要在 mlx-lm 虚拟环境中安装 tiktoken。请更新或修复 mlx-lm 引擎后重试。",
+  "err.model_security_blocked": "检测到该模型存在安全投毒或高危代码执行风险，已拦截加载并阻止落盘。"
 }

@@ -46,7 +46,7 @@ func init() {
 		}),
 		"assets": sub("assets", "scan", map[string]func([]string) int{"scan": optCmd("assets scan", "models-root:ss engine-root:ss include-engine-meta:b+", handleAssetsScan)}),
 		"clean":  optCmd("clean", "workspace matrix-dir scope~="+cleanup.ScopeIntermediates+" dry-run:b+ yes:b+ json:b+", handleClean),
-		"catalog": sub("catalog", "list | recommend | verify | refresh | pending | plan-matrix | import-evidence | add | build-bundle", map[string]func([]string) int{
+		"catalog": sub("catalog", "list | recommend | verify | refresh | pending | plan-matrix | import-evidence | add | block | build-bundle", map[string]func([]string) int{
 			"list":      optCmd("catalog list", catalogRecSpec, func(a *parsedOpts) int { return handleCatalogRecommend("catalog list", "listed", a) }),
 			"recommend": optCmd("catalog recommend", catalogRecSpec, func(a *parsedOpts) int { return handleCatalogRecommend("catalog recommend", "recommended", a) }),
 			"verify": optCmd("catalog verify", "models-dir~", func(a *parsedOpts) int {
@@ -87,7 +87,8 @@ func init() {
 				}
 				return emitOK("catalog import-evidence", "imported", res)
 			}),
-			"add": optCmd("catalog add", "source mirror-source no-mirror-probe:b+ model artifact-id title engine=llama-cpp quantization summary-en summary-zh token-env proxy-origin models-dir$", handleCatalogAdd),
+			"add":   optCmd("catalog add", "source mirror-source no-mirror-probe:b+ model artifact-id title engine=llama-cpp quantization summary-en summary-zh token-env proxy-origin models-dir$", handleCatalogAdd),
+			"block": optCmd("catalog block", catalogBlockSpec, handleCatalogBlock),
 			"build-bundle": optCmd("catalog build-bundle", "models-dir# out~% sha256-out~ meta-out~ source-commit~", func(a *parsedOpts) int {
 				res, err := catalog.BuildCatalogBundle(a.s("models-dir"), catalog.BuildBundleOptions{OutPath: a.s("out"), SHA256Out: a.s("sha256-out"), MetaOut: a.s("meta-out"), SourceCommit: a.s("source-commit")})
 				if err != nil && strings.HasPrefix(err.Error(), "catalog validation failed:") {

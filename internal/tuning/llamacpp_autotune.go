@@ -414,6 +414,7 @@ func (*llamaTuneStrategy) DefaultProbe(ctx context.Context, req CLITuneRequest, 
 		Stream:             false,
 		DisablePromptCache: true,
 		IncludeVRAM:        backend == "cuda",
+		AllowUnsafeModel:   req.Options.AllowUnsafeModel,
 	})
 }
 

@@ -189,6 +189,9 @@ func PrepareServePlanTyped(ctx context.Context, opts ServePrepareOptions) (Serve
 	if err != nil {
 		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
+	if err := enforceServeModelSecurity(ctx, model, opts); err != nil {
+		return ServePlan{}, err
+	}
 	var outDir string
 	if opts.OutDir != "" && (!opts.SkipWritePlan || opts.InstallationPath != "") {
 		if outDir, err = openServeOutDir(opts.OutDir); err != nil {
@@ -211,14 +214,7 @@ func PrepareServePlanTyped(ctx context.Context, opts ServePrepareOptions) (Serve
 	if err := plan.Validate(); err != nil {
 		return ServePlan{}, &evidence.ContractError{Field: "serve_plan", Reason: err.Error()}
 	}
-	if !opts.SkipWritePlan && outDir != "" {
-		planFile := "serve-plan.json"
-		if opts.Formal {
-			planFile = "serve-plan-formal.json"
-		}
-		plan.PlanPath, err = writeAtomicJSON(ctx, outDir, planFile, plan)
-	}
-	return plan, err
+	return plan, finalizeServePlanOutput(ctx, opts, model, outDir, &plan)
 }
 
 func PrepareServePlan(ctx context.Context, opts ServePrepareOptions) (map[string]any, error) {

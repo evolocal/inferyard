@@ -11,6 +11,7 @@ import (
 
 	"inferyard/internal/agentbench"
 	"inferyard/internal/engine"
+	"inferyard/internal/modelguard"
 )
 
 func init() {
@@ -19,7 +20,7 @@ func init() {
 			"drivers": optCmd("agent-bench drivers", "", handleAgentBenchDrivers),
 			"run": optCmd(
 				"agent-bench run",
-				fmt.Sprintf("agent! endpoint!%% model!%% context-size:i=%d scenario=%s reasoning-mode{off}=off engine-family backend server-pid:i=0 repeats:i=1 out@ timeout-seconds:i=900", agentbench.Tier200K, agentbench.DefaultScenarioID),
+				fmt.Sprintf("agent! endpoint!%% model!%% context-size:i=%d scenario=%s reasoning-mode{off}=off engine-family backend server-pid:i=0 repeats:i=1 out@ timeout-seconds:i=900 allow-unsafe-model:b+", agentbench.Tier200K, agentbench.DefaultScenarioID),
 				handleAgentBenchRun,
 			),
 			"results": optCmd("agent-bench results", "run#%", handleAgentBenchResults),
@@ -87,6 +88,13 @@ func handleAgentBenchRun(a *parsedOpts) int {
 
 	ctx, cancel := termCtx()
 	defer cancel()
+
+	if rep, _, secErr := inspectAgentTargetModels(ctx, []string{a.s("model")}, a.b("allow-unsafe-model"), os.Environ()); secErr != nil {
+		return emitFailure(cmd, exitBlocked, "blocked", modelguard.ErrorCodeBlocked, secErr.Error(), map[string]any{
+			"model":           a.s("model"),
+			"security_report": rep.ToMap(),
+		})
+	}
 
 	var (
 		selectedRes *agentbench.Result

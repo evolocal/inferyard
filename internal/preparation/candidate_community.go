@@ -269,7 +269,7 @@ func candQueryLlamaRelease(ctx context.Context, enginePath string, pattern *rege
 
 func candWritePrismCandidateDir(
 	ctx context.Context, rawOut, preflight, bundleFileName, templatePath, manifestPath, bundlePath, results, mode string,
-	inputs []string, cfg map[string]any, bundleRaw, templateRaw []byte, writeManifest bool, libraryMap map[string]string, engineID, modelID config.FileIdentity,
+	inputs []string, cfg map[string]any, bundleRaw, templateRaw []byte, writeManifest bool, libraryMap map[string]string, engineID, modelID config.FileIdentity, secOv *modelSecurityOverride,
 ) (string, string, map[string]any, error) {
 	outDir, err := openNewOutputDir(rawOut, inputs)
 	if err != nil {
@@ -296,15 +296,7 @@ func candWritePrismCandidateDir(
 	if err := config.WriteVerifiedTOML(candidatePath, cfg); err != nil {
 		return "", "", nil, provisioning.NewPrepError("serialization_mismatch", 4, nil)
 	}
-	details := candBaseDetails(outDir.path)
-	details["candidate"], details["template"], details["runtime_library_manifest"] = candidatePath, templatePath, manifestPath
-	details["bundle"], details["results"], details["model"] = bundlePath, results, modelID.Path
-	details["engine_sha256"], details["mode"] = engineID.SHA256, mode
-	details["preparation"], details["description"] = filepath.Join(outDir.path, "preparation.json"), config.DescribeLegacyConfig(cfg)
-	if resolvedPF, rErr := evidence.ResolvePath(preflight); preflight != "" && rErr == nil {
-		details["device_preflight"] = resolvedPF
-	}
-	finished, err := outDir.finish("preparation.json", "config_candidate.v1", details)
+	finished, err := finalizePrismCandidateDetails(outDir, preflight, candidatePath, templatePath, manifestPath, bundlePath, results, mode, cfg, engineID, modelID, secOv)
 	return candidatePath, outDir.path, finished, err
 }
 
@@ -701,6 +693,10 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 	} else if selected, err = candSelectedPreflight(preflight, plat.System, candTargetContextSize(opts)); err != nil {
 		return nil, err
 	}
+	secOv, err := checkCandidateModelSecurity(ctx, strVal(selected["model_path"]), "", nil, opts.AllowUnsafeModel)
+	if err != nil {
+		return nil, err
+	}
 	if bundleRaw == nil {
 		provisioning.SyncWorkspaceBundlePath(bundleFile)
 		if resolvedBF, rErr := evidence.ResolvePathStrict(bundleFile); rErr != nil {
@@ -844,7 +840,7 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 	}
 	_, _, details, err := candWritePrismCandidateDir(
 		ctx, rawOut, preflight, strVal(bundleDoc["bundle_id"])+".json", templatePath, manifestPath, resolvedBundlePath, results, mode,
-		inputsWithModel, cfg, bundleRaw, templateRaw, plat.System == "Darwin", libraryMap, engineID, modelID,
+		inputsWithModel, cfg, bundleRaw, templateRaw, plat.System == "Darwin", libraryMap, engineID, modelID, secOv,
 	)
 	return details, err
 }

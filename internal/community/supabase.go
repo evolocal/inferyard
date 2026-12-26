@@ -195,6 +195,7 @@ type SubmissionPayload struct {
 	LaunchConfig         *LaunchConfig                     `json:"launch_config,omitempty"`
 	AgentID              *string                           `json:"agent_id,omitempty"`
 	AgentMetrics         *agentbench.CommunityAgentMetrics `json:"agent_metrics,omitempty"`
+	SecurityOverride     bool                              `json:"security_override,omitempty"`
 }
 
 type SubmitResult struct {
@@ -1069,6 +1070,9 @@ func SubmitPayload(ctx context.Context, payload SubmissionPayload, client *http.
 }
 
 func SubmitPayloadForUser(ctx context.Context, expectedUserID string, payload SubmissionPayload, client *http.Client) (SubmitResult, error) {
+	if err := validateSubmissionSecurity(payload, ""); err != nil {
+		return SubmitResult{}, err
+	}
 	status, raw, _, err := authedJSON(ctx, expectedUserID, http.MethodPost, SupabaseURL()+"/functions/v1/inferyard-submit", studioUserAgent, nil, payload, client)
 	if err != nil {
 		return SubmitResult{}, err
@@ -1087,6 +1091,9 @@ func SubmitPayloadForUser(ctx context.Context, expectedUserID string, payload Su
 
 func SubmitRunDir(ctx context.Context, runDir string, opts ProjectOptions, dryRun bool, client *http.Client) (CLISubmitResult, error) {
 	payload, err := ProjectRunDir(runDir, opts)
+	if err == nil {
+		err = validateSubmissionSecurity(payload, runDir)
+	}
 	if err != nil || dryRun {
 		return CLISubmitResult{Status: "previewed", Submission: payload}, err
 	}
@@ -1094,22 +1101,7 @@ func SubmitRunDir(ctx context.Context, runDir string, opts ProjectOptions, dryRu
 	if err != nil {
 		return CLISubmitResult{}, err
 	}
-	extra := map[string]any{}
-	unmarshalErr := json.Unmarshal(raw, &extra)
-	var typed SubmitResult
-	typedErr := json.Unmarshal(raw, &typed)
-	if status != http.StatusOK && status != http.StatusCreated {
-		return CLISubmitResult{}, fmt.Errorf("submit_failed (%d): %s", status, feedbackErrorMessage(status, raw, typed.Error, unmarshalErr))
-	}
-	if unmarshalErr != nil || typedErr != nil || extra == nil || (typed.Outcome != "created" && typed.Outcome != "duplicate") || typed.Error != "" {
-		return CLISubmitResult{}, ErrInvalidSubmissionResponse
-	}
-	res := CLISubmitResult{Outcome: typed.Outcome, Status: typed.Status, Visibility: typed.Visibility, WorkspaceURL: WebsiteURL() + "/me", Submission: payload, Extra: extra}
-	if _, hasID := extra["submission_id"]; hasID {
-		id := typed.SubmissionID
-		res.SubmissionID = &id
-	}
-	return res, nil
+	return parseSubmitResponseResult(status, raw, payload)
 }
 
 func FetchPublicBenchmarks(ctx context.Context, client *http.Client) (PublicBenchmarksResult, error) {

@@ -1887,9 +1887,7 @@ func populateDirectExecutionErrorWithStderr(e *ApiError, limitations []string, d
 			mapPut(&e.Details, "detail", any(fb))
 		}
 	}
-}
-func populateDirectExecutionError(e *ApiError, limitations []string, details map[string]any) {
-	populateDirectExecutionErrorWithStderr(e, limitations, details, nil)
+	preserveModelSecurityError(e, limitations, details)
 }
 func directExitError(exitCode int, limitations []string, details map[string]any) *ApiError {
 	if exitCode == 0 || exitCode == 3 {

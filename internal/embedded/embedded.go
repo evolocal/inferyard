@@ -48,6 +48,7 @@ func BenchmarksFS() fs.FS         { return embeddedbenchmarks.FS() }
 func ModelsFS() fs.FS             { return embeddedmodels.FS() }
 func SchemasFS() fs.FS            { return embeddedschemas.FS() }
 func VerifiedEnginesJSON() []byte { return rootassets.VerifiedEnginesRaw }
+func SecurityPolicyJSON() []byte  { return rootassets.SecurityPolicyRaw }
 
 func DataFS() fs.FS {
 	return embeddeddata.FS()

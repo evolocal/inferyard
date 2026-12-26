@@ -157,11 +157,9 @@ type cliEvaluatedArm struct {
 }
 
 func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTuneProgress)) (AutoTuneResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if ctx.Err() != nil {
-		return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
+	ctx, earlyRes, earlyErr := checkCLITuneEntry(ctx, req)
+	if earlyRes != nil {
+		return *earlyRes, earlyErr
 	}
 
 	fam, strat, ok := lookupCLITuneStrategy(req.Family)
@@ -1072,15 +1070,14 @@ type cliServerProbeSpec struct {
 	StrictFormalMLXBody bool
 	DisablePromptCache  bool
 	IncludeVRAM         bool
+	AllowUnsafeModel    bool
 	MemorySampler       func(ctx context.Context, client *http.Client, baseURL string, pid int) float64
 }
 
 func runStandardServerProbe(ctx context.Context, spec cliServerProbeSpec) (CLITuneProbeResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if ctx.Err() != nil {
-		return CLITuneProbeResult{}, ctx.Err()
+	var entryErr error
+	if ctx, entryErr = checkProbeEntry(ctx, spec); entryErr != nil {
+		return CLITuneProbeResult{}, entryErr
 	}
 
 	cmd := exec.Command(spec.Executable, spec.LaunchArgs...)

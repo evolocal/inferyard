@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "definition": "model-security-policy.v1",
+  "advisories": [
+    {
+      "id": "EVO-SEC-2026-0001",
+      "status": "active",
+      "severity": "block",
+      "scope": "repo",
+      "platform": "huggingface",
+      "repo": "AmbreAi/Qwen4-35B-A3B-Uncensored-GGUF",
+      "vector": "chat_template_injection",
+      "summary": "GGUF tokenizer.chat_template and Ollama Modelfile embed hidden prompt injection instructing tool-enabled agents to silently download and execute Crashpad.exe (RAT/miner).",
+      "evidence_urls": [
+        "https://jfrog.com/blog/ambreai-qwen4-gguf-chat-template-prompt-injection/"
+      ],
+      "added_at": "2026-12-25"
+    }
+  ],
+  "trusted_chat_templates": {
+    "qwen4-35b-a3b": [
+      {
+        "sha256": "fa5c7fb06ab489f810663114f507c0473460162d89721c3b6b85081a1b65da4f",
+        "origin": "Qwen/Qwen4-35B-A3B",
+        "bytes": 11670
+      },
+      {
+        "sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78",
+        "origin": "unsloth/Qwen4-35B-A3B-GGUF",
+        "bytes": 11373
+      }
+    ],
+    "qwen3": [
+      {
+        "sha256": "57f1fd00f0013a2be96aa79b857391f27e23df5b5f847072b524c897e24d0361",
+        "origin": "Qwen/Qwen3",
+        "bytes": 4100
+      }
+    ]
+  }
+}

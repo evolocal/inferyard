@@ -28,7 +28,8 @@ const polystrataSpec = "data-dir@ context:i backend{auto|cuda|hip|metal} model-s
 
 func init() {
 	registerCmds(map[string]func([]string) int{
-		"model": sub("model", "resolve | acquire | acquire-polystrata", map[string]func([]string) int{
+		"model": sub("model", "resolve | acquire | acquire-polystrata | audit", map[string]func([]string) int{
+			"audit": optCmd("model audit", modelAuditSpec, handleModelAudit),
 			"resolve": prepCmd("model resolve", "source! token-env* kind{auto|gguf|ninfer|directory}=auto proxy-origin* timeout-seconds:f=30",
 				cmdErrCfg{label: "model resolve failed", successStatus: "resolved", includeCause: true}, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
 					return provisioning.ResolveModelURL(ctx, provisioning.ModelResolveOptions{URL: a.s("source"), Kind: a.s("kind"), TokenEnv: a.s("token-env"), ProxyOrigin: a.s("proxy-origin"), Timeout: parseTransferTimeout(a.f("timeout-seconds"))})
@@ -104,20 +105,17 @@ func init() {
 
 func runModelAcquire(args []string) int {
 	const cmd = "model acquire"
-	a, code := parseOpts(cmd, args, "source! out!@ mirror{huggingface|modelscope} token-env* kind{auto|gguf|ninfer|directory}=auto proxy-origin* resume:b+ progress-stream:b+ timeout-seconds:f=1800 with-engine:b engine-out~ yes/y:b")
+	a, code := parseOpts(cmd, args, "source! out!@ mirror{huggingface|modelscope} token-env* kind{auto|gguf|ninfer|directory}=auto proxy-origin* resume:b+ progress-stream:b+ timeout-seconds:f=1800 with-engine:b engine-out~ yes/y:b allow-unsafe-model:b+")
 	if code >= 0 {
 		return code
 	}
-	absEngineOut := ""
-	if a.s("engine-out") != "" {
-		var err error
-		if absEngineOut, err = evidence.AbsolutePreserveLinks(a.s("engine-out")); err != nil {
-			return emitIOFailure(cmd, "")
-		}
+	absEngineOut, err := resolveOptionalLinkPath(a.s("engine-out"))
+	if err != nil {
+		return emitIOFailure(cmd, "")
 	}
 	opts := provisioning.ModelAcquireOptions{
 		Source: a.s("source"), OutDir: a.s("out"), Kind: a.s("kind"), Mirror: a.s("mirror"), TokenEnv: a.s("token-env"), ProxyOrigin: a.s("proxy-origin"),
-		Resume: a.b("resume"), RequirePinned: true, Timeout: parseTransferTimeout(a.f("timeout-seconds")), ProgressStream: pick[io.Writer](a.b("progress-stream"), os.Stderr, nil),
+		Resume: a.b("resume"), RequirePinned: true, AllowUnsafeModel: a.b("allow-unsafe-model"), Timeout: parseTransferTimeout(a.f("timeout-seconds")), ProgressStream: pick[io.Writer](a.b("progress-stream"), os.Stderr, nil),
 	}
 	return runProvisioned(cmd, cmdErrCfg{label: "model acquisition failed", successStatus: "prepared", includeCause: true}, func(ctx context.Context) (map[string]any, error) {
 		if !a.b("with-engine") {

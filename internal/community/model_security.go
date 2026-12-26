@@ -1,0 +1,185 @@
+package community
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"inferyard/internal/logging"
+	"inferyard/internal/modelguard"
+)
+
+const ErrorCodeSecurityOverrideNotAllowed = "security_override_not_allowed"
+
+func detectSecurityOverrideFromJSON(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return false
+	}
+	return mapHasSecurityOverride(doc)
+}
+
+func mapHasSecurityOverride(doc map[string]any) bool {
+	if len(doc) == 0 {
+		return false
+	}
+	if b, ok := doc["security_override"].(bool); ok && b {
+		return true
+	}
+	for _, key := range []string{"model", "config", "candidate"} {
+		if sub, ok := doc[key].(map[string]any); ok && mapHasSecurityOverride(sub) {
+			return true
+		}
+	}
+	if docs, ok := doc["documents"].(map[string]any); ok {
+		if cfgDoc, ok := docs["config"].(map[string]any); ok {
+			if payload, ok := cfgDoc["payload"].(map[string]any); ok && mapHasSecurityOverride(payload) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func readOptionalRunJSON(path string) []byte {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			logging.Component("community").Warn("read_run_security_file_failed", slog.String("path", path), slog.String("error", err.Error()))
+		}
+		return nil
+	}
+	return raw
+}
+
+func detectRunSecurityOverride(runDir, configSnapshotJSON string) bool {
+	if strings.TrimSpace(configSnapshotJSON) != "" && detectSecurityOverrideFromJSON([]byte(configSnapshotJSON)) {
+		return true
+	}
+	dir := strings.TrimSpace(runDir)
+	if dir == "" {
+		return false
+	}
+	for _, name := range []string{"manifest.json", "inputs.json", "preparation.json", "candidate.json", "config.json"} {
+		if raw := readOptionalRunJSON(filepath.Join(dir, name)); detectSecurityOverrideFromJSON(raw) {
+			return true
+		}
+	}
+	if rawCfg := readInputsDoc(dir, "config"); len(rawCfg) > 0 {
+		if detectSecurityOverrideFromJSON(rawCfg) {
+			return true
+		}
+		var cfg frozenConfigPayload
+		if json.Unmarshal(rawCfg, &cfg) == nil {
+			for _, mp := range []string{cfg.Model.LocalPath, cfg.Model.Path} {
+				if sourceJSONHasSecurityOverride(mp) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func sourceJSONHasSecurityOverride(modelPath string) bool {
+	trimmed := strings.TrimSpace(modelPath)
+	if trimmed == "" {
+		return false
+	}
+	dir := trimmed
+	if info, err := os.Stat(trimmed); err == nil && !info.IsDir() {
+		dir = filepath.Dir(trimmed)
+	}
+	return detectSecurityOverrideFromJSON(readOptionalRunJSON(filepath.Join(dir, "source.json")))
+}
+
+func validateSubmissionSecurity(payload SubmissionPayload, runDir string) error {
+	if payload.SecurityOverride || (runDir != "" && detectRunSecurityOverride(runDir, "")) {
+		return errors.New(ErrorCodeSecurityOverrideNotAllowed)
+	}
+	pol := modelguard.ActivePolicy()
+	identities := []modelguard.SourceIdentity{
+		{
+			Repo:      extractRepoCandidate(payload.ModelSourceRef),
+			Publisher: strings.TrimSpace(payload.ModelPublisher),
+			SourceURL: strings.TrimSpace(payload.ModelSourceRef),
+			ModelName: cmp.Or(strings.TrimSpace(payload.ModelSourceRef), strings.TrimSpace(payload.ArtifactID), strings.TrimSpace(payload.ModelTitle)),
+		},
+	}
+	if strings.TrimSpace(payload.ArtifactID) != "" {
+		identities = append(identities, modelguard.SourceIdentity{
+			Publisher: strings.TrimSpace(payload.ModelPublisher),
+			ModelName: strings.TrimSpace(payload.ArtifactID),
+		})
+	}
+	if strings.TrimSpace(payload.ModelTitle) != "" {
+		identities = append(identities, modelguard.SourceIdentity{
+			Publisher: strings.TrimSpace(payload.ModelPublisher),
+			ModelName: strings.TrimSpace(payload.ModelTitle),
+		})
+	}
+	if strings.TrimSpace(runDir) != "" {
+		if rawCfg := readInputsDoc(runDir, "config"); len(rawCfg) > 0 {
+			var cfg frozenConfigPayload
+			if json.Unmarshal(rawCfg, &cfg) == nil {
+				if cfg.Model.Repo != "" || cfg.Model.DisplayName != "" {
+					identities = append(identities, modelguard.SourceIdentity{
+						Repo:      strings.TrimSpace(cfg.Model.Repo),
+						ModelName: cmp.Or(strings.TrimSpace(cfg.Model.Repo), strings.TrimSpace(cfg.Model.DisplayName)),
+					})
+				}
+				for _, mp := range []string{cfg.Model.LocalPath, cfg.Model.Path} {
+					if strings.TrimSpace(mp) != "" {
+						identities = append(identities, modelguard.ReadSourceIdentityFromDir(mp))
+					}
+				}
+			}
+		}
+	}
+	for _, id := range identities {
+		for _, f := range modelguard.MatchAdvisory(id, pol) {
+			if f.Severity == modelguard.VerdictBlock {
+				return fmt.Errorf("%s: blocked by security advisory %s (%s)", modelguard.ErrorCodeBlocked, f.AdvisoryID, f.Message)
+			}
+		}
+	}
+	return nil
+}
+
+func extractRepoCandidate(raw string) string {
+	_, repo, _ := modelguard.ExtractRepoAndPublisher(raw)
+	return repo
+}
+
+func unmarshalNonEmptyJSON(s string, dst any) {
+	if t := strings.TrimSpace(s); t != "" && t != "{}" {
+		_ = json.Unmarshal([]byte(t), dst)
+	}
+}
+
+func parseSubmitResponseResult(status int, raw []byte, payload SubmissionPayload) (CLISubmitResult, error) {
+	extra := map[string]any{}
+	unmarshalErr := json.Unmarshal(raw, &extra)
+	var typed SubmitResult
+	typedErr := json.Unmarshal(raw, &typed)
+	if status != 200 && status != 201 {
+		return CLISubmitResult{}, fmt.Errorf("submit_failed (%d): %s", status, feedbackErrorMessage(status, raw, typed.Error, unmarshalErr))
+	}
+	if unmarshalErr != nil || typedErr != nil || extra == nil || (typed.Outcome != "created" && typed.Outcome != "duplicate") || typed.Error != "" {
+		return CLISubmitResult{}, ErrInvalidSubmissionResponse
+	}
+	res := CLISubmitResult{Outcome: typed.Outcome, Status: typed.Status, Visibility: typed.Visibility, WorkspaceURL: WebsiteURL() + "/me", Submission: payload, Extra: extra}
+	if _, hasID := extra["submission_id"]; hasID {
+		id := typed.SubmissionID
+		res.SubmissionID = &id
+	}
+	return res, nil
+}

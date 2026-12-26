@@ -239,6 +239,7 @@ type overlaysViewState struct {
 	closeInterferenceProcessFn                                   func(context.Context, platforms.ProcessCloseRequest) (platforms.ProcessCloseResult, *core.ApiError)
 	resumeSource                                                 *core.RunSummary
 	feedbackDialog                                               feedbackDialogState
+	securityModal                                                modelSecurityModalState
 	feedbackEvents                                               feedbackBreadcrumbRing
 	imageLightbox                                                imageLightboxState
 	openDialog                                                   func(mygo.OpenDialogOptions) ([]string, error)
@@ -1006,7 +1007,7 @@ func (s *viewState) renderContentView(withRecede bool) {
 	for _, fn := range []func(){
 		s.resumeDialog, s.settingsDiscardDialog, s.cleanWorkspaceArtifactsDialog, s.standaloneDialogs,
 		s.serviceDrawersAndDialogs, func() { emitIf(page == "chat", s.renderChatDrawers) }, s.shareCardDialog,
-		s.updateDialog, s.modelDownloadConfirmDialog, s.nodesDialogs, s.renderFeedbackDialog,
+		s.updateDialog, s.modelDownloadConfirmDialog, s.nodesDialogs, s.renderFeedbackDialog, s.renderModelSecurityModal,
 		s.renderPelicanLightboxDialog, s.renderSpaceConfirmDialogs, s.renderImageLightboxDialog, s.studioNotifications, studioToasts,
 	} {
 		fn()
