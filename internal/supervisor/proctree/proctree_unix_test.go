@@ -25,7 +25,6 @@ func TestConfigureSubprocessGroupKillsEscapedChild(t *testing.T) {
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestConfigureSubprocessGroupKillsEscapedChild$")
 	cmd.Env = append(os.Environ(), "INFERYARD_PROCTREE_ESCAPED_HELPER=1")
 	ConfigureSubprocessGroup(cmd)
-	// Simulate a process whose pgid is not its own PID so Kill(-pid, SIGKILL) returns ESRCH while pid is alive.
 	cmd.SysProcAttr = nil
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -70,7 +69,6 @@ func TestConfigureSubprocessGroupKillsEscapedChild(t *testing.T) {
 		<-waitDone
 		t.Fatal("child was not killed by cmd.Cancel() after ESRCH on -pid")
 	}
-	// Repeating Cancel after child already exited should return nil (ESRCH + ErrProcessDone).
 	if err := cmd.Cancel(); err != nil {
 		t.Fatalf("cmd.Cancel() after exit returned %v, want nil", err)
 	}

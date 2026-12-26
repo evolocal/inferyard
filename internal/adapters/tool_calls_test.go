@@ -50,7 +50,6 @@ func TestLocalAdapterStreamingAndNonStreamingToolCalls(t *testing.T) {
 	}
 	msgs := []any{map[string]any{"role": "user", "content": "check processes"}}
 
-	// 1. Streaming tool_calls assembly.
 	streamBody := BuildToolRequestBody(adapter, cfg, msgs, tools, true)
 	term, err := adapter.Generate(context.Background(), streamBody, 5*time.Second, nil, nil)
 	if err != nil {
@@ -64,7 +63,6 @@ func TestLocalAdapterStreamingAndNonStreamingToolCalls(t *testing.T) {
 		t.Fatalf("unexpected streamed tool_calls: %+v", calls)
 	}
 
-	// 2. Non-streaming tool_calls with content=null.
 	adapter.SetQueueReady(true)
 	nonStreamBody := BuildToolRequestBody(adapter, cfg, msgs, tools, false)
 	term2, err := adapter.Generate(context.Background(), nonStreamBody, 5*time.Second, nil, nil)
@@ -76,7 +74,6 @@ func TestLocalAdapterStreamingAndNonStreamingToolCalls(t *testing.T) {
 		t.Fatalf("unexpected non-streamed tool_calls: %+v", calls2)
 	}
 
-	// 3. Without tools in request body, finish_reason="tool_calls" must remain rejected.
 	adapter.SetQueueReady(true)
 	plainBody := adapter.RequestBody(cfg, "hello", true)
 	termPlain, err := adapter.Generate(context.Background(), plainBody, 5*time.Second, nil, nil)
@@ -292,7 +289,6 @@ func TestToolCallValidationRejectsNonStringFieldsEmptyObjectsAndTruncatedMaps(t 
 			t.Fatalf("expected ParseToolCallMaps([{}]) == nil, got %#v", got)
 		}
 
-		// Atomic AcceptDelta: failing element 1 must not leave element 0 in slots.
 		var acc ToolCallAccumulator
 		if err := acc.AcceptDelta(raw); err == nil {
 			t.Fatal("expected AcceptDelta error")

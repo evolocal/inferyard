@@ -60,7 +60,6 @@ func TestReduceEventsStateMachineAndRegressions(t *testing.T) {
 		}
 	}
 
-	// Unterminated request -> invalid/tool_interrupted.
 	res, err := ReduceEvents([]map[string]any{
 		baseEv(1, "formal", "req-1", "request_started", 10, startData(0, "c0")),
 		baseEv(2, "formal", "req-1", "content", 12, map[string]any{"text": "partial"}),
@@ -69,7 +68,6 @@ func TestReduceEventsStateMachineAndRegressions(t *testing.T) {
 		t.Fatalf("interrupted = (%+v, %v)", res, err)
 	}
 
-	// Last-write-wins usage with zero content/reasoning events (OS-ops).
 	res2, err := ReduceEvents([]map[string]any{
 		baseEv(1, "formal", "req-1", "request_started", 10, startData(0, "c0")),
 		baseEv(2, "formal", "req-1", "usage", 11, map[string]any{"completion_tokens": int64(2), "prompt_tokens": int64(10), "source": "endpoint.usage", "scope": "completion_tokens"}),
@@ -86,7 +84,6 @@ func TestReduceEventsStateMachineAndRegressions(t *testing.T) {
 		t.Fatalf("last-write-wins usage = (%+v, %v)", res2, err)
 	}
 
-	// Capacity stop validation.
 	exp := map[string]any{"capacity_stop": "first_failed_request"}
 	if err := ValidateCapacityStop(exp, []map[string]any{{"execution_state": "failed", "request_id": "r1"}, {"execution_state": "completed", "request_id": "r2"}}, "capacity_scan_failed_request"); !IsEvidenceCode(err, "capacity_stop_protocol_violated") {
 		t.Fatalf("capacity stop violation got %v", err)
@@ -207,7 +204,6 @@ func TestBlockIntervalCollectorQuantilesTurnAndPool(t *testing.T) {
 func TestLabAndLocalProtocolsAndMLXArgs(t *testing.T) {
 	instID, reqID, sha := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 64)
 
-	// Lab identity & tracker monotonicity.
 	rawID := []byte(`{"protocol":"lab_observation.v1","server_instance_id":"` + instID + `","engine":"kvmem","build_id":"v1.0","model":{"kind":"gguf","sha256":"` + sha + `","bytes":1024},"template_sha256":null,"capabilities":{"lifecycle":true,"request_cancel":true,"request_id":true,"token_budget":true,"effective_parameters":true}}`)
 	if _, err := ParseLabIdentity(rawID, "kvmem"); err != nil {
 		t.Fatalf("ParseLabIdentity: %v", err)
@@ -238,7 +234,6 @@ func TestLabAndLocalProtocolsAndMLXArgs(t *testing.T) {
 		t.Fatalf("AcceptRequest(released): %v", err)
 	}
 
-	// ValidateLabBudget & ValidateLocalBinding (13-key service + worker tree).
 	if err := ValidateLabBudget(map[string]any{"input_tokens": int64(3900), "context_size": int64(4096), "template_sha256": sha, "template_prompt_sha256": sha},
 		map[string]any{"conditions": map[string]any{"context_size": int64(4096)}, "generation": map[string]any{"max_tokens": int64(512)}, "model": map[string]any{"template_sha256": sha}}); err == nil || !strings.Contains(err.Error(), "context_budget_exceeded") {
 		t.Fatalf("budget exceeded got %v", err)
@@ -274,7 +269,6 @@ func TestLabAndLocalProtocolsAndMLXArgs(t *testing.T) {
 		t.Fatalf("RequestBodyForAdapter: %v", err)
 	}
 
-	// MLX formal extra args whitelist & conflicts.
 	if err := ValidateFormalMLXExtraArgs([]string{"--kv-bits", "8", "--kv-group-size=64", "--prefill-step-size", "2048"}); err != nil {
 		t.Fatalf("valid MLX args rejected: %v", err)
 	}
@@ -285,7 +279,6 @@ func TestLabAndLocalProtocolsAndMLXArgs(t *testing.T) {
 		t.Fatalf("startup flags allow non-KV flags: %v", err)
 	}
 
-	// Splash /status service parsing and /metrics + /status queue verification.
 	splashCfg := map[string]any{
 		"definition": LocalConfigDefinition,
 		"engine":     map[string]any{"adapter": LocalAdapter, "family": "splash", "served_model": "m-splash", "installation_sha256": sha},
@@ -344,7 +337,6 @@ func TestValidateLabBudgetOverflowAndInvalidInputs(t *testing.T) {
 		}
 	}
 
-	// Exact fit succeeds.
 	if err := ValidateLabBudget(baseVal(int64(3584), int64(4096)), baseCfg(int64(4096), int64(512))); err != nil {
 		t.Fatalf("ValidateLabBudget(exact fit) = %v, want nil", err)
 	}

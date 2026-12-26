@@ -1,6 +1,3 @@
-// Package logging provides shared structured logging built on Go's log/slog
-// with automatic secret redaction, bounded rotating file output, and context
-// correlation helpers.
 package logging
 
 import (
@@ -28,7 +25,6 @@ const (
 	FormatText = "text"
 )
 
-// Config configures a structured logger created by New.
 type Config struct {
 	Component    string
 	Level        slog.Level
@@ -54,7 +50,6 @@ func init() {
 	defaultLogger.Store(nopLogger)
 }
 
-// ParseLevel parses a log level string ("debug", "info", "warn", "error").
 func ParseLevel(raw string) (slog.Level, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "debug":
@@ -70,15 +65,11 @@ func ParseLevel(raw string) (slog.Level, bool) {
 	}
 }
 
-// EnvConfigured reports whether structured logging was explicitly enabled via
-// INFERYARD_LOG_LEVEL or INFERYARD_LOG_FILE.
 func EnvConfigured() bool {
 	return strings.TrimSpace(os.Getenv(EnvLogLevel)) != "" ||
 		strings.TrimSpace(os.Getenv(EnvLogFile)) != ""
 }
 
-// FromEnv builds a Config from INFERYARD_LOG_LEVEL, INFERYARD_LOG_FORMAT, and
-// INFERYARD_LOG_FILE, defaulting to JSON at info level written to os.Stderr.
 func FromEnv(component string) Config {
 	level := slog.LevelInfo
 	if parsed, ok := ParseLevel(os.Getenv(EnvLogLevel)); ok {
@@ -98,8 +89,6 @@ func FromEnv(component string) Config {
 	}
 }
 
-// New constructs an auto-redacting structured logger and a closer for any file sink.
-// Callers may always invoke closer.Close() safely.
 func New(cfg Config) (*slog.Logger, io.Closer, error) {
 	var closer io.Closer = nopCloser{}
 	var sinks []io.Writer
@@ -132,12 +121,10 @@ func New(cfg Config) (*slog.Logger, io.Closer, error) {
 	return logger, closer, nil
 }
 
-// Nop returns a discard logger that emits nothing.
 func Nop() *slog.Logger {
 	return nopLogger
 }
 
-// Default returns the process-wide structured logger (Nop until configured).
 func Default() *slog.Logger {
 	if l := defaultLogger.Load(); l != nil {
 		return l
@@ -145,7 +132,6 @@ func Default() *slog.Logger {
 	return nopLogger
 }
 
-// SetDefault replaces the process-wide structured logger. Passing nil resets to Nop.
 func SetDefault(l *slog.Logger) {
 	if l == nil {
 		l = nopLogger
@@ -153,7 +139,6 @@ func SetDefault(l *slog.Logger) {
 	defaultLogger.Store(l)
 }
 
-// Component returns the default logger scoped with component=name.
 func Component(name string) *slog.Logger {
 	l := Default()
 	if trimmed := strings.TrimSpace(name); trimmed != "" {
@@ -162,7 +147,6 @@ func Component(name string) *slog.Logger {
 	return l
 }
 
-// WithLogger attaches l to ctx. Passing nil falls back to Default().
 func WithLogger(ctx context.Context, l *slog.Logger) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -173,7 +157,6 @@ func WithLogger(ctx context.Context, l *slog.Logger) context.Context {
 	return context.WithValue(ctx, ctxKey{}, l)
 }
 
-// FromContext retrieves the logger attached to ctx, or Default() if absent.
 func FromContext(ctx context.Context) *slog.Logger {
 	if ctx != nil {
 		if l, ok := ctx.Value(ctxKey{}).(*slog.Logger); ok && l != nil {
@@ -183,7 +166,6 @@ func FromContext(ctx context.Context) *slog.Logger {
 	return Default()
 }
 
-// WithFields derives a child logger from ctx with args attached and returns a new context.
 func WithFields(ctx context.Context, args ...any) context.Context {
 	if len(args) == 0 {
 		if ctx == nil {
@@ -194,7 +176,6 @@ func WithFields(ctx context.Context, args ...any) context.Context {
 	return WithLogger(ctx, FromContext(ctx).With(args...))
 }
 
-// NewID generates a short correlation identifier with an optional prefix (e.g. "run_", "req_").
 func NewID(prefix string) string {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -214,8 +195,6 @@ func normalizeIDPrefix(prefix string) string {
 	return p + "_"
 }
 
-// LogDuration records the start time for an operation and returns a finisher
-// that logs event with elapsed_ms and any redacted error.
 func LogDuration(ctx context.Context, l *slog.Logger, event string, attrs ...any) func(error) {
 	start := time.Now()
 	return func(err error) {

@@ -9,8 +9,6 @@ import (
 )
 
 func TestPathCollisionSetCaseSensitiveMode(t *testing.T) {
-	// Case-sensitive mode allows terminfo-style case-distinct entries while still rejecting
-	// exact duplicates and file/dir collisions.
 	cs := pathCollisionSet{dirs: map[string]string{}, files: map[string]string{}, caseSensitive: true}
 	for _, p := range []string{"python/share/terminfo/a/ansi", "python/share/terminfo/A/ANSI", "python/share/terminfo/2/2621a", "python/share/terminfo/2/2621A"} {
 		if err := cs.record(p, false); err != nil {
@@ -24,7 +22,6 @@ func TestPathCollisionSetCaseSensitiveMode(t *testing.T) {
 		t.Fatal("expected dir/file collision to fail in case-sensitive mode")
 	}
 
-	// Default (case-folded) mode still rejects case-distinct collisions on every OS.
 	ci := pathCollisionSet{dirs: map[string]string{}, files: map[string]string{}}
 	if err := ci.record("python/share/terminfo/2/2621a", false); err != nil {
 		t.Fatalf("record first entry: %v", err)

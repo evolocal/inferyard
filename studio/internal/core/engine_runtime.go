@@ -58,40 +58,40 @@ func normalizeEngineOrigin(o string) string {
 }
 
 type EngineState struct {
-	ServiceID         string    `json:"service_id,omitempty"`
-	SweepID           string    `json:"sweep_id,omitempty"`
-	StartTicks        int64     `json:"start_ticks"`
-	Local             bool      `json:"local"`
-	Adopted           bool      `json:"adopted,omitempty"`
-	Origin            string    `json:"origin,omitempty"`
-	Family            string    `json:"family,omitempty"`
-	Adapter           string    `json:"adapter,omitempty"`
-	Executable        string    `json:"executable,omitempty"`
-	EngineName        string    `json:"engine_name,omitempty"`
-	Model             string    `json:"model,omitempty"`
-	ModelName         string    `json:"model_name,omitempty"`
-	PresetName        string    `json:"preset_name,omitempty"`
-	ModelKind         string    `json:"model_kind,omitempty"`
-	ServedModel       string    `json:"served_model,omitempty"`
-	Port              int       `json:"port,omitempty"`
-	RequestedPort     int       `json:"requested_port,omitempty"`
-	LANAccess         bool      `json:"lan_access,omitempty"`
-	EstimatedMemoryGB float64   `json:"estimated_memory_gb,omitempty"`
-	RuntimeMemoryGB   *float64  `json:"runtime_memory_gb,omitempty"`
-	ContextSize       int64     `json:"context_size,omitempty"`
+	ServiceID         string                    `json:"service_id,omitempty"`
+	SweepID           string                    `json:"sweep_id,omitempty"`
+	StartTicks        int64                     `json:"start_ticks"`
+	Local             bool                      `json:"local"`
+	Adopted           bool                      `json:"adopted,omitempty"`
+	Origin            string                    `json:"origin,omitempty"`
+	Family            string                    `json:"family,omitempty"`
+	Adapter           string                    `json:"adapter,omitempty"`
+	Executable        string                    `json:"executable,omitempty"`
+	EngineName        string                    `json:"engine_name,omitempty"`
+	Model             string                    `json:"model,omitempty"`
+	ModelName         string                    `json:"model_name,omitempty"`
+	PresetName        string                    `json:"preset_name,omitempty"`
+	ModelKind         string                    `json:"model_kind,omitempty"`
+	ServedModel       string                    `json:"served_model,omitempty"`
+	Port              int                       `json:"port,omitempty"`
+	RequestedPort     int                       `json:"requested_port,omitempty"`
+	LANAccess         bool                      `json:"lan_access,omitempty"`
+	EstimatedMemoryGB float64                   `json:"estimated_memory_gb,omitempty"`
+	RuntimeMemoryGB   *float64                  `json:"runtime_memory_gb,omitempty"`
+	ContextSize       int64                     `json:"context_size,omitempty"`
 	GPULayers         *int                      `json:"gpu_layers,omitempty"`
 	Threads           *int                      `json:"threads,omitempty"`
 	ExtraArgs         []string                  `json:"extra_args,omitempty"`
 	StrataTuning      *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
 	Command           []string                  `json:"command,omitempty"`
-	StartedAt         string    `json:"started_at,omitempty"`
-	WebUIDisabled     bool      `json:"webui_disabled,omitempty"`
-	State             string    `json:"state"`
-	Pid               int64     `json:"pid"`
-	Endpoint          string    `json:"endpoint"`
-	LogPath           string    `json:"log_path"`
-	Candidate         string    `json:"candidate"`
-	Error             *ApiError `json:"error,omitempty"`
+	StartedAt         string                    `json:"started_at,omitempty"`
+	WebUIDisabled     bool                      `json:"webui_disabled,omitempty"`
+	State             string                    `json:"state"`
+	Pid               int64                     `json:"pid"`
+	Endpoint          string                    `json:"endpoint"`
+	LogPath           string                    `json:"log_path"`
+	Candidate         string                    `json:"candidate"`
+	Error             *ApiError                 `json:"error,omitempty"`
 }
 
 type engineEntry struct {
@@ -620,35 +620,35 @@ func (s *Service) stopManagedServiceAndWait(ctx context.Context, serviceID, swee
 }
 
 type engineOwner struct {
-	ServiceID         string                  `json:"service_id,omitempty"`
-	Local             bool                    `json:"local,omitempty"`
-	Origin            string                  `json:"origin,omitempty"`
-	Family            string                  `json:"family,omitempty"`
-	Adapter           string                  `json:"adapter,omitempty"`
-	Executable        string                  `json:"executable,omitempty"`
-	Engine            string                  `json:"engine,omitempty"`
-	Model             string                  `json:"model,omitempty"`
-	ModelName         string                  `json:"model_name,omitempty"`
-	ModelKind         string                  `json:"model_kind,omitempty"`
-	ServedModel       string                  `json:"served_model,omitempty"`
-	Port              int                     `json:"port,omitempty"`
-	RequestedPort     int                     `json:"requested_port,omitempty"`
-	LANAccess         bool                    `json:"lan_access,omitempty"`
-	EstimatedMemoryGB float64                 `json:"estimated_memory_gb,omitempty"`
-	ContextSize       int64                   `json:"context_size,omitempty"`
+	ServiceID         string                    `json:"service_id,omitempty"`
+	Local             bool                      `json:"local,omitempty"`
+	Origin            string                    `json:"origin,omitempty"`
+	Family            string                    `json:"family,omitempty"`
+	Adapter           string                    `json:"adapter,omitempty"`
+	Executable        string                    `json:"executable,omitempty"`
+	Engine            string                    `json:"engine,omitempty"`
+	Model             string                    `json:"model,omitempty"`
+	ModelName         string                    `json:"model_name,omitempty"`
+	ModelKind         string                    `json:"model_kind,omitempty"`
+	ServedModel       string                    `json:"served_model,omitempty"`
+	Port              int                       `json:"port,omitempty"`
+	RequestedPort     int                       `json:"requested_port,omitempty"`
+	LANAccess         bool                      `json:"lan_access,omitempty"`
+	EstimatedMemoryGB float64                   `json:"estimated_memory_gb,omitempty"`
+	ContextSize       int64                     `json:"context_size,omitempty"`
 	GPULayers         *int                      `json:"gpu_layers,omitempty"`
 	Threads           *int                      `json:"threads,omitempty"`
 	ExtraArgs         []string                  `json:"extra_args,omitempty"`
 	StrataTuning      *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
 	WebURL            string                    `json:"web_url,omitempty"`
-	StartedAt         string                  `json:"started_at,omitempty"`
-	ProcessGroup      int64                   `json:"process_group,omitempty"`
-	Workers           []engineProcessIdentity `json:"workers,omitempty"`
-	PID               int64                   `json:"pid"`
-	StartTicks        int64                   `json:"start_ticks"`
-	Endpoint          string                  `json:"endpoint"`
-	LogFile           string                  `json:"log_file"`
-	Candidate         string                  `json:"candidate"`
+	StartedAt         string                    `json:"started_at,omitempty"`
+	ProcessGroup      int64                     `json:"process_group,omitempty"`
+	Workers           []engineProcessIdentity   `json:"workers,omitempty"`
+	PID               int64                     `json:"pid"`
+	StartTicks        int64                     `json:"start_ticks"`
+	Endpoint          string                    `json:"endpoint"`
+	LogFile           string                    `json:"log_file"`
+	Candidate         string                    `json:"candidate"`
 }
 type engineOwnerRef struct {
 	workspace, serviceID string
@@ -1675,7 +1675,6 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 	}()
 	opts := preparation.ServePrepareOptions{ModelPath: mod.path, ContextSize: int(req.ContextSize), Port: &reservedPort, OutDir: serveDir, Formal: req.Formal, SkipWritePlan: true, InstallationPath: eng.installation, StrataTune: cloneStrataTuneOverlay(req.StrataTuning)}
 	if strings.EqualFold(eng.family, "splash") || strings.EqualFold(eng.engine.Family, "splash") {
-		// Splash preflight needs explicit model flags such as --draft-model before planning.
 		opts.PreflightExtraArgs = slices.Clone(req.ExtraArgs)
 	}
 	if eng.installation == "" {

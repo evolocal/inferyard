@@ -28,8 +28,6 @@ const (
 	logTailCacheLimit         = 32
 )
 
-// --- Per-window context state & scroll persistence ---
-
 type pageCtxEntry struct {
 	val      any
 	lastUsed uint64
@@ -140,8 +138,6 @@ func (s *viewState) touchPageScroll(key string) *ui.ScrollState {
 	}
 	return sc
 }
-
-// --- Window signal hub, two-way bindings, and press-hold deferral ---
 
 type boundSignalListener[T comparable] struct {
 	onChange     []func(T)
@@ -534,8 +530,6 @@ func (s *viewState) notify() {
 	}
 }
 
-// --- Lightweight text width & async log tail helpers ---
-
 type textMeasureKey struct {
 	text, font, lang string
 	size, rem        float32
@@ -667,8 +661,6 @@ func (s *viewState) setLogTailEntryLocked(key string, entry logTailEntry) {
 	s.logTails.entries[key] = entry
 }
 
-// --- Live elapsed text timer ---
-
 func liveElapsedSignal(c *ui.Context, startedAt string, format func(time.Duration) string, nowFn func() time.Time) (*ui.Signal[string], string) {
 	started, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(startedAt))
 	if err != nil || format == nil {
@@ -718,8 +710,6 @@ func (s *viewState) taskElapsedSignal(startedAt, prefix string) (*ui.Signal[stri
 		return prefix + l10n.Tf(loc, "common.elapsed.running", "duration", formatElapsedDurationFor(loc, elapsed))
 	}, nil)
 }
-
-// --- Stream scroll follow & wait indicator ---
 
 type streamFollowState struct {
 	scroll                  *ui.ScrollState
@@ -825,8 +815,6 @@ func renderStreamedBodyWithWait(key string, buf *design.StreamBuffer, font ui.Fo
 		})
 	}, fillMin0)
 }
-
-// --- Scrollbar overlay & landmarks ---
 
 type pageOverlayLandmarkEntry struct {
 	id uint64
@@ -1086,8 +1074,6 @@ func recencyGroupLabel(now, at time.Time) string {
 	}
 	return at.Format(tr(pick(y1 == y2, "common.date.month_day", "common.date.year_month_day")))
 }
-
-// --- Compact layout stability helpers ---
 
 type collapseSpacing = design.CollapseSpacing
 

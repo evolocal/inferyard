@@ -201,7 +201,6 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 		t.Fatalf("unexpected retry headers: auth=%v ua=%v", seenAuth, seenUA)
 	}
 
-	// Cache isolation between FetchAggregates and FetchPublicBenchmarks + shared transport.
 	if aggs, err := FetchAggregates(context.Background(), nil); err != nil || len(aggs) != 2 {
 		t.Fatalf("FetchAggregates: len=%d err=%v", len(aggs), err)
 	}
@@ -219,7 +218,6 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 		t.Fatal("shared HTTP clients must reuse sharedHTTPTransport")
 	}
 
-	// Project mismatch + logout.
 	t.Setenv("INFERYARD_SUPABASE_URL", "https://other-project.supabase.co")
 	if CurrentStatus().Authenticated {
 		t.Fatal("expected unauthenticated on mismatched supabase project")

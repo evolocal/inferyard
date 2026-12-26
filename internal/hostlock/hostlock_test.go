@@ -20,7 +20,6 @@ func TestUnsafePermissionsAndHardlinks(t *testing.T) {
 	lockPath := filepath.Join(dir, LockFileName)
 	statePath := filepath.Join(dir, StateFileName)
 
-	// Unsafe 0644 lock file must fail with unsafe_host_lock and MUST NOT be silently chmodded.
 	if err := os.WriteFile(lockPath, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +38,6 @@ func TestUnsafePermissionsAndHardlinks(t *testing.T) {
 	}
 	_ = os.Remove(lockPath)
 
-	// Hardlink (nlink == 2) lock file rejected.
 	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +114,6 @@ func TestLifecycleMarkDirtyCleanAndAdmit(t *testing.T) {
 		t.Fatalf("unexpected initial state: %+v", st)
 	}
 
-	// AdmitLocalService while clean persists immediately with empty workers list.
 	if err := lock.AdmitLocalService(testScopeSHA, ServiceProcess{PID: 5001, StartTicks: 6001}); err != nil {
 		t.Fatalf("AdmitLocalService clean: %v", err)
 	}
@@ -271,7 +268,6 @@ func TestConcurrentLockMethodsAndReleaseNoRace(t *testing.T) {
 	}
 	wg.Wait()
 
-	// After Release returns, subsequent writes must always fail with ErrCodeLockNotHeld.
 	writesBefore := lock.WriteCount()
 	if err := lock.Write(State{SchemaVersion: SchemaVersion}); !IsCode(err, ErrCodeLockNotHeld) {
 		t.Fatalf("Write after Release got %v, want host_lock_not_held", err)
@@ -337,7 +333,6 @@ func TestCheckAdmissionAndProbeLockDoNotCauseFalseLockHeld(t *testing.T) {
 		t.Fatalf("init Release: %v", err)
 	}
 
-	// 1. Concurrent read-only probes must never report false lock contention against each other.
 	var probeWG sync.WaitGroup
 	var falseProbeHeld atomic.Int32
 	for range 8 {
@@ -360,7 +355,6 @@ func TestCheckAdmissionAndProbeLockDoNotCauseFalseLockHeld(t *testing.T) {
 		t.Fatalf("concurrent read-only probes reported false contention %d times", n)
 	}
 
-	// 2. Continuous read-only CheckAdmission/ProbeLock pollers must never cause Acquire to fail with host_lock_held.
 	stop := make(chan struct{})
 	for i := range 8 {
 		probeWG.Add(1)

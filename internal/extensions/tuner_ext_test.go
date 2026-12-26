@@ -24,7 +24,6 @@ const (
 	tunerHelperLogEnvKey  = "INFERYARD_TUNER_HELPER_LOG"
 )
 
-// TestTunerHelperProcess acts as a zero-dependency Go JSON-RPC 2.0 tuner extension subprocess.
 func TestTunerHelperProcess(t *testing.T) {
 	if os.Getenv(tunerHelperEnvKey) != "1" {
 		return

@@ -18,7 +18,6 @@ func TestCleanWorkspaceHoldsLockAndRefusesDirtyState(t *testing.T) {
 	statePath := filepath.Join(root, hostlock.StateFileName)
 	initFixtureWorkspace(t, ws)
 
-	// Dry-run does not create missing lock/state files.
 	if _, err := Run(Options{Workspace: ws, DryRun: true, HostLockPath: lockPath, ProcessStartTicks: mockTicksFn(nil)}); err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +27,6 @@ func TestCleanWorkspaceHoldsLockAndRefusesDirtyState(t *testing.T) {
 		}
 	}
 
-	// Real run holds exclusive hostlock during execution and releases afterward.
 	var sawLocked bool
 	ticks := func(pid int) (int64, error) {
 		if held, err := hostlock.ProbeLock(lockPath); err == nil && held {
@@ -46,7 +44,6 @@ func TestCleanWorkspaceHoldsLockAndRefusesDirtyState(t *testing.T) {
 		t.Fatalf("hostlock not released: held=%v err=%v", held, err)
 	}
 
-	// Dirty state blocks both dry-run and real run.
 	wsDirty := filepath.Join(root, "ws-dirty")
 	initFixtureWorkspace(t, wsDirty)
 	lk, err := hostlock.Acquire(lockPath, statePath)
@@ -83,7 +80,6 @@ func TestCleanSymlinkTrailingSlashAncestorTOCTOUAndPartialResult(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 
-	// Ancestor swapped to symlink between plan and delete preserves partial accounting & leaves outside untouched.
 	ws := filepath.Join(root, "ws-partial")
 	first := filepath.Join(ws, "a-first.txt")
 	writeCleanupFixture(t, first, []byte("1234567"))
@@ -109,7 +105,6 @@ func TestActiveWorkspaceOwnersFailClosedAndReadOnlySQLite(t *testing.T) {
 	root := t.TempDir()
 	lockPath := filepath.Join(root, hostlock.LockFileName)
 
-	// Non-bare log paths inside logs/ are protected.
 	ws := filepath.Join(root, "ws")
 	writeCleanupFixture(t, filepath.Join(ws, "preparation.json"), []byte(`{"kind":"community_init.v1"}`))
 	canonWS, _ := canonicalExistingDir(ws)
@@ -126,7 +121,6 @@ func TestActiveWorkspaceOwnersFailClosedAndReadOnlySQLite(t *testing.T) {
 	assertExists(t, canonWS, []string{"logs/engine-rel.log", "logs/engine-dot.log", "logs/engine-abs.log"}, true)
 	assertExists(t, canonWS, []string{"logs/engine-dead.log"}, false)
 
-	// Corrupt owner JSON and corrupt workspace.db fail closed.
 	wsBad := filepath.Join(root, "ws-bad")
 	writeCleanupFixture(t, filepath.Join(wsBad, "preparation.json"), []byte(`{"kind":"community_init.v1"}`))
 	writeCleanupFixture(t, filepath.Join(wsBad, "logs/engine-maybe.log"), []byte("log"))
@@ -136,7 +130,6 @@ func TestActiveWorkspaceOwnersFailClosedAndReadOnlySQLite(t *testing.T) {
 	}
 	assertExists(t, wsBad, []string{"logs/engine-maybe.log"}, true)
 
-	// Dry-run opens unmigrated SQLite DB strictly read-only without WAL/SHM creation.
 	wsRO := filepath.Join(root, "ws-ro")
 	writeCleanupFixture(t, filepath.Join(wsRO, "preparation.json"), []byte(`{"kind":"community_init.v1"}`))
 	writeCleanupFixture(t, filepath.Join(wsRO, "logs/engine-old.log"), []byte("log"))
@@ -158,7 +151,6 @@ func TestActiveWorkspaceOwnersFailClosedAndReadOnlySQLite(t *testing.T) {
 		}
 	}
 
-	// Matrix receipts with missing/zero PID or start_ticks fail closed.
 	mxDir := filepath.Join(root, "mx-fail-closed")
 	seedMatrixDirFixture(t, mxDir, "partial", false)
 	for name, body := range map[string]string{
@@ -172,7 +164,6 @@ func TestActiveWorkspaceOwnersFailClosedAndReadOnlySQLite(t *testing.T) {
 	}
 	assertExists(t, mxDir, []string{".node-state/services/svc-no-pid/engine.log", ".node-state/services/svc-no-ticks/engine.log"}, true)
 
-	// Symlinked workspace.db-wal is refused on Unix.
 	if runtime.GOOS != "windows" {
 		wsSymWAL := filepath.Join(root, "ws-sym-wal")
 		writeCleanupFixture(t, filepath.Join(wsSymWAL, "preparation.json"), []byte(`{"kind":"community_init.v1"}`))

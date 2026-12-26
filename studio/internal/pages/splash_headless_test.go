@@ -9,7 +9,6 @@ import (
 )
 
 func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
-	// 1. Brand icon loads cleanly & device label resolves.
 	if svg := brandSVG("splash.svg").get(); svg == nil {
 		t.Fatal("expected splash.svg to parse cleanly")
 	}
@@ -34,14 +33,12 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 		Available: true,
 	}
 
-	// 2. Dashboard launchSummaryLine displays Splash (Metal) for bare-binary Splash.
 	sDash := newRegistryState("benchmarks", []core.EngineAsset{splashEng}, []core.ModelAsset{ggufModel})
 	sDash.engine, sDash.model = splashEng.Name, ggufModel.Name
 	if summary := launchSummaryLine(sDash); !strings.Contains(summary, tr("dashboard.exec.backend_splash_metal")) {
 		t.Fatalf("launchSummaryLine(splash) = %q, expected %q", summary, tr("dashboard.exec.backend_splash_metal"))
 	}
 
-	// 3. Service params drawer renders Splash tuning section, options, and accurate command preview.
 	qwen4Model := core.ModelAsset{
 		Name:      "Qwen4-35B-A3B-UD-Q4_K_M.gguf",
 		Path:      "/models/Qwen4-35B-A3B-UD-Q4_K_M.gguf",
@@ -91,7 +88,6 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 		}
 	}
 
-	// Valid HF owner/repo:variant served name passes directly to --model without redundant alias flags.
 	sParams.managedServices = []core.EngineState{{
 		ServiceID:   "svc-splash-hf",
 		State:       "running",
@@ -128,7 +124,6 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 		t.Fatalf("Splash HF repo command preview %q should not emit redundant alias flags", hfPreview)
 	}
 
-	// Served names with whitespace or URL delimiters are sanitized in the preview alias.
 	sParams.managedServices = []core.EngineState{{
 		ServiceID:   "svc-splash-spaced",
 		State:       "running",
@@ -160,7 +155,6 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 		t.Fatalf("Splash spaced alias command preview %q still contains unsanitized alias", spacedPreview)
 	}
 
-	// Leading URL delimiters sanitize to a leading '-' alias, emitted with the attached flag form.
 	sParams.managedServices = []core.EngineState{{
 		ServiceID:   "svc-splash-leading-delim",
 		State:       "running",
@@ -192,7 +186,6 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 		t.Fatalf("Splash leading delimiter command preview %q contains unsafe alias flag", leadingPreview)
 	}
 
-	// 4. Engines/Downloads catalog drawer renders Splash cleanly on compatible M4/macOS 26.4 and warns on M2.
 	sComp := readyState("engines")
 	sComp.device.Snapshot = json.RawMessage(`{"hardware":{"platform":"Darwin","os_version":"26.4","cpu_model":"Apple M4 Pro","apple_silicon":true,"unified_memory":true,"memory_total_bytes":51539607552}}`)
 	sComp.ensureDownloadsUI().hostPlatform = "darwin/arm64"
@@ -201,7 +194,6 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 	overlayClickSettle(t, ttComp, trf("downloads.engines.versions_urls_label", "id", "splash"))
 	requireTexts(t, ttComp, "Splash", "brew install incoai/tap/splash", tr("downloads.engine_drawer.install_version"))
 
-	// Incompatible Apple M2 host shows hardware requirement badge and drawer warning, disabling direct download.
 	sM2 := readyState("engines")
 	sM2.device.Snapshot = json.RawMessage(`{"hardware":{"platform":"Darwin","os_version":"26.4","cpu_model":"Apple M2 Pro","apple_silicon":true,"unified_memory":true,"memory_total_bytes":34359738368}}`)
 	sM2.ensureDownloadsUI().hostPlatform = "darwin/arm64"

@@ -160,7 +160,6 @@ func TestFlipsNoiseAndTrialVerdict(t *testing.T) {
 		t.Fatalf("bad studio qualities: %v", q)
 	}
 
-	// Noise assessment & measurement context extraction.
 	if a := AssessNoise(NoiseSignals{PreemptRatio: floatPtr(0.10), ExternalCPUMaxPct: floatPtr(24.9), StableEnvironment: boolPtr(true)}); a.Status != NoiseClean {
 		t.Fatalf("expected clean, got %+v", a)
 	}
@@ -178,7 +177,6 @@ func TestFlipsNoiseAndTrialVerdict(t *testing.T) {
 		t.Fatal("CombineNoiseStatus mismatch")
 	}
 
-	// Trial verdict precedence & noise band.
 	vCases := []struct {
 		in      TrialVerdictInput
 		verdict string

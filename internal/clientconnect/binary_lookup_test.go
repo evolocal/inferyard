@@ -28,7 +28,6 @@ func TestResolveClientBinaryFallbackAndVersionedDirs(t *testing.T) {
 		}
 	}
 
-	// Non-executable file in ~/.local/bin must be skipped in favor of real executable.
 	nonExec := filepath.Join(localBin, "dima")
 	if err := os.WriteFile(nonExec, []byte("#!/bin/sh\n"), 0o644); err != nil {
 		t.Fatalf("write non-exec: %v", err)
@@ -41,7 +40,6 @@ func TestResolveClientBinaryFallbackAndVersionedDirs(t *testing.T) {
 		}
 	}
 
-	// Simulate POSIX executable bits explicitly so darwin lookup is tested deterministically on Windows too.
 	posixModes := map[string]os.FileMode{
 		nonExec: 0o644,
 		oldBin:  0o755,
@@ -73,7 +71,6 @@ func TestResolveClientBinaryFallbackAndVersionedDirs(t *testing.T) {
 		t.Fatalf("got %q, want newest versioned bin %q", got, newBin)
 	}
 
-	// Explicit LookPath hit always takes precedence over fallback dirs.
 	deps.lookPath = func(string) (string, error) { return "/custom/path/dima", nil }
 	got, err = resolveClientBinaryWithDeps("dima", deps)
 	if err != nil || got != "/custom/path/dima" {

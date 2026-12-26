@@ -203,7 +203,6 @@ func applyTOMLSection(existing []byte, section, renderedBody string) ([]byte, er
 			}
 		}
 		if start >= 0 {
-			// Preserve trailing blank separator before the following section.
 			trailingBlank := end < len(lines)
 			out = append(out, lines[:start]...)
 			out = append(out, bodyLines...)
@@ -212,7 +211,6 @@ func applyTOMLSection(existing []byte, section, renderedBody string) ([]byte, er
 			}
 			out = append(out, lines[end:]...)
 		} else {
-			// Trim trailing blank lines and append cleanly with one blank separator.
 			lastNonBlank := len(lines) - 1
 			for lastNonBlank >= 0 && strings.TrimSpace(lines[lastNonBlank]) == "" {
 				lastNonBlank--
@@ -347,8 +345,6 @@ type tomlSectionSpan struct {
 	isArray bool
 }
 
-// advanceTOMLMultilineState tracks TOML multiline string delimiters (""" and ''')
-// across lines so header-like text inside string literals is never parsed as a table.
 func advanceTOMLMultilineState(line string, mlQuote byte) byte {
 	for i := 0; i < len(line); {
 		if mlQuote != 0 {

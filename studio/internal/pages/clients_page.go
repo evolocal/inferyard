@@ -28,8 +28,6 @@ func formatClientVersion(clientID, raw string) string {
 	if v == "" {
 		return ""
 	}
-	// Strip leading binary/product token (e.g. "codex-cli 0.180.0", "dimcode 0.1.0-alpha.40")
-	// when followed by a semantic version token.
 	if parts := strings.Fields(v); len(parts) >= 2 {
 		next := strings.TrimPrefix(strings.TrimPrefix(parts[1], "v"), "V")
 		if len(next) > 0 && next[0] >= '0' && next[0] <= '9' {
@@ -198,7 +196,6 @@ func (s *viewState) renderClientsModelGatewayBar(gw core.GatewayStatus) {
 		design.MaterialCard,
 	)
 	bar.Children(func() {
-		// Left: model picker or idle status + Start Model shortcut.
 		ui.Row().Key("clients-model-bar-left").Style(svcGrow0, sy.MinWidth(220), sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
 			if len(routes) > 0 {
 				ui.Text(tr("services.clients.model.label")).Style(sy.FontSize(ty.Caption), sy.FontWeight(500), sy.TextColor(c.FgSecondary), svcNoShr, svc1L)
@@ -216,7 +213,6 @@ func (s *viewState) renderClientsModelGatewayBar(gw core.GatewayStatus) {
 			ui.Text(tr("services.clients.model.none_running")).Key("clients-no-model-label").Style(sy.FontSize(ty.Body), sy.TextColor(c.FgSecondary), svc1L)
 		})
 
-		// Right: compact local gateway status badge + copy URL icon.
 		ui.Row().Key("clients-gateway-bar-right").Style(svcNoShr, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
 			if gw.Running {
 				hostPort := cmp.Or(gatewayHostPort(gw.BaseURL), trim(gw.BaseURL))
@@ -259,7 +255,6 @@ func (s *viewState) renderInstalledClientRow(cs core.ClientStatus, gw core.Gatew
 		sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Control),
 		pick(selected, sy.Background(c.SurfaceHover), sy.Background(sy.Transparent)),
 	).Children(func() {
-		// Left clickable area opens client detail drawer.
 		rowBtn := ui.ButtonBase().Key("client-row-open-"+cs.ClientID).
 			FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).AccessSelected(selected).Label(name).
 			Style(
@@ -288,7 +283,6 @@ func (s *viewState) renderInstalledClientRow(cs core.ClientStatus, gw core.Gatew
 			})
 		})
 
-		// Right action button + details chevron.
 		hShrink(g.Tight, func() {
 			s.renderClientRowAction(cs, gw)
 			iconButton(remixicon.ChevronRight, trf("services.clients.action.details_for", "client", name), design.IconButtonCompact).
@@ -359,7 +353,6 @@ func (s *viewState) renderClientRowAction(cs core.ClientStatus, gw core.GatewayS
 		return
 	}
 
-	// Non-launchable CLI/external client with running routes.
 	if cs.CanConfigure && (!cs.Configured || cs.Phase == clientconnect.PhaseNeedsUpdate) {
 		rowKey := pick(cs.Phase == clientconnect.PhaseNeedsUpdate, "services.clients.row.update", "services.clients.row.configure")
 		ariaKey := pick(cs.Phase == clientconnect.PhaseNeedsUpdate, "services.clients.action.update", "services.clients.action.configure")

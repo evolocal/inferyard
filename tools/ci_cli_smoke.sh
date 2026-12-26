@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build and smoke-test standalone Go inferyard CLI (including zh-os-ops init) and inferyardd.
-# Expects RUNNER_TEMP and optional RUNNER_OS in env.
 : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
 
 ext=""

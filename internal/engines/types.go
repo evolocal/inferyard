@@ -11,7 +11,6 @@ const (
 	LocalEngineInitDefinition   = initDefinition
 )
 
-// DetectedEngine describes a locally discovered engine binary, venv, or runtime directory.
 type DetectedEngine struct {
 	Family           string   `json:"family"`
 	Executable       string   `json:"executable"`
@@ -50,7 +49,6 @@ func (c DetectedEngine) toMap() map[string]any {
 	return m
 }
 
-// EngineDetectResult is the strongly typed result of `engine detect`.
 type EngineDetectResult struct {
 	Definition        string           `json:"definition"`
 	Candidates        []DetectedEngine `json:"candidates"`
@@ -69,7 +67,6 @@ func (r EngineDetectResult) toDetails() map[string]any {
 	}
 }
 
-// InitInstallationResult is the strongly typed result of `engine init-installation`.
 type InitInstallationResult struct {
 	Definition        string          `json:"definition"`
 	Out               string          `json:"out"`
@@ -79,7 +76,6 @@ type InitInstallationResult struct {
 	ModelRequestsSent int             `json:"model_requests_sent"`
 }
 
-// EngineCheck is the strongly typed result of `engine check` (both local-v2 and legacy).
 type EngineCheck struct {
 	Eligible          bool              `json:"eligible"`
 	Reason            *string           `json:"reason,omitempty"`
@@ -174,7 +170,6 @@ func decodeDetails[T any](details map[string]any, invalidErr error) (T, error) {
 	return out, nil
 }
 
-// TypedResult returns the strongly typed result of Detect.
 func (e *DetectExecution) TypedResult() (EngineDetectResult, error) {
 	if e == nil || e.ExitCode != 0 || e.Status != "detected" || e.Completeness != "complete" || len(e.Limitations) != 0 {
 		return EngineDetectResult{}, errInvalidDetectResult
@@ -189,7 +184,6 @@ func (e *DetectExecution) TypedResult() (EngineDetectResult, error) {
 	return res, nil
 }
 
-// TypedResult returns the strongly typed result of InitInstallation.
 func (e *InitInstallationExecution) TypedResult() (InitInstallationResult, error) {
 	if e == nil || e.ExitCode != 0 || e.Status != "prepared" || e.Completeness != "complete" || len(e.Limitations) != 0 {
 		return InitInstallationResult{}, errInvalidInitResult
@@ -204,7 +198,6 @@ func (e *InitInstallationExecution) TypedResult() (InitInstallationResult, error
 	return res, nil
 }
 
-// TypedResult returns the strongly typed EngineCheck result.
 func (e *CheckExecution) TypedResult() (EngineCheck, error) {
 	if e == nil {
 		return EngineCheck{}, errInvalidCheckResult

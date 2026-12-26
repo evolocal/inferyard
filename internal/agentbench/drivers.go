@@ -19,8 +19,6 @@ import (
 	"inferyard/internal/proxy"
 )
 
-// ProtocolMode aliases proxy.ProtocolMode so extension packages can implement Driver
-// without directly importing internal/proxy.
 type ProtocolMode = proxy.ProtocolMode
 
 const (
@@ -28,7 +26,6 @@ const (
 	ProtocolModeNativeResponses = proxy.ProtocolModeNativeResponses
 )
 
-// Driver abstracts a real external coding-agent CLI driven against the observing proxy.
 type Driver interface {
 	ID() string
 	DisplayName() string
@@ -67,20 +64,15 @@ func init() {
 	activeDrivers.Store(builtinRegistry)
 }
 
-// ValidDriverID reports whether id matches the canonical agent driver identifier contract.
 func ValidDriverID(id string) bool {
 	return driverIDPattern.MatchString(id)
 }
 
-// IsBuiltin reports whether id (case-insensitive) identifies a built-in agent driver.
 func IsBuiltin(id string) bool {
 	_, ok := builtinDriverByID[strings.ToLower(strings.TrimSpace(id))]
 	return ok
 }
 
-// SetExternalDrivers atomically replaces registered external agent drivers without ever
-// overriding built-in drivers. Invalid, nil, colliding, or duplicate entries are skipped
-// and reported in the returned error slice.
 func SetExternalDrivers(drivers []Driver) []error {
 	if len(drivers) == 0 {
 		activeDrivers.Store(builtinRegistry)
@@ -125,13 +117,10 @@ func SetExternalDrivers(drivers []Driver) []error {
 	return errs
 }
 
-// ListDrivers returns all registered drivers: built-ins in canonical order followed by
-// external drivers sorted by ID.
 func ListDrivers() []Driver {
 	return slices.Clone(activeDrivers.Load().all)
 }
 
-// DetectDrivers probes all registered coding-agent CLIs on the local machine.
 func DetectDrivers(ctx context.Context) []DriverInfo {
 	if ctx == nil {
 		ctx = context.Background()
@@ -144,7 +133,6 @@ func DetectDrivers(ctx context.Context) []DriverInfo {
 	return out
 }
 
-// LookupDriver returns the driver matching id (case-insensitive).
 func LookupDriver(id string) (Driver, error) {
 	norm := strings.ToLower(strings.TrimSpace(id))
 	if d, ok := activeDrivers.Load().byID[norm]; ok {
@@ -230,7 +218,6 @@ func normalizeVersion(raw string) string {
 }
 
 func sanitizedEnv(stripPrefixes []string, extra map[string]string) []string {
-	// Always strip proxy env vars so loopback traffic to 127.0.0.1 is never hijacked.
 	allStrip := make([]string, 0, len(stripPrefixes)+4)
 	for _, p := range stripPrefixes {
 		allStrip = append(allStrip, strings.ToUpper(p))
@@ -272,7 +259,6 @@ func sanitizedEnv(stripPrefixes []string, extra map[string]string) []string {
 	return out
 }
 
-// shortTempDir returns a short temporary directory path safe for macOS's 104-byte Unix socket limit.
 func shortTempDir(prefix string) (string, error) {
 	if runtime.GOOS != "windows" {
 		if info, err := os.Stat("/tmp"); err == nil && info.IsDir() {

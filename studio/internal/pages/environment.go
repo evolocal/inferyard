@@ -21,8 +21,6 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-// --- Local Environment Setup State & Strip ---
-
 func (s *viewState) applyEnvironmentState(next core.EnvironmentState) {
 	if next.Phase == "" || (s.envState.Phase != "" && next.Seq != 0 && next.Seq < s.envState.Seq) {
 		return
@@ -254,8 +252,6 @@ func (s *viewState) sidebarEnvironmentRow() {
 		},
 	})
 }
-
-// --- Process Interference Detection, Chips & Close Confirmation ---
 
 const (
 	benchmarkInterferenceMaxShown    = 4

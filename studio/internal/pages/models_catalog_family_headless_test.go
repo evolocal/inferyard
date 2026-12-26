@@ -49,7 +49,6 @@ func TestLOCA27FamilyInstalledDiskExemptSteadyStateAndSiblingConfirm(t *testing.
 			}
 		}
 		t2Assert(t, v3.ID != "", "expected AD-3bit variant")
-		// Raw hardware fit on 25 GiB free disk is insufficient_disk, but installed launch plan recovers runtime fit.
 		t2Assert(t, v3.Fit.Level == catalog.FitIncompatible && v3.Fit.ReasonCode == "insufficient_disk", "uninstalled snapshot should report insufficient_disk, got %+v", v3.Fit)
 
 		plan := s.catalogLaunchFor(fam, v3)
@@ -68,13 +67,11 @@ func TestLOCA27FamilyInstalledDiskExemptSteadyStateAndSiblingConfirm(t *testing.
 		tt := renderThemed(s.view, 1280, 1800)
 		defer tt.Close()
 
-		// Primary spotlight card for mlx-lm recommends higher-quantization variant of qwen4-35b-a3b-uncensored (Plan B).
 		requireTexts(t, tt,
 			tr("models.catalog.spot.sibling_upgrade_badge"),
 			"AD-2bit",
 		)
 
-		// Switch to all engines where qwen4-35b-a3b-uncensored is rendered in the catalog family grid card.
 		s.modelCatalog.engineFilter = "all"
 		s.modelLibrary.catalogQuery = "Uncensored"
 		settleFrames(tt)
@@ -82,7 +79,6 @@ func TestLOCA27FamilyInstalledDiskExemptSteadyStateAndSiblingConfirm(t *testing.
 			trf("models.catalog.installed_sibling_badge", "quant", "AD-2bit"),
 		)
 
-		// Open family drawer and verify installed badge + comparison strip appear.
 		s.mdlOpenDrawer("local", "qwen4-35b-a3b-uncensored", ad3Entry.ID)
 		settleFrames(tt)
 		requireTexts(t, tt,
@@ -137,8 +133,6 @@ func TestLOCA27FamilyInstalledDiskExemptSteadyStateAndSiblingConfirm(t *testing.
 		defer tt.Close()
 		requireTexts(t, tt, tr("models.catalog.baseline.label"), "AD-2bit")
 
-		// Comparability guard: differing suite or reasoning mode must NOT compute a bogus quality delta,
-		// and differing reference hardware must NOT compute a bogus speed delta.
 		mkVar := func(suite, mode, hw string, passed int, tps float64) mdlCatVar {
 			m := "decode_tps"
 			return mdlCatVar{

@@ -99,7 +99,6 @@ func TestDeviceCheckOutDirMultiRootAndCancel(t *testing.T) {
 	if !errors.Is(dupErr, os.ErrExist) || dupRes == nil || dupRes.ExitCode != 4 || !slices.Contains(dupRes.Limitations, "io_error") {
 		t.Fatalf("expected exit 4 io_error for existing OutDir, got res=%+v err=%v", dupRes, dupErr)
 	}
-	// Multi-root different devices -> multiple_models_roots_unselected.
 	hw := map[string]any{"platform": "Linux", "memory_total_bytes": 16 * GIB, "disk_free_bytes": 100 * GIB, "sources": map[string]any{}, "missing": map[string]any{}}
 	r1, r2 := filepath.Join(tmp, "r1"), filepath.Join(tmp, "r2")
 	_ = os.Mkdir(r1, 0o755)
@@ -142,7 +141,6 @@ func TestDeviceRecommendAndNVIDIAParser(t *testing.T) {
 	if rec := Recommend(lowDiskHW, []map[string]any{model}, false); rec["reason"] != "insufficient_output_disk" {
 		t.Fatalf("expected insufficient_output_disk: %+v", rec)
 	}
-	// Tight 8GB Apple Silicon with KV-arch metadata.
 	smol := map[string]any{"path": "/m/s.gguf", "name": "Smol", "status": "available", "size_bytes": int64(105454144), "context_length": int64(8192), "block_count": int64(30), "head_count_kv": int64(3), "head_dim": int64(64), "kv_elements_per_token": int64(11520)}
 	hw8G := func(avail int64) map[string]any {
 		hw := darwinM5Pro64G()
@@ -155,7 +153,6 @@ func TestDeviceRecommendAndNVIDIAParser(t *testing.T) {
 	if rec := Recommend(hw8G(45*GIB/100), []map[string]any{smol}, false); rec["status"] != "blocked" {
 		t.Fatalf("expected block at 0.45 GiB free: %+v", rec)
 	}
-	// 16 GiB Windows RTX 4060 with ~6.55 GiB free: reserve must leave >= 2 GiB headroom for server + CUDA runtime.
 	win16G := testHW("Windows", 16, 100, map[string]any{
 		"index": int64(0), "name": "NVIDIA GeForce RTX 4060 Laptop GPU", "vendor": "nvidia",
 		"memory_total_bytes": 8 * GIB, "memory_free_bytes": 6 * GIB,
@@ -190,13 +187,11 @@ func TestDeviceModelDiskAndStarterCatalog(t *testing.T) {
 	if ValidateDevicePreflightDetails(execRes.Details) != nil {
 		t.Fatal("ValidateDevicePreflightDetails failed on InspectDevice output")
 	}
-	// Windows dir-only query path helper.
 	info, statErr := os.Stat(ggufPath)
 	q := windowsDiskFreeQueryPath(ggufPath, statErr == nil && info.IsDir(), statErr, filepath.Dir, filepath.VolumeName)
 	if qInfo, err := os.Stat(q); err != nil || !qInfo.IsDir() {
 		t.Fatalf("windowsDiskFreeQueryPath did not resolve to dir: %q err=%v", q, err)
 	}
-	// Starter matches catalog & blocks on insufficient VRAM / disk.
 	cat, ev, _, err := catalog.LoadBestCatalog()
 	if err != nil {
 		t.Fatal(err)
@@ -211,12 +206,10 @@ func TestDeviceModelDiskAndStarterCatalog(t *testing.T) {
 	}
 	rtx := windowsRTX5090()
 	gpu := rtx["gpu"].(map[string]any)["devices"].([]map[string]any)[0]
-	// Steady-state recommendation does not block on transient zero free VRAM when total VRAM is 32 GiB.
 	rtx["disk_free_bytes"], gpu["memory_free_bytes"] = 500*GIB, int64(0)
 	if rec := RecommendStarter(rtx, nil); rec["status"] != "recommended" {
 		t.Fatalf("expected steady-state recommendation despite transient free VRAM=0, got %+v", rec)
 	}
-	// Truly insufficient total VRAM blocks with insufficient_vram.
 	gpu["memory_total_bytes"], gpu["memory_free_bytes"] = int64(64*1024*1024), int64(64*1024*1024)
 	if rec := RecommendStarter(rtx, nil); rec["status"] != "blocked" || rec["reason"] != "insufficient_vram" {
 		t.Fatalf("expected insufficient_vram, got %+v", rec)
@@ -225,7 +218,6 @@ func TestDeviceModelDiskAndStarterCatalog(t *testing.T) {
 	if rec := RecommendStarter(rtx, nil); rec["status"] != "blocked" || rec["reason"] != "insufficient_disk_space" {
 		t.Fatalf("expected insufficient_disk_space, got %+v", rec)
 	}
-	// PolyStrata accelerator filtering + decimal GB fit check.
 	if accs, notes := CollectPolystrataAccelerators(map[string]any{"platform": "Darwin", "apple_silicon": false}); len(accs) != 0 || !slices.Contains(notes, "apple_silicon_required") {
 		t.Fatalf("expected apple_silicon_required: %v %v", accs, notes)
 	}
@@ -245,12 +237,10 @@ func TestSplashHardwareSupportAndProcessInterference(t *testing.T) {
 		t.Fatalf("aiRuntimeByName[splash] = %q, want Splash", aiRuntimeByName["splash"])
 	}
 
-	// M5 Pro on macOS 26.4 -> supported.
 	if reason, ok := CheckEngineHardwareSupport("splash", darwinM5Pro64G()); !ok || reason != "" {
 		t.Fatalf("expected M5 Pro / macOS 26.4 supported, got reason=%q ok=%v", reason, ok)
 	}
 
-	// M2 on macOS 26.4 -> apple_silicon_gen_unsupported.
 	m2 := darwinM5Pro64G()
 	m2["cpu_model"] = "Apple M2 Max"
 	m2["gpu"] = map[string]any{"devices": []map[string]any{{"name": "Apple M2 Max", "vendor": "apple", "metal_supported": true}}}
@@ -258,14 +248,12 @@ func TestSplashHardwareSupportAndProcessInterference(t *testing.T) {
 		t.Fatalf("expected M2 apple_silicon_gen_unsupported, got reason=%q ok=%v", reason, ok)
 	}
 
-	// M3 on macOS 26.3 -> macos_version_unsupported.
 	oldOS := darwinM5Pro64G()
 	oldOS["os_version"] = "26.3"
 	if reason, ok := CheckEngineHardwareSupport("splash", oldOS); ok || reason != "macos_version_unsupported" {
 		t.Fatalf("expected macOS 26.3 macos_version_unsupported, got reason=%q ok=%v", reason, ok)
 	}
 
-	// Windows RTX 5090 -> apple_silicon_required.
 	if reason, ok := CheckEngineHardwareSupport("splash", windowsRTX5090()); ok || reason != "apple_silicon_required" {
 		t.Fatalf("expected Windows apple_silicon_required, got reason=%q ok=%v", reason, ok)
 	}

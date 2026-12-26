@@ -15,8 +15,6 @@ import (
 
 var _ Restorer = (*DeclarativeConnector)(nil)
 
-// Restore cleanly removes InferYard's configuration for this declarative connector
-// without disturbing unrelated user settings. It is safe and idempotent.
 func (c *DeclarativeConnector) Restore(_ context.Context, _ GatewayInfo) (RestoreResult, error) {
 	if c == nil {
 		return RestoreResult{}, errors.New("clientconnect: nil declarative connector")
@@ -144,8 +142,6 @@ func (c *DeclarativeConnector) matchesFileTemplateOwnership(text, cfgPath string
 	if normText == "" {
 		return false
 	}
-	// Match exact template structure with placeholder wildcards so any file containing
-	// extra user-authored keys/settings (e.g. "theme":"dark") is never deleted.
 	quoted := regexp.QuoteMeta(tmpl)
 	repl := strings.NewReplacer(
 		regexp.QuoteMeta("{{gateway_base_url}}"), `[^\r\n"]+`,
@@ -191,7 +187,6 @@ func restoreJSONMerge(existing []byte, jsonPath []string) ([]byte, bool, bool, e
 	}
 	delete(cur, leaf)
 
-	// Prune empty ancestor objects created along jsonPath.
 	for i := len(jsonPath) - 1; i > 0; i-- {
 		if len(parents[i]) == 0 {
 			delete(parents[i-1], jsonPath[i-1])
@@ -340,7 +335,6 @@ func restoreYAMLProviderBlock(existing []byte, sectionPath []string, providerID 
 		lines = spliceCompactLines(lines, provIdx, removeEnd)
 	}
 
-	// Prune empty sectionPath[1] and sectionPath[0] headers left behind after removal.
 	if p0Idx := findYAMLKeyLine(lines, 0, len(lines), 0, sectionPath[0]); p0Idx >= 0 {
 		p0End := findYAMLBlockEnd(lines, p0Idx+1, 0)
 		childIndent := detectYAMLChildIndent(lines, p0Idx+1, p0End, 2)
@@ -405,7 +399,6 @@ func spliceCompactLines(lines []string, start, end int) []string {
 	out := make([]string, 0, len(lines)-(end-start))
 	out = append(out, lines[:start]...)
 	after := lines[end:]
-	// Avoid introducing consecutive blank lines across the splice boundary.
 	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" && len(after) > 0 && strings.TrimSpace(after[0]) == "" {
 		after = after[1:]
 	}

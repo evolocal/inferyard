@@ -19,15 +19,13 @@ import (
 
 const judgeMaxBodyBytes = 4 << 20
 
-// JudgeProxyConfig configures a temporary loopback chat-completions proxy for judge calls.
 type JudgeProxyConfig struct {
-	UpstreamURL string            // e.g. http://127.0.0.1:8080/v1 or http://127.0.0.1:8080
-	APIKey      string            // optional upstream bearer key, never returned to caller
-	Model       string            // optional forced model field override in JSON body
-	Transport   http.RoundTripper // optional for tests
+	UpstreamURL string
+	APIKey      string
+	Model       string
+	Transport   http.RoundTripper
 }
 
-// JudgeProxy is a loopback-only HTTP proxy restricted to POST /v1/chat/completions.
 type JudgeProxy struct {
 	baseURL, token, model string
 	proxy                 *httputil.ReverseProxy
@@ -37,7 +35,6 @@ type JudgeProxy struct {
 	closeOnce             sync.Once
 }
 
-// StartJudgeProxy starts a loopback-only proxy bound to runCtx with a random bearer token.
 func StartJudgeProxy(runCtx context.Context, cfg JudgeProxyConfig) (*JudgeProxy, error) {
 	if runCtx == nil {
 		runCtx = context.Background()
@@ -86,13 +83,10 @@ func StartJudgeProxy(runCtx context.Context, cfg JudgeProxyConfig) (*JudgeProxy,
 	return p, nil
 }
 
-// BaseURL returns the loopback OpenAI-compatible base URL ("http://127.0.0.1:<port>/v1").
 func (p *JudgeProxy) BaseURL() string { return p.baseURL }
 
-// Token returns the 64-character hex bearer token required by the proxy.
 func (p *JudgeProxy) Token() string { return p.token }
 
-// Close cancels in-flight upstream requests and gracefully shuts down the loopback server.
 func (p *JudgeProxy) Close() error {
 	if p == nil {
 		return nil

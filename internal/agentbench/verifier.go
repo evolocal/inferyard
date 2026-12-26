@@ -19,7 +19,6 @@ var (
 	invertedQuotaRetRe  = regexp.MustCompile(`return\s+\(*\s*used\s*>\s*limit\b`)
 )
 
-// VerifyWorkspace runs deterministic pure-Go assertions over workspaceDir and captures git diff.
 func VerifyWorkspace(workspaceDir string) (VerificationResult, string, error) {
 	if strings.TrimSpace(workspaceDir) == "" {
 		return VerificationResult{}, "", fmt.Errorf("workspace directory is required")
@@ -216,7 +215,6 @@ func matchPyStringStart(src string, i int) (quoteIdx int, isFString bool, ok boo
 	return 0, false, false
 }
 
-// stripPythonCode strips comments and string literals while retaining executable expressions inside f-strings.
 func stripPythonCode(src string, start int, stopAtBrace bool) (string, int) {
 	var b strings.Builder
 	b.Grow(len(src) - start)
@@ -375,7 +373,6 @@ func captureWorkspaceGitDiff(workspaceDir string) string {
 	cmd.Stdout = &out
 	_ = cmd.Run()
 
-	// Append untracked FIX_SUMMARY.md notice if present and not tracked by git diff HEAD.
 	summaryPath := filepath.Join(workspaceDir, "FIX_SUMMARY.md")
 	if raw, err := os.ReadFile(summaryPath); err == nil && len(raw) > 0 && !strings.Contains(out.String(), "FIX_SUMMARY.md") {
 		if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {

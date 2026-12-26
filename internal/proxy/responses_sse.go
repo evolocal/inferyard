@@ -459,8 +459,6 @@ func (b *responsesSSEBridge) finish(obs *turnObserver) (string, []*observedToolC
 	return b.messageText.String(), calls, b.writeErr
 }
 
-// bridgeChatStreamToResponsesSSE reads an upstream Chat Completions SSE stream, observes it,
-// and emits compliant OpenAI Responses API SSE events to w.
 func bridgeChatStreamToResponsesSSE(
 	w http.ResponseWriter,
 	body io.Reader,

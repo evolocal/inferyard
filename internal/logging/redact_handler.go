@@ -24,7 +24,6 @@ var (
 		"bearer",
 	}
 
-	// Non-secret LLM metric qualifiers paired with "token" (singular).
 	nonSecretTokenQualifiers = map[string]bool{
 		"count":      true,
 		"per":        true,
@@ -180,8 +179,6 @@ func sanitizeAttr(a slog.Attr, forceMask bool) slog.Attr {
 	}
 }
 
-// isSecretKey reports whether a structured log attribute key names a secret
-// while avoiding false positives on LLM token count/rate metrics.
 func isSecretKey(key string) bool {
 	if key == "" {
 		return false

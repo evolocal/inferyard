@@ -119,7 +119,6 @@ func TestStudioButtonsAnimateTransitionsOnHoverAndPress(t *testing.T) {
 }
 
 func TestStudioIconButtonsPlayKubaiMotionOnHover(t *testing.T) {
-	// Control: static icon with identical tactile button material settles by 200ms.
 	ttCtrl := ui.NewTesterWith(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
 			studioSquareIconButtonRender("StaticCtrl", neutralTactileIconFace(), func(b ui.Element, fg s.Color) {
@@ -170,8 +169,6 @@ func TestStudioIconButtonsPlayKubaiMotionOnHover(t *testing.T) {
 				t.Fatalf("missing or empty button bounds for %q: %+v", tc.label, bounds)
 			}
 
-			// Hover on the button edge (away from icon center) and sample strictly after the 160ms
-			// face transition finishes to prove Kubai icon motion itself is running.
 			tt.MoveTo(ui.Point{X: bounds.X + bounds.W - 4, Y: bounds.Y + bounds.H/2})
 			tt.Advance(200 * time.Millisecond)
 			afterFace := motionCopyRGBA(tt.Image())
@@ -181,7 +178,6 @@ func TestStudioIconButtonsPlayKubaiMotionOnHover(t *testing.T) {
 				t.Fatalf("%s: expected Kubai icon pixels to animate after button face settled", tc.name)
 			}
 
-			// Move out and settle: button and icon must stop animating cleanly.
 			tt.MoveTo(ui.Point{X: 215, Y: 75})
 			tt.Advance(1400 * time.Millisecond)
 			settled := motionCopyRGBA(tt.Image())

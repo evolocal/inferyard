@@ -496,8 +496,6 @@ func candResolveCommunityInputs(opts CreateCandidateOptions, bundle string) (pre
 	return preflight, bundle, firstNonEmpty(opts.Results, filepath.Join(ws, "results")), nil
 }
 
-// --- Model Source Record Verification ---
-
 func candParsePinnedSource(platform, repo, rev, relPath string) (provisioning.ModelSource, bool) {
 	host := map[string]string{"huggingface": "huggingface.co", "modelscope": "modelscope.cn"}[platform]
 	if host == "" {
@@ -641,7 +639,6 @@ func candSourceDeclaration(recordPath string, model config.FileIdentity, repo, r
 	return source.Repository, source.Revision, nil
 }
 
-// CreateCommunityCandidate creates an unbound community candidate directory on Darwin arm64 and Windows x64.
 func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) (map[string]any, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err

@@ -66,8 +66,6 @@ type TSNetRouteConfig struct {
 	ControlURL string   `json:"control_url,omitempty"`
 }
 
-// HubTSNetController is implemented by *hub to manage its embedded Tailscale
-// listener without breaking minimal test stubs implementing Hub.
 type HubTSNetController interface {
 	ConfigureTSNet(cfg TSNetConfig) error
 	TSNetStatus() TSNetStatus
@@ -92,7 +90,6 @@ type TSNetBackend interface {
 
 type TSNetBackendFactory func(opts TSNetBackendOptions) (TSNetBackend, error)
 
-// SanitizeTSNetHostname normalizes a Tailscale MagicDNS hostname label.
 func SanitizeTSNetHostname(raw, fallback string) string {
 	var b strings.Builder
 	lastDash := false
@@ -118,8 +115,6 @@ func SanitizeTSNetHostname(raw, fallback string) string {
 	return out
 }
 
-// NormalizeTSNetControlURL validates an optional custom control server URL
-// (empty means the official Tailscale control plane; non-empty supports Headscale).
 func NormalizeTSNetControlURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -141,8 +136,6 @@ func NormalizeTSNetControlURL(raw string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-// TSNetAuthKeyFromEnv reads an optional non-interactive auth key from the
-// environment (never passed as a CLI flag so it never leaks into shell history).
 func TSNetAuthKeyFromEnv() string {
 	if v := strings.TrimSpace(os.Getenv(TSNetAuthKeyEnvVar)); v != "" {
 		return v
@@ -150,7 +143,6 @@ func TSNetAuthKeyFromEnv() string {
 	return strings.TrimSpace(os.Getenv(TSNetLegacyAuthKeyEnvVar))
 }
 
-// DefaultHubTSNetHostname derives a stable, readable Tailscale hostname for a Hub.
 func DefaultHubTSNetHostname(caSHA256 string) string {
 	host, _ := os.Hostname()
 	return defaultHubTSNetHostnameForHost(host, caSHA256)
@@ -197,7 +189,6 @@ type realTSNetBackend struct {
 	loginSent  bool
 }
 
-// NewRealTSNetBackend constructs the production embedded tailscale.com/tsnet backend.
 func NewRealTSNetBackend(opts TSNetBackendOptions) (TSNetBackend, error) {
 	dir := strings.TrimSpace(opts.StateDir)
 	if dir == "" {
@@ -318,9 +309,6 @@ func (b *realTSNetBackend) watchLoop(ctx context.Context, lc *local.Client, emit
 		return true
 	}
 
-	// tsnet.Server.Start() already triggers StartLoginInteractive() before
-	// returning. On low-latency hosts (e.g. cloud VMs), BrowseToURL may arrive
-	// before WatchIPNBus attaches, so always inspect StatusWithoutPeers first.
 	if existing := b.lookupAuthURL(ctx, lc); existing != "" {
 		emitAuthURL(existing)
 	}

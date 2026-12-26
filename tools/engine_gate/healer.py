@@ -234,7 +234,6 @@ def build_heal_plan(
             )
         )
 
-    # Also capture baseline regression failures (unchanged tracks whose current verified release failed).
     for track, track_diags in sorted(diag_by_track.items()):
         if track in handled_tracks:
             continue

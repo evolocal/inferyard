@@ -17,8 +17,6 @@ import (
 func TestPrepareEngineSplashArchiveGeneratesWrapperAndReceipts(t *testing.T) {
 	dir := t.TempDir()
 
-	// Synthetic Splash 1.9.1 tarball with single root dir, python3 symlink to python3.13,
-	// install/launcher.py, internal engine/splash + engine/splash.metallib, and release.json.
 	splashTar := writeTestTarGz(t, filepath.Join(dir, "splash-1.9.1-arm64-macos26.tar.gz"), []tarSpec{
 		{name: "splash-1.9.1-arm64-macos26/python/bin/python3.13", body: "#!/bin/sh\necho py313\n", mode: 0o755},
 		{name: "splash-1.9.1-arm64-macos26/python/bin/python3", typeflag: tar.TypeSymlink, link: "python3.13"},
@@ -33,7 +31,6 @@ func TestPrepareEngineSplashArchiveGeneratesWrapperAndReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Rootless Splash archive variant to verify wrapper generation works without a top-level folder too.
 	rootlessTar := writeTestTarGz(t, filepath.Join(dir, "splash-rootless.tar.gz"), []tarSpec{
 		{name: "python/bin/python3", body: "#!/bin/sh\necho py\n", mode: 0o755},
 		{name: "install/launcher.py", body: "print('Splash 1.9.1')\n", mode: 0o644},
@@ -86,7 +83,6 @@ func TestPrepareEngineSplashArchiveGeneratesWrapperAndReceipts(t *testing.T) {
 				t.Fatalf("res[engine] = %q, want root wrapper %q (must NOT select engine/splash)", gotEngine, wantWrapper)
 			}
 
-			// Verify root-stripping placed runtime files directly under outDir.
 			for _, rel := range []string{
 				filepath.Join("install", "launcher.py"),
 				filepath.Join("engine", "splash"),
@@ -98,7 +94,6 @@ func TestPrepareEngineSplashArchiveGeneratesWrapperAndReceipts(t *testing.T) {
 				}
 			}
 
-			// Verify synthesized splash wrapper script content and 0755 permissions.
 			st, err := os.Stat(wantWrapper)
 			if err != nil {
 				t.Fatalf("stat wrapper: %v", err)
@@ -116,7 +111,6 @@ func TestPrepareEngineSplashArchiveGeneratesWrapperAndReceipts(t *testing.T) {
 				t.Fatalf("unexpected splash wrapper body:\n%s", s)
 			}
 
-			// Verify engine-prepare.json and managed receipt.
 			prepJSON := readJSONMap(filepath.Join(outDir, "engine-prepare.json"), false)
 			if prepJSON == nil || prepJSON["family"] != "splash" || prepJSON["engine"] != wantWrapper {
 				t.Fatalf("engine-prepare.json = %+v", prepJSON)
@@ -134,7 +128,6 @@ func TestResolveAutoInstallEngineSplash(t *testing.T) {
 	if !ok || splashRel.Version == "" {
 		t.Fatalf("expected embedded verified splash release, got ok=%v rel=%+v", ok, splashRel)
 	}
-	// GGUF + directory both resolve to engine-splash-macos-arm64 on Apple M3+ darwin/arm64.
 	for _, format := range []string{"gguf", "directory"} {
 		got := ResolveAutoInstallEngine(AutoEngineResolveRequest{
 			Format:          format,
@@ -149,7 +142,6 @@ func TestResolveAutoInstallEngineSplash(t *testing.T) {
 		}
 	}
 
-	// Apple M2 is rejected to manual mode.
 	m2 := ResolveAutoInstallEngine(AutoEngineResolveRequest{
 		Format:          "gguf",
 		PreferredEngine: "splash",
@@ -161,7 +153,6 @@ func TestResolveAutoInstallEngineSplash(t *testing.T) {
 		t.Fatalf("expected M2 splash resolution to fall back to manual, got %+v", m2)
 	}
 
-	// Linux is rejected to manual mode.
 	linux := ResolveAutoInstallEngine(AutoEngineResolveRequest{
 		Format:          "gguf",
 		PreferredEngine: "splash",

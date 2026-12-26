@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-// ToolCall represents one OpenAI-compatible assistant function call assembled from
-// either streaming delta.tool_calls chunks or a non-streaming message.tool_calls list.
 type ToolCall struct {
 	ID        string `json:"id"`
 	Type      string `json:"type"`
@@ -15,7 +13,6 @@ type ToolCall struct {
 	Arguments string `json:"arguments"`
 }
 
-// ToolCallAccumulator incrementally assembles OpenAI tool_calls by index.
 type ToolCallAccumulator struct{ slots map[int]*ToolCall }
 
 type parsedToolCallDelta struct {

@@ -17,8 +17,10 @@ type stubConnector struct {
 	meta ClientMeta
 }
 
-func (s *stubConnector) Meta() ClientMeta                                  { return s.meta }
-func (s *stubConnector) Detect(context.Context, GatewayInfo) ClientStatus  { return ClientStatus{ClientID: s.meta.ID} }
+func (s *stubConnector) Meta() ClientMeta { return s.meta }
+func (s *stubConnector) Detect(context.Context, GatewayInfo) ClientStatus {
+	return ClientStatus{ClientID: s.meta.ID}
+}
 func (s *stubConnector) Apply(context.Context, GatewayInfo) (ApplyResult, error) {
 	return ApplyResult{Message: "ok"}, nil
 }
@@ -35,14 +37,12 @@ func TestRegistryOrderingHeadersAndProcessExcludes(t *testing.T) {
 		t.Fatal("ValidClientID check failed")
 	}
 
-	// Default built-ins in deterministic order.
 	got := listIDs()
 	want := []string{"dima", "codex", "pi", "dsh"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("initial built-in order = %v, want %v", got, want)
 	}
 
-	// Registering magpie built-in places it first via priority 10.
 	magpie := &stubConnector{meta: ClientMeta{
 		ID:                  "magpie",
 		DisplayName:         "Magpie",
@@ -59,7 +59,6 @@ func TestRegistryOrderingHeadersAndProcessExcludes(t *testing.T) {
 		t.Fatal("expected duplicate RegisterBuiltin error")
 	}
 
-	// External registration rejects nil, invalid ID, built-in collision, and duplicate.
 	errs := SetExternalConnectors([]Connector{
 		nil,
 		&stubConnector{meta: ClientMeta{ID: "BAD_ID", DisplayName: "Bad"}},
@@ -202,7 +201,6 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 		}
 	}
 
-	// Verify Detect phase progression on dima.
 	dimaMissing, err := newDeclarativeConnectorWithDeps(&builtinDeclarativeSpecs[0], false, makeDeps(false))
 	if err != nil {
 		t.Fatal(err)
@@ -237,7 +235,6 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 		t.Fatalf("ready status unexpected: %+v", st)
 	}
 
-	// Verify codex TOML section merge preserves unrelated sections and is idempotent.
 	codexPath := filepath.Join(home, ".codex", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(codexPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -272,7 +269,6 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 		t.Fatalf("codex update failed:\n%s", string(after3))
 	}
 
-	// Verify pi JSON merge preserves siblings and rejects corrupt JSON without clobbering.
 	piPath := filepath.Join(home, ".pi", "agent", "models.json")
 	if err := os.MkdirAll(filepath.Dir(piPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -308,7 +304,6 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 	if st := piConn.Detect(context.Background(), gwRunning); st.Phase != PhaseReady {
 		t.Fatalf("pi Detect after Apply: %+v", st)
 	}
-	// Corrupt JSON must fail cleanly without overwriting.
 	corrupt := "{bad json"
 	if err := os.WriteFile(piPath, []byte(corrupt), 0o600); err != nil {
 		t.Fatal(err)
@@ -320,13 +315,11 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 		t.Fatalf("corrupt JSON was overwritten: %q", string(raw))
 	}
 
-	// Verify dsh yaml_delimited_block on ~/.dsh/cordis.patch.yml (fresh, merge preserving user insert, idempotent, update).
 	dshPath := filepath.Join(home, ".dsh", "cordis.patch.yml")
 	dshConn, err := newDeclarativeConnectorWithDeps(&builtinDeclarativeSpecs[3], false, makeDeps(true))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 1) Empty / missing file.
 	if _, err := dshConn.Apply(context.Background(), gwRunning); err != nil {
 		t.Fatalf("dsh Apply fresh: %v", err)
 	}
@@ -337,7 +330,6 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 	if st := dshConn.Detect(context.Background(), gwRunning); st.Phase != PhaseReady || st.CommandSnippet != "INFERYARD_API_KEY=not-needed dsh web" || !strings.Contains(st.ConfigSnippet, "# inferyard:begin") {
 		t.Fatalf("dsh Detect after Apply: %+v", st)
 	}
-	// 2) Existing file with user Cordis patch insert entry.
 	existingDSH := "- insert:\n    - id: llm-pi-ai-user\n      name: '@deepseek-ai/dsh-llm-pi-ai/provider'\n      config:\n        provider: user\n        baseURL: \"https://api.example.com/v1\"\n\n"
 	if err := os.WriteFile(dshPath, []byte(existingDSH), 0o600); err != nil {
 		t.Fatal(err)
@@ -349,7 +341,6 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 	if !strings.Contains(string(dshMerged1), "id: llm-pi-ai-user") || !strings.Contains(string(dshMerged1), "id: llm-pi-ai-inferyard") || !strings.Contains(string(dshMerged1), "# inferyard:begin") {
 		t.Fatalf("dsh merged cordis.patch.yml lost user entry:\n%s", dshMerged1)
 	}
-	// 3) Idempotent re-apply.
 	if _, err := dshConn.Apply(context.Background(), gwRunning); err != nil {
 		t.Fatalf("dsh Apply idempotent: %v", err)
 	}
@@ -357,7 +348,6 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 	if string(dshMerged1) != string(dshMerged2) {
 		t.Fatalf("dsh Apply not idempotent:\n---1---\n%s\n---2---\n%s", dshMerged1, dshMerged2)
 	}
-	// 4) Update gateway URL in place.
 	if _, err := dshConn.Apply(context.Background(), gwNewPort); err != nil {
 		t.Fatalf("dsh Apply update URL: %v", err)
 	}
@@ -485,7 +475,6 @@ func TestTOMLSectionQuotedHeaderAndValidation(t *testing.T) {
 		t.Fatalf("Detect after Apply = %+v, want ready", st)
 	}
 
-	// Corrupt TOML must fail Apply without overwriting and must not detect ready.
 	corrupt := "[model_providers.inferyard]\nbase_url = \"http://127.0.0.1:11436/v1\"\n[broken\n"
 	if err := os.WriteFile(codexPath, []byte(corrupt), 0o600); err != nil {
 		t.Fatal(err)

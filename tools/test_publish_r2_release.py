@@ -175,7 +175,6 @@ class PublishR2ReleaseTests(unittest.TestCase):
             rc_post = publish_r2_release.publish_r2_release(tag="v0.0.45", bucket=_BUCKET, endpoint_url=_EP, assets_dir=assets, manifest_path=manifest, install_sh=sh, install_ps1=ps1, keep_releases=2, runner=post_prune)
             self.assertEqual((rc_post, post_ev[-2:]), (0, ["cp:latest.json", "rm:releases/v0.0.42/a.dmg"]))
 
-            # Stale Cloudflare /usage API after pre-upload release prune reconciles target bucket via S3 while keeping other buckets.
             stale_objs: dict[str, int] = {
                 "releases/v0.0.40/old.dmg": int(3.0 * gb),
                 "releases/v0.0.43/a.dmg": int(1.0 * gb),
@@ -213,7 +212,6 @@ class PublishR2ReleaseTests(unittest.TestCase):
             )
             self.assertEqual((rc_stale, stale_ev[0], stale_ev[-1]), (0, "rm:releases/v0.0.40/old.dmg", "cp:latest.json"))
 
-            # keep_releases=1 with pre-upload prune keeps active latest.json during upload, then prunes it once new latest.json is live.
             latest_objs: dict[str, int] = {
                 "releases/v0.0.40/old.dmg": int(2.0 * gb),
                 "releases/v0.0.44/cur.dmg": int(1.0 * gb),
@@ -253,7 +251,6 @@ class PublishR2ReleaseTests(unittest.TestCase):
             self.assertEqual(latest_ev[-2:], ["cp:latest.json", "rm:releases/v0.0.44/cur.dmg"])
             self.assertTrue(all(k.startswith("releases/v0.0.45/") for k in latest_objs))
 
-            # CLI defaults --keep-releases to 1 (latest only), and --dry-run stays offline without invoking aws.
             with mock.patch.object(publish_r2_release, "publish_r2_release", return_value=0) as mock_pub:
                 rc_cli = publish_r2_release.main([
                     "--tag", "v0.0.45", "--bucket", _BUCKET, "--endpoint-url", _EP,

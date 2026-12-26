@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// ParseExactRat parses a finite decimal string (optional sign, fraction, exponent)
-// into an exact *big.Rat.
 func ParseExactRat(raw string) (*big.Rat, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -33,8 +31,6 @@ func ParseExactRat(raw string) (*big.Rat, error) {
 	return r, nil
 }
 
-// WithinTolerance checks expected - tol <= actual <= expected + tol where
-// tol = max(absTol, relTol * |expected|) using exact rational arithmetic.
 func WithinTolerance(actual, expected, absTol, relTol *big.Rat) bool {
 	absExp := new(big.Rat).Abs(expected)
 	relBound := new(big.Rat).Mul(relTol, absExp)

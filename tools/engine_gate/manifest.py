@@ -70,8 +70,6 @@ __all__ = [
     "unsupported_reason",
 ]
 
-# Offline fallback matching `inferyard engine list --json` so unit tests and
-# dry-run planning work without compiling the Go binary every time.
 _FALLBACK_DRIVER_MANIFEST_RAW: tuple[dict[str, JsonData], ...] = (
     {
         "id": "llama-cpp",

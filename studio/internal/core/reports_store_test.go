@@ -16,7 +16,6 @@ func TestReportsIndexCompareAndRemoteReportFallback(t *testing.T) {
 	repA := writeStudioReportFixture(t, filepath.Join(ws, "reports", "rep-a"), "run-a", "Qwen3-8B", "zh-core", 12, 20, 30.0, 4e9, nil)
 	repB := writeStudioReportFixture(t, filepath.Join(ws, "reports", "rep-b"), "run-b", "Qwen3-8B", "zh-core", 18, 20, 60.0, 4e9, nil)
 
-	// Seed a remote report on disk to exercise legacy read-only disk fallback.
 	remDir := writeStudioReportFixture(t, filepath.Join(ws, "remote_reports", "node-1", "rep-r1"), "run-remote-1", "Qwen3-8B", "zh-core", 16, 20, 40.0, 4e9, nil)
 	metaRaw, _ := json.Marshal(RemoteReportImportMeta{
 		NodeID: "node-1", NodeName: "GPU Box", Platform: "linux/amd64", RemoteReportID: "rep-r1", ImportedAt: time.Now().UTC(),
@@ -62,7 +61,6 @@ func TestWorkspaceCleanupBindingRedactionAndEventBus(t *testing.T) {
 	ws := initTestWorkspace(t)
 	s := newTestService(t, ws)
 
-	// Workspace cleanup removes orphan staging artifacts without touching models or reports.
 	staleFile := filepath.Join(ws, "downloads", "stale.part")
 	keepModel := filepath.Join(ws, "models", "keep.gguf")
 	mustWriteFile(t, staleFile, []byte("partial"), 0o600)
@@ -75,7 +73,6 @@ func TestWorkspaceCleanupBindingRedactionAndEventBus(t *testing.T) {
 		t.Fatalf("models must be preserved by cleanup: %v (res=%+v)", err, res)
 	}
 
-	// BindingAlive via internal/toml parses current process PID & rejects mismatched ticks.
 	ticks, err := s.processTicks(int64(os.Getpid()))
 	if err == nil && ticks > 0 {
 		bindDir := filepath.Join(ws, "candidates", "b1")
@@ -92,7 +89,6 @@ func TestWorkspaceCleanupBindingRedactionAndEventBus(t *testing.T) {
 		}
 	}
 
-	// Error redaction strips Bearer tokens, URL credentials, PEM blocks, and ANSI escapes, and truncates valid UTF-8.
 	dirty := "\x1b[31mAuthorization: Bearer sk-secret-token https://user:pass@host.example/x -----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\x1b[0m"
 	clean := sanitizeErrorDetail(dirty)
 	for _, secret := range []string{"sk-secret-token", "user:pass", "BEGIN PRIVATE KEY", "\x1b["} {
@@ -105,7 +101,6 @@ func TestWorkspaceCleanupBindingRedactionAndEventBus(t *testing.T) {
 		t.Fatalf("invalid utf8 truncation: %q", utf8Clip)
 	}
 
-	// EventBus delivers events in order and signals wake channel.
 	bus := NewEventBus()
 	wake, unsub, seq := bus.Subscribe()
 	defer unsub()

@@ -86,7 +86,6 @@ func TestPrismSSEUsagePreservesPreviouslyReportedCounters(t *testing.T) {
 		if term["execution_state"] != "failed" || term["error_category"] != "invalid_usage" {
 			t.Fatalf("expected invalid_usage failure, got %+v", term)
 		}
-		// Partial mutation must not have overwritten CompletionTokens to 25 when prompt_tokens was invalid.
 		st := adapter.LastState()
 		if st.CompletionTokens == nil || *st.CompletionTokens != 10 {
 			t.Fatalf("expected prior CompletionTokens=10 untouched on invalid usage, got %v", st.CompletionTokens)
@@ -362,7 +361,6 @@ func TestPrismConsumeSSEChecksReadErrAndDecoderFinishOnDone(t *testing.T) {
 	t.Run("clean_done_without_eof_still_returns_promptly", func(t *testing.T) {
 		runner, state, sawEnd := newRunner()
 		wire := []byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
-		// Second Read would return an error if invoked; clean [DONE] must return after Read 1.
 		r := &scriptedChunkReader{chunks: []struct {
 			data []byte
 			err  error
@@ -550,7 +548,6 @@ func TestCheckLoadedGaugeMetricQuoteAwareLabels(t *testing.T) {
 		})
 	}
 
-	// Integration with ValidateLocalQueue: strata model with '}' in label and value 0 must fail as not loaded.
 	unloadedStrata := "strata:model_loaded{model=\"weird}name\"} 0\nllamacpp:requests_processing 0\nllamacpp:requests_deferred 0\n"
 	_, err := ValidateLocalQueue("strata", "weird}name", &unloadedStrata, nil)
 	var ft *FitTransportError

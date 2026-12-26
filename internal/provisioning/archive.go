@@ -260,7 +260,6 @@ func walkTarGz(ctx context.Context, archivePath string, fn func(*tar.Header, *ta
 		}
 		h, rErr := tr.Next()
 		if errors.Is(rErr, io.EOF) {
-			// Drain to gzip EOF so compress/gzip validates the CRC32 and ISIZE trailer.
 			if _, err := io.Copy(io.Discard, gz); err != nil {
 				return prepErr("engine_unpack_failed")
 			}

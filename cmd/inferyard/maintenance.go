@@ -153,8 +153,6 @@ func cliReleaseAssetName(ver, goos, goarch string) string {
 	return fmt.Sprintf("inferyard-v%s-%s-%s%s", ver, goos, goarch, pick(goos == "windows", ".exe", ""))
 }
 
-// --- Install ownership & Doctor ---
-
 func detectCurrentInstallInfo() installInfo {
 	exe, err := os.Executable()
 	if err != nil || strings.TrimSpace(exe) == "" {
@@ -514,8 +512,6 @@ func writeDoctorTextReport(w io.Writer, r doctorReport) {
 		}
 	}
 }
-
-// --- Self-Update ---
 
 func updateURLPolicyForOptions(opts updateOptions) updateURLPolicy {
 	p := updateURLPolicy{hosts: maps.Clone(trustedHosts)}

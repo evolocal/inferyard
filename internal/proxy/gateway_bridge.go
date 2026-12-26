@@ -16,21 +16,16 @@ import (
 
 const maxCachedUpstreams = 128
 
-// ResponsesGatewayBridge serves POST /v1/responses on top of loopback OpenAI-compatible
-// upstream engines. It transparently passes through native /v1/responses when supported
-// and caches automatic fallback to bridged /v1/chat/completions on 404/405/501.
 type ResponsesGatewayBridge struct {
 	client     *http.Client
 	monoOrigin time.Time
 
 	mu                   sync.Mutex
-	support              map[string]int32 // normalized origin -> 1 (native), -1 (bridged)
+	support              map[string]int32
 	responseHistory      map[string][]any
 	responseHistoryOrder []string
 }
 
-// NewResponsesGatewayBridge creates a reusable Responses API bridge backed by transport.
-// When transport is nil, a loopback-safe default http.Transport (Proxy: nil) is created.
 func NewResponsesGatewayBridge(transport http.RoundTripper) *ResponsesGatewayBridge {
 	if transport == nil {
 		transport = &http.Transport{
@@ -55,7 +50,6 @@ func NewResponsesGatewayBridge(transport http.RoundTripper) *ResponsesGatewayBri
 	}
 }
 
-// ServeHTTP handles a single POST /v1/responses request against upstreamBaseURL using upstreamModel.
 func (b *ResponsesGatewayBridge) ServeHTTP(
 	w http.ResponseWriter,
 	r *http.Request,

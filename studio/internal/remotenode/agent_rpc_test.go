@@ -98,7 +98,6 @@ func TestAgentControlV2ConnectPingRPCsCancelTunnelAndSuperseded(t *testing.T) {
 	stateDir := t.TempDir()
 	joined := pairTestNode(t, hub, stateDir)
 
-	// Start a local echo server and allow its port in agent_config.json for Tunnel v1 test.
 	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("echo listen: %v", err)
@@ -153,7 +152,6 @@ func TestAgentControlV2ConnectPingRPCsCancelTunnelAndSuperseded(t *testing.T) {
 
 	peer := waitPeerConnected(t, hub, joined.NodeID)
 
-	// 1. node.ping
 	var ping map[string]any
 	if err := peer.Call(ctx, remote.MethodNodePing, map[string]any{}, &ping); err != nil {
 		t.Fatalf("node.ping: %v", err)
@@ -162,7 +160,6 @@ func TestAgentControlV2ConnectPingRPCsCancelTunnelAndSuperseded(t *testing.T) {
 		t.Fatalf("unexpected ping payload: %+v", ping)
 	}
 
-	// 2. node.model_roots_get / set (add, set, remove, negative checks)
 	var roots modelRootsResponse
 	if err := peer.Call(ctx, remote.MethodNodeModelRootsGet, map[string]any{}, &roots); err != nil {
 		t.Fatalf("model_roots_get: %v", err)
@@ -181,7 +178,6 @@ func TestAgentControlV2ConnectPingRPCsCancelTunnelAndSuperseded(t *testing.T) {
 		t.Fatalf("model_roots_set remove failed: err=%v roots=%+v", err, roots)
 	}
 
-	// 3. node.workspace_set (valid + symlink refusal)
 	newWS := filepath.Join(t.TempDir(), "ws-next")
 	if err := peer.Call(ctx, remote.MethodNodeWorkspaceSet, map[string]any{"path": newWS}, &roots); err != nil {
 		t.Fatalf("workspace_set: %v", err)
@@ -197,7 +193,6 @@ func TestAgentControlV2ConnectPingRPCsCancelTunnelAndSuperseded(t *testing.T) {
 		}
 	}
 
-	// 4. service.logs (tail, max_lines, token redaction, symlink & outside-root refusal)
 	svcDir := filepath.Join(stateDir, servicesDirName, "svc-log")
 	_ = os.MkdirAll(svcDir, 0o700)
 	logPath := filepath.Join(svcDir, "engine.log")
@@ -218,7 +213,6 @@ func TestAgentControlV2ConnectPingRPCsCancelTunnelAndSuperseded(t *testing.T) {
 		t.Fatalf("expected log_path outside allowed roots to be rejected")
 	}
 
-	// 5. report.list (valid report listed, invalid skipped)
 	repDir := filepath.Join(stateDir, "reports", "rep-1")
 	_ = os.MkdirAll(repDir, 0o700)
 	_ = os.WriteFile(filepath.Join(repDir, "studio.json"), testStudioReportJSON("run-1", "/tmp/r1"), 0o600)
@@ -234,7 +228,6 @@ func TestAgentControlV2ConnectPingRPCsCancelTunnelAndSuperseded(t *testing.T) {
 		t.Fatalf("unexpected report.list: %+v", repList.Reports)
 	}
 
-	// 6. In-flight RPC cancel propagates cancellation to handler
 	callCtx, cancelCall := context.WithCancel(ctx)
 	var callErr error
 	var wg sync.WaitGroup
@@ -251,7 +244,6 @@ func TestAgentControlV2ConnectPingRPCsCancelTunnelAndSuperseded(t *testing.T) {
 		t.Fatalf("expected cancelled RPC error")
 	}
 
-	// 7. Tunnel v1 open + bidirectional data relay
 	tun, err := hub.OpenTunnel(ctx, remote.OpenTunnelRequest{NodeID: joined.NodeID, ServiceID: "svc-echo", RemotePort: echoPort})
 	if err != nil {
 		t.Fatalf("OpenTunnel: %v", err)
@@ -269,7 +261,6 @@ func TestAgentControlV2ConnectPingRPCsCancelTunnelAndSuperseded(t *testing.T) {
 	_ = tConn.Close()
 	_ = hub.CloseTunnel(tun.TunnelID)
 
-	// 8. Superseding connection triggers EventPeerSuperseded and clean Agent.Run exit
 	agent2, err := NewAgent(AgentOptions{StateDir: stateDir, CLIVersion: "1.2.4", InitialBackoff: 20 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("NewAgent(2): %v", err)
@@ -309,7 +300,6 @@ func TestAgentDBSchemaCRUDAndTakeoverReconciliation(t *testing.T) {
 	if err := db.UpsertRemoteJobsBatch(ctx, rows); err != nil {
 		t.Fatalf("UpsertRemoteJobsBatch: %v", err)
 	}
-	// Terminal state guard: updating a done row must not overwrite it.
 	if err := db.UpsertRemoteJobsBatch(ctx, []remoteJobRow{{JobID: "j-done", State: "running", JobJSON: `{"job_id":"j-done","state":"running"}`}}); err != nil {
 		t.Fatalf("UpsertRemoteJobsBatch terminal guard: %v", err)
 	}
@@ -328,7 +318,6 @@ func TestAgentDBSchemaCRUDAndTakeoverReconciliation(t *testing.T) {
 	if byID["j-done"].State != "done" || byID["j-run"].State != "failed" || !strings.Contains(byID["j-run"].JobJSON, "agent_restarted") || byID["j-queue"].State != "failed" {
 		t.Fatalf("unexpected reconciled states: %+v", byID)
 	}
-	// Future schema user_version must fail closed.
 	if err := db.execWrite(ctx, `PRAGMA user_version = 99;`); err != nil {
 		t.Fatalf("bump user_version: %v", err)
 	}
@@ -336,7 +325,6 @@ func TestAgentDBSchemaCRUDAndTakeoverReconciliation(t *testing.T) {
 	if _, err := openAgentDB(dir); err == nil || !strings.Contains(err.Error(), "unsupported") {
 		t.Fatalf("expected unsupported schema error, got %v", err)
 	}
-	// Verify unknown RPC method returns method_not_found.
 	var re *remote.RPCError
 	_ = errors.As(errors.New("x"), &re)
 }

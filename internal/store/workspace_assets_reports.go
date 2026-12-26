@@ -167,8 +167,6 @@ func (w *WorkspaceDB) CountEngines(ctx context.Context) (int, error) {
 	return w.countTable(ctx, "engines")
 }
 
-// --- Bundles ---
-
 func (w *WorkspaceDB) UpsertBundle(ctx context.Context, rec BundleRecord) (string, error) {
 	if err := w.checkOpen(); err != nil {
 		return "", err
@@ -248,8 +246,6 @@ func (w *WorkspaceDB) GetBundleByID(ctx context.Context, bundleID, version strin
 func (w *WorkspaceDB) CountBundles(ctx context.Context) (int, error) {
 	return w.countTable(ctx, "bundles")
 }
-
-// --- Reports & Batches ---
 
 func (w *WorkspaceDB) UpsertReport(ctx context.Context, r ReportRecord) error {
 	if err := w.checkOpen(); err != nil {

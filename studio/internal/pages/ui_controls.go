@@ -30,8 +30,6 @@ const (
 	defaultFactGridMinColWidth = float32(180)
 )
 
-// --- Text inputs, validated fields, list rows & key-value rows ---
-
 type validatedFieldOptions struct {
 	Label, Description, Error string
 	Input                     func()
@@ -175,8 +173,6 @@ func keyValueRowWithIcon(label, value string, mono bool, icon func()) {
 	})
 }
 
-// --- Phase progress & Tabs ---
-
 type phaseProgressOptions struct {
 	Labels   []string
 	Current  int
@@ -267,8 +263,6 @@ func studioUnderlineTabsWithReclick(selected *int, onActiveClick func(), onChang
 	return tabs
 }
 
-// --- Checkboxes & Switches ---
-
 func studioCheckbox(checked *bool, label string) ui.Element {
 	return design.Checkbox(bindSignal(checked, true), label)
 }
@@ -311,8 +305,6 @@ func labeledSwitchRowDisabledKeyed(key, label, description, switchLabel, disable
 	emitIf(disabled && disabledReason != "", func() { design.Tooltip(row, disabledReason) })
 	return row
 }
-
-// --- Selects, Combobox & Segmented Controls ---
 
 type selectSearchState struct{ query string }
 type richSelectOption[T comparable] struct {
@@ -958,8 +950,6 @@ func multiSelectFilterToolbar(key, label string, query *string, total int, allSe
 	}, wFill, s.Wrap(true), s.PaddingTop(t.Space.Inset.ControlY), s.PaddingX(t.Space.Inset.NestedY))
 }
 
-// --- Popovers & More Menu ---
-
 type popoverMotion struct {
 	kind  design.MotionKind
 	width float32
@@ -1151,8 +1141,6 @@ func moreMenuButton(opts moreMenuOptions) ui.Element {
 	return trigger
 }
 
-// --- Icon Buttons & Header Controls ---
-
 func resolvedHoverBg(c s.Color) s.Color                                { return pick(c.IsSet() && c.A > 0, c, s.Transparent) }
 func hoverPressColor(_ ui.Element, rest, _, _ s.Color, _ bool) s.Color { return rest }
 func applyHoverPressBg(el ui.Element, rest, hover, pressed s.Color, disabled bool) ui.Element {
@@ -1331,8 +1319,6 @@ func headerPrimaryCTAButton(icon func() *ui.SVG, visibleLabel, accessibleLabel s
 	return b
 }
 
-// --- Fact Grid & Filterable Table ---
-
 type factGridItem struct {
 	Label, Value, Subtext, CopyText            string
 	ValueNode, Leading                         func()
@@ -1469,8 +1455,6 @@ func filterableTable(opts filterableTableOptions) {
 		})
 	})
 }
-
-// --- Field validation & file browse helpers ---
 
 func pathError(value string) string {
 	return pick(value != "" && (!filepath.IsAbs(value) || strings.ContainsRune(value, 0)), l10n.TR("common.validation.abs_path"), "")

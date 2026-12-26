@@ -49,15 +49,15 @@ func (*splashDriver) Capabilities() Capabilities {
 		SupportsNativeResponsesAPI: true,
 		ReportsCachedTokens:        true,
 		SupportsExtraArgs:          true,
-		SupportsFormalExtraArgs: true,
-		SupportsFormalBenchmark: true,
-		SupportsParamTuning:     true,
-		SupportsNativeAutoTune:  true,
-		SupportsContextTuning:   true,
-		SupportsMemoryBarKV:     true,
-		SupportsServiceReuse:    true,
-		SupportsWebUI:           true,
-		OfflineHubEnv:           true,
+		SupportsFormalExtraArgs:    true,
+		SupportsFormalBenchmark:    true,
+		SupportsParamTuning:        true,
+		SupportsNativeAutoTune:     true,
+		SupportsContextTuning:      true,
+		SupportsMemoryBarKV:        true,
+		SupportsServiceReuse:       true,
+		SupportsWebUI:              true,
+		OfflineHubEnv:              true,
 	}
 }
 
@@ -126,9 +126,6 @@ func sanitizeSplashRepoSegment(raw string) string {
 	return s
 }
 
-// ResolveSplashModelArgs normalizes servedRaw into a Splash-valid owner/repo[:variant]
-// REPO_ID and reports whether --served-model-name / --announce-served-name alias
-// flags are needed to preserve the requested served model name.
 func ResolveSplashModelArgs(servedRaw string) (modelID string, needAlias bool) {
 	served := strings.TrimSpace(servedRaw)
 	if served == "" {
@@ -165,9 +162,6 @@ func isValidSplashServedModelName(name string) bool {
 	return true
 }
 
-// SanitizeSplashServedModelName normalizes raw into an alias accepted by
-// Splash's --served-model-name parser: non-empty, printable, no whitespace,
-// no URL delimiters (\, %, ?, #), and no empty or dot path segments.
 func SanitizeSplashServedModelName(raw string) string {
 	served := strings.TrimSpace(raw)
 	if isValidSplashServedModelName(served) {
@@ -202,9 +196,6 @@ func SanitizeSplashServedModelName(raw string) string {
 	return sanitizeSplashRepoSegment(served)
 }
 
-// SplashServedModelNameArgs builds the --served-model-name flag tokens for alias.
-// A leading '-' would be parsed as an option by Splash's argparse, so those
-// aliases use the attached --served-model-name=<alias> form instead.
 func SplashServedModelNameArgs(alias string) []string {
 	if strings.HasPrefix(alias, "-") {
 		return []string{"--served-model-name=" + alias}

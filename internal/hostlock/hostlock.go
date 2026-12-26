@@ -85,7 +85,6 @@ func DefaultStatePath() string {
 	return ""
 }
 
-// Lock holds an exclusive host-wide lock paired with its crash-persistent state file.
 type Lock struct {
 	mu           sync.Mutex
 	lockPath     string
@@ -96,7 +95,6 @@ type Lock struct {
 	writes       atomic.Int64
 }
 
-// Acquire takes a non-blocking exclusive host lock, initializes a missing state file, and validates it.
 func Acquire(lockPath, statePath string) (*Lock, error) {
 	if strings.TrimSpace(lockPath) == "" || strings.TrimSpace(statePath) == "" {
 		return nil, newError(ErrCodeLockUnavailable, "lockPath and statePath are required", nil)
@@ -192,7 +190,6 @@ func (l *Lock) WriteCount() int64 {
 	return l.writes.Load()
 }
 
-// MarkDirty records an active dirty session bound to a server process identity and returns dirty_token.
 func (l *Lock) MarkDirty(runID, endpoint string, serverPID, startTicks int64, requestID, kind string) (string, error) {
 	if l == nil {
 		return "", newError(ErrCodeLockNotHeld, "host lock is not held", nil)
@@ -220,7 +217,6 @@ func (l *Lock) MarkDirty(runID, endpoint string, serverPID, startTicks int64, re
 	return token, nil
 }
 
-// MarkClean marks persisted state clean while retaining prior dirty metadata and local_service.
 func (l *Lock) MarkClean() error {
 	if l == nil {
 		return newError(ErrCodeLockNotHeld, "host lock is not held", nil)
@@ -238,7 +234,6 @@ func (l *Lock) MarkClean() error {
 	return l.writeLocked(updated)
 }
 
-// AdmitLocalService binds a local-host-service.v1 scope and process tree to the lock.
 func (l *Lock) AdmitLocalService(scopeSHA256 string, svc ServiceProcess) error {
 	if l == nil {
 		return newError(ErrCodeLockNotHeld, "host lock is not held", nil)
@@ -271,7 +266,6 @@ func (l *Lock) AdmitLocalService(scopeSHA256 string, svc ServiceProcess) error {
 	return nil
 }
 
-// VerifyManualRecovery verifies bound dirty-host manual recovery preconditions.
 func (l *Lock) VerifyManualRecovery(token, note string, newEndpointPID, newStartTicks int64, isAlive func(pid, startTicks int64) (bool, error)) error {
 	if l == nil {
 		return newError(ErrCodeLockNotHeld, "host lock is not held", nil)
@@ -315,7 +309,6 @@ func (l *Lock) VerifyManualRecovery(token, note string, newEndpointPID, newStart
 	return nil
 }
 
-// Release unlocks and closes the underlying lock descriptor without unlinking the lock file.
 func (l *Lock) Release() error {
 	if l == nil {
 		return nil
@@ -345,7 +338,6 @@ func ProbeLock(lockPath string) (bool, error) {
 	return probeLockFile(lockPath)
 }
 
-// CheckAdmission performs a non-destructive read-only admission check against lockPath and statePath.
 func CheckAdmission(lockPath, statePath string) Admission {
 	if strings.TrimSpace(lockPath) != "" {
 		held, err := ProbeLock(lockPath)

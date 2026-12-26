@@ -89,15 +89,15 @@ func init() {
 						Timeout: parseTransferTimeout(a.f("timeout-seconds")), Emitter: progressEmitterIfEnabled(a.b("progress-stream")),
 					})
 				}),
-			"detect":            optCmd("engine detect", "extra-path:ss", handleEngineDetect),
-			"check":             optCmdEx("engine check", "engine@ runtime-receipt@ installation@", 0, "engine check failed: io_error", handleEngineCheck),
+			"detect": optCmd("engine detect", "extra-path:ss", handleEngineDetect),
+			"check":  optCmdEx("engine check", "engine@ runtime-receipt@ installation@", 0, "engine check failed: io_error", handleEngineCheck),
 			"init-installation": func(args []string) int {
 				spec := "family!{" + strings.Join(engine.IDs(), "|") + "} executable!@ out!@ working-directory@ runtime-root:ss data-dir@"
 				return optCmdEx("engine init-installation", spec, 0, "engine installation init failed: io_error", handleEngineInitInstallation)(args)
 			},
-			"list":              optCmd("engine list", "json:b+", handleEngineList),
-			"mirror-manifest":   optCmd("engine mirror-manifest", "mirror-base="+provisioning.DefaultEngineMirrorBase+" out~", handleEngineMirrorManifest),
-			"verify-catalog":    optCmd("engine verify-catalog", "file@", handleEngineVerifyCatalog),
+			"list":            optCmd("engine list", "json:b+", handleEngineList),
+			"mirror-manifest": optCmd("engine mirror-manifest", "mirror-base="+provisioning.DefaultEngineMirrorBase+" out~", handleEngineMirrorManifest),
+			"verify-catalog":  optCmd("engine verify-catalog", "file@", handleEngineVerifyCatalog),
 		}),
 	})
 }
@@ -267,8 +267,6 @@ func handleEngineVerifyCatalog(a *parsedOpts) int {
 		"tier2_assets":   len(cat.Tier2Artifacts()),
 	})
 }
-
-// --- Auto-engine provisioning (--with-engine) ---
 
 type modelAcquireHardware struct {
 	GOOS, GOARCH, GPUName string

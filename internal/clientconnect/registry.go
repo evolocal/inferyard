@@ -18,17 +18,14 @@ var (
 	externalConns = map[string]Connector{}
 )
 
-// NormalizeID trims and lowercases a client connector identifier.
 func NormalizeID(raw string) string {
 	return strings.ToLower(strings.TrimSpace(raw))
 }
 
-// ValidClientID reports whether id matches the canonical client identifier contract.
 func ValidClientID(id string) bool {
 	return clientIDPattern.MatchString(id)
 }
 
-// ValidWireAPI reports whether wireAPI is a supported wire protocol identifier.
 func ValidWireAPI(wireAPI string) bool {
 	return wireAPI == WireAPIChatCompletions || wireAPI == WireAPIResponses
 }
@@ -50,7 +47,6 @@ func validateConnector(c Connector) (ClientMeta, error) {
 	return meta, nil
 }
 
-// RegisterBuiltin registers a built-in client connector, rejecting duplicates.
 func RegisterBuiltin(c Connector) error {
 	meta, err := validateConnector(c)
 	if err != nil {
@@ -66,7 +62,6 @@ func RegisterBuiltin(c Connector) error {
 	return nil
 }
 
-// SetBuiltin registers or replaces a built-in client connector cleanly.
 func SetBuiltin(c Connector) error {
 	meta, err := validateConnector(c)
 	if err != nil {
@@ -79,7 +74,6 @@ func SetBuiltin(c Connector) error {
 	return nil
 }
 
-// IsBuiltin reports whether id (case-insensitive) identifies a registered built-in connector.
 func IsBuiltin(id string) bool {
 	registryMu.RLock()
 	defer registryMu.RUnlock()
@@ -87,8 +81,6 @@ func IsBuiltin(id string) bool {
 	return ok
 }
 
-// SetExternalConnectors atomically replaces all external connectors without ever overriding
-// built-ins. Nil, invalid, colliding, or duplicate connectors are skipped and reported.
 func SetExternalConnectors(conns []Connector) []error {
 	registryMu.Lock()
 	defer registryMu.Unlock()
@@ -128,9 +120,6 @@ func effectiveBuiltinPriority(meta ClientMeta) int {
 	return 100
 }
 
-// List returns all registered connectors in deterministic order: built-ins by priority
-// (magpie first if registered, then dima, codex, pi, dsh, ...) followed by external
-// connectors sorted by ID.
 func List() []Connector {
 	registryMu.RLock()
 	builtins := make([]Connector, 0, len(builtinConns))
@@ -156,7 +145,6 @@ func List() []Connector {
 	return out
 }
 
-// Lookup returns the registered connector matching id (case-insensitive).
 func Lookup(id string) (Connector, bool) {
 	norm := NormalizeID(id)
 	registryMu.RLock()
@@ -168,8 +156,6 @@ func Lookup(id string) (Connector, bool) {
 	return c, ok
 }
 
-// AllStripHeaderPrefixes returns a sorted, deduplicated list of lowercase HTTP header
-// prefixes to strip when forwarding local gateway requests. Always includes "x-magpie-".
 func AllStripHeaderPrefixes() []string {
 	seen := map[string]struct{}{
 		"x-magpie-": {},
@@ -190,9 +176,6 @@ func AllStripHeaderPrefixes() []string {
 	return out
 }
 
-// IsExcludedProcess reports whether a local listening process belongs to a known client
-// application (rather than an inference engine) and should be excluded from service discovery.
-// Default Magpie exclusions remain active even in headless CLI runs.
 func IsExcludedProcess(processName, executable string) bool {
 	stem := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(processName)), ".exe")
 	exeNorm := strings.ToLower(strings.TrimSpace(executable))

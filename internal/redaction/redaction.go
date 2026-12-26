@@ -1,5 +1,3 @@
-// Package redaction implements secret redaction for persisted evidence,
-// streamed response chunks, and diagnostic text.
 package redaction
 
 import (
@@ -137,8 +135,6 @@ var (
 	)
 )
 
-// RedactSensitiveText masks secret CLI flags, URL credentials, Authorization headers,
-// Bearer/Basic tokens, and well-known API key prefixes in text.
 func RedactSensitiveText(text string) string {
 	if text == "" {
 		return ""
@@ -303,8 +299,6 @@ func scanAuthFallbackValue(s string) int {
 	return i
 }
 
-// SanitizeText normalizes line endings, strips ANSI/control runes, redacts sensitive
-// patterns, and truncates to limit runes (defaulting to 512 when limit <= 0).
 func SanitizeText(raw string, limit int, singleLine bool) string {
 	if limit <= 0 {
 		limit = defaultSanitizeLimit
@@ -340,8 +334,6 @@ func sanitizeWith(raw string, limit int, singleLine bool, redact func(string) st
 	return cleaned
 }
 
-// SanitizeBytes decodes raw bytes with Unicode maximal-subpart replacement semantics
-// (matching Python's bytes.decode("utf-8", errors="replace")) and sanitizes the result.
 func SanitizeBytes(raw []byte, limit int, singleLine bool) string {
 	if len(raw) == 0 {
 		return ""
@@ -349,8 +341,6 @@ func SanitizeBytes(raw []byte, limit int, singleLine bool) string {
 	return SanitizeText(decodeUTF8Replace(raw), limit, singleLine)
 }
 
-// ExtractSubprocessError sanitizes stderr, skips indented help blocks, prioritizes
-// error anchors, filters uv chatter, and bounds lines and runes (defaulting to 5 and 512).
 func ExtractSubprocessError(stderr string, returncode int, maxLines, maxChars int) string {
 	if maxLines <= 0 {
 		maxLines = defaultErrorMaxLines
@@ -424,7 +414,6 @@ func ExtractSubprocessError(stderr string, returncode int, maxLines, maxChars in
 	return summary
 }
 
-// RedactArgvSecrets redacts secret values observed in argv and applies RedactSensitiveText.
 func RedactArgvSecrets(text string, argv []string) string {
 	if text == "" {
 		return ""

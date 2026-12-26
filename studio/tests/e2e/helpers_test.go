@@ -431,8 +431,6 @@ func (b *syncBuffer) Write(p []byte) (int, error) {
 }
 func (b *syncBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.buf.String() }
 
-// --- Fake engine server, GGUF fixture, and Windows community fake ---
-
 type FakeAssets struct {
 	Dir, Model, Template, Params, Manifest, ModelSHA256, TemplateSHA256 string
 }

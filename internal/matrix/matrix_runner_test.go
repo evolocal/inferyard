@@ -140,7 +140,7 @@ func TestMatrixRunSmokeResumeSQLiteAndPublish(t *testing.T) {
 		s := params["bundles"].([]string)[0]
 		calls = append(calls, s)
 		if s == "zh-core" && len(calls) == 2 {
-			ramGiB = 1.0 // block before trial 2
+			ramGiB = 1.0
 		}
 		return TrialOutcome{
 			State: "done", RunPath: filepath.Join(jobDir, "run"),
@@ -156,7 +156,6 @@ func TestMatrixRunSmokeResumeSQLiteAndPublish(t *testing.T) {
 	if err != nil || code1 != ExitBlocked || sum1["blocked_reason"] != "available_ram_below_threshold" {
 		t.Fatalf("pass 1: code=%d err=%v sum=%v", code1, err, sum1)
 	}
-	// Single source of truth: SQLite matrix.db exists, state.json is never written.
 	if _, err := os.Stat(matrixDBPath(outDir)); err != nil {
 		t.Fatalf("expected matrix.db: %v", err)
 	}
@@ -188,7 +187,6 @@ func TestMatrixBlocksLocksCancelRecoveryAndFloatResume(t *testing.T) {
 	}
 	deps := MatrixDeps{RunTrial: okExec, ExportReport: fakeExporter(t), Probes: okProbes(32), SettleDuration: zeroDurationPtr()}
 
-	// Plan mismatch, version mismatch, non-empty output.
 	out := filepath.Join(tmp, "o1")
 	p1 := writeJSONTestFile(t, filepath.Join(tmp, "p1.json"), sampleMatrixPlan(nil))
 	if _, _, err := RunMatrix(context.Background(), p1, out, deps); err != nil {
@@ -209,7 +207,6 @@ func TestMatrixBlocksLocksCancelRecoveryAndFloatResume(t *testing.T) {
 		t.Fatalf("expected output_not_empty, got %v", err)
 	}
 
-	// Output lock acquire, probe, contention, release.
 	missingDir := filepath.Join(tmp, "absent")
 	if OutputRunning(missingDir) {
 		t.Fatal("missing dir must not report running")
@@ -233,7 +230,6 @@ func TestMatrixBlocksLocksCancelRecoveryAndFloatResume(t *testing.T) {
 		t.Fatal("expected OutputRunning=false after release")
 	}
 
-	// Cancel resets in-flight trial to pending in SQLite matrix.db, and float-formatted plan resumes cleanly.
 	rawPlan := `{"schema_version":3,"run_id":"resume-float","node":"n1","suite":"zh-core","reasoning_mode":"on","smoke":{"suite":"zh-smoke","min_pass_rate":0.90},"preflight":{"min_available_ram_gib":16.0},"groups":[{"id":"g1","engines":[{"name":"e1","path":"/e1","family":"llama-cpp"}],"models":[{"name":"m1","path":"/m1.gguf"}],"context_sizes":[4096],"variants":[{"label":"q8","args":[]}]}]}`
 	floatPlan := filepath.Join(tmp, "plan-float.json")
 	_ = os.WriteFile(floatPlan, []byte(rawPlan), 0o644)
@@ -256,7 +252,6 @@ func TestMatrixBlocksLocksCancelRecoveryAndFloatResume(t *testing.T) {
 		t.Fatalf("float resume failed: code=%d err=%v", code, err)
 	}
 
-	// Dirty host-state recovery token validation.
 	stateFile, lockFile := filepath.Join(tmp, "host-state.json"), filepath.Join(tmp, "host.lock")
 	hl, err := hostlock.Acquire(lockFile, stateFile)
 	if err != nil {

@@ -28,7 +28,7 @@ func buildTestGGUF(t *testing.T, kvs []testGGUFKV) []byte {
 	var buf bytes.Buffer
 	buf.WriteString("GGUF")
 	_ = binary.Write(&buf, binary.LittleEndian, uint32(3))
-	_ = binary.Write(&buf, binary.LittleEndian, uint64(8)) // non-zero tensors
+	_ = binary.Write(&buf, binary.LittleEndian, uint64(8))
 	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(kvs)))
 	writeStr := func(s string) {
 		_ = binary.Write(&buf, binary.LittleEndian, uint64(len(s)))
@@ -90,7 +90,6 @@ func TestInspectSplashModelFactsGGUFAndMLX(t *testing.T) {
 	withFakeSplashHardware(t, 5, 64*1024*1024*1024)
 	tmp := t.TempDir()
 
-	// 1. Split Qwen4-35B-A3B GGUF with expert_count, ssm, ple metadata.
 	part1 := filepath.Join(tmp, "Qwen4-35B-A3B-Q4_K_M-00001-of-00002.gguf")
 	part2 := filepath.Join(tmp, "Qwen4-35B-A3B-Q4_K_M-00002-of-00002.gguf")
 	raw1 := buildTestGGUF(t, []testGGUFKV{
@@ -124,7 +123,6 @@ func TestInspectSplashModelFactsGGUFAndMLX(t *testing.T) {
 		t.Fatalf("unexpected hardware facts: %+v", facts)
 	}
 
-	// 2. MLX multimodal directory with nested text_config, linear attention, and safetensors weights.
 	mlxDir := filepath.Join(tmp, "Qwen3.5-VL-9B-4bit")
 	if err := os.MkdirAll(mlxDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -177,7 +175,6 @@ func TestPlanSplashTuneModelAndGoalAwareness(t *testing.T) {
 		return ""
 	}
 
-	// 1. Dense pure-attention text model on M4 (gen=4), speed goal, default flags (no small diffs / no lossy).
 	denseM4 := SplashModelFacts{
 		ModelPath:       "/models/llama3-8b.gguf",
 		Format:          "gguf",
@@ -211,8 +208,6 @@ func TestPlanSplashTuneModelAndGoalAwareness(t *testing.T) {
 		t.Fatalf("expert_memory_off skip = %q", got)
 	}
 
-	// 2. Qwen4-35B-A3B on M5 Pro 64GiB with AllowSmallDifferences + AllowLossy:
-	//    thorough tests all eligible arms; quick caps at 5 arms and explains quick budget skips.
 	qwen4M5 := SplashModelFacts{
 		ModelPath:         "/models/Qwen4-35B-A3B.gguf",
 		Format:            "gguf",
@@ -283,7 +278,6 @@ func TestPlanSplashTuneModelAndGoalAwareness(t *testing.T) {
 		t.Fatalf("expected %d quick mode budget skips, got %d", len(wantThorough)-splashQuickMaxArms, budgetSkips)
 	}
 
-	// 3. Low RAM + room goal skips memory-heavy arms; --mmproj blocks language_only; --draft-model enables verify_rows_all; Muse Glimmer enables kv_q4_muse.
 	museLowRAM := SplashModelFacts{
 		ModelPath:       "/models/Muse-Glimmer-VL.gguf",
 		Format:          "gguf",
@@ -295,7 +289,7 @@ func TestPlanSplashTuneModelAndGoalAwareness(t *testing.T) {
 		IsMuseGlimmer:   true,
 		DefaultActBF16:  true,
 		AppleSiliconGen: 5,
-		TotalRAMBytes:   32 * GiB, // < 28 + 12 GiB
+		TotalRAMBytes:   32 * GiB,
 	}
 	roomPlan, err := PlanSplashTune(context.Background(), SplashTuneRequest{
 		ModelPath:     museLowRAM.ModelPath,
@@ -387,12 +381,10 @@ func TestRunSplashTuneThoroughComboABBAAndArmResilience(t *testing.T) {
 		case "kv_bf16":
 			return SplashProbeResult{DecodeTokS: 54.0, PromptTokS: 410.0, DecodeSamples: []float64{53.8, 54.0, 54.2}, PromptSamples: []float64{408, 410, 412}, PeakMemoryMiB: 25000}, nil
 		case "ple_memory_off":
-			// Simulate arm crash/rejection — must NOT abort the whole run.
 			return SplashProbeResult{}, errors.New("splash rejected --ple-memory off")
 		case "expert_memory_off":
 			return SplashProbeResult{DecodeTokS: 55.0, PromptTokS: 420.0, DecodeSamples: []float64{54.8, 55.0, 55.2}, PromptSamples: []float64{418, 420, 422}, PeakMemoryMiB: 26000}, nil
 		case "combination", "abba_cand_1", "abba_cand_2":
-			// Verify combination merged both non-conflicting winners (--kv-format bf16 and --expert-memory off).
 			if armArgs["--kv-format"] == "bf16" && armArgs["--expert-memory"] == "off" {
 				return SplashProbeResult{DecodeTokS: 60.0, PromptTokS: 460.0, DecodeSamples: []float64{59.7, 60.0, 60.3}, PromptSamples: []float64{458, 460, 462}, PeakMemoryMiB: 26200}, nil
 			}
@@ -432,7 +424,6 @@ func TestRunSplashTuneThoroughComboABBAAndArmResilience(t *testing.T) {
 	if res.GainPct == nil || *res.GainPct < 19.5 || *res.GainPct > 20.5 {
 		t.Fatalf("unexpected gain_pct: %v", res.GainPct)
 	}
-	// Verify ABBA sequence ran in exact A-B-B-A order at the tail of calls.
 	if len(calls) < 5 || !slices.Equal(calls[len(calls)-4:], []string{"abba_base_1", "abba_cand_1", "abba_cand_2", "abba_base_2"}) {
 		t.Fatalf("expected ABBA tail sequence, got calls=%v", calls)
 	}
@@ -462,17 +453,16 @@ func TestRunSplashTuneRoomGoalCodingNoGainAndCancellation(t *testing.T) {
 		TotalRAMBytes:   64 * GiB,
 	}
 
-	// 1. Room goal prefers >=3% RAM saver even with slight (-2%) decode slowdown (>=95% floor) in thorough ABBA.
 	roomRes, err := RunSplashTune(context.Background(), SplashTuneRequest{
 		ModelPath:     facts.ModelPath,
 		FactsOverride: &facts,
 		Options:       AutoTuneOptions{Mode: "thorough", Goal: "room", AllowLossy: true},
 		ProbeFn: func(_ context.Context, _ SplashTuneRequest, armName string, armArgs map[string]any, _ int) (SplashProbeResult, error) {
 			if armArgs["--kv-format"] == "nvfp4" {
-				return SplashProbeResult{DecodeTokS: 49.0, PeakMemoryMiB: 18000}, nil // 25% RAM saved, 98% speed
+				return SplashProbeResult{DecodeTokS: 49.0, PeakMemoryMiB: 18000}, nil
 			}
 			if armName == "weights_auto" {
-				return SplashProbeResult{DecodeTokS: 54.0, PeakMemoryMiB: 23800}, nil // faster, but <3% RAM saved
+				return SplashProbeResult{DecodeTokS: 54.0, PeakMemoryMiB: 23800}, nil
 			}
 			return SplashProbeResult{DecodeTokS: 50.0, PeakMemoryMiB: 24000}, nil
 		},
@@ -484,7 +474,6 @@ func TestRunSplashTuneRoomGoalCodingNoGainAndCancellation(t *testing.T) {
 		t.Fatalf("unexpected room goal result: %+v", roomRes)
 	}
 
-	// 2. Coding mode uses 0.75*decode + 0.25*prompt normalized composite while reporting true decode tok/s.
 	dense := SplashModelFacts{
 		ModelPath:       "/models/dense.gguf",
 		Format:          "gguf",
@@ -498,7 +487,6 @@ func TestRunSplashTuneRoomGoalCodingNoGainAndCancellation(t *testing.T) {
 		Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "coding"},
 		ProbeFn: func(_ context.Context, _ SplashTuneRequest, armName string, _ map[string]any, _ int) (SplashProbeResult, error) {
 			if armName == "kv_bf16" {
-				// Decode is +1% (alone < 1.5%), but prompt is +40% -> composite = 0.75*1.01 + 0.25*1.40 - 1 = +10.75%.
 				return SplashProbeResult{DecodeTokS: 50.5, PromptTokS: 700.0}, nil
 			}
 			return SplashProbeResult{DecodeTokS: 50.0, PromptTokS: 500.0}, nil
@@ -511,14 +499,13 @@ func TestRunSplashTuneRoomGoalCodingNoGainAndCancellation(t *testing.T) {
 		t.Fatalf("unexpected coding result: %+v", codingRes)
 	}
 
-	// 3. Gain < 1.5% -> no_gain.
 	noGainRes, err := RunSplashTune(context.Background(), SplashTuneRequest{
 		ModelPath:     dense.ModelPath,
 		FactsOverride: &dense,
 		Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "chat"},
 		ProbeFn: func(_ context.Context, _ SplashTuneRequest, armName string, _ map[string]any, _ int) (SplashProbeResult, error) {
 			if armName == "kv_bf16" {
-				return SplashProbeResult{DecodeTokS: 50.5}, nil // +1.0% < 1.5%
+				return SplashProbeResult{DecodeTokS: 50.5}, nil
 			}
 			return SplashProbeResult{DecodeTokS: 50.0}, nil
 		},
@@ -527,7 +514,6 @@ func TestRunSplashTuneRoomGoalCodingNoGainAndCancellation(t *testing.T) {
 		t.Fatalf("expected no_gain with empty args, got res=%+v err=%v", noGainRes, err)
 	}
 
-	// 4. Baseline failure aborts with Outcome=failed and non-nil error.
 	failRes, failErr := RunSplashTune(context.Background(), SplashTuneRequest{
 		ModelPath:     dense.ModelPath,
 		FactsOverride: &dense,
@@ -539,7 +525,6 @@ func TestRunSplashTuneRoomGoalCodingNoGainAndCancellation(t *testing.T) {
 		t.Fatalf("expected baseline failure, got res=%+v err=%v", failRes, failErr)
 	}
 
-	// 5. Context cancellation returns Outcome=cancelled and err=nil.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancelRes, cancelErr := RunSplashTune(ctx, SplashTuneRequest{
 		ModelPath:     dense.ModelPath,
@@ -669,7 +654,6 @@ func TestMergeSplashCLIArgsDeduplicatesFlags(t *testing.T) {
 }
 
 func TestParseSplashRealMemoryEndpoints(t *testing.T) {
-	// Real Splash 1.9.1 /status payload: memory_actual.peak_bytes must take precedence over disk.used_bytes.
 	statusJSON := []byte(`{
 		"ready": true,
 		"disk": {"used_bytes": 34359738368, "capacity_bytes": 68719476736},
@@ -680,7 +664,6 @@ func TestParseSplashRealMemoryEndpoints(t *testing.T) {
 		t.Fatalf("parseSplashStatusMemoryMiB = %v, want 20480 MiB", got)
 	}
 
-	// Real Splash 1.9.1 /metrics payload: splash_memory_peak_bytes takes precedence over current_bytes.
 	metricsText := "# HELP splash_info Splash runtime metrics.\n" +
 		"splash_disk_used_bytes 34359738368\n" +
 		"splash_memory_current_bytes 19327352832\n" +
@@ -750,7 +733,6 @@ func TestRunSplashTunePropagatesABBAAndAllArmsFailure(t *testing.T) {
 		TotalRAMBytes:   64 * GiB,
 	}
 
-	// 1. All candidate arms fail -> Outcome="failed" + splash_tune_all_arms_failed + non-nil error.
 	allFailRes, allFailErr := RunSplashTune(context.Background(), SplashTuneRequest{
 		ModelPath:     facts.ModelPath,
 		FactsOverride: &facts,
@@ -766,7 +748,6 @@ func TestRunSplashTunePropagatesABBAAndAllArmsFailure(t *testing.T) {
 		t.Fatalf("all-arms-failed: got res=%+v err=%v", allFailRes, allFailErr)
 	}
 
-	// 2. Partial arm failure with remaining arms returning no gain -> still tolerates single-arm failure and returns no_gain.
 	partialRes, partialErr := RunSplashTune(context.Background(), SplashTuneRequest{
 		ModelPath:     facts.ModelPath,
 		FactsOverride: &facts,
@@ -782,7 +763,6 @@ func TestRunSplashTunePropagatesABBAAndAllArmsFailure(t *testing.T) {
 		t.Fatalf("partial-arm-failure no_gain: got res=%+v err=%v", partialRes, partialErr)
 	}
 
-	// 3. Thorough ABBA confirmation probe error -> Outcome="failed" + splash_tune_confirmation_failed + non-nil error (NOT tuned!).
 	abbaFailRes, abbaFailErr := RunSplashTune(context.Background(), SplashTuneRequest{
 		ModelPath:     facts.ModelPath,
 		FactsOverride: &facts,
@@ -801,7 +781,6 @@ func TestRunSplashTunePropagatesABBAAndAllArmsFailure(t *testing.T) {
 		t.Fatalf("abba-failure: got res=%+v err=%v", abbaFailRes, abbaFailErr)
 	}
 
-	// 4. Context cancellation during ABBA still returns Outcome="cancelled" and err=nil.
 	ctx, cancel := context.WithCancel(context.Background())
 	abbaCancelRes, abbaCancelErr := RunSplashTune(ctx, SplashTuneRequest{
 		ModelPath:     facts.ModelPath,
@@ -831,7 +810,6 @@ func TestInspectSplashModelFactsFollowsSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Symlinked safetensors blob inside MLX snapshot directory (HF Hub layout).
 	mlxDir := filepath.Join(tmp, "snapshot-moe")
 	if err := os.MkdirAll(mlxDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -840,7 +818,7 @@ func TestInspectSplashModelFactsFollowsSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	sfBlob := filepath.Join(blobsDir, "sha256-weight")
-	const sfTargetSize = int64(6) << 30 // 6 GiB sparse file
+	const sfTargetSize = int64(6) << 30
 	sfFile, err := os.Create(sfBlob)
 	if err != nil {
 		t.Fatal(err)
@@ -865,7 +843,6 @@ func TestInspectSplashModelFactsFollowsSymlinks(t *testing.T) {
 		t.Fatalf("symlinked MLX ModelSizeBytes = %d, want %d", mlxFacts.ModelSizeBytes, sfTargetSize)
 	}
 
-	// 2. Symlinked split GGUF parts.
 	ggufDir := filepath.Join(tmp, "gguf-links")
 	if err := os.MkdirAll(ggufDir, 0o755); err != nil {
 		t.Fatal(err)

@@ -152,7 +152,6 @@ def handle_suggest_next_arm(params: dict) -> dict:
     history = [h for h in raw_history if isinstance(h, dict)]
     seen_names = {str(h.get("arm_name") or "") for h in history}
 
-    # Emit one adaptive follow-up round based on observed throughput, then stop.
     if any(name.startswith("adaptive_") for name in seen_names):
         return {"done": True}
 

@@ -19,8 +19,6 @@ const (
 	modelsTabDownloadable
 )
 
-// --- Overview Page & Hardware Strip ---
-
 func (s *viewState) overviewView() {
 	t, isRemote, node, nodeID := design.TokensOf(), s.remoteView(), s.activeNode(), s.activeNodeID()
 	keyCol("overview-page-host-"+nodeID, t.Space.Rel.Section, func() {
@@ -211,8 +209,6 @@ func (s *viewState) libraryRemoteOfflineStrip(node core.NodeSnapshot) {
 		refreshIconButton(tr("nodes.action.check"), checking).Disabled(checking || s.busy).OnClick(s.withNotify(func() { s.checkNode(nodeID) }))
 	})
 }
-
-// --- Models Page & Tabs ---
 
 func (s *viewState) modelsPageView() {
 	t, isRemote, node, nodeID, reg := design.TokensOf(), s.remoteView(), s.activeNode(), s.activeNodeID(), s.activeRegistry()
@@ -419,8 +415,6 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 		}, style.MinHeight(220), siblingPositionTransition())
 	})
 }
-
-// --- Engines Page & Tabs ---
 
 type enginesTabState struct {
 	isRemote       bool

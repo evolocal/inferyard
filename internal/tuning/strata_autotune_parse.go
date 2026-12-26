@@ -67,7 +67,6 @@ var (
 	validStrataTuneUses  = map[string]bool{"chat": true, "coding": true}
 )
 
-// SanitizeStrataTuneOverlay validates and normalizes a StrataTuneOverlay, rejecting secrets and forbidden flags.
 func SanitizeStrataTuneOverlay(in StrataTuneOverlay) (StrataTuneOverlay, error) {
 	out := StrataTuneOverlay{
 		Source:       strings.TrimSpace(in.Source),
@@ -145,7 +144,6 @@ func SanitizeStrataTuneOverlay(in StrataTuneOverlay) (StrataTuneOverlay, error) 
 	return out, nil
 }
 
-// SanitizeStrataTuneEnv validates non-secret environment pairs. When capEntries is true, caps at 8 entries.
 func SanitizeStrataTuneEnv(in map[string]string, capEntries bool) (map[string]string, error) {
 	if len(in) == 0 {
 		return nil, nil
@@ -169,7 +167,6 @@ func SanitizeStrataTuneEnv(in map[string]string, capEntries bool) (map[string]st
 	return out, nil
 }
 
-// SanitizeStrataTunePerRequest validates per-request tuning parameters.
 func SanitizeStrataTunePerRequest(in map[string]any, capEntries bool) (map[string]any, error) {
 	if len(in) == 0 {
 		return nil, nil

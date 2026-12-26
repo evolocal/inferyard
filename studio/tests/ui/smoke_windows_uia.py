@@ -24,7 +24,6 @@ SUITE_NAME = "windows-uia-smoke"
 DEFAULT_OUT_DIR = Path("build/windows-uia-smoke")
 MAX_UIA_NODES = MAX_ACCESSIBILITY_NODES
 
-# Prefer Windows PowerShell 5.1 (always ships UIAutomationClient/Types in .NET Framework).
 DESKTOP_CHECK_PS = r"""
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $res = @{ interactive = [System.Environment]::UserInteractive; desktop_unlocked = $false; uia_available = $false; reason = "" }

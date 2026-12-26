@@ -785,7 +785,6 @@ func assertPageBoundsWithinViewport(t *testing.T, tt *ui.Tester, width, height f
 		if info.Offscreen || info.Bounds.W <= 0 || info.Bounds.H <= 0 {
 			continue
 		}
-		// Skip nodes scrolled completely outside the vertical viewport.
 		if info.Bounds.Y+info.Bounds.H <= 0 || info.Bounds.Y >= height {
 			continue
 		}
@@ -801,8 +800,6 @@ func assertPageBoundsWithinViewport(t *testing.T, tt *ui.Tester, width, height f
 			t.Errorf("%s: visible %v %q spills horizontally outside [0, %.1f]: bounds=%+v unclipped=%+v",
 				ctxLabel, info.Role, info.Name, width, info.Bounds, info.UnclippedBounds)
 		}
-		// On desktop, all visible primary controls must fit unclipped within the viewport.
-		// On mobile (<768px), underline tab bars and segmented radio controls intentionally scroll inside horizontalFadeStrip.
 		checkUnclipped := desktop || (info.Role != ui.RoleTab && info.Role != ui.RoleRadio)
 		if checkUnclipped && (info.UnclippedBounds.X < -eps || info.UnclippedBounds.X+info.UnclippedBounds.W > width+eps) {
 			t.Errorf("%s: visible %v %q unclipped bounds spill horizontally outside [0, %.1f]: bounds=%+v unclipped=%+v",
@@ -817,7 +814,6 @@ func assertPageBoundsWithinViewport(t *testing.T, tt *ui.Tester, width, height f
 	}
 }
 
-// knownBaselineStaticEffects must remain empty so all Studio pages enforce zero StaticEffects.
 var knownBaselineStaticEffects []string
 
 func isKnownBaselineStaticEffect(loc string) bool {
@@ -848,7 +844,6 @@ func assertCleanPageReactive(t *testing.T, tt *ui.Tester, ctxLabel string) {
 	if len(unexpectedStatic) > 0 {
 		t.Errorf("%s: unexpected StaticEffects (%d): %v", ctxLabel, len(unexpectedStatic), unexpectedStatic)
 	}
-	// Untracked reads are expected from DynamicOn-driven TokensOf()/shell getters; track count for visibility.
 	untracked := tt.Untracked()
 	t.Logf("%s: reactive diagnostics: OwnedWrites=0 StoreWrites=0 StaticEffects=%d(baseline) Untracked=%d",
 		ctxLabel, len(allStatic), len(untracked))

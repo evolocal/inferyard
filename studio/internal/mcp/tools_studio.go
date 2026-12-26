@@ -137,7 +137,6 @@ func studioTools() []Tool {
 				}
 			}),
 
-		// --- Assets ---
 		toolDef("assets_list", "List installed models, engines, model roots, and disk space for this machine or a remote node. Pass refresh=true to rescan assets.", annRO("List Assets", false),
 			func(ctx context.Context, svc *core.Service, a nodeRefreshArg) (any, error) {
 				if isLocalNode(a.NodeID) {
@@ -286,7 +285,6 @@ func studioTools() []Tool {
 				return apiOk(svc.DeleteNodeAsset(ctx, id, a.TargetPath, a.Kind), M{"deleted": true, "node_id": id, "kind": a.Kind, "target_path": a.TargetPath})
 			}),
 
-		// --- Downloads ---
 		toolDef("model_resolve_url", "Resolve a Hugging Face or ModelScope model URL into pinned download metadata without downloading.", annRO("Resolve Model URL", true),
 			func(ctx context.Context, svc *core.Service, a struct {
 				URL      string `json:"url" req:"1" desc:"Raw model URL or repository reference."`

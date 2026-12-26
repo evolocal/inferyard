@@ -215,7 +215,6 @@ func TestInspectWorkspaceSkipsAgentInteractionRuns(t *testing.T) {
 		}
 	}
 
-	// Sealed Agent Interaction run directory alongside standard trial runs.
 	sealedAgentDir := filepath.Join(ws, "results", "agent-bench-sealed-1")
 	writeJSONFile(t, filepath.Join(sealedAgentDir, "manifest.json"), map[string]any{
 		"schema_version": agentbench.SchemaVersion,
@@ -236,7 +235,6 @@ func TestInspectWorkspaceSkipsAgentInteractionRuns(t *testing.T) {
 		"run_id":         "agent-sealed-1",
 	})
 
-	// Unsealed Agent Interaction run directory (no manifest.json yet).
 	unsealedAgentDir := filepath.Join(ws, "results", "agent-bench-unsealed-2")
 	writeJSONFile(t, filepath.Join(unsealedAgentDir, "run.json"), map[string]any{
 		"schema_version": agentbench.SchemaVersion,

@@ -115,7 +115,6 @@ func TestLaunchHelpDoesNotTouchExtensionsDiskOrNetwork(t *testing.T) {
 		want(t, !engine.Has("sglang"), "launch %s unexpectedly loaded external extensions", arg)
 	}
 
-	// Verify injected network/discovery probes are never called on --help.
 	var outBuf, errBuf bytes.Buffer
 	code = runLaunchWithDeps(context.Background(), []string{"codex", "--help"}, launchDeps{
 		stdout: &outBuf,
@@ -131,7 +130,6 @@ func TestLaunchHelpDoesNotTouchExtensionsDiskOrNetwork(t *testing.T) {
 	})
 	want(t, code == exitOK && strings.Contains(outBuf.String(), "Usage:"), "codex --help: code=%d out=%s", code, outBuf.String())
 
-	// Arguments after "--" must NOT trigger InferYard help.
 	opts, showHelp, err := parseLaunchArgs([]string{"codex", "--", "--help", "-h"})
 	want(t, err == nil && !showHelp && opts.Client == "codex" && slices.Equal(opts.ExtraArgs, []string{"--help", "-h"}),
 		"parseLaunchArgs after --: opts=%+v showHelp=%v err=%v", opts, showHelp, err)
@@ -143,7 +141,6 @@ func TestLaunchListOfflineAndLiveGateway(t *testing.T) {
 	stageFakeClientBinary(t, binDir, "codex")
 	t.Setenv("PATH", binDir)
 
-	// Offline human table.
 	var outBuf, errBuf bytes.Buffer
 	deps := launchDeps{
 		stdout: &outBuf,
@@ -159,7 +156,6 @@ func TestLaunchListOfflineAndLiveGateway(t *testing.T) {
 		want(t, strings.Contains(outBuf.String(), token), "offline --list missing %q:\n%s", token, outBuf.String())
 	}
 
-	// Offline JSON.
 	outBuf.Reset()
 	code = runLaunchWithDeps(context.Background(), []string{"--list", "--json"}, deps)
 	want(t, code == exitOK, "offline --list --json: code=%d err=%q", code, errBuf.String())
@@ -170,7 +166,6 @@ func TestLaunchListOfflineAndLiveGateway(t *testing.T) {
 	want(t, env["command"] == "launch" && env["status"] == "listed" && gw["running"] == false && det["gateway_source"] == "offline" && len(clients) >= 4,
 		"offline JSON unexpected: %+v", env)
 
-	// Live httptest gateway via --gateway.
 	srv := newMockStudioGateway(t, []string{"qwen3-8b"}, "current")
 	outBuf.Reset()
 	errBuf.Reset()
@@ -192,7 +187,6 @@ func TestLaunchConfigAndOfflineRestore(t *testing.T) {
 
 	srv := newMockStudioGateway(t, []string{"qwen3-8b"}, "current")
 
-	// Human --config with explicit model and gateway.
 	var outBuf, errBuf bytes.Buffer
 	code := runLaunchWithDeps(context.Background(), []string{"codex", "--config", "--model", "qwen3-8b", "--gateway", srv.URL}, launchDeps{
 		stdout:           &outBuf,
@@ -207,7 +201,6 @@ func TestLaunchConfigAndOfflineRestore(t *testing.T) {
 	want(t, strings.Contains(written, "[model_providers.inferyard]") && strings.Contains(written, srv.URL+"/v1") && strings.Contains(written, "[model_providers.openai]"),
 		"written codex config unexpected:\n%s", written)
 
-	// JSON --config (with flags before client name too).
 	outBuf.Reset()
 	errBuf.Reset()
 	code = runLaunchWithDeps(context.Background(), []string{"--config", "-m", "qwen3-8b", "--gateway", srv.URL, "--json", "codex"}, launchDeps{
@@ -221,7 +214,6 @@ func TestLaunchConfigAndOfflineRestore(t *testing.T) {
 	want(t, env["status"] == "configured" && det["client_id"] == "codex" && det["model"] == "qwen3-8b" && det["config_path"] == cfgPath && det["launch_command"] == "inferyard launch codex --model qwen3-8b",
 		"--config --json unexpected: %+v", env)
 
-	// Offline --restore must NEVER probe gateway or discover services, and must preserve sibling TOML.
 	outBuf.Reset()
 	errBuf.Reset()
 	offlineRestoreDeps := launchDeps{
@@ -247,7 +239,6 @@ func TestLaunchConfigAndOfflineRestore(t *testing.T) {
 	want(t, !strings.Contains(restored, "[model_providers.inferyard]") && strings.Contains(restored, "[model_providers.openai]") && strings.Contains(restored, "https://api.openai.com/v1"),
 		"restored codex config did not preserve sibling TOML:\n%s", restored)
 
-	// Second restore is idempotent (removed == false).
 	outBuf.Reset()
 	code = runLaunchWithDeps(context.Background(), []string{"codex", "--restore", "--json"}, offlineRestoreDeps)
 	want(t, code == exitOK && decodeJSONEnv(t, outBuf.String())["details"].(M)["removed"] == false, "idempotent restore failed: code=%d out=%s", code, outBuf.String())
@@ -305,8 +296,6 @@ func TestLaunchInteractiveSelectionClientAndModel(t *testing.T) {
 
 	srv := newMockStudioGateway(t, []string{"qwen3-8b", "llama-3.3-70b"}, "current")
 
-	// Built-in order: 1=dima, 2=codex, 3=pi, 4=dsh.
-	// Choose client #2 (codex) and route #2 (llama-3.3-70b).
 	var outBuf, errBuf bytes.Buffer
 	var gotPlan clientconnect.LaunchPlan
 	code := runLaunchWithDeps(context.Background(), []string{"--gateway", srv.URL}, launchDeps{
@@ -325,7 +314,6 @@ func TestLaunchInteractiveSelectionClientAndModel(t *testing.T) {
 		"interactive prompts missing:\n%s", outBuf.String())
 	want(t, gotPlan.ClientID == "codex" && gotPlan.Model == "llama-3.3-70b", "plan unexpected: %+v", gotPlan)
 
-	// Pressing Enter at model prompt defaults to "current".
 	outBuf.Reset()
 	errBuf.Reset()
 	gotPlan = clientconnect.LaunchPlan{}
@@ -391,7 +379,6 @@ func TestLaunchErrorHandling(t *testing.T) {
 		want(t, code == exitBlocked && env["details"].(M)["reason"] == "gateway_unavailable" && strings.Contains(errBuf.String(), "InferYard Studio") && strings.Contains(errBuf.String(), "--gateway"),
 			"unreachable auto gateway: code=%d env=%+v err=%s", code, env, errBuf.String())
 
-		// Explicit bad gateway URL fails without falling back.
 		outBuf.Reset()
 		errBuf.Reset()
 		code = runLaunchWithDeps(context.Background(), []string{"codex", "--config", "--gateway", "http://127.0.0.1:1"}, launchDeps{

@@ -98,19 +98,16 @@ class TestEnsureCachedFileSha256(unittest.TestCase):
                 self.assertEqual(dest.read_bytes(), payload)
                 self.assertEqual(len(calls), 1)
 
-                # Valid cached file returns immediately without hitting network.
                 got2 = ensure_cached_file("https://example.invalid/model.gguf", dest, expected_sha256=good_sha)
                 self.assertEqual(got2, dest)
                 self.assertEqual(len(calls), 1)
 
-                # Corrupt cached file is deleted and re-downloaded cleanly.
                 dest.write_bytes(b"corrupted")
                 got3 = ensure_cached_file("https://example.invalid/model.gguf", dest, expected_sha256=good_sha)
                 self.assertEqual(got3, dest)
                 self.assertEqual(dest.read_bytes(), payload)
                 self.assertEqual(len(calls), 2)
 
-                # Tampered remote payload raises ValueError and leaves no file behind.
                 bad_dest = Path(tmp) / "tampered.gguf"
                 with self.assertRaisesRegex(ValueError, "SHA256 mismatch"):
                     ensure_cached_file("https://example.invalid/bad.gguf", bad_dest, expected_sha256=bad_sha)
@@ -238,21 +235,18 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             self.assertEqual(tuple(downloaded_rels), POLYSTRATA_TOKENIZER_FILES)
             self.assertTrue((expected_gguf.parent / "tokenizer" / "vocab.json").is_file())
 
-            # Second call with existing auto-downloaded file still runs SHA256-checked ensure_cached_file.
             downloads.clear()
             with patch.dict(os.environ, clean_env, clear=False), patch.object(engines, "ensure_cached_file", side_effect=fake_ensure):
                 got_again = resolve_model_fixture(poly_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
             self.assertEqual(got_again, expected_gguf)
             self.assertEqual(downloads[0][2], POLYSTRATA_MODEL_SHA256)
 
-            # Strata and Splash must NEVER fall back to generic GGUF or PolyStrata GGUF.
             with patch.dict(os.environ, clean_env, clear=False):
                 with self.assertRaises(FileNotFoundError):
                     resolve_model_fixture(strata_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
                 with self.assertRaises(FileNotFoundError):
                     resolve_model_fixture(splash_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
 
-            # Explicit env override wins over everything without calling ensure_cached_file.
             override_gguf = root / "override.gguf"
             override_gguf.write_bytes(b"OVR")
             downloads.clear()
@@ -313,8 +307,6 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             hf_names = tuple(dest.name for _, dest, _, _ in calls if dest.parent == hf_got)
             self.assertEqual(hf_names, HF_MODEL_FILES)
 
-            # Stale unrelated .ninfer files in cache_dir must not shadow the pinned tiny fixture;
-            # explicit INFERYARD_GATE_NINFER_MODEL override still takes precedence.
             stale_nf = cache / "ninfer" / "qwen3_5_4b_v3.ninfer"
             stale_nf.write_bytes(b"STALE")
             calls.clear()

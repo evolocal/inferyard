@@ -59,7 +59,6 @@ func TestAnalyzeProcessInterferenceGroupingExclusionsAndThresholds(t *testing.T)
 			t.Fatalf("unexpected excluded process %q", forbidden)
 		}
 	}
-	// Adaptive memory threshold & top-8 cap.
 	edge := []rawProcSample{{PID: 100, StartTicks: 1, Name: "Edge", Executable: "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", RSSBytes: 700 * MIB}}
 	if len(asMapSlice(analyzeProcessInterference(edge, edge, wallNS, nil, ProcessInterferenceOptions{TotalMemoryBytes: 16 * GIB, AvailableMemoryBytes: 10 * GIB, LogicalCPUs: 8}, 200*time.Millisecond)["processes"])) != 0 {
 		t.Fatal("expected 0 matches under normal memory headroom")
@@ -74,7 +73,6 @@ func TestAnalyzeProcessInterferenceGroupingExclusionsAndThresholds(t *testing.T)
 	if capped := analyzeProcessInterference(many, many, wallNS, nil, ProcessInterferenceOptions{TotalMemoryBytes: 32 * GIB, LogicalCPUs: 8}, 200*time.Millisecond); len(asMapSlice(capped["processes"])) != processInterferenceMaxItems || capped["truncated"] != true {
 		t.Fatalf("expected truncated top-8: %+v", capped)
 	}
-	// macOS Python.app scripts stay isolated per PID tree.
 	const pyApp = "/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python"
 	pySamples := []rawProcSample{
 		{PID: 3029, PPID: 1000, StartTicks: 301, Name: "Python", Executable: pyApp, Argv: []string{pyApp, "-m", "mlx_lm.server"}, RSSBytes: 200 * MIB, SameUser: true},

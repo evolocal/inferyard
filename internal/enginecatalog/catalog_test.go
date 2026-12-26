@@ -144,9 +144,6 @@ func TestParseRejectsMissingRequiredTrackAndFilterCompatibleFallsBack(t *testing
 		t.Fatalf("expected incompatible release to fall back to %q, got %q", wantRel.Version, gotRel.Version)
 	}
 
-	// Shared runtime cohort atomicity: if a differing CUDA runtime is referenced by an incompatible
-	// track (llama-cpp-prism), sibling tracks sharing that runtime (llama-cpp-upstream) fall back too,
-	// while unrelated compatible tracks (omlx) keep their upgraded release.
 	var cohortDoc map[string]any
 	if err := json.Unmarshal(embedded.VerifiedEnginesJSON(), &cohortDoc); err != nil {
 		t.Fatalf("unmarshal cohort: %v", err)

@@ -83,7 +83,6 @@ func TestVerifiedFeedCompatibilityGatePreservesLiveCatalogAndRejectsMissingTrack
 	}
 
 	s := newSvc()
-	// 1) Compatible feed loads b13450 into live catalog.
 	if st, err := s.CheckEngineUpdates(t.Context()); err != nil || st.State != EngineUpdateCheckReady {
 		t.Fatalf("compatible feed failed: st=%+v err=%+v", st, err)
 	}
@@ -91,7 +90,6 @@ func TestVerifiedFeedCompatibilityGatePreservesLiveCatalogAndRejectsMissingTrack
 		t.Fatalf("expected compatible URL %q in live catalog", goodURL)
 	}
 
-	// 2) Incompatible min_inferyard_version=9.9.9 must not leak into CatalogEntryByURL and preserves b13450.
 	stage.Store(1)
 	curTime = curTime.Add(2 * time.Hour)
 	if st, err := s.CheckEngineUpdates(t.Context()); err != nil || st.State != EngineUpdateCheckReady {
@@ -104,7 +102,6 @@ func TestVerifiedFeedCompatibilityGatePreservesLiveCatalogAndRejectsMissingTrack
 		t.Fatalf("expected previous compatible URL %q preserved in live catalog", goodURL)
 	}
 
-	// 3) Missing required track is rejected before SetLive; DefaultEngineCatalog never panics.
 	stage.Store(2)
 	curTime = curTime.Add(2 * time.Hour)
 	if st, err := s.CheckEngineUpdates(t.Context()); err == nil || st.State != EngineUpdateCheckError {
@@ -114,7 +111,6 @@ func TestVerifiedFeedCompatibilityGatePreservesLiveCatalogAndRejectsMissingTrack
 		t.Fatal("DefaultEngineCatalog returned empty catalog after rejected feed")
 	}
 
-	// 4) Cold restart reading incompatible cached feed also filters before SetLive.
 	enginecatalog.SetLive(nil)
 	cacheDoc := verifiedEngineFeedCacheDoc{
 		Version: 1, FeedURL: srv.URL + "/engines/verified.json",

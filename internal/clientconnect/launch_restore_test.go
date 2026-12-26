@@ -130,7 +130,6 @@ func TestRestoreAllFiveModes(t *testing.T) {
 		conn, _ := newDeclarativeConnectorWithDeps(&builtinDeclarativeSpecs[2], false, testDeclarativeDeps(home, true))
 		cfgPath := filepath.Join(home, ".pi", "agent", "models.json")
 
-		// Fresh apply -> restore deletes empty file.
 		if _, err := conn.Apply(ctx, gw); err != nil {
 			t.Fatal(err)
 		}
@@ -141,7 +140,6 @@ func TestRestoreAllFiveModes(t *testing.T) {
 			t.Fatalf("expected empty JSON file deleted, err=%v", err)
 		}
 
-		// Preserve sibling keys and sibling provider; idempotent double restore.
 		if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +165,6 @@ func TestRestoreAllFiveModes(t *testing.T) {
 			t.Fatalf("double restore should report Removed=false: res=%+v err=%v", res, err)
 		}
 
-		// Prune empty providers ancestor map when only top-level sibling exists.
 		if err := os.WriteFile(cfgPath, []byte(`{"theme":"dark"}`+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -183,7 +180,6 @@ func TestRestoreAllFiveModes(t *testing.T) {
 			t.Fatalf("expected pruned providers map, got %s", raw)
 		}
 
-		// Corrupt JSON must fail Restore without clobbering.
 		if err := os.WriteFile(cfgPath, []byte("{corrupt"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +196,6 @@ func TestRestoreAllFiveModes(t *testing.T) {
 		conn, _ := newDeclarativeConnectorWithDeps(&builtinDeclarativeSpecs[1], false, testDeclarativeDeps(home, true))
 		cfgPath := filepath.Join(home, ".codex", "config.toml")
 
-		// Fresh apply -> restore removes empty file.
 		if _, err := conn.Apply(ctx, gw); err != nil {
 			t.Fatal(err)
 		}
@@ -211,7 +206,6 @@ func TestRestoreAllFiveModes(t *testing.T) {
 			t.Fatalf("expected empty TOML file removed, err=%v", err)
 		}
 
-		// Sibling sections above and below preserved, valid TOML, idempotent.
 		if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +228,6 @@ func TestRestoreAllFiveModes(t *testing.T) {
 			t.Fatalf("double TOML restore: res=%+v err=%v", res, err)
 		}
 
-		// Corrupt TOML must fail Restore without overwriting.
 		if err := os.WriteFile(cfgPath, []byte("[broken\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +293,6 @@ func TestRestoreAllFiveModes(t *testing.T) {
 		conn, _ := newDeclarativeConnectorWithDeps(spec, true, testDeclarativeDeps(home, true))
 		cfgPath := filepath.Join(home, ".custom", "settings.yaml")
 
-		// Fresh apply -> restore prunes empty headers and removes file.
 		if _, err := conn.Apply(ctx, gw); err != nil {
 			t.Fatal(err)
 		}
@@ -311,7 +303,6 @@ func TestRestoreAllFiveModes(t *testing.T) {
 			t.Fatalf("expected empty YAML provider file removed, err=%v", err)
 		}
 
-		// Delimited block with sibling provider preserved.
 		if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -330,7 +321,6 @@ func TestRestoreAllFiveModes(t *testing.T) {
 			t.Fatalf("restored YAML provider mismatch:\ngot:\n%s\nwant:\n%s", raw, existing)
 		}
 
-		// Unmarked inferyard block (no markers) also removed cleanly.
 		unmarked := existing + "    inferyard:\n      baseURL: \"http://127.0.0.1:11435/v1\"\n"
 		if err := os.WriteFile(cfgPath, []byte(unmarked), 0o600); err != nil {
 			t.Fatal(err)

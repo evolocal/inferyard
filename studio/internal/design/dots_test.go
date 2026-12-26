@@ -251,7 +251,6 @@ func TestDotMatrixReduceMotionStaticPhaseAndReactiveHygiene(t *testing.T) {
 	bg := s.RGB(248, 249, 251)
 	accent := s.RGB(40, 120, 235)
 
-	// ReduceMotion preserves StaticPhase without animation churn.
 	ttReduced := ui.NewTesterWith(func() {
 		ui.Current().SetTheme(BasePalette(false))
 		ui.Dynamic(func() {
@@ -284,7 +283,6 @@ func TestDotMatrixReduceMotionStaticPhaseAndReactiveHygiene(t *testing.T) {
 	}
 	assertCleanReactive(t, ttReduced, true)
 
-	// Motion enabled animates looping patterns and handles dynamic reactive transitions cleanly.
 	pat := ui.NewSignal(dots.PatternOrbit)
 	active := ui.NewSignal(true)
 	paused := ui.NewSignal(false)

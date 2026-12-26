@@ -24,9 +24,6 @@ func coreLog() *slog.Logger {
 	return logging.Component("studio.core")
 }
 
-// newStreamingHTTPClient builds an HTTP client with bounded dial/TLS/idle
-// timeouts while leaving Client.Timeout unset so long SSE chat streams are
-// governed by request context cancellation rather than a short wall-clock cap.
 func newStreamingHTTPClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{

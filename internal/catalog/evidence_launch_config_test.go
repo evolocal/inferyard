@@ -21,7 +21,6 @@ func TestImportEvidenceExtractsAndSanitizesLaunchConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. CLI run with inputs.json containing startup_args + extended tuning provenance.
 	cliRunDir := filepath.Join(nodeDir, "runs", "cli-tuned")
 	if err := os.MkdirAll(cliRunDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -57,7 +56,6 @@ func TestImportEvidenceExtractsAndSanitizesLaunchConfig(t *testing.T) {
 		},
 	})
 
-	// 2. Strata run with polystrata_config_path JSON containing args, env, per_request, inferyard_tuning.
 	strataRunDir := filepath.Join(nodeDir, "runs", "strata-tuned")
 	if err := os.MkdirAll(strataRunDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -113,7 +111,6 @@ func TestImportEvidenceExtractsAndSanitizesLaunchConfig(t *testing.T) {
 		},
 	})
 
-	// 3. Credential-only startup args run -> launch_config must remain absent.
 	credRunDir := filepath.Join(nodeDir, "runs", "cred-only")
 	if err := os.MkdirAll(credRunDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -179,7 +176,6 @@ func TestImportEvidenceExtractsAndSanitizesLaunchConfig(t *testing.T) {
 		t.Fatalf("ImportEvidence: res=%+v err=%v", res, err)
 	}
 
-	// Verify directory + bundle round-trip preserves typed RawEvidence.LaunchConfig.
 	if ver, err := VerifyModelsDir(goModels); err != nil || len(ver.Errors) != 0 {
 		t.Fatalf("VerifyModelsDir: err=%v errors=%v", err, ver.Errors)
 	}
@@ -192,7 +188,6 @@ func TestImportEvidenceExtractsAndSanitizesLaunchConfig(t *testing.T) {
 		t.Fatalf("ParseBundle: %v", err)
 	}
 
-	// Check CLI llama-cpp entry & explicit mlx-lm entry on model-qwen3-4b-q4km.
 	var gotLlama, gotMLX *RawEvidence
 	for i := range evMap["model-qwen3-4b-q4km"] {
 		ev := &evMap["model-qwen3-4b-q4km"][i]
@@ -227,7 +222,6 @@ func TestImportEvidenceExtractsAndSanitizesLaunchConfig(t *testing.T) {
 		t.Fatalf("explicit mlx-lm launch_config not sanitized properly: %+v", gotMLX.LaunchConfig)
 	}
 
-	// Check Strata entry.
 	strataEntries := evMap["model-qwen4-35b-a3b-ud-iq4xs"]
 	if len(strataEntries) != 1 || strataEntries[0].LaunchConfig == nil || strataEntries[0].LaunchConfig.Tuning == nil {
 		t.Fatalf("missing strata launch_config: %+v", strataEntries)
@@ -244,7 +238,6 @@ func TestImportEvidenceExtractsAndSanitizesLaunchConfig(t *testing.T) {
 		t.Fatalf("unexpected strata launch_config: %+v tuning=%+v", slc, slc.Tuning)
 	}
 
-	// Check credential-only entry stays clean (no launch_config key written).
 	rawSmol, _ := os.ReadFile(filepath.Join(goModels, "evidence", "model-smollm2-135m.json"))
 	smolDoc, _ := decodeJSONObjectUseNumber(rawSmol)
 	if _, hasLC := mapSlice(smolDoc["entries"])[0]["launch_config"]; hasLC {
@@ -321,7 +314,6 @@ func TestImportEvidenceStudioRunExtractsLaunchConfigAndRejectsDirtySchema(t *tes
 		t.Fatalf("unexpected imported studio tuning provenance: %#v", importedTune)
 	}
 
-	// ParseBundle rejects disallowed identifiers in launch_config.tuning / env.
 	catDoc, _, err := LoadEmbedded()
 	if err != nil {
 		t.Fatal(err)
@@ -350,7 +342,6 @@ func TestImportEvidenceStudioRunExtractsLaunchConfigAndRejectsDirtySchema(t *tes
 		}
 	}
 
-	// Sanitizer strips underscore credential aliases, chat-template paths, and companion local-path flags without leaving dangling tokens.
 	san := sanitizeRawEvidenceLaunchConfig(map[string]any{
 		"command":      []string{"vllm", "serve", "<model>", "--hf_token", "SECRET_VAL", "--chat-template", "templates/local.jinja", "--serve-record", "/tmp/serve.json", "-md", "/tmp/draft.gguf", "--ple", "/tmp/ple.gguf", "--enable-chunked-prefill"},
 		"startup_args": []string{"--hf_token", "SECRET_VAL", "--chat-template", "templates/local.jinja", "--serve-record", "/tmp/serve.json", "-md", "/tmp/draft.gguf", "--ple", "/tmp/ple.gguf", "--enable-chunked-prefill"},

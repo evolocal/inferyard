@@ -66,7 +66,6 @@ type SubmissionSVG struct {
 	SVG    string `json:"svg"`
 }
 
-// StudioRunInput carries pre-parsed fields of a Studio report run so CLI, Studio, and workspace.db share one pipeline.
 type StudioRunInput struct {
 	Diagnostic, QualityComplete                      bool
 	Model, BundleLabel, ScorerVersion, ReasoningMode string
@@ -115,8 +114,6 @@ type manifestDoc struct {
 		Derived bool   `json:"derived"`
 	} `json:"files"`
 }
-
-// --- Manifest Verification ---
 
 func safePathInRoot(runDir, rootReal, name, missingCode string, requireRegular bool) (string, error) {
 	cand := filepath.Join(runDir, name)
@@ -214,8 +211,6 @@ func VerifyManifestAndHash(runDir string) (string, error) {
 	}
 	return evidence.SHA256Bytes(raw), nil
 }
-
-// --- Catalog Binding, Model Metadata, Categories & SVGs ---
 
 func parseBundleLabelParts(label string) (string, string) {
 	raw := strings.TrimSpace(label)
@@ -421,8 +416,6 @@ func ShareableSVGCount(bundleLabel string, outputs []analysis.SVGRequestOutput) 
 	}
 	return len(selectSubmissionSVGs(outputs))
 }
-
-// --- Shared Projection Pipeline (Disk + Studio + WorkspaceDB) ---
 
 func NoteUnits(s string) int {
 	units := 0
@@ -823,8 +816,6 @@ func loadStudioRunFromDisk(runDir string) (StudioRunInput, error) {
 	return StudioRunInputFromReportRun(rep.Runs[0]), nil
 }
 
-// ProjectAgentInteractionRun verifies a sealed agent-interaction run directory via
-// agentbench.AnalyzeRun (fail-closed) and builds a SubmissionPayload matching website-2's contract.
 func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionPayload, error) {
 	visibility, note, err := validateVisibilityAndNote(opts)
 	if err != nil {
@@ -991,8 +982,6 @@ func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (Su
 func ProjectRunDir(runDir string, opts ProjectOptions) (SubmissionPayload, error) {
 	return projectVerifiedRun(runDir, nil, opts)
 }
-
-// --- WorkspaceDB Projection & Share Digest ---
 
 func ResolveRunShareDigest(ctx context.Context, wsDB *store.WorkspaceDB, runDir, runID string) (string, error) {
 	if ctx == nil {

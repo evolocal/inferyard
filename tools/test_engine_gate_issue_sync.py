@@ -93,7 +93,6 @@ class TestEngineGateIssueSync(unittest.TestCase):
         self.assertEqual(edit_cmds[0][3], "746")
         self.assertIn("<!-- engine-gate-track:strata -->", edit_cmds[0][edit_cmds[0].index("--body") + 1])
 
-        # Second run with identical version/action/fingerprint skips redundant edits and comments.
         calls.clear()
         unchanged_issue = [{
             "number": 746,
@@ -129,19 +128,16 @@ class TestEngineGateIssueSync(unittest.TestCase):
         ]
         promo = evaluate_promotion(base_cat, cand_cat, atts, now=now)
 
-        # When pr_merged=False (e.g. auto-merge timed out), promoted track omlx must NOT be resolved.
         unmerged = collect_verified_tracks(
             base_cat, promo, atts, blocked_tracks=set(), awaiting_tracks=set(), pr_merged=False, now=now,
         )
         self.assertEqual([(r.track, r.kind) for r in unmerged], [("mlx-lm", "baseline")])
 
-        # When pr_merged=True, promoted track omlx IS resolved while awaiting/blocked tracks are excluded.
         merged = collect_verified_tracks(
             base_cat, promo, atts, blocked_tracks={"strata"}, awaiting_tracks={"mlx-lm"}, pr_merged=True, now=now,
         )
         self.assertEqual([(r.track, r.kind, r.version) for r in merged], [("omlx", "promoted", "0.9.9")])
 
-        # Stale attestation tested 2h earlier must use tested_at (not now) so a 1h-old issue is NOT closed.
         older_iso = "2026-12-23T01:00:00Z"
         stale_atts = [
             _pass_att(omlx_cand, "darwin/arm64", _SHA_A, older_iso),
@@ -232,7 +228,6 @@ class TestEngineGateIssueSync(unittest.TestCase):
                 return _cp(json.dumps(open_issues))
             return _cp("")
 
-        # 1) Baseline pass on v0.2.26 closes #740 (v0.2.26) ONLY; refuses #746 (v0.2.39) and unmanaged #741.
         baseline_actions = resolve_healed_issues(
             [ResolvedTrack("strata", "baseline", "v0.2.26", "v0.2.26", "2026-12-23T03:00:00Z")],
             repo="evolocal/inferyard", dry_run=False, runner=fake_runner,
@@ -240,7 +235,6 @@ class TestEngineGateIssueSync(unittest.TestCase):
         self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "close"]], ["740"])
         self.assertTrue(any("skipped #746" in a for a in baseline_actions))
 
-        # 2) Stale promotion rerun (v0.2.38 verified at 03:00Z) refuses newer v0.2.39 issue updated at 04:00Z.
         calls.clear()
         stale_actions = resolve_healed_issues(
             [ResolvedTrack("strata", "promoted", "v0.2.38", "v0.2.26", "2026-12-23T03:00:00Z")],
@@ -249,7 +243,6 @@ class TestEngineGateIssueSync(unittest.TestCase):
         self.assertEqual([c[3] for c in calls if c[:3] == ["gh", "issue", "close"]], ["740"])
         self.assertTrue(any("skipped #746" in a for a in stale_actions))
 
-        # 3) Fresh promotion of v0.2.39 (05:00Z) closes #746 cleanly while still ignoring unmanaged #741.
         calls.clear()
         fresh_actions = resolve_healed_issues(
             [ResolvedTrack("strata", "promoted", "v0.2.39", "v0.2.26", "2026-12-23T05:00:00Z")],

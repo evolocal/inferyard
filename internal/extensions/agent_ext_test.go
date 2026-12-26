@@ -80,7 +80,6 @@ func TestAgentExtensionReferencePiAndDSHDrivers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	// 1. Test pi_py reference driver end-to-end with a fake pi binary.
 	piDir := filepath.Join("examples", "agents", "pi_py")
 	piRaw, err := os.ReadFile(filepath.Join(piDir, "extension.json"))
 	if err != nil {
@@ -162,7 +161,6 @@ echo "$CFG" >&2
 		t.Fatalf("pi models.json invalid or missing expected fields: err=%v raw=%s", err, piStderr)
 	}
 
-	// 2. Test dsh_py reference driver end-to-end with a fake dsh binary.
 	dshDir := filepath.Join("examples", "agents", "dsh_py")
 	dshRaw, err := os.ReadFile(filepath.Join(dshDir, "extension.json"))
 	if err != nil {

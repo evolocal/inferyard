@@ -56,7 +56,6 @@ func TestRegexCompatAllBundlePatternsAndDotlessI(t *testing.T) {
 		t.Fatalf("expected >= 64 bundle regex patterns, got %d", totalPatterns)
 	}
 
-	// Verify standard lookbehind + case-insensitive matching (instruction-16 pattern).
 	re, err := CompilePythonRegex(`(?i)(?<![A-Za-z])api`)
 	if err != nil {
 		t.Fatal(err)
@@ -81,13 +80,11 @@ func TestRegexCompatAllBundlePatternsAndDotlessI(t *testing.T) {
 }
 
 func TestGoldenBundlesEvidenceSchemasAndScorers(t *testing.T) {
-	// 1. Verify all 10 source-of-truth schemas in root schemas/ compile and match embedded bytes.
 	stale, err := schemas.CheckParity(filepath.Join(repoRoot(t), "schemas"))
 	if err != nil || len(stale) > 0 {
 		t.Fatalf("schema drift detected: stale=%v err=%v", stale, err)
 	}
 
-	// 2. Verify all 4 built-in bundles parse cleanly and match their recorded review content_sha256.
 	bundleEntries, err := fs.Glob(embedded.BenchmarksFS(), "benchmarks/bundles/*.json")
 	if err != nil || len(bundleEntries) != 4 {
 		t.Fatalf("expected 4 embedded bundles, got %v (err=%v)", bundleEntries, err)
@@ -120,7 +117,6 @@ func TestGoldenBundlesEvidenceSchemasAndScorers(t *testing.T) {
 		}
 	}
 
-	// Verify all embedded models/evidence/*.json parse strictly and hash deterministically.
 	evEntries, err := fs.Glob(embedded.ModelsFS(), "models/evidence/*.json")
 	if err != nil || len(evEntries) == 0 {
 		t.Fatalf("expected embedded models/evidence/*.json, got %d (err=%v)", len(evEntries), err)
@@ -140,7 +136,6 @@ func TestGoldenBundlesEvidenceSchemasAndScorers(t *testing.T) {
 		}
 	}
 
-	// 3. Score all reference answers in zh-core (120 cases) + zh-smoke (24 cases) across all 3 versions.
 	bundlesData := map[string]map[string]any{}
 	contexts := map[string]*Context{}
 	totalCases := 0
@@ -184,12 +179,9 @@ func TestGoldenBundlesEvidenceSchemasAndScorers(t *testing.T) {
 		t.Fatalf("expected 144 cases (120 zh-core + 24 zh-smoke), got %d", totalCases)
 	}
 
-	// 4. Explicit phase2.v1/.v2/.v3 divergence and adversarial edge regressions.
 	corePolicy := mapField(bundlesData["zh-core.json"], "answer_policy")
 	coreCtx := contexts["zh-core.json"]
 
-	// Indented instruction-17 reference answer: phase2.v3 strips line edges per answer_policy -> pass;
-	// phase2.v1 and phase2.v2 keep leading spaces -> fail!
 	indentedInst17 := "  稳筑根基护服务畅行\n  快推迭代促目标早成\n  省简流程使协作更轻\n  安守底线让变更透明\n"
 	for _, tc := range []struct {
 		ver, wantState string

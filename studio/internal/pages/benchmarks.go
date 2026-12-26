@@ -21,12 +21,12 @@ const (
 )
 
 type (
-	bmTask = core.RunTask
-	bmRun  = core.RunSummary
-	bmErr  = core.ApiError
-	bmSw   = core.SweepRecord
-	bmList = design.StaggerList
-	bmKind = design.StateKind
+	bmTask                  = core.RunTask
+	bmRun                   = core.RunSummary
+	bmErr                   = core.ApiError
+	bmSw                    = core.SweepRecord
+	bmList                  = design.StaggerList
+	bmKind                  = design.StateKind
 	historyRunDrawerOpenKey struct{}
 )
 
@@ -97,7 +97,10 @@ func (s *viewState) benchmarksTasksTabView() {
 				afLbl, be := tr("benchmarks.badge.active_flow"), s.engineComputeBackendByName(s.engine)
 				items.Item("active-flow", func() {
 					compactListRowCard("bench-active-flow", func(r float32) listRowOptions {
-						return listRowOptions{Leading: func() { engineIconBox(s.engineIconHint(s.engine), 32, r) }, Title: cmp.Or(s.model, tr("dashboard.title")), Subtitle: joinNonEmptyParts(s.engine, afLbl), MiddleTruncate: true, OnClick: s.flagClick(&s.benchFlowOpen, true), Trailing: func() { computeBackendBadge(be); inlineBadge(afLbl, lbSAct, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true}) }}
+						return listRowOptions{Leading: func() { engineIconBox(s.engineIconHint(s.engine), 32, r) }, Title: cmp.Or(s.model, tr("dashboard.title")), Subtitle: joinNonEmptyParts(s.engine, afLbl), MiddleTruncate: true, OnClick: s.flagClick(&s.benchFlowOpen, true), Trailing: func() {
+							computeBackendBadge(be)
+							inlineBadge(afLbl, lbSAct, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true})
+						}}
 					}, nil)
 				})
 			} else if !found {
@@ -143,7 +146,10 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(tk bmTask, lookup sweepRunL
 			if tk.Kind != "agent_bench" {
 				s.selectTask(tk.TaskId)
 			} else if terminal(tk.State) {
-				lbDo(s.remoteView(), func() { s.ensureAgentBenchWorkspace().returnToBenchmarks = true; s.openRemoteAgentBench(s.activeNodeID(), tk) }, func() { s.openAgentBench(tk.TaskId) })
+				lbDo(s.remoteView(), func() {
+					s.ensureAgentBenchWorkspace().returnToBenchmarks = true
+					s.openRemoteAgentBench(s.activeNodeID(), tk)
+				}, func() { s.openAgentBench(tk.TaskId) })
 			} else {
 				w, nid := s.ensureAgentBenchWorkspace(), pick(s.remoteView(), s.activeNodeID(), "")
 				emitIf(w.current == nil || w.current.id != tk.TaskId, func() { c := agentBenchFromTask(tk); c.nodeID = nid; w.current = c })
@@ -285,7 +291,6 @@ func (s *viewState) historyView() {
 			c, t, loc := ui.Current(), lbTok(), design.ContextLocale()
 			rem, openedSweep, tblLbl, resLbl := c.Theme().Rem, false, tr("dashboard.history.table_label"), tr("dashboard.history.badge_resumable")
 			availW := estimatedContentWidth()
-			// Progressively omit least-important columns as the page narrows so nothing is cut in half.
 			type histCol struct {
 				id  int
 				col ui.TableColumn

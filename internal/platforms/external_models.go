@@ -17,15 +17,14 @@ import (
 )
 
 const (
-	ollamaManifestMaxBytes  = 256 * 1024
-	ollamaManifestMaxDepth  = 8
-	ollamaModelMediaType    = "application/vnd.ollama.image.model"
-	ollamaProjMediaType     = "application/vnd.ollama.image.projector"
-	ollamaDefaultRegistry   = "registry.ollama.ai"
-	ollamaDefaultNamespace  = "library"
+	ollamaManifestMaxBytes = 256 * 1024
+	ollamaManifestMaxDepth = 8
+	ollamaModelMediaType   = "application/vnd.ollama.image.model"
+	ollamaProjMediaType    = "application/vnd.ollama.image.projector"
+	ollamaDefaultRegistry  = "registry.ollama.ai"
+	ollamaDefaultNamespace = "library"
 )
 
-// OllamaModelCandidate represents a validated GGUF model discovered from an Ollama models root.
 type OllamaModelCandidate struct {
 	DisplayName   string
 	BlobPath      string
@@ -41,7 +40,6 @@ type ollamaManifestDoc struct {
 	} `json:"layers"`
 }
 
-// IsOllamaModelsDir reports whether root matches Ollama's manifests/ + blobs/ storage layout.
 func IsOllamaModelsDir(root string) bool {
 	resolved, err := evidence.ResolvePathStrict(strings.TrimSpace(root))
 	if err != nil || !fileio.IsDir(resolved) {
@@ -50,7 +48,6 @@ func IsOllamaModelsDir(root string) bool {
 	return fileio.IsDir(filepath.Join(resolved, "manifests")) && fileio.IsDir(filepath.Join(resolved, "blobs"))
 }
 
-// IsOllamaBlobPath reports whether path looks like a content-addressed blob under an Ollama blobs directory.
 func IsOllamaBlobPath(path string) bool {
 	clean := filepath.Clean(strings.TrimSpace(path))
 	if clean == "" {
@@ -132,8 +129,6 @@ func preferOllamaDisplayName(a, b string) bool {
 	return a < b
 }
 
-// DiscoverOllamaModels parses Ollama OCI manifests under root/manifests and resolves validated GGUF blobs.
-// Multiple tags pointing to the same blob are deduplicated, preferring specific non-latest tags.
 func DiscoverOllamaModels(ctx context.Context, root string) []OllamaModelCandidate {
 	rootReal, err := evidence.ResolvePathStrict(strings.TrimSpace(root))
 	if err != nil || !fileio.IsDir(rootReal) {
@@ -222,9 +217,6 @@ func DiscoverOllamaModels(ctx context.Context, root string) []OllamaModelCandida
 	return out
 }
 
-// HFSnapshotDisplayName returns a human-readable "org/repo" name when dir is a Hugging Face Hub snapshot directory
-// (e.g. .../models--Qwen--Qwen3-8B/snapshots/<rev>). When multiple snapshots exist under the same repo,
-// a short revision suffix is appended for disambiguation.
 func HFSnapshotDisplayName(dir string) (string, bool) {
 	clean := filepath.Clean(strings.TrimSpace(dir))
 	if clean == "" || clean == "." || clean == string(os.PathSeparator) {
@@ -265,7 +257,6 @@ func HFSnapshotDisplayName(dir string) (string, bool) {
 	return label, true
 }
 
-// CountModelsInDir performs a fast, read-only count of discoverable models under root without parsing full GGUF metadata.
 func CountModelsInDir(ctx context.Context, root string) int {
 	if ctx == nil {
 		ctx = context.Background()

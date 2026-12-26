@@ -18,8 +18,6 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-// --- Drawers & Dialogs ---
-
 type drawerOptions struct {
 	Key, Label, Title, Subtitle, ID, ScrollKey string
 	CopyableID, GuardClose, SuspendDismiss     bool
@@ -177,8 +175,6 @@ func alertDialogScaffold(open *bool, spec alertDialogSpec) {
 		design.DialogScrollScaffold("dlg-scroll-"+spec.Key, func() { heading(spec.Title, 2) }, spec.Body, spec.Actions)
 	})
 }
-
-// --- Destructive Confirmation Actions & Guards ---
 
 type destructiveKind string
 
@@ -367,8 +363,6 @@ func (s *viewState) clearPromptOnNavigation() {
 	emitIf(page == "benchmarks" && s.detailID != "", func() { page += "/" + s.detailID })
 	emitIf(page != s.promptPage, func() { s.promptPage, s.pendingDestructive = page, destructiveRequest{} })
 }
-
-// --- Error Resolution & Recovery Banner ---
 
 const internalErrorScopeKey = "ui_error_scope"
 

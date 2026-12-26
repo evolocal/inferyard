@@ -100,7 +100,6 @@ func TestProbeLocalGatewayRejectsInvalidModelsAndSurfacesScanErrors(t *testing.T
 	})
 
 	t.Run("port_scan_skips_broken_models_port_and_finds_healthy_port", func(t *testing.T) {
-		// Find two adjacent ephemeral ports to verify scan continues past broken port.
 		var ln1, ln2 net.Listener
 		var port1 int
 		for range 50 {
@@ -188,7 +187,6 @@ func TestApplyYAMLProviderBlockNullAndSequenceHandling(t *testing.T) {
 				if tc.wantKeep != "" && !strings.Contains(s, tc.wantKeep) {
 					t.Fatalf("lost sibling %q:\n%s", tc.wantKeep, s)
 				}
-				// Idempotent re-apply.
 				out2, err := applyYAMLProviderBlock(out, sec, "inferyard", block)
 				if err != nil || string(out2) != s {
 					t.Fatalf("re-apply not idempotent: err=%v\n---1---\n%s\n---2---\n%s", err, s, out2)
@@ -260,7 +258,6 @@ func TestTOMLMultilineStringsAndSubtableRestore(t *testing.T) {
 					t.Fatalf("restoreTOMLSection touched multiline string: removed=%v delFile=%v err=%v out=%q", removed, delFile, err, out)
 				}
 
-				// Apply must append a real section rather than splicing inside the string literal.
 				applied, err := applyTOMLSection([]byte(tc.existing), "model_providers.inferyard", "name = \"InferYard\"\nbase_url = \"http://127.0.0.1:11435/v1\"")
 				if err != nil {
 					t.Fatalf("applyTOMLSection: %v", err)
@@ -273,7 +270,6 @@ func TestTOMLMultilineStringsAndSubtableRestore(t *testing.T) {
 					t.Fatalf("applied TOML missing real [model_providers.inferyard]:\n%s", applied)
 				}
 
-				// Restore removes only the real section and preserves the multiline string verbatim.
 				restored, removed, delFile, err := restoreTOMLSection(applied, "model_providers.inferyard")
 				if err != nil || !removed || delFile || string(restored) != tc.existing {
 					t.Fatalf("round-trip restore mismatch: removed=%v delFile=%v err=%v\ngot:\n%s\nwant:\n%s", removed, delFile, err, restored, tc.existing)
@@ -322,7 +318,6 @@ func TestTOMLMultilineStringsAndSubtableRestore(t *testing.T) {
 			t.Fatalf("sibling [features] was wrongly removed:\n%s", out)
 		}
 
-		// Verify codex Detect reports Configured=false after restore.
 		codexRaw, ok := Lookup("codex")
 		if !ok {
 			t.Fatal("codex builtin missing")
@@ -352,7 +347,6 @@ func TestTOMLMultilineStringsAndSubtableRestore(t *testing.T) {
 			t.Fatalf("post-restore codex Detect still reported Configured=true: %+v", st)
 		}
 
-		// Idempotent second restore reports removed=false.
 		if _, removed2, _, err := restoreTOMLSection(out, "model_providers.inferyard"); err != nil || removed2 {
 			t.Fatalf("second restore = (removed=%v, err=%v), want false/nil", removed2, err)
 		}

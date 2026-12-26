@@ -22,7 +22,6 @@ var (
 	svgCloseTagRe      = regexp.MustCompile(`^</([A-Za-z][A-Za-z0-9:_-]*)\s*>`)
 )
 
-// SVGInspection mirrors inferyard.reporting.svg_extract.inspect_svg_content.
 type SVGInspection struct {
 	Status string
 	SVG    *string
@@ -306,7 +305,6 @@ func hasClosingTag(text, name string) bool {
 	return false
 }
 
-// ExtractSVG deterministically extracts candidate SVG content matching svg_extract.extract_svg.
 func ExtractSVG(content string) (string, bool) {
 	if content == "" {
 		return "", false
@@ -404,7 +402,6 @@ func sanitizeXMLComments(svg string) string {
 	return out.String()
 }
 
-// InspectSVGContent validates extracted SVG without DTD/ENTITY support.
 func InspectSVGContent(content string) SVGInspection {
 	cand, ok := ExtractSVG(content)
 	if !ok {

@@ -27,12 +27,12 @@ import (
 const versionQueryTimeout = 60 * time.Second
 
 var ineligibleReasons = map[string]bool{
-	"invalid_library_manifest":                            true,
+	"invalid_library_manifest":                             true,
 	"unsupported_engine_build_requires_adapter_validation": true,
-	"unsupported_runtime_profile":                         true,
-	"runtime_receipt_invalid":                             true,
-	"runtime_profile_mismatch":                            true,
-	"runtime_asset_mismatch":                              true,
+	"unsupported_runtime_profile":                          true,
+	"runtime_receipt_invalid":                              true,
+	"runtime_profile_mismatch":                             true,
+	"runtime_asset_mismatch":                               true,
 }
 
 type preparationError struct {
@@ -70,9 +70,11 @@ type legacyEnv struct {
 
 func defaultLegacyEnv() legacyEnv {
 	return legacyEnv{
-		platformFn:      currentPlatform,
-		runVersion:      runEngineVersionSubprocess,
-		profileBytesFn:  func(name string) ([]byte, error) { return fs.ReadFile(embeddeddata.FS(), "community/profile/"+name+".json") },
+		platformFn: currentPlatform,
+		runVersion: runEngineVersionSubprocess,
+		profileBytesFn: func(name string) ([]byte, error) {
+			return fs.ReadFile(embeddeddata.FS(), "community/profile/"+name+".json")
+		},
 		useVersionCache: true,
 		versionTimeout:  versionQueryTimeout,
 	}
@@ -382,7 +384,6 @@ func reportedVersionLine(ver versionOutput) string {
 	return ""
 }
 
-// ParseSplashVersion parses a `Splash <version>` output string (e.g., "Splash 1.9.1").
 func ParseSplashVersion(output string) (string, bool) {
 	if m := splashVersionRe.FindStringSubmatch(output); len(m) >= 2 {
 		return strings.TrimSpace(m[1]), true

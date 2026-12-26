@@ -30,15 +30,13 @@ const (
 	splashQuickMaxArms       = cliQuickMaxArms
 	splashMemoryHeadroomGiB  = cliMemoryHeadroomGiB
 
-	// SplashPLETensorName is the embedded per-layer PLE tensor required by Splash for qwen4exp models.
-	SplashPLETensorName = "per_layer_token_embd.weight"
-	// SplashDefaultDraftRepo is the Qwen4-35B-A3B DFlash2 draft Splash 1.9.1 resolves by default.
+	SplashPLETensorName    = "per_layer_token_embd.weight"
 	SplashDefaultDraftRepo = "incoai/Qwen4-35B-A3B-DFlash2"
 )
 
 var splashQwen4DraftRepos = []string{
 	SplashDefaultDraftRepo,
-	"RadixArk/Qwen4-35B-A3B-Dflash2", // Splash 1.9.1 former draft fallback
+	"RadixArk/Qwen4-35B-A3B-Dflash2",
 }
 
 var (
@@ -86,7 +84,6 @@ var (
 	splashCachedGen        int
 	splashCachedRAM        int64
 
-	// detectSplashHostHardware is a test-injectable hook for reading Apple Silicon generation and total RAM.
 	detectSplashHostHardware = defaultDetectSplashHostHardware
 )
 
@@ -94,10 +91,9 @@ func init() {
 	registerCLITuneStrategy("splash", &splashTuneStrategy{})
 }
 
-// SplashModelFacts captures fast local inspection facts about a Splash model asset and host hardware.
 type SplashModelFacts struct {
 	ModelPath         string `json:"model_path"`
-	Format            string `json:"format"` // "gguf" | "directory"
+	Format            string `json:"format"`
 	ModelName         string `json:"model_name,omitempty"`
 	Arch              string `json:"arch,omitempty"`
 	ModelSizeBytes    int64  `json:"model_size_bytes,omitempty"`
@@ -112,13 +108,10 @@ type SplashModelFacts struct {
 	AppleSiliconGen   int    `json:"apple_silicon_gen,omitempty"`
 	TotalRAMBytes     int64  `json:"total_ram_bytes,omitempty"`
 
-	// pleTensorChecked/pleTensorPresent record whether a qwen4exp GGUF was verified to
-	// actually embed the per-layer PLE tensor, so name-only traits never override it.
 	pleTensorChecked bool
 	pleTensorPresent bool
 }
 
-// SplashProbeResult holds throughput and peak memory readings from one Splash probe invocation.
 type SplashProbeResult struct {
 	DecodeTokS     float64   `json:"decode_tok_s"`
 	PromptTokS     float64   `json:"prompt_tok_s,omitempty"`
@@ -128,10 +121,8 @@ type SplashProbeResult struct {
 	BootDurationMs float64   `json:"boot_duration_ms,omitempty"`
 }
 
-// SplashProbeFunc measures Splash with the given candidate flag overrides.
 type SplashProbeFunc func(ctx context.Context, req SplashTuneRequest, armName string, armArgs map[string]any, pairs int) (SplashProbeResult, error)
 
-// SplashTuneRequest configures planning and execution of Splash auto-tuning.
 type SplashTuneRequest struct {
 	Executable    string
 	WorkingDir    string
@@ -169,7 +160,6 @@ func splashReqToCLIReq(req SplashTuneRequest) CLITuneRequest {
 	return cliReq
 }
 
-// CLITuneRequestToSplash converts a generic CLITuneRequest into a SplashTuneRequest.
 func CLITuneRequestToSplash(req CLITuneRequest) SplashTuneRequest {
 	out := SplashTuneRequest{
 		Executable:    req.Executable,
@@ -209,8 +199,6 @@ func defaultDetectSplashHostHardware() (int, int64) {
 	return splashCachedGen, splashCachedRAM
 }
 
-// InspectSplashModelFacts inspects a local GGUF file or MLX model directory and host hardware
-// without launching Splash.
 func InspectSplashModelFacts(modelPath string, baseArgs []string) (SplashModelFacts, error) {
 	p := strings.TrimSpace(modelPath)
 	if p == "" {
@@ -446,8 +434,6 @@ func splashExpandHome(v string) string {
 	return v
 }
 
-// splashHubCacheRoot returns the single effective Hugging Face Hub cache root,
-// matching Splash 1.9.1: installation env > process env > ~/.cache/huggingface/hub.
 func splashHubCacheRoot(instEnv map[string]string) string {
 	for _, key := range []string{"HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"} {
 		if v := splashExpandHome(splashHubEnv(instEnv, key)); v != "" {
@@ -511,10 +497,6 @@ func splashDraftRepoWhole(root, repo string) bool {
 	return false
 }
 
-// SplashDefaultDraftAvailable reports whether Splash 1.9.1 can resolve its Qwen4-35B-A3B DFlash2
-// draft from the single effective Hub cache: the family draft first, then its former
-// RadixArk draft, both only at the commit referenced by refs/main and only with a whole snapshot
-// (non-empty config.json plus *.safetensors). It never touches the network.
 func SplashDefaultDraftAvailable(instEnv map[string]string) bool {
 	root := splashHubCacheRoot(instEnv)
 	if root == "" {
@@ -528,8 +510,6 @@ func SplashDefaultDraftAvailable(instEnv map[string]string) bool {
 	return false
 }
 
-// SplashGGUFHasEmbeddedPLE reports whether modelPath or any sibling shard of the same split GGUF
-// contains Splash's required embedded per-layer PLE tensor.
 func SplashGGUFHasEmbeddedPLE(ctx context.Context, modelPath string) (bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -600,19 +580,14 @@ func splashProbePreflight(ctx context.Context, modelPath string, baseExtraArgs [
 	return fmt.Errorf("splash preflight: %s requires Splash's default DFlash2 draft %s (or former %s), but the local Hugging Face Hub cache has no complete refs/main-referenced snapshot (non-empty config.json and *.safetensors); download that snapshot first or pass --draft-model", filepath.Base(modelPath), SplashDefaultDraftRepo, splashQwen4DraftRepos[1])
 }
 
-// PlanSplashTune builds a model-aware and goal-aware Splash auto-tune plan without launching Splash.
 func PlanSplashTune(ctx context.Context, req SplashTuneRequest) (AutoTunePlan, error) {
 	return PlanCLITune(ctx, splashReqToCLIReq(req))
 }
 
-// RunSplashTune executes Splash auto-tuning against the local Splash server (or ProbeFn in tests),
-// streaming AutoTuneProgress updates and returning a sanitized AutoTuneResult.
 func RunSplashTune(ctx context.Context, req SplashTuneRequest, onProgress func(AutoTuneProgress)) (AutoTuneResult, error) {
 	return RunCLITune(ctx, splashReqToCLIReq(req), onProgress)
 }
 
-// SanitizeSplashTuneOverlay validates a Splash auto-tune overlay, rejecting secrets,
-// identity/network/model flags, and filesystem paths.
 func SanitizeSplashTuneOverlay(in AutoTuneOverlay) (AutoTuneOverlay, error) {
 	sanitized, err := SanitizeStrataTuneOverlay(in)
 	if err != nil {
@@ -721,14 +696,12 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 		skipped = append(skipped, AutoTunePlanSkipped{Name: name, Reason: reason})
 	}
 
-	// 1. kv_bf16 (--kv-format bf16, exact)
 	if roomGoal {
 		addSkip("kv_bf16", "increases KV memory (goal is save RAM)")
 	} else {
 		addTry("kv_bf16", "Keep KV cache in lossless BF16 to avoid INT8 quant/dequant overhead", "--kv-format", "bf16", "exact")
 	}
 
-	// 2. ple_memory_off (--ple-memory off, exact)
 	switch {
 	case !facts.HasPLETable:
 		addSkip("ple_memory_off", "model has no PLE table")
@@ -740,14 +713,12 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 		addTry("ple_memory_off", "Keep full PLE table resident in unified memory", "--ple-memory", "off", "exact")
 	}
 
-	// 3. ple_file_cache_on (--ple-file-cache on, exact)
 	if !facts.HasPLETable {
 		addSkip("ple_file_cache_on", "model has no PLE table")
 	} else {
 		addTry("ple_file_cache_on", "Enable OS page cache for PLE table reads", "--ple-file-cache", "on", "exact")
 	}
 
-	// 4. expert_memory_off (--expert-memory off, exact)
 	switch {
 	case !facts.IsMoE:
 		addSkip("expert_memory_off", "dense model (no routed experts)")
@@ -759,14 +730,12 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 		addTry("expert_memory_off", "Pin all routed MoE experts in unified memory", "--expert-memory", "off", "exact")
 	}
 
-	// 5. expert_file_cache_on (--expert-file-cache on, exact)
 	if !facts.IsMoE {
 		addSkip("expert_file_cache_on", "dense model (no routed experts)")
 	} else {
 		addTry("expert_file_cache_on", "Enable OS page cache for routed MoE expert weights", "--expert-file-cache", "on", "exact")
 	}
 
-	// 6. language_only (--language-only, exact)
 	switch {
 	case hasMMProj:
 		addSkip("language_only", "conflicts with --mmproj")
@@ -776,7 +745,6 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 		addTry("language_only", "Skip loading vision tower to save memory and speed up startup", "--language-only", true, "exact")
 	}
 
-	// 7. verify_rows_all (--verify-rows all, exact)
 	if !facts.HasDraftModel {
 		reason := "no draft model configured"
 		if facts.IsQwen4 {
@@ -787,7 +755,6 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 		addTry("verify_rows_all", "Verify all speculative draft rows in a single pass", "--verify-rows", "all", "exact")
 	}
 
-	// 8. activations_bf16 (--activations bf16, exact)
 	switch {
 	case facts.DefaultActBF16:
 		addSkip("activations_bf16", "already model default (bf16)")
@@ -797,7 +764,6 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 		addTry("activations_bf16", "Use BF16 activations on Apple M5+ hardware", "--activations", "bf16", "exact")
 	}
 
-	// 9. activations_auto (--activations auto, placement)
 	switch {
 	case !facts.DefaultActBF16:
 		addSkip("activations_auto", "already model default (auto)")
@@ -809,7 +775,6 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 		addTry("activations_auto", "Allow Splash auto activation precision on Apple M5+", "--activations", "auto", "placement")
 	}
 
-	// 10. disable_ane (--disable-ane, placement)
 	switch {
 	case facts.IsMoE:
 		addSkip("disable_ane", "MoE model (ANE prefill only applies to dense FFN)")
@@ -819,7 +784,6 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 		addTry("disable_ane", "Run dense FFN prefill on Metal GPU instead of Apple Neural Engine", "--disable-ane", true, "placement")
 	}
 
-	// 11. state_format_bf16 (--state-format bf16, placement)
 	switch {
 	case !facts.HasRecurrentState:
 		addSkip("state_format_bf16", "pure attention model (no recurrent state)")
@@ -829,14 +793,12 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 		addTry("state_format_bf16", "Use BF16 recurrent/SSM state precision", "--state-format", "bf16", "placement")
 	}
 
-	// 12. weights_auto (--weights auto, quality)
 	if !req.Options.AllowLossy {
 		addSkip("weights_auto", "requires Allow quantized tuning")
 	} else {
 		addTry("weights_auto", "Quantize BF16/F16 projections and LM head to Q8_0 for faster decode and lower RAM", "--weights", "auto", "quality")
 	}
 
-	// 13. kv_nvfp4 (--kv-format nvfp4, quality)
 	switch {
 	case !facts.IsQwen4:
 		addSkip("kv_nvfp4", "Qwen4-35B-A3B only")
@@ -846,7 +808,6 @@ func (*splashTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTu
 		addTry("kv_nvfp4", "Use NVFP4 KV cache format on Qwen4-35B-A3B for lower memory and higher bandwidth", "--kv-format", "nvfp4", "quality")
 	}
 
-	// 14. kv_q4_muse (--kv-format q4_gs32_zpf16, quality)
 	switch {
 	case !facts.IsMuseGlimmer:
 		addSkip("kv_q4_muse", "Muse Glimmer only")
@@ -1011,8 +972,6 @@ func (*splashTuneStrategy) DefaultProbe(ctx context.Context, req CLITuneRequest,
 	})
 }
 
-// mergeSplashCLIArgs merges baseLaunchArgs with optional user BaseExtraArgs and candidate armArgs,
-// deduplicating overridden flags so each flag appears at most once.
 func mergeSplashCLIArgs(baseLaunchArgs, extraArgs []string, armArgs map[string]any) []string {
 	return mergeCLIFlags(baseLaunchArgs, extraArgs, armArgs, splashBoolFlags, nil)
 }

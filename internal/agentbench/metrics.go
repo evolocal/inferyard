@@ -10,7 +10,7 @@ import (
 type decodeCurveBucketDef struct {
 	Name string
 	Min  int64
-	Max  int64 // exclusive; 0 means unbounded
+	Max  int64
 }
 
 var decodeCurveBuckets = []decodeCurveBucketDef{
@@ -432,8 +432,6 @@ func findDecodeCurveBucket(tokens int64) int {
 	return -1
 }
 
-// computeUnionModelTimeS merges overlapping monotonic request intervals (e.g. an async
-// auxiliary title call overlapping Turn 1) so model_time_s never double-counts concurrent turns.
 func computeUnionModelTimeS(turns []proxy.TurnRecord) (float64, bool) {
 	type interval struct{ start, end int64 }
 	var intervals []interval

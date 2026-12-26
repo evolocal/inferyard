@@ -28,7 +28,6 @@ const (
 	EngineMirrorSchemaVersion, EngineMirrorTier2, engineMirrorBlobPfx = 1, "tier2", "engines/blobs"
 )
 
-// Derived from the compile-time embedded engines/verified.json single source of truth.
 var (
 	MLXLMVersion, MLXRuntimeVersion, MLXVLMVersion            string
 	VLLMVersion, OMLXVersion                                  string
@@ -812,5 +811,4 @@ func IsWheelStageNetworkError(ctx context.Context, err error) bool {
 	return shouldFallbackFromEngineMirror(ctx, err) && ok && prep != nil && slices.Contains([]string{"download_open", "download_body"}, strVal(prep.Details, "failure_stage"))
 }
 
-// Keep path import available for filename fallback helpers if needed.
 var _ = path.Base

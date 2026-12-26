@@ -192,7 +192,6 @@ func benchmarkAndReportTools() []Tool {
 				return apiResult(svc.ReadNodeAgentBench(ctx, normalizeNodeID(a.NodeID), a.TaskID))
 			}),
 
-		// --- Sweeps ---
 		toolDef("sweep_plan", "Plan a Config Sweep (parameter grid) or Combo Sweep (multi model/engine matrix) without starting any services.", annRO("Plan Config Sweep", false),
 			func(_ context.Context, svc *core.Service, a struct {
 				NodeID string                      `json:"node_id"`
@@ -249,7 +248,6 @@ func benchmarkAndReportTools() []Tool {
 				return apiOk(err, M{"active_sweep_id": svc.ActiveSweepID(), "unreadable_count": unreadable, "sweeps": sweeps})
 			}),
 
-		// --- Reports ---
 		toolDef("reports_list", "List all local and imported remote benchmark reports.", annRO("List Reports", false),
 			func(_ context.Context, svc *core.Service, a struct {
 				LocalOnly bool `json:"local_only" desc:"When true, list only local reports along with reports_root."`

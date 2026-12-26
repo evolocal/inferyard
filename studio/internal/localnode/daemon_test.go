@@ -63,7 +63,6 @@ func TestDaemonLifecycleLockRPCAndHostLock(t *testing.T) {
 	}
 	defer func() { _ = d.Close() }()
 
-	// Second daemon on same stateDir fails immediately with ErrAlreadyRunning.
 	if d2, err := Start(Config{StateDir: stateDir}); !errors.Is(err, ErrAlreadyRunning) {
 		if d2 != nil {
 			_ = d2.Close()
@@ -84,7 +83,6 @@ func TestDaemonLifecycleLockRPCAndHostLock(t *testing.T) {
 		t.Fatalf("RegisterClient: %v", err)
 	}
 
-	// Duplicate active client_id on second connection rejected.
 	c2, err := Dial(ctx, d.SocketPath())
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +95,6 @@ func TestDaemonLifecycleLockRPCAndHostLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Spoofed owner_client_id must be rejected.
 	if _, err := c1.EnqueueJob(ctx, "job-spoof", "cli-1"); err == nil {
 		t.Fatal("expected spoofed owner_client_id rejection")
 	}
@@ -108,14 +105,12 @@ func TestDaemonLifecycleLockRPCAndHostLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Credential arguments rejected fail-closed.
 	bad := sleeperParams(t, "svc-cred", RetentionKeepOnExit, false)
 	bad.Args = append(bad.Args, "--api-key", "sk-secret")
 	if _, err := c1.StartService(ctx, bad); err == nil || !strings.Contains(err.Error(), ErrCredentialArgumentForbidden.Error()) {
 		t.Fatalf("expected credential arg rejection, got %v", err)
 	}
 
-	// HostLock admission reflects held external lock.
 	if res, err := c1.CheckHostLock(ctx); err != nil || !res.Allowed {
 		t.Fatalf("expected clean HostLock allowed, got (%+v, %v)", res, err)
 	}
@@ -157,7 +152,6 @@ func TestDaemonServiceLeasesDisconnectAdoptAndRace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Concurrent StartService on same ID admits exactly one process.
 	var wins atomic.Int32
 	var wg sync.WaitGroup
 	for range 4 {
@@ -180,7 +174,6 @@ func TestDaemonServiceLeasesDisconnectAdoptAndRace(t *testing.T) {
 		t.Fatalf("expected exactly 1 concurrent start winner, got %d", wins.Load())
 	}
 
-	// Shared lease delays stop_with_owner stop until last lease holder releases.
 	if _, err := cStudio.StartService(ctx, sleeperParams(t, "svc-owned", RetentionStopWithOwner, true)); err != nil {
 		t.Fatal(err)
 	}
@@ -202,14 +195,12 @@ func TestDaemonServiceLeasesDisconnectAdoptAndRace(t *testing.T) {
 	}
 	_ = cStudio.Close()
 
-	// Releasing the last lease stops svc-owned cleanly.
 	rel, err := cCLI.ReleaseLease(ctx, "svc-owned")
 	if err != nil || !rel.Stopped {
 		t.Fatalf("ReleaseLease should stop pending service: (%+v, %v)", rel, err)
 	}
 	_ = cCLI.Close()
 
-	// Restart daemon: keep_on_exit svc-race is re-adopted with same PID and can be stopped.
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +245,6 @@ func TestVerifyAndStopFailClosedOnIdentityMismatch(t *testing.T) {
 		t.Fatalf("sent %d signals on identity mismatch; must send 0", signals.Load())
 	}
 
-	// Wakes immediately when reaped channel closes.
 	reaped := make(chan struct{})
 	ops2 := ProcessOps{
 		ReadTicks: func(int64) (int64, error) { return 1111, nil },

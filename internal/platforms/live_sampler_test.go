@@ -62,7 +62,6 @@ func writeFakeProcRoot(t *testing.T, pid int, startTicks int64, utime, stime, vm
 	_ = os.WriteFile(filepath.Join(root, "vmstat"), []byte("pswpin 12\npswpout 34\n"), 0o600)
 	pdir := filepath.Join(root, "4242")
 	_ = os.MkdirAll(pdir, 0o755)
-	// stat: pid (comm) state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime priority nice num_threads itrealvalue starttime
 	_ = os.WriteFile(filepath.Join(pdir, "stat"), []byte("4242 (llama-server) S 1 4242 4242 0 -1 0 0 0 0 0 120 30 0 0 20 0 1 0 77777 0 2048\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(pdir, "status"), []byte("Name:\tllama-server\nUid:\t1000\t1000\t1000\t1000\nVmRSS:\t65536 kB\n"), 0o600)
 	return root
@@ -97,7 +96,6 @@ func TestLiveSamplerMemoryAndResourceModes(t *testing.T) {
 			len(sink.samples), len(sink.logs["request-environment.jsonl"]), len(sink.logs["external-cpu.jsonl"]))
 	}
 
-	// Memory mode skips resource prepare & boundary logs.
 	mSink := newFakeSamplerSink()
 	ms := NewMemorySampler(LiveSamplerOptions{
 		Sink: mSink, ServerPID: 4242, ProcessStartTicks: 77777, IntervalMS: 20,
@@ -138,7 +136,6 @@ func TestNvidiaGPUMemoryPollerAndParsers(t *testing.T) {
 }
 
 func TestLiveProcessInspectionAndEnvParsers(t *testing.T) {
-	// Cross-platform parser checks: listenerAddrMatches, proc environ, KERN_PROCARGS2, UTF-16 env.
 	if !listenerAddrMatches(netip.MustParseAddr("0.0.0.0"), netip.MustParseAddr("127.0.0.1")) ||
 		listenerAddrMatches(netip.MustParseAddr("127.0.0.2"), netip.MustParseAddr("127.0.0.1")) {
 		t.Fatal("listenerAddrMatches failed")
@@ -157,7 +154,6 @@ func TestLiveProcessInspectionAndEnvParsers(t *testing.T) {
 		t.Fatalf("parseUTF16EnvBlock: %q %v", v, ok)
 	}
 
-	// Self-process native inspection on darwin/linux/windows.
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		return
 	}

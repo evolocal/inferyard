@@ -19,15 +19,11 @@ import (
 
 const maxAdaptiveTuneArms = 64
 
-// ExternalTuneArm describes one candidate CLI tuning arm produced by an
-// external auto-tune strategy.
 type ExternalTuneArm struct {
 	Plan AutoTunePlanArm
 	Args map[string]any
 }
 
-// ExternalTuneObservation captures the measured outcome of one baseline or
-// candidate arm for iterative / adaptive external strategies.
 type ExternalTuneObservation struct {
 	ArmName       string         `json:"arm_name"`
 	Args          map[string]any `json:"args,omitempty"`
@@ -37,8 +33,6 @@ type ExternalTuneObservation struct {
 	Error         string         `json:"error,omitempty"`
 }
 
-// ExternalTuneStrategy is the public contract implemented by external / plugin
-// CLI auto-tune strategies.
 type ExternalTuneStrategy interface {
 	SourceID() string
 	Engines() []string
@@ -46,9 +40,6 @@ type ExternalTuneStrategy interface {
 	SanitizeOverlay(ov AutoTuneOverlay) (AutoTuneOverlay, error)
 }
 
-// AdaptiveTuneStrategy is an optional iterative tuner interface for Bayesian or
-// adaptive search strategies that propose the next candidate arm from prior
-// observations.
 type AdaptiveTuneStrategy interface {
 	ExternalTuneStrategy
 	SuggestNextArm(ctx context.Context, req CLITuneRequest, history []ExternalTuneObservation) (*ExternalTuneArm, bool, error)
@@ -61,15 +52,6 @@ type externalTuneTable struct {
 
 var externalTuneStrategies atomic.Pointer[externalTuneTable]
 
-// SetExternalTuneStrategies atomically replaces the registered external CLI
-// auto-tune strategies table. Passing nil or an empty slice clears all external
-// strategies.
-//
-// Each strategy must declare a non-empty SourceID and at least one valid
-// canonical engine ID. Built-in CLI auto-tune strategies cannot be overridden:
-// any engine already present in the built-in table is rejected with an error.
-// Duplicate external registrations for the same canonical engine ID are also
-// rejected while keeping the first valid registration.
 func SetExternalTuneStrategies(strategies []ExternalTuneStrategy) []error {
 	if len(strategies) == 0 {
 		externalTuneStrategies.Store(nil)
@@ -130,8 +112,6 @@ func SetExternalTuneStrategies(strategies []ExternalTuneStrategy) []error {
 	return errs
 }
 
-// AutoTuneSpecFor returns the AutoTuneSpec for family from either the built-in
-// engine driver or a registered external CLI tune strategy (built-in wins).
 func AutoTuneSpecFor(family string) (engine.AutoTuneSpec, bool) {
 	fam := engine.CanonicalID(family)
 	if spec, ok := engine.AutoTuneSpecOf(fam); ok && spec.Supported {
@@ -149,8 +129,6 @@ func AutoTuneSpecFor(family string) (engine.AutoTuneSpec, bool) {
 	return engine.AutoTuneSpec{}, false
 }
 
-// ExternalTuneStrategyFamilies returns a sorted copy of canonical engine IDs
-// currently registered in the external CLI auto-tune table.
 func ExternalTuneStrategyFamilies() []string {
 	tbl := externalTuneStrategies.Load()
 	if tbl == nil || len(tbl.families) == 0 {

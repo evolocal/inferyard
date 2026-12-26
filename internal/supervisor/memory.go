@@ -16,15 +16,10 @@ const (
 	memoryCmdTimeout = 2 * time.Second
 )
 
-// HasNvidiaGPUQuery reports whether NVIDIA per-process GPU memory can be queried
-// via native NVML or nvidia-smi.
 func HasNvidiaGPUQuery() bool {
 	return platforms.HasNvidiaGPUQuery()
 }
 
-// SamplePIDsRSSBytes sums resident memory bytes across clean positive PIDs using
-// native OS APIs (macOS libproc, Linux /proc/<pid>/statm, Windows GetProcessMemoryInfo),
-// falling back to ps on Unix when native probing is unavailable.
 func SamplePIDsRSSBytes(ctx context.Context, pids []int) (int64, bool) {
 	clean := proctree.UniquePositivePIDs(pids)
 	if len(clean) == 0 {
@@ -36,8 +31,6 @@ func SamplePIDsRSSBytes(ctx context.Context, pids []int) (int64, bool) {
 	return samplePIDsRSSBytesPlatform(ctx, clean)
 }
 
-// SampleProcessTreeMemoryBytes returns total RSS bytes (plus NVIDIA compute VRAM
-// bytes when includeVRAM is true) across pids.
 func SampleProcessTreeMemoryBytes(ctx context.Context, pids []int, includeVRAM bool) (int64, bool) {
 	clean := proctree.UniquePositivePIDs(pids)
 	if len(clean) == 0 {
@@ -57,9 +50,6 @@ func SampleProcessTreeMemoryBytes(ctx context.Context, pids []int, includeVRAM b
 	return total, true
 }
 
-// SampleProcessTreeMemoryGB samples total RSS (+ optional NVIDIA VRAM) across
-// pids and returns the rounded value in GiB (minimum 0.01 GiB when > 0), or nil
-// if no process memory could be measured.
 func SampleProcessTreeMemoryGB(ctx context.Context, pids []int, includeVRAM bool) *float64 {
 	totalBytes, measured := SampleProcessTreeMemoryBytes(ctx, pids, includeVRAM)
 	if !measured || totalBytes <= 0 {
@@ -69,8 +59,6 @@ func SampleProcessTreeMemoryGB(ctx context.Context, pids []int, includeVRAM bool
 	return &rounded
 }
 
-// SampleVerifiedTreeMemoryBytes verifies root (pid, startTicks), discovers live
-// worker descendants via ops, and samples total RSS (+ optional NVIDIA VRAM).
 func SampleVerifiedTreeMemoryBytes(
 	ctx context.Context, ops proctree.Ops, pid, startTicks int64, includeVRAM bool,
 ) *int64 {
@@ -103,7 +91,6 @@ func SampleVerifiedTreeMemoryBytes(
 	return &total
 }
 
-// ParsePSRSSOutputBytes parses newline-delimited KiB values from `ps -o rss=`.
 func ParsePSRSSOutputBytes(output []byte) (int64, bool) {
 	var totalKB int64
 	measured := false

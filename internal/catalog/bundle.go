@@ -657,8 +657,6 @@ func backfillEmbeddedMetadata(doc *RawCatalog) {
 			if curPub == embPub {
 				continue
 			}
-			// Sync stale cached artifact publishers that were empty, case-only mismatches
-			// (e.g. "unsloth" -> "Unsloth"), or carried the legacy base-model org placeholder.
 			if curPub == "" || strings.EqualFold(curPub, embPub) || (origModelPub != "" && strings.EqualFold(curPub, origModelPub)) {
 				if clonedArts == nil {
 					clonedArts = slices.Clone(models[i].Artifacts)

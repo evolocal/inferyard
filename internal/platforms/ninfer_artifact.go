@@ -141,7 +141,6 @@ func ninferChatTemplateAvailable(dir map[string]any) bool {
 	return ok && b > 0
 }
 
-// ReadNinferChatTemplate extracts the embedded chat template from a .ninfer v2/v3 container.
 func ReadNinferChatTemplate(path string) ([]byte, bool) {
 	version, dir, payloadStart, fileSize, f, ok := openNinferContainer(path)
 	if !ok {

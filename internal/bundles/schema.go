@@ -91,8 +91,6 @@ func normalizeForJSONSchema(v any) (any, error) {
 	return jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 }
 
-// schemaErrorToContract converts jsonschema/v6 ValidationError to a fixed-reason ContractError
-// without ever embedding rejected input values.
 func schemaErrorToContract(err error) *ContractError {
 	var verr *jsonschema.ValidationError
 	if !errors.As(err, &verr) {
@@ -181,7 +179,6 @@ func fieldPath(prefix, key string) string {
 	return prefix + ".<unknown-field>"
 }
 
-// validateStrictIntegerFields mirrors Python validation.py where float 1.0 is NOT an int.
 func validateStrictIntegerFields(doc map[string]any) error {
 	if sv, ok := doc["schema_version"]; ok {
 		if !isStrictInt(sv) {

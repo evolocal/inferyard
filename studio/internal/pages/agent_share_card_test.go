@@ -53,7 +53,6 @@ func TestAgentBrandSVGsRenderAndCodexCutout(t *testing.T) {
 	t3Assert(t, unkSVG == nil && !unkMono, "expected nil svg for unknown agent")
 
 	const sz = 128
-	// Render onto a distinct magenta matte so true transparency (corners & cutouts) is distinguishable from white.
 	matte := style.Hex("#ff00ff")
 	isMatte := func(c color.RGBA) bool { return c.R > 240 && c.G < 15 && c.B > 240 }
 	dimaImg := renderAgentSVGToRGBA(dimaSVG, sz, matte)
@@ -73,7 +72,6 @@ func TestAgentBrandSVGsRenderAndCodexCutout(t *testing.T) {
 		}
 	}
 
-	// Verify Dima: transparent corners show matte, green pixels (#70C70E) centered vertically & horizontally.
 	t3Assert(t, isMatte(dimaImg.RGBAAt(2, 2)) && isMatte(dimaImg.RGBAAt(sz-3, sz-3)), "dima corners must be transparent, got %+v", dimaImg.RGBAAt(2, 2))
 	greenPx, minX, maxX, minY, maxY := 0, sz, 0, sz, 0
 	for y := range sz {
@@ -90,8 +88,6 @@ func TestAgentBrandSVGsRenderAndCodexCutout(t *testing.T) {
 	cx, cy := (minX+maxX)/2, (minY+maxY)/2
 	t3Assert(t, cx >= sz/2-12 && cx <= sz/2+12 && cy >= sz/2-12 && cy <= sz/2+12, "dima center (%d,%d) off-center", cx, cy)
 
-	// Verify Codex: transparent outer corners (no white square!), blue-indigo vertical gradient,
-	// and punched-out >_ terminal marks (showing matte inside the blossom, NOT filled blue or white!).
 	t3Assert(t, isMatte(codexImg.RGBAAt(2, 2)) && isMatte(codexImg.RGBAAt(sz-3, 2)) && isMatte(codexImg.RGBAAt(2, sz-3)), "codex corners must be transparent, got %+v", codexImg.RGBAAt(2, 2))
 	bluePx := 0
 	for y := range sz {
@@ -104,22 +100,18 @@ func TestAgentBrandSVGsRenderAndCodexCutout(t *testing.T) {
 	}
 	t3Assert(t, bluePx > 5000, "codex blue-indigo pixels too few: %d", bluePx)
 
-	// Map SVG coordinates from viewBox="2.5 2.5 19 19" to 128x128 pixels.
 	svgToPx := func(svgX, svgY float64) (int, int) {
 		return int((svgX - 2.5) / 19.0 * float64(sz)), int((svgY - 2.5) / 19.0 * float64(sz))
 	}
-	// Blossom body top (12, 6) and bottom (12, 18) must be opaque blue-indigo, with top lighter than bottom.
 	tx, ty := svgToPx(12, 6)
 	bx, by := svgToPx(12, 18)
 	topCol, botCol := codexImg.RGBAAt(tx, ty), codexImg.RGBAAt(bx, by)
 	t3Assert(t, !isMatte(topCol) && !isMatte(botCol) && topCol.B > topCol.R && botCol.B > botCol.R, "codex body pixels top=%+v bot=%+v", topCol, botCol)
 	t3Assert(t, int(topCol.R)+int(topCol.G) > int(botCol.R)+int(botCol.G), "codex gradient should be lighter at top (%+v) than bottom (%+v)", topCol, botCol)
 
-	// Underscore `_` interior center: x=14.36, y=14.545 must be punched out (transparent -> matte).
 	ux, uy := svgToPx(14.36, 14.545)
 	t3Assert(t, isMatte(codexImg.RGBAAt(ux, uy)), "codex '_' cutout at (%d,%d) was filled instead of transparent: %+v", ux, uy, codexImg.RGBAAt(ux, uy))
 
-	// Chevron `>` interior point: x=9.15, y=11.95 (near apex of > stroke) must be punched out (transparent -> matte).
 	gx, gy := svgToPx(9.15, 11.95)
 	t3Assert(t, isMatte(codexImg.RGBAAt(gx, gy)), "codex '>' cutout at (%d,%d) was filled instead of transparent: %+v", gx, gy, codexImg.RGBAAt(gx, gy))
 }
@@ -218,7 +210,6 @@ func TestAgentShareCardVariantsAndControlsHeadless(t *testing.T) {
 	fallbackTask := sampleAgentBenchTask("dima", proxy.ProtocolModeNativeResponses, 1, singleCurve)
 	fallbackTask.model, fallbackTask.selectionModel = "local-custom-35b.gguf", "local-custom-35b.gguf"
 
-	// Verify Mode A sampling keeps turn 0 (cold) and last turn.
 	dimaSpec := buildAgentBenchShareCard(l10n.LanguageZhHans, dimaTurnsTask, "Apple M4 Max · 64 GB")
 	t3Assert(t, dimaSpec.Agent != nil && len(dimaSpec.Entries) == 0, "agent spec should not use generic Entries")
 	t3Assert(t, len(dimaSpec.Agent.Turns) == 11 && dimaSpec.Agent.Turns[0].IsCold && !dimaSpec.Agent.Turns[1].IsCold, "turns extraction failed")
@@ -233,7 +224,6 @@ func TestAgentShareCardVariantsAndControlsHeadless(t *testing.T) {
 	fallbackSpec := buildAgentBenchShareCard(l10n.LanguageZhHans, fallbackTask, "Apple M4 Max · 64 GB")
 	t3Assert(t, fallbackSpec.Agent != nil && len(fallbackSpec.Agent.Turns) == 1 && len(fallbackSpec.Agent.DecodeCurve) == 1, "fallback spec = %+v", fallbackSpec.Agent)
 
-	// Render matrix: Landscape & Portrait, Light & Dark, EN & ZH, Modes A/B/C, Dima & Codex.
 	cases := []struct {
 		name  string
 		spec  shareCardSpec
@@ -256,7 +246,6 @@ func TestAgentShareCardVariantsAndControlsHeadless(t *testing.T) {
 		dumpTestPNGIfConfigured(t, tc.name, pngBytes)
 	}
 
-	// Verify HideHardware visibly changes the output and redacts hardware text.
 	shownOpts := shareCardOptions{Ratio: shareRatioLandscape, ThemeMode: core.ThemeLight, Accent: core.AccentCobalt, Locale: l10n.LanguageEn}
 	hiddenOpts := shownOpts
 	hiddenOpts.HideHardware = true
@@ -265,7 +254,6 @@ func TestAgentShareCardVariantsAndControlsHeadless(t *testing.T) {
 	hiddenPNG, _, err2 := renderShareCardPNG(dimaSpec, hiddenOpts)
 	t3Assert(t, err1 == nil && err2 == nil && !bytes.Equal(shownPNG, hiddenPNG), "HideHardware did not change rendered PNG")
 
-	// Verify share card dialog controls for Agent Interaction hide template & rank-by while keeping all other controls working.
 	sink, s := &t3ShareCardSink{}, readyState("reports")
 	s.shareCardSink = sink
 	s.openShareCard(dimaSpec)
@@ -286,7 +274,6 @@ func TestAgentShareCardVariantsAndControlsHeadless(t *testing.T) {
 	rlClickSettle(t, tt, tr("share_card.dialog.save"))
 	t3Assert(t, len(sink.copied) == 1 && len(sink.saved) == 1 && strings.HasSuffix(sink.saved[0], "-dima.png"), "export sink copied=%d saved=%v", len(sink.copied), sink.saved)
 
-	// Verify R1-B1: unknown cache (CachedTokens == nil) paints distinctly from measured 0% cache hit.
 	makeCacheImg := func(cached *int64) []byte {
 		task := sampleAgentBenchTask("dima", proxy.ProtocolModeNativeChat, 3, nil)
 		task.turns[1].CachedTokens = cached
@@ -298,8 +285,6 @@ func TestAgentShareCardVariantsAndControlsHeadless(t *testing.T) {
 	}
 	t3Assert(t, !bytes.Equal(makeCacheImg(nil), makeCacheImg(ptr(int64(0)))), "nil CachedTokens must render distinctly from measured 0 cached tokens")
 
-	// Verify R1-B2: missing usage on primary turn #1 must not mislabel primary turn #2 as Cold,
-	// while an auxiliary turn before primary #1 still marks primary #1 as Cold.
 	missingFirstTask := sampleAgentBenchTask("codex", proxy.ProtocolModeResponsesToChatBridge, 3, nil)
 	missingFirstTask.turns[0].PromptTokens, missingFirstTask.turns[0].CachedTokens = nil, nil
 	missingSpec := buildAgentBenchShareCard(l10n.LanguageZhHans, missingFirstTask, "Apple M4 Max · 64 GB")

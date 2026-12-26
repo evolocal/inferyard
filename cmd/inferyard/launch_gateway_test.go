@@ -89,7 +89,6 @@ func TestLaunchStandaloneDiscoveryAndEphemeralResponsesBridge(t *testing.T) {
 		return clientconnect.GatewayInfo{}, errors.New("studio gateway offline")
 	}
 
-	// Direct launch of Responses-API client (codex) starts ephemeral bridge proxy and shuts it down after exit.
 	var proxyBaseURL string
 	var outBuf, errBuf bytes.Buffer
 	code := runLaunchWithDeps(context.Background(), []string{"codex", "--yes"}, launchDeps{
@@ -121,14 +120,12 @@ func TestLaunchStandaloneDiscoveryAndEphemeralResponsesBridge(t *testing.T) {
 	})
 	want(t, code == exitOK, "standalone bridged launch failed: code=%d err=%s", code, errBuf.String())
 
-	// Confirm the ephemeral proxy was closed after the child exited.
 	healthURL := strings.TrimSuffix(proxyBaseURL, "/v1") + "/health"
 	if resp, err := (&http.Client{Timeout: 500 * time.Millisecond}).Get(healthURL); err == nil {
 		_ = resp.Body.Close()
 		t.Fatalf("expected ephemeral proxy at %s to be closed after child exit", healthURL)
 	}
 
-	// --config with standalone discovery must NOT start an ephemeral proxy; it writes upstream/v1 directly.
 	outBuf.Reset()
 	errBuf.Reset()
 	code = runLaunchWithDeps(context.Background(), []string{"codex", "--config", "--json"}, launchDeps{
@@ -147,7 +144,6 @@ func TestLaunchStandaloneDiscoveryAndEphemeralResponsesBridge(t *testing.T) {
 	want(t, det["gateway_url"] == upstream.URL+"/v1" && det["gateway_source"] == "discovered" && det["model"] == "qwen3-8b",
 		"--config standalone details unexpected: %+v", det)
 
-	// Chat-completions client (dima) uses standalone upstream directly without starting a proxy.
 	outBuf.Reset()
 	errBuf.Reset()
 	var dimaPlan clientconnect.LaunchPlan
@@ -186,7 +182,6 @@ func TestDefaultExecClientPropagatesExitCodeAndSignalInterrupt(t *testing.T) {
 	want(t, runErr == nil && code == 17 && outBuf.String() == "ok-env",
 		"non-zero child exit: code=%d err=%v out=%q", code, runErr, outBuf.String())
 
-	// Signal-terminated child maps to exitInterrupted (130).
 	code, runErr = defaultExecClient(context.Background(), clientconnect.LaunchPlan{
 		Binary: shPath,
 		Args:   []string{"-c", "kill -INT $$"},

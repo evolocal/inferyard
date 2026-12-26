@@ -16,8 +16,7 @@ import (
 const (
 	windowsCreateNewProcessGroup = 0x00000200
 	windowsCreateNoWindow        = 0x08000000
-	// WindowsDetachedFlags detaches child processes into their own process group without a console window.
-	WindowsDetachedFlags = windowsCreateNewProcessGroup | windowsCreateNoWindow
+	WindowsDetachedFlags         = windowsCreateNewProcessGroup | windowsCreateNoWindow
 )
 
 var (
@@ -26,7 +25,6 @@ var (
 	ownerUnlock = ownerKernel.NewProc("UnlockFileEx")
 )
 
-// LockFile acquires an exclusive LockFileEx lock on f.
 func LockFile(f *os.File) error {
 	var overlap syscall.Overlapped
 	if result, _, err := ownerLock.Call(f.Fd(), 2, 0, 1, 0, uintptr(unsafe.Pointer(&overlap))); result == 0 {
@@ -35,27 +33,23 @@ func LockFile(f *os.File) error {
 	return nil
 }
 
-// UnlockFile releases the LockFileEx lock on f.
 func UnlockFile(f *os.File) {
 	var overlap syscall.Overlapped
 	ownerUnlock.Call(f.Fd(), 0, 1, 0, uintptr(unsafe.Pointer(&overlap)))
 }
 
-// IsolateProcess configures cmd with hidden window and detached process group creation flags.
 func IsolateProcess(cmd *exec.Cmd) error {
 	InvalidateTableCache()
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: WindowsDetachedFlags}
 	return nil
 }
 
-// ConfigureSubprocessGroup hides the console window and sets a bounded wait delay on cmd.
 func ConfigureSubprocessGroup(cmd *exec.Cmd) {
 	InvalidateTableCache()
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	cmd.WaitDelay = 3 * time.Second
 }
 
-// ConfigureGroup places cmd into a detached console-less Windows process group.
 func ConfigureGroup(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -63,7 +57,6 @@ func ConfigureGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr.CreationFlags |= WindowsDetachedFlags
 }
 
-// ApplyNoWindow suppresses console window flashing for Windows child processes.
 func ApplyNoWindow(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -71,7 +64,6 @@ func ApplyNoWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr.CreationFlags |= windowsCreateNoWindow
 }
 
-// TerminateGroup forcibly stops the Windows process tree rooted at cmd.
 func TerminateGroup(cmd *exec.Cmd, _ int) {
 	if cmd == nil || cmd.Process == nil {
 		return
@@ -84,7 +76,6 @@ func TerminateGroup(cmd *exec.Cmd, _ int) {
 	_ = cmd.Process.Kill()
 }
 
-// tableRaw snapshots running Windows processes using CreateToolhelp32Snapshot.
 func tableRaw() ([]Row, error) {
 	snapshot, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -115,13 +106,10 @@ func tableRaw() ([]Row, error) {
 	return rows, nil
 }
 
-// ReadGroup is unsupported on Windows (process groups are not tracked via POSIX PGIDs).
 func ReadGroup(int64) (int64, error) { return 0, os.ErrInvalid }
 
-// SignalGroup is unsupported on Windows (process groups are not tracked via POSIX PGIDs).
 func SignalGroup(int64, os.Signal) error { return os.ErrInvalid }
 
-// ReadParent resolves the parent PID of pid via a fresh Toolhelp32 process snapshot.
 func ReadParent(pid int64) (int64, error) {
 	if pid <= 0 {
 		return 0, os.ErrInvalid
@@ -141,8 +129,6 @@ func ReadParent(pid int64) (int64, error) {
 	return 0, os.ErrNotExist
 }
 
-// StartTicks returns the process creation FILETIME (100ns ticks) on Windows,
-// or os.ErrNotExist when the process does not exist or has exited.
 func StartTicks(pid int64) (int64, error) {
 	if pid <= 0 || pid > 1<<32-1 {
 		return 0, os.ErrNotExist

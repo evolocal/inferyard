@@ -112,7 +112,6 @@ func applyYAMLProviderBlock(existing []byte, sectionPath []string, providerID, r
 		return []byte(strings.Join(out, "\n") + "\n"), nil
 	}
 
-	// 1. Replace existing delimited block in place (guaranteed idempotent).
 	if beginIdx, endIdx := findYAMLDelimitedRange(lines, beginMarker, endMarker); beginIdx >= 0 && endIdx >= beginIdx {
 		indent := countLeadingSpaces(lines[beginIdx])
 		var out []string
@@ -122,7 +121,6 @@ func applyYAMLProviderBlock(existing []byte, sectionPath []string, providerID, r
 		return finalize(out)
 	}
 
-	// 2. Locate top-level parent key (e.g. llm-pi-ai:).
 	p0Idx := findYAMLKeyLine(lines, 0, len(lines), 0, sectionPath[0])
 	if p0Idx < 0 {
 		rootKind, rootIdx := inspectYAMLRoot(lines)

@@ -424,8 +424,6 @@ func NVIDIAGPUSummary(dev map[string]any, vram *int64) map[string]any {
 	}
 	return out
 }
-// CheckEngineHardwareSupport evaluates engine HardwareSpec requirements (Apple Silicon,
-// minimum macOS version, minimum Apple Silicon generation) against a hardware snapshot map.
 func CheckEngineHardwareSupport(family string, hardware map[string]any) (string, bool) {
 	hwSpec, ok := engine.HardwareOf(family)
 	if !ok {

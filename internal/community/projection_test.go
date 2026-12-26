@@ -94,7 +94,6 @@ func TestProjectRunStudioJSONMetricsCategoriesAndModelBinding(t *testing.T) {
 		t.Fatalf("dry-run preview failed: %+v err=%v", preview, err)
 	}
 
-	// Absent optional metrics serialize as JSON null.
 	bare := filepath.Join(tmp, "run-bare")
 	writeTestSealedRun(t, bare, testSealedRunOpts{complete: true})
 	res, err := SubmitRunDir(context.Background(), bare, ProjectOptions{}, true, nil)
@@ -241,7 +240,6 @@ func TestProjectRunDirDelegatesToBuildStudioReportIncludingCompressedRun(t *test
 	_ = j.Close()
 	runDir := j.Dir()
 
-	// No report/studio.json present -> ProjectRunDir delegates directly to reporting.BuildStudioReport.
 	payload, err := ProjectRunDir(runDir, ProjectOptions{Visibility: "public"})
 	if err != nil {
 		t.Fatalf("ProjectRunDir(BuildStudioReport fallback): %v", err)
@@ -253,7 +251,6 @@ func TestProjectRunDirDelegatesToBuildStudioReportIncludingCompressedRun(t *test
 		t.Fatalf("expected quality counts from BuildStudioReport: passed=%v total=%v", payload.Passed, payload.Total)
 	}
 
-	// Compress top-level JSONL (if not already compressed by Seal) and re-seal manifest preserving layout metadata.
 	if err := evidence.CompressTopLevelJSONL(runDir); err != nil {
 		t.Fatalf("CompressTopLevelJSONL: %v", err)
 	}
@@ -291,7 +288,6 @@ func TestProjectRunDirDelegatesToBuildStudioReportIncludingCompressedRun(t *test
 		t.Fatalf("ProjectRunDir(compressed): %v", err)
 	}
 
-	// Tampering compressed events.jsonl.gz must fail VerifyManifestAndHash.
 	evGZ := filepath.Join(runDir, "events.jsonl.gz")
 	rawGZ, err := os.ReadFile(evGZ)
 	if err != nil {
@@ -312,7 +308,6 @@ func TestQualityRoundingUTF16NotesVisibilityAndHardwareBackfill(t *testing.T) {
 	if err != nil || rp.PassRate == nil || *rp.PassRate != 0.538462 {
 		t.Fatalf("expected 7/13 pass_rate 0.538462, got %v err=%v", rp.PassRate, err)
 	}
-	// Visibility validation never coerces invalid visibility even with TruncateNote=true.
 	if _, _, err := validateVisibilityAndNote(ProjectOptions{Visibility: "private", Note: "hi", TruncateNote: true}); err == nil {
 		t.Fatal("expected invalid visibility rejection")
 	}
@@ -324,7 +319,6 @@ func TestQualityRoundingUTF16NotesVisibilityAndHardwareBackfill(t *testing.T) {
 		t.Fatalf("bad UTF-16 truncation: len=%d valid=%v err=%v", len(utf16.Encode([]rune(trunc.Note))), utf8.ValidString(trunc.Note), err)
 	}
 
-	// Category score sanitization & incomplete omission + extractQuality bounds.
 	num, den, neg, six, zero := int64(7), int64(13), int64(-1), int64(6), int64(0)
 	for _, tc := range [][2]*int64{{&neg, &num}, {&den, &six}, {&num, &zero}} {
 		if p, tot, r := extractQuality(tc[0], tc[1], true); p != nil || tot != nil || r != nil {
@@ -361,7 +355,6 @@ func TestQualityRoundingUTF16NotesVisibilityAndHardwareBackfill(t *testing.T) {
 		t.Fatalf("expected external_extension_not_submittable for ext scorer, got %v", err)
 	}
 
-	// Hardware label integrated chip dedup vs discrete GPU + observations.jsonl backfill.
 	mem64 := int64(64) << 30
 	if got := formatHardwareLabel("Apple M4 Max GPU", "Apple M4 Max", "", &mem64, ""); got != "Apple M4 Max · 64GB" {
 		t.Fatalf("integrated dedup = %q", got)
@@ -406,7 +399,6 @@ func TestWindowsPathsManifestSecurityAndPelicanSVGSelection(t *testing.T) {
 		t.Fatalf("portableStem leading-dot = %q", got)
 	}
 
-	// Manifest security checks: missing, schema != 3, legacy requests.jsonl, traversal, symlink escape.
 	unsealed := filepath.Join(tmp, "unsealed")
 	_ = os.MkdirAll(unsealed, 0o755)
 	if _, err := ProjectRunDir(unsealed, ProjectOptions{}); err == nil || !strings.Contains(err.Error(), "run_not_sealed_missing_manifest") {
@@ -451,7 +443,6 @@ func TestWindowsPathsManifestSecurityAndPelicanSVGSelection(t *testing.T) {
 		}
 	}
 
-	// Pelican SVG failure & selection caps.
 	pelican := filepath.Join(tmp, "run-pelican")
 	writeTestSealedRun(t, pelican, testSealedRunOpts{bundleLabel: "zh-svg-pelican · 1.0.0", complete: true})
 	if _, err := SubmitRunDir(context.Background(), pelican, ProjectOptions{}, true, nil); err == nil || !strings.Contains(err.Error(), "svg_outputs_unavailable") {

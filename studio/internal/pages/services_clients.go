@@ -18,7 +18,7 @@ import (
 type clientConnectState struct {
 	detecting, checked, openFailed, detailOpen bool
 	seq                                        uint64
-	selectedModel, detailModel, detailID       string // selectedModel "" follows current; detailModel mirrors for drawer select
+	selectedModel, detailModel, detailID       string
 	launchingID, restoringID, applyingID       string
 	actionErr, actionErrID                     string
 	statuses                                   []core.ClientStatus
@@ -39,8 +39,10 @@ var clientPhaseBadgeKeys = map[clientconnect.ConnectPhase]string{
 func (c *clientConnectState) busyFor(id string) bool {
 	return sameClientID(c.launchingID, id) || sameClientID(c.applyingID, id) || sameClientID(c.restoringID, id)
 }
-func (c *clientConnectState) anyBusy() bool       { return c.launchingID != "" || c.applyingID != "" || c.restoringID != "" }
-func (c *clientConnectState) clearError()         { c.actionErr, c.actionErrID, c.openFailed = "", "", false }
+func (c *clientConnectState) anyBusy() bool {
+	return c.launchingID != "" || c.applyingID != "" || c.restoringID != ""
+}
+func (c *clientConnectState) clearError()           { c.actionErr, c.actionErrID, c.openFailed = "", "", false }
 func (c *clientConnectState) setError(id, m string) { c.actionErr, c.actionErrID = m, id }
 
 func sameClientID(a, b string) bool {
@@ -48,9 +50,15 @@ func sameClientID(a, b string) bool {
 	return na != "" && na == nb
 }
 
-func isMagpieClient(cs core.ClientStatus) bool      { return clientconnect.NormalizeID(cs.ClientID) == "magpie" }
-func clientDisplayName(cs core.ClientStatus) string { return cmp.Or(trim(cs.DisplayName), trim(cs.ClientID), "—") }
-func gatewayRouteName(r core.GatewayRoute) string   { return cmp.Or(trim(r.DisplayName), trim(r.ModelID)) }
+func isMagpieClient(cs core.ClientStatus) bool {
+	return clientconnect.NormalizeID(cs.ClientID) == "magpie"
+}
+func clientDisplayName(cs core.ClientStatus) string {
+	return cmp.Or(trim(cs.DisplayName), trim(cs.ClientID), "—")
+}
+func gatewayRouteName(r core.GatewayRoute) string {
+	return cmp.Or(trim(r.DisplayName), trim(r.ModelID))
+}
 
 func clientIsConnected(cs core.ClientStatus, routes []core.GatewayRoute) bool {
 	if mst, ok := magpieStatusFromClient(cs); ok {
@@ -159,20 +167,15 @@ func (s *viewState) clientsTabLabel() string {
 	return tr("services.tab.clients")
 }
 
-// anyClientUsesGateway reports whether any detected local client depends on Studio's local gateway.
 func (s *viewState) anyClientUsesGateway() bool {
 	return slices.ContainsFunc(s.clients.statuses, func(cs core.ClientStatus) bool { return cs.UsesGateway })
 }
 
-// setGatewayStatus is the one way a refresh replaces the gateway state, so a switch is
-// noticed whichever refresh sees it first.
 func (s *viewState) setGatewayStatus(next core.GatewayStatus) {
 	s.noteCurrentModelSwitch(s.gatewayStatus, next)
 	s.gatewayStatus = next
 }
 
-// noteCurrentModelSwitch tells the user when "current" moved to another model on its
-// own, as a newly started model takes it over while the former one still runs.
 func (s *viewState) noteCurrentModelSwitch(prev, next core.GatewayStatus) {
 	was, now := prev.CurrentTarget, next.CurrentTarget
 	if was == nil || now == nil || was.TargetKey == now.TargetKey || !gatewayHasRoute(next, was.TargetKey) {
@@ -203,7 +206,6 @@ func (s *viewState) detailClientStatus() (core.ClientStatus, bool) {
 	return core.ClientStatus{}, false
 }
 
-// startClientsConnect jumps straight to the Clients tab inside Services and refreshes detection.
 func (s *viewState) startClientsConnect() {
 	s.serviceUsage.open = false
 	s.clients.clearError()
@@ -242,7 +244,6 @@ func (s *viewState) probeClientsStatus(force bool) {
 	})
 }
 
-// refreshVisibleClientsStatus re-checks quietly when client connection state is on screen.
 func (s *viewState) refreshVisibleClientsStatus() {
 	visible := s.selected == "services" || s.serviceUsage.open || s.clients.detailOpen
 	if visible && !s.isHeadlessView() && (s.service != nil || s.detectClientsFn != nil) {
@@ -253,8 +254,6 @@ func (s *viewState) refreshVisibleClientsStatus() {
 	}
 }
 
-// refreshClientsOnFocus also makes the first check on any page so gateway notices work
-// without opening Services or Clients first.
 func (s *viewState) refreshClientsOnFocus() {
 	if !s.clients.checked && (s.service != nil || s.detectClientsFn != nil) {
 		s.probeClientsStatus(false)
@@ -339,11 +338,17 @@ func (s *viewState) configureClientFromUI(cs core.ClientStatus) {
 	var op func(context.Context) *core.ApiError
 	switch {
 	case s.applyClientWithModelFn != nil:
-		op = func(ctx context.Context) *core.ApiError { _, err := s.applyClientWithModelFn(ctx, cs.ClientID, model); return err }
+		op = func(ctx context.Context) *core.ApiError {
+			_, err := s.applyClientWithModelFn(ctx, cs.ClientID, model)
+			return err
+		}
 	case s.applyClientFn != nil:
 		op = func(ctx context.Context) *core.ApiError { _, err := s.applyClientFn(ctx, cs.ClientID); return err }
 	case s.service != nil:
-		op = func(ctx context.Context) *core.ApiError { _, err := s.service.ApplyClientConnectWithModel(ctx, cs.ClientID, model); return err }
+		op = func(ctx context.Context) *core.ApiError {
+			_, err := s.service.ApplyClientConnectWithModel(ctx, cs.ClientID, model)
+			return err
+		}
 	default:
 		return
 	}

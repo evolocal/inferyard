@@ -851,7 +851,6 @@ func TestSealWorkspaceRunNilKeepsRunUnsealedForBackfillRepair(t *testing.T) {
 		got.StopReason == "evidence_reconstruction_failed" && got.ModelName == "m1" && got.EngineName == "local_openai_v1",
 		"expected unsealed incomplete run preserving begin metadata: %+v", got)
 
-	// Subsequent BackfillTrialToStore must repair and seal the run cleanly.
 	completeTD := &analysis.TrialData{
 		Root:           j.Dir(),
 		ManifestSealed: true,

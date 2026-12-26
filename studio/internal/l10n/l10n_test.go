@@ -47,7 +47,6 @@ func TestCatalogInitIsLazyAndLoadsRequestedLocaleOnly(t *testing.T) {
 	if got := storeZh.loadedLanguages(); !reflect.DeepEqual(got, []string{LanguageZhHans}) {
 		t.Fatalf("requesting existing zh-Hans key should not parse en: loaded=%v", got)
 	}
-	// Missing key in zh-Hans falls back to en lazily.
 	if _, _, found := storeZh.lookupTemplate(LanguageZhHans, "nonexistent.key.for.fallback"); found {
 		t.Fatal("expected unknown key to return ok=false")
 	}
@@ -55,7 +54,6 @@ func TestCatalogInitIsLazyAndLoadsRequestedLocaleOnly(t *testing.T) {
 		t.Fatalf("missing key in zh-Hans should lazily load en fallback: loaded=%v", got)
 	}
 
-	// Concurrent reads across locales must be race-free.
 	storeRace := newCatalogStore(localeFiles)
 	done := make(chan struct{}, 8)
 	for i := 0; i < 8; i++ {

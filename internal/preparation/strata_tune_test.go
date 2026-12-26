@@ -64,11 +64,9 @@ func TestApplyStrataTuneOverlayDeterministicMergeAndRemoval(t *testing.T) {
 	if prov["source"] != "strata_auto" || prov["answer_class"] != "placement" || prov["gain_pct"] != 18.4 {
 		t.Fatalf("unexpected provenance: %+v", prov)
 	}
-	// Verify canonicaljson digest compatibility.
 	if _, err := canonicaljson.Digest(got, true); err != nil {
 		t.Fatalf("canonicaljson.Digest failed: %v", err)
 	}
-	// Verify secret rejection.
 	if _, err := ApplyStrataTuneOverlay(base, tuning.StrataTuneOverlay{Env: map[string]string{"HF_TOKEN": "hf_secret"}}); err == nil {
 		t.Fatal("expected secret env to be rejected")
 	}
@@ -221,7 +219,6 @@ func TestStrataProvenanceBaseAndChosenDecodeSpeedRoundTrip(t *testing.T) {
 		t.Fatalf("ExtractStrataLaunchArtifacts lost decode speeds: %+v", parsed)
 	}
 
-	// Compatible fallback reading base_tps / tuned_tps keys.
 	compat := parseStrataProvenance(map[string]any{
 		"source":    "strata_auto",
 		"base_tps":  51.5,
@@ -232,10 +229,9 @@ func TestStrataProvenanceBaseAndChosenDecodeSpeedRoundTrip(t *testing.T) {
 		t.Fatalf("parseStrataProvenance base_tps/tuned_tps compat failed: %+v", compat)
 	}
 
-	// Out-of-range / zero speeds are omitted cleanly while preserving legacy fields.
 	bad := parseStrataProvenance(map[string]any{
-		"source":            "strata_auto",
-		"base_decode_tok_s": 0.0,
+		"source":              "strata_auto",
+		"base_decode_tok_s":   0.0,
 		"chosen_decode_tok_s": 100001.0,
 	})
 	if bad == nil || bad.BaseDecodeTokS != nil || bad.ChosenDecodeTokS != nil {

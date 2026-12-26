@@ -13,16 +13,13 @@ import (
 	"inferyard/internal/redaction"
 )
 
-// SupportedMCPVersions lists MCP protocol versions supported by `inferyard mcp`.
 var SupportedMCPVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
-// MCPServer implements InferYard's newline-delimited JSON-RPC 2.0 stdio MCP server.
 type MCPServer struct {
 	Version string
 	Tools   *MCPTools
 }
 
-// NewMCPServer creates an MCPServer advertising version and exposing the 4 matrix tools.
 func NewMCPServer(version string) *MCPServer {
 	if version == "" {
 		version = DefaultVersion
@@ -30,7 +27,6 @@ func NewMCPServer(version string) *MCPServer {
 	return &MCPServer{Version: version, Tools: NewMCPTools(version)}
 }
 
-// Serve runs the newline-delimited JSON-RPC 2.0 loop over stdin/stdout until EOF.
 func (s *MCPServer) Serve(stdin io.Reader, stdout io.Writer) error {
 	if s.Version == "" {
 		s.Version = DefaultVersion
@@ -97,7 +93,6 @@ func (s *MCPServer) dispatch(msg any) map[string]any {
 	return s.Handle(obj)
 }
 
-// Handle processes a single JSON-RPC 2.0 request object, returning nil for notifications.
 func (s *MCPServer) Handle(message map[string]any) map[string]any {
 	reqID, hasID := message["id"]
 	if !hasID || reqID == nil {

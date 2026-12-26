@@ -71,8 +71,6 @@ var (
 	upsertOwnerSQL = buildUpsertSQL("service_owners", []string{"service_id", "is_primary", "owner_json", "updated_at"}, []string{"service_id"}, nil, "")
 )
 
-// --- Exclusivity ---
-
 func (w *WorkspaceDB) UpsertExclusivity(ctx context.Context, rec ExclusivityRecord) error {
 	return w.execWrite(ctx, upsertExclSQL, rec.Kind, rec.TargetID, rec.Status, rec.DetailsJSON, defStr(rec.UpdatedAt, nowUTC()))
 }
@@ -135,8 +133,6 @@ func (w *WorkspaceDB) GetExclusivityStatuses(ctx context.Context, kind string, i
 	}
 	return out, rows.Err()
 }
-
-// --- Sweeps & Tuning Ledger ---
 
 func (w *WorkspaceDB) SaveSweep(ctx context.Context, hdr SweepRow, items []SweepItemRow) error {
 	if err := w.checkOpen(); err != nil {
@@ -277,8 +273,6 @@ func (w *WorkspaceDB) ListTuningLedgerRows(ctx context.Context, budget Budget) (
 		})
 }
 
-// --- Matrix ---
-
 func (w *WorkspaceDB) UpsertMatrixRun(ctx context.Context, row MatrixRunRow) error {
 	return w.UpsertMatrixRunWithTrials(ctx, row, nil)
 }
@@ -346,8 +340,6 @@ func (w *WorkspaceDB) ListMatrixTrials(ctx context.Context, matrixID string) ([]
 		}, matrixID)
 }
 
-// --- Agent Bench Tasks ---
-
 func (w *WorkspaceDB) UpsertAgentBenchTask(ctx context.Context, rec AgentBenchTaskRow) error {
 	return w.execWrite(ctx, upsertAgentSQL, rec.TaskID, rec.State, rec.Stage, rec.AgentID, rec.ScenarioID, rec.ContextTier, rec.RunPath, rec.CreatedAt, defStr(rec.UpdatedAt, nowUTC()), rec.TaskJSON, rec.ResultJSON)
 }
@@ -392,8 +384,6 @@ func (w *WorkspaceDB) ListAgentBenchTasks(ctx context.Context, budget Budget) ([
 			return r, int64(len(r.TaskJSON) + 128), err
 		})
 }
-
-// --- Service Owners ---
 
 func (w *WorkspaceDB) UpsertServiceOwner(ctx context.Context, row ServiceOwnerRow) error {
 	return w.execWrite(ctx, upsertOwnerSQL, row.ServiceID, boolToInt(row.IsPrimary), row.OwnerJSON, defStr(row.UpdatedAt, nowUTC()))

@@ -6,7 +6,7 @@ const (
 	RecommendationDefinition  = "model-catalog-recommendation.v1"
 	GiB                       = int64(1 << 30)
 	VRAMTolerance             = int64(512 * 1024 * 1024)
-	HybridPCExtraRAMTolerance = int64(3 << 29) // 1.5 GiB
+	HybridPCExtraRAMTolerance = int64(3 << 29)
 	MinNVIDIAComputeMajor     = 7
 	MinNVIDIAComputeMinor     = 5
 	MinMacOSMetalMajor        = 15
@@ -237,30 +237,30 @@ type RecommendedVariant struct {
 	profileEstimatedMem int64
 	measurements        []RawEvidence
 	device              string
-	ReferenceOnly      bool           `json:"reference_only,omitempty"`
-	ID                 string         `json:"id"`
-	Title              LocalizedText  `json:"title"`
-	Summary            LocalizedText  `json:"summary"`
-	Note               *LocalizedText `json:"note"`
-	Format             string         `json:"format"`
-	Quantization       string         `json:"quantization"`
-	Publisher          string         `json:"publisher"`
-	Platform           string         `json:"platform"`
-	DownloadBytes      int64          `json:"download_bytes"`
-	SHA256             string         `json:"sha256"`
-	Engine             string         `json:"engine"`
-	RecommendedContext int64          `json:"recommended_context"`
-	RecommendedArgs    []string       `json:"recommended_args"`
-	QualityRank        int            `json:"quality_rank"`
-	CurationTier       string         `json:"curation_tier"`
-	URL                string         `json:"url"`
-	MirrorLabel        string         `json:"mirror_label"`
-	MirrorURL          string         `json:"mirror_url"`
-	HomepageURL        string         `json:"homepage_url"`
-	PolystrataFamily   string         `json:"polystrata_family"`
-	PolystrataModel    string         `json:"polystrata_model"`
-	Fit                FitResult      `json:"fit"`
-	Evidence           *RawEvidence   `json:"evidence"`
+	ReferenceOnly       bool           `json:"reference_only,omitempty"`
+	ID                  string         `json:"id"`
+	Title               LocalizedText  `json:"title"`
+	Summary             LocalizedText  `json:"summary"`
+	Note                *LocalizedText `json:"note"`
+	Format              string         `json:"format"`
+	Quantization        string         `json:"quantization"`
+	Publisher           string         `json:"publisher"`
+	Platform            string         `json:"platform"`
+	DownloadBytes       int64          `json:"download_bytes"`
+	SHA256              string         `json:"sha256"`
+	Engine              string         `json:"engine"`
+	RecommendedContext  int64          `json:"recommended_context"`
+	RecommendedArgs     []string       `json:"recommended_args"`
+	QualityRank         int            `json:"quality_rank"`
+	CurationTier        string         `json:"curation_tier"`
+	URL                 string         `json:"url"`
+	MirrorLabel         string         `json:"mirror_label"`
+	MirrorURL           string         `json:"mirror_url"`
+	HomepageURL         string         `json:"homepage_url"`
+	PolystrataFamily    string         `json:"polystrata_family"`
+	PolystrataModel     string         `json:"polystrata_model"`
+	Fit                 FitResult      `json:"fit"`
+	Evidence            *RawEvidence   `json:"evidence"`
 }
 type RecommendedModel struct {
 	baseGroup    string

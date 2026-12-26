@@ -10,7 +10,6 @@ import (
 	"inferyard/internal/hostlock"
 )
 
-// OutputLock represents an exclusive OS lock held on <out>/.matrix.lock.
 type OutputLock struct {
 	lock *hostlock.Lock
 }
@@ -32,7 +31,6 @@ func outputLockStatePath(lockPath string) (string, error) {
 	return filepath.Join(dir, hex.EncodeToString(sum[:12])+".state.json"), nil
 }
 
-// AcquireOutputLock takes an exclusive OS lock on <outDir>/.matrix.lock, waiting up to wait.
 func AcquireOutputLock(outDir string, wait time.Duration) (*OutputLock, error) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return nil, err
@@ -58,7 +56,6 @@ func AcquireOutputLock(outDir string, wait time.Duration) (*OutputLock, error) {
 	}
 }
 
-// Release unlocks and closes the output lock descriptor.
 func (l *OutputLock) Release() error {
 	if l == nil || l.lock == nil {
 		return nil
@@ -68,7 +65,6 @@ func (l *OutputLock) Release() error {
 	return lock.Release()
 }
 
-// OutputRunning reports whether a live `matrix run` holds <outDir>/.matrix.lock without creating outDir.
 func OutputRunning(outDir string) bool {
 	lockPath := filepath.Join(resolveLockDir(outDir), OutputLockFile)
 	info, err := os.Stat(lockPath)

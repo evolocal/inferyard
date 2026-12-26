@@ -52,7 +52,6 @@ func synthLocalTrial(runID, trialID, family, modelKind, modelPath string, pid, t
 }
 
 func TestCompareTrialsAndPairedEngineBlocks(t *testing.T) {
-	// Sealed fixture comparison (auto/side-by-side + unsupported mode).
 	leftTD, err := ReadTrial(filepath.Join("..", "reporting", "testdata", "sealed_run"), ReadTrialOptions{})
 	if err != nil {
 		t.Fatalf("ReadTrial left: %v", err)
@@ -69,7 +68,6 @@ func TestCompareTrialsAndPairedEngineBlocks(t *testing.T) {
 		t.Fatal("expected unsupported_comparison_mode error")
 	}
 
-	// 6 interleaved blocks (3 pairs) mlx-lm vs omlx -> eligible with clear verdict.
 	zero := int64(0)
 	var blocks []*TrialData
 	for i := range 6 {
@@ -88,7 +86,6 @@ func TestCompareTrialsAndPairedEngineBlocks(t *testing.T) {
 		t.Fatalf("unexpected verdicts: %#v", verdicts)
 	}
 
-	// Non-interleaved + reused service PID triggers blockers.
 	blocks[1].Identity = blocks[0].Identity
 	blocked, err := ComparePairedBlocks(blocks)
 	if err != nil || blocked["eligible"] != false || !slices.Contains(blocked["blockers"].([]string), "block_service_not_replaced") {
@@ -133,7 +130,6 @@ func TestComparisonPlanSlotsRunSetAndHistoryStop(t *testing.T) {
 	if eval["eligible"] != true || len(asMapSlice(eval["diagnostics"])) != 0 {
 		t.Fatalf("expected eligible comparison: %#v", eval["diagnostics"])
 	}
-	// Broken handoff + cancelled run triggers history_stop and diagnostics.
 	runs[1]["service_binding"] = map[string]any{"previous_run_id": "wrong-run"}
 	asMap(runs[2]["summary"])["stop_reason"] = "user_cancelled"
 	badEval := EvaluateEngineComparison(plan, runs, "plan.json", false, nil)
@@ -143,7 +139,6 @@ func TestComparisonPlanSlotsRunSetAndHistoryStop(t *testing.T) {
 }
 
 func TestAnalyzeTuningComparison(t *testing.T) {
-	// Use real sealed_run (side A) and sealed_run_b (side B) copied into 4 distinct block dirs.
 	dirA := filepath.Join("..", "reporting", "testdata", "sealed_run")
 	dirB := filepath.Join("..", "reporting", "testdata", "sealed_run_b")
 	tdA, err := ReadTrial(dirA, ReadTrialOptions{})
@@ -166,15 +161,12 @@ func TestAnalyzeTuningComparison(t *testing.T) {
 			{Block: 4, Side: "a", WorkloadID: "block-04-a", ConfigSHA256: shaA, BundleSHA256: bndSHA},
 		},
 	}
-	// Duplicate dir rejected cleanly.
 	if _, err := AnalyzeTuningComparison(frozen, []string{dirA, dirB, dirB, dirA}, TuningCompareOptions{}); err == nil {
 		t.Fatal("expected duplicate_tuning_block error")
 	}
-	// Wrong slot count rejected cleanly.
 	if _, err := AnalyzeTuningComparison(frozen, []string{dirA, dirB}, TuningCompareOptions{}); err == nil {
 		t.Fatal("expected slot count mismatch error")
 	}
-	// Exercise single-slot extraction + ToMap serialization & verdict constants.
 	blkA, err := extractTuningBlock(frozen.Slots[0], tdA.Config, dirA, tdA)
 	blkB, err := extractTuningBlock(frozen.Slots[1], tdB.Config, dirB, tdB)
 	if err != nil || blkA == nil || blkB == nil || blkA.summary.ConfigMatch != "exact_sha256" {

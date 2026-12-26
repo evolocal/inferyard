@@ -133,7 +133,6 @@ func runLaunchList(ctx context.Context, opts launchOptions, deps launchDeps) int
 	if err != nil && errors.Is(err, context.Canceled) {
 		return emitLaunchCancelled(deps, opts.JSON)
 	}
-	// --list always degrades gracefully when no local gateway is running.
 	if err != nil {
 		resolved.Info.Running = false
 		if strings.TrimSpace(resolved.Info.Error) == "" {

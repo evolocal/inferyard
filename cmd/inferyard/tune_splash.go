@@ -6,7 +6,6 @@ import (
 	"inferyard/internal/tuning"
 )
 
-// Test-injectable hooks preserved for Splash CLI unit tests.
 var (
 	splashTunePlanFn = tuning.PlanSplashTune
 	splashTuneRunFn  = tuning.RunSplashTune

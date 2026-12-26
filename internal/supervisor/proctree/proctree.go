@@ -1,6 +1,3 @@
-// Package proctree provides cross-platform OS process identity, liveness,
-// parent/group tree discovery, subprocess isolation, file locking, and safe
-// environment filtering primitives with zero dependency on core.Service.
 package proctree
 
 import (
@@ -15,7 +12,6 @@ import (
 	"strings"
 )
 
-// ContextErr returns ctx.Err() safely when ctx may be nil.
 func ContextErr(ctx context.Context) error {
 	if ctx == nil {
 		return nil
@@ -23,20 +19,17 @@ func ContextErr(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// Identity uniquely identifies an OS process instance by PID and monotonic start ticks.
 type Identity struct {
 	PID        int64 `json:"pid"`
 	StartTicks int64 `json:"start_ticks"`
 }
 
-// Row represents one process entry from the OS process table.
 type Row struct {
 	PID    int64
 	Parent int64
 	Group  int64
 }
 
-// BoundedOutput caps buffered subprocess output at 4 MiB.
 type BoundedOutput struct{ bytes.Buffer }
 
 func (b *BoundedOutput) Write(p []byte) (int, error) {
@@ -55,7 +48,6 @@ var (
 	urlAuthorityPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://([^\s/?#"]+)`)
 )
 
-// HasEmbeddedURLCredentials reports whether value contains a URL authority with embedded userinfo ("@").
 func HasEmbeddedURLCredentials(value string) bool {
 	for _, match := range urlAuthorityPattern.FindAllStringSubmatch(value, -1) {
 		if len(match) > 1 && strings.Contains(match[1], "@") {
@@ -65,13 +57,11 @@ func HasEmbeddedURLCredentials(value string) bool {
 	return false
 }
 
-// IsBlockedEnv reports whether an environment key/value pair must be stripped before spawning an engine process.
 func IsBlockedEnv(key, value string) bool {
 	upper := strings.ToUpper(key)
 	return blockedLoaderEnv[upper] || (secretEnvPattern.MatchString(upper) && strings.TrimSpace(value) != "") || HasEmbeddedURLCredentials(value)
 }
 
-// UniquePositivePIDs filters pids to positive values and removes duplicates while preserving order.
 func UniquePositivePIDs(pids []int) []int {
 	if len(pids) == 0 {
 		return nil
@@ -87,7 +77,6 @@ func UniquePositivePIDs(pids []int) []int {
 	return out
 }
 
-// SignalPID sends sig to pid using OS-appropriate termination semantics.
 func SignalPID(pid int64, sig os.Signal) error {
 	if pid <= 0 || pid > math.MaxInt32 {
 		return os.ErrInvalid
@@ -103,8 +92,6 @@ func SignalPID(pid int64, sig os.Signal) error {
 	return process.Signal(sig)
 }
 
-// Ops bundles process-inspection primitives with optional test overrides.
-// Any nil field falls back to the package's native OS implementation.
 type Ops struct {
 	Table      func() ([]Row, error)
 	ReadParent func(int64) (int64, error)
@@ -112,8 +99,6 @@ type Ops struct {
 	ReadTicks  func(int64) (int64, error)
 }
 
-// FreshOps returns Ops backed by TableFresh so callers on termination and
-// ownership-verification paths never observe a stale cached process table.
 func FreshOps() Ops {
 	return Ops{Table: TableFresh}
 }
@@ -146,7 +131,6 @@ func (o Ops) group(pid int64) (int64, error) {
 	return ReadGroup(pid)
 }
 
-// SameProcess reports whether p is currently alive with the exact recorded start ticks.
 func (o Ops) SameProcess(p Identity) (bool, error) {
 	ticks, err := o.ticks(p.PID)
 	if errors.Is(err, os.ErrNotExist) {
@@ -158,7 +142,6 @@ func (o Ops) SameProcess(p Identity) (bool, error) {
 	return ticks == p.StartTicks, nil
 }
 
-// ConfirmParent verifies that child's current parent is parent.PID and both identities still match.
 func (o Ops) ConfirmParent(child, parent Identity) error {
 	actualParent, err := o.parent(child.PID)
 	if err != nil {
@@ -179,7 +162,6 @@ func (o Ops) ConfirmParent(child, parent Identity) error {
 	return nil
 }
 
-// ConfirmGroup verifies that p currently belongs to process group group and its identity still matches.
 func (o Ops) ConfirmGroup(p Identity, group int64) error {
 	actual, err := o.group(p.PID)
 	if err != nil {
@@ -198,8 +180,6 @@ func (o Ops) ConfirmGroup(p Identity, group int64) error {
 	return nil
 }
 
-// DiscoverWorkers refreshes the verified live worker set for a local engine process tree
-// rooted at root (with optional POSIX processGroup) against the current OS process table.
 func (o Ops) DiscoverWorkers(root Identity, processGroup int64, prevWorkers []Identity, allowExitedRootGroup bool) ([]Identity, error) {
 	if root.StartTicks <= 0 {
 		return nil, os.ErrInvalid

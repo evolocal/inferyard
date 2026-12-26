@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-// Local gateway discovery defaults matching InferYard Studio's loopback gateway.
 const (
 	DefaultGatewayPort  = 11435
 	MaxGatewayPort      = 11445
@@ -25,7 +24,7 @@ const (
 const (
 	gatewayScanPortTimeout     = 300 * time.Millisecond
 	gatewayExplicitProbeTimout = 2 * time.Second
-	gatewayProbeMaxBodyBytes   = 1 << 20 // 1 MiB
+	gatewayProbeMaxBodyBytes   = 1 << 20
 )
 
 type gatewayProbeOptions struct {
@@ -59,8 +58,6 @@ func newLoopbackHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// ProbeLocalGateway discovers InferYard's running local gateway or probes an explicit URL.
-// All HTTP probes use a loopback-safe client with Proxy disabled.
 func ProbeLocalGateway(ctx context.Context, explicitURL string) (GatewayInfo, error) {
 	return probeLocalGatewayWithOptions(ctx, explicitURL, gatewayProbeOptions{})
 }

@@ -17,7 +17,6 @@ import (
 func TestWorkspaceDBLegacyMigrationsV1ToV4(t *testing.T) {
 	ctx := context.Background()
 
-	// Seed a genuine minimal v1 workspace.db (including legacy diagnostics table and user sweep/model rows).
 	wsV1 := t.TempDir()
 	raw, err := Open(filepath.Join(wsV1, WorkspaceDBFileName), OpenOptions{RootDir: wsV1})
 	if err != nil {
@@ -141,7 +140,6 @@ func TestWorkspaceDBCRUDClearArtifactsAndBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Service owner CAS replace & delete.
 	if ok, err := wdb.CompareAndReplaceServiceOwner(ctx, "svc-a", func(string) bool { return false }, ServiceOwnerRow{ServiceID: "svc-a", OwnerJSON: `{}`}); err != nil || ok {
 		t.Fatalf("CAS replace mismatch = (%v, %v)", ok, err)
 	}
@@ -149,7 +147,6 @@ func TestWorkspaceDBCRUDClearArtifactsAndBudget(t *testing.T) {
 		t.Fatalf("CAS replace match = (%v, %v)", ok, err)
 	}
 
-	// ClearArtifacts wipes transient rows while preserving assets & service_owners.
 	if err := wdb.ClearArtifacts(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +173,6 @@ func TestWorkspaceDBCRUDClearArtifactsAndBudget(t *testing.T) {
 	}
 	_ = wdb.Close()
 
-	// Matrix DB standalone via OpenWorkspaceDBAt.
 	mxDir := t.TempDir()
 	mxDB, err := OpenWorkspaceDBAt(filepath.Join(mxDir, ".node-state", "matrix.db"), OpenOptions{RootDir: mxDir, AllowDeleteFallback: true})
 	if err != nil {
@@ -207,7 +203,6 @@ func TestBundleDedupAndReportSweepSnapshotReads(t *testing.T) {
 	}
 	defer func() { _ = wdb.Close() }()
 
-	// Bundle validation, SHA dedup, and UpdatedAt preservation.
 	payload := []byte(`{"bundle_id":"b1","cases":[]}`)
 	sum := sha256.Sum256(payload)
 	wantSHA := hex.EncodeToString(sum[:])
@@ -231,7 +226,6 @@ func TestBundleDedupAndReportSweepSnapshotReads(t *testing.T) {
 		t.Fatalf("GetBundle mismatch: ok=%v got=%+v err=%v", ok, got, err)
 	}
 
-	// Report RunCount validation, stale payload clearing, and concurrent read snapshot consistency.
 	if err := wdb.UpsertReport(ctx, ReportRecord{ReportID: "bad", RunCount: 2, RunIDs: []string{"r1"}}); err == nil {
 		t.Fatal("expected error for RunCount mismatch")
 	}

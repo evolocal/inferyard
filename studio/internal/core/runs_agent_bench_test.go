@@ -129,7 +129,7 @@ func sampleReadableAgentResult(runID string, tier int64) inferyard.AgentInteract
 			},
 			PrimaryTurns: 6, TotalToolCalls: 11, ValidToolCallRate: ptr(1.0),
 			CompletionStatus: agentbench.CompletionStatusCompleted,
-			WallTimeS: ptr(120.0), ModelTimeS: ptr(110.0), AgentOverheadS: ptr(10.0),
+			WallTimeS:        ptr(120.0), ModelTimeS: ptr(110.0), AgentOverheadS: ptr(10.0),
 		},
 		TurnsSummary: &agentbench.TurnsSummary{TotalRequests: 6, PrimaryTurns: 6},
 		Verification: &agentbench.VerificationResult{
@@ -148,7 +148,6 @@ func TestAgentBenchValidationPersistenceAndHistory(t *testing.T) {
 	ws := initTestWorkspace(t)
 	s := newTestService(t, ws)
 
-	// Request normalization & validation.
 	norm, apiErr := normalizeAgentBenchRequest(StartAgentBenchRequest{Model: "m1", Engine: "mlx-lm", AgentID: "dima"})
 	if apiErr != nil || norm.Context != inferyard.DefaultAgentInteractionTier || norm.Scenario != agentbench.DefaultScenarioID || norm.ReasoningMode != "off" || norm.Repeats != 1 {
 		t.Fatalf("normalizeAgentBenchRequest defaults mismatch: %+v err=%+v", norm, apiErr)
@@ -172,7 +171,6 @@ func TestAgentBenchValidationPersistenceAndHistory(t *testing.T) {
 		t.Fatalf("expected invalid_repeats for repeats=-1, got %+v", err)
 	}
 
-	// Driver detection hook.
 	t.Cleanup(SetTestDetectAgentDrivers(func(context.Context) []agentbench.DriverInfo {
 		return []agentbench.DriverInfo{
 			{ID: "dima", DisplayName: "Dima", Available: true, Version: "0.14.2"},
@@ -184,7 +182,6 @@ func TestAgentBenchValidationPersistenceAndHistory(t *testing.T) {
 		t.Fatalf("DetectAgentDrivers mismatch: %+v", drvs)
 	}
 
-	// Seed SQLite task AND a disk task under logs/agent-bench-tasks/*.json.
 	dbTask := RunTask{
 		TaskId: "db-agent-1", Kind: "agent_bench", State: "done", CreatedAt: "2026-12-25T01:02:00Z",
 		AgentBench: &AgentBenchTask{
@@ -203,7 +200,6 @@ func TestAgentBenchValidationPersistenceAndHistory(t *testing.T) {
 	}}
 	rawDisk, _ := json.Marshal(diskTask)
 	mustWriteFile(t, filepath.Join(ws, "logs", "agent-bench-tasks", "disk-agent-2.json"), rawDisk, 0o600)
-	// Sidecar *.result.json files in logs/agent-bench-tasks must be ignored as task records.
 	rawSidecar, _ := json.Marshal(sampleReadableAgentResult("disk-agent-2", agentbench.Tier128K))
 	mustWriteFile(t, filepath.Join(ws, "logs", "agent-bench-tasks", "disk-agent-2.result.json"), rawSidecar, 0o600)
 
@@ -212,7 +208,6 @@ func TestAgentBenchValidationPersistenceAndHistory(t *testing.T) {
 		t.Fatalf("AgentBenchHistory mismatch: %+v err=%+v", hist, apiErr)
 	}
 
-	// Save & load persisted AgentInteractionResult from workspace.db.
 	res := sampleReadableAgentResult("db-agent-1", agentbench.Tier200K)
 	must(t, s.saveAgentBenchResultDB(ws, "db-agent-1", res))
 	loaded, readErr := s.ReadAgentBench(context.Background(), "db-agent-1")
@@ -220,7 +215,6 @@ func TestAgentBenchValidationPersistenceAndHistory(t *testing.T) {
 		t.Fatalf("ReadAgentBench mismatch: res=%+v err=%+v", loaded, readErr)
 	}
 
-	// Engine display normalization must never surface "unknown".
 	for _, tc := range []struct {
 		adapter, release, want string
 	}{
@@ -238,7 +232,6 @@ func TestAgentBenchValidationPersistenceAndHistory(t *testing.T) {
 		}
 	}
 
-	// Auto-discovery of sealed agent-interaction run on disk with Release="unknown".
 	sealedDir := filepath.Join(ws, "results", "agent-bench-discovered")
 	mustWriteFile(t, filepath.Join(sealedDir, "manifest.json"), []byte(`{"kind":"`+agentbench.ManifestKind+`","sealed":true}`), 0o600)
 	t.Cleanup(SetTestAnalyzeAgentBench(func(dir string) (*agentbench.Result, error) {

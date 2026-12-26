@@ -98,7 +98,6 @@ func TestPythonVenvDiscoveryAndManagedVenv(t *testing.T) {
 	verMap := map[string]*[2]int{py311: {3, 11}, py312: {3, 12}, py315: {3, 15}}
 	probe := func(p string) (*[2]int, bool) { return verMap[p], verMap[p] != nil }
 
-	// Prefers 3.12 over 3.11; falls back to 3.11 when 3.12 lacks venv
 	creator, blockers := resolvePolystrataVenvCreator(context.Background(), psPythonOpts{
 		system: "Linux", env: map[string]string{"PATH": binDir},
 		venvCheck: func(p string) bool { return p == py311 }, versionProbe: probe,
@@ -106,14 +105,12 @@ func TestPythonVenvDiscoveryAndManagedVenv(t *testing.T) {
 	if len(blockers) != 0 || creator == nil || creator.executable != py311 {
 		t.Fatalf("creator=%+v blockers=%v", creator, blockers)
 	}
-	// Unsupported explicit python 3.15 rejected
 	if c, b := resolvePolystrataVenvCreator(context.Background(), psPythonOpts{
 		system: "Linux", venvPython: py315, env: map[string]string{"PATH": binDir},
 		venvCheck: func(string) bool { return true }, versionProbe: probe,
 	}); c != nil || len(b) == 0 || b[0]["code"] != "polystrata_python_unsupported" {
 		t.Fatalf("expected unsupported 3.15 blocker, got c=%v b=%v", c, b)
 	}
-	// uv on PATH wins over python discovery
 	uvPath := writeFakeScript(t, filepath.Join(binDir, "uv"), "#!/bin/sh\necho 'uv 0.5.0'\n")
 	if c, b := resolvePolystrataVenvCreator(context.Background(), psPythonOpts{
 		system: "Linux", env: map[string]string{"PATH": binDir},
@@ -121,7 +118,6 @@ func TestPythonVenvDiscoveryAndManagedVenv(t *testing.T) {
 		t.Fatalf("expected uv priority, got c=%+v b=%v", c, b)
 	}
 
-	// PrepareManagedVenv: fresh install, companion dedup, receipt, upgrade preserving installed_at, rollback on failure
 	argsLog := filepath.Join(dir, "uv.log")
 	fakeUV := writeFakeScript(t, filepath.Join(dir, "fake-uv"), `#!/bin/sh
 echo "$@" >> "`+argsLog+`"
@@ -165,7 +161,6 @@ fi
 	if rcpt1 == nil || rcpt1["installed_at"] == "" {
 		t.Fatalf("missing initial receipt: %v", rcpt1)
 	}
-	// Upgrade preserves installed_at
 	if _, err := PrepareManagedVenv(context.Background(), ManagedVenvOptions{
 		OutDir: out, Family: "mlx-lm", UVPath: fakeUV, Upgrade: true, Packages: []string{"mlx-lm==0.32.2", "tiktoken"},
 	}); err != nil {
@@ -174,7 +169,6 @@ fi
 	if rcpt2 := ReadManagedEngineReceipt(out); rcpt2 == nil || rcpt2["installed_at"] != rcpt1["installed_at"] {
 		t.Fatalf("upgrade did not preserve installed_at: %v vs %v", rcpt2, rcpt1)
 	}
-	// Failure cleans up freshly created target directory
 	failOut := filepath.Join(dir, "fail-engine")
 	if _, err := PrepareManagedVenv(context.Background(), ManagedVenvOptions{
 		OutDir: failOut, Family: "mlx-lm", UVPath: fakeUV, Packages: []string{"failpkg"},
@@ -333,7 +327,6 @@ func TestPolystrataAndStrataEndToEnd(t *testing.T) {
 	if err != nil || sRes["terminal_version"] != "0.1.74" {
 		t.Fatalf("PrepareStrata=%v err=%v", sRes, err)
 	}
-	// Resume reuse must still enforce strataCheckFeed (e.g. anti-replay) without deleting existing dir.
 	resumeCheckCalls := 0
 	_, replayResumeErr := PrepareStrata(context.Background(), StrataPrepareOptions{
 		OutDir: strataOut, TerminalSource: strataTar, SkipEngine: true, Resume: true,
@@ -404,7 +397,6 @@ func TestWorkspaceInitSyncAndExportConfigAssets(t *testing.T) {
 	if err != nil || res["bundle"] == "" {
 		t.Fatalf("InitWorkspace=%v err=%v", res, err)
 	}
-	// Regression guard: preparation.json must be non-empty valid JSON!
 	prepRaw, err := os.ReadFile(filepath.Join(ws, "preparation.json"))
 	if err != nil || len(prepRaw) == 0 {
 		t.Fatalf("preparation.json empty or unreadable: len=%d err=%v", len(prepRaw), err)
@@ -413,10 +405,8 @@ func TestWorkspaceInitSyncAndExportConfigAssets(t *testing.T) {
 	if err := json.Unmarshal(prepRaw, &prepDoc); err != nil || prepDoc["kind"] != communityInitKind {
 		t.Fatalf("invalid preparation.json: %v", err)
 	}
-	// SyncWorkspaceBundles refreshes unmodified builtin bundle and preserves manual edits
 	bPath := res["bundle_path"].(string)
 	origBytes, _ := os.ReadFile(bPath)
-	// Simulate outdated builtin bundle matching recorded SHA -> should refresh
 	stale := []byte(`{"stale":true}`)
 	_ = os.WriteFile(bPath, stale, 0o644)
 	prepDoc["bundle_sha256"] = sha256Hex(stale)
@@ -429,7 +419,6 @@ func TestWorkspaceInitSyncAndExportConfigAssets(t *testing.T) {
 	if cur, _ := os.ReadFile(bPath); !bytes.Equal(cur, origBytes) {
 		t.Fatal("expected builtin bundle to be restored")
 	}
-	// Manual user edit (SHA differs from recorded) must NOT be overwritten
 	manual := []byte(`{"manual":"edit"}`)
 	_ = os.WriteFile(bPath, manual, 0o644)
 	_ = SyncWorkspaceBundles(ws)
@@ -437,7 +426,6 @@ func TestWorkspaceInitSyncAndExportConfigAssets(t *testing.T) {
 		t.Fatal("SyncWorkspaceBundles overwrote manual user edit")
 	}
 
-	// ExportConfigAssets: GGUF chat template + engine shared libraries
 	engDir := filepath.Join(dir, "eng")
 	_ = os.MkdirAll(engDir, 0o755)
 	engBin := filepath.Join(engDir, "llama-server")
@@ -471,7 +459,6 @@ func TestProgressEmitterInstallerAndParsers(t *testing.T) {
 	if len(events) != 2 || events[0].Detail != "file a" || events[1].BytesPerSecond == nil || *events[1].BytesPerSecond != 1000 {
 		t.Fatalf("events=%+v", events)
 	}
-	// InstallerProgress uv & pip
 	var ip InstallerProgress
 	if u := ip.Feed("   "); u.Kind != InstallerLineIgnored {
 		t.Fatalf("expected ignored blank line, got %+v", u)
@@ -482,7 +469,6 @@ func TestProgressEmitterInstallerAndParsers(t *testing.T) {
 	if u1.Percent == nil || *u1.Percent != 5 || u2.Percent == nil || *u2.Percent <= 5 || u3.Percent == nil || *u3.Percent != 100 {
 		t.Fatalf("installer progress u1=%+v u2=%+v u3=%+v", u1, u2, u3)
 	}
-	// PolyStrata text + JSONL parsers
 	st, step := parsePolystrataSetupLine("=== Step 5: Downloading model ===", "setup_engine", ptr(3), em)
 	if st != "downloading_model" || step == nil || *step != 4 {
 		t.Fatalf("step line=(%q,%v)", st, step)
@@ -495,7 +481,6 @@ func TestProgressEmitterInstallerAndParsers(t *testing.T) {
 	if !jp.Matched || !strings.Contains(jp.ErrorDetail, "no space") || jp.ErrorMeta["required_bytes"] != int64(500) {
 		t.Fatalf("jsonl error=%+v", jp)
 	}
-	// LineSplitWriter splits CR/LF and flushes remainder
 	var lines []string
 	w := NewLineSplitWriters(1, func(s string) { lines = append(lines, s) })[0]
 	_, _ = w.Write([]byte("a\rb\nc"))

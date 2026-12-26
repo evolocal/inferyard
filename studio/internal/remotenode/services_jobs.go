@@ -366,8 +366,6 @@ func isClosedChan(ch <-chan struct{}) bool {
 	}
 }
 
-// --- ServiceManager & single-truth lifecycle watcher ---
-
 type servicePlanResult struct {
 	preparation.ServePlan
 	ExtraArgs          []string
@@ -998,8 +996,6 @@ func resolveServiceEndpoint(rec ServiceRecord) string {
 }
 func validServiceID(id string) bool { return id != "." && id != ".." && safeIDPattern.MatchString(id) }
 
-// --- JobManager, FIFO queue, candidate/agent-bench runs & live tailer ---
-
 type preparedJobItem struct {
 	jobID          string
 	record, params map[string]any
@@ -1029,19 +1025,19 @@ type preparedCommandRequest struct {
 }
 
 type JobManager struct {
-	stateDir        string
-	dbRef           *agentDBRef
-	services        *ServiceManager
-	tunnels         *tunnelTracker
-	onEvent         func(remote.ControlV2Frame)
+	stateDir         string
+	dbRef            *agentDBRef
+	services         *ServiceManager
+	tunnels          *tunnelTracker
+	onEvent          func(remote.ControlV2Frame)
 	execStandardFn   func(ctx context.Context, req preparedCommandRequest, emitter *evidence.LiveEventEmitter) rt.RunResult
 	execAgentBenchFn func(ctx context.Context, opts agentbench.RunOptions) (*agentbench.Result, error)
-	assetOpMu       *sync.RWMutex
-	prepareMu, mu   sync.Mutex
-	closed, running bool
-	queue           []*activeJobEntry
-	active          map[string]*activeJobEntry
-	loopDone        chan struct{}
+	assetOpMu        *sync.RWMutex
+	prepareMu, mu    sync.Mutex
+	closed, running  bool
+	queue            []*activeJobEntry
+	active           map[string]*activeJobEntry
+	loopDone         chan struct{}
 }
 
 func (a *Agent) hasActiveJobs() bool { return a.jobs.HasActive() }
@@ -1389,8 +1385,6 @@ func (m *JobManager) ensureTerminalJobState(jobID string, cancelled bool, errMsg
 	emitControlEvent(m.onEvent, remote.EventJobUpdated, rec)
 }
 
-// --- Job preparation, standard runs & rerun bindings ---
-
 func (m *JobManager) reqPrepareJobs(ctx context.Context, params map[string]any) (bool, []preparedJobItem) {
 	checkCtxRPC(ctx)
 	assertRPC(params != nil, "", "params must be an object")
@@ -1705,8 +1699,6 @@ func prepareRerunBinding(ctx context.Context, jobDir, fromRun string, ep jobServ
 		return dstBinding
 	})
 }
-
-// --- Exclusivity monitor & temp service lifecycle ---
 
 func endpointPort(rawURL string) int {
 	if u, err := url.Parse(strings.TrimSpace(rawURL)); err == nil {
@@ -2226,8 +2218,6 @@ func filePathStem(raw string) string {
 	return base
 }
 
-// --- Agent Interaction benchmark execution ---
-
 type agentBenchSpec struct {
 	ModelPath, ModelName, EnginePath, EngineName, EngineFamily, Installation, RuntimeReceipt string
 	AgentID, ScenarioID, ReasoningMode                                                       string
@@ -2528,8 +2518,6 @@ func (m *JobManager) setAgentBenchStage(st *tempJobState, stage, state string, m
 		maps.Copy(rec, extra)
 	})
 }
-
-// --- Live run tailer, coalescing event tracker & resource parser ---
 
 type liveSourceKey [6]string
 

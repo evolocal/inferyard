@@ -283,8 +283,6 @@ class NightlyCITests(unittest.TestCase):
         self.assertNotIn("schedule:", sync_text)
         self.assertNotIn("\n  push:", sync_text)
 
-        # Drift guards: CI workflows use self-trained tiny models (ModelScope primary), dynamic verified.json engines,
-        # budget-guarded Windows R2 staging, adequate Windows timeout for ninfer calibration, and source-archive cleanup.
         xcui_text = (REPO_ROOT / ".github/actions/macos-xcuitest/action.yml").read_text(encoding="utf-8")
         eg_text = (wf_dir / "engine-gate.yml").read_text(encoding="utf-8")
         for label, text in (("daily.yml", daily_text), ("engine-gate.yml", eg_text), ("macos-xcuitest", xcui_text)):

@@ -8,7 +8,6 @@ import (
 )
 
 func TestVerifyStartupParametersAndLogExcerpt(t *testing.T) {
-	// 1. llama.cpp: verified, silent KV fallback mismatch, draft isolation, and truncated log excerpt.
 	cfg := map[string]any{
 		"engine": map[string]any{
 			"family":       "llama-cpp",
@@ -34,7 +33,6 @@ func TestVerifyStartupParametersAndLogExcerpt(t *testing.T) {
 		t.Fatalf("KV fallback mismatches = %#v", mapAt(badRes, "summary"))
 	}
 
-	// Truncated >80KiB log keeps target head and ignores draft tail values while still parsing srv n_slots.
 	draftCfg := map[string]any{
 		"engine": map[string]any{
 			"family":       "llama-cpp",
@@ -59,7 +57,6 @@ func TestVerifyStartupParametersAndLogExcerpt(t *testing.T) {
 		t.Fatalf("truncated draft isolation = %#v", truncRes)
 	}
 
-	// 2. omlx & polystrata & mlx-lm smoke checks.
 	omlxRes := VerifyStartupParameters(
 		map[string]any{"engine": map[string]any{"family": "omlx", "startup_args": []any{"--max-model-len", "8192"}}, "conditions": map[string]any{"context_size": int64(8192)}},
 		map[string]any{"endpoints": map[string]any{"/api/status": map[string]any{"available": true, "body": `{"status":"ok","version":"0.2.0"}`}}},
@@ -79,7 +76,6 @@ func TestVerifyStartupParametersAndLogExcerpt(t *testing.T) {
 }
 
 func TestVerifyStartupParametersEngineTuningProvenance(t *testing.T) {
-	// 1. CLI-flag engine (Splash) records tuning_source and tuning_answer_class from engine.tuning.
 	splashCfg := map[string]any{
 		"engine": map[string]any{
 			"family":       "splash",
@@ -113,7 +109,6 @@ func TestVerifyStartupParametersEngineTuningProvenance(t *testing.T) {
 		t.Fatalf("tuning_answer_class requested = %#v, want placement", got)
 	}
 
-	// 2. Runtime config extraction (Strata inferyard_tuning) takes precedence over engine.tuning.
 	strataCfgPath := filepath.Join(t.TempDir(), "strata-tuned.json")
 	if err := os.WriteFile(strataCfgPath, []byte(`{
 		"args": ["--max-context", "8192"],

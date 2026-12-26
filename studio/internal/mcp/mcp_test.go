@@ -134,7 +134,6 @@ func TestToolCatalogSchemasAndBatchLimits(t *testing.T) {
 		t.Fatalf("unexpected agent_bench descriptions: drivers=%q start=%q", seen["agent_bench_drivers"].Description, seen["agent_bench_start"].Description)
 	}
 
-	// Oversized batch -> -32600; canceled context batch -> cancelled error for IDs, empty for notifications.
 	tooMany := make([]M, maxRPCBatchSize+1)
 	for i := range tooMany {
 		tooMany[i] = M{"jsonrpc": "2.0", "id": i + 1, "method": "ping"}
@@ -203,7 +202,6 @@ func TestHandlePayloadMidBatchCancelEmitsCancelledErrors(t *testing.T) {
 		t.Fatalf("item 2 expected -32000 cancelled error for id=req-3, got %+v", resps[2])
 	}
 
-	// Single pre-canceled request returns single JSON-RPC error object (not array); notification returns nil.
 	singleReply, _, _ := h.HandlePayload(ctx, []byte(`{"jsonrpc":"2.0","id":9,"method":"ping"}`))
 	var singleResp rpcResponse
 	if err := json.Unmarshal(singleReply, &singleResp); err != nil || string(singleResp.ID) != "9" || singleResp.Error == nil || singleResp.Error.Code != -32000 {
@@ -278,7 +276,6 @@ func TestLocalServerSecurityAndEndpointValidation(t *testing.T) {
 		t.Fatalf("endpoint not removed on Close: %v", err)
 	}
 
-	// Reject non-HTTP, non-loopback, userinfo, and symlinks.
 	dir := t.TempDir()
 	for _, badURL := range []string{"https://127.0.0.1:8080/mcp", "file:///etc/passwd", "http://example.com:80/mcp", "http://192.168.1.5:80/mcp", "http://u:p@127.0.0.1:80/mcp"} {
 		p := filepath.Join(dir, "bad.json")
@@ -308,7 +305,6 @@ func TestStdioBridgeLifecycleConcurrencyAndRedirects(t *testing.T) {
 		t.Fatalf("NewStdioBridge: %v", err)
 	}
 
-	// 1. Offline initialize + studio_not_running tool error.
 	if r := bridge.Dispatch(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`)); !strings.Contains(string(r), ServerName) {
 		t.Fatalf("offline initialize failed: %s", string(r))
 	}
@@ -316,7 +312,6 @@ func TestStdioBridgeLifecycleConcurrencyAndRedirects(t *testing.T) {
 		t.Fatalf("expected studio_not_running: %s", string(r))
 	}
 
-	// 2. Live connect + restart reconnect + concurrent dispatch without deadlock.
 	svc1 := newTestCoreService(t)
 	srv1, err := StartLocalServer(svc1, ServerOptions{EndpointPath: epPath})
 	if err != nil {
@@ -375,7 +370,6 @@ func TestStdioBridgeLifecycleConcurrencyAndRedirects(t *testing.T) {
 		t.Fatal("StdioBridge deadlocked on concurrent request")
 	}
 
-	// 3. Never follow HTTP redirects.
 	var targetHits atomic.Int32
 	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { targetHits.Add(1) }))
 	defer targetSrv.Close()
@@ -402,7 +396,6 @@ func TestStdioBridgeResponseValidationCompactionAndTimeouts(t *testing.T) {
 		return p
 	}
 
-	// Bad HTTP 200/202/204 responses for requests with an ID must emit a valid single-line JSON-RPC error.
 	badCases := []struct {
 		name        string
 		status      int
@@ -451,7 +444,6 @@ func TestStdioBridgeResponseValidationCompactionAndTimeouts(t *testing.T) {
 		})
 	}
 
-	// Multiline valid JSON-RPC 200 OK must be compacted to single-line NDJSON.
 	prettySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 7,\n  \"result\": {\"ok\": true}\n}\n"))
@@ -470,7 +462,6 @@ func TestStdioBridgeResponseValidationCompactionAndTimeouts(t *testing.T) {
 		t.Fatalf("expected compacted single-line JSON, got %q", prettyOut.String())
 	}
 
-	// Notifications (no ID) preserve empty response behavior on HTTP 202, 204, and empty 200.
 	for _, status := range []int{http.StatusAccepted, http.StatusNoContent, http.StatusOK} {
 		notifSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(status)
@@ -488,7 +479,6 @@ func TestStdioBridgeResponseValidationCompactionAndTimeouts(t *testing.T) {
 		}
 	}
 
-	// Default bridge configures bounded ResponseHeaderTimeout and Timeout, preventing slowloris hangs.
 	unblock := make(chan struct{})
 	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -507,7 +497,6 @@ func TestStdioBridgeResponseValidationCompactionAndTimeouts(t *testing.T) {
 	if !ok || sb.client.Timeout <= 0 || tr.ResponseHeaderTimeout <= 0 {
 		t.Fatalf("expected bounded timeouts on StdioBridge client, got Timeout=%v ResponseHeaderTimeout=%v", sb.client.Timeout, tr.ResponseHeaderTimeout)
 	}
-	// Tighten timeout locally to verify slowloris returns promptly.
 	tr.ResponseHeaderTimeout = 50 * time.Millisecond
 	sb.client.Timeout = 150 * time.Millisecond
 	done := make(chan []byte, 1)
@@ -533,7 +522,6 @@ func TestRunStdioDirectShutdownAndErrors(t *testing.T) {
 		t.Fatal("expected error when stdin is nil")
 	}
 
-	// EOF cancels blocked request after drain timeout.
 	started, cancelled := make(chan struct{}), make(chan struct{})
 	h.index["test_block"] = Tool{
 		Meta: ToolMeta{Name: "test_block", Description: "blocks", InputSchema: M{"type": "object", "properties": M{}}},
@@ -562,7 +550,6 @@ func TestRunStdioDirectShutdownAndErrors(t *testing.T) {
 		t.Fatalf("EOF drain err: %v", err)
 	}
 
-	// Context cancellation exits cleanly with open stdin.
 	pr2, pw2, _ := os.Pipe()
 	defer pr2.Close()
 	defer pw2.Close()
@@ -579,7 +566,6 @@ func TestRunStdioDirectShutdownAndErrors(t *testing.T) {
 		t.Fatal("RunStdioDirect hung after ctx cancel")
 	}
 
-	// Oversized stdin line -> -32600 + errStdinLineTooLarge; stdout write error propagates.
 	var bigOut bytes.Buffer
 	if err := RunStdioDirect(context.Background(), h, strings.NewReader(strings.Repeat("x", maxRPCBodyBytes+32)+"\n"), &bigOut); !errors.Is(err, errStdinLineTooLarge) || !strings.Contains(bigOut.String(), "-32600") {
 		t.Fatalf("oversized line failed: err=%v out=%q", err, bigOut.String())
@@ -641,7 +627,6 @@ func TestCoreToolsPresetsSettingsGuardsAndSweeps(t *testing.T) {
 	svc := newTestCoreServiceIn(t, dir)
 	h := NewHandler(svc)
 
-	// Presets CRUD.
 	preset := M{"preset_name": "Fast", "model": "demo-model", "engine": "llama-cpp", "context_size": 8192}
 	if res, isErr := callTool(t, h, "service_preset_manage", M{"action": "save", "preset": preset}); isErr {
 		t.Fatalf("save preset: %v", res)
@@ -659,7 +644,6 @@ func TestCoreToolsPresetsSettingsGuardsAndSweeps(t *testing.T) {
 		t.Fatalf("delete preset: %v", res)
 	}
 
-	// Destructive confirmation guards across all 4 destructive tools.
 	for _, tc := range []struct {
 		name string
 		args M
@@ -674,7 +658,6 @@ func TestCoreToolsPresetsSettingsGuardsAndSweeps(t *testing.T) {
 		}
 	}
 
-	// Settings update + HF mirror probe.
 	updated, isErr := callTool(t, h, "studio_settings_update", M{"patch": M{"use_hf_mirror": true}})
 	if isErr || updated["effective"].(M)["effective_hf_endpoint"] != core.HFMirrorEndpoint {
 		t.Fatalf("settings update failed: isErr=%v res=%+v", isErr, updated)
@@ -686,7 +669,6 @@ func TestCoreToolsPresetsSettingsGuardsAndSweeps(t *testing.T) {
 		t.Fatalf("hf_mirror_probe failed: isErr=%v res=%+v", isErr, probed)
 	}
 
-	// Sweep smoke validation & default normalization.
 	reg := svc.Registry()
 	if len(reg.Engines) == 0 || len(reg.Models) == 0 {
 		t.Fatalf("mock assets did not load: %+v", reg)
@@ -706,7 +688,6 @@ func TestCoreToolsPresetsSettingsGuardsAndSweeps(t *testing.T) {
 		_ = svc.CancelSweep(id)
 	}
 
-	// agent_bench_start rejects reasoning_mode=on and repeats != 1.
 	if res, isErr := callTool(t, h, "agent_bench_start", M{"model": reg.Models[0].Name, "engine": reg.Engines[0].Name, "agent_id": "dima", "reasoning_mode": "on"}); !isErr || res["code"] != "invalid_request" {
 		t.Fatalf("agent_bench_start reasoning_mode=on want invalid_request, got isErr=%v res=%+v", isErr, res)
 	}
@@ -717,7 +698,6 @@ func TestCoreToolsPresetsSettingsGuardsAndSweeps(t *testing.T) {
 		t.Fatalf("agent_bench_start repeats=-1 want invalid_repeats, got isErr=%v res=%+v", isErr, res)
 	}
 
-	// agent_bench_start accepts dynamic external agent IDs without closed MCP enum rejection.
 	t.Cleanup(func() { agentbench.SetExternalDrivers(nil) })
 	if errs := agentbench.SetExternalDrivers([]agentbench.Driver{testExternalMCPAgentDriver{id: "ext-mcp-agent"}}); len(errs) != 0 {
 		t.Fatalf("SetExternalDrivers: %v", errs)

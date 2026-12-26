@@ -120,9 +120,7 @@ func TestLabAdapterFullLabModeFlowAndNonWhitespaceTTFT(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			flusher, _ := w.(http.Flusher)
 			frames := []map[string]any{
-				// Whitespace-only delta MUST NOT trigger t_first_content_ns or t_first_answer_ns!
 				{"lab_request_id": rid, "lab_server_instance_id": instanceID, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": "   \n"}, "finish_reason": nil}}},
-				// First non-whitespace delta triggers both timestamps + split secret redaction!
 				{"lab_request_id": rid, "lab_server_instance_id": instanceID, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": "val=lab-sec"}, "finish_reason": nil}}},
 				{"lab_request_id": rid, "lab_server_instance_id": instanceID, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": "ret-999"}, "finish_reason": "stop"}}, "usage": map[string]any{"prompt_tokens": 15, "completion_tokens": 3, "total_tokens": 18}},
 			}
@@ -225,7 +223,6 @@ func TestLabAdapterFullLabModeFlowAndNonWhitespaceTTFT(t *testing.T) {
 	if !sawLabUsage {
 		t.Fatal("expected lab_usage event")
 	}
-	// Verify TTFT did NOT trigger on whitespace-only chunk 1 (first non-whitespace chunk is later).
 	sendNS := res["t_send_ns"].(int64)
 	firstContent := res["t_first_content_ns"].(int64)
 	if firstContent <= sendNS+200 {

@@ -230,7 +230,6 @@ class _DarwinTIS:
     def restore(self, saved: int) -> None:
         try:
             if self._is_selectable_enabled(saved):
-                # Select only — never call TISEnableInputSource.
                 self._carbon.TISSelectInputSource(saved)
                 self._cf.CFRunLoopRunInMode(self._run_loop_default_mode, 0.02, False)
         finally:

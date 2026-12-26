@@ -121,7 +121,6 @@ func TestRenderedScriptsAndManualUpgrades(t *testing.T) {
 		return string(out), target, string(logBytes), err
 	}
 
-	// Join script R2 primary + GitHub fallback + tampered fail closed.
 	out, state, log, err := run(uLatest, "", stubCurlCfg{manifestJSON: `{"tag_name":"v1.2.4"}`, r2Sums: sumHex + " *./" + asset, ghSums: badLine})
 	if err != nil || strings.Contains(log, "github.com") || !strings.Contains(out, "ARGS:node join --hub 127.0.0.1:48860 --code 839204") {
 		t.Fatalf("R2 join failed: err=%v out=%q log=%q", err, out, log)
@@ -140,7 +139,6 @@ func TestRenderedScriptsAndManualUpgrades(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(badState, "runtime", ver, "inferyardd")); !os.IsNotExist(err) {
 		t.Fatal("tampered binary must not be installed")
 	}
-	// Regular autostart.json triggers autostart install; symlink falls back to node connect.
 	custom := filepath.Join(t.TempDir(), "o'b state")
 	must(t, os.MkdirAll(custom, 0o700))
 	must(t, os.WriteFile(filepath.Join(custom, "autostart.json"), []byte(`{}`), 0o600))

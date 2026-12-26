@@ -45,7 +45,6 @@ func validateSchemaDocument(name string, sch *jsonschema.Schema, doc any) error 
 	return nil
 }
 
-// ValidateSummaryDocument validates summary against the embedded matrix_summary schema.
 func ValidateSummaryDocument(summary map[string]any) error {
 	matrixSummarySchemaOnce.Do(func() { matrixSummarySchema, matrixSummarySchemaErr = schemas.Compile("matrix_summary") })
 	if matrixSummarySchemaErr != nil {
@@ -54,7 +53,6 @@ func ValidateSummaryDocument(summary map[string]any) error {
 	return validateSchemaDocument("matrix_summary", matrixSummarySchema, summary)
 }
 
-// LoadPlan reads, strictly parses, and validates a matrix_plan JSON file.
 func LoadPlan(path string) (map[string]any, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -94,7 +92,6 @@ func effectiveReasoningMode(plan map[string]any) string {
 	return "on"
 }
 
-// CheckPlan validates a decoded matrix_plan document against schema and semantic constraints.
 func CheckPlan(raw any) (map[string]any, error) {
 	matrixPlanSchemaOnce.Do(func() { matrixPlanSchema, matrixPlanSchemaErr = schemas.Compile("matrix_plan") })
 	if matrixPlanSchemaErr != nil {
@@ -195,7 +192,6 @@ func CheckPlan(raw any) (map[string]any, error) {
 	return plan, nil
 }
 
-// Expand expands a validated matrix plan into ordered, uniquely named trials.
 func Expand(plan map[string]any) ([]Trial, error) {
 	basePreflight := asMap(plan["preflight"])
 	groups, _ := asSliceOfMaps(plan["groups"])
@@ -273,8 +269,6 @@ func Expand(plan map[string]any) ([]Trial, error) {
 	}
 	return trials, nil
 }
-
-// Shared map/type helpers across internal/matrix.
 
 func asMap(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func asString(v any) string      { s, _ := v.(string); return s }

@@ -228,8 +228,6 @@ func (c *countingHash) Write(p []byte) (int, error) {
 func (c *countingHash) Drain() error   { _, err := io.Copy(io.Discard, c); return err }
 func (c *countingHash) Digest() string { return hex.EncodeToString(c.h.Sum(nil)) }
 
-// --- Atomic Top-Level JSONL Gzip Compression ---
-
 type compressedFileDigest struct {
 	sha256 string
 	bytes  int64
@@ -319,8 +317,6 @@ func compressFileAtomic(dir, srcPath, dstPath string, syncDisk bool) (compressed
 	return compressedFileDigest{sink.Digest(), sink.size}, nil
 }
 
-// --- Streaming Cursor Tail ---
-
 type Cursor struct{ Offset, Seq int64 }
 
 type Record struct {
@@ -400,8 +396,6 @@ func tailReader(r io.Reader, cursor Cursor) ([]Record, Cursor, error) {
 		cursor.Offset, cursor.Seq = cursor.Offset+int64(len(line)), rec.Seq
 	}
 }
-
-// --- Layout v2 Identification ---
 
 func IdentifyLayout(reads *TrialReads) (int, error) {
 	entries, err := os.ReadDir(reads.root)

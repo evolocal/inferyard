@@ -7,8 +7,6 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 )
 
-// translateResponsesToChat converts an OpenAI Responses API request into a canonically
-// serialized Chat Completions request so multi-turn prefixes remain byte-identical.
 func translateResponsesToChat(
 	reqMap map[string]any,
 	servedModel string,
@@ -96,7 +94,6 @@ func appendResponsesInputItems(messages []any, historyPrefixLen int, items []any
 
 		switch {
 		case itemType == "reasoning":
-			// Skip reasoning history items without disturbing the message prefix.
 			continue
 
 		case itemType == "function_call":
@@ -129,7 +126,6 @@ func appendResponsesInputItems(messages []any, historyPrefixLen int, items []any
 			})
 
 		case itemType == "message" || role != "":
-			// dima omits "type": "message" and sends {role, content}; codex sends role: "developer".
 			mappedRole := role
 			if mappedRole == "developer" {
 				mappedRole = "system"
@@ -269,7 +265,6 @@ func translateResponsesTools(raw any) []any {
 		}
 		typ, _ := m["type"].(string)
 		if typ != "function" {
-			// Gracefully ignore non-function built-in tools (e.g. web_search).
 			continue
 		}
 		src := m

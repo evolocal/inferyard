@@ -25,7 +25,6 @@ const (
 	defaultTelemetryIntervalMS = 500
 )
 
-// ErrRunDirOccupied is returned when opts.RunDir already contains run artifacts.
 var ErrRunDirOccupied = errors.New("run directory already contains run artifacts")
 
 var existingRunArtifacts = []string{
@@ -93,8 +92,6 @@ type runMetadataDoc struct {
 	TargetStartOverrideTokens int64             `json:"target_start_override_tokens,omitempty"`
 }
 
-// Run executes a complete end-to-end Agent Interaction benchmark run, seals forensic
-// evidence into runDir/manifest.json, projects result.json offline via AnalyzeRun, and returns it.
 func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	if ctx == nil {
 		ctx = context.Background()

@@ -100,7 +100,6 @@ func TestServePlanAllFamiliesSchemaAndInMemory(t *testing.T) {
 	ninferExe := writeBytes(t, filepath.Join(tmp, "engines", "ninfer", "ninfer-serve"), []byte("bin"), 0o755)
 	recPath := makeTestRuntimeReceipt(t, filepath.Join(tmp, "engines", "win-receipt"), "prism-b10743-adfffbe-win-cpu-x64")
 
-	// Community GGUF, NInfer, Windows receipt
 	commPlan := verifyServePlanSchema(t, "community-gguf", ServePrepareOptions{
 		ModelPath: gguf, EnginePath: llamaExe, ContextSize: 4096, Port: IntPtr(48901), OutDir: filepath.Join(tmp, "out-comm-gguf"),
 	}, "llama-cpp", false)
@@ -119,7 +118,6 @@ func TestServePlanAllFamiliesSchemaAndInMemory(t *testing.T) {
 		t.Fatalf("expected -ngl 0 for CPU receipt, got %v", recPlan.Argv)
 	}
 
-	// All 7 local families: llama-cpp, ninfer, mlx-lm, omlx, vllm, polystrata, strata
 	llamaInst := writeTestInstallation(t, filepath.Join(llamaDir, "installation.json"), "llama-cpp", llamaExe, llamaDir, []string{llamaDir}, "", nil)
 	verifyServePlanSchema(t, "local-llama-cpp", ServePrepareOptions{ModelPath: gguf, InstallationPath: llamaInst, ContextSize: 4096, Port: IntPtr(48904), OutDir: filepath.Join(tmp, "out-local-llama")}, "llama-cpp", false)
 
@@ -171,7 +169,6 @@ func TestServePlanAllFamiliesSchemaAndInMemory(t *testing.T) {
 	})
 	verifyServePlanSchema(t, "local-strata", ServePrepareOptions{ModelPath: strataCfg, InstallationPath: strataInst, ContextSize: 4096, Port: IntPtr(48910), OutDir: filepath.Join(tmp, "out-local-strata")}, "strata", true)
 
-	// In-memory modes (OutDir=="" and SkipWritePlan=true) skip disk writes; ServePlan.Validate rejects bad fields.
 	memPlan, err := PrepareServePlan(context.Background(), ServePrepareOptions{ModelPath: gguf, EnginePath: llamaExe, ContextSize: 4096, Port: IntPtr(48911), System: "Darwin", DarwinNoMetal: BoolPtr(false)})
 	if err != nil || memPlan["plan_path"] != nil {
 		t.Fatalf("in-memory plan unexpected: %v err=%v", memPlan, err)
@@ -197,7 +194,6 @@ func TestServePlanEdgeCasesSplitPLEAndDirectoryCompat(t *testing.T) {
 	)
 	exe := candTestLlamaBin(t, filepath.Join(tmp, "bin"))
 
-	// Atomic repeat write, [CPU] glob metacharacter dir, cancel ctx, context cap details.
 	out1 := filepath.Join(tmp, "nested", "out1")
 	if _, err := PrepareServePlan(context.Background(), ServePrepareOptions{ModelPath: model, EnginePath: exe, ContextSize: 4096, OutDir: out1, System: "Darwin", DarwinNoMetal: BoolPtr(false)}); err != nil {
 		t.Fatal(err)
@@ -223,7 +219,6 @@ func TestServePlanEdgeCasesSplitPLEAndDirectoryCompat(t *testing.T) {
 		t.Fatalf("expected context cap details, got %#v", err)
 	}
 
-	// Spaces, symlink/.., auxiliary GGUF symlink, symlink OutDir.
 	if runtime.GOOS != "windows" {
 		sp, err := PrepareServePlan(context.Background(), ServePrepareOptions{ModelPath: model, EnginePath: exe, ContextSize: 2048, OutDir: filepath.Join(tmp, " out space "), System: "Darwin", DarwinNoMetal: BoolPtr(false)})
 		if err != nil || !strings.Contains(strVal(sp["plan_path"]), " out space ") {
@@ -252,7 +247,6 @@ func TestServePlanEdgeCasesSplitPLEAndDirectoryCompat(t *testing.T) {
 		}
 	}
 
-	// Metadata-only primary split GGUF (complete vs incomplete vs count mismatch).
 	splitDir := filepath.Join(tmp, "split")
 	shard1 := writeTestGGUF(t, filepath.Join(splitDir, "DS-00001-of-00002.gguf"), 0,
 		ggufKV{"general.name", "DS"}, ggufKV{"general.architecture", "deepseek2"},
@@ -268,7 +262,6 @@ func TestServePlanEdgeCasesSplitPLEAndDirectoryCompat(t *testing.T) {
 	_, err = PrepareServePlan(context.Background(), ServePrepareOptions{ModelPath: onlyPrimary, EnginePath: exe, ContextSize: 8192, OutDir: filepath.Join(tmp, "out-part"), System: "Darwin", DarwinNoMetal: BoolPtr(false)})
 	assertPrepReason(t, err, "split_gguf_incomplete")
 
-	// PLE companion injection, override dedup, and missing PLE rejection.
 	pleDir := filepath.Join(tmp, "fable")
 	mainGGUF := writeTestGGUF(t, filepath.Join(pleDir, "Fable.gguf"), 911,
 		ggufKV{"general.name", "Fable"}, ggufKV{"general.architecture", "qwen4exp"},
@@ -294,7 +287,6 @@ func TestServePlanEdgeCasesSplitPLEAndDirectoryCompat(t *testing.T) {
 	_, err = PrepareServePlanTyped(context.Background(), ServePrepareOptions{ModelPath: mainGGUF, EnginePath: exe, ContextSize: 32768, OutDir: filepath.Join(tmp, "out-ple-miss"), System: "Darwin", DarwinNoMetal: BoolPtr(false)})
 	assertPrepReason(t, err, "ple_companion_missing")
 
-	// Directory quantization compatibility & directoryContextLimit.
 	mlxDir := writeTestDirModel(t, filepath.Join(tmp, "d-mlx"), map[string]any{"model_type": "qwen3", "text_config": map[string]any{"model_max_length": 1048576}, "quantization": map[string]any{"bits": 4, "group_size": 64}}, nil)
 	awqDir := writeTestDirModel(t, filepath.Join(tmp, "d-awq"), map[string]any{"model_type": "qwen3", "quantization_config": map[string]any{"quant_method": "awq"}}, nil)
 	binDir := writeTestDirModel(t, filepath.Join(tmp, "d-bin"), map[string]any{"model_type": "qwen3"}, map[string][]byte{"pytorch_model-00001.bin": []byte("b")})
@@ -326,7 +318,6 @@ func TestServePlanMLXFormalVLMAndTiktoken(t *testing.T) {
 		"quantization": map[string]any{"bits": 4, "group_size": 64},
 	}, nil)
 
-	// Formal vs standalone MLX isolation, --max-tokens strip, cap > 32768, illegal whitelist combos.
 	plainDir := filepath.Join(tmp, "inst-plain")
 	plainPy := makeTestMLXVenv(t, filepath.Join(plainDir, "venv"), sys, "")
 	plainInst := writeTestInstallation(t, filepath.Join(plainDir, "installation.json"), "mlx-lm", plainPy, plainDir, []string{plainDir}, "", nil)
@@ -353,7 +344,6 @@ func TestServePlanMLXFormalVLMAndTiktoken(t *testing.T) {
 		assertPrepReason(t, err, "mlx_lm_extra_args_unsupported")
 	}
 
-	// FormalMLXScriptPath edge cases.
 	for _, tc := range []struct {
 		argv     []string
 		wantPath string
@@ -369,7 +359,6 @@ func TestServePlanMLXFormalVLMAndTiktoken(t *testing.T) {
 		}
 	}
 
-	// mlx-vlm routing & version check + tiktoken guard.
 	_, err = PrepareServePlanTyped(context.Background(), ServePrepareOptions{ModelPath: qwen4Dir, InstallationPath: plainInst, ContextSize: 4096, Port: IntPtr(48911), OutDir: filepath.Join(tmp, "vlm-miss"), System: sys})
 	assertPrepReason(t, err, "mlx_vlm_required")
 	oldDir := filepath.Join(tmp, "inst-old")
@@ -402,7 +391,6 @@ func TestServePlanMLXFormalVLMAndTiktoken(t *testing.T) {
 
 func TestServeParamsAndLaunchEnv(t *testing.T) {
 	tmp := t.TempDir()
-	// SanitizeExtraArgs / DisplayCommand
 	if got, err := SanitizeExtraArgs([]string{" --flash-attn ", "-b", "512"}); err != nil || !slices.Equal(got, []string{"--flash-attn", "-b", "512"}) {
 		t.Fatalf("SanitizeExtraArgs valid = %v, %v", got, err)
 	}
@@ -428,7 +416,6 @@ func TestServeParamsAndLaunchEnv(t *testing.T) {
 		t.Fatal("DisplayCommand credential check failed")
 	}
 
-	// ApplyServiceParams: llama-cpp LAN + strata LAN rewrite + MergeExtraServiceFlags + PrepareServicePlan.
 	applied, err := ApplyServiceParams(map[string]any{
 		"family": "llama-cpp", "endpoint": "http://127.0.0.1:48857",
 		"argv": []any{"llama-server", "--host", "127.0.0.1", "-ngl", "0", "-t", "4"},
@@ -465,7 +452,6 @@ func TestServeParamsAndLaunchEnv(t *testing.T) {
 		t.Fatalf("PrepareServicePlan: %v err=%v", sp, err)
 	}
 
-	// FastStartEnvDefaults, ApplyFastStartEnv* (incl. Windows case-insensitivity), BuildLocalLaunchSpec flags.
 	if FastStartEnvDefaults("llama-cpp")["LLAMA_ARG_FIT"] != "off" || FastStartEnvDefaults("vllm")["VLLM_NO_USAGE_STATS"] != "1" || FastStartEnvDefaults("ninfer") != nil {
 		t.Fatal("FastStartEnvDefaults mismatch")
 	}
@@ -534,7 +520,6 @@ func TestMLXVLMStandaloneAPCEnvDefaults(t *testing.T) {
 	py := makeTestMLXVenv(t, filepath.Join(instDir, "venv"), sys, "0.8.4")
 	inst := writeTestInstallation(t, filepath.Join(instDir, "installation.json"), "mlx-lm", py, instDir, []string{instDir}, "", nil)
 
-	// 1. Standalone mlx_lm.server (text model) must not receive APC defaults.
 	lmPlan, err := PrepareServePlanTyped(context.Background(), ServePrepareOptions{
 		ModelPath: qwen3Dir, InstallationPath: inst, ContextSize: 4096, Port: IntPtr(48920), OutDir: filepath.Join(tmp, "lm"), System: sys,
 	})
@@ -545,7 +530,6 @@ func TestMLXVLMStandaloneAPCEnvDefaults(t *testing.T) {
 		t.Fatalf("mlx_lm.server should not set APC_ENABLED, got %v", lmPlan.Environment)
 	}
 
-	// 2. Formal mode must stay cold-cache even for qwen4_moe.
 	formalPlan, err := PrepareServePlanTyped(context.Background(), ServePrepareOptions{
 		ModelPath: qwen4Dir, InstallationPath: inst, ContextSize: 4096, Port: IntPtr(48921), OutDir: filepath.Join(tmp, "formal"), System: sys, StateDir: filepath.Join(tmp, "state"), Formal: true,
 	})
@@ -556,7 +540,6 @@ func TestMLXVLMStandaloneAPCEnvDefaults(t *testing.T) {
 		t.Fatalf("formal mlx mode should not set APC_ENABLED, got %v", formalPlan.Environment)
 	}
 
-	// 3. Explicit installation.json environment overrides must win.
 	overrideDir := filepath.Join(tmp, "inst-override")
 	overridePy := makeTestMLXVenv(t, filepath.Join(overrideDir, "venv"), sys, "0.8.4")
 	overrideInst := writeTestInstallation(t, filepath.Join(overrideDir, "installation.json"), "mlx-lm", overridePy, overrideDir, []string{overrideDir}, "", map[string]string{"APC_ENABLED": "0", "APC_DISK_ENABLED": "1"})
@@ -570,7 +553,6 @@ func TestMLXVLMStandaloneAPCEnvDefaults(t *testing.T) {
 		t.Fatalf("installation environment overrides were clobbered: %v", overridePlan.Environment)
 	}
 
-	// 4. Explicit host process env vars must not be overwritten by ServePlan defaults.
 	t.Setenv("APC_ENABLED", "0")
 	t.Setenv("APC_DISK_ENABLED", "1")
 	hostEnvPlan, err := PrepareServePlanTyped(context.Background(), ServePrepareOptions{
@@ -598,13 +580,11 @@ func TestServePlanSplashGGUFAndDirectoryAndFlags(t *testing.T) {
 		"quantization": map[string]any{"bits": 4, "group_size": 64},
 	}, nil)
 
-	// Packaged Splash root with root wrapper AND internal engine/splash + install/launcher.py.
 	splashDir := filepath.Join(tmp, "engines", "splash-1.9.1")
 	splashExe := writeBytes(t, filepath.Join(splashDir, "splash"), []byte("#!/bin/sh\n"), 0o755)
 	writeBytes(t, filepath.Join(splashDir, "install", "launcher.py"), []byte("# launcher\n"), 0o644)
 	writeBytes(t, filepath.Join(splashDir, "engine", "splash"), []byte("macho"), 0o755)
 
-	// ResolveEngineDirBinary must select root wrapper, NOT engine/splash.
 	resolvedExe := ResolveEngineDirBinary(splashDir)
 	if resolvedExe == "" {
 		t.Fatalf("ResolveEngineDirBinary(splashDir) returned empty")
@@ -615,7 +595,6 @@ func TestServePlanSplashGGUFAndDirectoryAndFlags(t *testing.T) {
 		t.Fatalf("ResolveEngineDirBinary(splashDir) = %q (%q), want %q", resolvedExe, gotSplashExe, wantSplashExe)
 	}
 
-	// Community EnginePath mode: both GGUF and MLX directory models.
 	commGGUF := verifyServePlanSchema(t, "community-splash-gguf", ServePrepareOptions{
 		ModelPath: gguf, EnginePath: splashExe, ContextSize: 4096, Port: IntPtr(48930),
 		OutDir: filepath.Join(tmp, "out-comm-splash-gguf"), System: "Darwin", DarwinNoMetal: BoolPtr(false),
@@ -632,7 +611,6 @@ func TestServePlanSplashGGUFAndDirectoryAndFlags(t *testing.T) {
 		t.Fatalf("unexpected community splash MLX argv: %v", commMLX.Argv)
 	}
 
-	// Local InstallationPath mode: both GGUF and MLX directory models (only runs platform check cleanly on Darwin M3+ 26.4+).
 	if runtime.GOOS == "darwin" {
 		splashInst := writeTestInstallation(t, filepath.Join(splashDir, "installation.json"), "splash", splashExe, splashDir, []string{splashDir}, "", nil)
 		verifyServePlanSchema(t, "local-splash-gguf", ServePrepareOptions{
@@ -645,7 +623,6 @@ func TestServePlanSplashGGUFAndDirectoryAndFlags(t *testing.T) {
 		}, "splash", false)
 	}
 
-	// MergeExtraServiceFlags must replace Splash replaceable flags cleanly.
 	merged := MergeExtraServiceFlags("splash",
 		[]string{"serve", "--model", "local/q", "--model-dir", "/m.gguf", "--max-context", "4096", "--kv-format", "bf16"},
 		[]string{"--max-context", "16384", "--kv-format", "q8_0", "--weights", "auto"},

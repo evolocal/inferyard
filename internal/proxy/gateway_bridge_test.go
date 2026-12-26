@@ -49,7 +49,6 @@ func TestResponsesGatewayBridgeNativePassthroughAndHeaders(t *testing.T) {
 		return strings.HasPrefix(strings.ToLower(canonicalKey), "x-magpie-")
 	}
 
-	// Non-streaming native request with baseURL containing /v1 suffix (must not hit /v1/v1/responses).
 	body := []byte(`{"model":"current","input":"hello"}`)
 	req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer secret-tok")
@@ -73,7 +72,6 @@ func TestResponsesGatewayBridgeNativePassthroughAndHeaders(t *testing.T) {
 		t.Fatalf("safe custom header was dropped: %+v", seenHeaders)
 	}
 
-	// Streaming native request with baseURL without /v1 suffix.
 	streamBody := []byte(`{"model":"current","input":"hi","stream":true}`)
 	req2 := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(streamBody))
 	rec2 := httptest.NewRecorder()
@@ -126,7 +124,6 @@ func TestResponsesGatewayBridgeFallbackStreamingNonStreamingAndMultiTurn(t *test
 
 	bridge := NewResponsesGatewayBridge(upstream.Client().Transport)
 
-	// Turn 1: streaming with 404 fallback + tool call.
 	turn1Body := []byte(`{"model":"current","instructions":"Be concise","input":"what time is it?","stream":true,"tools":[{"type":"function","name":"get_time","parameters":{"type":"object"}}]}`)
 	req1 := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(turn1Body))
 	rec1 := httptest.NewRecorder()
@@ -140,7 +137,6 @@ func TestResponsesGatewayBridgeFallbackStreamingNonStreamingAndMultiTurn(t *test
 		t.Fatalf("bridged SSE missing expected Responses events:\n%s", sse)
 	}
 
-	// Extract respID from response.completed event for multi-turn previous_response_id test.
 	var respID string
 	for _, line := range strings.Split(sse, "\n") {
 		if strings.HasPrefix(line, "data: ") && strings.Contains(line, `"response.completed"`) {
@@ -158,7 +154,6 @@ func TestResponsesGatewayBridgeFallbackStreamingNonStreamingAndMultiTurn(t *test
 		t.Fatalf("failed to extract response id from bridged SSE:\n%s", sse)
 	}
 
-	// Turn 2: non-streaming with previous_response_id; must skip /v1/responses due to cached unsupported state!
 	turn2Body, _ := json.Marshal(map[string]any{
 		"model":                "current",
 		"previous_response_id": respID,

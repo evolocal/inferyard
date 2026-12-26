@@ -95,7 +95,6 @@ class TestR2EphemeralStaging(unittest.TestCase):
             self.assertEqual(items[0]["key"], f"engines/staging/{win_sha}/llama-b99999-win-cpu-x64.zip")
             self.assertEqual(len(uploaded_cmds), 1)
 
-            # Inject an untrusted extra item not present in candidate.json; warm must ignore it.
             doc = json.loads(manifest_out.read_text(encoding="utf-8"))
             doc["items"].append({
                 "sha256": "f" * 64, "filename": "rogue.zip", "os": "windows",
@@ -119,7 +118,6 @@ class TestR2EphemeralStaging(unittest.TestCase):
             self.assertEqual((cache_dir / "artifacts" / win_sha / "llama-b99999-win-cpu-x64.zip").read_bytes(), win_bytes)
             self.assertFalse((cache_dir / "artifacts" / ("f" * 64) / "rogue.zip").exists())
 
-            # Untrusted staging_base host must be rejected.
             doc["staging_base"] = "https://evil.example/engines/staging"
             manifest_out.write_text(json.dumps(doc), encoding="utf-8")
             with self.assertRaises(ValueError):
@@ -182,8 +180,6 @@ class TestR2EphemeralStaging(unittest.TestCase):
                 return subprocess.CompletedProcess(cmd, 1, "", "NotFound")
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
-        # Set max_total_bytes below the combined size of windows + linux full sweep artifacts:
-        # stage must skip oversized items BEFORE invoking downloader.
         with tempfile.TemporaryDirectory() as tmp:
             mf = Path(tmp) / "staged.json"
             r2_staging.stage_candidates_to_r2(
@@ -199,7 +195,6 @@ class TestR2EphemeralStaging(unittest.TestCase):
                 downloader=fake_dl,
                 aws_runner=fake_aws,
             )
-        # llama-cpp-upstream windows build is ~26.5 MB (fits), linux cuda is ~248 MB (exceeds 40 MB cap -> not downloaded).
         self.assertTrue(any("win" in u for u in downloaded))
         self.assertFalse(any("cuda" in u for u in downloaded))
 
@@ -269,17 +264,14 @@ class TestR2EphemeralStaging(unittest.TestCase):
                 )
             return items, downloaded
 
-        # Plenty of headroom (3.4 GB / 7.5 GB): both small llama-cpp and 1.13 GB ninfer are staged (smaller first).
         items_ok, dl_ok = run_with_measurer(lambda *_a: (3_400_000_000, 7_500_000_000))
         self.assertEqual([it["filename"] for it in items_ok], ["llama-new-win.zip", "ninfer-new-rtx40.7z.001"])
         self.assertEqual(len(dl_ok), 2)
 
-        # Tight headroom (7.0 GB / 7.5 GB): small llama-cpp fits, 1.13 GB ninfer skipped before downloading.
         items_tight, dl_tight = run_with_measurer(lambda *_a: (7_000_000_000, 7_500_000_000))
         self.assertEqual([it["filename"] for it in items_tight], ["llama-new-win.zip"])
         self.assertFalse(any("ninfer" in name for name in dl_tight))
 
-        # Budget audit failure: fail-safe downgrade to legacy 260 MiB/file cap keeps small artifacts, skips 1.13 GB ninfer.
         def fail_measurer(
             _bucket: str, _ep: str, _acct: str | None, _soft: float, _hard: float
         ) -> tuple[int, int]:
@@ -289,7 +281,6 @@ class TestR2EphemeralStaging(unittest.TestCase):
         self.assertEqual([it["filename"] for it in items_fallback], ["llama-new-win.zip"])
         self.assertFalse(any("ninfer" in name for name in dl_fallback))
 
-        # Unaudited caller (no account_id and no budget_measurer) cannot bypass conservative 260 MiB / 512 MiB caps.
         unaudited_dl: list[str] = []
 
         def fake_unaudited_dl(url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:

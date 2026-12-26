@@ -80,7 +80,6 @@ func TestInspectLocalAssetsCachedDeepCopyAndTamper(t *testing.T) {
 	if err != nil || rt2["mutated"] != nil || len(rf2) != len(rf1) || len(af2) != len(af1) {
 		t.Fatalf("cache hit failed: err=%v leaked=%v", err, rt2["mutated"])
 	}
-	// Moving indirect --ple-gguf must be detected immediately.
 	resTmp, _ := resolvePath(tmp)
 	plePath := filepath.Join(resTmp, "qwen4-pack", "ple.gguf")
 	_ = os.Rename(plePath, plePath+".moved")

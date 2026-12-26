@@ -59,14 +59,12 @@ func TestValidateRuntimeConfigRejections(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// max_tokens > context_size
 	badCtx := deepCopyMap(base)
 	badCtx["generation"].(map[string]any)["max_tokens"] = int64(8192)
 	if err := ValidateRuntimeConfig(badCtx); err == nil {
 		t.Fatal("expected error when max_tokens > context_size")
 	}
 
-	// credential flag in startup_args
 	for _, badArg := range []string{"--api-key", "sk-secret123", "--proxy=http://u:p@127.0.0.1:8080"} {
 		badCred := deepCopyMap(base)
 		badCred["engine"].(map[string]any)["startup_args"] = []any{badArg}
@@ -75,14 +73,12 @@ func TestValidateRuntimeConfigRejections(t *testing.T) {
 		}
 	}
 
-	// float where integer required (context_size = 4096.0)
 	badInt := deepCopyMap(base)
 	badInt["conditions"].(map[string]any)["context_size"] = float64(4096)
 	if err := ValidateRuntimeConfig(badInt); err == nil {
 		t.Fatal("expected strict integer error for float64 context_size")
 	}
 
-	// schema_version = 2 raises UnsupportedFormatError
 	badVer := deepCopyMap(base)
 	badVer["schema_version"] = int64(2)
 	var ufe *evidence.UnsupportedFormatError
@@ -90,7 +86,6 @@ func TestValidateRuntimeConfigRejections(t *testing.T) {
 		t.Fatalf("schema_version=2 err = %v, want UnsupportedFormatError", err)
 	}
 
-	// macos_power_policy inconsistency
 	badPP := deepCopyMap(base)
 	badPP["conditions"].(map[string]any)["macos_power_policy"] = map[string]any{
 		"source":               "macos.iokit.power-policy.v1",

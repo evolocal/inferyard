@@ -50,7 +50,6 @@ func TestTunnelBidirectionalStreamGuardsAndClose(t *testing.T) {
 		t.Fatalf("second close err = %v", err)
 	}
 
-	// Unknown stream rejected; invalid streamID rejected by DialTunnelV1; port exhaustion reported.
 	if _, err := DialTunnelV1(context.Background(), h.hub.Addr(), h.clientTLSConfig(&cert), "bad\nstream"); err == nil {
 		t.Fatal("expected invalid stream ID error")
 	}
@@ -70,7 +69,6 @@ func TestTunnelBidirectionalStreamGuardsAndClose(t *testing.T) {
 		t.Fatalf("expected ErrTunnelPortExhaust, got %v", err)
 	}
 
-	// Late delivery after close immediately closes conn.
 	p := &pendingTunnelStream{nodeID: "n1", ready: make(chan net.Conn, 1), done: make(chan struct{})}
 	p.close()
 	c1, c2 := net.Pipe()
@@ -87,7 +85,7 @@ func TestTunnelHalfClosePreservesFullResponse(t *testing.T) {
 	h := startTestHub(t)
 	paired, cert := approvePairing(t, h)
 
-	wantResp := bytes.Repeat([]byte("RESP_CHUNK_0123456789_ABCDEF!\n"), 2048) // 61,440 bytes
+	wantResp := bytes.Repeat([]byte("RESP_CHUNK_0123456789_ABCDEF!\n"), 2048)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	must(t, err)
 	defer ln.Close()
@@ -156,7 +154,6 @@ func TestTunnelHalfClosePreservesFullResponse(t *testing.T) {
 }
 
 func TestTunnelHalfCloseShutdownAndPipeFallback(t *testing.T) {
-	// 1. Non-CloseWrite connection (net.Pipe) must not deadlock when one side hits EOF.
 	a1, a2 := net.Pipe()
 	b1, b2 := net.Pipe()
 	defer a1.Close()
@@ -181,7 +178,6 @@ func TestTunnelHalfCloseShutdownAndPipeFallback(t *testing.T) {
 		t.Fatal("relayTunnelConns deadlocked on net.Pipe EOF")
 	}
 
-	// 2. Closing a tunnel while a client connection is half-closed and waiting must exit promptly.
 	h := startTestHub(t)
 	paired, cert := approvePairing(t, h)
 	backendAccepted := make(chan struct{}, 1)
@@ -201,7 +197,6 @@ func TestTunnelHalfCloseShutdownAndPipeFallback(t *testing.T) {
 				case backendAccepted <- struct{}{}:
 				default:
 				}
-				// Hold backend open until tunnel teardown closes it.
 				time.Sleep(5 * time.Second)
 			}(c)
 		}

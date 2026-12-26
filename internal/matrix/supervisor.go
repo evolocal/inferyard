@@ -31,7 +31,6 @@ const (
 	defaultStartPort        = 48857
 )
 
-// ServiceEndpoint describes a running managed service owned by ServiceSupervisor.
 type ServiceEndpoint struct {
 	ServiceID, URL, ServedModel, LogPath string
 	ServerPID                            int
@@ -50,7 +49,6 @@ var (
 	liveServicesByRoot = map[string]map[string]managedService{}
 )
 
-// ServiceSupervisor owns private loopback engine child processes for one matrix run.
 type ServiceSupervisor struct {
 	root          string
 	readyTimeout  time.Duration
@@ -62,7 +60,6 @@ type ServiceSupervisor struct {
 	reserved map[int]bool
 }
 
-// NewServiceSupervisor initializes a supervisor rooted at <stateDir>/services.
 func NewServiceSupervisor(stateDir string, readyTimeout time.Duration) (*ServiceSupervisor, error) {
 	root := filepath.Join(stateDir, "services")
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -137,7 +134,6 @@ func (s *ServiceSupervisor) adoptLiveServices() {
 	}
 }
 
-// StartAndWait launches an engine service and blocks until HTTP readiness, exit, timeout, or ctx cancel.
 func (s *ServiceSupervisor) StartAndWait(ctx context.Context, params map[string]any) (ServiceEndpoint, error) {
 	svc, err := s.startProcess(ctx, params)
 	if err != nil {
@@ -184,7 +180,6 @@ func (s *ServiceSupervisor) waitReady(ctx context.Context, svc *managedService) 
 	return ep, nil
 }
 
-// IsHealthy reports whether ep refers to an active, unexited managed service passing HTTP health.
 func (s *ServiceSupervisor) IsHealthy(ctx context.Context, ep ServiceEndpoint) bool {
 	if s == nil || ep.ServiceID == "" {
 		return false
@@ -306,7 +301,6 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	return svc, nil
 }
 
-// Stop gracefully terminates the verified service process tree.
 func (s *ServiceSupervisor) Stop(serviceID string) error {
 	s.mu.Lock()
 	svc := s.services[serviceID]
@@ -337,7 +331,6 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 	return nil
 }
 
-// StopOwned stops every tracked starting or running service owned by this supervisor.
 func (s *ServiceSupervisor) StopOwned() {
 	s.mu.Lock()
 	var ids []string
@@ -358,7 +351,6 @@ func (s *ServiceSupervisor) StopOwned() {
 	wg.Wait()
 }
 
-// RemoveStopped removes a stopped or exited service from tracking and deletes its directory.
 func (s *ServiceSupervisor) RemoveStopped(serviceID string) error {
 	if s == nil || serviceID == "" {
 		return nil

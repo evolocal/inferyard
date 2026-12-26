@@ -25,12 +25,10 @@ var (
 	declNonAlnumRe = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
-// DeclarativeDriver adapts a validated EngineSpec into InferYard's engine driver interfaces.
 type DeclarativeDriver struct {
 	spec EngineSpec
 }
 
-// NewDeclarativeDriver validates a deep copy of spec and returns a DeclarativeDriver.
 func NewDeclarativeDriver(spec *EngineSpec) (*DeclarativeDriver, error) {
 	if spec == nil {
 		return nil, fmt.Errorf("engine driver: nil spec")
@@ -118,10 +116,6 @@ func (d *DeclarativeDriver) DefaultLaunchEnv() map[string]string {
 	return env
 }
 
-// BuildLaunchArgs materializes argv tokens via single-pass placeholder substitution without shell splitting:
-// selects StandaloneArgs when req.Standalone && len(StandaloneArgs) > 0, extracts --host/--port from
-// req.NetworkArgs, drops empty placeholder tokens together with an immediately preceding literal CLI flag,
-// and appends req.NetworkArgs verbatim when the template references neither {host} nor {port}.
 func (d *DeclarativeDriver) BuildLaunchArgs(req engine.LaunchArgRequest) ([]string, error) {
 	tmpl := d.spec.LaunchArgs
 	if req.Standalone && len(d.spec.StandaloneArgs) > 0 {

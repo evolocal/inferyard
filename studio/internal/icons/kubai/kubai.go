@@ -1,5 +1,3 @@
-// Package kubai embeds static Line-style SVG icons from Kubai Icons
-// (https://icons.kubai.design/, MIT License, 24x24 viewBox, stroke-width 2).
 package kubai
 
 import (
@@ -34,7 +32,6 @@ func load(name string) *ui.SVG {
 	return svg
 }
 
-// NameOf returns the Kubai icon slug for an embedded *ui.SVG, if registered.
 func NameOf(svg *ui.SVG) (string, bool) {
 	if svg == nil {
 		return "", false

@@ -25,17 +25,10 @@ type iconMotionState struct {
 	stopAtMs    float64
 }
 
-// Icon renders a Kubai icon that plays its Line motion recipe on hover.
-// When trigger is provided, hover state is read from trigger (e.g. an enclosing
-// button or nav row) so hovering anywhere on the control animates the icon.
-// At rest, under ReduceMotion, or for non-Kubai SVGs, it renders the static *ui.SVG
-// without decoding or compiling motion specs.
 func Icon(fn func() *ui.SVG, size float32, color style.Color, trigger ...ui.Element) ui.Element {
 	return IconWithHover(fn, size, color, style.Color{}, trigger...)
 }
 
-// IconWithHover renders a Kubai icon that plays its Line motion recipe on hover
-// and switches foreground color to hoverColor while hovered (when hoverColor is set).
 func IconWithHover(fn func() *ui.SVG, size float32, color, hoverColor style.Color, trigger ...ui.Element) ui.Element {
 	box := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Role(ui.RoleNone)
 	if fn == nil {
@@ -147,7 +140,6 @@ func renderStaticIcon(box ui.Element, svg *ui.SVG, size float32, color style.Col
 	return box
 }
 
-// Paint draws one animated frame of the icon at elapsedMs into r using col.
 func (s *MotionSpec) Paint(p *ui.Painter, r ui.Rect, elapsedMs float64, col style.Color) {
 	if s == nil || r.W <= 0 || r.H <= 0 || col.A == 0 {
 		return

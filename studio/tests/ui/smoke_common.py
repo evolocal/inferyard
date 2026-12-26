@@ -29,7 +29,6 @@ MAX_ACCESSIBILITY_NODES = 2048
 LANDING_PAGE_ID = "overview"
 DISABLE_UPDATE_URL = "http://127.0.0.1:1/disabled"
 
-# Exact top-level i18n key namespaces from studio/internal/l10n/locales/*/*.json.
 I18N_KEY_PREFIXES: frozenset[str] = frozenset({
     "agent_bench", "app", "benchmarks", "browse", "chart", "chat", "client",
     "common", "community", "core", "dashboard", "desktop", "detail", "dev",
@@ -39,7 +38,6 @@ I18N_KEY_PREFIXES: frozenset[str] = frozenset({
     "sweep", "tray", "update", "workspace",
 })
 
-# Two-segment filename or host suffixes that never appear as two-segment i18n keys.
 NON_KEY_TWO_SEGMENT_SUFFIXES: frozenset[str] = frozenset({
     "json", "jsonl", "yaml", "yml", "toml", "txt", "log", "md", "exe", "dmg",
     "pkg", "deb", "rpm", "zip", "gz", "tar", "png", "ico", "icns", "go", "py",

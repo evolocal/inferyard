@@ -181,7 +181,6 @@ func (tr *trialRun) sealWorkspaceRun(td *analysis.TrialData) {
 				}
 			}
 		}
-		// Keep unverified runs unsealed so a later BackfillTrialToStore can repair them.
 		existing, found, err := tr.workspaceDB.GetRun(bgCtx, runID)
 		if err != nil {
 			logRuntimeWarn("runtime_workspace_db_failed", tr.redactor, err, "op", "get_run", "run_id", runID, "stop_reason", tr.reason)

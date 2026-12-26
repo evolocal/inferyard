@@ -60,6 +60,20 @@ def collect_plan(
 
     for rel in changed:
         path = repo_root / rel
+        if rel in (
+            "MAINTENANCE.md",
+            "AGENTS.md",
+            "DESIGN.md",
+            "CONTRIBUTING.md",
+            "README.md",
+            "README.zh-CN.md",
+            "studio/README.md",
+            "tools/README.md",
+            "benchmarks/README.md",
+            "report/glossary.md",
+        ) or rel.startswith(("topology/", ".github/workflows/")):
+            root_go_pkgs.add("./internal/governance")
+            continue
         if rel in ("go.mod", "go.sum", "assets_embed.go"):
             root_go_pkgs.add("./internal/...")
             root_go_pkgs.add("./cmd/...")

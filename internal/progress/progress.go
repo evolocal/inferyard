@@ -580,8 +580,6 @@ func reportRunPathsFromDB(wdb *store.WorkspaceDB, byDir map[string]store.ReportS
 	return paths, true
 }
 
-// --- Runs & Plan History ---
-
 func runRecordFromStoreRow(rawPath, resolved string, row store.RunRecord) runRecord {
 	meta := analysis.ParseCompactPlanMeta(row.PlanTrialsJSON)
 	trials, bindings := make([]string, 0, len(meta.Trials)), make([]string, 0, len(meta.RuntimeBindings))
@@ -833,8 +831,6 @@ func buildResumeCommand(attempt *runRecord, bound map[string]any) (string, strin
 	}
 	return "run", batchCmd, "batch_plan_not_finished", nil
 }
-
-// --- IO, Path & Formatting Helpers ---
 
 func strVal(m map[string]any, key string) string { s, _ := m[key].(string); return s }
 func pathExists(p string) bool                   { _, err := os.Stat(p); return err == nil }

@@ -196,7 +196,6 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 			}
 		}
 
-		// Community account section: signed-out -> signed-in -> sign-out.
 		requireTexts(t, tt, tr("settings.community.signed_out_desc"))
 		requireRole(t, tt, ui.RoleButton, tr("settings.community.sign_in"))
 		requireNoRole(t, tt, ui.RoleButton, tr("settings.community.open_workspace"))
@@ -211,7 +210,6 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 		}
 		requireRole(t, tt, ui.RoleButton, tr("settings.community.sign_in"))
 
-		// Network tab: download source selector & proxy field live here.
 		overlayClickSettle(t, tt, tr("settings.tab.network"))
 		if s.settingsTab != settingsTabNetwork {
 			t.Fatalf("expected network tab (%d), got %d", settingsTabNetwork, s.settingsTab)
@@ -226,7 +224,6 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 			}
 		}
 
-		// Desktop tab: tray and keep-services switches live here.
 		overlayClickSettle(t, tt, tr("settings.tab.desktop"))
 		if s.settingsTab != settingsTabDesktop {
 			t.Fatalf("expected desktop tab (%d), got %d", settingsTabDesktop, s.settingsTab)
@@ -246,7 +243,6 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 		dirtyRoot := origRoot + "/draft"
 		replaceTextBoxInput(t, tt, tr("settings.workspace.label"), dirtyRoot, false)
 		requireTexts(t, tt, tr("common.unsaved_changes"))
-		// Switching tabs inside Settings preserves the unsaved draft and still guards leaving Settings.
 		overlayClickSettle(t, tt, tr("settings.tab.general"))
 		if !s.workspaceEdited() || !s.settingsUnsaved() || s.workspace != dirtyRoot {
 			t.Fatalf("tab switch dropped unsaved workspace draft: edited=%v ws=%q", s.workspaceEdited(), s.workspace)
@@ -264,7 +260,6 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 			t.Fatalf("leave-guard Discard failed: confirm=%v selected=%q ws=%q", s.settingsLeaveConfirm, s.selected, s.workspace)
 		}
 
-		// Download proxy hint action routes directly to the Downloads & Network tab.
 		proxyHint := s.polystrataProxyErrorHint(core.DownloadTask{
 			TaskId: "dl-proxy-route", Kind: "polystrata", State: "failed", Stage: "downloading_runtime",
 			Error: &core.ApiError{Code: "network_timeout", Details: map[string]any{"failure_cause": "network_timeout"}},
@@ -277,7 +272,6 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 		if s.selected != "settings" || s.settingsTab != settingsTabNetwork {
 			t.Fatalf("proxy hint action failed: selected=%q tab=%d", s.selected, s.settingsTab)
 		}
-		// Feedback diagnostics record each settings tab accurately.
 		for _, tc := range []struct {
 			tab  int
 			want string
@@ -297,7 +291,6 @@ func TestSettingsGeneralAndAboutHeadless(t *testing.T) {
 		s.settingsTab = settingsTabNetwork
 		settleFrames(tt)
 
-		// About tab (version/commit/copy/feedback) & multi-node Danger Zone dialogs on Workspace tab.
 		overlayClickSettle(t, tt, tr("settings.tab.about"))
 		requireTexts(t, tt, tr("settings.about.title"), "v1.4.2", "v1.4.0", "2026-12-18 10:20:30 UTC")
 		t4RequireSubstr(t, tt, "0123", "-dirty")
@@ -385,7 +378,6 @@ func TestSettingsUpdateDialogStatesHeadless(t *testing.T) {
 		return ui.Rect{}
 	}
 
-	// Row Check -> UpToDate + changelog -> Close -> Idle Check -> Checking + Close -> Row View.
 	btn("update.action.check", false, 1)
 	requireTexts(t, tt, tr("update.dialog.up_to_date_msg"))
 	btn("update.prompt.view_changelog", true, 0)
@@ -465,7 +457,6 @@ func TestSettingsUpdateDialogStatesHeadless(t *testing.T) {
 	requireRole(t, tt, ui.RoleProgress, tr("update.progress.applying"))
 	requireTexts(t, tt, tr("update.status.applying"))
 
-	// UpdateApplying omits the empty footer so bottom padding stays compact and symmetric.
 	apply(mk(core.UpdateApplying, 61))
 	applyingDlg := dialogRect()
 	applyingText := inDialog(ui.RoleText, tr("update.status.applying"))
@@ -475,7 +466,6 @@ func TestSettingsUpdateDialogStatesHeadless(t *testing.T) {
 		t.Errorf("UpdateApplying bottom gap out of compact symmetric range: gap=%.2fpx (want [12, 24])", applyingBottomGap)
 	}
 
-	// Opening the dialog directly in UpdateDownloading renders the same compact spacing cleanly.
 	s.updateDialogOpen = false
 	settleFrames(tt)
 	dlDirect := core.UpdateState{State: core.UpdateDownloading, Seq: 70, CurrentVersion: "0.9.8", CanSelfUpdate: true, Release: rel, DownloadedBytes: 5 << 20, TotalBytes: ptr(int64(10 << 20)), BytesPerSecond: ptr(float64(1 << 20))}
@@ -529,7 +519,6 @@ func TestSettingsCLILinkHeadless(t *testing.T) {
 				requireNoRole(t, tt, ui.RoleButton, tr(k))
 			}
 		}
-		// 1-2. Not linked -> Install creates symlink; standalone conflict -> Takeover links cleanly.
 		f, s, drain, tt := t4MountCLI(t, t4CLIOpts{pathFn: localPath})
 		t4RequireSubstr(t, tt, tr("settings.cli.badge.not_linked"))
 		clickDrain(tt, drain, "settings.cli.action.install")
@@ -551,7 +540,6 @@ func TestSettingsCLILinkHeadless(t *testing.T) {
 			t.Fatalf("takeover failed: %+v", s2.cliLink.status)
 		}
 		assertBtns(tt2, nil, []string{"settings.cli.action.takeover"})
-		// 3-4. Stale cache install refuses overwrite; custom earlier PATH shadow hides takeover & toasts conflict_remains.
 		f3, s3, drain3, tt3 := t4MountCLI(t, t4CLIOpts{pathFn: localPath, probeVer: "0.20.0"})
 		stalePath := filepath.Join(f3.localBin, "inferyard")
 		t4WriteExec(t, stalePath, "#!/bin/sh\necho 'inferyard v0.20.0'\n")
@@ -571,7 +559,6 @@ func TestSettingsCLILinkHeadless(t *testing.T) {
 			t.Fatalf("shadowed install mismatch: status=%+v toasts=%+v", s4.cliLink.status, s4.pendingToasts)
 		}
 		assertBtns(tt4, []string{"settings.cli.action.refresh"}, []string{"settings.cli.action.takeover"})
-		// 5. Linked not in PATH: zsh Configure PATH updates ~/.zshrc; unsupported shell keeps Copy only.
 		_, s5, drain5, tt5 := t4MountCLI(t, t4CLIOpts{
 			prelink: true, pathFn: sysPath, shell: "/bin/zsh",
 			probeShell: func(f t4CLIFixture) string {
@@ -615,7 +602,6 @@ func TestSettingsHFMirrorHeadless(t *testing.T) {
 			d(t, n)
 			settleFrames(uiT)
 		}
-		// Manual Test while switch off probes directly without toggling setting; enable + proxy save/clear preserves active probe.
 		act(tt, drain, "settings.hf_mirror.probe_action", 1)
 		t4RequireSubstr(t, tt, trf("settings.hf_mirror.status.active", "host", provisioning.HFMirrorHost))
 		if svc.UseHFMirror() || s.useHFMirror || hasTextContaining(tt, "cas-bridge.xethub.hf.co") {
@@ -629,7 +615,6 @@ func TestSettingsHFMirrorHeadless(t *testing.T) {
 		if snap := s.hfMirrorProbe.snapshot(); !svc.UseHFMirror() || !snap.hasResult || snap.result.Status != provisioning.HFMirrorProbeActive {
 			t.Fatalf("direct mirror disturbed by proxy save/clear: snap=%+v", snap)
 		}
-		// Unreachable probe shows status without origin redirect warning; turning switch off clears state.
 		wantUnreachable.Store(true)
 		act(tt, drain, "settings.hf_mirror.probe_action", 1)
 		unreachableText := trf("settings.hf_mirror.status.unreachable", "host", provisioning.HFMirrorHost)
@@ -857,13 +842,11 @@ func TestSettingsTabsVisualAuditHeadless(t *testing.T) {
 			dumpVisualPNG(t, tt, step.png)
 		}
 
-		// Narrow mobile width check on Workspace tab.
 		click(t, tt, tr("settings.tab.workspace"))
 		tt.Resize(420, 844)
 		advanceSettle(tt, time.Second)
 		dumpVisualPNG(t, tt, "09_workspace_narrow_420_zh.png")
 
-		// Dark mode check on General and Network tabs.
 		sDark, viewDark := seedSettingsShell(core.ThemeDark, core.LanguageZhHans)
 		ttDark := ui.NewTesterWith(viewDark, 1280, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: false}})
 		defer ttDark.Close()

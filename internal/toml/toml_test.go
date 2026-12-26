@@ -23,7 +23,6 @@ bare-key-2 = 'literal \n "no escape"'
 "" = "empty key"
 '' = "error if dup"
 `
-	// Duplicate empty key "" vs '' must fail!
 	var bad map[string]any
 	if _, err := Decode(input, &bad); err == nil {
 		t.Fatal("expected duplicate empty key error")
@@ -404,7 +403,6 @@ func TestEncodeAndRoundTrip(t *testing.T) {
 	if _, err := Decode(rendered, &decoded); err != nil {
 		t.Fatalf("Decode rendered TOML failed: %v\n---\n%s", err, rendered)
 	}
-	// Flatten []map[string]any to []any for exact DeepEqual comparison against input doc.
 	items := decoded["items"].([]map[string]any)
 	flatItems := make([]any, len(items))
 	for i, it := range items {
@@ -416,7 +414,6 @@ func TestEncodeAndRoundTrip(t *testing.T) {
 		t.Fatalf("round-trip mismatch:\ngot:  %#v\nwant: %#v\nrendered:\n%s", decoded, doc, rendered)
 	}
 
-	// Struct encoding with omitempty, tags, and custom indent.
 	type sub struct {
 		Flag bool `toml:"flag"`
 	}
@@ -650,7 +647,6 @@ func TestDecodeInlineArrayOfInlineTablesReportsUndecoded(t *testing.T) {
 		t.Fatalf("Undecoded = %v, want [items.bogus_typo grid.nested_typo]", gotUndec)
 	}
 
-	// Decoding inline table arrays into map[string]any must still mark all keys decoded.
 	var generic map[string]any
 	mdMap, err := Decode("items = [{ name = \"ok\", bogus_typo = 123 }]\ngrid = [[{ name = \"a\", nested_typo = true }]]\n", &generic)
 	if err != nil {

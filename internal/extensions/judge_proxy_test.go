@@ -278,7 +278,6 @@ func TestJudgeProxyModelOverride(t *testing.T) {
 		t.Fatalf("expected other JSON fields preserved, got temperature=%v", upstreamPayload["temperature"])
 	}
 
-	// Non-JSON body must be rejected when model override is active.
 	badReq, _ := http.NewRequest(http.MethodPost, proxy.BaseURL()+"/chat/completions", strings.NewReader("not-json"))
 	badReq.Header.Set("Authorization", "Bearer "+proxy.Token())
 	badResp, err := http.DefaultClient.Do(badReq)
@@ -352,7 +351,6 @@ func TestJudgeProxyRunCtxCancelsSlowUpstream(t *testing.T) {
 		t.Fatal("upstream request context was not canceled within 500ms")
 	}
 
-	// Verify Close is idempotent.
 	if err := proxy.Close(); err != nil {
 		t.Fatalf("first Close failed: %v", err)
 	}

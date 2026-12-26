@@ -30,8 +30,6 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 HTTP_TIMEOUT_SECONDS = 15
 USER_AGENT = "inferyard-org-avatar-sync/1.0"
 
-# Known upstream Hugging Face organization handles for catalog model publishers
-# that only appear via third-party quantization repos (no first-party hf.repo).
 EXTRA_HF_OWNERS: dict[str, str] = {
     "thinking machines lab": "thinkingmachines",
 }
@@ -238,8 +236,6 @@ def _normalize_with_pillow(raw: bytes, size: int) -> bytes:
         cropped = rgba.crop((left, top, left + side, top + side))
         resampling = getattr(pil_image, "Resampling", pil_image).LANCZOS
 
-        # Composite transparent-background marks onto a contrasting opaque canvas
-        # so dark transparent logos (e.g. PrismML) remain crisp in Dark Mode too.
         alpha_min, _ = cropped.getchannel("A").getextrema()
         if alpha_min < 250:
             get_pixels = getattr(cropped, "get_flattened_data", cropped.getdata)

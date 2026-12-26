@@ -54,7 +54,6 @@ func buildShellFixCommand() string {
 	return b.String()
 }
 
-// newFakeChatOnlyUpstream simulates a Chat-Completions-only engine (404 on /v1/responses).
 func newFakeChatOnlyUpstream(t *testing.T, servedModel string) *httptest.Server {
 	t.Helper()
 	var mu sync.Mutex
@@ -106,7 +105,6 @@ func newFakeChatOnlyUpstream(t *testing.T, servedModel string) *httptest.Server 
 			writeCalls := buildFileWriteToolCalls(tools, callNum)
 
 			if len(writeCalls) > 0 && len(readCalls) > 0 {
-				// Multi-turn read -> write -> verify -> summarize loop (dima under workspace-write).
 				switch {
 				case toolResults == 0:
 					writeFakeChatResponse(w, streaming, servedModel, callNum, promptTok, 0, "", readCalls)
@@ -121,7 +119,6 @@ func newFakeChatOnlyUpstream(t *testing.T, servedModel string) *httptest.Server 
 					}
 				}
 			} else if toolResults == 0 {
-				// Shell-only execution loop (codex).
 				if fixCall, ok := buildShellToolCall(tools, shellFixCmd, callNum); ok {
 					writeFakeChatResponse(w, streaming, servedModel, callNum, promptTok, 0, "", []fakeToolCall{fixCall})
 					return

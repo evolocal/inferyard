@@ -178,7 +178,6 @@ func TestAssetScanSharedSymlinkShardsAndHFHubAux(t *testing.T) {
 	if explicit, err := DiscoverModels(context.Background(), nil, orphanSec); err != nil || len(explicit) != 1 || explicit[0]["reason"] != "split_gguf_incomplete" {
 		t.Fatalf("unexpected explicit secondary shard: %+v err=%v", explicit, err)
 	}
-	// HF Hub snapshot symlink -> auxiliary GGUF detection.
 	hfRepo := filepath.Join(tmp, "hf", "models--org--demo")
 	blob := filepath.Join(hfRepo, "blobs", "deadbeef01")
 	writeTestGGUF(t, blob, map[string]any{"general.architecture": "qwen4exp", "qwen4exp.context_length": uint32(32768), "tokenizer.chat_template": "{{ messages }}"}, 16)

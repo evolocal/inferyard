@@ -208,7 +208,6 @@ func TestPureTSNetJoinVerifyAgentRPCTunnelAndRevocation(t *testing.T) {
 		t.Fatalf("PairingRequest.SourceHint = %v, want Tailscale", gotSourceHint.Load())
 	}
 
-	// Verify persisted credentials exist and carry HubSNI + TSNet config.
 	creds, err := LoadCredentials(stateDir)
 	if err != nil {
 		t.Fatalf("LoadCredentials after pure-tsnet Join: %v", err)
@@ -220,7 +219,6 @@ func TestPureTSNetJoinVerifyAgentRPCTunnelAndRevocation(t *testing.T) {
 		t.Fatalf("missing persisted tsnet config: %+v", creds.Config.TSNet)
 	}
 
-	// Start a local HTTP service on the node to verify Tunnel v1 over tsnet.
 	backendSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "hello-over-tsnet-tunnel")
 	}))
@@ -228,7 +226,6 @@ func TestPureTSNetJoinVerifyAgentRPCTunnelAndRevocation(t *testing.T) {
 	parsedBackend, _ := url.Parse(backendSrv.URL)
 	backendPort, _ := strconv.Atoi(parsedBackend.Port())
 
-	// Simulate unreachable direct LAN address (closed loopback port) so Agent MUST fall back to tsnet.
 	deadLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("allocate dead port: %v", err)
@@ -259,7 +256,6 @@ func TestPureTSNetJoinVerifyAgentRPCTunnelAndRevocation(t *testing.T) {
 		<-agentDone
 	})
 
-	// Wait for peer to connect over tsnet.
 	var peer remote.NodePeer
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
@@ -279,13 +275,11 @@ func TestPureTSNetJoinVerifyAgentRPCTunnelAndRevocation(t *testing.T) {
 		t.Fatalf("expected tsnet dial count > 0")
 	}
 
-	// Verify Control v2 RPC works over tsnet.
 	var pingRes map[string]any
 	if err := peer.Call(context.Background(), "node.ping", map[string]any{}, &pingRes); err != nil {
 		t.Fatalf("node.ping over tsnet: %v", err)
 	}
 
-	// Open Tunnel v1 over the active tsnet transport to the node's local HTTP server.
 	tun, err := hub.OpenTunnel(context.Background(), remote.OpenTunnelRequest{
 		NodeID:     res.NodeID,
 		ServiceID:  "svc-tsnet",
@@ -305,7 +299,6 @@ func TestPureTSNetJoinVerifyAgentRPCTunnelAndRevocation(t *testing.T) {
 		t.Fatalf("tunnel body = %q, want %q", string(body), "hello-over-tsnet-tunnel")
 	}
 
-	// Revoke node on Hub -> peer must disconnect and not reconnect.
 	if err := hub.RevokeNode(res.NodeID); err != nil {
 		t.Fatalf("RevokeNode: %v", err)
 	}

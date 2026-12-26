@@ -21,7 +21,6 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-// Captured at package init before any test resolves a brand icon.
 var t4LoadedBrandSVGsAtInit = loadedBrandSVGCount()
 
 func t4InitWorkspaceDir(t *testing.T, dir string) string {
@@ -101,7 +100,7 @@ func TestWorkspaceRefreshProgressRace(t *testing.T) {
 			if s.settingsSequence() <= epochBefore {
 				t.Fatalf("settingsEpoch did not advance from %d", epochBefore)
 			}
-			drainUpdates(t, updates, 4) // clear/sync, finishWorkOnTarget, refreshing=true, commitRefreshBatch
+			drainUpdates(t, updates, 4)
 			s.staleRetryMu.Lock()
 			stale := s.staleRetryRunning || s.staleRetryMask != refreshNone
 			s.staleRetryMu.Unlock()
@@ -250,7 +249,6 @@ func TestReactiveStateSyncAndStability(t *testing.T) {
 			requireFind(t, tt, backLabel)
 		}
 
-		// Fold stays open across 520 refreshes; detail skeleton still renders after 520 refreshes.
 		sf, foldLabel := readyState("services"), tr("services.params.advanced_fold")
 		ftt := reactiveTester(sf, func() {
 			host := ui.Column()
@@ -277,7 +275,6 @@ func TestReactiveStateSyncAndStability(t *testing.T) {
 		tick(dtt, time.Second)
 		requireTexts(t, dtt, tr("common.loading.task_summary_title"))
 
-		// Clipboard copy flushes toast without manual notify; spotlight column fits 3-digit MiB.
 		sc := readyState("settings")
 		var colW, w400, w100 float32
 		ctt := reactiveTester(sc, func() {
@@ -332,7 +329,6 @@ func TestProcessInterferenceExtractDisplayAndClose(t *testing.T) {
 		settleFrames(tt)
 		requireTexts(t, tt, title, "Ollama", "Google Chrome")
 		requireFind(t, tt, tr("dashboard.candidate.start"))
-		// Reused matching standalone service PID hides Ollama; Speed & Sweep show warning; empty hides it.
 		s.managedServices = []core.EngineState{{ServiceID: "svc-1", State: "running", Origin: "standalone", Pid: 101, Port: 11434, Endpoint: "http://127.0.0.1:11434", ContextSize: 32768, Model: mod.Path, ModelName: s.model, EngineName: s.engine, Family: "llama-cpp"}}
 		settleFrames(tt)
 		if !s.canStartLocalBenchmark(s.checkedBundles()) || s.reusableStandalonePIDForBenchmark() != 101 {
@@ -367,7 +363,6 @@ func TestProcessInterferenceExtractDisplayAndClose(t *testing.T) {
 		settleFrames(tt)
 		requireTexts(t, tt, tr("device.interference.title"), "Docker")
 
-		// Close confirm flow, non-closable daemon guard, active benchmark engine exclusion, and partial failure toast.
 		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
 		s.overviewHwExpanded, s.libraryHwExpanded = true, false
 		s.device.Snapshot = t4InterferenceSnapshot(t,

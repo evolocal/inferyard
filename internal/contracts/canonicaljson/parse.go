@@ -11,9 +11,6 @@ import (
 	"strconv"
 )
 
-// ParseStrict decodes JSON rejecting duplicate object keys, trailing tokens,
-// and non-finite/overflowing floats (e.g. 1e309), returning IEEE-754 float64
-// for JSON floats and exact json.Number for JSON integers to match Python json.loads.
 func ParseStrict(raw []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()

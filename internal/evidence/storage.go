@@ -249,8 +249,6 @@ func ResolveSourceFrom(root, value string, remaps [][2]string) (string, error) {
 	return ResolveSource(value, remaps)
 }
 
-// --- Host Lock / Dirty State ---
-
 func HostStatePath() (string, error) { return hostlock.ResolveDefaultStatePath() }
 
 type DirtyProcess struct {
@@ -329,8 +327,6 @@ func RunStatus(sealed bool, completeness, stopReason string, dirty bool) string 
 		return "complete"
 	}
 }
-
-// --- Run/Batch Index & Context Speed ---
 
 type SealState string
 

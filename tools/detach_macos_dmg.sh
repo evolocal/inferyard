@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Safely detach a macOS DMG mount point with exact-suffix matching, symlink
-# canonicalization, 5x retry for transient Spotlight/Finder busy errors, and a
-# final -force fallback, then remove the empty mount directory.
 mount_point="${MOUNT_POINT:?MOUNT_POINT is required}"
 real_mount_point="$mount_point"
 if [ -d "$mount_point" ]; then

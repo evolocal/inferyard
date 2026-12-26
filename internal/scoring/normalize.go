@@ -21,12 +21,12 @@ var (
 	quotePairs = [][2]string{
 		{`"`, `"`}, {"'", "'"}, {"“", "”"}, {"‘", "’"}, {"《", "》"}, {"「", "」"}, {"『", "』"},
 	}
-	mdWrappers     = []string{"**", "__", "`"}
-	trailingPunct  = "。.!！?？;；"
-	whitespaceRe   = regexp.MustCompile(`\s+`)
-	jsonPointerRe  = regexp.MustCompile(`^(?:/(?:[^~/]|~[01])*)*$`)
-	arrayIndexRe   = regexp.MustCompile(`^(?:0|[1-9][0-9]*)$`)
-	numPatternStr  = `([+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]*)?|[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)`
+	mdWrappers    = []string{"**", "__", "`"}
+	trailingPunct = "。.!！?？;；"
+	whitespaceRe  = regexp.MustCompile(`\s+`)
+	jsonPointerRe = regexp.MustCompile(`^(?:/(?:[^~/]|~[01])*)*$`)
+	arrayIndexRe  = regexp.MustCompile(`^(?:0|[1-9][0-9]*)$`)
+	numPatternStr = `([+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]*)?|[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)`
 )
 
 func isCJKRune(r rune) bool {
@@ -79,7 +79,6 @@ func stripSpacesAdjacentToCJK(s string) string {
 	return string(out)
 }
 
-// Pointer resolves an RFC6901 JSON Pointer strictly matching contracts/bundle.py.
 func Pointer(value any, path string) (any, error) {
 	if !jsonPointerRe.MatchString(path) {
 		return nil, fmt.Errorf("invalid JSON pointer %q", path)
@@ -113,7 +112,6 @@ func Pointer(value any, path string) (any, error) {
 	return current, nil
 }
 
-// TypedEqual compares two parsed JSON values matching Python scoring.typed_equal.
 func TypedEqual(left, right any, unorderedArrays bool) bool {
 	if unorderedArrays {
 		return canonicalSortKey(left, true) == canonicalSortKey(right, true)

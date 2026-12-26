@@ -214,7 +214,6 @@ def _run_engine_contract_once(
         return True
 
     try:
-        # Stage 1: prepare (runs outside gpu_lock for pipelined multi-track parallelism)
         t0 = time.perf_counter()
         prepare_deadline = time.monotonic() + max(1.0, float(options.prepare_timeout_s))
         try:
@@ -279,12 +278,10 @@ def _run_engine_contract_once(
             stages.append(StageOutcome("prepare", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
             raise _StageFailed(failure_reason) from exc
 
-        # Acquire exclusive GPU/runtime lock before Stage 2 so concurrent prepares never contend on VRAM or ports
         if options.gpu_lock is not None:
             options.gpu_lock.acquire()
             gpu_locked = True
 
-        # Stage 2: start_health
         t0 = time.perf_counter()
         prepared_bench: tuple[Path, Path] | None = None
         try:
@@ -321,7 +318,6 @@ def _run_engine_contract_once(
             stages.append(StageOutcome("start_health", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
             raise _StageFailed(failure_reason) from exc
 
-        # Stage 3: inference
         t0 = time.perf_counter()
         try:
             req_payload: dict[str, JsonData] = {
@@ -351,7 +347,6 @@ def _run_engine_contract_once(
             stages.append(StageOutcome("inference", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
             raise _StageFailed(failure_reason) from exc
 
-        # Stage 4: mini_benchmark
         t0 = time.perf_counter()
         if options.skip_benchmark:
             stages.append(StageOutcome("mini_benchmark", "SKIPPED", 0.0, "skipped via --skip-benchmark"))
@@ -377,7 +372,6 @@ def _run_engine_contract_once(
                 stages.append(StageOutcome("mini_benchmark", STATUS_FAIL, time.perf_counter() - t0, clean_msg))
                 raise _StageFailed(failure_reason) from exc
 
-        # Optional Stage: auto_tune (runs only after Stages 1-4 succeed; stops Stage 2 server while holding gpu_lock)
         if options.with_tune:
             driver = plan.driver or get_driver_manifest().get(plan.family)
             if driver is None or not driver.supports_native_auto_tune:
@@ -427,7 +421,6 @@ def _run_engine_contract_once(
     except _StageFailed as exc:
         failure_reason = failure_reason or redact_text(str(exc))
     finally:
-        # Stage 5: teardown (always runs once; capture failure diagnostics BEFORE deleting work_dir)
         _run_teardown_once()
         if gpu_locked and options.gpu_lock is not None:
             options.gpu_lock.release()

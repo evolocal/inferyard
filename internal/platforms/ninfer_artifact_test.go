@@ -114,8 +114,6 @@ func TestReadNinferChatTemplateV2AndV3Resources(t *testing.T) {
 	if tpl, ok := ReadNinferChatTemplate(v3Tok); !ok || string(tpl) != "{{ messages[0].content }}" {
 		t.Fatalf("v3 tokenizer_config template = (%q, %v)", tpl, ok)
 	}
-	// Dual resources: tokenizer_config.json precedes chat_template.jinja in the object table,
-	// but the dedicated Jinja resource must win even when tokenizer_config embeds a template.
 	for _, tok := range []string{tokCfg, `{"pad_token":"<|endoftext|>"}`} {
 		dual := writeTestNInferV3DualResources(t, filepath.Join(tmp, "dual.ninfer"), tok, "{{ messages[0].content }}")
 		if tpl, ok := ReadNinferChatTemplate(dual); !ok || string(tpl) != "{{ messages[0].content }}" {
@@ -125,7 +123,6 @@ func TestReadNinferChatTemplateV2AndV3Resources(t *testing.T) {
 			t.Fatalf("dual resource inspect = %#v", info)
 		}
 	}
-	// Object offset must stay within the aligned entry payload; corrupt offset rejects.
 	raw, err := os.ReadFile(v3)
 	if err != nil {
 		t.Fatal(err)

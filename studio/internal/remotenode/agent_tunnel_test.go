@@ -18,7 +18,7 @@ func TestAgentTunnelHalfClosePreservesFullResponse(t *testing.T) {
 	stateDir := t.TempDir()
 	joined := pairTestNode(t, hub, stateDir)
 
-	wantResp := bytes.Repeat([]byte("AGENT_TUNNEL_RESPONSE_012345!\n"), 2048) // 61,440 bytes
+	wantResp := bytes.Repeat([]byte("AGENT_TUNNEL_RESPONSE_012345!\n"), 2048)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestAgentTunnelServerHalfCloseAllowsClientAck(t *testing.T) {
 	stateDir := t.TempDir()
 	joined := pairTestNode(t, hub, stateDir)
 
-	wantResp := bytes.Repeat([]byte("SERVER_FIRST_HALF_CLOSE_DATA!\n"), 2048) // 61,440 bytes
+	wantResp := bytes.Repeat([]byte("SERVER_FIRST_HALF_CLOSE_DATA!\n"), 2048)
 	wantAck := []byte("CLIENT_ACK_AFTER_SERVER_EOF")
 	gotAckCh := make(chan []byte, 1)
 

@@ -23,8 +23,6 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-// --- Public Entrypoint & Window Hooks ---
-
 type WindowHooks struct {
 	BindTray         func(win *mygo.Window) func(bool) error
 	MinimizeToTray   func() error
@@ -70,8 +68,6 @@ func New(ctx context.Context, service *core.Service, page string, hooks ...Windo
 	}()
 	return s.shouldSuppressOSNotification
 }
-
-// --- Core Generic & ViewState Types ---
 
 type selectionSet[K comparable] struct{ items map[K]struct{} }
 
@@ -303,8 +299,6 @@ type viewState struct {
 	refreshRuntimeState
 }
 
-// --- Node Runtime Read Guard ---
-
 func (s *viewState) requestedNodeID() string { return core.CanonicalNodeID(s.nodes.activeID) }
 func (s *viewState) nodeReadAPI() core.NodeReadAPI {
 	s.runtimeRead.mu.RLock()
@@ -418,8 +412,6 @@ func (s *viewState) pollRuntimeSliceSerialized() {
 	}
 	s.updateView(func() { emitIf(s.ctx == nil || s.ctx.Err() == nil, func() { s.applyRuntimeReadCommit(commit) }) })
 }
-
-// --- Window Initialization, Lifecycle & Event Bus ---
 
 func newViewState(ctx context.Context, service *core.Service, page string) (*viewState, string, bool) {
 	title := "InferYard Studio"
@@ -577,8 +569,6 @@ func (s *viewState) handleEventBusWake(ctx context.Context, cursor uint64) (uint
 	return next, true
 }
 
-// --- Async Work & Task Selection ---
-
 var canonicalPageMap = map[string]string{
 	"overview": "overview", "chat": "chat", "services": "services", "models": "models", "engines": "engines",
 	"benchmarks": "benchmarks", "optimize": "optimize", "reports": "reports", "leaderboard": "leaderboard", "space": "space", "settings": "settings",
@@ -681,8 +671,6 @@ func (s *viewState) selectTask(id string) {
 	}
 }
 
-// --- Reactive Shell Hosting & Content View ---
-
 type reactiveSectionKey struct {
 	rev, hubRev, streamTick, delayedTick uint64
 	leftExpanded, isMobile, paneDocked   bool
@@ -732,9 +720,9 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 	}
 	return sidebar.ShellOptions{
 		Title: title, Width: 1120, Height: 800, MinWidth: 360, MinHeight: 600,
-		StateKey: "inferyard-studio-main",
+		StateKey:      "inferyard-studio-main",
 		LeftCollapsed: s.initSidebarCollapsed,
-		LeftWidth: initW, LeftMinWidth: sidebar.DefaultLeftMinWidth, LeftMaxWidth: sidebar.DefaultLeftMaxWidth, LeftToggleTrailing: true,
+		LeftWidth:     initW, LeftMinWidth: sidebar.DefaultLeftMinWidth, LeftMaxWidth: sidebar.DefaultLeftMaxWidth, LeftToggleTrailing: true,
 		Left:         s.reactiveSectionWith(reactiveSectionOpts{trackSidebar: true}, s.leftNav),
 		LeftHeader:   s.reactiveSectionWith(reactiveSectionOpts{}, s.shellLeftHeader),
 		ContentTitle: s.reactiveSectionWith(reactiveSectionOpts{trackSidebar: true}, func() { s.shellContentTitle(nil) }),
@@ -1094,8 +1082,6 @@ func (s *viewState) shellLeftHeader() {
 	}
 }
 
-// --- Bootstrap, Hydration & Masked Background Refresh ---
-
 type bgRefreshCache struct {
 	rootsKey                 string
 	cleanSeq, bootstrapEpoch uint64
@@ -1107,36 +1093,36 @@ type bgRefreshCache struct {
 	progress                 *inferyard.WorkspaceProgress
 }
 type refreshBatch struct {
-	epoch, downloadGen, selectionGen                                                                       uint64
-	full, sweepsPartial, openedSweepFetched, hasChecks, serveSupported, hasEvidence                        bool
-	mask                                                                                                   refreshMask
-	device                                                                                                 core.DeviceResponse
+	epoch, downloadGen, selectionGen                                                                            uint64
+	full, sweepsPartial, openedSweepFetched, hasChecks, serveSupported, hasEvidence                             bool
+	mask                                                                                                        refreshMask
+	device                                                                                                      core.DeviceResponse
 	tasks, agentBenchTasks                                                                                      []core.RunTask
 	downloads                                                                                                   []core.DownloadTask
 	sweeps                                                                                                      []core.SweepRecord
 	sweepsError, openedSweepErr, agentBenchHistoryError, detailError, historyError, reportsError, progressError *core.ApiError
-	openedSweepID, id, selectionNode                                                                       string
-	openedSweep                                                                                            core.SweepRecord
-	runProgress                                                                                            *core.RunProgress
-	activeRunDetail, detail                                                                                *core.RunTaskDetail
-	settings                                                                                               core.SettingsResponse
-	history                                                                                                core.RunHistoryResponse
-	reports                                                                                                []core.ReportSummary
-	unifiedReports                                                                                         []core.UnifiedReportSummary
-	ready                                                                                                  core.Readiness
-	progress                                                                                               core.ProgressResponse
-	dashboard                                                                                              dashboardSnapshot
-	registry                                                                                               core.Registry
-	checks                                                                                                 core.EngineCheckOverview
-	nodeSnap                                                                                               nodeStateSnapshot
-	runtimeRead                                                                                            runtimeReadCommit
-	updateState                                                                                            core.UpdateState
-	envState                                                                                               core.EnvironmentState
-	serviceSnap                                                                                            serviceStateSnapshot
-	modelEvidence                                                                                          map[string]core.ModelEvidenceSummary
-	reportExclusivities                                                                                    map[string]string
-	engineUpdates                                                                                          map[string]core.EngineUpdateInfo
-	engineUpdateStatus                                                                                     core.EngineUpdatesStatus
+	openedSweepID, id, selectionNode                                                                            string
+	openedSweep                                                                                                 core.SweepRecord
+	runProgress                                                                                                 *core.RunProgress
+	activeRunDetail, detail                                                                                     *core.RunTaskDetail
+	settings                                                                                                    core.SettingsResponse
+	history                                                                                                     core.RunHistoryResponse
+	reports                                                                                                     []core.ReportSummary
+	unifiedReports                                                                                              []core.UnifiedReportSummary
+	ready                                                                                                       core.Readiness
+	progress                                                                                                    core.ProgressResponse
+	dashboard                                                                                                   dashboardSnapshot
+	registry                                                                                                    core.Registry
+	checks                                                                                                      core.EngineCheckOverview
+	nodeSnap                                                                                                    nodeStateSnapshot
+	runtimeRead                                                                                                 runtimeReadCommit
+	updateState                                                                                                 core.UpdateState
+	envState                                                                                                    core.EnvironmentState
+	serviceSnap                                                                                                 serviceStateSnapshot
+	modelEvidence                                                                                               map[string]core.ModelEvidenceSummary
+	reportExclusivities                                                                                         map[string]string
+	engineUpdates                                                                                               map[string]core.EngineUpdateInfo
+	engineUpdateStatus                                                                                          core.EngineUpdatesStatus
 }
 
 func refreshRootsKey(eff core.EffectiveSettings) string {

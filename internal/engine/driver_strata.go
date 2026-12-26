@@ -24,9 +24,6 @@ var (
 	strataSecretSubstrings  = []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "AUTH", "CREDENTIAL", "COOKIE", "PRIVATE", "BEARER"}
 )
 
-// strataFamilyDriver shares the common runtime config, HTTP unload, launch,
-// and evidence protocol between official Strata and PolyStrata while keeping
-// their metadata, aliases, binary hints, and upstream repos distinct.
 type strataFamilyDriver struct {
 	id                     string
 	aliases                []string

@@ -10,9 +10,6 @@ import (
 	"strings"
 )
 
-// Engine-agnostic auto-tune aliases sharing the wire/runtime contract across
-// Strata, Splash, llama.cpp, mlx-lm, and vLLM while keeping 100% source
-// compatibility with existing callers.
 type (
 	AutoTuneOverlay     = StrataTuneOverlay
 	AutoTuneOptions     = StrataTuneOptions
@@ -23,9 +20,6 @@ type (
 	AutoTuneResult      = StrataTuneResult
 )
 
-// OverlayArgsToCLI converts a sanitized overlay Args map (e.g.
-// {"--kv-format": "bf16", "--disable-ane": true}) into deterministic sorted CLI
-// tokens (["--disable-ane", "--kv-format", "bf16"]), skipping nil and false values.
 func OverlayArgsToCLI(args map[string]any) []string {
 	if len(args) == 0 {
 		return nil

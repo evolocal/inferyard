@@ -98,7 +98,6 @@ class ReleaseManifestTest(unittest.TestCase):
                 "https://github.com/evolocal/inferyard/releases/download/v0.10.0/inferyard-v0.10.0-linux-amd64",
             )
 
-            # When download_base matches GitHub Releases, omit redundant fallback_download_url.
             github_manifest = release_manifest.build_release_manifest(
                 tag="v0.10.0",
                 repo="evolocal/inferyard",

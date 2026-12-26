@@ -1,5 +1,3 @@
-// Package osenv implements a deterministic in-memory virtual OS simulator for
-// cross-platform (Windows, Linux, macOS) tool-calling benchmark evaluation.
 package osenv
 
 import (

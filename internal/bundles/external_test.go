@@ -46,7 +46,6 @@ func TestSetExternalSuitesValidationAndConflicts(t *testing.T) {
 	}
 	builtinName := builtins[0]
 
-	// Pick a built-in bundle_id from embedded bundles to verify bundle_id conflict check.
 	var builtinID string
 	for bid := range loadBundleIDIndex() {
 		builtinID = bid
@@ -57,11 +56,10 @@ func TestSetExternalSuitesValidationAndConflicts(t *testing.T) {
 		return []map[string]any{sampleExternalCase("lazy-1")}, nil
 	}
 
-	longSuffix := strings.Repeat("a", 41) // exceeds [a-z0-9][a-z0-9._-]{0,39} (max 40)
+	longSuffix := strings.Repeat("a", 41)
 	maxSuffix := strings.Repeat("a", 40)
 
 	errs := SetExternalSuites([]ExternalSuite{
-		// Valid inline-cases suite
 		{
 			Name:          "ext:zeta.v1",
 			Version:       "1.0.0",
@@ -72,61 +70,51 @@ func TestSetExternalSuitesValidationAndConflicts(t *testing.T) {
 			NeedsJudge:    true,
 			Cases:         []map[string]any{sampleExternalCase("z1")},
 		},
-		// Valid lazy-loader suite at max suffix length
 		{
 			Name:      "ext:" + maxSuffix,
 			Version:   "2.0.0",
 			LoadCases: loader,
 		},
-		// Duplicate of ext:zeta.v1 -> rejected
 		{
 			Name:    "ext:zeta.v1",
 			Version: "9.9.9",
 			Cases:   []map[string]any{sampleExternalCase("dup")},
 		},
-		// Missing ext: prefix -> rejected
 		{
 			Name:    "custom-suite",
 			Version: "1.0.0",
 			Cases:   []map[string]any{sampleExternalCase("c1")},
 		},
-		// Built-in bundle name conflict -> rejected
 		{
 			Name:    builtinName,
 			Version: "1.0.0",
 			Cases:   []map[string]any{sampleExternalCase("b1")},
 		},
-		// Empty suffix -> rejected
 		{
 			Name:    "ext:",
 			Version: "1.0.0",
 			Cases:   []map[string]any{sampleExternalCase("e1")},
 		},
-		// Uppercase -> rejected
 		{
 			Name:    "ext:UpperCase",
 			Version: "1.0.0",
 			Cases:   []map[string]any{sampleExternalCase("u1")},
 		},
-		// Bad leading character after ext: -> rejected
 		{
 			Name:    "ext:-bad-start",
 			Version: "1.0.0",
 			Cases:   []map[string]any{sampleExternalCase("s1")},
 		},
-		// Too long suffix -> rejected
 		{
 			Name:    "ext:" + longSuffix,
 			Version: "1.0.0",
 			Cases:   []map[string]any{sampleExternalCase("l1")},
 		},
-		// Empty version -> rejected
 		{
 			Name:    "ext:no-version",
 			Version: "   ",
 			Cases:   []map[string]any{sampleExternalCase("v1")},
 		},
-		// Missing both Cases and LoadCases -> rejected
 		{
 			Name:    "ext:empty-cases",
 			Version: "1.0.0",
@@ -164,7 +152,6 @@ func TestSetExternalSuitesValidationAndConflicts(t *testing.T) {
 		t.Fatalf("duplicate overwrote original version: got %q, want 1.0.0", gotSuites[1].Version)
 	}
 
-	// Verify deep copy isolation on returned values.
 	gotSuites[1].Tags[0] = "mutated"
 	gotSuites[1].Cases[0]["prompt"] = "mutated"
 	gotSuites[1].Cases[0]["nested"].(map[string]any)["score"] = 999
@@ -184,7 +171,6 @@ func TestSetExternalSuitesValidationAndConflicts(t *testing.T) {
 		t.Fatal("LookupExternalSuite(ext:missing) unexpectedly succeeded")
 	}
 
-	// Clearing with nil and empty slice.
 	if clearErrs := SetExternalSuites(nil); len(clearErrs) != 0 {
 		t.Fatalf("SetExternalSuites(nil) returned errors: %v", clearErrs)
 	}

@@ -17,7 +17,6 @@ import (
 	"inferyard/internal/bundles"
 )
 
-// EvalManifestSchemaVersion is the only supported eval extension manifest schema version.
 const EvalManifestSchemaVersion = 1
 
 var (
@@ -25,7 +24,6 @@ var (
 	evalEnvKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-// EvalManifest describes an external evaluation extension loaded from extension.json.
 type EvalManifest struct {
 	SchemaVersion int               `json:"schema_version"`
 	ID            string            `json:"id"`
@@ -40,7 +38,6 @@ type EvalManifest struct {
 	Env           map[string]string `json:"env,omitempty"`
 }
 
-// ParseEvalManifest strictly decodes and validates an eval extension manifest.
 func ParseEvalManifest(raw []byte) (*EvalManifest, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, errors.New("eval manifest: empty JSON input")
@@ -60,7 +57,6 @@ func ParseEvalManifest(raw []byte) (*EvalManifest, error) {
 	return &m, nil
 }
 
-// Validate checks EvalManifest invariants and defaults ScorerVersion when omitted.
 func (m *EvalManifest) Validate() error {
 	if m == nil || m.SchemaVersion != EvalManifestSchemaVersion {
 		return fmt.Errorf("eval manifest: nil manifest or unsupported schema_version (want %d)", EvalManifestSchemaVersion)
@@ -86,14 +82,12 @@ func (m *EvalManifest) Validate() error {
 	return nil
 }
 
-// EvalJudgeInfo carries ephemeral loopback proxy credentials injected into score_case requests.
 type EvalJudgeInfo struct {
 	BaseURL string `json:"base_url"`
 	Token   string `json:"token"`
 	Model   string `json:"model,omitempty"`
 }
 
-// EvalScoreRequest is the payload sent to an eval extension's score_case RPC method.
 type EvalScoreRequest struct {
 	CaseID       string         `json:"case_id"`
 	Prompt       string         `json:"prompt"`
@@ -102,7 +96,6 @@ type EvalScoreRequest struct {
 	Judge        *EvalJudgeInfo `json:"judge,omitempty"`
 }
 
-// EvalScoreResult is the structured scoring response returned by score_case.
 type EvalScoreResult struct {
 	Passed   bool           `json:"passed"`
 	Score    float64        `json:"score"`
@@ -111,13 +104,11 @@ type EvalScoreResult struct {
 	Metrics  map[string]any `json:"metrics,omitempty"`
 }
 
-// EvalExtension wraps a validated eval extension manifest and its working directory.
 type EvalExtension struct {
 	dir      string
 	manifest EvalManifest
 }
 
-// NewEvalExtension validates a defensive copy of m and returns an EvalExtension handle.
 func NewEvalExtension(dir string, m *EvalManifest) (*EvalExtension, error) {
 	if m == nil {
 		return nil, errors.New("eval extension: nil manifest")
@@ -129,17 +120,12 @@ func NewEvalExtension(dir string, m *EvalManifest) (*EvalExtension, error) {
 	return &EvalExtension{dir: strings.TrimSpace(dir), manifest: cloned}, nil
 }
 
-// Manifest returns a defensive copy of the extension's validated manifest.
 func (e *EvalExtension) Manifest() EvalManifest { return evalCloneManifest(e.manifest) }
 
-// Dir returns the extension's working directory.
 func (e *EvalExtension) Dir() string { return e.dir }
 
-// ScorerVersion returns the resolved ext:-prefixed scorer version string.
 func (e *EvalExtension) ScorerVersion() string { return e.manifest.ScorerVersion }
 
-// Suite adapts the extension into a bundles.ExternalSuite whose LoadCases runs a
-// short-lived list_cases RPC and terminates the child process before returning.
 func (e *EvalExtension) Suite() bundles.ExternalSuite {
 	return bundles.ExternalSuite{
 		Name: e.manifest.ID, Version: e.manifest.Version, DisplayName: e.manifest.DisplayName,
@@ -156,7 +142,6 @@ func (e *EvalExtension) Suite() bundles.ExternalSuite {
 	}
 }
 
-// EvalSession represents a short-lived eval subprocess session and optional judge proxy.
 type EvalSession struct {
 	client     *RPCClient
 	judge      *JudgeProxy
@@ -165,8 +150,6 @@ type EvalSession struct {
 	closeErr   error
 }
 
-// OpenSession starts an optional JudgeProxy (when NeedsJudge is true) and spawns a
-// short-lived JSON-RPC subprocess bound to ctx. Startup failures clean up all resources.
 func (e *EvalExtension) OpenSession(ctx context.Context, judgeCfg *JudgeProxyConfig) (*EvalSession, error) {
 	if e == nil {
 		return nil, errors.New("eval extension is nil")
@@ -191,7 +174,6 @@ func (e *EvalExtension) OpenSession(ctx context.Context, judgeCfg *JudgeProxyCon
 	return &EvalSession{client: client, judge: judge, judgeModel: judgeModel}, nil
 }
 
-// ManifestRPC calls the extension's manifest RPC method for handshake verification.
 func (s *EvalSession) ManifestRPC(ctx context.Context) (map[string]any, error) {
 	if s == nil || s.client == nil {
 		return nil, errors.New("eval session is nil")
@@ -206,7 +188,6 @@ func (s *EvalSession) ManifestRPC(ctx context.Context) (map[string]any, error) {
 	return res, nil
 }
 
-// ListCases calls list_cases and validates that every returned case has a non-empty case_id.
 func (s *EvalSession) ListCases(ctx context.Context) ([]map[string]any, error) {
 	if s == nil || s.client == nil {
 		return nil, errors.New("eval session is nil")
@@ -214,7 +195,6 @@ func (s *EvalSession) ListCases(ctx context.Context) ([]map[string]any, error) {
 	return evalListCasesRPC(ctx, s.client)
 }
 
-// ScoreCase calls score_case, injecting JudgeProxy info when active, and checks score range [0, 1].
 func (s *EvalSession) ScoreCase(ctx context.Context, req EvalScoreRequest) (EvalScoreResult, error) {
 	if s == nil || s.client == nil {
 		return EvalScoreResult{}, errors.New("eval session is nil")
@@ -238,7 +218,6 @@ func (s *EvalSession) ScoreCase(ctx context.Context, req EvalScoreRequest) (Eval
 	return *res, nil
 }
 
-// Close idempotently closes the RPC subprocess and any associated JudgeProxy.
 func (s *EvalSession) Close() error {
 	if s == nil {
 		return nil

@@ -74,7 +74,6 @@ func TestShellSidebarLayoutAndToggle(t *testing.T) {
 		t.Fatalf("rendered = (left=%v, content=%v), want (true, true)", leftRendered, contentRendered)
 	}
 
-	// Verify ARIA landmark and aria-expanded on the fold button.
 	nav, ok := tt.AccessNamed("Sidebar navigation")
 	if !ok || nav.Role != ui.RoleNavigation {
 		t.Fatalf("expected named navigation landmark, got ok=%v role=%v", ok, nav.Role)
@@ -157,7 +156,6 @@ func TestShellTrailingToggleSmoothTransition(t *testing.T) {
 		return r
 	}
 
-	// Verify Inset geometry: sidebar=240, toggle at X=240-16-28=196, Y=20, 28x28; card starts at 240 (+1px border -> Body.X=241), card top=8.
 	toggle0 := requireRect("Toggle sidebar")
 	title0 := requireRect("PageTitle")
 	body0 := requireRect("Body")
@@ -169,7 +167,6 @@ func TestShellTrailingToggleSmoothTransition(t *testing.T) {
 		t.Fatalf("initial card geometry = (body.X=%.1f, title.X=%.1f), want (241, 265)", body0.X, title0.X)
 	}
 
-	// Fold via keyboard shortcut and verify smooth glide on the exact same horizontal line.
 	tt.Key(ToggleShortcutMods, ToggleShortcutKey)
 	prevToggleX := toggle0.X
 	midCollapseFrames := 0
@@ -193,7 +190,6 @@ func TestShellTrailingToggleSmoothTransition(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 
-	// Folded end state: card at 8px from window (body.X=9), toggle at 16px (8px inside card).
 	toggleFolded := requireRect("Toggle sidebar")
 	bodyFolded := requireRect("Body")
 	titleFolded := requireRect("PageTitle")
@@ -204,7 +200,6 @@ func TestShellTrailingToggleSmoothTransition(t *testing.T) {
 		t.Fatalf("title collided with folded toggle button: title.X=%.1f toggleRight=%.1f", titleFolded.X, toggleFolded.X+toggleFolded.W)
 	}
 
-	// Rapidly fold & open 10 times from keyboard (including mid-flight reversals): button must stay on its line.
 	for i := range 10 {
 		tt.Key(ToggleShortcutMods, ToggleShortcutKey)
 		for range 4 {
@@ -245,7 +240,6 @@ func TestShellReloadWhileFoldedHasNoFlash(t *testing.T) {
 	})
 	defer tt.Close()
 
-	// Very first frame: must already be folded at x=8 (body x=9), toggle at x=16, progress=0.
 	tt.Frame()
 	if sh.LeftExpanded() || sh.LeftProgress() != 0 {
 		t.Fatalf("frame 0 folded reload flashed expanded: expanded=%v progress=%.3f", sh.LeftExpanded(), sh.LeftProgress())
@@ -292,7 +286,6 @@ func TestShellSecondPaneDockAutoFoldRestoreAndOverlayFallback(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
-	// 1. At 1440px: opening 328px pane leaves 1440 - 240 - 8 - 328 - 8 = 856px >= 560 -> sidebar stays OPEN, pane DOCKED.
 	drawerOpen.Set(true)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -304,7 +297,6 @@ func TestShellSecondPaneDockAutoFoldRestoreAndOverlayFallback(t *testing.T) {
 	if !ok || !okD {
 		t.Fatalf("expected Body and DetailContent visible at 1440px: body=%v detail=%v", ok, okD)
 	}
-	// Verify card width >= 560px and exact 8px gap between page card and second pane card.
 	pageCardW := bodyR.W + 2
 	if pageCardW < MinPageWidth {
 		t.Fatalf("at 1440px page card width = %.1f, want >= %.1f", pageCardW, MinPageWidth)
@@ -313,7 +305,6 @@ func TestShellSecondPaneDockAutoFoldRestoreAndOverlayFallback(t *testing.T) {
 		t.Fatalf("at 1440px detail should sit beside page card: bodyRight=%.1f detailX=%.1f", bodyR.X+bodyR.W, detailR.X)
 	}
 
-	// 2. At 1024px: 1024 - 240 - 8 - 328 - 8 = 440 < 560 -> sidebar auto-folds, page card = 672px >= 560 beside docked pane!
 	tt.Resize(1024, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -325,7 +316,6 @@ func TestShellSecondPaneDockAutoFoldRestoreAndOverlayFallback(t *testing.T) {
 		t.Fatalf("at 1024px with pane page card squeezed to %.1f < %.1f", body1024.W+2, MinPageWidth)
 	}
 
-	// Closing pane at 1024px restores sidebar because the product auto-folded it!
 	drawerOpen.Set(false)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -333,7 +323,6 @@ func TestShellSecondPaneDockAutoFoldRestoreAndOverlayFallback(t *testing.T) {
 		t.Fatalf("closing pane at 1024px should restore auto-folded sidebar: paneOpen=%v leftExpanded=%v", sh.SecondPaneOpen(), sh.LeftExpanded())
 	}
 
-	// 3. User manually folds sidebar at 1024px -> open & close pane -> sidebar must STAY folded!
 	sh.SetLeftExpanded(false)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -347,7 +336,6 @@ func TestShellSecondPaneDockAutoFoldRestoreAndOverlayFallback(t *testing.T) {
 		t.Fatalf("user-folded sidebar must stay folded after pane closes")
 	}
 
-	// 4. At 800px (even folded: 800 - 8 - 8 - 328 - 8 = 448 < 560): pane covers page as overlay instead of squeezing it!
 	tt.Resize(800, 800)
 	drawerOpen.Set(true)
 	tt.Advance(time.Second)
@@ -393,7 +381,6 @@ func TestShellNarrowAutoFoldMobileDrawerAndRTL(t *testing.T) {
 		t.Fatalf("expected expanded at 1024px")
 	}
 
-	// Narrow desktop below 240 + 8 + 560 = 808px -> auto-folds; widen back -> restores user choice!
 	tt.Resize(790, 760)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -407,7 +394,6 @@ func TestShellNarrowAutoFoldMobileDrawerAndRTL(t *testing.T) {
 		t.Fatalf("expected sidebar restored when widened back to 1024px")
 	}
 
-	// Phone 390px: switches to mobile drawer (84% width = 327.6px <= 360px), Esc closes & restores focus to toggle.
 	tt.Resize(390, 844)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -434,7 +420,6 @@ func TestShellNarrowAutoFoldMobileDrawerAndRTL(t *testing.T) {
 		t.Fatalf("mobile drawer width = %.1f, want %.1f (<= %.1f)", navAcc.Bounds.W, wantDrawerW, MobileDrawerMaxW)
 	}
 
-	// Esc closes mobile drawer and returns focus to the fold button.
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -446,7 +431,6 @@ func TestShellNarrowAutoFoldMobileDrawerAndRTL(t *testing.T) {
 		t.Fatalf("expected focus returned to Toggle sidebar after Esc, got ok=%v focused=%v", ok, toggleAcc.Focused)
 	}
 
-	// Reduced motion: 150ms fade, no sliding (card snaps immediately on frame 1 while fade transitions).
 	tt.Resize(1440, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -461,7 +445,6 @@ func TestShellNarrowAutoFoldMobileDrawerAndRTL(t *testing.T) {
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 
-	// RTL mirroring: sidebar moves to the right side, card sits to the left of sidebar.
 	sh.SetLeftExpanded(true)
 	tt.SetDirection(ui.RightToLeft)
 	tt.Advance(time.Second)
@@ -471,12 +454,10 @@ func TestShellNarrowAutoFoldMobileDrawerAndRTL(t *testing.T) {
 	if !ok || !okB {
 		t.Fatalf("expected Toggle and Body in RTL")
 	}
-	// In RTL at 1440px, sidebar occupies [1200..1440], so toggle sits on the right (> 1100) and card sits on the left (bodyRTL.X == 9)!
 	if toggleRTL.X < 1100 || !approxEq(bodyRTL.X, 9, 0.5) {
 		t.Fatalf("RTL mirroring broken: toggle.X=%.1f (want >1100), body.X=%.1f (want 9)", toggleRTL.X, bodyRTL.X)
 	}
 
-	// Manually folded desktop shrunk to narrow auto-fold (800px): first toggle must open overlay drawer while preserving user preference.
 	tt.SetDirection(ui.LeftToRight)
 	sh.SetLeftExpanded(false)
 	tt.Advance(200 * time.Millisecond)

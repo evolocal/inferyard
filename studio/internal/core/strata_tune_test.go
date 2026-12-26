@@ -100,11 +100,9 @@ func waitStrataJobTerminal(t *testing.T, s *Service, timeout time.Duration) *Str
 func TestStrataAutoTunePlanRunProgressCancelAndAutoBenchmark(t *testing.T) {
 	ws, s, engName, modelName, baseCfg := setupStrataTestWorkspace(t)
 
-	// Non-Strata engine must be rejected for PlanStrataAutoTune.
 	if _, err := s.PlanStrataAutoTune(t.Context(), "missing-engine", modelName, 8192, tuning.StrataTuneOptions{}); err == nil || err.Code != "not_found" {
 		t.Fatalf("expected not_found for unknown engine, got %+v", err)
 	}
-	// Remote node rejected with friendly local-only error.
 	if _, err := s.StartStrataAutoTune(t.Context(), StrataAutoTuneRequest{NodeID: "remote-1", Engine: engName, Model: modelName}); err == nil || err.Code != "strata_tune_local_only" {
 		t.Fatalf("expected strata_tune_local_only, got %+v", err)
 	}
@@ -163,13 +161,11 @@ func TestStrataAutoTunePlanRunProgressCancelAndAutoBenchmark(t *testing.T) {
 	})
 	defer restore()
 
-	// 1. PlanStrataAutoTune returns plan cleanly.
 	plan, apiErr := s.PlanStrataAutoTune(t.Context(), engName, modelName, 8192, tuning.StrataTuneOptions{Mode: "quick", Use: "coding", Goal: "speed"})
 	if apiErr != nil || !plan.Supported || len(plan.Try) != 1 || len(plan.Skipped) != 1 {
 		t.Fatalf("PlanStrataAutoTune: plan=%+v err=%+v", plan, apiErr)
 	}
 
-	// 2. StartStrataAutoTune with AutoBenchmark=true runs tune, writes tuned config, and runs formal benchmark.
 	started, apiErr := s.StartStrataAutoTune(t.Context(), StrataAutoTuneRequest{
 		Engine: engName, Model: modelName, ContextSize: 8192,
 		Options: tuning.StrataTuneOptions{Mode: "quick", Use: "chat", Goal: "speed"}, AutoBenchmark: true,
@@ -203,7 +199,6 @@ func TestStrataAutoTunePlanRunProgressCancelAndAutoBenchmark(t *testing.T) {
 		t.Fatalf("expected >= 2 progress updates, got %d", gotProg)
 	}
 
-	// 3. SaveStrataAutoTunePreset persists overlay + enforces overwrite protection + reloads from SQLite.
 	saved, apiErr := s.SaveStrataAutoTunePreset(final.ID, "strata-fast", false)
 	if apiErr != nil || saved.StrataTuning == nil || saved.StrataTuning.Env["STRATA_CUDA_GRAPHS"] != "1" {
 		t.Fatalf("SaveStrataAutoTunePreset: %+v err=%+v", saved, apiErr)
@@ -220,7 +215,6 @@ func TestStrataAutoTunePlanRunProgressCancelAndAutoBenchmark(t *testing.T) {
 		t.Fatalf("reloaded preset missing StrataTuning: %+v", reloaded)
 	}
 
-	// 4. CancelStrataAutoTune cancels an in-flight job cleanly.
 	startedCh := make(chan struct{})
 	restoreCancel := s.SetTestStrataAutoTuneHooks(&StrataAutoTuneHooks{
 		ResolveBaseConfig: func(_ context.Context, _ map[string]any, _ string, ctxSize int64, _ string) (string, int64, error) {
@@ -268,7 +262,6 @@ func TestStrataAutoTuneDeferredBenchmarkAndServePlanOverlay(t *testing.T) {
 	})
 	defer restore()
 
-	// Run without AutoBenchmark first, then invoke BenchmarkStrataAutoTuneJob (uses defaultRunStrataTuneBenchmark -> fakeSweepTarget).
 	job, apiErr := s.StartStrataAutoTune(t.Context(), StrataAutoTuneRequest{Engine: engName, Model: modelName, ContextSize: 8192, AutoBenchmark: false})
 	if apiErr != nil {
 		t.Fatalf("StartStrataAutoTune: %+v", apiErr)
@@ -288,7 +281,6 @@ func TestStrataAutoTuneDeferredBenchmarkAndServePlanOverlay(t *testing.T) {
 		t.Fatal("expected benchmark service to be cleanly stopped after formal run")
 	}
 
-	// Verify PrepareServePlanTyped threads StrataTune overlay into materialized strata-serve-*.json.
 	outDir := filepath.Join(ws, "serve", "strata-overlay-check")
 	instPath := filepath.Join(ws, "engines", "strata-v0.2.40", "installation.json")
 	plan, err := preparation.PrepareServePlanTyped(t.Context(), preparation.ServePrepareOptions{
@@ -325,7 +317,6 @@ func TestStrataAutoTuneDeferredBenchmarkAndServePlanOverlay(t *testing.T) {
 		t.Fatalf("materialized strata-serve json missing overlay fields: %+v", mat)
 	}
 
-	// Verify SQLite v1 -> v2 schema migration preserves existing rows and adds strata_tuning_json.
 	migDir := t.TempDir()
 	dbPath := filepath.Join(migDir, StudioDBFileName)
 	rawDB, err := store.Open(dbPath, store.OpenOptions{RootDir: migDir})
@@ -401,7 +392,6 @@ func setupSplashTestWorkspace(t *testing.T) (ws string, s *Service, engName, mod
 func TestSplashAutoTunePlanRunBenchmarkPresetAndCancel(t *testing.T) {
 	_, s, engName, modelName, splashBin, modelPath := setupSplashTestWorkspace(t)
 
-	// Remote node rejected with friendly local-only error naming Splash.
 	if _, err := s.StartStrataAutoTune(t.Context(), StrataAutoTuneRequest{NodeID: "remote-1", Engine: engName, Model: modelName}); err == nil || err.Code != "strata_tune_local_only" || !strings.Contains(err.Message, "Splash") {
 		t.Fatalf("expected strata_tune_local_only mentioning Splash, got %+v", err)
 	}
@@ -457,7 +447,6 @@ func TestSplashAutoTunePlanRunBenchmarkPresetAndCancel(t *testing.T) {
 	})
 	defer restore()
 
-	// 1. PlanStrataAutoTune dispatches to Splash without Strata runtime config.
 	plan, apiErr := s.PlanStrataAutoTune(t.Context(), engName, modelName, 16384, tuning.AutoTuneOptions{Mode: "quick", Use: "coding", Goal: "speed", AllowSmallDifferences: true, AllowLossy: true})
 	if apiErr != nil || !plan.Supported || len(plan.Try) != 2 || len(plan.Skipped) != 1 {
 		t.Fatalf("PlanStrataAutoTune(splash): plan=%+v err=%+v", plan, apiErr)
@@ -466,10 +455,9 @@ func TestSplashAutoTunePlanRunBenchmarkPresetAndCancel(t *testing.T) {
 		t.Fatalf("unexpected SplashTuneRequest in plan: %+v", plannedReq)
 	}
 
-	// 2. StartStrataAutoTune runs Splash worker, propagates Family & AllowLossy, skips Strata JSON write.
 	started, apiErr := s.StartStrataAutoTune(t.Context(), StrataAutoTuneRequest{
 		Engine: engName, Model: modelName, ContextSize: 16384,
-		Options: tuning.AutoTuneOptions{Mode: "quick", Use: "chat", Goal: "speed", AllowSmallDifferences: true},
+		Options:    tuning.AutoTuneOptions{Mode: "quick", Use: "chat", Goal: "speed", AllowSmallDifferences: true},
 		AllowLossy: true, AutoBenchmark: false,
 	})
 	if apiErr != nil || started.State != StrataTuneStateRunning || started.Family != "splash" {
@@ -489,7 +477,6 @@ func TestSplashAutoTunePlanRunBenchmarkPresetAndCancel(t *testing.T) {
 		t.Fatalf("expected >= 2 Splash progress updates, got %d", gotProg)
 	}
 
-	// 3. BenchmarkStrataAutoTuneJob starts Splash with CLI ExtraArgs (no StrataTuning) and forwards AutoTune provenance to StartRun.
 	if _, err := s.BenchmarkStrataAutoTuneJob(t.Context(), tuned.ID, false); err != nil {
 		t.Fatalf("BenchmarkStrataAutoTuneJob(splash): %+v", err)
 	}
@@ -507,7 +494,6 @@ func TestSplashAutoTunePlanRunBenchmarkPresetAndCancel(t *testing.T) {
 		t.Fatalf("StartRun req for Splash missing ExtraArgs/AutoTune provenance: %+v", ft.lastStartRunReq)
 	}
 
-	// 4. SaveStrataAutoTunePreset defaults to "splash-tuned" and persists ExtraArgs cleanly into SQLite & drawer parser.
 	saved, apiErr := s.SaveStrataAutoTunePreset(tuned.ID, "", false)
 	if apiErr != nil || saved.PresetName != "splash-tuned" || saved.StrataTuning != nil || !slices.Equal(saved.ExtraArgs, wantCLI) {
 		t.Fatalf("SaveStrataAutoTunePreset(splash): %+v err=%+v", saved, apiErr)
@@ -522,7 +508,6 @@ func TestSplashAutoTunePlanRunBenchmarkPresetAndCancel(t *testing.T) {
 		t.Fatalf("Splash saved preset did not round-trip into drawer params: %+v", parsed)
 	}
 
-	// 5. CancelStrataAutoTune cancels an in-flight Splash job cleanly.
 	startedCh := make(chan struct{})
 	restoreCancel := s.SetTestStrataAutoTuneHooks(&StrataAutoTuneHooks{
 		RunSplash: func(ctx context.Context, _ tuning.SplashTuneRequest, _ func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error) {
@@ -593,13 +578,11 @@ func TestSplitOverlayPresetArgs(t *testing.T) {
 		t.Fatalf("SplitOverlayPresetArgs cpu offload: ngl=%v thr=%v rem=%v", ngl, thr, rem)
 	}
 
-	// Non-integer or out-of-range values remain untouched in remaining.
 	ngl, thr, rem = SplitOverlayPresetArgs([]string{"-ngl", "auto", "-t", "0", "--prefill-step-size", "2048"})
 	if ngl != nil || thr != nil || !slices.Equal(rem, []string{"-ngl", "auto", "-t", "0", "--prefill-step-size", "2048"}) {
 		t.Fatalf("SplitOverlayPresetArgs non-int fallback: ngl=%v thr=%v rem=%v", ngl, thr, rem)
 	}
 
-	// Non-llama CLI flags pass through unchanged.
 	ngl, thr, rem = SplitOverlayPresetArgs([]string{"--gpu-memory-utilization", "0.90", "--kv-cache-dtype", "fp8"})
 	if ngl != nil || thr != nil || !slices.Equal(rem, []string{"--gpu-memory-utilization", "0.90", "--kv-cache-dtype", "fp8"}) {
 		t.Fatalf("SplitOverlayPresetArgs pass-through: ngl=%v thr=%v rem=%v", ngl, thr, rem)
@@ -836,7 +819,6 @@ func TestMLXLMAutoTunePlanRunBenchmarkAndPreset(t *testing.T) {
 	})
 	defer restore()
 
-	// ContextSize > 32768 must be clamped to mlx-lm's 32768 formal limit in plan, run, benchmark, and preset!
 	plan, apiErr := s.PlanStrataAutoTune(t.Context(), engName, modelName, 65536, tuning.AutoTuneOptions{Mode: "quick", Use: "chat", Goal: "speed"})
 	if apiErr != nil || !plan.Supported {
 		t.Fatalf("PlanStrataAutoTune(mlx-lm): plan=%+v err=%+v", plan, apiErr)

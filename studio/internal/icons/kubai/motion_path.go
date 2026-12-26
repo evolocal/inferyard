@@ -29,8 +29,6 @@ func (s pathScaler) y(v float64, rel bool) float64 {
 	return s.oy + (v-s.oy)*s.ky
 }
 
-// scalePathData rescales SVG path coordinates about (ox, oy) by (kx, ky),
-// matching upstream Kubai scalePath so stroke width stays constant during gx/gy bends.
 func scalePathData(d string, kx, ky, ox, oy float64) string {
 	toks := tokenizeSVGPath(d)
 	scaler := pathScaler{kx: kx, ky: ky, ox: ox, oy: oy}

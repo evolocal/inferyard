@@ -42,15 +42,11 @@ func putBuffer(buf *bytes.Buffer) {
 	}
 }
 
-// Options controls canonical JSON serialization semantics matching Python json.dumps.
 type Options struct {
-	// TrailingNewline appends '\n' (true for json_bytes/messages_sha256, false for bundle content_hash).
-	TrailingNewline bool
-	// SpacedSeparators uses ", " and ": " instead of "," and ":" (matching scoring _display).
+	TrailingNewline  bool
 	SpacedSeparators bool
 }
 
-// Marshal encodes v using compact canonical JSON (separators=(",", ":"), sort_keys=True, ensure_ascii=False).
 func Marshal(v any, opts Options) ([]byte, error) {
 	buf := getBuffer()
 	defer putBuffer(buf)
@@ -65,12 +61,10 @@ func Marshal(v any, opts Options) ([]byte, error) {
 	return out, nil
 }
 
-// MarshalCompact encodes v with compact separators and trailing LF (Python json_bytes).
 func MarshalCompact(v any) ([]byte, error) {
 	return Marshal(v, Options{TrailingNewline: true})
 }
 
-// MarshalDisplay encodes v with Python default json.dumps separators (", ", ": ") and no trailing LF.
 func MarshalDisplay(v any) (string, error) {
 	buf := getBuffer()
 	defer putBuffer(buf)
@@ -80,7 +74,6 @@ func MarshalDisplay(v any) (string, error) {
 	return buf.String(), nil
 }
 
-// Digest returns lowercase SHA-256 hex over compact canonical JSON of v.
 func Digest(v any, trailingNewline bool) (string, error) {
 	buf := getBuffer()
 	defer putBuffer(buf)
@@ -189,7 +182,7 @@ var (
 	zeroerType        = reflect.TypeFor[interface{ IsZero() bool }]()
 	jsonNumberType    = reflect.TypeFor[json.Number]()
 	bigIntPtrType     = reflect.TypeFor[*big.Int]()
-	structFieldsCache sync.Map // map[reflect.Type]*cachedStructFields
+	structFieldsCache sync.Map
 )
 
 type structFieldInfo struct {
@@ -909,7 +902,6 @@ func writeJSONNumber(buf *bytes.Buffer, n json.Number) error {
 	return nil
 }
 
-// writePythonFloat formats f matching CPython's PyOS_double_to_string / json.dumps repr(float).
 func writePythonFloat(buf *bytes.Buffer, f float64) error {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
 		return errors.New("non-finite float is not allowed in canonical JSON")

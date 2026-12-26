@@ -116,7 +116,6 @@ func TestAllDriversAutoTuneSpec(t *testing.T) {
 		}
 	}
 
-	// Alias resolution checks.
 	if polyAlias, aliasOK := AutoTuneSpecOf("polystrata-server"); !aliasOK || polyAlias.Supported {
 		t.Fatalf("AutoTuneSpecOf(polystrata-server) = (%+v, %v), want unsupported", polyAlias, aliasOK)
 	}

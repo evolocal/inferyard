@@ -11,7 +11,6 @@ import (
 	"inferyard/internal/proxy"
 )
 
-// ErrorResult constructs a schema-compliant error projection (read_state = "error").
 func ErrorResult(code string, sourcePath *string) *Result {
 	c := strings.TrimSpace(code)
 	if c == "" {
@@ -33,8 +32,6 @@ func ErrorResult(code string, sourcePath *string) *Result {
 	}
 }
 
-// AnalyzeRun performs pure offline, read-only verification and projection of a sealed run directory.
-// It fails closed if manifest.json is missing, unsealed, or any listed evidence file was tampered with.
 func AnalyzeRun(runDir string) (*Result, error) {
 	if strings.TrimSpace(runDir) == "" {
 		return nil, fmt.Errorf("run directory is required")

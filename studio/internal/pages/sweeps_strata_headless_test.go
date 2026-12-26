@@ -74,13 +74,11 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 		startBtn := requireRole(t, tt, ui.RoleButton, trf("sweep.strata.action.start", "engine", "Strata"))
 		t3Assert(t, !startBtn.Disabled, "expected Start Strata Auto-Tune to be enabled for eligible plan")
 
-		// Expand Skipped fold and verify reason appears.
 		click(t, tt, trf("sweep.strata.plan.skipped", "count", 1))
 		bumpTestTester(tt)
 		settleFrames(tt)
 		requireTexts(t, tt, "kv_q8: requires allow-small-differences")
 
-		// Clicking Start launches the job and transitions to running state.
 		click(t, tt, trf("sweep.strata.action.start", "engine", "Strata"))
 		bumpTestTester(tt)
 		settleFrames(tt)
@@ -138,7 +136,6 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 			return cp, nil
 		}
 
-		// Case A: Placement result without benchmark yet -> Run Formal Benchmark + Save Preset + Launch Service.
 		st.job = &core.StrataAutoTuneJob{
 			ID: "job-done", State: core.StrataTuneStateDone, Engine: eng.Name, Model: mod.Name, ContextSize: 16384,
 			Result: &tuning.StrataTuneResult{
@@ -160,7 +157,6 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 			tr("sweep.strata.action.benchmark"), tr("sweep.action.save_preset"), tr("sweep.strata.action.launch"),
 		)
 
-		// Save as Preset works inline.
 		click(t, tt, tr("sweep.action.save_preset"))
 		bumpTestTester(tt)
 		settleFrames(tt)
@@ -170,13 +166,11 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 		t3Assert(t, len(s.recentServices) == 1 && s.recentServices[0].PresetName == "strata-tuned" && s.recentServices[0].StrataTuning != nil && s.recentServices[0].StrataTuning.Env["STRATA_CUDA_GRAPHS"] == "1",
 			"expected saved preset with StrataTuning, got %+v", s.recentServices)
 
-		// Run Formal Benchmark triggers benchFn.
 		click(t, tt, tr("sweep.strata.action.benchmark"))
 		bumpTestTester(tt)
 		settleFrames(tt)
 		t3Assert(t, benchTriggered, "expected clicking Run Formal Benchmark to call benchFn")
 
-		// Case B: Exact result WITH completed formal benchmark + sealed RunPath -> metrics + Community Share trigger!
 		st.job.State = core.StrataTuneStateDone
 		st.job.Result.AnswerClass = "exact"
 		st.job.Result.Overlay.AnswerClass = "exact"
@@ -191,7 +185,6 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 		settleFrames(tt)
 		requireTexts(t, tt, tr("sweep.strata.answer.exact"), "90.0% (108/120)", reportDecimal(32.55)+" tok/s", "18.50 GiB", tr("reports.community.heading"))
 
-		// Clicking Launch Service navigates to Services and opens Service Params drawer carrying StrataTuning.
 		click(t, tt, tr("sweep.strata.action.launch"))
 		bumpTestTester(tt)
 		settleFrames(tt)
@@ -281,7 +274,6 @@ func TestSplashAutoTunePanelToggleAllowLossyAndDrawerHydrationHeadless(t *testin
 		var seenAllowLossy []bool
 		var startedReq *core.StrataAutoTuneRequest
 
-		// Finished Strata job must NOT leak into Splash's Auto-Tune panel.
 		strataGain := 11.0
 		st := s.strataTuneState()
 		st.job = &core.StrataAutoTuneJob{
@@ -315,7 +307,6 @@ func TestSplashAutoTunePanelToggleAllowLossyAndDrawerHydrationHeadless(t *testin
 		)
 		requireNoTexts(t, tt, "+11.0% faster")
 
-		// Toggling "Allow quantized tuning" re-runs plan with AllowLossy=true.
 		click(t, tt, tr("sweep.strata.allow_lossy"))
 		bumpTestTester(tt)
 		settleFrames(tt)
@@ -323,7 +314,6 @@ func TestSplashAutoTunePanelToggleAllowLossyAndDrawerHydrationHeadless(t *testin
 			"expected toggling allow_lossy to re-plan with AllowLossy=true, got %v", seenAllowLossy)
 		requireTexts(t, tt, "weights_auto · Lossy")
 
-		// Switching to Manual Sweep shows Splash's manual axes including the 3 newly added axes.
 		click(t, tt, tr("sweep.autotune.toggle.manual"))
 		bumpTestTester(tt)
 		settleFrames(tt)
@@ -335,7 +325,6 @@ func TestSplashAutoTunePanelToggleAllowLossyAndDrawerHydrationHeadless(t *testin
 			tr("sweep.axis.splash_disable_ane"),
 		)
 
-		// Switching back to Auto-Tune restores Splash Auto-Tune and Start passes AllowLossy=true.
 		click(t, tt, tr("sweep.autotune.toggle.auto"))
 		bumpTestTester(tt)
 		settleFrames(tt)
@@ -346,10 +335,8 @@ func TestSplashAutoTunePanelToggleAllowLossyAndDrawerHydrationHeadless(t *testin
 		t3Assert(t, startedReq != nil && startedReq.AllowLossy && startedReq.Options.AllowLossy,
 			"expected Splash StartStrataAutoTune with AllowLossy=true, got %+v", startedReq)
 		requireTexts(t, tt, trf("sweep.strata.progress.title", "engine", "Splash"))
-		// While running, the Manual Sweep toggle is hidden.
 		requireNoTexts(t, tt, tr("sweep.autotune.toggle.manual"))
 
-		// Completed Splash result card: Save Preset defaults to "splash-tuned" with ExtraArgs, and Launch Service hydrates Splash drawer controls!
 		gain, baseTok, tunedTok := 16.4, 40.0, 46.56
 		runDir := makeSealedRunDirForShareTest(t)
 		st.job = &core.StrataAutoTuneJob{
@@ -372,7 +359,6 @@ func TestSplashAutoTunePanelToggleAllowLossyAndDrawerHydrationHeadless(t *testin
 		settleFrames(tt)
 		requireTexts(t, tt, tr("sweep.strata.answer.placement"), "--kv-format=bf16", "--state-format=bf16", "--disable-ane", "91.7% (110/120)", tr("reports.community.heading"))
 
-		// Save as Preset defaults to "splash-tuned" with ExtraArgs (no StrataTuning).
 		click(t, tt, tr("sweep.action.save_preset"))
 		bumpTestTester(tt)
 		settleFrames(tt)
@@ -382,7 +368,6 @@ func TestSplashAutoTunePanelToggleAllowLossyAndDrawerHydrationHeadless(t *testin
 		t3Assert(t, len(s.recentServices) == 1 && s.recentServices[0].PresetName == "splash-tuned" && s.recentServices[0].StrataTuning == nil && len(s.recentServices[0].ExtraArgs) == 5,
 			"expected saved Splash preset with ExtraArgs and nil StrataTuning, got %+v", s.recentServices)
 
-		// Launch Service opens Services Params drawer with Splash native controls hydrated!
 		click(t, tt, tr("sweep.strata.action.launch"))
 		bumpTestTester(tt)
 		settleFrames(tt)
@@ -427,7 +412,6 @@ func TestMultiEngineCLITunePanelsAndDrawerHydrationHeadless(t *testing.T) {
 		est := 3.0
 		var seenOpts tuning.AutoTuneOptions
 		st := s.strataTuneState()
-		// Even if allowSmallDiffs was previously true, llama-cpp must not pass it through or render the checkbox.
 		st.allowSmallDiffs = true
 		st.planFn = func(_ context.Context, _, _ string, _ int64, opts tuning.AutoTuneOptions) (tuning.AutoTunePlan, *core.ApiError) {
 			seenOpts = opts
@@ -448,7 +432,6 @@ func TestMultiEngineCLITunePanelsAndDrawerHydrationHeadless(t *testing.T) {
 		requireNoTexts(t, tt, tr("sweep.strata.allow_small_diffs"))
 		t3Assert(t, !seenOpts.AllowSmallDifferences, "expected AllowSmallDifferences=false for llama-cpp, got %+v", seenOpts)
 
-		// Toggle Manual Sweep -> shows llama-cpp axes -> toggle back to Auto-Tune.
 		click(t, tt, tr("sweep.autotune.toggle.manual"))
 		bumpTestTester(tt)
 		settleFrames(tt)
@@ -459,7 +442,6 @@ func TestMultiEngineCLITunePanelsAndDrawerHydrationHeadless(t *testing.T) {
 		settleFrames(tt)
 		t3Assert(t, !st.useManualSweep, "expected llama-cpp Auto-Tune toggle to restore Auto-Tune")
 
-		// Completed result -> Save Preset + Launch Service hydrates GPULayers, Threads, FlashAttn, KVCacheType, ExtraArgs.
 		gain, baseTok, tunedTok := 18.0, 50.0, 59.0
 		st.job = &core.StrataAutoTuneJob{
 			ID: "llama-done", Family: "llama-cpp", State: core.StrataTuneStateDone, Engine: eng.Name, Model: mod.Name, ContextSize: 16384,
@@ -528,7 +510,6 @@ func TestMultiEngineCLITunePanelsAndDrawerHydrationHeadless(t *testing.T) {
 		requireNoTexts(t, tt, tr("sweep.strata.allow_small_diffs"))
 		t3Assert(t, !seenOpts.AllowSmallDifferences && seenCtx <= 32768, "expected AllowSmallDifferences=false and ctx<=32768 for mlx-lm, got ctx=%d opts=%+v", seenCtx, seenOpts)
 
-		// Toggle Manual Sweep -> shows mlx-lm axes -> toggle back to Auto-Tune.
 		click(t, tt, tr("sweep.autotune.toggle.manual"))
 		bumpTestTester(tt)
 		settleFrames(tt)
@@ -538,7 +519,6 @@ func TestMultiEngineCLITunePanelsAndDrawerHydrationHeadless(t *testing.T) {
 		settleFrames(tt)
 		t3Assert(t, !st.useManualSweep, "expected mlx-lm Auto-Tune toggle to restore Auto-Tune")
 
-		// Completed result with oversized ContextSize (65536) clamps to 32768 and sets Formal=true in preset & drawer.
 		gain, baseTok, tunedTok := 10.5, 48.0, 53.04
 		st.job = &core.StrataAutoTuneJob{
 			ID: "mlx-done", Family: "mlx-lm", State: core.StrataTuneStateDone, Engine: eng.Name, Model: mod.Name, ContextSize: 65536,
@@ -606,7 +586,6 @@ func TestMultiEngineCLITunePanelsAndDrawerHydrationHeadless(t *testing.T) {
 		requireNoTexts(t, tt, tr("sweep.strata.allow_small_diffs"))
 		t3Assert(t, !seenOpts.AllowSmallDifferences, "expected AllowSmallDifferences=false for vLLM, got %+v", seenOpts)
 
-		// Toggle Manual Sweep -> shows vLLM axes -> toggle back to Auto-Tune.
 		click(t, tt, tr("sweep.autotune.toggle.manual"))
 		bumpTestTester(tt)
 		settleFrames(tt)
@@ -616,7 +595,6 @@ func TestMultiEngineCLITunePanelsAndDrawerHydrationHeadless(t *testing.T) {
 		settleFrames(tt)
 		t3Assert(t, !st.useManualSweep, "expected vLLM Auto-Tune toggle to restore Auto-Tune")
 
-		// Completed result -> Save Preset + Launch Service hydrates vllmMemUtil and vllmKVDtype.
 		gain, baseTok, tunedTok := 22.0, 70.0, 85.4
 		st.job = &core.StrataAutoTuneJob{
 			ID: "vllm-done", Family: "vllm", State: core.StrataTuneStateDone, Engine: eng.Name, Model: mod.Name, ContextSize: 16384,

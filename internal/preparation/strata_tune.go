@@ -34,7 +34,6 @@ var (
 	}
 )
 
-// ApplyStrataTuneOverlay sanitizes and materializes overlay into a copy of payload.
 func ApplyStrataTuneOverlay(payload map[string]any, overlay tuning.StrataTuneOverlay) (map[string]any, error) {
 	sanitized, err := tuning.SanitizeStrataTuneOverlay(overlay)
 	if err != nil {
@@ -78,7 +77,6 @@ func ApplyStrataTuneOverlay(payload map[string]any, overlay tuning.StrataTuneOve
 	return out, nil
 }
 
-// WriteTunedStrataConfig reads baseConfigPath, applies overlay, and atomically writes outPath.
 func WriteTunedStrataConfig(ctx context.Context, baseConfigPath, outPath string, overlay tuning.StrataTuneOverlay) (string, error) {
 	if err := checkCtx(ctx); err != nil {
 		return "", err
@@ -112,8 +110,6 @@ func WriteTunedStrataConfig(ctx context.Context, baseConfigPath, outPath string,
 	return writeAtomicJSON(ctx, parent, base, tuned)
 }
 
-// ExtractStrataLaunchArtifacts extracts sanitized, path-free engine args, env, per-request params,
-// and tuning provenance from a Strata runtime JSON config payload.
 func ExtractStrataLaunchArtifacts(payload map[string]any) (engineArgs []string, env map[string]string, reqParams map[string]any, tune *tuning.StrataTuneOverlay) {
 	if len(payload) == 0 {
 		return nil, nil, nil, nil

@@ -9,14 +9,10 @@ import (
 	"sync/atomic"
 )
 
-// ExternalPrefix namespaces read-only third-party benchmark suites so they
-// remain strictly separated from built-in official InferYard suites.
 const ExternalPrefix = "ext:"
 
 var externalNameRe = regexp.MustCompile("^ext:[a-z0-9][a-z0-9._-]{0,39}$")
 
-// ExternalSuite describes a read-only external benchmark suite registered
-// outside the embedded official catalog.
 type ExternalSuite struct {
 	Name          string
 	Version       string
@@ -36,19 +32,10 @@ type externalSuiteTable struct {
 
 var externalSuites atomic.Pointer[externalSuiteTable]
 
-// IsExternalName reports whether name carries the external suite prefix ("ext:").
 func IsExternalName(name string) bool {
 	return strings.HasPrefix(name, ExternalPrefix)
 }
 
-// SetExternalSuites atomically replaces the registered external suites table.
-// Passing nil or an empty slice clears all external suites.
-//
-// Each suite must have a valid ext: name, must not conflict with any built-in
-// bundle name/ID or earlier duplicate in the slice, must declare a non-empty
-// Version, and must supply either inline Cases or a LoadCases loader. Invalid
-// entries are skipped and reported in the returned error slice while valid
-// entries are published atomically.
 func SetExternalSuites(suites []ExternalSuite) []error {
 	if len(suites) == 0 {
 		externalSuites.Store(nil)
@@ -98,7 +85,6 @@ func SetExternalSuites(suites []ExternalSuite) []error {
 	return errs
 }
 
-// ExternalSuites returns deep copies of all registered external suites sorted by Name.
 func ExternalSuites() []ExternalSuite {
 	tbl := externalSuites.Load()
 	if tbl == nil || len(tbl.sorted) == 0 {
@@ -111,7 +97,6 @@ func ExternalSuites() []ExternalSuite {
 	return out
 }
 
-// LookupExternalSuite looks up a registered external suite by exact name and returns a copy.
 func LookupExternalSuite(name string) (ExternalSuite, bool) {
 	tbl := externalSuites.Load()
 	if tbl == nil {
@@ -124,7 +109,6 @@ func LookupExternalSuite(name string) (ExternalSuite, bool) {
 	return cloneExternalSuite(suite), true
 }
 
-// ExternalSuiteNames returns a sorted copy of all registered external suite names.
 func ExternalSuiteNames() []string {
 	tbl := externalSuites.Load()
 	if tbl == nil || len(tbl.sorted) == 0 {

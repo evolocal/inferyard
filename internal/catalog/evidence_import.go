@@ -467,8 +467,6 @@ func extractMatrixTrial(trial map[string]any, meta reportImportMeta, artifactID 
 	})
 }
 
-// studioHardwareLabel derives the evidence hardware label from the machine snapshot in a studio run,
-// falling back to the legacy profile title only when no machine identity is available.
 func studioHardwareLabel(profile map[string]any) string {
 	machine := asMap(profile["machine"])
 	base := firstTrimmedStr(machine["cpu"], machine["gpu"], profile["title"])
