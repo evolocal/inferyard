@@ -15,14 +15,22 @@ import (
 func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 	t := design.TokensOf()
 	g, in, c, ty, groups, nid, eW, bOpt, mPre, stI, bs, md, bt := t.Space.Rel, t.Space.Inset, t.Color, t.Type, s.engGroupInstalled(st), st.node.Record.NodeID, sy.MinWidth(engineEligibilityBadgeMinWidth()), badgeOptions{Style: badgeDot, Size: design.SizeSM}, tr("common.more")+" · ", remixicon.Star, design.ButtonSecondary, design.SizeMD, buttonIconTrailing
-	rSub := func(ps []string) {
+	rSub := func(ps []string, rawPath string) {
 		txt := joinParts(ps)
-		callIf(txt != "", func() { truncTextMiddle(txt, ty.Caption, 400, c.FgSecondary, true).Style(svcWFill) })
+		callIf(txt != "", func() {
+			if rawPath != "" && !strings.Contains(txt, rawPath) {
+				attachCompactPathTip(truncTextMiddleNoFocus(txt, ty.Caption, 400, c.FgSecondary, true).Style(svcWFill), txt, rawPath)
+			} else {
+				truncTextMiddle(txt, ty.Caption, 400, c.FgSecondary, true).Style(svcWFill)
+			}
+		})
 	}
 	rRow := func(k string, grp engineFamilyGroup, sub, fillCard bool, det, acts func()) {
 		row := ui.Row().Key(k).Style(svcFill0, svcAttr(!sub && fillCard, svcG1), sy.Align(sy.Center), sy.Gap(g.Group), sy.Padding(pick(sub, in.NestedY, in.NestedX), pick(sub, float32(0), t.Card.PaddingX)))
 		stk := compactForWidth(containerWidth(row, 0), 690)
-		callIf(stk, func() { row.Style(sy.Direction(sy.Vertical), sy.Align(sy.Stretch), sy.Gap(g.Tight), svcAttr(!sub && fillCard, sy.Justify(sy.SpaceBetween))) })
+		callIf(stk, func() {
+			row.Style(sy.Direction(sy.Vertical), sy.Align(sy.Stretch), sy.Gap(g.Tight), svcAttr(!sub && fillCard, sy.Justify(sy.SpaceBetween)))
+		})
 		lA, rA, lFn := []sy.Attr{svcMin0, sy.Align(sy.Center), sy.Gap(g.Group), svcAttr(!stk, svcG1)}, []sy.Attr{svcNoShr, sy.Justify(sy.End), svcAttr(stk, sy.Of(sy.Wrap(true), svcMax100))}, svcDo(svcFn(!sub, func() { engineIconBox(grp.Title+" "+grp.FamilyID, engineRowIconSize, t.Radius.Control) }), func() { vGrow(g.Atomic, det).Style(sizeHeightTransition()) })
 		row.Children(svcDo(func() { ui.Row().Style(lA...).Children(lFn) }, func() { svcTipRow(g.Tight, acts, rA...) }))
 	}
@@ -50,7 +58,7 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 			callIf(sub && trim(e.Version) != "" && trim(e.Version) != title, func() { design.TooltipVisual(el, trim(e.Version)) })
 		}
 		acts := svcDo(svcFn(upd, func() { s.renderEngineUpdateAction(e) }), svcFn(!upd && canD, func() { outlineIconButton(stI, sdL).Label(sdA).Disabled(s.busy).OnClick(sdF) }), func() { s.renderSupportedModelsButton(grp, subN) }, func() { moreMenuButton(mOpt) })
-		rRow(key, grp, sub, fillCard, svcDo(func() { hWrapCenter(g.Tight, svcDo(titFn, func() { rBadges(e, true) })).Style(svcMin0, titMinH) }, func() { rSub(sp) }), acts)
+		rRow(key, grp, sub, fillCard, svcDo(func() { hWrapCenter(g.Tight, svcDo(titFn, func() { rBadges(e, true) })).Style(svcMin0, titMinH) }, func() { rSub(sp, pick(st.isRemote, trim(e.Path), "")) }), acts)
 	}
 	cS, pN, qd, icT := sy.AlignSelf(sy.Center), sy.Padding(in.NestedY, 0), labeledActionQuietDanger, remixicon.Trash
 	renderGroupBody := func(grp engineFamilyGroup, fillCard bool) {
@@ -66,7 +74,7 @@ func (s *viewState) renderInstalledEngineGroupsList(st enginesTabState) {
 		vBtn := func() { sizedIconLabelButton(bs, md, bt, vIc, vLbl).Style(cS).Label(vAria).OnClick(onExp) }
 		hActs := svcDo(svcFn(!exp && hasUpd(prim), func() { s.renderEngineUpdateAction(prim) }), vBtn, func() { s.renderSupportedModelsButton(grp, "") }, func() { moreMenuButton(mOpt) })
 		svcCol("eng-grp-col-"+grp.FamilyID, 0, func() {
-			rRow("eng-grp-hdr-"+grp.FamilyID, grp, false, fillCard && !exp, svcDo(func() { hWrapCenter(g.Tight, hdrB).Style(svcMin0, titMinH) }, func() { rSub(subP) }), hActs)
+			rRow("eng-grp-hdr-"+grp.FamilyID, grp, false, fillCard && !exp, svcDo(func() { hWrapCenter(g.Tight, hdrB).Style(svcMin0, titMinH) }, func() { rSub(subP, pick(!exp && st.isRemote, trim(prim.Path), "")) }), hActs)
 			collapseReveal("eng-grp-versions-"+pick(st.isRemote, nid+"-", "local-")+grp.FamilyID, exp, 0, func() {
 				svcCol("", 0, func() {
 					ccs, cDis := strconv.Itoa(grp.CleanableCount), s.busy || st.cleanupPending.inspecting

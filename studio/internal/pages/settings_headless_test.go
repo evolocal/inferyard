@@ -828,14 +828,14 @@ func TestSettingsTabsVisualAuditHeadless(t *testing.T) {
 			if step.tab == settingsTabNetwork {
 				inputB := requireRole(t, tt, ui.RoleTextField, tr("settings.proxy.url_label")).Bounds
 				saveB := requireRole(t, tt, ui.RoleButton, tr("settings.proxy.save")).Bounds
-				if diff := saveB.Y - inputB.Y; diff < -4 || diff > 4 {
+				if diff := (saveB.Y + saveB.H/2) - (inputB.Y + inputB.H/2); diff < -4 || diff > 4 {
 					t.Fatalf("wide proxy input and save button should stay on one row: inputY=%.1f saveY=%.1f", inputB.Y, saveB.Y)
 				}
 			}
 			if step.tab == settingsTabWorkspace {
 				inputB := requireRole(t, tt, ui.RoleTextField, tr("settings.workspace.label")).Bounds
 				saveB := requireRole(t, tt, ui.RoleButton, tr("common.save")).Bounds
-				if diff := saveB.Y - inputB.Y; diff < -4 || diff > 4 {
+				if diff := (saveB.Y + saveB.H/2) - (inputB.Y + inputB.H/2); diff < -4 || diff > 4 {
 					t.Fatalf("wide workspace input and save button should stay on one row: inputY=%.1f saveY=%.1f", inputB.Y, saveB.Y)
 				}
 			}

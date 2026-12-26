@@ -182,3 +182,10 @@ func renderCompactPathChip(key, label, rawPath string, maxTailSegs int, onCopy f
 	})
 	return chip
 }
+
+func attachCompactPathTip(el ui.Element, shown, rawPath string) {
+	if rawPath == "" || strings.Contains(shown, rawPath) {
+		return
+	}
+	design.Tooltip(el.Label(strings.Replace(shown, compactDisplayPath(rawPath, 2), rawPath, 1)), rawPath)
+}

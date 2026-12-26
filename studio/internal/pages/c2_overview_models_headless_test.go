@@ -1,10 +1,13 @@
 package pages
 
 import (
+	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -406,5 +409,46 @@ func TestVisualGridRowHeightAndBaselineParity(t *testing.T) {
 		mdlPop := requireRole(t, tt, ui.RolePopUpButton, tr("dashboard.candidate.model")).Bounds
 		t2Assert(t, math.Abs(float64(engPop.H-mdlPop.H)) <= 1 && math.Abs(float64(engPop.Y-mdlPop.Y)) <= 1,
 			"unselected engine and disabled model pickers must share height/Y: eng=%+v mdl=%+v", engPop, mdlPop)
+	})
+}
+
+func TestReclaimRunningServicesForLaunchBatchAndTargeted(t *testing.T) {
+	t.Run("remote_stops_every_unique_id_in_one_work", func(t *testing.T) {
+		s := readyState("models")
+		s.ctx = context.Background()
+		s.nodes.activeID = "node-a"
+		s.nodes.snapshots = []core.NodeSnapshot{{Record: core.NodeRecord{NodeID: "node-a", DisplayName: "Remote A"}, Online: true}}
+		stopped := make(chan string, 4)
+		s.nodes.stopTargetServiceFn = func(_ context.Context, nodeID, sid string) (core.EngineState, *core.ApiError) {
+			stopped <- nodeID + "/" + sid
+			return core.EngineState{State: "stopped"}, nil
+		}
+		s.reclaimRunningServicesForLaunch([]string{"svc-a", "svc-b", "svc-a"})
+		var got []string
+		deadline := time.After(2 * time.Second)
+		for len(got) < 2 {
+			select {
+			case item := <-stopped:
+				got = append(got, item)
+			case <-deadline:
+				t.Fatalf("timed out waiting for remote stops, got %v", got)
+			}
+		}
+		want := []string{"node-a/svc-a", "node-a/svc-b"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("remote stopped = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("local_targeted_reclaim_keeps_unselected_services", func(t *testing.T) {
+		s := readyState("models")
+		s.managedServices = []core.EngineState{
+			{ServiceID: "svc-a", ModelName: "A", EngineName: "llama", State: "running"},
+			{ServiceID: "svc-keep", ModelName: "B", EngineName: "llama", State: "running"},
+		}
+		s.reclaimRunningServicesForLaunch([]string{"svc-a"})
+		if len(s.managedServices) != 1 || s.managedServices[0].ServiceID != "svc-keep" {
+			t.Fatalf("expected only svc-keep to remain, got %+v", s.managedServices)
+		}
 	})
 }

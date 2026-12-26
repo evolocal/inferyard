@@ -124,6 +124,7 @@ type (
 		Progress                    RunProgress
 		caseIndex, requests         map[string]int
 		casePrompts, caseRefAnswers map[string]string
+		caseDocs                    map[string]map[string]any
 		partials                    map[string]*strings.Builder
 		stop, started, finished     *string
 		cpuPrevious                 map[ResourceSource]object
@@ -167,13 +168,15 @@ func integer(v any) *int64 {
 	return nil
 }
 func newAggregate(raw []byte) *aggregate {
-	docs := obj(document(raw)["documents"])
+	docs, prompts, refAnswers, caseDocs := obj(document(raw)["documents"]), map[string]string{}, map[string]string{}, map[string]map[string]any{}
 	doc := func(k string) object { return obj(obj(docs[k])["payload"]) }
-	prompts, refAnswers := map[string]string{}, map[string]string{}
 	cases, _ := doc("bundle")["cases"].([]any)
 	for _, entry := range cases {
 		m := obj(entry)
 		id, cat, p, ref := str(text(m["case_id"])), str(text(m["category"])), str(text(m["prompt"])), str(text(m["reference_answer"]))
+		if id != "" {
+			caseDocs[id] = m
+		}
 		if id != "" && p != "" {
 			prompts[id] = p
 		}
@@ -181,7 +184,7 @@ func newAggregate(raw []byte) *aggregate {
 			refAnswers[id] = ref
 		}
 	}
-	a := &aggregate{Progress: RunProgress{Cases: []CaseProgress{}}, caseIndex: map[string]int{}, requests: map[string]int{}, casePrompts: prompts, caseRefAnswers: refAnswers, partials: map[string]*strings.Builder{}, cpuPrevious: map[ResourceSource]object{}, resourceGap: 2 * time.Second}
+	a := &aggregate{Progress: RunProgress{Cases: []CaseProgress{}}, caseIndex: map[string]int{}, requests: map[string]int{}, casePrompts: prompts, caseRefAnswers: refAnswers, caseDocs: caseDocs, partials: map[string]*strings.Builder{}, cpuPrevious: map[ResourceSource]object{}, resourceGap: 2 * time.Second}
 	if iv := number(obj(doc("config")["telemetry"])["interval_ms"]); iv != nil && *iv > 0 {
 		a.resourceGap = time.Duration(*iv * 2 * float64(time.Millisecond))
 	}
@@ -242,7 +245,7 @@ func (a *aggregate) applyBatch(n int, at func(int) (int64, string, string, objec
 		case "score":
 			if i, ok := a.requests[req]; ok {
 				a.Progress.Cases[i].Category, a.Progress.Cases[i].QualityState = text(d["category"]), text(d["quality_state"])
-				if checks := DecodeRuleChecksFromScore(d); len(checks) > 0 {
+				if checks := DecodeRuleChecksFromScoreWithCase(d, a.caseDocs[a.Progress.Cases[i].CaseId]); len(checks) > 0 {
 					a.Progress.Cases[i].RuleChecks = checks
 				}
 			}

@@ -364,7 +364,7 @@ func renderRichModelPicker(key string, selected *string, opts []richModelOption,
 		panel.Lang(uiLang()).Role(ui.RoleListBox).Label(ph).Style(
 			s.Direction(s.Vertical), s.Padding(t.Space.Inset.ControlY), s.Background(t.Color.Elevated), s.Radius(t.Radius.Surface),
 			border1(pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)), design.FloatingMenuShadow(dark, hc),
-			s.TextColor(t.Color.FgPrimary), selectPopupWidthAttrs(trigger, 260, 560),
+			s.TextColor(t.Color.FgPrimary), selectPopupWidthAttrs(trigger, 260, 420),
 		)
 		bindPopupPanelLifecycle(panel, &activePanel, reopen, 260, func() {
 			var visEls []ui.Element

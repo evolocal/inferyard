@@ -103,7 +103,23 @@ func DecodeRuleChecks(raw any) []RuleCheck {
 	return nil
 }
 
+func extractBundleCaseDocs(raw []byte) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	cases, _ := payload(raw, "bundle")["cases"].([]any)
+	for _, entry := range cases {
+		m := obj(entry)
+		if id := str(text(m["case_id"])); id != "" {
+			out[id] = m
+		}
+	}
+	return out
+}
+
 func DecodeRuleChecksFromScore(score map[string]any) []RuleCheck {
+	return DecodeRuleChecksFromScoreWithCase(score, nil)
+}
+
+func DecodeRuleChecksFromScoreWithCase(score, caseDoc map[string]any) []RuleCheck {
 	if len(score) == 0 {
 		return nil
 	}
@@ -111,7 +127,7 @@ func DecodeRuleChecksFromScore(score map[string]any) []RuleCheck {
 		return checks
 	}
 	if _, hasRR := score["rule_results"]; hasRR {
-		if checks := scoring.ExtractRuleChecks(score, nil); len(checks) > 0 {
+		if checks := scoring.ExtractRuleChecks(score, caseDoc); len(checks) > 0 {
 			return checks
 		}
 		return DecodeRuleChecks(score["rule_results"])
@@ -166,6 +182,10 @@ func ReadRunRuleChecks(runDir string) map[string][]RuleCheck {
 	if err != nil {
 		return out
 	}
+	var caseDocs map[string]map[string]any
+	if inRaw, rErr := os.ReadFile(filepath.Join(dir, "inputs.json")); rErr == nil {
+		caseDocs = extractBundleCaseDocs(inRaw)
+	}
 	reqToCase := map[string]string{}
 	for _, rec := range rows {
 		m := document(rec.Raw)
@@ -181,7 +201,7 @@ func ReadRunRuleChecks(runDir string) map[string][]RuleCheck {
 			if cid == "" {
 				continue
 			}
-			if checks := DecodeRuleChecksFromScore(d); len(checks) > 0 {
+			if checks := DecodeRuleChecksFromScoreWithCase(d, caseDocs[cid]); len(checks) > 0 {
 				out[cid] = checks
 			}
 		}

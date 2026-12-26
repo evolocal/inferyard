@@ -2,8 +2,10 @@ package pages
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"inferyard/studio/internal/core"
 )
@@ -213,31 +215,59 @@ func nextLowerContextStep(cur int64) int64 {
 }
 
 func (s *viewState) reclaimRunningServicesForLaunch(ids []string) {
-	if len(ids) == 0 {
+	cleanIDs := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		if id := strings.TrimSpace(raw); id != "" && !seen[id] {
+			seen[id] = true
+			cleanIDs = append(cleanIDs, id)
+		}
+	}
+	if len(cleanIDs) == 0 {
 		return
 	}
 	if s.remoteView() {
-		for _, id := range ids {
-			s.stopRemoteManagedServiceByID(id)
+		nid, fn := s.activeNodeID(), ndFn3E(s, s.nodes.stopTargetServiceFn, (*core.Service).StopTargetService)
+		if nid != "" && fn != nil {
+			s.workAsForNode("reclaim-launch-services", nid, func() (string, *core.ApiError) {
+				stopCtx, cancel := context.WithTimeout(s.nodeContext(), 30*time.Second)
+				defer cancel()
+				var firstErr *core.ApiError
+				for _, sid := range cleanIDs {
+					if _, err := fn(stopCtx, nid, sid); err != nil && firstErr == nil {
+						firstErr = err
+					}
+				}
+				s.applyNodeSnapUI(false, func() { s.refreshDrawerMemorySnapshot() })
+				return pick(firstErr != nil, "", dlTR("models.serve.toast.stopping")), firstErr
+			})
 		}
 		return
 	}
 	if s.service != nil {
-		s.stopActiveServiceThen(func() {
-			s.refreshDrawerMemorySnapshot()
-			s.notify()
+		s.workAsWithRefresh("reclaim-launch-services", refreshCore, func() (string, *core.ApiError) {
+			pCtx := pick(s.ctx != nil, s.ctx, context.Background())
+			stopCtx, cancel := context.WithTimeout(pCtx, 30*time.Second)
+			defer cancel()
+			var firstErr *core.ApiError
+			for _, sid := range cleanIDs {
+				if err := s.service.StopManagedServiceAndWait(stopCtx, sid); err != nil && firstErr == nil {
+					firstErr = err
+				}
+			}
+			s.runOnUI(func() {
+				s.managedServices, s.engineState = s.service.ManagedServices(), s.service.Engine()
+				s.refreshDrawerMemorySnapshot()
+			})
+			return pick(firstErr != nil, "", dlTR("models.serve.toast.stopping")), firstErr
 		})
 		return
 	}
-	idSet := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		idSet[strings.TrimSpace(id)] = true
-	}
 	s.managedServices = slices.DeleteFunc(s.managedServices, func(st core.EngineState) bool {
 		id := cmp.Or(st.ServiceID, core.ServiceIDFor(st.ModelName, st.EngineName))
-		return idSet[st.ServiceID] || idSet[id]
+		return seen[st.ServiceID] || seen[id]
 	})
-	if curID := cmp.Or(s.engineState.ServiceID, core.ServiceIDFor(s.engineState.ModelName, s.engineState.EngineName)); idSet[s.engineState.ServiceID] || idSet[curID] {
+	if curID := cmp.Or(s.engineState.ServiceID, core.ServiceIDFor(s.engineState.ModelName, s.engineState.EngineName)); seen[s.engineState.ServiceID] || seen[curID] {
 		s.engineState = core.EngineState{}
 	}
 	s.notify()

@@ -124,3 +124,40 @@ func TestExtractAndResolveReportRuleChecks(t *testing.T) {
 		t.Fatalf("expected fallback rule checks from events.jsonl, got checks=%+v err=%+v", checksFB, apiErr)
 	}
 }
+
+func TestRuleChecksPreserveCaseRulesUnit(t *testing.T) {
+	inputs, _ := json.Marshal(map[string]any{
+		"documents": map[string]any{
+			"selection": map[string]any{"payload": map[string]any{"case_ids": []string{"math-01"}}},
+			"bundle": map[string]any{"payload": map[string]any{
+				"cases": []any{map[string]any{
+					"case_id":  "math-01",
+					"category": "math",
+					"rules":    map[string]any{"unit": "箱"},
+				}},
+			}},
+		},
+	})
+	agg := newAggregate(inputs)
+	agg.eventMap(1, "formal", "request_started", object{"utc": "2026-12-26T04:00:00Z", "request_id": "req-u", "data": map[string]any{"case_id": "math-01"}})
+	agg.eventMap(2, "scoring", "score", object{
+		"utc": "2026-12-26T04:00:01Z", "request_id": "req-u",
+		"data": map[string]any{
+			"category":      "math",
+			"quality_state": "fail",
+			"rule_results":  []any{map[string]any{"rule": "numeric_with_unit", "passed": false, "expected": "260", "observed": "260"}},
+		},
+	})
+	if len(agg.Progress.Cases) != 1 || len(agg.Progress.Cases[0].RuleChecks) != 1 || agg.Progress.Cases[0].RuleChecks[0].Expected != "260箱" {
+		t.Fatalf("live aggregate expected 260箱, got %+v", agg.Progress.Cases)
+	}
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "inputs.json"), inputs, 0o600)
+	ev := `{"seq":1,"phase":"formal","event_type":"request_started","request_id":"req-u","utc":"2026-12-26T04:00:00Z","data":{"case_id":"math-01"}}` + "\n" +
+		`{"seq":2,"phase":"scoring","event_type":"score","request_id":"req-u","utc":"2026-12-26T04:00:01Z","data":{"category":"math","quality_state":"fail","rule_results":[{"rule":"numeric_with_unit","passed":false,"expected":"260","observed":"260"}]}}` + "\n"
+	mustWriteFile(t, filepath.Join(dir, "events.jsonl"), []byte(ev), 0o600)
+	got := ReadRunRuleChecks(dir)
+	if len(got["math-01"]) != 1 || got["math-01"][0].Expected != "260箱" {
+		t.Fatalf("ReadRunRuleChecks expected 260箱, got %+v", got)
+	}
+}

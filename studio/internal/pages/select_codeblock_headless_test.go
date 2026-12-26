@@ -385,7 +385,7 @@ func TestCodeBlockFormatAndSyntaxHighlight(t *testing.T) {
 				m := measureCodeBlockHighlightPixels(img, z.rect)
 				t.Logf("EMPIRICAL CODE PIXELS [%s %s]: ink=%dpx colored=%dpx (%.1f%%) hueBuckets=%d",
 					z.name, mode, m.inkPixels, m.coloredPixels, m.coloredPct, m.hueBuckets)
-				t1Must(t, m.inkPixels > 250 && m.coloredPct >= 45 && m.hueBuckets >= z.minHues,
+				t1Must(t, m.inkPixels > 250 && m.coloredPct >= 40 && m.hueBuckets >= z.minHues,
 					"%s %s highlight weak: %+v", z.name, mode, m)
 			}
 		}

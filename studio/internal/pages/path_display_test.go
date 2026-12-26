@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/core"
 )
 
 func TestCompactDisplayPath(t *testing.T) {
@@ -125,4 +126,68 @@ func TestRenderCompactPathChipDisplaysShortAndCopiesFull(t *testing.T) {
 	if copied != full {
 		t.Fatalf("copy callback copied %q, want full path %q", copied, full)
 	}
+}
+
+func TestCompactedPathsExposeFullPathMetadata(t *testing.T) {
+	t.Run("cli_conflict_row", func(t *testing.T) {
+		raw := "/Users/dev/custom/very-deep/toolchain/bin/inferyard"
+		s := readyState("settings")
+		s.service = &core.Service{}
+		s.cliLink.loaded = true
+		s.cliLink.status = core.CLILinkStatus{
+			State:      core.CLILinkConflict,
+			ActivePath: raw,
+			Conflicts:  []core.CLIConflictEntry{{Path: raw, CanTakeover: true}},
+		}
+		tt := renderThemed(func() { s.cliSettingRow() }, 900, 180)
+		defer tt.Close()
+
+		wantDisp := compactDisplayPath(raw, 2)
+		if !hasTextContaining(tt, wantDisp) {
+			t.Fatalf("expected compacted conflict path %q", wantDisp)
+		}
+		wantLabel := trf("settings.cli.status.conflict", "path", raw)
+		if _, ok := tt.Find(wantLabel); !ok {
+			t.Fatalf("expected full conflict path label %q", wantLabel)
+		}
+		if err := tt.Hover(wantLabel); err != nil {
+			t.Fatalf("hover conflict path: %v", err)
+		}
+		settleFrames(tt)
+		if !hasTextContaining(tt, raw) {
+			t.Fatalf("expected full conflict path %q on hover", raw)
+		}
+	})
+
+	t.Run("remote_engine_subtitle", func(t *testing.T) {
+		raw := "/opt/homebrew/Cellar/llama.cpp/b5123/bin/llama-server"
+		eng := core.EngineAsset{Name: "llama-server", Family: "llama-cpp", Version: "b5123", Path: raw}
+		s := readyState("engines")
+		st := enginesTabState{
+			isRemote:       true,
+			node:           core.NodeSnapshot{Record: core.NodeRecord{NodeID: "node-a", DisplayName: "Remote A"}},
+			reg:            core.Registry{Engines: []core.EngineAsset{eng}},
+			pending:        &pendingAssetDelete{},
+			cleanupPending: &pendingEngineCleanup{},
+			expandedGroups: map[string]bool{},
+		}
+		tt := renderThemed(func() { s.renderInstalledEngineGroupsList(st) }, 960, 400)
+		defer tt.Close()
+
+		wantDisp := compactDisplayPath(raw, 2)
+		if !hasTextContaining(tt, wantDisp) {
+			t.Fatalf("expected compacted remote engine path %q", wantDisp)
+		}
+		wantLabel := strings.Replace(joinParts(s.engSubParts(eng, true, false, false)), wantDisp, raw, 1)
+		if _, ok := tt.Find(wantLabel); !ok {
+			t.Fatalf("expected full remote engine label %q", wantLabel)
+		}
+		if err := tt.Hover(wantLabel); err != nil {
+			t.Fatalf("hover remote engine path: %v", err)
+		}
+		settleFrames(tt)
+		if !hasTextContaining(tt, raw) {
+			t.Fatalf("expected full remote engine path %q on hover", raw)
+		}
+	})
 }

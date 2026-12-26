@@ -758,31 +758,30 @@ var cliLinkBadges = map[core.CLILinkState]struct {
 func (s *viewState) cliSettingRow() {
 	t, st, loading := design.TokensOf(), core.CLILinkStatus{State: core.CLILinkNotBundled}, false
 	if s.service != nil {
-		if !s.cliLink.loaded {
-			if s.win == nil {
-				s.cliLink.status, s.cliLink.loaded = s.service.CLILinkStatus(), true
-			} else {
-				emitIf(!s.cliLink.loading, s.refreshCLILinkAsync)
-				loading = true
-			}
+		if !s.cliLink.loaded && s.win == nil {
+			s.cliLink.status, s.cliLink.loaded = s.service.CLILinkStatus(), true
+		} else if !s.cliLink.loaded {
+			emitIf(!s.cliLink.loading, s.refreshCLILinkAsync)
+			loading = true
 		}
 		st = s.cliLink.status
 	}
-	ver := strings.TrimSpace(core.Version)
+	ver, bMeta, desc, rawPath, descState := strings.TrimSpace(core.Version), cliLinkBadges[st.State], tr("settings.cli.status.checking"), "", design.StateNeutral
 	isDev := ver == "" || strings.EqualFold(ver, "dev") || (s.service != nil && s.service.BoundPaths() != nil)
-	bMeta, desc, descState := cliLinkBadges[st.State], tr("settings.cli.status.checking"), design.StateNeutral
 	if !loading {
 		descState = pick(bMeta.kind == design.StateWarning, design.StateWarning, design.StateNeutral)
 		switch st.State {
 		case core.CLILinkLinked:
-			desc = trf("settings.cli.status.linked", "path", compactDisplayPath(cmp.Or(st.ActivePath, st.LinkPath, st.BundledPath), 2))
+			rawPath = cmp.Or(st.ActivePath, st.LinkPath, st.BundledPath)
+			desc = trf("settings.cli.status.linked", "path", compactDisplayPath(rawPath, 2))
 		case core.CLILinkLinkedNotInPATH:
-			p := cmp.Or(st.LinkPath, st.BundledPath)
-			desc = trf("settings.cli.status.linked_not_in_path", "path", compactDisplayPath(p, 2), "dir", compactDisplayPath(cliLinkDisplayDir(p), 2))
+			rawPath = cmp.Or(st.LinkPath, st.BundledPath)
+			desc = trf("settings.cli.status.linked_not_in_path", "path", compactDisplayPath(rawPath, 2), "dir", compactDisplayPath(cliLinkDisplayDir(rawPath), 2))
 		case core.CLILinkNotInstalled, core.CLILinkStaleLink:
 			desc = tr(pick(st.State == core.CLILinkStaleLink, "settings.cli.status.stale", "settings.cli.status.not_installed"))
 		case core.CLILinkConflict:
-			p, v := compactDisplayPath(cliLinkConflictPath(st), 2), strings.TrimPrefix(strings.TrimSpace(st.ActiveVersion), "v")
+			rawPath = cliLinkConflictPath(st)
+			p, v := compactDisplayPath(rawPath, 2), strings.TrimPrefix(strings.TrimSpace(st.ActiveVersion), "v")
 			desc = pick(v != "", trf("settings.cli.status.conflict_version", "path", p, "version", v), trf("settings.cli.status.conflict", "path", p))
 		default:
 			desc, descState = tr(pick(isDev, "settings.cli.status.not_bundled", "settings.cli.status.missing_release")), pick(isDev, design.StateNeutral, design.StateWarning)
@@ -795,7 +794,7 @@ func (s *viewState) cliSettingRow() {
 				emitIf(!loading && bMeta.key != "", func() { smBadge(tr(bMeta.key), bMeta.kind, badgeSoft) })
 			})
 			emitIf(desc != "", func() {
-				capTxt(desc, pick(descState != design.StateNeutral, t.State.ForKind(descState), t.Color.FgSecondary), style.Pretty(true), style.FontFeatures("tnum"))
+				attachCompactPathTip(capTxt(desc, pick(descState != design.StateNeutral, t.State.ForKind(descState), t.Color.FgSecondary), style.Pretty(true), style.FontFeatures("tnum")), desc, rawPath)
 			})
 		})
 		emitIf(s.service != nil && !loading && st.State != core.CLILinkNotBundled, func() {
