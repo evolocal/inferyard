@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-25T18:20:18Z",
+  "generated_at": "2026-12-26T18:09:29Z",
   "mirror_base": "https://updates.evolocal.ai",
   "shared_runtimes": {
     "windows-cuda-12.4-cudart": {
@@ -56,13 +56,13 @@
       "releases": [
         {
           "track": "llama-cpp-upstream",
-          "id": "llama-cpp-upstream-b13712",
-          "version": "b13712",
-          "revision": "b13712",
+          "id": "llama-cpp-upstream-b13722",
+          "version": "b13722",
+          "revision": "b13722",
           "distribution": "ggml-org",
           "channel": "snapshot",
           "recommended": true,
-          "release_url": "https://github.com/ggml-org/llama.cpp/releases/tag/b13712",
+          "release_url": "https://github.com/ggml-org/llama.cpp/releases/tag/b13722",
           "min_inferyard_version": "0.0.1",
           "upstream": {
             "kind": "github_release",
@@ -71,7 +71,7 @@
           },
           "verification": {
             "status": "verified",
-            "verified_at": "2026-12-25T18:20:18Z",
+            "verified_at": "2026-12-26T18:09:29Z",
             "required_targets": [
               "darwin/arm64",
               "linux/amd64:cpu",
@@ -88,11 +88,11 @@
                 "arch": "arm64",
                 "gpu": "Apple Silicon Metal",
                 "model": "EvoLocal/inferyard-tiny-qwen3-GGUF",
-                "artifact_sha256": "cafd1a6f5144847ca7189efe24558b932ac1e88e84f6e38be1b4b53d7500e5d8",
-                "tok_per_sec": 462.895,
-                "elapsed_s": 8.23,
-                "tested_at": "2026-12-25T18:17:40Z",
-                "runner": "gha-51827692720",
+                "artifact_sha256": "40ba871e5613e1df7121c0504a08c8e582508b2f368bdb7fa99dc828b25f01c7",
+                "tok_per_sec": 245.171,
+                "elapsed_s": 20.202,
+                "tested_at": "2026-12-26T17:39:18Z",
+                "runner": "gha-51983542109",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -108,11 +108,11 @@
                 "arch": "amd64",
                 "gpu": "NVIDIA GeForce MX550 (2048 MiB)",
                 "model": "EvoLocal/inferyard-tiny-qwen3-GGUF",
-                "artifact_sha256": "d3c9ba3865eb52b2eea80f84a3185cf6a2cb4b5a80c8909d43f5eda2368bfeec",
-                "tok_per_sec": 573.066,
-                "elapsed_s": 3.354,
-                "tested_at": "2026-12-25T18:17:26Z",
-                "runner": "gha-51827692720",
+                "artifact_sha256": "2ef0698769f3c2d37a9c07fabeb6bfef1303b4e31dcfb002bf17de97834dbcbd",
+                "tok_per_sec": 486.543,
+                "elapsed_s": 20.662,
+                "tested_at": "2026-12-26T17:43:23Z",
+                "runner": "gha-51983542109",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -128,11 +128,31 @@
                 "arch": "amd64",
                 "gpu": "NVIDIA GeForce MX550 (2048 MiB)",
                 "model": "EvoLocal/inferyard-tiny-qwen3-GGUF",
-                "artifact_sha256": "bundle:946a86904138e44de9fdfb48361dcd4f696c4c1c5f0fa7831d00c607f8c6187e",
-                "tok_per_sec": 855.856,
-                "elapsed_s": 122.353,
-                "tested_at": "2026-12-25T18:19:25Z",
-                "runner": "gha-51827692720",
+                "artifact_sha256": "bundle:ad4b7413c788a9b7cf577464bef899b1267eb3bf69f2658224b08d841f6e0eaa",
+                "tok_per_sec": 836.783,
+                "elapsed_s": 583.944,
+                "tested_at": "2026-12-26T17:52:46Z",
+                "runner": "gha-51983542109",
+                "stages": {
+                  "inference": "PASS",
+                  "mini_benchmark": "PASS",
+                  "prepare": "PASS",
+                  "start_health": "PASS",
+                  "teardown": "PASS"
+                }
+              },
+              {
+                "target": "windows/amd64:cpu",
+                "status": "PASS",
+                "os": "windows",
+                "arch": "amd64",
+                "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU (8188 MiB)",
+                "model": "EvoLocal/inferyard-tiny-qwen3-GGUF",
+                "artifact_sha256": "e0b025142983502f30f3622ba1af6ec7a1488af29b695a440662b4df37d74677",
+                "tok_per_sec": 1066.577,
+                "elapsed_s": 11.602,
+                "tested_at": "2026-12-26T17:43:32Z",
+                "runner": "gha-51983542109",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -151,20 +171,20 @@
               "backend": "metal",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b13712",
+              "title": "llama-server · b13722",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-macos-arm64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b13712",
+                  "release_id": "llama-cpp-upstream-b13722",
                   "platform": "darwin/arm64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b13712",
-                  "filename": "llama-b13712-bin-macos-arm64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13712/llama-b13712-bin-macos-arm64.tar.gz",
-                  "sha256": "cafd1a6f5144847ca7189efe24558b932ac1e88e84f6e38be1b4b53d7500e5d8",
-                  "bytes": 17924305,
+                  "version": "b13722",
+                  "filename": "llama-b13722-bin-macos-arm64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13722/llama-b13722-bin-macos-arm64.tar.gz",
+                  "sha256": "40ba871e5613e1df7121c0504a08c8e582508b2f368bdb7fa99dc828b25f01c7",
+                  "bytes": 17924513,
                   "tier2_mirror": true
                 }
               ]
@@ -176,20 +196,20 @@
               "backend": "cpu",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b13712",
+              "title": "llama-server · b13722",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-linux-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b13712",
+                  "release_id": "llama-cpp-upstream-b13722",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b13712",
-                  "filename": "llama-b13712-bin-ubuntu-x64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13712/llama-b13712-bin-ubuntu-x64.tar.gz",
-                  "sha256": "d3c9ba3865eb52b2eea80f84a3185cf6a2cb4b5a80c8909d43f5eda2368bfeec",
-                  "bytes": 24831513,
+                  "version": "b13722",
+                  "filename": "llama-b13722-bin-ubuntu-x64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13722/llama-b13722-bin-ubuntu-x64.tar.gz",
+                  "sha256": "2ef0698769f3c2d37a9c07fabeb6bfef1303b4e31dcfb002bf17de97834dbcbd",
+                  "bytes": 24832116,
                   "tier2_mirror": true
                 }
               ]
@@ -201,7 +221,7 @@
               "backend": "cuda",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "llama-server · b13712 · CUDA 12.8",
+              "title": "llama-server · b13722 · CUDA 12.8",
               "runtime_refs": [
                 "linux-cuda-12.8-cudart",
                 "linux-cuda-12.8-cublas"
@@ -210,15 +230,15 @@
                 {
                   "id": "engine-upstream-b12973-linux-cuda-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b13712",
+                  "release_id": "llama-cpp-upstream-b13722",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "llama-server (CUDA 12.8)",
-                  "version": "b13712",
-                  "filename": "llama-b13712-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13712/llama-b13712-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                  "sha256": "4def28d6cc87846414c502ff105a03d93e961e9f8079830963d03a3331cafeb2",
-                  "bytes": 244412701,
+                  "version": "b13722",
+                  "filename": "llama-b13722-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13722/llama-b13722-bin-ubuntu-cuda-12.8-x64.tar.gz",
+                  "sha256": "95c2151cf6d22d63252f33b6d85db90b436b6048ac6065e0d840785ade8ca9ce",
+                  "bytes": 244411212,
                   "tier2_mirror": true
                 }
               ]
@@ -230,20 +250,20 @@
               "backend": "cpu",
               "acquire_mode": "manual_archive",
               "auto_install": false,
-              "title": "llama-server · b13712",
+              "title": "llama-server · b13722",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-linux-arm64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b13712",
+                  "release_id": "llama-cpp-upstream-b13722",
                   "platform": "linux/arm64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b13712",
-                  "filename": "llama-b13712-bin-ubuntu-arm64.tar.gz",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13712/llama-b13712-bin-ubuntu-arm64.tar.gz",
-                  "sha256": "55344ee3b0dc6e75aed68ed702c86fa763baefba689ce69ca9eb2462d3cb9529",
-                  "bytes": 20265699,
+                  "version": "b13722",
+                  "filename": "llama-b13722-bin-ubuntu-arm64.tar.gz",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13722/llama-b13722-bin-ubuntu-arm64.tar.gz",
+                  "sha256": "5e43225964e96dfa9c4c51bb0978b7e9647479718b9dc8003581c23398120b92",
+                  "bytes": 20266669,
                   "tier2_mirror": true
                 }
               ]
@@ -255,20 +275,20 @@
               "backend": "cpu",
               "acquire_mode": "manual_archive",
               "auto_install": false,
-              "title": "llama-server · b13712",
+              "title": "llama-server · b13722",
               "artifacts": [
                 {
                   "id": "engine-upstream-b12973-win-x64",
                   "family": "llama-cpp",
-                  "release_id": "llama-cpp-upstream-b13712",
+                  "release_id": "llama-cpp-upstream-b13722",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "llama-server",
-                  "version": "b13712",
-                  "filename": "llama-b13712-bin-win-cpu-x64.zip",
-                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13712/llama-b13712-bin-win-cpu-x64.zip",
-                  "sha256": "6581956c33d377e206cb29090cbc36266412b47c2e9a20f710739e7f1ab3957a",
-                  "bytes": 27791311,
+                  "version": "b13722",
+                  "filename": "llama-b13722-bin-win-cpu-x64.zip",
+                  "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13722/llama-b13722-bin-win-cpu-x64.zip",
+                  "sha256": "e0b025142983502f30f3622ba1af6ec7a1488af29b695a440662b4df37d74677",
+                  "bytes": 27791813,
                   "tier2_mirror": true
                 }
               ]
@@ -1288,13 +1308,13 @@
       "releases": [
         {
           "track": "ninfer",
-          "id": "ninfer-2026-12-24.7",
-          "version": "2026-12-24.7",
-          "revision": "2026-12-24.7",
+          "id": "ninfer-2026-12-26.9",
+          "version": "2026-12-26.9",
+          "revision": "2026-12-26.9",
           "distribution": "iamwavecut",
           "channel": "stable",
           "recommended": true,
-          "release_url": "https://github.com/iamwavecut/ninfer-all/releases/tag/2026-12-24.7",
+          "release_url": "https://github.com/iamwavecut/ninfer-all/releases/tag/2026-12-26.9",
           "min_inferyard_version": "0.0.73",
           "upstream": {
             "kind": "github_release",
@@ -1303,7 +1323,7 @@
           },
           "verification": {
             "status": "verified",
-            "verified_at": "2026-12-25T00:10:24Z",
+            "verified_at": "2026-12-26T18:09:29Z",
             "required_targets": [
               "windows/amd64:cuda"
             ],
@@ -1315,11 +1335,11 @@
                 "arch": "amd64",
                 "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU (8188 MiB)",
                 "model": "EvoLocal/inferyard-tiny-muse-glimmer-ninfer",
-                "artifact_sha256": "14d6e4175825f3ead88381d36630da0242ff4a3fbb8907d31689428c25517a9a",
-                "tok_per_sec": 2771.699,
-                "elapsed_s": 143.34,
-                "tested_at": "2026-12-25T00:09:54Z",
-                "runner": "gha-51691009071",
+                "artifact_sha256": "1a6e398fb09a1984ea1d80d2ba6bb06e86c888d15126788b60de10a2c1abaa0e",
+                "tok_per_sec": 2714.169,
+                "elapsed_s": 680.835,
+                "tested_at": "2026-12-26T18:04:58Z",
+                "runner": "gha-51983542109",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -1339,20 +1359,20 @@
               "gpu_series": "40",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-24.7 · RTX 40 (CUDA 12.9)",
+              "title": "NInfer 2026-12-26.9 · RTX 40 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx40-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-24.7",
+                  "release_id": "ninfer-2026-12-26.9",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 12.9 · RTX 40)",
-                  "version": "2026-12-24.7",
-                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-306ba5cbc059.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-24.7/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-306ba5cbc059.7z.001",
-                  "sha256": "14d6e4175825f3ead88381d36630da0242ff4a3fbb8907d31689428c25517a9a",
-                  "bytes": 1133641984,
+                  "version": "2026-12-26.9",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-542d19a30753.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-26.9/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-542d19a30753.7z.001",
+                  "sha256": "1a6e398fb09a1984ea1d80d2ba6bb06e86c888d15126788b60de10a2c1abaa0e",
+                  "bytes": 1177620532,
                   "tier2_mirror": false
                 }
               ]
@@ -1365,20 +1385,20 @@
               "gpu_series": "50",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-24.7 · RTX 50 (CUDA 13.4)",
+              "title": "NInfer 2026-12-26.9 · RTX 50 (CUDA 13.4)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx50-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-24.7",
+                  "release_id": "ninfer-2026-12-26.9",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 13.4 · RTX 50)",
-                  "version": "2026-12-24.7",
-                  "filename": "ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-306ba5cbc059.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-24.7/ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-306ba5cbc059.7z.001",
-                  "sha256": "97c24badb596129cda82011b56375f8e4e7e2f43d3099f85da277f3db3d89510",
-                  "bytes": 843624761,
+                  "version": "2026-12-26.9",
+                  "filename": "ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-542d19a30753.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-26.9/ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-542d19a30753.7z.001",
+                  "sha256": "dfd9bc04c541d7108b81e5afb9f27f3f0cc356aa6cef584d3ac4fc2914a16b49",
+                  "bytes": 875122203,
                   "tier2_mirror": false
                 }
               ]
@@ -1391,20 +1411,20 @@
               "gpu_series": "30",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-24.7 · RTX 30 (CUDA 12.9)",
+              "title": "NInfer 2026-12-26.9 · RTX 30 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx30-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-24.7",
+                  "release_id": "ninfer-2026-12-26.9",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 12.9 · RTX 30)",
-                  "version": "2026-12-24.7",
-                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-306ba5cbc059.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-24.7/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-306ba5cbc059.7z.001",
-                  "sha256": "14d6e4175825f3ead88381d36630da0242ff4a3fbb8907d31689428c25517a9a",
-                  "bytes": 1133641984,
+                  "version": "2026-12-26.9",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-542d19a30753.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-26.9/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-542d19a30753.7z.001",
+                  "sha256": "1a6e398fb09a1984ea1d80d2ba6bb06e86c888d15126788b60de10a2c1abaa0e",
+                  "bytes": 1177620532,
                   "tier2_mirror": false
                 }
               ]
@@ -1417,20 +1437,20 @@
               "gpu_series": "20",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-24.7 · RTX 20 (CUDA 12.9)",
+              "title": "NInfer 2026-12-26.9 · RTX 20 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx20-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-24.7",
+                  "release_id": "ninfer-2026-12-26.9",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 12.9 · RTX 20)",
-                  "version": "2026-12-24.7",
-                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-306ba5cbc059.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-24.7/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-306ba5cbc059.7z.001",
-                  "sha256": "14d6e4175825f3ead88381d36630da0242ff4a3fbb8907d31689428c25517a9a",
-                  "bytes": 1133641984,
+                  "version": "2026-12-26.9",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-542d19a30753.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-26.9/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-542d19a30753.7z.001",
+                  "sha256": "1a6e398fb09a1984ea1d80d2ba6bb06e86c888d15126788b60de10a2c1abaa0e",
+                  "bytes": 1177620532,
                   "tier2_mirror": false
                 }
               ]
