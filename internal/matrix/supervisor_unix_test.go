@@ -146,20 +146,16 @@ func TestTerminateServiceTreeKillsOrphanWorkersAndBypassesTableCache(t *testing.
 	})
 
 	t.Run("root_already_exited_kills_orphan_in_isolated_group", func(t *testing.T) {
-		pidFile := filepath.Join(t.TempDir(), "orphan.pid")
-		script := fmt.Sprintf(`sleep 60 </dev/null >/dev/null 2>&1 & echo $! > %q; exit 0`, pidFile)
+		tmpDir := t.TempDir()
+		goFile := filepath.Join(tmpDir, "go")
+		pidFile := filepath.Join(tmpDir, "orphan.pid")
+		script := fmt.Sprintf(`sleep 60 </dev/null >/dev/null 2>&1 & echo $! > %q; while [ ! -f %q ]; do sleep 0.01; done; exit 0`, pidFile, goFile)
 		cmd := exec.Command("/bin/sh", "-c", script)
 		_ = proctree.IsolateProcess(cmd)
 		if err := cmd.Start(); err != nil {
 			t.Fatalf("start root: %v", err)
 		}
 		rootPID := cmd.Process.Pid
-		rootTicks, err := platforms.ProcessStartTicks(rootPID)
-		if err != nil {
-			_ = syscall.Kill(-rootPID, syscall.SIGKILL)
-			_ = cmd.Wait()
-			t.Fatalf("ProcessStartTicks(root): %v", err)
-		}
 		exitedCh := make(chan struct{})
 		go func() { _ = cmd.Wait(); close(exitedCh) }()
 
@@ -173,11 +169,18 @@ func TestTerminateServiceTreeKillsOrphanWorkersAndBypassesTableCache(t *testing.
 		})
 
 		workerPID = waitForPIDFile(t, pidFile, 2*time.Second)
+		rootTicks, err := platforms.ProcessStartTicks(rootPID)
+		if err != nil {
+			t.Fatalf("ProcessStartTicks(root): %v", err)
+		}
 		workerTicks, err := platforms.ProcessStartTicks(workerPID)
 		if err != nil {
 			t.Fatalf("ProcessStartTicks(worker): %v", err)
 		}
-		// Ensure root has already exited before terminateServiceTree is called.
+		// Release root and wait until it has already exited before terminateServiceTree is called.
+		if err := os.WriteFile(goFile, []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		<-exitedCh
 
 		terminateServiceTree(rootPID, rootTicks, exitedCh, 150*time.Millisecond)
