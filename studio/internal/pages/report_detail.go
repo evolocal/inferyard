@@ -508,12 +508,13 @@ func reportMetrics(run core.ReportRun) {
 	memR, exK := func(r *string) string { return rptMsg("reports.metrics.memory_reason.", emptyText(r), emptyText(r)) }, "reports.metrics.excluded_count"
 	excl := func(v *int64) string { return pick(rptPtr(v) > 0, trf(exK, "count", rptPtr(v)), "") }
 	qR, qOk := countsRatio(q.Numerator, q.Denominator)
-	qHasR, qVal, qDet, qK := q.Complete && qOk, reportRate(q.StudioCounts), tr("reports.metrics.answer_pass_detail"), rptSS
+	qUnscored := !q.Complete && q.Denominator != nil && *q.Denominator == 0 && rptPtr(q.Excluded) == 0
+	qHasR, qVal, qDet, qK := q.Complete && qOk, pick(qUnscored, "—", reportRate(q.StudioCounts)), pick(qUnscored, tr("reports.metrics.unscored_detail"), tr("reports.metrics.answer_pass_detail")), pick(qUnscored, rptSN, rptSS)
 	rptWhen(qHasR, func() { qVal, qDet, qK = rptFmt("%.1f%%", qR*100), qVal+" · "+qDet, pick(qR < 0.5, rptSW, rptSS) })
 	cR, cHasR := countsRatio(comp.Numerator, comp.Denominator)
 	cK, latN := pick(!cHasR, rptSI, pick(rptPtr(comp.Numerator) == rptPtr(comp.Denominator), rptSS, pick(cR < 0.5, rptSW, rptSI))), pick[any](d.Latency.SampleCount != nil, rptPtr(d.Latency.SampleCount), reportNumber(d.Latency.SampleCount))
 	metrics := [4]rptMetricItem{
-		{remixicon.CircleCheck, qK, rptSW, qK, tr("reports.metrics.answer_pass"), qVal, qDet, "", pick(!q.Complete, tr("reports.metrics.partial_scoring"), ""), qHasR, qR},
+		{remixicon.CircleCheck, qK, pick(qUnscored, rptSN, rptSW), qK, tr("reports.metrics.answer_pass"), qVal, qDet, "", pick(!q.Complete && !qUnscored, tr("reports.metrics.partial_scoring"), ""), qHasR, qR},
 		{remixicon.Activity, cK, rptSN, cK, tr("reports.metrics.request_completion"), reportRate(comp), tr("reports.metrics.request_completion_detail"), "", excl(comp.Excluded), cHasR, cR},
 		{remixicon.Clock, rptSI, rptSN, rptSN, tr("common.metric.median_latency"), reportScaled(d.Latency.P50, 1000, "s"), trf("reports.metrics.valid_samples", "count", latN), pick(d.Latency.P95 != nil, "P95 "+reportScaled(d.Latency.P95, 1000, "s"), ""), excl(d.Latency.Excluded), false, 0},
 		{remixicon.HardDrive, rptSA, rptSN, rptSN, tr("reports.metrics.peak_rss"), reportScaled(d.SampledPeakRSSBytes, 1<<30, "GiB"), trf("reports.metrics.min_system_available_detail", "value", strings.ReplaceAll(reportScaled(d.SampledMinimumAvailableBytes, 1<<30, "GiB"), " ", "\u00a0")), "", memR(d.SampledPeakRSSReason), false, 0},

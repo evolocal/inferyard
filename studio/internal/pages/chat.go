@@ -169,6 +169,13 @@ func (v *viewState) chatTargets() []chatTarget {
 			}
 		}
 	}
+	if activeID := v.activeNodeID(); v.remoteView() && activeID != "" {
+		slices.SortStableFunc(out, func(a, b chatTarget) int {
+			ar := pick(a.IsRemote && a.NodeID == activeID, pick(a.ready(), 0, 1), 2)
+			br := pick(b.IsRemote && b.NodeID == activeID, pick(b.ready(), 0, 1), 2)
+			return cmp.Compare(ar, br)
+		})
+	}
 	return out
 }
 func (v *viewState) activeChatTarget() (tgt *chatTarget) {

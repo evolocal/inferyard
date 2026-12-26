@@ -227,7 +227,7 @@ func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundle
 					tile.OnClick(s.withNotify(func() { next := !s.selectedBundles[name]; s.selectedBundles[name] = next; cbSig.Set(next) })).Children(func() {
 						hWrap(t.Space.Rel.Tight, func() {
 							design.Checkbox(cbSig, name)
-							emitIf(showPhase, func() {
+							emitIf(showPhase && !(bundle.Phase == "preflight_missing" && s.preflightReady()), func() {
 								ui.Box().Style(style.Grow(1))
 								smBadge(stateLabel(bundle.Phase), bundlePhaseKind(bundle.Phase), badgeSoft)
 							})

@@ -683,7 +683,7 @@ func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core
 			disabledSelectFieldStableHint(tr("common.engine"), engHint, tr("dashboard.candidate.select_engine"))
 		} else {
 			bindSignal(&w.engine, true, func(string) { w.skipAutoModelAdopt = false })
-			w.engineSelectFieldWithMinH("candidate-engine-select", tr("common.engine"), engHint, &w.engine, engOpts, 52)
+			w.engineSelectFieldWithMinH("candidate-engine-select", tr("common.engine"), engHint, &w.engine, engOpts, richModelPickerTriggerHeight(t))
 		}
 		engineReady, compatModels = w.hasSelectedUsableEngine(), w.compatibleModelsForSelectedEngine()
 		if !engineReady || len(compatModels) == 0 {

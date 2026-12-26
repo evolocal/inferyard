@@ -55,9 +55,9 @@ final class EnginesRealUITests: StudioUITestCase {
         // pelican case can decode the full ~8k-token budget in ~720s on 3 vCPUs.
         let targets: [(family: String, engineName: String, prefix: String, modelOption: String, upgradeTimeout: TimeInterval, startTimeout: TimeInterval, benchTimeout: TimeInterval)] = [
             ("llama-cpp", "llama.cpp · PrismML · b10743", "llama.cpp · PrismML · ", "inferyard-tiny-qwen3-q4km.gguf", 300, 120, 1200),
-            ("mlx-lm", "mlx-lm · 0.31.1", "mlx-lm · ", "tiny-qwen3-mlx · 目录模型", 300, 180, 720),
-            ("vllm", "vLLM · 0.30.0+cpu", "vLLM · ", "tiny-qwen3-hf · 目录模型", 600, 240, 720),
-            ("polystrata", "PolyStrata · v0.2.20-poly.4", "PolyStrata · ", "\(polystrataModel) · PolyStrata", 900, 360, 1200),
+            ("mlx-lm", "mlx-lm · 0.31.1", "mlx-lm · ", "tiny-qwen3-mlx", 300, 180, 720),
+            ("vllm", "vLLM · 0.30.0+cpu", "vLLM · ", "tiny-qwen3-hf", 600, 240, 720),
+            ("polystrata", "PolyStrata · v0.2.20-poly.4", "PolyStrata · ", polystrataModel, 900, 360, 1200),
         ]
         for target in targets where enabled.contains(target.family) {
             let btnLabel = "更新 \(target.engineName)"
@@ -253,4 +253,5 @@ final class EnginesRealUITests: StudioUITestCase {
         }
         return "GPU · Metal"
     }
+
 }

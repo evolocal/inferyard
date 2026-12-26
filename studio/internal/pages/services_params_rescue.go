@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"strconv"
+	"strings"
 
 	sy "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -112,6 +113,75 @@ func (s *viewState) renderLaunchMemoryRescueCard(
 	})
 }
 
+func renderServiceParamsPortField(label, desc string, box func(), portSig *ui.Signal[string]) {
+	t := design.TokensOf()
+	vStack(t.Space.Rel.Atomic, func() {
+		ui.Field(label, box).Description(desc)
+		ui.Dynamic(func() {
+			if errMsg := serviceParamsPortError(portSig.Get()); errMsg != "" {
+				capTxt(errMsg, t.Color.Danger.Fg)
+			}
+		})
+	})
+}
+
+func serviceParamsPortError(raw string) string {
+	t := strings.TrimSpace(raw)
+	if t == "" {
+		return ""
+	}
+	v, err := strconv.Atoi(t)
+	if err != nil || v < 0 || v > 65535 {
+		return l10n.TR("services.params.err.port")
+	}
+	return ""
+}
+
+func (s *viewState) serviceParamsLiveValidationError(
+	ma core.ModelAsset,
+	hm bool,
+	portSig, customCtxSig, gpuSig, thrSig, extraSig *ui.Signal[string],
+) string {
+	st := &s.serviceParams
+	portRaw := portSig.Get()
+	customCtxRaw := customCtxSig.Get()
+	gpuRaw := gpuSig.Get()
+	thrRaw := thrSig.Get()
+	extraRaw := extraSig.Get()
+	if errMsg := serviceParamsPortError(portRaw); errMsg != "" {
+		return errMsg
+	}
+	fam := s.serviceParamsEngineFamily(st.engine)
+	isL := fam == "" || fam == "llama-cpp"
+	cl := derefOr(ma.ContextLength)
+	ctxRaw := pick(st.contextPreset == standaloneCustomContext, strings.TrimSpace(customCtxRaw), st.contextPreset)
+	ctxV, ctxE := strconv.ParseInt(ctxRaw, 10, 64)
+	if ctxE != nil || ctxV <= 0 || (hm && cl > 0 && ctxV > cl) {
+		return pick(hm && cl > 0, l10n.TRf("models.serve.drawer.context_invalid", "limit", strconv.FormatInt(cl, 10)), l10n.TR("models.serve.drawer.context_invalid_nolimit"))
+	}
+	if isL {
+		if t := strings.TrimSpace(gpuRaw); t != "" {
+			if v, e := strconv.Atoi(t); e != nil || v < -1 {
+				return l10n.TR("services.params.err.gpu_layers")
+			}
+		}
+		if t := strings.TrimSpace(thrRaw); t != "" {
+			if v, e := strconv.Atoi(t); e != nil || v < 1 {
+				return l10n.TR("services.params.err.threads")
+			}
+		}
+	}
+	ux, ok := splitExtraArgs(extraRaw)
+	if !ok {
+		return l10n.TR("services.params.err.extra_args")
+	}
+	cln, cok := core.SanitizeExtraArgs(ux)
+	if len(ux) > 0 && (!cok || pick(s.remoteView(), core.HasForbiddenRemoteExtraArgs(cln), core.HasForbiddenStandaloneExtraArgs(cln))) {
+		return l10n.TR("services.params.err.extra_network_flags")
+	}
+	return ""
+}
+
 func (s *viewState) renderServiceParamsFooter(
 	ma core.ModelAsset,
 	hm bool,
@@ -120,6 +190,7 @@ func (s *viewState) renderServiceParamsFooter(
 	assess core.DualLayerMemoryAssessment,
 	needsRescue, valid, canStart bool,
 	runK string,
+	liveErr func() string,
 	sub func(bool) func(),
 ) {
 	t := design.TokensOf()
@@ -128,10 +199,23 @@ func (s *viewState) renderServiceParamsFooter(
 		emitIf(needsRescue, func() {
 			s.renderLaunchMemoryRescueCard(ma, hm, req, rescueFam, assess, valid)
 		})
+		ui.Dynamic(func() {
+			if errMsg := liveErr(); errMsg != "" && errMsg != serviceParamsPortError(st.portText) {
+				capTxt(errMsg, t.Color.Danger.Fg, sy.Pretty(true))
+			}
+		})
 		dialogActionsRow(svcDo(
-			func() { svcLblBtn(true, ghostButton, "common.cancel", false, s.act(func() { st.open = false })) },
-			func() { svcLblBtn(true, outlineButton, "services.params.action.save_only", !valid, sub(false)) },
-			func() { svcLblBtn(true, primaryButton, runK, !canStart, sub(true)) },
+			func() { ghostButton(tr("common.cancel")).OnClick(s.act(func() { st.open = false })) },
+			func() {
+				outlineButton(tr("services.params.action.save_only")).
+					Disabled(func() bool { return !valid || liveErr() != "" }).
+					OnClick(sub(false))
+			},
+			func() {
+				primaryButton(tr(runK)).
+					Disabled(func() bool { return !canStart || liveErr() != "" }).
+					OnClick(sub(true))
+			},
 		))
 	})
 }
@@ -188,6 +272,7 @@ func (s *viewState) renderServiceParamsMemoryCard(hm bool, b core.ServiceMemoryB
 	g := t.Space.Rel
 	svcRev("service-memory-budget-reveal", hm && (assess.Live.Known || assess.Hardware.Known || b.Known), func() {
 		ui.Column().Key("service-memory-budget-card").Style(svcFill0, sy.Gap(g.Tight), sy.Padding(t.Space.Inset.NestedY, 0, t.Space.Inset.NestedX, 0), sizeHeightTransition()).Children(func() {
+			capTxt(tr("services.params.memory.title"), t.Color.FgSecondary, sy.FontWeight(600))
 			renderDualLayerMemoryBadges(assess)
 			if assess.Hardware.TotalGB > 0 || assess.Budget.TotalGB > 0 {
 				renderLiveMemoryBar(assess)

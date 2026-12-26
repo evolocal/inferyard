@@ -272,7 +272,8 @@ func (s *viewState) renderRunningServiceCard(st core.EngineState, idx int, multi
 				svcIf(r >= 0, func() { miniProgressBar(r, pick(r >= 0.85, c.Warning.Solid, c.Accent), 180) }, func() { svcBox("", nil, svcWFill, sy.MaxWidth(180), sy.Height(4)) })
 			}
 			rtm := svcDo(func() { truncText(pCtx, ty.Section, 600, c.FgPrimary, true) }, func() { truncText(src, ty.Caption, 400, c.FgSecondary, true) })
-			well.Style(sy.Columns(sy.Repeat(cols, sy.Fr(1))), sy.Gap(g.Section)).Children(svcDo(func() { col("services.card.metric.speed", spd) }, func() { col("services.card.metric.memory", mem) }, func() { col("services.card.metric.runtime", rtm) }))
+			_, memMeasured, _ := core.ServiceMemoryUsage(st)
+			well.Style(sy.Columns(sy.Repeat(cols, sy.Fr(1))), sy.Gap(g.Section)).Children(svcDo(func() { col("services.card.metric.speed", spd) }, func() { col(pick(memMeasured, "services.card.metric.memory_live", "services.card.metric.memory"), mem) }, func() { col("services.card.metric.runtime", rtm) }))
 			svcRev("svc-progress-"+sk, st.State == "starting" || st.State == "stopping", func() { progressBar(-1, tr("engine.status.transitioning")) })
 			svcCol("svc-footer-"+sk, g.Group, func() { s.renderServiceCardActionsAndTunnel(st, mn, et, innerR, multi) }, siblingPositionTransition())
 			callIf(canonicalPageID(s.selected) == "services" && !rt.IsRemote && st.State == "running" && s.isPrimaryDockService(rt, st, idx), func() {
@@ -386,7 +387,7 @@ func (s *viewState) activeLocalServicesMemoryForPool(hw uiHardwareMemoryInfo, ex
 		if (st.State != "starting" && st.State != "running") || (hw.Known && !hw.Unified && (st.GPULayers != nil && *st.GPULayers == 0) != hw.UsingHostPool) {
 			continue
 		}
-		u := cmp.Or(st.EstimatedMemoryGB, derefOr(st.RuntimeMemoryGB))
+		u, _, _ := core.ServiceMemoryUsage(st)
 		if m, ok := s.findModelAsset(cmp.Or(trim(st.ModelName), displayName(st.Model))); u <= 0 && ok {
 			_, _, u, _ = core.EstimateModelAssetMemory(m, st.Family, st.ContextSize, 1.0)
 		}

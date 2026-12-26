@@ -239,6 +239,27 @@ func TestFilterUnregisteredLocalEnginesAndDetectExternalApps(t *testing.T) {
 		t.Fatalf("expected only unregistered omlx from shared venv, got %+v", venvFiltered)
 	}
 
+	managedVenvBin := filepath.Join(tmp, "omlx-0.8.5", "venv", "bin")
+	_ = os.MkdirAll(managedVenvBin, 0o755)
+	managedPy := filepath.Join(managedVenvBin, "python")
+	_ = os.WriteFile(managedPy, []byte("py"), 0o755)
+	omlxInst := filepath.Join(tmp, "omlx-managed-installation.json")
+	rawOMLX, _ := json.Marshal(map[string]any{
+		"schema_version": 3, "definition": "local-engine-installation.v1",
+		"family": "omlx", "executable": managedPy,
+	})
+	_ = os.WriteFile(omlxInst, rawOMLX, 0o644)
+	managedFiltered := FilterUnregisteredLocalEngines(
+		[]inferyard.DetectedEngine{
+			{Family: "omlx", Executable: managedPy, Label: "omlx"},
+			{Family: "mlx-lm", Executable: managedPy, Label: "mlx-lm-transitive"},
+		},
+		[]EngineAsset{{Name: "oMLX", Family: "omlx", Kind: "local_installation", Path: omlxInst, Managed: true}},
+	)
+	if len(managedFiltered) != 0 {
+		t.Fatalf("managed omlx venv must not surface transitive mlx-lm candidate, got %+v", managedFiltered)
+	}
+
 	fakePortDisc := &inferyard.ServiceDiscovery{
 		Status: "complete",
 		Services: []inferyard.DiscoveredService{

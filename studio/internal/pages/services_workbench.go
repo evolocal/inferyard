@@ -89,10 +89,17 @@ func (s *viewState) servicesQuickStartModels(limit int) []quickStartModelCandida
 			continue
 		}
 		var bestEng core.EngineAsset
-		for _, e := range engines {
-			if s.compatibleStandaloneEngine(m, e) {
-				bestEng = e
-				break
+		if prefName := s.defaultServiceEngineForModel(m.Name); prefName != "" {
+			if matched, ok := findOne(engines, func(e core.EngineAsset) bool { return e.Name == prefName && s.compatibleStandaloneEngine(m, e) }); ok {
+				bestEng = matched
+			}
+		}
+		if bestEng.Name == "" {
+			for _, e := range engines {
+				if s.compatibleStandaloneEngine(m, e) {
+					bestEng = e
+					break
+				}
 			}
 		}
 		if bestEng.Name == "" {
@@ -230,7 +237,7 @@ func (s *viewState) renderServicesEmptyHeroCard(rt core.NodeRuntimeSlice) {
 					callIf(sizeStr != "", func() { capTxt(sizeStr, c.FgSecondary, svcTNum, svcNoShr) })
 				}).Style(svcFill0)
 				hCenter(g.Tight, func() {
-					modelIconBox(s.modelIconHint(title), t.Control.SM, t.Radius.SM)
+					modelIconBox(resolveRichModelBrandIconHint(s.modelIconHint(title), formatModelBrandArch(m.Architecture), title), t.Control.SM, t.Radius.SM)
 					vGrow(g.Atomic, func() {
 						truncTextMiddle(title, ty.CardTitle, 700, c.FgPrimary, false).Style(svcMax100)
 						hCenter(g.Atomic, func() {
@@ -302,7 +309,7 @@ func (s *viewState) renderServicesEmptyQuickStartCard(rt core.NodeRuntimeSlice) 
 					)
 					canRun := (!assess.Live.Known || assess.Live.RunnableNow) && !s.busy && rt.Online
 					cardInsetWell(ui.Row().Key("services-quickstart-row-"+m.Name).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX))).Children(func() {
-						modelIconBox(s.modelIconHint(title), t.Control.SM, t.Radius.SM)
+						modelIconBox(resolveRichModelBrandIconHint(s.modelIconHint(title), formatModelBrandArch(m.Architecture), title), t.Control.SM, t.Radius.SM)
 						vGrow(g.Atomic, func() {
 							hWrapCenter(g.Tight, func() {
 								truncTextMiddle(title, ty.Body, 600, c.FgPrimary, false).Style(svcGrow0)
@@ -363,15 +370,17 @@ func (s *viewState) servicesOverviewTabView() {
 		centeredCanvas(layoutMaxFocusedDualEmpty, func() {
 			vStack(g.Section, func() {
 				renderTopChrome()
-				layoutFocusedDualEmpty(
-					func() {
-						vStack(g.Group, func() {
-							s.renderServicesEmptyHeroCard(rt)
-							collapseReveal("services-empty-recent-section", s.hasVisibleRecentServices(), g.Group, s.renderRecentServicesBlock)
-						})
-					},
-					func() { s.renderServicesEmptyQuickStartCard(rt) },
-				)
+				sec(g.Group, "services.section.managed", nil, func() {
+					layoutFocusedDualEmpty(
+						func() {
+							vStack(g.Group, func() {
+								s.renderServicesEmptyHeroCard(rt)
+								collapseReveal("services-empty-recent-section", s.hasVisibleRecentServices(), g.Group, s.renderRecentServicesBlock)
+							})
+						},
+						func() { s.renderServicesEmptyQuickStartCard(rt) },
+					)
+				})
 				callIf(!rt.IsRemote, func() { sec(g.Tight, "services.section.discovered", rf, s.discoveredServicesSection) })
 			})
 		})

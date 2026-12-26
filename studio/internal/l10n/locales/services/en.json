@@ -53,6 +53,7 @@
   "services.card.badge.adopted": "Adopted",
   "services.card.badge.lan": "LAN Exposed",
   "services.card.metric.memory": "Est. Memory",
+  "services.card.metric.memory_live": "Memory Usage",
   "services.card.metric.speed": "Measured Speed",
   "services.card.metric.speed_unmeasured": "Not benchmarked",
   "services.card.metric.runtime": "Runtime",

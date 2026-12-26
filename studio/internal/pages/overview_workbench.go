@@ -42,7 +42,7 @@ func (s *viewState) overviewWorkbenchAssetsCard(isRemote bool, node core.NodeSna
 	engText := pick(len(reg.Engines) > 0, trf("engines.overview.ready_count", "ready", len(readyEngs), "total", len(reg.Engines)), tr("engines.overview.none_installed"))
 	mdlText := pick(modelCount > 0, trf("models.overview.installed_count", "count", modelCount), tr("models.overview.no_models_short"))
 	design.ApplyMaterial(ui.Column().Key("overview-assets-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
-		heading(tr("models.overview.assets_heading"), 3)
+		heading(tr(pick(isRemote, "nodes.overview.assets_heading", "models.overview.assets_heading")), 3)
 		statTile := func(key string, icon func() *ui.SVG, iconColor style.Color, valueText, actionText string, onClick func()) {
 			btn := ui.ButtonBase().Key(key).Role(ui.RoleButton).Focusable().Label(valueText + " · " + actionText).Style(
 				fillMin0, style.Direction(style.Vertical), style.Align(style.Start), style.Gap(g.Atomic),
@@ -87,7 +87,7 @@ func (s *viewState) overviewShortcutsCard(isRemote bool) {
 	t, nodeID := design.TokensOf(), s.activeNodeID()
 	g, c := t.Space.Rel, t.Color
 	reportCnt := len(s.reportSummaries())
-	repDesc := pick(reportCnt > 0, trf("models.overview.recent_reports_count", "count", reportCnt), tr("models.overview.no_reports_short"))
+	repDesc := pick(reportCnt > 0, trf("models.overview.recent_reports_count", "count", reportCnt), tr(pick(isRemote, "nodes.overview.no_reports_short", "models.overview.no_reports_short")))
 	design.ApplyMaterial(ui.Column().Key("overview-shortcuts-card-"+nodeID).Style(wFill, style.Gap(g.Tight), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
 		heading(tr("models.overview.shortcuts_heading"), 3)
 		capTxt(repDesc, c.FgSecondary, style.FontFeatures("tnum"), style.Pretty(true))
@@ -181,6 +181,9 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 							style.FontSize(t.Type.Body), style.FontWeight(700), style.TextColor(t.Color.FgPrimary),
 							style.FontFeatures("tnum"), growMin0, style.MaxLines(2), style.Pretty(true),
 						)
+						emitIf(isRemote, func() {
+							ghostButton(tr("nodes.action.config")).Style(noShrink).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
+						})
 					}, fillMin0, style.Align(style.Center))
 					rowOf(t.Space.Rel.Tight, func() {
 						hWrapCenter(t.Space.Rel.Tight, func() {
@@ -189,14 +192,9 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 							}, noShrink, style.MinHeight(badgeRowMinHeight()), style.MinWidth(statusMinW))
 							tipTrunc(capTxt(subText, t.Color.FgSecondary, style.FontFeatures("tnum"), growMin0, style.MaxLines(2)), subText, t.Type.Caption, false)
 						}).Style(growMin0)
-						tipRow(t.Space.Rel.Atomic, func() {
-							emitIf(isRemote, func() {
-								ghostButton(tr("nodes.action.config")).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
-							})
-							emitIf(canExpand, func() {
-								trailingIconButton(design.ButtonGhost, tr("downloads.starter.device_details"), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)).Expanded(expanded).OnClick(s.flagClick(&s.overviewHwExpanded, !expanded))
-							})
-						}, noShrink)
+						emitIf(canExpand, func() {
+							trailingIconButton(design.ButtonGhost, tr("downloads.starter.device_details"), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)).Style(noShrink).Expanded(expanded).OnClick(s.flagClick(&s.overviewHwExpanded, !expanded))
+						})
 					}, fillMin0, style.Align(style.Center), style.PaddingStart(t.Control.SM+t.Space.Rel.Tight))
 				})
 				emitIf(hasMemBar, func() {

@@ -156,6 +156,13 @@ func TestSearchInputRichModelPickerGroupingAndRapidTyping(t *testing.T) {
 	if selected != "Qwen3-0.6B-Q8_0.gguf" || lastSelected != "Qwen3-0.6B-Q8_0.gguf" {
 		t.Fatalf("selected=%q lastSelected=%q, want Qwen3-0.6B-Q8_0.gguf", selected, lastSelected)
 	}
+
+	selected = "Wan-2.1-Q4_K_M.gguf"
+	s.notify()
+	tt.Frame()
+	if got := requireRole(t, tt, ui.RolePopUpButton, "Launch Model").Value; got != "Wan-2.1-Q4_K_M.gguf" {
+		t.Fatalf("after Go-side mutation during rebuild, trigger value = %q, want Wan-2.1-Q4_K_M.gguf", got)
+	}
 }
 
 func TestSearchInputComboboxAndReportsTableUnderConcurrentNotify(t *testing.T) {

@@ -823,7 +823,7 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 		mdlFillCol(g.Tight, func() {
 			fillRow(g.Tight, func() {
 				rowOf(g.Tight, func() {
-					modelIconBox(ident.Org, t.Space.Scale.S6, t.Radius.SM)
+					modelIconBox(cmp.Or(resolveRichModelBrandIconHint(ident.Org, formatModelBrandArch(m.Architecture), title), ident.Org), t.Space.Scale.S6, t.Radius.SM)
 					te := mdlTxt(title, ty.Body, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
 					mdlIf(sumTxt != "" && m.Available, func() { design.TooltipVisual(te, title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, title, title, ty.Body, true) })
 					mdlIf(!m.Available, func() { mdlBadge("common.unavailable", mdlSW, badgeDot) }, mdlFn(bs != "", func() {

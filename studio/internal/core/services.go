@@ -570,7 +570,7 @@ func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw catalog
 			continue
 		}
 		seen[e] = true
-		usage := e.state.EstimatedMemoryGB
+		usage, _, _ := ServiceMemoryUsage(e.state)
 		if usage <= 0 {
 			if ma, ok := modelAssetFromRegistry(reg, cmp.Or(e.state.ModelName, e.state.Model)); ok {
 				_, _, usage, _ = EstimateModelAssetMemory(ma, e.state.Family, e.state.ContextSize, 1.0)

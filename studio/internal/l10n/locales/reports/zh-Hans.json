@@ -120,6 +120,7 @@
   "reports.metrics.request_completion": "请求完成",
   "reports.metrics.request_completion_detail": "完成 / 发出",
   "reports.metrics.system_available_memory_note": "系统可用内存：{reason}",
+  "reports.metrics.unscored_detail": "仅展示结果，不计质量分",
   "reports.metrics.valid_samples": "{count} 个有效样本",
   "reports.quality.fail": "未通过",
   "reports.quality.not_applicable": "不适用",

@@ -178,7 +178,7 @@ func (v *viewState) detailCaseInspectorCard(d *core.RunTaskDetail, est core.RunT
 		if len(fc.RuleChecks) > 0 {
 			renderRuleChecksPanel("detail-insp-rules-"+fc.CaseId, fc.RuleChecks, false)
 		} else if latestChecked != nil {
-			capTxt(trf("detail.inspector.case_heading", "case_id", latestChecked.CaseId), c.FgSecondary, rptTNum)
+			capTxt(trf("detail.inspector.latest_checked", "case_id", latestChecked.CaseId), c.FgSecondary, rptTNum)
 			renderRuleChecksPanel("detail-insp-latest-rules-"+latestChecked.CaseId, latestChecked.RuleChecks, false)
 		}
 		resp, ref := emptyText(fc.Response), emptyText(fc.ReferenceAnswer)
@@ -236,7 +236,17 @@ func (v *viewState) detailCasesTable(p *core.RunProgress, live bool) {
 	vis, page, pages := paginateSlice(p.Cases, &v.casesTablePage, 50)
 	pgS, prevT, nextT := trf("detail.table.page_status", "page", page+1, "totalPages", pages, "count", len(p.Cases)), tr("common.pagination.prev_cases"), tr("common.pagination.next_cases")
 	collapseReveal("detail-cases-pagination", pages > 1, 0, func() { renderPagerBar(&v.casesTablePage, pages, pgS, prevT, nextT, tok.Control.MD) })
-	cols := []ui.TableColumn{{Title: tr("common.col.case"), MinWidth: rem(14)}, {Title: tr("common.status"), MinWidth: rem(9.5)}, {Title: tr("common.col.category"), MinWidth: rem(11.5)}, {Title: tr("common.col.quality"), MinWidth: rem(7.5)}, numericColumnOf(ui.TableColumn{Title: tr("common.duration"), MinWidth: rem(6.5)}), {Title: tr("detail.col.error_category"), MinWidth: rem(12)}}
+	hasErrCat := slices.ContainsFunc(vis, func(it core.CaseProgress) bool { return strings.TrimSpace(emptyText(it.ErrorCategory)) != "" })
+	cols := []ui.TableColumn{
+		{Title: tr("common.col.case"), MinWidth: rem(9.5)},
+		{Title: tr("common.status"), MinWidth: rem(5.8)},
+		{Title: tr("common.col.category"), MinWidth: rem(6.5)},
+		{Title: tr("common.col.quality"), MinWidth: rem(5.5)},
+		numericColumnOf(ui.TableColumn{Title: tr("common.duration"), MinWidth: rem(6.4)}),
+	}
+	if hasErrCat {
+		cols = append(cols, ui.TableColumn{Title: tr("detail.col.error_category"), MinWidth: rem(9.5)})
+	}
 	selectableTable(&v.casesTable, func(i int) any { return vis[i].CaseId }, func(i int) string { return vis[i].CaseId })
 	lbl, rowMinH, emptyH := tr("detail.cases_table_label"), max(tok.Control.LG-currentTheme().Space(3), captionLineHeight()+g.Atomic*2+2), min(ui.Current().Theme().Space(8)*2+1, maxH)
 	nowAt := time.Now()
@@ -266,7 +276,11 @@ func (v *viewState) detailCasesTable(p *core.RunProgress, live bool) {
 					ui.Row().Style(s.MinHeight(rowMinH), s.Align(s.Center)).Children(func() { rptQualityCell(it.QualityState, caseQualityFor(it), true) })
 				},
 				func() {
-					rptCell(dur, 0, pick(hasDur, c.FgPrimary, c.FgTertiary), false, true, false, true, pick(hasDur, dur, ""))
+					if hasErrCat {
+						rptCell(dur, 0, pick(hasDur, c.FgPrimary, c.FgTertiary), false, true, false, true, pick(hasDur, dur, ""))
+						return
+					}
+					fillRow(g.Atomic, rptDo(func() { ui.Spacer() }, func() { rptCell(dur, 0, pick(hasDur, c.FgPrimary, c.FgTertiary), false, true, false, true, pick(hasDur, dur, "")) }, func() { rptIcon(remixicon.ChevronRight, 14, c.FgTertiary).Role(ui.RoleNone) }))
 				},
 				func() {
 					dFg := pick(ec != "", design.StateScale(rptSD).Fg, c.FgTertiary)

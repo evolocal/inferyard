@@ -224,13 +224,19 @@ func (s *viewState) serviceParamsDrawer() {
 	var assess core.DualLayerMemoryAssessment
 	var rescueFam string
 	needsRescue := false
+	portSig, customCtxSig, gpuSig, thrSig, extraSig := bindSignal(&st.portText, false), bindSignal(&st.customContext, false), bindSignal(&st.gpuLayersText, false), bindSignal(&st.threadsText, false), bindSignal(&st.extraArgsText, false)
+	liveErr := func() string { return s.serviceParamsLiveValidationError(ma, hm, portSig, customCtxSig, gpuSig, thrSig, extraSig) }
 	runK := pick(st.mode == serviceParamsModeRunning, "services.params.action.save_restart", "common.action.start_service")
 	sub := func(goRun bool) func() {
 		return s.act(func() {
 			r, err := s.parseServiceParamsRequest(ma, hm)
+			if err != "" {
+				st.saveError = err
+				return
+			}
 			id := pick(st.mode == serviceParamsModeRunning, st.serviceID, "")
-			callIf(err == "" && goRun, func() { st.saveError = ""; s.launchOrRestartService(r, id) })
-			callIf(err == "" && !goRun, func() { st.open = !s.saveServicePresetWithName(r, st.presetChoice) })
+			callIf(goRun, func() { st.saveError = ""; s.launchOrRestartService(r, id) })
+			callIf(!goRun, func() { st.open = !s.saveServicePresetWithName(r, st.presetChoice) })
 		})
 	}
 	hdrT := func() {
@@ -239,7 +245,7 @@ func (s *viewState) serviceParamsDrawer() {
 		svcIconBtn(true, cardGhostIconButton, remixicon.Copy, "services.params.cmd_copy", false, func() { s.copyUsageText(s.buildServiceParamsCommandPreview(ma, hm, req)) })
 	}
 	ftr := func() {
-		s.renderServiceParamsFooter(ma, hm, req, rescueFam, assess, needsRescue, valid, canStart, runK, sub)
+		s.renderServiceParamsFooter(ma, hm, req, rescueFam, assess, needsRescue, valid, canStart, runK, liveErr, sub)
 	}
 	dOpt := drawerOptions{Title: tr(pick(st.mode == serviceParamsModePreset, "services.params.title.preset", pick(st.mode == serviceParamsModeRunning, "services.params.title.running", "common.action.start_model_service"))), Width: currentTheme().Space(142), ScrollKey: "service-params-scroll", HeaderTools: hdrT, Footer: ftr}
 	drawer(&st.open, dOpt, func(_ ui.Element) {
@@ -342,7 +348,7 @@ func (s *viewState) serviceParamsDrawer() {
 					})
 				}
 				svcV(g.Atomic, func() { ui.Row().Style(svcWFill, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(svcDo(t1, optBtn)) }, tS)
-				twoCol(svcDo(func() { selectFieldStableHint(cLbl, ch, &st.contextPreset, cOpts) }, func() { ui.Field(pLbl, pBox).Description(pDesc) }))
+				twoCol(svcDo(func() { selectFieldStableHint(cLbl, ch, &st.contextPreset, cOpts) }, func() { renderServiceParamsPortField(pLbl, pDesc, pBox, portSig) }))
 				svcRev("service-params-custom-ctx", st.contextPreset == standaloneCustomContext, func() { ui.Field(ctxL, func() { studioTextBox(&st.customContext).Style(svcTNum) }) })
 				svcV(g.Atomic, func() { labeledCheckboxRow(lanL, lanD, &st.lanAccess) }, func() { compactNoticeReveal("service-params-lan-warn", st.lanAccess, g.Atomic, svcSW, lanW) })
 			})

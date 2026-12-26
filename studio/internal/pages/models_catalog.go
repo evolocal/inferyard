@@ -1076,18 +1076,18 @@ func renderCatalogSpotlightMetrics(v mdlCatVar, localSpeed float64) {
 		tpsVal, tpsLabel = mdlFmt("%.1f tok/s", *v.Evidence.SpeedTPS), tr(key)
 	}
 	shH, memLbl, lblS := shellLabelLineHeight(), tr("models.catalog.spot.memory"), sy.Of(sy.FontSize(ty.ShellLabel), sy.MinHeight(shellLabelLineHeight()))
-	metric := func(value, label string) {
+	metric := func(value, label string, minW float32) {
 		val, unit := mdlTrim(value), ""
 		sfx, ok := mdlFind(mdlUnitSuffixes, func(s string) bool { h, ok := strings.CutSuffix(val, s); return ok && mdlTrim(h) != "" })
 		mdlWhen(ok, func() { val, unit = mdlTrim(strings.TrimSuffix(val, sfx)), mdlTrim(sfx) })
 		vRow, lEl := mdlDo(func() { mdlT(val, ty.CardTitle, 600, c.FgPrimary, true, false) }, mdlFn(unit != "", func() { mutedNum(unit).Style(mdlNoShr, mdlOneLn) })), func() { secondaryCaption(label).Style(lblS, mdlOneLn) }
-		mdlCol(g.Atomic, mdlDo(lEl, func() { ui.Row().Style(mdlMin0, sy.Align(sy.Baseline), sy.Gap(g.Atomic)).Label(value).Children(vRow) }), sy.Align(sy.Start), mdlGrow1, sy.MinWidth(92))
+		mdlCol(g.Atomic, mdlDo(lEl, func() { ui.Row().Style(mdlMin0, sy.Align(sy.Baseline), sy.Gap(g.Atomic)).Label(value).Children(vRow) }), sy.Align(sy.Start), mdlGrow1, sy.MinWidth(minW))
 	}
-	row := mdlStartRow(g.Section, nil).Style(mdlWrap)
+	row := mdlStartRow(g.Group, nil).Style(mdlWrap)
 	mdlStyle(row, compactForWidth(containerWidth(row, max(float32(180), estimatedContentWidth()-g.Group*2-2)), 420), sy.Gap(g.Tight))
 	memH := pick(v.Fit.MemUsedBytes > 0 && v.Fit.MemCapBytes > 0, func() { secondaryCaption(memLbl).Style(lblS) }, func() { ui.Box().Style(mdlFill, sy.MinHeight(shH)) })
-	m1, m2, m3 := func() { metric(scoreVal, trf("models.catalog.metric.score", "suite", suite)); metric(tpsVal, tpsLabel) }, func() { metric(catalogHumanSize(v.DownloadBytes), tr("models.catalog.metric.size")) }, mdlDo(memH, func() { renderCatalogMemoryBar(v.Fit) })
-	row.Children(mdlDo(m1, m2, func() { mdlCol(g.Atomic, m3, sy.Grow(2), sy.MinWidth(182), mdlFullW) }))
+	m1, m2, m3 := func() { metric(scoreVal, trf("models.catalog.metric.score", "suite", suite), 132); metric(tpsVal, tpsLabel, 92) }, func() { metric(catalogHumanSize(v.DownloadBytes), tr("models.catalog.metric.size"), 80) }, mdlDo(memH, func() { renderCatalogMemoryBar(v.Fit) })
+	row.Children(mdlDo(m1, m2, func() { mdlCol(g.Atomic, m3, sy.Grow(2), sy.MinWidth(172), mdlFullW) }))
 }
 func spotlightCompactSizeColWidth(t design.Tokens) float32 {
 	return tabularSampleWidth("999.99 MiB", t.Type.Caption, 400)
@@ -1123,9 +1123,9 @@ func (s *viewState) renderCatalogSpotlightSidePicks(snap mdlCatSnap, opts unifie
 				}),
 				mdlFn(plan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }),
 				mdlFn(sideIdent.Derived != nil, func() { tertiaryCaption("·"); renderDerivedFromInline(sideIdent.Derived, c.FgSecondary) }),
-				func() { tertiaryCaption("·"); mdlT(sub, ty.Caption, 400, c.FgTertiary, true, false, mdlGrow1) },
+				func() { tertiaryCaption("·"); mdlT(sub, ty.Caption, 400, c.FgTertiary, true, false, mdlNoShr) },
 			)
-			ico, body := func() { modelIconBox(sideIdent.Org, 28, t.Radius.Control) }, mdlDo(func() { mdlT(fam.Title, ty.Body, 600, c.FgPrimary, false, true, mdlFill) }, func() { fillRow(g.Tight, subRow) })
+			ico, body := func() { modelIconBox(sideIdent.Org, 28, t.Radius.Control) }, mdlDo(func() { mdlT(fam.Title, ty.Body, 600, c.FgPrimary, false, true, mdlFill) }, func() { hWrapCenter(g.Atomic, subRow).Style(mdlFill) })
 			nums := mdlDo(func() { mdlEndNum(speedW, spd, ty.Caption, spdFg) }, func() { mdlEndNum(sizeW, szLbl, ty.Caption, c.FgSecondary) })
 			vDiv := func() {
 				ui.Box().Style(sy.Width(1), sy.Height(t.Space.Scale.S4), noShrink, sy.Background(c.BorderSubtle))

@@ -1,5 +1,7 @@
 {
   "nodes.switcher.label": "Current machine",
+  "nodes.overview.assets_heading": "Node Models & Engines",
+  "nodes.overview.no_reports_short": "No benchmark reports yet. Run a benchmark anytime.",
   "nodes.switcher.list_aria": "Available machines",
   "nodes.switcher.add": "Add a machine…",
   "nodes.dialog.title": "Add Remote Machine",

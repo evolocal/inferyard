@@ -182,10 +182,7 @@ func activeServicesSliceMemoryForPool(
 			}
 			seen[id] = true
 		}
-		usage := st.EstimatedMemoryGB
-		if usage <= 0 && st.RuntimeMemoryGB != nil && *st.RuntimeMemoryGB > 0 {
-			usage = roundMemoryGB(*st.RuntimeMemoryGB)
-		}
+		usage, _, _ := ServiceMemoryUsage(st)
 		if usage <= 0 {
 			continue
 		}

@@ -258,6 +258,8 @@ final class FullSurfaceUITests: StudioUITestCase {
     }
 
     private func verifyServicesClientsTab() {
+        let sc = contentScrollView
+        if sc.exists { sc.scroll(byDeltaX: 0, deltaY: 600) }
         let clientsTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
         let clientsRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
         wait("Clients tab exists on Services page", timeout: 15) { clientsTab.exists || clientsRadio.exists }

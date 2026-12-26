@@ -120,6 +120,7 @@
   "reports.metrics.request_completion": "Requests Completed",
   "reports.metrics.request_completion_detail": "Completed / Sent",
   "reports.metrics.system_available_memory_note": "System available memory: {reason}",
+  "reports.metrics.unscored_detail": "Visual showcase · unscored",
   "reports.metrics.valid_samples": "{count, plural, one {{count} valid sample} other {{count} valid samples}}",
   "reports.quality.fail": "Fail",
   "reports.quality.not_applicable": "N/A",

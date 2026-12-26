@@ -139,6 +139,17 @@ func richModelOptionFullSubtitle(opt richModelOption) string {
 	return base
 }
 
+func modelIconHintFor(org, name string) string {
+	return cmp.Or(resolveRichModelBrandIconHint(org, name), org)
+}
+
+func resolveModelBrandSVG(hint string) (*ui.SVG, bool, bool) {
+	if svg, mono, ok := resolveBrandOrgIcon(normalizeOrgHint(hint)); ok {
+		return svg, mono, true
+	}
+	return resolveBaseModelIcon(modelBaseOrigin{ModelName: hint})
+}
+
 func resolveRichModelBrandIconHint(candidates ...string) string {
 	for _, raw := range candidates {
 		clean := normalizeOrgHint(raw)
@@ -150,6 +161,11 @@ func resolveRichModelBrandIconHint(candidates ...string) string {
 		}
 		if _, ok := resolveBrandOrgAvatar(clean); ok {
 			return clean
+		}
+	}
+	for _, raw := range candidates {
+		if _, _, ok := resolveBaseModelIcon(modelBaseOrigin{ModelName: raw}); ok {
+			return strings.TrimSpace(raw)
 		}
 	}
 	return ""
@@ -286,6 +302,10 @@ func renderRichModelSummaryLines(parent ui.Element, opt richModelOption, iconSz 
 	tooltipOnParentIfTruncated(parent, titleEl, title, t.Type.Body, pick(active, 600, 400))
 }
 
+func richModelPickerTriggerHeight(t design.Tokens) float32 {
+	return max(float32(52), singleLineTextHeight(t.Type.Body)+singleLineTextHeight(t.Type.Caption)+t.Space.Inset.NestedY*2+t.Space.Rel.Atomic+4)
+}
+
 func renderRichModelPicker(key string, selected *string, opts []richModelOption, placeholder string, onSelect func(string)) {
 	t := design.TokensOf()
 	ph := cmp.Or(strings.TrimSpace(placeholder), tr("common.model_picker.placeholder"))
@@ -300,7 +320,7 @@ func renderRichModelPicker(key string, selected *string, opts []richModelOption,
 		return nil
 	}
 
-	minTrigH := max(float32(52), singleLineTextHeight(t.Type.Body)+singleLineTextHeight(t.Type.Caption)+t.Space.Inset.NestedY*2+t.Space.Rel.Atomic+4)
+	minTrigH := richModelPickerTriggerHeight(t)
 	trigger := ui.ButtonBase().Role(ui.RolePopUpButton).Style(fillMin0, s.Align(s.Center), s.Justify(s.Start)).
 		Disabled(len(opts) == 0).Label(ph).Expanded(open.Get).
 		Value(func() string {

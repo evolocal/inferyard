@@ -53,6 +53,7 @@
   "services.card.badge.adopted": "已接管",
   "services.card.badge.lan": "局域网开放",
   "services.card.metric.memory": "预估内存",
+  "services.card.metric.memory_live": "内存占用",
   "services.card.metric.speed": "实测速度",
   "services.card.metric.speed_unmeasured": "尚未测评",
   "services.card.metric.runtime": "运行详情",

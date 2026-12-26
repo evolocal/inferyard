@@ -392,7 +392,7 @@ func (s *viewState) leftNav() {
 								act = tr("sweep.nav.running")
 							}
 							s.sidebarNavRow(sidebarNavRowSpec{n.id, tr(n.labelKey), countText, act, upd, n.icon, countLive, trailing})
-							emitIf(n.id == "overview" && activeWS == workspaceInference, s.renderChatNavRow)
+							emitIf(n.id == "engines" && activeWS == workspaceInference, s.renderChatNavRow)
 						}
 					}).Role(ui.RoleGroup).Label(tr(pick(activeWS == workspaceBenchmark, "workspace.benchmark.aria", "workspace.inference.aria")))
 				}).Style(style.PaddingTop(t.Space.Inset.ControlY), style.PaddingBottom(t.Space.Inset.ControlY), style.PaddingStart(sidebar.SidebarOuterPad), style.PaddingEnd(max(sidebar.SidebarOuterPad, scrollbarGutter)))

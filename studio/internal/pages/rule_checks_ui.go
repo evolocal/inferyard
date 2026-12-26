@@ -80,6 +80,39 @@ func renderRuleCheckDiffChip(label, val string, kind design.StateKind) {
 	})
 }
 
+var builtinRuleCheckKindKeys = map[string]string{
+	"nonempty_final_answer": "detail.rules.kind.nonempty_final_answer",
+	"literal_contains":      "detail.rules.kind.literal_contains",
+	"literal_forbidden":     "detail.rules.kind.literal_forbidden",
+	"regex_match":           "detail.rules.kind.regex_match",
+	"json_valid":            "detail.rules.kind.json_valid",
+	"exact_match":           "detail.rules.kind.exact_match",
+	"numeric_match":         "detail.rules.kind.numeric_match",
+	"choice_match":          "detail.rules.kind.choice_match",
+	"length_limit":          "detail.rules.kind.length_limit",
+	"line_count":            "detail.rules.kind.line_count",
+}
+
+func localizeRuleCheckLabel(rule, rawLabel string) string {
+	trimmedLabel := strings.TrimSpace(rawLabel)
+	trimmedRule := strings.TrimSpace(rule)
+	if key, ok := builtinRuleCheckKindKeys[strings.ToLower(trimmedRule)]; ok {
+		if trimmedLabel == "" || isASCIIOnly(trimmedLabel) {
+			return tr(key)
+		}
+	}
+	return cmp.Or(trimmedLabel, trimmedRule)
+}
+
+func isASCIIOnly(v string) bool {
+	for i := 0; i < len(v); i++ {
+		if v[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
 func renderRuleChecksPanel(key string, checks []core.RuleCheck, showLegacyFallback bool) {
 	t := design.TokensOf()
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
@@ -111,7 +144,7 @@ func renderRuleChecksPanel(key string, checks []core.RuleCheck, showLegacyFallba
 				rowKind := pick(chk.Passed, design.StateSuccess, design.StateDanger)
 				rowScale := design.StateScale(rowKind)
 				mark := pick(chk.Passed, "✓", "✗")
-				ruleLabel := cmp.Or(strings.TrimSpace(chk.Label), strings.TrimSpace(chk.Rule))
+				ruleLabel := localizeRuleCheckLabel(chk.Rule, chk.Label)
 				statusLabel := tr(pick(chk.Passed, "detail.rules.pass", "detail.rules.fail"))
 
 				ui.Row().Key(fmt.Sprintf("%s-item-%d", cmp.Or(key, "rc"), i)).Style(
