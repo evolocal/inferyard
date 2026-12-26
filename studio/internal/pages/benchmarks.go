@@ -150,7 +150,7 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(tk bmTask, lookup sweepRunL
 			liveProg = progressValue(prog.Done, prog.Total)
 		}
 	}
-	swClick, stLbl, stKind, stW, pPad := s.lbN(func() { openedSweep = true; s.openSweepFromHistory(sweepID, false) }), taskLabelFor(design.ContextLocale(), tk), runTaskStateKind(tk), taskStatusBadgeMinWidth(), st.Padding(0, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX)
+	swClick, stLbl, stKind, pPad := s.lbN(func() { openedSweep = true; s.openSweepFromHistory(sweepID, false) }), taskLabelFor(design.ContextLocale(), tk), runTaskStateKind(tk), st.Padding(0, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX)
 	onClick := s.lbN(func() {
 		if !openedSweep && (s.remoteView() || !s.benchmarksOwnsOpenedSweep()) {
 			if tk.Kind != "agent_bench" {
@@ -169,11 +169,7 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(tk bmTask, lookup sweepRunL
 	})
 	pFn := func() { lbBox(func() { progressBar(liveProg, title).Style(st.Height(4)) }, lbFill, pPad) }
 	smB := func(k bmKind, lbl string, dot bool) {
-		if !dot && k == lbSSuc {
-			capTxt(lbl, t.Color.Success.Fg, lbTnum, lb1Line, st.MinWidth(stW)).Label(lbl)
-			return
-		}
-		inlineBadge(lbl, k, badgeOptions{Size: design.SizeSM, Style: pick(dot, badgeDot, badgeSoft), Live: dot}).Style(st.MinWidth(stW))
+		inlineBadge(lbl, k, badgeOptions{Size: design.SizeSM, Style: pick(dot, badgeDot, badgeSoft), Live: dot})
 	}
 	compactListRowCard("bench-task-"+tk.TaskId, func(iconR float32) listRowOptions {
 		return listRowOptions{

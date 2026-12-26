@@ -163,11 +163,12 @@ func detailOutcomeBadges(o caseOutcomes, total *int64) {
 	emit(reportQualityFor(&fK), o.fail, pick(o.fail > 0, rptSD, rptSN))
 	rptWhen(o.execFail > 0, func() { emit(tr("detail.outcome.exec_failed"), o.execFail, rptSD) })
 }
-func detailRunPathRow(key, raw string) {
-	t := design.TokensOf()
-	g, fg, sz, lbl := t.Space.Rel, t.Color.FgSecondary, t.Type.Caption, trf("detail.run_dir", "path", raw)
-	row := rptDo(func() { rptIcon(remixicon.Folder, 14, fg) }, func() { rptCell(lbl, sz, fg, false, false, true, true, raw).Style(rptG1) })
-	collapseReveal(key, raw != "", 0, func() { hRow(g.Tight, row) })
+func (v *viewState) detailRunPathRow(key, raw string) {
+	collapseReveal(key, raw != "", 0, func() {
+		renderCompactPathChip(key+"-chip", tr("dashboard.history.run_path_label"), raw, 2, func() {
+			v.copyToClipboardKeys(raw, "common.copied", "common.copy_failed")
+		})
+	})
 }
 func detailWaitingProgressRow(key string, live bool) {
 	t := design.TokensOf()
@@ -186,16 +187,16 @@ func (v *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 	acc, ic := semanticAccentColor(scale), pick(taskKindIcons[kind] != nil, taskKindIcons[kind], remixicon.FileText)
 	badgeIcon := pick(active, func() { design.DotEqualizer("detail-task-active-"+t.TaskId, 20, acc, "") }, func() { rptIcon(ic, 16, acc) })
 	lbl, rm, whole := taskLabelFor(design.ContextLocale(), t), currentTheme().Rem(.86), !v.remoteView() && v.task.stage != ""
-	dotB := func() { scLine(lbl, rm, 400, scale.Fg, true) }
+	dotB := func() { scLine(lbl, rm, 500, scale.Fg, true) }
 	opt := destructiveOption{kind: destructiveCancelRun, id: t.TaskId, label: tr("common.confirm.cancel_run.label"), confirmLabel: tr("common.confirm.cancel_run.confirm"), prompt: cancelRunPrompt(whole), disabled: (v.remoteView() && !v.activeNodeOnline()) || (v.busy && v.task.stage == "") || terminal(t.State) || t.State == "cancelling"}
-	pillA := []s.Attr{s.MinWidth(taskStatusBadgeMinWidth()), s.AlignSelf(s.Center), s.Justify(s.Center), s.Padding(in.ControlY, in.NestedY), s.Radius(tok.Radius.Full), s.Background(pick(hc, c.Surface, scale.SubtleBg)), s.BorderWidth(1), s.BorderColor(pick(hc, scale.Border, s.Transparent))}
+	pillA := []s.Attr{s.AlignSelf(s.Center), s.Justify(s.Center), s.Padding(in.ControlY, in.ControlCompact), s.Radius(tok.Radius.Full), s.Background(pick(hc, c.Surface, scale.SubtleBg)), s.BorderWidth(1), s.BorderColor(pick(hc, scale.Border, scale.Border.Alpha(.65)))}
 	midCol := rptDo(func() {
 		hWrapCenter(g.Tight, rptDo(func() { heading(benchmarkTaskTitle(t), 2) }, func() { hShrink(g.Atomic, dotB).Style(pillA...).Label(lbl) }))
 	}, func() { rptCell(t.TaskId, ty.Caption, c.FgSecondary, false, true, true, true, t.TaskId) })
 	hdr := rptDo(func() { rptBox(20, 20, badgeIcon) }, func() { ui.Column().Style(rptG1, s.MinWidth(180), s.Gap(g.Atomic)).Children(midCol) }, func() {
 		pick(whole, v.dangerIconDestructiveDialog, v.dangerIconDestructiveAction)(remixicon.Square, opt, onCancel)
 	})
-	cardColumn(g.Group, rptDo(func() { hWrap(g.Group, hdr) }, func() { detailRunPathRow("detail-run-path-"+t.TaskId, emptyText(t.RunPath)) }, func() {
+	cardColumn(g.Group, rptDo(func() { hWrap(g.Group, hdr) }, func() { v.detailRunPathRow("detail-run-path-"+t.TaskId, emptyText(t.RunPath)) }, func() {
 		collapseReveal("detail-task-error-"+t.TaskId, t.Error != nil, 0, func() { errorView(t.Error) })
 	})).Key("detail-task-card")
 }

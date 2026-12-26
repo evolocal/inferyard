@@ -337,7 +337,7 @@ func (s *viewState) serviceParamsDrawer() {
 				bindSignal(&st.contextPreset, true, func(string) { st.tier = serviceParamsTierCustom })
 				tLbl, pLbl, pDesc, cLbl, ctxL, lanL, lanD, lanW := tr("services.params.tier.label"), tr("services.params.port_label"), tr("services.params.port_desc"), tr("common.context_length"), tr("models.serve.drawer.context_custom_label"), tr("services.params.lan_label"), tr("services.params.lan_desc"), tr("services.params.lan_warning")
 				tOpts, pOpt, ch, cOpts, tk, stS := svcTuningOpts(st, serviceParamsTierBalanced+"=@services.params.tier.balanced|"+serviceParamsTierMemory+"=@services.params.tier.memory|"+serviceParamsTierThroughput+"=@services.params.tier.throughput", ""), design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")}, pick(hm && derefOr(ma.ContextLength) > 0, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(ma.ContextLength))), ""), standaloneContextOptions(ma), "service-params-tier", sy.AlignSelf(sy.Start)
-				t1, tS, pBox := func() { secondaryCaption(tLbl).Style(sy.FontWeight(500), svcNoShr, svc1L) }, func() { segmentedControlNoClamp(tk, tLbl, &st.tier, tOpts).Style(stS) }, func() { studioTextBox(&st.portText, pOpt).Style(svcTNum) }
+				t1, tS, pBox := func() { bodyTxt(tLbl, c.FgPrimary, sy.FontWeight(600), svcNoShr, svc1L) }, func() { segmentedControlNoClamp(tk, tLbl, &st.tier, tOpts).Style(stS) }, func() { studioTextBox(&st.portText, pOpt).Style(svcTNum) }
 				optBtn := func() {
 					emitIf(hm && st.engine != "" && engineSupportsOptimization(fam, s.remoteView()), func() {
 						ui.Spacer()

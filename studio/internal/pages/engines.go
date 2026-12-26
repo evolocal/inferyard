@@ -592,7 +592,7 @@ func (s *viewState) engineCleanupDialog(p *pendingEngineCleanup) {
 func (s *viewState) engSubParts(e svcEA, rem, isDef, disamb bool, extra ...string) []string {
 	ps, ex := nonEmptyStrings(core.EngineDisplayVersion(e), core.EngineVariantLabel(e), trim(core.ComputeBackendLabel(s.engineComputeBackend(e))), pick(isDef, l10n.TR("models.engine.badge.default"), ""), l10n.TR(pick(e.Managed, "models.engine.badge.managed", "common.badge.linked"))), keepWhere(mapTo(extra, trim), func(v string) bool { return v != "" })
 	if rem {
-		return append(appendNonEmpty(ps, trim(e.Path)), ex...)
+		return append(appendNonEmpty(ps, compactDisplayPath(trim(e.Path), 2)), ex...)
 	}
 	el := s.eligibility(e.Name)
 	det := pick(el.State == core.EngineCheckEligible, "", pick(el.State == core.EngineCheckChecking, l10n.TR("engine.detail.checking"), pick(el.State == core.EngineCheckIneligible, pick(el.Release != "", l10n.TRf("engine.detail.ineligible_release", "reason", human(el.Reason), "release", el.Release), l10n.TRf("common.unavailable_reason", "reason", human(el.Reason))), pick(!s.checks.Supported, l10n.TR("engine.detail.unverified_cli_old"), joinParts(appendNonEmpty([]string{pick(el.Reason != "", l10n.TRf("engine.detail.unverified_reason", "reason", human(el.Reason)), l10n.TR("engine.badge.unknown"))}, el.Detail))))))

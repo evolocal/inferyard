@@ -146,16 +146,18 @@ func (s *viewState) workspaceModeSwitcher() {
 		{workspaceInference, tr("workspace.inference"), tr("workspace.inference.aria"), remixicon.Layers, (activeWS != workspaceInference || inSettings) && s.inferenceWorkspaceActive(), false, design.StateSuccess},
 		{workspaceBenchmark, tr("workspace.benchmark"), tr("workspace.benchmark.aria"), remixicon.Gauge, (activeWS != workspaceBenchmark || inSettings) && s.benchmarkWorkspaceActive(), true, design.StateActive},
 	}
+	dark, hc := ui.Current().Theme().Dark, currentPreferences().HighContrast
+	selBg, selBdr := pick(dark, t.Color.Elevated, t.Color.Surface), pick(hc, t.Color.Accent, pick(dark, t.Color.BorderStrong, t.Color.BorderDefault))
 	ui.RadioGroup(func() {
 		for _, mode := range modes {
 			selected := !inSettings && initialWS == mode.id
 			item := ui.RadioBase(chosenSig, mode.id).FocusRing(true).FocusRingOffset(-2).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MinHeight(minH), centerXY, style.Padding(0, itemPadX), style.Radius(itemR)).Label(mode.aria)
 			guardElementPress(item)
-			fg := pick(selected, t.Color.Accent, t.Color.FgSecondary)
+			fg := pick(selected, t.Color.AccentFg, t.Color.FgSecondary)
 			if selected {
-				item.Style(style.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.Accent)), design.ButtonTransition(false))
+				design.ApplyShadow(item.Style(style.Background(selBg), border1(selBdr), design.ButtonTransition(false)), pick(hc, design.ShadowSpec{}, t.Elevation.XS))
 			} else {
-				item.Group().Style(style.Background(style.Transparent), style.Hover(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.5))), style.Pressed(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.25))), design.ButtonTransition(false))
+				item.Group().Style(style.Background(style.Transparent), border1(style.Transparent), style.Hover(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.5))), style.Pressed(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.25))), design.ButtonTransition(false))
 			}
 			item.OnClick(s.withNotify(func() { chosenSig.Set(mode.id); s.closeSidebarPopoversExcept(nil); s.switchWorkspace(mode.id) }))
 			itemW := item.LayoutBounds().W
@@ -176,7 +178,7 @@ func (s *viewState) workspaceModeSwitcher() {
 					remixicon.IconWithHover(mode.icon, iconSz, fg, pick(selected, fg, t.Color.FgPrimary), item)
 					emitIf(!iconOnly, func() {
 						boxOf(func() {
-							txt = capTxt(mode.label, fg, singleMin0, style.FontWeight(500), hoverFG)
+							txt = capTxt(mode.label, fg, singleMin0, style.FontWeight(pick(selected, 600, 500)), hoverFG)
 						}, style.Basis(boldStableWidth(mode.label, t.Type.Caption)), style.Shrink(1), style.MinWidth(0), style.Align(style.Center))
 					})
 				}).Style(maxFill, style.MinWidth(0), style.Justify(style.Center))
@@ -187,10 +189,10 @@ func (s *viewState) workspaceModeSwitcher() {
 			if iconOnly {
 				design.Tooltip(item, mode.label)
 			} else {
-				tooltipOnParentIfTruncated(item, txt, mode.label, t.Type.Caption, 500)
+				tooltipOnParentIfTruncated(item, txt, mode.label, t.Type.Caption, pick(selected, 600, 500))
 			}
 		}
-	}).Key("workspace-mode-switcher").Style(style.Direction(style.Horizontal), wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(trackPad), style.Radius(trackR), style.Background(t.Color.Canvas), border1(pick(currentPreferences().HighContrast, t.Color.BorderDefault, t.Color.BorderSubtle))).Label(tr("workspace.switcher.aria"))
+	}).Key("workspace-mode-switcher").Style(style.Direction(style.Horizontal), wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(trackPad), style.Radius(trackR), style.Background(t.Color.Canvas), border1(pick(hc, t.Color.BorderDefault, pick(dark, t.Color.BorderDefault, t.Color.BorderSubtle)))).Label(tr("workspace.switcher.aria"))
 }
 func renderPulsingCornerDot(key string, size, offset float32, baseColor style.Color, pulse bool, minAlpha float32) {
 	dot := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Top(offset), style.Right(offset), style.Width(size), style.Height(size), noShrink, style.Radius(design.TokensOf().Radius.Full)).PassThrough(true)

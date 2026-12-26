@@ -63,7 +63,7 @@ func (v *viewState) inlineDetailCasesCard(d *core.RunTaskDetail) {
 		v.detailTimingAndSkipStrip(d, est, live)
 		v.detailCasesTable(d.Progress, live)
 	})
-	rptProgressCard("inline-detail-cases-card-"+id, "inline-detail-progress-body-"+id, rptFn(d.Progress != nil, func() { detailOutcomeBadges(countCaseOutcomes(d.Progress.Cases), d.Progress.Total) }), func() { detailRunPathRow("inline-detail-run-path-"+id, emptyText(d.Task.RunPath)) }, body)
+	rptProgressCard("inline-detail-cases-card-"+id, "inline-detail-progress-body-"+id, rptFn(d.Progress != nil, func() { detailOutcomeBadges(countCaseOutcomes(d.Progress.Cases), d.Progress.Total) }), func() { v.detailRunPathRow("inline-detail-run-path-"+id, emptyText(d.Task.RunPath)) }, body)
 }
 
 func (v *viewState) detailTimingAndSkipStrip(d *core.RunTaskDetail, est core.RunTimingEstimate, live bool) {

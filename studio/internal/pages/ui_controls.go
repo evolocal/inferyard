@@ -760,14 +760,15 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 	})
 }
 func applySegmentedItemBg(item ui.Element, _, disabled bool) {
-	t := design.TokensOf()
-	border := pick(currentPreferences().HighContrast, t.State.ForKind(design.StateActive), t.Color.BorderSubtle)
+	t, dark := design.TokensOf(), ui.Current().Theme().Dark
+	activeBg := pick(dark, t.Color.Elevated, t.Color.Surface)
+	border := pick(currentPreferences().HighContrast, t.State.ForKind(design.StateActive), pick(dark, t.Color.BorderStrong, t.Color.BorderDefault))
 	var shadow s.BoxShadow
 	if sh := t.Elevation.XS; sh.Color.IsSet() && sh.Color.A > 0 {
 		shadow = s.BoxShadow{X: sh.X, Y: sh.Y, Blur: sh.Blur, Spread: sh.Spread, Color: sh.Color}
 	}
-	applyHoverPressBg(item, s.Transparent, t.Color.Surface.Alpha(.6), t.Color.SurfacePressed, disabled).
-		Style(border1(s.Transparent), s.Checked(s.Background(t.Color.Surface), border1(border), s.Shadow(shadow)))
+	applyHoverPressBg(item, s.Transparent, t.Color.SurfaceHover.Alpha(.75), t.Color.SurfacePressed, disabled).
+		Style(border1(s.Transparent), styleIf(!disabled, s.Hover(s.TextColor(t.Color.FgPrimary))), s.Checked(s.Background(activeBg), border1(border), s.Shadow(shadow)))
 }
 func styleSegmentedItem(item ui.Element, label string, active, disabled bool, segHeight, itemRadius float32) {
 	t, numOpt := design.TokensOf(), hasDigit(label)
@@ -779,11 +780,12 @@ func styleSegmentedItem(item ui.Element, label string, active, disabled bool, se
 	item.Children(func() { ui.Text(label).Style(s.SingleLine(true), styleIf(numOpt, s.FontFeatures("tnum"))) })
 }
 func segmentedTrackMetrics() (trackPad, trackRadius, itemRadius, segHeight float32, trackAttr s.Attr) {
-	t := design.TokensOf()
+	t, dark := design.TokensOf(), ui.Current().Theme().Dark
 	trackPad, trackRadius = t.Space.Inset.ControlY, t.Radius.Floating
 	itemRadius, segHeight = design.ConcentricRadius(trackRadius, trackPad), max(float32(20), t.Control.MD-trackPad*2-2)
+	trackBdr := pick(currentPreferences().HighContrast, t.Color.BorderStrong, pick(dark, t.Color.BorderDefault, t.Color.BorderSubtle))
 	trackAttr = s.Of(noShrink, s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.MinHeight(t.Control.MD),
-		s.Padding(trackPad), s.Radius(trackRadius), s.Background(t.Color.Sunken), border1(pick(currentPreferences().HighContrast, t.Color.BorderStrong, s.Transparent)))
+		s.Padding(trackPad), s.Radius(trackRadius), s.Background(t.Color.Sunken), border1(trackBdr))
 	return
 }
 func segmentedControl[T comparable](name string, selected *T, options []design.NativeSelectOption[T]) ui.Element {
@@ -827,7 +829,7 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 	if len(options) == 0 {
 		return ui.Element{}
 	}
-	selSig, t := bindSignal(selected, true), design.TokensOf()
+	selSig, t, dark := bindSignal(selected, true), design.TokensOf(), ui.Current().Theme().Dark
 	trackPad, trackRadius, itemRadius, segHeight, _ := segmentedTrackMetrics()
 	curVal := selSig.Peek()
 	host := ui.Box().Style(maxFill, s.MinWidth(0))
@@ -839,8 +841,8 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 				guardElementPress(item)
 				numOpt := hasDigit(o.Label)
 				boldW := cachedMeasureTextWidth(o.Label, t.Type.Caption, 600, numOpt)
-				item.Style(noShrink, centerXY, s.MinWidth(float32(math.Ceil(float64(boldW)))+t.Space.Inset.ControlCompact*2+2), s.MinHeight(segHeight),
-					s.Padding(0, t.Space.Inset.ControlCompact), s.Radius(itemRadius), s.FontSize(t.Type.Caption), s.FontWeight(500), s.TextColor(t.Color.FgSecondary), s.Checked(s.FontWeight(600), s.TextColor(t.Color.FgPrimary))).
+				item.Style(noShrink, centerXY, s.MinWidth(float32(math.Ceil(float64(boldW)))+t.Space.Inset.NestedY*2+2), s.MinHeight(segHeight),
+					s.Padding(0, t.Space.Inset.NestedY), s.Radius(itemRadius), s.FontSize(t.Type.Caption), s.FontWeight(500), s.TextColor(t.Color.FgSecondary), s.Checked(s.FontWeight(600), s.TextColor(t.Color.FgPrimary))).
 					Label(o.Label).Disabled(o.Disabled)
 				applySegmentedItemBg(item, active, o.Disabled)
 				item.Children(func() { ui.Text(o.Label).Style(s.SingleLine(true), styleIf(numOpt, s.FontFeatures("tnum"))) })
@@ -849,7 +851,7 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 			s.Direction(s.Horizontal), s.Wrap(true), maxFill, s.MinWidth(0),
 			s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.MinHeight(t.Control.MD),
 			s.Padding(trackPad), s.Radius(trackRadius), s.Background(t.Color.Sunken),
-			border1(pick(currentPreferences().HighContrast, t.Color.BorderStrong, s.Transparent)),
+			border1(pick(currentPreferences().HighContrast, t.Color.BorderStrong, pick(dark, t.Color.BorderDefault, t.Color.BorderSubtle))),
 		).Label(name)
 	})
 	return host
@@ -1331,7 +1333,11 @@ func factGrid(items []factGridItem, opts ...factGridOptions) {
 							styleIf(item.Monospace || hasDigit(disp), s.FontFeatures("tnum")), styleIf(item.SingleLine, s.SingleLine(true))).Selectable()
 						emitIf(item.SingleLine, func() {
 							el.TruncateMiddle()
-							emitIf(item.Value != "", func() { design.TooltipIfTruncated(el, disp, item.Value, t.Type.Body, false) })
+							if copyTarget != "" && copyTarget != disp {
+								design.Tooltip(el, copyTarget)
+							} else if item.Value != "" {
+								design.TooltipIfTruncated(el, disp, item.Value, t.Type.Body, false)
+							}
 						})
 					}
 					if !inRow {

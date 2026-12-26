@@ -111,7 +111,7 @@ func (s *viewState) renderDiscoveredLocalEnginesSection(reg core.Registry) {
 					engineIconBox(cand.Family, engineRowIconSize, t.Radius.Control)
 					vGrow(g.Atomic, func() {
 						mdlTxt(title, ty.Body, 600, c.FgPrimary, mdlOneLn).TruncateMiddle()
-						mdlIfTip(captionNum(cand.Executable).Style(mdlOneLine).TruncateMiddle(), cand.Executable, ty.Caption)
+						mdlIfTip(captionNum(compactDisplayPath(cand.Executable, 2)).Style(mdlOneLine).TruncateMiddle(), cand.Executable, ty.Caption)
 					}).Style(mdlMin0)
 					sizedIconLabelButton(mdlBO, mdlSM, buttonIconLeading, remixicon.Link, tr("engines.discovered.link")).
 						Style(noShrink).
@@ -206,7 +206,7 @@ func (s *viewState) renderExternalAppsSection(reg core.Registry) {
 					if app.ModelDirMounted {
 						metaParts = append(metaParts, tr("engines.external_apps.mounted"))
 					} else {
-						metaParts = append(metaParts, app.ModelDir)
+						metaParts = append(metaParts, compactDisplayPath(app.ModelDir, 2))
 					}
 				}
 				meta := strings.Join(metaParts, " · ")

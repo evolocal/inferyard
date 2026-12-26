@@ -775,14 +775,14 @@ func (s *viewState) cliSettingRow() {
 		descState = pick(bMeta.kind == design.StateWarning, design.StateWarning, design.StateNeutral)
 		switch st.State {
 		case core.CLILinkLinked:
-			desc = trf("settings.cli.status.linked", "path", cmp.Or(st.ActivePath, st.LinkPath, st.BundledPath))
+			desc = trf("settings.cli.status.linked", "path", compactDisplayPath(cmp.Or(st.ActivePath, st.LinkPath, st.BundledPath), 2))
 		case core.CLILinkLinkedNotInPATH:
 			p := cmp.Or(st.LinkPath, st.BundledPath)
-			desc = trf("settings.cli.status.linked_not_in_path", "path", p, "dir", cliLinkDisplayDir(p))
+			desc = trf("settings.cli.status.linked_not_in_path", "path", compactDisplayPath(p, 2), "dir", compactDisplayPath(cliLinkDisplayDir(p), 2))
 		case core.CLILinkNotInstalled, core.CLILinkStaleLink:
 			desc = tr(pick(st.State == core.CLILinkStaleLink, "settings.cli.status.stale", "settings.cli.status.not_installed"))
 		case core.CLILinkConflict:
-			p, v := cliLinkConflictPath(st), strings.TrimPrefix(strings.TrimSpace(st.ActiveVersion), "v")
+			p, v := compactDisplayPath(cliLinkConflictPath(st), 2), strings.TrimPrefix(strings.TrimSpace(st.ActiveVersion), "v")
 			desc = pick(v != "", trf("settings.cli.status.conflict_version", "path", p, "version", v), trf("settings.cli.status.conflict", "path", p))
 		default:
 			desc, descState = tr(pick(isDev, "settings.cli.status.not_bundled", "settings.cli.status.missing_release")), pick(isDev, design.StateNeutral, design.StateWarning)

@@ -302,7 +302,7 @@ func (s *viewState) historyRunDrawer() {
 			}
 			items := []factGridItem{{Label: tr("common.task_set"), Value: historyBundleDisplay(run)}, {Label: tr("common.engine"), Value: cmp.Or(engLbl, "—"), Subtext: core.ComputeBackendLabel(emptyText(run.Backend)), Leading: pick(engLbl != "", func() { renderBrandEngineIcon(s.engineIconHint(engLbl), 14, t.Color.FgSecondary) }, (func())(nil))}, {Label: tr("dashboard.history.mode_label"), Value: modeVal, ValueNode: pick(modeTip != "", modeNode, (func())(nil))}, {Label: tr("dashboard.history.evidence_label"), Value: sealedLbl + pick(comp != "" && comp != run.Status, " · "+stateLabelFor(loc, comp), "")}, {Label: tr("dashboard.history.col_started"), Value: historyStarted(run), Monospace: true}}
 			items = lbPush(lbPush(items, fin != "", factGridItem{Label: tr("dashboard.history.col_finished"), Value: formatTimestamp(fin), Monospace: true}), sr != "", factGridItem{Label: tr("common.stop_reason"), Value: stopReasonLabelFor(sr)})
-			factGrid(append(items, factGridItem{Label: tr("dashboard.history.run_path_label"), Value: run.Path, FullWidth: true, SingleLine: true, Copyable: true}), factGridOptions{MaxCols: 3, MinColWidth: 140})
+			factGrid(append(items, factGridItem{Label: tr("dashboard.history.run_path_label"), Value: compactDisplayPath(run.Path, 2), CopyText: run.Path, FullWidth: true, Monospace: true, SingleLine: true, Copyable: true}), factGridOptions{MaxCols: 3, MinColWidth: 140})
 		})
 	}
 }

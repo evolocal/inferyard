@@ -276,13 +276,13 @@ func (v *viewState) reportSourceView(report *reportViewState, run core.ReportRun
 		factGrid(rptPushIf(append(items, factGridItem{Label: tr("common.stop_reason"), ValueNode: rptFn(stop != "", func() {
 			isLive := stop == "run_in_progress"
 			inlineBadge(stopReasonLabelFor(stop), stopReasonStateKind(stop), badgeOptions{Size: design.SizeSM, Style: pick(isLive, badgeDot, badgeSoft), Live: isLive})
-		})}), srcPath != "", factGridItem{Label: tr("dashboard.history.run_path_label"), Value: srcPath, FullWidth: true, Monospace: true, SingleLine: true, Copyable: true}))
+		})}), srcPath != "", factGridItem{Label: tr("dashboard.history.run_path_label"), Value: compactDisplayPath(srcPath, 2), CopyText: srcPath, FullWidth: true, Monospace: true, SingleLine: true, Copyable: true}))
 	})
 }
 func reportSweepHistoryBadge(key string, onClick func()) {
 	t, scale, lbl := design.TokensOf(), design.StateScale(rptSI), tr("sweep.history.badge")
-	bdr := pick(currentPreferences().HighContrast, t.Color.BorderStrong, t.Color.BorderSubtle)
-	ui.ButtonBase().Key(key).Label(lbl).Style(rptNS, s.AlignSelf(s.Center), rptCenter, s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), s.Radius(t.Radius.Full), s.Background(t.Color.Surface), s.BorderWidth(1), s.BorderColor(bdr), s.Hover(s.Background(t.Color.SurfaceHover))).OnClick(onClick).OnShortcut(0, ui.KeyEnter, onClick).Children(func() { scLine(lbl, t.Type.ShellLabel, 400, scale.Fg, true) })
+	bdr := pick(currentPreferences().HighContrast, t.Color.BorderStrong, t.Color.BorderDefault)
+	ui.ButtonBase().Key(key).Label(lbl).Style(rptNS, s.AlignSelf(s.Center), rptCenter, s.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact), s.Radius(t.Radius.Full), s.Background(t.Color.Surface), s.BorderWidth(1), s.BorderColor(bdr), s.Hover(s.Background(t.Color.SurfaceHover))).OnClick(onClick).OnShortcut(0, ui.KeyEnter, onClick).Children(func() { scLine(lbl, t.Type.ShellLabel, 500, scale.Fg, true) })
 }
 
 func (v *viewState) reportSourcesDialog() {

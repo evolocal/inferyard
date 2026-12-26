@@ -1454,12 +1454,12 @@ func (s *viewState) modelStorageAndRootsView() {
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 	extra := slices.DeleteFunc(slices.Clone(s.registry.ModelRoots), func(d string) bool { return mdlTrim(prim) != "" && sameModelRoot(d, prim) })
 	free, sug := cmp.Or(mdlCond(s.registry.DiskFreeBytes != nil, func() string { return compactAssetBytes(*s.registry.DiskFreeBytes) }), "—"), s.suggestedDirsForView()
-	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(t.Control.XS), sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.Full), sy.Background(c.Sunken)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
+	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(t.Control.XS), sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Full), sy.Background(pick(ui.Current().Theme().Dark, c.Sunken, c.Canvas)), border1(c.BorderSubtle)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
 	sumT, szH := mdlTRf("models.storage.summary", "used", compactAssetBytes(s.registry.TotalModelBytes), "free", free), sizeHeightTransition()
 	extFn := func() {
 		for _, d := range extra {
 			rm, rl, trn := s.withNotify(func() { s.mutateExtraModelsRoot(d, true) }), trf("models.roots.remove_label", "dir", d), sy.Transparent
-			r1, r2, r3 := func() { mdlIcon(remixicon.Folder, 12, c.FgSecondary) }, func() { mdlIfTip(mdlTxt(d, ty.ShellLabel, 400, c.FgPrimary, dS).TruncateMiddle(), d, ty.ShellLabel) }, func() {
+			r1, r2, r3 := func() { mdlIcon(remixicon.Folder, 12, c.FgSecondary) }, func() { mdlTip(mdlTxt(compactDisplayPath(d, 2), ty.ShellLabel, 400, c.FgPrimary, dS).TruncateMiddle(), d) }, func() {
 				mdlHoverXBtn("remove-extra-root-"+d, rl, rmTip, t.Control.XS, 12, trn, c.FgTertiary, s.busy, rm)
 			}
 			rowOf(g.Atomic, mdlDo(r1, r2, r3), chipS).Key("extra-model-root-" + d)

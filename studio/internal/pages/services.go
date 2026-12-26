@@ -211,7 +211,7 @@ func (s *viewState) renderServiceEndpointCopyChip(st core.EngineState, innerR fl
 		t := design.TokensOf()
 		c, in, m, short := t.Color, t.Space.Inset, sy.Font("monospace"), strings.TrimPrefix(strings.TrimPrefix(url, "http://"), "https://")
 		pill := pick(st.LANAccess, trf("services.card.lan_listen", "addr", short), short)
-		chip := applyHoverPressBg(ui.Row().Key("svc-endpoint-pill-"+serviceKey(st)).Style(svcHCBorder([]sy.Attr{sy.AlignSelf(sy.Center), sy.Align(sy.Center), svcMin0, svcMax100, sy.MinHeight(t.Control.XS), sy.Gap(t.Space.Rel.Atomic), sy.Padding(in.ControlY, in.MicroX), sy.Radius(min(innerR, t.Radius.SM)), collapseTransition()}, c.BorderDefault)...).Role(ui.RoleButton).Focusable().Label(tr("services.card.copy_endpoint")+" · "+pill).OnClick(func() { s.copyServiceEndpoint(st) }), sy.Transparent, c.SurfaceHover, c.SurfacePressed, false)
+		chip := applyHoverPressBg(ui.Row().Key("svc-endpoint-pill-"+serviceKey(st)).Style(svcHCBorder([]sy.Attr{sy.AlignSelf(sy.Center), sy.Align(sy.Center), svcMin0, svcMax100, sy.MinHeight(t.Control.XS), sy.Gap(t.Space.Rel.Atomic), sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(min(innerR, t.Radius.Control)), collapseTransition()}, c.BorderSubtle)...).Role(ui.RoleButton).Focusable().Label(tr("services.card.copy_endpoint")+" · "+pill).OnClick(func() { s.copyServiceEndpoint(st) }), pick(ui.Current().Theme().Dark, c.Sunken, c.Canvas), c.SurfaceHover, c.SurfacePressed, false)
 		design.Tooltip(chip, tr("services.card.copy_endpoint")+"\n"+url)
 		chip.Children(svcDo(func() { svcTxt(pill, t.Type.Caption, c.FgSecondary, m, svcTNum, svcOneLine).TruncateMiddle() }, func() { decorIcon(remixicon.Copy, 12, c.FgTertiary) }))
 	})

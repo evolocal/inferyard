@@ -150,7 +150,7 @@ func (v *viewState) renderChatParamsBody() {
 		sysL, thL, thD, sK := tr("chat.params.system_title"), tr("chat.thinking.label"), tr("chat.params.thinking_desc"), "chat-params-system"
 		sysO, swO, sysSt := design.TextBoxOptions{Multiline: true, Placeholder: tr("chat.params.system_placeholder")}, design.SwitchOptions{HideLabel: true}, s.Of(swpWFill, s.MinHeight(88), s.MaxHeight(168))
 		bindSignal(&sess.Params.SystemPrompt, false, func(string) { v.chatSaveParams() })
-		vStack(rel.Atomic, swpDo(func() { capTxt(sysL, clr.FgSecondary, s.FontWeight(600), swp1L) }, func() { studioTextBox(&sess.Params.SystemPrompt, sysO).Key(sK).Style(sysSt).Label(sysL) }))
+		vStack(rel.Atomic, swpDo(func() { bodyTxt(sysL, clr.FgPrimary, s.FontWeight(600), swp1L) }, func() { studioTextBox(&sess.Params.SystemPrompt, sysO).Key(sK).Style(sysSt).Label(sysL) }))
 		cardSettingRow(thL, thD, func() {
 			design.Switch(bindSignal(&sess.Params.ThinkingMode, true, func(bool) { v.chatSaveParams() }), thL, swO).Key("chat-params-thinking-switch")
 		})
@@ -167,7 +167,7 @@ func (v *viewState) renderChatParamsBody() {
 		})
 		pLbl, bH, segK, aS := tr("chat.params.preset_label"), s.MinHeight(badgeRowMinHeight()), "chat-sampling-preset", s.AlignSelf(s.Start)
 		pIn := func() {
-			secondaryCaption(pLbl).Style(s.FontWeight(600), swpFix1L)
+			bodyTxt(pLbl, clr.FgPrimary, s.FontWeight(600), swpFix1L)
 			emitIf(c.samplingPreset == "custom", func() { tertiaryCaption(tr("chat.params.custom")).Style(swpFix1L) })
 		}
 		vStack(rel.Atomic, swpDo(func() { hRow(rel.Tight, pIn).Style(bH) }, func() { segmentedControlNoClamp(segK, pLbl, &c.samplingPreset, presetOpts).Style(aS) }))

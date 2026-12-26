@@ -272,7 +272,7 @@ func (s *viewState) renderServiceParamsMemoryCard(hm bool, b core.ServiceMemoryB
 	g := t.Space.Rel
 	svcRev("service-memory-budget-reveal", hm && (assess.Live.Known || assess.Hardware.Known || b.Known), func() {
 		ui.Column().Key("service-memory-budget-card").Style(svcFill0, sy.Gap(g.Tight), sy.Padding(t.Space.Inset.NestedY, 0, t.Space.Inset.NestedX, 0), sizeHeightTransition()).Children(func() {
-			capTxt(tr("services.params.memory.title"), t.Color.FgSecondary, sy.FontWeight(600))
+			bodyTxt(tr("services.params.memory.title"), t.Color.FgPrimary, sy.FontWeight(600), svc1L)
 			renderDualLayerMemoryBadges(assess)
 			if assess.Hardware.TotalGB > 0 || assess.Budget.TotalGB > 0 {
 				renderLiveMemoryBar(assess)

@@ -246,7 +246,7 @@ func (s *viewState) renderClientQuickLaunch(cs core.ClientStatus, routes []core.
 			bindSignal(&s.clients.detailModel, true, func(v string) { s.clients.selectedModel = v })
 
 			vStack(g.Atomic, func() {
-				ui.Text(tr("services.clients.detail.model_label")).Style(sy.FontSize(ty.Caption), sy.FontWeight(500), sy.TextColor(c.FgSecondary), svc1L)
+				bodyTxt(tr("services.clients.detail.model_label"), c.FgPrimary, sy.FontWeight(600), svc1L)
 				renderStudioSelect(studioSelectSpec[string]{
 					Key:       "client-detail-model-select-" + cs.ClientID,
 					Name:      tr("services.clients.detail.model_label"),
@@ -354,7 +354,7 @@ func (s *viewState) renderClientAdvanced(cs core.ClientStatus, isMagpie bool) {
 					ui.Row().Key("client-cfg-path-row-"+cs.ClientID).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX)).Children(func() {
 						vGrow(g.Atomic, func() {
 							ui.Text(pathLbl).Style(sy.FontSize(ty.ShellLabel), sy.FontWeight(600), sy.TextColor(c.FgTertiary), svc1L)
-							pathEl := ui.Text(cfgPath).Style(svcFill0, sy.FontSize(ty.Caption), sy.TextColor(c.FgPrimary), sy.Font("monospace"), svcTNum, svc1L).TruncateMiddle().Selectable()
+							pathEl := ui.Text(compactDisplayPath(cfgPath, 2)).Style(svcFill0, sy.FontSize(ty.Caption), sy.TextColor(c.FgPrimary), sy.Font("monospace"), svcTNum, svc1L).TruncateMiddle().Selectable()
 							design.Tooltip(pathEl, cfgPath)
 						})
 						clientCopyIconBtn("client-copy-path-"+cs.ClientID, tr("common.copy")+" "+pathLbl, s.svcCp(cfgPath, "services.clients.toast.path_copied"))

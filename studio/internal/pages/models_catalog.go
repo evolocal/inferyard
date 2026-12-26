@@ -489,7 +489,7 @@ func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
 func (s *viewState) renderCatalogChipGroup(keyPrefix string, items [][2]string, target *string, tabularNonAll, wrap bool) {
 	t := design.TokensOf()
 	in, c, ty := t.Space.Inset, t.Color, t.Type
-	cs := sy.Of(sy.MinHeight(t.Control.XS), sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Control))
+	cs := sy.Of(sy.MinHeight(t.Control.SM), sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Full))
 	pick(wrap, hWrapCenter, hShrink)(t.Space.Rel.Atomic, func() {
 		for _, it := range items {
 			id, lbl, act := it[0], tr(it[1]), *target == it[0]
@@ -497,7 +497,7 @@ func (s *viewState) renderCatalogChipGroup(keyPrefix string, items [][2]string, 
 			if act {
 				applySweepSelectableStyle(chip, true, c.BorderStrong, c.BorderDefault)
 			} else {
-				chip.Style(sy.Background(c.Sunken), sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed)), styleIf(currentPreferences().HighContrast, border1(c.BorderDefault)))
+				chip.Style(sy.Background(c.Surface), border1(pick(currentPreferences().HighContrast, c.BorderDefault, c.BorderSubtle)), sy.Hover(sy.Background(c.SurfaceHover), sy.BorderColor(c.BorderDefault)), sy.Pressed(sy.Background(c.SurfacePressed)))
 			}
 			fg, w, tab, sw := pick(act, mdlStateFg(mdlSA), c.FgSecondary), pick(act, 600, 500), tabularNonAll && id != "all", sy.MinWidth(boldStableWidth(lbl, ty.Caption))
 			txt := func() { truncText(lbl, ty.Caption, w, fg, tab) }

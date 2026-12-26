@@ -348,9 +348,9 @@ func (v *viewState) chatPageHeader() pageHeaderSpec {
 				swpEach(sess.Messages[start:], func(m core.ChatMessage) { used += max(12, (rc(m.Content)+rc(m.Thinking))/2) })
 			}
 			ratio := min(1.0, float64(used)/float64(max(1, lim)))
-			sc, txt, mw := design.StateScale(pick(ratio >= 0.9, swpSD, swpSW)), chatFormatK(used)+" / "+chatFormatK(lim), tabularSampleWidth("999.9K / "+chatFormatK(lim), t.Type.ShellDetail, 400)+18
-			bg, bdr, fg := pick(ratio >= 0.75, sc.SubtleBg, clr.Sunken), pick(ratio >= 0.75, sc.Border, clr.BorderSubtle), pick(ratio >= 0.75, sc.Fg, clr.FgSecondary)
-			m := swpRow("chat-context-meter", func() { swpTxt(txt, t.Type.ShellDetail, 400, fg, true, swp1L) }, swpNoShr, s.Height(t.Control.XS), s.MinWidth(mw), centerXY, s.Padding(0, in.MicroX), s.Radius(t.Radius.Full), s.Background(bg), border1(bdr))
+			sc, txt := design.StateScale(pick(ratio >= 0.9, swpSD, swpSW)), chatFormatK(used)+" / "+chatFormatK(lim)
+			bg, bdr, fg := pick(ratio >= 0.75, sc.SubtleBg, pick(ui.Current().Theme().Dark, clr.Sunken, clr.Surface)), pick(ratio >= 0.75, sc.Border, clr.BorderDefault), pick(ratio >= 0.75, sc.Fg, clr.FgSecondary)
+			m := swpRow("chat-context-meter", func() { swpTxt(txt, t.Type.ShellDetail, 500, fg, true, swp1L) }, swpNoShr, s.Height(t.Control.XS), centerXY, s.Padding(0, in.ControlCompact), s.Radius(t.Radius.Full), s.Background(bg), border1(bdr))
 			design.Tooltip(m, swpFmt("%s · %s (%.0f%%)", tr("chat.context.label"), txt, ratio*100))
 		}
 		toggleBtn := func(ic func() *ui.SVG, lbl string, active bool, fn func()) {
@@ -358,7 +358,7 @@ func (v *viewState) chatPageHeader() pageHeaderSpec {
 			emitIf(active, func() { b.Style(s.Background(clr.AccentSelection)) })
 			b.AccessSelected(active).OnClick(fn).Children(func() {
 				if active {
-					svgGlyph(ic, glyph, clr.Accent)
+					svgGlyph(ic, glyph, clr.AccentFg)
 				} else {
 					remixicon.IconWithHover(ic, glyph, clr.FgSecondary, clr.FgPrimary, b)
 				}
@@ -385,7 +385,8 @@ func (v *viewState) renderChatHeaderModelPicker(targets []chatTarget, target *ch
 	if len(targets) > 0 && target != nil {
 		ch, curLbl, pLbl := &v.chat, target.displayLabel(), tr("chat.target.label")
 		t, clr, in, rel := swpTok()
-		maxW := max(float32(160), min(float32(460), estimatedContentWidth()*0.48))
+		cw := estimatedContentWidth()
+		maxW := pick(cw < 460, max(float32(96), cw*0.32), max(float32(160), min(float32(460), cw*0.48)))
 		bindSignal(&ch.selectedTargetID, true, func(next string) {
 			ch.selectedTargetID = next
 			if sess := v.activeChatSession(); sess != nil {

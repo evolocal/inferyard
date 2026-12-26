@@ -301,7 +301,8 @@ func (s *viewState) localModelDirDialog() {
 								emitIf(i > 0, func() { cardDivider() })
 								fillRow(g.Tight, func() {
 									svgGlyph(remixicon.Folder, 14, c.FgSecondary)
-									txtOf(d, ty.Caption, c.FgPrimary, growMin0, style.SingleLine(true)).TruncateMiddle()
+									dirEl := txtOf(compactDisplayPath(d, 2), ty.Caption, c.FgPrimary, growMin0, style.SingleLine(true)).TruncateMiddle()
+									design.Tooltip(dirEl, d)
 									outlineIconButton(remixicon.X, tr("models.roots.remove")).
 										Label(trf("models.roots.remove_label", "dir", d)).
 										Disabled(s.busy).
