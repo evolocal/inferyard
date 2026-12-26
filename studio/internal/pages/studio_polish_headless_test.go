@@ -306,19 +306,19 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 			tt.Frame()
 			advanceSettle(tt, time.Second)
 
-			title := requireRole(t, tt, ui.RoleHeading, tr("common.action.start_model_service"))
-			t1Must(t, title.Bounds.X > 700, "expected docked second pane on right column, got title.X=%.1f", title.Bounds.X)
+			paneLeft, title := 1120-sidebar.InsetGap-s.shell.SecondPaneWidth(), requireRole(t, tt, ui.RoleHeading, tr("common.action.start_model_service"))
+			t1Must(t, title.Bounds.X >= paneLeft, "expected docked second pane on right column, got title.X=%.1f paneLeft=%.1f", title.Bounds.X, paneLeft)
 			requireNoRole(t, tt, ui.RoleButton, tr("common.scroll_right"))
 
 			for _, tierKey := range []string{"services.params.tier.balanced", "services.params.tier.memory", "services.params.tier.throughput"} {
 				lbl := tr(tierKey)
 				acc := requireRole(t, tt, ui.RoleRadio, lbl)
 				t1Must(t, acc.Bounds.W > 0 && acc.Bounds.H > 0, "tier %q has empty bounds: %+v", lbl, acc.Bounds)
-				t1Must(t, acc.Bounds.X >= 760 && acc.Bounds.X+acc.Bounds.W <= 1120-8,
-					"tier %q (%s) clips docked second pane horizontal bounds: %+v", lbl, tc.lang, acc.Bounds)
+				t1Must(t, acc.Bounds.X >= paneLeft && acc.Bounds.X+acc.Bounds.W <= 1120-sidebar.InsetGap,
+					"tier %q (%s) clips docked second pane horizontal bounds: %+v (paneLeft=%.1f)", lbl, tc.lang, acc.Bounds, paneLeft)
 			}
 			advR := requireFind(t, tt, tr("services.params.advanced_fold"))
-			t1Must(t, advR.X >= 760 && advR.W > 0, "expected advanced fold inside docked pane, got %+v", advR)
+			t1Must(t, advR.X >= paneLeft && advR.W > 0, "expected advanced fold inside docked pane, got %+v (paneLeft=%.1f)", advR, paneLeft)
 			dumpVisualPNG(t, tt, tc.png)
 		}
 	})

@@ -19,11 +19,12 @@ type richSelectOption[T comparable] struct {
 	Leading, Trailing func()
 }
 type studioSelectSpec[T comparable] struct {
-	Key, Name string
-	Selected  *T
-	Options   []richSelectOption[T]
-	MinPopupW float32
-	Rich      bool
+	Key, Name   string
+	Selected    *T
+	Options     []richSelectOption[T]
+	MinPopupW   float32
+	MinTriggerH float32
+	Rich        bool
 }
 
 func selectQueryMatches(query string, fields ...string) bool {
@@ -206,6 +207,9 @@ func renderSearchableStudioSelect[T comparable](spec studioSelectSpec[T]) {
 	}
 	_, curVal, curDisp := resolveCur(selSig.Peek())
 	minH := max(t.Control.MD, singleLineTextHeight(t.Type.Body)+t.Space.Inset.ControlY*2+4)
+	if spec.MinTriggerH > minH {
+		minH = spec.MinTriggerH
+	}
 	trigger := ui.ButtonBase().Role(ui.RolePopUpButton).Style(fillMin0, s.Align(s.Center)).
 		Disabled(len(spec.Options) == 0).Label(spec.Name).
 		Value(func() string { _, v, _ := resolveCur(selSig.Get()); return v }).

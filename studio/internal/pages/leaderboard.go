@@ -552,7 +552,7 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 	t := lbTok()
 	ident := resolveModelIdentityFromMeta(row.ModelTitle, row.Publisher, row.ArtifactPublisher, row.BaseModel, row.SourceURL)
 	lbRow(func() {
-		modelIconBox(ident.Org, 26, t.Radius.SM)
+		modelIconBox(resolveRichModelBrandIconHint(ident.Org, row.ModelTitle), 26, t.Radius.SM)
 		vGrow(t.Space.Rel.Atomic, func() {
 			hWrap(t.Space.Rel.Atomic, func() {
 				truncTextMiddle(row.ModelTitle, t.Type.Body, 600, t.Color.FgPrimary, false).Style(st.MaxWidth(st.Percent(100)))
@@ -668,7 +668,7 @@ func (s *viewState) renderPelicanGallery() {
 							tFn := func() {
 								tipTrunc(capTxt(title, col.FgPrimary, w6, st.Grow(1), lbMin0, lb1Line).TruncateMiddle(), title, t.Type.Caption, false)
 							}
-							hCenter(rel.Atomic, func() { modelIconBox(ident.Org, 20, t.Radius.XS); tFn(); lbOpt(quant) }).Style(lbFill)
+							hCenter(rel.Atomic, func() { modelIconBox(resolveRichModelBrandIconHint(ident.Org, title), 20, t.Radius.XS); tFn(); lbOpt(quant) }).Style(lbFill)
 							emitIf(ident.Org != "" || ident.Derived != nil, func() {
 								hWrapCenter(rel.Atomic, func() {
 									emitIf(ident.Org != "", func() { lbMuted1(ident.Org) })

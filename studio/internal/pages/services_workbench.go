@@ -255,12 +255,12 @@ func (s *viewState) renderServicesEmptyHeroCard(rt core.NodeRuntimeSlice) {
 		}
 
 		hWrap(g.Tight, func() {
-			callIf(rt.IsRemote, func() {
+			callIf(rt.IsRemote && !sel.Found, func() {
 				leadingIconButton(design.ButtonSecondary, remixicon.Plus, tr("common.action.start_model")).
 					Disabled(!rt.Online || s.busy).
 					OnClick(s.act(s.openServiceParamsDrawerForNew))
 			})
-			callIf(!rt.IsRemote && s.canStartManagedEngine(), func() {
+			callIf(!rt.IsRemote && !sel.Found && s.canStartManagedEngine(), func() {
 				secondaryActionButton(tr("common.action.start_service"), s.actionBusy("start-engine")).
 					Disabled(s.busy).
 					OnClick(s.act(s.startManagedEngine))
@@ -328,7 +328,6 @@ func (s *viewState) renderServicesEmptyQuickStartCard(rt core.NodeRuntimeSlice) 
 				}
 			}).Key("services-quickstart-list")
 		}).Key("services-empty-quickstart-card")
-		collapseReveal("services-empty-recent-section", s.hasVisibleRecentServices(), g.Group, s.renderRecentServicesBlock)
 	})
 }
 
@@ -365,7 +364,12 @@ func (s *viewState) servicesOverviewTabView() {
 			vStack(g.Section, func() {
 				renderTopChrome()
 				layoutFocusedDualEmpty(
-					func() { s.renderServicesEmptyHeroCard(rt) },
+					func() {
+						vStack(g.Group, func() {
+							s.renderServicesEmptyHeroCard(rt)
+							collapseReveal("services-empty-recent-section", s.hasVisibleRecentServices(), g.Group, s.renderRecentServicesBlock)
+						})
+					},
 					func() { s.renderServicesEmptyQuickStartCard(rt) },
 				)
 				callIf(!rt.IsRemote, func() { sec(g.Tight, "services.section.discovered", rf, s.discoveredServicesSection) })

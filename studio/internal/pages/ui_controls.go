@@ -423,7 +423,7 @@ func renderStudioSelect[T comparable](spec studioSelectSpec[T]) {
 	}
 	_, curVal, curDisp := resolveCur(sel.selected.Peek())
 	var triggerTxt ui.Element
-	sel.Trigger.Style(fillMin0).Disabled(len(spec.Options) == 0).Label(spec.Name).
+	sel.Trigger.Style(fillMin0, styleIf(spec.MinTriggerH > 0, s.MinHeight(spec.MinTriggerH))).Disabled(len(spec.Options) == 0).Label(spec.Name).
 		Value(func() string { _, v, _ := resolveCur(sel.selected.Get()); return v }).Children(func() {
 		if !spec.Rich {
 			triggerTxt = ui.Text(func() string { _, _, d := resolveCur(sel.selected.Get()); return d }).Style(growMin0, s.SingleLine(true)).TruncateMiddle()
@@ -507,8 +507,11 @@ func selectField[T comparable](name, description string, selected *T, options []
 	studioSelectField(studioSelectFieldSpec[T]{Name: name, Description: description, Selected: selected, Options: options})
 }
 func richSelectField[T comparable](key, name, description string, selected *T, options []richSelectOption[T]) {
+	richSelectFieldWithMinH(key, name, description, selected, options, 0)
+}
+func richSelectFieldWithMinH[T comparable](key, name, description string, selected *T, options []richSelectOption[T], minH float32) {
 	fieldWithOptionalStableHint(name, description, true, func() {
-		renderStudioSelect(studioSelectSpec[T]{Key: key, Name: name, Selected: selected, Options: options, MinPopupW: 240, Rich: true})
+		renderStudioSelect(studioSelectSpec[T]{Key: key, Name: name, Selected: selected, Options: options, MinPopupW: 240, MinTriggerH: minH, Rich: true})
 	})
 }
 func disabledSelectFieldStableHint(name, description, placeholder string) {
@@ -523,6 +526,9 @@ func disabledSelectFieldStableHint(name, description, placeholder string) {
 	})
 }
 func (v *viewState) engineSelectField(key, name, description string, selected *string, options []design.NativeSelectOption[string]) {
+	v.engineSelectFieldWithMinH(key, name, description, selected, options, 0)
+}
+func (v *viewState) engineSelectFieldWithMinH(key, name, description string, selected *string, options []design.NativeSelectOption[string], minH float32) {
 	t, rich := design.TokensOf(), make([]richSelectOption[string], len(options))
 	for i, opt := range options {
 		item := richSelectOption[string]{Value: opt.Value, Label: opt.Label, Display: opt.Label, Disabled: opt.Disabled}
@@ -535,7 +541,7 @@ func (v *viewState) engineSelectField(key, name, description string, selected *s
 		}
 		rich[i] = item
 	}
-	richSelectField(key, name, description, selected, rich)
+	richSelectFieldWithMinH(key, name, description, selected, rich, minH)
 }
 func (v *viewState) modelSelectField(key, name, description string, selected *string, options []design.NativeSelectOption[string]) {
 	rich := make([]richSelectOption[string], len(options))

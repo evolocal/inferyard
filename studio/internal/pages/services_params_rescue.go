@@ -149,7 +149,11 @@ func (s *viewState) renderServiceParamsModelPickerField(ms []svcMA) {
 		setIf(&st.model, !hasSelectOption(mOpts, st.model), orDefault(ms, func(m svcMA) bool { return m.Name == s.model }).Name)
 	}
 	m, ok := s.findModelAsset(st.model)
-	ps := appendNonEmpty([]string{pick(len(mOpts) == 1, tr("services.params.compat_models_one"), trf("services.params.compat_models_many", "count", strconv.Itoa(len(mOpts))))}, pick(ok && derefOr(m.EffectiveMemoryBytes()) > 0, strconv.FormatFloat(float64(derefOr(m.EffectiveMemoryBytes()))/uiBytesPerGiB, 'f', 1, 64)+" GiB", ""), pick(ok && derefOr(m.ContextLength) > 0, l10n.TRf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(m.ContextLength))), ""))
+	memSizeText := ""
+	if ok && derefOr(m.EffectiveMemoryBytes()) > 0 {
+		memSizeText = compactAssetBytes(derefOr(m.EffectiveMemoryBytes()))
+	}
+	ps := appendNonEmpty([]string{pick(len(mOpts) == 1, tr("services.params.compat_models_one"), trf("services.params.compat_models_many", "count", strconv.Itoa(len(mOpts))))}, memSizeText, pick(ok && derefOr(m.ContextLength) > 0, l10n.TRf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(m.ContextLength))), ""))
 	engLbl := pick(hasEngAsset, modelEngineLabel(engAsset), st.engine)
 	richOpts := make([]richModelOption, 0, len(ms))
 	for _, cm := range ms {
@@ -183,7 +187,7 @@ func (s *viewState) renderServiceParamsMemoryCard(hm bool, b core.ServiceMemoryB
 	t := design.TokensOf()
 	g := t.Space.Rel
 	svcRev("service-memory-budget-reveal", hm && (assess.Live.Known || assess.Hardware.Known || b.Known), func() {
-		ui.Column().Key("service-memory-budget-card").Style(svcFill0, sy.Gap(g.Tight), sy.Padding(t.Space.Inset.NestedY, 0), sizeHeightTransition()).Children(func() {
+		ui.Column().Key("service-memory-budget-card").Style(svcFill0, sy.Gap(g.Tight), sy.Padding(t.Space.Inset.NestedY, 0, t.Space.Inset.NestedX, 0), sizeHeightTransition()).Children(func() {
 			renderDualLayerMemoryBadges(assess)
 			if assess.Hardware.TotalGB > 0 || assess.Budget.TotalGB > 0 {
 				renderLiveMemoryBar(assess)

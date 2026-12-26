@@ -174,31 +174,31 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 		stripInnerW := max(float32(200), containerWidth(strip, 0)-t.Card.PaddingX*2-2)
 		strip.Children(func() {
 			withContainerWidthHint(stripInnerW, func() {
-				rowOf(t.Space.Rel.Group, func() {
-					centeredSlot(t.Control.SM, t.Control.SM, func() { renderBrandHardwareIcon(hwHint, 20, remixicon.Cpu, t.Color.Accent) })
-					hwCol := ui.Column().Style(style.Grow(1), style.MinWidth(180), maxFill, style.Gap(t.Space.Rel.Atomic))
-					tightHw := compactForWidth(containerWidth(hwCol, max(float32(180), estimatedContentWidth()-t.Control.SM-t.Space.Rel.Group*2-pick(isRemote, float32(220), float32(130)))), 340)
-					hwCol.Children(func() {
-						hWrap(t.Space.Rel.Tight, func() {
-							truncTextMiddle(title, t.Type.Body, 700, t.Color.FgPrimary, true).Style(style.Shrink(1))
+				vStack(t.Space.Rel.Atomic, func() {
+					rowOf(t.Space.Rel.Tight, func() {
+						centeredSlot(t.Control.SM, t.Control.SM, func() { renderBrandHardwareIcon(hwHint, 20, remixicon.Cpu, t.Color.Accent) })
+						ui.Text(title).Style(
+							style.FontSize(t.Type.Body), style.FontWeight(700), style.TextColor(t.Color.FgPrimary),
+							style.FontFeatures("tnum"), growMin0, style.MaxLines(2), style.Pretty(true),
+						)
+					}, fillMin0, style.Align(style.Center))
+					rowOf(t.Space.Rel.Tight, func() {
+						hWrapCenter(t.Space.Rel.Tight, func() {
 							rowOf(0, func() {
-								adaptiveStatusBadge(statusText, statusKind, badgeOptions{Size: design.SizeSM, Style: pick(refreshing, badgeDot, badgeSoft), Live: refreshing}, tightHw).Style(style.AlignSelf(style.Center))
-							}, noShrink, style.MinHeight(badgeRowMinHeight()), styleIf(!tightHw, style.MinWidth(statusMinW)))
-						}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
-						tipTrunc(capTxt(subText, t.Color.FgSecondary, style.FontFeatures("tnum"), style.MinWidth(0), style.MaxLines(2)), subText, t.Type.Caption, false)
-					})
-					tipRow(t.Space.Rel.Atomic, func() {
-						emitIf(len(reg.Models) > 0, func() {
-							leadingIconButton(design.ButtonGhost, remixicon.Box, trf("overview.hw.open_installed_models", "count", len(reg.Models))).OnClick(s.withNotify(func() { s.browseInstalledModels("all", "") }))
-						})
-						emitIf(isRemote, func() {
-							ghostButton(tr("nodes.action.config")).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
-						})
-						emitIf(canExpand, func() {
-							trailingIconButton(design.ButtonGhost, tr("downloads.starter.device_details"), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)).Expanded(expanded).OnClick(s.flagClick(&s.overviewHwExpanded, !expanded))
-						})
-					}, maxFill, style.Wrap(true))
-				}, fillMin0, style.Wrap(true))
+								adaptiveStatusBadge(statusText, statusKind, badgeOptions{Size: design.SizeSM, Style: pick(refreshing, badgeDot, badgeSoft), Live: refreshing}, false).Style(style.AlignSelf(style.Center))
+							}, noShrink, style.MinHeight(badgeRowMinHeight()), style.MinWidth(statusMinW))
+							tipTrunc(capTxt(subText, t.Color.FgSecondary, style.FontFeatures("tnum"), growMin0, style.MaxLines(2)), subText, t.Type.Caption, false)
+						}).Style(growMin0)
+						tipRow(t.Space.Rel.Atomic, func() {
+							emitIf(isRemote, func() {
+								ghostButton(tr("nodes.action.config")).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
+							})
+							emitIf(canExpand, func() {
+								trailingIconButton(design.ButtonGhost, tr("downloads.starter.device_details"), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)).Expanded(expanded).OnClick(s.flagClick(&s.overviewHwExpanded, !expanded))
+							})
+						}, noShrink)
+					}, fillMin0, style.Align(style.Center), style.PaddingStart(t.Control.SM+t.Space.Rel.Tight))
+				})
 				emitIf(hasMemBar, func() {
 					ui.Column().Key("overview-hw-live-mem-"+nodeID).Style(wFill, style.Padding(t.Space.Inset.NestedY, 0, 0, 0)).Children(func() {
 						renderLiveMemoryBar(memAssess)

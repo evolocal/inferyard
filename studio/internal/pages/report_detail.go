@@ -563,7 +563,7 @@ func reportTelemetryBand(run core.ReportRun) {
 	compact, notM, pad := isCompactContainer(card, 0), tr("reports.metrics.not_measured"), s.Padding(t.Card.PaddingY, t.Card.PaddingX)
 	pane := func(ic func() *ui.SVG, title string, body func()) {
 		h := func() { rptHeadingRow(ic, 14, t.Color.FgTertiary, title, 3).Style(rptWFill) }
-		vGrow(t.Space.Rel.Tight, rptDo(h, pick(body == nil, func() { tertiaryCaption(notM) }, body))).Style(pad)
+		pick(compact, vStack, vGrow)(t.Space.Rel.Tight, rptDo(h, pick(body == nil, func() { tertiaryCaption(notM) }, body))).Style(pad)
 	}
 	tpBody := rptFn(tp != nil, func() {
 		i := 0

@@ -378,7 +378,7 @@ func (v *viewState) renderChatHeaderModelPicker(targets []chatTarget, target *ch
 	if len(targets) > 0 && target != nil {
 		ch, curLbl, pLbl := &v.chat, target.displayLabel(), tr("chat.target.label")
 		t, clr, in, rel := swpTok()
-		maxW := max(float32(120), min(float32(340), estimatedContentWidth()*0.36))
+		maxW := max(float32(160), min(float32(460), estimatedContentWidth()*0.48))
 		bindSignal(&ch.selectedTargetID, true, func(next string) {
 			ch.selectedTargetID = next
 			if sess := v.activeChatSession(); sess != nil {

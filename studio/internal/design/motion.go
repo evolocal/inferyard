@@ -460,7 +460,7 @@ func FoldKeyedWith(key, title string, compact, withDivider bool, fn func()) {
 		ui.Show(open, func() {
 			animEnter := !st.animatedOpen
 			st.animatedOpen = true
-			attrs := []s.Attr{s.Width(s.Fill), pick(compact, s.Padding(t.Space.Inset.ControlY, 0, 0, 0), s.Padding(t.Space.Inset.ControlY, 0, t.Space.Inset.ControlY, t.Space.Inset.ControlY)), s.Gap(t.Space.Rel.Tight)}
+			attrs := []s.Attr{s.Width(s.Fill), s.Overflow(s.Clip), pick(compact, s.Padding(t.Space.Inset.ControlY, 0, 0, 0), s.Padding(t.Space.Inset.ControlY, 0, t.Space.Inset.ControlY, t.Space.Inset.ControlY)), s.Gap(t.Space.Rel.Tight)}
 			if !instant {
 				attrs = append(attrs, ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: tk.Duration, Ease: MotionEaseOut}, ExitDuration: tk.Exit, ExitEase: MotionEaseIn, Position: true, Height: true, Opacity: true}), s.Exit(s.Collapse(true), s.Opacity(0)))
 				if animEnter {

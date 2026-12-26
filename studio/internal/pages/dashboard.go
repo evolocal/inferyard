@@ -683,7 +683,7 @@ func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core
 			disabledSelectFieldStableHint(tr("common.engine"), engHint, tr("dashboard.candidate.select_engine"))
 		} else {
 			bindSignal(&w.engine, true, func(string) { w.skipAutoModelAdopt = false })
-			w.engineSelectField("candidate-engine-select", tr("common.engine"), engHint, &w.engine, engOpts)
+			w.engineSelectFieldWithMinH("candidate-engine-select", tr("common.engine"), engHint, &w.engine, engOpts, 52)
 		}
 		engineReady, compatModels = w.hasSelectedUsableEngine(), w.compatibleModelsForSelectedEngine()
 		if !engineReady || len(compatModels) == 0 {
@@ -702,8 +702,12 @@ func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core
 	meta := ""
 	if m := w.selectedModel(); m != nil {
 		var sizePart string
-		emitIf(m.SizeBytes != nil, func() {
-			sizePart = l10n.TRf("dashboard.model_meta.size_gib", "gib", fmt.Sprintf("%.1f", float64(*m.SizeBytes)/(1<<30)))
+		emitIf(m.SizeBytes != nil && *m.SizeBytes > 0, func() {
+			if *m.SizeBytes < 50*1024*1024 {
+				sizePart = compactAssetBytes(*m.SizeBytes)
+			} else {
+				sizePart = l10n.TRf("dashboard.model_meta.size_gib", "gib", fmt.Sprintf("%.1f", float64(*m.SizeBytes)/(1<<30)))
+			}
 		})
 		meta = joinNonEmptyParts(pick(m.Architecture != "", l10n.TRf("dashboard.model_meta.arch", "arch", m.Architecture), ""), sizePart)
 	}

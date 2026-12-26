@@ -114,7 +114,7 @@ func (s *viewState) clientsDetailDrawer() {
 			prettyText(tr("services.clients.empty")).Style(sy.FontSize(design.TokensOf().Type.Body), sy.TextColor(design.TokensOf().Color.FgSecondary))
 			return
 		}
-		s.renderClientDetailBody(cs, gw)
+		s.renderClientDetailBody(cs, gw, nil)
 	})
 }
 
@@ -134,18 +134,16 @@ func (s *viewState) renderClientInlineInspector(cs core.ClientStatus, hasClient 
 			prettyText(tr("services.clients.inspector.select_prompt")).Key("clients-inspector-empty").Style(sy.FontSize(ty.Body), sy.TextColor(c.FgSecondary))
 			return
 		}
-		s.renderClientDetailBody(cs, gw)
+		s.renderClientDetailBody(cs, gw, func() {
+			s.renderClientPrimaryCTA(cs, gw)
+		})
 		if cs.CanRestore {
 			prettyText(tr("services.clients.inspector.lossless_hint")).Key("clients-inspector-lossless-hint").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary))
 		}
-		cardDivider()
-		ui.Row().Key("clients-inspector-actions-"+cs.ClientID).Style(svcFill0, sy.Wrap(true), sy.Align(sy.Center), sy.Justify(sy.End), sy.Gap(g.Tight)).Children(func() {
-			s.renderClientPrimaryCTA(cs, gw)
-		})
 	}).Key("clients-wide-inspector")
 }
 
-func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.GatewayStatus) {
+func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.GatewayStatus, inlinePrimary func()) {
 	t := design.TokensOf()
 	g, c, ty := t.Space.Rel, t.Color, t.Type
 	routes := gw.Routes
@@ -195,10 +193,15 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.Gateway
 
 		if !isMagpie && (cs.Installed || cs.Running) {
 			s.renderClientQuickLaunch(cs, routes)
-			s.renderClientSecondaryActions(cs, gw)
+			s.renderClientSecondaryActions(cs, gw, inlinePrimary)
+		} else if inlinePrimary != nil {
+			hWrapCenter(g.Tight, inlinePrimary).Key("clients-inspector-actions-" + cs.ClientID).Style(svcFill0)
 		}
 
 		if s.clientShowsAdvanced(cs, mst, isMagpie, routes) {
+			if inlinePrimary != nil {
+				cardDivider()
+			}
 			design.FoldKeyed("clients-advanced-"+cs.ClientID, tr("services.clients.advanced"), func() {
 				s.renderClientAdvanced(cs, isMagpie)
 			})
@@ -257,13 +260,13 @@ func (s *viewState) renderClientQuickLaunch(cs core.ClientStatus, routes []core.
 	})
 }
 
-func (s *viewState) renderClientSecondaryActions(cs core.ClientStatus, gw core.GatewayStatus) {
+func (s *viewState) renderClientSecondaryActions(cs core.ClientStatus, gw core.GatewayStatus, inlinePrimary func()) {
 	cl := &s.clients
 	routes := gw.Routes
 	primaryIsWriteConfig := gw.Running && len(routes) > 0 && !cs.CanLaunch && cs.CanConfigure && (!cs.Configured || cs.Phase == clientconnect.PhaseNeedsUpdate)
 	showConfigure := cs.CanConfigure && gw.Running && !primaryIsWriteConfig
 	showRestore := cs.CanRestore
-	if !showConfigure && !showRestore {
+	if !showConfigure && !showRestore && inlinePrimary == nil {
 		return
 	}
 
@@ -271,7 +274,10 @@ func (s *viewState) renderClientSecondaryActions(cs core.ClientStatus, gw core.G
 	applying := sameClientID(cl.applyingID, cs.ClientID)
 	restoring := sameClientID(cl.restoringID, cs.ClientID)
 
-	hWrap(design.TokensOf().Space.Rel.Tight, func() {
+	hWrapCenter(design.TokensOf().Space.Rel.Tight, func() {
+		if inlinePrimary != nil {
+			inlinePrimary()
+		}
 		if showConfigure {
 			cfgLbl := tr(pick(cs.Phase == clientconnect.PhaseNeedsUpdate || cs.Configured, "services.clients.action.update_config_only", "services.clients.action.configure_only"))
 			clientActionBtn(design.ButtonOutline, nil, cfgLbl, cfgLbl, applying).
@@ -286,7 +292,7 @@ func (s *viewState) renderClientSecondaryActions(cs core.ClientStatus, gw core.G
 				Disabled(busy || cl.detecting).
 				OnClick(s.act(func() { s.restoreClientFromUI(cs) }))
 		}
-	}).Key("client-detail-secondary-" + cs.ClientID)
+	}).Key("client-detail-secondary-" + cs.ClientID).Style(svcFill0)
 }
 
 func (s *viewState) renderClientAdvanced(cs core.ClientStatus, isMagpie bool) {

@@ -151,7 +151,7 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 		card := design.ApplyMaterial(ui.Column().Key("overview-local-model-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX), styleIf(hasReady && (!assess.Live.Known || assess.Live.RunnableNow), border1(c.Accent.Alpha(0.24)))), design.MaterialCard)
 		card.Children(func() {
 			rowOf(g.Group, func() {
-				modelIconBox(ident.Org, installedModelIconSize, t.Radius.Control)
+				modelIconBox(resolveRichModelBrandIconHint(ident.Org, title), installedModelIconSize, t.Radius.Control)
 				vStack(g.Atomic, func() {
 					hWrap(g.Tight, func() {
 						truncTextMiddle(title, ty.CardTitle, 700, c.FgPrimary, false).Style(style.Shrink(1))
@@ -164,22 +164,26 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 							renderDerivedFromInline(ident.Derived, c.FgSecondary)
 						})
 					}
+					if assess.Live.Known || assess.Hardware.Known {
+						renderDualLayerMemoryBadges(assess)
+					}
+				}).Style(growMin0)
+			}, wFill, style.Align(style.Start))
+
+			cardDivider()
+
+			rowOf(g.Tight, func() {
+				ui.Row().Style(growMin0, style.Align(style.Center), style.Gap(g.Atomic)).Children(func() {
 					if chosenEng.Name != "" {
 						engLbl := modelEngineLabel(chosenEng)
-						hCenter(g.Atomic, func() {
-							renderBrandEngineIcon(chosenEng.Family, 14, pick(hasReady, c.FgSecondary, c.FgTertiary))
-							secondaryCaption(trf(pick(hasReady, "overview.local_ready.engine_ready", "overview.local_ready.engine_missing"), "engine", engLbl)).Style(singleMin0).TruncateMiddle()
-						}).Style(style.MinWidth(0))
+						renderBrandEngineIcon(chosenEng.Family, 14, pick(hasReady, c.FgSecondary, c.FgTertiary))
+						secondaryCaption(trf(pick(hasReady, "overview.local_ready.engine_ready", "overview.local_ready.engine_missing"), "engine", engLbl)).Style(singleMin0).TruncateMiddle()
 					} else if ch.checking {
 						inlineBadge(tr("engine.badge.checking"), design.StateActive, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true})
 					} else {
 						secondaryCaption(tr("models.card.no_compatible_engine"))
 					}
-					if assess.Live.Known || assess.Hardware.Known {
-						renderDualLayerMemoryBadges(assess)
-					}
-				}).Style(style.Grow(1), style.MinWidth(180))
-
+				})
 				hWrap(g.Tight, func() {
 					switch {
 					case hasReady:
@@ -201,8 +205,8 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 					default:
 						ghostButton(tr("downloads.action.view_installed")).Style(noShrink).OnClick(s.withNotify(func() { s.openInstalledModel(m) }))
 					}
-				}).Style(style.AlignSelf(style.Center), style.Justify(style.End), noShrink)
-			}, wFill, style.Wrap(true), style.Align(style.Center))
+				}).Style(style.Justify(style.End), noShrink)
+			}, wFill, style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween))
 		})
 	}).Key("overview-local-ready-" + nodeID)
 }

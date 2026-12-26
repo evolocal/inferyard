@@ -36,8 +36,8 @@ func (v *viewState) chatView() {
 	t, clr, in, rel := swpTok()
 	showHist, showParams := !v.chat.wideHistoryCollapsed, !v.chat.wideParamsCollapsed
 	dividerV := func() { ui.Box().Style(s.Width(1), s.Height(s.Fill), swpNoShr, s.Background(clr.BorderSubtle)) }
-	ui.Row().Key("chat-wide-shell").Style(s.Grow(1), s.MinHeight(0), swpWFill, s.Justify(s.Center)).Children(func() {
-		ui.Row().Key("chat-wide-canvas").Style(s.Grow(1), s.MinHeight(0), swpWFill, s.MaxWidth(layoutMaxSplitInspector), s.MinWidth(0)).Children(func() {
+	ui.Row().Key("chat-wide-shell").Style(s.Grow(1), s.MinHeight(0), s.Height(s.Fill), s.Align(s.Stretch), swpWFill, s.Justify(s.Center)).Children(func() {
+		ui.Row().Key("chat-wide-canvas").Style(s.Grow(1), s.MinHeight(0), s.Height(s.Fill), s.Align(s.Stretch), swpWFill, s.MaxWidth(layoutMaxSplitInspector), s.MinWidth(0)).Children(func() {
 			if showHist {
 				ui.Column().Key("chat-wide-history-rail").Style(s.Width(268), s.Height(s.Fill), s.MinHeight(0), swpNoShr, s.Padding(in.NestedX, in.NestedX), s.Gap(rel.Tight), s.Overflow(s.Clip)).Children(func() {
 					hRow(rel.Tight, func() {
@@ -171,8 +171,7 @@ func (v *viewState) renderChatParamsBody() {
 			emitIf(c.samplingPreset == "custom", func() { tertiaryCaption(tr("chat.params.custom")).Style(swpFix1L) })
 		}
 		vStack(rel.Atomic, swpDo(func() { hRow(rel.Tight, pIn).Style(bH) }, func() { segmentedControlNoClamp(segK, pLbl, &c.samplingPreset, presetOpts).Style(aS) }))
-		host := ui.Box().Key("chat-param-numeric-host").Style(fillMin0)
-		cols := gridColumnsForWidth(containerWidth(host, 0), 136, rel.Tight, 3)
+		host := ui.Column().Key("chat-param-numeric-host").Style(fillMin0, s.Gap(rel.Tight))
 		nf := func(lk, k string, p *string, lo, hi float64, ex bool, df *float64, di *int) {
 			lbl := tr(lk)
 			ui.Field(lbl, func() {
@@ -188,12 +187,13 @@ func (v *viewState) renderChatParamsBody() {
 				studioTextBox(p).Key(k).Style(swpWFill, s.FontFeatures("tnum")).Label(lbl)
 			})
 		}
-		grid := func() {
-			nf("chat.params.temperature", "chat-params-temp", &c.tempInput, 0, 2, false, &sp.Temperature, nil)
-			nf("chat.params.top_p", "chat-params-top-p", &c.topPInput, 0, 1, true, &sp.TopP, nil)
+		host.Children(func() {
+			gridCols(2, rel.Tight, s.Align(s.End)).Children(func() {
+				nf("chat.params.temperature", "chat-params-temp", &c.tempInput, 0, 2, false, &sp.Temperature, nil)
+				nf("chat.params.top_p", "chat-params-top-p", &c.topPInput, 0, 1, true, &sp.TopP, nil)
+			})
 			nf("chat.params.max_tokens", "chat-params-max-tokens", &c.maxTokensInput, 64, 65536, false, nil, &sp.MaxTokens)
-		}
-		host.Children(func() { gridCols(cols, rel.Tight, s.Align(s.End)).Children(grid) })
+		})
 	})
 }
 

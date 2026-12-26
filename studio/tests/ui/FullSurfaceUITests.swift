@@ -289,6 +289,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         expectText("本地网关地址", timeout: 10)
         expectText("配置文件", timeout: 10)
         expectText("配置片段", timeout: 10)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
         keepScreenshot("2d-Clients-Detail-Advanced")
 
         let copyGWInDrawer = (app.dialogs.allElementsBoundByIndex.last(where: { $0.exists && !$0.frame.isEmpty }) ?? app!)
@@ -352,6 +353,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         }
         focusAndType(histSearch, "Seeded", clearFirst: true)
         wait("Filtered seeded chat history row returns", timeout: 10) { seededChatBtn.exists }
+        focusAndType(histSearch, "", clearFirst: true)
         clickFirstMatching(prefix: "Seeded UI Chat", timeout: 10)
         expectTextContaining("InferYard Studio 提供本地模型服务管理", timeout: 15)
 

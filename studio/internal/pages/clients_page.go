@@ -121,6 +121,10 @@ func clientActionBtn(variant design.ButtonVariant, icon func() *ui.SVG, visibleL
 }
 
 func (s *viewState) clientsWideMasterDetail() bool {
+	if safeCurrentContext() != nil {
+		w := max(float32(0), s.shellContentAreaWidth()-design.TokensOf().Space.Inset.Page*2)
+		return !compactForWidth(w, layoutBreakWorkbench)
+	}
 	return !compactForWidth(estimatedContentWidth(), layoutBreakWorkbench)
 }
 
@@ -291,11 +295,20 @@ func (s *viewState) renderInstalledClientRow(cs core.ClientStatus, gw core.Gatew
 	hasErr := trim(s.clients.actionErr) != "" && sameClientID(s.clients.actionErrID, cs.ClientID)
 	selected := s.isClientRowSelected(cs.ClientID)
 
-	ui.Row().Key("client-row-"+cs.ClientID).Style(
+	row := ui.Row().Key("client-row-"+cs.ClientID).Style(
 		svcFill0, sy.Align(sy.Center), sy.Gap(g.Group),
 		sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Control),
-		pick(selected, sy.Background(c.SurfaceHover), sy.Background(sy.Transparent)),
-	).Children(func() {
+		pick(selected, sy.Background(c.AccentSelection), sy.Background(sy.Transparent)),
+	)
+	if selected {
+		accent := c.Accent
+		row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if r.H > 12 {
+				p.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 6, W: 3, H: r.H - 12}, accent, 1.5)
+			}
+		})
+	}
+	row.Children(func() {
 		rowBtn := ui.ButtonBase().Key("client-row-open-"+cs.ClientID).
 			FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).AccessSelected(selected).Label(name).
 			Style(
@@ -415,11 +428,20 @@ func (s *viewState) renderAvailableClientRow(cs core.ClientStatus) {
 	downloadURL := clientWebsiteURL(cs)
 	selected := s.isClientRowSelected(cs.ClientID)
 
-	ui.Row().Key("client-row-"+cs.ClientID).Style(
+	row := ui.Row().Key("client-row-"+cs.ClientID).Style(
 		svcFill0, sy.Align(sy.Center), sy.Gap(g.Group),
 		sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Control),
-		pick(selected, sy.Background(c.SurfaceHover), sy.Background(sy.Transparent)),
-	).Children(func() {
+		pick(selected, sy.Background(c.AccentSelection), sy.Background(sy.Transparent)),
+	)
+	if selected {
+		accent := c.Accent
+		row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if r.H > 12 {
+				p.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 6, W: 3, H: r.H - 12}, accent, 1.5)
+			}
+		})
+	}
+	row.Children(func() {
 		rowBtn := ui.ButtonBase().Key("client-row-open-"+cs.ClientID).
 			FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).AccessSelected(selected).Label(name).
 			Style(

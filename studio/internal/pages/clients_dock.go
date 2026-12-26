@@ -124,6 +124,7 @@ func (s *viewState) renderRunningServiceDockTile(cs core.ClientStatus, isLive bo
 	iconColor := pick(!isLive || cs.Installed || cs.Running, c.FgPrimary, c.FgTertiary)
 
 	tileBg := pick(connected, c.Success.SubtleBg, c.Sunken)
+	tileHoverBg := pick(connected, c.Success.SubtleBg, c.SurfaceHover)
 	tileBdr := pick(connected, c.Success.Border, c.BorderSubtle)
 	ui.Row().Key("svc-dock-client-"+cs.ClientID).Style(
 		svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight),
@@ -131,13 +132,13 @@ func (s *viewState) renderRunningServiceDockTile(cs core.ClientStatus, isLive bo
 		sy.Radius(min(innerR, t.Radius.Control)),
 		sy.Background(tileBg),
 		border1(tileBdr),
-		sy.Hover(sy.BorderColor(pick(connected, c.Success.Solid, c.BorderDefault))),
+		sy.Hover(sy.Background(tileHoverBg), sy.BorderColor(pick(connected, c.Success.Solid, c.BorderDefault))),
 		design.ButtonTransition(false),
 	).Children(func() {
 		openBtn := ui.ButtonBase().Key("svc-dock-open-"+cs.ClientID).
 			FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).Label(trf("services.clients.action.details_for", "client", name)).
-			Style(svcGrow0, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Padding(in.MicroY, in.MicroY), sy.Radius(t.Radius.XS),
-				sy.Background(sy.Transparent), sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed)),
+			Style(svcGrow0, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Radius(t.Radius.XS),
+				sy.Background(sy.Transparent), sy.Cursor(sy.CursorPointer),
 				design.ButtonTransition(false)).
 			OnClick(s.act(func() { s.openClientDetailInClientsTab(cs.ClientID) }))
 		guardElementPress(openBtn)

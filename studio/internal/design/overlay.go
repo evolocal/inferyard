@@ -76,7 +76,7 @@ const (
 
 const (
 	SecondPaneMinWidth     float32 = 288
-	SecondPaneMaxWidth     float32 = 328
+	SecondPaneMaxWidth     float32 = 400
 	SecondPaneDefaultWidth float32 = 320
 )
 
