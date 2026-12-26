@@ -136,16 +136,20 @@ func (s *viewState) workspaceModeSwitcher() {
 	chosenSig := ui.NewSignal(initialWS)
 	trackR, trackPad, iconSz, itemPadX := sidebar.InsetControlRadius, t.Space.Inset.ControlY, float32(14), t.Space.Scale.Zero
 	minH, itemR := max(s.sidebarRowHeight()-trackPad*2, currentTheme().Rem(2.0)), design.ConcentricRadius(trackR, trackPad)
-	bothNeed := boldStableWidth(tr("workspace.inference"), t.Type.Caption) + boldStableWidth(tr("workspace.benchmark"), t.Type.Caption) + (iconSz+t.Space.Rel.Atomic+itemPadX*2+2)*2 + t.Space.Rel.Atomic
 	modes := [2]struct {
 		id, label, aria string
 		icon            func() *ui.SVG
 		showDot, pulse  bool
 		dotKind         design.StateKind
+		need            float32
 	}{
-		{workspaceInference, tr("workspace.inference"), tr("workspace.inference.aria"), remixicon.Layers, (activeWS != workspaceInference || inSettings) && s.inferenceWorkspaceActive(), false, design.StateSuccess},
-		{workspaceBenchmark, tr("workspace.benchmark"), tr("workspace.benchmark.aria"), remixicon.Gauge, (activeWS != workspaceBenchmark || inSettings) && s.benchmarkWorkspaceActive(), true, design.StateActive},
+		{workspaceInference, tr("workspace.inference"), tr("workspace.inference.aria"), remixicon.Layers, (activeWS != workspaceInference || inSettings) && s.inferenceWorkspaceActive(), false, design.StateSuccess, 0},
+		{workspaceBenchmark, tr("workspace.benchmark"), tr("workspace.benchmark.aria"), remixicon.Gauge, (activeWS != workspaceBenchmark || inSettings) && s.benchmarkWorkspaceActive(), true, design.StateActive, 0},
 	}
+	for i := range modes {
+		modes[i].need = boldStableWidth(modes[i].label, t.Type.Caption) + iconSz + t.Space.Rel.Atomic + itemPadX*2 + 2
+	}
+	bothNeed := modes[0].need + modes[1].need + t.Space.Rel.Atomic
 	dark, hc := ui.Current().Theme().Dark, currentPreferences().HighContrast
 	selBg, selBdr := pick(dark, t.Color.Elevated, t.Color.Surface), pick(hc, t.Color.Accent, pick(dark, t.Color.BorderStrong, t.Color.BorderDefault))
 	sw := s.shellSidebarWidth()
@@ -155,12 +159,12 @@ func (s *viewState) workspaceModeSwitcher() {
 	if winW := currentWindowSize().Width; winW > 0 && winW < sw {
 		sw = winW
 	}
-	trackInnerW := max(float32(0), sw-sidebar.SidebarOuterPad*2-trackPad*2-2)
+	trackInnerW := max(float32(0), sw-sidebar.SidebarOuterPad-max(sidebar.SidebarOuterPad, scrollbarGutter)-trackPad*2-2)
 	iconOnly := trackInnerW > 0 && trackInnerW < bothNeed
 	ui.RadioGroup(func() {
 		for _, mode := range modes {
 			selected := !inSettings && initialWS == mode.id
-			item := ui.RadioBase(chosenSig, mode.id).FocusRing(true).FocusRingOffset(-2).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(minH), centerXY, style.Padding(0, itemPadX), style.Radius(itemR)).Label(mode.aria)
+			item := ui.RadioBase(chosenSig, mode.id).FocusRing(true).FocusRingOffset(-2).Style(style.Grow(1), style.Basis(pick(iconOnly, float32(0), mode.need)), style.MinWidth(0), style.MinHeight(minH), centerXY, style.Padding(0, itemPadX), style.Radius(itemR)).Label(mode.aria)
 			guardElementPress(item)
 			fg := pick(selected, t.Color.AccentFg, t.Color.FgSecondary)
 			if selected {

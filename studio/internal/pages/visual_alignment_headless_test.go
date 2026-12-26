@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -185,6 +186,34 @@ func TestVisualAlignmentAndControlHeightParityHeadless(t *testing.T) {
 		}
 		if bm.X+bm.W > sEn.shell.EffectiveSidebarWidth() {
 			t.Fatalf("Benchmark label overflowed sidebar: bm=%+v sidebarW=%.1f", bm, sEn.shell.EffectiveSidebarWidth())
+		}
+		defer design.SetDefaultFontSize(design.FontSizeDefault)
+		for _, fontSize := range []string{design.FontSizeDefault, design.FontSizeLarge, design.FontSizeLarger} {
+			sEn.applyFontSizeVal(fontSize)
+			sEn.shell.SetLeftWidth(320)
+			sEn.notify()
+			advanceSettle(ttEn, 300*time.Millisecond)
+			fullInf := requireFind(t, ttEn, tr("workspace.inference")).W
+			fullBm := requireFind(t, ttEn, tr("workspace.benchmark")).W
+			for _, w := range []float32{200, 220, 222, 224, 226, 228, 232, 240, 260} {
+				sEn.shell.SetLeftWidth(w)
+				sEn.notify()
+				advanceSettle(ttEn, 200*time.Millisecond)
+				infR, okInf := ttEn.Find(tr("workspace.inference"))
+				bmR, okBm := ttEn.Find(tr("workspace.benchmark"))
+				if okInf != okBm {
+					t.Fatalf("font=%s width=%.0f: inconsistent icon-only fallback inf=%v bm=%v", fontSize, w, okInf, okBm)
+				}
+				if okInf && infR.W+0.1 < fullInf {
+					t.Fatalf("font=%s width=%.0f: Inference truncated %.3f < %.3f", fontSize, w, infR.W, fullInf)
+				}
+				if okBm && bmR.W+0.1 < fullBm {
+					t.Fatalf("font=%s width=%.0f: Benchmark truncated %.3f < %.3f", fontSize, w, bmR.W, fullBm)
+				}
+				if okBm && bmR.X+bmR.W > sEn.shell.EffectiveSidebarWidth() {
+					t.Fatalf("font=%s width=%.0f: Benchmark overflowed sidebar", fontSize, w)
+				}
+			}
 		}
 	})
 }
