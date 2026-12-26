@@ -440,7 +440,7 @@ func (v *viewState) chatUserMsg(msg *core.ChatMessage, idx int, target *ui.Eleme
 					chatGhostBtn(edIc, edL, t.Control.XS, 12, rad, clr.FgTertiary, clr.FgPrimary, false).OnClick(onEd)
 				}
 				swpElse(v.chatIsStreaming(), func() { actions.PassThrough(true) }, func() { actions.Style(s.GroupHover(s.Opacity(1))).Children(swpDo(a1, a2)) })
-				swpCol("", func() { bodyTxt(msg.Content, clr.FgPrimary, s.LineHeight(1.55), swpMin0).Selectable() }, swpMin0, s.Shrink(1), s.MaxWidth(560), s.Padding(in.NestedX, in.Surface), s.Radius(t.Radius.Modal), s.Background(pick(currentTheme().Dark, clr.SurfaceHover, clr.Sunken)))
+				swpCol("", func() { bodyTxt(msg.Content, clr.FgPrimary, s.LineHeight(1.55), swpMin0).Selectable() }, swpMin0, s.Shrink(1), s.MaxWidth(560), s.Padding(in.NestedX, in.Surface), s.Radius(t.Radius.Floating), s.Background(pick(currentTheme().Dark, clr.SurfaceHover, clr.Sunken)))
 			})
 		}
 	})

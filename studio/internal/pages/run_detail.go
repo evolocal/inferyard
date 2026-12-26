@@ -114,7 +114,9 @@ func rptCell(txt string, sz float32, fg s.Color, bold, tnum, mid, sel bool, tip 
 	el := ui.Text(txt).Style(attrs...)
 	rptWhen(mid, func() { el.TruncateMiddle() })
 	rptWhen(sel, func() { el.Selectable() })
-	rptWhen(tip != "", func() { design.TooltipIfTruncated(el, txt, tip, pick(sz > 0, sz, design.TokensOf().Type.Body), bold) })
+	rptWhen(tip != "", func() {
+		pick(tip != txt, func() { design.Tooltip(el, tip) }, func() { design.TooltipIfTruncated(el, txt, tip, pick(sz > 0, sz, design.TokensOf().Type.Body), bold) })()
+	})
 	return el
 }
 func rptOnRowSelect(tbl *pageTableState, n int, fn func(int)) {

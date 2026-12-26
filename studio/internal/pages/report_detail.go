@@ -288,7 +288,8 @@ func (v *viewState) reportHeaderCard(rep *reportViewState, facets reportBatchFac
 				id, eng, backend, cpu, bundle, rawRID := displayName(ref), reportRunEngine(run), core.ComputeBackendLabel(run.Profile.Engine.Backend), rptTrim(emptyText(run.Profile.Machine.CPU)), rptTrim(run.Facets.BundleLabel), rptTrim(run.Source.RunID)
 				rid, fg2, capP := pick(len(rep.index.Runs) == 1 && rawRID != "" && rawRID != id, rawRID, ""), c.FgSecondary, func(x string) func() { return func() { captionNum(x).Style(rptM0, rpt1L) } }
 				emitID := func(x string) func() {
-					return func() { rptCell(x, ty.Caption, fg2, false, true, true, true, x).Style(rptMaxW) }
+					disp := compactPathLeaf(x, 22)
+					return func() { rptCell(disp, ty.Caption, fg2, false, true, true, true, x).Style(rptMaxW) }
 				}
 				engI := func() { renderBrandEngineIcon(eng, 12, fg2) }
 				engP := func() { hCenter(g.Atomic, rptDo(engI, capP(eng))).Style(rptM0) }

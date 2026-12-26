@@ -198,13 +198,13 @@ func (v *viewState) swpListRowWithTask(rec swpRec, liveTask *swpRT) {
 		}, nil)
 		swpSet(&sub, subSig != nil, swpMap(subSig, (*ui.Signal[string]).Peek))
 	}
-	tabL, stL, stK, stW, cL, cDis, bSz := tr("sweep.tab"), sweepStateLabelFor(rec.State), sweepStateKind(rec.State), s.MinWidth(sweepStateBadgeMinWidth()), tr("sweep.action.continue"), v.busy || v.activeSweepID() != "", squareIconButtonSize()
+	tabL, stL, stK, cL, cDis := tr("sweep.tab"), sweepStateLabelFor(rec.State), sweepStateKind(rec.State), tr("sweep.action.continue"), v.busy || v.activeSweepID() != ""
 	onCont, onOpen := v.withNotify(func() { v.continueSweep(rec.ID, false) }), v.withNotify(func() { v.openSweep(rec.ID) })
 	isRun := rec.State == core.SweepStateRunning
 	t1, t2, t3 := swpFn(!multi && single != "", func() { computeBackendBadge(v.engineComputeBackendByName(single)) }), func() { smBadge(tabL, swpSN, badgeOutline) }, func() {
-		inlineBadge(stL, stK, badgeOptions{Size: design.SizeSM, Style: pick(isRun, badgeDot, badgeSoft), Live: isRun}).Style(stW)
+		inlineBadge(stL, stK, badgeOptions{Size: design.SizeSM, Style: pick(isRun, badgeDot, badgeSoft), Live: isRun})
 	}
-	t4 := pick(rec.State == core.SweepStateInterrupted && !v.sweepContinueBlocked(rec), func() { outlineIconButton(remixicon.Play, cL).Disabled(cDis).OnClick(onCont) }, func() { ui.Box().Style(s.Width(bSz), s.Height(bSz), swpNoShr) })
+	t4 := swpFn(rec.State == core.SweepStateInterrupted && !v.sweepContinueBlocked(rec), func() { outlineIconButton(remixicon.Play, cL).Disabled(cDis).OnClick(onCont) })
 	baseO := listRowOptions{Title: title, Subtitle: sub, SubtitleSignal: subSig, MiddleTruncate: true, Trailing: swpDo(t1, t2, t3, t4), OnClick: onOpen}
 	frac := pick(liveProg.OverallFraction > 0, liveProg.OverallFraction, pick(total > 0, float64(finished)/float64(max(1, total)), 0.0))
 	pF := func() { progressBar(frac, title).Style(s.Height(4)) }
