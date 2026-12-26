@@ -218,5 +218,11 @@
   "reports.community.error_auth": "Your session has changed. Sign in again.",
   "reports.community.error_rejected": "The submission was declined. Check the benchmark data.",
   "reports.community.error_response": "The receipt was invalid. Check My Space before retrying.",
-  "reports.community.error_network": "No confirmation received. Check your connection and try again."
+  "reports.community.error_network": "No confirmation received. Check your connection and try again.",
+  "reports.empty.running_benchmark_title": "Benchmark in Progress",
+  "reports.empty.running_sweep_title": "Tuning Batch in Progress",
+  "reports.empty.running_desc": "Reports will appear here automatically once the current task finishes.",
+  "reports.empty.view_live_progress": "View Live Progress",
+  "reports.empty.progress_cases": "{done}/{total} cases",
+  "reports.empty.progress_items": "{done}/{total} configs"
 }

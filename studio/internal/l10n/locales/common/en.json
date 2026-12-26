@@ -107,6 +107,7 @@
   "common.drawer.close_title": "Close {title}",
   "common.duration.under_second": "< 1s",
   "common.duration.seconds": "{seconds}s",
+  "common.duration.minutes": "{minutes}m",
   "common.duration.minutes_seconds": "{minutes}m {seconds}s",
   "common.duration.hours_minutes": "{hours}h {minutes}m",
   "common.elapsed.running": "Elapsed {duration}",
@@ -341,5 +342,13 @@
   "common.task_pill.kind.sweep": "Tuning",
   "common.task_pill.kind.download": "Download",
   "common.task_pill.kind.default": "Active Task",
-  "common.task_pill.open_hint": "Click to view active task"
+  "common.task_pill.open_hint": "Click to view active task",
+  "common.task_pill.short.benchmark": "Benchmarking",
+  "common.task_pill.short.sweep": "Tuning",
+  "common.task_pill.short.download": "Downloading",
+  "common.task_pill.eta_short": "~{duration}",
+  "common.task_pill.eta_left": "~{duration} left",
+  "common.task_pill.sweep_occupied": "A tuning batch is running ({progress}).",
+  "common.task_pill.sweep_occupied_eta": "A tuning batch is running ({progress} · ~{duration} left).",
+  "common.task_pill.view_active_tuning": "View Active Tuning"
 }

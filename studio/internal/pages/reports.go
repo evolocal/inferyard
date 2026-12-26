@@ -69,12 +69,54 @@ func rptSplit(key string, compact bool, count int, render func(int)) {
 	rptWhen(key != "", func() { el.Key(key) })
 	el.Children(func() { rptN(count, func(i int) { rptWhen(i > 0, func() { div() }); render(i) }) })
 }
+func (v *viewState) reportsListTabView() {
+	if v.reportsError == nil && v.loaded && !v.hydrating && len(v.reportSummaries()) == 0 {
+		if snap, ok := v.globalActiveTaskSnapshot(false); ok {
+			v.renderReportsLiveEmptyState(snap)
+			return
+		}
+	}
+	v.reportsTableView()
+}
+func (v *viewState) renderReportsLiveEmptyState(snap activeTaskSnapshot) {
+	t := design.TokensOf()
+	g, c := t.Space.Rel, t.Color
+	_, _, dotPattern := globalTaskKindMeta(snap.kind)
+	badgeTitle := tr(pick(snap.kind == "sweep", "reports.empty.running_sweep_title", "reports.empty.running_benchmark_title"))
+	centeredCanvas(layoutMaxFocusedDualEmpty, func() {
+		card := design.ApplyMaterial(rptCol("reports-live-empty-state", s.Gap(g.Group), s.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
+		card.Children(func() {
+			hWrapCenter(g.Tight, func() {
+				centeredSlot(16, 16, func() { design.DotLoader(dotPattern, 14, c.AccentFg, "") })
+				inlineBadge(badgeTitle, design.StateActive, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true})
+				ui.Spacer()
+				rptWhen(snap.etaLeft != "", func() { capTxt(snap.etaLeft, c.AccentFg, s.FontWeight(600), s.FontFeatures("tnum")) })
+			}).Style(rptFill)
+			heading(snap.title, 2).Style(rptM0)
+			secondaryCaption(tr("reports.empty.running_desc")).Style(s.Pretty(true))
+			cardInsetWell(ui.Column().Style(rptFill, s.Gap(g.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(func() {
+				hWrapCenter(g.Tight, func() {
+					bodyTxt(cmp.Or(snap.richProgress, snap.pillDetail), c.FgPrimary, s.FontWeight(600), s.FontFeatures("tnum"))
+					ui.Spacer()
+					rptWhen(snap.etaLeft != "", func() { secondaryCaption(snap.etaLeft).Style(s.FontFeatures("tnum")) })
+				}).Style(rptFill)
+				progressBar(float64(snap.fraction), snap.title).Style(s.Height(6))
+			})
+			hWrapCenter(g.Tight, func() {
+				trailingIconButton(design.ButtonPrimary, tr("reports.empty.view_live_progress"), remixicon.ArrowRight).Key("reports-empty-view-progress").OnClick(v.withNotify(snap.onClick))
+				rptWhen(len(v.sweeps) > 0, func() {
+					outlineButton(tr("reports.action.view_batches")).OnClick(v.withNotify(func() { v.reportsTab = reportsTabSweeps }))
+				})
+			})
+		})
+	})
+}
 func (v *viewState) reportsView() {
 	switch {
 	case v.nodes.compareOpen:
-		v.reportCompareView()
+		layoutDataCanvas(v.reportCompareView)
 	case v.agentBench != nil && v.agentBench.opened != nil:
-		v.agentBenchResultView()
+		layoutDataCanvas(v.agentBenchResultView)
 	case v.openedReport != nil:
 		v.reportView()
 	default:
@@ -88,9 +130,11 @@ func (v *viewState) reportsView() {
 			Surface:     emptyCard,
 			Action:      rptFn(canNewAgent, func() { rptClick(primaryButton(tr("agent_bench.action.new")), v.openNewAgentBench) }),
 		}
-		tabs := [3]func(){v.reportsTableView, pick(v.agentBench == nil || len(v.agentBench.history) == 0, func() { emptyGuideCard(opt) }, v.agentBenchHistoryView), v.sweepsReportsTabView}
+		tabs := [3]func(){v.reportsListTabView, pick(v.agentBench == nil || len(v.agentBench.history) == 0, func() { emptyGuideCard(opt) }, v.agentBenchHistoryView), v.sweepsReportsTabView}
 		t0, t1, t2 := tr("reports.tab.reports"), tr("common.agent_interaction"), tr("sweep.tab")
-		vStack(gap, rptDo(func() { v.pageUnderlineTabs(&v.reportsTab, t0, t1, t2) }, func() { design.TabPanel("reports", v.reportsTab, gap, tabs[v.reportsTab]) })).Key("reports-tabs")
+		layoutDataCanvas(func() {
+			vStack(gap, rptDo(func() { v.pageUnderlineTabs(&v.reportsTab, t0, t1, t2) }, func() { design.TabPanel("reports", v.reportsTab, gap, tabs[v.reportsTab]) })).Key("reports-tabs")
+		})
 		v.reportSourcesDialog()
 		v.reportComparePicker()
 	}
@@ -360,30 +404,36 @@ func (v *viewState) reportSourcesDialog() {
 			}
 			rptWhen(len(runs) > 0, func() {
 				itemRad, srch, lAria := design.ConcentricRadius(t.Radius.Inset, g.Atomic), cmp.Or(pageWindowState("report-sources-search", func() selectSearchState { return selectSearchState{} }), &selectSearchState{}), trd("sources_list_aria")
-				_ = bindSignal(&srch.query, true)
+				querySig := bindSignal(&srch.query, false)
 				selAll, clrAll, allDis := func() {
+					curQ := querySig.Peek()
+					srch.query = curQ
 					for _, r := range runs {
 						p, m := srcTM(r)
-						rptWhen(ch.Len() < 100 && selectQueryMatches(srch.query, p, m), func() { ch.Add(r.Path) })
+						rptWhen(ch.Len() < 100 && selectQueryMatches(curQ, p, m), func() { ch.Add(r.Path) })
 					}
 					notifyActiveView()
 				}, func() { ch.Clear(); notifyActiveView() }, ch.Len() >= min(len(runs), 100)
 				listBody := func() {
-					matched := 0
-					for _, r := range runs {
-						primary, meta := srcTM(r)
-						if !selectQueryMatches(srch.query, primary, meta) {
-							continue
+					ui.Dynamic(func() {
+						curQ := querySig.Get()
+						srch.query = curQ
+						matched := 0
+						for _, r := range runs {
+							primary, meta := srcTM(r)
+							if !selectQueryMatches(curQ, primary, meta) {
+								continue
+							}
+							matched++
+							path, checked, cbH := r.Path, ch.Has(r.Path), false
+							setC, sig := func(on bool) { pick(on, ch.Add, ch.Remove)(path) }, ui.NewSignal(checked)
+							watchChanges(sig.Get, func(on, _ bool) { rptWhen(on != ch.Has(path), func() { cbH = true; setC(on); notifyActiveView() }) })
+							row := rptCol(path, s.Gap(g.Atomic), s.Padding(in.NestedY, in.NestedX), s.Radius(itemRad), pick(checked, s.Background(c.AccentSelection), s.Hover(s.Background(c.SurfaceHover)))).Children(func() { design.Checkbox(sig, primary).Disabled(v.busy); captionNum(meta).Style(rptM0) })
+							onR := func() { rptWhen(!cbH, func() { setC(!ch.Has(path)); notifyActiveView() }); cbH = false }
+							rptWhen(!v.busy, func() { row.OnClick(onR) })
 						}
-						matched++
-						path, checked, cbH := r.Path, ch.Has(r.Path), false
-						setC, sig := func(on bool) { pick(on, ch.Add, ch.Remove)(path) }, ui.NewSignal(checked)
-						watchChanges(sig.Get, func(on, _ bool) { rptWhen(on != ch.Has(path), func() { cbH = true; setC(on); notifyActiveView() }) })
-						row := rptCol(path, s.Gap(g.Atomic), s.Padding(in.NestedY, in.NestedX), s.Radius(itemRad), pick(checked, s.Background(c.AccentSelection), s.Hover(s.Background(c.SurfaceHover)))).Children(func() { design.Checkbox(sig, primary).Disabled(v.busy); captionNum(meta).Style(rptM0) })
-						onR := func() { rptWhen(!cbH, func() { setC(!ch.Has(path)); notifyActiveView() }); cbH = false }
-						rptWhen(!v.busy, func() { row.OnClick(onR) })
-					}
-					rptWhen(matched == 0, func() { studioSelectNoMatch(srch.query, len(runs)) })
+						rptWhen(matched == 0, func() { studioSelectNoMatch(curQ, len(runs)) })
+					})
 				}
 				padS, qPtr, nR, em := s.Padding(in.NestedY, max(in.NestedX, scrollbarGutter)), &srch.query, len(runs), ch.Len() == 0
 				tb := func() { multiSelectFilterToolbar("report-sources-bar", lAria, qPtr, nR, allDis, em, selAll, clrAll) }
