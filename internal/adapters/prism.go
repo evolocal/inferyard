@@ -218,7 +218,7 @@ func (a *PrismAdapter) Generate(
 }
 
 func CheckGPUOffload(backend string, gpuLayers *string) error {
-	if backend == "cuda" || backend == "metal" {
+	if backend == "cuda" || backend == "metal" || backend == "hip" || backend == "rocm" {
 		if gpuLayers == nil {
 			return &evidence.PreflightError{Code: backend + "_offload_not_requested"}
 		}

@@ -3,6 +3,7 @@ package community
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -170,5 +171,209 @@ func TestSpaceAPIsAndTokenRefreshRetry(t *testing.T) {
 	}
 	if err := DeleteMyFeedbackTicket(context.Background(), "uid-1", 42, srv.Client()); err != nil {
 		t.Fatalf("DeleteMyFeedbackTicket: %v", err)
+	}
+}
+
+func TestFetchPublicBenchmarksEdgePrimaryETagAndFallbacks(t *testing.T) {
+	resetPublicBenchmarksEdgeCache()
+	t.Cleanup(resetPublicBenchmarksEdgeCache)
+
+	t.Run("edge_primary_with_etag_304", func(t *testing.T) {
+		var edgeCalls, restCalls atomic.Int32
+		var seenAccept, seenIfNoneMatch string
+		const wantETag = `"sha256-test-etag"`
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/functions/v1/public-benchmarks":
+				n := edgeCalls.Add(1)
+				seenAccept = r.Header.Get("Accept")
+				if n == 2 {
+					seenIfNoneMatch = r.Header.Get("If-None-Match")
+					w.Header().Set("ETag", wantETag)
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("ETag", wantETag)
+				_, _ = w.Write([]byte(`{"aggregates":[{"artifact_id":"edge-model","hardware_class":"apple-m4","engine":"llama-cpp","backend":"metal","suite":"zh-core","bundle_version":"3.1.0","scorer_version":"phase2.v3","reasoning_mode":"on","speed_metric":"decode_tps","median_tps":88.5,"sample_count":5,"contributor_count":3,"updated_at":"2026-12-10T00:00:00Z"}],"submissions":[{"id":99,"artifact_id":"edge-model","engine":"llama-cpp","backend":"metal","suite":"zh-core","bundle_version":"3.1.0","scorer_version":"phase2.v3","reasoning_mode":"on","speed_metric":"decode_tps","speed_tps":88.5,"hardware_label":"Apple M4","hardware_class":"apple-m4","visibility":"public","submitter_login":"alice","verified_at":"2026-12-10T00:00:00Z","created_at":"2026-12-10T00:00:00Z"}],"aggregateTotal":1,"submissionTotal":1}`))
+			default:
+				restCalls.Add(1)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+
+		first, err := FetchPublicBenchmarks(context.Background(), srv.Client())
+		if err != nil {
+			t.Fatalf("first FetchPublicBenchmarks: %v", err)
+		}
+		if len(first.Aggregates) != 1 || first.Aggregates[0].ArtifactID != "edge-model" || first.AggregateTotal != 1 || len(first.Submissions) != 1 || first.SubmissionTotal != 1 {
+			t.Fatalf("unexpected edge result: %+v", first)
+		}
+		if seenAccept != "application/json" || restCalls.Load() != 0 {
+			t.Fatalf("expected Accept=application/json and zero PostgREST calls, got accept=%q restCalls=%d", seenAccept, restCalls.Load())
+		}
+		if cached := LoadCachedPublicBenchmarksAggregates(); len(cached) != 1 || cached[0].ArtifactID != "edge-model" {
+			t.Fatalf("expected disk aggregate cache updated from edge, got %+v", cached)
+		}
+
+		second, err := FetchPublicBenchmarks(context.Background(), srv.Client())
+		if err != nil {
+			t.Fatalf("second FetchPublicBenchmarks (304): %v", err)
+		}
+		if seenIfNoneMatch != wantETag || len(second.Aggregates) != 1 || second.Aggregates[0].ArtifactID != "edge-model" || restCalls.Load() != 0 {
+			t.Fatalf("unexpected 304 behavior: ifNoneMatch=%q res=%+v restCalls=%d", seenIfNoneMatch, second, restCalls.Load())
+		}
+	})
+
+	for _, tc := range []struct {
+		name       string
+		edgeStatus int
+	}{
+		{"fallback_on_404", http.StatusNotFound},
+		{"fallback_on_502", http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetPublicBenchmarksEdgeCache()
+			var seenOrder string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/functions/v1/public-benchmarks":
+					w.WriteHeader(tc.edgeStatus)
+				case "/rest/v1/public_community_aggregates":
+					seenOrder = r.URL.Query().Get("order")
+					w.Header().Set("Content-Range", "0-0/1")
+					_, _ = w.Write([]byte(`[{"artifact_id":"rest-model","hardware_class":"apple-m4","engine":"llama-cpp","backend":"metal","suite":"zh-core","bundle_version":"3.1.0","scorer_version":"phase2.v3","reasoning_mode":"on","speed_metric":"decode_tps","median_tps":55.0,"sample_count":2,"contributor_count":2,"updated_at":"2026-12-10T00:00:00Z"}]`))
+				case "/rest/v1/public_benchmark_submissions":
+					w.Header().Set("Content-Range", "0-0/0")
+					_, _ = w.Write([]byte(`[]`))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
+			t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_testkey12345678")
+			t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+
+			res, err := FetchPublicBenchmarks(context.Background(), srv.Client())
+			if err != nil {
+				t.Fatalf("FetchPublicBenchmarks(%s): %v", tc.name, err)
+			}
+			wantOrder := "sample_count.desc,artifact_id.asc,hardware_class.asc,engine.asc,backend.asc,suite.asc,bundle_version.asc,scorer_version.asc,reasoning_mode.asc,speed_metric.asc,agent_id.asc"
+			if seenOrder != wantOrder {
+				t.Fatalf("PostgREST order = %q, want %q", seenOrder, wantOrder)
+			}
+			if len(res.Aggregates) != 1 || res.Aggregates[0].ArtifactID != "rest-model" {
+				t.Fatalf("unexpected fallback result: %+v", res)
+			}
+		})
+	}
+
+	t.Run("fallback_on_network_error", func(t *testing.T) {
+		resetPublicBenchmarksEdgeCache()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/rest/v1/public_community_aggregates":
+				w.Header().Set("Content-Range", "0-0/1")
+				_, _ = w.Write([]byte(`[{"artifact_id":"net-fallback-model","hardware_class":"apple-m4","engine":"llama-cpp","backend":"metal","suite":"zh-core","bundle_version":"3.1.0","scorer_version":"phase2.v3","reasoning_mode":"on","speed_metric":"decode_tps","median_tps":60.0,"sample_count":1,"contributor_count":1,"updated_at":"2026-12-10T00:00:00Z"}]`))
+			case "/rest/v1/public_benchmark_submissions":
+				w.Header().Set("Content-Range", "0-0/0")
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
+		t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_testkey12345678")
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+
+		baseTransport := srv.Client().Transport
+		client := &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/functions/v1/public-benchmarks" {
+					return nil, errors.New("edge network unreachable")
+				}
+				return baseTransport.RoundTrip(req)
+			}),
+		}
+
+		res, err := FetchPublicBenchmarks(context.Background(), client)
+		if err != nil || len(res.Aggregates) != 1 || res.Aggregates[0].ArtifactID != "net-fallback-model" {
+			t.Fatalf("FetchPublicBenchmarks(network error) = (%+v, %v)", res, err)
+		}
+	})
+
+	t.Run("legacy_view_fallback_drops_agent_id_order", func(t *testing.T) {
+		resetPublicBenchmarksEdgeCache()
+		t.Cleanup(resetPublicBenchmarksEdgeCache)
+		var aggOrders []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/functions/v1/public-benchmarks":
+				http.NotFound(w, r)
+			case "/rest/v1/public_community_aggregates":
+				q := r.URL.Query()
+				aggOrders = append(aggOrders, q.Get("order"))
+				if strings.Contains(q.Get("select"), "agent_id") || strings.Contains(q.Get("order"), "agent_id") {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"code":"42703","message":"column agent_id does not exist"}`))
+					return
+				}
+				w.Header().Set("Content-Range", "0-0/1")
+				_, _ = w.Write([]byte(`[{"artifact_id":"legacy-view-model"}]`))
+			case "/rest/v1/public_benchmark_submissions":
+				w.Header().Set("Content-Range", "*/0")
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
+		t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_testkey12345678")
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+
+		res, err := FetchPublicBenchmarks(context.Background(), srv.Client())
+		if err != nil || len(res.Aggregates) != 1 || res.Aggregates[0].ArtifactID != "legacy-view-model" {
+			t.Fatalf("FetchPublicBenchmarks(legacy view) = (%+v, %v)", res, err)
+		}
+		if len(aggOrders) < 2 || !strings.Contains(aggOrders[0], "agent_id.asc") || strings.Contains(aggOrders[len(aggOrders)-1], "agent_id") {
+			t.Fatalf("unexpected aggregate orders across fallback: %v", aggOrders)
+		}
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestSupabaseHeadersOmitAuthorizationForNewAPIKeys(t *testing.T) {
+	for _, key := range []string{"sb_publishable_MejSflK2ir3KutLfGXVn1g_JW5yUgsy", "sb_secret_1234567890abcdef"} {
+		t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", key)
+		anon := supabaseHeaders("", "", nil)
+		if anon["apikey"] != key {
+			t.Fatalf("apikey = %q, want %q", anon["apikey"], key)
+		}
+		if _, hasAuth := anon["Authorization"]; hasAuth {
+			t.Fatalf("anonymous headers for %q must omit Authorization, got %+v", key, anon)
+		}
+		authed := supabaseHeaders("user-jwt-token", "", nil)
+		if authed["Authorization"] != "Bearer user-jwt-token" {
+			t.Fatalf("authed headers for %q missing user bearer token: %+v", key, authed)
+		}
+	}
+
+	t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "legacy-anon-jwt")
+	legacy := supabaseHeaders("", "", nil)
+	if legacy["Authorization"] != "Bearer legacy-anon-jwt" {
+		t.Fatalf("legacy key should retain Authorization header, got %+v", legacy)
 	}
 }

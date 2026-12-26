@@ -10,10 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/fileio"
 )
 
-const MinMLXVLMVersion = "0.8.4"
+const MinMLXVLMVersion = engine.MinMLXVLMVersion
 
 var mlxLMModelRemapping = map[string]string{
 	"mistral":           "llama",

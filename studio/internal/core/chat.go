@@ -233,7 +233,7 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 	}
 	payload := map[string]any{"model": strings.TrimSpace(req.Model), "messages": msgs, "stream": true, "stream_options": map[string]any{"include_usage": true}, "temperature": p.Temperature, "top_p": p.TopP, "max_tokens": p.MaxTokens}
 	if inferyard.UsesReasoningEffort(req.EngineFamily) {
-		payload["reasoning_effort"] = pickStr(!p.ThinkingMode, "none", pickStr(strings.Contains(strings.ToLower(req.Model), "qwen4-35b-a3b"), "high", "medium"))
+		payload["reasoning_effort"] = pickStr(!p.ThinkingMode, "none", "medium")
 	} else {
 		payload["chat_template_kwargs"] = map[string]any{"enable_thinking": p.ThinkingMode}
 	}

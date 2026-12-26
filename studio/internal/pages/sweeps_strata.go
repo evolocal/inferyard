@@ -210,7 +210,7 @@ func (v *viewState) strataTuneStartBlockReason(eng, mod string) string {
 		return st.planErr
 	}
 	if st.plan == nil || !st.plan.Supported {
-		return cmp.Or(swpMap(st.plan, func(p *tuning.StrataTunePlan) string { return p.UnsupportedReason }), l10n.TR("sweep.strata.plan.ineligible"))
+		return cmp.Or(swpMap(st.plan, localizedAutoTuneUnsupportedReason), l10n.TR("sweep.strata.plan.ineligible"))
 	}
 	return ""
 }
@@ -480,7 +480,7 @@ func (v *viewState) renderStrataAutoTunePanel(eng, mod string) {
 
 func (v *viewState) renderStrataAutoTunePlanPreview(eng, mod string) {
 	st := v.strataTuneState()
-	t, clr, in, rel := swpTok()
+	_, clr, in, rel := swpTok()
 	engDisplay := autoTuneEngineDisplayName(v.serviceParamsEngineFamily(eng))
 	m, ok := v.findModelAsset(mod)
 	if eng == "" || mod == "" || !ok || !m.Available || !v.compatibleModel(m) {
@@ -512,7 +512,7 @@ func (v *viewState) renderStrataAutoTunePlanPreview(eng, mod string) {
 	if !plan.Supported {
 		noticeBanner(noticeBannerOptions{
 			Key: "strata-plan-ineligible", Kind: swpSI, Size: bannerCompact, NoTransition: true,
-			Title: tr("sweep.strata.plan.ineligible"), Message: plan.UnsupportedReason,
+			Title: tr("sweep.strata.plan.ineligible"), Message: localizedAutoTuneUnsupportedReason(plan),
 		})
 		return
 	}
@@ -532,7 +532,7 @@ func (v *viewState) renderStrataAutoTunePlanPreview(eng, mod string) {
 		if len(plan.Try) > 0 {
 			hWrap(rel.Atomic, func() {
 				for _, arm := range plan.Try {
-					lbl := cmp.Or(arm.Description, arm.Name, arm.Knob)
+					lbl := localizedAutoTuneArmLabel(arm)
 					if lbl == "" {
 						continue
 					}
@@ -551,11 +551,7 @@ func (v *viewState) renderStrataAutoTunePlanPreview(eng, mod string) {
 			design.FoldKeyed("strata-plan-skipped", trf("sweep.strata.plan.skipped", "count", len(plan.Skipped)), func() {
 				vStack(rel.Atomic, func() {
 					for _, sk := range plan.Skipped {
-						line := cmp.Or(sk.Name, "—")
-						if sk.Reason != "" {
-							line += ": " + sk.Reason
-						}
-						swpTxt(line, t.Type.Caption, 400, clr.FgSecondary, false)
+						renderAutoTuneSkippedRow(sk)
 					}
 				}).Style(s.PaddingTop(in.ControlY))
 			})

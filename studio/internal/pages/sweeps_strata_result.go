@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"cmp"
 	"maps"
 	"math"
 	"sort"
@@ -169,7 +168,7 @@ func (v *viewState) renderStrataAutoTuneProgressCard(job *core.StrataAutoTuneJob
 			}
 			outlineButton(tr("sweep.strata.action.cancel")).Key("strata-autotune-cancel").Disabled(st.cancelling).OnClick(v.withNotify(func() { v.cancelStrataAutoTune(job.ID) }))
 		})
-		detail := cmp.Or(job.Progress.Message, job.Progress.CurrentArm, job.Progress.Phase)
+		detail := localizedAutoTuneProgressDetail(job.Progress)
 		var etaText string
 		if !isBench {
 			if job.Progress.ETASeconds > 0 {
@@ -258,7 +257,7 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 		})
 		return
 	case job.Result != nil && (!job.Result.Supported || job.Result.Outcome == "unsupported"):
-		noticeBanner(noticeBannerOptions{Key: "strata-res-unsupported", Kind: swpSI, Size: bannerCompact, NoTransition: true, Title: tr("sweep.strata.result.unsupported"), Message: job.Result.Message})
+		noticeBanner(noticeBannerOptions{Key: "strata-res-unsupported", Kind: swpSI, Size: bannerCompact, NoTransition: true, Title: tr("sweep.strata.result.unsupported"), Message: localizedAutoTuneUnsupportedCodeReason(job.Result.ErrorCode, job.Result.Message)})
 		return
 	case job.Result == nil:
 		return

@@ -42,6 +42,7 @@ class _TokenInputLike(Protocol):
     input_ids: list[int] | list[list[int]]
     def tolist(self) -> list[int] | list[list[int]]: ...
 
+MAX_TOKENS = 524288
 _AUTO_MAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$")
 _TOKENIZER_CONFIG_FILES = ("tokenizer_config.json", "processor_config.json", "preprocessor_config.json", "video_preprocessor_config.json")
 _KNOWN_VLM_MODEL_TYPES = frozenset({"florence2", "idefics2", "idefics3", "internvl_chat", "llava", "llava_next", "mllama", "molmo", "paligemma", "pixtral", "qwen2_5_vl", "qwen2_vl", "qwen3_vl", "qwen3_vl_moe", "qwen4_moe", "smolvlm"})
@@ -251,7 +252,7 @@ def _detect_thinking_tags(tokenizer: _TokenizerLike, processor: _TokenizerLike |
 class MLXBackend:
     synthetic = False
     def __init__(self, model_path: str | Path, max_model_len: int | None = None, *, kv_bits: int | None = None, kv_group_size: int | None = None, quantized_kv_start: int | None = None, prefill_step_size: int | None = None, max_kv_size: int | None = None) -> None:
-        if max_model_len is not None and (type(max_model_len) is not int or not 1 <= max_model_len <= 32768):
+        if max_model_len is not None and (type(max_model_len) is not int or not 1 <= max_model_len <= MAX_TOKENS):
             raise ValueError("invalid_max_model_len")
         self.max_model_len = max_model_len
         self.configured_tuning = validate_tuning(kv_bits=kv_bits, kv_group_size=kv_group_size, quantized_kv_start=quantized_kv_start, prefill_step_size=prefill_step_size, max_kv_size=max_kv_size)
@@ -328,7 +329,7 @@ class MLXBackend:
             except TypeError:
                 raw = self.tokenizer.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True)
         tokens = _normalize_tokens(raw)
-        if type(tokens) is not list or not 1 <= len(tokens) <= 32768:
+        if type(tokens) is not list or not 1 <= len(tokens) <= MAX_TOKENS:
             raise ValueError("prompt_tokens_out_of_bounds")
         if self.max_model_len is not None and len(tokens) + max_tokens > self.max_model_len:
             raise ValueError("context_length_exceeded")

@@ -268,6 +268,23 @@ func TestLabAndLocalProtocolsAndMLXArgs(t *testing.T) {
 	if _, err := RequestBodyForAdapter(localCfg, "hello", true); err != nil {
 		t.Fatalf("RequestBodyForAdapter: %v", err)
 	}
+	for _, tc := range []struct {
+		served, path, mode, want string
+	}{
+		{"Qwen4-35B-A3B", "/models/qwen4-35b-a3b.gguf", "on", "medium"},
+		{"Qwen3-8B", "/models/qwen3-8b.gguf", "on", "medium"},
+		{"Qwen4-35B-A3B", "/models/qwen4-35b-a3b.gguf", "off", "none"},
+	} {
+		reCfg := map[string]any{
+			"engine":     map[string]any{"adapter": LocalAdapter, "family": "splash", "served_model": tc.served},
+			"model":      map[string]any{"display_name": tc.served, "local_path": tc.path},
+			"generation": map[string]any{"temperature": 0.0, "max_tokens": int64(64), "reasoning_mode": tc.mode},
+		}
+		gotBody, err := RequestBodyForAdapter(reCfg, "hello", true)
+		if err != nil || gotBody["reasoning_effort"] != tc.want {
+			t.Fatalf("RequestBodyForAdapter(%s/%s) = (%v, %v), want reasoning_effort=%q", tc.served, tc.mode, gotBody, err, tc.want)
+		}
+	}
 
 	if err := ValidateFormalMLXExtraArgs([]string{"--kv-bits", "8", "--kv-group-size=64", "--prefill-step-size", "2048"}); err != nil {
 		t.Fatalf("valid MLX args rejected: %v", err)

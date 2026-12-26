@@ -106,3 +106,37 @@ func TestMemoryCheckMacOSAndWindowsProjections(t *testing.T) {
 		t.Fatal("expected ValidateMemoryCheckResult to reject unexpected key")
 	}
 }
+
+func TestMemoryCheckProtectedListsExcludeInternalPersonalTools(t *testing.T) {
+	for _, removedApp := range []string{"lody", "clash verge", "uuremote", "magpie", "kimi", "kimicu", "grok bot"} {
+		row := &memRawRow{PID: 100, UID: intPtr(501), Bundle: &memBundleInfo{Key: removedApp, Name: removedApp}}
+		if reason := memMacOSProtectedReason(row, 501); reason != "" {
+			t.Errorf("macOS app %q should not be protected, got %q", removedApp, reason)
+		}
+	}
+	for _, removedExe := range []string{"/Users/dev/.lody/bin/worker", "/usr/local/bin/lody"} {
+		row := &memRawRow{PID: 101, UID: intPtr(501), Executable: strPtr(removedExe)}
+		if reason := memMacOSProtectedReason(row, 501); reason != "" {
+			t.Errorf("macOS exe %q should not be protected, got %q", removedExe, reason)
+		}
+	}
+
+	snap := &memSnapshot{CallerOwner: strPtr("S-1"), CallerSession: intPtr(1), SystemRoot: strPtr(`C:\Windows`)}
+	for _, removedWin := range []string{"lody.exe", "dimagent.exe", "uuremote.exe", "kimi.exe", "kimicu.exe", "grokbot.exe"} {
+		row := &memRawRow{PID: 200, Owner: strPtr("S-1"), Session: intPtr(1), Name: removedWin, Executable: strPtr(`C:\Apps\` + removedWin)}
+		if reason := memWinProtectedReason(row, snap); reason != "" {
+			t.Errorf("Windows proc %q should not be protected, got %q", removedWin, reason)
+		}
+	}
+	dotLodyRow := &memRawRow{PID: 201, Owner: strPtr("S-1"), Session: intPtr(1), Name: "worker.exe", Executable: strPtr(`C:\Users\dev\.lody\worker.exe`)}
+	if reason := memWinProtectedReason(dotLodyRow, snap); reason != "" {
+		t.Errorf("Windows .lody path should not be protected, got %q", reason)
+	}
+
+	if memMacOSProtectedReason(&memRawRow{PID: 300, UID: intPtr(501), Executable: strPtr("/usr/local/bin/llama-server")}, 501) == "" {
+		t.Error("expected llama-server to remain protected on macOS")
+	}
+	if memWinProtectedReason(&memRawRow{PID: 301, Owner: strPtr("S-1"), Session: intPtr(1), Name: "code.exe", Executable: strPtr(`C:\Apps\code.exe`)}, snap) == "" {
+		t.Error("expected code.exe to remain protected on Windows")
+	}
+}

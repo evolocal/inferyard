@@ -38,10 +38,10 @@ var (
 	memBaseLimitations       = []string{"rss_sum_is_not_releasable_memory", "application_membership_may_be_incomplete", "embedded_or_unrecognized_agents_cannot_be_identified", "review_requires_user_check_of_work_tasks_and_connections", "snapshot_is_not_atomic_or_authorization_to_close"}
 	memWindowsLimitations    = []string{"private_commit_is_not_resident_or_reclaimable_memory", "executable_groups_do_not_prove_application_ownership", "windows_unknown_groups_never_recommend_termination"}
 	memMacOSSystemPrefixes   = []string{"/System/", "/usr/bin/", "/usr/sbin/", "/usr/libexec/", "/sbin/", "/bin/"}
-	memProtectedApps         = stringSet("lody", "cursor", "visual studio code", "terminal", "iterm", "iterm2", "warp", "lm studio", "omlx", "raycast", "clash verge", "uuremote", "rustdesk", "anydesk", "teamviewer", "magpie", "kimi", "kimicu", "grok bot")
-	memProtectedBinaries     = stringSet("codex", "claude", "lody", "llama-server", "ollama", "omlx", "sshd", "ssh", "mosh")
-	memWindowsProtectedParts = stringSet(".lody", ".codex", ".claude", "windows defender", "windows defender advanced threat protection")
-	memWindowsProtectedNames = stringSet("system", "registry", "secure system", "memory compression", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "svchost.exe", "lsass.exe", "lsaiso.exe", "msmpeng.exe", "nissrv.exe", "mssense.exe", "securityhealthservice.exe", "securityhealthsystray.exe", "sgrmbroker.exe", "senseir.exe", "sensece.exe", "codex.exe", "claude.exe", "lody.exe", "cursor.exe", "code.exe", "dimagent.exe", "kimi.exe", "kimicu.exe", "grokbot.exe", "llama-server.exe", "ollama.exe", "lm studio.exe", "ssh.exe", "sshd.exe", "mosh.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "windowsterminal.exe", "conhost.exe", "openconsole.exe", "rustdesk.exe", "anydesk.exe", "teamviewer.exe", "uuremote.exe")
+	memProtectedApps         = stringSet("cursor", "visual studio code", "terminal", "iterm", "iterm2", "warp", "lm studio", "omlx", "raycast", "rustdesk", "anydesk", "teamviewer")
+	memProtectedBinaries     = stringSet("codex", "claude", "llama-server", "ollama", "omlx", "sshd", "ssh", "mosh")
+	memWindowsProtectedParts = stringSet(".codex", ".claude", "windows defender", "windows defender advanced threat protection")
+	memWindowsProtectedNames = stringSet("system", "registry", "secure system", "memory compression", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "svchost.exe", "lsass.exe", "lsaiso.exe", "msmpeng.exe", "nissrv.exe", "mssense.exe", "securityhealthservice.exe", "securityhealthsystray.exe", "sgrmbroker.exe", "senseir.exe", "sensece.exe", "codex.exe", "claude.exe", "cursor.exe", "code.exe", "llama-server.exe", "ollama.exe", "lm studio.exe", "ssh.exe", "sshd.exe", "mosh.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "windowsterminal.exe", "conhost.exe", "openconsole.exe", "rustdesk.exe", "anydesk.exe", "teamviewer.exe")
 	memRequiredFields        = stringSet("schema_version", "kind", "platform", "captured_at", "collection_ns", "memory_total", "memory_available", "coverage", "budget", "protected_requests", "processes", "groups", "limitations")
 )
 
@@ -452,7 +452,7 @@ func memMacOSProtectedReason(row *memRawRow, uid int) string {
 		if slices.ContainsFunc(memMacOSSystemPrefixes, func(p string) bool { return strings.HasPrefix(norm, p) }) {
 			return "system_process"
 		}
-		if slices.Contains(parts, ".lody") || (len(parts) > 0 && memProtectedBinaries[strings.ToLower(parts[len(parts)-1])]) {
+		if len(parts) > 0 && memProtectedBinaries[strings.ToLower(parts[len(parts)-1])] {
 			return "agent_or_service"
 		}
 	}

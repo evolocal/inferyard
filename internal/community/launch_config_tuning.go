@@ -15,6 +15,7 @@ import (
 	"inferyard/internal/config"
 	"inferyard/internal/engine"
 	"inferyard/internal/preparation"
+	"inferyard/internal/redaction"
 	"inferyard/internal/supervisor/proctree"
 )
 
@@ -58,8 +59,9 @@ func isSecretLaunchKey(key string) bool {
 	if up == "" || launchBlockedLoaderEnv[up] || strings.HasPrefix(up, "DYLD_") {
 		return true
 	}
+	sanitized := strings.ReplaceAll(up, "TOKENIZER", "")
 	for _, w := range launchSecretWords {
-		if strings.Contains(up, w) {
+		if strings.Contains(sanitized, w) {
 			return true
 		}
 	}
@@ -73,8 +75,7 @@ func isSafeLaunchEnvPair(k, v string) bool {
 	if v == "" || len(v) > MaxLaunchEnvValLen || hasControlRunes(v) || looksLikeLocalPath(v) {
 		return false
 	}
-	low := strings.ToLower(v)
-	return !strings.HasPrefix(low, "sk-") && !proctree.HasEmbeddedURLCredentials(v)
+	return !redaction.HasCredentialValue(v) && !proctree.HasEmbeddedURLCredentials(v)
 }
 
 func sanitizeLaunchEnv(in map[string]string) map[string]string {
@@ -113,7 +114,7 @@ func sanitizeLaunchReqValue(raw any) (any, bool) {
 		if t == "" || len(t) > MaxLaunchReqParamLen || hasControlRunes(t) || looksLikeLocalPath(t) {
 			return nil, false
 		}
-		if strings.HasPrefix(strings.ToLower(t), "sk-") || proctree.HasEmbeddedURLCredentials(t) {
+		if redaction.HasCredentialValue(t) || proctree.HasEmbeddedURLCredentials(t) {
 			return nil, false
 		}
 		return t, true

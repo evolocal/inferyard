@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -70,15 +69,7 @@ func LocalRequestBody(cfg map[string]any, prompt string, stream bool) map[string
 	if proto, ok := engine.ProtocolOf(family); ok && proto.Reasoning == engine.ReasoningStyleReasoningEffort {
 		if mode, exists := gen["reasoning_mode"]; exists && mode != nil {
 			if mode == "on" {
-				model, _ := asMap(cfg["model"])
-				ident := strings.ToLower(strings.Join([]string{
-					stringVal(eng["served_model"]), stringVal(model["display_name"]), stringVal(model["local_path"]),
-				}, " "))
-				if strings.Contains(ident, "qwen4-35b-a3b") {
-					body["reasoning_effort"] = "high"
-				} else {
-					body["reasoning_effort"] = "medium"
-				}
+				body["reasoning_effort"] = "medium"
 			} else {
 				body["reasoning_effort"] = "none"
 			}

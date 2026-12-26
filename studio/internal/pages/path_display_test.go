@@ -55,7 +55,7 @@ func TestCompactDisplayPath(t *testing.T) {
 		},
 		{
 			name: "home_deep_run_with_uuid_leaf",
-			raw:  home + "/.lody/repos/project-evolocal-lab-48732c2d/worktrees/be731e5d/inferyard-2/.e2e/results/20261226T110353Z-2a702a0acf2d52f7c58e166cdcabefdf",
+			raw:  home + "/workspace/project-alpha/worktrees/wt-001/inferyard/.e2e/results/20261226T110353Z-2a702a0acf2d52f7c58e166cdcabefdf",
 			tail: 2,
 			want: "~/…/results/20261226T110353Z-2a70…abefdf",
 		},
@@ -106,7 +106,7 @@ func TestRenderCompactPathChipDisplaysShortAndCopiesFull(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve home dir: %v", err)
 	}
-	full := filepath.ToSlash(home) + "/.lody/repos/project-evolocal-lab/worktrees/demo/results/run-20261226"
+	full := filepath.ToSlash(home) + "/workspace/project-alpha/worktrees/wt-001/results/run-20261226"
 	copied := ""
 	tt := ui.NewTester(func() {
 		renderCompactPathChip("test-path-chip", "Run Directory", full, 2, func() {

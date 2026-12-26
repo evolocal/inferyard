@@ -292,3 +292,35 @@ func TestInstructionWhitespaceOnlyFailsNonEmptyInV3(t *testing.T) {
 		t.Fatalf("expected nonempty_final_answer=false for whitespace-only answer in v3, got %+v", rules)
 	}
 }
+
+func TestLegacyRescorePreservesRequestedVersionAndSHA(t *testing.T) {
+	rawBundle, err := fs.ReadFile(embedded.BenchmarksFS(), "benchmarks/bundles/zh-smoke.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := NewContext()
+	doc, err := ctx.PrepareBundleBytes(rawBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := mapField(doc, "answer_policy")
+	for _, tc := range []struct {
+		caseID, cat, answer string
+	}{
+		{"smoke-math-01", "math", "135箱"},
+		{"smoke-qa-01", "qa", "三层"},
+	} {
+		for _, ver := range SupportedVersions {
+			res, err := ctx.Score(tc.caseID, tc.answer, policy, ver, "stop")
+			if err != nil {
+				t.Fatalf("Score(%s@%s): %v", tc.caseID, ver, err)
+			}
+			wantID := tc.cat + "." + ver
+			wantSHA := ScorerHash(ver)
+			if res["scorer_version"] != ver || res["scorer_id"] != wantID || res["scorer_sha256"] != wantSHA {
+				t.Fatalf("Score(%s@%s) identity = (%v, %v, %v), want (%s, %s, %s)",
+					tc.caseID, ver, res["scorer_version"], res["scorer_id"], res["scorer_sha256"], ver, wantID, wantSHA)
+			}
+		}
+	}
+}

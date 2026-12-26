@@ -20,8 +20,15 @@ var (
 		"authorization",
 		"api_key",
 		"apikey",
+		"access_key",
+		"private_key",
+		"auth_key",
+		"publishable_key",
 		"credential",
 		"bearer",
+		"cookie",
+		"jwt",
+		"tskey",
 	}
 
 	nonSecretTokenQualifiers = map[string]bool{

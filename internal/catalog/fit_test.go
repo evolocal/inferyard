@@ -64,6 +64,7 @@ func TestEvaluateArtifactFitTiersAndSpecialRules(t *testing.T) {
 			Engine:             "llama-cpp",
 			EstimatedMemBytes:  6 * GiB,
 			MinRAMBytes:        6 * GiB,
+			Platforms:          map[string][]string{"Linux": {"cuda", "cpu"}},
 			RecommendedArgs:    []string{"-ngl", "99"},
 			CPURecommendedArgs: []string{"-t", "8"},
 		}
@@ -74,6 +75,35 @@ func TestEvaluateArtifactFitTiersAndSpecialRules(t *testing.T) {
 		}
 		if args := profileArgsForBackend(prof, fit.Backend); !reflect.DeepEqual(args, []string{"-t", "8"}) {
 			t.Fatalf("cpu args = %v, want [-t 8]", args)
+		}
+	})
+
+	t.Run("amd hip and rocm match default linux and windows gpu platforms", func(t *testing.T) {
+		for _, tc := range []struct {
+			artPlat, sys, backend string
+			explicitPlatforms     map[string][]string
+		}{
+			{"linux/amd64", "Linux", "hip", nil},
+			{"linux/amd64", "Linux", "rocm", nil},
+			{"windows/amd64", "Windows", "hip", nil},
+			{"windows/amd64", "Windows", "rocm", nil},
+			{"any", "Linux", "hip", map[string][]string{"Linux": {"cuda", "rocm", "cpu"}}},
+			{"any", "Windows", "rocm", map[string][]string{"Windows": {"cuda", "hip", "cpu"}}},
+		} {
+			art := RawArtifact{ID: "amd-gpu", Platform: tc.artPlat, DownloadBytes: 4 * GiB}
+			prof := RawProfile{
+				Engine:             "llama-cpp",
+				EstimatedMemBytes:  6 * GiB,
+				MinRAMBytes:        6 * GiB,
+				Platforms:          tc.explicitPlatforms,
+				RecommendedArgs:    []string{"-ngl", "99"},
+				CPURecommendedArgs: []string{"-t", "8"},
+			}
+			hw := HardwareProfile{Platform: tc.sys, Backend: tc.backend, VRAMBytes: 16 * GiB, RAMTotalBytes: 32 * GiB}
+			fit := EvaluateArtifactFit(art, prof, hw)
+			if fit.Level != FitOptimal || fit.Backend != tc.backend || fit.MemCapBytes != 16*GiB || !fit.UsesVRAMBudget() {
+				t.Fatalf("AMD GPU (%+v) unexpectedly degraded or failed: %+v", tc, fit)
+			}
 		}
 	})
 
@@ -102,8 +132,20 @@ func TestEvaluateArtifactFitTiersAndSpecialRules(t *testing.T) {
 			t.Fatalf("mac64 hybrid fit = %+v", fit)
 		}
 		mac32 := HardwareProfile{Platform: "Darwin", Backend: "metal", RAMTotalBytes: 32 * GiB, VRAMBytes: 24 * GiB}
-		if fit := EvaluateArtifactFit(art, prof, mac32); fit.Level != FitIncompatible || fit.ReasonCode != "insufficient_ram" {
-			t.Fatalf("mac32 should be incompatible/insufficient_ram, got %+v", fit)
+		wantNeed44 := int64(float64(prof.PolystrataSizing.MacResidentBytes) / HostMemoryFraction)
+		if fit := EvaluateArtifactFit(art, prof, mac32); fit.Level != FitIncompatible || fit.ReasonCode != "insufficient_ram" || fit.ReasonBytes == nil || *fit.ReasonBytes != wantNeed44 {
+			t.Fatalf("mac32 should be incompatible/insufficient_ram with 0.75 threshold, got %+v", fit)
+		}
+		smallProf := prof
+		smallProf.PolystrataSizing = &PolystrataSizing{MacResidentBytes: 24 * GiB, RAMNeededBytes: 32 * GiB}
+		if fit := EvaluateArtifactFit(art, smallProf, mac32); fit.Level != FitHybrid || fit.ReasonCode != "hybrid_offload" {
+			t.Fatalf("mac32 at exact 0.75 boundary should fit hybrid, got %+v", fit)
+		}
+		overProf := prof
+		overProf.PolystrataSizing = &PolystrataSizing{MacResidentBytes: 25 * GiB, RAMNeededBytes: 32 * GiB}
+		wantNeed25 := int64(float64(overProf.PolystrataSizing.MacResidentBytes) / HostMemoryFraction)
+		if fit := EvaluateArtifactFit(art, overProf, mac32); fit.Level != FitIncompatible || fit.ReasonCode != "insufficient_ram" || fit.ReasonBytes == nil || *fit.ReasonBytes != wantNeed25 {
+			t.Fatalf("mac32 above 0.75 should report need using 0.75, got %+v", fit)
 		}
 		pc := HardwareProfile{Platform: "Windows", Backend: "cuda", RAMTotalBytes: 32 * GiB, VRAMBytes: 12*GiB - 256*1024*1024}
 		if fit := EvaluateArtifactFit(art, prof, pc); fit.Level != FitHybrid || fit.ReasonCode != "hybrid_offload" {

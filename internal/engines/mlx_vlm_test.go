@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"inferyard/internal/engine"
 )
 
 func makeFakeMLXVenv(t *testing.T, lmModels []string, vlmVersion string, vlmModels []string) (venvDir, pyPath string) {
@@ -171,5 +173,18 @@ func TestModelNeedsTiktokenAndResolveMLXPlan(t *testing.T) {
 	planReady := ResolveMLXStandaloneServer(tikModelDir, pyPath)
 	if !planReady.NeedsTiktoken || !planReady.HasVenv || !planReady.HasTiktoken || planReady.Module != "mlx_vlm.server" {
 		t.Fatalf("expected NeedsTiktoken=true HasTiktoken=true after installing tiktoken: %+v", planReady)
+	}
+}
+
+func TestMinMLXVLMVersionMatchesDriverSingleSource(t *testing.T) {
+	upd, ok := engine.UpdateSpecOf("mlx-lm")
+	if !ok {
+		t.Fatal("missing mlx-lm UpdateSpec")
+	}
+	if MinMLXVLMVersion != engine.MinMLXVLMVersion || upd.MinCompanionVersions["mlx-vlm"] != MinMLXVLMVersion {
+		t.Fatalf("MinMLXVLMVersion drift: engines=%q driver=%q companion=%q", MinMLXVLMVersion, engine.MinMLXVLMVersion, upd.MinCompanionVersions["mlx-vlm"])
+	}
+	if !MLXVLMVersionSatisfied("0.8.4") || !MLXVLMVersionSatisfied("0.8.6") || MLXVLMVersionSatisfied("0.8.3") || MLXVLMVersionSatisfied("") {
+		t.Fatalf("MLXVLMVersionSatisfied threshold mismatch for %q", MinMLXVLMVersion)
 	}
 }

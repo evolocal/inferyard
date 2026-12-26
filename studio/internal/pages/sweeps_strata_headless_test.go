@@ -77,13 +77,13 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 		click(t, tt, trf("sweep.strata.plan.skipped", "count", 1))
 		bumpTestTester(tt)
 		settleFrames(tt)
-		requireTexts(t, tt, "kv_q8: requires allow-small-differences")
+		requireTexts(t, tt, "kv_q8", tr("sweep.strata.skip.requires_allow_small_diffs"))
 
 		click(t, tt, trf("sweep.strata.action.start", "engine", "Strata"))
 		bumpTestTester(tt)
 		settleFrames(tt)
 		t3Assert(t, startedReq != nil && startedReq.AutoBenchmark, "expected StartStrataAutoTune with AutoBenchmark=true by default")
-		requireTexts(t, tt, trf("sweep.strata.progress.title", "engine", "Strata"), trf("sweep.strata.progress.step", "step", 1, "total", 4), "measuring baseline")
+		requireTexts(t, tt, trf("sweep.strata.progress.title", "engine", "Strata"), trf("sweep.strata.progress.step", "step", 1, "total", 4), tr("sweep.strata.progress.measuring_baseline"))
 	})
 
 	t.Run("running_progress_shows_eta_best_gain_and_cancel_works", func(t *testing.T) {
@@ -111,7 +111,7 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 			trf("sweep.strata.progress.step", "step", 2, "total", 5),
 			trf("sweep.strata.progress.best_gain", "gain", "+9.4%"),
 			trf("sweep.strata.progress.eta", "minutes", 7),
-			"testing kv_grow",
+			trf("sweep.strata.progress.testing_arm", "arm", "kv_grow"),
 		)
 		click(t, tt, tr("sweep.strata.action.cancel"))
 		bumpTestTester(tt)
@@ -303,7 +303,7 @@ func TestSplashAutoTunePanelToggleAllowLossyAndDrawerHydrationHeadless(t *testin
 			trf("sweep.strata.section.options", "engine", "Splash"),
 			tr("sweep.strata.allow_lossy"),
 			trf("sweep.strata.action.start", "engine", "Splash"),
-			"kv_bf16",
+			tr("sweep.strata.arm.kv_bf16"),
 		)
 		requireNoTexts(t, tt, "+11.0% faster")
 
@@ -312,7 +312,7 @@ func TestSplashAutoTunePanelToggleAllowLossyAndDrawerHydrationHeadless(t *testin
 		settleFrames(tt)
 		t3Assert(t, len(seenAllowLossy) >= 2 && !seenAllowLossy[0] && seenAllowLossy[len(seenAllowLossy)-1],
 			"expected toggling allow_lossy to re-plan with AllowLossy=true, got %v", seenAllowLossy)
-		requireTexts(t, tt, "weights_auto · Lossy")
+		requireTexts(t, tt, tr("sweep.strata.arm.weights_auto")+" · "+tr("sweep.strata.answer.quality"))
 
 		click(t, tt, tr("sweep.autotune.toggle.manual"))
 		bumpTestTester(tt)
@@ -427,7 +427,7 @@ func TestMultiEngineCLITunePanelsAndDrawerHydrationHeadless(t *testing.T) {
 			trf("sweep.strata.section.options", "engine", "llama.cpp"),
 			tr("sweep.strata.allow_lossy"),
 			trf("sweep.strata.action.start", "engine", "llama.cpp"),
-			"flash_attn_on",
+			tr("sweep.strata.arm.flash_attn_on"),
 		)
 		requireNoTexts(t, tt, tr("sweep.strata.allow_small_diffs"))
 		t3Assert(t, !seenOpts.AllowSmallDifferences, "expected AllowSmallDifferences=false for llama-cpp, got %+v", seenOpts)
@@ -505,7 +505,7 @@ func TestMultiEngineCLITunePanelsAndDrawerHydrationHeadless(t *testing.T) {
 			trf("sweep.strata.section.options", "engine", "mlx-lm"),
 			tr("sweep.strata.allow_lossy"),
 			trf("sweep.strata.action.start", "engine", "mlx-lm"),
-			"prefill_step_2048",
+			tr("sweep.strata.arm.prefill_step_2048"),
 		)
 		requireNoTexts(t, tt, tr("sweep.strata.allow_small_diffs"))
 		t3Assert(t, !seenOpts.AllowSmallDifferences && seenCtx <= 32768, "expected AllowSmallDifferences=false and ctx<=32768 for mlx-lm, got ctx=%d opts=%+v", seenCtx, seenOpts)
@@ -581,7 +581,7 @@ func TestMultiEngineCLITunePanelsAndDrawerHydrationHeadless(t *testing.T) {
 			trf("sweep.strata.section.options", "engine", "vLLM"),
 			tr("sweep.strata.allow_lossy"),
 			trf("sweep.strata.action.start", "engine", "vLLM"),
-			"gpu_mem_90",
+			tr("sweep.strata.arm.gpu_mem_90"),
 		)
 		requireNoTexts(t, tt, tr("sweep.strata.allow_small_diffs"))
 		t3Assert(t, !seenOpts.AllowSmallDifferences, "expected AllowSmallDifferences=false for vLLM, got %+v", seenOpts)

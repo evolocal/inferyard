@@ -60,7 +60,7 @@ class ArtifactHostSpec(TypedDict, total=False):
 
 class ArtifactSourcesSpec(TypedDict, total=False):
     hf: ArtifactHostSpec
-    ms: ArtifactHostSpec
+    modelscope: ArtifactHostSpec
 
 
 class CatalogArtifactSpec(TypedDict, total=False):
@@ -112,7 +112,7 @@ def collect_catalog_publishers(
                 continue
             sources = art.get("sources") or {}
             hf_repo = str((sources.get("hf") or {}).get("repo") or "").strip()
-            ms_repo = str((sources.get("ms") or {}).get("repo") or "").strip()
+            ms_repo = str((sources.get("modelscope") or {}).get("repo") or "").strip()
             if "/" in hf_repo:
                 owner = hf_repo.split("/", 1)[0].strip()
                 if owner:
