@@ -123,14 +123,14 @@ func (s *viewState) renderClientInlineInspector(cs core.ClientStatus, hasClient 
 	g, c, ty := t.Space.Rel, t.Color, t.Type
 	cardColumn(g.Group, func() {
 		hRow(g.Tight, func() {
-			heading(tr("services.clients.detail.title"), 3).Style(svcGrow0)
+			ui.Text(tr("services.clients.detail.title")).Style(sy.FontSize(ty.Caption), sy.FontWeight(600), sy.TextColor(c.FgTertiary), svcGrow0, svc1L).Role(ui.RoleHeading).Level(3)
 			refreshIconButton(tr("services.clients.action.recheck"), s.clients.detecting).
 				Key("clients-inspector-recheck").
 				Disabled(s.clients.detecting || s.clients.anyBusy()).
 				OnClick(s.act(s.recheckClients))
 		}).Style(svcFill0)
-		cardDivider()
 		if !hasClient {
+			cardDivider()
 			prettyText(tr("services.clients.inspector.select_prompt")).Key("clients-inspector-empty").Style(sy.FontSize(ty.Body), sy.TextColor(c.FgSecondary))
 			return
 		}
@@ -138,7 +138,11 @@ func (s *viewState) renderClientInlineInspector(cs core.ClientStatus, hasClient 
 			s.renderClientPrimaryCTA(cs, gw)
 		})
 		if cs.CanRestore {
-			prettyText(tr("services.clients.inspector.lossless_hint")).Key("clients-inspector-lossless-hint").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary))
+			cardDivider()
+			hRow(g.Atomic, func() {
+				svgGlyph(remixicon.Check, 13, c.Success.Fg)
+				prettyText(tr("services.clients.inspector.lossless_hint")).Key("clients-inspector-lossless-hint").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary), svcGrow0)
+			}).Style(svcFill0, sy.Align(sy.Center))
 		}
 	}).Key("clients-wide-inspector")
 }
@@ -149,16 +153,27 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.Gateway
 	routes := gw.Routes
 	name := clientDisplayName(cs)
 	ver := formatClientVersion(cs.ClientID, cs.Version)
+	desc := clientShortDesc(cs)
 	kind := clientStateKind(cs, routes)
 	badgeText := tr(clientPhaseBadgeKey(cs, routes))
+	installed := cs.Installed || cs.Running
+	connected := clientIsConnected(cs, routes)
+	metaLine := joinParts([]string{pick(ver != "", "v"+strings.TrimPrefix(ver, "v"), ""), desc})
 
-	vStack(g.Section, func() {
-		hWrapCenter(g.Tight, func() {
-			renderClientBrandIcon(cs.ClientID, 20, c.FgPrimary)
-			heading(name, 2)
-			callIf(ver != "", func() { smBadge(ver, design.StateNeutral, badgeSoft) })
-			smBadge(badgeText, kind, badgeSoft)
-		}).Key("client-detail-header-" + cs.ClientID).Style(svcFill0)
+	vStack(g.Group, func() {
+		ui.Row().Key("client-detail-header-"+cs.ClientID).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Group)).Children(func() {
+			clientIconTile(cs.ClientID, 40, 22, t.Radius.Control, installed, connected)
+			vGrow(g.Atomic, func() {
+				hWrapCenter(g.Tight, func() {
+					heading(name, 2)
+					inlineBadge(badgeText, kind, badgeOptions{Style: badgeDot, Size: design.SizeSM})
+				})
+				callIf(metaLine != "", func() {
+					ui.Text(metaLine).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svcTNum, svcFill0, svc1L).TruncateMiddle()
+				})
+			})
+		})
+		cardDivider()
 
 		mst, isMagpie := magpieStatusFromClient(cs)
 		vStack(g.Tight, func() {
@@ -244,17 +259,24 @@ func (s *viewState) renderClientQuickLaunch(cs core.ClientStatus, routes []core.
 
 		if launchCmd != "" {
 			lbl := tr("services.clients.launch_shortcut_label")
-			cardInsetWell(ui.Column().Key("client-launch-shortcut-"+cs.ClientID).Style(
+			dark := ui.Current().Theme().Dark
+			ui.Column().Key("client-launch-shortcut-"+cs.ClientID).Style(
 				svcFill0, sy.Gap(g.Atomic), sy.Padding(in.NestedY, in.NestedX),
-			)).Children(func() {
-				ui.Row().Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
-					ui.Text(lbl).Style(svcGrow0, sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
+				sy.Radius(t.Radius.Control), sy.Background(pick(dark, c.Sunken, c.Canvas)),
+				border1(c.BorderSubtle),
+			).Children(func() {
+				ui.Row().Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
+					svgGlyph(remixicon.Code, 13, c.FgTertiary)
+					ui.Text(lbl).Style(svcGrow0, sy.FontSize(ty.ShellLabel), sy.FontWeight(600), sy.TextColor(c.FgTertiary), svc1L)
 					clientCopyIconBtn("client-copy-launch-"+cs.ClientID, tr("common.copy")+" "+lbl, s.svcCp(launchCmd, "services.clients.toast.command_copied"))
 				})
-				ui.Text(launchCmd).Key("client-launch-snippet-text-"+cs.ClientID).Style(
-					svcFill0, sy.FontSize(ty.Caption), sy.LineHeight(1.45),
-					sy.TextColor(c.FgPrimary), sy.Font("monospace"), svcTNum,
-				).Selectable()
+				ui.Row().Style(svcFill0, sy.Align(sy.Baseline), sy.Gap(g.Atomic)).Children(func() {
+					ui.Text("$").Style(sy.FontSize(ty.Caption), sy.FontWeight(600), sy.TextColor(c.AccentFg), sy.Font("monospace"), svcNoShr, svc1L)
+					ui.Text(launchCmd).Key("client-launch-snippet-text-"+cs.ClientID).Style(
+						svcGrow0, sy.FontSize(ty.Caption), sy.FontWeight(500), sy.LineHeight(1.45),
+						sy.TextColor(c.FgPrimary), sy.Font("monospace"), svcTNum,
+					).Selectable()
+				})
 			})
 		}
 	})
@@ -305,15 +327,18 @@ func (s *viewState) renderClientAdvanced(cs core.ClientStatus, isMagpie bool) {
 
 	ui.Column().Key("client-advanced-box-"+cs.ClientID).Style(svcFill0, sy.Gap(g.Tight), sy.Padding(in.NestedY, 0)).Children(func() {
 		if gwURL != "" || cfgPath != "" || rawCmd != "" {
-			cardInsetWell(ui.Column().Style(
-				svcFill0, sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX),
-			)).Children(func() {
+			dark := ui.Current().Theme().Dark
+			ui.Column().Style(
+				svcFill0, sy.Gap(0), sy.Radius(t.Radius.Control),
+				sy.Background(pick(dark, c.Sunken, c.Canvas)),
+				border1(c.BorderSubtle), sy.Overflow(sy.Clip),
+			).Children(func() {
 				needDiv := false
 				if gwURL != "" {
 					needDiv = true
-					ui.Row().Key("client-gw-row-"+cs.ClientID).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
+					ui.Row().Key("client-gw-row-"+cs.ClientID).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX)).Children(func() {
 						vGrow(g.Atomic, func() {
-							ui.Text(tr("services.clients.gateway_label")).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
+							ui.Text(tr("services.clients.gateway_label")).Style(sy.FontSize(ty.ShellLabel), sy.FontWeight(600), sy.TextColor(c.FgTertiary), svc1L)
 							gwEl := ui.Text(gwURL).Style(svcFill0, sy.FontSize(ty.Caption), sy.TextColor(c.FgPrimary), sy.Font("monospace"), svcTNum, svc1L).TruncateMiddle().Selectable()
 							design.Tooltip(gwEl, gwURL)
 						})
@@ -326,9 +351,9 @@ func (s *viewState) renderClientAdvanced(cs core.ClientStatus, isMagpie bool) {
 					}
 					needDiv = true
 					pathLbl := tr("services.clients.config_path_label")
-					ui.Row().Key("client-cfg-path-row-"+cs.ClientID).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
+					ui.Row().Key("client-cfg-path-row-"+cs.ClientID).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX)).Children(func() {
 						vGrow(g.Atomic, func() {
-							ui.Text(pathLbl).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
+							ui.Text(pathLbl).Style(sy.FontSize(ty.ShellLabel), sy.FontWeight(600), sy.TextColor(c.FgTertiary), svc1L)
 							pathEl := ui.Text(cfgPath).Style(svcFill0, sy.FontSize(ty.Caption), sy.TextColor(c.FgPrimary), sy.Font("monospace"), svcTNum, svc1L).TruncateMiddle().Selectable()
 							design.Tooltip(pathEl, cfgPath)
 						})
@@ -340,9 +365,9 @@ func (s *viewState) renderClientAdvanced(cs core.ClientStatus, isMagpie bool) {
 						cardDivider()
 					}
 					cmdLbl := tr("services.clients.command_label")
-					ui.Column().Key("client-cmd-row-"+cs.ClientID).Style(svcFill0, sy.Gap(g.Atomic)).Children(func() {
+					ui.Column().Key("client-cmd-row-"+cs.ClientID).Style(svcFill0, sy.Gap(g.Atomic), sy.Padding(in.NestedY, in.NestedX)).Children(func() {
 						ui.Row().Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
-							ui.Text(cmdLbl).Style(svcGrow0, sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
+							ui.Text(cmdLbl).Style(svcGrow0, sy.FontSize(ty.ShellLabel), sy.FontWeight(600), sy.TextColor(c.FgTertiary), svc1L)
 							clientCopyIconBtn("client-copy-cmd-"+cs.ClientID, tr("common.copy")+" "+cmdLbl, s.svcCp(rawCmd, "services.clients.toast.command_copied"))
 						})
 						ui.Text(rawCmd).Style(svcFill0, sy.FontSize(ty.Caption), sy.LineHeight(1.45), sy.TextColor(c.FgPrimary), sy.Font("monospace"), svcTNum).Selectable()

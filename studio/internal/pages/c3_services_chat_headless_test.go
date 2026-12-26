@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -126,7 +127,10 @@ func TestC3ServicesRunningMergedAgentDockAndWorkbenchHeadless(t *testing.T) {
 	magR := requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Magpie"))
 	codexR := requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Codex"))
 	dimaR := requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Dima"))
+	codexActR := requireFind(t, f.tt, trf("services.card.clients_dock.connect_for", "client", "Codex"))
 	t1Must(t, codexR.X > magR.X && dimaR.Y > magR.Y, "expected 2x2 agent dock grid: mag=%+v codex=%+v dima=%+v", magR, codexR, dimaR)
+	t1Must(t, math.Abs(float64(magR.H-codexR.H)) <= 1 && math.Abs(float64(magR.Y-codexR.Y)) <= 1, "row1 dock tiles must share height/Y: mag=%+v codex=%+v", magR, codexR)
+	t1Must(t, math.Abs(float64((codexActR.Y+codexActR.H/2)-(codexR.Y+codexR.H/2))) <= 2, "dock action button must be vertically centered: btn=%+v row=%+v", codexActR, codexR)
 
 	click(t, f.tt, trf("services.card.clients_dock.connect_for", "client", "Codex"))
 	f.drain(t, "dock one-click connect codex")

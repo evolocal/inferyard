@@ -77,6 +77,28 @@ func (s *viewState) runningServiceDockClients() ([]core.ClientStatus, bool) {
 	return picked, true
 }
 
+func clientIconTile(clientID string, boxSz, iconSz, rad float32, installed, connected bool) {
+	t := design.TokensOf()
+	c, dark := t.Color, ui.Current().Theme().Dark
+	bg := pick(connected, pick(dark, c.Elevated, c.Surface), pick(dark, pick(installed, c.SurfaceHover, c.Surface), pick(installed, c.Canvas, c.Surface)))
+	bdr := pick(connected, c.Success.Border, c.BorderSubtle)
+	tint := pick(installed, c.FgPrimary, c.FgTertiary)
+	centeredSlot(boxSz, boxSz, func() {
+		renderClientBrandIcon(clientID, iconSz, tint)
+	}).Style(sy.Radius(rad), sy.Background(bg), border1(bdr), styleIf(!installed, sy.Opacity(0.58)))
+}
+
+func clientInlineDotStatus(label string, kind design.StateKind, muted bool) {
+	t := design.TokensOf()
+	c, sc := t.Color, design.StateScale(kind)
+	dotCol := pick(muted, c.BorderStrong, sc.Solid)
+	txtCol := pick(muted, c.FgTertiary, pick(kind == design.StateSuccess || kind == design.StateDanger || kind == design.StateWarning, sc.Fg, c.FgSecondary))
+	hCenter(t.Space.Rel.Atomic, func() {
+		colorDot(6, dotCol)
+		ui.Text(label).Style(sy.FontSize(t.Type.Caption), sy.FontWeight(pick(kind == design.StateSuccess, 500, 400)), sy.TextColor(txtCol), svc1L)
+	})
+}
+
 func (s *viewState) renderRunningServiceClientsDock(innerR float32) {
 	t := design.TokensOf()
 	g, c, ty := t.Space.Rel, t.Color, t.Type
@@ -89,18 +111,20 @@ func (s *viewState) renderRunningServiceClientsDock(innerR float32) {
 		cardDivider()
 		hWrapCenter(g.Tight, func() {
 			hCenter(g.Atomic, func() {
-				svgGlyph(remixicon.Link, 14, c.AccentFg)
-				ui.Text(tr("services.card.clients_dock.title")).Style(sy.FontSize(ty.Body), sy.FontWeight(600), sy.TextColor(c.FgPrimary), svc1L)
-				smBadge(core.LocalGatewayCurrentModel, design.StateNeutral, badgeOutline)
+				svgGlyph(remixicon.Link, 13, c.FgSecondary)
+				ui.Text(tr("services.card.clients_dock.title")).Style(sy.FontSize(ty.Caption), sy.FontWeight(600), sy.TextColor(c.FgPrimary), svc1L)
+				ui.Text("·").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
+				ui.Text(core.LocalGatewayCurrentModel).Style(sy.FontSize(ty.ShellLabel), sy.Font("monospace"), sy.TextColor(c.FgTertiary), svc1L)
 				callIf(connectedCount > 0, func() {
-					smBadge(trf("services.clients.connected_count", "count", connectedCount), design.StateSuccess, badgeSoft)
+					ui.Text("·").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
+					clientInlineDotStatus(trf("services.clients.connected_count", "count", connectedCount), design.StateSuccess, false)
 				})
 			}).Style(svcGrow0)
 			sizedButton(design.ButtonLink, design.SizeSM, tr("services.card.clients_dock.manage_all")).
 				Key("svc-clients-dock-manage").
-				Style(svcNoShr).
+				Style(svcNoShr, sy.AlignSelf(sy.Center)).
 				OnClick(s.act(s.startClientsConnect))
-		}).Style(svcFill0)
+		}).Style(svcFill0, sy.PaddingTop(g.Atomic))
 
 		gridHost := ui.Box().Key("svc-clients-dock-grid-host").Style(svcFill0)
 		cols := pick(compactForWidth(containerWidth(gridHost, estimatedContentWidth()), 420), 1, 2)
@@ -117,22 +141,27 @@ func (s *viewState) renderRunningServiceClientsDock(innerR float32) {
 func (s *viewState) renderRunningServiceDockTile(cs core.ClientStatus, isLive bool, gw core.GatewayStatus, routes []core.GatewayRoute, innerR float32) {
 	t := design.TokensOf()
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
+	dark := ui.Current().Theme().Dark
 	name := clientDisplayName(cs)
+	installed := !isLive || cs.Installed || cs.Running
 	connected := isLive && clientIsConnected(cs, routes)
 	statusText := tr(pick(isLive, clientPhaseBadgeKey(cs, routes), "services.card.clients_dock.detecting"))
 	statusKind := pick(isLive, clientStateKind(cs, routes), design.StateNeutral)
-	iconColor := pick(!isLive || cs.Installed || cs.Running, c.FgPrimary, c.FgTertiary)
 
-	tileBg := pick(connected, c.Success.SubtleBg, c.Sunken)
-	tileHoverBg := pick(connected, c.Success.SubtleBg, c.SurfaceHover)
-	tileBdr := pick(connected, c.Success.Border, c.BorderSubtle)
+	tileBg := pick(connected, c.Success.SubtleBg, pick(installed, pick(dark, c.Elevated, c.Surface), c.Canvas))
+	tileHoverBg := pick(connected, c.Success.SubtleBg, pick(installed, pick(dark, c.SurfaceHover, c.Canvas), c.Surface))
+	tileBdr := pick(connected, c.Success.Border, pick(installed, c.BorderDefault, c.BorderSubtle))
+	tileHoverBdr := pick(connected, c.Success.Solid, pick(installed, c.BorderStrong, c.BorderDefault))
+	tileR := min(innerR, t.Radius.Control)
+	iconR := design.ConcentricRadius(tileR, in.ControlY)
+
 	ui.Row().Key("svc-dock-client-"+cs.ClientID).Style(
 		svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight),
-		sy.Padding(in.NestedY, in.NestedX),
-		sy.Radius(min(innerR, t.Radius.Control)),
+		sy.Padding(in.ControlCompact, in.NestedX),
+		sy.Radius(tileR),
 		sy.Background(tileBg),
 		border1(tileBdr),
-		sy.Hover(sy.Background(tileHoverBg), sy.BorderColor(pick(connected, c.Success.Solid, c.BorderDefault))),
+		sy.Hover(sy.Background(tileHoverBg), sy.BorderColor(tileHoverBdr)),
 		design.ButtonTransition(false),
 	).Children(func() {
 		openBtn := ui.ButtonBase().Key("svc-dock-open-"+cs.ClientID).
@@ -143,12 +172,10 @@ func (s *viewState) renderRunningServiceDockTile(cs core.ClientStatus, isLive bo
 			OnClick(s.act(func() { s.openClientDetailInClientsTab(cs.ClientID) }))
 		guardElementPress(openBtn)
 		openBtn.Children(func() {
-			renderClientBrandIcon(cs.ClientID, 18, iconColor)
+			clientIconTile(cs.ClientID, 32, 18, iconR, installed, connected)
 			vGrow(g.Atomic, func() {
-				ui.Text(name).Style(sy.FontSize(ty.Body), sy.FontWeight(600), sy.TextColor(pick(!isLive || cs.Installed || cs.Running, c.FgPrimary, c.FgSecondary)), svcOneLine).TruncateMiddle()
-				ui.Row().Style(svcFill0, sy.Align(sy.Center), sy.Justify(sy.Start)).Children(func() {
-					smBadge(statusText, statusKind, badgeSoft)
-				})
+				ui.Text(name).Style(sy.FontSize(ty.Body), sy.FontWeight(pick(installed, 600, 500)), sy.TextColor(pick(installed, c.FgPrimary, c.FgSecondary)), svcOneLine).TruncateMiddle()
+				clientInlineDotStatus(statusText, statusKind, isLive && !installed)
 			}).Style(sy.Align(sy.Start))
 		})
 		s.renderRunningServiceDockAction(cs, isLive, connected, gw, routes)
@@ -157,9 +184,10 @@ func (s *viewState) renderRunningServiceDockTile(cs core.ClientStatus, isLive bo
 
 func (s *viewState) renderRunningServiceDockAction(cs core.ClientStatus, isLive, connected bool, gw core.GatewayStatus, routes []core.GatewayRoute) {
 	name := clientDisplayName(cs)
+	centerAct := sy.Of(svcNoShr, sy.AlignSelf(sy.Center))
 	if !isLive {
-		sizedButton(design.ButtonOutline, design.SizeSM, tr("services.card.clients_dock.details")).
-			Key("svc-dock-act-" + cs.ClientID).Style(svcNoShr).
+		sizedButton(design.ButtonGhost, design.SizeSM, tr("services.card.clients_dock.details")).
+			Key("svc-dock-act-" + cs.ClientID).Style(centerAct).
 			Label(trf("services.card.clients_dock.connect_for", "client", name)).
 			OnClick(s.act(func() { s.openClientDetailInClientsTab(cs.ClientID) }))
 		return
@@ -171,7 +199,14 @@ func (s *viewState) renderRunningServiceDockAction(cs core.ClientStatus, isLive,
 	launching := sameClientID(cl.launchingID, cs.ClientID)
 	compactAction := func(variant design.ButtonVariant, label, aria string, isBusy bool, onClick func()) {
 		btn := pick(isBusy, func() ui.Element { return busyHoldButton(variant, label, true) }, func() ui.Element { return sizedButton(variant, design.SizeSM, label) })()
-		btn.Key("svc-dock-act-" + cs.ClientID).Style(svcNoShr).Label(aria).Disabled(busy || cl.detecting).OnClick(onClick)
+		btn.Key("svc-dock-act-" + cs.ClientID).Style(centerAct).Label(aria).Disabled(busy || cl.detecting).OnClick(onClick)
+	}
+	ghostDownload := func(dlURL string) {
+		sizedIconLabelButton(design.ButtonGhost, design.SizeSM, buttonIconTrailing, remixicon.ArrowUpRight, tr("services.clients.row.download")).
+			Key("svc-dock-act-" + cs.ClientID).Style(centerAct).
+			Label(trf("services.clients.action.download", "client", name)).
+			Disabled(busy || cl.detecting).
+			OnClick(func() { s.openClientURL(cs, dlURL) })
 	}
 
 	if mst, isMagpie := magpieStatusFromClient(cs); isMagpie {
@@ -182,14 +217,14 @@ func (s *viewState) renderRunningServiceDockAction(cs core.ClientStatus, isLive,
 		case magpieUpdate:
 			compactAction(design.ButtonSecondary, tr("services.clients.row.update"), tr("services.magpie.action.update"), false, func() { s.clients.selectedModel = ""; s.launchClientFromUI(cs) })
 		case magpiePluginDisabled, magpiePluginSignIn:
-			compactAction(design.ButtonOutline, tr("services.clients.row.open_plugin"), tr("services.magpie.action.open_plugin"), false, func() { s.launchClientFromUI(cs) })
+			compactAction(design.ButtonGhost, tr("services.clients.row.open_plugin"), tr("services.magpie.action.open_plugin"), false, func() { s.launchClientFromUI(cs) })
 		case magpieMissing:
 			if dlURL := clientWebsiteURL(cs); dlURL != "" {
-				compactAction(design.ButtonOutline, tr("services.clients.row.download"), trf("services.clients.action.download", "client", name), false, func() { s.openClientURL(cs, dlURL) })
+				ghostDownload(dlURL)
 			}
 		default:
 			if cs.CanLaunch || len(mst.LaunchCommand) > 0 || len(cs.PrimaryAction.LaunchCommand) > 0 {
-				compactAction(design.ButtonOutline, tr("services.clients.row.open"), tr("services.magpie.action.open"), launching, s.act(func() { s.launchClientFromUI(cs) }))
+				compactAction(design.ButtonGhost, tr("services.clients.row.open"), tr("services.magpie.action.open"), launching, s.act(func() { s.launchClientFromUI(cs) }))
 			}
 		}
 		return
@@ -197,20 +232,20 @@ func (s *viewState) renderRunningServiceDockAction(cs core.ClientStatus, isLive,
 
 	if !cs.Installed && !cs.Running {
 		if dlURL := clientWebsiteURL(cs); dlURL != "" {
-			compactAction(design.ButtonOutline, tr("services.clients.row.download"), trf("services.clients.action.download", "client", name), false, func() { s.openClientURL(cs, dlURL) })
+			ghostDownload(dlURL)
 			return
 		}
-		compactAction(design.ButtonOutline, tr("services.card.clients_dock.details"), trf("services.clients.action.details_for", "client", name), false, s.act(func() { s.openClientDetailInClientsTab(cs.ClientID) }))
+		compactAction(design.ButtonGhost, tr("services.card.clients_dock.details"), trf("services.clients.action.details_for", "client", name), false, s.act(func() { s.openClientDetailInClientsTab(cs.ClientID) }))
 		return
 	}
 
 	if connected {
 		if cs.CanRestore {
-			compactAction(design.ButtonOutline, tr("services.card.clients_dock.disconnect"), trf("services.card.clients_dock.disconnect_for", "client", name), restoring, s.act(func() { s.restoreClientFromUI(cs) }))
+			compactAction(design.ButtonGhost, tr("services.card.clients_dock.disconnect"), trf("services.card.clients_dock.disconnect_for", "client", name), restoring, s.act(func() { s.restoreClientFromUI(cs) }))
 			return
 		}
 		if cs.CanLaunch {
-			compactAction(design.ButtonOutline, tr("services.clients.row.launch"), trf("services.clients.action.launch", "client", name), launching, s.act(func() { s.clients.selectedModel = ""; s.launchClientFromUI(cs) }))
+			compactAction(design.ButtonGhost, tr("services.clients.row.launch"), trf("services.clients.action.launch", "client", name), launching, s.act(func() { s.clients.selectedModel = ""; s.launchClientFromUI(cs) }))
 			return
 		}
 		return
@@ -234,5 +269,5 @@ func (s *viewState) renderRunningServiceDockAction(cs core.ClientStatus, isLive,
 		}))
 		return
 	}
-	compactAction(design.ButtonOutline, tr("services.card.clients_dock.details"), trf("services.clients.action.details_for", "client", name), false, s.act(func() { s.openClientDetailInClientsTab(cs.ClientID) }))
+	compactAction(design.ButtonGhost, tr("services.card.clients_dock.details"), trf("services.clients.action.details_for", "client", name), false, s.act(func() { s.openClientDetailInClientsTab(cs.ClientID) }))
 }

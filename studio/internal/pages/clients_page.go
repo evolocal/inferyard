@@ -181,28 +181,24 @@ func (s *viewState) clientsPageView() {
 			masterCol := func() {
 				vStack(g.Section, func() {
 					if len(installed) > 0 {
-						groupedSection(tr("services.clients.section.installed"), nil, func() {
-							ui.Column().Key("clients-installed-list").Style(svcFill0, sy.Gap(g.Atomic)).Children(func() {
-								for i, item := range installed {
-									if i > 0 && !s.isClientRowSelected(installed[i-1].ClientID) && !s.isClientRowSelected(item.ClientID) {
-										cardDivider()
-									}
-									s.renderInstalledClientRow(item, gw)
+						clientListSectionCard(tr("services.clients.section.installed"), "clients-installed-list", func() {
+							for i, item := range installed {
+								if i > 0 && !s.isClientRowSelected(installed[i-1].ClientID) && !s.isClientRowSelected(item.ClientID) {
+									cardDivider()
 								}
-							})
+								s.renderInstalledClientRow(item, gw)
+							}
 						})
 					}
 
 					if len(available) > 0 {
-						groupedSection(tr("services.clients.section.available"), nil, func() {
-							ui.Column().Key("clients-available-list").Style(svcFill0, sy.Gap(g.Atomic)).Children(func() {
-								for i, item := range available {
-									if i > 0 && !s.isClientRowSelected(available[i-1].ClientID) && !s.isClientRowSelected(item.ClientID) {
-										cardDivider()
-									}
-									s.renderAvailableClientRow(item)
+						clientListSectionCard(tr("services.clients.section.available"), "clients-available-list", func() {
+							for i, item := range available {
+								if i > 0 && !s.isClientRowSelected(available[i-1].ClientID) && !s.isClientRowSelected(item.ClientID) {
+									cardDivider()
 								}
-							})
+								s.renderAvailableClientRow(item)
+							}
 						})
 					}
 				})
@@ -256,16 +252,25 @@ func (s *viewState) renderClientsModelGatewayBar(gw core.GatewayStatus) {
 		ui.Row().Key("clients-gateway-bar-right").Style(svcNoShr, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(func() {
 			if gw.Running {
 				hostPort := cmp.Or(gatewayHostPort(gw.BaseURL), trim(gw.BaseURL))
-				hCenter(g.Atomic, func() {
-					colorDot(6, c.Success.Solid)
-					gwTxt := ui.Text(hostPort).Key("clients-gateway-host").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary), sy.Font("monospace"), svcTNum, svc1L)
+				dark := ui.Current().Theme().Dark
+				ui.Row().Style(
+					svcNoShr, sy.Align(sy.Center), sy.Gap(g.Tight),
+					sy.Padding(in.MicroY, in.ControlCompact, in.MicroY, in.NestedY),
+					sy.Radius(t.Radius.Control),
+					sy.Background(pick(dark, c.Elevated, c.Canvas)),
+					border1(c.BorderSubtle),
+				).Children(func() {
+					hCenter(g.Atomic, func() {
+						colorDot(6, c.Success.Solid)
+						gwTxt := ui.Text(hostPort).Key("clients-gateway-host").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary), sy.Font("monospace"), svcTNum, svc1L)
+						if trim(gw.BaseURL) != "" {
+							design.Tooltip(gwTxt, trim(gw.BaseURL))
+						}
+					})
 					if trim(gw.BaseURL) != "" {
-						design.Tooltip(gwTxt, trim(gw.BaseURL))
+						clientCopyIconBtn("clients-bar-copy-gw", tr("services.clients.action.copy_gateway"), s.svcCp(gw.BaseURL, "services.clients.toast.gateway_copied"))
 					}
 				})
-				if trim(gw.BaseURL) != "" {
-					clientCopyIconBtn("clients-bar-copy-gw", tr("services.clients.action.copy_gateway"), s.svcCp(gw.BaseURL, "services.clients.toast.gateway_copied"))
-				}
 				return
 			}
 			b := smBadge(tr("services.clients.status.gateway_down"), design.StateWarning, badgeSoft)
@@ -283,66 +288,107 @@ func (s *viewState) isClientRowSelected(clientID string) bool {
 	return s.clients.detailOpen && sameClientID(s.clients.detailID, clientID)
 }
 
-func (s *viewState) renderInstalledClientRow(cs core.ClientStatus, gw core.GatewayStatus) {
+func clientListSectionCard(title, listKey string, body func()) {
 	t := design.TokensOf()
-	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
-	routes := gw.Routes
+	g, in, c := t.Space.Rel, t.Space.Inset, t.Color
+	vStack(g.Tight, func() {
+		tipTrunc(txtOf(title, t.Type.Section, c.FgSecondary, sy.FontWeight(600), growMin0, sy.SingleLine(true)), title, t.Type.Section, true)
+		design.ApplyMaterial(
+			ui.Column().Key(listKey).Style(svcFill0, sy.Padding(in.ControlCompact), sy.Gap(g.Atomic)),
+			design.MaterialCard,
+		).Children(body)
+	})
+}
+
+func (s *viewState) renderClientListRowShell(cs core.ClientStatus, installed, connected bool, body func(rowBtn ui.Element), action func()) {
+	t := design.TokensOf()
+	g, in, c := t.Space.Rel, t.Space.Inset, t.Color
+	dark := ui.Current().Theme().Dark
 	name := clientDisplayName(cs)
-	ver := formatClientVersion(cs.ClientID, cs.Version)
-	desc := clientShortDesc(cs)
-	badgeText := tr(clientPhaseBadgeKey(cs, routes))
-	kind := clientStateKind(cs, routes)
-	hasErr := trim(s.clients.actionErr) != "" && sameClientID(s.clients.actionErrID, cs.ClientID)
 	selected := s.isClientRowSelected(cs.ClientID)
+	rowR := design.ConcentricRadius(t.Radius.Surface, in.ControlCompact)
+	selBg := pick(dark, c.Elevated, c.Canvas)
+	selBdr := pick(dark, c.BorderStrong, c.BorderDefault)
 
 	row := ui.Row().Key("client-row-"+cs.ClientID).Style(
 		svcFill0, sy.Align(sy.Center), sy.Gap(g.Group),
-		sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Control),
-		pick(selected, sy.Background(c.AccentSelection), sy.Background(sy.Transparent)),
+		sy.Padding(in.NestedY, in.NestedX), sy.Radius(rowR),
+		pick(selected, sy.Background(selBg), sy.Background(sy.Transparent)),
+		border1(pick(selected, selBdr, sy.Transparent)),
+		styleIf(!selected, sy.Hover(sy.Background(c.SurfaceHover))),
+		design.ButtonTransition(false),
 	)
 	if selected {
 		accent := c.Accent
 		row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if r.H > 12 {
-				p.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 6, W: 3, H: r.H - 12}, accent, 1.5)
+			if r.H > 20 {
+				p.Fill(ui.Rect{X: r.X + 4, Y: r.Y + 10, W: 2.5, H: r.H - 20}, accent, 1.25)
 			}
 		})
 	}
 	row.Children(func() {
 		rowBtn := ui.ButtonBase().Key("client-row-open-"+cs.ClientID).
 			FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).AccessSelected(selected).Label(name).
-			Style(
-				svcGrow0, sy.Align(sy.Center), sy.Gap(g.Group),
-				sy.Padding(in.ControlY, in.ControlY), sy.Radius(t.Radius.SM),
-				sy.Background(sy.Transparent),
-				styleIf(!selected, sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed))),
-				design.ButtonTransition(false),
-			).OnClick(s.act(func() { s.openClientDetail(cs.ClientID) }))
+			Style(svcGrow0, sy.Align(sy.Center), sy.Gap(g.Group), sy.Background(sy.Transparent), sy.Cursor(sy.CursorPointer)).
+			OnClick(s.act(func() { s.openClientDetail(cs.ClientID) }))
 		guardElementPress(rowBtn)
 		rowBtn.Children(func() {
-			renderClientBrandIcon(cs.ClientID, 20, c.FgPrimary)
-			vGrow(g.Atomic, func() {
-				hWrapCenter(g.Tight, func() {
-					ui.Text(name).Style(sy.FontSize(ty.Body), sy.FontWeight(600), sy.TextColor(c.FgPrimary), svc1L)
-					callIf(ver != "", func() { smBadge(ver, design.StateNeutral, badgeSoft) })
-					smBadge(badgeText, kind, badgeSoft)
-				})
-				if desc != "" {
-					descEl := ui.Text(desc).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary), svcFill0, svc1L)
-					tooltipOnParentIfTruncated(rowBtn, descEl, desc, ty.Caption, 400)
-				}
-				if hasErr {
-					ui.Text(trim(s.clients.actionErr)).Key("client-row-err-"+cs.ClientID).Style(sy.FontSize(ty.Caption), sy.TextColor(c.Danger.Fg), svcFill0)
-				}
-			})
+			clientIconTile(cs.ClientID, 36, 20, t.Radius.Control, installed, connected)
+			body(rowBtn)
 		})
 
 		hShrink(g.Tight, func() {
-			s.renderClientRowAction(cs, gw)
-			iconButton(remixicon.ChevronRight, trf("services.clients.action.details_for", "client", name), design.IconButtonCompact).
-				Key("client-row-detail-" + cs.ClientID).
-				OnClick(s.act(func() { s.openClientDetail(cs.ClientID) }))
+			if action != nil {
+				action()
+			}
+			chevBtn := ui.ButtonBase().Key("client-row-detail-"+cs.ClientID).
+				FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).
+				Label(trf("services.clients.action.details_for", "client", name)).
+				Style(
+					svcNoShr, sy.AlignSelf(sy.Center), sy.Width(26), sy.Height(26), centerXY,
+					sy.Radius(t.Radius.SM), sy.Background(sy.Transparent),
+					sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed)),
+					sy.Cursor(sy.CursorPointer), design.ButtonTransition(false),
+				).OnClick(s.act(func() { s.openClientDetail(cs.ClientID) }))
+			guardElementPress(chevBtn)
+			chevBtn.Children(func() {
+				svgGlyph(remixicon.ChevronRight, 14, pick(selected, c.AccentFg, c.FgTertiary))
+			})
 		})
+	})
+}
+
+func (s *viewState) renderInstalledClientRow(cs core.ClientStatus, gw core.GatewayStatus) {
+	t := design.TokensOf()
+	g, c, ty := t.Space.Rel, t.Color, t.Type
+	routes := gw.Routes
+	name := clientDisplayName(cs)
+	ver := formatClientVersion(cs.ClientID, cs.Version)
+	desc := clientShortDesc(cs)
+	badgeText := tr(clientPhaseBadgeKey(cs, routes))
+	kind := clientStateKind(cs, routes)
+	connected := clientIsConnected(cs, routes)
+	hasErr := trim(s.clients.actionErr) != "" && sameClientID(s.clients.actionErrID, cs.ClientID)
+
+	s.renderClientListRowShell(cs, true, connected, func(rowBtn ui.Element) {
+		vGrow(g.Atomic, func() {
+			hWrapCenter(g.Tight, func() {
+				ui.Text(name).Style(sy.FontSize(ty.Body), sy.FontWeight(600), sy.TextColor(c.FgPrimary), svc1L)
+				callIf(ver != "", func() {
+					ui.Text("v"+strings.TrimPrefix(ver, "v")).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svcTNum, svc1L)
+				})
+				clientInlineDotStatus(badgeText, kind, false)
+			})
+			if desc != "" {
+				descEl := ui.Text(desc).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary), svcFill0, svc1L)
+				tooltipOnParentIfTruncated(rowBtn, descEl, desc, ty.Caption, 400)
+			}
+			if hasErr {
+				ui.Text(trim(s.clients.actionErr)).Key("client-row-err-"+cs.ClientID).Style(sy.FontSize(ty.Caption), sy.TextColor(c.Danger.Fg), svcFill0)
+			}
+		})
+	}, func() {
+		s.renderClientRowAction(cs, gw)
 	})
 }
 
@@ -422,61 +468,27 @@ func (s *viewState) renderClientRowAction(cs core.ClientStatus, gw core.GatewayS
 
 func (s *viewState) renderAvailableClientRow(cs core.ClientStatus) {
 	t := design.TokensOf()
-	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
+	c, ty := t.Color, t.Type
 	name := clientDisplayName(cs)
 	desc := clientShortDesc(cs)
 	downloadURL := clientWebsiteURL(cs)
 	selected := s.isClientRowSelected(cs.ClientID)
 
-	row := ui.Row().Key("client-row-"+cs.ClientID).Style(
-		svcFill0, sy.Align(sy.Center), sy.Gap(g.Group),
-		sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Control),
-		pick(selected, sy.Background(c.AccentSelection), sy.Background(sy.Transparent)),
-	)
-	if selected {
-		accent := c.Accent
-		row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if r.H > 12 {
-				p.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 6, W: 3, H: r.H - 12}, accent, 1.5)
+	s.renderClientListRowShell(cs, false, false, func(rowBtn ui.Element) {
+		vGrow(t.Space.Rel.Atomic, func() {
+			ui.Text(name).Style(sy.FontSize(ty.Body), sy.FontWeight(500), sy.TextColor(pick(selected, c.FgPrimary, c.FgSecondary)), svc1L)
+			if desc != "" {
+				descEl := ui.Text(desc).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svcFill0, svc1L)
+				tooltipOnParentIfTruncated(rowBtn, descEl, desc, ty.Caption, 400)
 			}
 		})
-	}
-	row.Children(func() {
-		rowBtn := ui.ButtonBase().Key("client-row-open-"+cs.ClientID).
-			FocusRing(true).FocusRingOffset(-2).Role(ui.RoleButton).AccessSelected(selected).Label(name).
-			Style(
-				svcGrow0, sy.Align(sy.Center), sy.Gap(g.Group),
-				sy.Padding(in.ControlY, in.ControlY), sy.Radius(t.Radius.SM),
-				sy.Background(sy.Transparent),
-				styleIf(!selected, sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed))),
-				design.ButtonTransition(false),
-			).OnClick(s.act(func() { s.openClientDetail(cs.ClientID) }))
-		guardElementPress(rowBtn)
-		rowBtn.Children(func() {
-			renderClientBrandIcon(cs.ClientID, 20, c.FgTertiary)
-			vGrow(g.Atomic, func() {
-				hWrapCenter(g.Tight, func() {
-					ui.Text(name).Style(sy.FontSize(ty.Body), sy.FontWeight(500), sy.TextColor(c.FgSecondary), svc1L)
-					smBadge(tr("services.clients.status.missing"), design.StateNeutral, badgeSoft)
-				})
-				if desc != "" {
-					descEl := ui.Text(desc).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svcFill0, svc1L)
-					tooltipOnParentIfTruncated(rowBtn, descEl, desc, ty.Caption, 400)
-				}
-			})
-		})
-
-		hShrink(g.Tight, func() {
-			if downloadURL != "" {
-				trailingIconButton(design.ButtonOutline, tr("services.clients.row.download"), remixicon.ArrowUpRight).
-					Key("client-row-download-" + cs.ClientID).
-					Style(sy.MinWidth(clientRowActionMinW)).
-					Label(trf("services.clients.action.download", "client", name)).
-					OnClick(func() { s.openClientURL(cs, downloadURL) })
-			}
-			iconButton(remixicon.ChevronRight, trf("services.clients.action.details_for", "client", name), design.IconButtonCompact).
-				Key("client-row-detail-" + cs.ClientID).
-				OnClick(s.act(func() { s.openClientDetail(cs.ClientID) }))
-		})
+	}, func() {
+		if downloadURL != "" {
+			sizedIconLabelButton(design.ButtonGhost, design.SizeSM, buttonIconTrailing, remixicon.ArrowUpRight, tr("services.clients.row.download")).
+				Key("client-row-download-" + cs.ClientID).
+				Style(sy.AlignSelf(sy.Center)).
+				Label(trf("services.clients.action.download", "client", name)).
+				OnClick(func() { s.openClientURL(cs, downloadURL) })
+		}
 	})
 }
