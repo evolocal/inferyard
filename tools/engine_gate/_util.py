@@ -154,6 +154,9 @@ def isolated_env(
     for key in _PRESERVED_ENV_KEYS:
         if val := os.environ.get(key):
             env[key] = val
+    for key, val in os.environ.items():
+        if key.startswith("LODY_GIT_") and val:
+            env[key] = val
     if "PATH" in env:
         env["PATH"] = _sanitize_isolated_path(env["PATH"])
     if cache_dir is not None:

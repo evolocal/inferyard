@@ -310,6 +310,45 @@ func TestFetchPublicBenchmarksEdgePrimaryETagAndFallbacks(t *testing.T) {
 			t.Fatalf("FetchPublicBenchmarks(network error) = (%+v, %v)", res, err)
 		}
 	})
+
+	t.Run("legacy_view_fallback_drops_agent_id_order", func(t *testing.T) {
+		resetPublicBenchmarksEdgeCache()
+		t.Cleanup(resetPublicBenchmarksEdgeCache)
+		var aggOrders []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/functions/v1/public-benchmarks":
+				http.NotFound(w, r)
+			case "/rest/v1/public_community_aggregates":
+				q := r.URL.Query()
+				aggOrders = append(aggOrders, q.Get("order"))
+				if strings.Contains(q.Get("select"), "agent_id") || strings.Contains(q.Get("order"), "agent_id") {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"code":"42703","message":"column agent_id does not exist"}`))
+					return
+				}
+				w.Header().Set("Content-Range", "0-0/1")
+				_, _ = w.Write([]byte(`[{"artifact_id":"legacy-view-model"}]`))
+			case "/rest/v1/public_benchmark_submissions":
+				w.Header().Set("Content-Range", "*/0")
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
+		t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_testkey12345678")
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+
+		res, err := FetchPublicBenchmarks(context.Background(), srv.Client())
+		if err != nil || len(res.Aggregates) != 1 || res.Aggregates[0].ArtifactID != "legacy-view-model" {
+			t.Fatalf("FetchPublicBenchmarks(legacy view) = (%+v, %v)", res, err)
+		}
+		if len(aggOrders) < 2 || !strings.Contains(aggOrders[0], "agent_id.asc") || strings.Contains(aggOrders[len(aggOrders)-1], "agent_id") {
+			t.Fatalf("unexpected aggregate orders across fallback: %v", aggOrders)
+		}
+	})
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

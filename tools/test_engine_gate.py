@@ -730,7 +730,7 @@ class TestDiscoverAndPromote(unittest.TestCase):
         cuda_build = next(b for b in up_rel.builds if b.backend == "cuda")
         self.assertEqual(_asset_pattern("llama-cpp-upstream", cuda_build), "llama-*-bin-ubuntu-cuda-12.8-x64.tar.gz")
 
-    def test_isolated_env_strips_private_git_and_strata_rejects_smollm_fallback(self) -> None:
+    def test_isolated_env_preserves_lody_git_and_strata_rejects_smollm_fallback(self) -> None:
         from unittest.mock import patch
         from engine_gate import contract_stages, engines
         from engine_gate._util import isolated_env
@@ -753,7 +753,7 @@ class TestDiscoverAndPromote(unittest.TestCase):
                 clear=False,
             ):
                 env = isolated_env(root / "work", cache_dir=cache)
-            self.assertEqual(("LODY_GIT_CRED_CONTEXT_FILE" in env, "UNRELATED_SECRET" in env, env["HOME"]), (False, False, str(root / "work" / "home")))
+            self.assertEqual((env.get("LODY_GIT_CRED_CONTEXT_FILE"), "UNRELATED_SECRET" in env, env["HOME"]), ("/tmp/ctx", False, str(root / "work" / "home")))
             self.assertEqual((env.get("PROGRAMFILES"), env.get("PROGRAMDATA"), env.get("SYSTEMDRIVE")), ("C:\\Program Files", "C:\\ProgramData", "C:"))
             expected_tmp = str(root / "work" / "tmp")
             self.assertEqual((env.get("TMPDIR"), env.get("TEMP"), env.get("TMP")), (expected_tmp, expected_tmp, expected_tmp))

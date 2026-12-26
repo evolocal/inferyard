@@ -184,6 +184,9 @@ func SanitizeLaunchCommand(argv []string) []string {
 			out = append(out, "serve/server.py")
 			continue
 		}
+		if hasEq && looksLikeLocalPath(val) {
+			continue
+		}
 		if looksLikeLocalPath(tok) {
 			out = append(out, "<model>")
 			continue
@@ -236,7 +239,7 @@ func SanitizeLaunchConfig(cfg *LaunchConfig) *LaunchConfig {
 					}
 					continue
 				}
-				if isServerPyScriptToken(tok) || looksLikeLocalPath(tok) {
+				if isServerPyScriptToken(tok) || looksLikeLocalPath(tok) || (hasEq && looksLikeLocalPath(val)) {
 					continue
 				}
 				filtered = append(filtered, tok)
@@ -378,7 +381,7 @@ func BuildLaunchConfigFromRunEngineWithTuning(engineName string, command, startu
 				i++
 			}
 		default:
-			if !isServerPyScriptToken(tok) && !looksLikeLocalPath(tok) {
+			if !isServerPyScriptToken(tok) && !looksLikeLocalPath(tok) && !(hasEq && looksLikeLocalPath(val)) {
 				extra = append(extra, tok)
 			}
 		}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"inferyard/internal/store"
@@ -275,5 +276,26 @@ func TestLaunchConfigHostFlagRelativePathTokenizerAndCredentialParity(t *testing
 	}
 	if len(san.RequestParams) != 2 || san.RequestParams["tokenizer_mode"] != "fast" || san.RequestParams["safe_mode"] != "balanced" {
 		t.Fatalf("unexpected sanitized RequestParams: %+v", san.RequestParams)
+	}
+
+	inlineCfg := BuildLaunchConfigFromStartupArgs(
+		"vllm",
+		[]string{"python3", "-m", "vllm.entrypoints.openai.api_server", "--model=/opt/models/demo", "--tokenizer=./local-tokenizer", "--extra=../secret-dir", "--enforce-eager"},
+		[]string{"--model=/opt/models/demo", "--tokenizer=./local-tokenizer", "--extra=../secret-dir", "--enforce-eager"},
+		nil,
+	)
+	if inlineCfg == nil {
+		t.Fatal("expected non-nil inlineCfg")
+	}
+	if !slices.Equal(inlineCfg.StartupArgs, []string{"--enforce-eager"}) {
+		t.Fatalf("inlineCfg.StartupArgs = %v, want [--enforce-eager]", inlineCfg.StartupArgs)
+	}
+	for _, tok := range inlineCfg.Command {
+		if strings.Contains(tok, "./local-tokenizer") || strings.Contains(tok, "../secret-dir") {
+			t.Fatalf("inline local path leaked into Command: %v", inlineCfg.Command)
+		}
+	}
+	if !slices.Contains(inlineCfg.Command, "--model=<model>") || !slices.Contains(inlineCfg.Command, "--enforce-eager") {
+		t.Fatalf("expected placeholder and safe flag in Command: %v", inlineCfg.Command)
 	}
 }

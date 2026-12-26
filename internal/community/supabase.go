@@ -957,10 +957,11 @@ func fetchPostgRESTPaged[T any](ctx context.Context, client *http.Client, resour
 	got, err := withColumnFallbacks(projections, func(cols string) (res, error) {
 		var all []T
 		total := -1
+		effectiveQuery := projectionOrderQuery(query, cols)
 		for from := 0; from < postgRESTMaxRows; {
 			to := min(from+postgRESTPageSize-1, postgRESTMaxRows-1)
 			want := to - from + 1
-			page, n, hasTotal, partial, err := fetchPostgRESTRows[T](ctx, client, "", false, resource, cols, query, from, to)
+			page, n, hasTotal, partial, err := fetchPostgRESTRows[T](ctx, client, "", false, resource, cols, effectiveQuery, from, to)
 			if err != nil {
 				return res{}, err
 			}
