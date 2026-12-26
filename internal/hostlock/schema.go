@@ -7,7 +7,22 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 )
 
-var dirtyFieldKeys = []string{"dirty_token", "run_id", "kind", "endpoint", "server_pid", "process_start_ticks", "request_id"}
+var (
+	dirtyFieldKeys = []string{"dirty_token", "run_id", "kind", "endpoint", "server_pid", "process_start_ticks", "request_id"}
+
+	allowedTopLevelKeys = map[string]bool{
+		"schema_version":      true,
+		"dirty":               true,
+		"dirty_token":         true,
+		"run_id":              true,
+		"kind":                true,
+		"endpoint":            true,
+		"server_pid":          true,
+		"process_start_ticks": true,
+		"request_id":          true,
+		"local_service":       true,
+	}
+)
 
 // DecodeRawState strictly parses UTF-8 JSON into an object and strips legacy "migration".
 func DecodeRawState(raw []byte) (map[string]any, error) {
@@ -26,17 +41,64 @@ func DecodeRawState(raw []byte) (map[string]any, error) {
 	return obj, nil
 }
 
-type wireState struct {
-	SchemaVersion     *int             `json:"schema_version"`
-	Dirty             *bool            `json:"dirty"`
-	DirtyToken        *string          `json:"dirty_token"`
-	RunID             *string          `json:"run_id"`
-	Kind              *string          `json:"kind"`
-	Endpoint          *string          `json:"endpoint"`
-	ServerPID         *int64           `json:"server_pid"`
-	ProcessStartTicks *int64           `json:"process_start_ticks"`
-	RequestID         *string          `json:"request_id"`
-	LocalService      *json.RawMessage `json:"local_service"`
+func exactInt64(v any) (int64, bool) {
+	num, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	n, err := num.Int64()
+	return n, err == nil
+}
+
+func exactString(v any) (string, bool) {
+	s, ok := v.(string)
+	return s, ok
+}
+
+func exactMap(v any) (map[string]any, bool) {
+	m, ok := v.(map[string]any)
+	return m, ok && m != nil
+}
+
+func parseLocalServiceMap(raw any) (*LocalService, error) {
+	lm, ok := exactMap(raw)
+	if !ok || len(lm) != 3 {
+		return nil, newError(ErrCodeInvalidHostState, "invalid local_service", nil)
+	}
+	def, ok1 := exactString(lm["definition"])
+	scope, ok2 := exactString(lm["scope_sha256"])
+	sm, ok3 := exactMap(lm["service"])
+	if !ok1 || !ok2 || !ok3 || len(sm) != 3 {
+		return nil, newError(ErrCodeInvalidHostState, "invalid local_service", nil)
+	}
+	pid, ok4 := exactInt64(sm["pid"])
+	ticks, ok5 := exactInt64(sm["start_ticks"])
+	rawWorkers, ok6 := sm["workers"].([]any)
+	if !ok4 || !ok5 || !ok6 {
+		return nil, newError(ErrCodeInvalidHostState, "invalid local_service", nil)
+	}
+	workers := make([]WorkerProcess, len(rawWorkers))
+	for i, item := range rawWorkers {
+		wm, ok := exactMap(item)
+		if !ok || len(wm) != 2 {
+			return nil, newError(ErrCodeInvalidHostState, "invalid local_service worker", nil)
+		}
+		wp, wpOk := exactInt64(wm["pid"])
+		wt, wtOk := exactInt64(wm["start_ticks"])
+		if !wpOk || !wtOk {
+			return nil, newError(ErrCodeInvalidHostState, "invalid local_service worker", nil)
+		}
+		workers[i] = WorkerProcess{PID: wp, StartTicks: wt}
+	}
+	return &LocalService{
+		Definition:  def,
+		ScopeSHA256: scope,
+		Service: ServiceProcess{
+			PID:        pid,
+			StartTicks: ticks,
+			Workers:    workers,
+		},
+	}, nil
 }
 
 // ParseState strictly decodes and validates full-schema host state bytes.
@@ -45,14 +107,17 @@ func ParseState(raw []byte) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
-	var w wireState
-	if err := json.Unmarshal(raw, &w); err != nil {
-		return nil, newError(ErrCodeInvalidHostState, "invalid host state fields", err)
+	for k := range obj {
+		if !allowedTopLevelKeys[k] {
+			return nil, newError(ErrCodeInvalidHostState, "unexpected host state field", nil)
+		}
 	}
-	if w.SchemaVersion == nil || *w.SchemaVersion != SchemaVersion || w.Dirty == nil {
+	ver, vOk := exactInt64(obj["schema_version"])
+	dirty, dOk := obj["dirty"].(bool)
+	if !vOk || ver != SchemaVersion || !dOk {
 		return nil, newError(ErrCodeInvalidHostState, "invalid schema_version or dirty flag", nil)
 	}
-	st := &State{SchemaVersion: SchemaVersion, Dirty: *w.Dirty}
+	st := &State{SchemaVersion: SchemaVersion, Dirty: dirty}
 	hasAnyDirty := false
 	for _, k := range dirtyFieldKeys {
 		if _, exists := obj[k]; exists {
@@ -61,18 +126,25 @@ func ParseState(raw []byte) (*State, error) {
 		}
 	}
 	if st.Dirty || hasAnyDirty {
-		if w.DirtyToken == nil || w.RunID == nil || w.Kind == nil || w.Endpoint == nil || w.RequestID == nil || w.ServerPID == nil || w.ProcessStartTicks == nil {
-			return nil, newError(ErrCodeInvalidHostState, "missing or null required dirty field", nil)
+		dirtyToken, ok1 := exactString(obj["dirty_token"])
+		runID, ok2 := exactString(obj["run_id"])
+		kind, ok3 := exactString(obj["kind"])
+		endpoint, ok4 := exactString(obj["endpoint"])
+		requestID, ok5 := exactString(obj["request_id"])
+		serverPID, ok6 := exactInt64(obj["server_pid"])
+		startTicks, ok7 := exactInt64(obj["process_start_ticks"])
+		if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 {
+			return nil, newError(ErrCodeInvalidHostState, "missing or invalid required dirty field", nil)
 		}
 		st.DirtyToken, st.RunID, st.Kind, st.Endpoint, st.RequestID, st.ServerPID, st.ProcessStartTicks =
-			*w.DirtyToken, *w.RunID, *w.Kind, *w.Endpoint, *w.RequestID, *w.ServerPID, *w.ProcessStartTicks
+			dirtyToken, runID, kind, endpoint, requestID, serverPID, startTicks
 	}
-	if _, hasLocal := obj["local_service"]; hasLocal {
-		var ls LocalService
-		if w.LocalService == nil || string(*w.LocalService) == "null" || json.Unmarshal(*w.LocalService, &ls) != nil {
-			return nil, newError(ErrCodeInvalidHostState, "invalid local_service", nil)
+	if rawLocal, hasLocal := obj["local_service"]; hasLocal {
+		ls, err := parseLocalServiceMap(rawLocal)
+		if err != nil {
+			return nil, err
 		}
-		st.LocalService = &ls
+		st.LocalService = ls
 	}
 	return st, st.Validate()
 }

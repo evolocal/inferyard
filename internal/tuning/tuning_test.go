@@ -203,3 +203,27 @@ func TestFlipsNoiseAndTrialVerdict(t *testing.T) {
 		t.Fatal("SpeedWithinNoiseBand edge failure")
 	}
 }
+
+func TestVerdictRejectsNonFiniteSpeedDeltaOverflow(t *testing.T) {
+	base, cand := 1e-308, 1e308
+	v := EvaluateTrialVerdict(TrialVerdictInput{BaseSpeed: &base, CandSpeed: &cand})
+	if v.Verdict != VerdictLeaning || v.SpeedDeltaPct != nil || !slices.Equal(v.Reasons, []string{"nonfinite_speed_delta"}) {
+		t.Fatalf("EvaluateTrialVerdict overflow: got %+v, want leaning with nil SpeedDeltaPct", v)
+	}
+	if _, err := json.Marshal(v); err != nil {
+		t.Fatalf("json.Marshal(TrialVerdict) failed: %v", err)
+	}
+
+	abba := EvaluateABBA(ABBASeries{
+		Base1:          []float64{1e-308, 1e-308},
+		Cand:           []float64{1e308, 1e308},
+		Base2:          []float64{1e-308, 1e-308},
+		HigherIsBetter: true,
+	})
+	if abba.Verdict == VerdictPassed || abba.DeltaPct != nil {
+		t.Fatalf("EvaluateABBA overflow: got %+v, want non-passed with nil DeltaPct", abba)
+	}
+	if _, err := json.Marshal(abba); err != nil {
+		t.Fatalf("json.Marshal(ABBAResult) failed: %v", err)
+	}
+}

@@ -202,8 +202,13 @@ type TrialVerdict struct {
 func EvaluateTrialVerdict(in TrialVerdictInput) TrialVerdict {
 	band, tol := normalizeNoiseBandPct(in.NoiseBandPct), max(in.QualityTieTolerance, int64(0))
 	var speedDelta *float64
+	nonFiniteDelta := false
 	if isFinitePtr(in.BaseSpeed) && isFinitePtr(in.CandSpeed) && *in.BaseSpeed > 0 {
-		speedDelta = floatPtr((*in.CandSpeed - *in.BaseSpeed) / *in.BaseSpeed * 100.0)
+		if delta := (*in.CandSpeed - *in.BaseSpeed) / *in.BaseSpeed * 100.0; isFinite(delta) {
+			speedDelta = floatPtr(delta)
+		} else {
+			nonFiniteDelta = true
+		}
 	}
 	var verdict string
 	var reasons []string
@@ -214,6 +219,8 @@ func EvaluateTrialVerdict(in TrialVerdictInput) TrialVerdict {
 		verdict, reasons = VerdictBlocked, []string{"noise_paused"}
 	case in.BasePassed != nil && in.CandPassed != nil && *in.CandPassed < *in.BasePassed-tol:
 		verdict, reasons = VerdictFailed, []string{"quality_regression"}
+	case nonFiniteDelta:
+		verdict, reasons = VerdictLeaning, []string{"nonfinite_speed_delta"}
 	case speedDelta == nil:
 		verdict, reasons = VerdictLeaning, []string{"missing_speed"}
 	case *speedDelta <= -band:
@@ -239,7 +246,11 @@ func SpeedWithinNoiseBand(a, b, bandPct float64) bool {
 		return false
 	}
 	m := max(a, b)
-	return m > 0 && math.Abs(a-b)/m*100.0 < normalizeNoiseBandPct(bandPct)
+	if m <= 0 {
+		return false
+	}
+	rel := math.Abs(a-b) / m * 100.0
+	return isFinite(rel) && rel < normalizeNoiseBandPct(bandPct)
 }
 
 func Percentile(values []float64, q float64) float64 {
@@ -299,9 +310,10 @@ func EvaluateABBA(s ABBASeries) ABBAResult {
 	var res ABBAResult
 	if len(base1) > 0 && len(base2) > 0 {
 		b1p10, b2p10 := Percentile(base1, 0.10), Percentile(base2, 0.10)
-		if mean := (b1p10 + b2p10) / 2.0; mean > 0 {
-			drift := math.Abs(b2p10-b1p10) / mean
-			res.DriftP10, res.Stable = &drift, drift <= driftTol
+		if mean := b1p10/2.0 + b2p10/2.0; mean > 0 && isFinite(mean) {
+			if drift := math.Abs(b2p10-b1p10) / mean; isFinite(drift) {
+				res.DriftP10, res.Stable = &drift, drift <= driftTol
+			}
 		}
 	}
 	if len(allBase) > 0 {
@@ -311,7 +323,9 @@ func EvaluateABBA(s ABBASeries) ABBAResult {
 		res.CandP10, res.CandMedian, res.CandP90 = floatPtr(Percentile(cand, 0.10)), floatPtr(Percentile(cand, 0.50)), floatPtr(Percentile(cand, 0.90))
 	}
 	if res.BaseMedian != nil && res.CandMedian != nil && *res.BaseMedian > 0 {
-		res.DeltaPct = floatPtr((*res.CandMedian - *res.BaseMedian) / *res.BaseMedian * 100.0)
+		if delta := (*res.CandMedian - *res.BaseMedian) / *res.BaseMedian * 100.0; isFinite(delta) {
+			res.DeltaPct = floatPtr(delta)
+		}
 	}
 	if len(allBase) > 0 && len(cand) > 0 {
 		if s.HigherIsBetter {

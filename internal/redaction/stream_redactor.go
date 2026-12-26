@@ -126,11 +126,18 @@ func (s *StreamRedactor) Feed(chunk string, final bool) string {
 			pos++
 			continue
 		}
+		if !final && len(text)-pos < s.maxByteLen && s.isSecretPrefix(text[pos:]) {
+			s.pending = text[pos:]
+			if emitFrom == 0 {
+				return text[:pos]
+			}
+			out.WriteString(text[emitFrom:pos])
+			return out.String()
+		}
 		matched := 0
 		for _, sec := range s.redactor.secrets {
-			if strings.HasPrefix(text[pos:], sec) {
+			if len(sec) > matched && strings.HasPrefix(text[pos:], sec) {
 				matched = len(sec)
-				break
 			}
 		}
 		if matched > 0 {
@@ -141,14 +148,6 @@ func (s *StreamRedactor) Feed(chunk string, final bool) string {
 			pos += matched
 			emitFrom = pos
 			continue
-		}
-		if !final && len(text)-pos < s.maxByteLen && s.isSecretPrefix(text[pos:]) {
-			s.pending = text[pos:]
-			if emitFrom == 0 {
-				return text[:pos]
-			}
-			out.WriteString(text[emitFrom:pos])
-			return out.String()
 		}
 		pos++
 	}

@@ -359,10 +359,14 @@ func (g *SafetyGuard) runCheck(ctx context.Context, periodic, includeThermal boo
 		}
 	}
 	g.collectMu.Unlock()
-	obs := M{"temperature_samples": rows, "environment": env, "external_cpu_percent": pick[any](hasExt, extPct, nil)}
+	extInvalid := hasExt && (math.IsNaN(extPct) || math.IsInf(extPct, 0))
+	obs := M{"temperature_samples": rows, "environment": env, "external_cpu_percent": pick[any](hasExt && !extInvalid, extPct, nil)}
 	*obsOut = obs
 	if extErr != nil {
 		return wrapPreflight(extErr, "external_cpu_source_unavailable")
+	}
+	if extInvalid {
+		return preflightErr("external_cpu_source_unavailable")
 	}
 	if g.intelPstateNoTurbo != nil {
 		var val any

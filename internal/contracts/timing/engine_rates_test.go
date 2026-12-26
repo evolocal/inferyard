@@ -1,6 +1,7 @@
 package timing
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 )
@@ -180,4 +181,86 @@ func TestEngineRatesCases(t *testing.T) {
 			checkMetric(t, "L07", rates["L07"].(map[string]any), tc.l07)
 		})
 	}
+}
+
+func TestCaptureTimingsInvalidJSONNumberNoPanic(t *testing.T) {
+	for _, bad := range []json.Number{"bad", "", "-5", "999999999999999999999999999999"} {
+		rec := CaptureTimings(map[string]any{
+			"cache_n":      bad,
+			"prompt_n":     int64(10),
+			"predicted_n":  int64(10),
+			"prompt_ms":    10.0,
+			"predicted_ms": 10.0,
+		}, true, ServerDefinition)
+		if rec["missing_reason"] != "invalid_engine_timings" {
+			t.Fatalf("CaptureTimings(cache_n=%q): missing_reason = %v, want invalid_engine_timings", bad, rec["missing_reason"])
+		}
+	}
+}
+
+func TestEngineRatesRejectsNegativeCountsAndNonFiniteRates(t *testing.T) {
+	t.Run("nonfinite_rate_from_tiny_duration", func(t *testing.T) {
+		rec := CaptureTimings(map[string]any{
+			"cache_n":      int64(0),
+			"prompt_n":     int64(100),
+			"predicted_n":  int64(100),
+			"prompt_ms":    1e-308,
+			"predicted_ms": 1e-308,
+		}, true, ServerDefinition)
+		if rec["missing_reason"] != nil {
+			t.Fatalf("unexpected missing_reason from CaptureTimings: %v", rec["missing_reason"])
+		}
+		rates := EngineRates(map[string]any{
+			"execution_state": "completed",
+			"engine_timings":  []map[string]any{rec},
+		})
+		for _, code := range []string{"L06", "L07"} {
+			m := rates[code].(map[string]any)
+			if m["value"] != nil || m["reason"] != "nonfinite_engine_rate" {
+				t.Fatalf("%s = %#v, want value=nil reason=nonfinite_engine_rate", code, m)
+			}
+		}
+	})
+
+	t.Run("negative_and_invalid_counts", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			promptN  any
+			predN    any
+			decSteps any
+		}{
+			{"negative_int64", int64(-50), int64(-10), nil},
+			{"negative_float64", float64(-5), float64(-2), nil},
+			{"fractional_float64", float64(12.5), float64(10.5), nil},
+			{"overflow_float64", float64(1e30), float64(1e30), nil},
+			{"negative_decode_steps", int64(-1), int64(10), int64(-3)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				rec := map[string]any{
+					"definition":     ServerDefinition,
+					"final":          true,
+					"speculative":    false,
+					"missing_reason": nil,
+					"cache_n":        int64(0),
+					"prompt_n":       tc.promptN,
+					"predicted_n":    tc.predN,
+					"prompt_ms":      1000.0,
+					"predicted_ms":   1000.0,
+				}
+				if tc.decSteps != nil {
+					rec["decode_steps"] = tc.decSteps
+				}
+				rates := EngineRates(map[string]any{
+					"execution_state": "completed",
+					"engine_timings":  []map[string]any{rec},
+				})
+				for _, code := range []string{"L06", "L07"} {
+					m := rates[code].(map[string]any)
+					if m["value"] != nil || m["reason"] != "invalid_engine_timings" {
+						t.Fatalf("%s = %#v, want value=nil reason=invalid_engine_timings", code, m)
+					}
+				}
+			})
+		}
+	})
 }

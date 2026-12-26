@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -409,4 +410,41 @@ func TestSafetyGuardAdmissionEnvConstsTraceAndMonitorRace(t *testing.T) {
 	cCancel()
 	gCancel.Stop()
 	assertT(t, trips.Load() == 1 && cancelTrips.Load() == 0, "trips=%d cancelTrips=%d", trips.Load(), cancelTrips.Load())
+}
+
+func TestSafetyGuardRejectsNonFiniteExternalCPU(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		val  float64
+	}{
+		{"NaN", math.NaN()},
+		{"+Inf", math.Inf(1)},
+		{"-Inf", math.Inf(-1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			journal := openMinimalTestJournal(t, "", "safety-nonfinite-"+strings.ToLower(strings.ReplaceAll(tc.name, "+", "pos")), "", nil)
+			g := NewSafetyGuard(
+				M{"safety": M{"interval_seconds": 0.1, "max_external_cpu_percent": 50.0}},
+				journal,
+				SafetyOptions{
+					Sensors: newStubSensors(42),
+					ExternalCPUFn: func() (float64, bool, error) {
+						return tc.val, true, nil
+					},
+				},
+			)
+			defer g.Close()
+
+			err := g.Check(ctx, "periodic")
+			assertPreflightCode(t, err, "external_cpu_source_unavailable")
+			if last := g.Last(); last == nil || last["external_cpu_percent"] != nil {
+				t.Fatalf("Last()[external_cpu_percent] = %v, want nil (last=%+v)", last["external_cpu_percent"], last)
+			}
+			_ = journal.Flush(true)
+			rows, trunc, rErr := evidence.ReadJSONL(filepath.Join(journal.Dir(), "safety-checks.jsonl"), false)
+			assertT(t, rErr == nil && !trunc && len(rows) == 1 && rows[0]["outcome"] == "error" && asMap(rows[0]["error"])["reason"] == "external_cpu_source_unavailable",
+				"safety-checks.jsonl: len=%d trunc=%v err=%v rows=%+v", len(rows), trunc, rErr, rows)
+		})
+	}
 }

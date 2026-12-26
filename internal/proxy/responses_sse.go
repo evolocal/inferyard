@@ -46,6 +46,7 @@ type responsesSSEBridge struct {
 	toolSlots    map[int]*bridgeToolSlot
 	outputs      map[int]map[string]any
 	finishReason string
+	sawDone      bool
 	upstreamErr  map[string]any
 }
 
@@ -99,15 +100,14 @@ func (b *responsesSSEBridge) start() {
 func normalizeBridgeError(raw any) map[string]any {
 	if v, ok := raw.(map[string]any); ok {
 		out := maps.Clone(v)
-		if _, has := out["message"]; !has {
+		if _, has := out["message"]; !has || out["message"] == nil || out["message"] == "" {
 			out["message"] = "upstream error"
 		}
-		if _, has := out["code"]; !has {
-			code, _ := out["type"].(string)
-			if code == "" {
-				code = "server_error"
-			}
-			out["code"] = code
+		if typ, _ := out["type"].(string); typ == "" {
+			out["type"] = "server_error"
+		}
+		if _, has := out["code"]; !has || out["code"] == nil || out["code"] == "" {
+			out["code"] = out["type"]
 		}
 		return out
 	}
@@ -120,11 +120,20 @@ func normalizeBridgeError(raw any) map[string]any {
 
 func (b *responsesSSEBridge) handleChatSSEData(data string) {
 	trimmed := strings.TrimSpace(data)
-	if trimmed == "" || trimmed == "[DONE]" {
+	if trimmed == "" || b.upstreamErr != nil {
+		return
+	}
+	if trimmed == "[DONE]" {
+		b.sawDone = true
 		return
 	}
 	obj, ok := decodeJSONMap([]byte(trimmed))
 	if !ok {
+		b.upstreamErr = map[string]any{
+			"code":    "invalid_upstream_response",
+			"type":    "server_error",
+			"message": "upstream SSE chunk is not valid JSON",
+		}
 		return
 	}
 	if rawErr, exists := obj["error"]; exists && rawErr != nil {
@@ -147,11 +156,12 @@ func (b *responsesSSEBridge) handleChatSSEData(data string) {
 		return
 	}
 
-	if r, ok := delta["reasoning_content"].(string); ok && r != "" {
-		b.onReasoningDelta(r)
+	reasoning, _ := delta["reasoning_content"].(string)
+	if reasoning == "" {
+		reasoning, _ = delta["reasoning"].(string)
 	}
-	if r, ok := delta["reasoning"].(string); ok && r != "" {
-		b.onReasoningDelta(r)
+	if reasoning != "" {
+		b.onReasoningDelta(reasoning)
 	}
 	if c, ok := delta["content"].(string); ok && c != "" {
 		b.onContentDelta(c)
@@ -413,6 +423,15 @@ func (b *responsesSSEBridge) finish(obs *turnObserver) (string, []*observedToolC
 	if finishReason == "" && obs != nil && obs.finishReason != nil {
 		finishReason = *obs.finishReason
 	}
+	truncated := false
+	if b.upstreamErr == nil && !b.sawDone && finishReason == "" {
+		b.upstreamErr = map[string]any{
+			"code":    "stream_truncated",
+			"type":    "server_error",
+			"message": "upstream stream ended before completion",
+		}
+		truncated = true
+	}
 	switch {
 	case b.upstreamErr != nil:
 		respObj["status"] = "failed"
@@ -424,6 +443,9 @@ func (b *responsesSSEBridge) finish(obs *turnObserver) (string, []*observedToolC
 		b.emit("response.failed", map[string]any{"response": respObj})
 		if b.writeErr != nil {
 			return "", nil, b.writeErr
+		}
+		if truncated {
+			return "", nil, fmt.Errorf("upstream stream truncated: %w", io.ErrUnexpectedEOF)
 		}
 		msg, _ := b.upstreamErr["message"].(string)
 		return "", nil, fmt.Errorf("upstream stream error: %s", msg)

@@ -118,6 +118,9 @@ func tableRaw() ([]Row, error) {
 // ReadGroup is unsupported on Windows (process groups are not tracked via POSIX PGIDs).
 func ReadGroup(int64) (int64, error) { return 0, os.ErrInvalid }
 
+// SignalGroup is unsupported on Windows (process groups are not tracked via POSIX PGIDs).
+func SignalGroup(int64, os.Signal) error { return os.ErrInvalid }
+
 // ReadParent resolves the parent PID of pid via a fresh Toolhelp32 process snapshot.
 func ReadParent(pid int64) (int64, error) {
 	if pid <= 0 {

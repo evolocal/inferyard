@@ -1,9 +1,11 @@
 package clientconnect
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -92,4 +94,56 @@ func TestPrependDirsToEnvPATH(t *testing.T) {
 	if found != wantPATH {
 		t.Fatalf("PATH = %q, want %q", found, wantPATH)
 	}
+}
+
+func TestDefaultProbeVersionExitStatusHandling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script probe test")
+	}
+
+	writeScript := func(t *testing.T, name, body string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatalf("write script %s: %v", name, err)
+		}
+		return p
+	}
+
+	t.Run("exit_zero_stdout", func(t *testing.T) {
+		bin := writeScript(t, "ok-stdout", "echo 'tool 1.2.3'\nexit 0\n")
+		if got := defaultProbeVersion(context.Background(), bin, []string{"--version"}); got != "tool 1.2.3" {
+			t.Fatalf("got %q, want %q", got, "tool 1.2.3")
+		}
+	})
+
+	t.Run("exit_zero_stderr_fallback", func(t *testing.T) {
+		bin := writeScript(t, "ok-stderr", "echo 'tool 2.0.0' >&2\nexit 0\n")
+		if got := defaultProbeVersion(context.Background(), bin, []string{"--version"}); got != "tool 2.0.0" {
+			t.Fatalf("got %q, want %q", got, "tool 2.0.0")
+		}
+	})
+
+	t.Run("nonzero_exit_stderr_not_reported_as_version", func(t *testing.T) {
+		bin := writeScript(t, "fail-stderr", "echo 'Error: unknown option --version' >&2\nexit 2\n")
+		if got := defaultProbeVersion(context.Background(), bin, []string{"--version"}); got != "" {
+			t.Fatalf("got %q on exit 2, want empty string", got)
+		}
+	})
+
+	t.Run("nonzero_exit_stdout_not_reported_as_version", func(t *testing.T) {
+		bin := writeScript(t, "fail-stdout", "echo 'Usage: broken [options]'\nexit 1\n")
+		if got := defaultProbeVersion(context.Background(), bin, []string{"--version"}); got != "" {
+			t.Fatalf("got %q on exit 1, want empty string", got)
+		}
+	})
+
+	t.Run("canceled_context_returns_empty", func(t *testing.T) {
+		bin := writeScript(t, "ok-cancel", "echo 'tool 1.2.3'\nexit 0\n")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if got := defaultProbeVersion(ctx, bin, []string{"--version"}); got != "" {
+			t.Fatalf("got %q on canceled ctx, want empty string", got)
+		}
+	})
 }

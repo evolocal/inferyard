@@ -518,7 +518,39 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 	)
 
 	// Thorough mode: paired ABBA confirmation (base, winner, winner, base) using EvaluateABBA.
-	if mode == "thorough" && !budgetExhausted && (budgetDeadline.IsZero() || time.Now().Before(budgetDeadline)) {
+	if mode == "thorough" {
+		if budgetExhausted || (!budgetDeadline.IsZero() && !time.Now().Before(budgetDeadline)) {
+			rawSummary["budget_exhausted"] = true
+			rawSummary["unconfirmed_winner_arm"] = winner.name
+			emit("done", "", "time budget exhausted before paired ABBA confirmation")
+			zero := 0.0
+			ov := AutoTuneOverlay{
+				Source:           strat.SourceID(),
+				AnswerClass:      "exact",
+				Mode:             mode,
+				Use:              use,
+				Goal:             goal,
+				GainPct:          &zero,
+				BaseDecodeTokS:   &finalBaseDecode,
+				ChosenDecodeTokS: &finalBaseDecode,
+				Pairs:            pairsCount,
+				FasterPairs:      fasterPairs,
+			}
+			return AutoTuneResult{
+				Outcome:          "no_gain",
+				Supported:        true,
+				ErrorCode:        "budget_exhausted_before_confirmation",
+				Message:          "time budget exhausted before paired ABBA confirmation",
+				Overlay:          ov,
+				GainPct:          &zero,
+				BaseDecodeTokS:   &finalBaseDecode,
+				ChosenDecodeTokS: &finalBaseDecode,
+				Pairs:            pairsCount,
+				FasterPairs:      fasterPairs,
+				AnswerClass:      "exact",
+				RawResult:        rawSummary,
+			}, nil
+		}
 		emit("confirming", winner.name, "running paired ABBA confirmation")
 		abbaOK, abbaBaseDecode, abbaCandDecode, abbaGainPct, abbaMemSaved, abbaCandMem, abbaPairs, abbaFaster, abbaRes, abbaErr := runCLIABBA(
 			ctx, req, probe, winner, baseRes, use, roomGoal, pairsPerProbe,

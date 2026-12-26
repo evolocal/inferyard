@@ -27,16 +27,18 @@ import (
 )
 
 const (
-	EndpointEnvVar         = "INFERYARD_STUDIO_MCP_ENDPOINT"
-	EndpointFileName       = "mcp-endpoint.json"
-	MCPHTTPPath            = "/mcp"
-	DeepLinkHTTPPath       = "/deeplink"
-	maxRPCBodyBytes        = 4 << 20
-	maxDeepLinkBodyBytes   = 8 << 10
-	maxBridgeResponseBytes = 32 << 20
-	maxConcurrentRequests  = 32
-	defaultEOFDrainTimeout = 2 * time.Second
-	cancelWaitTimeout      = 2 * time.Second
+	EndpointEnvVar              = "INFERYARD_STUDIO_MCP_ENDPOINT"
+	EndpointFileName            = "mcp-endpoint.json"
+	MCPHTTPPath                 = "/mcp"
+	DeepLinkHTTPPath            = "/deeplink"
+	maxRPCBodyBytes             = 4 << 20
+	maxDeepLinkBodyBytes        = 8 << 10
+	maxBridgeResponseBytes      = 32 << 20
+	maxConcurrentRequests       = 32
+	defaultEOFDrainTimeout      = 2 * time.Second
+	cancelWaitTimeout           = 2 * time.Second
+	bridgeResponseHeaderTimeout = 30 * time.Second
+	bridgeClientTimeout         = 2 * time.Minute
 )
 
 var errStdinLineTooLarge = errors.New("stdin JSON-RPC message exceeds maximum size")
@@ -366,10 +368,19 @@ func NewStdioBridge(opts BridgeOptions) (*StdioBridge, error) {
 	if err != nil {
 		return nil, err
 	}
-	tr := &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, MaxIdleConns: maxConcurrentRequests, IdleConnTimeout: 60 * time.Second}
+	tr := &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		MaxIdleConns:          maxConcurrentRequests,
+		IdleConnTimeout:       60 * time.Second,
+		ResponseHeaderTimeout: bridgeResponseHeaderTimeout,
+	}
 	return &StdioBridge{
 		endpointPath: path, maxRespBytes: maxBridgeResponseBytes, eofDrainTimeout: defaultEOFDrainTimeout,
-		client: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		client: &http.Client{
+			Transport:     tr,
+			Timeout:       bridgeClientTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}, nil
 }
 
@@ -480,12 +491,16 @@ func (b *StdioBridge) post(ctx context.Context, rec EndpointRecord, payload []by
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusUnauthorized {
+	expectsReply := payloadExpectsReply(payload)
+	if resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusUnauthorized {
 		_, _ = io.Copy(io.Discard, resp.Body)
-		if resp.StatusCode == http.StatusAccepted {
+		if resp.StatusCode == http.StatusUnauthorized {
+			return nil, fmt.Errorf("studio MCP rejected authentication (HTTP %d)", resp.StatusCode)
+		}
+		if !expectsReply {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("studio MCP rejected authentication (HTTP %d)", resp.StatusCode)
+		return nil, onlineHTTPError(fmt.Sprintf("studio MCP returned empty HTTP %d response", resp.StatusCode))
 	}
 	limit := int64(maxBridgeResponseBytes)
 	if b.maxRespBytes > 0 {
@@ -505,10 +520,25 @@ func (b *StdioBridge) post(ctx context.Context, rec EndpointRecord, payload []by
 		}
 		return nil, onlineHTTPError(fmt.Sprintf("studio MCP HTTP %d: %s", resp.StatusCode, detail))
 	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		if !expectsReply {
+			return nil, nil
+		}
+		return nil, onlineHTTPError("studio MCP returned empty HTTP 200 response")
+	}
+	var compacted bytes.Buffer
+	if err := json.Compact(&compacted, trimmed); err != nil {
+		return nil, onlineHTTPError("studio MCP returned invalid JSON response")
+	}
+	out := compacted.Bytes()
+	if len(out) == 0 || (out[0] != '{' && out[0] != '[') {
+		return nil, onlineHTTPError("studio MCP returned non-JSON-RPC response")
+	}
 	if isInit {
 		b.setProtocolVersion(strings.TrimSpace(resp.Header.Get("MCP-Protocol-Version")))
 	}
-	return bytes.TrimSpace(body), nil
+	return out, nil
 }
 
 func decodeRequests(payload []byte) ([]rpcRequest, bool, bool) {
@@ -528,6 +558,14 @@ func decodeRequests(payload []byte) ([]rpcRequest, bool, bool) {
 func payloadHasInitialize(payload []byte) bool {
 	reqs, _, ok := decodeRequests(payload)
 	return ok && slices.ContainsFunc(reqs, func(r rpcRequest) bool { return r.Method == "initialize" })
+}
+
+func payloadExpectsReply(payload []byte) bool {
+	reqs, _, ok := decodeRequests(payload)
+	if !ok {
+		return len(bytes.TrimSpace(payload)) > 0
+	}
+	return slices.ContainsFunc(reqs, func(r rpcRequest) bool { return hasRPCID(r.ID) })
 }
 
 func bridgeErrorPayload(payload []byte, code int, msg string) []byte {

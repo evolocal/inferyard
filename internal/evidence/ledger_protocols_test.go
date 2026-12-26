@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -322,5 +323,61 @@ func TestLabAndLocalProtocolsAndMLXArgs(t *testing.T) {
 	}
 	if q, err := VerifyLocalQueue("splash", "m-splash", nil, splashStatusQueue); err != nil || q["idle"] != true {
 		t.Fatalf("VerifyLocalQueue(splash status fallback) = (%+v, %v)", q, err)
+	}
+}
+
+func TestValidateLabBudgetOverflowAndInvalidInputs(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	baseVal := func(inTok, ctxSize any) map[string]any {
+		return map[string]any{
+			"input_tokens":           inTok,
+			"context_size":           ctxSize,
+			"template_sha256":        sha,
+			"template_prompt_sha256": sha,
+		}
+	}
+	baseCfg := func(cfgCtx, maxTok any) map[string]any {
+		return map[string]any{
+			"conditions": map[string]any{"context_size": cfgCtx},
+			"generation": map[string]any{"max_tokens": maxTok},
+			"model":      map[string]any{"template_sha256": sha},
+		}
+	}
+
+	// Exact fit succeeds.
+	if err := ValidateLabBudget(baseVal(int64(3584), int64(4096)), baseCfg(int64(4096), int64(512))); err != nil {
+		t.Fatalf("ValidateLabBudget(exact fit) = %v, want nil", err)
+	}
+	if err := ValidateLabBudget(baseVal(int64(0), int64(math.MaxInt64)), baseCfg(int64(math.MaxInt64), int64(math.MaxInt64))); err != nil {
+		t.Fatalf("ValidateLabBudget(max int64 exact fit) = %v, want nil", err)
+	}
+
+	cases := []struct {
+		name     string
+		val      map[string]any
+		cfg      map[string]any
+		wantCode string
+	}{
+		{"signed_overflow_max_tokens", baseVal(int64(15), int64(4096)), baseCfg(int64(4096), int64(math.MaxInt64)), "context_budget_exceeded"},
+		{"signed_overflow_input_tokens", baseVal(int64(math.MaxInt64), int64(4096)), baseCfg(int64(4096), int64(16)), "context_budget_exceeded"},
+		{"float64_over_budget", baseVal(int64(15), int64(4096)), baseCfg(int64(4096), float64(10000)), "context_budget_exceeded"},
+		{"one_over_budget", baseVal(int64(3585), int64(4096)), baseCfg(int64(4096), int64(512)), "context_budget_exceeded"},
+		{"missing_max_tokens", baseVal(int64(15), int64(4096)), baseCfg(int64(4096), nil), "context_budget_invalid"},
+		{"negative_max_tokens", baseVal(int64(15), int64(4096)), baseCfg(int64(4096), int64(-1)), "context_budget_invalid"},
+		{"fractional_max_tokens", baseVal(int64(15), int64(4096)), baseCfg(int64(4096), float64(12.5)), "context_budget_invalid"},
+		{"nan_max_tokens", baseVal(int64(15), int64(4096)), baseCfg(int64(4096), math.NaN()), "context_budget_invalid"},
+		{"inf_max_tokens", baseVal(int64(15), int64(4096)), baseCfg(int64(4096), math.Inf(1)), "context_budget_invalid"},
+		{"string_max_tokens", baseVal(int64(15), int64(4096)), baseCfg(int64(4096), "512"), "context_budget_invalid"},
+		{"missing_cfg_context", baseVal(int64(15), int64(4096)), baseCfg(nil, int64(512)), "lab_token_budget_binding_mismatch"},
+		{"fractional_cfg_context", baseVal(int64(15), int64(4096)), baseCfg(float64(4096.5), int64(512)), "lab_token_budget_binding_mismatch"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateLabBudget(tc.val, tc.cfg)
+			var pf *PreflightError
+			if !errors.As(err, &pf) || pf.Code != tc.wantCode {
+				t.Fatalf("ValidateLabBudget(%s) = %v, want PreflightError(%q)", tc.name, err, tc.wantCode)
+			}
+		})
 	}
 }

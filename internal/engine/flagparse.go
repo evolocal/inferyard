@@ -174,6 +174,8 @@ func normalizeSpecTypeList(raw string) string {
 	return strings.Join(out, ",")
 }
 
+const maxByteSizeFloat = float64(1 << 63)
+
 func parseByteSize(raw string) (float64, bool) {
 	s := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
 	if s == "" {
@@ -193,21 +195,24 @@ func parseByteSize(raw string) (float64, bool) {
 		{"KB", 1024},
 		{"B", 1},
 	}
+	mult := 1.0
+	numStr := s
 	for _, u := range units {
 		if strings.HasSuffix(s, u.suffix) {
-			numStr := strings.TrimSpace(s[:len(s)-len(u.suffix)])
-			v, err := strconv.ParseFloat(numStr, 64)
-			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-				return 0, false
-			}
-			return v * u.mult, true
+			numStr = strings.TrimSpace(s[:len(s)-len(u.suffix)])
+			mult = u.mult
+			break
 		}
 	}
-	v, err := strconv.ParseFloat(s, 64)
+	v, err := strconv.ParseFloat(numStr, 64)
 	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 		return 0, false
 	}
-	return v, true
+	bytes := v * mult
+	if math.IsNaN(bytes) || math.IsInf(bytes, 0) || bytes >= maxByteSizeFloat {
+		return 0, false
+	}
+	return bytes, true
 }
 
 func parseGigabytes(raw string) (float64, bool) {
@@ -241,11 +246,10 @@ func asInt64(v any) (int64, bool) {
 	case int64:
 		return x, true
 	case float64:
-		i := int64(x)
-		if float64(i) == x {
-			return i, true
+		if math.IsNaN(x) || math.IsInf(x, 0) || x < float64(math.MinInt64) || x >= maxByteSizeFloat || math.Trunc(x) != x {
+			return 0, false
 		}
-		return 0, false
+		return int64(x), true
 	case json.Number:
 		if n, err := x.Int64(); err == nil {
 			return n, true

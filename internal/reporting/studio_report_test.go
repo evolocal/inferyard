@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -187,4 +188,110 @@ func TestStudioReportFromStoreParityZeroDiskAndFallback(t *testing.T) {
 		t.Fatalf("WriteStudioReportWithStoreContext fallback err=%v runs=%d", err, res.Runs)
 	}
 	validateStudioSchema(t, rawFB)
+}
+
+func TestDashboardViewFloat64FallbackMissingCountsAndCustomCategories(t *testing.T) {
+	// 1. parseStrictJSONMap fallback on duplicate-key JSON preserves integers via UseNumber().
+	dupJSON := `{
+		"dup": 1, "dup": 2,
+		"quality": {"Q01": {"math": {"rate": {"value": 0.9, "numerator": 9, "denominator": 10, "excluded": 1}}}}
+	}`
+	parsed := parseStrictJSONMap(dupJSON)
+	if parsed == nil {
+		t.Fatal("parseStrictJSONMap returned nil for duplicate-key JSON")
+	}
+	dash := buildStudioDashboard(parsed, nil, nil)
+	if !dash.Quality.Complete || dash.Quality.Reason != nil ||
+		*dash.Quality.Numerator != 9 || *dash.Quality.Denominator != 10 || *dash.Quality.Excluded != 1 {
+		t.Fatalf("unexpected dashboard after duplicate-key fallback: %+v", dash.Quality)
+	}
+	if parseStrictJSONMap(`{"a":1} trailing`) != nil {
+		t.Fatal("parseStrictJSONMap must reject trailing tokens")
+	}
+
+	// 2. DashboardView with standard json.Unmarshal map (float64 numbers) must not silently zero counts.
+	var stdMap map[string]any
+	if err := json.Unmarshal([]byte(`{"quality":{"Q01":{"math":{"rate":{"value":1.0,"numerator":10,"denominator":10,"excluded":0}}}}}`), &stdMap); err != nil {
+		t.Fatal(err)
+	}
+	view := DashboardView(stdMap, nil, nil)
+	qual := view["quality"].(map[string]any)
+	if qual["complete"] != true || qual["numerator"] != float64(10) || qual["denominator"] != float64(10) {
+		t.Fatalf("DashboardView(std json.Unmarshal) = %#v, want complete=true 10/10", qual)
+	}
+
+	// 3. Missing or unparseable required integer fields must not emit &0 with complete=true.
+	badCountsMap := map[string]any{
+		"quality": map[string]any{
+			"Q01": map[string]any{
+				"math": map[string]any{
+					"rate": map[string]any{"value": 1.0, "numerator": "bad", "denominator": 10.5, "excluded": -1},
+				},
+			},
+		},
+	}
+	dashBad := buildStudioDashboard(badCountsMap, nil, nil)
+	if dashBad.Quality.Complete || dashBad.Quality.Reason == nil {
+		t.Fatalf("expected Complete=false with reason for unparseable counts, got %+v", dashBad.Quality)
+	}
+	if len(dashBad.Categories) != 1 ||
+		dashBad.Categories[0].Rate.Numerator != nil ||
+		dashBad.Categories[0].Rate.Denominator != nil ||
+		dashBad.Categories[0].Rate.Excluded != nil {
+		t.Fatalf("unparseable counts must remain nil, got %+v", dashBad.Categories)
+	}
+
+	// 4. Additional non-hardcoded categories are included in deterministic sorted order after canonical ones.
+	customMap := map[string]any{
+		"quality": map[string]any{
+			"Q01": map[string]any{
+				"math":        map[string]any{"rate": map[string]any{"value": 0.9, "numerator": int64(9), "denominator": int64(10), "excluded": int64(0)}},
+				"custom_zeta": map[string]any{"rate": map[string]any{"value": 0.5, "numerator": int64(5), "denominator": int64(10), "excluded": int64(0)}},
+				"custom_eval": map[string]any{"rate": map[string]any{"value": 0.2, "numerator": int64(2), "denominator": int64(10), "excluded": int64(1)}},
+			},
+		},
+	}
+	dashCustom := buildStudioDashboard(customMap, nil, nil)
+	if !dashCustom.Quality.Complete || len(dashCustom.Categories) != 3 {
+		t.Fatalf("expected 3 complete categories, got complete=%v cats=%+v", dashCustom.Quality.Complete, dashCustom.Categories)
+	}
+	if dashCustom.Categories[0].ID != "math" || dashCustom.Categories[1].ID != "custom_eval" || dashCustom.Categories[2].ID != "custom_zeta" {
+		t.Fatalf("unexpected category order: %+v", dashCustom.Categories)
+	}
+	if *dashCustom.Quality.Numerator != 16 || *dashCustom.Quality.Denominator != 30 || *dashCustom.Quality.Excluded != 1 {
+		t.Fatalf("unexpected totals with custom categories: %d/%d excl=%d", *dashCustom.Quality.Numerator, *dashCustom.Quality.Denominator, *dashCustom.Quality.Excluded)
+	}
+}
+
+func TestStrictFiniteFloatRejectsNonFinite(t *testing.T) {
+	badInputs := []any{
+		math.NaN(), math.Inf(1), math.Inf(-1),
+		float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1)),
+		json.Number("NaN"), json.Number("Inf"), json.Number("-Inf"), json.Number("1e999"), json.Number("bad"),
+		"1.5", nil, true,
+	}
+	for _, bad := range badInputs {
+		if f, ok := strictFiniteFloat(bad); ok || f != 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+			t.Fatalf("strictFiniteFloat(%#v) = (%v, %v), want (0, false)", bad, f, ok)
+		}
+		if p := optFloat64Ptr(bad); p != nil {
+			t.Fatalf("optFloat64Ptr(%#v) = %v, want nil", bad, *p)
+		}
+	}
+
+	goodInputs := []struct {
+		in   any
+		want float64
+	}{
+		{int(7), 7},
+		{int64(-3), -3},
+		{float64(1.25), 1.25},
+		{float32(2.5), 2.5},
+		{json.Number("3.5"), 3.5},
+	}
+	for _, tc := range goodInputs {
+		if f, ok := strictFiniteFloat(tc.in); !ok || f != tc.want {
+			t.Fatalf("strictFiniteFloat(%#v) = (%v, %v), want (%v, true)", tc.in, f, ok, tc.want)
+		}
+	}
 }

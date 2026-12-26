@@ -538,8 +538,15 @@ func (j *downloadJob) execute(ctx context.Context) (transferOutcome, error) {
 				fileTotal, expLen := rangeTotal, (*int64)(nil)
 				if rangeTotal != nil {
 					expLen = ptr(*rangeTotal - j.offset)
-				} else if exact, ok := parseExactContentLength(resp.Header); ok {
-					expLen, fileTotal = &exact, pick(exact > 0, ptr(j.offset+exact), nil)
+				} else {
+					if respEnd >= math.MaxInt64 {
+						return fail("transfer_error")
+					}
+					rangeLen := respEnd - j.offset + 1
+					if exact, ok := parseExactContentLength(resp.Header); ok && exact != rangeLen {
+						return fail("transfer_error")
+					}
+					expLen, fileTotal = &rangeLen, ptr(respEnd+1)
 				}
 				o, e := j.streamSingle(ctx, resp, true, j.offset, fileTotal, expLen)
 				return o, false, e

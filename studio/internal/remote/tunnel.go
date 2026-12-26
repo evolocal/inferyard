@@ -206,13 +206,61 @@ func (t *nodeTunnel) handleLocal(local net.Conn) {
 		t.mu.Unlock()
 		t.active.Add(-1)
 	}()
+	relayTunnelConns(local, remote, t.done, t.hub.context().Done())
+}
+
+func closeWriteConn(conn net.Conn) bool {
+	if pc, ok := conn.(*peekConn); ok {
+		conn = pc.Conn
+	}
+	cw, ok := conn.(interface{ CloseWrite() error })
+	if !ok {
+		return false
+	}
+	return cw.CloseWrite() == nil
+}
+
+func relayTunnelConns(a, b net.Conn, stopA, stopB <-chan struct{}) {
+	var closeOnce sync.Once
+	closeBoth := func() {
+		closeOnce.Do(func() {
+			_ = a.Close()
+			_ = b.Close()
+		})
+	}
+	isStopped := func() bool {
+		select {
+		case <-stopA:
+			return true
+		case <-stopB:
+			return true
+		default:
+			return false
+		}
+	}
+	copyDir := func(dst, src net.Conn) {
+		_, err := io.Copy(dst, src)
+		if err != nil || isStopped() || !closeWriteConn(dst) {
+			closeBoth()
+		}
+	}
 	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(remote, local); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(local, remote); done <- struct{}{} }()
-	<-done
-	_ = local.Close()
-	_ = remote.Close()
-	<-done
+	go func() { copyDir(b, a); done <- struct{}{} }()
+	go func() { copyDir(a, b); done <- struct{}{} }()
+	watchA, watchB := stopA, stopB
+	for remaining := 2; remaining > 0; {
+		select {
+		case <-done:
+			remaining--
+		case <-watchA:
+			closeBoth()
+			watchA = nil
+		case <-watchB:
+			closeBoth()
+			watchB = nil
+		}
+	}
+	closeBoth()
 }
 
 func (h *hub) handleTunnelStream(conn *tls.Conn, reader *bufio.Reader, streamID string) {

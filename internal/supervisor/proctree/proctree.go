@@ -112,6 +112,12 @@ type Ops struct {
 	ReadTicks  func(int64) (int64, error)
 }
 
+// FreshOps returns Ops backed by TableFresh so callers on termination and
+// ownership-verification paths never observe a stale cached process table.
+func FreshOps() Ops {
+	return Ops{Table: TableFresh}
+}
+
 func (o Ops) ticks(pid int64) (int64, error) {
 	if o.ReadTicks != nil {
 		return o.ReadTicks(pid)

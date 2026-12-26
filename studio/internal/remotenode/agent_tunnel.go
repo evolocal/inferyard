@@ -51,6 +51,7 @@ func (t *tunnelTracker) handleOpen(ctx context.Context, dialFn dialFunc, hubAddr
 		t.wg.Go(func() {
 			log := t.logger()
 			defer recoverAgentGoroutine(log, "tunnel_relay", "stream_id", frame.StreamID, "target_port", frame.TargetPort)
+			ctx = ctxOrBg(ctx)
 			dialCtx, cancel := context.WithTimeout(ctx, t.dialTimeout)
 			defer cancel()
 			localConn, err := (&net.Dialer{Timeout: t.dialTimeout}).DialContext(dialCtx, "tcp", fmt.Sprintf("127.0.0.1:%d", frame.TargetPort))
@@ -83,20 +84,63 @@ func (t *tunnelTracker) handleOpen(ctx context.Context, dialFn dialFunc, hubAddr
 					delete(t.portActive, frame.TargetPort)
 				}
 			})
-			var cpWG sync.WaitGroup
-			cp := func(direction string, dst, src net.Conn) {
-				defer recoverAgentGoroutine(log, "tunnel_copy", "stream_id", frame.StreamID, "direction", direction)
-				if _, cpErr := io.Copy(dst, src); cpErr != nil && !errors.Is(cpErr, net.ErrClosed) && !errors.Is(cpErr, io.EOF) {
-					log.Debug("remotenode_tunnel_copy_ended", "stream_id", frame.StreamID, "direction", direction, "error", cpErr)
-				}
-				closeTunnelConn(log, localConn, frame.StreamID, "local")
-				closeTunnelConn(log, hubConn, frame.StreamID, "hub")
+			var closeOnce sync.Once
+			closeBoth := func() {
+				closeOnce.Do(func() {
+					closeTunnelConn(log, localConn, frame.StreamID, "local")
+					closeTunnelConn(log, hubConn, frame.StreamID, "hub")
+				})
 			}
-			cpWG.Go(func() { cp("local_to_hub", hubConn, localConn) })
-			cpWG.Go(func() { cp("hub_to_local", localConn, hubConn) })
-			cpWG.Wait()
+			ctxDone := ctx.Done()
+			isStopped := func() bool {
+				select {
+				case <-ctxDone:
+					return true
+				default:
+					return false
+				}
+			}
+			done := make(chan struct{}, 2)
+			cp := func(direction string, dst, src net.Conn) {
+				keepOpen := false
+				defer func() {
+					if !keepOpen {
+						closeBoth()
+					}
+					done <- struct{}{}
+				}()
+				defer recoverAgentGoroutine(log, "tunnel_copy", "stream_id", frame.StreamID, "direction", direction)
+				if _, cpErr := io.Copy(dst, src); cpErr != nil {
+					if !errors.Is(cpErr, net.ErrClosed) && !errors.Is(cpErr, io.EOF) {
+						log.Debug("remotenode_tunnel_copy_ended", "stream_id", frame.StreamID, "direction", direction, "error", cpErr)
+					}
+					return
+				}
+				keepOpen = !isStopped() && closeWriteTunnelConn(dst)
+			}
+			go cp("local_to_hub", hubConn, localConn)
+			go cp("hub_to_local", localConn, hubConn)
+			watchCtx := ctxDone
+			for remaining := 2; remaining > 0; {
+				select {
+				case <-done:
+					remaining--
+				case <-watchCtx:
+					closeBoth()
+					watchCtx = nil
+				}
+			}
+			closeBoth()
 		})
 	})
+}
+
+func closeWriteTunnelConn(conn net.Conn) bool {
+	cw, ok := conn.(interface{ CloseWrite() error })
+	if !ok {
+		return false
+	}
+	return cw.CloseWrite() == nil
 }
 
 func (t *tunnelTracker) closeAll() {

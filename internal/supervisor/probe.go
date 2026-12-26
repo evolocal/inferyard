@@ -126,6 +126,14 @@ func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptio
 				Detail:        "health response exceeded 64 KiB",
 			}
 		}
+		if looksLikeJSONBody(body) && !json.Valid(body) {
+			return HealthProbeResult{
+				ProbeURL:      target,
+				HTTPStatus:    status,
+				FailureReason: "invalid_json",
+				Detail:        "malformed JSON health response",
+			}
+		}
 		if handled, ready, loadedModel, preloadErr := InspectHealthPayload(body); handled {
 			if preloadErr != "" {
 				return HealthProbeResult{
@@ -163,9 +171,17 @@ func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptio
 
 func probeMLXVLMHealth(ctx context.Context, client *http.Client, base string, timeout time.Duration, fetchServed bool) HealthProbeResult {
 	target := base + "/health"
-	status, raw, _, ok, err := probeHTTPGet(ctx, client, target, timeout)
+	status, raw, truncated, ok, err := probeHTTPGet(ctx, client, target, timeout)
 	if !ok || status < 200 || status >= 300 {
 		return probeHTTPErrorResult(target, status, raw, ok, err, false)
+	}
+	if truncated {
+		return HealthProbeResult{
+			ProbeURL:      target,
+			HTTPStatus:    status,
+			FailureReason: "body_truncated",
+			Detail:        "health response exceeded 64 KiB",
+		}
 	}
 	var payload struct {
 		LoadedModel       string          `json:"loaded_model"`
@@ -237,9 +253,17 @@ func resolveStrictHealthSpec(opts HealthProbeOptions) (string, map[string]any, b
 
 func probeStrictJSONHealth(ctx context.Context, client *http.Client, base, path string, required map[string]any, timeout time.Duration, fetchServed bool) HealthProbeResult {
 	target := base + "/" + strings.TrimLeft(path, "/")
-	status, raw, _, ok, err := probeHTTPGet(ctx, client, target, timeout)
+	status, raw, truncated, ok, err := probeHTTPGet(ctx, client, target, timeout)
 	if !ok || status < 200 || status >= 300 {
 		return probeHTTPErrorResult(target, status, raw, ok, err, false)
+	}
+	if truncated {
+		return HealthProbeResult{
+			ProbeURL:      target,
+			HTTPStatus:    status,
+			FailureReason: "body_truncated",
+			Detail:        "health response exceeded 64 KiB",
+		}
 	}
 	var payload map[string]any
 	if uErr := json.Unmarshal(raw, &payload); uErr != nil || payload == nil {
@@ -282,17 +306,64 @@ func probeStrictJSONHealth(ctx context.Context, client *http.Client, base, path 
 
 func probeModelsEndpoint(ctx context.Context, client *http.Client, base string, timeout time.Duration, fallback bool) HealthProbeResult {
 	target := base + "/v1/models"
-	status, body, _, ok, err := probeHTTPGet(ctx, client, target, timeout)
-	if ok && status >= 200 && status < 300 {
+	status, body, truncated, ok, err := probeHTTPGet(ctx, client, target, timeout)
+	if !ok || status < 200 || status >= 300 {
+		return probeHTTPErrorResult(target, status, body, ok, err, fallback)
+	}
+	if truncated {
 		return HealthProbeResult{
-			Ready:             true,
-			ServedModel:       ExtractServedModel(body),
 			UseModelsFallback: fallback,
 			ProbeURL:          target,
 			HTTPStatus:        status,
+			FailureReason:     "body_truncated",
+			Detail:            "models response exceeded 64 KiB",
 		}
 	}
-	return probeHTTPErrorResult(target, status, body, ok, err, fallback)
+	var payload map[string]json.RawMessage
+	if uErr := json.Unmarshal(body, &payload); uErr != nil || payload == nil {
+		detail := "non-object JSON models response"
+		if uErr != nil {
+			detail = sanitizeProbeDetail(uErr.Error())
+		}
+		return HealthProbeResult{
+			UseModelsFallback: fallback,
+			ProbeURL:          target,
+			HTTPStatus:        status,
+			FailureReason:     "invalid_json",
+			Detail:            detail,
+		}
+	}
+	rawData, hasData := payload["data"]
+	if !hasData {
+		return HealthProbeResult{
+			UseModelsFallback: fallback,
+			ProbeURL:          target,
+			HTTPStatus:        status,
+			FailureReason:     "invalid_json",
+			Detail:            "models response missing data array",
+		}
+	}
+	var items []json.RawMessage
+	if uErr := json.Unmarshal(rawData, &items); uErr != nil || items == nil {
+		detail := "models response data field is not a JSON array"
+		if uErr != nil {
+			detail = sanitizeProbeDetail(uErr.Error())
+		}
+		return HealthProbeResult{
+			UseModelsFallback: fallback,
+			ProbeURL:          target,
+			HTTPStatus:        status,
+			FailureReason:     "invalid_json",
+			Detail:            detail,
+		}
+	}
+	return HealthProbeResult{
+		Ready:             true,
+		ServedModel:       ExtractServedModel(body),
+		UseModelsFallback: fallback,
+		ProbeURL:          target,
+		HTTPStatus:        status,
+	}
 }
 
 func probeHTTPErrorResult(target string, status int, body []byte, ok bool, err error, fallback bool) HealthProbeResult {
@@ -331,8 +402,8 @@ func ProbeServedModel(ctx context.Context, client *http.Client, endpoint string,
 	if client == nil {
 		client = defaultProbeClient
 	}
-	status, body, _, ok, _ := probeHTTPGet(ctx, client, base+"/v1/models", timeout)
-	if !ok || status < 200 || status >= 300 {
+	status, body, truncated, ok, _ := probeHTTPGet(ctx, client, base+"/v1/models", timeout)
+	if !ok || truncated || status < 200 || status >= 300 {
 		return ""
 	}
 	return ExtractServedModel(body)

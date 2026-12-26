@@ -136,10 +136,19 @@ func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (i
 	if err := ValidateSummaryDocument(summary); err != nil {
 		return 0, nil, err
 	}
+	if err := appendMatrixTuningLedger(ctx, outDir, summary, trials, records, st, ms, deps); err != nil {
+		if blockedReason == "" {
+			status, exitCode = "partial", ExitPartial
+			if finalReason == "" {
+				finalReason = "tuning_ledger_failed"
+			}
+			summary["status"] = status
+			summary["blocked_reason"] = nullableNonEmpty(finalReason)
+		}
+	}
 	if err := writePrettyJSON(filepath.Join(outDir, "matrix-summary.json"), summary); err != nil {
 		return 0, nil, err
 	}
-	appendMatrixTuningLedger(ctx, outDir, summary, trials, records, st, ms, deps)
 	if err := ms.saveRunHeader(ctx, status, st); err != nil {
 		return 0, nil, err
 	}
@@ -535,13 +544,27 @@ func publishStudioReport(srcStudioJSON, runID, reportsRoot string) (string, erro
 		return "", err
 	}
 	dst := filepath.Join(dstDir, "studio.json")
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	f, err := os.CreateTemp(dstDir, filepath.Base(dst)+".tmp-*")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
 		return "", err
 	}
 	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
 		return "", err
 	}
+	cleanup = false
 	return dst, nil
 }

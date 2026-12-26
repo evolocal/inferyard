@@ -20,12 +20,14 @@ const (
 	extractSanitizeLimit = 8192
 	redactedPlaceholder  = "[REDACTED]"
 
-	reWordChar         = `\p{L}\p{Nd}\p{Pc}\p{Mn}\x{200C}\x{200D}`
-	reNotWord          = `[^` + reWordChar + `]`
-	reNotWordOrHyphen  = `[^` + reWordChar + `-]`
-	reSpace            = `[\s\v\p{Z}\x{0085}]`
-	reNotSpaceClass    = `\s\v\p{Z}\x{0085}`
-	reTokenSuffix8Plus = `(?:[0-9A-Z][A-Za-z0-9_]{7,}|[a-z_][0-9A-Z][A-Za-z0-9_]{6,}|[a-z_]{2}[0-9A-Z][A-Za-z0-9_]{5,}|[a-z_]{3}[0-9A-Z][A-Za-z0-9_]{4,}|[a-z_]{4}[0-9A-Z][A-Za-z0-9_]{3,}|[a-z_]{5}[0-9A-Z][A-Za-z0-9_]{2,}|[a-z_]{6}[0-9A-Z][A-Za-z0-9_]+|[a-z_]{7,}[0-9A-Z][A-Za-z0-9_]*)`
+	reWordChar          = `\p{L}\p{Nd}\p{Pc}\p{Mn}\x{200C}\x{200D}`
+	reNotWord           = `[^` + reWordChar + `]`
+	reNotWordOrHyphen   = `[^` + reWordChar + `-]`
+	reSpace             = `[\s\v\p{Z}\x{0085}]`
+	reNotSpaceClass     = `\s\v\p{Z}\x{0085}`
+	reJSONEscapedQuoted = `\\"(?:[^"\\\r\n]|\\[^"\r\n])*\\"`
+	reHeaderSecretVal   = `(?:"[^"\r\n]*"|'[^'\r\n]*'|` + reJSONEscapedQuoted + `|[^` + reNotSpaceClass + `,'";]+)`
+	reTokenSuffix8Plus  = `(?:[0-9A-Z][A-Za-z0-9_]{7,}|[a-z_][0-9A-Z][A-Za-z0-9_]{6,}|[a-z_]{2}[0-9A-Z][A-Za-z0-9_]{5,}|[a-z_]{3}[0-9A-Z][A-Za-z0-9_]{4,}|[a-z_]{4}[0-9A-Z][A-Za-z0-9_]{3,}|[a-z_]{5}[0-9A-Z][A-Za-z0-9_]{2,}|[a-z_]{6}[0-9A-Z][A-Za-z0-9_]+|[a-z_]{7,}[0-9A-Z][A-Za-z0-9_]*)`
 )
 
 type boundaryRule struct {
@@ -85,11 +87,17 @@ var (
 
 	ruleSecretFlag = compileBoundaryRule(
 		`(?i)`, reNotWordOrHyphen,
-		`(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft|-k)(=|`+reSpace+`+)(?:"[^"\n]*"|'[^'\n]*'|[^`+reNotSpaceClass+`'"]+)`,
+		`(--[A-Za-z0-9_-]*(?:token|key|secret|password|passwd|auth|credential)[A-Za-z0-9_-]*|-hft|-k)(=|`+reSpace+`+)(?:"[^"\n]*"|'[^'\n]*'|`+reJSONEscapedQuoted+`|[^`+reNotSpaceClass+`'"]+)`,
 		isUnicodeWordOrHyphen,
 		keepGroup23Stars,
 	)
-	ruleURLCredsRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/` + reNotSpaceClass + `?#'"]+@)`)
+	ruleURLCredsRe         = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/` + reNotSpaceClass + `?#'"]+@)`)
+	ruleJSONSecretHeaderRe = regexp.MustCompile(
+		`(?i)` +
+			`("(?:(?:Proxy-)?Authorization|X-API-Key|apikey)"[ \t]*:[ \t]*")(?:[^"\\\r\n]|\\.)+(")` +
+			`|('(?:(?:Proxy-)?Authorization|X-API-Key|apikey)'[ \t]*:[ \t]*')(?:[^'\\\r\n]|\\.)+(')` +
+			`|(\\"(?:(?:Proxy-)?Authorization|X-API-Key|apikey)\\"[ \t]*:[ \t]*\\")(?:[^"\\\r\n]|\\[^"\r\n])+(\\")`,
+	)
 	ruleAuthDigest = compileBoundaryRule(
 		`(?i)`, reNotWord,
 		`((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Digest|AWS4-HMAC-SHA256)[ \t]+)([^\r\n;]+)`,
@@ -98,7 +106,7 @@ var (
 	)
 	ruleAuthScheme = compileBoundaryRule(
 		`(?i)`, reNotWord,
-		`((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t]+)([^`+reNotSpaceClass+`,'";]+)`,
+		`((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t]+)`+reHeaderSecretVal,
 		isUnicodeWord,
 		keepGroup2Stars,
 	)
@@ -106,14 +114,14 @@ var (
 	ruleAuthHeaderDelimRe = regexp.MustCompile(`(?i)(` + reNotWord + `)((?:Proxy-)?Authorization[ \t]*:[ \t]*)`)
 	ruleAPIKeyHeader      = compileBoundaryRule(
 		`(?i)`, reNotWordOrHyphen,
-		`(X-API-Key|apikey)([ \t]*:[ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^`+reNotSpaceClass+`,'";]+)`,
+		`(X-API-Key|apikey)([ \t]*:[ \t]*)`+reHeaderSecretVal,
 		isUnicodeWordOrHyphen,
 		keepGroup23Stars,
 	)
 	ruleQuerySecretRe = regexp.MustCompile(`(?i)([?&](?:access_token|api_key|token)=)([^&#` + reNotSpaceClass + `'",;)]+)`)
 	ruleBearerBasic   = compileBoundaryRule(
 		`(?i)`, reNotWord,
-		`(Bearer|Basic)(`+reSpace+`+)([^`+reNotSpaceClass+`,'";]+)`,
+		`(Bearer|Basic)(`+reSpace+`+)`+reHeaderSecretVal,
 		isUnicodeWord,
 		keepGroup23Stars,
 	)
@@ -137,6 +145,7 @@ func RedactSensitiveText(text string) string {
 	}
 	text = applyBoundaryRule(text, ruleSecretFlag)
 	text = ruleURLCredsRe.ReplaceAllString(text, "${1}***@")
+	text = ruleJSONSecretHeaderRe.ReplaceAllString(text, "${1}${3}${5}***${2}${4}${6}")
 	text = applyBoundaryRule(text, ruleAuthDigest)
 	text = applyBoundaryRule(text, ruleAuthScheme)
 	text = applyAuthHeaderFallback(text)
@@ -257,6 +266,24 @@ func scanAuthFallbackValue(s string) int {
 			}
 			if s[i] == quote {
 				return i + 1
+			}
+		}
+		return 0
+	}
+	if len(s) >= 2 && s[0] == '\\' && s[1] == '"' {
+		for i := 2; i < len(s); i++ {
+			if s[i] == '\r' || s[i] == '\n' {
+				return 0
+			}
+			if s[i] == '\\' && i+1 < len(s) {
+				if s[i+1] == '"' {
+					return i + 2
+				}
+				i++
+				continue
+			}
+			if s[i] == '"' {
+				return 0
 			}
 		}
 		return 0

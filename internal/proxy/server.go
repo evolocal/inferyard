@@ -57,6 +57,8 @@ type Server struct {
 	prevPrimaryCanonical    []byte
 	responseHistory         map[string][]any
 	responseHistoryOrder    []string
+	turnsLogErrCount        int
+	lastTurnsLogErr         error
 }
 
 // Start binds an ephemeral loopback port on 127.0.0.1:0 and serves the observing proxy.
@@ -199,6 +201,26 @@ func (s *Server) ProtocolModes() []ProtocolMode {
 	return append([]ProtocolMode(nil), s.protocolModes...)
 }
 
+// TurnsLogErrorCount returns the number of turns whose TurnsLogPath append failed.
+func (s *Server) TurnsLogErrorCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.turnsLogErrCount
+}
+
+// LastTurnsLogError returns the most recent TurnsLogPath append error, if any.
+func (s *Server) LastTurnsLogError() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastTurnsLogErr
+}
+
 // Close gracefully shuts down the loopback proxy server.
 func (s *Server) Close(ctx context.Context) error {
 	if s == nil {
@@ -336,7 +358,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_redirect", "upstream redirects are not allowed")
 		return
 	}
-	forwardBoundedResponse(w, resp)
+	_ = forwardBoundedResponse(w, resp)
 }
 
 func (s *Server) handleTokenize(w http.ResponseWriter, r *http.Request) {
@@ -366,5 +388,5 @@ func (s *Server) handleTokenize(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_redirect", "upstream redirects are not allowed")
 		return
 	}
-	forwardBoundedResponse(w, resp)
+	_ = forwardBoundedResponse(w, resp)
 }

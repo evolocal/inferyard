@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProbeHealthDiagnostics(t *testing.T) {
@@ -119,6 +120,136 @@ func TestProbeHealthDiagnostics(t *testing.T) {
 		})
 		if res.Ready || !res.UseModelsFallback || res.FailureReason != "http_status" || res.HTTPStatus != http.StatusServiceUnavailable || !strings.HasSuffix(res.ProbeURL, "/v1/models") {
 			t.Fatalf("expected /v1/models http_status diagnostics, got %+v", res)
+		}
+	})
+}
+
+func TestProbeHealthModelsFallbackAndMalformedJSONFailClosed(t *testing.T) {
+	badModels := []struct {
+		name       string
+		body       string
+		wantReason string
+	}{
+		{"malformed_json", `{"data":[{"id":"m1"`, "invalid_json"},
+		{"html_error_page_200", `<html><body>502 Bad Gateway</body></html>`, "invalid_json"},
+		{"empty_200", ``, "invalid_json"},
+		{"null_json", `null`, "invalid_json"},
+		{"array_json", `[]`, "invalid_json"},
+		{"missing_data", `{}`, "invalid_json"},
+		{"null_data", `{"data":null}`, "invalid_json"},
+		{"string_data", `{"data":"oops"}`, "invalid_json"},
+		{"truncated_over_64kb", `{"data":[{"id":"` + strings.Repeat("x", maxProbeBodyBytes+1024) + `"}]}`, "body_truncated"},
+	}
+	for _, tc := range badModels {
+		t.Run("models_"+tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/health" {
+					http.NotFound(w, r)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			res := ProbeHealth(context.Background(), srv.Client(), HealthProbeOptions{
+				Endpoint:            srv.URL,
+				AllowModelsFallback: true,
+				Timeout:             time.Second,
+			})
+			if res.Ready || !res.UseModelsFallback || res.FailureReason != tc.wantReason || res.HTTPStatus != http.StatusOK {
+				t.Fatalf("ProbeHealth(/v1/models=%s) = %+v, want Ready=false FailureReason=%q", tc.name, res, tc.wantReason)
+			}
+			if tc.wantReason == "body_truncated" {
+				if got := ProbeServedModel(context.Background(), srv.Client(), srv.URL, time.Second); got != "" {
+					t.Fatalf("ProbeServedModel(truncated) = %q, want empty", got)
+				}
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name      string
+		body      string
+		wantModel string
+	}{
+		{"empty_data_array", `{"object":"list","data":[]}`, ""},
+		{"valid_models_list", `{"object":"list","data":[{"id":"qwen-test"}]}`, "qwen-test"},
+	} {
+		t.Run("models_valid_"+tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/health" {
+					http.NotFound(w, r)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			res := ProbeHealth(context.Background(), srv.Client(), HealthProbeOptions{
+				Endpoint:            srv.URL,
+				AllowModelsFallback: true,
+				Timeout:             time.Second,
+			})
+			if !res.Ready || !res.UseModelsFallback || res.ServedModel != tc.wantModel {
+				t.Fatalf("ProbeHealth(valid %s) = %+v, want Ready=true ServedModel=%q", tc.name, res, tc.wantModel)
+			}
+		})
+	}
+
+	for _, body := range []string{`{"broken_json": `, `[1, 2`, `{"status":"ok"} trailing`} {
+		t.Run("health_malformed_json", func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+
+			res := ProbeHealth(context.Background(), srv.Client(), HealthProbeOptions{
+				Endpoint: srv.URL,
+				Timeout:  time.Second,
+			})
+			if res.Ready || res.FailureReason != "invalid_json" {
+				t.Fatalf("ProbeHealth(/health=%q) = %+v, want Ready=false FailureReason=invalid_json", body, res)
+			}
+		})
+	}
+
+	for _, body := range []string{`ok`, ``, `{"status":"ok"}`} {
+		t.Run("health_valid_generic", func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+
+			res := ProbeHealth(context.Background(), srv.Client(), HealthProbeOptions{
+				Endpoint: srv.URL,
+				Timeout:  time.Second,
+			})
+			if !res.Ready {
+				t.Fatalf("ProbeHealth(/health=%q) = %+v, want Ready=true", body, res)
+			}
+		})
+	}
+
+	t.Run("strict_modes_reject_truncated_body", func(t *testing.T) {
+		pad := strings.Repeat(" ", maxProbeBodyBytes+128)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"service":"strata","loaded":true,"model_ready":true}` + pad))
+		}))
+		defer srv.Close()
+
+		for _, opts := range []HealthProbeOptions{
+			{Endpoint: srv.URL, RequireMLXVLM: true, Timeout: time.Second},
+			{Endpoint: srv.URL, RequireStrata: true, Timeout: time.Second},
+		} {
+			res := ProbeHealth(context.Background(), srv.Client(), opts)
+			if res.Ready || res.FailureReason != "body_truncated" {
+				t.Fatalf("strict ProbeHealth(%+v) = %+v, want body_truncated", opts, res)
+			}
 		}
 	})
 }

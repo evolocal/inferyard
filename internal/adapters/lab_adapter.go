@@ -485,11 +485,8 @@ func (a *LabAdapter) tokenBudget(ctx context.Context, cfg map[string]any, prompt
 	}
 	gen, _ := asMap(cfg["generation"])
 	cond, _ := asMap(cfg["conditions"])
-	inTok, _ := asStrictInt64(val["input_tokens"])
-	outBudget, _ := asStrictInt64(gen["max_tokens"])
-	ctxSize, _ := asStrictInt64(cond["context_size"])
-	if inTok+outBudget > ctxSize {
-		return nil, &evidence.PreflightError{Code: "context_budget_exceeded"}
+	if err := verifyContextTokenBudget(val["input_tokens"], gen["max_tokens"], cond["context_size"]); err != nil {
+		return nil, err
 	}
 	return map[string]any{
 		"input_tokens": normalizeScalar(val["input_tokens"]), "output_budget": normalizeScalar(gen["max_tokens"]),

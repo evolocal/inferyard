@@ -211,13 +211,7 @@ func startV2TestNode(t *testing.T, h *testHub, cert tls.Certificate, hello Contr
 							_ = sc.Close()
 							return
 						}
-						done := make(chan struct{}, 2)
-						go func() { _, _ = io.Copy(lc, sc); done <- struct{}{} }()
-						go func() { _, _ = io.Copy(sc, lc); done <- struct{}{} }()
-						<-done
-						_ = sc.Close()
-						_ = lc.Close()
-						<-done
+						relayTunnelConns(lc, sc, n.done, nil)
 					}(f.StreamID)
 				}
 			}
@@ -606,5 +600,75 @@ func TestControlV2RPCFloodCancelVerifyOnlySupersededAndEventBus(t *testing.T) {
 	must(t, h.hub.Close())
 	if time.Since(start) > 2*time.Second {
 		t.Fatal("hub.Close stalled on idle connection")
+	}
+}
+
+func TestHubCloseBeforeStartDoesNotPanic(t *testing.T) {
+	h, err := NewHub(HubConfig{DataDir: t.TempDir(), ListenAddr: "127.0.0.1:0", UDPJoinAddr: "127.0.0.1:0"})
+	must(t, err)
+	must(t, h.Close())
+	must(t, h.Close())
+}
+
+func TestControlV2CallWithIDSaturatedHighTxCancel(t *testing.T) {
+	h, err := NewHub(HubConfig{DataDir: t.TempDir(), ListenAddr: "127.0.0.1:0", UDPJoinAddr: "127.0.0.1:0"})
+	must(t, err)
+	must(t, h.Start(context.Background()))
+	defer h.Close()
+
+	newStalledPeer := func(id string) *controlV2Peer {
+		p := &controlV2Peer{
+			hub:              h.(*hub),
+			nodeID:           id,
+			highTx:           make(chan ControlV2Frame, 256),
+			inProgress:       map[string]ControlV2Frame{},
+			inProgressNotify: make(chan struct{}, 1),
+			rpcCalls:         map[string]*rpcCallEntry{},
+			rpcStates:        map[string]RPCTerminalState{},
+			pendingPings:     map[string]chan struct{}{},
+			done:             make(chan struct{}),
+		}
+		for range 255 {
+			p.highTx <- ControlV2Frame{Type: ControlV2FramePing}
+		}
+		return p
+	}
+
+	// 1. Permanently stalled highTx: cancel cannot be delivered -> peer shuts down and local state becomes cancelled.
+	pStalled := newStalledPeer("node-stalled")
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel1()
+	if err := pStalled.CallWithID(ctx1, "req-stalled", MethodNodePing, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	}
+	if pStalled.Connected() {
+		t.Fatal("expected stalled peer to shut down when RPCCancel cannot be enqueued")
+	}
+	if state, ok := pStalled.RequestState("req-stalled"); !ok || state != RPCStateCancelled {
+		t.Fatalf("RequestState = (%q, %v), want (%q, true)", state, ok, RPCStateCancelled)
+	}
+
+	// 2. Transiently saturated highTx that drains within the cancel enqueue window -> RPCCancel enqueued and peer stays up.
+	pTransient := newStalledPeer("node-transient")
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel2()
+	go func() {
+		time.Sleep(35 * time.Millisecond)
+		<-pTransient.highTx
+	}()
+	if err := pTransient.CallWithID(ctx2, "req-transient", MethodNodePing, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	}
+	if !pTransient.Connected() {
+		t.Fatal("peer should remain connected when highTx drains within cancel enqueue window")
+	}
+	sawCancel := false
+	for len(pTransient.highTx) > 0 {
+		if f := <-pTransient.highTx; f.Type == ControlV2FrameRPCCancel && f.RequestID == "req-transient" {
+			sawCancel = true
+		}
+	}
+	if !sawCancel {
+		t.Fatal("expected RPCCancel frame enqueued after transient backpressure cleared")
 	}
 }

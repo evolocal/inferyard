@@ -134,7 +134,7 @@ func TestToolCatalogSchemasAndBatchLimits(t *testing.T) {
 		t.Fatalf("unexpected agent_bench descriptions: drivers=%q start=%q", seen["agent_bench_drivers"].Description, seen["agent_bench_start"].Description)
 	}
 
-	// Oversized batch -> -32600; canceled context batch -> empty.
+	// Oversized batch -> -32600; canceled context batch -> cancelled error for IDs, empty for notifications.
 	tooMany := make([]M, maxRPCBatchSize+1)
 	for i := range tooMany {
 		tooMany[i] = M{"jsonrpc": "2.0", "id": i + 1, "method": "ping"}
@@ -146,8 +146,71 @@ func TestToolCatalogSchemasAndBatchLimits(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	small, _ := json.Marshal([]M{{"jsonrpc": "2.0", "id": 1, "method": "ping"}})
-	if resp, _, _ := h.HandlePayload(canceled, small); len(resp) != 0 {
-		t.Fatalf("expected empty response for canceled batch, got %s", string(resp))
+	respCanceled, _, _ := h.HandlePayload(canceled, small)
+	var canceledReplies []rpcResponse
+	if err := json.Unmarshal(respCanceled, &canceledReplies); err != nil || len(canceledReplies) != 1 || string(canceledReplies[0].ID) != "1" || canceledReplies[0].Error == nil || canceledReplies[0].Error.Code != -32000 {
+		t.Fatalf("expected cancelled JSON-RPC error for canceled batch, got err=%v raw=%s", err, string(respCanceled))
+	}
+	notifBatch, _ := json.Marshal([]M{{"jsonrpc": "2.0", "method": "notifications/initialized"}})
+	if resp, _, _ := h.HandlePayload(canceled, notifBatch); len(resp) != 0 {
+		t.Fatalf("expected empty response for canceled notification batch, got %s", string(resp))
+	}
+}
+
+func TestHandlePayloadMidBatchCancelEmitsCancelledErrors(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	h := NewHandler(&core.Service{})
+	var skippedCalls atomic.Int32
+	h.index["cancel_now"] = Tool{
+		Meta: ToolMeta{Name: "cancel_now"},
+		Handler: func(context.Context, *core.Service, json.RawMessage) (any, error) {
+			cancel()
+			return M{"ok": true}, nil
+		},
+	}
+	h.index["must_not_run"] = Tool{
+		Meta: ToolMeta{Name: "must_not_run"},
+		Handler: func(context.Context, *core.Service, json.RawMessage) (any, error) {
+			skippedCalls.Add(1)
+			return M{"ran": true}, nil
+		},
+	}
+
+	batch := `[
+		{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cancel_now","arguments":{}}},
+		{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"must_not_run","arguments":{}}},
+		{"jsonrpc":"2.0","method":"notifications/initialized"},
+		{"jsonrpc":"2.0","id":"req-3","method":"ping"}
+	]`
+	reply, _, _ := h.HandlePayload(ctx, []byte(batch))
+	if skippedCalls.Load() != 0 {
+		t.Fatalf("expected post-cancel tool not to execute, got %d calls", skippedCalls.Load())
+	}
+	var resps []rpcResponse
+	if err := json.Unmarshal(reply, &resps); err != nil {
+		t.Fatalf("unmarshal batch reply: %v (%s)", err, string(reply))
+	}
+	if len(resps) != 3 {
+		t.Fatalf("expected 3 responses (id:1 result, id:2 error, id:req-3 error; notification omitted), got %d: %s", len(resps), string(reply))
+	}
+	if string(resps[0].ID) != "1" || resps[0].Error != nil {
+		t.Fatalf("item 0 expected success for id=1, got %+v", resps[0])
+	}
+	if string(resps[1].ID) != "2" || resps[1].Error == nil || resps[1].Error.Code != -32000 {
+		t.Fatalf("item 1 expected -32000 cancelled error for id=2, got %+v", resps[1])
+	}
+	if string(resps[2].ID) != `"req-3"` || resps[2].Error == nil || resps[2].Error.Code != -32000 {
+		t.Fatalf("item 2 expected -32000 cancelled error for id=req-3, got %+v", resps[2])
+	}
+
+	// Single pre-canceled request returns single JSON-RPC error object (not array); notification returns nil.
+	singleReply, _, _ := h.HandlePayload(ctx, []byte(`{"jsonrpc":"2.0","id":9,"method":"ping"}`))
+	var singleResp rpcResponse
+	if err := json.Unmarshal(singleReply, &singleResp); err != nil || string(singleResp.ID) != "9" || singleResp.Error == nil || singleResp.Error.Code != -32000 {
+		t.Fatalf("single pre-canceled request: err=%v raw=%s", err, string(singleReply))
+	}
+	if notifReply, _, _ := h.HandlePayload(ctx, []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); len(notifReply) != 0 {
+		t.Fatalf("single pre-canceled notification expected nil, got %s", string(notifReply))
 	}
 }
 
@@ -327,6 +390,137 @@ func TestStdioBridgeLifecycleConcurrencyAndRedirects(t *testing.T) {
 	_ = rb.Serve(context.Background(), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`+"\n"), &rOut, &rErr)
 	if targetHits.Load() != 0 || !strings.Contains(rOut.String(), "302") {
 		t.Fatalf("redirect check failed: hits=%d out=%s", targetHits.Load(), rOut.String())
+	}
+}
+
+func TestStdioBridgeResponseValidationCompactionAndTimeouts(t *testing.T) {
+	writeEP := func(rawURL string) string {
+		p := filepath.Join(t.TempDir(), "ep.json")
+		if err := WriteEndpointRecord(p, EndpointRecord{PID: os.Getpid(), URL: rawURL, Token: "tok"}); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// Bad HTTP 200/202/204 responses for requests with an ID must emit a valid single-line JSON-RPC error.
+	badCases := []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+		reqID       string
+	}{
+		{"empty_200", http.StatusOK, "application/json", "", "1"},
+		{"html_200", http.StatusOK, "text/html", "<html>\n<body>502 Proxy Error</body>\n</html>", "2"},
+		{"truncated_json_200", http.StatusOK, "application/json", `{"jsonrpc":"2.0","id":3,"result":{"part`, "3"},
+		{"scalar_json_200", http.StatusOK, "application/json", "null", "4"},
+		{"empty_202_for_request", http.StatusAccepted, "", "", "5"},
+		{"empty_204_for_request", http.StatusNoContent, "", "", "6"},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.contentType != "" {
+					w.Header().Set("Content-Type", tc.contentType)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			b, err := NewStdioBridge(BridgeOptions{EndpointPath: writeEP(srv.URL + MCPHTTPPath)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			reqLine := `{"jsonrpc":"2.0","id":` + tc.reqID + `,"method":"ping"}` + "\n"
+			if err := b.Serve(context.Background(), strings.NewReader(reqLine), &out, &bytes.Buffer{}); err != nil {
+				t.Fatalf("Serve: %v", err)
+			}
+			raw := out.String()
+			if raw == "" || !strings.HasSuffix(raw, "\n") {
+				t.Fatalf("expected single NDJSON line, got %q", raw)
+			}
+			line := strings.TrimSuffix(raw, "\n")
+			if strings.ContainsAny(line, "\r\n") || !json.Valid([]byte(line)) {
+				t.Fatalf("invalid NDJSON line: %q", raw)
+			}
+			var resp rpcResponse
+			if err := json.Unmarshal([]byte(line), &resp); err != nil || resp.Error == nil || string(resp.ID) != tc.reqID {
+				t.Fatalf("unexpected JSON-RPC error response: err=%v resp=%+v raw=%q", err, resp, raw)
+			}
+		})
+	}
+
+	// Multiline valid JSON-RPC 200 OK must be compacted to single-line NDJSON.
+	prettySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 7,\n  \"result\": {\"ok\": true}\n}\n"))
+	}))
+	defer prettySrv.Close()
+	pb, err := NewStdioBridge(BridgeOptions{EndpointPath: writeEP(prettySrv.URL + MCPHTTPPath)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prettyOut bytes.Buffer
+	if err := pb.Serve(context.Background(), strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n"), &prettyOut, &bytes.Buffer{}); err != nil {
+		t.Fatalf("Serve pretty JSON: %v", err)
+	}
+	prettyLine := strings.TrimSuffix(prettyOut.String(), "\n")
+	if strings.ContainsAny(prettyLine, "\r\n") || prettyLine != `{"jsonrpc":"2.0","id":7,"result":{"ok":true}}` {
+		t.Fatalf("expected compacted single-line JSON, got %q", prettyOut.String())
+	}
+
+	// Notifications (no ID) preserve empty response behavior on HTTP 202, 204, and empty 200.
+	for _, status := range []int{http.StatusAccepted, http.StatusNoContent, http.StatusOK} {
+		notifSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		}))
+		nb, err := NewStdioBridge(BridgeOptions{EndpointPath: writeEP(notifSrv.URL + MCPHTTPPath)})
+		if err != nil {
+			notifSrv.Close()
+			t.Fatal(err)
+		}
+		var notifOut bytes.Buffer
+		err = nb.Serve(context.Background(), strings.NewReader("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"), &notifOut, &bytes.Buffer{})
+		notifSrv.Close()
+		if err != nil || notifOut.Len() != 0 {
+			t.Fatalf("notification status=%d: err=%v out=%q", status, err, notifOut.String())
+		}
+	}
+
+	// Default bridge configures bounded ResponseHeaderTimeout and Timeout, preventing slowloris hangs.
+	unblock := make(chan struct{})
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-unblock:
+		case <-r.Context().Done():
+		}
+	}))
+	defer slowSrv.Close()
+	defer close(unblock)
+
+	sb, err := NewStdioBridge(BridgeOptions{EndpointPath: writeEP(slowSrv.URL + MCPHTTPPath)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, ok := sb.client.Transport.(*http.Transport)
+	if !ok || sb.client.Timeout <= 0 || tr.ResponseHeaderTimeout <= 0 {
+		t.Fatalf("expected bounded timeouts on StdioBridge client, got Timeout=%v ResponseHeaderTimeout=%v", sb.client.Timeout, tr.ResponseHeaderTimeout)
+	}
+	// Tighten timeout locally to verify slowloris returns promptly.
+	tr.ResponseHeaderTimeout = 50 * time.Millisecond
+	sb.client.Timeout = 150 * time.Millisecond
+	done := make(chan []byte, 1)
+	go func() {
+		done <- sb.Dispatch(context.Background(), []byte(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"studio_status"}}`))
+	}()
+	select {
+	case rep := <-done:
+		if !json.Valid(rep) || !strings.Contains(string(rep), `"id":9`) {
+			t.Fatalf("unexpected slowloris reply: %s", string(rep))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("StdioBridge hung on slowloris server")
 	}
 }
 

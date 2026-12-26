@@ -3,16 +3,20 @@ package canonicaljson
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"math/big"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -174,21 +178,538 @@ func writeValue(buf *bytes.Buffer, v any, opts Options, depth int) error {
 	case map[string]float64:
 		return writeMap(buf, val, opts, func(x float64) error { return writePythonFloat(buf, x) })
 	default:
-		return marshalViaStrictRoundtrip(buf, v, opts, depth)
+		return writeReflectValue(buf, reflect.ValueOf(v), opts, depth)
 	}
 	return nil
 }
 
-func marshalViaStrictRoundtrip(buf *bytes.Buffer, v any, opts Options, depth int) error {
-	raw, err := json.Marshal(v)
+var (
+	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+	zeroerType        = reflect.TypeFor[interface{ IsZero() bool }]()
+	jsonNumberType    = reflect.TypeFor[json.Number]()
+	bigIntPtrType     = reflect.TypeFor[*big.Int]()
+	structFieldsCache sync.Map // map[reflect.Type]*cachedStructFields
+)
+
+type structFieldInfo struct {
+	name      string
+	tagged    bool
+	index     []int
+	omitEmpty bool
+	omitZero  bool
+	quoted    bool
+}
+
+type cachedStructFields struct {
+	fields []structFieldInfo
+	err    error
+}
+
+func writeReflectValue(buf *bytes.Buffer, rv reflect.Value, opts Options, depth int) error {
+	if depth > maxNestingDepth {
+		return errors.New("canonicaljson: nesting limit or cycle exceeded")
+	}
+	if !rv.IsValid() {
+		buf.WriteString("null")
+		return nil
+	}
+	if rv.Kind() == reflect.Pointer && rv.IsNil() {
+		buf.WriteString("null")
+		return nil
+	}
+	if rv.Kind() == reflect.Interface {
+		if rv.IsNil() {
+			buf.WriteString("null")
+			return nil
+		}
+		return writeValue(buf, rv.Elem().Interface(), opts, depth+1)
+	}
+	if rv.Type() == jsonNumberType {
+		return writeJSONNumber(buf, rv.Interface().(json.Number))
+	}
+	if rv.Type() == bigIntPtrType {
+		buf.WriteString(rv.Interface().(*big.Int).String())
+		return nil
+	}
+	if rv.Type().Implements(jsonMarshalerType) {
+		return writeJSONMarshaler(buf, rv.Interface().(json.Marshaler), opts, depth)
+	}
+	if rv.Kind() != reflect.Pointer && rv.CanAddr() && reflect.PointerTo(rv.Type()).Implements(jsonMarshalerType) {
+		return writeJSONMarshaler(buf, rv.Addr().Interface().(json.Marshaler), opts, depth)
+	}
+	if rv.Type().Implements(textMarshalerType) {
+		return writeTextMarshaler(buf, rv.Interface().(encoding.TextMarshaler))
+	}
+	if rv.Kind() != reflect.Pointer && rv.CanAddr() && reflect.PointerTo(rv.Type()).Implements(textMarshalerType) {
+		return writeTextMarshaler(buf, rv.Addr().Interface().(encoding.TextMarshaler))
+	}
+	switch rv.Kind() {
+	case reflect.Bool:
+		if rv.Bool() {
+			buf.WriteString("true")
+		} else {
+			buf.WriteString("false")
+		}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		writeInt64(buf, rv.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		writeUint64(buf, rv.Uint())
+	case reflect.Float32, reflect.Float64:
+		return writePythonFloat(buf, rv.Float())
+	case reflect.String:
+		writeJSONString(buf, rv.String())
+	case reflect.Pointer:
+		return writeReflectValue(buf, rv.Elem(), opts, depth+1)
+	case reflect.Slice:
+		if rv.IsNil() {
+			buf.WriteString("null")
+			return nil
+		}
+		if elem := rv.Type().Elem(); elem.Kind() == reflect.Uint8 {
+			elemPtr := reflect.PointerTo(elem)
+			if !elemPtr.Implements(jsonMarshalerType) && !elemPtr.Implements(textMarshalerType) {
+				buf.WriteByte('"')
+				if rv.Len() > 0 {
+					buf.WriteString(base64.StdEncoding.EncodeToString(rv.Bytes()))
+				}
+				buf.WriteByte('"')
+				return nil
+			}
+		}
+		return writeReflectSequence(buf, rv, opts, depth)
+	case reflect.Array:
+		return writeReflectSequence(buf, rv, opts, depth)
+	case reflect.Map:
+		return writeReflectMap(buf, rv, opts, depth)
+	case reflect.Struct:
+		return writeReflectStruct(buf, rv, opts, depth)
+	default:
+		return fmt.Errorf("canonicaljson: unsupported type %s", rv.Type())
+	}
+	return nil
+}
+
+func writeJSONMarshaler(buf *bytes.Buffer, m json.Marshaler, opts Options, depth int) error {
+	raw, err := m.MarshalJSON()
 	if err != nil {
 		return err
+	}
+	if !utf8.Valid(raw) {
+		return errors.New("canonicaljson: MarshalJSON returned invalid UTF-8")
 	}
 	parsed, err := ParseStrict(raw)
 	if err != nil {
 		return err
 	}
 	return writeValue(buf, parsed, opts, depth+1)
+}
+
+func writeTextMarshaler(buf *bytes.Buffer, m encoding.TextMarshaler) error {
+	raw, err := m.MarshalText()
+	if err != nil {
+		return err
+	}
+	writeJSONString(buf, string(raw))
+	return nil
+}
+
+func writeReflectSequence(buf *bytes.Buffer, rv reflect.Value, opts Options, depth int) error {
+	buf.WriteByte('[')
+	n := rv.Len()
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			writeItemSep(buf, opts)
+		}
+		if err := writeReflectValue(buf, rv.Index(i), opts, depth+1); err != nil {
+			return err
+		}
+	}
+	buf.WriteByte(']')
+	return nil
+}
+
+func writeReflectMap(buf *bytes.Buffer, rv reflect.Value, opts Options, depth int) error {
+	if rv.IsNil() {
+		buf.WriteString("null")
+		return nil
+	}
+	type mapEntry struct {
+		key string
+		val reflect.Value
+	}
+	entries := make([]mapEntry, 0, rv.Len())
+	iter := rv.MapRange()
+	for iter.Next() {
+		ks, err := mapKeyString(iter.Key())
+		if err != nil {
+			return err
+		}
+		entries = append(entries, mapEntry{key: ks, val: iter.Value()})
+	}
+	slices.SortFunc(entries, func(a, b mapEntry) int {
+		return strings.Compare(a.key, b.key)
+	})
+	buf.WriteByte('{')
+	for i, e := range entries {
+		if i > 0 {
+			if e.key == entries[i-1].key {
+				return fmt.Errorf("duplicate JSON object key %q", e.key)
+			}
+			writeItemSep(buf, opts)
+		}
+		writeJSONString(buf, e.key)
+		writeKeySep(buf, opts)
+		if err := writeReflectValue(buf, e.val, opts, depth+1); err != nil {
+			return err
+		}
+	}
+	buf.WriteByte('}')
+	return nil
+}
+
+func mapKeyString(k reflect.Value) (string, error) {
+	if k.Kind() == reflect.Pointer && k.IsNil() {
+		if k.Type().Implements(textMarshalerType) {
+			return "", nil
+		}
+		return "", fmt.Errorf("canonicaljson: unsupported map key type %s", k.Type())
+	}
+	if k.Type().Implements(textMarshalerType) {
+		raw, err := k.Interface().(encoding.TextMarshaler).MarshalText()
+		if err != nil {
+			return "", err
+		}
+		s := string(raw)
+		if !utf8.ValidString(s) {
+			return "", fmt.Errorf("invalid UTF-8 in JSON object key %q", s)
+		}
+		return s, nil
+	}
+	switch k.Kind() {
+	case reflect.String:
+		s := k.String()
+		if !utf8.ValidString(s) {
+			return "", fmt.Errorf("invalid UTF-8 in JSON object key %q", s)
+		}
+		return s, nil
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(k.Int(), 10), nil
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return strconv.FormatUint(k.Uint(), 10), nil
+	default:
+		return "", fmt.Errorf("canonicaljson: unsupported map key type %s", k.Type())
+	}
+}
+
+func writeReflectStruct(buf *bytes.Buffer, rv reflect.Value, opts Options, depth int) error {
+	cached := getStructFields(rv.Type())
+	if cached.err != nil {
+		return cached.err
+	}
+	buf.WriteByte('{')
+	written := 0
+	for _, f := range cached.fields {
+		fv, ok := fieldByIndex(rv, f.index)
+		if !ok {
+			continue
+		}
+		if f.omitEmpty && isEmptyValue(fv) {
+			continue
+		}
+		if f.omitZero && isZeroValue(fv) {
+			continue
+		}
+		if written > 0 {
+			writeItemSep(buf, opts)
+		}
+		written++
+		writeJSONString(buf, f.name)
+		writeKeySep(buf, opts)
+		var err error
+		if f.quoted {
+			err = writeQuotedValue(buf, fv, opts, depth+1)
+		} else {
+			err = writeReflectValue(buf, fv, opts, depth+1)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	buf.WriteByte('}')
+	return nil
+}
+
+func writeQuotedValue(buf *bytes.Buffer, rv reflect.Value, opts Options, depth int) error {
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			buf.WriteString("null")
+			return nil
+		}
+		depth++
+		if depth > maxNestingDepth {
+			return errors.New("canonicaljson: nesting limit or cycle exceeded")
+		}
+		rv = rv.Elem()
+	}
+	sub := getBuffer()
+	defer putBuffer(sub)
+	if err := writeReflectValue(sub, rv, opts, depth); err != nil {
+		return err
+	}
+	writeJSONString(buf, sub.String())
+	return nil
+}
+
+func fieldByIndex(rv reflect.Value, index []int) (reflect.Value, bool) {
+	v := rv
+	for _, i := range index {
+		if v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				return reflect.Value{}, false
+			}
+			v = v.Elem()
+		}
+		v = v.Field(i)
+	}
+	return v, true
+}
+
+func isEmptyValue(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Array, reflect.Map, reflect.Slice, reflect.String:
+		return v.Len() == 0
+	case reflect.Bool:
+		return !v.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return v.Int() == 0
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return v.Uint() == 0
+	case reflect.Float32, reflect.Float64:
+		return v.Float() == 0
+	case reflect.Interface, reflect.Pointer:
+		return v.IsNil()
+	}
+	return false
+}
+
+func isZeroValue(v reflect.Value) bool {
+	switch {
+	case v.Kind() == reflect.Interface && v.Type().Implements(zeroerType):
+		return v.IsNil() ||
+			(v.Elem().Kind() == reflect.Pointer && v.Elem().IsNil()) ||
+			v.Interface().(interface{ IsZero() bool }).IsZero()
+	case v.Kind() == reflect.Pointer && v.Type().Implements(zeroerType):
+		return v.IsNil() || v.Interface().(interface{ IsZero() bool }).IsZero()
+	case v.Type().Implements(zeroerType):
+		return v.Interface().(interface{ IsZero() bool }).IsZero()
+	case v.Kind() != reflect.Pointer && reflect.PointerTo(v.Type()).Implements(zeroerType):
+		if !v.CanAddr() {
+			v2 := reflect.New(v.Type()).Elem()
+			v2.Set(v)
+			v = v2
+		}
+		return v.Addr().Interface().(interface{ IsZero() bool }).IsZero()
+	}
+	return v.IsZero()
+}
+
+func isQuotableType(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		if t.Implements(jsonMarshalerType) || t.Implements(textMarshalerType) {
+			return false
+		}
+		t = t.Elem()
+	}
+	if t.Implements(jsonMarshalerType) || t.Implements(textMarshalerType) {
+		return false
+	}
+	switch t.Kind() {
+	case reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64,
+		reflect.String:
+		return true
+	}
+	return false
+}
+
+func isValidJSONTag(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", c):
+		case !unicode.IsLetter(c) && !unicode.IsDigit(c):
+			return false
+		}
+	}
+	return true
+}
+
+func tagHasOption(tagOpts, opt string) bool {
+	for tagOpts != "" {
+		var name string
+		name, tagOpts, _ = strings.Cut(tagOpts, ",")
+		if name == opt {
+			return true
+		}
+	}
+	return false
+}
+
+func getStructFields(t reflect.Type) *cachedStructFields {
+	if v, ok := structFieldsCache.Load(t); ok {
+		return v.(*cachedStructFields)
+	}
+	computed := computeStructFields(t)
+	actual, _ := structFieldsCache.LoadOrStore(t, computed)
+	return actual.(*cachedStructFields)
+}
+
+func computeStructFields(t reflect.Type) *cachedStructFields {
+	type scanType struct {
+		typ   reflect.Type
+		index []int
+	}
+	current := []scanType{}
+	next := []scanType{{typ: t}}
+	var count, nextCount map[reflect.Type]int
+	visited := map[reflect.Type]bool{}
+	var fields []structFieldInfo
+
+	for len(next) > 0 {
+		current, next = next, current[:0]
+		count, nextCount = nextCount, map[reflect.Type]int{}
+		for _, f := range current {
+			if visited[f.typ] {
+				continue
+			}
+			visited[f.typ] = true
+			for i := 0; i < f.typ.NumField(); i++ {
+				sf := f.typ.Field(i)
+				isUnexported := sf.PkgPath != ""
+				if sf.Anonymous {
+					ft := sf.Type
+					if ft.Kind() == reflect.Pointer {
+						ft = ft.Elem()
+					}
+					if isUnexported && ft.Kind() != reflect.Struct {
+						continue
+					}
+				} else if isUnexported {
+					continue
+				}
+				tag := sf.Tag.Get("json")
+				if tag == "-" {
+					continue
+				}
+				name, tagOpts, _ := strings.Cut(tag, ",")
+				if !utf8.ValidString(name) {
+					return &cachedStructFields{err: fmt.Errorf("invalid UTF-8 in JSON struct tag %q", name)}
+				}
+				if !isValidJSONTag(name) {
+					name = ""
+				}
+				index := make([]int, len(f.index)+1)
+				copy(index, f.index)
+				index[len(f.index)] = i
+
+				ft := sf.Type
+				if ft.Name() == "" && ft.Kind() == reflect.Pointer {
+					ft = ft.Elem()
+				}
+				if name == "" && sf.Anonymous && ft.Kind() == reflect.Struct {
+					nextCount[ft]++
+					if nextCount[ft] == 1 {
+						next = append(next, scanType{typ: ft, index: index})
+					}
+					continue
+				}
+				if isUnexported {
+					continue
+				}
+				tagged := name != ""
+				if name == "" {
+					name = sf.Name
+				}
+				fi := structFieldInfo{
+					name:      name,
+					tagged:    tagged,
+					index:     index,
+					omitEmpty: tagHasOption(tagOpts, "omitempty"),
+					omitZero:  tagHasOption(tagOpts, "omitzero"),
+					quoted:    tagHasOption(tagOpts, "string") && isQuotableType(sf.Type),
+				}
+				fields = append(fields, fi)
+				if count[f.typ] > 1 {
+					fields = append(fields, fi)
+				}
+			}
+		}
+	}
+
+	slices.SortFunc(fields, func(a, b structFieldInfo) int {
+		if c := strings.Compare(a.name, b.name); c != 0 {
+			return c
+		}
+		if len(a.index) != len(b.index) {
+			if len(a.index) < len(b.index) {
+				return -1
+			}
+			return 1
+		}
+		if a.tagged != b.tagged {
+			if a.tagged {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	})
+
+	out := fields[:0]
+	for advance, i := 0, 0; i < len(fields); i += advance {
+		fi := fields[i]
+		advance = 1
+		for i+advance < len(fields) && fields[i+advance].name == fi.name {
+			advance++
+		}
+		if advance == 1 {
+			out = append(out, fi)
+			continue
+		}
+		if dominant, ok := dominantStructField(fields[i : i+advance]); ok {
+			out = append(out, dominant)
+		}
+	}
+	return &cachedStructFields{fields: out}
+}
+
+func dominantStructField(fields []structFieldInfo) (structFieldInfo, bool) {
+	length := len(fields[0].index)
+	tagged := -1
+	for i, f := range fields {
+		if len(f.index) > length {
+			fields = fields[:i]
+			break
+		}
+		if f.tagged {
+			if tagged >= 0 {
+				return structFieldInfo{}, false
+			}
+			tagged = i
+		}
+	}
+	if tagged >= 0 {
+		return fields[tagged], true
+	}
+	if len(fields) > 1 {
+		return structFieldInfo{}, false
+	}
+	return fields[0], true
 }
 
 func writeSlice[T any](buf *bytes.Buffer, items []T, opts Options, writeElem func(T) error) error {
@@ -310,10 +831,56 @@ func writeJSONString(buf *bytes.Buffer, s string) {
 	buf.WriteByte('"')
 }
 
+func isValidJSONNumber(s string) bool {
+	n := len(s)
+	if n == 0 {
+		return false
+	}
+	i := 0
+	if s[i] == '-' {
+		i++
+		if i == n {
+			return false
+		}
+	}
+	if s[i] == '0' {
+		i++
+	} else if s[i] >= '1' && s[i] <= '9' {
+		i++
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	} else {
+		return false
+	}
+	if i < n && s[i] == '.' {
+		i++
+		if i == n || s[i] < '0' || s[i] > '9' {
+			return false
+		}
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	}
+	if i < n && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < n && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		if i == n || s[i] < '0' || s[i] > '9' {
+			return false
+		}
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	}
+	return i == n
+}
+
 func writeJSONNumber(buf *bytes.Buffer, n json.Number) error {
-	raw := strings.TrimSpace(string(n))
-	if raw == "" {
-		return errors.New("empty json number")
+	raw := string(n)
+	if !isValidJSONNumber(raw) {
+		return fmt.Errorf("invalid json number %q", raw)
 	}
 	if hasFloatIndicator(raw) {
 		f, err := strconv.ParseFloat(raw, 64)

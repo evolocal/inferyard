@@ -164,7 +164,22 @@ func (r *chatStreamRunner) consumeSSE(ctx context.Context, body io.Reader) (int6
 					terminalTime = now
 				}
 			}
-			if r.isPrism() && r.cfg.state.Done {
+			if r.isPrism() && r.seenDone {
+				if readErr != nil && !errors.Is(readErr, io.EOF) {
+					if ctx != nil && ctx.Err() != nil {
+						return 0, ctx.Err()
+					}
+					return 0, readErr
+				}
+				if err := decoder.Finish(); err != nil {
+					return 0, err
+				}
+				if ctx != nil && ctx.Err() != nil {
+					return 0, ctx.Err()
+				}
+				if err := r.completePrism(terminalTime); err != nil {
+					return 0, err
+				}
 				return terminalTime, nil
 			}
 			if ctx != nil && ctx.Err() != nil {
@@ -188,6 +203,11 @@ func (r *chatStreamRunner) consumeSSE(ctx context.Context, body io.Reader) (int6
 		return 0, r.protoErr("missing_protocol_end", "lab_generation_done")
 	}
 	if r.isPrism() {
+		if !r.cfg.state.Done {
+			if err := r.completePrism(terminalTime); err != nil {
+				return 0, err
+			}
+		}
 		return terminalTime, nil
 	}
 	return r.finishLabOrNative(r.cfg.clock())
@@ -275,9 +295,6 @@ func (r *chatStreamRunner) acceptSSEEvent(data string, ts int64) error {
 	}
 	if data == "[DONE]" {
 		r.seenDone = true
-		if r.isPrism() {
-			return r.completePrism(ts)
-		}
 		return nil
 	}
 	parsed, err := canonicaljson.ParseStrict([]byte(data))
@@ -372,10 +389,11 @@ func (r *chatStreamRunner) acceptTextAndTools(container map[string]any, ts int64
 		return err
 	}
 	if r.isPrism() {
-		if err := r.acceptText("reasoning", container["reasoning_content"], ts, streaming); err != nil {
+		rawReasoning, err := r.selectPrismReasoning(container)
+		if err != nil {
 			return err
 		}
-		if err := r.acceptText("reasoning", container["reasoning"], ts, streaming); err != nil {
+		if err := r.acceptText("reasoning", rawReasoning, ts, streaming); err != nil {
 			return err
 		}
 	} else {
@@ -399,6 +417,28 @@ func (r *chatStreamRunner) acceptTextAndTools(container map[string]any, ts int64
 		}
 	}
 	return nil
+}
+
+func (r *chatStreamRunner) selectPrismReasoning(container map[string]any) (any, error) {
+	rawRC := container["reasoning_content"]
+	rawR := container["reasoning"]
+	var rc string
+	if rawRC != nil {
+		s, ok := rawRC.(string)
+		if !ok {
+			return nil, r.protoErr("invalid_content_type", "lab_generation_delta")
+		}
+		rc = s
+	}
+	if rawR != nil {
+		if _, ok := rawR.(string); !ok {
+			return nil, r.protoErr("invalid_content_type", "lab_generation_delta")
+		}
+	}
+	if rc != "" {
+		return rc, nil
+	}
+	return rawR, nil
 }
 
 func (r *chatStreamRunner) acceptText(channel string, raw any, ts int64, streaming bool) error {
@@ -467,12 +507,16 @@ func (r *chatStreamRunner) acceptUsage(event map[string]any, ts int64) error {
 		return r.protoErr("invalid_usage", "lab_generation_usage")
 	}
 	if r.isPrism() {
-		if err := setOptUsageCounter(usage, "completion_tokens", &r.cfg.state.CompletionTokens); err != nil {
+		nextComp := r.cfg.state.CompletionTokens
+		if err := setOptUsageCounter(usage, "completion_tokens", &nextComp); err != nil {
 			return err
 		}
-		if err := setOptUsageCounter(usage, "prompt_tokens", &r.cfg.state.PromptTokens); err != nil {
+		nextPrompt := r.cfg.state.PromptTokens
+		if err := setOptUsageCounter(usage, "prompt_tokens", &nextPrompt); err != nil {
 			return err
 		}
+		r.cfg.state.CompletionTokens = nextComp
+		r.cfg.state.PromptTokens = nextPrompt
 		return SafeEmit(r.cfg.emit, "usage", UsagePayload(r.cfg.state.PromptTokens, r.cfg.state.CompletionTokens), ts)
 	}
 	for _, k := range []string{"prompt_tokens", "completion_tokens", "total_tokens"} {
@@ -518,7 +562,6 @@ func (r *chatStreamRunner) acceptUsage(event map[string]any, ts int64) error {
 func setOptUsageCounter(usage map[string]any, key string, dst **int64) error {
 	val, has := usage[key]
 	if !has || val == nil {
-		*dst = nil
 		return nil
 	}
 	n, ok := asNonNegInt(val)
@@ -549,7 +592,14 @@ func (r *chatStreamRunner) completePrism(ts int64) error {
 	if !r.cfg.state.HasFinishReason || !AllowedFinishReason(r.cfg.state.FinishReason, r.cfg.state.AllowToolCalls) {
 		return &ProtocolError{Reason: "missing_or_unexpected_finish_reason"}
 	}
-	if calls := r.toolCalls.Calls(); len(calls) > 0 {
+	calls, err := r.toolCalls.CallsStrict()
+	if err != nil {
+		if r.cfg.state.FinishReason == "tool_calls" && len(r.toolCalls.Calls()) == 0 {
+			return &ProtocolError{Reason: "empty_tool_calls"}
+		}
+		return &ProtocolError{Reason: "invalid_delta"}
+	}
+	if len(calls) > 0 {
 		r.cfg.state.ToolCalls = calls
 	}
 	if r.cfg.state.FinishReason == "tool_calls" && len(r.cfg.state.ToolCalls) == 0 {
@@ -566,7 +616,14 @@ func (r *chatStreamRunner) finishLabOrNative(now int64) (int64, error) {
 	if !r.cfg.state.HasFinishReason {
 		return 0, &evidence.LabProtocolError{Reason: "lab_generation_finish_reason"}
 	}
-	if calls := r.toolCalls.Calls(); len(calls) > 0 {
+	calls, err := r.toolCalls.CallsStrict()
+	if err != nil {
+		if r.cfg.state.FinishReason == "tool_calls" && len(r.toolCalls.Calls()) == 0 {
+			return 0, &evidence.LabProtocolError{Reason: "empty_tool_calls"}
+		}
+		return 0, &evidence.LabProtocolError{Reason: "lab_generation_delta"}
+	}
+	if len(calls) > 0 {
 		r.cfg.state.ToolCalls = calls
 	}
 	if r.cfg.state.FinishReason == "tool_calls" && len(r.cfg.state.ToolCalls) == 0 {

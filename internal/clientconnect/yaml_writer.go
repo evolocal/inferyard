@@ -105,6 +105,13 @@ func applyYAMLProviderBlock(existing []byte, sectionPath []string, providerID, r
 
 	lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
 
+	finalize := func(out []string) ([]byte, error) {
+		if err := validateYAMLProviderOutput(out, sectionPath, beginMarker, endMarker); err != nil {
+			return nil, err
+		}
+		return []byte(strings.Join(out, "\n") + "\n"), nil
+	}
+
 	// 1. Replace existing delimited block in place (guaranteed idempotent).
 	if beginIdx, endIdx := findYAMLDelimitedRange(lines, beginMarker, endMarker); beginIdx >= 0 && endIdx >= beginIdx {
 		indent := countLeadingSpaces(lines[beginIdx])
@@ -112,12 +119,24 @@ func applyYAMLProviderBlock(existing []byte, sectionPath []string, providerID, r
 		out = append(out, lines[:beginIdx]...)
 		out = append(out, makeManaged(indent)...)
 		out = append(out, lines[endIdx+1:]...)
-		return []byte(strings.Join(out, "\n") + "\n"), nil
+		return finalize(out)
 	}
 
 	// 2. Locate top-level parent key (e.g. llm-pi-ai:).
 	p0Idx := findYAMLKeyLine(lines, 0, len(lines), 0, sectionPath[0])
 	if p0Idx < 0 {
+		rootKind, rootIdx := inspectYAMLRoot(lines)
+		switch rootKind {
+		case yamlRootEmptyOrNull:
+			var out []string
+			out = append(out, lines[:rootIdx]...)
+			out = append(out, sectionPath[0]+":", "  "+sectionPath[1]+":")
+			out = append(out, makeManaged(4)...)
+			out = append(out, lines[rootIdx+1:]...)
+			return finalize(out)
+		case yamlRootIncompatible:
+			return nil, fmt.Errorf("clientconnect: existing YAML root is not a mapping")
+		}
 		last := lastNonBlankLine(lines)
 		var out []string
 		if last >= 0 {
@@ -126,16 +145,22 @@ func applyYAMLProviderBlock(existing []byte, sectionPath []string, providerID, r
 		}
 		out = append(out, sectionPath[0]+":", "  "+sectionPath[1]+":")
 		out = append(out, makeManaged(4)...)
-		return []byte(strings.Join(out, "\n") + "\n"), nil
+		return finalize(out)
 	}
 
-	if isYAMLInlineEmptyMap(lines[p0Idx], sectionPath[0]) {
+	if p0Val, _ := yamlInlineValue(lines[p0Idx], sectionPath[0]); p0Val != "" {
+		if !isYAMLEmptyOrNullInline(p0Val) {
+			return nil, fmt.Errorf("clientconnect: yaml key %q has incompatible value %q", sectionPath[0], p0Val)
+		}
 		var out []string
 		out = append(out, lines[:p0Idx]...)
 		out = append(out, sectionPath[0]+":", "  "+sectionPath[1]+":")
 		out = append(out, makeManaged(4)...)
 		out = append(out, lines[p0Idx+1:]...)
-		return []byte(strings.Join(out, "\n") + "\n"), nil
+		return finalize(out)
+	}
+	if hasYAMLBlockSequenceChild(lines, p0Idx+1, 0) {
+		return nil, fmt.Errorf("clientconnect: yaml key %q is a sequence, expected mapping", sectionPath[0])
 	}
 
 	p0End := findYAMLBlockEnd(lines, p0Idx+1, 0)
@@ -148,16 +173,22 @@ func applyYAMLProviderBlock(existing []byte, sectionPath []string, providerID, r
 		out = append(out, strings.Repeat(" ", childIndent)+sectionPath[1]+":")
 		out = append(out, makeManaged(childIndent+2)...)
 		out = append(out, lines[insertAt:]...)
-		return []byte(strings.Join(out, "\n") + "\n"), nil
+		return finalize(out)
 	}
 
-	if isYAMLInlineEmptyMap(lines[p1Idx], sectionPath[1]) {
+	if p1Val, _ := yamlInlineValue(lines[p1Idx], sectionPath[1]); p1Val != "" {
+		if !isYAMLEmptyOrNullInline(p1Val) {
+			return nil, fmt.Errorf("clientconnect: yaml key %q has incompatible value %q", sectionPath[1], p1Val)
+		}
 		var out []string
 		out = append(out, lines[:p1Idx]...)
 		out = append(out, strings.Repeat(" ", childIndent)+sectionPath[1]+":")
 		out = append(out, makeManaged(childIndent+2)...)
 		out = append(out, lines[p1Idx+1:]...)
-		return []byte(strings.Join(out, "\n") + "\n"), nil
+		return finalize(out)
+	}
+	if hasYAMLBlockSequenceChild(lines, p1Idx+1, childIndent) {
+		return nil, fmt.Errorf("clientconnect: yaml key %q is a sequence, expected mapping", sectionPath[1])
 	}
 
 	p1End := findYAMLBlockEnd(lines, p1Idx+1, childIndent)
@@ -170,7 +201,7 @@ func applyYAMLProviderBlock(existing []byte, sectionPath []string, providerID, r
 		out = append(out, lines[:existingProvIdx]...)
 		out = append(out, makeManaged(provIndent)...)
 		out = append(out, lines[replaceEnd:]...)
-		return []byte(strings.Join(out, "\n") + "\n"), nil
+		return finalize(out)
 	}
 
 	insertAt := lastNonBlankInRange(lines, p1Idx, p1End) + 1
@@ -178,7 +209,76 @@ func applyYAMLProviderBlock(existing []byte, sectionPath []string, providerID, r
 	out = append(out, lines[:insertAt]...)
 	out = append(out, makeManaged(provIndent)...)
 	out = append(out, lines[insertAt:]...)
-	return []byte(strings.Join(out, "\n") + "\n"), nil
+	return finalize(out)
+}
+
+type yamlRootKind int
+
+const (
+	yamlRootMapping yamlRootKind = iota
+	yamlRootEmptyOrNull
+	yamlRootIncompatible
+)
+
+func inspectYAMLRoot(lines []string) (yamlRootKind, int) {
+	firstIdx := -1
+	contentCount := 0
+	for i, line := range lines {
+		if isYAMLBlankOrComment(line) {
+			continue
+		}
+		t := strings.TrimSpace(line)
+		if t == "---" && contentCount == 0 {
+			continue
+		}
+		contentCount++
+		if firstIdx < 0 {
+			firstIdx = i
+		}
+	}
+	if firstIdx < 0 {
+		return yamlRootMapping, -1
+	}
+	first := lines[firstIdx]
+	trimmed := stripYAMLInlineComment(strings.TrimSpace(first))
+	if contentCount == 1 && isYAMLEmptyOrNullInline(trimmed) {
+		return yamlRootEmptyOrNull, firstIdx
+	}
+	if countLeadingSpaces(first) == 0 && (isYAMLSequenceItem(first) || strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{") || !strings.Contains(trimmed, ":")) {
+		return yamlRootIncompatible, firstIdx
+	}
+	return yamlRootMapping, firstIdx
+}
+
+func validateYAMLProviderOutput(lines, sectionPath []string, beginMarker, endMarker string) error {
+	p0Idx := findYAMLKeyLine(lines, 0, len(lines), 0, sectionPath[0])
+	if p0Idx < 0 {
+		return fmt.Errorf("clientconnect: resulting YAML missing key %q", sectionPath[0])
+	}
+	if val, _ := yamlInlineValue(lines[p0Idx], sectionPath[0]); val != "" {
+		return fmt.Errorf("clientconnect: resulting YAML key %q has unexpected inline value %q", sectionPath[0], val)
+	}
+	if hasYAMLBlockSequenceChild(lines, p0Idx+1, 0) {
+		return fmt.Errorf("clientconnect: resulting YAML key %q contains sequence items", sectionPath[0])
+	}
+	p0End := findYAMLBlockEnd(lines, p0Idx+1, 0)
+	childIndent := detectYAMLChildIndent(lines, p0Idx+1, p0End, 2)
+	p1Idx := findYAMLKeyLine(lines, p0Idx+1, p0End, childIndent, sectionPath[1])
+	if p1Idx < 0 {
+		return fmt.Errorf("clientconnect: resulting YAML missing key %q under %q", sectionPath[1], sectionPath[0])
+	}
+	if val, _ := yamlInlineValue(lines[p1Idx], sectionPath[1]); val != "" {
+		return fmt.Errorf("clientconnect: resulting YAML key %q has unexpected inline value %q", sectionPath[1], val)
+	}
+	if hasYAMLBlockSequenceChild(lines, p1Idx+1, childIndent) {
+		return fmt.Errorf("clientconnect: resulting YAML key %q contains sequence items", sectionPath[1])
+	}
+	p1End := findYAMLBlockEnd(lines, p1Idx+1, childIndent)
+	beginIdx, endIdx := findYAMLDelimitedRange(lines, beginMarker, endMarker)
+	if beginIdx <= p1Idx || endIdx < beginIdx || endIdx >= p1End || countLeadingSpaces(lines[beginIdx]) <= childIndent {
+		return fmt.Errorf("clientconnect: resulting YAML managed block is not nested under %s.%s", sectionPath[0], sectionPath[1])
+	}
+	return nil
 }
 
 func countLeadingSpaces(s string) int {
@@ -211,17 +311,71 @@ func findYAMLKeyLine(lines []string, start, end, wantIndent int, key string) int
 	return -1
 }
 
-func isYAMLInlineEmptyMap(line, key string) bool {
+func yamlInlineValue(line, key string) (string, bool) {
 	rest := strings.TrimSpace(line)
 	after, ok := strings.CutPrefix(rest, key+":")
 	if !ok {
-		return false
+		return "", false
 	}
-	after = strings.TrimSpace(after)
-	if idx := strings.IndexByte(after, '#'); idx >= 0 {
-		after = strings.TrimSpace(after[:idx])
+	if after != "" && after[0] != ' ' && after[0] != '\t' {
+		return "", false
 	}
-	return after == "{}"
+	return stripYAMLInlineComment(strings.TrimSpace(after)), true
+}
+
+func stripYAMLInlineComment(s string) string {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if quote == '"' && ch == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if quote == '\'' && ch == '\'' && i+1 < len(s) && s[i+1] == '\'' {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == '#' && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t') {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func isYAMLEmptyOrNullInline(val string) bool {
+	return val == "{}" || val == "~" || strings.EqualFold(val, "null")
+}
+
+func isYAMLSequenceItem(line string) bool {
+	t := strings.TrimSpace(line)
+	return t == "-" || strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "-\t")
+}
+
+func hasYAMLBlockSequenceChild(lines []string, start, parentIndent int) bool {
+	for i := start; i < len(lines); i++ {
+		if isYAMLBlankOrComment(lines[i]) {
+			continue
+		}
+		ind := countLeadingSpaces(lines[i])
+		if ind < parentIndent {
+			return false
+		}
+		if ind == parentIndent {
+			return isYAMLSequenceItem(lines[i])
+		}
+		return isYAMLSequenceItem(lines[i])
+	}
+	return false
 }
 
 func findYAMLBlockEnd(lines []string, start, parentIndent int) int {

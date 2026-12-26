@@ -55,6 +55,21 @@ func TestRedactSensitiveText(t *testing.T) {
 			`https://alice:p@ss@word@127.0.0.1:8080/v1?email=a@b.com github_pat_11ABCDEF0_xyz12345 MY_sk-12345678 MY_hf_12345678 hf_12345678_extra ghp_12345678_extra foo_github_pat_12345678_90abcdef hf_mirror_mode`,
 			`https://***@127.0.0.1:8080/v1?email=a@b.com *** MY_*** MY_*** *** *** foo_*** hf_mirror_mode`,
 		},
+		{
+			"quoted_auth_schemes",
+			`Authorization: Bearer "supersecret_bearer_99"; Authorization: Token 'supersecret_tok_99'; Authorization: ApiKey "supersecret_apikey_99"; Proxy-Authorization: Basic "dXNlcjpwYXNz"`,
+			`Authorization: Bearer ***; Authorization: Token ***; Authorization: ApiKey ***; Proxy-Authorization: Basic ***`,
+		},
+		{
+			"json_escaped_flag_and_headers",
+			`{"cmd":"--api-key=\"supersecret_flag_99\"","a":"Authorization: Bearer \"supersecret_jsonbearer_99\"","b":"X-API-Key: \"supersecret_jsonxapi_99\"","c":"Authorization: \"supersecret_jsonraw_99\""}`,
+			`{"cmd":"--api-key=***","a":"Authorization: Bearer ***","b":"X-API-Key: ***","c":"Authorization: ***"}`,
+		},
+		{
+			"json_object_and_dict_secret_headers",
+			`{"X-API-Key": "supersecret_objxapi_99", "Authorization": "Token supersecret_objtok_99", "Proxy-Authorization": "Bearer supersecret_proxy_99"} {'apikey': 'supersecret_dict_99'} {"nested":"{\"X-API-Key\": \"supersecret_nested_99\"}"}`,
+			`{"X-API-Key": "***", "Authorization": "***", "Proxy-Authorization": "***"} {'apikey': '***'} {"nested":"{\"X-API-Key\": \"***\"}"}`,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -329,7 +344,97 @@ func TestStreamRedactorChunkingAndEdgeCases(t *testing.T) {
 	}
 	r3 := NewRedactor("abcdef", "abc")
 	sr3 := r3.Stream()
-	if got := sr3.Feed("abc", false) + sr3.Feed("def", true); got != "[REDACTED]def" {
-		t.Fatalf("shorter complete = %q", got)
+	if got := sr3.Feed("abc", false) + sr3.Feed("def", true); got != "[REDACTED]" {
+		t.Fatalf("prefix overlap long match = %q, want [REDACTED]", got)
+	}
+	sr3Short := r3.Stream()
+	if got := sr3Short.Feed("abc", false) + sr3Short.Feed("xyz", true); got != "[REDACTED]xyz" {
+		t.Fatalf("prefix overlap short match = %q, want [REDACTED]xyz", got)
+	}
+	sr3Final := r3.Stream()
+	if got := sr3Final.Feed("abc", false) + sr3Final.Feed("", true); got != "[REDACTED]" {
+		t.Fatalf("prefix overlap final flush = %q, want [REDACTED]", got)
+	}
+}
+
+func TestStreamRedactorPrefixOverlapSplitsMatchBatch(t *testing.T) {
+	cases := []struct {
+		name    string
+		secrets []string
+		inputs  []string
+	}{
+		{
+			name:    "api_key_prefix_overlap",
+			secrets: []string{"sk-1234567890abcdef", "sk-1234"},
+			inputs: []string{
+				"header=sk-1234567890abcdef tail",
+				"header=sk-123456XYZ tail",
+				"header=sk-1234 tail",
+				"hdr sk-123456sk-1234567890abcdef!",
+				"sk-1234567890abcdef",
+				"sk-1234",
+			},
+		},
+		{
+			name:    "three_level_prefix_chain",
+			secrets: []string{"ab", "abcd", "abcdef"},
+			inputs: []string{
+				"xabcdefy",
+				"xabcdXy",
+				"xabcXy",
+				"xabXy",
+				"xabcababcdef",
+			},
+		},
+		{
+			name:    "utf8_prefix_overlap",
+			secrets: []string{"密钥-secret-7f39", "密钥-sec"},
+			inputs: []string{
+				"前导 密钥-secret-7f39 尾部",
+				"前导 密钥-secX 尾部",
+				"密钥-secret-7f39密钥-sec",
+			},
+		},
+		{
+			name:    "single_byte_and_repeated_prefix",
+			secrets: []string{"a", "abcd", "aaab", "aaa"},
+			inputs: []string{
+				"xabcdy",
+				"xabXy",
+				"aaabaaab",
+				"xaaay",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewRedactor(tc.secrets...)
+			for _, input := range tc.inputs {
+				want := r.Text(input)
+
+				// Every 2-way split index across the full input.
+				for split := 0; split <= len(input); split++ {
+					sr := r.Stream()
+					got := sr.Feed(input[:split], false) + sr.Feed(input[split:], true)
+					if got != want {
+						t.Fatalf("input=%q split=%d: got %q, want %q", input, split, got, want)
+					}
+				}
+
+				// Byte-by-byte and multi-byte chunking with separate final flush.
+				for _, step := range []int{1, 2, 3, 5} {
+					sr := r.Stream()
+					var b strings.Builder
+					for i := 0; i < len(input); i += step {
+						b.WriteString(sr.Feed(input[i:min(i+step, len(input))], false))
+					}
+					b.WriteString(sr.Feed("", true))
+					if got := b.String(); got != want {
+						t.Fatalf("input=%q step=%d: got %q, want %q", input, step, got, want)
+					}
+				}
+			}
+		})
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"os"
@@ -520,30 +522,41 @@ func readInputsDoc(runDir, key string) json.RawMessage {
 	return entry
 }
 
-func scanRunJSONL(runDir, name string, fn func(line []byte) bool) {
+func scanRunJSONL(runDir, name string, fn func(line []byte) bool) error {
 	rc, _, err := evidence.OpenLog(runDir, name)
 	if err != nil {
-		return
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
 	defer rc.Close()
-	sc := bufio.NewScanner(rc)
-	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	for sc.Scan() {
-		if fn(sc.Bytes()) {
-			return
+	r := bufio.NewReaderSize(rc, 64*1024)
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if len(line) > 0 {
+			if fn(bytes.TrimRight(line, "\r\n")) {
+				return nil
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
 		}
 	}
 }
 
-func readRunScorerVersion(runDir, fallback string) string {
+func readRunScorerVersion(runDir, fallback string) (string, error) {
 	var d struct {
 		DefinitionVersions struct{ Scoring string } `json:"definition_versions"`
 	}
 	if runRaw := readInputsDoc(runDir, "run"); len(runRaw) > 0 && json.Unmarshal(runRaw, &d) == nil && strings.TrimSpace(d.DefinitionVersions.Scoring) != "" {
-		return strings.TrimSpace(d.DefinitionVersions.Scoring)
+		return strings.TrimSpace(d.DefinitionVersions.Scoring), nil
 	}
 	found := ""
-	scanRunJSONL(runDir, "events.jsonl", func(line []byte) bool {
+	if err := scanRunJSONL(runDir, "events.jsonl", func(line []byte) bool {
 		var ev struct {
 			EventType string `json:"event_type"`
 			Data      struct {
@@ -555,8 +568,10 @@ func readRunScorerVersion(runDir, fallback string) string {
 			return found != ""
 		}
 		return false
-	})
-	return cmp.Or(found, strings.TrimSpace(fallback), "phase2.v3")
+	}); err != nil {
+		return "", fmt.Errorf("read_run_scorer_version: %w", err)
+	}
+	return cmp.Or(found, strings.TrimSpace(fallback), "phase2.v3"), nil
 }
 
 func collectNonEmpty(items ...string) []string {
@@ -661,7 +676,7 @@ func backfillStudioRunHardware(runDir string, in *StudioRunInput) {
 		}
 		return false
 	}
-	scanRunJSONL(runDir, "observations.jsonl", func(line []byte) bool {
+	_ = scanRunJSONL(runDir, "observations.jsonl", func(line []byte) bool {
 		var obs struct {
 			Kind, Stage string
 			Payload     fallbackEnvPayload
@@ -672,7 +687,7 @@ func backfillStudioRunHardware(runDir string, in *StudioRunInput) {
 		return false
 	})
 	if !found {
-		scanRunJSONL(runDir, "environment.jsonl", func(line []byte) bool {
+		_ = scanRunJSONL(runDir, "environment.jsonl", func(line []byte) bool {
 			var env struct {
 				fallbackEnvPayload
 				Snapshot, Payload *fallbackEnvPayload
@@ -725,7 +740,11 @@ func buildSubmission(
 	}
 	scorerVer := cmp.Or(strings.TrimSpace(in.ScorerVersion), "phase2.v3")
 	if runDir != "" {
-		scorerVer = readRunScorerVersion(runDir, in.ScorerVersion)
+		var err error
+		scorerVer, err = readRunScorerVersion(runDir, in.ScorerVersion)
+		if err != nil {
+			return SubmissionPayload{}, err
+		}
 	}
 	if bundles.IsExternalName(scorerVer) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(scorerVer)), bundles.ExternalPrefix) {
 		return SubmissionPayload{}, fmt.Errorf("external_extension_not_submittable: scorer %s", scorerVer)

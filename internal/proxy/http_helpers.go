@@ -134,7 +134,27 @@ func readRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return body, true
 }
 
-func (s *Server) passthroughSSE(w http.ResponseWriter, resp *http.Response, onEvent func(sseEvent, int64)) error {
+var errResponseBodyTooLarge = errors.New("upstream response body exceeds 64 MiB limit")
+
+func readLimitedBody(r io.Reader, limit int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, errResponseBodyTooLarge
+	}
+	return body, nil
+}
+
+func classifyUpstreamReadError(err error) string {
+	if errors.Is(err, errResponseBodyTooLarge) {
+		return "upstream_response_too_large"
+	}
+	return "upstream_read_error"
+}
+
+func (s *Server) passthroughSSE(ctx context.Context, w http.ResponseWriter, resp *http.Response, onEvent func(sseEvent, int64)) (bool, error) {
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" {
 		ct = "text/event-stream; charset=utf-8"
@@ -157,7 +177,7 @@ func (s *Server) passthroughSSE(w http.ResponseWriter, resp *http.Response, onEv
 			now := s.nowMonoNS()
 			chunk := buf[:n]
 			if _, wErr := w.Write(chunk); wErr != nil {
-				return wErr
+				return false, wErr
 			}
 			if flusher != nil {
 				flusher.Flush()
@@ -170,23 +190,29 @@ func (s *Server) passthroughSSE(w http.ResponseWriter, resp *http.Response, onEv
 			break
 		}
 		if readErr != nil {
-			return readErr
+			if flusher != nil {
+				flusher.Flush()
+			}
+			abort := ctx == nil || !errors.Is(ctx.Err(), context.Canceled)
+			return abort, readErr
 		}
 	}
 	now := s.nowMonoNS()
 	for _, ev := range parser.Finish() {
 		onEvent(ev, now)
 	}
-	return nil
+	return false, nil
 }
 
-func forwardBoundedResponse(w http.ResponseWriter, resp *http.Response) {
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+func forwardBoundedResponse(w http.ResponseWriter, resp *http.Response) error {
+	body, err := readLimitedBody(resp.Body, maxResponseBodyBytes)
 	if err != nil {
-		writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_read_error", err.Error())
-		return
+		code := classifyUpstreamReadError(err)
+		writeProxyError(w, http.StatusBadGateway, "server_error", code, err.Error())
+		return err
 	}
 	writeUpstreamBytes(w, resp, body)
+	return nil
 }
 
 func writeUpstreamBytes(w http.ResponseWriter, resp *http.Response, body []byte) {

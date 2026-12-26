@@ -3,6 +3,7 @@ package analysis
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -207,22 +208,40 @@ func BackfillTrialToStore(ctx context.Context, wdb *store.WorkspaceDB, td *Trial
 	if wdb == nil || td == nil || asString(td.Run["run_id"]) == "" {
 		return store.RunRecord{}, nil
 	}
-	canonDir, bundleSHA := firstStr(canonicalDirPath(runDir), canonicalDirPath(td.Root)), ""
-	if raw, err := canonicaljson.MarshalCompact(td.Bundle); len(td.Bundle) > 0 && err == nil && len(raw) > 0 {
-		if sha, bErr := wdb.UpsertBundle(ctx, store.BundleRecord{BundleID: asString(td.Bundle["bundle_id"]), Version: asString(td.Bundle["version"]), CaseCount: len(asMapSlice(td.Bundle["cases"])), PayloadJSON: raw}); bErr == nil {
-			bundleSHA = sha
-		}
-	}
-	rec, sealParams, cases, telemetry := buildStoreRecordsFromTrial(td, canonDir, batchID, bundleSHA)
-	existing, found, err := wdb.GetRun(ctx, rec.RunID)
+	runID := asString(td.Run["run_id"])
+	existing, found, err := wdb.GetRun(ctx, runID)
 	if err != nil {
 		return store.RunRecord{}, err
 	}
+	if found && existing.Sealed && existing.TelemetryIndexed {
+		return existing, nil
+	}
+	var rawBundle []byte
+	if len(td.Bundle) > 0 {
+		rawBundle, err = canonicaljson.MarshalCompact(td.Bundle)
+		if err != nil {
+			return store.RunRecord{}, fmt.Errorf("analysis: marshal bundle: %w", err)
+		}
+	}
+	canonDir := firstStr(canonicalDirPath(runDir), canonicalDirPath(td.Root))
+	rec, sealParams, cases, telemetry, err := buildStoreRecordsFromTrial(td, canonDir, batchID, "")
+	if err != nil {
+		return store.RunRecord{}, err
+	}
+	if len(rawBundle) > 0 {
+		bundleSHA, bErr := wdb.UpsertBundle(ctx, store.BundleRecord{
+			BundleID:    asString(td.Bundle["bundle_id"]),
+			Version:     asString(td.Bundle["version"]),
+			CaseCount:   len(asMapSlice(td.Bundle["cases"])),
+			PayloadJSON: rawBundle,
+		})
+		if bErr != nil {
+			return store.RunRecord{}, bErr
+		}
+		rec.BundleSHA256 = bundleSHA
+	}
 	var g errGuard
 	if found && existing.Sealed {
-		if existing.TelemetryIndexed {
-			return existing, nil
-		}
 		g.do(func() error { return wdb.ReplaceRunTelemetry(ctx, existing.RunID, telemetry) })
 		sealParams.FinishedAt, sealParams.TelemetryIndexed = existing.FinishedAt, true
 		existing.RunDigest = guard(&g, func() (string, error) { return wdb.SealRun(ctx, sealParams) })
@@ -231,14 +250,12 @@ func BackfillTrialToStore(ctx context.Context, wdb *store.WorkspaceDB, td *Trial
 	}
 	rec.Sealed, rec.TelemetryIndexed = false, false
 	g.do(func() error { return wdb.UpsertRun(ctx, rec) })
-	if len(cases) > 0 {
-		g.do(func() error { return wdb.UpsertRunCases(ctx, cases) })
-	}
+	g.do(func() error { return wdb.ReplaceRunCases(ctx, rec.RunID, cases) })
 	g.do(func() error { return wdb.ReplaceRunTelemetry(ctx, rec.RunID, telemetry) })
 	rec.TelemetryIndexed, sealParams.TelemetryIndexed = true, true
 	if td.ManifestSealed {
 		rec.RunDigest = guard(&g, func() (string, error) { return wdb.SealRun(ctx, sealParams) })
-		rec.Sealed = true
+		rec.Sealed = g.err == nil
 	} else {
 		g.do(func() error { return wdb.UpsertRun(ctx, rec) })
 	}
@@ -263,15 +280,46 @@ func compactJSONOr(v any, fallback string) string {
 	}
 	return fallback
 }
+func marshalCompactStrict(v any, fallback, field string) (string, error) {
+	if v == nil {
+		return fallback, nil
+	}
+	raw, err := canonicaljson.MarshalCompact(v)
+	if err != nil {
+		return "", fmt.Errorf("analysis: marshal %s: %w", field, err)
+	}
+	return string(raw), nil
+}
+func buildRunTelemetryRecordsStrict(runID string, samples []map[string]any) ([]store.RunTelemetryRecord, error) {
+	if len(samples) == 0 {
+		return nil, nil
+	}
+	out := make([]store.RunTelemetryRecord, 0, len(samples))
+	for i, row := range samples {
+		if len(row) == 0 {
+			continue
+		}
+		payload, err := marshalCompactStrict(row, "", "telemetry")
+		if err != nil {
+			return nil, err
+		}
+		rec := BuildRunTelemetryRecord(runID, int64(i), row)
+		rec.PayloadJSON = payload
+		out = append(out, rec)
+	}
+	return out, nil
+}
 
-func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA string) (store.RunRecord, store.RunSealParams, []store.RunCaseRecord, []store.RunTelemetryRecord) {
+func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA string) (store.RunRecord, store.RunSealParams, []store.RunCaseRecord, []store.RunTelemetryRecord, error) {
 	runID := asString(td.Run["run_id"])
 	eng, model, gen := asMap(td.Config["engine"]), asMap(td.Config["model"]), asMap(td.Config["generation"])
 	planSHA := firstStr(asString(td.Run["plan_sha256"]), asString(td.Plan["plan_sha256"]))
 	if planSHA == "" && len(td.Plan) > 0 {
-		if raw, err := canonicaljson.MarshalCompact(td.Plan); err == nil {
-			planSHA = evidence.SHA256Bytes(raw)
+		raw, err := canonicaljson.MarshalCompact(td.Plan)
+		if err != nil {
+			return store.RunRecord{}, store.RunSealParams{}, nil, nil, fmt.Errorf("analysis: marshal plan: %w", err)
 		}
+		planSHA = evidence.SHA256Bytes(raw)
 	}
 	defs := asMap(td.Run["definition_versions"])
 	scorerVer := firstStr(asString(defs["scoring"]), asString(defs["scorer"]), scoring.ScorerVersion)
@@ -295,16 +343,32 @@ func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA stri
 	m, dur := ExtractRunSummaryMetrics(td), asMap(td.Summary["duration"])
 	resumable := slices.ContainsFunc(td.Requests, func(r dict) bool { return asString(r["execution_state"]) == "not_executed" }) ||
 		(len(dur) > 0 && !asBool(dur["window_completed"]))
+	var g errGuard
+	l05StatsJSON := guard(&g, func() (string, error) { return marshalCompactStrict(m.L05Stats, "{}", "l05_stats") })
+	startupParamsJSON := guard(&g, func() (string, error) { return marshalCompactStrict(m.StartupParams, "{}", "startup_params") })
+	envSnapshotJSON := guard(&g, func() (string, error) { return marshalCompactStrict(td.EnvironmentStart, "{}", "env_snapshot") })
+	configSnapshotJSON := guard(&g, func() (string, error) { return marshalCompactStrict(td.Config, "{}", "config_snapshot") })
+	limitationsJSON := guard(&g, func() (string, error) { return marshalCompactStrict(stringSlice(td.Summary["limitations"]), "[]", "limitations") })
+	categoryScoresJSON := guard(&g, func() (string, error) { return marshalCompactStrict(catScores, "{}", "category_scores") })
+	summaryJSON := guard(&g, func() (string, error) { return marshalCompactStrict(td.Summary, "{}", "summary") })
+	telemetry := guard(&g, func() ([]store.RunTelemetryRecord, error) { return buildRunTelemetryRecordsStrict(runID, td.Samples) })
+	cases := make([]store.RunCaseRecord, len(td.Requests))
+	for i, req := range td.Requests {
+		cases[i] = guard(&g, func() (store.RunCaseRecord, error) { return trialRequestToStoreCase(runID, i, req) })
+	}
+	if g.err != nil {
+		return store.RunRecord{}, store.RunSealParams{}, nil, nil, g.err
+	}
 	sp := store.RunSealParams{
 		RunID: runID, Status: evidence.RunStatus(td.ManifestSealed, comp, stopReason, false), Completeness: comp, StopReason: stopReason,
 		FinishedAt: finishedAt, ScorerVersion: scorerVer, BundleVersion: asString(td.Bundle["version"]),
 		PassedCases: passedSum, ValidCases: validSum, TotalCases: totalCases, PassRate: passRate,
 		DecodeTPS: m.DecodeTPS, OutputTPS: m.OutputTPS, PrefillTPS: m.PrefillTPS,
 		LatencyP50MS: m.LatencyP50MS, LatencyP95MS: m.LatencyP95MS, PeakMemoryBytes: m.PeakMemoryBytes, PeakGPUMemoryBytes: m.PeakGPUMemoryBytes,
-		ResumableByEvents: resumable, L05StatsJSON: compactJSONOr(m.L05Stats, "{}"), StartupParamsJSON: compactJSONOr(m.StartupParams, "{}"),
-		EnvSnapshotJSON: compactJSONOr(td.EnvironmentStart, "{}"), ConfigSnapshotJSON: compactJSONOr(td.Config, "{}"),
-		LimitationsJSON: compactJSONOr(stringSlice(td.Summary["limitations"]), "[]"), CategoryScoresJSON: compactJSONOr(catScores, "{}"),
-		SummaryJSON: compactJSONOr(td.Summary, "{}"), SourceMTimeNS: RunDirSignatureMTime(canonDir),
+		ResumableByEvents: resumable, L05StatsJSON: l05StatsJSON, StartupParamsJSON: startupParamsJSON,
+		EnvSnapshotJSON: envSnapshotJSON, ConfigSnapshotJSON: configSnapshotJSON,
+		LimitationsJSON: limitationsJSON, CategoryScoresJSON: categoryScoresJSON,
+		SummaryJSON: summaryJSON, SourceMTimeNS: RunDirSignatureMTime(canonDir),
 	}
 	rec := store.RunRecord{
 		RunID: runID, BatchID: batchID, RunPath: canonDir, BundleID: asString(td.Bundle["bundle_id"]), BundleVersion: sp.BundleVersion, BundleSHA256: bundleSHA,
@@ -322,14 +386,10 @@ func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA stri
 		ConfigSnapshotJSON: sp.ConfigSnapshotJSON, LimitationsJSON: sp.LimitationsJSON, CategoryScoresJSON: sp.CategoryScoresJSON,
 		PlanTrialsJSON: MarshalCompactPlanMeta(td.Plan), SummaryJSON: sp.SummaryJSON, SourceMTimeNS: sp.SourceMTimeNS,
 	}
-	cases := make([]store.RunCaseRecord, len(td.Requests))
-	for i, req := range td.Requests {
-		cases[i] = trialRequestToStoreCase(runID, i, req)
-	}
-	return rec, sp, cases, BuildRunTelemetryRecords(runID, td.Samples)
+	return rec, sp, cases, telemetry, nil
 }
 
-func trialRequestToStoreCase(runID string, ord int, req dict) store.RunCaseRecord {
+func trialRequestToStoreCase(runID string, ord int, req dict) (store.RunCaseRecord, error) {
 	c := store.RunCaseRecord{
 		RunID: runID, Ord: ord, CaseID: asString(req["case_id"]), RequestID: asString(req["request_id"]),
 		Category: asString(req["category"]), ExecutionState: asString(req["execution_state"]),
@@ -341,8 +401,11 @@ func trialRequestToStoreCase(runID string, ord int, req dict) store.RunCaseRecor
 		TFirstContentNS: intPtrOf(req["t_first_content_ns"]), TFirstAnswerNS: intPtrOf(req["t_first_answer_ns"]), TTerminalNS: intPtrOf(req["t_terminal_ns"]),
 	}
 	c.Passed = valPtr(c.QualityState == "pass", c.QualityState == "pass" || c.QualityState == "fail")
+	var err error
 	if sc := asMap(req["score"]); len(sc) > 0 {
-		c.ScoreDetailJSON = compactJSONOr(sc, "")
+		if c.ScoreDetailJSON, err = marshalCompactStrict(sc, "", "case.score"); err != nil {
+			return store.RunCaseRecord{}, err
+		}
 	}
 	if c.TSendNS != nil && c.TTerminalNS != nil && *c.TTerminalNS >= *c.TSendNS {
 		dur := float64(*c.TTerminalNS-*c.TSendNS) / 1e6
@@ -355,7 +418,9 @@ func trialRequestToStoreCase(runID string, ord int, req dict) store.RunCaseRecor
 		c.TTFTMS = ptr(float64(*c.TFirstContentNS-*c.TSendNS) / 1e6)
 	}
 	if et := req["engine_timings"]; et != nil {
-		c.TimingsJSON = compactJSONOr(et, "")
+		if c.TimingsJSON, err = marshalCompactStrict(et, "", "case.engine_timings"); err != nil {
+			return store.RunCaseRecord{}, err
+		}
 		for _, t := range asMapSlice(et) {
 			if pn := intPtrOf(t["prompt_n"]); asBool(t["final"]) && pn != nil {
 				c.PromptTokens = pn
@@ -369,7 +434,9 @@ func trialRequestToStoreCase(runID string, ord int, req dict) store.RunCaseRecor
 	bi := asMap(req["block_intervals"])
 	setIf(pm, len(bi) > 0, "block_intervals", bi)
 	if len(pm) > 0 {
-		c.PayloadJSON = compactJSONOr(pm, "")
+		if c.PayloadJSON, err = marshalCompactStrict(pm, "", "case.payload"); err != nil {
+			return store.RunCaseRecord{}, err
+		}
 	}
-	return c
+	return c, nil
 }
