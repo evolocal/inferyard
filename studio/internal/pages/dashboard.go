@@ -389,22 +389,26 @@ func (s *viewState) dashboardView() {
 		return
 	}
 	if a := registryTaskAssets(s.registry); s.preparingTask() && (!a.model || !a.engine) {
-		s.taskAssetsView()
+		layoutFocusedFlow(func() { s.taskAssetsView() })
 		return
 	}
 	t := design.TokensOf()
-	s.workflowView()
-	collapseReveal("dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Space.Rel.Atomic, func() {
-		noticeBanner(noticeBannerOptions{Key: "dashboard-retry-notice", Kind: design.StateWarning, Size: bannerCompact, Message: tr("dashboard.retry.completed_kept"), NoTransition: true,
-			Actions: func() {
-				leadingIconButton(design.ButtonSecondary, remixicon.RotateCw, tr("dashboard.retry.button")).OnClick(s.withNotify(s.retryBenchmark))
-			}})
-	})
-	notices := s.dashboardTaskNotices()
-	collapseReveal("dashboard-task-notices", len(notices) > 0, t.Space.Rel.Atomic, func() {
-		for _, task := range notices {
-			keyCol("dashboard-task-notice-"+task.TaskId, t.Space.Rel.Atomic, func() { ui.Text(taskLabel(task)); errorRecoveryBannerInReveal(task.Error, nil) })
-		}
+	layoutFocusedFlow(func() {
+		vStack(t.Space.Rel.Group, func() {
+			s.workflowView()
+			collapseReveal("dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Space.Rel.Atomic, func() {
+				noticeBanner(noticeBannerOptions{Key: "dashboard-retry-notice", Kind: design.StateWarning, Size: bannerCompact, Message: tr("dashboard.retry.completed_kept"), NoTransition: true,
+					Actions: func() {
+						leadingIconButton(design.ButtonSecondary, remixicon.RotateCw, tr("dashboard.retry.button")).OnClick(s.withNotify(s.retryBenchmark))
+					}})
+			})
+			notices := s.dashboardTaskNotices()
+			collapseReveal("dashboard-task-notices", len(notices) > 0, t.Space.Rel.Atomic, func() {
+				for _, task := range notices {
+					keyCol("dashboard-task-notice-"+task.TaskId, t.Space.Rel.Atomic, func() { ui.Text(taskLabel(task)); errorRecoveryBannerInReveal(task.Error, nil) })
+				}
+			})
+		})
 	})
 	s.inlineRunDetailView()
 }
@@ -448,7 +452,8 @@ func (s *viewState) workflowView() {
 	case sweepTab:
 		rowLabel = tr("sweep.tab")
 	case s.progress != nil:
-		steps, current, failed, stepCount, stepKind = s.benchmarkWorkflowSteps()
+		// Standard benchmarks replace the legacy 6-step (3/6) stepper with a 1-line preflight strip.
+		failed = s.stepFailed()
 	}
 	emitIf(configuring && s.agentBench != nil, func() { modeSwitch = func() { s.agentBenchTypeSwitch() } })
 	if !altMode {
@@ -679,7 +684,7 @@ func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core
 	hasEligible, engHint := len(eligible) > 0, pick(!w.checks.Supported, tr("common.cli_outdated_verify_hint"), "")
 	var engineReady bool
 	var compatModels []core.ModelAsset
-	gridCols(contentColumns(260, 2), t.Space.Rel.Group).Children(func() {
+	gridCols(contentColumns(260, 2), t.Space.Rel.Group).Style(style.Align(style.Start)).Children(func() {
 		if len(engOpts) == 0 {
 			disabledSelectFieldStableHint(tr("common.engine"), engHint, tr("dashboard.candidate.select_engine"))
 		} else {
@@ -690,12 +695,10 @@ func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core
 		if !engineReady || len(compatModels) == 0 {
 			disabledSelectFieldStableHint(tr("dashboard.candidate.model"), "", tr(pick(!engineReady, "dashboard.candidate.select_engine_first", "dashboard.candidate.no_compatible_models")))
 		} else {
-			mOpts := make([]design.NativeSelectOption[string], 0, len(compatModels)+1)
-			emitIf(w.model == "", func() { mOpts = append(mOpts, opt("", tr("dashboard.candidate.select_model"), true)) })
-			for _, m := range compatModels {
-				mOpts = append(mOpts, opt(m.Name, modelLabel(m), false))
-			}
-			w.modelSelectField("candidate-model-select", tr("dashboard.candidate.model"), "", &w.model, mOpts)
+			richOpts := w.buildCandidateRichModelOptions(compatModels)
+			fieldWithOptionalStableHint(tr("dashboard.candidate.model"), "", true, func() {
+				renderRichModelPicker("candidate-model-select", &w.model, richOpts, tr("dashboard.candidate.model"), nil)
+			})
 		}
 	})
 	w.recordCandidateSelection()
@@ -729,16 +732,20 @@ func (w *viewState) candidateFields() {
 	if w.sweepModeSwitchWithParams(func() { _, _, _, _ = w.renderCandidateEngineModelPicker(); w.sweepSelection() }) {
 		return
 	}
+	if w.agentBench == nil || (!w.agentBench.selected && !w.agentBench.sweep) {
+		w.renderBenchmarkPreflightStrip()
+	}
 	revoked, hasEligible, engineReady, compatModels := w.renderCandidateEngineModelPicker()
 	if w.agentBenchSelection() {
 		return
 	}
+	checked := w.checkedBundles()
 	emitIf(w.progress != nil, func() {
-		w.renderBundlePicker("bundle-card-", "bundle-required-slot", w.progress.Bundles, true, len(w.checkedBundles()))
+		w.renderBundlePicker("bundle-card-", "bundle-required-slot", w.progress.Bundles, true, len(checked))
 	})
 	w.localSelectionView()
 	createDisabled := w.environmentMissing() || !w.preflightReady() || w.busy || !engineReady || w.model == "" || len(compatModels) == 0 ||
-		revoked || !hasEligible || len(w.checkedBundles()) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
+		revoked || !hasEligible || len(checked) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
 	hintRow := func(lead func(), text string, tail func()) {
 		lead()
 		prettyText(text).Style(style.Grow(1), style.MinWidth(160))
@@ -776,9 +783,7 @@ func (w *viewState) candidateFields() {
 	}
 	compactNoticeReveal("candidate-battery-warning", onBat, t.Space.Rel.Atomic, design.StateWarning, tr("dashboard.candidate.macos_battery_warning"))
 	w.renderBenchmarkProcessInterference("candidate-process-interference", true, w.reusableStandalonePIDForBenchmark())
-	dialogActionsRow(func() {
-		primaryButton(tr("dashboard.candidate.start")).Disabled(createDisabled).OnClick(w.withNotify(w.startBenchmark))
-	})
+	w.renderBenchmarkCostSummaryBar(checked, createDisabled)
 }
 func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 	t, id, p := design.TokensOf(), task.TaskId, w.runProgress
@@ -827,6 +832,7 @@ func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 	var elapsedSig *ui.Signal[string]
 	var elapsedStatic string
 	emitIf(liveRun, func() { elapsedSig, elapsedStatic = w.taskElapsedSignal(emptyText(task.StartedAt), "· ") })
+	timingEst := core.EstimateRunTiming(*task, p, time.Now())
 	keyRow("run-elapsed-"+id, t.Space.Rel.Tight, func() {
 		centeredSlot(15, 15, func() {
 			if liveRun {
@@ -841,6 +847,9 @@ func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 			emitIf(elapsedSig != nil, func() { captionNumSignal(elapsedSig).Style(style.SingleLine(true)) })
 			emitIf(elapsedSig == nil && elapsedStatic != "", func() { captionNum(elapsedStatic).Style(style.SingleLine(true)) })
 		}, style.MinWidth(elapsedPillMinWidth()+tabularSampleWidth("· ", t.Type.Caption, 400)), noShrink)
+		emitIf(liveRun && timingEst.EstimatedRemainingMS != nil, func() {
+			smBadge(trf("detail.timing.eta_remaining", "duration", formatCompactDurationMS(*timingEst.EstimatedRemainingMS)), design.StateInfo, badgeSoft)
+		})
 		rowOf(0, func() {
 			if cid := pick(p != nil, func() string { return emptyText(p.CurrentCaseId) }, func() string { return "" })(); cid != "" {
 				caseText, sc, hc := trf("detail.current_case", "case_id", cid), design.StateScale(design.StateActive), currentPreferences().HighContrast
@@ -864,6 +873,192 @@ var dashBundleDescKeys = map[string]string{
 	inferyard.DefaultBundleCore:    "dashboard.bundle.desc_core",
 	inferyard.DefaultBundlePelican: "dashboard.bundle.desc_pelican",
 	inferyard.DefaultBundleOSOps:   "dashboard.bundle.desc_os_ops",
+}
+
+func benchmarkBundleMeta(bundle string) (questions, minMin, maxMin int, known bool) {
+	switch inferyard.CanonicalBundleName(strings.TrimSpace(bundle)) {
+	case inferyard.DefaultBundleCore:
+		return 120, 6, 12, true
+	case inferyard.DefaultBundlePelican:
+		return 1, 1, 2, true
+	case inferyard.DefaultBundleOSOps:
+		return 30, 5, 10, true
+	default:
+		return 0, 0, 0, false
+	}
+}
+
+func benchmarkBundleMetaText(bundle string) string {
+	q, minM, maxM, known := benchmarkBundleMeta(bundle)
+	if !known {
+		return tr("dashboard.bundle.meta_external")
+	}
+	key := pick(q == 1, "dashboard.bundle.meta_single_eta", "dashboard.bundle.meta_count_eta")
+	return trf(key, "questions", q, "min", minM, "max", maxM)
+}
+
+func benchmarkSelectionCostSummary(bundles []string) string {
+	if len(bundles) == 0 {
+		return tr("dashboard.cost.none_selected")
+	}
+	totalQ, totalMin, totalMax, knownCount, unknownCount := 0, 0, 0, 0, 0
+	for _, b := range bundles {
+		q, minM, maxM, known := benchmarkBundleMeta(b)
+		if known {
+			knownCount++
+			totalQ += q
+			totalMin += minM
+			totalMax += maxM
+		} else {
+			unknownCount++
+		}
+	}
+	if knownCount == 0 {
+		return trf("dashboard.cost.selected_summary_external", "suites", len(bundles))
+	}
+	if unknownCount > 0 {
+		return trf("dashboard.cost.selected_summary_mixed", "suites", len(bundles), "questions", totalQ, "min", totalMin)
+	}
+	if len(bundles) == 1 {
+		return trf("dashboard.cost.selected_summary_one", "questions", totalQ, "min", totalMin, "max", totalMax)
+	}
+	return trf("dashboard.cost.selected_summary", "suites", len(bundles), "questions", totalQ, "min", totalMin, "max", totalMax)
+}
+
+func (s *viewState) benchmarkHardwareLine() string {
+	snap, err := parseDeviceSnapshot(s.device.Snapshot)
+	if err != nil || snap == nil {
+		return ""
+	}
+	hw, missing := snap.object("hardware"), tr("common.unknown")
+	cpu, mem := deviceMeasurementFor(hw, "cpu_model", false), deviceBytesFor(hw["memory_total_bytes"])
+	return joinNonEmptyParts(pick(cpu != missing, cpu, ""), pick(mem != missing, mem, ""))
+}
+
+func (w *viewState) assessBenchmarkModelMemory(m core.ModelAsset) core.DualLayerMemoryAssessment {
+	fam := w.serviceParamsEngineFamily(w.engine)
+	ctxSz := w.benchmarkDefaultContext(m, true, defaultBenchmarkContextSize)
+	return core.AssessDualLayerMemory(w.device.Snapshot, w.device.CapturedAt, w.activeStandaloneServices(), m, fam, ctxSz, nil, nil, "")
+}
+
+func (w *viewState) buildCandidateRichModelOptions(models []core.ModelAsset) []richModelOption {
+	active := w.activeStandaloneServices()
+	opts := make([]richModelOption, 0, len(models))
+	for _, m := range models {
+		assess := w.assessBenchmarkModelMemory(m)
+		running := slices.ContainsFunc(active, func(svc core.EngineState) bool {
+			return svc.State == "running" && (svc.ModelName == m.Name || standaloneServiceMatchesModel(svc, m))
+		})
+		opts = append(opts, buildRichModelOption(m, w.engine, assess, running))
+	}
+	return opts
+}
+
+func (s *viewState) renderBenchmarkPreflightStrip() {
+	type preflightExpandKey struct{}
+	t := design.TokensOf()
+	expanded := pageStateOr(preflightExpandKey{}, func() bool { return false })
+	ready := !s.environmentMissing() && s.preflightReady() && !s.stepFailed()
+	hwLine := s.benchmarkHardwareLine()
+	scale := design.StateScale(pick(ready, design.StateSuccess, design.StateWarning))
+	hc := currentPreferences().HighContrast
+
+	var summary string
+	if ready {
+		if hwLine != "" {
+			summary = trf("dashboard.preflight.ready_summary_hw", "hardware", hwLine)
+		} else {
+			summary = tr("dashboard.preflight.ready_summary")
+		}
+	} else {
+		summary = tr("dashboard.preflight.needs_attention")
+	}
+
+	keyCol("dashboard-preflight-strip", t.Space.Rel.Atomic, func() {
+		toggleLabel := tr(pick(*expanded, "dashboard.preflight.collapse", "dashboard.preflight.expand"))
+		strip := ui.ButtonBase().Key("dashboard-preflight-summary").Role(ui.RoleButton).Expanded(*expanded).Label(summary).Style(
+			fillMin0, style.Align(style.Center), style.Gap(t.Space.Rel.Tight),
+			style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX),
+			style.Radius(t.Radius.Control),
+			style.Background(pick(hc, t.Color.Surface, scale.SubtleBg)),
+			border1(scale.Border),
+			style.Hover(style.Background(pick(hc, t.Color.SurfaceHover, scale.SubtleBg.Mix(t.Color.SurfaceHover, .25)))),
+			style.Cursor(style.CursorPointer),
+		).OnClick(s.withNotify(func() { *expanded = !*expanded }))
+		strip.Children(func() {
+			svgGlyph(pick(ready, remixicon.CircleCheck, remixicon.TriangleAlert), 14, scale.Fg)
+			capTxt(summary, scale.Fg, style.FontWeight(600), growMin0, style.SingleLine(true)).TruncateMiddle()
+			hShrink(t.Space.Rel.Atomic, func() {
+				capTxt(toggleLabel, scale.Fg, style.SingleLine(true))
+				svgGlyph(pick(*expanded, remixicon.ChevronUp, remixicon.ChevronDown), 13, scale.Fg)
+			})
+		})
+
+		collapseReveal("dashboard-preflight-details", *expanded || !ready, t.Space.Rel.Atomic, func() {
+			eligEngines := 0
+			for _, e := range s.registry.Engines {
+				if el := s.eligibility(e.Name); el.State == core.EngineCheckEligible || (!s.checks.Supported && el.State != core.EngineCheckIneligible) {
+					eligEngines++
+				}
+			}
+			availModels := 0
+			for _, m := range s.registry.Models {
+				if m.Available {
+					availModels++
+				}
+			}
+			envOK, hwOK := !s.environmentMissing(), s.preflightReady()
+			checkItem := func(ok bool, text string) {
+				itemScale := design.StateScale(pick(ok, design.StateSuccess, design.StateWarning))
+				hCenter(t.Space.Rel.Tight, func() {
+					svgGlyph(pick(ok, remixicon.CircleCheck, remixicon.TriangleAlert), 13, itemScale.Fg)
+					capTxt(text, pick(ok, t.Color.FgPrimary, itemScale.Fg), style.Pretty(true), style.MinWidth(0))
+				}).Style(fillMin0)
+			}
+			sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
+				checkItem(envOK, tr(pick(envOK, "dashboard.preflight.item.env_ok", "dashboard.preflight.item.env_pending")))
+				hwText := tr("dashboard.preflight.item.hw_pending")
+				if hwOK {
+					hwText = pick(hwLine != "", trf("dashboard.preflight.item.hw_ok", "hardware", hwLine), tr("dashboard.preflight.item.hw_ok_simple"))
+				}
+				checkItem(hwOK, hwText)
+				checkItem(eligEngines > 0 && availModels > 0, trf("dashboard.preflight.item.assets_ok", "engines", eligEngines, "models", availModels))
+				hRow(t.Space.Rel.Tight, func() {
+					ui.Spacer()
+					outlineIconButton(remixicon.Cpu, tr("dashboard.device_check.open_device")).OnClick(s.withNotify(func() {
+						s.openOverviewHardwareDetails()
+						s.navigateTo("overview", "")
+					}))
+				})
+			})
+		})
+	})
+}
+
+func (w *viewState) renderBenchmarkCostSummaryBar(checked []string, createDisabled bool) {
+	t := design.TokensOf()
+	costText := benchmarkSelectionCostSummary(checked)
+	var assess core.DualLayerMemoryAssessment
+	if m := w.selectedModel(); m != nil && w.engine != "" {
+		assess = w.assessBenchmarkModelMemory(*m)
+	}
+	design.ApplyMaterial(ui.Column().Key("dashboard-cost-summary-bar").Style(
+		fillMin0, style.Gap(t.Space.Rel.Tight),
+		style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface),
+	), design.MaterialSunken).Children(func() {
+		hWrapCenter(t.Space.Rel.Group, func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				hCenter(t.Space.Rel.Tight, func() {
+					svgGlyph(remixicon.Clock, 14, pick(len(checked) > 0, t.Color.AccentFg, t.Color.FgTertiary))
+					bodyTxt(costText, pick(len(checked) > 0, t.Color.FgPrimary, t.Color.FgSecondary), style.FontWeight(600), style.FontFeatures("tnum"), style.Pretty(true), style.MinWidth(0))
+				}).Style(fillMin0)
+				emitIf(assess.Live.Known || assess.Hardware.Known, func() {
+					renderDualLayerMemoryBadges(assess)
+				})
+			})
+			primaryButton(tr("dashboard.candidate.start")).Disabled(createDisabled).OnClick(w.withNotify(w.startBenchmark))
+		}).Style(fillMin0)
+	})
 }
 
 func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundles []inferyard.BundleProgress, showPhase bool, selectedCount int) {
@@ -896,6 +1091,11 @@ func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundle
 						emitIf(desc != "", func() {
 							tipTrunc(capTxt(desc, t.Color.FgSecondary, style.Pretty(true), style.MinWidth(0), style.MaxLines(2)), desc, t.Type.Caption, false)
 						})
+						metaText := benchmarkBundleMetaText(name)
+						hCenter(t.Space.Rel.Atomic, func() {
+							svgGlyph(remixicon.Clock, 11, t.Color.FgTertiary)
+							txtOf(metaText, t.Type.ShellLabel, t.Color.FgSecondary, tnumSingle, style.MinWidth(0))
+						}).Style(fillMin0)
 					})
 				}
 			})

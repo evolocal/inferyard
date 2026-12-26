@@ -149,5 +149,9 @@
   "community.leaderboard.action.copy_cmd": "复制启动命令",
   "community.leaderboard.action.launch": "用此方案启动",
   "community.leaderboard.launch.missing_model": "未安装 {model}，已定位到模型目录并暂存启动参数。",
-  "community.leaderboard.launch.invalid_link": "无效或不安全的启动链接，已拒绝应用。"
+  "community.leaderboard.launch.invalid_link": "无效或不安全的启动链接，已拒绝应用。",
+  "community.leaderboard.local_hw_filter": "只看本机硬件",
+  "community.leaderboard.local_hw_filter_active": "已筛选本机硬件",
+  "community.leaderboard.local_hw_label": "本机配置参考：{hardware}",
+  "community.leaderboard.local_hw_unknown": "本机配置参考：尚未采集硬件信息（可在总览页刷新）"
 }
