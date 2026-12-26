@@ -13,12 +13,8 @@ import (
 	"inferyard/internal/fileio"
 )
 
-// MinMLXVLMVersion is the minimum mlx-vlm version verified for Qwen4 MLX
-// (qwen4_moe) model loading and serving inside the managed mlx-lm venv.
 const MinMLXVLMVersion = "0.8.4"
 
-// mlxLMModelRemapping mirrors mlx_lm.utils.MODEL_REMAPPING so filesystem-level
-// model_type lookup matches mlx_lm's actual loader without spawning Python.
 var mlxLMModelRemapping = map[string]string{
 	"mistral":           "llama",
 	"llava":             "mistral3",
@@ -34,10 +30,8 @@ var mlxLMModelRemapping = map[string]string{
 	"deepseek_v41_text": "deepseek_v41",
 }
 
-// MLXStandaloneServerPlan describes which Python module should serve a
-// directory model under the mlx-lm family in standalone mode.
 type MLXStandaloneServerPlan struct {
-	Module        string // "mlx_lm.server", "mlx_vlm.server", or "" when mlx-vlm is missing
+	Module        string
 	ModelType     string
 	NeedsVLM      bool
 	HasVLM        bool
@@ -47,8 +41,6 @@ type MLXStandaloneServerPlan struct {
 	HasVenv       bool
 }
 
-// VenvRootFromExecutable resolves a Python virtual environment root from a
-// python executable path, installation file/dir, or the venv directory itself.
 func VenvRootFromExecutable(path string) string {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
@@ -70,7 +62,6 @@ func VenvRootFromExecutable(path string) string {
 	return ""
 }
 
-// ResolveVenvDir resolves a Python venv root from runtimeRoots or execPath.
 func ResolveVenvDir(execPath string, runtimeRoots ...string) string {
 	for _, root := range runtimeRoots {
 		if dir := VenvRootFromExecutable(root); dir != "" {
@@ -80,8 +71,6 @@ func ResolveVenvDir(execPath string, runtimeRoots ...string) string {
 	return VenvRootFromExecutable(execPath)
 }
 
-// VenvPackageVersion inspects site-packages under venvDir and returns the
-// highest installed version of pkgName (normalizing "-" and "_").
 func VenvPackageVersion(venvDir, pkgName string) string {
 	if strings.TrimSpace(venvDir) == "" || strings.TrimSpace(pkgName) == "" {
 		return ""
@@ -114,7 +103,6 @@ func VenvPackageVersion(venvDir, pkgName string) string {
 	return best
 }
 
-// HasVenvPackage reports whether pkgName is importable or has dist-info in venvDir.
 func HasVenvPackage(venvDir, pkgName string) bool {
 	if VenvPackageVersion(venvDir, pkgName) != "" {
 		return true
@@ -131,12 +119,10 @@ func HasVenvPackage(venvDir, pkgName string) bool {
 	return false
 }
 
-// MLXVLMVersionSatisfied reports whether ver meets MinMLXVLMVersion (0.8.4).
 func MLXVLMVersionSatisfied(ver string) bool {
 	return strings.TrimSpace(ver) != "" && CompareSimpleSemver(ver, MinMLXVLMVersion) >= 0
 }
 
-// CompareSimpleSemver compares numeric dot-separated version segments. Returns -1, 0, or 1.
 func CompareSimpleSemver(a, b string) int {
 	pa, pb := parseNumericVersionParts(a), parseNumericVersionParts(b)
 	for i := 0; i < max(len(pa), len(pb)); i++ {
@@ -157,7 +143,6 @@ func CompareSimpleSemver(a, b string) int {
 	return 0
 }
 
-// ModelNeedsMLXVLMByMeta reports whether a model's metadata indicates mlx-vlm is required.
 func ModelNeedsMLXVLMByMeta(modelID, name, arch string) bool {
 	for _, raw := range []string{arch, modelID, name} {
 		s := strings.ToLower(strings.TrimSpace(raw))
@@ -169,8 +154,6 @@ func ModelNeedsMLXVLMByMeta(modelID, name, arch string) bool {
 	return false
 }
 
-// ReadDirectoryModelType reads model_type (falling back to text_config.model_type)
-// and architectures from <modelDir>/config.json.
 func ReadDirectoryModelType(modelDir string) (modelType string, architectures []string, ok bool) {
 	if strings.TrimSpace(modelDir) == "" {
 		return "", nil, false
@@ -201,8 +184,6 @@ func ReadDirectoryModelType(modelDir string) (modelType string, architectures []
 	return mt, cfg.Architectures, mt != ""
 }
 
-// ModelNeedsTiktoken reports whether a directory model contains tiktoken
-// tokenizer artifacts or custom tokenizer code importing tiktoken.
 func ModelNeedsTiktoken(modelDir string) bool {
 	if strings.TrimSpace(modelDir) == "" {
 		return false
@@ -248,8 +229,6 @@ func fileContainsTiktokenImport(path string) bool {
 	return false
 }
 
-// ResolveMLXStandaloneServer decides whether a standalone mlx-lm service for
-// modelDir should launch mlx_lm.server or mlx_vlm.server.
 func ResolveMLXStandaloneServer(modelDir, execPath string, runtimeRoots ...string) MLXStandaloneServerPlan {
 	plan := MLXStandaloneServerPlan{
 		Module:        "mlx_lm.server",
@@ -320,7 +299,6 @@ func ResolveMLXStandaloneServer(modelDir, execPath string, runtimeRoots ...strin
 	return plan
 }
 
-// MLXArgsUseVLMServer reports whether args invokes Python with "-m mlx_vlm.server".
 func MLXArgsUseVLMServer(args []string) bool {
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "-m" && strings.TrimSpace(args[i+1]) == "mlx_vlm.server" {

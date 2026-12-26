@@ -18,15 +18,15 @@ const (
 )
 
 type LaunchTuning struct {
-	Source               string   `json:"source"`                           // "strata_auto" | "splash_auto" | "llama_cpp_auto" | "mlx_lm_auto" | "vllm_auto" | "inferyard_sweep" | "manual"
-	AnswerClass          string   `json:"answer_class,omitempty"`           // "exact" | "placement" | "nonrepeatable" | "quality"
-	Mode                 string   `json:"mode,omitempty"`                   // "quick" | "thorough"
-	GainPct              *float64 `json:"gain_pct,omitempty"`               // finite in [-100, 10000]
-	BaseTPS              *float64 `json:"base_tps,omitempty"`               // finite in (0, 100000]
-	TunedTPS             *float64 `json:"tuned_tps,omitempty"`              // finite in (0, 100000]
-	ChangedArgs          []string `json:"changed_args,omitempty"`           // up to 16 unique safe flag names
-	ChangedEnv           []string `json:"changed_env,omitempty"`            // up to 8 unique safe env keys
-	ChangedRequestParams []string `json:"changed_request_params,omitempty"` // up to 8 unique safe request param keys
+	Source               string   `json:"source"`
+	AnswerClass          string   `json:"answer_class,omitempty"`
+	Mode                 string   `json:"mode,omitempty"`
+	GainPct              *float64 `json:"gain_pct,omitempty"`
+	BaseTPS              *float64 `json:"base_tps,omitempty"`
+	TunedTPS             *float64 `json:"tuned_tps,omitempty"`
+	ChangedArgs          []string `json:"changed_args,omitempty"`
+	ChangedEnv           []string `json:"changed_env,omitempty"`
+	ChangedRequestParams []string `json:"changed_request_params,omitempty"`
 }
 
 type LaunchConfig struct {
@@ -116,7 +116,6 @@ func sanitizeBinaryToken(tok string) string {
 	if trimmed == "" {
 		return ""
 	}
-	// Handle both POSIX and Windows paths regardless of host OS.
 	normalized := strings.ReplaceAll(trimmed, `\`, "/")
 	base := path.Base(normalized)
 	if base == "." || base == "/" || base == "" {
@@ -125,7 +124,6 @@ func sanitizeBinaryToken(tok string) string {
 	return base
 }
 
-// SanitizeLaunchCommand produces a shareable, credential-free and path-redacted command template.
 func SanitizeLaunchCommand(argv []string) []string {
 	safe := preparation.DisplayCommand(argv)
 	if len(safe) == 0 {
@@ -295,7 +293,6 @@ func stripDriverSubcommandPrefix(family string, args []string) []string {
 		return args
 	}
 	out := args
-	// Strip Python module launch prefixes declared by driver DetectionSpec.
 	if len(out) >= 2 && out[0] == "-m" {
 		if isDriverPythonEntrypointModule(strings.ToLower(strings.TrimSpace(out[1]))) {
 			out = out[2:]
@@ -309,18 +306,14 @@ func stripDriverSubcommandPrefix(family string, args []string) []string {
 	return out
 }
 
-// BuildLaunchConfigFromStartupArgs extracts structured launch parameters from frozen startup_args / command.
 func BuildLaunchConfigFromStartupArgs(engineName string, command, startupArgs []string, ctxSize *int64) *LaunchConfig {
 	return BuildLaunchConfigFromRunEngine(engineName, command, startupArgs, "", ctxSize)
 }
 
-// BuildLaunchConfigFromRunEngine extracts structured launch parameters including runtime-config artifacts.
 func BuildLaunchConfigFromRunEngine(engineName string, command, startupArgs []string, runtimeConfigPath string, ctxSize *int64) *LaunchConfig {
 	return BuildLaunchConfigFromRunEngineWithTuning(engineName, command, startupArgs, runtimeConfigPath, ctxSize, nil)
 }
 
-// BuildLaunchConfigFromRunEngineWithTuning extracts structured launch parameters including
-// runtime-config artifacts or CLI-flag engine.tuning provenance metadata.
 func BuildLaunchConfigFromRunEngineWithTuning(engineName string, command, startupArgs []string, runtimeConfigPath string, ctxSize *int64, engineTuning map[string]any) *LaunchConfig {
 	if caps, ok := engine.CapabilitiesOf(engineName); ok && caps.RequiresRuntimeConfig {
 		return buildRuntimeConfigLaunchConfig(engineName, command, startupArgs, runtimeConfigPath, ctxSize)

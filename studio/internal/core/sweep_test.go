@@ -90,7 +90,6 @@ func TestSweepPlanExclusionsComboAndRanking(t *testing.T) {
 		t.Fatalf("expected ubatch>batch excluded, got %+v", items)
 	}
 
-	// KV cache quantization without flash-attn on llama-cpp must be excluded.
 	kvItems, apiErr := BuildSweepItems("llama-cpp", base, []SweepAxis{
 		{Field: RunParamFlashAttn, Values: []string{"off", "on"}},
 		{Field: RunParamKVCacheType, Values: []string{"q8_0"}},
@@ -99,7 +98,6 @@ func TestSweepPlanExclusionsComboAndRanking(t *testing.T) {
 		t.Fatalf("expected KV without flash-attn excluded, got %+v err=%+v", kvItems, apiErr)
 	}
 
-	// Combo planning & finishing.
 	engines := []EngineAsset{{Name: "llama-cpp", Family: "llama-cpp"}}
 	models := []ModelAsset{{Name: "qwen.gguf", Format: "gguf", Available: true}}
 	plan := BuildSweepCombos(SweepComboRequest{Engines: []string{"llama-cpp"}, Models: []string{"qwen.gguf"}, ContextSize: 8192, PromoteK: 1}, engines, models)
@@ -107,7 +105,6 @@ func TestSweepPlanExclusionsComboAndRanking(t *testing.T) {
 		t.Fatalf("FinishSweepComboPlan: %+v err=%+v", plan, apiErr)
 	}
 
-	// Ranking & EffectiveRecommendation: lossless winner above floor beats faster lossy or below-floor item.
 	scored := []SweepItem{
 		{SweepPlanItem: SweepPlanItem{Index: 0, Status: SweepItemDone}, Metrics: &ReportCompareMetrics{QualityComplete: ptr(true), Rate: ptr(0.95), Passed: ptr(int64(95)), Valid: ptr(int64(100)), DecodeTokensPerSecond: ptr(5.0), PeakMemoryBytes: ptr(4e9)}},
 		{SweepPlanItem: SweepPlanItem{Index: 1, Status: SweepItemDone}, Lossy: true, Metrics: &ReportCompareMetrics{QualityComplete: ptr(true), Rate: ptr(0.95), Passed: ptr(int64(95)), Valid: ptr(int64(100)), DecodeTokensPerSecond: ptr(60.0), PeakMemoryBytes: ptr(4e9)}},
@@ -128,7 +125,6 @@ func TestSweepStoreSQLiteFallbackAndRunnerSmokeGate(t *testing.T) {
 	ws := initTestWorkspace(t)
 	s := newTestService(t, ws)
 
-	// Save a sweep record in SQLite and a legacy record only on disk; ListSweepsStatus must see both.
 	baseReq := StandaloneStartRequest{Model: "m.gguf", Engine: "llama-cpp", ContextSize: 4096}
 	hw := SweepHardware{Hardware: json.RawMessage(`{"cpu":"test"}`)}
 	rec1 := &SweepRecord{
@@ -158,7 +154,6 @@ func TestSweepStoreSQLiteFallbackAndRunnerSmokeGate(t *testing.T) {
 		t.Fatalf("ListSweepsStatus mismatch: %+v err=%+v", list, apiErr)
 	}
 
-	// Execute one sweep item through runSweepItem with smoke gate blocking low smoke pass rate.
 	tgt := &fakeSweepTarget{online: true, smokePassRate: 0.2, runPassRate: 0.9, decodeTPS: 45}
 	smokeRec := &SweepRecord{
 		SchemaVersion: sweepSchemaVersion, ID: "sweep-smoke-1", NodeID: LocalNodeID, State: SweepStateRunning,
@@ -179,7 +174,6 @@ func TestSweepStoreSQLiteFallbackAndRunnerSmokeGate(t *testing.T) {
 		t.Fatalf("expected smoke_blocked and service stopped, got out=%+v item=%+v stopped=%v", out, smokeRec.Items[0], tgt.stopped)
 	}
 
-	// With passing smoke rate, item completes with metrics.
 	tgt2 := &fakeSweepTarget{online: true, smokePassRate: 0.95, runPassRate: 0.92, decodeTPS: 50}
 	okRec := &SweepRecord{
 		SchemaVersion: sweepSchemaVersion, ID: "sweep-ok-1", NodeID: LocalNodeID, State: SweepStateRunning,
@@ -238,7 +232,6 @@ func TestSplashSweepExpandedAxesValidationAndBuild(t *testing.T) {
 		}
 	}
 
-	// Base preset carrying --disable-ane must cleanly strip it for the "off" variant and keep it for "on".
 	base := StandaloneStartRequest{
 		Model:       "Qwen3-8B.gguf",
 		Engine:      "Splash · 1.9.1",

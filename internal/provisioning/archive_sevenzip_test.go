@@ -13,13 +13,8 @@ import (
 )
 
 const (
-	// Valid 7z containing:
-	//   ninfer-windows-x64/ninfer-serve.exe
-	//   ninfer-windows-x64/BUILD-INFO.json ({"version":"2026-12-24.4","cuda":"12.9"})
-	//   ninfer-windows-x64/backends/cuda12/ninfer-runtime.dll
 	testValidNInferSevenZipB64 = "N3q8ryccAATl46cACQEAAAAAAAAWAAAAAAAAAN0OkngBAEBNWi1GQUtFLU5JTkZFUnsidmVyc2lvbiI6IjIwMjYtMTItMjQuNCIsImN1ZGEiOiIxMi45In1ETEwtUEFZTE9BRADgAV8AvF0AAIEzB64P0jOAPUC7lGQcfutiY/a5l5Iq2joRdzMw0MU1WUuG6nZDtMHsEjN6DtOLC71HWpwNnxDxRTVi7sotSJZP1b1W95BIUs1tKbTS0viL3ug1XBs3dVGFHRIeNIxIuZEEtQysCMpYZPUFLvQkHendIybFU0/L4KVH8QJClIsKxHjT8YB9KlxfWXrVtfMUZ3BPl8u+/XK5kVdro01GV32VYdDMI1ai8guGtj0U04wH+lkw8mzAcdQAAAAAFwZFAQmAxAAHCwEAASEhARgMgWAAAA=="
-	// 7z containing ninfer-serve.exe plus reserved engine-prepare.json.
-	testReservedSevenZipB64 = "N3q8ryccAASTvd8xkwAAAAAAAAAWAAAAAAAAAJzkOlIBAAhNWi1GQUtFe30A4ACiAH5dAACBMweuD86xsaEJCpAPXnG54Cm1ZB28oOI/wxj5f8WOmS+QzParXwrCaNJJG1rP2GZbKLmG7BBwUpp/XfS0wuI4a2n2+fhYNViSqtQD7zYrjhpKP1MEmgOkkW+nBzCUBUf10sMq5kWvICyMyxeOammRvOoZgsIgov1kVHCaAAAXBg0BCYCGAAcLAQABISEBGAyAowAA"
+	testReservedSevenZipB64    = "N3q8ryccAASTvd8xkwAAAAAAAAAWAAAAAAAAAJzkOlIBAAhNWi1GQUtFe30A4ACiAH5dAACBMweuD86xsaEJCpAPXnG54Cm1ZB28oOI/wxj5f8WOmS+QzParXwrCaNJJG1rP2GZbKLmG7BBwUpp/XfS0wuI4a2n2+fhYNViSqtQD7zYrjhpKP1MEmgOkkW+nBzCUBUf10sMq5kWvICyMyxeOammRvOoZgsIgov1kVHCaAAAXBg0BCYCGAAcLAQABISEBGAyAowAA"
 )
 
 func decodeTest7z(t *testing.T, b64 string) []byte {

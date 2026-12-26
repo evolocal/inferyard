@@ -19,7 +19,6 @@ func TestDeepLinkLaunchPrefillsSearchAndHandoffsWhenModelArrives(t *testing.T) {
 		},
 	}
 
-	// 1. Model missing: navigates to Models -> Downloadable, fills catalogQuery, and stores pending recipe.
 	s.handleLaunchDeepLink("inferyard://launch?artifact_id=model-qwen3-0.6b-q8&title=Qwen3-0.6B&engine=llama-cpp&context_size=16384&gpu_layers=99&arg=-fa&arg=on")
 	if s.selected != "models" || s.modelsTab != modelsTabDownloadable {
 		t.Fatalf("expected models downloadable tab, got page=%q tab=%d", s.selected, s.modelsTab)
@@ -31,13 +30,11 @@ func TestDeepLinkLaunchPrefillsSearchAndHandoffsWhenModelArrives(t *testing.T) {
 		t.Fatalf("expected pendingLaunchRecipe to be saved, got %+v", s.community.pendingLaunchRecipe)
 	}
 
-	// 2. Installing a different format/quant (MLX 4-bit) must NOT falsely trigger the pending GGUF Q8 recipe.
 	s.registry.Models = []core.ModelAsset{{Name: "Qwen3-0.6B-4bit", Format: "directory", Path: "/models/Qwen3-0.6B-4bit"}}
 	if s.consumePendingDeepLinkRecipeIfReady() {
 		t.Fatal("expected unrelated MLX 4-bit directory model NOT to satisfy GGUF Q8 catalog artifact")
 	}
 
-	// 3. Once the matching catalog GGUF Q8 model is installed, consuming pending recipe opens Services params drawer with exact args.
 	s.registry.Models = append(s.registry.Models, core.ModelAsset{Name: "Qwen3-0.6B-Q8_0.gguf", Format: "gguf", Path: "/models/Qwen3-0.6B-Q8_0.gguf"})
 	if !s.consumePendingDeepLinkRecipeIfReady() {
 		t.Fatal("expected pending recipe to be consumed after model installation")
@@ -79,7 +76,6 @@ func TestDeepLinkLaunchStrataOverlayAndDrawerClear(t *testing.T) {
 		t.Fatalf("expected Strata engine flags moved into StrataTuning rather than extraArgsText, got %q", s.serviceParams.extraArgsText)
 	}
 
-	// Render Service Params Drawer: shows Strata Auto-Tune badge, changed chips, and Clear Tuning removes overlay.
 	tt := t3Render(t, func() { s.serviceParamsDrawer() }, 1200, 1200)
 	requireTexts(t, tt, tr("services.params.strata_tuning.title"), tr("sweep.strata.answer.placement"), "--kv-grow", "--prefill=8192", "STRATA_CUDA_GRAPHS=1", "draft_len=4")
 	click(t, tt, tr("services.params.strata_tuning.clear"))
@@ -87,7 +83,6 @@ func TestDeepLinkLaunchStrataOverlayAndDrawerClear(t *testing.T) {
 		t.Fatalf("expected Clear Tuning to clear serviceParams.strataTuning, got %+v", s.serviceParams.strataTuning)
 	}
 
-	// Plain Strata deep link without tune_source preserves args without forging strata_auto provenance.
 	s.handleLaunchDeepLink("inferyard://launch?artifact_id=qwen4-35b-a3b-strata&engine=strata&context_size=32768&arg=--prefill&arg=4096")
 	plain := s.serviceParams.strataTuning
 	if plain == nil || plain.Source != "" || plain.Args["--prefill"] != int64(4096) {

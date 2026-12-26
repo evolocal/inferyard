@@ -115,7 +115,6 @@ func extractSevenZipInto(ctx context.Context, archivePath string, root *os.Root,
 			return err
 		}
 	}
-	// Extract in archive order and close each file reader before opening the next so solid 7z streams stay linear.
 	for _, item := range entries {
 		if err := proctree.ContextErr(ctx); err != nil {
 			return err

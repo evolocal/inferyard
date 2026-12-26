@@ -286,12 +286,12 @@ func TestLoopingIconStopsWhenFrameStepsPastCycleBoundary(t *testing.T) {
 	tt.MoveTo(ui.Point{X: 20, Y: 20})
 	tt.Advance(500 * time.Millisecond)
 	tt.MoveTo(ui.Point{X: 78, Y: 78})
-	tt.Advance(200 * time.Millisecond) // ~716ms: still inside first 900ms cycle
+	tt.Advance(200 * time.Millisecond)
 	if diffPixels(restImg, tt.Image()) == 0 {
 		t.Fatal("expected Globe to still animate inside first 900ms cycle")
 	}
 
-	tt.Advance(220 * time.Millisecond) // ~936ms: stepped past locked 900ms boundary
+	tt.Advance(220 * time.Millisecond)
 	settled1 := cloneRGBA(tt.Image())
 	if d := diffPixels(restImg, settled1); d != 0 {
 		t.Fatalf("expected Globe to stop on first frame past 900ms boundary, got %d differing pixels", d)

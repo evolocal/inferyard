@@ -26,13 +26,6 @@ type observedWorkerState struct {
 
 var workerTreeRetryCodes = stringSet("local_engine_worker_tree_changed", "service_process_unavailable", "service_identity_unreadable", "service_process_identity_changed")
 
-// ObserveWorkerTree observes the persistent descendant tree of rootPID.
-//
-// A service may spawn short-lived children at any time (for example a telemetry
-// helper built with fork+exec, which briefly looks like a clone of the root
-// process before it execs) and inspecting a child that is exiting can fail with
-// a transient permission error. Such children are never part of a bound service,
-// so only a tree that is identical across workerTreeSettleWindow is accepted.
 func ObserveWorkerTree(rootPID int) ([]map[string]any, error) {
 	return observeWorkerTreeWith(rootPID, observeWorkerTreeOnce, time.Sleep, ProcessStartTicks)
 }

@@ -43,13 +43,10 @@ const (
 	cliMaxConfigJSONBytes = 4 * 1024 * 1024
 )
 
-// CLITuneProbeResult holds throughput and peak memory readings from one probe invocation.
 type CLITuneProbeResult = SplashProbeResult
 
-// CLITuneProbeFunc measures a CLI-flag inference server with the given candidate flag overrides.
 type CLITuneProbeFunc func(ctx context.Context, req CLITuneRequest, armName string, armArgs map[string]any, pairs int) (CLITuneProbeResult, error)
 
-// CLITuneRequest configures planning and execution of CLI-flag auto-tuning across engines.
 type CLITuneRequest struct {
 	Family        string
 	Executable    string
@@ -57,12 +54,12 @@ type CLITuneRequest struct {
 	ModelPath     string
 	ServedModel   string
 	ContextSize   int
-	Backend       string // e.g. "metal", "cuda", "cpu" (optional; auto-inferred if empty)
-	System        string // e.g. "Darwin", "Linux", "Windows" (optional; defaults to host)
-	StateDir      string // optional state dir for formal mlx_server.py materialization
+	Backend       string
+	System        string
+	StateDir      string
 	BaseExtraArgs []string
 	Options       AutoTuneOptions
-	FactsOverride any // optional engine-specific facts struct pointer for tests
+	FactsOverride any
 	ProbeFn       CLITuneProbeFunc
 }
 
@@ -100,7 +97,6 @@ var (
 	hostTotalRAMOnce sync.Once
 	cachedTotalRAM   int64
 
-	// Test-injectable host hardware probes.
 	detectHostTotalRAM   = defaultDetectHostTotalRAM
 	detectHostNumCPU     = runtime.NumCPU
 	detectHostNvidiaVRAM = defaultDetectHostNvidiaVRAM
@@ -125,7 +121,6 @@ func lookupCLITuneStrategy(family string) (string, cliTuneStrategy, bool) {
 	return fam, nil, false
 }
 
-// PlanCLITune builds a model-aware and goal-aware CLI auto-tune plan without booting the engine.
 func PlanCLITune(ctx context.Context, req CLITuneRequest) (AutoTunePlan, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return AutoTunePlan{}, ctx.Err()
@@ -142,7 +137,6 @@ func PlanCLITune(ctx context.Context, req CLITuneRequest) (AutoTunePlan, error) 
 	return plan, err
 }
 
-// SanitizeCLITuneOverlay validates a CLI auto-tune overlay using the engine's registered strategy.
 func SanitizeCLITuneOverlay(family string, in AutoTuneOverlay) (AutoTuneOverlay, error) {
 	_, strat, ok := lookupCLITuneStrategy(family)
 	if !ok {
@@ -162,8 +156,6 @@ type cliEvaluatedArm struct {
 	improvedSpeed bool
 }
 
-// RunCLITune executes CLI auto-tuning against the resolved engine strategy (or req.ProbeFn in tests),
-// streaming AutoTuneProgress updates and returning a sanitized AutoTuneResult.
 func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTuneProgress)) (AutoTuneResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -221,7 +213,7 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 	adaptive, isAdaptive := asAdaptiveTuneStrategy(strat)
 	totalSteps := 1 + len(plannedArms)
 	if mode == "thorough" && (len(plannedArms) > 0 || isAdaptive) {
-		totalSteps++ // ABBA confirmation
+		totalSteps++
 	}
 	completedSteps := 0
 	var baseTokSVal *float64
@@ -261,7 +253,6 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 		onProgress(prog)
 	}
 
-	// Step 1: Baseline measurement.
 	emit("baseline", "baseline", "measuring baseline performance")
 	baseRes, baseErr := probe(ctx, req, "baseline", nil, pairsPerProbe)
 	if ctx.Err() != nil {
@@ -285,7 +276,6 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 	bestGainVal = &zeroGain
 	emit("baseline", "baseline", fmt.Sprintf("baseline %.2f tok/s", baseRes.DecodeTokS))
 
-	// Step 2: Evaluate each candidate arm (plus optional adaptive iterations).
 	var evaluated []cliEvaluatedArm
 	armErrors := map[string]string{}
 	armsAttempted := 0
@@ -426,7 +416,6 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 
 	winner, hasWinner := selectBestCLIArm(evaluated, roomGoal)
 
-	// Thorough mode: test combination of >=2 non-conflicting winning arms if novel.
 	var comboTested bool
 	if mode == "thorough" && hasWinner && !budgetExhausted && (budgetDeadline.IsZero() || time.Now().Before(budgetDeadline)) {
 		comboArgs, comboClass, comboCount := buildCLICombination(evaluated, roomGoal)
@@ -478,7 +467,6 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 		rawSummary["base_peak_memory_mib"] = baseRes.PeakMemoryMiB
 	}
 
-	// No candidate beat baseline threshold -> return no_gain.
 	if !hasWinner {
 		baseDecode := baseRes.DecodeTokS
 		zero := 0.0
@@ -506,7 +494,6 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 		}, nil
 	}
 
-	// Final metrics (initially from single-pass winner; refined by ABBA in thorough mode).
 	finalBaseDecode := baseRes.DecodeTokS
 	finalChosenDecode := winner.res.DecodeTokS
 	finalGainPct := winner.scoreGainPct
@@ -517,7 +504,6 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 		cliPrimarySamples(baseRes, winner.res, use),
 	)
 
-	// Thorough mode: paired ABBA confirmation (base, winner, winner, base) using EvaluateABBA.
 	if mode == "thorough" {
 		if budgetExhausted || (!budgetDeadline.IsZero() && !time.Now().Before(budgetDeadline)) {
 			rawSummary["budget_exhausted"] = true
@@ -979,7 +965,6 @@ func runCLIABBA(
 	abbaRes ABBAResult,
 	err error,
 ) {
-	// Sequence: A (base1) -> B (cand1) -> B (cand2) -> A (base2)
 	b1, err := probe(ctx, req, "abba_base_1", nil, pairsPerProbe)
 	if err != nil {
 		return false, 0, 0, 0, 0, 0, 0, 0, ABBAResult{}, err
@@ -1070,8 +1055,6 @@ func maxPositiveFloat(a, b float64) float64 {
 	return a
 }
 
-// ---------- Shared Server Launch, Readiness, HTTP/SSE Probe, and Memory Helpers ----------
-
 type cliServerProbeSpec struct {
 	EngineLabel         string
 	Executable          string
@@ -1151,7 +1134,6 @@ func runStandardServerProbe(ctx context.Context, spec cliServerProbeSpec) (CLITu
 		}
 	}
 
-	// Warmup request (max_tokens: 16).
 	if _, _, err := sendOpenAIProbeRequest(ctx, httpClient, baseURL, openAIProbeOptions{
 		Model:               chatModel,
 		Prompt:              "Reply with one word: ready.",
@@ -1340,7 +1322,6 @@ func sendOpenAIProbeRequest(ctx context.Context, client *http.Client, baseURL st
 	stream := opts.Stream || opts.StrictFormalMLXBody
 	var payload map[string]any
 	if opts.StrictFormalMLXBody {
-		// Formal mlx_server.py enforces an exact 6-key request schema (no seed, no cache_prompt).
 		payload = map[string]any{
 			"model":          opts.Model,
 			"messages":       []map[string]string{{"role": "user", "content": opts.Prompt}},
@@ -1589,8 +1570,6 @@ func buildCLIProbePrompt(use string, ctxSize, sampleIdx int) string {
 	)
 }
 
-// ---------- Process-Tree Memory Sampling ----------
-
 func discoverProcessTreePIDs(rootPID int) []int {
 	if rootPID <= 0 {
 		return nil
@@ -1708,8 +1687,6 @@ func sampleUnixPSRSSBytes(ctx context.Context, pids []int) (int64, bool) {
 	return totalKB * 1024, true
 }
 
-// ---------- Host Hardware & Filesystem Helpers ----------
-
 func defaultHostSystem() string {
 	switch runtime.GOOS {
 	case "darwin":
@@ -1817,7 +1794,6 @@ func platformErrorReason(displayName string, err error) (string, string) {
 	return "platform_unsupported", redaction.RedactSensitiveText(err.Error())
 }
 
-// statSumFileSizes sums regular file sizes using os.Stat (always following symlinks).
 func statSumFileSizes(paths []string) int64 {
 	var total int64
 	for _, p := range paths {
@@ -2023,8 +1999,6 @@ func hasRecurrentArchMarker(arch, modelName, modelPath string) bool {
 	return false
 }
 
-// ---------- CLI Flag Merging & Overlay Helpers ----------
-
 func hasAnyArgFlag(args []string, flags ...string) bool {
 	for _, tok := range args {
 		t := strings.TrimSpace(tok)
@@ -2085,8 +2059,6 @@ func stripFlagAliases(args []string, flags []string, boolFlags map[string]bool) 
 	return out
 }
 
-// mergeCLIFlags merges baseLaunchArgs with optional user extraArgs and candidate armArgs,
-// deduplicating overridden flags (including short/long aliases) so each logical flag appears once.
 func mergeCLIFlags(baseLaunchArgs, extraArgs []string, armArgs map[string]any, boolFlags map[string]bool, aliasGroups [][]string) []string {
 	out := slices.Clone(baseLaunchArgs)
 	applyPair := func(flag, val string, hasVal bool) {

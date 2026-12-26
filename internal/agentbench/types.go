@@ -45,7 +45,6 @@ const (
 	maxWallTimeS  = 604_800.0
 )
 
-// TierSpec defines context-window targets and compaction limits for a benchmark tier.
 type TierSpec struct {
 	ContextTier      int64  `json:"context_tier"`
 	Label            string `json:"label"`
@@ -82,14 +81,12 @@ var supportedTiers = []TierSpec{
 	},
 }
 
-// SupportedTiers returns a copy of all formally supported context tiers.
 func SupportedTiers() []TierSpec {
 	out := make([]TierSpec, len(supportedTiers))
 	copy(out, supportedTiers)
 	return out
 }
 
-// LookupTierSpec resolves a formal benchmark TierSpec by context window size.
 func LookupTierSpec(contextTier int64) (TierSpec, bool) {
 	for _, spec := range supportedTiers {
 		if spec.ContextTier == contextTier {
@@ -99,13 +96,11 @@ func LookupTierSpec(contextTier int64) (TierSpec, bool) {
 	return TierSpec{}, false
 }
 
-// ValidContextTier reports whether contextTier is one of the formal supported tiers.
 func ValidContextTier(contextTier int64) bool {
 	_, ok := LookupTierSpec(contextTier)
 	return ok
 }
 
-// DriverInfo describes a detected local agent CLI driver.
 type DriverInfo struct {
 	ID                string  `json:"id"`
 	DisplayName       string  `json:"display_name"`
@@ -118,7 +113,6 @@ type DriverInfo struct {
 	DetectError       string  `json:"detect_error,omitempty"`
 }
 
-// DriverRunRequest passes isolated execution parameters to an agent CLI driver.
 type DriverRunRequest struct {
 	WorkspaceDir     string
 	RunDir           string
@@ -134,7 +128,6 @@ type DriverRunRequest struct {
 	Timeout          time.Duration
 }
 
-// DriverRunOutcome reports process exit details and generated evidence artifact filenames.
 type DriverRunOutcome struct {
 	ExitCode          int
 	TimedOut          bool
@@ -147,7 +140,6 @@ type DriverRunOutcome struct {
 	ErrorMessage      string
 }
 
-// ProgressEvent conveys live stage transitions and observed proxy turns to callers.
 type ProgressEvent struct {
 	Kind      string            `json:"kind"`
 	Stage     string            `json:"stage"`
@@ -156,7 +148,6 @@ type ProgressEvent struct {
 	Timestamp string            `json:"timestamp"`
 }
 
-// RunOptions configures a complete end-to-end Agent Interaction benchmark run.
 type RunOptions struct {
 	RunID                     string
 	RunDir                    string
@@ -176,12 +167,9 @@ type RunOptions struct {
 	Timeout                   time.Duration
 	HTTPClient                *http.Client
 	OnProgress                func(ProgressEvent)
-	// TargetStartOverrideTokens overrides prompt sizing for fast tests only.
-	// Formal runs leave this at 0 so the tier's TargetStart is enforced.
 	TargetStartOverrideTokens int64
 }
 
-// CalibrationResult records how prompt sizing was calibrated against the target model tokenizer.
 type CalibrationResult struct {
 	Source                  string  `json:"source"`
 	SampleBytes             int     `json:"sample_bytes"`
@@ -191,14 +179,12 @@ type CalibrationResult struct {
 	SeedPromptBytes         int     `json:"seed_prompt_bytes"`
 }
 
-// AssertionResult holds the outcome of one deterministic workspace assertion.
 type AssertionResult struct {
 	ID      string `json:"id"`
 	Passed  bool   `json:"passed"`
 	Message string `json:"message"`
 }
 
-// VerificationResult holds all deterministic workspace verification results.
 type VerificationResult struct {
 	Passed      bool              `json:"passed"`
 	PassedCount int               `json:"passed_count"`
@@ -209,7 +195,6 @@ type VerificationResult struct {
 	DiffBytes   int64             `json:"diff_bytes"`
 }
 
-// DecodeCurvePoint summarizes decode throughput and warm TTFT for one context-depth bucket.
 type DecodeCurvePoint struct {
 	Bucket           string   `json:"bucket"`
 	MinTokens        int64    `json:"min_tokens"`
@@ -219,7 +204,6 @@ type DecodeCurvePoint struct {
 	WarmTTFTMedianMS *float64 `json:"warm_ttft_median_ms"`
 }
 
-// CommunityAgentMetrics matches website-2's locked AgentMetricsRecord contract field-for-field.
 type CommunityAgentMetrics struct {
 	AgentID                   string             `json:"agent_id"`
 	AgentVersion              string             `json:"agent_version"`
@@ -318,7 +302,6 @@ type ResultError struct {
 	SourcePath *string `json:"source_path"`
 }
 
-// Result is the canonical offline projection matching schemas/agent_interaction_result.schema.json.
 type Result struct {
 	SchemaVersion  int                    `json:"schema_version"`
 	Kind           string                 `json:"kind"`
@@ -373,7 +356,6 @@ type readableResultWire struct {
 	Execution      *ExecutionSummary      `json:"execution"`
 }
 
-// MarshalJSON strictly emits only fields permitted by the matching schema oneOf branch.
 func (r Result) MarshalJSON() ([]byte, error) {
 	if r.ReadState == ReadStateError {
 		errObj := r.Error
@@ -411,7 +393,6 @@ func (r Result) MarshalJSON() ([]byte, error) {
 	})
 }
 
-// ToCommunityMetrics returns a deep copy of the locked website-2 AgentMetricsRecord payload.
 func (r *Result) ToCommunityMetrics() *CommunityAgentMetrics {
 	if r == nil || r.ReadState != ReadStateReadable || r.Metrics == nil {
 		return nil

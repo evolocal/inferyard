@@ -29,14 +29,12 @@ func TestNodesHeadlessPairingTunnelsLogsCompareAndConfig(t *testing.T) {
 	overlayClickSettle(t, tt, tr("nodes.pairing.copy"))
 	t2Assert(t, s.nodes.copiedCommand == "inferyardd node join 839-204" && tt.Clipboard() == "inferyardd node join 839-204", "CLI copy mismatch")
 
-	// Install script mode & OS toggle: real segment click (not direct field mutation).
 	overlayClickSettle(t, tt, tr("nodes.pairing.mode_install"))
 	t2Assert(t, s.nodes.pairMode == 1, "expected mode_install click to set pairMode=1, got %d", s.nodes.pairMode)
 	requireTexts(t, tt, cands[0].UnixCommand, tr("common.lan")+" · 192.168.1.25")
 	overlayClickSettle(t, tt, "Windows")
 	t2Assert(t, s.nodes.pairOS == 1 && tt.HasText(cands[0].WindowsCommand), "Windows script toggle failed")
 
-	// Pairing approve with custom display name.
 	var gotDec remote.PairingDecision
 	s.nodes.decidePairingFn = func(d remote.PairingDecision) (core.NodeRecord, *core.ApiError) {
 		gotDec = d
@@ -48,7 +46,6 @@ func TestNodesHeadlessPairingTunnelsLogsCompareAndConfig(t *testing.T) {
 	overlayClickSettle(t, tt, tr("nodes.pairing.approve"))
 	t2Assert(t, gotDec.Option == remote.PairingApprove && gotDec.DisplayName == "Custom-4090" && s.nodes.activeID == testWinNodeID && !s.nodes.addOpen, "pairing approve mismatch: %+v", gotDec)
 
-	// Remote services, tunnels, remote logs drawer, and close tunnel.
 	s.selected = "services"
 	s.nodes.tunnels = []remote.TunnelInfo{
 		{TunnelID: "tunnel-win", NodeID: testWinNodeID, NodeName: "Win-RTX4090", ServiceID: "qwen-win", ModelName: "Qwen3-32B-Q4_K_M", LocalPort: 18001, LocalURL: "http://127.0.0.1:18001/v1", RemotePort: 48857},
@@ -75,7 +72,6 @@ func TestNodesHeadlessPairingTunnelsLogsCompareAndConfig(t *testing.T) {
 	s.closeTunnel("tunnel-cloud")
 	drainNodeUpdates(t, updates, "close tunnel", func() bool { return !s.busy && len(s.nodes.tunnels) == 1 })
 
-	// Cross-machine report comparison & back navigation.
 	s.selected, s.nodes.compareOpen = "reports", true
 	qual := core.ReportCompareMetrics{Passed: ptr(int64(104)), Valid: ptr(int64(120)), Rate: ptr(104.0 / 120.0)}
 	s.nodes.comparison = &core.ReportComparison{
@@ -94,7 +90,6 @@ func TestNodesHeadlessPairingTunnelsLogsCompareAndConfig(t *testing.T) {
 	overlayClickSettle(t, tt, tr("reports.detail.back"))
 	t2Assert(t, !s.nodes.compareOpen, "back should close compare")
 
-	// Node config drawer rename offline node.
 	s.selected = "overview"
 	s.openNodeConfig(testCloudNodeID)
 	s.nodes.configNameDraft = "Cloud-A100-Renamed"
@@ -138,7 +133,6 @@ func TestNodesHeadlessSwitcherMgmtAndConfigBlur(t *testing.T) {
 		requireNoRole(t, tt, ui.RoleButton, tr("reports.detail.profile.machine"))
 		requireTexts(t, tt, tr("models.catalog.spot.primary_badge"), "Qwen3-14B-Q4_K_M.gguf")
 
-		// Remote Models page: lands on Installed when models exist, spotlight fits budget on Recommended, plus add extra remote model dir.
 		overlayClickSettle(t, tt, tr("nav.models"))
 		t2Assert(t, s.modelsTab == modelsTabInstalled, "remote models defaults to Installed when models exist")
 		requireTexts(t, tt, "Qwen3-14B-Q4_K_M")
@@ -157,7 +151,6 @@ func TestNodesHeadlessSwitcherMgmtAndConfigBlur(t *testing.T) {
 		tt.Frame()
 		requireTexts(t, tt, `E:\LLM-Models`)
 
-		// Switcher popover: 3/4 online, no local remove button, rename H100, probe online -> 4/4.
 		overlayClickSettle(t, tt, tr("nodes.switcher.list_aria"))
 		t2Assert(t, s.nodes.switcherOpen && tt.HasText(trf("nodes.popover.summary", "online", 3, "total", 4)), "expected 3/4 online popover")
 		requireRole(t, tt, ui.RoleButton, tr("nodes.switcher.add"))
@@ -183,7 +176,6 @@ func TestNodesHeadlessSwitcherMgmtAndConfigBlur(t *testing.T) {
 		tt.Frame()
 		requireTexts(t, tt, trf("nodes.popover.summary", "online", 4, "total", 4))
 
-		// Remove active Win-RTX4090 -> clears tunnels & falls back to local; rename local machine.
 		overlayClickSettle(t, tt, tr("nodes.action.remove")+" · Win-RTX4090")
 		requireTexts(t, tt, trf("nodes.remove.impact_tunnels", "count", 1))
 		click(t, tt, tr("nodes.remove.confirm"))
@@ -257,7 +249,6 @@ func TestNodesHeadlessRemoteDownloadRetryAndUnifiedActions(t *testing.T) {
 	}}}
 	updates := t2BindRefresh(s, nil)
 
-	// 1. Remote download fail -> retry with Resume=true -> cancel.
 	req, ok := remoteCustomModelRequest("https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q8_0.gguf", core.DownloadSourceModelScope)
 	t2Assert(t, ok && req.Source == core.DownloadSourceHuggingFace, "source did not follow URL: %+v", req)
 	req.TotalBytes = 3 << 30
@@ -293,7 +284,6 @@ func TestNodesHeadlessRemoteDownloadRetryAndUnifiedActions(t *testing.T) {
 	drainNodeUpdates(t, updates, "cancelled dl", func() bool { return !s.busy && cancelledID == activeDL.TaskID })
 	t2Assert(t, s.activeNode().Downloads[1].State == "cancelled" && !remoteModelInstalled(nodeAssetScan(s.activeNode()), req.Title), "cancel mismatch")
 
-	// 2. Remote engine update replaces b8500 with b9000.
 	var upgraded string
 	s.nodes.updateEngineFn = func(_ context.Context, nodeID, engName string) (core.RemoteDownloadTask, *core.ApiError) {
 		snap := testNodeAssetsJSON(`D:\InferYard\workspace\models`,
@@ -316,7 +306,6 @@ func TestNodesHeadlessRemoteDownloadRetryAndUnifiedActions(t *testing.T) {
 	requireNoRole(t, tt, ui.RoleButton, trf("models.engine.action.update_label", "name", "llama-cpp · b8500-cuda"))
 	t2Assert(t, countText(tt, "llama-cpp · b8500-cuda") == 0, "b8500 row still present")
 
-	// 3. Remote service start, remote benchmark start -> detailView, remote Agent Interaction -> 6 primary turns.
 	s.nodes.startTargetServiceFn = func(_ context.Context, _ string, r core.StandaloneStartRequest) (core.EngineState, *core.ApiError) {
 		st := core.EngineState{ServiceID: "svc-rem-2", State: "running", ModelName: r.Model, EngineName: r.Engine, Port: 48858}
 		s.updateViewIfActive(func() { s.nodes.snapshots[1].Services = append(s.nodes.snapshots[1].Services, st) })
@@ -523,7 +512,6 @@ func TestAddNodeDialogSegmentClickPressGuardAndLocalUpdate(t *testing.T) {
 	advanceFrames(40)
 	t2Assert(t, !design.MotionInstant() && tt.HasText(cands[0].CLICommand), "expected live modal settled on CLI mode")
 
-	// Theme pointer caching: an unrelated full-window bump must reuse the exact same *ui.Theme pointer.
 	s.notify()
 	advanceFrames(4)
 	t2Assert(t, firstTheme != nil && secondTheme == firstTheme, "expected unchanged themeFor() to reuse *ui.Theme pointer")
@@ -547,7 +535,6 @@ func TestAddNodeDialogSegmentClickPressGuardAndLocalUpdate(t *testing.T) {
 		advanceFrames(6)
 	}
 
-	// 1. Local segment switch must NOT trigger full-window hub.bump(), uiRev bump, Theme recomputation, or full-page rebuild.
 	revBefore, uiRevBefore, themeCallsBefore := hub.rev.Peek(), s.revSig().Peek(), themeCalls
 	statsBefore := tt.Stats()
 	pressClick(tr("nodes.pairing.mode_install"), nil)
@@ -558,7 +545,6 @@ func TestAddNodeDialogSegmentClickPressGuardAndLocalUpdate(t *testing.T) {
 		revBefore, hub.rev.Peek(), uiRevBefore, s.revSig().Peek(), themeCallsBefore, themeCalls)
 	t2Assert(t, statsAfter.Made-statsBefore.Made < 90, "pairMode switch rebuilt too many elements (%d -> %d)", statsBefore.Made, statsAfter.Made)
 
-	// 2. OS toggle & TSNet tab also stay local without bumping hub.rev.
 	pressClick("Windows", nil)
 	t2Assert(t, s.nodes.pairOS == 1 && tt.HasText(cands[0].WindowsCommand), "expected Windows command")
 	t2Assert(t, hub.rev.Peek() == revBefore, "pairOS switch must not bump window hub rev")
@@ -568,7 +554,6 @@ func TestAddNodeDialogSegmentClickPressGuardAndLocalUpdate(t *testing.T) {
 	t2Assert(t, s.nodes.pairMode == 2, "expected tsnet mode")
 	t2Assert(t, hub.rev.Peek() == revBefore, "tsnet mode switch must not bump window hub rev")
 
-	// 3. Swallowed-click race regression: concurrent background notifyAsync while holding mouse inside modal.
 	pressClick(tr("nodes.pairing.mode_cli"), nil)
 	t2Assert(t, s.nodes.pairMode == 0, "expected return to CLI mode")
 	pressClick(tr("nodes.pairing.mode_install"), func() {
@@ -577,7 +562,6 @@ func TestAddNodeDialogSegmentClickPressGuardAndLocalUpdate(t *testing.T) {
 	})
 	t2Assert(t, s.nodes.pairMode == 1 && tt.HasText(cands[0].UnixCommand), "concurrent notifyAsync during modal segment press must not swallow click")
 
-	// 3b. Switching network candidate updates truncated trigger tooltip dynamically (not stale initial LAN snapshot).
 	netLbl := tr("nodes.pairing.network_label")
 	oldCand := tr("common.lan") + " · " + cands[0].Host
 	nextCand := tr("nodes.pairing.net.mdns") + " · " + cands[1].Host
@@ -590,7 +574,6 @@ func TestAddNodeDialogSegmentClickPressGuardAndLocalUpdate(t *testing.T) {
 	advanceFrames(45)
 	t2Assert(t, !tt.HasText(oldCand), "truncated picker tooltip must not display stale candidate %q", oldCand)
 
-	// 3c. Dragging press outside the window and releasing must not leak hub.pressHeld.
 	winR, ok := tt.Find("Windows")
 	t2Assert(t, ok, "missing Windows segment")
 	winPt := winR.Center()
@@ -604,14 +587,12 @@ func TestAddNodeDialogSegmentClickPressGuardAndLocalUpdate(t *testing.T) {
 	advanceFrames(10)
 	t2Assert(t, !hub.isPressHeld(), "releasing press outside window must clear pressHeld")
 
-	// 4. Tactile modal buttons (e.g. Close) also guard against concurrent notifyAsync via OnPress.
 	pressClick(tr("common.close"), func() {
 		s.notifyAsync()
 		tt.Advance(20 * time.Millisecond)
 	})
 	t2Assert(t, !s.nodes.addOpen, "concurrent notifyAsync during modal Close press must not swallow click")
 
-	// 5. Real theme change must produce a fresh *ui.Theme pointer so mygo Themed repaints.
 	prev := secondTheme
 	s.themeMode = core.ThemeDark
 	if prev.Dark {

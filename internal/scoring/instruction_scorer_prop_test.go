@@ -9,11 +9,6 @@ import (
 	"pgregory.net/rapid"
 )
 
-// TestPropInstructionScoringRejectsWhitespaceOnlyAnswers verifies INF-696-scoring-01:
-// Under every scoring policy (legacy and v3 declared-line-policy, with any
-// combination of strip_line_edges / ignore_empty_lines), whitespace-only answers
-// ALWAYS fail nonempty_final_answer, and answers containing any non-whitespace
-// rune ALWAYS pass nonempty_final_answer.
 func TestPropInstructionScoringRejectsWhitespaceOnlyAnswers(t *testing.T) {
 	wsToken := rapid.SampledFrom([]string{
 		" ", "\t", "\r", "\n", "\r\n", "\u00a0", "\u2003", "\u3000", "\v", "\f",
@@ -62,12 +57,6 @@ func TestPropInstructionScoringRejectsWhitespaceOnlyAnswers(t *testing.T) {
 	})
 }
 
-// TestPropScorerV3DeclaredLinePolicyInvariance verifies INF-CORE-f4695471-01:
-// phase2.v3 enables declaredLinePolicy while phase2.v2/v1 keep it false; under
-// declaredLinePolicy=true, per-line edge whitespace (when strip_line_edges),
-// blank-line insertions (when ignore_empty_lines), and CRLF/LF swaps leave
-// instructionText and EVERY rule in scoreInstructionRules strictly invariant,
-// and instructionText is always idempotent.
 func TestPropScorerV3DeclaredLinePolicyInvariance(t *testing.T) {
 	if !declaredLinePolicy(ScorerVersion) {
 		t.Fatalf("declaredLinePolicy(%q) = false, want true", ScorerVersion)
@@ -90,7 +79,6 @@ func TestPropScorerV3DeclaredLinePolicyInvariance(t *testing.T) {
 		baseLines := rapid.SliceOfN(lineGen, 1, 5).Draw(t, "baseLines")
 		baseAnswer := strings.Join(baseLines, "\n")
 
-		// Build a policy-equivalent mutated answer.
 		mutLines := make([]string, 0, len(baseLines)*2+2)
 		if ignoreEmpty && rapid.Bool().Draw(t, "leadingBlank") {
 			if stripEdges {
@@ -139,7 +127,6 @@ func TestPropScorerV3DeclaredLinePolicyInvariance(t *testing.T) {
 		if baseText != mutText {
 			t.Fatalf("instructionText mismatch under policy %v: base=%q vs mut=%q", policy, baseText, mutText)
 		}
-		// Idempotence on arbitrary strings too.
 		if again := instructionText(mutText, policy); again != mutText {
 			t.Fatalf("instructionText not idempotent: first=%q second=%q (policy=%v)", mutText, again, policy)
 		}
@@ -180,10 +167,6 @@ func TestPropScorerV3DeclaredLinePolicyInvariance(t *testing.T) {
 	})
 }
 
-// TestPropScorerContextIdentityConcurrentReadSafety verifies INF-CORE-d414806e-01:
-// Concurrent calls to Context.Identity across multiple goroutines with valid,
-// empty, and unsupported version strings never race or panic and return exact
-// ScorerHash digests or ErrUnsupportedVer.
 func TestPropScorerContextIdentityConcurrentReadSafety(t *testing.T) {
 	supportedSet := make(map[string]bool, len(SupportedVersions))
 	for _, v := range SupportedVersions {

@@ -82,7 +82,6 @@ func TestTuneSplashPlanJSONAndRunWithStub(t *testing.T) {
 	var capturedPlanReq tuning.SplashTuneRequest
 	splashTunePlanFn = func(ctx context.Context, req tuning.SplashTuneRequest) (tuning.AutoTunePlan, error) {
 		capturedPlanReq = req
-		// Inject host facts so test is deterministic on any OS/CPU while running real PlanSplashTune logic!
 		facts, err := tuning.InspectSplashModelFacts(req.ModelPath, req.BaseExtraArgs)
 		if err != nil {
 			return tuning.AutoTunePlan{}, err
@@ -93,7 +92,6 @@ func TestTuneSplashPlanJSONAndRunWithStub(t *testing.T) {
 		return tuning.PlanSplashTune(ctx, req)
 	}
 
-	// 1. --plan --json via --installation
 	code, planOut, errOut := captureStdio(t, func() int {
 		return run([]string{
 			"tune", "splash",
@@ -120,14 +118,12 @@ func TestTuneSplashPlanJSONAndRunWithStub(t *testing.T) {
 	tryRaw, _ := planObj["try"].([]any)
 	want(t, len(tryRaw) >= 5, "expected multiple planned Qwen4 arms, got %d (%+v)", len(tryRaw), planObj)
 
-	// 2. --plan human output via --engine direct binary path
 	code, humanPlan, errOut := captureStdio(t, func() int {
 		return run([]string{"tune", "splash", "--engine", splashBin, "--model", modelDir, "--plan"})
 	})
 	want(t, code == 0 && strings.Contains(humanPlan, "Splash Auto-Tune Plan:") && strings.Contains(humanPlan, "kv_bf16"),
 		"human plan mismatch: code=%d out=%q err=%q", code, humanPlan, errOut)
 
-	// 3. Full run with --out and --json
 	splashTuneRunFn = func(_ context.Context, req tuning.SplashTuneRequest, onProgress func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error) {
 		if onProgress != nil {
 			onProgress(tuning.AutoTuneProgress{Phase: "evaluating", Step: 1, TotalSteps: 2, CurrentArm: "kv_bf16"})
@@ -184,7 +180,6 @@ func TestTuneSplashPlanJSONAndRunWithStub(t *testing.T) {
 	noErr(t, json.Unmarshal(raw, &artifact))
 	want(t, artifact["source"] == "splash_auto" && artifact["outcome"] == "tuned", "artifact = %+v", artifact)
 
-	// 4. Full run human output prints summary and valid flags without invalid `inferyard config create --extra-arg`.
 	code, humanRun, errOut := captureStdio(t, func() int {
 		return run([]string{
 			"tune", "splash",
@@ -198,7 +193,6 @@ func TestTuneSplashPlanJSONAndRunWithStub(t *testing.T) {
 	want(t, !strings.Contains(humanRun, "--extra-arg") && !strings.Contains(humanRun, "inferyard config create"),
 		"human run emitted invalid config create command: %q", humanRun)
 
-	// Verify --engine-dir directory resolution (including through a symlink) and --draft-model forwarding.
 	draftDir := t.TempDir()
 	var gotDraftArgs []string
 	var gotExe string
@@ -264,12 +258,10 @@ func TestTuneSplashAutoDetectsStudioManagedWorkspaceEngine(t *testing.T) {
 		return tuning.AutoTuneResult{Outcome: "no_gain", Supported: true, Overlay: tuning.AutoTuneOverlay{Source: "splash_auto"}}, nil
 	}
 
-	// --plan without explicit engine flags should resolve the Studio-managed engine.
 	code, planOut, errOut := captureStdio(t, func() int {
 		return run([]string{"tune", "splash", "--model", modelDir, "--plan", "--json"})
 	})
 	want(t, code == 0, "auto-detect plan failed: code=%d out=%s err=%s", code, planOut, errOut)
-	// --mode quick without explicit engine flags previously failed with splash_engine_not_found.
 	code, runOut, errOut := captureStdio(t, func() int {
 		return run([]string{"tune", "splash", "--mode", "quick", "--model", modelDir, "--context", "8192", "--json"})
 	})

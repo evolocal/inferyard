@@ -65,7 +65,6 @@ func TestApplyAutoTuneProvenanceExtendedFieldsAndSanitization(t *testing.T) {
 		t.Fatalf("changed_request_params = %v, want [draft_len fast_path]", gotReq)
 	}
 
-	// Out-of-range / NaN speeds are omitted; caps (16 args, 8 env, 8 req params) are enforced.
 	zero, over, nanVal := 0.0, 100001.0, math.NaN()
 	manyArgs := make(map[string]any, 20)
 	for i := range 20 {

@@ -258,7 +258,6 @@ func TestAllBuiltinPatternsStaticPhaseAndSilhouettes(t *testing.T) {
 		})
 	}
 
-	// Typing pattern supports both wide capsule and compact square lattices.
 	for _, l := range []*Lattice{LatticeFor(LatticeCapsule, 3), LatticeFor(LatticeSquare, 3)} {
 		tr := BakeTrack(PatternOf(PatternTyping), l)
 		peak := 0.0
@@ -273,7 +272,6 @@ func TestAllBuiltinPatternsStaticPhaseAndSilhouettes(t *testing.T) {
 		}
 	}
 
-	// Equalizer varies over time across the 5x5 rounded lattice.
 	eq := BakeTrack(PatternOf(PatternEqualizer), LatticeFor(LatticeRounded, 5))
 	eqA, eqB := snapshotAt(eq, 0.1, 0), snapshotAt(eq, 0.6, 0)
 	diff := 0.0
@@ -284,7 +282,6 @@ func TestAllBuiltinPatternsStaticPhaseAndSilhouettes(t *testing.T) {
 		t.Fatalf("PatternEqualizer barely changes over time: diff=%v", diff)
 	}
 
-	// ProgressRing total lit energy increases monotonically with input.
 	ring := BakeTrack(PatternOf(PatternProgressRing), LatticeFor(LatticeCircle, 7))
 	prevSum := -1.0
 	for _, in := range []float64{0.0, 0.35, 0.70, 1.0} {
@@ -301,7 +298,6 @@ func TestAllBuiltinPatternsStaticPhaseAndSilhouettes(t *testing.T) {
 		t.Fatalf("ProgressRing at input=1.0 lit sum too low: %v", prevSum)
 	}
 
-	// Distinct silhouettes across semantic states on shared 7x7 circle lattice.
 	shared := LatticeFor(LatticeCircle, 7)
 	semantic := []PatternName{PatternOrbit, PatternSpinner, PatternPulse, PatternScan, PatternRadar, PatternHelix, PatternHeartbeat, PatternCheck, PatternCross}
 	snaps := make([][]float64, len(semantic))
@@ -328,7 +324,6 @@ func TestTrackBakeCacheWrapAndInterpolation(t *testing.T) {
 		t.Fatal("BakeTrack(nil, l) should reuse PatternOrbit cache")
 	}
 
-	// Determinism across fresh bakes.
 	p := PatternOf(PatternEqualizer)
 	eqL := LatticeFor(LatticeRounded, 5)
 	b1, b2 := bakeTrack(p, eqL), bakeTrack(p, eqL)
@@ -336,7 +331,6 @@ func TestTrackBakeCacheWrapAndInterpolation(t *testing.T) {
 		t.Fatal("bakeTrack is non-deterministic or malformed")
 	}
 
-	// DarkTrack defaults & channelRest defaults.
 	dk := DarkTrack(l, 0)
 	if !dk.Once || dk.DurationMs != 1000 || dk.Frames != 2 {
 		t.Fatalf("DarkTrack unexpected header: %+v", dk)
@@ -349,7 +343,6 @@ func TestTrackBakeCacheWrapAndInterpolation(t *testing.T) {
 	assertApprox(t, "rest angle", ValueAt(dk, ChannelAngle, 0, 0.5, 0), 0.0, 1e-12)
 	assertApprox(t, "rest tint", ValueAt(dk, ChannelTint, 0, 0.5, 0), 0.0, 1e-12)
 
-	// Once track clamps out-of-range t; looping track wraps periodically.
 	checkTr := BakeTrack(PatternOf(PatternCheck), l)
 	for dot := range l.Count {
 		assertApprox(t, "once clamp low", LevelAt(checkTr, dot, -0.5, 0), LevelAt(checkTr, dot, 0, 0), 1e-12)
@@ -362,7 +355,6 @@ func TestTrackBakeCacheWrapAndInterpolation(t *testing.T) {
 		assertApprox(t, "loop wrap -1", LevelAt(orbitTr, dot, -0.63, 0), base, 1e-9)
 	}
 
-	// Input clamping on multi-step tracks.
 	ringTr := BakeTrack(PatternOf(PatternProgressRing), l)
 	for dot := range l.Count {
 		assertApprox(t, "input clamp low", LevelAt(ringTr, dot, 0.25, -0.4), LevelAt(ringTr, dot, 0.25, 0), 1e-12)
@@ -379,7 +371,6 @@ func TestMorphTrackBoundariesSmoothnessAndVariants(t *testing.T) {
 
 	const quantTol = 1.0/255.0 + 1e-6
 
-	// Same-lattice morphs across all morph kinds.
 	for _, kind := range AllMorphs {
 		t.Run("same_lattice/"+string(kind), func(t *testing.T) {
 			from := Showing{Track: orbit5}
@@ -387,7 +378,6 @@ func TestMorphTrackBoundariesSmoothnessAndVariants(t *testing.T) {
 			if !tr.Once || tr.Frames < 2 || tr.DurationMs != check5.DurationMs {
 				t.Fatalf("unexpected morph header for %s: once=%v frames=%d dur=%v", kind, tr.Once, tr.Frames, tr.DurationMs)
 			}
-			// Intermediate bounds & non-NaN checks.
 			for _, phase := range []float64{0.0, 0.25, 0.5, 0.75, 1.0} {
 				hueSum := 0.0
 				for dot := range c5.Count {
@@ -405,7 +395,6 @@ func TestMorphTrackBoundariesSmoothnessAndVariants(t *testing.T) {
 				}
 			}
 
-			// Exact boundary equality at t=0 (non-fly) and t=1 (all morphs).
 			t0Src := showingProgress(from, 420, 1)
 			for dot := range c5.Count {
 				if kind != MorphFly {
@@ -416,7 +405,6 @@ func TestMorphTrackBoundariesSmoothnessAndVariants(t *testing.T) {
 		})
 	}
 
-	// Cross-lattice morph & dark-source MorphFly fallback (exercises latticeMapping & morphCrossfade).
 	cross := MorphTrack(Showing{Track: orbit5}, check7, MorphOptions{Kind: MorphWave})
 	if cross.Lattice != c7 || cross.DurationMs < DefaultMorphDurationMs {
 		t.Fatalf("cross-lattice morph header mismatch: lattice=%s dur=%v", cross.Lattice.Key, cross.DurationMs)
@@ -432,7 +420,6 @@ func TestMorphTrackBoundariesSmoothnessAndVariants(t *testing.T) {
 		assertFiniteUnit(t, "dark->orbit mid", LevelAt(flyFromDark, dot, 0.5, 0))
 	}
 
-	// Custom tinted scene propagates Tint channel smoothly through MorphTrack.
 	tintedScene := &ScenePattern{
 		Key: "tinted-test", DurationMs: 400, Once: true,
 		light: func(*sampleState) float64 { return 0.8 },

@@ -241,7 +241,6 @@ def terminate_process_tree(
                 return False
         return tk_ok and proc.poll() is not None
 
-    # Child processes are started with start_new_session=True, so proc.pid is their dedicated PGID.
     pgid = proc.pid
     own_pgid = pgid > 0 and pgid != os.getpgrp()
     if own_pgid:

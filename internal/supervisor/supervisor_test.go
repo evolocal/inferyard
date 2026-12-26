@@ -42,12 +42,12 @@ func TestSanitizeProcessEnvScrubsSecretsAndAppliesDefaults(t *testing.T) {
 		"SAFE_OVERRIDDEN=initial",
 	}
 	overrides := map[string]string{
-		"SAFE_OVERRIDDEN":                   "updated",
-		"EXTRA_API_KEY":                     "sk-override-secret",
-		"OVERRIDE_PROXY":                    "http://bob:pass@proxy.local:3128",
-		"LD_PRELOAD=/tmp/evil.so":           "1",
+		"SAFE_OVERRIDDEN":                    "updated",
+		"EXTRA_API_KEY":                      "sk-override-secret",
+		"OVERRIDE_PROXY":                     "http://bob:pass@proxy.local:3128",
+		"LD_PRELOAD=/tmp/evil.so":            "1",
 		"DYLD_INSERT_LIBRARIES=/tmp/x.dylib": "1",
-		"INJECTED=value":                    "1",
+		"INJECTED=value":                     "1",
 	}
 	extra := []string{
 		"EXTRA_SAFE=1",
@@ -80,7 +80,7 @@ func TestSanitizeProcessEnvScrubsSecretsAndAppliesDefaults(t *testing.T) {
 		"EXTRA_API_KEY",
 		"OVERRIDE_PROXY",
 		"MY_TOKEN",
-		"SAFE_OVERRIDDEN", // replaced with blocked URL credentials in ExtraPairs -> deleted
+		"SAFE_OVERRIDDEN",
 	} {
 		if val, exists := got[forbidden]; exists {
 			t.Fatalf("blocked env %s=%q leaked into sanitized env", forbidden, val)
@@ -186,12 +186,12 @@ func TestValidateCommandCredentials(t *testing.T) {
 
 func TestLoopbackEndpoint(t *testing.T) {
 	cases := map[string]string{
-		"http://0.0.0.0:8080":         "http://127.0.0.1:8080",
-		"http://[::]:8080/v1":         "http://127.0.0.1:8080/v1",
-		"http://127.0.0.1:8080":       "http://127.0.0.1:8080",
-		"http://192.168.1.5:8080":     "http://192.168.1.5:8080",
-		"http://0.0.0.0":              "http://127.0.0.1",
-		"   ":                         "",
+		"http://0.0.0.0:8080":     "http://127.0.0.1:8080",
+		"http://[::]:8080/v1":     "http://127.0.0.1:8080/v1",
+		"http://127.0.0.1:8080":   "http://127.0.0.1:8080",
+		"http://192.168.1.5:8080": "http://192.168.1.5:8080",
+		"http://0.0.0.0":          "http://127.0.0.1",
+		"   ":                     "",
 	}
 	for in, want := range cases {
 		if got := LoopbackEndpoint(in); got != want {
@@ -358,7 +358,6 @@ func TestMemorySamplingCrossPlatformAndFailClosed(t *testing.T) {
 		t.Fatal("expected ParsePSRSSOutputBytes to fail on invalid output")
 	}
 
-	// Ensure FormatPreloadFailures handles map and slice shapes cleanly.
 	rawMap := json.RawMessage(`{"model_b":{"error":"oom"},"model_a":"bad path"}`)
 	if got := FormatPreloadFailures(rawMap, 200); !slices.Equal(strings.Split(got, "; "), []string{"model_a: bad path", "model_b: oom"}) {
 		t.Fatalf("FormatPreloadFailures(map) = %q", got)

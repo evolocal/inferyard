@@ -48,7 +48,6 @@ var (
 	}
 )
 
-// CatalogueByKind returns the embedded catalogue for kind ("methods", "metrics", or "components").
 func CatalogueByKind(kind string) (map[string]any, error) {
 	switch kind {
 	case "methods":
@@ -62,17 +61,14 @@ func CatalogueByKind(kind string) (map[string]any, error) {
 	}
 }
 
-// CatalogueMethods loads the embedded methods.json catalogue.
 func CatalogueMethods() (map[string]any, error) {
 	return loadEmbeddedDataJSON("methods.json")
 }
 
-// CatalogueMetrics loads the embedded metrics.json catalogue.
 func CatalogueMetrics() (map[string]any, error) {
 	return loadEmbeddedDataJSON("metrics.json")
 }
 
-// CatalogueComponents returns the static implemented component registry.
 func CatalogueComponents() map[string]any {
 	identity := scoring.ScorerHash(scoring.ScorerVersion)
 	items := make([]map[string]any, 0, 2+len(staticComponents)+len(catalogueScoringCategories))

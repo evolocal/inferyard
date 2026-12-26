@@ -373,7 +373,6 @@ func collectStructFields(t reflect.Type) []structFieldSpec {
 				}
 				spec := structFieldSpec{name: name, tagged: hasName, omitempty: omitempty, index: idx}
 				if prev, exists := seen[name]; exists {
-					// Outer depth shadows deeper embedded fields; at same depth, tagged wins.
 					if prev.depth == depth && spec.tagged && !result[prev.pos].tagged {
 						result[prev.pos] = spec
 					}
@@ -391,9 +390,6 @@ func collectStructFields(t reflect.Type) []structFieldSpec {
 	return result
 }
 
-// matchStructFields binds each struct field at most once, preferring exact
-// case-sensitive key matches over case-folded matches so colliding keys never
-// silently overwrite and remain reported in MetaData.Undecoded.
 func matchStructFields(fields []structFieldSpec, keys []string) map[string]*structFieldSpec {
 	matched := make(map[string]*structFieldSpec, len(keys))
 	claimed := make([]bool, len(fields))

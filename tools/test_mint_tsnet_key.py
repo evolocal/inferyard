@@ -103,7 +103,6 @@ class MintTSNetKeyTests(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(hub_key.stat().st_mode), 0o600)
                 self.assertEqual(stat.S_IMODE(peer_key.stat().st_mode), 0o600)
 
-            # Verify minted key payload requests single-use, ephemeral, preauthorized, tagged key.
             mint_req = json.loads(calls[1][1].decode("utf-8"))
             create_caps = mint_req["capabilities"]["devices"]["create"]
             self.assertEqual(
@@ -111,7 +110,6 @@ class MintTSNetKeyTests(unittest.TestCase):
                 {"reusable": False, "ephemeral": True, "preauthorized": True, "tags": ["tag:inferyard-ci"]},
             )
             self.assertEqual(mint_req["expirySeconds"], 300)
-            # Ensure summary output never leaks the raw minted key or OAuth secret.
             dumped = json.dumps(summary)
             self.assertNotIn("tskey-auth-", dumped)
             self.assertNotIn("sec-file", dumped)

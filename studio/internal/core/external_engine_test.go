@@ -68,7 +68,6 @@ func TestStudioInitAndRegisterExternalEngine(t *testing.T) {
 		t.Fatalf("registered installation missing on disk: %v", err)
 	}
 
-	// Verify registry listing and self-contained check recognize the external family dynamically.
 	entries := installationEntries([]string{instPath})
 	if len(entries) != 1 || entries[0].family != "ext-studio-rt" {
 		t.Fatalf("installationEntries = %+v, want family=ext-studio-rt", entries)

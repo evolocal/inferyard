@@ -12,7 +12,6 @@ import (
 
 var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// ClientLaunchSpec declares how InferYard directly launches a CLI or desktop client.
 type ClientLaunchSpec struct {
 	Args        []string          `json:"args,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
@@ -43,7 +42,6 @@ func cloneLaunchSpec(spec *ClientLaunchSpec) *ClientLaunchSpec {
 
 var _ Launcher = (*DeclarativeConnector)(nil)
 
-// PrepareLaunch builds a model-aware LaunchPlan for a declarative client connector.
 func (c *DeclarativeConnector) PrepareLaunch(_ context.Context, gw GatewayInfo, opts LaunchOptions) (LaunchPlan, error) {
 	if c == nil {
 		return LaunchPlan{}, errors.New("clientconnect: nil declarative connector")

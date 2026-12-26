@@ -181,7 +181,6 @@ class ReleaseCITests(unittest.TestCase):
             )
             doc = json.loads(mpath.read_text(encoding="utf-8"))
             self.assertEqual((doc["version"], doc["source_commit"], doc["run_id"], len(doc["assets"])), ("0.0.45", sha, "12345", 13))
-            # generate_sha256sums remains idempotent after candidate-manifest.json exists.
             self.assertEqual(release_ci.generate_sha256sums(assets).read_text(encoding="utf-8").splitlines(), expected)
             with self.assertRaisesRegex(SystemExit, "invalid candidate source_commit"):
                 release_ci.write_candidate_manifest(assets, version="0.0.45", source_commit="not-a-sha", ref="refs/heads/main")

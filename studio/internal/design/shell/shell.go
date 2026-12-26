@@ -20,8 +20,6 @@ const (
 	DefaultLeftMinWidth = 204
 	DefaultLeftMaxWidth = 320
 
-	// Concentric Inset geometry (Window radius 28px -> 8px card gap = 20px card radius ->
-	// 8px inside card / 16px from window corner = 12px control radius).
 	WindowCornerRadius  float32 = 28
 	InsetGap            float32 = 8
 	InsetCardRadius     float32 = 20
@@ -160,12 +158,12 @@ func newShell(o ShellOptions) *Shell {
 	}
 }
 
-func (s *Shell) Window() *mygo.Window      { return s.window }
-func (s *Shell) LeftWidth() float32        { return s.leftWidth.Get() }
-func (s *Shell) LeftExpanded() bool        { return s.leftOpen.Get() }
-func (s *Shell) UserLeftExpanded() bool    { return s.userLeftOpen.Get() }
-func (s *Shell) IsMobile() bool            { return s.isMobile.Get() }
-func (s *Shell) MobileDrawerOpen() bool    { return s.mobileOpen.Get() }
+func (s *Shell) Window() *mygo.Window     { return s.window }
+func (s *Shell) LeftWidth() float32       { return s.leftWidth.Get() }
+func (s *Shell) LeftExpanded() bool       { return s.leftOpen.Get() }
+func (s *Shell) UserLeftExpanded() bool   { return s.userLeftOpen.Get() }
+func (s *Shell) IsMobile() bool           { return s.isMobile.Get() }
+func (s *Shell) MobileDrawerOpen() bool   { return s.mobileOpen.Get() }
 func (s *Shell) SecondPaneDocked() bool   { return s.paneDocked.Get() }
 func (s *Shell) SecondPaneOpen() bool     { return s.paneOpen.Get() }
 func (s *Shell) SecondPaneWidth() float32 { return s.paneWidth.Get() }
@@ -207,7 +205,6 @@ func (s *Shell) ToggleLeft() {
 			return
 		}
 		if s.autoNarrow.Peek() {
-			// Window is in narrow desktop auto-fold: open overlay drawer without squeezing page.
 			s.mobileOpen.Set(!s.mobileOpen.Peek())
 			return
 		}
@@ -400,7 +397,6 @@ func (s *Shell) build() {
 		return max(float32(0), w-startIn-endIn)
 	})
 
-	// Seed initial state synchronously before first frame (zero flash, zero load animation).
 	s.isMobile.Set(ui.Untrack(isMobile.Get))
 	s.autoNarrow.Set(ui.Untrack(autoFoldForNarrow.Get))
 	s.leftOpen.Set(ui.Untrack(desktopExpanded.Get))
@@ -544,8 +540,6 @@ func (s *Shell) build() {
 		if c.Preferences().ReduceMotion {
 			return leftFade.Get()
 		}
-		// Labels and sidebar content fade out in first half when folding (1 -> 0.5)
-		// and come in during second half when opening (0.5 -> 1).
 		p := leftProgress.Get()
 		return min(float32(1), max(float32(0), (p-0.5)*2))
 	}
@@ -592,10 +586,8 @@ func (s *Shell) build() {
 	root := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip), style.Background(vibOr(groundColor)))
 	root.Children(func() {
 		ui.Shortcut(ToggleShortcutMods, ToggleShortcutKey, s.ToggleLeft)
-		// Register OverlayHost before Content so frame-0 drawers bind to SecondPaneHost.
 		design.OverlayHost()
 
-		// 1. Sidebar ground layer (fixed in place at full width, fades while page card slides over).
 		ui.Show(func() bool {
 			return !isMobile.Get() && (desktopExpanded.Get() || leftProgress.Get() > 0.001 || leftFade.Get() > 0.001)
 		}, func() {
@@ -652,7 +644,6 @@ func (s *Shell) build() {
 			})
 		})
 
-		// 2. Inset page card (floats over the sidebar ground, slides to 8px from window edge when folded).
 		pageCard := ui.Column().Key("content").Style(
 			style.Position(style.Absolute), style.Top(InsetGap), style.Bottom(InsetGap),
 			style.InsetStart(curCardStart), style.InsetEnd(curCardEnd),
@@ -661,8 +652,6 @@ func (s *Shell) build() {
 			style.Overflow(style.Clip),
 		)
 		pageCard.Children(func() {
-			// Card top bar aligned with the persistent fold button line.
-			// Compensate for pageCard's 1px top border so inner content shares toggleBtn's exact center.
 			ui.Row().Key("card-header").Style(
 				style.Width(style.Fill), style.MinWidth(0), style.Height(func() float32 { return CardHeaderHeight() - 1 }), style.NoShrink(true),
 				style.Align(style.Center), style.Overflow(style.Clip),
@@ -685,7 +674,6 @@ func (s *Shell) build() {
 				}
 			})
 
-			// Heavy page body locks to final target width during animation to avoid per-frame reflows.
 			bodyWidth := func() style.Length {
 				lp, pp := leftProgress.Get(), paneProgress.Get()
 				animating := (lp > 0.001 && lp < 0.999) || (pp > 0.001 && pp < 0.999)
@@ -715,7 +703,6 @@ func (s *Shell) build() {
 			})
 		})
 
-		// 3. Docked Inset second pane card (8px gap from page card and window edges).
 		ui.Show(func() bool {
 			return paneHost != nil && (paneDocked.Get() || paneProgress.Get() > 0.001 || paneFade.Get() > 0.001)
 		}, func() {
@@ -751,7 +738,6 @@ func (s *Shell) build() {
 			})
 		})
 
-		// 4. Persistent single fold button (never redrawn elsewhere; keeps focus & y-line).
 		toggleLabel := l10n.T(c.Locale(), "common.shell.toggle_sidebar")
 		toggleTooltip := fmt.Sprintf("%s (%s)", toggleLabel, ui.ShortcutText(ToggleShortcutMods, ToggleShortcutKey))
 		var toggleBtn ui.Element
@@ -787,7 +773,6 @@ func (s *Shell) build() {
 			).
 			OnClick(func() {
 				if isMobile.Peek() || (!desktopExpanded.Peek() && s.autoNarrow.Peek() && !paneDocked.Peek()) {
-					// Ensure Modal() captures the toggle button so focus returns to it on close.
 					toggleBtn.Focus()
 				}
 				s.ToggleLeft()
@@ -804,14 +789,12 @@ func (s *Shell) build() {
 			).Children(func() { s.captionButtons(c) })
 		}
 
-		// 5. Desktop resize handle (only when expanded and settled).
 		ui.Show(func() bool {
 			return !isMobile.Get() && desktopExpanded.Get() && leftProgress.Get() == 1
 		}, func() {
 			s.resizeHandle(c, leftW, maxLeftW, isRTL)
 		})
 
-		// 6. Mobile / narrow overlay drawer (<768px, 84% max 360px, dimmed strip, focus trap, Esc).
 		ui.Show(func() bool {
 			return s.mobileOpen.Get() || mobileProgress.Get() > 0.001 || mobileFade.Get() > 0.001
 		}, func() {

@@ -1,7 +1,3 @@
-// Package supervisor provides shared, headless engine supervision primitives
-// for Studio core, localnode, remotenode, and matrix: child environment
-// sanitization, credential argument validation, HTTP health probing, Strata
-// model unloading, and cross-platform process-tree RSS + NVML VRAM sampling.
 package supervisor
 
 import (
@@ -19,26 +15,16 @@ import (
 	"inferyard/internal/supervisor/proctree"
 )
 
-// ErrCredentialArgumentForbidden indicates a service launch attempted to pass
-// plaintext secrets or embedded URL credentials via command-line arguments.
 var ErrCredentialArgumentForbidden = errors.New("credential_argument_forbidden")
 
-// EnvOptions configures SanitizeProcessEnv for launching a local engine process.
 type EnvOptions struct {
-	// Base is the inherited environment slice; nil defaults to os.Environ().
-	Base []string
-	// Overrides holds explicit key/value pairs (for example from a serve plan).
-	Overrides map[string]string
-	// ExtraPairs holds explicit KEY=VALUE pairs (for example from RPC params).
-	ExtraPairs []string
-	// Family is the engine family used for fast-start defaults and vLLM loopback IPC.
-	Family string
-	// LANAccess disables vLLM loopback-only IPC defaults when true.
-	LANAccess bool
-	// SkipLongTmpRewrite disables clamping >60-byte TMPDIR values to /tmp on Unix.
+	Base               []string
+	Overrides          map[string]string
+	ExtraPairs         []string
+	Family             string
+	LANAccess          bool
 	SkipLongTmpRewrite bool
-	// ApplyFastStart applies preparation.ApplyFastStartEnvDefaults for Family.
-	ApplyFastStart bool
+	ApplyFastStart     bool
 }
 
 var (
@@ -71,10 +57,6 @@ var (
 	credentialHeaderRe = regexp.MustCompile(`(?i)(?:^|[\s"'=;,])(?:(?:proxy-)?authorization|x-api-key|apikey)[ \t]*:`)
 )
 
-// SanitizeProcessEnv constructs a sorted child process environment by stripping
-// blocked loader hooks, secrets, tokens, and embedded URL credentials, clamping
-// overlong Unix TMPDIR values, injecting loopback vLLM IPC defaults when
-// LANAccess is false, and optionally applying engine fast-start env defaults.
 func SanitizeProcessEnv(opts EnvOptions) []string {
 	base := opts.Base
 	if base == nil {
@@ -165,8 +147,6 @@ func parseSafeEnvPair(pair string) (string, string, bool) {
 	return key, value, true
 }
 
-// ValidateCommandCredentials rejects commands or arguments carrying secret
-// flags, known token prefixes, credential headers, or embedded URL userinfo credentials.
 func ValidateCommandCredentials(cmd string, args []string) error {
 	if proctree.HasEmbeddedURLCredentials(cmd) || hasCredentialToken(strings.ToLower(cmd)) || credentialHeaderRe.MatchString(cmd) {
 		return fmt.Errorf("%w: credential value in command", ErrCredentialArgumentForbidden)

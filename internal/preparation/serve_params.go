@@ -137,7 +137,6 @@ func validateHostArgs(args []string, lanAccess bool) error {
 	return nil
 }
 
-// DisplayCommand returns a copy of argv safe to publish, or nil when any argument may carry a credential.
 func DisplayCommand(argv []string) []string {
 	for _, a := range argv {
 		if isCred, err := isCredentialArg(a); err != nil || isCred {
@@ -147,10 +146,8 @@ func DisplayCommand(argv []string) []string {
 	return append([]string(nil), argv...)
 }
 
-// SanitizeExtraArgs validates user-supplied extra engine arguments under loopback-only policy.
 func SanitizeExtraArgs(raw []string) ([]string, error) { return SanitizeExtraArgsWithLAN(raw, false) }
 
-// SanitizeExtraArgsWithLAN validates and normalizes user-supplied extra engine arguments.
 func SanitizeExtraArgsWithLAN(raw []string, lanAccess bool) ([]string, error) {
 	if len(raw) == 0 {
 		return []string{}, nil
@@ -181,8 +178,6 @@ func isValueToken(tok string) bool {
 	return !strings.HasPrefix(tok, "-") || (len(tok) >= 2 && tok[1] >= '0' && tok[1] <= '9')
 }
 
-// rewriteStartupOption removes or replaces all occurrences of names in args (0-based).
-// When replacement is non-empty (e.g. flag, value), replaces first match or appends at end.
 func rewriteStartupOption(args, names []string, replacement ...string) []string {
 	out := make([]string, 0, len(args)+len(replacement))
 	replaced := false
@@ -224,7 +219,6 @@ func startupOptionValue(args, names []string) (string, bool) {
 	return "", false
 }
 
-// ReplaceOrAppendFlag replaces an existing CLI flag in argv[1:] or appends flag+value.
 func ReplaceOrAppendFlag(argv, names []string, flag, value string) []string {
 	if len(argv) == 0 {
 		return []string{flag, value}
@@ -232,7 +226,6 @@ func ReplaceOrAppendFlag(argv, names []string, flag, value string) []string {
 	return append([]string{argv[0]}, rewriteStartupOption(argv[1:], names, flag, value)...)
 }
 
-// MergeExtraServiceFlags merges extraArgs into argv, replacing known single-value engine flags in place.
 func MergeExtraServiceFlags(family string, argv, extraArgs []string) []string {
 	fam := firstNonEmpty(strings.ToLower(strings.TrimSpace(family)), "llama-cpp")
 	specs, updated := replaceableSpecs[fam], append([]string(nil), argv...)
@@ -277,7 +270,6 @@ func formalMLXScriptPathInStartupArgs(args []string) (string, bool) {
 	return "", false
 }
 
-// FormalMLXScriptPath extracts the embedded formal mlx_server.py script path from argv.
 func FormalMLXScriptPath(argv []string) (string, bool) {
 	if len(argv) < 2 {
 		return "", false
@@ -291,7 +283,6 @@ func IsFormalMLXStartupArgs(args []string) bool {
 	return ok
 }
 
-// StripFormalMLXStandaloneArgs removes standalone mlx_lm.server-only flags (e.g. --max-tokens).
 func StripFormalMLXStandaloneArgs(args []string) []string {
 	out := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
@@ -310,7 +301,6 @@ func StripFormalMLXStandaloneArgs(args []string) []string {
 	return out
 }
 
-// PrepareFormalMLXExtraArgs strips standalone-only flags and validates the formal mlx-lm whitelist.
 func PrepareFormalMLXExtraArgs(args []string) ([]string, error) {
 	stripped := StripFormalMLXStandaloneArgs(args)
 	if len(stripped) == 0 {
@@ -359,7 +349,6 @@ func rewritePolystrataLANConfig(argv []string, outDir, targetHost string) ([]str
 	return argv, nil
 }
 
-// ApplyServiceParamsTyped applies validated runtime overrides onto a typed ServePlan copy.
 func ApplyServiceParamsTyped(plan ServePlan, outDir string, params ServiceApplyParams) (ServePlan, error) {
 	if len(plan.Argv) == 0 {
 		return ServePlan{}, errors.New("serve plan has invalid argv")
@@ -427,7 +416,6 @@ func ApplyServiceParamsTyped(plan ServePlan, outDir string, params ServiceApplyP
 	return out, nil
 }
 
-// ApplyServiceParams applies validated runtime overrides onto a map serve plan copy.
 func ApplyServiceParams(plan map[string]any, outDir string, params ServiceApplyParams) (map[string]any, error) {
 	argv, ok := stringSliceFromAny(plan["argv"])
 	if plan == nil || !ok || len(argv) == 0 {
@@ -442,7 +430,6 @@ func ApplyServiceParams(plan map[string]any, outDir string, params ServiceApplyP
 	return out, nil
 }
 
-// FindBinaryRuntimeReceipt locates a sibling or parent runtime-receipt.json for an engine binary.
 func FindBinaryRuntimeReceipt(engineBinary string) string {
 	parent, _ := splitRawParentBase(engineBinary)
 	cands := []string{evidence.JoinRaw(parent, "runtime-receipt.json")}
@@ -457,7 +444,6 @@ func FindBinaryRuntimeReceipt(engineBinary string) string {
 	return ""
 }
 
-// ResolveEngineDirBinary resolves the serve executable inside a prepared direct-binary engine directory.
 func ResolveEngineDirBinary(engineDir string) string {
 	if raw, err := os.ReadFile(evidence.JoinRaw(engineDir, "engine-prepare.json")); err == nil {
 		var doc map[string]any
@@ -497,7 +483,6 @@ func ResolveEngineDirBinary(engineDir string) string {
 	return ""
 }
 
-// PrepareServicePlanTyped resolves remotenode service parameters into PrepareServePlanTyped.
 func PrepareServicePlanTyped(ctx context.Context, params map[string]any, serviceDir string, port int) (ServePlan, error) {
 	explicitInst, explicitRec := strVal(params["installation"]), strVal(params["runtime_receipt"])
 	enginePath := firstNonEmpty(explicitInst, strVal(params["engine_path"]), strVal(params["engine"]))
@@ -557,7 +542,6 @@ func PrepareServicePlanTyped(ctx context.Context, params map[string]any, service
 	})
 }
 
-// PrepareServicePlan resolves remotenode service parameters into PrepareServePlan.
 func PrepareServicePlan(ctx context.Context, params map[string]any, serviceDir string, port int) (map[string]any, error) {
 	plan, err := PrepareServicePlanTyped(ctx, params, serviceDir, port)
 	if err != nil {

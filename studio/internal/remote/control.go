@@ -365,8 +365,6 @@ type ControlV2Peer interface {
 	Stats() ControlV2Stats
 }
 
-// --- Wire codec & client dialers ---
-
 func ReadControlV2Frame(r io.Reader) (ControlV2Frame, error) {
 	if r == nil {
 		return ControlV2Frame{}, fmt.Errorf("control v2 reader is nil")
@@ -506,8 +504,6 @@ func randomID(prefix string) (string, error) {
 	return prefix + hex.EncodeToString(b[:]), nil
 }
 
-// --- Event bus & single-port TLS/HTTP peek mux ---
-
 type eventSubscriber struct {
 	ch           chan HubEvent
 	overflowSent bool
@@ -624,8 +620,6 @@ func (l *chanListener) Close() error {
 	})
 	return nil
 }
-
-// --- Hub ---
 
 type hub struct {
 	cfg                 HubConfig
@@ -1250,8 +1244,6 @@ func (h *hub) RevokeNode(nodeID string) error {
 	}
 	return nil
 }
-
-// --- Control v2 peer ---
 
 func (h *hub) handleControlV2WithRoute(conn *tls.Conn, reader *bufio.Reader, routeKind, remoteLabel string) {
 	nodeID, err := h.authenticatedNode(conn)

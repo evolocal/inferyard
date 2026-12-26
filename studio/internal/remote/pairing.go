@@ -402,8 +402,6 @@ func (h *hub) recordDiscoveryFailure(target *activePairing, probeKey string) {
 	h.resolvePairingErrors(pending, ErrPairingExpired, "pairing_locked")
 }
 
-// --- HTTP join endpoint & candidate host selection ---
-
 func (h *hub) joinHTTPHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -688,8 +686,6 @@ func buildPairingCandidates(addrs []string, hubPort, httpPort int, code, formatt
 	}
 	return out
 }
-
-// --- Bootstrap join & manual upgrade scripts ---
 
 func shellQuote(v string) string      { return "'" + strings.ReplaceAll(v, "'", `'"'"'`) + "'" }
 func powerShellQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'" }

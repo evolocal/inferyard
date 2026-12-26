@@ -94,8 +94,6 @@ func runMCPCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	return 0
 }
 
-// headlessHub is a no-listener remote.Hub stub so standalone `inferyardd mcp`
-// never binds Studio's :48860 Hub port and can coexist with Studio GUI.
 type headlessHub struct{}
 
 var _ remote.Hub = headlessHub{}

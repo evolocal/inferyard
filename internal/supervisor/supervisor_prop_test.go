@@ -17,7 +17,6 @@ import (
 	"inferyard/internal/supervisor/proctree"
 )
 
-// INF-696-supervisor-01: supervisor_env_key_safety_and_command_credential_rejection
 func TestPropSupervisorEnvKeySafetyAndCommandCredentialRejection(t *testing.T) {
 	secretFlagList := make([]string, 0, len(forbiddenSecretFlags))
 	for f := range forbiddenSecretFlags {
@@ -29,7 +28,6 @@ func TestPropSupervisorEnvKeySafetyAndCommandCredentialRejection(t *testing.T) {
 	blockedEnvKeys := []string{"LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "OPENAI_API_KEY", "HF_TOKEN", "MY_SECRET"}
 
 	rapid.Check(t, func(rt *rapid.T) {
-		// 1. isSafeEnvKeyValue and SanitizeProcessEnv must reject '=' or '\x00' in keys and '\x00' in values.
 		badKey := rapid.SampledFrom([]string{
 			"",
 			"FOO=BAR",
@@ -55,11 +53,11 @@ func TestPropSupervisorEnvKeySafetyAndCommandCredentialRejection(t *testing.T) {
 		}
 
 		overrides := map[string]string{
-			badKey:               "injected",
-			safeKey:              "safe-override",
-			"NUL_VAL_KEY":        badVal,
-			"LD_PRELOAD":         "/evil.so",
-			"OPENAI_API_KEY":     "sk-123456",
+			badKey:                "injected",
+			safeKey:               "safe-override",
+			"NUL_VAL_KEY":         badVal,
+			"LD_PRELOAD":          "/evil.so",
+			"OPENAI_API_KEY":      "sk-123456",
 			"INJECTED=LD_PRELOAD": "/evil2.so",
 		}
 		sanitized := SanitizeProcessEnv(EnvOptions{
@@ -88,7 +86,6 @@ func TestPropSupervisorEnvKeySafetyAndCommandCredentialRejection(t *testing.T) {
 			rt.Fatalf("SanitizeProcessEnv dropped safe override %q", safeKey)
 		}
 
-		// 2. ValidateCommandCredentials rejects every credential-bearing cmd/arg vector.
 		vectorKind := rapid.SampledFrom([]string{
 			"secret_flag_sep",
 			"secret_flag_eq",
@@ -164,7 +161,6 @@ func TestPropSupervisorEnvKeySafetyAndCommandCredentialRejection(t *testing.T) {
 			rt.Fatalf("ValidateCommandCredentials(%q, %v) [%s] = %v, want ErrCredentialArgumentForbidden", cmd, args, vectorKind, err)
 		}
 
-		// 3. Clean server commands & paths with benign substrings (e.g. /cache/hf_models/) must pass.
 		cleanDir := rapid.StringMatching(`[a-z0-9_-]{2,8}`).Draw(rt, "cleanDir")
 		cleanCmd := "/cache/hf_models/" + cleanDir + "/llama-server"
 		cleanArgs := []string{
@@ -181,7 +177,6 @@ func TestPropSupervisorEnvKeySafetyAndCommandCredentialRejection(t *testing.T) {
 	})
 }
 
-// INF-696-supervisor-02: supervisor_health_probe_fails_closed_on_truncated_and_invalid_fields
 func TestPropSupervisorHealthProbeFailsClosedOnTruncatedAndInvalidFields(t *testing.T) {
 	var (
 		mu       sync.Mutex
@@ -200,7 +195,6 @@ func TestPropSupervisorHealthProbeFailsClosedOnTruncatedAndInvalidFields(t *test
 	emptyFailureItems := []any{nil, "", "   ", map[string]any{}}
 
 	rapid.Check(t, func(rt *rapid.T) {
-		// (a) InspectHealthPayload fails closed on non-bool/null/true preload_in_progress or non-bool/null/false model_ready.
 		hasPIP := rapid.Bool().Draw(rt, "hasPIP")
 		hasMR := rapid.Bool().Draw(rt, "hasMR")
 		hasPF := rapid.Bool().Draw(rt, "hasPF")
@@ -269,7 +263,6 @@ func TestPropSupervisorHealthProbeFailsClosedOnTruncatedAndInvalidFields(t *test
 			}
 		}
 
-		// (b) FormatPreloadFailures returns "" for 0 and slices of only null/empty-string/empty-map items.
 		if got := FormatPreloadFailures(json.RawMessage("0"), 200); got != "" {
 			rt.Fatalf("FormatPreloadFailures(0)=%q, want empty", got)
 		}
@@ -286,8 +279,6 @@ func TestPropSupervisorHealthProbeFailsClosedOnTruncatedAndInvalidFields(t *test
 			rt.Fatalf("FormatPreloadFailures(%s)=%q, want empty", rawEmptySl, got)
 		}
 
-		// (c) ProbeHealth fails closed on oversized (>maxProbeBodyBytes) JSON or error-indicator bodies,
-		// while accepting oversized plain healthy text.
 		extraBytes := rapid.IntRange(1, 2048).Draw(rt, "extraBytes")
 		bodyKind := rapid.SampledFrom([]string{
 			"oversized_json_obj", "oversized_json_arr", "oversized_indicator_text", "oversized_plain_ok",

@@ -10,9 +10,6 @@ import (
 	"inferyard/internal/engine"
 )
 
-// NormalizeModelSourceKey extracts a canonical (repoKey, relPath, isDir) tuple for supported
-// Hugging Face / ModelScope URLs so revision-agnostic links (e.g. /tree/main or /resolve/main/...)
-// match their pinned catalog artifacts without conflating distinct files in the same repo.
 func NormalizeModelSourceKey(rawURL string) (repoKey, relPath string, isDir bool, ok bool) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u.Hostname() == "" {
@@ -58,7 +55,6 @@ func NormalizeModelSourceKey(rawURL string) (repoKey, relPath string, isDir bool
 		}
 		return repoKey, strings.ToLower(path.Clean(strings.Join(rest[2:], "/"))), false, true
 	default:
-		// ModelScope file download API: /api/v1/models/<owner>/<repo>/repo?Revision=...&FilePath=...
 		return "", "", false, false
 	}
 }
@@ -83,8 +79,6 @@ func catalogSourceKeyMatches(catalogURL, format, rawURL string) bool {
 	return cRel == rRel
 }
 
-// CatalogURLMatches returns true when rawURL targets the same catalog artifact (either by exact URL
-// or by canonical Hugging Face / ModelScope repo + relative path, ignoring branch/commit revision).
 func CatalogURLMatches(urlStr, mirrorURL, format, rawURL string) bool {
 	return catalogSourceKeyMatches(urlStr, format, rawURL) || catalogSourceKeyMatches(mirrorURL, format, rawURL)
 }
@@ -175,8 +169,6 @@ func matchCatalogProfileForAsset(m ModelAsset, engineFamily string) (catalog.Raw
 			}
 		}
 	}
-	// Remote node projections and directory-scanned assets may omit SourceURL and use
-	// the upstream repo name (directory) or filename (single-file). Require an unambiguous match.
 	candNames := modelAssetCandidateNames(m)
 	if len(candNames) == 0 {
 		return catalog.RawArtifact{}, catalog.RawProfile{}, false
@@ -216,9 +208,6 @@ func matchCatalogProfileForAsset(m ModelAsset, engineFamily string) (catalog.Raw
 	return catalog.RawArtifact{}, catalog.RawProfile{}, false
 }
 
-// EstimateModelAssetMemory shares the calibrated catalog memory estimation with launch drawers,
-// quick launch, and backend service budget checks, falling back to EstimateModelMemoryWithArch
-// for unknown models or uncalibrated/underestimated profiles.
 func EstimateModelAssetMemory(m ModelAsset, engineFamily string, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
 	mb := m.EffectiveMemoryBytes()
 	sizeBytes := int64Val(mb)

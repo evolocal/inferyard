@@ -22,7 +22,6 @@ func TestMatrixTerminateHelperEscapedWorker(t *testing.T) {
 	if os.Getenv("INFERYARD_TEST_ESCAPED_WORKER") != "1" {
 		return
 	}
-	// Ignore SIGTERM in a dedicated session/process group so only explicit PID SIGKILL stops us.
 	signal.Ignore(syscall.SIGTERM)
 	if pidFile := os.Getenv("INFERYARD_TEST_ESCAPED_PID_FILE"); pidFile != "" {
 		_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
@@ -116,7 +115,6 @@ func TestTerminateServiceTreeKillsOrphanWorkersAndBypassesTableCache(t *testing.
 			t.Fatalf("ProcessStartTicks(root): %v", err)
 		}
 
-		// Warm the 1s proctree.Table() cache BEFORE the worker is spawned.
 		proctree.InvalidateTableCache()
 		if _, err := proctree.Table(); err != nil {
 			t.Fatalf("warm proctree.Table(): %v", err)
@@ -177,7 +175,6 @@ func TestTerminateServiceTreeKillsOrphanWorkersAndBypassesTableCache(t *testing.
 		if err != nil {
 			t.Fatalf("ProcessStartTicks(worker): %v", err)
 		}
-		// Release root and wait until it has already exited before terminateServiceTree is called.
 		if err := os.WriteFile(goFile, []byte("1"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -222,7 +219,6 @@ func TestTerminateServiceTreeKillsOrphanWorkersAndBypassesTableCache(t *testing.
 		if err != nil {
 			t.Fatalf("ProcessStartTicks(worker): %v", err)
 		}
-		// Verify worker truly escaped root's process group.
 		if workerPGID, err := proctree.ReadGroup(int64(workerPID)); err != nil || workerPGID == int64(cmd.Process.Pid) {
 			t.Fatalf("expected worker PGID != root PID %d, got (%d, %v)", cmd.Process.Pid, workerPGID, err)
 		}
@@ -247,11 +243,10 @@ func TestMatrixTerminateHelperRootSpawnsEscaped(t *testing.T) {
 
 	child := exec.Command(os.Args[0], "-test.run=^TestMatrixTerminateHelperEscapedWorker$")
 	child.Env = append(os.Environ(), "INFERYARD_TEST_ESCAPED_WORKER=1")
-	_ = proctree.IsolateProcess(child) // puts child in its own session/PGID != root
+	_ = proctree.IsolateProcess(child)
 	if err := child.Start(); err != nil {
 		os.Exit(2)
 	}
-	// Exit cleanly as soon as SIGTERM arrives, leaving the escaped child alive!
 	<-sigCh
 	os.Exit(0)
 }

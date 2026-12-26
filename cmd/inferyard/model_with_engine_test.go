@@ -71,13 +71,11 @@ func TestModelAcquireWithEngineLifecycle(t *testing.T) {
 		return captureModelCLI(t, append([]string{"--source", src, "--out", out, "--with-engine"}, extra...)...)
 	}
 
-	// Already installed mlx-lm + mlx-vlm.
 	stubMacAcquireEnv(t, makeFakeManagedMLXVenv(t, filepath.Join(tmp, "engines", "mlx-lm-0.32.2"), true))
 	modelAcquirePrepareManagedVenv = failHook[provisioning.ManagedVenvOptions, M](t, "must not prepare venv")
 	c, d, _, _ := acq("model-qwen4-35b-a3b-mlx-4bit", filepath.Join(tmp, "m1"))
 	want(t, c == exitOK && engOf(d)["status"] == "already_installed" && engOf(d)["mlx_vlm_version"] == "0.8.4", "already: %d %+v", c, d)
 
-	// Direct install + init (rejecting older prism b12232 for Qwen4).
 	customOut := filepath.Join(tmp, "custom-llama")
 	stubMacAcquireEnv(t, []M{{"family": "llama-cpp", "executable": "/e/llama-server", "version": "prism-b12232-f702476"}})
 	var gotPrep provisioning.EnginePrepareOptions
@@ -94,7 +92,6 @@ func TestModelAcquireWithEngineLifecycle(t *testing.T) {
 	c, d, _, _ = acq("model-qwen4-35b-a3b-q4km", filepath.Join(tmp, "models", "q4"), "--engine-out", customOut, "--yes")
 	want(t, c == exitOK && initOK && gotPrep.OutDir == customOut && strings.Contains(gotPrep.Source, upstreamRel.Version) && engOf(d)["status"] == "installed", "direct: %d %+v", c, d)
 
-	// Fresh mlx-lm venv + in-place mlx-vlm repair.
 	var gotVenv provisioning.ManagedVenvOptions
 	recVenv := func(_ context.Context, o provisioning.ManagedVenvOptions) (M, error) {
 		gotVenv = o
@@ -111,7 +108,6 @@ func TestModelAcquireWithEngineLifecycle(t *testing.T) {
 	c, d, _, _ = acq("model-qwen4-35b-a3b-mlx-4bit", filepath.Join(tmpRep, "m3"), "--yes")
 	want(t, c == exitOK && gotVenv.Upgrade && gotVenv.OutDir == existing && slices.Equal(gotVenv.WheelURLs, provisioning.MLXVLMRepairWheelURLs()) && slices.Equal(gotVenv.Packages, provisioning.MLXVLMRepairPackages()) && engOf(d)["status"] == "repaired" && engOf(d)["action"] == "repair_mlx_vlm", "repair: %d %+v", c, gotVenv)
 
-	// TTY decline, TTY accept, manual-only Windows, and /dev/null+pipe non-TTY rejection.
 	stubMacAcquireEnv(t, nil)
 	modelAcquireIsTTY, modelAcquirePromptReader, modelAcquirePrepareEngine = func() bool { return true }, strings.NewReader("n\n"), failHook[provisioning.EnginePrepareOptions, M](t, "declined")
 	c, d, outS, errS := acq("model-qwen4-35b-a3b-q4km", filepath.Join(tmp, "q1"))

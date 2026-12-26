@@ -141,7 +141,6 @@ func TestFreshOpsDiscoverWorkersBypassesStaleTableCache(t *testing.T) {
 		t.Fatalf("unexpected root handshake %q", got)
 	}
 
-	// Warm the 1s Table() cache BEFORE the child spawns its worker.
 	InvalidateTableCache()
 	if _, err := Table(); err != nil {
 		t.Fatalf("warm Table(): %v", err)
@@ -177,7 +176,6 @@ func TestFreshOpsDiscoverWorkersBypassesStaleTableCache(t *testing.T) {
 		}
 	}
 
-	// Cached Ops{} sees stale snapshot; FreshOps() must refresh the table and discover the worker immediately.
 	tableCacheMu.Lock()
 	cachedAtBefore := tableCacheAt
 	tableCacheMu.Unlock()

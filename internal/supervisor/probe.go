@@ -16,8 +16,6 @@ import (
 )
 
 const (
-	// PreloadFailureReasonPrefix prefixes WaitForReady failure reasons caused by
-	// MLX-VLM reporting preload_failures in /health.
 	PreloadFailureReasonPrefix = "preload_failed:"
 
 	maxProbeBodyBytes       = 64 * 1024
@@ -43,8 +41,6 @@ var (
 	}
 )
 
-// SupportsGracefulUnload reports whether the engine driver for family declares
-// a graceful pre-termination unload capability.
 func SupportsGracefulUnload(family string) bool {
 	if drv, ok := engine.Lookup(family); ok {
 		if _, ok := engine.As[engine.GracefulUnloader](drv); ok {
@@ -55,13 +51,10 @@ func SupportsGracefulUnload(family string) bool {
 	return false
 }
 
-// LoopbackEndpoint rewrites wildcard bind hosts (0.0.0.0, ::) to 127.0.0.1 for
-// local HTTP health and control requests while preserving scheme, port, and path.
 func LoopbackEndpoint(endpoint string) string {
 	return engine.LoopbackEndpoint(endpoint)
 }
 
-// HealthProbeOptions configures a single HTTP readiness probe via ProbeHealth.
 type HealthProbeOptions struct {
 	Endpoint            string
 	Family              string
@@ -74,7 +67,6 @@ type HealthProbeOptions struct {
 	Timeout             time.Duration
 }
 
-// HealthProbeResult reports the outcome of one HTTP readiness probe.
 type HealthProbeResult struct {
 	Ready             bool
 	ServedModel       string
@@ -86,11 +78,6 @@ type HealthProbeResult struct {
 	Detail            string
 }
 
-// ProbeHealth runs the unified engine readiness state machine:
-//   - Strict MLX-VLM /health validation when RequireMLXVLM is set
-//   - Strict Strata /health validation (service == "strata" && loaded == true) when RequireStrata is set
-//   - Sticky /v1/models fallback after /health returns 404 or 405 when AllowModelsFallback is set
-//   - Payload-aware /health inspection for MLX-VLM and Strata JSON bodies even when strict flags are false
 func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptions) HealthProbeResult {
 	base := strings.TrimRight(LoopbackEndpoint(opts.Endpoint), "/")
 	if base == "" {
@@ -393,7 +380,6 @@ func sanitizeProbeDetail(raw string) string {
 	return redaction.SanitizeText(raw, maxProbeDetailRunes, true)
 }
 
-// ProbeServedModel queries GET <endpoint>/v1/models and returns the first model ID.
 func ProbeServedModel(ctx context.Context, client *http.Client, endpoint string, timeout time.Duration) string {
 	base := strings.TrimRight(LoopbackEndpoint(endpoint), "/")
 	if base == "" {
@@ -440,7 +426,6 @@ func probeHTTPGet(ctx context.Context, client *http.Client, rawURL string, timeo
 	return resp.StatusCode, body, truncated, true, nil
 }
 
-// WaitReadyOptions configures WaitForReady polling for a starting engine.
 type WaitReadyOptions struct {
 	Endpoint            string
 	Family              string
@@ -454,9 +439,6 @@ type WaitReadyOptions struct {
 	ExitedCh            <-chan struct{}
 }
 
-// WaitForReady polls ProbeHealth with an initial fast backoff until the engine
-// becomes ready, exits, reports a fatal preload error, times out, or ctx cancels.
-// Reason is "", "cancelled", "exited", "timeout", or "preload_failed:<detail>".
 func WaitForReady(ctx context.Context, client *http.Client, opts WaitReadyOptions) (ready bool, servedModel, reason string) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -565,8 +547,6 @@ func sleepWaitReady(ctx context.Context, exitedCh <-chan struct{}, d time.Durati
 	}
 }
 
-// UnloadEngine invokes the GracefulUnloader capability of the engine driver
-// registered for family, cancelling early if exitedCh closes.
 func UnloadEngine(ctx context.Context, family, endpoint string, exitedCh <-chan struct{}) bool {
 	drv, ok := engine.Lookup(family)
 	if !ok {

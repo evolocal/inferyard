@@ -15,12 +15,10 @@ import (
 	"inferyard/internal/fileio"
 )
 
-// DetectOptions configures read-only local engine detection.
 type DetectOptions struct {
 	ExtraPaths []string
 }
 
-// DetectExecution holds the structured command result for engine detect.
 type DetectExecution struct {
 	ExitCode     int
 	Status       string
@@ -77,7 +75,6 @@ var (
 	}
 )
 
-// Detect probes common local engine binaries, Python venvs, and PolyStrata/Strata layouts read-only.
 func Detect(ctx context.Context, opts DetectOptions) (*DetectExecution, error) {
 	if ctxCancelled(ctx) {
 		return detectIncomplete(130, "interrupted", "cancelled"), nil
@@ -127,8 +124,6 @@ func defaultLookPath(name string) string {
 	return p
 }
 
-// defaultWorkspaceEngineLayers resolves Studio-managed engine directories in priority
-// order: Studio settings workspace_root first, then the standard ~/.inferyard roots.
 func defaultWorkspaceEngineLayers(home, configDir string) [][]string {
 	var layers [][]string
 	seen := map[string]bool{}

@@ -18,16 +18,8 @@ const (
 	splashModelBaseNameFallbackLabel = "model"
 )
 
-// splashDefaultDraftAvailable is test-injectable while defaulting to the offline HF Hub cache check.
 var splashDefaultDraftAvailable = tuning.SplashDefaultDraftAvailable
 
-// preflightSplashModel rejects GGUF models Splash cannot start before any process is launched:
-//   - qwen4exp GGUFs must embed per_layer_token_embd.weight (single file or split shard);
-//   - qwen4exp GGUFs without an explicit --draft-model need the default DFlash2 draft snapshot
-//     in the local Hub cache because Splash launches offline by default.
-//
-// Standalone PLE companion models (e.g. Fable5) and shard-local PLE GGUFs are handled separately:
-// only embedded tensors are accepted for Splash.
 func preflightSplashModel(ctx context.Context, modelPath string, extraArgs []string, instEnv map[string]string) error {
 	if !fileio.IsRegularFile(modelPath) || !config.IsGGUFPath(modelPath) {
 		return nil

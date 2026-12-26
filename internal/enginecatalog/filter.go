@@ -2,9 +2,6 @@ package enginecatalog
 
 import "reflect"
 
-// FilterCompatible returns a copy of c where any release failing isCompatible falls back
-// to the corresponding track in fallback. Tracks sharing a differing shared_runtime with
-// any fallen-back track are held back together so no live release mixes mismatched runtimes.
 func (c *VerifiedCatalog) FilterCompatible(fallback *VerifiedCatalog, isCompatible func(minVer string) bool) (*VerifiedCatalog, error) {
 	if c == nil || fallback == nil || isCompatible == nil {
 		return c, nil

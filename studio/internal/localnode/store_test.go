@@ -15,7 +15,6 @@ func TestStoreMigrationCRUDAndInvariants(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), DefaultDBName)
 
-	// Seed a v1 database to verify forward v1 -> v2 migration.
 	rawDB, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +45,6 @@ func TestStoreMigrationCRUDAndInvariants(t *testing.T) {
 		t.Fatalf("legacy row after migration: (%+v, %v, %v)", leg, found, err)
 	}
 
-	// Upsert v2 extended fields and round-trip.
 	rec := ServiceRecord{
 		ServiceID: "svc-v2", OwnerClientID: "studio-1", OwnerKind: ClientKindStudio,
 		Cmd: "/usr/bin/llama-server", Args: []string{"--port", "8080"}, PID: 99, StartTicks: 777,
@@ -63,7 +61,6 @@ func TestStoreMigrationCRUDAndInvariants(t *testing.T) {
 		t.Fatalf("GetService v2 mismatch: %+v", got)
 	}
 
-	// UpdateServiceStateIfMatch rejects PID/ticks mismatch and never reverts terminal states to identity_unverified.
 	if upd, err := st.UpdateServiceStateIfMatch(ctx, "svc-v2", 99, 999, ServiceStateStopped, nowRFC3339()); err != nil || upd {
 		t.Fatalf("mismatched ticks unexpectedly updated: (%v, %v)", upd, err)
 	}
@@ -74,7 +71,6 @@ func TestStoreMigrationCRUDAndInvariants(t *testing.T) {
 		t.Fatalf("terminal exited must not revert to identity_unverified: (%v, %v)", upd, err)
 	}
 
-	// Job CRUD + duplicate + CancelQueuedJobsByOwner.
 	now := nowRFC3339()
 	if err := st.InsertJob(ctx, JobRecord{"job-1", "studio-1", ClientKindStudio, JobStateQueued, now, now}); err != nil {
 		t.Fatal(err)

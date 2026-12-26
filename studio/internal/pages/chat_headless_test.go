@@ -328,7 +328,6 @@ func TestChatStreamingLifecycleMarkdownAndUIHeadless(t *testing.T) {
 			}
 		}
 
-		// Live case drawer keeps split layout before first token arrives, then streams & completes cleanly.
 		ds := readyState("detail")
 		ds.detailCaseID = "case-1"
 		detail := &core.RunTaskDetail{Task: core.RunTask{TaskId: "run-1", State: "running"}, Progress: &core.RunProgress{Cases: []core.CaseProgress{{CaseId: "case-1", State: "running", Prompt: ptr("Write a Go function.")}}}}
@@ -344,7 +343,6 @@ func TestChatStreamingLifecycleMarkdownAndUIHeadless(t *testing.T) {
 		dtt.Advance(400 * time.Millisecond)
 		t1Must(t, dtt.Image() != nil && dtt.Image().Bounds().Dx() > 0, "empty live case drawer render")
 
-		// ReduceMotion false/true settle stability + zero pixel diff on re-render (x >= 232) + wait RoleStatus.
 		for _, reduced := range []bool{false, true} {
 			as, asvc := t1ChatState(t, nil)
 			as.managedServices = []core.EngineState{t1ChatLocalSvc("a11y-1", "Qwen3-8B", "qwen3-8b", srv.URL, 16384)}

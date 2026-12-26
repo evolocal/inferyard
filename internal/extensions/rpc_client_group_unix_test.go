@@ -43,7 +43,6 @@ sys.exit(0)
 		_ = client.Close()
 		t.Fatalf("expected positive grandchild pid, got %d", res.ChildPID)
 	}
-	// Wait until the leader process has exited BEFORE calling Close().
 	select {
 	case <-client.waitDone:
 	case <-time.After(3 * time.Second):
@@ -53,7 +52,6 @@ sys.exit(0)
 	if err := client.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	// Grandchild in the same process group must be terminated by Close().
 	if err := syscall.Kill(res.ChildPID, 0); !errors.Is(err, syscall.ESRCH) {
 		_ = syscall.Kill(res.ChildPID, syscall.SIGKILL)
 		t.Fatalf("grandchild pid %d still alive after Close(): kill(0) err=%v", res.ChildPID, err)

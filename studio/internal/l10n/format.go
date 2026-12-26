@@ -55,7 +55,6 @@ func matchSupportedLocale(norm string) string {
 	}
 }
 
-// ValidateMessage checks balanced braces and valid simple/plural ICU placeholders.
 func ValidateMessage(pattern string) error {
 	_, err := renderMessage(pattern, LanguageEn, nil, "", true)
 	return err

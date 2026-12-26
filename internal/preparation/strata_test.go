@@ -30,7 +30,6 @@ func TestResolvePolystrataAndStrataIsolation(t *testing.T) {
 		"environment":   map[string]any{},
 	}
 
-	// 1. Direct GGUF (gemma4) + sibling tokenizer + unsupported arch rejection.
 	gguf := writeTestGGUF(t, filepath.Join(tmp, "models", "gemma4-q4.gguf"), 12,
 		ggufKV{"general.name", "Gemma4-Test"}, ggufKV{"general.architecture", "gemma4"},
 		ggufKV{"gemma4.context_length", uint32(16384)}, ggufKV{"gemma4.block_count", uint32(8)},
@@ -51,7 +50,6 @@ func TestResolvePolystrataAndStrataIsolation(t *testing.T) {
 	_, err = ResolvePolystrataModel(PolystrataResolveOptions{Installation: inst, ModelInput: badGGUF, OutDir: outDir, ContextSize: IntPtr(4096), System: "Darwin"})
 	assertPrepReason(t, err, "polystrata_gguf_architecture_unsupported")
 
-	// 2. Cross-checkout rebind with vision preserved vs stripped + plaintext credential rejection.
 	oldRoot := filepath.Join(tmp, "old-polystrata")
 	oldExe := writeBytes(t, filepath.Join(oldRoot, "terminal", "engine-poly", "strata-poly"), []byte("old"), 0o755)
 	oldVis := writeBytes(t, filepath.Join(oldRoot, "terminal", "engine-poly", "strata-vision"), []byte("oldv"), 0o755)
@@ -73,7 +71,6 @@ func TestResolvePolystrataAndStrataIsolation(t *testing.T) {
 	_, err = ResolvePolystrataModel(PolystrataResolveOptions{Installation: inst, ModelInput: credCfg, OutDir: outDir, ContextSize: IntPtr(4096), System: "Darwin"})
 	assertPrepReason(t, err, "polystrata_plaintext_credential_rejected")
 
-	// 3. Strata family isolation, strata-serve-<sha12>.json digest, context cap, cross-family rejection.
 	strataRoot := filepath.Join(tmp, "strata-v0.2.26")
 	strataPy, strataExe, termDir := makeStrataVersionedLayout(t, strataRoot, "Darwin")
 	strataRootReal, _ := evidence.ResolvePathStrict(strataRoot)
@@ -170,7 +167,6 @@ func TestResolveStrataQwen4GGUFLayoutsCacheProfileAndRejections(t *testing.T) {
 		return len(strings.Split(strings.TrimSpace(string(raw)), "\n"))
 	}
 
-	// Layout 1: Split 2-shard Qwen4 GGUF (PLE in shard 2).
 	splitDir := filepath.Join(tmp, "m", "split")
 	shard1 := writeTestGGUFWithTensors(t, filepath.Join(splitDir, "Qwen4-00001-of-00002.gguf"), []ggufKV{
 		{"general.name", "Qwen4-Split"}, {"general.architecture", "qwen4exp"},
@@ -190,7 +186,6 @@ func TestResolveStrataQwen4GGUFLayoutsCacheProfileAndRejections(t *testing.T) {
 	if _, ctxVal, _, _, err := config.InspectStrataPayload(resSplit.DerivedConfig, polystrataBases(inst, resSplit.ConfigPath), true); err != nil || ctxVal == nil || *ctxVal != 8192 {
 		t.Fatalf("InspectStrataPayload failed: ctx=%v err=%v", ctxVal, err)
 	}
-	// Verify STRP 81944-byte uniform profile & stamp + cache hit + invalidation + MatchesStrataQwen4PrepTrunk.
 	prepDir := filepath.Dir(resSplit.ModelAsset)
 	profBytes, err := os.ReadFile(filepath.Join(prepDir, "expert-profile-40x256.bin"))
 	if err != nil || len(profBytes) != 81944 || string(profBytes[:4]) != "STRP" || binary.LittleEndian.Uint32(profBytes[8:12]) != 40 || binary.LittleEndian.Uint32(profBytes[12:16]) != 256 {
@@ -214,7 +209,6 @@ func TestResolveStrataQwen4GGUFLayoutsCacheProfileAndRejections(t *testing.T) {
 	_, err = ResolvePolystrataModel(PolystrataResolveOptions{Ctx: context.Background(), Installation: inst, ModelInput: shard1, OutDir: outDir, ContextSize: IntPtr(8192), System: "Darwin"})
 	assertPrepReason(t, err, "split_gguf_incomplete")
 
-	// Layout 2: External companion PLE via source.json.
 	fableDir := filepath.Join(tmp, "m", "fable")
 	fableMain := writeTestGGUFWithTensors(t, filepath.Join(fableDir, "Fable.gguf"), []ggufKV{
 		{"general.name", "Fable"}, {"general.architecture", "qwen4exp"}, {"qwen4exp.block_count", uint32(41)}, {"qwen4exp.nextn_predict_layers", uint32(1)}, {"qwen4exp.expert_count", uint32(256)}, {"qwen4exp.context_length", uint32(131072)},
@@ -233,7 +227,6 @@ func TestResolveStrataQwen4GGUFLayoutsCacheProfileAndRejections(t *testing.T) {
 		t.Fatal("MatchesStrataQwen4PrepTrunk must reject different source")
 	}
 
-	// Layout 3: Single-file embedded PLE + PrepareServePlan e2e + rejections.
 	single := writeTestGGUFWithTensors(t, filepath.Join(tmp, "m", "single.gguf"), []ggufKV{
 		{"general.name", "Qwen4-Single"}, {"general.architecture", "qwen4exp"}, {"qwen4exp.block_count", uint32(40)}, {"qwen4exp.expert_count", uint32(256)}, {"qwen4exp.context_length", uint32(131072)},
 	}, []string{"token_embd.weight", "per_layer_token_embd.weight"})

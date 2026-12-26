@@ -58,7 +58,6 @@ func TestMaterializeMLXLayoutAndLegacyRemap(t *testing.T) {
 	if len(mat.BackendSHA256) != 64 || len(mat.DiagnosticSHA256) != 64 || len(mat.FormalSHA256) != 64 || len(mat.BundleSHA256) != 64 {
 		t.Fatalf("invalid materialized sha256 digests: %+v", mat)
 	}
-	// Verify relative path load by executing materialized formal script --help with Python.
 	if py, err := exec.LookPath("python3"); err == nil {
 		cmd := exec.Command(py, "-B", mat.FormalPath, "--help")
 		out, runErr := cmd.CombinedOutput()

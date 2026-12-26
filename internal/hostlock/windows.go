@@ -154,7 +154,6 @@ func lockRangeZeroWin(h windows.Handle) error {
 		if err == nil || !IsCode(err, ErrCodeLockHeld) {
 			return err
 		}
-		// If a shared lock also contends, a real exclusive holder is active: fail fast.
 		if shErr := lockRangeZeroSharedWin(h); shErr != nil {
 			if IsCode(shErr, ErrCodeLockHeld) {
 				return err
@@ -247,7 +246,6 @@ func probeLockFile(path string) (bool, error) {
 	return false, nil
 }
 
-// ReadStateBytes performs a bounded (1 MiB), no-follow, safety-checked read of statePath.
 func ReadStateBytes(path string) ([]byte, error) {
 	h, before, err := openNoFollowWin(path, windows.GENERIC_READ, windows.OPEN_EXISTING)
 	if err != nil {

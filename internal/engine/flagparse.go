@@ -17,10 +17,8 @@ import (
 	"time"
 )
 
-// StartupLogTruncatedSep separates head and tail slices in truncated startup logs.
 const StartupLogTruncatedSep = "\n...\n"
 
-// NormalizeBoolToggle normalizes boolean toggle strings to on/off/auto.
 func NormalizeBoolToggle(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "1", "true", "on", "enabled", "yes":
@@ -34,8 +32,6 @@ func NormalizeBoolToggle(raw string) string {
 	}
 }
 
-// LoopbackEndpoint rewrites wildcard bind hosts (0.0.0.0, ::) to 127.0.0.1 for
-// local HTTP health and control requests while preserving scheme, port, and path.
 func LoopbackEndpoint(endpoint string) string {
 	trimmed := strings.TrimSpace(endpoint)
 	if trimmed == "" {

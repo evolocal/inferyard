@@ -2,7 +2,6 @@ package proxy
 
 import "net/http"
 
-// ProtocolMode identifies how a turn traversed the observing proxy.
 type ProtocolMode string
 
 const (
@@ -11,7 +10,6 @@ const (
 	ProtocolModeResponsesToChatBridge ProtocolMode = "responses_to_chat_bridge"
 )
 
-// TurnRole classifies an observed request within an agent benchmark session.
 type TurnRole string
 
 const (
@@ -20,31 +18,18 @@ const (
 	TurnRoleAuxiliary  TurnRole = "auxiliary"
 )
 
-// Config configures a loopback observing proxy server.
 type Config struct {
-	// UpstreamBaseURL must be a loopback HTTP URL (127.0.0.1, localhost, or ::1), with or without /v1.
-	UpstreamBaseURL string
-	// ServedModel is written into forwarded request payloads as "model" when non-empty.
-	ServedModel string
-	// AuthToken authenticates /v1/* requests; when empty, a 32-byte random hex nonce is generated.
-	AuthToken string
-	// UpstreamSupportsResponses overrides /v1/responses detection when non-nil.
-	// When nil, the proxy probes lazily on the first /v1/responses call and caches 404/405/501 fallback.
+	UpstreamBaseURL           string
+	ServedModel               string
+	AuthToken                 string
 	UpstreamSupportsResponses *bool
-	// TargetFloorTokens is the target prompt floor used by turn role classification.
-	TargetFloorTokens int64
-	// ExpectTools classifies zero-tool small side requests (e.g. auto-title) as auxiliary when true.
-	ExpectTools bool
-	// TurnsLogPath is an optional JSONL file where each finalized TurnRecord is appended atomically.
-	TurnsLogPath string
-	// OnTurn is an optional callback invoked after each finalized turn with a copy of the TurnRecord.
-	OnTurn func(TurnRecord)
-	// HTTPClient optionally overrides the upstream HTTP client (primarily for tests).
-	HTTPClient *http.Client
+	TargetFloorTokens         int64
+	ExpectTools               bool
+	TurnsLogPath              string
+	OnTurn                    func(TurnRecord)
+	HTTPClient                *http.Client
 }
 
-// EngineTimings holds engine-reported timing metrics extracted from upstream responses.
-// Missing fields remain nil and are never filled with zero.
 type EngineTimings struct {
 	Definition         string   `json:"definition,omitempty"`
 	Speculative        bool     `json:"speculative"`
@@ -57,8 +42,6 @@ type EngineTimings struct {
 	PredictedPerSecond *float64 `json:"predicted_per_second"`
 }
 
-// TurnRecord captures forensic timing, token, prefix-stability, and tool-call evidence for one inference request.
-// Unreported numeric metrics remain nil (JSON null) rather than zero.
 type TurnRecord struct {
 	TurnIndex          int            `json:"turn_index"`
 	PrimaryIndex       int            `json:"primary_index"`

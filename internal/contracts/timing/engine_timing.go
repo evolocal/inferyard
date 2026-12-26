@@ -26,7 +26,6 @@ var (
 	Durations               = []string{"prompt_ms", "predicted_ms"}
 )
 
-// CaptureTimings normalizes a raw engine timing payload into the versioned timing record.
 func CaptureTimings(raw any, final bool, definition ...string) map[string]any {
 	def := Definition
 	if len(definition) > 0 {
@@ -88,7 +87,6 @@ func CaptureTimings(raw any, final bool, definition ...string) map[string]any {
 	return result
 }
 
-// EngineRates computes L06 prefill and L07 decode rates (token/s) from a request row.
 func EngineRates(row map[string]any) map[string]any {
 	var records, finals []map[string]any
 	switch s := row["engine_timings"].(type) {

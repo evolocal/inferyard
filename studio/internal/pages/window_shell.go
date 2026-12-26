@@ -75,8 +75,6 @@ var (
 	benchmarkNavigation = navigation[4:]
 )
 
-// --- Workspace Mode & Navigation ---
-
 func isGlobalShellPage(page string) bool {
 	return slices.Contains([]string{"settings", "space"}, canonicalPageID(page))
 }
@@ -345,8 +343,6 @@ func (s *viewState) selectPage(id string) {
 	emitIf(!s.guardLeaveSettings(resolved, func() { s.selectPageNow(id) }), func() { s.selectPageNow(id) })
 }
 
-// --- Left Sidebar Navigation & Footer ---
-
 func (s *viewState) leftNav() {
 	defer s.bindFrameViewState()()
 	t, navScroll := design.TokensOf(), *pageStateOr("sidebar-nav-scroll", ui.NewScrollState)
@@ -477,7 +473,9 @@ func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 		}))
 		var txt ui.Element
 		btn.Children(func() {
-			sidebarIconSlot(func() { remixicon.IconWithHover(spec.icon, sidebar.ControlIconSize, fg, pick(active, fg, t.Color.FgPrimary), btn) })
+			sidebarIconSlot(func() {
+				remixicon.IconWithHover(spec.icon, sidebar.ControlIconSize, fg, pick(active, fg, t.Color.FgPrimary), btn)
+			})
 			txt = bodyTxt(spec.label, fg, growMin0, style.SingleLine(true), style.FontWeight(500), styleIf(!active, style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary)), design.ButtonTransition(false)))
 			if spec.activity != "" && !active {
 				collapseSlot("nav-act-"+spec.id, func() { design.DotLoader(dots.PatternSpinner, 12, t.Color.Active.Fg, "") })
@@ -548,8 +546,6 @@ func (s *viewState) roundWorkActive() bool {
 	}
 	return s.task.failure == nil && s.engineState.State != "failed"
 }
-
-// --- Benchmark Task Reset & Workspace Reset ---
 
 func (s *viewState) openServiceParamsFromSweepItem(rec core.SweepRecord, it core.SweepItem) {
 	emitIf(rec.NodeID != "" && rec.NodeID != s.activeNodeID(), func() { s.selectViewNode(rec.NodeID) })
@@ -737,8 +733,6 @@ func taskWait(ctx context.Context) bool {
 		return true
 	}
 }
-
-// --- Page Header Bar ---
 
 type pageHeaderSpec struct {
 	title           string
@@ -1003,8 +997,6 @@ func (s *viewState) reportsPageHeader() pageHeaderSpec {
 	return spec
 }
 
-// --- Sidebar Status Popovers & Notification Bell ---
-
 type queueActivity struct{ running, waiting int }
 
 func (q queueActivity) active() bool { return q.running+q.waiting > 0 }
@@ -1033,17 +1025,17 @@ func (s *viewState) queueActivity() queueActivity {
 }
 
 type sidebarStatusSpec struct {
-	key, label, ariaLabel, badgeText string
+	key, label, ariaLabel, badgeText       string
 	dot, dotPulse, highlight, popNoPadding bool
-	kind                             design.StateKind
-	progress                         float64
-	popWidth                         float32
-	leading                          func()
-	leadingWith                      func(hovered bool)
-	leadingFor                       func(trigger ui.Element)
-	onClick                          func()
-	open                             *bool
-	pop                              func(close func())
+	kind                                   design.StateKind
+	progress                               float64
+	popWidth                               float32
+	leading                                func()
+	leadingWith                            func(hovered bool)
+	leadingFor                             func(trigger ui.Element)
+	onClick                                func()
+	open                                   *bool
+	pop                                    func(close func())
 }
 
 func (s *viewState) closeSidebarPopoversExcept(keep *bool) {
@@ -1267,7 +1259,9 @@ func (s *viewState) sidebarDownloadRow() {
 	emitIf(total > 0, func() { pct = max(0.0, min(1.0, float64(done)/float64(total))) })
 	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-download-status", label: pick(pct >= 0, fmt.Sprintf("%s · %d%%", label, int(pct*100)), label), ariaLabel: label, badgeText: fmt.Sprintf("%d", n), kind: design.StateActive, progress: pct,
-		leadingFor: func(anchor ui.Element) { remixicon.Icon(remixicon.Download, 15, design.TokensOf().State.ForKind(design.StateActive), anchor) }, open: &s.sidebarDownloadOpen,
+		leadingFor: func(anchor ui.Element) {
+			remixicon.Icon(remixicon.Download, 15, design.TokensOf().State.ForKind(design.StateActive), anchor)
+		}, open: &s.sidebarDownloadOpen,
 		pop: func(close func()) {
 			ui.Text(label).Style(style.FontFeatures("tnum"))
 			button(tr("sidebar.status.open_downloads")).Style(style.AlignSelf(style.Start)).OnClick(s.withNotify(func() { s.navigateTo(s.downloadsPage(), ""); close() }))
@@ -1408,8 +1402,6 @@ func (s *viewState) notificationBell(maxCanvasWidth float32) {
 		}, ui.Placement{Side: ui.SideRight, Align: style.End, EdgeMargin: t.Space.Rel.Group})
 	})
 }
-
-// --- App Self-Update Badge, Settings Row & Dialog ---
 
 var openUpdatePathFunc = core.OpenPathInOS
 var updateCheckErrorCodes = map[string]bool{
@@ -1831,8 +1823,6 @@ func (s *viewState) updateDialog() {
 		)
 	})
 }
-
-// --- Settings Root Shell & Workspace Storage ---
 
 type settingDraft struct{ workspace, downloadProxy string }
 

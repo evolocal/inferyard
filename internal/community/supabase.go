@@ -134,25 +134,25 @@ type LogoutResult struct {
 }
 
 type AggregateEntry struct {
-	ArtifactID              string             `json:"artifact_id"`
-	HardwareClass           string             `json:"hardware_class"`
-	Engine                  string             `json:"engine"`
-	Backend                 string             `json:"backend"`
-	Suite                   string             `json:"suite"`
-	BundleVersion           string             `json:"bundle_version"`
-	ScorerVersion           string             `json:"scorer_version"`
-	ReasoningMode           string             `json:"reasoning_mode"`
-	SpeedMetric             string             `json:"speed_metric"`
-	MedianTPS               *float64           `json:"median_tps"`
-	P25TPS                  *float64           `json:"p25_tps"`
-	P75TPS                  *float64           `json:"p75_tps"`
-	MedianPassRate          *float64           `json:"median_pass_rate"`
-	SampleCount             int                `json:"sample_count"`
-	ContributorCount        int                `json:"contributor_count"`
-	UpdatedAt               string             `json:"updated_at"`
-	MedianPeakMemBytes      *int64             `json:"median_peak_mem_bytes,omitempty"`
-	MedianPeakGPUMemBytes   *int64             `json:"median_peak_gpu_mem_bytes,omitempty"`
-	MedianLatencyP50Ms      *float64           `json:"median_latency_p50_ms,omitempty"`
+	ArtifactID              string                            `json:"artifact_id"`
+	HardwareClass           string                            `json:"hardware_class"`
+	Engine                  string                            `json:"engine"`
+	Backend                 string                            `json:"backend"`
+	Suite                   string                            `json:"suite"`
+	BundleVersion           string                            `json:"bundle_version"`
+	ScorerVersion           string                            `json:"scorer_version"`
+	ReasoningMode           string                            `json:"reasoning_mode"`
+	SpeedMetric             string                            `json:"speed_metric"`
+	MedianTPS               *float64                          `json:"median_tps"`
+	P25TPS                  *float64                          `json:"p25_tps"`
+	P75TPS                  *float64                          `json:"p75_tps"`
+	MedianPassRate          *float64                          `json:"median_pass_rate"`
+	SampleCount             int                               `json:"sample_count"`
+	ContributorCount        int                               `json:"contributor_count"`
+	UpdatedAt               string                            `json:"updated_at"`
+	MedianPeakMemBytes      *int64                            `json:"median_peak_mem_bytes,omitempty"`
+	MedianPeakGPUMemBytes   *int64                            `json:"median_peak_gpu_mem_bytes,omitempty"`
+	MedianLatencyP50Ms      *float64                          `json:"median_latency_p50_ms,omitempty"`
 	MedianCategoryPassRates map[string]float64                `json:"median_category_pass_rates,omitempty"`
 	RecommendedLaunchConfig *LaunchConfig                     `json:"recommended_launch_config,omitempty"`
 	AgentID                 string                            `json:"agent_id,omitempty"`
@@ -160,35 +160,35 @@ type AggregateEntry struct {
 }
 
 type SubmissionPayload struct {
-	SchemaVersion        string                   `json:"schema_version"`
-	SourceManifestSHA256 string                   `json:"source_manifest_sha256"`
-	ArtifactID           string                   `json:"artifact_id"`
-	ModelSourceRef       string                   `json:"model_source_ref"`
-	ModelTitle           string                   `json:"model_title,omitempty"`
-	ModelQuantization    string                   `json:"model_quantization,omitempty"`
-	ModelPublisher       string                   `json:"model_publisher,omitempty"`
-	BindingConfidence    string                   `json:"binding_confidence"`
-	Engine               string                   `json:"engine"`
-	Backend              string                   `json:"backend"`
-	Suite                string                   `json:"suite"`
-	BundleVersion        string                   `json:"bundle_version"`
-	ScorerVersion        string                   `json:"scorer_version"`
-	ReasoningMode        string                   `json:"reasoning_mode"`
-	SpeedMetric          string                   `json:"speed_metric"`
-	SpeedTPS             *float64                 `json:"speed_tps"`
-	Passed               *int                     `json:"passed"`
-	Total                *int                     `json:"total"`
-	PassRate             *float64                 `json:"pass_rate"`
-	CategoryScores       map[string]CategoryScore `json:"category_scores,omitempty"`
-	PeakMemBytes         *int64                   `json:"peak_mem_bytes"`
-	PeakGPUMemBytes      *int64                   `json:"peak_gpu_mem_bytes"`
-	DecodeTPS            *float64                 `json:"decode_tps"`
-	OutputTPS            *float64                 `json:"output_tps"`
-	LatencyP50Ms         *float64                 `json:"latency_p50_ms"`
-	LatencyP95Ms         *float64                 `json:"latency_p95_ms"`
-	ContextSize          *int64                   `json:"context_size"`
-	HardwareLabel        string                   `json:"hardware_label"`
-	HardwareClass        string                   `json:"hardware_class"`
+	SchemaVersion        string                            `json:"schema_version"`
+	SourceManifestSHA256 string                            `json:"source_manifest_sha256"`
+	ArtifactID           string                            `json:"artifact_id"`
+	ModelSourceRef       string                            `json:"model_source_ref"`
+	ModelTitle           string                            `json:"model_title,omitempty"`
+	ModelQuantization    string                            `json:"model_quantization,omitempty"`
+	ModelPublisher       string                            `json:"model_publisher,omitempty"`
+	BindingConfidence    string                            `json:"binding_confidence"`
+	Engine               string                            `json:"engine"`
+	Backend              string                            `json:"backend"`
+	Suite                string                            `json:"suite"`
+	BundleVersion        string                            `json:"bundle_version"`
+	ScorerVersion        string                            `json:"scorer_version"`
+	ReasoningMode        string                            `json:"reasoning_mode"`
+	SpeedMetric          string                            `json:"speed_metric"`
+	SpeedTPS             *float64                          `json:"speed_tps"`
+	Passed               *int                              `json:"passed"`
+	Total                *int                              `json:"total"`
+	PassRate             *float64                          `json:"pass_rate"`
+	CategoryScores       map[string]CategoryScore          `json:"category_scores,omitempty"`
+	PeakMemBytes         *int64                            `json:"peak_mem_bytes"`
+	PeakGPUMemBytes      *int64                            `json:"peak_gpu_mem_bytes"`
+	DecodeTPS            *float64                          `json:"decode_tps"`
+	OutputTPS            *float64                          `json:"output_tps"`
+	LatencyP50Ms         *float64                          `json:"latency_p50_ms"`
+	LatencyP95Ms         *float64                          `json:"latency_p95_ms"`
+	ContextSize          *int64                            `json:"context_size"`
+	HardwareLabel        string                            `json:"hardware_label"`
+	HardwareClass        string                            `json:"hardware_class"`
 	Visibility           string                            `json:"visibility"`
 	Note                 string                            `json:"note"`
 	SVGOutputs           []SubmissionSVG                   `json:"svg_outputs,omitempty"`
@@ -232,36 +232,36 @@ func (r CLISubmitResult) MarshalJSON() ([]byte, error) {
 }
 
 type PublicSubmission struct {
-	ID                 int64                    `json:"id"`
-	ArtifactID         string                   `json:"artifact_id"`
-	Engine             string                   `json:"engine"`
-	Backend            string                   `json:"backend"`
-	Suite              string                   `json:"suite"`
-	BundleVersion      string                   `json:"bundle_version"`
-	ScorerVersion      string                   `json:"scorer_version"`
-	ReasoningMode      string                   `json:"reasoning_mode"`
-	SpeedMetric        string                   `json:"speed_metric"`
-	SpeedTPS           *float64                 `json:"speed_tps"`
-	Passed             *int                     `json:"passed"`
-	Total              *int                     `json:"total"`
-	PassRate           *float64                 `json:"pass_rate"`
-	CategoryScores     map[string]CategoryScore `json:"category_scores,omitempty"`
-	PeakMemBytes       *int64                   `json:"peak_mem_bytes"`
-	PeakGPUMemBytes    *int64                   `json:"peak_gpu_mem_bytes"`
-	DecodeTPS          *float64                 `json:"decode_tps"`
-	OutputTPS          *float64                 `json:"output_tps"`
-	LatencyP50Ms       *float64                 `json:"latency_p50_ms"`
-	LatencyP95Ms       *float64                 `json:"latency_p95_ms"`
-	ContextSize        *int64                   `json:"context_size"`
-	HardwareLabel      string                   `json:"hardware_label"`
-	HardwareClass      string                   `json:"hardware_class"`
-	Visibility         string                   `json:"visibility"`
-	SubmitterLogin     string                   `json:"submitter_login"`
-	SubmitterAvatarURL string                   `json:"submitter_avatar_url"`
-	VerifiedAt         string                   `json:"verified_at"`
-	CreatedAt          string                   `json:"created_at"`
-	ModelTitle         string                   `json:"model_title"`
-	ModelQuantization  string                   `json:"model_quantization"`
+	ID                 int64                             `json:"id"`
+	ArtifactID         string                            `json:"artifact_id"`
+	Engine             string                            `json:"engine"`
+	Backend            string                            `json:"backend"`
+	Suite              string                            `json:"suite"`
+	BundleVersion      string                            `json:"bundle_version"`
+	ScorerVersion      string                            `json:"scorer_version"`
+	ReasoningMode      string                            `json:"reasoning_mode"`
+	SpeedMetric        string                            `json:"speed_metric"`
+	SpeedTPS           *float64                          `json:"speed_tps"`
+	Passed             *int                              `json:"passed"`
+	Total              *int                              `json:"total"`
+	PassRate           *float64                          `json:"pass_rate"`
+	CategoryScores     map[string]CategoryScore          `json:"category_scores,omitempty"`
+	PeakMemBytes       *int64                            `json:"peak_mem_bytes"`
+	PeakGPUMemBytes    *int64                            `json:"peak_gpu_mem_bytes"`
+	DecodeTPS          *float64                          `json:"decode_tps"`
+	OutputTPS          *float64                          `json:"output_tps"`
+	LatencyP50Ms       *float64                          `json:"latency_p50_ms"`
+	LatencyP95Ms       *float64                          `json:"latency_p95_ms"`
+	ContextSize        *int64                            `json:"context_size"`
+	HardwareLabel      string                            `json:"hardware_label"`
+	HardwareClass      string                            `json:"hardware_class"`
+	Visibility         string                            `json:"visibility"`
+	SubmitterLogin     string                            `json:"submitter_login"`
+	SubmitterAvatarURL string                            `json:"submitter_avatar_url"`
+	VerifiedAt         string                            `json:"verified_at"`
+	CreatedAt          string                            `json:"created_at"`
+	ModelTitle         string                            `json:"model_title"`
+	ModelQuantization  string                            `json:"model_quantization"`
 	ModelPublisher     string                            `json:"model_publisher"`
 	LaunchConfig       *LaunchConfig                     `json:"launch_config,omitempty"`
 	AgentID            *string                           `json:"agent_id,omitempty"`
@@ -328,35 +328,35 @@ type UserProfile struct {
 }
 
 type MySubmission struct {
-	ID                int64                    `json:"id"`
-	ArtifactID        string                   `json:"artifact_id"`
-	Engine            string                   `json:"engine"`
-	Backend           string                   `json:"backend"`
-	Suite             string                   `json:"suite"`
-	BundleVersion     string                   `json:"bundle_version"`
-	ScorerVersion     string                   `json:"scorer_version"`
-	ReasoningMode     string                   `json:"reasoning_mode"`
-	SpeedMetric       string                   `json:"speed_metric"`
-	SpeedTPS          *float64                 `json:"speed_tps"`
-	Passed            *int                     `json:"passed"`
-	Total             *int                     `json:"total"`
-	PassRate          *float64                 `json:"pass_rate"`
-	CategoryScores    map[string]CategoryScore `json:"category_scores,omitempty"`
-	PeakMemBytes      *int64                   `json:"peak_mem_bytes"`
-	PeakGPUMemBytes   *int64                   `json:"peak_gpu_mem_bytes"`
-	DecodeTPS         *float64                 `json:"decode_tps"`
-	OutputTPS         *float64                 `json:"output_tps"`
-	LatencyP50Ms      *float64                 `json:"latency_p50_ms"`
-	LatencyP95Ms      *float64                 `json:"latency_p95_ms"`
-	ContextSize       *int64                   `json:"context_size"`
-	HardwareLabel     string                   `json:"hardware_label"`
-	HardwareClass     string                   `json:"hardware_class"`
-	BindingConfidence string                   `json:"binding_confidence"`
-	Visibility        string                   `json:"visibility"`
-	Note              string                   `json:"note"`
-	NoteUpdatedAt     string                   `json:"note_updated_at"`
-	Status            string                   `json:"status"`
-	RejectReason      string                   `json:"reject_reason"`
+	ID                int64                             `json:"id"`
+	ArtifactID        string                            `json:"artifact_id"`
+	Engine            string                            `json:"engine"`
+	Backend           string                            `json:"backend"`
+	Suite             string                            `json:"suite"`
+	BundleVersion     string                            `json:"bundle_version"`
+	ScorerVersion     string                            `json:"scorer_version"`
+	ReasoningMode     string                            `json:"reasoning_mode"`
+	SpeedMetric       string                            `json:"speed_metric"`
+	SpeedTPS          *float64                          `json:"speed_tps"`
+	Passed            *int                              `json:"passed"`
+	Total             *int                              `json:"total"`
+	PassRate          *float64                          `json:"pass_rate"`
+	CategoryScores    map[string]CategoryScore          `json:"category_scores,omitempty"`
+	PeakMemBytes      *int64                            `json:"peak_mem_bytes"`
+	PeakGPUMemBytes   *int64                            `json:"peak_gpu_mem_bytes"`
+	DecodeTPS         *float64                          `json:"decode_tps"`
+	OutputTPS         *float64                          `json:"output_tps"`
+	LatencyP50Ms      *float64                          `json:"latency_p50_ms"`
+	LatencyP95Ms      *float64                          `json:"latency_p95_ms"`
+	ContextSize       *int64                            `json:"context_size"`
+	HardwareLabel     string                            `json:"hardware_label"`
+	HardwareClass     string                            `json:"hardware_class"`
+	BindingConfidence string                            `json:"binding_confidence"`
+	Visibility        string                            `json:"visibility"`
+	Note              string                            `json:"note"`
+	NoteUpdatedAt     string                            `json:"note_updated_at"`
+	Status            string                            `json:"status"`
+	RejectReason      string                            `json:"reject_reason"`
 	ReviewedAt        string                            `json:"reviewed_at"`
 	CreatedAt         string                            `json:"created_at"`
 	LaunchConfig      *LaunchConfig                     `json:"launch_config,omitempty"`
@@ -388,8 +388,6 @@ type MyFeedbackTicket struct {
 	CreatedAt         string               `json:"created_at"`
 	UpdatedAt         string               `json:"updated_at"`
 }
-
-// --- Config, URLs & Shared HTTP Transport ---
 
 func SupabaseURL() string {
 	return strings.TrimRight(cmp.Or(strings.TrimSpace(os.Getenv("INFERYARD_SUPABASE_URL")), DefaultSupabaseURL), "/")
@@ -519,8 +517,6 @@ func NormalizeHardwareClass(label string) string {
 	}
 	return cmp.Or(truncateRunes(strings.Trim(b.String(), "-"), 120), "unknown")
 }
-
-// --- Credentials, OAuth PKCE & Browser ---
 
 func AuthCredentialsPath() string {
 	if v := strings.TrimSpace(os.Getenv("INFERYARD_AUTH_PATH")); v != "" {
@@ -850,8 +846,6 @@ func OpenBrowser(targetURL string) error {
 	}
 	return lastErr
 }
-
-// --- PostgREST, Aggregates, Submission, Leaderboard & Space ---
 
 func buildPostgRESTURL(resource, columns, querySuffix string) string {
 	u := SupabaseURL() + "/rest/v1/" + strings.TrimPrefix(resource, "/") + "?select=" + url.QueryEscape(strings.ReplaceAll(columns, " ", ""))
@@ -1334,8 +1328,6 @@ func FetchMyFeedbackAttachment(ctx context.Context, storagePath string, opts Spa
 	}
 }
 
-// --- Feedback Tickets, Diagnostics & Screenshot Attachments ---
-
 const (
 	FeedbackSchemaVersion              = "feedback-ticket.v1"
 	FeedbackDiagnosticsSchemaVersion   = "feedback-diagnostics.v1"
@@ -1789,8 +1781,6 @@ func boundDiagnosticsBytes(root any, diag *FeedbackDiagnostics, maxBytes int) {
 		clear()
 	}
 }
-
-// --- Feedback Screenshot Attachments ---
 
 func DetectFeedbackImageFormat(data []byte) (string, string, bool) {
 	ct, ext, _, _, ok := detectFeedbackImageInfo(data)

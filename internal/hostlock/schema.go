@@ -24,7 +24,6 @@ var (
 	}
 )
 
-// DecodeRawState strictly parses UTF-8 JSON into an object and strips legacy "migration".
 func DecodeRawState(raw []byte) (map[string]any, error) {
 	if !utf8.Valid(raw) {
 		return nil, newError(ErrCodeInvalidHostState, "host state is not valid UTF-8", nil)
@@ -101,7 +100,6 @@ func parseLocalServiceMap(raw any) (*LocalService, error) {
 	}, nil
 }
 
-// ParseState strictly decodes and validates full-schema host state bytes.
 func ParseState(raw []byte) (*State, error) {
 	obj, err := DecodeRawState(raw)
 	if err != nil {
@@ -149,7 +147,6 @@ func ParseState(raw []byte) (*State, error) {
 	return st, st.Validate()
 }
 
-// Validate verifies that a Go State struct satisfies the full host state schema.
 func (s State) Validate() error {
 	if s.SchemaVersion != SchemaVersion {
 		return newError(ErrCodeInvalidHostState, "schema_version must be 1", nil)

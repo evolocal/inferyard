@@ -168,12 +168,10 @@ var (
 	localeProvider func() string
 )
 
-// LoadedLanguages reports which embedded locale catalogs have been parsed into memory so far.
 func LoadedLanguages() []string {
 	return defaultCatalog.loadedLanguages()
 }
 
-// SetLocaleProvider registers an optional host runtime locale reader (e.g. GUI bridge).
 func SetLocaleProvider(fn func() string) {
 	overrideMu.Lock()
 	localeProvider = fn
@@ -184,7 +182,6 @@ func SupportedLanguages() []string {
 	return []string{LanguageEn, LanguageZhHans}
 }
 
-// HasMessage reports whether key exists in the specified locale catalog.
 func HasMessage(locale, key string) bool {
 	msgs := defaultCatalog.mustLoad(locale)
 	if msgs == nil {

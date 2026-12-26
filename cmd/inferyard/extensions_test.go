@@ -130,7 +130,6 @@ func TestCLIExtListAndCheck(t *testing.T) {
 		}
 	}
 
-	// Corrupt one spec and confirm ext check exits blocked with diagnostics.
 	if err := os.WriteFile(filepath.Join(extDir, "engines", "bad.json"), []byte(`{"schema_version":99}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -184,11 +183,9 @@ func TestVerifyAndReportCommandsLoadExtensionsAndSchemasAcceptExternalIDs(t *tes
 		t.Fatal("ensureExtensionsLoaded(verify) did not register external engine sglang")
 	}
 
-	// Verify manifest, engine_check, and matrix_plan schemas accept canonical external IDs.
 	for _, name := range []string{"manifest", "engine_check", "matrix_plan"} {
 		code, out := captureStdoutRun(t, "--schema", name)
 		if code != exitOK || bytes.Contains([]byte(out), []byte(`"llama-cpp"`)) {
-			// Check only that family enum was replaced by canonical pattern.
 			if !bytes.Contains([]byte(out), []byte(`^[a-z0-9][a-z0-9._-]{0,39}$`)) {
 				t.Fatalf("schema %s missing canonical family pattern: exit=%d", name, code)
 			}

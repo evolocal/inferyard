@@ -60,7 +60,6 @@ func (d dimaDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOut
 		return DriverRunOutcome{ExitCode: -1, ErrorMessage: err.Error()}, fmt.Errorf("locate dima binary: %w", err)
 	}
 
-	// macOS imposes a 104-byte Unix socket path limit; dima creates <home>/rust/daemon.sock.
 	shortHome, err := shortTempDir("iy-d-")
 	if err != nil {
 		return DriverRunOutcome{ExitCode: -1, ErrorMessage: err.Error()}, fmt.Errorf("create short dima home: %w", err)
@@ -115,9 +114,6 @@ func (d dimaDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOut
 	runCtx, cancel := runWithContextTimeout(ctx, req.Timeout)
 	defer cancel()
 
-	// Use full-access inside this isolated ephemeral workspace/home so compound shell
-	// verification commands (e.g. `cd <ws> && sh scripts/verify_local.sh`) never abort
-	// noninteractively with exit status 3.
 	cmd := exec.CommandContext(
 		runCtx,
 		binPath,
@@ -129,7 +125,6 @@ func (d dimaDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOut
 	)
 	cmd.Dir = req.WorkspaceDir
 	cmd.Env = env
-	// Feed prompt via stdin to avoid OS ARG_MAX limits on 128K-256K token prompts.
 	cmd.Stdin = strings.NewReader(req.InitialPrompt)
 
 	var stderrBuf bytes.Buffer
@@ -157,7 +152,6 @@ func (d dimaDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOut
 	sessionID := extractDimaSessionID(stderrBuf.String(), eventsPath)
 	outcome.SessionID = sessionID
 
-	// Export session JSON before the deferred daemon stop removes the daemon and shortHome.
 	if sessionID != "" {
 		sessionRel := "agent-session.json"
 		sessionPath := filepath.Join(req.RunDir, sessionRel)

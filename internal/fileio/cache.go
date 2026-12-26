@@ -8,14 +8,10 @@ import (
 )
 
 const (
-	// LargeFileCacheThreshold is the minimum file size (16 MiB) above which read-only
-	// sequential hashing advises the OS not to pollute the page cache.
 	LargeFileCacheThreshold int64 = 16 << 20
 
-	// SmallHashBufSize is the pooled read buffer size used for files <= 16 MiB.
 	SmallHashBufSize = 256 << 10
 
-	// LargeHashBufSize is the pooled read buffer size (2 MiB) used for files > 16 MiB.
 	LargeHashBufSize = 2 << 20
 )
 
@@ -34,8 +30,6 @@ var (
 	}
 )
 
-// AdviseNoCache hints to the OS that sequential reads on f (when size > 16 MiB)
-// should not displace warm working memory from the page cache.
 func AdviseNoCache(f *os.File, size int64) {
 	if f == nil || size <= LargeFileCacheThreshold {
 		return
@@ -43,8 +37,6 @@ func AdviseNoCache(f *os.File, size int64) {
 	adviseNoCacheOS(f, size)
 }
 
-// DropPageCache advises the OS (on Linux via POSIX_FADV_DONTNEED) to evict already-read
-// byte range [offset, offset+length) from the page cache.
 func DropPageCache(f *os.File, offset, length int64) {
 	if f == nil || length <= 0 {
 		return
@@ -52,8 +44,6 @@ func DropPageCache(f *os.File, offset, length int64) {
 	dropPageCacheOS(f, offset, length)
 }
 
-// AcquireHashBuffer returns a pooled byte slice sized appropriately for fileSize and
-// a release function that returns it to the pool.
 func AcquireHashBuffer(fileSize int64) ([]byte, func()) {
 	if fileSize > LargeFileCacheThreshold || fileSize < 0 {
 		bp := largeHashBufPool.Get().(*[]byte)
@@ -63,14 +53,10 @@ func AcquireHashBuffer(fileSize int64) ([]byte, func()) {
 	return *bp, func() { smallHashBufPool.Put(bp) }
 }
 
-// CopyHashFile streams f into dst using a pooled buffer and OS page-cache protection
-// when fileSize > 16 MiB, honoring ctx cancellation between reads.
 func CopyHashFile(ctx context.Context, dst io.Writer, f *os.File, fileSize int64) (int64, error) {
 	return CopyHashFileLimit(ctx, dst, f, fileSize, -1)
 }
 
-// CopyHashFileLimit streams up to limit bytes (or until EOF when limit < 0) from f into dst
-// using a pooled buffer and OS page-cache protection when the read size > 16 MiB.
 func CopyHashFileLimit(ctx context.Context, dst io.Writer, f *os.File, fileSize, limit int64) (int64, error) {
 	effectiveSize := fileSize
 	if limit >= 0 && (effectiveSize < 0 || limit < effectiveSize) {

@@ -292,7 +292,6 @@ func TestModelsCatalogAndModalsHeadless(t *testing.T) {
 		updates, tt := t2BindRefresh(s, nil), renderThemed(s.view, 1280, 2000)
 		defer tt.Close()
 
-		// 1. Engine Compare: override -> follow recommendation -> install vLLM drawer.
 		cmpTrig, key := tr("models.card.compare")+" · "+models[0].Name, s.modelEngineKey(models[0])
 		overlayClickSettle(t, tt, cmpTrig)
 		requireTexts(t, tt, tr("models.card.chosen"), tr("models.card.choose"), tr("models.card.needs_install"))
@@ -311,7 +310,6 @@ func TestModelsCatalogAndModalsHeadless(t *testing.T) {
 		s.ensureDownloadsUI().engineDrawerOpen = false
 		settleFrames(tt)
 
-		// 2. Configure launch drawer, Switch Active Model, Benchmark Handoff (single cancel / multi confirm), Stop Standalone.
 		overlayClickSettle(t, tt, tr("models.card.configure")+" · "+models[1].Name)
 		t2Assert(t, s.serviceParams.open && s.serviceParams.model == models[1].Name, "service params drawer opened")
 		t2PickSelect(t, tt, tr("common.engine"), engs[3].Name)
@@ -484,7 +482,6 @@ func TestCatalogEngineFilterBehavior(t *testing.T) {
 		overlayClickSettle(t, tt, sSupLbl)
 		t2Assert(t, s.modelsTab == modelsTabDownloadable && s.modelCatalog.engineFilter == inferyard.StrataFamily, "downloadable jump")
 
-		// Zero-catalog Strata: 1 installed -> Installed(1) fallback; 0 installed -> disabled + Browse All recovery.
 		nonStrata := inferyard.ModelCatalogSnapshot{Families: []inferyard.ModelCatalogFamily{t2CatalogFamily("Qwen3-8B", "Qwen3", inferyard.ModelCatalogVariant{ID: "q3", Engine: "llama-cpp", Format: "gguf", Quantization: "Q4_K_M", URL: "https://example.com/q3.gguf", Fit: inferyard.ModelCatalogFit{Level: "optimal", Backend: "metal"}})}}
 		s.ensureModelCatalogUI().snapshots["local"], s.ensureModelCatalogUI().snapshotHashes["local"], s.registry.Models = nonStrata, "", []core.ModelAsset{pack}
 		goEngines()
@@ -520,7 +517,6 @@ func TestCatalogEngineFilterBehavior(t *testing.T) {
 		s.resetTargetTransientSelections()
 		t2Assert(t, s.modelLibrary.installedEngineFilter == "all" && s.modelLibrary.installedEngineName == "", "reset transient")
 
-		// Uninstalled Darwin excludes Metal-unsupported GSQ; Linux retains GSQ.
 		gsq, ud, broken := core.ModelAsset{Name: "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata-00001-of-00002.gguf", Format: "gguf", Architecture: "qwen4exp", Path: "/m/gsq.gguf", Available: true}, core.ModelAsset{Name: "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", Format: "gguf", Architecture: "qwen4exp", Path: "/m/ud.gguf", Available: true}, core.ModelAsset{Name: "qwen4-broken", Format: "strata_pack", PackFamily: inferyard.StrataFamily, Path: "/m/b.json", Available: false, Reason: "polystrata_config_model_missing"}
 		sMac, sLin, stF := readyState("models"), readyState("models"), &modelCatalogUIState{curationFilter: "all", intentFilter: "all", engineFilter: inferyard.StrataFamily}
 		sMac.device.Snapshot, sMac.ensureDownloadsUI().hostPlatform, sMac.registry = json.RawMessage(testAppleSiliconSnapshot), "darwin/arm64", core.Registry{Models: []core.ModelAsset{gsq, ud, broken}}
@@ -588,7 +584,6 @@ func TestModelDownloadConfirmLocalAndRemote(t *testing.T) {
 		t2WaitDownloadDone(t, svc, "engine")
 		t2WaitDownloadDone(t, svc, "model")
 
-		// Ready/pending/in-flight skip dialog; local strata_pack 2-button; Windows manual-only; Darwin Strata-preferred.
 		s2, mCalls, pCalls, eCalls := readyState("models"), 0, 0, 0
 		s2.ensureDownloadsUI().hostPlatform = "darwin/arm64"
 		up2 := t2BindRefresh(s2, nil)
@@ -692,7 +687,6 @@ func TestModelDownloadConfirmLocalAndRemote(t *testing.T) {
 		brew := s.resolveModelDownloadPlan(localCatalogEntryDownloadIntent(qwen4MLX, core.DownloadSourceHuggingFace, qwen4MLX.URL))
 		t2Assert(t, brew.Kind == modelDownloadInstallEngine && brew.Family.ID == "mlx-lm", "brew fallback")
 
-		// Remote Linux GPU catalog + custom URL confirm; remote macOS mlx-vlm repair (no host FS read) + no-replace + manual PolyStrata + node switch clear.
 		rs := remoteFormTestState("models", true)
 		node, rUp := &rs.nodes.snapshots[0], t2BindRefresh(rs, nil)
 		node.DeviceSnapshot.Snapshot, node.AssetsSnapshot.Parsed = testNodeDeviceJSON("linux", "amd64", "Ryzen", 64, "NVIDIA GeForce RTX 4090", 24, 1), &inferyard.AssetScan{}
@@ -917,7 +911,6 @@ func TestInstalledModelCardsRouteBHeadless(t *testing.T) {
 		requireNoTexts(t, tt, sum)
 		requireTexts(t, tt, modelEngineLabel(chosen))
 
-		// Generic (non-MLX-repair) failure shows labeled Retry CTA and dismiss without benchmark icon.
 		sGen := newInstalled([]core.EngineAsset{eng}, []core.ModelAsset{m})
 		sGen.standalone.lastErrors = map[string]*core.ApiError{m.Name: {Code: "custom_failure", Message: "out of unified memory"}}
 		ttGen := renderThemed(sGen.view, 1280, 1400)
@@ -988,12 +981,10 @@ func TestInstalledModelCardsRouteBHeadless(t *testing.T) {
 		s.ensureModelCatalogUI().snapshots["local"] = snap
 		s.ensureModelCatalogUI().snapshotHashes["local"] = ""
 
-		// Capture installed CTA height on Installed tab first for visual parity check.
 		ttInst := renderThemed(s.view, 1280, 1400)
 		instStartBtn := requireRole(t, ttInst, ui.RoleButton, tr("common.start")+" · "+installedDemo.Name)
 		ttInst.Close()
 
-		// 1. Downloadable tab tiles all 10 families without pagination, hides inline summary body, and keeps equal card & CTA heights.
 		s.markModelsTabManual(modelsTabDownloadable)
 		tt := renderThemed(s.view, 1280, 3600)
 		defer tt.Close()
@@ -1012,7 +1003,6 @@ func TestInstalledModelCardsRouteBHeadless(t *testing.T) {
 		catDlBtn := requireRole(t, tt, ui.RoleButton, trf("downloads.model_drawer.download_this_label", "id", fams[1].BestVariant.ID))
 		t2Assert(t, abs(catStartBtn.Bounds.H-instStartBtn.Bounds.H) <= 1 && abs(catDlBtn.Bounds.H-instStartBtn.Bounds.H) <= 1, "catalog CTA heights must match installed CTA: inst=%.1f catStart=%.1f catDownload=%.1f", instStartBtn.Bounds.H, catStartBtn.Bounds.H, catDlBtn.Bounds.H)
 
-		// 2. Recommended tab "more" section tiles all remaining verified families (>6, past old 2/3-col page sizes) without pagination and keeps equal card heights.
 		s.markModelsTabManual(modelsTabRecommended)
 		live := s.launchableSpotlight(snap)
 		used := map[string]bool{}

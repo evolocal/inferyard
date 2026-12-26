@@ -16,7 +16,6 @@ func TestDetectStandaloneVenvsOMLXPolystrataAndStrata(t *testing.T) {
 	_ = os.MkdirAll(home, 0o755)
 	_ = os.MkdirAll(cwd, 0o755)
 
-	// 1. llama-cpp symlink with sibling lib directory
 	cellarLlama := writeTestFile(t, filepath.Join(tmp, "cellar", "bin", "llama-server"), []byte("bin"), 0o755)
 	_ = os.MkdirAll(filepath.Join(tmp, "cellar", "lib"), 0o755)
 	llamaLink := filepath.Join(tmp, "brew", "bin", "llama-server")
@@ -29,13 +28,11 @@ func TestDetectStandaloneVenvsOMLXPolystrataAndStrata(t *testing.T) {
 		llamaLink = cellarLlama
 	}
 
-	// 2. mlx-lm & vllm venvs
 	mlxVenv := filepath.Join(tmp, "venvs", "mlx-env")
 	makeTestVenv(t, mlxVenv, "mlx-lm")
 	vllmVenv := filepath.Join(home, ".venvs", "vllm-env")
 	makeTestVenv(t, vllmVenv, "vllm")
 
-	// 3. oMLX: Homebrew shebang script deduplicated to venv, standalone shim, and .app bundle
 	omlxLibexec := filepath.Join(tmp, "brew", "opt", "omlx", "libexec")
 	omlxPy := makeTestVenv(t, omlxLibexec, "omlx")
 	omlxPyRes, _ := safeResolve(omlxPy)
@@ -43,13 +40,11 @@ func TestDetectStandaloneVenvsOMLXPolystrataAndStrata(t *testing.T) {
 	homeShim := writeTestFile(t, filepath.Join(home, ".omlx", "bin", "omlx"), []byte("#!/bin/sh\n"), 0o755)
 	appCLI := writeTestFile(t, filepath.Join(tmp, "Applications", "oMLX.app", "Contents", "MacOS", "omlx-cli"), []byte("macho"), 0o755)
 
-	// 4. Deferred oMLX fallback when venv lacks omlx package
 	emptyVenv := filepath.Join(tmp, "empty-venv")
 	emptyPy := makeTestVenv(t, emptyVenv, "")
 	emptyPyRes, _ := safeResolve(emptyPy)
 	deferredScript := writeTestFile(t, filepath.Join(tmp, "deferred", "omlx"), []byte("#!"+emptyPyRes+"\n"), 0o755)
 
-	// 5. PolyStrata and versioned Strata
 	polyRoot := filepath.Join(tmp, "polystrata-dev")
 	makeTestPolystrataLayout(t, polyRoot)
 	strataRoot := filepath.Join(tmp, "strata-v0.2.26")
@@ -140,13 +135,11 @@ func TestDetectSplashAndSkipInternalEngineBinary(t *testing.T) {
 	_ = os.MkdirAll(home, 0o755)
 	_ = os.MkdirAll(cwd, 0o755)
 
-	// Packaged Splash root with wrapper + internal engine/splash + install/launcher.py.
 	splashRoot := filepath.Join(tmp, "splash-1.9.1")
 	splashWrapper := writeTestFile(t, filepath.Join(splashRoot, "splash"), []byte("#!/bin/sh\n"), 0o755)
 	writeTestFile(t, filepath.Join(splashRoot, "install", "launcher.py"), []byte("# launcher\n"), 0o644)
 	internalBin := writeTestFile(t, filepath.Join(splashRoot, "engine", "splash"), []byte("macho"), 0o755)
 
-	// Direct Homebrew-style splash binary discovered via lookPath on Darwin.
 	brewSplash := writeTestFile(t, filepath.Join(tmp, "brew", "bin", "splash"), []byte("#!/bin/sh\n"), 0o755)
 
 	env := detectEnv{
@@ -207,7 +200,6 @@ func TestDetectStudioManagedWorkspaceEngineRoots(t *testing.T) {
 	t.Setenv("AppData", filepath.Join(tmp, "appdata"))
 	t.Setenv("PATH", "")
 
-	// 1. Studio-managed engine under ~/.inferyard/engines (configured workspace_root=~/.inferyard).
 	defaultRoot := filepath.Join(home, ".inferyard", "engines")
 	defaultSplash := writeTestFile(t, filepath.Join(defaultRoot, "splash-1.9.1", "splash"), []byte("#!/bin/sh\n"), 0o755)
 	writeTestFile(t, filepath.Join(defaultRoot, "splash-1.9.1", "install", "launcher.py"), []byte("# launcher\n"), 0o644)
@@ -233,7 +225,6 @@ func TestDetectStudioManagedWorkspaceEngineRoots(t *testing.T) {
 		t.Fatalf("internal splash helper %q must not be detected", wantInternal)
 	}
 
-	// 2. Studio settings workspace_root points to a custom workspace root.
 	cfgDir, err := os.UserConfigDir()
 	if err != nil {
 		t.Fatalf("UserConfigDir: %v", err)
@@ -276,8 +267,6 @@ func TestDetectWorkspaceEnginePriority(t *testing.T) {
 	}
 
 	defaultSplash := createWorkspaceSplash(filepath.Join(home, ".inferyard"))
-	// Name custom/default dirs so the lexicographic path sort would put default first if
-	// workspace engines were mixed directly into extraPaths.
 	customWS := filepath.Join(tmp, "zz-custom-workspace")
 	customSplash := createWorkspaceSplash(customWS)
 	writeTestFile(t, filepath.Join(cfgDir, "InferYard Studio", "settings.json"),

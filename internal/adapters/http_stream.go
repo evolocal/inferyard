@@ -23,7 +23,6 @@ import (
 	"inferyard/internal/evidence"
 )
 
-// LoopbackClientOptions configures a bounded loopback-only HTTP client.
 type LoopbackClientOptions struct {
 	Secret       string
 	Transport    http.RoundTripper
@@ -32,8 +31,6 @@ type LoopbackClientOptions struct {
 	LookupHost   func(ctx context.Context, host string) ([]string, error)
 }
 
-// LoopbackClient wraps an http.Client pinned to a validated loopback origin
-// with env proxies disabled, redirects disabled, and optional Bearer auth.
 type LoopbackClient struct {
 	Origin  string
 	Client  *http.Client
@@ -41,8 +38,6 @@ type LoopbackClient struct {
 	Secret  string
 }
 
-// ResolveLoopbackOrigin validates rawURL as a loopback origin and resolves localhost once
-// to a numeric loopback IP so subsequent HTTP requests cannot suffer DNS rebinding.
 func ResolveLoopbackOrigin(
 	rawURL string,
 	lookup func(ctx context.Context, host string) ([]string, error),
@@ -53,7 +48,6 @@ func ResolveLoopbackOrigin(
 	return resolveOrigin(rawURL, true, lookup)
 }
 
-// ServiceOrigin extracts (originalURL, address, port) for local service binding/verification.
 func ServiceOrigin(
 	rawURL string,
 	lookup func(ctx context.Context, host string) ([]string, error),
@@ -127,7 +121,6 @@ func resolveOrigin(
 	return fmt.Sprintf("%s://%s:%d", parsed.Scheme, host, port), address, port, nil
 }
 
-// NewLoopbackClient constructs a LoopbackClient pinned to a validated loopback origin.
 func NewLoopbackClient(origin string, opts LoopbackClientOptions) (*LoopbackClient, error) {
 	resolved := origin
 	if !opts.SkipResolve {
@@ -147,7 +140,7 @@ func NewLoopbackClient(origin string, opts LoopbackClientOptions) (*LoopbackClie
 	tr := opts.Transport
 	if tr == nil {
 		tr = &http.Transport{
-			Proxy:                 nil, // Never inherit HTTP_PROXY / HTTPS_PROXY env vars.
+			Proxy:                 nil,
 			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			ForceAttemptHTTP2:     false,
 			MaxIdleConns:          16,
@@ -170,7 +163,6 @@ func NewLoopbackClient(origin string, opts LoopbackClientOptions) (*LoopbackClie
 	}, nil
 }
 
-// NewRequest creates an HTTP request targeting path under the pinned loopback origin.
 func (c *LoopbackClient) NewRequest(
 	ctx context.Context,
 	method, path string,
@@ -206,7 +198,6 @@ func (c *LoopbackClient) Close() error {
 	return nil
 }
 
-// ReadEndpoint sends a GET (when body==nil) or canonical JSON POST to path and reads the HTTP 200 body.
 func (c *LoopbackClient) ReadEndpoint(
 	ctx context.Context,
 	path string,
@@ -256,7 +247,6 @@ func (c *LoopbackClient) ReadEndpoint(
 	return raw, nil
 }
 
-// ReadBoundedBytes reads from r up to maxBytes, enforcing ctx cancellation/deadlines.
 func ReadBoundedBytes(ctx context.Context, r io.Reader, maxBytes int, tooLargeErr error) ([]byte, error) {
 	var out []byte
 	buf := make([]byte, 32*1024)
@@ -284,7 +274,6 @@ func ReadBoundedBytes(ctx context.Context, r io.Reader, maxBytes int, tooLargeEr
 	return out, nil
 }
 
-// SafeEmit invokes emit and maps any non-EvidenceError failure to EvidenceError("event_sink_failed").
 func SafeEmit(emit EmitFunc, kind string, data map[string]any, timestampNS int64) error {
 	if emit == nil {
 		return nil
@@ -300,7 +289,6 @@ func SafeEmit(emit EmitFunc, kind string, data map[string]any, timestampNS int64
 	return evidence.NewEvidenceError("event_sink_failed")
 }
 
-// UsagePayload builds the canonical endpoint.usage event payload.
 func UsagePayload(promptTokens, completionTokens *int64) map[string]any {
 	return map[string]any{
 		"prompt_tokens":     optInt64(promptTokens),
@@ -310,7 +298,6 @@ func UsagePayload(promptTokens, completionTokens *int64) map[string]any {
 	}
 }
 
-// VerifyNumericParams checks that observed[k] matches requested[k] within rel_tol=1e-6, abs_tol=1e-6.
 func VerifyNumericParams(observed, requested map[string]any, keys []string, errReason string) (map[string]any, error) {
 	effective := make(map[string]any, len(keys))
 	for _, key := range keys {
@@ -356,10 +343,8 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// ErrInvalidUTF8 indicates malformed or truncated UTF-8 wire bytes.
 var ErrInvalidUTF8 = errors.New("invalid utf-8 sequence")
 
-// IncrementalUTF8Decoder strictly decodes chunked UTF-8 byte streams.
 type IncrementalUTF8Decoder struct{ carry []byte }
 
 func (d *IncrementalUTF8Decoder) PendingLen() int { return len(d.carry) }
@@ -400,7 +385,6 @@ func (d *IncrementalUTF8Decoder) Decode(raw []byte, final bool) (string, error) 
 	return out.String(), nil
 }
 
-// SSEDecoderOptions configures SSEDecoder limits, allowed fields, and error mapping.
 type SSEDecoderOptions struct {
 	MaxBufferBytes     int
 	ErrorFactory       func(reason string) error
@@ -411,7 +395,6 @@ type SSEDecoderOptions struct {
 	UTF8Reason         string
 }
 
-// SSEDecoder incrementally decodes strict-UTF-8 Server-Sent Events data frames.
 type SSEDecoder struct {
 	utf8         IncrementalUTF8Decoder
 	buffer       string
@@ -461,7 +444,6 @@ func (d *SSEDecoder) decode(raw []byte, final bool) (string, error) {
 	return s, nil
 }
 
-// Feed ingests raw wire bytes and returns every complete SSE event payload delimited by blank lines.
 func (d *SSEDecoder) Feed(raw []byte) ([]string, error) {
 	decoded, err := d.decode(raw, false)
 	if err != nil {
@@ -499,7 +481,6 @@ func (d *SSEDecoder) Feed(raw []byte) ([]string, error) {
 	return events, nil
 }
 
-// Finish flushes incremental UTF-8 state and rejects any trailing incomplete frame or UTF-8 sequence.
 func (d *SSEDecoder) Finish() error {
 	tail, err := d.decode(nil, true)
 	if err != nil {

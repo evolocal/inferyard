@@ -95,17 +95,14 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		tt.Frame()
 		advanceSettle(tt, time.Second)
 
-		// 1. Left-top "InferYard Studio" brand title must be removed.
 		requireNoTexts(t, tt, tr("app.name"))
 
-		// 2. Overview title and fold button share aligned header line.
 		toggleR := requireFind(t, tt, tr("common.shell.toggle_sidebar"))
 		titleAcc := requireRole(t, tt, ui.RoleHeading, tr("nav.overview"))
 		toggleMid := toggleR.Y + toggleR.H/2
 		titleMid := titleAcc.Bounds.Y + titleAcc.Bounds.H/2
 		t1Must(t, math.Abs(float64(titleMid-toggleMid)) <= 1.5, "overview heading center %.1f misaligned with toggle center %.1f", titleMid, toggleMid)
 
-		// 3. Hardware details card renders all key specs cleanly.
 		requireTexts(t, tt,
 			tr("device.hardware.cpu"), tr("common.memory"), "GPU",
 			tr("device.hardware.disk_free"), tr("device.hardware.architecture"),
@@ -114,12 +111,10 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		)
 		dumpVisualPNG(t, tt, "01_overview_hw_expanded_zh.png")
 
-		// Also verify collapsed sidebar alignment.
 		s.shell.SetLeftExpanded(false)
 		advanceSettle(tt, time.Second)
 		dumpVisualPNG(t, tt, "02_overview_collapsed_zh.png")
 
-		// 6a. Connected machines popover (single local machine).
 		s.shell.SetLeftExpanded(true)
 		advanceSettle(tt, time.Second)
 		s.nodes.switcherOpen = true
@@ -127,12 +122,10 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		advanceSettle(tt, time.Second)
 		dumpVisualPNG(t, tt, "03_nodes_popover_single_zh.png")
 
-		// Verify row action icons are vertically centered with the machine row.
 		chkR := requireFind(t, tt, tr("nodes.action.check")+" · "+tr("nodes.role.local"))
 		cfgR := requireFind(t, tt, tr("nodes.action.config")+" · "+tr("nodes.role.local"))
 		t1Must(t, math.Abs(float64((chkR.Y+chkR.H/2)-(cfgR.Y+cfgR.H/2))) <= 0.5, "action buttons not vertically aligned: check=%+v config=%+v", chkR, cfgR)
 
-		// 6b. Connected machines popover (multi-machine: online + offline + outdated).
 		lat := 12
 		lastSeen := time.Now().Add(-15 * time.Minute)
 		s.nodes.snapshots = append(s.nodes.snapshots,
@@ -207,7 +200,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		tt.Frame()
 		advanceSettle(tt, time.Second)
 
-		// 4. Dual picker cards ("候选引擎" with 3 items vs "候选模型" with 6 items + search) must align top and bottom.
 		requireTexts(t, tt, "llama.cpp · PrismML · b12397", "mlx-lm · 0.32.2", "Qwen3-0.6B-4bit")
 		engGrp := requireRole(t, tt, ui.RoleGroup, tr("sweep.combo.engines"))
 		mdlGrp := requireRole(t, tt, ui.RoleGroup, tr("sweep.combo.models"))
@@ -218,7 +210,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 			engGrp.Bounds.Y+engGrp.Bounds.H, mdlGrp.Bounds.Y+mdlGrp.Bounds.H)
 		dumpVisualPNG(t, tt, "05_optimize_combo_aligned_zh.png")
 
-		// 5. Auto-tune "调优深度" segmented control must render completely with zero horizontal overflow arrow.
 		s.sweepState().mode = sweepModeParams
 		s.notify()
 		advanceSettle(tt, time.Second)
@@ -227,13 +218,11 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		requireNoRole(t, tt, ui.RoleButton, tr("common.scroll_right"))
 		dumpVisualPNG(t, tt, "06_optimize_tuning_depth_zh.png")
 
-		// Verify English locale Pick Combo titles never truncate to ambiguous "Candidat..." at 960px or 360px,
-		// while preserving exact top/bottom card alignment in 2-column desktop layouts.
 		t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
 		for _, tc := range []struct {
-			w          float32
-			twoCol     bool
-			png        string
+			w      float32
+			twoCol bool
+			png    string
 		}{
 			{960, true, "16_optimize_combo_en_960.png"},
 			{360, false, "17_optimize_combo_en_360.png"},
@@ -259,7 +248,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 			ttEnC.Close()
 		}
 
-		// Verify English locale also fits without horizontal scroll arrow.
 		sEn := seedOpt(false)
 		sEn.sweepState().mode = sweepModeParams
 		var viewEn func()
@@ -272,7 +260,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		requireNoRole(t, ttEn, ui.RoleButton, tr("common.scroll_right"))
 		dumpVisualPNG(t, ttEn, "07_optimize_tuning_depth_en.png")
 
-		// Verify Dark mode rendering cleanly on fresh shell.
 		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
 		sDark := seedOpt(true)
 		var viewDark func()
@@ -319,7 +306,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 			tt.Frame()
 			advanceSettle(tt, time.Second)
 
-			// Docked second pane (328px on the right edge) must show all 3 tier options without clipping or scroll arrow.
 			title := requireRole(t, tt, ui.RoleHeading, tr("common.action.start_model_service"))
 			t1Must(t, title.Bounds.X > 700, "expected docked second pane on right column, got title.X=%.1f", title.Bounds.X)
 			requireNoRole(t, tt, ui.RoleButton, tr("common.scroll_right"))
@@ -358,7 +344,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		tt.Frame()
 		advanceSettle(tt, time.Second)
 
-		// Models header keeps Rescan and drops duplicate Settings button; downloadable catalog drops Pending Queue.
 		requireRole(t, tt, ui.RoleButton, tr("models.action.rescan"))
 		requireNoRole(t, tt, ui.RoleButton, "下载设置")
 		requireNoRole(t, tt, ui.RoleButton, "Download Settings")
@@ -366,7 +351,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		requireTexts(t, tt, tr("models.catalog.curation.all"), tr("models.catalog.curation.verified"), tr("models.catalog.curation.pending"))
 		dumpVisualPNG(t, tt, "11_models_catalog_clean_zh.png")
 
-		// Engines header likewise keeps Rescan and drops duplicate Settings button.
 		s.selected = "engines"
 		s.notify()
 		advanceSettle(tt, time.Second)
@@ -405,14 +389,12 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 
 			t1Must(t, s.shell.SecondPaneDocked() && !s.shell.LeftExpanded(), "width=%.0f expected docked history pane with auto-folded sidebar", tc.w)
 			cardRight := tc.w - sidebar.InsetGap - s.shell.SecondPaneWidth() - sidebar.InsetGap
-			// Header "新对话" button (first match in DOM order) must stay strictly inside pageCard and never collide with docked pane.
 			newChatR := requireFind(t, tt, tr("chat.action.new_chat"))
 			t1Must(t, newChatR.W > 0 && newChatR.H > 0, "width=%.0f empty header New Chat bounds: %+v", tc.w, newChatR)
 			t1Must(t, newChatR.X+newChatR.W <= cardRight-16,
 				"width=%.0f header New Chat overflows pageCard right edge %.1f: %+v", tc.w, cardRight, newChatR)
 			dumpVisualPNG(t, tt, tc.png)
 
-			// Clicking the unclipped header New Chat button must close the History drawer and restore the sidebar.
 			click(t, tt, tr("chat.action.new_chat"))
 			advanceSettle(tt, time.Second)
 			t1Must(t, !s.chat.historyOpen && s.shell.LeftExpanded(),
@@ -450,7 +432,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 		tt.Frame()
 		advanceSettle(tt, time.Second)
 
-		// All 3 status buttons (Hardware + Service + Tunnel) + 3 trailing icons must fit at default 240px width with no scroll arrow.
 		requireNoRole(t, tt, ui.RoleButton, tr("common.scroll_right"))
 		tunLbl := trf("nodes.tunnels.status", "count", 1)
 		tunR := requireFind(t, tt, tunLbl)
@@ -459,7 +440,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 			"tunnel footer button (%+v) overlaps or overflows trailing feedback button (%+v)", tunR, fbR)
 		dumpVisualPNG(t, tt, "15_sidebar_footer_tunnel_240_zh.png")
 
-		// Clicking the tunnel footer button directly must open the Port Tunnels popover.
 		click(t, tt, tunLbl)
 		advanceSettle(tt, time.Second)
 		t1Must(t, s.nodes.tunnelsOpen, "clicking tunnel footer button should open Port Tunnels popover")
@@ -534,7 +514,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 			return s
 		}
 
-		// 1. Default 1120x800 (light & dark) and minimum height 1120x600: all 8 specs + 3 interference chips fit with ZERO scroll overflow.
 		for _, tc := range []struct {
 			name string
 			w, h float32
@@ -561,7 +540,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 				tr("device.hardware.physical_cores"), tr("device.hardware.power"),
 			)
 
-			// Verify single-line memory & GPU values (no awkward 2-line wrapping on default font size) and aligned row baselines.
 			memVal := trf("device.hardware.memory_value", "total", "64.00 GiB", "available", "40.12 GiB")
 			gpuVal := "Apple M5 Pro · 16 核 · " + tr("device.hardware.metal_supported")
 			memR := requireFind(t, tt, trf("device.row.aria_label", "label", tr("common.memory"), "value", memVal))
@@ -571,13 +549,11 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 			t1Must(t, gpuR.H <= 24, "%s GPU value wrapped unexpectedly: %+v", tc.name, gpuR)
 			t1Must(t, math.Abs(float64(gpuR.Y-vramR.Y)) <= 0.5, "%s GPU/VRAM row values misaligned: gpu=%+v vram=%+v", tc.name, gpuR, vramR)
 
-			// Verify header badge sits inline on the same row as the refresh button.
 			refR := requireFind(t, tt, tr("device.action.refresh"))
 			cpuR := requireFind(t, tt, tr("device.hardware.cpu"))
 			powerR := requireFind(t, tt, tr("device.hardware.power"))
 			t1Must(t, powerR.Y+powerR.H <= tc.h-40, "%s bottom hardware row clipped near footer: power=%+v h=%.0f", tc.name, powerR, tc.h)
 
-			// Wheel scroll inside the popover body must NOT move any row (proves MaxY == 0, no scrollbar).
 			beforeY := cpuR.Y
 			tt.Wheel(ui.Point{X: cpuR.X + 40, Y: cpuR.Y + 20}, 0, 240, true, 0)
 			advanceSettle(tt, 300*time.Millisecond)
@@ -586,7 +562,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 			tt.Close()
 		}
 
-		// 1b. Largest font size ("更大") at default 1120x800: still zero scrollbar.
 		{
 			s := newState(m5ProSnapshot, false, false)
 			s.fontSizeMode = core.FontSizeLarger
@@ -607,7 +582,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 			setActiveFontSize(core.FontSizeDefault)
 		}
 
-		// 2. Missing engine & model badges render action row cleanly with no scrollbar.
 		{
 			s := newState(m5ProSnapshot, false, true)
 			var view func()
@@ -625,7 +599,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 			tt.Close()
 		}
 
-		// 3. Multi-GPU overflow on 600px window: body scrolls smoothly while header stays pinned.
 		const multiGPUSnapshot = `{
 			"hardware": {
 				"os": "linux",
@@ -680,7 +653,6 @@ func TestStudioStylePolishHeadless(t *testing.T) {
 			tt.Close()
 		}
 
-		// 4. Narrow minimum window 360x600: popover width clamps cleanly within window.
 		{
 			s := newState(m5ProSnapshot, false, false)
 			var view func()

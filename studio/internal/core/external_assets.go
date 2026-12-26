@@ -25,7 +25,6 @@ const (
 	ModelSourceExternal    = "external"
 )
 
-// ExternalAppStatus summarizes a locally installed or running external inference app (read-only).
 type ExternalAppStatus struct {
 	ID              string   `json:"id"`
 	Name            string   `json:"name"`
@@ -81,7 +80,6 @@ func knownExternalModelDirCandidates(home string) []localDirCandidate {
 	return cands
 }
 
-// SuggestLocalModelDirs returns common local model directories that exist on disk and are not yet mounted.
 func SuggestLocalModelDirs(existing []string) []SuggestedModelDir {
 	home, _ := os.UserHomeDir()
 	seen := map[string]bool{}
@@ -100,7 +98,6 @@ func SuggestLocalModelDirs(existing []string) []SuggestedModelDir {
 	return out
 }
 
-// SuggestLocalModelDirsWithCounts enriches suggested directories with fast, read-only model counts.
 func SuggestLocalModelDirsWithCounts(ctx context.Context, existing []string) []SuggestedModelDir {
 	dirs := SuggestLocalModelDirs(existing)
 	for i := range dirs {
@@ -121,7 +118,6 @@ func isPathWithinDir(target, dir string) bool {
 	return sameFileOrPath(ct, cd) || withinCanonicalDir(cd, ct)
 }
 
-// ClassifyModelSource returns the canonical source kind and display label for a scanned model path.
 func ClassifyModelSource(modelPath string, primaryRoot *string, extraRoots, readOnlyRoots []string) (string, string) {
 	canon := cleanOrCanonical(modelPath)
 	if canon == "" {
@@ -197,7 +193,6 @@ func localEngineIdentityKey(family, executable string) string {
 	return fam + "|" + canon
 }
 
-// RegisteredEngineExecutables collects canonical (family, environment/executable) identities of registered engines.
 func RegisteredEngineExecutables(registered []EngineAsset) map[string]bool {
 	out := make(map[string]bool, len(registered)*2)
 	add := func(family, raw string) {
@@ -222,7 +217,6 @@ func RegisteredEngineExecutables(registered []EngineAsset) map[string]bool {
 	return out
 }
 
-// FilterUnregisteredLocalEngines returns detected local engine candidates not already present in registered.
 func FilterUnregisteredLocalEngines(candidates []inferyard.DetectedEngine, registered []EngineAsset) []inferyard.DetectedEngine {
 	if len(candidates) == 0 {
 		return nil
@@ -299,8 +293,6 @@ func isDirMounted(dir string, mountedRoots []string) bool {
 	})
 }
 
-// DetectExternalApps inspects read-only installation, model directory, and running status of Ollama and LM Studio.
-// Only apps that are installed, running, or have an existing model directory are returned.
 func DetectExternalApps(ctx context.Context, mountedRoots []string, discovered *inferyard.ServiceDiscovery) []ExternalAppStatus {
 	home, _ := os.UserHomeDir()
 	home = strings.TrimSpace(home)

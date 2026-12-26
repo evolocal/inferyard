@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	// MaxRPCFrameBytes is the hard per-line response size limit (4 MiB) to prevent OOM.
 	MaxRPCFrameBytes  = 4 << 20
 	rpcReadBufSize    = 64 << 10
 	rpcMaxStderrBytes = 64 << 10
@@ -28,7 +27,6 @@ const (
 
 var rpcErrFrameTooLarge = errors.New("rpc response frame exceeds 4 MiB limit")
 
-// RPCError represents a JSON-RPC 2.0 error object returned by an extension subprocess.
 type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -41,7 +39,6 @@ func (e *RPCError) Error() string {
 	return fmt.Sprintf("rpc error %d: %s", e.Code, e.Message)
 }
 
-// RPCSpawnOptions configures launching a JSON-RPC 2.0 NDJSON extension subprocess.
 type RPCSpawnOptions struct {
 	Command string
 	Args    []string
@@ -63,7 +60,6 @@ type rpcResponse struct {
 	Error   json.RawMessage `json:"error,omitempty"`
 }
 
-// RPCClient communicates with an isolated child process using NDJSON JSON-RPC 2.0 over stdio.
 type RPCClient struct {
 	spawnCtx         context.Context
 	cmd              *exec.Cmd
@@ -78,7 +74,6 @@ type RPCClient struct {
 	closeOnce        sync.Once
 }
 
-// SpawnRPCClient validates credentials, sanitizes env, isolates the process group, and starts the child.
 func SpawnRPCClient(ctx context.Context, opts RPCSpawnOptions) (*RPCClient, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -134,7 +129,6 @@ func SpawnRPCClient(ctx context.Context, opts RPCSpawnOptions) (*RPCClient, erro
 	return c, nil
 }
 
-// Call executes a serialized JSON-RPC 2.0 round-trip; timeouts and protocol/frame errors close the client.
 func (c *RPCClient) Call(ctx context.Context, method string, params any, result any) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -228,7 +222,6 @@ func (c *RPCClient) rpcAbortErr(ctx context.Context, op, method string, err erro
 	return fmt.Errorf("rpc %s %q: %w", op, method, err)
 }
 
-// Stderr returns the bounded diagnostic stderr captured from the subprocess.
 func (c *RPCClient) Stderr() string {
 	if c == nil || c.stderr == nil {
 		return ""
@@ -236,7 +229,6 @@ func (c *RPCClient) Stderr() string {
 	return c.stderr.String()
 }
 
-// Close terminates the subprocess tree, closes pipes, and waits for process exit.
 func (c *RPCClient) Close() error {
 	if c == nil {
 		return nil

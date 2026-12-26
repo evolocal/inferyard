@@ -42,7 +42,6 @@ func TestInitStateNoReplaceCreatesSingleLinkAndNeverOverwrites(t *testing.T) {
 		t.Fatalf("expected no leftover temp files, got %v", entries)
 	}
 
-	// Second overwrite=false call must fail without clobbering existing content or leaving temp files.
 	dirtyBytes, err := (State{SchemaVersion: SchemaVersion, Dirty: true, DirtyToken: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", RunID: "keep", Kind: "run", Endpoint: "http://127.0.0.1:8080", ServerPID: 10, ProcessStartTicks: 20, RequestID: "r1"}).MarshalCanonical()
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +89,6 @@ func TestSyncDirectoryFailureKeepsStateConsistentAndReturnsToken(t *testing.T) {
 		t.Fatalf("WriteCount = %d, want %d", lk.WriteCount(), writesBefore+1)
 	}
 
-	// MarkClean under fsync failure still keeps memory & disk aligned.
 	if err := lk.MarkClean(); !IsCode(err, ErrCodeAtomicWriteFailed) {
 		t.Fatalf("MarkClean err = %v, want atomic_write_failed", err)
 	}
@@ -98,7 +96,6 @@ func TestSyncDirectoryFailureKeepsStateConsistentAndReturnsToken(t *testing.T) {
 		t.Fatalf("expected in-memory state clean after post-rename fsync failure, got %+v", lk.State())
 	}
 
-	// AdmitLocalService while clean under post-rename fsync failure keeps localService aligned with disk.
 	svc := ServiceProcess{PID: 7001, StartTicks: 8001}
 	if err := lk.AdmitLocalService(testScopeSHA, svc); !IsCode(err, ErrCodeAtomicWriteFailed) {
 		t.Fatalf("AdmitLocalService err = %v, want atomic_write_failed", err)
@@ -139,12 +136,10 @@ func TestAdmitLocalServiceDoesNotMutateOnWriteFailure(t *testing.T) {
 func TestProbeLockRootChecksFIFOAndENOTDIR(t *testing.T) {
 	dir := t.TempDir()
 
-	// Missing parent directory returns (false, nil).
 	if held, err := ProbeLock(filepath.Join(dir, "missing", LockFileName)); held || err != nil {
 		t.Fatalf("missing dir ProbeLock = (%v, %v), want (false, nil)", held, err)
 	}
 
-	// Regular file as parent directory (ENOTDIR) must return error, not (false, nil).
 	notDir := filepath.Join(dir, "regular")
 	if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
@@ -153,7 +148,6 @@ func TestProbeLockRootChecksFIFOAndENOTDIR(t *testing.T) {
 		t.Fatalf("ENOTDIR ProbeLock = (%v, %v), want (false, err)", held, err)
 	}
 
-	// Symlink parent directory rejected before open.
 	symDir := filepath.Join(dir, "symdir")
 	if err := os.Symlink(dir, symDir); err != nil {
 		t.Fatal(err)
@@ -162,7 +156,6 @@ func TestProbeLockRootChecksFIFOAndENOTDIR(t *testing.T) {
 		t.Fatalf("symlink dir ProbeLock = (%v, %v), want unsafe_host_root", held, err)
 	}
 
-	// FIFO lock path fails immediately with O_NONBLOCK instead of hanging.
 	fifoPath := filepath.Join(dir, "fifo.lock")
 	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil {
 		t.Fatalf("Mkfifo: %v", err)

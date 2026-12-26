@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// RunMatrix executes or resumes a frozen matrix plan, persisting state in SQLite matrix.db
-// and writing report/studio.json and schema-validated matrix-summary.json.
 func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (int, map[string]any, error) {
 	ver := deps.Version
 	if ver == "" {
@@ -413,7 +411,6 @@ func anyTrialNotDone(records []map[string]any) bool {
 	return false
 }
 
-// ExecuteMatrixRun acquires the output lock, emits STARTED_MARKER, runs RunMatrix, and formats the CLI envelope.
 func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnvelope, error) {
 	stderr := opts.Stderr
 	if stderr == nil {
@@ -506,7 +503,7 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 	}
 	evDir := opts.OutDir
 	details := map[string]any{
-		"summary": filepath.Join(opts.OutDir, "matrix-summary.json"),
+		"summary":       filepath.Join(opts.OutDir, "matrix-summary.json"),
 		"studio_report": summary["studio_report"], "trials": counts,
 	}
 	if sr := asString(summary["studio_report"]); sr != "" && strings.TrimSpace(opts.PublishReportsRoot) != "" {

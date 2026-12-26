@@ -614,7 +614,6 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 	}
 	cardAria := trf("models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))
 	modelGridCardShell(cmp.Or(opts.keyPrefix, "cat")+"-fam-"+opts.nodeKey+"-"+fam.ID, cardAria, s.modelCatalog.drawerOpen && s.modelCatalog.drawerFamilyID == fam.ID, func() {
-		// 1. Identity block (24px title row + 2-line subtitle: org/derived + speed, then spec tail)
 		mdlFillCol(g.Tight, func() {
 			fillRow(g.Tight, func() {
 				rowOf(g.Tight, func() {
@@ -658,7 +657,6 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 			}).Style(sy.MinHeight(captionLineHeight()))
 		})
 
-		// 2. Fit bar + quiet bottom bar aligned to Control.MD with SizeMD CTA
 		mdlCol(g.Group, func() {
 			renderCatalogCardFitBar(v.Fit, fitExtra)
 			fillRow(g.Tight, func() {

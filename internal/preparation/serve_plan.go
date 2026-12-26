@@ -23,7 +23,6 @@ import (
 	"inferyard/internal/provisioning"
 )
 
-// ServePlan is the strongly typed representation of serve-plan.json (schema_version = 3).
 type ServePlan struct {
 	SchemaVersion    int               `json:"schema_version"`
 	Argv             []string          `json:"argv" strict:"nonempty"`
@@ -66,7 +65,6 @@ func newServePlan(
 	}
 }
 
-// Clone returns a deep copy of p.
 func (p ServePlan) Clone() ServePlan {
 	out := p
 	if p.Argv != nil {
@@ -114,7 +112,6 @@ func isValidLoopbackEndpoint(raw string) bool {
 	return false
 }
 
-// Validate checks ServePlan semantic invariants against the serve_plan v3 contract.
 func (p ServePlan) Validate() error {
 	if p.SchemaVersion != SchemaVersion || len(p.Argv) == 0 || p.Environment == nil ||
 		p.WorkingDirectory == "" || p.ModelPath == "" || p.ContextSize <= 0 ||
@@ -177,7 +174,6 @@ func openServeOutDir(rawOut string) (string, error) {
 	return "", provisioning.NewPrepError("io_error", 4, nil)
 }
 
-// PrepareServePlanTyped builds, validates, and optionally writes <out>/serve-plan.json.
 func PrepareServePlanTyped(ctx context.Context, opts ServePrepareOptions) (ServePlan, error) {
 	if err := checkCtx(ctx); err != nil {
 		return ServePlan{}, err
@@ -225,7 +221,6 @@ func PrepareServePlanTyped(ctx context.Context, opts ServePrepareOptions) (Serve
 	return plan, err
 }
 
-// PrepareServePlan builds, validates, and optionally writes <out>/serve-plan.json.
 func PrepareServePlan(ctx context.Context, opts ServePrepareOptions) (map[string]any, error) {
 	plan, err := PrepareServePlanTyped(ctx, opts)
 	if err != nil {
@@ -750,7 +745,6 @@ func listMatchingDirNames(dir, pattern string, ci bool) []string {
 	return out
 }
 
-// LlamaCppBundledBackends inspects shared ggml backend libraries colocated with a llama-server binary.
 func LlamaCppBundledBackends(exePath, system string) map[string]bool {
 	if exePath == "" {
 		return nil

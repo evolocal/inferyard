@@ -57,12 +57,10 @@ func strataErr(reason string) (PolystrataResolvedModel, error) {
 	return PolystrataResolvedModel{}, provisioning.NewPrepError(reason, 2, nil)
 }
 
-// ResolvePolystrataModel resolves a GGUF, strata-*.json, or pack directory against PolyStrata (or Strata).
 func ResolvePolystrataModel(opts PolystrataResolveOptions) (PolystrataResolvedModel, error) {
 	return resolveStrataOrPolyWithMode(opts, strVal(opts.Installation["family"]) == "strata")
 }
 
-// ResolveStrataModel resolves a Qwen4 GGUF, strata-*.json, or pack directory against Strata Terminal.
 func ResolveStrataModel(opts PolystrataResolveOptions) (PolystrataResolvedModel, error) {
 	return resolveStrataOrPolyWithMode(opts, true)
 }
@@ -369,8 +367,6 @@ func polystrataDeclaredContext(installation map[string]any, modelInput string) (
 	}
 	return IntPtr(int(*existingCtx)), nil
 }
-
-// --- Asset, Tokenizer & Backend Discovery ---
 
 func selectPolystrataConfig(modelInput string) string {
 	if fileio.IsRegularFile(modelInput) {
@@ -704,8 +700,6 @@ func selectPolystrataBackend(installation map[string]any, system, engineDir, exp
 	return "cpu"
 }
 
-// --- Config Rebinding Helpers ---
-
 func rebindVision(payload map[string]any, targetExe, system string, runtimeRoots, origBases []string) (map[string]any, bool, error) {
 	rawVision, ok := asMap(payload["vision"])
 	if !ok {
@@ -806,8 +800,6 @@ func rewriteConfigArgs(payload map[string]any, instRoot, dataDir string, origBas
 	return out, epRebound, len(out) != origLen
 }
 
-// --- Strata Qwen4 Direct GGUF Preparation ---
-
 func strataQwen4SourceDigest(modelPath string) (string, int64, error) {
 	canon := canonicalizeExistingPath(modelPath)
 	f, err := os.Open(canon)
@@ -848,7 +840,6 @@ func strataQwen4PrepCacheValid(prepDir, sourceDigest string, sourceSize int64) b
 		fileio.IsRegularFile(filepath.Join(prepDir, "pack", "tokenizer", "vocab.json"))
 }
 
-// MatchesStrataQwen4PrepTrunk reports whether candidateTrunkPath is the prepared trunk40.gguf derived from sourceModelPath.
 func MatchesStrataQwen4PrepTrunk(sourceModelPath, candidateTrunkPath string) bool {
 	if strings.TrimSpace(sourceModelPath) == "" || !filepath.IsAbs(candidateTrunkPath) || filepath.Base(candidateTrunkPath) != "trunk40.gguf" {
 		return false

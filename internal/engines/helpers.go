@@ -72,7 +72,7 @@ func standardPathsForDriver(family, goos string) []string {
 	return append([]string(nil), det.StandardPaths[goos]...)
 }
 
-func caseFold(s string) string   { return cases.Fold().String(s) }
+func caseFold(s string) string            { return cases.Fold().String(s) }
 func ctxCancelled(c context.Context) bool { return c != nil && c.Err() != nil }
 
 func sha256Hex(data []byte) string {
@@ -87,8 +87,6 @@ func strPtr(s string) *string {
 	return &s
 }
 
-// splitParentBaseRaw splits the last path component without calling filepath.Clean,
-// preserving preceding "symlink/.." segments for OS traversal order.
 func splitParentBaseRaw(p string) (parent, base string) {
 	if p == "" {
 		return "", ""

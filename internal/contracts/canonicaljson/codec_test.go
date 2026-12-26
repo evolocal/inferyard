@@ -102,7 +102,6 @@ func TestFastPathsBigIntSlicesAndStringEscapingParity(t *testing.T) {
 		t.Fatalf("native slices mismatch:\n got=%s\nwant=%s", string(got), wantDoc)
 	}
 
-	// Verify []int64 marshal avoids strict roundtrip allocations.
 	cpuRow := map[string]any{
 		"source": "proc", "phase": "formal",
 		"read_started_ns": int64(1000), "read_finished_ns": int64(1050),
@@ -159,7 +158,6 @@ func TestStructRoundtripCyclesAndInvalidKeys(t *testing.T) {
 		t.Fatalf("Marshal(struct) mismatch:\n got=%s\nwant=%s", string(got), want)
 	}
 
-	// Non-finite float inside struct, map, slice.
 	for name, bad := range map[string]any{
 		"struct": struct{ X float64 }{X: math.NaN()},
 		"map":    map[string]float64{"X": math.Inf(1)},
@@ -170,7 +168,6 @@ func TestStructRoundtripCyclesAndInvalidKeys(t *testing.T) {
 		}
 	}
 
-	// Cyclic pointer, map, and slice must return errors.
 	type node struct {
 		Next *node `json:"next"`
 	}
@@ -190,7 +187,6 @@ func TestStructRoundtripCyclesAndInvalidKeys(t *testing.T) {
 		t.Error("expected error for cyclic slice")
 	}
 
-	// Invalid UTF-8 map keys and colliding TextMarshaler keys.
 	for name, val := range map[string]any{
 		"map_any":   map[string]any{"\x80": 1},
 		"map_str":   map[string]string{"\x80": "a"},
@@ -250,8 +246,6 @@ func TestStructAndGenericMapCanonicalParity(t *testing.T) {
 		})
 	}
 
-	// Embedded structs (including unexported embedded struct and nil embedded pointer),
-	// shadowing/dominance, omitempty vs omitzero on -0.0, quoted floats, arrays vs []byte, and int-keyed maps.
 	type embeddedUnexported struct {
 		Promoted float64   `json:"promoted"`
 		Shadowed string    `json:"shadow"`
@@ -300,13 +294,11 @@ func TestStructAndGenericMapCanonicalParity(t *testing.T) {
 		t.Fatalf("complexStruct mismatch:\n got=%s\nwant=%s", string(got), want)
 	}
 
-	// MarshalDisplay preserves spaced separators on structs and generic maps.
 	disp, err := MarshalDisplay(scorePayload{Score: 1.0})
 	if err != nil || disp != `{"score": 1.0}` {
 		t.Fatalf("MarshalDisplay(struct) = (%q, %v), want %q", disp, err, `{"score": 1.0}`)
 	}
 
-	// Invalid UTF-8 in json.RawMessage must be rejected.
 	if out, err := Marshal(json.RawMessage("{\"a\xff\":1}"), Options{}); err == nil {
 		t.Fatalf("expected error for invalid UTF-8 json.RawMessage, got %s", string(out))
 	}

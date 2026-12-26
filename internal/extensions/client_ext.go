@@ -19,7 +19,6 @@ import (
 	"inferyard/internal/clientconnect"
 )
 
-// ClientManifestSchemaVersion is the only supported RPC client extension manifest schema version.
 const ClientManifestSchemaVersion = 1
 
 const (
@@ -33,7 +32,6 @@ var (
 	_                   clientconnect.Connector = (*ClientExtension)(nil)
 )
 
-// ClientManifest describes an external NDJSON JSON-RPC 2.0 client connector loaded from extension.json.
 type ClientManifest struct {
 	SchemaVersion       int               `json:"schema_version"`
 	ID                  string            `json:"id"`
@@ -50,7 +48,6 @@ type ClientManifest struct {
 	Env                 map[string]string `json:"env,omitempty"`
 }
 
-// ParseClientManifest strictly decodes and validates an RPC client extension manifest.
 func ParseClientManifest(raw []byte) (*ClientManifest, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, errors.New("client manifest: empty JSON input")
@@ -70,7 +67,6 @@ func ParseClientManifest(raw []byte) (*ClientManifest, error) {
 	return &m, nil
 }
 
-// Validate checks ClientManifest invariants and applies defaults.
 func (m *ClientManifest) Validate() error {
 	if m == nil || m.SchemaVersion != ClientManifestSchemaVersion {
 		return fmt.Errorf("client manifest: unsupported schema_version (want %d)", ClientManifestSchemaVersion)
@@ -110,13 +106,11 @@ func clientCloneManifest(m ClientManifest) ClientManifest {
 	return m
 }
 
-// ClientExtension adapts an external NDJSON JSON-RPC 2.0 client connector subprocess.
 type ClientExtension struct {
 	dir      string
 	manifest ClientManifest
 }
 
-// NewClientExtension validates and wraps a ClientManifest for RPC execution.
 func NewClientExtension(dir string, m *ClientManifest) (*ClientExtension, error) {
 	if m == nil {
 		return nil, errors.New("client extension: nil manifest")
@@ -128,13 +122,10 @@ func NewClientExtension(dir string, m *ClientManifest) (*ClientExtension, error)
 	return &ClientExtension{dir: strings.TrimSpace(dir), manifest: cloned}, nil
 }
 
-// Dir returns the extension's working directory.
 func (c *ClientExtension) Dir() string { return c.dir }
 
-// Manifest returns a defensive copy of the validated manifest.
 func (c *ClientExtension) Manifest() ClientManifest { return clientCloneManifest(c.manifest) }
 
-// Meta returns client metadata for registry and gateway integration.
 func (c *ClientExtension) Meta() clientconnect.ClientMeta {
 	return clientconnect.ClientMeta{
 		ID:                  c.manifest.ID,
@@ -150,7 +141,6 @@ func (c *ClientExtension) Meta() clientconnect.ClientMeta {
 	}
 }
 
-// Check runs a short-lived manifest RPC handshake to verify the client subprocess.
 func (c *ClientExtension) Check(ctx context.Context) error {
 	ctx = cmp.Or(ctx, context.Background())
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
@@ -171,7 +161,6 @@ func (c *ClientExtension) Check(ctx context.Context) error {
 	return nil
 }
 
-// Detect calls the client subprocess's "detect" RPC method.
 func (c *ClientExtension) Detect(ctx context.Context, gw clientconnect.GatewayInfo) clientconnect.ClientStatus {
 	ctx = cmp.Or(ctx, context.Background())
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
@@ -201,7 +190,6 @@ func (c *ClientExtension) Detect(ctx context.Context, gw clientconnect.GatewayIn
 	return st
 }
 
-// Apply calls the client subprocess's "apply" RPC method.
 func (c *ClientExtension) Apply(ctx context.Context, gw clientconnect.GatewayInfo) (clientconnect.ApplyResult, error) {
 	ctx = cmp.Or(ctx, context.Background())
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {

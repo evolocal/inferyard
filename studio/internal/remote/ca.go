@@ -146,9 +146,6 @@ func (ca *certificateAuthority) createSignedCert(cn string, years int, isCA bool
 	return der, priv, serial, err
 }
 
-// HubSNI returns the deterministic DNS SAN embedded in every Hub server
-// certificate so pairing and reconnect verify the exact Hub identity regardless
-// of NAT, Tailscale MagicDNS, or dynamic IP changes.
 func HubSNI(caSHA256 string) string {
 	cleaned := strings.ToLower(strings.TrimSpace(caSHA256))
 	if len(cleaned) < 16 {

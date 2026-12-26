@@ -23,7 +23,6 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
-// TestHelperProcess acts as a lightweight loopback fake engine when spawned by service lifecycle tests.
 func TestHelperProcess(t *testing.T) {
 	if os.Getenv("INFERYARD_TEST_HELPER_MODE") == "" {
 		return
@@ -114,7 +113,6 @@ func TestReceiptStoreIdentityStopAndTunnelPermissions(t *testing.T) {
 		t.Fatalf("AdoptedServices: %+v", adopted)
 	}
 
-	// Wrong start ticks -> fail-closed ErrProcessIdentityMismatch
 	_ = store.UpsertService(ServiceRecord{ServiceID: "svc-stale", Status: "running", PID: 1001, StartTicks: 999, Port: 49102})
 	if store.AllowsTunnelPort(49102, "svc-stale") {
 		t.Fatalf("stale service ticks must not allow tunnel port")
@@ -123,7 +121,6 @@ func TestReceiptStoreIdentityStopAndTunnelPermissions(t *testing.T) {
 		t.Fatalf("expected ErrProcessIdentityMismatch, got %v", err)
 	}
 
-	// StopService escalates SIGTERM -> SIGKILL when root ignores SIGTERM, and cleans worker 2002.
 	stopped, err := store.StopService(context.Background(), "svc-1", 40*time.Millisecond)
 	if err != nil || stopped.Status != "stopped" || stopped.Crashed {
 		t.Fatalf("StopService: %+v err=%v", stopped, err)
@@ -137,7 +134,6 @@ func TestReceiptStoreIdentityStopAndTunnelPermissions(t *testing.T) {
 }
 
 func TestServiceManagerLifecycleProbeStopAndCrash(t *testing.T) {
-	// Parameter validation checks
 	for _, bad := range []map[string]any{
 		{"plan": map[string]any{}},
 		{"service_id": "../bad"},
@@ -170,7 +166,6 @@ func TestServiceManagerLifecycleProbeStopAndCrash(t *testing.T) {
 	}
 	defer mgr.Close()
 
-	// 1. Healthy fake engine transitions starting -> running with ServedModel, then Stop -> RemoveStopped.
 	parsed := parsedServiceStart{serviceID: "svc-live", readyTimeout: 5 * time.Second, extraArgs: []string{}}
 	svcDir, port, rpcErr := mgr.reserveServiceSlot(parsed)
 	if rpcErr != nil {
@@ -202,7 +197,6 @@ func TestServiceManagerLifecycleProbeStopAndCrash(t *testing.T) {
 	if cur, err := receipts.GetService("svc-live"); err != nil || cur.Status != "running" {
 		t.Fatalf("service did not become running: %+v err=%v", cur, err)
 	}
-	// RemoveStopped refuses running service
 	if err := mgr.RemoveStopped("svc-live"); err == nil {
 		t.Fatalf("expected RemoveStopped to refuse running service")
 	}
@@ -217,7 +211,6 @@ func TestServiceManagerLifecycleProbeStopAndCrash(t *testing.T) {
 		t.Fatalf("expected service deleted from DB, got %v", err)
 	}
 
-	// 2. Crashing fake engine emits service.exited with exit code.
 	crashParsed := parsedServiceStart{serviceID: "svc-crash", readyTimeout: 5 * time.Second, extraArgs: []string{}}
 	crashDir, crashPort, rpcErr := mgr.reserveServiceSlot(crashParsed)
 	if rpcErr != nil {
@@ -255,7 +248,6 @@ func TestServiceManagerLifecycleProbeStopAndCrash(t *testing.T) {
 }
 
 func TestJobManagerFIFOQueueCancelAndParamValidation(t *testing.T) {
-	// Validate candidate_run & agent_bench parameter guards
 	if _, err := validateCandidateRunParams(map[string]any{"model_path": "/m.gguf", "engine_path": "/e", "bundles": []any{"b1", "b1"}}); err == nil {
 		t.Fatalf("expected duplicate bundle error")
 	}
@@ -283,7 +275,6 @@ func TestJobManagerFIFOQueueCancelAndParamValidation(t *testing.T) {
 		t.Fatalf("expected reasoning_mode=off repeats=1 allowed, got spec=%+v err=%+v", spec, err)
 	}
 
-	// FIFO execution + Cancel queued + Cancel running
 	stateDir := t.TempDir()
 	dbRef := &agentDBRef{stateDir: stateDir}
 	defer dbRef.Close()
@@ -327,12 +318,10 @@ func TestJobManagerFIFOQueueCancelAndParamValidation(t *testing.T) {
 	if _, rpcErr := jm.Start(context.Background(), map[string]any{"action": "resume", "from_run": "/runs/r3", "job_id": "job-3"}); rpcErr != nil {
 		t.Fatalf("Start job-3: %+v", rpcErr)
 	}
-	// Cancel queued job-3 before it ever starts.
 	c3, rpcErr := jm.Cancel(map[string]any{"job_id": "job-3"})
 	if rpcErr != nil || c3["state"] != "cancelled" {
 		t.Fatalf("Cancel queued job-3: %+v err=%+v", c3, rpcErr)
 	}
-	// Finish job-1 -> job-2 starts -> cancel running job-2.
 	close(block1)
 	<-started2
 	c2, rpcErr := jm.Cancel(map[string]any{"job_id": "job-2"})
@@ -398,7 +387,7 @@ func TestLiveRunTailerCPUPercentRollingWindowAndCoalescer(t *testing.T) {
 	}
 	emitter.Emit("memory_sample", map[string]any{"row": cpuBase(1, 100, 80, 20, 1_000_000_000, 1_001_000_000)})
 	emitter.Emit("memory_sample", map[string]any{"row": cpuBase(2, 150, 120, 30, 2_000_000_000, 2_001_000_000)})
-	emitter.Emit("memory_sample", map[string]any{"row": cpuBase(3, 140, 110, 30, 3_000_000_000, 3_001_000_000)}) // counter_reset
+	emitter.Emit("memory_sample", map[string]any{"row": cpuBase(3, 140, 110, 30, 3_000_000_000, 3_001_000_000)})
 	stop()
 
 	recMu.Lock()
@@ -415,7 +404,6 @@ func TestLiveRunTailerCPUPercentRollingWindowAndCoalescer(t *testing.T) {
 	if len(resCopy) != 3 || resCopy[0]["missing_reason"] != "baseline_required" || resCopy[1]["value"] != 50.0 || resCopy[2]["missing_reason"] != "counter_reset" {
 		t.Fatalf("unexpected CPU percent samples: %+v", resCopy)
 	}
-	// Verify rolling window caps per-source samples at liveResourceWindow (600).
 	many := make([]map[string]any, 650)
 	for i := range many {
 		many[i] = map[string]any{"seq": i, "source": map[string]any{"metric": "service_rss"}}

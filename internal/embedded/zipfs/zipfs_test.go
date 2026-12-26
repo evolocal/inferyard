@@ -110,7 +110,6 @@ func TestPackFilesDeterministicAndFSBehavior(t *testing.T) {
 		t.Fatalf("fs.Stat(b/sub) = (%v, %v), want dir", info, err)
 	}
 
-	// Verify concurrent reads are race-free.
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)

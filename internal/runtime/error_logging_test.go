@@ -131,7 +131,6 @@ func TestRuntimeLifecycleStructuredLoggingSingleAndBatch(t *testing.T) {
 	assertT(t, asString(trialFin["run_id"]) == *res.RunID && asString(trialFin["status"]) == "finished" && trialHasElapsed, "trialFin=%+v", trialFin)
 	assertT(t, asString(runFin["run_id"]) == *res.RunID && asString(runFin["status"]) == "finished" && runHasElapsed, "runFin=%+v", runFin)
 
-	// Batch lifecycle logging
 	bufBatch := installTestRuntimeLogger(t)
 	planDir := writeTestPlan(t, env, 1, false, false)
 	batchRes := ExecuteBatchRun(context.Background(), env.batchOpts(planDir, filepath.Join(t.TempDir(), "batch-out")))
@@ -177,7 +176,6 @@ func TestRuntimeStructuredLoggingPreflightRedactionAndHostLock(t *testing.T) {
 	_, hasElapsed := asFloat64(finRec["elapsed_ms"])
 	assertT(t, finRec != nil && asString(finRec["status"]) == "blocked" && hasElapsed, "finRec=%+v", finRec)
 
-	// Host lock contention logs runtime_hostlock_failed.
 	bufLock := installTestRuntimeLogger(t)
 	lp, sp := env.lockPaths()
 	held, err := hostlock.Acquire(lp, sp)
@@ -191,7 +189,6 @@ func TestRuntimeStructuredLoggingPreflightRedactionAndHostLock(t *testing.T) {
 }
 
 func TestRuntimeStructuredLoggingTeardownSealAndDBFailures(t *testing.T) {
-	// 1. Adapter init failure
 	bufInit := installTestRuntimeLogger(t)
 	env := setupPrismTestEnv(t, 0)
 	resInit := ExecuteSingleRun(context.Background(), env.singleOpts(func(o *SingleRunOptions) {
@@ -203,7 +200,6 @@ func TestRuntimeStructuredLoggingTeardownSealAndDBFailures(t *testing.T) {
 	assertT(t, !strings.Contains(bufInit.String(), "secret-adapter-tok"), "secret leaked in adapter init log")
 	assertT(t, findLogRecord(parseJSONLogRecords(t, bufInit.String()), "runtime_adapter_init_failed") != nil, "expected runtime_adapter_init_failed")
 
-	// 2. Sampler start failure + sampler stop failure + adapter close failure + evidence seal failure
 	bufTear := installTestRuntimeLogger(t)
 	resTear := ExecuteSingleRun(context.Background(), env.singleOpts(func(o *SingleRunOptions) {
 		o.AdapterFactory = func(cfg M, opts adapters.Options) (adapters.Adapter, error) {
@@ -248,7 +244,6 @@ func TestRuntimeStructuredLoggingTeardownSealAndDBFailures(t *testing.T) {
 		assertT(t, findLogRecord(tearRecs, want) != nil, "missing %q in:\n%s", want, bufTear.String())
 	}
 
-	// 3. Top-level error mapping & cancellation level
 	bufTop := installTestRuntimeLogger(t)
 	topRes := mapTopLevelError(errors.New("boom sk-topsecret1234567890"))
 	cancelRes := mapTopLevelError(context.Canceled)
@@ -257,7 +252,6 @@ func TestRuntimeStructuredLoggingTeardownSealAndDBFailures(t *testing.T) {
 	topRecs := parseJSONLogRecords(t, bufTop.String())
 	assertT(t, len(topRecs) == 2 && asString(topRecs[0]["level"]) == "ERROR" && asString(topRecs[1]["level"]) == "WARN", "topRecs=%+v", topRecs)
 
-	// 4. Closed WorkspaceDB emits structured warnings instead of silent discards.
 	bufDB := installTestRuntimeLogger(t)
 	ws := t.TempDir()
 	closedDB, err := store.OpenWorkspaceDBAt(filepath.Join(ws, "closed.db"), store.OpenOptions{AllowDeleteFallback: true})

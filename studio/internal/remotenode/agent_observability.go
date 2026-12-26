@@ -57,8 +57,6 @@ func (w *connWriter) logger() *slog.Logger {
 	return logging.Component("remotenode")
 }
 
-// recoverAgentGoroutine MUST be invoked directly via defer so recover() catches
-// unexpected panics inside background goroutines instead of crashing inferyardd.
 func recoverAgentGoroutine(l *slog.Logger, goroutine string, attrs ...any) {
 	r := recover()
 	if r == nil {

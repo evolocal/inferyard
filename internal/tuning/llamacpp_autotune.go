@@ -68,20 +68,18 @@ func init() {
 	registerCLITuneStrategy("llama-cpp", &llamaTuneStrategy{})
 }
 
-// LlamaModelFacts captures local GGUF model and host hardware facts for llama.cpp auto-tuning.
 type LlamaModelFacts struct {
 	ModelPath      string `json:"model_path"`
 	ModelName      string `json:"model_name,omitempty"`
 	Arch           string `json:"arch,omitempty"`
 	ModelSizeBytes int64  `json:"model_size_bytes,omitempty"`
-	Backend        string `json:"backend,omitempty"` // metal | cuda | hip | vulkan | cpu
-	System         string `json:"system,omitempty"`  // Darwin | Linux | Windows
+	Backend        string `json:"backend,omitempty"`
+	System         string `json:"system,omitempty"`
 	NumCPU         int    `json:"num_cpu,omitempty"`
 	TotalRAMBytes  int64  `json:"total_ram_bytes,omitempty"`
 	HasDraftModel  bool   `json:"has_draft_model"`
 }
 
-// InspectLlamaModelFacts inspects a local GGUF file (summing split parts via os.Stat) and host hardware.
 func InspectLlamaModelFacts(modelPath, backend, system string, baseArgs []string) (LlamaModelFacts, error) {
 	p := strings.TrimSpace(modelPath)
 	if p == "" {
@@ -119,7 +117,6 @@ func InspectLlamaModelFacts(modelPath, backend, system string, baseArgs []string
 	}, nil
 }
 
-// SanitizeLlamaTuneOverlay validates a llama.cpp auto-tune overlay, rejecting forbidden flags and paths.
 func SanitizeLlamaTuneOverlay(in AutoTuneOverlay) (AutoTuneOverlay, error) {
 	sanitized, err := SanitizeStrataTuneOverlay(in)
 	if err != nil {
@@ -230,17 +227,14 @@ func (*llamaTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTun
 		skipped = append(skipped, AutoTunePlanSkipped{Name: name, Reason: reason})
 	}
 
-	// 1. flash_attn_on (-fa on, exact): always eligible for both speed and room.
 	addTry("flash_attn_on", "Enable Flash Attention for lower attention memory and faster prefill/decode", "-fa", "on", map[string]any{"-fa": "on"}, "exact")
 
-	// 2. batch_2048 (-b 2048, exact)
 	if roomGoal {
 		addSkip("batch_2048", "increases prefill scratch memory (goal is save RAM)")
 	} else {
 		addTry("batch_2048", "Increase logical prompt batch size to 2048 for faster prefill", "-b", "2048", map[string]any{"-b": "2048"}, "exact")
 	}
 
-	// 3. ubatch_1024 (-ub 1024, exact)
 	switch {
 	case roomGoal:
 		addSkip("ubatch_1024", "increases prefill scratch memory (goal is save RAM)")
@@ -250,7 +244,6 @@ func (*llamaTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTun
 		addTry("ubatch_1024", "Raise GPU physical micro-batch size to 1024 for higher prefill utilization", "-ub", "1024", map[string]any{"-ub": "1024"}, "exact")
 	}
 
-	// 4. threads_perf (-t <perfThreads>, exact)
 	if facts.NumCPU < 4 {
 		addSkip("threads_perf", "few CPU cores")
 	} else {
@@ -262,7 +255,6 @@ func (*llamaTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTun
 		addTry("threads_perf", fmt.Sprintf("Tune CPU thread count to %s performance threads", tStr), "-t", tStr, map[string]any{"-t": tStr}, "exact")
 	}
 
-	// 5. no_mmap (--no-mmap, exact)
 	switch {
 	case roomGoal:
 		addSkip("no_mmap", "preloads full model into RAM (goal is save RAM)")
@@ -272,7 +264,6 @@ func (*llamaTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTun
 		addTry("no_mmap", "Disable mmap paging to preload weights directly into memory", "--no-mmap", true, map[string]any{"--no-mmap": true}, "exact")
 	}
 
-	// 6. kv_q8_0 (-fa on -ctk q8_0 -ctv q8_0, quality)
 	if !req.Options.AllowLossy {
 		addSkip("kv_q8_0", "requires Allow quantized tuning")
 	} else {
@@ -280,7 +271,6 @@ func (*llamaTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTun
 			"-ctk", "q8_0", map[string]any{"-fa": "on", "-ctk": "q8_0", "-ctv": "q8_0"}, "quality")
 	}
 
-	// 7. kv_q4_0 (-fa on -ctk q4_0 -ctv q4_0, quality)
 	if !req.Options.AllowLossy {
 		addSkip("kv_q4_0", "requires Allow quantized tuning")
 	} else {

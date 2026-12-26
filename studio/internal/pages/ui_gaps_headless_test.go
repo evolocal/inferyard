@@ -74,7 +74,6 @@ func seedOrgAvatarCatalogSnapshot() inferyard.ModelCatalogSnapshot {
 }
 
 func TestOrgAvatarAndDerivedOriginHeadless(t *testing.T) {
-	// Confirm chosen manifest keys decode real embedded PNG bitmaps (not SVG/monogram).
 	for _, org := range []string{"bartowski", "prism-ml", "PrismML", "AtomicChat"} {
 		if _, _, hasSVG := resolveBrandOrgIcon(org); hasSVG {
 			t.Fatalf("%q unexpectedly resolved to SVG instead of PNG avatar", org)

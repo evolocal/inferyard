@@ -8,8 +8,7 @@ import (
 )
 
 type (
-	magpiePhase string
-	// magpiePhaseView holds the badge key, copy key, and state color for one Magpie phase.
+	magpiePhase     string
 	magpiePhaseView struct {
 		badge, text string
 		kind        design.StateKind
@@ -46,7 +45,9 @@ var magpiePhaseViews = map[magpiePhase]magpiePhaseView{
 	magpiePluginReady:    {"services.magpie.status.ready", "services.magpie.text.plugin_ready", design.StateSuccess},
 }
 
-func (p magpiePhase) connected() bool        { return p == magpieReady || p == magpiePluginReady || p == magpieNoModel }
+func (p magpiePhase) connected() bool {
+	return p == magpieReady || p == magpiePluginReady || p == magpieNoModel
+}
 func (p magpiePhase) introducesMagpie() bool { return p == magpieMissing || p == magpieConnect }
 func (p magpiePhase) needsRepair() bool {
 	return p == magpieUpdate || p == magpieDisabled || p == magpiePluginDisabled || p == magpiePluginSignIn

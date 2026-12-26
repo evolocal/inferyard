@@ -11,7 +11,6 @@ import (
 	embeddedbenchmarks "inferyard/internal/embedded/benchmarks"
 )
 
-// List returns the verified catalog listing matching Python list_bundles().
 func List() (map[string]any, error) {
 	_, entries, err := loadCatalogOnce()
 	if err != nil {
@@ -42,7 +41,6 @@ func List() (map[string]any, error) {
 	}, nil
 }
 
-// Verify validates either all catalog bundles (targetPath == "") or a single file/directory.
 func Verify(targetPath string) (map[string]any, error) {
 	if targetPath != "" {
 		return verifyTarget(targetPath)

@@ -54,7 +54,6 @@ func TestLocalGatewayRoutingSecurityAndSSE(t *testing.T) {
 	}
 
 	base := fmt.Sprintf("http://127.0.0.1:%d", gw.Port())
-	// Health check.
 	resp, err := http.Get(base + "/health")
 	must(t, err)
 	_ = resp.Body.Close()
@@ -62,7 +61,6 @@ func TestLocalGatewayRoutingSecurityAndSSE(t *testing.T) {
 		t.Fatalf("/health status=%d", resp.StatusCode)
 	}
 
-	// /v1/models lists current + running model.
 	resp, err = http.Get(base + "/v1/models")
 	must(t, err)
 	var modelsResp struct{ Data []struct{ ID string } }
@@ -72,7 +70,6 @@ func TestLocalGatewayRoutingSecurityAndSSE(t *testing.T) {
 		t.Fatalf("unexpected /v1/models: %+v", modelsResp.Data)
 	}
 
-	// Proxy "current" rewrites model to upstream served model, strips sensitive headers, streams SSE.
 	req, err := http.NewRequest(http.MethodPost, base+"/v1/chat/completions", bytes.NewBufferString(`{"model":"current","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 	must(t, err)
 	req.Header.Set("Authorization", "Bearer sk-secret")
@@ -85,7 +82,6 @@ func TestLocalGatewayRoutingSecurityAndSSE(t *testing.T) {
 		t.Fatalf("proxy mismatch: status=%d model=%q auth=%q magpie=%q body=%q", resp.StatusCode, seenModel, seenAuth, seenMagpie, string(body))
 	}
 
-	// Reject non-loopback Host header (DNS rebinding guard) and non-loopback Origin header (CSRF guard).
 	badHostReq, _ := http.NewRequest(http.MethodGet, base+"/v1/models", nil)
 	badHostReq.Host = fmt.Sprintf("evil.example:%d", gw.Port())
 	resp, err = http.DefaultClient.Do(badHostReq)
@@ -103,12 +99,10 @@ func TestLocalGatewayRoutingSecurityAndSSE(t *testing.T) {
 		t.Fatalf("expected 403 for non-loopback Origin, got %d", resp.StatusCode)
 	}
 
-	// Reject non-loopback listen addr.
 	if _, err := StartLocalGateway(s, LocalGatewayOptions{ListenAddr: "0.0.0.0:0"}); err == nil {
 		t.Fatal("expected non-loopback listen address rejected")
 	}
 
-	// Target key selection + unknown model 503.
 	if !s.SetCurrentGatewayTarget(GatewayTargetKeyLocal(svcID, 0)) || s.SetCurrentGatewayTarget("local:missing") {
 		t.Fatal("SetCurrentGatewayTarget behavior mismatch")
 	}
@@ -140,7 +134,6 @@ func TestServicePresetsExtraArgsAndMemoryBudget(t *testing.T) {
 		t.Fatalf("expected preset deleted, got deleted=%d", deleted)
 	}
 
-	// ExtraArgs security & merging.
 	if !HasForbiddenStandaloneExtraArgs([]string{"--host", "0.0.0.0"}) || !HasForbiddenStandaloneExtraArgs([]string{"--port", "9999"}) || !HasForbiddenStandaloneExtraArgs([]string{"--model", "/tmp/x.gguf"}) {
 		t.Fatal("expected forbidden standalone flags detected")
 	}
@@ -149,7 +142,6 @@ func TestServicePresetsExtraArgsAndMemoryBudget(t *testing.T) {
 		t.Fatalf("unexpected merged flags: %v", merged)
 	}
 
-	// Host available memory hook & budget calculation.
 	t.Cleanup(SetTestHostAvailableMemoryBytes(func() (int64, bool) { return 32 << 30, true }))
 	hw := parseHardwareMemoryBudget([]byte(`{"hardware":{"memory_total_bytes":34359738368,"gpu":{"devices":[{"name":"Apple M3","unified_memory_bytes":34359738368}]}}}`), false)
 	if !hw.Known || hw.TotalGB < 30 {
@@ -297,27 +289,23 @@ func TestLocalGatewayResponsesNativeAndDynamicHeaderStripping(t *testing.T) {
 		}
 	}
 
-	// 1. /v1/chat/completions strips dynamic client header prefix.
 	resp, _ := send("/v1/chat/completions", `{"model":"current","messages":[{"role":"user","content":"hi"}]}`)
 	if resp.StatusCode != http.StatusOK || lastPath != "/v1/chat/completions" || lastModel != "qwen3-8b" {
 		t.Fatalf("chat completions mismatch: status=%d path=%q model=%q", resp.StatusCode, lastPath, lastModel)
 	}
 	assertStripped("/v1/chat/completions")
 
-	// 2. /v1/responses non-streaming native passthrough with "current" + dynamic header stripping.
 	resp, raw := send("/v1/responses", `{"model":"current","input":"hello"}`)
 	if resp.StatusCode != http.StatusOK || lastPath != "/v1/responses" || lastModel != "qwen3-8b" || !strings.Contains(raw, "native ok") {
 		t.Fatalf("responses native mismatch: status=%d path=%q model=%q body=%q", resp.StatusCode, lastPath, lastModel, raw)
 	}
 	assertStripped("/v1/responses")
 
-	// 3. /v1/responses streaming native passthrough with explicit running model ID.
 	resp, raw = send("/v1/responses", `{"model":"qwen3-8b","input":"stream","stream":true}`)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") || !strings.Contains(raw, "resp_native_stream") {
 		t.Fatalf("responses stream mismatch: status=%d ct=%q body=%q", resp.StatusCode, resp.Header.Get("Content-Type"), raw)
 	}
 
-	// 4. Unknown model -> 503, missing model -> 400, GET -> 405.
 	resp, _ = send("/v1/responses", `{"model":"not-running","input":"hi"}`)
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 for unknown responses model, got %d", resp.StatusCode)
@@ -383,7 +371,6 @@ func TestLocalGatewayResponsesFallbackStreamingNonStreamingAndMultiTurn(t *testi
 	defer func() { _ = gw.Close(t.Context()) }()
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d/v1/responses", gw.Port())
 
-	// Turn 1: streaming fallback to /v1/chat/completions.
 	resp1, err := http.Post(endpoint, "application/json", strings.NewReader(`{"model":"current","instructions":"Be concise","input":"what time is it?","stream":true,"tools":[{"type":"function","name":"get_time","parameters":{"type":"object"}}]}`))
 	must(t, err)
 	sseBytes, _ := io.ReadAll(resp1.Body)
@@ -411,7 +398,6 @@ func TestLocalGatewayResponsesFallbackStreamingNonStreamingAndMultiTurn(t *testi
 		t.Fatalf("missing response id in bridged SSE:\n%s", sse)
 	}
 
-	// Turn 2: non-streaming with previous_response_id uses cached fallback and preserves conversation history.
 	turn2Req, _ := json.Marshal(map[string]any{
 		"model":                "current",
 		"previous_response_id": respID,

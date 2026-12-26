@@ -93,7 +93,6 @@ class _InteractiveStudioDesktop:
                 name=shown, role_name="push button",
                 on_action=lambda p=target: self._activate(p),
             ))
-        # Footer engine status button must not falsely match the Engines nav label.
         footer_status = "Engine · Stopped" if self.plan.locale == "en" else "引擎 · 已停止"
         nav_nodes.append(_AtspiNode(name=footer_status, role_name="push button"))
 
@@ -217,7 +216,6 @@ class TestSmokeCrossOS(unittest.TestCase):
         swift_suffixes = _extract_swift_string_array(swift_source, "nonKeyTwoSegmentSuffixes")
         self.assertEqual(frozenset(swift_suffixes), smoke_common.NON_KEY_TWO_SEGMENT_SUFFIXES)
 
-        # Verify every label in both zh-Hans and en navigation plans exists in real Studio locales.
         for locale in ("zh-Hans", "en"):
             locale_values: set[str] = set()
             for path in (smoke_common.STUDIO_DIR / "internal" / "l10n" / "locales").glob(f"*/{locale}.json"):
@@ -242,7 +240,6 @@ class TestSmokeCrossOS(unittest.TestCase):
         self.assertTrue(smoke_common.control_label_matches("Apps (2)", "Apps"))
         self.assertFalse(smoke_common.control_label_matches("模型服务", "模型"))
 
-        # Blank or dummy landing window with only 1 control must fail session validation.
         dummy_eval = smoke_common.evaluate_smoke_session(
             "InferYard Studio",
             [smoke_common.PageSnapshot("overview", 2, ("InferYard Studio", "总览"))],

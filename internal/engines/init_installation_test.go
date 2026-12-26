@@ -16,7 +16,6 @@ func TestInitInstallationLlamaCppVenvAndStrata(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 
-	// 1. llama-cpp symlink with cellar bin + sibling lib
 	cellarBin := writeTestFile(t, filepath.Join(tmp, "cellar", "bin", "llama-server"), []byte("binary"), 0o755)
 	_ = os.MkdirAll(filepath.Join(tmp, "cellar", "lib"), 0o755)
 	llamaExe := cellarBin
@@ -59,13 +58,11 @@ func TestInitInstallationLlamaCppVenvAndStrata(t *testing.T) {
 			t.Fatalf("expected 0600 file mode, got %o", info.Mode().Perm())
 		}
 	}
-	// Verify round-trip via Check --installation.
 	chk, err := Check(ctx, CheckOptions{InstallationPath: writtenPath})
 	if err != nil || chk.ExitCode != 0 || chk.Details["eligible"] != true {
 		t.Fatalf("Check round-trip failed: err=%v res=%+v", err, chk)
 	}
 
-	// 2. mlx-lm venv: preserves symlink name bin/python instead of resolving to base python.
 	basePy := writeTestFile(t, filepath.Join(tmp, "base-py", "python3.12"), []byte("#!/bin/sh\n"), 0o755)
 	venvDir := filepath.Join(tmp, "mlx-venv")
 	writeTestFile(t, filepath.Join(venvDir, "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
@@ -99,7 +96,6 @@ func TestInitInstallationLlamaCppVenvAndStrata(t *testing.T) {
 		t.Fatalf("expected verified=%v, got %v", wantVerified, mlxRes.Details["verified"])
 	}
 
-	// 3. strata layout injects STRATA_COMPONENTS_DIR when q4_lite engine dir exists.
 	strataRoot := filepath.Join(tmp, "strata-v0.2.26")
 	strataPy, _ := makeTestStrataLayout(t, strataRoot)
 	outStrata := filepath.Join(tmp, "out", "strata-installation.json")
@@ -133,7 +129,6 @@ func TestInitInstallationRejectionsAndNoOverwrite(t *testing.T) {
 	tmp := t.TempDir()
 	exe := writeTestFile(t, filepath.Join(tmp, "llama-server"), []byte("bin"), 0o755)
 
-	// Existing regular file rejected with output_exists.
 	existing := writeTestFile(t, filepath.Join(tmp, "exists.json"), []byte("{}"), 0o600)
 	res, err := InitInstallation(ctx, InitInstallationOptions{
 		Family:     "llama-cpp",
@@ -144,7 +139,6 @@ func TestInitInstallationRejectionsAndNoOverwrite(t *testing.T) {
 		t.Fatalf("expected output_exists for regular file, got err=%v res=%+v", err, res)
 	}
 
-	// Dangling symlink at output path MUST also be rejected with output_exists (lstat check).
 	if runtime.GOOS != "windows" {
 		dangling := filepath.Join(tmp, "dangling.json")
 		if err := os.Symlink(filepath.Join(tmp, "nonexistent-target.json"), dangling); err != nil {
@@ -160,7 +154,6 @@ func TestInitInstallationRejectionsAndNoOverwrite(t *testing.T) {
 		}
 	}
 
-	// Invalid family, relative path, non-strata data_dir, missing args.
 	cases := []struct {
 		name string
 		opts InitInstallationOptions

@@ -163,7 +163,7 @@ func TestStreamChatCompletionErrorsAndValidResponses(t *testing.T) {
 		{
 			name:        "sse_multiline_data_and_usage_event",
 			contentType: "text/event-stream",
-			body: ": keep-alive\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"multi\"},\ndata: \"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\ndata: \"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4}}\n\ndata: [DONE]\n\n",
+			body:        ": keep-alive\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"multi\"},\ndata: \"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\ndata: \"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4}}\n\ndata: [DONE]\n\n",
 			wantContent: "multi",
 		},
 		{
@@ -214,7 +214,6 @@ func TestStartChatTurnValidationPreservesHistoryAndSessions(t *testing.T) {
 	}
 	svc.chat.mu.Unlock()
 
-	// Rejected EditAndResend must not truncate messages or overwrite session params/target.
 	_, apiErr := svc.EditAndResendChatMessage(sess.ID, "u-1", ChatSendRequest{
 		Endpoint: "http://127.0.0.1:8080",
 		TargetID: "t2",
@@ -230,7 +229,6 @@ func TestStartChatTurnValidationPreservesHistoryAndSessions(t *testing.T) {
 		t.Fatalf("rejected edit mutated session state: ok=%v sess=%+v", ok, after)
 	}
 
-	// Rejected SendChatMessage with unknown session ID must not create a ghost session.
 	if _, apiErr := svc.SendChatMessage(ChatSendRequest{
 		SessionID: "ghost-session",
 		Endpoint:  "http://127.0.0.1:8080",
@@ -243,7 +241,6 @@ func TestStartChatTurnValidationPreservesHistoryAndSessions(t *testing.T) {
 		t.Fatal("rejected SendChatMessage created a ghost session")
 	}
 
-	// Rejected RegenerateChatMessage when no user message exists must not drop the assistant message.
 	asstOnly := svc.CreateChatSession("t1", DefaultChatParams())
 	svc.chat.mu.Lock()
 	idx := svc.chat.sessIdx(asstOnly.ID)

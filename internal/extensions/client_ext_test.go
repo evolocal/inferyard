@@ -53,10 +53,8 @@ func TestClientExtensionRPCAndDeclarativeLoading(t *testing.T) {
 	t.Cleanup(func() { ApplyToCore(nil) })
 
 	extRoot := t.TempDir()
-	// 1. Stage declarative client example.
 	copyFileForTest(t, filepath.Join("examples", "clients", "custom-cli.client.json"), filepath.Join(extRoot, "clients", "custom-cli.client.json"))
 
-	// 2. Stage an RPC client extension.
 	rpcDir := filepath.Join(extRoot, "clients", "rpc_demo")
 	if err := os.MkdirAll(rpcDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -115,7 +113,6 @@ for raw in sys.stdin:
 		t.Fatalf("CheckAll returned diagnostics: %+v", diags)
 	}
 
-	// Verify both clients are registered in clientconnect core registry.
 	if c, ok := clientconnect.Lookup("custom-cli"); !ok || !c.Meta().External {
 		t.Fatalf("clientconnect.Lookup(custom-cli) failed: ok=%v", ok)
 	}
@@ -127,7 +124,6 @@ for raw in sys.stdin:
 		t.Fatal("extensions.LookupClient(rpc-demo) failed")
 	}
 
-	// Verify header prefixes and process exclusions flow through clientconnect.
 	prefixes := clientconnect.AllStripHeaderPrefixes()
 	if !slices.Contains(prefixes, "x-custom-cli-") || !slices.Contains(prefixes, "x-rpc-demo-") {
 		t.Fatalf("missing external strip header prefixes: %v", prefixes)
@@ -136,7 +132,6 @@ for raw in sys.stdin:
 		t.Fatal("external process exclusions not active")
 	}
 
-	// Verify live RPC Detect and Apply.
 	gw := clientconnect.GatewayInfo{BaseURL: "http://127.0.0.1:48857/v1", Running: true, CurrentModel: "current"}
 	st := rpcConn.Detect(ctx, gw)
 	if !st.Installed || !st.Ready || st.Phase != clientconnect.PhaseReady || st.ClientID != "rpc-demo" {

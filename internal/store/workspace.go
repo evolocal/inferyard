@@ -136,7 +136,6 @@ func (w *WorkspaceDB) SetMeta(ctx context.Context, key, value string) error {
 	return w.execWrite(ctx, `INSERT INTO meta_kv (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`, key, value, nowUTC())
 }
 
-// ClearArtifacts wipes transient artifacts while preserving models, engines, engine_files, bundles, and service_owners.
 func (w *WorkspaceDB) ClearArtifacts(ctx context.Context) error {
 	if err := w.checkOpen(); err != nil {
 		return err
@@ -165,8 +164,6 @@ func (w *WorkspaceDB) ClearArtifacts(ctx context.Context) error {
 	_ = w.db.ReleaseMemoryForModel(ctx)
 	return nil
 }
-
-// --- Schema DDL & Compatibility Migration ---
 
 const workspaceBaselineDDL = `
 CREATE TABLE IF NOT EXISTS meta_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
@@ -324,8 +321,6 @@ func ensureTableColumns(ctx context.Context, tx *sql.Tx, table string, colDefs [
 	return nil
 }
 
-// --- Shared SQL & Encoding Helpers ---
-
 func buildUpsertSQL(table string, cols, conflictCols []string, overrides map[string]string, where string) string {
 	skip := make(map[string]bool, len(conflictCols))
 	for _, c := range conflictCols {
@@ -351,8 +346,6 @@ func buildUpsertSQL(table string, cols, conflictCols []string, overrides map[str
 	return q + ";"
 }
 
-// valsFromPtrs converts a slice of field pointers (as used by Rows.Scan) into Exec arguments,
-// encoding bool and *bool as SQLite 0/1 integers so SQLite integer comparisons stay exact.
 func valsFromPtrs(ptrs []any) []any {
 	out := make([]any, len(ptrs))
 	for i, p := range ptrs {

@@ -49,7 +49,6 @@ func TestBundlesVerifyBuiltinAndPaths(t *testing.T) {
 
 func TestBundlesVerifyCustomLocalFileDoesNotInheritBuiltinHints(t *testing.T) {
 	tmp := t.TempDir()
-	// Custom bundle named zh-core.json with custom bundle_id must NOT inherit builtin catalog hints.
 	rawSmoke, err := BundleBytes("zh-smoke")
 	if err != nil {
 		t.Fatalf("BundleBytes(zh-smoke): %v", err)

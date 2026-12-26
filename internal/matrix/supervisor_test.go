@@ -118,13 +118,12 @@ func TestMatrixSupervisorLifecycleHealthUnloadAndEnvScrub(t *testing.T) {
 		return sup.StartAndWait(context.Background(), map[string]any{
 			"port": port,
 			"plan": map[string]any{
-				"argv": []string{os.Args[0], "-test.run=^TestMatrixSupervisorHelperServerProcess$"},
+				"argv":        []string{os.Args[0], "-test.run=^TestMatrixSupervisorHelperServerProcess$"},
 				"environment": env, "endpoint": fmt.Sprintf("http://127.0.0.1:%d", port), "family": family,
 			},
 		})
 	}
 
-	// 1. /health 404 fallback + fast-start env + secret scrubbing + no receipt.json.
 	healthCountPath, envOutPath := filepath.Join(stateDir, "hc.txt"), filepath.Join(stateDir, "env.txt")
 	ep, err := startHelper("llama-cpp", map[string]any{
 		"INFERYARD_TEST_SUPERVISOR_HEALTH_404": "1", "INFERYARD_TEST_SUPERVISOR_HEALTH_COUNT_OUT": healthCountPath,
@@ -146,7 +145,6 @@ func TestMatrixSupervisorLifecycleHealthUnloadAndEnvScrub(t *testing.T) {
 		t.Fatalf("unexpected child env:\n%s", string(rawEnv))
 	}
 
-	// 2. Strata delayed loaded:true + POST /unload on StopOwned.
 	strataCountPath, unloadFile := filepath.Join(stateDir, "shc.txt"), filepath.Join(stateDir, "unload.txt")
 	epStrata, err := startHelper("strata", map[string]any{
 		"INFERYARD_TEST_SUPERVISOR_HEALTH_MODE": "strata_delayed", "INFERYARD_TEST_SUPERVISOR_HEALTH_COUNT_OUT": strataCountPath,
@@ -166,12 +164,10 @@ func TestMatrixSupervisorLifecycleHealthUnloadAndEnvScrub(t *testing.T) {
 		t.Fatal("services still live after StopOwned")
 	}
 
-	// 3. MLX-VLM preload_failures fails fast.
 	if _, err := startHelper("mlx-lm", map[string]any{"INFERYARD_TEST_SUPERVISOR_HEALTH_MODE": "mlx_vlm_preload_fail"}); err == nil || !strings.Contains(err.Error(), "model_preload_failed") {
 		t.Fatalf("expected model_preload_failed, got %v", err)
 	}
 
-	// 4. waitProcessGone wakes immediately on closed channel.
 	exited := make(chan struct{})
 	close(exited)
 	if !waitProcessGone(0, 0, exited, time.Second) {

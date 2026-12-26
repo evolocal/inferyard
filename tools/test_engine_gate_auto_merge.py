@@ -75,7 +75,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
     def test_auto_merge_blocks_on_failed_ci_extra_file_or_sha_drift(self) -> None:
         pr = self._pr()
 
-        # 1. Failed CI check -> blocked, never calls merge.
         def fail_ci_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
                 return _ok(cmd, json.dumps({
@@ -97,7 +96,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
         self.assertTrue(ci_failed)
         self.assertIn("CI failed", msg)
 
-        # 2. Unexpected extra file -> refused before polling or merging.
         def extra_file_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
                 return _ok(cmd, json.dumps({
@@ -113,7 +111,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
         self.assertTrue(ci_failed2)
         self.assertIn("unexpected files", msg2)
 
-        # 3. Head SHA drifted -> refused.
         def drift_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
                 return _ok(cmd, json.dumps({
@@ -161,7 +158,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
         self.assertEqual(merge_count[0], 1)
         self.assertGreaterEqual(clock[0], 20.0)
 
-        # Pending checks hitting timeout must defer cleanly without merging.
         clock[0] = 0.0
 
         def stuck_pending_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
@@ -202,7 +198,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
             fake_report.promoted = [mock.MagicMock(track="llama-cpp-upstream", new_version="b99999")]
             fake_report.merged_catalog = cat
 
-            # 1. Non-canonical manifest path must be rejected before writing.
             with (
                 mock.patch.object(pipeline, "evaluate_promotion", return_value=fake_report),
                 mock.patch.object(pipeline, "verify_manifest_upgrade", return_value=[]),
@@ -216,7 +211,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
             self.assertEqual(rc_bad, EXIT_FAIL)
             pub_non_canon.assert_not_called()
 
-            # 2. Missing go binary (FileNotFoundError / OSError) restores manifest and aborts.
             with (
                 mock.patch.object(pipeline, "DEFAULT_MANIFEST_PATH", manifest),
                 mock.patch.object(pipeline, "evaluate_promotion", return_value=fake_report),
@@ -233,7 +227,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
             pub_mock.assert_not_called()
             self.assertEqual(manifest.read_text(encoding="utf-8"), orig_text)
 
-            # 2b. Rebased post-checkout verification failure also restores manifest and aborts cleanly.
             def _invoke_rebased(
                 manifest_p: Path, _body: Path, *, promoted_summary: str, branch: str, repo: str,
                 on_rebased: Callable[[Path], None] | None = None,
@@ -256,8 +249,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
             self.assertEqual(rc_rb, EXIT_FAIL)
             self.assertEqual(manifest.read_text(encoding="utf-8"), orig_text)
 
-            # 3. When local verify + publish + auto-merge succeed, pr_merged=true is flushed immediately
-            #    even if a subsequent issue-reporting step raises.
             pr_obj = self._pr()
             gh_out_err = root / "gh_out_err.txt"
             fake_plan = mock.MagicMock(
@@ -283,7 +274,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
                     ])
             self.assertIn("pr_merged=true", gh_out_err.read_text(encoding="utf-8"))
 
-            # 4. Clean auto-merge succeeds and writes pr_merged=true once.
             with (
                 mock.patch.object(pipeline, "DEFAULT_MANIFEST_PATH", manifest),
                 mock.patch.object(pipeline, "evaluate_promotion", return_value=fake_report),
@@ -327,7 +317,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
         self.assertFalse(ci_failed)
         self.assertIn("deferred", msg)
 
-        # Mid-poll SHA drift while pending must fail immediately on the next poll.
         view_calls = [0]
         clock[0] = 0.0
 
@@ -394,7 +383,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
         self.assertEqual(merged_calls[0], 1)
         self.assertGreaterEqual(clock[0], 25.0)
 
-        # Non-bot action_required (or action_required with check_runs present) must still block!
         def human_ar_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
                 return _ok(cmd, json.dumps({
@@ -450,7 +438,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
             run_git(work, "config", "user.name", "Test Bot")
             run_git(work, "config", "user.email", "bot@example.com")
 
-            # Mid-run: another PR updates .github/workflows/release.yml on origin/main.
             latest_main = commit_push(peer, ".github/workflows/release.yml", "name: release-v2\n", "update workflow")
             manifest, pr_body = work / "engines" / "verified.json", root / "pr.md"
             manifest.write_text('{"version": 2}\n', encoding="utf-8")
@@ -476,7 +463,6 @@ class TestPromotionAutoMerge(unittest.TestCase):
             self.assertEqual(changed.splitlines(), ["engines/verified.json"])
             self.assertEqual((work / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"), "name: release-v2\n")
 
-            # Mid-run manifest drift on origin/main must fail closed without committing or pushing.
             run_git(work, "checkout", latest_main)
             commit_push(peer, "engines/verified.json", '{"version": 99}\n', "concurrent manifest edit")
             manifest.write_text('{"version": 3}\n', encoding="utf-8")

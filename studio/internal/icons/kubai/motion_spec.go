@@ -14,7 +14,6 @@ import (
 //go:embed spec/*.json
 var specFS embed.FS
 
-// MotionSpec describes one Kubai Line icon's vector layers and hover motion recipes.
 type MotionSpec struct {
 	Name   string      `json:"name"`
 	FX     []FXSpec    `json:"fx"`
@@ -25,7 +24,6 @@ type MotionSpec struct {
 	loops      bool
 }
 
-// FXSpec is one Kubai Line motion effect entry.
 type FXSpec struct {
 	Type    string      `json:"t"`
 	On      targetSpec  `json:"on"`
@@ -65,7 +63,6 @@ type FXSpec struct {
 	A       floatSeries `json:"a"`
 }
 
-// LayerSpec is one outline-variant vector layer of a Kubai Line icon.
 type LayerSpec struct {
 	D     string  `json:"d"`
 	Kind  string  `json:"k"`
@@ -149,7 +146,6 @@ var (
 	specCache = map[string]*MotionSpec{}
 )
 
-// SpecByName returns the compiled motion specification for the named Kubai icon.
 func SpecByName(name string) *MotionSpec {
 	if name == "" {
 		return nil
@@ -171,7 +167,6 @@ func SpecByName(name string) *MotionSpec {
 	return sp
 }
 
-// SpecFor returns the compiled motion specification for a registered Kubai *ui.SVG.
 func SpecFor(svg *ui.SVG) *MotionSpec {
 	name, ok := NameOf(svg)
 	if !ok {
@@ -266,7 +261,6 @@ func parseSVGTransform(raw string) (ui.Matrix, bool) {
 	if len(ops) == 0 {
 		return ui.Identity, false
 	}
-	// SVG transform lists apply right-to-left on points; Then applies receiver first.
 	combined := ops[len(ops)-1]
 	for i := len(ops) - 2; i >= 0; i-- {
 		combined = combined.Then(ops[i])

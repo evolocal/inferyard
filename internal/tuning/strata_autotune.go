@@ -25,7 +25,6 @@ import (
 
 const strataTuneStatusPollInterval = 300 * time.Millisecond
 
-// StrataCLICommand describes how to invoke Strata's built-in CLI (`strata.py` or binary fallback).
 type StrataCLICommand struct {
 	Executable string
 	PrefixArgs []string
@@ -34,7 +33,6 @@ type StrataCLICommand struct {
 	Components string
 }
 
-// StrataTuneOverlay holds sanitized, shareable tuning settings produced by Strata auto-tune.
 type StrataTuneOverlay struct {
 	Source           string            `json:"source,omitempty"`
 	AnswerClass      string            `json:"answer_class,omitempty"`
@@ -52,34 +50,30 @@ type StrataTuneOverlay struct {
 	PerRequest       map[string]any    `json:"per_request,omitempty"`
 }
 
-// IsEmpty reports whether the overlay carries neither tuning settings nor provenance metadata.
 func (o StrataTuneOverlay) IsEmpty() bool {
 	return len(o.Args) == 0 && len(o.Env) == 0 && len(o.PerRequest) == 0 &&
 		strings.TrimSpace(o.Source) == "" && strings.TrimSpace(o.AnswerClass) == ""
 }
 
-// HasChanges reports whether the overlay modifies any args, env, or per-request parameter.
 func (o StrataTuneOverlay) HasChanges() bool {
 	return len(o.Args) > 0 || len(o.Env) > 0 || len(o.PerRequest) > 0
 }
 
-// StrataTuneOptions configures native engine auto-tuning (`strata tune auto` / Splash auto-tune).
 type StrataTuneOptions struct {
-	Mode                  string  // quick | thorough
-	Goal                  string  // speed | room | room:<MiB>
-	LeaveRAM              int     // 0..50
-	Use                   string  // chat | coding
-	Concurrency           int     // 1..8
+	Mode                  string
+	Goal                  string
+	LeaveRAM              int
+	Use                   string
+	Concurrency           int
 	AllowSmallDifferences bool
 	AllowLossy            bool
 	AllowNotRepeatable    bool
-	Minutes               float64 // >0 passes --time / time budget
+	Minutes               float64
 	NoQuietCheck          bool
-	BootTimeoutSeconds    int    // >0 passes --boot-timeout
-	WorkDir               string // optional work directory for status/presets/runs
+	BootTimeoutSeconds    int
+	WorkDir               string
 }
 
-// StrataTunePlanArm describes one planned tuning candidate arm.
 type StrataTunePlanArm struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -88,13 +82,11 @@ type StrataTunePlanArm struct {
 	AnswerClass string `json:"answer_class,omitempty"`
 }
 
-// StrataTunePlanSkipped describes one skipped tuning arm and why it was skipped.
 type StrataTunePlanSkipped struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason,omitempty"`
 }
 
-// StrataTunePlan captures the dry-run output of `strata tune auto --plan --output json`.
 type StrataTunePlan struct {
 	Supported         bool                    `json:"supported"`
 	UnsupportedReason string                  `json:"unsupported_reason,omitempty"`
@@ -109,7 +101,6 @@ type StrataTunePlan struct {
 	RawPlan           map[string]any          `json:"raw_plan,omitempty"`
 }
 
-// StrataTuneProgress holds a snapshot parsed from Strata's `--status-file`.
 type StrataTuneProgress struct {
 	Phase          string   `json:"phase,omitempty"`
 	Step           int      `json:"step,omitempty"`
@@ -123,9 +114,8 @@ type StrataTuneProgress struct {
 	BestTokS       *float64 `json:"best_tok_s,omitempty"`
 }
 
-// StrataTuneResult captures the outcome and sanitized overlay from `strata tune auto`.
 type StrataTuneResult struct {
-	Outcome          string            `json:"outcome"` // tuned | no_gain | unsupported | cancelled | failed
+	Outcome          string            `json:"outcome"`
 	Supported        bool              `json:"supported"`
 	Message          string            `json:"message,omitempty"`
 	ErrorCode        string            `json:"error_code,omitempty"`
@@ -140,7 +130,6 @@ type StrataTuneResult struct {
 	RawResult        map[string]any    `json:"raw_result,omitempty"`
 }
 
-// ResolveStrataCLICommand resolves `python <termDir>/strata.py` (or `bin/strata` fallback) for a Strata installation.
 func ResolveStrataCLICommand(workingDir, pythonExe string) (StrataCLICommand, error) {
 	root := strings.TrimSpace(workingDir)
 	if root == "" || !fileio.IsDir(root) {
@@ -186,7 +175,6 @@ func ResolveStrataCLICommand(workingDir, pythonExe string) (StrataCLICommand, er
 	return StrataCLICommand{}, errors.New("strata_cli_not_found")
 }
 
-// PlanStrataTune runs `strata tune auto <config> --plan --output json` without booting the model.
 func PlanStrataTune(ctx context.Context, inst map[string]any, configPath string, opts StrataTuneOptions) (StrataTunePlan, error) {
 	cliCmd, cfg, err := prepareStrataCLI(inst, configPath)
 	if err != nil {
@@ -229,7 +217,6 @@ func PlanStrataTune(ctx context.Context, inst map[string]any, configPath string,
 	return parseStrataPlanObj(planObj, opts), nil
 }
 
-// RunStrataTune runs `strata tune auto <config> --no-save` with isolated preset/work dirs and live status polling.
 func RunStrataTune(ctx context.Context, inst map[string]any, configPath string, opts StrataTuneOptions, onProgress func(StrataTuneProgress)) (StrataTuneResult, error) {
 	cliCmd, cfg, err := prepareStrataCLI(inst, configPath)
 	if err != nil {

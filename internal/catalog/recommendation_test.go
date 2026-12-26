@@ -114,11 +114,9 @@ func TestRecommendationComparabilityAndBudget(t *testing.T) {
 	check("best")
 	ev["near"][0].HardwareLabel = "Test Mac"
 	check("near")
-	// Transient available RAM dip on a 64 GiB machine must not drift the recommendation.
 	hw.RAMAvailableBytes = ptrInt64(8 * GiB)
 	cat.Models[1].Artifacts[0].DownloadBytes = 12 * GiB
 	check("near")
-	// Steady-state total RAM cap (12 GiB -> 9 GiB cap) eliminates the 12 GiB artifact.
 	hw.RAMTotalBytes, hw.VRAMBytes = 12*GiB, 9*GiB
 	check("best")
 }
@@ -145,7 +143,7 @@ func TestRecommendationTargetContextAndCoding(t *testing.T) {
 	}
 	ev["slow"][0].CodingPassed, ev["slow"][0].CodingTotal = ptrInt(2), ptrInt(10)
 	ev["fast"][0].CodingPassed, ev["fast"][0].CodingTotal = ptrInt(9), ptrInt(10)
-	cat.Models[1].Intents = nil // A measured coding section is stronger than a missing tag.
+	cat.Models[1].Intents = nil
 	snap = RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: "coding"})
 	if snap.Families[0].ID != "fast" {
 		t.Fatal("when available prefer the coding section")
@@ -216,8 +214,6 @@ func TestOnlyThinkingScoresAreRecommended(t *testing.T) {
 
 func TestRecommendationSteadyStateCalibratedMemoryAndDiskExempt(t *testing.T) {
 	gib := func(v float64) int64 { return int64(v * float64(GiB)) }
-	// AD-6bit calibrated estimated_mem_bytes=46 GiB (download=43.52 GiB) fits 64 GiB steady-state cap (48 GiB),
-	// whereas RSS-underestimated AD-4bit (estimated_mem_bytes=16.22 GiB < download=33.13 GiB) falls back safely.
 	ad6 := RawArtifact{
 		ID: "ad-6bit", Platform: "darwin", Format: "directory", Quantization: "AD-6bit",
 		DownloadBytes: gib(43.52),
@@ -272,8 +268,6 @@ func TestRecommendationSteadyStateCalibratedMemoryAndDiskExempt(t *testing.T) {
 		t.Fatalf("underestimated RSS for AD-4bit must fall back >= download size, got %.2f", got4.EstimatedLaunchGB())
 	}
 
-	// Low disk (25 GiB < 30 GiB min_disk) marks uninstalled AD-3bit insufficient_disk,
-	// while HardwareFitForInstalled(true) recovers the runtime hardware fit.
 	hwLowDisk := hw
 	hwLowDisk.DiskFreeBytes = ptrInt64(25 * GiB)
 	snapLow := RecommendCatalog(cat, ev, hwLowDisk, RecommendOptions{})
@@ -323,7 +317,6 @@ func TestBuildSpotlightDeduplicatesBaseModelGroup(t *testing.T) {
 		t.Fatalf("expected 3 distinct side picks, got %+v", snap.Spotlight.SidePicks)
 	}
 
-	// Narrow filter containing only same-base derived families must NOT backfill duplicate base groups.
 	narrowCat := &RawCatalog{Models: []RawModel{
 		mkFam("qwen4-35b-a3b", 119, 60, []string{"coding"}),
 		mkFam("qwen4-35b-a3b-uncensored", 119, 58, []string{"coding"}),

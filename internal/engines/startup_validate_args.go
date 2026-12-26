@@ -25,7 +25,6 @@ var (
 	winUNCAbsRe   = regexp.MustCompile(`^\\\\[^\\/]+[\\/][^\\/]+`)
 )
 
-// ValidateLocalArguments verifies startup args, model path, and context size for family.
 func ValidateLocalArguments(family string, startupArgs []string, modelPath string, contextSize int, polystrataConfigPath string) error {
 	return validateLocalArguments(family, startupArgs, modelPath, contextSize, polystrataConfigPath, "", "", false)
 }
@@ -155,7 +154,6 @@ func validateLocalParameters(family string, args []string, contextSize int) erro
 	return nil
 }
 
-// RejectCredentialArguments rejects flags, tokens, or URLs carrying embedded credentials.
 func RejectCredentialArguments(args []string) error {
 	for _, raw := range args {
 		opt, val, _ := strings.Cut(raw, "=")
@@ -205,7 +203,6 @@ func extractModelOption(args []string, modelOpts map[string]bool, rejectCredenti
 	return models[0], nil
 }
 
-// OptionalStartupArgValue extracts a single optional flag value matching any of names.
 func OptionalStartupArgValue(args []string, names []string) (string, bool, error) {
 	ambiguous := &evidence.PreflightError{Code: "local_engine_startup_parameter_ambiguous"}
 	var found []string
@@ -231,7 +228,6 @@ func OptionalStartupArgValue(args []string, names []string) (string, bool, error
 	return found[0], true, nil
 }
 
-// ReplaceStartupArguments replaces existing flag values while preserving inline vs split spelling.
 func ReplaceStartupArguments(args []string, replacements map[string]string) []string {
 	result := slices.Clone(args)
 	for i, arg := range args {
@@ -249,7 +245,6 @@ func ReplaceStartupArguments(args []string, replacements map[string]string) []st
 	return result
 }
 
-// SanitizedStartupArguments removes sensitive credential flags and their values.
 func SanitizedStartupArguments(args []string) []string {
 	result := make([]string, 0, len(args))
 	skip := false

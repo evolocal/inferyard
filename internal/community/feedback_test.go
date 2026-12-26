@@ -102,7 +102,6 @@ func TestBuildFeedbackDiagnosticsRedactsSanitizesAndBounds(t *testing.T) {
 		t.Fatalf("expected tail sentinel and redacted headline")
 	}
 
-	// HTML-escaped overflow & FitFeedbackPayload cap.
 	p := FeedbackPayload{
 		SchemaVersion: FeedbackSchemaVersion, Source: FeedbackSourceStudio, Category: FeedbackCategoryBug,
 		Title: "Large payload", Description: strings.Repeat("d", 3900),

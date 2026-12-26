@@ -42,17 +42,17 @@ type (
 		apiErr                                                                                 *bmErr
 	}
 	agentBenchWorkspace struct {
-		selected, sweep, reading, driversLoading                 bool
-		typeTab, typeTabSeen, context                            int
-		agentID, driversNodeID                                   string
-		driversLoaded, returnToBenchmarks                        bool
-		drivers                                                  []inferyard.AgentDriverInfo
-		readSeq, driversSeq                                      uint64
-		current, opened                                          *agentTask
-		history                                                  []*agentTask
-		readError                                                string
-		readErr                                                  *bmErr
-		curveTable, turnsTable, assertionsTable, historyTable    pageTableState
+		selected, sweep, reading, driversLoading              bool
+		typeTab, typeTabSeen, context                         int
+		agentID, driversNodeID                                string
+		driversLoaded, returnToBenchmarks                     bool
+		drivers                                               []inferyard.AgentDriverInfo
+		readSeq, driversSeq                                   uint64
+		current, opened                                       *agentTask
+		history                                               []*agentTask
+		readError                                             string
+		readErr                                               *bmErr
+		curveTable, turnsTable, assertionsTable, historyTable pageTableState
 	}
 	agentConfigPanelSpec struct {
 		noticeKey, reason   string
@@ -444,7 +444,6 @@ func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 	s.refreshAgentDrivers(false)
 	col, cs, rel := t.Color, t.Type.Caption, t.Space.Rel
 
-	// Coding Agent selector (dynamic from detected or registered drivers) + live status badge + redetect button.
 	drivers := w.drivers
 	if len(drivers) == 0 {
 		drivers = registeredAgentDriverStubs()
@@ -485,7 +484,6 @@ func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 		})
 	})
 
-	// Context tier selector: 128K / 200K (Default) / 256K.
 	agentContextTierField(&w.context, spec.maxCtx)
 
 	spTxt := trf("agent_bench.select.spec_summary", "range", agentContextTierRampRange(w.context))
@@ -677,7 +675,6 @@ func (s *viewState) agentBenchTaskView() {
 		}).Key("agent-elapsed-" + r.id)
 		emitIf(embedBar, func() { progressBar(depthRatio, tr("agent_bench.task.progress_bar_label")) })
 
-		// Live telemetry strip: cache hit rate, warm TTFT, decode tok/s, tool calls.
 		var livePills []string
 		if r.lastCacheHitRate != nil {
 			livePills = append(livePills, trf("agent_bench.live.cache_hit", "pct", lbFmt("%.1f", *r.lastCacheHitRate*100)))
@@ -841,7 +838,9 @@ func (s *viewState) loadAgentBenchTaskAsync(sel *agentTask, fetch func() (agentR
 		seq := w.readSeq
 		go func() {
 			res, turns, e := fetch()
-			s.updateView(func() { emitIf(w.opened != nil && w.opened.id == cp.id && w.readSeq == seq, func() { apply(res, turns, e) }) })
+			s.updateView(func() {
+				emitIf(w.opened != nil && w.opened.id == cp.id && w.readSeq == seq, func() { apply(res, turns, e) })
+			})
 		}()
 	}
 }
@@ -1126,7 +1125,6 @@ func (s *viewState) agentBenchResultView() {
 		}
 		m := res.Metrics
 
-		// 1. Top KPI strip: Cold Prefill, Warm Feel, Long-Ctx Decode, Task & Tools, Peak Memory.
 		coldSub := ""
 		if m.ColdTTFTS != nil {
 			coldSub = trf("agent_bench.kpi.cold_ttft_sub", "seconds", lbFmt("%.1f", *m.ColdTTFTS))
@@ -1161,7 +1159,6 @@ func (s *viewState) agentBenchResultView() {
 			{Icon: remixicon.Cpu, Label: tr("agent_bench.kpi.peak_memory"), Value: fmtBytesGiBPtr(peakRSS), Unit: pick(peakRSS != nil && *peakRSS > 0, "GiB", ""), Sub: vramSub},
 		})
 
-		// 2. Run Overview metadata + Community Share.
 		reportSectionCard(remixicon.Server, tr("agent_bench.meta.title"), nil, func() {
 			depthStr := agentContextLabel(int(m.ContextTier))
 			if m.ActualContextMinTokens != nil && m.ActualContextMaxTokens != nil {
@@ -1189,7 +1186,6 @@ func (s *viewState) agentBenchResultView() {
 			s.renderAgentBenchCommunityShare(r)
 		})
 
-		// 3. Context Depth Curve table.
 		if len(m.DecodeCurve) > 0 {
 			rem := ui.Current().Theme().Rem
 			reportSectionCard(remixicon.Gauge, tr("agent_bench.curve.title"), nil, func() {
@@ -1218,7 +1214,6 @@ func (s *viewState) agentBenchResultView() {
 			})
 		}
 
-		// 4. Collapsible Turn-by-Turn table.
 		if len(r.turns) > 0 {
 			rem := ui.Current().Theme().Rem
 			design.FoldKeyed("agent-turns", trf("agent_bench.turns.fold", "count", len(r.turns)), func() {
@@ -1268,7 +1263,6 @@ func (s *viewState) agentBenchResultView() {
 			})
 		}
 
-		// 5. Collapsible Assertions table.
 		if res.Verification != nil && len(res.Verification.Assertions) > 0 {
 			vf := res.Verification
 			rem := ui.Current().Theme().Rem

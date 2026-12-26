@@ -236,7 +236,6 @@ class TestRetryAndDiagnosticCapture(unittest.TestCase):
                     {"FLAKY_COUNTER_FILE": str(counter_bad), "FLAKY_MODE": "bad_contract"}, "smollm2-gate", mdl,
                 ),
             )
-            # Non-transient API contract mismatch must not waste retries and must persist redacted diagnostics.
             self.assertEqual((res_fail.status, res_fail.attempts), (STATUS_FAIL, 1))
             assert res_fail.diagnosis is not None
             self.assertEqual(res_fail.diagnosis["failure_class"], CLASS_API_CONTRACT)
@@ -312,7 +311,6 @@ class TestHealerAndIssueDeduplication(unittest.TestCase):
                 failed_stage="start_health", failure_class=CLASS_CLI_OR_STARTUP, recommended_action=ACTION_AUTO_HEAL,
                 reason="Segmentation fault", captured_at=now_iso, suspect_files=("internal/engine/driver_strata.go",),
             ))
-            # Unchanged baseline track regression (mlx-lm current pinned release broke externally)
             _write_diag("mlx", FailureDiagnosis(
                 track="mlx-lm", family="mlx-lm", version="0.32.2", target="darwin/arm64",
                 failed_stage="prepare", failure_class=CLASS_DEPENDENCY_CONFLICT, recommended_action=ACTION_AUTO_HEAL,
@@ -332,7 +330,6 @@ class TestHealerAndIssueDeduplication(unittest.TestCase):
             self.assertIn("internal/engine/drivers_python_ninfer.go", md)
             self.assertIn("Awaiting Hardware Runner", md)
 
-            # Deduplicated GitHub issue reporting: creates when absent, comments when open issue exists.
             calls: list[list[str]] = []
 
             def fake_create_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
@@ -364,7 +361,6 @@ class TestHealerAndIssueDeduplication(unittest.TestCase):
             self.assertIn("## Compatibility Fixes (Auto-Healed)", pr_body)
             self.assertIn("Updated vllm startup flags", pr_body)
 
-            # gh issue list failure must fail closed and never fall through to gh issue create.
             calls.clear()
 
             def fake_list_fail_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
@@ -384,7 +380,6 @@ class TestReviewHardeningRegressions(unittest.TestCase):
         now = datetime(2026, 12, 22, 12, 0, 0, tzinfo=UTC)
         now_iso = "2026-12-22T12:00:00Z"
 
-        # 1) Updating mlx companion wheel invalidates old single-artifact and old bundle digests.
         mlx_base = base_cat.get_track("mlx-lm")
         old_bundle = base_cat.build_verification_digest(mlx_base, mlx_base.builds[0])
         mlx_arts = mlx_base.builds[0].artifacts
@@ -401,7 +396,6 @@ class TestReviewHardeningRegressions(unittest.TestCase):
         new_bundle = cand_mlx_cat.build_verification_digest(mlx_cand, mlx_cand.builds[0])
         self.assertEqual([p.track for p in evaluate_promotion(base_cat, cand_mlx_cat, [_pass_att(mlx_cand, "darwin/arm64", new_bundle, now_iso)], now=now).promoted], ["mlx-lm"])
 
-        # 2) Mutating a shared CUDA runtime without verified attestation fails verify_manifest_upgrade.
         rt_key = "linux-cuda-12.8-cudart"
         mut_rt = replace(base_cat.shared_runtimes[rt_key], sha256=_SHA_B)
         cand_rt_cat = replace(base_cat, shared_runtimes={**base_cat.shared_runtimes, rt_key: mut_rt})
@@ -409,7 +403,6 @@ class TestReviewHardeningRegressions(unittest.TestCase):
         self.assertTrue(any("llama-cpp-upstream" in v for v in violations), violations)
         self.assertTrue(any(f"shared_runtimes.{rt_key}" in v for v in violations), violations)
 
-        # 3) Mutating only NInfer RTX 50 rejects an untouched RTX 40 attestation and accepts RTX 50 digest.
         ninfer_base = base_cat.get_track("ninfer")
         rtx40_build, rtx50_build = ninfer_base.builds[0], ninfer_base.builds[1]
         rtx50_mut = replace(rtx50_build, artifacts=(replace(rtx50_build.artifacts[0], sha256=_SHA_C),))
@@ -422,7 +415,6 @@ class TestReviewHardeningRegressions(unittest.TestCase):
         import socket
         from engine_gate import contract_stages, runner
 
-        # 1) Missing timings and usage yields tok_per_sec = None (no word-count fabrication).
         txt, tps = contract_stages.extract_chat_metrics({"choices": [{"message": {"content": "hello world"}}]}, 0.5)
         self.assertEqual((txt, tps), ("hello world", None))
 
@@ -432,7 +424,6 @@ class TestReviewHardeningRegressions(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # 2) Prepare failure redacts raw user path from both r.reason and runner summary.
             marker = "secret_user_r1"
             res = run_engine_contract(
                 catalog, plan, host, ContractOptions(Path(sys.executable), root),
@@ -443,9 +434,6 @@ class TestReviewHardeningRegressions(unittest.TestCase):
             summary = runner._build_summary(host=host, manifest_path=DEFAULT_MANIFEST_PATH, results=[res], exit_code=1)
             self.assertNotIn(marker, json.dumps(summary))
 
-            # 3) POSIX: parent exiting early after spawning child in its process group still reaps orphan.
-            # Windows: live parent spawning child has its full process tree reaped on teardown (early-exit
-            # parent fail-closed behavior when taskkill returns 128 is verified separately below).
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 sock.listen()
@@ -492,8 +480,6 @@ class TestReviewHardeningRegressions(unittest.TestCase):
         now = datetime(2026, 12, 22, 12, 0, 0, tzinfo=UTC)
         now_iso = "2026-12-22T12:00:00Z"
 
-        # 1) Changed CUDA runtime with only upstream attested holds back BOTH upstream and prism,
-        # preserves old runtime, produces verify_manifest_upgrade-clean output, and still promotes unrelated omlx.
         rt_key = "linux-cuda-12.8-cudart"
         mut_rt = replace(base_cat.shared_runtimes[rt_key], sha256=_SHA_A)
         omlx_base = base_cat.get_track("omlx")
@@ -520,7 +506,6 @@ class TestReviewHardeningRegressions(unittest.TestCase):
         self.assertEqual(promo.merged_catalog.shared_runtimes[rt_key].sha256, base_cat.shared_runtimes[rt_key].sha256)
         self.assertEqual(verify_manifest_upgrade(base_cat, promo.merged_catalog, now=now), [])
 
-        # 2) Windows terminate_process_tree fails closed when parent already exited and taskkill returns 128.
         class _FakeProc:
             def __init__(self, rc: int | None) -> None:
                 self.pid = 4242

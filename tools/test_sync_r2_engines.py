@@ -406,7 +406,6 @@ class SyncR2EnginesTests(unittest.TestCase):
                     summary_json=summary_path, runner=fake_runner, downloader=fake_downloader,
                 )
             self.assertEqual(rc, 0)
-            # Deletions happened BEFORE blob upload, and manifest was uploaded LAST!
             self.assertEqual(
                 events,
                 [f"rm:{expired_key}", f"rm:{old_rel_key}", f"cp:{new_asset['r2_key']}", "cp:engines/manifest.json"],
@@ -465,7 +464,6 @@ class SyncR2EnginesTests(unittest.TestCase):
             mpath = Path(tmp) / "manifest.json"
             mpath.write_text(json.dumps(_manifest_doc([active_asset])), encoding="utf-8")
             with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": ""}, clear=False):
-                # 1) prune=False keeps expired orphan and preserves all retired timestamps
                 rc_no_prune = sync_mod.sync_r2_engines(
                     bucket=BUCKET, endpoint_url=ENDPOINT, manifest_json=mpath,
                     prune=False, grace_days=14, now=now, runner=fake_runner,
@@ -488,7 +486,6 @@ class SyncR2EnginesTests(unittest.TestCase):
                     },
                 )
 
-                # 2) prune=True deletes ONLY >14d expired orphan and protects brand-new + 5d orphans
                 rc_prune = sync_mod.sync_r2_engines(
                     bucket=BUCKET, endpoint_url=ENDPOINT, manifest_json=mpath,
                     prune=True, keep_releases=5, grace_days=14, now=now, runner=fake_runner,
@@ -647,7 +644,6 @@ class SyncR2EnginesTests(unittest.TestCase):
         active_asset = _make_asset("a-eng", "llama.tar.gz", active_payload)
         expired_key = f"engines/blobs/{'b' * 64}/expired.tar.gz"
 
-        # Bucket actually holds 6.0 GB active + 3.5 GB expired; Cloudflare /usage API stays stuck at 9.5 GB + 0.5 GB other.
         live_objs: dict[str, int] = {
             str(active_asset["r2_key"]): len(active_payload),
             expired_key: int(3.5 * GB),
@@ -696,7 +692,6 @@ class SyncR2EnginesTests(unittest.TestCase):
             mpath.write_text(json.dumps(_manifest_doc([active_asset])), encoding="utf-8")
             vpath.write_text(json.dumps(_verified_doc(tier2_asset=active_asset)), encoding="utf-8")
 
-            # 1) Prune deletes 3.5 GB expired blob; CF API still reports 10.0 GB, S3 reconcile unblocks -> 6.5 GB OK.
             rc1 = sync_mod.sync_r2_engines(
                 bucket=BUCKET, endpoint_url=ENDPOINT, manifest_json=mpath, verified_json=vpath,
                 account_id="acct1", api_token="tok", prune=True, grace_days=0, keep_releases=5,
@@ -710,7 +705,6 @@ class SyncR2EnginesTests(unittest.TestCase):
             self.assertEqual(s1["status"], budget.STATUS_OK)
             self.assertEqual(s1["final_account_bytes"], int(6.5 * GB) + len(active_payload) + 1500)
 
-            # 2) Subsequent run while CF API is STILL stuck at 10.0 GB reconciles on initial BLOCKED with zero deletes.
             uploaded.clear()
             deleted.clear()
             rc2 = sync_mod.sync_r2_engines(

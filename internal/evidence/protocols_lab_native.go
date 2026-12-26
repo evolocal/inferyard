@@ -66,8 +66,6 @@ func checkLabIDs(inst, wantInst, reqID, wantReq string) error {
 	return nil
 }
 
-// --- Lab Protocol Validation & Tracker ---
-
 func validateLabIdentityMap(data map[string]any, expectedEngine string) error {
 	modelKind, validEng := labEngines[expectedEngine]
 	buildID, model, caps := strAt(data, "build_id"), mapAt(data, "model"), mapAt(data, "capabilities")
@@ -217,8 +215,6 @@ func (t *LabObservationTracker) AcceptRequest(snapshot map[string]any) error {
 	}
 	return t.checkReq(rid, rank, snapshot["cancel_requested"].(bool))
 }
-
-// --- Lab Parameters & Token Budgets ---
 
 func ParseLabParameterResponse(raw []byte, binding map[string]any, keys []string, requestID string) (map[string]any, error) {
 	m, err := loadLabStrict(raw, "lab_parameter_contract_invalid")
@@ -373,8 +369,6 @@ func ProbeTokenBudget(value any) (map[string]any, error) {
 	}
 	return probe, err
 }
-
-// --- Request Body, Fixed Output & Prefix Cache Verification ---
 
 func RequestBodyForAdapter(config map[string]any, prompt string, stream bool) (map[string]any, error) {
 	eng, gen, model := mapAt(config, "engine"), mapAt(config, "generation"), mapAt(config, "model")
@@ -557,8 +551,6 @@ func VerifyCacheExecution(trial *TrialEvidence, workload, config, _ map[string]a
 	}
 	return nil
 }
-
-// --- Observation Evidence, Native & Lab Verification ---
 
 func observationEvidence(trial *TrialEvidence, config map[string]any) (map[string]any, error) {
 	val, err := trial.Observation("engine_capabilities", "", "")

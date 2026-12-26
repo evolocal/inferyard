@@ -115,7 +115,6 @@ func (d codexDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOu
 	)
 	cmd.Dir = req.WorkspaceDir
 	cmd.Env = env
-	// Feed prompt via stdin ("-") so large prompts never exceed OS argv limits.
 	cmd.Stdin = strings.NewReader(req.InitialPrompt)
 
 	var stderrBuf bytes.Buffer
@@ -147,7 +146,6 @@ func (d codexDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOu
 }
 
 func writeCodexConfig(path, servedModel, proxyBaseURL string, contextTier, compactLimit int64) error {
-	// approval_policy = "never" ensures codex exec never auto-rejects sandboxed commands.
 	var b strings.Builder
 	fmt.Fprintf(&b, "model = %s\n", strconv.Quote(servedModel))
 	b.WriteString("model_provider = \"inferyard_proxy\"\n")

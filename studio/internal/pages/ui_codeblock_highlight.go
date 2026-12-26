@@ -28,8 +28,6 @@ func scanCodeSpaces(line string, i int) int {
 }
 
 func studioCodePalette(dark bool) [6]s.Color {
-	// WCAG AA (>= 4.5:1 across all 5 Studio palettes in both light & dark modes):
-	// [0] keyword/flag/attr, [1] string/path, [2] number/host, [3] command/call/type, [4] comment/muted, [5] param/json-key/var
 	if dark {
 		return [6]s.Color{
 			s.Hex("#c4b5fd"),

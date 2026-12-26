@@ -23,8 +23,6 @@ const (
 	maxSaneBytesPerToken   = 16.0
 )
 
-// CalibrateTokenizer probes the upstream engine directly (bypassing the observing proxy)
-// to estimate bytes-per-token on a deterministic 4,096-byte mixed code, Chinese, and log payload.
 func CalibrateTokenizer(
 	ctx context.Context,
 	upstreamBaseURL, authToken, servedModel string,
@@ -103,8 +101,6 @@ func CalibrateTokenizer(
 	return res
 }
 
-// ComputeSeedPromptBytes computes the Turn-1 user prompt byte budget so that driver
-// overhead plus prompt lands cleanly at targetStartTokens without overflowing contextTier.
 func ComputeSeedPromptBytes(targetStartTokens, contextTier int64, driverBaseBytes int, bytesPerToken float64) int {
 	if bytesPerToken < minSaneBytesPerToken || bytesPerToken > maxSaneBytesPerToken || math.IsNaN(bytesPerToken) {
 		bytesPerToken = defaultBytesPerToken

@@ -111,7 +111,6 @@ class TestReleaseRunner(unittest.TestCase):
             def restore(self, saved: int) -> None:
                 events.append(f"restore:{saved}")
 
-        # Switches before body and restores even when the suite raises.
         with patch.object(ui_runner_common, "_load_darwin_tis", return_value=FakeTIS(42)):
             with self.assertRaisesRegex(RuntimeError, "boom"):
                 with ui_runner_common.temporary_ascii_keyboard_layout():
@@ -119,14 +118,12 @@ class TestReleaseRunner(unittest.TestCase):
                     raise RuntimeError("boom")
         self.assertEqual(events, ["switch", "run", "restore:42"])
 
-        # Already on ASCII layout -> no restore call.
         events.clear()
         with patch.object(ui_runner_common, "_load_darwin_tis", return_value=FakeTIS(None)):
             with ui_runner_common.temporary_ascii_keyboard_layout():
                 events.append("run")
         self.assertEqual(events, ["switch", "run"])
 
-        # Unavailable Carbon framework or non-darwin / non-main thread degrades to a no-op.
         with patch.object(ui_runner_common.sys, "platform", "linux"):
             self.assertIsNone(ui_runner_common._load_darwin_tis())
         with patch.object(ui_runner_common.sys, "platform", "darwin"), patch.object(ui_runner_common.ctypes, "CDLL", side_effect=OSError("missing")):
@@ -137,7 +134,6 @@ class TestReleaseRunner(unittest.TestCase):
         t.join(timeout=5)
         self.assertEqual(worker_res, [None])
 
-        # execute_xcode_suite wraps runner invocation with temporary_ascii_keyboard_layout.
         events.clear()
         with tempfile.TemporaryDirectory() as tmp:
             def fake_runner(cmd: list[str], *, stdout: TextIO, stderr: int, check: bool, env: dict[str, str]) -> subprocess.CompletedProcess[str]:

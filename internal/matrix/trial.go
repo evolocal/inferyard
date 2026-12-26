@@ -24,7 +24,6 @@ type keptEngineService struct {
 	endpoint    ServiceEndpoint
 }
 
-// NodeTrialExecutor owns a private ServiceSupervisor so matrix services never mix with a resident node agent.
 type NodeTrialExecutor struct {
 	StateDir, HostLockPath, HostStatePath string
 	ReadyTimeout                          time.Duration
@@ -41,12 +40,10 @@ type NodeTrialExecutor struct {
 	reuseCount atomic.Int64
 }
 
-// NewNodeTrialExecutor creates an executor whose private service state lives under stateDir.
 func NewNodeTrialExecutor(stateDir string) *NodeTrialExecutor {
 	return &NodeTrialExecutor{StateDir: stateDir}
 }
 
-// Open initializes the private ServiceSupervisor and stops any leftover owned services.
 func (e *NodeTrialExecutor) Open() error {
 	if err := os.MkdirAll(e.StateDir, 0o755); err != nil {
 		return err
@@ -60,7 +57,6 @@ func (e *NodeTrialExecutor) Open() error {
 	return nil
 }
 
-// Close stops any kept or owned services cleanly.
 func (e *NodeTrialExecutor) Close() {
 	e.ReleaseKeptService(true)
 	if e.Supervisor != nil {
@@ -156,7 +152,6 @@ func engineStartupFingerprint(params map[string]any) string {
 	return evidence.SHA256Bytes(raw)
 }
 
-// RunTrial executes one matrix smoke or formal trial through the local candidate pipeline.
 func (e *NodeTrialExecutor) RunTrial(ctx context.Context, jobDir string, params map[string]any) (outcome TrialOutcome, retErr error) {
 	if reason := UnsupportedTrialReason(params); reason != "" {
 		return TrialOutcome{State: "failed", Reason: reason}, nil

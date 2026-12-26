@@ -48,8 +48,6 @@ func newMidChunkAbortUpstream(t *testing.T, chunk1 string) *httptest.Server {
 		if err != nil {
 			return
 		}
-		// Send valid HTTP 200 chunked SSE header + chunk1, then declare a 1000-byte chunk
-		// and close TCP after 10 bytes so the proxy observes io.ErrUnexpectedEOF.
 		_, _ = fmt.Fprintf(
 			rw,
 			"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n3e8\r\n0123456789",
@@ -340,7 +338,6 @@ func TestRecordTurnSurfacesAndLogsTurnsLogErrors(t *testing.T) {
 		_ = closer.Close()
 	})
 
-	// Point TurnsLogPath to an existing directory so appendTurnJSONL fails with EISDIR.
 	dirAsFile := t.TempDir()
 	srv, err := Start(context.Background(), Config{
 		UpstreamBaseURL: upstream.URL,
@@ -382,7 +379,6 @@ func TestRecordTurnSurfacesAndLogsTurnsLogErrors(t *testing.T) {
 		t.Fatalf("expected structured turns_log_append_failed error log, got:\n%s", logged)
 	}
 
-	// Valid path reports zero errors and writes the JSONL file.
 	goodPath := filepath.Join(t.TempDir(), "turns.jsonl")
 	srvOK, err := Start(context.Background(), Config{
 		UpstreamBaseURL: upstream.URL,
@@ -415,13 +411,9 @@ func TestBridgedSSE_DualReasoningDeduplication(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
-		// Chunk 1: both aliases present -> prefer reasoning_content only.
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think\",\"reasoning\":\"think\"}}]}\n\n")
-		// Chunk 2: reasoning_content empty -> fallback to reasoning.
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"\",\"reasoning\":\"-more\"}}]}\n\n")
-		// Chunk 3: reasoning_content absent -> fallback to reasoning.
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"!\"}}]}\n\n")
-		// Chunk 4: content + finish.
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ans\"},\"finish_reason\":\"stop\"}]}\n\n")
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))

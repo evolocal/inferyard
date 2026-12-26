@@ -19,7 +19,6 @@ func TestSwitchInteractionAndRebuild(t *testing.T) {
 	}, 320, 100, ui.TesterOptions{})
 	tt.Frame()
 
-	// Quick click toggles.
 	if err := tt.Click("Feature toggle"); err != nil {
 		t.Fatalf("click switch: %v", err)
 	}
@@ -28,7 +27,6 @@ func TestSwitchInteractionAndRebuild(t *testing.T) {
 		t.Fatal("expected quick click to toggle switch on")
 	}
 
-	// Held stationary click (350ms) toggles back off.
 	r, ok := tt.Find("Feature toggle")
 	if !ok {
 		t.Fatal("switch rect not found")
@@ -42,7 +40,6 @@ func TestSwitchInteractionAndRebuild(t *testing.T) {
 		t.Fatal("expected held click to toggle switch off")
 	}
 
-	// Drag right past 50% and release outside commits true.
 	left := ui.Point{X: r.X + 6, Y: r.Y + r.H/2}
 	right := ui.Point{X: r.X + r.W - 4, Y: r.Y + r.H/2}
 	tt.Press(left, 0)
@@ -53,7 +50,6 @@ func TestSwitchInteractionAndRebuild(t *testing.T) {
 		t.Fatal("expected drag + outside release to commit true")
 	}
 
-	// Drag left then back right (>50%) inside bounds must NOT trigger click flip.
 	tt.Press(right, 0)
 	tt.MoveTo(left)
 	tt.MoveTo(right)
@@ -63,7 +59,6 @@ func TestSwitchInteractionAndRebuild(t *testing.T) {
 		t.Fatal("drag-and-return should keep true without extra click flip")
 	}
 
-	// Outer Dynamic rebuild mid-animation keeps clean reactive state.
 	on.Set(false)
 	rev.Set(1)
 	tt.Advance(50 * time.Millisecond)
@@ -182,13 +177,11 @@ func TestOverlayHostDialogAndDrawer(t *testing.T) {
 	if !tt.Focused("Reason input") {
 		t.Fatal("outer DynamicOn rebuild should preserve dialog input focus")
 	}
-	// Escape disabled initially.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if !dlgOpen.Peek() {
 		t.Fatal("Escape closed dialog despite DisableEscapeClose=true")
 	}
-	// Dynamically enable Escape close without remounting host.
 	disableEsc.Set(false)
 	rev.Set(2)
 	tt.Frame()
@@ -197,7 +190,6 @@ func TestOverlayHostDialogAndDrawer(t *testing.T) {
 	if dlgOpen.Peek() {
 		t.Fatal("Escape should close dialog once DisableEscapeClose=false")
 	}
-	// Underlying drawer stays open and closes on next Escape.
 	if !drwOpen.Peek() {
 		t.Fatal("closing stacked dialog should leave drawer open")
 	}

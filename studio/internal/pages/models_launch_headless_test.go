@@ -51,7 +51,6 @@ func TestDownloadCompletionRoutingHeadless(t *testing.T) {
 		notifs := s.notifications().items
 		t2Assert(t, len(notifs) == 1 && notifs[0].Primary != nil && notifs[0].Primary.Label == tr("notif.action.start_model"), "expected start model notification action")
 
-		// Missing compatible engine -> view installed + highlight target model.
 		sNoEng := newLOCA24TestState("overview", nil, []core.ModelAsset{modA}, testAppleSiliconSnapshot)
 		sNoEng.recordDownloadOrigin(task.TaskId, downloadOriginInference)
 		sNoEng.downloads = []core.DownloadTask{task}
@@ -81,12 +80,10 @@ func TestDownloadCompletionRoutingHeadless(t *testing.T) {
 			FinishedAt:  &doneAt,
 		}
 		s := newLOCA24TestState("models", []core.EngineAsset{eng}, []core.ModelAsset{modA, modB}, testAppleSiliconSnapshot)
-		// Simulate LOCA-21: opened Models from Benchmark missing-model CTA.
 		s.modelsReturn = s.modelsReturnToBenchmark()
 		t2Assert(t, s.currentDownloadOrigin() == downloadOriginBenchmark, "expected benchmark origin from LOCA-21 return context")
 		s.recordDownloadOrigin(benchTask.TaskId, s.currentDownloadOrigin())
 
-		// User switches away to Overview (inference workspace) and starts another download concurrently.
 		s.navigateToNow("overview", "")
 		t2Assert(t, s.currentDownloadOrigin() == downloadOriginInference, "expected inference origin on overview")
 		s.recordDownloadOrigin(inferTask.TaskId, s.currentDownloadOrigin())
@@ -97,14 +94,11 @@ func TestDownloadCompletionRoutingHeadless(t *testing.T) {
 		t2Assert(t, benchAct.mode == completionGoBenchmark, "LOCA-21 task must keep benchmark completion after switching to overview")
 		t2Assert(t, inferAct.mode == completionStartModel, "concurrent inference task must route to start model")
 
-		// Clicking LOCA-21 completion returns to Benchmarks and restores engine + model.
 		benchAct.onClick()
 		t2Assert(t, s.selected == "benchmarks" && s.benchFlowOpen && s.engine == eng.Name && s.model == modA.Name, "LOCA-21 completion must return to benchmarks with engine=%q model=%q, got page=%q engine=%q model=%q", eng.Name, modA.Name, s.selected, s.engine, s.model)
 
-		// Even while on Benchmarks page, the earlier inference-origin task still routes to Start Model.
 		t2Assert(t, s.downloadCompletionActionFor(inferTask).mode == completionStartModel, "inference task must not drift to benchmark after switching workspace")
 
-		// Restored legacy task with no recorded origin falls back to current workspace.
 		legacyTask := core.DownloadTask{TaskId: "dl-restored-legacy", Kind: "model", State: "done", DisplayName: modB.Name, OutName: modB.Name, SourceUrl: modB.SourceURL}
 		t2Assert(t, s.downloadCompletionActionFor(legacyTask).mode == completionGoBenchmark, "restored task on benchmark workspace falls back to benchmark")
 		s.navigateToNow("overview", "")
@@ -118,14 +112,12 @@ func TestModelsEntryAndDownloadableCTAHeadless(t *testing.T) {
 	mod2 := core.ModelAsset{Name: "Beta-4B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(2 << 30)), Path: "/models/Beta-4B-Q4_K_M.gguf", SourceURL: "https://example.com/beta.gguf"}
 
 	t.Run("default_tab_empty_vs_installed_and_manual_choice_respected", func(t *testing.T) {
-		// Empty machine lands on Recommended.
 		emptyS := newLOCA24TestState("overview", nil, nil, testAppleSiliconSnapshot)
 		emptyTT := renderThemed(emptyS.view, 1280, 1400)
 		defer emptyTT.Close()
 		overlayClickSettle(t, emptyTT, tr("nav.models"))
 		t2Assert(t, emptyS.modelsTab == modelsTabRecommended, "empty machine should land on Recommended")
 
-		// Machine with installed models lands on Installed and respects manual tab pick.
 		s := newLOCA24TestState("overview", []core.EngineAsset{eng}, []core.ModelAsset{mod1}, testAppleSiliconSnapshot)
 		tt := renderThemed(s.view, 1280, 1600)
 		defer tt.Close()
@@ -133,7 +125,6 @@ func TestModelsEntryAndDownloadableCTAHeadless(t *testing.T) {
 		t2Assert(t, s.modelsTab == modelsTabInstalled, "machine with models should land on Installed")
 		requireTexts(t, tt, mod1.Name)
 
-		// User manually picks Recommended; navigating away and back or clicking Models again must keep Recommended.
 		overlayClickSettle(t, tt, tr("models.tab.recommended"))
 		t2Assert(t, s.modelsTab == modelsTabRecommended, "manual switch to Recommended")
 		overlayClickSettle(t, tt, tr("nav.services"))
@@ -142,7 +133,6 @@ func TestModelsEntryAndDownloadableCTAHeadless(t *testing.T) {
 		overlayClickSettle(t, tt, tr("nav.models"))
 		t2Assert(t, s.modelsTab == modelsTabRecommended, "re-clicking Models sidebar nav must not force reset to Recommended/Installed")
 
-		// Services empty state 'Open Models' goes directly to Installed.
 		overlayClickSettle(t, tt, tr("nav.services"))
 		overlayClickSettle(t, tt, tr("common.action.open_models"))
 		t2Assert(t, s.selected == "models" && s.modelsTab == modelsTabInstalled, "services empty Open Models must jump to Installed")
@@ -174,7 +164,6 @@ func TestModelsEntryAndDownloadableCTAHeadless(t *testing.T) {
 			SourceURL: qwen06.URL,
 		}
 
-		// With compatible engine missing: downloadable card shows actionable "View Installed" instead of static badge.
 		sNoEng := newLOCA24TestState("models", nil, []core.ModelAsset{installedQwen}, testAppleSiliconSnapshot)
 		sNoEng.modelsTab = modelsTabDownloadable
 		sNoEng.modelLibrary.catalogQuery = "Qwen3-0.6B"
@@ -185,7 +174,6 @@ func TestModelsEntryAndDownloadableCTAHeadless(t *testing.T) {
 		overlayClickSettle(t, ttNoEng, tr("downloads.action.view_installed")+" · Qwen3-0.6B")
 		t2Assert(t, sNoEng.modelsTab == modelsTabInstalled && sNoEng.installedFocusModel == installedModelKey(installedQwen), "View Installed CTA should jump to Installed and focus model")
 
-		// With compatible engine ready: downloadable card shows actionable Start button.
 		sReady := newLOCA24TestState("models", []core.EngineAsset{eng}, []core.ModelAsset{installedQwen}, testAppleSiliconSnapshot)
 		sReady.modelsTab = modelsTabDownloadable
 		sReady.modelLibrary.catalogQuery = "Qwen3-0.6B"
@@ -210,12 +198,10 @@ func TestOverviewLocalModelPriorityHeadless(t *testing.T) {
 
 		requireTexts(t, tt, tr("overview.local_ready.heading"), tr("overview.local_ready.badge.recent_download"), modDL.Name)
 
-		// If a more recently used preset exists, Overview prefers Recently Used.
 		s.recentServices = []core.ServicePreset{{Model: modUsed.Name, Engine: eng.Name, ContextSize: 8192, LastStartedAt: "2026-12-21T13:00:00Z"}}
 		settleFrames(tt)
 		requireTexts(t, tt, tr("overview.local_ready.badge.recent_used"), modUsed.Name)
 
-		// Once a managed service is running, hide the idle local model card.
 		s.managedServices = []core.EngineState{runningStandaloneSvc("svc-1", modUsed.Name, eng.Name, "llama-cpp", 8192, 48857)}
 		settleFrames(tt)
 		requireNoTexts(t, tt, tr("overview.local_ready.badge.recent_used"))
@@ -242,13 +228,11 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		tt := renderThemed(s.view, 1280, 1600)
 		defer tt.Close()
 
-		// Separate configure button opens preselected serviceParams drawer.
 		overlayClickSettle(t, tt, tr("models.card.configure")+" · "+smallMod.Name)
 		t2Assert(t, s.serviceParams.open && s.serviceParams.model == smallMod.Name && s.serviceParams.engine == eng.Name, "configure button must open preselected params drawer")
 		overlayClickSettle(t, tt, tr("common.cancel"))
 		t2Assert(t, !s.serviceParams.open, "drawer closed")
 
-		// Primary launch button within budget launches directly without opening drawer.
 		overlayClickSettle(t, tt, tr("common.start")+" · "+smallMod.Name)
 		t2Assert(t, !s.serviceParams.open && !s.standalone.drawerOpen, "launch within budget should start directly without opening drawer")
 		t2Assert(t, s.standalone.lastModel == smallMod.Name && s.failure == nil, "direct launch should record lastModel without memory failure")
@@ -265,7 +249,6 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 	})
 
 	t.Run("remote_budget_fallback_running_guard_and_catalog_isolation", func(t *testing.T) {
-		// 1. Remote over-budget opens preselected drawer instead of launching directly.
 		s := seedHeadlessNodesState("models", false)
 		tt := renderThemed(s.view, 1280, 1800)
 		defer tt.Close()
@@ -285,7 +268,6 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		}
 		t2Assert(t, s.serviceParams.open && s.serviceParams.model == m.Name && s.serviceParams.engine == e.Name, "remote over-budget must open preselected params drawer")
 
-		// 2. Running remote service shows View Service and never implicitly stops it.
 		s.serviceParams.open = false
 		id := core.ServiceIDFor(m.Name, e.Name)
 		s.nodes.snapshots[1].Services = []core.EngineState{runningStandaloneSvc(id, m.Name, e.Name, e.Family, 8192, 48857)}
@@ -304,7 +286,6 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		}
 		t2Assert(t, s.selected == "services", "one-click launch on already running service should navigate to services")
 
-		// 3. Local installed models must not hide remote downloadable CTA.
 		sIso := seedHeadlessNodesState("models", false)
 		entry, ok := core.CatalogEntryByID("model-qwen3-0.6b-q8")
 		t2Assert(t, ok, "missing catalog entry")
@@ -322,7 +303,6 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 	})
 
 	t.Run("loca21_origin_engine_empty_tab_switch_node_switch_and_focus_pagination", func(t *testing.T) {
-		// 1. LOCA-21 preserves the originating benchmark engine even after user switches engines.
 		engA := core.EngineAsset{Name: "llama.cpp · b12973", Family: "llama-cpp", Backend: "metal", Version: "b12973", Path: "/engines/llama-a"}
 		engB := core.EngineAsset{Name: "llama.cpp · b12974", Family: "llama-cpp", Backend: "metal", Version: "b12974", Path: "/engines/llama-b"}
 		sEng := newLOCA24TestState("benchmarks", []core.EngineAsset{engA, engB}, nil, testAppleSiliconSnapshot)
@@ -349,7 +329,6 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		notifs[0].Primary.OnClick()
 		t2Assert(t, sEng.engine == engA.Name && sEng.model == task.OutName, "expected origin engine %q and model %q, got engine=%q model=%q", engA.Name, task.OutName, sEng.engine, sEng.model)
 
-		// 2. Empty Installed tab 'View Recommendations' button switches back to Recommended cleanly.
 		sTab := newLOCA24TestState("models", nil, nil, testAppleSiliconSnapshot)
 		ttTab := renderThemed(sTab.view, 1280, 1700)
 		defer ttTab.Close()
@@ -357,7 +336,6 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		overlayClickSettle(t, ttTab, tr("overview.action.view_recommendations"))
 		t2Assert(t, sTab.modelsTab == modelsTabRecommended, "View Recommendations from empty Installed tab must switch to Recommended")
 
-		// 3. First switch to remote node initializes tab from remote inventory instead of leaking local tab.
 		sNode := seedHeadlessNodesState("models", false)
 		sNode.selectViewNode(core.LocalNodeID)
 		ttNode := renderThemed(sNode.view, 1280, 1800)
@@ -367,7 +345,6 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		settleFrames(ttNode)
 		t2Assert(t, sNode.modelsTab == modelsTabInstalled, "first switch to remote node with models must land on Installed, got %d", sNode.modelsTab)
 
-		// 4. Installed tab tiles all models without pagination; focusing the 16th model scrolls it into the 900px viewport once without hijacking subsequent manual scroll.
 		var ms []core.ModelAsset
 		for i := 0; i < 16; i++ {
 			n := fmt.Sprintf("Demo-%02d-Q4.gguf", i)
@@ -386,7 +363,6 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		for _, m := range ms {
 			requireRole(t, ttPage, ui.RoleGroup, m.Name)
 		}
-		// Manual scroll back to top must stick across subsequent frames while highlight remains.
 		ttPage.Scroll(ui.Point{X: 760, Y: 500}, 0, -2000)
 		settleFrames(ttPage)
 		fb := requireRole(t, ttPage, ui.RoleGroup, ms[0].Name).Bounds
@@ -394,7 +370,6 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 	})
 
 	t.Run("installed_card_engine_scoped_remote_and_checking_chat", func(t *testing.T) {
-		// 1. Remote card scopes View Service to the selected engine (running/starting) and keeps Launch when switching engines.
 		sRem := seedHeadlessNodesState("models", false)
 		node := &sRem.nodes.snapshots[1]
 		node.AssetsSnapshot.Snapshot = testNodeAssetsJSON(`D:\models`,
@@ -423,7 +398,6 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		requireRole(t, ttRem, ui.RoleButton, tr("nodes.lib.serve_on_node")+" · "+rm.Name)
 		requireRole(t, ttRem, ui.RoleButton, tr("models.serve.action.chat")+" · "+rm.Name)
 
-		// 2. Local running card retains Stop and Chat while the sole engine is re-checking.
 		sChk := newLOCA24TestState("models", []core.EngineAsset{eng}, []core.ModelAsset{smallMod}, testAppleSiliconSnapshot)
 		sChk.managedServices = []core.EngineState{runningStandaloneSvc("", smallMod.Name, eng.Name, eng.Family, 8192, 48857)}
 		sChk.checks.Engines[eng.Name] = core.EngineEligibility{State: core.EngineCheckChecking}

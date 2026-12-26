@@ -22,7 +22,6 @@ var (
 	winAbsDriveRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 )
 
-// IsStrataFamily reports whether family declares a Strata-style runtime-config server contract.
 func IsStrataFamily(family string) bool {
 	caps, ok := engine.CapabilitiesOf(family)
 	return ok && caps.RequiresRuntimeConfig
@@ -35,7 +34,6 @@ func localVersionPath(family string) string {
 	return ""
 }
 
-// ParseLocalJSONBody parses strict UTF-8 JSON object text and rejects any object with an "error" key.
 func ParseLocalJSONBody(text string) (map[string]any, error) {
 	if !utf8.ValidString(text) {
 		return nil, &FitTransportError{Reason: "invalid_json"}
@@ -54,8 +52,6 @@ func ParseLocalJSONBody(text string) (map[string]any, error) {
 	return obj, nil
 }
 
-// ValidateLocalModels validates /v1/models against servedModel (allowing alias_of entries for Strata
-// and OpenAI root alias entries for /status protocol engines).
 func ValidateLocalModels(raw, servedModel, family string) error {
 	body, err := ParseLocalJSONBody(raw)
 	if err != nil {
@@ -235,8 +231,6 @@ func isPromLabelChar(b byte) bool {
 	return isPromLabelStart(b) || (b >= '0' && b <= '9')
 }
 
-// parsePromSampleLine parses a trimmed Prometheus exposition sample line with
-// quote-aware label scanning so '}' inside quoted label values is preserved.
 func parsePromSampleLine(s string) (metricName, rawVal string, ok bool) {
 	if len(s) == 0 || !isPromMetricStart(s[0]) {
 		return "", "", false
@@ -450,7 +444,6 @@ func parsePureAbsPath(raw string) (string, bool, bool) {
 	return "", false, false
 }
 
-// ValidateLocalService validates version/status/health payloads for any local engine family.
 func ValidateLocalService(family string, payload, cfg, health map[string]any, expectedPID *int64) (map[string]any, error) {
 	eng, _ := asMap(cfg["engine"])
 	cond, _ := asMap(cfg["conditions"])
@@ -557,7 +550,6 @@ func ValidateLocalService(family string, payload, cfg, health map[string]any, ex
 	}
 }
 
-// ValidateLocalQueue validates a queue sample and computes idle status for any local engine family.
 func ValidateLocalQueue(family, _ string, rawMetrics *string, observation map[string]any) (map[string]any, error) {
 	proto, _ := engine.ProtocolOf(family)
 	if proto.Queue.UsesJSONStatus {

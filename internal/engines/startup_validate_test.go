@@ -168,7 +168,6 @@ func TestStartupValidateOfflineEndpointAndLegacyArgs(t *testing.T) {
 func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 	mDir, mGGUF := "/models/qwen-mlx", "/models/qwen.gguf"
 
-	// Valid Splash arguments for both GGUF and MLX directory models.
 	for _, tc := range []struct {
 		model string
 		ctx   int
@@ -182,7 +181,6 @@ func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 		}
 	}
 
-	// Invalid Splash arguments: missing serve subcommand, mismatched context, mismatched model-dir, forbidden credentials.
 	for _, tc := range []struct {
 		want string
 		args []string
@@ -195,7 +193,6 @@ func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 		assertPreflightCode(t, ValidateLocalArguments("splash", tc.args, mGGUF, 8192, ""), tc.want)
 	}
 
-	// ValidateLocalStartup with packaged Splash wrapper -> bundled python/bin/python3.
 	tmp := t.TempDir()
 	root := filepath.Join(tmp, "splash-1.9.1")
 	wrapper := writeTestFile(t, filepath.Join(root, "splash"), []byte("#!/bin/sh\n"), 0o755)
@@ -260,21 +257,16 @@ func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 	base := makeBase(ggufFile)
 	missingPrepared := filepath.Join(tmp, "prepared-missing")
 
-	// 1. First-stage exec: python3 -s -u <root>/install/launcher.py serve ...
 	stage1 := base
 	stage1.Argv = append([]string{bundledPy, "-s", "-u", launcher}, base.StartupArgs...)
 	if err := ValidateLocalStartup(stage1); err != nil {
 		t.Fatalf("splash stage1 launcher argv failed: %v", err)
 	}
 
-	// 2. Unrelated executable must still be rejected.
 	badExe := stage1
 	badExe.Executable = unrelatedSh
 	assertPreflightCode(t, ValidateLocalStartup(badExe), "local_engine_executable_mismatch")
 
-	// 3. InspectBundledServeRuntimeExec parses stage-2 metadata & safe extra args,
-	// ignores stage-1 launcher argv, requires an absolute positional <prepared_dir>,
-	// and rejects credentials / outside-root --binary.
 	if _, isBundled, err := InspectBundledServeRuntimeExec("splash", wrapper, stage1.Argv); err != nil || isBundled {
 		t.Fatalf("stage1 should not match bundled stage-2 exec: isBundled=%v err=%v", isBundled, err)
 	}
@@ -308,14 +300,12 @@ func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 		assertPreflightCode(t, ValidateLocalStartup(badPrep), "local_engine_startup_mismatch")
 	}
 
-	// Stage-2 with embedded credentials must be rejected by both helpers.
 	credStage2 := base
 	credStage2.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", missingPrepared, "--model", "local/qwen", "--binary", coreBinRes, "--port", "48857", "--api-key", "secret"}
 	_, _, credErr := InspectBundledServeRuntimeExec("splash", wrapper, credStage2.Argv)
 	assertPreflightCode(t, credErr, "engine_credentials_forbidden")
 	assertPreflightCode(t, ValidateLocalStartup(credStage2), "engine_credentials_forbidden")
 
-	// Stage-2 with --binary outside runtime root must be rejected.
 	outsideBin := writeTestFile(t, filepath.Join(tmp, "evil", "splash"), []byte("evil"), 0o755)
 	badBinStage2 := base
 	badBinStage2.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", missingPrepared, "--model", "local/qwen", "--binary", outsideBin, "--port", "48857"}
@@ -323,7 +313,6 @@ func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 	assertPreflightCode(t, badBinErr, "local_engine_startup_mismatch")
 	assertPreflightCode(t, ValidateLocalStartup(badBinStage2), "local_engine_startup_mismatch")
 
-	// Stage-2 with missing <prepared_dir> or empty <prepared_dir>/target/ must fail closed.
 	missingStage2 := base
 	missingStage2.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", missingPrepared, "--model", "local/qwen", "--binary", coreBinRes, "--port", "48857"}
 	assertPreflightCode(t, ValidateLocalStartup(missingStage2), "local_engine_model_argument_mismatch")
@@ -336,7 +325,6 @@ func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 	emptyStage2.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", emptyPrepared, "--model", "local/qwen", "--binary", coreBinRes, "--port", "48857"}
 	assertPreflightCode(t, ValidateLocalStartup(emptyStage2), "local_engine_model_argument_mismatch")
 
-	// Direct directory passthrough (no target/ dir) passes only for the exact same MLX directory.
 	mlxDirect := makeBase(mlxDir)
 	mlxDirect.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", mlxDir, "--model", "local/qwen", "--binary", coreBinRes, "--port", "48857"}
 	if err := ValidateLocalStartup(mlxDirect); err != nil {
@@ -346,7 +334,6 @@ func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 	mlxDirectOther.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", otherMLXDir, "--model", "local/qwen", "--binary", coreBinRes, "--port", "48857"}
 	assertPreflightCode(t, ValidateLocalStartup(mlxDirectOther), "local_engine_model_argument_mismatch")
 
-	// 4. Symlink-backed <prepared>/target/ identity verification (GGUF, split GGUF, MLX dir, tamper guards).
 	t.Run("stage2_prepared_target_symlinks", func(t *testing.T) {
 		prepGGUF := filepath.Join(tmp, "prepared-gguf")
 		mustSymlinkOrSkip(t, ggufFile, filepath.Join(prepGGUF, "target", "qwen.gguf"))
@@ -357,19 +344,16 @@ func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 			t.Fatalf("splash stage2 matching GGUF failed: %v", err)
 		}
 
-		// Mismatched --port with valid prepared dir must be rejected as startup mismatch.
 		badPortStage2 := stage2
 		badPortStage2.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", prepGGUF, "--model", "local/qwen", "--binary", coreBinRes, "--port", "49999"}
 		assertPreflightCode(t, ValidateLocalStartup(badPortStage2), "local_engine_startup_mismatch")
 
-		// Links to a different GGUF in the same directory must fail.
 		prepOtherGGUF := filepath.Join(tmp, "prepared-other-gguf")
 		mustSymlinkOrSkip(t, otherGGUF, filepath.Join(prepOtherGGUF, "target", "other.gguf"))
 		otherGGUFStage2 := base
 		otherGGUFStage2.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", prepOtherGGUF, "--model", "local/qwen", "--binary", coreBinRes, "--port", "48857"}
 		assertPreflightCode(t, ValidateLocalStartup(otherGGUFStage2), "local_engine_model_argument_mismatch")
 
-		// Two unrelated non-split GGUFs in target/ must fail closed.
 		prepTwoUnrelated := filepath.Join(tmp, "prepared-two-unrelated")
 		mustSymlinkOrSkip(t, ggufFile, filepath.Join(prepTwoUnrelated, "target", "qwen.gguf"))
 		mustSymlinkOrSkip(t, otherGGUF, filepath.Join(prepTwoUnrelated, "target", "other.gguf"))
@@ -377,7 +361,6 @@ func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 		twoUnrelatedStage2.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", prepTwoUnrelated, "--model", "local/qwen", "--binary", coreBinRes, "--port", "48857"}
 		assertPreflightCode(t, ValidateLocalStartup(twoUnrelatedStage2), "local_engine_model_argument_mismatch")
 
-		// Split GGUF (matching prefix & total) passes; mixed split prefixes fail.
 		prepSplit := filepath.Join(tmp, "prepared-split")
 		mustSymlinkOrSkip(t, splitPart1, filepath.Join(prepSplit, "target", filepath.Base(splitPart1)))
 		mustSymlinkOrSkip(t, splitPart2, filepath.Join(prepSplit, "target", filepath.Base(splitPart2)))
@@ -394,7 +377,6 @@ func TestStartupValidateSplashArgsAndWrapperProcess(t *testing.T) {
 		badSplitStage2.Argv = []string{bundledPy, "-B", "-s", "-P", "-m", "server.server", prepBadSplit, "--model", "local/qwen", "--binary", coreBinRes, "--port", "48857"}
 		assertPreflightCode(t, ValidateLocalStartup(badSplitStage2), "local_engine_model_argument_mismatch")
 
-		// MLX directory model: matching safetensors passes; different MLX dir fails.
 		prepMLX := filepath.Join(tmp, "prepared-mlx")
 		mustSymlinkOrSkip(t, mlxShard, filepath.Join(prepMLX, "target", filepath.Base(mlxShard)))
 		mlxStage2 := makeBase(mlxDir)

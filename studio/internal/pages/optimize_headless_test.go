@@ -50,7 +50,6 @@ func TestOptimizePageProminentEntriesHeadless(t *testing.T) {
 		t3Assert(t, s.selected == "optimize" && s.engine == eng.Name && s.model == mod.Name && s.sweepState().mode == sweepModeParams,
 			"overview Tune click failed: page=%q eng=%q mod=%q mode=%q", s.selected, s.engine, s.model, s.sweepState().mode)
 
-		// Services Params drawer exposes Strata Auto-Tune shortcut and closes drawer on click.
 		s.selected, s.uiWorkspace = "services", workspaceInference
 		s.openServiceParamsDrawerForModelEngine(mod, eng.Name)
 		ttDrawer := t3Render(t, func() { s.serviceParamsDrawer() }, 1200, 960)
@@ -62,7 +61,6 @@ func TestOptimizePageProminentEntriesHeadless(t *testing.T) {
 		t3Assert(t, s.selected == "optimize" && !s.serviceParams.open && s.engine == eng.Name && s.model == mod.Name,
 			"services drawer optimize click failed: page=%q drawerOpen=%v eng=%q mod=%q", s.selected, s.serviceParams.open, s.engine, s.model)
 
-		// Services Params drawer for Splash exposes Splash Auto-Tune shortcut and lands on Splash Auto-Tune (not Manual Sweep).
 		splashEng := core.EngineAsset{Name: "Splash · 1.9.1", Family: "splash", Backend: "metal", Path: "/engines/splash-1.9.1/splash"}
 		ggufMod := core.ModelAsset{Name: "Qwen3-8B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(5 << 30)), ContextLength: ptr(int64(32768)), Path: "/models/Qwen3-8B-Q4_K_M.gguf"}
 		sSplash := t3SweepState(splashEng, ggufMod)
@@ -80,7 +78,6 @@ func TestOptimizePageProminentEntriesHeadless(t *testing.T) {
 			"services drawer splash optimize click failed: page=%q open=%v eng=%q mod=%q manual=%v",
 			sSplash.selected, sSplash.serviceParams.open, sSplash.engine, sSplash.model, sSplash.strataTuneState().useManualSweep)
 
-		// Services Params drawer for llama-cpp, mlx-lm, and vllm exposes engine-aware Auto-Tune shortcut and resets useManualSweep.
 		for _, tc := range []struct {
 			eng  core.EngineAsset
 			mod  core.ModelAsset

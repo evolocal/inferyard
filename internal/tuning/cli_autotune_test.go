@@ -86,7 +86,6 @@ func TestCLITuneRegistryAndGoalRejection(t *testing.T) {
 func TestLlamaInspectPlanSanitizeAndThoroughRun(t *testing.T) {
 	const GiB = int64(1024 * 1024 * 1024)
 
-	// 1. InspectLlamaModelFacts follows symlinks across split GGUF parts.
 	tmp := t.TempDir()
 	blobs := filepath.Join(tmp, "blobs")
 	if err := os.MkdirAll(blobs, 0o755); err != nil {
@@ -126,7 +125,6 @@ func TestLlamaInspectPlanSanitizeAndThoroughRun(t *testing.T) {
 		}
 	}
 
-	// 2. PlanCLITune thorough + quick + room + CPU/low-RAM constraints.
 	gpuFacts := LlamaModelFacts{
 		ModelPath:      "/models/llama3-8b.gguf",
 		ModelName:      "Llama-3-8B",
@@ -173,7 +171,7 @@ func TestLlamaInspectPlanSanitizeAndThoroughRun(t *testing.T) {
 		Backend:        "cpu",
 		System:         "Linux",
 		NumCPU:         2,
-		TotalRAMBytes:  32 * GiB, // < 28 + 12 GiB
+		TotalRAMBytes:  32 * GiB,
 	}
 	cpuPlan, err := PlanCLITune(context.Background(), CLITuneRequest{
 		Family:        "llama-cpp",
@@ -213,7 +211,6 @@ func TestLlamaInspectPlanSanitizeAndThoroughRun(t *testing.T) {
 		t.Fatalf("roomPlan arms = %v", cliArmNames(roomPlan.Try))
 	}
 
-	// 3. SanitizeLlamaTuneOverlay accepts short/long flags and rejects forbidden flags/paths.
 	goodOv, err := SanitizeLlamaTuneOverlay(AutoTuneOverlay{
 		Source:      "llama_cpp_auto",
 		AnswerClass: "quality",
@@ -249,7 +246,6 @@ func TestLlamaInspectPlanSanitizeAndThoroughRun(t *testing.T) {
 		}
 	}
 
-	// 4. Thorough RunCLITune combines multi-flag kv_q8_0 + batch_2048 cleanly and runs ABBA.
 	var seenCalls []string
 	res, err := RunCLITune(context.Background(), CLITuneRequest{
 		Family:        "llama-cpp",
@@ -293,7 +289,6 @@ func TestLlamaInspectPlanSanitizeAndThoroughRun(t *testing.T) {
 		t.Fatalf("expected combination probe, calls=%v", seenCalls)
 	}
 
-	// 5. All-arms-failed and ABBA error propagation.
 	allFail, allErr := RunCLITune(context.Background(), CLITuneRequest{
 		Family:        "llama-cpp",
 		ModelPath:     gpuFacts.ModelPath,
@@ -333,7 +328,6 @@ func TestLlamaInspectPlanSanitizeAndThoroughRun(t *testing.T) {
 func TestMLXInspectPlanSanitize(t *testing.T) {
 	const GiB = int64(1024 * 1024 * 1024)
 
-	// 1. InspectMLXModelFacts follows symlinks and detects recurrent/hybrid state.
 	tmp := t.TempDir()
 	blobs := filepath.Join(tmp, "blobs")
 	mlxDir := filepath.Join(tmp, "Qwen3.5-Hybrid-4bit")
@@ -367,7 +361,6 @@ func TestMLXInspectPlanSanitize(t *testing.T) {
 		}
 	}
 
-	// 2. PlanCLITune dense model: thorough includes all 7 arms, quick defers g32 + delayed, context clamped to 32768.
 	dense := MLXModelFacts{
 		ModelPath:      "/models/Llama-3-8B-4bit",
 		ModelName:      "Llama-3-8B-4bit",
@@ -406,7 +399,6 @@ func TestMLXInspectPlanSanitize(t *testing.T) {
 		t.Fatalf("expected thorough-priority KV arms deferred in quick mode: skipped=%+v", quick.Skipped)
 	}
 
-	// 3. Recurrent/hybrid model skips all --kv-bits arms even with AllowLossy=true.
 	hybrid := dense
 	hybrid.HasRecurrentState = true
 	hybridPlan, err := PlanCLITune(context.Background(), CLITuneRequest{
@@ -425,7 +417,6 @@ func TestMLXInspectPlanSanitize(t *testing.T) {
 		t.Fatalf("hybrid kv_bits_8 skip = %q", got)
 	}
 
-	// 4. Room goal skips 2048/4096 prefill arms.
 	roomPlan, err := PlanCLITune(context.Background(), CLITuneRequest{
 		Family:        "mlx-lm",
 		ModelPath:     dense.ModelPath,
@@ -439,7 +430,6 @@ func TestMLXInspectPlanSanitize(t *testing.T) {
 		t.Fatalf("mlx roomPlan included high prefill step arms: %v", cliArmNames(roomPlan.Try))
 	}
 
-	// 5. SanitizeMLXTuneOverlay enforces strict 5-flag formal MLX whitelist.
 	if _, err := SanitizeMLXTuneOverlay(AutoTuneOverlay{
 		Source: "mlx_lm_auto",
 		Args:   map[string]any{"--kv-bits": "8", "--kv-group-size": "64", "--prefill-step-size": "2048"},
@@ -464,7 +454,6 @@ func TestMLXInspectPlanSanitize(t *testing.T) {
 func TestVLLMInspectPlanSanitize(t *testing.T) {
 	const GiB = int64(1024 * 1024 * 1024)
 
-	// 1. CUDA speed + AllowLossy: thorough has 6 arms, quick caps at 5 deferring gpu_mem_95.
 	cudaFacts := VLLMModelFacts{
 		ModelPath:      "/models/Qwen3-8B",
 		ModelName:      "Qwen3-8B",
@@ -505,7 +494,6 @@ func TestVLLMInspectPlanSanitize(t *testing.T) {
 		t.Fatalf("expected gpu_mem_95 deferred in quick mode: %+v", quick.Skipped)
 	}
 
-	// 2. Room goal: small model fits under 30% VRAM (5/24 = 20.8% < 27%), big model skips gpu_mem_30 (8/24 = 33% >= 27%).
 	roomSmall, err := PlanCLITune(context.Background(), CLITuneRequest{
 		Family:        "vllm",
 		ModelPath:     cudaFacts.ModelPath,
@@ -537,7 +525,6 @@ func TestVLLMInspectPlanSanitize(t *testing.T) {
 		t.Fatalf("roomBig gpu_mem_30 skip = %q", got)
 	}
 
-	// 3. Metal backend skips CUDA-only arms; CPU backend skips all GPU arms.
 	metalFacts := VLLMModelFacts{ModelPath: "/m", ModelName: "M", Backend: "metal", System: "Darwin"}
 	metalPlan, err := PlanCLITune(context.Background(), CLITuneRequest{
 		Family:        "vllm",
@@ -566,7 +553,6 @@ func TestVLLMInspectPlanSanitize(t *testing.T) {
 		t.Fatalf("cpuPlan should have 0 eligible arms, got %v err=%v", cliArmNames(cpuPlan.Try), err)
 	}
 
-	// 4. SanitizeVLLMTuneOverlay rejects forbidden flags and paths.
 	if _, err := SanitizeVLLMTuneOverlay(AutoTuneOverlay{
 		Source: "vllm_auto",
 		Args:   map[string]any{"--gpu-memory-utilization": "0.90", "--enable-chunked-prefill": true, "--kv-cache-dtype": "fp8"},
@@ -594,7 +580,6 @@ func TestVLLMInspectPlanSanitize(t *testing.T) {
 }
 
 func TestSendOpenAIProbeRequestSSEAndStrictMLXBody(t *testing.T) {
-	// 1. Strict formal MLX SSE body validation + reasoning/content + keepalive + trailing usage chunk.
 	var receivedBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -606,13 +591,11 @@ func TestSendOpenAIProbeRequestSSEAndStrictMLXBody(t *testing.T) {
 			flusher.Flush()
 		}
 		time.Sleep(15 * time.Millisecond)
-		// Empty role-only delta must not mark first token.
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n"))
 		if flusher != nil {
 			flusher.Flush()
 		}
 		time.Sleep(15 * time.Millisecond)
-		// First non-empty token (reasoning_content).
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think\"}}]}\n\n"))
 		if flusher != nil {
 			flusher.Flush()
@@ -640,7 +623,6 @@ func TestSendOpenAIProbeRequestSSEAndStrictMLXBody(t *testing.T) {
 	if decTokS <= 0 || pmtTokS <= 0 {
 		t.Fatalf("expected positive decode & prompt tok/s, got dec=%v pmt=%v", decTokS, pmtTokS)
 	}
-	// Verify EXACT 6-key formal MLX body (no seed, no cache_prompt).
 	if len(receivedBody) != 6 {
 		t.Fatalf("expected exact 6 keys in formal MLX body, got %+v", receivedBody)
 	}
@@ -651,7 +633,6 @@ func TestSendOpenAIProbeRequestSSEAndStrictMLXBody(t *testing.T) {
 		t.Fatalf("formal MLX body must NOT include cache_prompt: %+v", receivedBody)
 	}
 
-	// 2. SSE fallback when usage is omitted (counts non-empty chunks).
 	noUsageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"))
@@ -681,7 +662,6 @@ func TestDefaultProbesEndToEndFakeServers(t *testing.T) {
 		t.Skip("python3 not available for fake server tests")
 	}
 
-	// 1. Fake llama-server E2E: verifies /health, cache_prompt=false, alias flag dedup (--flash-attn -> -fa), timings parsing.
 	t.Run("llama-cpp", func(t *testing.T) {
 		tmp := t.TempDir()
 		modelPath := filepath.Join(tmp, "demo.gguf")
@@ -747,7 +727,6 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 		}
 	})
 
-	// 2. Fake formal mlx_server.py E2E: verifies materialized script path, context clamp 32768, /v1/models only, strict 6-key SSE body, exit-2 arm skip.
 	t.Run("mlx-lm", func(t *testing.T) {
 		tmp := t.TempDir()
 		modelDir := filepath.Join(tmp, "Demo-MLX")
@@ -809,7 +788,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 			WorkingDir:    tmp,
 			ModelPath:     modelDir,
 			ServedModel:   "demo-mlx",
-			ContextSize:   65536, // must clamp to 32768
+			ContextSize:   65536,
 			StateDir:      filepath.Join(tmp, "state"),
 			Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", BootTimeoutSeconds: 15},
 			FactsOverride: &facts,
@@ -822,7 +801,6 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 		}
 	})
 
-	// 3. Fake vLLM SSE server E2E: verifies VLLM_NO_USAGE_STATS=1, VLLM_HOST_IP=127.0.0.1, dedup --gpu-memory-utilization, SSE streaming.
 	t.Run("vllm", func(t *testing.T) {
 		tmp := t.TempDir()
 		modelDir := filepath.Join(tmp, "Demo-vLLM")
@@ -942,7 +920,6 @@ func TestSanitizeVLLMTuneOverlayMaxBatchedTokensAndCredentials(t *testing.T) {
 }
 
 func TestParseSSEProbeStreamRejectsTruncatedAndErrorStreams(t *testing.T) {
-	// 1. Truncated SSE stream (EOF before [DONE]) must be rejected.
 	truncSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"fast\"}}]}\n\n"))
@@ -959,7 +936,6 @@ func TestParseSSEProbeStreamRejectsTruncatedAndErrorStreams(t *testing.T) {
 		t.Fatalf("truncated SSE stream: got dec=%v pmt=%v err=%v, want [DONE] error", dec, pmt, err)
 	}
 
-	// 2. SSE stream containing an "error" chunk must be rejected even if [DONE] follows.
 	for _, tc := range []struct {
 		name    string
 		payload string
@@ -991,7 +967,6 @@ func TestParseSSEProbeStreamRejectsTruncatedAndErrorStreams(t *testing.T) {
 		})
 	}
 
-	// 3. Normal SSE stream ending with [DONE] accurately measures TTFT-derived promptTokS and decodeTokS.
 	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
@@ -1026,14 +1001,12 @@ func TestParseSSEProbeStreamRejectsTruncatedAndErrorStreams(t *testing.T) {
 		t.Fatalf("unexpected prompt tok/s for 50 tokens over ~25ms TTFT: %v", pmtTokS)
 	}
 
-	// 4. End-to-end RunCLITune must NOT accept a truncated or erroring SSE candidate as winner.
 	streamMode := ""
 	candSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
 		switch streamMode {
 		case "truncated":
-			// Emits 1 token immediately and closes without [DONE].
 			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n"))
 			if flusher != nil {
 				flusher.Flush()
@@ -1052,7 +1025,7 @@ func TestParseSSEProbeStreamRejectsTruncatedAndErrorStreams(t *testing.T) {
 			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"b\"}}]}\n\n"))
 			_, _ = w.Write([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":40,\"completion_tokens\":11}}\n\n"))
 			_, _ = w.Write([]byte("data: [DONE]\n\n"))
-		default: // baseline
+		default:
 			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n"))
 			if flusher != nil {
 				flusher.Flush()
@@ -1121,7 +1094,7 @@ func TestRunCLITuneThoroughBudgetExpiryDoesNotClaimConfirmed(t *testing.T) {
 			Mode:    "thorough",
 			Goal:    "speed",
 			Use:     "chat",
-			Minutes: 0.0005, // 30ms budget
+			Minutes: 0.0005,
 		},
 		ProbeFn: func(_ context.Context, _ CLITuneRequest, armName string, _ map[string]any, _ int) (CLITuneProbeResult, error) {
 			probeCalls++

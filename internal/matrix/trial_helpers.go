@@ -23,7 +23,6 @@ import (
 
 const dirtyRecoveryNote = "node_replaced_service_process"
 
-// MetricsFromReport projects the single Studio run of a one-bundle job; missing values stay nil.
 func MetricsFromReport(document map[string]any) map[string]any {
 	runs, ok := asSliceOfMaps(document["runs"])
 	if !ok || len(runs) != 1 {
@@ -69,7 +68,6 @@ func resolveEngineFamily(params map[string]any) string {
 	return strings.ToLower(strings.TrimSpace(asString(doc["family"])))
 }
 
-// UnsupportedTrialReason reports pre-execution unsupported engine/parameter combinations.
 func UnsupportedTrialReason(params map[string]any) string {
 	fam := resolveEngineFamily(params)
 	if args, ok := asStringSlice(params["extra_args"]); ok && len(args) > 0 {
@@ -88,8 +86,6 @@ func UnsupportedTrialReason(params map[string]any) string {
 	return ""
 }
 
-// RecoveryFields confirms recovery of a dirty host lock only when the previously recorded
-// server process (and any local_service workers) are confirmed gone.
 func RecoveryFields(statePath string, endpoint map[string]any, ticksFn func(int) (int64, error)) (string, string) {
 	if ticksFn == nil {
 		ticksFn = platforms.ProcessStartTicks
@@ -140,7 +136,6 @@ func verifyManifestPaths(runPaths []string) error {
 	return nil
 }
 
-// BuildVerifiedReport verifies raw run evidence manifests and builds the studio.json v3 doc in memory.
 func BuildVerifiedReport(ctx context.Context, runPaths []string) (map[string]any, error) {
 	if err := verifyManifestPaths(runPaths); err != nil {
 		return nil, err
@@ -148,7 +143,6 @@ func BuildVerifiedReport(ctx context.Context, runPaths []string) (map[string]any
 	return reporting.BuildStudioReportContext(ctx, runPaths)
 }
 
-// ExportVerifiedReport verifies raw run evidence manifests and writes <outDir>/studio.json.
 func ExportVerifiedReport(ctx context.Context, runPaths []string, outDir string) (string, error) {
 	if err := verifyManifestPaths(runPaths); err != nil {
 		return "", err
@@ -177,7 +171,10 @@ func resolveEndpointTarget(reusedEP *ServiceEndpoint) (int, *int, string, error)
 	}
 	idx := strings.LastIndexByte(reusedEP.URL, ':')
 	var port int
-	if idx < 0 || func() bool { _, err := fmt.Sscanf(strings.TrimSuffix(reusedEP.URL[idx+1:], "/"), "%d", &port); return err != nil || port < 1 || port > 65535 }() {
+	if idx < 0 || func() bool {
+		_, err := fmt.Sscanf(strings.TrimSuffix(reusedEP.URL[idx+1:], "/"), "%d", &port)
+		return err != nil || port < 1 || port > 65535
+	}() {
 		return 0, nil, "", errors.New("invalid_reused_service_endpoint")
 	}
 	p := reusedEP.ServerPID

@@ -140,8 +140,6 @@ func TestTSNetHelpersAndValidation(t *testing.T) {
 	if h := DefaultHubTSNetHostname(fp); !strings.HasPrefix(h, "inferyard-hub") || !strings.Contains(h, "a1a1a1") || len(h) > tsnetMaxHostnameLen {
 		t.Fatalf("DefaultHubTSNetHostname = %q", h)
 	}
-	// Long runner hostnames (e.g. macOS CI VMs) must truncate the host segment
-	// rather than dropping the CA fingerprint disambiguation suffix.
 	for _, tc := range []struct {
 		name    string
 		rawHost string
@@ -188,9 +186,9 @@ func TestTSNetHelpersAndValidation(t *testing.T) {
 
 func TestHubTSNetLifecyclePairingCertSANAndLogout(t *testing.T) {
 	var (
-		mu       sync.Mutex
-		created  []*mockTSNetBackend
-		factory  = func(opts TSNetBackendOptions) (TSNetBackend, error) {
+		mu      sync.Mutex
+		created []*mockTSNetBackend
+		factory = func(opts TSNetBackendOptions) (TSNetBackend, error) {
 			b := &mockTSNetBackend{opts: opts}
 			mu.Lock()
 			created = append(created, b)
@@ -244,8 +242,6 @@ func TestHubTSNetLifecyclePairingCertSANAndLogout(t *testing.T) {
 	}
 	waitTSNetEvent(TSNetStateStarting)
 
-	// Start a pairing session BEFORE tsnet connects to verify ActivePairingSession
-	// later populates TSNetCommand on the same code without rotating it (R1-B1).
 	preSess, err := h.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
 	if err != nil || preSess.TSNetCommand != "" {
 		t.Fatalf("pre-connect StartPairingSession: sess=%+v err=%v", preSess, err)
@@ -262,7 +258,6 @@ func TestHubTSNetLifecyclePairingCertSANAndLogout(t *testing.T) {
 		t.Fatalf("backend ControlURL = %q, want normalized https://hs.example.com", backend.opts.ControlURL)
 	}
 
-	// Idempotent reconfigure must not spawn a second backend.
 	if err := ctrl.ConfigureTSNet(TSNetConfig{Enabled: true, ControlURL: "https://hs.example.com"}); err != nil {
 		t.Fatalf("idempotent ConfigureTSNet: %v", err)
 	}
@@ -300,7 +295,6 @@ func TestHubTSNetLifecyclePairingCertSANAndLogout(t *testing.T) {
 		t.Fatalf("ActivePairingSession did not dynamically populate TSNetCommand on original code: ok=%v sess=%+v", ok, liveSess)
 	}
 
-	// Verify server certificate carries HubID SAN + tsnet IPv4 + tsnet DNSName.
 	rawHub := h.(*hub)
 	cert, err := rawHub.currentServerCertificate()
 	if err != nil {
@@ -329,7 +323,6 @@ func TestHubTSNetLifecyclePairingCertSANAndLogout(t *testing.T) {
 		t.Fatalf("server cert SANs missing expected entries: dns=%v ips=%v wantSNI=%q", leaf.DNSNames, leaf.IPAddresses, wantSNI)
 	}
 
-	// Pairing session must include TSNetAddrs and TSNetCommand with --tsnet and --tsnet-control-url.
 	sess, err := h.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
 	if err != nil {
 		t.Fatalf("StartPairingSession: %v", err)
@@ -346,7 +339,6 @@ func TestHubTSNetLifecyclePairingCertSANAndLogout(t *testing.T) {
 		}
 	}
 
-	// Logout must stop backend, close listener, and emit disabled status.
 	if err := ctrl.LogoutTSNet(context.Background()); err != nil {
 		t.Fatalf("LogoutTSNet: %v", err)
 	}

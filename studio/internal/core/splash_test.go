@@ -46,14 +46,12 @@ func TestSplashCatalogEntryAndHardwareGating(t *testing.T) {
 		t.Fatalf("unexpected Splash build spec: %+v", b)
 	}
 
-	// Verified feed mapping includes splash track.
 	rem := verifiedCatalogToRemoteReleases(enginecatalog.Embedded(), "darwin/arm64", "", time.Now().UTC())
 	spRem, ok := rem["splash"]
 	if !ok || spRem.Family != "splash" || spRem.Version != splashRel.Version || len(spRem.Assets) == 0 {
 		t.Fatalf("unexpected verifiedCatalogToRemoteReleases splash entry: %+v ok=%v (want version %q)", spRem, ok, splashRel.Version)
 	}
 
-	// Hardware gating: Apple M2 rejected even on macOS 26.4.
 	restoreM2 := SetTestHostDarwinHardware(func() (string, string) { return "26.4", "Apple M2 Max" })
 	defer restoreM2()
 	entryM2, _ := CatalogEntryByID("engine-splash-macos-arm64")
@@ -61,7 +59,6 @@ func TestSplashCatalogEntryAndHardwareGating(t *testing.T) {
 		t.Fatalf("expected Splash rejected on Apple M2, got downloadable=%v reason=%q", entryM2.Downloadable(), entryM2.Reason)
 	}
 
-	// Hardware gating: macOS 15.4 rejected even on Apple M4.
 	restoreOS := SetTestHostDarwinHardware(func() (string, string) { return "15.4", "Apple M4 Pro" })
 	defer restoreOS()
 	entryOldOS, _ := CatalogEntryByID("engine-splash-macos-arm64")
@@ -93,7 +90,6 @@ func TestSplashCompatibilityAndSnapshotHardwareGating(t *testing.T) {
 		t.Fatalf("expected Splash ranked for GGUF on compatible M3 host, got %+v", ranked)
 	}
 
-	// Snapshot-based gating works independently of local host hardware.
 	m2Snap := json.RawMessage(`{"hardware":{"platform":"Darwin","os_version":"26.4","cpu_model":"Apple M2 Pro"}}`)
 	m3Snap := json.RawMessage(`{"hardware":{"platform":"Darwin","os_version":"26.4","cpu_model":"Apple M3 Max"}}`)
 	oldMacSnap := json.RawMessage(`{"hardware":{"platform":"Darwin","os_version":"15.4","cpu_model":"Apple M4 Max"}}`)
@@ -107,7 +103,6 @@ func TestSplashCompatibilityAndSnapshotHardwareGating(t *testing.T) {
 		t.Fatal("expected M3 + macOS 26.4 snapshot accepted for Splash MLX directory")
 	}
 
-	// Local M2 host rejects Splash in CompatibleStandaloneEngine and RankedModelEngines.
 	restoreM2 := SetTestHostDarwinHardware(func() (string, string) { return "26.4", "Apple M2" })
 	defer restoreM2()
 	if CompatibleStandaloneEngine(ggufModel, splashEng) || CompatibleStandaloneEngine(mlxDir, splashEng) {
@@ -123,7 +118,6 @@ func TestSplashVersionExtractionUpdateEvalAndDiscovery(t *testing.T) {
 	ws := initTestWorkspace(t)
 	s := newTestService(t, ws)
 
-	// 1. Bare binary discovery skips internal engine/splash payload and sets family=splash.
 	splashDir := filepath.Join(ws, "engines", "splash-1.9.1")
 	rootBin := filepath.Join(splashDir, "splash")
 	nestedBin := filepath.Join(splashDir, "engine", "splash")
@@ -140,7 +134,6 @@ func TestSplashVersionExtractionUpdateEvalAndDiscovery(t *testing.T) {
 		t.Fatalf("unexpected discovered Splash entry: %+v", scanned[0])
 	}
 
-	// 2. extractInstalledVersion reads release.json (no probe) and probes `splash --version` ("Splash 1.9.1").
 	if got := s.extractInstalledVersion(t.Context(), scanned[0], "splash", false); got != "1.9.1" {
 		t.Fatalf("extractInstalledVersion(release.json) = %q, want 1.9.1", got)
 	}
@@ -154,7 +147,6 @@ func TestSplashVersionExtractionUpdateEvalAndDiscovery(t *testing.T) {
 		}
 	}
 
-	// 3. managedBinaryReceipt infers family=splash from incoai/splash URL.
 	_, splashRel, ok := enginecatalog.Embedded().Track("splash")
 	if !ok || splashRel.Version == "" || len(splashRel.Builds) == 0 || len(splashRel.Builds[0].Artifacts) == 0 {
 		t.Fatalf("expected embedded verified splash artifact, got ok=%v rel=%+v", ok, splashRel)
@@ -165,7 +157,6 @@ func TestSplashVersionExtractionUpdateEvalAndDiscovery(t *testing.T) {
 		t.Fatalf("unexpected managedBinaryReceipt for Splash: %+v (want version %q)", rec, splashRel.Version)
 	}
 
-	// 4. evaluateEngineUpdates returns EngineUpdateActionDownload for managed Splash and brew upgrade hint for Homebrew Splash.
 	const testSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	eval := evaluateEngineUpdates(engineUpdateEvalInput{
 		platform: "darwin/arm64",
@@ -227,7 +218,6 @@ func TestSplashRunParamsKVFactorAndSweep(t *testing.T) {
 		}
 	}
 
-	// Alternate valid Splash 1.9.1 values parse into drawer fields cleanly.
 	pAlt := ParseDrawerRunParams("splash", StandaloneStartRequest{
 		ExtraArgs: []string{
 			"--kv-format", "nvfp4",
@@ -248,7 +238,6 @@ func TestSplashRunParamsKVFactorAndSweep(t *testing.T) {
 		t.Fatalf("expected q4_gs32_zpf16 parsed into SplashKVFormat, got %+v", pMuse)
 	}
 
-	// Legacy invalid values are NOT accepted into Splash drawer fields.
 	pBad := ParseDrawerRunParams("splash", StandaloneStartRequest{
 		ExtraArgs: []string{"--kv-format", "q8_0", "--state-format", "f32", "--activations", "fp16", "--verify-rows", "16", "--max-memory", "32g"},
 	})
@@ -256,7 +245,6 @@ func TestSplashRunParamsKVFactorAndSweep(t *testing.T) {
 		t.Fatalf("expected invalid Splash CLI values left out of drawer fields, got %+v", pBad)
 	}
 
-	// Tier presets use real Splash 1.9.1 CLI values and round-trip through InferRunParamsTier.
 	memTier := RunParams{}.WithTier("splash", RunParamsTierMemory)
 	if memTier.SplashKVFormat != "int8" || memTier.SplashStateFormat != "bf16" || memTier.SplashMaxConc != "1" || InferRunParamsTier("splash", memTier) != RunParamsTierMemory {
 		t.Fatalf("unexpected splash memory tier: %+v", memTier)
@@ -266,7 +254,6 @@ func TestSplashRunParamsKVFactorAndSweep(t *testing.T) {
 		t.Fatalf("unexpected splash throughput tier: %+v", tpTier)
 	}
 
-	// Splash defaults to int8 KV format when --kv-format is omitted.
 	if got := ExtraArgsKVFactor("splash", nil); got != 0.55 {
 		t.Fatalf("ExtraArgsKVFactor(splash, nil) = %v, want 0.55", got)
 	}
@@ -283,7 +270,6 @@ func TestSplashRunParamsKVFactorAndSweep(t *testing.T) {
 		t.Fatalf("ExtraArgsKVFactor(bf16) = %v, want 1.0", got)
 	}
 
-	// Sweep validator matches real Splash 1.9.1 enums and concurrency cap [1, 64].
 	for _, tc := range []struct {
 		field RunParamField
 		val   string

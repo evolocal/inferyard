@@ -16,7 +16,6 @@ import (
 
 const localBindingDefinition = "local-engine-binding.v1"
 
-// BindVerifyOptions provides optional platform/test hooks for VerifyBoundService.
 type BindVerifyOptions struct {
 	PlatformSystem     string
 	InspectLiveProcess func(pid int) (platforms.LiveProcessSnapshot, error)
@@ -25,7 +24,6 @@ type BindVerifyOptions struct {
 	MaterializedMLX    *embedded.MLXMaterialized
 }
 
-// VerifyBoundLocalService reads binding_path and local assets from cfg and verifies the live service.
 func VerifyBoundLocalService(ctx context.Context, cfg map[string]any, boundFiles []config.FileIdentity) (map[string]any, error) {
 	ep, _ := asMap(cfg["endpoint"])
 	bindingDoc, _, err := config.ReadBoundJSON(ctx, stringVal(ep["binding_path"]), stringVal(ep["binding_sha256"]))
@@ -42,8 +40,6 @@ func VerifyBoundLocalService(ctx context.Context, cfg map[string]any, boundFiles
 	return VerifyBoundService(ctx, cfg, runtimeDoc, bindingDoc, boundFiles, BindVerifyOptions{})
 }
 
-// VerifyBoundService is the single authoritative implementation verifying a local-engine-binding.v1
-// against the live local process, startup args, TCP listener ownership, model identity, and worker tree.
 func VerifyBoundService(
 	ctx context.Context,
 	cfg, runtimeDoc, bindingDoc map[string]any,

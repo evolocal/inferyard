@@ -11,7 +11,6 @@ import (
 	"sync"
 )
 
-// DefaultMaxFileBytes is the default per-file rotation cap (10 MiB).
 const DefaultMaxFileBytes int64 = 10 << 20
 
 type rotatingFileWriter struct {
@@ -188,8 +187,6 @@ func (w *rotatingFileWriter) Close() error {
 	return err
 }
 
-// fanoutWriter writes to all configured sinks so an unattached/closed stderr
-// never prevents durable writes to the rotating log file.
 type fanoutWriter struct {
 	mu      sync.Mutex
 	writers []io.Writer

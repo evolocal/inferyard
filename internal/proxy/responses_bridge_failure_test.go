@@ -113,7 +113,6 @@ func TestResponsesSSEBridgeTruncatedEOFAndLegitimateTerminals(t *testing.T) {
 				t.Fatalf("expected truncated stream not saved in responseHistory, got %d entries", histLen)
 			}
 
-			// Gateway bridge must also emit response.failed and skip responseHistory.
 			bridge := NewResponsesGatewayBridge(upstream.Client().Transport)
 			reqBody := []byte(`{"model":"demo","input":"hello","stream":true}`)
 			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(reqBody))
@@ -424,7 +423,6 @@ func TestResponsesNonStreamingBridgeRejectsErrorsAndMalformed200(t *testing.T) {
 				t.Fatalf("expected failed non-streaming response not saved to responseHistory, got %d", histLen)
 			}
 
-			// Gateway bridge must also return HTTP 502 with error JSON and skip responseHistory.
 			bridge := NewResponsesGatewayBridge(upstream.Client().Transport)
 			reqBody := []byte(`{"model":"demo","input":"hello","stream":false}`)
 			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(reqBody))

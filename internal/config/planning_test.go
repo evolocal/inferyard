@@ -36,10 +36,10 @@ func TestCompilePlanWriteAndReadFrozenPlan(t *testing.T) {
 		"budget":              map[string]any{"max_requests": int64(100), "max_wall_seconds": int64(50000), "min_disk_bytes": int64(1024), "min_available_memory_bytes": int64(1024)},
 		"workloads": []any{map[string]any{
 			"workload_id": "wl-main", "purpose": "quality",
-			"config":                  map[string]any{"path": "config.toml", "sha256": evidence.SHA256Bytes([]byte(cfgText))},
-			"bundle":                  map[string]any{"path": "bundle.json", "sha256": evidence.SHA256Bytes(bndRaw)},
-			"protocol":                map[string]any{"kind": "fixed", "case_ids": stringSliceToAny(caseIDs)},
-			"repeats":                 int64(2), "timeout_seconds": int64(180), "overhead_budget_seconds": int64(10),
+			"config":   map[string]any{"path": "config.toml", "sha256": evidence.SHA256Bytes([]byte(cfgText))},
+			"bundle":   map[string]any{"path": "bundle.json", "sha256": evidence.SHA256Bytes(bndRaw)},
+			"protocol": map[string]any{"kind": "fixed", "case_ids": stringSliceToAny(caseIDs)},
+			"repeats":  int64(2), "timeout_seconds": int64(180), "overhead_budget_seconds": int64(10),
 			"input_target_tokens": nil, "output_budget_tokens": int64(512),
 		}},
 	}
@@ -64,12 +64,11 @@ func TestCompilePlanWriteAndReadFrozenPlan(t *testing.T) {
 	if err != nil || frozen.Plan["plan_sha256"] != written["plan_sha256"] || len(frozen.Workloads) != 1 {
 		t.Fatalf("ReadFrozenPlan failed: err=%v", err)
 	}
-	// Hash verification and version-conflict check precede UnsupportedFormatError.
 	tmp := t.TempDir()
 	for _, tc := range []struct {
-		name, wantCode string
+		name, wantCode  string
 		planVer, expVer int64
-		corruptHash    bool
+		corruptHash     bool
 		wantUnsupported bool
 	}{
 		{"bad hash beats old version", "plan_content_hash_mismatch", 2, 2, true, false},

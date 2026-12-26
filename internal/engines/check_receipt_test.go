@@ -50,7 +50,6 @@ func TestCheckLegacyWindowsRuntimeReceipt(t *testing.T) {
 		}
 		_ = os.Remove(symReceipt)
 
-		// Symlinked root dir rejected; symlink/.. traversing to real rtRoot succeeds.
 		symRoot := filepath.Join(tmp, "sym-root")
 		_ = os.Symlink(rtRoot, symRoot)
 		rSymRoot, _ := checkLegacyWithEnv(ctx, CheckOptions{RuntimeReceiptPath: filepath.Join(symRoot, "runtime-receipt.json")}, baseEnv)

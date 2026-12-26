@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	defaultMinHeavyVRAMMiB       = int64(7680) // 7.5 GiB avoids false low-VRAM trips on nominal 8 GiB cards
+	defaultMinHeavyVRAMMiB       = int64(7680)
 	defaultWindowsIsolatedPrefix = `%TEMP%\inferyard-e2e\`
 	bytesPerMiB                  = int64(1024 * 1024)
 	remoteE2EModelURL            = "https://modelscope.cn/EvoLocal/inferyard-tiny-qwen3-GGUF/blob/41f8005b404b6f630cf8b905bd9eee800aff0dbf/inferyard-tiny-qwen3-q4km.gguf"

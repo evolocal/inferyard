@@ -199,7 +199,6 @@ func serviceAndNodeTools() []Tool {
 				return svc.TestServiceEndpoint(ctx, a.BaseURL, a.Model), nil
 			}),
 
-		// --- Presets & Exit Notices ---
 		toolDef("service_exit_notice_dismiss", "Dismiss an unexpected-exit service notice on this machine or a remote node.", annW("Dismiss Exit Notice", true, false),
 			func(_ context.Context, svc *core.Service, a struct {
 				NodeID   string `json:"node_id"`
@@ -240,7 +239,6 @@ func serviceAndNodeTools() []Tool {
 				return goOk(svc.DeleteNodeServicePreset(id, a.Model, a.Engine, a.PresetName), M{"deleted": true, "node_id": id, "model": a.Model, "engine": a.Engine, "preset_name": a.PresetName})
 			}),
 
-		// --- Remote Nodes & Tunnels ---
 		toolDef("nodes_list", "List all paired remote nodes with live status, services, jobs, downloads, and tunnels, or inspect one node by node_id.", annRO("List Remote Nodes", false),
 			func(_ context.Context, svc *core.Service, a struct {
 				NodeID string `json:"node_id" desc:"Optional remote node ID to fetch a single NodeSnapshot."`

@@ -13,11 +13,8 @@ import (
 	"time"
 )
 
-// LedgerDefinition identifies the schema version for tuning-ledger.jsonl rows.
 const LedgerDefinition = "tuning-ledger.v1"
 
-// LedgerEntry records one cross-round tuning trial outcome in tuning-ledger.jsonl.
-// Absent numeric measurements stay nil rather than defaulting to zero.
 type LedgerEntry struct {
 	Definition         string       `json:"definition"`
 	RecordedAt         string       `json:"recorded_at"`
@@ -46,8 +43,6 @@ type LedgerEntry struct {
 	VerdictReasons     []string     `json:"verdict_reasons,omitempty"`
 }
 
-// AppendLedger appends entries as single-line JSON records to path, filling
-// default Definition and UTC RFC3339 RecordedAt and creating parent directories.
 func AppendLedger(path string, entries []LedgerEntry) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("tuning ledger path is empty")
@@ -105,8 +100,6 @@ func AppendLedger(path string, entries []LedgerEntry) error {
 	return nil
 }
 
-// ReadLedger reads all non-empty lines from a tuning-ledger.jsonl file and
-// validates that every entry carries LedgerDefinition.
 func ReadLedger(path string) ([]LedgerEntry, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("tuning ledger path is empty")

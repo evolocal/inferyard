@@ -64,7 +64,6 @@ func TestWriteAndReadStudioReportSchemaAndNulls(t *testing.T) {
 	}
 	validateStudioSchema(t, raw)
 
-	// ReadStudioReport via dir, file, pinned fixture, and symlink rejection.
 	fromDir, err := ReadStudioReport(outDir)
 	if err != nil {
 		t.Fatalf("ReadStudioReport(dir): %v", err)
@@ -87,7 +86,6 @@ func TestWriteAndReadStudioReportSchemaAndNulls(t *testing.T) {
 		t.Fatalf("ReadStudioReport(pinned) err=%v kind=%v", err, doc["kind"])
 	}
 
-	// Typed conversion + null preservation on missing measurements (never backfill 0).
 	typed, err := StudioReportFromMap(res.Document)
 	if err != nil || len(typed.Runs) != 2 || typed.Runs[0].Dashboard.SampledPeakRSSBytes == nil {
 		t.Fatalf("StudioReportFromMap err=%v typed=%+v", err, typed)
@@ -104,7 +102,6 @@ func TestWriteAndReadStudioReportSchemaAndNulls(t *testing.T) {
 }
 
 func TestMemoryPeaksDashboardViewAndModelTitle(t *testing.T) {
-	// Missing samples -> nil values (never 0) with explicit reason.
 	dash := DashboardView(map[string]any{}, nil, nil)
 	if dash["sampled_peak_rss_bytes"] != nil || dash["sampled_peak_gpu_memory_bytes"] != nil ||
 		dash["sampled_peak_rss_reason"] != "resource_samples_missing" {
@@ -115,7 +112,6 @@ func TestMemoryPeaksDashboardViewAndModelTitle(t *testing.T) {
 		t.Fatalf("empty latency must preserve nulls: %#v", lat)
 	}
 
-	// Single-source RSS + GPU memory peaks + clock mismatch / multi-source null behavior.
 	samples := []map[string]any{
 		{"metric_name": "service_rss", "phase": "formal", "clock_id": "c1", "source": "proc", "value": int64(1024)},
 		{"metric_name": "service_rss", "phase": "formal", "clock_id": "c1", "source": "proc", "value": int64(2048)},
@@ -126,13 +122,11 @@ func TestMemoryPeaksDashboardViewAndModelTitle(t *testing.T) {
 	if rss == nil || *rss != 2048 || gpu == nil || *gpu != 4096 {
 		t.Fatalf("MemoryPeaks = (%v, %v), want (2048, 4096)", rss, gpu)
 	}
-	// Multi-source GPU yields nil with reason "multiple_sources".
 	samples = append(samples, map[string]any{"metric_name": "service_gpu_memory", "phase": "formal", "clock_id": "c1", "source": "other", "value": int64(8192)})
 	d2 := DashboardView(map[string]any{}, nil, samples)
 	if d2["sampled_peak_gpu_memory_bytes"] != nil || d2["sampled_peak_gpu_memory_reason"] != "multiple_sources" || d2["sampled_peak_rss_bytes"] != float64(2048) {
 		t.Fatalf("unexpected multi-source dashboard: %#v", d2)
 	}
-	// Generic model title derives readable name from local_path.
 	if got := modelTitle(map[string]any{"display_name": "local", "local_path": "/m/Qwen3-8B-Q4_K_M.gguf", "packing": "Q4_K_M"}); got == nil || *got != "Qwen3 8B" {
 		t.Fatalf("modelTitle = %v, want Qwen3 8B", got)
 	}
@@ -161,7 +155,6 @@ func TestStudioReportFromStoreParityZeroDiskAndFallback(t *testing.T) {
 		t.Fatalf("BackfillTrialToStore: %v", err)
 	}
 
-	// Delete disk evidence to prove BuildStudioReportFromStore serves 100% from SQLite.
 	if err := os.RemoveAll(runCopy); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +171,6 @@ func TestStudioReportFromStoreParityZeroDiskAndFallback(t *testing.T) {
 		t.Fatalf("disk vs store dashboard mismatch:\ndisk:  %#v\nstore: %#v", asMapSlice(diskDoc["runs"])[0]["dashboard"], asMapSlice(storeDoc["runs"])[0]["dashboard"])
 	}
 
-	// Nil DB returns ErrStoreRunIncomplete from BuildStudioReportFromStore, and WriteStudioReportWithStoreContext falls back to disk.
 	if _, _, err := BuildStudioReportFromStore(ctx, nil, []string{runCopy}); !errors.Is(err, ErrStoreRunIncomplete) {
 		t.Fatalf("expected ErrStoreRunIncomplete, got %v", err)
 	}
@@ -191,7 +183,6 @@ func TestStudioReportFromStoreParityZeroDiskAndFallback(t *testing.T) {
 }
 
 func TestDashboardViewFloat64FallbackMissingCountsAndCustomCategories(t *testing.T) {
-	// 1. parseStrictJSONMap fallback on duplicate-key JSON preserves integers via UseNumber().
 	dupJSON := `{
 		"dup": 1, "dup": 2,
 		"quality": {"Q01": {"math": {"rate": {"value": 0.9, "numerator": 9, "denominator": 10, "excluded": 1}}}}
@@ -209,7 +200,6 @@ func TestDashboardViewFloat64FallbackMissingCountsAndCustomCategories(t *testing
 		t.Fatal("parseStrictJSONMap must reject trailing tokens")
 	}
 
-	// 2. DashboardView with standard json.Unmarshal map (float64 numbers) must not silently zero counts.
 	var stdMap map[string]any
 	if err := json.Unmarshal([]byte(`{"quality":{"Q01":{"math":{"rate":{"value":1.0,"numerator":10,"denominator":10,"excluded":0}}}}}`), &stdMap); err != nil {
 		t.Fatal(err)
@@ -220,7 +210,6 @@ func TestDashboardViewFloat64FallbackMissingCountsAndCustomCategories(t *testing
 		t.Fatalf("DashboardView(std json.Unmarshal) = %#v, want complete=true 10/10", qual)
 	}
 
-	// 3. Missing or unparseable required integer fields must not emit &0 with complete=true.
 	badCountsMap := map[string]any{
 		"quality": map[string]any{
 			"Q01": map[string]any{
@@ -241,7 +230,6 @@ func TestDashboardViewFloat64FallbackMissingCountsAndCustomCategories(t *testing
 		t.Fatalf("unparseable counts must remain nil, got %+v", dashBad.Categories)
 	}
 
-	// 4. Additional non-hardcoded categories are included in deterministic sorted order after canonical ones.
 	customMap := map[string]any{
 		"quality": map[string]any{
 			"Q01": map[string]any{

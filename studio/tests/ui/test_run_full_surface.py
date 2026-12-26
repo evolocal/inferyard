@@ -221,7 +221,6 @@ class TestFullSurfaceUI(unittest.TestCase):
             for key in run_full_surface.REQUIRED_RECEIPTS:
                 self.assertGreaterEqual(manifest["stub_receipts"][key], 1, key)
 
-            # Omitted --app builds local Studio.app with production release tags.
             rc_loc, launch_loc = invoke(["--out-dir", str(root / "oloc")])
             self.assertEqual(rc_loc, 0)
             go_cmds = [c.args[0] for c in launch_loc.call_args_list if c.args and c.args[0] and c.args[0][0] == "go"]

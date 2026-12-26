@@ -452,7 +452,6 @@ func (r *chatStreamRunner) acceptText(channel string, raw any, ts int64, streami
 	if streaming && text != "" && r.cfg.state.HasFinishReason {
 		return r.protoErr("content_after_finish", "lab_generation_finish_reason")
 	}
-	// Prism triggers TTFT/blocks on any non-empty string; Lab/Local require non-whitespace.
 	triggersTTFT := text != "" && (r.isPrism() || strings.TrimSpace(text) != "")
 	if triggersTTFT {
 		if r.cfg.captureArrivals && r.cfg.state.BlockIntervals != nil {
@@ -728,7 +727,6 @@ func isTruthy(v any) bool {
 	}
 }
 
-// ExtractOMLXTimings synthesizes a canonical timings dict from oMLX usage fields.
 func ExtractOMLXTimings(usage map[string]any) map[string]any {
 	if usage == nil {
 		return nil

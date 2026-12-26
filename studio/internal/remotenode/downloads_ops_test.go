@@ -18,7 +18,6 @@ import (
 )
 
 func TestDownloadValidationConflictsAndCancel(t *testing.T) {
-	// 1. validateHFEndpoint
 	for _, ok := range []any{nil, "https://hf-mirror.com", "https://mirror.example:8443/prefix"} {
 		if err := validateHFEndpoint(ok); err != nil {
 			t.Fatalf("expected valid hf_endpoint %v, got %+v", ok, err)
@@ -30,7 +29,6 @@ func TestDownloadValidationConflictsAndCancel(t *testing.T) {
 		}
 	}
 
-	// 2. validateSafeOutputNameForOS (Unix + Windows reserved names)
 	for _, bad := range []string{"", ".", "..", "a/b", `a\b`, "a:b", " leading"} {
 		if err := validateSafeOutputNameForOS(bad, "linux"); err == nil {
 			t.Fatalf("expected invalid output name for %q", bad)
@@ -42,7 +40,6 @@ func TestDownloadValidationConflictsAndCancel(t *testing.T) {
 		}
 	}
 
-	// 3. planDownloadTask: model, binary engine, managed_venv + upgrade guards
 	stateDir := t.TempDir()
 	dbRef := &agentDBRef{stateDir: stateDir}
 	defer dbRef.Close()
@@ -54,7 +51,6 @@ func TestDownloadValidationConflictsAndCancel(t *testing.T) {
 	}
 	defer dm.Close()
 
-	// Model download with custom HF mirror
 	rec, plan, rpcErr := dm.planDownloadTask(map[string]any{
 		"kind": "model", "title": "Qwen", "source": "huggingface",
 		"source_url":  "https://hf-mirror.com/org/repo/blob/main/qwen-q4.gguf",
@@ -63,14 +59,12 @@ func TestDownloadValidationConflictsAndCancel(t *testing.T) {
 	if rpcErr != nil || rec.Kind != "model" || filepath.Base(plan.destination) != "qwen-q4" {
 		t.Fatalf("plan model failed: rec=%+v plan=%+v err=%+v", rec, plan, rpcErr)
 	}
-	// Model rejects upgrade/replace_path
 	if _, _, err := dm.planDownloadTask(map[string]any{
 		"kind": "model", "title": "Qwen", "source": "huggingface",
 		"source_url": "https://huggingface.co/org/repo/blob/main/a.gguf", "upgrade": true,
 	}); err == nil {
 		t.Fatalf("expected model upgrade=true to be rejected")
 	}
-	// Managed venv rejects CLI flag injection in packages
 	if _, _, err := dm.planDownloadTask(map[string]any{
 		"kind": "engine", "title": "mlx", "install_mode": "managed_venv",
 		"family": "mlx-lm", "release_id": "v1", "packages": []any{"--index-url=https://evil"},
@@ -78,7 +72,6 @@ func TestDownloadValidationConflictsAndCancel(t *testing.T) {
 		t.Fatalf("expected flag-like package to be rejected")
 	}
 
-	// Managed venv upgrade validates installation.json + venv python + idle guards
 	ws, _ := loadWorkspaces(dbRef, stateDir)
 	engDir := filepath.Join(ws, "engines", "mlx-lm-v1")
 	venvPy := filepath.Join(engDir, "venv", "bin", "python3")
@@ -103,7 +96,6 @@ func TestDownloadValidationConflictsAndCancel(t *testing.T) {
 		t.Fatalf("managed_venv upgrade plan failed: plan=%+v err=%+v", upgPlan, rpcErr)
 	}
 
-	// 4. Start + Cancel against a slow local HTTP server under -race
 	startedReq := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -130,7 +122,6 @@ func TestDownloadValidationConflictsAndCancel(t *testing.T) {
 			evMu.Unlock()
 		}
 	}
-	// Use a binary engine download targeting srv.URL (PrepareEngine will fail or cancel cleanly).
 	dlRec, rpcErr := dm.Start(map[string]any{
 		"task_id": "dl-1", "kind": "engine", "title": "llama", "source": "github",
 		"source_url": srv.URL + "/llama.zip", "family": "llama-cpp", "release_id": "b1",
@@ -138,7 +129,6 @@ func TestDownloadValidationConflictsAndCancel(t *testing.T) {
 	if rpcErr != nil || dlRec.TaskID != "dl-1" {
 		t.Fatalf("DownloadManager.Start: %+v err=%+v", dlRec, rpcErr)
 	}
-	// Duplicate task_id rejected with conflict
 	if _, err := dm.Start(map[string]any{
 		"task_id": "dl-1", "kind": "engine", "title": "llama", "source": "github",
 		"source_url": srv.URL + "/llama.zip", "family": "llama-cpp", "release_id": "b2",
@@ -170,13 +160,11 @@ func TestWorkspaceCleanAssetDeleteAndReportExport(t *testing.T) {
 	_ = os.MkdirAll(modelsDir, 0o755)
 	_ = os.MkdirAll(enginesDir, 0o755)
 
-	// 1. node.asset_delete: rejects outside roots, traversal, symlink, sealed evidence; deletes managed model & managed venv with site-packages manifest.json.
 	outsideFile := filepath.Join(t.TempDir(), "outside.gguf")
 	_ = os.WriteFile(outsideFile, []byte("x"), 0o644)
 	if _, rpcErr := agent.handleAssetOrWorkspaceClean(json.RawMessage(`{"target":`+mustJSON(outsideFile)+`}`), true); rpcErr == nil || rpcErr.Message != "asset_delete_outside_allowed_roots" {
 		t.Fatalf("expected outside_allowed_roots, got %+v", rpcErr)
 	}
-	// Protected evidence marker refused in model directory
 	evModel := filepath.Join(modelsDir, "sealed-model")
 	_ = os.MkdirAll(evModel, 0o755)
 	_ = os.WriteFile(filepath.Join(evModel, "manifest.json"), []byte(`{}`), 0o644)
@@ -185,7 +173,6 @@ func TestWorkspaceCleanAssetDeleteAndReportExport(t *testing.T) {
 	}
 	_ = os.RemoveAll(evModel)
 
-	// Symlink refused
 	if runtime.GOOS != "windows" {
 		symModel := filepath.Join(modelsDir, "sym-model")
 		_ = os.Symlink(outsideFile, symModel)
@@ -195,7 +182,6 @@ func TestWorkspaceCleanAssetDeleteAndReportExport(t *testing.T) {
 		_ = os.Remove(symModel)
 	}
 
-	// Managed venv engine containing site-packages/pkg/manifest.json deletes cleanly
 	venvEng := filepath.Join(enginesDir, "mlx-lm-del")
 	pkgManifest := filepath.Join(venvEng, "venv", "lib", "python3.12", "site-packages", "pkg", "manifest.json")
 	_ = os.MkdirAll(filepath.Dir(pkgManifest), 0o755)
@@ -205,7 +191,6 @@ func TestWorkspaceCleanAssetDeleteAndReportExport(t *testing.T) {
 		t.Fatalf("expected managed venv delete to succeed: res=%+v err=%+v", res, rpcErr)
 	}
 
-	// Managed model with source.json deletes whole parent unit when deleting inner gguf
 	modUnit := filepath.Join(modelsDir, "qwen-unit")
 	_ = os.MkdirAll(modUnit, 0o755)
 	_ = os.WriteFile(filepath.Join(modUnit, "source.json"), []byte(`{}`), 0o644)
@@ -215,7 +200,6 @@ func TestWorkspaceCleanAssetDeleteAndReportExport(t *testing.T) {
 		t.Fatalf("expected managed model unit delete to remove parent dir: err=%+v", rpcErr)
 	}
 
-	// 2. workspace.clean: cleans artifacts, completed job dirs, export-* reports, inactive engine logs & stopped services; protects extra_roots overlap.
 	_ = os.MkdirAll(filepath.Join(ws, "results", "run-old"), 0o755)
 	_ = os.MkdirAll(filepath.Join(ws, "logs"), 0o755)
 	inactiveLog := filepath.Join(ws, "logs", "engine-old.log")
@@ -226,7 +210,6 @@ func TestWorkspaceCleanAssetDeleteAndReportExport(t *testing.T) {
 	_ = os.MkdirAll(stoppedSvcDir, 0o700)
 	_ = agent.receipts.UpsertService(ServiceRecord{ServiceID: "svc-dead", Status: "stopped"})
 
-	// Protected extra root overlapping ws/results must block clean
 	_ = withAgentDBCtx(agent.dbRef, stateDir, true, func(ctx context.Context, db *agentDB) error {
 		return db.SetConfigKV(ctx, kvKeyModelRoots, mustJSON([]string{filepath.Join(ws, "results")}))
 	})
@@ -246,7 +229,6 @@ func TestWorkspaceCleanAssetDeleteAndReportExport(t *testing.T) {
 		t.Fatalf("workspace.clean left expected targets behind: removed=%v", removed)
 	}
 
-	// 3. report.export: reads valid studio.json + provenance.json, enforces allowed root guards
 	repDir := filepath.Join(stateDir, "reports", "rep-exp")
 	runDir := filepath.Join(stateDir, "jobs", "j1", "results", "run-1")
 	_ = os.MkdirAll(repDir, 0o700)

@@ -81,7 +81,6 @@ func TestNvidiaGPUPollerNVMLAndThrottling(t *testing.T) {
 	if fbCalls.Load() != 2 || delivered != 2 {
 		t.Fatalf("expected throttled 2 calls / 2 delivered, got %d / %d", fbCalls.Load(), delivered)
 	}
-	// Native RSS tree sanity check.
 	total, measured, supported := ProcessTreeRSSBytesNative([]int{os.Getpid()})
 	if runtime.GOOS == "darwin" && (!supported || !measured || total <= 0) {
 		t.Fatalf("ProcessTreeRSSBytesNative(self) = (%d, %v, %v)", total, measured, supported)

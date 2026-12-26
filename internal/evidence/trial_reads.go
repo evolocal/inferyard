@@ -231,8 +231,6 @@ func (r *TrialReads) readRawJSONL(logical, errCode string, cache bool) ([]map[st
 	return records, append([]string(nil), tails...), recErr
 }
 
-// --- TrialEvidence ---
-
 type LoadOptions struct{ Projection, AllowUnsealed bool }
 type ConfigurationSource struct {
 	MediaType, MissingReason string
@@ -615,8 +613,6 @@ func BoundCapabilities(root string, manifestFiles map[string]any, trial *TrialEv
 	sealed, err := ObservationSealed(trial, "service_properties", "", "", manifestFiles)
 	return EngineCapabilities{prismOK, sealed}, err
 }
-
-// --- Observations & Prepared Requests ---
 
 var (
 	ObservationStages = map[string][]string{

@@ -9,7 +9,6 @@ import (
 
 const fileAttributeReparsePoint = 0x0400
 
-// LstatLinked reports whether path is a symlink or Windows reparse point, returning any lstat error.
 func LstatLinked(p string) (bool, error) {
 	info, err := os.Lstat(p)
 	if err != nil {
@@ -24,7 +23,6 @@ func LstatLinked(p string) (bool, error) {
 	return false, nil
 }
 
-// IsLinkedPath reports whether path is a symbolic link or Windows reparse point.
 func IsLinkedPath(p string) bool {
 	if p == "" {
 		return false
@@ -33,10 +31,8 @@ func IsLinkedPath(p string) bool {
 	return err == nil && linked
 }
 
-// IsWindowsRuntime reports whether the current binary targets Windows.
 func IsWindowsRuntime() bool { return true }
 
-// StatInodeMeta is unsupported on Windows.
 func StatInodeMeta(_ string) (uint64, uint64, int64, int64, bool) {
 	return 0, 0, 0, 0, false
 }

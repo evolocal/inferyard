@@ -268,7 +268,6 @@ func (s *LocalServer) handleDeepLink(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ForwardDeepLink delivers a deep link to an already-running Studio instance for the same config dir.
 func ForwardDeepLink(ctx context.Context, configDir, rawURL string) bool {
 	trimmed := strings.TrimSpace(rawURL)
 	if !strings.HasPrefix(strings.ToLower(trimmed), "inferyard://") {

@@ -48,7 +48,6 @@ func TestDistributionAndRequestTiming(t *testing.T) {
 		asMap(tm["L04"])["value"] != 500.0 || asMap(tm["L06"])["value"] != 500.0 || asMap(tm["L07"])["value"] != 98.0 {
 		t.Fatalf("unexpected timing metrics: %#v", tm)
 	}
-	// Missing fields remain explicit nil, never 0.
 	miss := RequestTiming(map[string]any{"t_send_ns": int64(10), "t_terminal_ns": int64(20)})
 	if asMap(miss["L01"])["value"] != nil || asMap(miss["L04"])["value"] != nil || asMap(miss["L05"])["reason"] != "evidence_missing" {
 		t.Fatalf("missing timing must stay nil: %#v", miss)
@@ -100,7 +99,6 @@ func TestQualityObservationsThroughputAndFirstBody(t *testing.T) {
 	if err != nil || len(itl) != 4 || !slices.Contains(itl[0]["limitations"].([]string), "arrival_timestamps_batched") {
 		t.Fatalf("InterTokenObservations unexpected: err=%v itl=%#v", err, itl)
 	}
-	// FirstBodyTimes skips empty <think></think> wrapper.
 	fb := FirstBodyTimes([]map[string]any{
 		{"event_type": "content", "request_id": "r1", "monotonic_ns": int64(10), "data": map[string]any{"text": "<think>"}},
 		{"event_type": "content", "request_id": "r1", "monotonic_ns": int64(20), "data": map[string]any{"text": "</think>\n"}},
@@ -164,7 +162,6 @@ func TestTokenTargetRepetitionWindowsCacheGPUAndBackfill(t *testing.T) {
 		t.Fatal("expected ResumeSelection error when nothing unexecuted")
 	}
 
-	// Real sealed_run ReadTrial + VerifyRun + BackfillTrialToStore + CompactPlanMeta roundtrip.
 	fixtureDir := filepath.Join("..", "reporting", "testdata", "sealed_run")
 	ver, err := VerifyRun(fixtureDir)
 	if err != nil || ver.ExitCode != 0 || ver.Status != "verified" {
@@ -244,7 +241,6 @@ func TestReadTrialAndVerifyRunRejectCorruptRequestBodies(t *testing.T) {
 				"derived": false,
 			}
 		}
-		// Zero request_started events ensures request-bodies.jsonl isn't visited by VerifyMessageSnapshotsWithEvents.
 		writeLog("events.jsonl", nil)
 		writeLog("memory.jsonl", nil)
 		if dropReqBodies {
@@ -310,7 +306,6 @@ func TestBackfillTrialToStoreReplacesOrphanCasesAndRejectsNonFiniteJSONAndBundle
 	}
 	defer func() { _ = wdb.Close() }()
 
-	// 1. Backfill must atomically replace stale orphan run_cases before sealing RunDigest.
 	runID := "run-orphan-replace"
 	if err := wdb.BeginRun(ctx, store.RunRecord{RunID: runID, ModelName: "m", EngineName: "e"}); err != nil {
 		t.Fatal(err)
@@ -356,7 +351,6 @@ func TestBackfillTrialToStoreReplacesOrphanCasesAndRejectsNonFiniteJSONAndBundle
 		t.Fatalf("RunDigest mismatch: got=%q want=%q err=%v", gotRun.RunDigest, wantDigest, err)
 	}
 
-	// 2. Empty Requests also wipes stale orphan cases on an unsealed run.
 	runEmpty := "run-orphan-empty"
 	if err := wdb.BeginRun(ctx, store.RunRecord{RunID: runEmpty, ModelName: "m", EngineName: "e"}); err != nil {
 		t.Fatal(err)
@@ -385,7 +379,6 @@ func TestBackfillTrialToStoreReplacesOrphanCasesAndRejectsNonFiniteJSONAndBundle
 		t.Fatalf("expected 0 cases after empty backfill, got %+v err=%v", afterEmpty, err)
 	}
 
-	// 3. Non-finite floats in Bundle, Config, Summary, Plan, Case score, or Telemetry fail cleanly before sealing.
 	mkBaseTD := func(id string) *TrialData {
 		return &TrialData{
 			Root:           t.TempDir(),
@@ -399,11 +392,13 @@ func TestBackfillTrialToStoreReplacesOrphanCasesAndRejectsNonFiniteJSONAndBundle
 		}
 	}
 	badCases := map[string]func(*TrialData){
-		"bundle_nan":    func(x *TrialData) { x.Bundle["bad"] = math.NaN() },
-		"config_inf":    func(x *TrialData) { x.Config["bad"] = math.Inf(1) },
-		"summary_nan":   func(x *TrialData) { x.Summary["bad"] = math.NaN() },
-		"plan_nan":      func(x *TrialData) { x.Plan["bad"] = math.NaN() },
-		"case_score":    func(x *TrialData) { x.Requests = []map[string]any{{"case_id": "c0", "score": map[string]any{"x": math.NaN()}}} },
+		"bundle_nan":  func(x *TrialData) { x.Bundle["bad"] = math.NaN() },
+		"config_inf":  func(x *TrialData) { x.Config["bad"] = math.Inf(1) },
+		"summary_nan": func(x *TrialData) { x.Summary["bad"] = math.NaN() },
+		"plan_nan":    func(x *TrialData) { x.Plan["bad"] = math.NaN() },
+		"case_score": func(x *TrialData) {
+			x.Requests = []map[string]any{{"case_id": "c0", "score": map[string]any{"x": math.NaN()}}}
+		},
 		"telemetry_nan": func(x *TrialData) { x.Samples = []map[string]any{{"metric_name": "cpu_pct", "value": math.NaN()}} },
 	}
 	for name, mutate := range badCases {
@@ -420,7 +415,6 @@ func TestBackfillTrialToStoreReplacesOrphanCasesAndRejectsNonFiniteJSONAndBundle
 		})
 	}
 
-	// 4. UpsertBundle failure is returned instead of silently sealing with empty BundleSHA256.
 	closedDB, err := store.OpenWorkspaceDB(t.TempDir(), store.OpenOptions{AllowDeleteFallback: true})
 	if err != nil {
 		t.Fatal(err)
@@ -432,7 +426,6 @@ func TestBackfillTrialToStoreReplacesOrphanCasesAndRejectsNonFiniteJSONAndBundle
 }
 
 func TestThroughputGoodputAndMetricsRejectExtremeInputs(t *testing.T) {
-	// 1. strictFiniteFloat / floatOf never leak NaN or Inf.
 	for _, bad := range []any{math.NaN(), math.Inf(1), math.Inf(-1), float32(math.NaN()), float32(math.Inf(-1)), json.Number("NaN"), json.Number("Inf"), json.Number("1e400")} {
 		if f, ok := strictFiniteFloat(bad); ok || f != 0 || math.IsNaN(f) || math.IsInf(f, 0) {
 			t.Fatalf("strictFiniteFloat(%v) = (%v, %v), want (0, false)", bad, f, ok)
@@ -442,7 +435,6 @@ func TestThroughputGoodputAndMetricsRejectExtremeInputs(t *testing.T) {
 		}
 	}
 
-	// 2. ThroughputObservations N02 keeps null + explicit missing_reason on missing/invalid/non-finite thresholds.
 	run := map[string]any{
 		"run_id": "run-1", "trial_id": "t1",
 		"definition_versions": map[string]any{"measurement": "phase2.v1", "scoring": "phase2.v1", "comparison": "phase2.v1"},
@@ -476,14 +468,12 @@ func TestThroughputGoodputAndMetricsRejectExtremeInputs(t *testing.T) {
 			t.Fatalf("%s: got N02=%#v, want missing/nil/%q", tc.name, n02, tc.reason)
 		}
 	}
-	// Missing t_send_ns with present t_terminal_ns must not panic and reports no_formal_requests.
 	if items, err := ThroughputObservations(ThroughputInput{Run: run, WorkloadID: "w1", Complete: true, Thresholds: map[string]any{"e2e_latency_ms_max": 2000.0}}, []map[string]any{
 		{"case_id": "m1", "request_id": "r1", "execution_state": "completed", "t_terminal_ns": int64(50_000_000)},
 	}); err != nil || items[0]["missing_reason"] != "no_formal_requests" || items[2]["value"] != nil {
 		t.Fatalf("missing t_send_ns unexpected: (%#v, %v)", items, err)
 	}
 
-	// 3. Distribution filters NaN/Inf, counts them as excluded, and stays valid canonical JSON.
 	dNaN := Distribution([]float64{10.0, math.NaN(), math.Inf(1), math.Inf(-1), 20.0})
 	if dNaN["sample_count"] != 2 || dNaN["excluded"] != 3 || dNaN["min"] != 10.0 || dNaN["p50"] != 10.0 || dNaN["max"] != 20.0 {
 		t.Fatalf("Distribution(NaN/Inf) = %#v", dNaN)
@@ -496,7 +486,6 @@ func TestThroughputGoodputAndMetricsRejectExtremeInputs(t *testing.T) {
 		t.Fatalf("Distribution(all non-finite) = %#v", dAllBad)
 	}
 
-	// 4. RequestTiming rejects corrupt precomputed block_intervals and missing/non-monotonic block_arrivals.
 	tmPre := RequestTiming(map[string]any{
 		"t_send_ns": int64(0), "t_terminal_ns": int64(100_000_000),
 		"arrival_capture": map[string]any{"streaming": true},
@@ -523,7 +512,6 @@ func TestThroughputGoodputAndMetricsRejectExtremeInputs(t *testing.T) {
 			t.Fatalf("invalid block_arrivals %#v must not fabricate latency: %#v", badArr, l05Arr)
 		}
 	}
-	// Corrupt pooled block_intervals_summary in InterTokenObservations stays null + invalid_timing.
 	itlBad, err := InterTokenObservations(run, "w1", reqs, nil, true, map[string]any{
 		"interval_count": int64(5), "min_ms": math.NaN(), "p50_ms": nil, "max_ms": "bad",
 	})
@@ -531,7 +519,6 @@ func TestThroughputGoodputAndMetricsRejectExtremeInputs(t *testing.T) {
 		t.Fatalf("InterTokenObservations(corrupt pooled) = (%#v, %v)", itlBad, err)
 	}
 
-	// 5. pythonMedian filters non-finite inputs instead of treating NaN as 0.0.
 	if got := pythonMedian([]any{math.NaN(), 100.0}); got != 100.0 {
 		t.Fatalf("pythonMedian([NaN, 100]) = %v, want 100.0", got)
 	}
@@ -545,7 +532,6 @@ func TestThroughputGoodputAndMetricsRejectExtremeInputs(t *testing.T) {
 		t.Fatalf("pythonMedian([1e308, 1e308]) = %v, want 1e308", got)
 	}
 
-	// 6. SummarizeWindows guards against non-finite, <=0, overflow, and excessive window counts.
 	for _, tc := range []struct {
 		name    string
 		proto   map[string]any
@@ -563,7 +549,6 @@ func TestThroughputGoodputAndMetricsRejectExtremeInputs(t *testing.T) {
 			t.Fatalf("SummarizeWindows(%s) = (%#v, %v), want invalid_duration_window", tc.name, res, err)
 		}
 	}
-	// Large valid width (> dur) terminates in a single non-negative window without int64 wrap.
 	resOne, err := SummarizeWindows(map[string]any{"window_seconds": 5e9, "duration_seconds": 10.0, "min_completed_per_case_per_window": int64(1)}, []string{"c1"}, 1000, nil)
 	if err != nil {
 		t.Fatalf("SummarizeWindows(valid large width): %v", err)

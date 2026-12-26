@@ -63,7 +63,6 @@ class TestArtifactCacheAndEnv(unittest.TestCase):
             self.assertIn("updates.evolocal.ai/engines/blobs/", seen_urls[0])
             self.assertEqual(p1.read_bytes(), payload)
 
-            # Second call hits verified marker with zero downloads.
             p2 = cache.ensure_cached_artifact(
                 "https://github.com/example/pkg.whl",
                 sha256=sha, filename="pkg.whl", cache_dir=cdir,
@@ -73,7 +72,6 @@ class TestArtifactCacheAndEnv(unittest.TestCase):
             self.assertEqual(p1, p2)
             self.assertEqual(len(seen_urls), 2)
 
-            # Corrupt file + stale marker triggers clean re-download.
             p1.write_bytes(b"corrupted")
             p3 = cache.ensure_cached_artifact(
                 "https://github.com/example/pkg.whl",
@@ -188,16 +186,14 @@ class TestPipelinedParallelAndDeltaSkip(unittest.TestCase):
 class TestPipelineOrchestrator(unittest.TestCase):
     def test_discover_plan_noop_delta_weekly_and_offline_runner_fallback(self) -> None:
         cat = load_catalog(DEFAULT_MANIFEST_PATH)
-        tuesday = datetime(2026, 12, 22, 17, 0, tzinfo=UTC)  # isoweekday == 2
-        saturday = datetime(2026, 12, 26, 17, 0, tzinfo=UTC)  # isoweekday == 6 (Sun 01:00 BJT)
+        tuesday = datetime(2026, 12, 22, 17, 0, tzinfo=UTC)
+        saturday = datetime(2026, 12, 26, 17, 0, tzinfo=UTC)
 
-        # 1) No changes on weekday => noop (0 runners).
         noop = pipeline.plan_daily_dispatch(cat, [], [], now=tuesday, env={})
         self.assertFalse(noop.should_run)
         self.assertEqual(noop.run_mode, "noop")
         self.assertFalse(noop.run_macos or noop.run_linux or noop.run_windows)
 
-        # 2) Delta on omlx only (darwin/arm64) with macOS runner online => ONLY macOS runs.
         def fake_runners(_repo: str, _token: str) -> list[dict[str, JsonData]]:
             return [
                 {"status": "online", "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}]},
@@ -215,7 +211,6 @@ class TestPipelineOrchestrator(unittest.TestCase):
         self.assertFalse(delta_mac.run_linux)
         self.assertFalse(delta_mac.run_windows)
 
-        # 3) Weekly sweep with Linux/Windows offline => macOS self-hosted + ubuntu-24.04 CPU fallback, Windows skipped.
         weekly = pipeline.plan_daily_dispatch(
             cat, [], [], now=saturday, repo="evolocal/inferyard",
             runner_token="tok", runners_fetcher=fake_runners,
@@ -269,7 +264,6 @@ class TestPipelineOrchestrator(unittest.TestCase):
             ])
             self.assertEqual(rc_clean, EXIT_PASS)
 
-            # Inject an AUTO_HEAL diagnosis for a baseline regression on omlx -> must return exit 2.
             omlx_rel = cat.find_track("omlx")
             assert omlx_rel is not None
             diag_dir = root / "diag"
@@ -300,8 +294,6 @@ class TestPipelineOrchestrator(unittest.TestCase):
             self.assertNotIn("Authorization", cleaned)
             self.assertEqual(cleaned["Accept"], "*/*")
 
-            # Passing attestation for linux/amd64:cpu ignores stale diagnosis for that exact target,
-            # while preserving a real failure on sibling target linux/amd64:cuda.
             cat = load_catalog(DEFAULT_MANIFEST_PATH)
             rel = cat.find_track("llama-cpp-upstream")
             assert rel is not None
@@ -329,7 +321,6 @@ class TestPipelineOrchestrator(unittest.TestCase):
     def test_prefetch_platform_artifacts_bounds_size_skips_unchanged_and_tolerates_single_error(self) -> None:
         base = load_catalog(DEFAULT_MANIFEST_PATH)
         cand = load_catalog(DEFAULT_MANIFEST_PATH)
-        # Mutate llama-cpp-upstream Windows build (small ~26MB) and ninfer (huge ~1.1GB) in candidate.
         win_payload = b"windows-llama-new-zip-bytes"
         win_sha = hashlib.sha256(win_payload).hexdigest()
         up_rel = cand.find_track("llama-cpp-upstream")
@@ -357,7 +348,6 @@ class TestPipelineOrchestrator(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "prefetch"
-            # Delta mode with llama-cpp-upstream + ninfer changed: only bounded llama-cpp-upstream Windows zip is fetched.
             fetched = cache.prefetch_platform_artifacts(
                 base, cand, platform_prefix="windows/", out_dir=out_dir,
                 changed_tracks=["llama-cpp-upstream", "ninfer"],
@@ -366,14 +356,12 @@ class TestPipelineOrchestrator(unittest.TestCase):
             self.assertEqual(len(fetched), 1)
             self.assertEqual(fetched[0].name, "llama-new-win-x64.zip")
             self.assertEqual(fetched[0].parent.name, win_sha)
-            # No-change track skips download completely.
             empty = cache.prefetch_platform_artifacts(
                 base, base, platform_prefix="windows/", out_dir=Path(tmp) / "empty",
                 changed_tracks=["llama-cpp-upstream"], downloader=fake_download,
             )
             self.assertEqual(empty, [])
 
-            # Single download error is logged and skipped without raising.
             def failing_download(_url: str, _dest: Path, _headers: dict[str, str], _timeout: float) -> None:
                 raise urllib.error.URLError("simulated upstream outage")
 
@@ -410,7 +398,6 @@ class TestPipelineOrchestrator(unittest.TestCase):
             self.assertEqual(dest.read_bytes(), good_bytes)
             self.assertFalse((cache_dir / "artifacts" / bad_sha / "corrupt.zip").exists())
             self.assertFalse((cache_dir / "artifacts" / sym_sha / "link.zip").exists())
-            # Second import hits verified marker cleanly.
             self.assertEqual(cache.import_prefetched_artifacts(src_dir, cache_dir), 1)
 
     def test_run_host_imports_prefetch_and_forwards_prepare_timeout(self) -> None:

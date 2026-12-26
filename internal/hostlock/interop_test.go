@@ -15,7 +15,6 @@ import (
 
 const hostlockHelperEnv = "INFERYARD_HOSTLOCK_TEST_HELPER"
 
-// TestHostLockSubprocessHelper is re-exec'd by cross-process Go<->Go lock tests.
 func TestHostLockSubprocessHelper(t *testing.T) {
 	mode := os.Getenv(hostlockHelperEnv)
 	if mode == "" {

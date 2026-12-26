@@ -370,7 +370,6 @@ func TestReadTelemetrySummaryFailsClosedAndValidatesValues(t *testing.T) {
 		})
 	}
 
-	// Valid numeric rows plus legitimate missing-sensor null rows from live_sampler.
 	okDir := t.TempDir()
 	okContent := strings.Join([]string{
 		`{"metric_name":"service_rss","value":1048576}`,
@@ -393,7 +392,6 @@ func TestReadTelemetrySummaryFailsClosedAndValidatesValues(t *testing.T) {
 		t.Fatalf("unexpected valid telemetry summary: %+v", summary)
 	}
 
-	// Missing telemetry.jsonl remains optional.
 	emptySummary, err := readTelemetrySummary(t.TempDir())
 	if err != nil || emptySummary.SamplesCount != 0 {
 		t.Fatalf("missing telemetry.jsonl: summary=%+v err=%v", emptySummary, err)

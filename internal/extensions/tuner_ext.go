@@ -19,7 +19,6 @@ import (
 	"inferyard/internal/tuning"
 )
 
-// TunerManifestSchemaVersion is the only supported tuner extension manifest schema version.
 const TunerManifestSchemaVersion = 1
 
 var (
@@ -29,7 +28,6 @@ var (
 	_                    tuning.AdaptiveTuneStrategy = (*tunerAdaptiveStrategy)(nil)
 )
 
-// TunerManifest describes an external auto-tune extension loaded from extension.json.
 type TunerManifest struct {
 	SchemaVersion int               `json:"schema_version"`
 	ID            string            `json:"id"`
@@ -44,7 +42,6 @@ type TunerManifest struct {
 	Env           map[string]string `json:"env,omitempty"`
 }
 
-// ParseTunerManifest strictly decodes a tuner manifest JSON payload, rejecting unknown fields and trailing data.
 func ParseTunerManifest(raw []byte) (*TunerManifest, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -61,7 +58,6 @@ func ParseTunerManifest(raw []byte) (*TunerManifest, error) {
 	return &m, nil
 }
 
-// Validate checks all tuner manifest constraints and normalizes/deduplicates Engines.
 func (m *TunerManifest) Validate() error {
 	if m == nil || m.SchemaVersion != TunerManifestSchemaVersion || !engine.IsValidCanonicalID(m.ID) {
 		return fmt.Errorf("tuner manifest: invalid schema_version (want %d) or canonical id", TunerManifestSchemaVersion)
@@ -95,7 +91,6 @@ func tunerCloneManifest(m TunerManifest) TunerManifest {
 	return m
 }
 
-// TunerExtension adapts an external on-demand JSON-RPC tuner subprocess to tuning.ExternalTuneStrategy.
 type TunerExtension struct {
 	dir      string
 	manifest TunerManifest
@@ -106,7 +101,6 @@ type tunerWireArm struct {
 	Args map[string]any         `json:"args,omitempty"`
 }
 
-// NewTunerExtension validates and wraps a TunerManifest for on-demand RPC execution.
 func NewTunerExtension(dir string, m *TunerManifest) (*TunerExtension, error) {
 	if m == nil {
 		return nil, errors.New("tuner extension: manifest is nil")
@@ -118,13 +112,11 @@ func NewTunerExtension(dir string, m *TunerManifest) (*TunerExtension, error) {
 	return &TunerExtension{dir: strings.TrimSpace(dir), manifest: cloned}, nil
 }
 
-// Manifest, Dir, SourceID, and Engines expose immutable metadata for the tuner extension.
 func (t *TunerExtension) Manifest() TunerManifest { return tunerCloneManifest(t.manifest) }
 func (t *TunerExtension) Dir() string             { return t.dir }
 func (t *TunerExtension) SourceID() string        { return t.manifest.SourceID }
 func (t *TunerExtension) Engines() []string       { return slices.Clone(t.manifest.Engines) }
 
-// Strategy returns the ExternalTuneStrategy adapter matching manifest.Adaptive capability.
 func (t *TunerExtension) Strategy() tuning.ExternalTuneStrategy {
 	if t == nil {
 		return nil
@@ -135,7 +127,6 @@ func (t *TunerExtension) Strategy() tuning.ExternalTuneStrategy {
 	return t
 }
 
-// Check runs a short-lived manifest RPC handshake to verify the tuner executable responds cleanly.
 func (t *TunerExtension) Check(ctx context.Context) error {
 	ctx = cmp.Or(ctx, context.Background())
 	if _, ok := ctx.Deadline(); !ok {
@@ -156,7 +147,6 @@ func (t *TunerExtension) Check(ctx context.Context) error {
 	return nil
 }
 
-// Plan calls the external tuner's short-lived "plan" RPC and fills missing plan provenance defaults.
 func (t *TunerExtension) Plan(ctx context.Context, req tuning.CLITuneRequest) (tuning.AutoTunePlan, []tuning.ExternalTuneArm, error) {
 	fam, payload := t.tunerBuildRequest(req)
 	var resp struct {
@@ -190,7 +180,6 @@ func (t *TunerExtension) Plan(ctx context.Context, req tuning.CLITuneRequest) (t
 	return plan, arms, nil
 }
 
-// SanitizeOverlay calls the external tuner's short-lived "sanitize_overlay" RPC with a 10s default timeout.
 func (t *TunerExtension) SanitizeOverlay(ov tuning.AutoTuneOverlay) (tuning.AutoTuneOverlay, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), tunerSanitizeTimeout)
 	defer cancel()
@@ -204,7 +193,6 @@ func (t *TunerExtension) SanitizeOverlay(ov tuning.AutoTuneOverlay) (tuning.Auto
 	return resp.Overlay, nil
 }
 
-// SuggestNextArm implements tuning.AdaptiveTuneStrategy via a short-lived "suggest_next_arm" RPC.
 func (a *tunerAdaptiveStrategy) SuggestNextArm(ctx context.Context, req tuning.CLITuneRequest, history []tuning.ExternalTuneObservation) (*tuning.ExternalTuneArm, bool, error) {
 	_, payload := a.tunerBuildRequest(req)
 	if history == nil {

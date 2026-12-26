@@ -57,7 +57,6 @@ func TestRunsLifecycleSealingProtectionAndPagination(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Unsealed update must keep telemetry_indexed monotonic (1 -> 0 ignored).
 	if err := wdb.UpsertRun(ctx, RunRecord{
 		RunID: "r1", RunPath: runPath, ModelName: "Qwen3-4B", EngineName: "llama-cpp",
 		Status: "finalizing", TelemetryIndexed: false, StartedAt: "2026-04-01T10:00:00Z",
@@ -80,7 +79,6 @@ func TestRunsLifecycleSealingProtectionAndPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Hold an uncommitted write tx inserting ord=1 to prove SealRun waits and seals atomically.
 	tx, err := wdb.DB().Writer.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +130,6 @@ func TestRunsLifecycleSealingProtectionAndPagination(t *testing.T) {
 		t.Fatalf("torn run_digest: got %q want %q err=%v", res.digest, wantDigest, err)
 	}
 
-	// Sealed run protection: unseal, overwrite, colliding run_path, mutating re-seal all fail closed.
 	if err := wdb.BeginRun(ctx, sealed); !errors.Is(err, errRunSealed) {
 		t.Fatalf("BeginRun on sealed = %v, want errRunSealed", err)
 	}
@@ -144,7 +141,6 @@ func TestRunsLifecycleSealingProtectionAndPagination(t *testing.T) {
 	if err := wdb.UpsertRun(ctx, RunRecord{RunID: "r-collide", RunPath: runPath, Status: "running"}); !errors.Is(err, errRunSealed) {
 		t.Fatalf("colliding run_path on sealed = %v, want errRunSealed", err)
 	}
-	// Identical re-seal and non-regressing telemetry_indexed=false succeed.
 	keep := sealParams
 	keep.TelemetryIndexed = false
 	if d2, err := wdb.SealRun(ctx, keep); err != nil || d2 != res.digest {
@@ -155,8 +151,6 @@ func TestRunsLifecycleSealingProtectionAndPagination(t *testing.T) {
 	if _, err := wdb.SealRun(ctx, mutSeal); !errors.Is(err, errRunSealed) {
 		t.Fatalf("mutating re-seal = %v, want errRunSealed", err)
 	}
-	// Legacy sealed row with telemetry_indexed=0 allows ReplaceRunTelemetry backfill and heals 0 -> 1 via SealRun,
-	// but still rejects UpsertRun, case mutations, and AppendRunTelemetry.
 	if _, err := wdb.DB().Writer.ExecContext(ctx, `UPDATE runs SET telemetry_indexed = 0 WHERE run_id = 'r1';`); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +175,6 @@ func TestRunsLifecycleSealingProtectionAndPagination(t *testing.T) {
 		t.Fatalf("SealRun telemetry heal = (%q, %v)", d2, err)
 	}
 
-	// Colliding unsealed run_path recycles cleanly, and ListRuns paginates in reverse chronological order.
 	uPath := filepath.Join(ws, "results", "unsealed")
 	if err := wdb.BeginRun(ctx, RunRecord{RunID: "u1", RunPath: uPath, StartedAt: "2026-04-02T10:00:00Z"}); err != nil {
 		t.Fatal(err)
@@ -200,14 +193,12 @@ func TestRunsLifecycleSealingProtectionAndPagination(t *testing.T) {
 	if err != nil || len(p2) != 1 || p2[0].RunID != "r1" {
 		t.Fatalf("ListRuns page2: %+v err=%v", p2, err)
 	}
-	// Sealed run with telemetry_indexed=1 rejects ReplaceRunTelemetry and preserves telemetry.
 	if err := wdb.ReplaceRunTelemetry(ctx, "r1", nil); !errors.Is(err, errRunSealed) {
 		t.Fatalf("ReplaceRunTelemetry on sealed indexed = %v, want errRunSealed", err)
 	}
 	if tel, err := wdb.ListRunTelemetry(ctx, "r1", Budget{}); err != nil || len(tel) != 1 {
 		t.Fatalf("sealed telemetry modified unexpectedly: got %v err=%v", tel, err)
 	}
-	// Unsealed run allows AppendRunTelemetry and ReplaceRunTelemetry(nil).
 	if err := wdb.AppendRunTelemetry(ctx, "u2", []RunTelemetryRecord{{Seq: 1, MetricName: "rss", RSSBytes: &rss1}}); err != nil {
 		t.Fatalf("AppendRunTelemetry on unsealed = %v", err)
 	}
@@ -272,7 +263,6 @@ func TestSealedRunCasesAndTelemetryImmutability(t *testing.T) {
 	if err := wdb.UpsertRunCases(ctx, []RunCaseRecord{tamperedCase}); !errors.Is(err, errRunSealed) {
 		t.Fatalf("UpsertRunCases on sealed = %v, want errRunSealed", err)
 	}
-	// Mixed batch with an unsealed run followed by a sealed run must roll back atomically.
 	if err := wdb.UpsertRunCases(ctx, []RunCaseRecord{
 		{RunID: unsealedID, Ord: 0, CaseID: "u0", ExecutionState: "completed", ResponseText: "should rollback"},
 		tamperedCase,
@@ -285,7 +275,6 @@ func TestSealedRunCasesAndTelemetryImmutability(t *testing.T) {
 	if err := wdb.UpsertRunCaseWithTelemetry(ctx, tamperedCase, nil); !errors.Is(err, errRunSealed) {
 		t.Fatalf("UpsertRunCaseWithTelemetry on sealed = %v, want errRunSealed", err)
 	}
-	// Cross-run telemetry smuggling via unsealed primary run_id must also fail closed and roll back.
 	if err := wdb.UpsertRunCaseWithTelemetry(ctx, RunCaseRecord{
 		RunID: unsealedID, Ord: 0, CaseID: "u0", ExecutionState: "completed",
 	}, []RunTelemetryRecord{{RunID: sealedID, Seq: 2, MetricName: "service_rss", RSSBytes: &rss}}); !errors.Is(err, errRunSealed) {
@@ -358,7 +347,6 @@ func TestReplaceRunCasesAtomicAndSealedProtection(t *testing.T) {
 		t.Fatalf("unexpected cases after shrink: %+v err=%v", gotCases, err)
 	}
 
-	// Empty replacement wipes stale rows on an unsealed run.
 	if err := wdb.BeginRun(ctx, RunRecord{RunID: "u-wipe", ModelName: "m", EngineName: "e"}); err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +363,6 @@ func TestReplaceRunCasesAtomicAndSealedProtection(t *testing.T) {
 		t.Fatalf("expected 0 cases after empty replace: %+v err=%v", wiped, err)
 	}
 
-	// Sealed run rejects ReplaceRunCases (non-empty and empty), even when telemetry_indexed=0.
 	if _, err := wdb.SealRun(ctx, RunSealParams{
 		RunID: "u-shrink", Status: "complete", Completeness: "complete", StopReason: "plan_finished",
 		TotalCases: 1, TelemetryIndexed: false,
@@ -390,7 +377,6 @@ func TestReplaceRunCasesAtomicAndSealedProtection(t *testing.T) {
 	}); !errors.Is(err, errRunSealed) {
 		t.Fatalf("ReplaceRunCases(rows) on sealed unindexed = %v, want errRunSealed", err)
 	}
-	// Cross-run smuggling through an unsealed run must fail closed without wiping target rows.
 	if err := wdb.UpsertRunCases(ctx, []RunCaseRecord{
 		{RunID: "u-wipe", Ord: 0, CaseID: "keep", ExecutionState: "completed"},
 	}); err != nil {
@@ -507,7 +493,6 @@ func TestRejectNonFiniteFloatsInWorkspaceRuns(t *testing.T) {
 		})
 	}
 
-	// Verify none of the rejected writes modified or deleted existing data.
 	gotRun, found, err := wdb.GetRun(ctx, "r-valid")
 	if err != nil || !found || gotRun.Sealed {
 		t.Fatalf("r-valid unexpected state: found=%v sealed=%v err=%v", found, gotRun.Sealed, err)

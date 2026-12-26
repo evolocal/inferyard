@@ -119,12 +119,10 @@ class TestInstallSh(unittest.TestCase):
             self.assertEqual(r2.returncode, 0)
             self.assertNotIn("Add ", r2.stdout)
 
-            # Dash-prefixed --dir handled safely via `--`.
             r3 = _run_install_sh(["--version", ver, "--dir", "-dashbin"], env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url}, cwd=tmp)
             self.assertEqual(r3.returncode, 0, msg=r3.stderr)
             self.assertEqual((Path(tmp) / "-dashbin/inferyard").read_bytes(), payload)
 
-            # Existing directory at target fails cleanly.
             block = Path(tmp) / "blk/inferyard"
             block.mkdir(parents=True)
             r4 = _run_install_sh(["--version", ver, "--dir", str(block.parent)], env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url})
@@ -175,28 +173,23 @@ class TestInstallSh(unittest.TestCase):
             _write_exec(studio_cli.parent / "inferyard-studio", b"gui")
             bin_dir = root / "local bin"
 
-            # Mutually exclusive flags rejected before network.
             r_mx = _run_install_sh(["--dir", str(bin_dir), "--link-studio", "--force-standalone"], env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url})
             self.assertNotEqual(r_mx.returncode, 0)
             self.assertIn("mutually exclusive", r_mx.stderr.lower())
 
-            # Studio detected refuses standalone install.
             r_ref = _run_install_sh(["--version", ver, "--dir", str(bin_dir)], env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url, "INFERYARD_STUDIO_CLI": str(studio_cli)})
             self.assertNotEqual(r_ref.returncode, 0)
             self.assertIn("--link-studio", r_ref.stderr)
 
-            # --link-studio canonicalizes relative path and replaces stale standalone atomically.
             bin_dir.mkdir()
             (bin_dir / "inferyard").write_bytes(b"old")
             r_lnk = _run_install_sh(["--dir", str(bin_dir), "--link-studio", "--studio-cli", "./InferYard Studio.app/Contents/MacOS/inferyard"], env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url}, cwd=root)
             self.assertEqual(r_lnk.returncode, 0, msg=r_lnk.stderr)
             self.assertEqual(os.readlink(bin_dir / "inferyard"), str(studio_cli.resolve()))
 
-            # Existing live symlink to Studio is also detected without env override.
             r_live = _run_install_sh(["--version", ver, "--dir", str(bin_dir)], env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url})
             self.assertNotEqual(r_live.returncode, 0)
 
-            # Co-located binary beside inferyard-studio is preserved without self-symlink & refuses overwrite.
             coloc = root / "colocated"
             coloc_cli = _write_exec(coloc / "inferyard", b"#!/bin/sh\necho coloc\n")
             _write_exec(coloc / "inferyard-studio", b"gui")
@@ -207,12 +200,10 @@ class TestInstallSh(unittest.TestCase):
             self.assertTrue(coloc_cli.is_file() and not coloc_cli.is_symlink())
             self.assertEqual(srv.requests, [])
 
-            # --force-standalone overrides detected Studio.
             r_force = _run_install_sh(["--version", ver, "--dir", str(root / "forced"), "--force-standalone"], env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url, "INFERYARD_STUDIO_CLI": str(studio_cli)})
             self.assertEqual(r_force.returncode, 0, msg=r_force.stderr)
             self.assertEqual((root / "forced/inferyard").read_bytes(), payload)
 
-            # Dangling symlink recovered cleanly.
             dang_dir = root / "dangling"
             dang_dir.mkdir()
             (dang_dir / "inferyard").symlink_to(root / "missing/inferyard")
@@ -228,7 +219,6 @@ class TestInstallSh(unittest.TestCase):
         pretty = json.dumps({"assets": [{"name": "x", "tag_name": "v9.9.9"}], "body": 'Mentions "tag_name": "v8.8.8", "draft": true, C:\\tmp\\', "tag_name": f"v{ver}", "draft": False, "prerelease": False}, indent=2).encode()
         compact = json.dumps({"tag_name": f"v{ver}", "draft": False, "prerelease": False}, separators=(",", ":")).encode()
 
-        # Verify both pretty/compact manifests AND awk-only fallback when jq/python3 are absent from PATH.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             awk_bin = root / "awk-only-bin"
@@ -250,7 +240,6 @@ class TestInstallSh(unittest.TestCase):
                     self.assertEqual((bdir / "inferyard").read_bytes(), payload)
                     self.assertEqual(gh.requests, [])
 
-        # Bad/draft/prerelease manifests fall back to GitHub redirect.
         bad_manifests: list[tuple[str, dict[str, bytes]]] = [
             ("404", {}), ("html", {"/latest.json": b"<html>502</html>"}),
             ("no_v", {"/latest.json": json.dumps({"tag_name": ver}).encode()}),
@@ -266,7 +255,6 @@ class TestInstallSh(unittest.TestCase):
                 self.assertEqual((Path(tmp) / "inferyard").read_bytes(), payload)
                 self.assertIn("/evolocal/inferyard/releases/latest", gh.requests)
 
-        # R2 download/checksum failures fall back to GitHub Releases.
         dl_cases = (
             ("r2_404", {}, {}, "Primary download mirror unavailable"),
             ("r2_500", {f"/releases/v{ver}/SHA256SUMS": sums}, {f"/releases/v{ver}/{asset}": 500}, "Primary download mirror unavailable"),
@@ -280,7 +268,6 @@ class TestInstallSh(unittest.TestCase):
                 self.assertIn(warn, res.stderr)
                 self.assertEqual((Path(tmp) / "inferyard").read_bytes(), payload)
 
-        # Explicit --download-base and custom --repo bypass R2/fallback.
         with _FixtureServer({}) as fail_ov, _FixtureServer({f"/releases/v{ver}/SHA256SUMS": sums, f"/releases/v{ver}/{asset}": payload}) as r2, _FixtureServer({f"/other/fork/releases/tag/v{ver}": b"ok", f"/other/fork/releases/download/v{ver}/SHA256SUMS": sums, f"/other/fork/releases/download/v{ver}/{asset}": payload}, redirects={"/other/fork/releases/latest": f"/other/fork/releases/tag/v{ver}"}) as gh, tempfile.TemporaryDirectory() as tmp:
             r_ov = _run_install_sh(["--version", ver, "--dir", tmp, "--download-base", fail_ov.base_url], env_overrides={"INFERYARD_UPDATE_BASE": r2.base_url, "INFERYARD_GITHUB_BASE": gh.base_url})
             self.assertNotEqual(r_ov.returncode, 0)

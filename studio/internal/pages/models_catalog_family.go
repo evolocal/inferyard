@@ -69,8 +69,6 @@ func (s *viewState) matchInstalledCatalogVariantIn(reg core.Registry, remote boo
 }
 
 func (s *viewState) catalogFamilyInstalled(fam mdlCatFam) catalogFamilyInstalledState {
-	// Always scan the unfiltered family for the active node so engine/intent filters
-	// never hide already-installed sibling variants (e.g. MLX AD-2bit when filtering llama.cpp).
 	opts := s.modelsCatalogOpts(s.remoteView(), s.activeNode())
 	if fullSnap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON); len(fullSnap.Families) > 0 {
 		if fullFam, ok := findCatalogFamily(fullSnap.Families, fam.ID); ok && len(fullFam.Variants) > 0 {

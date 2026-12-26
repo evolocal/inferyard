@@ -44,7 +44,6 @@ func TestExternalModelRootsReadOnlyAndSources(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Build a realistic Ollama external root.
 	ollamaRoot := filepath.Join(t.TempDir(), ".ollama", "models")
 	digest := strings.Repeat("d", 64)
 	ollamaBlob := filepath.Join(ollamaRoot, "blobs", "sha256-"+digest)
@@ -66,7 +65,6 @@ func TestExternalModelRootsReadOnlyAndSources(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Build an LM Studio external root.
 	lmRoot := filepath.Join(t.TempDir(), ".lmstudio", "models")
 	lmGGUF := filepath.Join(lmRoot, "org", "lms-demo.gguf")
 	if err := os.MkdirAll(filepath.Dir(lmGGUF), 0o755); err != nil {
@@ -76,7 +74,6 @@ func TestExternalModelRootsReadOnlyAndSources(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Build a Hugging Face Hub snapshot root.
 	hfRoot := filepath.Join(t.TempDir(), ".cache", "huggingface", "hub")
 	hfSnap := filepath.Join(hfRoot, "models--Qwen--Qwen3-4B", "snapshots", "abcdef0123456789abcdef0123456789abcdef01")
 	if err := os.MkdirAll(hfSnap, 0o755); err != nil {
@@ -123,7 +120,6 @@ func TestExternalModelRootsReadOnlyAndSources(t *testing.T) {
 		t.Fatalf("huggingface model mismatch (must be org/repo and read-only): %+v", mHF)
 	}
 
-	// Backend delete must also reject external models and preserve files on disk.
 	if _, delErr := svc.InspectDeleteAsset("model", mOllama.Name); delErr == nil {
 		t.Fatalf("expected InspectDeleteAsset to reject external Ollama model")
 	}
@@ -166,7 +162,6 @@ func TestSuggestLocalModelDirsEnvAndCounts(t *testing.T) {
 		t.Fatalf("unexpected suggested ollama dir: %+v", dirs[idx])
 	}
 
-	// Already mounted roots must be excluded.
 	after := SuggestLocalModelDirs([]string{ollamaRoot})
 	if slices.ContainsFunc(after, func(d SuggestedModelDir) bool { return sameFileOrPath(d.Path, cleanOrCanonical(ollamaRoot)) }) {
 		t.Fatalf("mounted OLLAMA_MODELS should not be re-suggested")
@@ -223,7 +218,6 @@ func TestFilterUnregisteredLocalEnginesAndDetectExternalApps(t *testing.T) {
 		t.Fatalf("unexpected ollama external app status: %+v", apps[idx])
 	}
 
-	// Shared Python venv: registering mlx-lm must NOT hide unregistered omlx using the same python binary.
 	venvBin := filepath.Join(tmp, "shared-venv", "bin")
 	_ = os.MkdirAll(venvBin, 0o755)
 	pyExe := filepath.Join(venvBin, "python3")
@@ -245,7 +239,6 @@ func TestFilterUnregisteredLocalEnginesAndDetectExternalApps(t *testing.T) {
 		t.Fatalf("expected only unregistered omlx from shared venv, got %+v", venvFiltered)
 	}
 
-	// Non-app process on port 1234 (e.g. node returning 4xx / Models==nil) must NOT be misreported as running LM Studio.
 	fakePortDisc := &inferyard.ServiceDiscovery{
 		Status: "complete",
 		Services: []inferyard.DiscoveredService{

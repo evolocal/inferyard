@@ -42,8 +42,6 @@ func MonotonicNS() int64 {
 	return defaultMonoBaseNS + max(time.Since(defaultMonoOrigin).Nanoseconds(), 0)
 }
 
-// --- Live Event Emitter ---
-
 type LiveEventHandler func(eventType string, payload map[string]any)
 
 type LiveEventEmitter struct {
@@ -100,9 +98,6 @@ func (e *LiveEventEmitter) emitPrebuilt(eventType string, env map[string]any) {
 	e.mu.Unlock()
 }
 
-// --- TrialJournal ---
-
-// JournalRedactor decouples evidence redaction from internal/redaction (nil = pass-through).
 type JournalRedactor interface {
 	Text(string) string
 	Clean(any) any
@@ -540,8 +535,6 @@ func (j *TrialJournal) Seal(sealOpts TrialSealOptions) (map[string]any, error) {
 	})
 	return out, err
 }
-
-// --- Internal Journal Helpers ---
 
 func (j *TrialJournal) monotonicNSLocked() int64 {
 	cur := MonotonicNS()

@@ -32,7 +32,6 @@ var (
 	validAutoTuneModes         = map[string]bool{"quick": true, "thorough": true}
 )
 
-// CreateCandidate routes `inferyard config create` between local-engine batch creation and community creation.
 func CreateCandidate(ctx context.Context, opts CreateCandidateOptions) (map[string]any, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
@@ -208,8 +207,6 @@ func candResolveBundleMaxTokens(bundle map[string]any, contextSize int, explicit
 func candDefaultBundleTimeoutSeconds(bundle map[string]any, mode string) int {
 	return map[bool]int{true: 1200, false: 600}[mode == "on" && candBundleHasSVG(bundle)]
 }
-
-// --- Local Engine Batch Candidate Creation ---
 
 type candBundleTarget struct {
 	resolvedPath, out, rawOut string
@@ -934,7 +931,6 @@ func applyAutoTuneProvenance(engineSection map[string]any, ov *tuning.AutoTuneOv
 	}
 }
 
-// CreateLocalCandidates creates one or more unbound local-engine candidate directories.
 func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (map[string]any, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err

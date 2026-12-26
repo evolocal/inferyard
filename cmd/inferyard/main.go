@@ -334,8 +334,6 @@ func hasHelpFlag(args []string) bool {
 	return false
 }
 
-// parsedOpts parses whitespace-delimited tokens: name[/alias][:b|:i|:f|:ss|:is][mods][{enum|...}][=default]
-// mods: ! req, % req-nonempty, + noFalse, * explicit-empty(" "), ~ trim, @ preserveLink, $ ResolvePath, # canonicalPath.
 type parsedOpts struct {
 	fs  *flag.FlagSet
 	set map[string]bool
@@ -499,7 +497,7 @@ func emitCmdError(cmd string, err error, cfg cmdErrCfg) int {
 		catDet catalog.PreparationErrorDetailer
 		uf     *evidence.UnsupportedFormatError
 		auf    *analysis.UnsupportedFormatError
-		ce     *evidence.ContractError // alias of bundles.ContractError
+		ce     *evidence.ContractError
 		pfe    *evidence.PreflightError
 		hl     *hostlock.Error
 		ee     *evidence.EvidenceError

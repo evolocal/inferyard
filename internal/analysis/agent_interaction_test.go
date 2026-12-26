@@ -182,13 +182,11 @@ func TestAnalyzeAndBackfillAgentInteractionRun(t *testing.T) {
 		t.Fatalf("expected PeakMemoryBytes=4294967296, got %v", rec.PeakMemoryBytes)
 	}
 
-	// Idempotent re-backfill on sealed record.
 	rec2, err := BackfillAgentInteractionToStore(context.Background(), wdb, runDir, "batch-1")
 	if err != nil || rec2.RunID != rec.RunID {
 		t.Fatalf("idempotent backfill failed: %+v, %v", rec2, err)
 	}
 
-	// Tampering fails closed.
 	if err := os.WriteFile(filepath.Join(runDir, "verification.json"), []byte(`{"passed":false}`), 0o600); err != nil {
 		t.Fatalf("tamper: %v", err)
 	}

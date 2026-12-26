@@ -89,12 +89,10 @@ class TestRemoteNodeRunner(unittest.TestCase):
             sentinel.parent.mkdir(parents=True)
             sentinel.write_text("ok\n", encoding="utf-8")
 
-            # build-only must not require desktop preflight.
             with patch.object(run_remote_node.sys, "platform", "darwin"), patch.object(run_remote_node, "require_unlocked_desktop", side_effect=AssertionError("no desktop")), patch.object(run_remote_node.subprocess, "run", return_value=subprocess.CompletedProcess(["xcodebuild"], 0)) as rm, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(run_remote_node.main(["--build-only", "--out-dir", str(root / "ob"), "--derived-data", str(root / "dd")], host_home=hh), 0)
             self.assertEqual(rm.call_args.args[0][:2], ["xcodebuild", "build-for-testing"])
 
-            # Full run with prebuilt app & daemon.
             out = root / "out"
             rc, rm, cm = self._invoke(["--app", str(app), "--inferyardd", str(daemon), "--test-without-building", "--out-dir", str(out), "--timeout", "360", "--keep-workspace"], host_home=hh)
             self.assertEqual((rc, cm.call_count), (0, 1))
@@ -105,7 +103,6 @@ class TestRemoteNodeRunner(unittest.TestCase):
             run_dir = next(out.iterdir())
             self.assertEqual(json.loads((run_dir / "run.json").read_text("utf-8"))["suite"], run_remote_node.SUITE_NAME)
 
-            # Omitted app/daemon builds locally with production release build tags.
             rc_loc, rm_loc, _ = self._invoke(["--out-dir", str(root / "oloc")], host_home=hh)
             self.assertEqual(rc_loc, 0)
             go_cmds = [c.args[0] for c in rm_loc.call_args_list if c.args and c.args[0] and c.args[0][0] == "go"]
@@ -114,13 +111,11 @@ class TestRemoteNodeRunner(unittest.TestCase):
             self.assertEqual((len(studio_builds), len(daemon_builds)), (1, 1))
             self.assertEqual(studio_builds[0][:4], ["go", "build", "-tags", "release,mygo_noinspector"])
 
-            # Missing pass marker returns 65 and cleans up workspace.
             o65 = root / "o65"
             rc65, _, _ = self._invoke(["--app", str(app), "--inferyardd", str(daemon), "--out-dir", str(o65)], host_home=hh, log_text="none\n")
             self.assertEqual(rc65, 65)
             self.assertFalse((next(o65.iterdir()) / "workspace").exists())
 
-            # Host ~/.inferyard mutation raises RuntimeError.
             with self.assertRaisesRegex(RuntimeError, r"host ~/.inferyard"):
                 self._invoke(["--app", str(app), "--inferyardd", str(daemon), "--out-dir", str(root / "omut")], host_home=hh, hook=Mock(side_effect=lambda _c: sentinel.write_text("bad\n", encoding="utf-8")))
 

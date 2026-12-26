@@ -15,7 +15,6 @@ var (
 	winSlashHomePathRe     = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:/Users/(?:[^/\s"'` + "`" + `<>:;,\)\]\}\\=]+(?:(?:[ ]+|')[^/\s"'` + "`" + `<>:;,\)\]\}\\=]+)+(/)|[^/\s"'` + "`" + `<>:;,\)\]\}\\]+)`)
 )
 
-// RedactLocalPaths masks the current OS user's home directory and generic OS home paths.
 func RedactLocalPaths(text string) string {
 	if text == "" {
 		return ""
@@ -24,7 +23,6 @@ func RedactLocalPaths(text string) string {
 	return redactLocalPathsWithHome(text, home)
 }
 
-// RedactForFeedback applies both secret redaction and local path redaction.
 func RedactForFeedback(text string) string {
 	if text == "" {
 		return ""
@@ -32,8 +30,6 @@ func RedactForFeedback(text string) string {
 	return RedactLocalPaths(RedactSensitiveText(text))
 }
 
-// SanitizeFeedbackText normalizes line endings, strips ANSI/control runes, redacts
-// secrets and local home paths, and bounds the result to maxRunes.
 func SanitizeFeedbackText(raw string, maxRunes int, singleLine bool) string {
 	if raw == "" {
 		return ""

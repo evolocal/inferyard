@@ -24,7 +24,6 @@ const (
 	tuneCLISmallDiffFlag = " allow-small-differences:b+"
 )
 
-// Test-injectable hooks for deterministic CLI unit tests across CLI-flag engines.
 var (
 	cliTunePlanFn = tuning.PlanCLITune
 	cliTuneRunFn  = tuning.RunCLITune
@@ -87,7 +86,6 @@ func handleTuneCLI(
 	engineRef := cmp.Or(a.s("installation"), a.s("engine"))
 	inst, instPath, err := resolveCLITuneInstallation(ctx, fam, engineRef)
 	if err != nil {
-		// Dry-run --plan inspects model + host hardware without booting the server when no explicit engine ref failed.
 		if !a.b("plan") || engineRef != "" {
 			errCode := famSlug + "_engine_not_found"
 			if a.b("json") {

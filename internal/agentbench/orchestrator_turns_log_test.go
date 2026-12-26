@@ -20,9 +20,9 @@ type turnsLogProbeDriver struct {
 	run func(ctx context.Context, req DriverRunRequest) (DriverRunOutcome, error)
 }
 
-func (d turnsLogProbeDriver) ID() string              { return d.id }
-func (d turnsLogProbeDriver) DisplayName() string     { return d.id }
-func (d turnsLogProbeDriver) BaseOverheadBytes() int  { return 0 }
+func (d turnsLogProbeDriver) ID() string             { return d.id }
+func (d turnsLogProbeDriver) DisplayName() string    { return d.id }
+func (d turnsLogProbeDriver) BaseOverheadBytes() int { return 0 }
 func (d turnsLogProbeDriver) DefaultProtocolMode(map[string]string) proxy.ProtocolMode {
 	return proxy.ProtocolModeNativeChat
 }
@@ -120,7 +120,6 @@ func TestRunBlocksSealingWhenTurnsLogPersistFails(t *testing.T) {
 		t.Fatalf("expected original turns.jsonl preserved, err=%v len=%d", readErr, len(raw))
 	}
 
-	// Normal zero-request run still seals cleanly.
 	zeroDir := filepath.Join(t.TempDir(), "zero-run")
 	res, err := Run(context.Background(), RunOptions{
 		RunDir:                    zeroDir,

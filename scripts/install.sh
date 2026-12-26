@@ -1,8 +1,6 @@
 #!/bin/sh
 set -eu
 
-# InferYard pure-Go CLI installer for macOS and Linux.
-# Downloads the release binary and SHA256SUMS, verifies SHA-256, and installs atomically.
 
 DEFAULT_REPO="evolocal/inferyard"
 DEFAULT_UPDATE_BASE="https://updates.evolocal.ai"

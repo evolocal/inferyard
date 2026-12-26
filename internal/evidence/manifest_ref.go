@@ -223,8 +223,6 @@ func CheckPresentationSeal(root string, names []string) error {
 	return nil
 }
 
-// --- Evidence References & Message Snapshots ---
-
 func VerifyReference(root string, ref map[string]any, trial *TrialEvidence) error {
 	pathVal, shaVal := strAt(ref, "path"), strAt(ref, "sha256")
 	member, hasMember := ref["member"]
@@ -341,8 +339,6 @@ func VerifyMessageSnapshotsWithEvents(trial *TrialEvidence, events []map[string]
 	}
 	return nil
 }
-
-// --- Block Interval Collector ---
 
 type BlockIntervalCollector struct {
 	blockCount, firstBlockNS, lastBlockNS int64

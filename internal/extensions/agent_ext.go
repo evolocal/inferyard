@@ -19,7 +19,6 @@ import (
 	"inferyard/internal/agentbench"
 )
 
-// AgentManifestSchemaVersion is the only supported agent extension manifest schema version.
 const AgentManifestSchemaVersion = 1
 
 const (
@@ -33,7 +32,6 @@ var (
 	_                  agentbench.Driver = (*AgentExtension)(nil)
 )
 
-// AgentManifest describes an external Agent Bench driver loaded from extension.json.
 type AgentManifest struct {
 	SchemaVersion     int               `json:"schema_version"`
 	ID                string            `json:"id"`
@@ -47,7 +45,6 @@ type AgentManifest struct {
 	Env               map[string]string `json:"env,omitempty"`
 }
 
-// ParseAgentManifest strictly decodes and validates an agent extension manifest.
 func ParseAgentManifest(raw []byte) (*AgentManifest, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, errors.New("agent manifest: empty JSON input")
@@ -67,7 +64,6 @@ func ParseAgentManifest(raw []byte) (*AgentManifest, error) {
 	return &m, nil
 }
 
-// Validate checks AgentManifest invariants and applies defaults.
 func (m *AgentManifest) Validate() error {
 	if m == nil || m.SchemaVersion != AgentManifestSchemaVersion {
 		return fmt.Errorf("agent manifest: unsupported schema_version (want %d)", AgentManifestSchemaVersion)
@@ -108,13 +104,11 @@ func agentCloneManifest(m AgentManifest) AgentManifest {
 	return m
 }
 
-// AgentExtension adapts an external NDJSON JSON-RPC 2.0 subprocess to agentbench.Driver.
 type AgentExtension struct {
 	dir      string
 	manifest AgentManifest
 }
 
-// NewAgentExtension validates and wraps an AgentManifest for RPC execution.
 func NewAgentExtension(dir string, m *AgentManifest) (*AgentExtension, error) {
 	if m == nil {
 		return nil, errors.New("agent extension: nil manifest")
@@ -141,7 +135,6 @@ func (a *AgentExtension) DefaultProtocolMode(_ map[string]string) agentbench.Pro
 	return agentbench.ProtocolModeNativeChat
 }
 
-// Check executes a short-lived manifest RPC handshake to verify the agent subprocess.
 func (a *AgentExtension) Check(ctx context.Context) error {
 	ctx = cmp.Or(ctx, context.Background())
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
@@ -162,7 +155,6 @@ func (a *AgentExtension) Check(ctx context.Context) error {
 	return nil
 }
 
-// Detect invokes the agent subprocess's "detect" RPC method and enforces manifest identity.
 func (a *AgentExtension) Detect(ctx context.Context, binaryOverride string) agentbench.DriverInfo {
 	ctx = cmp.Or(ctx, context.Background())
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
@@ -205,7 +197,6 @@ type agentRunOutcomeWire struct {
 	ErrorMessage      string `json:"error_message"`
 }
 
-// Run executes the agent subprocess's "run" RPC method against the observing proxy.
 func (a *AgentExtension) Run(ctx context.Context, req agentbench.DriverRunRequest) (agentbench.DriverRunOutcome, error) {
 	ctx = cmp.Or(ctx, context.Background())
 	rpcCtx := ctx

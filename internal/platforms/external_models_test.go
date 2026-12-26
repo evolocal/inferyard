@@ -82,14 +82,12 @@ func TestScanAssetsOllamaManifestAndGGUFBlob(t *testing.T) {
 		}
 	}
 
-	// Two tags sharing the same blob: specific tag qwen3:8b must win over qwen3:latest, and size counted once.
 	modelLayers := []map[string]any{
 		{"mediaType": ollamaModelMediaType, "digest": "sha256:" + digestA, "size": len(ggufBytes)},
 		{"mediaType": ollamaProjMediaType, "digest": "sha256:" + digestProj, "size": len(projBytes)},
 	}
 	writeManifest("registry.ollama.ai/library/qwen3/latest", modelLayers)
 	writeManifest("registry.ollama.ai/library/qwen3/8b", modelLayers)
-	// Non-GGUF blob manifest must be ignored.
 	writeManifest("registry.ollama.ai/library/badmodel/latest", []map[string]any{
 		{"mediaType": ollamaModelMediaType, "digest": "sha256:" + digestBad, "size": 15},
 	})
@@ -160,7 +158,6 @@ func TestScanAssetsHFSnapshotReadableName(t *testing.T) {
 		t.Fatalf("expected HF snapshot name Qwen/Qwen3-8B, got %+v", scan.Models)
 	}
 
-	// Add a second snapshot under the same repo -> short revision disambiguator should appear.
 	rev2 := "11223344aabbccdd0123456789abcdef01234567"
 	snap2 := filepath.Join(hub, "models--Qwen--Qwen3-8B", "snapshots", rev2)
 	if err := os.MkdirAll(snap2, 0o755); err != nil {

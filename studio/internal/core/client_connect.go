@@ -16,7 +16,6 @@ import (
 	"inferyard/internal/clientconnect"
 )
 
-// Convenient aliases for Studio callers that consume clientconnect types via core.
 type (
 	ClientMeta          = clientconnect.ClientMeta
 	ClientStatus        = clientconnect.ClientStatus
@@ -194,7 +193,6 @@ func magpieStatusToClientStatus(st MagpieStatus, routes []GatewayRoute) clientco
 	}
 }
 
-// MagpieStatusFromClientStatus reconstructs a MagpieStatus from a Magpie ClientStatus.
 func MagpieStatusFromClientStatus(cs ClientStatus) (MagpieStatus, bool) {
 	if clientconnect.NormalizeID(cs.ClientID) != "magpie" {
 		return MagpieStatus{}, false
@@ -261,7 +259,6 @@ func normalizeClientStatus(c clientconnect.Connector, st clientconnect.ClientSta
 	return st
 }
 
-// ClientGatewayInfo converts Studio's GatewayStatus into clientconnect.GatewayInfo.
 func (s *Service) ClientGatewayInfo() clientconnect.GatewayInfo {
 	gw := s.GatewayStatus()
 	routes := make([]clientconnect.GatewayRoute, 0, len(gw.Routes))
@@ -277,7 +274,6 @@ func (s *Service) ClientGatewayInfo() clientconnect.GatewayInfo {
 	}
 }
 
-// ListClientConnectors returns metadata for all registered client connectors in deterministic order.
 func (s *Service) ListClientConnectors() []clientconnect.ClientMeta {
 	conns := clientconnect.List()
 	out := make([]clientconnect.ClientMeta, 0, len(conns))
@@ -287,8 +283,6 @@ func (s *Service) ListClientConnectors() []clientconnect.ClientMeta {
 	return out
 }
 
-// DetectClients runs detection concurrently across all registered client connectors,
-// preserving registry order and bounding each connector's timeout independently.
 func (s *Service) DetectClients(ctx context.Context) []clientconnect.ClientStatus {
 	ctx = normalizeProgressCtx(ctx)
 	conns := clientconnect.List()
@@ -311,7 +305,6 @@ func (s *Service) DetectClients(ctx context.Context) []clientconnect.ClientStatu
 	return results
 }
 
-// DetectClient runs detection for one registered client connector by ID.
 func (s *Service) DetectClient(ctx context.Context, clientID string) (clientconnect.ClientStatus, *ApiError) {
 	id := clientconnect.NormalizeID(clientID)
 	if id == "" {
@@ -326,13 +319,10 @@ func (s *Service) DetectClient(ctx context.Context, clientID string) (clientconn
 	return normalizeClientStatus(conn, conn.Detect(detectCtx, s.ClientGatewayInfo())), nil
 }
 
-// ApplyClientConnect writes or updates the target client's local configuration for InferYard's gateway.
 func (s *Service) ApplyClientConnect(ctx context.Context, clientID string) (clientconnect.ApplyResult, *ApiError) {
 	return s.ApplyClientConnectWithModel(ctx, clientID, "")
 }
 
-// ApplyClientConnectWithModel writes or updates the target client's local configuration
-// targeting an explicit model (or the gateway's current model when model is empty).
 func (s *Service) ApplyClientConnectWithModel(ctx context.Context, clientID, model string) (clientconnect.ApplyResult, *ApiError) {
 	id := clientconnect.NormalizeID(clientID)
 	if id == "" {
@@ -352,7 +342,6 @@ func (s *Service) ApplyClientConnectWithModel(ctx context.Context, clientID, mod
 	return res, nil
 }
 
-// RestoreClientConnect cleanly removes InferYard's configuration from the target client.
 func (s *Service) RestoreClientConnect(ctx context.Context, clientID string) (clientconnect.RestoreResult, *ApiError) {
 	id := clientconnect.NormalizeID(clientID)
 	if id == "" {
@@ -391,7 +380,6 @@ func connectorSupportsAutoApply(ctx context.Context, conn clientconnect.Connecto
 	return conn.Detect(detectCtx, gw).CanConfigure
 }
 
-// LaunchClient auto-configures (when supported) and launches a desktop app or interactive CLI client.
 func (s *Service) LaunchClient(ctx context.Context, clientID string, opts clientconnect.LaunchOptions) (clientconnect.LaunchPlan, *ApiError) {
 	id := clientconnect.NormalizeID(clientID)
 	if id == "" {

@@ -36,7 +36,6 @@ func assertUniqueExcludingRoot(rt *rapid.T, rootPID int64, workers []Identity) {
 	}
 }
 
-// INF-696-proctree-01: proctree_signal_pid_rejects_nonpositive_and_overflow_pids
 func TestPropProctreeSignalPIDRejectsNonpositiveAndOverflowPIDs(t *testing.T) {
 	badPIDGen := rapid.OneOf(
 		rapid.Int64Range(math.MinInt64, 0),
@@ -55,7 +54,6 @@ func TestPropProctreeSignalPIDRejectsNonpositiveAndOverflowPIDs(t *testing.T) {
 	})
 }
 
-// INF-696-proctree-02: proctree_discover_workers_excludes_root_and_deduplicates
 func TestPropProctreeDiscoverWorkersExcludesRootAndDeduplicates(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		rootPID := rapid.Int64Range(100, 500).Draw(rt, "rootPID")
@@ -113,7 +111,6 @@ func TestPropProctreeDiscoverWorkersExcludesRootAndDeduplicates(t *testing.T) {
 			},
 		}
 
-		// Baseline discovery with clean prevWorkers (subset of livePool).
 		cleanPrev := make([]Identity, 0, len(livePool))
 		for i, w := range livePool {
 			if rapid.Bool().Draw(rt, fmt.Sprintf("keepPrev_%d", i)) {
@@ -126,7 +123,6 @@ func TestPropProctreeDiscoverWorkersExcludesRootAndDeduplicates(t *testing.T) {
 		}
 		assertUniqueExcludingRoot(rt, rootPID, baseWorkers)
 
-		// Polluted prevWorkers: inject root.PID (matching + bogus ticks), duplicates of cleanPrev, and dead stale workers.
 		pollutedPrev := append([]Identity{}, cleanPrev...)
 		pollutedPrev = append(pollutedPrev,
 			Identity{PID: rootPID, StartTicks: rootTicks},
@@ -157,7 +153,6 @@ func TestPropProctreeDiscoverWorkersExcludesRootAndDeduplicates(t *testing.T) {
 	})
 }
 
-// INF-SUI1-0e651a88-90: proctree_discover_workers_finds_setpgid_descendants_and_guards_reuse
 func TestPropProctreeDiscoverWorkersFindsSetpgidDescendantsAndGuardsReuse(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		rootPID := rapid.Int64Range(200, 600).Draw(rt, "rootPID")
@@ -185,7 +180,7 @@ func TestPropProctreeDiscoverWorkersFindsSetpgidDescendantsAndGuardsReuse(t *tes
 			case "setpgid_descendant":
 				anc := rapid.SampledFrom(validAncestors).Draw(rt, fmt.Sprintf("anc_%d", i))
 				ticks := anc.StartTicks + rapid.Int64Range(0, 300).Draw(rt, fmt.Sprintf("dt_%d", i))
-				grp := pid // distinct setpgid group != pgid
+				grp := pid
 				rows = append(rows, Row{PID: pid, Parent: anc.PID, Group: grp})
 				ticksByPID[pid], parentByPID[pid], groupByPID[pid] = ticks, anc.PID, grp
 				validAncestors = append(validAncestors, Identity{PID: pid, StartTicks: ticks})
@@ -202,7 +197,6 @@ func TestPropProctreeDiscoverWorkersFindsSetpgidDescendantsAndGuardsReuse(t *tes
 				ticksByPID[pid], parentByPID[pid], groupByPID[pid] = ticks, 1, pid
 				rejectedPIDs[pid] = true
 			case "recycled_setpgid_child":
-				// StartTicks strictly older than parent/root -> PID reuse must NOT be adopted.
 				anc := rapid.SampledFrom(validAncestors).Draw(rt, fmt.Sprintf("ranc_%d", i))
 				ticks := anc.StartTicks - rapid.Int64Range(1, 500).Draw(rt, fmt.Sprintf("rdt_%d", i))
 				if ticks <= 0 {
@@ -217,7 +211,6 @@ func TestPropProctreeDiscoverWorkersFindsSetpgidDescendantsAndGuardsReuse(t *tes
 			}
 		}
 
-		// Shuffle rows to verify transitive fixpoint discovers multi-hop setpgid descendants in any table order.
 		shuffledRows := rapid.Permutation(rows).Draw(rt, "shuffledRows")
 
 		ops := Ops{
@@ -264,7 +257,6 @@ func TestPropProctreeDiscoverWorkersFindsSetpgidDescendantsAndGuardsReuse(t *tes
 			}
 		}
 
-		// Same-group entry with startTicks < root.StartTicks must fail closed with os.ErrInvalid.
 		staleSameGroupPID := rootPID + 900
 		badRows := append(append([]Row{}, shuffledRows...), Row{PID: staleSameGroupPID, Parent: rootPID, Group: pgid})
 		badTicks := make(map[int64]int64, len(ticksByPID)+1)
@@ -286,7 +278,6 @@ func TestPropProctreeDiscoverWorkersFindsSetpgidDescendantsAndGuardsReuse(t *tes
 	})
 }
 
-// INF-SUI2-9ea21923-11: worker_discovery_pid_reuse_and_telemetry_probe_filtering
 func TestPropProctreeWorkerDiscoveryPIDReuseAndEphemeralVanish(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		rootPID := rapid.Int64Range(300, 700).Draw(rt, "rootPID")
@@ -326,7 +317,6 @@ func TestPropProctreeWorkerDiscoveryPIDReuseAndEphemeralVanish(t *testing.T) {
 			ticksMap[recycledPID] = newRecycledTicks
 		}
 
-		// Ephemeral child appears on first ReadTicks call, then vanishes (os.ErrNotExist) before ConfirmParent.
 		ephCalls := 0
 		ops := Ops{
 			Table: func() ([]Row, error) { return rows, nil },
@@ -360,7 +350,6 @@ func TestPropProctreeWorkerDiscoveryPIDReuseAndEphemeralVanish(t *testing.T) {
 			},
 		}
 
-		// Pass the exited prior worker whose PID was recycled into prevWorkers.
 		prevWorkers := []Identity{{PID: recycledPID, StartTicks: oldWorkerTicks}}
 		workers, err := ops.DiscoverWorkers(root, pgid, prevWorkers, false)
 		if err != nil {
@@ -386,7 +375,6 @@ func TestPropProctreeWorkerDiscoveryPIDReuseAndEphemeralVanish(t *testing.T) {
 			rt.Fatalf("recycled PID reused by unrelated process should be dropped, got %+v", gotMap)
 		}
 
-		// Live worker whose startTicks mutates between SameProcess check and table scan MUST fail with os.ErrInvalid.
 		steadyCalls := 0
 		raceOps := ops
 		raceOps.ReadTicks = func(pid int64) (int64, error) {

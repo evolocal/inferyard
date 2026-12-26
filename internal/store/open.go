@@ -42,7 +42,6 @@ func IsClosedError(err error) bool {
 	return err != nil && (errors.Is(err, ErrClosed) || strings.Contains(err.Error(), "sql: database is closed"))
 }
 
-// Budget enforces explicit upper bounds on rows and bytes loaded from SQLite.
 type Budget struct {
 	MaxRows  int
 	MaxBytes int64
@@ -108,7 +107,6 @@ func posOr(v, def int) int {
 	return def
 }
 
-// Open opens dbPath with separated Writer (single conn, BEGIN IMMEDIATE) and Reader (mode=ro) pools.
 func Open(dbPath string, opts OpenOptions) (*DB, error) {
 	absPath, err := validateDBPath(dbPath, opts.RootDir)
 	if err != nil {

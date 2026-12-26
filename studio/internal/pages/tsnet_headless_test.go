@@ -44,7 +44,6 @@ func TestTSNetSettingsAndAddNodeHeadless(t *testing.T) {
 		settleFrames(tt)
 		requireTexts(t, tt, tr("settings.tsnet.title"), tr("settings.tsnet.badge.disabled"))
 
-		// Enable embedded Tailscale via Settings switch.
 		click(t, tt, tr("settings.tsnet.switch_label"))
 		settleFrames(tt)
 		if len(gotCfg) != 1 || !gotCfg[0].Enabled {
@@ -52,7 +51,6 @@ func TestTSNetSettingsAndAddNodeHeadless(t *testing.T) {
 		}
 		requireTexts(t, tt, tr("settings.tsnet.badge.needs_login"), tr("settings.tsnet.action.login"))
 
-		// Open Tailscale auth URL in browser and copy auth URL.
 		click(t, tt, tr("settings.tsnet.action.login"))
 		settleFrames(tt)
 		if openedURL != "https://login.tailscale.com/a/studio-settings" {
@@ -64,7 +62,6 @@ func TestTSNetSettingsAndAddNodeHeadless(t *testing.T) {
 			t.Fatalf("clipboard = %q, want login URL", tt.Clipboard())
 		}
 
-		// Transition to connected -> IPv4 badge & logout action appear.
 		s.nodes.tsnetStatus = remote.TSNetStatus{
 			Enabled:     true,
 			State:       remote.TSNetStateConnected,
@@ -118,21 +115,18 @@ func TestTSNetSettingsAndAddNodeHeadless(t *testing.T) {
 		t.Cleanup(tt.Close)
 		settleFrames(tt)
 
-		// Disabled state shows one-click enable button.
 		requireTexts(t, tt, tr("nodes.pairing.tsnet_enable_action"))
 		overlayClickSettle(t, tt, tr("nodes.pairing.tsnet_enable_action"))
 		if enabledCalls != 1 {
 			t.Fatalf("enabledCalls = %d, want 1", enabledCalls)
 		}
 
-		// NeedsLogin state shows browser login CTA.
 		requireTexts(t, tt, tr("nodes.pairing.tsnet_needs_login"), tr("settings.tsnet.action.login"))
 		overlayClickSettle(t, tt, tr("settings.tsnet.action.login"))
 		if openedURL != "https://login.tailscale.com/a/add-node" {
 			t.Fatalf("openedURL = %q", openedURL)
 		}
 
-		// Connected state displays ready-to-copy cross-network join command.
 		s.nodes.tsnetStatus = remote.TSNetStatus{
 			Enabled:    true,
 			State:      remote.TSNetStateConnected,

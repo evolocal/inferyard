@@ -14,7 +14,6 @@ import (
 	"inferyard/internal/embedded"
 )
 
-// DefaultVerifiedFeedURL is the published R2 URL for the verified engine catalog.
 const DefaultVerifiedFeedURL = "https://updates.evolocal.ai/engines/verified.json"
 
 type (
@@ -187,7 +186,6 @@ func getCompiledSchema() (*jsonschema.Schema, error) {
 	return compiledSchema, schemaErr
 }
 
-// Parse validates raw UTF-8 JSON against engine_verified.schema.json and builds lookup indexes.
 func Parse(raw []byte) (*VerifiedCatalog, error) {
 	sch, err := getCompiledSchema()
 	if err != nil {
@@ -210,7 +208,6 @@ func Parse(raw []byte) (*VerifiedCatalog, error) {
 	return &cat, nil
 }
 
-// Embedded returns the compile-time embedded verified engine catalog.
 func Embedded() *VerifiedCatalog {
 	embeddedOnce.Do(func() {
 		cat, err := Parse(embedded.VerifiedEnginesJSON())
@@ -222,7 +219,6 @@ func Embedded() *VerifiedCatalog {
 	return embeddedCatalog
 }
 
-// Active returns the live verified catalog if updated from the remote feed, otherwise Embedded().
 func Active() *VerifiedCatalog {
 	liveMu.RLock()
 	cat := liveCatalog
@@ -233,7 +229,6 @@ func Active() *VerifiedCatalog {
 	return Embedded()
 }
 
-// SetLive installs a validated remote verified catalog as the active catalog (nil resets to Embedded).
 func SetLive(cat *VerifiedCatalog) {
 	liveMu.Lock()
 	liveCatalog = cat

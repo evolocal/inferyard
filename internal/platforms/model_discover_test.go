@@ -11,7 +11,6 @@ import (
 
 func TestGGUFShardsCompanionsAndCache(t *testing.T) {
 	tmp := t.TempDir()
-	// 1. Shard filename parsing & completeness.
 	if p, i, tot, ok := ParseGGUFShardFilename("Model-Q4-00001-of-00003.gguf"); !ok || p != "Model-Q4" || i != 1 || tot != 3 {
 		t.Fatalf("ParseGGUFShardFilename failed: %q %d/%d %v", p, i, tot, ok)
 	}
@@ -29,7 +28,6 @@ func TestGGUFShardsCompanionsAndCache(t *testing.T) {
 		t.Fatal("secondary shard must not be complete")
 	}
 
-	// 2. Persistent WorkspaceDB GGUF cache round-trip.
 	wdb, err := store.OpenWorkspaceDB(t.TempDir(), store.OpenOptions{})
 	if err != nil {
 		t.Fatalf("OpenWorkspaceDB: %v", err)
@@ -60,7 +58,6 @@ func TestGGUFShardsCompanionsAndCache(t *testing.T) {
 }
 
 func TestKVArchCalculationGGUFAndConfig(t *testing.T) {
-	// GGUF standard + full_attention_interval + per-layer arrays + zero-KV rejection.
 	std := parseGGUFKVArch(map[string]any{
 		"llama.block_count": int64(32), "llama.attention.head_count_kv": int64(8),
 		"llama.attention.key_length": int64(128), "llama.attention.value_length": int64(128),
@@ -83,7 +80,6 @@ func TestKVArchCalculationGGUFAndConfig(t *testing.T) {
 		t.Fatalf("unexpected per-layer array KV arch: %+v", arr)
 	}
 
-	// HuggingFace config.json with hybrid layer_types.
 	cfgKV := extractConfigKVArch(map[string]any{
 		"num_hidden_layers":   int64(4),
 		"num_key_value_heads": int64(8),
@@ -93,7 +89,6 @@ func TestKVArchCalculationGGUFAndConfig(t *testing.T) {
 	if cfgKV.kvElementsPerToken != 2*8*256 {
 		t.Fatalf("unexpected config hybrid KV arch: %+v", cfgKV)
 	}
-	// All non-KV layer types -> zero-KV omits fields.
 	zeroKV := extractConfigKVArch(map[string]any{
 		"num_hidden_layers": int64(2), "num_key_value_heads": int64(8), "head_dim": int64(128),
 		"layer_types": []any{"mamba", "linear_attention"},
@@ -113,7 +108,6 @@ func TestCustomTokenizerChatTemplateFreezing(t *testing.T) {
 	if !ok || len(frozen) == 0 {
 		t.Fatalf("expected custom tokenizer chat template to freeze, ok=%v", ok)
 	}
-	// Cross-repo spec rejected.
 	if _, ok := ReadCustomTokenizerChatTemplate(dir, map[string]any{"auto_map": map[string]any{"AutoTokenizer": "org/repo--tok.MyTok"}}); ok {
 		t.Fatal("cross-repo auto_map must be rejected")
 	}

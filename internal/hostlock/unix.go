@@ -130,7 +130,6 @@ func flockExclusiveNB(file *os.File) error {
 		if err == nil || !IsCode(err, ErrCodeLockHeld) {
 			return err
 		}
-		// If LOCK_SH also contends, a real exclusive holder is active: fail fast.
 		if shErr := flockNB(file, unix.LOCK_SH); shErr != nil {
 			if IsCode(shErr, ErrCodeLockHeld) {
 				return err
@@ -225,7 +224,6 @@ func probeLockFile(path string) (bool, error) {
 	return false, nil
 }
 
-// ReadStateBytes performs a bounded (1 MiB), no-follow, safety-checked read of statePath.
 func ReadStateBytes(path string) ([]byte, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {

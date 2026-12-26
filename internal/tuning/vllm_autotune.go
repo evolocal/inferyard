@@ -58,19 +58,17 @@ func init() {
 	registerCLITuneStrategy("vllm", &vllmTuneStrategy{})
 }
 
-// VLLMModelFacts captures local model directory and host/GPU hardware facts for vLLM auto-tuning.
 type VLLMModelFacts struct {
 	ModelPath      string `json:"model_path"`
 	ModelName      string `json:"model_name,omitempty"`
 	Arch           string `json:"arch,omitempty"`
 	ModelSizeBytes int64  `json:"model_size_bytes,omitempty"`
-	Backend        string `json:"backend,omitempty"` // cuda | metal | cpu
-	System         string `json:"system,omitempty"`  // Linux | Darwin
+	Backend        string `json:"backend,omitempty"`
+	System         string `json:"system,omitempty"`
 	TotalRAMBytes  int64  `json:"total_ram_bytes,omitempty"`
 	GPUVRAMBytes   int64  `json:"gpu_vram_bytes,omitempty"`
 }
 
-// InspectVLLMModelFacts inspects a local model directory (summing weights via os.Stat) and host/GPU hardware.
 func InspectVLLMModelFacts(ctx context.Context, modelPath, backend, system string) (VLLMModelFacts, error) {
 	p := strings.TrimSpace(modelPath)
 	if p == "" {
@@ -109,7 +107,6 @@ func InspectVLLMModelFacts(ctx context.Context, modelPath, backend, system strin
 	}, nil
 }
 
-// SanitizeVLLMTuneOverlay validates a vLLM auto-tune overlay, rejecting forbidden flags and paths.
 func SanitizeVLLMTuneOverlay(in AutoTuneOverlay) (AutoTuneOverlay, error) {
 	sanitized, err := SanitizeStrataTuneOverlay(in)
 	if err != nil {
@@ -216,7 +213,6 @@ func (*vllmTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTune
 		skipped = append(skipped, AutoTunePlanSkipped{Name: name, Reason: reason})
 	}
 
-	// 1-3. gpu_mem_85, gpu_mem_90, gpu_mem_95 (--gpu-memory-utilization, exact)
 	for _, spec := range []struct {
 		name, val, desc string
 	}{
@@ -234,7 +230,6 @@ func (*vllmTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTune
 		}
 	}
 
-	// 4. gpu_mem_30 (--gpu-memory-utilization 0.30, exact): room goal only.
 	switch {
 	case backend == "cpu":
 		addSkip("gpu_mem_30", "CPU backend does not use GPU KV utilization")
@@ -247,7 +242,6 @@ func (*vllmTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTune
 			"--gpu-memory-utilization", "0.30", map[string]any{"--gpu-memory-utilization": "0.30"}, "exact")
 	}
 
-	// 5. chunked_prefill (--enable-chunked-prefill, exact): CUDA only.
 	if backend != "cuda" {
 		addSkip("chunked_prefill", "CUDA backend optimization")
 	} else {
@@ -255,7 +249,6 @@ func (*vllmTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTune
 			"--enable-chunked-prefill", true, map[string]any{"--enable-chunked-prefill": true}, "exact")
 	}
 
-	// 6. max_batched_8192 (--max-num-batched-tokens 8192, exact): CUDA + !roomGoal.
 	switch {
 	case backend != "cuda":
 		addSkip("max_batched_8192", "CUDA backend optimization")
@@ -266,7 +259,6 @@ func (*vllmTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTune
 			"--max-num-batched-tokens", "8192", map[string]any{"--max-num-batched-tokens": "8192"}, "exact")
 	}
 
-	// 7. kv_fp8 (--kv-cache-dtype fp8, quality): CUDA + AllowLossy.
 	switch {
 	case backend != "cuda":
 		addSkip("kv_fp8", "requires CUDA GPU")

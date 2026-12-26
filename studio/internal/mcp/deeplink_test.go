@@ -40,12 +40,10 @@ func TestForwardDeepLinkToRunningStudio(t *testing.T) {
 		t.Fatalf("received deeplink = %q, want %q", got, want)
 	}
 
-	// Non-inferyard scheme must be rejected locally.
 	if ForwardDeepLink(t.Context(), dir, "https://evil.example/launch") {
 		t.Fatal("expected non-inferyard scheme to be rejected")
 	}
 
-	// Cross-origin request to /deeplink must be rejected with 403.
 	epURL := strings.Replace(srv.Endpoint().URL, MCPHTTPPath, DeepLinkHTTPPath, 1)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, epURL, strings.NewReader(`{"url":"inferyard://launch?artifact_id=a"}`))
 	if err != nil {

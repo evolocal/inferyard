@@ -10,8 +10,6 @@ import (
 	"strings"
 )
 
-// RegisterURLScheme installs a user-level XDG desktop entry pointing to the current executable
-// with an absolute quoted path so `inferyard://` links work from any working directory.
 func RegisterURLScheme() error {
 	exePath, err := os.Executable()
 	if err != nil || strings.TrimSpace(exePath) == "" {

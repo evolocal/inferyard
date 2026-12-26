@@ -53,7 +53,6 @@ func TestInspectWorkspaceSelfHealsLegacyUnindexedTelemetryRowAndHandlesClosedDB(
 	}
 	defer func() { _ = wdb.Close() }()
 
-	// Seed a legacy v3-style row (telemetry_indexed=0 and 0 rows in run_telemetry).
 	td, err := analysis.ReadTrial(runDir, analysis.ReadTrialOptions{AllowUnsealed: false})
 	if err != nil {
 		t.Fatalf("ReadTrial: %v", err)
@@ -69,7 +68,6 @@ func TestInspectWorkspaceSelfHealsLegacyUnindexedTelemetryRowAndHandlesClosedDB(
 		t.Fatalf("reset telemetry_indexed: %v", err)
 	}
 
-	// InspectWorkspace must detect telemetry_indexed=0 and re-backfill telemetry automatically.
 	if _, err := InspectWorkspace(ctx, InspectOptions{Workspace: ws, WorkspaceDB: wdb}); err != nil {
 		t.Fatalf("InspectWorkspace: %v", err)
 	}
@@ -82,7 +80,6 @@ func TestInspectWorkspaceSelfHealsLegacyUnindexedTelemetryRowAndHandlesClosedDB(
 		t.Fatalf("expected %d self-healed telemetry rows, got %d (err=%v)", len(td.Samples), len(tel), err)
 	}
 
-	// Closing WorkspaceDB mid-flight must return a closed error without panicking.
 	if err := wdb.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}

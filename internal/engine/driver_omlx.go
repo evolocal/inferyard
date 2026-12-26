@@ -299,7 +299,7 @@ func (*omlxDriver) MatchStartupParam(key, req string, obs ObservedParam) (bool, 
 		if ok1 && ok2 {
 			tol := 0.01
 			if obs.Source == "startup_log" {
-				tol = 0.06 // oMLX formats startup ceiling logs with Python ":.1f" GB precision.
+				tol = 0.06
 			}
 			return math.Abs(rf-of) <= tol, true
 		}

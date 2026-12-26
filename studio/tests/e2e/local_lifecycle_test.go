@@ -435,8 +435,6 @@ func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 	require(t, err == nil && json.Unmarshal(rawAfter, &hostAfter) == nil && !hostAfter.Dirty, "expected dirty=false: %s err=%v", string(rawAfter), err)
 }
 
-// --- Local & Remote Sweep E2E ---
-
 func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core.Service, string, []string) {
 	t.Helper()
 	cli, ctx := ResolveCLI(t), context.Background()
@@ -614,8 +612,6 @@ func TestRemoteNodeSweepLifecycle(t *testing.T) {
 	require(t, synced.IsRemote && synced.VerifiedFromRaw, "expected VerifiedFromRaw remote report, got %+v", synced)
 }
 
-// --- Agent Interaction E2E ---
-
 func TestAgentBenchPublicCLI(t *testing.T) {
 	if strings.TrimSpace(os.Getenv("STUDIO_AGENT_E2E_ROOT")) == "" {
 		allowParallel(t)
@@ -651,7 +647,6 @@ func TestAgentBenchPublicCLI(t *testing.T) {
 	drvList, _ := drvDetails["drivers"].([]any)
 	require(t, len(drvList) >= 2, "expected dima and codex in drivers: %+v", drvResp)
 
-	// Reject unsupported 64K tier.
 	badCode, _, _, _ := runWithPath("agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "65536")
 	require(t, badCode == 2, "expected exit 2 for unsupported 64K tier, got %d", badCode)
 

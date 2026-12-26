@@ -27,8 +27,8 @@ var errNoRunningGateway = errors.New(noGatewayActionMessage)
 
 type resolvedGateway struct {
 	Info       clientconnect.GatewayInfo
-	Source     string // "explicit", "studio", "discovered", "offline"
-	Upstream   string // original upstream base URL before any ephemeral bridge proxy
+	Source     string
+	Upstream   string
 	ProxyToken string
 	Close      func()
 }
@@ -44,7 +44,6 @@ func resolveLaunchGateway(
 		return resolvedGateway{}, err
 	}
 
-	// Step 1: Explicit --gateway <url> skips auto-probe and service discovery.
 	if trimmed := strings.TrimSpace(explicitURL); trimmed != "" {
 		gw, err := deps.probeGateway(ctx, trimmed)
 		if err != nil {
@@ -56,7 +55,6 @@ func resolveLaunchGateway(
 		return resolvedGateway{Info: gw, Source: "explicit", Upstream: gw.BaseURL}, nil
 	}
 
-	// Step 2: Probe InferYard Studio local gateway (127.0.0.1:11435..11445).
 	if gw, err := deps.probeGateway(ctx, ""); err == nil && gw.Running {
 		return resolvedGateway{Info: gw, Source: "studio", Upstream: gw.BaseURL}, nil
 	}
@@ -64,7 +62,6 @@ func resolveLaunchGateway(
 		return resolvedGateway{}, err
 	}
 
-	// Step 3: Fall back to discovering standalone local inference servers via internal/platforms.
 	if deps.discoverServices != nil {
 		execRes, err := deps.discoverServices(ctx)
 		if ctx.Err() != nil {
@@ -90,7 +87,6 @@ func resolveLaunchGateway(
 		}
 	}
 
-	// Step 4: Nothing running.
 	return resolvedGateway{
 		Info: clientconnect.GatewayInfo{
 			Running: false,

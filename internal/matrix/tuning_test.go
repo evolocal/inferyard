@@ -94,7 +94,6 @@ func TestMatrixTuningVerdictsLedgerAndResumeDedup(t *testing.T) {
 		t.Fatalf("pass 1 ledger: err=%v entries=%+v", err, entries1)
 	}
 
-	// Pass 2: resume recovers baseline CaseQualities from SQLite matrix.db and deduplicates ledger.
 	ramGiB = 16.0
 	code2, sum2, err := RunMatrix(context.Background(), planPath, outDir, deps)
 	if err != nil || code2 != ExitPartial {
@@ -110,7 +109,6 @@ func TestMatrixTuningVerdictsLedgerAndResumeDedup(t *testing.T) {
 		t.Fatalf("pass 2 ledger: err=%v entries=%+v", err, entries2)
 	}
 
-	// Pass 3: idempotent re-entry adds 0 duplicate ledger rows.
 	if _, _, err := RunMatrix(context.Background(), planPath, outDir, deps); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +146,6 @@ func TestMatrixResumeDefersUntilExplicitBaselineAndHandlesLedgerError(t *testing
 		ExportReport: fakeExporter(t), Probes: probes, SettleDuration: zeroDurationPtr(),
 	}
 
-	// Pass 1 blocked before explicit baseline -> defer verdicts & ledger.
 	code1, sum1, err := RunMatrix(context.Background(), planPath, outDir, deps)
 	if err != nil || code1 != ExitBlocked {
 		t.Fatalf("pass 1: code=%d err=%v", code1, err)
@@ -160,7 +157,6 @@ func TestMatrixResumeDefersUntilExplicitBaselineAndHandlesLedgerError(t *testing
 		t.Fatalf("premature ledger file written: %v", err)
 	}
 
-	// Pass 2 completes baseline -> fast fails with -20% speed_regression.
 	ramGiB = 16.0
 	code2, sum2, err := RunMatrix(context.Background(), planPath, outDir, deps)
 	if err != nil || code2 != ExitComplete {
@@ -173,7 +169,6 @@ func TestMatrixResumeDefersUntilExplicitBaselineAndHandlesLedgerError(t *testing
 		t.Fatalf("unexpected pass 2 fast row: %+v", fastRow)
 	}
 
-	// Ledger write failure surfaces partial status and non-zero exit code, and recovers cleanly on resume.
 	outErr := filepath.Join(tmp, "out-ledger-err")
 	errPlanPath := writeJSONTestFile(t, filepath.Join(tmp, "p-err.json"), sampleMatrixPlan(map[string]any{"smoke": nil}))
 	var stderr bytes.Buffer
@@ -190,7 +185,6 @@ func TestMatrixResumeDefersUntilExplicitBaselineAndHandlesLedgerError(t *testing
 	if err != nil || code != ExitPartial || sumErr["status"] != "partial" || sumErr["blocked_reason"] != "tuning_ledger_failed" || !strings.Contains(stderr.String(), "tuning ledger") {
 		t.Fatalf("ledger error path failed: code=%d err=%v status=%v reason=%v stderr=%q", code, err, sumErr["status"], sumErr["blocked_reason"], stderr.String())
 	}
-	// Removing the blocking directory and resuming writes the ledger and completes cleanly.
 	if err := os.Remove(filepath.Join(outErr, tuningLedgerFilename)); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +196,6 @@ func TestMatrixResumeDefersUntilExplicitBaselineAndHandlesLedgerError(t *testing
 		t.Fatalf("recovered ledger entries len=%d err=%v", len(entries), err)
 	}
 
-	// Direct appendMatrixTuningLedger on corrupt JSONL returns an error without marking LedgerRecorded.
 	corruptDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(corruptDir, tuningLedgerFilename), []byte("{CORRUPT_JSONL_LINE\n"), 0o600); err != nil {
 		t.Fatal(err)

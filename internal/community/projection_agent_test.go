@@ -14,7 +14,7 @@ import (
 	"inferyard/internal/store"
 )
 
-func i64p(v int64) *int64       { return &v }
+func i64p(v int64) *int64     { return &v }
 func f64p(v float64) *float64 { return &v }
 
 func writeAgentRunDirFixture(t *testing.T, runDir string) {
@@ -174,7 +174,6 @@ func TestProjectAgentInteractionRunContractAndTamperRejection(t *testing.T) {
 		t.Fatalf("unexpected latency p50/p95: %v / %v", sub.LatencyP50Ms, sub.LatencyP95Ms)
 	}
 
-	// Verify exact JSON keys emitted for website-2 submission contract.
 	raw, err := json.Marshal(sub)
 	if err != nil {
 		t.Fatalf("marshal submission: %v", err)
@@ -191,7 +190,6 @@ func TestProjectAgentInteractionRunContractAndTamperRejection(t *testing.T) {
 		t.Fatalf("wire agent_metrics invalid: %#v", wire["agent_metrics"])
 	}
 
-	// Verify store round-trip projection also preserves agent_id + agent_metrics.
 	wdb, err := store.OpenWorkspaceDB(filepath.Join(tmp, "ws"), store.OpenOptions{})
 	if err != nil {
 		t.Fatalf("OpenWorkspaceDB: %v", err)
@@ -209,7 +207,6 @@ func TestProjectAgentInteractionRunContractAndTamperRejection(t *testing.T) {
 		t.Fatalf("store projection missing agent fields: %+v", storeSub)
 	}
 
-	// Verify tampered run fails closed.
 	if err := os.WriteFile(filepath.Join(runDir, "turns.jsonl"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatalf("tamper: %v", err)
 	}

@@ -15,10 +15,12 @@ type stubExternalAgentDriver struct {
 	id, name string
 }
 
-func (d stubExternalAgentDriver) ID() string                                             { return d.id }
-func (d stubExternalAgentDriver) DisplayName() string                                    { return d.name }
-func (d stubExternalAgentDriver) BaseOverheadBytes() int                                 { return 0 }
-func (d stubExternalAgentDriver) DefaultProtocolMode(map[string]string) proxy.ProtocolMode { return proxy.ProtocolModeNativeChat }
+func (d stubExternalAgentDriver) ID() string             { return d.id }
+func (d stubExternalAgentDriver) DisplayName() string    { return d.name }
+func (d stubExternalAgentDriver) BaseOverheadBytes() int { return 0 }
+func (d stubExternalAgentDriver) DefaultProtocolMode(map[string]string) proxy.ProtocolMode {
+	return proxy.ProtocolModeNativeChat
+}
 func (d stubExternalAgentDriver) Detect(context.Context, string) agentbench.DriverInfo {
 	return agentbench.DriverInfo{ID: d.id, DisplayName: d.name, Available: true, Version: "3.0.0"}
 }
@@ -36,7 +38,6 @@ func TestAgentBenchDynamicExternalDriversAndShareCardsHeadless(t *testing.T) {
 
 	model := t3LlamaModel(262144)
 
-	// 1. Before DetectAgentDrivers returns (empty w.drivers), UI seeds from agentbench.ListDrivers().
 	sSeed := newRegistryState("benchmarks", []core.EngineAsset{t3LlamaEng}, []core.ModelAsset{model})
 	sSeed.engine, sSeed.model, sSeed.benchFlowOpen, sSeed.task.stage = t3LlamaEng.Name, model.Name, true, "prepare_candidate"
 	sSeed.progress = &inferyard.WorkspaceProgress{
@@ -51,7 +52,6 @@ func TestAgentBenchDynamicExternalDriversAndShareCardsHeadless(t *testing.T) {
 	overlayClickSettle(t, ttSeed, "Forge Agent")
 	t3Assert(t, sSeed.agentBench.agentID == "ext-forge", "seeded external select = %q", sSeed.agentBench.agentID)
 
-	// 2. Detected drivers where dima is unavailable while pi, dsh, and a custom external agent are present.
 	s := newRegistryState("benchmarks", []core.EngineAsset{t3LlamaEng}, []core.ModelAsset{model})
 	s.engine, s.model, s.benchFlowOpen, s.task.stage = t3LlamaEng.Name, model.Name, true, "prepare_candidate"
 	s.progress = &inferyard.WorkspaceProgress{
@@ -76,7 +76,6 @@ func TestAgentBenchDynamicExternalDriversAndShareCardsHeadless(t *testing.T) {
 	}
 
 	tt := t3Render(t, s.dashboardView, 1120, 960)
-	// Automatically defaults to the first available driver ("pi") instead of hardcoded "dima".
 	t3Assert(t, s.agentBench.agentID == "pi", "expected default agentID=pi, got %q", s.agentBench.agentID)
 	requireTexts(t, tt,
 		tr("agent_bench.agent.dima"),
@@ -87,7 +86,6 @@ func TestAgentBenchDynamicExternalDriversAndShareCardsHeadless(t *testing.T) {
 		trf("agent_bench.agent.installed", "version", "0.7.0"),
 	)
 
-	// Clicking external drivers switches selection and updates live version badge.
 	overlayClickSettle(t, tt, tr("agent_bench.agent.dsh"))
 	t3Assert(t, s.agentBench.agentID == "dsh", "agentID = %q, want dsh", s.agentBench.agentID)
 	requireTexts(t, tt, trf("agent_bench.agent.installed", "version", "1.1.0"))
@@ -96,7 +94,6 @@ func TestAgentBenchDynamicExternalDriversAndShareCardsHeadless(t *testing.T) {
 	t3Assert(t, s.agentBench.agentID == "acme-agent", "agentID = %q, want acme-agent", s.agentBench.agentID)
 	requireTexts(t, tt, trf("agent_bench.agent.installed", "version", "2.3.4"))
 
-	// 3. Share cards for pi, dsh, registered external driver, and unknown external ID render cleanly.
 	opts := shareCardOptions{Ratio: shareRatioLandscape, ThemeMode: core.ThemeLight, Accent: core.AccentCobalt, Locale: l10n.LanguageEn}
 	curve := []agentbench.DecodeCurvePoint{
 		{Bucket: "128k", MinTokens: 131072, MaxTokens: 163840, Turns: 3, DecodeTPSMedian: ptr(49.5), WarmTTFTMedianMS: ptr(220.0)},

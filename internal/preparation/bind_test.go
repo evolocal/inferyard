@@ -76,7 +76,6 @@ func TestBindServiceLocalAndCommunityRealProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 1. Local llama-cpp real listener + child worker + localhost origin.
 	port := bindTestFreePort(t)
 	fix := bindTestBuildFixture(t, tmp, exeResolved, port, []string{
 		"-test.run=^TestBindServiceHelperProcess$", "--", "-m", "$MODEL", "-c", "4096", "-ngl", "99", "--host", "127.0.0.1", "--port", "$PORT",
@@ -133,7 +132,6 @@ func TestBindServiceLocalAndCommunityRealProcesses(t *testing.T) {
 		t.Fatalf("BindLocalService(localhost): %v err=%v", resLH, err)
 	}
 
-	// 2. Community real process: secret not leaked, --port updated, no binding.json.
 	commPort := bindTestFreePort(t)
 	commFix := bindTestBuildFixture(t, filepath.Join(tmp, "comm-fix"), "", 8080, []string{"-test.run=^TestBindServiceHelperProcess$", "--", "--host", "127.0.0.1", "--port", "8080"}, false)
 	commCmd, _, _ := bindTestStartHelper(t, "sleep", commFix.workDir, "-test.run=^TestBindServiceHelperProcess$", "--", "--host", "127.0.0.1", "--port", strconv.Itoa(commPort), "--api-key", "super-secret-value")
@@ -167,7 +165,6 @@ func TestBindServiceErrorsTOCTOUAndSymlinkPaths(t *testing.T) {
 	epURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 	fix := bindTestBuildFixture(t, resTmp, exeResolved, port, []string{"-test.run=^TestBindServiceHelperProcess$", "--", "-m", "$MODEL", "-c", "4096", "-ngl", "99", "--host", "127.0.0.1", "--port", "$PORT"}, true)
 
-	// Non-loopback endpoint, invalid PID, existing dir, real listener mismatch.
 	var ce *evidence.ContractError
 	if _, err := BindService(context.Background(), BindServiceOptions{CandidatePath: fix.candidatePath, PID: os.Getpid(), Endpoint: "http://192.168.1.5:8080", OutDir: filepath.Join(resTmp, "no-write")}); !errors.As(err, &ce) || ce.Field != "config.endpoint.url" {
 		t.Fatalf("expected ContractError(config.endpoint.url), got %v", err)
@@ -184,7 +181,6 @@ func TestBindServiceErrorsTOCTOUAndSymlinkPaths(t *testing.T) {
 	_, err = BindLocalService(context.Background(), BindServiceOptions{CandidatePath: fix.candidatePath, PID: cmd.Process.Pid, Endpoint: fmt.Sprintf("http://127.0.0.1:%d", wrongPort), OutDir: filepath.Join(resTmp, "mismatch")})
 	assertPreflightErr(t, err, "local_engine_listener_mismatch")
 
-	// Deterministic TOCTOU, SameUser, PID reuse, CWD change, community identity/args mismatch, symlink/.. + re-bind.
 	origTicks, origInspect, origListen, origWorkers := bindStartTicksFn, bindInspectLiveFn, bindVerifyListenerFn, bindObserveWorkersFn
 	t.Cleanup(func() {
 		bindStartTicksFn, bindInspectLiveFn, bindVerifyListenerFn, bindObserveWorkersFn = origTicks, origInspect, origListen, origWorkers

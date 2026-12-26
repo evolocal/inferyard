@@ -35,7 +35,6 @@ func TestResolveModelCompanionsPresentMissingAndShardDedupe(t *testing.T) {
 		t.Fatalf("expected 1 PLE path, got %+v", got)
 	}
 
-	// Unrelated GGUF in same dir must not inherit Fable's companions.
 	otherPath := filepath.Join(dir, "Other-Model.gguf")
 	if err := os.WriteFile(otherPath, []byte("other"), 0o644); err != nil {
 		t.Fatal(err)
@@ -44,7 +43,6 @@ func TestResolveModelCompanionsPresentMissingAndShardDedupe(t *testing.T) {
 		t.Fatalf("unrelated model inherited companions: %+v", other)
 	}
 
-	// Removing PLE marks missing.
 	if err := os.Remove(plePath); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +51,6 @@ func TestResolveModelCompanionsPresentMissingAndShardDedupe(t *testing.T) {
 		t.Fatalf("expected missing PLE after deletion, got %+v", missing)
 	}
 
-	// Sharded companion (-00002-of-00002.gguf) is tracked in PresentPaths but NOT emitted as --ple.
 	shardDir := t.TempDir()
 	s1 := filepath.Join(shardDir, "Demo-00001-of-00002.gguf")
 	s2 := filepath.Join(shardDir, "Demo-00002-of-00002.gguf")
@@ -69,7 +66,6 @@ func TestResolveModelCompanionsPresentMissingAndShardDedupe(t *testing.T) {
 		t.Fatalf("sharded companion should not duplicate --ple: %+v", sharded)
 	}
 
-	// Path traversal in source.json must be rejected as missing, never resolved.
 	travDir := t.TempDir()
 	tm := filepath.Join(travDir, "Model.gguf")
 	_ = os.WriteFile(tm, []byte("m"), 0o644)
@@ -83,7 +79,6 @@ func TestResolveModelCompanionsPresentMissingAndShardDedupe(t *testing.T) {
 		t.Fatalf("expected path traversal companion rejected, got %+v", trav)
 	}
 
-	// Symlinked companion PLE file to an external drive/shared folder must still resolve.
 	if runtime.GOOS != "windows" {
 		sharedDir := t.TempDir()
 		sharedPLE := filepath.Join(sharedDir, "Shared-PLE.gguf")

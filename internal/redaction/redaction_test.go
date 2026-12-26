@@ -126,7 +126,6 @@ func TestRedactBoundaryAndLinearTimeEdgeCases(t *testing.T) {
 		})
 	}
 
-	// Adversarial inputs that would trigger catastrophic backtracking or O(n^2) scanning.
 	adversarial := strings.Repeat("a-k=", 10000) +
 		" " + strings.Repeat("Authorization: Bearer x ", 5000) +
 		" " + strings.Repeat("hf_aaaaaaaa", 5000) +
@@ -147,7 +146,6 @@ func TestSanitizeTextAndBytes(t *testing.T) {
 		t.Fatalf("singleline mismatch: %q", got)
 	}
 
-	// Redact credentials before truncation.
 	long := strings.Repeat("a", 505) + " https://user:pass123@hub.local:8080 --api-key=mysecret999 Bearer sk-abcdefgh1234"
 	single := SanitizeText(long, 535, true)
 	for _, leaked := range []string{"pass123", "mysecret999", "sk-abcdefgh1234"} {
@@ -159,7 +157,6 @@ func TestSanitizeTextAndBytes(t *testing.T) {
 		t.Fatalf("expected redacted url in %q", single)
 	}
 
-	// Rune-based head/tail truncation and default limit <= 0.
 	if got := SanitizeText("你好世界和平", 4, true); got != "你好世界" {
 		t.Fatalf("head rune mismatch: %q", got)
 	}
@@ -170,7 +167,6 @@ func TestSanitizeTextAndBytes(t *testing.T) {
 		t.Fatalf("default limit = %d, want 512", len(got))
 	}
 
-	// Invalid UTF-8 maximal subpart replacement.
 	bad := []byte{'A', 0xff, 0xfe, 'B', 0xe2, 0x82, 'C', 0xf0, 0x9f, 0x98, 'D', 0xed, 0xa0, 0x80, 'E'}
 	wantBad := "A\ufffd\ufffdB\ufffdC\ufffdD\ufffd\ufffd\ufffdE"
 	if got := SanitizeBytes(bad, 512, false); got != wantBad {
@@ -270,7 +266,6 @@ func TestRedactor(t *testing.T) {
 		t.Fatalf("empty Redactor.Clean allocated %.1f allocs/op, want 0", allocs)
 	}
 
-	// Additional container types, NaN safety in ContainsSecret, and equal-rune byte-length ordering.
 	type namedStr string
 	ptrSecret := "val-mysecret"
 	complexIn := map[string]any{
@@ -307,7 +302,6 @@ func TestRedactor(t *testing.T) {
 }
 
 func TestStreamRedactorChunkingAndEdgeCases(t *testing.T) {
-	// Raw 1/2/3/5-byte chunking including multi-byte UTF-8 secret split mid-rune.
 	secret := "密钥-secret-7f39"
 	full := "前导 " + secret + " 尾部"
 	for _, step := range []int{1, 2, 3, 5} {
@@ -323,7 +317,6 @@ func TestStreamRedactorChunkingAndEdgeCases(t *testing.T) {
 		}
 	}
 
-	// Partial prefix rollback mid-stream and on final=true.
 	r := NewRedactor("abcdef")
 	sr := r.Stream()
 	if got := sr.Feed("hi abc", false); got != "hi " {
@@ -336,7 +329,6 @@ func TestStreamRedactorChunkingAndEdgeCases(t *testing.T) {
 		t.Fatalf("final = %q changed=(%v,%v)", got, sr.Changed(), r.Changed())
 	}
 
-	// Overlapping secrets: rollback to inner match vs shorter complete match.
 	r2 := NewRedactor("abcdef", "bcd")
 	sr2 := r2.Stream()
 	if got := sr2.Feed("abc", false) + sr2.Feed("dx", false) + sr2.Feed("", true); got != "a[REDACTED]x" {
@@ -413,7 +405,6 @@ func TestStreamRedactorPrefixOverlapSplitsMatchBatch(t *testing.T) {
 			for _, input := range tc.inputs {
 				want := r.Text(input)
 
-				// Every 2-way split index across the full input.
 				for split := 0; split <= len(input); split++ {
 					sr := r.Stream()
 					got := sr.Feed(input[:split], false) + sr.Feed(input[split:], true)
@@ -422,7 +413,6 @@ func TestStreamRedactorPrefixOverlapSplitsMatchBatch(t *testing.T) {
 					}
 				}
 
-				// Byte-by-byte and multi-byte chunking with separate final flush.
 				for _, step := range []int{1, 2, 3, 5} {
 					sr := r.Stream()
 					var b strings.Builder

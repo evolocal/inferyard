@@ -12,15 +12,12 @@ import (
 	"inferyard/internal/redaction"
 )
 
-// CheckOptions configures read-only engine verification.
-// Exactly one of EnginePath, RuntimeReceiptPath, or InstallationPath must be set.
 type CheckOptions struct {
 	EnginePath         string
 	RuntimeReceiptPath string
 	InstallationPath   string
 }
 
-// CheckExecution holds the structured command result for engine check.
 type CheckExecution struct {
 	ExitCode     int
 	Status       string
@@ -30,7 +27,6 @@ type CheckExecution struct {
 	Result       *EngineCheck
 }
 
-// ReadInstallation reads and validates a local-engine-installation.v1 JSON file.
 func ReadInstallation(path string) (map[string]any, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil || !utf8.Valid(raw) {
@@ -56,7 +52,6 @@ func ReadInstallation(path string) (map[string]any, error) {
 	return validated, nil
 }
 
-// Check verifies a local installation declaration or legacy engine/runtime-receipt read-only.
 func Check(ctx context.Context, opts CheckOptions) (*CheckExecution, error) {
 	if ctxCancelled(ctx) {
 		return checkCancelledResult(), nil

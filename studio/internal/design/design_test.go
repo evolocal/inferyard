@@ -98,7 +98,6 @@ func TestGestaltSpaceTokensAnd4pxGuardrail(t *testing.T) {
 		t.Fatalf("Gestalt common region violated: %+v", in)
 	}
 
-	// AST 4px spacing guardrail across design and pages packages.
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("runtime.Caller failed")
@@ -148,7 +147,6 @@ func TestGestaltSpaceTokensAnd4pxGuardrail(t *testing.T) {
 			fset := token.NewFileSet()
 			file, err := parser.ParseFile(fset, filepath.Join(repoRoot, rel), nil, 0)
 			if err != nil {
-				// Sibling packages may be mid-edit in parallel runs; skip parse errors outside design.
 				if relDir == "studio/internal/design" {
 					t.Fatalf("parse %s: %v", rel, err)
 				}

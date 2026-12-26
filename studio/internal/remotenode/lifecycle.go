@@ -1,5 +1,3 @@
-// Package remotenode implements the Go remote node agent speaking InferYard
-// Control v2 and Tunnel v1 over TLS 1.3 mTLS.
 package remotenode
 
 import (
@@ -68,7 +66,6 @@ const (
 	upgradeResponseHeaderTimeout        = 30 * time.Second
 )
 
-// SupportedInferyarddTargets lists all release (GOOS, GOARCH) pairs published for inferyardd.
 var SupportedInferyarddTargets = [][2]string{
 	{"darwin", "arm64"},
 	{"darwin", "amd64"},
@@ -502,8 +499,6 @@ func SavePairing(stateDir string, resp PairingResponse, caSHA256, autostartMode 
 		return agentCfg
 	})
 }
-
-// --- Zero-IP Join, LAN UDP discovery & HTTP /pair-info ---
 
 func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 	return catchVal(func() JoinResult {
@@ -951,8 +946,6 @@ func openDiscoverySockets(ctx context.Context, port int, explicitTargets []strin
 	return entries
 }
 
-// --- Autostart management ---
-
 type AutostartInstallOptions struct {
 	Activate bool
 	Command  []string
@@ -1261,8 +1254,6 @@ func WindowsRunCommand(stateDir, registryKey string, command []string) ([]string
 		return []string{"reg", "add", key, "/v", WindowsRunValue, "/t", "REG_SZ", "/d", strings.Join(parts, " "), "/f"}
 	})
 }
-
-// --- Single-hop self-upgrade & autostart handoff ---
 
 type pendingAutostartHandoff struct{ mode, path string }
 

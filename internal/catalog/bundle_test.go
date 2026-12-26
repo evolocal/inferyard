@@ -82,7 +82,6 @@ func TestBundleRefreshAndFallback(t *testing.T) {
 	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", cacheDir)
 	t.Setenv("INFERYARD_BUNDLED_CATALOG_PATH", bundledPath)
 
-	// 1. Cold start loads packaged bundle A when cache is empty.
 	doc1, _, src1, err := LoadBestCatalog()
 	if err != nil {
 		t.Fatalf("cold start LoadBestCatalog: %v", err)
@@ -91,7 +90,6 @@ func TestBundleRefreshAndFallback(t *testing.T) {
 		t.Fatalf("expected bundled A (%d models), got %s (%d models)", len(catA.Models), src1, len(doc1.Models))
 	}
 
-	// 2. RefreshRemote pulls B and atomically replaces cache.
 	targetURL := srv.URL + "/catalog/v1/catalog.bundle.json"
 	res2 := RefreshRemote(context.Background(), targetURL, srv.Client())
 	if res2.Status != "updated" || res2.FamilyCount != len(envB.Catalog.Models) {
@@ -102,13 +100,11 @@ func TestBundleRefreshAndFallback(t *testing.T) {
 		t.Fatalf("expected cache B, got src=%s len=%d err=%v", src2, len(doc2.Models), err)
 	}
 
-	// 3. Second refresh gets 304 Not Modified with valid cache.
 	res3 := RefreshRemote(context.Background(), targetURL, srv.Client())
 	if res3.Status != "not_modified" || hits != 2 {
 		t.Fatalf("expected not_modified on hit 2, got %+v hits=%d", res3, hits)
 	}
 
-	// 4. ExpectedSHA256 mismatch rejects without corrupting cache; matching SHA returns not_modified.
 	resMismatch := RefreshRemoteWithOptions(context.Background(), RefreshOptions{
 		URL: targetURL, Client: srv.Client(), ExpectedSHA256: "0000000000000000000000000000000000000000000000000000000000000000",
 	})
@@ -122,7 +118,6 @@ func TestBundleRefreshAndFallback(t *testing.T) {
 		t.Fatalf("expected not_modified with matching sha256, got %+v", resMatch)
 	}
 
-	// 5. Corrupted cache falls back to bundled A and refuses stale ETag reuse.
 	if err := os.WriteFile(filepath.Join(cacheDir, cacheBundleName), []byte("{bad-json"), 0o644); err != nil {
 		t.Fatalf("corrupt cache: %v", err)
 	}
@@ -134,7 +129,6 @@ func TestBundleRefreshAndFallback(t *testing.T) {
 		t.Fatalf("corrupted cache must not be treated as valid ETag cache")
 	}
 
-	// 6. Refresh after corruption re-downloads B cleanly instead of trusting 304.
 	res5 := RefreshRemote(context.Background(), targetURL, srv.Client())
 	if res5.Status != "updated" {
 		t.Fatalf("expected re-download after corruption, got %+v", res5)
@@ -150,7 +144,6 @@ func TestLoadFromFSAndEmbeddedFallback(t *testing.T) {
 		t.Fatalf("unexpected embedded catalog: source=%q models=%d evidence=%d", doc.SourceKind, len(doc.Models), len(evMap))
 	}
 
-	// Rooted directly at catalog.json (without models/ prefix).
 	memFS := fstest.MapFS{
 		"catalog.json": &fstest.MapFile{Data: mustMarshal(t, doc)},
 	}
@@ -159,7 +152,6 @@ func TestLoadFromFSAndEmbeddedFallback(t *testing.T) {
 		t.Fatalf("LoadFromFS direct failed: err=%v models=%d ev=%d", err, len(docDirect.Models), len(evDirect))
 	}
 
-	// Priority-4 fallback when cache/bundled/cwd have no models directory.
 	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
 	t.Setenv("INFERYARD_BUNDLED_CATALOG_PATH", filepath.Join(t.TempDir(), "missing.json"))
 	origWD, err := os.Getwd()

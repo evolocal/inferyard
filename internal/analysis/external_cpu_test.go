@@ -21,7 +21,6 @@ func mkExtRec(source string, atNS int64, host []int64, svc int64, hz int64, boot
 func TestReduceExternalCPULinuxMacOSCoalesceAndErrors(t *testing.T) {
 	ep := map[string]any{"server_pid": int64(42), "process_start_ticks": int64(100)}
 
-	// Linux normal + sub-resolution DP coalescing.
 	recs := []map[string]any{
 		mkExtRec(ExternalCPULinuxSource, 0, []int64{0, 0, 0, 0, 0, 0, 0, 0}, 0, 100, "b1", nil),
 		mkExtRec(ExternalCPULinuxSource, 200_000_000, []int64{4, 0, 0, 1, 0, 0, 0, 0}, 1, 100, "b1", nil),
@@ -38,7 +37,6 @@ func TestReduceExternalCPULinuxMacOSCoalesceAndErrors(t *testing.T) {
 		t.Fatalf("unexpected linux intervals: %#v", ivs)
 	}
 
-	// macOS zero-host flush across consecutive zero-host ticks.
 	macRecs := []map[string]any{
 		mkExtRec(ExternalCPUMacOSSource, 0, []int64{0, 0, 0, 0}, 0, ExternalCPUMacOSTicksPerSecond, "m1", nil),
 		mkExtRec(ExternalCPUMacOSSource, 200_000_000, []int64{0, 0, 0, 0}, 0, ExternalCPUMacOSTicksPerSecond, "m1", nil),
@@ -53,13 +51,12 @@ func TestReduceExternalCPULinuxMacOSCoalesceAndErrors(t *testing.T) {
 		t.Fatalf("unexpected macOS flush: %#v", mIvs)
 	}
 
-	// Counter skew, regression, sampling gap, boot change, missing sample.
 	edgeRecs := []map[string]any{
 		mkExtRec(ExternalCPULinuxSource, 0, []int64{100, 0, 0, 100, 0, 0, 0, 0}, 50, 100, "b1", nil),
-		mkExtRec(ExternalCPULinuxSource, 100_000_000, []int64{110, 0, 0, 110, 0, 0, 0, 0}, 70, 100, "b1", nil),   // skew: svc +20 > busy +10
-		mkExtRec(ExternalCPULinuxSource, 200_000_000, []int64{105, 0, 0, 110, 0, 0, 0, 0}, 70, 100, "b1", nil),   // regression
-		mkExtRec(ExternalCPULinuxSource, 1_000_000_000, []int64{200, 0, 0, 200, 0, 0, 0, 0}, 70, 100, "b1", nil), // sampling gap (>400ms)
-		mkExtRec(ExternalCPULinuxSource, 1_100_000_000, []int64{220, 0, 0, 220, 0, 0, 0, 0}, 70, 100, "b2", nil), // boot changed
+		mkExtRec(ExternalCPULinuxSource, 100_000_000, []int64{110, 0, 0, 110, 0, 0, 0, 0}, 70, 100, "b1", nil),
+		mkExtRec(ExternalCPULinuxSource, 200_000_000, []int64{105, 0, 0, 110, 0, 0, 0, 0}, 70, 100, "b1", nil),
+		mkExtRec(ExternalCPULinuxSource, 1_000_000_000, []int64{200, 0, 0, 200, 0, 0, 0, 0}, 70, 100, "b1", nil),
+		mkExtRec(ExternalCPULinuxSource, 1_100_000_000, []int64{220, 0, 0, 220, 0, 0, 0, 0}, 70, 100, "b2", nil),
 		mkExtRec(ExternalCPULinuxSource, 1_200_000_000, nil, 0, 100, "b2", "proc_unreadable"),
 	}
 	eRed, err := reduceExternalCPU(edgeRecs, ep, 200, 0, false)
@@ -73,7 +70,6 @@ func TestReduceExternalCPULinuxMacOSCoalesceAndErrors(t *testing.T) {
 			t.Fatalf("interval[%d] = %#v, want reason %v with nil value", i, eIvs[i], w)
 		}
 	}
-	// PID binding mismatch fails hard.
 	if _, err := reduceExternalCPU(recs[:1], map[string]any{"server_pid": int64(99), "process_start_ticks": int64(100)}, 200, 0, false); err == nil {
 		t.Fatal("expected PID binding mismatch error")
 	}
@@ -95,7 +91,6 @@ func TestExternalCPUWindowsAndMeasurementContext(t *testing.T) {
 		t.Fatalf("expected tolerance exceeded: %#v", badWin)
 	}
 
-	// Power policy validation & Darwin MeasurementContext with swap detection.
 	pp := map[string]any{"source": PowerPolicySource, "ac_online": true, "low_power_mode": int64(0), "power_mode_supported": true, "power_mode": int64(2)}
 	if !ValidPowerPolicy(pp) || ValidPowerPolicy(map[string]any{"source": "bad"}) {
 		t.Fatal("ValidPowerPolicy mismatch")
@@ -112,7 +107,7 @@ func TestExternalCPUWindowsAndMeasurementContext(t *testing.T) {
 	}
 	mc, err := MeasurementContext(MeasurementContextInput{
 		Start:          SealedArtifact{Sealed: true, Snapshot: snap(10)},
-		End:            SealedArtifact{Sealed: true, Snapshot: snap(15)}, // swap activity!
+		End:            SealedArtifact{Sealed: true, Snapshot: snap(15)},
 		EnvironmentLog: SealedArtifact{Sealed: true, Records: []map[string]any{{"monotonic_ns": int64(500_000_000), "snapshot": snap(10)}}},
 		ScheduleLog:    SealedArtifact{Sealed: true, Records: []map[string]any{{"scheduled_ns": int64(0), "actual_ns": int64(1), "late_ns": int64(1), "collector_work_ns": int64(10)}}},
 		ExternalCPULog: SealedArtifact{Sealed: true, Records: []map[string]any{

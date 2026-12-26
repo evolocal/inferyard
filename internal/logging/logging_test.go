@@ -107,7 +107,6 @@ func TestRedactingHandlerStringsErrorsAndSecretKeys(t *testing.T) {
 		}
 	}
 
-	// LLM token metrics must NOT be clobbered.
 	if rec["prompt_tokens"] != float64(4096) {
 		t.Errorf("prompt_tokens = %v, want 4096", rec["prompt_tokens"])
 	}
@@ -226,7 +225,7 @@ func TestRotatingFileWriterAndFanoutResilience(t *testing.T) {
 		Component:    "studio",
 		Level:        slog.LevelInfo,
 		Format:       FormatJSON,
-		Writer:       failingWriter{}, // Simulates closed stderr in desktop GUI / daemon.
+		Writer:       failingWriter{},
 		FilePath:     logPath,
 		MaxFileBytes: 512,
 	})
@@ -373,7 +372,6 @@ func TestSharedFileReopensAfterPeerRotations(t *testing.T) {
 	}
 	defer c2.Close()
 
-	// Writer 2 rotates the shared file multiple times, unlinking writer 1's original inode.
 	for i := range 6 {
 		l2.Info("peer_fill", "i", i, "pad", strings.Repeat("x", 240))
 	}
@@ -415,11 +413,9 @@ func TestPostRotationWritesAlwaysAppendWithoutClobberingPeer(t *testing.T) {
 	}
 	defer c2.Close()
 
-	// Trigger rotation on l1 so l1 reopens the new generation file.
 	l1.Info("seed", "pad", strings.Repeat("a", 700))
 	l1.Info("trigger_rotate", "pad", strings.Repeat("b", 400))
 
-	// Peer appends to the newly rotated file, then rotator writes again.
 	l2.Info("peer_unique_event")
 	l1.Info("rotator_follow_up")
 
