@@ -156,9 +156,17 @@ run = [
   "go test -short ./internal/... ./cmd/...",
 ]
 
+[tasks."check:governance"]
+description = "Run Century Standard governance checks (topology, zero-comments, file-size ratchet, doc contracts, design invariants)"
+run = [
+  "go test ./internal/governance",
+  "go test -C studio ./internal/design -run 'TestSpaceAndControlTokenInvariants|TestPagesAvoidRawHexColorsAndHardcodedAnimationDurations'",
+  "python -m unittest tools/test_governance.py",
+]
+
 [tasks."check:fast"]
-description = "L1: Run PR-equivalent fast lint, architecture, schema, benchmark, model/engine catalog, Studio boundary, and -short Go checks"
-depends = ["lint", "lint:arch", "schemas", "check:benchmarks", "check:models", "check:engines", "lint:studio", "test:go-core:short", "test:studio:short"]
+description = "L1: Run PR-equivalent fast lint, architecture, schema, benchmark, model/engine catalog, governance, Studio boundary, and -short Go checks"
+depends = ["lint", "lint:arch", "schemas", "check:benchmarks", "check:models", "check:engines", "check:governance", "lint:studio", "test:go-core:short", "test:studio:short"]
 
 [tasks."test:tools"]
 description = "Run release, packaging, installer, and Nightly UI runner Python tests"

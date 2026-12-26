@@ -4,12 +4,15 @@ on:
   push:
     branches: [main]
     paths:
+      - "MAINTENANCE.md"
+      - "AGENTS.md"
       - "README.md"
       - "README.zh-CN.md"
       - "DESIGN.md"
       - "CONTRIBUTING.md"
       - "CHANGELOG.md"
       - "LICENSE"
+      - "topology/**"
       - "go.mod"
       - "go.sum"
       - "assets_embed.go"
@@ -30,12 +33,15 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     paths:
+      - "MAINTENANCE.md"
+      - "AGENTS.md"
       - "README.md"
       - "README.zh-CN.md"
       - "DESIGN.md"
       - "CONTRIBUTING.md"
       - "CHANGELOG.md"
       - "LICENSE"
+      - "topology/**"
       - "go.mod"
       - "go.sum"
       - "assets_embed.go"
@@ -170,7 +176,7 @@ jobs:
           if grep -Eq '(\.go$|\.py$|^\.pluvy/|^mise\.toml$|^\.github/workflows/studio-check\.yml$)' <<<"$changed"; then
             run_pluvy=true
           fi
-          if grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|cmd/|internal/|benchmarks/|models/|schemas/|mise\.toml|\.pluvy/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
+          if grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|MAINTENANCE\.md$|AGENTS\.md$|DESIGN\.md$|CONTRIBUTING\.md$|README\.md$|README\.zh-CN\.md$|studio/README\.md$|tools/README\.md$|benchmarks/README\.md$|report/glossary\.md$|topology/|cmd/|internal/|benchmarks/|models/|schemas/|mise\.toml|\.pluvy/|\.github/workflows/)' <<<"$changed"; then
             run_core=true
           fi
           if grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|internal/|schemas/|studio/[^/]+\.go$|studio/(cmd|internal|resources)/|mise\.toml|\.pluvy/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
