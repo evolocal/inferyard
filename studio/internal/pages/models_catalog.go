@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -76,6 +75,7 @@ type (
 		installed, ready, checking, missingSource bool
 		fit                                       mdlCatFit
 		liveBudget                                core.ServiceMemoryBudget
+		assess                                    core.DualLayerMemoryAssessment
 	}
 )
 
@@ -176,53 +176,6 @@ func (s *viewState) modelCatalogSnapshotFor(nk string, rawDeviceJSON json.RawMes
 		return catalogForTarget(nk, core.BuildFallbackModelCatalogSnapshotFromDevice(trimmed))
 	}
 	return mdlCond(len(trimmed) > 0, fb)
-}
-func catalogFitReasonText(f mdlCatFit) string {
-	k, b, key := mdlFitReasonKind[f.ReasonCode], mdlPosInt64(f.ReasonBytes), "models.catalog.reason."+f.ReasonCode
-	if k == 2 || k == 3 {
-		return trf(key, "val", pick(k == 2, f.ReasonText, pick(b > 0, catalogHumanSize(b), "")))
-	}
-	return pick(k == 0, func() string { return mdlFitLbl(f.Level) }, func() string { return tr(pick(k == 4, "services.params.memory.over_budget", key)) })()
-}
-func renderCatalogMemoryBar(fit mdlCatFit) {
-	slotH := max(float32(16), shellLabelLineHeight())
-	if fit.MemUsedBytes <= 0 || fit.MemCapBytes <= 0 {
-		ui.Box().Style(mdlFill, sy.MinHeight(slotH))
-		return
-	}
-	t, fill := design.TokensOf(), min(max(float32(fit.MemRatio), 0.06), 1)
-	mem, col, rad, hF, bg := trf("models.catalog.mem_bar", "used", mdlFmt("%.1f", float64(fit.MemUsedBytes)/float64(1<<30)), "cap", mdlFmt("%.1f", float64(fit.MemCapBytes)/float64(1<<30))), mdlStateCol(mdlFitKind[fit.Level]), sy.Radius(t.Radius.Full), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
-	bar := mdlDo(func() { ui.Box().Style(sy.Grow(fill), hF, rad, sy.Background(col)) }, mdlFn(1-fill > 0.005, func() { ui.Box().Style(sy.Grow(1-fill), hF) }))
-	trk := func() {
-		ui.Row().Style(mdlGrow1, sy.MinWidth(32), sy.Height(t.Space.Rel.Atomic), rad, bg).Children(bar)
-	}
-	mdlTip(mdlMinRow(slotH, t.Space.Rel.Tight, mdlDo(trk, func() { mdlDetailNum(mem) })), mem)
-}
-func renderCatalogCardFitBar(fit mdlCatFit, extra func()) {
-	t := design.TokensOf()
-	g, c, ty, fitFg := t.Space.Rel, t.Color, t.Type, design.StateScale(mdlFitKind[fit.Level]).Fg
-	hasMem := fit.MemUsedBytes > 0 && fit.MemCapBytes > 0
-	mem := ""
-	if hasMem {
-		mem = trf("models.catalog.mem_bar", "used", mdlFmt("%.1f", float64(fit.MemUsedBytes)/float64(1<<30)), "cap", mdlFmt("%.1f", float64(fit.MemCapBytes)/float64(1<<30)))
-	}
-	vStack(g.Atomic, func() {
-		fillRow(g.Tight, func() {
-			hCenter(g.Atomic, func() {
-				mdlT(mdlFitLbl(fit.Level), ty.Caption, 500, fitFg, false, false, mdlNoShr)
-				mdlWhen(extra != nil, extra)
-			}).Style(growMin0)
-			mdlWhen(mem != "", func() { mdlTxt(mem, ty.Caption, 400, c.FgTertiary, mdlTnum, noShrink, mdlOneLn) })
-		}).Style(sy.MinHeight(captionLineHeight()))
-		if hasMem {
-			fill := min(max(float32(fit.MemRatio), 0.04), 1)
-			col, rad, hF, bg := mdlStateCol(mdlFitKind[fit.Level]), sy.Radius(t.Radius.Full), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
-			bar := mdlDo(func() { ui.Box().Style(sy.Grow(fill), hF, rad, sy.Background(col)) }, mdlFn(1-fill > 0.005, func() { ui.Box().Style(sy.Grow(1-fill), hF) }))
-			mdlTip(ui.Row().Style(mdlFill, sy.Height(4), rad, bg).Children(bar), mem)
-		} else {
-			ui.Box().Style(mdlFill, sy.Height(4))
-		}
-	})
 }
 func (s *viewState) catalogEngineFilterActive() bool {
 	return s.selected == "models" && s.modelsTab == modelsTabDownloadable && s.modelCatalog.engineFilter != "" && s.modelCatalog.engineFilter != "all"
@@ -536,7 +489,7 @@ func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
 func (s *viewState) renderCatalogChipGroup(keyPrefix string, items [][2]string, target *string, tabularNonAll, wrap bool) {
 	t := design.TokensOf()
 	in, c, ty := t.Space.Inset, t.Color, t.Type
-	cs := sy.Of(sy.MinHeight(t.Control.XS), sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Control))
+	cs := sy.Of(sy.MinHeight(t.Control.SM), sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Control))
 	pick(wrap, hWrapCenter, hShrink)(t.Space.Rel.Atomic, func() {
 		for _, it := range items {
 			id, lbl, act := it[0], tr(it[1]), *target == it[0]
@@ -544,7 +497,7 @@ func (s *viewState) renderCatalogChipGroup(keyPrefix string, items [][2]string, 
 			if act {
 				applySweepSelectableStyle(chip, true, c.BorderStrong, c.BorderDefault)
 			} else {
-				chip.Style(sy.Background(c.Sunken), sy.Hover(sy.Background(c.SurfaceHover)), sy.Pressed(sy.Background(c.SurfacePressed)), styleIf(currentPreferences().HighContrast, border1(c.BorderDefault)))
+				chip.Style(sy.Background(c.Surface), border1(pick(currentPreferences().HighContrast, c.BorderDefault, c.BorderSubtle)), sy.Hover(sy.Background(c.SurfaceHover), sy.BorderColor(c.BorderDefault)), sy.Pressed(sy.Background(c.SurfacePressed)))
 			}
 			fg, w, tab, sw := pick(act, mdlStateFg(mdlSA), c.FgSecondary), pick(act, 600, 500), tabularNonAll && id != "all", sy.MinWidth(boldStableWidth(lbl, ty.Caption))
 			txt := func() { truncText(lbl, ty.Caption, w, fg, tab) }
@@ -650,15 +603,31 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 			}).Style(sy.MinHeight(captionLineHeight()))
 
 			fillRow(g.Tight, func() {
-				mdlWhen(specTail != "", func() {
-					spEl := mdlTxt(specTail, ty.Caption, 400, c.FgTertiary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
-					mdlIfTip(spEl, specTail, ty.Caption)
+				ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
+					hasPrev := false
+					sep := func() {
+						mdlWhen(hasPrev, func() { mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr) })
+						hasPrev = true
+					}
+					mdlWhen(fam.Params != "", func() {
+						sep()
+						mdlTxt(fam.Params, ty.Caption, 400, c.FgSecondary, mdlTnum, mdlNoShr, mdlOneLn)
+					})
+					mdlWhen(v.Quantization != "", func() {
+						sep()
+						mdlTxt(v.Quantization, ty.Caption, 500, c.FgSecondary, mdlTnum, mdlNoShr, mdlOneLn)
+					})
+					mdlWhen(engS != "", func() {
+						sep()
+						spEl := mdlTxt(engS, ty.Caption, 400, c.FgTertiary, mdlGrow0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
+						mdlIfTip(spEl, specTail, ty.Caption)
+					})
 				})
 			}).Style(sy.MinHeight(captionLineHeight()))
 		})
 
 		mdlCol(g.Group, func() {
-			renderCatalogCardFitBar(v.Fit, fitExtra)
+			renderCatalogCardFitBar(v.Fit, bestPlan.assess, fitExtra)
 			fillRow(g.Tight, func() {
 				fillRow(g.Atomic, vRow).Style(growMin0)
 				cta()
@@ -829,7 +798,7 @@ func (s *viewState) renderModelFamilyDrawer() {
 			))
 		}, func() { prettyText(fam.Summary.ForLocale(loc)) }, func() { renderCatalogMemoryBar(selPlan.fit) }, func() { mdlRev("catalog-drawer-hf-only", isHuggingFaceOnlyVariant(sel), hfFn) }
 		vStack(g.Section, func() {
-			vStack(g.Atomic, mdlDo(s1, s2, s3, cmpFn, func() { renderLiveMemoryBudgetHint(selPlan) }, s4))
+			vStack(g.Atomic, mdlDo(s1, s2, s3, mdlFn(selPlan.assess.Live.Known || selPlan.assess.Hardware.Known, func() { renderDualLayerMemoryBadges(selPlan.assess) }), cmpFn, func() { renderLiveMemoryBudgetHint(selPlan) }, s4))
 			vStack(g.Tight, func() {
 				heading(tr("models.catalog.drawer.variants_heading"), 3)
 				cardInsetWell(mdlFillCol(0, func() {
@@ -877,85 +846,6 @@ func (s *viewState) renderModelFamilyDrawer() {
 			s.renderDrawerCommunityBenchmarks(sel.ID, snap.Hardware.GPULabel)
 		})
 	})
-}
-func (plan catalogLaunch) canLaunch() bool {
-	return plan.installed && plan.ready && plan.fit.Level != "incompatible"
-}
-func (s *viewState) catalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
-	mdlWhen(!v.Evidence.UsableForRecommendation(), func() { v = v.ForRun(v.Engine, v.Fit.Backend, v.RecommendedContext) })
-	entry, opt, reg := core.CatalogEntryFromVariant(fam, v, "en"), starterOptionFromVariant(v, "en"), s.activeRegistry()
-	m, installed := mdlModel{}, false
-	if isPolystrataCatalogEntry(entry) && !s.remoteView() {
-		m, installed = s.matchPolystrataStarterModel(reg, opt, true)
-	} else {
-		eURL, f, mu := pick(isPolystrataCatalogEntry(entry), remoteCatalogModelRequest(entry, s.nodes.remoteModelSource).SourceURL, entry.URL), entry.Format, entry.MirrorURL
-		if found, ok := mdlFind(reg.Models, func(x mdlModel) bool {
-			return x.Available && x.Format == f && x.SourceURL != "" && (x.SourceURL == eURL || x.SourceURL == mu)
-		}); ok {
-			m, installed = found, true
-		} else if u, err := url.Parse(eURL); err == nil {
-			m, installed = pick(f == "directory", matchDirectoryStarterByRepo, matchSingleFileStarterByBase)(reg, u)
-		}
-	}
-	mdlWhen(!installed, func() { m = core.CatalogVariantModel(fam, v) })
-	engines := s.catalogFilterEngines(&modelCatalogUIState{
-		engineFilter: opt.Engine,
-		engineName:   pick(s.catalogEngineFilterActive() && s.modelCatalog.engineFilter == opt.Engine, s.modelCatalog.engineName, ""),
-	})
-	mdlWhen(installed && !s.catalogEngineFilterActive(), func() {
-		cand, ok := s.findEngineAsset(s.selectedModelEngine(m, s.standaloneEngineOptionsFor(m, s.modelEngineEvidence(m).AtContext(s.starterContext(opt, m)))))
-		mdlWhen(ok, func() { engines = []mdlEng{s.engineAssetForCompat(cand)} })
-	})
-	eng, ok := catalogVariantEngine(m, opt.Engine, opt.Backend, engines, s.activeTargetIsDarwin())
-	ready := ok && eng.Name != "" && s.isStandaloneEngineUsable(eng)
-	checking := ok && eng.Name != "" && !ready && !s.remoteView() && s.isEngineChecking(eng.Name)
-	mdlWhen(!ok, func() { eng = mdlEng{Family: opt.Engine} })
-	mdlWhen(ready || checking, func() { v = catalogVariantForEngine(v, eng); opt = starterOptionFromVariant(v, "en") })
-	opt.RecommendedContext = s.starterContext(opt, m)
-	mdlWhen(v.RecommendedContext != opt.RecommendedContext && (v.RecommendedContext > 0 || v.Evidence != nil), func() { v = v.ForRun(v.Engine, v.Fit.Backend, opt.RecommendedContext) })
-	plan := catalogLaunch{variant: v, model: m, engine: eng, opt: opt, installed: installed, ready: ready, checking: checking, fit: v.Fit, missingSource: !installed && s.remoteView() && remoteCatalogModelRequest(entry, s.nodes.remoteModelSource).SourceURL == ""}
-	mdlWhen(installed && ready, func() {
-		rec, pv := s.modelEngineEvidence(m).AtContext(opt.RecommendedContext).RecommendationRecord(eng), &plan.variant
-		plan.localSpeed = rec.TokensPerSecond
-		mdlWhen(rec.Measurement != nil, func() { pv.Evidence, pv.ReferenceOnly, pv.CurationTier = rec.Measurement, false, "verified" })
-	})
-	var liveBudget core.ServiceMemoryBudget
-	kvFactor := core.ExtraArgsKVFactor(opt.Engine, opt.RecommendedArgs)
-	estGB := v.EstimatedLaunchGBFor(opt.RecommendedContext, kvFactor)
-	baseFit := v.HardwareFitForInstalled(installed)
-	if v.Fit.Backend != "" {
-		baseFit.Backend = v.Fit.Backend
-	}
-	isHybridEntry := baseFit.Level == catalog.FitHybrid || isPolystrataCatalogEntry(entry)
-	useHostPool := isHybridEntry || opt.Backend == "cpu" || !baseFit.UsesVRAMBudget()
-	if !installed && isHybridEntry {
-		liveBudget = s.memorySummaryForPool(s.localHardwareMemoryBudget(true))
-	} else {
-		mem := m.EffectiveMemoryBytes()
-		mdlWhen(mdlPosInt64(mem) == 0, func() { mem = &v.DownloadBytes })
-		liveBudget, _, _ = s.modelMemoryBudget(mem, pick(installed, m.Name, ""), eng.Name, opt.RecommendedContext, pick(opt.Backend == "cpu", mdlPtr(0), (*int)(nil)), kvFactor)
-	}
-	if estGB <= 0 {
-		estGB = liveBudget.EstimatedGB
-	}
-	if liveBudget.Known && estGB > 0 {
-		liveBudget.EstimatedGB = estGB
-		liveBudget.Enough = estGB <= liveBudget.RemainingGB+1e-6
-	}
-	plan.liveBudget = liveBudget
-	hwPool := s.localHardwareMemoryBudget(useHostPool)
-	steadyCapGB, steadyKnown := hwPool.CapGB, hwPool.Known
-	if !steadyKnown && baseFit.MemCapBytes > 0 {
-		steadyCapGB, steadyKnown = roundUIMemoryGB(float64(baseFit.MemCapBytes)/uiBytesPerGiB), true
-	}
-	if steadyKnown && baseFit.UsesVRAMBudget() && baseFit.MemCapBytes > 0 {
-		vCap := roundUIMemoryGB(float64(baseFit.MemCapBytes) / uiBytesPerGiB)
-		if hwPool.TotalGB > vCap {
-			steadyCapGB = min(steadyCapGB, vCap)
-		}
-	}
-	plan.fit = catalog.WithLaunchBudget(baseFit, estGB, steadyCapGB, steadyKnown)
-	return plan
 }
 func (s *viewState) renderCatalogNextAction(fam mdlCatFam, v mdlCatVar, opts unifiedCatalogOpts, plan catalogLaunch) {
 	ctaKey := "spot-next-cta-" + opts.nodeKey
@@ -1164,6 +1054,7 @@ func (s *viewState) renderCatalogSpotlightPrimary(fam mdlCatFam, opts unifiedCat
 		mdlIconGrow(g.Group, sy.Center, func() { modelIconBox(spotIdent.Org, 42, t.Radius.Control) }, titB)
 		mdlDo(
 			func() { captionNum(reason) },
+			mdlFn(plan.assess.Live.Known || plan.assess.Hardware.Known, func() { renderDualLayerMemoryBadges(plan.assess) }),
 			mdlFn(cmpDelta != nil, func() { renderCatalogComparisonStrip(*cmpDelta, !cmpDelta.sameFamily) }),
 			func() { renderLiveMemoryBudgetHint(plan) },
 			func() { renderCatalogSpotlightMetrics(v, plan.localSpeed) },
@@ -1185,18 +1076,18 @@ func renderCatalogSpotlightMetrics(v mdlCatVar, localSpeed float64) {
 		tpsVal, tpsLabel = mdlFmt("%.1f tok/s", *v.Evidence.SpeedTPS), tr(key)
 	}
 	shH, memLbl, lblS := shellLabelLineHeight(), tr("models.catalog.spot.memory"), sy.Of(sy.FontSize(ty.ShellLabel), sy.MinHeight(shellLabelLineHeight()))
-	metric := func(value, label string) {
+	metric := func(value, label string, minW float32) {
 		val, unit := mdlTrim(value), ""
 		sfx, ok := mdlFind(mdlUnitSuffixes, func(s string) bool { h, ok := strings.CutSuffix(val, s); return ok && mdlTrim(h) != "" })
 		mdlWhen(ok, func() { val, unit = mdlTrim(strings.TrimSuffix(val, sfx)), mdlTrim(sfx) })
 		vRow, lEl := mdlDo(func() { mdlT(val, ty.CardTitle, 600, c.FgPrimary, true, false) }, mdlFn(unit != "", func() { mutedNum(unit).Style(mdlNoShr, mdlOneLn) })), func() { secondaryCaption(label).Style(lblS, mdlOneLn) }
-		mdlCol(g.Atomic, mdlDo(lEl, func() { ui.Row().Style(mdlMin0, sy.Align(sy.Baseline), sy.Gap(g.Atomic)).Label(value).Children(vRow) }), sy.Align(sy.Start), mdlGrow1, sy.MinWidth(92))
+		mdlCol(g.Atomic, mdlDo(lEl, func() { ui.Row().Style(mdlMin0, sy.Align(sy.Baseline), sy.Gap(g.Atomic)).Label(value).Children(vRow) }), sy.Align(sy.Start), mdlGrow1, sy.MinWidth(minW))
 	}
-	row := mdlStartRow(g.Section, nil).Style(mdlWrap)
+	row := mdlStartRow(g.Group, nil).Style(mdlWrap)
 	mdlStyle(row, compactForWidth(containerWidth(row, max(float32(180), estimatedContentWidth()-g.Group*2-2)), 420), sy.Gap(g.Tight))
 	memH := pick(v.Fit.MemUsedBytes > 0 && v.Fit.MemCapBytes > 0, func() { secondaryCaption(memLbl).Style(lblS) }, func() { ui.Box().Style(mdlFill, sy.MinHeight(shH)) })
-	m1, m2, m3 := func() { metric(scoreVal, trf("models.catalog.metric.score", "suite", suite)); metric(tpsVal, tpsLabel) }, func() { metric(catalogHumanSize(v.DownloadBytes), tr("models.catalog.metric.size")) }, mdlDo(memH, func() { renderCatalogMemoryBar(v.Fit) })
-	row.Children(mdlDo(m1, m2, func() { mdlCol(g.Atomic, m3, sy.Grow(2), sy.MinWidth(182), mdlFullW) }))
+	m1, m2, m3 := func() { metric(scoreVal, trf("models.catalog.metric.score", "suite", suite), 132); metric(tpsVal, tpsLabel, 92) }, func() { metric(catalogHumanSize(v.DownloadBytes), tr("models.catalog.metric.size"), 80) }, mdlDo(memH, func() { renderCatalogMemoryBar(v.Fit) })
+	row.Children(mdlDo(m1, m2, func() { mdlCol(g.Atomic, m3, sy.Grow(2), sy.MinWidth(172), mdlFullW) }))
 }
 func spotlightCompactSizeColWidth(t design.Tokens) float32 {
 	return tabularSampleWidth("999.99 MiB", t.Type.Caption, 400)
@@ -1232,9 +1123,9 @@ func (s *viewState) renderCatalogSpotlightSidePicks(snap mdlCatSnap, opts unifie
 				}),
 				mdlFn(plan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }),
 				mdlFn(sideIdent.Derived != nil, func() { tertiaryCaption("·"); renderDerivedFromInline(sideIdent.Derived, c.FgSecondary) }),
-				func() { tertiaryCaption("·"); mdlT(sub, ty.Caption, 400, c.FgTertiary, true, false, mdlGrow1) },
+				func() { tertiaryCaption("·"); mdlT(sub, ty.Caption, 400, c.FgTertiary, true, false, mdlNoShr) },
 			)
-			ico, body := func() { modelIconBox(sideIdent.Org, 28, t.Radius.Control) }, mdlDo(func() { mdlT(fam.Title, ty.Body, 600, c.FgPrimary, false, true, mdlFill) }, func() { fillRow(g.Tight, subRow) })
+			ico, body := func() { modelIconBox(sideIdent.Org, 28, t.Radius.Control) }, mdlDo(func() { mdlT(fam.Title, ty.Body, 600, c.FgPrimary, false, true, mdlFill) }, func() { hWrapCenter(g.Atomic, subRow).Style(mdlFill) })
 			nums := mdlDo(func() { mdlEndNum(speedW, spd, ty.Caption, spdFg) }, func() { mdlEndNum(sizeW, szLbl, ty.Caption, c.FgSecondary) })
 			vDiv := func() {
 				ui.Box().Style(sy.Width(1), sy.Height(t.Space.Scale.S4), noShrink, sy.Background(c.BorderSubtle))

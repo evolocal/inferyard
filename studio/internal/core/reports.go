@@ -124,6 +124,7 @@ type (
 		Progress                    RunProgress
 		caseIndex, requests         map[string]int
 		casePrompts, caseRefAnswers map[string]string
+		caseDocs                    map[string]map[string]any
 		partials                    map[string]*strings.Builder
 		stop, started, finished     *string
 		cpuPrevious                 map[ResourceSource]object
@@ -139,12 +140,6 @@ type (
 
 const remoteReportRefPrefix, remoteDBCacheKeyPrefix, CompareSpeedDecode, CompareSpeedOutput, maxLiveCaseResponseBytes = "remote://", "remote-db://", "decode", "output", 512 * 1024
 
-func obj(v any) object           { m, _ := v.(map[string]any); return m }
-func document(raw []byte) object { var m object; _ = json.Unmarshal(raw, &m); return m }
-func payload(raw []byte, name string) object {
-	return obj(obj(obj(document(raw)["documents"])[name])["payload"])
-}
-func text(v any) *string { s, ok := v.(string); return pick(ok && s != "", &s, (*string)(nil)) }
 func number(v any) *float64 {
 	if n, ok := v.(json.Number); ok {
 		f, err := n.Float64()
@@ -173,13 +168,15 @@ func integer(v any) *int64 {
 	return nil
 }
 func newAggregate(raw []byte) *aggregate {
-	docs := obj(document(raw)["documents"])
+	docs, prompts, refAnswers, caseDocs := obj(document(raw)["documents"]), map[string]string{}, map[string]string{}, map[string]map[string]any{}
 	doc := func(k string) object { return obj(obj(docs[k])["payload"]) }
-	prompts, refAnswers := map[string]string{}, map[string]string{}
 	cases, _ := doc("bundle")["cases"].([]any)
 	for _, entry := range cases {
 		m := obj(entry)
 		id, cat, p, ref := str(text(m["case_id"])), str(text(m["category"])), str(text(m["prompt"])), str(text(m["reference_answer"]))
+		if id != "" {
+			caseDocs[id] = m
+		}
 		if id != "" && p != "" {
 			prompts[id] = p
 		}
@@ -187,7 +184,7 @@ func newAggregate(raw []byte) *aggregate {
 			refAnswers[id] = ref
 		}
 	}
-	a := &aggregate{Progress: RunProgress{Cases: []CaseProgress{}}, caseIndex: map[string]int{}, requests: map[string]int{}, casePrompts: prompts, caseRefAnswers: refAnswers, partials: map[string]*strings.Builder{}, cpuPrevious: map[ResourceSource]object{}, resourceGap: 2 * time.Second}
+	a := &aggregate{Progress: RunProgress{Cases: []CaseProgress{}}, caseIndex: map[string]int{}, requests: map[string]int{}, casePrompts: prompts, caseRefAnswers: refAnswers, caseDocs: caseDocs, partials: map[string]*strings.Builder{}, cpuPrevious: map[ResourceSource]object{}, resourceGap: 2 * time.Second}
 	if iv := number(obj(doc("config")["telemetry"])["interval_ms"]); iv != nil && *iv > 0 {
 		a.resourceGap = time.Duration(*iv * 2 * float64(time.Millisecond))
 	}
@@ -248,6 +245,9 @@ func (a *aggregate) applyBatch(n int, at func(int) (int64, string, string, objec
 		case "score":
 			if i, ok := a.requests[req]; ok {
 				a.Progress.Cases[i].Category, a.Progress.Cases[i].QualityState = text(d["category"]), text(d["quality_state"])
+				if checks := DecodeRuleChecksFromScoreWithCase(d, a.caseDocs[a.Progress.Cases[i].CaseId]); len(checks) > 0 {
+					a.Progress.Cases[i].RuleChecks = checks
+				}
 			}
 		case "run_stopped":
 			a.stop, a.finished = text(d["reason"]), utc

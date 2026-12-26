@@ -898,15 +898,15 @@ func pillTextBadge(label string, fontSize, padY, padX float32, bg, bdr, fg style
 	t, txtEl := design.TokensOf(), ui.Element{}
 	el := rowOf(0, func() {
 		emitIf(leading != nil, leading)
-		txtEl = txtOf(label, fontSize, fg, tnumSingle, style.MinWidth(0))
+		txtEl = txtOf(label, fontSize, fg, style.FontWeight(500), tnumSingle, style.MinWidth(0))
 	}, noShrink, maxFill, style.MinWidth(0), style.AlignSelf(style.Start), centerXY,
-		styleIf(leading != nil, style.Gap(t.Space.Rel.Atomic)), style.Padding(padY, padX), style.Radius(t.Radius.Full), style.Background(bg), border1(bdr)).Label(label)
-	tooltipOnParentIfTruncated(el, txtEl, label, fontSize, 400)
+		styleIf(leading != nil, style.Gap(t.Space.Rel.Atomic)), style.Padding(padY, padX), style.Radius(t.Radius.SM), style.Background(bg), border1(bdr)).Label(label)
+	tooltipOnParentIfTruncated(el, txtEl, label, fontSize, 500)
 	return el
 }
 func badge(label string, kind design.StateKind, opts badgeOptions) ui.Element {
 	c, t, scale := ui.Current(), design.TokensOf(), design.StateScale(kind)
-	fontSize, padY, padX := pick(opts.Size == design.SizeSM, c.Theme().Rem(.86), t.Type.Caption), t.Space.Inset.MicroY, pick(opts.Size == design.SizeSM, t.Space.Inset.MicroX, t.Space.Inset.NestedX)
+	fontSize, padY, padX := pick(opts.Size == design.SizeSM, c.Theme().Rem(.86), t.Type.Caption), t.Space.Inset.MicroY, pick(opts.Size == design.SizeSM, t.Space.Inset.ControlCompact, t.Space.Inset.NestedX)
 	if opts.Style == badgeDot {
 		pat := pick(opts.LivePattern != "", opts.LivePattern, dots.PatternOrbit)
 		slotSize, txtEl := pick(opts.Live && pat == dots.PatternRadar, max(dotBadgeSlotSize(opts.Size), float32(14)), dotBadgeSlotSize(opts.Size)), ui.Element{}
@@ -918,13 +918,13 @@ func badge(label string, kind design.StateKind, opts badgeOptions) ui.Element {
 					colorDot(pick(opts.Size == design.SizeSM, float32(5), float32(6)), scale.Solid)
 				}
 			})
-			txtEl = txtOf(label, fontSize, t.Color.FgPrimary, tnumSingle, style.MinWidth(0))
+			txtEl = txtOf(label, fontSize, t.Color.FgPrimary, style.FontWeight(500), tnumSingle, style.MinWidth(0))
 		}, noShrink, maxFill, style.MinWidth(0)).Label(label)
-		tooltipOnParentIfTruncated(row, txtEl, label, fontSize, 400)
+		tooltipOnParentIfTruncated(row, txtEl, label, fontSize, 500)
 		return row
 	}
 	outlined := opts.Style == badgeOutline || c.Preferences().HighContrast
-	bdrCol := pick(c.Preferences().HighContrast, scale.Border, pick(outlined, t.Color.BorderSubtle, style.Transparent))
+	bdrCol := pick(c.Preferences().HighContrast, scale.Border, pick(outlined, t.Color.BorderDefault, pick(kind == design.StateNeutral, t.Color.BorderSubtle, scale.Border.Alpha(.65))))
 	return pillTextBadge(label, fontSize, padY, padX, pick(outlined, t.Color.Surface, scale.SubtleBg), bdrCol, scale.Fg, nil)
 }
 func inlineBadge(label string, kind design.StateKind, opts badgeOptions) ui.Element {
@@ -935,7 +935,7 @@ func smBadge(label string, kind design.StateKind, st badgeStyle) ui.Element {
 }
 func statusBadge(label string, color style.Color) ui.Element {
 	theme, t, hc := currentTheme(), design.TokensOf(), currentPreferences().HighContrast
-	return pillTextBadge(label, t.Type.Caption, t.Space.Inset.MicroY, t.Space.Inset.MicroX, pick(hc, style.Palette.Surface, theme.Surface.Mix(color, .12)), pick(hc, color, style.Transparent), color.Mix(theme.Text, .3), nil)
+	return pillTextBadge(label, t.Type.Caption, t.Space.Inset.MicroY, t.Space.Inset.ControlCompact, pick(hc, style.Palette.Surface, theme.Surface.Mix(color, .12)), pick(hc, color, color.Alpha(.28)), color.Mix(theme.Text, .3), nil)
 }
 func adaptiveStatusBadge(label string, kind design.StateKind, opts badgeOptions, compactToDot bool) ui.Element {
 	if !compactToDot {
@@ -1471,7 +1471,7 @@ func computeBackendBadgeWithSize(backend string, compact bool) bool {
 		return true
 	}
 	scale, hc := design.StateScale(kind), c.Preferences().HighContrast
-	pillTextBadge(label, c.Theme().Rem(.86), padY, padX, pick(hc, t.Color.Surface, scale.SubtleBg), pick(hc, scale.Border, style.Transparent), scale.Fg, func() {
+	pillTextBadge(label, c.Theme().Rem(.86), padY, padX, pick(hc, t.Color.Surface, scale.SubtleBg), pick(hc, scale.Border, scale.Border.Alpha(.65)), scale.Fg, func() {
 		renderBrandBackendIcon(backend, 12, scale.Fg)
 	}).Style(style.AlignSelf(style.Center))
 	return true

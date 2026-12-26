@@ -149,5 +149,9 @@
   "community.leaderboard.action.copy_cmd": "Copy Launch Command",
   "community.leaderboard.action.launch": "Launch with Config",
   "community.leaderboard.launch.missing_model": "{model} not installed. Filtered catalog and saved launch config.",
-  "community.leaderboard.launch.invalid_link": "Invalid or unsafe launch link was ignored."
+  "community.leaderboard.launch.invalid_link": "Invalid or unsafe launch link was ignored.",
+  "community.leaderboard.local_hw_filter": "Filter to my hardware",
+  "community.leaderboard.local_hw_filter_active": "Showing my hardware",
+  "community.leaderboard.local_hw_label": "This machine reference: {hardware}",
+  "community.leaderboard.local_hw_unknown": "This machine reference: Hardware not scanned yet (refresh in Overview)"
 }

@@ -360,6 +360,10 @@ func (s *viewState) startFitsMemoryBudget(req core.StandaloneStartRequest, m cor
 	if !s.remoteView() {
 		s.refreshDrawerMemorySnapshotSync()
 	}
+	assess := s.assessDualLayerMemoryFor(m, req.Engine, defaultServiceContextSize(req.ContextSize), req.GPULayers, req.ExtraArgs, core.ServiceIDFor(req.Model, req.Engine))
+	if assess.Live.Known {
+		return assess.Live.RunnableNow
+	}
 	kvFactor := core.ExtraArgsKVFactor(s.serviceParamsEngineFamily(req.Engine), req.ExtraArgs)
 	b, _, _ := s.estimateLocalMemoryBudgetWithFactor(req.Model, req.Engine, defaultServiceContextSize(req.ContextSize), req.GPULayers, kvFactor)
 	if b.Known {

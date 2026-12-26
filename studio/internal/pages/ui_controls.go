@@ -190,7 +190,7 @@ func phaseProgress(o phaseProgressOptions) {
 				ui.Box().Style(s.Height(2), s.MinWidth(10), s.MaxWidth(28), s.Grow(1), s.Radius(t.Radius.Full), s.Background(pick(i <= o.Current, t.Color.Success.Solid.Alpha(.55), t.Color.BorderDefault)))
 			})
 			stepNum, labelW, curScale := fmt.Sprintf("%d", i+1), boldStableWidth(label, t.Type.Caption), pick(o.Failed, t.Color.Danger, t.Color.Active)
-			pill := ui.Row().Style(s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX, t.Space.Inset.MicroY, t.Space.Inset.MicroY), s.Radius(t.Radius.Full), border1(s.Transparent))
+			pill := ui.Row().Style(s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX, t.Space.Inset.MicroY, t.Space.Inset.MicroY), s.Radius(t.Radius.Control), border1(s.Transparent))
 			var cBg, cBdr, lblFg s.Color
 			var circleBody func()
 			switch {
@@ -306,31 +306,6 @@ func labeledSwitchRowDisabledKeyed(key, label, description, switchLabel, disable
 	return row
 }
 
-type selectSearchState struct{ query string }
-type richSelectOption[T comparable] struct {
-	Value             T
-	Label, Display    string
-	Disabled          bool
-	Leading, Trailing func()
-}
-
-func selectQueryMatches(query string, fields ...string) bool {
-	q := strings.ToLower(strings.TrimSpace(query))
-	return q == "" || slices.ContainsFunc(fields, func(f string) bool { return strings.Contains(strings.ToLower(f), q) })
-}
-func studioSelectItemRowFaded(label string, active, disabled bool) (ui.Element, bool) {
-	return renderSelectItemRow(label, active, disabled, nil, nil)
-}
-func renderSelectItemRow(label string, active, disabled bool, leading, trailing func()) (ui.Element, bool) {
-	t, txt, overflowed := design.TokensOf(), ui.Element{}, false
-	fillRow(t.Space.Rel.Tight, func() {
-		emitIf(leading != nil, leading)
-		txt, overflowed = fadedMenuText(label, t.Type.Body, pick(active, 600, 400), pick(disabled, t.Color.FgTertiary, t.Color.FgPrimary))
-		emitIf(trailing != nil, trailing)
-		centeredSlot(14, 14, func() { emitIf(active, func() { svgGlyph(remixicon.Check, 14, t.Color.Accent) }) })
-	})
-	return txt, overflowed
-}
 func dismissGetterOnParentScroll(isOpen func() bool, onDismiss func()) {
 	parentScroll := design.ParentScrollState()
 	if isOpen == nil || onDismiss == nil || parentScroll == nil {
@@ -363,40 +338,6 @@ func dismissGetterOnParentScroll(isOpen func() bool, onDismiss func()) {
 			onDismiss()
 		}
 	})
-}
-func selectPopupWidthAttrs(trigger ui.Element, minPopupW, maxCapW float32) s.Attr {
-	size := ui.Current().Size()
-	var trigSize ui.Reader[ui.Size]
-	if trigger.Valid() {
-		trigSize = trigger.Size()
-	}
-	trigW := func() float32 {
-		if !trigger.Valid() {
-			return 0
-		}
-		if trigSize != nil {
-			if w := trigSize.Get().Width; w > 0 {
-				return w
-			}
-		}
-		return pick(trigger.LayoutBounds().W > 0, trigger.LayoutBounds().W, trigger.Bounds().W)
-	}
-	minW := func() float32 {
-		winW := size.Get().Width
-		winMax := pick(winW > 0, max(float32(200), winW-32), max(minPopupW, maxCapW))
-		return min(winMax, max(minPopupW, trigW()))
-	}
-	maxW := func() float32 {
-		winW := size.Get().Width
-		winMax := pick(winW > 0, max(float32(280), winW-32), max(minPopupW, maxCapW))
-		return max(minW(), min(max(trigW(), maxCapW), winMax))
-	}
-	return s.Of(s.MinWidth(minW), s.MaxWidth(maxW))
-}
-func studioSelectNoMatch(query string, total int) {
-	t := design.TokensOf()
-	msg := pick(total > 0 && strings.TrimSpace(query) != "", trf("common.select.no_match", "query", strings.TrimSpace(query)), tr("common.select.empty"))
-	boxOf(func() { prettyText(msg).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgSecondary)) }, wFill, s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))
 }
 func attachedExitTransition(el ui.Element, kind design.MotionKind) {
 	if !el.Valid() {
@@ -441,7 +382,7 @@ func (sel *studioSelectParts[T]) Item(value T) ui.Element {
 	return el
 }
 func (sel *studioSelectParts[T]) SearchField(query *string) *ui.TextInputElement {
-	return sel.SelectParts.SearchField(bindSignal(query, true))
+	return sel.SelectParts.SearchField(bindSignal(query, false))
 }
 func studioSelect[T comparable](selected *T) *studioSelectParts[T] {
 	return studioSelectSig(selected, bindSignal(selected, true))
@@ -464,15 +405,11 @@ func studioSelectSig[T comparable](selected *T, sig *ui.Signal[T]) *studioSelect
 	return parts
 }
 
-type studioSelectSpec[T comparable] struct {
-	Key, Name string
-	Selected  *T
-	Options   []richSelectOption[T]
-	MinPopupW float32
-	Rich      bool
-}
-
 func renderStudioSelect[T comparable](spec studioSelectSpec[T]) {
+	if len(spec.Options) >= selectSearchThreshold {
+		renderSearchableStudioSelect(spec)
+		return
+	}
 	t, sel := design.TokensOf(), studioSelect(spec.Selected)
 	emitIf(spec.Key != "", func() { sel.Trigger.Key(spec.Key) })
 	resolveCur := func(v T) (*richSelectOption[T], string, string) {
@@ -486,7 +423,7 @@ func renderStudioSelect[T comparable](spec studioSelectSpec[T]) {
 	}
 	_, curVal, curDisp := resolveCur(sel.selected.Peek())
 	var triggerTxt ui.Element
-	sel.Trigger.Style(fillMin0).Disabled(len(spec.Options) == 0).Label(spec.Name).
+	sel.Trigger.Style(fillMin0, styleIf(spec.MinTriggerH > 0, s.MinHeight(spec.MinTriggerH))).Disabled(len(spec.Options) == 0).Label(spec.Name).
 		Value(func() string { _, v, _ := resolveCur(sel.selected.Get()); return v }).Children(func() {
 		if !spec.Rich {
 			triggerTxt = ui.Text(func() string { _, _, d := resolveCur(sel.selected.Get()); return d }).Style(growMin0, s.SingleLine(true)).TruncateMiddle()
@@ -570,22 +507,31 @@ func selectField[T comparable](name, description string, selected *T, options []
 	studioSelectField(studioSelectFieldSpec[T]{Name: name, Description: description, Selected: selected, Options: options})
 }
 func richSelectField[T comparable](key, name, description string, selected *T, options []richSelectOption[T]) {
+	richSelectFieldWithMinH(key, name, description, selected, options, 0)
+}
+func richSelectFieldWithMinH[T comparable](key, name, description string, selected *T, options []richSelectOption[T], minH float32) {
 	fieldWithOptionalStableHint(name, description, true, func() {
-		renderStudioSelect(studioSelectSpec[T]{Key: key, Name: name, Selected: selected, Options: options, MinPopupW: 240, Rich: true})
+		renderStudioSelect(studioSelectSpec[T]{Key: key, Name: name, Selected: selected, Options: options, MinPopupW: 240, MinTriggerH: minH, Rich: true})
 	})
 }
 func disabledSelectFieldStableHint(name, description, placeholder string) {
+	disabledSelectFieldStableHintWithMinH(name, description, placeholder, 0)
+}
+func disabledSelectFieldStableHintWithMinH(name, description, placeholder string, minH float32) {
 	t := design.TokensOf()
 	fieldWithOptionalStableHint(name, description, true, func() {
 		boxOf(func() {
 			empty := ""
 			parts, txt := studioSelect(&empty), ui.Element{}
-			parts.Trigger.Style(fillMin0).Disabled(true).Label(name).Value(placeholder).Children(func() { txt = design.Text(placeholder).Style(s.TextColor(t.Color.FgSecondary), singleMin0) })
+			parts.Trigger.Style(fillMin0, styleIf(minH > 0, s.MinHeight(minH))).Disabled(true).Label(name).Value(placeholder).Children(func() { txt = design.Text(placeholder).Style(s.TextColor(t.Color.FgSecondary), singleMin0) })
 			tooltipOnParentIfTruncated(parts.Trigger, txt, placeholder, t.Type.Body, 400)
 		}, wFill).Disabled(true)
 	})
 }
 func (v *viewState) engineSelectField(key, name, description string, selected *string, options []design.NativeSelectOption[string]) {
+	v.engineSelectFieldWithMinH(key, name, description, selected, options, 0)
+}
+func (v *viewState) engineSelectFieldWithMinH(key, name, description string, selected *string, options []design.NativeSelectOption[string], minH float32) {
 	t, rich := design.TokensOf(), make([]richSelectOption[string], len(options))
 	for i, opt := range options {
 		item := richSelectOption[string]{Value: opt.Value, Label: opt.Label, Display: opt.Label, Disabled: opt.Disabled}
@@ -598,7 +544,7 @@ func (v *viewState) engineSelectField(key, name, description string, selected *s
 		}
 		rich[i] = item
 	}
-	richSelectField(key, name, description, selected, rich)
+	richSelectFieldWithMinH(key, name, description, selected, rich, minH)
 }
 func (v *viewState) modelSelectField(key, name, description string, selected *string, options []design.NativeSelectOption[string]) {
 	rich := make([]richSelectOption[string], len(options))
@@ -622,10 +568,10 @@ type searchableSelectSpec struct {
 func searchableSelectField(selected *string, spec searchableSelectSpec) {
 	type persistKey struct{ ptr *string }
 	type persistState struct {
-		query        *ui.Signal[string]
-		open, filter bool
-		lastSel      string
-		activeGen    uint64
+		query                 *ui.Signal[string]
+		open, filter, focused bool
+		lastSel               string
+		activeGen             uint64
 	}
 	fieldWithOptionalStableHint(spec.Name, spec.Description, spec.StableHint, func() {
 		selSig := bindSignal(selected, true)
@@ -638,7 +584,7 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 			st = &v
 		}
 		st.activeGen++
-		gen, reopen, reopenFilter := st.activeGen, st.open, st.filter
+		gen, reopen, reopenFilter, wasFocused := st.activeGen, st.open, st.filter, st.focused
 		var wp weak.Pointer[ui.Context]
 		if c := safeCurrentContext(); c != nil {
 			wp = weak.Make(c)
@@ -663,6 +609,9 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 			c, t := ui.Current(), design.TokensOf()
 			cb := ui.ComboboxBase(st.query)
 			cb.Input.Placeholder(spec.Placeholder)
+			cb.Input.Element.Key("searchable-select-" + spec.Name).OnFocus(func(in bool) {
+				emitIf(st.activeGen == gen, func() { st.focused = in })
+			})
 			chev := remixicon.ChevronDown()
 			chevRot := ui.NewAnimated(pick(ui.Untrack(cb.Open), float32(180), float32(0)), ui.Animation{Duration: design.ScaledButtonDuration(design.ButtonColorDuration), Ease: design.MotionEaseOut})
 			ui.Watch(cb.Open, func(isOpen, _ bool) {
@@ -720,6 +669,7 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 					cb.SetOpen(true)
 				}
 			}
+			emitIf(wasFocused, func() { cb.Input.Element.Focus() })
 			var activePanel ui.Element
 			dismissGetterOnParentScroll(cb.Open, cb.Close)
 			cb.Popup(func(panel ui.Element) {
@@ -810,14 +760,15 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 	})
 }
 func applySegmentedItemBg(item ui.Element, _, disabled bool) {
-	t := design.TokensOf()
-	border := pick(currentPreferences().HighContrast, t.State.ForKind(design.StateActive), t.Color.BorderSubtle)
+	t, dark := design.TokensOf(), ui.Current().Theme().Dark
+	activeBg := pick(dark, t.Color.Elevated, t.Color.Surface)
+	border := pick(currentPreferences().HighContrast, t.State.ForKind(design.StateActive), pick(dark, t.Color.BorderStrong, t.Color.BorderDefault))
 	var shadow s.BoxShadow
 	if sh := t.Elevation.XS; sh.Color.IsSet() && sh.Color.A > 0 {
 		shadow = s.BoxShadow{X: sh.X, Y: sh.Y, Blur: sh.Blur, Spread: sh.Spread, Color: sh.Color}
 	}
-	applyHoverPressBg(item, s.Transparent, t.Color.Surface.Alpha(.6), t.Color.SurfacePressed, disabled).
-		Style(border1(s.Transparent), s.Checked(s.Background(t.Color.Surface), border1(border), s.Shadow(shadow)))
+	applyHoverPressBg(item, s.Transparent, t.Color.SurfaceHover.Alpha(.75), t.Color.SurfacePressed, disabled).
+		Style(border1(s.Transparent), styleIf(!disabled, s.Hover(s.TextColor(t.Color.FgPrimary))), s.Checked(s.Background(activeBg), border1(border), s.Shadow(shadow)))
 }
 func styleSegmentedItem(item ui.Element, label string, active, disabled bool, segHeight, itemRadius float32) {
 	t, numOpt := design.TokensOf(), hasDigit(label)
@@ -829,11 +780,12 @@ func styleSegmentedItem(item ui.Element, label string, active, disabled bool, se
 	item.Children(func() { ui.Text(label).Style(s.SingleLine(true), styleIf(numOpt, s.FontFeatures("tnum"))) })
 }
 func segmentedTrackMetrics() (trackPad, trackRadius, itemRadius, segHeight float32, trackAttr s.Attr) {
-	t := design.TokensOf()
-	trackPad, trackRadius = t.Space.Inset.ControlY, t.Radius.Floating
+	t, dark := design.TokensOf(), ui.Current().Theme().Dark
+	trackPad, trackRadius = t.Space.Inset.ControlY, t.Radius.Control
 	itemRadius, segHeight = design.ConcentricRadius(trackRadius, trackPad), max(float32(20), t.Control.MD-trackPad*2-2)
+	trackBdr := pick(currentPreferences().HighContrast, t.Color.BorderStrong, pick(dark, t.Color.BorderDefault, t.Color.BorderSubtle))
 	trackAttr = s.Of(noShrink, s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.MinHeight(t.Control.MD),
-		s.Padding(trackPad), s.Radius(trackRadius), s.Background(t.Color.Sunken), border1(pick(currentPreferences().HighContrast, t.Color.BorderStrong, s.Transparent)))
+		s.Padding(trackPad), s.Radius(trackRadius), s.Background(t.Color.Sunken), border1(trackBdr))
 	return
 }
 func segmentedControl[T comparable](name string, selected *T, options []design.NativeSelectOption[T]) ui.Element {
@@ -877,7 +829,7 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 	if len(options) == 0 {
 		return ui.Element{}
 	}
-	selSig, t := bindSignal(selected, true), design.TokensOf()
+	selSig, t, dark := bindSignal(selected, true), design.TokensOf(), ui.Current().Theme().Dark
 	trackPad, trackRadius, itemRadius, segHeight, _ := segmentedTrackMetrics()
 	curVal := selSig.Peek()
 	host := ui.Box().Style(maxFill, s.MinWidth(0))
@@ -889,8 +841,8 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 				guardElementPress(item)
 				numOpt := hasDigit(o.Label)
 				boldW := cachedMeasureTextWidth(o.Label, t.Type.Caption, 600, numOpt)
-				item.Style(noShrink, centerXY, s.MinWidth(float32(math.Ceil(float64(boldW)))+t.Space.Inset.ControlCompact*2+2), s.MinHeight(segHeight),
-					s.Padding(0, t.Space.Inset.ControlCompact), s.Radius(itemRadius), s.FontSize(t.Type.Caption), s.FontWeight(500), s.TextColor(t.Color.FgSecondary), s.Checked(s.FontWeight(600), s.TextColor(t.Color.FgPrimary))).
+				item.Style(noShrink, centerXY, s.MinWidth(float32(math.Ceil(float64(boldW)))+t.Space.Inset.NestedY*2+2), s.MinHeight(segHeight),
+					s.Padding(0, t.Space.Inset.NestedY), s.Radius(itemRadius), s.FontSize(t.Type.Caption), s.FontWeight(500), s.TextColor(t.Color.FgSecondary), s.Checked(s.FontWeight(600), s.TextColor(t.Color.FgPrimary))).
 					Label(o.Label).Disabled(o.Disabled)
 				applySegmentedItemBg(item, active, o.Disabled)
 				item.Children(func() { ui.Text(o.Label).Style(s.SingleLine(true), styleIf(numOpt, s.FontFeatures("tnum"))) })
@@ -899,7 +851,7 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 			s.Direction(s.Horizontal), s.Wrap(true), maxFill, s.MinWidth(0),
 			s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.MinHeight(t.Control.MD),
 			s.Padding(trackPad), s.Radius(trackRadius), s.Background(t.Color.Sunken),
-			border1(pick(currentPreferences().HighContrast, t.Color.BorderStrong, s.Transparent)),
+			border1(pick(currentPreferences().HighContrast, t.Color.BorderStrong, pick(dark, t.Color.BorderDefault, t.Color.BorderSubtle))),
 		).Label(name)
 	})
 	return host
@@ -1381,7 +1333,11 @@ func factGrid(items []factGridItem, opts ...factGridOptions) {
 							styleIf(item.Monospace || hasDigit(disp), s.FontFeatures("tnum")), styleIf(item.SingleLine, s.SingleLine(true))).Selectable()
 						emitIf(item.SingleLine, func() {
 							el.TruncateMiddle()
-							emitIf(item.Value != "", func() { design.TooltipIfTruncated(el, disp, item.Value, t.Type.Body, false) })
+							if copyTarget != "" && copyTarget != disp {
+								design.Tooltip(el, copyTarget)
+							} else if item.Value != "" {
+								design.TooltipIfTruncated(el, disp, item.Value, t.Type.Body, false)
+							}
 						})
 					}
 					if !inRow {

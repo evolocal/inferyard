@@ -427,9 +427,9 @@ func sweepOptionChip(k, l string, c *bool) { swpOptionChipSig(k, l, bindSignal(c
 func swpOptionChipSig(key, label string, sig *ui.Signal[bool]) {
 	t, clr, in, rel := swpTok()
 	sc, on, mw := design.StateScale(swpSA), sig.Peek(), s.MinWidth(boldStableWidth(label, t.Type.Caption))
-	chip := ui.CheckboxBase(sig).Key(key).Label(label).Style(swpNoShr, s.Align(s.Center), s.Gap(rel.Atomic), s.MinHeight(t.Control.SM), s.Padding(in.ControlY, in.ControlX), s.Radius(t.Radius.Control))
-	applySweepSelectableStyle(chip, on, clr.BorderStrong, clr.BorderDefault)
-	w, fg := s.Weight(pick(on, 700, 400)), pick(on, sc.Fg, clr.FgPrimary)
+	chip := ui.CheckboxBase(sig).Key(key).Label(label).Style(swpNoShr, s.Align(s.Center), s.Gap(rel.Atomic), s.MinHeight(t.Control.SM), s.Padding(in.ControlY, in.NestedY), s.Radius(t.Radius.Control))
+	applySweepSelectableStyle(chip, on, clr.BorderStrong, clr.BorderSubtle)
+	w, fg := s.Weight(pick(on, 600, 500)), pick(on, sc.Fg, clr.FgSecondary)
 	tx := func() { swpTxt(label, t.Type.Caption, w, fg, true, swp1L) }
 	chip.Children(swpDo(func() { swpCheckBox(on, 12, 9, t.Radius.XS) }, func() { swpBox(tx, mw) }))
 }
@@ -448,7 +448,7 @@ func (v *viewState) sweepModeSwitchWithParams(paramsBody func()) bool {
 	t, clr, in, rel := swpTok()
 	opts, idx := []swpOpt{{Value: sweepModeCombo, Label: tr("sweep.mode.combo")}, {Value: sweepModeParams, Label: tr("sweep.mode.params")}}, pick(l.mode == sweepModeCombo, 0, 1)
 	bt := trf("sweep.bundle.summary", "bundle", core.SweepBundle)
-	l1, l2 := func() { secondaryCaption(ml).Style(s.FontWeight(s.Bold), swp1L) }, func() { segmentedControl(ml, &l.mode, opts) }
+	l1, l2 := func() { bodyTxt(ml, clr.FgPrimary, s.FontWeight(600), swp1L) }, func() { segmentedControl(ml, &l.mode, opts) }
 	var txtEl ui.Element
 	pIn, lIn := swpDo(func() { svgGlyph(remixicon.SlidersHorizontal, 13, clr.FgSecondary) }, func() { txtEl = captionNum(bt).Style(swp1LMin0).TruncateMiddle() }), swpDo(l1, l2)
 	topIn := swpDo(func() { hWrapCenter(rel.Tight, lIn).Style(swpMax100) }, func() { ui.Box().Style(s.Grow(1)) }, func() {
@@ -463,12 +463,15 @@ func (v *viewState) sweepModeSwitchWithParams(paramsBody func()) bool {
 func (v *viewState) swpRenderSmokeAndReasoning() {
 	l, in, mo := v.sweepState(), design.TokensOf().Space.Inset, v.effectiveReasoningMode() != core.ReasoningModeOn
 	kp, sl, ml, moT := pick(l.mode == sweepModeCombo, "sweep-combo-smoke", "sweep-params-smoke"), tr("sweep.smoke.label"), tr("sweep.smoke.min_pass_rate"), tr(pick(l.mode == sweepModeCombo, "sweep.combo.measure_only", "sweep.measure_only"))
-	th, moF, sp1, sp2 := func() { swpBox(func() { swpMono(ml, "75", &l.smokeMinPassRate) }, swpWFill, s.MaxWidth(240)) }, func() { secondaryCaption(moT) }, collapseSpacing{Top: in.NestedY}, collapseSpacing{Top: in.ControlY}
+	th, moF, sp1, sp2 := func() {
+		swpBox(func() { monoField(ml, tr("sweep.hint.smoke_min_pass_rate"), "75", "", &l.smokeMinPassRate) }, swpWFill, s.MaxWidth(280))
+	}, func() { secondaryCaption(moT) }, collapseSpacing{Top: in.NestedY}, collapseSpacing{Top: in.ControlY}
 	cardDivider()
-	swpCol(kp, swpDo(func() { labeledSwitchRow(sl, "", sl, &l.smokeEnabled) }, func() { collapseRevealPadded(kp+"-threshold", l.smokeEnabled, sp1, th) }), swpWFill, s.Gap(0))
+	swpCol(kp, swpDo(func() { labeledSwitchRow(sl, tr("sweep.hint.smoke"), sl, &l.smokeEnabled) }, func() { collapseRevealPadded(kp+"-threshold", l.smokeEnabled, sp1, th) }), swpWFill, s.Gap(0))
 	cardDivider()
 	swpCol("sweep-reasoning-mode", swpDo(v.reasoningModeView, func() { collapseRevealPadded("sweep-reasoning-measure-only", mo, sp2, moF) }), swpWFill, s.Gap(0))
 }
+
 func (v *viewState) sweepSelection() bool {
 	if v.agentBench == nil || !v.agentBench.sweep || v.sweepState().mode == sweepModeCombo {
 		return false
@@ -511,7 +514,7 @@ func (v *viewState) sweepSelection() bool {
 	tOpts, pOpts := []swpOpt{{Value: "", Label: tr("sweep.tier.none")}, {Value: serviceParamsTierBalanced, Label: tr("services.params.tier.balanced")}, {Value: serviceParamsTierMemory, Label: tr("services.params.tier.memory")}, {Value: serviceParamsTierThroughput, Label: tr("services.params.tier.throughput")}}, []swpOpt{{Value: "", Label: tr("sweep.base.default")}}
 	swpEach(v.lookupServicePresets(v.model, v.engine), func(p swpSP) { n := swpTrim(p.PresetName); swpPush(&pOpts, n != "", swpOpt{Value: n, Label: n}) })
 	lB, lS, lC, pC, lE, pE, lT, bSec := tr("sweep.base.label"), tr("sweep.speed_floor.label"), tr("sweep.base.context_label"), tr("sweep.base.context_placeholder"), tr("sweep.base.extra_args_label"), tr("sweep.base.extra_args_placeholder"), tr("sweep.tier.label"), tr("sweep.section.base")
-	g1, g2, g3, g4 := func() { selectField(lB, "", &l.presetChoice, pOpts) }, func() { swpMono(lS, "20", &l.speedFloor) }, func() { swpMono(lC, pC, &l.baseContext) }, func() { swpMono(lE, pE, &l.baseExtraArgs) }
+	g1, g2, g3, g4 := func() { selectField(lB, "", &l.presetChoice, pOpts) }, func() { monoField(lS, tr("sweep.hint.speed_floor"), "20", "", &l.speedFloor) }, func() { monoField(lC, tr("sweep.hint.base_context"), pC, "", &l.baseContext) }, func() { swpMono(lE, pE, &l.baseExtraArgs) }
 	onTier := func(next string) {
 		l.tier = next
 		emitIf(next != "", func() { l.baseContext, l.baseExtraArgs = "", stripTierManagedExtraArgs(fam, next, l.baseExtraArgs) })
@@ -523,6 +526,7 @@ func (v *viewState) sweepSelection() bool {
 	}
 	swpCol("sweep-base-box", swpDo(swpDiv, func() { swpSectionHeader(bSec, func() { svgGlyph(remixicon.Settings, 14, clr.FgSecondary) }, hdrTr) }, body), fillMin0, s.Gap(0), sizeHeightTransition())
 	m, ok := v.findModelAsset(v.model)
+	v.renderSweepStarterPresets(fam, m, ok)
 	swpRenderAxisSection("", tr("sweep.section.axes"), nil, fam, l.values, l.customValues, m, ok)
 	base, baseErr := v.swpBaseErr(true)
 	axes, axisErr := v.swpAxesAndErr()
@@ -560,13 +564,17 @@ func (v *viewState) swpComboSelection() {
 	availCardW := (max(float32(200), estimatedContentWidth()-t.Card.Padding*2) - pick(pickCols > 1, rel.Group, float32(0))) / float32(pickCols)
 	stackHdr, anyMulti := availCardW < need1Row, len(engItems) > 1 || len(mdlItems) > 1
 	gridCols(pickCols, rel.Group).Key("sweep-combo-pick-grid").Children(swpDo(
-		func() { pickedEng = swpPick("engines", "eng", eT, remixicon.Server, engItems, cl.engines, stackHdr, anyMulti) },
-		func() { pickedMdl = swpPick("models", "mdl", mT, remixicon.Box, mdlItems, cl.models, stackHdr, anyMulti) },
+		func() {
+			pickedEng = swpPick("engines", "eng", eT, remixicon.Server, engItems, cl.engines, stackHdr, anyMulti)
+		},
+		func() {
+			pickedMdl = swpPick("models", "mdl", mT, remixicon.Box, mdlItems, cl.models, stackHdr, anyMulti)
+		},
 	))
 	thinking, cols, sp := v.effectiveReasoningMode() == core.ReasoningModeOn, contentColumns(220, 3), collapseSpacing{Top: in.NestedX}
 	cL, cPh, sL, pL, pPh := tr("sweep.combo.context"), strconv.FormatInt(core.SweepDefaultComboContext, 10), tr("sweep.speed_floor.label"), tr("sweep.combo.promote_k"), strconv.Itoa(core.SweepDefaultPromoteK)
-	prom := func() { swpMono(pL, pPh, &cl.promoteK) }
-	f1, f2, f3 := func() { swpMono(cL, cPh, &cl.context) }, func() { swpMono(sL, "20", &l.speedFloor) }, swpFn(cols == 3, func() { swpKBox("sweep-combo-promote-slot", swpFn(thinking, prom), fillMin0) })
+	prom := func() { monoField(pL, tr("sweep.hint.promote_k"), pPh, "", &cl.promoteK) }
+	f1, f2, f3 := func() { monoField(cL, tr("sweep.hint.combo_context"), cPh, "", &cl.context) }, func() { monoField(sL, tr("sweep.hint.speed_floor"), "20", "", &l.speedFloor) }, swpFn(cols == 3, func() { swpKBox("sweep-combo-promote-slot", swpFn(thinking, prom), fillMin0) })
 	r1G, r1C := func() { gridCols(cols, rel.Group).Children(swpDo(f1, f2, f3)) }, func() { collapseRevealPadded("sweep-combo-promote-compact", cols < 3 && thinking, sp, prom) }
 	swpCol("sweep-combo-round1-settings", swpDo(swpDiv, func() { swpCol("sweep-combo-r1-fields", swpDo(r1G, r1C), swpWFill, s.Gap(0)) }, v.swpRenderSmokeAndReasoning), fillMin0, s.Gap(rel.Group), sizeHeightTransition())
 	seenFam := map[string]bool{}
@@ -602,9 +610,20 @@ func (v *viewState) swpRenderPlanPreview(combo bool, pickedEng, pickedMdl int) {
 	}
 	pKey, pending, summary := pick(combo, "sweep-combo-preview", "sweep-preview"), len(swpKeep(items, func(it swpPI) bool { return it.Status == core.SweepItemPending })), ""
 	if len(items) > 0 {
+		roughRange := func(trials int) string {
+			if trials <= 0 {
+				return ""
+			}
+			minPer := pick(l.smokeEnabled, 3, 6)
+			maxPer := pick(l.smokeEnabled, 6, 12)
+			return trf("sweep.preview.eta_range", "min", trials*minPer, "max", trials*maxPer)
+		}
 		if combo && v.effectiveReasoningMode() == core.ReasoningModeOn {
 			r2 := pick(stale && cache != nil, swpMap(cache, func(c *sweepPreviewCache) int { return c.round2Max }), swpMap(cl.plan, func(p *core.SweepComboPlan) int { return p.Round2Max }))
 			summary = trf("sweep.combo.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending, "round2", r2)
+			if rEta := roughRange(pending + r2); rEta != "" {
+				summary += " · " + rEta
+			}
 		} else {
 			eta := time.Duration(0)
 			if !combo && pending > 0 && v.model != "" && v.engine != "" {
@@ -617,7 +636,8 @@ func (v *viewState) swpRenderPlanPreview(combo bool, pickedEng, pickedMdl int) {
 				}
 				swpSet(&eta, n > 0, (total/time.Duration(max(1, n)))*time.Duration(pending))
 			}
-			summary = trf("sweep.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending) + pick(eta > 0, " · "+trf("sweep.preview.eta", "duration", formatDurationFor(uiLang(), eta)), "")
+			etaSuffix := pick(eta > 0, " · "+trf("sweep.preview.eta", "duration", formatDurationFor(uiLang(), eta)), pick(pending > 0, " · "+roughRange(pending), ""))
+			summary = trf("sweep.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending) + etaSuffix
 		}
 	}
 	pTitle, exSz := tr("sweep.section.preview"), currentTheme().Rem(.86)
@@ -737,36 +757,6 @@ func swpPick(kind, short, title string, icon func() *ui.SVG, items []swpPickItem
 	swpCol(cardKey, swpDo(hdr, swpDiv, body), fillMin0, s.Gap(0), s.Radius(panelR), border1(bdr), s.Overflow(s.Clip)).Role(ui.RoleGroup).Label(title)
 	return picked
 }
-func swpRenderAxisSection(kp, title string, leading func(), fam string, values swpValMap, custom swpCustMap, model swpMA, hasModel bool) {
-	if fields := core.SweepAxesForFamily(fam); len(fields) > 0 {
-		c, compact := ui.Current(), isCompactContent(600)
-		t, clr, in, rel := swpTok()
-		leading, lblW, chip, ms := pick(leading != nil, leading, func() { svgGlyph(remixicon.SlidersHorizontal, 14, clr.FgSecondary) }), s.Width(currentTheme().Rem(9.2)), swpOptionChipSig, swpMapSig
-		tbSt, rowSt := s.Of(s.Radius(t.Radius.Control), s.MinHeight(t.Control.SM), s.Padding(in.ControlY, in.NestedY), s.FontSize(t.Type.Caption), s.Width(240), swpMax100), s.Of(swpGrow0, s.Wrap(true), s.Align(s.Center), s.Gap(rel.Tight))
-		swpCol(kp+"sweep-axes-box", func() {
-			cardDivider()
-			swpSectionHeader(title, leading, nil)
-			for idx, f := range fields {
-				values[f] = pick(values[f] == nil, map[string]bool{}, values[f])
-				vf, axisTitle, lblEl := values[f], sweepAxisLabelFor(f), func() { balancedText(sweepAxisLabelFor(f)).Style(scFont(t.Type.Caption, s.Bold, clr.FgPrimary, false)) }
-				optsF := func() {
-					swpEach(swpAxisOptionsFor(uiLang(), f, model, hasModel), func(o [2]string) { chip(swpFmt("%s%s-%s-%d", kp, f, o[0], idx), o[1], ms(vf, o[0])) })
-					if isNumericSweepAxis(f) {
-						curVal, ph := custom[f], trf("sweep.axis.custom_placeholder", "example", sweepCustomPlaceholder(f))
-						slot := cmp.Or(pageWindowState(swpWinKey{"custom", kp + string(f)}, func() string { return curVal }), &curVal)
-						*slot = curVal
-						sig := bindSignal(slot, false, func(val string) { custom[f] = val })
-						fix := func() { emitIf(custom[f] == curVal && sig.Peek() != curVal, func() { sig.Set(curVal) }) }
-						emitIf(sig.Peek() != curVal, func() { c.Post(fix) })
-						design.TextBox(sig, design.TextBoxOptions{Placeholder: ph, OnSubmit: notifyActiveView}).Key(kp + "sweep-custom-" + string(f)).Style(tbSt).Label(axisTitle + " · " + ph)
-					}
-				}
-				body := swpDo(func() { swpElse(compact, lblEl, func() { swpBox(lblEl, lblW, swpNoShr) }) }, func() { swpRow(kp+"sweep-axis-"+string(f), optsF, rowSt).Role(ui.RoleGroup).Label(axisTitle) })
-				pick(compact, func() ui.Element { return vStack(rel.Atomic, body) }, func() ui.Element { return hRow(rel.Group, body) })().Style(s.PaddingY(in.NestedY))
-			}
-		}, fillMin0, s.Gap(0), siblingPositionTransition())
-	}
-}
 func (idx *sweepUniqueIndex) add(key, sweepID string) {
 	if key != "" && sweepID != "" && !idx.ambiguous[key] {
 		prev, ok := idx.values[key]
@@ -864,16 +854,18 @@ func (v *viewState) openSweepFromHistory(id string, ret bool) {
 func sweepHistoryBadge(key string, onClick func()) ui.Element {
 	t, clr, in, _ := swpTok()
 	sc, lbl, sz := design.StateScale(swpSI), tr("sweep.history.badge"), currentTheme().Rem(.86)
-	btn := ui.ButtonBase().Key(key).Label(lbl).Style(swpNoShr, s.AlignSelf(s.Center), centerXY, s.Padding(in.ControlY, in.NestedY), s.Radius(t.Radius.Full), s.Background(clr.Surface), s.Hover(s.Background(clr.SurfaceHover)), border1(sc.Border)).Children(func() { swpTxt(lbl, sz, 400, sc.Fg, true, swp1L) })
+	bdr := pick(currentPreferences().HighContrast, sc.Border, sc.Border.Alpha(.75))
+	btn := ui.ButtonBase().Key(key).Label(lbl).Style(swpNoShr, s.AlignSelf(s.Center), centerXY, s.Padding(in.ControlY, in.ControlCompact), s.Radius(t.Radius.SM), s.Background(clr.Surface), s.Hover(s.Background(clr.SurfaceHover)), border1(bdr)).Children(func() { swpTxt(lbl, sz, 500, sc.Fg, true, swp1L) })
 	emitIf(onClick != nil, func() { btn.OnClick(onClick).OnShortcut(0, ui.KeyEnter, onClick) })
 	return btn
 }
 func (v *viewState) renderHistoryMetadataFooter() {
 	root, scanned, t := cmp.Or(swpTrim(emptyText(v.history.ResultsRoot)), swpTrim(emptyText(v.settings.Effective.ResultsRoot))), swpTrim(formatTimestamp(v.history.ScannedAt)), design.TokensOf()
-	rD, sD := swpIf(root != "", func() string { return trf("dashboard.history.results_root", "path", root) }), swpIf(scanned != "", func() string { return trf("dashboard.history.meta_scanned", "time", scanned) })
+	shortRoot := compactDisplayPath(root, 2)
+	rD, sD := swpIf(root != "", func() string { return trf("dashboard.history.results_root", "path", shortRoot) }), swpIf(scanned != "", func() string { return trf("dashboard.history.meta_scanned", "time", scanned) })
 	rF := swpFn(root != "", func() {
 		el := tertiaryCaption(rD).Style(swp1LMin0, s.MaxWidth(460)).TruncateMiddle().Selectable()
-		design.TooltipIfTruncated(el, rD, root, t.Type.Caption, false)
+		pick(shortRoot != root, func() { design.Tooltip(el, root) }, func() { design.TooltipIfTruncated(el, rD, root, t.Type.Caption, false) })()
 	})
 	hWrap(t.Space.Rel.Tight, swpDo(rF, swpFn(root != "" && scanned != "", func() { tertiaryCaption("·").Style(swpFix1L) }), swpFn(scanned != "", func() { mutedNum(sD).Style(swp1L) }))).Style(s.MinHeight(captionLineHeight()), sizeHeightTransition())
 }
@@ -904,104 +896,6 @@ func (v *viewState) renderSweepRecordIcon(rec core.SweepRecord, sz, icoSz, rad f
 	fg := design.TokensOf().Color.FgPrimary
 	eF, iF := func() { engineIconBox(v.engineIconHint(cmp.Or(single, rec.Family)), sz, rad) }, func() { swpIconBox(remixicon.SlidersHorizontal, sz, icoSz, rad, brandIconTileBg(), fg) }
 	swpElse(!multi, eF, iF)
-}
-func (v *viewState) swpListRowWithTask(rec swpRec, liveTask *swpRT) {
-	c, loc := safeCurrentContext(), uiLang()
-	_, _, in, rel := swpTok()
-	done, failed, excluded, skipped, _ := sweepProgressCounts(rec)
-	total, finished, title := len(rec.Items), done+failed+excluded+skipped, sweepRecordTitleFor(rec)
-	single, multi := v.sweepRecordEngineInfo(rec)
-	sub, subSig := trf("sweep.list.subtitle", "done", done, "total", total, "elapsed", swpElapsedTextFor(loc, rec, func() time.Time { return pick(!v.currentClock().IsZero(), v.currentClock(), time.Now()) })), (*ui.Signal[string])(nil)
-	if rec.State == core.SweepStateRunning {
-		subSig, _ = liveElapsedSignal(c, rec.CreatedAt, func(d time.Duration) string {
-			return l10n.Tf(loc, "sweep.list.subtitle", "done", done, "total", total, "elapsed", formatDurationFor(loc, d))
-		}, nil)
-		swpSet(&sub, subSig != nil, swpMap(subSig, (*ui.Signal[string]).Peek))
-	}
-	tabL, stL, stK, stW, cL, cDis, bSz := tr("sweep.tab"), sweepStateLabelFor(rec.State), sweepStateKind(rec.State), s.MinWidth(sweepStateBadgeMinWidth()), tr("sweep.action.continue"), v.busy || v.activeSweepID() != "", squareIconButtonSize()
-	onCont, onOpen := v.withNotify(func() { v.continueSweep(rec.ID, false) }), v.withNotify(func() { v.openSweep(rec.ID) })
-	isRun := rec.State == core.SweepStateRunning
-	t1, t2, t3 := swpFn(!multi && single != "", func() { computeBackendBadge(v.engineComputeBackendByName(single)) }), func() { smBadge(tabL, swpSN, badgeOutline) }, func() { inlineBadge(stL, stK, badgeOptions{Size: design.SizeSM, Style: pick(isRun, badgeDot, badgeSoft), Live: isRun}).Style(stW) }
-	t4 := pick(rec.State == core.SweepStateInterrupted && !v.sweepContinueBlocked(rec), func() { outlineIconButton(remixicon.Play, cL).Disabled(cDis).OnClick(onCont) }, func() { ui.Box().Style(s.Width(bSz), s.Height(bSz), swpNoShr) })
-	baseO := listRowOptions{Title: title, Subtitle: sub, SubtitleSignal: subSig, MiddleTruncate: true, Trailing: swpDo(t1, t2, t3, t4), OnClick: onOpen}
-	pF := func() { progressBar(float64(finished)/float64(total), title).Style(s.Height(4)) }
-	pBar := swpFn(total > 0, func() { swpBox(pF, swpWFill, s.PaddingX(in.NestedX), s.PaddingBottom(in.ControlY)) })
-	compactListRowCard("bench-sweep-"+rec.ID, func(rad float32) listRowOptions {
-		baseO.Leading = func() { v.renderSweepRecordIcon(rec, 32, 16, rad) }
-		return baseO
-	}, func(r float32) {
-		swpRev("bench-sweep-live-"+rec.ID, rec.State == core.SweepStateRunning, swpDo(pBar, func() { v.swpActiveTrialStrip(rec, liveTask, design.ConcentricRadius(r, rel.Atomic)) }))
-	})
-}
-func (v *viewState) swpActiveTrialStrip(rec swpRec, liveTask *swpRT, rad float32) {
-	t, clr, in, rel := swpTok()
-	tid := swpMap(liveTask, func(tk *swpRT) string { return swpTrim(tk.TaskId) })
-	idx := swpIdx(rec.Items, func(it swpIt) bool { return tid != "" && (swpTrim(it.TaskID) == tid || swpTrim(it.SmokeTaskID) == tid) })
-	swpSet(&idx, idx < 0, swpIdx(rec.Items, func(it swpIt) bool { return it.Status == core.SweepItemRunning }))
-	var eff swpRT
-	sub, progV, backend, excl, stLbl, stKind, subSig := tr("common.task.prep.starting_engine"), -1.0, "", "", "", swpSA, (*ui.Signal[string])(nil)
-	if liveTask != nil {
-		eff = v.effectiveLiveTask(v.enrichTaskForDisplay(*liveTask))
-		subSig, sub = v.benchmarkLiveProgressSignal(eff)
-		if p := v.activeTaskProgress(eff); p != nil && p.Total != nil && *p.Total > 0 && (p.Done > 0 || p.CurrentCaseId != nil) {
-			progV = progressValue(p.Done, p.Total)
-		}
-		backend, excl, stLbl, stKind = eff.Backend, eff.Exclusivity, taskLabelFor(uiLang(), eff), runTaskStateKind(eff)
-	}
-	it := swpIf(idx >= 0, func() swpIt { return rec.Items[idx] })
-	pSum := swpIf(idx >= 0 && len(it.Values) > 0, func() string { return sweepItemParamSummary(rec, it) })
-	mdl, eng, fam := cmp.Or(swpTrim(eff.ModelName), pick(idx >= 0, swpTrim(it.Request.Model), pick(!rec.IsCombo(), swpTrim(rec.Base.Model), ""))), cmp.Or(swpTrim(eff.EngineName), pick(idx >= 0, swpTrim(it.Request.Engine), pick(!rec.IsCombo(), swpTrim(rec.Base.Engine), ""))), cmp.Or(swpTrim(eff.EngineFamily), it.Family, rec.Family)
-	heading := trf("sweep.list.current_trial", "item", cmp.Or(joinNonEmptyParts(mdl, pick(rec.IsCombo() || mdl == "", eng, ""), pSum), emptyText(eff.Bundle), rec.Bundle, core.SweepBundle))
-	emitIf(backend == "" && eng != "" && !v.remoteView(), func() { backend = v.engineComputeBackendByName(eng) })
-	cardDivider()
-	swpBox(func() {
-		selF, opF := func() { v.selectTask(liveTask.TaskId) }, func() { v.openSweep(rec.ID) }
-		strip := cardInsetWell(ui.Column().Key("bench-sweep-trial-"+rec.ID).Style(fillMin0, s.Gap(rel.Atomic), s.Padding(in.NestedY, in.NestedX))).Style(s.Radius(rad), s.Hover(s.Background(clr.SurfaceHover))).Label(heading).Role(ui.RoleButton).Focusable().OnClick(v.withNotify(func() { swpElse(liveTask != nil, selF, opF) }))
-		var headEl, subEl ui.Element
-		mw, stW, bH, iR, posT, capSz, fgP := s.MinWidth(pick(compactForWidth(containerWidth(strip, 0), 560), float32(180), float32(140))), s.MinWidth(taskStatusBadgeMinWidth()), s.MinHeight(badgeRowMinHeight()), design.ConcentricRadius(rad, rel.Atomic), siblingPositionTransition(), t.Type.Caption, clr.FgPrimary
-		sub1, sub2 := swpFn(subSig != nil, func() { subEl = captionNumSignal(subSig).Style(swp1LMin0) }), swpFn(subSig == nil && sub != "", func() { subEl = captionNum(sub).Style(swp1LMin0) })
-		h1, h2 := func() { headEl = swpTxt(heading, capSz, s.Bold, fgP, true, swp1LMin0).TruncateMiddle() }, func() { swpBox(swpDo(sub1, sub2), swpWFill, s.MinHeight(captionLineHeight())) }
-		headCol, stSt := func() { swpCol("", swpDo(h1, h2), s.Grow(1), mw, s.Gap(rel.Atomic)) }, s.Of(stW, bH, swpNoShr, s.Align(s.End), s.Justify(s.Center), posT)
-		trialLive := rec.State == core.SweepStateRunning && liveTask != nil && !terminal(eff.State) && !eff.Queued && eff.State != "queued"
-		beF, stF := func() { computeBackendBadge(backend) }, swpFn(stLbl != "", func() { inlineBadge(stLbl, stKind, badgeOptions{Size: design.SizeSM, Style: pick(trialLive, badgeDot, badgeSoft), Live: trialLive}).Style(stW) })
-		bIn := swpDo(swpFn(core.ComputeBackendLabel(backend) != "", func() { swpKBox("sweep-trial-backend-"+rec.ID, beF, swpNoShr, posT) }), func() { collapseExclusivityBadge("sweep-trial-excl-"+rec.ID, excl) }, func() { swpKBox("sweep-trial-status-"+rec.ID, stF, stSt) })
-		wIn := swpDo(headCol, func() { hWrapCenter(rel.Atomic, bIn).Style(swpMax100) })
-		icF, wrF := func() { engineIconBox(v.engineIconHint(cmp.Or(eng, fam)), 24, iR) }, func() { hWrapCenter(rel.Tight, wIn).Style(swpGrow0) }
-		strip.Children(swpDo(func() { hCenter(rel.Tight, swpDo(icF, wrF)).Style(fillMin0) }, func() { progressBar(progV, heading).Style(s.Height(4)) }))
-		var tips []string
-		appendTruncatedTip(&tips, headEl, heading, capSz, 700)
-		emitIf(sub != "", func() { appendTruncatedTip(&tips, subEl, sub, capSz, 400) })
-		swpTip(strip, strings.Join(tips, "\n"))
-	}, swpWFill, s.Padding(in.ControlY, in.NestedX))
-}
-func (v *viewState) renderRunningSweeps(items *design.StaggerList, tasks []core.RunTask, lookup sweepRunLookup) (bool, map[string]bool) {
-	activeID, found, listed, absorbed, liveBy := v.activeSweepID(), false, false, map[string]bool{}, map[string]*swpRT{}
-	for i := range tasks {
-		if tk := tasks[i]; !terminal(tk.State) && !tk.Queued && tk.State != "queued" {
-			sid := lookup.sweepIDForTask(tk)
-			emitIf(sid != "" && liveBy[sid] == nil, func() { liveBy[sid] = &tk })
-		}
-	}
-	for _, rec := range v.sweeps {
-		if rec.State == core.SweepStateRunning && v.sweepOnActiveNode(rec) {
-			live := liveBy[rec.ID]
-			found, listed = true, listed || rec.ID == activeID
-			emitIf(live != nil, func() { absorbed[live.TaskId] = true })
-			items.Item("sweep-"+rec.ID, func() { v.swpListRowWithTask(rec, live) })
-		}
-	}
-	if activeID != "" && !listed && !v.remoteView() {
-		found = true
-		pL, cL, dis, onC := tr("sweep.state.preparing"), tr("sweep.action.cancel"), v.sweepResultUI().cancellingID == activeID, v.withNotify(func() { v.cancelSweep(activeID) })
-		b1, b2 := func() { inlineBadge(pL, swpSA, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true}) }, func() { outlineIconButton(remixicon.Square, cL).Disabled(dis).OnClick(onC) }
-		o := listRowOptions{Title: tr("sweep.tab"), Subtitle: pL, Trailing: func() { hCenter(design.TokensOf().Space.Rel.Atomic, swpDo(b1, b2)) }}
-		opt := func(rad float32) listRowOptions {
-			o.Leading = func() { engineIconBox(v.engineIconHint(v.engine), 32, rad) }
-			return o
-		}
-		items.Item("sweep-prep-"+activeID, func() { compactListRowCard("bench-sweep-prep-"+activeID, opt, nil) })
-	}
-	return found, absorbed
 }
 func sweepNeedsQualityBackfill(rec core.SweepRecord) bool {
 	return swpAny(rec.Items, func(it swpIt) bool {

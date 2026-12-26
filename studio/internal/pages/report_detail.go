@@ -46,6 +46,8 @@ type (
 		index                                                            *core.ReportIndex
 		failure                                                          *core.ApiError
 		loading, overviewCollapsed, svgStageErr, detailCaseOpen          bool
+		ruleChecksLoaded                                                 bool
+		ruleChecks                                                       map[string]map[string][]core.RuleCheck
 		loadSeq                                                          uint64
 		run, overviewSort, requestsPage, svgIndex, detailCaseIndex       int
 		overview, categories, requests                                   pageTableState
@@ -216,36 +218,47 @@ func (v *viewState) reportView() {
 					v.reportReturnSweepID = ret
 				}
 			}
-			pick(rep.failure != nil, func() { errorRecoveryBanner(rep.failure, func() { rptClick(refreshIconButton(rLbl, false), retry) }) }, func() { emptyGuideCard(em) })()
+			layoutFocusedFlow(func() {
+				pick(rep.failure != nil, func() { errorRecoveryBanner(rep.failure, func() { rptClick(refreshIconButton(rLbl, false), retry) }) }, func() { emptyGuideCard(em) })()
+			})
 			return
 		}
 		rep.run = clampReportRunIndex(rep.index, rep.run)
 		facets, sweepID, run := rep.batchFacets(), v.findSweepIDForOpenedReport(), rep.index.Runs[rep.run]
-		lm("report-lm-header", reportModel(run), func() { v.reportHeaderCard(rep, facets, sweepID) })
+		centeredCanvas(layoutMaxWorkbench, func() {
+			lm("report-lm-header", reportModel(run), func() { v.reportHeaderCard(rep, facets, sweepID) })
+		})
 		if v.openedReport == nil {
 			return
 		}
 		rptWhen(len(rep.index.Runs) > 1, func() {
 			prev := rep.run
-			lm("report-lm-batch", tr("reports.batch.title"), func() { rep.batchOverviewView(facets) })
+			layoutDataCanvas(func() {
+				lm("report-lm-batch", tr("reports.batch.title"), func() { rep.batchOverviewView(facets) })
+			})
 			rptWhen(rep.run != prev || v.openedReport != rep, func() { sweepID = v.findSweepIDForOpenedReport() })
 		})
 		run = rep.index.Runs[rep.run]
-		reportMetrics(run)
 		svgFn, profFn, srcFn := func() { v.reportSVGSection(rep, run) }, func() { reportProfileView(run) }, func() { v.reportSourceView(rep, run, sweepID) }
-		pick(len(run.SVGOutputs) > 0, func() { lm("report-lm-svg", tr("reports.svg.title"), svgFn) }, svgFn)()
-		reportTelemetryBand(run)
-		lm("report-lm-categories", tr("reports.tables.categories.title"), func() { rep.categoryView(run) })
-		lm("report-lm-profile", tr("reports.detail.profile.title"), func() {
-			responsiveHost(func(w float32) {
-				cw := max(float32(200), (w-g.Group)/2)
-				cell := func(i int) { withContainerWidthHint(cw, pick(i == 0, profFn, srcFn)) }
-				grid := func() { scColGrid(2, g.Group, 2, cell, rptM0) }
-				pick(compactForWidth(w, defaultCompactContainerWidth), func() { vStack(g.Group, rptDo(profFn, srcFn)) }, grid)()
-			})
-		})
+		layoutWorkbench(
+			func() {
+				reportMetrics(run)
+				pick(len(run.SVGOutputs) > 0, func() { lm("report-lm-svg", tr("reports.svg.title"), svgFn) }, svgFn)()
+				lm("report-lm-categories", tr("reports.tables.categories.title"), func() { rep.categoryView(run) })
+			},
+			func() {
+				reportTelemetryBand(run)
+				lm("report-lm-profile", tr("reports.detail.profile.title"), func() {
+					vStack(g.Group, rptDo(profFn, srcFn))
+				})
+			},
+		)
 		reqT := tr("reports.tables.requests.title")
-		rptWhen(v.openedReport != nil, rptDo(func() { lm("report-lm-requests", reqT, func() { rep.requestView(run) }) }, func() { v.reportCaseDrawer(rep, run) }))
+		rptWhen(v.openedReport != nil, rptDo(func() {
+			layoutDataCanvas(func() {
+				lm("report-lm-requests", reqT, func() { v.reportRequestView(rep, run) })
+			})
+		}, func() { v.reportCaseDrawer(rep, run) }))
 	})
 }
 func (v *viewState) reportHeaderCard(rep *reportViewState, facets reportBatchFacets, sweepID string) {
@@ -275,7 +288,8 @@ func (v *viewState) reportHeaderCard(rep *reportViewState, facets reportBatchFac
 				id, eng, backend, cpu, bundle, rawRID := displayName(ref), reportRunEngine(run), core.ComputeBackendLabel(run.Profile.Engine.Backend), rptTrim(emptyText(run.Profile.Machine.CPU)), rptTrim(run.Facets.BundleLabel), rptTrim(run.Source.RunID)
 				rid, fg2, capP := pick(len(rep.index.Runs) == 1 && rawRID != "" && rawRID != id, rawRID, ""), c.FgSecondary, func(x string) func() { return func() { captionNum(x).Style(rptM0, rpt1L) } }
 				emitID := func(x string) func() {
-					return func() { rptCell(x, ty.Caption, fg2, false, true, true, true, x).Style(rptMaxW) }
+					disp := compactPathLeaf(x, 22)
+					return func() { rptCell(disp, ty.Caption, fg2, false, true, true, true, x).Style(rptMaxW) }
 				}
 				engI := func() { renderBrandEngineIcon(eng, 12, fg2) }
 				engP := func() { hCenter(g.Atomic, rptDo(engI, capP(eng))).Style(rptM0) }
@@ -311,7 +325,7 @@ func reportProfileView(run core.ReportRun) {
 		m, cpu := run.Profile.Machine, emptyText(run.Profile.Machine.CPU)
 		svgHW, _ := resolveBrandHardwareIcon(cpu)
 		factGrid(append(rptPushIf([]factGridItem{{Label: tr("common.model"), Value: reportModel(run)}, {Label: tr("common.engine"), Value: engVal, Leading: rptFn(rptTrim(eng) != "", func() { renderBrandEngineIcon(eng, 14, fg) }), Monospace: true}}, rptPtr(run.ContextSize) > 0, factGridItem{Label: tr("common.context_length"), Value: formatContextTokens(rptPtr(run.ContextSize)), Monospace: true}),
-			factGridItem{Label: tr("reports.detail.profile.machine"), Value: trf("reports.detail.profile.machine_value", "cpu", reportText(cpu), "cores", reportNumber(m.LogicalCPUs), "memory", reportScaled(m.MemoryTotalBytes, 1<<30, "GiB")), Leading: rptFn(cpu != "" && svgHW != nil, func() { renderBrandHardwareIcon(cpu, 14, remixicon.Cpu, fg) }), Monospace: true},
+			factGridItem{Label: tr("reports.detail.profile.machine"), Value: trf("reports.detail.profile.machine_value", "cpu", reportText(cpu), "cores", reportNumber(m.LogicalCPUs), "memory", strings.ReplaceAll(reportScaled(m.MemoryTotalBytes, 1<<30, "GiB"), " ", "\u00a0")), Leading: rptFn(cpu != "" && svgHW != nil, func() { renderBrandHardwareIcon(cpu, 14, remixicon.Cpu, fg) }), Monospace: true},
 			factGridItem{Label: tr("common.task_set"), Value: pick(rptTrim(run.Facets.BundleLabel) != "", displayValue(run.Facets.BundleLabel), "")}))
 	})
 }
@@ -397,65 +411,6 @@ func (r *reportViewState) selectRun(index int) {
 		r.categories = pageTableState{lastViewportW: r.categories.lastViewportW, lastWinW: r.categories.lastWinW, lastWinH: r.categories.lastWinH}
 		r.requests = pageTableState{lastViewportW: r.requests.lastViewportW, lastWinW: r.requests.lastWinW, lastWinH: r.requests.lastWinH}
 		r.releaseSVGStage()
-	})
-}
-func (r *reportViewState) runPicker(facets reportBatchFacets) {
-	t, runs := design.TokensOf(), r.index.Runs
-	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
-	pickerLabel, cur := tr("reports.detail.select_run"), runs[r.run]
-	tParts := rptPushIf(rptPushIf(rptPushIf([]string{reportModel(cur)}, reportRunEngine(cur) != "" && (facets.multiEngine || !facets.multiModel), reportRunEngine(cur)), rptPtr(cur.ContextSize) > 0 && facets.multiContext, formatContextTokens(rptPtr(cur.ContextSize))), facets.multiBundle && rptTrim(cur.Facets.BundleLabel) != "", displayValue(cur.Facets.BundleLabel))
-	curTitle, curMetric := strings.Join(pick(facets.comboCounts[reportRunComboKey(cur)] > 1, appendNonEmpty(tParts, shortRunIDTime(cur.Source.RunID)), tParts), " · "), reportRunCompactMetricFor(cur, facets.allDecodeSpeed)
-	leadRun := func(run core.ReportRun, idx int, iconSz float32) {
-		mutedNum(rptFmt("#%d", idx+1)).Style(s.MinWidth(currentTheme().Rem(2.4)), rpt1L, rptNS)
-		rptBox(iconSz+1, iconSz+1, func() { renderBrandModelIcon(resolveModelIdentityByText(reportModel(run), "").Org, iconSz) })
-	}
-	design.TooltipGroup(ui.Row().Style(s.Wrap(true), rptM0, rptMaxW, s.Align(s.Center), s.Gap(g.Tight)), func() {
-		secondaryCaption(pickerLabel).Style(rpt1L, rptNS).Role(ui.RoleNone)
-		sel := studioSelect(&r.run)
-		ui.Watch(sel.selected.Get, func(idx, prev int) { rptWhen(idx != prev, func() { r.selectRun(idx) }) })
-		sel.Trigger.Key("report-run-picker").Style(s.Width(280), rptMaxW).Label(pickerLabel).Value(reportRunLabelFor(r.run, cur, facets))
-		qSig, fg1 := bindSignal(&r.runQuery, false), c.FgPrimary
-		clrQ := func() { r.runQuery = ""; qSig.Set("") }
-		ui.Watch(sel.Open, func(open, prev bool) { rptWhen(prev && !open && qSig.Peek() != "", clrQ) })
-		var trigEl ui.Element
-		tTxt := func() { trigEl = scLine(curTitle, ty.Caption, s.Bold, fg1, true, rptG1, rptM0).TruncateMiddle() }
-		trigRow := rptDo(func() { leadRun(cur, r.run, 14) }, tTxt, rptFn(curMetric != "", func() { rptCap(curMetric).Style(rptNS) }))
-		sel.Trigger.Children(func() { fillRow(g.Tight, trigRow) })
-		tooltipOnParentIfTruncated(sel.Trigger, trigEl, curTitle, ty.Caption, 700)
-		sel.Popup(func(panel ui.Element) {
-			panel.Style(selectPopupWidthAttrs(sel.Trigger, 440, 560))
-			srchP, srchA, emptyM := tr("reports.detail.search_runs_placeholder"), tr("reports.detail.search_runs_aria"), tr("reports.detail.search_runs_empty")
-			vStack(g.Atomic, rptDo(rptFn(len(runs) >= 6, func() { sel.SelectParts.SearchField(qSig).Placeholder(srchP).Label(srchA) }), func() {
-				menuVerticalFadeScroll("report-run-picker", 320, pickerLabel, func() {
-					ui.Dynamic(func() {
-						q, matched := qSig.Get(), 0
-						vStack(g.Atomic, func() {
-							for i, run := range runs {
-								if selectQueryMatches(q, rptFmt("#%d", i+1), reportModel(run), run.Model, reportRunEngine(run), run.Facets.BundleLabel, run.Source.RunID, run.Profile.Engine.Backend, pick(rptPtr(run.ContextSize) > 0, formatContextTokens(rptPtr(run.ContextSize)), "")) {
-									matched++
-									act, sub, score, mdl, sp := i == r.run, strings.Join(reportRunSubtitleParts(run, facets), " · "), reportRunScoreSummaryFor(run), reportModel(run), reportRunSpeedValue(run, facets.allDecodeSpeed)
-									perf, wt, item := joinNonEmptyParts(pick(sp != nil, reportDecimal(rptPtr(sp))+" tok/s", ""), pick(run.Dashboard.SampledPeakRSSBytes != nil, reportScaled(run.Dashboard.SampledPeakRSSBytes, 1<<30, "GiB"), "")), pick(act, 700, 400), sel.Item(i).Label(reportRunLabelFor(i, run, facets))
-									var tEl, sEl ui.Element
-									mid := rptDo(func() { tEl = scLine(mdl, ty.Body, s.Weight(wt), fg1, true, rptM0).TruncateMiddle() }, rptFn(sub != "", func() { sEl = captionNum(sub).Style(rptM0, rpt1L) }))
-									rhs, chk := rptDo(func() { rptNum(score, ty.Caption, true, false) }, rptFn(perf != "", func() { rptCap(perf) })), func() { rptWhen(act, func() { rptIcon(remixicon.Check, 13, c.Accent).Role(ui.RoleNone) }) }
-									rCol := func() { ui.Column().Style(rptNS, s.Align(s.End), s.Gap(g.Atomic)).Children(rhs) }
-									rowF := rptDo(func() { leadRun(run, i, 15) }, func() { vGrow(g.Atomic, mid) }, rCol, func() { rptBox(14, 0, chk) })
-									item.Children(func() { fillRow(g.Tight, rowF) })
-									tips := []string(nil)
-									appendTruncatedTip(&tips, tEl, mdl, ty.Body, wt)
-									rptWhen(sub != "", func() { appendTruncatedTip(&tips, sEl, sub, ty.Caption, 400) })
-									rptWhen(len(tips) > 0, func() { design.Tooltip(item, strings.Join(tips, "\n")) })
-								}
-							}
-						})
-						emFn := func() { prettyText(emptyM).Style(s.FontSize(ty.Caption), s.TextColor(c.FgSecondary)) }
-						rptWhen(matched == 0, rptWrap(emFn, rptWFill, s.Padding(in.NestedY, in.NestedX)))
-					})
-				})
-			}))
-		})
-		rptClick(outlineIconButton(remixicon.ArrowLeft, tr("reports.detail.prev_run")).Disabled(r.run <= 0), func() { r.selectRun(r.run - 1) })
-		rptClick(outlineIconButton(remixicon.ArrowRight, tr("reports.detail.next_run")).Disabled(r.run >= len(runs)-1), func() { r.selectRun(r.run + 1) })
 	})
 }
 func (r *reportViewState) batchOverviewView(facets reportBatchFacets) {
@@ -554,12 +509,13 @@ func reportMetrics(run core.ReportRun) {
 	memR, exK := func(r *string) string { return rptMsg("reports.metrics.memory_reason.", emptyText(r), emptyText(r)) }, "reports.metrics.excluded_count"
 	excl := func(v *int64) string { return pick(rptPtr(v) > 0, trf(exK, "count", rptPtr(v)), "") }
 	qR, qOk := countsRatio(q.Numerator, q.Denominator)
-	qHasR, qVal, qDet, qK := q.Complete && qOk, reportRate(q.StudioCounts), tr("reports.metrics.answer_pass_detail"), rptSS
+	qUnscored := !q.Complete && q.Denominator != nil && *q.Denominator == 0 && rptPtr(q.Excluded) == 0
+	qHasR, qVal, qDet, qK := q.Complete && qOk, pick(qUnscored, "—", reportRate(q.StudioCounts)), pick(qUnscored, tr("reports.metrics.unscored_detail"), tr("reports.metrics.answer_pass_detail")), pick(qUnscored, rptSN, rptSS)
 	rptWhen(qHasR, func() { qVal, qDet, qK = rptFmt("%.1f%%", qR*100), qVal+" · "+qDet, pick(qR < 0.5, rptSW, rptSS) })
 	cR, cHasR := countsRatio(comp.Numerator, comp.Denominator)
 	cK, latN := pick(!cHasR, rptSI, pick(rptPtr(comp.Numerator) == rptPtr(comp.Denominator), rptSS, pick(cR < 0.5, rptSW, rptSI))), pick[any](d.Latency.SampleCount != nil, rptPtr(d.Latency.SampleCount), reportNumber(d.Latency.SampleCount))
 	metrics := [4]rptMetricItem{
-		{remixicon.CircleCheck, qK, rptSW, qK, tr("reports.metrics.answer_pass"), qVal, qDet, "", pick(!q.Complete, tr("reports.metrics.partial_scoring"), ""), qHasR, qR},
+		{remixicon.CircleCheck, qK, pick(qUnscored, rptSN, rptSW), qK, tr("reports.metrics.answer_pass"), qVal, qDet, "", pick(!q.Complete && !qUnscored, tr("reports.metrics.partial_scoring"), ""), qHasR, qR},
 		{remixicon.Activity, cK, rptSN, cK, tr("reports.metrics.request_completion"), reportRate(comp), tr("reports.metrics.request_completion_detail"), "", excl(comp.Excluded), cHasR, cR},
 		{remixicon.Clock, rptSI, rptSN, rptSN, tr("common.metric.median_latency"), reportScaled(d.Latency.P50, 1000, "s"), trf("reports.metrics.valid_samples", "count", latN), pick(d.Latency.P95 != nil, "P95 "+reportScaled(d.Latency.P95, 1000, "s"), ""), excl(d.Latency.Excluded), false, 0},
 		{remixicon.HardDrive, rptSA, rptSN, rptSN, tr("reports.metrics.peak_rss"), reportScaled(d.SampledPeakRSSBytes, 1<<30, "GiB"), trf("reports.metrics.min_system_available_detail", "value", strings.ReplaceAll(reportScaled(d.SampledMinimumAvailableBytes, 1<<30, "GiB"), " ", "\u00a0")), "", memR(d.SampledPeakRSSReason), false, 0},
@@ -609,7 +565,7 @@ func reportTelemetryBand(run core.ReportRun) {
 	compact, notM, pad := isCompactContainer(card, 0), tr("reports.metrics.not_measured"), s.Padding(t.Card.PaddingY, t.Card.PaddingX)
 	pane := func(ic func() *ui.SVG, title string, body func()) {
 		h := func() { rptHeadingRow(ic, 14, t.Color.FgTertiary, title, 3).Style(rptWFill) }
-		vGrow(t.Space.Rel.Tight, rptDo(h, pick(body == nil, func() { tertiaryCaption(notM) }, body))).Style(pad)
+		pick(compact, vStack, vGrow)(t.Space.Rel.Tight, rptDo(h, pick(body == nil, func() { tertiaryCaption(notM) }, body))).Style(pad)
 	}
 	tpBody := rptFn(tp != nil, func() {
 		i := 0
@@ -680,77 +636,6 @@ func reportQualityBadgeKind(v *string) (design.StateKind, bool) {
 }
 func reportQualityFor(v *string) string {
 	return pick(v == nil, "—", rptMsg("reports.quality.", rptPtr(v), reportText(rptPtr(v))))
-}
-func (r *reportViewState) requestView(run core.ReportRun) {
-	ctx, t, reqs := ui.Current(), design.TokensOf(), run.Requests
-	g, c := t.Space.Rel, t.Color
-	filter := func() (out []int) {
-		for i, req := range reqs {
-			qRaw := emptyText(req.Quality)
-			okF := (r.requestsFilter != "pass" && r.requestsFilter != "fail" && r.requestsFilter != "unscorable") || qRaw == r.requestsFilter
-			out = rptPushIf(out, okF && selectQueryMatches(r.requestsQuery, req.CaseID+" "+req.CategoryLabel+" "+categoryLabelFor(req.CategoryLabel)+" "+req.State+" "+qRaw), i)
-		}
-		return out
-	}
-	total, filtered := len(reqs), filter()
-	pages := max(1, (len(filtered)+reportRequestPageSize-1)/reportRequestPageSize)
-	r.requestsPage = min(max(0, r.requestsPage), pages-1)
-	trailing := rptFn(total > 0, func() {
-		totLbl, maxP := trf("reports.tables.requests.total", "count", total), max(1, (total+reportRequestPageSize-1)/reportRequestPageSize)
-		bW, bTxt := tabularSampleWidth(rptFmt("%d / %s", total, totLbl), ctx.Theme().Rem(.86), 400)+g.Tight*2, pick(len(filtered) != total, rptFmt("%d / %s", len(filtered), totLbl), totLbl)
-		pgW, pgTxt := tabularSampleWidth(trf("chart.table.page_status", "page", maxP, "totalPages", maxP, "count", total), t.Type.Caption, 400), trf("chart.table.page_status", "page", r.requestsPage+1, "totalPages", pages, "count", len(filtered))
-		pL, nL := tr("common.pagination.prev_cases"), tr("common.pagination.next_cases")
-		tRow := rptDo(func() { rptSoft(bTxt, rptSN).Style(s.MinWidth(bW)) }, rptWrap(func() { rptCap(pgTxt) }, s.MinWidth(pgW), rptNS, s.Align(s.End)), func() { renderPagerArrows(&r.requestsPage, pages, pL, nL) })
-		design.TooltipGroup(ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(g.Tight)), tRow)
-	})
-	reportSectionCard(remixicon.FileText, tr("reports.tables.requests.title"), trailing, func() {
-		if total == 0 {
-			secondaryCaption(tr("reports.tables.requests.empty"))
-			return
-		}
-		hasUnsc := slices.ContainsFunc(reqs, func(req core.ReportRequest) bool { return emptyText(req.Quality) == "unscorable" })
-		hasScored := hasUnsc || slices.ContainsFunc(reqs, func(r core.ReportRequest) bool { q := emptyText(r.Quality); return q == "pass" || q == "fail" })
-		clearF, active := func() { r.requestsQuery, r.requestsFilter, r.requestsPage = "", "", 0 }, rptTrim(r.requestsQuery) != "" || r.requestsFilter != ""
-		rptWhen(len(reqs) >= 5 || hasScored || active, func() {
-			prevQ, prevF, rst := r.requestsQuery, r.requestsFilter, func(string) { r.requestsPage = 0 }
-			_, _ = bindSignal(&r.requestsQuery, true, rst), bindSignal(&r.requestsFilter, true, rst)
-			qOpts := rptPushIf([]design.NativeSelectOption[string]{{Value: "", Label: tr("dashboard.history.filter.all")}, {Value: "pass", Label: tr("reports.quality.pass")}, {Value: "fail", Label: tr("reports.quality.fail")}}, hasUnsc || r.requestsFilter == "unscorable", design.NativeSelectOption[string]{Value: "unscorable", Label: tr("reports.quality.unscorable")})
-			sPh, qCol, clrLbl := tr("reports.tables.requests.search_placeholder"), tr("common.col.quality"), tr("common.table.clear_filters")
-			hWrap(g.Tight, rptDo(func() { searchQueryBox(&r.requestsQuery, sPh, 220) }, rptFn(hasScored || r.requestsFilter != "", func() { segmentedControl(qCol, &r.requestsFilter, qOpts) }), func() { ui.Spacer(); rptClick(outlineIconButton(remixicon.X, clrLbl).Disabled(!active), clearF) }))
-			rptWhen(r.requestsQuery != prevQ || r.requestsFilter != prevF, func() { r.requestsPage, filtered = 0, filter() })
-		})
-		rptCol("report-requests-body", s.MinHeight(240), sizeHeightTransition()).Children(func() {
-			if len(filtered) == 0 {
-				tableNoMatchEmptyState(func() { clearF(); notifyActiveView() })
-				return
-			}
-			vis, _, _ := paginateSlice(filtered, &r.requestsPage, reportRequestPageSize)
-			selectableTable(&r.requests, func(i int) any { return vis[i] }, func(i int) string { return reqs[vis[i]].CaseID })
-			rem := currentTheme().Rem
-			cols := []ui.TableColumn{{Title: tr("common.col.case"), MinWidth: rem(14)}, {Title: tr("common.col.category"), MinWidth: rem(11.5)}, {Title: tr("reports.tables.col_execution"), MinWidth: rem(9.5)}, {Title: tr("common.col.quality"), MinWidth: rem(9.5)}, numericColumnOf(ui.TableColumn{Title: tr("reports.tables.col_latency"), MinWidth: rem(7.5)})}
-			insetTableBox("", false, func() {
-				pageTable(&r.requests, tr("reports.tables.requests.aria_label"), cols, len(vis), func(row, col int) {
-					req := reqs[vis[row]]
-					switch col {
-					case 0:
-						rptCell(reportText(req.CaseID), 0, s.Color{}, false, true, true, true, pick(req.CaseID != "", reportText(req.CaseID), ""))
-					case 1:
-						cl := categoryLabelFor(req.CategoryLabel)
-						rptCell(reportText(cl), 0, pick(cl == "", c.FgTertiary, c.FgSecondary), false, false, false, false, pick(cl != "", reportText(cl), ""))
-					case 2:
-						stKind := caseStateKind(req.State)
-						isLive := stKind == rptSA
-						inlineBadge(reportText(stateLabelFor(design.ContextLocale(), req.State)), stKind, badgeOptions{Size: design.SizeSM, Style: pick(isLive, badgeDot, badgeSoft), Live: isLive})
-					case 3:
-						rptQualityCell(req.Quality, reportQualityFor(req.Quality), false)
-					case 4:
-						hCenter(g.Atomic, rptDo(func() { rptNum(reportScaled(req.LatencyMS, 1000, "s"), 0, false, req.LatencyMS == nil).Style(rptM0) }, func() { rptIcon(remixicon.ChevronRight, 14, c.FgTertiary).Role(ui.RoleNone) })).Style(rptWFill, s.Justify(s.End))
-					}
-				}).Key("report-requests").Style(s.MaxHeight(ctx.Theme().Space(10)*10 + ctx.Theme().Space(9)))
-			})
-			rptOnRowSelect(&r.requests, len(vis), func(idx int) { r.detailCaseIndex, r.detailCaseOpen = vis[idx], true; ctx.Post(notifyActiveView) })
-		})
-	})
 }
 func (m *mygoSVGStage) ok() bool                 { return m.view != nil && !m.view.IsDestroyed() }
 func (m *mygoSVGStage) loadHTML(h string)        { rptWhen(m.ok(), func() { m.view.Page().LoadHTML(h, "") }) }

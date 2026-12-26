@@ -363,7 +363,7 @@ func renderOrgAvatarBitmap(bmp *ui.Bitmap, size float32) {
 
 func renderBrandModelIcon(orgHint string, size float32) {
 	clean := normalizeOrgHint(orgHint)
-	if svg, mono, ok := resolveBrandOrgIcon(clean); ok {
+	if svg, mono, ok := resolveModelBrandSVG(orgHint); ok {
 		sz := style.Of(style.Width(size), style.Height(size), noShrink, style.TextColor(func() style.Color { return design.TokensOf().Color.FgPrimary }))
 		if mono {
 			ui.Icon(svg).Style(sz)
@@ -385,9 +385,9 @@ func renderBrandModelIcon(orgHint string, size float32) {
 
 func modelIconBox(orgHint string, size, _ float32) {
 	clean := normalizeOrgHint(orgHint)
-	_, _, hasSVG := resolveBrandOrgIcon(clean)
+	_, _, hasSVG := resolveModelBrandSVG(orgHint)
 	brandIconBox(size, 0, func() {
-		renderBrandModelIcon(clean, pick(hasSVG || clean == "", size*0.72, size*0.86))
+		renderBrandModelIcon(orgHint, pick(hasSVG || clean == "", size*0.72, size*0.86))
 	})
 }
 
@@ -624,7 +624,7 @@ func (s *viewState) modelIdentityForName(name string) modelDisplayIdentity {
 }
 
 func (s *viewState) modelIconHint(name string) string {
-	return s.modelIdentityForName(name).Org
+	return modelIconHintFor(s.modelIdentityForName(name).Org, name)
 }
 
 func resolveDownloadTaskOrgHint(kind, title, sourceURL, requestedURL string) string {

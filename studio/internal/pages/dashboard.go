@@ -385,22 +385,26 @@ func (s *viewState) dashboardView() {
 		return
 	}
 	if a := registryTaskAssets(s.registry); s.preparingTask() && (!a.model || !a.engine) {
-		s.taskAssetsView()
+		layoutFocusedFlow(func() { s.taskAssetsView() })
 		return
 	}
 	t := design.TokensOf()
-	s.workflowView()
-	collapseReveal("dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Space.Rel.Atomic, func() {
-		noticeBanner(noticeBannerOptions{Key: "dashboard-retry-notice", Kind: design.StateWarning, Size: bannerCompact, Message: tr("dashboard.retry.completed_kept"), NoTransition: true,
-			Actions: func() {
-				leadingIconButton(design.ButtonSecondary, remixicon.RotateCw, tr("dashboard.retry.button")).OnClick(s.withNotify(s.retryBenchmark))
-			}})
-	})
-	notices := s.dashboardTaskNotices()
-	collapseReveal("dashboard-task-notices", len(notices) > 0, t.Space.Rel.Atomic, func() {
-		for _, task := range notices {
-			keyCol("dashboard-task-notice-"+task.TaskId, t.Space.Rel.Atomic, func() { ui.Text(taskLabel(task)); errorRecoveryBannerInReveal(task.Error, nil) })
-		}
+	layoutFocusedFlow(func() {
+		vStack(t.Space.Rel.Group, func() {
+			s.workflowView()
+			collapseReveal("dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Space.Rel.Atomic, func() {
+				noticeBanner(noticeBannerOptions{Key: "dashboard-retry-notice", Kind: design.StateWarning, Size: bannerCompact, Message: tr("dashboard.retry.completed_kept"), NoTransition: true,
+					Actions: func() {
+						leadingIconButton(design.ButtonSecondary, remixicon.RotateCw, tr("dashboard.retry.button")).OnClick(s.withNotify(s.retryBenchmark))
+					}})
+			})
+			notices := s.dashboardTaskNotices()
+			collapseReveal("dashboard-task-notices", len(notices) > 0, t.Space.Rel.Atomic, func() {
+				for _, task := range notices {
+					keyCol("dashboard-task-notice-"+task.TaskId, t.Space.Rel.Atomic, func() { ui.Text(taskLabel(task)); errorRecoveryBannerInReveal(task.Error, nil) })
+				}
+			})
+		})
 	})
 	s.inlineRunDetailView()
 }
@@ -444,7 +448,8 @@ func (s *viewState) workflowView() {
 	case sweepTab:
 		rowLabel = tr("sweep.tab")
 	case s.progress != nil:
-		steps, current, failed, stepCount, stepKind = s.benchmarkWorkflowSteps()
+
+		failed = s.stepFailed()
 	}
 	emitIf(configuring && s.agentBench != nil, func() { modeSwitch = func() { s.agentBenchTypeSwitch() } })
 	if !altMode {
@@ -673,23 +678,21 @@ func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core
 	hasEligible, engHint := len(eligible) > 0, pick(!w.checks.Supported, tr("common.cli_outdated_verify_hint"), "")
 	var engineReady bool
 	var compatModels []core.ModelAsset
-	gridCols(contentColumns(260, 2), t.Space.Rel.Group).Children(func() {
+	gridCols(contentColumns(260, 2), t.Space.Rel.Group).Style(style.Align(style.Start)).Children(func() {
 		if len(engOpts) == 0 {
-			disabledSelectFieldStableHint(tr("common.engine"), engHint, tr("dashboard.candidate.select_engine"))
+			disabledSelectFieldStableHintWithMinH(tr("common.engine"), engHint, tr("dashboard.candidate.select_engine"), richModelPickerTriggerHeight(t))
 		} else {
 			bindSignal(&w.engine, true, func(string) { w.skipAutoModelAdopt = false })
-			w.engineSelectField("candidate-engine-select", tr("common.engine"), engHint, &w.engine, engOpts)
+			w.engineSelectFieldWithMinH("candidate-engine-select", tr("common.engine"), engHint, &w.engine, engOpts, richModelPickerTriggerHeight(t))
 		}
 		engineReady, compatModels = w.hasSelectedUsableEngine(), w.compatibleModelsForSelectedEngine()
 		if !engineReady || len(compatModels) == 0 {
-			disabledSelectFieldStableHint(tr("dashboard.candidate.model"), "", tr(pick(!engineReady, "dashboard.candidate.select_engine_first", "dashboard.candidate.no_compatible_models")))
+			disabledSelectFieldStableHintWithMinH(tr("dashboard.candidate.model"), "", tr(pick(!engineReady, "dashboard.candidate.select_engine_first", "dashboard.candidate.no_compatible_models")), richModelPickerTriggerHeight(t))
 		} else {
-			mOpts := make([]design.NativeSelectOption[string], 0, len(compatModels)+1)
-			emitIf(w.model == "", func() { mOpts = append(mOpts, opt("", tr("dashboard.candidate.select_model"), true)) })
-			for _, m := range compatModels {
-				mOpts = append(mOpts, opt(m.Name, modelLabel(m), false))
-			}
-			w.modelSelectField("candidate-model-select", tr("dashboard.candidate.model"), "", &w.model, mOpts)
+			richOpts := w.buildCandidateRichModelOptions(compatModels)
+			fieldWithOptionalStableHint(tr("dashboard.candidate.model"), "", true, func() {
+				renderRichModelPicker("candidate-model-select", &w.model, richOpts, tr("dashboard.candidate.model"), nil)
+			})
 		}
 	})
 	w.recordCandidateSelection()
@@ -699,8 +702,12 @@ func (w *viewState) renderCandidateEngineModelPicker() (bool, bool, bool, []core
 	meta := ""
 	if m := w.selectedModel(); m != nil {
 		var sizePart string
-		emitIf(m.SizeBytes != nil, func() {
-			sizePart = l10n.TRf("dashboard.model_meta.size_gib", "gib", fmt.Sprintf("%.1f", float64(*m.SizeBytes)/(1<<30)))
+		emitIf(m.SizeBytes != nil && *m.SizeBytes > 0, func() {
+			if *m.SizeBytes < 50*1024*1024 {
+				sizePart = compactAssetBytes(*m.SizeBytes)
+			} else {
+				sizePart = l10n.TRf("dashboard.model_meta.size_gib", "gib", fmt.Sprintf("%.1f", float64(*m.SizeBytes)/(1<<30)))
+			}
 		})
 		meta = joinNonEmptyParts(pick(m.Architecture != "", l10n.TRf("dashboard.model_meta.arch", "arch", m.Architecture), ""), sizePart)
 	}
@@ -723,16 +730,20 @@ func (w *viewState) candidateFields() {
 	if w.sweepModeSwitchWithParams(func() { _, _, _, _ = w.renderCandidateEngineModelPicker(); w.sweepSelection() }) {
 		return
 	}
+	if w.agentBench == nil || (!w.agentBench.selected && !w.agentBench.sweep) {
+		w.renderBenchmarkPreflightStrip()
+	}
 	revoked, hasEligible, engineReady, compatModels := w.renderCandidateEngineModelPicker()
 	if w.agentBenchSelection() {
 		return
 	}
+	checked := w.checkedBundles()
 	emitIf(w.progress != nil, func() {
-		w.renderBundlePicker("bundle-card-", "bundle-required-slot", w.progress.Bundles, true, len(w.checkedBundles()))
+		w.renderBundlePicker("bundle-card-", "bundle-required-slot", w.progress.Bundles, true, len(checked))
 	})
 	w.localSelectionView()
 	createDisabled := w.environmentMissing() || !w.preflightReady() || w.busy || !engineReady || w.model == "" || len(compatModels) == 0 ||
-		revoked || !hasEligible || len(w.checkedBundles()) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
+		revoked || !hasEligible || len(checked) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
 	hintRow := func(lead func(), text string, tail func()) {
 		lead()
 		prettyText(text).Style(style.Grow(1), style.MinWidth(160))
@@ -770,9 +781,7 @@ func (w *viewState) candidateFields() {
 	}
 	compactNoticeReveal("candidate-battery-warning", onBat, t.Space.Rel.Atomic, design.StateWarning, tr("dashboard.candidate.macos_battery_warning"))
 	w.renderBenchmarkProcessInterference("candidate-process-interference", true, w.reusableStandalonePIDForBenchmark())
-	dialogActionsRow(func() {
-		primaryButton(tr("dashboard.candidate.start")).Disabled(createDisabled).OnClick(w.withNotify(w.startBenchmark))
-	})
+	w.renderBenchmarkCostSummaryBar(checked, createDisabled)
 }
 func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 	t, id, p := design.TokensOf(), task.TaskId, w.runProgress
@@ -821,6 +830,7 @@ func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 	var elapsedSig *ui.Signal[string]
 	var elapsedStatic string
 	emitIf(liveRun, func() { elapsedSig, elapsedStatic = w.taskElapsedSignal(emptyText(task.StartedAt), "· ") })
+	timingEst := core.EstimateRunTiming(*task, p, time.Now())
 	keyRow("run-elapsed-"+id, t.Space.Rel.Tight, func() {
 		centeredSlot(15, 15, func() {
 			if liveRun {
@@ -835,13 +845,16 @@ func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 			emitIf(elapsedSig != nil, func() { captionNumSignal(elapsedSig).Style(style.SingleLine(true)) })
 			emitIf(elapsedSig == nil && elapsedStatic != "", func() { captionNum(elapsedStatic).Style(style.SingleLine(true)) })
 		}, style.MinWidth(elapsedPillMinWidth()+tabularSampleWidth("· ", t.Type.Caption, 400)), noShrink)
+		emitIf(liveRun && timingEst.EstimatedRemainingMS != nil, func() {
+			smBadge(trf("detail.timing.eta_remaining", "duration", formatCompactDurationMS(*timingEst.EstimatedRemainingMS)), design.StateInfo, badgeSoft)
+		})
 		rowOf(0, func() {
 			if cid := pick(p != nil, func() string { return emptyText(p.CurrentCaseId) }, func() string { return "" })(); cid != "" {
 				caseText, sc, hc := trf("detail.current_case", "case_id", cid), design.StateScale(design.StateActive), currentPreferences().HighContrast
 				boxOf(func() { truncTextMiddle(caseText, currentTheme().Rem(.86), 400, sc.Fg, true).Style(maxFill) },
 					style.MinWidth(pick(isCompactContent(640), float32(0), float32(120))), maxFill, style.Shrink(1), centerXY,
-					style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Full),
-					style.Background(pick(hc, t.Color.Surface, sc.SubtleBg)), border1(pick(hc, sc.Border, style.Transparent))).Label(caseText)
+					style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.SM),
+					style.Background(pick(hc, t.Color.Surface, sc.SubtleBg)), border1(pick(hc, sc.Border, sc.Border.Alpha(.65)))).Label(caseText)
 			}
 		}, growMin0, style.MinHeight(badgeRowMinHeight()), style.Justify(style.End))
 		emitIf(embedBar, func() {
@@ -854,51 +867,6 @@ func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 	}, wFill, style.Padding(t.Space.Inset.NestedY, 0))
 }
 
-var dashBundleDescKeys = map[string]string{
-	inferyard.DefaultBundleCore:    "dashboard.bundle.desc_core",
-	inferyard.DefaultBundlePelican: "dashboard.bundle.desc_pelican",
-	inferyard.DefaultBundleOSOps:   "dashboard.bundle.desc_os_ops",
-}
-
-func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundles []inferyard.BundleProgress, showPhase bool, selectedCount int) {
-	t := design.TokensOf()
-	ui.Field(tr("common.task_set"), func() {
-		gridHost := ui.Box().Style(fillMin0)
-		cols := gridColumnsForWidth(containerWidth(gridHost, 0), 260, t.Space.Rel.Tight, min(3, max(1, len(bundles))))
-		gridHost.Children(func() {
-			gridCols(cols, t.Space.Rel.Tight).Children(func() {
-				for _, bundle := range bundles {
-					bundle, name := bundle, bundle.Bundle
-					checked, cbSig := s.selectedBundles[name], ui.NewSignal(s.selectedBundles[name])
-					ui.Watch(cbSig.Get, func(v, _ bool) {
-						emitIf(s.selectedBundles[name] != v, func() { s.selectedBundles[name] = v; s.notify() })
-					})
-					tile := ui.Column().Key(keyPrefix+name).Style(fillMin0, style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedX), style.Radius(t.Radius.Control),
-						style.Background(pick(checked, t.Color.AccentSubtleBg, t.Color.Sunken)),
-						border1(pick(checked, t.Color.BorderStrong, t.Color.BorderSubtle)),
-						styleIf(!checked, style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong))))
-					tile.OnClick(s.withNotify(func() { next := !s.selectedBundles[name]; s.selectedBundles[name] = next; cbSig.Set(next) })).Children(func() {
-						hWrap(t.Space.Rel.Tight, func() {
-							design.Checkbox(cbSig, name)
-							emitIf(showPhase, func() {
-								ui.Box().Style(style.Grow(1))
-								smBadge(stateLabel(bundle.Phase), bundlePhaseKind(bundle.Phase), badgeSoft)
-							})
-						})
-						desc := inferyard.ResolveLocalizedText(bundle.Description, l10n.CurrentLocale())
-						emitIf(desc == "" && dashBundleDescKeys[bundle.Bundle] != "", func() { desc = l10n.TR(dashBundleDescKeys[bundle.Bundle]) })
-						emitIf(desc != "", func() {
-							tipTrunc(capTxt(desc, t.Color.FgSecondary, style.Pretty(true), style.MinWidth(0), style.MaxLines(2)), desc, t.Type.Caption, false)
-						})
-					})
-				}
-			})
-		})
-	})
-	boxOf(func() {
-		emitIf(selectedCount == 0, func() { capTxt(tr("dashboard.candidate.select_bundle_required"), t.State.ForKind(design.StateWarning)) })
-	}, wFill, style.MinHeight(captionLineHeight())).Key(requiredSlotKey)
-}
 func blockedPlan(b inferyard.BundleProgress) bool {
 	args, e := inferyard.SplitCommand(emptyText(b.NextCommand))
 	return e == nil && slices.Contains(args, "--plan")

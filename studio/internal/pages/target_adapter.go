@@ -198,7 +198,11 @@ func (v *viewState) remoteBenchmarkFlowView() {
 	callIf(!w.sweep && !w.selected, func() { steps, _, _, stepCount, stepKind = v.benchmarkWorkflowSteps() })
 	eFld := func() { v.engineSelectField("remote-benchmark-engine-select", eL, "", &v.engine, eOpts) }
 	renderSel := func() {
-		meta := joinNonEmptyParts(pick(hasM && selM.Architecture != "", dlTRf("dashboard.model_meta.arch", "arch", selM.Architecture), ""), pick(hasM && selM.SizeBytes != nil, dlTRf("dashboard.model_meta.size_gib", "gib", formatGiB(derefOr(selM.SizeBytes))), ""))
+		sizeMeta := ""
+		if hasM && selM.SizeBytes != nil && *selM.SizeBytes > 0 {
+			sizeMeta = pick(*selM.SizeBytes < 50*1024*1024, compactAssetBytes(*selM.SizeBytes), dlTRf("dashboard.model_meta.size_gib", "gib", formatGiB(*selM.SizeBytes)))
+		}
+		meta := joinNonEmptyParts(pick(hasM && selM.Architecture != "", dlTRf("dashboard.model_meta.arch", "arch", selM.Architecture), ""), sizeMeta)
 		v.modelSelectField("remote-benchmark-model-select", tr("common.model"), meta, &v.model, mOpts)
 		ndCol("remote-benchmark-engine-slot", 0, dlDo(func() { dlWarn(len(eOpts) == 0, tr("models.serve.drawer.no_engine")) }, func() { callIf(len(eOpts) > 0, eFld) }), s.MinHeight(60), sizeHeightTransition())
 	}

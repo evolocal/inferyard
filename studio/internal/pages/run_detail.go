@@ -3,9 +3,9 @@ package pages
 import (
 	"cmp"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -13,7 +13,6 @@ import (
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
-	"inferyard/studio/internal/l10n"
 )
 
 const rptSN, rptSS, rptSW, rptSD, rptSI, rptSA = design.StateNeutral, design.StateSuccess, design.StateWarning, design.StateDanger, design.StateInfo, design.StateActive
@@ -34,6 +33,7 @@ type (
 		StateKind, QualityKind                                                                                        design.StateKind
 		HasQualityBadge, ShowExpected, IsReport, IsLiveStreaming                                                      bool
 		Index, Total                                                                                                  int
+		RuleChecks                                                                                                    []core.RuleCheck
 		OnPrev, OnNext                                                                                                func()
 	}
 	caseDetailModalStateKey struct{ key string }
@@ -114,7 +114,9 @@ func rptCell(txt string, sz float32, fg s.Color, bold, tnum, mid, sel bool, tip 
 	el := ui.Text(txt).Style(attrs...)
 	rptWhen(mid, func() { el.TruncateMiddle() })
 	rptWhen(sel, func() { el.Selectable() })
-	rptWhen(tip != "", func() { design.TooltipIfTruncated(el, txt, tip, pick(sz > 0, sz, design.TokensOf().Type.Body), bold) })
+	rptWhen(tip != "", func() {
+		pick(tip != txt, func() { design.Tooltip(el, tip) }, func() { design.TooltipIfTruncated(el, txt, tip, pick(sz > 0, sz, design.TokensOf().Type.Body), bold) })()
+	})
 	return el
 }
 func rptOnRowSelect(tbl *pageTableState, n int, fn func(int)) {
@@ -163,11 +165,12 @@ func detailOutcomeBadges(o caseOutcomes, total *int64) {
 	emit(reportQualityFor(&fK), o.fail, pick(o.fail > 0, rptSD, rptSN))
 	rptWhen(o.execFail > 0, func() { emit(tr("detail.outcome.exec_failed"), o.execFail, rptSD) })
 }
-func detailRunPathRow(key, raw string) {
-	t := design.TokensOf()
-	g, fg, sz, lbl := t.Space.Rel, t.Color.FgSecondary, t.Type.Caption, trf("detail.run_dir", "path", raw)
-	row := rptDo(func() { rptIcon(remixicon.Folder, 14, fg) }, func() { rptCell(lbl, sz, fg, false, false, true, true, raw).Style(rptG1) })
-	collapseReveal(key, raw != "", 0, func() { hRow(g.Tight, row) })
+func (v *viewState) detailRunPathRow(key, raw string) {
+	collapseReveal(key, raw != "", 0, func() {
+		renderCompactPathChip(key+"-chip", tr("dashboard.history.run_path_label"), raw, 2, func() {
+			v.copyToClipboardKeys(raw, "common.copied", "common.copy_failed")
+		})
+	})
 }
 func detailWaitingProgressRow(key string, live bool) {
 	t := design.TokensOf()
@@ -186,16 +189,16 @@ func (v *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 	acc, ic := semanticAccentColor(scale), pick(taskKindIcons[kind] != nil, taskKindIcons[kind], remixicon.FileText)
 	badgeIcon := pick(active, func() { design.DotEqualizer("detail-task-active-"+t.TaskId, 20, acc, "") }, func() { rptIcon(ic, 16, acc) })
 	lbl, rm, whole := taskLabelFor(design.ContextLocale(), t), currentTheme().Rem(.86), !v.remoteView() && v.task.stage != ""
-	dotB := func() { scLine(lbl, rm, 400, scale.Fg, true) }
+	dotB := func() { scLine(lbl, rm, 500, scale.Fg, true) }
 	opt := destructiveOption{kind: destructiveCancelRun, id: t.TaskId, label: tr("common.confirm.cancel_run.label"), confirmLabel: tr("common.confirm.cancel_run.confirm"), prompt: cancelRunPrompt(whole), disabled: (v.remoteView() && !v.activeNodeOnline()) || (v.busy && v.task.stage == "") || terminal(t.State) || t.State == "cancelling"}
-	pillA := []s.Attr{s.MinWidth(taskStatusBadgeMinWidth()), s.AlignSelf(s.Center), s.Justify(s.Center), s.Padding(in.ControlY, in.NestedY), s.Radius(tok.Radius.Full), s.Background(pick(hc, c.Surface, scale.SubtleBg)), s.BorderWidth(1), s.BorderColor(pick(hc, scale.Border, s.Transparent))}
+	pillA := []s.Attr{s.AlignSelf(s.Center), s.Justify(s.Center), s.Padding(in.ControlY, in.ControlCompact), s.Radius(tok.Radius.SM), s.Background(pick(hc, c.Surface, scale.SubtleBg)), s.BorderWidth(1), s.BorderColor(pick(hc, scale.Border, scale.Border.Alpha(.65)))}
 	midCol := rptDo(func() {
 		hWrapCenter(g.Tight, rptDo(func() { heading(benchmarkTaskTitle(t), 2) }, func() { hShrink(g.Atomic, dotB).Style(pillA...).Label(lbl) }))
 	}, func() { rptCell(t.TaskId, ty.Caption, c.FgSecondary, false, true, true, true, t.TaskId) })
 	hdr := rptDo(func() { rptBox(20, 20, badgeIcon) }, func() { ui.Column().Style(rptG1, s.MinWidth(180), s.Gap(g.Atomic)).Children(midCol) }, func() {
 		pick(whole, v.dangerIconDestructiveDialog, v.dangerIconDestructiveAction)(remixicon.Square, opt, onCancel)
 	})
-	cardColumn(g.Group, rptDo(func() { hWrap(g.Group, hdr) }, func() { detailRunPathRow("detail-run-path-"+t.TaskId, emptyText(t.RunPath)) }, func() {
+	cardColumn(g.Group, rptDo(func() { hWrap(g.Group, hdr) }, func() { v.detailRunPathRow("detail-run-path-"+t.TaskId, emptyText(t.RunPath)) }, func() {
 		collapseReveal("detail-task-error-"+t.TaskId, t.Error != nil, 0, func() { errorView(t.Error) })
 	})).Key("detail-task-card")
 }
@@ -205,112 +208,42 @@ func (v *viewState) detailView() {
 	g, c, ty, rLbl := tok.Space.Rel, tok.Color, tok.Type, tr("detail.retry_load")
 	rptWhen(v.remoteView(), v.refreshRemoteViewedDetail)
 	retry := func() { rptClick(refreshIconButton(rLbl, false), func() { v.selectTask(v.detailID) }) }
-	collapseReveal("detail-error-banner", v.detailError != nil, 0, func() { errorRecoveryBanner(v.detailError, retry) })
-	if v.detailError != nil && v.detail == nil {
-		return
-	}
-	rptLoadHost("detail-view-"+v.detailID, "detail-load", 360, g.Section, v.detail == nil, detailLoadingSkeleton, func() {
-		d := v.detail
-		v.syncViewedDetailTask(d.Task.TaskId)
-		t := v.effectiveLiveTask(v.enrichTaskForDisplay(d.Task))
-		v.detailTaskHeaderCard(t, rptDo(pick(v.remoteView(), func() { v.cancelRemoteTaskByID(t.TaskId) }, pick(v.task.stage != "", func() { v.newBenchmarkWithSelection(v.engine, v.model) }, func() { v.work(func() (string, *core.ApiError) { _, e := v.cancelRunTask(t.TaskId); return "", e }) })), v.notify))
-		var elSig *ui.Signal[string]
-		var elStatic string
-		rptWhen(!terminal(d.Task.State) && d.Task.State != "cancelling", func() { elSig, elStatic = v.taskElapsedSignal(emptyText(d.Task.StartedAt), "") })
-		elTrail := rptFn(elSig != nil || elStatic != "", func() {
-			st, ew := scFont(ty.Caption, 400, c.FgPrimary, true), elapsedPillMinWidth()
-			elTxt := pick(elSig != nil, func() { ui.Textf("%s", elSig).Style(st, rpt1L) }, func() { ui.Text(elStatic).Style(st, rpt1L) })
-			pill := rptDo(func() { rptIcon(remixicon.Clock, 12, c.FgSecondary) }, func() { ui.Box().Style(s.MinWidth(ew)).Children(elTxt) })
-			hCenter(g.Atomic, pill)
+	layoutDataCanvas(func() {
+		collapseReveal("detail-error-banner", v.detailError != nil, 0, func() { errorRecoveryBanner(v.detailError, retry) })
+		if v.detailError != nil && v.detail == nil {
+			return
+		}
+		rptLoadHost("detail-view-"+v.detailID, "detail-load", 360, g.Section, v.detail == nil, detailLoadingSkeleton, func() {
+			d := v.detail
+			v.syncViewedDetailTask(d.Task.TaskId)
+			t := v.effectiveLiveTask(v.enrichTaskForDisplay(d.Task))
+			v.detailTaskHeaderCard(t, rptDo(pick(v.remoteView(), func() { v.cancelRemoteTaskByID(t.TaskId) }, pick(v.task.stage != "", func() { v.newBenchmarkWithSelection(v.engine, v.model) }, func() { v.work(func() (string, *core.ApiError) { _, e := v.cancelRunTask(t.TaskId); return "", e }) })), v.notify))
+			var elSig *ui.Signal[string]
+			var elStatic string
+			rptWhen(!terminal(d.Task.State) && d.Task.State != "cancelling", func() { elSig, elStatic = v.taskElapsedSignal(emptyText(d.Task.StartedAt), "") })
+			elTrail := rptFn(elSig != nil || elStatic != "", func() {
+				st, ew := scFont(ty.Caption, 400, c.FgPrimary, true), elapsedPillMinWidth()
+				elTxt := pick(elSig != nil, func() { ui.Textf("%s", elSig).Style(st, rpt1L) }, func() { ui.Text(elStatic).Style(st, rpt1L) })
+				pill := rptDo(func() { rptIcon(remixicon.Clock, 12, c.FgSecondary) }, func() { ui.Box().Style(s.MinWidth(ew)).Children(elTxt) })
+				hCenter(g.Atomic, pill)
+			})
+			live := !terminal(d.Task.State) && d.Task.State != "cancelling"
+			est := core.EstimateRunTiming(d.Task, d.Progress, time.Now())
+			if d.Progress != nil {
+				layoutSplitInspector(
+					func() {
+						rptProgressCard("detail-progress-card-"+d.Task.TaskId, "detail-progress-body-"+d.Task.TaskId, elTrail, nil, func() { v.detailProgress(d) })
+					},
+					func() { v.detailCaseInspectorCard(d, est, live) },
+					420,
+				)
+			} else {
+				rptProgressCard("detail-progress-card-"+d.Task.TaskId, "detail-progress-body-"+d.Task.TaskId, elTrail, nil, func() { v.detailProgress(d) })
+			}
+			v.resourceViewForTask(d.Task, d.Resources)
+			v.detailCaseDrawer(d)
 		})
-		rptProgressCard("detail-progress-card-"+d.Task.TaskId, "detail-progress-body-"+d.Task.TaskId, elTrail, nil, func() { v.detailProgress(d) })
-		v.resourceViewForTask(d.Task, d.Resources)
-		v.detailCaseDrawer(d)
 	})
-}
-
-func (v *viewState) inlineRunDetailView() {
-	task := v.running()
-	if task == nil {
-		return
-	}
-	d := &core.RunTaskDetail{Task: *task, Progress: v.runProgress}
-	rptEach([]*core.RunTaskDetail{v.detail, v.activeRunDetail}, func(_ int, x *core.RunTaskDetail) {
-		rptWhen(x != nil && x.Task.TaskId == task.TaskId, func() { d = x })
-	})
-	v.syncViewedDetailTask(d.Task.TaskId)
-	v.inlineDetailCasesCard(d)
-	v.resourceViewForTask(d.Task, d.Resources)
-	v.detailCaseDrawer(d)
-}
-
-func (v *viewState) inlineDetailCasesCard(d *core.RunTaskDetail) {
-	live, id := !terminal(d.Task.State) && d.Task.State != "cancelling", d.Task.TaskId
-	body := pick(d.Progress == nil, func() { detailWaitingProgressRow("inline-detail-waiting-"+id, live) }, func() { v.detailCasesTable(d.Progress, live) })
-	rptProgressCard("inline-detail-cases-card-"+id, "inline-detail-progress-body-"+id, rptFn(d.Progress != nil, func() { detailOutcomeBadges(countCaseOutcomes(d.Progress.Cases), d.Progress.Total) }), func() { detailRunPathRow("inline-detail-run-path-"+id, emptyText(d.Task.RunPath)) }, body)
-}
-
-func (v *viewState) detailProgress(d *core.RunTaskDetail) {
-	tok, p, live := design.TokensOf(), d.Progress, !terminal(d.Task.State) && d.Task.State != "cancelling"
-	g, in, c, ty := tok.Space.Rel, tok.Space.Inset, tok.Color, tok.Type
-	if p == nil {
-		detailWaitingProgressRow("detail-waiting-elapsed-"+d.Task.TaskId, live)
-		progressBar(-1, tr("detail.progress_bar_label")).Style(s.Height(tok.Space.Scale.S2))
-		return
-	}
-	baseLbl, val := l10n.TRf("dashboard.run.cases_progress", "done", p.Done, "total", progressTotal(p.Total)), progressValue(p.Done, p.Total)
-	mH := ui.Current().ShapeText("100.0%", s.Of(s.FontSize(ty.Metric), s.FontWeight(700), s.FontFeatures("tnum")), 0).Height
-	pCol, pW := tok.State.ForKind(pick(val >= 1, rptSS, rptSA)), tabularSampleWidth("100.0%", ty.Metric, 700)
-	pSt, hdrTxt := scFont(ty.Metric, s.Bold, pCol, true), pick(emptyText(p.Phase) != "", stateLabel(emptyText(p.Phase))+" · "+baseLbl, baseLbl)
-	pctRow := func() {
-		ui.Row().Style(s.MinWidth(pW), s.Justify(s.End), rptNS).Children(func() { rptWhen(val >= 0, func() { ui.Textf("%.1f%%", val*100).Style(pSt, rpt1L) }) })
-	}
-	hWrap(g.Tight, rptDo(func() {
-		balancedText(hdrTxt).Style(s.FontWeight(s.Bold), s.FontSize(ty.Section), s.FontFeatures("tnum"))
-	}, func() { ui.Spacer(); pctRow() })).Key("detail-elapsed-" + d.Task.TaskId).Style(s.MinHeight(max(tok.Control.SM, float32(math.Ceil(float64(mH))))))
-	progressBar(val, tr("detail.progress_bar_label")).Style(s.Height(tok.Space.Scale.S2))
-	leadIcon := pick(live, func() { design.DotLoader(dots.PatternOrbit, 14, c.Active.Solid, "") }, func() { rptIcon(remixicon.Play, 13, c.FgTertiary) })
-	curLbl := trf("detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId)))
-	hWrap(g.Tight, rptDo(func() { rptBox(14, 14, leadIcon) }, func() { truncTextMiddle(curLbl, ty.Caption, 400, c.FgPrimary, true).Style(rptG1, rptMaxW) }, func() { detailOutcomeBadges(countCaseOutcomes(p.Cases), p.Total) })).Style(s.Padding(in.NestedY, 0))
-	v.detailCasesTable(p, live)
-}
-
-func (v *viewState) detailCasesTable(p *core.RunProgress, live bool) {
-	tok, rem, maxH := design.TokensOf(), currentTheme().Rem, float32(300)
-	g, c := tok.Space.Rel, tok.Color
-	vis, page, pages := paginateSlice(p.Cases, &v.casesTablePage, 50)
-	pgS, prevT, nextT := trf("detail.table.page_status", "page", page+1, "totalPages", pages, "count", len(p.Cases)), tr("common.pagination.prev_cases"), tr("common.pagination.next_cases")
-	collapseReveal("detail-cases-pagination", pages > 1, 0, func() { renderPagerBar(&v.casesTablePage, pages, pgS, prevT, nextT, tok.Control.MD) })
-	cols := []ui.TableColumn{{Title: tr("common.col.case"), MinWidth: rem(14)}, {Title: tr("common.status"), MinWidth: rem(9.5)}, {Title: tr("common.col.category"), MinWidth: rem(11.5)}, {Title: tr("common.col.quality"), MinWidth: rem(7.5)}, numericColumnOf(ui.TableColumn{Title: tr("common.duration"), MinWidth: rem(6.5)}), {Title: tr("detail.col.error_category"), MinWidth: rem(12)}}
-	selectableTable(&v.casesTable, func(i int) any { return vis[i].CaseId }, func(i int) string { return vis[i].CaseId })
-	lbl, rowMinH, emptyH := tr("detail.cases_table_label"), max(tok.Control.LG-currentTheme().Space(3), captionLineHeight()+g.Atomic*2+2), min(ui.Current().Theme().Space(8)*2+1, maxH)
-	insetTableBox("detail-cases-inset", true, func() {
-		pageTable(&v.casesTable, lbl, cols, len(vis), func(row, col int) {
-			it := vis[row]
-			cat, dur, ec := pick(it.Category != nil, categoryLabelFor(emptyText(it.Category)), ""), formatDurationMs(it.DurationMs), emptyText(it.ErrorCategory)
-			[6]func(){
-				func() { rptCell(it.CaseId, 0, s.Color{}, false, true, true, true, it.CaseId) },
-				func() {
-					isRun := live && (it.State == "running" || it.State == "starting")
-					inlineBadge(stateLabelFor(design.ContextLocale(), it.State), caseStateKind(it.State), badgeOptions{Size: design.SizeSM, Style: pick(isRun, badgeDot, badgeSoft), Live: isRun})
-				},
-				func() {
-					rptCell(cmp.Or(cat, "—"), 0, pick(cat != "", c.FgSecondary, c.FgTertiary), false, false, false, true, cat)
-				},
-				func() {
-					ui.Row().Style(s.MinHeight(rowMinH), s.Align(s.Center)).Children(func() { rptQualityCell(it.QualityState, caseQualityFor(it), true) })
-				},
-				func() {
-					rptCell(dur, 0, pick(it.DurationMs != nil, c.FgPrimary, c.FgTertiary), false, true, false, true, pick(it.DurationMs != nil, dur, ""))
-				},
-				func() {
-					dFg := pick(ec != "", design.StateScale(rptSD).Fg, c.FgTertiary)
-					fillRow(g.Atomic, rptDo(func() { rptCell(cmp.Or(ec, "—"), 0, dFg, false, false, true, true, ec).Style(rptG1) }, func() { rptIcon(remixicon.ChevronRight, 14, c.FgTertiary).Role(ui.RoleNone) }))
-				},
-			}[col]()
-		}).Style(s.Height(pick(len(vis) == 0, emptyH, maxH))).Label(lbl)
-	})
-	rptOnRowSelect(&v.casesTable, len(vis), func(idx int) { v.detailCaseID = vis[idx].CaseId })
 }
 
 func (m *caseDetailModalState) scrollState(k string) *ui.ScrollState {
@@ -419,14 +352,33 @@ func (v *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 		miss := func(b, pd s.Attr) {
 			ui.Column().Style(b, pd).Children(func() { infoBanner(missMsg) })
 		}
-		if !hasP && !hasR && !showE {
+		if !hasP && !hasR && !showE && len(item.RuleChecks) == 0 {
 			miss(rptGrowBox, s.Padding(pIn))
 			return
 		}
+		if len(item.RuleChecks) > 0 {
+			ui.Box().Style(rptWFill, rptNS, s.Padding(sIn, pIn), s.Background(c.Surface)).Children(func() {
+				renderRuleChecksPanel("drawer-rules-"+item.Key, item.RuleChecks, false)
+			})
+			cardDivider().Style(rptNS)
+		}
 		if hasP && (hasR || showE) && winW >= 860 {
+			if showE {
+
+				promptH := max(float32(104), min(float32(180), maxH*0.28))
+				ui.Column().Style(rptGrowBox, s.Gap(0)).Children(func() {
+					pane(0, true, rptWFill, s.MaxHeight(promptH), s.Shrink(0))
+					cardDivider().Style(rptNS)
+					ui.Row().Style(rptGrowBox, s.Align(s.Stretch), s.Gap(0)).Children(func() {
+						pane(1, true, s.Grow(1), s.Basis(0), s.Height(s.Fill))
+						cardVerticalDivider()
+						pane(2, true, s.Grow(1), s.Basis(0), s.Height(s.Fill))
+					})
+				})
+				return
+			}
 			row := ui.Row().Style(rptGrowBox, s.Align(s.Stretch), s.Gap(0))
-			expH := max(float32(96), cmp.Or(row.LayoutBounds().H, row.Bounds().H, max(float32(200), maxH-(g.Section*2+rowH*2+g.Atomic+3)))*0.42)
-			rCol, rA := rptDo(func() { pane(1, true, rptWFill, rptG1) }, rptFn(showE, func() { cardDivider().Style(rptNS); pane(2, true, rptWFill, s.MaxHeight(expH), s.Shrink(1)) })), []s.Attr{s.Grow(58), rptM0, s.Height(s.Fill), s.MinHeight(0), s.Background(c.Surface)}
+			rCol, rA := rptDo(func() { pane(1, true, rptWFill, rptG1) }), []s.Attr{s.Grow(58), rptM0, s.Height(s.Fill), s.MinHeight(0), s.Background(c.Surface)}
 			row.Children(rptDo(func() { pane(0, true, s.Grow(42), s.Height(s.Fill)); cardVerticalDivider() }, func() { ui.Column().Style(rA...).Children(rCol) }))
 			return
 		}
@@ -452,7 +404,7 @@ func (v *viewState) detailCaseDrawer(d *core.RunTaskDetail) {
 		} else {
 			c := cases[idx]
 			v.casesTable.selectedKey, q = c.CaseId, c.QualityState
-			item = caseDetailItem{Key: rptFmt("detail-%s-%s", d.Task.TaskId, c.CaseId), CaseID: c.CaseId, Category: pick(emptyText(c.Category) != "", categoryLabelFor(emptyText(c.Category)), ""), StateLabel: stateLabel(c.State), StateKind: caseStateKind(c.State), QualityText: caseQualityFor(c), DurationText: pick(c.DurationMs != nil, formatDurationMs(c.DurationMs), ""), ErrorCategory: emptyText(c.ErrorCategory), Prompt: emptyText(c.Prompt), Response: emptyText(c.Response), ExpectedAnswer: emptyText(c.ReferenceAnswer), IsLiveStreaming: d.Task.State != "" && !terminal(d.Task.State) && (c.State == "running" || c.State == "starting")}
+			item = caseDetailItem{Key: rptFmt("detail-%s-%s", d.Task.TaskId, c.CaseId), CaseID: c.CaseId, Category: pick(emptyText(c.Category) != "", categoryLabelFor(emptyText(c.Category)), ""), StateLabel: stateLabel(c.State), StateKind: caseStateKind(c.State), QualityText: caseQualityFor(c), DurationText: pick(c.DurationMs != nil, formatDurationMs(c.DurationMs), pick(c.ElapsedMs != nil, formatCompactDurationMS(rptPtr(c.ElapsedMs)), "")), ErrorCategory: localizeCaseErrorCategory(emptyText(c.ErrorCategory)), Prompt: emptyText(c.Prompt), Response: emptyText(c.Response), ExpectedAnswer: emptyText(c.ReferenceAnswer), RuleChecks: c.RuleChecks, IsLiveStreaming: d.Task.State != "" && !terminal(d.Task.State) && (c.State == "running" || c.State == "starting")}
 		}
 	}
 	rptShowCase(v, "detail-case-drawer", open, item, q, idx, len(cases), func(n int) {
@@ -465,7 +417,7 @@ func (v *viewState) reportCaseDrawer(rep *reportViewState, run core.ReportRun) {
 		idx = rep.detailCaseIndex
 		req := run.Requests[idx]
 		rep.requests.selectedKey, q = idx, req.Quality
-		item = caseDetailItem{Key: rptFmt("report-%s-%d-%s", run.Source.RunID, idx, req.CaseID), CaseID: reportText(req.CaseID), Category: reportText(categoryLabelFor(req.CategoryLabel)), StateLabel: reportText(stateLabel(req.State)), StateKind: caseStateKind(req.State), QualityText: reportQualityFor(req.Quality), DurationText: pick(req.LatencyMS != nil, reportScaled(req.LatencyMS, 1000, "s"), ""), Prompt: emptyText(req.Prompt), Response: emptyText(req.Response), ExpectedAnswer: emptyText(req.ReferenceAnswer), IsReport: true}
+		item = caseDetailItem{Key: rptFmt("report-%s-%d-%s", run.Source.RunID, idx, req.CaseID), CaseID: reportText(req.CaseID), Category: reportText(categoryLabelFor(req.CategoryLabel)), StateLabel: reportText(stateLabel(req.State)), StateKind: caseStateKind(req.State), QualityText: reportQualityFor(req.Quality), DurationText: pick(req.LatencyMS != nil, reportScaled(req.LatencyMS, 1000, "s"), ""), Prompt: emptyText(req.Prompt), Response: emptyText(req.Response), ExpectedAnswer: emptyText(req.ReferenceAnswer), RuleChecks: v.ruleChecksForRequest(rep, run, req), IsReport: true}
 	}
 	rptShowCase(v, "report-case-drawer", open, item, q, idx, len(run.Requests), func(n int) {
 		rep.detailCaseIndex, rep.requests.selectedKey, rep.requestsPage = n, n, n/reportRequestPageSize

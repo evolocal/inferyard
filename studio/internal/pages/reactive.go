@@ -368,40 +368,40 @@ func watchChanges[T comparable](compute func() T, onChange func(next, prev T)) {
 }
 func bindSignal[T comparable](ptr *T, notifyOnChange bool, onChange ...func(T)) *ui.Signal[T] {
 	if ptr == nil {
-		var zero T
-		return ui.NewSignal(zero)
+		return ui.NewSignal(*new(T))
 	}
 	hub := activeWindowHub()
 	if hub == nil {
 		return ui.NewSignal(*ptr)
 	}
 	var state *boundSignalState[T]
+	syncGo := func(st *boundSignalState[T]) bool {
+		if goVal := *ptr; goVal != st.lastSynced {
+			st.lastSynced, st.goPushed = goVal, st.sig.Peek() != goVal
+			emitIf(st.goPushed, func() { st.goPushedV = goVal; st.sig.Set(goVal) })
+			return true
+		}
+		return false
+	}
 	entry, ok := hub.entries[ptr]
 	if ok {
 		entry.refs++
 		state = entry.sig.(*boundSignalState[T])
+		syncGo(state)
 	} else {
 		state = &boundSignalState[T]{sig: ui.NewSignal(*ptr), lastSynced: *ptr}
 		entry = &boundSignalEntry{sig: state, refs: 1, sync: func() {
-			if goVal := *ptr; goVal != state.lastSynced {
-				state.lastSynced = goVal
-				if state.sig.Peek() != goVal {
-					state.goPushed, state.goPushedV = true, goVal
-					state.sig.Set(goVal)
-				} else {
-					state.goPushed = false
-				}
-				return
-			}
-			if sigVal := state.sig.Peek(); sigVal != state.lastSynced {
-				*ptr, state.lastSynced, state.goPushed = sigVal, sigVal, false
-				for _, l := range slices.Clone(state.listeners) {
-					emitIf(l != nil, func() {
-						l.firedForSync, l.syncedVal = true, sigVal
-						for _, fn := range l.onChange {
-							emitIf(fn != nil, func() { fn(sigVal) })
-						}
-					})
+			if !syncGo(state) {
+				if sigVal := state.sig.Peek(); sigVal != state.lastSynced {
+					*ptr, state.lastSynced, state.goPushed = sigVal, sigVal, false
+					for _, l := range slices.Clone(state.listeners) {
+						emitIf(l != nil, func() {
+							l.firedForSync, l.syncedVal = true, sigVal
+							for _, fn := range l.onChange {
+								emitIf(fn != nil, func() { fn(sigVal) })
+							}
+						})
+					}
 				}
 			}
 		}}
@@ -768,7 +768,7 @@ func renderJumpToLatestPill(key string, onClick func()) {
 	t, jumpLabel := design.TokensOf(), tr("chat.action.scroll_bottom")
 	ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(10), style.Justify(style.Center)).PassThrough(true).Children(func() {
 		btn := design.ApplyShadow(ui.ButtonBase().Key(key).Style(style.MinHeight(28), style.Padding(0, t.Space.Inset.ControlX, 0, t.Space.Inset.ControlCompact), centerXY,
-			style.Radius(t.Radius.Full), style.Background(t.Color.Elevated), border1(t.Color.BorderDefault), style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong))).Label(jumpLabel), t.Elevation.XS)
+			style.Radius(t.Radius.Control), style.Background(t.Color.Elevated), border1(t.Color.BorderDefault), style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong))).Label(jumpLabel), t.Elevation.XS)
 		emitIf(onClick != nil, func() { btn.OnClick(onClick) })
 		btn.Children(func() {
 			hCenter(t.Space.Rel.Atomic, func() {

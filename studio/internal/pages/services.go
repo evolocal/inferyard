@@ -161,42 +161,17 @@ func (s *viewState) servicesView() {
 	emitIf(s.servicesTab < servicesTabServices || s.servicesTab > servicesTabClients, func() { s.servicesTab = servicesTabServices })
 	t := design.TokensOf()
 	vStack(t.Space.Rel.Section, func() {
-		s.pageUnderlineTabsWithChange(&s.servicesTab, func(next int) {
-			if next == servicesTabClients {
-				s.refreshVisibleClientsStatus()
-			} else {
-				s.clients.detailOpen = false
-			}
-		}, tr("services.tab.services"), s.clientsTabLabel())
+		centeredCanvas(layoutMaxWorkbench, func() {
+			s.pageUnderlineTabsWithChange(&s.servicesTab, func(next int) {
+				if next == servicesTabClients {
+					s.refreshVisibleClientsStatus()
+				} else {
+					s.clients.detailOpen = false
+				}
+			}, tr("services.tab.services"), s.clientsTabLabel())
+		})
 		design.TabPanel("services", s.servicesTab, t.Space.Rel.Section, pick(s.servicesTab == servicesTabClients, s.clientsPageView, s.servicesOverviewTabView))
 	}).Key("services-tabs")
-}
-func (s *viewState) servicesOverviewTabView() {
-	g, rt := design.TokensOf().Space.Rel, s.activeRuntimeSlice()
-	collapseReveal("services-remote-offline-"+rt.NodeID, rt.IsRemote && !rt.Online, 0, func() { s.libraryRemoteOfflineStrip(s.runtimeNodeSnapshot(rt)) })
-	act, prep, rem := s.activeManagedServices(), s.pendingStandalonePreparations(), s.remoteView()
-	orph, fail := !rem && (slices.ContainsFunc(s.effectiveManagedServices(), func(st svcES) bool { return st.State == "orphaned" }) || s.engineState.State == "orphaned"), !rem && s.engineState.State == "failed"
-	dot := pick(len(act) > 0, svcSS, pick(len(prep) > 0, svcSA, pick(orph, svcSW, pick(fail, svcSD, svcSN))))
-	sub := pick(len(act) > 0, trf("services.kpi.instances_count", "count", len(act)), pick(len(prep) > 0, tr("sidebar.status.service_starting"), pick(orph, tr("services.page.summary_orphaned"), pick(fail, tr("services.page.summary_failed"), tr("services.kpi.idle_sub")))))
-	uI, aI := kpiStripItem{Icon: remixicon.Activity, Label: tr("services.kpi.memory_used"), Value: "—"}, kpiStripItem{Icon: remixicon.Cpu, Label: tr("services.kpi.memory_available"), Value: "—"}
-	if mem := s.currentMemorySummary(); mem.Known {
-		uI, aI = knownMemoryKPIItems(mem)
-	} else if snap, err := parseDeviceSnapshot(s.activeDevice().Snapshot); snap != nil && err == nil {
-		hw, miss := snap.object("hardware"), tr("common.unknown")
-		db := func(k string) string { v := deviceBytesFor(hw[k]); return pick(v == miss, "", v) }
-		av, tot := db("memory_available_bytes"), db("memory_total_bytes")
-		aI.Value, aI.Sub = cmp.Or(av, "—"), pick(tot != "", trf("services.page.summary_memory", "available", cmp.Or(av, miss), "total", tot), "")
-	}
-	kpiStrip([]kpiStripItem{{Icon: remixicon.Server, Label: tr("services.kpi.active"), Value: svcFmt("%d", len(act)), Sub: sub, DotKind: dot, ShowDot: true}, uI, aI})
-	s.renderExitedServiceCard()
-	rl, dis, rfA := tr("engine.discovery.refresh"), s.discovering || s.busy, s.act(s.refreshDiscovery)
-	rf := func() { refreshIconButton(rl, s.discovering).Disabled(dis).OnClick(rfA) }
-	sec := func(gap float32, tk string, trl, body func()) {
-		hd := func() { heading(tr(tk), 3).Style(svcGrow0) }
-		svcV(gap, func() { svcH(g.Tight, hd, trl) }, body)
-	}
-	sec(g.Group, "services.section.managed", nil, s.managedServiceSection)
-	callIf(!rt.IsRemote, func() { sec(g.Tight, "services.section.discovered", rf, s.discoveredServicesSection) })
 }
 func (s *viewState) managedServiceSection() {
 	g, rt, preps := design.TokensOf().Space.Rel, s.activeRuntimeSlice(), s.pendingStandalonePreparations()
@@ -236,7 +211,7 @@ func (s *viewState) renderServiceEndpointCopyChip(st core.EngineState, innerR fl
 		t := design.TokensOf()
 		c, in, m, short := t.Color, t.Space.Inset, sy.Font("monospace"), strings.TrimPrefix(strings.TrimPrefix(url, "http://"), "https://")
 		pill := pick(st.LANAccess, trf("services.card.lan_listen", "addr", short), short)
-		chip := applyHoverPressBg(ui.Row().Key("svc-endpoint-pill-"+serviceKey(st)).Style(svcHCBorder([]sy.Attr{sy.AlignSelf(sy.Center), sy.Align(sy.Center), svcMin0, svcMax100, sy.MinHeight(t.Control.XS), sy.Gap(t.Space.Rel.Atomic), sy.Padding(in.ControlY, in.MicroX), sy.Radius(min(innerR, t.Radius.SM)), collapseTransition()}, c.BorderDefault)...).Role(ui.RoleButton).Focusable().Label(tr("services.card.copy_endpoint")+" · "+pill).OnClick(func() { s.copyServiceEndpoint(st) }), sy.Transparent, c.SurfaceHover, c.SurfacePressed, false)
+		chip := applyHoverPressBg(ui.Row().Key("svc-endpoint-pill-"+serviceKey(st)).Style(svcHCBorder([]sy.Attr{sy.AlignSelf(sy.Center), sy.Align(sy.Center), svcMin0, svcMax100, sy.MinHeight(t.Control.XS), sy.Gap(t.Space.Rel.Atomic), sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(min(innerR, t.Radius.Control)), collapseTransition()}, c.BorderSubtle)...).Role(ui.RoleButton).Focusable().Label(tr("services.card.copy_endpoint")+" · "+pill).OnClick(func() { s.copyServiceEndpoint(st) }), pick(ui.Current().Theme().Dark, c.Sunken, c.Canvas), c.SurfaceHover, c.SurfacePressed, false)
 		design.Tooltip(chip, tr("services.card.copy_endpoint")+"\n"+url)
 		chip.Children(svcDo(func() { svcTxt(pill, t.Type.Caption, c.FgSecondary, m, svcTNum, svcOneLine).TruncateMiddle() }, func() { decorIcon(remixicon.Copy, 12, c.FgTertiary) }))
 	})
@@ -297,9 +272,13 @@ func (s *viewState) renderRunningServiceCard(st core.EngineState, idx int, multi
 				svcIf(r >= 0, func() { miniProgressBar(r, pick(r >= 0.85, c.Warning.Solid, c.Accent), 180) }, func() { svcBox("", nil, svcWFill, sy.MaxWidth(180), sy.Height(4)) })
 			}
 			rtm := svcDo(func() { truncText(pCtx, ty.Section, 600, c.FgPrimary, true) }, func() { truncText(src, ty.Caption, 400, c.FgSecondary, true) })
-			well.Style(sy.Columns(sy.Repeat(cols, sy.Fr(1))), sy.Gap(g.Section)).Children(svcDo(func() { col("services.card.metric.speed", spd) }, func() { col("services.card.metric.memory", mem) }, func() { col("services.card.metric.runtime", rtm) }))
+			_, memMeasured, _ := core.ServiceMemoryUsage(st)
+			well.Style(sy.Columns(sy.Repeat(cols, sy.Fr(1))), sy.Gap(g.Section)).Children(svcDo(func() { col("services.card.metric.speed", spd) }, func() { col(pick(memMeasured, "services.card.metric.memory_live", "services.card.metric.memory"), mem) }, func() { col("services.card.metric.runtime", rtm) }))
 			svcRev("svc-progress-"+sk, st.State == "starting" || st.State == "stopping", func() { progressBar(-1, tr("engine.status.transitioning")) })
 			svcCol("svc-footer-"+sk, g.Group, func() { s.renderServiceCardActionsAndTunnel(st, mn, et, innerR, multi) }, siblingPositionTransition())
+			callIf(canonicalPageID(s.selected) == "services" && !rt.IsRemote && st.State == "running" && s.isPrimaryDockService(rt, st, idx), func() {
+				s.renderRunningServiceClientsDock(innerR)
+			})
 		})
 	}).Key("managed-service-card-" + sk).Style(sy.Radius(outerR))
 	callIf(act, func() { design.ApplyBorderOverlay(cb, 1.5, c.BorderStrong, outerR) })
@@ -408,7 +387,7 @@ func (s *viewState) activeLocalServicesMemoryForPool(hw uiHardwareMemoryInfo, ex
 		if (st.State != "starting" && st.State != "running") || (hw.Known && !hw.Unified && (st.GPULayers != nil && *st.GPULayers == 0) != hw.UsingHostPool) {
 			continue
 		}
-		u := cmp.Or(st.EstimatedMemoryGB, derefOr(st.RuntimeMemoryGB))
+		u, _, _ := core.ServiceMemoryUsage(st)
 		if m, ok := s.findModelAsset(cmp.Or(trim(st.ModelName), displayName(st.Model))); u <= 0 && ok {
 			_, _, u, _ = core.EstimateModelAssetMemory(m, st.Family, st.ContextSize, 1.0)
 		}

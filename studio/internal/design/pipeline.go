@@ -73,7 +73,7 @@ func PipelineCard(spec PipelineCardOptions) {
 					} else {
 						scale := StateScale(spec.StepKind)
 						hc := ui.Untrack(c.Preferences).HighContrast
-						ui.Box().Style(s.NoShrink(true), s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), s.Radius(t.Radius.Full), s.Background(pick(hc, t.Color.Surface, scale.SubtleBg)), s.BorderWidth(1), s.BorderColor(pick(hc, scale.Border, s.Transparent))).Label(spec.StepCount).Children(func() {
+						ui.Box().Style(s.NoShrink(true), s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), s.Radius(t.Radius.SM), s.Background(pick(hc, t.Color.Surface, scale.SubtleBg)), s.BorderWidth(1), s.BorderColor(pick(hc, scale.Border, scale.Border.Alpha(.65)))).Label(spec.StepCount).Children(func() {
 							ui.Text(spec.StepCount).Style(s.FontSize(ui.Untrack(c.Theme).Rem(.86)), s.FontFeatures("tnum"), s.TextColor(scale.Fg), s.SingleLine(true))
 						})
 					}

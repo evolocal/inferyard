@@ -125,19 +125,6 @@ func (s *viewState) defaultServiceEngineForModel(mn string) string {
 	}
 	return orDefault(orderEnginesWithinTracks(s.activeRegistry().Engines), func(e svcEA) bool { return s.engine != "" && e.Name == s.engine }).Name
 }
-func (s *viewState) openServiceParamsDrawerForNew() {
-	callIf(!s.remoteView(), s.verifyTaskEngines)
-	s.refreshDrawerMemorySnapshot()
-	if m, eng, ok := s.latestCompletedLaunchableModel(); ok {
-		s.serviceParams = serviceParamsDrawerState{open: true, mode: serviceParamsModeNew, engine: eng.Name, model: m.Name}
-		s.applyPresetForSelection(m.Name, eng.Name)
-		return
-	}
-	eng := s.svcDefEngChoice(s.svcEngOpts())
-	model := orDefault(pick(eng != "", s.svcCompatModels(eng), keepWhere(s.activeRegistry().Models, func(m svcMA) bool { return m.Available })), func(m svcMA) bool { return m.Name == s.model }).Name
-	s.serviceParams = serviceParamsDrawerState{open: true, mode: serviceParamsModeNew, engine: cmp.Or(eng, s.defaultServiceEngineForModel(model)), model: model}
-	s.applyPresetForSelection(model, s.serviceParams.engine)
-}
 func (s *viewState) openServiceParamsDrawerForPreset(p core.ServicePreset) {
 	s.refreshDrawerMemorySnapshot()
 	s.serviceParams = serviceParamsDrawerState{open: true, mode: serviceParamsModePreset, model: p.Model, engine: p.Engine, presetChoice: p.PresetName, lastLookupKey: p.Engine + "\x00" + p.Model}
@@ -234,13 +221,22 @@ func svcTuningOpts(st *serviceParamsDrawerState, spec, def string) []selectOpt {
 }
 func (s *viewState) serviceParamsDrawer() {
 	st, ma, req, hm, valid, canStart := &s.serviceParams, svcMA{}, core.StandaloneStartRequest{}, false, false, false
+	var assess core.DualLayerMemoryAssessment
+	var rescueFam string
+	needsRescue := false
+	portSig, customCtxSig, gpuSig, thrSig, extraSig := bindSignal(&st.portText, false), bindSignal(&st.customContext, false), bindSignal(&st.gpuLayersText, false), bindSignal(&st.threadsText, false), bindSignal(&st.extraArgsText, false)
+	liveErr := func() string { return s.serviceParamsLiveValidationError(ma, hm, portSig, customCtxSig, gpuSig, thrSig, extraSig) }
 	runK := pick(st.mode == serviceParamsModeRunning, "services.params.action.save_restart", "common.action.start_service")
 	sub := func(goRun bool) func() {
 		return s.act(func() {
 			r, err := s.parseServiceParamsRequest(ma, hm)
+			if err != "" {
+				st.saveError = err
+				return
+			}
 			id := pick(st.mode == serviceParamsModeRunning, st.serviceID, "")
-			callIf(err == "" && goRun, func() { st.saveError = ""; s.launchOrRestartService(r, id) })
-			callIf(err == "" && !goRun, func() { st.open = !s.saveServicePresetWithName(r, st.presetChoice) })
+			callIf(goRun, func() { st.saveError = ""; s.launchOrRestartService(r, id) })
+			callIf(!goRun, func() { st.open = !s.saveServicePresetWithName(r, st.presetChoice) })
 		})
 	}
 	hdrT := func() {
@@ -248,7 +244,9 @@ func (s *viewState) serviceParamsDrawer() {
 		svcIconBtn(fn != nil, cardGhostIconButton, remixicon.RefreshCw, "services.params.memory.refresh", false, s.act(fn))
 		svcIconBtn(true, cardGhostIconButton, remixicon.Copy, "services.params.cmd_copy", false, func() { s.copyUsageText(s.buildServiceParamsCommandPreview(ma, hm, req)) })
 	}
-	ftr := svcDo(func() { svcLblBtn(true, ghostButton, "common.cancel", false, s.act(func() { st.open = false })) }, func() { svcLblBtn(true, outlineButton, "services.params.action.save_only", !valid, sub(false)) }, func() { svcLblBtn(true, primaryButton, runK, !canStart, sub(true)) })
+	ftr := func() {
+		s.renderServiceParamsFooter(ma, hm, req, rescueFam, assess, needsRescue, valid, canStart, runK, liveErr, sub)
+	}
 	dOpt := drawerOptions{Title: tr(pick(st.mode == serviceParamsModePreset, "services.params.title.preset", pick(st.mode == serviceParamsModeRunning, "services.params.title.running", "common.action.start_model_service"))), Width: currentTheme().Space(142), ScrollKey: "service-params-scroll", HeaderTools: hdrT, Footer: ftr}
 	drawer(&st.open, dOpt, func(_ ui.Element) {
 		t, eOpts, valErr := design.TokensOf(), s.svcEngOpts(), ""
@@ -297,11 +295,7 @@ func (s *viewState) serviceParamsDrawer() {
 							warn("service-params-no-compat-models", trf("services.params.no_compat_models", "format", fh), "downloads.action.download_compatible_models", remixicon.Download, func() { s.browseModelsForEngine(st.engine, s.modelsReturnToServiceDrawer()) })
 							return
 						}
-						mOpts := mapTo(ms, func(m svcMA) selectOpt { return svcOpt(m.Name, modelLabel(m)) })
-						setIf(&st.model, !hasSelectOption(mOpts, st.model), orDefault(ms, func(m svcMA) bool { return m.Name == s.model }).Name)
-						m, ok := s.findModelAsset(st.model)
-						ps := appendNonEmpty([]string{pick(len(mOpts) == 1, tr("services.params.compat_models_one"), trf("services.params.compat_models_many", "count", strconv.Itoa(len(mOpts))))}, pick(ok && derefOr(m.EffectiveMemoryBytes()) > 0, strconv.FormatFloat(float64(derefOr(m.EffectiveMemoryBytes()))/uiBytesPerGiB, 'f', 1, 64)+" GiB", ""), pick(ok && derefOr(m.ContextLength) > 0, l10n.TRf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(m.ContextLength))), ""))
-						s.modelSelectField("service-params-model-select", tr("common.model"), joinParts(ps), &st.model, mOpts)
+						s.renderServiceParamsModelPickerField(ms)
 					}, sizeHeightTransition())
 				}
 				ma, hm = s.findModelAsset(st.model)
@@ -343,7 +337,7 @@ func (s *viewState) serviceParamsDrawer() {
 				bindSignal(&st.contextPreset, true, func(string) { st.tier = serviceParamsTierCustom })
 				tLbl, pLbl, pDesc, cLbl, ctxL, lanL, lanD, lanW := tr("services.params.tier.label"), tr("services.params.port_label"), tr("services.params.port_desc"), tr("common.context_length"), tr("models.serve.drawer.context_custom_label"), tr("services.params.lan_label"), tr("services.params.lan_desc"), tr("services.params.lan_warning")
 				tOpts, pOpt, ch, cOpts, tk, stS := svcTuningOpts(st, serviceParamsTierBalanced+"=@services.params.tier.balanced|"+serviceParamsTierMemory+"=@services.params.tier.memory|"+serviceParamsTierThroughput+"=@services.params.tier.throughput", ""), design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")}, pick(hm && derefOr(ma.ContextLength) > 0, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(ma.ContextLength))), ""), standaloneContextOptions(ma), "service-params-tier", sy.AlignSelf(sy.Start)
-				t1, tS, pBox := func() { secondaryCaption(tLbl).Style(sy.FontWeight(500), svcNoShr, svc1L) }, func() { segmentedControlNoClamp(tk, tLbl, &st.tier, tOpts).Style(stS) }, func() { studioTextBox(&st.portText, pOpt).Style(svcTNum) }
+				t1, tS, pBox := func() { bodyTxt(tLbl, c.FgPrimary, sy.FontWeight(600), svcNoShr, svc1L) }, func() { segmentedControlNoClamp(tk, tLbl, &st.tier, tOpts).Style(stS) }, func() { studioTextBox(&st.portText, pOpt).Style(svcTNum) }
 				optBtn := func() {
 					emitIf(hm && st.engine != "" && engineSupportsOptimization(fam, s.remoteView()), func() {
 						ui.Spacer()
@@ -354,7 +348,7 @@ func (s *viewState) serviceParamsDrawer() {
 					})
 				}
 				svcV(g.Atomic, func() { ui.Row().Style(svcWFill, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(svcDo(t1, optBtn)) }, tS)
-				twoCol(svcDo(func() { selectFieldStableHint(cLbl, ch, &st.contextPreset, cOpts) }, func() { ui.Field(pLbl, pBox).Description(pDesc) }))
+				twoCol(svcDo(func() { selectFieldStableHint(cLbl, ch, &st.contextPreset, cOpts) }, func() { renderServiceParamsPortField(pLbl, pDesc, pBox, portSig) }))
 				svcRev("service-params-custom-ctx", st.contextPreset == standaloneCustomContext, func() { ui.Field(ctxL, func() { studioTextBox(&st.customContext).Style(svcTNum) }) })
 				svcV(g.Atomic, func() { labeledCheckboxRow(lanL, lanD, &st.lanAccess) }, func() { compactNoticeReveal("service-params-lan-warn", st.lanAccess, g.Atomic, svcSW, lanW) })
 			})
@@ -373,10 +367,11 @@ func (s *viewState) serviceParamsDrawer() {
 				{"splash", "services.params.splash_language_only_label", "services.params.splash_language_only_desc", "--language-only", "", nil, &st.splashLanguageOnly},
 			}
 			ux, _ := splitExtraArgs(st.extraArgsText)
-			b, wGB, kvGB := s.estimateLocalMemoryBudgetWithFactor(st.model, st.engine, defaultServiceContextSize(req.ContextSize), req.GPULayers, core.ExtraArgsKVFactor(fam, svcRunParams(st, ux).ComposeExtraArgs(fam)))
-			b.Known = b.Known && hm
-			famCaps, _ := engine.CapabilitiesOf(fam)
-			s.serviceMemoryBudgetBarWithOptions(b, serviceMemoryBarOptions{wGB, kvGB, famCaps.SupportsMemoryBarKV, engineSupportsContextTuning(fam) && wGB <= b.RemainingGB+1e-6, nil})
+			var b core.ServiceMemoryBudget
+			var wGB, kvGB float64
+			b, wGB, kvGB, assess, needsRescue = s.evaluateServiceParamsMemory(ma, hm, req, fam, ux)
+			rescueFam = fam
+			s.renderServiceParamsMemoryCard(hm, b, wGB, kvGB, assess)
 			hasStrataTune := st.strataTuning != nil && !st.strataTuning.IsEmpty()
 			collapseReveal("service-strata-tuning", hasStrataTune, g.Group, func() {
 				svcCol("service-strata-tuning-card", g.Tight, func() {
@@ -442,7 +437,7 @@ func (s *viewState) serviceParamsDrawer() {
 				compactNoticeReveal("service-params-save-err", st.saveError != "", g.Atomic, svcSD, st.saveError)
 				ea, he := s.findEngineAsset(st.engine)
 				valid = valErr == "" && hm && (!he || s.compatibleStandaloneEngine(ma, ea)) && st.model != "" && st.engine != "" && hasSelectOption(eOpts, st.engine)
-				canStart = valid && (!b.Known || b.Enough) && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
+				canStart = valid && (!b.Known || b.Enough) && (!assess.Live.Known || assess.Live.RunnableNow) && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
 			})
 		})
 	})

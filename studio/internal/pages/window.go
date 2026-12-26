@@ -719,7 +719,7 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 		initW = sidebar.DefaultLeftWidth
 	}
 	return sidebar.ShellOptions{
-		Title: title, Width: 1120, Height: 800, MinWidth: 360, MinHeight: 600,
+		Title: title, Width: 1400, Height: 880, MinWidth: 360, MinHeight: 600,
 		StateKey:      "inferyard-studio-main",
 		LeftCollapsed: s.initSidebarCollapsed,
 		LeftWidth:     initW, LeftMinWidth: sidebar.DefaultLeftMinWidth, LeftMaxWidth: sidebar.DefaultLeftMaxWidth, LeftToggleTrailing: true,
@@ -1024,12 +1024,8 @@ func (s *viewState) activeBackAction() (string, func()) {
 		if s.detailID != "" {
 			return tr("detail.back_dashboard"), func() { s.detailID, s.detailCaseID = "", "" }
 		}
-		if !s.benchFlowOpen && s.openedSweepID() != "" {
-			key := "benchmarks.action.back_list"
-			emitIf(s.sweepResult != nil && s.sweepResult.returnToReports, func() {
-				key = pick(s.sweepResult.returnReportRef != "", "reports.detail.back_to_report", pick(s.sweepResult.returnReportsTab == reportsTabSweeps, "reports.sweeps.back", "reports.detail.back"))
-			})
-			return tr(key), func() { s.closeSweep() }
+		if s.benchmarksOwnsOpenedSweep() {
+			return s.openedSweepBackAction("benchmarks.action.back_list")
 		}
 		if (!s.remoteView() && s.environmentMissing()) || s.newTaskPending {
 			return "", nil
@@ -1045,7 +1041,7 @@ func (s *viewState) activeBackAction() (string, func()) {
 		}
 	case "optimize":
 		if s.openedSweepID() != "" {
-			return tr("reports.sweeps.back"), func() { s.closeSweep() }
+			return s.openedSweepBackAction("reports.sweeps.back")
 		}
 	case "reports":
 		if s.nodes.compareOpen {
@@ -1064,7 +1060,7 @@ func (s *viewState) activeBackAction() (string, func()) {
 		}
 		if s.openedReport != nil {
 			if returnSweep := s.reportReturnSweepID; returnSweep != "" {
-				return tr("sweep.action.back_result"), func() { s.reportReturnSweepID = ""; s.closeOpenedReport(); s.openSweep(returnSweep) }
+				return tr("sweep.action.back_result"), func() { s.reportReturnSweepID = ""; s.closeOpenedReport(); s.openSweepInOptimize(returnSweep) }
 			}
 			return tr("reports.detail.back"), func() { s.closeOpenedReport(); s.reportsTab = reportsTabList }
 		}

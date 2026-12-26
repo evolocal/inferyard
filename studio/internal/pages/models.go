@@ -42,7 +42,7 @@ var (
 	standaloneContextPresets                                                                                   = []int64{4096, 8192, 16384, 32768, 65536, 131072}
 	downloadStateKinds                                                                                         = map[string]design.StateKind{"done": mdlSS, "cancelling": mdlSW, "failed": mdlSD, "downloading": mdlSA}
 	modelBrandCanon                                                                                            = map[string]string{"qwen": "Qwen", "qwen2": "Qwen2", "qwen2.5": "Qwen2.5", "qwen3": "Qwen3", "llama": "Llama", "llama3": "Llama 3", "bonsai": "Bonsai", "ternary-bonsai": "Ternary-Bonsai", "smollm2": "SmolLM2", "deepseek": "DeepSeek", "deepseek2": "DeepSeek2", "gemma": "Gemma", "gemma2": "Gemma 2", "gemma3": "Gemma 3", "mistral": "Mistral", "phi": "Phi", "phi3": "Phi-3", "phi4": "Phi-4", "lfm2": "LFM2"}
-	mdlQuantTags                                                                                               = []string{"PTQ1_0", "PQ2_0", "IQ2_XXS", "IQ3_XXS", "IQ4_XS", "Q2_K", "Q3_K_XL", "Q3_K_M", "Q4_K_M", "Q4_K_S", "Q4_0", "Q5_K_M", "Q5_K_S", "Q6_K", "Q8_0", "FP16", "BF16", "4BIT", "4-BIT", "8BIT", "8-BIT"}
+	mdlQuantTags                                                                                               = []string{"PTQ1_0", "PQ2_0", "AD-6BIT", "AD-4BIT", "AD-3BIT", "AD-2BIT", "IQ2_XXS", "IQ3_XXS", "IQ4_XS", "IQ4_NL", "Q2_K", "Q3_K_XL", "Q3_K_M", "Q4_K_XL", "Q4_K_M", "Q4_K_S", "Q4_0", "Q5_K_XL", "Q5_K_M", "Q5_K_S", "Q6_K", "Q8_K_XL", "Q8_0", "MXFP4", "FP16", "BF16", "FP8", "8BIT", "8-BIT", "6BIT", "6-BIT", "4BIT", "4-BIT", "3BIT", "3-BIT", "2BIT", "2-BIT"}
 	mdlActStates                                                                                               = map[string]bool{"preparing": true, "starting": true, "running": true, "stopping": true}
 	mdlFill, mdlFullW, mdlNoShr, mdlOneLn, mdlMin0, mdlGrow1, mdlSelfC, mdlTnum, mdlSpBet, mdlWrap, mdlJustEnd = sy.Width(sy.Fill), sy.MaxWidth(sy.Percent(100)), sy.NoShrink(true), sy.SingleLine(true), sy.MinWidth(0), sy.Grow(1), sy.AlignSelf(sy.Center), sy.FontFeatures("tnum"), sy.Justify(sy.SpaceBetween), sy.Wrap(true), sy.Justify(sy.End)
 	mdlFill0, mdlGrow0, mdlOneLine, mdlCtrAll, mdlFmt, mdlTR, mdlTRf                                           = sy.Of(mdlFill, mdlMin0), sy.Of(mdlGrow1, mdlMin0), sy.Of(mdlMin0, mdlOneLn), sy.Of(sy.Align(sy.Center), sy.Justify(sy.Center)), fmt.Sprintf, l10n.TR, l10n.TRf
@@ -81,6 +81,8 @@ type (
 		enginePicks                                                                       map[modelEngineKey]string
 		compareKey                                                                        modelEngineKey
 		compareOpen                                                                       bool
+		linkLocalDirOpen                                                                  bool
+		linkLocalDirDraft                                                                 string
 		suggestedDirsGen                                                                  int
 		installedQuery, installedEngineFilter, installedEngineName, installedSourceFilter string
 		catalogQuery                                                                      string
@@ -783,49 +785,6 @@ func (s *viewState) installedModelHomepagesFor(isRem bool, node core.NodeSnapsho
 	mdlWhen(matched != nil, func() { mdlEach(modelCatalogHomepages(*matched, pref), addL) })
 	return
 }
-func inferModelQuantBadge(name string) string {
-	tag, ok := mdlFind(mdlQuantTags, func(t string) bool { return strings.Contains(strings.ToUpper(name), t) })
-	return pick(!ok, "", pick(tag == "4BIT", "4-bit", pick(tag == "8BIT", "8-bit", tag)))
-}
-func modelCardGridColumns(n int) int {
-	return pick(n <= 0 || isCompactContent(0), 1, contentColumns(360, 3))
-}
-func modelCardShellLabeled(key, ariaLabel string, sel bool, body func()) ui.Element {
-	dk, t := ui.Current().Theme().Dark, design.TokensOf()
-	c := t.Color
-	box := ui.Column().Key(key).Style(fillMin0, sy.Gap(t.Space.Rel.Group), sy.Padding(t.Card.PaddingY, t.Card.PaddingX), sy.Radius(t.Radius.Surface), sy.Background(pick(sel && dk, c.Elevated, c.Surface)), styleIf(sel, border1(c.BorderStrong)), styleIf(!sel, border1(c.BorderSubtle), sy.Hover(sy.BorderColor(c.BorderStrong), styleIf(dk, sy.Background(c.Elevated)))))
-	mdlWhen(ariaLabel != "", func() { box.Role(ui.RoleGroup).Label(ariaLabel) })
-	return withCardInnerWidth(box, t.Card.PaddingX, body)
-}
-func modelGridCardShell(key, ariaLabel string, sel bool, body func()) ui.Element {
-	dk, hc, t := ui.Current().Theme().Dark, currentPreferences().HighContrast, design.TokensOf()
-	c, in := t.Color, t.Space.Inset
-	box := ui.Column().Key(key).Group().Style(
-		fillMin0,
-		sy.Gap(t.Space.Rel.Section),
-		sy.Padding(in.Surface),
-		sy.Radius(t.Radius.Surface),
-		sy.Background(pick(sel && dk, c.Elevated, c.Surface)),
-		styleIf(sel, border1(c.BorderStrong)),
-		styleIf(!sel, border1(pick(hc, c.BorderDefault, c.BorderSubtle)), sy.Hover(sy.BorderColor(c.BorderStrong), styleIf(dk, sy.Background(c.Elevated)))),
-	)
-	mdlWhen(ariaLabel != "", func() { box.Role(ui.RoleGroup).Label(ariaLabel) })
-	return withCardInnerWidth(box, in.Surface, body)
-}
-func (s *viewState) modelCardHomepageButtons(title string, links []modelHomepageLink) {
-	mdlWhen(len(links) > 0, func() {
-		t := design.TokensOf()
-		tipRow(t.Space.Rel.Atomic, func() {
-			for _, l := range links {
-				if u, src := l.URL, l.SourceLabel; u != "" {
-					lbl := pick(src != "", trf("models.card.homepage_source_label", "source", src, "name", title), trf("models.card.homepage_label", "name", title))
-					btn := ui.Box().Style(sy.Width(t.Control.SM), sy.Height(t.Control.SM), noShrink, centerXY, sy.Radius(t.Radius.SM)).Key("homepage-" + src + "-" + u).Role(ui.RoleButton).Focusable().Label(lbl)
-					mdlTipVis(mdlHoverBg(btn, sy.Transparent).Children(func() { renderModelSourceLogo(u, src, 15, t.Color.FgSecondary) }).OnClick(s.withNotify(func() { s.openDownloadURL(title, u) })), lbl+"\n"+u)
-				}
-			}
-		}, noShrink, sy.Height(t.Control.SM))
-	})
-}
 func installedModelKey(m mdlModel) string { return m.Name + "|" + m.Path }
 func (s *viewState) installedModelCard(m core.ModelAsset, inv modelEngineInventory, p *pendingAssetDelete) {
 	s.renderInstalledModelCardUnified(false, core.NodeSnapshot{}, inv, m, p)
@@ -864,7 +823,7 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 		mdlFillCol(g.Tight, func() {
 			fillRow(g.Tight, func() {
 				rowOf(g.Tight, func() {
-					modelIconBox(ident.Org, t.Space.Scale.S6, t.Radius.SM)
+					modelIconBox(cmp.Or(resolveRichModelBrandIconHint(ident.Org, formatModelBrandArch(m.Architecture), title), ident.Org), t.Space.Scale.S6, t.Radius.SM)
 					te := mdlTxt(title, ty.Body, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
 					mdlIf(sumTxt != "" && m.Available, func() { design.TooltipVisual(te, title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, title, title, ty.Body, true) })
 					mdlIf(!m.Available, func() { mdlBadge("common.unavailable", mdlSW, badgeDot) }, mdlFn(bs != "", func() {
@@ -876,23 +835,53 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 
 			fl := mdlCond(isRem || m.Format != "", func() string { return core.ModelFormatLabel(m.Format) })
 			srcLbl, roLbl := installedModelSourceParts(isRem, m)
-			specTail := joinParts(nonEmptyStrings(fl, params, quant, archVal, ctxVal, srcLbl, roLbl))
+			specTail := joinParts(nonEmptyStrings(params, archVal, ctxVal, srcLbl, roLbl))
 			hasDerived := ident.Derived != nil && mdlTrim(ident.Derived.ModelName) != ""
-			hasLead := ident.Org != "" || hasDerived
+			var liveTxt string
+			var liveKind design.StateKind
+			if m.Available && !mdlActStates[bs] {
+				engName := ""
+				if len(engines.ready) > 0 {
+					chosenE, _ := s.cardEngine(m, engines)
+					engName = chosenE.Name
+				}
+				assess := s.assessDualLayerMemoryFor(m, engName, defaultServiceContextSize(s.recommendedStandaloneContext(m)), nil, nil, core.ServiceIDFor(m.Name, engName))
+				if assess.Live.Known {
+					liveTxt, liveKind = liveLaunchStatusBadgeSpec(assess.Live.Status)
+				}
+			}
 			fillRow(g.Tight, func() {
 				ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
+					hasPrev := false
+					sep := func() {
+						mdlWhen(hasPrev, func() { mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr) })
+						hasPrev = true
+					}
 					mdlWhen(ident.Org != "", func() {
+						sep()
 						mdlTxt(ident.Org, ty.Caption, 500, c.FgSecondary, mdlNoShr, mdlOneLn)
 					})
 					mdlWhen(hasDerived, func() {
-						mdlWhen(ident.Org != "", func() { mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr) })
+						sep()
 						renderDerivedFromInline(ident.Derived, c.FgSecondary)
 					})
+					mdlWhen(quant != "", func() {
+						sep()
+						mdlTxt(quant, ty.Caption, 500, c.FgSecondary, mdlTnum, mdlNoShr, mdlOneLn)
+					})
+					mdlWhen(fl != "", func() {
+						sep()
+						mdlTxt(fl, ty.Caption, 400, c.FgTertiary, mdlNoShr, mdlOneLn)
+					})
 					mdlWhen(specTail != "", func() {
-						mdlWhen(hasLead, func() { mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr) })
+						sep()
 						spEl := mdlTxt(specTail, ty.Caption, 400, c.FgTertiary, mdlTnum, mdlGrow0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
 						mdlIfTip(spEl, specTail, ty.Caption)
 					})
+				})
+				mdlWhen(liveTxt != "", func() {
+					liveFg := pick(liveKind == design.StateSuccess, c.FgSecondary, design.StateScale(liveKind).Fg)
+					mdlTxt(liveTxt, ty.Caption, 500, liveFg, mdlNoShr, mdlOneLn)
 				})
 			}).Style(sy.MinHeight(captionLineHeight()))
 		})
@@ -1083,32 +1072,6 @@ func (s *viewState) filterInstalledModelsWithEngine(models []core.ModelAsset, qu
 }
 func (s *viewState) filterInstalledModels(models []core.ModelAsset, q string) []core.ModelAsset {
 	return s.filterInstalledModelsWithEngine(models, q, s.modelLibrary.normalizeInstalledEngineFilter(), s.modelLibrary.installedEngineName)
-}
-func renderModelCardGrid(key string, cols int, buildCards func()) {
-	t, slot := design.TokensOf(), mdlFillCol(0, nil).Key(key+"-slot")
-	perW := max(float32(220), (containerWidth(slot, 0)-t.Space.Rel.Group*float32(max(0, cols-1)))/float32(max(1, cols)))
-	slot.Children(func() {
-		gridCols(cols, t.Space.Rel.Group).Key(key).Children(func() { withContainerWidthHint(perW, buildCards) })
-	})
-}
-func modelCardSearchControl(key string, query *string, ph string) ui.Element {
-	t, availW := design.TokensOf(), estimatedContentWidth()
-	in, c, phW := t.Space.Inset, t.Color, cachedMeasureTextWidth(ph, t.Type.Body, 0, false)
-	targetW := max(float32(236), min(float32(340), phW+72))
-	host := ui.Box().Style(sy.Width(targetW), mdlFullW, mdlNoShr).Key(key)
-	hostW := min(containerWidth(host, pick(availW > 0 && availW < targetW, availW, targetW)), pick(availW > 0, availW, float32(1e9)))
-	return host.Children(func() {
-		sig, clrL := bindSignal(query, false), tr("models.search.clear")
-		clrQ, boxS := func() { *query = ""; sig.Set(""); notifyActiveView() }, sy.Of(mdlFill, sy.Padding(in.ControlY, t.Space.Scale.S8, in.ControlY, t.Space.Scale.S9))
-		studioTextBox(query, design.TextBoxOptions{Placeholder: pick(hostW > 0 && phW+70 > hostW, tr("common.select.search_placeholder"), ph), LeadingIcon: remixicon.Search(), OnSubmit: notifyActiveView}).Style(boxS).Label(ph).OnShortcut(0, ui.KeyEscape, func() { mdlWhen(sig.Peek() != "", clrQ) })
-		clrS, xBtn := sy.Of(sy.Position(sy.Absolute), sy.Top(0), sy.Bottom(0), sy.Right(t.Space.Rel.Tight), sy.Justify(sy.Center)), func() {
-			mdlHoverXBtn(key+"-clear", clrL+" · "+ph, clrL, t.Control.XS, 12, c.Sunken, c.FgSecondary, false, clrQ)
-		}
-		ui.Show(func() bool { return mdlTrim(sig.Get()) != "" }, func() { rowOf(0, xBtn, clrS).PassThrough(true) })
-	})
-}
-func modelCardSearchNoMatch(onClear func()) {
-	emptyGuideCard(emptyGuideOptions{Icon: remixicon.FileSearch, Title: tr("models.search.no_match_title"), Description: tr("models.search.no_match_desc"), Surface: emptySunken, Action: func() { mdlWhen(onClear != nil, func() { ghostButton(tr("models.search.clear")).OnClick(onClear) }) }})
 }
 func isEngineDownloadKind(k string) bool              { return core.IsEngineDownloadKind(k) }
 func downloadDisplayName(t core.DownloadTask) string  { return cmp.Or(t.DisplayName, t.OutName) }
@@ -1491,12 +1454,12 @@ func (s *viewState) modelStorageAndRootsView() {
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 	extra := slices.DeleteFunc(slices.Clone(s.registry.ModelRoots), func(d string) bool { return mdlTrim(prim) != "" && sameModelRoot(d, prim) })
 	free, sug := cmp.Or(mdlCond(s.registry.DiskFreeBytes != nil, func() string { return compactAssetBytes(*s.registry.DiskFreeBytes) }), "—"), s.suggestedDirsForView()
-	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(t.Control.XS), sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.Full), sy.Background(c.Sunken)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
+	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(t.Control.XS), sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Control), sy.Background(pick(ui.Current().Theme().Dark, c.Sunken, c.Canvas)), border1(c.BorderSubtle)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
 	sumT, szH := mdlTRf("models.storage.summary", "used", compactAssetBytes(s.registry.TotalModelBytes), "free", free), sizeHeightTransition()
 	extFn := func() {
 		for _, d := range extra {
 			rm, rl, trn := s.withNotify(func() { s.mutateExtraModelsRoot(d, true) }), trf("models.roots.remove_label", "dir", d), sy.Transparent
-			r1, r2, r3 := func() { mdlIcon(remixicon.Folder, 12, c.FgSecondary) }, func() { mdlIfTip(mdlTxt(d, ty.ShellLabel, 400, c.FgPrimary, dS).TruncateMiddle(), d, ty.ShellLabel) }, func() {
+			r1, r2, r3 := func() { mdlIcon(remixicon.Folder, 12, c.FgSecondary) }, func() { mdlTip(mdlTxt(compactDisplayPath(d, 2), ty.ShellLabel, 400, c.FgPrimary, dS).TruncateMiddle(), d) }, func() {
 				mdlHoverXBtn("remove-extra-root-"+d, rl, rmTip, t.Control.XS, 12, trn, c.FgTertiary, s.busy, rm)
 			}
 			rowOf(g.Atomic, mdlDo(r1, r2, r3), chipS).Key("extra-model-root-" + d)
@@ -1813,8 +1776,18 @@ func (s *viewState) standaloneDrawer() {
 				mdlRev("standalone-drawer-custom-ctx", st.contextPreset == standaloneCustomContext, func() { field(tr("models.serve.drawer.context_custom_label"), &st.customContext) })
 				revN("standalone-drawer-ctx-err", func() string { _, ce, _, _, _, _ := compute(); return ce })
 				revD("standalone-drawer-mem-budget", func() bool { _, _, b, _, _, _ := compute(); return b.Known }, func() {
-					_, _, b, o, _, _ := compute()
-					mdlFillCol(0, func() { s.serviceMemoryBudgetBarWithOptions(b, o) })
+					cv, _, b, o, _, _ := compute()
+					assess := s.assessDualLayerMemoryFor(m, st.engineName, pick(cv > 0, cv, int64(8192)), nil, nil, core.ServiceIDFor(m.Name, st.engineName))
+					mdlFillCol(design.TokensOf().Space.Rel.Tight, func() {
+						if assess.Live.Known || assess.Hardware.Known {
+							renderDualLayerMemoryBadges(assess)
+							if assess.Hardware.TotalGB > 0 || assess.Budget.TotalGB > 0 {
+								renderLiveMemoryBar(assess)
+							}
+						} else {
+							s.serviceMemoryBudgetBarWithOptions(b, o)
+						}
+					})
 				})
 				revN("standalone-drawer-mem-err", func() string { _, _, b, _, me, _ := compute(); return pick(!b.Known, me, "") })
 			}, func() {

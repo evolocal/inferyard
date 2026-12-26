@@ -526,7 +526,7 @@ func TestSettingsCLILinkHeadless(t *testing.T) {
 		if _, err := os.Readlink(linkPath); err != nil || s.cliLink.status.State != core.CLILinkLinked {
 			t.Fatalf("install failed: err=%v status=%+v", err, s.cliLink.status)
 		}
-		t4RequireSubstr(t, tt, tr("settings.cli.badge.linked"), linkPath)
+		t4RequireSubstr(t, tt, tr("settings.cli.badge.linked"), compactDisplayPath(linkPath, 2))
 		assertBtns(tt, []string{"settings.cli.action.refresh"}, []string{"settings.cli.action.install", "settings.cli.action.takeover"})
 		f2, s2, drain2, tt2 := t4MountCLI(t, t4CLIOpts{
 			pathFn: localPath, probeVer: "0.21.0",
@@ -534,7 +534,7 @@ func TestSettingsCLILinkHeadless(t *testing.T) {
 				t4WriteExec(t, filepath.Join(f.localBin, "inferyard"), "#!/bin/sh\necho 'inferyard v0.21.0'\n")
 			},
 		})
-		t4RequireSubstr(t, tt2, tr("settings.cli.badge.conflict"), filepath.Join(f2.localBin, "inferyard"), "0.21.0")
+		t4RequireSubstr(t, tt2, tr("settings.cli.badge.conflict"), compactDisplayPath(filepath.Join(f2.localBin, "inferyard"), 2), "0.21.0")
 		clickDrain(tt2, drain2, "settings.cli.action.takeover")
 		if s2.cliLink.status.State != core.CLILinkLinked {
 			t.Fatalf("takeover failed: %+v", s2.cliLink.status)
@@ -828,14 +828,14 @@ func TestSettingsTabsVisualAuditHeadless(t *testing.T) {
 			if step.tab == settingsTabNetwork {
 				inputB := requireRole(t, tt, ui.RoleTextField, tr("settings.proxy.url_label")).Bounds
 				saveB := requireRole(t, tt, ui.RoleButton, tr("settings.proxy.save")).Bounds
-				if diff := saveB.Y - inputB.Y; diff < -4 || diff > 4 {
+				if diff := (saveB.Y + saveB.H/2) - (inputB.Y + inputB.H/2); diff < -4 || diff > 4 {
 					t.Fatalf("wide proxy input and save button should stay on one row: inputY=%.1f saveY=%.1f", inputB.Y, saveB.Y)
 				}
 			}
 			if step.tab == settingsTabWorkspace {
 				inputB := requireRole(t, tt, ui.RoleTextField, tr("settings.workspace.label")).Bounds
 				saveB := requireRole(t, tt, ui.RoleButton, tr("common.save")).Bounds
-				if diff := saveB.Y - inputB.Y; diff < -4 || diff > 4 {
+				if diff := (saveB.Y + saveB.H/2) - (inputB.Y + inputB.H/2); diff < -4 || diff > 4 {
 					t.Fatalf("wide workspace input and save button should stay on one row: inputY=%.1f saveY=%.1f", inputB.Y, saveB.Y)
 				}
 			}

@@ -135,14 +135,15 @@ type StudioDashboard struct {
 	OutputBlockIntervals         *StudioOutputBlockIntervals `json:"output_block_intervals" strict:"opt,nonnull"`
 }
 type StudioRequest struct {
-	CaseID          string   `json:"case_id"`
-	CategoryLabel   string   `json:"category_label"`
-	State           string   `json:"state"`
-	Quality         *string  `json:"quality"`
-	LatencyMS       *float64 `json:"latency_ms"`
-	Prompt          *string  `json:"prompt,omitempty" strict:"nonnull,empty"`
-	Response        *string  `json:"response,omitempty" strict:"empty"`
-	ReferenceAnswer *string  `json:"reference_answer,omitempty" strict:"empty"`
+	CaseID          string      `json:"case_id"`
+	CategoryLabel   string      `json:"category_label"`
+	State           string      `json:"state"`
+	Quality         *string     `json:"quality"`
+	LatencyMS       *float64    `json:"latency_ms"`
+	Prompt          *string     `json:"prompt,omitempty" strict:"nonnull,empty"`
+	Response        *string     `json:"response,omitempty" strict:"empty"`
+	ReferenceAnswer *string     `json:"reference_answer,omitempty" strict:"empty"`
+	RuleChecks      []RuleCheck `json:"rule_checks,omitempty"`
 }
 type StudioSVGOutput struct {
 	CaseID string  `json:"case_id"`
@@ -348,9 +349,10 @@ func buildStudioReport(ctx context.Context, keys []string, load func(context.Con
 }
 
 func buildStudioRun(td *analysis.TrialData) StudioRun {
-	prompts, refs := map[string]string{}, map[string]string{}
+	prompts, refs, casesByID := map[string]string{}, map[string]string{}, map[string]map[string]any{}
 	for _, c := range asMapSlice(td.Bundle["cases"]) {
 		cid := asString(c["case_id"])
+		casesByID[cid] = c
 		prompts[cid] = asString(c["prompt"])
 		if cat := asString(c["category"]); cat != "performance" && cat != "svg" {
 			refs[cid] = asString(c["reference_answer"])
@@ -364,6 +366,7 @@ func buildStudioRun(td *analysis.TrialData) StudioRun {
 			Quality:   optStrPtr(asMap(req["score"])["quality_state"]),
 			LatencyMS: optFloat64Ptr(asMap(analysis.RequestTiming(req)["L03"])["value"]),
 			Prompt:    nonEmptyStrPtr(prompts[cid]), Response: nonEmptyStrPtr(req["content"]), ReferenceAnswer: nonEmptyStrPtr(refs[cid]),
+			RuleChecks: extractRequestRuleChecks(req, casesByID[cid]),
 		}
 	}
 	var svgs []StudioSVGOutput
@@ -422,15 +425,6 @@ func modelTitle(model map[string]any) *string {
 		s = strings.TrimSuffix(s, "-"+packing)
 	}
 	return nonEmptyStrPtr(strings.ReplaceAll(s, "-", " "))
-}
-
-func studioCountsFromMap(m map[string]any) (StudioCounts, bool) {
-	c := StudioCounts{
-		Numerator:   reqInt64Ptr(m["numerator"]),
-		Denominator: reqInt64Ptr(m["denominator"]),
-		Excluded:    reqInt64Ptr(m["excluded"]),
-	}
-	return c, c.Numerator != nil && c.Denominator != nil && c.Excluded != nil
 }
 
 type memorySummary struct {

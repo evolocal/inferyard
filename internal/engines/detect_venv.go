@@ -3,6 +3,7 @@ package engines
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -151,6 +152,21 @@ func envRootForPython(p string) string {
 	return parent
 }
 
+func managedVenvDeclaredFamily(venvDir string) string {
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(venvDir), ".inferyard-managed-engine.json"))
+	if err != nil {
+		return ""
+	}
+	var meta struct {
+		Definition string `json:"definition"`
+		Family     string `json:"family"`
+	}
+	if json.Unmarshal(raw, &meta) != nil || meta.Definition != "inferyard-managed-engine.v1" {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(meta.Family))
+}
+
 func probePythonVenv(venvDir, preferred, system string, seen map[dedupeKey]bool, out *[]DetectedEngine) {
 	resolved, ok := safeResolve(venvDir)
 	if !ok || !fileio.IsDir(resolved) {
@@ -164,7 +180,11 @@ func probePythonVenv(venvDir, preferred, system string, seen map[dedupeKey]bool,
 	if len(sites) == 0 {
 		return
 	}
+	declaredFamily := managedVenvDeclaredFamily(resolved)
 	for _, family := range engine.IDsByStrategy(engine.UpdateStrategyManagedVenv) {
+		if declaredFamily != "" && family != declaredFamily {
+			continue
+		}
 		hasPkg := false
 		for _, site := range sites {
 			if hasPackageInSite(site, family) {

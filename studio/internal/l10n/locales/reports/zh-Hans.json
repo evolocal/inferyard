@@ -120,6 +120,7 @@
   "reports.metrics.request_completion": "请求完成",
   "reports.metrics.request_completion_detail": "完成 / 发出",
   "reports.metrics.system_available_memory_note": "系统可用内存：{reason}",
+  "reports.metrics.unscored_detail": "仅展示结果，不计质量分",
   "reports.metrics.valid_samples": "{count} 个有效样本",
   "reports.quality.fail": "未通过",
   "reports.quality.not_applicable": "不适用",
@@ -218,5 +219,11 @@
   "reports.community.error_auth": "登录状态已变化，请重新登录。",
   "reports.community.error_rejected": "社区未接受本次提交，请检查测评数据。",
   "reports.community.error_response": "回执异常，无法确认推送结果。请先在「我的空间」查看。",
-  "reports.community.error_network": "未收到社区确认，请检查网络后重试。"
+  "reports.community.error_network": "未收到社区确认，请检查网络后重试。",
+  "reports.empty.running_benchmark_title": "测评正在进行中",
+  "reports.empty.running_sweep_title": "调优批次正在进行中",
+  "reports.empty.running_desc": "当前任务完成后会自动在此生成报告，可随时前往查看实时进度。",
+  "reports.empty.view_live_progress": "查看实时进度",
+  "reports.empty.progress_cases": "已完成 {done}/{total} 题",
+  "reports.empty.progress_items": "已完成 {done}/{total} 组"
 }

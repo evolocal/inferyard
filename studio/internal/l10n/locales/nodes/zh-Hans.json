@@ -1,5 +1,7 @@
 {
   "nodes.switcher.label": "当前目标机器",
+  "nodes.overview.assets_heading": "节点模型与引擎",
+  "nodes.overview.no_reports_short": "尚无测评记录，可随时发起测评并查看报告",
   "nodes.switcher.list_aria": "可用机器",
   "nodes.switcher.add": "添加新机器…",
   "nodes.dialog.title": "添加远端机器",

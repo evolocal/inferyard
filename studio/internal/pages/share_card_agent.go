@@ -372,7 +372,7 @@ func scAgentPill(label string, bg, bdr, fg s.Color, bold bool) {
 func scAgentIdentityPill(pal shareCardPalette, agentID, name, ver string) {
 	t := design.TokensOf()
 	sp := t.Space
-	ui.Row().Style(rptNS, s.Align(s.Center), s.Gap(sp.Rel.Atomic), s.Height(t.Control.XS), s.Padding(0, sp.Inset.NestedY), s.Radius(t.Radius.Full), s.Background(pal.soft), border1(pal.rule)).Children(func() {
+	ui.Row().Style(rptNS, s.Align(s.Center), s.Gap(sp.Rel.Atomic), s.Height(t.Control.XS), s.Padding(0, sp.Inset.NestedY), s.Radius(t.Radius.SM), s.Background(pal.soft), border1(pal.rule)).Children(func() {
 		ui.Box().Style(s.Width(14), s.Height(14), rptNS).Draw(func(p *ui.Painter, r ui.Rect) {
 			scDrawAgentIcon(p, r, 14, agentID, pal.ink)
 		})

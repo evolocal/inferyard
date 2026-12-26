@@ -10,8 +10,8 @@ final class FullSurfaceUITests: StudioUITestCase {
     static let smallModelName = "Demo-Small-Q4_K_M.gguf"
     static let longCtxModelName = "Demo-LongCtx-Q4_K_M.gguf"
     static let dirModelName = "Demo-Dir-Model"
-    static let smallModelOption = "\(smallModelName) · GGUF"
-    static let longCtxModelOption = "\(longCtxModelName) · GGUF"
+    static let smallModelOption = smallModelName
+    static let longCtxModelOption = longCtxModelName
 
     func testAllPagesAndCoreInteractions() throws {
         try launchStudioApp(
@@ -187,6 +187,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         click("总览", timeout: 15)
         expectText("最近启动过", timeout: 20)
         expectTextContaining("Demo Preset", timeout: 15)
+        keepScreenshot("0-Overview-Default")
 
         click("硬件详情", timeout: 10)
         wait("Overview hardware details expand", timeout: 10) {
@@ -198,6 +199,8 @@ final class FullSurfaceUITests: StudioUITestCase {
         expectText("启动模型服务", timeout: 15)
         chooseMenuPrefixOption(menuLabel: "引擎", prefix: Self.fakeEngineName, timeout: 20)
         chooseMenuOption(menuLabel: "模型", exactItem: Self.smallModelOption, timeout: 20)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        keepScreenshot("0b-Launch-Drawer")
         toggleDisclosure("高级与额外命令行参数", timeout: 10)
         click("启动服务", timeout: 15)
         waitForManagedServiceRunning(label: "fake llama-server", timeout: 60)
@@ -214,6 +217,9 @@ final class FullSurfaceUITests: StudioUITestCase {
         navigateSidebar("服务", workspace: "推理工作区")
         expectText("受管服务", timeout: 15)
         expectText("运行服务", timeout: 15)
+        waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        keepScreenshot("1b-Services-Tab-Running")
 
         verifySidebarRunningServicePopover()
         verifyServiceConnectivity(label: "fake llama-server", screenshotName: "2-Services-Connectivity", timeout: 45)
@@ -252,6 +258,8 @@ final class FullSurfaceUITests: StudioUITestCase {
     }
 
     private func verifyServicesClientsTab() {
+        let sc = contentScrollView
+        if sc.exists { sc.scroll(byDeltaX: 0, deltaY: 600) }
         let clientsTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
         let clientsRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
         wait("Clients tab exists on Services page", timeout: 15) { clientsTab.exists || clientsRadio.exists }
@@ -283,6 +291,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         expectText("本地网关地址", timeout: 10)
         expectText("配置文件", timeout: 10)
         expectText("配置片段", timeout: 10)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.45))
         keepScreenshot("2d-Clients-Detail-Advanced")
 
         let copyGWInDrawer = (app.dialogs.allElementsBoundByIndex.last(where: { $0.exists && !$0.frame.isEmpty }) ?? app!)
@@ -292,8 +301,10 @@ final class FullSurfaceUITests: StudioUITestCase {
         expectText("已复制本地网关地址", timeout: 10)
         dismissFloatingNotificationsIfPresent()
 
-        let closeLabel = buttonMatching("完成").exists ? "完成" : "关闭"
-        closeDrawer(closeLabel: closeLabel, markerText: "客户端详情")
+        if buttonMatching("完成").exists || buttonMatching("关闭").exists {
+            let closeLabel = buttonMatching("完成").exists ? "完成" : "关闭"
+            closeDrawer(closeLabel: closeLabel, markerText: "客户端详情")
+        }
 
         selectTab("模型服务", timeout: 15)
         expectText("受管服务", timeout: 15)
@@ -303,8 +314,9 @@ final class FullSurfaceUITests: StudioUITestCase {
         let chatNav = buttonMatching("对话")
         wait("Chat nav item appears once a service is running", timeout: 20) { chatNav.exists && chatNav.isEnabled }
         click("对话", timeout: 15)
+        keepScreenshot("3a-Chat-Empty")
 
-        clickSectionSwitch("技术速答", timeout: 15)
+        clickSectionSwitch("润色邮件与沟通文案", timeout: 15)
         wait("Chat receives streamed assistant reply and thinking header", timeout: 45) {
             self.anyTextContains("本地模拟引擎回复") && self.descendantStartingWith("思考过程").exists
         }
@@ -343,12 +355,13 @@ final class FullSurfaceUITests: StudioUITestCase {
         }
         focusAndType(histSearch, "Seeded", clearFirst: true)
         wait("Filtered seeded chat history row returns", timeout: 10) { seededChatBtn.exists }
+        focusAndType(histSearch, "", clearFirst: true)
         clickFirstMatching(prefix: "Seeded UI Chat", timeout: 10)
         expectTextContaining("InferYard Studio 提供本地模型服务管理", timeout: 15)
 
         click("清空对话", timeout: 15)
         wait("Clear chat returns to empty starter state", timeout: 10) {
-            self.buttonMatching("技术速答").exists && !self.anyTextContains("InferYard Studio 提供本地模型服务管理")
+            self.buttonMatching("润色邮件与沟通文案").exists && !self.anyTextContains("InferYard Studio 提供本地模型服务管理")
         }
 
         let composer = waitForInputField(labeled: "输入消息开始对话…", timeout: 10)
@@ -361,7 +374,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         click("历史会话", timeout: 15)
         click("新对话", timeout: 15)
         wait("New chat starts a clean blank session", timeout: 10) {
-            self.buttonMatching("技术速答").exists && !self.anyTextContains("手动输入测试消息")
+            self.buttonMatching("润色邮件与沟通文案").exists && !self.anyTextContains("手动输入测试消息")
         }
     }
 
@@ -385,6 +398,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         expectInstalledModelCard(title: Self.smallModelName, format: "GGUF", timeout: 20)
         expectInstalledModelCard(title: Self.longCtxModelName, format: "GGUF", timeout: 20)
         expectInstalledModelCard(title: Self.dirModelName, format: "目录模型", timeout: 20)
+        keepScreenshot("4a-Models-Installed")
 
         let searchField = waitForInputField(labeled: "搜索已安装模型、架构或量化…", timeout: 10)
         focusAndType(searchField, "Demo-Small", clearFirst: true)
@@ -436,7 +450,11 @@ final class FullSurfaceUITests: StudioUITestCase {
             toggleCheckbox("仅正式版", timeout: 5)
         }
         sendKey(app, .escape)
-        wait("Engine install drawer closes on Escape", timeout: 10) { !self.textExists("引擎详情") }
+        wait("Engine install drawer closes on Escape", timeout: 10) {
+            !self.textExists("引擎详情") && !self.app.checkBoxes["仅正式版"].firstMatch.exists
+        }
+        waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         keepScreenshot("5-Engines-Verified")
     }
 }

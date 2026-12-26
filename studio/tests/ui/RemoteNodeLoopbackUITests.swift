@@ -164,6 +164,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         wait("Remote hardware snapshot loads in Node Config Drawer", timeout: 25) {
             self.textExists("处理器") && self.textExists("系统内存")
         }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.7))
         keepScreenshot("04-node-config-drawer")
         closeDrawer(closeLabel: "关闭", markerText: "连接与运行环境")
     }
@@ -282,7 +283,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
             chatNav.exists && chatNav.isEnabled
         }
         click("对话", timeout: 15)
-        clickSectionSwitch("技术速答", timeout: 15)
+        clickSectionSwitch("润色邮件与沟通文案", timeout: 15)
         wait("Remote tunneled Chat receives streamed reply", timeout: 45) {
             self.anyTextContains(Self.remoteChatReply) && self.descendantStartingWith("思考过程").exists
         }

@@ -156,7 +156,7 @@ func ControlTokensFor(t *ui.Theme) ControlTokens {
 }
 
 func TypeTokensFor(t *ui.Theme) TypeTokens {
-	return TypeTokens{t.Rem(1.57), t.Rem(1.14), t.Rem(1.14), t.Rem(1.0), t.Rem(1.29), t.Rem(1.71), t.Rem(1.0), t.Rem(12.0 / (13.0 * 0.96)), t.Rem(.84), t.Rem(.80)}
+	return TypeTokens{t.Rem(1.57), t.Rem(1.14), t.Rem(1.14), t.Rem(1.0), t.Rem(1.29), t.Rem(1.71), t.Rem(1.0), t.Rem(.93), t.Rem(.90), t.Rem(.88)}
 }
 
 func ConcentricRadius(outer, padding float32) float32 {

@@ -14,7 +14,6 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"inferyard/internal/preparation"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	sidebar "inferyard/studio/internal/design/shell"
@@ -147,16 +146,18 @@ func (s *viewState) workspaceModeSwitcher() {
 		{workspaceInference, tr("workspace.inference"), tr("workspace.inference.aria"), remixicon.Layers, (activeWS != workspaceInference || inSettings) && s.inferenceWorkspaceActive(), false, design.StateSuccess},
 		{workspaceBenchmark, tr("workspace.benchmark"), tr("workspace.benchmark.aria"), remixicon.Gauge, (activeWS != workspaceBenchmark || inSettings) && s.benchmarkWorkspaceActive(), true, design.StateActive},
 	}
+	dark, hc := ui.Current().Theme().Dark, currentPreferences().HighContrast
+	selBg, selBdr := pick(dark, t.Color.Elevated, t.Color.Surface), pick(hc, t.Color.Accent, pick(dark, t.Color.BorderStrong, t.Color.BorderDefault))
 	ui.RadioGroup(func() {
 		for _, mode := range modes {
 			selected := !inSettings && initialWS == mode.id
 			item := ui.RadioBase(chosenSig, mode.id).FocusRing(true).FocusRingOffset(-2).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MinHeight(minH), centerXY, style.Padding(0, itemPadX), style.Radius(itemR)).Label(mode.aria)
 			guardElementPress(item)
-			fg := pick(selected, t.Color.Accent, t.Color.FgSecondary)
+			fg := pick(selected, t.Color.AccentFg, t.Color.FgSecondary)
 			if selected {
-				item.Style(style.Background(t.Color.Surface), styleIf(currentPreferences().HighContrast, border1(t.Color.Accent)), design.ButtonTransition(false))
+				design.ApplyShadow(item.Style(style.Background(selBg), border1(selBdr), design.ButtonTransition(false)), pick(hc, design.ShadowSpec{}, t.Elevation.XS))
 			} else {
-				item.Group().Style(style.Background(style.Transparent), style.Hover(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.5))), style.Pressed(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.25))), design.ButtonTransition(false))
+				item.Group().Style(style.Background(style.Transparent), border1(style.Transparent), style.Hover(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.5))), style.Pressed(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.25))), design.ButtonTransition(false))
 			}
 			item.OnClick(s.withNotify(func() { chosenSig.Set(mode.id); s.closeSidebarPopoversExcept(nil); s.switchWorkspace(mode.id) }))
 			itemW := item.LayoutBounds().W
@@ -177,7 +178,7 @@ func (s *viewState) workspaceModeSwitcher() {
 					remixicon.IconWithHover(mode.icon, iconSz, fg, pick(selected, fg, t.Color.FgPrimary), item)
 					emitIf(!iconOnly, func() {
 						boxOf(func() {
-							txt = capTxt(mode.label, fg, singleMin0, style.FontWeight(500), hoverFG)
+							txt = capTxt(mode.label, fg, singleMin0, style.FontWeight(pick(selected, 600, 500)), hoverFG)
 						}, style.Basis(boldStableWidth(mode.label, t.Type.Caption)), style.Shrink(1), style.MinWidth(0), style.Align(style.Center))
 					})
 				}).Style(maxFill, style.MinWidth(0), style.Justify(style.Center))
@@ -188,10 +189,10 @@ func (s *viewState) workspaceModeSwitcher() {
 			if iconOnly {
 				design.Tooltip(item, mode.label)
 			} else {
-				tooltipOnParentIfTruncated(item, txt, mode.label, t.Type.Caption, 500)
+				tooltipOnParentIfTruncated(item, txt, mode.label, t.Type.Caption, pick(selected, 600, 500))
 			}
 		}
-	}).Key("workspace-mode-switcher").Style(style.Direction(style.Horizontal), wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(trackPad), style.Radius(trackR), style.Background(t.Color.Canvas), border1(pick(currentPreferences().HighContrast, t.Color.BorderDefault, t.Color.BorderSubtle))).Label(tr("workspace.switcher.aria"))
+	}).Key("workspace-mode-switcher").Style(style.Direction(style.Horizontal), wFill, style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(trackPad), style.Radius(trackR), style.Background(t.Color.Canvas), border1(pick(hc, t.Color.BorderDefault, pick(dark, t.Color.BorderDefault, t.Color.BorderSubtle)))).Label(tr("workspace.switcher.aria"))
 }
 func renderPulsingCornerDot(key string, size, offset float32, baseColor style.Color, pulse bool, minAlpha float32) {
 	dot := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Top(offset), style.Right(offset), style.Width(size), style.Height(size), noShrink, style.Radius(design.TokensOf().Radius.Full)).PassThrough(true)
@@ -246,6 +247,10 @@ func (s *viewState) navigateToNow(page, detail string) {
 	emitIf(resolved != "leaderboard", s.releasePelicanSVGStage)
 	emitIf(resolved != "models", func() { s.clearModelsReturn(); s.installedFocusModel, s.installedFocusScroll = "", false })
 	emitIf(resolved == "models", s.ensureDefaultModelsTab)
+	if resolved == "benchmarks" && s.sweepResult != nil && s.sweepResult.openedID != "" {
+		s.sweepResult.returnToOptimize = true
+		s.sweepResult.returnToReports, s.sweepResult.returnToHistory, s.sweepResult.returnReportRef = false, false, ""
+	}
 	s.pendingDestructive, s.pendingModelDownload, s.selected, s.detailID, s.promptPage = destructiveRequest{}, nil, resolved, detail, resolved
 	s.recordFeedbackEventForNode(s.requestedNodeID(), "nav", resolved)
 	s.rememberPageForWorkspace(resolved)
@@ -389,7 +394,7 @@ func (s *viewState) leftNav() {
 								act = tr("sweep.nav.running")
 							}
 							s.sidebarNavRow(sidebarNavRowSpec{n.id, tr(n.labelKey), countText, act, upd, n.icon, countLive, trailing})
-							emitIf(n.id == "overview" && activeWS == workspaceInference, s.renderChatNavRow)
+							emitIf(n.id == "engines" && activeWS == workspaceInference, s.renderChatNavRow)
 						}
 					}).Role(ui.RoleGroup).Label(tr(pick(activeWS == workspaceBenchmark, "workspace.benchmark.aria", "workspace.inference.aria")))
 				}).Style(style.PaddingTop(t.Space.Inset.ControlY), style.PaddingBottom(t.Space.Inset.ControlY), style.PaddingStart(sidebar.SidebarOuterPad), style.PaddingEnd(max(sidebar.SidebarOuterPad, scrollbarGutter)))
@@ -397,6 +402,7 @@ func (s *viewState) leftNav() {
 			design.RenderOverlayScrollbars(navHost, sc, design.OverlayScrollbarOptions{Key: "sidebar-nav", Scroll: navScroll, Vertical: true, HitZoneWidth: scrollbarGutter, SurfaceColor: t.Color.Sunken})
 		})
 		vStack(t.Space.Rel.Tight, func() {
+			s.sidebarGlobalActiveTaskPill()
 			s.sidebarAccountBar()
 			s.sidebarFooterBar()
 		}).Style(style.PaddingTop(t.Space.Rel.Tight))
@@ -545,18 +551,6 @@ func (s *viewState) roundWorkActive() bool {
 		return false
 	}
 	return s.task.failure == nil && s.engineState.State != "failed"
-}
-
-func (s *viewState) openServiceParamsFromSweepItem(rec core.SweepRecord, it core.SweepItem) {
-	emitIf(rec.NodeID != "" && rec.NodeID != s.activeNodeID(), func() { s.selectViewNode(rec.NodeID) })
-	family := cmp.Or(strings.TrimSpace(it.Family), strings.TrimSpace(rec.Family), s.serviceParamsEngineFamily(it.Request.Engine))
-	formal, extraArgs := it.Request.Formal && engineSupportsFormalMode(family), append([]string(nil), it.Request.ExtraArgs...)
-	emitIf(formal, func() { extraArgs = preparation.StripFormalMLXStandaloneArgs(extraArgs) })
-	s.navigateTo("services", "")
-	s.openServiceParamsDrawerForPreset(core.ServicePreset{
-		Model: it.Request.Model, Engine: it.Request.Engine, ContextSize: cmp.Or(it.Request.ContextSize, int64(8192)),
-		GPULayers: cloneIntPtrUI(it.Request.GPULayers), Threads: cloneIntPtrUI(it.Request.Threads), ExtraArgs: extraArgs, Formal: formal,
-	})
 }
 func (s *viewState) resetWorkspace() {
 	s.clearBenchmark()
@@ -853,7 +847,7 @@ func (s *viewState) benchmarksPageHeader() pageHeaderSpec {
 			isAgent := s.agentBench != nil && s.agentBench.current != nil && s.agentBench.current.nodeID == node.Record.NodeID
 			return pageHeaderSpec{title: tr(pick(isAgent, "common.agent_interaction", "dashboard.title")), badges: s.remoteNodeHeaderBadges(node)}
 		}
-		if s.openedSweepID() != "" {
+		if s.benchmarksOwnsOpenedSweep() {
 			return s.sweepResultPageHeader()
 		}
 		return s.benchmarksListPageHeader()
@@ -861,7 +855,7 @@ func (s *viewState) benchmarksPageHeader() pageHeaderSpec {
 	if s.newTaskPending {
 		return pageHeaderSpec{title: localTitle}
 	}
-	if !s.benchFlowOpen && s.openedSweepID() != "" {
+	if s.benchmarksOwnsOpenedSweep() {
 		return s.sweepResultPageHeader()
 	}
 	if s.benchFlowOpen && !s.environmentMissing() {

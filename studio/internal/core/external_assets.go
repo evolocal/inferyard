@@ -175,7 +175,7 @@ func isHFSnapshotPath(p string) bool {
 	return ok
 }
 
-func localEngineIdentityKey(family, executable string) string {
+func localEngineTargetPath(family, executable string) string {
 	fam := strings.ToLower(strings.TrimSpace(family))
 	exe := strings.TrimSpace(executable)
 	if fam == "" || exe == "" {
@@ -186,18 +186,30 @@ func localEngineIdentityKey(family, executable string) string {
 	if spec, ok := engine.UpdateSpecOf(fam); ok && spec.Strategy == engine.UpdateStrategyManagedVenv && (base == "bin" || base == "scripts") {
 		target = filepath.Dir(filepath.Dir(exe))
 	}
-	canon := cleanOrCanonical(target)
-	if canon == "" {
+	return cleanOrCanonical(target)
+}
+
+func localEngineIdentityKey(family, executable string) string {
+	fam := strings.ToLower(strings.TrimSpace(family))
+	canon := localEngineTargetPath(fam, executable)
+	if fam == "" || canon == "" {
 		return ""
 	}
 	return fam + "|" + canon
 }
 
-func RegisteredEngineExecutables(registered []EngineAsset) map[string]bool {
-	out := make(map[string]bool, len(registered)*2)
-	add := func(family, raw string) {
-		if key := localEngineIdentityKey(family, raw); key != "" {
-			out[key] = true
+func registeredEngineSets(registered []EngineAsset) (known map[string]bool, managedTargets map[string]bool) {
+	known = make(map[string]bool, len(registered)*2)
+	managedTargets = make(map[string]bool, len(registered))
+	add := func(family, raw string, managed bool) {
+		fam := strings.ToLower(strings.TrimSpace(family))
+		canon := localEngineTargetPath(fam, raw)
+		if fam == "" || canon == "" {
+			return
+		}
+		known[fam+"|"+canon] = true
+		if managed {
+			managedTargets[canon] = true
 		}
 	}
 	for _, eng := range registered {
@@ -208,23 +220,32 @@ func RegisteredEngineExecutables(registered []EngineAsset) map[string]bool {
 				if !filepath.IsAbs(exe) {
 					exe = filepath.Join(filepath.Dir(eng.Path), exe)
 				}
-				add(cmp.Or(strings.TrimSpace(decl.Family), fam), exe)
+				add(cmp.Or(strings.TrimSpace(decl.Family), fam), exe, eng.Managed)
 				continue
 			}
 		}
-		add(fam, eng.Path)
+		add(fam, eng.Path, eng.Managed)
 	}
-	return out
+	return known, managedTargets
+}
+
+func RegisteredEngineExecutables(registered []EngineAsset) map[string]bool {
+	known, _ := registeredEngineSets(registered)
+	return known
 }
 
 func FilterUnregisteredLocalEngines(candidates []inferyard.DetectedEngine, registered []EngineAsset) []inferyard.DetectedEngine {
 	if len(candidates) == 0 {
 		return nil
 	}
-	known := RegisteredEngineExecutables(registered)
+	known, managedTargets := registeredEngineSets(registered)
 	out := make([]inferyard.DetectedEngine, 0, len(candidates))
 	for _, c := range candidates {
-		if key := localEngineIdentityKey(c.Family, c.Executable); key != "" && !known[key] {
+		canon := localEngineTargetPath(c.Family, c.Executable)
+		if canon == "" || managedTargets[canon] {
+			continue
+		}
+		if key := strings.ToLower(strings.TrimSpace(c.Family)) + "|" + canon; !known[key] {
 			out = append(out, c)
 		}
 	}

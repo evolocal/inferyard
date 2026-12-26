@@ -151,10 +151,11 @@ class StudioUITestCase: XCTestCase {
         let card = app.groups.matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
         let titleEl = card.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", title, title)).firstMatch
         let formatPrefix = "\(format) · "
+        let formatMid = " · \(format)"
         let formatEl = card.staticTexts.matching(
             NSPredicate(
-                format: "label == %@ OR value == %@ OR label BEGINSWITH %@ OR value BEGINSWITH %@",
-                format, format, formatPrefix, formatPrefix
+                format: "label == %@ OR value == %@ OR label BEGINSWITH %@ OR value BEGINSWITH %@ OR label CONTAINS %@ OR value CONTAINS %@",
+                format, format, formatPrefix, formatPrefix, formatMid, formatMid
             )
         ).firstMatch
         wait("Missing installed model card: \(title) (\(format))", timeout: timeout) { card.exists && titleEl.exists && formatEl.exists }
@@ -162,7 +163,14 @@ class StudioUITestCase: XCTestCase {
 
     func keepScreenshot(_ name: String) {
         guard screenshotWindow.exists else { return }
-        let attachment = XCTAttachment(screenshot: screenshotWindow.screenshot())
+        let shot = screenshotWindow.screenshot()
+        if let dir = ProcessInfo.processInfo.environment["INFERYARD_UI_SCREENSHOT_DIR"], !dir.isEmpty {
+            let url = URL(fileURLWithPath: dir, isDirectory: true)
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            let safeName = name.replacingOccurrences(of: "/", with: "-")
+            try? shot.pngRepresentation.write(to: url.appendingPathComponent("\(safeName).png"))
+        }
+        let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
 
@@ -443,15 +451,15 @@ class StudioUITestCase: XCTestCase {
             return
         }
         for _ in 0..<10 {
-            guard scroll.exists && element.exists else { return }
-            let viewport = scroll.frame, frame = element.frame
+            guard let liveScroll = scrollContainer(for: element), liveScroll.exists, element.exists else { return }
+            let viewport = liveScroll.frame, frame = element.frame
             if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
             if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
             let margin = min(24.0, max(0.0, (viewport.height - frame.height) / 2))
             let delta = frame.maxY > viewport.maxY
                 ? (viewport.maxY - frame.maxY - margin)
                 : (viewport.minY - frame.minY + margin)
-            scroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
+            liveScroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
             RunLoop.current.run(until: Date().addingTimeInterval(0.08))
             if abs(element.frame.minY - frame.minY) < 0.5 { return }
         }

@@ -120,5 +120,6 @@
   "device.label.windows_page_file_low": "Windows page file is small; at least 16 GiB is recommended",
   "device.label.windows_wmi_32bit_cap": "VRAM capacity not reported by Windows WMI",
   "device.label.xcode_clt_missing": "Xcode Command Line Tools missing (required to build PolyStrata)",
-  "device.row.aria_label": "{label}: {value}"
+  "device.row.aria_label": "{label}: {value}",
+  "device.overview.live_memory_heading": "Hardware & Live Memory"
 }

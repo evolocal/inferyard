@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ type overviewLocalModelCandidate struct {
 	model           core.ModelAsset
 	sourceKind      string
 	preferredEngine string
+	assessment      core.DualLayerMemoryAssessment
 }
 
 func (s *viewState) overviewPreferredLocalModel() (overviewLocalModelCandidate, bool) {
@@ -47,16 +49,42 @@ func (s *viewState) overviewPreferredLocalModel() (overviewLocalModelCandidate, 
 		}
 	}
 
+	prefModel, prefEng, prefKind := "", "", "installed"
 	switch {
 	case hasDL && hasUsed:
 		if usedAt.After(dlAt) {
-			return overviewLocalModelCandidate{model: usedModel, sourceKind: "recent_used", preferredEngine: usedEng}, true
+			prefModel, prefEng, prefKind = usedModel.Name, usedEng, "recent_used"
+		} else {
+			prefModel, prefKind = dlModel.Name, "recent_download"
 		}
-		return overviewLocalModelCandidate{model: dlModel, sourceKind: "recent_download"}, true
 	case hasDL:
-		return overviewLocalModelCandidate{model: dlModel, sourceKind: "recent_download"}, true
+		prefModel, prefKind = dlModel.Name, "recent_download"
 	case hasUsed:
+		prefModel, prefEng, prefKind = usedModel.Name, usedEng, "recent_used"
+	}
+
+	if sel := s.selectDefaultRunnableModel(prefModel, prefEng, 0); sel.Found {
+		kind := "installed"
+		if sel.Model.Name == prefModel && prefKind != "installed" {
+			kind = prefKind
+		} else if hasUsed && sel.Model.Name == usedModel.Name {
+			kind = "recent_used"
+		} else if hasDL && sel.Model.Name == dlModel.Name {
+			kind = "recent_download"
+		}
+		return overviewLocalModelCandidate{
+			model:           sel.Model,
+			sourceKind:      kind,
+			preferredEngine: sel.Engine.Name,
+			assessment:      sel.Assessment,
+		}, true
+	}
+
+	switch prefKind {
+	case "recent_used":
 		return overviewLocalModelCandidate{model: usedModel, sourceKind: "recent_used", preferredEngine: usedEng}, true
+	case "recent_download":
+		return overviewLocalModelCandidate{model: dlModel, sourceKind: "recent_download"}, true
 	}
 
 	inv := s.modelEngineInventory(reg.Engines)
@@ -109,16 +137,21 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 		chosenEng = ch.install[0]
 	}
 
+	assess := cand.assessment
+	if !assess.Live.Known && chosenEng.Name != "" {
+		assess = s.assessDualLayerMemoryFor(m, chosenEng.Name, defaultServiceContextSize(s.recommendedStandaloneContext(m)), nil, nil, core.ServiceIDFor(m.Name, chosenEng.Name))
+	}
+
 	vStack(g.Tight, func() {
 		rowOf(g.Tight, func() {
 			heading(tr("overview.local_ready.heading"), 3).Style(style.MinWidth(0))
 			trailingIconButton(design.ButtonGhost, tr("downloads.action.view_installed"), remixicon.ArrowRight).Style(noShrink).OnClick(s.withNotify(func() { s.openInstalledModel(m) }))
 		}, fillMin0, style.Wrap(true), style.Justify(style.SpaceBetween))
 
-		card := design.ApplyMaterial(ui.Column().Key("overview-local-model-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
+		card := design.ApplyMaterial(ui.Column().Key("overview-local-model-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX), styleIf(hasReady && (!assess.Live.Known || assess.Live.RunnableNow), border1(c.Accent.Alpha(0.24)))), design.MaterialCard)
 		card.Children(func() {
 			rowOf(g.Group, func() {
-				modelIconBox(ident.Org, installedModelIconSize, t.Radius.Control)
+				modelIconBox(resolveRichModelBrandIconHint(ident.Org, title), installedModelIconSize, t.Radius.Control)
 				vStack(g.Atomic, func() {
 					hWrap(g.Tight, func() {
 						truncTextMiddle(title, ty.CardTitle, 700, c.FgPrimary, false).Style(style.Shrink(1))
@@ -131,19 +164,26 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 							renderDerivedFromInline(ident.Derived, c.FgSecondary)
 						})
 					}
+					if assess.Live.Known || assess.Hardware.Known {
+						renderDualLayerMemoryBadges(assess)
+					}
+				}).Style(growMin0)
+			}, wFill, style.Align(style.Start))
+
+			cardDivider()
+
+			rowOf(g.Tight, func() {
+				ui.Row().Style(growMin0, style.Align(style.Center), style.Gap(g.Atomic)).Children(func() {
 					if chosenEng.Name != "" {
 						engLbl := modelEngineLabel(chosenEng)
-						hCenter(g.Atomic, func() {
-							renderBrandEngineIcon(chosenEng.Family, 14, pick(hasReady, c.FgSecondary, c.FgTertiary))
-							secondaryCaption(trf(pick(hasReady, "overview.local_ready.engine_ready", "overview.local_ready.engine_missing"), "engine", engLbl)).Style(singleMin0).TruncateMiddle()
-						}).Style(style.MinWidth(0))
+						renderBrandEngineIcon(chosenEng.Family, 14, pick(hasReady, c.FgSecondary, c.FgTertiary))
+						secondaryCaption(trf(pick(hasReady, "overview.local_ready.engine_ready", "overview.local_ready.engine_missing"), "engine", engLbl)).Style(singleMin0).TruncateMiddle()
 					} else if ch.checking {
 						inlineBadge(tr("engine.badge.checking"), design.StateActive, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true})
 					} else {
 						secondaryCaption(tr("models.card.no_compatible_engine"))
 					}
-				}).Style(style.Grow(1), style.MinWidth(180))
-
+				})
 				hWrap(g.Tight, func() {
 					switch {
 					case hasReady:
@@ -152,8 +192,9 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 						emitIf(engineSupportsOptimization(chosenEng.Family, isRemote), func() {
 							leadingIconButton(design.ButtonGhost, remixicon.SlidersHorizontal, tr("sweep.entry.overview_action")).Key("overview-local-optimize").Style(noShrink).Disabled(s.busy || !s.activeNodeOnline()).OnClick(s.withNotify(func() { s.openOptimizePage(chosenEng.Name, m.Name, true) }))
 						})
-						ghostButton(tr("overview.rec.action.configure_run")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.openServiceParamsDrawerForModelEngine(m, chosenEng.Name) }))
-						btn := sizedIconLabelButton(design.ButtonSecondary, design.SizeMD, buttonIconLeading, remixicon.Play, tr("common.action.start_model")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, chosenEng.Name) }))
+						outlineButton(tr("overview.rec.action.configure_run")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.openServiceParamsDrawerForModelEngine(m, chosenEng.Name) }))
+						btnVar := pick(!assess.Live.Known || assess.Live.RunnableNow, design.ButtonPrimary, design.ButtonSecondary)
+						btn := sizedIconLabelButton(btnVar, design.SizeMD, buttonIconLeading, remixicon.Play, tr("common.action.start_model")).Style(noShrink).Disabled(dis).OnClick(s.withNotify(func() { s.launchModelWithBudgetFallback(m, chosenEng.Name) }))
 						design.WithDisabledTooltip(rsn, func() ui.Element { return btn })
 					case ch.checking:
 						outlineButton(tr("engine.badge.checking")).Style(noShrink).Disabled(true)
@@ -164,8 +205,135 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 					default:
 						ghostButton(tr("downloads.action.view_installed")).Style(noShrink).OnClick(s.withNotify(func() { s.openInstalledModel(m) }))
 					}
-				}).Style(style.AlignSelf(style.Center), style.Justify(style.End), noShrink)
-			}, wFill, style.Wrap(true), style.Align(style.Center))
+				}).Style(style.Justify(style.End), noShrink)
+			}, wFill, style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween))
 		})
 	}).Key("overview-local-ready-" + nodeID)
+}
+
+func (s *viewState) openLocalModelDirModal() {
+	s.modelLibrary.linkLocalDirDraft = ""
+	s.modelLibrary.linkLocalDirOpen = true
+}
+
+func (s *viewState) localModelDirDialog() {
+	if s.remoteView() {
+		s.modelLibrary.linkLocalDirOpen = false
+		return
+	}
+	st := &s.modelLibrary
+	title := tr("models.link_dir.title")
+	studioDialog(&st.linkLocalDirOpen, design.DialogOptions{Label: title}, func(panel ui.Element) {
+		t := design.TokensOf()
+		g, c, ty := t.Space.Rel, t.Color, t.Type
+		panel.Style(style.Width(currentTheme().Space(124)), style.MaxWidth(style.Percent(92)))
+		draftSig := bindSignal(&st.linkLocalDirDraft, false)
+		prim := emptyText(s.settings.Effective.ModelsRoot)
+		extra := slices.DeleteFunc(slices.Clone(s.registry.ModelRoots), func(d string) bool { return strings.TrimSpace(prim) != "" && sameModelRoot(d, prim) })
+		sug := s.suggestedDirsForView()
+		closeModal := s.flagClick(&st.linkLocalDirOpen, false)
+		submitPath := s.withNotify(func() {
+			p := strings.TrimSpace(draftSig.Peek())
+			if p == "" || pathError(p) != "" {
+				return
+			}
+			st.linkLocalDirDraft = ""
+			st.linkLocalDirOpen = false
+			s.addExtraModelsRoot(p)
+		})
+		chooseFolder := s.withNotify(func() {
+			st.linkLocalDirOpen = false
+			s.pickExtraModelsRoot(cmp.Or(strings.TrimSpace(draftSig.Peek()), prim))
+		})
+
+		hdr := func() {
+			hWrapCenter(g.Tight, func() {
+				heading(title, 2)
+				smBadge(tr("models.link_dir.readonly_badge"), design.StateInfo, badgeSoft)
+			})
+		}
+		body := func() {
+			vStack(g.Group, func() {
+				noticeBanner(noticeBannerOptions{
+					Key:          "link-local-dir-readonly-notice",
+					Kind:         design.StateInfo,
+					Size:         bannerCompact,
+					Message:      tr("models.link_dir.notice"),
+					NoTransition: true,
+				})
+				ui.Dynamic(func() {
+					cur := draftSig.Get()
+					st.linkLocalDirDraft = cur
+					errMsg := pick(strings.TrimSpace(cur) != "", pathError(cur), "")
+					f := ui.Field(tr("models.link_dir.path_label"), func() {
+						studioTextBox(&st.linkLocalDirDraft, design.TextBoxOptions{
+							Placeholder: tr("models.link_dir.path_placeholder"),
+							OnSubmit:    submitPath,
+						}).Key("link-local-dir-path-input").Style(wFill)
+					})
+					emitIf(errMsg != "", func() { f.Error(errMsg) })
+				})
+				emitIf(len(sug) > 0, func() {
+					vStack(g.Atomic, func() {
+						secondaryCaption(tr("models.roots.suggested"))
+						hWrap(g.Tight, func() {
+							for _, d := range sug {
+								d := d
+								btn := sizedButton(design.ButtonOutline, design.SizeSM, suggestedDirButtonText(d)).
+									Label(trf("models.roots.add_suggested_label", "label", d.Label)).
+									Description(d.Path).
+									Disabled(s.busy).
+									OnClick(s.withNotify(func() {
+										st.linkLocalDirOpen = false
+										s.addExtraModelsRoot(d.Path)
+									}))
+								design.Tooltip(btn, d.Path)
+							}
+						})
+					})
+				})
+				emitIf(len(extra) > 0, func() {
+					vStack(g.Atomic, func() {
+						secondaryCaption(tr("models.link_dir.existing_heading"))
+						cardInsetWell(vStack(0, func() {
+							for i, d := range extra {
+								d := d
+								emitIf(i > 0, func() { cardDivider() })
+								fillRow(g.Tight, func() {
+									svgGlyph(remixicon.Folder, 14, c.FgSecondary)
+									dirEl := txtOf(compactDisplayPath(d, 2), ty.Caption, c.FgPrimary, growMin0, style.SingleLine(true)).TruncateMiddle()
+									design.Tooltip(dirEl, d)
+									outlineIconButton(remixicon.X, tr("models.roots.remove")).
+										Label(trf("models.roots.remove_label", "dir", d)).
+										Disabled(s.busy).
+										OnClick(s.withNotify(func() { s.mutateExtraModelsRoot(d, true) }))
+								}).Style(style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))
+							}
+						}))
+					})
+				})
+			})
+		}
+		ftr := func() {
+			vStack(g.Tight, func() {
+				hCenter(g.Atomic, func() {
+					svgGlyph(remixicon.CircleCheck, 13, c.FgSecondary)
+					capTxt(tr("models.link_dir.footer_note"), c.FgSecondary, style.MinWidth(0))
+				}).Style(wFill)
+				dialogActionsRow(func() {
+					button(tr("common.cancel")).OnClick(closeModal)
+					emitIf(s.canBrowse(), func() {
+						outlineIconLabelBtn := sizedIconLabelButton(design.ButtonOutline, design.SizeMD, buttonIconLeading, remixicon.FolderOpen, tr("models.link_dir.action_choose")).Disabled(s.busy).OnClick(chooseFolder)
+						_ = outlineIconLabelBtn
+					})
+					ui.Dynamic(func() {
+						cur := strings.TrimSpace(draftSig.Get())
+						canMount := cur != "" && pathError(cur) == "" && !s.busy
+						primaryButton(tr("models.link_dir.action_mount")).Disabled(!canMount).OnClick(submitPath)
+					})
+				})
+			}).Style(wFill)
+		}
+		design.DialogScrollScaffold("link-local-model-dir", hdr, body, ftr)
+	})
 }
