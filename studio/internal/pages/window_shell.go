@@ -134,9 +134,9 @@ func (s *viewState) workspaceModeSwitcher() {
 	t, activeWS, inSettings := design.TokensOf(), s.activeWorkspace(), isGlobalShellPage(s.selected)
 	initialWS := pick(inSettings, "", activeWS)
 	chosenSig := ui.NewSignal(initialWS)
-	trackR, trackPad, iconSz, itemPadX := sidebar.InsetControlRadius, t.Space.Inset.ControlY, float32(14), t.Space.Inset.ControlY
+	trackR, trackPad, iconSz, itemPadX := sidebar.InsetControlRadius, t.Space.Inset.ControlY, float32(14), t.Space.Scale.Zero
 	minH, itemR := max(s.sidebarRowHeight()-trackPad*2, currentTheme().Rem(2.0)), design.ConcentricRadius(trackR, trackPad)
-	textThresh := float32(math.Ceil(float64(max(cachedMeasureTextWidth(tr("workspace.inference"), t.Type.Caption, 500, false), cachedMeasureTextWidth(tr("workspace.benchmark"), t.Type.Caption, 500, false))))) + iconSz + t.Space.Rel.Atomic + itemPadX*2
+	bothNeed := boldStableWidth(tr("workspace.inference"), t.Type.Caption) + boldStableWidth(tr("workspace.benchmark"), t.Type.Caption) + (iconSz+t.Space.Rel.Atomic+itemPadX*2+2)*2 + t.Space.Rel.Atomic
 	modes := [2]struct {
 		id, label, aria string
 		icon            func() *ui.SVG
@@ -148,10 +148,19 @@ func (s *viewState) workspaceModeSwitcher() {
 	}
 	dark, hc := ui.Current().Theme().Dark, currentPreferences().HighContrast
 	selBg, selBdr := pick(dark, t.Color.Elevated, t.Color.Surface), pick(hc, t.Color.Accent, pick(dark, t.Color.BorderStrong, t.Color.BorderDefault))
+	sw := s.shellSidebarWidth()
+	if sw <= 0 {
+		sw = float32(sidebar.DefaultLeftWidth)
+	}
+	if winW := currentWindowSize().Width; winW > 0 && winW < sw {
+		sw = winW
+	}
+	trackInnerW := max(float32(0), sw-sidebar.SidebarOuterPad*2-trackPad*2-2)
+	iconOnly := trackInnerW > 0 && trackInnerW < bothNeed
 	ui.RadioGroup(func() {
 		for _, mode := range modes {
 			selected := !inSettings && initialWS == mode.id
-			item := ui.RadioBase(chosenSig, mode.id).FocusRing(true).FocusRingOffset(-2).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.MinHeight(minH), centerXY, style.Padding(0, itemPadX), style.Radius(itemR)).Label(mode.aria)
+			item := ui.RadioBase(chosenSig, mode.id).FocusRing(true).FocusRingOffset(-2).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(minH), centerXY, style.Padding(0, itemPadX), style.Radius(itemR)).Label(mode.aria)
 			guardElementPress(item)
 			fg := pick(selected, t.Color.AccentFg, t.Color.FgSecondary)
 			if selected {
@@ -160,18 +169,7 @@ func (s *viewState) workspaceModeSwitcher() {
 				item.Group().Style(style.Background(style.Transparent), border1(style.Transparent), style.Hover(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.5))), style.Pressed(style.Background(t.Color.Surface.Mix(t.Color.Canvas, 0.25))), design.ButtonTransition(false))
 			}
 			item.OnClick(s.withNotify(func() { chosenSig.Set(mode.id); s.closeSidebarPopoversExcept(nil); s.switchWorkspace(mode.id) }))
-			itemW := item.LayoutBounds().W
-			if itemW <= 0 {
-				sw := s.shellSidebarWidth()
-				if sw <= 0 {
-					sw = float32(sidebar.DefaultLeftWidth)
-				}
-				if winW := currentWindowSize().Width; winW > 0 && winW < sw {
-					sw = winW
-				}
-				itemW = max(float32(0), (sw-sidebar.SidebarOuterPad*2-12)/2)
-			}
-			iconOnly, txt := itemW > 0 && itemW < textThresh, ui.Element{}
+			txt := ui.Element{}
 			hoverFG := styleIf(!selected, style.GroupHover(style.TextColor(t.Color.FgPrimary)), style.GroupPressed(style.TextColor(t.Color.FgPrimary)))
 			item.Children(func() {
 				hCenter(t.Space.Rel.Atomic, func() {
@@ -1992,8 +1990,8 @@ func (s *viewState) workspacePathControls(wsLabel string, minInputW float32) {
 	hWrap(t.Space.Rel.Tight, func() {
 		studioTextBox(&s.workspace, design.TextBoxOptions{OnSubmit: save}).Style(style.Grow(1), style.MinWidth(minInputW)).Label(wsLabel)
 		hShrink(t.Space.Rel.Tight, func() {
-			button(tr("browse.button")).Style(noShrink).Label(trf("browse.button_label", "label", wsLabel)).Disabled(s.busy || !s.canBrowse()).OnClick(s.withNotify(func() { s.browsePath(&s.workspace, browseWorkspace) }))
-			pick(s.workspaceEdited(), primaryActionButton, secondaryActionButton)(tr("common.save"), s.actionBusy("save-workspace")).Style(noShrink).Disabled(!s.canSaveWorkspace()).OnClick(save)
+			button(tr("browse.button")).Style(noShrink, style.MinHeight(t.Control.MD)).Label(trf("browse.button_label", "label", wsLabel)).Disabled(s.busy || !s.canBrowse()).OnClick(s.withNotify(func() { s.browsePath(&s.workspace, browseWorkspace) }))
+			pick(s.workspaceEdited(), primaryActionButton, secondaryActionButton)(tr("common.save"), s.actionBusy("save-workspace")).Style(noShrink, style.MinHeight(t.Control.MD)).Disabled(!s.canSaveWorkspace()).OnClick(save)
 		})
 	})
 }

@@ -158,7 +158,7 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.Gateway
 	badgeText := tr(clientPhaseBadgeKey(cs, routes))
 	installed := cs.Installed || cs.Running
 	connected := clientIsConnected(cs, routes)
-	metaLine := joinParts([]string{pick(ver != "", "v"+strings.TrimPrefix(ver, "v"), ""), desc})
+	metaLine := joinNonEmptyParts(pick(ver != "", "v"+strings.TrimPrefix(ver, "v"), ""), desc)
 
 	vStack(g.Group, func() {
 		ui.Row().Key("client-detail-header-"+cs.ClientID).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Group)).Children(func() {
