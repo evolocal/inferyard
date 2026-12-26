@@ -263,6 +263,74 @@ func TestStartChatTurnValidationPreservesHistoryAndSessions(t *testing.T) {
 	}
 }
 
+func TestStreamChatCompletionFlushesTrailingEventAtEOFAfterFinishReason(t *testing.T) {
+	t.Run("usage_at_eof", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":18,\"completion_tokens\":7}}")
+		}))
+		defer srv.Close()
+
+		var got strings.Builder
+		metrics, err := StreamChatCompletion(context.Background(), srv.Client(), ChatSendRequest{
+			Endpoint: srv.URL,
+			Model:    "test-model",
+			Prompt:   "hello",
+			Params:   DefaultChatParams(),
+		}, nil, func(d ChatStreamDelta) {
+			got.WriteString(d.Content)
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.String() != "ok" || metrics.PromptTokens != 18 || metrics.CompletionTokens != 7 {
+			t.Fatalf("got content=%q metrics=%+v, want content=ok prompt=18 completion=7", got.String(), metrics)
+		}
+	})
+
+	t.Run("truncated_usage_at_eof", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":18")
+		}))
+		defer srv.Close()
+
+		_, err := StreamChatCompletion(context.Background(), srv.Client(), ChatSendRequest{
+			Endpoint: srv.URL,
+			Model:    "test-model",
+			Prompt:   "hello",
+			Params:   DefaultChatParams(),
+		}, nil, func(ChatStreamDelta) {})
+		if err == nil || !strings.Contains(err.Error(), "invalid SSE chunk JSON") {
+			t.Fatalf("expected invalid SSE chunk JSON error for truncated trailing event at EOF, got %v", err)
+		}
+	})
+
+	t.Run("done_at_eof_without_trailing_blank_line", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]")
+		}))
+		defer srv.Close()
+
+		var got strings.Builder
+		_, err := StreamChatCompletion(context.Background(), srv.Client(), ChatSendRequest{
+			Endpoint: srv.URL,
+			Model:    "test-model",
+			Prompt:   "hello",
+			Params:   DefaultChatParams(),
+		}, nil, func(d ChatStreamDelta) {
+			got.WriteString(d.Content)
+		})
+		if err != nil || got.String() != "ok" {
+			t.Fatalf("expected clean [DONE] EOF completion, got content=%q err=%v", got.String(), err)
+		}
+	})
+}
+
 func TestTruncateErrorTextPreservesValidUTF8(t *testing.T) {
 	s := "x" + strings.Repeat("错", 300)
 	got := truncateErrorText(s)

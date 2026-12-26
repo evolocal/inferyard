@@ -379,7 +379,7 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 				eventData = append(eventData, strings.TrimPrefix(raw, " "))
 			}
 		}
-		if err == nil && !sawFinish && len(eventData) > 0 {
+		if err == nil && ctx.Err() == nil && scanner.Err() == nil && len(eventData) > 0 {
 			flushEvent()
 		}
 		if err = cmp.Or(err, ctx.Err(), scanner.Err()); err == nil {
