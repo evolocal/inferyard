@@ -46,14 +46,35 @@ func formatClientStatusLabel(st clientconnect.ClientStatus) string {
 	}
 }
 
+func formatContextAgentTag(ctx int64) string {
+	if ctx <= 0 {
+		return ""
+	}
+	ctxStr := fmt.Sprintf("%d", ctx)
+	if ctx >= 1024 && ctx%1024 == 0 {
+		ctxStr = fmt.Sprintf("%dK", ctx/1024)
+	}
+	if ctx >= 32768 {
+		return fmt.Sprintf("%s, Agent Ready", ctxStr)
+	}
+	return fmt.Sprintf("%s, context < 32K", ctxStr)
+}
+
 func formatClientListHuman(w io.Writer, resolved resolvedGateway, statuses []clientconnect.ClientStatus) {
 	if resolved.Info.Running {
 		modelLabel := cmp.Or(strings.TrimSpace(resolved.Info.CurrentModel), clientconnect.DefaultCurrentModel)
-		sourceSuffix := ""
-		if resolved.Source == "discovered" {
-			sourceSuffix = ", standalone server"
+		var extras []string
+		if tag := formatContextAgentTag(resolved.Info.ContextWindow); tag != "" {
+			extras = append(extras, tag)
 		}
-		_, _ = fmt.Fprintf(w, "Gateway: %s (model: %s%s)\n\n", resolved.Info.BaseURL, modelLabel, sourceSuffix)
+		if resolved.Source == "discovered" {
+			extras = append(extras, "standalone server")
+		}
+		suffix := ""
+		if len(extras) > 0 {
+			suffix = ", " + strings.Join(extras, ", ")
+		}
+		_, _ = fmt.Fprintf(w, "Gateway: %s (model: %s%s)\n\n", resolved.Info.BaseURL, modelLabel, suffix)
 	} else {
 		_, _ = fmt.Fprintln(w, "Gateway: offline (start a model in InferYard Studio or pass --gateway <url>)")
 		_, _ = fmt.Fprintln(w)
@@ -140,10 +161,13 @@ func promptSelectModel(reader *bufio.Reader, w io.Writer, gw clientconnect.Gatew
 	}
 	for i, r := range gw.Routes {
 		tag := ""
+		if ctxTag := formatContextAgentTag(r.ContextWindow); ctxTag != "" {
+			tag += " [" + ctxTag + "]"
+		}
 		if r.IsCurrent && hasCurrentAlias {
-			tag = " (active)"
+			tag += " (active)"
 		} else if !hasCurrentAlias && r.ModelID == defaultModel {
-			tag = " [default]"
+			tag += " [default]"
 		}
 		_, _ = fmt.Fprintf(w, "  %d. %s%s\n", i+1, r.ModelID, tag)
 	}

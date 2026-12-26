@@ -1489,7 +1489,7 @@ func (p RunParams) WithTier(family, tier string) RunParams {
 	return out
 }
 func RunParamsTierMinContext(tier string) int64 {
-	return map[string]int64{RunParamsTierMemory: 32768, RunParamsTierThroughput: 16384}[tier]
+	return map[string]int64{RunParamsTierBalanced: 32768, RunParamsTierMemory: 16384, RunParamsTierThroughput: 32768}[tier]
 }
 func InferRunParamsTier(family string, p RunParams) string {
 	if len(p.ExtraArgs) > 0 || (family == "vllm" && p.TensorParallel != "") {

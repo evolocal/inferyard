@@ -276,26 +276,26 @@ func (s *Service) prepareAdoptedStandaloneService(workspace string, ref engineOw
 	if logPath != "" && !filepath.IsAbs(logPath) {
 		logPath = filepath.Join(workspace, "logs", logPath)
 	}
-	var pr supervisor.HealthProbeResult
+	var pr engineProbeOutcome
 	if owner.Endpoint != "" {
-		pr = supervisor.ProbeHealth(context.Background(), &http.Client{Timeout: 500 * time.Millisecond}, supervisor.HealthProbeOptions{Endpoint: owner.Endpoint, Family: owner.Family, AllowModelsFallback: owner.Local, RequireMLXVLM: ownerUsesMLXVLMServer(owner)})
-		if !pr.Ready {
+		pr = probeEngineHealthWithMetadata(context.Background(), &http.Client{Timeout: 500 * time.Millisecond}, supervisor.HealthProbeOptions{Endpoint: owner.Endpoint, Family: owner.Family, AllowModelsFallback: owner.Local, RequireMLXVLM: ownerUsesMLXVLMServer(owner)})
+		if !pr.health.Ready {
 			coreLog().Debug("adopted_engine_probe_not_ready",
 				"service_id", owner.ServiceID,
 				"engine", owner.Family,
 				"endpoint", owner.Endpoint,
-				"probe_url", pr.ProbeURL,
-				"http_status", pr.HTTPStatus,
-				"failure_reason", pr.FailureReason,
-				"detail", pr.Detail,
+				"probe_url", pr.health.ProbeURL,
+				"http_status", pr.health.HTTPStatus,
+				"failure_reason", pr.health.FailureReason,
+				"detail", pr.health.Detail,
 			)
 		}
 	}
-	st := ownerToEngineState(owner, pickStr(pr.Ready, "running", "starting"), EngineOriginStandalone, owner.ServiceID, logPath, port, true, nil)
-	if pr.Ready && pr.ServedModel != "" {
-		st.ServedModel = pr.ServedModel
+	st := ownerToEngineState(owner, pickStr(pr.health.Ready, "running", "starting"), EngineOriginStandalone, owner.ServiceID, logPath, port, true, nil)
+	if pr.health.Ready {
+		applyObservedEngineState(&st, pr.servedModel, pr.contextWindow)
 	}
-	return &engineEntry{ownerRef: ref, owner: owner, pidSnapshot: buildOwnerPIDSnapshot(owner.PID, owner), family: owner.Family, wasHealthy: pr.Ready, adopted: true, stop: make(chan struct{}), detach: make(chan struct{}), done: make(chan struct{}), state: st}
+	return &engineEntry{ownerRef: ref, owner: owner, pidSnapshot: buildOwnerPIDSnapshot(owner.PID, owner), family: owner.Family, wasHealthy: pr.health.Ready, adopted: true, stop: make(chan struct{}), detach: make(chan struct{}), done: make(chan struct{}), state: st}
 }
 func (s *Service) installAdoptedStandaloneServiceLocked(e *engineEntry) bool {
 	if e == nil || e.state.ServiceID == "" || e.state.ServiceID == primaryEngineServiceKey || s.services[e.state.ServiceID] != nil || s.orphanedServices[e.state.ServiceID] != nil {
@@ -1494,6 +1494,7 @@ type GatewayRoute struct {
 	EngineName    string `json:"engine_name,omitempty"`
 	BaseURL       string `json:"base_url"`
 	UpstreamModel string `json:"upstream_model"`
+	ContextWindow int64  `json:"context_window,omitempty"`
 	StartedAt     string `json:"started_at,omitempty"`
 	IsCurrent     bool   `json:"is_current"`
 }
@@ -1604,7 +1605,7 @@ func (s *Service) GatewayRoutes() []GatewayRoute {
 		up, key := cmp.Or(strings.TrimSpace(st.ServedModel), strings.TrimSpace(st.ModelName), strings.TrimSpace(st.Model)), GatewayTargetKeyLocal(st.ServiceID, cmp.Or(st.Port, portFromEndpoint(baseURL)))
 		if ok && up != "" && !seen[key] {
 			seen[key] = true
-			routes = append(routes, GatewayRoute{TargetKey: key, Scope: "local", ServiceID: strings.TrimSpace(st.ServiceID), DisplayName: cmp.Or(strings.TrimSpace(st.ModelName), up), EngineName: strings.TrimSpace(st.EngineName), BaseURL: baseURL, UpstreamModel: up, StartedAt: strings.TrimSpace(st.StartedAt)})
+			routes = append(routes, GatewayRoute{TargetKey: key, Scope: "local", ServiceID: strings.TrimSpace(st.ServiceID), DisplayName: cmp.Or(strings.TrimSpace(st.ModelName), up), EngineName: strings.TrimSpace(st.EngineName), BaseURL: baseURL, UpstreamModel: up, ContextWindow: st.ContextSize, StartedAt: strings.TrimSpace(st.StartedAt)})
 		}
 	}
 	if tunnels := s.Tunnels(); len(tunnels) > 0 && s.nodes != nil {
@@ -1640,7 +1641,7 @@ func (s *Service) GatewayRoutes() []GatewayRoute {
 				NodeName:    cmp.Or(strings.TrimSpace(snap.Record.DisplayName), strings.TrimSpace(t.NodeName), strings.TrimSpace(snap.Record.Hostname), t.NodeID),
 				DisplayName: cmp.Or(strings.TrimSpace(svc.ModelName), strings.TrimSpace(t.ModelName), up),
 				EngineName:  cmp.Or(strings.TrimSpace(svc.EngineName), strings.TrimSpace(t.EngineName)),
-				BaseURL:     baseURL, UpstreamModel: up, StartedAt: startedAt,
+				BaseURL:     baseURL, UpstreamModel: up, ContextWindow: svc.ContextSize, StartedAt: startedAt,
 			})
 		}
 		sort.SliceStable(remoteRoutes, func(i, j int) bool {
@@ -1873,13 +1874,7 @@ func (g *LocalGateway) handleModels(w http.ResponseWriter, r *http.Request) {
 	if !requireGatewayMethod(w, r, http.MethodGet) {
 		return
 	}
-	routes := g.service.GatewayRoutes()
-	data := make([]map[string]string, 1, len(routes)+1)
-	data[0] = map[string]string{"id": LocalGatewayCurrentModel, "object": "model", "owned_by": "inferyard"}
-	for _, rt := range routes {
-		data = append(data, map[string]string{"id": rt.ModelID, "object": "model", "owned_by": "inferyard"})
-	}
-	writeGatewayJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
+	writeGatewayJSON(w, http.StatusOK, map[string]any{"object": "list", "data": buildGatewayModelsPayload(g.service.GatewayRoutes())})
 }
 func (g *LocalGateway) shouldStripHeader(canonicalKey string) bool {
 	switch canonicalKey {

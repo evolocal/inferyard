@@ -342,7 +342,7 @@ func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunc
 	}
 	ctxSize := target.ContextSize
 	if ctxSize <= 0 {
-		ctxSize = cmp.Or(s.recommendedStandaloneContext(modelAsset), int64(8192))
+		ctxSize = cmp.Or(s.recommendedStandaloneContextFor(modelAsset, engineName), core.DefaultStandaloneContext)
 	}
 	preset := core.ServicePreset{
 		Model:        modelAsset.Name,

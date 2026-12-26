@@ -121,8 +121,12 @@ func TestDeviceCheckOutDirMultiRootAndCancel(t *testing.T) {
 
 func TestDeviceRecommendAndNVIDIAParser(t *testing.T) {
 	model := map[string]any{"path": "/m/test.gguf", "name": "Test", "size_bytes": 2 * GIB, "context_length": int64(16384), "status": "available", "chat_template_available": true}
-	if rec := Recommend(darwinM5Pro64G(), []map[string]any{model}, false); rec["status"] != "recommended" || asString(asMap(rec["selected"])["mode"]) != "metal" {
-		t.Fatalf("expected metal recommendation: %+v", rec)
+	if rec := Recommend(darwinM5Pro64G(), []map[string]any{model}, false); rec["status"] != "recommended" || asString(asMap(rec["selected"])["mode"]) != "metal" || asInt64Default(asMap(rec["selected"])["context_size"], 0) != 16384 {
+		t.Fatalf("expected metal recommendation with 16384 context: %+v", rec)
+	}
+	longModel := map[string]any{"path": "/m/qwen3-8b.gguf", "name": "Qwen3-8B", "size_bytes": 5 * GIB, "context_length": int64(131072), "status": "available", "chat_template_available": true}
+	if rec := Recommend(darwinM5Pro64G(), []map[string]any{longModel}, false); rec["status"] != "recommended" || asInt64Default(asMap(rec["selected"])["context_size"], 0) != 131072 {
+		t.Fatalf("expected 131072 context on 64G Mac for 5GiB 131K model: %+v", rec)
 	}
 	noChat := map[string]any{"path": "/m/nc.gguf", "name": "NC", "size_bytes": GIB, "status": "available", "chat_template_available": false}
 	if rec := Recommend(darwinM5Pro64G(), []map[string]any{noChat}, false); rec["status"] != "blocked" || rec["reason"] != "chat_template_unavailable" {

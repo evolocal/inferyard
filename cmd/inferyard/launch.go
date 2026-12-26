@@ -10,7 +10,7 @@ import (
 	"maps"
 	"os"
 	"runtime"
-	"strconv"
+	"slices"
 	"strings"
 
 	"inferyard/internal/clientconnect"
@@ -297,20 +297,23 @@ func runLaunchConnect(ctx context.Context, opts launchOptions, deps launchDeps) 
 		return emitLaunchErr(deps, opts.JSON, exitBlocked, reason, msg, map[string]any{"client_id": meta.ID})
 	}
 
-	if ephemeralCodex {
-		plan.Args = append(ephemeralCodexProviderArgs(resolved.Info.BaseURL), plan.Args...)
-	}
-
 	if resolved.ProxyToken != "" {
 		envCopy := maps.Clone(plan.Env)
 		if envCopy == nil {
 			envCopy = map[string]string{}
 		}
 		envCopy["INFERYARD_API_KEY"] = resolved.ProxyToken
+		if meta.ID == "dima" || envCopy["DIM_BASE_URL"] != "" {
+			envCopy["DIM_API_KEY"] = resolved.ProxyToken
+			delete(envCopy, "DIM_AUTH_TOKEN")
+			if !slices.Contains(plan.UnsetEnv, "DIM_AUTH_TOKEN") {
+				plan.UnsetEnv = append(slices.Clone(plan.UnsetEnv), "DIM_AUTH_TOKEN")
+			}
+		}
 		plan.Env = envCopy
 	}
 
-	mergedEnv := mergeLaunchEnv(deps.environ(), plan.Env, runtime.GOOS)
+	mergedEnv := mergeLaunchEnv(deps.environ(), plan.UnsetEnv, plan.Env, runtime.GOOS)
 	if !opts.JSON {
 		_, _ = fmt.Fprintf(deps.stderr, "Launching %s (model: %s, gateway: %s)...\n",
 			cmp.Or(plan.DisplayName, meta.DisplayName, meta.ID),
@@ -376,7 +379,7 @@ func resolveLaunchClientAndGateway(
 	if !opts.ConfigOnly && !clientconnect.SupportsLaunch(conn) {
 		return nil, resolved, emitLaunchUnsupportedErr(deps, opts.JSON, conn)
 	}
-	if !opts.ConfigOnly && resolved.Source == "discovered" && conn.Meta().WireAPI == clientconnect.WireAPIResponses {
+	if !opts.ConfigOnly && needsResponsesBridge(resolved, conn) {
 		if pErr := attachResponsesBridgeProxy(ctx, deps, &resolved); pErr != nil {
 			return nil, resolved, emitLaunchErr(deps, opts.JSON, exitError, "proxy_start_failed", pErr.Error(), nil)
 		}
@@ -394,6 +397,16 @@ func runLaunchConfigure(
 	selectedModel string,
 ) int {
 	meta := conn.Meta()
+	if !connectorSupportsConfigWrite(conn) {
+		launchCmd := clientconnect.FormatLaunchSnippet(meta.ID, selectedModel)
+		msg := fmt.Sprintf("%s (%s) does not write a config file", meta.DisplayName, meta.ID)
+		extra := map[string]any{"client_id": meta.ID}
+		if clientconnect.SupportsLaunch(conn) && launchCmd != "" {
+			msg = fmt.Sprintf("%s (%s) uses direct environment launch and does not require a config file; run %q instead", meta.DisplayName, meta.ID, launchCmd)
+			extra["launch_command"] = launchCmd
+		}
+		return emitLaunchErr(deps, opts.JSON, exitBlocked, "config_unsupported", msg, extra)
+	}
 	res, err := conn.Apply(ctx, targetGW)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -431,13 +444,4 @@ func connectorSupportsConfigWrite(conn clientconnect.Connector) bool {
 		return clientconnect.SupportsRestore(conn)
 	}
 	return true
-}
-
-func ephemeralCodexProviderArgs(baseURL string) []string {
-	return []string{
-		"-c", `model_providers.inferyard.name="InferYard"`,
-		"-c", "model_providers.inferyard.base_url=" + strconv.Quote(strings.TrimSpace(baseURL)),
-		"-c", `model_providers.inferyard.wire_api="responses"`,
-		"-c", `model_providers.inferyard.env_key="INFERYARD_API_KEY"`,
-	}
 }

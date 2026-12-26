@@ -194,7 +194,44 @@ func fetchGatewayHealth(ctx context.Context, client *http.Client, endpoint strin
 	return payload, nil
 }
 
-func fetchGatewayModels(ctx context.Context, client *http.Client, endpoint string, timeout time.Duration) ([]string, error) {
+type probedModel struct {
+	ID            string
+	ContextWindow int64
+}
+
+func parseOptionalInt64(raw json.RawMessage) int64 {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		return 0
+	}
+	var n int64
+	if err := json.Unmarshal(b, &n); err == nil && n > 0 {
+		return n
+	}
+	var f float64
+	if err := json.Unmarshal(b, &f); err == nil && f > 0 {
+		return int64(f)
+	}
+	return 0
+}
+
+func firstPositiveInt64(vals ...int64) int64 {
+	for _, v := range vals {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func isInferYardGatewayHealth(h *gatewayHealthPayload) bool {
+	if h == nil || !h.Running {
+		return false
+	}
+	return strings.TrimSpace(h.BaseURL) != "" || strings.TrimSpace(h.CurrentModel) != ""
+}
+
+func fetchGatewayModels(ctx context.Context, client *http.Client, endpoint string, timeout time.Duration) ([]probedModel, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -230,21 +267,39 @@ func fetchGatewayModels(ctx context.Context, client *http.Client, endpoint strin
 		return nil, fmt.Errorf("GET %s response data field is not a JSON array", endpoint)
 	}
 	var items []struct {
-		ID string `json:"id"`
+		ID            string          `json:"id"`
+		ContextWindow json.RawMessage `json:"context_window"`
+		ContextLength json.RawMessage `json:"context_length"`
+		MaxModelLen   json.RawMessage `json:"max_model_len"`
+		Limit         *struct {
+			Context json.RawMessage `json:"context"`
+		} `json:"limit"`
 	}
 	if err := json.Unmarshal(rawData, &items); err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(items))
+	out := make([]probedModel, 0, len(items))
 	for _, item := range items {
-		if id := strings.TrimSpace(item.ID); id != "" {
-			ids = append(ids, id)
+		id := strings.TrimSpace(item.ID)
+		if id == "" {
+			continue
 		}
+		var limitCtx int64
+		if item.Limit != nil {
+			limitCtx = parseOptionalInt64(item.Limit.Context)
+		}
+		ctxWindow := firstPositiveInt64(
+			parseOptionalInt64(item.ContextWindow),
+			parseOptionalInt64(item.ContextLength),
+			parseOptionalInt64(item.MaxModelLen),
+			limitCtx,
+		)
+		out = append(out, probedModel{ID: id, ContextWindow: ctxWindow})
 	}
-	return ids, nil
+	return out, nil
 }
 
-func buildProbedGatewayInfo(baseURL string, health *gatewayHealthPayload, modelIDs []string) GatewayInfo {
+func buildProbedGatewayInfo(baseURL string, health *gatewayHealthPayload, models []probedModel) GatewayInfo {
 	var currentTarget *GatewayRoute
 	var currentTargetID string
 	if health != nil && health.CurrentTarget != nil {
@@ -261,34 +316,50 @@ func buildProbedGatewayInfo(baseURL string, health *gatewayHealthPayload, modelI
 	}
 
 	hasCurrentAlias := false
-	seen := make(map[string]struct{}, len(modelIDs)+1)
-	routes := make([]GatewayRoute, 0, len(modelIDs))
-	for _, rawID := range modelIDs {
-		id := strings.TrimSpace(rawID)
+	var currentAliasCtx int64
+	seen := make(map[string]int, len(models)+1)
+	routes := make([]GatewayRoute, 0, len(models))
+	for _, item := range models {
+		id := strings.TrimSpace(item.ID)
 		if id == "" {
 			continue
 		}
 		if id == DefaultCurrentModel {
 			hasCurrentAlias = true
+			if item.ContextWindow > 0 && currentAliasCtx <= 0 {
+				currentAliasCtx = item.ContextWindow
+			}
 			continue
 		}
-		if _, dup := seen[id]; dup {
+		if idx, dup := seen[id]; dup {
+			if routes[idx].ContextWindow <= 0 && item.ContextWindow > 0 {
+				routes[idx].ContextWindow = item.ContextWindow
+			}
 			continue
 		}
-		seen[id] = struct{}{}
+		seen[id] = len(routes)
 		if currentTarget != nil && id == currentTargetID {
-			routes = append(routes, *currentTarget)
+			rt := *currentTarget
+			if rt.ContextWindow <= 0 && item.ContextWindow > 0 {
+				rt.ContextWindow = item.ContextWindow
+			}
+			routes = append(routes, rt)
 			continue
 		}
 		routes = append(routes, GatewayRoute{
 			ModelID:       id,
 			UpstreamModel: id,
+			ContextWindow: item.ContextWindow,
 			IsCurrent:     id == currentTargetID,
 		})
 	}
 	if currentTarget != nil && currentTargetID != DefaultCurrentModel {
 		if _, exists := seen[currentTargetID]; !exists {
-			routes = append([]GatewayRoute{*currentTarget}, routes...)
+			rt := *currentTarget
+			if rt.ContextWindow <= 0 && currentAliasCtx > 0 {
+				rt.ContextWindow = currentAliasCtx
+			}
+			routes = append([]GatewayRoute{rt}, routes...)
 		}
 	}
 
@@ -307,10 +378,31 @@ func buildProbedGatewayInfo(baseURL string, health *gatewayHealthPayload, modelI
 		}
 	}
 
+	var gwCtx int64
+	if currentTarget != nil && currentTarget.ContextWindow > 0 {
+		gwCtx = currentTarget.ContextWindow
+	}
+	if gwCtx <= 0 {
+		for _, r := range routes {
+			if r.IsCurrent && r.ContextWindow > 0 {
+				gwCtx = r.ContextWindow
+				break
+			}
+		}
+	}
+	if gwCtx <= 0 && currentAliasCtx > 0 {
+		gwCtx = currentAliasCtx
+	}
+	if gwCtx <= 0 && len(routes) > 0 && routes[0].ContextWindow > 0 {
+		gwCtx = routes[0].ContextWindow
+	}
+
 	return GatewayInfo{
-		BaseURL:      strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		Running:      true,
-		CurrentModel: currentModel,
-		Routes:       routes,
+		BaseURL:            strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		Running:            true,
+		CurrentModel:       currentModel,
+		ContextWindow:      gwCtx,
+		Routes:             routes,
+		IsInferYardGateway: isInferYardGatewayHealth(health),
 	}
 }

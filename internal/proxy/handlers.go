@@ -135,6 +135,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.ServedModel != "" {
 		nativePayload["model"] = s.cfg.ServedModel
 	}
+	nativePayload = sanitizeNativeResponsesPayload(nativePayload)
 	streaming, _ := nativePayload["stream"].(bool)
 	prefixBytes, prefixSHA := canonicalPromptPrefix(true, nativePayload)
 	fwdBody, err := canonicaljson.Marshal(nativePayload, canonicaljson.Options{})
@@ -156,7 +157,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 			ErrorCategory:     stringPtr(cat),
 			RequestBytes:      int64(len(rawBody)),
 			PrefixSHA256:      prefixSHA,
-			RequestToolsCount: sliceLen(payload["tools"]),
+			RequestToolsCount: sliceLen(nativePayload["tools"]),
 		}
 		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
 		writeProxyError(w, http.StatusBadGateway, "server_error", cat, err.Error())
@@ -171,7 +172,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
-	if mode == 0 && resp.StatusCode >= 200 && resp.StatusCode < 500 {
+	if mode == 0 && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		s.responsesSupport.Store(1)
 	}
 
@@ -183,7 +184,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		HTTPStatus:        resp.StatusCode,
 		RequestBytes:      int64(len(rawBody)),
 		PrefixSHA256:      prefixSHA,
-		RequestToolsCount: sliceLen(payload["tools"]),
+		RequestToolsCount: sliceLen(nativePayload["tools"]),
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		base.HTTPStatus = http.StatusBadGateway
@@ -259,7 +260,7 @@ func (s *Server) handleResponsesBridge(w http.ResponseWriter, r *http.Request, p
 		StartedAt:         startedAt,
 		RequestBytes:      reqBytes,
 		PrefixSHA256:      prefixSHA,
-		RequestToolsCount: sliceLen(payload["tools"]),
+		RequestToolsCount: sliceLen(chatReq["tools"]),
 	}
 
 	resp, err := s.doUpstreamPost(r.Context(), "/v1/chat/completions", canonicalBody, r.Header)

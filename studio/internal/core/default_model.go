@@ -14,7 +14,7 @@ const (
 	DefaultModelReasonUnknownMemory     = "unknown_memory"
 	DefaultModelReasonHardwareFits      = "hardware_fits"
 	DefaultModelReasonFallback          = "fallback"
-	defaultSelectModelContext           = int64(8192)
+	defaultSelectModelContext           = DefaultStandaloneContext
 )
 
 type DefaultModelSelectOptions struct {
@@ -48,15 +48,11 @@ type defaultModelCandidate struct {
 	order     int
 }
 
-func defaultModelContextFor(m ModelAsset, override int64) int64 {
-	if override > 0 {
-		return override
+func defaultModelContextFor(m ModelAsset, eng EngineAsset, opts DefaultModelSelectOptions) int64 {
+	if opts.ContextSize > 0 {
+		return opts.ContextSize
 	}
-	ctx := defaultSelectModelContext
-	if m.ContextLength != nil && *m.ContextLength > 0 {
-		ctx = min(ctx, *m.ContextLength)
-	}
-	return ctx
+	return RecommendStandaloneContext(opts.Snapshot, m, eng.Family, opts.GPULayers, opts.ExtraArgs)
 }
 
 func liveLaunchTierRank(a DualLayerMemoryAssessment) (int, string) {
@@ -134,7 +130,7 @@ func SelectDefaultModelForEngine(models []ModelAsset, eng EngineAsset, opts Defa
 		if !m.Available || !compat(m, eng) {
 			continue
 		}
-		ctxSize := defaultModelContextFor(m, opts.ContextSize)
+		ctxSize := defaultModelContextFor(m, eng, opts)
 		exclID := pickStr(m.Name != "" && eng.Name != "", ServiceIDFor(m.Name, eng.Name), "")
 		assess := AssessDualLayerMemory(opts.Snapshot, opts.CapturedAt, opts.ActiveServices, m, eng.Family, ctxSize, opts.GPULayers, opts.ExtraArgs, exclID)
 		tier, reason := liveLaunchTierRank(assess)

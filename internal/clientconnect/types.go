@@ -66,15 +66,18 @@ type GatewayRoute struct {
 	Scope         string `json:"scope,omitempty"`
 	NodeID        string `json:"node_id,omitempty"`
 	NodeName      string `json:"node_name,omitempty"`
+	ContextWindow int64  `json:"context_window,omitempty"`
 	IsCurrent     bool   `json:"is_current,omitempty"`
 }
 
 type GatewayInfo struct {
-	BaseURL      string         `json:"base_url"`
-	Running      bool           `json:"running"`
-	Error        string         `json:"error,omitempty"`
-	CurrentModel string         `json:"current_model,omitempty"`
-	Routes       []GatewayRoute `json:"routes,omitempty"`
+	BaseURL            string         `json:"base_url"`
+	Running            bool           `json:"running"`
+	Error              string         `json:"error,omitempty"`
+	CurrentModel       string         `json:"current_model,omitempty"`
+	ContextWindow      int64          `json:"context_window,omitempty"`
+	Routes             []GatewayRoute `json:"routes,omitempty"`
+	IsInferYardGateway bool           `json:"-"`
 }
 
 type ConnectAction struct {
@@ -119,6 +122,7 @@ type LaunchOptions struct {
 	Model     string   `json:"model,omitempty"`
 	WorkDir   string   `json:"work_dir,omitempty"`
 	ExtraArgs []string `json:"extra_args,omitempty"`
+	Terminal  string   `json:"terminal,omitempty"`
 }
 
 type LaunchPlan struct {
@@ -127,8 +131,10 @@ type LaunchPlan struct {
 	Binary      string            `json:"binary"`
 	Args        []string          `json:"args,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
+	UnsetEnv    []string          `json:"unset_env,omitempty"`
 	WorkDir     string            `json:"work_dir,omitempty"`
 	Interactive bool              `json:"interactive,omitempty"`
+	Terminal    string            `json:"terminal,omitempty"`
 	ConfigPath  string            `json:"config_path,omitempty"`
 	Model       string            `json:"model,omitempty"`
 	GatewayURL  string            `json:"gateway_url,omitempty"`
@@ -161,6 +167,12 @@ func WithModel(gw GatewayInfo, model string) GatewayInfo {
 	}
 	if trimmed := strings.TrimSpace(model); trimmed != "" {
 		out.CurrentModel = trimmed
+		for _, r := range out.Routes {
+			if r.ContextWindow > 0 && (strings.TrimSpace(r.ModelID) == trimmed || strings.TrimSpace(r.UpstreamModel) == trimmed) {
+				out.ContextWindow = r.ContextWindow
+				break
+			}
+		}
 	}
 	return out
 }

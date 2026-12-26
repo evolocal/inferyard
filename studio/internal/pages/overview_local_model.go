@@ -139,7 +139,7 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 
 	assess := cand.assessment
 	if !assess.Live.Known && chosenEng.Name != "" {
-		assess = s.assessDualLayerMemoryFor(m, chosenEng.Name, defaultServiceContextSize(s.recommendedStandaloneContext(m)), nil, nil, core.ServiceIDFor(m.Name, chosenEng.Name))
+		assess = s.assessDualLayerMemoryFor(m, chosenEng.Name, defaultServiceContextSize(s.recommendedStandaloneContextFor(m, chosenEng.Name)), nil, nil, core.ServiceIDFor(m.Name, chosenEng.Name))
 	}
 
 	workbenchSection(g.Tight, tr("overview.local_ready.heading"), func() {

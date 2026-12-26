@@ -214,25 +214,20 @@ func TestDeclarativeDetectPhasesAndApplyAllBuiltins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st := dima.Detect(context.Background(), gwDown); st.Phase != PhaseGatewayDown || !st.Installed || st.Version != "1.2.3" {
-		t.Fatalf("gateway_down status unexpected: %+v", st)
+	if st := dima.Detect(context.Background(), gwDown); st.Phase != PhaseGatewayDown || !st.Installed || !st.Configured || st.UsesGateway || st.CanConfigure || st.CanRestore || !st.CanLaunch || st.Version != "1.2.3" {
+		t.Fatalf("dima gateway_down status unexpected: %+v", st)
 	}
-	if st := dima.Detect(context.Background(), gwRunning); st.Phase != PhaseNeedsConnect || st.PrimaryAction.Kind != ActionWriteConfig {
-		t.Fatalf("needs_connect status unexpected: %+v", st)
-	}
-	if _, err := dima.Apply(context.Background(), gwRunning); err != nil {
-		t.Fatalf("dima Apply: %v", err)
-	}
-	if st := dima.Detect(context.Background(), gwNoModel); st.Phase != PhaseNoModel || st.PrimaryAction.Kind != ActionStartModel {
-		t.Fatalf("no_model status unexpected: %+v", st)
-	}
-	if st := dima.Detect(context.Background(), gwNewPort); st.Phase != PhaseNeedsUpdate || st.PrimaryAction.Kind != ActionWriteConfig {
-		t.Fatalf("needs_update status unexpected: %+v", st)
+	if st := dima.Detect(context.Background(), gwNoModel); st.Phase != PhaseNoModel || !st.UsesGateway || st.PrimaryAction.Kind != ActionStartModel {
+		t.Fatalf("dima no_model status unexpected: %+v", st)
 	}
 	if st := dima.Detect(context.Background(), gwRunning); st.Phase != PhaseReady || !st.Ready || !st.UsesGateway ||
 		st.PrimaryAction.Kind != ActionLaunch || st.PrimaryAction.LabelKey != "client.action.launch" ||
-		st.Kind != ClientKindCLI || !st.CanConfigure || !st.CanLaunch || !st.CanRestore || st.LaunchSnippet != "inferyard launch dima" {
-		t.Fatalf("ready status unexpected: %+v", st)
+		st.Kind != ClientKindCLI || st.CanConfigure || !st.CanLaunch || st.CanRestore || st.LaunchSnippet != "inferyard launch dima" ||
+		!strings.Contains(st.CommandSnippet, "DIM_BASE_URL="+gwRunning.BaseURL) || !strings.Contains(st.CommandSnippet, "DIM_MAX_CONTEXT_TOKENS=32768") {
+		t.Fatalf("dima ready status unexpected: %+v", st)
+	}
+	if _, err := dima.Apply(context.Background(), gwRunning); err == nil {
+		t.Fatal("expected error from dima Apply since dima uses direct env launch")
 	}
 
 	codexPath := filepath.Join(home, ".codex", "config.toml")

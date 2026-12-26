@@ -228,26 +228,7 @@ func ReplaceOrAppendFlag(argv, names []string, flag, value string) []string {
 }
 
 func MergeExtraServiceFlags(family string, argv, extraArgs []string) []string {
-	fam := firstNonEmpty(strings.ToLower(strings.TrimSpace(family)), "llama-cpp")
-	specs, updated := replaceableSpecs[fam], append([]string(nil), argv...)
-	var passthrough []string
-	for i := 0; i < len(extraArgs); {
-		tok, replaced := extraArgs[i], false
-		for _, spec := range specs {
-			if slices.Contains(spec.names, tok) && i+1 < len(extraArgs) && isValueToken(extraArgs[i+1]) {
-				updated, i, replaced = ReplaceOrAppendFlag(updated, spec.names, spec.canonical, extraArgs[i+1]), i+2, true
-				break
-			}
-			if key, val, hasEq := strings.Cut(tok, "="); hasEq && slices.Contains(spec.names, key) {
-				updated, i, replaced = ReplaceOrAppendFlag(updated, spec.names, spec.canonical, val), i+1, true
-				break
-			}
-		}
-		if !replaced {
-			passthrough, i = append(passthrough, tok), i+1
-		}
-	}
-	return append(updated, passthrough...)
+	return mergeExtraServiceFlags(family, argv, extraArgs)
 }
 
 func formalMLXScriptPathInStartupArgs(args []string) (string, bool) {

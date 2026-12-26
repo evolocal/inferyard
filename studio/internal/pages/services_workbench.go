@@ -105,7 +105,7 @@ func (s *viewState) servicesQuickStartModels(limit int) []quickStartModelCandida
 		if bestEng.Name == "" {
 			continue
 		}
-		ctxSize := defaultServiceContextSize(s.recommendedStandaloneContext(m))
+		ctxSize := defaultServiceContextSize(s.recommendedStandaloneContextFor(m, bestEng.Name))
 		assess := core.AssessDualLayerMemory(dev.Snapshot, capAt, activeSvcs, m, bestEng.Family, ctxSize, nil, nil, "")
 		rank := 4
 		switch assess.Live.Status {

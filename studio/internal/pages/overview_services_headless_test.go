@@ -404,7 +404,7 @@ func TestServicesParamsMemoryPLEAndFormalMLXHeadless(t *testing.T) {
 		overlayClickSettle(t, tt, tr("services.card.action.params"))
 		t1Must(t, s.serviceParams.open && s.serviceParams.mode == serviceParamsModeRunning && s.serviceParams.serviceID == runSvc.ServiceID, "running drawer")
 		requireTexts(t, tt, tr("services.params.title.running"), tr("services.params.action.save_restart"))
-		rlSelectOption(t, tt, tr("common.context_length"), "32K")
+		rlSelectOption(t, tt, tr("common.context_length"), formatStandaloneContextOptionLabel(32768))
 		t1Must(t, s.serviceParams.contextPreset == "32768" && s.serviceParams.tier == serviceParamsTierCustom, "32K")
 		overlayClickSettle(t, tt, tr("services.params.lan_label"))
 		requireTexts(t, tt, tr("services.params.lan_warning"))

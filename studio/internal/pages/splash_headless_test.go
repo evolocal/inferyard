@@ -72,7 +72,7 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 
 	preview := sParams.buildServiceParamsCommandPreview(ggufModel, true, core.StandaloneStartRequest{ContextSize: 8192, Port: 8000})
 	for _, want := range []string{
-		"/engines/splash-1.9.1/splash serve --model local/Qwen3-8B-Q4_K_M --model-dir /models/Qwen3-8B-Q4_K_M.gguf --served-model-name Qwen3-8B-Q4_K_M --announce-served-name --max-context 8192 --host 127.0.0.1 --port 8000",
+		"/engines/splash-1.9.1/splash serve --model local/Qwen3-8B-Q4_K_M --model-dir /models/Qwen3-8B-Q4_K_M.gguf --served-model-name Qwen3-8B-Q4_K_M --announce-served-name --max-context 8192 --strict-thinking auto --host 127.0.0.1 --port 8000",
 		"--kv-format int8",
 		"--state-format bf16",
 		"--weights original",
@@ -112,7 +112,7 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 	}
 	hfPreview := sParams.buildServiceParamsCommandPreview(qwen4Model, true, core.StandaloneStartRequest{ContextSize: 16384, Port: 8001})
 	for _, want := range []string{
-		"/engines/splash-1.9.1/splash serve --model unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M --model-dir /models/Qwen4-35B-A3B-UD-Q4_K_M.gguf --max-context 16384 --host 127.0.0.1 --port 8001",
+		"/engines/splash-1.9.1/splash serve --model unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M --model-dir /models/Qwen4-35B-A3B-UD-Q4_K_M.gguf --max-context 16384 --strict-thinking auto --host 127.0.0.1 --port 8001",
 		"--kv-format nvfp4",
 		"--max-concurrent-requests 4",
 	} {
@@ -147,7 +147,7 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 		splashMaxConc:  "4",
 	}
 	spacedPreview := sParams.buildServiceParamsCommandPreview(qwen4Model, true, core.StandaloneStartRequest{ContextSize: 8192, Port: 8002})
-	wantSpaced := "/engines/splash-1.9.1/splash serve --model local/Qwen4-35B-A3B-GSQ-RCO-Q2-X --model-dir /models/Qwen4-35B-A3B-UD-Q4_K_M.gguf --served-model-name Qwen4-35B-A3B-GSQ-RCO-Q2-X --announce-served-name --max-context 8192 --host 127.0.0.1 --port 8002"
+	wantSpaced := "/engines/splash-1.9.1/splash serve --model local/Qwen4-35B-A3B-GSQ-RCO-Q2-X --model-dir /models/Qwen4-35B-A3B-UD-Q4_K_M.gguf --served-model-name Qwen4-35B-A3B-GSQ-RCO-Q2-X --announce-served-name --max-context 8192 --strict-thinking auto --host 127.0.0.1 --port 8002"
 	if !strings.Contains(spacedPreview, wantSpaced) {
 		t.Fatalf("Splash spaced alias command preview %q missing %q", spacedPreview, wantSpaced)
 	}
@@ -178,7 +178,7 @@ func TestSplashBrandIconParamsAndHardwareDrawerHeadless(t *testing.T) {
 		splashMaxConc:  "4",
 	}
 	leadingPreview := sParams.buildServiceParamsCommandPreview(qwen4Model, true, core.StandaloneStartRequest{ContextSize: 8192, Port: 8003})
-	wantLeading := "/engines/splash-1.9.1/splash serve --model local/Qwen4-35B --model-dir /models/Qwen4-35B-A3B-UD-Q4_K_M.gguf --served-model-name=-Qwen4-35B --announce-served-name --max-context 8192 --host 127.0.0.1 --port 8003"
+	wantLeading := "/engines/splash-1.9.1/splash serve --model local/Qwen4-35B --model-dir /models/Qwen4-35B-A3B-UD-Q4_K_M.gguf --served-model-name=-Qwen4-35B --announce-served-name --max-context 8192 --strict-thinking auto --host 127.0.0.1 --port 8003"
 	if !strings.Contains(leadingPreview, wantLeading) {
 		t.Fatalf("Splash leading delimiter command preview %q missing %q", leadingPreview, wantLeading)
 	}

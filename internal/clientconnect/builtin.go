@@ -7,52 +7,26 @@ var builtinDeclarativeSpecs = []ClientSpec{
 		SchemaVersion: ClientSpecSchemaVersion,
 		ID:            "dima",
 		DisplayName:   "Dima",
-		Description:   "Connect the Dima coding agent CLI to InferYard's local gateway via a dedicated model config file.",
+		Description:   "Connect the Dima coding agent CLI to InferYard's local gateway via session-local environment variables.",
 		WebsiteURL:    "https://github.com/arcships/dim",
 		Kind:          ClientKindCLI,
 		WireAPI:       WireAPIChatCompletions,
 		Priority:      20,
 		Detect: ClientDetectSpec{
-			Binary:               "dima",
-			VersionArgs:          []string{"--version"},
-			ConfigPath:           "~/.inferyard/clients/dima-model-config.json",
-			ConfiguredSubstrings: []string{`"inferyard"`, `"openai-chat"`},
+			Binary:      "dima",
+			VersionArgs: []string{"--version"},
 		},
-		ConfigWrite: ClientWriteSpec{
-			Mode:       "file_template",
-			Path:       "~/.inferyard/clients/dima-model-config.json",
-			ProviderID: "inferyard",
-			Template: `{
-  "defaultModel": {
-    "providerId": "inferyard",
-    "modelId": "{{current_model}}"
-  },
-  "providers": [
-    {
-      "id": "inferyard",
-      "kind": "openai-chat",
-      "baseUrl": "{{gateway_base_url}}",
-      "apiKeyEnv": "INFERYARD_API_KEY",
-      "headers": {},
-      "models": [
-        {
-          "id": "{{current_model}}",
-          "contextWindow": 131072,
-          "maxOutputTokens": 8192,
-          "config": {
-            "maxTokens": 4096
-          }
-        }
-      ]
-    }
-  ]
-}`,
-		},
-		CommandTemplate: "INFERYARD_API_KEY=not-needed dima --model-config {{config_path}}",
+		CommandTemplate: "DIM_BASE_URL={{gateway_base_url}} DIM_API_FORMAT=openai-chat DIM_MODEL={{current_model}} DIM_MAX_CONTEXT_TOKENS={{context_window}} DIM_MAX_OUTPUT_TOKENS={{max_output_tokens}} dima",
 		Launch: &ClientLaunchSpec{
 			Interactive: true,
-			Env:         map[string]string{"INFERYARD_API_KEY": "{{api_key}}"},
-			Args:        []string{"--model-config", "{{config_path}}"},
+			UnsetEnv:    []string{"DIM_API_KEY", "DIM_AUTH_TOKEN"},
+			Env: map[string]string{
+				"DIM_BASE_URL":           "{{gateway_base_url}}",
+				"DIM_API_FORMAT":         "openai-chat",
+				"DIM_MODEL":              "{{current_model}}",
+				"DIM_MAX_CONTEXT_TOKENS": "{{context_window}}",
+				"DIM_MAX_OUTPUT_TOKENS":  "{{max_output_tokens}}",
+			},
 		},
 	},
 	{
@@ -80,11 +54,22 @@ base_url = "{{gateway_base_url}}"
 wire_api = "responses"
 env_key = "INFERYARD_API_KEY"`,
 		},
-		CommandTemplate: `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"' -c 'model="{{current_model}}"'`,
+		CommandTemplate: `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"' -c 'model_providers.inferyard.base_url="{{gateway_base_url}}"' -c 'model="{{current_model}}"' -c 'web_search="disabled"' -c 'features.apps=false' -c 'model_context_window={{context_window}}' -c 'model_auto_compact_token_limit={{auto_compact_limit}}'`,
 		Launch: &ClientLaunchSpec{
 			Interactive: true,
 			Env:         map[string]string{"INFERYARD_API_KEY": "{{api_key}}"},
-			Args:        []string{"-c", `model_provider="inferyard"`, "-c", `model="{{current_model}}"`},
+			Args: []string{
+				"-c", `model_provider="inferyard"`,
+				"-c", `model_providers.inferyard.name="InferYard"`,
+				"-c", `model_providers.inferyard.base_url="{{gateway_base_url}}"`,
+				"-c", `model_providers.inferyard.wire_api="responses"`,
+				"-c", `model_providers.inferyard.env_key="INFERYARD_API_KEY"`,
+				"-c", `model="{{current_model}}"`,
+				"-c", `web_search="disabled"`,
+				"-c", `features.apps=false`,
+				"-c", `model_context_window={{context_window}}`,
+				"-c", `model_auto_compact_token_limit={{auto_compact_limit}}`,
+			},
 		},
 	},
 	{
@@ -119,8 +104,8 @@ env_key = "INFERYARD_API_KEY"`,
     {
       "id": "{{current_model}}",
       "name": "InferYard ({{current_model}})",
-      "contextWindow": 131072,
-      "maxTokens": 8192
+      "contextWindow": {{context_window}},
+      "maxTokens": {{max_output_tokens}}
     }
   ]
 }`,
@@ -164,8 +149,8 @@ env_key = "INFERYARD_API_KEY"`,
         models:
           - id: "{{current_model}}"
             name: "InferYard ({{current_model}})"
-            contextWindow: 131072
-            maxTokens: 8192
+            contextWindow: {{context_window}}
+            maxTokens: {{max_output_tokens}}
             input: [text]`,
 		},
 		CommandTemplate: "INFERYARD_API_KEY=not-needed dsh web",

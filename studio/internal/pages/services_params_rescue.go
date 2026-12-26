@@ -241,7 +241,7 @@ func (s *viewState) renderServiceParamsModelPickerField(ms []svcMA) {
 	engLbl := pick(hasEngAsset, modelEngineLabel(engAsset), st.engine)
 	richOpts := make([]richModelOption, 0, len(ms))
 	for _, cm := range ms {
-		cmCtx := defaultServiceContextSize(s.recommendedStandaloneContext(cm))
+		cmCtx := defaultServiceContextSize(s.recommendedStandaloneContextFor(cm, st.engine))
 		cmAssess := s.assessDualLayerMemoryFor(cm, st.engine, cmCtx, nil, nil, core.ServiceIDFor(cm.Name, st.engine))
 		richOpts = append(richOpts, buildRichModelOption(cm, engLbl, cmAssess, s.isModelEngineServiceRunning(cm.Name, st.engine)))
 	}

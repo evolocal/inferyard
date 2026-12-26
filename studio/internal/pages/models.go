@@ -39,7 +39,7 @@ const (
 
 var (
 	environmentName, modelParamSizeRe                                                                          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`), regexp.MustCompile(`(?i)(?:^|[-_.\s])(\d+(?:\.\d+)?[BM])(?:$|[-_.\s])`)
-	standaloneContextPresets                                                                                   = []int64{4096, 8192, 16384, 32768, 65536, 131072}
+	standaloneContextPresets                                                                                   = []int64{4096, 8192, 16384, 32768, 65536, 131072, 204800, 262144}
 	downloadStateKinds                                                                                         = map[string]design.StateKind{"done": mdlSS, "cancelling": mdlSW, "failed": mdlSD, "downloading": mdlSA}
 	modelBrandCanon                                                                                            = map[string]string{"qwen": "Qwen", "qwen2": "Qwen2", "qwen2.5": "Qwen2.5", "qwen3": "Qwen3", "llama": "Llama", "llama3": "Llama 3", "bonsai": "Bonsai", "ternary-bonsai": "Ternary-Bonsai", "smollm2": "SmolLM2", "deepseek": "DeepSeek", "deepseek2": "DeepSeek2", "gemma": "Gemma", "gemma2": "Gemma 2", "gemma3": "Gemma 3", "mistral": "Mistral", "phi": "Phi", "phi3": "Phi-3", "phi4": "Phi-4", "lfm2": "LFM2"}
 	mdlQuantTags                                                                                               = []string{"PTQ1_0", "PQ2_0", "AD-6BIT", "AD-4BIT", "AD-3BIT", "AD-2BIT", "IQ2_XXS", "IQ3_XXS", "IQ4_XS", "IQ4_NL", "Q2_K", "Q3_K_XL", "Q3_K_M", "Q4_K_XL", "Q4_K_M", "Q4_K_S", "Q4_0", "Q5_K_XL", "Q5_K_M", "Q5_K_S", "Q6_K", "Q8_K_XL", "Q8_0", "MXFP4", "FP16", "BF16", "FP8", "8BIT", "8-BIT", "6BIT", "6-BIT", "4BIT", "4-BIT", "3BIT", "3-BIT", "2BIT", "2-BIT"}
@@ -848,7 +848,7 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 					chosenE, _ := s.cardEngine(m, engines)
 					engName = chosenE.Name
 				}
-				assess := s.assessDualLayerMemoryFor(m, engName, defaultServiceContextSize(s.recommendedStandaloneContext(m)), nil, nil, core.ServiceIDFor(m.Name, engName))
+				assess := s.assessDualLayerMemoryFor(m, engName, defaultServiceContextSize(s.recommendedStandaloneContextFor(m, engName)), nil, nil, core.ServiceIDFor(m.Name, engName))
 				if assess.Live.Known {
 					liveTxt, liveKind = liveLaunchStatusBadgeSpec(assess.Live.Status)
 				}
@@ -1466,7 +1466,9 @@ func (s *viewState) modelStorageAndRootsView() {
 	extFn := func() {
 		for _, d := range extra {
 			rm, rl, trn := s.withNotify(func() { s.mutateExtraModelsRoot(d, true) }), trf("models.roots.remove_label", "dir", d), sy.Transparent
-			r1, r2, r3 := func() { mdlIcon(remixicon.Folder, 12, c.FgSecondary) }, func() { mdlTip(mdlTxt(compactDisplayPath(d, 2), ty.ShellLabel, 400, c.FgPrimary, dS).TruncateMiddle(), d) }, func() {
+			r1, r2, r3 := func() { mdlIcon(remixicon.Folder, 12, c.FgSecondary) }, func() {
+				mdlTip(mdlTxt(compactDisplayPath(d, 2), ty.ShellLabel, 400, c.FgPrimary, dS).TruncateMiddle(), d)
+			}, func() {
 				mdlHoverXBtn("remove-extra-root-"+d, rl, rmTip, t.Control.XS, 12, trn, c.FgTertiary, s.busy, rm)
 			}
 			rowOf(g.Atomic, mdlDo(r1, r2, r3), chipS).Key("extra-model-root-" + d)
@@ -1559,19 +1561,15 @@ func snapshotInt64(raw any) (int64, bool) {
 	return pick(okF, int64(f), v), okF || okI
 }
 func (s *viewState) recommendedStandaloneContext(m core.ModelAsset) int64 {
-	rec, cl := int64(0), mdlPosInt64(m.ContextLength)
-	if snap, err := parseDeviceSnapshot(s.activeDevice().Snapshot); m.Path != "" && err == nil && snap != nil {
-		sel, _ := snap.object("recommendation")["selected"].(map[string]any)
-		sp, _ := sel["model_path"].(string)
-		v, vok := snapshotInt64(sel["context_size"])
-		rec = pick(sp != "" && cleanMatchPath(sp) == cleanMatchPath(m.Path) && vok && v > 0, v, int64(0))
-	}
-	return pick(cl > 0, min(cmp.Or(rec, int64(8192)), cl), cmp.Or(rec, int64(8192)))
+	return s.recommendedStandaloneContextFor(m, "")
+}
+func (s *viewState) recommendedStandaloneContextFor(m core.ModelAsset, engineName string) int64 {
+	return core.RecommendStandaloneContext(s.activeDevice().Snapshot, m, s.serviceParamsEngineFamily(engineName), nil, nil)
 }
 func standaloneContextOptions(m core.ModelAsset) []design.NativeSelectOption[string] {
 	cl := mdlPosInt64(m.ContextLength)
 	return append(mdlFilterMap(standaloneContextPresets, func(v int64) (mdlOpt, bool) {
-		return mdlOpt{Value: strconv.FormatInt(v, 10), Label: formatContextTokens(v)}, cl == 0 || v <= cl
+		return mdlOpt{Value: strconv.FormatInt(v, 10), Label: formatStandaloneContextOptionLabel(v)}, cl == 0 || v <= cl
 	}), mdlOpt{Value: standaloneCustomContext, Label: mdlTR("common.custom")})
 }
 func (s *viewState) standaloneMemoryShortfall(m core.ModelAsset) string {
@@ -1750,7 +1748,7 @@ func (s *viewState) standaloneDrawer() {
 				cv, err := strconv.ParseInt(pick(st.contextPreset == standaloneCustomContext, mdlTrim(st.customContext), st.contextPreset), 10, 64)
 				bad := err != nil || cv <= 0 || (cl > 0 && cv > cl)
 				cErr, cv := pick(!bad, "", pick(cl > 0, mdlTRf("models.serve.drawer.context_invalid", "limit", strconv.FormatInt(cl, 10)), mdlTR("models.serve.drawer.context_invalid_nolimit"))), pick(bad, int64(0), cv)
-				b, wGB, _ := s.estimateLocalMemoryBudgetWithFactor(m.Name, st.engineName, pick(cv > 0, cv, int64(8192)), nil, 1.0)
+				b, wGB, _ := s.estimateLocalMemoryBudgetWithFactor(m.Name, st.engineName, defaultServiceContextSize(cv), nil, 1.0)
 				o, mErr := serviceMemoryBarOptions{CanLowerContext: engineSupportsContextTuning(s.serviceParamsEngineFamily(st.engineName)) && wGB <= b.RemainingGB+1e-6, OnRefresh: s.drawerMemoryRefreshAction()}, pick(b.Known, "", s.standaloneMemoryShortfall(m))
 				return cv, cErr, b, o, mErr, len(eOpts) > 0 && st.engineName != "" && cErr == "" && (!b.Known || b.Enough) && mErr == "" && !s.busy && !st.isPreparing(m.Name)
 			}
@@ -1784,7 +1782,7 @@ func (s *viewState) standaloneDrawer() {
 				revN("standalone-drawer-ctx-err", func() string { _, ce, _, _, _, _ := compute(); return ce })
 				revD("standalone-drawer-mem-budget", func() bool { _, _, b, _, _, _ := compute(); return b.Known }, func() {
 					cv, _, b, o, _, _ := compute()
-					assess := s.assessDualLayerMemoryFor(m, st.engineName, pick(cv > 0, cv, int64(8192)), nil, nil, core.ServiceIDFor(m.Name, st.engineName))
+					assess := s.assessDualLayerMemoryFor(m, st.engineName, defaultServiceContextSize(cv), nil, nil, core.ServiceIDFor(m.Name, st.engineName))
 					mdlFillCol(design.TokensOf().Space.Rel.Tight, func() {
 						if assess.Live.Known || assess.Hardware.Known {
 							renderDualLayerMemoryBadges(assess)

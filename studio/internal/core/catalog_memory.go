@@ -208,6 +208,16 @@ func matchCatalogProfileForAsset(m ModelAsset, engineFamily string) (catalog.Raw
 	return catalog.RawArtifact{}, catalog.RawProfile{}, false
 }
 
+const splashHotKVCacheCapGB = 1.0
+
+func applyEngineKVMemoryCap(engineFamily string, weightsGB, kvGB, totalGB float64) (float64, float64, float64) {
+	if strings.EqualFold(strings.TrimSpace(engineFamily), "splash") && kvGB > splashHotKVCacheCapGB {
+		kvGB = splashHotKVCacheCapGB
+		totalGB = roundMemoryGB(max(0.1, weightsGB+kvGB))
+	}
+	return weightsGB, kvGB, totalGB
+}
+
 func EstimateModelAssetMemory(m ModelAsset, engineFamily string, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
 	mb := m.EffectiveMemoryBytes()
 	sizeBytes := int64Val(mb)
@@ -217,11 +227,17 @@ func EstimateModelAssetMemory(m ModelAsset, engineFamily string, contextSize int
 			dlBytes, prof.EstimatedMemBytes, prof.EffectiveRecommendedContext(), contextSize,
 			catalog.ExtraArgsKVFactor(prof.Engine, prof.RecommendedArgs), kvFactor,
 		); calOK {
+			w, kv, tot = applyEngineKVMemoryCap(engineFamily, w, kv, tot)
 			return w, kv, tot, true
 		}
 	}
 	if sizeBytes <= 0 {
 		return 0, 0, 0, false
 	}
-	return catalog.EstimateModelMemoryWithArch(sizeBytes, contextSize, kvFactor, m.KVArch())
+	w, kv, tot, estOK := catalog.EstimateModelMemoryWithArch(sizeBytes, contextSize, kvFactor, m.KVArch())
+	if !estOK {
+		return 0, 0, 0, false
+	}
+	w, kv, tot = applyEngineKVMemoryCap(engineFamily, w, kv, tot)
+	return w, kv, tot, true
 }

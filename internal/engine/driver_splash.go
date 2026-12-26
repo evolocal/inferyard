@@ -214,7 +214,9 @@ func (*splashDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
 	if req.ContextSize > 0 {
 		args = append(args, "--max-context", strconv.Itoa(req.ContextSize))
 	}
-	if !req.Standalone {
+	if req.Standalone {
+		args = append(args, "--strict-thinking", "auto")
+	} else {
 		args = append(args, "--no-webui", "--max-concurrent-requests", "1")
 	}
 	return append(args, req.NetworkArgs...), nil
@@ -301,6 +303,7 @@ func (*splashDriver) ExtractRequestedParams(in RequestedParamsInput) map[string]
 		"mmproj":                   {"--mmproj"},
 		"reasoning_effort":         {"--reasoning-effort"},
 		"default_reasoning_effort": {"--default-reasoning-effort"},
+		"strict_thinking":          {"--strict-thinking"},
 		"gpu_share":                {"--gpu-share"},
 		"idle_release":             {"--idle-release"},
 		"max_cache_disk":           {"--max-cache-disk"},
@@ -309,12 +312,13 @@ func (*splashDriver) ExtractRequestedParams(in RequestedParamsInput) map[string]
 		"expert_memory":            {"--expert-memory"},
 	}, map[string]bool{
 		"--persistent-cache": true,
+		"--strict-thinking":  true,
 	}, map[string]bool{
 		"--disable-ane":   true,
 		"--language-only": true,
 	}, out)
 
-	for _, lowKey := range []string{"kv_format", "state_format", "activations", "weights", "reasoning_effort", "default_reasoning_effort"} {
+	for _, lowKey := range []string{"kv_format", "state_format", "activations", "weights", "reasoning_effort", "default_reasoning_effort", "strict_thinking"} {
 		if v, ok := out[lowKey]; ok {
 			out[lowKey] = strings.ToLower(strings.TrimSpace(v))
 		}

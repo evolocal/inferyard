@@ -342,17 +342,37 @@ func (s *viewState) openServiceParamsDrawerForModelEngine(m core.ModelAsset, eng
 	s.applyPresetForSelection(nm, eng)
 }
 
+func (s *viewState) upgradeLegacyDefaultPresetContext(p core.ServicePreset, m core.ModelAsset, hasModel bool) core.ServicePreset {
+	if !hasModel || strings.TrimSpace(p.PresetName) != "" || p.ContextSize != 8192 {
+		return p
+	}
+	if len(p.ExtraArgs) > 0 || p.GPULayers != nil || p.Threads != nil || p.Formal || (p.StrataTuning != nil && !p.StrataTuning.IsEmpty()) {
+		return p
+	}
+	if rec := s.recommendedStandaloneContextFor(m, p.Engine); rec >= core.DefaultStandaloneContext {
+		p.ContextSize = rec
+	}
+	return p
+}
+
+func (s *viewState) clampTierContextWithArgs(m core.ModelAsset, hm bool, t int64, fam string, extraArgs []string) int64 {
+	if !hm {
+		return defaultServiceContextSize(t)
+	}
+	return defaultServiceContextSize(core.ClampContextToMemoryBudget(s.activeDevice().Snapshot, m, fam, t, nil, extraArgs))
+}
+
 func (s *viewState) defaultStandaloneStartRequest(m core.ModelAsset, engineName string) core.StandaloneStartRequest {
 	nm := cmp.Or(m.Name, remotePathBase(m.Path))
 	eng := cmp.Or(strings.TrimSpace(engineName), s.defaultServiceEngineForModel(nm))
 	if ps := s.lookupServicePresets(nm, eng); len(ps) > 0 {
 		p := orDefault(ps, func(x core.ServicePreset) bool { return strings.TrimSpace(x.PresetName) == "" })
-		return s.startRequestFromPreset(p)
+		return s.startRequestFromPreset(s.upgradeLegacyDefaultPresetContext(p, m, true))
 	}
 	return core.StandaloneStartRequest{
 		Model:       nm,
 		Engine:      eng,
-		ContextSize: defaultServiceContextSize(s.recommendedStandaloneContext(m)),
+		ContextSize: defaultServiceContextSize(s.recommendedStandaloneContextFor(m, eng)),
 	}
 }
 

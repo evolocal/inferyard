@@ -79,7 +79,7 @@ func (s *viewState) svcEngOpts() []selectOpt {
 	return svcFilterMap(orderEnginesWithinTracks(s.activeRegistry().Engines), func(e svcEA) (selectOpt, bool) { return svcOpt(e.Name, e.Name), s.isStandaloneEngineUsable(e) })
 }
 func (s *viewState) clampTierContext(m core.ModelAsset, hm bool, t int64) int64 {
-	return defaultServiceContextSize(pick(hm && derefOr(m.ContextLength) > 0 && t > derefOr(m.ContextLength), derefOr(m.ContextLength), t))
+	return s.clampTierContextWithArgs(m, hm, t, s.serviceParamsEngineFamily(s.serviceParams.engine), nil)
 }
 func svcRunParams(st *serviceParamsDrawerState, ex []string) core.RunParams {
 	return core.RunParams{
@@ -143,7 +143,7 @@ func (s *viewState) openServiceParamsDrawerForService(st core.EngineState) {
 func (s *viewState) applyPresetForSelection(m, e string) {
 	ma, ok := s.findModelAsset(m)
 	ps := s.lookupServicePresets(m, e)
-	p := pick(len(ps) > 0, orDefault(ps, func(x svcSP) bool { return trim(x.PresetName) == "" }), svcSP{Model: m, Engine: e, ContextSize: pick(ok, s.recommendedStandaloneContext(ma), int64(8192))})
+	p := pick(len(ps) > 0, s.upgradeLegacyDefaultPresetContext(orDefault(ps, func(x svcSP) bool { return trim(x.PresetName) == "" }), ma, ok), svcSP{Model: m, Engine: e, ContextSize: pick(ok, s.recommendedStandaloneContextFor(ma, e), core.DefaultStandaloneContext)})
 	s.serviceParams.lastLookupKey, s.serviceParams.savingNamedPreset, s.serviceParams.namedPresetDraft, s.serviceParams.presetChoice = e+"\x00"+m, false, "", p.PresetName
 	s.svcPopulatePreset(p)
 }
@@ -167,8 +167,9 @@ func (s *viewState) svcApplyTier(tier string) {
 		st, fam, t := &s.serviceParams, s.serviceParamsEngineFamily(s.serviceParams.engine), pick(tier == serviceParamsTierMemory || tier == serviceParamsTierThroughput, tier, serviceParamsTierBalanced)
 		m, ok := s.findModelAsset(st.model)
 		st.tier, st.extraArgsText = t, stripTierManagedExtraArgs(fam, t, st.extraArgsText)
-		s.svcSetCtx(m, ok, s.clampTierContext(m, ok, max(pick(ok, s.recommendedStandaloneContext(m), int64(8192)), core.RunParamsTierMinContext(t))))
-		svcSetTun(st, svcRunParams(st, nil).WithTier(fam, t))
+		tierParams := svcRunParams(st, nil).WithTier(fam, t)
+		svcSetTun(st, tierParams)
+		s.svcSetCtx(m, ok, s.clampTierContextWithArgs(m, ok, max(pick(ok, s.recommendedStandaloneContextFor(m, st.engine), core.DefaultStandaloneContext), core.RunParamsTierMinContext(t)), fam, tierParams.ComposeExtraArgs(fam)))
 	})
 }
 func (s *viewState) resetServiceParamsToDefault() {
@@ -225,7 +226,9 @@ func (s *viewState) serviceParamsDrawer() {
 	var rescueFam string
 	needsRescue := false
 	portSig, customCtxSig, gpuSig, thrSig, extraSig := bindSignal(&st.portText, false), bindSignal(&st.customContext, false), bindSignal(&st.gpuLayersText, false), bindSignal(&st.threadsText, false), bindSignal(&st.extraArgsText, false)
-	liveErr := func() string { return s.serviceParamsLiveValidationError(ma, hm, portSig, customCtxSig, gpuSig, thrSig, extraSig) }
+	liveErr := func() string {
+		return s.serviceParamsLiveValidationError(ma, hm, portSig, customCtxSig, gpuSig, thrSig, extraSig)
+	}
 	runK := pick(st.mode == serviceParamsModeRunning, "services.params.action.save_restart", "common.action.start_service")
 	sub := func(goRun bool) func() {
 		return s.act(func() {
@@ -305,7 +308,10 @@ func (s *viewState) serviceParamsDrawer() {
 				req, valErr = s.parseServiceParamsRequest(ma, hm)
 				svcRev("service-params-preset-bar", hm && st.engine != "", func() {
 					ps, ch, pLbl := s.lookupServicePresets(st.model, st.engine), trim(st.presetChoice), tr("services.params.preset.label")
-					opts := append([]selectOpt{svcOpt("", tr("services.params.preset.default"))}, svcFilterMap(ps, func(p svcSP) (selectOpt, bool) { n := trim(p.PresetName); return svcOpt(n, n), n != "" })...)
+					opts := append([]selectOpt{svcOpt("", tr("services.params.preset.default"))}, svcFilterMap(ps, func(p svcSP) (selectOpt, bool) {
+						n := trim(p.PresetName)
+						return svcOpt(n, s.presetSelectOptionLabel(p)), n != ""
+					})...)
 					pushIf(&opts, ch != "" && !hasSelectOption(opts, ch), svcOpt(ch, ch))
 					st.presetChoice = pick(hasSelectOption(opts, ch), ch, "")
 					bindSignal(&st.presetChoice, true, func(ch string) {
@@ -336,31 +342,27 @@ func (s *viewState) serviceParamsDrawer() {
 				bindSignal(&st.tier, true, s.svcApplyTier)
 				bindSignal(&st.contextPreset, true, func(string) { st.tier = serviceParamsTierCustom })
 				tLbl, pLbl, pDesc, cLbl, ctxL, lanL, lanD, lanW := tr("services.params.tier.label"), tr("services.params.port_label"), tr("services.params.port_desc"), tr("common.context_length"), tr("models.serve.drawer.context_custom_label"), tr("services.params.lan_label"), tr("services.params.lan_desc"), tr("services.params.lan_warning")
-				tOpts, pOpt, ch, cOpts, tk, stS, ctxSel := svcTuningOpts(st, serviceParamsTierBalanced+"=@services.params.tier.balanced|"+serviceParamsTierMemory+"=@services.params.tier.memory|"+serviceParamsTierThroughput+"=@services.params.tier.throughput", ""), design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")}, pick(hm && derefOr(ma.ContextLength) > 0, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(ma.ContextLength))), ""), standaloneContextOptions(ma), "service-params-tier", sy.AlignSelf(sy.Start), pick(colN > 1, selectFieldStableHint[string], selectField[string])
+				tOpts, pOpt, ch, cOpts, tk, stS := svcTuningOpts(st, serviceParamsTierBalanced+"=@services.params.tier.balanced|"+serviceParamsTierMemory+"=@services.params.tier.memory|"+serviceParamsTierThroughput+"=@services.params.tier.throughput", ""), design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")}, pick(hm && derefOr(ma.ContextLength) > 0, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(ma.ContextLength))), ""), standaloneContextOptions(ma), "service-params-tier", sy.AlignSelf(sy.Start)
 				t1, tS, pBox := func() { bodyTxt(tLbl, c.FgPrimary, sy.FontWeight(600), svcNoShr, svc1L) }, func() { segmentedControlNoClamp(tk, tLbl, &st.tier, tOpts).Style(stS) }, func() { studioTextBox(&st.portText, pOpt).Style(svcTNum) }
 				optBtn := func() {
 					emitIf(hm && st.engine != "" && engineSupportsOptimization(fam, s.remoteView()), func() {
 						ui.Spacer()
 						optLbl := pick(!s.remoteView() && engineSupportsNativeAutoTune(fam), trf("sweep.entry.params_drawer_strata", "engine", autoTuneEngineDisplayName(fam)), tr("sweep.entry.params_drawer_sweep"))
-						trailingIconButton(design.ButtonGhost, optLbl, remixicon.ArrowRight).Key("service-params-open-optimize").Style(svcNoShr).OnClick(s.act(func() {
-							s.openOptimizePage(st.engine, st.model, true)
-						}))
+						trailingIconButton(design.ButtonGhost, optLbl, remixicon.ArrowRight).Key("service-params-open-optimize").Style(svcNoShr).OnClick(s.act(func() { s.openOptimizePage(st.engine, st.model, true) }))
 					})
 				}
 				svcV(g.Atomic, func() { ui.Row().Style(svcWFill, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(svcDo(t1, optBtn)) }, tS)
-				twoCol(svcDo(func() { ctxSel(cLbl, ch, &st.contextPreset, cOpts) }, func() { renderServiceParamsPortField(pLbl, pDesc, pBox, portSig) }))
+				selectField(cLbl, ch, &st.contextPreset, cOpts)
 				svcRev("service-params-custom-ctx", st.contextPreset == standaloneCustomContext, func() { ui.Field(ctxL, func() { studioTextBox(&st.customContext).Style(svcTNum) }) })
+				s.renderServiceParamsAgentStatus(ma, hm, req, fam)
+				renderServiceParamsPortField(pLbl, pDesc, pBox, portSig)
 				svcV(g.Atomic, func() { labeledCheckboxRow(lanL, lanD, &st.lanAccess) }, func() { compactNoticeReveal("service-params-lan-warn", st.lanAccess, g.Atomic, svcSW, lanW) })
 			})
 			fields := []svcTF{
 				{"llama-cpp", "services.params.kv_cache_label", "", "-ctk -ctv --cache-type-k --cache-type-v --kv-cache-dtype", "$f16=@services.params.kv_f16|q8_0=@services.params.kv_q8|q4_0=@services.params.kv_q4", &st.kvCacheType, nil}, {"llama-cpp", "services.params.gpu_layers_label", "", "-ngl --gpu-layers --n-gpu-layers", "default=$def|all=@services.params.gpu_all|cpu=@services.params.gpu_cpu|custom=@services.params.gpu_custom", &st.gpuOffloadMode, nil}, {"llama-cpp", "common.max_concurrency", "", "-np --parallel --max-num-seqs --max-concurrent-requests", "=@services.params.parallel_1|2=2|4=@services.params.parallel_4", &st.parallelSlots, nil}, {"llama-cpp", "common.flash_attn", "services.params.flash_attn_desc", "-fa --flash-attn", "", nil, &st.flashAttn}, {"llama-cpp", "services.params.threads_label", "", "-t --threads", "", nil, nil},
 				{"vllm", "services.params.vllm_mem_label", "", "--gpu-memory-utilization", "=$def|0.85=85%|0.90=90%|0.95=95%", &st.vllmMemUtil, nil}, {"vllm", "services.params.vllm_tp_label", "", "-tp --tensor-parallel-size", "=@services.params.vllm_tp_1|2=@services.params.vllm_tp_2|4=@services.params.vllm_tp_4", &st.vllmTP, nil}, {"vllm", "services.params.kv_cache_label", "", "", "=$def|fp8=@services.params.kv_fp8", &st.vllmKVDtype, nil}, {"vllm", "common.max_concurrency", "", "", "=$def|16=16|64=64|256=256", &st.vllmMaxSeqs, nil}, {"mlx-lm", "services.params.mlx_max_tokens_label", "", "--max-tokens", "=$def|4096=4K|8192=8K|16384=16K", &st.mlxMaxTokens, nil},
 				{"omlx", "common.max_concurrency", "", "", "=$def|1=1|4=4|8=8|16=16", &st.omlxMaxConc, nil}, {"omlx", "services.params.omlx_mem_guard_label", "", "--memory-guard", "=$def|safe=@services.params.omlx_mem_guard_safe|balanced=@services.params.omlx_mem_guard_balanced|aggressive=@services.params.omlx_mem_guard_aggressive", &st.omlxMemGuard, nil}, {"omlx", "services.params.omlx_hot_cache_label", "", "--hot-cache-max-size", "=$def|2GB=2GB|4GB=4GB|8GB=8GB|16GB=16GB", &st.omlxHotCache, nil}, {"omlx", "services.params.omlx_ssd_cache_label", "", "--paged-ssd-cache-max-size", "=$def|0=@services.params.omlx_ssd_cache_off|10GB=10GB|20GB=20GB|50GB=50GB", &st.omlxSSDCache, nil}, {"omlx", "services.params.omlx_no_cache_label", "services.params.omlx_no_cache_desc", "--no-cache", "", nil, &st.omlxNoCache},
-				{"splash", "services.params.splash_kv_format_label", "", "--kv-format", "=$def|int8=INT8|bf16=BF16|nvfp4=NVFP4 (4-bit)|q4_gs32_zpf16=Q4 (Muse)", &st.splashKVFormat, nil},
-				{"splash", "services.params.splash_state_format_label", "", "--state-format", "=$def|fp32=FP32|bf16=BF16", &st.splashStateFormat, nil},
-				{"splash", "services.params.splash_weights_label", "", "--weights", "=$def|original=@services.params.splash_opt_original|auto=@services.params.splash_opt_auto", &st.splashWeights, nil},
-				{"splash", "services.params.splash_activations_label", "", "--activations", "=$def|auto=@services.params.splash_opt_auto|bf16=BF16", &st.splashActivations, nil},
-				{"splash", "services.params.splash_verify_rows_label", "", "--verify-rows", "=$def|auto=@services.params.splash_opt_auto|all=@services.params.splash_opt_all", &st.splashVerifyRows, nil},
+				{"splash", "services.params.splash_kv_format_label", "", "--kv-format", "=$def|int8=INT8|bf16=BF16|nvfp4=NVFP4 (4-bit)|q4_gs32_zpf16=Q4 (Muse)", &st.splashKVFormat, nil}, {"splash", "services.params.splash_state_format_label", "", "--state-format", "=$def|fp32=FP32|bf16=BF16", &st.splashStateFormat, nil}, {"splash", "services.params.splash_weights_label", "", "--weights", "=$def|original=@services.params.splash_opt_original|auto=@services.params.splash_opt_auto", &st.splashWeights, nil}, {"splash", "services.params.splash_activations_label", "", "--activations", "=$def|auto=@services.params.splash_opt_auto|bf16=BF16", &st.splashActivations, nil}, {"splash", "services.params.splash_verify_rows_label", "", "--verify-rows", "=$def|auto=@services.params.splash_opt_auto|all=@services.params.splash_opt_all", &st.splashVerifyRows, nil},
 				{"splash", "common.max_concurrency", "", "", "=$def|1=1|2=2|4=4|8=8|16=16|32=32|64=64", &st.splashMaxConc, nil},
 				{"splash", "services.params.splash_max_memory_label", "", "--max-memory", "=$def|16G=16 GiB|24G=24 GiB|32G=32 GiB|48G=48 GiB|64G=64 GiB|96G=96 GiB|128G=128 GiB", &st.splashMaxMemory, nil},
 				{"splash", "services.params.splash_disable_ane_label", "services.params.splash_disable_ane_desc", "--disable-ane", "", nil, &st.splashDisableANE},
@@ -483,7 +485,7 @@ func buildLlamaPreviewTokens(p previewTokenArgs) []string {
 	for _, ple := range pick(p.hasModel, func() []string { return config.ResolveModelCompanions(p.modelAsset.Path).PLEPaths }, func() []string { return nil })() {
 		toks = append(toks, "--ple", ple)
 	}
-	toks = append(appendNonEmpty(append(toks, "--n-gpu-layers", pick(p.req.GPULayers != nil, formatOptInt(p.req.GPULayers), "99"), "-c", p.ctxVal, "--metrics"), pick(!loc, "--jinja", "")), "--alias", p.servedName)
+	toks = append(toks, "--n-gpu-layers", pick(p.req.GPULayers != nil, formatOptInt(p.req.GPULayers), "99"), "-c", p.ctxVal, "-np", "1", "-fa", "on", "--cache-reuse", "256", "--jinja", "--metrics", "--alias", p.servedName)
 	return append(append(toks, pick(p.req.Threads != nil, []string{"--threads", formatOptInt(p.req.Threads)}, nil)...), "--host", p.host, "--port", p.portStr)
 }
 func (s *viewState) buildServiceParamsCommandTokens(m core.ModelAsset, hm bool, req core.StandaloneStartRequest) ([]string, bool) {
@@ -510,14 +512,14 @@ func (s *viewState) buildServiceParamsCommandTokens(m core.ModelAsset, hm bool, 
 		if p.req.Formal {
 			toks = []string{"python", "mlx_server.py", "--model", p.modelArg, "--max-model-len", p.ctxVal, "--served-model-name", p.servedName}
 		} else if vlm {
-			toks = []string{"python", "-m", "mlx_vlm.server", "--model", p.modelArg}
+			toks = []string{"python", "-m", "mlx_vlm.server", "--model", p.modelArg, "--max-tokens", strconv.Itoa(engine.StandaloneMLXMaxTokens(int(defaultServiceContextSize(req.ContextSize))))}
 		} else {
-			toks = expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, "")
+			toks = append(expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, ""), "--max-tokens", strconv.Itoa(engine.StandaloneMLXMaxTokens(int(defaultServiceContextSize(req.ContextSize)))), "--temp", "0.6")
 		}
 	case caps.RequiresRuntimeConfig:
 		toks = expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, "")
 	case fam == "vllm":
-		toks = append(expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, ""), "--max-model-len", p.ctxVal, "--gpu-memory-utilization", "0.40", "--served-model-name", p.servedName)
+		toks = append(expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, ""), "--max-model-len", p.ctxVal, "--gpu-memory-utilization", "0.85", "--served-model-name", p.servedName)
 	case fam == "omlx":
 		toks = expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, "")
 	case fam == "splash":
@@ -528,7 +530,7 @@ func (s *viewState) buildServiceParamsCommandTokens(m core.ModelAsset, hm bool, 
 			toks = append(toks, engine.SplashServedModelNameArgs(engine.SanitizeSplashServedModelName(p.servedName))...)
 			toks = append(toks, "--announce-served-name")
 		}
-		toks = append(toks, "--max-context", p.ctxVal)
+		toks = append(toks, "--max-context", p.ctxVal, "--strict-thinking", "auto")
 	case fam == "ninfer":
 		exe := pick(he && ea.Kind != "local_installation" && trim(ea.Path) != "", ea.Path, "")
 		toks = append(expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, exe), "--max-context", p.ctxVal, "--model-id", p.servedName, "--kv-dtype", "int8")

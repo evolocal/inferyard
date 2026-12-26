@@ -119,12 +119,19 @@ func (s *viewState) renderRunningServiceClientsDock(innerR float32) {
 					ui.Text("·").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
 					clientInlineDotStatus(trf("services.clients.connected_count", "count", connectedCount), design.StateSuccess, false)
 				})
-			}).Style(svcGrow0)
-			sizedButton(design.ButtonLink, design.SizeSM, tr("services.card.clients_dock.manage_all")).
-				Key("svc-clients-dock-manage").
-				Style(svcNoShr, sy.AlignSelf(sy.Center)).
-				OnClick(s.act(s.startClientsConnect))
+			}).Style(svcGrow0, sy.MinWidth(260))
+			hCenter(g.Tight, func() {
+				s.renderClientsDockTerminalSelect()
+				sizedButton(design.ButtonLink, design.SizeSM, tr("services.card.clients_dock.manage_all")).
+					Key("svc-clients-dock-manage").
+					Style(svcNoShr, sy.AlignSelf(sy.Center)).
+					OnClick(s.act(s.startClientsConnect))
+			}).Style(svcNoShr)
 		}).Style(svcFill0, sy.PaddingTop(g.Atomic))
+
+		if r, ok := s.activeClientGatewayRoute(routes); ok {
+			s.renderAgentRouteWarningBar("svc-clients-dock-agent-warn", r)
+		}
 
 		gridHost := ui.Box().Key("svc-clients-dock-grid-host").Style(svcFill0)
 		cols := pick(compactForWidth(containerWidth(gridHost, estimatedContentWidth()), 420), 1, 2)

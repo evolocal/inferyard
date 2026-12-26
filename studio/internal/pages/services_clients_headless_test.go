@@ -415,3 +415,37 @@ func TestClientsQuitHintAndCurrentSwitchHeadless(t *testing.T) {
 	settleFrames(f.tt)
 	requireTexts(t, f.tt, moved)
 }
+
+func TestClientsDirectLaunchDimaHeadless(t *testing.T) {
+	f := newClientsFixture(t)
+	f.magpie.ProviderConfigured = false
+	dimaCmd := "DIM_BASE_URL=http://127.0.0.1:11435/v1 DIM_API_FORMAT=openai-chat DIM_MODEL=current DIM_MAX_CONTEXT_TOKENS=65536 DIM_MAX_OUTPUT_TOKENS=16384 dima"
+	f.extras = []core.ClientStatus{
+		{
+			ClientID: "dima", DisplayName: "Dima", Kind: clientconnect.ClientKindCLI,
+			Installed: true, Configured: true, Ready: true, UsesGateway: true,
+			CanConfigure: false, CanLaunch: true, CanRestore: false,
+			Version: "0.1.0-alpha.40", Phase: clientconnect.PhaseReady,
+			CommandSnippet: dimaCmd,
+			LaunchSnippet:  "inferyard launch dima",
+			PrimaryAction:  core.ClientConnectAction{Kind: clientconnect.ActionLaunch, LabelKey: "client.action.launch"},
+		},
+	}
+
+	click(t, f.tt, tr("services.tab.clients"))
+	f.drain(t, "clients tab with direct-launch dima")
+	requireTexts(t, f.tt, "Dima", tr("services.clients.status.ready"))
+
+	overlayClickSettle(t, f.tt, trf("services.clients.action.details_for", "client", "Dima"))
+	requireTexts(t, f.tt, "inferyard launch dima", trf("services.clients.action.launch", "client", "Dima"))
+	requireNoTexts(t, f.tt, tr("services.clients.action.configure_only"), tr("services.clients.action.update_config_only"), tr("services.clients.action.restore"))
+
+	overlayClickSettle(t, f.tt, tr("services.clients.advanced"))
+	requireTexts(t, f.tt, dimaCmd)
+	requireNoTexts(t, f.tt, tr("services.clients.config_path_label"), tr("services.clients.config_snippet_label"))
+
+	click(t, f.tt, trf("services.clients.action.launch", "client", "Dima"))
+	f.drain(t, "launch direct dima")
+	t1Must(t, len(f.launched) == 1 && f.launched[0].id == "dima" && len(f.applied) == 0,
+		"launched=%+v applied=%+v", f.launched, f.applied)
+}

@@ -986,15 +986,8 @@ func resolveDirectStrataQwen4GGUF(ctx context.Context, opts PolystrataResolveOpt
 		}
 	}
 	trunkPath, packDir := filepath.Join(prepDir, "trunk40.gguf"), filepath.Join(prepDir, "pack")
-	res := finalizeDirectStrataDerived(opts, md, trunkPath, resolvedBin, filepath.Join(packDir, "tokenizer"), system, map[string]any{
-		"exe": "component:strata-q4-lite", "arch": "qwen4exp_q4_lite",
-		"args": []string{
-			"--pack", packDir, "--native", trunkPath, "--native-dense-gguf", trunkPath,
-			"--ple-gguf", plePath, "--expert-profile", filepath.Join(prepDir, "expert-profile-40x256.bin"), "--expert-cache", "auto",
-			"--prefill", "4096", "--vram-reserve-mib", "512", "--spec", "2",
-		},
-		"cwd": termDir, "port": port, "drafting": "off", "effort": "off", "thinking": "off",
-	}, false)
+	res := finalizeDirectStrataDerived(opts, md, trunkPath, resolvedBin, filepath.Join(packDir, "tokenizer"), system,
+		buildDirectStrataQwen4Config(termDir, packDir, trunkPath, plePath, prepDir, port, opts.Standalone != nil && *opts.Standalone), false)
 	if opts.StrataTune != nil && !opts.StrataTune.IsEmpty() {
 		tuned, tErr := ApplyStrataTuneOverlay(res.DerivedConfig, *opts.StrataTune)
 		if tErr != nil {

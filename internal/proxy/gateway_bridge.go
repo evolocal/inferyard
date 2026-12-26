@@ -81,6 +81,7 @@ func (b *ResponsesGatewayBridge) ServeHTTP(
 	if strings.TrimSpace(upstreamModel) != "" {
 		nativePayload["model"] = upstreamModel
 	}
+	nativePayload = sanitizeNativeResponsesPayload(nativePayload)
 	streaming, _ := nativePayload["stream"].(bool)
 	fwdBody, err := canonicaljson.Marshal(nativePayload, canonicaljson.Options{})
 	if err != nil {
@@ -107,7 +108,7 @@ func (b *ResponsesGatewayBridge) ServeHTTP(
 		writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_redirect", "upstream redirects are not allowed")
 		return
 	}
-	if resp.StatusCode >= 200 && resp.StatusCode < 500 {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		b.setSupport(origin, 1)
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -282,6 +283,19 @@ func (b *ResponsesGatewayBridge) getSupport(origin string) int32 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.support[origin]
+}
+
+func (b *ResponsesGatewayBridge) InvalidateOrigin(upstreamBaseURL string) {
+	if b == nil {
+		return
+	}
+	origin, err := normalizeUpstreamOrigin(upstreamBaseURL)
+	if err != nil {
+		return
+	}
+	b.mu.Lock()
+	delete(b.support, origin)
+	b.mu.Unlock()
 }
 
 func (b *ResponsesGatewayBridge) setSupport(origin string, val int32) {

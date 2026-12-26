@@ -22,6 +22,7 @@ type clientConnectState struct {
 	launchingID, restoringID, applyingID       string
 	actionErr, actionErrID                     string
 	statuses                                   []core.ClientStatus
+	terminals                                  clientTerminalUIState
 }
 
 var clientPhaseBadgeKeys = map[clientconnect.ConnectPhase]string{
@@ -141,7 +142,7 @@ func (s *viewState) clientModelOptions(routes []core.GatewayRoute) []richSelectO
 	for _, r := range routes {
 		if id := trim(r.ModelID); id != "" && !seen[id] {
 			seen[id] = true
-			name := gatewayRouteName(r)
+			name := s.formatClientModelOptionLabel(r)
 			opts = append(opts, richSelectOption[string]{Value: id, Label: name, Display: name})
 		}
 	}
@@ -220,6 +221,7 @@ func (s *viewState) recheckClients() {
 }
 
 func (s *viewState) probeClientsStatus(force bool) {
+	s.probeClientTerminals(force)
 	cl := &s.clients
 	if cl.detecting && !force {
 		return
@@ -326,7 +328,7 @@ func (s *viewState) launchClientFromUI(cs core.ClientStatus) {
 		}
 		return
 	}
-	opts := clientconnect.LaunchOptions{Model: s.effectiveClientModel(routes)}
+	opts := clientconnect.LaunchOptions{Model: s.effectiveClientModel(routes), Terminal: s.effectiveClientTerminal()}
 	s.runClientAsyncOp(cs, &s.clients.launchingID, "services.clients.toast.launched", "services.clients.toast.launch_failed", func(ctx context.Context) *core.ApiError {
 		_, apiErr := launchFn(ctx, cs.ClientID, opts)
 		return apiErr
