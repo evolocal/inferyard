@@ -171,10 +171,21 @@ foreach ($step in @($plan.steps)) {
         continue
     }
     $invoked = $false; $stepErr = ""
-    try {
-        $invoked = Invoke-UiaTarget $target ([bool]$step.is_tab)
-        if (-not $invoked) { $stepErr = "Control '$($step.trigger_label)' supports neither InvokePattern nor SelectionItemPattern" }
-    } catch { $stepErr = "Failed to invoke '$($step.trigger_label)': $($_.Exception.Message)" }
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        if ($attempt -gt 0) {
+            Start-Sleep -Milliseconds 250
+            $refetched = Find-UiaTarget $win $walker ([string]$step.trigger_label) ([bool]$step.is_tab) $MaxNodes
+            if ($null -ne $refetched) { $target = $refetched }
+        }
+        try {
+            $invoked = Invoke-UiaTarget $target ([bool]$step.is_tab)
+            if ($invoked) { $stepErr = ""; break }
+            $stepErr = "Control '$($step.trigger_label)' supports neither InvokePattern nor SelectionItemPattern"
+            break
+        } catch {
+            $stepErr = "Failed to invoke '$($step.trigger_label)': $($_.Exception.Message)"
+        }
+    }
     if (-not $invoked) {
         [void]$pages.Add(@{ page = [string]$step.page_id; control_count = 0; unique_texts = @(); invoked = $false; error = $stepErr })
         continue
