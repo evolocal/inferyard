@@ -211,13 +211,7 @@ func startV2TestNode(t *testing.T, h *testHub, cert tls.Certificate, hello Contr
 							_ = sc.Close()
 							return
 						}
-						done := make(chan struct{}, 2)
-						go func() { _, _ = io.Copy(lc, sc); done <- struct{}{} }()
-						go func() { _, _ = io.Copy(sc, lc); done <- struct{}{} }()
-						<-done
-						_ = sc.Close()
-						_ = lc.Close()
-						<-done
+						relayTunnelConns(lc, sc, n.done, nil)
 					}(f.StreamID)
 				}
 			}

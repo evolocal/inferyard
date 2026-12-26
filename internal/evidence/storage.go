@@ -116,12 +116,33 @@ func atomicBytesWithOptions(path string, data []byte, overwrite, syncDisk bool) 
 	if wErr == nil && syncDisk {
 		sErr = f.Sync()
 	}
-	if cErr := f.Close(); firstErr(wErr, sErr, cErr) != nil || (!overwrite && fileio.ExistsLstat(path)) || os.Rename(tmp, path) != nil {
+	cErr := f.Close()
+	if firstErr(wErr, sErr, cErr) != nil {
+		_ = os.Remove(tmp)
+		return fail
+	}
+	var pubErr error
+	if overwrite {
+		pubErr = os.Rename(tmp, path)
+	} else {
+		pubErr = publishNoReplace(tmp, path)
+	}
+	if pubErr != nil {
 		_ = os.Remove(tmp)
 		return fail
 	}
 	if syncDisk {
 		_ = syncDir(dir)
+	}
+	return nil
+}
+
+func linkPublishNoReplace(tmp, dst string) error {
+	if err := os.Link(tmp, dst); err != nil {
+		return err
+	}
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }

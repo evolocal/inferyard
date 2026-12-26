@@ -268,6 +268,7 @@ func (s *Server) handleResponsesBridge(w http.ResponseWriter, r *http.Request, p
 
 	var assistantContent string
 	var assistantCalls []*observedToolCall
+	var bridgeFailed bool
 
 	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
 		var bridgeErr error
@@ -276,25 +277,39 @@ func (s *Server) handleResponsesBridge(w http.ResponseWriter, r *http.Request, p
 		)
 		if bridgeErr != nil {
 			base.ErrorCategory = stringPtr("stream_error")
+			bridgeFailed = true
 		}
 	} else {
 		obs.streaming = false
 		rawChat, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
 		endNS := s.nowMonoNS()
 		if readErr != nil {
+			base.HTTPStatus = http.StatusBadGateway
 			base.ErrorCategory = stringPtr("upstream_read_error")
 			s.recordTurn(obs.finalize(base, endNS), prefixBytes)
 			writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_read_error", readErr.Error())
 			return
 		}
 		obs.observeChatResponse(rawChat, endNS)
-		outputs, content, calls := buildNonStreamingResponsesOutputs(rawChat)
+		outputs, content, calls, parseErr := buildNonStreamingResponsesOutputs(rawChat)
+		if parseErr != nil {
+			base.HTTPStatus = http.StatusBadGateway
+			base.ErrorCategory = stringPtr(parseErr.category)
+			if obs.finishReason == nil {
+				obs.finishReason = stringPtr("failed")
+			}
+			s.recordTurn(obs.finalize(base, endNS), prefixBytes)
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": parseErr.errObj})
+			return
+		}
 		assistantContent, assistantCalls = content, calls
 		respObj := buildResponsesObject(respID, respModel, createdAt, outputs, obs)
 		writeJSON(w, http.StatusOK, respObj)
 	}
 
-	s.saveResponseHistory(respID, inputMsgs, assistantContent, assistantCalls)
+	if !bridgeFailed {
+		s.saveResponseHistory(respID, inputMsgs, assistantContent, assistantCalls)
+	}
 	s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
 }
 

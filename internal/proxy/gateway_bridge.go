@@ -173,9 +173,13 @@ func (b *ResponsesGatewayBridge) serveBridged(
 	var assistantCalls []*observedToolCall
 
 	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
-		assistantContent, assistantCalls, _ = bridgeChatStreamToResponsesSSE(
+		var bridgeErr error
+		assistantContent, assistantCalls, bridgeErr = bridgeChatStreamToResponsesSSE(
 			w, resp.Body, respID, respModel, createdAt, obs, b.nowMonoNS,
 		)
+		if bridgeErr != nil {
+			return
+		}
 	} else {
 		obs.streaming = false
 		rawChat, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
@@ -184,7 +188,11 @@ func (b *ResponsesGatewayBridge) serveBridged(
 			return
 		}
 		obs.observeChatResponse(rawChat, b.nowMonoNS())
-		outputs, content, calls := buildNonStreamingResponsesOutputs(rawChat)
+		outputs, content, calls, parseErr := buildNonStreamingResponsesOutputs(rawChat)
+		if parseErr != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": parseErr.errObj})
+			return
+		}
 		assistantContent, assistantCalls = content, calls
 		respObj := buildResponsesObject(respID, respModel, createdAt, outputs, obs)
 		writeJSON(w, http.StatusOK, respObj)

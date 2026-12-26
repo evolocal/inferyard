@@ -1,13 +1,17 @@
 package analysis
 
 import (
+	"compress/gzip"
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/timing"
+	"inferyard/internal/evidence"
 	"inferyard/internal/store"
 )
 
@@ -184,4 +188,114 @@ func TestTokenTargetRepetitionWindowsCacheGPUAndBackfill(t *testing.T) {
 	if RunDirSignatureMTime(fixtureDir) == 0 {
 		t.Fatal("expected positive RunDirSignatureMTime")
 	}
+}
+
+func TestReadTrialAndVerifyRunRejectCorruptRequestBodies(t *testing.T) {
+	fixture := filepath.Join("..", "reporting", "testdata", "sealed_run")
+	prepareRun := func(t *testing.T, reqBodies []byte, dropManifest, dropReqBodies bool) string {
+		t.Helper()
+		dir := t.TempDir()
+		entries, err := os.ReadDir(fixture)
+		if err != nil {
+			t.Fatalf("ReadDir: %v", err)
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(fixture, e.Name()))
+			if err != nil {
+				t.Fatalf("ReadFile %s: %v", e.Name(), err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, e.Name()), raw, 0o600); err != nil {
+				t.Fatalf("WriteFile %s: %v", e.Name(), err)
+			}
+		}
+		man, err := evidence.ReadJSONObject(filepath.Join(dir, "manifest.json"))
+		if err != nil {
+			t.Fatalf("ReadJSONObject manifest: %v", err)
+		}
+		files := asMap(man["files"])
+		writeLog := func(logical string, payload []byte) {
+			phys, ok := evidence.HasManifestFile(files, logical)
+			if !ok {
+				t.Fatalf("manifest missing %s", logical)
+			}
+			out := payload
+			if strings.HasSuffix(phys, ".gz") {
+				var b strings.Builder
+				gz := gzip.NewWriter(&b)
+				if _, err := gz.Write(payload); err != nil {
+					t.Fatal(err)
+				}
+				if err := gz.Close(); err != nil {
+					t.Fatal(err)
+				}
+				out = []byte(b.String())
+			}
+			if err := os.WriteFile(filepath.Join(dir, phys), out, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			files[phys] = map[string]any{
+				"sha256":  evidence.SHA256Bytes(out),
+				"bytes":   int64(len(out)),
+				"derived": false,
+			}
+		}
+		// Zero request_started events ensures request-bodies.jsonl isn't visited by VerifyMessageSnapshotsWithEvents.
+		writeLog("events.jsonl", nil)
+		writeLog("memory.jsonl", nil)
+		if dropReqBodies {
+			if phys, ok := evidence.HasManifestFile(files, "request-bodies.jsonl"); ok {
+				_ = os.Remove(filepath.Join(dir, phys))
+			}
+		} else {
+			writeLog("request-bodies.jsonl", reqBodies)
+		}
+		if dropManifest {
+			if err := os.Remove(filepath.Join(dir, "manifest.json")); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			manRaw, err := canonicaljson.MarshalCompact(man)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manRaw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+
+	for name, payload := range map[string][]byte{
+		"non_json_garbage":   []byte("{COMPLETELY_CORRUPT_NOT_JSON\n"),
+		"invalid_record_obj": []byte(`{"bad":"prepared_request"}` + "\n"),
+	} {
+		t.Run("sealed_"+name, func(t *testing.T) {
+			dir := prepareRun(t, payload, false, false)
+			if _, err := ReadTrial(dir, ReadTrialOptions{}); !evidence.IsEvidenceCode(err, "invalid_prepared_request") {
+				t.Fatalf("ReadTrial = %v, want invalid_prepared_request", err)
+			}
+			if res, err := VerifyRun(dir); !evidence.IsEvidenceCode(err, "invalid_prepared_request") || res.Status == "verified" {
+				t.Fatalf("VerifyRun = (%+v, %v), want invalid_prepared_request", res, err)
+			}
+		})
+	}
+
+	t.Run("sealed_valid_empty_request_bodies", func(t *testing.T) {
+		dir := prepareRun(t, nil, false, false)
+		res, err := VerifyRun(dir)
+		if err != nil || res.ExitCode != 0 || res.Status != "verified" {
+			t.Fatalf("VerifyRun(empty valid request-bodies) = (%+v, %v), want verified", res, err)
+		}
+	})
+
+	t.Run("unsealed_missing_request_bodies_allowed", func(t *testing.T) {
+		dir := prepareRun(t, nil, true, true)
+		res, err := VerifyRun(dir)
+		if err != nil || res.Status != "partial" {
+			t.Fatalf("VerifyRun(unsealed missing request-bodies) = (%+v, %v), want partial/nil", res, err)
+		}
+	})
 }

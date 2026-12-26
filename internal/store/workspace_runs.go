@@ -290,6 +290,21 @@ func upsertRunTx(ctx context.Context, tx *sql.Tx, r RunRecord) error {
 	return fmt.Errorf("store: upsert run %q affected no rows", r.RunID)
 }
 
+func checkRunMutableTx(ctx context.Context, tx *sql.Tx, runID string, allowUnindexedTelemetry bool) error {
+	var sealed, telIndexed int
+	err := tx.QueryRowContext(ctx, `SELECT sealed, telemetry_indexed FROM runs WHERE run_id = ?;`, runID).Scan(&sealed, &telIndexed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if sealed != 0 && (!allowUnindexedTelemetry || telIndexed != 0) {
+		return fmt.Errorf("%w: cannot modify sealed run %q", errRunSealed, runID)
+	}
+	return nil
+}
+
 func (w *WorkspaceDB) UpsertRunCaseWithTelemetry(ctx context.Context, c RunCaseRecord, telemetry []RunTelemetryRecord) error {
 	if err := w.checkOpen(); err != nil {
 		return err
@@ -301,7 +316,15 @@ func (w *WorkspaceDB) UpsertRunCaseWithTelemetry(ctx context.Context, c RunCaseR
 		if err := upsertRunCaseTx(ctx, tx, c); err != nil {
 			return err
 		}
+		checked := map[string]bool{c.RunID: true}
 		for _, t := range telemetry {
+			targetRunID := defStr(t.RunID, c.RunID)
+			if !checked[targetRunID] {
+				if err := checkRunMutableTx(ctx, tx, targetRunID, false); err != nil {
+					return err
+				}
+				checked[targetRunID] = true
+			}
 			if err := insertTelemetryTx(ctx, tx, c.RunID, t); err != nil {
 				return err
 			}
@@ -318,8 +341,15 @@ func (w *WorkspaceDB) UpsertRunCases(ctx context.Context, cases []RunCaseRecord)
 		return nil
 	}
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		checked := make(map[string]bool, 1)
 		for _, c := range cases {
-			if err := upsertRunCaseTx(ctx, tx, c); err != nil {
+			if !checked[c.RunID] {
+				if err := checkRunMutableTx(ctx, tx, c.RunID, false); err != nil {
+					return err
+				}
+				checked[c.RunID] = true
+			}
+			if err := upsertRunCaseUncheckedTx(ctx, tx, c); err != nil {
 				return err
 			}
 		}
@@ -328,6 +358,13 @@ func (w *WorkspaceDB) UpsertRunCases(ctx context.Context, cases []RunCaseRecord)
 }
 
 func upsertRunCaseTx(ctx context.Context, tx *sql.Tx, c RunCaseRecord) error {
+	if err := checkRunMutableTx(ctx, tx, c.RunID, false); err != nil {
+		return err
+	}
+	return upsertRunCaseUncheckedTx(ctx, tx, c)
+}
+
+func upsertRunCaseUncheckedTx(ctx context.Context, tx *sql.Tx, c RunCaseRecord) error {
 	c.ScoreDetailJSON, c.TimingsJSON, c.PayloadJSON = defStr(c.ScoreDetailJSON, "{}"), defStr(c.TimingsJSON, "{}"), defStr(c.PayloadJSON, "{}")
 	_, err := tx.ExecContext(ctx, upsertCaseSQL, valsFromPtrs(c.fieldPtrs())...)
 	return err
@@ -338,7 +375,15 @@ func (w *WorkspaceDB) AppendRunTelemetry(ctx context.Context, runID string, rows
 		return err
 	}
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		checked := make(map[string]bool, 1)
 		for _, t := range rows {
+			targetRunID := defStr(t.RunID, runID)
+			if !checked[targetRunID] {
+				if err := checkRunMutableTx(ctx, tx, targetRunID, false); err != nil {
+					return err
+				}
+				checked[targetRunID] = true
+			}
 			if err := insertTelemetryTx(ctx, tx, runID, t); err != nil {
 				return err
 			}
@@ -352,6 +397,19 @@ func (w *WorkspaceDB) ReplaceRunTelemetry(ctx context.Context, runID string, row
 		return err
 	}
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := checkRunMutableTx(ctx, tx, runID, true); err != nil {
+			return err
+		}
+		checked := map[string]bool{runID: true}
+		for _, t := range rows {
+			targetRunID := defStr(t.RunID, runID)
+			if !checked[targetRunID] {
+				if err := checkRunMutableTx(ctx, tx, targetRunID, true); err != nil {
+					return err
+				}
+				checked[targetRunID] = true
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM run_telemetry WHERE run_id = ?;`, runID); err != nil {
 			return err
 		}

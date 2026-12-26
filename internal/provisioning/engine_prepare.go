@@ -608,7 +608,11 @@ func finalizeNInferBundle(root *os.Root, stagedOut, stagedEngine, finalOut strin
 			low, src, dst := strings.ToLower(ent.Name()), filepath.Join(cudaDir, ent.Name()), filepath.Join(engineDir, ent.Name())
 			if info, lErr := os.Lstat(src); (strings.HasSuffix(low, ".dll") || strings.Contains(low, ".so")) && lErr == nil && !isSymlinkOrNonRegular(info) {
 				if _, err := os.Stat(dst); err != nil {
-					if data, err := os.ReadFile(src); err != nil || os.WriteFile(dst, data, info.Mode().Perm()) != nil {
+					data, err := os.ReadFile(src)
+					if err != nil {
+						return err
+					}
+					if err := os.WriteFile(dst, data, info.Mode().Perm()); err != nil {
 						return err
 					}
 				}

@@ -329,7 +329,97 @@ func TestStreamRedactorChunkingAndEdgeCases(t *testing.T) {
 	}
 	r3 := NewRedactor("abcdef", "abc")
 	sr3 := r3.Stream()
-	if got := sr3.Feed("abc", false) + sr3.Feed("def", true); got != "[REDACTED]def" {
-		t.Fatalf("shorter complete = %q", got)
+	if got := sr3.Feed("abc", false) + sr3.Feed("def", true); got != "[REDACTED]" {
+		t.Fatalf("prefix overlap long match = %q, want [REDACTED]", got)
+	}
+	sr3Short := r3.Stream()
+	if got := sr3Short.Feed("abc", false) + sr3Short.Feed("xyz", true); got != "[REDACTED]xyz" {
+		t.Fatalf("prefix overlap short match = %q, want [REDACTED]xyz", got)
+	}
+	sr3Final := r3.Stream()
+	if got := sr3Final.Feed("abc", false) + sr3Final.Feed("", true); got != "[REDACTED]" {
+		t.Fatalf("prefix overlap final flush = %q, want [REDACTED]", got)
+	}
+}
+
+func TestStreamRedactorPrefixOverlapSplitsMatchBatch(t *testing.T) {
+	cases := []struct {
+		name    string
+		secrets []string
+		inputs  []string
+	}{
+		{
+			name:    "api_key_prefix_overlap",
+			secrets: []string{"sk-1234567890abcdef", "sk-1234"},
+			inputs: []string{
+				"header=sk-1234567890abcdef tail",
+				"header=sk-123456XYZ tail",
+				"header=sk-1234 tail",
+				"hdr sk-123456sk-1234567890abcdef!",
+				"sk-1234567890abcdef",
+				"sk-1234",
+			},
+		},
+		{
+			name:    "three_level_prefix_chain",
+			secrets: []string{"ab", "abcd", "abcdef"},
+			inputs: []string{
+				"xabcdefy",
+				"xabcdXy",
+				"xabcXy",
+				"xabXy",
+				"xabcababcdef",
+			},
+		},
+		{
+			name:    "utf8_prefix_overlap",
+			secrets: []string{"密钥-secret-7f39", "密钥-sec"},
+			inputs: []string{
+				"前导 密钥-secret-7f39 尾部",
+				"前导 密钥-secX 尾部",
+				"密钥-secret-7f39密钥-sec",
+			},
+		},
+		{
+			name:    "single_byte_and_repeated_prefix",
+			secrets: []string{"a", "abcd", "aaab", "aaa"},
+			inputs: []string{
+				"xabcdy",
+				"xabXy",
+				"aaabaaab",
+				"xaaay",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewRedactor(tc.secrets...)
+			for _, input := range tc.inputs {
+				want := r.Text(input)
+
+				// Every 2-way split index across the full input.
+				for split := 0; split <= len(input); split++ {
+					sr := r.Stream()
+					got := sr.Feed(input[:split], false) + sr.Feed(input[split:], true)
+					if got != want {
+						t.Fatalf("input=%q split=%d: got %q, want %q", input, split, got, want)
+					}
+				}
+
+				// Byte-by-byte and multi-byte chunking with separate final flush.
+				for _, step := range []int{1, 2, 3, 5} {
+					sr := r.Stream()
+					var b strings.Builder
+					for i := 0; i < len(input); i += step {
+						b.WriteString(sr.Feed(input[i:min(i+step, len(input))], false))
+					}
+					b.WriteString(sr.Feed("", true))
+					if got := b.String(); got != want {
+						t.Fatalf("input=%q step=%d: got %q, want %q", input, step, got, want)
+					}
+				}
+			}
+		})
 	}
 }

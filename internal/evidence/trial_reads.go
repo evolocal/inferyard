@@ -812,38 +812,48 @@ func (t *TrialEvidence) scanPrepared() error {
 	if t.prepScanned {
 		return nil
 	}
-	if miss, err := t.unsealedMissing("request-bodies.jsonl"); err != nil || miss {
-		t.prepScanned = err == nil
+	if err := t.reads.errors["request-bodies.jsonl"]; err != nil {
 		return err
+	}
+	fail := func(err error) error {
+		t.reads.errors["request-bodies.jsonl"] = err
+		return err
+	}
+	if miss, err := t.unsealedMissing("request-bodies.jsonl"); err != nil || miss {
+		if err != nil {
+			return fail(err)
+		}
+		t.prepScanned = true
+		return nil
 	}
 	recs, tails, err := t.reads.readRawJSONL("request-bodies.jsonl", "invalid_prepared_request", false)
 	if err != nil {
 		if IsEvidenceCode(err, "corrupt_jsonl_evidence") || IsEvidenceCode(err, "invalid_jsonl_record") {
-			return NewEvidenceError("invalid_prepared_request")
+			return fail(NewEvidenceError("invalid_prepared_request"))
 		}
-		return err
+		return fail(err)
 	}
 	rows, order := make(map[string]PreparedRequestRecord, len(recs)), make([]string, 0, len(recs))
 	var prevOrd int64
 	for _, recMap := range recs {
 		rec, err := validatePreparedRequestRecord(recMap)
 		if err != nil {
-			return err
+			return fail(err)
 		}
 		if err := t.checkIdentity(recMap); err != nil {
-			return err
+			return fail(err)
 		}
 		if _, dup := rows[rec.RequestID]; dup || rec.Ordinal <= prevOrd {
-			return NewEvidenceError("duplicate_or_misordered_prepared_request")
+			return fail(NewEvidenceError("duplicate_or_misordered_prepared_request"))
 		}
 		rows[rec.RequestID], order, prevOrd = rec, append(order, rec.RequestID), rec.Ordinal
 	}
 	t.containerTails["request-bodies.jsonl"] = append([]string(nil), tails...)
 	if len(tails) > 0 && t.manifest != nil {
-		return NewEvidenceError("sealed_jsonl_truncated")
+		return fail(NewEvidenceError("sealed_jsonl_truncated"))
 	}
 	if err := t.checkSealed("request-bodies.jsonl"); err != nil {
-		return err
+		return fail(err)
 	}
 	t.prepRows, t.prepOrder, t.prepScanned = rows, order, true
 	return nil

@@ -331,19 +331,21 @@ func translateResponsesToolChoice(raw any) (any, bool) {
 
 func buildResponsesUsage(obs *turnObserver) map[string]any {
 	var inTok, outTok, cachedTok, reasoningTok int64
-	if obs.promptTokens != nil {
-		inTok = *obs.promptTokens
-	}
-	if obs.completionTokens != nil {
-		outTok = *obs.completionTokens
-	}
-	if obs.cachedTokens != nil {
-		cachedTok = *obs.cachedTokens
-	} else if obs.timings != nil && obs.timings.CacheN != nil {
-		cachedTok = *obs.timings.CacheN
-	}
-	if obs.reasoningTokens != nil {
-		reasoningTok = *obs.reasoningTokens
+	if obs != nil {
+		if obs.promptTokens != nil {
+			inTok = *obs.promptTokens
+		}
+		if obs.completionTokens != nil {
+			outTok = *obs.completionTokens
+		}
+		if obs.cachedTokens != nil {
+			cachedTok = *obs.cachedTokens
+		} else if obs.timings != nil && obs.timings.CacheN != nil {
+			cachedTok = *obs.timings.CacheN
+		}
+		if obs.reasoningTokens != nil {
+			reasoningTok = *obs.reasoningTokens
+		}
 	}
 	return map[string]any{
 		"input_tokens": inTok,
@@ -377,29 +379,56 @@ func buildResponsesObject(
 		"output":     outputs,
 		"usage":      buildResponsesUsage(obs),
 	}
-	if obs.finishReason != nil && *obs.finishReason == "length" {
-		resp["status"] = "incomplete"
-		resp["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
+	if obs != nil && obs.finishReason != nil {
+		switch *obs.finishReason {
+		case "length":
+			resp["status"] = "incomplete"
+			resp["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
+		case "failed":
+			resp["status"] = "failed"
+		}
 	}
 	return resp
 }
 
-func buildNonStreamingResponsesOutputs(rawChatBody []byte) ([]any, string, []*observedToolCall) {
+type nonStreamingBridgeError struct {
+	category string
+	errObj   map[string]any
+}
+
+func invalidUpstreamResponseError(msg string) *nonStreamingBridgeError {
+	return &nonStreamingBridgeError{
+		category: "invalid_upstream_response",
+		errObj: map[string]any{
+			"type":    "server_error",
+			"code":    "invalid_upstream_response",
+			"message": msg,
+		},
+	}
+}
+
+func buildNonStreamingResponsesOutputs(rawChatBody []byte) ([]any, string, []*observedToolCall, *nonStreamingBridgeError) {
 	obj, ok := decodeJSONMap(rawChatBody)
 	if !ok {
-		return []any{}, "", nil
+		return nil, "", nil, invalidUpstreamResponseError("upstream returned invalid chat completion JSON")
+	}
+	if rawErr, exists := obj["error"]; exists && rawErr != nil {
+		return nil, "", nil, &nonStreamingBridgeError{
+			category: "upstream_error",
+			errObj:   normalizeBridgeError(rawErr),
+		}
 	}
 	choices, ok := obj["choices"].([]any)
 	if !ok || len(choices) == 0 {
-		return []any{}, "", nil
+		return nil, "", nil, invalidUpstreamResponseError("upstream chat completion response missing choices")
 	}
 	choice, ok := choices[0].(map[string]any)
 	if !ok {
-		return []any{}, "", nil
+		return nil, "", nil, invalidUpstreamResponseError("upstream chat completion response has invalid choice")
 	}
 	msg, ok := choice["message"].(map[string]any)
 	if !ok {
-		return []any{}, "", nil
+		return nil, "", nil, invalidUpstreamResponseError("upstream chat completion response missing assistant message")
 	}
 
 	var outputs []any
@@ -462,7 +491,7 @@ func buildNonStreamingResponsesOutputs(rawChatBody []byte) ([]any, string, []*ob
 			})
 		}
 	}
-	return outputs, content, calls
+	return outputs, content, calls, nil
 }
 
 func buildAssistantHistoryMessage(content string, calls []*observedToolCall) map[string]any {

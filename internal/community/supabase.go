@@ -1077,9 +1077,12 @@ func SubmitRunDir(ctx context.Context, runDir string, opts ProjectOptions, dryRu
 	extra := map[string]any{}
 	unmarshalErr := json.Unmarshal(raw, &extra)
 	var typed SubmitResult
-	_ = json.Unmarshal(raw, &typed)
+	typedErr := json.Unmarshal(raw, &typed)
 	if status != http.StatusOK && status != http.StatusCreated {
 		return CLISubmitResult{}, fmt.Errorf("submit_failed (%d): %s", status, feedbackErrorMessage(status, raw, typed.Error, unmarshalErr))
+	}
+	if unmarshalErr != nil || typedErr != nil || extra == nil || (typed.Outcome != "created" && typed.Outcome != "duplicate") || typed.Error != "" {
+		return CLISubmitResult{}, ErrInvalidSubmissionResponse
 	}
 	res := CLISubmitResult{Outcome: typed.Outcome, Status: typed.Status, Visibility: typed.Visibility, WorkspaceURL: WebsiteURL() + "/me", Submission: payload, Extra: extra}
 	if _, hasID := extra["submission_id"]; hasID {
