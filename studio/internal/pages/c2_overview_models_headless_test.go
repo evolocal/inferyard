@@ -259,4 +259,39 @@ func TestC2Models400pxGridQuantAndEnginesWideTwoCol(t *testing.T) {
 		t2Assert(t, rMlxC.Y > rLlamaC.Y+20 && math.Abs(float64(rLlamaC.X-rMlxC.X)) <= 4,
 			"At 1140px compact, Engines should collapse to 1 column: llama=%+v mlx=%+v", rLlamaC, rMlxC)
 	})
+
+	t.Run("catalog_non_memory_incompatible_never_claims_exceeds_hardware_budget", func(t *testing.T) {
+		nonMemFit := mdlCatFit{
+			Level:        "incompatible",
+			MemUsedBytes: int64(51) * (1 << 30) / 10,
+			MemCapBytes:  int64(48 * float64(1<<30)),
+			MemRatio:     5.1 / 48.0,
+		}
+		nonMemAssess := core.DualLayerMemoryAssessment{
+			Hardware: core.HardwareFit{Known: true, Fits: true, Status: core.HardwareFitOptimal, CapGB: 48, EstimatedGB: 5.1},
+			Live:     core.LiveLaunchability{Known: false, Status: core.LiveLaunchUnknown},
+		}
+		ttIncompat := renderThemed(func() {
+			renderCatalogCardFitBar(nonMemFit, nonMemAssess, nil)
+		}, 420, 100)
+		defer ttIncompat.Close()
+		requireTexts(t, ttIncompat, tr("models.catalog.fit.incompatible"))
+		requireNoTexts(t, ttIncompat, tr("common.memory_status.exceeds_hardware_budget"))
+
+		overFit := mdlCatFit{
+			Level:        "incompatible",
+			MemUsedBytes: int64(54 * float64(1<<30)),
+			MemCapBytes:  int64(48 * float64(1<<30)),
+			MemRatio:     1.0,
+		}
+		overAssess := core.DualLayerMemoryAssessment{
+			Hardware: core.HardwareFit{Known: true, Fits: false, Status: core.HardwareFitExceeds, CapGB: 48, EstimatedGB: 54},
+			Live:     core.LiveLaunchability{Known: true, Status: core.LiveLaunchExceedsHardwareBudget, EstimatedGB: 54},
+		}
+		ttOver := renderThemed(func() {
+			renderCatalogCardFitBar(overFit, overAssess, nil)
+		}, 420, 100)
+		defer ttOver.Close()
+		requireTexts(t, ttOver, tr("common.memory_status.exceeds_hardware_budget"))
+	})
 }

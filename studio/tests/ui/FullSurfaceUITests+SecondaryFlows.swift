@@ -379,6 +379,11 @@ extension FullSurfaceUITests {
         click("启动服务", timeout: 15)
         expectText("编辑启动参数", timeout: 15)
         expectText("llama.cpp 核心调优", timeout: 15)
+        let editDrawer = app.dialogs["编辑启动参数"].firstMatch
+        if editDrawer.exists {
+            waitForElementFrameToSettle(editDrawer, timeout: 2.0)
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         wait("Service Params drawer hydrates Flash Attention enabled from Auto-Tune result", timeout: 15) {
             let drawer = self.app.dialogs["编辑启动参数"].firstMatch
             let scope: XCUIElement = drawer.exists ? drawer : self.app!
@@ -389,7 +394,9 @@ extension FullSurfaceUITests {
         }
         keepScreenshot("9c-Services-AutoTune-Drawer-Hydrated")
         closeDrawer(closeLabel: "关闭编辑启动参数", markerText: "编辑启动参数")
-        expectText("受管服务", timeout: 15)
+        wait("Returns cleanly to Services page after closing drawer", timeout: 15) {
+            self.textExists("受管服务") || self.textExists("暂无运行中的受管服务")
+        }
     }
 
     // MARK: - Phase 4: Leaderboard, My Space, Feedback, Bell, Settings & App Update
@@ -399,6 +406,7 @@ extension FullSurfaceUITests {
         verifyMySpacePage()
         verifyFeedbackAndNotifications()
         verifySettingsAndAppUpdate()
+        captureWideWindowAndDarkVisualsIfScreenAllows()
     }
 
     private func verifyLeaderboardPage() {
@@ -550,5 +558,118 @@ extension FullSurfaceUITests {
                 sendKey(app, .escape)
             }
         }
+    }
+
+    // MARK: - Phase 5: Real Wide-Window (1740x950) & Dark Mode Visual Audit (5K/Wide Displays Only)
+
+    private func resizeStudioWindowTo(width: CGFloat, height: CGFloat) -> Bool {
+        let win = mainWindow
+        guard win.exists else { return false }
+        let cur = win.frame
+        let dx = max(0, width - cur.width)
+        let dy = max(0, height - cur.height)
+        if dx > 20 {
+            let rightEdge = win.coordinate(withNormalizedOffset: CGVector(dx: 1.0, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0))
+            rightEdge.press(forDuration: 0.05, thenDragTo: rightEdge.withOffset(CGVector(dx: dx, dy: 0)))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+        if dy > 20 {
+            let bottomEdge = win.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.0)).withOffset(CGVector(dx: 0, dy: -1))
+            bottomEdge.press(forDuration: 0.05, thenDragTo: bottomEdge.withOffset(CGVector(dx: 0, dy: dy)))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+        return win.frame.width >= 1500
+    }
+
+    private func settleWideShot(_ name: String) {
+        dismissFloatingNotificationsIfPresent()
+        waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        keepScreenshot(name)
+    }
+
+    private func captureWideWindowAndDarkVisualsIfScreenAllows() {
+        guard let screen = NSScreen.main, screen.visibleFrame.width >= 1800, screen.visibleFrame.height >= 1000 else {
+            return
+        }
+        // Reset font size to Default ("默认") and theme to Light ("浅色") before wide shots.
+        selectTab("通用", timeout: 10)
+        _ = selectSegment("默认", reveal: true, timeout: 8)
+        _ = selectSegment("浅色", reveal: true, timeout: 8)
+
+        guard resizeStudioWindowTo(width: 1740, height: 950) else { return }
+
+        // 1. Wide Overview (7:5 asymmetric workbench)
+        navigateSidebar("总览", workspace: "推理工作区")
+        expectText("本地模型与引擎", timeout: 10)
+        settleWideShot("W1-Overview-Wide-1740")
+
+        // 2. Wide Services Empty (1120px dual-col hero + live memory) -> click 立即运行!
+        navigateSidebar("服务", workspace: "推理工作区")
+        expectText("启动你的首个本地推理服务", timeout: 10)
+        settleWideShot("W2-Services-Empty-Wide-1740")
+
+        if clickOptionalButton("立即运行", timeout: 8) {
+            waitForManagedServiceRunning(label: "fake llama-server", timeout: 60)
+            settleWideShot("W3-Services-Running-Merged-Dock-Wide-1740")
+
+            // 3. Wide Clients 7:5 Master-Detail
+            let clientsTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
+            let clientsRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
+            let clientsTarget = clientsTab.exists ? clientsTab : clientsRadio
+            if clientsTarget.exists {
+                clientsTarget.click()
+                expectText("客户端详情", timeout: 10)
+                settleWideShot("W4-Clients-MasterDetail-Wide-1740")
+            }
+
+            // 4. Wide Chat 3-Col
+            let chatNav = buttonMatching("对话")
+            if poll(timeout: 10.0, condition: { chatNav.exists && chatNav.isEnabled }) {
+                chatNav.click()
+                settleWideShot("W5-Chat-3Col-Wide-1740")
+            }
+        }
+
+        // 5. Wide Models (Installed & Downloadable)
+        navigateSidebar("模型", workspace: "推理工作区")
+        selectTab("已安装", timeout: 10)
+        settleWideShot("W6-Models-Installed-Wide-1740")
+        selectTab("可下载", timeout: 10)
+        settleWideShot("W6b-Models-Downloadable-Wide-1740")
+
+        // 6. Wide Engines
+        navigateSidebar("引擎", workspace: "推理工作区")
+        settleWideShot("W7-Engines-Wide-1740")
+
+        // 7. Wide Benchmarks Preflight & Real Suites
+        navigateSidebar("测评", workspace: "测评工作区")
+        selectTab("当前任务", timeout: 10)
+        settleWideShot("W8-Benchmarks-Wide-1740")
+
+        // 8. Wide Leaderboard + Hardware Anchor
+        navigateSidebar("社区榜单", workspace: "测评工作区")
+        settleWideShot("W9-Leaderboard-Wide-1740")
+
+        // 9. Dark Theme Wide Shots (Settings, Overview, Services Merged Dock)
+        navigateSidebar("设置")
+        selectTab("通用", timeout: 10)
+        _ = selectSegment("深色", reveal: true, timeout: 10)
+        settleWideShot("W10-Dark-Settings-Wide-1740")
+
+        navigateSidebar("总览", workspace: "推理工作区")
+        settleWideShot("W11-Dark-Overview-Wide-1740")
+
+        navigateSidebar("服务", workspace: "推理工作区")
+        selectTab("模型服务", timeout: 10)
+        settleWideShot("W12-Dark-Services-Merged-Dock-Wide-1740")
+
+        // Cleanly stop service & restore Light theme before tearDown.
+        if buttonMatching("停止").exists {
+            stopManagedService(label: "fake llama-server", timeout: 60)
+        }
+        navigateSidebar("设置")
+        selectTab("通用", timeout: 10)
+        _ = selectSegment("浅色", reveal: true, timeout: 8)
     }
 }

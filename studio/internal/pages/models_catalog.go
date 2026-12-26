@@ -203,10 +203,14 @@ func renderCatalogCardFitBar(fit mdlCatFit, assess core.DualLayerMemoryAssessmen
 	t := design.TokensOf()
 	g, c, ty := t.Space.Rel, t.Color, t.Type
 	fitLbl, fitKind := mdlFitLbl(fit.Level), mdlFitKind[fit.Level]
+	memOverCap := fit.MemUsedBytes > 0 && fit.MemCapBytes > 0 && fit.MemUsedBytes > fit.MemCapBytes
 	if fit.Level == catalog.FitIncompatible {
 		fitKind = mdlSD
+		if !memOverCap && fit.ReasonCode != "" {
+			fitLbl = catalogFitReasonText(fit)
+		}
 	}
-	if assess.Live.Known {
+	if assess.Live.Known && (fit.Level != catalog.FitIncompatible || memOverCap) {
 		fitLbl, fitKind = liveLaunchStatusBadgeSpec(assess.Live.Status)
 	}
 	fitFg := design.StateScale(fitKind).Fg
@@ -996,7 +1000,7 @@ func (s *viewState) catalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
 		if steadyKnown && steadyCapGB > 0 {
 			assess.Hardware.Known = true
 			assess.Hardware.CapGB = steadyCapGB
-			assess.Hardware.Fits = estGB <= steadyCapGB+1e-6 && plan.fit.Level != catalog.FitIncompatible
+			assess.Hardware.Fits = estGB <= steadyCapGB+1e-6
 			switch {
 			case !assess.Hardware.Fits:
 				assess.Hardware.Status = core.HardwareFitExceeds
@@ -1015,8 +1019,11 @@ func (s *viewState) catalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
 		assess.Live.ShortfallNowGB = roundUIMemoryGB(max(0.0, estGB-liveBudget.RemainingGB))
 		assess.Live.ShortfallAfterStopGB = roundUIMemoryGB(max(0.0, estGB-liveBudget.AvailableGB))
 		switch {
-		case plan.fit.Level == catalog.FitIncompatible || (assess.Hardware.Known && !assess.Hardware.Fits):
+		case assess.Hardware.Known && !assess.Hardware.Fits:
 			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchExceedsHardwareBudget, false, false
+		case plan.fit.Level == catalog.FitIncompatible:
+			assess.Live.Known = false
+			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchUnknown, false, false
 		case estGB <= liveBudget.RemainingGB+1e-6:
 			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchRunnableNow, true, true
 		case estGB <= liveBudget.AvailableGB+1e-6 && len(assess.Live.ReclaimableServiceIDs) > 0 && assess.Live.ReclaimableGB > 0:

@@ -114,10 +114,11 @@ func (s *viewState) renderDiscoveredLocalEnginesSection(reg core.Registry) {
 						mdlIfTip(captionNum(cand.Executable).Style(mdlOneLine).TruncateMiddle(), cand.Executable, ty.Caption)
 					}).Style(mdlMin0)
 					sizedIconLabelButton(mdlBO, mdlSM, buttonIconLeading, remixicon.Link, tr("engines.discovered.link")).
+						Style(noShrink).
 						Label(linkLabel).
 						Disabled(s.busy).
 						OnClick(s.withNotify(func() { s.linkDetectedLocalEngine(cand) }))
-				}, wFill, sy.Align(sy.Center), sy.Padding(in.NestedX, t.Card.PaddingX)).Key("discovered-local-engine-" + cand.Family + "-" + cand.Executable)
+				}, fillMin0, sy.Align(sy.Center), sy.Padding(in.NestedX, t.Card.PaddingX)).Key("discovered-local-engine-" + cand.Family + "-" + cand.Executable)
 			}
 		})
 	})

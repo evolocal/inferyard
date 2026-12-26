@@ -9,8 +9,8 @@ final class FullSurfaceUITests: StudioUITestCase {
     static let fakeEngineName = "llama-cpp-fake · llama-server"
     static let smallModelName = "Demo-Small-Q4_K_M.gguf"
     static let longCtxModelName = "Demo-LongCtx-Q4_K_M.gguf"
-    static let smallModelOption = "\(smallModelName) · GGUF"
-    static let longCtxModelOption = "\(longCtxModelName) · GGUF"
+    static let smallModelOption = smallModelName
+    static let longCtxModelOption = longCtxModelName
 
     func testAllPagesAndCoreInteractions() throws {
         try launchStudioApp(
@@ -186,6 +186,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         click("总览", timeout: 15)
         expectText("最近启动过", timeout: 20)
         expectTextContaining("Demo Preset", timeout: 15)
+        keepScreenshot("0-Overview-Default")
 
         if clickOptionalButton("硬件详情", timeout: 5) {
             _ = poll(timeout: 2.0) { self.anyTextContains("Apple") || self.anyTextContains("内存") }
@@ -196,6 +197,8 @@ final class FullSurfaceUITests: StudioUITestCase {
         expectText("启动模型服务", timeout: 15)
         chooseMenuPrefixOption(menuLabel: "引擎", prefix: Self.fakeEngineName, timeout: 20)
         chooseMenuOption(menuLabel: "模型", exactItem: Self.smallModelOption, timeout: 20)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        keepScreenshot("0b-Launch-Drawer")
         toggleDisclosure("高级与额外命令行参数", timeout: 10)
         click("启动服务", timeout: 15)
         waitForManagedServiceRunning(label: "fake llama-server", timeout: 60)
@@ -212,6 +215,9 @@ final class FullSurfaceUITests: StudioUITestCase {
         navigateSidebar("服务", workspace: "推理工作区")
         expectText("受管服务", timeout: 15)
         expectText("运行服务", timeout: 15)
+        waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        keepScreenshot("1b-Services-Tab-Running")
 
         verifySidebarRunningServicePopover()
         verifyServiceConnectivity(label: "fake llama-server", screenshotName: "2-Services-Connectivity", timeout: 45)
@@ -265,8 +271,9 @@ final class FullSurfaceUITests: StudioUITestCase {
         let chatNav = buttonMatching("对话")
         wait("Chat nav item appears once a service is running", timeout: 20) { chatNav.exists && chatNav.isEnabled }
         click("对话", timeout: 15)
+        keepScreenshot("3a-Chat-Empty")
 
-        clickSectionSwitch("技术速答", timeout: 15)
+        clickSectionSwitch("润色邮件与沟通文案", timeout: 15)
         wait("Chat receives streamed assistant reply and thinking header", timeout: 45) {
             self.anyTextContains("本地模拟引擎回复") && self.descendantStartingWith("思考过程").exists
         }
@@ -292,7 +299,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         expectTextContaining("InferYard Studio 提供本地模型服务管理", timeout: 15)
 
         click("清空对话", timeout: 15)
-        expectExists(buttonMatching("技术速答"), timeout: 10)
+        expectExists(buttonMatching("润色邮件与沟通文案"), timeout: 10)
         click("历史会话", timeout: 15)
         click("新对话", timeout: 15)
     }
@@ -309,6 +316,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         selectTab("推荐", timeout: 15)
         selectTab("已安装", timeout: 15)
         expectInstalledModelCard(title: Self.smallModelName, format: "GGUF", timeout: 20)
+        keepScreenshot("4a-Models-Installed")
 
         if let searchField = optionalInputField(labeled: "搜索已安装模型、架构或量化…", timeout: 5) {
             focusAndType(searchField, "Demo-Small", clearFirst: true)
@@ -363,6 +371,11 @@ final class FullSurfaceUITests: StudioUITestCase {
             toggleCheckbox("仅正式版", timeout: 5)
         }
         sendKey(app, .escape)
+        wait("Engine install drawer closes", timeout: 10) {
+            !self.textExists("引擎详情") && !self.app.checkBoxes["仅正式版"].firstMatch.exists
+        }
+        waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         keepScreenshot("5-Engines-Verified")
     }
 }

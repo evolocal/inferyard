@@ -139,12 +139,28 @@ func richModelOptionFullSubtitle(opt richModelOption) string {
 	return base
 }
 
+func resolveRichModelBrandIconHint(candidates ...string) string {
+	for _, raw := range candidates {
+		clean := normalizeOrgHint(raw)
+		if clean == "" {
+			continue
+		}
+		if _, _, ok := resolveBrandOrgIcon(clean); ok {
+			return clean
+		}
+		if _, ok := resolveBrandOrgAvatar(clean); ok {
+			return clean
+		}
+	}
+	return ""
+}
+
 // buildRichModelOption builds a richModelOption from a ModelAsset and DualLayerMemoryAssessment.
 func buildRichModelOption(m core.ModelAsset, engineName string, assess core.DualLayerMemoryAssessment, running bool) richModelOption {
 	name := cmp.Or(strings.TrimSpace(m.Name), modelLabel(m))
 	var sz int64
 	emitIf(m.SizeBytes != nil && *m.SizeBytes > 0, func() { sz = *m.SizeBytes })
-	brand := cmp.Or(resolveModelIdentityByText(name, m.SourceURL).Org, formatModelBrandArch(m.Architecture))
+	brand := resolveRichModelBrandIconHint(resolveModelIdentityByText(name, m.SourceURL).Org, formatModelBrandArch(m.Architecture))
 	return richModelOption{
 		Value: m.Name, DisplayName: name, Family: brand,
 		Quant: inferModelQuantBadge(name), SizeBytes: sz, Engine: strings.TrimSpace(engineName),
@@ -256,7 +272,7 @@ func renderRichModelSummaryLines(parent ui.Element, opt richModelOption, iconSz 
 	title := cmp.Or(opt.DisplayName, opt.Value)
 	sub := pick(showCheck, richModelOptionFullSubtitle(opt), richModelOptionSubtitle(opt))
 	statusLbl, statusKind := richModelOptionStatusBadge(opt)
-	brandHint := cmp.Or(opt.Family, resolveModelIdentityByText(title, "").Org, title)
+	brandHint := resolveRichModelBrandIconHint(opt.Family, resolveModelIdentityByText(title, "").Org)
 	var titleEl ui.Element
 	fillRow(t.Space.Rel.Tight, func() {
 		centeredSlot(iconSz+2, iconSz+2, func() { renderBrandModelIcon(brandHint, iconSz) })
@@ -336,9 +352,9 @@ func renderRichModelPicker(key string, selected *string, opts []richModelOption,
 		panel.Lang(uiLang()).Role(ui.RoleListBox).Label(ph).Style(
 			s.Direction(s.Vertical), s.Padding(t.Space.Inset.ControlY), s.Background(t.Color.Elevated), s.Radius(t.Radius.Surface),
 			border1(pick(hc, t.Color.BorderStrong, t.Color.BorderDefault)), design.FloatingMenuShadow(dark, hc),
-			s.TextColor(t.Color.FgPrimary), selectPopupWidthAttrs(trigger, 360, 560),
+			s.TextColor(t.Color.FgPrimary), selectPopupWidthAttrs(trigger, 260, 560),
 		)
-		bindPopupPanelLifecycle(panel, &activePanel, reopen, 360, func() {
+		bindPopupPanelLifecycle(panel, &activePanel, reopen, 260, func() {
 			var visEls []ui.Element
 			var visVals []string
 			var searchIn ui.Element

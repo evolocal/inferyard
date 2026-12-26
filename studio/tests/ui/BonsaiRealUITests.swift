@@ -23,7 +23,7 @@ final class BonsaiRealUITests: StudioUITestCase {
             .filter { !$0.isEmpty }
         let enginePrefix = env["INFERYARD_BONSAI_UI_ENGINE_PREFIX"] ?? "llama.cpp · PrismML · "
         let engineHint = enginePrefix.hasSuffix(" · ") ? String(enginePrefix.dropLast(3)) : enginePrefix
-        let modelOption = "\(chosenModel) · GGUF"
+        let modelOption = chosenModel
 
         click("模型")
         selectTab("已安装", timeout: 15)
