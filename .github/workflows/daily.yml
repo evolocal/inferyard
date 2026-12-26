@@ -77,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           is_weekly=false
-          if [ "$(date -u +%u)" = "6" ]; then
+          if [ "$(date -u +%u)" = "6" ] || [ "${FORCE_ALL}" = "true" ]; then
             is_weekly=true
           fi
           echo "is_weekly=${is_weekly}" >> "$GITHUB_OUTPUT"
@@ -87,7 +87,7 @@ jobs:
             exit 0
           fi
           if [ "${FORCE_ALL}" = "true" ]; then
-            echo "force_all=true: running full Nightly suites."
+            echo "force_all=true: running full Nightly and weekly suites."
             echo "nightly_should_run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -398,7 +398,7 @@ jobs:
           set -euo pipefail
           mise exec -- go test -race ./internal/evidence ./internal/hostlock ./internal/runtime ./internal/store -count=1 -timeout 10m
           mise exec -- go test -C studio -race . ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp ./internal/remote ./internal/inferyard ./internal/desktop ./internal/l10n -count=1 -timeout 10m
-      - name: Studio pages race-detector tests
+      - name: Studio pages, design, and dots race-detector tests
         shell: bash
         env:
           CGO_ENABLED: "1"
@@ -406,6 +406,8 @@ jobs:
           mise exec -- python3 studio/scripts/run_go_test_parallel.py
           --dir studio
           --package ./internal/pages
+          --also-test ./internal/design/...
+          --also-test ./internal/dots
           --race
           --batch-size 3
           --timeout 10m
@@ -1293,6 +1295,15 @@ jobs:
         if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         shell: bash
         run: bash tools/ci_cli_smoke.sh
+      - name: Run macOS Studio headless UI tests (CoreText)
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: >-
+          mise exec -- python scripts/run_go_test_parallel.py
+          --package ./internal/pages
+          --also-test ./internal/design/...
+          --also-test ./internal/dots
       - name: Run macOS core Go race-detector tests
         if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         shell: bash
@@ -1510,7 +1521,6 @@ jobs:
     if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.nightly_should_run == 'true' && needs.plan.outputs.is_weekly == 'true' && needs.plan.outputs.linux_self_hosted_online == 'true'
     runs-on: ["self-hosted", "Linux", "X64"]
     timeout-minutes: 15
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -1523,9 +1533,36 @@ jobs:
           rm -rf "$work"
           mkdir -p "$work"
           mise exec -- go -C studio build -tags release,mygo_noinspector -o "$work/inferyard-studio" .
-          GIO_USE_VFS=local mise exec -- python studio/tests/ui/smoke_linux_atspi.py \
-            --binary "$work/inferyard-studio" \
+          smoke_cmd=(
+            mise exec -- python studio/tests/ui/smoke_linux_atspi.py
+            --binary "$work/inferyard-studio"
             --out-dir "$work/out"
+          )
+          if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
+            if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+              smoke_cmd=(xvfb-run -a dbus-run-session -- "${smoke_cmd[@]}")
+            else
+              smoke_cmd=(xvfb-run -a "${smoke_cmd[@]}")
+            fi
+          fi
+          set +e
+          GIO_USE_VFS=local "${smoke_cmd[@]}"
+          rc=$?
+          set -e
+          case "$rc" in
+            0)
+              ;;
+            75)
+              echo "::warning::Linux GTK4/AT-SPI native UI smoke skipped (exit 75: skipped_busy / headless or unavailable display); see weekly-linux-ui-smoke run.json artifact."
+              ;;
+            76)
+              echo "::warning::Linux GTK4/AT-SPI native UI smoke skipped (exit 76: skipped_offline / missing AT-SPI bindings); see weekly-linux-ui-smoke run.json artifact."
+              ;;
+            *)
+              echo "::error::Linux GTK4/AT-SPI native UI smoke failed with exit code ${rc}." >&2
+              exit "$rc"
+              ;;
+          esac
       - name: Upload Linux UI smoke results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -1545,7 +1582,6 @@ jobs:
     if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.nightly_should_run == 'true' && needs.plan.outputs.is_weekly == 'true' && needs.plan.outputs.windows_self_hosted_online == 'true'
     runs-on: ["self-hosted", "Windows", "X64"]
     timeout-minutes: 15
-    continue-on-error: true
     steps:
       - name: Fetch verified source archive from R2 staging (no-proxy Windows)
         id: source_r2
@@ -1613,9 +1649,31 @@ jobs:
           New-Item -ItemType Directory -Force -Path $work | Out-Null
           $bin = Join-Path $work 'inferyard-studio.exe'
           mise exec -- go -C studio build -tags release,mygo_noinspector -o $bin .
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::Failed to build Windows Studio release binary (exit $LASTEXITCODE)."
+            exit $LASTEXITCODE
+          }
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
           mise exec -- python studio/tests/ui/smoke_windows_uia.py `
             --binary $bin `
             --out-dir (Join-Path $work 'out')
+          $rc = $LASTEXITCODE
+          switch ($rc) {
+            0 { exit 0 }
+            75 {
+              Write-Output "::warning::Windows UIA native UI smoke skipped (exit 75: skipped_busy / locked or non-interactive desktop); see weekly-windows-ui-smoke run.json artifact."
+              exit 0
+            }
+            76 {
+              Write-Output "::warning::Windows UIA native UI smoke skipped (exit 76: skipped_offline / missing UIA environment); see weekly-windows-ui-smoke run.json artifact."
+              exit 0
+            }
+            default {
+              Write-Output "::error::Windows UIA native UI smoke failed with exit code $rc."
+              exit $rc
+            }
+          }
       - name: Upload Windows UI smoke results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
