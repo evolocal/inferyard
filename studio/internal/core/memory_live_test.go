@@ -47,8 +47,7 @@ func TestDualLayerMemorySemanticsSeparation(t *testing.T) {
 	})
 
 	t.Run("runnable_after_stop reports reclaimable bytes and services", func(t *testing.T) {
-		// 64 GiB Mac (48 GiB cap). Live OS free is 10 GiB while a 24 GiB managed service is running.
-		// Stopping that service brings available headroom to min(48, 10+24) = 34 GiB, enough for medium (~27 GiB).
+
 		snap := testMac64Snapshot(10)
 		running := []EngineState{{
 			ServiceID:         "svc-existing",
@@ -77,7 +76,7 @@ func TestDualLayerMemorySemanticsSeparation(t *testing.T) {
 	})
 
 	t.Run("exceeds_live_free keeps hardware fit honest", func(t *testing.T) {
-		// 64 GiB Mac (48 GiB cap), but non-Studio apps leave only 12 GiB free and no Studio service is running.
+
 		snap := testMac64Snapshot(12)
 		a := AssessDualLayerMemory(snap, &capAt, nil, medium, "llama-cpp", 8192, nil, nil, "")
 		if !a.Hardware.Fits || a.Hardware.Status != HardwareFitOptimal {

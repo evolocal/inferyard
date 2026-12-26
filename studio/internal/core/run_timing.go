@@ -41,8 +41,6 @@ func caseTerminalDurationMS(c CaseProgress) (float64, bool) {
 	return float64(fin.Sub(start).Milliseconds()), true
 }
 
-// CaseElapsedMS returns a case's duration in milliseconds: finished duration for completed/failed
-// cases, or live elapsed milliseconds since StartedAt for an actively running case.
 func CaseElapsedMS(c CaseProgress, at time.Time) (int64, bool) {
 	if d, ok := caseTerminalDurationMS(c); ok {
 		return int64(math.Round(d)), true
@@ -60,8 +58,6 @@ func CaseElapsedMS(c CaseProgress, at time.Time) (int64, bool) {
 	return max(int64(0), at.Sub(start).Milliseconds()), true
 }
 
-// EstimateRunTiming computes live overall elapsed time, active case elapsed time, average finished
-// case latency, and an honest remaining ETA for a benchmark run task.
 func EstimateRunTiming(task RunTask, progress *RunProgress, at time.Time) RunTimingEstimate {
 	if at.IsZero() {
 		at = time.Now()
@@ -152,4 +148,27 @@ func applyLiveRunProgressTiming(task RunTask, p *RunProgress, skipper *caseSkipC
 			p.Cases[i].ElapsedMs = nil
 		}
 	}
+}
+
+func lightweightRunProgress(p *RunProgress) RunProgress {
+	if p == nil {
+		return RunProgress{}
+	}
+	out := RunProgress{
+		Phase:                cloneValPtr(p.Phase),
+		Total:                cloneValPtr(p.Total),
+		Done:                 p.Done,
+		CurrentCaseId:        cloneValPtr(p.CurrentCaseId),
+		CurrentCaseStartedAt: cloneValPtr(p.CurrentCaseStartedAt),
+		CurrentCaseElapsedMS: cloneValPtr(p.CurrentCaseElapsedMS),
+		AverageCaseMS:        cloneValPtr(p.AverageCaseMS),
+		EstimatedRemainingMS: cloneValPtr(p.EstimatedRemainingMS),
+		CanSkipCurrentCase:   p.CanSkipCurrentCase,
+		LastSeq:              p.LastSeq,
+		Cases:                slices.Clone(p.Cases),
+	}
+	for i := range out.Cases {
+		out.Cases[i].Prompt, out.Cases[i].ReferenceAnswer, out.Cases[i].Response = nil, nil, nil
+	}
+	return out
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"inferyard/internal/toml"
 	iyconfig "inferyard/internal/config"
 	"inferyard/internal/engine"
 	"inferyard/internal/engines"
@@ -17,6 +16,7 @@ import (
 	iyruntime "inferyard/internal/runtime"
 	"inferyard/internal/store"
 	"inferyard/internal/supervisor/proctree"
+	"inferyard/internal/toml"
 	"inferyard/internal/tuning"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -97,31 +97,31 @@ type RunExit struct {
 	Limitations  []string `json:"limitations"`
 }
 type RunTask struct {
-	CandidatePath    *string           `json:"candidate_path,omitempty"`
-	ModelName        string            `json:"model_name,omitempty"`
-	EngineName       string            `json:"engine_name,omitempty"`
-	EngineFamily     string            `json:"engine_family,omitempty"`
-	Backend          string            `json:"backend,omitempty"`
+	CandidatePath    *string         `json:"candidate_path,omitempty"`
+	ModelName        string          `json:"model_name,omitempty"`
+	EngineName       string          `json:"engine_name,omitempty"`
+	EngineFamily     string          `json:"engine_family,omitempty"`
+	Backend          string          `json:"backend,omitempty"`
 	ReasoningMode    string          `json:"reasoning_mode,omitempty"`
 	PreparationStage string          `json:"preparation_stage,omitempty"`
 	AgentBench       *AgentBenchTask `json:"agent_bench,omitempty"`
 	Exclusivity      string          `json:"exclusivity,omitempty"`
-	SweepID          string            `json:"sweep_id,omitempty"`
-	AutoReport       bool              `json:"auto_report,omitempty"`
-	TaskId           string            `json:"task_id"`
-	Kind             string            `json:"kind"`
-	State            string            `json:"state"`
-	Queued           bool              `json:"queued"`
-	ConfigPath       *string           `json:"config_path"`
-	ResumeFrom       *string           `json:"resume_from"`
-	Bundle           *string           `json:"bundle"`
-	RunId            *string           `json:"run_id"`
-	RunPath          *string           `json:"run_path"`
-	CreatedAt        string            `json:"created_at"`
-	StartedAt        *string           `json:"started_at"`
-	FinishedAt       *string           `json:"finished_at"`
-	Exit             *RunExit          `json:"exit"`
-	Error            *ApiError         `json:"error"`
+	SweepID          string          `json:"sweep_id,omitempty"`
+	AutoReport       bool            `json:"auto_report,omitempty"`
+	TaskId           string          `json:"task_id"`
+	Kind             string          `json:"kind"`
+	State            string          `json:"state"`
+	Queued           bool            `json:"queued"`
+	ConfigPath       *string         `json:"config_path"`
+	ResumeFrom       *string         `json:"resume_from"`
+	Bundle           *string         `json:"bundle"`
+	RunId            *string         `json:"run_id"`
+	RunPath          *string         `json:"run_path"`
+	CreatedAt        string          `json:"created_at"`
+	StartedAt        *string         `json:"started_at"`
+	FinishedAt       *string         `json:"finished_at"`
+	Exit             *RunExit        `json:"exit"`
+	Error            *ApiError       `json:"error"`
 }
 type CaseProgress struct {
 	CaseId          string      `json:"case_id"`
@@ -230,9 +230,9 @@ type runEntry struct {
 	commandActive                                           bool
 	local                                                   *candidateRunState
 	initialEvidence                                         *ExclusivityEvidence
-	probePID        int
-	resumeServerPID *int
-	skipper         *caseSkipController
+	probePID                                                int
+	resumeServerPID                                         *int
+	skipper                                                 *caseSkipController
 }
 type candidateRunState struct {
 	candidate, family, group, boundDir string
@@ -242,28 +242,6 @@ type candidateRunState struct {
 	fingerprinted                      bool
 }
 
-func lightweightRunProgress(p *RunProgress) RunProgress {
-	if p == nil {
-		return RunProgress{}
-	}
-	out := RunProgress{
-		Phase:                cloneValPtr(p.Phase),
-		Total:                cloneValPtr(p.Total),
-		Done:                 p.Done,
-		CurrentCaseId:        cloneValPtr(p.CurrentCaseId),
-		CurrentCaseStartedAt: cloneValPtr(p.CurrentCaseStartedAt),
-		CurrentCaseElapsedMS: cloneValPtr(p.CurrentCaseElapsedMS),
-		AverageCaseMS:        cloneValPtr(p.AverageCaseMS),
-		EstimatedRemainingMS: cloneValPtr(p.EstimatedRemainingMS),
-		CanSkipCurrentCase:   p.CanSkipCurrentCase,
-		LastSeq:              p.LastSeq,
-		Cases:                slices.Clone(p.Cases),
-	}
-	for i := range out.Cases {
-		out.Cases[i].Prompt, out.Cases[i].ReferenceAnswer, out.Cases[i].Response = nil, nil, nil
-	}
-	return out
-}
 func (s *Service) pruneTerminalRunsLocked() {
 	for i, term := len(s.runs)-1, 0; i >= 0; i-- {
 		if r := s.runs[i]; r != nil && terminal(r.Task.State) {
@@ -2116,8 +2094,8 @@ var (
 	prepareStrata, preparePolystrata           = provisioning.PrepareStrata, provisioning.PreparePolystrata
 	preparePolystrataMocked                    = false
 	acquirePolystrataModel                     = provisioning.AcquirePolystrataModel
-	runtimeHooksMu                        sync.RWMutex
-	executeSingleRunFn, executeBatchRunFn = iyruntime.ExecuteSingleRun, iyruntime.ExecuteBatchRun
+	runtimeHooksMu                             sync.RWMutex
+	executeSingleRunFn, executeBatchRunFn      = iyruntime.ExecuteSingleRun, iyruntime.ExecuteBatchRun
 )
 
 func swapHook[T any](slot *T, next T) func() {
@@ -2470,7 +2448,6 @@ func mirrorFallbackCauseOf(err error) string {
 	}
 	return ""
 }
-func mapString(m map[string]any, key string) string { s, _ := m[key].(string); return s }
 
 type runExecResult struct {
 	res iyruntime.RunResult
@@ -2479,15 +2456,6 @@ type runExecResult struct {
 type dirtyRecovery struct {
 	Confirm     bool
 	Token, Note string
-}
-type liveInboxEvent struct {
-	inferyard.LiveEvent
-	rowMap map[string]any
-}
-type liveEventInbox struct {
-	mu     sync.Mutex
-	events []liveInboxEvent
-	wake   chan struct{}
 }
 
 func (s *Service) runRuntimeExec(ctx context.Context, fn func(context.Context) iyruntime.RunResult) (iyruntime.RunResult, error) {
@@ -2500,38 +2468,6 @@ func (s *Service) runRuntimeExec(ctx context.Context, fn func(context.Context) i
 		return cancelled, ctx.Err()
 	}
 	return fn(ctx), nil
-}
-func newLiveEventInbox() *liveEventInbox { return &liveEventInbox{wake: make(chan struct{}, 1)} }
-func (q *liveEventInbox) drain() []liveInboxEvent {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	out := q.events
-	q.events = nil
-	return out
-}
-func enqueueLiveInboxEvent(inbox *liveEventInbox, kind string, payload map[string]any) {
-	ev := liveInboxEvent{LiveEvent: inferyard.LiveEvent{Kind: kind, RunID: mapString(payload, "run_id"), RunPath: mapString(payload, "run_path"), TrialID: mapString(payload, "trial_id"), Completed: int(int64Val(integer(payload["completed"])))}}
-	switch r := payload["row"].(type) {
-	case nil:
-	case map[string]any:
-		ev.rowMap = r
-	case json.RawMessage:
-		ev.Row = slices.Clone(r)
-	case []byte:
-		ev.Row = slices.Clone(r)
-	default:
-		ev.Row, _ = json.Marshal(r)
-	}
-	inbox.mu.Lock()
-	inbox.events = append(inbox.events, ev)
-	inbox.mu.Unlock()
-	select {
-	case inbox.wake <- struct{}{}:
-	default:
-	}
-}
-func newInboxLiveEmitter(inbox *liveEventInbox) *evidence.LiveEventEmitter {
-	return newInboxLiveEmitterWithSkipper(inbox, nil)
 }
 func buildRunExit(res iyruntime.RunResult, a *aggregate) *RunExit {
 	limits := slices.Clone(res.Limitations)

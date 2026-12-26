@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"inferyard/internal/adapters"
 	"inferyard/internal/evidence"
 	iyruntime "inferyard/internal/runtime"
+	"inferyard/studio/internal/inferyard"
 )
 
 const CaseSkipErrorCategory = "user_skipped"
@@ -216,6 +218,51 @@ func (a *skippableAdapter) Generate(
 	return term, err
 }
 
+func mapString(m map[string]any, key string) string { s, _ := m[key].(string); return s }
+
+type liveInboxEvent struct {
+	inferyard.LiveEvent
+	rowMap map[string]any
+}
+type liveEventInbox struct {
+	mu     sync.Mutex
+	events []liveInboxEvent
+	wake   chan struct{}
+}
+
+func newLiveEventInbox() *liveEventInbox { return &liveEventInbox{wake: make(chan struct{}, 1)} }
+func (q *liveEventInbox) drain() []liveInboxEvent {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	out := q.events
+	q.events = nil
+	return out
+}
+func enqueueLiveInboxEvent(inbox *liveEventInbox, kind string, payload map[string]any) {
+	ev := liveInboxEvent{LiveEvent: inferyard.LiveEvent{Kind: kind, RunID: mapString(payload, "run_id"), RunPath: mapString(payload, "run_path"), TrialID: mapString(payload, "trial_id"), Completed: int(int64Val(integer(payload["completed"])))}}
+	switch r := payload["row"].(type) {
+	case nil:
+	case map[string]any:
+		ev.rowMap = r
+	case json.RawMessage:
+		ev.Row = slices.Clone(r)
+	case []byte:
+		ev.Row = slices.Clone(r)
+	default:
+		ev.Row, _ = json.Marshal(r)
+	}
+	inbox.mu.Lock()
+	inbox.events = append(inbox.events, ev)
+	inbox.mu.Unlock()
+	select {
+	case inbox.wake <- struct{}{}:
+	default:
+	}
+}
+func newInboxLiveEmitter(inbox *liveEventInbox) *evidence.LiveEventEmitter {
+	return newInboxLiveEmitterWithSkipper(inbox, nil)
+}
+
 func newInboxLiveEmitterWithSkipper(inbox *liveEventInbox, skipper *caseSkipController) *evidence.LiveEventEmitter {
 	return evidence.NewLiveEventEmitter(func(eventType string, payload map[string]any) {
 		kind := cmp.Or(eventType, mapString(payload, "kind"))
@@ -229,8 +276,6 @@ func newInboxLiveEmitterWithSkipper(inbox *liveEventInbox, skipper *caseSkipCont
 	})
 }
 
-// SkipCase aborts only the currently executing formal case for an in-process benchmark run,
-// marking it failed with error_category "user_skipped" so the trial advances cleanly to the next case.
 func (s *Service) SkipCase(taskID, caseID string) (RunTask, *ApiError) {
 	s.mu.Lock()
 	i := slices.IndexFunc(s.runs, func(t *runEntry) bool { return t.Task.TaskId == taskID })

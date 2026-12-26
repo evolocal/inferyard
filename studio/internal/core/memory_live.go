@@ -238,8 +238,6 @@ func (s *Service) reclaimableServiceIDsForPoolLocked(hw catalog.MemoryPool, excl
 	return ids
 }
 
-// AssessDualLayerMemory evaluates static hardware budget fit separately from live
-// real-time launchability (including memory reclaimable by stopping active managed services).
 func AssessDualLayerMemory(
 	snapshot json.RawMessage,
 	capturedAt *string,
@@ -284,7 +282,6 @@ func (s *Service) assessModelAssetLocked(
 	return buildDualLayerAssessment(hw, w, kv, est, estOK, used, ref, excl, ids)
 }
 
-// AssessServiceMemory evaluates static hardware fit and live launchability for a local launch request.
 func (s *Service) AssessServiceMemory(req StandaloneStartRequest) DualLayerMemoryAssessment {
 	reg := s.registry()
 	m, ok := modelAssetFromRegistry(reg, req.Model)
@@ -293,7 +290,6 @@ func (s *Service) AssessServiceMemory(req StandaloneStartRequest) DualLayerMemor
 	})
 }
 
-// AssessModelAssetMemory evaluates static hardware fit and live launchability for an explicit ModelAsset.
 func (s *Service) AssessModelAssetMemory(m ModelAsset, engineName string, contextSize int64, gpuLayers *int, extraArgs []string) DualLayerMemoryAssessment {
 	reg := s.registry()
 	return withMu(&s.mu, func() DualLayerMemoryAssessment {
@@ -301,7 +297,6 @@ func (s *Service) AssessModelAssetMemory(m ModelAsset, engineName string, contex
 	})
 }
 
-// AssessNodeServiceMemory evaluates dual-layer memory semantics on either the local host or a remote node.
 func (s *Service) AssessNodeServiceMemory(nodeID string, req StandaloneStartRequest) (DualLayerMemoryAssessment, *ApiError) {
 	if isLocalNode(nodeID) {
 		return s.AssessServiceMemory(req), nil

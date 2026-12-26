@@ -14,10 +14,10 @@ import (
 )
 
 type globalActiveTask struct {
-	Kind     string // "benchmark" | "sweep" | "download"
+	Kind     string
 	Title    string
-	Detail   string  // e.g. "4/120 · ~6m left"
-	Fraction float32 // 0..1, <0 for indeterminate
+	Detail   string
+	Fraction float32
 	OnClick  func()
 }
 
@@ -63,8 +63,6 @@ func renderGlobalTaskMicroProgress(fraction float32, barColor, trackColor style.
 	})
 }
 
-// renderGlobalActiveTaskPill renders a compact, high-contrast active task pill designed to sit
-// above sidebarAccountBar inside the 240px left sidebar across workspaces.
 func renderGlobalActiveTaskPill(task globalActiveTask) {
 	t := design.TokensOf()
 	dark, hc := ui.Current().Theme().Dark, currentPreferences().HighContrast

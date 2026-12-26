@@ -80,9 +80,6 @@ func renderRuleCheckDiffChip(label, val string, kind design.StateKind) {
 	})
 }
 
-// renderRuleChecksPanel renders structured core.RuleCheck results as a scannable Pass/Fail
-// checklist with expected vs actual values and explanatory messages. When checks is empty,
-// it falls back gracefully (rendering nothing unless showLegacyFallback is true).
 func renderRuleChecksPanel(key string, checks []core.RuleCheck, showLegacyFallback bool) {
 	t := design.TokensOf()
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
@@ -183,8 +180,6 @@ func renderOutputReferencePaneCard(title, body, emptyFallback string, accentKind
 	})
 }
 
-// renderOutputReferenceSideBySide displays Model Response and Reference Answer side-by-side
-// in a 2-column grid on wide surfaces (>= 520px), collapsing cleanly to stacked below 520px.
 func renderOutputReferenceSideBySide(
 	key string,
 	responseText, expectedText string,

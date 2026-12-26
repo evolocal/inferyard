@@ -22,8 +22,6 @@ const (
 	layoutInspectorMaxW       = float32(440)
 )
 
-// adaptiveGridColumns computes responsive column count for an available width,
-// clamping to [1, maxCols] and accounting for the active font scale when inside a UI context.
 func adaptiveGridColumns(availW, minCardW, gap float32, maxCols int) int {
 	if maxCols <= 1 || availW <= 0 || minCardW <= 0 {
 		return 1
@@ -56,8 +54,6 @@ func centeredInnerWidth(availW, maxW float32) float32 {
 	return min(availW, maxW)
 }
 
-// centeredCanvas horizontally centers its child column up to maxW while filling 100% width
-// below maxW, propagating the exact effective inner width via withContainerWidthHint.
 func centeredCanvas(maxW float32, fn func()) ui.Element {
 	outer := ui.Row().Style(fillMin0, style.Justify(style.Center))
 	availW := containerWidth(outer, 0)
@@ -72,14 +68,10 @@ func centeredCanvas(maxW float32, fn func()) ui.Element {
 	return outer
 }
 
-// layoutWorkbench renders an asymmetric 7:5 two-column workbench centered up to 1360px
-// at content widths >= 1080px, stacking primary above secondary cleanly below the breakpoint.
 func layoutWorkbench(primary, secondary func()) ui.Element {
 	return layoutWorkbenchRatio(layoutMaxWorkbench, layoutBreakWorkbench, 7, 5, primary, secondary)
 }
 
-// layoutWorkbenchRatio renders a centered two-column workbench with custom max width,
-// responsive stack breakpoint, and column fraction ratio.
 func layoutWorkbenchRatio(maxW, breakW float32, leftFr, rightFr float32, primary, secondary func()) ui.Element {
 	t := design.TokensOf()
 	gap := t.Space.Rel.Section
@@ -116,9 +108,6 @@ func layoutWorkbenchRatio(maxW, breakW float32, leftFr, rightFr float32, primary
 	})
 }
 
-// layoutSplitInspector renders a centered master-detail split (max 1440px) with a flexible
-// main column and a right-side inspector rail (clamped 320..440px, default 380px) at >= 1080px,
-// stacking vertically below 1080px.
 func layoutSplitInspector(mainFn, inspectorFn func(), inspectorWidth float32) ui.Element {
 	t := design.TokensOf()
 	gap := t.Space.Rel.Section
@@ -144,13 +133,10 @@ func layoutSplitInspector(mainFn, inspectorFn func(), inspectorWidth float32) ui
 	})
 }
 
-// layoutFocusedFlow centers focused configuration and workflow pages up to 1240px.
 func layoutFocusedFlow(fn func()) ui.Element {
 	return centeredCanvas(layoutMaxFocusedFlow, fn)
 }
 
-// layoutFocusedDualEmpty centers empty states up to 1120px in two equal columns at >= 960px,
-// collapsing to a single column below 960px.
 func layoutFocusedDualEmpty(leftFn, rightFn func()) ui.Element {
 	t := design.TokensOf()
 	gap := t.Space.Rel.Section
@@ -175,13 +161,10 @@ func layoutFocusedDualEmpty(leftFn, rightFn func()) ui.Element {
 	})
 }
 
-// layoutDataCanvas centers dense data tables and leaderboards up to 1440px.
 func layoutDataCanvas(fn func()) ui.Element {
 	return centeredCanvas(layoutMaxDataCanvas, fn)
 }
 
-// layoutAdaptiveGrid centers a responsive card grid up to 1480px, calculating column count
-// from the real centered inner width and propagating each card's effective width hint to fn.
 func layoutAdaptiveGrid(minCardW float32, maxCols int, gap float32, fn func(cols int)) ui.Element {
 	t := design.TokensOf()
 	if minCardW <= 0 {

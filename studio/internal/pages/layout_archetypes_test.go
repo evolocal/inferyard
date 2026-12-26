@@ -210,7 +210,7 @@ func TestLayoutArchetypesHeadless(t *testing.T) {
 				layoutAdaptiveGrid(modelCardMinWidth, 3, 12, func(cols int) {
 					colsWide = cols
 					for i := range 3 {
-						ui.Box().Label(string(rune('A'+i)) + "-card").Style(wFill, style.Height(60))
+						ui.Box().Label(string(rune('A'+i))+"-card").Style(wFill, style.Height(60))
 					}
 				})
 			})
@@ -229,7 +229,7 @@ func TestLayoutArchetypesHeadless(t *testing.T) {
 				layoutAdaptiveGrid(modelCardMinWidth, 3, 12, func(cols int) {
 					cols1140 = cols
 					for i := range 3 {
-						ui.Box().Label(string(rune('A'+i)) + "-card-sm").Style(wFill, style.Height(60))
+						ui.Box().Label(string(rune('A'+i))+"-card-sm").Style(wFill, style.Height(60))
 					}
 				})
 			})
@@ -243,7 +243,6 @@ func TestLayoutArchetypesHeadless(t *testing.T) {
 			t.Fatalf("expected 2 cols then wrap: A=%+v B=%+v C=%+v", rA2, rB2, rC2)
 		}
 
-		// Verify pageTable inside layoutDataCanvas does not leave a blank trailing column when all columns have explicit Width > 0.
 		tbl := pageTableState{
 			Key:   func(i int) any { return i },
 			Label: func(i int) string { return "row-0" },

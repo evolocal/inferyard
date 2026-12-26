@@ -47,7 +47,7 @@ func c3SeedClientsFixture(t *testing.T, w, h float32) *clientsFixture {
 		},
 		{
 			ClientID: "dsh", DisplayName: "DSH", Kind: clientconnect.ClientKindCLI, Installed: false,
-			Phase: clientconnect.PhaseMissing,
+			Phase:         clientconnect.PhaseMissing,
 			PrimaryAction: core.ClientConnectAction{Kind: clientconnect.ActionOpenURL, URL: "https://github.com/deepseek-ai/deepseek-harness"},
 		},
 	}
@@ -110,13 +110,12 @@ func TestC3ServicesRunningMergedAgentDockAndWorkbenchHeadless(t *testing.T) {
 	}}
 	f.focus(t, "initial client detection")
 
-	// Running state shows 7:5 workbench: Live Memory Card sits to the right of the Running Service Card.
 	requireTexts(t, f.tt,
 		tr("services.card.clients_dock.title"),
 		tr("services.card.clients_dock.manage_all"),
 		core.LocalGatewayCurrentModel,
 		tr("services.memory_card.title"),
-		trf("services.tab.clients_count", "count", 2), // Magpie + Pi connected initially
+		trf("services.tab.clients_count", "count", 2),
 		"Magpie", "Codex", "Dima", "Pi",
 	)
 	requireNoTexts(t, f.tt, "内存充足")
@@ -124,25 +123,21 @@ func TestC3ServicesRunningMergedAgentDockAndWorkbenchHeadless(t *testing.T) {
 	memR := requireFind(t, f.tt, tr("services.memory_card.title"))
 	t1Must(t, memR.X > svcR.X+svcR.W, "wide 7:5 workbench must place live memory card to right of service card: svc=%+v mem=%+v", svcR, memR)
 
-	// 2x2 grid check: Codex sits right of Magpie on row 1, Dima sits below Magpie on row 2.
 	magR := requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Magpie"))
 	codexR := requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Codex"))
 	dimaR := requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Dima"))
 	t1Must(t, codexR.X > magR.X && dimaR.Y > magR.Y, "expected 2x2 agent dock grid: mag=%+v codex=%+v dima=%+v", magR, codexR, dimaR)
 
-	// One-click connect Codex from dock uses default inferyard/current (model=="") and increments Clients (N).
 	click(t, f.tt, trf("services.card.clients_dock.connect_for", "client", "Codex"))
 	f.drain(t, "dock one-click connect codex")
 	t1Must(t, len(f.applied) == 1 && f.applied[0] == (clientApplyCall{id: "codex", model: ""}), "dock connect applied=%+v", f.applied)
 	requireTexts(t, f.tt, trf("services.tab.clients_count", "count", 3))
 
-	// One-click lossless disconnect Codex directly from the dock restores config and decrements Clients (N).
 	click(t, f.tt, trf("services.card.clients_dock.disconnect_for", "client", "Codex"))
 	f.drain(t, "dock one-click disconnect codex")
 	t1Must(t, slices.Equal(f.restored, []string{"codex"}), "dock disconnect restored=%v", f.restored)
 	requireTexts(t, f.tt, trf("services.tab.clients_count", "count", 2))
 
-	// Clicking "管理全部与无损恢复 ›" switches cleanly to the Clients tab.
 	click(t, f.tt, tr("services.card.clients_dock.manage_all"))
 	f.drain(t, "switch to clients tab via dock link")
 	t1Must(t, f.s.selected == "services" && f.s.servicesTab == servicesTabClients, "expected services/clients tab, got %q/%d", f.s.selected, f.s.servicesTab)
@@ -163,7 +158,6 @@ func TestC3ServicesEmptyRunnableFirstDualColHeadless(t *testing.T) {
 	s.checks.Engines[eng] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "llama-cpp"}
 	s.device = core.DeviceResponse{Snapshot: json.RawMessage(snap16G)}
 
-	// Verify SelectDefaultRunnableModel skips the unrunnable 27G model and picks a runnable-now local model.
 	sel := s.selectServicesDefaultRunnable()
 	t1Must(t, sel.Found && sel.Model.Name != "Unrunnable-27B-Q8.gguf" && sel.Assessment.Live.RunnableNow,
 		"expected runnable-now local model (not 27G), got found=%v model=%q status=%q", sel.Found, sel.Model.Name, sel.Assessment.Live.Status)
@@ -186,12 +180,10 @@ func TestC3ServicesEmptyRunnableFirstDualColHeadless(t *testing.T) {
 	)
 	requireNoTexts(t, tt, "内存充足")
 
-	// Dual-column empty layout on 1740x950 places Quick-Start card to the right of the Hero card.
 	heroR := requireFind(t, tt, tr("services.empty.hero_title"))
 	quickR := requireFind(t, tt, tr("services.empty.quickstart_title"))
 	t1Must(t, quickR.X > heroR.X+heroR.W/2, "wide empty state should render side-by-side dual columns: hero=%+v quick=%+v", heroR, quickR)
 
-	// One-click hero launch targets the pre-selected runnable-now model (not the 27G model).
 	click(t, tt, tr("overview.rec.action.run_now"))
 	advanceSettle(tt, 300*time.Millisecond)
 	t1Must(t, s.standalone.lastModel == sel.Model.Name && s.standalone.lastModel != "Unrunnable-27B-Q8.gguf",
@@ -204,7 +196,6 @@ func TestC3ClientsWideMasterDetailAndLosslessRestoreHeadless(t *testing.T) {
 	f.s.servicesTab = servicesTabClients
 	f.focus(t, "clients wide master-detail")
 
-	// Wide 1740x950 renders inline 7:5 master-detail without opening cramped drawer overlay.
 	t1Must(t, !f.s.shell.SecondPaneDocked(), "wide master-detail must not open docked overlay drawer")
 	requireTexts(t, f.tt,
 		tr("services.clients.section.installed"),
@@ -213,7 +204,6 @@ func TestC3ClientsWideMasterDetailAndLosslessRestoreHeadless(t *testing.T) {
 		trf("services.tab.clients_count", "count", 2),
 	)
 
-	// Select Pi (connected, CanRestore=true) -> right inspector shows lossless restore button & hint side-by-side.
 	click(t, f.tt, trf("services.clients.action.details_for", "client", "Pi"))
 	advanceSettle(f.tt, 300*time.Millisecond)
 	t1Must(t, !f.s.shell.SecondPaneDocked() && sameClientID(f.s.clients.detailID, "pi"), "wide inspector should stay inline for Pi")
@@ -223,7 +213,6 @@ func TestC3ClientsWideMasterDetailAndLosslessRestoreHeadless(t *testing.T) {
 	inspR := requireFind(t, f.tt, tr("services.clients.detail.title"))
 	t1Must(t, inspR.X > listR.X+listR.W, "inspector should sit to the right of client list: list=%+v insp=%+v", listR, inspR)
 
-	// Lossless restore inside persistent inspector restores Pi and updates tab badge count.
 	click(t, f.tt, tr("services.clients.action.restore"))
 	f.drain(t, "lossless restore pi in wide inspector")
 	t1Must(t, slices.Equal(f.restored, []string{"pi"}), "restored=%v", f.restored)
@@ -245,17 +234,14 @@ func TestC3ChatStartersAutoFocusAndWide3ColHeadless(t *testing.T) {
 	tt.Frame()
 	advanceSettle(tt, time.Second)
 
-	// 1. All 4 balanced starter prompts (2 everyday + 2 capability) render cleanly.
 	for _, item := range chatStarterKeys {
 		requireRole(t, tt, ui.RoleButton, tr(item[0]))
 	}
 	requireTexts(t, tt, tr("chat.starter.tag.everyday"), tr("chat.starter.tag.capability"))
 
-	// 2. Composer auto-focuses cleanly upon entering Chat with a ready target.
 	ph := tr("chat.composer.placeholder")
 	t1Must(t, tt.Focused(ph), "expected chat composer input %q to be auto-focused on entry", ph)
 
-	// 3. Wide 3-column layout renders Left History rail + Center bounded thread (<= 820px) + Right Params rail.
 	histR := requireRole(t, tt, ui.RoleHeading, tr("chat.history.title")).Bounds
 	compR := requireFind(t, tt, ph)
 	paramsR := requireRole(t, tt, ui.RoleHeading, tr("chat.params.title")).Bounds
@@ -264,7 +250,6 @@ func TestC3ChatStartersAutoFocusAndWide3ColHeadless(t *testing.T) {
 	t1Must(t, compR.W <= 820, "center composer width %.1f should stay comfortably bounded <= 820px", compR.W)
 	requireTexts(t, tt, "Previous Thread", tr("chat.params.system_title"), tr("chat.params.preset.balanced"))
 
-	// 4. Header toggles collapse/re-expand rails cleanly, and Light/Dark themes render cleanly.
 	click(t, tt, tr("chat.action.history"))
 	advanceSettle(tt, 200*time.Millisecond)
 	t1Must(t, s.chat.wideHistoryCollapsed, "clicking History should collapse left rail on wide 3-col")

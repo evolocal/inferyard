@@ -35,7 +35,7 @@ func makeDoneSweepItem(idx int, ctxSize int64, passed int64, speed, memGiB float
 }
 
 func TestSweepIssue14CanRecommendAndMemoryNoiseTieBreak(t *testing.T) {
-	// 1) ReasoningMode=off must never emit or persist a recommendation, including legacy disk fallback.
+
 	ws := initTestWorkspace(t)
 	s := newTestService(t, ws)
 	baseReq := StandaloneStartRequest{Model: "m.gguf", Engine: "llama-cpp", ContextSize: 4096}
@@ -62,7 +62,6 @@ func TestSweepIssue14CanRecommendAndMemoryNoiseTieBreak(t *testing.T) {
 		t.Fatalf("saveSweep must strip recommendation when !CanRecommend, got %+v", offRec.Recommendation)
 	}
 
-	// Legacy disk sweep.json with reasoning_mode=off and stale recommendation must also strip it on read.
 	diskOff := offRec
 	diskOff.ID = "sweep-off-disk"
 	diskOff.Recommendation = &SweepRecommendation{Index: ptr(1), Reason: SweepReasonTieWithinNoise}
@@ -73,8 +72,6 @@ func TestSweepIssue14CanRecommendAndMemoryNoiseTieBreak(t *testing.T) {
 		t.Fatalf("disk fallback must strip recommendation when !CanRecommend: rec=%+v err=%+v", loadedDisk.Recommendation, apiErr)
 	}
 
-	// 2) With ReasoningMode=on, 2K vs 4K both at 25/120 with speeds within 3% noise and 4K only 0.33% lower RSS
-	// (pure sampling jitter < 1% band) must keep baseline 2K (index 0) instead of flipping randomly to 4K!
 	onRec := SweepRecord{
 		State: SweepStateCompleted, ReasoningMode: " ON ", SpeedFloorTPS: 20.0, Items: items,
 	}
@@ -86,7 +83,6 @@ func TestSweepIssue14CanRecommendAndMemoryNoiseTieBreak(t *testing.T) {
 		t.Fatalf("expected baseline 2K (index 0) under RSS jitter, got %+v", eff)
 	}
 
-	// 3) Real memory reduction (>1%, e.g. 5.40 GiB vs 6.00 GiB) at equal speed still cleanly picks lower memory!
 	realMemItems := []SweepItem{
 		makeDoneSweepItem(0, 4096, 80, 50.0, 6.00, false),
 		makeDoneSweepItem(1, 4096, 80, 50.0, 5.40, false),
@@ -97,7 +93,6 @@ func TestSweepIssue14CanRecommendAndMemoryNoiseTieBreak(t *testing.T) {
 		t.Fatalf("expected genuine lower-memory item 1 with tie_lower_memory, got %+v", memEff)
 	}
 
-	// 4) Non-finite PeakMemoryBytes or Inf speed must be marked unranked safely.
 	badItem := makeDoneSweepItem(2, 4096, 80, math.Inf(1), 4.0, false)
 	badMem := makeDoneSweepItem(3, 4096, 80, 40.0, math.NaN(), false)
 	if !SweepUnranked(badItem, SweepSpeedDecode) || !SweepUnranked(badMem, SweepSpeedDecode) {
@@ -107,13 +102,13 @@ func TestSweepIssue14CanRecommendAndMemoryNoiseTieBreak(t *testing.T) {
 
 func TestRankSweepItemsWithPreferenceAndExplanation(t *testing.T) {
 	items := []SweepItem{
-		// #0: 2K, 92/120, 40 tok/s, 5.0 GiB (lossless, lowest memory)
+
 		makeDoneSweepItem(0, 2048, 92, 40.0, 5.0, false),
-		// #1: 4K, 96/120, 45 tok/s, 6.0 GiB (lossless, best quality -> recommended winner)
+
 		makeDoneSweepItem(1, 4096, 96, 45.0, 6.0, false),
-		// #2: 8K, 94/120, 60 tok/s, 7.0 GiB (lossy, fastest + largest context)
+
 		makeDoneSweepItem(2, 8192, 94, 60.0, 7.0, true),
-		// #3: 16K, 98/120, 12 tok/s, 8.0 GiB (below 20 tok/s floor)
+
 		makeDoneSweepItem(3, 16384, 98, 12.0, 8.0, false),
 	}
 
@@ -207,8 +202,6 @@ func TestSweepLiveIntraGroupProgressAndETA(t *testing.T) {
 		},
 	}
 
-	// At t+90s: item 0 took 60s; item 1 is at 5/10 cases (case-6 elapsed 2s, avg 6s -> active ETA = 4s + 4*6s = 28s).
-	// Overall fraction = (1 + 0.5) / 3 = 0.5; Overall ETA = 28s (active) + 60s (1 pending * avg item 60s) = 88s.
 	prog := BuildSweepLiveProgress(rec, detail, base.Add(90*time.Second))
 	if prog.CompletedItems != 1 || prog.FinishedItems != 1 || prog.TotalItems != 3 || prog.RemainingItems != 2 {
 		t.Fatalf("unexpected counts: %+v", prog)
@@ -226,7 +219,6 @@ func TestSweepLiveIntraGroupProgressAndETA(t *testing.T) {
 		t.Fatalf("expected overall sweep ETA 88000ms, got %+v", prog.EstimatedRemainingMS)
 	}
 
-	// Verify Service.LoadSweep attaches LiveProgress for an active sweep and saveSweep never persists it.
 	ws := initTestWorkspace(t)
 	s := newTestService(t, ws)
 	baseReq := StandaloneStartRequest{Model: "m.gguf", Engine: "llama-cpp", ContextSize: 4096}

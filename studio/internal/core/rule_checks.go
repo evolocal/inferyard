@@ -14,9 +14,14 @@ import (
 	"inferyard/internal/scoring"
 )
 
-// RuleCheck aliases reporting.RuleCheck (= scoring.RuleCheck) so ReportRequest.RuleChecks
-// and CaseProgress.RuleChecks share the exact same type across Studio.
 type RuleCheck = reporting.RuleCheck
+
+func obj(v any) object           { m, _ := v.(map[string]any); return m }
+func document(raw []byte) object { var m object; _ = json.Unmarshal(raw, &m); return m }
+func payload(raw []byte, name string) object {
+	return obj(obj(obj(document(raw)["documents"])[name])["payload"])
+}
+func text(v any) *string { s, ok := v.(string); return pick(ok && s != "", &s, (*string)(nil)) }
 
 func ruleCheckStringVal(v any) string {
 	switch x := v.(type) {
@@ -60,8 +65,6 @@ func decodeRuleCheckMap(m map[string]any) (RuleCheck, bool) {
 	}, true
 }
 
-// DecodeRuleChecks parses a rule_checks (or legacy rule_results) array into []RuleCheck.
-// Unknown or absent shapes return nil gracefully.
 func DecodeRuleChecks(raw any) []RuleCheck {
 	switch v := raw.(type) {
 	case nil:
@@ -100,8 +103,6 @@ func DecodeRuleChecks(raw any) []RuleCheck {
 	return nil
 }
 
-// DecodeRuleChecksFromScore decodes structured RuleChecks from a score event payload,
-// preferring explicit "rule_checks" and falling back to scoring.ExtractRuleChecks / "rule_results".
 func DecodeRuleChecksFromScore(score map[string]any) []RuleCheck {
 	if len(score) == 0 {
 		return nil
@@ -118,8 +119,6 @@ func DecodeRuleChecksFromScore(score map[string]any) []RuleCheck {
 	return nil
 }
 
-// ExtractReportRuleChecksFromJSON extracts optional per-run, per-case rule_checks from a raw
-// studio.json document without rejecting older reports that omit rule_checks.
 func ExtractReportRuleChecksFromJSON(raw []byte) map[string]map[string][]RuleCheck {
 	out := map[string]map[string][]RuleCheck{}
 	var doc struct {
@@ -157,8 +156,6 @@ func ExtractReportRuleChecksFromJSON(raw []byte) map[string]map[string][]RuleChe
 	return out
 }
 
-// ReadRunRuleChecks reads per-case RuleChecks from a local run directory's events.jsonl
-// score records (gracefully returning an empty map if unavailable).
 func ReadRunRuleChecks(runDir string) map[string][]RuleCheck {
 	out := map[string][]RuleCheck{}
 	dir := strings.TrimSpace(runDir)
@@ -192,9 +189,6 @@ func ReadRunRuleChecks(runDir string) map[string][]RuleCheck {
 	return out
 }
 
-// ReportRuleChecks resolves per-run, per-case RuleChecks for a report reference.
-// It reads embedded rule_checks from studio.json when present and falls back to local run
-// events.jsonl score records for older reports whose raw runs are still on disk.
 func (s *Service) ReportRuleChecks(reference string) (map[string]map[string][]RuleCheck, *ApiError) {
 	if nodeID, repID, isRem := parseRemoteReportRef(reference); isRem {
 		if !validNodeID(nodeID) || !validRemoteCacheID(repID) {

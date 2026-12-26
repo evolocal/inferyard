@@ -29,10 +29,6 @@ func runeToKeyEvent(r rune) (ui.Modifiers, ui.Key, bool) {
 	}
 }
 
-// typeRealKeyboardChars simulates real desktop keyboard typing character-by-character:
-// sending KeyPressed+KeyReleased BEFORE TextInput (just as macOS/Windows/Linux do),
-// asserting that no ancestor handler steals focus out of the text field, and optionally
-// triggering concurrent view rebuilds between keystrokes.
 func typeRealKeyboardChars(t *testing.T, tt *ui.Tester, searchLabel, input string, between func(idx int, ch rune)) {
 	t.Helper()
 	for idx, r := range input {
@@ -52,8 +48,7 @@ func typeRealKeyboardChars(t *testing.T, tt *ui.Tester, searchLabel, input strin
 func TestSearchInputSelectNoCharDropUnderRapidTypingAndNotify(t *testing.T) {
 	s := readyState("benchmarks")
 	selected := "Alpha-1B-Q4.gguf"
-	// Include options starting with every lowercase letter and digit in "Qwen3-0.6B"
-	// so any leaked popup typeahead immediately triggers and would steal focus / drop chars.
+
 	opts := []design.NativeSelectOption[string]{
 		{Value: "Alpha-1B-Q4.gguf", Label: "Alpha-1B-Q4.gguf"},
 		{Value: "Wan-2.1-14B.gguf", Label: "Wan-2.1-14B.gguf"},
@@ -78,7 +73,6 @@ func TestSearchInputSelectNoCharDropUnderRapidTypingAndNotify(t *testing.T) {
 	searchLabel := "Benchmark Model · " + tr("common.select.search_placeholder")
 	requireRole(t, tt, ui.RoleTextField, searchLabel)
 
-	// Type "Qwen3-0.6B" char-by-char while triggering concurrent s.notify() rebuilds!
 	typeRealKeyboardChars(t, tt, searchLabel, "Qwen3-0.6B", func(i int, _ rune) {
 		if i%2 == 0 {
 			s.notify()
@@ -94,14 +88,12 @@ func TestSearchInputSelectNoCharDropUnderRapidTypingAndNotify(t *testing.T) {
 	requireNoTexts(t, tt, "Wan-2.1-14B.gguf", "Encoder-7B.gguf", "Nano-3B.gguf")
 	requireNoRole(t, tt, ui.RoleListItem, "Alpha-1B-Q4.gguf")
 
-	// Pressing Enter selects the matched option and closes the popup cleanly.
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if selected != "Qwen3-0.6B-Q8_0.gguf" {
 		t.Fatalf("selected after Enter = %q, want Qwen3-0.6B-Q8_0.gguf", selected)
 	}
 
-	// Re-open and test digits-only query "0.6" (reproducing user's second try).
 	rlOpenSelect(t, tt, "Benchmark Model")
 	typeRealKeyboardChars(t, tt, searchLabel, "0.6", func(_ int, _ rune) { s.notify() })
 	tt.Frame()
@@ -142,11 +134,9 @@ func TestSearchInputRichModelPickerGroupingAndRapidTyping(t *testing.T) {
 	}, 640, 520)
 	defer tt.Close()
 
-	// Trigger must preserve full variant name (never stripped to base family).
 	requireTexts(t, tt, "Qwen4-35B-A3B-UD-Q4_K_XL.gguf")
 	rlOpenSelect(t, tt, "Launch Model")
 
-	// Runnable-now option must render ABOVE constrained option.
 	runRect := requireRole(t, tt, ui.RoleListItem, "Qwen3-0.6B-Q8_0.gguf").Bounds
 	conRect := requireRole(t, tt, ui.RoleListItem, "Qwen4-35B-A3B-UD-Q4_K_XL.gguf").Bounds
 	if runRect.Y >= conRect.Y {
@@ -254,7 +244,6 @@ func TestSearchInputPasteClearBackspaceAndCJK(t *testing.T) {
 	}, 640, 480)
 	defer tt.Close()
 
-	// 1. Paste + Backspace + Escape clear on searchQueryBox
 	clickMatchedRole(t, tt, ui.RoleTextField, "Quick Search", false)
 	tt.SetClipboard("Qwen3-0.6B")
 	if !tt.Command("paste") {
@@ -276,7 +265,6 @@ func TestSearchInputPasteClearBackspaceAndCJK(t *testing.T) {
 		t.Fatalf("after Escape clear query = %q, want empty", query)
 	}
 
-	// 2. Chinese CJK IME composition + commit on searchQueryBox
 	clickMatchedRole(t, tt, ui.RoleTextField, "Quick Search", false)
 	tt.Compose("qianwen", 7)
 	tt.Type("千问3-0.6B")
@@ -285,7 +273,6 @@ func TestSearchInputPasteClearBackspaceAndCJK(t *testing.T) {
 		t.Fatalf("after CJK commit query = %q, want 千问3-0.6B", query)
 	}
 
-	// 3. Paste + CJK + Backspace inside searchable select popover
 	rlOpenSelect(t, tt, "CJK Model")
 	selSearchLabel := "CJK Model · " + tr("common.select.search_placeholder")
 	tt.SetClipboard("Qwen3-0.6B")
@@ -298,7 +285,6 @@ func TestSearchInputPasteClearBackspaceAndCJK(t *testing.T) {
 	}
 	requireTexts(t, tt, "Qwen3-0.6B-Q8_0")
 
-	// Clear and compose CJK inside select search field
 	tt.Command("selectAll")
 	tt.Key(0, ui.KeyBackspace)
 	tt.Compose("qianwen", 7)

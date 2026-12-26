@@ -14,7 +14,7 @@ import (
 
 type richModelOption struct {
 	Value       string
-	DisplayName string // Full name with quant/variant; never truncated to base family.
+	DisplayName string
 	Family      string
 	Quant       string
 	SizeBytes   int64
@@ -155,7 +155,6 @@ func resolveRichModelBrandIconHint(candidates ...string) string {
 	return ""
 }
 
-// buildRichModelOption builds a richModelOption from a ModelAsset and DualLayerMemoryAssessment.
 func buildRichModelOption(m core.ModelAsset, engineName string, assess core.DualLayerMemoryAssessment, running bool) richModelOption {
 	name := cmp.Or(strings.TrimSpace(m.Name), modelLabel(m))
 	var sz int64
@@ -168,8 +167,6 @@ func buildRichModelOption(m core.ModelAsset, engineName string, assess core.Dual
 	}
 }
 
-// renderDualLayerMemoryBadges separates static hardware fit from live real-time launchability.
-// It never claims ample memory when assess.Live.Status != core.LiveLaunchRunnableNow.
 func renderDualLayerMemoryBadges(assess core.DualLayerMemoryAssessment) {
 	t := design.TokensOf()
 	liveLabel, liveKind := liveLaunchStatusBadgeSpec(assess.Live.Status)
@@ -195,7 +192,6 @@ func renderDualLayerMemoryBadges(assess core.DualLayerMemoryAssessment) {
 	})
 }
 
-// liveMemoryBarSegments computes normalized OS/other, InferYard managed, and live free segments.
 func liveMemoryBarSegments(assess core.DualLayerMemoryAssessment) (totalGB, osOtherGB, managedGB, liveFreeGB float64, ok bool) {
 	totalGB = pick(assess.Hardware.TotalGB > 0, assess.Hardware.TotalGB, assess.Budget.TotalGB)
 	managedGB, liveFreeGB = max(0.0, assess.Live.ManagedUsedGB), max(0.0, assess.Live.LiveFreeGB)
@@ -212,8 +208,6 @@ func liveMemoryBarSegments(assess core.DualLayerMemoryAssessment) (totalGB, osOt
 	return totalGB, max(0.0, totalGB-managedGB-liveFreeGB), managedGB, liveFreeGB, true
 }
 
-// renderLiveMemoryBar renders a compact stacked horizontal memory composition bar
-// (OS/other + InferYard managed services + live available).
 func renderLiveMemoryBar(assess core.DualLayerMemoryAssessment) {
 	t := design.TokensOf()
 	totalGB, osOtherGB, managedGB, liveFreeGB, ok := liveMemoryBarSegments(assess)
@@ -292,8 +286,6 @@ func renderRichModelSummaryLines(parent ui.Element, opt richModelOption, iconSz 
 	tooltipOnParentIfTruncated(parent, titleEl, title, t.Type.Body, pick(active, 600, 400))
 }
 
-// renderRichModelPicker renders a 2-line searchable model picker with full variant names,
-// size/memory metadata, honest live launchability badges, and runnable-now-first grouping.
 func renderRichModelPicker(key string, selected *string, opts []richModelOption, placeholder string, onSelect func(string)) {
 	t := design.TokensOf()
 	ph := cmp.Or(strings.TrimSpace(placeholder), tr("common.model_picker.placeholder"))
@@ -451,7 +443,5 @@ func renderRichModelPicker(key string, selected *string, opts []richModelOption,
 		})
 	}, ui.Placement{Offset: t.Space.Rel.Atomic, EdgeMargin: t.Space.Rel.Group, SwallowOutside: true})
 
-	ui.Effect(func() {
-		ui.OnCleanup(func() { emitIf(open.Peek() && activePanel.Valid(), func() { activePanel.Style(ui.Animate(nil)) }) })
-	})
+	ui.OnCleanup(func() { emitIf(open.Peek() && activePanel.Valid(), func() { activePanel.Style(ui.Animate(nil)) }) })
 }

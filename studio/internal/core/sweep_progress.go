@@ -57,8 +57,6 @@ func sweepActiveTaskID(rec SweepRecord, it SweepItem) (taskID, stage string) {
 	return "", SweepStageStartingService
 }
 
-// BuildSweepItemLiveProgress constructs live intra-group trial progress for a running SweepItem
-// from its active RunTaskDetail snapshot.
 func BuildSweepItemLiveProgress(rec SweepRecord, it SweepItem, detail *RunTaskDetail, at time.Time) *SweepItemLiveProgress {
 	if it.Status != SweepItemRunning {
 		return nil
@@ -101,8 +99,6 @@ func BuildSweepItemLiveProgress(rec SweepRecord, it SweepItem, detail *RunTaskDe
 	return prog
 }
 
-// BuildSweepLiveProgress summarizes overall sweep progress including smooth intra-group progress
-// and an honest remaining-time estimate across the active trial and remaining pending items.
 func BuildSweepLiveProgress(rec SweepRecord, activeDetail *RunTaskDetail, at time.Time) SweepLiveProgress {
 	if at.IsZero() {
 		at = time.Now()
@@ -223,7 +219,6 @@ func (s *Service) attachSweepLiveProgress(rec *SweepRecord) {
 	}
 }
 
-// SweepProgressForRecord computes live intra-group and overall sweep progress for an in-memory SweepRecord.
 func (s *Service) SweepProgressForRecord(rec SweepRecord) SweepLiveProgress {
 	var detail *RunTaskDetail
 	if rec.State == SweepStateRunning {
@@ -238,7 +233,6 @@ func (s *Service) SweepProgressForRecord(rec SweepRecord) SweepLiveProgress {
 	return BuildSweepLiveProgress(rec, detail, time.Now())
 }
 
-// SweepLiveProgress loads the sweep by ID and returns its live intra-group progress and ETA.
 func (s *Service) SweepLiveProgress(id string) (SweepLiveProgress, *ApiError) {
 	rec, err := s.LoadSweep(id)
 	if err != nil {

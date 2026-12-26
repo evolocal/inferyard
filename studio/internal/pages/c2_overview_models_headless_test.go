@@ -31,8 +31,7 @@ func TestC2DefaultPickerPrefersRunnableModelOverOversized(t *testing.T) {
 	doneAt := "2026-12-25T10:00:00Z"
 
 	s := newLOCA24TestState("overview", []core.EngineAsset{eng}, []core.ModelAsset{huge, small}, c2Snap16G14Free)
-	// Even when the oversized 27G model is first in inventory and recently downloaded,
-	// runnable-first selection must pick the runnable-now 3G model instead of landing on a disabled launch.
+
 	s.downloads = []core.DownloadTask{{
 		TaskId: "dl-huge", Kind: "model", State: "done",
 		DisplayName: huge.Name, OutName: huge.Name, FinishedAt: &doneAt,
@@ -90,16 +89,13 @@ func TestC2LaunchDrawerThreeKeySelfRescueAndHonestMemory(t *testing.T) {
 		stopLbl := trf("models.launch.rescue.stop_services", "gb", formatMemoryGiB(18.0))
 		requireRole(t, tt, ui.RoleButton, stopLbl)
 
-		// Action 2: lower context steps down from 32K to 4K immediately.
 		overlayClickSettle(t, tt, trf("models.launch.rescue.lower_context", "context", "4K"))
 		t2Assert(t, s.serviceParams.contextPreset == "4096", "Lower context action expected 4096, got %q", s.serviceParams.contextPreset)
 
-		// Action 1: switch to lighter local model switches to runnable-now Tiny model and enables Start.
 		overlayClickSettle(t, tt, tr("models.launch.rescue.switch_lighter"))
 		t2Assert(t, s.serviceParams.model == tiny.Name, "Switch lighter model expected %q, got %q", tiny.Name, s.serviceParams.model)
 		t2Assert(t, !requireRole(t, tt, ui.RoleButton, tr("common.action.start_service")).Disabled, "Start must be enabled after switching to lighter runnable model")
 
-		// Switch back to Medium model and test Action 3: one-click stop running services reclaims memory and enables Start.
 		s.serviceParams.model = med.Name
 		settleFrames(tt)
 		overlayClickSettle(t, tt, stopLbl)
@@ -141,7 +137,6 @@ func TestC2LaunchDrawerThreeKeySelfRescueAndHonestMemory(t *testing.T) {
 		tt := renderThemed(s.view, 1280, 1400)
 		defer tt.Close()
 
-		// Open rich model picker popover and verify runnable-first group headers + full quant names.
 		clickMatchedRole(t, tt, ui.RolePopUpButton, tr("common.model"), true)
 		settleMotion(tt)
 		requireTexts(t, tt,
@@ -150,11 +145,11 @@ func TestC2LaunchDrawerThreeKeySelfRescueAndHonestMemory(t *testing.T) {
 			tiny.Name,
 			huge.Name,
 		)
-		// Verify runnable option appears above constrained option.
+
 		runR := requireRole(t, tt, ui.RoleListItem, tiny.Name).Bounds
 		conR := requireRole(t, tt, ui.RoleListItem, huge.Name).Bounds
 		t2Assert(t, runR.Y < conR.Y, "Expected runnable option above constrained: runnable=%+v constrained=%+v", runR, conR)
-		// Selecting oversized model from picker updates selection and triggers 3-key self-rescue.
+
 		clickMatchedRole(t, tt, ui.RoleListItem, huge.Name, true)
 		settleFrames(tt)
 		t2Assert(t, s.serviceParams.model == huge.Name, "Expected picker selection %q, got %q", huge.Name, s.serviceParams.model)
@@ -173,14 +168,12 @@ func TestC2OverviewWorkbenchAndExplicitLocalDirModal(t *testing.T) {
 	tt := renderThemed(s.view, 1740, 1100)
 	defer tt.Close()
 
-	// 1. Overview workbench 7:5 dual column: local model card on left, assets/link-dir card on right.
 	leftEl := requireFind(t, tt, mod.Name)
 	linkBtn := requireRole(t, tt, ui.RoleButton, tr("models.action.add_model_dir"))
 	t2Assert(t, tr("models.action.add_model_dir") == "关联本地目录", "Expected explicit ZH label 关联本地目录, got %q", tr("models.action.add_model_dir"))
 	t2Assert(t, linkBtn.Bounds.X > leftEl.X+leftEl.W, "At 1740px wide, Overview workbench secondary column should sit to the right of primary: left=%+v linkBtn=%+v", leftEl, linkBtn.Bounds)
 	requireTexts(t, tt, tr("models.overview.assets_heading"), trf("common.memory_status.bar_live_free_summary", "free", "22.0"))
 
-	// 2. Clicking explicit 关联本地目录 opens read-only mount modal communicating zero copy / zero deletion in header & footer.
 	overlayClickSettle(t, tt, tr("models.action.add_model_dir"))
 	t2Assert(t, s.modelLibrary.linkLocalDirOpen, "Clicking 关联本地目录 must open local dir modal")
 	requireTexts(t, tt,
@@ -208,9 +201,9 @@ func TestC2Models400pxGridQuantAndEnginesWideTwoCol(t *testing.T) {
 			tt.Close()
 			t2Assert(t, got == want, "modelCardGridColumns(6) at contentW=%.0f = %d, want %d", contentW, got, want)
 		}
-		check(842, 2)  // 1140px window -> 842px content -> 2 cols
-		check(932, 2)  // 1230px window -> 932px content -> 2 cols
-		check(1442, 3) // 1740px window -> 1442px content -> 3 cols
+		check(842, 2)
+		check(932, 2)
+		check(1442, 3)
 	})
 
 	t.Run("installed_models_preserve_quant_and_live_search_without_rebuild", func(t *testing.T) {
@@ -230,7 +223,7 @@ func TestC2Models400pxGridQuantAndEnginesWideTwoCol(t *testing.T) {
 		defer tt.Close()
 
 		requireTexts(t, tt, "Q4_K_M", "Q8_0", tr("models.action.add_model_dir"))
-		// Live search via ui.Dynamic filters cleanly without dropping characters.
+
 		replaceTextBoxInput(t, tt, tr("models.search.installed_placeholder"), "Qwen3-0.6B", true)
 		t2Assert(t, s.modelLibrary.installedQuery == "Qwen3-0.6B", "installedQuery = %q, want Qwen3-0.6B", s.modelLibrary.installedQuery)
 		requireTexts(t, tt, qwen.Name)

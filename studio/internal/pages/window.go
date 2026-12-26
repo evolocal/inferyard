@@ -1014,9 +1014,6 @@ func (s *viewState) renderContentView(withRecede bool) {
 	emitIf(withRecede, func() { design.ApplyRecede(root) })
 	s.streams.FlushFrame()
 }
-func (s *viewState) benchmarksOwnsOpenedSweep() bool {
-	return !s.benchFlowOpen && s.sweepResult != nil && s.sweepResult.openedID != "" && !s.sweepResult.returnToOptimize
-}
 func (s *viewState) activeBackAction() (string, func()) {
 	page := canonicalPageID(s.selected)
 	if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
@@ -1028,11 +1025,7 @@ func (s *viewState) activeBackAction() (string, func()) {
 			return tr("detail.back_dashboard"), func() { s.detailID, s.detailCaseID = "", "" }
 		}
 		if s.benchmarksOwnsOpenedSweep() {
-			key := "benchmarks.action.back_list"
-			emitIf(s.sweepResult != nil && s.sweepResult.returnToReports, func() {
-				key = pick(s.sweepResult.returnReportRef != "", "reports.detail.back_to_report", pick(s.sweepResult.returnReportsTab == reportsTabSweeps, "reports.sweeps.back", "reports.detail.back"))
-			})
-			return tr(key), func() { s.closeSweep() }
+			return s.openedSweepBackAction("benchmarks.action.back_list")
 		}
 		if (!s.remoteView() && s.environmentMissing()) || s.newTaskPending {
 			return "", nil
@@ -1048,11 +1041,7 @@ func (s *viewState) activeBackAction() (string, func()) {
 		}
 	case "optimize":
 		if s.openedSweepID() != "" {
-			key := "reports.sweeps.back"
-			emitIf(s.sweepResult != nil && s.sweepResult.returnToReports, func() {
-				key = pick(s.sweepResult.returnReportRef != "", "reports.detail.back_to_report", pick(s.sweepResult.returnReportsTab == reportsTabSweeps, "reports.sweeps.back", "reports.detail.back"))
-			})
-			return tr(key), func() { s.closeSweep() }
+			return s.openedSweepBackAction("reports.sweeps.back")
 		}
 	case "reports":
 		if s.nodes.compareOpen {

@@ -63,8 +63,6 @@ func (s *viewState) overviewPreferredLocalModel() (overviewLocalModelCandidate, 
 		prefModel, prefEng, prefKind = usedModel.Name, usedEng, "recent_used"
 	}
 
-	// Prefer a runnable-now local model via unified SelectDefaultRunnableModel,
-	// breaking ties in favor of the most recently downloaded/used model.
 	if sel := s.selectDefaultRunnableModel(prefModel, prefEng, 0); sel.Found {
 		kind := "installed"
 		if sel.Model.Name == prefModel && prefKind != "installed" {
@@ -207,8 +205,6 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 		})
 	}).Key("overview-local-ready-" + nodeID)
 }
-
-// --- Explicit Read-Only Local Model Directory Modal (#13) ---
 
 func (s *viewState) openLocalModelDirModal() {
 	s.modelLibrary.linkLocalDirDraft = ""

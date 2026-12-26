@@ -220,7 +220,6 @@ func TestStudioReportRuleChecksStoreParityAndSchemaRejectsInvalid(t *testing.T) 
 			asMapSlice(diskDoc["runs"])[0]["requests"], asMapSlice(storeDoc["runs"])[0]["requests"])
 	}
 
-	// Verify schema rejects malformed rule_checks while accepting reports without rule_checks.
 	sch, err := schemas.Compile("studio_report")
 	if err != nil {
 		t.Fatal(err)
@@ -231,9 +230,15 @@ func TestStudioReportRuleChecksStoreParityAndSchemaRejectsInvalid(t *testing.T) 
 		patch func(req map[string]any)
 	}{
 		{"null rule_checks", func(req map[string]any) { req["rule_checks"] = nil }},
-		{"empty rule name", func(req map[string]any) { req["rule_checks"] = []any{map[string]any{"rule": "", "label": "L", "passed": true}} }},
-		{"missing label", func(req map[string]any) { req["rule_checks"] = []any{map[string]any{"rule": "max_chars", "passed": false}} }},
-		{"extra field", func(req map[string]any) { req["rule_checks"] = []any{map[string]any{"rule": "max_chars", "label": "Max", "passed": false, "extra": 1}} }},
+		{"empty rule name", func(req map[string]any) {
+			req["rule_checks"] = []any{map[string]any{"rule": "", "label": "L", "passed": true}}
+		}},
+		{"missing label", func(req map[string]any) {
+			req["rule_checks"] = []any{map[string]any{"rule": "max_chars", "passed": false}}
+		}},
+		{"extra field", func(req map[string]any) {
+			req["rule_checks"] = []any{map[string]any{"rule": "max_chars", "label": "Max", "passed": false, "extra": 1}}
+		}},
 	} {
 		var doc map[string]any
 		_ = json.Unmarshal(rawDisk, &doc)

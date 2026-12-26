@@ -139,12 +139,6 @@ type (
 
 const remoteReportRefPrefix, remoteDBCacheKeyPrefix, CompareSpeedDecode, CompareSpeedOutput, maxLiveCaseResponseBytes = "remote://", "remote-db://", "decode", "output", 512 * 1024
 
-func obj(v any) object           { m, _ := v.(map[string]any); return m }
-func document(raw []byte) object { var m object; _ = json.Unmarshal(raw, &m); return m }
-func payload(raw []byte, name string) object {
-	return obj(obj(obj(document(raw)["documents"])[name])["payload"])
-}
-func text(v any) *string { s, ok := v.(string); return pick(ok && s != "", &s, (*string)(nil)) }
 func number(v any) *float64 {
 	if n, ok := v.(json.Number); ok {
 		f, err := n.Float64()

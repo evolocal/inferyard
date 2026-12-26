@@ -14,7 +14,6 @@ const (
 	maxRuleMessageRunes = 512
 )
 
-// RuleCheck is a compact, UI-friendly breakdown of one grading rule evaluation.
 type RuleCheck struct {
 	Rule     string `json:"rule"`
 	Label    string `json:"label"`
@@ -24,9 +23,6 @@ type RuleCheck struct {
 	Message  string `json:"message,omitempty" strict:"empty"`
 }
 
-// ExtractRuleChecks converts a score map (from Context.Score, Context.Missing,
-// or an external ext: evaluator) and optional bundle case document into a clean
-// rule-by-rule breakdown. Returns nil for unscored or not_applicable entries.
 func ExtractRuleChecks(score map[string]any, caseDoc map[string]any) []RuleCheck {
 	if len(score) == 0 {
 		return nil
@@ -55,8 +51,6 @@ func ExtractRuleChecks(score map[string]any, caseDoc map[string]any) []RuleCheck
 		checks = append(checks, chk)
 	}
 
-	// Ensure a failed score never reports 100% passing rule checks (e.g. OS ops
-	// implicit safety_guardrail_violated or max_turns_exceeded).
 	if qState == "fail" && allPassed {
 		if extra, ok := synthesizeImplicitFailureCheck(explanation, topReason); ok {
 			checks = append(checks, extra)

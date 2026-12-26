@@ -35,7 +35,6 @@ func TestEstimateRunTimingAndCaseElapsed(t *testing.T) {
 		},
 	}
 
-	// At t+13s: case-3 has run 2s; avg is 5s; remaining = (5-2)s + 2*5s = 13s.
 	est := EstimateRunTiming(task, prog, base.Add(13*time.Second))
 	if est.ElapsedMS != 13000 || est.CompletedTimedCases != 2 || est.RemainingCases != 3 {
 		t.Fatalf("unexpected basic timing: %+v", est)
@@ -50,8 +49,6 @@ func TestEstimateRunTimingAndCaseElapsed(t *testing.T) {
 		t.Fatalf("expected ETA 13000ms, got %+v", est.EstimatedRemainingMS)
 	}
 
-	// When active case is stuck past average (e.g. 25s elapsed > 5s avg), remaining never goes negative:
-	// 0ms for active case + 2*5000ms = 10000ms.
 	stuck := EstimateRunTiming(task, prog, base.Add(36*time.Second))
 	if stuck.CurrentCaseElapsedMS == nil || *stuck.CurrentCaseElapsedMS != 25000 {
 		t.Fatalf("expected stuck elapsed 25000ms, got %+v", stuck.CurrentCaseElapsedMS)
@@ -60,7 +57,6 @@ func TestEstimateRunTimingAndCaseElapsed(t *testing.T) {
 		t.Fatalf("expected non-negative ETA 10000ms when case exceeds avg, got %+v", stuck.EstimatedRemainingMS)
 	}
 
-	// Before any case finishes, ETA must remain nil (honest).
 	earlyProg := &RunProgress{
 		Phase:         ptr("formal"),
 		Done:          0,
@@ -73,7 +69,6 @@ func TestEstimateRunTimingAndCaseElapsed(t *testing.T) {
 		t.Fatalf("expected nil ETA before first completion, got %+v", early)
 	}
 
-	// Terminal task returns nil ETA and frozen duration.
 	finishedTask := base.Add(20 * time.Second).Format(time.RFC3339Nano)
 	doneTask := RunTask{TaskId: "t-1", State: "done", StartedAt: &startedTask, FinishedAt: &finishedTask}
 	doneEst := EstimateRunTiming(doneTask, prog, base.Add(50*time.Second))
@@ -139,7 +134,6 @@ func TestSkipCaseRealAdapterAndController(t *testing.T) {
 	}
 	svc.withLock(func() { svc.runs = append(svc.runs, entry) })
 
-	// Simulate synchronous request_started event emitted before Generate.
 	ctrl.onLiveEvent("trial_event", map[string]any{
 		"row": map[string]any{
 			"event_type": "request_started",
@@ -148,13 +142,11 @@ func TestSkipCaseRealAdapterAndController(t *testing.T) {
 		},
 	})
 
-	// RunDetail should report CanSkipCurrentCase=true and live ElapsedMs.
 	detail, apiErr := svc.RunDetail("task-skip-1")
 	if apiErr != nil || detail.Progress == nil || !detail.Progress.CanSkipCurrentCase || detail.Progress.Cases[0].ElapsedMs == nil {
 		t.Fatalf("expected CanSkipCurrentCase=true and live elapsed, got detail=%+v err=%+v", detail, apiErr)
 	}
 
-	// Wrong caseID must be rejected without interrupting the active request.
 	if _, err := svc.SkipCase("task-skip-1", "other-case"); err == nil || err.Code != "conflict" {
 		t.Fatalf("expected conflict for mismatched caseID, got %+v", err)
 	}
@@ -198,7 +190,6 @@ func TestSkipCaseRealAdapterAndController(t *testing.T) {
 		t.Fatalf("parent trial context must stay alive after SkipCase, got %v", trialCtx.Err())
 	}
 
-	// Subsequent case on the same trial context must complete normally.
 	ctrl.onLiveEvent("trial_event", map[string]any{
 		"row": map[string]any{"event_type": "request_finished", "phase": "formal", "data": map[string]any{}},
 	})
@@ -240,7 +231,6 @@ func TestSkipCaseRejectsUnsupportedStatesAndNonFormalPhases(t *testing.T) {
 		t.Fatalf("expected case_skip_unsupported for native adapter, got %+v", err)
 	}
 
-	// Warmup phase must reject SkipCase.
 	ctrl.setAdapterSkipSupport(true)
 	ctrl.onLiveEvent("trial_event", map[string]any{
 		"row": map[string]any{"event_type": "request_started", "phase": "warmup", "data": map[string]any{"case_id": ""}},

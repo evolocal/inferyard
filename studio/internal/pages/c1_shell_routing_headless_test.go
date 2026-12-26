@@ -110,13 +110,9 @@ func TestC1ZeroHijackRoutingBetweenOptimizeAndBenchmarksHeadless(t *testing.T) {
 	tt.Frame()
 	advanceSettle(tt, time.Second)
 
-	// On Optimize with opened sweep: sweep detail renders and LeftHeader back button is mounted.
 	t3Assert(t, s.selected == "optimize" && s.openedSweepID() == rec.ID, "expected optimize with opened sweep, got sel=%q id=%q", s.selected, s.openedSweepID())
 	requireRole(t, tt, ui.RoleButton, tr("reports.sweeps.back"))
 
-	// Click Benchmarks in left sidebar: MUST render Benchmarks (NEVER hijack to Sweep!).
-	// Note: in zh-Hans, both workspace switcher radio ("测评") and nav button ("测评") share text,
-	// so click the RoleButton explicitly.
 	clickMatchedRole(t, tt, ui.RoleButton, tr("nav.benchmarks"), false)
 	advanceSettle(tt, time.Second)
 
@@ -127,7 +123,6 @@ func TestC1ZeroHijackRoutingBetweenOptimizeAndBenchmarksHeadless(t *testing.T) {
 	requireTexts(t, tt, tr("benchmarks.tab.tasks"), tr("reports.tab.history"), tr("common.task_pill.view_active_tuning"))
 	requireNoRole(t, tt, ui.RoleButton, tr("sweep.action.cancel"))
 
-	// Clicking "View Active Tuning" jumps cleanly back to Optimize with sweep detail and working Back button.
 	click(t, tt, tr("common.task_pill.view_active_tuning"))
 	advanceSettle(tt, time.Second)
 	t3Assert(t, s.selected == "optimize" && s.openedSweepID() == rec.ID, "expected jump back to optimize sweep, got sel=%q id=%q", s.selected, s.openedSweepID())
@@ -135,8 +130,6 @@ func TestC1ZeroHijackRoutingBetweenOptimizeAndBenchmarksHeadless(t *testing.T) {
 	advanceSettle(tt, time.Second)
 	t3Assert(t, s.selected == "optimize" && s.openedSweepID() == "", "LeftHeader back should close sweep under optimize, got sel=%q id=%q", s.selected, s.openedSweepID())
 
-	// Even if a legacy state left openedSweepID without returnToOptimize while on another page,
-	// navigating to benchmarks via selectPage must never hijack onto Sweep.
 	s.selected = "overview"
 	s.sweepResult = &sweepResultState{openedID: rec.ID, returnToOptimize: false}
 	s.selectPage("benchmarks")
@@ -182,7 +175,6 @@ func TestC1GlobalActiveTaskPillAcrossWorkspacesAndFooterPreservationHeadless(t *
 	tt.Frame()
 	advanceSettle(tt, time.Second)
 
-	// Priority 1: Active benchmark run beats active sweep and download; visible in Inference workspace (overview).
 	t3Assert(t, s.activeWorkspace() == workspaceInference, "expected inference workspace")
 	requireTexts(t, tt, "4/120", "~6m")
 	pillBtn := c1FindButtonWhere(t, tt, "benchmark pill", func(name string) bool {
@@ -193,7 +185,6 @@ func TestC1GlobalActiveTaskPillAcrossWorkspacesAndFooterPreservationHeadless(t *
 	t3Assert(t, pillBtn.Bounds.Y+pillBtn.Bounds.H <= signInBtn.Bounds.Y+2, "pill must sit above sidebarAccountBar: pill=%+v account=%+v", pillBtn.Bounds, signInBtn.Bounds)
 	t3Assert(t, signInBtn.Bounds.Y+signInBtn.Bounds.H <= settingsBtn.Bounds.Y+2, "account bar must sit above footer: account=%+v settings=%+v", signInBtn.Bounds, settingsBtn.Bounds)
 
-	// Zero-regression: all 6 status strip icons + feedback + notifications + settings remain present.
 	requireRole(t, tt, ui.RoleButton, tr("env.strip.failed_title"))
 	c1FindButtonWhere(t, tt, "hardware status icon", func(name string) bool { return strings.HasPrefix(name, tr("library.hw.title")) })
 	requireRole(t, tt, ui.RoleButton, trf("shell.header.engine_label", "status", stateLabel("running")))
@@ -204,14 +195,12 @@ func TestC1GlobalActiveTaskPillAcrossWorkspacesAndFooterPreservationHeadless(t *
 	requireRole(t, tt, ui.RoleButton, tr("notif.title"))
 	requireRole(t, tt, ui.RoleButton, tr("nav.settings"))
 
-	// Switch to Benchmark workspace (reports): pill stays mounted across workspaces.
 	s.selectPage("reports")
 	s.notify()
 	advanceSettle(tt, time.Second)
 	t3Assert(t, s.activeWorkspace() == workspaceBenchmark, "expected benchmark workspace")
 	requireTexts(t, tt, "4/120", "~6m")
 
-	// Clicking benchmark pill from Inference workspace jumps straight to benchmarks active run.
 	s.selectPage("overview")
 	s.notify()
 	advanceSettle(tt, time.Second)
@@ -221,7 +210,6 @@ func TestC1GlobalActiveTaskPillAcrossWorkspacesAndFooterPreservationHeadless(t *
 	advanceSettle(tt, time.Second)
 	t3Assert(t, s.selected == "benchmarks" && s.benchFlowOpen, "clicking benchmark pill should jump to active run, got sel=%q flow=%v", s.selected, s.benchFlowOpen)
 
-	// Priority 2: Remove standalone benchmark; active sweep (even with its child task) takes the pill.
 	s.tasks = []core.RunTask{sweepDetail.Task}
 	s.activeRunDetail, s.runProgress = sweepDetail, sweepDetail.Progress
 	s.selectPage("overview")
@@ -234,7 +222,6 @@ func TestC1GlobalActiveTaskPillAcrossWorkspacesAndFooterPreservationHeadless(t *
 	advanceSettle(tt, time.Second)
 	t3Assert(t, s.selected == "optimize" && s.openedSweepID() == rec.ID, "clicking sweep pill should jump to optimize sweep, got sel=%q id=%q", s.selected, s.openedSweepID())
 
-	// Priority 3: Remove sweep; active download takes the pill and opens downloads popover on click.
 	s.sweeps, s.tasks, s.activeRunDetail, s.runProgress = nil, nil, nil, nil
 	s.closeSweep()
 	s.selectPage("overview")
@@ -253,7 +240,6 @@ func TestC1ReportsLiveEmptyStateAndWideDataCanvasHeadless(t *testing.T) {
 	benchTk, benchProg := c1RunningBenchmarkWithTiming()
 	rec, sweepDetail := c1RunningSweepWithTiming()
 
-	// 1. Empty reports + active benchmark run -> live-linked empty state + jump CTA.
 	s := readyState("reports")
 	s.tasks = []core.RunTask{benchTk}
 	s.runProgress = benchProg
@@ -265,13 +251,12 @@ func TestC1ReportsLiveEmptyStateAndWideDataCanvasHeadless(t *testing.T) {
 		tr("reports.empty.view_live_progress"),
 	)
 	tabBtn := requireRole(t, tt, ui.RoleTab, tr("reports.tab.reports"))
-	// Wide 1740px window centers reports inside layoutDataCanvas (1440px max), leaving balanced margins.
+
 	t3Assert(t, tabBtn.Bounds.X >= 240, "expected reports tabs centered inside wide canvas, got X=%.1f", tabBtn.Bounds.X)
 
 	overlayClickSettle(t, tt, tr("reports.empty.view_live_progress"))
 	t3Assert(t, s.selected == "benchmarks" && s.benchFlowOpen, "reports live CTA should jump to active benchmark, got sel=%q flow=%v", s.selected, s.benchFlowOpen)
 
-	// 2. Empty reports + active sweep -> live-linked sweep empty state + jump to optimize.
 	s.selected, s.benchFlowOpen = "reports", false
 	s.tasks = []core.RunTask{sweepDetail.Task}
 	s.activeRunDetail, s.runProgress = sweepDetail, sweepDetail.Progress
@@ -285,7 +270,6 @@ func TestC1ReportsLiveEmptyStateAndWideDataCanvasHeadless(t *testing.T) {
 	overlayClickSettle(t, tt, tr("reports.empty.view_live_progress"))
 	t3Assert(t, s.selected == "optimize" && s.openedSweepID() == rec.ID, "reports sweep CTA should jump to optimize sweep, got sel=%q id=%q", s.selected, s.openedSweepID())
 
-	// 3. Truly empty reports with no running task -> clean empty state with quick jump to start benchmark.
 	s.selected, s.sweeps, s.tasks, s.activeRunDetail, s.runProgress = "reports", nil, nil, nil, nil
 	s.closeSweep()
 	t3Notify(s, tt)

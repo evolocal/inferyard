@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/style"
 )
 
-// wcagRelativeLuminance computes WCAG 2.1 relative luminance for an sRGB color.
 func wcagRelativeLuminance(c style.Color) float64 {
 	linearize := func(ch uint8) float64 {
 		v := float64(ch) / 255.0
@@ -20,7 +19,6 @@ func wcagRelativeLuminance(c style.Color) float64 {
 	return 0.2126*linearize(c.R) + 0.7152*linearize(c.G) + 0.0722*linearize(c.B)
 }
 
-// wcagContrastRatio computes the WCAG 2.1 contrast ratio between two opaque colors.
 func wcagContrastRatio(a, b style.Color) float64 {
 	la, lb := wcagRelativeLuminance(a), wcagRelativeLuminance(b)
 	if la < lb {
@@ -102,7 +100,6 @@ func TestWCAG21PaletteContrastGate(t *testing.T) {
 				t.Errorf("%s/%s FgOnAccent on Accent = %.2f:1, want >= 4.5:1", spec.ID, mode, onAcc)
 			}
 
-			// Verify HighContrast tokens never regress below WCAG AA floors.
 			hc := ColorTokensFor(th, spec.ID, true)
 			for _, bg := range surfaces {
 				if cr := wcagContrastRatio(hc.FgTertiary, bg.color); cr < 4.5 {

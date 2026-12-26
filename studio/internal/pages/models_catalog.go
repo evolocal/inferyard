@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -177,65 +176,6 @@ func (s *viewState) modelCatalogSnapshotFor(nk string, rawDeviceJSON json.RawMes
 		return catalogForTarget(nk, core.BuildFallbackModelCatalogSnapshotFromDevice(trimmed))
 	}
 	return mdlCond(len(trimmed) > 0, fb)
-}
-func catalogFitReasonText(f mdlCatFit) string {
-	k, b, key := mdlFitReasonKind[f.ReasonCode], mdlPosInt64(f.ReasonBytes), "models.catalog.reason."+f.ReasonCode
-	if k == 2 || k == 3 {
-		return trf(key, "val", pick(k == 2, f.ReasonText, pick(b > 0, catalogHumanSize(b), "")))
-	}
-	return pick(k == 0, func() string { return mdlFitLbl(f.Level) }, func() string { return tr(pick(k == 4, "services.params.memory.over_budget", key)) })()
-}
-func renderCatalogMemoryBar(fit mdlCatFit) {
-	slotH := max(float32(16), shellLabelLineHeight())
-	if fit.MemUsedBytes <= 0 || fit.MemCapBytes <= 0 {
-		ui.Box().Style(mdlFill, sy.MinHeight(slotH))
-		return
-	}
-	t, fill := design.TokensOf(), min(max(float32(fit.MemRatio), 0.06), 1)
-	mem, col, rad, hF, bg := trf("models.catalog.mem_bar", "used", mdlFmt("%.1f", float64(fit.MemUsedBytes)/float64(1<<30)), "cap", mdlFmt("%.1f", float64(fit.MemCapBytes)/float64(1<<30))), mdlStateCol(mdlFitKind[fit.Level]), sy.Radius(t.Radius.Full), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
-	bar := mdlDo(func() { ui.Box().Style(sy.Grow(fill), hF, rad, sy.Background(col)) }, mdlFn(1-fill > 0.005, func() { ui.Box().Style(sy.Grow(1-fill), hF) }))
-	trk := func() {
-		ui.Row().Style(mdlGrow1, sy.MinWidth(32), sy.Height(t.Space.Rel.Atomic), rad, bg).Children(bar)
-	}
-	mdlTip(mdlMinRow(slotH, t.Space.Rel.Tight, mdlDo(trk, func() { mdlDetailNum(mem) })), mem)
-}
-func renderCatalogCardFitBar(fit mdlCatFit, assess core.DualLayerMemoryAssessment, extra func()) {
-	t := design.TokensOf()
-	g, c, ty := t.Space.Rel, t.Color, t.Type
-	fitLbl, fitKind := mdlFitLbl(fit.Level), mdlFitKind[fit.Level]
-	memOverCap := fit.MemUsedBytes > 0 && fit.MemCapBytes > 0 && fit.MemUsedBytes > fit.MemCapBytes
-	if fit.Level == catalog.FitIncompatible {
-		fitKind = mdlSD
-		if !memOverCap && fit.ReasonCode != "" {
-			fitLbl = catalogFitReasonText(fit)
-		}
-	}
-	if assess.Live.Known && (fit.Level != catalog.FitIncompatible || memOverCap) {
-		fitLbl, fitKind = liveLaunchStatusBadgeSpec(assess.Live.Status)
-	}
-	fitFg := design.StateScale(fitKind).Fg
-	hasMem := fit.MemUsedBytes > 0 && fit.MemCapBytes > 0
-	mem := ""
-	if hasMem {
-		mem = trf("models.catalog.mem_bar", "used", mdlFmt("%.1f", float64(fit.MemUsedBytes)/float64(1<<30)), "cap", mdlFmt("%.1f", float64(fit.MemCapBytes)/float64(1<<30)))
-	}
-	vStack(g.Atomic, func() {
-		fillRow(g.Tight, func() {
-			hCenter(g.Atomic, func() {
-				mdlT(fitLbl, ty.Caption, 500, fitFg, false, false, mdlNoShr)
-				mdlWhen(extra != nil, extra)
-			}).Style(growMin0)
-			mdlWhen(mem != "", func() { mdlTxt(mem, ty.Caption, 400, c.FgTertiary, mdlTnum, noShrink, mdlOneLn) })
-		}).Style(sy.MinHeight(captionLineHeight()))
-		if hasMem {
-			fill := min(max(float32(fit.MemRatio), 0.04), 1)
-			col, rad, hF, bg := mdlStateCol(fitKind), sy.Radius(t.Radius.Full), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
-			bar := mdlDo(func() { ui.Box().Style(sy.Grow(fill), hF, rad, sy.Background(col)) }, mdlFn(1-fill > 0.005, func() { ui.Box().Style(sy.Grow(1-fill), hF) }))
-			mdlTip(ui.Row().Style(mdlFill, sy.Height(4), rad, bg).Children(bar), mem)
-		} else {
-			ui.Box().Style(mdlFill, sy.Height(4))
-		}
-	})
 }
 func (s *viewState) catalogEngineFilterActive() bool {
 	return s.selected == "models" && s.modelsTab == modelsTabDownloadable && s.modelCatalog.engineFilter != "" && s.modelCatalog.engineFilter != "all"
@@ -906,133 +846,6 @@ func (s *viewState) renderModelFamilyDrawer() {
 			s.renderDrawerCommunityBenchmarks(sel.ID, snap.Hardware.GPULabel)
 		})
 	})
-}
-func (plan catalogLaunch) canLaunch() bool {
-	return plan.installed && plan.ready && plan.fit.Level != "incompatible"
-}
-func (s *viewState) catalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
-	mdlWhen(!v.Evidence.UsableForRecommendation(), func() { v = v.ForRun(v.Engine, v.Fit.Backend, v.RecommendedContext) })
-	entry, opt, reg := core.CatalogEntryFromVariant(fam, v, "en"), starterOptionFromVariant(v, "en"), s.activeRegistry()
-	m, installed := mdlModel{}, false
-	if isPolystrataCatalogEntry(entry) && !s.remoteView() {
-		m, installed = s.matchPolystrataStarterModel(reg, opt, true)
-	} else {
-		eURL, f, mu := pick(isPolystrataCatalogEntry(entry), remoteCatalogModelRequest(entry, s.nodes.remoteModelSource).SourceURL, entry.URL), entry.Format, entry.MirrorURL
-		if found, ok := mdlFind(reg.Models, func(x mdlModel) bool {
-			return x.Available && x.Format == f && x.SourceURL != "" && (x.SourceURL == eURL || x.SourceURL == mu)
-		}); ok {
-			m, installed = found, true
-		} else if u, err := url.Parse(eURL); err == nil {
-			m, installed = pick(f == "directory", matchDirectoryStarterByRepo, matchSingleFileStarterByBase)(reg, u)
-		}
-	}
-	mdlWhen(!installed, func() { m = core.CatalogVariantModel(fam, v) })
-	engines := s.catalogFilterEngines(&modelCatalogUIState{
-		engineFilter: opt.Engine,
-		engineName:   pick(s.catalogEngineFilterActive() && s.modelCatalog.engineFilter == opt.Engine, s.modelCatalog.engineName, ""),
-	})
-	mdlWhen(installed && !s.catalogEngineFilterActive(), func() {
-		cand, ok := s.findEngineAsset(s.selectedModelEngine(m, s.standaloneEngineOptionsFor(m, s.modelEngineEvidence(m).AtContext(s.starterContext(opt, m)))))
-		mdlWhen(ok, func() { engines = []mdlEng{s.engineAssetForCompat(cand)} })
-	})
-	eng, ok := catalogVariantEngine(m, opt.Engine, opt.Backend, engines, s.activeTargetIsDarwin())
-	ready := ok && eng.Name != "" && s.isStandaloneEngineUsable(eng)
-	checking := ok && eng.Name != "" && !ready && !s.remoteView() && s.isEngineChecking(eng.Name)
-	mdlWhen(!ok, func() { eng = mdlEng{Family: opt.Engine} })
-	mdlWhen(ready || checking, func() { v = catalogVariantForEngine(v, eng); opt = starterOptionFromVariant(v, "en") })
-	opt.RecommendedContext = s.starterContext(opt, m)
-	mdlWhen(v.RecommendedContext != opt.RecommendedContext && (v.RecommendedContext > 0 || v.Evidence != nil), func() { v = v.ForRun(v.Engine, v.Fit.Backend, opt.RecommendedContext) })
-	plan := catalogLaunch{variant: v, model: m, engine: eng, opt: opt, installed: installed, ready: ready, checking: checking, fit: v.Fit, missingSource: !installed && s.remoteView() && remoteCatalogModelRequest(entry, s.nodes.remoteModelSource).SourceURL == ""}
-	mdlWhen(installed && ready, func() {
-		rec, pv := s.modelEngineEvidence(m).AtContext(opt.RecommendedContext).RecommendationRecord(eng), &plan.variant
-		plan.localSpeed = rec.TokensPerSecond
-		mdlWhen(rec.Measurement != nil, func() { pv.Evidence, pv.ReferenceOnly, pv.CurationTier = rec.Measurement, false, "verified" })
-	})
-	var liveBudget core.ServiceMemoryBudget
-	kvFactor := core.ExtraArgsKVFactor(opt.Engine, opt.RecommendedArgs)
-	estGB := v.EstimatedLaunchGBFor(opt.RecommendedContext, kvFactor)
-	baseFit := v.HardwareFitForInstalled(installed)
-	if v.Fit.Backend != "" {
-		baseFit.Backend = v.Fit.Backend
-	}
-	isHybridEntry := baseFit.Level == catalog.FitHybrid || isPolystrataCatalogEntry(entry)
-	useHostPool := isHybridEntry || opt.Backend == "cpu" || !baseFit.UsesVRAMBudget()
-	if !installed && isHybridEntry {
-		liveBudget = s.memorySummaryForPool(s.localHardwareMemoryBudget(true))
-	} else {
-		mem := m.EffectiveMemoryBytes()
-		mdlWhen(mdlPosInt64(mem) == 0, func() { mem = &v.DownloadBytes })
-		liveBudget, _, _ = s.modelMemoryBudget(mem, pick(installed, m.Name, ""), eng.Name, opt.RecommendedContext, pick(opt.Backend == "cpu", mdlPtr(0), (*int)(nil)), kvFactor)
-	}
-	if estGB <= 0 {
-		estGB = liveBudget.EstimatedGB
-	}
-	if liveBudget.Known && estGB > 0 {
-		liveBudget.EstimatedGB = estGB
-		liveBudget.Enough = estGB <= liveBudget.RemainingGB+1e-6
-	}
-	plan.liveBudget = liveBudget
-	hwPool := s.localHardwareMemoryBudget(useHostPool)
-	steadyCapGB, steadyKnown := hwPool.CapGB, hwPool.Known
-	if !steadyKnown && baseFit.MemCapBytes > 0 {
-		steadyCapGB, steadyKnown = roundUIMemoryGB(float64(baseFit.MemCapBytes)/uiBytesPerGiB), true
-	}
-	if steadyKnown && baseFit.UsesVRAMBudget() && baseFit.MemCapBytes > 0 {
-		vCap := roundUIMemoryGB(float64(baseFit.MemCapBytes) / uiBytesPerGiB)
-		if hwPool.TotalGB > vCap {
-			steadyCapGB = min(steadyCapGB, vCap)
-		}
-	}
-	plan.fit = catalog.WithLaunchBudget(baseFit, estGB, steadyCapGB, steadyKnown)
-	assessModel := m
-	if mdlPosInt64(assessModel.EffectiveMemoryBytes()) == 0 && v.DownloadBytes > 0 {
-		sz := v.DownloadBytes
-		assessModel.SizeBytes = &sz
-	}
-	gpuPtr := pick(opt.Backend == "cpu", mdlPtr(0), (*int)(nil))
-	exclID := pick(installed && eng.Name != "", core.ServiceIDFor(m.Name, eng.Name), "")
-	assess := s.assessDualLayerMemoryFor(assessModel, cmp.Or(eng.Name, opt.Engine), opt.RecommendedContext, gpuPtr, opt.RecommendedArgs, exclID)
-	if estGB > 0 && liveBudget.Known {
-		assess.Hardware.EstimatedGB = estGB
-		assess.Live.EstimatedGB = estGB
-		if steadyKnown && steadyCapGB > 0 {
-			assess.Hardware.Known = true
-			assess.Hardware.CapGB = steadyCapGB
-			assess.Hardware.Fits = estGB <= steadyCapGB+1e-6
-			switch {
-			case !assess.Hardware.Fits:
-				assess.Hardware.Status = core.HardwareFitExceeds
-			case estGB/steadyCapGB >= 0.85:
-				assess.Hardware.Status = core.HardwareFitTight
-			case steadyCapGB >= estGB*1.35:
-				assess.Hardware.Status = core.HardwareFitOptimal
-			default:
-				assess.Hardware.Status = core.HardwareFitFits
-			}
-		}
-		assess.Live.Known = true
-		assess.Live.LiveFreeGB = liveBudget.RemainingGB
-		assess.Live.AvailableAfterStopGB = liveBudget.AvailableGB
-		assess.Live.ManagedUsedGB = liveBudget.UsedGB
-		assess.Live.ShortfallNowGB = roundUIMemoryGB(max(0.0, estGB-liveBudget.RemainingGB))
-		assess.Live.ShortfallAfterStopGB = roundUIMemoryGB(max(0.0, estGB-liveBudget.AvailableGB))
-		switch {
-		case assess.Hardware.Known && !assess.Hardware.Fits:
-			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchExceedsHardwareBudget, false, false
-		case plan.fit.Level == catalog.FitIncompatible:
-			assess.Live.Known = false
-			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchUnknown, false, false
-		case estGB <= liveBudget.RemainingGB+1e-6:
-			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchRunnableNow, true, true
-		case estGB <= liveBudget.AvailableGB+1e-6 && len(assess.Live.ReclaimableServiceIDs) > 0 && assess.Live.ReclaimableGB > 0:
-			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchRunnableAfterStop, false, true
-		default:
-			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchExceedsLiveFree, false, false
-		}
-		assess.Budget = liveBudget
-	}
-	plan.assess = assess
-	return plan
 }
 func (s *viewState) renderCatalogNextAction(fam mdlCatFam, v mdlCatVar, opts unifiedCatalogOpts, plan catalogLaunch) {
 	ctaKey := "spot-next-cta-" + opts.nodeKey

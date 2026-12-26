@@ -7,7 +7,7 @@ import (
 )
 
 func TestDecodeRuleChecksAndLiveAggregateScore(t *testing.T) {
-	// New rule_checks shape.
+
 	newChecks := DecodeRuleChecksFromScore(map[string]any{
 		"rule_checks": []any{
 			map[string]any{
@@ -25,7 +25,6 @@ func TestDecodeRuleChecksAndLiveAggregateScore(t *testing.T) {
 		t.Fatalf("unexpected decoded new rule_checks: %+v", newChecks)
 	}
 
-	// Legacy rule_results shape (observed -> actual, reason -> message).
 	legacyChecks := DecodeRuleChecksFromScore(map[string]any{
 		"rule_results": []any{
 			map[string]any{
@@ -41,12 +40,10 @@ func TestDecodeRuleChecksAndLiveAggregateScore(t *testing.T) {
 		t.Fatalf("unexpected decoded legacy rule_results: %+v", legacyChecks)
 	}
 
-	// Missing/empty degrades gracefully to nil.
 	if got := DecodeRuleChecksFromScore(map[string]any{"quality_state": "pass"}); got != nil {
 		t.Fatalf("expected nil for absent rule_checks, got %+v", got)
 	}
 
-	// Live aggregate decodes rule_checks onto CaseProgress.
 	inputs, _ := json.Marshal(map[string]any{
 		"documents": map[string]any{
 			"selection": map[string]any{"payload": map[string]any{"case_ids": []string{"inst-01"}}},
@@ -80,16 +77,13 @@ func TestDecodeRuleChecksAndLiveAggregateScore(t *testing.T) {
 }
 
 func TestExtractAndResolveReportRuleChecks(t *testing.T) {
-	// 1) Embedded rule_checks inside studio.json decode both via ReportIndex (ReportRequest.RuleChecks)
-	// and via ExtractReportRuleChecksFromJSON.
+
 	withChecks := []byte(`{"schema_version":3,"kind":"studio-report.v1","runs":[{"source":{"run_id":"run-1","path":"/tmp/r1"},"requests":[{"case_id":"c1","rule_checks":[{"rule":"json_object","label":"Valid JSON","passed":true,"expected":"true","actual":"true","message":"ok"}]}]}]}`)
 	extracted := ExtractReportRuleChecksFromJSON(withChecks)
 	if len(extracted["run-1"]["c1"]) != 1 || extracted["run-1"]["c1"][0].Rule != "json_object" || !extracted["run-1"]["c1"][0].Passed {
 		t.Fatalf("unexpected extracted report rule_checks: %+v", extracted)
 	}
 
-	// 2) Full Service.ReportIndex round-trip decodes ReportRequest.RuleChecks as []RuleCheck
-	// while old studio.json without rule_checks degrades gracefully.
 	ws := initTestWorkspace(t)
 	repWithChecks := writeStudioReportFixture(t, filepath.Join(ws, "reports", "rep-checks"), "run-checks", "Qwen3-8B", "zh-core", 1, 1, 30.0, 4e9, []map[string]any{
 		{
@@ -119,7 +113,6 @@ func TestExtractAndResolveReportRuleChecks(t *testing.T) {
 		t.Fatalf("expected empty rule checks for old report without events, got checks=%+v err=%+v", checksOld, apiErr)
 	}
 
-	// 3) Old studio.json whose local run directory has events.jsonl score records falls back cleanly.
 	repFallback := writeStudioReportFixture(t, filepath.Join(ws, "reports", "rep-fb"), "run-with-events", "Qwen3-8B", "zh-core", 0, 1, 30.0, 4e9, nil)
 	runDir := filepath.Join(repFallback, "runs", "run-with-events")
 	evLines := "" +

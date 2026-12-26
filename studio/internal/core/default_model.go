@@ -121,8 +121,6 @@ func compareDefaultModelCandidate(a, b defaultModelCandidate) int {
 	return cmp.Compare(a.order, b.order)
 }
 
-// SelectDefaultModelForEngine picks the best default model for an engine using runnable-first
-// priority: runnable now > runnable after stopping managed services > unknown memory > fits hardware > smallest fallback.
 func SelectDefaultModelForEngine(models []ModelAsset, eng EngineAsset, opts DefaultModelSelectOptions) DefaultModelSelection {
 	compat := opts.Compatible
 	if compat == nil {
@@ -169,8 +167,6 @@ func SelectDefaultModelForEngine(models []ModelAsset, eng EngineAsset, opts Defa
 	}
 }
 
-// SelectDefaultRunnableModel selects the best (engine, model) pair across available engines,
-// preferring runnable-now models over unrunnable ones before breaking ties by preferred/default engine.
 func SelectDefaultRunnableModel(models []ModelAsset, engines []EngineAsset, opts DefaultModelSelectOptions) DefaultModelSelection {
 	prefEng := strings.TrimSpace(opts.PreferredEngine)
 	var best DefaultModelSelection
@@ -194,7 +190,6 @@ func SelectDefaultRunnableModel(models []ModelAsset, engines []EngineAsset, opts
 	return best
 }
 
-// SelectDefaultModel picks the best runnable-first local model for engineName (or across all engines when empty).
 func (s *Service) SelectDefaultModel(engineName string, contextSize int64) DefaultModelSelection {
 	reg := s.Registry()
 	dev := s.Device()
@@ -216,7 +211,6 @@ func (s *Service) SelectDefaultModel(engineName string, contextSize int64) Defau
 	return SelectDefaultRunnableModel(reg.Models, reg.Engines, opts)
 }
 
-// SelectDefaultModelOn picks the best runnable-first model on either local host or a remote node.
 func (s *Service) SelectDefaultModelOn(nodeID, engineName string, contextSize int64) (DefaultModelSelection, *ApiError) {
 	if isLocalNode(nodeID) {
 		return s.SelectDefaultModel(engineName, contextSize), nil

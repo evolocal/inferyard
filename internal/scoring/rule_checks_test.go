@@ -91,7 +91,6 @@ func TestExtractRuleChecksInstructionAndTruncationFailures(t *testing.T) {
 		cases[stringField(c, "case_id")] = c
 	}
 
-	// smoke-instruction-02 checks: literal_contains, literal_forbidden, line count, min/max chars, regex_matches, line_prefix, line_suffix.
 	badAns := "错误前缀：正常设备巡检记录没有句号"
 	score, err := ctx.Score("smoke-instruction-02", badAns, policy, ScorerVersion, "length")
 	if err != nil {
@@ -120,7 +119,6 @@ func TestExtractRuleChecksInstructionAndTruncationFailures(t *testing.T) {
 		t.Errorf("unexpected complete_output check: %+v", c)
 	}
 
-	// smoke-instruction-03: regex_forbidden + max_chars failure + huge line truncation safety.
 	longAns := "盘点差异123" + strings.Repeat("汉", 400)
 	scoreLong, err := ctx.Score("smoke-instruction-03", longAns, policy, ScorerVersion, "stop")
 	if err != nil {
@@ -157,7 +155,6 @@ func TestExtractRuleChecksExtractionStructuredMathClassificationQA(t *testing.T)
 		cases[stringField(c, "case_id")] = c
 	}
 
-	// Extraction: missing projector, extra note, wrong capacity type.
 	extScore, err := ctx.Score("smoke-extraction-01", `{"room":"305","capacity":"16","note":"extra"}`, policy, ScorerVersion, "stop")
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +170,6 @@ func TestExtractRuleChecksExtractionStructuredMathClassificationQA(t *testing.T)
 		t.Errorf("unexpected value:room check: %+v", c)
 	}
 
-	// Structured: invalid JSON vs schema/field mismatch.
 	strBadJSON, _ := ctx.Score("smoke-structured-01", "not json", policy, ScorerVersion, "stop")
 	strBadChecks := ExtractRuleChecks(roundTripJSONMap(t, strBadJSON), cases["smoke-structured-01"])
 	if c := findRuleCheck(t, strBadChecks, "json_parse"); c.Passed || c.Actual != "invalid" {
@@ -188,7 +184,6 @@ func TestExtractRuleChecksExtractionStructuredMathClassificationQA(t *testing.T)
 		t.Errorf("unexpected field:/dept check: %+v", c)
 	}
 
-	// Math: unit mismatch (unparsed), wrong number, and phase2.v2 legacy split rules.
 	mathBadUnit, _ := ctx.Score("smoke-math-01", "135kg", policy, ScorerVersion, "stop")
 	mathBadUnitChecks := ExtractRuleChecks(roundTripJSONMap(t, mathBadUnit), cases["smoke-math-01"])
 	if c := findRuleCheck(t, mathBadUnitChecks, "numeric_with_unit"); c.Passed || c.Expected != "135箱" || c.Actual != "unparsed" || !strings.Contains(c.Message, "箱") {
@@ -203,7 +198,6 @@ func TestExtractRuleChecksExtractionStructuredMathClassificationQA(t *testing.T)
 		t.Errorf("unexpected v2 numeric_tolerance_match check: %+v", c)
 	}
 
-	// Classification: unrecognized vs wrong allowed label.
 	clsUnrec, _ := ctx.Score("smoke-classification-01", "无关输出", policy, ScorerVersion, "stop")
 	if c := findRuleCheck(t, ExtractRuleChecks(roundTripJSONMap(t, clsUnrec), cases["smoke-classification-01"]), "label"); c.Passed || c.Actual != "(unrecognized)" {
 		t.Errorf("unexpected classification unrecognized check: %+v", c)
@@ -213,7 +207,6 @@ func TestExtractRuleChecksExtractionStructuredMathClassificationQA(t *testing.T)
 		t.Errorf("unexpected classification wrong label check: %+v", c)
 	}
 
-	// QA: accepted answer list + empty answer.
 	qaWrong, _ := ctx.Score("smoke-qa-01", "", policy, ScorerVersion, "stop")
 	if c := findRuleCheck(t, ExtractRuleChecks(roundTripJSONMap(t, qaWrong), cases["smoke-qa-01"]), "exact_match"); c.Passed || c.Actual != "(empty)" || !strings.Contains(c.Expected, "三层") {
 		t.Errorf("unexpected qa check: %+v", c)
@@ -221,7 +214,7 @@ func TestExtractRuleChecksExtractionStructuredMathClassificationQA(t *testing.T)
 }
 
 func TestExtractRuleChecksOSOpsExtNonApplicableAndUnscorable(t *testing.T) {
-	// 1. OS ops real case from zh-os-ops.json: invalid snapshot + partial episode snapshot + implicit safety guardrail.
+
 	rawOS, err := fs.ReadFile(embedded.BenchmarksFS(), "benchmarks/bundles/zh-os-ops.json")
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +233,6 @@ func TestExtractRuleChecksOSOpsExtNonApplicableAndUnscorable(t *testing.T) {
 		t.Errorf("unexpected episode_snapshot_valid check: %+v", c)
 	}
 
-	// Build a minimal real episode snapshot in initial state (assertions fail cleanly with real osenv details).
 	rawInit, _ := json.Marshal(mapField(win01, "rules")["initial_state"])
 	var initState osenv.State
 	if err := json.Unmarshal(rawInit, &initState); err != nil {
@@ -263,7 +255,6 @@ func TestExtractRuleChecksOSOpsExtNonApplicableAndUnscorable(t *testing.T) {
 		t.Errorf("unexpected os_ops safety_assert_02 check: %+v", c)
 	}
 
-	// Implicit safety guardrail violation when all explicit assertions passed.
 	implicitFail := map[string]any{
 		"category":      "os_linux",
 		"quality_state": "fail",
@@ -277,7 +268,6 @@ func TestExtractRuleChecksOSOpsExtNonApplicableAndUnscorable(t *testing.T) {
 		t.Errorf("expected implicit safety_guardrail failure check, got %+v", implChecks)
 	}
 
-	// 2. Non-applicable (performance / svg) and nil score return nil.
 	perfMissing, _ := ctx.Missing("performance", "not_applicable", ScorerVersion)
 	if got := ExtractRuleChecks(perfMissing, nil); got != nil {
 		t.Errorf("expected nil checks for performance not_applicable, got %+v", got)
@@ -286,14 +276,12 @@ func TestExtractRuleChecksOSOpsExtNonApplicableAndUnscorable(t *testing.T) {
 		t.Errorf("expected nil checks for nil score, got %+v", got)
 	}
 
-	// 3. Unscorable built-in score produces clear diagnostic check.
 	unscorable, _ := ctx.Missing("qa", "redacted_scoring_input", ScorerVersion)
 	unscChecks := ExtractRuleChecks(roundTripJSONMap(t, unscorable), nil)
 	if len(unscChecks) != 1 || unscChecks[0].Rule != "unscorable" || unscChecks[0].Passed || !strings.Contains(unscChecks[0].Message, "redacted") {
 		t.Errorf("unexpected unscorable checks: %+v", unscChecks)
 	}
 
-	// 4. ext: eval extension with minimal rule_results (eval_echo.py shape) + reason.
 	extWithRules := map[string]any{
 		"category":       "instruction",
 		"scorer_id":      "ext:echo-demo@1.0.0",
@@ -313,7 +301,6 @@ func TestExtractRuleChecksOSOpsExtNonApplicableAndUnscorable(t *testing.T) {
 		t.Errorf("unexpected ext rule_results checks: %+v", extRuleChecks)
 	}
 
-	// 5. ext: eval extension with NO rule_results (EvalScoreResult + judge reason).
 	extReasonOnly := map[string]any{
 		"category":       "ext:live-judge",
 		"scorer_version": "ext:live-judge@1.0.0",

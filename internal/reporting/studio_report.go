@@ -427,15 +427,6 @@ func modelTitle(model map[string]any) *string {
 	return nonEmptyStrPtr(strings.ReplaceAll(s, "-", " "))
 }
 
-func studioCountsFromMap(m map[string]any) (StudioCounts, bool) {
-	c := StudioCounts{
-		Numerator:   reqInt64Ptr(m["numerator"]),
-		Denominator: reqInt64Ptr(m["denominator"]),
-		Excluded:    reqInt64Ptr(m["excluded"]),
-	}
-	return c, c.Numerator != nil && c.Denominator != nil && c.Excluded != nil
-}
-
 type memorySummary struct {
 	reason string
 	byType map[string]map[string]*float64
