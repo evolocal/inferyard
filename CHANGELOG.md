@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.76
+
+- test(studio): align native UI E2E suites and cross-OS smoke with recent Studio updates (#843)
+- fix(tools): allow injecting PNG normalizer in org avatar tests without uv/Pillow (#842)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13712, splash 1.9.2) (#841)
+- fix(ci,tests): stabilize Windows/Linux test races, unpin Splash version, and adapt XCUITests to 5-tab Settings (#840)
+- style(studio): align all pages with DESIGN.md and token design system (#839)
+- feat(clients): add Ollama-style Services Apps tab and inferyard launch CLI (#838)
+- feat(observability): add structured logging, preserve root causes, and split runtime/remotenode hotspots (#835)
+- refactor(deps): replace BurntSushi/toml, go-isatty, and redaction regexp2 with stdlib (#836)
+- refactor(studio): refine Dots Engine legibility, semantics, and frame pacing (#837)
+- feat(studio): organize Settings page into 5 focused tabs (#834)
+- fix(studio): redesign sidebar model engine popover layout and actions (#833)
+- fix(studio): remove excess vertical blank space in update dialog (#832)
+- style(studio): eliminate scrollbar and tighten sidebar hardware popover layout (#831)
+- fix(studio): deduplicate Start Tuning CTA on empty Reports Tune tab (#830)
+- feat(extensions,studio): decouple client connectors and agent bench drivers (magpie, dima, codex, pi, dsh) (#829)
+
 ## 0.0.75
 
 - fix(studio): ignore agent-bench result sidecars and stabilize L4 UI tests (#827)
