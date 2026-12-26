@@ -298,7 +298,7 @@ func RecommendWithContext(hardware map[string]any, models []map[string]any, mode
 		case hostFits:
 			mode, modeReason = "cpu", "host_memory_fit_estimate"
 		}
-		candidates = append(candidates, map[string]any{"model_path": model["path"], "model_name": model["name"], "mode": mode, "gpu_index": pick[any](mode == "cuda", gpu["index"], nil), "gpu_name": pick[any](mode == "cuda", gpu["name"], pick[any](mode == "metal", metal["name"], nil)), "estimated_gpu_memory_bytes": pick[any](mode != "metal", gpuEstimate, nil), "min_available_memory_bytes": reserve, "min_disk_bytes": 5 * GIB, "context_size": ctxSize, "threads": threads, "reason": modeReason})
+		candidates = append(candidates, withRecommendedOriginalPath(map[string]any{"model_path": model["path"], "model_name": model["name"], "mode": mode, "gpu_index": pick[any](mode == "cuda", gpu["index"], nil), "gpu_name": pick[any](mode == "cuda", gpu["name"], pick[any](mode == "metal", metal["name"], nil)), "estimated_gpu_memory_bytes": pick[any](mode != "metal", gpuEstimate, nil), "min_available_memory_bytes": reserve, "min_disk_bytes": 5 * GIB, "context_size": ctxSize, "threads": threads, "reason": modeReason}, model))
 	}
 	slices.SortStableFunc(candidates, func(a, b map[string]any) int {
 		ma, mb := asString(a["mode"]), asString(b["mode"])

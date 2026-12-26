@@ -176,4 +176,33 @@ func TestModelSecurityPreservesHFSymlinkAndDeclaredRepo(t *testing.T) {
 		AllowUnsafeModel: true,
 	})
 	assertPrepReason(t, err, modelguard.ErrorCodeBlocked)
+
+	commOpts := CreateCandidateOptions{
+		Model:         linkPath,
+		Engine:        exe,
+		Bundle:        "zh-smoke",
+		Results:       filepath.Join(tmp, "comm-results"),
+		Out:           filepath.Join(tmp, "comm-direct"),
+		System:        "Darwin",
+		Arch:          "arm64",
+		EnvSnapshot:   candStubEnv,
+		HardwareProbe: mockDarwinHW(32 << 30),
+		VersionProbe:  mockLlamaVer,
+	}
+	_, err = CreateCommunityCandidate(context.Background(), commOpts)
+	assertPrepReason(t, err, modelguard.ErrorCodeBlocked)
+
+	pfDir := filepath.Join(tmp, "preflight-report")
+	pfRes, err := platforms.InspectDevice(context.Background(), platforms.InspectDeviceOptions{ModelPath: linkPath, NoModelsRoots: true, OutDir: pfDir})
+	if err != nil {
+		t.Fatalf("InspectDevice on HF snapshot: %v", err)
+	}
+	if pfRes.ExitCode == 0 {
+		pfOpts := commOpts
+		pfOpts.Model = ""
+		pfOpts.Preflight = filepath.Join(pfDir, "device-preflight.json")
+		pfOpts.Out = filepath.Join(tmp, "comm-preflight")
+		_, err = CreateCandidate(context.Background(), pfOpts)
+		assertPrepReason(t, err, modelguard.ErrorCodeBlocked)
+	}
 }

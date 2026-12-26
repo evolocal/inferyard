@@ -96,6 +96,13 @@ func markSplitGGUFIncomplete(info map[string]any) {
 	delete(info, "chat_template_available")
 }
 
+func withRecommendedOriginalPath(cand, model map[string]any) map[string]any {
+	if orig := strings.TrimSpace(asString(model["original_path"])); orig != "" && orig != asString(cand["model_path"]) {
+		cand["model_original_path"] = orig
+	}
+	return cand
+}
+
 func applyGGUFTemplateAndSecurity(ctx context.Context, origPath, resolved string, meta, base map[string]any) (string, string) {
 	tplStr := asString(meta["tokenizer.chat_template"])
 	tplSubj := "tokenizer.chat_template"
@@ -104,6 +111,9 @@ func applyGGUFTemplateAndSecurity(ctx context.Context, origPath, resolved string
 		tplSubj = "tokenizer.chat_template.default"
 	}
 	base["status"], base["chat_template_available"] = "available", tplStr != ""
+	if trimmedOrig := strings.TrimSpace(origPath); trimmedOrig != "" && trimmedOrig != resolved {
+		base["original_path"] = trimmedOrig
+	}
 	if rep := auditGGUFSecurityNoDiskIO(ctx, origPath, resolved, asString(base["name"]), tplStr, tplSubj, ""); rep != nil {
 		base["security"] = rep
 	}
