@@ -191,7 +191,23 @@ func swpValueSummary(loc string, f swpF, x string) string {
 	if n, err := strconv.ParseInt(x, 10, 64); f == core.SweepAxisContextSize && err == nil {
 		return formatContextTokens(n)
 	}
-	return cmp.Or(map[swpF]string{core.RunParamGPULayers: pick(x == "-1", l10n.T(loc, "services.params.gpu_all"), pick(x == "0", l10n.T(loc, "services.params.gpu_cpu"), x)), core.RunParamFlashAttn: swpIf(f == core.RunParamFlashAttn, func() string { return l10n.T(loc, "sweep.value."+x) }), core.RunParamSplashDisableANE: swpIf(f == core.RunParamSplashDisableANE, func() string { return l10n.T(loc, "sweep.value."+x) }), core.RunParamMLXKVBits: pick(x == "off", l10n.T(loc, "sweep.value.off")+" (FP16)", x+"-bit"), core.RunParamOMLXMemGuard: swpIf(f == core.RunParamOMLXMemGuard && (x == "safe" || x == "balanced" || x == "aggressive"), func() string { return l10n.T(loc, "services.params.omlx_mem_guard_"+x) })}[f], x)
+	switch f {
+	case core.RunParamGPULayers:
+		return pick(x == "-1", l10n.T(loc, "services.params.gpu_all"), pick(x == "0", l10n.T(loc, "services.params.gpu_cpu"), x))
+	case core.RunParamFlashAttn, core.RunParamSplashDisableANE:
+		return l10n.T(loc, "sweep.value."+x)
+	case core.RunParamMLXKVBits:
+		return pick(x == "off", l10n.T(loc, "sweep.value.off")+" (FP16)", x+"-bit")
+	case core.RunParamOMLXMemGuard:
+		return pick(x == "safe" || x == "balanced" || x == "aggressive", l10n.T(loc, "services.params.omlx_mem_guard_"+x), x)
+	case core.RunParamKVCacheDtype, core.RunParamSplashActivations:
+		return pick(x == "auto", l10n.T(loc, "services.params.splash_opt_auto"), x)
+	case core.RunParamSplashWeights:
+		return pick(x == "original", l10n.T(loc, "services.params.splash_opt_original"), pick(x == "auto", l10n.T(loc, "services.params.splash_opt_auto"), x))
+	case core.RunParamSplashVerifyRows:
+		return pick(x == "auto", l10n.T(loc, "services.params.splash_opt_auto"), pick(x == "all", l10n.T(loc, "services.params.splash_opt_all"), x))
+	}
+	return x
 }
 func swpAxisOptionsFor(loc string, f swpF, m swpMA, hm bool) [][2]string {
 	if raw := swpAxisTable[f][1]; raw != "" {
