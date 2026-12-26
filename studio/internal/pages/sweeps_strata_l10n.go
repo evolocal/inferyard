@@ -179,7 +179,7 @@ func renderAutoTuneSkippedRow(sk tuning.StrataTunePlanSkipped) {
 		swpTxt(name, t.Type.Caption, 500, clr.FgPrimary, false)
 		return
 	}
-	ui.Row().Style(fillMin0, s.Wrap(true), s.Align(s.Start), s.GapX(rel.Atomic), s.GapY(2)).Children(func() {
+	ui.Row().Style(fillMin0, s.Wrap(true), s.Align(s.Start), s.Gap(rel.Atomic)).Children(func() {
 		swpTxt(name, t.Type.Caption, 500, clr.FgPrimary, false, swpNoShr)
 		swpTxt("·", t.Type.Caption, 400, clr.FgTertiary, false, swpNoShr)
 		swpTxt(reason, t.Type.Caption, 400, clr.FgSecondary, false, s.Grow(1), s.MinWidth(180))

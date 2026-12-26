@@ -364,6 +364,11 @@ func TestAutoTunePlanPreviewAndProgressLocalizedInZhHansHeadless(t *testing.T) {
 				forbid: "tuned +17.6% (42.50 -> 50.00 tok/s)",
 			},
 			{
+				prog:   tuning.AutoTuneProgress{Step: 6, TotalSteps: 6, Phase: "done", CurrentArm: "kv_nvfp4", Message: "tuned -2.0% (50.00 -> 49.00 tok/s)"},
+				want:   trf("sweep.strata.progress.tuned_summary", "gain", "-2.0%", "base", "50.00", "tuned", "49.00"),
+				forbid: "提速",
+			},
+			{
 				prog:   tuning.AutoTuneProgress{Step: 2, TotalSteps: 6, Phase: "evaluating", CurrentArm: "prefill", Message: "Testing prefill"},
 				want:   trf("sweep.strata.progress.testing_arm", "arm", "prefill"),
 				forbid: "Testing prefill",

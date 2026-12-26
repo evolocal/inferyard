@@ -277,7 +277,7 @@
   "sweep.strata.progress.testing_arm": "正在测试：{arm}",
   "sweep.strata.progress.testing_combination": "正在测试 {count} 项优胜设置的组合",
   "sweep.strata.progress.title": "{engine} 自动调优进行中",
-  "sweep.strata.progress.tuned_summary": "已提速 {gain}（{base} → {tuned} tok/s）",
+  "sweep.strata.progress.tuned_summary": "调优完成 {gain}（{base} → {tuned} tok/s）",
   "sweep.strata.skip.already_default_auto": "已是模型默认设置（自动）",
   "sweep.strata.skip.already_default_bf16": "已是模型默认设置（BF16）",
   "sweep.strata.skip.conflicts_mmproj": "与 --mmproj 参数冲突",
