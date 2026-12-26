@@ -369,11 +369,12 @@ func TestCodeBlockFormatAndSyntaxHighlight(t *testing.T) {
 			name    string
 			rect    ui.Rect
 			minHues int
+			minPct  float64
 		}{
-			{"cmd-strip", ui.Rect{X: 20, Y: 20, W: 600, H: 36}, 3},
-			{"diag-json", ui.Rect{X: 20, Y: 108, W: 640, H: 100}, 3},
-			{"svg-src", ui.Rect{X: 20, Y: 268, W: 640, H: 84}, 3},
-			{"stream-log", ui.Rect{X: 20, Y: 374, W: 640, H: 74}, 4},
+			{"cmd-strip", ui.Rect{X: 20, Y: 20, W: 600, H: 36}, 3, 45},
+			{"diag-json", ui.Rect{X: 20, Y: 108, W: 640, H: 100}, 3, 45},
+			{"svg-src", ui.Rect{X: 20, Y: 268, W: 640, H: 84}, 3, 45},
+			{"stream-log", ui.Rect{X: 20, Y: 374, W: 640, H: 74}, 4, 40},
 		}
 		for _, dark := range []bool{false, true} {
 			tt.SetDark(dark)
@@ -385,7 +386,7 @@ func TestCodeBlockFormatAndSyntaxHighlight(t *testing.T) {
 				m := measureCodeBlockHighlightPixels(img, z.rect)
 				t.Logf("EMPIRICAL CODE PIXELS [%s %s]: ink=%dpx colored=%dpx (%.1f%%) hueBuckets=%d",
 					z.name, mode, m.inkPixels, m.coloredPixels, m.coloredPct, m.hueBuckets)
-				t1Must(t, m.inkPixels > 250 && m.coloredPct >= 40 && m.hueBuckets >= z.minHues,
+				t1Must(t, m.inkPixels > 250 && m.coloredPct >= z.minPct && m.hueBuckets >= z.minHues,
 					"%s %s highlight weak: %+v", z.name, mode, m)
 			}
 		}
