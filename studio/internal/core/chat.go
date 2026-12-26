@@ -82,9 +82,10 @@ type (
 		pending string
 	}
 	sseChatMsg struct {
-		Content          string `json:"content"`
-		ReasoningContent string `json:"reasoning_content"`
-		Reasoning        string `json:"reasoning"`
+		Content          string            `json:"content"`
+		ReasoningContent string            `json:"reasoning_content"`
+		Reasoning        string            `json:"reasoning"`
+		ToolCalls        []json.RawMessage `json:"tool_calls"`
 	}
 	sseChatChunk struct {
 		Choices []struct {
@@ -101,7 +102,8 @@ type (
 			PredictedMs        float64  `json:"predicted_ms"`
 			PredictedPerSecond *float64 `json:"predicted_per_second"`
 		} `json:"timings"`
-		Error *struct{ Message string } `json:"error"`
+		Error  json.RawMessage `json:"error"`
+		Detail json.RawMessage `json:"detail"`
 	}
 	chatStore struct {
 		service                                *Service
@@ -124,10 +126,59 @@ func DefaultChatParams() ChatParams              { return ChatParams{Temperature
 func validPositiveRate(r float64) bool           { return !math.IsNaN(r) && !math.IsInf(r, 0) && r > 0 }
 func truncateErrorText(s string) string {
 	s = strings.TrimSpace(s)
-	return pickStr(len(s) > 240, s[:min(len(s), 240)]+"…", s)
+	if r := []rune(s); len(r) > 240 {
+		return string(r[:240]) + "…"
+	}
+	return s
 }
 func normalizeChatParams(p ChatParams) ChatParams {
-	return ChatParams{SystemPrompt: p.SystemPrompt, ThinkingMode: p.ThinkingMode, Temperature: pick(p.Temperature < 0 || p.Temperature > 2, 0.7, p.Temperature), TopP: pick(p.TopP <= 0 || p.TopP > 1, 0.9, p.TopP), MaxTokens: pick(p.MaxTokens < 64 || p.MaxTokens > 65536, 2048, p.MaxTokens)}
+	tempInvalid := math.IsNaN(p.Temperature) || math.IsInf(p.Temperature, 0) || p.Temperature < 0 || p.Temperature > 2
+	topPInvalid := math.IsNaN(p.TopP) || math.IsInf(p.TopP, 0) || p.TopP <= 0 || p.TopP > 1
+	return ChatParams{
+		SystemPrompt: p.SystemPrompt,
+		ThinkingMode: p.ThinkingMode,
+		Temperature:  pick(tempInvalid, 0.7, p.Temperature),
+		TopP:         pick(topPInvalid, 0.9, p.TopP),
+		MaxTokens:    pick(p.MaxTokens < 64 || p.MaxTokens > 65536, 2048, p.MaxTokens),
+	}
+}
+func extractJSONErrorText(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("false")) {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var obj struct {
+		Message string `json:"message"`
+		Detail  string `json:"detail"`
+		Error   string `json:"error"`
+		Code    any    `json:"code"`
+		Type    string `json:"type"`
+	}
+	if json.Unmarshal(trimmed, &obj) == nil {
+		if msg := cmp.Or(strings.TrimSpace(obj.Message), strings.TrimSpace(obj.Detail), strings.TrimSpace(obj.Error)); msg != "" {
+			return msg
+		}
+		var parts []string
+		if t := strings.TrimSpace(obj.Type); t != "" {
+			parts = append(parts, t)
+		}
+		if obj.Code != nil {
+			if c := strings.TrimSpace(fmt.Sprint(obj.Code)); c != "" && c != "<nil>" {
+				parts = append(parts, c)
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, ": ")
+		}
+	}
+	if string(trimmed) == "{}" || string(trimmed) == "[]" {
+		return ""
+	}
+	return string(trimmed)
 }
 func (t *thinkTagSplitter) Feed(chunk string) (string, string) {
 	s := t.pending + chunk
@@ -186,7 +237,10 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 	} else {
 		payload["chat_template_kwargs"] = map[string]any{"enable_thinking": p.ThinkingMode}
 	}
-	body, _ := json.Marshal(payload)
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return ChatTurnMetrics{}, fmt.Errorf("encode chat request: %w", err)
+	}
 	var resp *http.Response
 	if httpReq, rErr := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body)); rErr != nil {
 		return ChatTurnMetrics{}, rErr
@@ -206,9 +260,12 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8*1024))
-		var parsed struct{ Error struct{ Message string } }
+		var parsed struct {
+			Error  json.RawMessage `json:"error"`
+			Detail json.RawMessage `json:"detail"`
+		}
 		_ = json.Unmarshal(raw, &parsed)
-		errMsg := truncateErrorText(cmp.Or(strings.TrimSpace(parsed.Error.Message), strings.TrimSpace(string(raw)), fmt.Sprintf("HTTP %d", resp.StatusCode)))
+		errMsg := truncateErrorText(cmp.Or(extractJSONErrorText(parsed.Error), extractJSONErrorText(parsed.Detail), strings.TrimSpace(string(raw)), fmt.Sprintf("HTTP %d", resp.StatusCode)))
 		coreLog().Warn("studio_chat_http_error",
 			"endpoint", endpoint,
 			"model", strings.TrimSpace(req.Model),
@@ -218,7 +275,7 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 		return ChatTurnMetrics{}, errors.New(errMsg)
 	}
 	metrics, splitter, thinkStartedAt := ChatTurnMetrics{}, thinkTagSplitter{}, time.Time{}
-	firstTokenRecorded, sawFinish, isJSON := false, false, strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "application/json")
+	firstTokenRecorded, sawFinish, sawOutput, isJSON := false, false, false, strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "application/json")
 	emit := func(thinkChunk, contentChunk string) {
 		if thinkChunk == "" && contentChunk == "" {
 			return
@@ -236,8 +293,13 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 		}
 	}
 	applyChunk := func(ev sseChatChunk) error {
-		if ev.Error != nil && strings.TrimSpace(ev.Error.Message) != "" {
-			return errors.New(strings.TrimSpace(ev.Error.Message))
+		if errMsg := extractJSONErrorText(ev.Error); errMsg != "" {
+			return errors.New(errMsg)
+		}
+		if len(ev.Choices) == 0 {
+			if detailMsg := extractJSONErrorText(ev.Detail); detailMsg != "" {
+				return errors.New(detailMsg)
+			}
 		}
 		if ev.Usage != nil {
 			metrics.PromptTokens, metrics.CompletionTokens = pick(ev.Usage.PromptTokens > 0, ev.Usage.PromptTokens, metrics.PromptTokens), pick(ev.Usage.CompletionTokens > 0, ev.Usage.CompletionTokens, metrics.CompletionTokens)
@@ -253,6 +315,9 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 		if len(ev.Choices) > 0 {
 			ch := ev.Choices[0]
 			msg := pick(isJSON, ch.Message, ch.Delta)
+			if msg.Content != "" || msg.ReasoningContent != "" || msg.Reasoning != "" || len(msg.ToolCalls) > 0 {
+				sawOutput = true
+			}
 			tPart, cPart := splitter.Feed(msg.Content)
 			if isJSON {
 				ft, fc := splitter.Flush()
@@ -268,6 +333,9 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 		var single sseChatChunk
 		if err = cmp.Or(rErr, json.Unmarshal(raw, &single)); err == nil {
 			err = applyChunk(single)
+			if err == nil && (len(single.Choices) == 0 || !sawOutput) {
+				err = errors.New("empty chat completion response")
+			}
 		}
 	} else {
 		scanner := bufio.NewScanner(resp.Body)
@@ -282,10 +350,12 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 				break
 			}
 			var ev sseChatChunk
-			if json.Unmarshal([]byte(data), &ev) == nil {
-				if err = applyChunk(ev); err != nil {
-					break
-				}
+			if uErr := json.Unmarshal([]byte(data), &ev); uErr != nil {
+				err = fmt.Errorf("invalid SSE chunk JSON: %w", uErr)
+				break
+			}
+			if err = applyChunk(ev); err != nil {
+				break
 			}
 		}
 		if err = cmp.Or(err, ctx.Err(), scanner.Err()); err == nil {
@@ -293,6 +363,8 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 			emit(ft, fc)
 			if !sawFinish {
 				err = errors.New("stream ended unexpectedly before completion")
+			} else if !sawOutput {
+				err = errors.New("stream completed with empty response")
 			}
 		}
 	}
@@ -520,30 +592,38 @@ func (s *Service) startChatTurn(req ChatSendRequest, editMsgID string, regenerat
 			return fail("busy", "chat stream already running")
 		}
 		idx := c.sessIdx(req.SessionID)
-		if idx < 0 {
-			c.sessions, idx = append([]ChatSession{{ID: cmp.Or(strings.TrimSpace(req.SessionID), "chat-"+uuid()[:12]), TargetID: strings.TrimSpace(req.TargetID), Params: normalizeChatParams(req.Params), UpdatedAt: time.Now().UTC()}}, c.sessions...), 0
-		} else {
-			c.sessions[idx].Params, c.sessions[idx].TargetID = normalizeChatParams(req.Params), cmp.Or(strings.TrimSpace(req.TargetID), c.sessions[idx].TargetID)
+		var existingMsgs []ChatMessage
+		if idx >= 0 {
+			existingMsgs = c.sessions[idx].Messages
 		}
-		sess, prompt, lastUserIdx := &c.sessions[idx], strings.TrimSpace(req.Prompt), -1
+		prompt, editPos, regenLen, lastUserIdx := strings.TrimSpace(req.Prompt), -1, len(existingMsgs), -1
 		if editMsgID != "" {
-			if pos := slices.IndexFunc(sess.Messages, func(m ChatMessage) bool { return m.ID == editMsgID }); pos < 0 {
+			if editPos = slices.IndexFunc(existingMsgs, func(m ChatMessage) bool { return m.ID == editMsgID }); editPos < 0 {
 				return fail("not_found", "message not found")
-			} else {
-				sess.Messages = sess.Messages[:pos]
 			}
 		} else if regenerate {
-			if n := len(sess.Messages); n > 0 && sess.Messages[n-1].Role == "assistant" {
-				sess.Messages = sess.Messages[:n-1]
+			if regenLen > 0 && existingMsgs[regenLen-1].Role == "assistant" {
+				regenLen--
 			}
-			for i := len(sess.Messages) - 1; i >= 0 && lastUserIdx < 0; i-- {
-				if sess.Messages[i].Role == "user" {
-					lastUserIdx, prompt = i, strings.TrimSpace(sess.Messages[i].Content)
+			for i := regenLen - 1; i >= 0 && lastUserIdx < 0; i-- {
+				if existingMsgs[i].Role == "user" {
+					lastUserIdx, prompt = i, strings.TrimSpace(existingMsgs[i].Content)
 				}
 			}
 		}
 		if prompt == "" {
 			return fail("invalid_request", "prompt is required")
+		}
+		if idx < 0 {
+			c.sessions, idx = append([]ChatSession{{ID: cmp.Or(strings.TrimSpace(req.SessionID), "chat-"+uuid()[:12]), TargetID: strings.TrimSpace(req.TargetID), Params: normalizeChatParams(req.Params), UpdatedAt: time.Now().UTC()}}, c.sessions...), 0
+		} else {
+			c.sessions[idx].Params, c.sessions[idx].TargetID = normalizeChatParams(req.Params), cmp.Or(strings.TrimSpace(req.TargetID), c.sessions[idx].TargetID)
+		}
+		sess := &c.sessions[idx]
+		if editPos >= 0 {
+			sess.Messages = sess.Messages[:editPos]
+		} else if regenerate {
+			sess.Messages = sess.Messages[:regenLen]
 		}
 		nowUTC, history := time.Now().UTC(), clone(sess.Messages[:pick(regenerate, max(lastUserIdx, 0), len(sess.Messages))])
 		if !regenerate {

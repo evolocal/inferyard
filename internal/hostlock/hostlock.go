@@ -9,7 +9,49 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
+
+const (
+	transientProbeRetryWindow = 100 * time.Millisecond
+	transientProbeMaxBackoff  = 2 * time.Millisecond
+)
+
+type lockGateEntry struct {
+	mu   sync.RWMutex
+	refs int
+}
+
+type lockGateTable struct {
+	mu      sync.Mutex
+	entries map[fileIdentity]*lockGateEntry
+}
+
+var hostLockGates lockGateTable
+
+func (t *lockGateTable) acquire(id fileIdentity) *lockGateEntry {
+	t.mu.Lock()
+	if t.entries == nil {
+		t.entries = make(map[fileIdentity]*lockGateEntry)
+	}
+	e := t.entries[id]
+	if e == nil {
+		e = &lockGateEntry{}
+		t.entries[id] = e
+	}
+	e.refs++
+	t.mu.Unlock()
+	return e
+}
+
+func (t *lockGateTable) release(id fileIdentity, e *lockGateEntry) {
+	t.mu.Lock()
+	e.refs--
+	if e.refs == 0 && t.entries[id] == e {
+		delete(t.entries, id)
+	}
+	t.mu.Unlock()
+}
 
 func ResolveDefaultLockPath() (string, error) {
 	dir, err := ResolveDefaultDir()

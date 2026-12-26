@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -133,4 +134,171 @@ func TestPrismAdapterToolCallsStreamingAndNonStreaming(t *testing.T) {
 			t.Fatalf("Prism stream=%v missing parsed tool_calls: %+v", stream, calls)
 		}
 	}
+}
+
+func TestToolCallValidationRejectsNonStringFieldsEmptyObjectsAndTruncatedMaps(t *testing.T) {
+	t.Run("rejects_non_string_fields_in_prism_and_accumulator", func(t *testing.T) {
+		badPayloads := []struct {
+			name string
+			json string
+		}{
+			{
+				name: "object_arguments",
+				json: `{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"read_file","arguments":{"path":"/etc/hosts"}}}]},"finish_reason":"tool_calls"}]}`,
+			},
+			{
+				name: "int_name",
+				json: `{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":42,"arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`,
+			},
+			{
+				name: "int_id",
+				json: `{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":99,"type":"function","function":{"name":"read_file","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`,
+			},
+			{
+				name: "bool_type",
+				json: `{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":true,"function":{"name":"read_file","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`,
+			},
+		}
+
+		for _, tc := range badPayloads {
+			t.Run(tc.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, tc.json)
+				}))
+				defer srv.Close()
+
+				adapter, err := NewPrismAdapter(srv.URL, Options{})
+				if err != nil {
+					t.Fatalf("NewPrismAdapter: %v", err)
+				}
+				defer adapter.Close()
+
+				body := map[string]any{
+					"model":    "m",
+					"messages": []any{map[string]any{"role": "user", "content": "read"}},
+					"tools":    []any{map[string]any{"type": "function", "function": map[string]any{"name": "read_file"}}},
+					"stream":   false,
+				}
+				term, err := adapter.Generate(context.Background(), body, 5*time.Second, nil, nil)
+				if err != nil {
+					t.Fatalf("Generate: %v", err)
+				}
+				if term["execution_state"] != "failed" || term["error_category"] != "invalid_delta" {
+					t.Fatalf("expected failed/invalid_delta for %s, got %+v", tc.name, term)
+				}
+			})
+		}
+	})
+
+	t.Run("rejects_empty_and_nameless_tool_calls", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			payload string
+			wantCat string
+		}{
+			{
+				name:    "empty_object_array",
+				payload: `{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{}]},"finish_reason":"tool_calls"}]}`,
+				wantCat: "invalid_delta",
+			},
+			{
+				name:    "empty_function_object",
+				payload: `{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"index":0,"function":{}}]},"finish_reason":"tool_calls"}]}`,
+				wantCat: "invalid_delta",
+			},
+			{
+				name:    "blank_name_only",
+				payload: `{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"  ","arguments":""}}]},"finish_reason":"tool_calls"}]}`,
+				wantCat: "empty_tool_calls",
+			},
+			{
+				name:    "mixed_valid_and_nameless",
+				payload: `{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{}"}},{"id":"call_2","type":"function","function":{"name":"","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`,
+				wantCat: "invalid_delta",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, tc.payload)
+				}))
+				defer srv.Close()
+
+				adapter, err := NewPrismAdapter(srv.URL, Options{})
+				if err != nil {
+					t.Fatalf("NewPrismAdapter: %v", err)
+				}
+				defer adapter.Close()
+
+				body := map[string]any{
+					"model":    "m",
+					"messages": []any{map[string]any{"role": "user", "content": "read"}},
+					"tools":    []any{map[string]any{"type": "function", "function": map[string]any{"name": "read_file"}}},
+					"stream":   false,
+				}
+				term, err := adapter.Generate(context.Background(), body, 5*time.Second, nil, nil)
+				if err != nil {
+					t.Fatalf("Generate: %v", err)
+				}
+				if term["execution_state"] != "failed" || term["error_category"] != tc.wantCat {
+					t.Fatalf("expected failed/%s, got %+v", tc.wantCat, term)
+				}
+			})
+		}
+	})
+
+	t.Run("streaming_tool_call_with_null_followup_fields_succeeds", func(t *testing.T) {
+		var acc ToolCallAccumulator
+		if err := acc.AcceptDelta([]any{
+			map[string]any{"index": 0, "id": "call_1", "type": "function", "function": map[string]any{"name": "", "arguments": ""}},
+		}); err != nil {
+			t.Fatalf("chunk 1: %v", err)
+		}
+		if err := acc.AcceptDelta([]any{
+			map[string]any{"index": 0, "id": nil, "type": nil, "function": map[string]any{"name": "read_file", "arguments": nil}},
+		}); err != nil {
+			t.Fatalf("chunk 2: %v", err)
+		}
+		if err := acc.AcceptDelta([]any{
+			map[string]any{"index": 0, "function": map[string]any{"name": nil, "arguments": `{"path":"a"}`}},
+		}); err != nil {
+			t.Fatalf("chunk 3: %v", err)
+		}
+		calls, err := acc.CallsStrict()
+		if err != nil || len(calls) != 1 || calls[0].ID != "call_1" || calls[0].Name != "read_file" || calls[0].Arguments != `{"path":"a"}` {
+			t.Fatalf("unexpected calls=(%+v, %v)", calls, err)
+		}
+	})
+
+	t.Run("ParseToolCallMaps_and_Strict_do_not_truncate_on_error", func(t *testing.T) {
+		raw := []any{
+			map[string]any{"index": 0, "id": "call_ok", "function": map[string]any{"name": "a", "arguments": "{}"}},
+			"NOT_AN_OBJECT",
+			map[string]any{"index": 2, "id": "call_lost", "function": map[string]any{"name": "b", "arguments": "{}"}},
+		}
+		if _, err := ParseToolCallMapsStrict(raw); err == nil {
+			t.Fatal("expected ParseToolCallMapsStrict to reject malformed element")
+		}
+		if got := ParseToolCallMaps(raw); got != nil {
+			t.Fatalf("expected ParseToolCallMaps to return nil on malformed input rather than truncated list, got %#v", got)
+		}
+		if _, err := ParseToolCallMapsStrict([]any{map[string]any{}}); err == nil {
+			t.Fatal("expected ParseToolCallMapsStrict to reject [{}]")
+		}
+		if got := ParseToolCallMaps([]any{map[string]any{}}); got != nil {
+			t.Fatalf("expected ParseToolCallMaps([{}]) == nil, got %#v", got)
+		}
+
+		// Atomic AcceptDelta: failing element 1 must not leave element 0 in slots.
+		var acc ToolCallAccumulator
+		if err := acc.AcceptDelta(raw); err == nil {
+			t.Fatal("expected AcceptDelta error")
+		}
+		if got := acc.Calls(); got != nil {
+			t.Fatalf("expected atomic AcceptDelta to leave slots empty on error, got %#v", got)
+		}
+	})
 }

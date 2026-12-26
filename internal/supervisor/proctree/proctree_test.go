@@ -22,8 +22,16 @@ func TestProctreeHelperProcess(t *testing.T) {
 		return
 	}
 	if os.Getenv("INFERYARD_PROCTREE_SPAWN_GRANDCHILD") == "1" {
+		if os.Getenv("INFERYARD_PROCTREE_WAIT_BEFORE_SPAWN") == "1" {
+			if _, err := fmt.Fprintln(os.Stdout, "root_ready"); err != nil {
+				os.Exit(8)
+			}
+			if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
+				os.Exit(9)
+			}
+		}
 		grand := exec.Command(os.Args[0], "-test.run=^TestProctreeHelperProcess$")
-		grand.Env = append(filterTestEnv(os.Environ(), "INFERYARD_PROCTREE_SPAWN_GRANDCHILD"), "INFERYARD_PROCTREE_TEST_HELPER=1")
+		grand.Env = append(filterTestEnv(filterTestEnv(os.Environ(), "INFERYARD_PROCTREE_SPAWN_GRANDCHILD"), "INFERYARD_PROCTREE_WAIT_BEFORE_SPAWN"), "INFERYARD_PROCTREE_TEST_HELPER=1")
 		gIn, err := grand.StdinPipe()
 		if err != nil {
 			os.Exit(2)
@@ -74,6 +82,119 @@ func TestSignalPIDRejectsInvalidPIDs(t *testing.T) {
 		if err := SignalPID(bad, os.Kill); !errors.Is(err, os.ErrInvalid) {
 			t.Fatalf("SignalPID(%d) = %v, want os.ErrInvalid", bad, err)
 		}
+		if err := SignalGroup(bad, os.Kill); !errors.Is(err, os.ErrInvalid) {
+			t.Fatalf("SignalGroup(%d) = %v, want os.ErrInvalid", bad, err)
+		}
+	}
+}
+
+func TestFreshOpsDiscoverWorkersBypassesStaleTableCache(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestProctreeHelperProcess$")
+	cmd.Env = append(os.Environ(),
+		"INFERYARD_PROCTREE_TEST_HELPER=1",
+		"INFERYARD_PROCTREE_SPAWN_GRANDCHILD=1",
+		"INFERYARD_PROCTREE_WAIT_BEFORE_SPAWN=1",
+	)
+	if err := IsolateProcess(cmd); err != nil {
+		t.Fatalf("IsolateProcess failed: %v", err)
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("StdinPipe: %v", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("StdoutPipe: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("cmd.Start: %v", err)
+	}
+	waitDone := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(waitDone) }()
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		select {
+		case <-waitDone:
+		case <-time.After(3 * time.Second):
+			_ = cmd.Process.Kill()
+			<-waitDone
+		}
+	})
+
+	reader := bufio.NewReader(stdout)
+	readLine := func(label string) string {
+		ch := make(chan string, 1)
+		go func() {
+			line, _ := reader.ReadString('\n')
+			ch <- strings.TrimSpace(line)
+		}()
+		select {
+		case line := <-ch:
+			return line
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s", label)
+			return ""
+		}
+	}
+
+	if got := readLine("root_ready"); got != "root_ready" {
+		t.Fatalf("unexpected root handshake %q", got)
+	}
+
+	// Warm the 1s Table() cache BEFORE the child spawns its worker.
+	InvalidateTableCache()
+	if _, err := Table(); err != nil {
+		t.Fatalf("warm Table(): %v", err)
+	}
+
+	if _, err := io.WriteString(stdin, "go\n"); err != nil {
+		t.Fatalf("trigger worker spawn: %v", err)
+	}
+	handshake := readLine("child ready")
+	fields := strings.Fields(handshake)
+	if len(fields) != 2 || fields[0] != "ready" {
+		t.Fatalf("unexpected worker handshake %q", handshake)
+	}
+	grandPID, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil || grandPID <= 0 {
+		t.Fatalf("invalid grandchild PID in %q: %v", handshake, err)
+	}
+
+	rootPID := int64(cmd.Process.Pid)
+	rootTicks, err := StartTicks(rootPID)
+	if err != nil {
+		t.Fatalf("StartTicks(root): %v", err)
+	}
+	grandTicks, err := StartTicks(grandPID)
+	if err != nil {
+		t.Fatalf("StartTicks(grand): %v", err)
+	}
+	var pgid int64
+	if runtime.GOOS != "windows" {
+		pgid, err = ReadGroup(rootPID)
+		if err != nil {
+			t.Fatalf("ReadGroup(root): %v", err)
+		}
+	}
+
+	// Cached Ops{} sees stale snapshot; FreshOps() must refresh the table and discover the worker immediately.
+	tableCacheMu.Lock()
+	cachedAtBefore := tableCacheAt
+	tableCacheMu.Unlock()
+
+	fresh, err := FreshOps().DiscoverWorkers(Identity{PID: rootPID, StartTicks: rootTicks}, pgid, nil, false)
+	if err != nil {
+		t.Fatalf("FreshOps().DiscoverWorkers: %v", err)
+	}
+	wantGrand := Identity{PID: grandPID, StartTicks: grandTicks}
+	if !slices.Contains(fresh, wantGrand) {
+		t.Fatalf("FreshOps().DiscoverWorkers = %+v, want %+v", fresh, wantGrand)
+	}
+	tableCacheMu.Lock()
+	cachedAtAfter := tableCacheAt
+	tableCacheMu.Unlock()
+	if !cachedAtAfter.After(cachedAtBefore) {
+		t.Fatalf("expected FreshOps().DiscoverWorkers to refresh table cache timestamp: before=%v after=%v", cachedAtBefore, cachedAtAfter)
 	}
 }
 

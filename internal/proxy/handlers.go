@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/logging"
 )
 
 func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -70,32 +71,44 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	base.HTTPStatus = resp.StatusCode
 	if resp.StatusCode != http.StatusOK {
-		base.ErrorCategory = stringPtr(classifyHTTPStatusError(resp.StatusCode))
-		forwardBoundedResponse(w, resp)
+		if fwdErr := forwardBoundedResponse(w, resp); fwdErr != nil {
+			base.HTTPStatus = http.StatusBadGateway
+			base.ErrorCategory = stringPtr(classifyUpstreamReadError(fwdErr))
+		} else {
+			base.ErrorCategory = stringPtr(classifyHTTPStatusError(resp.StatusCode))
+		}
 		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
 		return
 	}
 
+	abortStream := false
 	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
-		if streamErr := s.passthroughSSE(w, resp, func(ev sseEvent, now int64) {
+		var streamErr error
+		abortStream, streamErr = s.passthroughSSE(r.Context(), w, resp, func(ev sseEvent, now int64) {
 			obs.observeChatEvent(ev.Data, now)
-		}); streamErr != nil {
+		})
+		if streamErr != nil {
 			base.ErrorCategory = stringPtr("stream_error")
 		}
 	} else {
 		obs.streaming = false
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+		body, readErr := readLimitedBody(resp.Body, maxResponseBodyBytes)
 		endNS := s.nowMonoNS()
 		if readErr != nil {
-			base.ErrorCategory = stringPtr("upstream_read_error")
+			code := classifyUpstreamReadError(readErr)
+			base.HTTPStatus = http.StatusBadGateway
+			base.ErrorCategory = stringPtr(code)
 			s.recordTurn(obs.finalize(base, endNS), prefixBytes)
-			writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_read_error", readErr.Error())
+			writeProxyError(w, http.StatusBadGateway, "server_error", code, readErr.Error())
 			return
 		}
 		writeUpstreamBytes(w, resp, body)
 		obs.observeChatResponse(body, endNS)
 	}
 	s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+	if abortStream {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
@@ -181,32 +194,44 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if resp.StatusCode != http.StatusOK {
-		base.ErrorCategory = stringPtr(classifyHTTPStatusError(resp.StatusCode))
-		forwardBoundedResponse(w, resp)
+		if fwdErr := forwardBoundedResponse(w, resp); fwdErr != nil {
+			base.HTTPStatus = http.StatusBadGateway
+			base.ErrorCategory = stringPtr(classifyUpstreamReadError(fwdErr))
+		} else {
+			base.ErrorCategory = stringPtr(classifyHTTPStatusError(resp.StatusCode))
+		}
 		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
 		return
 	}
 
+	abortStream := false
 	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
-		if streamErr := s.passthroughSSE(w, resp, func(ev sseEvent, now int64) {
+		var streamErr error
+		abortStream, streamErr = s.passthroughSSE(r.Context(), w, resp, func(ev sseEvent, now int64) {
 			obs.observeResponsesSSE(ev, now)
-		}); streamErr != nil {
+		})
+		if streamErr != nil {
 			base.ErrorCategory = stringPtr("stream_error")
 		}
 	} else {
 		obs.streaming = false
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+		body, readErr := readLimitedBody(resp.Body, maxResponseBodyBytes)
 		endNS := s.nowMonoNS()
 		if readErr != nil {
-			base.ErrorCategory = stringPtr("upstream_read_error")
+			code := classifyUpstreamReadError(readErr)
+			base.HTTPStatus = http.StatusBadGateway
+			base.ErrorCategory = stringPtr(code)
 			s.recordTurn(obs.finalize(base, endNS), prefixBytes)
-			writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_read_error", readErr.Error())
+			writeProxyError(w, http.StatusBadGateway, "server_error", code, readErr.Error())
 			return
 		}
 		writeUpstreamBytes(w, resp, body)
 		obs.observeResponsesBody(body, endNS)
 	}
 	s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
+	if abortStream {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (s *Server) handleResponsesBridge(w http.ResponseWriter, r *http.Request, payload map[string]any, reqBytes int64) {
@@ -257,8 +282,12 @@ func (s *Server) handleResponsesBridge(w http.ResponseWriter, r *http.Request, p
 	}
 	base.HTTPStatus = resp.StatusCode
 	if resp.StatusCode != http.StatusOK {
-		base.ErrorCategory = stringPtr(classifyHTTPStatusError(resp.StatusCode))
-		forwardBoundedResponse(w, resp)
+		if fwdErr := forwardBoundedResponse(w, resp); fwdErr != nil {
+			base.HTTPStatus = http.StatusBadGateway
+			base.ErrorCategory = stringPtr(classifyUpstreamReadError(fwdErr))
+		} else {
+			base.ErrorCategory = stringPtr(classifyHTTPStatusError(resp.StatusCode))
+		}
 		s.recordTurn(obs.finalize(base, s.nowMonoNS()), prefixBytes)
 		return
 	}
@@ -281,13 +310,14 @@ func (s *Server) handleResponsesBridge(w http.ResponseWriter, r *http.Request, p
 		}
 	} else {
 		obs.streaming = false
-		rawChat, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+		rawChat, readErr := readLimitedBody(resp.Body, maxResponseBodyBytes)
 		endNS := s.nowMonoNS()
 		if readErr != nil {
+			code := classifyUpstreamReadError(readErr)
 			base.HTTPStatus = http.StatusBadGateway
-			base.ErrorCategory = stringPtr("upstream_read_error")
+			base.ErrorCategory = stringPtr(code)
 			s.recordTurn(obs.finalize(base, endNS), prefixBytes)
-			writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_read_error", readErr.Error())
+			writeProxyError(w, http.StatusBadGateway, "server_error", code, readErr.Error())
 			return
 		}
 		obs.observeChatResponse(rawChat, endNS)
@@ -363,10 +393,21 @@ func (s *Server) recordTurn(rec TurnRecord, canonicalPrefix []byte) {
 	}
 	stored := cloneTurnRecord(rec)
 	s.turns = append(s.turns, stored)
-	_ = appendTurnJSONL(s.cfg.TurnsLogPath, stored)
+	logErr := appendTurnJSONL(s.cfg.TurnsLogPath, stored)
+	if logErr != nil {
+		s.turnsLogErrCount++
+		s.lastTurnsLogErr = logErr
+	}
 	cb := s.cfg.OnTurn
 	s.mu.Unlock()
 
+	if logErr != nil {
+		logging.Component("proxy").Error("turns_log_append_failed",
+			"path", s.cfg.TurnsLogPath,
+			"turn_index", stored.TurnIndex,
+			"error", logErr,
+		)
+	}
 	if cb != nil {
 		cb(cloneTurnRecord(stored))
 	}

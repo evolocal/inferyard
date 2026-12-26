@@ -111,9 +111,17 @@ func makeDist(n, excl int, minV, p50V, p95V, maxV any) dict {
 }
 
 func Distribution(values []float64, excluded ...int) map[string]any {
-	excl, cp := 0, slices.Clone(values)
+	excl := 0
 	if len(excluded) > 0 {
 		excl = excluded[0]
+	}
+	cp := make([]float64, 0, len(values))
+	for _, v := range values {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			excl++
+			continue
+		}
+		cp = append(cp, v)
 	}
 	sort.Float64s(cp)
 	n := len(cp)
@@ -127,12 +135,25 @@ func Distribution(values []float64, excluded ...int) map[string]any {
 	return makeDist(n, excl, minV, p50V, p95V, maxV)
 }
 
-func distFromPrecomputed(count int64, minV, p50V, p95V, maxV any) dict {
-	if count <= 0 {
-		return Distribution(nil)
+func distFromPrecomputed(count int64, minV, p50V, p95V, maxV any) (dict, bool) {
+	if count <= 0 || count > math.MaxInt {
+		return Distribution(nil), false
 	}
-	v, ok := strictFiniteFloat(p95V)
-	return makeDist(int(count), 0, floatOf(minV), floatOf(p50V), pick[any](count >= 20 && ok, v, nil), floatOf(maxV))
+	minF, okMin := strictFiniteFloat(minV)
+	p50F, okP50 := strictFiniteFloat(p50V)
+	maxF, okMax := strictFiniteFloat(maxV)
+	if !okMin || !okP50 || !okMax || minF < 0 || p50F < minF || maxF < p50F {
+		return Distribution(nil), false
+	}
+	var p95 any
+	if count >= 20 {
+		p95F, okP95 := strictFiniteFloat(p95V)
+		if !okP95 || p95F < p50F || p95F > maxF {
+			return Distribution(nil), false
+		}
+		p95 = p95F
+	}
+	return makeDist(int(count), 0, minF, p50F, p95, maxF), true
 }
 
 func RequestTiming(row map[string]any) map[string]any {
@@ -156,23 +177,49 @@ func RequestTiming(row map[string]any) map[string]any {
 		l05Reason = "evidence_missing"
 	case !isTruthy(asMap(capture)["streaming"]):
 		l05Reason = "not_streaming"
-	case asMap(row["block_intervals"]) != nil:
+	case row["block_intervals"] != nil:
 		bi := asMap(row["block_intervals"])
-		if cnt := intOf(bi["count"]); cnt <= 0 {
+		if bi == nil {
+			l05Reason = "invalid_timing"
+		} else if cnt, okCnt := strictInt(bi["count"]); !okCnt {
+			l05Reason = "invalid_timing"
+		} else if cnt <= 0 {
 			l05Reason = "insufficient_blocks"
+		} else if dist, ok := distFromPrecomputed(cnt, bi["min_ms"], bi["p50_ms"], bi["p95_ms"], bi["max_ms"]); !ok {
+			l05Reason = "invalid_timing"
 		} else {
-			l05Dist = distFromPrecomputed(cnt, bi["min_ms"], bi["p50_ms"], bi["p95_ms"], bi["max_ms"])
+			l05Dist = dist
 		}
-	case len(asMapSlice(row["block_arrivals"])) < 2:
+	case row["block_arrivals"] == nil:
 		l05Reason = "insufficient_blocks"
 	default:
-		arrivals := asMapSlice(row["block_arrivals"])
-		intervals, floats := make([]any, len(arrivals)-1), make([]float64, len(arrivals)-1)
-		for i := range len(arrivals) - 1 {
-			d := float64(intOf(arrivals[i+1]["monotonic_ns"])-intOf(arrivals[i]["monotonic_ns"])) / 1e6
-			intervals[i], floats[i] = d, d
+		arrivals, okArr := sliceOfMaps(row["block_arrivals"])
+		switch {
+		case !okArr:
+			l05Reason = "invalid_timing"
+		case len(arrivals) < 2:
+			l05Reason = "insufficient_blocks"
+		default:
+			ivs, floats := make([]any, 0, len(arrivals)-1), make([]float64, 0, len(arrivals)-1)
+			prev, okPrev := strictInt(arrivals[0]["monotonic_ns"])
+			validArr := okPrev && prev >= 0
+			for i := 1; validArr && i < len(arrivals); i++ {
+				cur, okCur := strictInt(arrivals[i]["monotonic_ns"])
+				if !okCur || cur < prev {
+					validArr = false
+					break
+				}
+				d := float64(cur-prev) / 1e6
+				ivs, floats = append(ivs, d), append(floats, d)
+				prev = cur
+			}
+			if !validArr {
+				l05Reason = "invalid_timing"
+			} else {
+				intervals = ivs
+				l05Dist = Distribution(floats)
+			}
 		}
-		l05Dist = Distribution(floats)
 	}
 	res["L05"] = dict{"unit": "ms", "reason": l05Reason, "intervals": intervals, "distribution": l05Dist, "source": pick[any](isTruthy(capture), "decoded_delta", nil)}
 	maps.Copy(res, timing.EngineRates(row))
@@ -391,7 +438,17 @@ func ThroughputObservations(inputs ThroughputInput, requests []map[string]any) (
 	var minSend, maxTerm *int64
 	var tokenSum int64
 	sent, anyNA, missingN, accepted, completedN, indet := 0, false, 0, 0, 0, map[string]int{}
-	maxMS := floatOf(inputs.Thresholds["e2e_latency_ms_max"])
+	var maxMS float64
+	hasValidThreshold, threshReason := false, ""
+	if inputs.Thresholds == nil {
+		threshReason = "thresholds_not_preregistered"
+	} else if rawMax, exists := inputs.Thresholds["e2e_latency_ms_max"]; !exists || rawMax == nil {
+		threshReason = "thresholds_not_preregistered"
+	} else if v, ok := strictFiniteFloat(rawMax); !ok || v <= 0 {
+		threshReason = "invalid_goodput_threshold"
+	} else {
+		maxMS, hasValidThreshold = v, true
+	}
 	for _, r := range requests {
 		if s, ok := strictInt(r["t_send_ns"]); ok {
 			sent++
@@ -412,7 +469,7 @@ func ThroughputObservations(inputs ThroughputInput, requests []map[string]any) (
 		} else {
 			missingN++
 		}
-		if inputs.Thresholds != nil {
+		if hasValidThreshold {
 			st := asString(r["quality_state"])
 			if lat, hasLat := strictFiniteFloat(asMap(RequestTiming(r)["L03"])["value"]); st != "fail" && !(hasLat && lat > maxMS) {
 				if st == "pass" && hasLat {
@@ -423,16 +480,25 @@ func ThroughputObservations(inputs ThroughputInput, requests []map[string]any) (
 			}
 		}
 	}
-	winReason := firstCond(condTag{minSend == nil, "no_formal_requests"}, condTag{maxTerm == nil || *maxTerm <= *minSend, "terminal_window_unavailable"})
+	winReason := ""
+	switch {
+	case minSend == nil:
+		winReason = "no_formal_requests"
+	case maxTerm == nil || *minSend < 0 || *maxTerm <= *minSend:
+		winReason = "terminal_window_unavailable"
+	}
 	seconds := float64(deref(maxTerm)-deref(minSend)) / 1e9
-	out.Add("N01", "requests_per_second", pick[any](winReason == "" && seconds != 0, float64(completedN)/seconds, nil),
+	if winReason == "" && (seconds <= 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0)) {
+		winReason = "terminal_window_unavailable"
+	}
+	out.Add("N01", "requests_per_second", pick[any](winReason == "", float64(completedN)/seconds, nil),
 		ObservationOpts{Count: sent, Reason: winReason, Comparison: ptr(false), Limits: ThroughputLimits})
 	n04Reason := firstStr(winReason, pick(missingN > 0, "output_token_counts_incomplete", ""), pick(completedN == 0, "no_completed_requests", ""))
 	out.Add("N04", "output_tokens_per_second", pick[any](n04Reason == "", float64(tokenSum)/seconds, nil), ObservationOpts{
 		Count: completedN - missingN, Excluded: missingN, Reason: n04Reason, Source: "endpoint.usage/completion_tokens_over_batch_window", Comparison: ptr(false),
 		Limits: appendConds(slices.Clone(ThroughputLimits), condTag{missingN > 0, "output_token_counts_incomplete"}),
 	})
-	n02Reason := firstStr(winReason, pick(anyNA, "quality_not_applicable", ""), pick(inputs.Thresholds == nil, "thresholds_not_preregistered", ""), pick(len(indet) > 0, "goodput_indeterminable", ""))
+	n02Reason := firstStr(winReason, pick(anyNA, "quality_not_applicable", ""), threshReason, pick(len(indet) > 0, "goodput_indeterminable", ""))
 	out.Add("N02", "goodput_per_second", pick[any](n02Reason == "", float64(accepted)/seconds, nil),
 		ObservationOpts{Count: sent, Reason: n02Reason, Comparison: ptr(false), Limits: appendMissingLimits(slices.Clone(ThroughputLimits), indet)})
 	return out.Items, nil
@@ -471,20 +537,30 @@ func InterTokenObservations(run map[string]any, workloadID string, requests, evR
 		}
 		if rawIvs, ok := l05["intervals"].([]any); ok && len(rawIvs) > 0 {
 			for _, rv := range rawIvs {
-				f := floatOf(rv)
-				intervals, hasZero = append(intervals, f), hasZero || f == 0
+				if f, okF := strictFiniteFloat(rv); okF && f >= 0 {
+					intervals, hasZero = append(intervals, f), hasZero || f == 0
+				}
 			}
 		} else if dist := asMap(l05["distribution"]); reason == "" && intOf(dist["sample_count"]) > 0 {
 			inlineDists = append(inlineDists, dist)
 		}
 	}
-	stats, ivCount := Distribution(nil), 0
+	stats, ivCount, pooledInvalid := Distribution(nil), 0, false
 	switch {
 	case pooled != nil:
-		c64 := intOf(pooled["interval_count"])
-		ivCount, stats = int(c64), distFromPrecomputed(c64, pooled["min_ms"], pooled["p50_ms"], pooled["p95_ms"], pooled["max_ms"])
-		mv, ok := strictFiniteFloat(pooled["min_ms"])
-		hasZero = hasZero || (ivCount > 0 && ok && mv == 0)
+		c64, okCnt := strictInt(pooled["interval_count"])
+		switch {
+		case !okCnt || c64 < 0:
+			pooledInvalid = true
+		case c64 > 0:
+			if dist, ok := distFromPrecomputed(c64, pooled["min_ms"], pooled["p50_ms"], pooled["p95_ms"], pooled["max_ms"]); ok {
+				ivCount, stats = int(c64), dist
+				mv, okMin := strictFiniteFloat(stats["min"])
+				hasZero = hasZero || (okMin && mv == 0)
+			} else {
+				pooledInvalid = true
+			}
+		}
 	case len(intervals) > 0:
 		stats, ivCount = Distribution(intervals), len(intervals)
 	case len(inlineDists) == 1:
@@ -494,9 +570,14 @@ func InterTokenObservations(run map[string]any, workloadID string, requests, evR
 	}
 	reason := ""
 	if ivCount == 0 {
-		anyCaptured := slices.ContainsFunc(reasons, func(r string) bool { return r != "evidence_missing" })
-		anyOther := slices.ContainsFunc(reasons, func(r string) bool { return r != "evidence_missing" && r != "not_streaming" })
-		reason = pick(len(reasons) == 0, "no_completed_requests", pick(!anyCaptured, "arrival_capture_missing", pick(!anyOther, "not_streaming", "insufficient_blocks")))
+		if pooledInvalid {
+			reason = "invalid_timing"
+		} else {
+			anyCaptured := slices.ContainsFunc(reasons, func(r string) bool { return r != "evidence_missing" })
+			anyOther := slices.ContainsFunc(reasons, func(r string) bool { return r != "evidence_missing" && r != "not_streaming" })
+			allInvalid := len(reasons) > 0 && !slices.ContainsFunc(reasons, func(r string) bool { return r != "invalid_timing" })
+			reason = pick(len(reasons) == 0, "no_completed_requests", pick(!anyCaptured, "arrival_capture_missing", pick(!anyOther, "not_streaming", pick(allInvalid, "invalid_timing", "insufficient_blocks"))))
+		}
 	}
 	baseLims := appendMissingLimits(appendConds([]string{"sample_unit_is_block_interval_not_request", "not_token_itl"},
 		condTag{hasZero, "arrival_timestamps_batched"}, condTag{failed > 0, fmt.Sprintf("missing:failed:%d", failed)},
@@ -645,13 +726,44 @@ func CheckInputTarget(workload map[string]any, selected []string, counts map[str
 	return dict{"status": pick(hasUnv, "unverified", pick(hasMis, "mismatch", "matched")), "target_tokens": target, "tolerance_tokens": tol, "cases": cases}
 }
 
+const maxDurationWindows = 100_000
+
+func secondsToPositiveNS(raw any) (int64, bool) {
+	sec, ok := strictFiniteFloat(raw)
+	if !ok || sec <= 0 {
+		return 0, false
+	}
+	ns := sec * 1e9
+	if math.IsNaN(ns) || math.IsInf(ns, 0) || ns < 1 || ns >= float64(math.MaxInt64) {
+		return 0, false
+	}
+	v := int64(ns)
+	return v, v > 0
+}
+
+func secondsToNonNegNS(raw any) (int64, bool) {
+	if raw == nil {
+		return 0, true
+	}
+	sec, ok := strictFiniteFloat(raw)
+	if !ok || sec < 0 {
+		return 0, false
+	}
+	ns := sec * 1e9
+	if math.IsNaN(ns) || math.IsInf(ns, 0) || ns >= float64(math.MaxInt64) {
+		return 0, false
+	}
+	return int64(ns), true
+}
+
 func SummarizeWindows(protocol map[string]any, caseOrder []string, startNS int64, requests []map[string]any) (map[string]any, error) {
-	width, dur := int64(floatOf(protocol["window_seconds"])*1e9), int64(floatOf(protocol["duration_seconds"])*1e9)
-	if err := firstEvidenceErr(
-		condTag{width <= 0 || dur <= 0 || len(caseOrder) == 0, "invalid_duration_window"},
-		condTag{hasDupStrings(caseOrder), "duplicate_duration_probe"},
-	); err != nil {
-		return nil, err
+	width, okW := secondsToPositiveNS(protocol["window_seconds"])
+	dur, okD := secondsToPositiveNS(protocol["duration_seconds"])
+	if !okW || !okD || startNS < 0 || dur > math.MaxInt64-startNS || len(caseOrder) == 0 || (dur-1)/width+1 > maxDurationWindows {
+		return nil, evidence.NewEvidenceError("invalid_duration_window")
+	}
+	if hasDupStrings(caseOrder) {
+		return nil, evidence.NewEvidenceError("duplicate_duration_probe")
 	}
 	caseSet, reqIDs := toStrSet(caseOrder...), map[any]bool{}
 	for _, r := range requests {
@@ -660,9 +772,13 @@ func SummarizeWindows(protocol map[string]any, caseOrder []string, startNS int64
 		}
 		reqIDs[r["request_id"]] = true
 	}
+	endNS := startNS + dur
 	minComp, windows, baseline, idx := intOf(protocol["min_completed_per_case_per_window"]), []dict{}, dict{}, 0
-	for left := startNS; left < startNS+dur; left += width {
-		right := min(left+width, startNS+dur)
+	for left := startNS; left < endNS; {
+		right := endNS
+		if width < endNS-left {
+			right = left + width
+		}
 		groups := mapSlice(caseOrder, func(cid string) dict {
 			cands, rows, failed, validExec, cross, execStates := 0, 0, 0, 0, 0, dict{}
 			var durs []any
@@ -706,6 +822,10 @@ func SummarizeWindows(protocol map[string]any, caseOrder []string, startNS int64
 			}
 		})
 		windows, idx = append(windows, dict{"index": idx, "start_ns": left, "end_ns": right, "full_width": right-left == width, "cases": groups}), idx+1
+		if width >= endNS-left {
+			break
+		}
+		left += width
 	}
 	return dict{
 		"windows": windows, "independent_cases": len(caseOrder),
@@ -734,8 +854,14 @@ func DurationSummary(protocol map[string]any, order []string, events, requests [
 		return dict{"window_completed": false, "reason": "window_not_started", "windows": []dict{}}, nil
 	}
 	startEv, startData := starts[0], asMap(starts[0]["data"])
-	left, durNS, maxReq, startSeq := intOf(startData["start_ns"]), int64(floatOf(protocol["duration_seconds"])*1e9), intOf(protocol["max_requests"]), intOf(startEv["seq"])
-	deadline, drain := left+durNS, left+durNS+int64(floatOf(protocol["drain_timeout_seconds"])*1e9)
+	left, okLeft := strictInt(startData["start_ns"])
+	durNS, okDur := secondsToPositiveNS(protocol["duration_seconds"])
+	drainNS, okDrain := secondsToNonNegNS(protocol["drain_timeout_seconds"])
+	if !okLeft || left < 0 || !okDur || !okDrain || durNS > math.MaxInt64-left || drainNS > math.MaxInt64-(left+durNS) {
+		return nil, evidence.NewEvidenceError("invalid_duration_window")
+	}
+	maxReq, startSeq := intOf(protocol["max_requests"]), intOf(startEv["seq"])
+	deadline, drain := left+durNS, left+durNS+drainNS
 	if err := firstEvidenceErr(
 		condTag{intOf(startEv["monotonic_ns"]) != left || intOf(startData["admission_deadline_ns"]) != deadline || intOf(startData["drain_deadline_ns"]) != drain || intOf(startData["request_limit"]) != maxReq, "duration_window_differs_from_protocol"},
 		condTag{int64(len(admissions)) > maxReq, "duration_request_limit_exceeded"},

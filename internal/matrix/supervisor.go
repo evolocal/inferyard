@@ -381,27 +381,131 @@ func (s *ServiceSupervisor) RemoveStopped(serviceID string) error {
 }
 
 func terminateServiceTree(pid int, startTicks int64, exitedCh <-chan struct{}, gracefulTimeout time.Duration) {
-	if !processIdentityMatches(pid, startTicks) {
+	if pid <= 0 || startTicks <= 0 {
 		return
 	}
-	signalTree := func(sig os.Signal) {
-		root := proctree.Identity{PID: int64(pid), StartTicks: startTicks}
-		group, _ := proctree.ReadGroup(root.PID)
-		if workers, err := (proctree.Ops{}).DiscoverWorkers(root, group, nil, false); err == nil {
-			for i := len(workers) - 1; i >= 0; i-- {
-				_ = proctree.SignalPID(workers[i].PID, sig)
+	root := proctree.Identity{PID: int64(pid), StartTicks: startTicks}
+	ops := proctree.FreshOps()
+
+	rootTicks, rootErr := proctree.StartTicks(root.PID)
+	rootAlive := rootErr == nil && rootTicks == startTicks
+	if !rootAlive && !errors.Is(rootErr, os.ErrNotExist) {
+		return
+	}
+
+	var ownedGroup int64
+	selfGroup, selfGroupErr := proctree.ReadGroup(int64(os.Getpid()))
+	if rootAlive {
+		if g, err := proctree.ReadGroup(root.PID); err == nil && g == root.PID && (selfGroupErr != nil || g != selfGroup) {
+			ownedGroup = g
+		}
+	} else if selfGroupErr == nil && root.PID != selfGroup {
+		ownedGroup = root.PID
+	}
+
+	workers := refreshLiveWorkers(ops, root, ownedGroup, nil)
+	if !rootAlive && len(workers) == 0 {
+		return
+	}
+
+	signalWorkers := func(live []proctree.Identity, sig os.Signal, signaled map[proctree.Identity]bool) {
+		for i := len(live) - 1; i >= 0; i-- {
+			w := live[i]
+			if signaled != nil && signaled[w] {
+				continue
+			}
+			if same, err := ops.SameProcess(w); err == nil && same {
+				_ = proctree.SignalPID(w.PID, sig)
+			}
+			if signaled != nil {
+				signaled[w] = true
 			}
 		}
-		if processIdentityMatches(pid, startTicks) {
-			_ = proctree.SignalPID(root.PID, sig)
+	}
+	signalGroupKill := func() {
+		if ownedGroup <= 0 {
+			return
+		}
+		curTicks, err := proctree.StartTicks(root.PID)
+		if (err == nil && curTicks == startTicks) || errors.Is(err, os.ErrNotExist) {
+			_ = proctree.SignalGroup(ownedGroup, os.Kill)
 		}
 	}
-	signalTree(syscall.SIGTERM)
-	if waitProcessGone(pid, startTicks, exitedCh, gracefulTimeout) {
+	rootGone := func() bool {
+		if exitedCh != nil {
+			return channelClosed(exitedCh)
+		}
+		return !processIdentityMatches(pid, startTicks)
+	}
+	waitTreeGone := func(timeout time.Duration, tracked []proctree.Identity, onLive func([]proctree.Identity, int)) ([]proctree.Identity, bool) {
+		deadline := time.Now().Add(timeout)
+		const pollInterval = 25 * time.Millisecond
+		watchExit := exitedCh
+		if channelClosed(watchExit) {
+			watchExit = nil
+		}
+		for attempt := 0; ; attempt++ {
+			tracked = refreshLiveWorkers(ops, root, ownedGroup, tracked)
+			if rootGone() && len(tracked) == 0 {
+				return nil, true
+			}
+			if onLive != nil {
+				onLive(tracked, attempt)
+			}
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return tracked, false
+			}
+			timer := time.NewTimer(min(remaining, pollInterval))
+			select {
+			case <-watchExit:
+				timer.Stop()
+				watchExit = nil
+			case <-timer.C:
+			}
+		}
+	}
+
+	signaledTerm := make(map[proctree.Identity]bool, len(workers))
+	signalWorkers(workers, syscall.SIGTERM, signaledTerm)
+	if processIdentityMatches(pid, startTicks) {
+		_ = proctree.SignalPID(root.PID, syscall.SIGTERM)
+	}
+	var gone bool
+	workers, gone = waitTreeGone(gracefulTimeout, workers, func(live []proctree.Identity, _ int) {
+		signalWorkers(live, syscall.SIGTERM, signaledTerm)
+	})
+	if gone {
 		return
 	}
-	signalTree(os.Kill)
-	_ = waitProcessGone(pid, startTicks, exitedCh, 2*time.Second)
+
+	killTree := func(live []proctree.Identity) {
+		signalWorkers(live, os.Kill, nil)
+		if processIdentityMatches(pid, startTicks) {
+			_ = proctree.SignalPID(root.PID, os.Kill)
+		}
+		signalGroupKill()
+	}
+	workers = refreshLiveWorkers(ops, root, ownedGroup, workers)
+	killTree(workers)
+	_, _ = waitTreeGone(2*time.Second, workers, func(live []proctree.Identity, attempt int) {
+		if attempt > 0 {
+			killTree(live)
+		}
+	})
+}
+
+func refreshLiveWorkers(ops proctree.Ops, root proctree.Identity, ownedGroup int64, tracked []proctree.Identity) []proctree.Identity {
+	if workers, err := ops.DiscoverWorkers(root, ownedGroup, tracked, ownedGroup > 0); err == nil {
+		return workers
+	}
+	var alive []proctree.Identity
+	for _, w := range tracked {
+		if same, err := ops.SameProcess(w); err == nil && same {
+			alive = append(alive, w)
+		}
+	}
+	return alive
 }
 
 func waitProcessGone(pid int, startTicks int64, exitedCh <-chan struct{}, timeout time.Duration) bool {

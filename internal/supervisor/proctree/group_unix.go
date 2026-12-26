@@ -4,10 +4,28 @@ package proctree
 
 import (
 	"errors"
+	"math"
+	"os"
 	"os/exec"
 	"syscall"
 	"time"
 )
+
+// SignalGroup sends sig to POSIX process group pgid.
+func SignalGroup(pgid int64, sig os.Signal) error {
+	if pgid <= 0 || pgid > math.MaxInt32 {
+		return os.ErrInvalid
+	}
+	sysSig, ok := sig.(syscall.Signal)
+	if !ok {
+		if sig == os.Kill {
+			sysSig = syscall.SIGKILL
+		} else {
+			return os.ErrInvalid
+		}
+	}
+	return syscall.Kill(-int(pgid), sysSig)
+}
 
 // ConfigureGroup isolates cmd into its own Unix process group.
 func ConfigureGroup(cmd *exec.Cmd) {

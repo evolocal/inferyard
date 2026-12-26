@@ -357,6 +357,38 @@ func (w *WorkspaceDB) UpsertRunCases(ctx context.Context, cases []RunCaseRecord)
 	})
 }
 
+func (w *WorkspaceDB) ReplaceRunCases(ctx context.Context, runID string, cases []RunCaseRecord) error {
+	if err := w.checkOpen(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(runID) == "" {
+		return errors.New("store: run_id is required")
+	}
+	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := checkRunMutableTx(ctx, tx, runID, false); err != nil {
+			return err
+		}
+		for _, c := range cases {
+			if c.RunID != "" && c.RunID != runID {
+				if err := checkRunMutableTx(ctx, tx, c.RunID, false); err != nil {
+					return err
+				}
+				return fmt.Errorf("store: case run_id %q does not match %q", c.RunID, runID)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM run_cases WHERE run_id = ?;`, runID); err != nil {
+			return err
+		}
+		for _, c := range cases {
+			c.RunID = defStr(c.RunID, runID)
+			if err := upsertRunCaseUncheckedTx(ctx, tx, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func upsertRunCaseTx(ctx context.Context, tx *sql.Tx, c RunCaseRecord) error {
 	if err := checkRunMutableTx(ctx, tx, c.RunID, false); err != nil {
 		return err

@@ -357,7 +357,7 @@ func TestLocalGatewayResponsesFallbackStreamingNonStreamingAndMultiTurn(t *testi
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"id":"c2","choices":[{"index":0,"message":{"role":"assistant","content":"It is 12:00 UTC."},"finish_reason":"stop"}],"usage":{"prompt_tokens":18,"completion_tokens\":7}}`)
+			_, _ = io.WriteString(w, `{"id":"c2","choices":[{"index":0,"message":{"role":"assistant","content":"It is 12:00 UTC."},"finish_reason":"stop"}],"usage":{"prompt_tokens":18,"completion_tokens":7}}`)
 		default:
 			http.NotFound(w, r)
 		}

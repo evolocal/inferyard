@@ -284,6 +284,9 @@ func computeColdPrefill(primaryTurns []proxy.TurnRecord) (tps *float64, ttftS *f
 		return nil, nil, nil
 	}
 	t1 := primaryTurns[0]
+	if t1.HTTPStatus != 200 {
+		return nil, nil, nil
+	}
 	if t1.TTFTMS != nil && isFiniteNonNeg(*t1.TTFTMS) {
 		ttftS = boundedFloatPtr(*t1.TTFTMS/1000.0, 0, maxWallTimeS, false)
 	} else if t1.EngineTimings != nil && t1.EngineTimings.PromptMS != nil && isFiniteNonNeg(*t1.EngineTimings.PromptMS) {

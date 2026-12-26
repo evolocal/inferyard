@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -116,14 +117,14 @@ func (b *ResponsesGatewayBridge) ServeHTTP(
 		b.setSupport(origin, 1)
 	}
 	if resp.StatusCode != http.StatusOK {
-		forwardBoundedResponse(w, resp)
+		_ = forwardBoundedResponse(w, resp)
 		return
 	}
 	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
-		passthroughRawSSE(w, resp)
+		passthroughRawSSE(r.Context(), w, resp)
 		return
 	}
-	forwardBoundedResponse(w, resp)
+	_ = forwardBoundedResponse(w, resp)
 }
 
 func (b *ResponsesGatewayBridge) serveBridged(
@@ -161,7 +162,7 @@ func (b *ResponsesGatewayBridge) serveBridged(
 		return
 	}
 	if resp.StatusCode != http.StatusOK {
-		forwardBoundedResponse(w, resp)
+		_ = forwardBoundedResponse(w, resp)
 		return
 	}
 
@@ -182,9 +183,10 @@ func (b *ResponsesGatewayBridge) serveBridged(
 		}
 	} else {
 		obs.streaming = false
-		rawChat, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+		rawChat, readErr := readLimitedBody(resp.Body, maxResponseBodyBytes)
 		if readErr != nil {
-			writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_read_error", readErr.Error())
+			code := classifyUpstreamReadError(readErr)
+			writeProxyError(w, http.StatusBadGateway, "server_error", code, readErr.Error())
 			return
 		}
 		obs.observeChatResponse(rawChat, b.nowMonoNS())
@@ -237,7 +239,7 @@ func copyGatewaySafeHeaders(dst, src http.Header, stripHeader func(canonicalKey 
 	}
 }
 
-func passthroughRawSSE(w http.ResponseWriter, resp *http.Response) {
+func passthroughRawSSE(ctx context.Context, w http.ResponseWriter, resp *http.Response) {
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" {
 		ct = "text/event-stream; charset=utf-8"
@@ -263,8 +265,17 @@ func passthroughRawSSE(w http.ResponseWriter, resp *http.Response) {
 				flusher.Flush()
 			}
 		}
-		if readErr != nil {
+		if readErr == io.EOF {
 			return
+		}
+		if readErr != nil {
+			if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			panic(http.ErrAbortHandler)
 		}
 	}
 }

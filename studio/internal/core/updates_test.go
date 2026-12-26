@@ -157,6 +157,57 @@ func TestAppSelfUpdateCheckRangeDownloadTarGuardsAndApply(t *testing.T) {
 	}
 }
 
+func TestAppSelfUpdateFallback404PreservesPrimaryError(t *testing.T) {
+	primary500 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "upstream 500 boom", http.StatusInternalServerError)
+	}))
+	defer primary500.Close()
+
+	fallback404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer fallback404.Close()
+
+	staging := t.TempDir()
+	stagedFile := filepath.Join(staging, "staged.dmg")
+	mustWriteFile(t, stagedFile, []byte("staged-binary"), 0o600)
+
+	um := newUpdateManager(&Service{Bus: NewEventBus()}, UpdateOptions{
+		APIURL:            primary500.URL + "/latest.json",
+		FallbackAPIURL:    fallback404.URL + "/latest",
+		CurrentVersion:    "1.0.0",
+		StagingRoot:       staging,
+		AllowInsecureHTTP: true,
+		CheckTimeout:      2 * time.Second,
+	})
+	um.stagedDir = staging
+	um.stagedArtifact = stagedFile
+	um.stagedSHA256 = "abc"
+	um.state.State = UpdateAvailable
+
+	st, err := um.checkForUpdate(context.Background(), true)
+	if err == nil || st.State != UpdateError {
+		t.Fatalf("expected UpdateError when primary=500 and fallback=404, got state=%q err=%v", st.State, err)
+	}
+	if _, statErr := os.Stat(stagedFile); statErr != nil {
+		t.Fatalf("staged artifact should be preserved on failed update check: %v", statErr)
+	}
+
+	// Primary=404 and Fallback=404 remains a valid up-to-date result.
+	umOK := newUpdateManager(&Service{Bus: NewEventBus()}, UpdateOptions{
+		APIURL:            fallback404.URL + "/primary",
+		FallbackAPIURL:    fallback404.URL + "/fallback",
+		CurrentVersion:    "1.0.0",
+		StagingRoot:       t.TempDir(),
+		AllowInsecureHTTP: true,
+		CheckTimeout:      2 * time.Second,
+	})
+	stOK, errOK := umOK.checkForUpdate(context.Background(), true)
+	if errOK != nil || stOK.State != UpdateUpToDate {
+		t.Fatalf("expected UpdateUpToDate when both primary and fallback return 404, got state=%q err=%v", stOK.State, errOK)
+	}
+}
+
 func TestEngineUpdatesVersionCompareAssetMatchingAndVenvUpgrade(t *testing.T) {
 	if c, ok := CompareEngineVersions("b8500", "b9100"); !ok || c >= 0 {
 		t.Fatalf("expected b8500 < b9100, got c=%d ok=%v", c, ok)

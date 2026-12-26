@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const testScopeSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -308,5 +310,160 @@ func TestParseStateSchemaValidation(t *testing.T) {
 		if _, err := ParseState([]byte(bad)); !IsCode(err, ErrCodeInvalidHostState) {
 			t.Errorf("ParseState(%s) = %v, want invalid_host_state", bad, err)
 		}
+	}
+}
+
+func TestCheckAdmissionAndProbeLockDoNotCauseFalseLockHeld(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, LockFileName)
+	statePath := filepath.Join(dir, StateFileName)
+
+	initLk, err := Acquire(lockPath, statePath)
+	if err != nil {
+		t.Fatalf("init Acquire: %v", err)
+	}
+	if err := initLk.Release(); err != nil {
+		t.Fatalf("init Release: %v", err)
+	}
+
+	// 1. Concurrent read-only probes must never report false lock contention against each other.
+	var probeWG sync.WaitGroup
+	var falseProbeHeld atomic.Int32
+	for range 8 {
+		probeWG.Add(1)
+		go func() {
+			defer probeWG.Done()
+			for range 100 {
+				held, err := ProbeLock(lockPath)
+				if err != nil || held {
+					falseProbeHeld.Add(1)
+				}
+				if adm := CheckAdmission(lockPath, statePath); !adm.Allowed {
+					falseProbeHeld.Add(1)
+				}
+			}
+		}()
+	}
+	probeWG.Wait()
+	if n := falseProbeHeld.Load(); n != 0 {
+		t.Fatalf("concurrent read-only probes reported false contention %d times", n)
+	}
+
+	// 2. Continuous read-only CheckAdmission/ProbeLock pollers must never cause Acquire to fail with host_lock_held.
+	stop := make(chan struct{})
+	for i := range 8 {
+		probeWG.Add(1)
+		go func(id int) {
+			defer probeWG.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					if id%2 == 0 {
+						_ = CheckAdmission(lockPath, statePath)
+					} else {
+						_, _ = ProbeLock(lockPath)
+					}
+				}
+			}
+		}(i)
+	}
+
+	const attempts = 400
+	var falseLockHeld int
+	for range attempts {
+		lk, err := Acquire(lockPath, statePath)
+		if err != nil {
+			if IsCode(err, ErrCodeLockHeld) {
+				falseLockHeld++
+				continue
+			}
+			close(stop)
+			probeWG.Wait()
+			t.Fatalf("unexpected Acquire error: %v", err)
+		}
+		if err := lk.Release(); err != nil {
+			close(stop)
+			probeWG.Wait()
+			t.Fatalf("Release: %v", err)
+		}
+	}
+	close(stop)
+	probeWG.Wait()
+	if falseLockHeld > 0 {
+		t.Fatalf("read-only probes caused %d/%d Acquire calls to fail with host_lock_held", falseLockHeld, attempts)
+	}
+}
+
+func TestAcquireFailsFastWhenRealLockHeld(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, LockFileName)
+	statePath := filepath.Join(dir, StateFileName)
+
+	holder, err := Acquire(lockPath, statePath)
+	if err != nil {
+		t.Fatalf("holder Acquire: %v", err)
+	}
+	defer func() { _ = holder.Release() }()
+
+	if held, err := ProbeLock(lockPath); err != nil || !held {
+		t.Fatalf("ProbeLock while held = (%v, %v), want (true, nil)", held, err)
+	}
+	if adm := CheckAdmission(lockPath, statePath); adm.Allowed || adm.Reason != ErrCodeLockHeld {
+		t.Fatalf("CheckAdmission while held = %+v, want host_lock_held", adm)
+	}
+
+	start := time.Now()
+	if _, err := Acquire(lockPath, statePath); !IsCode(err, ErrCodeLockHeld) {
+		t.Fatalf("contended Acquire err = %v, want host_lock_held", err)
+	}
+	if elapsed := time.Since(start); elapsed >= transientProbeRetryWindow {
+		t.Fatalf("contended Acquire against real exclusive holder took %v (want fast-fail < %v)", elapsed, transientProbeRetryWindow)
+	}
+}
+
+func TestConcurrentAcquireMutualExclusion(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, LockFileName)
+	statePath := filepath.Join(dir, StateFileName)
+
+	var active, violations, successes atomic.Int32
+	var wg sync.WaitGroup
+	for g := range 12 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 25 {
+				lk, err := Acquire(lockPath, statePath)
+				if err != nil {
+					if !IsCode(err, ErrCodeLockHeld) {
+						t.Errorf("g=%d i=%d unexpected err: %v", id, i, err)
+					}
+					continue
+				}
+				if active.Add(1) != 1 {
+					violations.Add(1)
+				}
+				successes.Add(1)
+				if tok, err := lk.MarkDirty("run-1", "http://127.0.0.1:8000", int64(100+id), 999, "req-1", "run"); err != nil || tok == "" {
+					t.Errorf("MarkDirty failed: tok=%q err=%v", tok, err)
+				}
+				if err := lk.MarkClean(); err != nil {
+					t.Errorf("MarkClean failed: %v", err)
+				}
+				active.Add(-1)
+				if err := lk.Release(); err != nil {
+					t.Errorf("Release failed: %v", err)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	if violations.Load() > 0 {
+		t.Fatalf("mutual exclusion violated %d times", violations.Load())
+	}
+	if successes.Load() == 0 {
+		t.Fatal("expected at least one successful Acquire")
 	}
 }

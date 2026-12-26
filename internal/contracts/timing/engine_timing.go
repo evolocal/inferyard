@@ -170,12 +170,6 @@ func computeMetricRate(code, countKey, durKey string, rec map[string]any, reason
 
 func computeRate(code string, rec map[string]any, countKey string, sec float64) (any, string, any) {
 	def, _ := rec["definition"].(string)
-	rawCount := int64(0)
-	if i, ok := nonNegInt(rec[countKey]); ok {
-		rawCount = i
-	} else if f, ok := finiteFloat(rec[countKey]); ok {
-		rawCount = int64(f)
-	}
 	posRate := func(field, zeroReason string, count any) (any, string, any, bool) {
 		if rate := rec[field]; rate != nil {
 			if f, ok := finiteFloat(rate); !ok || f <= 0 {
@@ -197,10 +191,26 @@ func computeRate(code string, rec map[string]any, countKey string, sec float64) 
 			return v, m, c
 		}
 	}
+	rawCount := int64(0)
+	if rawVal := rec[countKey]; rawVal != nil {
+		if i, ok := nonNegInt(rawVal); ok {
+			rawCount = i
+		} else if f, ok := finiteFloat(rawVal); ok && f >= 0 && math.Trunc(f) == f && f < math.Ldexp(1, 63) {
+			rawCount = int64(f)
+		} else {
+			return nil, "invalid_engine_timings", nil
+		}
+	}
 	count := rawCount
 	if code == "L07" && def != OMLXDefinition {
-		if ds, ok := nonNegInt(rec["decode_steps"]); ok {
-			count = ds
+		if rawDS := rec["decode_steps"]; rawDS != nil {
+			if ds, ok := nonNegInt(rawDS); ok {
+				count = ds
+			} else if f, ok := finiteFloat(rawDS); ok && f >= 0 && math.Trunc(f) == f && f < math.Ldexp(1, 63) {
+				count = int64(f)
+			} else {
+				return nil, "invalid_engine_timings", nil
+			}
 		} else {
 			count = max(rawCount-1, 0)
 		}
@@ -216,10 +226,14 @@ func computeRate(code string, rec map[string]any, countKey string, sec float64) 
 			return v, m, c
 		}
 	}
-	if sec <= 0 {
+	if sec <= 0 || math.IsNaN(sec) || math.IsInf(sec, 0) {
 		return nil, "nonpositive_engine_duration", count
 	}
-	return float64(count) / sec, "", count
+	rate := float64(count) / sec
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
+		return nil, "nonfinite_engine_rate", count
+	}
+	return rate, "", count
 }
 
 func nonNegInt(v any) (int64, bool) {
@@ -232,8 +246,9 @@ func nonNegInt(v any) (int64, bool) {
 		return int64(n), n >= 0
 	case json.Number:
 		if s := string(n); !strings.ContainsAny(s, ".eE") {
-			bi, ok := new(big.Int).SetString(s, 10)
-			return bi.Int64(), ok && bi.Sign() >= 0 && bi.IsInt64()
+			if bi, ok := new(big.Int).SetString(s, 10); ok && bi.Sign() >= 0 && bi.IsInt64() {
+				return bi.Int64(), true
+			}
 		}
 	}
 	return 0, false

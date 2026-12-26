@@ -326,3 +326,84 @@ func TestSealedRunCasesAndTelemetryImmutability(t *testing.T) {
 		t.Fatalf("sealed RunDigest mismatch: got %q want %q err=%v", recomputed, digest, err)
 	}
 }
+
+func TestReplaceRunCasesAtomicAndSealedProtection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ws := t.TempDir()
+	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws, AllowDeleteFallback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = wdb.Close() }()
+
+	if err := wdb.BeginRun(ctx, RunRecord{RunID: "u-shrink", ModelName: "m", EngineName: "e"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.UpsertRunCases(ctx, []RunCaseRecord{
+		{RunID: "u-shrink", Ord: 0, CaseID: "c0", ExecutionState: "completed"},
+		{RunID: "u-shrink", Ord: 1, CaseID: "c1-stale", ExecutionState: "completed"},
+		{RunID: "u-shrink", Ord: 2, CaseID: "c2-stale", ExecutionState: "completed"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.ReplaceRunCases(ctx, "u-shrink", []RunCaseRecord{
+		{Ord: 0, CaseID: "c0", ExecutionState: "completed", ResponseText: "fresh"},
+	}); err != nil {
+		t.Fatalf("ReplaceRunCases shrink: %v", err)
+	}
+	gotCases, err := wdb.ListRunCases(ctx, "u-shrink", Budget{})
+	if err != nil || len(gotCases) != 1 || gotCases[0].CaseID != "c0" || gotCases[0].ResponseText != "fresh" {
+		t.Fatalf("unexpected cases after shrink: %+v err=%v", gotCases, err)
+	}
+
+	// Empty replacement wipes stale rows on an unsealed run.
+	if err := wdb.BeginRun(ctx, RunRecord{RunID: "u-wipe", ModelName: "m", EngineName: "e"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.UpsertRunCases(ctx, []RunCaseRecord{
+		{RunID: "u-wipe", Ord: 0, CaseID: "stale-0", ExecutionState: "completed"},
+		{RunID: "u-wipe", Ord: 1, CaseID: "stale-1", ExecutionState: "completed"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.ReplaceRunCases(ctx, "u-wipe", nil); err != nil {
+		t.Fatalf("ReplaceRunCases(nil) on unsealed: %v", err)
+	}
+	if wiped, err := wdb.ListRunCases(ctx, "u-wipe", Budget{}); err != nil || len(wiped) != 0 {
+		t.Fatalf("expected 0 cases after empty replace: %+v err=%v", wiped, err)
+	}
+
+	// Sealed run rejects ReplaceRunCases (non-empty and empty), even when telemetry_indexed=0.
+	if _, err := wdb.SealRun(ctx, RunSealParams{
+		RunID: "u-shrink", Status: "complete", Completeness: "complete", StopReason: "plan_finished",
+		TotalCases: 1, TelemetryIndexed: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.ReplaceRunCases(ctx, "u-shrink", nil); !errors.Is(err, errRunSealed) {
+		t.Fatalf("ReplaceRunCases(nil) on sealed unindexed = %v, want errRunSealed", err)
+	}
+	if err := wdb.ReplaceRunCases(ctx, "u-shrink", []RunCaseRecord{
+		{RunID: "u-shrink", Ord: 0, CaseID: "c0", ExecutionState: "failed"},
+	}); !errors.Is(err, errRunSealed) {
+		t.Fatalf("ReplaceRunCases(rows) on sealed unindexed = %v, want errRunSealed", err)
+	}
+	// Cross-run smuggling through an unsealed run must fail closed without wiping target rows.
+	if err := wdb.UpsertRunCases(ctx, []RunCaseRecord{
+		{RunID: "u-wipe", Ord: 0, CaseID: "keep", ExecutionState: "completed"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.ReplaceRunCases(ctx, "u-wipe", []RunCaseRecord{
+		{RunID: "u-shrink", Ord: 0, CaseID: "smuggle", ExecutionState: "failed"},
+	}); !errors.Is(err, errRunSealed) {
+		t.Fatalf("cross-run ReplaceRunCases = %v, want errRunSealed", err)
+	}
+	if kept, err := wdb.ListRunCases(ctx, "u-wipe", Budget{}); err != nil || len(kept) != 1 || kept[0].CaseID != "keep" {
+		t.Fatalf("failed ReplaceRunCases did not roll back: %+v err=%v", kept, err)
+	}
+	if sealedCases, err := wdb.ListRunCases(ctx, "u-shrink", Budget{}); err != nil || len(sealedCases) != 1 || sealedCases[0].ResponseText != "fresh" {
+		t.Fatalf("sealed cases modified: %+v err=%v", sealedCases, err)
+	}
+}

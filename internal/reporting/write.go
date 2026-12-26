@@ -2,6 +2,7 @@ package reporting
 
 import (
 	"encoding/json"
+	"io"
 	"math"
 	"math/big"
 	"os"
@@ -84,6 +85,10 @@ func strictInt(v any) (int64, bool) {
 		return n, true
 	case int32:
 		return int64(n), true
+	case float64:
+		if !math.IsNaN(n) && !math.IsInf(n, 0) && math.Trunc(n) == n && n >= -math.Ldexp(1, 63) && n < math.Ldexp(1, 63) {
+			return int64(n), true
+		}
 	case json.Number:
 		if s := string(n); !strings.ContainsAny(s, ".eE") {
 			if bi, ok := new(big.Int).SetString(s, 10); ok && bi.IsInt64() {
@@ -162,9 +167,14 @@ func parseStrictJSONMap(raw string) map[string]any {
 			return m
 		}
 	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.UseNumber()
 	var fallback map[string]any
-	if json.Unmarshal([]byte(trimmed), &fallback) == nil {
-		return fallback
+	if err := dec.Decode(&fallback); err == nil && fallback != nil {
+		var trailing any
+		if err := dec.Decode(&trailing); err == io.EOF {
+			return fallback
+		}
 	}
 	return nil
 }
@@ -187,7 +197,12 @@ func nonNegInt64Ptr(v any) *int64 {
 	}
 	return nil
 }
-func reqInt64Ptr(v any) *int64 { n, _ := strictInt(v); return &n }
+func reqInt64Ptr(v any) *int64 {
+	if n, ok := strictInt(v); ok && n >= 0 {
+		return &n
+	}
+	return nil
+}
 func optFloat64Ptr(v any) *float64 {
 	if f, ok := strictFiniteFloat(v); ok {
 		return &f

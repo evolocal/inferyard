@@ -900,7 +900,7 @@ func withColumnFallbacks[T any](projections []string, run func(columns string) (
 	return zero, fmt.Errorf("no_column_projections")
 }
 
-func fetchPostgRESTRows[T any](ctx context.Context, client *http.Client, expectedUserID string, authed bool, resource, cols, query string, from, to int) ([]T, int, bool, error) {
+func fetchPostgRESTRows[T any](ctx context.Context, client *http.Client, expectedUserID string, authed bool, resource, cols, query string, from, to int) ([]T, int, bool, bool, error) {
 	endpoint := buildPostgRESTURL(resource, cols, query)
 	var extra map[string]string
 	if to >= 0 {
@@ -921,21 +921,34 @@ func fetchPostgRESTRows[T any](ctx context.Context, client *http.Client, expecte
 		status, raw, rh, err = httpJSONWithHeaders(ctx, client, http.MethodGet, endpoint, supabaseHeaders("", "", extra), nil)
 	}
 	if err != nil {
-		return nil, 0, false, err
+		return nil, 0, false, false, err
 	}
 	if status != http.StatusOK && (to < 0 || status != http.StatusPartialContent) {
-		return nil, 0, false, &postgRESTStatusError{status, raw}
+		return nil, 0, false, false, &postgRESTStatusError{status, raw}
 	}
 	var rows []T
 	if err := json.Unmarshal(raw, &rows); err != nil {
-		return nil, 0, false, err
+		return nil, 0, false, false, err
 	}
+	partial := status == http.StatusPartialContent
 	if hdr := rh.Get("Content-Range"); to >= 0 && strings.Contains(hdr, "/") {
-		if n, err := strconv.Atoi(strings.TrimSpace(hdr[strings.LastIndex(hdr, "/")+1:])); err == nil && n >= 0 {
-			return rows, n, true, nil
+		rangePart, totalPart, _ := strings.Cut(hdr, "/")
+		if len(rows) > 0 && from > 0 {
+			rp := strings.TrimSpace(rangePart)
+			if _, after, hasUnit := strings.Cut(rp, " "); hasUnit {
+				rp = strings.TrimSpace(after)
+			}
+			if startStr, _, hasDash := strings.Cut(rp, "-"); hasDash {
+				if start, err := strconv.Atoi(strings.TrimSpace(startStr)); err == nil && start != from {
+					return nil, 0, false, false, fmt.Errorf("postgrest_range_mismatch: requested offset %d, got Content-Range %q", from, hdr)
+				}
+			}
+		}
+		if n, err := strconv.Atoi(strings.TrimSpace(totalPart)); err == nil && n >= 0 {
+			return rows, n, true, partial, nil
 		}
 	}
-	return rows, 0, false, nil
+	return rows, 0, false, partial, nil
 }
 
 func fetchPostgRESTPaged[T any](ctx context.Context, client *http.Client, resource, query string, projections []string) ([]T, int, error) {
@@ -946,15 +959,28 @@ func fetchPostgRESTPaged[T any](ctx context.Context, client *http.Client, resour
 	got, err := withColumnFallbacks(projections, func(cols string) (res, error) {
 		var all []T
 		total := -1
-		for from := 0; from < postgRESTMaxRows; from += postgRESTPageSize {
-			page, n, ok, err := fetchPostgRESTRows[T](ctx, client, "", false, resource, cols, query, from, min(from+postgRESTPageSize-1, postgRESTMaxRows-1))
+		for from := 0; from < postgRESTMaxRows; {
+			to := min(from+postgRESTPageSize-1, postgRESTMaxRows-1)
+			want := to - from + 1
+			page, n, hasTotal, partial, err := fetchPostgRESTRows[T](ctx, client, "", false, resource, cols, query, from, to)
 			if err != nil {
 				return res{}, err
 			}
-			if from == 0 && ok {
+			if hasTotal && total < 0 {
 				total = n
 			}
-			if all = append(all, page...); len(page) < postgRESTPageSize {
+			if len(page) == 0 {
+				if total >= 0 && len(all) < total && len(all) < postgRESTMaxRows {
+					return res{}, fmt.Errorf("postgrest_incomplete_pagination: got %d of %d rows", len(all), min(total, postgRESTMaxRows))
+				}
+				break
+			}
+			all = append(all, page...)
+			from += len(page)
+			if len(all) >= postgRESTMaxRows || (total >= 0 && len(all) >= total) {
+				break
+			}
+			if total < 0 && !partial && len(page) < want {
 				break
 			}
 		}
@@ -968,7 +994,7 @@ func fetchPostgRESTPaged[T any](ctx context.Context, client *http.Client, resour
 
 func fetchListWithFallback[T any](ctx context.Context, expectedUserID string, authed bool, resource, query string, projections []string, client *http.Client) ([]T, error) {
 	return withColumnFallbacks(projections, func(cols string) ([]T, error) {
-		rows, _, _, err := fetchPostgRESTRows[T](ctx, client, expectedUserID, authed, resource, cols, query, 0, -1)
+		rows, _, _, _, err := fetchPostgRESTRows[T](ctx, client, expectedUserID, authed, resource, cols, query, 0, -1)
 		return rows, err
 	})
 }
@@ -1120,7 +1146,7 @@ func FetchPublicBenchmarks(ctx context.Context, client *http.Client) (PublicBenc
 func FetchPublicBenchmarkSVGs(ctx context.Context, from, to int, client *http.Client) (PublicSVGPageResult, error) {
 	from, to = max(from, 0), max(to, max(from, 0))
 	return withColumnFallbacks(svgGalleryProjections, func(cols string) (PublicSVGPageResult, error) {
-		rows, total, hasTotal, err := fetchPostgRESTRows[PublicSVGEntry](ctx, client, "", false, "public_benchmark_svgs", cols, "order=verified_at.desc,submission_id.desc,case_id.asc", from, to)
+		rows, total, hasTotal, _, err := fetchPostgRESTRows[PublicSVGEntry](ctx, client, "", false, "public_benchmark_svgs", cols, "order=verified_at.desc,submission_id.desc,case_id.asc", from, to)
 		return PublicSVGPageResult{Rows: rows, Total: total, HasTotal: hasTotal}, err
 	})
 }
@@ -1146,10 +1172,27 @@ func EnsureAndFetchMyProfile(ctx context.Context, expectedUserID string, client 
 		return nil, err
 	}
 	if status >= 200 && status < 300 {
-		var profile UserProfile
-		if json.Unmarshal(raw, &profile) == nil && profile.UserID != "" {
-			return &profile, nil
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			var profile UserProfile
+			if err := json.Unmarshal(trimmed, &profile); err == nil {
+				if profile.UserID != "" {
+					return &profile, nil
+				}
+			} else if trimmed[0] == '[' {
+				var rows []UserProfile
+				if arrErr := json.Unmarshal(trimmed, &rows); arrErr != nil {
+					return nil, fmt.Errorf("ensure_my_profile_invalid_response: %w", arrErr)
+				}
+				if len(rows) > 0 && rows[0].UserID != "" {
+					return &rows[0], nil
+				}
+			} else {
+				return nil, fmt.Errorf("ensure_my_profile_invalid_response: %w", err)
+			}
 		}
+	} else if status != http.StatusNotFound {
+		return nil, &postgRESTStatusError{status, raw}
 	}
 	return firstRow(fetchListWithFallback[UserProfile](ctx, expectedUserID, true, "user_profiles", "limit=1", []string{userProfCols}, client))
 }

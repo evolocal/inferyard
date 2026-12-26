@@ -2,7 +2,6 @@ package tuning
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -194,18 +193,91 @@ func SanitizeStrataTunePerRequest(in map[string]any, capEntries bool) (map[strin
 	return out, nil
 }
 
+func decodeAllJSONObjects(raw []byte) []map[string]any {
+	var objs []map[string]any
+	for pos := 0; pos < len(raw); {
+		idx := bytes.IndexByte(raw[pos:], '{')
+		if idx < 0 {
+			break
+		}
+		start := pos + idx
+		dec := json.NewDecoder(bytes.NewReader(raw[start:]))
+		dec.UseNumber()
+		var doc map[string]any
+		if err := dec.Decode(&doc); err == nil && doc != nil {
+			objs = append(objs, doc)
+			adv := int(dec.InputOffset())
+			if adv <= 0 {
+				adv = 1
+			}
+			pos = start + adv
+		} else {
+			pos = start + 1
+		}
+	}
+	return objs
+}
+
+func isStrataPrimaryObject(doc map[string]any) bool {
+	if _, ok := doc["ok"].(bool); ok {
+		return true
+	}
+	if _, ok := doc["result"].(map[string]any); ok {
+		return true
+	}
+	if _, ok := doc["plan"].(map[string]any); ok {
+		return true
+	}
+	if errVal, exists := doc["error"]; exists && errVal != nil {
+		return true
+	}
+	return firstStr(doc, "outcome") != ""
+}
+
+func hasStrataTuneResultSchema(doc map[string]any) bool {
+	if firstStr(doc, "outcome") != "" {
+		return true
+	}
+	for _, k := range []string{"settings", "gain_pct", "base", "chosen", "pairs", "faster_pairs", "answers"} {
+		if _, exists := doc[k]; exists {
+			return true
+		}
+	}
+	return false
+}
+
+func isStrataSecondaryObject(doc map[string]any) bool {
+	if hasStrataTuneResultSchema(doc) {
+		return true
+	}
+	if _, ok := doc["supported"].(bool); ok {
+		return true
+	}
+	if _, ok := doc["try"].([]any); ok {
+		return true
+	}
+	return false
+}
+
 func decodeFirstJSONObject(raw []byte) (map[string]any, error) {
-	idx := bytes.IndexByte(raw, '{')
-	if idx < 0 {
+	if !bytes.ContainsRune(raw, '{') {
 		return nil, errors.New("no json object in output")
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw[idx:]))
-	dec.UseNumber()
-	var doc map[string]any
-	if err := dec.Decode(&doc); err != nil || doc == nil {
-		return nil, cmpErr(err, errors.New("invalid json object"))
+	objs := decodeAllJSONObjects(raw)
+	if len(objs) == 0 {
+		return nil, errors.New("invalid json object")
 	}
-	return doc, nil
+	for i := len(objs) - 1; i >= 0; i-- {
+		if isStrataPrimaryObject(objs[i]) {
+			return objs[i], nil
+		}
+	}
+	for i := len(objs) - 1; i >= 0; i-- {
+		if isStrataSecondaryObject(objs[i]) {
+			return objs[i], nil
+		}
+	}
+	return objs[len(objs)-1], nil
 }
 
 func extractStrataError(doc map[string]any) (string, string) {
@@ -296,6 +368,14 @@ func parseStrataTuneResultObj(resObj map[string]any, opts StrataTuneOptions, exi
 	}
 	if rawOutcome == "unsupported" {
 		return StrataTuneResult{Outcome: "unsupported", Supported: false, ErrorCode: errCode, Message: msg, RawResult: maps.Clone(resObj)}, nil
+	}
+	if !hasStrataTuneResultSchema(resObj) {
+		errMsg := firstNonEmptyStr(msg, "missing recognized strata tune result payload")
+		return StrataTuneResult{
+			Outcome: "failed", Supported: true,
+			ErrorCode: firstNonEmptyStr(errCode, "invalid_result_payload"),
+			Message:   errMsg, RawResult: maps.Clone(resObj),
+		}, errors.New(errMsg)
 	}
 	isKnownOK := rawOutcome == "" || rawOutcome == "improved" || rawOutcome == "tuned" || rawOutcome == "default_confirmed" || rawOutcome == "no_gain"
 	if !isKnownOK || exitCode != 0 {
@@ -506,5 +586,3 @@ func firstNonEmptyStr(vals ...string) string {
 	}
 	return ""
 }
-
-func cmpErr(a, b error) error { return cmp.Or(a, b) }

@@ -37,6 +37,7 @@ const (
 	peerHeartbeatInterval           = 30 * time.Second
 	peerReadTimeout                 = 90 * time.Second
 	peerWriteTimeout                = 15 * time.Second
+	rpcCancelEnqueueTimeout         = 100 * time.Millisecond
 	supersededFlushTimeout          = 250 * time.Millisecond
 	defaultProgressCoalesceInterval = 15 * time.Millisecond
 
@@ -772,12 +773,31 @@ func (h *hub) Close() error {
 	if h.cancel != nil {
 		h.cancel()
 	}
-	closers := []io.Closer{h.listener, h.muxHTTP, h.udpConn, h.httpSrv, h.httpLn}
+	var closers []io.Closer
+	if h.listener != nil {
+		closers = append(closers, h.listener)
+	}
+	if h.muxHTTP != nil {
+		closers = append(closers, h.muxHTTP)
+	}
+	if h.udpConn != nil {
+		closers = append(closers, h.udpConn)
+	}
+	if h.httpSrv != nil {
+		closers = append(closers, h.httpSrv)
+	}
+	if h.httpLn != nil {
+		closers = append(closers, h.httpLn)
+	}
 	for c := range h.pendingConns {
-		closers = append(closers, c)
+		if c != nil {
+			closers = append(closers, c)
+		}
 	}
 	for _, p := range h.peers {
-		closers = append(closers, p)
+		if p != nil {
+			closers = append(closers, p)
+		}
 	}
 	tunnels, streams, pairings := slices.Collect(maps.Values(h.tunnels)), slices.Collect(maps.Values(h.pendingStreams)), slices.Collect(maps.Values(h.pairRequests))
 	h.pendingStreams, h.pendingConns = map[string]*pendingTunnelStream{}, map[net.Conn]struct{}{}
@@ -1395,12 +1415,16 @@ func (p *controlV2Peer) CallWithID(ctx context.Context, requestID, method string
 	}
 	select {
 	case <-ctx.Done():
+		needCancel := false
 		p.pendingMu.Lock()
 		if cur := p.rpcCalls[requestID]; cur == entry {
 			cur.cancelRequested, cur.respCh = true, nil
+			needCancel = true
 		}
 		p.pendingMu.Unlock()
-		p.tryEnqueueHigh(ControlV2Frame{Type: ControlV2FrameRPCCancel, RequestID: requestID, Reason: ctx.Err().Error()})
+		if needCancel {
+			p.enqueueCancelOrShutdown(requestID, ctx.Err().Error(), entry.done)
+		}
 		return ctx.Err()
 	case <-p.done:
 		return ErrPeerOffline
@@ -1498,7 +1522,14 @@ func (p *controlV2Peer) Ping(ctx context.Context) (time.Duration, error) {
 	}
 }
 
-func (p *controlV2Peer) Close() error { err := p.conn.Close(); p.shutdown("closed"); return err }
+func (p *controlV2Peer) Close() error {
+	var err error
+	if p.conn != nil {
+		err = p.conn.Close()
+	}
+	p.shutdown("closed")
+	return err
+}
 
 func (p *controlV2Peer) enqueueHigh(ctx context.Context, frame ControlV2Frame) error {
 	ctx, cancel := defaultTimeoutCtx(ctx)
@@ -1518,11 +1549,45 @@ func (p *controlV2Peer) enqueueHigh(ctx context.Context, frame ControlV2Frame) e
 	}
 }
 
-func (p *controlV2Peer) tryEnqueueHigh(frame ControlV2Frame) {
+func (p *controlV2Peer) tryEnqueueHigh(frame ControlV2Frame) bool {
 	select {
 	case <-p.done:
-	case p.highTx <- frame:
+		return false
 	default:
+	}
+	select {
+	case <-p.done:
+		return false
+	case p.highTx <- frame:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *controlV2Peer) enqueueCancelOrShutdown(requestID, reason string, entryDone <-chan struct{}) {
+	frame := ControlV2Frame{Type: ControlV2FrameRPCCancel, RequestID: requestID, Reason: reason}
+	if p.tryEnqueueHigh(frame) {
+		return
+	}
+	select {
+	case <-p.done:
+		return
+	case <-entryDone:
+		return
+	default:
+	}
+	timer := time.NewTimer(rpcCancelEnqueueTimeout)
+	defer timer.Stop()
+	select {
+	case <-p.done:
+		return
+	case <-entryDone:
+		return
+	case p.highTx <- frame:
+		return
+	case <-timer.C:
+		p.shutdown("rpc cancel queue saturated")
 	}
 }
 
@@ -1697,7 +1762,9 @@ func (p *controlV2Peer) recordRPCStateLocked(requestID string, state RPCTerminal
 func (p *controlV2Peer) shutdown(reason string) {
 	p.closeOnce.Do(func() {
 		close(p.done)
-		_ = p.conn.Close()
+		if p.conn != nil {
+			_ = p.conn.Close()
+		}
 		p.pendingMu.Lock()
 		for id, entry := range p.rpcCalls {
 			terminal := RPCStateFailed
@@ -1712,11 +1779,13 @@ func (p *controlV2Peer) shutdown(reason string) {
 		p.pendingPings = map[string]chan struct{}{}
 		p.pendingMu.Unlock()
 		info := p.Info()
-		p.hub.mu.Lock()
-		if p.hub.peers[p.nodeID] == p {
-			delete(p.hub.peers, p.nodeID)
-			p.hub.events.emit(HubEvent{Type: HubEventPeerDisconnected, NodeID: p.nodeID, Peer: &info, Reason: reason})
+		if p.hub != nil {
+			p.hub.mu.Lock()
+			if p.hub.peers[p.nodeID] == p {
+				delete(p.hub.peers, p.nodeID)
+				p.hub.events.emit(HubEvent{Type: HubEventPeerDisconnected, NodeID: p.nodeID, Peer: &info, Reason: reason})
+			}
+			p.hub.mu.Unlock()
 		}
-		p.hub.mu.Unlock()
 	})
 }

@@ -55,6 +55,21 @@ func TestRedactSensitiveText(t *testing.T) {
 			`https://alice:p@ss@word@127.0.0.1:8080/v1?email=a@b.com github_pat_11ABCDEF0_xyz12345 MY_sk-12345678 MY_hf_12345678 hf_12345678_extra ghp_12345678_extra foo_github_pat_12345678_90abcdef hf_mirror_mode`,
 			`https://***@127.0.0.1:8080/v1?email=a@b.com *** MY_*** MY_*** *** *** foo_*** hf_mirror_mode`,
 		},
+		{
+			"quoted_auth_schemes",
+			`Authorization: Bearer "supersecret_bearer_99"; Authorization: Token 'supersecret_tok_99'; Authorization: ApiKey "supersecret_apikey_99"; Proxy-Authorization: Basic "dXNlcjpwYXNz"`,
+			`Authorization: Bearer ***; Authorization: Token ***; Authorization: ApiKey ***; Proxy-Authorization: Basic ***`,
+		},
+		{
+			"json_escaped_flag_and_headers",
+			`{"cmd":"--api-key=\"supersecret_flag_99\"","a":"Authorization: Bearer \"supersecret_jsonbearer_99\"","b":"X-API-Key: \"supersecret_jsonxapi_99\"","c":"Authorization: \"supersecret_jsonraw_99\""}`,
+			`{"cmd":"--api-key=***","a":"Authorization: Bearer ***","b":"X-API-Key: ***","c":"Authorization: ***"}`,
+		},
+		{
+			"json_object_and_dict_secret_headers",
+			`{"X-API-Key": "supersecret_objxapi_99", "Authorization": "Token supersecret_objtok_99", "Proxy-Authorization": "Bearer supersecret_proxy_99"} {'apikey': 'supersecret_dict_99'} {"nested":"{\"X-API-Key\": \"supersecret_nested_99\"}"}`,
+			`{"X-API-Key": "***", "Authorization": "***", "Proxy-Authorization": "***"} {'apikey': '***'} {"nested":"{\"X-API-Key\": \"***\"}"}`,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

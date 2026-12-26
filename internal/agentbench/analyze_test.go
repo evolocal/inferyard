@@ -299,3 +299,31 @@ func writeSealedFixture(
 		t.Fatal(err)
 	}
 }
+
+func TestComputeColdPrefillRequiresHTTP200(t *testing.T) {
+	ttft := 200.0
+	promptTok := int64(2000)
+	for _, status := range []int{0, 400, 500, 503} {
+		turns := []proxy.TurnRecord{{
+			TurnIndex:    1,
+			HTTPStatus:   status,
+			TTFTMS:       &ttft,
+			PromptTokens: &promptTok,
+		}}
+		tps, ttftS, src := computeColdPrefill(turns)
+		if tps != nil || ttftS != nil || src != nil {
+			t.Fatalf("HTTP %d Turn 1: got tps=%v ttft=%v src=%v, want all nil", status, tps, ttftS, src)
+		}
+	}
+
+	okTurns := []proxy.TurnRecord{{
+		TurnIndex:    1,
+		HTTPStatus:   200,
+		TTFTMS:       &ttft,
+		PromptTokens: &promptTok,
+	}}
+	tps, ttftS, src := computeColdPrefill(okTurns)
+	if tps == nil || *tps != 10000.0 || ttftS == nil || *ttftS != 0.2 || src == nil || *src != PrefillSourceClientTTFT {
+		t.Fatalf("HTTP 200 Turn 1: got tps=%v ttft=%v src=%v", tps, ttftS, src)
+	}
+}

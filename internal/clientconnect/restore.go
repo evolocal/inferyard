@@ -225,25 +225,29 @@ func restoreTOMLSection(existing []byte, section string) ([]byte, bool, bool, er
 	}
 
 	lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
-	start := -1
-	for i, line := range lines {
-		if isTOMLSectionHeader(line, wantPath) {
-			start = i
-			break
+	spans := splitTOMLSections(lines)
+	var groups [][]string
+	var cur []string
+	removed := false
+	for _, sp := range spans {
+		if sp.isHdr && isTOMLOwnedSectionPath(sp.path, wantPath) {
+			removed = true
+			if len(cur) > 0 {
+				groups = append(groups, cur)
+				cur = nil
+			}
+			continue
 		}
+		cur = append(cur, lines[sp.start:sp.end]...)
 	}
-	if start < 0 {
+	if len(cur) > 0 {
+		groups = append(groups, cur)
+	}
+	if !removed {
 		return nil, false, false, nil
 	}
-	end := len(lines)
-	for i := start + 1; i < len(lines); i++ {
-		if isTOMLHeaderLine(lines[i]) {
-			end = i
-			break
-		}
-	}
 
-	joined := joinRemovedBlockLines(lines[:start], lines[end:])
+	joined := joinRemovedBlockGroups(groups)
 	if joined == "" {
 		return nil, true, true, nil
 	}
@@ -252,6 +256,28 @@ func restoreTOMLSection(existing []byte, section string) ([]byte, bool, bool, er
 		return nil, false, false, fmt.Errorf("clientconnect: restored TOML config is invalid: %w", err)
 	}
 	return []byte(joined), true, false, nil
+}
+
+func joinRemovedBlockGroups(groups [][]string) string {
+	var out []string
+	for _, grp := range groups {
+		trimmed := trimOuterBlankLines(append([]string(nil), grp...))
+		if len(trimmed) == 0 {
+			continue
+		}
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(out, trimmed...)
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	text := strings.Join(out, "\n")
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	return text + "\n"
 }
 
 func restoreYAMLDelimitedBlock(existing []byte, providerID string) ([]byte, bool, bool, error) {

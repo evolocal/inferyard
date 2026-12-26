@@ -1,6 +1,7 @@
 package clientconnect
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -45,12 +46,6 @@ type gatewayHealthPayload struct {
 	RouteCount    int           `json:"route_count"`
 }
 
-type openAIModelsPayload struct {
-	Data []struct {
-		ID string `json:"id"`
-	} `json:"data"`
-}
-
 func newLoopbackHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
@@ -90,12 +85,11 @@ func probeLocalGatewayWithOptions(ctx context.Context, explicitURL string, opts 
 		}
 		health, healthErr := fetchGatewayHealth(ctx, client, origin+"/health", gatewayExplicitProbeTimout)
 		models, modelsErr := fetchGatewayModels(ctx, client, baseURL+"/models", gatewayExplicitProbeTimout)
-		healthOK := healthErr == nil && (strings.EqualFold(strings.TrimSpace(health.Status), "ok") || health.Running)
-		if !healthOK && modelsErr != nil {
+		if modelsErr != nil {
 			return GatewayInfo{}, fmt.Errorf("clientconnect: gateway at %s is unreachable: %w", baseURL, modelsErr)
 		}
 		var hp *gatewayHealthPayload
-		if healthErr == nil {
+		if healthErr == nil && (strings.EqualFold(strings.TrimSpace(health.Status), "ok") || health.Running) {
 			hp = &health
 		}
 		return buildProbedGatewayInfo(baseURL, hp, models), nil
@@ -119,6 +113,7 @@ func probeLocalGatewayWithOptions(ctx context.Context, explicitURL string, opts 
 		client = newLoopbackHTTPClient(gatewayScanPortTimeout)
 	}
 
+	var lastModelsErr error
 	for port := startPort; port <= endPort; port++ {
 		if err := ctx.Err(); err != nil {
 			return GatewayInfo{}, err
@@ -132,8 +127,15 @@ func probeLocalGatewayWithOptions(ctx context.Context, explicitURL string, opts 
 			continue
 		}
 		baseURL := strings.TrimRight(strings.TrimSpace(health.BaseURL), "/")
-		models, _ := fetchGatewayModels(ctx, client, baseURL+"/models", gatewayScanPortTimeout)
+		models, err := fetchGatewayModels(ctx, client, baseURL+"/models", gatewayScanPortTimeout)
+		if err != nil {
+			lastModelsErr = fmt.Errorf("clientconnect: gateway at %s failed /models probe: %w", baseURL, err)
+			continue
+		}
 		return buildProbedGatewayInfo(baseURL, &health, models), nil
+	}
+	if lastModelsErr != nil {
+		return GatewayInfo{}, lastModelsErr
 	}
 
 	return GatewayInfo{}, fmt.Errorf("clientconnect: no running InferYard local gateway found on %s:%d-%d", host, startPort, endPort)
@@ -216,12 +218,28 @@ func fetchGatewayModels(ctx context.Context, client *http.Client, endpoint strin
 	if err != nil {
 		return nil, err
 	}
-	var payload openAIModelsPayload
-	if err := json.Unmarshal(body, &payload); err != nil {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(payload.Data))
-	for _, item := range payload.Data {
+	if top == nil {
+		return nil, fmt.Errorf("GET %s returned non-object JSON payload", endpoint)
+	}
+	rawData, hasData := top["data"]
+	if !hasData {
+		return nil, fmt.Errorf("GET %s response missing data array", endpoint)
+	}
+	if trimmedData := bytes.TrimSpace(rawData); len(trimmedData) == 0 || trimmedData[0] != '[' {
+		return nil, fmt.Errorf("GET %s response data field is not a JSON array", endpoint)
+	}
+	var items []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rawData, &items); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
 		if id := strings.TrimSpace(item.ID); id != "" {
 			ids = append(ids, id)
 		}

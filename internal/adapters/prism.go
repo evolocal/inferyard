@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -334,6 +335,40 @@ func (a *PrismAdapter) CountTemplate(ctx context.Context, cfg map[string]any, pr
 	}, nil
 }
 
+func asBudgetInt64(v any) (int64, bool) {
+	if n, ok := asStrictInt64(v); ok {
+		return n, n >= 0
+	}
+	switch f := v.(type) {
+	case float64:
+		if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || math.Trunc(f) != f || f >= float64(1<<63) {
+			return 0, false
+		}
+		return int64(f), true
+	case float32:
+		d := float64(f)
+		if math.IsNaN(d) || math.IsInf(d, 0) || d < 0 || math.Trunc(d) != d || d >= float64(1<<63) {
+			return 0, false
+		}
+		return int64(d), true
+	default:
+		return 0, false
+	}
+}
+
+func verifyContextTokenBudget(inRaw, maxRaw, ctxRaw any) error {
+	inTok, inOK := asBudgetInt64(inRaw)
+	maxTok, maxOK := asBudgetInt64(maxRaw)
+	ctxSize, ctxOK := asBudgetInt64(ctxRaw)
+	if !inOK || !maxOK || !ctxOK || ctxSize <= 0 {
+		return &evidence.PreflightError{Code: "context_budget_invalid"}
+	}
+	if inTok > ctxSize || maxTok > ctxSize-inTok {
+		return &evidence.PreflightError{Code: "context_budget_exceeded"}
+	}
+	return nil
+}
+
 func (a *PrismAdapter) TokenBudget(ctx context.Context, cfg map[string]any, prompt string) (map[string]any, error) {
 	record, err := a.CountTemplate(ctx, cfg, prompt)
 	if err != nil {
@@ -341,11 +376,8 @@ func (a *PrismAdapter) TokenBudget(ctx context.Context, cfg map[string]any, prom
 	}
 	gen, _ := asMap(cfg["generation"])
 	cond, _ := asMap(cfg["conditions"])
-	inTok, _ := asStrictInt64(record["input_tokens"])
-	maxTok, _ := asStrictInt64(gen["max_tokens"])
-	ctxSize, _ := asStrictInt64(cond["context_size"])
-	if inTok+maxTok > ctxSize {
-		return nil, &evidence.PreflightError{Code: "context_budget_exceeded"}
+	if err := verifyContextTokenBudget(record["input_tokens"], gen["max_tokens"], cond["context_size"]); err != nil {
+		return nil, err
 	}
 	return record, nil
 }

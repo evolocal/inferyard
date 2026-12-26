@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"inferyard/internal/analysis"
@@ -378,6 +379,7 @@ func buildStudioRun(td *analysis.TrialData) StudioRun {
 	if v, ok := strictInt(conds["context_size"]); ok && v >= 1 {
 		ctxSize = &v
 	}
+	compRate, _ := studioCountsFromMap(asMap(td.Summary["completion_rate"]))
 	return StudioRun{
 		Source: StudioSource{RunID: asString(td.SourceRef["run_id"]), Path: asString(td.SourceRef["path"])},
 		Model:  asString(asMap(td.Config["model"])["display_name"]), Threads: nonNegInt64Ptr(conds["threads"]),
@@ -394,7 +396,7 @@ func buildStudioRun(td *analysis.TrialData) StudioRun {
 				LogicalCPUs: nonNegInt64Ptr(asMap(env)["logical_cpus"]), MemoryTotalBytes: nonNegInt64Ptr(asMap(env)["memory_total_bytes"]),
 			},
 		},
-		Summary:    StudioSummary{CompletionRate: studioCountsFromMap(asMap(td.Summary["completion_rate"])), StopReason: asString(td.Summary["stop_reason"])},
+		Summary:    StudioSummary{CompletionRate: compRate, StopReason: asString(td.Summary["stop_reason"])},
 		Dashboard:  buildStudioDashboard(td.Summary, td.Requests, td.Samples),
 		Requests:   reqs,
 		SVGOutputs: svgs,
@@ -422,8 +424,13 @@ func modelTitle(model map[string]any) *string {
 	return nonEmptyStrPtr(strings.ReplaceAll(s, "-", " "))
 }
 
-func studioCountsFromMap(m map[string]any) StudioCounts {
-	return StudioCounts{Numerator: reqInt64Ptr(m["numerator"]), Denominator: reqInt64Ptr(m["denominator"]), Excluded: reqInt64Ptr(m["excluded"])}
+func studioCountsFromMap(m map[string]any) (StudioCounts, bool) {
+	c := StudioCounts{
+		Numerator:   reqInt64Ptr(m["numerator"]),
+		Denominator: reqInt64Ptr(m["denominator"]),
+		Excluded:    reqInt64Ptr(m["excluded"]),
+	}
+	return c, c.Numerator != nil && c.Denominator != nil && c.Excluded != nil
 }
 
 type memorySummary struct {
@@ -494,17 +501,40 @@ func buildStudioDashboard(summary map[string]any, requests, samples []map[string
 	avail, availReason := mv.singleSource("system_mem_available")
 	gpu, gpuReason := mv.singleSource("service_gpu_memory")
 
-	qualities, cats, allComplete := asMap(asMap(summary["quality"])["Q01"]), make([]StudioCategory, 0, len(studioCategories)), true
-	var numSum, denSum, exclSum int64
+	qualities := asMap(asMap(summary["quality"])["Q01"])
+	catIDs := make([]string, 0, len(qualities))
+	seenCat := make(map[string]bool, len(studioCategories))
 	for _, cat := range studioCategories {
-		values := asMap(qualities[cat[0]])
-		if values == nil {
-			continue
+		seenCat[cat[0]] = true
+		if asMap(qualities[cat[0]]) != nil {
+			catIDs = append(catIDs, cat[0])
 		}
+	}
+	var extraCatIDs []string
+	for id := range qualities {
+		if !seenCat[id] && asMap(qualities[id]) != nil {
+			extraCatIDs = append(extraCatIDs, id)
+		}
+	}
+	sort.Strings(extraCatIDs)
+	catIDs = append(catIDs, extraCatIDs...)
+
+	cats, allComplete := make([]StudioCategory, 0, len(catIDs)), true
+	var numSum, denSum, exclSum int64
+	for _, id := range catIDs {
+		values := asMap(qualities[id])
 		rate := asMap(values["rate"])
-		c := studioCountsFromMap(rate)
-		numSum, denSum, exclSum = numSum+*c.Numerator, denSum+*c.Denominator, exclSum+*c.Excluded
-		cats, allComplete = append(cats, StudioCategory{ID: cat[0], Label: cat[1], Rate: c}), allComplete && rate["value"] != nil
+		c, countsOK := studioCountsFromMap(rate)
+		if countsOK {
+			numSum += *c.Numerator
+			denSum += *c.Denominator
+			exclSum += *c.Excluded
+		} else {
+			allComplete = false
+		}
+		_, rateValOK := strictFiniteFloat(rate["value"])
+		cats = append(cats, StudioCategory{ID: id, Label: studioCategoryLabel(id), Rate: c})
+		allComplete = allComplete && rateValOK
 	}
 	complete := len(cats) > 0 && allComplete
 	var qualReason *string

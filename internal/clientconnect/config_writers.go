@@ -194,21 +194,15 @@ func applyTOMLSection(existing []byte, section, renderedBody string) ([]byte, er
 			return nil, fmt.Errorf("clientconnect: existing TOML config is invalid: %w", err)
 		}
 		lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
-		start := -1
-		for i, line := range lines {
-			if isTOMLSectionHeader(line, wantPath) {
-				start = i
+		spans := splitTOMLSections(lines)
+		start, end := -1, -1
+		for _, sp := range spans {
+			if sp.isHdr && !sp.isArray && slices.Equal(sp.path, wantPath) {
+				start, end = sp.start, sp.end
 				break
 			}
 		}
 		if start >= 0 {
-			end := len(lines)
-			for i := start + 1; i < len(lines); i++ {
-				if isTOMLHeaderLine(lines[i]) {
-					end = i
-					break
-				}
-			}
 			// Preserve trailing blank separator before the following section.
 			trailingBlank := end < len(lines)
 			out = append(out, lines[:start]...)
@@ -328,22 +322,113 @@ func parseTOMLTablePath(raw string) ([]string, bool) {
 	}
 }
 
-func parseTOMLTableHeader(line string) ([]string, bool) {
-	trimmed := stripTOMLComment(line)
-	if !strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "[[") || !strings.HasSuffix(trimmed, "]") {
-		return nil, false
-	}
-	return parseTOMLTablePath(trimmed[1 : len(trimmed)-1])
-}
-
-func isTOMLHeaderLine(line string) bool {
+func parseTOMLAnyHeader(line string) ([]string, bool, bool) {
 	trimmed := stripTOMLComment(line)
 	if strings.HasPrefix(trimmed, "[[") && strings.HasSuffix(trimmed, "]]") {
-		_, ok := parseTOMLTablePath(trimmed[2 : len(trimmed)-2])
-		return ok
+		p, ok := parseTOMLTablePath(trimmed[2 : len(trimmed)-2])
+		return p, true, ok
 	}
-	_, ok := parseTOMLTableHeader(trimmed)
-	return ok
+	if strings.HasPrefix(trimmed, "[") && !strings.HasPrefix(trimmed, "[[") && strings.HasSuffix(trimmed, "]") {
+		p, ok := parseTOMLTablePath(trimmed[1 : len(trimmed)-1])
+		return p, false, ok
+	}
+	return nil, false, false
+}
+
+func isTOMLOwnedSectionPath(path, wantPath []string) bool {
+	return len(path) >= len(wantPath) && slices.Equal(path[:len(wantPath)], wantPath)
+}
+
+type tomlSectionSpan struct {
+	start   int
+	end     int
+	path    []string
+	isHdr   bool
+	isArray bool
+}
+
+// advanceTOMLMultilineState tracks TOML multiline string delimiters (""" and ''')
+// across lines so header-like text inside string literals is never parsed as a table.
+func advanceTOMLMultilineState(line string, mlQuote byte) byte {
+	for i := 0; i < len(line); {
+		if mlQuote != 0 {
+			if mlQuote == '"' && line[i] == '\\' {
+				i += 2
+				continue
+			}
+			if line[i] == mlQuote && i+2 < len(line) && line[i+1] == mlQuote && line[i+2] == mlQuote {
+				run := 3
+				for run < 5 && i+run < len(line) && line[i+run] == mlQuote {
+					run++
+				}
+				i += run
+				mlQuote = 0
+				continue
+			}
+			i++
+			continue
+		}
+		switch line[i] {
+		case '#':
+			return 0
+		case '"':
+			if i+2 < len(line) && line[i+1] == '"' && line[i+2] == '"' {
+				mlQuote = '"'
+				i += 3
+				continue
+			}
+			i++
+			for i < len(line) {
+				if line[i] == '\\' {
+					i += 2
+					continue
+				}
+				if line[i] == '"' {
+					i++
+					break
+				}
+				i++
+			}
+		case '\'':
+			if i+2 < len(line) && line[i+1] == '\'' && line[i+2] == '\'' {
+				mlQuote = '\''
+				i += 3
+				continue
+			}
+			i++
+			for i < len(line) {
+				if line[i] == '\'' {
+					i++
+					break
+				}
+				i++
+			}
+		default:
+			i++
+		}
+	}
+	return mlQuote
+}
+
+func splitTOMLSections(lines []string) []tomlSectionSpan {
+	spans := []tomlSectionSpan{{start: 0}}
+	var mlQuote byte
+	for i, line := range lines {
+		if mlQuote == 0 {
+			if path, isArr, ok := parseTOMLAnyHeader(line); ok {
+				spans[len(spans)-1].end = i
+				spans = append(spans, tomlSectionSpan{start: i, path: path, isHdr: true, isArray: isArr})
+			}
+		}
+		mlQuote = advanceTOMLMultilineState(line, mlQuote)
+	}
+	spans[len(spans)-1].end = len(lines)
+	return spans
+}
+
+func parseTOMLTableHeader(line string) ([]string, bool) {
+	path, isArr, ok := parseTOMLAnyHeader(line)
+	return path, ok && !isArr
 }
 
 func isTOMLSectionHeader(line string, wantPath []string) bool {

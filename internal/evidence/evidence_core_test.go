@@ -643,3 +643,91 @@ func TestPreparedRequestsErrorRecordedInCheckInputErrors(t *testing.T) {
 		t.Fatalf("sticky error re-read disk: before=%d after=%d", readsBefore, got)
 	}
 }
+
+func TestVerifyManifestRejectsEmptyIncompleteAndMixedAndPresentationSealDuplicates(t *testing.T) {
+	// 1. Empty files:{} manifest with corrupt unsealed events.jsonl must be rejected.
+	emptyDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(emptyDir, "events.jsonl"), []byte("CORRUPT GARBAGE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emptyManifest := `{"schema_version":3,"evidence_layout_version":2,"run_id":"run-empty","sealed":true,"files":{}}`
+	if err := os.WriteFile(filepath.Join(emptyDir, "manifest.json"), []byte(emptyManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if lims, err := VerifyManifest(emptyDir); !IsEvidenceCode(err, "invalid_manifest") {
+		t.Fatalf("VerifyManifest(empty files) = (%v, %v), want invalid_manifest", lims, err)
+	}
+
+	// 2. Partial manifest missing required layout-v2 BaseFiles must be rejected.
+	partialDir := t.TempDir()
+	inputsBytes := []byte(`{"schema_version":3}` + "\n")
+	if err := os.WriteFile(filepath.Join(partialDir, "inputs.json"), inputsBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(partialDir, "events.jsonl"), []byte("CORRUPT UNSEALED\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	partialManifest, err := canonicaljson.MarshalCompact(map[string]any{
+		"schema_version": 3, "evidence_layout_version": 2, "run_id": "run-partial", "sealed": true,
+		"files": map[string]any{
+			"inputs.json": map[string]any{"sha256": SHA256Bytes(inputsBytes), "bytes": int64(len(inputsBytes)), "derived": false},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(partialDir, "manifest.json"), partialManifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if lims, err := VerifyManifest(partialDir); !IsEvidenceCode(err, "incomplete_layout_manifest") {
+		t.Fatalf("VerifyManifest(incomplete files) = (%v, %v), want incomplete_layout_manifest", lims, err)
+	}
+
+	// 3. Valid sealed run with a rogue unsealed events.jsonl beside events.jsonl.gz must be rejected.
+	mixedDir := generateV2Run(t, t.TempDir(), "verify-mixed", false)
+	if err := os.WriteFile(filepath.Join(mixedDir, "events.jsonl"), []byte("ROGUE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if lims, err := VerifyManifest(mixedDir); !IsEvidenceCode(err, "mixed_evidence_layout") {
+		t.Fatalf("VerifyManifest(mixed plain+gz) = (%v, %v), want mixed_evidence_layout", lims, err)
+	}
+
+	// 4. CheckPresentationSeal rejects duplicate names and ensures every saved file is verified.
+	sealDir := t.TempDir()
+	aPath := filepath.Join(sealDir, "a.html")
+	bPath := filepath.Join(sealDir, "b.html")
+	if err := os.WriteFile(aPath, []byte("original-a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bPath, []byte("original-b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sealBytes, err := canonicaljson.MarshalCompact(map[string]any{
+		"definition": presentationSealDef,
+		"files": map[string]any{
+			"a.html": SHA256Bytes([]byte("original-a")),
+			"b.html": SHA256Bytes([]byte("original-b")),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sealDir, presentationSealFile), sealBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPresentationSeal(sealDir, []string{"a.html", "b.html"}); err != nil {
+		t.Fatalf("CheckPresentationSeal(intact): %v", err)
+	}
+	if err := os.WriteFile(bPath, []byte("TAMPERED-B"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPresentationSeal(sealDir, []string{"a.html", "b.html"}); !IsEvidenceCode(err, "presentation_bytes_changed") {
+		t.Fatalf("CheckPresentationSeal(normal tampered) = %v, want presentation_bytes_changed", err)
+	}
+	if err := CheckPresentationSeal(sealDir, []string{"a.html", "a.html"}); !IsEvidenceCode(err, "presentation_seal_invalid") {
+		t.Fatalf("CheckPresentationSeal(duplicate names) = %v, want presentation_seal_invalid", err)
+	}
+	if err := CheckPresentationSeal(sealDir, []string{"a.html"}); !IsEvidenceCode(err, "presentation_seal_invalid") {
+		t.Fatalf("CheckPresentationSeal(subset names) = %v, want presentation_seal_invalid", err)
+	}
+}

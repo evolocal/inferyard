@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -110,11 +112,17 @@ func acquireLockHandle(path string) (*osLockHandle, error) {
 		_ = windows.CloseHandle(h)
 		return nil, newError(ErrCodeUnsafeHostLock, "host lock file failed safety checks", nil)
 	}
-	if err := lockRangeZeroWin(h); err != nil {
+	savedID := identityFromWinInfo(info)
+	gate := hostLockGates.acquire(savedID)
+	gate.mu.Lock()
+	err = lockRangeZeroWin(h)
+	gate.mu.Unlock()
+	hostLockGates.release(savedID, gate)
+	if err != nil {
 		_ = windows.CloseHandle(h)
 		return nil, err
 	}
-	lh := &osLockHandle{path: path, handle: h, savedID: identityFromWinInfo(info), rootID: rootID}
+	lh := &osLockHandle{path: path, handle: h, savedID: savedID, rootID: rootID}
 	if err := lh.checkIdentity(); err != nil {
 		_ = lh.release()
 		return nil, err
@@ -122,9 +130,9 @@ func acquireLockHandle(path string) (*osLockHandle, error) {
 	return lh, nil
 }
 
-func lockRangeZeroWin(h windows.Handle) error {
+func lockRangeZeroWithFlagsWin(h windows.Handle, flags uint32) error {
 	var ov windows.Overlapped
-	err := windows.LockFileEx(h, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)
+	err := windows.LockFileEx(h, flags, 0, 1, 0, &ov)
 	if err == nil {
 		return nil
 	}
@@ -132,6 +140,39 @@ func lockRangeZeroWin(h windows.Handle) error {
 		return newError(ErrCodeLockHeld, "host lock is held by another process", err)
 	}
 	return newError(ErrCodeLockUnavailable, "LockFileEx failed", err)
+}
+
+func lockRangeZeroSharedWin(h windows.Handle) error {
+	return lockRangeZeroWithFlagsWin(h, windows.LOCKFILE_FAIL_IMMEDIATELY)
+}
+
+func lockRangeZeroWin(h windows.Handle) error {
+	deadline := time.Now().Add(transientProbeRetryWindow)
+	backoff := 50 * time.Microsecond
+	for attempt := 0; ; attempt++ {
+		err := lockRangeZeroWithFlagsWin(h, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY)
+		if err == nil || !IsCode(err, ErrCodeLockHeld) {
+			return err
+		}
+		// If a shared lock also contends, a real exclusive holder is active: fail fast.
+		if shErr := lockRangeZeroSharedWin(h); shErr != nil {
+			if IsCode(shErr, ErrCodeLockHeld) {
+				return err
+			}
+			return shErr
+		}
+		var ov windows.Overlapped
+		_ = windows.UnlockFileEx(h, 0, 1, 0, &ov)
+		if !time.Now().Before(deadline) {
+			return err
+		}
+		if attempt == 0 {
+			runtime.Gosched()
+			continue
+		}
+		time.Sleep(backoff)
+		backoff = min(backoff*2, transientProbeMaxBackoff)
+	}
 }
 
 func (h *osLockHandle) checkIdentity() error {
@@ -171,7 +212,7 @@ func (h *osLockHandle) release() error {
 }
 
 func probeLockFile(path string) (bool, error) {
-	h, info, err := openNoFollowWin(path, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.OPEN_EXISTING)
+	h, info, err := openNoFollowWin(path, windows.GENERIC_READ, windows.OPEN_EXISTING)
 	if err != nil {
 		if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
 			return false, nil
@@ -188,7 +229,14 @@ func probeLockFile(path string) (bool, error) {
 	if !isSafeWinInfo(h, info) {
 		return false, newError(ErrCodeUnsafeHostLock, "host lock file failed safety checks", nil)
 	}
-	if err := lockRangeZeroWin(h); err != nil {
+	id := identityFromWinInfo(info)
+	gate := hostLockGates.acquire(id)
+	gate.mu.RLock()
+	defer func() {
+		gate.mu.RUnlock()
+		hostLockGates.release(id, gate)
+	}()
+	if err := lockRangeZeroSharedWin(h); err != nil {
 		if IsCode(err, ErrCodeLockHeld) {
 			return true, nil
 		}

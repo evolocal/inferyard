@@ -463,3 +463,59 @@ func TestRunChatFallbackCalibrationDoesNotPolluteTurns(t *testing.T) {
 		t.Fatalf("expected 2 lines in turns.jsonl, got %d:\n%s", len(lines), string(rawTurns))
 	}
 }
+
+func TestVerifierStripsInlineCommentsDocstringsAndStrings(t *testing.T) {
+	writeSrc := func(t *testing.T, rel, content string) string {
+		t.Helper()
+		ws := t.TempDir()
+		p := filepath.Join(ws, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return ws
+	}
+
+	// Broken quota_guard must NOT false-pass via inline comment, docstring, string literal, or f-string literal.
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{"inline_comment", "def is_within_budget(used, limit):\n    return False  # TODO: should be used <= limit\n"},
+		{"docstring_and_parens", "def is_within_budget(used, limit):\n    \"\"\"Check used <= limit\"\"\"\n    return (used > limit)\n"},
+		{"single_quote_string", "def is_within_budget(used, limit):\n    msg = 'used <= limit'\n    return False\n"},
+		{"fstring_literal_text", "def is_within_budget(used, limit):\n    msg = f\"used <= limit: {used}\"\n    return False\n"},
+	} {
+		t.Run("quota_false_pass_"+tc.name, func(t *testing.T) {
+			ws := writeSrc(t, "src/quota_guard.py", tc.src)
+			if res := checkBug03QuotaGuard(ws); res.Passed {
+				t.Fatalf("expected checkBug03QuotaGuard to fail, got %+v", res)
+			}
+		})
+	}
+
+	// Valid cache_router with inline comment or docstring mentioning time.time() or '#' inside f-string must NOT false-fail.
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{"inline_comment", "def build_cache_key(tenant_id, prefix_version, route_key):\n    return f\"{tenant_id}:{prefix_version}:{route_key}\"  # removed time.time()\n"},
+		{"docstring_mentions_time", "def build_cache_key(tenant_id, prefix_version, route_key):\n    \"\"\"No longer uses time.time() or request_timestamp.\"\"\"\n    return f\"{tenant_id}:{prefix_version}:{route_key}\"\n"},
+		{"hash_in_fstring", "def build_cache_key(tenant_id, prefix_version, route_key):\n    return f\"{tenant_id}#{prefix_version}#{route_key}\"\n"},
+	} {
+		t.Run("cache_valid_"+tc.name, func(t *testing.T) {
+			ws := writeSrc(t, "src/cache_router.py", tc.src)
+			if res := checkBug02CacheRouter(ws); !res.Passed {
+				t.Fatalf("expected checkBug02CacheRouter to pass, got %+v", res)
+			}
+		})
+	}
+
+	// Volatile timestamp inside an f-string expression must still fail.
+	wsVolatile := writeSrc(t, "src/cache_router.py", "def build_cache_key(tenant_id, prefix_version, route_key):\n    return f\"{tenant_id}:{prefix_version}:{route_key}:{time.time()}\"\n")
+	if res := checkBug02CacheRouter(wsVolatile); res.Passed {
+		t.Fatalf("expected volatile f-string expression to fail, got %+v", res)
+	}
+}

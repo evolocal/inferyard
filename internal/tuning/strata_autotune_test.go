@@ -289,3 +289,43 @@ func TestStrataTuneUpstreamFailureCancelAndUnsupportedOutcomes(t *testing.T) {
 		})
 	}
 }
+
+func TestStrataDecodeSkipsLeadingLogJSONAndFailsClosedOnNonResult(t *testing.T) {
+	// Leading non-result log JSON object must not shadow a subsequent failure JSON object.
+	stdout := []byte("{\"event\":\"loading\",\"model\":\"qwen\"}\n{\"outcome\":\"failed\",\"code\":\"oom\",\"message\":\"out of memory\"}\n")
+	doc, err := decodeFirstJSONObject(stdout)
+	if err != nil {
+		t.Fatalf("decodeFirstJSONObject: %v", err)
+	}
+	res, err := parseStrataTuneResultObj(doc, StrataTuneOptions{Mode: "quick", Use: "chat", Goal: "speed"}, 0)
+	if err == nil || res.Outcome != "failed" || res.ErrorCode != "oom" {
+		t.Fatalf("expected failed/oom with error, got res=%+v err=%v", res, err)
+	}
+
+	// Trailing log JSON object after a valid tune result must not shadow the result.
+	withTrailing := []byte("{\"event\":\"loading\"}\n{\"ok\":true,\"result\":{\"outcome\":\"tuned\",\"gain_pct\":12.5,\"settings\":{\"args\":{\"--kv-grow\":true}}}}\n{\"event\":\"shutdown\"}\n")
+	docTrail, err := decodeFirstJSONObject(withTrailing)
+	if err != nil {
+		t.Fatalf("decodeFirstJSONObject(withTrailing): %v", err)
+	}
+	if okVal, _ := docTrail["ok"].(bool); !okVal {
+		t.Fatalf("expected ok=true envelope, got %#v", docTrail)
+	}
+
+	// Unrecognized non-result JSON object must fail closed instead of returning no_gain.
+	nonRes, err := parseStrataTuneResultObj(map[string]any{"event": "loading", "model": "qwen"}, StrataTuneOptions{Mode: "quick"}, 0)
+	if err == nil || nonRes.Outcome != "failed" {
+		t.Fatalf("expected fail-closed error for non-result object, got res=%+v err=%v", nonRes, err)
+	}
+
+	// End-to-end RunStrataTune with leading JSON log object before failure envelope.
+	inst, cfg := makeFakeStrataEnv(t, `
+printf '{"event":"loading","model":"qwen"}\n'
+printf '{"ok":true,"result":{"outcome":"failed","code":"oom","message":"out of memory"}}\n'
+exit 0
+`)
+	runRes, runErr := RunStrataTune(context.Background(), inst, cfg, StrataTuneOptions{Mode: "quick"}, nil)
+	if runErr == nil || runRes.Outcome != "failed" || runRes.ErrorCode != "oom" {
+		t.Fatalf("RunStrataTune with leading log JSON: got res=%+v err=%v, want failed/oom", runRes, runErr)
+	}
+}

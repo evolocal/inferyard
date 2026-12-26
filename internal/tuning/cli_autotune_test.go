@@ -1101,3 +1101,55 @@ func TestParseSSEProbeStreamRejectsTruncatedAndErrorStreams(t *testing.T) {
 		t.Fatalf("broken SSE candidate must not win: outcome=%q overlay=%+v", res.Outcome, res.Overlay)
 	}
 }
+
+func TestRunCLITuneThoroughBudgetExpiryDoesNotClaimConfirmed(t *testing.T) {
+	const GiB = int64(1024 * 1024 * 1024)
+	probeCalls := 0
+	abbaCalled := false
+	req := CLITuneRequest{
+		Family:    "llama.cpp",
+		ModelPath: "/tmp/dummy-7b-q4_k_m.gguf",
+		FactsOverride: &LlamaModelFacts{
+			ModelPath:     "/tmp/dummy-7b-q4_k_m.gguf",
+			ModelName:     "Llama-3-8B",
+			Backend:       "metal",
+			System:        "Darwin",
+			NumCPU:        8,
+			TotalRAMBytes: 32 * GiB,
+		},
+		Options: AutoTuneOptions{
+			Mode:    "thorough",
+			Goal:    "speed",
+			Use:     "chat",
+			Minutes: 0.0005, // 30ms budget
+		},
+		ProbeFn: func(_ context.Context, _ CLITuneRequest, armName string, _ map[string]any, _ int) (CLITuneProbeResult, error) {
+			probeCalls++
+			if strings.HasPrefix(armName, "abba_") {
+				abbaCalled = true
+			}
+			if probeCalls == 1 {
+				return CLITuneProbeResult{DecodeTokS: 50.0, DecodeSamples: []float64{50.0, 50.0}}, nil
+			}
+			time.Sleep(50 * time.Millisecond)
+			return CLITuneProbeResult{DecodeTokS: 75.0, DecodeSamples: []float64{75.0, 75.0}}, nil
+		},
+	}
+
+	res, err := RunCLITune(context.Background(), req, nil)
+	if err != nil {
+		t.Fatalf("RunCLITune returned unexpected error: %v", err)
+	}
+	if abbaCalled {
+		t.Fatal("expected ABBA to be skipped after budget expiry")
+	}
+	if res.Outcome == "tuned" || len(res.Overlay.Args) != 0 {
+		t.Fatalf("thorough mode must not emit unconfirmed tuned overlay on budget expiry: outcome=%q overlay=%+v", res.Outcome, res.Overlay)
+	}
+	if res.Outcome != "no_gain" || res.ErrorCode != "budget_exhausted_before_confirmation" || res.RawResult["budget_exhausted"] != true {
+		t.Fatalf("unexpected thorough budget-expiry result: %+v", res)
+	}
+	if res.GainPct == nil || *res.GainPct != 0 {
+		t.Fatalf("expected non-nil zero GainPct on unconfirmed no_gain, got %v", res.GainPct)
+	}
+}
