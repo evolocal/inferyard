@@ -78,10 +78,11 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 		sig.Set(*s.Selected)
 	}
 	c, t, scroll := ui.Current(), design.TokensOf(), s.scrollState()
-	minFlex, normCols, least := ui.Untrack(c.Theme).Rem(5.5), make([]ui.TableColumn, len(columns)), float32(0)
+	minFlex, normCols, least, hasFlex := ui.Untrack(c.Theme).Rem(5.5), make([]ui.TableColumn, len(columns)), float32(0), false
 	for i, col := range columns {
 		if col.Width <= 0 && !col.Fixed {
 			col.MinWidth = pageTableMinColWidth(col, minFlex)
+			hasFlex = true
 		} else if col.Sortable && col.Width > 0 && !col.Fixed {
 			col.Width = max(col.Width, pageTableMinColWidth(col, 0))
 		}
@@ -91,6 +92,31 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 			w = v
 		}
 		least += pick(w > 0, w, pageTableMinColWidth(col, minFlex))
+	}
+	if !hasFlex && len(normCols) > 0 {
+		// Prevent trailing blank elastic space when every column specifies a fixed width
+		// and all columns fit inside a wide layoutDataCanvas.
+		promoted := 0
+		for i := range normCols {
+			col := &normCols[i]
+			_, resized := s.layout.Columns.Widths[cmp.Or(col.ID, col.Title)]
+			if !col.Fixed && !resized && col.MaxWidth == 0 && col.Width > 0 && col.Align != style.End {
+				col.MinWidth = max(col.MinWidth, col.Width)
+				col.Width = 0
+				promoted++
+			}
+		}
+		if promoted == 0 {
+			for i := len(normCols) - 1; i >= 0; i-- {
+				col := &normCols[i]
+				_, resized := s.layout.Columns.Widths[cmp.Or(col.ID, col.Title)]
+				if !col.Fixed && !resized && col.MaxWidth == 0 && col.Width > 0 {
+					col.MinWidth = max(col.MinWidth, col.Width)
+					col.Width = 0
+					break
+				}
+			}
+		}
 	}
 	host := ui.Box().Style(fillMin0)
 	specFn := func() pageTableViewportSpec {
@@ -251,9 +277,18 @@ func renderPagerBar(page *int, totalPages int, statusText, prevTip, nextTip stri
 	}, wFill, style.Wrap(true), styleIf(minHeight > 0, style.MinHeight(minHeight)))
 }
 func searchQueryBox(query *string, placeholder string, width float32) ui.Element {
+	type searchBoxKey struct{ ptr *string }
+	sig := bindSignal(query, false)
 	box := studioTextBox(query, design.TextBoxOptions{Placeholder: placeholder}).Style(style.Width(width), maxFill)
+	emitIf(query != nil, func() { box.Key(searchBoxKey{query}) })
 	emitIf(placeholder != "", func() { box.Label(placeholder) })
-	return box.OnShortcut(0, ui.KeyEscape, func() { emitIf(query != nil && *query != "", func() { *query = ""; notifyActiveView() }) })
+	return box.OnShortcut(0, ui.KeyEscape, func() {
+		emitIf(query != nil && (*query != "" || sig.Peek() != ""), func() {
+			*query = ""
+			sig.Set("")
+			notifyActiveView()
+		})
+	})
 }
 func tableNoMatchEmptyState(onClear func()) {
 	emptyState(emptyStateOptions{Icon: remixicon.FileSearch, Title: tr("common.table.no_match_title"), Description: tr("common.table.no_match_desc"), Surface: emptySunken, Action: func() {
@@ -556,10 +591,14 @@ func (s *viewState) reportsTableView() {
 				sweepByRef[rep.ReportRef], hasSweeps = sid, true
 			}
 		}
-		q := strings.ToLower(strings.TrimSpace(s.reportsUI.query))
-		activeFilter, filtered := q != "" || s.reportsUI.sourceFilter != "", reports
-		if activeFilter {
-			filtered = retainSlice(reports, func(rep core.UnifiedReportSummary) bool {
+		querySig := bindSignal(&s.reportsUI.query, false)
+		filterReports := func(rawQuery string) (bool, []core.UnifiedReportSummary) {
+			q := strings.ToLower(strings.TrimSpace(rawQuery))
+			active := q != "" || s.reportsUI.sourceFilter != ""
+			if !active {
+				return false, reports
+			}
+			return true, retainSlice(reports, func(rep core.UnifiedReportSummary) bool {
 				sid := sweepByRef[rep.ReportRef]
 				if (s.reportsUI.sourceFilter == "standalone" && sid != "") || (s.reportsUI.sourceFilter == "sweep" && sid == "") {
 					return false
@@ -575,9 +614,12 @@ func (s *viewState) reportsTableView() {
 				return strings.Contains(strings.ToLower(strings.Join(parts, " ")), q)
 			})
 		}
-		clearFilters := notifyClick(func() { s.reportsUI.query, s.reportsUI.sourceFilter = "", "" })
-		collapseReveal("reports-table-toolbar-wrap", len(reports) >= 2 || hasSweeps || activeFilter, 0, func() {
-			_ = bindSignal(&s.reportsUI.query, true)
+		initialActive, _ := filterReports(querySig.Peek())
+		clearFilters := notifyClick(func() {
+			s.reportsUI.query, s.reportsUI.sourceFilter = "", ""
+			querySig.Set("")
+		})
+		collapseReveal("reports-table-toolbar-wrap", len(reports) >= 2 || hasSweeps || initialActive, 0, func() {
 			toolbar := ui.Row().Key("reports-table-toolbar").Style(fillMin0, style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
 			fullPH := tr("reports.list.search_placeholder")
 			phW := cachedMeasureTextWidth(fullPH, t.Type.Body, 0, false)
@@ -593,39 +635,49 @@ func (s *viewState) reportsTableView() {
 				})
 				ui.Box().Style(style.Grow(1))
 				totalTxt := trf("common.table.total_count", "count", len(reports))
-				summary := pick(len(filtered) != len(reports), trf("common.table.filtered_count", "filtered", len(filtered), "total", len(reports)), totalTxt)
 				countMinW := max(tabularSampleWidth(totalTxt, t.Type.Caption, 400), tabularSampleWidth(trf("common.table.filtered_count", "filtered", len(reports), "total", len(reports)), t.Type.Caption, 400))
-				boxOf(func() { captionNum(summary).Style(style.SingleLine(true)) }, style.MinWidth(countMinW), noShrink, style.Align(style.End), siblingPositionTransition()).Key("reports-toolbar-count")
-				siblingSlot("reports-toolbar-clear", func() {
-					outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Disabled(!activeFilter).OnClick(clearFilters)
+				ui.Dynamic(func() {
+					curQ := querySig.Get()
+					s.reportsUI.query = curQ
+					activeFilter, filtered := filterReports(curQ)
+					summary := pick(len(filtered) != len(reports), trf("common.table.filtered_count", "filtered", len(filtered), "total", len(reports)), totalTxt)
+					boxOf(func() { captionNum(summary).Style(style.SingleLine(true)) }, style.MinWidth(countMinW), noShrink, style.Align(style.End), siblingPositionTransition()).Key("reports-toolbar-count")
+					siblingSlot("reports-toolbar-clear", func() {
+						outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Disabled(!activeFilter).OnClick(clearFilters)
+					})
 				})
 			})
 		})
 		boxOf(func() {
-			keyCol("reports-table-results", 0, func() {
-				if len(filtered) == 0 {
-					tableNoMatchEmptyState(clearFilters)
-					return
-				}
-				multiSource := len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
-				responsiveHost(func(w float32) {
-					layout := computeReportTableLayout(reports, sweepByRef, w)
-					design.ApplyMaterial(keyCol("reports-unified-table", 0, func() {
-						emitIf(!layout.compact, func() {
-							flexTableHeader(layout.padX, layout.colGap, false, []flexTableCol{
-								{Title: tr("reports.list.col.model")}, {Title: tr("common.engine"), Width: layout.engineW},
-								{Title: tr("reports.metrics.answer_pass"), Width: layout.passW}, {Title: tr("reports.list.col.throughput"), Width: layout.throughputW, Right: true},
-								{Title: tr("common.memory"), Width: layout.memoryW, Right: true}, {Title: pick(layout.hasActions, tr("reports.list.col.actions"), ""), Width: layout.actionsW, Right: true},
+			ui.Dynamic(func() {
+				curQ := querySig.Get()
+				s.reportsUI.query = curQ
+				_, filtered := filterReports(curQ)
+				keyCol("reports-table-results", 0, func() {
+					if len(filtered) == 0 {
+						tableNoMatchEmptyState(clearFilters)
+						return
+					}
+					multiSource := len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
+					responsiveHost(func(w float32) {
+						layout := computeReportTableLayout(reports, sweepByRef, w)
+						design.ApplyMaterial(keyCol("reports-unified-table", 0, func() {
+							emitIf(!layout.compact, func() {
+								flexTableHeader(layout.padX, layout.colGap, false, []flexTableCol{
+									{Title: tr("reports.list.col.model")}, {Title: tr("common.engine"), Width: layout.engineW},
+									{Title: tr("reports.metrics.answer_pass"), Width: layout.passW}, {Title: tr("reports.list.col.throughput"), Width: layout.throughputW, Right: true},
+									{Title: tr("common.memory"), Width: layout.memoryW, Right: true}, {Title: pick(layout.hasActions, tr("reports.list.col.actions"), ""), Width: layout.actionsW, Right: true},
+								})
+								cardDivider()
 							})
-							cardDivider()
-						})
-						for idx, rep := range filtered {
-							emitIf(idx > 0, func() { cardDivider() })
-							s.renderUnifiedReportRow(rep, multiSource, sweepByRef[rep.ReportRef], layout)
-						}
-					}, style.Overflow(style.Clip)), design.MaterialCard)
-				})
-			}, style.MinHeight(220), sizeHeightTransition())
+							for idx, rep := range filtered {
+								emitIf(idx > 0, func() { cardDivider() })
+								s.renderUnifiedReportRow(rep, multiSource, sweepByRef[rep.ReportRef], layout)
+							}
+						}, style.Overflow(style.Clip)), design.MaterialCard)
+					})
+				}, style.MinHeight(220), sizeHeightTransition())
+			})
 		}, fillMin0, siblingPositionTransition()).Key("reports-table-results-slot")
 	})
 }
