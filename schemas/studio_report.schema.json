@@ -412,6 +412,12 @@
                 },
                 "reference_answer": {
                   "$ref": "#/$defs/nullable_string"
+                },
+                "rule_checks": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/rule_check"
+                  }
                 }
               },
               "required": [
@@ -668,6 +674,37 @@
           "type": "null"
         }
       ]
+    },
+    "rule_check": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "expected": {
+          "type": "string"
+        },
+        "actual": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "label",
+        "passed"
+      ],
+      "additionalProperties": false
     }
   }
 }

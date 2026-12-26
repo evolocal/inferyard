@@ -22,8 +22,8 @@ const (
 	FontSizeLarge   = "large"
 	FontSizeLarger  = "larger"
 
-	MainFontSizeFactor = float32(0.96)
-	FontSizeStepScale  = (14.0/(13.0*MainFontSizeFactor) - 1.0) / 2.0
+	MainFontSizeFactor = float32(1.0)
+	FontSizeStepScale  = float32(0.05)
 )
 
 func NormalizeAccent(raw string) string {
@@ -55,7 +55,7 @@ type PaletteColors struct {
 	Background, Sunken, Surface, SurfaceHover, SurfacePressed, Elevated style.Color
 	BorderSubtle, Border, BorderStrong                                  style.Color
 	Text, Muted, Tertiary                                               style.Color
-	Accent, AccentHover, AccentPressed, AccentText                      style.Color
+	Accent, AccentHover, AccentPressed, AccentText, AccentFg            style.Color
 	Info, Success, Warning, Danger                                      style.Color
 	Chart                                                               [6]style.Color
 	Buttons                                                             ButtonPalette
@@ -75,7 +75,7 @@ type ColorTokens struct {
 	Canvas, Sunken, Surface, SurfaceHover, SurfacePressed, Elevated, Backdrop style.Color
 	BorderSubtle, BorderDefault, BorderStrong, BorderFocus                    style.Color
 	FgPrimary, FgSecondary, FgTertiary, FgDisabled, FgOnAccent                style.Color
-	Accent, AccentHover, AccentPressed, AccentSubtleBg, AccentSelection       style.Color
+	Accent, AccentHover, AccentPressed, AccentFg, AccentSubtleBg, AccentSelection style.Color
 	Neutral, Active, Info, Success, Warning, Danger                           StateColorScale
 	Chart                                                                     [6]style.Color
 }
@@ -83,17 +83,22 @@ type ColorTokens struct {
 type rawPalette struct {
 	hexes               string
 	dngBdrA, selA, focA float32
+	accentFg            string
 }
 
 func (r rawPalette) build() PaletteColors {
 	fs := strings.Fields(r.hexes)
 	h := func(i int) style.Color { return style.Hex(fs[i]) }
-	dng := h(19)
+	dng, acc := h(19), h(12)
+	accFg := acc
+	if r.accentFg != "" {
+		accFg = style.Hex(r.accentFg)
+	}
 	return PaletteColors{
 		Background: h(0), Sunken: h(1), Surface: h(2), SurfaceHover: h(3), SurfacePressed: h(4), Elevated: h(5),
 		BorderSubtle: h(6), Border: h(7), BorderStrong: h(8),
 		Text: h(9), Muted: h(10), Tertiary: h(11),
-		Accent: h(12), AccentHover: h(13), AccentPressed: h(14), AccentText: h(15),
+		Accent: acc, AccentHover: h(13), AccentPressed: h(14), AccentText: h(15), AccentFg: accFg,
 		Info: h(16), Success: h(17), Warning: h(18), Danger: dng,
 		Chart: [6]style.Color{h(20), h(21), h(22), h(23), h(24), h(25)},
 		Buttons: ButtonPalette{
@@ -112,24 +117,24 @@ func makeAccentSpec(id string, light, dark rawPalette) AccentSpec {
 var (
 	accentSpecs = [...]AccentSpec{
 		makeAccentSpec(AccentCobalt,
-			rawPalette{"#f5f7fa #edf0f5 #ffffff #f1f4f9 #e5eaf2 #ffffff #eaedf3 #dce1ea #bfc8d8 #111827 #505e73 #828fa3 #1d5bbf #174da6 #123f8a #ffffff #1d5bbf #157a4c #9a5b08 #c42336 #1d5bbf #157a4c #c26d0a #6d4cd1 #c42336 #64748b #ffffff #f8fafc #f1f4f9 #dadfe8 #c2cad8 #fff6f7 #fee9ec #fdd8de #b41f31 #c42336 #a81c2d #8e1624 #157a4c #0f5c39 #1d5bbf #1d5bbf", .34, .10, .70},
-			rawPalette{"#15181e #0f1217 #1d2129 #262b36 #2f3643 #242934 #2e3442 #343b49 #4b5568 #f1f5f9 #9ca7b8 #6c7789 #2563eb #2f6ef0 #1d4ed8 #ffffff #60a5fa #4ade80 #fbbf24 #f87171 #60a5fa #4ade80 #fbbf24 #a78bfa #f87171 #94a3b8 #262b35 #303643 #3a4252 #3e4656 #535e73 #371f24 #47252b #582c34 #fda4af #c22b3d #d13648 #a62131 #1c8050 #15663f #3b82f6 #60a5fa", .48, .18, .82},
+			rawPalette{"#f5f7fa #edf0f5 #ffffff #f1f4f9 #e5eaf2 #ffffff #eaedf3 #dce1ea #bfc8d8 #111827 #505e73 #5f6e84 #1d5bbf #174da6 #123f8a #ffffff #1d5bbf #157a4c #9a5b08 #c42336 #1d5bbf #157a4c #c26d0a #6d4cd1 #c42336 #64748b #ffffff #f8fafc #f1f4f9 #dadfe8 #c2cad8 #fff6f7 #fee9ec #fdd8de #b41f31 #c42336 #a81c2d #8e1624 #157a4c #0f5c39 #1d5bbf #1d5bbf", .34, .10, .70, ""},
+			rawPalette{"#15181e #0f1217 #1d2129 #262b36 #2f3643 #242934 #2e3442 #343b49 #4b5568 #f1f5f9 #9ca7b8 #8894a6 #2563eb #2f6ef0 #1d4ed8 #ffffff #60a5fa #4ade80 #fbbf24 #f87171 #60a5fa #4ade80 #fbbf24 #a78bfa #f87171 #94a3b8 #262b35 #303643 #3a4252 #3e4656 #535e73 #371f24 #47252b #582c34 #fda4af #c22b3d #d13648 #a62131 #1c8050 #15663f #3b82f6 #60a5fa", .48, .18, .82, "#60a5fa"},
 		),
 		makeAccentSpec(AccentIndigo,
-			rawPalette{"#f7f7fb #eeeef6 #ffffff #f3f3fa #e8e8f4 #ffffff #ececf4 #dedfe9 #c3c5d9 #141521 #555870 #878ba3 #4338ca #3730a3 #2e278c #ffffff #2563a8 #147a52 #9a5b08 #c4233a #4338ca #147a52 #2563a8 #c26d0a #c4233a #6e7187 #ffffff #f8f8fc #f1f1f8 #dcdde8 #c4c6da #fff6f7 #fee9ec #fdd8de #b41f35 #c4233a #a81c30 #8d1627 #147a52 #0e5c3d #4338ca #4338ca", .34, .10, .70},
-			rawPalette{"#12131a #0c0d12 #1b1c26 #242634 #2d3042 #222432 #2c2f42 #33364a #4a4f6b #f2f3fa #a0a4bd #6f738f #4f46e5 #5b54ee #4338ca #ffffff #60a5fa #34d399 #fbbf24 #fb7185 #818cf8 #34d399 #60a5fa #fbbf24 #fb7185 #9498b3 #242634 #2e3142 #393d52 #3e4259 #555a78 #371e26 #47242f #582c39 #fda4af #c22943 #d1344e #a61f36 #198057 #136645 #6366f1 #818cf8", .48, .20, .82},
+			rawPalette{"#f7f7fb #eeeef6 #ffffff #f3f3fa #e8e8f4 #ffffff #ececf4 #dedfe9 #c3c5d9 #141521 #555870 #656982 #4338ca #3730a3 #2e278c #ffffff #2563a8 #147a52 #9a5b08 #c4233a #4338ca #147a52 #2563a8 #c26d0a #c4233a #6e7187 #ffffff #f8f8fc #f1f1f8 #dcdde8 #c4c6da #fff6f7 #fee9ec #fdd8de #b41f35 #c4233a #a81c30 #8d1627 #147a52 #0e5c3d #4338ca #4338ca", .34, .10, .70, ""},
+			rawPalette{"#12131a #0c0d12 #1b1c26 #242634 #2d3042 #222432 #2c2f42 #33364a #4a4f6b #f2f3fa #a0a4bd #8a8ea8 #4f46e5 #5b54ee #4338ca #ffffff #60a5fa #34d399 #fbbf24 #fb7185 #818cf8 #34d399 #60a5fa #fbbf24 #fb7185 #9498b3 #242634 #2e3142 #393d52 #3e4259 #555a78 #371e26 #47242f #582c39 #fda4af #c22943 #d1344e #a61f36 #198057 #136645 #6366f1 #818cf8", .48, .20, .82, "#818cf8"},
 		),
 		makeAccentSpec(AccentTeal,
-			rawPalette{"#f5f8f8 #ebf0f0 #ffffff #f0f5f5 #e3ebeb #ffffff #e7eeee #d7e1e1 #b8c8c8 #121b1b #4e6060 #7f9292 #0f766e #0c625b #094f4a #ffffff #1f639c #16794b #9a5b08 #c02636 #0f766e #1f639c #c26d0a #704cc7 #c02636 #657878 #ffffff #f6fafa #eef4f4 #d5e0e0 #bccdcd #fff6f7 #fee9ec #fdd8dd #ad2030 #c02636 #a51e2c #8b1724 #15784d #0e5b3a #0f766e #0f766e", .34, .11, .70},
-			rawPalette{"#141819 #0e1112 #1d2224 #262c2f #30383b #242a2c #2d363a #343e42 #4b595e #eef4f4 #99abab #697c7c #14b8a6 #2dd4bf #0d9488 #071a18 #60a5fa #4ade80 #fbbf24 #f87171 #2dd4bf #60a5fa #fbbf24 #a78bfa #f87171 #8fa3a3 #252c2e #2f383b #3a4448 #3e4a4e #536368 #372024 #47262b #582d34 #fda4af #c22b3d #d13648 #a62131 #1b8052 #146641 #14b8a6 #2dd4bf", .48, .17, .82},
+			rawPalette{"#f5f8f8 #ebf0f0 #ffffff #f0f5f5 #e3ebeb #ffffff #e7eeee #d7e1e1 #b8c8c8 #121b1b #4e6060 #5e6f6f #0f766e #0c625b #094f4a #ffffff #1f639c #16794b #9a5b08 #c02636 #0f766e #1f639c #c26d0a #704cc7 #c02636 #657878 #ffffff #f6fafa #eef4f4 #d5e0e0 #bccdcd #fff6f7 #fee9ec #fdd8dd #ad2030 #c02636 #a51e2c #8b1724 #15784d #0e5b3a #0f766e #0f766e", .34, .11, .70, ""},
+			rawPalette{"#141819 #0e1112 #1d2224 #262c2f #30383b #242a2c #2d363a #343e42 #4b595e #eef4f4 #99abab #849696 #14b8a6 #2dd4bf #0d9488 #071a18 #60a5fa #4ade80 #fbbf24 #f87171 #2dd4bf #60a5fa #fbbf24 #a78bfa #f87171 #8fa3a3 #252c2e #2f383b #3a4448 #3e4a4e #536368 #372024 #47262b #582d34 #fda4af #c22b3d #d13648 #a62131 #1b8052 #146641 #14b8a6 #2dd4bf", .48, .17, .82, "#2dd4bf"},
 		),
 		makeAccentSpec(AccentTerracotta,
-			rawPalette{"#f8f6f2 #eeeae2 #fdfcfa #f3efe8 #e8e3d9 #ffffff #ece7de #dfd9ce #c7bfb1 #24211d #635c52 #91897d #b8441e #a13a18 #882f12 #ffffff #2b5e8f #1c7852 #9d5b10 #b42d38 #b8441e #1c7852 #2b5e8f #b57416 #7b5399 #7d7569 #fdfcfa #f8f5f0 #f0ebe2 #ded8cd #c7bfb1 #fff6f6 #fce8e9 #f8d5d7 #9f232e #b42d38 #99242e #7f1d25 #1c7852 #145b3e #b8441e #b8441e", .34, .10, .70},
-			rawPalette{"#1b1917 #131210 #24211e #2e2a26 #38332e #2c2824 #37332d #403b34 #595248 #f2eee7 #b3aba0 #7d756a #e07b4f #ea8e66 #cd693e #1c120d #79addc #69c69d #e6b25c #e88088 #e07b4f #69c69d #79addc #e6b25c #bc9be0 #a69e92 #2d2925 #37322d #423c36 #49433b #61594e #392223 #48292a #573132 #f4a4aa #bc303c #ca3a46 #a12530 #217e58 #196446 #e07b4f #e07b4f", .48, .17, .82},
+			rawPalette{"#f8f6f2 #eeeae2 #fdfcfa #f3efe8 #e8e3d9 #ffffff #ece7de #dfd9ce #c7bfb1 #24211d #635c52 #6f675c #b8441e #a13a18 #882f12 #ffffff #2b5e8f #1c7852 #9d5b10 #b42d38 #b8441e #1c7852 #2b5e8f #b57416 #7b5399 #7d7569 #fdfcfa #f8f5f0 #f0ebe2 #ded8cd #c7bfb1 #fff6f6 #fce8e9 #f8d5d7 #9f232e #b42d38 #99242e #7f1d25 #1c7852 #145b3e #b8441e #b8441e", .34, .10, .70, ""},
+			rawPalette{"#1b1917 #131210 #24211e #2e2a26 #38332e #2c2824 #37332d #403b34 #595248 #f2eee7 #b3aba0 #999186 #e07b4f #ea8e66 #cd693e #1c120d #79addc #69c69d #e6b25c #e88088 #e07b4f #69c69d #79addc #e6b25c #bc9be0 #a69e92 #2d2925 #37322d #423c36 #49433b #61594e #392223 #48292a #573132 #f4a4aa #bc303c #ca3a46 #a12530 #217e58 #196446 #e07b4f #e07b4f", .48, .17, .82, "#ea8e66"},
 		),
 		makeAccentSpec(AccentMono,
-			rawPalette{"#f6f6f7 #ededf0 #ffffff #f2f2f5 #e7e7ec #ffffff #ececef #dedee3 #c4c4cc #141518 #595c66 #8b8f9b #1f2228 #323640 #111317 #ffffff #235ea6 #16794b #94590a #be2436 #235ea6 #16794b #c26d0a #6d4aa6 #be2436 #6b7280 #ffffff #f7f7f9 #efeff3 #dcdde4 #c4c6d0 #fff6f7 #fee9ec #fdd8dd #ae1f30 #be2436 #a31c2c #891624 #16794b #0f5434 #141518 #2563eb", .36, .08, .72},
-			rawPalette{"#17181b #101114 #202227 #292c33 #333740 #272a30 #31353e #393d46 #525763 #f2f3f5 #a3a7b0 #717682 #e4e7ec #f3f4f7 #cfd4dd #14161a #70aef2 #56cf96 #edb84d #f78c94 #70aef2 #56cf96 #edb84d #b59be8 #f78c94 #9aa0ab #2a2d34 #343841 #3f444f #434854 #596070 #392125 #49272d #592e36 #fba4ab #c22b3d #d13648 #a62131 #1e8253 #176842 #e4e7ec #60a5fa", .48, .13, .82},
+			rawPalette{"#f6f6f7 #ededf0 #ffffff #f2f2f5 #e7e7ec #ffffff #ececef #dedee3 #c4c4cc #141518 #595c66 #666a77 #1f2228 #323640 #111317 #ffffff #235ea6 #16794b #94590a #be2436 #235ea6 #16794b #c26d0a #6d4aa6 #be2436 #6b7280 #ffffff #f7f7f9 #efeff3 #dcdde4 #c4c6d0 #fff6f7 #fee9ec #fdd8dd #ae1f30 #be2436 #a31c2c #891624 #16794b #0f5434 #141518 #2563eb", .36, .08, .72, ""},
+			rawPalette{"#17181b #101114 #202227 #292c33 #333740 #272a30 #31353e #393d46 #525763 #f2f3f5 #a3a7b0 #8e939e #e4e7ec #f3f4f7 #cfd4dd #14161a #70aef2 #56cf96 #edb84d #f78c94 #70aef2 #56cf96 #edb84d #b59be8 #f78c94 #9aa0ab #2a2d34 #343841 #3f444f #434854 #596070 #392125 #49272d #592e36 #fba4ab #c22b3d #d13648 #a62131 #1e8253 #176842 #e4e7ec #60a5fa", .48, .13, .82, "#e4e7ec"},
 		),
 	}
 	fontSizeSpecs = [...]FontSizeSpec{
@@ -273,17 +278,17 @@ func StateScaleFor(surface, text, solid style.Color, dark, highContrast bool) St
 
 func ColorTokensFor(t *ui.Theme, accent string, highContrast bool) ColorTokens {
 	p := PaletteForAccent(accent, t.Dark)
-	bSub, bStr, fgT := p.BorderSubtle, p.BorderStrong, p.Tertiary
+	bSub, bStr, fgT, accFg := p.BorderSubtle, p.BorderStrong, p.Tertiary, p.AccentFg
 	backdrop, accBg := style.RGBA(0, 0, 0, pick(t.Dark, float32(.45), float32(.24))), p.Accent.Alpha(pick(t.Dark, float32(.09), float32(.05)))
 	if highContrast {
-		bSub, bStr, fgT, backdrop, accBg = t.Border, t.Text, fgT.Mix(t.Text, .25), style.RGBA(0, 0, 0, .68), t.Surface
+		bSub, bStr, fgT, accFg, backdrop, accBg = t.Border, t.Text, fgT.Mix(t.Text, .25), accFg.Mix(t.Text, .25), style.RGBA(0, 0, 0, .68), t.Surface
 	}
 	info := StateScaleFor(t.Surface, t.Text, p.Info, t.Dark, highContrast)
 	return ColorTokens{
 		Canvas: t.Background, Sunken: p.Sunken, Surface: t.Surface, SurfaceHover: t.SurfaceHover, SurfacePressed: t.SurfacePressed, Elevated: p.Elevated, Backdrop: backdrop,
 		BorderSubtle: bSub, BorderDefault: t.Border, BorderStrong: bStr, BorderFocus: t.Focus,
 		FgPrimary: t.Text, FgSecondary: t.TextMuted, FgTertiary: fgT, FgDisabled: t.Text.Alpha(.38), FgOnAccent: t.AccentText,
-		Accent: t.Accent, AccentHover: t.AccentHover, AccentPressed: t.AccentPressed, AccentSubtleBg: accBg, AccentSelection: t.Selection,
+		Accent: t.Accent, AccentHover: t.AccentHover, AccentPressed: t.AccentPressed, AccentFg: accFg, AccentSubtleBg: accBg, AccentSelection: t.Selection,
 		Neutral: StateScaleFor(t.Surface, t.Text, t.TextMuted, t.Dark, highContrast), Active: info, Info: info,
 		Success: StateScaleFor(t.Surface, t.Text, t.Success, t.Dark, highContrast),
 		Warning: StateScaleFor(t.Surface, t.Text, t.Warning, t.Dark, highContrast),

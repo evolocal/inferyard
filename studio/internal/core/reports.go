@@ -248,6 +248,9 @@ func (a *aggregate) applyBatch(n int, at func(int) (int64, string, string, objec
 		case "score":
 			if i, ok := a.requests[req]; ok {
 				a.Progress.Cases[i].Category, a.Progress.Cases[i].QualityState = text(d["category"]), text(d["quality_state"])
+				if checks := DecodeRuleChecksFromScore(d); len(checks) > 0 {
+					a.Progress.Cases[i].RuleChecks = checks
+				}
 			}
 		case "run_stopped":
 			a.stop, a.finished = text(d["reason"]), utc

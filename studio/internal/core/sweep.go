@@ -27,7 +27,7 @@ import (
 
 const (
 	sweepSchemaVersion, SweepBundle, SweepSmokeBundle                                                       = 1, "zh-core", "zh-smoke"
-	SweepDefaultSpeedFloorTPS, SweepDefaultSmokeMinPassRate                                                 = catalog.DefaultSpeedFloorTPS, 0.75
+	SweepDefaultSpeedFloorTPS, SweepDefaultSmokeMinPassRate, SweepMemoryNoiseBandPct                        = catalog.DefaultSpeedFloorTPS, 0.75, 1.0
 	SweepTieQuestions, SweepDefaultPromoteK, SweepMaxItems                                                  = catalog.TieQuestions, 3, 24
 	SweepDefaultComboContext, SweepMLXMaxContextSize                                                        = int64(8192), int64(32768)
 	sweepComboRound, sweepParamRound, sweepNearestCount                                                     = 1, 2, 3
@@ -135,9 +135,10 @@ type SweepItem struct {
 	NoiseReasons         []string              `json:"noise_reasons,omitempty"`
 	PairedFlips          *tuning.PairedFlips   `json:"paired_flips,omitempty"`
 	Error                *ApiError             `json:"error,omitempty"`
-	LogTail              []string              `json:"log_tail,omitempty"`
-	StartedAt            string                `json:"started_at,omitempty"`
-	FinishedAt           string                `json:"finished_at,omitempty"`
+	LogTail              []string               `json:"log_tail,omitempty"`
+	StartedAt            string                 `json:"started_at,omitempty"`
+	FinishedAt           string                 `json:"finished_at,omitempty"`
+	LiveProgress         *SweepItemLiveProgress `json:"live_progress,omitempty"`
 }
 type SweepCombo struct {
 	Engines             []string          `json:"engines"`
@@ -186,7 +187,7 @@ type SweepStartRequest struct {
 
 func (rec SweepRecord) IsCombo() bool { return rec.Mode == SweepModeCombo && rec.Combo != nil }
 func (rec SweepRecord) CanRecommend() bool {
-	return rec.ReasoningMode == catalog.RecommendationReasoningMode
+	return strings.EqualFold(strings.TrimSpace(rec.ReasoningMode), catalog.RecommendationReasoningMode)
 }
 func (rec SweepRecord) awaitingPromotion() bool {
 	return rec.IsCombo() && rec.CanRecommend() && rec.Combo.PromotedAt == ""
@@ -612,6 +613,7 @@ func SweepDisplayMetric(rec SweepRecord) string {
 type sweepRankEntry struct {
 	index         int
 	passed        int64
+	contextSize   int64
 	speed, memory float64
 	lossy         bool
 }
@@ -620,11 +622,16 @@ func sweepEntry(it SweepItem, metric string) (sweepRankEntry, bool) {
 	if it.ParamMismatchCount > 0 || it.NoiseStatus == tuning.NoisePaused || it.Metrics == nil || it.Metrics.Passed == nil || (it.Metrics.QualityComplete != nil && !*it.Metrics.QualityComplete) || it.Metrics.PeakMemoryBytes == nil {
 		return sweepRankEntry{}, false
 	}
-	sp := SweepSpeedTPS(it.Metrics, metric)
-	if sp == nil || math.IsNaN(*sp) {
+	mem := *it.Metrics.PeakMemoryBytes
+	if math.IsNaN(mem) || math.IsInf(mem, 0) || mem < 0 {
 		return sweepRankEntry{}, false
 	}
-	return sweepRankEntry{it.Index, *it.Metrics.Passed, *sp, *it.Metrics.PeakMemoryBytes, it.Lossy}, true
+	sp := SweepSpeedTPS(it.Metrics, metric)
+	if sp == nil || math.IsNaN(*sp) || math.IsInf(*sp, 0) {
+		return sweepRankEntry{}, false
+	}
+	ctxSize := cmp.Or(it.Request.ContextSize, it.Params.ContextSize)
+	return sweepRankEntry{it.Index, *it.Metrics.Passed, ctxSize, *sp, mem, it.Lossy}, true
 }
 func SweepUnranked(it SweepItem, metric string) bool {
 	_, ok := sweepEntry(it, metric)
@@ -649,29 +656,53 @@ func partitionSweepEntries(items []SweepItem, floor float64, metric string, incl
 	}
 	return lossless, lossy, below, unranked
 }
-func pickFastestEntry(es []sweepRankEntry) (int, int, bool) {
-	maxSpeed, best, tied, allSame := es[0].speed, -1, 0, true
+func memoryWithinNoiseBand(a, b, bandPct float64) bool {
+	if math.IsNaN(a) || math.IsInf(a, 0) || math.IsNaN(b) || math.IsInf(b, 0) || a < 0 || b < 0 {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	m := max(a, b)
+	return m > 0 && math.Abs(a-b)/m*100.0 < bandPct
+}
+func pickFastestEntry(es []sweepRankEntry) (int, int, bool, int) {
+	maxSpeed := es[0].speed
 	for _, e := range es[1:] {
 		maxSpeed = max(maxSpeed, e.speed)
 	}
+	var speedBand []int
+	allSameSpeed := true
 	for i, e := range es {
 		if e.speed != maxSpeed && !tuning.SpeedWithinNoiseBand(e.speed, maxSpeed, tuning.DefaultNoiseBandPct) {
 			continue
 		}
-		tied++
+		speedBand = append(speedBand, i)
 		if e.speed != maxSpeed {
-			allSame = false
-		}
-		if best < 0 || e.memory < es[best].memory || (e.memory == es[best].memory && e.index < es[best].index) {
-			best = i
+			allSameSpeed = false
 		}
 	}
-	return best, tied, allSame
+	minMem := es[speedBand[0]].memory
+	for _, idx := range speedBand[1:] {
+		minMem = min(minMem, es[idx].memory)
+	}
+	best, memTied := -1, 0
+	for _, idx := range speedBand {
+		e := es[idx]
+		if !memoryWithinNoiseBand(e.memory, minMem, SweepMemoryNoiseBandPct) {
+			continue
+		}
+		memTied++
+		if best < 0 || e.index < es[best].index {
+			best = idx
+		}
+	}
+	return best, len(speedBand), allSameSpeed, memTied
 }
 func drainFastestEntries(es []sweepRankEntry, limit int) []int {
 	out := []int{}
 	for len(es) > 0 && (limit <= 0 || len(out) < limit) {
-		i, _, _ := pickFastestEntry(es)
+		i, _, _, _ := pickFastestEntry(es)
 		out, es = append(out, es[i].index), slices.Delete(es, i, i+1)
 	}
 	return out
@@ -688,7 +719,7 @@ func pickBestEntry(es []sweepRankEntry) (int, string) {
 			qIdx, qTied = append(qIdx, i), append(qTied, e)
 		}
 	}
-	bestLocal, speedTied, allSame := pickFastestEntry(qTied)
+	bestLocal, speedTied, allSameSpeed, memTied := pickFastestEntry(qTied)
 	switch {
 	case len(es) == 1:
 		return qIdx[bestLocal], SweepReasonOnlyQualified
@@ -696,7 +727,7 @@ func pickBestEntry(es []sweepRankEntry) (int, string) {
 		return qIdx[bestLocal], SweepReasonBestQuality
 	case speedTied == 1:
 		return qIdx[bestLocal], SweepReasonTieFaster
-	case !allSame:
+	case !allSameSpeed || memTied > 1:
 		return qIdx[bestLocal], SweepReasonTieWithinNoise
 	default:
 		return qIdx[bestLocal], SweepReasonTieLowerMemory
@@ -883,6 +914,9 @@ func readSweepDiskFile(dir, id string) (SweepRecord, bool, bool) {
 		return SweepRecord{}, false, false
 	}
 	if rec, ok := unjson[SweepRecord](raw); ok && rec.ID == id {
+		if !rec.CanRecommend() {
+			rec.Recommendation = nil
+		}
 		return rec, true, false
 	}
 	return SweepRecord{}, true, true
@@ -893,6 +927,9 @@ func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 	}
 	next := *rec
 	next.SchemaVersion, next.UpdatedAt = sweepSchemaVersion, now()
+	if !next.CanRecommend() {
+		next.Recommendation = nil
+	}
 	if !validSweepRecord(next, next.ID) {
 		return Err("invalid_input")
 	}
@@ -908,6 +945,7 @@ func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 	hdrRow := store.SweepRow{SweepID: next.ID, SchemaVersion: next.SchemaVersion, NodeID: next.NodeID, State: next.State, Mode: next.Mode, Family: next.Family, Bundle: next.Bundle, CreatedAt: next.CreatedAt, UpdatedAt: next.UpdatedAt, HeaderJSON: string(hdrRaw)}
 	itemRows := make([]store.SweepItemRow, len(next.Items))
 	for i, it := range next.Items {
+		it.LiveProgress = nil
 		raw, err := json.Marshal(it)
 		if err != nil {
 			return Err("internal_error")
@@ -989,6 +1027,7 @@ func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) {
 			}
 		}
 	}
+	s.attachSweepLiveProgress(&rec)
 	return rec, nil
 }
 func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {

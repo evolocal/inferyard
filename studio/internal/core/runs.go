@@ -124,26 +124,33 @@ type RunTask struct {
 	Error            *ApiError         `json:"error"`
 }
 type CaseProgress struct {
-	CaseId          string   `json:"case_id"`
-	PlanIndex       *int64   `json:"plan_index"`
-	State           string   `json:"state"`
-	Category        *string  `json:"category"`
-	QualityState    *string  `json:"quality_state"`
-	StartedAt       *string  `json:"started_at"`
-	FinishedAt      *string  `json:"finished_at"`
-	DurationMs      *float64 `json:"duration_ms"`
-	ErrorCategory   *string  `json:"error_category"`
-	Prompt          *string  `json:"prompt,omitempty"`
-	Response        *string  `json:"response,omitempty"`
-	ReferenceAnswer *string  `json:"reference_answer,omitempty"`
+	CaseId          string      `json:"case_id"`
+	PlanIndex       *int64      `json:"plan_index"`
+	State           string      `json:"state"`
+	Category        *string     `json:"category"`
+	QualityState    *string     `json:"quality_state"`
+	StartedAt       *string     `json:"started_at"`
+	FinishedAt      *string     `json:"finished_at"`
+	DurationMs      *float64    `json:"duration_ms"`
+	ElapsedMs       *int64      `json:"elapsed_ms,omitempty"`
+	ErrorCategory   *string     `json:"error_category"`
+	Prompt          *string     `json:"prompt,omitempty"`
+	Response        *string     `json:"response,omitempty"`
+	ReferenceAnswer *string     `json:"reference_answer,omitempty"`
+	RuleChecks      []RuleCheck `json:"rule_checks,omitempty"`
 }
 type RunProgress struct {
-	Phase         *string        `json:"phase"`
-	Done          int64          `json:"done"`
-	Total         *int64         `json:"total"`
-	CurrentCaseId *string        `json:"current_case_id"`
-	LastSeq       int64          `json:"last_seq"`
-	Cases         []CaseProgress `json:"cases"`
+	Phase                *string        `json:"phase"`
+	Done                 int64          `json:"done"`
+	Total                *int64         `json:"total"`
+	CurrentCaseId        *string        `json:"current_case_id"`
+	CurrentCaseStartedAt *string        `json:"current_case_started_at,omitempty"`
+	CurrentCaseElapsedMS *int64         `json:"current_case_elapsed_ms,omitempty"`
+	AverageCaseMS        *float64       `json:"average_case_ms,omitempty"`
+	EstimatedRemainingMS *int64         `json:"estimated_remaining_ms,omitempty"`
+	CanSkipCurrentCase   bool           `json:"can_skip_current_case,omitempty"`
+	LastSeq              int64          `json:"last_seq"`
+	Cases                []CaseProgress `json:"cases"`
 }
 type ResourceSource struct{ Metric, Collector, Name, ClockID, Unit, Semantics string }
 type ResourceSample struct {
@@ -223,8 +230,9 @@ type runEntry struct {
 	commandActive                                           bool
 	local                                                   *candidateRunState
 	initialEvidence                                         *ExclusivityEvidence
-	probePID                                                int
-	resumeServerPID                                         *int
+	probePID        int
+	resumeServerPID *int
+	skipper         *caseSkipController
 }
 type candidateRunState struct {
 	candidate, family, group, boundDir string
@@ -238,7 +246,19 @@ func lightweightRunProgress(p *RunProgress) RunProgress {
 	if p == nil {
 		return RunProgress{}
 	}
-	out := RunProgress{Phase: cloneValPtr(p.Phase), Total: cloneValPtr(p.Total), Done: p.Done, CurrentCaseId: cloneValPtr(p.CurrentCaseId), LastSeq: p.LastSeq, Cases: slices.Clone(p.Cases)}
+	out := RunProgress{
+		Phase:                cloneValPtr(p.Phase),
+		Total:                cloneValPtr(p.Total),
+		Done:                 p.Done,
+		CurrentCaseId:        cloneValPtr(p.CurrentCaseId),
+		CurrentCaseStartedAt: cloneValPtr(p.CurrentCaseStartedAt),
+		CurrentCaseElapsedMS: cloneValPtr(p.CurrentCaseElapsedMS),
+		AverageCaseMS:        cloneValPtr(p.AverageCaseMS),
+		EstimatedRemainingMS: cloneValPtr(p.EstimatedRemainingMS),
+		CanSkipCurrentCase:   p.CanSkipCurrentCase,
+		LastSeq:              p.LastSeq,
+		Cases:                slices.Clone(p.Cases),
+	}
 	for i := range out.Cases {
 		out.Cases[i].Prompt, out.Cases[i].ReferenceAnswer, out.Cases[i].Response = nil, nil, nil
 	}
@@ -386,7 +406,9 @@ func (s *Service) RunDetail(id string) (RunTaskDetail, *ApiError) {
 	defer s.mu.Unlock()
 	if i := slices.IndexFunc(s.runs, func(t *runEntry) bool { return t.Task.TaskId == id }); i >= 0 {
 		t := s.runs[i]
-		return clone(RunTaskDetail{t.Task, t.Progress, t.Resources}), nil
+		detail := clone(RunTaskDetail{t.Task, t.Progress, t.Resources})
+		applyLiveRunProgressTiming(detail.Task, detail.Progress, t.skipper, time.Now())
+		return detail, nil
 	}
 	return RunTaskDetail{}, Err("not_found")
 }
@@ -555,7 +577,10 @@ func (m *liveRunMonitor) flushUpdates(force bool) {
 	}
 	var taskID string
 	var runID *string
-	m.s.withLock(func() { m.t.Progress, taskID, runID = progSnap, m.t.Task.TaskId, cloneValPtr(m.t.Task.RunId) })
+	m.s.withLock(func() {
+		applyLiveRunProgressTiming(m.t.Task, progSnap, m.t.skipper, time.Now())
+		m.t.Progress, taskID, runID = progSnap, m.t.Task.TaskId, cloneValPtr(m.t.Task.RunId)
+	})
 	if publishProg {
 		m.s.pub("run.progress", map[string]any{"task_id": taskID, "run_id": runID, "progress": lightweightRunProgress(progSnap)})
 	}
@@ -715,8 +740,9 @@ func (s *Service) executeStandardRun(t *runEntry) {
 		}
 	}()
 	exclusivity, done := s.startRunExclusivity(ctx, t), make(chan runExecResult, 1)
-	s.withLock(func() { t.commandActive = true })
-	go func() { done <- s.executeRunInProcess(ctx, t, newInboxLiveEmitter(inbox)) }()
+	skipper := newCaseSkipController()
+	s.withLock(func() { t.commandActive, t.skipper = true, skipper })
+	go func() { done <- s.executeRunInProcess(ctx, t, newInboxLiveEmitterWithSkipper(inbox, skipper)) }()
 	var outcome runExecResult
 	for doneLoop := false; !doneLoop; {
 		select {
@@ -743,7 +769,7 @@ func (s *Service) executeStandardRun(t *runEntry) {
 		s.cleanupRunDirs(t)
 	}
 	s.withLock(func() {
-		t.commandActive, t.Task.FinishedAt, t.Task.Exit = false, ptr(now()), buildRunExit(outcome.res, mon.agg)
+		t.commandActive, t.skipper, t.Task.FinishedAt, t.Task.Exit = false, nil, ptr(now()), buildRunExit(outcome.res, mon.agg)
 		runID := cmp.Or(str(t.Task.RunId), t.Task.TaskId)
 		engineLabel := cmp.Or(t.Task.EngineName, t.Task.EngineFamily)
 		switch {
@@ -2483,32 +2509,29 @@ func (q *liveEventInbox) drain() []liveInboxEvent {
 	q.events = nil
 	return out
 }
+func enqueueLiveInboxEvent(inbox *liveEventInbox, kind string, payload map[string]any) {
+	ev := liveInboxEvent{LiveEvent: inferyard.LiveEvent{Kind: kind, RunID: mapString(payload, "run_id"), RunPath: mapString(payload, "run_path"), TrialID: mapString(payload, "trial_id"), Completed: int(int64Val(integer(payload["completed"])))}}
+	switch r := payload["row"].(type) {
+	case nil:
+	case map[string]any:
+		ev.rowMap = r
+	case json.RawMessage:
+		ev.Row = slices.Clone(r)
+	case []byte:
+		ev.Row = slices.Clone(r)
+	default:
+		ev.Row, _ = json.Marshal(r)
+	}
+	inbox.mu.Lock()
+	inbox.events = append(inbox.events, ev)
+	inbox.mu.Unlock()
+	select {
+	case inbox.wake <- struct{}{}:
+	default:
+	}
+}
 func newInboxLiveEmitter(inbox *liveEventInbox) *evidence.LiveEventEmitter {
-	return evidence.NewLiveEventEmitter(func(eventType string, payload map[string]any) {
-		kind := cmp.Or(eventType, mapString(payload, "kind"))
-		if kind == "" {
-			return
-		}
-		ev := liveInboxEvent{LiveEvent: inferyard.LiveEvent{Kind: kind, RunID: mapString(payload, "run_id"), RunPath: mapString(payload, "run_path"), TrialID: mapString(payload, "trial_id"), Completed: int(int64Val(integer(payload["completed"])))}}
-		switch r := payload["row"].(type) {
-		case nil:
-		case map[string]any:
-			ev.rowMap = r
-		case json.RawMessage:
-			ev.Row = slices.Clone(r)
-		case []byte:
-			ev.Row = slices.Clone(r)
-		default:
-			ev.Row, _ = json.Marshal(r)
-		}
-		inbox.mu.Lock()
-		inbox.events = append(inbox.events, ev)
-		inbox.mu.Unlock()
-		select {
-		case inbox.wake <- struct{}{}:
-		default:
-		}
-	})
+	return newInboxLiveEmitterWithSkipper(inbox, nil)
 }
 func buildRunExit(res iyruntime.RunResult, a *aggregate) *RunExit {
 	limits := slices.Clone(res.Limitations)
@@ -2579,8 +2602,12 @@ func (s *Service) runBatchInProcess(ctx context.Context, rec dirtyRecovery, emit
 }
 func (s *Service) executeRunInProcess(ctx context.Context, t *runEntry, emitter *evidence.LiveEventEmitter) runExecResult {
 	rec := s.resolveRunRecovery(t)
+	var adapterFactory iyruntime.AdapterFactoryFunc
+	if t != nil && t.skipper != nil && (t.Task.Kind != "resume" || runtime.GOOS != "windows") {
+		adapterFactory = t.skipper.adapterFactory()
+	}
 	if t.Task.Kind == "resume" {
-		return s.runBatchInProcess(ctx, rec, emitter, iyruntime.BatchRunOptions{ResumeFrom: str(t.Task.ResumeFrom), EndpointURL: t.resumeEndpoint, ServerPID: cloneValPtr(t.resumeServerPID)})
+		return s.runBatchInProcess(ctx, rec, emitter, iyruntime.BatchRunOptions{ResumeFrom: str(t.Task.ResumeFrom), EndpointURL: t.resumeEndpoint, ServerPID: cloneValPtr(t.resumeServerPID), AdapterFactory: adapterFactory})
 	}
 	s.releaseDBMemoryForModel(ctx)
 	res, err := s.runRuntimeExec(ctx, func(callCtx context.Context) iyruntime.RunResult {
@@ -2591,6 +2618,7 @@ func (s *Service) executeRunInProcess(ctx context.Context, t *runEntry, emitter 
 			ConfigPath: str(t.Task.ConfigPath), Kind: "run",
 			RecoveryConfirm: rec.Confirm, RecoveryToken: rec.Token, RecoveryNote: rec.Note,
 			LiveEvents: emitter, StatePath: s.hostStatePath, ProcessStartTicksFn: s.runtimeStartTicksFn(), WorkspaceDB: s.workspaceDBForWrite(),
+			AdapterFactory: adapterFactory,
 		})
 	})
 	return runExecResult{res, err}
