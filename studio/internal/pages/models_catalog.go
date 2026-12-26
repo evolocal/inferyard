@@ -469,7 +469,7 @@ func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
 			sIn := func() { modelCardSearchControl("catalog-models-search", q, ph).Style(mdlMin0, sy.Shrink(1)) }
 			sBox, eSel, vPill := func() { withContainerWidthHint(availW, sIn) }, func() { renderEngineFilterSelect("catalog-engine-select", fams, &st.engineFilter, onEng) }, func() { s.renderEngineVersionFilterPill(st.engineName, clearVer) }
 			iChips, ocChip := func() { s.renderCatalogChipGroup("cat-intent-", mdlCatIntents, &st.intentFilter, false, true) }, func() { sweepOptionChip("catalog-only-compat", ocLbl, &st.onlyCompatible) }
-			bar.Children(mdlDo(func() { hCenter(g.Tight, mdlDo(sBox, eSel, vPill)).Style(mdlFullW, mdlMin0) }, func() { hWrapCenter(g.Tight, mdlDo(iChips, ocChip)).Style(mdlMin0, mdlFullW) }))
+			bar.Children(mdlDo(func() { hWrapCenter(g.Tight, mdlDo(sBox, eSel, vPill)).Style(mdlFullW, mdlMin0) }, func() { hWrapCenter(g.Tight, mdlDo(iChips, ocChip)).Style(mdlMin0, mdlFullW) }))
 		}).Key("catalog-filter-section-"+nk).Style(sy.Padding(in.NestedY, 0, 0, 0), siblingPositionTransition())
 		ui.Dynamic(func() {
 			*q = querySig.Get()
