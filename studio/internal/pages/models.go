@@ -305,10 +305,9 @@ func (s *viewState) sidebarHardwareRow() {
 						mdlWhen(!isRem, refB("device.action.refresh"))
 					})
 					mdlWhen(!inlineBadge && len(badges) > 0, func() {
-						hWrap(g.Atomic, func() {
+						hWrap(g.Group, func() {
 							for _, b := range badges {
-								mdlBadge(b.k, b.d, badgeSoft)
-								mdlWhen(b.a != "", func() { ghostButton(tr(b.a)).OnClick(s.withNotify(func() { s.navigateTo(b.p, ""); close() })) })
+								hCenter(g.Atomic, mdlDo(func() { mdlBadge(b.k, b.d, badgeSoft) }, mdlFn(b.a != "", func() { inlineButton(design.ButtonGhost, tr(b.a)).OnClick(s.withNotify(func() { s.navigateTo(b.p, ""); close() })) })))
 							}
 						}).Key("library-hw-badges").Style(mdlMin0)
 					})

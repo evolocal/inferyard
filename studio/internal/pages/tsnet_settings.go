@@ -184,7 +184,7 @@ func (s *viewState) tsnetSettingRow() {
 
 	vStack(ti, func() {
 		hWrap(ti, func() {
-			ui.Column().Style(style.Grow(1), style.MinWidth(200), style.Gap(at)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(200), style.Gap(t.Space.Scale.Zero)).Children(func() {
 				hWrap(ti, func() {
 					balancedText(tr("settings.tsnet.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))
 					inlineBadge(badgeTxt, badgeKind, badgeOptions{

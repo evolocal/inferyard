@@ -624,8 +624,8 @@ func (v *viewState) renderChatHistoryContent(inline bool) {
 	targets, c := v.chatTargets(), &v.chat
 	t, clr, in, rel := swpTok()
 	querySig, searchPH, newL, delL, empL, groupFn := bindSignal(&c.historyQuery, false), tr("chat.history.search_placeholder"), tr("chat.action.new_chat"), tr("chat.history.delete"), tr("chat.history.empty"), func(float32) string { return "" }
-	tbO, sK, sSt, onNew := design.TextBoxOptions{LeadingIcon: remixicon.Search(), Placeholder: searchPH}, "chat-history-search", s.Of(s.Grow(1), s.MinWidth(120)), v.withNotify(v.chatNewSession)
-	h1, h2 := func() { studioTextBox(&c.historyQuery, tbO).Key(sK).Style(sSt).Label(searchPH) }, func() { tactileLabeledButton(labeledActionPrimary, remixicon.Plus, newL).OnClick(onNew) }
+	tbO, sK, sSt, onNew, bp, lg, ld, ctr := design.TextBoxOptions{LeadingIcon: remixicon.Search(), Placeholder: searchPH}, "chat-history-search", s.Of(s.Grow(1), s.MinWidth(120)), v.withNotify(v.chatNewSession), design.ButtonPrimary, design.SizeLG, buttonIconLeading, s.AlignSelf(s.Center)
+	h1, h2 := func() { studioTextBox(&c.historyQuery, tbO).Key(sK).Style(sSt).Label(searchPH) }, func() { sizedIconLabelButton(bp, lg, ld, remixicon.Plus, newL).Style(ctr).OnClick(onNew) }
 	hWrap(rel.Tight, swpDo(h1, h2)).Style(swpMin0)
 	renderRows := func() {
 		ui.Dynamic(func() {
@@ -749,8 +749,8 @@ func (v *viewState) chatMessagesStage() {
 		scRect = pick(scRect.W <= 0 || scRect.H <= 0, sc.LayoutBounds(), scRect)
 		sc.Children(func() {
 			design.WithParentScroll(scRect, scSt, func() {
-				chatCol := ui.Column().Style(swpWFill, s.MaxWidth(780), s.AlignSelf(s.Center), s.Padding(in.Surface, in.Page, t.Space.Scale.S7, in.Page), s.Gap(rel.Group))
-				chatInnerW := max(float32(220), containerWidth(chatCol, min(float32(780), v.shellContentAreaWidth()))-in.Page*2)
+				chatCol := ui.Column().Style(swpWFill, s.MaxWidth(780+in.Page*2), s.AlignSelf(s.Center), s.Padding(in.Surface, in.Page, t.Space.Scale.S7, in.Page), s.Gap(rel.Group))
+				chatInnerW := max(float32(220), min(float32(780), containerWidth(chatCol, min(780+in.Page*2, v.shellContentAreaWidth()))-in.Page*2))
 				chatCol.Children(func() {
 					withContainerWidthHint(chatInnerW, func() {
 						v.feedback()

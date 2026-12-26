@@ -68,6 +68,21 @@ func centeredCanvas(maxW float32, fn func()) ui.Element {
 	return outer
 }
 
+func workbenchSectionHeaderMinHeight() float32 {
+	return max(badgeRowMinHeight(), design.TactileButtonMetricsFor(design.SizeMD).Height)
+}
+
+func workbenchSection(gap float32, title string, trailing, body func()) ui.Element {
+	t := design.TokensOf()
+	return ui.Column().Style(fillMin0, style.Gap(gap)).Children(func() {
+		hRow(t.Space.Rel.Tight, func() {
+			tipTrunc(heading(title, 3).Style(growMin0, style.SingleLine(true)), title, t.Type.Section, true)
+			emitIf(trailing != nil, trailing)
+		}).Style(fillMin0, style.MinHeight(workbenchSectionHeaderMinHeight()))
+		emitIf(body != nil, body)
+	})
+}
+
 func layoutWorkbench(primary, secondary func()) ui.Element {
 	return layoutWorkbenchRatio(layoutMaxWorkbench, layoutBreakWorkbench, 7, 5, primary, secondary)
 }

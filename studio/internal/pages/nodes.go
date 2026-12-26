@@ -814,9 +814,9 @@ func (v *viewState) renderRemoteModelsCatalog(node core.NodeSnapshot, assets inf
 }
 func (v *viewState) renderRemoteEnginesCatalog(node core.NodeSnapshot, assets inferyard.AssetScan) {
 	t, plat, fams, rec, st, cuda, rend := design.TokensOf(), nodeTargetPlatform(node), v.remoteEngineFamilies(node), v.recommendedEngineFamilies(), v.remoteEngineUI(), nodePrefersCUDA(node), v.renderManagedCatalogEngineRow
-	row := func(f dlFam) { cardDivider(); rend(true, node, assets, st, f, plat, cuda, rec[f.ID]) }
-	ttl, bk, body := trf("nodes.lib.catalog_engines_title", "platform", core.PlatformLabel(plat)), "remote-catalog-engines-body-"+node.Record.NodeID, dlDo(func() { dlSecIf(len(fams) == 0, tr("nodes.remote.library_empty")) }, func() { callIf(len(fams) > 0, func() { vStack(0, func() { dlEach(fams, row) }) }) })
-	cardColumn(t.Space.Rel.Group, dlDo(func() { heading(ttl, 2) }, func() { ndCol(bk, 0, body, sizeHeightTransition()) })).Key("remote-catalog-engines")
+	rows := func() { i := 0; dlEach(fams, func(f dlFam) { callIf(i > 0, func() { cardDivider() }); i++; rend(true, node, assets, st, f, plat, cuda, rec[f.ID]) }) }
+	ttl, bk, body := trf("nodes.lib.catalog_engines_title", "platform", core.PlatformLabel(plat)), "remote-catalog-engines-body-"+node.Record.NodeID, dlDo(func() { dlSecIf(len(fams) == 0, tr("nodes.remote.library_empty")) }, func() { callIf(len(fams) > 0, func() { design.ApplyMaterial(ui.Column().Style(dlFM, s.Padding(t.Space.Inset.ControlY, 0), s.Gap(0), s.Overflow(s.Clip)), design.MaterialCard).Children(rows) }) })
+	vStack(t.Space.Rel.Tight, dlDo(func() { heading(ttl, 2) }, func() { ndCol(bk, 0, body, sizeHeightTransition()) })).Key("remote-catalog-engines")
 }
 func (v *viewState) openNodeConfig(id string) {
 	if n, ok := v.findNode(id); ok {
@@ -1341,7 +1341,7 @@ func (v *viewState) nodeSwitcher() {
 		nameEl, hwEl, aGH, bSt, chev := dlEl{}, dlEl{}, distinctNodeGPUHint(active, actHW), s.Of(s.FontWeight(s.Bold), s.FontSize(bodySz), dlGrow, dlMin0, dlSingle), pick(nd.switcherOpen, remixicon.ChevronUp, remixicon.ChevronDown)
 		d1, d2, oIc, nT, hF := func() { ndDot(dots.PatternRadar, 14, stateCol(dlSA)) }, func() { statusDot(7, dotK(false, active.Online)) }, func() { renderBrandOSIcon(nodeOSHint(active), 13, fg2) }, func() { nameEl = ui.Text(actNm).Style(bSt).TruncateMiddle() }, func() { hwEl = renderHardwareCaptionLine(aGH, actHW, false) }
 		c1, c2 := func() { centerBox(14, 14, func() { ndIf(actChk, d1, d2) }) }, func() { centerBox(14, 14, oIc) }
-		tTop, tHW := func() { fillRow(at, dlDo(c1, c2, nT)) }, func() { ndBox(func() { callIf(actHW != "", hF) }, dlFM, s.MinHeight(mH)) }
+		tTop, tHW := func() { fillRow(at, dlDo(c1, c2, nT)) }, func() { callIf(actHW != "", func() { ndBox(hF, dlFM, s.MinHeight(mH)) }) }
 		trigger.Children(dlDo(func() { vGrow(at, dlDo(tTop, tHW)) }, func() { decorIcon(chev, 14, pick(nd.switcherOpen, fg1, fg2)) }))
 		tooltipIfAnyTruncated(trigger, nameEl, actNm, bodySz, 700, hwEl, actHW, cap, 400)
 		studioPopover(trigger, &nd.switcherOpen, popoverMotion{kind: design.MotionMenu, width: popW}, func(panel dlEl) {

@@ -238,7 +238,7 @@ func (s *viewState) engineVersionFilterLabel(name string) string {
 }
 func (s *viewState) renderEngineVersionFilterPill(name string, onClear func()) {
 	mdlWhen(name != "", func() {
-		b := sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconTrailing, remixicon.X, s.engineVersionFilterLabel(name)).Style(sy.MaxWidth(currentTheme().Rem(16)), mdlSelfC)
+		b := sizedIconLabelButton(design.ButtonSecondary, design.SizeLG, buttonIconTrailing, remixicon.X, s.engineVersionFilterLabel(name)).Style(sy.MaxWidth(currentTheme().Rem(16)), mdlSelfC)
 		mdlTipVis(b.Label(trf("models.catalog.engine.clear_version", "name", name)).OnClick(onClear), name)
 	})
 }
@@ -413,9 +413,9 @@ func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
 	mdlFillCol(0, func() {
 		mdlStartRow(g.Tight, mdlDo(func() { hWrapCenter(g.Tight, mdlDo(hEl, curEl)).Style(mdlGrow1, sy.MinWidth(240), mdlFullW) }, srcEl)).Style(mdlSpBet, mdlWrap)
 		mdlFillCol(0, func() {
-			bar, resW, m := ui.Row().Key("catalog-filter-bar").Style(wFill, sy.Align(sy.Center), sy.Gap(g.Tight), mdlWrap, mdlMin0, mdlSpBet), catalogEngineSelectWidth()+g.Tight, design.TactileButtonMetricsFor(design.SizeSM)
+			bar, resW, m := ui.Row().Key("catalog-filter-bar").Style(wFill, sy.Align(sy.Center), sy.Gap(g.Tight), mdlWrap, mdlMin0, mdlSpBet), catalogEngineSelectWidth()+g.Tight, design.TactileButtonMetricsFor(design.SizeLG)
 			mdlWhen(st.engineName != "", func() {
-				resW += min(currentTheme().Rem(16), mdlBtnW(design.ButtonSecondary, design.SizeSM, s.engineVersionFilterLabel(st.engineName))+m.IconSize+m.IconGap+2) + g.Tight
+				resW += min(currentTheme().Rem(16), mdlBtnW(design.ButtonSecondary, design.SizeLG, s.engineVersionFilterLabel(st.engineName))+m.IconSize+m.IconGap+2) + g.Tight
 			})
 			availW, ph, ocLbl, fams := max(float32(120), containerWidth(bar, 0)-resW), tr("models.search.catalog_placeholder"), tr("models.catalog.only_compatible"), s.catalogEngineFilterFamilies(nk, snap, st.engineFilter)
 			clearVer, onEng := s.withNotify(func() { st.engineName = "" }), func(string) { st.engineName = "" }
@@ -978,8 +978,8 @@ func (s *viewState) renderCatalogSpotlight(snap inferyard.ModelCatalogSnapshot, 
 			mdlIf(!hasPrimary, func() { renderCatalogSpotlightSkeleton(opts) }, func() {
 				mdlWhen(!opts.hideHeading || opts.showBrowseAll, func() {
 					hT, bLbl, bAll := trf("models.catalog.spot.heading", "target", opts.targetLabel), tr("models.catalog.browse_all")+" →", s.withNotify(func() { s.browseModels("all", "") })
-					hEl, bEl := func() { mdlIf(!opts.hideHeading, func() { heading(hT, 2).Style(mdlGrow0) }, func() { mdlGrow() }) }, mdlFn(opts.showBrowseAll, func() { inlineButton(design.ButtonGhost, bLbl).Style(mdlNoShr).OnClick(bAll) })
-					toolbarRow(mdlDo(hEl, bEl)).Style(mdlMin0, mdlSpBet)
+					hEl, bEl := func() { mdlIf(!opts.hideHeading, func() { heading(hT, 3).Style(mdlGrow0) }, func() { mdlGrow() }) }, mdlFn(opts.showBrowseAll, func() { inlineButton(design.ButtonGhost, bLbl).Style(mdlNoShr).OnClick(bAll) })
+					toolbarRow(mdlDo(hEl, bEl)).Style(mdlMin0, mdlSpBet, sy.MinHeight(workbenchSectionHeaderMinHeight()))
 				})
 				mdlDo(func() { s.renderCatalogSpotlightPrimary(primaryFam, opts, &snap) }, mdlFn(len(snap.Spotlight.SidePicks) > 0, func() { s.renderCatalogSpotlightSidePicks(snap, opts) }))()
 			})
@@ -1030,19 +1030,18 @@ func (s *viewState) renderCatalogSpotlightPrimary(fam mdlCatFam, opts unifiedCat
 		mdlFn(spotIdent.Org != "" && spotIdent.Derived != nil, func() { tertiaryCaption("·") }),
 		mdlFn(spotIdent.Derived != nil, func() { renderDerivedFromInline(spotIdent.Derived, c.FgSecondary) }),
 		mdlFn(spotIdent.Org != "" || spotIdent.Derived != nil, func() { tertiaryCaption("·") }),
-		func() { secondaryCaption(fam.BestVariant.Quantization) },
-		func() { renderBrandEngineIcon(plan.opt.Engine, 16, c.FgSecondary) },
-		func() { mdlTxt(engLbl, ty.Caption, 600, c.FgSecondary, mdlTnum) },
+		mdlFn(fam.BestVariant.Quantization != "", func() { secondaryCaption(fam.BestVariant.Quantization); tertiaryCaption("·") }),
+		func() { hCenter(g.Atomic, mdlDo(func() { renderBrandEngineIcon(plan.opt.Engine, 16, c.FgSecondary) }, func() { mdlTxt(engLbl, ty.Caption, 600, c.FgSecondary, mdlTnum) })) },
 		func() { tertiaryCaption("·") },
 		func() { tertiaryCaption(badgeTxt) },
 		mdlFn(plan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }),
 		mdlFn(showFit, func() { mdlFitBadge(plan.fit.Level) }),
 	)
 	chv, chk, gb, sm, trl := remixicon.ChevronRight, func() { mdlIcon(remixicon.Check, 13, c.Success.Solid) }, design.ButtonGhost, design.SizeSM, buttonIconTrailing
-	vBtn := func() { sizedIconLabelButton(gb, sm, trl, chv, vCnt).Label(vAria).OnClick(openD) }
+	vBtn := func() { sizedIconLabelButton(gb, sm, trl, chv, vCnt).Style(sy.Margin(0, -design.TactileButtonMetricsFor(design.SizeSM).IconPaddingX, 0, 0)).Label(vAria).OnClick(openD) }
 	titB := mdlDo(func() {
 		hRow(g.Tight, mdlDo(func() { truncTextMiddle(fam.Title, ty.PageTitle, 700, c.FgPrimary, false).Style(mdlGrow1) }, vBtn))
-	}, func() { toolbarRow(subMeta) })
+	}, func() { hWrapCenter(g.Atomic, subMeta).Style(mdlFill) })
 	drawStep := func(sep, done, act bool, txt string) {
 		mdlDo(mdlFn(sep, func() { mdlChev(13, c.FgTertiary) }), mdlFn(done, func() { centeredSlot(13, 13, chk).Key("spot-step-done-" + txt).Style(collapseTransition()) }))()
 		fg, w, mw := pick(act, infoFg, c.FgSecondary), pick(act, 600, 400), float32(math.Ceil(float64(cachedMeasureTextWidth(txt, ty.Caption, 600, false))))

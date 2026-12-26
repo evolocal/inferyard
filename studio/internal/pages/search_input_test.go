@@ -1,13 +1,17 @@
 package pages
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
+	"inferyard/studio/internal/l10n"
 )
 
 func runeToKeyEvent(r rune) (ui.Modifiers, ui.Key, bool) {
@@ -162,6 +166,50 @@ func TestSearchInputRichModelPickerGroupingAndRapidTyping(t *testing.T) {
 	tt.Frame()
 	if got := requireRole(t, tt, ui.RolePopUpButton, "Launch Model").Value; got != "Wan-2.1-Q4_K_M.gguf" {
 		t.Fatalf("after Go-side mutation during rebuild, trigger value = %q, want Wan-2.1-Q4_K_M.gguf", got)
+	}
+}
+
+func TestRichModelPickerDrawerPopupWidthAlignmentAndShortfallLine(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+	const snap64G36Free = `{"hardware":{"os":"darwin","arch":"arm64","cpu_model":"Apple M5 Pro","logical_cpus":14,"memory_total_bytes":68719476736,"memory_available_bytes":38654705664,"apple_silicon":true,"unified_memory":true,"gpu":{"vendor":"apple","backend":"metal","devices":[{"name":"Apple M5 Pro","memory_total_bytes":68719476736}]}}}`
+	eng := core.EngineAsset{Name: "llama.cpp · b13712", Family: "llama-cpp", Backend: "metal", Version: "b13712", Path: "/engines/llama"}
+	models := []core.ModelAsset{
+		{Name: "Qwen3-35B-A3B-Fable-5-Coding-Distilled-GGUF-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(20490) << 20), ContextLength: ptr(int64(131072)), Path: "/models/m1.gguf"},
+		{Name: "Gemma-4-26B-A4B-Custom-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(19940) << 20), ContextLength: ptr(int64(131072)), Path: "/models/m2.gguf"},
+		{Name: "Qwen3-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(37750) << 20), ContextLength: ptr(int64(131072)), Path: "/models/m3.gguf"},
+		{Name: "Qwen3-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(35840) << 20), ContextLength: ptr(int64(131072)), Path: "/models/m4.gguf"},
+	}
+	s := newLOCA24TestState("services", []core.EngineAsset{eng}, models, snap64G36Free)
+	s.device.Snapshot = json.RawMessage(snap64G36Free)
+	s.openServiceParamsDrawerForModelEngine(models[0], eng.Name)
+	var view func()
+	s.shell, view = sidebar.NewHeadless(s.shellOptions("InferYard Studio"))
+	tt := ui.NewTesterWith(view, 1400, 880, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	defer tt.Close()
+	tt.Frame()
+	advanceSettle(tt, time.Second)
+
+	trig := requireRole(t, tt, ui.RolePopUpButton, tr("common.model")).Bounds
+	rlOpenSelect(t, tt, tr("common.model"))
+	advanceSettle(tt, 300*time.Millisecond)
+
+	searchLbl := tr("common.model") + " · " + tr("common.model_picker.search_placeholder")
+	sb := requireRole(t, tt, ui.RoleTextField, searchLbl).Bounds
+	if sb.X < trig.X || sb.X+sb.W > trig.X+trig.W {
+		t.Fatalf("drawer model picker popup overflowed trigger bounds: trigger=%+v search=%+v", trig, sb)
+	}
+	if leftInset, rightInset := sb.X-trig.X, (trig.X+trig.W)-(sb.X+sb.W); leftInset < 0 || rightInset < 0 || leftInset-rightInset > 1.5 || rightInset-leftInset > 1.5 {
+		t.Fatalf("drawer model picker popup horizontally misaligned with trigger: leftInset=%.1f rightInset=%.1f trigger=%+v search=%+v", leftInset, rightInset, trig, sb)
+	}
+	firstItem := requireRole(t, tt, ui.RoleListItem, models[0].Name).Bounds
+	if firstItem.Y < sb.Y+sb.H {
+		t.Fatalf("first dropdown item clipped behind search input: search=%+v item=%+v", sb, firstItem)
+	}
+	if got := richModelOptionLiveHint(buildRichModelOption(models[2], "llama.cpp", s.assessDualLayerMemoryFor(models[2], eng.Name, 8192, nil, nil, ""), false)); got == "" {
+		t.Fatalf("expected non-empty separate live shortfall hint for constrained model")
+	}
+	if sub := richModelOptionSubtitle(buildRichModelOption(models[2], "llama.cpp", s.assessDualLayerMemoryFor(models[2], eng.Name, 8192, nil, nil, ""), false)); strings.Contains(sub, "释放") {
+		t.Fatalf("spec subtitle must stay separate from shortfall hint, got %q", sub)
 	}
 }
 

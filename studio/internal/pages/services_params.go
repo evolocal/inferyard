@@ -251,8 +251,8 @@ func (s *viewState) serviceParamsDrawer() {
 	drawer(&st.open, dOpt, func(_ ui.Element) {
 		t, eOpts, valErr := design.TokensOf(), s.svcEngOpts(), ""
 		g, c, ty, fgO := t.Space.Rel, t.Color, t.Type, factGridOptions{MaxCols: 2, MinColWidth: 180}
-		cols, gT := sy.Columns(sy.Repeat(contentColumns(210, 2), sy.Fr(1))), sy.Gap(g.Tight)
-		twoCol := func(fn func()) { svcBox("", fn, svcFill0, gT, cols) }
+		colN, gT := contentColumns(210, 2), sy.Gap(g.Tight)
+		twoCol := func(fn func()) { svcBox("", fn, svcFill0, gT, sy.Columns(sy.Repeat(colN, sy.Fr(1)))) }
 		callIf(!s.remoteView(), s.verifyTaskEngines)
 		if m, ok := s.findModelAsset(st.model); st.mode == serviceParamsModePreset && ok && m.Available {
 			eOpts = s.standaloneEngineOptions(m)
@@ -313,8 +313,8 @@ func (s *viewState) serviceParamsDrawer() {
 						svcIf(ok, func() { s.svcPopulatePreset(p); st.presetChoice = ch }, s.resetServiceParamsToDefault)
 					})
 					barA := func() {
-						svcIconBtn(true, outlineIconButton, remixicon.Plus, "services.params.preset.save_as", false, s.act(func() { st.savingNamedPreset = !st.savingNamedPreset }))
-						svcIconBtn(true, outlineIconButton, remixicon.RotateCw, "services.params.action.reset_defaults", false, s.act(s.resetServiceParamsToDefault))
+						outlineIconButton(remixicon.Plus, tr("services.params.preset.save_as")).Style(sy.Width(t.Control.MD), sy.Height(t.Control.MD)).OnClick(s.act(func() { st.savingNamedPreset = !st.savingNamedPreset }))
+						outlineIconButton(remixicon.RotateCw, tr("services.params.action.reset_defaults")).Style(sy.Width(t.Control.MD), sy.Height(t.Control.MD)).OnClick(s.act(s.resetServiceParamsToDefault))
 					}
 					selF, tipF := func() { vGrow(0, func() { selectField(pLbl, "", &st.presetChoice, opts) }) }, func() { svcTipRow(g.Atomic, barA, svcNoShr) }
 					saveF := func() {
@@ -336,7 +336,7 @@ func (s *viewState) serviceParamsDrawer() {
 				bindSignal(&st.tier, true, s.svcApplyTier)
 				bindSignal(&st.contextPreset, true, func(string) { st.tier = serviceParamsTierCustom })
 				tLbl, pLbl, pDesc, cLbl, ctxL, lanL, lanD, lanW := tr("services.params.tier.label"), tr("services.params.port_label"), tr("services.params.port_desc"), tr("common.context_length"), tr("models.serve.drawer.context_custom_label"), tr("services.params.lan_label"), tr("services.params.lan_desc"), tr("services.params.lan_warning")
-				tOpts, pOpt, ch, cOpts, tk, stS := svcTuningOpts(st, serviceParamsTierBalanced+"=@services.params.tier.balanced|"+serviceParamsTierMemory+"=@services.params.tier.memory|"+serviceParamsTierThroughput+"=@services.params.tier.throughput", ""), design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")}, pick(hm && derefOr(ma.ContextLength) > 0, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(ma.ContextLength))), ""), standaloneContextOptions(ma), "service-params-tier", sy.AlignSelf(sy.Start)
+				tOpts, pOpt, ch, cOpts, tk, stS, ctxSel := svcTuningOpts(st, serviceParamsTierBalanced+"=@services.params.tier.balanced|"+serviceParamsTierMemory+"=@services.params.tier.memory|"+serviceParamsTierThroughput+"=@services.params.tier.throughput", ""), design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")}, pick(hm && derefOr(ma.ContextLength) > 0, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(ma.ContextLength))), ""), standaloneContextOptions(ma), "service-params-tier", sy.AlignSelf(sy.Start), pick(colN > 1, selectFieldStableHint[string], selectField[string])
 				t1, tS, pBox := func() { bodyTxt(tLbl, c.FgPrimary, sy.FontWeight(600), svcNoShr, svc1L) }, func() { segmentedControlNoClamp(tk, tLbl, &st.tier, tOpts).Style(stS) }, func() { studioTextBox(&st.portText, pOpt).Style(svcTNum) }
 				optBtn := func() {
 					emitIf(hm && st.engine != "" && engineSupportsOptimization(fam, s.remoteView()), func() {
@@ -348,7 +348,7 @@ func (s *viewState) serviceParamsDrawer() {
 					})
 				}
 				svcV(g.Atomic, func() { ui.Row().Style(svcWFill, sy.Align(sy.Center), sy.Gap(g.Tight)).Children(svcDo(t1, optBtn)) }, tS)
-				twoCol(svcDo(func() { selectFieldStableHint(cLbl, ch, &st.contextPreset, cOpts) }, func() { renderServiceParamsPortField(pLbl, pDesc, pBox, portSig) }))
+				twoCol(svcDo(func() { ctxSel(cLbl, ch, &st.contextPreset, cOpts) }, func() { renderServiceParamsPortField(pLbl, pDesc, pBox, portSig) }))
 				svcRev("service-params-custom-ctx", st.contextPreset == standaloneCustomContext, func() { ui.Field(ctxL, func() { studioTextBox(&st.customContext).Style(svcTNum) }) })
 				svcV(g.Atomic, func() { labeledCheckboxRow(lanL, lanD, &st.lanAccess) }, func() { compactNoticeReveal("service-params-lan-warn", st.lanAccess, g.Atomic, svcSW, lanW) })
 			})

@@ -201,7 +201,7 @@ func (w *viewState) renderBenchmarkCostSummaryBar(checked []string, createDisabl
 					renderDualLayerMemoryBadges(assess)
 				})
 			})
-			primaryButton(tr("dashboard.candidate.start")).Disabled(createDisabled).OnClick(w.withNotify(w.startBenchmark))
+			primaryButton(tr("dashboard.candidate.start")).Style(style.AlignSelf(style.Center)).Disabled(createDisabled).OnClick(w.withNotify(w.startBenchmark))
 		}).Style(fillMin0)
 	})
 }
@@ -237,6 +237,7 @@ func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundle
 						emitIf(desc != "", func() {
 							tipTrunc(capTxt(desc, t.Color.FgSecondary, style.Pretty(true), style.MinWidth(0), style.MaxLines(2)), desc, t.Type.Caption, false)
 						})
+						ui.Spacer()
 						metaText := benchmarkBundleMetaText(name)
 						hCenter(t.Space.Rel.Atomic, func() {
 							svgGlyph(remixicon.Clock, 11, pick(checked, t.Color.AccentFg, t.Color.FgTertiary))

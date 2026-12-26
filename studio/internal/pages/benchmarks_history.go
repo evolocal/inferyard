@@ -50,160 +50,158 @@ func (s *viewState) createReportFromPaths(paths []string) {
 	}
 }
 func (s *viewState) historyView() {
-	layoutDataCanvas(func() {
-		t := lbTok()
-		runs, flt, lookup := s.historyRuns(), s.historyStatusFilter, s.buildSweepRunLookup()
-		querySig := bindSignal(&s.historyQuery, false)
-		filterRuns := func(rawQuery string) []bmRun {
-			q := lbLow(rawQuery)
-			if q == "" && flt == "" {
-				return runs
-			}
-			return retainSlice(runs, func(r bmRun) bool {
-				done, sid := bmRunDone(r.Status), lookup.sweepIDForRun(r)
-				return !((flt == "complete" && !done) || (flt == "incomplete" && done) || (flt == "resumable" && !s.canResumeHistoryRun(r))) &&
-					(q == "" || strings.Contains(strings.ToLower(strings.Join([]string{r.RunId, emptyText(r.ModelName), emptyText(r.Bundle), emptyText(r.Engine), emptyText(r.Backend), core.ComputeBackendLabel(emptyText(r.Backend)), emptyText(r.BatchId), pick(sid != "", "sweep "+l10n.TR("sweep.history.badge")+" "+sid, "")}, " ")), q))
-			})
+	t := lbTok()
+	runs, flt, lookup := s.historyRuns(), s.historyStatusFilter, s.buildSweepRunLookup()
+	querySig := bindSignal(&s.historyQuery, false)
+	filterRuns := func(rawQuery string) []bmRun {
+		q := lbLow(rawQuery)
+		if q == "" && flt == "" {
+			return runs
 		}
-		clearFilters := s.lbN(func() {
-			s.historyQuery, s.historyStatusFilter = "", ""
-			querySig.Set("")
+		return retainSlice(runs, func(r bmRun) bool {
+			done, sid := bmRunDone(r.Status), lookup.sweepIDForRun(r)
+			return !((flt == "complete" && !done) || (flt == "incomplete" && done) || (flt == "resumable" && !s.canResumeHistoryRun(r))) &&
+				(q == "" || strings.Contains(strings.ToLower(strings.Join([]string{r.RunId, emptyText(r.ModelName), emptyText(r.Bundle), emptyText(r.Engine), emptyText(r.Backend), core.ComputeBackendLabel(emptyText(r.Backend)), emptyText(r.BatchId), pick(sid != "", "sweep "+l10n.TR("sweep.history.badge")+" "+sid, "")}, " ")), q))
 		})
-		newLbl, fltLbl, opts := tr("benchmarks.action.new"), tr("dashboard.history.filter_label"), trNativeOpts(false, "", "dashboard.history.filter.all", "complete", "common.state.complete", "incomplete", "common.state.incomplete", "resumable", "dashboard.history.badge_resumable")
-		vStack(t.Space.Rel.Group, func() {
-			hWrap(t.Space.Rel.Tight, func() {
-				searchW := min(float32(240), max(float32(160), estimatedContentWidth()*0.30))
-				searchQueryBox(&s.historyQuery, tr("dashboard.history.search_placeholder"), searchW)
-				segmentedControl(fltLbl, &s.historyStatusFilter, opts)
-				ui.Spacer()
-				refreshIconButton(tr("dashboard.history.refresh"), s.refreshing).Disabled(s.busy).OnClick(s.lbN(s.refreshAction))
-				outlineIconButton(remixicon.Plus, tr("reports.action.create_from_history")).Disabled(len(runs) == 0).OnClick(s.lbN(func() { s.reportDialogOpen, s.reportDiscardConfirm = true, false }))
-				ui.Dynamic(func() {
-					curQ := querySig.Get()
-					s.historyQuery = curQ
-					activeFilter := curQ != "" || flt != ""
-					outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Disabled(!activeFilter).OnClick(clearFilters)
-				})
-			})
+	}
+	clearFilters := s.lbN(func() {
+		s.historyQuery, s.historyStatusFilter = "", ""
+		querySig.Set("")
+	})
+	newLbl, fltLbl, opts := tr("benchmarks.action.new"), tr("dashboard.history.filter_label"), trNativeOpts(false, "", "dashboard.history.filter.all", "complete", "common.state.complete", "incomplete", "common.state.incomplete", "resumable", "dashboard.history.badge_resumable")
+	vStack(t.Space.Rel.Group, func() {
+		hWrap(t.Space.Rel.Tight, func() {
+			searchW := min(float32(240), max(float32(160), estimatedContentWidth()*0.30))
+			searchQueryBox(&s.historyQuery, tr("dashboard.history.search_placeholder"), searchW)
+			segmentedControl(fltLbl, &s.historyStatusFilter, opts)
+			ui.Spacer()
+			refreshIconButton(tr("dashboard.history.refresh"), s.refreshing).Disabled(s.busy).OnClick(s.lbN(s.refreshAction))
+			outlineIconButton(remixicon.Plus, tr("reports.action.create_from_history")).Disabled(len(runs) == 0).OnClick(s.lbN(func() { s.reportDialogOpen, s.reportDiscardConfirm = true, false }))
 			ui.Dynamic(func() {
 				curQ := querySig.Get()
 				s.historyQuery = curQ
-				filtered := filterRuns(curQ)
-				ui.Column().Style(wFill, st.MinHeight(240), st.Gap(t.Space.Rel.Group), sizeHeightTransition()).Children(func() {
-					switch {
-					case len(runs) == 0:
-						emptyAction := pick(!s.environmentMissing() && !s.roundWorkActive(), func() { primaryButton(newLbl).OnClick(s.lbN(s.newBenchmark)) }, (func())(nil))
-						emptyState(emptyStateOptions{Icon: remixicon.Inbox, Title: tr("dashboard.history.empty_title"), Description: tr("dashboard.history.empty_desc"), Surface: emptySunken, Action: emptyAction})
-					case len(filtered) == 0:
-						tableNoMatchEmptyState(clearFilters)
-					default:
-						c, loc := ui.Current(), design.ContextLocale()
-						rem, openedSweep, tblLbl, resLbl := c.Theme().Rem, false, tr("dashboard.history.table_label"), tr("dashboard.history.badge_resumable")
-						availW := estimatedContentWidth()
-						type histCol struct {
-							id  int
-							col ui.TableColumn
-						}
-						var activeCols []histCol
-						switch {
-						case availW >= 920:
-							activeCols = []histCol{
-								{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(20)}},
-								{1, ui.TableColumn{Title: tr("common.task_set"), Width: rem(9.5), MinWidth: rem(8.5)}},
-								{2, ui.TableColumn{Title: tr("common.status"), Width: rem(10.5), MinWidth: rem(9)}},
-								{3, numericColumnOf(ui.TableColumn{Title: tr("common.metric.score"), Width: rem(10.5), MinWidth: rem(9.5)})},
-								{4, numericColumnOf(ui.TableColumn{Title: tr("dashboard.history.col_started"), Width: rem(13.5), MinWidth: rem(12)})},
-							}
-						case availW >= 720:
-							activeCols = []histCol{
-								{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(19)}},
-								{1, ui.TableColumn{Title: tr("common.task_set"), Width: rem(9), MinWidth: rem(8)}},
-								{2, ui.TableColumn{Title: tr("common.status"), Width: rem(10.5), MinWidth: rem(9)}},
-								{3, numericColumnOf(ui.TableColumn{Title: tr("common.metric.score"), Width: rem(11.5), MinWidth: rem(10)})},
-							}
-						case availW >= 550:
-							activeCols = []histCol{
-								{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(16)}},
-								{2, ui.TableColumn{Title: tr("common.status"), Width: rem(10.5), MinWidth: rem(9)}},
-								{3, numericColumnOf(ui.TableColumn{Title: tr("common.metric.score"), Width: rem(11.5), MinWidth: rem(10)})},
-							}
-						default:
-							activeCols = []histCol{
-								{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(11)}},
-								{2, ui.TableColumn{Title: tr("common.status"), Width: rem(9.5), MinWidth: rem(8.5)}},
-							}
-						}
-						cols := make([]ui.TableColumn, len(activeCols))
-						for i, ac := range activeCols {
-							cols[i] = ac.col
-						}
-						if s.historyDetailPath != "" {
-							s.historyTable.selectedKey = s.historyDetailPath
-						}
-						selectableTable(&s.historyTable, func(i int) any { return filtered[i].Path }, func(i int) string { return filtered[i].RunId })
-						lastIdx := len(activeCols) - 1
-						pageTable(&s.historyTable, tblLbl, cols, len(filtered), func(row, col int) {
-							r, colID, isLast := filtered[row], activeCols[col].id, col == lastIdx
-							switch colID {
-							case 0:
-								mdl := historyModel(r)
-								hCenter(t.Space.Rel.Tight, func() {
-									modelIconBox(s.modelIconHint(mdl), 22, t.Radius.XS)
-									tipTrunc(lbT(mdl, st.FontWeight(st.Bold), lb1Line, st.Grow(1), lbMin0).TruncateMiddle(), mdl, t.Type.Body, true)
-									computeBackendBadge(emptyText(r.Backend))
-								}).Style(fillMin0)
-							case 1:
-								disp := historyBundleDisplay(r)
-								el := lbT(disp, lbMin0, lb1Line).TruncateMiddle()
-								emitIf(disp != "—", func() { tipTrunc(el, disp, t.Type.Body, false) })
-							case 2:
-								lbRow(func() {
-									stLbl := stateLabelFor(loc, r.Status)
-									if bmRunDone(r.Status) {
-										capTxt(stLbl, t.Color.Success.Fg, lb1Line).Label(stLbl)
-									} else {
-										smBadge(stLbl, historyStatusKind(r.Status), badgeSoft)
-									}
-									sid := lookup.sweepIDForRun(r)
-									swClick := s.lbN(func() { openedSweep = true; s.openSweepFromHistory(sid, true) })
-									emitIf(sid != "", func() { sweepHistoryBadge("history-sweep-"+r.Path, swClick) })
-									emitIf(s.canResumeHistoryRun(r), func() { lbSoft(resLbl, lbSWarn) })
-									emitIf(isLast, func() { ui.Spacer(); svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary) })
-								}, fillMin0, st.Align(st.Center), st.Gap(t.Space.Rel.Atomic), st.Overflow(st.ClipX))
-							case 3:
-								sc := runScore(r)
-								if isLast {
-									lbRow(func() {
-										tipTrunc(lbT(sc, lbTnum, st.Shrink(1), lbMin0, lb1Line), sc, t.Type.Body, false)
-										svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary)
-									}, fillMin0, st.Align(st.Center), st.Justify(st.End), st.Gap(t.Space.Rel.Atomic))
-								} else {
-									tipTrunc(lbT(sc, lbTnum, lbMin0, lb1Line), sc, t.Type.Body, false)
-								}
-							case 4:
-								fullTS, tsRow := historyStarted(r), ui.Row().Style(fillMin0, st.Align(st.Center), st.Justify(st.End), st.Gap(t.Space.Rel.Atomic))
-								shown := compactTimestamp(fullTS, t.Type.Caption, max(60, containerWidth(tsRow, rem(12.5))-14-t.Space.Rel.Atomic))
-								tsRow.Children(func() {
-									el := capTxt(shown, t.Color.FgSecondary, lbTnum, st.Shrink(1), lbMin0, lb1Line)
-									emitIf(fullTS != "—", func() { design.TooltipIfTruncated(el, shown, fullTS, t.Type.Caption, false) })
-									svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary)
-								})
-							}
-						}).Key("history-table").Style(st.MaxHeight(c.Theme().Space(10)*10 + c.Theme().Space(9))).Label(tblLbl)
-						if idx := selectedRow(&s.historyTable, len(filtered)); !openedSweep && !s.benchmarksOwnsOpenedSweep() && (s.historyTable.clicked || s.historyTable.submitted) && idx >= 0 {
-							s.openHistoryRunDetail(filtered[idx].Path)
-						}
-					}
-					boxOf(func() {
-						emitIf(len(runs) > 0 && len(filtered) > 0, func() {
-							capTxt(pick(len(filtered) != len(runs), trf("common.table.filtered_count", "filtered", len(filtered), "total", len(runs)), trf("common.table.total_count", "count", len(runs))), t.Color.FgSecondary, st.FontFeatures("tnum"))
-						})
-					}, wFill, st.MinHeight(captionLineHeight()))
-				})
+				activeFilter := curQ != "" || flt != ""
+				outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Disabled(!activeFilter).OnClick(clearFilters)
 			})
 		})
-		s.renderHistoryMetadataFooter()
+		ui.Dynamic(func() {
+			curQ := querySig.Get()
+			s.historyQuery = curQ
+			filtered := filterRuns(curQ)
+			ui.Column().Style(wFill, st.MinHeight(240), st.Gap(t.Space.Rel.Group), sizeHeightTransition()).Children(func() {
+				switch {
+				case len(runs) == 0:
+					emptyAction := pick(!s.environmentMissing() && !s.roundWorkActive(), func() { primaryButton(newLbl).OnClick(s.lbN(s.newBenchmark)) }, (func())(nil))
+					emptyState(emptyStateOptions{Icon: remixicon.Inbox, Title: tr("dashboard.history.empty_title"), Description: tr("dashboard.history.empty_desc"), Surface: emptySunken, Action: emptyAction})
+				case len(filtered) == 0:
+					tableNoMatchEmptyState(clearFilters)
+				default:
+					c, loc := ui.Current(), design.ContextLocale()
+					rem, openedSweep, tblLbl, resLbl := c.Theme().Rem, false, tr("dashboard.history.table_label"), tr("dashboard.history.badge_resumable")
+					availW := estimatedContentWidth()
+					type histCol struct {
+						id  int
+						col ui.TableColumn
+					}
+					var activeCols []histCol
+					switch {
+					case availW >= 920:
+						activeCols = []histCol{
+							{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(20)}},
+							{1, ui.TableColumn{Title: tr("common.task_set"), Width: rem(9.5), MinWidth: rem(8.5)}},
+							{2, ui.TableColumn{Title: tr("common.status"), Width: rem(10.5), MinWidth: rem(9)}},
+							{3, numericColumnOf(ui.TableColumn{Title: tr("common.metric.score"), Width: rem(13), MinWidth: rem(11)})},
+							{4, numericColumnOf(ui.TableColumn{Title: tr("dashboard.history.col_started"), Width: rem(13.5), MinWidth: rem(12)})},
+						}
+					case availW >= 720:
+						activeCols = []histCol{
+							{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(19)}},
+							{1, ui.TableColumn{Title: tr("common.task_set"), Width: rem(9), MinWidth: rem(8)}},
+							{2, ui.TableColumn{Title: tr("common.status"), Width: rem(10.5), MinWidth: rem(9)}},
+							{3, numericColumnOf(ui.TableColumn{Title: tr("common.metric.score"), Width: rem(11.5), MinWidth: rem(10)})},
+						}
+					case availW >= 550:
+						activeCols = []histCol{
+							{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(16)}},
+							{2, ui.TableColumn{Title: tr("common.status"), Width: rem(10.5), MinWidth: rem(9)}},
+							{3, numericColumnOf(ui.TableColumn{Title: tr("common.metric.score"), Width: rem(11.5), MinWidth: rem(10)})},
+						}
+					default:
+						activeCols = []histCol{
+							{0, ui.TableColumn{Title: tr("common.model"), MinWidth: rem(11)}},
+							{2, ui.TableColumn{Title: tr("common.status"), Width: rem(9.5), MinWidth: rem(8.5)}},
+						}
+					}
+					cols := make([]ui.TableColumn, len(activeCols))
+					for i, ac := range activeCols {
+						cols[i] = ac.col
+					}
+					if s.historyDetailPath != "" {
+						s.historyTable.selectedKey = s.historyDetailPath
+					}
+					selectableTable(&s.historyTable, func(i int) any { return filtered[i].Path }, func(i int) string { return filtered[i].RunId })
+					lastIdx := len(activeCols) - 1
+					pageTable(&s.historyTable, tblLbl, cols, len(filtered), func(row, col int) {
+						r, colID, isLast := filtered[row], activeCols[col].id, col == lastIdx
+						switch colID {
+						case 0:
+							mdl := historyModel(r)
+							hCenter(t.Space.Rel.Tight, func() {
+								modelIconBox(s.modelIconHint(mdl), 22, t.Radius.XS)
+								tipTrunc(lbT(mdl, st.FontWeight(st.Bold), lb1Line, st.Shrink(1), lbMin0).TruncateMiddle(), mdl, t.Type.Body, true)
+								computeBackendBadge(emptyText(r.Backend))
+							}).Style(fillMin0)
+						case 1:
+							disp := historyBundleDisplay(r)
+							el := lbT(disp, lbMin0, lb1Line).TruncateMiddle()
+							emitIf(disp != "—", func() { tipTrunc(el, disp, t.Type.Body, false) })
+						case 2:
+							lbRow(func() {
+								stLbl := stateLabelFor(loc, r.Status)
+								if bmRunDone(r.Status) {
+									capTxt(stLbl, t.Color.Success.Fg, lb1Line).Label(stLbl)
+								} else {
+									smBadge(stLbl, historyStatusKind(r.Status), badgeSoft)
+								}
+								sid := lookup.sweepIDForRun(r)
+								swClick := s.lbN(func() { openedSweep = true; s.openSweepFromHistory(sid, true) })
+								emitIf(sid != "", func() { sweepHistoryBadge("history-sweep-"+r.Path, swClick) })
+								emitIf(s.canResumeHistoryRun(r), func() { lbSoft(resLbl, lbSWarn) })
+								emitIf(isLast, func() { ui.Spacer(); svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary) })
+							}, fillMin0, st.Align(st.Center), st.Gap(t.Space.Rel.Atomic), st.Overflow(st.ClipX))
+						case 3:
+							sc := runScore(r)
+							if isLast {
+								lbRow(func() {
+									tipTrunc(lbT(sc, lbTnum, st.Shrink(1), lbMin0, lb1Line), sc, t.Type.Body, false)
+									svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary)
+								}, fillMin0, st.Align(st.Center), st.Justify(st.End), st.Gap(t.Space.Rel.Atomic))
+							} else {
+								tipTrunc(lbT(sc, lbTnum, lbMin0, lb1Line), sc, t.Type.Body, false)
+							}
+						case 4:
+							fullTS, tsRow := historyStarted(r), ui.Row().Style(fillMin0, st.Align(st.Center), st.Justify(st.End), st.Gap(t.Space.Rel.Atomic))
+							shown := compactTimestamp(fullTS, t.Type.Caption, max(60, containerWidth(tsRow, rem(12.5))-14-t.Space.Rel.Atomic))
+							tsRow.Children(func() {
+								el := capTxt(shown, t.Color.FgSecondary, lbTnum, st.Shrink(1), lbMin0, lb1Line)
+								emitIf(fullTS != "—", func() { design.TooltipIfTruncated(el, shown, fullTS, t.Type.Caption, false) })
+								svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary)
+							})
+						}
+					}).Key("history-table").Style(st.MaxHeight(c.Theme().Space(10)*10 + c.Theme().Space(9))).Label(tblLbl)
+					if idx := selectedRow(&s.historyTable, len(filtered)); !openedSweep && !s.benchmarksOwnsOpenedSweep() && (s.historyTable.clicked || s.historyTable.submitted) && idx >= 0 {
+						s.openHistoryRunDetail(filtered[idx].Path)
+					}
+				}
+				boxOf(func() {
+					emitIf(len(runs) > 0 && len(filtered) > 0, func() {
+						capTxt(pick(len(filtered) != len(runs), trf("common.table.filtered_count", "filtered", len(filtered), "total", len(runs)), trf("common.table.total_count", "count", len(runs))), t.Color.FgSecondary, st.FontFeatures("tnum"))
+					})
+				}, wFill, st.MinHeight(captionLineHeight()))
+			})
+		})
 	})
+	s.renderHistoryMetadataFooter()
 }
 func (s *viewState) historyRunDrawer() {
 	if idx := pick(s.historyDetailPath == "", -1, lbIdx(s.historyRuns(), func(r bmRun) bool { return r.Path == s.historyDetailPath })); idx < 0 {

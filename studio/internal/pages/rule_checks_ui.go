@@ -149,13 +149,15 @@ func renderRuleChecksPanelBounded(key string, checks []core.RuleCheck, showLegac
 			ui.Row().Key(fmt.Sprintf("%s-item-%d", cmp.Or(key, "rc"), i)).Style(
 				fillMin0, s.Align(s.Start), s.Gap(g.Tight), s.Padding(in.NestedY, in.NestedX),
 			).Children(func() {
-				centeredSlot(18, 18, func() {
-					txtOf(mark, ty.Caption, rowScale.Fg, s.FontWeight(700), s.SingleLine(true))
-				}).Style(
-					s.Radius(t.Radius.Full),
-					s.Background(pick(currentPreferences().HighContrast, c.Surface, rowScale.SubtleBg)),
-					border1(rowScale.Border),
-				)
+				ui.Box().Style(noShrink, s.MinHeight(badgeRowMinHeight()), centerXY).Children(func() {
+					centeredSlot(18, 18, func() {
+						txtOf(mark, ty.Caption, rowScale.Fg, s.FontWeight(700), s.SingleLine(true))
+					}).Style(
+						s.Radius(t.Radius.Full),
+						s.Background(pick(currentPreferences().HighContrast, c.Surface, rowScale.SubtleBg)),
+						border1(rowScale.Border),
+					)
+				})
 				ui.Column().Style(growMin0, s.Gap(g.Atomic)).Children(func() {
 					hWrapCenter(g.Tight, func() {
 						bodyTxt(ruleLabel, c.FgPrimary, s.FontWeight(600), s.Pretty(true), s.MinWidth(0))
@@ -163,7 +165,7 @@ func renderRuleChecksPanelBounded(key string, checks []core.RuleCheck, showLegac
 						emitIf(chk.Rule != "" && !strings.EqualFold(strings.TrimSpace(chk.Rule), ruleLabel), func() {
 							smBadge(chk.Rule, design.StateNeutral, badgeOutline)
 						})
-					}).Style(fillMin0)
+					}).Style(fillMin0, s.MinHeight(badgeRowMinHeight()))
 					expVal, actVal := strings.TrimSpace(chk.Expected), strings.TrimSpace(chk.Actual)
 					emitIf(expVal != "" || actVal != "", func() {
 						hWrapCenter(g.Tight, func() {

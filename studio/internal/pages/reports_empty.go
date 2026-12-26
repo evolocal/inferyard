@@ -26,30 +26,28 @@ func (v *viewState) renderReportsLiveEmptyState(snap activeTaskSnapshot) {
 	g, c := t.Space.Rel, t.Color
 	_, _, dotPattern := globalTaskKindMeta(snap.kind)
 	badgeTitle := tr(pick(snap.kind == "sweep", "reports.empty.running_sweep_title", "reports.empty.running_benchmark_title"))
-	centeredCanvas(layoutMaxFocusedDualEmpty, func() {
-		card := design.ApplyMaterial(rptCol("reports-live-empty-state", s.Gap(g.Group), s.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
-		card.Children(func() {
+	card := design.ApplyMaterial(rptCol("reports-live-empty-state", s.Gap(g.Group), s.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
+	card.Children(func() {
+		hWrapCenter(g.Tight, func() {
+			centeredSlot(16, 16, func() { design.DotLoader(dotPattern, 14, c.AccentFg, "") })
+			inlineBadge(badgeTitle, design.StateActive, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true})
+			ui.Spacer()
+			rptWhen(snap.etaLeft != "", func() { capTxt(snap.etaLeft, c.AccentFg, s.FontWeight(600), s.FontFeatures("tnum")) })
+		}).Style(rptFill)
+		heading(snap.title, 2).Style(rptM0)
+		secondaryCaption(tr("reports.empty.running_desc")).Style(s.Pretty(true))
+		cardInsetWell(ui.Column().Style(rptFill, s.Gap(g.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(func() {
 			hWrapCenter(g.Tight, func() {
-				centeredSlot(16, 16, func() { design.DotLoader(dotPattern, 14, c.AccentFg, "") })
-				inlineBadge(badgeTitle, design.StateActive, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: true})
+				bodyTxt(cmp.Or(snap.richProgress, snap.pillDetail), c.FgPrimary, s.FontWeight(600), s.FontFeatures("tnum"))
 				ui.Spacer()
-				rptWhen(snap.etaLeft != "", func() { capTxt(snap.etaLeft, c.AccentFg, s.FontWeight(600), s.FontFeatures("tnum")) })
+				rptWhen(snap.etaLeft != "", func() { secondaryCaption(snap.etaLeft).Style(s.FontFeatures("tnum")) })
 			}).Style(rptFill)
-			heading(snap.title, 2).Style(rptM0)
-			secondaryCaption(tr("reports.empty.running_desc")).Style(s.Pretty(true))
-			cardInsetWell(ui.Column().Style(rptFill, s.Gap(g.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(func() {
-				hWrapCenter(g.Tight, func() {
-					bodyTxt(cmp.Or(snap.richProgress, snap.pillDetail), c.FgPrimary, s.FontWeight(600), s.FontFeatures("tnum"))
-					ui.Spacer()
-					rptWhen(snap.etaLeft != "", func() { secondaryCaption(snap.etaLeft).Style(s.FontFeatures("tnum")) })
-				}).Style(rptFill)
-				progressBar(float64(snap.fraction), snap.title).Style(s.Height(6))
-			})
-			hWrapCenter(g.Tight, func() {
-				trailingIconButton(design.ButtonPrimary, tr("reports.empty.view_live_progress"), remixicon.ArrowRight).Key("reports-empty-view-progress").OnClick(v.withNotify(snap.onClick))
-				rptWhen(len(v.sweeps) > 0, func() {
-					outlineButton(tr("reports.action.view_batches")).OnClick(v.withNotify(func() { v.reportsTab = reportsTabSweeps }))
-				})
+			progressBar(float64(snap.fraction), snap.title).Style(s.Height(6))
+		})
+		hWrapCenter(g.Tight, func() {
+			trailingIconButton(design.ButtonPrimary, tr("reports.empty.view_live_progress"), remixicon.ArrowRight).Key("reports-empty-view-progress").OnClick(v.withNotify(snap.onClick))
+			rptWhen(len(v.sweeps) > 0, func() {
+				outlineButton(tr("reports.action.view_batches")).OnClick(v.withNotify(func() { v.reportsTab = reportsTabSweeps }))
 			})
 		})
 	})

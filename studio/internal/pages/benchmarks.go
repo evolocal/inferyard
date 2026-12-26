@@ -58,17 +58,21 @@ func (s *viewState) benchmarksView() {
 		} else {
 			t, isRemote, node := lbTok(), s.remoteView(), s.activeNode()
 			emitIf(isRemote || s.benchmarksTab < benchmarksTabTasks || s.benchmarksTab > benchmarksTabHistory, func() { s.benchmarksTab = benchmarksTabTasks })
-			collapseReveal("benchmarks-remote-offline-"+node.Record.NodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
-			if isRemote {
-				s.benchmarksTasksTabView()
-			} else {
-				hTab := func() { errorView(s.historyError); errorView(s.sweepsError); s.historyView() }
-				vStack(t.Space.Rel.Section, func() {
-					s.pageUnderlineTabs(&s.benchmarksTab, tr("benchmarks.tab.tasks"), tr("reports.tab.history"))
-					emitIf(s.benchmarksTab != benchmarksTabHistory, func() { s.historyFromFlow = false })
-					design.TabPanel("benchmarks", s.benchmarksTab, t.Space.Rel.Section, pick(s.benchmarksTab == benchmarksTabHistory, func() { vStack(t.Space.Rel.Tight, hTab) }, s.benchmarksTasksTabView))
-				}).Key("benchmarks-tabs")
-			}
+			layoutDataCanvas(func() {
+				if isRemote {
+					vStack(t.Space.Rel.Section, func() {
+						collapseReveal("benchmarks-remote-offline-"+node.Record.NodeID, !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
+						s.benchmarksTasksTabView()
+					})
+				} else {
+					hTab := func() { errorView(s.historyError); errorView(s.sweepsError); s.historyView() }
+					vStack(t.Space.Rel.Section, func() {
+						s.pageUnderlineTabs(&s.benchmarksTab, tr("benchmarks.tab.tasks"), tr("reports.tab.history"))
+						emitIf(s.benchmarksTab != benchmarksTabHistory, func() { s.historyFromFlow = false })
+						design.TabPanel("benchmarks", s.benchmarksTab, t.Space.Rel.Section, pick(s.benchmarksTab == benchmarksTabHistory, func() { vStack(t.Space.Rel.Tight, hTab) }, s.benchmarksTasksTabView))
+					}).Key("benchmarks-tabs")
+				}
+			})
 		}
 	}
 }

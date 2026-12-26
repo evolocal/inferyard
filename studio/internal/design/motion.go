@@ -431,11 +431,11 @@ func FoldKeyedWith(key, title string, compact, withDivider bool, fn func()) {
 		}
 	})
 	ui.Column().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), SizeHeightTransition()).Children(func() {
-		ta := []s.Attr{s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact, t.Space.Inset.ControlY, t.Space.Inset.ControlY)}
+		ta := []s.Attr{s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)}
 		if compact {
-			ta = append(ta, s.Radius(t.Radius.SM), s.Hover(s.Background(t.Color.SurfaceHover)))
+			ta = append(ta, s.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact, t.Space.Inset.ControlY, t.Space.Inset.ControlY), s.Margin(0, 0, 0, -t.Space.Inset.ControlY), s.Radius(t.Radius.SM), s.Hover(s.Background(t.Color.SurfaceHover)))
 		} else {
-			ta = append(ta, s.Radius(func() float32 { return c.Theme().Radius }))
+			ta = append(ta, s.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact, t.Space.Inset.ControlY, 0), s.Radius(func() float32 { return c.Theme().Radius }))
 		}
 		trigger := ui.CollapsibleBase(open).Trigger.Group().Style(ta...).Label(title)
 		targetDeg := func() float32 { return pick(open.Get(), float32(90), float32(0)) }

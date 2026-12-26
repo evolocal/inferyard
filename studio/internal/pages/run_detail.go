@@ -224,8 +224,8 @@ func (v *viewState) detailView() {
 			elTrail := rptFn(elSig != nil || elStatic != "", func() {
 				st, ew := scFont(ty.Caption, 400, c.FgPrimary, true), elapsedPillMinWidth()
 				elTxt := pick(elSig != nil, func() { ui.Textf("%s", elSig).Style(st, rpt1L) }, func() { ui.Text(elStatic).Style(st, rpt1L) })
-				pill := rptDo(func() { rptIcon(remixicon.Clock, 12, c.FgSecondary) }, func() { ui.Box().Style(s.MinWidth(ew)).Children(elTxt) })
-				hCenter(g.Atomic, pill)
+				pill := rptDo(func() { rptIcon(remixicon.Clock, 12, c.FgSecondary) }, elTxt)
+				hCenter(g.Atomic, pill).Style(s.MinWidth(ew+12+g.Atomic), s.Justify(s.End))
 			})
 			live := !terminal(d.Task.State) && d.Task.State != "cancelling"
 			est := core.EstimateRunTiming(d.Task, d.Progress, time.Now())
@@ -299,9 +299,9 @@ func (v *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 		{pick(item.HasQualityBadge && item.QualityKind == rptSD, remixicon.CircleAlert, remixicon.CircleCheck), semanticAccentColor(design.StateScale(pick(item.HasQualityBadge, item.QualityKind, rptSA))), "response_title", "copy_response", pick(respLive, item.Response, trd("response_empty")), "case-response-scroll-", item.Key, !respLive, pick(respLive, respBuf, (*design.StreamBuffer)(nil))},
 		{remixicon.CircleCheck, semanticAccentColor(design.StateScale(rptSS)), "expected_title", "copy_expected", item.ExpectedAnswer, "case-expected-scroll-", "", false, nil},
 	}
-	pane := func(idx int, sc bool, extra ...s.Attr) {
+	pane := func(idx int, sc bool, pS, pE float32, extra ...s.Attr) {
 		p, sKey, bg := panes[idx], pick(sc, panes[idx].scPfx+item.Key, ""), pick(idx != 1, c.Sunken, pick(!sc, c.Surface, s.Color{}))
-		pS, pE, pB := pick(!sc || idx == 0, pIn, sIn), pick(sc && idx == 0, sIn, pIn), pick(sc, sIn, pIn)
+		pB := pick(sc, sIn, pIn)
 		ui.Column().Style(append(rptPushIf([]s.Attr{rptM0, s.MinHeight(0)}, bg != (s.Color{}), s.Background(bg)), extra...)...).Children(func() {
 			dis, cp := p.muted || rptTrim(p.body) == "" || (p.buf != nil && p.buf.Streaming()), func() {
 				v.copyToClipboardKeys(p.body, "detail.case_drawer.copied", "detail.case_drawer.copy_failed")
@@ -364,25 +364,24 @@ func (v *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 		}
 		if hasP && (hasR || showE) && winW >= 860 {
 			if showE {
-
 				promptH := max(float32(104), min(float32(180), maxH*0.28))
 				ui.Column().Style(rptGrowBox, s.Gap(0)).Children(func() {
-					pane(0, true, rptWFill, s.MaxHeight(promptH), s.Shrink(0))
+					pane(0, true, pIn, pIn, rptWFill, s.MaxHeight(promptH), s.Shrink(0))
 					cardDivider().Style(rptNS)
 					ui.Row().Style(rptGrowBox, s.Align(s.Stretch), s.Gap(0)).Children(func() {
-						pane(1, true, s.Grow(1), s.Basis(0), s.Height(s.Fill))
+						pane(1, true, pIn, sIn, s.Grow(1), s.Basis(0), s.Height(s.Fill), s.Background(c.Surface))
 						cardVerticalDivider()
-						pane(2, true, s.Grow(1), s.Basis(0), s.Height(s.Fill))
+						pane(2, true, sIn, pIn, s.Grow(1), s.Basis(0), s.Height(s.Fill))
 					})
 				})
 				return
 			}
 			row := ui.Row().Style(rptGrowBox, s.Align(s.Stretch), s.Gap(0))
-			rCol, rA := rptDo(func() { pane(1, true, rptWFill, rptG1) }), []s.Attr{s.Grow(58), rptM0, s.Height(s.Fill), s.MinHeight(0), s.Background(c.Surface)}
-			row.Children(rptDo(func() { pane(0, true, s.Grow(42), s.Height(s.Fill)); cardVerticalDivider() }, func() { ui.Column().Style(rA...).Children(rCol) }))
+			rCol, rA := rptDo(func() { pane(1, true, sIn, pIn, rptWFill, rptG1) }), []s.Attr{s.Grow(58), s.Basis(0), rptM0, s.Height(s.Fill), s.MinHeight(0), s.Background(c.Surface)}
+			row.Children(rptDo(func() { pane(0, true, pIn, sIn, s.Grow(42), s.Basis(0), s.Height(s.Fill)); cardVerticalDivider() }, func() { ui.Column().Style(rA...).Children(rCol) }))
 			return
 		}
-		body := rptDo(pick(hasP, func() { pane(0, false, rptWFill, s.MinHeight(124)) }, func() { miss(rptWFill, s.Padding(sIn, pIn)) }), rptFn(hasR || showE, func() { rptDiv(hasP); pane(1, false, rptWFill, s.MinHeight(124)) }), rptFn(showE, func() { cardDivider(); pane(2, false, rptWFill, s.MinHeight(104)) }))
+		body := rptDo(pick(hasP, func() { pane(0, false, pIn, pIn, rptWFill, s.MinHeight(124)) }, func() { miss(rptWFill, s.Padding(sIn, pIn)) }), rptFn(hasR || showE, func() { rptDiv(hasP); pane(1, false, pIn, pIn, rptWFill, s.MinHeight(124)) }), rptFn(showE, func() { cardDivider(); pane(2, false, pIn, pIn, rptWFill, s.MinHeight(104)) }))
 		scrollPane("case-single-scroll-"+item.Key, respBuf, func() { vStack(0, body) })
 	})
 }

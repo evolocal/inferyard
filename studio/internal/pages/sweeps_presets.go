@@ -108,7 +108,9 @@ func swpRenderAxisSection(kp, title string, leading func(), fam string, values s
 				}
 				axisHint, hasAxisHint := l10nLookupPrefix(design.ContextLocale(), "sweep.axis_hint.", string(f))
 				body := swpDo(
-					func() { swpElse(compact, lblEl, func() { swpBox(lblEl, lblW, swpNoShr) }) },
+					func() {
+						swpElse(compact, lblEl, func() { swpBox(lblEl, lblW, swpNoShr, s.MinHeight(t.Control.SM), s.Justify(s.Center)) })
+					},
 					func() {
 						vGrow(rel.Atomic, func() {
 							swpRow(kp+"sweep-axis-"+string(f), optsF, rowSt).Role(ui.RoleGroup).Label(axisTitle)
@@ -118,7 +120,7 @@ func swpRenderAxisSection(kp, title string, leading func(), fam string, values s
 						})
 					},
 				)
-				pick(compact, func() ui.Element { return vStack(rel.Atomic, body) }, func() ui.Element { return hRow(rel.Group, body) })().Style(s.PaddingY(in.NestedY))
+				pick(compact, func() ui.Element { return vStack(rel.Atomic, body) }, func() ui.Element { return ui.Row().Style(wFill, s.Align(s.Start), s.Gap(rel.Group)).Children(body) })().Style(s.PaddingY(in.NestedY))
 			}
 		}, fillMin0, s.Gap(0), siblingPositionTransition())
 	}

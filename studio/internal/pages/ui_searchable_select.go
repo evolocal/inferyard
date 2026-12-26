@@ -72,7 +72,11 @@ func selectPopupWidthAttrs(trigger ui.Element, minPopupW, maxCapW float32) s.Att
 	maxW := func() float32 {
 		winW := size.Get().Width
 		winMax := pick(winW > 0, max(float32(280), winW-32), max(minPopupW, maxCapW))
-		return max(minW(), min(max(trigW(), maxCapW), winMax))
+		tw := trigW()
+		if tw >= max(minPopupW, float32(240)) {
+			return minW()
+		}
+		return max(minW(), min(max(tw, maxCapW), winMax))
 	}
 	return s.Of(s.MinWidth(minW), s.MaxWidth(maxW))
 }
@@ -249,13 +253,16 @@ func renderSearchableStudioSelect[T comparable](spec studioSelectSpec[T]) {
 	})
 	emitIf(!spec.Rich, func() { tooltipOnParentIfCut(trigger, triggerTxt, curDisp, curVal, t.Type.Body) })
 
+	listKey := "sel-" + spec.Key + "-" + spec.Name
 	dismissGetterOnParentScroll(open.Get, func() { open.Set(false) })
 	ui.Watch(open.Get, func(isOpen, _ bool) {
+		resetMenuVerticalFadeScroll(listKey)
 		if !isOpen {
 			reopen = false
 			emitIf(query.Peek() != "", func() { query.Set("") })
 		}
 	})
+	ui.Watch(query.Get, func(_, _ string) { resetMenuVerticalFadeScroll(listKey) })
 
 	var activePanel ui.Element
 	ui.PopoverBase(trigger, open, func(panel ui.Element) {
@@ -295,9 +302,10 @@ func renderSearchableStudioSelect[T comparable](spec studioSelectSpec[T]) {
 				func() { emitIf(len(visVals) > 0, func() { selectVal(visVals[0]) }) },
 				closeToTrigger,
 			)
+			boxOf(func() { cardDivider() }, wFill, s.Padding(0, 0, t.Space.Inset.ControlY, 0))
 			emitIf(reopen, func() { searchIn.Focus() })
 			itemRad := design.ConcentricRadius(t.Radius.Surface, t.Space.Inset.ControlY)
-			menuVerticalFadeScroll("sel-"+spec.Key+"-"+spec.Name, 280, spec.Name, func() {
+			menuVerticalFadeScroll(listKey, 280, spec.Name, func() {
 				ui.Dynamic(func() {
 					q, curSel, matched := query.Get(), selSig.Get(), 0
 					visEls, visVals = visEls[:0], visVals[:0]

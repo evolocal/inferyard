@@ -697,11 +697,11 @@ func renderReportOSOpsSummaryBand(bd osOpsBreakdown, complete bool) {
 		g, in, c, ty := t.Space.Rel.Atomic, t.Space.Inset, t.Color, t.Type
 		responsiveHost(func(w float32) {
 			rptSplit("report-os-ops-band", compactForWidth(w, defaultCompactContainerWidth), 3, func(i int) {
-				it := bd.Items[i]
+				it, compact := bd.Items[i], compactForWidth(w, defaultCompactContainerWidth)
 				miss, dc, lbl := !it.HasValue || it.PassRate == nil, osOpsRateDotColor(it), tr(it.LabelKey)
 				val, pct := pick(!miss && it.Passed != nil && rptPtr(it.Total) > 0, rptFmt("%d / %d", rptPtr(it.Passed), rptPtr(it.Total)), "—"), pick(!miss && complete, rptFmt("%.0f%%", rptPtr(it.PassRate)*100), "")
 				top, fg := rptDo(func() { secondaryCaption(lbl).Style(rptG1, rptM0, rpt1L) }, rptFn(pct != "", func() { rptCap(pct).Style(rptNS) })), pick(miss, c.FgTertiary, c.FgPrimary)
-				vGrow(g, rptDo(func() { hRow(g, top) }, func() { scLine(val, ty.Metric, 600, fg, true).Selectable() }, rptFn(!miss && complete, func() { renderHorizontalRatioBar(*it.PassRate, dc) }))).Style(s.Padding(in.NestedX, in.Surface))
+				vGrow(g, rptDo(func() { hRow(g, top) }, func() { scLine(val, ty.Metric, 600, fg, true).Selectable() }, rptFn(!miss && complete, func() { renderHorizontalRatioBar(*it.PassRate, dc) }))).Style(styleIf(!compact, s.Basis(0)), s.Padding(in.NestedX, in.Surface))
 			})
 		})
 	})

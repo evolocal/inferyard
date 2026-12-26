@@ -369,27 +369,26 @@ func (s *viewState) dashboardTaskNotices() (notices []core.RunTask) {
 }
 func (s *viewState) dashboardView() {
 	if s.activeAgentBenchCurrent() != nil {
-		s.agentBenchTaskView()
+		layoutFocusedFlow(s.agentBenchTaskView)
 		return
 	}
 	if s.newTaskPending {
-		host := ui.Column().Key("new-task-pending").Style(wFill, style.MinHeight(240), sizeHeightTransition())
-		emitIf(delayedVisible(host, "new-task-pending", true), func() {
-			host.Children(func() {
-				card(tr("dashboard.cancelling.title"), func() {
-					ui.Text(tr("dashboard.cancelling.body")).Style(style.TextColor(design.TokensOf().Color.FgSecondary))
-					progressBar(-1, tr("dashboard.cancelling.progress"))
-				})
-			})
+		cancelling := func() {
+			ui.Text(tr("dashboard.cancelling.body")).Style(style.TextColor(design.TokensOf().Color.FgSecondary))
+			progressBar(-1, tr("dashboard.cancelling.progress"))
+		}
+		layoutFocusedFlow(func() {
+			host := ui.Column().Key("new-task-pending").Style(wFill, style.MinHeight(240), sizeHeightTransition())
+			emitIf(delayedVisible(host, "new-task-pending", true), func() { host.Children(func() { card(tr("dashboard.cancelling.title"), cancelling) }) })
 		})
 		return
 	}
 	if a := registryTaskAssets(s.registry); s.preparingTask() && (!a.model || !a.engine) {
-		layoutFocusedFlow(func() { s.taskAssetsView() })
+		layoutFocusedFlow(s.taskAssetsView)
 		return
 	}
 	t := design.TokensOf()
-	layoutFocusedFlow(func() {
+	pick(s.running() != nil, layoutDataCanvas, layoutFocusedFlow)(func() {
 		vStack(t.Space.Rel.Group, func() {
 			s.workflowView()
 			collapseReveal("dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Space.Rel.Atomic, func() {

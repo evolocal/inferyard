@@ -123,6 +123,9 @@ func TestC3ServicesRunningMergedAgentDockAndWorkbenchHeadless(t *testing.T) {
 	svcR := requireFind(t, f.tt, "Qwen3-8B-Q4.gguf")
 	memR := requireFind(t, f.tt, tr("services.memory_card.title"))
 	t1Must(t, memR.X > svcR.X+svcR.W, "wide 7:5 workbench must place live memory card to right of service card: svc=%+v mem=%+v", svcR, memR)
+	svcCard := requireRole(t, f.tt, ui.RoleGroup, tr("services.section.managed")).Bounds
+	memCard := requireRole(t, f.tt, ui.RoleGroup, tr("services.memory_card.title")).Bounds
+	t1Must(t, math.Abs(float64(svcCard.Y-memCard.Y)) <= 0.5, "wide services top cards must align vertically: svc=%+v mem=%+v", svcCard, memCard)
 
 	magR := requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Magpie"))
 	codexR := requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Codex"))
@@ -187,6 +190,9 @@ func TestC3ServicesEmptyRunnableFirstDualColHeadless(t *testing.T) {
 	heroR := requireFind(t, tt, tr("services.empty.hero_title"))
 	quickR := requireFind(t, tt, tr("services.empty.quickstart_title"))
 	t1Must(t, quickR.X > heroR.X+heroR.W/2, "wide empty state should render side-by-side dual columns: hero=%+v quick=%+v", heroR, quickR)
+	heroCard := requireRole(t, tt, ui.RoleGroup, tr("services.empty.hero_title")).Bounds
+	emptyMemCard := requireRole(t, tt, ui.RoleGroup, tr("services.memory_card.title")).Bounds
+	t1Must(t, math.Abs(float64(heroCard.Y-emptyMemCard.Y)) <= 0.5, "wide empty services top cards must align vertically: hero=%+v mem=%+v", heroCard, emptyMemCard)
 
 	click(t, tt, tr("overview.rec.action.run_now"))
 	advanceSettle(tt, 300*time.Millisecond)
@@ -216,6 +222,9 @@ func TestC3ClientsWideMasterDetailAndLosslessRestoreHeadless(t *testing.T) {
 	listR := requireFind(t, f.tt, tr("services.clients.section.installed"))
 	inspR := requireFind(t, f.tt, tr("services.clients.detail.title"))
 	t1Must(t, inspR.X > listR.X+listR.W, "inspector should sit to the right of client list: list=%+v insp=%+v", listR, inspR)
+	listCard := requireRole(t, f.tt, ui.RoleGroup, tr("services.clients.section.installed")).Bounds
+	inspCard := requireRole(t, f.tt, ui.RoleGroup, tr("services.clients.detail.title")).Bounds
+	t1Must(t, math.Abs(float64(listCard.Y-inspCard.Y)) <= 0.5, "wide clients list and inspector cards must align vertically: list=%+v insp=%+v", listCard, inspCard)
 
 	click(t, f.tt, tr("services.clients.action.restore"))
 	f.drain(t, "lossless restore pi in wide inspector")

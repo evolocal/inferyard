@@ -603,9 +603,9 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 }
 func (s *viewState) renderLeaderboardRow(row leaderboardRow, lay leaderboardTableLayout, extra int, grouped bool, exp *bool, onToggle func()) {
 	t, osOps, m, cols := lbTok(), osOpsBreakdownFromLeaderboardRow(row), lbFmtMetrics(row), lbMetricCols(lay)
-	vals := append(append([]string{m[0]}, lbMap(pick(lay.osOpsCols, osOps.Items[:], nil), formatOSOpsMetricCell)...), m[1], m[2], m[3])
-	hasT, tLbl := grouped && extra > 0 && exp != nil && onToggle != nil, pick(lbPtr(exp), tr("community.leaderboard.group.collapse"), trf("community.leaderboard.group.expand", "count", extra))
-	tog := func() { emitIf(hasT, func() { ghostButton(tLbl).Key("lb-toggle-" + row.Key).OnClick(onToggle) }) }
+	vals, hasT, tLbl := append(append([]string{m[0]}, lbMap(pick(lay.osOpsCols, osOps.Items[:], nil), formatOSOpsMetricCell)...), m[1], m[2], m[3]), grouped && extra > 0 && exp != nil && onToggle != nil, pick(lbPtr(exp), tr("community.leaderboard.group.collapse"), trf("community.leaderboard.group.expand", "count", extra))
+	togBtn := func() { inlineButton(lbBGhost, tLbl).Key("lb-toggle-" + row.Key).OnClick(onToggle) }
+	tog := func() { emitIf(hasT, togBtn) }
 	if lay.compact {
 		vStack(t.Space.Rel.Tight, func() {
 			hRow(t.Space.Rel.Tight, func() { s.renderLeaderboardRowIdentity(row, osOps, lay.osOpsCols); tog() }).Style(lbMin0)
@@ -790,17 +790,17 @@ func (s *viewState) publicUserPageHeader() pageHeaderSpec {
 func (s *viewState) publicUserView() {
 	pu := &s.community.publicUser
 	s.ensurePublicUserLoaded(false)
-	s.lbRetryBanner("public-user-error", "community.public_user.load_failed", pu.loadErr, func() { s.ensurePublicUserLoaded(true) })
-	if pu.profile == nil && len(pu.submissions) == 0 && (pu.loading || pu.loadErr == "") {
-		nfT, nfD := tr("community.public_user.not_found_title"), trf("community.public_user.not_found_desc", "login", pu.login)
-		lbDo(pu.loading, func() { renderCommunityLoadingCard("public-user-loading", "community.public_user.loading", 3) }, func() { communityEmptyCard(remixicon.Globe, nfT, nfD, nil) })
-		return
-	}
-	p, lb := lbPtr(pu.profile), s.ensureLeaderboardInited()
-	name, bio, avURL, joined := cmp.Or(lbTrim(p.DisplayName), pu.login), lbTrim(p.Bio), lbTrim(p.AvatarURL), formatShortISODate(p.CreatedAt)
-	jLbl, sbLbl := trf("community.public_user.joined", "date", joined), trf("community.public_user.submissions_badge", "count", len(pu.submissions))
 	layoutDataCanvas(func() {
 		vStack(lbTok().Space.Rel.Section, func() {
+			s.lbRetryBanner("public-user-error", "community.public_user.load_failed", pu.loadErr, func() { s.ensurePublicUserLoaded(true) })
+			if pu.profile == nil && len(pu.submissions) == 0 && (pu.loading || pu.loadErr == "") {
+				nfT, nfD := tr("community.public_user.not_found_title"), trf("community.public_user.not_found_desc", "login", pu.login)
+				lbDo(pu.loading, func() { renderCommunityLoadingCard("public-user-loading", "community.public_user.loading", 3) }, func() { communityEmptyCard(remixicon.Globe, nfT, nfD, nil) })
+				return
+			}
+			p, lb := lbPtr(pu.profile), s.ensureLeaderboardInited()
+			name, bio, avURL, joined := cmp.Or(lbTrim(p.DisplayName), pu.login), lbTrim(p.Bio), lbTrim(p.AvatarURL), formatShortISODate(p.CreatedAt)
+			jLbl, sbLbl := trf("community.public_user.joined", "date", joined), trf("community.public_user.submissions_badge", "count", len(pu.submissions))
 			s.renderCommunityProfileCard("public-user-profile-card", "public-user-avatar", avURL, pu.login, name, bio, "", func() { emitIf(joined != "—", func() { lbMuted1("· " + jLbl).Style(lbTnum) }) }, func() { lbNeut(sbLbl) }, nil)
 			hw, ph := buildHardwareIndex(lb.officialRows, pu.submissions, lb.aggregates), "community.public_user.search_placeholder"
 			rows := lbMap(pu.submissions, func(sub community.PublicSubmission) leaderboardRow {

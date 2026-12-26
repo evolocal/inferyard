@@ -42,7 +42,7 @@ func (v *viewState) chatView() {
 				ui.Column().Key("chat-wide-history-rail").Style(s.Width(268), s.Height(s.Fill), s.MinHeight(0), swpNoShr, s.Padding(in.NestedX, in.NestedX), s.Gap(rel.Tight), s.Overflow(s.Clip)).Children(func() {
 					hRow(rel.Tight, func() {
 						heading(tr("chat.history.title"), 3).Style(swpGrow0)
-					}).Style(swpWFill)
+					}).Style(swpWFill, s.MinHeight(t.Control.XS))
 					v.renderChatHistoryContent(true)
 				})
 				dividerV()
@@ -61,7 +61,7 @@ func (v *viewState) chatView() {
 							onRst := v.withNotify(func() { sess.Params = core.DefaultChatParams(); v.chatSyncParamInputs(); v.chatSaveParams() })
 							sizedButton(design.ButtonGhost, design.SizeSM, tr("chat.params.reset")).Key("chat-wide-params-reset").Style(swpNoShr).OnClick(onRst)
 						})
-					}).Style(swpWFill)
+					}).Style(swpWFill, s.MinHeight(t.Control.XS))
 					ui.ScrollView().Key("chat-wide-params-scroll").Style(s.Grow(1), s.MinHeight(0), swpWFill).Children(func() {
 						withContainerWidthHint(320-in.NestedX*2, func() {
 							v.renderChatParamsBody()
@@ -71,7 +71,6 @@ func (v *viewState) chatView() {
 			}
 		})
 	})
-	_ = t
 }
 
 func (v *viewState) renderChatDrawers() {

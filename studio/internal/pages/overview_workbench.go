@@ -19,15 +19,14 @@ func (s *viewState) overviewLiveMemoryCard(isRemote bool, node core.NodeSnapshot
 	title := cmp.Or(pick(isRemote, s.nodeHardwareLabel(node), ""), s.starterHardwareSummary(rec), s.hardwareCompactSummary(snapshot, parseErr))
 	hwHint := cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), title)
 	assess := s.overviewMemoryAssessment()
-	design.ApplyMaterial(ui.Column().Key("overview-live-memory-card-"+nodeID).Style(wFill, style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
-		fillRow(t.Space.Rel.Tight, func() {
-			centeredSlot(t.Control.SM, t.Control.SM, func() { renderBrandHardwareIcon(hwHint, 18, remixicon.Cpu, t.Color.Accent) })
-			vGrow(t.Space.Rel.Atomic, func() {
-				capTxt(tr("device.overview.live_memory_heading"), t.Color.FgTertiary, style.FontWeight(600), singleMin0)
-				truncTextMiddle(title, t.Type.Body, 600, t.Color.FgPrimary, true)
+	workbenchSection(t.Space.Rel.Tight, tr("device.overview.live_memory_heading"), nil, func() {
+		design.ApplyMaterial(ui.Column().Key("overview-live-memory-card-"+nodeID).Role(ui.RoleGroup).Label(tr("device.overview.live_memory_heading")).Style(wFill, style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
+			fillRow(t.Space.Rel.Tight, func() {
+				centeredSlot(t.Control.SM, t.Control.SM, func() { renderBrandHardwareIcon(hwHint, 18, remixicon.Cpu, t.Color.Accent) })
+				truncTextMiddle(title, t.Type.Body, 600, t.Color.FgPrimary, true).Style(growMin0)
 			})
+			renderLiveMemoryBar(assess)
 		})
-		renderLiveMemoryBar(assess)
 	})
 }
 
@@ -70,11 +69,11 @@ func (s *viewState) overviewWorkbenchAssetsCard(isRemote bool, node core.NodeSna
 		})
 		hWrap(g.Tight, func() {
 			if isRemote {
-				sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.FolderPlus, tr("nodes.lib.add_model_dir")).
+				sizedIconLabelButton(design.ButtonSecondary, design.SizeMD, buttonIconLeading, remixicon.FolderPlus, tr("nodes.lib.add_model_dir")).
 					Key("overview-link-local-dir").Disabled(!node.Online || s.busy).
 					OnClick(s.withNotify(func() { s.openAddRemoteModelDir(node.Record.NodeID) }))
 			} else {
-				sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.FolderPlus, tr("models.action.add_model_dir")).
+				sizedIconLabelButton(design.ButtonSecondary, design.SizeMD, buttonIconLeading, remixicon.FolderPlus, tr("models.action.add_model_dir")).
 					Key("overview-link-local-dir").Disabled(s.busy).
 					OnClick(s.withNotify(s.openLocalModelDirModal))
 			}
@@ -103,27 +102,29 @@ func (s *viewState) overviewShortcutsCard(isRemote bool) {
 
 func (s *viewState) overviewLiveServicesSection(active []core.EngineState, preparing []pendingServicePrep) {
 	t, total := design.TokensOf(), len(active)+len(preparing)
-	vStack(t.Space.Rel.Group, func() {
+	vStack(t.Space.Rel.Tight, func() {
 		hRow(t.Space.Rel.Tight, func() {
 			hRow(t.Space.Rel.Tight, func() {
 				heading(tr("services.section.managed"), 3)
 				emitIf(total > 1, func() { mutedNum(fmt.Sprintf("%d", total)) })
 			}).Style(growMin0)
-			trailingIconButton(design.ButtonGhost, tr("overview.live.manage_services"), remixicon.ArrowRight).OnClick(s.withNotify(func() { s.navigateTo("services", "") }))
-		}).Style(style.MinHeight(badgeRowMinHeight()))
-		staggerColumn("overview-live-service-list", t.Space.Rel.Group, func(items *design.StaggerList) {
-			for idx, svc := range active {
-				items.Item(cmp.Or(pick(svc.ServiceID != "", "overview-svc-"+svc.ServiceID, ""), fmt.Sprintf("overview-svc-at-%d", idx)), func() {
-					if svc.State == "orphaned" {
-						s.renderOrphanedServiceCard(svc)
-					} else {
-						s.renderRunningServiceCard(svc, idx, total > 1)
-					}
-				})
-			}
-			for _, prep := range preparing {
-				items.Item("overview-prep-"+prep.engine+"|"+prep.model, func() { s.renderPreparingServiceCard(prep) })
-			}
+			trailingIconButton(design.ButtonGhost, tr("overview.live.manage_services"), remixicon.ArrowRight).Style(noShrink, style.Margin(0, -design.TactileButtonMetricsFor(design.SizeMD).IconPaddingX, 0, 0)).OnClick(s.withNotify(func() { s.navigateTo("services", "") }))
+		}).Style(style.MinHeight(workbenchSectionHeaderMinHeight()))
+		ui.Column().Style(fillMin0).Role(ui.RoleGroup).Label(tr("services.section.managed")).Children(func() {
+			staggerColumn("overview-live-service-list", t.Space.Rel.Group, func(items *design.StaggerList) {
+				for idx, svc := range active {
+					items.Item(cmp.Or(pick(svc.ServiceID != "", "overview-svc-"+svc.ServiceID, ""), fmt.Sprintf("overview-svc-at-%d", idx)), func() {
+						if svc.State == "orphaned" {
+							s.renderOrphanedServiceCard(svc)
+						} else {
+							s.renderRunningServiceCard(svc, idx, total > 1)
+						}
+					})
+				}
+				for _, prep := range preparing {
+					items.Item("overview-prep-"+prep.engine+"|"+prep.model, func() { s.renderPreparingServiceCard(prep) })
+				}
+			})
 		})
 	}).Key("overview-live-services")
 }
@@ -163,58 +164,58 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 	expanded := canExpand && s.overviewHwExpanded
 	subParts := appendNonEmpty(nil, pick(len(reg.Models) > 0, trf("overview.hw.models_count", "count", len(reg.Models)), ""), pick(len(reg.Engines) > 0, trf("overview.hw.engines_count", "count", len(reg.Engines)), ""))
 	subText := pick(len(subParts) > 0, strings.Join(subParts, " · "), tr("overview.hw.empty_hint"))
-	statusMinW := dotBadgeMinWidth(currentTheme().Rem(.86), max(12+t.Space.Rel.Atomic, t.Space.Rel.Tight*2+2),
-		tr("nodes.lib.hw_cached"), tr("library.hw.ready"), tr("downloads.starter.badge.detecting"), tr("overview.hw.ready_to_pick"))
 	deviceErr := pick[*core.ApiError](isRemote || s.suppressOutdatedCLIError(s.device.LastError), nil, s.device.LastError)
 	hasInlineDetails := pick(isRemote, len(remoteHW) > 0 && parseErr == nil, (snapshot != nil && parseErr == nil) || parseErr != nil || (snapshot == nil && s.device.LastError == nil && !s.device.Refreshing))
-	vStack(0, func() {
-		memAssess := s.overviewMemoryAssessment()
-		hasMemBar := memAssess.Hardware.TotalGB > 0 || memAssess.Budget.TotalGB > 0
-		strip := design.ApplyMaterial(ui.Column().Key("overview-hw-strip").Style(wFill, style.Gap(0), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
-		stripInnerW := max(float32(200), containerWidth(strip, 0)-t.Card.PaddingX*2-2)
-		strip.Children(func() {
-			withContainerWidthHint(stripInnerW, func() {
-				vStack(t.Space.Rel.Atomic, func() {
-					rowOf(t.Space.Rel.Tight, func() {
-						centeredSlot(t.Control.SM, t.Control.SM, func() { renderBrandHardwareIcon(hwHint, 20, remixicon.Cpu, t.Color.Accent) })
-						ui.Text(title).Style(
-							style.FontSize(t.Type.Body), style.FontWeight(700), style.TextColor(t.Color.FgPrimary),
-							style.FontFeatures("tnum"), growMin0, style.MaxLines(2), style.Pretty(true),
-						)
-						emitIf(isRemote, func() {
-							ghostButton(tr("nodes.action.config")).Style(noShrink).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
+	detailsBtn := pick[func()](canExpand, func() {
+		trailingIconButton(design.ButtonGhost, tr("downloads.starter.device_details"), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)).Style(noShrink, style.Margin(0, -design.TactileButtonMetricsFor(design.SizeMD).IconPaddingX, 0, 0)).Expanded(expanded).OnClick(s.flagClick(&s.overviewHwExpanded, !expanded))
+	}, nil)
+	workbenchSection(t.Space.Rel.Tight, tr("device.overview.live_memory_heading"), detailsBtn, func() {
+		vStack(0, func() {
+			memAssess := s.overviewMemoryAssessment()
+			hasMemBar := memAssess.Hardware.TotalGB > 0 || memAssess.Budget.TotalGB > 0
+			strip := design.ApplyMaterial(ui.Column().Key("overview-hw-strip").Role(ui.RoleGroup).Label(tr("device.overview.live_memory_heading")).Style(wFill, style.Gap(0), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
+			stripInnerW := max(float32(200), containerWidth(strip, 0)-t.Card.PaddingX*2-2)
+			strip.Children(func() {
+				withContainerWidthHint(stripInnerW, func() {
+					vStack(t.Space.Rel.Atomic, func() {
+						rowOf(t.Space.Rel.Tight, func() {
+							centeredSlot(t.Control.SM, t.Control.SM, func() { renderBrandHardwareIcon(hwHint, 20, remixicon.Cpu, t.Color.Accent) })
+							ui.Text(title).Style(
+								style.FontSize(t.Type.Body), style.FontWeight(700), style.TextColor(t.Color.FgPrimary),
+								style.FontFeatures("tnum"), growMin0, style.MaxLines(2), style.Pretty(true),
+							)
+							emitIf(isRemote, func() {
+								ghostButton(tr("nodes.action.config")).Style(noShrink).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
+							})
+						}, fillMin0, style.Align(style.Center))
+						rowOf(t.Space.Rel.Tight, func() {
+							hWrapCenter(t.Space.Rel.Tight, func() {
+								rowOf(0, func() {
+									adaptiveStatusBadge(statusText, statusKind, badgeOptions{Size: design.SizeSM, Style: pick(refreshing, badgeDot, badgeSoft), Live: refreshing}, false).Style(style.AlignSelf(style.Center))
+								}, noShrink, style.MinHeight(badgeRowMinHeight()))
+								tipTrunc(capTxt(subText, t.Color.FgSecondary, style.FontFeatures("tnum"), growMin0, style.MaxLines(2)), subText, t.Type.Caption, false)
+							}).Style(growMin0)
+						}, fillMin0, style.Align(style.Center), style.PaddingStart(t.Control.SM+t.Space.Rel.Tight))
+					})
+					emitIf(hasMemBar, func() {
+						ui.Column().Key("overview-hw-live-mem-"+nodeID).Style(wFill, style.Padding(t.Space.Inset.NestedY, 0, 0, 0)).Children(func() {
+							renderLiveMemoryBar(memAssess)
 						})
-					}, fillMin0, style.Align(style.Center))
-					rowOf(t.Space.Rel.Tight, func() {
-						hWrapCenter(t.Space.Rel.Tight, func() {
-							rowOf(0, func() {
-								adaptiveStatusBadge(statusText, statusKind, badgeOptions{Size: design.SizeSM, Style: pick(refreshing, badgeDot, badgeSoft), Live: refreshing}, false).Style(style.AlignSelf(style.Center))
-							}, noShrink, style.MinHeight(badgeRowMinHeight()), style.MinWidth(statusMinW))
-							tipTrunc(capTxt(subText, t.Color.FgSecondary, style.FontFeatures("tnum"), growMin0, style.MaxLines(2)), subText, t.Type.Caption, false)
-						}).Style(growMin0)
-						emitIf(canExpand, func() {
-							trailingIconButton(design.ButtonGhost, tr("downloads.starter.device_details"), pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)).Style(noShrink).Expanded(expanded).OnClick(s.flagClick(&s.overviewHwExpanded, !expanded))
-						})
-					}, fillMin0, style.Align(style.Center), style.PaddingStart(t.Control.SM+t.Space.Rel.Tight))
-				})
-				emitIf(hasMemBar, func() {
-					ui.Column().Key("overview-hw-live-mem-"+nodeID).Style(wFill, style.Padding(t.Space.Inset.NestedY, 0, 0, 0)).Children(func() {
-						renderLiveMemoryBar(memAssess)
+					})
+					collapseReveal("overview-hw-details-"+nodeID, expanded && hasInlineDetails, 0, func() {
+						keyCol("overview-hw-details-inner-"+nodeID, t.Space.Rel.Group, func() {
+							cardDivider()
+							s.renderOverviewHardwareDetails(isRemote, snapshot, remoteHW, parseErr)
+						}, style.Padding(t.Space.Inset.NestedX, 0, 0, 0), sizeHeightTransition())
 					})
 				})
-				collapseReveal("overview-hw-details-"+nodeID, expanded && hasInlineDetails, 0, func() {
-					keyCol("overview-hw-details-inner-"+nodeID, t.Space.Rel.Group, func() {
-						cardDivider()
-						s.renderOverviewHardwareDetails(isRemote, snapshot, remoteHW, parseErr)
-					}, style.Padding(t.Space.Inset.NestedX, 0, 0, 0), sizeHeightTransition())
-				})
 			})
-		})
-		collapseRevealPadded("overview-hw-error-"+nodeID, expanded && deviceErr != nil, collapseSpacing{Top: t.Space.Rel.Group}, func() {
-			openSettings := s.withNotify(s.openGeneralSettings)
-			errorRecoveryBannerInReveal(deviceErr, func() {
-				s.libraryDeviceRefreshButton(tr("common.retry"))
-				button(tr("common.action.go_settings")).OnClick(openSettings)
+			collapseRevealPadded("overview-hw-error-"+nodeID, expanded && deviceErr != nil, collapseSpacing{Top: t.Space.Rel.Group}, func() {
+				openSettings := s.withNotify(s.openGeneralSettings)
+				errorRecoveryBannerInReveal(deviceErr, func() {
+					s.libraryDeviceRefreshButton(tr("common.retry"))
+					button(tr("common.action.go_settings")).OnClick(openSettings)
+				})
 			})
 		})
 	})

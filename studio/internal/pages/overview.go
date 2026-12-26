@@ -24,9 +24,9 @@ func (s *viewState) overviewView() {
 	active, preparing := s.effectiveManagedServices(), s.pendingStandalonePreparations()
 	hasLive := len(active) > 0 || len(preparing) > 0
 	renderTopLive := func() {
-		keyCol("overview-top-strip-"+nodeID, 0, func() {
-			emitIf(hasLive, func() { s.overviewLiveServicesSection(active, preparing) })
-		}, sizeHeightTransition())
+		collapseReveal("overview-top-strip-"+nodeID, hasLive, 0, func() {
+			s.overviewLiveServicesSection(active, preparing)
+		})
 	}
 	renderHWSlot := func() {
 		keyCol("overview-hw-slot-"+nodeID, 0, func() {
@@ -205,7 +205,7 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 					heading(tr("models.recommended.more_heading"), 2)
 					mutedNum(fmt.Sprintf("%d", len(more)))
 				}).Style(style.MinWidth(0))
-				trailingIconButton(design.ButtonGhost, tr("models.catalog.browse_all"), remixicon.ArrowRight).Style(noShrink).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
+				trailingIconButton(design.ButtonGhost, tr("models.catalog.browse_all"), remixicon.ArrowRight).Style(noShrink, style.Margin(0, -design.TactileButtonMetricsFor(design.SizeMD).IconPaddingX, 0, 0)).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
 			}, fillMin0, style.Wrap(true), style.Justify(style.SpaceBetween))
 			renderModelCardGrid("models-recommended-grid-"+opts.nodeKey, modelCardGridColumns(len(more)), func() {
 				for _, fam := range more {
@@ -238,9 +238,9 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 			})
 			siblingSlot("installed-models-add-dir", func() {
 				if isRemote {
-					sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.FolderPlus, tr("nodes.lib.add_model_dir")).Disabled(!node.Online || s.busy).OnClick(s.withNotify(func() { s.openAddRemoteModelDir(node.Record.NodeID) }))
+					sizedIconLabelButton(design.ButtonSecondary, design.SizeLG, buttonIconLeading, remixicon.FolderPlus, tr("nodes.lib.add_model_dir")).Disabled(!node.Online || s.busy).OnClick(s.withNotify(func() { s.openAddRemoteModelDir(node.Record.NodeID) }))
 				} else {
-					sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.FolderPlus, tr("models.action.add_model_dir")).Disabled(s.busy).OnClick(s.withNotify(s.openLocalModelDirModal))
+					sizedIconLabelButton(design.ButtonSecondary, design.SizeLG, buttonIconLeading, remixicon.FolderPlus, tr("models.action.add_model_dir")).Disabled(s.busy).OnClick(s.withNotify(s.openLocalModelDirModal))
 				}
 			})
 		}, wFill, style.Wrap(true))
