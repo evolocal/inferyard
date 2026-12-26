@@ -731,3 +731,57 @@ func TestVerifyManifestRejectsEmptyIncompleteAndMixedAndPresentationSealDuplicat
 		t.Fatalf("CheckPresentationSeal(subset names) = %v, want presentation_seal_invalid", err)
 	}
 }
+
+func TestTrialEvidenceJSONLSurfacesCorruptErrorsAndPreservesUnsealedMissing(t *testing.T) {
+	root := t.TempDir()
+	j, err := OpenTrialJournal(minimalJournalOpts(root, "jsonl-corrupt-1"))
+	if err != nil {
+		t.Fatalf("OpenTrialJournal: %v", err)
+	}
+	runDir := j.Dir()
+	if err := j.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	// 1. Unsealed missing optional JSONL remains valid and empty.
+	if err := os.Remove(filepath.Join(runDir, "events.jsonl")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	evMissing, err := LoadTrialEvidence(runDir, LoadOptions{AllowUnsealed: true})
+	if err != nil {
+		t.Fatalf("LoadTrialEvidence(missing): %v", err)
+	}
+	if recs, tails, err := evMissing.JSONL("events.jsonl"); err != nil || len(recs) != 0 || len(tails) != 0 {
+		t.Fatalf("JSONL(unsealed missing) = (%v, %v, %v), want empty/nil/nil", recs, tails, err)
+	}
+
+	// 2. Unsealed truncated trailing line preserves parsed records and tail diagnostic without error.
+	if err := os.WriteFile(filepath.Join(runDir, "events.jsonl"), []byte("{\"ok\":1}\n{\"partial\":"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	evTail, err := LoadTrialEvidence(runDir, LoadOptions{AllowUnsealed: true})
+	if err != nil {
+		t.Fatalf("LoadTrialEvidence(tail): %v", err)
+	}
+	if recs, tails, err := evTail.JSONL("events.jsonl"); err != nil || len(recs) != 1 || len(tails) != 1 {
+		t.Fatalf("JSONL(unsealed tail) = (len=%d, tails=%v, err=%v), want 1/1/nil", len(recs), tails, err)
+	}
+
+	// 3. Corrupt JSONL line must return corrupt_jsonl_evidence on both initial and cached reads.
+	if err := os.WriteFile(filepath.Join(runDir, "events.jsonl"), []byte("{\"ok\":1}\n{BROKEN_JSON\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	evCorrupt, err := LoadTrialEvidence(runDir, LoadOptions{AllowUnsealed: true})
+	if err != nil {
+		t.Fatalf("LoadTrialEvidence(corrupt): %v", err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		recs, tails, err := evCorrupt.JSONL("events.jsonl")
+		if !IsEvidenceCode(err, "corrupt_jsonl_evidence") || recs != nil || tails != nil {
+			t.Fatalf("JSONL(corrupt) attempt %d = (%v, %v, %v), want corrupt_jsonl_evidence", attempt, recs, tails, err)
+		}
+	}
+	if _, _, err := evCorrupt.CheckedJSONL("events.jsonl"); !IsEvidenceCode(err, "corrupt_jsonl_evidence") {
+		t.Fatalf("CheckedJSONL(corrupt) = %v, want corrupt_jsonl_evidence", err)
+	}
+}

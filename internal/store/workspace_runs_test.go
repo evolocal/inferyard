@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -405,5 +406,116 @@ func TestReplaceRunCasesAtomicAndSealedProtection(t *testing.T) {
 	}
 	if sealedCases, err := wdb.ListRunCases(ctx, "u-shrink", Budget{}); err != nil || len(sealedCases) != 1 || sealedCases[0].ResponseText != "fresh" {
 		t.Fatalf("sealed cases modified: %+v err=%v", sealedCases, err)
+	}
+}
+
+func TestRejectNonFiniteFloatsInWorkspaceRuns(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ws := t.TempDir()
+	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws, AllowDeleteFallback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = wdb.Close() }()
+
+	if err := wdb.BeginRun(ctx, RunRecord{RunID: "r-valid", ModelName: "m", EngineName: "e"}); err != nil {
+		t.Fatal(err)
+	}
+	okFloat := 12.5
+	if err := wdb.UpsertRunCases(ctx, []RunCaseRecord{{
+		RunID: "r-valid", Ord: 0, CaseID: "c0", ExecutionState: "completed", TTFTMS: &okFloat,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.AppendRunTelemetry(ctx, "r-valid", []RunTelemetryRecord{{
+		RunID: "r-valid", Seq: 1, MetricName: "cpu", CPUPct: &okFloat,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	nonFinite := []struct {
+		name string
+		val  float64
+	}{
+		{"NaN", math.NaN()},
+		{"+Inf", math.Inf(1)},
+		{"-Inf", math.Inf(-1)},
+	}
+
+	for _, nf := range nonFinite {
+		v := nf.val
+		t.Run(nf.name, func(t *testing.T) {
+			if err := wdb.BeginRun(ctx, RunRecord{RunID: "r-bad-" + nf.name, PassRate: &v}); err == nil {
+				t.Fatalf("BeginRun(%s PassRate) expected error", nf.name)
+			}
+			if _, found, err := wdb.GetRun(ctx, "r-bad-"+nf.name); err != nil || found {
+				t.Fatalf("rejected BeginRun persisted row: found=%v err=%v", found, err)
+			}
+			for _, rec := range []RunRecord{
+				{RunID: "r-valid", DecodeTPS: &v},
+				{RunID: "r-valid", OutputTPS: &v},
+				{RunID: "r-valid", PrefillTPS: &v},
+				{RunID: "r-valid", LatencyP50MS: &v},
+				{RunID: "r-valid", LatencyP95MS: &v},
+			} {
+				if err := wdb.UpsertRun(ctx, rec); err == nil {
+					t.Fatalf("UpsertRun(%+v) expected error", rec)
+				}
+			}
+			for _, c := range []RunCaseRecord{
+				{RunID: "r-valid", Ord: 1, CaseID: "c1", TTFTMS: &v},
+				{RunID: "r-valid", Ord: 1, CaseID: "c1", DecodeTPS: &v},
+				{RunID: "r-valid", Ord: 1, CaseID: "c1", OutputTPS: &v},
+				{RunID: "r-valid", Ord: 1, CaseID: "c1", DurationMS: &v},
+			} {
+				if err := wdb.UpsertRunCases(ctx, []RunCaseRecord{
+					{RunID: "r-valid", Ord: 2, CaseID: "c2", ExecutionState: "completed"},
+					c,
+				}); err == nil {
+					t.Fatalf("UpsertRunCases(%+v) expected error", c)
+				}
+				if err := wdb.UpsertRunCaseWithTelemetry(ctx, c, nil); err == nil {
+					t.Fatalf("UpsertRunCaseWithTelemetry(bad case %+v) expected error", c)
+				}
+				if err := wdb.ReplaceRunCases(ctx, "r-valid", []RunCaseRecord{c}); err == nil {
+					t.Fatalf("ReplaceRunCases(%+v) expected error", c)
+				}
+			}
+			for _, tel := range []RunTelemetryRecord{
+				{RunID: "r-valid", Seq: 2, MetricName: "cpu", CPUPct: &v},
+				{RunID: "r-valid", Seq: 2, MetricName: "gpu", GPUUtilPct: &v},
+				{RunID: "r-valid", Seq: 2, MetricName: "pwr", PowerWatts: &v},
+			} {
+				if err := wdb.UpsertRunCaseWithTelemetry(ctx, RunCaseRecord{
+					RunID: "r-valid", Ord: 3, CaseID: "c3", ExecutionState: "completed",
+				}, []RunTelemetryRecord{tel}); err == nil {
+					t.Fatalf("UpsertRunCaseWithTelemetry(bad tel %+v) expected error", tel)
+				}
+				if err := wdb.AppendRunTelemetry(ctx, "r-valid", []RunTelemetryRecord{tel}); err == nil {
+					t.Fatalf("AppendRunTelemetry(%+v) expected error", tel)
+				}
+				if err := wdb.ReplaceRunTelemetry(ctx, "r-valid", []RunTelemetryRecord{tel}); err == nil {
+					t.Fatalf("ReplaceRunTelemetry(%+v) expected error", tel)
+				}
+			}
+			if _, err := wdb.SealRun(ctx, RunSealParams{
+				RunID: "r-valid", Status: "complete", Completeness: "complete", DecodeTPS: &v,
+			}); err == nil {
+				t.Fatalf("SealRun(%s DecodeTPS) expected error", nf.name)
+			}
+		})
+	}
+
+	// Verify none of the rejected writes modified or deleted existing data.
+	gotRun, found, err := wdb.GetRun(ctx, "r-valid")
+	if err != nil || !found || gotRun.Sealed {
+		t.Fatalf("r-valid unexpected state: found=%v sealed=%v err=%v", found, gotRun.Sealed, err)
+	}
+	if cases, err := wdb.ListRunCases(ctx, "r-valid", Budget{}); err != nil || len(cases) != 1 || cases[0].CaseID != "c0" {
+		t.Fatalf("existing cases altered after rejected writes: %+v err=%v", cases, err)
+	}
+	if tel, err := wdb.ListRunTelemetry(ctx, "r-valid", Budget{}); err != nil || len(tel) != 1 || tel[0].Seq != 1 {
+		t.Fatalf("existing telemetry altered after rejected writes: %+v err=%v", tel, err)
 	}
 }

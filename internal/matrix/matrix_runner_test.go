@@ -1,12 +1,14 @@
 package matrix
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -270,5 +272,50 @@ func TestMatrixBlocksLocksCancelRecoveryAndFloatResume(t *testing.T) {
 	}
 	if aliveTok, _ := RecoveryFields(stateFile, nil, func(int) (int64, error) { return 12345, nil }); aliveTok != "" {
 		t.Fatalf("RecoveryFields alive should be empty, got %q", aliveTok)
+	}
+}
+
+func TestPublishStudioReportConcurrentNoCollision(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.json")
+	payload := []byte(strings.Repeat(`{"key":"value"}`, 2048))
+	if err := os.WriteFile(src, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reportsRoot := filepath.Join(dir, "reports")
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	start := make(chan struct{})
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for range 10 {
+				if _, err := publishStudioReport(src, "same-run", reportsRoot); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent publishStudioReport failed: %v", err)
+	}
+	dstDir := filepath.Join(reportsRoot, "same-run")
+	got, err := os.ReadFile(filepath.Join(dstDir, "studio.json"))
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("published studio.json mismatch: err=%v len=%d", err, len(got))
+	}
+	entries, err := os.ReadDir(dstDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "studio.json" {
+		t.Fatalf("unexpected leftover files in %s: %v", dstDir, entries)
 	}
 }

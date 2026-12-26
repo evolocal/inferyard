@@ -410,3 +410,49 @@ func TestRecordTurnSurfacesAndLogsTurnsLogErrors(t *testing.T) {
 		t.Fatalf("expected non-empty turns.jsonl, stat=(%v, %v)", info, err)
 	}
 }
+
+func TestBridgedSSE_DualReasoningDeduplication(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		// Chunk 1: both aliases present -> prefer reasoning_content only.
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think\",\"reasoning\":\"think\"}}]}\n\n")
+		// Chunk 2: reasoning_content empty -> fallback to reasoning.
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"\",\"reasoning\":\"-more\"}}]}\n\n")
+		// Chunk 3: reasoning_content absent -> fallback to reasoning.
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"!\"}}]}\n\n")
+		// Chunk 4: content + finish.
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ans\"},\"finish_reason\":\"stop\"}]}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+
+	srv, err := Start(context.Background(), Config{
+		UpstreamBaseURL:           upstream.URL,
+		UpstreamSupportsResponses: boolPtr(false),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer srv.Close(context.Background())
+
+	resp := postResponsesJSON(t, srv, `{"model":"test","input":"hi","stream":true}`)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	body := string(raw)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d: %s", resp.StatusCode, body)
+	}
+	if strings.Contains(body, `"text":"thinkthink"`) {
+		t.Fatalf("bridged SSE doubled dual-alias reasoning: %s", body)
+	}
+	if !strings.Contains(body, `"text":"think-more!"`) {
+		t.Fatalf("expected deduplicated reasoning text \"think-more!\" in SSE output, got: %s", body)
+	}
+	if !strings.Contains(body, `"text":"ans"`) {
+		t.Fatalf("expected answer text \"ans\" in SSE output, got: %s", body)
+	}
+}

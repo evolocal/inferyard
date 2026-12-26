@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -259,5 +260,38 @@ func TestDashboardViewFloat64FallbackMissingCountsAndCustomCategories(t *testing
 	}
 	if *dashCustom.Quality.Numerator != 16 || *dashCustom.Quality.Denominator != 30 || *dashCustom.Quality.Excluded != 1 {
 		t.Fatalf("unexpected totals with custom categories: %d/%d excl=%d", *dashCustom.Quality.Numerator, *dashCustom.Quality.Denominator, *dashCustom.Quality.Excluded)
+	}
+}
+
+func TestStrictFiniteFloatRejectsNonFinite(t *testing.T) {
+	badInputs := []any{
+		math.NaN(), math.Inf(1), math.Inf(-1),
+		float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1)),
+		json.Number("NaN"), json.Number("Inf"), json.Number("-Inf"), json.Number("1e999"), json.Number("bad"),
+		"1.5", nil, true,
+	}
+	for _, bad := range badInputs {
+		if f, ok := strictFiniteFloat(bad); ok || f != 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+			t.Fatalf("strictFiniteFloat(%#v) = (%v, %v), want (0, false)", bad, f, ok)
+		}
+		if p := optFloat64Ptr(bad); p != nil {
+			t.Fatalf("optFloat64Ptr(%#v) = %v, want nil", bad, *p)
+		}
+	}
+
+	goodInputs := []struct {
+		in   any
+		want float64
+	}{
+		{int(7), 7},
+		{int64(-3), -3},
+		{float64(1.25), 1.25},
+		{float32(2.5), 2.5},
+		{json.Number("3.5"), 3.5},
+	}
+	for _, tc := range goodInputs {
+		if f, ok := strictFiniteFloat(tc.in); !ok || f != tc.want {
+			t.Fatalf("strictFiniteFloat(%#v) = (%v, %v), want (%v, true)", tc.in, f, ok, tc.want)
+		}
 	}
 }

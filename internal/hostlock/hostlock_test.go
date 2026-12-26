@@ -306,6 +306,17 @@ func TestParseStateSchemaValidation(t *testing.T) {
 		`{"schema_version":1,"dirty":false,"local_service":null}`,
 		`{"schema_version":1,"dirty":false,"local_service":{"definition":"local-host-service.v1","scope_sha256":"` + testScopeSHA + `","service":{"pid":10,"start_ticks":20}}}`,
 		`{"schema_version":1,"dirty":true,"dirty_token":"t","run_id":"r","kind":"k","endpoint":"e","server_pid":0,"process_start_ticks":1,"request_id":"q"}`,
+		`{"schema_version":1,"dirty":false,"Local_Service":{"definition":"bogus","scope_sha256":"not-hex","service":{"pid":-999}}}`,
+		`{"schema_version":1,"dirty":false,"Local_Service":{"definition":"local-host-service.v1","scope_sha256":"` + testScopeSHA + `","service":{"pid":10,"start_ticks":20,"workers":[]}}}`,
+		`{"SCHEMA_VERSION":1,"DIRTY":true,"dirty_token":"tok1","run_id":"run1","kind":"run","endpoint":"http://127.0.0.1:8080","request_id":"req1","server_pid":123,"process_start_ticks":456}`,
+		`{"schema_version":1,"dirty":true,"DIRTY_TOKEN":"tok1","run_id":"run1","kind":"run","endpoint":"http://127.0.0.1:8080","request_id":"req1","server_pid":123,"process_start_ticks":456}`,
+		`{"schema_version":1,"dirty":false,"unknown_field":"corrupted"}`,
+		`{"schema_version":1,"dirty":false,"Migration":{"legacy":true}}`,
+		`{"schema_version":1,"dirty":false,"local_service":{"Definition":"local-host-service.v1","scope_sha256":"` + testScopeSHA + `","service":{"pid":10,"start_ticks":20,"workers":[]}}}`,
+		`{"schema_version":1,"dirty":false,"local_service":{"definition":"local-host-service.v1","scope_sha256":"` + testScopeSHA + `","service":{"PID":10,"start_ticks":20,"workers":[]}}}`,
+		`{"schema_version":1,"dirty":false,"local_service":{"definition":"local-host-service.v1","scope_sha256":"` + testScopeSHA + `","service":{"pid":10,"start_ticks":20,"workers":[{"PID":11,"start_ticks":21}]}}}`,
+		`{"schema_version":1,"dirty":false,"local_service":{"definition":"local-host-service.v1","scope_sha256":"` + testScopeSHA + `","service":{"pid":10.0,"start_ticks":20,"workers":[]}}}`,
+		`{"schema_version":1,"dirty":true,"dirty_token":"t","run_id":"r","kind":"k","endpoint":"e","server_pid":10.0,"process_start_ticks":1,"request_id":"q"}`,
 	} {
 		if _, err := ParseState([]byte(bad)); !IsCode(err, ErrCodeInvalidHostState) {
 			t.Errorf("ParseState(%s) = %v, want invalid_host_state", bad, err)

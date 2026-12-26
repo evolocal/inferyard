@@ -276,7 +276,9 @@ func defaultProbeVersion(ctx context.Context, binPath string, args []string) str
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	_ = cmd.Run()
+	if err := cmd.Run(); err != nil {
+		return ""
+	}
 	raw := strings.TrimSpace(stdout.String())
 	if raw == "" {
 		raw = strings.TrimSpace(stderr.String())

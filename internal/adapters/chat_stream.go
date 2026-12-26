@@ -389,10 +389,11 @@ func (r *chatStreamRunner) acceptTextAndTools(container map[string]any, ts int64
 		return err
 	}
 	if r.isPrism() {
-		if err := r.acceptText("reasoning", container["reasoning_content"], ts, streaming); err != nil {
+		rawReasoning, err := r.selectPrismReasoning(container)
+		if err != nil {
 			return err
 		}
-		if err := r.acceptText("reasoning", container["reasoning"], ts, streaming); err != nil {
+		if err := r.acceptText("reasoning", rawReasoning, ts, streaming); err != nil {
 			return err
 		}
 	} else {
@@ -416,6 +417,28 @@ func (r *chatStreamRunner) acceptTextAndTools(container map[string]any, ts int64
 		}
 	}
 	return nil
+}
+
+func (r *chatStreamRunner) selectPrismReasoning(container map[string]any) (any, error) {
+	rawRC := container["reasoning_content"]
+	rawR := container["reasoning"]
+	var rc string
+	if rawRC != nil {
+		s, ok := rawRC.(string)
+		if !ok {
+			return nil, r.protoErr("invalid_content_type", "lab_generation_delta")
+		}
+		rc = s
+	}
+	if rawR != nil {
+		if _, ok := rawR.(string); !ok {
+			return nil, r.protoErr("invalid_content_type", "lab_generation_delta")
+		}
+	}
+	if rc != "" {
+		return rc, nil
+	}
+	return rawR, nil
 }
 
 func (r *chatStreamRunner) acceptText(channel string, raw any, ts int64, streaming bool) error {

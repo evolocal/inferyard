@@ -377,3 +377,184 @@ func TestPrismConsumeSSEChecksReadErrAndDecoderFinishOnDone(t *testing.T) {
 		}
 	})
 }
+
+func TestPrismDualReasoningDeduplication(t *testing.T) {
+	t.Run("ordinary_prefers_reasoning_content_over_reasoning", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","reasoning_content":"step1","reasoning":"step1","content":"42"},"finish_reason":"stop"}]}`)
+		}))
+		defer srv.Close()
+
+		adapter, err := NewPrismAdapter(srv.URL, Options{})
+		if err != nil {
+			t.Fatalf("NewPrismAdapter: %v", err)
+		}
+		defer adapter.Close()
+
+		body := map[string]any{"model": "m", "messages": []any{map[string]any{"role": "user", "content": "q"}}, "stream": false}
+		term, err := adapter.Generate(context.Background(), body, 5*time.Second, nil, nil)
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		if term["execution_state"] != "completed" {
+			t.Fatalf("expected completed, got %+v", term)
+		}
+		if term["reasoning"] != "step1" || term["content"] != "42" {
+			t.Fatalf("got reasoning=%q content=%q, want reasoning=%q content=%q", term["reasoning"], term["content"], "step1", "42")
+		}
+	})
+
+	t.Run("streaming_deduplicates_and_falls_back_when_empty_or_absent", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"a\",\"reasoning\":\"a\"}}]}\n\n")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"\",\"reasoning\":\"b\"}}]}\n\n")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"c\"}}]}\n\n")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n")
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		}))
+		defer srv.Close()
+
+		adapter, err := NewPrismAdapter(srv.URL, Options{})
+		if err != nil {
+			t.Fatalf("NewPrismAdapter: %v", err)
+		}
+		defer adapter.Close()
+
+		body := map[string]any{"model": "m", "messages": []any{map[string]any{"role": "user", "content": "q"}}, "stream": true}
+		term, err := adapter.Generate(context.Background(), body, 5*time.Second, nil, nil)
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		if term["execution_state"] != "completed" {
+			t.Fatalf("expected completed, got %+v", term)
+		}
+		if term["reasoning"] != "abc" || term["content"] != "ok" {
+			t.Fatalf("got reasoning=%q content=%q, want reasoning=%q content=%q", term["reasoning"], term["content"], "abc", "ok")
+		}
+	})
+
+	t.Run("non_string_reasoning_or_reasoning_content_rejected", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			payload string
+		}{
+			{"invalid_reasoning_content", `{"choices":[{"index":0,"message":{"role":"assistant","reasoning_content":123,"reasoning":"ok","content":"42"},"finish_reason":"stop"}]}`},
+			{"invalid_reasoning_alongside_valid_rc", `{"choices":[{"index":0,"message":{"role":"assistant","reasoning_content":"ok","reasoning":123,"content":"42"},"finish_reason":"stop"}]}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, tc.payload)
+				}))
+				defer srv.Close()
+
+				adapter, err := NewPrismAdapter(srv.URL, Options{})
+				if err != nil {
+					t.Fatalf("NewPrismAdapter: %v", err)
+				}
+				defer adapter.Close()
+
+				body := map[string]any{"model": "m", "messages": []any{map[string]any{"role": "user", "content": "q"}}, "stream": false}
+				term, err := adapter.Generate(context.Background(), body, 5*time.Second, nil, nil)
+				if err != nil {
+					t.Fatalf("Generate: %v", err)
+				}
+				if term["execution_state"] != "failed" || term["error_category"] != "invalid_content_type" {
+					t.Fatalf("expected invalid_content_type failure, got %+v", term)
+				}
+			})
+		}
+	})
+}
+
+func TestCheckLoadedGaugeMetricQuoteAwareLabels(t *testing.T) {
+	cases := []struct {
+		name        string
+		metrics     string
+		gauge       string
+		wantPresent bool
+		wantLoaded  bool
+		wantValid   bool
+	}{
+		{
+			name:        "brace_inside_quoted_label_value_unloaded",
+			metrics:     "my_model_loaded{model=\"weird}name\"} 0\n",
+			gauge:       "my_model_loaded",
+			wantPresent: true, wantLoaded: false, wantValid: true,
+		},
+		{
+			name:        "escaped_quote_backslash_and_brace_in_label",
+			metrics:     "my_model_loaded{model=\"a\\\"b}c\\\\\"} 0\n",
+			gauge:       "my_model_loaded",
+			wantPresent: true, wantLoaded: false, wantValid: true,
+		},
+		{
+			name:        "multiple_labels_trailing_comma_timestamp_loaded",
+			metrics:     "my_model_loaded{model=\"x}y\", env=\"prod\",} 1 1700000000000\n",
+			gauge:       "my_model_loaded",
+			wantPresent: true, wantLoaded: true, wantValid: true,
+		},
+		{
+			name:        "empty_braces_and_colon_metric_name",
+			metrics:     "strata:model_loaded{} 0\n",
+			gauge:       "strata:model_loaded",
+			wantPresent: true, wantLoaded: false, wantValid: true,
+		},
+		{
+			name:        "similar_prefix_metric_not_confused",
+			metrics:     "my_model_loaded_extra{model=\"weird}name\"} 0\n",
+			gauge:       "my_model_loaded",
+			wantPresent: false, wantLoaded: true, wantValid: true,
+		},
+		{
+			name:        "unrelated_malformed_metric_ignored",
+			metrics:     "other_metric{broken 0\nmy_model_loaded{model=\"ok}1\"} 1\n",
+			gauge:       "my_model_loaded",
+			wantPresent: true, wantLoaded: true, wantValid: true,
+		},
+		{
+			name:        "malformed_unterminated_quote_on_target_gauge_invalid",
+			metrics:     "my_model_loaded{model=\"unterminated} 0\n",
+			gauge:       "my_model_loaded",
+			wantPresent: true, wantLoaded: false, wantValid: false,
+		},
+		{
+			name:        "nan_value_invalid",
+			metrics:     "my_model_loaded{model=\"a}b\"} NaN\n",
+			gauge:       "my_model_loaded",
+			wantPresent: true, wantLoaded: false, wantValid: false,
+		},
+		{
+			name:        "inf_value_invalid",
+			metrics:     "my_model_loaded{model=\"a}b\"} +Inf\n",
+			gauge:       "my_model_loaded",
+			wantPresent: true, wantLoaded: false, wantValid: false,
+		},
+		{
+			name:        "extra_trailing_token_invalid",
+			metrics:     "my_model_loaded{model=\"a}b\"} 1 1700000000 extra\n",
+			gauge:       "my_model_loaded",
+			wantPresent: true, wantLoaded: false, wantValid: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			present, loaded, valid := checkLoadedGaugeMetric(tc.metrics, tc.gauge)
+			if present != tc.wantPresent || loaded != tc.wantLoaded || valid != tc.wantValid {
+				t.Fatalf("checkLoadedGaugeMetric(%q) = (present=%v, loaded=%v, valid=%v), want (%v, %v, %v)",
+					tc.metrics, present, loaded, valid, tc.wantPresent, tc.wantLoaded, tc.wantValid)
+			}
+		})
+	}
+
+	// Integration with ValidateLocalQueue: strata model with '}' in label and value 0 must fail as not loaded.
+	unloadedStrata := "strata:model_loaded{model=\"weird}name\"} 0\nllamacpp:requests_processing 0\nllamacpp:requests_deferred 0\n"
+	_, err := ValidateLocalQueue("strata", "weird}name", &unloadedStrata, nil)
+	var ft *FitTransportError
+	if !errors.As(err, &ft) || ft.Reason != "polystrata_model_not_loaded" {
+		t.Fatalf("ValidateLocalQueue(strata unloaded with brace label) = %v, want FitTransportError(polystrata_model_not_loaded)", err)
+	}
+}

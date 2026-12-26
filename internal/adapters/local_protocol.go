@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"math"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -19,7 +20,6 @@ var (
 	omlxVerRe     = regexp.MustCompile(`^v?[0-9][A-Za-z0-9.+_-]{0,127}$`)
 	strataVerRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_/\- ]{0,127}$`)
 	winAbsDriveRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-	promSampleRe  = regexp.MustCompile(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{[^}]*\})?[ \t]+(\S+)(?:[ \t]+\S+)?$`)
 )
 
 // IsStrataFamily reports whether family declares a Strata-style runtime-config server contract.
@@ -219,6 +219,148 @@ func resolveStatusServiceVersion(payload, cfg map[string]any) string {
 	return ""
 }
 
+func isPromMetricStart(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == ':'
+}
+
+func isPromMetricChar(b byte) bool {
+	return isPromMetricStart(b) || (b >= '0' && b <= '9')
+}
+
+func isPromLabelStart(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+func isPromLabelChar(b byte) bool {
+	return isPromLabelStart(b) || (b >= '0' && b <= '9')
+}
+
+// parsePromSampleLine parses a trimmed Prometheus exposition sample line with
+// quote-aware label scanning so '}' inside quoted label values is preserved.
+func parsePromSampleLine(s string) (metricName, rawVal string, ok bool) {
+	if len(s) == 0 || !isPromMetricStart(s[0]) {
+		return "", "", false
+	}
+	i := 1
+	for i < len(s) && isPromMetricChar(s[i]) {
+		i++
+	}
+	metricName = s[:i]
+	if i >= len(s) {
+		return metricName, "", false
+	}
+	wsBeforeBrace := i
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	if i < len(s) && s[i] == '{' {
+		i++
+		for {
+			for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+				i++
+			}
+			if i >= len(s) {
+				return metricName, "", false
+			}
+			if s[i] == '}' {
+				i++
+				break
+			}
+			if !isPromLabelStart(s[i]) {
+				return metricName, "", false
+			}
+			i++
+			for i < len(s) && isPromLabelChar(s[i]) {
+				i++
+			}
+			for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+				i++
+			}
+			if i >= len(s) || s[i] != '=' {
+				return metricName, "", false
+			}
+			i++
+			for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+				i++
+			}
+			if i >= len(s) || s[i] != '"' {
+				return metricName, "", false
+			}
+			i++
+			closed := false
+			for i < len(s) {
+				if s[i] == '\\' {
+					if i+1 >= len(s) {
+						return metricName, "", false
+					}
+					i += 2
+					continue
+				}
+				if s[i] == '"' {
+					i++
+					closed = true
+					break
+				}
+				i++
+			}
+			if !closed {
+				return metricName, "", false
+			}
+			for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+				i++
+			}
+			if i >= len(s) {
+				return metricName, "", false
+			}
+			if s[i] == ',' {
+				i++
+				continue
+			}
+			if s[i] == '}' {
+				i++
+				break
+			}
+			return metricName, "", false
+		}
+	} else {
+		i = wsBeforeBrace
+	}
+	if i >= len(s) || (s[i] != ' ' && s[i] != '\t') {
+		return metricName, "", false
+	}
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	valStart := i
+	for i < len(s) && s[i] != ' ' && s[i] != '\t' {
+		i++
+	}
+	if i == valStart {
+		return metricName, "", false
+	}
+	rawVal = s[valStart:i]
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	if i < len(s) {
+		tsStart := i
+		for i < len(s) && s[i] != ' ' && s[i] != '\t' {
+			i++
+		}
+		ts, err := strconv.ParseFloat(s[tsStart:i], 64)
+		if err != nil || math.IsNaN(ts) || math.IsInf(ts, 0) {
+			return metricName, "", false
+		}
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i < len(s) {
+			return metricName, "", false
+		}
+	}
+	return metricName, rawVal, true
+}
+
 func checkLoadedGaugeMetric(rawMetrics, gaugeName string) (present, loaded, valid bool) {
 	valid = true
 	loaded = true
@@ -230,12 +372,15 @@ func checkLoadedGaugeMetric(rawMetrics, gaugeName string) (present, loaded, vali
 		if s == "" || s[0] == '#' {
 			continue
 		}
-		m := promSampleRe.FindStringSubmatch(s)
-		if m == nil || m[1] != gaugeName {
+		name, rawVal, ok := parsePromSampleLine(s)
+		if name != gaugeName {
 			continue
 		}
-		v, err := strconv.ParseFloat(m[2], 64)
-		if err != nil {
+		if !ok {
+			return true, false, false
+		}
+		v, err := strconv.ParseFloat(rawVal, 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 			return true, false, false
 		}
 		present = true

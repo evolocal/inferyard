@@ -151,11 +151,12 @@ func (b *responsesSSEBridge) handleChatSSEData(data string) {
 		return
 	}
 
-	if r, ok := delta["reasoning_content"].(string); ok && r != "" {
-		b.onReasoningDelta(r)
+	reasoning, _ := delta["reasoning_content"].(string)
+	if reasoning == "" {
+		reasoning, _ = delta["reasoning"].(string)
 	}
-	if r, ok := delta["reasoning"].(string); ok && r != "" {
-		b.onReasoningDelta(r)
+	if reasoning != "" {
+		b.onReasoningDelta(reasoning)
 	}
 	if c, ok := delta["content"].(string); ok && c != "" {
 		b.onContentDelta(c)

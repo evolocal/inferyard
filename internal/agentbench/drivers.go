@@ -219,7 +219,9 @@ func normalizeVersion(raw string) string {
 		trimmed := strings.TrimSpace(line)
 		if trimmed != "" {
 			if len(trimmed) > 64 {
-				return trimmed[:64]
+				if runes := []rune(trimmed); len(runes) > 64 {
+					return string(runes[:64])
+				}
 			}
 			return trimmed
 		}

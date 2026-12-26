@@ -134,7 +134,7 @@ func TestToolCatalogSchemasAndBatchLimits(t *testing.T) {
 		t.Fatalf("unexpected agent_bench descriptions: drivers=%q start=%q", seen["agent_bench_drivers"].Description, seen["agent_bench_start"].Description)
 	}
 
-	// Oversized batch -> -32600; canceled context batch -> empty.
+	// Oversized batch -> -32600; canceled context batch -> cancelled error for IDs, empty for notifications.
 	tooMany := make([]M, maxRPCBatchSize+1)
 	for i := range tooMany {
 		tooMany[i] = M{"jsonrpc": "2.0", "id": i + 1, "method": "ping"}
@@ -146,8 +146,71 @@ func TestToolCatalogSchemasAndBatchLimits(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	small, _ := json.Marshal([]M{{"jsonrpc": "2.0", "id": 1, "method": "ping"}})
-	if resp, _, _ := h.HandlePayload(canceled, small); len(resp) != 0 {
-		t.Fatalf("expected empty response for canceled batch, got %s", string(resp))
+	respCanceled, _, _ := h.HandlePayload(canceled, small)
+	var canceledReplies []rpcResponse
+	if err := json.Unmarshal(respCanceled, &canceledReplies); err != nil || len(canceledReplies) != 1 || string(canceledReplies[0].ID) != "1" || canceledReplies[0].Error == nil || canceledReplies[0].Error.Code != -32000 {
+		t.Fatalf("expected cancelled JSON-RPC error for canceled batch, got err=%v raw=%s", err, string(respCanceled))
+	}
+	notifBatch, _ := json.Marshal([]M{{"jsonrpc": "2.0", "method": "notifications/initialized"}})
+	if resp, _, _ := h.HandlePayload(canceled, notifBatch); len(resp) != 0 {
+		t.Fatalf("expected empty response for canceled notification batch, got %s", string(resp))
+	}
+}
+
+func TestHandlePayloadMidBatchCancelEmitsCancelledErrors(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	h := NewHandler(&core.Service{})
+	var skippedCalls atomic.Int32
+	h.index["cancel_now"] = Tool{
+		Meta: ToolMeta{Name: "cancel_now"},
+		Handler: func(context.Context, *core.Service, json.RawMessage) (any, error) {
+			cancel()
+			return M{"ok": true}, nil
+		},
+	}
+	h.index["must_not_run"] = Tool{
+		Meta: ToolMeta{Name: "must_not_run"},
+		Handler: func(context.Context, *core.Service, json.RawMessage) (any, error) {
+			skippedCalls.Add(1)
+			return M{"ran": true}, nil
+		},
+	}
+
+	batch := `[
+		{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cancel_now","arguments":{}}},
+		{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"must_not_run","arguments":{}}},
+		{"jsonrpc":"2.0","method":"notifications/initialized"},
+		{"jsonrpc":"2.0","id":"req-3","method":"ping"}
+	]`
+	reply, _, _ := h.HandlePayload(ctx, []byte(batch))
+	if skippedCalls.Load() != 0 {
+		t.Fatalf("expected post-cancel tool not to execute, got %d calls", skippedCalls.Load())
+	}
+	var resps []rpcResponse
+	if err := json.Unmarshal(reply, &resps); err != nil {
+		t.Fatalf("unmarshal batch reply: %v (%s)", err, string(reply))
+	}
+	if len(resps) != 3 {
+		t.Fatalf("expected 3 responses (id:1 result, id:2 error, id:req-3 error; notification omitted), got %d: %s", len(resps), string(reply))
+	}
+	if string(resps[0].ID) != "1" || resps[0].Error != nil {
+		t.Fatalf("item 0 expected success for id=1, got %+v", resps[0])
+	}
+	if string(resps[1].ID) != "2" || resps[1].Error == nil || resps[1].Error.Code != -32000 {
+		t.Fatalf("item 1 expected -32000 cancelled error for id=2, got %+v", resps[1])
+	}
+	if string(resps[2].ID) != `"req-3"` || resps[2].Error == nil || resps[2].Error.Code != -32000 {
+		t.Fatalf("item 2 expected -32000 cancelled error for id=req-3, got %+v", resps[2])
+	}
+
+	// Single pre-canceled request returns single JSON-RPC error object (not array); notification returns nil.
+	singleReply, _, _ := h.HandlePayload(ctx, []byte(`{"jsonrpc":"2.0","id":9,"method":"ping"}`))
+	var singleResp rpcResponse
+	if err := json.Unmarshal(singleReply, &singleResp); err != nil || string(singleResp.ID) != "9" || singleResp.Error == nil || singleResp.Error.Code != -32000 {
+		t.Fatalf("single pre-canceled request: err=%v raw=%s", err, string(singleReply))
+	}
+	if notifReply, _, _ := h.HandlePayload(ctx, []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); len(notifReply) != 0 {
+		t.Fatalf("single pre-canceled notification expected nil, got %s", string(notifReply))
 	}
 }
 

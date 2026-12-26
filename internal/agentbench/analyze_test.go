@@ -327,3 +327,75 @@ func TestComputeColdPrefillRequiresHTTP200(t *testing.T) {
 		t.Fatalf("HTTP 200 Turn 1: got tps=%v ttft=%v src=%v", tps, ttftS, src)
 	}
 }
+
+func TestReadTelemetrySummaryFailsClosedAndValidatesValues(t *testing.T) {
+	badCases := []struct {
+		name    string
+		content string
+	}{
+		{
+			name:    "truncated_json_line",
+			content: "{\"metric_name\":\"service_rss\",\"value\":1048576}\n{\"metric_name\":\"service_rss\",\"value\":999999999\n",
+		},
+		{
+			name:    "non_json_line",
+			content: "{\"metric_name\":\"service_rss\",\"value\":1048576}\nnot json at all\n",
+		},
+		{
+			name:    "json_null_line",
+			content: "null\n",
+		},
+		{
+			name:    "non_numeric_value",
+			content: "{\"metric_name\":\"service_rss\",\"value\":1048576}\n{\"metric_name\":\"service_rss\",\"value\":\"garbage\"}\n",
+		},
+		{
+			name:    "negative_value",
+			content: "{\"metric_name\":\"service_rss\",\"value\":-1}\n",
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "telemetry.jsonl"), []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			summary, err := readTelemetrySummary(dir)
+			if err == nil {
+				t.Fatalf("%s: expected error, got nil (summary=%+v)", tc.name, summary)
+			}
+			if summary.SamplesCount != 0 {
+				t.Fatalf("%s: expected zero summary on error, got %+v", tc.name, summary)
+			}
+		})
+	}
+
+	// Valid numeric rows plus legitimate missing-sensor null rows from live_sampler.
+	okDir := t.TempDir()
+	okContent := strings.Join([]string{
+		`{"metric_name":"service_rss","value":1048576}`,
+		`{"metric_name":"service_gpu_memory","value":null,"missing_reason":"sensor_unavailable"}`,
+		`{"metric_name":"service_rss","value":2097152}`,
+		`{"metric_name":"system_mem_available","value":8388608}`,
+		``,
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(okDir, "telemetry.jsonl"), []byte(okContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := readTelemetrySummary(okDir)
+	if err != nil {
+		t.Fatalf("valid telemetry.jsonl failed: %v", err)
+	}
+	if summary.SamplesCount != 3 ||
+		summary.PeakRSSBytes == nil || *summary.PeakRSSBytes != 2097152 ||
+		summary.PeakVRAMBytes != nil ||
+		summary.MinMemAvailableBytes == nil || *summary.MinMemAvailableBytes != 8388608 {
+		t.Fatalf("unexpected valid telemetry summary: %+v", summary)
+	}
+
+	// Missing telemetry.jsonl remains optional.
+	emptySummary, err := readTelemetrySummary(t.TempDir())
+	if err != nil || emptySummary.SamplesCount != 0 {
+		t.Fatalf("missing telemetry.jsonl: summary=%+v err=%v", emptySummary, err)
+	}
+}

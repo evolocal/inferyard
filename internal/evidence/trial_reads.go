@@ -494,13 +494,10 @@ func (t *TrialEvidence) readLog(name string, checked bool) ([]map[string]any, []
 		return []map[string]any{}, nil, err
 	}
 	recs, tails, err := t.reads.readRawJSONL(logical, "corrupt_jsonl_evidence", true)
-	if !checked {
-		return recs, tails, nil
-	}
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(tails) > 0 && t.manifest != nil {
+	if checked && len(tails) > 0 && t.manifest != nil {
 		return nil, nil, NewEvidenceError("sealed_jsonl_truncated")
 	}
 	return recs, tails, nil

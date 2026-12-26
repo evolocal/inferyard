@@ -105,13 +105,19 @@ func strictFiniteFloat(v any) (float64, bool) {
 	}
 	switch n := v.(type) {
 	case float64:
-		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
+		if !math.IsNaN(n) && !math.IsInf(n, 0) {
+			return n, true
+		}
 	case float32:
 		f := float64(n)
-		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+		if !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return f, true
+		}
 	case json.Number:
 		f, err := strconv.ParseFloat(string(n), 64)
-		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+		if err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return f, true
+		}
 	}
 	return 0, false
 }

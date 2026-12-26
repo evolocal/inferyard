@@ -727,3 +727,91 @@ func TestAllowUnverifiedUpstreamOptInLegacyProbe(t *testing.T) {
 		t.Fatalf("unexpected legacy mlx-lm update: %+v", u)
 	}
 }
+
+func TestAllowUnverifiedUpstreamPartialFailureSurfacesError(t *testing.T) {
+	t.Cleanup(func() { enginecatalog.SetLive(nil) })
+
+	var ghMode, pypiMode atomic.Int32 // 0=200, 1=502
+	pypiMode.Store(1)
+	var ghHits, pypiHits atomic.Int32
+	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/ggml-org/llama.cpp/releases/latest":
+			ghHits.Add(1)
+			if ghMode.Load() != 0 {
+				http.Error(w, "github 502", http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tag_name":"b13999","html_url":"https://github.com/ggml-org/llama.cpp/releases/tag/b13999","assets":[{"name":"llama-b13999-bin-macos-arm64.tar.gz","browser_download_url":"https://github.com/ggml-org/llama.cpp/releases/download/b13999/llama-b13999-bin-macos-arm64.tar.gz","size":1000}]}`))
+		case "/pypi/mlx-lm/json":
+			pypiHits.Add(1)
+			if pypiMode.Load() != 0 {
+				http.Error(w, "pypi 502 bad gateway", http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"info":{"version":"0.35.0"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upSrv.Close()
+
+	ws := initTestWorkspace(t)
+	setupTestLlamaEngine(t, ws, "llama-cpp-b12973", "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-macos-arm64.tar.gz")
+	setupTestMLXVenvEngine(t, ws, "mlx-lm-0.32.2", "0.32.2")
+
+	s := newTestService(t, ws, func(o *Options) {
+		o.EngineUpdate = EngineUpdateOptions{
+			Platform:                "darwin/arm64",
+			GitHubAPIBase:           upSrv.URL,
+			PyPIAPIBase:             upSrv.URL,
+			AllowUnverifiedUpstream: true,
+			CachePath:               filepath.Join(t.TempDir(), "partial-cache.json"),
+			DisableBackgroundCheck:  true,
+			HTTPClient:              upSrv.Client(),
+		}
+	})
+
+	// Partial failure (llama-cpp=200, mlx-lm=502): must surface error while preserving successful merge.
+	st, apiErr := s.CheckEngineUpdates(t.Context())
+	if ghHits.Load() == 0 || pypiHits.Load() == 0 {
+		t.Fatalf("expected both upstreams queried, got gh=%d pypi=%d", ghHits.Load(), pypiHits.Load())
+	}
+	if apiErr == nil || apiErr.Code != "engine_update_check_failed" {
+		t.Fatalf("expected engine_update_check_failed on partial failure, got err=%+v st=%+v", apiErr, st)
+	}
+	if st.State != EngineUpdateCheckError || st.Error == nil || st.CheckedAt != nil {
+		t.Fatalf("expected error state with non-nil Error and nil CheckedAt, got st=%+v", st)
+	}
+	if cause, _ := apiErr.Details["cause"].(string); !strings.Contains(cause, "502") {
+		t.Fatalf("expected partial failure cause to surface upstream error, got details=%+v", apiErr.Details)
+	}
+	if _, u := findEngineUpdateByFamily(t, st.Updates, "llama-cpp"); !u.HasUpdate || u.LatestVersion != "b13999" {
+		t.Fatalf("expected successful llama-cpp target still merged on partial failure, got %+v", u)
+	}
+
+	// Background partial failure degrades silently to idle (does not return API error).
+	bgSt, bgErr := s.checkEngineUpdatesInternal(t.Context(), false)
+	if bgErr != nil || bgSt.State != EngineUpdateCheckIdle {
+		t.Fatalf("expected background partial failure to degrade to idle, got st=%+v err=%+v", bgSt, bgErr)
+	}
+
+	// Full failure (both 502) remains EngineUpdateCheckError on manual check.
+	ghMode.Store(1)
+	if stAll, errAll := s.CheckEngineUpdates(t.Context()); errAll == nil || stAll.State != EngineUpdateCheckError {
+		t.Fatalf("expected full failure to return error state, got st=%+v err=%+v", stAll, errAll)
+	}
+
+	// Full recovery (both 200) clears error and transitions to ready.
+	ghMode.Store(0)
+	pypiMode.Store(0)
+	stOK, errOK := s.CheckEngineUpdates(t.Context())
+	if errOK != nil || stOK.State != EngineUpdateCheckReady || stOK.Error != nil || stOK.CheckedAt == nil {
+		t.Fatalf("expected clean ready state after recovery, got st=%+v err=%+v", stOK, errOK)
+	}
+	if _, u := findEngineUpdateByFamily(t, stOK.Updates, "mlx-lm"); !u.HasUpdate || u.LatestVersion != "0.35.0" {
+		t.Fatalf("expected mlx-lm update after recovery, got %+v", u)
+	}
+}

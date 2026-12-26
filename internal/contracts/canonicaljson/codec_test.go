@@ -195,10 +195,185 @@ func TestStructRoundtripCyclesAndInvalidKeys(t *testing.T) {
 		"map_any":   map[string]any{"\x80": 1},
 		"map_str":   map[string]string{"\x80": "a"},
 		"map_float": map[string]float64{"\x80": 1.0},
+		"map_int":   map[string]int{string([]byte{0xff, 0xfe}): 1},
 		"colliding": map[testCollidingKey]int{{ID: 1, Out: "same"}: 1, {ID: 2, Out: "same"}: 2},
+		"bad_tm":    map[testCollidingKey]int{{ID: 1, Out: "\xff\xfe"}: 1},
 	} {
 		if out, err := Marshal(val, Options{}); err == nil {
 			t.Errorf("%s: expected error, got %s", name, string(out))
+		}
+	}
+}
+
+func TestStructAndGenericMapCanonicalParity(t *testing.T) {
+	type scorePayload struct {
+		Score float64 `json:"score"`
+	}
+	negZero := math.Copysign(0, -1)
+	for _, tc := range []struct {
+		name string
+		val  float64
+		want string
+	}{
+		{"whole_float", 1.0, "{\"score\":1.0}\n"},
+		{"pos_zero", 0.0, "{\"score\":0.0}\n"},
+		{"neg_zero", negZero, "{\"score\":-0.0}\n"},
+		{"sci_neg", 1e-5, "{\"score\":1e-05}\n"},
+		{"sci_pos", 1e16, "{\"score\":1e+16}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bStruct, err := MarshalCompact(scorePayload{Score: tc.val})
+			if err != nil {
+				t.Fatalf("MarshalCompact(struct): %v", err)
+			}
+			bMap, err := MarshalCompact(map[string]any{"score": tc.val})
+			if err != nil {
+				t.Fatalf("MarshalCompact(map): %v", err)
+			}
+			if string(bStruct) != tc.want {
+				t.Fatalf("struct = %q, want %q", string(bStruct), tc.want)
+			}
+			if string(bStruct) != string(bMap) {
+				t.Fatalf("struct %q != map %q", string(bStruct), string(bMap))
+			}
+			dStruct, err := Digest(scorePayload{Score: tc.val}, false)
+			if err != nil {
+				t.Fatalf("Digest(struct): %v", err)
+			}
+			dMap, err := Digest(map[string]any{"score": tc.val}, false)
+			if err != nil {
+				t.Fatalf("Digest(map): %v", err)
+			}
+			if dStruct != dMap {
+				t.Fatalf("digest mismatch: struct=%s map=%s", dStruct, dMap)
+			}
+		})
+	}
+
+	// Embedded structs (including unexported embedded struct and nil embedded pointer),
+	// shadowing/dominance, omitempty vs omitzero on -0.0, quoted floats, arrays vs []byte, and int-keyed maps.
+	type embeddedUnexported struct {
+		Promoted float64   `json:"promoted"`
+		Shadowed string    `json:"shadow"`
+		When     time.Time `json:"when"`
+	}
+	type embeddedNil struct {
+		Skipped int `json:"skipped"`
+	}
+	type complexStruct struct {
+		embeddedUnexported
+		*embeddedNil
+		Shadowed    string       `json:"shadow"`
+		ZeroTime    time.Time    `json:"zero_time,omitzero"`
+		NonZeroFlag testZeroFlag `json:"non_zero_flag,omitzero"`
+		PosOmitZero float64      `json:"pos_omitzero,omitzero"`
+		NegOmitEmp  float64      `json:"neg_omitemp,omitempty"`
+		NegKept     float64      `json:"neg_kept"`
+		QuotedFloat float64      `json:"quoted_float,string"`
+		QuotedNil   *int         `json:"quoted_nil,string"`
+		FixedBytes  [3]byte      `json:"fixed_bytes"`
+		SliceBytes  []byte       `json:"slice_bytes"`
+		IntMap      map[int]int  `json:"int_map"`
+		DashLit     string       `json:"-,"`
+		Num         json.Number  `json:"num"`
+	}
+	ts := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+	got, err := Marshal(complexStruct{
+		embeddedUnexported: embeddedUnexported{Promoted: 2.0, Shadowed: "inner", When: ts},
+		Shadowed:           "outer",
+		NonZeroFlag:        testZeroFlag(true),
+		PosOmitZero:        0.0,
+		NegOmitEmp:         negZero,
+		NegKept:            negZero,
+		QuotedFloat:        1.0,
+		FixedBytes:         [3]byte{1, 2, 3},
+		SliceBytes:         []byte("hi"),
+		IntMap:             map[int]int{2: 20, 10: 100},
+		DashLit:            "dash",
+		Num:                json.Number("42"),
+	}, Options{})
+	if err != nil {
+		t.Fatalf("Marshal(complexStruct): %v", err)
+	}
+	want := `{"-":"dash","fixed_bytes":[1,2,3],"int_map":{"10":100,"2":20},"neg_kept":-0.0,"non_zero_flag":true,"num":42,"promoted":2.0,"quoted_float":"1.0","quoted_nil":null,"shadow":"outer","slice_bytes":"aGk=","when":"2026-02-03T04:05:06Z"}`
+	if string(got) != want {
+		t.Fatalf("complexStruct mismatch:\n got=%s\nwant=%s", string(got), want)
+	}
+
+	// MarshalDisplay preserves spaced separators on structs and generic maps.
+	disp, err := MarshalDisplay(scorePayload{Score: 1.0})
+	if err != nil || disp != `{"score": 1.0}` {
+		t.Fatalf("MarshalDisplay(struct) = (%q, %v), want %q", disp, err, `{"score": 1.0}`)
+	}
+
+	// Invalid UTF-8 in json.RawMessage must be rejected.
+	if out, err := Marshal(json.RawMessage("{\"a\xff\":1}"), Options{}); err == nil {
+		t.Fatalf("expected error for invalid UTF-8 json.RawMessage, got %s", string(out))
+	}
+}
+
+func TestWriteJSONNumberStrictRFC8259(t *testing.T) {
+	valid := []struct {
+		in   json.Number
+		want string
+	}{
+		{"0", "0"},
+		{"-0", "0"},
+		{"-0.0", "-0.0"},
+		{"1", "1"},
+		{"-42", "-42"},
+		{"1.0", "1.0"},
+		{"0.5", "0.5"},
+		{"1e5", "100000.0"},
+		{"1E-5", "1e-05"},
+		{"-1.5e+2", "-150.0"},
+		{"123456789012345678901234567890", "123456789012345678901234567890"},
+	}
+	for _, tc := range valid {
+		got, err := Marshal(map[string]any{"n": tc.in}, Options{})
+		if err != nil {
+			t.Fatalf("valid json.Number(%q) failed: %v", tc.in, err)
+		}
+		want := `{"n":` + tc.want + `}`
+		if string(got) != want {
+			t.Fatalf("json.Number(%q) = %s, want %s", tc.in, string(got), want)
+		}
+	}
+
+	invalid := []json.Number{
+		"",
+		"-",
+		"01",
+		"-01",
+		"00",
+		"01.5",
+		"+1",
+		"+0.5",
+		"1_000.5",
+		"1_000",
+		"0x1.fp2",
+		" 42 ",
+		" 42",
+		"42 ",
+		".5",
+		"1.",
+		"1.e5",
+		"1e",
+		"1e+",
+		"1e-",
+		"NaN",
+		"Infinity",
+		"1e309",
+	}
+	type numHolder struct {
+		N json.Number `json:"n"`
+	}
+	for _, bad := range invalid {
+		if out, err := Marshal(map[string]any{"n": bad}, Options{}); err == nil {
+			t.Errorf("map json.Number(%q): expected error, got %s", bad, string(out))
+		}
+		if out, err := Marshal(numHolder{N: bad}, Options{}); err == nil {
+			t.Errorf("struct json.Number(%q): expected error, got %s", bad, string(out))
 		}
 	}
 }
