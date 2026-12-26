@@ -296,7 +296,7 @@ func renderRichModelSummaryLines(parent ui.Element, opt richModelOption, iconSz 
 			emitIf(sub != "", func() { capTxt(sub, t.Color.FgSecondary, tnumSingle, s.MinWidth(0)).TruncateMiddle() })
 			emitIf(liveHint != "", func() {
 				hintFg := pick(opt.Assessment.Live.Status == core.LiveLaunchExceedsHardwareBudget, t.Color.Danger.Fg, t.Color.Warning.Fg)
-				capTxt(liveHint, hintFg, tnumSingle, s.MinWidth(0)).TruncateMiddle()
+				capTxt(liveHint, hintFg, s.FontFeatures("tnum"), s.MinWidth(0))
 			})
 		})
 		emitIf(showCheck, func() {

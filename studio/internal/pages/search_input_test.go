@@ -213,6 +213,51 @@ func TestRichModelPickerDrawerPopupWidthAlignmentAndShortfallLine(t *testing.T) 
 	}
 }
 
+func TestRichModelPickerDrawerLiveHintWrapsWithoutClipping(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	eng := core.EngineAsset{Name: "llama.cpp · b13712", Family: "llama-cpp", Backend: "metal", Version: "b13712", Path: "/engines/llama"}
+	mk := func(name string, gib int64) core.ModelAsset {
+		return core.ModelAsset{Name: name, Format: "gguf", Available: true, SizeBytes: ptr(gib << 30), ContextLength: ptr(int64(65536)), Path: "/models/" + name}
+	}
+	models := []core.ModelAsset{
+		mk("Qwen3-8B-Q4_K_M.gguf", 5),
+		mk("Qwen3.5-35B-A3B-UD-Q4_K_XL.gguf", 21),
+		mk("Gemma-4-26B-A4B-Q4_K_M.gguf", 16),
+		mk("Qwen3.5-35B-A3B-UD-Q8_0.gguf", 36),
+		mk("Qwen3.5-122B-A10B-Q4_K_M.gguf", 70),
+	}
+	s := newLOCA24TestState("services", []core.EngineAsset{eng}, models, c2Snap64G22Free)
+	svc := runningStandaloneSvc("", models[2].Name, eng.Name, eng.Family, 8192, 8081)
+	svc.RuntimeMemoryGB = ptr(18.0)
+	svc.StartedAt = "2026-12-26T03:55:00Z"
+	s.device.CapturedAt = ptr("2026-12-26T04:00:00Z")
+	s.managedServices, s.engineState = []core.EngineState{svc}, svc
+	s.openServiceParamsDrawerForModelEngine(models[0], eng.Name)
+	opts := s.shellOptions("InferYard Studio")
+	content := opts.Content
+	var hint string
+	var width, lineHeight float32
+	opts.Content = func() {
+		content()
+		a := s.assessDualLayerMemoryFor(models[1], eng.Name, defaultServiceContextSize(s.recommendedStandaloneContext(models[1])), nil, nil, core.ServiceIDFor(models[1].Name, eng.Name))
+		hint = liveLaunchDetailText(a)
+		sz := design.TokensOf().Type.Caption
+		width, lineHeight = cachedMeasureTextWidth(hint, sz, 400, true), singleLineTextHeight(sz)
+	}
+	var view func()
+	s.shell, view = sidebar.NewHeadless(opts)
+	tt := ui.NewTesterWith(view, 1400, 880, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	defer tt.Close()
+	tt.Frame()
+	advanceSettle(tt, time.Second)
+	rlOpenSelect(t, tt, tr("common.model"))
+	advanceSettle(tt, 300*time.Millisecond)
+	r := requireFind(t, tt, hint)
+	if r.W+1 < width && r.H < lineHeight*1.5 {
+		t.Fatalf("drawer model picker live hint %q clipped to single line: width=%.2f lineHeight=%.2f bounds=%+v", hint, width, lineHeight, r)
+	}
+}
+
 func TestSearchInputComboboxAndReportsTableUnderConcurrentNotify(t *testing.T) {
 	t.Run("searchable_select_combobox", func(t *testing.T) {
 		s := readyState("benchmarks")
