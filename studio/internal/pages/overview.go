@@ -23,23 +23,143 @@ const (
 
 func (s *viewState) overviewView() {
 	t, isRemote, node, nodeID := design.TokensOf(), s.remoteView(), s.activeNode(), s.activeNodeID()
-	keyCol("overview-page-host-"+nodeID, t.Space.Rel.Section, func() {
-		collapseReveal("overview-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
-		active, preparing := s.effectiveManagedServices(), s.pendingStandalonePreparations()
+	active, preparing := s.effectiveManagedServices(), s.pendingStandalonePreparations()
+	hasLive := len(active) > 0 || len(preparing) > 0
+	renderTopLive := func() {
 		keyCol("overview-top-strip-"+nodeID, 0, func() {
-			if len(active) > 0 || len(preparing) > 0 {
-				s.overviewLiveServicesSection(active, preparing)
+			emitIf(hasLive, func() { s.overviewLiveServicesSection(active, preparing) })
+		}, sizeHeightTransition())
+	}
+	renderHWSlot := func() {
+		keyCol("overview-hw-slot-"+nodeID, 0, func() {
+			if hasLive {
+				s.overviewLiveMemoryCard(isRemote, node)
 			} else {
 				s.overviewHardwareStrip(isRemote, node)
 			}
 		}, style.MinHeight(64), sizeHeightTransition())
-		s.renderExitedServiceCard()
-		s.renderActiveDownloadsCard(downloadsScopeAll)
-		s.renderOverviewLocalModelCard(isRemote, node)
-		s.renderOverviewModelSpotlight(isRemote, node)
-		collapseReveal("overview-recent-section", s.hasVisibleRecentServices(), t.Space.Rel.Group, s.renderRecentServicesBlock)
+	}
+	keyCol("overview-page-host-"+nodeID, t.Space.Rel.Section, func() {
+		effW := centeredInnerWidth(estimatedContentWidth(), layoutMaxWorkbench)
+		if compactForWidth(effW, layoutBreakWorkbench) {
+			layoutWorkbench(func() {
+				collapseReveal("overview-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
+				if hasLive {
+					renderTopLive()
+				} else {
+					renderHWSlot()
+				}
+				s.renderExitedServiceCard()
+				s.renderActiveDownloadsCard(downloadsScopeAll)
+				s.renderOverviewLocalModelCard(isRemote, node)
+				if hasLive {
+					renderHWSlot()
+				}
+				s.overviewWorkbenchAssetsCard(isRemote, node)
+				s.renderOverviewModelSpotlight(isRemote, node)
+				collapseReveal("overview-recent-section", s.hasVisibleRecentServices(), t.Space.Rel.Group, s.renderRecentServicesBlock)
+				s.overviewShortcutsCard(isRemote)
+			}, nil)
+		} else {
+			layoutWorkbench(
+				func() {
+					collapseReveal("overview-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
+					renderTopLive()
+					s.renderExitedServiceCard()
+					s.renderActiveDownloadsCard(downloadsScopeAll)
+					s.renderOverviewLocalModelCard(isRemote, node)
+					s.renderOverviewModelSpotlight(isRemote, node)
+				},
+				func() {
+					renderHWSlot()
+					s.overviewWorkbenchAssetsCard(isRemote, node)
+					collapseReveal("overview-recent-section", s.hasVisibleRecentServices(), t.Space.Rel.Group, s.renderRecentServicesBlock)
+					s.overviewShortcutsCard(isRemote)
+				},
+			)
+		}
 	})
 	s.renderActiveLibraryDrawers()
+	s.localModelDirDialog()
+}
+
+func (s *viewState) overviewLiveMemoryCard(isRemote bool, node core.NodeSnapshot) {
+	t, nodeID := design.TokensOf(), s.activeNodeID()
+	rec, dev := s.activeStarterRecommendation(), s.activeDevice()
+	snapshot, parseErr := parseDeviceSnapshot(dev.Snapshot)
+	title := cmp.Or(pick(isRemote, s.nodeHardwareLabel(node), ""), s.starterHardwareSummary(rec), s.hardwareCompactSummary(snapshot, parseErr))
+	hwHint := cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), title)
+	assess := s.overviewMemoryAssessment()
+	design.ApplyMaterial(ui.Column().Key("overview-live-memory-card-"+nodeID).Style(wFill, style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
+		fillRow(t.Space.Rel.Tight, func() {
+			centeredSlot(t.Control.SM, t.Control.SM, func() { renderBrandHardwareIcon(hwHint, 18, remixicon.Cpu, t.Color.Accent) })
+			vGrow(t.Space.Rel.Atomic, func() {
+				capTxt(tr("device.overview.live_memory_heading"), t.Color.FgTertiary, style.FontWeight(600), singleMin0)
+				truncTextMiddle(title, t.Type.Body, 600, t.Color.FgPrimary, true)
+			})
+		})
+		renderLiveMemoryBar(assess)
+	})
+}
+
+func (s *viewState) overviewWorkbenchAssetsCard(isRemote bool, node core.NodeSnapshot) {
+	t, nodeID, reg := design.TokensOf(), s.activeNodeID(), s.activeRegistry()
+	g, c := t.Space.Rel, t.Color
+	readyEngs, _ := s.checkedStandaloneEngines(reg.Engines)
+	modelCount := len(retainSlice(reg.Models, func(m core.ModelAsset) bool { return m.Available }))
+	if modelCount == 0 {
+		modelCount = len(reg.Models)
+	}
+	engText := pick(len(reg.Engines) > 0, trf("engines.overview.ready_count", "ready", len(readyEngs), "total", len(reg.Engines)), tr("engines.overview.none_installed"))
+	mdlText := pick(modelCount > 0, trf("models.overview.installed_count", "count", modelCount), tr("models.overview.no_models_short"))
+	design.ApplyMaterial(ui.Column().Key("overview-assets-card-"+nodeID).Style(wFill, style.Gap(g.Tight), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
+		heading(tr("models.overview.assets_heading"), 3)
+		fillRow(g.Tight, func() {
+			hCenter(g.Tight, func() {
+				svgGlyph(remixicon.Cpu, 15, pick(len(readyEngs) > 0, c.Success.Fg, c.FgSecondary))
+				capTxt(engText, c.FgPrimary, style.FontWeight(500), tnumSingle, growMin0)
+			}).Style(growMin0)
+			trailingIconButton(design.ButtonGhost, tr("engines.overview.manage"), remixicon.ArrowRight).Style(noShrink).OnClick(s.withNotify(func() { s.navigateTo("engines", "") }))
+		})
+		cardDivider()
+		fillRow(g.Tight, func() {
+			hCenter(g.Tight, func() {
+				svgGlyph(remixicon.Box, 15, c.FgSecondary)
+				capTxt(mdlText, c.FgPrimary, style.FontWeight(500), tnumSingle, growMin0)
+			}).Style(growMin0)
+			trailingIconButton(design.ButtonGhost, tr("models.tab.installed"), remixicon.ArrowRight).Style(noShrink).OnClick(s.withNotify(func() { s.browseInstalledModels("all", "") }))
+		})
+		hWrap(g.Tight, func() {
+			if isRemote {
+				sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.FolderPlus, tr("nodes.lib.add_model_dir")).
+					Key("overview-link-local-dir").Disabled(!node.Online || s.busy).
+					OnClick(s.withNotify(func() { s.openAddRemoteModelDir(node.Record.NodeID) }))
+			} else {
+				sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.FolderPlus, tr("models.action.add_model_dir")).
+					Key("overview-link-local-dir").Disabled(s.busy).
+					OnClick(s.withNotify(s.openLocalModelDirModal))
+			}
+			outlineButton(tr("models.catalog.browse_all")).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
+		}).Style(wFill)
+	})
+}
+
+func (s *viewState) overviewShortcutsCard(isRemote bool) {
+	t, nodeID := design.TokensOf(), s.activeNodeID()
+	g, c := t.Space.Rel, t.Color
+	reportCnt := len(s.reportSummaries())
+	repDesc := pick(reportCnt > 0, trf("models.overview.recent_reports_count", "count", reportCnt), tr("models.overview.no_reports_short"))
+	design.ApplyMaterial(ui.Column().Key("overview-shortcuts-card-"+nodeID).Style(wFill, style.Gap(g.Tight), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
+		heading(tr("models.overview.shortcuts_heading"), 3)
+		capTxt(repDesc, c.FgSecondary, style.FontFeatures("tnum"), style.Pretty(true))
+		hWrap(g.Tight, func() {
+			leadingIconButton(design.ButtonOutline, remixicon.Gauge, tr("models.overview.shortcut_benchmarks")).OnClick(s.withNotify(func() { s.navigateTo("benchmarks", "") }))
+			emitIf(!isRemote, func() {
+				leadingIconButton(design.ButtonOutline, remixicon.SlidersHorizontal, tr("models.overview.shortcut_optimize")).OnClick(s.withNotify(func() { s.navigateTo("optimize", "") }))
+			})
+			leadingIconButton(design.ButtonGhost, remixicon.FileText, tr("models.overview.shortcut_reports")).OnClick(s.withNotify(func() { s.navigateTo("reports", "") }))
+		}).Style(wFill)
+	})
 }
 func (s *viewState) overviewLiveServicesSection(active []core.EngineState, preparing []pendingServicePrep) {
 	t, total := design.TokensOf(), len(active)+len(preparing)
@@ -106,6 +226,8 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 	deviceErr := pick[*core.ApiError](isRemote || s.suppressOutdatedCLIError(s.device.LastError), nil, s.device.LastError)
 	hasInlineDetails := pick(isRemote, len(remoteHW) > 0 && parseErr == nil, (snapshot != nil && parseErr == nil) || parseErr != nil || (snapshot == nil && s.device.LastError == nil && !s.device.Refreshing))
 	vStack(0, func() {
+		memAssess := s.overviewMemoryAssessment()
+		hasMemBar := memAssess.Hardware.TotalGB > 0 || memAssess.Budget.TotalGB > 0
 		strip := design.ApplyMaterial(ui.Column().Key("overview-hw-strip").Style(wFill, style.Gap(0), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
 		stripInnerW := max(float32(200), containerWidth(strip, 0)-t.Card.PaddingX*2-2)
 		strip.Children(func() {
@@ -135,6 +257,11 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 						})
 					}, maxFill, style.Wrap(true))
 				}, fillMin0, style.Wrap(true))
+				emitIf(hasMemBar, func() {
+					ui.Column().Key("overview-hw-live-mem-"+nodeID).Style(wFill, style.Padding(t.Space.Inset.NestedY, 0, 0, 0)).Children(func() {
+						renderLiveMemoryBar(memAssess)
+					})
+				})
 				collapseReveal("overview-hw-details-"+nodeID, expanded && hasInlineDetails, 0, func() {
 					keyCol("overview-hw-details-inner-"+nodeID, t.Space.Rel.Group, func() {
 						cardDivider()
@@ -218,34 +345,37 @@ func (s *viewState) modelsPageView() {
 	t, isRemote, node, nodeID, reg := design.TokensOf(), s.remoteView(), s.activeNode(), s.activeNodeID(), s.activeRegistry()
 	emitIf(isRemote && s.nodes.remoteModelSource == "", func() { s.nodes.remoteModelSource = s.effectiveDownloadSource() })
 	pending := pageStateOr("models-page-pending-delete-"+nodeID, func() pendingAssetDelete { return pendingAssetDelete{} })
-	keyCol("models-page-host-"+nodeID, t.Space.Rel.Section, func() {
-		collapseReveal("models-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
-		s.renderActiveDownloadsCard(downloadsScopeModels)
-		s.renderActiveEngineInstallsBanner()
-		s.ensureDefaultModelsTab()
-		emitIf(s.modelsTab < modelsTabRecommended || s.modelsTab > modelsTabDownloadable, func() { s.modelsTab = s.defaultModelsTabForActiveNode() })
-		keyCol("models-tabs", t.Space.Rel.Section, func() {
-			keyRow("models-tabs-header", 0, func() {
-				s.pageUnderlineTabsWithChange(&s.modelsTab, func(idx int) { s.markModelsTabManual(idx) }, tr("models.tab.recommended"), tr("models.tab.installed"), tr("models.tab.downloadable"))
-			}, fillMin0)
-			design.TabPanel("models", s.modelsTab, t.Space.Rel.Section, func() {
-				switch s.modelsTab {
-				case modelsTabInstalled:
-					s.renderModelsInstalledTab(isRemote, node, reg, pending)
-				case modelsTabDownloadable:
-					if isRemote {
-						s.renderRemoteModelsCatalog(node, nodeAssetScan(node))
-					} else {
-						s.downloadsModelsTab()
+	centeredCanvas(layoutMaxAdaptiveGrid, func() {
+		keyCol("models-page-host-"+nodeID, t.Space.Rel.Section, func() {
+			collapseReveal("models-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
+			s.renderActiveDownloadsCard(downloadsScopeModels)
+			s.renderActiveEngineInstallsBanner()
+			s.ensureDefaultModelsTab()
+			emitIf(s.modelsTab < modelsTabRecommended || s.modelsTab > modelsTabDownloadable, func() { s.modelsTab = s.defaultModelsTabForActiveNode() })
+			keyCol("models-tabs", t.Space.Rel.Section, func() {
+				keyRow("models-tabs-header", 0, func() {
+					s.pageUnderlineTabsWithChange(&s.modelsTab, func(idx int) { s.markModelsTabManual(idx) }, tr("models.tab.recommended"), tr("models.tab.installed"), tr("models.tab.downloadable"))
+				}, fillMin0)
+				design.TabPanel("models", s.modelsTab, t.Space.Rel.Section, func() {
+					switch s.modelsTab {
+					case modelsTabInstalled:
+						s.renderModelsInstalledTab(isRemote, node, reg, pending)
+					case modelsTabDownloadable:
+						if isRemote {
+							s.renderRemoteModelsCatalog(node, nodeAssetScan(node))
+						} else {
+							s.downloadsModelsTab()
+						}
+					default:
+						s.renderModelsRecommendedTab(isRemote, node)
 					}
-				default:
-					s.renderModelsRecommendedTab(isRemote, node)
-				}
-			})
-		}, siblingPositionTransition())
+				})
+			}, siblingPositionTransition())
+		})
 	})
 	s.assetDeleteDialog(pending)
 	s.renderActiveLibraryDrawers()
+	s.localModelDirDialog()
 }
 func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnapshot) {
 	t, opts := design.TokensOf(), s.modelsCatalogOpts(isRemote, node)
@@ -317,6 +447,7 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 }
 func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
 	t := design.TokensOf()
+	querySig := bindSignal(&s.modelLibrary.installedQuery, false)
 	keyCol("library-installed-models", t.Space.Rel.Group, func() {
 		s.modelLibrary.normalizeInstalledEngineFilter()
 		if s.modelLibrary.installedEngineName != "" {
@@ -337,9 +468,9 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 			})
 			siblingSlot("installed-models-add-dir", func() {
 				if isRemote {
-					outlineIconButton(remixicon.FolderPlus, tr("nodes.lib.add_model_dir")).Disabled(!node.Online || s.busy).OnClick(s.withNotify(func() { s.openAddRemoteModelDir(node.Record.NodeID) }))
+					sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.FolderPlus, tr("nodes.lib.add_model_dir")).Disabled(!node.Online || s.busy).OnClick(s.withNotify(func() { s.openAddRemoteModelDir(node.Record.NodeID) }))
 				} else {
-					outlineIconButton(remixicon.FolderPlus, tr("models.action.add_model_dir")).Disabled(s.busy || !s.canBrowse()).OnClick(s.withNotify(func() { s.pickExtraModelsRoot(emptyText(s.settings.Effective.ModelsRoot)) }))
+					sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.FolderPlus, tr("models.action.add_model_dir")).Disabled(s.busy).OnClick(s.withNotify(s.openLocalModelDirModal))
 				}
 			})
 		}, wFill, style.Wrap(true))
@@ -364,55 +495,61 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 				})
 				return
 			}
-			filtered := s.filterInstalledModels(reg.Models, s.modelLibrary.installedQuery)
-			collapseReveal("installed-versions-wrap-"+node.Record.NodeID, s.modelLibrary.installedEngineFilter != "all", 0, func() {
-				s.renderEngineVersionSwitcherRow(s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, len(filtered), func(name string) {
-					s.modelLibrary.installedEngineName = name
-					s.notify()
-				})
-			})
-			if len(filtered) == 0 {
-				filter, srcFilter, hasQuery := s.modelLibrary.normalizeInstalledEngineFilter(), s.modelLibrary.normalizeInstalledSourceFilter(), strings.TrimSpace(s.modelLibrary.installedQuery) != ""
-				if filter == "all" && srcFilter == installedSourceAll {
-					modelCardSearchNoMatch(s.withNotify(func() { s.modelLibrary.installedQuery = "" }))
-					return
-				}
-				name, clearAll := cmp.Or(s.modelLibrary.installedEngineName, engineFamilyTitle(filter, filter)), s.withNotify(func() {
-					s.modelLibrary.installedQuery, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedSourceFilter = "", "all", "", installedSourceAll
-				})
-				emptyTitle := pick(filter != "all", trf("models.installed.engine.no_matches", "name", name), tr("models.source.no_matches"))
-				emptyGuideCard(emptyGuideOptions{
-					Icon: remixicon.FileSearch, Title: emptyTitle, Surface: emptySunken, Description: pick(hasQuery, tr("models.search.no_match_desc"), ""),
-					Action: func() {
-						hWrapCenter(t.Space.Rel.Tight, func() {
-							emitIf(hasQuery, func() {
-								ghostButton(tr("models.search.clear")).OnClick(s.withNotify(func() {
-									s.modelLibrary.installedQuery = ""
-								}))
-							})
-							ghostButton(tr("models.installed.show_all")).OnClick(clearAll)
-						})
-					},
-				})
-				return
-			}
-			engines, usable, unavailable := s.modelEngineInventory(reg.Engines), retainSlice(filtered, func(m core.ModelAsset) bool { return m.Available }), retainSlice(filtered, func(m core.ModelAsset) bool { return !m.Available })
-			renderCard := func(m core.ModelAsset) {
-				pick(isRemote, func() { s.remoteInstalledModelCard(node, engines, m, pending) }, func() { s.installedModelCard(m, engines, pending) })()
-			}
-			grid := func(key string, items []core.ModelAsset) {
-				renderModelCardGrid(key, modelCardGridColumns(len(items)), func() { mdlEach(items, renderCard) })
-			}
-			if len(usable) > 0 {
-				grid("library-installed-models-grid", usable)
-				mdlWhen(len(unavailable) > 0, func() {
-					design.FoldKeyedWith("installed-unavailable-fold-"+node.Record.NodeID, trf("models.installed.fold.unavailable", "count", len(unavailable)), true, false, func() {
-						grid("library-installed-models-unavailable-grid", unavailable)
+			ui.Dynamic(func() {
+				q := querySig.Get()
+				s.modelLibrary.installedQuery = q
+				filtered := s.filterInstalledModels(reg.Models, q)
+				collapseReveal("installed-versions-wrap-"+node.Record.NodeID, s.modelLibrary.installedEngineFilter != "all", 0, func() {
+					s.renderEngineVersionSwitcherRow(s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, len(filtered), func(name string) {
+						s.modelLibrary.installedEngineName = name
+						s.notify()
 					})
 				})
-			} else if len(unavailable) > 0 {
-				grid("library-installed-models-grid", unavailable)
-			}
+				if len(filtered) == 0 {
+					filter, srcFilter, hasQuery := s.modelLibrary.normalizeInstalledEngineFilter(), s.modelLibrary.normalizeInstalledSourceFilter(), strings.TrimSpace(q) != ""
+					if filter == "all" && srcFilter == installedSourceAll {
+						modelCardSearchNoMatch(s.withNotify(func() { s.modelLibrary.installedQuery = ""; querySig.Set("") }))
+						return
+					}
+					name, clearAll := cmp.Or(s.modelLibrary.installedEngineName, engineFamilyTitle(filter, filter)), s.withNotify(func() {
+						s.modelLibrary.installedQuery, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedSourceFilter = "", "all", "", installedSourceAll
+						querySig.Set("")
+					})
+					emptyTitle := pick(filter != "all", trf("models.installed.engine.no_matches", "name", name), tr("models.source.no_matches"))
+					emptyGuideCard(emptyGuideOptions{
+						Icon: remixicon.FileSearch, Title: emptyTitle, Surface: emptySunken, Description: pick(hasQuery, tr("models.search.no_match_desc"), ""),
+						Action: func() {
+							hWrapCenter(t.Space.Rel.Tight, func() {
+								emitIf(hasQuery, func() {
+									ghostButton(tr("models.search.clear")).OnClick(s.withNotify(func() {
+										s.modelLibrary.installedQuery = ""
+										querySig.Set("")
+									}))
+								})
+								ghostButton(tr("models.installed.show_all")).OnClick(clearAll)
+							})
+						},
+					})
+					return
+				}
+				engines, usable, unavailable := s.modelEngineInventory(reg.Engines), retainSlice(filtered, func(m core.ModelAsset) bool { return m.Available }), retainSlice(filtered, func(m core.ModelAsset) bool { return !m.Available })
+				renderCard := func(m core.ModelAsset) {
+					pick(isRemote, func() { s.remoteInstalledModelCard(node, engines, m, pending) }, func() { s.installedModelCard(m, engines, pending) })()
+				}
+				grid := func(key string, items []core.ModelAsset) {
+					renderModelCardGrid(key, modelCardGridColumns(len(items)), func() { mdlEach(items, renderCard) })
+				}
+				if len(usable) > 0 {
+					grid("library-installed-models-grid", usable)
+					mdlWhen(len(unavailable) > 0, func() {
+						design.FoldKeyedWith("installed-unavailable-fold-"+node.Record.NodeID, trf("models.installed.fold.unavailable", "count", len(unavailable)), true, false, func() {
+							grid("library-installed-models-unavailable-grid", unavailable)
+						})
+					})
+				} else if len(unavailable) > 0 {
+					grid("library-installed-models-grid", unavailable)
+				}
+			})
 		}, style.MinHeight(220), siblingPositionTransition())
 	})
 }
@@ -437,51 +574,53 @@ func (s *viewState) enginesPageView() {
 	wizardOpen := pageStateOr("engines-page-wizard-open-"+nodeID, func() bool { return false })
 	emitIf(!isRemote && s.wizardOpenRequested, func() { *wizardOpen, s.wizardOpenRequested = true, false })
 	st := enginesTabState{isRemote, node, reg, pending, cleanupPending, *expandedGroups, wizardOpen}
-	keyCol("engines-page-host-"+nodeID, t.Space.Rel.Section, func() {
-		collapseReveal("engines-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
-		s.renderActiveDownloadsCard(downloadsScopeAll)
-		keyCol("library-installed-engines", t.Space.Rel.Tight, func() {
-			tipRow(t.Space.Rel.Tight, func() {
-				heading(tr("models.section.installed_engines"), 2)
-				emitIf(!isRemote && len(reg.Engines) > 0, func() {
-					fitText := s.engineFit()
-					tipTrunc(mutedNum(fitText).Style(singleMin0, maxFill), fitText, t.Type.Caption, false)
+	layoutDataCanvas(func() {
+		keyCol("engines-page-host-"+nodeID, t.Space.Rel.Section, func() {
+			collapseReveal("engines-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
+			s.renderActiveDownloadsCard(downloadsScopeAll)
+			keyCol("library-installed-engines", t.Space.Rel.Tight, func() {
+				tipRow(t.Space.Rel.Tight, func() {
+					heading(tr("models.section.installed_engines"), 2)
+					emitIf(!isRemote && len(reg.Engines) > 0, func() {
+						fitText := s.engineFit()
+						tipTrunc(mutedNum(fitText).Style(singleMin0, maxFill), fitText, t.Type.Caption, false)
+					})
+					ui.Box().Style(style.Grow(1))
+					s.renderEngineUpdateCheckButton()
+					emitIf(!isRemote, func() {
+						outlineIconButton(pick(*wizardOpen, remixicon.ChevronUp, remixicon.Link), tr(pick(*wizardOpen, "models.action.collapse_local_engine", "common.action.register_local_engine"))).OnClick(s.flagClick(wizardOpen, !*wizardOpen))
+					})
+				}, wFill, style.Wrap(true))
+				collapseReveal("library-local-engine-wizard", !isRemote && *wizardOpen, 0, func() {
+					cardColumn(t.Space.Rel.Group, func() {
+						tipRow(t.Space.Rel.Tight, func() {
+							rowOf(0, func() { heading(tr("common.action.register_local_engine"), 3) }, growMin0)
+							outlineIconButton(remixicon.ChevronUp, tr("common.collapse")).OnClick(s.flagClick(wizardOpen, false))
+						}, wFill, style.Wrap(true))
+						s.localEngineRegistrationView()
+					}).Style(style.Padding(t.Card.PaddingY, t.Card.PaddingX))
 				})
-				ui.Box().Style(style.Grow(1))
-				s.renderEngineUpdateCheckButton()
-				emitIf(!isRemote, func() {
-					outlineIconButton(pick(*wizardOpen, remixicon.ChevronUp, remixicon.Link), tr(pick(*wizardOpen, "models.action.collapse_local_engine", "common.action.register_local_engine"))).OnClick(s.flagClick(wizardOpen, !*wizardOpen))
-				})
-			}, wFill, style.Wrap(true))
-			collapseReveal("library-local-engine-wizard", !isRemote && *wizardOpen, 0, func() {
-				cardColumn(t.Space.Rel.Group, func() {
-					tipRow(t.Space.Rel.Tight, func() {
-						rowOf(0, func() { heading(tr("common.action.register_local_engine"), 3) }, growMin0)
-						outlineIconButton(remixicon.ChevronUp, tr("common.collapse")).OnClick(s.flagClick(wizardOpen, false))
-					}, wFill, style.Wrap(true))
-					s.localEngineRegistrationView()
-				}).Style(style.Padding(t.Card.PaddingY, t.Card.PaddingX))
+				keyCol("library-installed-engines-body", 0, func() {
+					if len(reg.Engines) == 0 {
+						emptyGuideCard(emptyGuideOptions{Icon: remixicon.Cpu, Title: tr("models.empty.no_engines"), Surface: emptySunken, Action: pick[func()](!isRemote, func() {
+							hWrapCenter(t.Space.Rel.Tight, func() {
+								button(tr("overview.action.view_recommendations")).OnClick(s.withNotify(func() { s.navigateTo("overview", "") }))
+								button(tr("models.action.configure_local_engine")).OnClick(s.flagClick(wizardOpen, true))
+							})
+						}, nil)})
+					} else {
+						s.renderInstalledEngineGroupsList(st)
+					}
+				}, sizeHeightTransition())
 			})
-			keyCol("library-installed-engines-body", 0, func() {
-				if len(reg.Engines) == 0 {
-					emptyGuideCard(emptyGuideOptions{Icon: remixicon.Cpu, Title: tr("models.empty.no_engines"), Surface: emptySunken, Action: pick[func()](!isRemote, func() {
-						hWrapCenter(t.Space.Rel.Tight, func() {
-							button(tr("overview.action.view_recommendations")).OnClick(s.withNotify(func() { s.navigateTo("overview", "") }))
-							button(tr("models.action.configure_local_engine")).OnClick(s.flagClick(wizardOpen, true))
-						})
-					}, nil)})
-				} else {
-					s.renderInstalledEngineGroupsList(st)
-				}
-			}, sizeHeightTransition())
+			if isRemote {
+				s.renderRemoteEnginesCatalog(node, nodeAssetScan(node))
+			} else {
+				s.renderDiscoveredLocalEnginesSection(reg)
+				s.renderExternalAppsSection(reg)
+				s.downloadsEnginesTab()
+			}
 		})
-		if isRemote {
-			s.renderRemoteEnginesCatalog(node, nodeAssetScan(node))
-		} else {
-			s.renderDiscoveredLocalEnginesSection(reg)
-			s.renderExternalAppsSection(reg)
-			s.downloadsEnginesTab()
-		}
 	})
 	s.assetDeleteDialog(pending)
 	s.engineCleanupDialog(cleanupPending)

@@ -113,5 +113,8 @@
   "engines.external_apps.mount_dir": "挂载模型目录",
   "engines.external_apps.mount_dir_count": "挂载模型目录（{count}）",
   "engines.external_apps.view_models": "查看模型",
-  "engines.external_apps.mounted": "已挂载模型目录"
+  "engines.external_apps.mounted": "已挂载模型目录",
+  "engines.overview.ready_count": "{ready}/{total} 个引擎就绪",
+  "engines.overview.none_installed": "尚未安装推理引擎",
+  "engines.overview.manage": "管理引擎"
 }

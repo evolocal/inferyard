@@ -113,5 +113,8 @@
   "engines.external_apps.mount_dir": "Mount Models",
   "engines.external_apps.mount_dir_count": "Mount Models ({count})",
   "engines.external_apps.view_models": "View Models",
-  "engines.external_apps.mounted": "Model directory mounted"
+  "engines.external_apps.mounted": "Model directory mounted",
+  "engines.overview.ready_count": "{ready}/{total} engines ready",
+  "engines.overview.none_installed": "No inference engines installed",
+  "engines.overview.manage": "Manage Engines"
 }
