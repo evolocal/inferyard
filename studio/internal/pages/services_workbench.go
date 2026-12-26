@@ -154,21 +154,14 @@ func (s *viewState) isPrimaryDockService(rt core.NodeRuntimeSlice, st core.Engin
 	return false
 }
 
-func (s *viewState) renderServicesLiveMemoryCard(rt core.NodeRuntimeSlice, withHeader bool) {
+func (s *viewState) renderServicesLiveMemoryCard(rt core.NodeRuntimeSlice) {
 	t := design.TokensOf()
 	g, c, ty := t.Space.Rel, t.Color, t.Type
 	assess := s.servicesLiveMemoryAssessment()
 	gw := s.gatewayStatusSnapshot()
-	refFn := s.drawerMemoryRefreshAction()
 	anyLAN := slices.ContainsFunc(s.activeManagedServices(), func(st core.EngineState) bool { return st.LANAccess })
 
 	cardColumn(g.Group, func() {
-		callIf(withHeader, func() {
-			hRow(g.Tight, func() {
-				heading(tr("services.memory_card.title"), 3).Style(svcGrow0)
-				svcIconBtn(refFn != nil, cardGhostIconButton, remixicon.RefreshCw, "services.params.memory.refresh", false, s.act(refFn))
-			}).Style(svcFill0)
-		})
 		renderLiveMemoryBar(assess)
 		if assess.Live.ReclaimableGB > 0 {
 			capTxt(trf("services.memory_card.reclaimable",
@@ -285,9 +278,7 @@ func (s *viewState) renderServicesEmptyQuickStartCard(rt core.NodeRuntimeSlice) 
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 	cands := s.servicesQuickStartModels(4)
 
-	vStack(g.Group, func() {
-		s.renderServicesLiveMemoryCard(rt, true)
-		cardColumn(g.Group, func() {
+	cardColumn(g.Group, func() {
 			vStack(g.Atomic, func() {
 				heading(tr("services.empty.quickstart_title"), 3).Style(svcMin0)
 				capTxt(tr("services.empty.quickstart_sub"), c.FgSecondary, svcMin0)
@@ -337,7 +328,6 @@ func (s *viewState) renderServicesEmptyQuickStartCard(rt core.NodeRuntimeSlice) 
 				}
 			}).Key("services-quickstart-list")
 		}).Key("services-empty-quickstart-card")
-	})
 }
 
 func (s *viewState) servicesOverviewTabView() {
@@ -375,17 +365,22 @@ func (s *viewState) servicesOverviewTabView() {
 		centeredCanvas(layoutMaxWorkbench, func() {
 			vStack(g.Section, func() {
 				renderTopChrome()
-				sec(g.Group, "services.section.managed", nil, func() {
-					layoutWorkbenchRatio(layoutMaxWorkbench, layoutBreakFocusedDual, 1, 1,
-						func() {
+				layoutWorkbenchRatio(layoutMaxWorkbench, layoutBreakFocusedDual, 1, 1,
+					func() {
+						sec(g.Group, "services.section.managed", nil, func() {
 							vStack(g.Group, func() {
 								s.renderServicesEmptyHeroCard(rt)
 								collapseReveal("services-empty-recent-section", s.hasVisibleRecentServices(), g.Group, s.renderRecentServicesBlock)
 							})
-						},
-						func() { s.renderServicesEmptyQuickStartCard(rt) },
-					)
-				})
+						})
+					},
+					func() {
+						vStack(g.Group, func() {
+							sec(g.Group, "services.memory_card.title", memRf, func() { s.renderServicesLiveMemoryCard(rt) })
+							s.renderServicesEmptyQuickStartCard(rt)
+						})
+					},
+				)
 				callIf(!rt.IsRemote, func() { sec(g.Group, "services.section.discovered", rf, s.discoveredServicesSection) })
 			})
 		})
@@ -404,7 +399,7 @@ func (s *viewState) servicesOverviewTabView() {
 				},
 				func() {
 					vStack(g.Section, func() {
-						sec(g.Group, "services.memory_card.title", memRf, func() { s.renderServicesLiveMemoryCard(rt, false) })
+						sec(g.Group, "services.memory_card.title", memRf, func() { s.renderServicesLiveMemoryCard(rt) })
 						collapseReveal("services-recent-section", s.hasVisibleRecentServices(), g.Group, s.renderRecentServicesBlock)
 					})
 				},

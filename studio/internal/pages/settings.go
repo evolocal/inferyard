@@ -810,7 +810,7 @@ func (s *viewState) cliSettingRow() {
 				case core.CLILinkLinkedNotInPATH:
 					emitIf(st.CanAutoConfigurePATH, func() { act("settings.cli.action.configure_path", (*core.Service).InstallCLILink) })
 					emitIf(strings.TrimSpace(st.PathExportHint) != "", func() {
-						inlineButton(design.ButtonGhost, tr("settings.cli.action.copy_path")).OnClick(func() {
+						ghostButton(tr("settings.cli.action.copy_path")).OnClick(func() {
 							s.copyToClipboardKeys(st.PathExportHint, "settings.cli.toast.path_copied", "settings.cli.toast.path_copy_failed")
 						})
 					})
@@ -918,13 +918,13 @@ func (s *viewState) proxySettingRows() {
 		hWrap(t.Space.Rel.Tight, func() {
 			studioTextBox(&s.downloadProxy, design.TextBoxOptions{Placeholder: "http://127.0.0.1:7890", OnSubmit: saveProxy}).Style(style.Grow(1), style.MinWidth(220)).Label(tr("settings.proxy.url_label"))
 			hShrink(t.Space.Rel.Tight, func() {
-				button(tr("settings.proxy.clear")).Style(noShrink).Disabled(s.busy || (trimmed == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(s.withNotify(func() {
+				button(tr("settings.proxy.clear")).Style(noShrink, style.MinHeight(t.Control.MD)).Disabled(s.busy || (trimmed == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(s.withNotify(func() {
 					s.downloadProxy = ""
 					emitIf(s.settings.Settings.DownloadProxy != nil, func() {
 						s.applySettingsPatch("save-proxy", map[string]json.RawMessage{"download_proxy": json.RawMessage("null")}, tr("settings.proxy.cleared"))
 					})
 				}))
-				pick(s.proxyEdited(), primaryActionButton, secondaryActionButton)(tr("settings.proxy.save"), s.actionBusy("save-proxy")).Style(noShrink).Disabled(!canSave).OnClick(saveProxy)
+				pick(s.proxyEdited(), primaryActionButton, secondaryActionButton)(tr("settings.proxy.save"), s.actionBusy("save-proxy")).Style(noShrink, style.MinHeight(t.Control.MD)).Disabled(!canSave).OnClick(saveProxy)
 			})
 		})
 		collapseReveal("settings-proxy-err", invalid, 0, func() {

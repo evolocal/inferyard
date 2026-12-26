@@ -590,11 +590,11 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 						smBadge(chip, lbSNeut, badgeOutline)
 					}
 					emitIf(cmdText != "", func() {
-						copyBtn := cardGhostIconButton(remixicon.Copy, tr("community.leaderboard.action.copy_cmd")).Key("lb-copy-" + row.Key).OnClick(s.lbN(func() { s.copyUsageText(cmdText) }))
+						copyBtn := cardGhostIconButton(remixicon.Copy, tr("community.leaderboard.action.copy_cmd")).Key("lb-copy-" + row.Key).Style(st.Width(t.Control.XS), st.Height(t.Control.XS)).OnClick(s.lbN(func() { s.copyUsageText(cmdText) }))
 						design.Tooltip(copyBtn, cmdText)
 					})
 					emitIf(row.ArtifactID != "", func() {
-						sizedButton(design.ButtonGhost, design.SizeSM, tr("community.leaderboard.action.launch")).Key("lb-launch-" + row.Key).OnClick(s.lbN(func() { s.launchFromLeaderboardRow(row) }))
+						inlineButton(design.ButtonGhost, tr("community.leaderboard.action.launch")).Key("lb-launch-" + row.Key).OnClick(s.lbN(func() { s.launchFromLeaderboardRow(row) }))
 					})
 				})
 			})
