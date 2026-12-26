@@ -96,8 +96,8 @@ func cachedFields(typ reflect.Type) []strictField {
 }
 
 func strictValue(v any, typ reflect.Type, tag string) bool {
-	if typ == rawMsgType {
-		return !hasTag(tag, "nonnull") || v != nil
+	if typ == rawMsgType || (typ.Kind() == reflect.Interface && typ.NumMethod() == 0) {
+		return (!hasTag(tag, "nonnull") || v != nil) && (typ == rawMsgType || strictAnyValue(v))
 	}
 	if typ.Kind() == reflect.Pointer {
 		return (v == nil && !hasTag(tag, "nonnull")) || (v != nil && strictValue(v, typ.Elem(), tag))

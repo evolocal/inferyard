@@ -17,6 +17,7 @@ from ._util import (
     append_candidate_startup_args,
     patch_linux_env_admission,
     pick_free_port,
+    resolve_splash_draft_model,
     terminate_process_tree,
     tiny_png_data_uri,
 )
@@ -471,8 +472,7 @@ def prepare_benchmark_candidate(
     if platform.system() == "Linux" and cand_toml.is_file():
         patch_linux_env_admission(cand_toml)
     if plan.family == "splash" and cand_toml.is_file():
-        if draft_raw := os.environ.get("INFERYARD_GATE_SPLASH_DRAFT_MODEL", "").strip():
-            draft_val = str(Path(draft_raw).expanduser()) if draft_raw.startswith("~") else draft_raw
+        if draft_val := resolve_splash_draft_model(model_path):
             append_candidate_startup_args(cand_toml, ("--draft-model", draft_val))
 
     parsed = tomllib.loads(cand_toml.read_text(encoding="utf-8"))
@@ -614,8 +614,7 @@ def build_auto_tune_commands(
 
     base.extend(["--model", str(model_path)])
     if not uses_overlay_config and plan.family == "splash":
-        if draft_raw := os.environ.get("INFERYARD_GATE_SPLASH_DRAFT_MODEL", "").strip():
-            draft_val = str(Path(draft_raw).expanduser()) if draft_raw.startswith("~") else draft_raw
+        if draft_val := resolve_splash_draft_model(model_path):
             base.extend(["--draft-model", draft_val])
 
     base.extend([

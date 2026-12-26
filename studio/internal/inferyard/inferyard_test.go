@@ -166,6 +166,11 @@ func TestParseAssetScanAndContracts(t *testing.T) {
 	if _, err := ParseAssetScan(badScan); err == nil {
 		t.Fatal("expected ParseAssetScan to reject block_count=0")
 	}
+	secScan := []byte(`{"definition":"asset-scan.v1","models":[{"path":"/m.gguf","name":"M","format":"gguf","size_bytes":1024,"architecture":"qwen3","context_length":32768,"available":true,"reason":null,"security":{"verdict":"warn","target":"/m.gguf","model_name":"M","format":"gguf","can_override":true,"findings":[{"code":"untrusted_template","severity":"warn","subject":"tokenizer.chat_template","title":"Untrusted template","message":"Template hash not pinned","details":{"template_sha256":"abc123","nested":{"ok":true},"tags":["a"]}}]}}],"engines":[],"model_requests_sent":0}`)
+	parsedSec, err := ParseAssetScan(secScan)
+	if err != nil || len(parsedSec.Models) != 1 || parsedSec.Models[0].Security == nil || len(parsedSec.Models[0].Security.Findings) != 1 || parsedSec.Models[0].Security.Findings[0].Details["template_sha256"] != "abc123" {
+		t.Fatalf("ParseAssetScan with security report failed: (%+v, %v)", parsedSec, err)
+	}
 
 	if CanonicalBundleName("zh-core-v3") != DefaultBundleCore || CanonicalBundleName("zh-core-v2") != "zh-core-v2" {
 		t.Fatal("CanonicalBundleName mismatch")

@@ -11,7 +11,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from ._util import REPO_ROOT, ensure_cached_file
+from ._util import REPO_ROOT, ensure_cached_file, resolve_splash_draft_model
 from .manifest import get_driver_manifest, load_driver_manifest, resolve_builds_for_host, unsupported_reason
 from .models import (
     EXIT_SKIPPED_UNSUPPORTED, STATUS_SKIPPED_UNSUPPORTED,
@@ -469,8 +469,7 @@ def build_launch_spec(
             "--served-model-name", served, "--announce-served-name",
             "--max-context", "2048", "--max-concurrent-requests", "1", "--no-webui",
         ]
-        if draft_raw := os.environ.get("INFERYARD_GATE_SPLASH_DRAFT_MODEL", "").strip():
-            draft_val = str(Path(draft_raw).expanduser()) if draft_raw.startswith("~") else draft_raw
+        if draft_val := resolve_splash_draft_model(model_path):
             args.extend(["--draft-model", draft_val])
         args.extend(host_args)
         return LaunchSpec(tuple(args), engine_dir, extra_env, served, model_path)

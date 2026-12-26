@@ -467,3 +467,6 @@ def ensure_cached_file(
     if last_exc is not None:
         raise last_exc
     raise ValueError(f"no download URL provided for {dest.name}")
+
+
+from .splash_draft import resolve_splash_draft_model as resolve_splash_draft_model
