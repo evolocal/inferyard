@@ -120,5 +120,6 @@
   "device.label.windows_page_file_low": "Windows 页面文件偏小，建议不低于 16 GiB",
   "device.label.windows_wmi_32bit_cap": "Windows WMI 未报告完整显存容量",
   "device.label.xcode_clt_missing": "缺少 Xcode Command Line Tools（构建 PolyStrata 所需）",
-  "device.row.aria_label": "{label}：{value}"
+  "device.row.aria_label": "{label}：{value}",
+  "device.overview.live_memory_heading": "硬件与实时内存"
 }

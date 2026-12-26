@@ -76,6 +76,7 @@ type (
 		installed, ready, checking, missingSource bool
 		fit                                       mdlCatFit
 		liveBudget                                core.ServiceMemoryBudget
+		assess                                    core.DualLayerMemoryAssessment
 	}
 )
 
@@ -198,9 +199,17 @@ func renderCatalogMemoryBar(fit mdlCatFit) {
 	}
 	mdlTip(mdlMinRow(slotH, t.Space.Rel.Tight, mdlDo(trk, func() { mdlDetailNum(mem) })), mem)
 }
-func renderCatalogCardFitBar(fit mdlCatFit, extra func()) {
+func renderCatalogCardFitBar(fit mdlCatFit, assess core.DualLayerMemoryAssessment, extra func()) {
 	t := design.TokensOf()
-	g, c, ty, fitFg := t.Space.Rel, t.Color, t.Type, design.StateScale(mdlFitKind[fit.Level]).Fg
+	g, c, ty := t.Space.Rel, t.Color, t.Type
+	fitLbl, fitKind := mdlFitLbl(fit.Level), mdlFitKind[fit.Level]
+	if fit.Level == catalog.FitIncompatible {
+		fitKind = mdlSD
+	}
+	if assess.Live.Known {
+		fitLbl, fitKind = liveLaunchStatusBadgeSpec(assess.Live.Status)
+	}
+	fitFg := design.StateScale(fitKind).Fg
 	hasMem := fit.MemUsedBytes > 0 && fit.MemCapBytes > 0
 	mem := ""
 	if hasMem {
@@ -209,14 +218,14 @@ func renderCatalogCardFitBar(fit mdlCatFit, extra func()) {
 	vStack(g.Atomic, func() {
 		fillRow(g.Tight, func() {
 			hCenter(g.Atomic, func() {
-				mdlT(mdlFitLbl(fit.Level), ty.Caption, 500, fitFg, false, false, mdlNoShr)
+				mdlT(fitLbl, ty.Caption, 500, fitFg, false, false, mdlNoShr)
 				mdlWhen(extra != nil, extra)
 			}).Style(growMin0)
 			mdlWhen(mem != "", func() { mdlTxt(mem, ty.Caption, 400, c.FgTertiary, mdlTnum, noShrink, mdlOneLn) })
 		}).Style(sy.MinHeight(captionLineHeight()))
 		if hasMem {
 			fill := min(max(float32(fit.MemRatio), 0.04), 1)
-			col, rad, hF, bg := mdlStateCol(mdlFitKind[fit.Level]), sy.Radius(t.Radius.Full), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
+			col, rad, hF, bg := mdlStateCol(fitKind), sy.Radius(t.Radius.Full), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
 			bar := mdlDo(func() { ui.Box().Style(sy.Grow(fill), hF, rad, sy.Background(col)) }, mdlFn(1-fill > 0.005, func() { ui.Box().Style(sy.Grow(1-fill), hF) }))
 			mdlTip(ui.Row().Style(mdlFill, sy.Height(4), rad, bg).Children(bar), mem)
 		} else {
@@ -651,16 +660,32 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 			}).Style(sy.MinHeight(captionLineHeight()))
 
 			fillRow(g.Tight, func() {
-				mdlWhen(specTail != "", func() {
-					spEl := mdlTxt(specTail, ty.Caption, 400, c.FgTertiary, mdlTnum, mdlFill0, mdlOneLn).TruncateMiddle()
-					mdlIfTip(spEl, specTail, ty.Caption)
+				ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
+					hasPrev := false
+					sep := func() {
+						mdlWhen(hasPrev, func() { mdlT("·", ty.Caption, 400, c.FgTertiary, false, false, mdlNoShr) })
+						hasPrev = true
+					}
+					mdlWhen(fam.Params != "", func() {
+						sep()
+						mdlTxt(fam.Params, ty.Caption, 400, c.FgSecondary, mdlTnum, mdlNoShr, mdlOneLn)
+					})
+					mdlWhen(v.Quantization != "", func() {
+						sep()
+						mdlTxt(v.Quantization, ty.Caption, 500, c.FgSecondary, mdlTnum, mdlNoShr, mdlOneLn)
+					})
+					mdlWhen(engS != "", func() {
+						sep()
+						spEl := mdlTxt(engS, ty.Caption, 400, c.FgTertiary, mdlGrow0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
+						mdlIfTip(spEl, specTail, ty.Caption)
+					})
 				})
 			}).Style(sy.MinHeight(captionLineHeight()))
 		})
 
 		// 2. Fit bar + quiet bottom bar aligned to Control.MD with SizeMD CTA
 		mdlCol(g.Group, func() {
-			renderCatalogCardFitBar(v.Fit, fitExtra)
+			renderCatalogCardFitBar(v.Fit, bestPlan.assess, fitExtra)
 			fillRow(g.Tight, func() {
 				fillRow(g.Atomic, vRow).Style(growMin0)
 				cta()
@@ -831,7 +856,7 @@ func (s *viewState) renderModelFamilyDrawer() {
 			))
 		}, func() { prettyText(fam.Summary.ForLocale(loc)) }, func() { renderCatalogMemoryBar(selPlan.fit) }, func() { mdlRev("catalog-drawer-hf-only", isHuggingFaceOnlyVariant(sel), hfFn) }
 		vStack(g.Section, func() {
-			vStack(g.Atomic, mdlDo(s1, s2, s3, cmpFn, func() { renderLiveMemoryBudgetHint(selPlan) }, s4))
+			vStack(g.Atomic, mdlDo(s1, s2, s3, mdlFn(selPlan.assess.Live.Known || selPlan.assess.Hardware.Known, func() { renderDualLayerMemoryBadges(selPlan.assess) }), cmpFn, func() { renderLiveMemoryBudgetHint(selPlan) }, s4))
 			vStack(g.Tight, func() {
 				heading(tr("models.catalog.drawer.variants_heading"), 3)
 				cardInsetWell(mdlFillCol(0, func() {
@@ -957,6 +982,51 @@ func (s *viewState) catalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
 		}
 	}
 	plan.fit = catalog.WithLaunchBudget(baseFit, estGB, steadyCapGB, steadyKnown)
+	assessModel := m
+	if mdlPosInt64(assessModel.EffectiveMemoryBytes()) == 0 && v.DownloadBytes > 0 {
+		sz := v.DownloadBytes
+		assessModel.SizeBytes = &sz
+	}
+	gpuPtr := pick(opt.Backend == "cpu", mdlPtr(0), (*int)(nil))
+	exclID := pick(installed && eng.Name != "", core.ServiceIDFor(m.Name, eng.Name), "")
+	assess := s.assessDualLayerMemoryFor(assessModel, cmp.Or(eng.Name, opt.Engine), opt.RecommendedContext, gpuPtr, opt.RecommendedArgs, exclID)
+	if estGB > 0 && liveBudget.Known {
+		assess.Hardware.EstimatedGB = estGB
+		assess.Live.EstimatedGB = estGB
+		if steadyKnown && steadyCapGB > 0 {
+			assess.Hardware.Known = true
+			assess.Hardware.CapGB = steadyCapGB
+			assess.Hardware.Fits = estGB <= steadyCapGB+1e-6 && plan.fit.Level != catalog.FitIncompatible
+			switch {
+			case !assess.Hardware.Fits:
+				assess.Hardware.Status = core.HardwareFitExceeds
+			case estGB/steadyCapGB >= 0.85:
+				assess.Hardware.Status = core.HardwareFitTight
+			case steadyCapGB >= estGB*1.35:
+				assess.Hardware.Status = core.HardwareFitOptimal
+			default:
+				assess.Hardware.Status = core.HardwareFitFits
+			}
+		}
+		assess.Live.Known = true
+		assess.Live.LiveFreeGB = liveBudget.RemainingGB
+		assess.Live.AvailableAfterStopGB = liveBudget.AvailableGB
+		assess.Live.ManagedUsedGB = liveBudget.UsedGB
+		assess.Live.ShortfallNowGB = roundUIMemoryGB(max(0.0, estGB-liveBudget.RemainingGB))
+		assess.Live.ShortfallAfterStopGB = roundUIMemoryGB(max(0.0, estGB-liveBudget.AvailableGB))
+		switch {
+		case plan.fit.Level == catalog.FitIncompatible || (assess.Hardware.Known && !assess.Hardware.Fits):
+			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchExceedsHardwareBudget, false, false
+		case estGB <= liveBudget.RemainingGB+1e-6:
+			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchRunnableNow, true, true
+		case estGB <= liveBudget.AvailableGB+1e-6 && len(assess.Live.ReclaimableServiceIDs) > 0 && assess.Live.ReclaimableGB > 0:
+			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchRunnableAfterStop, false, true
+		default:
+			assess.Live.Status, assess.Live.RunnableNow, assess.Live.RunnableAfterStop = core.LiveLaunchExceedsLiveFree, false, false
+		}
+		assess.Budget = liveBudget
+	}
+	plan.assess = assess
 	return plan
 }
 func (s *viewState) renderCatalogNextAction(fam mdlCatFam, v mdlCatVar, opts unifiedCatalogOpts, plan catalogLaunch) {
@@ -1166,6 +1236,7 @@ func (s *viewState) renderCatalogSpotlightPrimary(fam mdlCatFam, opts unifiedCat
 		mdlIconGrow(g.Group, sy.Center, func() { modelIconBox(spotIdent.Org, 42, t.Radius.Control) }, titB)
 		mdlDo(
 			func() { captionNum(reason) },
+			mdlFn(plan.assess.Live.Known || plan.assess.Hardware.Known, func() { renderDualLayerMemoryBadges(plan.assess) }),
 			mdlFn(cmpDelta != nil, func() { renderCatalogComparisonStrip(*cmpDelta, !cmpDelta.sameFamily) }),
 			func() { renderLiveMemoryBudgetHint(plan) },
 			func() { renderCatalogSpotlightMetrics(v, plan.localSpeed) },
