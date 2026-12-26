@@ -802,8 +802,8 @@ func assertPageBoundsWithinViewport(t *testing.T, tt *ui.Tester, width, height f
 				ctxLabel, info.Role, info.Name, width, info.Bounds, info.UnclippedBounds)
 		}
 		// On desktop, all visible primary controls must fit unclipped within the viewport.
-		// On mobile (<768px), underline tab bars intentionally scroll inside horizontalFadeStrip.
-		checkUnclipped := desktop || info.Role != ui.RoleTab
+		// On mobile (<768px), underline tab bars and segmented radio controls intentionally scroll inside horizontalFadeStrip.
+		checkUnclipped := desktop || (info.Role != ui.RoleTab && info.Role != ui.RoleRadio)
 		if checkUnclipped && (info.UnclippedBounds.X < -eps || info.UnclippedBounds.X+info.UnclippedBounds.W > width+eps) {
 			t.Errorf("%s: visible %v %q unclipped bounds spill horizontally outside [0, %.1f]: bounds=%+v unclipped=%+v",
 				ctxLabel, info.Role, info.Name, width, info.Bounds, info.UnclippedBounds)

@@ -454,7 +454,7 @@ func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 	orderState, srcLbl, h2 := pageWindowState("catalog-display-order-"+nk, func() []string { return nil }), tr("downloads.models.source_label"), tr("library.section.catalog_models")
 	mdH, srcS := sy.MinHeight(t.Control.MD), sy.Of(mdlFullW, sy.MinHeight(t.Control.MD))
-	hEl, curEl := func() { hCenter(0, func() { heading(h2, 2) }).Style(mdH) }, func() { s.renderCatalogChipGroup("cat-cur-", mdlCatCurations, &st.curationFilter, true, false) }
+	hEl, curEl := func() { hCenter(0, func() { heading(h2, 2) }).Style(mdH) }, func() { s.renderCatalogChipGroup("cat-cur-", mdlCatCurations, &st.curationFilter, true, true) }
 	seg := func() { modelSourceSegmented(srcLbl, opts.source, "ModelScope", opts.onSourceChange) }
 	srcEl := func() { hShrink(0, seg).Key("catalog-source-slot-" + nk).Style(srcS) }
 	mdlFillCol(0, func() {
