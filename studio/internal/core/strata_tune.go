@@ -31,7 +31,6 @@ const (
 	StrataTuneStateCancelled    = "cancelled"
 )
 
-// StrataAutoTuneRequest starts a local native auto-tune job.
 type StrataAutoTuneRequest struct {
 	NodeID                string                   `json:"node_id,omitempty"`
 	Engine                string                   `json:"engine"`
@@ -46,10 +45,9 @@ type StrataAutoTuneRequest struct {
 	ConfirmedStopServices []string                 `json:"confirmed_stop_services,omitempty"`
 }
 
-// StrataAutoTuneJob captures the live and final state of a native auto-tune run.
 type StrataAutoTuneJob struct {
 	ID              string                    `json:"id"`
-	State           string                    `json:"state"` // running | benchmarking | done | failed | cancelled
+	State           string                    `json:"state"`
 	Engine          string                    `json:"engine"`
 	Family          string                    `json:"family,omitempty"`
 	Model           string                    `json:"model"`
@@ -71,7 +69,6 @@ type StrataAutoTuneJob struct {
 	FinishedAt      string                    `json:"finished_at,omitempty"`
 }
 
-// StrataAutoTuneHooks allows unit tests to stub native auto-tune subprocess and benchmark steps.
 type StrataAutoTuneHooks struct {
 	ResolveBaseConfig  func(ctx context.Context, inst map[string]any, modelPath string, contextSize int64, outDir string) (string, int64, error)
 	PlanTune           func(ctx context.Context, inst map[string]any, configPath string, opts tuning.StrataTuneOptions) (tuning.StrataTunePlan, error)
@@ -164,9 +161,6 @@ func (s *Service) cliTuneStateDir() string {
 	return preparation.ResolveMLXStateDir()
 }
 
-// SplitOverlayPresetArgs extracts structured GPU-layer (-ngl/--n-gpu-layers/--gpu-layers)
-// and CPU-thread (-t/--threads) integer flags from CLI overlay args while preserving
-// all other flags in order.
 func SplitOverlayPresetArgs(args []string) (gpuLayers, threads *int, remaining []string) {
 	for i := 0; i < len(args); i++ {
 		tok := strings.TrimSpace(args[i])
@@ -308,7 +302,6 @@ func defaultResolveStrataBaseConfig(ctx context.Context, inst map[string]any, mo
 	return cfgPath, int64(cmp.Or(resolved.ContextSize, int(contextSize), 8192)), nil
 }
 
-// PlanStrataAutoTune inspects native auto-tune options for any engine supporting native auto-tuning.
 func (s *Service) PlanStrataAutoTune(ctx context.Context, engineName, modelPath string, contextSize int64, opts tuning.StrataTuneOptions) (tuning.StrataTunePlan, *ApiError) {
 	if ctx = cmp.Or[context.Context](ctx, s.ctx, context.Background()); ctx.Err() != nil {
 		return tuning.StrataTunePlan{}, Err("cancelled")
@@ -543,7 +536,9 @@ func (s *Service) runStrataAutoTuneWorker(ctx context.Context, cancel context.Ca
 		writeFn := pick(hooks.WriteTunedConfig != nil, hooks.WriteTunedConfig, preparation.WriteTunedStrataConfig)
 		written, wErr := writeFn(ctx, baseCfg, filepath.Join(workDir, "strata-tuned.json"), res.Overlay)
 		if wErr != nil {
-			s.updateStrataTuneJob(job.ID, func(j *StrataAutoTuneJob) { j.Result, j.State, j.Error, j.FinishedAt = &resCopy, StrataTuneStateFailed, wErr.Error(), now() })
+			s.updateStrataTuneJob(job.ID, func(j *StrataAutoTuneJob) {
+				j.Result, j.State, j.Error, j.FinishedAt = &resCopy, StrataTuneStateFailed, wErr.Error(), now()
+			})
 			return
 		}
 		tunedPath = written
@@ -646,7 +641,6 @@ func (s *Service) defaultRunStrataTuneBenchmark(ctx context.Context, job StrataA
 	return cmp.Or(rep.RunID, str(finalTask.RunId)), runPath, rep.ReportPath, &m, nil
 }
 
-// BenchmarkStrataAutoTuneJob runs a formal benchmark for an already completed Strata auto-tune job.
 func (s *Service) BenchmarkStrataAutoTuneJob(ctx context.Context, jobID string, stopRunning bool, confirmedStop ...string) (StrataAutoTuneJob, *ApiError) {
 	if ctx = cmp.Or[context.Context](ctx, s.ctx, context.Background()); ctx.Err() != nil {
 		return StrataAutoTuneJob{}, Err("cancelled")
@@ -674,7 +668,6 @@ func (s *Service) BenchmarkStrataAutoTuneJob(ctx context.Context, jobID string, 
 	return snap, nil
 }
 
-// CancelStrataAutoTune cancels the active Strata auto-tune job cleanly.
 func (s *Service) CancelStrataAutoTune(jobID string) *ApiError {
 	cancel := withMu(&s.mu, func() context.CancelFunc {
 		if s.activeStrataTuneID != "" && (strings.TrimSpace(jobID) == "" || s.activeStrataTuneID == strings.TrimSpace(jobID)) {
@@ -689,7 +682,6 @@ func (s *Service) CancelStrataAutoTune(jobID string) *ApiError {
 	return nil
 }
 
-// SaveStrataAutoTunePreset persists a named ServicePreset carrying the job's tuned settings.
 func (s *Service) SaveStrataAutoTunePreset(jobID, presetName string, overwrite bool) (ServicePreset, *ApiError) {
 	job := s.StrataAutoTuneJobState()
 	switch {

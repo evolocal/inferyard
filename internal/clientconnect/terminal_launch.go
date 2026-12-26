@@ -16,8 +16,6 @@ import (
 
 const staleLaunchScriptMaxAge = time.Hour
 
-// ShellQuote safely quotes s as a single POSIX shell word using single quotes
-// whenever s is empty or contains characters outside the safe unquoted set.
 func ShellQuote(s string) string {
 	if s == "" {
 		return "''"
@@ -60,7 +58,7 @@ func defaultTerminalLaunchDeps() terminalLaunchDeps {
 		lookPath:    exec.LookPath,
 		now:         time.Now,
 		environ:     os.Environ,
-		runCmd: func(n string, a, e []string, d string) error { return makeExecCmd(n, a, e, d).Run() },
+		runCmd:      func(n string, a, e []string, d string) error { return makeExecCmd(n, a, e, d).Run() },
 		startCmd: func(n string, a, e []string, d string) error {
 			cmd := makeExecCmd(n, a, e, d)
 			if err := cmd.Start(); err != nil {
@@ -72,8 +70,6 @@ func defaultTerminalLaunchDeps() terminalLaunchDeps {
 	}
 }
 
-// LaunchInTerminal executes plan either directly (for non-interactive desktop apps)
-// or inside a newly opened platform terminal window (for interactive CLI clients).
 func LaunchInTerminal(plan LaunchPlan) error {
 	return launchInTerminalWithDeps(plan, defaultTerminalLaunchDeps())
 }
@@ -459,8 +455,6 @@ func windowsCmdQuoteArg(s string) string {
 	}
 	q.WriteByte('"')
 
-	// Escape cmd.exe percent expansion everywhere and metacharacters whenever cmd.exe's
-	// quote toggle is outside quotes (which happens after embedded \" sequences).
 	quoted := q.String()
 	var out strings.Builder
 	out.Grow(len(quoted) + 8)

@@ -30,7 +30,6 @@ var (
 	}
 )
 
-// ScorerHash computes sha256("inferyard.scorer:" + version) matching scoring.scorer_hash.
 func ScorerHash(version string) string {
 	if version == "" {
 		version = ScorerVersion
@@ -50,8 +49,6 @@ type preparedCase struct {
 	fieldOrder []string
 }
 
-// Context holds prepared cases for one command run.
-// After Prepare completes, Identity, Score, and Missing are safe for concurrent use.
 type Context struct {
 	cases map[string]preparedCase
 }
@@ -73,8 +70,6 @@ func (c *Context) Identity(version string) (string, error) {
 	return id, nil
 }
 
-// PrepareBundleBytes parses a raw bundle JSON document and prepares all its cases
-// while preserving JSON key insertion order for extraction rules.fields.
 func (c *Context) PrepareBundleBytes(raw []byte) (map[string]any, error) {
 	parsed, err := canonicaljson.ParseStrict(raw)
 	if err != nil {
@@ -104,8 +99,6 @@ func (c *Context) PrepareBundleBytes(raw []byte) (map[string]any, error) {
 	return doc, nil
 }
 
-// PrepareCaseBytes parses a single raw case JSON document and prepares it
-// while preserving JSON key insertion order for extraction rules.fields.
 func (c *Context) PrepareCaseBytes(caseRaw []byte) (map[string]any, error) {
 	parsed, err := canonicaljson.ParseStrict(caseRaw)
 	if err != nil {
@@ -128,7 +121,6 @@ func (c *Context) PrepareCaseBytes(caseRaw []byte) (map[string]any, error) {
 	return item, nil
 }
 
-// Prepare compiles regexes and JSON Schemas for a list of bundle cases.
 func (c *Context) Prepare(cases []map[string]any) error {
 	for _, item := range cases {
 		cid := stringField(item, "case_id")
@@ -197,7 +189,6 @@ func compileInstructionRegexes(cid string, rules map[string]any, dst map[string]
 	return nil
 }
 
-// Score evaluates a prepared case using the requested scorer version (phase2.v1/.v2/.v3).
 func (c *Context) Score(caseID, answer string, policy map[string]any, version, finishReason string) (map[string]any, error) {
 	if version == "" {
 		version = ScorerVersion
@@ -225,7 +216,6 @@ func (c *Context) Score(caseID, answer string, policy map[string]any, version, f
 	return res, nil
 }
 
-// Missing constructs an unscorable or not_applicable score record matching scoring.Context.missing.
 func (c *Context) Missing(category, reason, version string) (map[string]any, error) {
 	if version == "" {
 		version = ScorerVersion
@@ -253,8 +243,6 @@ func (c *Context) Missing(category, reason, version string) (map[string]any, err
 	return res, nil
 }
 
-// ScoreCaseBytes scores a raw JSON case document while preserving extraction field
-// declaration order identically to PrepareBundleBytes.
 func ScoreCaseBytes(caseRaw []byte, answer string, policy map[string]any, version, finishReason string) (map[string]any, error) {
 	ctx := NewContext()
 	item, err := ctx.PrepareCaseBytes(caseRaw)
@@ -292,7 +280,6 @@ func identifyResult(res map[string]any, identity, version string) {
 	res["scorer_sha256"] = identity
 }
 
-// reviseResult mirrors scoring._revise verbatim (used for both phase2.v2 and phase2.v1 score()).
 func reviseResult(res map[string]any, identity string) {
 	if stringField(res, "category") == "math" {
 		rr, _ := res["rule_results"].([]map[string]any)

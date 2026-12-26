@@ -62,7 +62,6 @@ class ReviewProbeTests(unittest.TestCase):
             self.assertEqual(review_probe.main(["--repo", str(repo), "--probes-dir", str(probes), "--", "./pkg", "-run", "TestR1", "-count=1"]), 0)
             self.assertEqual(review_probe.snapshot_repo(repo).status, "")
 
-            # Dirty untracked file and dirty ignored file both return EXIT_REPO_DIRTY (3).
             (repo / "dist").mkdir()
             (repo / "dist/keep.txt").write_text("ok", encoding="utf-8")
             for name, target in (("untracked", (repo / "accidental.txt").resolve()), ("ignored", (repo / "dist/new.txt").resolve())):

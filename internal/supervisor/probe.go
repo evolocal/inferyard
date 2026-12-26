@@ -16,8 +16,6 @@ import (
 )
 
 const (
-	// PreloadFailureReasonPrefix prefixes WaitForReady failure reasons caused by
-	// MLX-VLM reporting preload_failures in /health.
 	PreloadFailureReasonPrefix = "preload_failed:"
 
 	maxProbeBodyBytes       = 64 * 1024
@@ -43,8 +41,6 @@ var (
 	}
 )
 
-// SupportsGracefulUnload reports whether the engine driver for family declares
-// a graceful pre-termination unload capability.
 func SupportsGracefulUnload(family string) bool {
 	if drv, ok := engine.Lookup(family); ok {
 		if _, ok := engine.As[engine.GracefulUnloader](drv); ok {
@@ -55,13 +51,10 @@ func SupportsGracefulUnload(family string) bool {
 	return false
 }
 
-// LoopbackEndpoint rewrites wildcard bind hosts (0.0.0.0, ::) to 127.0.0.1 for
-// local HTTP health and control requests while preserving scheme, port, and path.
 func LoopbackEndpoint(endpoint string) string {
 	return engine.LoopbackEndpoint(endpoint)
 }
 
-// HealthProbeOptions configures a single HTTP readiness probe via ProbeHealth.
 type HealthProbeOptions struct {
 	Endpoint            string
 	Family              string
@@ -74,7 +67,6 @@ type HealthProbeOptions struct {
 	Timeout             time.Duration
 }
 
-// HealthProbeResult reports the outcome of one HTTP readiness probe.
 type HealthProbeResult struct {
 	Ready             bool
 	ServedModel       string
@@ -86,11 +78,6 @@ type HealthProbeResult struct {
 	Detail            string
 }
 
-// ProbeHealth runs the unified engine readiness state machine:
-//   - Strict MLX-VLM /health validation when RequireMLXVLM is set
-//   - Strict Strata /health validation (service == "strata" && loaded == true) when RequireStrata is set
-//   - Sticky /v1/models fallback after /health returns 404 or 405 when AllowModelsFallback is set
-//   - Payload-aware /health inspection for MLX-VLM and Strata JSON bodies even when strict flags are false
 func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptions) HealthProbeResult {
 	base := strings.TrimRight(LoopbackEndpoint(opts.Endpoint), "/")
 	if base == "" {
@@ -124,6 +111,14 @@ func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptio
 				HTTPStatus:    status,
 				FailureReason: "body_truncated",
 				Detail:        "health response exceeded 64 KiB",
+			}
+		}
+		if looksLikeJSONBody(body) && !json.Valid(body) {
+			return HealthProbeResult{
+				ProbeURL:      target,
+				HTTPStatus:    status,
+				FailureReason: "invalid_json",
+				Detail:        "malformed JSON health response",
 			}
 		}
 		if handled, ready, loadedModel, preloadErr := InspectHealthPayload(body); handled {
@@ -163,9 +158,17 @@ func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptio
 
 func probeMLXVLMHealth(ctx context.Context, client *http.Client, base string, timeout time.Duration, fetchServed bool) HealthProbeResult {
 	target := base + "/health"
-	status, raw, _, ok, err := probeHTTPGet(ctx, client, target, timeout)
+	status, raw, truncated, ok, err := probeHTTPGet(ctx, client, target, timeout)
 	if !ok || status < 200 || status >= 300 {
 		return probeHTTPErrorResult(target, status, raw, ok, err, false)
+	}
+	if truncated {
+		return HealthProbeResult{
+			ProbeURL:      target,
+			HTTPStatus:    status,
+			FailureReason: "body_truncated",
+			Detail:        "health response exceeded 64 KiB",
+		}
 	}
 	var payload struct {
 		LoadedModel       string          `json:"loaded_model"`
@@ -237,9 +240,17 @@ func resolveStrictHealthSpec(opts HealthProbeOptions) (string, map[string]any, b
 
 func probeStrictJSONHealth(ctx context.Context, client *http.Client, base, path string, required map[string]any, timeout time.Duration, fetchServed bool) HealthProbeResult {
 	target := base + "/" + strings.TrimLeft(path, "/")
-	status, raw, _, ok, err := probeHTTPGet(ctx, client, target, timeout)
+	status, raw, truncated, ok, err := probeHTTPGet(ctx, client, target, timeout)
 	if !ok || status < 200 || status >= 300 {
 		return probeHTTPErrorResult(target, status, raw, ok, err, false)
+	}
+	if truncated {
+		return HealthProbeResult{
+			ProbeURL:      target,
+			HTTPStatus:    status,
+			FailureReason: "body_truncated",
+			Detail:        "health response exceeded 64 KiB",
+		}
 	}
 	var payload map[string]any
 	if uErr := json.Unmarshal(raw, &payload); uErr != nil || payload == nil {
@@ -282,17 +293,64 @@ func probeStrictJSONHealth(ctx context.Context, client *http.Client, base, path 
 
 func probeModelsEndpoint(ctx context.Context, client *http.Client, base string, timeout time.Duration, fallback bool) HealthProbeResult {
 	target := base + "/v1/models"
-	status, body, _, ok, err := probeHTTPGet(ctx, client, target, timeout)
-	if ok && status >= 200 && status < 300 {
+	status, body, truncated, ok, err := probeHTTPGet(ctx, client, target, timeout)
+	if !ok || status < 200 || status >= 300 {
+		return probeHTTPErrorResult(target, status, body, ok, err, fallback)
+	}
+	if truncated {
 		return HealthProbeResult{
-			Ready:             true,
-			ServedModel:       ExtractServedModel(body),
 			UseModelsFallback: fallback,
 			ProbeURL:          target,
 			HTTPStatus:        status,
+			FailureReason:     "body_truncated",
+			Detail:            "models response exceeded 64 KiB",
 		}
 	}
-	return probeHTTPErrorResult(target, status, body, ok, err, fallback)
+	var payload map[string]json.RawMessage
+	if uErr := json.Unmarshal(body, &payload); uErr != nil || payload == nil {
+		detail := "non-object JSON models response"
+		if uErr != nil {
+			detail = sanitizeProbeDetail(uErr.Error())
+		}
+		return HealthProbeResult{
+			UseModelsFallback: fallback,
+			ProbeURL:          target,
+			HTTPStatus:        status,
+			FailureReason:     "invalid_json",
+			Detail:            detail,
+		}
+	}
+	rawData, hasData := payload["data"]
+	if !hasData {
+		return HealthProbeResult{
+			UseModelsFallback: fallback,
+			ProbeURL:          target,
+			HTTPStatus:        status,
+			FailureReason:     "invalid_json",
+			Detail:            "models response missing data array",
+		}
+	}
+	var items []json.RawMessage
+	if uErr := json.Unmarshal(rawData, &items); uErr != nil || items == nil {
+		detail := "models response data field is not a JSON array"
+		if uErr != nil {
+			detail = sanitizeProbeDetail(uErr.Error())
+		}
+		return HealthProbeResult{
+			UseModelsFallback: fallback,
+			ProbeURL:          target,
+			HTTPStatus:        status,
+			FailureReason:     "invalid_json",
+			Detail:            detail,
+		}
+	}
+	return HealthProbeResult{
+		Ready:             true,
+		ServedModel:       ExtractServedModel(body),
+		UseModelsFallback: fallback,
+		ProbeURL:          target,
+		HTTPStatus:        status,
+	}
 }
 
 func probeHTTPErrorResult(target string, status int, body []byte, ok bool, err error, fallback bool) HealthProbeResult {
@@ -322,7 +380,6 @@ func sanitizeProbeDetail(raw string) string {
 	return redaction.SanitizeText(raw, maxProbeDetailRunes, true)
 }
 
-// ProbeServedModel queries GET <endpoint>/v1/models and returns the first model ID.
 func ProbeServedModel(ctx context.Context, client *http.Client, endpoint string, timeout time.Duration) string {
 	base := strings.TrimRight(LoopbackEndpoint(endpoint), "/")
 	if base == "" {
@@ -331,8 +388,8 @@ func ProbeServedModel(ctx context.Context, client *http.Client, endpoint string,
 	if client == nil {
 		client = defaultProbeClient
 	}
-	status, body, _, ok, _ := probeHTTPGet(ctx, client, base+"/v1/models", timeout)
-	if !ok || status < 200 || status >= 300 {
+	status, body, truncated, ok, _ := probeHTTPGet(ctx, client, base+"/v1/models", timeout)
+	if !ok || truncated || status < 200 || status >= 300 {
 		return ""
 	}
 	return ExtractServedModel(body)
@@ -369,7 +426,6 @@ func probeHTTPGet(ctx context.Context, client *http.Client, rawURL string, timeo
 	return resp.StatusCode, body, truncated, true, nil
 }
 
-// WaitReadyOptions configures WaitForReady polling for a starting engine.
 type WaitReadyOptions struct {
 	Endpoint            string
 	Family              string
@@ -383,9 +439,6 @@ type WaitReadyOptions struct {
 	ExitedCh            <-chan struct{}
 }
 
-// WaitForReady polls ProbeHealth with an initial fast backoff until the engine
-// becomes ready, exits, reports a fatal preload error, times out, or ctx cancels.
-// Reason is "", "cancelled", "exited", "timeout", or "preload_failed:<detail>".
 func WaitForReady(ctx context.Context, client *http.Client, opts WaitReadyOptions) (ready bool, servedModel, reason string) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -494,8 +547,6 @@ func sleepWaitReady(ctx context.Context, exitedCh <-chan struct{}, d time.Durati
 	}
 }
 
-// UnloadEngine invokes the GracefulUnloader capability of the engine driver
-// registered for family, cancelling early if exitedCh closes.
 func UnloadEngine(ctx context.Context, family, endpoint string, exitedCh <-chan struct{}) bool {
 	drv, ok := engine.Lookup(family)
 	if !ok {

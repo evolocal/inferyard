@@ -18,8 +18,6 @@ import (
 	"inferyard/internal/evidence"
 )
 
-// Bug ID: INF-CORE-2bccaff2-01
-// Property: extra_path_windows_binary_detection_and_path_resolution
 func TestPropExtraPathWindowsBinaryDetectionAndPathResolution(t *testing.T) {
 	baseTmp := t.TempDir()
 	seq := 0
@@ -31,8 +29,6 @@ func TestPropExtraPathWindowsBinaryDetectionAndPathResolution(t *testing.T) {
 			rt.Fatalf("mkdir: %v", err)
 		}
 
-		// Sub-property 1: collectExtraFile & collectExtraDirStandalone detect
-		// llama-server/llama-server.exe, omlx/omlx-cli, and splash in root and bin/.
 		type spec struct {
 			name   string
 			family string
@@ -69,7 +65,6 @@ func TestPropExtraPathWindowsBinaryDetectionAndPathResolution(t *testing.T) {
 				}
 				wantByFam[c.family] = append(wantByFam[c.family], p)
 
-				// Direct file collection must classify into the matching bucket.
 				fByFam := map[string][]string{}
 				var fVenv []venvTarget
 				collectExtraFile(p, fByFam, &fVenv)
@@ -90,14 +85,12 @@ func TestPropExtraPathWindowsBinaryDetectionAndPathResolution(t *testing.T) {
 			}
 		}
 
-		// Sub-property 2: isUsableBinary on regular files, directories, and missing paths.
 		fileMode := rapid.SampledFrom([]os.FileMode{0o644, 0o444, 0o755, 0o700, 0o600}).Draw(rt, "fileMode")
 		sys := rapid.SampledFrom([]string{"Windows", "Linux", "Darwin"}).Draw(rt, "system")
 		probeFile := filepath.Join(root, "probe_bin")
 		if err := os.WriteFile(probeFile, []byte("bin"), fileMode); err != nil {
 			rt.Fatalf("write probe: %v", err)
 		}
-		// Ensure exact permission bits regardless of umask.
 		if err := os.Chmod(probeFile, fileMode); err != nil {
 			rt.Fatalf("chmod probe: %v", err)
 		}
@@ -114,8 +107,6 @@ func TestPropExtraPathWindowsBinaryDetectionAndPathResolution(t *testing.T) {
 			rt.Fatalf("isUsableBinary(missing, %q) = true, want false", sys)
 		}
 
-		// Sub-property 3: evidence.ResolvePath agrees with filepath.EvalSymlinks
-		// on existing files and directories.
 		subName := rapid.StringMatching(`[a-z0-9]{1,8}`).Draw(rt, "subName")
 		nestedDir := filepath.Join(root, "nested", subName)
 		if err := os.MkdirAll(nestedDir, 0o755); err != nil {
@@ -141,8 +132,6 @@ func TestPropExtraPathWindowsBinaryDetectionAndPathResolution(t *testing.T) {
 	})
 }
 
-// Bug ID: INF-CORE-0d81a47e-01
-// Property: engine_check_rejects_symlinked_runtime_receipt
 func TestPropEngineCheckRejectsSymlinkedRuntimeReceipt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		probeDir := t.TempDir()
@@ -262,8 +251,6 @@ func TestPropEngineCheckRejectsSymlinkedRuntimeReceipt(t *testing.T) {
 	})
 }
 
-// Bug ID: INF-CORE-d2a18d10-01
-// Property: startup_argument_parsing_and_spelling_preserving_replacement
 func TestPropStartupArgumentParsingAndReplacement(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		safeFlags := []string{"--host", "--port", "-m", "--model", "--ctx-size", "--threads", "--batch-size"}
@@ -292,7 +279,6 @@ func TestPropStartupArgumentParsingAndReplacement(t *testing.T) {
 
 		origCopy := append([]string(nil), args...)
 
-		// Build replacements for --host and/or --port (plus an absent flag --absent).
 		replacements := map[string]string{
 			"--absent": "should-never-appear",
 		}
@@ -309,7 +295,6 @@ func TestPropStartupArgumentParsingAndReplacement(t *testing.T) {
 
 		replaced := ReplaceStartupArguments(args, replacements)
 
-		// 1. Input args must never be mutated; length and spelling must be preserved.
 		if !slices.Equal(args, origCopy) {
 			rt.Fatalf("ReplaceStartupArguments mutated input: got %v, want %v", args, origCopy)
 		}
@@ -340,7 +325,6 @@ func TestPropStartupArgumentParsingAndReplacement(t *testing.T) {
 			}
 		}
 
-		// 2. OptionalStartupArgValue handles 0, 1, or 2+ occurrences and dangling flags.
 		targetNames := rapid.SampledFrom([][]string{
 			{"-m", "--model"},
 			{"--host"},
@@ -367,13 +351,11 @@ func TestPropStartupArgumentParsingAndReplacement(t *testing.T) {
 				rt.Fatalf("OptionalStartupArgValue(%d matches) expected error, got (%q, %v)", len(matchingVals), gotVal, gotFound)
 			}
 		}
-		// Dangling flag without value at end must always fail.
 		dangling := append(append([]string(nil), args...), targetNames[0])
 		if _, _, dErr := OptionalStartupArgValue(dangling, targetNames); dErr == nil {
 			rt.Fatalf("OptionalStartupArgValue on dangling %q expected error", targetNames[0])
 		}
 
-		// 3. MatchLegacyStartupArgs with SanitizedStartupArguments.
 		if err := MatchLegacyStartupArgs(args, nil, hostRep, portRep); err == nil {
 			rt.Fatalf("MatchLegacyStartupArgs on empty liveCommand must fail")
 		} else {
@@ -383,8 +365,6 @@ func TestPropStartupArgumentParsingAndReplacement(t *testing.T) {
 			}
 		}
 
-		// Inject a random sensitive flag into liveCommand[1:]; sanitization must strip it
-		// so MatchLegacyStartupArgs still succeeds.
 		expectedAfter := ReplaceStartupArguments(args, func() map[string]string {
 			m := map[string]string{}
 			if hostRep != "" {
@@ -418,7 +398,6 @@ func TestPropStartupArgumentParsingAndReplacement(t *testing.T) {
 			rt.Fatalf("MatchLegacyStartupArgs failed on matching liveCmd: %v", err)
 		}
 
-		// Any extra non-sensitive token must break MatchLegacyStartupArgs.
 		perturbed := append(append([]string(nil), liveCmd...), "--unexpected-flag")
 		err := MatchLegacyStartupArgs(args, perturbed, hostRep, portRep)
 		var pe *config.PreparationError

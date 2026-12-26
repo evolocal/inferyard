@@ -10,7 +10,7 @@ import (
 type decodeCurveBucketDef struct {
 	Name string
 	Min  int64
-	Max  int64 // exclusive; 0 means unbounded
+	Max  int64
 }
 
 var decodeCurveBuckets = []decodeCurveBucketDef{
@@ -284,6 +284,9 @@ func computeColdPrefill(primaryTurns []proxy.TurnRecord) (tps *float64, ttftS *f
 		return nil, nil, nil
 	}
 	t1 := primaryTurns[0]
+	if t1.HTTPStatus != 200 {
+		return nil, nil, nil
+	}
 	if t1.TTFTMS != nil && isFiniteNonNeg(*t1.TTFTMS) {
 		ttftS = boundedFloatPtr(*t1.TTFTMS/1000.0, 0, maxWallTimeS, false)
 	} else if t1.EngineTimings != nil && t1.EngineTimings.PromptMS != nil && isFiniteNonNeg(*t1.EngineTimings.PromptMS) {
@@ -429,8 +432,6 @@ func findDecodeCurveBucket(tokens int64) int {
 	return -1
 }
 
-// computeUnionModelTimeS merges overlapping monotonic request intervals (e.g. an async
-// auxiliary title call overlapping Turn 1) so model_time_s never double-counts concurrent turns.
 func computeUnionModelTimeS(turns []proxy.TurnRecord) (float64, bool) {
 	type interval struct{ start, end int64 }
 	var intervals []interval

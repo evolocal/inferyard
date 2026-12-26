@@ -14,7 +14,6 @@ const maxSymlinkHops = 40
 func isASCIIAlpha(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
 func isWinSep(b byte) bool     { return b == '\\' || b == '/' }
 
-// JoinRaw joins base and rel without lexically collapsing ".." segments.
 func JoinRaw(base, rel string) string {
 	if rel == "" {
 		return base

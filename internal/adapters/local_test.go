@@ -126,7 +126,6 @@ func TestLocalEngineAdapterAllSixFamiliesDiscoveryQueueAndTimings(t *testing.T) 
 					_ = json.NewEncoder(w).Encode(map[string]any{"build_info": "b11200-deadbeef"})
 				case "/version":
 					if tc.family == "mlx-lm" {
-						// Must NOT require source hashes; only protocol, synthetic=false, max_model_len, semver.
 						_ = json.NewEncoder(w).Encode(map[string]any{
 							"local_engine_protocol": "mlx-lm-formal.v1",
 							"synthetic":             false,
@@ -191,7 +190,6 @@ func TestLocalEngineAdapterAllSixFamiliesDiscoveryQueueAndTimings(t *testing.T) 
 				t.Fatalf("service.engine = %v, want %s", svcProps["engine"], tc.family)
 			}
 
-			// Generate MUST fail before WaitReady grants queue admission.
 			body := adapter.RequestBody(cfg, "hi", true)
 			_, err = adapter.Generate(context.Background(), body, 5*time.Second, nil, nil)
 			var pf *evidence.PreflightError
@@ -263,14 +261,12 @@ func TestLocalEngineWorkerIncarnationChangeAndRegistryDispatch(t *testing.T) {
 		t.Fatalf("Discover: %v", err)
 	}
 
-	// Simulate worker restart (start_ticks changed) -> WaitReady MUST detect and poison!
 	workerTick.Store(9999)
 	ready, err := adapter.WaitReady(context.Background(), time.Second, nil)
 	if err != nil || ready || !adapter.NativeUncertain() {
 		t.Fatalf("expected WaitReady false + nativeUncertain after worker restart, got ready=%v err=%v uncertain=%v", ready, err, adapter.NativeUncertain())
 	}
 
-	// Registry dispatch for all 5 supported adapters + unknown error.
 	for _, id := range SupportedAdapters() {
 		a, err := BuildAdapter(map[string]any{
 			"engine":   map[string]any{"adapter": id},
@@ -292,7 +288,6 @@ func TestSplashProtocolStatusAndMetricsEdgeCases(t *testing.T) {
 	cfg := sampleLocalConfig("splash", "demo-splash", "/models/demo.gguf")
 	expPID := int64(4242)
 
-	// 1. Version resolution priority: payload["version"] -> config.engine.version -> schema_version ("status-v1").
 	baseStatus := map[string]any{
 		"ready":          true,
 		"schema_version": int64(1),
@@ -309,7 +304,6 @@ func TestSplashProtocolStatusAndMetricsEdgeCases(t *testing.T) {
 		t.Fatalf("ValidateLocalService(splash config version) = (%+v, %v)", svc, err)
 	}
 
-	// 2. Reject ready:false, PID mismatch, and max_context_tokens mismatch.
 	notReady := deepCopyMap(baseStatus)
 	notReady["ready"] = false
 	if _, err := ValidateLocalService("splash", notReady, cfg, nil, &expPID); err == nil {
@@ -325,7 +319,6 @@ func TestSplashProtocolStatusAndMetricsEdgeCases(t *testing.T) {
 		t.Fatal("expected max_context_tokens mismatch to fail")
 	}
 
-	// 3. Queue metrics: splash_ready=0 fails, splash_ready=1 with all 5 gauges idle passes, /status fallback works.
 	notLoaded := "splash_ready 0\nsplash_frontend_active 0\nsplash_frontend_waiting 0\nsplash_scheduler_queued 0\nsplash_scheduler_prefilling 0\nsplash_scheduler_decoding 0\n"
 	if _, err := ValidateLocalQueue("splash", "demo-splash", &notLoaded, nil); err == nil {
 		t.Fatal("expected splash_ready 0 to fail")
@@ -358,7 +351,6 @@ func TestValidateLocalModelsRootAlias(t *testing.T) {
 		]
 	}`
 
-	// 1. Splash primary + root alias passes (and single primary without root still passes).
 	if err := ValidateLocalModels(splashRealPayload, "smollm2-gate", "splash"); err != nil {
 		t.Fatalf("ValidateLocalModels(splash primary+root alias) = %v, want nil", err)
 	}
@@ -367,7 +359,6 @@ func TestValidateLocalModelsRootAlias(t *testing.T) {
 		t.Fatalf("ValidateLocalModels(splash single primary) = %v, want nil", err)
 	}
 
-	// 2. Splash failure modes: mismatched root, 2 primary entries, 0 primary entries, wrong primary id, blank alias id.
 	splashFailCases := []struct {
 		name string
 		raw  string
@@ -432,7 +423,6 @@ func TestValidateLocalModelsRootAlias(t *testing.T) {
 		})
 	}
 
-	// 3. Non-alias engines still reject 2-entry /v1/models payloads (even with root).
 	for _, fam := range []string{"llama-cpp", "mlx-lm", "vllm", "omlx"} {
 		t.Run("non_alias/"+fam, func(t *testing.T) {
 			err := ValidateLocalModels(splashRealPayload, "smollm2-gate", fam)
@@ -443,7 +433,6 @@ func TestValidateLocalModelsRootAlias(t *testing.T) {
 		})
 	}
 
-	// 4. Strata keeps alias_of behavior and rejects root-only 2-entry payloads.
 	strataPayload := `{"data":[{"id":"smollm2-gate"},{"id":"alias-1","alias_of":"smollm2-gate"}]}`
 	if err := ValidateLocalModels(strataPayload, "smollm2-gate", "strata"); err != nil {
 		t.Fatalf("ValidateLocalModels(strata alias_of) = %v, want nil", err)

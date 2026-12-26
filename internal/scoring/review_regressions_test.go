@@ -23,7 +23,6 @@ func TestReviewRegressionsFloatOrderASCIIStructuredAndSVG(t *testing.T) {
 	}
 	policy := mapField(bundleDoc, "answer_policy")
 
-	// 1. JSON float rounding (6.5000000000000001 -> pass) and overflow (1e309 -> json_parse_ok=false).
 	var ext02Raw []byte
 	var rawTop struct {
 		Cases []json.RawMessage `json:"cases"`
@@ -54,7 +53,6 @@ func TestReviewRegressionsFloatOrderASCIIStructuredAndSVG(t *testing.T) {
 	if resNear["quality_state"] != "pass" {
 		t.Errorf("extraction-02 6.5000000000000001 quality_state = %v, want pass", resNear["quality_state"])
 	}
-	// Verify ScoreCaseBytes preserves declaration order identical to PrepareBundleBytes (/product_name first).
 	resRefOneShot, err := ScoreCaseBytes(ext02Raw, ext02Meta.ReferenceAnswer, policy, ScorerVersion, "")
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +75,6 @@ func TestReviewRegressionsFloatOrderASCIIStructuredAndSVG(t *testing.T) {
 		t.Errorf("extraction-02 1e309 json_parse_ok = %v, want false", resOverflow["json_parse_ok"])
 	}
 
-	// 2. Python regex syntax compatibility (\Z -> \z, (?P<name>, (?P=name)) and 2s MatchTimeout.
 	for _, tc := range []struct {
 		pat  string
 		text string
@@ -105,7 +102,6 @@ func TestReviewRegressionsFloatOrderASCIIStructuredAndSVG(t *testing.T) {
 		t.Error("CompilePythonRegex accepted unclosed group")
 	}
 
-	// 3. Structured case referencing missing pointer path in rules.fields must fail Prepare.
 	badStructured := map[string]any{
 		"case_id":  "structured-bad",
 		"category": "structured",
@@ -120,7 +116,6 @@ func TestReviewRegressionsFloatOrderASCIIStructuredAndSVG(t *testing.T) {
 		t.Error("Prepare accepted structured case with absent rules.fields path /missing")
 	}
 
-	// 4. SVG validation rejects multiple root elements and unbound XML namespace prefixes.
 	for _, bad := range []string{
 		"```svg\n<svg/><svg/>\n```",
 		"```svg\n<svg><use xlink:href=\"#a\"/></svg>\n```",
@@ -200,7 +195,6 @@ func TestContextConcurrentScoreAndIdentity(t *testing.T) {
 }
 
 func TestWave2AMathUnitsAndSVGRewindParity(t *testing.T) {
-	// Math unit matching with precompiled regex + prefix scan: longest valid numeric prefix wins.
 	if got, ok := matchNumberWithUnits("42.5元", []string{"元", "人民币"}); !ok || got != "42.5" {
 		t.Fatalf("matchNumberWithUnits(42.5元) = (%q, %v), want (42.5, true)", got, ok)
 	}
@@ -265,8 +259,6 @@ func TestSVGNamespacePrefixesAndQuotedTagExtraction(t *testing.T) {
 		}
 	}
 
-	// Verify ExtractSVG keeps balanced extraction on quoted <svg> / </svg> across non-svg tags,
-	// while InspectSVGContent keeps strict XML validation (unescaped '<' in attr values is malformed XML 1.0).
 	for _, tc := range []struct {
 		name string
 		raw  string

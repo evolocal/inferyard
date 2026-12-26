@@ -4,12 +4,28 @@ package proctree
 
 import (
 	"errors"
+	"math"
+	"os"
 	"os/exec"
 	"syscall"
 	"time"
 )
 
-// ConfigureGroup isolates cmd into its own Unix process group.
+func SignalGroup(pgid int64, sig os.Signal) error {
+	if pgid <= 0 || pgid > math.MaxInt32 {
+		return os.ErrInvalid
+	}
+	sysSig, ok := sig.(syscall.Signal)
+	if !ok {
+		if sig == os.Kill {
+			sysSig = syscall.SIGKILL
+		} else {
+			return os.ErrInvalid
+		}
+	}
+	return syscall.Kill(-int(pgid), sysSig)
+}
+
 func ConfigureGroup(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -17,7 +33,6 @@ func ConfigureGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setpgid = true
 }
 
-// ApplyNoWindow is a no-op on non-Windows platforms.
 func ApplyNoWindow(_ *exec.Cmd) {}
 
 func pgidAlive(pgid int) bool {
@@ -28,7 +43,6 @@ func pgidAlive(pgid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// TerminateGroup sends SIGTERM then SIGKILL to the subprocess group.
 func TerminateGroup(cmd *exec.Cmd, pgid int) {
 	if cmd == nil || cmd.Process == nil {
 		return

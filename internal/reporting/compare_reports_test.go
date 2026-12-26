@@ -31,7 +31,6 @@ func TestWriteAndVerifyComparisonAndTamperDetection(t *testing.T) {
 		t.Fatalf("VerifyComparison err=%v ver=%#v", err, ver)
 	}
 
-	// Source-root remap works after moving source trials.
 	reloc := filepath.Join(tmp, "relocated")
 	if err := os.MkdirAll(reloc, 0o755); err != nil {
 		t.Fatal(err)
@@ -46,7 +45,6 @@ func TestWriteAndVerifyComparisonAndTamperDetection(t *testing.T) {
 		t.Fatalf("VerifyComparison with source remap failed: %v", err)
 	}
 
-	// Extra file rejected.
 	extra := filepath.Join(outDir, "stray.txt")
 	if err := os.WriteFile(extra, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -56,7 +54,6 @@ func TestWriteAndVerifyComparisonAndTamperDetection(t *testing.T) {
 	}
 	_ = os.Remove(extra)
 
-	// Tampering comparison.json triggers recomputation mismatch.
 	compFile := filepath.Join(outDir, "comparison.json")
 	saved, err := evidence.ReadJSONObject(compFile)
 	if err != nil {
@@ -69,7 +66,6 @@ func TestWriteAndVerifyComparisonAndTamperDetection(t *testing.T) {
 		t.Fatalf("expected recomputation mismatch, got %v", err)
 	}
 
-	// Unsupported format_version rejected.
 	saved["format_version"] = 5
 	raw, _ = canonicaljson.MarshalCompact(saved)
 	_ = os.WriteFile(compFile, raw, 0o644)
@@ -88,12 +84,10 @@ func TestEngineComparisonV2VerifyAndLegacyRejection(t *testing.T) {
 	_ = os.WriteFile(planPath, []byte(`{"schema_version":3}`), 0o644)
 	_ = os.MkdirAll(batchDir, 0o755)
 
-	// Missing input contract error.
 	if _, err := WriteEngineComparisonV2WithProducer(ctx, "", batchDir, outDir, nil); err == nil {
 		t.Fatal("expected contract error on missing plan")
 	}
 
-	// Blocked plan writes valid v2 artifact that verifies cleanly.
 	doc, err := WriteEngineComparisonV2WithProducer(ctx, planPath, batchDir, outDir, nil)
 	if err != nil || doc["eligible"] != false || doc["format_version"] != EngineComparisonV2FormatVersion {
 		t.Fatalf("WriteEngineComparisonV2WithProducer err=%v doc=%#v", err, doc)
@@ -103,7 +97,6 @@ func TestEngineComparisonV2VerifyAndLegacyRejection(t *testing.T) {
 		t.Fatalf("VerifyEngineComparisonV2 err=%v ver=%#v", err, ver)
 	}
 
-	// Legacy v1 artifact raises UnsupportedFormatError.
 	legacyDir := filepath.Join(tmp, "legacy-v1")
 	_ = os.MkdirAll(legacyDir, 0o755)
 	sha := strings.Repeat("a", 64)
@@ -128,7 +121,6 @@ func TestTuningComparisonReportHelpersAndContractErrors(t *testing.T) {
 		t.Fatal("expected contract error when neither batch nor blocks provided")
 	}
 
-	// Verify markdown rendering and ledger entry projection from typed TuningComparisonResult.
 	candSpd, baseSpd, deltaPct, passed, total, rss := 55.0, 50.0, 10.0, 18.0, int64(20), int64(2*1024*1024*1024)
 	res := &analysis.TuningComparisonResult{
 		SchemaVersion: analysis.SchemaVersion, Definition: analysis.TuningComparisonDefinition,

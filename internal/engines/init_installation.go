@@ -17,7 +17,6 @@ import (
 
 var errOutputExists = errors.New("output_exists")
 
-// InitInstallationOptions configures engine init-installation.
 type InitInstallationOptions struct {
 	Family           string
 	Executable       string
@@ -27,7 +26,6 @@ type InitInstallationOptions struct {
 	DataDir          string
 }
 
-// InitInstallationExecution holds the structured command result for engine init-installation.
 type InitInstallationExecution struct {
 	ExitCode     int
 	Status       string
@@ -37,8 +35,6 @@ type InitInstallationExecution struct {
 	Result       *InitInstallationResult
 }
 
-// InitInstallation builds, validates, conditionally freezes, and atomically writes a
-// local-engine-installation.v1 declaration without overwriting an existing output path.
 func InitInstallation(ctx context.Context, opts InitInstallationOptions) (*InitInstallationExecution, error) {
 	if ctxCancelled(ctx) {
 		return initIncomplete(130, "interrupted", "cancelled"), nil

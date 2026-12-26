@@ -236,7 +236,6 @@ func TestReportsTabsFiltersCompareAndLeaderboardHeadless(t *testing.T) {
 		t3Assert(t, !s.nodes.comparePickerOpen && s.nodes.compareOpen && gotL == remRef && gotR == "local-solo", "compare: %q/%q", gotL, gotR)
 		requireTexts(t, tt, "48.5 tok/s", "31.2 tok/s", "Gamma-Remote-Q8.gguf", "Alpha-Solo-Q4.gguf")
 
-		// Empty Agent Interaction tab CTA opens Benchmark flow directly on Agent Interaction tab.
 		s.nodes.compareOpen, s.reportsTab = false, reportsTabAgentBench
 		t3Notify(s, tt)
 		t3ClickCheck(t, tt, tr("agent_bench.action.new"), func() bool {
@@ -256,7 +255,6 @@ func TestReportsTabsFiltersCompareAndLeaderboardHeadless(t *testing.T) {
 		t3Assert(t, !emptyBtn.Disabled && emptyBtn.Bounds.Y > 120, "empty CTA should be enabled in empty state card: %+v", emptyBtn)
 		t3ClickCheck(t, tt, startLbl, func() bool { return s.selected == "optimize" })
 
-		// When task creation is blocked, the single empty-state CTA stays visible and disabled with tooltip feedback.
 		s.selected, s.reportsTab = "reports", reportsTabSweeps
 		s.tasks = []core.RunTask{{TaskId: "task-running", State: "running"}}
 		t3Notify(s, tt)
@@ -264,7 +262,6 @@ func TestReportsTabsFiltersCompareAndLeaderboardHeadless(t *testing.T) {
 		blockedBtn := requireRole(t, tt, ui.RoleButton, startLbl)
 		t3Assert(t, blockedBtn.Disabled && blockedBtn.Bounds.Y > 120, "blocked empty CTA should be disabled in card: %+v", blockedBtn)
 
-		// Once sweep batches exist, header exposes the single start CTA.
 		s.tasks = nil
 		sweepReq := core.StandaloneStartRequest{Model: "Beta-Sweep-Q4.gguf", Engine: "llama.cpp", ContextSize: 8192}
 		s.sweeps = []core.SweepRecord{{ID: "sweep-202", NodeID: core.LocalNodeID, State: "done", Family: "llama-cpp", Base: sweepReq, Items: []core.SweepItem{{SweepPlanItem: core.SweepPlanItem{Index: 0, Status: "done", Request: sweepReq}}}}}

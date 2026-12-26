@@ -188,7 +188,6 @@ func TestNodeLifecyclePairingProbeTunnelRegistryUpgradeAndGuard(t *testing.T) {
 		t.Fatalf("ProbeNode: %+v err=%+v", probe, apiErr)
 	}
 
-	// Peer connect triggers device/assets refresh; ProjectNodeRegistry maps remote models & engines.
 	infoCopy := peer.info
 	hub.emit(remote.HubEvent{Type: remote.HubEventPeerConnected, NodeID: "node-1", Peer: &infoCopy})
 	pollUntilCond(t, 5*time.Second, func() bool {
@@ -200,7 +199,6 @@ func TestNodeLifecyclePairingProbeTunnelRegistryUpgradeAndGuard(t *testing.T) {
 		t.Fatalf("NodeRegistry mismatch: %+v err=%+v", reg, apiErr)
 	}
 
-	// Tunnel open & close.
 	tun, apiErr := s.OpenNodeTunnel(t.Context(), remote.OpenTunnelRequest{NodeID: "node-1", RemotePort: 8080})
 	if apiErr != nil || tun.TunnelID == "" {
 		t.Fatalf("OpenNodeTunnel: %+v err=%+v", tun, apiErr)
@@ -209,7 +207,6 @@ func TestNodeLifecyclePairingProbeTunnelRegistryUpgradeAndGuard(t *testing.T) {
 		t.Fatalf("CloseNodeTunnel: %+v", apiErr)
 	}
 
-	// Single-hop UpgradeNode invokes node.cli_upgrade, waits for reconnect, and handles cli_upgrade_unsupported cleanly.
 	origVer := Version
 	Version = "0.0.99"
 	t.Cleanup(func() { Version = origVer })
@@ -249,7 +246,6 @@ func TestNodeLifecyclePairingProbeTunnelRegistryUpgradeAndGuard(t *testing.T) {
 		t.Fatalf("expected cli_upgrade_failed with remote version context, got %+v", apiErr)
 	}
 
-	// NodeRuntimeGuard generation & monotonic cursor invariants.
 	var guard NodeRuntimeGuard
 	gen1 := guard.Switch(LocalNodeID)
 	if !guard.CommitSnapshot(LocalNodeID, gen1, NodeRuntimeSlice{NodeID: LocalNodeID}, 5) || guard.Cursor() != 5 {
@@ -263,7 +259,6 @@ func TestNodeLifecyclePairingProbeTunnelRegistryUpgradeAndGuard(t *testing.T) {
 		t.Fatal("current generation commit must succeed")
 	}
 
-	// Revoke & remove node cleanly.
 	if apiErr := s.RemoveNodeWithOptions("node-1", NodeRemoveOptions{}); apiErr != nil {
 		t.Fatalf("RemoveNodeWithOptions: %+v", apiErr)
 	}

@@ -50,7 +50,6 @@ func TestServeConnLogsMalformedIPCJSON(t *testing.T) {
 	}
 	defer func() { _ = daemon.Close() }()
 
-	// Connect raw socket and send malformed JSON.
 	conn, err := dialRawSocket(daemon.SocketPath())
 	if err != nil {
 		t.Fatalf("dial raw socket: %v", err)
@@ -61,7 +60,6 @@ func TestServeConnLogsMalformedIPCJSON(t *testing.T) {
 	}
 	_ = conn.Close()
 
-	// Wait briefly for serveConn to process and log decode failure.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if strings.Contains(logs.String(), `"msg":"localnode_ipc_decode_failed"`) {
@@ -74,7 +72,6 @@ func TestServeConnLogsMalformedIPCJSON(t *testing.T) {
 		t.Fatalf("expected localnode_ipc_decode_failed log with conn_id, got:\n%s", out)
 	}
 
-	// Daemon must remain healthy for subsequent valid RPC calls.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	client, err := Dial(ctx, daemon.SocketPath())

@@ -71,13 +71,11 @@ func TestValidateCatalogCompanionFiles(t *testing.T) {
 		t.Fatalf("expected valid companion catalog, got errs: %v", errs)
 	}
 
-	// Missing both hf and modelscope sources must fail.
 	noSrc := map[string]any{"role": "ple", "filename": "Demo-PLE.gguf", "sources": map[string]any{}}
 	if errs := ValidateCatalogRaw(sampleCatalogWithCompanion(noSrc), nil); len(errs) == 0 {
 		t.Fatal("expected error for companion without sources")
 	}
 
-	// Path traversal filename must fail.
 	badName := map[string]any{
 		"role":     "ple",
 		"filename": "../escape.gguf",
@@ -87,7 +85,6 @@ func TestValidateCatalogCompanionFiles(t *testing.T) {
 		t.Fatal("expected error for path-traversal companion filename")
 	}
 
-	// Filename colliding with primary artifact must fail.
 	collide := map[string]any{
 		"role":     "ple",
 		"filename": "Demo-Q4_K_M.gguf",

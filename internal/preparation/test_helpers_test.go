@@ -313,8 +313,6 @@ func mockLlamaVer(_ context.Context, _ string, _ time.Duration) (string, string,
 	return "version: 10743 (adfffbe41)\n", "", nil
 }
 
-// --- Bind Test Fixtures ---
-
 type bindTestFixture struct {
 	candidatePath, modelPath, workDir string
 }

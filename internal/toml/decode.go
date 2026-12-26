@@ -20,6 +20,17 @@ func buildMetaData(root *astTable) MetaData {
 		decoded: make(map[string]struct{}),
 	}
 	var walk func(t *astTable, prefix []string)
+	var walkValue func(v astValue, path []string)
+	walkValue = func(v astValue, path []string) {
+		switch x := v.(type) {
+		case *astTable:
+			walk(x, path)
+		case *astArray:
+			for _, item := range x.items {
+				walkValue(item, path)
+			}
+		}
+	}
 	walk = func(t *astTable, prefix []string) {
 		for _, k := range t.order {
 			path := append(append([]string(nil), prefix...), k)
@@ -28,18 +39,7 @@ func buildMetaData(root *astTable) MetaData {
 				md.defined[id] = struct{}{}
 				md.keys = append(md.keys, path)
 			}
-			switch v := t.entries[k].(type) {
-			case *astTable:
-				walk(v, path)
-			case *astArray:
-				if v.isArrayOfTables {
-					for _, item := range v.items {
-						if sub, ok := item.(*astTable); ok {
-							walk(sub, path)
-						}
-					}
-				}
-			}
+			walkValue(t.entries[k], path)
 		}
 	}
 	walk(root, nil)
@@ -61,12 +61,8 @@ func (md *MetaData) markSubtreeDecoded(v astValue, path []string) {
 			md.markSubtreeDecoded(x.entries[k], childPath)
 		}
 	case *astArray:
-		if x.isArrayOfTables {
-			for _, item := range x.items {
-				if sub, ok := item.(*astTable); ok {
-					md.markSubtreeDecoded(sub, path)
-				}
-			}
+		for _, item := range x.items {
+			md.markSubtreeDecoded(item, path)
 		}
 	}
 }
@@ -377,7 +373,6 @@ func collectStructFields(t reflect.Type) []structFieldSpec {
 				}
 				spec := structFieldSpec{name: name, tagged: hasName, omitempty: omitempty, index: idx}
 				if prev, exists := seen[name]; exists {
-					// Outer depth shadows deeper embedded fields; at same depth, tagged wins.
 					if prev.depth == depth && spec.tagged && !result[prev.pos].tagged {
 						result[prev.pos] = spec
 					}
@@ -395,18 +390,31 @@ func collectStructFields(t reflect.Type) []structFieldSpec {
 	return result
 }
 
-func matchStructField(fields []structFieldSpec, key string) *structFieldSpec {
-	for i := range fields {
-		if fields[i].name == key {
-			return &fields[i]
+func matchStructFields(fields []structFieldSpec, keys []string) map[string]*structFieldSpec {
+	matched := make(map[string]*structFieldSpec, len(keys))
+	claimed := make([]bool, len(fields))
+	for _, k := range keys {
+		for i := range fields {
+			if !claimed[i] && fields[i].name == k {
+				claimed[i] = true
+				matched[k] = &fields[i]
+				break
+			}
 		}
 	}
-	for i := range fields {
-		if strings.EqualFold(fields[i].name, key) {
-			return &fields[i]
+	for _, k := range keys {
+		if _, already := matched[k]; already {
+			continue
+		}
+		for i := range fields {
+			if !claimed[i] && strings.EqualFold(fields[i].name, k) {
+				claimed[i] = true
+				matched[k] = &fields[i]
+				break
+			}
 		}
 	}
-	return nil
+	return matched
 }
 
 func fieldByIndexAlloc(v reflect.Value, index []int) reflect.Value {
@@ -424,8 +432,9 @@ func fieldByIndexAlloc(v reflect.Value, index []int) reflect.Value {
 
 func decodeStruct(tbl *astTable, dst reflect.Value, path []string, md *MetaData) error {
 	fields := collectStructFields(dst.Type())
+	matched := matchStructFields(fields, tbl.order)
 	for _, k := range tbl.order {
-		spec := matchStructField(fields, k)
+		spec := matched[k]
 		if spec == nil {
 			continue
 		}

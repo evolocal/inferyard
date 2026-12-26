@@ -65,14 +65,12 @@ func TestLoaderWithRealExamplesAndDiagnostics(t *testing.T) {
 	})
 
 	extRoot := t.TempDir()
-	// Copy all 3 real reference examples from internal/extensions/examples/.
 	copyFileForTest(t, filepath.Join("examples", "sglang.engine.json"), filepath.Join(extRoot, "engines", "sglang.engine.json"))
 	copyFileForTest(t, filepath.Join("examples", "eval_echo_py", "extension.json"), filepath.Join(extRoot, "evals", "echo", "extension.json"))
 	copyFileForTest(t, filepath.Join("examples", "eval_echo_py", "eval_echo.py"), filepath.Join(extRoot, "evals", "echo", "eval_echo.py"))
 	copyFileForTest(t, filepath.Join("examples", "tuner_py", "extension.json"), filepath.Join(extRoot, "tuners", "demo", "extension.json"))
 	copyFileForTest(t, filepath.Join("examples", "tuner_py", "tuner.py"), filepath.Join(extRoot, "tuners", "demo", "tuner.py"))
 
-	// Also add one broken JSON file and one engine colliding with built-in llama-cpp to verify graceful diagnostics.
 	if err := os.WriteFile(filepath.Join(extRoot, "engines", "broken.json"), []byte(`{"schema_version":1,"unknown":true}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +88,7 @@ func TestLoaderWithRealExamplesAndDiagnostics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reload: %v", err)
 	}
-	if len(reg.Engines) != 2 { // sglang + shadow_llama parsed; shadow_llama rejected at ApplyToCore
+	if len(reg.Engines) != 2 {
 		t.Fatalf("Engines parsed = %d, want 2", len(reg.Engines))
 	}
 	if len(reg.Evals) != 1 || reg.Evals[0].Manifest().ID != "ext:echo-demo" {
@@ -99,7 +97,6 @@ func TestLoaderWithRealExamplesAndDiagnostics(t *testing.T) {
 	if len(reg.Tuners) != 1 || reg.Tuners[0].Manifest().ID != "ext-tuner-demo" {
 		t.Fatalf("unexpected Tuners: %+v", reg.Tuners)
 	}
-	// Expect at least 2 diagnostics: broken.json parse failure + llama-cpp built-in collision.
 	if len(reg.Diagnostics) < 2 {
 		t.Fatalf("expected >= 2 diagnostics (broken + collision), got %+v", reg.Diagnostics)
 	}
@@ -116,7 +113,6 @@ func TestLoaderWithRealExamplesAndDiagnostics(t *testing.T) {
 		t.Fatalf("missing expected diagnostics: sawBroken=%v sawCollision=%v diags=%+v", sawBroken, sawCollision, reg.Diagnostics)
 	}
 
-	// Verify core registries received the valid extensions while built-ins remain intact.
 	if drv, ok := engine.Lookup("sglang"); !ok || drv.Meta().DisplayName != "SGLang" {
 		t.Fatalf("engine.Lookup(sglang) failed: ok=%v", ok)
 	}
@@ -139,7 +135,6 @@ func TestLoaderWithRealExamplesAndDiagnostics(t *testing.T) {
 		t.Fatal("LookupTuner(ext-tuner-demo) failed")
 	}
 
-	// Run real end-to-end Python stdio handshakes + list_cases/score_case + PlanCLITune when python3 is available.
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not on PATH; skipping live python example handshake")
 	}
@@ -161,7 +156,6 @@ func TestLoaderWithRealExamplesAndDiagnostics(t *testing.T) {
 		t.Fatalf("CheckAll(cleanReg) returned unexpected diagnostics: %+v", checkDiags)
 	}
 
-	// Live Python eval session end-to-end.
 	evalExt, _ := LookupEval("ext:echo-demo")
 	sess, err := evalExt.OpenSession(ctx, nil)
 	if err != nil {
@@ -184,7 +178,6 @@ func TestLoaderWithRealExamplesAndDiagnostics(t *testing.T) {
 		t.Fatalf("expected passing score from eval_echo_py, got %+v", scored)
 	}
 
-	// Live Python tuner PlanCLITune end-to-end.
 	plan, err := tuning.PlanCLITune(ctx, tuning.CLITuneRequest{
 		Family:      "sglang",
 		ModelPath:   "/models/qwen3-8b",
@@ -257,8 +250,6 @@ func TestEngineSpecQueueMetricsAndTimingContract(t *testing.T) {
 	}
 }
 
-// TestLiveMetalJudgeProxyAndAdaptiveTuner runs only when INFERYARD_LIVE_METAL_URL points to
-// a live OpenAI-compatible Metal llama-server serving EvoLocal/inferyard-tiny-qwen3-GGUF.
 func TestLiveMetalJudgeProxyAndAdaptiveTuner(t *testing.T) {
 	upstream := strings.TrimSpace(os.Getenv("INFERYARD_LIVE_METAL_URL"))
 	if upstream == "" {
@@ -273,7 +264,6 @@ func TestLiveMetalJudgeProxyAndAdaptiveTuner(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// 1. Live JudgeProxy bound to real Apple Metal llama-server + real Python eval extension.
 	extDir := t.TempDir()
 	evalDir := filepath.Join(extDir, "evals", "live_judge")
 	if err := os.MkdirAll(evalDir, 0o755); err != nil {
@@ -354,7 +344,6 @@ for line in sys.stdin:
 	}
 	t.Logf("LIVE METAL JUDGE PROXY PASSED: %s", scored.Reason)
 
-	// 2. Live Python adaptive tuner RunCLITune closed loop.
 	var probeCount int
 	res, err := tuning.RunCLITune(ctx, tuning.CLITuneRequest{
 		Family:      "sglang",
@@ -389,7 +378,6 @@ func TestCheckAllRejectsInvalidManifestHandshakes(t *testing.T) {
 	t.Cleanup(func() { ApplyToCore(nil) })
 
 	extDir := t.TempDir()
-	// Eval returning neither result nor error.
 	evalDir := filepath.Join(extDir, "evals", "bad_eval")
 	if err := os.MkdirAll(evalDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -400,7 +388,6 @@ func TestCheckAllRejectsInvalidManifestHandshakes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(evalDir, "extension.json"), []byte(`{"schema_version":1,"id":"ext:bad-eval","version":"1.0.0","display_name":"Bad Eval","command":"python3","args":["bad.py"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Tuner returning empty result object missing id.
 	tunerDir := filepath.Join(extDir, "tuners", "bad_tuner")
 	if err := os.MkdirAll(tunerDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -434,7 +421,6 @@ func TestLoaderAgentsAndClientsExamplesAndBuiltinProtection(t *testing.T) {
 	copyFileForTest(t, filepath.Join("examples", "agents", "dsh_py", "dsh_agent.py"), filepath.Join(extRoot, "agents", "dsh_py", "dsh_agent.py"))
 	copyFileForTest(t, filepath.Join("examples", "clients", "custom-cli.client.json"), filepath.Join(extRoot, "clients", "custom-cli.client.json"))
 
-	// Colliding built-in agent ("dima") and built-in client ("codex") must produce diagnostics without overwriting built-ins.
 	shadowAgentDir := filepath.Join(extRoot, "agents", "shadow_dima")
 	if err := os.MkdirAll(shadowAgentDir, 0o755); err != nil {
 		t.Fatal(err)

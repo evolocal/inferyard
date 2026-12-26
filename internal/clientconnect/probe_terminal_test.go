@@ -20,7 +20,6 @@ import (
 func TestProbeLocalGateway(t *testing.T) {
 	ctx := context.Background()
 
-	// Non-InferYard server (missing running/base_url) must be ignored during auto-scan.
 	nonGW := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
 	}))
@@ -31,7 +30,6 @@ func TestProbeLocalGateway(t *testing.T) {
 		t.Fatal("auto-scan must ignore non-InferYard /health lacking running+base_url")
 	}
 
-	// Studio-like server with /health + /v1/models (deduplicating "current" & marking IsCurrent).
 	var srvURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -81,7 +79,6 @@ func TestProbeLocalGateway(t *testing.T) {
 		t.Fatalf("unexpected scanned routes: %+v", info.Routes)
 	}
 
-	// Explicit URL without /v1 and with /v1/.
 	for _, raw := range []string{srvURL, srvURL + "/v1/"} {
 		got, err := ProbeLocalGateway(ctx, raw)
 		if err != nil || got.BaseURL != srvURL+"/v1" || len(got.Routes) != 2 {
@@ -89,7 +86,6 @@ func TestProbeLocalGateway(t *testing.T) {
 		}
 	}
 
-	// Explicit plain OpenAI server (404 on /health, 200 on /v1/models).
 	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "llama-3.2"}}})
@@ -103,7 +99,6 @@ func TestProbeLocalGateway(t *testing.T) {
 		t.Fatalf("ProbeLocalGateway(plain): info=%+v err=%v", gotPlain, err)
 	}
 
-	// Unreachable explicit URL and closed port range return errors.
 	plain.Close()
 	if _, err := ProbeLocalGateway(ctx, plain.URL); err == nil {
 		t.Fatal("expected unreachable explicit URL error")
@@ -121,12 +116,10 @@ func TestLaunchInTerminalCrossPlatformAndQuoting(t *testing.T) {
 		t.Fatal("ShellQuote mismatch")
 	}
 
-	// Invalid env key rejected before spawning anything.
 	if err := launchInTerminalWithDeps(LaunchPlan{Binary: "/bin/echo", Env: map[string]string{"BAD;KEY": "1"}}, terminalLaunchDeps{goos: "darwin"}); err == nil {
 		t.Fatal("expected error for invalid env key")
 	}
 
-	// Non-interactive: open uses runCmd, direct binary uses startCmd with merged env.
 	var ran, started string
 	var gotEnv []string
 	baseDeps := terminalLaunchDeps{
@@ -146,7 +139,6 @@ func TestLaunchInTerminalCrossPlatformAndQuoting(t *testing.T) {
 		t.Fatalf("non-interactive start failed: started=%q env=%v err=%v", started, gotEnv, err)
 	}
 
-	// macOS interactive: .command script, 0700 perms, stale cleanup, safe quoting against injection.
 	home := t.TempDir()
 	tmpDir := filepath.Join(home, ".inferyard", "tmp")
 	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
@@ -201,7 +193,6 @@ func TestLaunchInTerminalCrossPlatformAndQuoting(t *testing.T) {
 		}
 	}
 
-	// Linux interactive: picks first available terminal and errors if none exist.
 	var linuxTerm string
 	var linuxArgs []string
 	linuxDeps := terminalLaunchDeps{
@@ -225,7 +216,6 @@ func TestLaunchInTerminalCrossPlatformAndQuoting(t *testing.T) {
 		t.Fatal("expected error when no Linux terminal is available")
 	}
 
-	// Windows interactive: wt.exe preferred, fallback to cmd.exe /c start "" cmd.exe /k <script>, safe escaping.
 	var winBin string
 	var winArgs []string
 	winDeps := terminalLaunchDeps{

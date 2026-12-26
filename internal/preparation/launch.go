@@ -43,7 +43,6 @@ func expandUserStatePath(raw string) string {
 	return filepath.Clean(p)
 }
 
-// ResolveMLXStateDir resolves INFERYARD_NODE_STATE_DIR or ~/.inferyard/node.
 func ResolveMLXStateDir() string {
 	if configured := strings.TrimSpace(os.Getenv(stateDirEnvVar)); configured != "" {
 		return expandUserStatePath(configured)
@@ -54,7 +53,6 @@ func ResolveMLXStateDir() string {
 	return filepath.Clean(filepath.Join(os.TempDir(), "inferyard-node"))
 }
 
-// MaterializeFormalMLXScript materializes the embedded dual MLX adapter scripts under stateDir.
 func MaterializeFormalMLXScript(stateDir string) (embedded.MLXMaterialized, error) {
 	if resolved := strings.TrimSpace(stateDir); resolved != "" {
 		return embedded.MaterializeMLX(expandUserStatePath(resolved))
@@ -62,7 +60,6 @@ func MaterializeFormalMLXScript(stateDir string) (embedded.MLXMaterialized, erro
 	return embedded.MaterializeMLX(ResolveMLXStateDir())
 }
 
-// CheckDirectoryEngineCompat verifies that directory model quantization is compatible with family on hostOS.
 func CheckDirectoryEngineCompat(family, modelDir, hostOS string, hasVLLMMetal bool) error {
 	entries, err := os.ReadDir(modelDir)
 	if err != nil {
@@ -163,7 +160,6 @@ func prepareMLXLaunchRequest(req *engine.LaunchArgRequest, exe string, opts Loca
 	return nil
 }
 
-// BuildLocalLaunchSpec constructs concrete startup arguments and argv for a local engine installation.
 func BuildLocalLaunchSpec(opts LocalLaunchOptions) (LocalLaunchSpec, error) {
 	family, cwd, exe := strVal(opts.Installation["family"]), strVal(opts.Installation["working_directory"]), strVal(opts.Installation["executable"])
 	system := normalizeHostOS(opts.System)
@@ -204,7 +200,6 @@ func BuildLocalLaunchSpec(opts LocalLaunchOptions) (LocalLaunchSpec, error) {
 	return LocalLaunchSpec{Executable: exe, StartupArgs: args, Argv: argv, WorkingDirectory: cwd}, nil
 }
 
-// FastStartEnvDefaults returns default launch environment variables declared by the engine driver.
 func FastStartEnvDefaults(family string) map[string]string {
 	if drv, ok := engine.Lookup(family); ok {
 		if hook, ok := engine.As[engine.EnvHookProvider](drv); ok {
@@ -249,7 +244,6 @@ func applyFastStartEnvDefaultsMode(family string, env map[string]string, ci bool
 	return env
 }
 
-// ApplyFastStartEnvDefaults inserts FastStartEnvDefaults(family) when no non-blank key is set.
 func ApplyFastStartEnvDefaults(family string, env map[string]string) map[string]string {
 	return applyFastStartEnvDefaultsMode(family, env, runtime.GOOS == "windows")
 }
@@ -294,7 +288,6 @@ func applyFastStartEnvSliceMode(family string, env []string, ci bool) ([]string,
 	return out, true
 }
 
-// ApplyFastStartEnvSlice fills blank or missing FastStartEnvDefaults entries in a KEY=VALUE slice.
 func ApplyFastStartEnvSlice(family string, env []string) ([]string, bool) {
 	return applyFastStartEnvSliceMode(family, env, runtime.GOOS == "windows")
 }

@@ -111,8 +111,6 @@ func syncStartupNativeLocaleWith(setting string, getenv func(string) string, app
 	emitIf((getenv == nil || strings.TrimSpace(getenv("MYGO_LOCALE")) == "") && apply != nil, func() { apply(setting) })
 }
 
-// --- Generic helpers & layout combinators ---
-
 func (s *viewState) withNotify(fn func()) func()         { return func() { fn(); s.notify() } }
 func (s *viewState) flagClick(dst *bool, v bool) func()  { return func() { *dst = v; s.notify() } }
 func notifyClick(fn func()) func()                       { return func() { fn(); notifyActiveView() } }
@@ -352,8 +350,6 @@ func dangerSection(title string, body func()) {
 	})
 }
 
-// --- Responsive width & text helpers ---
-
 func fontScaleFactor() float32                        { return design.FontScaleFactor() }
 func estimatedContentWidth() float32                  { return design.EstimatedContentWidth() }
 func setContentWidthHint(width float32)               { design.SetContentWidthHint(width) }
@@ -510,8 +506,6 @@ func textExceedsMaxLines(text string, size, maxW float32, maxLines int) bool {
 	oneH := singleLineTextHeight(size)
 	return maxLines > 0 && oneH > 0 && shapedMultiLineHeight(text, size, maxW) > oneH*float32(maxLines)+2
 }
-
-// --- Fade strips & scroll helpers ---
 
 func linearFadeMask(angle float32, canStart, canEnd bool, fadeFrac, endClear, maxFade float32) (ui.LinearGradient, bool) {
 	if !canStart && !canEnd {
@@ -689,8 +683,6 @@ func ensureSelectedVisible[T comparable](stripHost, listEl, activeEl ui.Element,
 		}
 	})
 }
-
-// --- Buttons ---
 
 type buttonIconSide int
 
@@ -875,8 +867,6 @@ func iconButton(icon func() *ui.SVG, label string, st design.IconButtonStyle) ui
 	return b
 }
 
-// --- Badges ---
-
 type badgeStyle int
 
 const (
@@ -980,8 +970,6 @@ func capBadges(badges []func(), maxVisible int, overflowTooltip string) {
 func solidContrastFg(solid style.Color) style.Color {
 	return pick(0.2126*float64(solid.R)+0.7152*float64(solid.G)+0.0722*float64(solid.B) > 152, style.Hex("#111827"), style.Hex("#ffffff"))
 }
-
-// --- Unified Notice Banner, Empty State, KPI Strip & Skeletons ---
 
 type bannerSize int
 
@@ -1190,8 +1178,6 @@ func kpiStrip(items []kpiStripItem) {
 	})
 }
 
-// --- Progress, Spinners, Pipeline & Skeletons ---
-
 func delayedElapsed(host ui.Element, key string, active bool) (bool, time.Duration) {
 	return design.DelayedElapsed(host, key, active)
 }
@@ -1322,8 +1308,6 @@ func detailLoadingSkeleton() {
 	skeletonCard(tr("common.loading.live_progress_title"), 6, tr("common.loading.case_progress_label"))
 	skeletonCard(tr("common.loading.resource_chart_title"), 5, tr("common.loading.resource_samples_label"))
 }
-
-// --- Shared formatting, clipboard, backend & announcement helpers ---
 
 func (s *viewState) currentClock() time.Time {
 	if c := safeCurrentContext(); c != nil {

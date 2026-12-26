@@ -23,7 +23,6 @@ bare-key-2 = 'literal \n "no escape"'
 "" = "empty key"
 '' = "error if dup"
 `
-	// Duplicate empty key "" vs '' must fail!
 	var bad map[string]any
 	if _, err := Decode(input, &bad); err == nil {
 		t.Fatal("expected duplicate empty key error")
@@ -404,7 +403,6 @@ func TestEncodeAndRoundTrip(t *testing.T) {
 	if _, err := Decode(rendered, &decoded); err != nil {
 		t.Fatalf("Decode rendered TOML failed: %v\n---\n%s", err, rendered)
 	}
-	// Flatten []map[string]any to []any for exact DeepEqual comparison against input doc.
 	items := decoded["items"].([]map[string]any)
 	flatItems := make([]any, len(items))
 	for i, it := range items {
@@ -416,7 +414,6 @@ func TestEncodeAndRoundTrip(t *testing.T) {
 		t.Fatalf("round-trip mismatch:\ngot:  %#v\nwant: %#v\nrendered:\n%s", decoded, doc, rendered)
 	}
 
-	// Struct encoding with omitempty, tags, and custom indent.
 	type sub struct {
 		Flag bool `toml:"flag"`
 	}
@@ -587,5 +584,75 @@ func TestUTF8BOMAndNonLeakingScalarErrors(t *testing.T) {
 				t.Fatalf("parse error leaked raw scalar value: %v", err)
 			}
 		})
+	}
+}
+
+func TestDecodeStructCaseFoldNoSilentOverwrite(t *testing.T) {
+	type cfg struct {
+		Timeout int `toml:"timeout"`
+	}
+	for _, tc := range []struct {
+		name          string
+		doc           string
+		wantTimeout   int
+		wantUndecoded []string
+	}{
+		{"exact_then_folded", "timeout = 30\nTIMEOUT = 9999\n", 30, []string{"TIMEOUT"}},
+		{"folded_then_exact", "TIMEOUT = 9999\ntimeout = 30\n", 30, []string{"TIMEOUT"}},
+		{"two_folded_no_exact", "TIMEOUT = 30\nTimeout = 9999\n", 30, []string{"Timeout"}},
+		{"single_folded_allowed", "TIMEOUT = 42\n", 42, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out cfg
+			md, err := Decode(tc.doc, &out)
+			if err != nil {
+				t.Fatalf("Decode(%s): %v", tc.name, err)
+			}
+			if out.Timeout != tc.wantTimeout {
+				t.Fatalf("Timeout = %d, want %d", out.Timeout, tc.wantTimeout)
+			}
+			var gotUndec []string
+			for _, k := range md.Undecoded() {
+				gotUndec = append(gotUndec, k.String())
+			}
+			if !reflect.DeepEqual(gotUndec, tc.wantUndecoded) {
+				t.Fatalf("Undecoded = %v, want %v", gotUndec, tc.wantUndecoded)
+			}
+		})
+	}
+}
+
+func TestDecodeInlineArrayOfInlineTablesReportsUndecoded(t *testing.T) {
+	type item struct {
+		Name string `toml:"name"`
+	}
+	type doc struct {
+		Items []item   `toml:"items"`
+		Grid  [][]item `toml:"grid"`
+	}
+
+	var out doc
+	md, err := Decode("items = [{ name = \"ok\", bogus_typo = 123 }]\ngrid = [[{ name = \"a\", nested_typo = true }]]\n", &out)
+	if err != nil {
+		t.Fatalf("Decode inline table array: %v", err)
+	}
+	if len(out.Items) != 1 || out.Items[0].Name != "ok" || len(out.Grid) != 1 || len(out.Grid[0]) != 1 || out.Grid[0][0].Name != "a" {
+		t.Fatalf("unexpected decoded struct: %+v", out)
+	}
+	var gotUndec []string
+	for _, k := range md.Undecoded() {
+		gotUndec = append(gotUndec, k.String())
+	}
+	if !reflect.DeepEqual(gotUndec, []string{"items.bogus_typo", "grid.nested_typo"}) {
+		t.Fatalf("Undecoded = %v, want [items.bogus_typo grid.nested_typo]", gotUndec)
+	}
+
+	var generic map[string]any
+	mdMap, err := Decode("items = [{ name = \"ok\", bogus_typo = 123 }]\ngrid = [[{ name = \"a\", nested_typo = true }]]\n", &generic)
+	if err != nil {
+		t.Fatalf("Decode into map: %v", err)
+	}
+	if len(mdMap.Undecoded()) != 0 {
+		t.Fatalf("expected 0 undecoded keys for map[string]any, got %v", mdMap.Undecoded())
 	}
 }

@@ -83,7 +83,6 @@ func TestParseStudioReportAndSchemaParity(t *testing.T) {
 		t.Fatalf("ParseStudioReport(sections) failed: %v", err)
 	}
 
-	// Reject duplicate keys, invalid UTF-8, trailing data, and semantic violations.
 	badInputs := map[string]struct {
 		raw  []byte
 		want string
@@ -98,7 +97,6 @@ func TestParseStudioReportAndSchemaParity(t *testing.T) {
 		"bad latency":  {studioPatch(t, studioReportFixture, []string{"runs", "0", "dashboard", "latency", "min"}, json.RawMessage("5000")), "ordered"},
 		"bad mem pair": {studioPatch(t, studioReportFixture, []string{"runs", "0", "dashboard", "sampled_peak_rss_reason"}, json.RawMessage("null")), "resource reason"},
 	}
-	// Ensure fixture contains compact `"kind":` or pretty `"kind": ` for dup-key case.
 	if !bytes.Contains(badInputs["dup key"].raw, []byte(`"kind":"studio-report.v1","kind"`)) {
 		badInputs["dup key"] = struct {
 			raw  []byte
@@ -111,7 +109,6 @@ func TestParseStudioReportAndSchemaParity(t *testing.T) {
 		}
 	}
 
-	// Cross-check exported JSON schema parity when repo schema is present.
 	rawSchema, err := os.ReadFile("../../../schemas/studio_report.schema.json")
 	if err != nil {
 		return

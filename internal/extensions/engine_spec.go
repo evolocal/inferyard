@@ -14,7 +14,6 @@ import (
 	"inferyard/internal/engine"
 )
 
-// EngineSpecSchemaVersion is the only supported declarative engine spec schema version.
 const EngineSpecSchemaVersion = 1
 
 var (
@@ -27,7 +26,6 @@ var (
 	engineSpecPromMetricPattern   = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*$`)
 )
 
-// EngineSpec defines a declarative local inference engine driver specification.
 type EngineSpec struct {
 	SchemaVersion       int                        `json:"schema_version"`
 	ID                  string                     `json:"id"`
@@ -126,8 +124,6 @@ type LogExtractRule struct {
 	Source  string `json:"source,omitempty"`
 }
 
-// ParseEngineSpec strictly decodes JSON into an EngineSpec, rejecting unknown fields
-// and trailing data, applies defaults, validates all constraints, and precompiles RE2 patterns.
 func ParseEngineSpec(raw []byte) (*EngineSpec, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, fmt.Errorf("engine spec: empty JSON input")
@@ -147,7 +143,6 @@ func ParseEngineSpec(raw []byte) (*EngineSpec, error) {
 	return &spec, nil
 }
 
-// Validate applies schema defaults, checks all invariants, and precompiles LogObserved RE2 patterns.
 func (s *EngineSpec) Validate() error {
 	if s == nil || s.SchemaVersion != EngineSpecSchemaVersion {
 		return fmt.Errorf("engine spec: nil spec or unsupported schema_version (want %d)", EngineSpecSchemaVersion)

@@ -16,18 +16,15 @@ import (
 
 var textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 
-// Encoder writes Go values as canonical TOML v1.0.0 text.
 type Encoder struct {
 	w      io.Writer
 	Indent string
 }
 
-// NewEncoder returns a new Encoder that writes to w with a default two-space indent.
 func NewEncoder(w io.Writer) *Encoder {
 	return &Encoder{w: w, Indent: "  "}
 }
 
-// Encode writes the TOML encoding of v to the underlying writer.
 func (enc *Encoder) Encode(v any) error {
 	if enc == nil || enc.w == nil {
 		return fmt.Errorf("toml: nil encoder or writer")
@@ -65,7 +62,6 @@ func unwrapValue(rv reflect.Value) (reflect.Value, bool) {
 			if rv.IsNil() {
 				return reflect.Value{}, false
 			}
-			// Preserve pointer receiver for TextMarshaler / time.Time if needed.
 			if rv.Type() == timeType || rv.Type().Implements(textMarshalerType) {
 				if rv.Kind() == reflect.Pointer && rv.Elem().Type() == timeType {
 					return rv.Elem(), true

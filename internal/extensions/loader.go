@@ -17,10 +17,8 @@ import (
 	"inferyard/internal/tuning"
 )
 
-// EnvExtDir overrides the default user extensions directory when set.
 const EnvExtDir = "INFERYARD_EXT_DIR"
 
-// Diagnostic records one non-fatal load, registration, or check finding.
 type Diagnostic struct {
 	Kind    string `json:"kind"`
 	Path    string `json:"path,omitempty"`
@@ -28,7 +26,6 @@ type Diagnostic struct {
 	Message string `json:"message"`
 }
 
-// Registry holds an immutable snapshot of extensions discovered from disk.
 type Registry struct {
 	Dir         string
 	Engines     []*DeclarativeDriver
@@ -41,7 +38,6 @@ type Registry struct {
 
 var activeRegistry atomic.Pointer[Registry]
 
-// DefaultDir returns the standard per-user extensions directory using only the Go stdlib.
 func DefaultDir() string {
 	cfgDir, err := os.UserConfigDir()
 	if err != nil || strings.TrimSpace(cfgDir) == "" {
@@ -50,7 +46,6 @@ func DefaultDir() string {
 	return filepath.Join(cfgDir, "inferyard", "extensions")
 }
 
-// ResolveDir resolves the effective extensions directory: explicit override > INFERYARD_EXT_DIR > DefaultDir.
 func ResolveDir(override string) string {
 	if v := strings.TrimSpace(override); v != "" {
 		return filepath.Clean(v)
@@ -61,8 +56,6 @@ func ResolveDir(override string) string {
 	return DefaultDir()
 }
 
-// LoadAll scans dir/{engines,evals,tuners,agents,clients} without mutating global core registries.
-// Missing root or subdirectories are treated cleanly as empty.
 func LoadAll(dir string) (*Registry, error) {
 	reg := &Registry{Dir: strings.TrimSpace(dir)}
 	if reg.Dir == "" {
@@ -221,8 +214,6 @@ func loadTunerExtensions(tunersDir string, reg *Registry) {
 	}
 }
 
-// ApplyToCore atomically registers reg's discovered extensions into engine, bundles,
-// and tuning without ever overriding built-in entries.
 func ApplyToCore(reg *Registry) []Diagnostic {
 	if reg == nil {
 		reg = &Registry{}
@@ -278,8 +269,6 @@ func ApplyToCore(reg *Registry) []Diagnostic {
 	return diags
 }
 
-// Reload scans ResolveDir(overrideDir), applies valid extensions to core registries,
-// and returns the active snapshot (with combined load + registration diagnostics).
 func Reload(overrideDir string) (*Registry, error) {
 	reg, err := LoadAll(ResolveDir(overrideDir))
 	if err != nil {
@@ -289,7 +278,6 @@ func Reload(overrideDir string) (*Registry, error) {
 	return ActiveRegistry(), nil
 }
 
-// ActiveRegistry returns the most recently applied snapshot, or an empty Registry.
 func ActiveRegistry() *Registry {
 	if reg := activeRegistry.Load(); reg != nil {
 		return reg
@@ -297,7 +285,6 @@ func ActiveRegistry() *Registry {
 	return &Registry{}
 }
 
-// LookupEval returns the loaded EvalExtension matching ext:<id>.
 func LookupEval(id string) (*EvalExtension, bool) {
 	norm := strings.ToLower(strings.TrimSpace(id))
 	for _, ext := range ActiveRegistry().Evals {
@@ -308,7 +295,6 @@ func LookupEval(id string) (*EvalExtension, bool) {
 	return nil, false
 }
 
-// LookupTuner returns the loaded TunerExtension matching canonical id.
 func LookupTuner(id string) (*TunerExtension, bool) {
 	norm := engine.NormalizeID(id)
 	for _, ext := range ActiveRegistry().Tuners {
@@ -319,7 +305,6 @@ func LookupTuner(id string) (*TunerExtension, bool) {
 	return nil, false
 }
 
-// LookupAgent returns the loaded AgentExtension matching canonical id.
 func LookupAgent(id string) (*AgentExtension, bool) {
 	norm := strings.ToLower(strings.TrimSpace(id))
 	for _, ext := range ActiveRegistry().Agents {
@@ -330,7 +315,6 @@ func LookupAgent(id string) (*AgentExtension, bool) {
 	return nil, false
 }
 
-// LookupClient returns the loaded external client Connector matching canonical id.
 func LookupClient(id string) (clientconnect.Connector, bool) {
 	norm := clientconnect.NormalizeID(id)
 	for _, c := range ActiveRegistry().Clients {
@@ -341,8 +325,6 @@ func LookupClient(id string) (clientconnect.Connector, bool) {
 	return nil, false
 }
 
-// CheckAll verifies every discovered extension, including live short-lived RPC
-// manifest handshakes for eval, tuner, agent, and RPC client extensions.
 func CheckAll(ctx context.Context, reg *Registry) []Diagnostic {
 	if reg == nil {
 		return nil

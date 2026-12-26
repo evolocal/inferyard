@@ -28,8 +28,6 @@ import (
 
 const unkKey = "common.unknown"
 
-// --- Device Hardware ---
-
 type deviceObject map[string]any
 
 func (v deviceObject) object(k string) deviceObject { m, _ := v[k].(map[string]any); return m }
@@ -251,8 +249,6 @@ func deviceLabelForLocale(locale, value string) string {
 }
 func deviceLabel(v string) string    { return deviceLabelForLocale("", v) }
 func deviceLabelFor(v string) string { return deviceLabelForLocale(design.ContextLocale(), v) }
-
-// --- Settings State, Persistence & Preferences ---
 
 var (
 	languageOptions         = [][2]string{{core.LanguageSystem, "common.follow_system"}, {core.LanguageEn, "settings.language.en"}, {core.LanguageZhHans, "settings.language.zh_hans"}}
@@ -516,8 +512,6 @@ func (s *viewState) changeNotificationMode(mode string) {
 }
 func (s *viewState) waitNotificationModePersist() { s.notificationModePersist.wait() }
 
-// --- Appearance ---
-
 var appearanceOptions = [3]struct {
 	value, labelKey string
 	icon            func() *ui.SVG
@@ -659,8 +653,6 @@ func drawThemePreview(p *ui.Painter, r ui.Rect, mode, accent string, frameBorder
 	}
 	p.Border(r, frameBorder, 1, 4)
 }
-
-// --- CLI Link ---
 
 type cliLinkUIState struct {
 	loaded, loading, busy bool
@@ -829,8 +821,6 @@ func (s *viewState) cliSettingRow() {
 		})
 	}).Key("settings-cli-row")
 }
-
-// --- Desktop, Tray, Proxy, Cleanup & About ---
 
 func (s *viewState) syncMinimizeToTrayIfNeeded() error {
 	if s.appliedMinimizeToTray == s.minimizeToTray {
@@ -1080,8 +1070,6 @@ func (s *viewState) aboutSettingsView() {
 		})
 	})
 }
-
-// --- Hugging Face Mirror ---
 
 type hfMirrorProbeSnapshot struct {
 	probing, hasResult bool

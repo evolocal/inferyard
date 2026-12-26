@@ -11,7 +11,6 @@ import (
 	"inferyard/internal/redaction"
 )
 
-// ExtractServedModel parses the first model ID from an OpenAI /v1/models JSON payload.
 func ExtractServedModel(body []byte) string {
 	var payload struct {
 		Data []struct {
@@ -24,8 +23,6 @@ func ExtractServedModel(body []byte) string {
 	return strings.TrimSpace(payload.Data[0].ID)
 }
 
-// InspectHealthPayload interprets MLX-VLM and Strata /health JSON bodies.
-// When handled is false, callers should treat an HTTP 2xx /health response as ready.
 func InspectHealthPayload(body []byte) (handled, ready bool, loadedModel, preloadErr string) {
 	fields, ok := parseSpecializedHealthFields(body)
 	if !ok {
@@ -159,8 +156,6 @@ func jsonStringField(fields map[string]json.RawMessage, key string) string {
 	return strings.TrimSpace(s)
 }
 
-// FormatPreloadFailures renders an MLX-VLM /health preload_failures value into
-// a single sanitized diagnostic line, or "" when no failure is present.
 func FormatPreloadFailures(raw json.RawMessage, maxLen int) string {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {

@@ -109,7 +109,7 @@ type (
 		ModelCount        int
 		CountKnown        bool
 	}
-	AssetDeleteInfo   struct {
+	AssetDeleteInfo struct {
 		Kind, Name, TargetPath, Fingerprint, Scope string
 		ReclaimableBytes                           *int64
 		PreservedShared, PreservedExternal         bool
@@ -124,8 +124,8 @@ type (
 )
 
 var (
-	scanAssets               = platforms.ScanAssets
-	scanAssetsStubbed        bool
+	scanAssets           = platforms.ScanAssets
+	scanAssetsStubbed    bool
 	llamaCppBuildPattern = regexp.MustCompile(`^(?:llama-cpp-|llama-)?(?:upstream-)?(prism-)?(b\d+|v\d+(?:\.\d+)*)(?:-[0-9a-f]{7,40})?(?:-\d+)?$`)
 	errUnsafeAssetTree   = errors.New("unsafe asset tree")
 )
@@ -507,8 +507,6 @@ func scanEngineBinaries(roots ...string) []registryEntry {
 			if fam, ok := directBinaryServeFamily(d.Name()); depth <= 4 && ok {
 				dir := filepath.Dir(p)
 				if !isLlamaServerBinary(d.Name()) {
-					// Skip binaries managed by an installation.json manifest (e.g. ninfer)
-					// and skip internal <outDir>/engine/<bin> payloads when a root wrapper exists.
 					if isRegularNonSymlink(filepath.Join(dir, "installation.json")) || isRegularNonSymlink(filepath.Join(filepath.Dir(dir), "installation.json")) {
 						return nil
 					}

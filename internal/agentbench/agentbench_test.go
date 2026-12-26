@@ -66,7 +66,6 @@ func init() {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 	}
-	// Primary tool-bearing turn followed by an agent auxiliary title turn.
 	send(`{"model":"demo","messages":[{"role":"user","content":"debug repo"}],"tools":[{"type":"function","function":{"name":"read"}}]}`)
 	send(`{"model":"demo","messages":[{"role":"user","content":"Generate short title"}]}`)
 	fmt.Println(`{"type":"done"}`)
@@ -376,7 +375,6 @@ func TestRunRefusesOccupiedRunDirAndPreservesArtifacts(t *testing.T) {
 		}
 	}
 
-	// Single existing artifact (e.g. only turns.jsonl) must also be rejected.
 	partialDir := filepath.Join(t.TempDir(), "partial")
 	if err := os.MkdirAll(partialDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -431,7 +429,7 @@ func TestRunChatFallbackCalibrationDoesNotPolluteTurns(t *testing.T) {
 	runDir := filepath.Join(t.TempDir(), "cal-isolated")
 	res, err := Run(context.Background(), RunOptions{
 		RunDir:          runDir,
-		UpstreamBaseURL: upstream.URL, // Exercise base URL without /v1 suffix too.
+		UpstreamBaseURL: upstream.URL,
 		ServedModel:     "demo",
 		AgentID:         "dima",
 		AgentBinary:     fakeBin,
@@ -447,7 +445,6 @@ func TestRunChatFallbackCalibrationDoesNotPolluteTurns(t *testing.T) {
 	if res.Calibration == nil || res.Calibration.Source != CalibrationSourceChatProbe || res.Calibration.BytesPerToken != 4.0 {
 		t.Fatalf("unexpected calibration result: %+v", res.Calibration)
 	}
-	// Only the 2 real agent turns (1 primary + 1 auxiliary) may appear in turns.jsonl — 0 calibration turns!
 	if res.TurnsSummary == nil || res.TurnsSummary.TotalRequests != 2 || res.TurnsSummary.PrimaryTurns != 1 || res.TurnsSummary.AuxiliaryTurns != 1 {
 		t.Fatalf("expected 1 primary + 1 agent auxiliary turn (0 calibration turns), got %+v", res.TurnsSummary)
 	}
@@ -461,5 +458,58 @@ func TestRunChatFallbackCalibrationDoesNotPolluteTurns(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(rawTurns)), "\n")
 	if len(lines) != 2 {
 		t.Fatalf("expected 2 lines in turns.jsonl, got %d:\n%s", len(lines), string(rawTurns))
+	}
+}
+
+func TestVerifierStripsInlineCommentsDocstringsAndStrings(t *testing.T) {
+	writeSrc := func(t *testing.T, rel, content string) string {
+		t.Helper()
+		ws := t.TempDir()
+		p := filepath.Join(ws, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return ws
+	}
+
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{"inline_comment", "def is_within_budget(used, limit):\n    return False  # TODO: should be used <= limit\n"},
+		{"docstring_and_parens", "def is_within_budget(used, limit):\n    \"\"\"Check used <= limit\"\"\"\n    return (used > limit)\n"},
+		{"single_quote_string", "def is_within_budget(used, limit):\n    msg = 'used <= limit'\n    return False\n"},
+		{"fstring_literal_text", "def is_within_budget(used, limit):\n    msg = f\"used <= limit: {used}\"\n    return False\n"},
+	} {
+		t.Run("quota_false_pass_"+tc.name, func(t *testing.T) {
+			ws := writeSrc(t, "src/quota_guard.py", tc.src)
+			if res := checkBug03QuotaGuard(ws); res.Passed {
+				t.Fatalf("expected checkBug03QuotaGuard to fail, got %+v", res)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{"inline_comment", "def build_cache_key(tenant_id, prefix_version, route_key):\n    return f\"{tenant_id}:{prefix_version}:{route_key}\"  # removed time.time()\n"},
+		{"docstring_mentions_time", "def build_cache_key(tenant_id, prefix_version, route_key):\n    \"\"\"No longer uses time.time() or request_timestamp.\"\"\"\n    return f\"{tenant_id}:{prefix_version}:{route_key}\"\n"},
+		{"hash_in_fstring", "def build_cache_key(tenant_id, prefix_version, route_key):\n    return f\"{tenant_id}#{prefix_version}#{route_key}\"\n"},
+	} {
+		t.Run("cache_valid_"+tc.name, func(t *testing.T) {
+			ws := writeSrc(t, "src/cache_router.py", tc.src)
+			if res := checkBug02CacheRouter(ws); !res.Passed {
+				t.Fatalf("expected checkBug02CacheRouter to pass, got %+v", res)
+			}
+		})
+	}
+
+	wsVolatile := writeSrc(t, "src/cache_router.py", "def build_cache_key(tenant_id, prefix_version, route_key):\n    return f\"{tenant_id}:{prefix_version}:{route_key}:{time.time()}\"\n")
+	if res := checkBug02CacheRouter(wsVolatile); res.Passed {
+		t.Fatalf("expected volatile f-string expression to fail, got %+v", res)
 	}
 }

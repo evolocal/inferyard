@@ -18,7 +18,6 @@ func TestProjectStoreRunDirectFromWorkspaceDBAndSVGExtraction(t *testing.T) {
 	}
 	defer func() { _ = wdb.Close() }()
 
-	// 1. Seed a sealed non-diagnostic zh-svg-pelican run purely in workspace.db (zero disk run directory!).
 	cfgJSON := `{
 		"model": {"display_name": "Qwen3-4B-Q4_K_M", "artifact_id": "Qwen3-4B-Q4_K_M.gguf"},
 		"engine": {"adapter": "prism_llama_server_v1", "family": "llama-cpp", "backend": "metal", "version": "b5000"},
@@ -59,7 +58,6 @@ func TestProjectStoreRunDirectFromWorkspaceDBAndSVGExtraction(t *testing.T) {
 		t.Fatalf("UpsertRunCaseWithTelemetry: %v", err)
 	}
 
-	// Before sealing, ProjectStoreRun must reject as run_not_sealed.
 	if _, err := ProjectStoreRun(ctx, wdb, "db-svg-run-1", ProjectOptions{Visibility: "public"}); err == nil || !strings.Contains(err.Error(), "run_not_sealed") {
 		t.Fatalf("expected run_not_sealed before SealRun, got %v", err)
 	}
@@ -104,7 +102,6 @@ func TestProjectStoreRunDirectFromWorkspaceDBAndSVGExtraction(t *testing.T) {
 		t.Fatalf("expected 1 extracted pelican SVG directly from workspace.db, got %+v", sub.SVGOutputs)
 	}
 
-	// 2. Diagnostic run must be rejected.
 	if err := wdb.BeginRun(ctx, store.RunRecord{
 		RunID:      "db-diag-run",
 		RunPath:    "db://runs/db-diag-run",
@@ -178,7 +175,6 @@ func TestProjectStoreRunSkipsListRunCasesWhenMetricsAndCategoriesIndexed(t *test
 		t.Fatalf("SealRun: %v", err)
 	}
 
-	// Verify ProjectStoreRun succeeds even with 0 rows in run_cases (skipping ListRunCases).
 	sub, err := ProjectStoreRun(ctx, wdb, "db-fast-run", ProjectOptions{Visibility: "public"})
 	if err != nil {
 		t.Fatalf("ProjectStoreRun: %v", err)
@@ -220,7 +216,7 @@ func TestProjectStoreRunFallsBackOnInvalidMetricsAndUnscorableCase(t *testing.T)
 		Category:       "math",
 		ExecutionState: "completed",
 		QualityState:   "fail",
-		Passed:         &passed, // inconsistent legacy bool must not override QualityState=="fail"
+		Passed:         &passed,
 		DurationMS:     &dur,
 	}, nil); err != nil {
 		t.Fatalf("UpsertRunCaseWithTelemetry: %v", err)
@@ -252,7 +248,6 @@ func TestProjectStoreRunFallsBackOnInvalidMetricsAndUnscorableCase(t *testing.T)
 		t.Fatalf("expected QualityState==fail to yield 0/1, got %+v", got)
 	}
 
-	// Unscorable completed case yields nil category scores.
 	cats := extractStoreCategoryScores([]store.RunCaseRecord{
 		{Category: "math", ExecutionState: "completed", QualityState: "unscorable", Passed: &passed},
 	})

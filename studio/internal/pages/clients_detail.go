@@ -155,7 +155,6 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.Gateway
 	badgeText := tr(clientPhaseBadgeKey(cs, routes))
 
 	vStack(g.Section, func() {
-		// Identity header: bare brand logo (20px), display name, version pill, phase badge.
 		hWrapCenter(g.Tight, func() {
 			renderClientBrandIcon(cs.ClientID, 20, c.FgPrimary)
 			heading(name, 2)
@@ -163,7 +162,6 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.Gateway
 			smBadge(badgeText, kind, badgeSoft)
 		}).Key("client-detail-header-" + cs.ClientID).Style(svcFill0)
 
-		// Status summary & contextual notices.
 		mst, isMagpie := magpieStatusFromClient(cs)
 		vStack(g.Tight, func() {
 			if isMagpie {
@@ -195,13 +193,11 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.Gateway
 			}
 		})
 
-		// Quick Launch section for installed CLI clients.
 		if !isMagpie && (cs.Installed || cs.Running) {
 			s.renderClientQuickLaunch(cs, routes)
 			s.renderClientSecondaryActions(cs, gw)
 		}
 
-		// Folded Advanced disclosure (collapsed by default).
 		if s.clientShowsAdvanced(cs, mst, isMagpie, routes) {
 			design.FoldKeyed("clients-advanced-"+cs.ClientID, tr("services.clients.advanced"), func() {
 				s.renderClientAdvanced(cs, isMagpie)
@@ -384,7 +380,6 @@ func (s *viewState) renderClientPrimaryCTA(cs core.ClientStatus, gw core.Gateway
 	launching := sameClientID(cl.launchingID, cs.ClientID)
 	applying := sameClientID(cl.applyingID, cs.ClientID)
 
-	// Missing client -> Download CTA.
 	if !cs.Installed && !cs.Running {
 		if dlURL := clientWebsiteURL(cs); dlURL != "" {
 			lbl := pick(isMagpieClient(cs), tr("services.magpie.action.download"), trf("services.clients.action.download", "client", name))
@@ -395,7 +390,6 @@ func (s *viewState) renderClientPrimaryCTA(cs core.ClientStatus, gw core.Gateway
 		return
 	}
 
-	// Magpie desktop app CTA.
 	if mst, isMagpie := magpieStatusFromClient(cs); isMagpie {
 		phase := magpiePhaseOf(mst, routes)
 		switch phase {
@@ -424,7 +418,6 @@ func (s *viewState) renderClientPrimaryCTA(cs core.ClientStatus, gw core.Gateway
 		return
 	}
 
-	// CLI / declarative client CTA.
 	if cs.Phase == clientconnect.PhaseGatewayDown || !gw.Running {
 		return
 	}

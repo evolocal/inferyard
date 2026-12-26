@@ -1,5 +1,3 @@
-// Package adapters implements inference server HTTP/SSE adapters for Prism,
-// Lab-patched engines (ninfer/kvmem), and local OpenAI engines.
 package adapters
 
 import (
@@ -16,7 +14,6 @@ import (
 	"inferyard/internal/redaction"
 )
 
-// Adapter identifiers and wire protocol constants.
 const (
 	PrismAdapterID                = "prism_llama_server_v1"
 	KVMemAdapterID                = "kvmem"
@@ -31,15 +28,12 @@ const (
 	MaxSSEFrameBytes              = 256 * 1024
 )
 
-// WindowsBatchAdapters lists adapters eligible for Windows Phase 2 batch live runs.
 var WindowsBatchAdapters = []string{KVMemAdapterID, NInferAdapterID, PrismAdapterID}
 
-// GenerationNumericKeys lists generation parameters verified numerically against slots.params.
 var GenerationNumericKeys = []string{
 	"seed", "temperature", "top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty",
 }
 
-// ProtocolError carries a stable wire protocol failure reason for Prism streams.
 type ProtocolError struct{ Reason string }
 
 func (e *ProtocolError) Error() string {
@@ -49,7 +43,6 @@ func (e *ProtocolError) Error() string {
 	return e.Reason
 }
 
-// FitTransportError carries a stable reason code from local engine observation/queue validation.
 type FitTransportError struct{ Reason string }
 
 func (e *FitTransportError) Error() string {
@@ -68,7 +61,6 @@ type (
 	StartTicksFunc      func(pid int) (int64, error)
 )
 
-// Options configures adapter construction in BuildAdapter and concrete constructors.
 type Options struct {
 	Origin          string
 	Secret          string
@@ -79,7 +71,6 @@ type Options struct {
 	StartTicks      StartTicksFunc
 }
 
-// Adapter is the unified contract implemented by all inference server adapters.
 type Adapter interface {
 	AdapterID() string
 	Origin() string
@@ -109,12 +100,10 @@ type Adapter interface {
 	Close() error
 }
 
-// SupportedAdapters returns all implemented adapter identifiers in canonical order.
 func SupportedAdapters() []string {
 	return []string{PrismAdapterID, KVMemAdapterID, NInferAdapterID, LocalOpenAIAdapterID}
 }
 
-// BuildAdapter constructs the concrete Adapter declared by cfg["engine"]["adapter"].
 func BuildAdapter(cfg map[string]any, opts Options) (Adapter, error) {
 	eng, _ := asMap(cfg["engine"])
 	origin := opts.Origin
@@ -125,7 +114,6 @@ func BuildAdapter(cfg map[string]any, opts Options) (Adapter, error) {
 	return BuildAdapterByID(stringVal(eng["adapter"]), origin, opts)
 }
 
-// BuildAdapterByID constructs the concrete Adapter for identifier bound to origin.
 func BuildAdapterByID(identifier, origin string, opts Options) (Adapter, error) {
 	switch identifier {
 	case PrismAdapterID:
@@ -139,7 +127,6 @@ func BuildAdapterByID(identifier, origin string, opts Options) (Adapter, error) 
 	}
 }
 
-// IdleEvidence constructs an idle_observed event payload.
 func IdleEvidence(adapter Adapter, state string, observation any) map[string]any {
 	source := "/slots:is_processing"
 	if adapter != nil && adapter.IdleSource() != "" {
@@ -152,9 +139,9 @@ func IdleEvidence(adapter Adapter, state string, observation any) map[string]any
 	return result
 }
 
-func IsNative(adapter Adapter) bool         { return adapter != nil && adapter.ObservationMode() == "native" }
-func ObservesBeforeIdle(id string) bool     { return evidence.ObservesBeforeIdle(id) }
-func MonotonicNS() int64                    { return evidence.MonotonicNS() }
+func IsNative(adapter Adapter) bool     { return adapter != nil && adapter.ObservationMode() == "native" }
+func ObservesBeforeIdle(id string) bool { return evidence.ObservesBeforeIdle(id) }
+func MonotonicNS() int64                { return evidence.MonotonicNS() }
 func resolveClock(c ClockFunc) ClockFunc {
 	if c != nil {
 		return c
@@ -162,7 +149,6 @@ func resolveClock(c ClockFunc) ClockFunc {
 	return MonotonicNS
 }
 
-// ResponseState accumulates streaming/ordinary generation state and produces the terminal summary.
 type ResponseState struct {
 	TSendNS           int64
 	TFirstContentNS   *int64
@@ -182,7 +168,6 @@ type ResponseState struct {
 	BlockIntervals    *evidence.BlockIntervalCollector
 }
 
-// Terminal returns the canonical terminal request summary.
 func (s *ResponseState) Terminal(now int64, errCategory, overrideState string) map[string]any {
 	success := s.Done && AllowedFinishReason(s.FinishReason, s.AllowToolCalls) && errCategory == ""
 	execState := overrideState
@@ -283,7 +268,6 @@ func fetchParallelBudgets(
 	return out, nil
 }
 
-// Value and collection helpers.
 func optInt64(p *int64) any {
 	if p == nil {
 		return nil

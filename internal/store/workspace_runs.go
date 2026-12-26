@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -15,6 +16,20 @@ import (
 )
 
 var errRunSealed = errors.New("store: run is sealed")
+
+type floatField struct {
+	name string
+	val  *float64
+}
+
+func validateFiniteFloats(fields ...floatField) error {
+	for _, f := range fields {
+		if f.val != nil && (math.IsNaN(*f.val) || math.IsInf(*f.val, 0)) {
+			return fmt.Errorf("store: %s must be finite, got %v", f.name, *f.val)
+		}
+	}
+	return nil
+}
 
 type RunRecord struct {
 	RunID, BatchID, RunPath, RunDigest                                     string
@@ -239,6 +254,36 @@ func IsValidHexSHA256(s string) bool {
 	return true
 }
 
+func (r RunRecord) validateFloats() error {
+	return validateFiniteFloats(
+		floatField{"pass_rate", r.PassRate}, floatField{"decode_tps", r.DecodeTPS},
+		floatField{"output_tps", r.OutputTPS}, floatField{"prefill_tps", r.PrefillTPS},
+		floatField{"latency_p50_ms", r.LatencyP50MS}, floatField{"latency_p95_ms", r.LatencyP95MS},
+	)
+}
+
+func (c RunCaseRecord) validateFloats() error {
+	return validateFiniteFloats(
+		floatField{"ttft_ms", c.TTFTMS}, floatField{"decode_tps", c.DecodeTPS},
+		floatField{"output_tps", c.OutputTPS}, floatField{"duration_ms", c.DurationMS},
+	)
+}
+
+func (t RunTelemetryRecord) validateFloats() error {
+	return validateFiniteFloats(
+		floatField{"cpu_pct", t.CPUPct}, floatField{"gpu_util_pct", t.GPUUtilPct},
+		floatField{"power_watts", t.PowerWatts},
+	)
+}
+
+func (p RunSealParams) validateFloats() error {
+	return validateFiniteFloats(
+		floatField{"pass_rate", p.PassRate}, floatField{"decode_tps", p.DecodeTPS},
+		floatField{"output_tps", p.OutputTPS}, floatField{"prefill_tps", p.PrefillTPS},
+		floatField{"latency_p50_ms", p.LatencyP50MS}, floatField{"latency_p95_ms", p.LatencyP95MS},
+	)
+}
+
 func (w *WorkspaceDB) BeginRun(ctx context.Context, r RunRecord) error {
 	r.Sealed, r.Status, r.StartedAt = false, defStr(r.Status, "running"), defStr(r.StartedAt, nowUTC())
 	return w.UpsertRun(ctx, r)
@@ -250,6 +295,9 @@ func (w *WorkspaceDB) UpsertRun(ctx context.Context, r RunRecord) error {
 	}
 	if strings.TrimSpace(r.RunID) == "" {
 		return errors.New("store: run_id is required")
+	}
+	if err := r.validateFloats(); err != nil {
+		return err
 	}
 	normalizeRunDefaults(&r)
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error { return upsertRunTx(ctx, tx, r) })
@@ -290,6 +338,21 @@ func upsertRunTx(ctx context.Context, tx *sql.Tx, r RunRecord) error {
 	return fmt.Errorf("store: upsert run %q affected no rows", r.RunID)
 }
 
+func checkRunMutableTx(ctx context.Context, tx *sql.Tx, runID string, allowUnindexedTelemetry bool) error {
+	var sealed, telIndexed int
+	err := tx.QueryRowContext(ctx, `SELECT sealed, telemetry_indexed FROM runs WHERE run_id = ?;`, runID).Scan(&sealed, &telIndexed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if sealed != 0 && (!allowUnindexedTelemetry || telIndexed != 0) {
+		return fmt.Errorf("%w: cannot modify sealed run %q", errRunSealed, runID)
+	}
+	return nil
+}
+
 func (w *WorkspaceDB) UpsertRunCaseWithTelemetry(ctx context.Context, c RunCaseRecord, telemetry []RunTelemetryRecord) error {
 	if err := w.checkOpen(); err != nil {
 		return err
@@ -297,11 +360,27 @@ func (w *WorkspaceDB) UpsertRunCaseWithTelemetry(ctx context.Context, c RunCaseR
 	if strings.TrimSpace(c.RunID) == "" || strings.TrimSpace(c.CaseID) == "" {
 		return errors.New("store: run_id and case_id are required")
 	}
+	if err := c.validateFloats(); err != nil {
+		return err
+	}
+	for _, t := range telemetry {
+		if err := t.validateFloats(); err != nil {
+			return err
+		}
+	}
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		if err := upsertRunCaseTx(ctx, tx, c); err != nil {
 			return err
 		}
+		checked := map[string]bool{c.RunID: true}
 		for _, t := range telemetry {
+			targetRunID := defStr(t.RunID, c.RunID)
+			if !checked[targetRunID] {
+				if err := checkRunMutableTx(ctx, tx, targetRunID, false); err != nil {
+					return err
+				}
+				checked[targetRunID] = true
+			}
 			if err := insertTelemetryTx(ctx, tx, c.RunID, t); err != nil {
 				return err
 			}
@@ -317,9 +396,58 @@ func (w *WorkspaceDB) UpsertRunCases(ctx context.Context, cases []RunCaseRecord)
 	if len(cases) == 0 {
 		return nil
 	}
+	for _, c := range cases {
+		if err := c.validateFloats(); err != nil {
+			return err
+		}
+	}
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		checked := make(map[string]bool, 1)
 		for _, c := range cases {
-			if err := upsertRunCaseTx(ctx, tx, c); err != nil {
+			if !checked[c.RunID] {
+				if err := checkRunMutableTx(ctx, tx, c.RunID, false); err != nil {
+					return err
+				}
+				checked[c.RunID] = true
+			}
+			if err := upsertRunCaseUncheckedTx(ctx, tx, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (w *WorkspaceDB) ReplaceRunCases(ctx context.Context, runID string, cases []RunCaseRecord) error {
+	if err := w.checkOpen(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(runID) == "" {
+		return errors.New("store: run_id is required")
+	}
+	for _, c := range cases {
+		if err := c.validateFloats(); err != nil {
+			return err
+		}
+	}
+	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := checkRunMutableTx(ctx, tx, runID, false); err != nil {
+			return err
+		}
+		for _, c := range cases {
+			if c.RunID != "" && c.RunID != runID {
+				if err := checkRunMutableTx(ctx, tx, c.RunID, false); err != nil {
+					return err
+				}
+				return fmt.Errorf("store: case run_id %q does not match %q", c.RunID, runID)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM run_cases WHERE run_id = ?;`, runID); err != nil {
+			return err
+		}
+		for _, c := range cases {
+			c.RunID = defStr(c.RunID, runID)
+			if err := upsertRunCaseUncheckedTx(ctx, tx, c); err != nil {
 				return err
 			}
 		}
@@ -328,6 +456,13 @@ func (w *WorkspaceDB) UpsertRunCases(ctx context.Context, cases []RunCaseRecord)
 }
 
 func upsertRunCaseTx(ctx context.Context, tx *sql.Tx, c RunCaseRecord) error {
+	if err := checkRunMutableTx(ctx, tx, c.RunID, false); err != nil {
+		return err
+	}
+	return upsertRunCaseUncheckedTx(ctx, tx, c)
+}
+
+func upsertRunCaseUncheckedTx(ctx context.Context, tx *sql.Tx, c RunCaseRecord) error {
 	c.ScoreDetailJSON, c.TimingsJSON, c.PayloadJSON = defStr(c.ScoreDetailJSON, "{}"), defStr(c.TimingsJSON, "{}"), defStr(c.PayloadJSON, "{}")
 	_, err := tx.ExecContext(ctx, upsertCaseSQL, valsFromPtrs(c.fieldPtrs())...)
 	return err
@@ -337,8 +472,21 @@ func (w *WorkspaceDB) AppendRunTelemetry(ctx context.Context, runID string, rows
 	if err := w.checkOpen(); err != nil || len(rows) == 0 {
 		return err
 	}
+	for _, t := range rows {
+		if err := t.validateFloats(); err != nil {
+			return err
+		}
+	}
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		checked := make(map[string]bool, 1)
 		for _, t := range rows {
+			targetRunID := defStr(t.RunID, runID)
+			if !checked[targetRunID] {
+				if err := checkRunMutableTx(ctx, tx, targetRunID, false); err != nil {
+					return err
+				}
+				checked[targetRunID] = true
+			}
 			if err := insertTelemetryTx(ctx, tx, runID, t); err != nil {
 				return err
 			}
@@ -351,7 +499,25 @@ func (w *WorkspaceDB) ReplaceRunTelemetry(ctx context.Context, runID string, row
 	if err := w.checkOpen(); err != nil {
 		return err
 	}
+	for _, t := range rows {
+		if err := t.validateFloats(); err != nil {
+			return err
+		}
+	}
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := checkRunMutableTx(ctx, tx, runID, true); err != nil {
+			return err
+		}
+		checked := map[string]bool{runID: true}
+		for _, t := range rows {
+			targetRunID := defStr(t.RunID, runID)
+			if !checked[targetRunID] {
+				if err := checkRunMutableTx(ctx, tx, targetRunID, true); err != nil {
+					return err
+				}
+				checked[targetRunID] = true
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM run_telemetry WHERE run_id = ?;`, runID); err != nil {
 			return err
 		}
@@ -380,6 +546,9 @@ func (w *WorkspaceDB) SealRun(ctx context.Context, p RunSealParams) (string, err
 	digest := strings.ToLower(strings.TrimSpace(p.RunDigest))
 	if digest != "" && !IsValidHexSHA256(digest) {
 		return "", fmt.Errorf("store: invalid run_digest %q", p.RunDigest)
+	}
+	if err := p.validateFloats(); err != nil {
+		return "", err
 	}
 	var sealedDigest string
 	err := w.db.WriteTx(ctx, func(tx *sql.Tx) error {

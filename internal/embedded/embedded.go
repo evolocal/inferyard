@@ -24,12 +24,8 @@ const (
 	mlxFormalRel     = "local_engine/mlx_server.py"
 )
 
-// VersionOverride optionally overrides the embedded studio/VERSION at link time via:
-// -ldflags "-X inferyard/internal/embedded.VersionOverride=${VERSION}".
 var VersionOverride string
 
-// ToolVersion returns the active InferYard release version (without a leading "v"),
-// preferring VersionOverride when set and falling back to the embedded studio/VERSION.
 func ToolVersion() string {
 	if v := strings.TrimPrefix(strings.TrimSpace(VersionOverride), "v"); v != "" {
 		return v
@@ -37,7 +33,6 @@ func ToolVersion() string {
 	return strings.TrimPrefix(strings.TrimSpace(rootassets.StudioVersionRaw), "v")
 }
 
-// MLXMaterialized describes the extracted MLX adapter script layout on disk.
 type MLXMaterialized struct {
 	RootDir          string
 	BackendPath      string
@@ -49,18 +44,15 @@ type MLXMaterialized struct {
 	BundleSHA256     string
 }
 
-func BenchmarksFS() fs.FS       { return embeddedbenchmarks.FS() }
-func ModelsFS() fs.FS           { return embeddedmodels.FS() }
-func SchemasFS() fs.FS          { return embeddedschemas.FS() }
+func BenchmarksFS() fs.FS         { return embeddedbenchmarks.FS() }
+func ModelsFS() fs.FS             { return embeddedmodels.FS() }
+func SchemasFS() fs.FS            { return embeddedschemas.FS() }
 func VerifiedEnginesJSON() []byte { return rootassets.VerifiedEnginesRaw }
 
-// DataFS returns a view rooted at the runtime data assets directory
-// (engine_fit/, local_engine/, methods.json, metrics.json, community/).
 func DataFS() fs.FS {
 	return embeddeddata.FS()
 }
 
-// MLXScriptBytes returns the embedded bytes for both MLX adapter scripts.
 func MLXScriptBytes() (diagnostic, formal []byte, err error) {
 	data := DataFS()
 	diagnostic, err = fs.ReadFile(data, mlxDiagnosticRel)
@@ -74,8 +66,6 @@ func MLXScriptBytes() (diagnostic, formal []byte, err error) {
 	return diagnostic, formal, nil
 }
 
-// MaterializeMLX atomically writes all MLX scripts under a content-addressed directory
-// preserving the relative layout required by local_engine/mlx_server.py and engine_fit/mlx_server.py.
 func MaterializeMLX(stateDir string) (MLXMaterialized, error) {
 	if strings.TrimSpace(stateDir) == "" {
 		return MLXMaterialized{}, fmt.Errorf("state directory is required")
@@ -119,9 +109,6 @@ func MaterializeMLX(stateDir string) (MLXMaterialized, error) {
 	}, nil
 }
 
-// RemapManagedMLXScript maps known legacy Python-package or previous Go-materialized
-// MLX script paths to the current materialized paths so pre-existing candidate.toml
-// files remain usable across upgrades.
 func RemapManagedMLXScript(rawPath string, materialized MLXMaterialized) (string, bool) {
 	norm := strings.ReplaceAll(strings.TrimSpace(rawPath), "\\", "/")
 	switch {

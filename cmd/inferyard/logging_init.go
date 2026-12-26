@@ -11,16 +11,11 @@ import (
 	"inferyard/internal/redaction"
 )
 
-// initCLILogging enables structured logging ONLY when INFERYARD_LOG_LEVEL or
-// INFERYARD_LOG_FILE is explicitly set. Logs never go to os.Stdout, preserving
-// default CLI stdout/stderr contract purity.
 func initCLILogging() func() {
 	if !logging.EnvConfigured() {
 		return func() {}
 	}
 	cfg := logging.FromEnv("cli")
-	// When only INFERYARD_LOG_FILE is configured (without INFERYARD_LOG_LEVEL),
-	// write strictly to the file so CLI stderr stays pure for live event streams and parsers.
 	if cfg.FilePath != "" && strings.TrimSpace(os.Getenv(logging.EnvLogLevel)) == "" {
 		cfg.Writer = nil
 	} else {
@@ -28,7 +23,6 @@ func initCLILogging() func() {
 	}
 	logger, closer, err := logging.New(cfg)
 	if err != nil {
-		// Fall back to stderr-only structured logger if the configured file cannot be opened.
 		fallbackCfg := cfg
 		fallbackCfg.Writer = os.Stderr
 		fallbackCfg.FilePath = ""

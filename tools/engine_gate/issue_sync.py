@@ -28,7 +28,7 @@ VERSION_MARKER_PREFIX = "engine-gate-version:"
 @dataclass(frozen=True)
 class ResolvedTrack:
     track: str
-    kind: str  # "promoted" or "baseline"
+    kind: str
     version: str
     old_version: str
     verified_at: str

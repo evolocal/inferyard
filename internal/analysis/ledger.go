@@ -82,7 +82,7 @@ func ReadTrial(root string, opts ReadTrialOptions) (*TrialData, error) {
 	}
 	manifestFiles := asMap(asMap(ev.Manifest())["files"])
 	_, _ = ev.AllObservations()
-	_, _ = ev.PreparedRequestIDs()
+	_, prepErr := ev.PreparedRequestIDs()
 	for _, name := range []string{"environment.jsonl", "schedule.jsonl", "external-cpu.jsonl"} {
 		if _, ok := evidence.HasManifestFile(manifestFiles, name); ok {
 			_, _, _ = ev.JSONL(name)
@@ -91,6 +91,7 @@ func ReadTrial(root string, opts ReadTrialOptions) (*TrialData, error) {
 	var g errGuard
 	inputs := guard(&g, func() (*validatedInputs, error) { return loadAndValidateInputs(ev.Root(), ev) })
 	g.do(ev.CheckInputErrors)
+	g.do(func() error { return prepErr })
 	events, eventTails := guard2(&g, ev.Events)
 	samples, sampleTails := guard2(&g, ev.MemorySamples)
 	identityObs := guard(&g, func() (dict, error) { return optionalObservation(ev, "identity", "") })

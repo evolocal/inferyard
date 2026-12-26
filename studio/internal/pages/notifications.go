@@ -30,8 +30,6 @@ const (
 
 var toastResizeEase = ui.CubicBezier(0.32, 0.72, 0, 1)
 
-// --- Notification center state & lifecycle ---
-
 func notificationIsAttention(kind design.StateKind, needsDecision bool) bool {
 	return needsDecision || kind == design.StateDanger || kind == design.StateWarning
 }
@@ -292,8 +290,6 @@ func relativeNotificationTimeFor(locale string, at time.Time) string {
 		return at.Format("01-02 15:04")
 	}
 }
-
-// --- Core bus event ingestion ---
 
 func (s *viewState) onAnyPage(pages ...string) bool {
 	return slices.Contains(pages, canonicalPageID(s.selected))
@@ -606,8 +602,6 @@ func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
 	}
 }
 
-// --- Notification Overlay Stack & Cards ---
-
 type notifOverlayState struct {
 	tick                              *ui.Signal[uint64]
 	enteredKeys                       map[string]struct{}
@@ -917,8 +911,6 @@ func (s *viewState) notificationCardInner(item *studioNotification, onScreen boo
 		})
 	})
 }
-
-// --- Toast Host & Countdown Ring ---
 
 type toastKind int
 

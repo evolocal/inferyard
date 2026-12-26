@@ -887,7 +887,6 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 	card := modelGridCardShell(cardKey, title, sel, func() {
 		ident := s.modelIdentityForAsset(m, catM)
 		bs := pick(isRem, pick(remRun, "running", ""), sub.rowState)
-		// 1. Identity block (tight 8px Gestalt grouping: 24px title row + single deduplicated spec line)
 		mdlFillCol(g.Tight, func() {
 			fillRow(g.Tight, func() {
 				rowOf(g.Tight, func() {
@@ -954,7 +953,6 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 			}).Style(sy.MinHeight(captionLineHeight()))
 		})
 
-		// 2. Quiet bottom bar: left inline engine trigger | right softened utility icons + crisp CTA
 		mdlCol(0, func() {
 			fillRow(g.Tight, func() {
 				ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Justify(sy.Start)).Children(func() {

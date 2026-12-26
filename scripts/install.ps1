@@ -1,19 +1,3 @@
-<#
-.SYNOPSIS
-  Install the standalone pure-Go InferYard CLI (inferyard.exe) on Windows x64.
-
-.DESCRIPTION
-  Downloads the release binary and SHA256SUMS, verifies the SHA-256 checksum,
-  and atomically installs inferyard.exe into the target bin directory.
-  Refuses to install a duplicate standalone copy when InferYard Studio is detected
-  unless -LinkStudio or -ForceStandalone is passed.
-
-.EXAMPLE
-  irm https://updates.evolocal.ai/install.ps1 | iex
-
-.EXAMPLE
-  .\install.ps1 -Version 0.0.49 -InstallDir "$env:LOCALAPPDATA\inferyard\bin"
-#>
 [CmdletBinding()]
 param(
   [string]$Version = $env:INFERYARD_VERSION,
@@ -65,12 +49,10 @@ if ($LinkStudio -and $ForceStandalone) {
   throw '-LinkStudio and -ForceStandalone are mutually exclusive'
 }
 
-# Enforce TLS 1.2+ on Windows PowerShell 5.1.
 try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 } catch {}
 
-# Verify Windows x64 architecture.
 $Arch = ''
 try {
   $Arch = [string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
@@ -82,14 +64,12 @@ if ($Arch -notin @('X64', 'AMD64')) {
   throw "Unsupported Windows architecture: $Arch (only windows-amd64 is supported)"
 }
 
-# Validate repository name.
 $DefaultRepo = 'evolocal/inferyard'
 $Repo = $Repo.Trim()
 if ($Repo -notmatch '\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z' -or $Repo.Contains('..')) {
   throw "Invalid repository name: $Repo (expected owner/repo)"
 }
 
-# Resolve target install directory.
 if ([string]::IsNullOrWhiteSpace($InstallDir)) {
   if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
     throw 'LOCALAPPDATA is not set; pass -InstallDir <path>'
@@ -118,7 +98,6 @@ function Test-ValidInstallerUrl {
   return $false
 }
 
-# Validate optional DownloadBase override.
 $BaseUrl = $null
 if (-not [string]::IsNullOrWhiteSpace($DownloadBase)) {
   $TrimmedBase = $DownloadBase.Trim()
@@ -128,7 +107,6 @@ if (-not [string]::IsNullOrWhiteSpace($DownloadBase)) {
   $BaseUrl = $TrimmedBase.TrimEnd('/')
 }
 
-# Validate optional UpdateBase and GitHubBase overrides.
 $UpdateBase = if (-not [string]::IsNullOrWhiteSpace($env:INFERYARD_UPDATE_BASE)) {
   $env:INFERYARD_UPDATE_BASE.Trim()
 } else {
@@ -149,7 +127,6 @@ if (-not (Test-ValidInstallerUrl -Url $GitHubBase)) {
 }
 $GitHubBase = $GitHubBase.TrimEnd('/')
 
-# Validate explicit Version before Studio detection or network calls.
 $Ver = $null
 if (-not [string]::IsNullOrWhiteSpace($Version)) {
   $Candidate = $Version.Trim()
@@ -162,7 +139,6 @@ if (-not [string]::IsNullOrWhiteSpace($Version)) {
   $Ver = $Candidate
 }
 
-# Detect existing InferYard Studio bundled CLI unless -ForceStandalone is set.
 if (-not $ForceStandalone) {
   $DetectedStudioCli = $null
   if (-not [string]::IsNullOrWhiteSpace($StudioCli)) {
@@ -196,9 +172,6 @@ if (-not $ForceStandalone) {
     }
     $StudioBinDir = (Split-Path -Parent $DetectedStudioCli).TrimEnd('\')
 
-    # Clean up stale standalone inferyard.exe only inside the target $InstallDir
-    # (which defaults to %LOCALAPPDATA%\inferyard\bin when -InstallDir is omitted),
-    # and never delete the Studio CLI binary itself.
     $TargetBin = Join-Path $InstallDir 'inferyard.exe'
     if (Test-Path -LiteralPath $TargetBin -PathType Leaf) {
       $ResolvedStale = (Get-Item -LiteralPath $TargetBin).FullName
@@ -208,7 +181,6 @@ if (-not $ForceStandalone) {
       }
     }
 
-    # Ensure Studio's bin directory is on user PATH (HKCU\Environment\Path).
     $UserPathRaw = [System.Environment]::GetEnvironmentVariable('Path', 'User')
     $UserEntries = if ($UserPathRaw) {
       @($UserPathRaw -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim().TrimEnd('\') })
@@ -406,7 +378,6 @@ $StageBin = $null
 
 try {
   New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
-  # Resolve latest release version if not pinned.
   if (-not $Ver) {
     if ($Repo -ceq $DefaultRepo -and -not $BaseUrl) {
       try {

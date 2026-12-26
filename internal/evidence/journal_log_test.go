@@ -51,7 +51,6 @@ func TestTrialJournalOpenPathSafetyAndSymlinkTraversal(t *testing.T) {
 		}
 	}
 
-	// Preserve symlink/.. traversal order (link -> real/nested => link/.. == real).
 	realNested, anchorDir := filepath.Join(tmp, "real", "nested"), filepath.Join(tmp, "anchor")
 	_ = os.MkdirAll(realNested, 0o755)
 	_ = os.MkdirAll(anchorDir, 0o755)
@@ -84,7 +83,6 @@ func TestTrialJournalRedactionSealAndConcurrency(t *testing.T) {
 	tmp := t.TempDir()
 	secret := "sk-live-secret-token-999"
 
-	// Secrets inside frozen config or bundle must be rejected fail-closed.
 	badOpts := minimalJournalOpts(tmp, "run-secret-cfg")
 	badOpts.Redactor = &testRedactor{secrets: []string{secret}}
 	badOpts.Config["note"] = "token=" + secret
@@ -92,7 +90,6 @@ func TestTrialJournalRedactionSealAndConcurrency(t *testing.T) {
 		t.Fatalf("secret in frozen config got %v", err)
 	}
 
-	// Redaction preserves immutable manifest keys while redacting payload & engine_observation.
 	var liveMu sync.Mutex
 	var liveKinds []string
 	emitter := NewLiveEventEmitter(func(eventType string, _ map[string]any) {
@@ -129,7 +126,6 @@ func TestTrialJournalRedactionSealAndConcurrency(t *testing.T) {
 		t.Fatalf("hash-only request_started: %v", err)
 	}
 
-	// Concurrent appends under -race.
 	var wg sync.WaitGroup
 	for g := 0; g < 4; g++ {
 		wg.Add(1)
@@ -174,7 +170,6 @@ func TestTrialJournalRedactionSealAndConcurrency(t *testing.T) {
 	}
 	liveMu.Unlock()
 
-	// Inactive & worker-mode LiveEventEmitter must be zero-alloc.
 	t.Setenv(StderrEventsEnv, "")
 	inactive := NewLiveEventEmitter(nil)
 	payload := map[string]any{"run_id": "r1"}
@@ -188,7 +183,6 @@ func TestTrialJournalRedactionSealAndConcurrency(t *testing.T) {
 		t.Fatalf("worker-mode Emit allocated %v allocs/op", allocs)
 	}
 
-	// Local adapter requires pre_idle for service_properties.
 	locOpts := minimalJournalOpts(tmp, "run-local-stage")
 	locOpts.Config["engine"] = map[string]any{"adapter": LocalAdapter}
 	jl, err := OpenTrialJournal(locOpts)
@@ -222,13 +216,11 @@ func TestSealCompressionAndTailLogRoundTrip(t *testing.T) {
 		_ = j.AppendRequestEnvironment(map[string]any{"seq": i})
 		_ = j.AppendSafetyCheck(map[string]any{"ok": true, "seq": i})
 	}
-	// Tail plain memory.jsonl before sealing.
 	_ = j.Flush(true)
 	recs1, cur1, err := TailLog(j.Dir(), "memory.jsonl", Cursor{})
 	if err != nil || len(recs1) != 50 || cur1.Seq != 50 {
 		t.Fatalf("TailLog plain = (%d, %+v, %v)", len(recs1), cur1, err)
 	}
-	// Append 1 more, seal (compresses to .jsonl.gz), then continue tailing with same cursor.
 	_ = j.AppendMemory(map[string]any{
 		"phase": "formal", "request_id": nil, "metric_name": "system_mem_available", "value": int64(9999),
 		"unit": "bytes", "source": "compress-test", "read_started_ns": int64(600), "read_finished_ns": int64(605),
@@ -249,7 +241,6 @@ func TestSealCompressionAndTailLogRoundTrip(t *testing.T) {
 		t.Fatalf("oversized cursor got %v, want ErrTruncated", err)
 	}
 
-	// Verify gzip files exist, plain files removed, and compression ratio is meaningful.
 	files := mapAt(manifest, "files")
 	for _, base := range []string{"events.jsonl.gz", "memory.jsonl.gz", "observations.jsonl.gz", "environment.jsonl.gz", "schedule.jsonl.gz", "request-environment.jsonl.gz", "safety-checks.jsonl.gz", "request-bodies.jsonl.gz"} {
 		if files[base] == nil {
@@ -270,7 +261,6 @@ func TestSealCompressionAndTailLogRoundTrip(t *testing.T) {
 		t.Fatalf("expected >2x compression ratio, gz=%d plain=%d", gzInfo.Size(), len(plainBytes))
 	}
 
-	// Mixed .jsonl + .jsonl.gz in same directory must be rejected.
 	_ = os.WriteFile(filepath.Join(j.Dir(), "events.jsonl"), []byte(fmt.Sprintf("{}\n")), 0o600)
 	if _, err := LoadTrialEvidence(j.Dir(), LoadOptions{}); !IsEvidenceCode(err, "mixed_evidence_layout") {
 		t.Fatalf("mixed plain+gz got %v", err)

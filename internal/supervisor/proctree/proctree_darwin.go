@@ -22,7 +22,7 @@ const (
 	darwinProcAllPIDs     uint32 = 1
 	darwinProcPIDTBSDInfo int32  = 3
 	darwinProcStatusZomb  uint32 = 5
-	darwinProcFlagInExit  uint32 = 4 // PROC_FLAG_INEXIT
+	darwinProcFlagInExit  uint32 = 4
 )
 
 type darwinLibprocFuncs struct {
@@ -92,7 +92,6 @@ func runPSBounded(args ...string) (string, error) {
 	return output.String(), nil
 }
 
-// ClassifyDarwinPSState interprets a macOS `ps -o state=` output string.
 func ClassifyDarwinPSState(raw string) (deadOrZombie bool, exiting bool) {
 	state := strings.TrimSpace(raw)
 	if state == "" || strings.HasPrefix(state, "Z") {
@@ -101,7 +100,6 @@ func ClassifyDarwinPSState(raw string) (deadOrZombie bool, exiting bool) {
 	return false, strings.Contains(state, "E")
 }
 
-// IsZombieOrExitedDarwinPID reports whether pid on macOS is dead, zombie, or finished exiting.
 func IsZombieOrExitedDarwinPID(pid int64) bool {
 	if pid <= 0 || pid > math.MaxInt32 {
 		return true
@@ -143,8 +141,6 @@ func IsZombieOrExitedDarwinPID(pid int64) bool {
 	}
 }
 
-// StartTicks returns a monotonic process start timestamp (microseconds) for pid on macOS,
-// or os.ErrNotExist when the process has exited or become a zombie.
 func StartTicks(pid int64) (int64, error) {
 	info, err := readDarwinBSDInfo(pid)
 	if err != nil {
@@ -153,7 +149,6 @@ func StartTicks(pid int64) (int64, error) {
 	return int64(math.RoundToEven((float64(info.Seconds) + float64(info.Microseconds)/1e6) * 1e6)), nil
 }
 
-// ReadGroup returns the OS process group ID for pid on macOS via libproc.
 func ReadGroup(pid int64) (int64, error) {
 	info, err := readDarwinBSDInfo(pid)
 	if err != nil {
@@ -162,7 +157,6 @@ func ReadGroup(pid int64) (int64, error) {
 	return int64(info.PGID), nil
 }
 
-// ReadParent returns the OS parent PID for pid on macOS via libproc.
 func ReadParent(pid int64) (int64, error) {
 	info, err := readDarwinBSDInfo(pid)
 	if err != nil {
@@ -255,8 +249,6 @@ func tableViaPS() ([]Row, error) {
 	return rows, nil
 }
 
-// tableRaw returns an uncached snapshot of accessible processes with PID, PPID, and PGID on macOS
-// via libproc, falling back to /bin/ps only if libproc fails.
 func tableRaw() ([]Row, error) {
 	rows, err := tableViaLibproc()
 	if err == nil {

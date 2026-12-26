@@ -42,7 +42,6 @@ func TestValidateExtendedTuningProvenanceAndRoundTrip(t *testing.T) {
 		t.Fatalf("ValidateRuntimeConfig(round-tripped): %v", err)
 	}
 
-	// Legacy provenance without the 5 new fields remains valid.
 	legacy := deepCopyMap(cfg)
 	legacy["engine"].(map[string]any)["tuning"] = map[string]any{
 		"source": "vllm_auto", "answer_class": "exact", "mode": "quick", "gain_pct": 5.0,

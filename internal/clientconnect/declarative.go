@@ -16,16 +16,14 @@ import (
 	"inferyard/internal/toml"
 )
 
-// ClientSpecSchemaVersion is the only supported declarative ClientSpec schema version.
 const ClientSpecSchemaVersion = 1
 
 const versionProbeTimeout = 3 * time.Second
 
-// ClientSpec defines a declarative client connector loaded from JSON or built-in specs.
 type ClientSpec struct {
-	SchemaVersion       int              `json:"schema_version"`
-	ID                  string           `json:"id"`
-	DisplayName         string           `json:"display_name"`
+	SchemaVersion       int               `json:"schema_version"`
+	ID                  string            `json:"id"`
+	DisplayName         string            `json:"display_name"`
 	Description         string            `json:"description,omitempty"`
 	WebsiteURL          string            `json:"website_url,omitempty"`
 	Kind                string            `json:"kind,omitempty"`
@@ -40,7 +38,6 @@ type ClientSpec struct {
 	Launch              *ClientLaunchSpec `json:"launch,omitempty"`
 }
 
-// ClientDetectSpec declares binary detection and configuration inspection rules.
 type ClientDetectSpec struct {
 	Binary               string   `json:"binary"`
 	VersionArgs          []string `json:"version_args,omitempty"`
@@ -49,7 +46,6 @@ type ClientDetectSpec struct {
 	URLTemplate          string   `json:"url_template,omitempty"`
 }
 
-// ClientWriteSpec declares how InferYard writes or merges client configuration files.
 type ClientWriteSpec struct {
 	Mode                  string   `json:"mode,omitempty"`
 	Path                  string   `json:"path,omitempty"`
@@ -61,7 +57,6 @@ type ClientWriteSpec struct {
 	ConfigSnippetTemplate string   `json:"config_snippet_template,omitempty"`
 }
 
-// ParseClientSpec strictly decodes and validates a declarative ClientSpec JSON document.
 func ParseClientSpec(raw []byte) (*ClientSpec, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, errors.New("client spec: empty JSON input")
@@ -81,7 +76,6 @@ func ParseClientSpec(raw []byte) (*ClientSpec, error) {
 	return &spec, nil
 }
 
-// Validate checks structural invariants on ClientSpec and normalizes defaults.
 func (s *ClientSpec) Validate() error {
 	if s == nil || s.SchemaVersion != ClientSpecSchemaVersion {
 		return fmt.Errorf("client spec: unsupported schema_version (want %d)", ClientSpecSchemaVersion)
@@ -179,7 +173,6 @@ func defaultDeclarativeDeps() declarativeDeps {
 	}
 }
 
-// DeclarativeConnector implements Connector from a validated ClientSpec.
 type DeclarativeConnector struct {
 	spec     ClientSpec
 	external bool
@@ -188,7 +181,6 @@ type DeclarativeConnector struct {
 
 var _ Connector = (*DeclarativeConnector)(nil)
 
-// NewDeclarativeConnector constructs a validated DeclarativeConnector.
 func NewDeclarativeConnector(spec *ClientSpec, external bool) (*DeclarativeConnector, error) {
 	return newDeclarativeConnectorWithDeps(spec, external, defaultDeclarativeDeps())
 }
@@ -204,7 +196,6 @@ func newDeclarativeConnectorWithDeps(spec *ClientSpec, external bool, deps decla
 	return &DeclarativeConnector{spec: cloned, external: external, deps: deps}, nil
 }
 
-// Meta returns static metadata for this declarative client connector.
 func (c *DeclarativeConnector) Meta() ClientMeta {
 	return ClientMeta{
 		ID:                  c.spec.ID,
@@ -227,7 +218,6 @@ func (c *DeclarativeConnector) resolvedConfigPath() string {
 	return expandConfigPath(raw, c.deps.userHomeDir, c.deps.getenv)
 }
 
-// Detect inspects local binary presence and configuration file alignment against gw.
 func (c *DeclarativeConnector) Detect(ctx context.Context, gw GatewayInfo) ClientStatus {
 	cfgPath := c.resolvedConfigPath()
 	vars := buildTemplateVars(gw, cfgPath)
@@ -404,8 +394,6 @@ func (c *DeclarativeConnector) inspectConfig(cfgPath string, vars templateVars) 
 	return true, strings.Contains(text, expectedURL)
 }
 
-// Apply writes or merges the declarative configuration file atomically, preserving
-// unrelated user settings in JSON, TOML, or YAML files.
 func (c *DeclarativeConnector) Apply(_ context.Context, gw GatewayInfo) (ApplyResult, error) {
 	mode := c.spec.ConfigWrite.Mode
 	if mode == "" {

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon
 import XCTest
 
@@ -6,6 +7,7 @@ import XCTest
 class StudioUITestCase: XCTestCase {
     var app: XCUIApplication!
     private var savedInputSourceBeforeTest: TISInputSource?
+    private var launchedAppURL: URL?
 
     var mainWindow: XCUIElement {
         app.windows.matching(NSPredicate(format: "title CONTAINS %@", "InferYard Studio")).firstMatch
@@ -35,7 +37,9 @@ class StudioUITestCase: XCTestCase {
         guard let appPath = env[appEnvKey], let home = env[homeEnvKey], !appPath.isEmpty, !home.isEmpty else {
             throw XCTSkip(skipReason)
         }
-        app = XCUIApplication(url: URL(fileURLWithPath: appPath))
+        let appURL = URL(fileURLWithPath: appPath)
+        launchedAppURL = appURL
+        app = XCUIApplication(url: appURL)
         app.launchEnvironment["HOME"] = home
         app.launchEnvironment["MYGO_LOCALE"] = "zh-Hans"
         if let hostLockDirEnvKey, let hostDir = env[hostLockDirEnvKey], !hostDir.isEmpty {
@@ -593,6 +597,10 @@ class StudioUITestCase: XCTestCase {
             // so the synthesized click does not land on an obsolete mid-animation frame.
             waitForElementFrameToSettle(item)
             item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+            if !poll(timeout: 0.6, condition: { !item.exists }) && item.exists && item.isEnabled {
+                waitForElementFrameToSettle(item)
+                item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+            }
         } else {
             waitForElementFrameToSettle(buttonItem)
             buttonItem.click()
@@ -903,5 +911,228 @@ class StudioUITestCase: XCTestCase {
             return (sidebarBtn.exists || engineBtn.exists || self.anyTextContains("服务运行中"))
                 && !self.textExists("启动中") && !self.anyTextContains("服务启动中")
         }
+    }
+
+    // Exact top-level i18n key namespaces matching smoke_common.I18N_KEY_PREFIXES
+    // and studio/internal/l10n/locales/*/*.json (pinned by test_smoke_cross_os.py).
+    static let i18nKeyPrefixes: [String] = [
+        "agent_bench", "app", "benchmarks", "browse", "chart", "chat", "client",
+        "common", "community", "core", "dashboard", "desktop", "detail", "dev",
+        "device", "downloads", "engine", "engines", "env", "err", "feedback",
+        "library", "models", "nav", "nodes", "notif", "onboarding", "overview",
+        "reports", "services", "settings", "share_card", "shell", "sidebar",
+        "sweep", "tray", "update", "workspace",
+    ]
+
+    static let nonKeyTwoSegmentSuffixes: Set<String> = [
+        "json", "jsonl", "yaml", "yml", "toml", "txt", "log", "md", "exe", "dmg",
+        "pkg", "deb", "rpm", "zip", "gz", "tar", "png", "ico", "icns", "go", "py",
+        "sh", "ps1", "bat", "dll", "so", "dylib", "cpp", "hpp", "com", "org", "io",
+        "net", "cn", "ai",
+    ]
+
+    private static let i18nKeyPrefixSet: Set<String> = Set(i18nKeyPrefixes)
+    private static let i18nURLRegex = try! NSRegularExpression(
+        pattern: "(?:https?|file|inferyard)://\\S+",
+        options: [.caseInsensitive]
+    )
+    private static let i18nTokenRegex = try! NSRegularExpression(
+        pattern: "(?<![A-Za-z0-9_./\\\\@-])([a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+)(?![A-Za-z0-9_./\\\\@-])"
+    )
+    private static let textValueElementTypes: Set<XCUIElement.ElementType> = [
+        .staticText, .textField, .textView, .searchField, .comboBox, .popUpButton,
+    ]
+
+    static func findLeakedI18nKeys(in texts: [String]) -> [String] {
+        var seen = Set<String>()
+        var leaked: [String] = []
+        for raw in texts {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            let fullRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+            let cleaned = i18nURLRegex.stringByReplacingMatches(in: trimmed, range: fullRange, withTemplate: " ")
+            let cleanedRange = NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)
+            for match in i18nTokenRegex.matches(in: cleaned, range: cleanedRange) {
+                guard let tokenRange = Range(match.range(at: 1), in: cleaned) else { continue }
+                let candidate = String(cleaned[tokenRange])
+                let parts = candidate.split(separator: ".").map(String.init)
+                guard let head = parts.first, i18nKeyPrefixSet.contains(head) else { continue }
+                if parts.count == 2 && nonKeyTwoSegmentSuffixes.contains(parts[1]) { continue }
+                if seen.insert(candidate).inserted {
+                    leaked.append(candidate)
+                }
+            }
+        }
+        return leaked
+    }
+
+    func collectVisibleAccessibilityTexts(from root: XCUIElement, maxNodes: Int = 4096) -> [String] {
+        var snapshot: XCUIElementSnapshot?
+        for attempt in 0..<2 {
+            if let snap = try? root.snapshot() {
+                snapshot = snap
+                break
+            }
+            if attempt == 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            }
+        }
+        if let snapshot {
+            var texts: [String] = []
+            var queue: [XCUIElementSnapshot] = [snapshot]
+            var index = 0
+            while index < queue.count && index < maxNodes {
+                let node = queue[index]
+                index += 1
+                if !node.label.isEmpty { texts.append(node.label) }
+                if !node.title.isEmpty { texts.append(node.title) }
+                if let placeholder = node.placeholderValue, !placeholder.isEmpty {
+                    texts.append(placeholder)
+                }
+                if Self.textValueElementTypes.contains(node.elementType),
+                   let value = node.value as? String, !value.isEmpty {
+                    texts.append(value)
+                }
+                let remaining = maxNodes - queue.count
+                if remaining > 0 {
+                    let children = node.children
+                    if children.count <= remaining {
+                        queue.append(contentsOf: children)
+                    } else {
+                        queue.append(contentsOf: children.prefix(remaining))
+                    }
+                }
+            }
+            return texts
+        }
+        let prefixGroup = Self.i18nKeyPrefixes.joined(separator: "|")
+        let candidatePattern = "(?s).*(?<![A-Za-z0-9_./\\\\@-])(?:\(prefixGroup))\\.[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*(?![A-Za-z0-9_./\\\\@-]).*"
+        let pred = NSPredicate(format: "label MATCHES %@ OR title MATCHES %@", candidatePattern, candidatePattern)
+        return root.descendants(matching: .any).matching(pred).allElementsBoundByIndex.flatMap { el -> [String] in
+            guard el.exists else { return [] }
+            return [el.label, el.title].filter { !$0.isEmpty }
+        }
+    }
+
+    func assertNoLeakedI18nKeys(page: String, file: StaticString = #filePath, line: UInt = #line) {
+        let texts = collectVisibleAccessibilityTexts(from: screenshotWindow)
+        let leaked = Self.findLeakedI18nKeys(in: texts)
+        XCTAssertTrue(
+            leaked.isEmpty,
+            "Leaked i18n keys on \(page): \(leaked.joined(separator: ", "))",
+            file: file,
+            line: line
+        )
+    }
+
+    @discardableResult
+    func selectTabMatchingPrefix(
+        _ prefix: String,
+        timeout: TimeInterval = 10,
+        verifySelected: Bool = true,
+        maxSwitchLatency: TimeInterval = 2.5,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> XCUIElement {
+        let countedPrefix = "\(prefix) ("
+        let pred = NSPredicate(
+            format: "title == %@ OR label == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@",
+            prefix, prefix, countedPrefix, countedPrefix
+        )
+        let tabEl = app.tabs.matching(pred).firstMatch
+        let radioEl = app.radioButtons.matching(pred).firstMatch
+        var found = tabEl
+        wait("Missing tab starting with: \(prefix)", timeout: timeout, file: file, line: line) {
+            if self.dismissSystemLocalNetworkPromptIfPresent() { return false }
+            if tabEl.exists { found = tabEl; return true }
+            if radioEl.exists { found = radioEl; return true }
+            return false
+        }
+        let clickStartedAt = clickWhenStable(found, label: "Tab \(prefix)", reveal: true, timeout: timeout, file: file, line: line)
+        if verifySelected {
+            expectResponsive(
+                "Tab '\(prefix)' selection after click (value=\(String(describing: found.value)), selected=\(found.isSelected))",
+                maxLatency: maxSwitchLatency,
+                since: clickStartedAt,
+                file: file,
+                line: line
+            ) {
+                self.isControlSelected(found)
+            }
+        }
+        return found
+    }
+
+    @discardableResult
+    func resizeMainWindow(
+        toWidth targetWidth: CGFloat,
+        tolerance: CGFloat = 30,
+        maxAttempts: Int = 3
+    ) -> CGFloat {
+        app.activate()
+        let window = screenshotWindow
+        guard window.exists else { return 0 }
+        waitForElementFrameToSettle(window)
+        let initialFrame = window.frame
+        if abs(initialFrame.width - targetWidth) <= tolerance {
+            return initialFrame.width
+        }
+        if let targetPID = resolveLaunchedAppPID() {
+            let axApp = AXUIElementCreateApplication(targetPID)
+            var windowsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+               let axWindows = windowsRef as? [AXUIElement],
+               let axWin = axWindows.first {
+                var newSize = CGSize(width: targetWidth, height: initialFrame.height)
+                if let axSize = AXValueCreate(.cgSize, &newSize),
+                   AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, axSize) == .success {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+                    waitForElementFrameToSettle(window)
+                    let updatedWidth = window.frame.width
+                    if abs(updatedWidth - targetWidth) <= tolerance {
+                        return updatedWidth
+                    }
+                }
+            }
+        }
+        let edgeOffsets: [CGFloat] = [1, 0, -1]
+        for attempt in 0..<maxAttempts {
+            let frame = window.frame
+            if abs(frame.width - targetWidth) <= tolerance {
+                return frame.width
+            }
+            let deltaX = targetWidth - frame.width
+            let edgeOffset = edgeOffsets[attempt % edgeOffsets.count]
+            let startX = frame.width + edgeOffset
+            let midY = max(80, frame.height * 0.5)
+            let start = window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: startX, dy: midY))
+            let end = window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: startX + deltaX, dy: midY))
+            start.hover()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            start.click(forDuration: 0.08, thenDragTo: end)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            waitForElementFrameToSettle(window)
+        }
+        return window.frame.width
+    }
+
+    private func resolveLaunchedAppPID() -> pid_t? {
+        let running = NSWorkspace.shared.runningApplications
+        if let targetURL = launchedAppURL?.resolvingSymlinksInPath().standardizedFileURL {
+            if let matched = running.first(where: {
+                $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL == targetURL
+            }) {
+                return matched.processIdentifier
+            }
+            if let bid = Bundle(url: targetURL)?.bundleIdentifier,
+               let matched = running.first(where: { $0.bundleIdentifier == bid }) {
+                return matched.processIdentifier
+            }
+        }
+        return running.first(where: {
+            $0.isActive && ($0.localizedName == "InferYard Studio" || ($0.bundleIdentifier?.contains("inferyard") ?? false))
+        })?.processIdentifier
     }
 }

@@ -86,7 +86,6 @@ func TestDownloadURLValidationAndProgressMerging(t *testing.T) {
 		t.Fatalf("unexpected engine slug: %q", got)
 	}
 
-	// Multi-phase progress monotonicity.
 	task := DownloadTask{Kind: "polystrata", State: "downloading", Stage: "preflight", Step: ptr(1), StepTotal: ptr(4)}
 	advanceDownloadProgress(&task, task)
 	first := *task.OverallPercent
@@ -102,7 +101,6 @@ func TestModelDownloadLifecycleRetryAndHFMirrorProbe(t *testing.T) {
 	ws := initTestWorkspace(t)
 	s := newTestService(t, ws)
 
-	// Stub HF mirror probe.
 	t.Cleanup(SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
 		return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: "ok", HTTPStatus: 200}
 	}))
@@ -111,7 +109,6 @@ func TestModelDownloadLifecycleRetryAndHFMirrorProbe(t *testing.T) {
 		t.Fatalf("unexpected HF mirror probe: %+v err=%+v", probe, apiErr)
 	}
 
-	// Stub AcquireModel: first fail, then succeed on RetryDownload.
 	attempts := 0
 	t.Cleanup(SetTestAcquireModel(func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
 		attempts++
@@ -153,7 +150,6 @@ func TestAssetDeleteSafetyAndPolystrataGuards(t *testing.T) {
 	ws := initTestWorkspace(t)
 	modelsDir := filepath.Join(ws, "models")
 
-	// Symlink inside tree must fail safety verification.
 	unsafeDir := filepath.Join(modelsDir, "unsafe-dir")
 	mustWriteFile(t, filepath.Join(unsafeDir, "model.gguf"), []byte("x"), 0o600)
 	outside := filepath.Join(t.TempDir(), "secret.txt")
@@ -163,14 +159,12 @@ func TestAssetDeleteSafetyAndPolystrataGuards(t *testing.T) {
 		t.Fatal("expected symlink in asset tree rejected")
 	}
 
-	// Sealed evidence marker inside dir must fail safety verification.
 	sealedDir := filepath.Join(modelsDir, "sealed-dir")
 	mustWriteFile(t, filepath.Join(sealedDir, "manifest.json"), []byte(`{}`), 0o600)
 	if err := verifyAssetTreeSafe(sealedDir, true); err == nil {
 		t.Fatal("expected sealed evidence marker rejected")
 	}
 
-	// Split GGUF shard expansion.
 	shardDir := filepath.Join(modelsDir, "split")
 	p1 := filepath.Join(shardDir, "m-00001-of-00002.gguf")
 	p2 := filepath.Join(shardDir, "m-00002-of-00002.gguf")
@@ -181,10 +175,7 @@ func TestAssetDeleteSafetyAndPolystrataGuards(t *testing.T) {
 		t.Fatalf("expected 2 shards, got ok=%v len=%d", ok, len(shards))
 	}
 
-	// Managed model inspect & delete removes file cleanly.
 	s := newTestService(t, ws)
-	// Wait for the initial background refresh spawned by New() to settle before
-	// seeding the synthetic asset scan so it cannot overwrite s.assets.Parsed.
 	pollUntilCond(t, 5*time.Second, func() bool { return !s.Assets().AssetsRefreshing })
 	ggufDir := filepath.Join(modelsDir, "clean-model")
 	ggufPath := filepath.Join(ggufDir, "tiny.gguf")
@@ -211,7 +202,6 @@ func TestAssetDeleteSafetyAndPolystrataGuards(t *testing.T) {
 		t.Fatalf("expected deleted model gone, stat err=%v", err)
 	}
 
-	// PolyStrata/Strata prebuilt asset matching.
 	if _, ok := defaultPolystrataPrebuilt("darwin/arm64"); !ok {
 		t.Fatal("expected darwin/arm64 polystrata prebuilt")
 	}
@@ -236,10 +226,8 @@ func TestStrataSetupRetryReusesOutDirWithoutSuffixAccumulation(t *testing.T) {
 		calls = append(calls, opts)
 		switch len(calls) {
 		case 1:
-			// Simulate feed anti-replay failure during runtime stage (no leftover empty dir).
 			return nil, provisioning.NewPrepError("strata_feed_replayed", 2, provisioning.FailureDetails("downloading_runtime", "strata_feed_replayed"))
 		case 2:
-			// Simulate runtime staged & receipt written, then engine component failure.
 			mustWriteFile(t, filepath.Join(opts.OutDir, "terminal", "0.1.74", "serve", "server.py"), []byte("# serve"), 0o644)
 			receipt := `{"definition":"strata-runtime.v1","source":"` + req.TerminalURL + `","archive_sha256":"` + req.TerminalSHA256 + `","feed":"` + req.FeedURL + `","release_version":"v0.2.26","terminal_version":"0.1.74"}`
 			mustWriteFile(t, filepath.Join(opts.OutDir, ".inferyard-runtime.json"), []byte(receipt), 0o600)
@@ -273,7 +261,6 @@ func TestStrataSetupRetryReusesOutDirWithoutSuffixAccumulation(t *testing.T) {
 		t.Fatalf("unexpected first failure: %+v err=%+v", f1, f1.Error)
 	}
 
-	// Retry 1: directory was cleaned up -> must reuse strata-v0.2.26 (no -2).
 	t2, apiErr := s.RetryDownload(t1.TaskId)
 	if apiErr != nil {
 		t.Fatalf("RetryDownload #1: %+v", apiErr)
@@ -283,7 +270,6 @@ func TestStrataSetupRetryReusesOutDirWithoutSuffixAccumulation(t *testing.T) {
 		t.Fatalf("expected retry #1 to reuse %s (%s), got %s (%s)", f1.OutName, f1.OutDir, f2.OutName, f2.OutDir)
 	}
 
-	// Retry 2: runtime receipt + terminal staged from attempt #2 -> must still reuse strata-v0.2.26 with Resume=true (no -2/-3).
 	t3, apiErr := s.RetryDownload(t2.TaskId)
 	if apiErr != nil {
 		t.Fatalf("RetryDownload #2: %+v", apiErr)

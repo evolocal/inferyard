@@ -48,7 +48,6 @@ func TestNormalizationCredentialsAndWindowsACLs(t *testing.T) {
 		t.Fatalf("WindowsACLCommand: %v %v", argv, err)
 	}
 
-	// Issue real credentials via remote.Hub to test SavePairing, SPKI pinning, duplicate refusal & Windows ACL rollback.
 	hub := startTestHub(t)
 	sess, err := hub.StartPairingSession(context.Background(), remote.PairingSessionOptions{TTL: 30 * time.Second})
 	if err != nil {
@@ -72,14 +71,12 @@ func TestNormalizationCredentialsAndWindowsACLs(t *testing.T) {
 	if err != nil || creds.Config.NodeID != res.NodeID {
 		t.Fatalf("LoadCredentials: creds=%+v err=%v", creds, err)
 	}
-	// Tampering ca_sha256 pin must fail LoadCredentials.
 	badCfg := creds.Config
 	badCfg.CASha256 = strings.Repeat("00", 32)
 	_ = writeAtomicPrivateJSON(filepath.Join(stateDir, configFileName), badCfg)
 	if _, err := LoadCredentials(stateDir); err == nil {
 		t.Fatalf("expected SPKI pin mismatch error on LoadCredentials")
 	}
-	// Restore and verify SavePairing rejects duplicate credentials & rolls back on Windows ACL error.
 	_ = writeAtomicPrivateJSON(filepath.Join(stateDir, configFileName), creds.Config)
 	caPEM, _ := os.ReadFile(filepath.Join(stateDir, caCertFileName))
 	certPEM, _ := os.ReadFile(filepath.Join(stateDir, clientCertFileName))
@@ -135,7 +132,6 @@ func TestLANDiscoveryHTTPPairInfoAndJoinReject(t *testing.T) {
 	var udpPort int
 	_, _ = fmt.Sscanf(portStr, "%d", &udpPort)
 
-	// 1. UDP LAN discovery verifies HMAC offer and returns hub address + CA SHA-256.
 	disc, err := DiscoverHubLAN(context.Background(), sess.Code, DiscoverOptions{Port: udpPort, Timeout: 2 * time.Second, Targets: []string{udpAddr}})
 	if err != nil || disc.CASha256 != hub.CASha256() || len(disc.HubAddrs) == 0 {
 		t.Fatalf("DiscoverHubLAN: %+v err=%v", disc, err)
@@ -144,13 +140,11 @@ func TestLANDiscoveryHTTPPairInfoAndJoinReject(t *testing.T) {
 		t.Fatalf("expected wrong code discovery timeout")
 	}
 
-	// 2. HTTP /pair-info fallback negotiates CA SHA-256 without explicit pin.
 	info, err := FetchPairInfo(context.Background(), []string{hub.Addr()}, sess.Code, 2*time.Second)
 	if err != nil || info.CASha256 != hub.CASha256() {
 		t.Fatalf("FetchPairInfo: %+v err=%v", info, err)
 	}
 
-	// 3. Join with reject decision returns PairingError{Reason:"pair_rejected"} and writes no creds.
 	joinDone := make(chan struct{})
 	defer close(joinDone)
 	go func() {
@@ -205,7 +199,6 @@ func TestAutostartRenderInstallAndUninstall(t *testing.T) {
 	var ran [][]string
 	runner := func(_ context.Context, argv []string) ([]byte, error) { ran = append(ran, argv); return nil, nil }
 	uid := 501
-	// Darwin install + marker + uninstall
 	laDir := filepath.Join(t.TempDir(), "LaunchAgents")
 	dm := &AutostartManager{StateDir: stateDir, GOOS: "darwin", UID: &uid, Runner: runner, Directories: map[string]string{"launch_agents": laDir}}
 	dRes, err := dm.Install(context.Background(), AutostartInstallOptions{Activate: true, Command: cmd})
@@ -222,7 +215,6 @@ func TestAutostartRenderInstallAndUninstall(t *testing.T) {
 		t.Fatalf("darwin Uninstall failed: err=%v", err)
 	}
 
-	// Linux systemd + fallback install (ResolveStateDir uses host filepath.Abs, which yields drive-prefixed paths on Windows).
 	if runtime.GOOS != "windows" {
 		sdDir := filepath.Join(t.TempDir(), "systemd")
 		hasSD := true
@@ -238,7 +230,6 @@ func TestAutostartRenderInstallAndUninstall(t *testing.T) {
 		}
 	}
 
-	// Windows registry + spawner
 	wm := &AutostartManager{
 		StateDir: stateDir, GOOS: "windows", Runner: runner,
 		Spawner: func(_ string, _ []string) (int, error) { return 4242, nil },
@@ -253,7 +244,6 @@ func TestAutostartRenderInstallAndUninstall(t *testing.T) {
 }
 
 func TestNodeCLIUpgradeVerificationGuardsAndHandoff(t *testing.T) {
-	// URL trust & SHA256SUMS parsing
 	if validateTrustedUpgradeURL("https://updates.evolocal.ai/releases/v1.0.0/SHA256SUMS") != nil {
 		t.Fatalf("expected trusted primary URL to pass")
 	}
@@ -273,7 +263,6 @@ func TestNodeCLIUpgradeVerificationGuardsAndHandoff(t *testing.T) {
 		t.Fatalf("expected invalid UTF-8 error, got %+v", err)
 	}
 
-	// Symlink refusal in stageUpgradeBinary
 	if runtime.GOOS != "windows" {
 		symState := t.TempDir()
 		_ = os.Symlink(t.TempDir(), filepath.Join(symState, "runtime"))
@@ -282,7 +271,6 @@ func TestNodeCLIUpgradeVerificationGuardsAndHandoff(t *testing.T) {
 		}
 	}
 
-	// End-to-end handleNodeCLIUpgrade: primary R2 fails -> GitHub fallback -> spawns self-exiting binary -> autostart handoff.
 	hub := startTestHub(t)
 	stateDir := t.TempDir()
 	pairTestNode(t, hub, stateDir)
@@ -333,23 +321,19 @@ func TestNodeCLIUpgradeVerificationGuardsAndHandoff(t *testing.T) {
 	}
 	defer agent.Close()
 
-	// Invalid semver rejected
 	if _, rpcErr := agent.handleNodeCLIUpgrade(context.Background(), json.RawMessage(`{"version":"not-semver"}`)); rpcErr == nil || rpcErr.Code != "invalid_params" {
 		t.Fatalf("expected invalid version error, got %+v", rpcErr)
 	}
-	// Active job blocks upgrade with run_active
 	agent.jobsPreparing = 1
 	if _, rpcErr := agent.handleNodeCLIUpgrade(context.Background(), json.RawMessage(`{"version":"2.0.0"}`)); rpcErr == nil || rpcErr.Code != "run_active" {
 		t.Fatalf("expected run_active guard, got %+v", rpcErr)
 	}
 	agent.jobsPreparing = 0
 
-	// Checksum mismatch fails cleanly and releases upgrading guard
 	if _, rpcErr := agent.handleNodeCLIUpgrade(context.Background(), json.RawMessage(`{"version":"2.0.0"}`)); rpcErr == nil || rpcErr.Code != "runtime_checksum_mismatch" {
 		t.Fatalf("expected runtime_checksum_mismatch, got %+v", rpcErr)
 	}
 
-	// Write a fake systemd_user autostart marker to verify finalizeUpgradeAutostartHandoff
 	_ = WriteAutostartMarker(stateDir, AutostartResult{Mode: "systemd_user", Path: "/etc/systemd/user/inferyard-agent.service"})
 
 	mu.Lock()
@@ -417,7 +401,6 @@ func TestAgentSelfUpgradePreservesPrimaryAndFallbackErrors(t *testing.T) {
 		t.Fatalf("expected both primary and fallback error causes in message, got %q", rpcErr.Message)
 	}
 
-	// Signed CDN redirect query parameters must be stripped from *url.Error before returning RPC messages.
 	agentSigned, err := NewAgent(AgentOptions{
 		StateDir: stateDir, CLIVersion: "1.0.0", UpgradeSkipHostRefresh: true,
 		UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {

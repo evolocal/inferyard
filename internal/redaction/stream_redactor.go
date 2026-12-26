@@ -7,15 +7,11 @@ import (
 	"sync/atomic"
 )
 
-// Redactor replaces known literal secrets with [REDACTED] and tracks whether any
-// replacement occurred. It is safe for concurrent use across goroutines.
 type Redactor struct {
 	secrets []string
 	changed atomic.Bool
 }
 
-// NewRedactor constructs a Redactor with deduplicated non-empty secrets sorted
-// longest-first by Unicode rune count.
 func NewRedactor(secrets ...string) *Redactor {
 	seen := make(map[string]struct{}, len(secrets))
 	unique := make([]string, 0, len(secrets))
@@ -32,7 +28,6 @@ func NewRedactor(secrets ...string) *Redactor {
 	return &Redactor{secrets: unique}
 }
 
-// Text replaces every configured secret in value with [REDACTED].
 func (r *Redactor) Text(value string) string {
 	if r == nil || len(r.secrets) == 0 || value == "" {
 		return value
@@ -46,11 +41,8 @@ func (r *Redactor) Text(value string) string {
 	return value
 }
 
-// HasSecrets reports whether this Redactor has any configured secrets.
 func (r *Redactor) HasSecrets() bool { return r != nil && len(r.secrets) > 0 }
 
-// Clean deep-walks strings, slices, and maps (including map keys), returning a copy
-// with configured secrets replaced by [REDACTED].
 func (r *Redactor) Clean(value any) any {
 	if !r.HasSecrets() {
 		return value
@@ -58,7 +50,6 @@ func (r *Redactor) Clean(value any) any {
 	return walkClean(value, r.Text)
 }
 
-// ContainsSecret reports whether cleaning value would modify any string or map key.
 func (r *Redactor) ContainsSecret(value any) bool {
 	if !r.HasSecrets() {
 		return false
@@ -74,10 +65,8 @@ func (r *Redactor) ContainsSecret(value any) bool {
 	return found
 }
 
-// Changed reports whether any redaction has occurred through this Redactor or its streams.
 func (r *Redactor) Changed() bool { return r != nil && r.changed.Load() }
 
-// Secrets returns a copy of the deduplicated secrets sorted longest-first.
 func (r *Redactor) Secrets() []string {
 	if r == nil {
 		return nil
@@ -85,7 +74,6 @@ func (r *Redactor) Secrets() []string {
 	return slices.Clone(r.secrets)
 }
 
-// Stream creates a stateful StreamRedactor sharing this Redactor's secrets and Changed flag.
 func (r *Redactor) Stream() *StreamRedactor {
 	s := &StreamRedactor{redactor: r}
 	if r != nil {
@@ -99,8 +87,6 @@ func (r *Redactor) Stream() *StreamRedactor {
 	return s
 }
 
-// StreamRedactor holds any trailing suffix that is a proper prefix of a configured
-// secret until a later chunk disambiguates it or final=true flushes the buffer.
 type StreamRedactor struct {
 	redactor   *Redactor
 	pending    string
@@ -109,7 +95,6 @@ type StreamRedactor struct {
 	startBytes [256]bool
 }
 
-// Feed processes the next streamed chunk, buffering partial secret prefixes unless final.
 func (s *StreamRedactor) Feed(chunk string, final bool) string {
 	if s == nil || !s.redactor.HasSecrets() {
 		return chunk
@@ -126,11 +111,18 @@ func (s *StreamRedactor) Feed(chunk string, final bool) string {
 			pos++
 			continue
 		}
+		if !final && len(text)-pos < s.maxByteLen && s.isSecretPrefix(text[pos:]) {
+			s.pending = text[pos:]
+			if emitFrom == 0 {
+				return text[:pos]
+			}
+			out.WriteString(text[emitFrom:pos])
+			return out.String()
+		}
 		matched := 0
 		for _, sec := range s.redactor.secrets {
-			if strings.HasPrefix(text[pos:], sec) {
+			if len(sec) > matched && strings.HasPrefix(text[pos:], sec) {
 				matched = len(sec)
-				break
 			}
 		}
 		if matched > 0 {
@@ -142,14 +134,6 @@ func (s *StreamRedactor) Feed(chunk string, final bool) string {
 			emitFrom = pos
 			continue
 		}
-		if !final && len(text)-pos < s.maxByteLen && s.isSecretPrefix(text[pos:]) {
-			s.pending = text[pos:]
-			if emitFrom == 0 {
-				return text[:pos]
-			}
-			out.WriteString(text[emitFrom:pos])
-			return out.String()
-		}
 		pos++
 	}
 	if emitFrom == 0 {
@@ -159,7 +143,6 @@ func (s *StreamRedactor) Feed(chunk string, final bool) string {
 	return out.String()
 }
 
-// Changed reports whether this StreamRedactor has replaced any secret.
 func (s *StreamRedactor) Changed() bool { return s != nil && s.changed.Load() }
 
 func (s *StreamRedactor) isSecretPrefix(suffix string) bool {

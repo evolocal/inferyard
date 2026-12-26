@@ -27,12 +27,10 @@ const (
 
 var mcpStartedMarkerRaw = []byte(StartedMarker)
 
-// ToolError is a stable, credential-free error returned as an MCP tool error result.
 type ToolError struct{ Message string }
 
 func (e *ToolError) Error() string { return e.Message }
 
-// SpawnedProcess represents a detached matrix child process tracked for reaping and start confirmation.
 type SpawnedProcess interface {
 	PID() int
 	Poll() (exited bool, exitCode int)
@@ -79,7 +77,6 @@ func spawnDetachedMatrix(argv []string, logFile *os.File, token string) (Spawned
 	return child, nil
 }
 
-// MCPTools implements the 4 CLI MCP tools: schema, matrix_validate, matrix_start, matrix_status.
 type MCPTools struct {
 	Version      string
 	StartTimeout time.Duration

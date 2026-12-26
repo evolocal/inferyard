@@ -13,7 +13,7 @@ import (
 	"inferyard/internal/proxy"
 )
 
-func i64p(v int64) *int64       { return &v }
+func i64p(v int64) *int64     { return &v }
 func f64p(v float64) *float64 { return &v }
 func strp(v string) *string   { return &v }
 
@@ -90,12 +90,12 @@ func validAgentBenchPlan() map[string]any {
 	return map[string]any{
 		"schema_version": SchemaVersion,
 		"run_id":         "agent-mx-01",
-		"node":            "mac-studio",
-		"suite":           agentbench.SuiteID,
-		"agent_id":        "dima",
-		"scenario_id":     agentbench.DefaultScenarioID,
-		"reasoning_mode":  "off",
-		"repeats":         1,
+		"node":           "mac-studio",
+		"suite":          agentbench.SuiteID,
+		"agent_id":       "dima",
+		"scenario_id":    agentbench.DefaultScenarioID,
+		"reasoning_mode": "off",
+		"repeats":        1,
 		"groups": []any{
 			map[string]any{
 				"id": "g1",
@@ -130,14 +130,12 @@ func TestAgentBenchPlanValidationAndExpansion(t *testing.T) {
 		}
 	}
 
-	// Reject unsupported context tier (e.g. legacy 65536).
 	badCtx := validAgentBenchPlan()
 	badCtx["groups"].([]any)[0].(map[string]any)["context_sizes"] = []any{65536}
 	if _, err := CheckPlan(badCtx); err == nil || !strings.Contains(err.Error(), "context_unsupported") {
 		t.Fatalf("expected context_unsupported for 65536, got %v", err)
 	}
 
-	// Reject agent-interaction as smoke suite.
 	badSmoke := validAgentBenchPlan()
 	badSmoke["smoke"] = map[string]any{"suite": agentbench.SuiteID, "min_pass_rate": 0.5}
 	if _, err := CheckPlan(badSmoke); err == nil || !strings.Contains(err.Error(), "smoke_agent_bench_unsupported") {
@@ -186,10 +184,10 @@ func TestRunMatrixAgentBenchSummarySchemaValid(t *testing.T) {
 	plan := map[string]any{
 		"schema_version": SchemaVersion,
 		"run_id":         "agent-mx-e2e",
-		"node":        "test-node",
-		"suite":       agentbench.SuiteID,
-		"agent_id":    "codex",
-		"scenario_id": agentbench.DefaultScenarioID,
+		"node":           "test-node",
+		"suite":          agentbench.SuiteID,
+		"agent_id":       "codex",
+		"scenario_id":    agentbench.DefaultScenarioID,
 		"groups": []any{
 			map[string]any{
 				"id":            "g1",
@@ -239,7 +237,6 @@ func TestRunMatrixAgentBenchSummarySchemaValid(t *testing.T) {
 	if len(rows) != 1 || rows[0]["agent_id"] != "codex" || rows[0]["context_tier"] != int64(204800) {
 		t.Fatalf("unexpected summary trial row: %+v", rows)
 	}
-	// Verify report artifacts exist.
 	repJSON := filepath.Join(outDir, "report", "agent-interaction", "g1--e0m0--c204800--default", "agent-interaction-result.json")
 	if _, err := os.Stat(repJSON); err != nil {
 		t.Fatalf("expected agent-interaction-result.json at %s: %v", repJSON, err)

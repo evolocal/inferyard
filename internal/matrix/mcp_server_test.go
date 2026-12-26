@@ -101,7 +101,6 @@ func TestMCPToolsSchemaValidateStartAndStatus(t *testing.T) {
 	_ = heldLock.Release()
 	heldLock = nil
 
-	// Early exit surfaces limitation, unconfirmed start times out.
 	srv.Tools.Spawn = func(_ []string, logFile *os.File, _ string) (SpawnedProcess, error) {
 		_, _ = logFile.WriteString(`{"command":"matrix run","status":"blocked","limitations":["output_not_empty"]}` + "\n")
 		return &fakeSpawnedChild{pid: 55, exited: true, exitCode: 2}, nil
@@ -115,7 +114,6 @@ func TestMCPToolsSchemaValidateStartAndStatus(t *testing.T) {
 		t.Fatalf("expected matrix_start_unconfirmed, got %+v", unconf)
 	}
 
-	// Status reads progress from SQLite matrix.db, scopes attempts, and scans logs > 256 KiB.
 	outStatus := filepath.Join(tmp, "status-dir")
 	if stNil := asMap(callMCPTool(t, srv, "matrix_status", map[string]any{"out": outStatus})["structuredContent"]); stNil["outcome"] != nil {
 		t.Fatalf("expected nil outcome for absent dir, got %+v", stNil)

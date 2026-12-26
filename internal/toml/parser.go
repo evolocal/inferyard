@@ -23,7 +23,7 @@ const (
 
 type astTable struct {
 	kind      tableKind
-	definedIn *astTable // owning table context when kind == tableDotted
+	definedIn *astTable
 	entries   map[string]astValue
 	order     []string
 }
@@ -33,7 +33,6 @@ type astArray struct {
 	items           []astValue
 }
 
-// astValue holds one of: string, int64, float64, bool, time.Time, *astTable, *astArray.
 type astValue any
 
 func newTable(kind tableKind, definedIn *astTable) *astTable {
@@ -142,7 +141,7 @@ func (p *parser) consumeNewline() error {
 }
 
 func (p *parser) skipComment() error {
-	p.pos++ // skip '#'
+	p.pos++
 	for p.pos < len(p.src) {
 		ch := p.src[p.pos]
 		if ch == '\n' {
@@ -211,7 +210,7 @@ func isBareKeyByte(b byte) bool {
 
 func (p *parser) parseTableHeader(root *astTable) (*astTable, error) {
 	isArray := false
-	p.pos++ // skip '['
+	p.pos++
 	if !p.eof() && p.src[p.pos] == '[' {
 		isArray = true
 		p.pos++
@@ -452,7 +451,7 @@ func (p *parser) parseValue() (astValue, error) {
 }
 
 func (p *parser) parseBasicString() (string, error) {
-	p.pos++ // skip opening '"'
+	p.pos++
 	var b strings.Builder
 	for !p.eof() {
 		ch := p.src[p.pos]
@@ -478,7 +477,7 @@ func (p *parser) parseBasicString() (string, error) {
 }
 
 func (p *parser) parseEscape() (rune, error) {
-	p.pos++ // skip '\'
+	p.pos++
 	if p.eof() {
 		return 0, p.errf("unterminated escape sequence")
 	}
@@ -527,7 +526,7 @@ func (p *parser) parseUnicodeEscape(digits int) (rune, error) {
 }
 
 func (p *parser) parseMultilineBasicString() (string, error) {
-	p.pos += 3 // skip opening '"""'
+	p.pos += 3
 	if !p.eof() && (p.src[p.pos] == '\n' || (p.src[p.pos] == '\r' && p.pos+1 < len(p.src) && p.src[p.pos+1] == '\n')) {
 		_ = p.consumeNewline()
 	}
@@ -605,7 +604,7 @@ func (p *parser) isLineEndingBackslash() bool {
 }
 
 func (p *parser) skipLineEndingBackslash() error {
-	p.pos++ // skip '\'
+	p.pos++
 	for !p.eof() {
 		ch := p.src[p.pos]
 		if ch == ' ' || ch == '\t' {
@@ -622,7 +621,7 @@ func (p *parser) skipLineEndingBackslash() error {
 }
 
 func (p *parser) parseLiteralString() (string, error) {
-	p.pos++ // skip opening '\''
+	p.pos++
 	start := p.pos
 	for !p.eof() {
 		ch := p.src[p.pos]
@@ -640,7 +639,7 @@ func (p *parser) parseLiteralString() (string, error) {
 }
 
 func (p *parser) parseMultilineLiteralString() (string, error) {
-	p.pos += 3 // skip opening "'''"
+	p.pos += 3
 	if !p.eof() && (p.src[p.pos] == '\n' || (p.src[p.pos] == '\r' && p.pos+1 < len(p.src) && p.src[p.pos+1] == '\n')) {
 		_ = p.consumeNewline()
 	}
@@ -699,7 +698,7 @@ func (p *parser) parseArray() (*astArray, error) {
 	}
 	defer func() { p.depth-- }()
 
-	p.pos++ // skip '['
+	p.pos++
 	arr := &astArray{}
 	for {
 		if err := p.skipWSNewlinesComments(); err != nil {
@@ -742,7 +741,7 @@ func (p *parser) parseInlineTable() (*astTable, error) {
 	}
 	defer func() { p.depth-- }()
 
-	p.pos++ // skip '{'
+	p.pos++
 	tbl := newTable(tableInline, nil)
 	p.skipWS()
 	if !p.eof() && p.src[p.pos] == '}' {
@@ -805,10 +804,9 @@ func (p *parser) parseScalar() (astValue, error) {
 	}
 	tok := p.src[start:p.pos]
 
-	// Handle TOML space-separated date-time (e.g. 2020-01-01 12:34:56Z).
 	if len(tok) == 10 && looksLikeDate(tok) && p.pos+4 < len(p.src) && p.src[p.pos] == ' ' &&
 		isDigit(p.src[p.pos+1]) && isDigit(p.src[p.pos+2]) && p.src[p.pos+3] == ':' {
-		p.pos++ // include single space
+		p.pos++
 		for p.pos < len(p.src) && !isScalarDelim(p.src[p.pos]) {
 			p.pos++
 		}
@@ -1061,7 +1059,6 @@ func (p *parser) parseFloat(tok string) (float64, error) {
 		return 0, p.errf("invalid float")
 	}
 
-	// Split exponent part if present.
 	expIdx := strings.IndexAny(rest, "eE")
 	mantissa := rest
 	expPart := ""

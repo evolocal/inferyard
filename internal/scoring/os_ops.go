@@ -7,7 +7,6 @@ import (
 	"inferyard/internal/osenv"
 )
 
-// IsOSOpsCategory reports whether category belongs to the simulated OS operations benchmark family.
 func IsOSOpsCategory(cat string) bool {
 	return cat == "os_windows" || cat == "os_linux" || cat == "os_macos"
 }

@@ -19,8 +19,6 @@ const (
 	modelsTabDownloadable
 )
 
-// --- Overview Page & Hardware Strip ---
-
 func (s *viewState) overviewView() {
 	t, isRemote, node, nodeID := design.TokensOf(), s.remoteView(), s.activeNode(), s.activeNodeID()
 	active, preparing := s.effectiveManagedServices(), s.pendingStandalonePreparations()
@@ -339,8 +337,6 @@ func (s *viewState) libraryRemoteOfflineStrip(node core.NodeSnapshot) {
 	})
 }
 
-// --- Models Page & Tabs ---
-
 func (s *viewState) modelsPageView() {
 	t, isRemote, node, nodeID, reg := design.TokensOf(), s.remoteView(), s.activeNode(), s.activeNodeID(), s.activeRegistry()
 	emitIf(isRemote && s.nodes.remoteModelSource == "", func() { s.nodes.remoteModelSource = s.effectiveDownloadSource() })
@@ -553,8 +549,6 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 		}, style.MinHeight(220), siblingPositionTransition())
 	})
 }
-
-// --- Engines Page & Tabs ---
 
 type enginesTabState struct {
 	isRemote       bool

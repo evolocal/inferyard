@@ -15,7 +15,6 @@ import (
 
 const hostlockHelperEnv = "INFERYARD_HOSTLOCK_TEST_HELPER"
 
-// TestHostLockSubprocessHelper is re-exec'd by cross-process Go<->Go lock tests.
 func TestHostLockSubprocessHelper(t *testing.T) {
 	mode := os.Getenv(hostlockHelperEnv)
 	if mode == "" {
@@ -48,6 +47,22 @@ func TestHostLockSubprocessHelper(t *testing.T) {
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 		_ = lk.Release()
 		os.Exit(0)
+	case "probe_loop":
+		stop := make(chan struct{})
+		go func() {
+			_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+			close(stop)
+		}()
+		fmt.Println("PROBING")
+		for {
+			select {
+			case <-stop:
+				os.Exit(0)
+			default:
+				_, _ = ProbeLock(lockPath)
+				_ = CheckAdmission(lockPath, statePath)
+			}
+		}
 	case "mark_dirty":
 		lk, err := Acquire(lockPath, statePath)
 		if err != nil {
@@ -219,4 +234,94 @@ func TestInteropCrossProcessDirtyRecoveryAndSchemaValidation(t *testing.T) {
 	if err != nil || out != "OK" {
 		t.Fatalf("child verify_clean failed: out=%q err=%v stderr=%s", out, err, stderr)
 	}
+}
+
+func TestInteropCrossProcessProbeLoopDoesNotCauseFalseLockHeld(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, LockFileName)
+	statePath := filepath.Join(dir, StateFileName)
+
+	initLk, err := Acquire(lockPath, statePath)
+	if err != nil {
+		t.Fatalf("init Acquire: %v", err)
+	}
+	if err := initLk.Release(); err != nil {
+		t.Fatalf("init Release: %v", err)
+	}
+
+	const pollers = 3
+	type proc struct {
+		cmd   *exec.Cmd
+		stdin interface{ Close() error }
+	}
+	procs := make([]proc, 0, pollers)
+	t.Cleanup(func() {
+		for _, p := range procs {
+			_ = p.stdin.Close()
+			if p.cmd.Process != nil {
+				_ = p.cmd.Process.Kill()
+				_, _ = p.cmd.Process.Wait()
+			}
+		}
+	})
+
+	for range pollers {
+		cmd := helperCommand("probe_loop", lockPath, statePath)
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start probe_loop child: %v", err)
+		}
+		procs = append(procs, proc{cmd: cmd, stdin: stdin})
+		ready := make(chan string, 1)
+		go func() {
+			scanner := bufio.NewScanner(stdout)
+			if scanner.Scan() {
+				ready <- scanner.Text()
+			} else {
+				ready <- ""
+			}
+		}()
+		select {
+		case line := <-ready:
+			if line != "PROBING" {
+				t.Fatalf("probe_loop child failed: line=%q", line)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatal("timed out waiting for probe_loop child")
+		}
+	}
+
+	const attempts = 150
+	var falseLockHeld int
+	for range attempts {
+		lk, err := Acquire(lockPath, statePath)
+		if err != nil {
+			if IsCode(err, ErrCodeLockHeld) {
+				falseLockHeld++
+				continue
+			}
+			t.Fatalf("unexpected Acquire error under cross-process probes: %v", err)
+		}
+		if err := lk.Release(); err != nil {
+			t.Fatalf("Release: %v", err)
+		}
+	}
+	if falseLockHeld > 0 {
+		t.Fatalf("cross-process read-only probes caused %d/%d Acquire calls to fail with host_lock_held", falseLockHeld, attempts)
+	}
+
+	for _, p := range procs {
+		_ = p.stdin.Close()
+	}
+	for _, p := range procs {
+		_ = p.cmd.Wait()
+	}
+	procs = nil
 }

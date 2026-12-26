@@ -23,7 +23,6 @@ func prepErrDetail(t *testing.T, err error) string {
 func TestPreflightSplashModelRejectsMissingPLEAndAcceptsSplitShard(t *testing.T) {
 	tmp := t.TempDir()
 
-	// Single-file qwen4exp without embedded per_layer_token_embd.weight must be rejected clearly.
 	single := writeTestGGUFWithTensors(t, filepath.Join(tmp, "Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF-Q4_K_M.gguf"), []ggufKV{
 		{"general.name", "Qwen4-35B-A3B-Fable-5"},
 		{"general.architecture", "qwen4exp"},
@@ -38,7 +37,6 @@ func TestPreflightSplashModelRejectsMissingPLEAndAcceptsSplitShard(t *testing.T)
 		}
 	}
 
-	// Split 2-shard qwen4exp with the PLE tensor in shard 2 passes.
 	splitDir := filepath.Join(tmp, "split")
 	shard1 := writeTestGGUFWithTensors(t, filepath.Join(splitDir, "Qwen4-35B-A3B-00001-of-00002.gguf"), []ggufKV{
 		{"general.name", "Qwen4-35B-A3B"},
@@ -69,7 +67,6 @@ func TestPreflightSplashModelRequiresCachedDefaultDraft(t *testing.T) {
 		{"qwen4exp.context_length", uint32(131072)},
 	}, []string{"token_embd.weight", "per_layer_token_embd.weight"})
 
-	// Missing local snapshot -> clear actionable error with repo and reason.
 	splashDefaultDraftAvailable = func(map[string]string) bool { return false }
 	err := preflightSplashModel(context.Background(), model, nil, nil)
 	assertPrepReason(t, err, "splash_draft_snapshot_missing")
@@ -80,16 +77,13 @@ func TestPreflightSplashModelRequiresCachedDefaultDraft(t *testing.T) {
 		}
 	}
 
-	// Explicit --draft-model bypasses the local default snapshot requirement.
 	if err := preflightSplashModel(context.Background(), model, []string{"--draft-model=/models/draft.gguf"}, nil); err != nil {
 		t.Fatalf("explicit --draft-model should pass: %v", err)
 	}
-	// Cached default snapshot passes.
 	splashDefaultDraftAvailable = func(map[string]string) bool { return true }
 	if err := preflightSplashModel(context.Background(), model, nil, nil); err != nil {
 		t.Fatalf("cached default draft should pass: %v", err)
 	}
-	// Online Hub env still requires the cached draft: Splash local model-dir preparation asks no Hub.
 	splashDefaultDraftAvailable = func(map[string]string) bool { return false }
 	err = preflightSplashModel(context.Background(), model, nil, map[string]string{"HF_HUB_OFFLINE": "0"})
 	assertPrepReason(t, err, "splash_draft_snapshot_missing")

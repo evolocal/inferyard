@@ -76,24 +76,20 @@ func TestSetExternalTuneStrategiesValidationAndBuiltinProtection(t *testing.T) {
 		nil,
 		&stubExternalTuneStrategy{sourceID: "   ", engines: []string{"acme-rt"}},
 		&stubExternalTuneStrategy{sourceID: "no_engines", engines: nil},
-		// Built-in engines and aliases must all be rejected; valid sibling "omlx" should still register.
 		&stubExternalTuneStrategy{
 			sourceID: "mixed_ext",
 			engines:  []string{"llama-cpp", "llama.cpp", "mlx", "vllm-metal", "splash", "bad/id", "ext:colon", "-dash", "omlx"},
 		},
-		// Valid custom external engine.
 		&stubExternalTuneStrategy{
 			sourceID: "acme_auto",
 			engines:  []string{"acme-runtime"},
 		},
-		// Duplicate external engine must be rejected without replacing first registration.
 		&stubExternalTuneStrategy{
 			sourceID: "acme_dup",
 			engines:  []string{"acme-runtime"},
 		},
 	})
 
-	// Expect: nil + empty SourceID + empty Engines + 5 built-ins + 3 invalid IDs + 1 duplicate = 12 errors.
 	if len(errs) != 12 {
 		t.Fatalf("expected 12 errors, got %d: %v", len(errs), errs)
 	}
@@ -103,19 +99,16 @@ func TestSetExternalTuneStrategiesValidationAndBuiltinProtection(t *testing.T) {
 		t.Fatalf("ExternalTuneStrategyFamilies() = %v, want %v", got, wantFamilies)
 	}
 
-	// Confirm built-in llama-cpp strategy was NOT overwritten.
 	_, strat, ok := lookupCLITuneStrategy("llama-cpp")
 	if !ok || strat.SourceID() != llamaAutoTuneSourceID {
 		t.Fatalf("built-in llama-cpp strategy corrupted: ok=%v source=%q", ok, strat.SourceID())
 	}
 
-	// Confirm duplicate did not overwrite acme_auto.
 	_, acmeStrat, ok := lookupCLITuneStrategy("acme-runtime")
 	if !ok || acmeStrat.SourceID() != "acme_auto" {
 		t.Fatalf("acme-runtime strategy = ok:%v source:%q, want acme_auto", ok, acmeStrat.SourceID())
 	}
 
-	// Clearing restores unsupported state.
 	if clearErrs := SetExternalTuneStrategies(nil); len(clearErrs) != 0 {
 		t.Fatalf("SetExternalTuneStrategies(nil) returned errors: %v", clearErrs)
 	}
@@ -164,7 +157,6 @@ func TestExternalTuneStrategyPlanSanitizeAndRun(t *testing.T) {
 		t.Fatalf("SetExternalTuneStrategies: %v", errs)
 	}
 
-	// 1. PlanCLITune populates Try from ExternalTuneArms when strategy leaves Plan.Try empty.
 	plan, err := PlanCLITune(context.Background(), CLITuneRequest{
 		Family:      "acme-engine",
 		ServedModel: "demo-7b",
@@ -180,7 +172,6 @@ func TestExternalTuneStrategyPlanSanitizeAndRun(t *testing.T) {
 		t.Fatalf("plan.Try names = %v, want [batch_512 kv_fp8]", got)
 	}
 
-	// 2. SanitizeCLITuneOverlay routes through external strategy.
 	clean, err := SanitizeCLITuneOverlay("acme-engine", AutoTuneOverlay{
 		Source: "acme_tuner_v1",
 		Args:   map[string]any{"--batch": 512},
@@ -197,7 +188,6 @@ func TestExternalTuneStrategyPlanSanitizeAndRun(t *testing.T) {
 		t.Fatal("expected forbidden flag error from external SanitizeOverlay")
 	}
 
-	// 3. RunCLITune executes end-to-end with external strategy and custom ProbeFn.
 	res, err := RunCLITune(context.Background(), CLITuneRequest{
 		Family:      "acme-engine",
 		ServedModel: "demo-7b",
@@ -277,7 +267,6 @@ func TestAdaptiveExternalTuneStrategyRunCLITune(t *testing.T) {
 		t.Fatalf("expected winning arg --threads=8, got %v", res.Overlay.Args)
 	}
 
-	// Verify observations fed into SuggestNextArm across 3 calls (before iter_1, after iter_1 failure, after iter_2 success).
 	if len(adaptive.history) != 3 {
 		t.Fatalf("SuggestNextArm calls = %d, want 3", len(adaptive.history))
 	}

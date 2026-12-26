@@ -17,8 +17,6 @@ var (
 	procSHGetFolderPath = shell32DLL.NewProc("SHGetFolderPathW")
 )
 
-// ResolveDefaultDir returns the system-wide Windows common application data directory
-// via SHGetFolderPathW(CSIDL_COMMON_APPDATA), independent of %ProgramData%.
 func ResolveDefaultDir() (string, error) {
 	var buf [windows.MAX_PATH]uint16
 	r, _, _ := procSHGetFolderPath.Call(0, uintptr(csidlCommonAppData), 0, 0, uintptr(unsafe.Pointer(&buf[0])))

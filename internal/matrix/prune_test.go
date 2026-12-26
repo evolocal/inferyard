@@ -55,13 +55,15 @@ func TestMatrixRunPruneRawAndIdempotentRerun(t *testing.T) {
 		}
 	}
 
-	// Idempotent re-entry on pruned complete run reuses summary/report without recreating matrix.db or calling exporter.
 	exportCalled := false
 	reCode, reEnv, reErr := ExecuteMatrixRun(context.Background(), ExecuteOptions{
 		PlanPath: planPath, OutDir: outDir, PruneRaw: true,
 		Deps: &MatrixDeps{
-			RunTrial:       execFn,
-			ExportReport:   func(context.Context, []string, string) (string, error) { exportCalled = true; return "", os.ErrNotExist },
+			RunTrial: execFn,
+			ExportReport: func(context.Context, []string, string) (string, error) {
+				exportCalled = true
+				return "", os.ErrNotExist
+			},
 			Probes:         okProbes(32),
 			SettleDuration: zeroDurationPtr(),
 		},
@@ -75,7 +77,6 @@ func TestPruneRawSkipsPartialBlockedAndSymlinkAndWorkerPassthrough(t *testing.T)
 	tmp := t.TempDir()
 	planPath := writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), sampleMatrixPlan(nil))
 
-	// Blocked run skips prune.
 	code, env, err := ExecuteMatrixRun(context.Background(), ExecuteOptions{
 		PlanPath: planPath, OutDir: filepath.Join(tmp, "out-blocked"), PruneRaw: true,
 		Deps: &MatrixDeps{
@@ -87,7 +88,6 @@ func TestPruneRawSkipsPartialBlockedAndSymlinkAndWorkerPassthrough(t *testing.T)
 		t.Fatalf("blocked prune unexpected: code=%d err=%v details=%+v", code, err, env.Details)
 	}
 
-	// Symlink refused without touching victim.
 	if runtime.GOOS != "windows" {
 		outSym := t.TempDir()
 		victim := filepath.Join(t.TempDir(), "victim")
@@ -103,7 +103,6 @@ func TestPruneRawSkipsPartialBlockedAndSymlinkAndWorkerPassthrough(t *testing.T)
 		}
 	}
 
-	// Worker rejects --prune-raw=false and MCP passes --prune-raw.
 	var stdout, stderr bytes.Buffer
 	if code := RunMatrixWorker(context.Background(), []string{"--plan", planPath, "--out", filepath.Join(tmp, "w"), "--prune-raw=false"}, DefaultVersion, &stdout, &stderr); code != ExitBlocked {
 		t.Fatalf("expected ExitBlocked for --prune-raw=false, got %d", code)

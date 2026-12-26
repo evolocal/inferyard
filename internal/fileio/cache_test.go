@@ -35,7 +35,6 @@ func TestCopyHashFileSmallLimitAndCancel(t *testing.T) {
 		t.Fatalf("full hash mismatch: n=%d got=%x want=%x", n, h.Sum(nil), wantFull)
 	}
 
-	// Prefix limit hashing.
 	if _, err := f.Seek(0, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +49,6 @@ func TestCopyHashFileSmallLimitAndCancel(t *testing.T) {
 		t.Fatalf("prefix hash mismatch: n=%d got=%x want=%x", pn, hPrefix.Sum(nil), wantPrefix)
 	}
 
-	// Exercise F_NOCACHE / FADV_DONTNEED path with > 16 MiB hint on the same fd.
 	if _, err := f.Seek(0, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +58,6 @@ func TestCopyHashFileSmallLimitAndCancel(t *testing.T) {
 		t.Fatalf("large-hint CopyHashFile failed: n=%d err=%v", hn, err)
 	}
 
-	// Pooled buffer sizes.
 	smallBuf, relSmall := AcquireHashBuffer(1024)
 	if len(smallBuf) != SmallHashBufSize {
 		t.Fatalf("small buf len = %d, want %d", len(smallBuf), SmallHashBufSize)
@@ -73,7 +70,6 @@ func TestCopyHashFileSmallLimitAndCancel(t *testing.T) {
 	}
 	relLarge()
 
-	// Context cancellation.
 	if _, err := f.Seek(0, 0); err != nil {
 		t.Fatal(err)
 	}

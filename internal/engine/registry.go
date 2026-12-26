@@ -1,6 +1,5 @@
 package engine
 
-// AutoTuneSpecOf returns the AutoTuneSpec for idOrAlias if the driver provides one.
 func AutoTuneSpecOf(idOrAlias string) (AutoTuneSpec, bool) {
 	d, ok := Lookup(idOrAlias)
 	if !ok {

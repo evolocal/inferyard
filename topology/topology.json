@@ -1,0 +1,591 @@
+{
+  "schema_version": 1,
+  "system": "evolocal-lab",
+  "repository": "evolocal/inferyard",
+  "nodes": [
+    {
+      "id": "inferyard-cli",
+      "kind": "cli",
+      "runtime": "go-1.27.4-binary",
+      "exposure": "loopback",
+      "endpoints": [],
+      "source_refs": [
+        "cmd/inferyard/main.go",
+        "cmd/inferyard/maintenance.go",
+        "cmd/inferyard/launch.go",
+        "cmd/inferyard/catalog_community.go"
+      ]
+    },
+    {
+      "id": "inferyard-studio",
+      "kind": "desktop_app",
+      "runtime": "go-mygo-desktop",
+      "exposure": "loopback",
+      "endpoints": [
+        "http://127.0.0.1:0/mcp"
+      ],
+      "source_refs": [
+        "studio/main.go",
+        "studio/internal/core/services.go",
+        "studio/internal/core/update.go",
+        "studio/internal/mcp/transport.go"
+      ]
+    },
+    {
+      "id": "inferyard-local-gateway",
+      "kind": "daemon",
+      "runtime": "go-http-gateway",
+      "exposure": "loopback",
+      "endpoints": [
+        "http://127.0.0.1:11435..11445/v1"
+      ],
+      "source_refs": [
+        "studio/internal/core/services.go",
+        "internal/clientconnect/gateway_probe.go",
+        "internal/clientconnect/config_writers.go"
+      ]
+    },
+    {
+      "id": "inferyardd-remote-daemon",
+      "kind": "daemon",
+      "runtime": "go-remote-node-daemon",
+      "exposure": "lan",
+      "endpoints": [
+        "udp://255.255.255.255:0",
+        "tcp://0.0.0.0:0",
+        "tsnet://inferyard-hub"
+      ],
+      "source_refs": [
+        "studio/cmd/inferyardd/main.go",
+        "studio/cmd/inferyardd/node.go",
+        "studio/internal/remote/control.go",
+        "studio/internal/remote/discovery.go",
+        "studio/internal/remote/tsnet.go"
+      ]
+    },
+    {
+      "id": "local-inference-engines",
+      "kind": "daemon",
+      "runtime": "managed-inference-servers",
+      "exposure": "loopback",
+      "endpoints": [
+        "http://127.0.0.1:0/v1"
+      ],
+      "source_refs": [
+        "internal/supervisor/probe.go",
+        "internal/provisioning/engine_catalog.go",
+        "engines/verified.json"
+      ]
+    },
+    {
+      "id": "tsnet-mesh-relay",
+      "kind": "external_service",
+      "runtime": "tailscale-tsnet-control-and-derp",
+      "exposure": "mesh_vpn",
+      "endpoints": [
+        "https://controlplane.tailscale.com"
+      ],
+      "source_refs": [
+        "studio/internal/remote/tsnet.go",
+        "tools/mint_tsnet_key.py"
+      ]
+    },
+    {
+      "id": "r2-updates-cdn",
+      "kind": "object_storage",
+      "runtime": "cloudflare-r2-cdn",
+      "exposure": "public",
+      "endpoints": [
+        "https://updates.evolocal.ai/latest.json",
+        "https://updates.evolocal.ai/catalog/v1/catalog.bundle.json",
+        "https://updates.evolocal.ai/catalog/v1/catalog-meta.json",
+        "https://updates.evolocal.ai/engines/verified.json",
+        "https://updates.evolocal.ai/releases",
+        "https://updates.evolocal.ai/install.sh",
+        "https://updates.evolocal.ai/install.ps1"
+      ],
+      "source_refs": [
+        "internal/catalog/bundle.go",
+        "cmd/inferyard/maintenance.go",
+        "internal/enginecatalog/catalog.go",
+        "internal/provisioning/engine_catalog.go",
+        "scripts/install.sh",
+        "scripts/install.ps1",
+        "tools/publish_r2_release.py",
+        "tools/sync_r2_engines.py"
+      ]
+    },
+    {
+      "id": "github-releases",
+      "kind": "external_service",
+      "runtime": "github-releases",
+      "exposure": "public",
+      "endpoints": [
+        "https://github.com/evolocal/inferyard/releases",
+        "https://api.github.com/repos/evolocal/inferyard/releases/latest"
+      ],
+      "source_refs": [
+        "cmd/inferyard/maintenance.go",
+        "studio/internal/core/update.go",
+        "scripts/install.sh",
+        "scripts/install.ps1",
+        ".github/workflows/release.yml"
+      ]
+    },
+    {
+      "id": "evolocal-community-website",
+      "kind": "web_server",
+      "runtime": "cloudflare-pages-or-nextjs",
+      "exposure": "public",
+      "endpoints": [
+        "https://evolocal.ai"
+      ],
+      "source_refs": [
+        "internal/community/supabase.go",
+        ".github/workflows/publish-catalog.yml"
+      ]
+    },
+    {
+      "id": "supabase-community-functions",
+      "kind": "edge_function",
+      "runtime": "supabase-edge-functions-and-postgrest",
+      "exposure": "public",
+      "endpoints": [
+        "/functions/v1/inferyard-submit",
+        "/functions/v1/inferyard-feedback",
+        "/functions/v1/public-benchmarks"
+      ],
+      "source_refs": [
+        "internal/community/supabase.go"
+      ]
+    },
+    {
+      "id": "github-actions-ci",
+      "kind": "ci_workflow",
+      "runtime": "github-actions",
+      "exposure": "ci_ephemeral",
+      "endpoints": [
+        "https://api.github.com/repos/evolocal/website/actions/workflows/deploy-static.yml/dispatches"
+      ],
+      "source_refs": [
+        ".github/workflows/studio-check.yml",
+        ".github/workflows/daily.yml",
+        ".github/workflows/engine-gate.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/publish-catalog.yml",
+        ".github/workflows/publish-install-scripts.yml",
+        ".github/workflows/sync-r2-engines.yml"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "cli-to-local-gateway",
+      "from": "inferyard-cli",
+      "to": "inferyard-local-gateway",
+      "protocol": "http",
+      "auth": "none",
+      "data_contract": "openai-compatible-v1-and-health",
+      "source_refs": [
+        "cmd/inferyard/launch_gateway.go",
+        "internal/clientconnect/gateway_probe.go"
+      ]
+    },
+    {
+      "id": "studio-to-local-gateway",
+      "from": "inferyard-studio",
+      "to": "inferyard-local-gateway",
+      "protocol": "http",
+      "auth": "none",
+      "data_contract": "openai-compatible-v1-routing",
+      "source_refs": [
+        "studio/internal/core/services.go"
+      ]
+    },
+    {
+      "id": "local-gateway-to-engines",
+      "from": "inferyard-local-gateway",
+      "to": "local-inference-engines",
+      "protocol": "http",
+      "auth": "none",
+      "data_contract": "openai-compatible-v1",
+      "source_refs": [
+        "studio/internal/core/services.go"
+      ]
+    },
+    {
+      "id": "cli-to-local-engines",
+      "from": "inferyard-cli",
+      "to": "local-inference-engines",
+      "protocol": "http",
+      "auth": "none",
+      "data_contract": "openai-compatible-v1",
+      "source_refs": [
+        "internal/supervisor/probe.go",
+        "cmd/inferyard/execution.go"
+      ]
+    },
+    {
+      "id": "studio-to-inferyardd-udp-discovery",
+      "from": "inferyard-studio",
+      "to": "inferyardd-remote-daemon",
+      "protocol": "udp_broadcast",
+      "auth": "tls_mutual_or_pairing",
+      "data_contract": "lan-pairing-discovery.v1",
+      "source_refs": [
+        "studio/internal/remote/discovery.go",
+        "studio/internal/remote/pairing.go"
+      ]
+    },
+    {
+      "id": "studio-to-inferyardd-rpc",
+      "from": "inferyard-studio",
+      "to": "inferyardd-remote-daemon",
+      "protocol": "rpc_tcp",
+      "auth": "tls_mutual_or_pairing",
+      "data_contract": "control-v2-rpc-and-tunnel",
+      "source_refs": [
+        "studio/internal/remote/control.go",
+        "studio/cmd/inferyardd/node.go"
+      ]
+    },
+    {
+      "id": "studio-to-inferyardd-tsnet",
+      "from": "inferyard-studio",
+      "to": "inferyardd-remote-daemon",
+      "protocol": "tsnet_mesh",
+      "auth": "tls_mutual_or_pairing",
+      "data_contract": "control-v2-rpc-over-tsnet",
+      "source_refs": [
+        "studio/internal/remote/tsnet.go",
+        "studio/internal/remote/control.go"
+      ]
+    },
+    {
+      "id": "inferyardd-to-tsnet-relay",
+      "from": "inferyardd-remote-daemon",
+      "to": "tsnet-mesh-relay",
+      "protocol": "tsnet_mesh",
+      "auth": "bearer_secret",
+      "data_contract": "tailscale-control-and-derp",
+      "source_refs": [
+        "studio/internal/remote/tsnet.go",
+        "studio/cmd/inferyardd/node.go"
+      ]
+    },
+    {
+      "id": "studio-to-tsnet-relay",
+      "from": "inferyard-studio",
+      "to": "tsnet-mesh-relay",
+      "protocol": "tsnet_mesh",
+      "auth": "bearer_secret",
+      "data_contract": "tailscale-control-and-derp",
+      "source_refs": [
+        "studio/internal/remote/tsnet.go"
+      ]
+    },
+    {
+      "id": "cli-to-r2-updates",
+      "from": "inferyard-cli",
+      "to": "r2-updates-cdn",
+      "protocol": "https",
+      "auth": "none",
+      "data_contract": "release-manifest-catalog-and-engines",
+      "source_refs": [
+        "cmd/inferyard/maintenance.go",
+        "internal/catalog/bundle.go",
+        "internal/enginecatalog/catalog.go",
+        "internal/provisioning/engine_catalog.go"
+      ]
+    },
+    {
+      "id": "studio-to-r2-updates",
+      "from": "inferyard-studio",
+      "to": "r2-updates-cdn",
+      "protocol": "https",
+      "auth": "none",
+      "data_contract": "release-manifest-catalog-and-engines",
+      "source_refs": [
+        "studio/internal/core/update.go",
+        "internal/catalog/bundle.go",
+        "internal/enginecatalog/catalog.go"
+      ]
+    },
+    {
+      "id": "cli-to-github-releases-fallback",
+      "from": "inferyard-cli",
+      "to": "github-releases",
+      "protocol": "https",
+      "auth": "none",
+      "data_contract": "github-release-manifest-and-assets",
+      "source_refs": [
+        "cmd/inferyard/maintenance.go",
+        "scripts/install.sh",
+        "scripts/install.ps1"
+      ]
+    },
+    {
+      "id": "studio-to-github-releases-fallback",
+      "from": "inferyard-studio",
+      "to": "github-releases",
+      "protocol": "https",
+      "auth": "none",
+      "data_contract": "github-release-manifest-and-assets",
+      "source_refs": [
+        "studio/internal/core/update.go"
+      ]
+    },
+    {
+      "id": "studio-to-supabase-community",
+      "from": "inferyard-studio",
+      "to": "supabase-community-functions",
+      "protocol": "https",
+      "auth": "bearer_jwt",
+      "data_contract": "community-submission-feedback-and-benchmarks",
+      "source_refs": [
+        "internal/community/supabase.go"
+      ]
+    },
+    {
+      "id": "cli-to-supabase-community",
+      "from": "inferyard-cli",
+      "to": "supabase-community-functions",
+      "protocol": "https",
+      "auth": "bearer_jwt",
+      "data_contract": "community-submission-and-feedback",
+      "source_refs": [
+        "cmd/inferyard/catalog_community.go",
+        "internal/community/supabase.go"
+      ]
+    },
+    {
+      "id": "studio-to-community-website",
+      "from": "inferyard-studio",
+      "to": "evolocal-community-website",
+      "protocol": "https",
+      "auth": "none",
+      "data_contract": "community-web-links",
+      "source_refs": [
+        "internal/community/supabase.go"
+      ]
+    },
+    {
+      "id": "ci-to-r2-s3",
+      "from": "github-actions-ci",
+      "to": "r2-updates-cdn",
+      "protocol": "s3_https",
+      "auth": "aws_sigv4",
+      "data_contract": "r2-release-catalog-installers-and-engines",
+      "source_refs": [
+        "tools/publish_r2_release.py",
+        "tools/sync_r2_engines.py",
+        "tools/r2_account_budget.py",
+        ".github/workflows/release.yml",
+        ".github/workflows/publish-catalog.yml",
+        ".github/workflows/publish-install-scripts.yml",
+        ".github/workflows/sync-r2-engines.yml"
+      ]
+    },
+    {
+      "id": "ci-to-github-releases",
+      "from": "github-actions-ci",
+      "to": "github-releases",
+      "protocol": "github_api",
+      "auth": "bearer_secret",
+      "data_contract": "github-release-assets-and-notes",
+      "source_refs": [
+        ".github/workflows/release.yml",
+        "tools/release_ci.py",
+        "tools/release_manifest.py"
+      ]
+    },
+    {
+      "id": "ci-catalog-dispatches-website",
+      "from": "github-actions-ci",
+      "to": "evolocal-community-website",
+      "protocol": "github_api",
+      "auth": "bearer_secret",
+      "data_contract": "github-workflow-dispatch.v1",
+      "source_refs": [
+        ".github/workflows/publish-catalog.yml"
+      ]
+    }
+  ],
+  "deployments": [
+    {
+      "id": "ci-pr-and-push-checks",
+      "mode": "ci_verification",
+      "trigger": "pull_request, push to main, workflow_dispatch",
+      "target": "github-actions-ci",
+      "workflows": [
+        ".github/workflows/studio-check.yml"
+      ],
+      "source_refs": [
+        ".github/workflows/studio-check.yml",
+        "mise.toml"
+      ]
+    },
+    {
+      "id": "ci-daily-big-and-engine-gate",
+      "mode": "ci_verification",
+      "trigger": "workflow_dispatch",
+      "target": "github-actions-ci",
+      "workflows": [
+        ".github/workflows/daily.yml"
+      ],
+      "source_refs": [
+        ".github/workflows/daily.yml",
+        "tools/engine_gate/pipeline.py"
+      ]
+    },
+    {
+      "id": "ci-engine-integration-gate",
+      "mode": "ci_verification",
+      "trigger": "pull_request on engines/verified.json or tools/engine_gate, workflow_dispatch",
+      "target": "github-actions-ci",
+      "workflows": [
+        ".github/workflows/engine-gate.yml"
+      ],
+      "source_refs": [
+        ".github/workflows/engine-gate.yml",
+        "engines/verified.json"
+      ]
+    },
+    {
+      "id": "release-artifacts-publish",
+      "mode": "release_artifacts",
+      "trigger": "push tag v*, workflow_dispatch",
+      "target": "github-releases + r2-updates-cdn",
+      "workflows": [
+        ".github/workflows/release.yml"
+      ],
+      "source_refs": [
+        ".github/workflows/release.yml",
+        "tools/publish_r2_release.py",
+        "tools/r2_account_budget.py",
+        "studio/VERSION"
+      ]
+    },
+    {
+      "id": "catalog-cdn-publish",
+      "mode": "catalog_cdn",
+      "trigger": "push to main on models/**, workflow_dispatch",
+      "target": "r2-updates-cdn + evolocal-community-website",
+      "workflows": [
+        ".github/workflows/publish-catalog.yml"
+      ],
+      "source_refs": [
+        ".github/workflows/publish-catalog.yml",
+        "internal/catalog/bundle.go",
+        "models/catalog.json"
+      ]
+    },
+    {
+      "id": "install-scripts-cdn-publish",
+      "mode": "install_scripts_cdn",
+      "trigger": "push to main on scripts/install.*, workflow_dispatch",
+      "target": "r2-updates-cdn",
+      "workflows": [
+        ".github/workflows/publish-install-scripts.yml"
+      ],
+      "source_refs": [
+        ".github/workflows/publish-install-scripts.yml",
+        "scripts/install.sh",
+        "scripts/install.ps1"
+      ]
+    },
+    {
+      "id": "engine-mirror-cdn-sync",
+      "mode": "engine_mirror_cdn",
+      "trigger": "workflow_dispatch",
+      "target": "r2-updates-cdn",
+      "workflows": [
+        ".github/workflows/sync-r2-engines.yml"
+      ],
+      "source_refs": [
+        ".github/workflows/sync-r2-engines.yml",
+        "tools/sync_r2_engines.py",
+        "tools/r2_account_budget.py",
+        "engines/verified.json"
+      ]
+    }
+  ],
+  "cross_repo_contracts": [
+    {
+      "id": "r2-official-catalog-bundle",
+      "producer": "evolocal/inferyard",
+      "consumer": "evolocal/website",
+      "endpoint": "https://updates.evolocal.ai/catalog/v1/catalog.bundle.json",
+      "artifact_contract": "catalog-bundle.v1",
+      "source_refs": [
+        "internal/catalog/bundle.go",
+        ".github/workflows/publish-catalog.yml"
+      ]
+    },
+    {
+      "id": "r2-official-catalog-meta",
+      "producer": "evolocal/inferyard",
+      "consumer": "evolocal/website",
+      "endpoint": "https://updates.evolocal.ai/catalog/v1/catalog-meta.json",
+      "artifact_contract": "catalog-bundle-meta.v1",
+      "source_refs": [
+        "internal/catalog/bundle.go",
+        ".github/workflows/publish-catalog.yml"
+      ]
+    },
+    {
+      "id": "r2-inferyard-release-manifest",
+      "producer": "evolocal/inferyard",
+      "consumer": "evolocal/website",
+      "endpoint": "https://updates.evolocal.ai/latest.json",
+      "artifact_contract": "inferyard-release-manifest.v1",
+      "source_refs": [
+        "cmd/inferyard/maintenance.go",
+        "studio/internal/core/update.go",
+        "tools/release_manifest.py",
+        ".github/workflows/release.yml"
+      ]
+    },
+    {
+      "id": "catalog-publish-triggers-website-deploy",
+      "producer": "evolocal/inferyard",
+      "consumer": "evolocal/website",
+      "endpoint": "https://api.github.com/repos/evolocal/website/actions/workflows/deploy-static.yml/dispatches",
+      "artifact_contract": "github-workflow-dispatch.v1",
+      "source_refs": [
+        ".github/workflows/publish-catalog.yml"
+      ]
+    },
+    {
+      "id": "supabase-community-benchmark-submit",
+      "producer": "evolocal/website",
+      "consumer": "evolocal/inferyard",
+      "endpoint": "/functions/v1/inferyard-submit",
+      "artifact_contract": "studio-report.v1",
+      "source_refs": [
+        "internal/community/supabase.go",
+        "schemas/studio_report.schema.json"
+      ]
+    },
+    {
+      "id": "supabase-community-feedback",
+      "producer": "evolocal/website",
+      "consumer": "evolocal/inferyard",
+      "endpoint": "/functions/v1/inferyard-feedback",
+      "artifact_contract": "inferyard-feedback.v1",
+      "source_refs": [
+        "internal/community/supabase.go"
+      ]
+    },
+    {
+      "id": "supabase-public-benchmarks",
+      "producer": "evolocal/website",
+      "consumer": "evolocal/inferyard",
+      "endpoint": "/functions/v1/public-benchmarks",
+      "artifact_contract": "public-benchmarks.v1",
+      "source_refs": [
+        "internal/community/supabase.go"
+      ]
+    }
+  ]
+}

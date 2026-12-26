@@ -49,7 +49,6 @@ func TestServiceDiscoveryProbingExclusionAndTypedResult(t *testing.T) {
 	if ep.Health == nil || *ep.Health != "2xx" || len(ep.Models) != 1 || ep.Models[0] != "qwen-4b" || !ep.AmbiguousListener || ep.Loaded == nil || !*ep.Loaded || ep.MaxContext == nil || *ep.MaxContext != 8192 {
 		t.Fatalf("unexpected probed endpoint: %+v", ep)
 	}
-	// Details-only fallback in TypedResult also validates.
 	stub := &ServiceDiscoveryExecution{ExitCode: 0, Status: "discovered", Completeness: "complete", Limitations: []string{}, Details: execRes.Details}
 	if _, err := stub.TypedResult(); err != nil {
 		t.Fatalf("TypedResult(Details fallback): %v", err)
@@ -57,7 +56,6 @@ func TestServiceDiscoveryProbingExclusionAndTypedResult(t *testing.T) {
 	if !isExcludedLocalService("Magpie", "") || !isExcludedLocalService("svc", "/Applications/Magpie.app/Contents/MacOS/svc") || isExcludedLocalService("llama-server", "/usr/bin/llama-server") {
 		t.Fatal("isExcludedLocalService check failed")
 	}
-	// Linux /proc/net/tcp parsing.
 	socks := map[string]listenerEndpoint{}
 	lims := map[string]struct{}{}
 	parseLinuxTCPTable([]byte("sl local_address rem_address st tx_queue tr tm->when retrnsmt uid timeout inode\n0: 0100007F:1F90 00000000:0000 0A 00:00 00:00 00 1000 0 12345\n"), false, socks, lims)

@@ -15,8 +15,6 @@ import (
 
 var _ Restorer = (*DeclarativeConnector)(nil)
 
-// Restore cleanly removes InferYard's configuration for this declarative connector
-// without disturbing unrelated user settings. It is safe and idempotent.
 func (c *DeclarativeConnector) Restore(_ context.Context, _ GatewayInfo) (RestoreResult, error) {
 	if c == nil {
 		return RestoreResult{}, errors.New("clientconnect: nil declarative connector")
@@ -144,8 +142,6 @@ func (c *DeclarativeConnector) matchesFileTemplateOwnership(text, cfgPath string
 	if normText == "" {
 		return false
 	}
-	// Match exact template structure with placeholder wildcards so any file containing
-	// extra user-authored keys/settings (e.g. "theme":"dark") is never deleted.
 	quoted := regexp.QuoteMeta(tmpl)
 	repl := strings.NewReplacer(
 		regexp.QuoteMeta("{{gateway_base_url}}"), `[^\r\n"]+`,
@@ -191,7 +187,6 @@ func restoreJSONMerge(existing []byte, jsonPath []string) ([]byte, bool, bool, e
 	}
 	delete(cur, leaf)
 
-	// Prune empty ancestor objects created along jsonPath.
 	for i := len(jsonPath) - 1; i > 0; i-- {
 		if len(parents[i]) == 0 {
 			delete(parents[i-1], jsonPath[i-1])
@@ -225,25 +220,29 @@ func restoreTOMLSection(existing []byte, section string) ([]byte, bool, bool, er
 	}
 
 	lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
-	start := -1
-	for i, line := range lines {
-		if isTOMLSectionHeader(line, wantPath) {
-			start = i
-			break
+	spans := splitTOMLSections(lines)
+	var groups [][]string
+	var cur []string
+	removed := false
+	for _, sp := range spans {
+		if sp.isHdr && isTOMLOwnedSectionPath(sp.path, wantPath) {
+			removed = true
+			if len(cur) > 0 {
+				groups = append(groups, cur)
+				cur = nil
+			}
+			continue
 		}
+		cur = append(cur, lines[sp.start:sp.end]...)
 	}
-	if start < 0 {
+	if len(cur) > 0 {
+		groups = append(groups, cur)
+	}
+	if !removed {
 		return nil, false, false, nil
 	}
-	end := len(lines)
-	for i := start + 1; i < len(lines); i++ {
-		if isTOMLHeaderLine(lines[i]) {
-			end = i
-			break
-		}
-	}
 
-	joined := joinRemovedBlockLines(lines[:start], lines[end:])
+	joined := joinRemovedBlockGroups(groups)
 	if joined == "" {
 		return nil, true, true, nil
 	}
@@ -252,6 +251,28 @@ func restoreTOMLSection(existing []byte, section string) ([]byte, bool, bool, er
 		return nil, false, false, fmt.Errorf("clientconnect: restored TOML config is invalid: %w", err)
 	}
 	return []byte(joined), true, false, nil
+}
+
+func joinRemovedBlockGroups(groups [][]string) string {
+	var out []string
+	for _, grp := range groups {
+		trimmed := trimOuterBlankLines(append([]string(nil), grp...))
+		if len(trimmed) == 0 {
+			continue
+		}
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(out, trimmed...)
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	text := strings.Join(out, "\n")
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	return text + "\n"
 }
 
 func restoreYAMLDelimitedBlock(existing []byte, providerID string) ([]byte, bool, bool, error) {
@@ -314,7 +335,6 @@ func restoreYAMLProviderBlock(existing []byte, sectionPath []string, providerID 
 		lines = spliceCompactLines(lines, provIdx, removeEnd)
 	}
 
-	// Prune empty sectionPath[1] and sectionPath[0] headers left behind after removal.
 	if p0Idx := findYAMLKeyLine(lines, 0, len(lines), 0, sectionPath[0]); p0Idx >= 0 {
 		p0End := findYAMLBlockEnd(lines, p0Idx+1, 0)
 		childIndent := detectYAMLChildIndent(lines, p0Idx+1, p0End, 2)
@@ -379,7 +399,6 @@ func spliceCompactLines(lines []string, start, end int) []string {
 	out := make([]string, 0, len(lines)-(end-start))
 	out = append(out, lines[:start]...)
 	after := lines[end:]
-	// Avoid introducing consecutive blank lines across the splice boundary.
 	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" && len(after) > 0 && strings.TrimSpace(after[0]) == "" {
 		after = after[1:]
 	}

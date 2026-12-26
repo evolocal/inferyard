@@ -10,7 +10,6 @@ import (
 )
 
 func TestPreflightAdmitFailFastBackoffAndHelpers(t *testing.T) {
-	// Fail fast on non-retryable vram_unobservable and host_lock_dirty.
 	minVRAM := 8.0
 	sleeps := 0
 	probes := Probes{
@@ -28,7 +27,6 @@ func TestPreflightAdmitFailFastBackoffAndHelpers(t *testing.T) {
 		t.Fatalf("host_lock_dirty fail-fast: reason=%q err=%v sleeps=%d", reason, err, sleeps)
 	}
 
-	// Exponential backoff on transient low VRAM.
 	var gotSleeps []time.Duration
 	lowVRAM := int64(4 * GiB)
 	minVRAM16 := 16.0
@@ -41,7 +39,6 @@ func TestPreflightAdmitFailFastBackoffAndHelpers(t *testing.T) {
 		t.Fatalf("backoff mismatch: reason=%q err=%v sleeps=%v", reason, err, gotSleeps)
 	}
 
-	// Transient residual process recovers mid-retry.
 	calls := 0
 	probes.ProcessNames = func(context.Context) map[string]struct{} {
 		calls++
@@ -54,7 +51,6 @@ func TestPreflightAdmitFailFastBackoffAndHelpers(t *testing.T) {
 		t.Fatalf("recovery failed: r=%q err=%v calls=%d", r, err, calls)
 	}
 
-	// Startup fingerprint sensitivity + cold_start/agent-interaction bypass.
 	base := map[string]any{
 		"engine_path": "/e/llama-server", "engine_family": "llama-cpp", "model_path": "/m/m.gguf",
 		"context_size": 4096, "gpu_layers": 99, "extra_args": []string{"-fa", "on"}, "reasoning_mode": "off", "bundles": []string{"zh-smoke"},
@@ -80,7 +76,6 @@ func TestPreflightAdmitFailFastBackoffAndHelpers(t *testing.T) {
 		t.Fatal("agent-interaction must not reuse engine")
 	}
 
-	// removeMatrixDirectChild refuses parent traversal.
 	tmp := t.TempDir()
 	child := filepath.Join(tmp, "child")
 	_ = os.MkdirAll(child, 0o755)

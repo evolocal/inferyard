@@ -123,7 +123,6 @@ func TestValidateLabManifestBoundsAndSchemaParity(t *testing.T) {
 }
 
 func TestSplashHardwareOSGateAndRuntimeConfig(t *testing.T) {
-	// Hardware / OS platform gate tests.
 	for _, tc := range []struct {
 		sys, arch, osVer, cpuBrand, wantCode string
 	}{
@@ -149,7 +148,6 @@ func TestSplashHardwareOSGateAndRuntimeConfig(t *testing.T) {
 		}
 	}
 
-	// Runtime config validation: splash + metal + directory AND splash + metal + gguf are both valid.
 	splashDirCfg := sampleLocalDirectoryConfig("splash", "metal")
 	splashDirCfg["engine"].(map[string]any)["startup_args"] = []any{"serve", "--model", "local/qwen", "--model-dir", "/tmp/model", "--max-context", "8192"}
 	if err := ValidateRuntimeConfig(splashDirCfg); err != nil {
@@ -165,7 +163,6 @@ func TestSplashHardwareOSGateAndRuntimeConfig(t *testing.T) {
 		t.Fatalf("splash/metal/gguf failed: %v", err)
 	}
 
-	// Non-metal backend and unsupported model kind must be rejected.
 	var ce *evidence.ContractError
 	if err := ValidateRuntimeConfig(sampleLocalDirectoryConfig("splash", "cuda")); !errors.As(err, &ce) || ce.Field != "config.engine.backend" {
 		t.Fatalf("splash/cuda err = %v, want config.engine.backend ContractError", err)
@@ -187,7 +184,6 @@ func TestValidateTuningAutoTuneProvenance(t *testing.T) {
 		return cfg
 	}
 
-	// Valid Splash auto-tune provenance (float and boundary int/float gain_pct).
 	for _, validTuning := range []map[string]any{
 		{"source": "splash_auto", "answer_class": "placement", "mode": "quick", "gain_pct": 18.4},
 		{"source": "splash_auto", "answer_class": "exact", "mode": "thorough", "gain_pct": int64(0)},
@@ -211,7 +207,6 @@ func TestValidateTuningAutoTuneProvenance(t *testing.T) {
 		}
 	}
 
-	// llama-cpp preserves existing startup_args cross-check and prompt_cache alongside provenance keys.
 	llamaCfg := sampleLocalDirectoryConfig("llama-cpp", "metal")
 	llamaCfg["model"].(map[string]any)["kind"] = "gguf"
 	llamaCfg["model"].(map[string]any)["local_path"] = "/tmp/model.gguf"
@@ -256,7 +251,6 @@ func TestValidateTuningAutoTuneProvenance(t *testing.T) {
 		t.Fatalf("llama-cpp mismatched flash_attention err = %v, want flash_attention ContractError", err)
 	}
 
-	// mlx-lm and vllm auto-tune provenance (with TOML round-trip).
 	mlxCfg := sampleLocalDirectoryConfig("mlx-lm", "metal")
 	mlxCfg["engine"].(map[string]any)["startup_args"] = []any{
 		"/tmp/formal_mlx.py", "--model", "/tmp/model", "--max-model-len", "8192", "--prefill-step-size", "1024", "--kv-bits", "8",
@@ -294,7 +288,6 @@ func TestValidateTuningAutoTuneProvenance(t *testing.T) {
 		}
 	}
 
-	// Invalid provenance values must fail both full runtime validation and direct validateTuning.
 	for _, tc := range []struct {
 		name      string
 		tuning    map[string]any
@@ -324,7 +317,6 @@ func TestValidateTuningAutoTuneProvenance(t *testing.T) {
 		})
 	}
 
-	// Engine without TuningSpec or AutoTuneSpec support rejects provenance.
 	ninferCfg := sampleLocalDirectoryConfig("ninfer", "cuda")
 	ninferCfg["model"].(map[string]any)["kind"], ninferCfg["model"].(map[string]any)["local_path"] = "ninfer", "/tmp/model.ninfer"
 	ninferCfg["engine"].(map[string]any)["tuning"] = map[string]any{"source": "manual"}

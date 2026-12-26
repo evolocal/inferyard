@@ -58,8 +58,6 @@ func isUnknownEngineToken(s string) bool {
 	return v == "" || strings.EqualFold(v, "unknown")
 }
 
-// FormatAgentBenchEngineDisplay formats an engine display name from adapter and release
-// without ever emitting "unknown".
 func FormatAgentBenchEngineDisplay(adapter, release string) string {
 	rawAd := strings.TrimSpace(adapter)
 	ad := rawAd
@@ -547,7 +545,6 @@ func (s *Service) executeAgentBench(t *runEntry) {
 		},
 	}
 
-	// Poll exclusivity periodically while agentbench runs.
 	pollDone := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(fallbackTailInterval)
@@ -570,7 +567,6 @@ func (s *Service) executeAgentBench(t *runEntry) {
 	res, runErr := runFn(ctx, opts)
 	close(pollDone)
 
-	// Stop the benchmark engine service before sealing/finalizing so resources are immediately freed.
 	_ = s.stopEngineOnPrepFail(context.Background())
 
 	var state string
@@ -649,7 +645,6 @@ func (s *Service) saveAgentBenchTaskDB(wsRoot string, task RunTask) error {
 	if task.TaskId == "" || strings.ContainsAny(task.TaskId, `/\:.`) {
 		return os.ErrInvalid
 	}
-	// Persist task metadata without embedding the full Result blob into task_json.
 	persisted := clone(task)
 	if persisted.AgentBench != nil {
 		persisted.AgentBench.Result = nil
@@ -718,7 +713,6 @@ func parseAgentBenchTaskRecord(id string, raw []byte, canonResults string) RunTa
 	v := wire.Task
 	if v.AgentBench.RunDir != "" && canonResults != "" {
 		if _, err := resolveUnderCanonical(canonResults, v.AgentBench.RunDir); err != nil {
-			// Allow DB-backed historical records even if the run directory was cleaned up.
 			if _, statErr := os.Lstat(v.AgentBench.RunDir); statErr == nil {
 				return row
 			}
@@ -774,7 +768,6 @@ func (s *Service) AgentBenchHistory() ([]RunTask, *ApiError) {
 			}
 		}
 	}
-	// Discover any sealed agent-interaction runs on disk under results/ not yet indexed in agent_bench_tasks.
 	if ents, err := os.ReadDir(canonResults); err == nil {
 		for _, ent := range ents {
 			if !ent.IsDir() {
@@ -1075,7 +1068,6 @@ func (s *Service) ReadNodeAgentBenchTurns(ctx context.Context, nodeID, taskID st
 	return []proxy.TurnRecord{}, nil
 }
 
-// LocalizeAgentBenchFailure translates known agent-bench error codes into localized messages.
 func LocalizeAgentBenchFailure(code string) string {
 	switch strings.TrimSpace(code) {
 	case "agent_driver_unavailable":

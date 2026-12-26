@@ -68,21 +68,16 @@ func TestModelsInstalledExternalSourcesFilterAndServiceBarHeadless(t *testing.T)
 	tt := renderThemed(s.view, 1280, 1600)
 	defer tt.Close()
 
-	// 1. Suggested directory button shows count preview "+ Ollama (2)".
 	requireTexts(t, tt, "+ Ollama (2)")
-	// 2. Model cards show external source names and read-only badge.
 	requireTexts(t, tt, "qwen3:8b", "Qwen/Qwen3-4B", "Ollama", "Hugging Face", tr("models.source.readonly_badge"))
-	// 3. Running external service bar is visible and navigates to Services.
 	requireTexts(t, tt, tr("models.external_services.view"))
 
-	// 4. Filter by Ollama source via UI select -> only Ollama model remains.
 	t2PickSelect(t, tt, tr("models.source.label"), "Ollama")
 	requireTexts(t, tt, "qwen3:8b")
 	if tt.HasText("managed-qwen.gguf") || tt.HasText("Qwen/Qwen3-4B") {
 		t.Fatalf("source filter ollama should exclude managed and huggingface models")
 	}
 
-	// Reset source filter and click "Open Services" link.
 	t2PickSelect(t, tt, tr("models.source.label"), tr("models.source.all"))
 	requireTexts(t, tt, "managed-qwen.gguf", "qwen3:8b", "Qwen/Qwen3-4B")
 	click(t, tt, tr("models.external_services.view")+" →")
@@ -150,7 +145,6 @@ func TestEnginesPageDiscoveredLocalEnginesAndExternalAppsHeadless(t *testing.T) 
 	updates, tt := t2BindRefresh(s, svc), renderThemed(s.view, 1280, 2000)
 	defer tt.Close()
 
-	// 1. Wait for async auto-detection of unregistered local engines and external apps.
 	drainNodeUpdates(t, updates, "auto detect engines and apps", func() bool {
 		tt.Frame()
 		return tt.HasText(newExe) && tt.HasText(tr("engines.external_apps.heading"))
@@ -160,12 +154,10 @@ func TestEnginesPageDiscoveredLocalEnginesAndExternalAppsHeadless(t *testing.T) 
 		t.Fatalf("already-registered engine %q must not appear in detected candidates", regExe)
 	}
 
-	// 2. External apps section shows Ollama running + mount models (2) + view service.
 	mountBtn := trf("engines.external_apps.mount_dir_count", "count", 2) + " · Ollama"
 	viewSvcBtn := tr("engines.external_apps.view_service") + " · Ollama"
 	requireTexts(t, tt, tr("engines.external_apps.heading"), "Ollama", tr("engines.external_apps.running"))
 
-	// 3. One-click link registers the detected local engine.
 	linkBtn := trf("engines.discovered.link_label", "label", engineFamilyTitle("llama-cpp", "llama-cpp")+" · "+newExe)
 	click(t, tt, linkBtn)
 	drainNodeUpdates(t, updates, "one-click link engine", func() bool {
@@ -173,7 +165,6 @@ func TestEnginesPageDiscoveredLocalEnginesAndExternalAppsHeadless(t *testing.T) 
 		return !s.busy && initCalled
 	})
 
-	// 4. Mount Ollama model directory from Engines page updates ExtraModelsRoots.
 	click(t, tt, mountBtn)
 	drainNodeUpdates(t, updates, "mount ollama dir", func() bool {
 		tt.Frame()
@@ -182,7 +173,6 @@ func TestEnginesPageDiscoveredLocalEnginesAndExternalAppsHeadless(t *testing.T) 
 	t2Assert(t, slices.ContainsFunc(svc.Settings().Effective.ExtraModelsRoots, func(r string) bool { return sameModelRoot(r, ollamaDir) }),
 		"expected Ollama dir persisted in ExtraModelsRoots=%v", svc.Settings().Effective.ExtraModelsRoots)
 
-	// 5. Mounted external app "View Models" overrides manual Recommended tab and filters to Ollama.
 	viewModelsBtn := tr("engines.external_apps.view_models") + " · Ollama"
 	drainNodeUpdates(t, updates, "external apps refreshed after mount", func() bool {
 		tt.Frame()
@@ -202,7 +192,6 @@ func TestEnginesPageDiscoveredLocalEnginesAndExternalAppsHeadless(t *testing.T) 
 		t.Fatalf("View Models for Ollama should filter out managed models")
 	}
 
-	// 6. Navigate back to Engines and click View Service -> Services page.
 	s.navigateTo("engines", "")
 	s.notify()
 	tt.Frame()

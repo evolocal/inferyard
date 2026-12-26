@@ -12,12 +12,10 @@ import (
 )
 
 func TestLoopbackClientSecurityAndTransport(t *testing.T) {
-	// Reject non-loopback origin.
 	if _, err := NewLoopbackClient("http://example.com:8080", LoopbackClientOptions{}); err == nil {
 		t.Fatal("expected error for non-loopback origin")
 	}
 
-	// Reject DNS rebinding where localhost resolves outside loopback.
 	_, err := NewLoopbackClient("http://localhost:8080", LoopbackClientOptions{
 		LookupHost: func(context.Context, string) ([]string, error) {
 			return []string{"127.0.0.1", "192.0.2.1"}, nil
@@ -28,7 +26,6 @@ func TestLoopbackClientSecurityAndTransport(t *testing.T) {
 		t.Fatalf("expected localhost_resolved_outside_loopback, got %v", err)
 	}
 
-	// Verify localhost pins to 127.0.0.1 when both ::1 and 127.0.0.1 are returned.
 	cPin, err := NewLoopbackClient("http://localhost:8080", LoopbackClientOptions{
 		LookupHost: func(context.Context, string) ([]string, error) {
 			return []string{"::1", "127.0.0.1"}, nil
@@ -41,7 +38,6 @@ func TestLoopbackClientSecurityAndTransport(t *testing.T) {
 		t.Fatalf("pinned origin = %q, want http://127.0.0.1:8080", cPin.Origin)
 	}
 
-	// Verify env proxy is ignored, redirects are NOT followed, and Bearer secret is attached.
 	t.Setenv("HTTP_PROXY", "http://198.51.100.1:9999")
 	t.Setenv("HTTPS_PROXY", "http://198.51.100.1:9999")
 	var gotAuth string
@@ -82,7 +78,6 @@ func TestLoopbackClientSecurityAndTransport(t *testing.T) {
 
 func TestSSEDecoderFramingUTF8AndCaps(t *testing.T) {
 	dec := NewSSEDecoder(SSEDecoderOptions{})
-	// Split a 3-byte UTF-8 rune ("中" = E4 B8 AD) and CRLF blank line across chunks.
 	part1 := []byte("data: hello \xe4")
 	part2 := []byte("\xb8\xad\r\ndata:  spaced\r\n:comment ignored\r\n\r\n")
 	ev1, err := dec.Feed(part1)
@@ -100,7 +95,6 @@ func TestSSEDecoderFramingUTF8AndCaps(t *testing.T) {
 		t.Fatalf("finish: %v", err)
 	}
 
-	// Trailing incomplete frame rejected on Finish.
 	inc := NewSSEDecoder(SSEDecoderOptions{})
 	if _, err := inc.Feed([]byte("data: partial\n")); err != nil {
 		t.Fatalf("feed partial: %v", err)
@@ -110,7 +104,6 @@ func TestSSEDecoderFramingUTF8AndCaps(t *testing.T) {
 		t.Fatalf("expected incomplete_sse_event, got %v", err)
 	}
 
-	// Trailing incomplete UTF-8 rejected on Finish.
 	truncUTF8 := NewSSEDecoder(SSEDecoderOptions{})
 	if _, err := truncUTF8.Feed([]byte("data: \xe4\xb8")); err != nil {
 		t.Fatalf("feed trunc utf8: %v", err)
@@ -119,13 +112,11 @@ func TestSSEDecoderFramingUTF8AndCaps(t *testing.T) {
 		t.Fatalf("expected ErrInvalidUTF8, got %v", err)
 	}
 
-	// Buffer cap enforced.
 	capped := NewSSEDecoder(SSEDecoderOptions{MaxBufferBytes: 16})
 	if _, err := capped.Feed([]byte(strings.Repeat("a", 17))); !errors.As(err, &pe) || pe.Reason != "sse_event_too_large" {
 		t.Fatalf("expected sse_event_too_large, got %v", err)
 	}
 
-	// Optional invalid field check + custom UTF8 reason.
 	strict := NewSSEDecoder(SSEDecoderOptions{
 		ErrorFactory:       func(r string) error { return &FitTransportError{Reason: r} },
 		InvalidFieldReason: "invalid_sse_field",

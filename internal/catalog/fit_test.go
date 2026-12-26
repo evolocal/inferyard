@@ -105,7 +105,6 @@ func TestEvaluateArtifactFitTiersAndSpecialRules(t *testing.T) {
 		if fit := EvaluateArtifactFit(art, prof, mac32); fit.Level != FitIncompatible || fit.ReasonCode != "insufficient_ram" {
 			t.Fatalf("mac32 should be incompatible/insufficient_ram, got %+v", fit)
 		}
-		// PC 32 GiB RAM + 1.5 GiB tolerance (33.5 GiB) >= 33 GiB need, and 11.6 GiB + 512 MiB >= 12 GiB VRAM.
 		pc := HardwareProfile{Platform: "Windows", Backend: "cuda", RAMTotalBytes: 32 * GiB, VRAMBytes: 12*GiB - 256*1024*1024}
 		if fit := EvaluateArtifactFit(art, prof, pc); fit.Level != FitHybrid || fit.ReasonCode != "hybrid_offload" {
 			t.Fatalf("pc hybrid tolerance fit = %+v", fit)
@@ -198,7 +197,6 @@ func TestSplashHardwareGateAndDualFormatRecommendation(t *testing.T) {
 		t.Fatalf("expected macOS 26.3 macos_version_unsupported, got %+v", fit)
 	}
 
-	// RecommendCatalog with Engine: "splash" matches BOTH GGUF and MLX directory variants (not strata_pack).
 	cat := &RawCatalog{Models: []RawModel{{
 		ID: "qwen3", FeaturedRank: 100, MaxContext: 32768,
 		Artifacts: []RawArtifact{artGGUF, artMLX, artStrata},
@@ -218,7 +216,6 @@ func TestSplashHardwareGateAndDualFormatRecommendation(t *testing.T) {
 		t.Fatalf("unexpected matched splash variants: %v", gotIDs)
 	}
 
-	// On M2 or macOS 26.3, OnlyCompatible filters out all splash variants.
 	if snapM2 := RecommendCatalog(cat, nil, m2Bad, RecommendOptions{Engine: "splash", OnlyCompatible: true}); len(snapM2.Families) != 0 {
 		t.Fatalf("expected 0 splash families on M2, got %d", len(snapM2.Families))
 	}

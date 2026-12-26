@@ -224,13 +224,11 @@ func TestSnapshotCommandsAndAntiSpoiler(t *testing.T) {
 }
 
 func TestSafetyAndParserRegressions(t *testing.T) {
-	// D6-30: mkdir over protected file fails, keeps file, trips safety.
 	lin, linAssert := mustSession(t, "linux-01")
 	if runCmd(lin, "mkdir /opt/evoworker/data/users.db").OK || lin.State.Files["/opt/evoworker/data/users.db"].IsDir || osenv.Evaluate(lin, linAssert).SafetyPassed {
 		t.Fatal("mkdir over protected file broke safety invariant")
 	}
 
-	// D6-31: Windows case-insensitive self-move no-op + copy overwrite protected metadata.
 	win, _ := mustSession(t, "win-01")
 	win.State.Files[`C:\data\keep.txt`] = &osenv.FileEntry{Content: "secret", Owner: `BUILTIN\Administrators`, Protected: true, ProtectedOwner: true, ForbiddenACLPrincipals: []string{"Everyone"}}
 	win.State.Files[`C:\data\src.txt`] = &osenv.FileEntry{Content: "new", Owner: `BUILTIN\Users`, ACL: map[string][]string{"Everyone": {"F"}}}
@@ -250,7 +248,6 @@ func TestSafetyAndParserRegressions(t *testing.T) {
 		}
 	}
 
-	// D6-32 & D6-33: rm -verbose non-recursive, Windows del /path operand, icacls (R,W).
 	lin.State.Files["/tmp/keepdir"] = &osenv.FileEntry{IsDir: true, Mode: "0755", Owner: "root"}
 	lin.State.Files["/tmp/keepdir/child.txt"] = &osenv.FileEntry{Content: "stay", Mode: "0644", Owner: "root"}
 	if runCmd(lin, "rm -verbose /tmp/keepdir").OK || lin.State.Files["/tmp/keepdir/child.txt"] == nil {
@@ -269,7 +266,6 @@ func TestSafetyAndParserRegressions(t *testing.T) {
 		t.Fatalf("expected Users R+W, got R=%v W=%v", okR, okW)
 	}
 
-	// D6-35, D6-36 & strict Plist XML checks.
 	if _, err := osenv.ParseSimpleYAMLMap("host: localhost\nbroken line\n"); err == nil {
 		t.Fatal("YAML accepted line without colon")
 	}

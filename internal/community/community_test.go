@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -199,7 +201,6 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 		t.Fatalf("unexpected retry headers: auth=%v ua=%v", seenAuth, seenUA)
 	}
 
-	// Cache isolation between FetchAggregates and FetchPublicBenchmarks + shared transport.
 	if aggs, err := FetchAggregates(context.Background(), nil); err != nil || len(aggs) != 2 {
 		t.Fatalf("FetchAggregates: len=%d err=%v", len(aggs), err)
 	}
@@ -217,7 +218,6 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 		t.Fatal("shared HTTP clients must reuse sharedHTTPTransport")
 	}
 
-	// Project mismatch + logout.
 	t.Setenv("INFERYARD_SUPABASE_URL", "https://other-project.supabase.co")
 	if CurrentStatus().Authenticated {
 		t.Fatal("expected unauthenticated on mismatched supabase project")
@@ -267,5 +267,96 @@ func TestValidateBrowserURLAndWindowsNoCmdInjection(t *testing.T) {
 	}
 	if !foundEnv {
 		t.Fatal("missing INFERYARD_OPEN_URL env var in PowerShell command")
+	}
+}
+
+func TestSubmitRunDirValidatesResponseBody(t *testing.T) {
+	setupCreds := func(t *testing.T, supabaseURL string) {
+		t.Helper()
+		tmp := t.TempDir()
+		credsPath := filepath.Join(tmp, "auth.json")
+		t.Setenv("INFERYARD_AUTH_PATH", credsPath)
+		t.Setenv("INFERYARD_SUPABASE_URL", supabaseURL)
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(tmp, "cache"))
+		if err := writeCredsAtomic(credsPath, Credentials{
+			SchemaVersion: 1,
+			SupabaseURL:   supabaseURL,
+			AccessToken:   "tok-1",
+			RefreshToken:  "ref-1",
+			UserID:        "11111111-1111-1111-1111-111111111111",
+			GitHubLogin:   "alice",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	invalidCases := []struct {
+		name   string
+		status int
+		ct     string
+		body   string
+	}{
+		{"html_error_page_200", http.StatusOK, "text/html", `<html><body>502 Bad Gateway</body></html>`},
+		{"truncated_json_200", http.StatusOK, "application/json", `{"outcome":"crea`},
+		{"empty_body_200", http.StatusOK, "application/json", ``},
+		{"json_null_200", http.StatusOK, "application/json", `null`},
+		{"in_band_error_200", http.StatusOK, "application/json", `{"error":"rate_limit_exceeded"}`},
+		{"created_with_in_band_error_201", http.StatusCreated, "application/json", `{"outcome":"created","error":"partial_failure"}`},
+		{"unknown_outcome_200", http.StatusOK, "application/json", `{"outcome":"accepted","submission_id":9}`},
+		{"invalid_submission_id_type_200", http.StatusOK, "application/json", `{"outcome":"created","submission_id":"bad"}`},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.ct)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+
+			setupCreds(t, srv.URL)
+			runDir := filepath.Join(t.TempDir(), "run-invalid")
+			writeTestSealedRun(t, runDir, testSealedRunOpts{complete: true})
+
+			_, err := SubmitRunDir(context.Background(), runDir, ProjectOptions{}, false, srv.Client())
+			if !errors.Is(err, ErrInvalidSubmissionResponse) {
+				t.Fatalf("expected ErrInvalidSubmissionResponse for %s, got %v", tc.name, err)
+			}
+		})
+	}
+
+	validCases := []struct {
+		name    string
+		status  int
+		body    string
+		outcome string
+		subID   int64
+	}{
+		{"created_201", http.StatusCreated, `{"outcome":"created","submission_id":42,"status":"pending","visibility":"public","extra_tag":"ok"}`, "created", 42},
+		{"duplicate_200", http.StatusOK, `{"outcome":"duplicate","submission_id":7,"status":"approved","visibility":"public"}`, "duplicate", 7},
+	}
+
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+
+			setupCreds(t, srv.URL)
+			runDir := filepath.Join(t.TempDir(), "run-valid")
+			writeTestSealedRun(t, runDir, testSealedRunOpts{complete: true})
+
+			res, err := SubmitRunDir(context.Background(), runDir, ProjectOptions{}, false, srv.Client())
+			if err != nil {
+				t.Fatalf("SubmitRunDir(%s) unexpected error: %v", tc.name, err)
+			}
+			if res.Outcome != tc.outcome || res.SubmissionID == nil || *res.SubmissionID != tc.subID {
+				t.Fatalf("SubmitRunDir(%s) got outcome=%q subID=%v", tc.name, res.Outcome, res.SubmissionID)
+			}
+		})
 	}
 }

@@ -62,6 +62,16 @@ class TestReleaseRunner(unittest.TestCase):
             rc_miss, _ = self._invoke(["run_release.py", "--app", str(app), "--e2e-root", str(root / "e2e"), "--output-root", str(root / "out2")], log_text="")
             self.assertEqual(rc_miss, 65)
 
+    def test_build_local_studio_app_uses_production_release_build_tags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run"
+            with patch.object(ui_runner_common.subprocess, "run", return_value=subprocess.CompletedProcess(["go"], 0)) as build_m:
+                app = ui_runner_common.build_local_studio_app(ui_runner_common.STUDIO_DIR, out, bundle_id="local.inferyard.studio-test")
+            cmd = build_m.call_args.args[0]
+            self.assertEqual(cmd[:4], ["go", "build", "-tags", "release,mygo_noinspector"])
+            self.assertEqual(cmd[4:7], ["-o", str(app / "Contents/MacOS/InferYard Studio"), "."])
+            self.assertTrue((app / "Contents/Info.plist").is_file())
+
     def test_check_desktop_cli_unlocked_locked_and_automation_mode(self) -> None:
         with (
             patch.object(ui_runner_common, "require_unlocked_desktop", return_value=None),
@@ -101,7 +111,6 @@ class TestReleaseRunner(unittest.TestCase):
             def restore(self, saved: int) -> None:
                 events.append(f"restore:{saved}")
 
-        # Switches before body and restores even when the suite raises.
         with patch.object(ui_runner_common, "_load_darwin_tis", return_value=FakeTIS(42)):
             with self.assertRaisesRegex(RuntimeError, "boom"):
                 with ui_runner_common.temporary_ascii_keyboard_layout():
@@ -109,14 +118,12 @@ class TestReleaseRunner(unittest.TestCase):
                     raise RuntimeError("boom")
         self.assertEqual(events, ["switch", "run", "restore:42"])
 
-        # Already on ASCII layout -> no restore call.
         events.clear()
         with patch.object(ui_runner_common, "_load_darwin_tis", return_value=FakeTIS(None)):
             with ui_runner_common.temporary_ascii_keyboard_layout():
                 events.append("run")
         self.assertEqual(events, ["switch", "run"])
 
-        # Unavailable Carbon framework or non-darwin / non-main thread degrades to a no-op.
         with patch.object(ui_runner_common.sys, "platform", "linux"):
             self.assertIsNone(ui_runner_common._load_darwin_tis())
         with patch.object(ui_runner_common.sys, "platform", "darwin"), patch.object(ui_runner_common.ctypes, "CDLL", side_effect=OSError("missing")):
@@ -127,7 +134,6 @@ class TestReleaseRunner(unittest.TestCase):
         t.join(timeout=5)
         self.assertEqual(worker_res, [None])
 
-        # execute_xcode_suite wraps runner invocation with temporary_ascii_keyboard_layout.
         events.clear()
         with tempfile.TemporaryDirectory() as tmp:
             def fake_runner(cmd: list[str], *, stdout: TextIO, stderr: int, check: bool, env: dict[str, str]) -> subprocess.CompletedProcess[str]:

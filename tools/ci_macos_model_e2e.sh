@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Download SHA-256 verified model E2E assets via fetch_assets.py, run ci_model_e2e.py, and collect outputs.
-# Expects RUNNER_TEMP in env; optionally honors IS_SELF_HOSTED and PREBUILT_CLI_BIN.
 : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
 
 mkdir -p e2e-assets

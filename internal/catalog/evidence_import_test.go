@@ -125,13 +125,12 @@ func TestImportEvidenceMatrixStudioAndCategoryScores(t *testing.T) {
 		t.Fatalf("unexpected category_scores: %#v", cats)
 	}
 
-	// Studio report import + coding & category scores + upsert by (engine, backends, suite, reasoning_mode).
 	studioPath := filepath.Join(tmp, "studio.json")
 	writeTestJSON(t, studioPath, map[string]any{
 		"runs": []any{map[string]any{
 			"source": map[string]any{"run_id": "studio-01", "path": filepath.Join(tmp, "missing")},
 			"model":  "Qwen3-4B.gguf", "context_size": 4096,
-			"facets": map[string]any{"bundle_label": "zh-core-v3 · 3.0.0"},
+			"facets":  map[string]any{"bundle_label": "zh-core-v3 · 3.0.0"},
 			"profile": map[string]any{"title": "AMD Node", "engine": map[string]any{"adapter": "llama_cpp_b11146_v1", "backend": "hip"}},
 			"dashboard": map[string]any{
 				"categories":             []any{map[string]any{"id": "coding", "rate": map[string]any{"numerator": 16, "denominator": 20}}},
@@ -257,17 +256,16 @@ func TestEvidenceSuiteVersionAndCategoryScoreValidation(t *testing.T) {
 		t.Fatalf("valid category_scores rejected: %v", err)
 	}
 	for name, bad := range map[string]any{
-		"empty":        map[string]any{},
-		"invalid-key":  map[string]any{"OS-Win": map[string]any{"passed": 1, "total": 2, "pass_rate": 0.5}},
-		"passed-gt":    map[string]any{"os_linux": map[string]any{"passed": 11, "total": 10, "pass_rate": 1.0}},
-		"extra-field":  map[string]any{"os_linux": map[string]any{"passed": 1, "total": 2, "pass_rate": 0.5, "x": 1}},
+		"empty":       map[string]any{},
+		"invalid-key": map[string]any{"OS-Win": map[string]any{"passed": 1, "total": 2, "pass_rate": 0.5}},
+		"passed-gt":   map[string]any{"os_linux": map[string]any{"passed": 11, "total": 10, "pass_rate": 1.0}},
+		"extra-field": map[string]any{"os_linux": map[string]any{"passed": 1, "total": 2, "pass_rate": 0.5, "x": 1}},
 	} {
 		if err := parseCats(bad); err == nil {
 			t.Fatalf("expected invalid category_scores %s to fail", name)
 		}
 	}
 
-	// BuildCatalogBundle round-trip on repo models/ preserves evidence and builds deterministic outputs.
 	if repoDir := FindRepoModelsDir(); repoDir != "" {
 		outDir := t.TempDir()
 		built, err := BuildCatalogBundle(repoDir, BuildBundleOptions{

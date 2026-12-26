@@ -193,7 +193,6 @@ func reqStringParams(params map[string]any, keys []string, rejectNul bool) {
 	}
 }
 
-// Package-internal bailout helpers for linear error/RPC pipelines (stdlib encoding/json pattern).
 type bail struct{ err error }
 
 func check(err error) {

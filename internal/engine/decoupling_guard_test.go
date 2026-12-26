@@ -11,8 +11,6 @@ import (
 
 var reHardcodedEngineBranch = regexp.MustCompile(`(?:==|!=|case)\s*"(llama-cpp|mlx-lm|vllm|omlx|strata|polystrata|ninfer|splash)"`)
 
-// zeroCouplingPaths lists packages and files that have been completely decoupled
-// from built-in engine-name branching and must remain at 0 occurrences.
 var zeroCouplingPaths = []string{
 	"internal/tuning/classify.go",
 	"internal/supervisor/env.go",
@@ -70,9 +68,6 @@ func TestDecoupledFilesHaveZeroHardcodedEngineBranches(t *testing.T) {
 
 func TestGlobalHardcodedEngineBranchRatchet(t *testing.T) {
 	root := repoRootFromEnginePkg(t)
-	// Ceiling on total non-test Go files outside internal/engine/ that still
-	// reference built-in engine IDs in ==/!=/case (wire task kinds, format
-	// enums, legacy schemas, or per-engine CLI flag tables). Must only shrink.
 	const maxFilesWithEngineBranches = 56
 
 	var offendingFiles []string

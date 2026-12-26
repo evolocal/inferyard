@@ -30,8 +30,6 @@ const (
 	defaultFactGridMinColWidth = float32(180)
 )
 
-// --- Text inputs, validated fields, list rows & key-value rows ---
-
 type validatedFieldOptions struct {
 	Label, Description, Error string
 	Input                     func()
@@ -175,8 +173,6 @@ func keyValueRowWithIcon(label, value string, mono bool, icon func()) {
 	})
 }
 
-// --- Phase progress & Tabs ---
-
 type phaseProgressOptions struct {
 	Labels   []string
 	Current  int
@@ -267,8 +263,6 @@ func studioUnderlineTabsWithReclick(selected *int, onActiveClick func(), onChang
 	return tabs
 }
 
-// --- Checkboxes & Switches ---
-
 func studioCheckbox(checked *bool, label string) ui.Element {
 	return design.Checkbox(bindSignal(checked, true), label)
 }
@@ -311,8 +305,6 @@ func labeledSwitchRowDisabledKeyed(key, label, description, switchLabel, disable
 	emitIf(disabled && disabledReason != "", func() { design.Tooltip(row, disabledReason) })
 	return row
 }
-
-// --- Selects, Combobox & Segmented Controls ---
 
 type selectSearchState struct{ query string }
 type richSelectOption[T comparable] struct {
@@ -439,10 +431,8 @@ func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
 		panel.Lang(uiLang())
 		bindPopupPanelLifecycle(panel, &activePanel, sel.reopen, 220, func() { emitIf(build != nil, func() { build(panel) }) })
 	})
-	ui.Effect(func() {
-		ui.OnCleanup(func() {
-			emitIf(sel.open != nil && sel.open.Peek() && activePanel.Valid(), func() { activePanel.Style(ui.Animate(nil)) })
-		})
+	ui.OnCleanup(func() {
+		emitIf(sel.open != nil && sel.open.Peek() && activePanel.Valid(), func() { activePanel.Style(ui.Animate(nil)) })
 	})
 }
 func (sel *studioSelectParts[T]) Item(value T) ui.Element {
@@ -1256,8 +1246,6 @@ func multiSelectFilterToolbar(key, label string, query *string, total int, allSe
 	}, wFill, s.Wrap(true), s.PaddingTop(t.Space.Inset.ControlY), s.PaddingX(t.Space.Inset.NestedY))
 }
 
-// --- Popovers & More Menu ---
-
 type popoverMotion struct {
 	kind  design.MotionKind
 	width float32
@@ -1327,10 +1315,8 @@ func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], mot
 			attachedExitTransition(panel, motion.kind)
 		}
 	}, pl)
-	ui.Effect(func() {
-		ui.OnCleanup(func() {
-			emitIf(open.Peek() && st != nil && st.activePanel.Valid(), func() { st.activePanel.Style(ui.Animate(nil)) })
-		})
+	ui.OnCleanup(func() {
+		emitIf(open.Peek() && st != nil && st.activePanel.Valid(), func() { st.activePanel.Style(ui.Animate(nil)) })
 	})
 }
 func popoverBody(panel ui.Element, fn func()) {
@@ -1451,8 +1437,6 @@ func moreMenuButton(opts moreMenuOptions) ui.Element {
 	return trigger
 }
 
-// --- Icon Buttons & Header Controls ---
-
 func resolvedHoverBg(c s.Color) s.Color                                { return pick(c.IsSet() && c.A > 0, c, s.Transparent) }
 func hoverPressColor(_ ui.Element, rest, _, _ s.Color, _ bool) s.Color { return rest }
 func applyHoverPressBg(el ui.Element, rest, hover, pressed s.Color, disabled bool) ui.Element {
@@ -1480,7 +1464,9 @@ func studioSquareIconButtonRender(label string, vt design.TactileVariantTokens, 
 	return b
 }
 func studioSquareIconButton(icon func() *ui.SVG, label string, vt design.TactileVariantTokens) ui.Element {
-	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) { b.Children(func() { remixicon.IconWithHover(icon, 14, fg, vt.Hover.Label, b) }) })
+	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) {
+		b.Children(func() { remixicon.IconWithHover(icon, 14, fg, vt.Hover.Label, b) })
+	})
 }
 func outlineIconButton(icon func() *ui.SVG, label string) ui.Element {
 	return studioSquareIconButton(icon, label, design.TactileTertiaryTokens(ui.Current().Theme().Dark))
@@ -1574,7 +1560,9 @@ func renderRefreshGlyphWithHover(size float32, fg, hoverFg s.Color, active bool,
 }
 func refreshIconButton(label string, active bool) ui.Element {
 	vt := neutralTactileIconFace()
-	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) { b.Children(func() { renderRefreshGlyphWithHover(14, fg, vt.Hover.Label, active, b) }) })
+	return studioSquareIconButtonRender(label, vt, func(b ui.Element, fg s.Color) {
+		b.Children(func() { renderRefreshGlyphWithHover(14, fg, vt.Hover.Label, active, b) })
+	})
 }
 func headerHeading(title string) ui.Element {
 	t := design.TokensOf()
@@ -1626,8 +1614,6 @@ func headerPrimaryCTAButton(icon func() *ui.SVG, visibleLabel, accessibleLabel s
 	emitIf(accessibleLabel != "" && accessibleLabel != visibleLabel, func() { design.Tooltip(b, accessibleLabel) })
 	return b
 }
-
-// --- Fact Grid & Filterable Table ---
 
 type factGridItem struct {
 	Label, Value, Subtext, CopyText            string
@@ -1765,8 +1751,6 @@ func filterableTable(opts filterableTableOptions) {
 		})
 	})
 }
-
-// --- Field validation & file browse helpers ---
 
 func pathError(value string) string {
 	return pick(value != "" && (!filepath.IsAbs(value) || strings.ContainsRune(value, 0)), l10n.TR("common.validation.abs_path"), "")

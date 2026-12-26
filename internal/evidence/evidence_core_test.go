@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"inferyard/internal/contracts/canonicaljson"
@@ -272,7 +273,6 @@ func TestV2TrialEvidenceEndToEndAndSinglePass(t *testing.T) {
 		t.Fatalf("ReadTokenBudgets: %v", err)
 	}
 
-	// Verify references for input, observation, request, log, and standalone file.
 	inRef, _ := ev.InputDocumentRef("run")
 	obsRef, _ := ev.ObservationRef("service_properties", "", "")
 	logRef, _ := ev.LogRef("events.jsonl")
@@ -293,7 +293,6 @@ func TestV2TrialEvidenceEndToEndAndSinglePass(t *testing.T) {
 		}
 	}
 
-	// Single-pass guarantee: each original file read & hashed exactly once, rawCache drained.
 	reads := ev.Reads()
 	for name := range mapAt(ev.Manifest(), "files") {
 		if isDerivedManifestName(name) {
@@ -307,7 +306,6 @@ func TestV2TrialEvidenceEndToEndAndSinglePass(t *testing.T) {
 		t.Fatalf("rawCache not drained: entries=%d bytes=%d", len(reads.rawCache), reads.rawCacheBytes)
 	}
 
-	// ReduceEvents + ServiceDrain
 	casesMap := map[string]map[string]any{}
 	for _, rc := range bundleDoc["cases"].([]any) {
 		m := rc.(map[string]any)
@@ -321,7 +319,6 @@ func TestV2TrialEvidenceEndToEndAndSinglePass(t *testing.T) {
 		t.Fatalf("ServiceDrain = %v", proof)
 	}
 
-	// Damaged derived summary.json tolerated; tampered original rejected.
 	_ = os.WriteFile(filepath.Join(runDir, "summary.json"), []byte(`{"tampered":true}`+"\n"), 0o600)
 	if lims, err := VerifyManifest(runDir); err != nil || len(lims) != 1 || lims[0] != "derived_evidence_damaged:summary.json" {
 		t.Fatalf("damaged summary = (%v, %v)", lims, err)
@@ -335,7 +332,6 @@ func TestV2TrialEvidenceEndToEndAndSinglePass(t *testing.T) {
 func TestIntegrityLayoutSymlinkAndReferenceNegatives(t *testing.T) {
 	tmp := t.TempDir()
 
-	// Symlink escape & path traversal rejected.
 	outside := filepath.Join(t.TempDir(), "secret.json")
 	_ = os.WriteFile(outside, []byte(`{}`), 0o600)
 	linkDir := t.TempDir()
@@ -350,7 +346,6 @@ func TestIntegrityLayoutSymlinkAndReferenceNegatives(t *testing.T) {
 		}
 	}
 
-	// Legacy v1 run.json and requests.jsonl rejected with *UnsupportedFormatError; mixed layout rejected.
 	v1Dir := filepath.Join(tmp, "v1-only")
 	_ = os.MkdirAll(v1Dir, 0o700)
 	_ = os.WriteFile(filepath.Join(v1Dir, "run.json"), []byte(`{"schema_version":3}`+"\n"), 0o600)
@@ -373,7 +368,6 @@ func TestIntegrityLayoutSymlinkAndReferenceNegatives(t *testing.T) {
 		t.Fatalf("requests.jsonl got %v", err)
 	}
 
-	// Truncated sealed .jsonl.gz rejected.
 	truncDir := generateV2Run(t, tmp, "trunc-v2", false)
 	rc, _, _ := OpenLog(truncDir, "events.jsonl")
 	rawEv, _ := io.ReadAll(rc)
@@ -393,7 +387,6 @@ func TestIntegrityLayoutSymlinkAndReferenceNegatives(t *testing.T) {
 		t.Fatalf("truncated sealed events got %v", err)
 	}
 
-	// Manifest identity mismatch, bad VerifyReference cases, unsealed handling, presentation seal.
 	refDir := generateV2Run(t, tmp, "ref-neg", false)
 	ev, err := LoadTrialEvidence(refDir, LoadOptions{})
 	if err != nil {
@@ -434,7 +427,6 @@ func TestIntegrityLayoutSymlinkAndReferenceNegatives(t *testing.T) {
 		t.Fatalf("unsealed allowed got (%+v, %v)", evU, err)
 	}
 
-	// Presentation seal valid & tampered.
 	presDir := filepath.Join(tmp, "pres")
 	_ = os.MkdirAll(presDir, 0o700)
 	_ = os.WriteFile(filepath.Join(presDir, "a.json"), []byte("{}\n"), 0o600)
@@ -448,7 +440,6 @@ func TestIntegrityLayoutSymlinkAndReferenceNegatives(t *testing.T) {
 		t.Fatal("expected presentation_bytes_changed")
 	}
 
-	// Studio pinned fixture, DirtyState future schema & RunStatus precedence.
 	fixtureRun := filepath.Join(repoRootDir(t), "internal", "evidence", "testdata", "run")
 	if _, err := LoadTrialEvidence(fixtureRun, LoadOptions{}); !IsEvidenceCode(err, "incomplete_layout_manifest") {
 		t.Fatalf("testdata/run strict got %v", err)
@@ -484,5 +475,291 @@ func TestValuesEqualTypedSlices(t *testing.T) {
 	b := map[string]any{"online_cpus": []any{int64(0), int64(1), int64(2), int64(3)}, "policies": []any{map[string]any{"id": "policy0"}}}
 	if !ValuesEqual(a, b) {
 		t.Fatal("expected nested typed slice maps equal")
+	}
+}
+
+func TestAtomicBytesNoOverwriteConcurrentRace(t *testing.T) {
+	dir := t.TempDir()
+	const rounds = 200
+	const contenders = 8
+
+	for r := range rounds {
+		target := filepath.Join(dir, fmt.Sprintf("immutable-%d.json", r))
+		start := make(chan struct{})
+		var successes atomic.Int32
+		var winner atomic.Int32
+		winner.Store(-1)
+		errCh := make(chan error, contenders)
+		var wg sync.WaitGroup
+		for g := range contenders {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				<-start
+				data := []byte(fmt.Sprintf(`{"writer":%d}`, id))
+				err := AtomicBytesWithOverwrite(target, data, false)
+				if err == nil {
+					successes.Add(1)
+					winner.Store(int32(id))
+					return
+				}
+				if !IsEvidenceCode(err, "atomic_write_failed") {
+					errCh <- fmt.Errorf("round %d writer %d: unexpected error %v", r, id, err)
+				}
+			}(g)
+		}
+		close(start)
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatal(err)
+		}
+		if got := successes.Load(); got != 1 {
+			t.Fatalf("round %d: got %d successes, want exactly 1", r, got)
+		}
+		raw, err := os.ReadFile(target)
+		if err != nil {
+			t.Fatalf("round %d: read winner file: %v", r, err)
+		}
+		want := fmt.Sprintf(`{"writer":%d}`, winner.Load())
+		if string(raw) != want {
+			t.Fatalf("round %d: content=%q want %q", r, string(raw), want)
+		}
+	}
+
+	existing := filepath.Join(dir, "immutable-0.json")
+	orig, err := os.ReadFile(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AtomicBytesWithOverwrite(existing, []byte(`{"overwrite":false}`), false); !IsEvidenceCode(err, "atomic_write_failed") {
+		t.Fatalf("AtomicBytesWithOverwrite(existing, false) = %v, want atomic_write_failed", err)
+	}
+	if after, err := os.ReadFile(existing); err != nil || !bytes.Equal(after, orig) {
+		t.Fatalf("existing file changed after rejected overwrite=false: %q vs %q err=%v", after, orig, err)
+	}
+	if err := AtomicBytes(existing, []byte(`{"overwrite":true}`)); err != nil {
+		t.Fatalf("AtomicBytes overwrite=true: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Fatalf("leaked temporary file: %s", e.Name())
+		}
+	}
+
+	linkDir := t.TempDir()
+	for r := range 40 {
+		target := filepath.Join(linkDir, fmt.Sprintf("link-%d.json", r))
+		start := make(chan struct{})
+		var successes atomic.Int32
+		var wg sync.WaitGroup
+		for g := range contenders {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				tmp := filepath.Join(linkDir, fmt.Sprintf(".%d-%d.tmp", r, id))
+				if err := os.WriteFile(tmp, []byte(fmt.Sprintf(`{"w":%d}`, id)), 0o600); err != nil {
+					t.Errorf("write tmp: %v", err)
+					return
+				}
+				<-start
+				if err := linkPublishNoReplace(tmp, target); err == nil {
+					successes.Add(1)
+				} else {
+					_ = os.Remove(tmp)
+				}
+			}(g)
+		}
+		close(start)
+		wg.Wait()
+		if got := successes.Load(); got != 1 {
+			t.Fatalf("linkPublishNoReplace round %d: got %d successes, want 1", r, got)
+		}
+	}
+}
+
+func TestPreparedRequestsErrorRecordedInCheckInputErrors(t *testing.T) {
+	root := t.TempDir()
+	j, err := OpenTrialJournal(minimalJournalOpts(root, "corrupt-prep-ev"))
+	if err != nil {
+		t.Fatalf("OpenTrialJournal: %v", err)
+	}
+	runDir := j.Dir()
+	if err := j.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(runDir, "request-bodies.jsonl")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	evMissing, err := LoadTrialEvidence(runDir, LoadOptions{AllowUnsealed: true})
+	if err != nil {
+		t.Fatalf("LoadTrialEvidence(missing request-bodies): %v", err)
+	}
+	if ids, err := evMissing.PreparedRequestIDs(); err != nil || len(ids) != 0 {
+		t.Fatalf("PreparedRequestIDs(missing) = (%v, %v), want empty/nil", ids, err)
+	}
+	if err := evMissing.CheckInputErrors(); err != nil {
+		t.Fatalf("CheckInputErrors(missing) = %v, want nil", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(runDir, "request-bodies.jsonl"), []byte("{CORRUPT_NOT_JSON\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	evCorrupt, err := LoadTrialEvidence(runDir, LoadOptions{AllowUnsealed: true})
+	if err != nil {
+		t.Fatalf("LoadTrialEvidence(corrupt): %v", err)
+	}
+	if _, err := evCorrupt.PreparedRequestIDs(); !IsEvidenceCode(err, "invalid_prepared_request") {
+		t.Fatalf("PreparedRequestIDs(corrupt) = %v, want invalid_prepared_request", err)
+	}
+	if err := evCorrupt.CheckInputErrors(); !IsEvidenceCode(err, "invalid_prepared_request") {
+		t.Fatalf("CheckInputErrors(corrupt) = %v, want invalid_prepared_request", err)
+	}
+	readsBefore := evCorrupt.Reads().diskReadCount["request-bodies.jsonl"]
+	if _, err := evCorrupt.PreparedRequestIDs(); !IsEvidenceCode(err, "invalid_prepared_request") {
+		t.Fatalf("second PreparedRequestIDs(corrupt) = %v, want invalid_prepared_request", err)
+	}
+	if got := evCorrupt.Reads().diskReadCount["request-bodies.jsonl"]; got != readsBefore {
+		t.Fatalf("sticky error re-read disk: before=%d after=%d", readsBefore, got)
+	}
+}
+
+func TestVerifyManifestRejectsEmptyIncompleteAndMixedAndPresentationSealDuplicates(t *testing.T) {
+	emptyDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(emptyDir, "events.jsonl"), []byte("CORRUPT GARBAGE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emptyManifest := `{"schema_version":3,"evidence_layout_version":2,"run_id":"run-empty","sealed":true,"files":{}}`
+	if err := os.WriteFile(filepath.Join(emptyDir, "manifest.json"), []byte(emptyManifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if lims, err := VerifyManifest(emptyDir); !IsEvidenceCode(err, "invalid_manifest") {
+		t.Fatalf("VerifyManifest(empty files) = (%v, %v), want invalid_manifest", lims, err)
+	}
+
+	partialDir := t.TempDir()
+	inputsBytes := []byte(`{"schema_version":3}` + "\n")
+	if err := os.WriteFile(filepath.Join(partialDir, "inputs.json"), inputsBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(partialDir, "events.jsonl"), []byte("CORRUPT UNSEALED\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	partialManifest, err := canonicaljson.MarshalCompact(map[string]any{
+		"schema_version": 3, "evidence_layout_version": 2, "run_id": "run-partial", "sealed": true,
+		"files": map[string]any{
+			"inputs.json": map[string]any{"sha256": SHA256Bytes(inputsBytes), "bytes": int64(len(inputsBytes)), "derived": false},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(partialDir, "manifest.json"), partialManifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if lims, err := VerifyManifest(partialDir); !IsEvidenceCode(err, "incomplete_layout_manifest") {
+		t.Fatalf("VerifyManifest(incomplete files) = (%v, %v), want incomplete_layout_manifest", lims, err)
+	}
+
+	mixedDir := generateV2Run(t, t.TempDir(), "verify-mixed", false)
+	if err := os.WriteFile(filepath.Join(mixedDir, "events.jsonl"), []byte("ROGUE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if lims, err := VerifyManifest(mixedDir); !IsEvidenceCode(err, "mixed_evidence_layout") {
+		t.Fatalf("VerifyManifest(mixed plain+gz) = (%v, %v), want mixed_evidence_layout", lims, err)
+	}
+
+	sealDir := t.TempDir()
+	aPath := filepath.Join(sealDir, "a.html")
+	bPath := filepath.Join(sealDir, "b.html")
+	if err := os.WriteFile(aPath, []byte("original-a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bPath, []byte("original-b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sealBytes, err := canonicaljson.MarshalCompact(map[string]any{
+		"definition": presentationSealDef,
+		"files": map[string]any{
+			"a.html": SHA256Bytes([]byte("original-a")),
+			"b.html": SHA256Bytes([]byte("original-b")),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sealDir, presentationSealFile), sealBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPresentationSeal(sealDir, []string{"a.html", "b.html"}); err != nil {
+		t.Fatalf("CheckPresentationSeal(intact): %v", err)
+	}
+	if err := os.WriteFile(bPath, []byte("TAMPERED-B"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckPresentationSeal(sealDir, []string{"a.html", "b.html"}); !IsEvidenceCode(err, "presentation_bytes_changed") {
+		t.Fatalf("CheckPresentationSeal(normal tampered) = %v, want presentation_bytes_changed", err)
+	}
+	if err := CheckPresentationSeal(sealDir, []string{"a.html", "a.html"}); !IsEvidenceCode(err, "presentation_seal_invalid") {
+		t.Fatalf("CheckPresentationSeal(duplicate names) = %v, want presentation_seal_invalid", err)
+	}
+	if err := CheckPresentationSeal(sealDir, []string{"a.html"}); !IsEvidenceCode(err, "presentation_seal_invalid") {
+		t.Fatalf("CheckPresentationSeal(subset names) = %v, want presentation_seal_invalid", err)
+	}
+}
+
+func TestTrialEvidenceJSONLSurfacesCorruptErrorsAndPreservesUnsealedMissing(t *testing.T) {
+	root := t.TempDir()
+	j, err := OpenTrialJournal(minimalJournalOpts(root, "jsonl-corrupt-1"))
+	if err != nil {
+		t.Fatalf("OpenTrialJournal: %v", err)
+	}
+	runDir := j.Dir()
+	if err := j.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(runDir, "events.jsonl")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	evMissing, err := LoadTrialEvidence(runDir, LoadOptions{AllowUnsealed: true})
+	if err != nil {
+		t.Fatalf("LoadTrialEvidence(missing): %v", err)
+	}
+	if recs, tails, err := evMissing.JSONL("events.jsonl"); err != nil || len(recs) != 0 || len(tails) != 0 {
+		t.Fatalf("JSONL(unsealed missing) = (%v, %v, %v), want empty/nil/nil", recs, tails, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(runDir, "events.jsonl"), []byte("{\"ok\":1}\n{\"partial\":"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	evTail, err := LoadTrialEvidence(runDir, LoadOptions{AllowUnsealed: true})
+	if err != nil {
+		t.Fatalf("LoadTrialEvidence(tail): %v", err)
+	}
+	if recs, tails, err := evTail.JSONL("events.jsonl"); err != nil || len(recs) != 1 || len(tails) != 1 {
+		t.Fatalf("JSONL(unsealed tail) = (len=%d, tails=%v, err=%v), want 1/1/nil", len(recs), tails, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(runDir, "events.jsonl"), []byte("{\"ok\":1}\n{BROKEN_JSON\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	evCorrupt, err := LoadTrialEvidence(runDir, LoadOptions{AllowUnsealed: true})
+	if err != nil {
+		t.Fatalf("LoadTrialEvidence(corrupt): %v", err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		recs, tails, err := evCorrupt.JSONL("events.jsonl")
+		if !IsEvidenceCode(err, "corrupt_jsonl_evidence") || recs != nil || tails != nil {
+			t.Fatalf("JSONL(corrupt) attempt %d = (%v, %v, %v), want corrupt_jsonl_evidence", attempt, recs, tails, err)
+		}
+	}
+	if _, _, err := evCorrupt.CheckedJSONL("events.jsonl"); !IsEvidenceCode(err, "corrupt_jsonl_evidence") {
+		t.Fatalf("CheckedJSONL(corrupt) = %v, want corrupt_jsonl_evidence", err)
 	}
 }

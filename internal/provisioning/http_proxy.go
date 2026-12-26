@@ -1,8 +1,10 @@
 package provisioning
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +32,7 @@ const (
 	HFMirrorProbeActive, HFMirrorProbeUnreachable = "active", "unreachable"
 	DefaultHFMirrorProbePath                      = "/api/models/unsloth/SmolLM2-135M-Instruct-GGUF/revision/main"
 	defaultHFMirrorProbeTimeout                   = 8 * time.Second
+	maxHFMirrorProbeBodyBytes                     = 4 << 20
 )
 
 var (
@@ -734,8 +737,15 @@ func ProbeHFMirror(ctx context.Context, opts HFMirrorProbeOptions) HFMirrorProbe
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") || strings.HasPrefix(strings.TrimSpace(string(snippet)), "<") {
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxHFMirrorProbeBodyBytes+1))
+		if readErr != nil {
+			return fail(resp.StatusCode, classifyNetError(readErr))
+		}
+		if len(body) > maxHFMirrorProbeBodyBytes || strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+			return fail(resp.StatusCode, "unexpected_content")
+		}
+		trimmed := bytes.TrimSpace(body)
+		if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') || !json.Valid(trimmed) {
 			return fail(resp.StatusCode, "unexpected_content")
 		}
 		return HFMirrorProbeResult{Endpoint: endpoint, Status: HFMirrorProbeActive, HTTPStatus: resp.StatusCode}

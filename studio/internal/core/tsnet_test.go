@@ -78,7 +78,6 @@ func TestServiceTSNetConfigurePersistEventsAndLogout(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = svc.Shutdown(context.Background()) })
 
-	// Invalid control URL must fail without mutating settings or invoking hub.
 	if _, apiErr := svc.ConfigureTSNet(remote.TSNetConfig{Enabled: true, ControlURL: "ftp://bad.example"}); apiErr == nil || apiErr.Code != "invalid_request" {
 		t.Fatalf("expected invalid_request for bad control URL, got %+v", apiErr)
 	}
@@ -86,7 +85,6 @@ func TestServiceTSNetConfigurePersistEventsAndLogout(t *testing.T) {
 		t.Fatalf("hub ConfigureTSNet should not be called on invalid URL: %+v", hub.configureLog)
 	}
 
-	// Backend failure must not persist tsnet_enabled=true.
 	hub.configureErr = errors.New("start failed")
 	if st, apiErr := svc.ConfigureTSNet(remote.TSNetConfig{Enabled: true}); apiErr == nil || st.State != remote.TSNetStateError {
 		t.Fatalf("expected error on backend failure, got st=%+v err=%+v", st, apiErr)
@@ -95,7 +93,6 @@ func TestServiceTSNetConfigurePersistEventsAndLogout(t *testing.T) {
 		t.Fatalf("failed ConfigureTSNet must not persist tsnet_enabled=true")
 	}
 
-	// Successful enable invokes hub exactly once and persists normalized settings.
 	hub.configureErr = nil
 	hub.configureLog = nil
 	st, apiErr := svc.ConfigureTSNet(remote.TSNetConfig{Enabled: true, ControlURL: "https://hs.example.com/"})
@@ -113,7 +110,6 @@ func TestServiceTSNetConfigurePersistEventsAndLogout(t *testing.T) {
 		t.Fatalf("settings did not persist tsnet config: %+v", saved)
 	}
 
-	// HubEventTSNetUpdated must forward on Service.Bus as node.tsnet.updated.
 	wakeCh, unsub, seq := svc.Bus.Subscribe()
 	t.Cleanup(unsub)
 	connSt := remote.TSNetStatus{Enabled: true, State: remote.TSNetStateConnected, IPv4: "100.64.2.5"}
@@ -136,7 +132,6 @@ func TestServiceTSNetConfigurePersistEventsAndLogout(t *testing.T) {
 		}
 	}
 
-	// Logout clears backend and persists tsnet_enabled=false without double-configuring hub.
 	st, apiErr = svc.LogoutTSNet(context.Background())
 	if apiErr != nil || st.State != remote.TSNetStateDisabled {
 		t.Fatalf("LogoutTSNet: st=%+v err=%+v", st, apiErr)

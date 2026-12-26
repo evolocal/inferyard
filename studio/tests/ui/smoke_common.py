@@ -25,9 +25,10 @@ REPO_ROOT = UI_DIR.parents[2]
 DEFAULT_WINDOW_TITLE = "InferYard Studio"
 DEFAULT_LOCALE = "zh-Hans"
 DEFAULT_TIMEOUT_SECONDS = 30.0
+MAX_ACCESSIBILITY_NODES = 2048
+LANDING_PAGE_ID = "overview"
 DISABLE_UPDATE_URL = "http://127.0.0.1:1/disabled"
 
-# Exact top-level i18n key namespaces from studio/internal/l10n/locales/*/*.json.
 I18N_KEY_PREFIXES: frozenset[str] = frozenset({
     "agent_bench", "app", "benchmarks", "browse", "chart", "chat", "client",
     "common", "community", "core", "dashboard", "desktop", "detail", "dev",
@@ -37,7 +38,6 @@ I18N_KEY_PREFIXES: frozenset[str] = frozenset({
     "sweep", "tray", "update", "workspace",
 })
 
-# Two-segment filename or host suffixes that never appear as two-segment i18n keys.
 NON_KEY_TWO_SEGMENT_SUFFIXES: frozenset[str] = frozenset({
     "json", "jsonl", "yaml", "yml", "toml", "txt", "log", "md", "exe", "dmg",
     "pkg", "deb", "rpm", "zip", "gz", "tar", "png", "ico", "icns", "go", "py",
@@ -45,7 +45,7 @@ NON_KEY_TWO_SEGMENT_SUFFIXES: frozenset[str] = frozenset({
     "net", "cn", "ai",
 })
 
-_URL_RE = re.compile(r"(?:https?|file)://\S+", re.IGNORECASE)
+_URL_RE = re.compile(r"(?:https?|file|inferyard)://\S+", re.IGNORECASE)
 _I18N_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9_./\\@-])([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)(?![A-Za-z0-9_./\\@-])"
 )
@@ -57,6 +57,29 @@ class SubprocessRunner(Protocol):
         timeout: float | None = None, env: Mapping[str, str] | None = None,
         cwd: Path | None = None, check: bool = False,
     ) -> subprocess.CompletedProcess[str]: ...
+
+
+class DriverNavStepDict(TypedDict):
+    page_id: str
+    trigger_label: str
+    expected_markers: list[str]
+    is_tab: bool
+
+
+class DriverNavPlanDict(TypedDict):
+    locale: str
+    landing_page_id: str
+    required_landing_controls: list[str]
+    steps: list[DriverNavStepDict]
+
+
+class PageReportDict(TypedDict):
+    page: str
+    ok: bool
+    control_count: int
+    missing_markers: list[str]
+    leaked_i18n_keys: list[str]
+    errors: list[str]
 
 
 class SmokeRunReportDict(TypedDict):
@@ -71,6 +94,8 @@ class SmokeRunReportDict(TypedDict):
     accessible_node_count: int
     sample_nodes: list[str]
     leaked_i18n_keys: list[str]
+    pages_visited: list[str]
+    pages: list[PageReportDict]
     host_inferyard_unchanged: bool
     leftover_pids: list[int]
     accessibility_mode: str
@@ -104,6 +129,78 @@ class HostInferyardSnapshot:
 
 
 @dataclass(frozen=True)
+class SmokeNavStep:
+    page_id: str
+    trigger_label: str
+    expected_markers: tuple[str, ...]
+    is_tab: bool = False
+
+
+@dataclass(frozen=True)
+class SmokeNavigationPlan:
+    locale: str
+    landing_page_id: str
+    required_landing_controls: tuple[str, ...]
+    steps: tuple[SmokeNavStep, ...]
+
+    def to_driver_dict(self) -> DriverNavPlanDict:
+        return {
+            "locale": self.locale,
+            "landing_page_id": self.landing_page_id,
+            "required_landing_controls": list(self.required_landing_controls),
+            "steps": [
+                {
+                    "page_id": step.page_id,
+                    "trigger_label": step.trigger_label,
+                    "expected_markers": list(step.expected_markers),
+                    "is_tab": step.is_tab,
+                }
+                for step in self.steps
+            ],
+        }
+
+
+@dataclass(frozen=True)
+class PageSnapshot:
+    page: str
+    control_count: int
+    unique_texts: tuple[str, ...]
+    invoked: bool = True
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class PageEvaluation:
+    page: str
+    ok: bool
+    control_count: int
+    missing_markers: tuple[str, ...]
+    leaked_i18n_keys: tuple[str, ...]
+    errors: tuple[str, ...]
+
+    def to_json_dict(self) -> PageReportDict:
+        return {
+            "page": self.page,
+            "ok": self.ok,
+            "control_count": self.control_count,
+            "missing_markers": list(self.missing_markers),
+            "leaked_i18n_keys": list(self.leaked_i18n_keys),
+            "errors": list(self.errors),
+        }
+
+
+@dataclass(frozen=True)
+class SessionEvaluation:
+    ok: bool
+    window_title_matched: bool
+    node_count: int
+    pages_visited: tuple[str, ...]
+    page_results: tuple[PageEvaluation, ...]
+    leaked_i18n_keys: tuple[str, ...]
+    errors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class TreeEvaluation:
     ok: bool
     window_title_matched: bool
@@ -125,6 +222,8 @@ class SmokeRunReport:
     accessible_node_count: int = 0
     sample_nodes: tuple[str, ...] = ()
     leaked_i18n_keys: tuple[str, ...] = ()
+    pages_visited: tuple[str, ...] = ()
+    page_results: tuple[PageEvaluation, ...] = ()
     host_inferyard_unchanged: bool = True
     leftover_pids: tuple[int, ...] = ()
     accessibility_mode: str = ""
@@ -143,6 +242,8 @@ class SmokeRunReport:
             "accessible_node_count": self.accessible_node_count,
             "sample_nodes": list(self.sample_nodes),
             "leaked_i18n_keys": list(self.leaked_i18n_keys),
+            "pages_visited": list(self.pages_visited),
+            "pages": [result.to_json_dict() for result in self.page_results],
             "host_inferyard_unchanged": self.host_inferyard_unchanged,
             "leftover_pids": list(self.leftover_pids),
             "accessibility_mode": self.accessibility_mode,
@@ -291,6 +392,61 @@ def find_leaked_i18n_keys(texts: Sequence[str]) -> tuple[str, ...]:
     return tuple(leaked)
 
 
+def smoke_navigation_plan(locale: str = DEFAULT_LOCALE) -> SmokeNavigationPlan:
+    if locale.strip().lower().startswith("en"):
+        return SmokeNavigationPlan(
+            locale="en",
+            landing_page_id=LANDING_PAGE_ID,
+            required_landing_controls=("Overview", "Services", "Models", "Engines", "Settings"),
+            steps=(
+                SmokeNavStep("services", "Services", ("Managed Service", "Model Services", "Apps"), is_tab=False),
+                SmokeNavStep("models", "Models", ("Recommended", "Installed", "Downloadable"), is_tab=False),
+                SmokeNavStep(
+                    "settings", "Settings",
+                    ("General", "Downloads & Network", "Desktop & Background", "Workspace", "About"),
+                    is_tab=False,
+                ),
+                SmokeNavStep("settings:general", "General", ("Interface Language",), is_tab=True),
+                SmokeNavStep("settings:network", "Downloads & Network", ("Default Model Download Source",), is_tab=True),
+                SmokeNavStep("settings:desktop", "Desktop & Background", ("Software Update",), is_tab=True),
+                SmokeNavStep("settings:workspace", "Workspace", ("Workspace Directory",), is_tab=True),
+                SmokeNavStep("settings:about", "About", ("About InferYard Studio",), is_tab=True),
+            ),
+        )
+    return SmokeNavigationPlan(
+        locale="zh-Hans",
+        landing_page_id=LANDING_PAGE_ID,
+        required_landing_controls=("总览", "服务", "模型", "引擎", "设置"),
+        steps=(
+            SmokeNavStep("services", "服务", ("受管服务", "模型服务", "客户端"), is_tab=False),
+            SmokeNavStep("models", "模型", ("推荐", "已安装", "可下载"), is_tab=False),
+            SmokeNavStep("settings", "设置", ("通用", "下载与网络", "桌面与后台", "工作区", "关于"), is_tab=False),
+            SmokeNavStep("settings:general", "通用", ("界面语言",), is_tab=True),
+            SmokeNavStep("settings:network", "下载与网络", ("模型默认下载源",), is_tab=True),
+            SmokeNavStep("settings:desktop", "桌面与后台", ("软件更新",), is_tab=True),
+            SmokeNavStep("settings:workspace", "工作区", ("工作区目录",), is_tab=True),
+            SmokeNavStep("settings:about", "关于", ("关于 InferYard Studio",), is_tab=True),
+        ),
+    )
+
+
+def control_label_matches(text: str, expected: str) -> bool:
+    stripped = text.strip()
+    if stripped == expected:
+        return True
+    counted_prefix = f"{expected} · "
+    if stripped.startswith(counted_prefix):
+        remainder = stripped[len(counted_prefix):]
+        return bool(remainder and remainder[0].isdigit())
+    if stripped.startswith(f"{expected} (") or stripped.startswith(f"{expected}("):
+        return bool(re.fullmatch(rf"{re.escape(expected)} ?\(\d+\)", stripped))
+    return False
+
+
+def has_matching_control(texts: Sequence[str], expected: str) -> bool:
+    return any(control_label_matches(text, expected) for text in texts)
+
+
 def evaluate_accessibility_tree(
     window_title: str, texts: Sequence[str], *, control_count: int | None = None,
     expected_title: str = DEFAULT_WINDOW_TITLE,
@@ -307,6 +463,100 @@ def evaluate_accessibility_tree(
     if leaked:
         errors.append(f"Detected leaked i18n keys: {', '.join(leaked)}")
     return TreeEvaluation(not errors, title_matched, effective_count, leaked, tuple(errors))
+
+
+def _evaluate_page_snapshot(
+    page_id: str, snap: PageSnapshot | None, expected_markers: Sequence[str], *,
+    missing_label: str, trigger_label: str = "",
+) -> PageEvaluation:
+    if snap is None:
+        err = f"Missing visited page snapshot {page_id!r}"
+        return PageEvaluation(page_id, False, 0, tuple(expected_markers), (), (err,))
+    unique_texts = dedupe_nonempty_texts(snap.unique_texts)
+    eff_count = max(snap.control_count, 0)
+    leaked = find_leaked_i18n_keys(unique_texts)
+    missing = tuple(m for m in expected_markers if not has_matching_control(unique_texts, m))
+    page_errors: list[str] = []
+    if snap.error:
+        page_errors.append(f"Page {page_id!r}: {snap.error}")
+    if not snap.invoked:
+        action_desc = f"{trigger_label!r} for page {page_id!r}" if trigger_label else f"page {page_id!r}"
+        if not snap.error:
+            page_errors.append(f"Failed to invoke {action_desc}")
+    if eff_count == 0 or not unique_texts:
+        page_errors.append(f"Page {page_id!r} accessibility tree contained no named controls")
+    elif missing:
+        page_errors.append(f"Page {page_id!r} missing expected {missing_label}: {', '.join(missing)}")
+    if leaked:
+        page_errors.append(f"Page {page_id!r} leaked i18n keys: {', '.join(leaked)}")
+    return PageEvaluation(page_id, not page_errors, eff_count, missing, leaked, tuple(page_errors))
+
+
+def evaluate_smoke_session(
+    window_title: str,
+    pages_data: Sequence[PageSnapshot],
+    locale: str = DEFAULT_LOCALE,
+    *,
+    expected_title: str = DEFAULT_WINDOW_TITLE,
+) -> SessionEvaluation:
+    plan = smoke_navigation_plan(locale)
+    by_page: dict[str, PageSnapshot] = {snap.page: snap for snap in pages_data}
+    title_matched = expected_title.lower() in window_title.strip().lower()
+    errors: list[str] = []
+    if not title_matched:
+        errors.append(f"Window title {window_title!r} did not contain expected {expected_title!r}")
+    all_leaked: list[str] = []
+    seen_leaked: set[str] = set()
+
+    def record_leaked(keys: Sequence[str]) -> None:
+        for key in keys:
+            if key not in seen_leaked:
+                seen_leaked.add(key)
+                all_leaked.append(key)
+
+    title_leaked = find_leaked_i18n_keys((window_title,))
+    if title_leaked:
+        record_leaked(title_leaked)
+        errors.append(f"Window title leaked i18n keys: {', '.join(title_leaked)}")
+
+    page_results: list[PageEvaluation] = []
+    landing_eval = _evaluate_page_snapshot(
+        plan.landing_page_id, by_page.get(plan.landing_page_id),
+        plan.required_landing_controls, missing_label="navigation controls",
+    )
+    page_results.append(landing_eval)
+    record_leaked(landing_eval.leaked_i18n_keys)
+    errors.extend(landing_eval.errors)
+
+    expected_ids = {plan.landing_page_id}
+    for step in plan.steps:
+        expected_ids.add(step.page_id)
+        step_eval = _evaluate_page_snapshot(
+            step.page_id, by_page.get(step.page_id), step.expected_markers,
+            missing_label="markers", trigger_label=step.trigger_label,
+        )
+        page_results.append(step_eval)
+        record_leaked(step_eval.leaked_i18n_keys)
+        errors.extend(step_eval.errors)
+
+    for snap in pages_data:
+        if snap.page not in expected_ids:
+            extra_leaked = find_leaked_i18n_keys(snap.unique_texts)
+            if extra_leaked:
+                record_leaked(extra_leaked)
+                errors.append(f"Page {snap.page!r} leaked i18n keys: {', '.join(extra_leaked)}")
+
+    node_count = max((max(snap.control_count, 0) for snap in pages_data), default=0)
+    pages_visited = tuple(snap.page for snap in pages_data if snap.invoked and snap.unique_texts)
+    return SessionEvaluation(
+        ok=not errors,
+        window_title_matched=title_matched,
+        node_count=node_count,
+        pages_visited=pages_visited,
+        page_results=tuple(page_results),
+        leaked_i18n_keys=tuple(all_leaked),
+        errors=tuple(errors),
+    )
 
 
 def capture_host_inferyard_snapshot(host_home: Path | None = None) -> HostInferyardSnapshot:
@@ -448,6 +698,47 @@ def finalize_tree_report(
         binary=str(binary), locale=locale, elapsed_seconds=time.perf_counter() - started,
         window_title=window_title, accessible_node_count=tree_eval.node_count,
         sample_nodes=tuple(texts[:20]), leaked_i18n_keys=tree_eval.leaked_i18n_keys,
+        host_inferyard_unchanged=host_ok, leftover_pids=leftovers,
+        accessibility_mode=accessibility_mode, reason="; ".join(errors),
+    ))
+    print(f"{suite} {'passed' if passed else 'failed'}: {out_dir / 'run.json'}", flush=True)
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+    return exit_code
+
+
+def finalize_session_report(
+    suite: str, plat: str, out_dir: Path, *, binary: Path, locale: str, started: float,
+    window_title: str, pages: Sequence[PageSnapshot], tree_found: bool,
+    host_snapshot: HostInferyardSnapshot, leftovers: tuple[int, ...],
+    accessibility_mode: str, errors: list[str], degraded_reason: str = "",
+) -> int:
+    host_ok, host_err = verify_host_inferyard_unchanged(host_snapshot)
+    if not host_ok:
+        errors.append(host_err)
+    if degraded_reason:
+        exit_code = EXIT_FAIL if errors else EXIT_SKIPPED_OFFLINE
+        reason = "; ".join(errors) if errors else degraded_reason
+        return _write_status_report(
+            suite, plat, out_dir, status="failed" if errors else "skipped_offline",
+            exit_code=exit_code, binary=str(binary), locale=locale, started=started,
+            accessibility_mode=accessibility_mode, reason=reason,
+            host_inferyard_unchanged=host_ok, leftover_pids=leftovers,
+        )
+    session_eval = evaluate_smoke_session(
+        window_title, pages, locale, expected_title=DEFAULT_WINDOW_TITLE
+    )
+    if tree_found:
+        errors.extend(session_eval.errors)
+    sample_texts = dedupe_nonempty_texts([text for snap in pages for text in snap.unique_texts])[:20]
+    passed = not errors
+    exit_code = EXIT_PASS if passed else EXIT_FAIL
+    write_run_report(out_dir, SmokeRunReport(
+        suite=suite, platform=plat, status="passed" if passed else "failed", exit_code=exit_code,
+        binary=str(binary), locale=locale, elapsed_seconds=time.perf_counter() - started,
+        window_title=window_title, accessible_node_count=session_eval.node_count,
+        sample_nodes=sample_texts, leaked_i18n_keys=session_eval.leaked_i18n_keys,
+        pages_visited=session_eval.pages_visited, page_results=session_eval.page_results,
         host_inferyard_unchanged=host_ok, leftover_pids=leftovers,
         accessibility_mode=accessibility_mode, reason="; ".join(errors),
     ))

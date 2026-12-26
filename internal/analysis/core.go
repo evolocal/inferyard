@@ -201,13 +201,19 @@ func strictFiniteFloat(v any) (float64, bool) {
 	}
 	switch n := v.(type) {
 	case float64:
-		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
+		if !math.IsNaN(n) && !math.IsInf(n, 0) {
+			return n, true
+		}
 	case float32:
 		f := float64(n)
-		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
+		if !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return f, true
+		}
 	case json.Number:
 		f, err := strconv.ParseFloat(string(n), 64)
-		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+		if err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return f, true
+		}
 	}
 	return 0, false
 }
@@ -536,13 +542,31 @@ func deepCopyAny(v any) any {
 	return parseCanonical(raw, err, v)
 }
 func pythonMedian(values []any) any {
-	if len(values) == 0 {
+	type item struct {
+		raw any
+		f   float64
+	}
+	valid := make([]item, 0, len(values))
+	for _, v := range values {
+		f, ok := strictFiniteFloat(v)
+		if !ok {
+			continue
+		}
+		valid = append(valid, item{raw: normalizeScalar(v), f: f})
+	}
+	if len(valid) == 0 {
 		return nil
 	}
-	norm := mapSlice(values, normalizeScalar)
-	slices.SortStableFunc(norm, func(a, b any) int { return cmp.Compare(floatOf(a), floatOf(b)) })
-	mid := len(norm) / 2
-	return pick(len(norm)%2 == 1, norm[mid], any((floatOf(norm[max(0, mid-1)])+floatOf(norm[mid]))/2.0))
+	slices.SortStableFunc(valid, func(a, b item) int { return cmp.Compare(a.f, b.f) })
+	mid := len(valid) / 2
+	if len(valid)%2 == 1 {
+		return valid[mid].raw
+	}
+	avg := (valid[mid-1].f + valid[mid].f) / 2.0
+	if math.IsInf(avg, 0) {
+		avg = valid[mid-1].f/2.0 + valid[mid].f/2.0
+	}
+	return avg
 }
 func subScalar(a, b any) any {
 	if ia, okA := strictInt(a); okA {

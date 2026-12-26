@@ -78,7 +78,7 @@ class TestInstallPs1Contract(unittest.TestCase):
             "Conflicting SHA-256 entries for $AssetName in SHA256SUMS",
         ):
             self.assertIn(token, text, msg=f"install.ps1 missing token: {token}")
-        self.assertNotIn(" ?? ", text)  # Keep Windows PowerShell 5.1 compatibility.
+        self.assertNotIn(" ?? ", text)
         link_block = text[text.index("if ($LinkStudio)") : text.index("if ($DetectedStudioCli)")]
         self.assertIn("Join-Path $InstallDir 'inferyard.exe'", link_block)
         self.assertNotIn("$env:LOCALAPPDATA", link_block)
@@ -108,7 +108,6 @@ class TestInstallPs1WindowsExecution(unittest.TestCase):
                     r2 = _run_ps1(["-Version", v2, "-Repo", "example-org/infer-yard", "-InstallDir", str(bin_dir), "-DownloadBase", srv2.base_url], shell_exe=shell, local_app_data=lad)
                     self.assertEqual((r2.returncode, (bin_dir / "inferyard.exe").read_bytes()), (0, p2), msg=r2.stderr)
 
-                # Relative -InstallDir after Set-Location.
                 wd = Path(tmp) / "rel-wd"
                 wd.mkdir()
                 q = lambda s: "'" + s.replace("'", "''") + "'"
@@ -117,7 +116,6 @@ class TestInstallPs1WindowsExecution(unittest.TestCase):
                     r_rel = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd], env=_clean_ps_env(lad), text=True, capture_output=True, timeout=60, check=False)
                     self.assertEqual((r_rel.returncode, (wd / "bin/inferyard.exe").read_bytes()), (0, p2), msg=r_rel.stderr)
 
-        # Checksum mismatch, conflicting sums, existing dir, and non-loopback HTTP rejection.
         with _FixtureServer({f"/{a2}": b"bad", "/SHA256SUMS": f"{'a'*64}  {a2}\n".encode()}) as srv, tempfile.TemporaryDirectory() as tmp:
             bdir = Path(tmp) / "bin"
             bdir.mkdir()

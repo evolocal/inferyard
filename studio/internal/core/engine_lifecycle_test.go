@@ -38,7 +38,6 @@ func TestEngineLifecycleStartStopAndCrashNotice(t *testing.T) {
 		t.Fatalf("expected live identity & port %d, got %+v", port, running)
 	}
 
-	// Verify endpoint probe against running helper.
 	probe := TestServiceEndpoint(t.Context(), running.Endpoint+"/v1", "test")
 	if !probe.OK || probe.Reply != "OK" {
 		t.Fatalf("TestServiceEndpoint failed: %+v", probe)
@@ -53,7 +52,6 @@ func TestEngineLifecycleStartStopAndCrashNotice(t *testing.T) {
 	}
 	pollUntilCond(t, 8*time.Second, func() bool { return s.Engine().State == "stopped" })
 
-	// Start a standalone helper and trigger an unexpected OOM crash to verify exit notice + hint.
 	port2 := freePort(t)
 	startup := Startup{
 		Path: bin, Args: []string{"--port", strconv.Itoa(port2), "--host", "127.0.0.1"},
@@ -89,15 +87,12 @@ func TestValidateStartupSecurityInvariants(t *testing.T) {
 	must(t, err)
 	dir := t.TempDir()
 
-	// Reject non-loopback bind without LANAccess.
 	if _, _, apiErr := validateStartup(Startup{Path: bin, Args: []string{"--host", "0.0.0.0", "--port", "8080"}}); apiErr == nil || apiErr.Code != "engine_host_not_loopback" {
 		t.Fatalf("expected loopback rejection, got %+v", apiErr)
 	}
-	// Allow 0.0.0.0 when LANAccess is explicitly set.
 	if host, port, apiErr := validateStartup(Startup{Path: bin, Args: []string{"--host", "0.0.0.0", "--port", "8080"}, LANAccess: true}); apiErr != nil || host != "0.0.0.0" || port != 8080 {
 		t.Fatalf("expected LAN bind allowed, got host=%q port=%d err=%+v", host, port, apiErr)
 	}
-	// Reject credentials in args.
 	for _, badArgs := range [][]string{
 		{"--host", "127.0.0.1", "--port", "8080", "--api-key", "secret"},
 		{"--host", "127.0.0.1", "--port", "8080", "--hf-token=hf_abc"},
@@ -107,7 +102,6 @@ func TestValidateStartupSecurityInvariants(t *testing.T) {
 			t.Fatalf("expected credentials forbidden for %v, got %+v", badArgs, apiErr)
 		}
 	}
-	// Reject invalid working dir or HOME override for local engines.
 	if _, _, apiErr := validateStartup(Startup{
 		Path: bin, Kind: "direct_process", Local: true, Endpoint: "http://127.0.0.1:8080",
 		Args: []string{"--host", "127.0.0.1", "--port", "8080"}, WorkingDirectory: dir,
@@ -119,7 +113,6 @@ func TestValidateStartupSecurityInvariants(t *testing.T) {
 
 func TestOrphanOwnerDetectionAndIdentityGuard(t *testing.T) {
 	ws := initTestWorkspace(t)
-	// Seed a corrupt legacy engine-owners JSON file to verify read-only recovery notice.
 	mustWriteFile(t, filepath.Join(ws, "engine-owners", "svc-corrupt.json"), []byte("{bad json"), 0o600)
 	s := newTestService(t, ws)
 	if len(s.ManagedServices()) == 0 {
@@ -135,7 +128,6 @@ func TestOrphanOwnerDetectionAndIdentityGuard(t *testing.T) {
 		t.Fatalf("expected engine_owner_invalid orphan, got %+v", s.ManagedServices())
 	}
 
-	// Verify PID start-ticks mismatch refuses to signal reused PID.
 	signaled := false
 	ws2 := initTestWorkspace(t)
 	s2 := newTestService(t, ws2, func(o *Options) {
@@ -182,12 +174,10 @@ func TestMultiServiceKeepOnShutdownAndAdoption(t *testing.T) {
 	})
 	pid := s1.ManagedServices()[0].Pid
 
-	// Shutdown with keepServicesOnQuit=true detaches instead of killing the engine.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	must(t, s1.Shutdown(ctx))
 
-	// A new Service pointing at the same workspace should adopt the detached running service.
 	s2, err := New(t.Context(), Options{SettingsPath: settingsPath, EngineStartTimeout: 3 * time.Second})
 	must(t, err)
 	defer func() {

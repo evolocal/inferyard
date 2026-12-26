@@ -76,13 +76,11 @@ func TestLaunchArgRequestCommonSpec(t *testing.T) {
 		t.Fatalf("CommonSpec() mismatch:\n got = %+v\n req = %+v", got, req)
 	}
 
-	// Mutating returned NetworkArgs must not mutate original request.
 	got.NetworkArgs[0] = "--mutated"
 	if req.NetworkArgs[0] != "--host" {
 		t.Fatalf("CommonSpec() shared NetworkArgs backing array: req.NetworkArgs=%v", req.NetworkArgs)
 	}
 
-	// Nil NetworkArgs stays nil.
 	empty := (LaunchArgRequest{Executable: "/bin/true"}).CommonSpec()
 	if empty.NetworkArgs != nil {
 		t.Fatalf("expected nil NetworkArgs, got %v", empty.NetworkArgs)
@@ -105,7 +103,6 @@ func TestSetExternalDriversRegisterLookupAndReset(t *testing.T) {
 		t.Fatalf("SetExternalDrivers returned unexpected errors: %v", errs)
 	}
 
-	// ExternalIDs must be sorted and cloned.
 	extIDs := ExternalIDs()
 	wantExtIDs := []string{"alpha-rt", "zeta-rt"}
 	if !slices.Equal(extIDs, wantExtIDs) {
@@ -116,14 +113,12 @@ func TestSetExternalDriversRegisterLookupAndReset(t *testing.T) {
 		t.Fatalf("ExternalIDs() returned non-cloned slice: %v", ExternalIDs())
 	}
 
-	// IDs must be lexicographically sorted across built-in + external.
 	wantAllIDs := append(slices.Clone(baselineIDs), wantExtIDs...)
 	slices.Sort(wantAllIDs)
 	if got := IDs(); !slices.Equal(got, wantAllIDs) {
 		t.Fatalf("IDs() = %v, want %v", got, wantAllIDs)
 	}
 
-	// All must preserve built-ins first in original order, followed by externals sorted by ID.
 	gotAll := All()
 	if len(gotAll) != len(baselineAll)+2 {
 		t.Fatalf("len(All()) = %d, want %d", len(gotAll), len(baselineAll)+2)
@@ -138,7 +133,6 @@ func TestSetExternalDriversRegisterLookupAndReset(t *testing.T) {
 			gotAll[len(baselineAll)].ID(), gotAll[len(baselineAll)+1].ID())
 	}
 
-	// Get / Has / Lookup / CapabilitiesOf / ProtocolOf / IsBuiltin checks.
 	if d, ok := Get("  ZETA-RT "); !ok || d.ID() != "zeta-rt" {
 		t.Fatalf("Get(ZETA-RT) = (%v, %v)", d, ok)
 	}
@@ -169,7 +163,6 @@ func TestSetExternalDriversRegisterLookupAndReset(t *testing.T) {
 		}
 	}
 
-	// Reset with empty slice restores pure built-in state.
 	if errs := SetExternalDrivers([]Driver{}); len(errs) != 0 {
 		t.Fatalf("SetExternalDrivers(empty) errs = %v", errs)
 	}
@@ -234,7 +227,6 @@ func TestSetExternalDriversRejectsConflictsAndInvalid(t *testing.T) {
 		t.Fatalf("ExternalIDs() = %v, want [custom-four custom-one]", got)
 	}
 
-	// Built-in drivers and aliases must remain completely intact.
 	if got, ok := Get("llama-cpp"); !ok || got != origLlama {
 		t.Fatalf("built-in llama-cpp was overwritten: %v", got)
 	}
@@ -245,14 +237,12 @@ func TestSetExternalDriversRejectsConflictsAndInvalid(t *testing.T) {
 		t.Fatalf("built-in alias mlx_lm was overwritten: %v", got)
 	}
 
-	// Skipped drivers must not leak any of their non-conflicting aliases.
 	for _, leaked := range []string{"fake-llama-alias", "safe-unused-alias", "ok-alias", "safe-alias-2", "unique-alias-ignored"} {
 		if _, found := Lookup(leaked); found {
 			t.Fatalf("skipped driver leaked alias %q into Lookup", leaked)
 		}
 	}
 
-	// Passing only conflicting drivers replaces prior externals back to pure built-in table.
 	errs2 := SetExternalDrivers([]Driver{hijackBuiltinID})
 	if len(errs2) != 1 {
 		t.Fatalf("expected 1 error, got %v", errs2)

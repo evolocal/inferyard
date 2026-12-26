@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	maxRequestBodyBytes  = 64 << 20 // 64 MiB for 256K-token prompts.
+	maxRequestBodyBytes  = 64 << 20
 	maxResponseBodyBytes = 64 << 20
 	maxHistoryEntries    = 64
 	readHeaderTimeout    = 15 * time.Second
@@ -29,7 +29,6 @@ const (
 	dialTimeout          = 15 * time.Second
 )
 
-// Server is a loopback observing HTTP proxy for OpenAI-compatible Chat and Responses APIs.
 type Server struct {
 	cfg            Config
 	upstreamOrigin string
@@ -42,7 +41,6 @@ type Server struct {
 	baseURL        string
 	monoOrigin     time.Time
 
-	// 0 = auto-detect, 1 = supported, -1 = unsupported (bridge to chat).
 	responsesSupport atomic.Int32
 	closeOnce        sync.Once
 
@@ -57,9 +55,10 @@ type Server struct {
 	prevPrimaryCanonical    []byte
 	responseHistory         map[string][]any
 	responseHistoryOrder    []string
+	turnsLogErrCount        int
+	lastTurnsLogErr         error
 }
 
-// Start binds an ephemeral loopback port on 127.0.0.1:0 and serves the observing proxy.
 func Start(ctx context.Context, cfg Config) (*Server, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -95,7 +94,7 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	var ownedTransport *http.Transport
 	if client == nil {
 		ownedTransport = &http.Transport{
-			Proxy:                 nil, // Never inherit proxy env vars for loopback upstream.
+			Proxy:                 nil,
 			DialContext:           (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext,
 			MaxIdleConns:          16,
 			IdleConnTimeout:       90 * time.Second,
@@ -151,7 +150,6 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// BaseURL returns the proxy OpenAI-compatible base URL (http://127.0.0.1:<port>/v1).
 func (s *Server) BaseURL() string {
 	if s == nil {
 		return ""
@@ -159,7 +157,6 @@ func (s *Server) BaseURL() string {
 	return s.baseURL
 }
 
-// AuthToken returns the bearer/API-key token required for /v1/* endpoints.
 func (s *Server) AuthToken() string {
 	if s == nil {
 		return ""
@@ -167,7 +164,6 @@ func (s *Server) AuthToken() string {
 	return s.authToken
 }
 
-// Port returns the bound loopback TCP port.
 func (s *Server) Port() int {
 	if s == nil {
 		return 0
@@ -175,7 +171,6 @@ func (s *Server) Port() int {
 	return s.port
 }
 
-// Turns returns a deep-copied snapshot of all finalized turns in completion order.
 func (s *Server) Turns() []TurnRecord {
 	if s == nil {
 		return nil
@@ -189,7 +184,6 @@ func (s *Server) Turns() []TurnRecord {
 	return out
 }
 
-// ProtocolModes returns the deduplicated protocol modes observed so far in order of first use.
 func (s *Server) ProtocolModes() []ProtocolMode {
 	if s == nil {
 		return nil
@@ -199,7 +193,24 @@ func (s *Server) ProtocolModes() []ProtocolMode {
 	return append([]ProtocolMode(nil), s.protocolModes...)
 }
 
-// Close gracefully shuts down the loopback proxy server.
+func (s *Server) TurnsLogErrorCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.turnsLogErrCount
+}
+
+func (s *Server) LastTurnsLogError() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastTurnsLogErr
+}
+
 func (s *Server) Close(ctx context.Context) error {
 	if s == nil {
 		return nil
@@ -222,7 +233,6 @@ func (s *Server) Close(ctx context.Context) error {
 	return closeErr
 }
 
-// ProbeResponsesSupport checks whether a loopback upstream exposes POST /v1/responses.
 func ProbeResponsesSupport(ctx context.Context, upstreamBaseURL string, client *http.Client) bool {
 	origin, err := normalizeUpstreamOrigin(upstreamBaseURL)
 	if err != nil {
@@ -336,7 +346,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_redirect", "upstream redirects are not allowed")
 		return
 	}
-	forwardBoundedResponse(w, resp)
+	_ = forwardBoundedResponse(w, resp)
 }
 
 func (s *Server) handleTokenize(w http.ResponseWriter, r *http.Request) {
@@ -366,5 +376,5 @@ func (s *Server) handleTokenize(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_redirect", "upstream redirects are not allowed")
 		return
 	}
-	forwardBoundedResponse(w, resp)
+	_ = forwardBoundedResponse(w, resp)
 }

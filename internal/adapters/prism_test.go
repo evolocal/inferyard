@@ -23,9 +23,7 @@ func TestPrismAdapterStreamingWhitespaceTTFTAndRedaction(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
 		chunks := []string{
-			// Whitespace-only reasoning delta MUST trigger t_first_content_ns for Prism!
 			`{"choices":[{"index":0,"delta":{"reasoning_content":" "},"finish_reason":null}]}`,
-			// Secret split across two content deltas + literal <think> tag preserved (never stripped!).
 			`{"choices":[{"index":0,"delta":{"content":" "},"finish_reason":null}]}`,
 			`{"choices":[{"index":0,"delta":{"content":"<think>hi secret-pri"},"finish_reason":null}]}`,
 			`{"choices":[{"index":0,"delta":{"content":"sm-token!</think>"},"finish_reason":"stop"}],"timings":{"cache_n":0,"prompt_n":12,"prompt_ms":50.0,"predicted_n":5,"predicted_ms":100.0}}`,
@@ -84,9 +82,9 @@ func TestPrismTemplateSourceAndMatchesTemplateContract(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"{{ messages }}\n", "{{ messages }}"},
 		{"a\r\nb\r\n", "a\nb"},
-		{"a\rb\r", "a\nb\n"},   // bare trailing CR converts to LF, not stripped
-		{"a\n\n", "a\n"},       // strips at most one trailing LF
-		{"a\r\n\r\n", "a\n"},   // strips at most one trailing CRLF
+		{"a\rb\r", "a\nb\n"},
+		{"a\n\n", "a\n"},
+		{"a\r\n\r\n", "a\n"},
 		{" \t{{ messages }} ", " \t{{ messages }} "},
 	} {
 		if got := prismTemplateSource(tc.in); got != tc.want {

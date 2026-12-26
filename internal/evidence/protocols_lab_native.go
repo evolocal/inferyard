@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -64,8 +65,6 @@ func checkLabIDs(inst, wantInst, reqID, wantReq string) error {
 	}
 	return nil
 }
-
-// --- Lab Protocol Validation & Tracker ---
 
 func validateLabIdentityMap(data map[string]any, expectedEngine string) error {
 	modelKind, validEng := labEngines[expectedEngine]
@@ -217,8 +216,6 @@ func (t *LabObservationTracker) AcceptRequest(snapshot map[string]any) error {
 	return t.checkReq(rid, rank, snapshot["cancel_requested"].(bool))
 }
 
-// --- Lab Parameters & Token Budgets ---
-
 func ParseLabParameterResponse(raw []byte, binding map[string]any, keys []string, requestID string) (map[string]any, error) {
 	m, err := loadLabStrict(raw, "lab_parameter_contract_invalid")
 	if err != nil || !hasExactKeys(m, append([]string{"protocol", "server_instance_id"}, keys...)) || m["protocol"] != LabProtocolVersion {
@@ -230,17 +227,40 @@ func ParseLabParameterResponse(raw []byte, binding map[string]any, keys []string
 	return m, nil
 }
 
+func asBudgetNonNegInt(v any) (int64, bool) {
+	if n, ok := asNonNegInt(v); ok {
+		return n, true
+	}
+	switch f := v.(type) {
+	case float64:
+		if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || math.Trunc(f) != f || f >= float64(1<<63) {
+			return 0, false
+		}
+		return int64(f), true
+	case float32:
+		d := float64(f)
+		if math.IsNaN(d) || math.IsInf(d, 0) || d < 0 || math.Trunc(d) != d || d >= float64(1<<63) {
+			return 0, false
+		}
+		return int64(d), true
+	default:
+		return 0, false
+	}
+}
+
 func ValidateLabBudget(val, config map[string]any) error {
 	inTok, inOk := asNonNegInt(val["input_tokens"])
 	ctxSize, ctxOk := asPosInt(val["context_size"])
-	cfgCtx, _ := asInt64(mapAt(config, "conditions")["context_size"])
-	maxTok, _ := asInt64(mapAt(config, "generation")["max_tokens"])
+	cfgCtx, cfgCtxOk := asBudgetNonNegInt(mapAt(config, "conditions")["context_size"])
+	maxTok, maxOk := asBudgetNonNegInt(mapAt(config, "generation")["max_tokens"])
 	switch {
 	case !inOk || !ctxOk || !isHex(val["template_prompt_sha256"], 64):
 		return &PreflightError{Code: "lab_token_budget_invalid"}
-	case ctxSize != cfgCtx || val["template_sha256"] != mapAt(config, "model")["template_sha256"]:
+	case !cfgCtxOk || ctxSize != cfgCtx || val["template_sha256"] != mapAt(config, "model")["template_sha256"]:
 		return &PreflightError{Code: "lab_token_budget_binding_mismatch"}
-	case inTok+maxTok > ctxSize:
+	case !maxOk:
+		return &PreflightError{Code: "context_budget_invalid"}
+	case inTok > ctxSize || maxTok > ctxSize-inTok:
 		return &PreflightError{Code: "context_budget_exceeded"}
 	}
 	return nil
@@ -349,8 +369,6 @@ func ProbeTokenBudget(value any) (map[string]any, error) {
 	}
 	return probe, err
 }
-
-// --- Request Body, Fixed Output & Prefix Cache Verification ---
 
 func RequestBodyForAdapter(config map[string]any, prompt string, stream bool) (map[string]any, error) {
 	eng, gen, model := mapAt(config, "engine"), mapAt(config, "generation"), mapAt(config, "model")
@@ -533,8 +551,6 @@ func VerifyCacheExecution(trial *TrialEvidence, workload, config, _ map[string]a
 	}
 	return nil
 }
-
-// --- Observation Evidence, Native & Lab Verification ---
 
 func observationEvidence(trial *TrialEvidence, config map[string]any) (map[string]any, error) {
 	val, err := trial.Observation("engine_capabilities", "", "")

@@ -102,7 +102,7 @@ func magpieTestClientStatus(st core.MagpieStatus, routes []core.GatewayRoute) co
 	return core.ClientStatus{
 		ClientID: "magpie", DisplayName: "Magpie", Kind: clientconnect.ClientKindDesktop,
 		Installed: st.Installed, Running: st.Running, Configured: st.ProviderConfigured,
-		Ready: cPhase == clientconnect.PhaseReady || cPhase == clientconnect.PhaseNoModel,
+		Ready:       cPhase == clientconnect.PhaseReady || cPhase == clientconnect.PhaseNoModel,
 		UsesGateway: usesGW, CanLaunch: len(st.LaunchCommand) > 0,
 		Version: st.Version, Phase: cPhase, PrimaryAction: act, Extra: extra,
 	}
@@ -255,12 +255,10 @@ func TestClientsMultiClientSwitchAndApplyHeadless(t *testing.T) {
 		},
 	}
 
-	// Services page defaults to Model Services tab with Clients tab available and no redundant section connect button.
 	t1Must(t, f.s.selected == "services" && f.s.servicesTab == servicesTabServices, "selected=%q tab=%d", f.s.selected, f.s.servicesTab)
 	requireTexts(t, f.tt, tr("services.tab.services"), tr("services.tab.clients"))
 	requireNoTexts(t, f.tt, tr("services.clients.connect"))
 
-	// Switch to Clients tab inside Services.
 	click(t, f.tt, tr("services.tab.clients"))
 	f.drain(t, "switch to clients tab")
 	t1Must(t, f.s.selected == "services" && f.s.servicesTab == servicesTabClients, "selected=%q tab=%d, want services/clients", f.s.selected, f.s.servicesTab)
@@ -270,7 +268,6 @@ func TestClientsMultiClientSwitchAndApplyHeadless(t *testing.T) {
 	_, hasRecheck := f.tt.AccessByRole(ui.RoleButton, tr("services.clients.action.recheck"))
 	t1Must(t, hasRecheck, "header recheck button should appear on Clients tab")
 
-	// Pick Gemma 27B in the top model selector and verify 1-click Launch on Codex from needs_connect auto-configures + launches with selected model.
 	rlSelectOption(t, f.tt, tr("services.clients.model.label"), "Gemma 27B")
 	t1Must(t, f.s.clients.selectedModel == "gemma-27b", "selectedModel=%q", f.s.clients.selectedModel)
 
@@ -279,33 +276,27 @@ func TestClientsMultiClientSwitchAndApplyHeadless(t *testing.T) {
 	t1Must(t, len(f.launched) == 1 && f.launched[0].id == "codex" && f.launched[0].opts.Model == "gemma-27b", "launched=%+v", f.launched)
 	requireTexts(t, f.tt, tr("services.clients.status.ready"), trf("services.clients.toast.launched", "client", "Codex"))
 
-	// Clients tab label updates to reflect 1 connected client (Codex).
 	clientsCountTab := trf("services.tab.clients_count", "count", 1)
 	t1Must(t, f.s.clientsTabLabel() == clientsCountTab, "clientsTabLabel=%q, want %q", f.s.clientsTabLabel(), clientsCountTab)
 	requireTexts(t, f.tt, clientsCountTab)
 
-	// Re-launching Codex from ready state also calls LaunchClient with the selected model.
 	click(t, f.tt, trf("services.clients.action.launch", "client", "Codex"))
 	f.drain(t, "1-click launch codex from ready")
 	t1Must(t, len(f.launched) == 2 && f.launched[1].id == "codex" && f.launched[1].opts.Model == "gemma-27b", "launched=%+v", f.launched)
 
-	// Open Codex detail drawer: verify clean inferyard launch shortcut reflects selected model, and raw path/env command stay hidden inside Advanced fold.
 	overlayClickSettle(t, f.tt, trf("services.clients.action.details_for", "client", "Codex"))
 	t1Must(t, f.s.clients.detailOpen && f.s.clients.detailID == "codex", "detail=%v/%q", f.s.clients.detailOpen, f.s.clients.detailID)
 	requireTexts(t, f.tt, tr("services.clients.launch_shortcut_label"), "inferyard launch codex --model gemma-27b", tr("services.clients.action.update_config_only"), tr("services.clients.action.restore"))
 	requireNoTexts(t, f.tt, "~/.codex/config.toml", `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`)
 
-	// Copy terminal shortcut.
 	overlayClickSettle(t, f.tt, tr("common.copy")+" "+tr("services.clients.launch_shortcut_label"))
 	t1Must(t, f.tt.Clipboard() == "inferyard launch codex --model gemma-27b", "shortcut clipboard=%q", f.tt.Clipboard())
 
-	// Expand Advanced fold -> reveals gateway URL, config file path, raw command, and config snippet.
 	overlayClickSettle(t, f.tt, tr("services.clients.advanced"))
 	requireTexts(t, f.tt, tr("services.clients.gateway_label"), "~/.codex/config.toml", `INFERYARD_API_KEY=not-needed codex -c 'model_provider="inferyard"'`, tr("services.clients.config_snippet_label"))
 	overlayClickSettle(t, f.tt, tr("common.copy")+" "+tr("services.clients.config_path_label"))
 	t1Must(t, f.tt.Clipboard() == "~/.codex/config.toml", "path clipboard=%q", f.tt.Clipboard())
 
-	// Configure-only inside detail drawer passes selected model; error notice displays inline, then retry succeeds.
 	f.applyErr = &core.ApiError{Code: "client_connect_failed", Message: "permission denied writing config.toml"}
 	click(t, f.tt, tr("services.clients.action.update_config_only"))
 	f.drain(t, "configure-only error")
@@ -316,7 +307,6 @@ func TestClientsMultiClientSwitchAndApplyHeadless(t *testing.T) {
 	t1Must(t, len(f.applied) == 2 && f.applied[1] == (clientApplyCall{id: "codex", model: "gemma-27b"}), "applied=%+v", f.applied)
 	requireNoTexts(t, f.tt, "permission denied writing config.toml")
 
-	// Disconnect & Restore inside detail drawer restores Codex back to needs_connect and resets Clients tab label.
 	click(t, f.tt, tr("services.clients.action.restore"))
 	f.drain(t, "restore codex")
 	t1Must(t, slices.Equal(f.restored, []string{"codex"}), "restored=%v", f.restored)
@@ -324,27 +314,23 @@ func TestClientsMultiClientSwitchAndApplyHeadless(t *testing.T) {
 	t1Must(t, f.s.clientsTabLabel() == tr("services.tab.clients"), "clientsTabLabel after restore = %q, want %q", f.s.clientsTabLabel(), tr("services.tab.clients"))
 	requireNoTexts(t, f.tt, clientsCountTab)
 
-	// Switch model back to follow-current inside drawer -> launch shortcut drops --model flag.
 	followCurrent := trf("services.clients.model.follow_current", "model", "Qwen3 8B")
 	rlSelectOption(t, f.tt, tr("services.clients.detail.model_label"), followCurrent)
 	t1Must(t, f.s.clients.selectedModel == "", "selectedModel=%q, want empty", f.s.clients.selectedModel)
 	requireTexts(t, f.tt, "inferyard launch codex")
 	requireNoTexts(t, f.tt, "inferyard launch codex --model gemma-27b")
 
-	// Close drawer and verify Download on missing client DSH opens its website.
 	overlayClickSettle(t, f.tt, tr("common.close"))
 	t1Must(t, !f.s.clients.detailOpen, "close closes detail drawer")
 	click(t, f.tt, trf("services.clients.action.download", "client", "DSH"))
 	t1Must(t, slices.Equal(f.opened, []string{"https://github.com/deepseek-ai/deepseek-harness"}), "opened=%v", f.opened)
 
-	// Switching back to Model Services tab hides header recheck button.
 	click(t, f.tt, tr("services.tab.services"))
 	settleFrames(f.tt)
 	t1Must(t, f.s.servicesTab == servicesTabServices, "tab=%d, want servicesTabServices", f.s.servicesTab)
 	_, hasRecheck = f.tt.AccessByRole(ui.RoleButton, tr("services.clients.action.recheck"))
 	t1Must(t, !hasRecheck, "header recheck button should hide on Model Services tab")
 
-	// Legacy page redirects ("clients" / "apps") land on Services -> Clients tab, and re-clicking Services nav resets to Model Services.
 	f.s.selectPage("overview")
 	settleFrames(f.tt)
 	f.s.navigateTo("apps", "")
@@ -400,7 +386,6 @@ func TestClientsNoModelAllowsConfigureOnlyHeadless(t *testing.T) {
 	f.drain(t, "clients tab with zero running routes")
 	requireTexts(t, f.tt, tr("services.clients.model.none_running"))
 
-	// With 0 running routes, unconfigured CLI client offers Configure action on its row.
 	click(t, f.tt, trf("services.clients.action.configure", "client", "Codex"))
 	f.drain(t, "configure codex without running model")
 	t1Must(t, len(f.applied) == 1 && f.applied[0].id == "codex" && f.applied[0].model == "", "applied=%+v", f.applied)
@@ -408,7 +393,6 @@ func TestClientsNoModelAllowsConfigureOnlyHeadless(t *testing.T) {
 
 func TestClientsQuitHintAndCurrentSwitchHeadless(t *testing.T) {
 	f := newClientsFixture(t)
-	// Neither Magpie nor any CLI uses gateway initially.
 	f.magpie.ProviderConfigured = false
 	f.extras = []core.ClientStatus{{ClientID: "pi", DisplayName: "Pi", Installed: true, Phase: clientconnect.PhaseNeedsConnect, UsesGateway: false}}
 	svc := runningStandaloneSvc("svc-qwen", "Qwen3-8B-Q4.gguf", "llama.cpp · Metal", "llama-cpp", 8192, 8081)
@@ -417,7 +401,6 @@ func TestClientsQuitHintAndCurrentSwitchHeadless(t *testing.T) {
 	f.focus(t, "no client uses gateway")
 	requireNoTexts(t, f.tt, tr("services.clients.quit_hint"))
 
-	// Non-Magpie client (Pi) uses gateway -> quit hint & current-moved toast both fire.
 	f.extras[0].Configured, f.extras[0].Ready, f.extras[0].UsesGateway, f.extras[0].Phase = true, true, true, clientconnect.PhaseReady
 	f.focus(t, "pi uses gateway")
 	requireTexts(t, f.tt, tr("services.clients.quit_hint"))

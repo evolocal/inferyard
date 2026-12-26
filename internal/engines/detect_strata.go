@@ -37,9 +37,6 @@ type strataTarget struct {
 	preferred string
 }
 
-// strataFlavor captures the layout, validation, and discovery differences
-// between official Strata Terminal ("strata") and PolyStrata ("polystrata")
-// so both share one traversal, Python lookup, and config-scanning pipeline.
 type strataFlavor struct {
 	family         string
 	envVar         string

@@ -105,13 +105,11 @@ func TestAppSelfUpdateCheckRangeDownloadTarGuardsAndApply(t *testing.T) {
 		}
 	})
 
-	// Check falls back from failing primary API to fallback API.
 	st, err := s.CheckForUpdate(t.Context())
 	if err != nil || st.State != UpdateAvailable || st.Release == nil || st.Release.Version != "9.9.9" {
 		t.Fatalf("CheckForUpdate: %+v err=%v", st, err)
 	}
 
-	// Pre-seed staged dir with partial file to verify stdlib HTTP Range resume (206) + SHA256SUMS verification.
 	stagingDir := filepath.Join(s.updater.opts.StagingRoot, "update-v9.9.9-1")
 	mustWriteFile(t, filepath.Join(stagingDir, assetName+".part"), payload[:64], 0o600)
 	s.updater.mu.Lock()
@@ -122,13 +120,11 @@ func TestAppSelfUpdateCheckRangeDownloadTarGuardsAndApply(t *testing.T) {
 		t.Fatalf("downloadUpdateWithSeq: %+v err=%v rangeCalls=%d", dlSt, err, rangeCalls.Load())
 	}
 
-	// ApplyUpdate triggers ApplyFunc with verified staged artifact.
 	apSt, err := s.ApplyUpdate(t.Context(), false)
 	if err != nil || apSt.State != UpdateApplying || appliedPlan.TargetVersion != "9.9.9" {
 		t.Fatalf("ApplyUpdate: %+v err=%v plan=%+v", apSt, err, appliedPlan)
 	}
 
-	// extractUpdateTarGz rejects path traversal and symlink escapes, accepts clean binary.
 	slipTar := buildTestTarGz(t, []struct {
 		name, link string
 		body       []byte
@@ -157,6 +153,56 @@ func TestAppSelfUpdateCheckRangeDownloadTarGuardsAndApply(t *testing.T) {
 	}
 }
 
+func TestAppSelfUpdateFallback404PreservesPrimaryError(t *testing.T) {
+	primary500 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "upstream 500 boom", http.StatusInternalServerError)
+	}))
+	defer primary500.Close()
+
+	fallback404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer fallback404.Close()
+
+	staging := t.TempDir()
+	stagedFile := filepath.Join(staging, "staged.dmg")
+	mustWriteFile(t, stagedFile, []byte("staged-binary"), 0o600)
+
+	um := newUpdateManager(&Service{Bus: NewEventBus()}, UpdateOptions{
+		APIURL:            primary500.URL + "/latest.json",
+		FallbackAPIURL:    fallback404.URL + "/latest",
+		CurrentVersion:    "1.0.0",
+		StagingRoot:       staging,
+		AllowInsecureHTTP: true,
+		CheckTimeout:      2 * time.Second,
+	})
+	um.stagedDir = staging
+	um.stagedArtifact = stagedFile
+	um.stagedSHA256 = "abc"
+	um.state.State = UpdateAvailable
+
+	st, err := um.checkForUpdate(context.Background(), true)
+	if err == nil || st.State != UpdateError {
+		t.Fatalf("expected UpdateError when primary=500 and fallback=404, got state=%q err=%v", st.State, err)
+	}
+	if _, statErr := os.Stat(stagedFile); statErr != nil {
+		t.Fatalf("staged artifact should be preserved on failed update check: %v", statErr)
+	}
+
+	umOK := newUpdateManager(&Service{Bus: NewEventBus()}, UpdateOptions{
+		APIURL:            fallback404.URL + "/primary",
+		FallbackAPIURL:    fallback404.URL + "/fallback",
+		CurrentVersion:    "1.0.0",
+		StagingRoot:       t.TempDir(),
+		AllowInsecureHTTP: true,
+		CheckTimeout:      2 * time.Second,
+	})
+	stOK, errOK := umOK.checkForUpdate(context.Background(), true)
+	if errOK != nil || stOK.State != UpdateUpToDate {
+		t.Fatalf("expected UpdateUpToDate when both primary and fallback return 404, got state=%q err=%v", stOK.State, errOK)
+	}
+}
+
 func TestEngineUpdatesVersionCompareAssetMatchingAndVenvUpgrade(t *testing.T) {
 	if c, ok := CompareEngineVersions("b8500", "b9100"); !ok || c >= 0 {
 		t.Fatalf("expected b8500 < b9100, got c=%d ok=%v", c, ok)
@@ -165,7 +211,6 @@ func TestEngineUpdatesVersionCompareAssetMatchingAndVenvUpgrade(t *testing.T) {
 		t.Fatalf("expected equal semver, got c=%d ok=%v", c, ok)
 	}
 
-	// llama.cpp release asset matching (CPU vs CUDA).
 	llamaAssets := []remoteReleaseAsset{
 		{Name: "llama-b9100-bin-ubuntu-x64.tar.gz", URL: "https://example.com/cpu.tar.gz"},
 		{Name: "llama-b9100-bin-win-cuda-12.4-x64.zip", URL: "https://example.com/cuda.zip"},
@@ -177,7 +222,6 @@ func TestEngineUpdatesVersionCompareAssetMatchingAndVenvUpgrade(t *testing.T) {
 		t.Fatalf("unexpected win cuda llama asset: %+v ok=%v", got, ok)
 	}
 
-	// macOS wheel matching prefers matching Python minor version (pyMinor passed as "12" for 3.12).
 	wheels := []remoteReleaseAsset{
 		{Name: "vllm_metal-0.2.0-cp311-cp311-macosx_14_0_arm64.whl", URL: "https://example.com/cp311.whl"},
 		{Name: "vllm_metal-0.2.0-cp312-cp312-macosx_14_0_arm64.whl", URL: "https://example.com/cp312.whl"},
@@ -186,7 +230,6 @@ func TestEngineUpdatesVersionCompareAssetMatchingAndVenvUpgrade(t *testing.T) {
 		t.Fatalf("unexpected macOS wheel match: %+v ok=%v", got, ok)
 	}
 
-	// evaluateEngineUpdates flags outdated llama-cpp and up-to-date llama-cpp-new.
 	eval := evaluateEngineUpdates(engineUpdateEvalInput{
 		platform: "darwin/arm64",
 		engines: []registryEntry{
@@ -384,7 +427,6 @@ func TestVerifiedFeedDefaultGateHotUpdateChecksumAndCUDARuntimes(t *testing.T) {
 		t.Fatalf("expected 1 verified feed fetch, got %d", feedHits.Load())
 	}
 
-	// Verify active catalog was hot-updated.
 	_, liveLlama, ok := enginecatalog.Active().Track("llama-cpp-upstream")
 	if !ok || liveLlama.Version != newLlamaVer {
 		t.Fatalf("expected active llama-cpp-upstream %s, got ok=%v ver=%q", newLlamaVer, ok, liveLlama.Version)
@@ -394,7 +436,6 @@ func TestVerifiedFeedDefaultGateHotUpdateChecksumAndCUDARuntimes(t *testing.T) {
 		t.Fatalf("expected active mlx-lm %s, got ok=%v ver=%q", newMLXVer, ok, liveMLX.Version)
 	}
 
-	// Verify CheckEngineUpdates detected updates for llama-cpp (CUDA) and mlx-lm.
 	llamaName, llamaUpd := findEngineUpdateByFamily(t, st.Updates, "llama-cpp")
 	if !llamaUpd.HasUpdate || llamaUpd.LatestVersion != newLlamaVer || llamaUpd.Source != verifiedFeedSource ||
 		llamaUpd.DownloadURL != newCUDAURL || llamaUpd.ArchiveSHA256 != newCUDAHash || llamaUpd.Action != EngineUpdateActionDownload {
@@ -405,7 +446,6 @@ func TestVerifiedFeedDefaultGateHotUpdateChecksumAndCUDARuntimes(t *testing.T) {
 		t.Fatalf("unexpected mlx-lm update info: %+v", mlxUpd)
 	}
 
-	// Verify downloads.go resolves exact ExpectedSHA256 and 2 Linux CUDA RuntimeSources via hot-updated catalog & UpdateEngine.
 	gotSHA, gotProfile, gotRuntimes := resolveEnginePrepareOptions(newCUDAURL, llamaUpd.ArchiveSHA256)
 	if gotSHA != newCUDAHash || gotProfile != "" || len(gotRuntimes) != 2 {
 		t.Fatalf("resolveEnginePrepareOptions mismatch: sha=%q profile=%q runtimes=%+v", gotSHA, gotProfile, gotRuntimes)
@@ -447,7 +487,6 @@ func TestVerifiedFeedDefaultGateHotUpdateChecksumAndCUDARuntimes(t *testing.T) {
 		return false
 	})
 
-	// Second manual check uses ETag / If-None-Match -> 304 Not Modified without losing active catalog.
 	st2, apiErr2 := s.CheckEngineUpdates(t.Context())
 	if apiErr2 != nil || st2.State != EngineUpdateCheckReady || notModHits.Load() != 1 {
 		t.Fatalf("expected 304 ETag revalidation, got st=%+v err=%+v notMod=%d", st2, apiErr2, notModHits.Load())
@@ -460,7 +499,6 @@ func TestVerifiedFeedDefaultGateHotUpdateChecksumAndCUDARuntimes(t *testing.T) {
 func TestVerifiedFeedMinInferYardVersionFilterAndAllEngineMapping(t *testing.T) {
 	t.Cleanup(func() { enginecatalog.SetLive(nil) })
 
-	// 1) Verify all 7 families & platform variants map with Source="verified_feed".
 	emb := enginecatalog.Embedded()
 	now := time.Date(2026, 12, 22, 4, 0, 0, 0, time.UTC)
 	macRem := verifiedCatalogToRemoteReleases(emb, "darwin/arm64", "0.0.73", now)
@@ -489,7 +527,6 @@ func TestVerifiedFeedMinInferYardVersionFilterAndAllEngineMapping(t *testing.T) 
 		t.Fatalf("expected ninfer (.7z.001) gated above 0.0.72, got %+v", oldRem["ninfer"])
 	}
 
-	// 2) Release with min_inferyard_version > CurrentAppVersion must be filtered out and never prompted.
 	incompatRaw := mutateEmbeddedVerifiedJSON(t, func(doc map[string]any) {
 		setReleaseField(t, doc, "llama-cpp", "llama-cpp-upstream", func(rel map[string]any) {
 			rel["id"] = "llama-cpp-upstream-b14000"
@@ -513,7 +550,6 @@ func TestVerifiedFeedMinInferYardVersionFilterAndAllEngineMapping(t *testing.T) 
 	setupTestLlamaEngine(t, ws, "llama-cpp-"+embUp.Version, fmt.Sprintf("https://github.com/ggml-org/llama.cpp/releases/download/%s/llama-%s-bin-macos-arm64.tar.gz", embUp.Version, embUp.Version))
 	_, embMLX := emb.MustTrack("mlx-lm")
 	setupTestMLXVenvEngine(t, ws, "mlx-lm-"+embMLX.Version, embMLX.Version)
-	// Add mlx-vlm and tiktoken metadata so mlx-lm has no missing-component repair flag.
 	site := filepath.Join(ws, "engines", "mlx-lm-"+embMLX.Version, "venv", "lib", "python3.12", "site-packages")
 	mustWriteFile(t, filepath.Join(site, "mlx_vlm-"+provisioning.MLXVLMVersion+".dist-info", "METADATA"), []byte("Name: mlx-vlm\nVersion: "+provisioning.MLXVLMVersion+"\n"), 0o600)
 	mustWriteFile(t, filepath.Join(site, "tiktoken-0.9.0.dist-info", "METADATA"), []byte("Name: tiktoken\nVersion: 0.9.0\n"), 0o600)
@@ -551,7 +587,7 @@ func TestVerifiedFeedInvalidPayloadRejectedAndDisabledMode(t *testing.T) {
 		})
 	})
 
-	var mode atomic.Int32 // 0=valid, 1=bad-schema, 2=malformed-json
+	var mode atomic.Int32
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -586,7 +622,6 @@ func TestVerifiedFeedInvalidPayloadRejectedAndDisabledMode(t *testing.T) {
 		t.Fatalf("expected active b13400 before corruption test, got %q", rel.Version)
 	}
 
-	// Bad schema must fail manual check and preserve b13400 in enginecatalog.Active().
 	mode.Store(1)
 	if st, err := s.CheckEngineUpdates(t.Context()); err == nil || st.State != EngineUpdateCheckError {
 		t.Fatalf("expected invalid schema rejected on manual check, got st=%+v err=%+v", st, err)
@@ -595,7 +630,6 @@ func TestVerifiedFeedInvalidPayloadRejectedAndDisabledMode(t *testing.T) {
 		t.Fatalf("invalid schema polluted active catalog: %q", rel.Version)
 	}
 
-	// Advance clock past CacheTTL: malformed JSON on background check silently degrades and preserves b13400.
 	mode.Store(2)
 	curTime = curTime.Add(2 * time.Hour)
 	if st, err := s.checkEngineUpdatesInternal(t.Context(), false); err != nil || st.State != EngineUpdateCheckIdle {
@@ -605,7 +639,6 @@ func TestVerifiedFeedInvalidPayloadRejectedAndDisabledMode(t *testing.T) {
 		t.Fatalf("corrupt JSON polluted active catalog: %q", rel.Version)
 	}
 
-	// VerifiedFeedURL="off" makes zero network requests and uses compile-time embedded catalog.
 	hitsBefore := hits.Load()
 	sOff := newTestService(t, initTestWorkspace(t), func(o *Options) {
 		o.EngineUpdate = EngineUpdateOptions{
@@ -674,5 +707,89 @@ func TestAllowUnverifiedUpstreamOptInLegacyProbe(t *testing.T) {
 	}
 	if _, u := findEngineUpdateByFamily(t, st.Updates, "mlx-lm"); !u.HasUpdate || u.LatestVersion != "0.35.0" || u.Source != "remote" {
 		t.Fatalf("unexpected legacy mlx-lm update: %+v", u)
+	}
+}
+
+func TestAllowUnverifiedUpstreamPartialFailureSurfacesError(t *testing.T) {
+	t.Cleanup(func() { enginecatalog.SetLive(nil) })
+
+	var ghMode, pypiMode atomic.Int32
+	pypiMode.Store(1)
+	var ghHits, pypiHits atomic.Int32
+	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/ggml-org/llama.cpp/releases/latest":
+			ghHits.Add(1)
+			if ghMode.Load() != 0 {
+				http.Error(w, "github 502", http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tag_name":"b13999","html_url":"https://github.com/ggml-org/llama.cpp/releases/tag/b13999","assets":[{"name":"llama-b13999-bin-macos-arm64.tar.gz","browser_download_url":"https://github.com/ggml-org/llama.cpp/releases/download/b13999/llama-b13999-bin-macos-arm64.tar.gz","size":1000}]}`))
+		case "/pypi/mlx-lm/json":
+			pypiHits.Add(1)
+			if pypiMode.Load() != 0 {
+				http.Error(w, "pypi 502 bad gateway", http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"info":{"version":"0.35.0"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upSrv.Close()
+
+	ws := initTestWorkspace(t)
+	setupTestLlamaEngine(t, ws, "llama-cpp-b12973", "https://github.com/ggml-org/llama.cpp/releases/download/b12973/llama-b12973-bin-macos-arm64.tar.gz")
+	setupTestMLXVenvEngine(t, ws, "mlx-lm-0.32.2", "0.32.2")
+
+	s := newTestService(t, ws, func(o *Options) {
+		o.EngineUpdate = EngineUpdateOptions{
+			Platform:                "darwin/arm64",
+			GitHubAPIBase:           upSrv.URL,
+			PyPIAPIBase:             upSrv.URL,
+			AllowUnverifiedUpstream: true,
+			CachePath:               filepath.Join(t.TempDir(), "partial-cache.json"),
+			DisableBackgroundCheck:  true,
+			HTTPClient:              upSrv.Client(),
+		}
+	})
+
+	st, apiErr := s.CheckEngineUpdates(t.Context())
+	if ghHits.Load() == 0 || pypiHits.Load() == 0 {
+		t.Fatalf("expected both upstreams queried, got gh=%d pypi=%d", ghHits.Load(), pypiHits.Load())
+	}
+	if apiErr == nil || apiErr.Code != "engine_update_check_failed" {
+		t.Fatalf("expected engine_update_check_failed on partial failure, got err=%+v st=%+v", apiErr, st)
+	}
+	if st.State != EngineUpdateCheckError || st.Error == nil || st.CheckedAt != nil {
+		t.Fatalf("expected error state with non-nil Error and nil CheckedAt, got st=%+v", st)
+	}
+	if cause, _ := apiErr.Details["cause"].(string); !strings.Contains(cause, "502") {
+		t.Fatalf("expected partial failure cause to surface upstream error, got details=%+v", apiErr.Details)
+	}
+	if _, u := findEngineUpdateByFamily(t, st.Updates, "llama-cpp"); !u.HasUpdate || u.LatestVersion != "b13999" {
+		t.Fatalf("expected successful llama-cpp target still merged on partial failure, got %+v", u)
+	}
+
+	bgSt, bgErr := s.checkEngineUpdatesInternal(t.Context(), false)
+	if bgErr != nil || bgSt.State != EngineUpdateCheckIdle {
+		t.Fatalf("expected background partial failure to degrade to idle, got st=%+v err=%+v", bgSt, bgErr)
+	}
+
+	ghMode.Store(1)
+	if stAll, errAll := s.CheckEngineUpdates(t.Context()); errAll == nil || stAll.State != EngineUpdateCheckError {
+		t.Fatalf("expected full failure to return error state, got st=%+v err=%+v", stAll, errAll)
+	}
+
+	ghMode.Store(0)
+	pypiMode.Store(0)
+	stOK, errOK := s.CheckEngineUpdates(t.Context())
+	if errOK != nil || stOK.State != EngineUpdateCheckReady || stOK.Error != nil || stOK.CheckedAt == nil {
+		t.Fatalf("expected clean ready state after recovery, got st=%+v err=%+v", stOK, errOK)
+	}
+	if _, u := findEngineUpdateByFamily(t, stOK.Updates, "mlx-lm"); !u.HasUpdate || u.LatestVersion != "0.35.0" {
+		t.Fatalf("expected mlx-lm update after recovery, got %+v", u)
 	}
 }

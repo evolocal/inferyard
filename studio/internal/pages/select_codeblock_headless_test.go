@@ -52,7 +52,6 @@ func measureCodeBlockHighlightPixels(img *image.RGBA, r ui.Rect) pixelChromaMetr
 	if x1 <= x0 || y1 <= y0 {
 		return pixelChromaMetrics{}
 	}
-	// Dominant background color inside the code area.
 	type rgb struct{ r, g, b uint8 }
 	counts := map[rgb]int{}
 	var bg rgb
@@ -93,7 +92,6 @@ func measureCodeBlockHighlightPixels(img *image.RGBA, r ui.Rect) pixelChromaMetr
 			default:
 				hue = 60 * (float64(int(c.R)-int(c.G))/float64(chroma) + 4)
 			}
-			// 6 coarse semantic hue buckets: red/amber/green/teal/blue/violet.
 			switch {
 			case hue < 20 || hue >= 335:
 				buckets[0]++
@@ -188,11 +186,9 @@ func TestSelectPopupWidthAndParentScrollDismissHeadless(t *testing.T) {
 	trig := requireRole(t, tt, ui.RolePopUpButton, tr("common.model"))
 	t1Must(t, trig.Bounds.W > 320, "expected wide model select trigger, got w=%.1f", trig.Bounds.W)
 
-	// Capture baseline drawer sticky header pixels before opening select.
 	headerRect := ui.Rect{X: trig.Bounds.X, Y: 4, W: trig.Bounds.W, H: 44}
 	baselineImg := tt.Image()
 
-	// Open the model dropdown and verify option width & left/right symmetry.
 	rlOpenSelect(t, tt, tr("common.model"))
 	opt := requireRole(t, tt, ui.RoleListItem, "SmolLM2-135M-Instruct-Q4_K_M.gguf")
 	leftInset := opt.Bounds.X - trig.Bounds.X
@@ -205,8 +201,6 @@ func TestSelectPopupWidthAndParentScrollDismissHeadless(t *testing.T) {
 	t1Must(t, symmetryDelta <= 1.5 && widthDelta <= 1.5, "asymmetric popup insets: left=%.1f right=%.1f", leftInset, rightInset)
 	dumpVisualPNG(t, tt, "drawer_select_open_light.png")
 
-	// Scrolling the parent drawer must automatically dismiss the open select popup
-	// and leave 0 overlapping pixels on the sticky drawer header.
 	scrollY := float32(680)
 	if pop, ok := tt.AccessNamed(tr("common.model")); ok {
 		if b := pop.Bounds.Y + pop.Bounds.H + 24; b > scrollY && b < 740 {
@@ -231,7 +225,6 @@ func TestSelectPopupWidthAndParentScrollDismissHeadless(t *testing.T) {
 	t1Must(t, headerDiffPx == 0, "expected 0 changed pixels on sticky drawer header after scroll dismiss, got %d", headerDiffPx)
 	requireTexts(t, tt, tr("services.params.cmd_preview_label"))
 
-	// Measure rendered syntax highlight pixel chromaticity inside the launch command preview body.
 	cmdRect := ui.Rect{X: trig.Bounds.X + 4, Y: 518, W: trig.Bounds.W - 8, H: 180}
 	lightCmdM := measureCodeBlockHighlightPixels(afterImg, cmdRect)
 	t.Logf("EMPIRICAL CODE PIXELS [launch-cmd light]: ink=%dpx colored=%dpx (%.1f%%) hueBuckets=%d",

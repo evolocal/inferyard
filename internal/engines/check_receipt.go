@@ -19,7 +19,6 @@ import (
 )
 
 const (
-	// Release is the pinned Prism llama.cpp release tag used for legacy engine verification.
 	Release             = "prism-b10743-adfffbe"
 	baseURL             = "https://github.com/PrismML-Eng/llama.cpp/releases/download/" + Release + "/"
 	versionPatternStr   = `\b10743\b.*\badfffbe(?:41)?\b`
@@ -27,17 +26,17 @@ const (
 )
 
 var (
-	versionPatternRe  = regexp.MustCompile(versionPatternStr)
-	prismReleaseRe    = regexp.MustCompile(`\b(prism-b\d+-[0-9a-f]{7,40})\b`)
-	upstreamVersionRe = regexp.MustCompile(`\bversion:\s*(\d+)\s*\(([0-9a-f]{7,40})\)`)
-	buildCommitRe     = regexp.MustCompile(`\(\s*build\s+(\d+)\s*,\s*commit\s+([0-9a-f]{7,40})\s*\)`)
-	buildTagRe        = regexp.MustCompile(`\b(b\d+-[0-9a-f]{7,40})\b`)
+	versionPatternRe     = regexp.MustCompile(versionPatternStr)
+	prismReleaseRe       = regexp.MustCompile(`\b(prism-b\d+-[0-9a-f]{7,40})\b`)
+	upstreamVersionRe    = regexp.MustCompile(`\bversion:\s*(\d+)\s*\(([0-9a-f]{7,40})\)`)
+	buildCommitRe        = regexp.MustCompile(`\(\s*build\s+(\d+)\s*,\s*commit\s+([0-9a-f]{7,40})\s*\)`)
+	buildTagRe           = regexp.MustCompile(`\b(b\d+-[0-9a-f]{7,40})\b`)
 	llamaServerVersionRe = regexp.MustCompile(
 		`(?:` + versionPatternStr + `|\bprism-b\d+-[0-9a-f]{7,40}\b` +
 			`|\bversion:\s*\d+\s*\([0-9a-f]{7,40}\)` +
 			`|\(\s*build\s+\d+\s*,\s*commit\s+[0-9a-f]{7,40}\s*\)|\bb\d+-[0-9a-f]{7,40}\b)`,
 	)
-	splashVersionRe = regexp.MustCompile(`(?i)\bSplash\s+v?([0-9]+(?:\.[0-9]+)+(?:[A-Za-z0-9._+-]*)?)`)
+	splashVersionRe     = regexp.MustCompile(`(?i)\bSplash\s+v?([0-9]+(?:\.[0-9]+)+(?:[A-Za-z0-9._+-]*)?)`)
 	digestHexRe         = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	windowsDeviceNameRe = regexp.MustCompile(`(?i)^(?:CON|PRN|AUX|NUL|COM[1-9\x{00b9}\x{00b2}\x{00b3}]|LPT[1-9\x{00b9}\x{00b2}\x{00b3}])(?:\..*)?$`)
 
@@ -51,7 +50,7 @@ var (
 		"runtime": {"cudart-llama-bin-win-cuda-12.4-x64.zip", 391443627, "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"},
 	}
 	supportedProfiles = map[string]string{
-		Release + "-win-cpu-x64":      "cpu",
+		Release + "-win-cpu-x64":       "cpu",
 		Release + "-win-cuda-12.4-x64": "cuda",
 	}
 	receiptRequiredKeys = []string{
@@ -71,11 +70,11 @@ type profileMember struct {
 }
 
 type validatedProfile struct {
-	raw                                                    map[string]any
+	raw                                                       map[string]any
 	mode, engineRelease, engineBinary, runtimeLibraryManifest string
-	libraries                                              map[string]string
-	librariesAny                                           map[string]any
-	members                                                []profileMember
+	libraries                                                 map[string]string
+	librariesAny                                              map[string]any
+	members                                                   []profileMember
 }
 
 func safeMember(name string, directory bool) (string, error) {

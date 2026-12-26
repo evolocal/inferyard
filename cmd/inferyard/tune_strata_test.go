@@ -77,7 +77,6 @@ func TestTuneStrataHelpAndFlagValidation(t *testing.T) {
 }
 
 func TestTuneStrataPlanAndMaterializeRun(t *testing.T) {
-	// 1. Friendly unsupported --plan output (no crash)
 	instUnsup, modelUnsup := makeFakeStrataCLILayout(t, `
 printf '{"ok":false,"error":{"code":"no_tuning_needed","message":"Hy4-Flash needs no tuning on Apple Metal"}}\n'
 exit 1
@@ -88,7 +87,6 @@ exit 1
 	want(t, code == 0 && strings.Contains(out, "not applicable") && strings.Contains(out, "Apple Metal"),
 		"unsupported plan: code=%d out=%q err=%q", code, out, errOut)
 
-	// 2. Supported --plan JSON output + full run materializing tuned config
 	inst, modelCfg := makeFakeStrataCLILayout(t, `
 is_plan=0
 status_file=""
@@ -133,7 +131,6 @@ printf '{"ok":true,"result":{"gain_pct":15.4,"pairs":4,"faster_pairs":4,"base":{
 	envMap, _ := doc["env"].(map[string]any)
 	want(t, envMap["STRATA_CUDA_GRAPHS"] == "1", "missing env override: %+v", envMap)
 
-	// 3. default_confirmed with --context override must point next-step --model at original persistent modelCfg, not temp prepDir.
 	instDef, modelDef := makeFakeStrataCLILayout(t, `printf '{"ok":true,"result":{"outcome":"default_confirmed","settings":{}}}\n'`)
 	code, defOut, defErr := captureStdio(t, func() int {
 		return run([]string{"tune", "strata", "--engine-dir", instDef, "--model", modelDef, "--context", "8192"})

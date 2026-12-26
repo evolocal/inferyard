@@ -47,7 +47,6 @@ func TestPrepareEngineArchiveCacheHitCorruptionRecoveryAndSymlinkRejection(t *te
 		t.Fatalf("expected cached archive at %s: %v", cachedFile, err)
 	}
 
-	// Second PrepareEngine hits local SHA256 cache with 0 HTTP requests.
 	out2 := filepath.Join(t.TempDir(), "eng2")
 	if _, err := PrepareEngine(context.Background(), EnginePrepareOptions{
 		Source: srcURL, OutDir: out2, ExpectedSHA256: tarSHA, Client: hc,
@@ -58,7 +57,6 @@ func TestPrepareEngineArchiveCacheHitCorruptionRecoveryAndSymlinkRejection(t *te
 		t.Fatalf("expected 0 extra HTTP downloads on warm cache, got total %d", got)
 	}
 
-	// Corrupting the cached archive forces verification failure, eviction, and clean HTTP re-fetch.
 	if err := os.WriteFile(cachedFile, []byte("corrupted-bytes"), 0o600); err != nil {
 		t.Fatalf("corrupt cache file: %v", err)
 	}
@@ -72,7 +70,6 @@ func TestPrepareEngineArchiveCacheHitCorruptionRecoveryAndSymlinkRejection(t *te
 		t.Fatalf("expected HTTP re-download after corruption, got total %d", got)
 	}
 
-	// Symlinked cache entry must never be trusted.
 	realOther := filepath.Join(t.TempDir(), "other.tar.gz")
 	if err := os.WriteFile(realOther, tarBytes, 0o600); err != nil {
 		t.Fatalf("write other file: %v", err)
@@ -84,7 +81,6 @@ func TestPrepareEngineArchiveCacheHitCorruptionRecoveryAndSymlinkRejection(t *te
 		}
 	}
 
-	// Missing expected SHA must never hit or populate cache.
 	if _, hit := loadCachedEngineArchive(srcURL, "", "llama-b9999-bin-linux-x64.tar.gz", filepath.Join(t.TempDir(), "dest2"), nil); hit {
 		t.Fatal("empty expected SHA must never hit archive cache")
 	}
@@ -99,7 +95,6 @@ func TestPrepareEngineArchiveCacheHitCorruptionRecoveryAndSymlinkRejection(t *te
 		t.Fatalf("expected empty cache when ExpectedSHA256 is omitted, got entries=%v err=%v", entries, err)
 	}
 
-	// Corrupt cache entry must not clobber an existing partial resume file at dest.
 	t.Setenv(engineArchiveCacheDirEnv, cacheDir)
 	_ = os.Remove(cachedFile)
 	if err := os.WriteFile(cachedFile, []byte("bad-cache"), 0o600); err != nil {

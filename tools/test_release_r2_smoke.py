@@ -321,7 +321,6 @@ class ReleaseR2SmokeTest(unittest.TestCase):
                         rc = smoke.main(argv)
                     return rc, json.loads(sp.read_text(encoding="utf-8"))
 
-        # Default derived <base>/engines/verified.json and explicit --verified-engines-url both pass.
         for explicit in (False, True):
             rc, rep = run_verified(exp_verified, explicit_url=explicit)
             self.assertEqual((rc, rep["status"], rep["verified_engines_checked"], rep["errors"]), (smoke.EXIT_PASS, "PASS", True, []))

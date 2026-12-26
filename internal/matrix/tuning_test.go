@@ -94,7 +94,6 @@ func TestMatrixTuningVerdictsLedgerAndResumeDedup(t *testing.T) {
 		t.Fatalf("pass 1 ledger: err=%v entries=%+v", err, entries1)
 	}
 
-	// Pass 2: resume recovers baseline CaseQualities from SQLite matrix.db and deduplicates ledger.
 	ramGiB = 16.0
 	code2, sum2, err := RunMatrix(context.Background(), planPath, outDir, deps)
 	if err != nil || code2 != ExitPartial {
@@ -110,7 +109,6 @@ func TestMatrixTuningVerdictsLedgerAndResumeDedup(t *testing.T) {
 		t.Fatalf("pass 2 ledger: err=%v entries=%+v", err, entries2)
 	}
 
-	// Pass 3: idempotent re-entry adds 0 duplicate ledger rows.
 	if _, _, err := RunMatrix(context.Background(), planPath, outDir, deps); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +146,6 @@ func TestMatrixResumeDefersUntilExplicitBaselineAndHandlesLedgerError(t *testing
 		ExportReport: fakeExporter(t), Probes: probes, SettleDuration: zeroDurationPtr(),
 	}
 
-	// Pass 1 blocked before explicit baseline -> defer verdicts & ledger.
 	code1, sum1, err := RunMatrix(context.Background(), planPath, outDir, deps)
 	if err != nil || code1 != ExitBlocked {
 		t.Fatalf("pass 1: code=%d err=%v", code1, err)
@@ -160,7 +157,6 @@ func TestMatrixResumeDefersUntilExplicitBaselineAndHandlesLedgerError(t *testing
 		t.Fatalf("premature ledger file written: %v", err)
 	}
 
-	// Pass 2 completes baseline -> fast fails with -20% speed_regression.
 	ramGiB = 16.0
 	code2, sum2, err := RunMatrix(context.Background(), planPath, outDir, deps)
 	if err != nil || code2 != ExitComplete {
@@ -173,10 +169,10 @@ func TestMatrixResumeDefersUntilExplicitBaselineAndHandlesLedgerError(t *testing
 		t.Fatalf("unexpected pass 2 fast row: %+v", fastRow)
 	}
 
-	// Ledger write failure logs warning without blocking complete summary.
 	outErr := filepath.Join(tmp, "out-ledger-err")
+	errPlanPath := writeJSONTestFile(t, filepath.Join(tmp, "p-err.json"), sampleMatrixPlan(map[string]any{"smoke": nil}))
 	var stderr bytes.Buffer
-	code, _, err := RunMatrix(context.Background(), writeJSONTestFile(t, filepath.Join(tmp, "p-err.json"), sampleMatrixPlan(map[string]any{"smoke": nil})), outErr, MatrixDeps{
+	errDeps := MatrixDeps{
 		RunTrial: func(_ context.Context, jobDir string, _ map[string]any) (TrialOutcome, error) {
 			runDir := filepath.Join(jobDir, "run")
 			_ = os.MkdirAll(runDir, 0o755)
@@ -184,8 +180,34 @@ func TestMatrixResumeDefersUntilExplicitBaselineAndHandlesLedgerError(t *testing
 			return TrialOutcome{State: "done", RunPath: runDir, Metrics: map[string]any{"passed": 10, "total": 10, "decode_tokens_per_second": 30.0}}, nil
 		},
 		ExportReport: fakeExporter(t), Probes: okProbes(32), SettleDuration: zeroDurationPtr(), Stderr: &stderr,
-	})
-	if err != nil || code != ExitComplete || !strings.Contains(stderr.String(), "tuning ledger") {
-		t.Fatalf("ledger error path failed: code=%d err=%v stderr=%q", code, err, stderr.String())
+	}
+	code, sumErr, err := RunMatrix(context.Background(), errPlanPath, outErr, errDeps)
+	if err != nil || code != ExitPartial || sumErr["status"] != "partial" || sumErr["blocked_reason"] != "tuning_ledger_failed" || !strings.Contains(stderr.String(), "tuning ledger") {
+		t.Fatalf("ledger error path failed: code=%d err=%v status=%v reason=%v stderr=%q", code, err, sumErr["status"], sumErr["blocked_reason"], stderr.String())
+	}
+	if err := os.Remove(filepath.Join(outErr, tuningLedgerFilename)); err != nil {
+		t.Fatal(err)
+	}
+	codeFixed, sumFixed, err := RunMatrix(context.Background(), errPlanPath, outErr, errDeps)
+	if err != nil || codeFixed != ExitComplete || sumFixed["status"] != "complete" || sumFixed["blocked_reason"] != nil {
+		t.Fatalf("ledger recovery resume failed: code=%d err=%v status=%v reason=%v", codeFixed, err, sumFixed["status"], sumFixed["blocked_reason"])
+	}
+	if entries, err := tuning.ReadLedger(filepath.Join(outErr, tuningLedgerFilename)); err != nil || len(entries) != 2 {
+		t.Fatalf("recovered ledger entries len=%d err=%v", len(entries), err)
+	}
+
+	corruptDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(corruptDir, tuningLedgerFilename), []byte("{CORRUPT_JSONL_LINE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var corruptErrBuf bytes.Buffer
+	st := newMatrixState("2026-01-01T00:00:00Z")
+	trials := []Trial{{TrialID: "t1", Engine: EngineSpec{Name: "e1", Family: "llama-cpp"}, Model: ModelSpec{Name: "m1"}, ContextSize: 4096, Variant: "baseline"}}
+	recs := []map[string]any{{"trial_id": "t1", "engine": "e1", "model": "m1", "context_size": 4096, "variant": "baseline", "status": "done"}}
+	if err := appendMatrixTuningLedger(context.Background(), corruptDir, map[string]any{"run_id": "mx-corrupt", "finished_at": "2026-01-01T00:00:00Z"}, trials, recs, st, nil, MatrixDeps{Stderr: &corruptErrBuf}); err == nil {
+		t.Fatal("appendMatrixTuningLedger(corrupt ledger) expected error, got nil")
+	}
+	if len(st.LedgerRecorded) != 0 {
+		t.Fatalf("LedgerRecorded must remain empty on failure, got %+v", st.LedgerRecorded)
 	}
 }

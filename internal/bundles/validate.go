@@ -32,7 +32,6 @@ var (
 	}
 )
 
-// ContentHash computes the canonical SHA-256 digest of a bundle with review_records stripped.
 func ContentHash(doc map[string]any) (string, error) {
 	if doc == nil {
 		return "", &ContractError{Field: "bundle", Reason: "bundle must be a JSON object"}
@@ -47,8 +46,6 @@ func ContentHash(doc map[string]any) (string, error) {
 	return canonicaljson.Digest(cleaned, false)
 }
 
-// ValidateBundleBytes strictly parses raw UTF-8 JSON, checks bundle.schema.json,
-// and validates all semantic bundle invariants.
 func ValidateBundleBytes(raw []byte) (map[string]any, error) {
 	return validateBundleBytesWithName(raw, "")
 }
@@ -67,7 +64,6 @@ func validateBundleBytesWithName(raw []byte, name string) (map[string]any, error
 	return doc, nil
 }
 
-// ValidateBundleSemantics validates all non-schema semantic invariants of a parsed bundle.
 func ValidateBundleSemantics(doc map[string]any) error {
 	return validateBundleSemantics(doc, "")
 }

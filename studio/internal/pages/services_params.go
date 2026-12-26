@@ -691,14 +691,14 @@ func svcWinEsc(m string, unq bool) string {
 	q, n := m[len(m)-1] == '"', len(m)
 	return strings.Repeat(`\`, pick(unq, (n-pick(q, 1, 0))/2, 2*n-pick(q, 1, 0))) + pick(q, `"`, "")
 }
-func formatCommandToken(a string, mode int, ph bool) string { // 0=posix, 1=win, 2=extraArgs
+func formatCommandToken(a string, mode int, ph bool) string {
 	if pv := previewPlaceholders[a]; (ph && pv != "") || mode == 0 {
 		return pick(ph && pv != "", pv, pick(rePosixSafe.MatchString(a), a, "'"+strings.ReplaceAll(a, "'", `'\''`)+"'"))
 	}
 	q := `"` + reWinQuote.ReplaceAllStringFunc(a, func(m string) string { return svcWinEsc(m, false) }) + `"`
 	return pick(a != "" && !strings.ContainsAny(a, pick(mode == 2, " \t\n\r\"'", " \t\n\r\"'&|<>()^%!;,")) && !strings.HasSuffix(a, `\`), a, pick(mode == 1 && strings.ContainsAny(a, `"%`), cmdMetaEscaper.Replace(q), q))
 }
-func formatCommand(args []string, mode int, ph bool) string { // 0=posix, 1=win, 2=extraArgs
+func formatCommand(args []string, mode int, ph bool) string {
 	return strings.Join(mapTo(args, func(a string) string { return formatCommandToken(a, mode, ph) }), " ")
 }
 func splitExtraArgs(raw string) ([]string, bool) {

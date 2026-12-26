@@ -14,7 +14,6 @@ import (
 	"strings"
 )
 
-// ArchiveSpec describes one domain-scoped embedded ZIP archive.
 type ArchiveSpec struct {
 	Name       string
 	RootSubdir string
@@ -22,7 +21,6 @@ type ArchiveSpec struct {
 	Patterns   []string
 }
 
-// DefaultArchives returns the canonical specifications for all 4 embedded asset archives.
 func DefaultArchives() []ArchiveSpec {
 	return []ArchiveSpec{
 		{
@@ -67,7 +65,6 @@ func DefaultArchives() []ArchiveSpec {
 	}
 }
 
-// RootDir returns the source root directory for spec inside repoRoot.
 func (s ArchiveSpec) RootDir(repoRoot string) string {
 	if s.RootSubdir == "" {
 		return repoRoot
@@ -75,8 +72,6 @@ func (s ArchiveSpec) RootDir(repoRoot string) string {
 	return filepath.Join(repoRoot, filepath.FromSlash(s.RootSubdir))
 }
 
-// MustOpen opens raw as a read-only ZIP-backed fs.FS directly over the static
-// byte slice without decompressing archive entries into memory.
 func MustOpen(raw []byte) fs.FS {
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
@@ -85,8 +80,6 @@ func MustOpen(raw []byte) fs.FS {
 	return zr
 }
 
-// ResolvePatterns expands slash-separated glob patterns relative to rootDir
-// into a sorted, deduplicated slice of slash-separated relative file paths.
 func ResolvePatterns(rootDir string, patterns []string) ([]string, error) {
 	seen := make(map[string]struct{})
 	var out []string
@@ -146,9 +139,6 @@ func normalizeRelPaths(relPaths []string) ([]string, error) {
 	return sorted, nil
 }
 
-// PackFiles builds a deterministic Deflate-9 ZIP archive containing relPaths
-// read from rootDir. Entries are sorted by slash path with zero Modified time,
-// zero extra fields, and fixed 0644 mode so repeated runs are byte-identical.
 func PackFiles(rootDir string, relPaths []string) ([]byte, error) {
 	sorted, err := normalizeRelPaths(relPaths)
 	if err != nil {
@@ -189,8 +179,6 @@ func PackFiles(rootDir string, relPaths []string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// VerifyZipMatchesDisk verifies that raw is a valid ZIP archive whose exact
-// file set and uncompressed contents match relPaths on disk under rootDir.
 func VerifyZipMatchesDisk(raw []byte, rootDir string, relPaths []string) error {
 	expected, err := normalizeRelPaths(relPaths)
 	if err != nil {

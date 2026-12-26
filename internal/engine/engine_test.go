@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -314,5 +315,57 @@ func TestFlagParseAndLoopbackHelpers(t *testing.T) {
 	}
 	if got := LoopbackEndpoint("http://0.0.0.0:8080/v1"); got != "http://127.0.0.1:8080/v1" {
 		t.Fatalf("LoopbackEndpoint = %q", got)
+	}
+}
+
+func TestParseByteSizeAndAsInt64RejectOverflowAndNonFinite(t *testing.T) {
+	for _, raw := range []string{"", "   ", "-1GB", "NaN", "Inf", "1e300TB", "1e20TB", "1e300", "9223372036854775808B"} {
+		if b, ok := parseByteSize(raw); ok || b != 0 {
+			t.Fatalf("parseByteSize(%q) = (%v, %v), want (0, false)", raw, b, ok)
+		}
+	}
+	for raw, want := range map[string]float64{
+		"0B":    0,
+		"1024":  1024,
+		"16GB":  16 * 1024 * 1024 * 1024,
+		"2.5TB": 2.5 * 1024 * 1024 * 1024 * 1024,
+	} {
+		if b, ok := parseByteSize(raw); !ok || b != want {
+			t.Fatalf("parseByteSize(%q) = (%v, %v), want (%v, true)", raw, b, ok, want)
+		}
+	}
+
+	drv, found := Lookup("omlx")
+	if !found {
+		t.Fatal("omlx driver missing")
+	}
+	obs := drv.(StartupEvidenceParser).ExtractHTTPObservedParams(HTTPObservedInput{
+		Endpoints: map[string]any{
+			"/api/status": map[string]any{
+				"available": true,
+				"body":      `{"model_memory_max_formatted": "1e300TB"}`,
+			},
+		},
+	})
+	if len(obs) != 0 {
+		t.Fatalf("omlx ExtractHTTPObservedParams(1e300TB) = %+v, want empty", obs)
+	}
+
+	for name, val := range map[string]any{
+		"NaN":        math.NaN(),
+		"+Inf":       math.Inf(1),
+		"-Inf":       math.Inf(-1),
+		"MaxInt64F":  float64(math.MaxInt64),
+		"Fractional": 12.5,
+	} {
+		if n, ok := asInt64(val); ok || n != 0 {
+			t.Fatalf("asInt64(%s) = (%d, %v), want (0, false)", name, n, ok)
+		}
+	}
+	if n, ok := asInt64(float64(4096)); !ok || n != 4096 {
+		t.Fatalf("asInt64(4096.0) = (%d, %v), want (4096, true)", n, ok)
+	}
+	if n, ok := asInt64(float64(math.MinInt64)); !ok || n != math.MinInt64 {
+		t.Fatalf("asInt64(MinInt64) = (%d, %v), want (%d, true)", n, ok, int64(math.MinInt64))
 	}
 }

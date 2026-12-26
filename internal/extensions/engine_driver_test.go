@@ -130,7 +130,6 @@ func TestEngineSpecParseAndDeclarativeDriverFullSGLang(t *testing.T) {
 	if _, err := NewDeclarativeDriver(nil); err == nil {
 		t.Fatal("NewDeclarativeDriver(nil) expected error, got nil")
 	}
-	// Mutating caller's spec after driver creation must not affect the driver.
 	spec.Aliases[0] = "mutated"
 	spec.LaunchArgs[0] = "mutated"
 	spec.DefaultEnv["SGLANG_DISABLE_TELEMETRY"] = "0"
@@ -168,13 +167,11 @@ func TestEngineSpecParseAndDeclarativeDriverFullSGLang(t *testing.T) {
 		t.Fatalf("unexpected flag declarations: ctx=%v model=%v", drv.ContextFlags(), drv.ModelOptionFlags())
 	}
 
-	// DefaultLaunchEnv merges OfflineHubEnv with explicit DefaultEnv overrides.
 	env := drv.DefaultLaunchEnv()
 	if env["SGLANG_DISABLE_TELEMETRY"] != "1" || env["TRANSFORMERS_OFFLINE"] != "1" || env["HF_HUB_OFFLINE"] != "custom" {
 		t.Fatalf("unexpected DefaultLaunchEnv: %+v", env)
 	}
 
-	// Formal launch uses LaunchArgs with explicit {host}/{port}, preserving spaces in ModelPath.
 	spacedPath := "/Volumes/My Models/Qwen 3 32B Instruct"
 	formalArgs, err := drv.BuildLaunchArgs(engine.LaunchArgRequest{
 		ModelPath:   spacedPath,
@@ -197,7 +194,6 @@ func TestEngineSpecParseAndDeclarativeDriverFullSGLang(t *testing.T) {
 		t.Fatalf("BuildLaunchArgs(formal) = %#v, want %#v", formalArgs, wantFormal)
 	}
 
-	// Standalone launch uses StandaloneArgs which omit {host}/{port}, so NetworkArgs are appended.
 	standaloneArgs, err := drv.BuildLaunchArgs(engine.LaunchArgRequest{
 		ModelPath:   spacedPath,
 		ContextSize: 16384,
@@ -354,8 +350,6 @@ func TestDeclarativeDriverBuildLaunchArgsEdgeCases(t *testing.T) {
 		t.Fatalf("NewDeclarativeDriver: %v", err)
 	}
 
-	// Empty ContextSize and RuntimeConfig drop their paired preceding flags;
-	// literal "{port}" inside ModelPath is NOT double-substituted; spaces preserved.
 	args, err := drv.BuildLaunchArgs(engine.LaunchArgRequest{
 		ModelPath:        "/data/my model/{port}/weights",
 		WorkingDirectory: "/var/tmp/work dir",
@@ -386,7 +380,6 @@ func TestDeclarativeDriverEvidenceExtraction(t *testing.T) {
 		t.Fatalf("NewDeclarativeDriver: %v", err)
 	}
 
-	// 1. RequestedParams: ExpectedCtx fallback and CLI flag overrides (both separate and = forms).
 	reqFallback := drv.ExtractRequestedParams(engine.RequestedParamsInput{
 		ExpectedCtx: 8192,
 		HasCtx:      true,
@@ -409,8 +402,6 @@ func TestDeclarativeDriverEvidenceExtraction(t *testing.T) {
 		t.Fatalf("CLI = form = %+v, want 65536", reqEq)
 	}
 
-	// 2. HTTPObserved: supports both InferYard {available, body} envelope (JSON string) and direct map,
-	//    nested maps, array index lookup, float/int/bool/string scalars, and unavailable endpoints.
 	if emptyHTTP := drv.ExtractHTTPObservedParams(engine.HTTPObservedInput{}); emptyHTTP == nil || len(emptyHTTP) != 0 {
 		t.Fatalf("empty HTTPObserved = %#v, want empty non-nil map", emptyHTTP)
 	}
@@ -440,7 +431,6 @@ func TestDeclarativeDriverEvidenceExtraction(t *testing.T) {
 		}
 	}
 
-	// Direct unmarshaled JSON map (float64 numbers + []any) also works.
 	var directPayload map[string]any
 	if err := json.Unmarshal([]byte(bodyJSON), &directPayload); err != nil {
 		t.Fatalf("json.Unmarshal: %v", err)
@@ -452,7 +442,6 @@ func TestDeclarativeDriverEvidenceExtraction(t *testing.T) {
 		t.Fatalf("direct payload extraction failed: %+v", directObs)
 	}
 
-	// Unavailable endpoint returns empty map.
 	unavailObs := drv.ExtractHTTPObservedParams(engine.HTTPObservedInput{
 		Endpoints: map[string]any{
 			"/get_server_info": map[string]any{"available": false, "body": bodyJSON},
@@ -462,7 +451,6 @@ func TestDeclarativeDriverEvidenceExtraction(t *testing.T) {
 		t.Fatalf("unavailable endpoint should yield empty map, got %+v", unavailObs)
 	}
 
-	// 3. LogObserved: extracts last RE2 capture group match with default & custom source.
 	if emptyLog := drv.ExtractLogObservedParams(engine.LogObservedInput{}); emptyLog == nil || len(emptyLog) != 0 {
 		t.Fatalf("empty LogObserved = %#v, want empty non-nil map", emptyLog)
 	}

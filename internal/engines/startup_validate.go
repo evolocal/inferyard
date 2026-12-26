@@ -24,8 +24,6 @@ const (
 	legacyArgMismatchReasonCode = "startup_arguments_mismatch"
 )
 
-// StartupValidationInput holds expected local-engine configuration and observed
-// live process state for ValidateLocalStartup.
 type StartupValidationInput struct {
 	Family                  string
 	ExpectedExecutable      string
@@ -44,7 +42,6 @@ type StartupValidationInput struct {
 	PlatformSystem          string
 }
 
-// ValidateLocalStartup checks live process CWD, executable, argv, and startup flags.
 func ValidateLocalStartup(in StartupValidationInput) error {
 	mismatch := &evidence.PreflightError{Code: "local_engine_startup_mismatch"}
 	if in.ExpectedCWD == "" || in.CWD == "" {
@@ -71,7 +68,6 @@ func ValidateLocalStartup(in StartupValidationInput) error {
 	} else if ok, err := isBundledServeRuntimeExec(in); err != nil {
 		return err
 	} else if ok {
-		// Verified bundled python3 -m server.server exec from the same runtime root.
 	} else {
 		liveComp := comparableStartupArgs(in.Family, in.Argv[1:], in.MaterializedMLX, in.BootstrapPath)
 		declComp := comparableStartupArgs(in.Family, in.StartupArgs, in.MaterializedMLX, in.BootstrapPath)
@@ -82,8 +78,6 @@ func ValidateLocalStartup(in StartupValidationInput) error {
 	return validateLocalArguments(in.Family, in.StartupArgs, in.ModelPath, in.ContextSize, in.PolystrataConfigPath, in.ExpectedCWD, in.BootstrapPath, true)
 }
 
-// IsOMLXRewrittenArgv reports whether argv was overwritten by oMLX's
-// setproctitle("omlx-server"), including Darwin's trailing empty argv slots.
 func IsOMLXRewrittenArgv(argv []string) bool {
 	return isRewrittenProcessArgv("omlx", argv)
 }
@@ -104,7 +98,6 @@ func isRewrittenProcessArgv(family string, argv []string) bool {
 	return true
 }
 
-// ExecutableMatches reports whether actual matches declared (including venv base Python).
 func ExecutableMatches(family, actual, declared string) bool {
 	return executableMatches(family, actual, declared, "")
 }
@@ -182,8 +175,6 @@ func bundledServeRuntimeRoot(declared, declaredRes string) string {
 	return ""
 }
 
-// BundledServeRuntimeInfo describes a verified stage-2 bundled runtime process
-// (python3 -m server.server <prepared_dir> --binary <root>/engine/<bin> ...).
 type BundledServeRuntimeInfo struct {
 	RootDir         string
 	PreparedDir     string
@@ -214,12 +205,6 @@ var (
 	}
 )
 
-// InspectBundledServeRuntimeExec verifies whether argv is a trusted stage-2
-// bundled runtime exec (python3 -m server.server) for family under the same
-// runtime root as expectedExecutable, returning parsed metadata and safe extra
-// tuning arguments. It returns (zero, false, nil) when argv is not a stage-2
-// bundled runtime exec, and a non-nil PreflightError when a stage-2 exec fails
-// credential, binary-root, or flag validation.
 func InspectBundledServeRuntimeExec(family, expectedExecutable string, argv []string) (BundledServeRuntimeInfo, bool, error) {
 	if isDirectoryFamily(family) || isStrataFamily(family) || !usesServeSubcommand(family) || len(argv) < 3 {
 		return BundledServeRuntimeInfo{}, false, nil
@@ -326,8 +311,6 @@ func parseSplitGGUFName(name string) (prefix string, index, total int, ok bool) 
 	return m[1], idx, tot, true
 }
 
-// BundledServePreparedDirMatchesModel verifies that a stage-2 bundled serve
-// prepared assembly directory corresponds exclusively to modelPath.
 func BundledServePreparedDirMatchesModel(preparedDir, modelPath string) bool {
 	if preparedDir == "" || !filepath.IsAbs(preparedDir) || modelPath == "" {
 		return false
@@ -534,14 +517,10 @@ func remapMLXScriptArg(raw string, mat *embedded.MLXMaterialized) (string, bool)
 	return raw, false
 }
 
-// ValidateOfflineEndpoint enforces the offline loopback origin contract.
 func ValidateOfflineEndpoint(endpoint string) error { return config.ValidateEndpoint(endpoint) }
 
-// IsLoopbackEndpoint reports whether endpoint satisfies the offline loopback origin contract.
 func IsLoopbackEndpoint(endpoint string) bool { return config.ValidateEndpoint(endpoint) == nil }
 
-// MatchLegacyStartupArgs replaces existing --host/--port values on expectedArgs
-// and compares against sanitized liveCommand[1:].
 func MatchLegacyStartupArgs(expectedArgs, liveCommand []string, host string, port int) error {
 	if len(liveCommand) == 0 {
 		return &config.PreparationError{Code: 2, Reason: legacyArgMismatchReasonCode}
@@ -559,7 +538,6 @@ func MatchLegacyStartupArgs(expectedArgs, liveCommand []string, host string, por
 	return nil
 }
 
-// CanonicalArgvSHA256 computes SHA-256 over NUL-delimited, NUL-terminated argv bytes.
 func CanonicalArgvSHA256(argv []string) string {
 	var buf bytes.Buffer
 	for i, arg := range argv {
@@ -572,10 +550,8 @@ func CanonicalArgvSHA256(argv []string) string {
 	return sha256Hex(buf.Bytes())
 }
 
-// CanonicalPathSHA256 computes SHA-256 over the raw path string bytes.
 func CanonicalPathSHA256(path string) string { return sha256Hex([]byte(path)) }
 
-// ReconcilePolystrataSiblingConfig accepts a hash-verified sibling --config path.
 func ReconcilePolystrataSiblingConfig(family string, startupArgs []string, configPath, configSHA256 string, liveArgv []string) ([]string, string, bool) {
 	if !isStrataFamily(family) || len(liveArgv) < 2 {
 		return startupArgs, configPath, false

@@ -53,7 +53,6 @@ func TestStrataTuningExtendedFieldsProjectionAndCompat(t *testing.T) {
 		t.Fatalf("ChangedRequestParams = %v", lc.Tuning.ChangedRequestParams)
 	}
 
-	// Compat with base_tps / tuned_tps keys in inferyard_tuning.
 	compatCfg := filepath.Join(tmp, "strata-compat.json")
 	if err := os.WriteFile(compatCfg, []byte(`{
 		"exe": "component:strata-q4-lite",
@@ -106,7 +105,6 @@ func TestCLIEngineExtendedTuningProjectionRunDirAndStore(t *testing.T) {
 		t.Fatalf("ChangedRequestParams = %v", lc.Tuning.ChangedRequestParams)
 	}
 
-	// ProjectStoreRun preserves all 5 new fields from ConfigSnapshotJSON.
 	ws := t.TempDir()
 	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
 	if err != nil {
@@ -199,7 +197,6 @@ func TestSanitizeLaunchTuningSecurityCapsAndLegacyCompat(t *testing.T) {
 		t.Fatalf("negative BaseTPS must be stripped: %+v", gotNeg)
 	}
 
-	// Legacy tuning without the 5 new fields omits them cleanly in JSON.
 	gain := 12.5
 	legacy := sanitizeLaunchTuning(&LaunchTuning{Source: "manual", AnswerClass: "exact", GainPct: &gain})
 	raw, err := json.Marshal(legacy)

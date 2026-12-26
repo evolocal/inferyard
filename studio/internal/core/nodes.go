@@ -2178,9 +2178,9 @@ func (s *Service) CheckNodeEngineUpdates(ctx context.Context, nodeID string) (En
 		nowTime = s.engineUpdater.opts.Now().UTC()
 		if len(targets) > 0 {
 			s.engineUpdater.loadCacheOnce()
-			if succeeded, firstErr, apiErr := s.engineUpdater.fetchAndMergeTargets(ctx, targets, nowTime); apiErr != nil {
+			if _, firstErr, apiErr := s.engineUpdater.fetchAndMergeTargets(ctx, targets, nowTime); apiErr != nil {
 				fetchErr = apiErr
-			} else if succeeded == 0 && firstErr != nil {
+			} else if firstErr != nil {
 				fetchErr = apiErrTR("engine_update_check_failed", "core.engine_update.err.check_failed")
 			}
 		}

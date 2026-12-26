@@ -138,7 +138,6 @@ func TestCatchRPCLoggedElapsedMSForRejectedFailedAndSlow(t *testing.T) {
 	var buf bytes.Buffer
 	logger := newAgentLogger(newTestJSONLogger(t, &buf), "node-obs-42")
 
-	// 1. Rejected RPC logs Warn with elapsed_ms and node_id.
 	_, rpcErr := catchRPCLogged(logger, "req-rej-1", "node.workspace_set", func() any {
 		assertRPC(false, "invalid_params", "bad path")
 		return nil
@@ -147,7 +146,6 @@ func TestCatchRPCLoggedElapsedMSForRejectedFailedAndSlow(t *testing.T) {
 		t.Fatalf("expected invalid_params, got %+v", rpcErr)
 	}
 
-	// 2. Slow successful RPC logs Warn with elapsed_ms >= threshold.
 	val, rpcErr := catchRPCLoggedWithThreshold(logger, "req-slow-1", "node.assets_scan", 15*time.Millisecond, func() string {
 		time.Sleep(25 * time.Millisecond)
 		return "ok"
@@ -156,7 +154,6 @@ func TestCatchRPCLoggedElapsedMSForRejectedFailedAndSlow(t *testing.T) {
 		t.Fatalf("unexpected slow RPC outcome: val=%q err=%+v", val, rpcErr)
 	}
 
-	// 3. Fast successful RPC emits no slow/error record.
 	val, rpcErr = catchRPCLoggedWithThreshold(logger, "req-fast-1", "node.ping", 5*time.Second, func() string {
 		return "pong"
 	})
@@ -213,7 +210,6 @@ func TestAgentInvokeRPCWithIDLogsNodeIDAndLatency(t *testing.T) {
 	if _, rpcErr := agent.invokeRPCWithID(t.Context(), "rpc-missing-e2e", "no.such.method", []byte(`{}`)); rpcErr == nil || rpcErr.Code != "method_not_found" {
 		t.Fatalf("expected method_not_found, got %+v", rpcErr)
 	}
-	// Missing request_id in dispatcher logs structured rejection with node_id without panicking.
 	disp := &rpcDispatcher{agent: agent, baseCtx: t.Context(), inflight: map[string]*inflightRPC{}}
 	disp.dispatch(remote.ControlV2Frame{Type: remote.ControlV2FrameRPCReq, Method: "node.ping"})
 
@@ -243,7 +239,6 @@ func TestAgentInvokeRPCWithIDLogsNodeIDAndLatency(t *testing.T) {
 }
 
 func TestSplitModulesTunnelRejectionAndDownloadPanicRecovery(t *testing.T) {
-	// 1. Tunnel tracker (agent_tunnel.go) logs Warn on rejected port with node_id.
 	var tunBuf bytes.Buffer
 	tunLog := newAgentLogger(newTestJSONLogger(t, &tunBuf), "node-tun-1")
 	stateDir := t.TempDir()
@@ -265,7 +260,6 @@ func TestSplitModulesTunnelRejectionAndDownloadPanicRecovery(t *testing.T) {
 		t.Fatalf("unexpected tunnel rejection log: %+v", tunRecs)
 	}
 
-	// 2. Download worker panic (agent_downloads.go) is recovered, logged, and transitions task to failed.
 	var dlBuf bytes.Buffer
 	dlLog := newAgentLogger(newTestJSONLogger(t, &dlBuf), "node-dl-1")
 	var eventCalls atomic.Int32
@@ -339,7 +333,6 @@ func TestSplitModulesPathsAndBailHelpers(t *testing.T) {
 	if _, rpcErr := decodeRPCParamsObject([]byte(`["not-an-object"]`)); rpcErr == nil || rpcErr.Code != "invalid_params" {
 		t.Fatalf("expected invalid_params for array params, got %+v", rpcErr)
 	}
-	// Unmarshalable event payload must not panic or deliver a broken frame.
 	called := false
 	emitControlEvent(func(remote.ControlV2Frame) { called = true }, "test.broken", map[string]any{"bad": make(chan int)})
 	if called {

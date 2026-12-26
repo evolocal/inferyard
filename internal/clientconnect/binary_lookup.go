@@ -31,10 +31,6 @@ func defaultBinaryLookupDeps() binaryLookupDeps {
 	}
 }
 
-// resolveClientBinary finds name on PATH first, then falls back to common user
-// and package-manager bin directories so macOS/Linux/Windows GUI apps launched
-// without a login shell PATH still discover installed CLIs (e.g. Homebrew, mise,
-// nvm, volta, npm global).
 func resolveClientBinary(name string) (string, error) {
 	return resolveClientBinaryWithDeps(name, defaultBinaryLookupDeps())
 }
@@ -207,9 +203,6 @@ func isExecutableFile(path, goos string, statFn func(string) (os.FileInfo, error
 	return info.Mode().Perm()&0o111 != 0
 }
 
-// prependDirsToEnvPATH returns a copy of baseEnv with dirs prepended to PATH
-// (deduplicating entries) so shebang scripts like #!/usr/bin/env node resolve
-// sibling runtimes even inside minimal GUI app environments.
 func prependDirsToEnvPATH(baseEnv []string, goos string, dirs ...string) []string {
 	sep := ":"
 	if goos == "windows" {
@@ -276,7 +269,9 @@ func defaultProbeVersion(ctx context.Context, binPath string, args []string) str
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	_ = cmd.Run()
+	if err := cmd.Run(); err != nil {
+		return ""
+	}
 	raw := strings.TrimSpace(stdout.String())
 	if raw == "" {
 		raw = strings.TrimSpace(stderr.String())

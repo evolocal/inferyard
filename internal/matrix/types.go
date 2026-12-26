@@ -16,7 +16,6 @@ import (
 	"inferyard/internal/store"
 )
 
-// DefaultVersion matches studio/VERSION (or embedded.VersionOverride at link time).
 var DefaultVersion = embedded.ToolVersion()
 
 const (
@@ -42,7 +41,6 @@ var (
 	terminalStatuses = map[string]bool{"done": true, "failed": true, "smoke_blocked": true}
 )
 
-// MatrixBlockedError represents a structured admission, lock, or plan-integrity block (exit 2).
 type MatrixBlockedError struct{ Reason string }
 
 func (e *MatrixBlockedError) Error() string {
@@ -52,7 +50,6 @@ func (e *MatrixBlockedError) Error() string {
 	return e.Reason
 }
 
-// IsBlocked reports whether err wraps *MatrixBlockedError and returns its reason.
 func IsBlocked(err error) (string, bool) {
 	var target *MatrixBlockedError
 	if errors.As(err, &target) && target != nil {
@@ -73,7 +70,6 @@ type PreflightPolicy struct {
 	ForbidProcesses    []string
 }
 
-// Trial is one ordered, uniquely named trial expanded from a matrix plan.
 type Trial struct {
 	TrialID, Group, Variant string
 	Engine                  EngineSpec
@@ -88,10 +84,8 @@ type Trial struct {
 	Preflight               PreflightPolicy
 }
 
-// PairKey returns the smoke gate identity: one engine binary with one model file.
 func (t Trial) PairKey() string { return t.Engine.Path + "\n" + t.Model.Path }
 
-// TrialTuningEvidence holds structured per-trial tuning signals.
 type TrialTuningEvidence struct {
 	EngineFamily               string
 	Lossy                      *bool
@@ -103,18 +97,14 @@ type TrialTuningEvidence struct {
 	CaseQualities              map[string]string
 }
 
-// TrialOutcome captures the terminal result of one smoke or formal trial execution.
 type TrialOutcome struct {
 	State, Reason, RunPath string
 	Metrics                map[string]any
 	Tuning                 *TrialTuningEvidence
 }
 
-// ReportExporter exports verified runs to outDir and returns the studio.json path.
 type ReportExporter func(ctx context.Context, runPaths []string, outDir string) (string, error)
 
-// MatrixDeps holds dependencies for RunMatrix.
-// Production runs pass Executor; tests may pass RunTrial directly without a supervisor.
 type MatrixDeps struct {
 	Executor       *NodeTrialExecutor
 	RunTrial       func(ctx context.Context, jobDir string, params map[string]any) (TrialOutcome, error)
@@ -134,7 +124,6 @@ func (d MatrixDeps) runTrial(ctx context.Context, jobDir string, params map[stri
 	return d.Executor.RunTrial(ctx, jobDir, params)
 }
 
-// ExecuteOptions configures ExecuteMatrixRun.
 type ExecuteOptions struct {
 	PlanPath, OutDir, Version, HostLockPath, HostStatePath, PublishReportsRoot string
 	Stderr                                                                     io.Writer
@@ -142,7 +131,6 @@ type ExecuteOptions struct {
 	Deps                                                                       *MatrixDeps
 }
 
-// CommandEnvelope mirrors InferYard's structured CLI CommandResult for `matrix run`.
 type CommandEnvelope struct {
 	Command, Status, Completeness string
 	EvidenceDir                   *string
@@ -150,7 +138,6 @@ type CommandEnvelope struct {
 	Details                       map[string]any
 }
 
-// RunMatrixWorker executes the hidden `_internal matrix-run` self-exec worker entrypoint.
 func RunMatrixWorker(ctx context.Context, args []string, version string, stdout, stderr io.Writer) int {
 	if ctx == nil {
 		ctx = context.Background()

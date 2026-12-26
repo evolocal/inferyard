@@ -58,7 +58,6 @@ func TestEstimateModelAssetMemoryMatchesCatalogCalibration(t *testing.T) {
 		t.Fatalf("AD-6bit 64K kv-bits=4 should reduce KV memory, got %.2f vs %.2f", totKV4, tot64k)
 	}
 
-	// RSS-underestimated AD-4bit must fall back to safe weight+KV estimation (>= download size).
 	ad4, ok := CatalogEntryByID("model-qwen4-35b-a3b-uncensored-mlx-ad-4bit")
 	if !ok {
 		t.Fatal("missing AD-4bit in bundled catalog")
@@ -72,7 +71,6 @@ func TestEstimateModelAssetMemoryMatchesCatalogCalibration(t *testing.T) {
 		t.Fatalf("AD-4bit must fall back safely >= download size, got %.2f", tot4)
 	}
 
-	// Backend CheckServiceMemoryBudgetForRequest agrees with catalog calibration for AD-6bit on 64 GiB Mac.
 	svc := &Service{}
 	svc.device.Snapshot = json.RawMessage(`{"hardware":{"platform":"Darwin","os_version":"15.4","apple_silicon":true,"memory_total_bytes":68719476736,"memory_available_bytes":55834574848,"gpu":{"devices":[{"vendor":"Apple","name":"Apple M5 Pro","metal_supported":true}]}}}`)
 	reg := registryData{
@@ -84,7 +82,6 @@ func TestEstimateModelAssetMemoryMatchesCatalogCalibration(t *testing.T) {
 		t.Fatalf("backend AD-6bit budget = %+v, want Known=true Enough=true EstimatedGB=46.0", b)
 	}
 
-	// Remote node / scanned directory asset without SourceURL matches unambiguously by repo directory name.
 	m6Remote := ModelAsset{
 		Name: "Qwen4-35B-A3B-Uncensored-MLX-AD-6bit", Format: "directory", QuantFormat: "mlx",
 		Available: true, SizeBytes: ptr(ad6.Bytes), Path: "/remote/models/Qwen4-35B-A3B-Uncensored-MLX-AD-6bit",
@@ -94,8 +91,6 @@ func TestEstimateModelAssetMemoryMatchesCatalogCalibration(t *testing.T) {
 		t.Fatalf("remote sourceless AD-6bit calibrated total = (%.2f, %v), want (46.00, true)", totRemote, okRemote)
 	}
 
-	// Legacy overestimated profile (e.g. Qwen3-14B Q4_K_M: 8.38 GiB file with 14.30 GiB static estimate)
-	// must fall back to the weight+KV heuristic instead of inflating launch requirements.
 	q14, ok := CatalogEntryByID("model-qwen3-14b-q4km")
 	if !ok {
 		t.Fatal("missing Qwen3-14B Q4_K_M in bundled catalog")
@@ -107,7 +102,6 @@ func TestEstimateModelAssetMemoryMatchesCatalogCalibration(t *testing.T) {
 		t.Fatalf("overestimated Qwen3-14B profile = (%.2f, %v), want heuristic %.2f", tot14, ok14, heur14)
 	}
 
-	// Unknown model without SourceURL must fall back safely to generic weight+KV estimate.
 	unknown := ModelAsset{
 		Name: "Custom-Unknown-Model", Format: "directory", QuantFormat: "mlx",
 		Available: true, SizeBytes: ptr(int64(10 * catalog.GiB)),

@@ -222,7 +222,6 @@ func (s *viewState) resolveInstalledModelForRecipe(artifactID, title string) (co
 		return core.ModelAsset{}, false
 	}
 
-	// 1. Catalog-aware exact match by artifact_id (exact download receipt -> exact source filename -> format-checked ID).
 	if _, art := findCatalogArtifactByID(artifactID); art != nil {
 		if entry, ok := core.CatalogEntryByID(artifactID); ok {
 			for _, dl := range s.downloads {
@@ -248,7 +247,6 @@ func (s *viewState) resolveInstalledModelForRecipe(artifactID, title string) (co
 				}
 			}
 		}
-		// Do NOT fall back to loose family-title substring matching when artifact_id is known in catalog.
 		wantID := normalizeRecipeMatchToken(artifactID)
 		for _, m := range reg.Models {
 			if !modelMatchesArtifactFormat(m, art.Format) {
@@ -261,7 +259,6 @@ func (s *viewState) resolveInstalledModelForRecipe(artifactID, title string) (co
 		return core.ModelAsset{}, false
 	}
 
-	// 2. Fallback for local/unmatched artifacts without catalog metadata.
 	wantID := normalizeRecipeMatchToken(artifactID)
 	wantTitle := normalizeRecipeMatchToken(title)
 	for _, m := range reg.Models {

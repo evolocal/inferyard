@@ -89,7 +89,6 @@ func TestStreamBufferRegistryAndViews(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	buf := NewStreamBuffer("s1", "", true, t0)
 
-	// Wait indicator skips fast responses (<300ms), fades in after 300ms, fades out after first chunk.
 	if vis, _, _ := buf.WaitState(t0.Add(150 * time.Millisecond)); vis {
 		t.Fatal("wait indicator should stay hidden before 300ms skip")
 	}
@@ -108,14 +107,12 @@ func TestStreamBufferRegistryAndViews(t *testing.T) {
 		t.Fatal("completion announcement must fire exactly once")
 	}
 
-	// Rolling log tail preserves overlap birth times.
 	logBuf := NewStreamBuffer("log", "line 1\nline 2\nline 3\n", true, t0)
 	logBuf.Sync("line 2\nline 3\nline 4\n", true, t0.Add(100*time.Millisecond))
 	if ts, ok := logBuf.BirthForRune(0); !ok || !ts.Equal(t0) {
 		t.Fatalf("rolling overlap lost birth time: got (%v, %v), want %v", ts, ok, t0)
 	}
 
-	// Headless render of StreamRegistry + StreamText + StreamWaitIndicator across light/dark.
 	for _, dark := range []bool{false, true} {
 		var reg StreamRegistry
 		raw := ui.NewSignal("")

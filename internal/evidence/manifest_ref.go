@@ -32,7 +32,7 @@ func isDerivedManifestName(name string) bool { return name == "summary.json" || 
 
 func verifyManifestFilesWithReads(root string, manifest map[string]any, skipDerived bool, reads *TrialReads) ([]string, error) {
 	files := mapAt(manifest, "files")
-	if manifest["sealed"] != true || files == nil {
+	if manifest["sealed"] != true || len(files) == 0 {
 		return nil, NewEvidenceError("invalid_manifest")
 	}
 	var limitations []string
@@ -158,8 +158,23 @@ func VerifyManifest(root string) ([]string, error) {
 	if ValidateManifestDocument(manifest) != nil {
 		return nil, NewEvidenceError("invalid_manifest")
 	}
-	if legacyName, hasLegacy := HasManifestFile(mapAt(manifest, "files"), "requests.jsonl"); hasLegacy {
+	manifestFiles := mapAt(manifest, "files")
+	if legacyName, hasLegacy := HasManifestFile(manifestFiles, "requests.jsonl"); hasLegacy {
 		return nil, &UnsupportedFormatError{Artifact: "run.source", SavedVersion: legacyName, SupportedLabels: []string{"events.jsonl"}, Message: "unsupported_format"}
+	}
+	for reqFile := range BaseFiles {
+		if _, ok := HasManifestFile(manifestFiles, reqFile); !ok {
+			return nil, NewEvidenceError("incomplete_layout_manifest")
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(manifestFiles)) {
+		if isJSONLName(name) {
+			if phys, _, exists, rErr := ResolveLogName(root, name); rErr != nil {
+				return nil, rErr
+			} else if !exists || phys != name {
+				return nil, NewEvidenceError("original_evidence_hash_mismatch")
+			}
+		}
 	}
 	return limitations, nil
 }
@@ -177,11 +192,24 @@ func CheckPresentationSeal(root string, names []string) error {
 		return err
 	}
 	savedFiles := mapAt(saved, "files")
-	if len(saved) != 2 || saved["definition"] != presentationSealDef || len(savedFiles) != len(names) {
+	if len(saved) != 2 || saved["definition"] != presentationSealDef || savedFiles == nil {
 		return NewEvidenceError("presentation_seal_invalid")
 	}
+	seen := make(map[string]struct{}, len(names))
 	for _, name := range names {
+		if _, dup := seen[name]; dup {
+			return NewEvidenceError("presentation_seal_invalid")
+		}
 		if _, ok := savedFiles[name]; !ok {
+			return NewEvidenceError("presentation_seal_invalid")
+		}
+		seen[name] = struct{}{}
+	}
+	if len(seen) != len(savedFiles) {
+		return NewEvidenceError("presentation_seal_invalid")
+	}
+	for _, name := range slices.Sorted(maps.Keys(savedFiles)) {
+		if _, ok := seen[name]; !ok {
 			return NewEvidenceError("presentation_seal_invalid")
 		}
 		fp, err := LocalFile(root, name)
@@ -194,8 +222,6 @@ func CheckPresentationSeal(root string, names []string) error {
 	}
 	return nil
 }
-
-// --- Evidence References & Message Snapshots ---
 
 func VerifyReference(root string, ref map[string]any, trial *TrialEvidence) error {
 	pathVal, shaVal := strAt(ref, "path"), strAt(ref, "sha256")
@@ -313,8 +339,6 @@ func VerifyMessageSnapshotsWithEvents(trial *TrialEvidence, events []map[string]
 	}
 	return nil
 }
-
-// --- Block Interval Collector ---
 
 type BlockIntervalCollector struct {
 	blockCount, firstBlockNS, lastBlockNS int64

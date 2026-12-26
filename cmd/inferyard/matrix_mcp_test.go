@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,7 +62,7 @@ func TestW4cMCPRealBinaryStdioLifecycle(t *testing.T) {
 	cmd := exec.Command(bin, "mcp")
 	cmd.Env = append(os.Environ(), "INFERYARD_NO_DAEMON=1")
 	stdin, stdout := must(cmd.StdinPipe())(t), must(cmd.StdoutPipe())(t)
-	var stderrBuf bytes.Buffer
+	var stderrBuf syncBuffer
 	cmd.Stderr = &stderrBuf
 	noErr(t, cmd.Start())
 	killTimer := time.AfterFunc(30*time.Second, func() { _ = cmd.Process.Kill() })
@@ -118,4 +119,21 @@ func TestW4cReviewMatrixHostLockDirBlockedBeforeTrial(t *testing.T) {
 	lims := stringSliceFromAny(env["limitations"])
 	want(t, c == 2 && env["status"] == "blocked" && len(lims) == 1 && lims[0] == "host_lock_dirty", "expected 2/host_lock_dirty: %d %s %s", c, stderr, out)
 	want(t, decodeJSONEnv(t, string(must(os.ReadFile(env["details"].(M)["summary"].(string)))(t)))["blocked_reason"] == "host_lock_dirty", "matrix-summary.json")
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

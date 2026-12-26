@@ -65,7 +65,6 @@ type (
 	}
 )
 
-// Shared helpers used across core files.
 func readJSONFile(p string, dst any) bool {
 	raw, err := os.ReadFile(p)
 	return err == nil && json.Unmarshal(raw, dst) == nil

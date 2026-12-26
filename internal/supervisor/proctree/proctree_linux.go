@@ -36,7 +36,6 @@ func isLinuxDeadState(state string) bool {
 	return state == "Z" || state == "X"
 }
 
-// StartTicks returns the process start-time clock ticks from /proc/<pid>/stat on Linux.
 func StartTicks(pid int64) (int64, error) {
 	if pid <= 0 {
 		return 0, os.ErrNotExist
@@ -48,7 +47,6 @@ func StartTicks(pid int64) (int64, error) {
 	return ParseProcStat(raw)
 }
 
-// ParseProcStat parses the starttime field (field 22) from Linux /proc/<pid>/stat contents.
 func ParseProcStat(raw []byte) (int64, error) {
 	fields, err := parseLinuxProcStatFields(raw)
 	if err != nil {
@@ -60,7 +58,6 @@ func ParseProcStat(raw []byte) (int64, error) {
 	return strconv.ParseInt(fields[19], 10, 64)
 }
 
-// ReadParent returns the OS parent PID for pid from /proc/<pid>/stat on Linux.
 func ReadParent(pid int64) (int64, error) {
 	fields, err := readLinuxProcStatFields(pid)
 	if err != nil {
@@ -76,7 +73,6 @@ func ReadParent(pid int64) (int64, error) {
 	return actual, nil
 }
 
-// ReadGroup returns the OS process group ID for pid from /proc/<pid>/stat on Linux.
 func ReadGroup(pid int64) (int64, error) {
 	fields, err := readLinuxProcStatFields(pid)
 	if err != nil {
@@ -92,7 +88,6 @@ func ReadGroup(pid int64) (int64, error) {
 	return actual, nil
 }
 
-// tableRaw returns an uncached snapshot of all readable processes with PID, PPID, and PGID from /proc on Linux.
 func tableRaw() ([]Row, error) {
 	dir, err := os.Open("/proc")
 	if err != nil {

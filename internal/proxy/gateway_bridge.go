@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -15,21 +16,16 @@ import (
 
 const maxCachedUpstreams = 128
 
-// ResponsesGatewayBridge serves POST /v1/responses on top of loopback OpenAI-compatible
-// upstream engines. It transparently passes through native /v1/responses when supported
-// and caches automatic fallback to bridged /v1/chat/completions on 404/405/501.
 type ResponsesGatewayBridge struct {
 	client     *http.Client
 	monoOrigin time.Time
 
 	mu                   sync.Mutex
-	support              map[string]int32 // normalized origin -> 1 (native), -1 (bridged)
+	support              map[string]int32
 	responseHistory      map[string][]any
 	responseHistoryOrder []string
 }
 
-// NewResponsesGatewayBridge creates a reusable Responses API bridge backed by transport.
-// When transport is nil, a loopback-safe default http.Transport (Proxy: nil) is created.
 func NewResponsesGatewayBridge(transport http.RoundTripper) *ResponsesGatewayBridge {
 	if transport == nil {
 		transport = &http.Transport{
@@ -54,7 +50,6 @@ func NewResponsesGatewayBridge(transport http.RoundTripper) *ResponsesGatewayBri
 	}
 }
 
-// ServeHTTP handles a single POST /v1/responses request against upstreamBaseURL using upstreamModel.
 func (b *ResponsesGatewayBridge) ServeHTTP(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -116,14 +111,14 @@ func (b *ResponsesGatewayBridge) ServeHTTP(
 		b.setSupport(origin, 1)
 	}
 	if resp.StatusCode != http.StatusOK {
-		forwardBoundedResponse(w, resp)
+		_ = forwardBoundedResponse(w, resp)
 		return
 	}
 	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
-		passthroughRawSSE(w, resp)
+		passthroughRawSSE(r.Context(), w, resp)
 		return
 	}
-	forwardBoundedResponse(w, resp)
+	_ = forwardBoundedResponse(w, resp)
 }
 
 func (b *ResponsesGatewayBridge) serveBridged(
@@ -161,7 +156,7 @@ func (b *ResponsesGatewayBridge) serveBridged(
 		return
 	}
 	if resp.StatusCode != http.StatusOK {
-		forwardBoundedResponse(w, resp)
+		_ = forwardBoundedResponse(w, resp)
 		return
 	}
 
@@ -173,18 +168,27 @@ func (b *ResponsesGatewayBridge) serveBridged(
 	var assistantCalls []*observedToolCall
 
 	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
-		assistantContent, assistantCalls, _ = bridgeChatStreamToResponsesSSE(
+		var bridgeErr error
+		assistantContent, assistantCalls, bridgeErr = bridgeChatStreamToResponsesSSE(
 			w, resp.Body, respID, respModel, createdAt, obs, b.nowMonoNS,
 		)
+		if bridgeErr != nil {
+			return
+		}
 	} else {
 		obs.streaming = false
-		rawChat, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+		rawChat, readErr := readLimitedBody(resp.Body, maxResponseBodyBytes)
 		if readErr != nil {
-			writeProxyError(w, http.StatusBadGateway, "server_error", "upstream_read_error", readErr.Error())
+			code := classifyUpstreamReadError(readErr)
+			writeProxyError(w, http.StatusBadGateway, "server_error", code, readErr.Error())
 			return
 		}
 		obs.observeChatResponse(rawChat, b.nowMonoNS())
-		outputs, content, calls := buildNonStreamingResponsesOutputs(rawChat)
+		outputs, content, calls, parseErr := buildNonStreamingResponsesOutputs(rawChat)
+		if parseErr != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": parseErr.errObj})
+			return
+		}
 		assistantContent, assistantCalls = content, calls
 		respObj := buildResponsesObject(respID, respModel, createdAt, outputs, obs)
 		writeJSON(w, http.StatusOK, respObj)
@@ -229,7 +233,7 @@ func copyGatewaySafeHeaders(dst, src http.Header, stripHeader func(canonicalKey 
 	}
 }
 
-func passthroughRawSSE(w http.ResponseWriter, resp *http.Response) {
+func passthroughRawSSE(ctx context.Context, w http.ResponseWriter, resp *http.Response) {
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" {
 		ct = "text/event-stream; charset=utf-8"
@@ -255,8 +259,17 @@ func passthroughRawSSE(w http.ResponseWriter, resp *http.Response) {
 				flusher.Flush()
 			}
 		}
-		if readErr != nil {
+		if readErr == io.EOF {
 			return
+		}
+		if readErr != nil {
+			if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			panic(http.ErrAbortHandler)
 		}
 	}
 }

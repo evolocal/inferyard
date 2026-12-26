@@ -199,7 +199,6 @@ class R2AccountBudgetTests(unittest.TestCase):
             budget.S3Object("releases/nightly/test.dmg", 9999),
             budget.S3Object("latest.json", 500),
         ]
-        # Keep newest 3 (v0.11.0, v0.10.0, v0.9.0) PLUS rolled-back active latest tag v0.1.0.
         plan = budget.plan_release_prune(
             bucket="evolocal-updates",
             objects=objs,
@@ -319,7 +318,6 @@ class R2AccountBudgetTests(unittest.TestCase):
         self.assertEqual(by_name["evolocal-updates"].metadata_bytes, 16_000)
         self.assertEqual(by_name["other-bucket"].total_bytes, int(0.5 * GB) + 4_000)
 
-        # Already strongly consistent S3 source is a no-op (must not re-invoke runner).
         s3_usage = budget.AccountUsage(stale.buckets, stale.total_bytes, budget.SOURCE_S3_LIST_BUCKETS)
         self.assertIs(
             budget.reconcile_bucket_usage(
@@ -329,7 +327,6 @@ class R2AccountBudgetTests(unittest.TestCase):
             s3_usage,
         )
 
-        # Live growth above stale CF API figure must still stay BLOCKED (never min-clamped).
         grown = budget.reconcile_bucket_usage(
             stale,
             "evolocal-updates",
@@ -339,7 +336,6 @@ class R2AccountBudgetTests(unittest.TestCase):
         self.assertEqual(budget.evaluate_budget(grown).status, budget.STATUS_BLOCKED)
         self.assertEqual(grown.total_bytes, int(11.5 * GB) + 20_000)
 
-        # S3 listing failure fails closed.
         with self.assertRaises(budget.AccountBudgetError):
             budget.reconcile_bucket_usage(
                 stale, "evolocal-updates", "https://acct.r2.cloudflarestorage.com",
@@ -347,7 +343,6 @@ class R2AccountBudgetTests(unittest.TestCase):
             )
 
     def test_measure_and_evaluate_budget_reconciles_stale_low_warn_to_blocked(self) -> None:
-        # Stale Cloudflare /usage reports 8.7 GB (WARN with +0.1 GB delta -> 8.8 GB), while live S3 is 8.95 GB (+0.1 GB -> 9.05 GB BLOCKED).
         def stale_low_cf(url: str, token: str) -> dict[str, budget.JsonData]:
             if url.endswith("/r2/buckets"):
                 return {"success": True, "result": {"buckets": [{"name": "evolocal-updates"}, {"name": "other"}]}}

@@ -34,7 +34,6 @@ var builtinCallbackStrings = map[string]map[string]string{
 	},
 }
 
-// SetCallbackTranslator installs an optional locale lookup hook for OAuth callback HTML rendering.
 func SetCallbackTranslator(fn func(locale, key string) string) {
 	callbackTranslatorMu.Lock()
 	callbackTranslator = fn

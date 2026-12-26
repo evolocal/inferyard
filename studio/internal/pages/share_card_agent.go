@@ -421,7 +421,6 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 	).Draw(func(_ *ui.Painter, r ui.Rect) {
 		rptWhen(onM != nil && r.H > 0, func() { onM(r.Y + r.H) })
 	}).Children(func() {
-		// Section 1: Dedicated Agent Header.
 		renderAgentHeader := func() {
 			metaPills := func() {
 				hWrapCenter(g.Tight, func() {
@@ -480,7 +479,6 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 		}
 		renderAgentHeader()
 
-		// Section 2: 4 Hero Stat Blocks.
 		renderHeroStats := func() {
 			valSz := pick(portrait, float32(26), float32(32))
 			cols := pick(portrait, 2, 4)
@@ -605,7 +603,6 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 		}
 		renderHeroStats()
 
-		// Section 3: Compact Telemetry Spec Strip.
 		renderSpecStrip := func() {
 			prefixVal := "—"
 			if a.PrefixStability != nil {
@@ -643,7 +640,6 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 		}
 		renderSpecStrip()
 
-		// Section 4: Adaptive Signature Custom Visualization (Mode A / B / C).
 		switch {
 		case len(a.Turns) >= 2:
 			renderAgentTurnsTrajectory(pal, a, loc, portrait)
@@ -653,7 +649,6 @@ func renderShareCardAgentView(pal shareCardPalette, spec shareCardSpec, opts sha
 			renderAgentDepthGauge(pal, a, loc, portrait)
 		}
 
-		// Section 5: Dedicated Branded Footer.
 		vStack(g.Group, func() {
 			scRule(pal.rule)
 			fillRow(g.Group, func() {
@@ -740,7 +735,6 @@ func renderAgentTurnsTrajectory(pal shareCardPalette, a *shareCardAgentSpec, loc
 			rowsTop := r.Y + rulerH
 			rowsBot := rowsTop + float32(len(sampled))*rowH
 
-			// Top scale ruler.
 			scPaintText(p, trackX, r.Y+rulerH-6, 0, 1, "0", rulerSt)
 			scPaintText(p, trackEnd, r.Y+rulerH-6, 1, 1, agentTokensKLabel(scaleMax), rulerSt)
 			if show128K {
@@ -762,7 +756,6 @@ func renderAgentTurnsTrajectory(pal shareCardPalette, a *shareCardAgentSpec, loc
 				barH := float32(14)
 				barY := cy - barH/2
 
-				// Left turn label + cold pill.
 				idxTxt := rptFmt("#%d", tr.TurnIndex)
 				scPaintText(p, r.X, cy, 0, 0.5, idxTxt, turnSt)
 				if tr.IsCold {
@@ -777,7 +770,6 @@ func renderAgentTurnsTrajectory(pal shareCardPalette, a *shareCardAgentSpec, loc
 					}
 				}
 
-				// Center two-tone context & KV cache bar.
 				p.Fill(scRect(trackX, barY, trackW, barH), pal.soft, 4)
 				totalW := max(float32(4), trackW*scF(float64(tr.PromptTokens)/float64(scaleMax)))
 				totalR := scRect(trackX, barY, totalW, barH)
@@ -800,7 +792,6 @@ func renderAgentTurnsTrajectory(pal shareCardPalette, a *shareCardAgentSpec, loc
 					}
 				})
 
-				// Right tabular metric columns.
 				promptTxt := agentTokensKLabel(tr.PromptTokens)
 				if tr.CachedTokens != nil && tr.PromptTokens > 0 {
 					pct := int(math.Round(float64(cachedTok) * 100 / float64(tr.PromptTokens)))
@@ -816,7 +807,6 @@ func renderAgentTurnsTrajectory(pal shareCardPalette, a *shareCardAgentSpec, loc
 			}
 		})
 
-		// Optional compact multi-bucket progression strip when decode curve has >= 2 buckets.
 		if len(a.DecodeCurve) >= 2 {
 			var parts []string
 			var baseTPS *float64
@@ -882,7 +872,6 @@ func renderAgentCurveChart(pal shareCardPalette, colors design.ColorTokens, a *s
 				cy := ry + rowH/2
 				barH := float32(14)
 
-				// Left bucket label + token range/turn count.
 				scPaintText(p, r.X, ry+11, 0, 0.5, pt.Bucket, bktSt)
 				rangeParts := []string{}
 				if pt.MinTokens > 0 || pt.MaxTokens > 0 {
@@ -895,7 +884,6 @@ func renderAgentCurveChart(pal shareCardPalette, colors design.ColorTokens, a *s
 					scPaintText(p, r.X, ry+28, 0, 0.5, strings.Join(rangeParts, " · "), subSt)
 				}
 
-				// Center decode bar.
 				p.Fill(scRect(trackX, cy-barH/2, trackW, barH), pal.soft, 4)
 				if pt.DecodeTPS != nil && *pt.DecodeTPS > 0 {
 					bw := max(float32(6), trackW*scF(*pt.DecodeTPS/maxTPS))
@@ -903,7 +891,6 @@ func renderAgentCurveChart(pal shareCardPalette, colors design.ColorTokens, a *s
 					p.Fill(scRect(trackX, cy-barH/2, bw, barH), barCol, 4)
 				}
 
-				// Right speed + decay + warm TTFT.
 				rightEnd := r.X + r.W
 				speedTxt := "—"
 				if pt.DecodeTPS != nil {

@@ -82,7 +82,6 @@ func TestZHOsOpsBundleAll30CasesValidAndSolvable(t *testing.T) {
 		t.Fatalf("expected 30 cases, got %d", len(allCases))
 	}
 
-	// Verify per-OS difficulty & max_turns distribution independently (3xL1=15, 4xL2=24, 3xL3=30 per OS).
 	perOSDiff := map[string]map[string]int{
 		"os_windows": {},
 		"os_linux":   {},

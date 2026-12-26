@@ -27,29 +27,24 @@ var (
 		"LD_PRELOAD": true, "PYTHONINSPECT": true, "PYTHONSTARTUP": true,
 	}
 	tuningForbiddenArgFlagsLower = map[string]bool{
-		// Credential flags.
 		"--api-key": true, "--api_key": true, "--api-key-file": true, "-k": true,
 		"--password": true, "--passwd": true, "--secret": true, "--token": true,
 		"--auth-token": true, "--access-token": true, "--bearer-token": true,
 		"-hft": true, "--hf-token": true, "--hf_token": true,
 		"--openai-api-key": true, "--client-secret": true,
-		// Forbidden startup flags (port / host / context).
 		"--port": true, "-p": true, "--host": true,
 		"-c": true, "--ctx-size": true, "--context-length": true, "--max-model-len": true,
 	}
 )
 
-// HasEmbeddedURLCredentials reports whether s contains a URL authority carrying userinfo (`user@host`).
 func HasEmbeddedURLCredentials(s string) bool {
 	return hasEmbeddedURLCredentials(s)
 }
 
-// IsValidTuningSpeedTPS reports whether v is a finite positive decode/output speed within (0, 100000].
 func IsValidTuningSpeedTPS(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 && v <= MaxTuningSpeedTPS
 }
 
-// IsSecretTuningKey reports whether a flag/env/param identifier matches blocked loader keys or sensitive words.
 func IsSecretTuningKey(key string) bool {
 	up := strings.ToUpper(strings.TrimSpace(key))
 	if up == "" || tuningBlockedLoaderEnv[up] || strings.HasPrefix(up, "DYLD_") {
@@ -63,7 +58,6 @@ func IsSecretTuningKey(key string) bool {
 	return false
 }
 
-// IsValidTuningChangedArg reports whether raw is a safe, standalone CLI flag name (without value).
 func IsValidTuningChangedArg(raw string) bool {
 	flag := strings.TrimSpace(raw)
 	if !TuningArgFlagRe.MatchString(flag) {
@@ -75,29 +69,24 @@ func IsValidTuningChangedArg(raw string) bool {
 	return !IsSecretTuningKey(flag)
 }
 
-// IsValidTuningChangedEnv reports whether raw is a safe non-secret environment variable key.
 func IsValidTuningChangedEnv(raw string) bool {
 	k := strings.TrimSpace(raw)
 	return TuningEnvKeyRe.MatchString(k) && !IsSecretTuningKey(k)
 }
 
-// IsValidTuningChangedRequestParam reports whether raw is a safe non-secret per-request parameter key.
 func IsValidTuningChangedRequestParam(raw string) bool {
 	k := strings.TrimSpace(raw)
 	return TuningRequestParamRe.MatchString(k) && !IsSecretTuningKey(k)
 }
 
-// SanitizeTuningChangedArgs deduplicates and filters flag names, preserving input order up to 16 entries.
 func SanitizeTuningChangedArgs(in []string) []string {
 	return sanitizeTuningKeySlice(in, MaxTuningChangedArgs, IsValidTuningChangedArg)
 }
 
-// SanitizeTuningChangedEnv deduplicates and filters env keys, preserving input order up to 8 entries.
 func SanitizeTuningChangedEnv(in []string) []string {
 	return sanitizeTuningKeySlice(in, MaxTuningChangedEnv, IsValidTuningChangedEnv)
 }
 
-// SanitizeTuningChangedRequestParams deduplicates and filters request parameter keys, preserving input order up to 8 entries.
 func SanitizeTuningChangedRequestParams(in []string) []string {
 	return sanitizeTuningKeySlice(in, MaxTuningChangedRequestParams, IsValidTuningChangedRequestParam)
 }

@@ -10,13 +10,11 @@ import (
 
 const regexMatchTimeout = 2 * time.Second
 
-// CompiledRegex wraps a pure-Go regexp2 engine with multiline Unicode semantics and a ReDoS timeout.
 type CompiledRegex struct {
 	raw string
 	re  *regexp2.Regexp
 }
 
-// CompilePythonRegex compiles a bundle regex pattern with multiline Unicode semantics and 2s MatchTimeout.
 func CompilePythonRegex(pattern string) (*CompiledRegex, error) {
 	re, err := regexp2.Compile(normalizeRegexPattern(pattern), regexp2.Multiline|regexp2.Unicode)
 	if err != nil {
@@ -26,7 +24,6 @@ func CompilePythonRegex(pattern string) (*CompiledRegex, error) {
 	return &CompiledRegex{raw: pattern, re: re}, nil
 }
 
-// MatchString reports whether the regex matches anywhere in text.
 func (c *CompiledRegex) MatchString(text string) (bool, error) {
 	return c.re.MatchString(text)
 }

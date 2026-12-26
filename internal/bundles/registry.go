@@ -142,7 +142,6 @@ func loadCatalogOnce() (map[string]any, []map[string]any, error) {
 	return cachedCatalog, cachedEntries, cachedCatalogE
 }
 
-// Catalog returns a copy of the validated embedded benchmarks/catalog.json document.
 func Catalog() (map[string]any, error) {
 	doc, _, err := loadCatalogOnce()
 	if err != nil {
@@ -151,7 +150,6 @@ func Catalog() (map[string]any, error) {
 	return deepCopyMap(doc), nil
 }
 
-// Entries returns deep copies of all catalog bundle entries in declared order.
 func Entries() ([]map[string]any, error) {
 	_, entries, err := loadCatalogOnce()
 	if err != nil {
@@ -164,7 +162,6 @@ func Entries() ([]map[string]any, error) {
 	return out, nil
 }
 
-// BundleNames returns all registered benchmark bundle names in catalog order.
 func BundleNames() ([]string, error) {
 	_, entries, err := loadCatalogOnce()
 	if err != nil {
@@ -177,7 +174,6 @@ func BundleNames() ([]string, error) {
 	return names, nil
 }
 
-// DefaultBundles returns catalog entries marked default=true, or the first registered bundle.
 func DefaultBundles() ([]string, error) {
 	_, entries, err := loadCatalogOnce()
 	if err != nil {
@@ -208,9 +204,6 @@ func isWorkspaceBundleEntry(e map[string]any) bool {
 	return slices.Contains(tags, "visual") || slices.Contains(tags, "agent") || slices.Contains(tags, "quality")
 }
 
-// WorkspaceBundles returns default plus optional standard benchmark bundles
-// (quality, visual, and agent — excluding smoke and dedicated performance suites)
-// staged into a new or managed workspace.
 func WorkspaceBundles() ([]string, error) {
 	_, entries, err := loadCatalogOnce()
 	if err != nil {
@@ -233,8 +226,6 @@ var historicalWorkspaceBundleSets = [][]string{
 	{"zh-core", "zh-svg-pelican"},
 }
 
-// IsStandardWorkspaceBundleSet reports whether names matches either the current
-// WorkspaceBundles() set or a previously released standard workspace bundle set.
 func IsStandardWorkspaceBundleSet(names []string) bool {
 	ws, err := WorkspaceBundles()
 	if err != nil {
@@ -278,7 +269,6 @@ func loadBundleIDIndex() map[string]map[string]any {
 	return bundleIDIndex
 }
 
-// CatalogEntry looks up a catalog entry by registered bundle name or bundle_id.
 func CatalogEntry(nameOrID string) map[string]any {
 	if nameOrID == "" {
 		return nil
@@ -298,7 +288,6 @@ func CatalogEntry(nameOrID string) map[string]any {
 	return nil
 }
 
-// BundleBytes returns the raw embedded JSON bytes for a registered bundle name.
 func BundleBytes(name string) ([]byte, error) {
 	if !validNameRe.MatchString(name) {
 		return nil, packageResourceErr()
@@ -320,7 +309,6 @@ func BundleBytes(name string) ([]byte, error) {
 	return nil, packageResourceErr()
 }
 
-// ResolveSpec resolves a builtin name, builtin bundle_id, or local bundle JSON file path.
 func ResolveSpec(spec string) (string, []byte, map[string]any, error) {
 	if strings.TrimSpace(spec) == "" {
 		return "", nil, nil, &ContractError{Field: "bundle.spec", Reason: "invalid_input"}
@@ -368,7 +356,6 @@ func matchingCatalogEntry(bundle map[string]any, name string) map[string]any {
 	return nil
 }
 
-// EffectiveExecutionHints merges catalog execution_hints with inline bundle overrides.
 func EffectiveExecutionHints(bundle map[string]any, name string) map[string]any {
 	hints := map[string]any{}
 	if entry := matchingCatalogEntry(bundle, name); entry != nil {
@@ -388,7 +375,6 @@ func EffectiveExecutionHints(bundle map[string]any, name string) map[string]any 
 	return hints
 }
 
-// EffectiveMetadata merges catalog display_name/description/tags with inline bundle metadata.
 func EffectiveMetadata(bundle map[string]any, name string) map[string]any {
 	meta := map[string]any{}
 	if entry := matchingCatalogEntry(bundle, name); entry != nil {
@@ -408,7 +394,6 @@ func EffectiveMetadata(bundle map[string]any, name string) map[string]any {
 	return meta
 }
 
-// SuiteMajorVersions returns a map of registered bundle name -> parsed integer major version.
 func SuiteMajorVersions() map[string]int {
 	suiteMajorOnce.Do(func() {
 		cachedSuiteMajor = map[string]int{}

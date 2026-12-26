@@ -5,9 +5,6 @@ import (
 	"syscall"
 )
 
-// withOnDiskNames rewrites each existing component to its stored name,
-// expanding 8.3 short names and normalizing case the same way
-// filepath.EvalSymlinks does, so both resolvers agree on identical inputs.
 func withOnDiskNames(p string, err error) (string, error) {
 	if err != nil {
 		return "", err

@@ -66,14 +66,12 @@ func TestResolveStrataCLICommandAndKVClassify(t *testing.T) {
 		t.Fatalf("unexpected CLI command: %+v", cmd)
 	}
 
-	// Fallback to bin/strata when python executable is missing.
 	fallbackBin := writeExecutableFile(t, filepath.Join(termDir, "bin", "strata"), "#!/bin/sh\nexit 0\n")
 	cmdBin, err := ResolveStrataCLICommand(root, "")
 	if err != nil || cmdBin.Executable != fallbackBin || len(cmdBin.PrefixArgs) != 0 {
 		t.Fatalf("fallback bin resolution failed: %+v err=%v", cmdBin, err)
 	}
 
-	// Verify Strata --kv KVQuantRules classification via ClassifyArgs / ClassifyObserved.
 	if c := ClassifyArgs("strata", []string{"--kv", "f16"}); c.Lossy {
 		t.Fatalf("f16 should be lossless: %+v", c)
 	}
@@ -112,7 +110,6 @@ EOF
 		t.Fatalf("unexpected estimated minutes: %v", plan.EstimatedMinutes)
 	}
 
-	// Unsupported model returns Supported=false and err==nil.
 	instUnsup, cfgUnsup := makeFakeStrataEnv(t, `
 printf '{"ok":false,"error":{"code":"no_tuning_needed","message":"Hy4-Flash needs no tuning on this hardware"}}\n'
 exit 1
@@ -125,7 +122,6 @@ exit 1
 		t.Fatalf("unexpected unsupported plan: %+v", unsup)
 	}
 
-	// Upstream Strata v0.2.40 shape: `try[].label` + `left_out[].label` + `minutes`.
 	instUp, cfgUp := makeFakeStrataEnv(t, `
 cat <<'EOF'
 {"schema_version":1,"ok":true,"plan":{"model":"Qwen3.8-Flash-Next","mode":"quick","minutes":14,"try":[{"id":"kv_resident_64k","label":"Keep more of the conversation in graphics memory"}],"left_out":[{"label":"Trim stage weights on two cards","reason":"needs two GPUs"}]}}
@@ -183,7 +179,6 @@ printf 'boot noise\n{"ok":true,"result":{"gain_pct":14.2,"pairs":6,"faster_pairs
 		t.Fatalf("expected live progress updates from status.json, got %d", gotEvents)
 	}
 
-	// Context cancellation kills process cleanly and returns Outcome="cancelled".
 	instSlow, cfgSlow := makeFakeStrataEnv(t, fmt.Sprintf(`sleep 30`))
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -260,17 +255,14 @@ func TestReadStrataStatusFileParsesUpstreamProgressAndETA(t *testing.T) {
 }
 
 func TestStrataTuneUpstreamFailureCancelAndUnsupportedOutcomes(t *testing.T) {
-	// Plan exit 5 (engine missing) must fail, not masquerade as unsupported.
 	instMiss, cfgMiss := makeFakeStrataEnv(t, `printf '{"ok":false,"error":{"code":5,"message":"no engine was found"}}\n'; exit 5`)
 	if _, err := PlanStrataTune(context.Background(), instMiss, cfgMiss, StrataTuneOptions{Mode: "quick"}); err == nil {
 		t.Fatal("expected error for missing engine plan (exit 5)")
 	}
-	// Plan exit 2 explicit HY4/Inkling message maps cleanly to Supported=false.
 	instHY4, cfgHY4 := makeFakeStrataEnv(t, `printf '{"ok":false,"error":{"code":2,"message":"Tencent Hy4-Flash needs no tuning"}}\n'; exit 2`)
 	if plan, err := PlanStrataTune(context.Background(), instHY4, cfgHY4, StrataTuneOptions{Mode: "quick"}); err != nil || plan.Supported {
 		t.Fatalf("expected Supported=false err=nil for HY4, got plan=%+v err=%v", plan, err)
 	}
-	// Upstream base_failed / inconclusive / runtime error must fail; cancelled (130) must map to cancelled.
 	for _, tc := range []struct {
 		name, script, wantOutcome string
 		wantErr                   bool
@@ -287,5 +279,41 @@ func TestStrataTuneUpstreamFailureCancelAndUnsupportedOutcomes(t *testing.T) {
 				t.Fatalf("%s: got outcome=%q err=%v, want outcome=%q wantErr=%v", tc.name, res.Outcome, err, tc.wantOutcome, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestStrataDecodeSkipsLeadingLogJSONAndFailsClosedOnNonResult(t *testing.T) {
+	stdout := []byte("{\"event\":\"loading\",\"model\":\"qwen\"}\n{\"outcome\":\"failed\",\"code\":\"oom\",\"message\":\"out of memory\"}\n")
+	doc, err := decodeFirstJSONObject(stdout)
+	if err != nil {
+		t.Fatalf("decodeFirstJSONObject: %v", err)
+	}
+	res, err := parseStrataTuneResultObj(doc, StrataTuneOptions{Mode: "quick", Use: "chat", Goal: "speed"}, 0)
+	if err == nil || res.Outcome != "failed" || res.ErrorCode != "oom" {
+		t.Fatalf("expected failed/oom with error, got res=%+v err=%v", res, err)
+	}
+
+	withTrailing := []byte("{\"event\":\"loading\"}\n{\"ok\":true,\"result\":{\"outcome\":\"tuned\",\"gain_pct\":12.5,\"settings\":{\"args\":{\"--kv-grow\":true}}}}\n{\"event\":\"shutdown\"}\n")
+	docTrail, err := decodeFirstJSONObject(withTrailing)
+	if err != nil {
+		t.Fatalf("decodeFirstJSONObject(withTrailing): %v", err)
+	}
+	if okVal, _ := docTrail["ok"].(bool); !okVal {
+		t.Fatalf("expected ok=true envelope, got %#v", docTrail)
+	}
+
+	nonRes, err := parseStrataTuneResultObj(map[string]any{"event": "loading", "model": "qwen"}, StrataTuneOptions{Mode: "quick"}, 0)
+	if err == nil || nonRes.Outcome != "failed" {
+		t.Fatalf("expected fail-closed error for non-result object, got res=%+v err=%v", nonRes, err)
+	}
+
+	inst, cfg := makeFakeStrataEnv(t, `
+printf '{"event":"loading","model":"qwen"}\n'
+printf '{"ok":true,"result":{"outcome":"failed","code":"oom","message":"out of memory"}}\n'
+exit 0
+`)
+	runRes, runErr := RunStrataTune(context.Background(), inst, cfg, StrataTuneOptions{Mode: "quick"}, nil)
+	if runErr == nil || runRes.Outcome != "failed" || runRes.ErrorCode != "oom" {
+		t.Fatalf("RunStrataTune with leading log JSON: got res=%+v err=%v, want failed/oom", runRes, runErr)
 	}
 }

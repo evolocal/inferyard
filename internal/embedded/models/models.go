@@ -16,7 +16,6 @@ var (
 	fsys fs.FS
 )
 
-// FS returns the read-only filesystem containing models/catalog.json and models/evidence/*.json.
 func FS() fs.FS {
 	once.Do(func() {
 		fsys = zipfs.MustOpen(rawZip)

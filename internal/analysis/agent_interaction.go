@@ -12,14 +12,10 @@ import (
 	"inferyard/internal/store"
 )
 
-// AnalyzeAgentInteractionRun performs offline fail-closed verification and
-// projection of a sealed agent-interaction run directory.
 func AnalyzeAgentInteractionRun(runDir string) (*agentbench.Result, error) {
 	return agentbench.AnalyzeRun(runDir)
 }
 
-// BackfillAgentInteractionToStore verifies a sealed agent-interaction run
-// directory via agentbench.AnalyzeRun and indexes it into WorkspaceDB.
 func BackfillAgentInteractionToStore(ctx context.Context, wdb *store.WorkspaceDB, runDir, batchID string) (store.RunRecord, error) {
 	if wdb == nil {
 		return store.RunRecord{}, nil

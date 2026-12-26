@@ -8,7 +8,6 @@ const (
 	motionHome = 0.42
 )
 
-// Pose holds the evaluated transform, alpha, stroke progress, and path bend for one layer group.
 type Pose struct {
 	X, Y      float64
 	R         float64
@@ -124,7 +123,6 @@ func (s *MotionSpec) resolveFXOrigin(fx FXSpec, gs [][]string) ([2]float64, bool
 	return [2]float64{}, false
 }
 
-// DurationMs returns the total one-shot duration (or single-cycle period if looping) in ms.
 func (s *MotionSpec) DurationMs() float64 {
 	if s == nil {
 		return 0
@@ -132,17 +130,14 @@ func (s *MotionSpec) DurationMs() float64 {
 	return s.durationMs
 }
 
-// Loops reports whether any effect in this icon loops continuously while hovered.
 func (s *MotionSpec) Loops() bool {
 	return s != nil && s.loops
 }
 
-// HasMotion reports whether the icon defines at least one motion effect.
 func (s *MotionSpec) HasMotion() bool {
 	return s != nil && len(s.compiledFX) > 0 && s.durationMs > 0
 }
 
-// Eval evaluates all layer poses at elapsedMs since motion start.
 func (s *MotionSpec) Eval(elapsedMs float64) map[string]Pose {
 	if s == nil || len(s.compiledFX) == 0 {
 		return nil

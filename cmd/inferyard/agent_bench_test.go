@@ -104,23 +104,19 @@ func writeCLIAgentRunFixture(t *testing.T, runDir string) {
 func TestAgentBenchCLICommandsAndLegacyRemovals(t *testing.T) {
 	bin := sharedInferyardBin(t)
 
-	// 1. Legacy speed-results command is removed.
 	code, _, _ := runCLICmd(t, bin, nil, "speed-results", "--batch", "/tmp/none")
 	want(t, code == exitBlocked, "expected exitBlocked for removed speed-results, got %d", code)
 
-	// 2. Legacy plan --preset context-speed and config create --profile context-speed are removed.
 	code, _, _ = runCLICmd(t, bin, nil, "plan", "--preset", "context-speed", "--dry-run")
 	want(t, code == exitBlocked, "expected exitBlocked for removed plan --preset, got %d", code)
 	code, _, _ = runCLICmd(t, bin, nil, "config", "create", "--profile", "context-speed")
 	want(t, code == exitBlocked, "expected exitBlocked for removed config create --profile, got %d", code)
 
-	// 3. --schema agent_interaction_result succeeds and --schema context_speed_result is rejected.
 	code, out, _ := runCLICmd(t, bin, nil, "--schema", "agent_interaction_result")
 	want(t, code == exitOK && strings.Contains(out, "agent_interaction_result"), "schema agent_interaction_result failed: code=%d", code)
 	code, _, _ = runCLICmd(t, bin, nil, "--schema", "context_speed_result")
 	want(t, code == exitBlocked, "expected exitBlocked for removed context_speed_result schema, got %d", code)
 
-	// 4. agent-bench drivers lists supported drivers in standard command envelope.
 	code, out, _ = runCLICmd(t, bin, nil, "agent-bench", "drivers")
 	want(t, code == exitOK, "agent-bench drivers failed: code=%d out=%s", code, out)
 	env := decodeJSONEnv(t, out)
@@ -129,7 +125,6 @@ func TestAgentBenchCLICommandsAndLegacyRemovals(t *testing.T) {
 	drivers, _ := det["drivers"].(S)
 	want(t, len(drivers) >= 2, "expected at least dima & codex in drivers: %+v", drivers)
 
-	// 5. agent-bench run validates unknown agent, unsupported context tier, unknown engine family, reasoning-mode=on, and occupied --out.
 	code, out, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "unknown-agent", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m")
 	want(t, code == exitBlocked && strings.Contains(out, "dima") && strings.Contains(out, "codex"), "expected exitBlocked listing available drivers for unknown agent, got code=%d out=%s", code, out)
 	code, _, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "65536")
@@ -139,7 +134,6 @@ func TestAgentBenchCLICommandsAndLegacyRemovals(t *testing.T) {
 	code, _, _ = runCLICmd(t, bin, nil, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--reasoning-mode", "on")
 	want(t, code == exitBlocked, "expected exitBlocked for --reasoning-mode on, got %d", code)
 
-	// 6. agent-bench results projects sealed run, refuses occupied --out reuse, and fails closed when tampered.
 	runDir := filepath.Join(t.TempDir(), "sealed-run")
 	writeCLIAgentRunFixture(t, runDir)
 	origManifest, err := os.ReadFile(filepath.Join(runDir, "manifest.json"))
@@ -183,7 +177,6 @@ func TestAgentBenchCLIDynamicExternalDriverDiscovery(t *testing.T) {
 	}
 	want(t, seenPi && seenDSH, "expected external pi and dsh drivers in agent-bench drivers, got %+v", drivers)
 
-	// Passing external agent "pi" passes CLI driver validation (fails on context tier check rather than closed enum).
 	code, out, _ = runCLICmd(t, bin, env, "agent-bench", "run", "--agent", "pi", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "65536")
 	want(t, code == exitBlocked && strings.Contains(out, "context-size"), "expected external agent pi to pass driver lookup and reach context-size check: code=%d out=%s", code, out)
 }

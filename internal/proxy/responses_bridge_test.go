@@ -101,13 +101,11 @@ func TestResponsesAutoFallbackAndCodexMultiTurnBridge(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	// ProbeResponsesSupport must report false on 404 upstream.
 	if ProbeResponsesSupport(context.Background(), upstream.URL, nil) {
 		t.Fatal("expected ProbeResponsesSupport=false for 404 upstream")
 	}
 	responsesHits.Store(0)
 
-	// Start with UpstreamSupportsResponses == nil so Turn 1 auto-falls back and caches false.
 	srv, err := Start(context.Background(), Config{
 		UpstreamBaseURL: upstream.URL,
 		ServedModel:     "qwen3-coder",
@@ -126,7 +124,6 @@ func TestResponsesAutoFallbackAndCodexMultiTurnBridge(t *testing.T) {
 	]`
 	devPrompt := strings.Repeat("You are Codex, an autonomous coding agent. ", 30)
 
-	// Turn 1: codex-cli sends developer message inside input[] + tools + stream: true.
 	turn1Req := fmt.Sprintf(`{
 		"model":"codex-alias",
 		"stream":true,
@@ -173,7 +170,6 @@ func TestResponsesAutoFallbackAndCodexMultiTurnBridge(t *testing.T) {
 		t.Fatalf("unexpected Turn 1 completed response envelope: %+v", completed1)
 	}
 
-	// Turn 2: codex sends full history including reasoning (skipped), function_call, function_call_output.
 	turn2Req := fmt.Sprintf(`{
 		"model":"codex-alias",
 		"stream":true,
@@ -218,7 +214,6 @@ func TestResponsesAutoFallbackAndCodexMultiTurnBridge(t *testing.T) {
 		}
 	}
 
-	// Upstream /v1/responses must only have been hit ONCE (cached fallback on Turn 2!).
 	if got := responsesHits.Load(); got != 1 {
 		t.Fatalf("expected /v1/responses probed once then cached, got %d hits", got)
 	}
@@ -231,7 +226,6 @@ func TestResponsesAutoFallbackAndCodexMultiTurnBridge(t *testing.T) {
 	cReq2 := capturedChatReqs[1]
 	mu.Unlock()
 
-	// Verify developer -> system mapping & built-in web_search skipped (2 function tools).
 	msgs1 := cReq1["messages"].([]any)
 	if msgs1[0].(map[string]any)["role"] != "system" {
 		t.Fatalf("expected developer role mapped to system, got %+v", msgs1[0])
@@ -240,7 +234,6 @@ func TestResponsesAutoFallbackAndCodexMultiTurnBridge(t *testing.T) {
 	if len(tools1) != 2 {
 		t.Fatalf("expected 2 function tools (web_search ignored), got %d", len(tools1))
 	}
-	// Verify Turn 2 bridged messages: [system, user, assistant(tool_calls), tool(output)].
 	msgs2 := cReq2["messages"].([]any)
 	if len(msgs2) != 4 {
 		t.Fatalf("expected 4 bridged Turn 2 messages (reasoning skipped), got %d: %+v", len(msgs2), msgs2)
@@ -315,7 +308,6 @@ func TestResponsesBridgeDimaTypelessNonStreamingAndPreviousResponseID(t *testing
 	defer srv.Close(context.Background())
 
 	client := &http.Client{Timeout: 5 * time.Second}
-	// Turn 1: dima typeless input items + non-streaming.
 	req1, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/responses", strings.NewReader(`{
 		"model":"dima-model",
 		"stream":false,
@@ -340,7 +332,6 @@ func TestResponsesBridgeDimaTypelessNonStreamingAndPreviousResponseID(t *testing
 		t.Fatalf("expected resp_ ID, got %q", prevID)
 	}
 
-	// Turn 2: chain via previous_response_id.
 	req2, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/responses", strings.NewReader(fmt.Sprintf(`{
 		"model":"dima-model",
 		"stream":false,
@@ -362,7 +353,6 @@ func TestResponsesBridgeDimaTypelessNonStreamingAndPreviousResponseID(t *testing
 	mu.Lock()
 	msgs2 := chatCalls[1]["messages"].([]any)
 	mu.Unlock()
-	// Expect [system, user("Hello"), assistant("First reply."), user("Follow-up question")].
 	if len(msgs2) != 4 {
 		t.Fatalf("expected 4 stitched messages via previous_response_id, got %d: %+v", len(msgs2), msgs2)
 	}
@@ -390,7 +380,6 @@ func TestTranslateResponsesConsecutiveFunctionCallsAndAssistantAttach(t *testing
 	if err != nil {
 		t.Fatalf("translateResponsesToChat failed: %v", err)
 	}
-	// Expect: [system, user, assistant(content+"Running both now."+2 tool_calls), tool(c1), tool(c2)].
 	if len(msgs) != 5 {
 		t.Fatalf("expected 5 messages, got %d: %+v", len(msgs), msgs)
 	}

@@ -320,8 +320,6 @@ func runProgress(args []string) int {
 	return writeRawCanonical("progress", doc, exitOK, exitBlocked, true)
 }
 
-// --- Hidden _internal workers ---
-
 func runInternal(args []string) int {
 	if len(args) == 0 {
 		_, _ = fmt.Fprintln(os.Stderr, "_internal: expected subcommand (score-jsonl, sample-memory)")
@@ -428,8 +426,6 @@ func runInternal(args []string) int {
 		return exitBlocked
 	}
 }
-
-// --- device-check & memory-check ---
 
 func runDeviceCheck(args []string) int {
 	outFmt := "human"

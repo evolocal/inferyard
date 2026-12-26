@@ -21,7 +21,6 @@ type sseEvent struct {
 	Data  string
 }
 
-// canonicalPromptPrefix encodes the prompt prefix in KV-cache order (tools before messages/input).
 func canonicalPromptPrefix(isResponsesNative bool, payload map[string]any) ([]byte, string) {
 	var seq []any
 	if isResponsesNative {
@@ -50,7 +49,6 @@ func commonPrefixRatio(prev, cur []byte) *float64 {
 	return &ratio
 }
 
-// sseParser incrementally decodes Server-Sent Events across arbitrary byte chunks.
 type sseParser struct {
 	buf       []byte
 	eventName string

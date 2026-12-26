@@ -11,7 +11,6 @@ import (
 	"inferyard/internal/proxy"
 )
 
-// ErrorResult constructs a schema-compliant error projection (read_state = "error").
 func ErrorResult(code string, sourcePath *string) *Result {
 	c := strings.TrimSpace(code)
 	if c == "" {
@@ -33,8 +32,6 @@ func ErrorResult(code string, sourcePath *string) *Result {
 	}
 }
 
-// AnalyzeRun performs pure offline, read-only verification and projection of a sealed run directory.
-// It fails closed if manifest.json is missing, unsealed, or any listed evidence file was tampered with.
 func AnalyzeRun(runDir string) (*Result, error) {
 	if strings.TrimSpace(runDir) == "" {
 		return nil, fmt.Errorf("run directory is required")
@@ -218,7 +215,7 @@ func readTelemetrySummary(runDir string) (ResourceSummary, error) {
 	var out ResourceSummary
 	p, err := evidence.LocalFile(runDir, "telemetry.jsonl")
 	if err != nil {
-		return out, nil
+		return out, err
 	}
 	f, err := os.Open(p)
 	if os.IsNotExist(err) {
@@ -231,21 +228,30 @@ func readTelemetrySummary(runDir string) (ResourceSummary, error) {
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 32*1024), 2*1024*1024)
+	lineNo := 0
 	for scanner.Scan() {
+		lineNo++
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
 		var row map[string]any
-		if json.Unmarshal([]byte(line), &row) != nil {
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			return ResourceSummary{}, fmt.Errorf("parse telemetry.jsonl line %d: %w", lineNo, err)
+		}
+		if row == nil {
+			return ResourceSummary{}, fmt.Errorf("parse telemetry.jsonl line %d: expected JSON object", lineNo)
+		}
+		rawVal, hasVal := row["value"]
+		if !hasVal || rawVal == nil {
 			continue
+		}
+		val, ok := jsonNumberAsInt64(rawVal)
+		if !ok || val < 0 {
+			return ResourceSummary{}, fmt.Errorf("parse telemetry.jsonl line %d: invalid telemetry value %v", lineNo, rawVal)
 		}
 		out.SamplesCount++
 		metric, _ := row["metric_name"].(string)
-		val, ok := jsonNumberAsInt64(row["value"])
-		if !ok || val < 0 {
-			continue
-		}
 		switch metric {
 		case "service_rss":
 			if out.PeakRSSBytes == nil || val > *out.PeakRSSBytes {
@@ -261,5 +267,8 @@ func readTelemetrySummary(runDir string) (ResourceSummary, error) {
 			}
 		}
 	}
-	return out, scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return ResourceSummary{}, fmt.Errorf("scan telemetry.jsonl: %w", err)
+	}
+	return out, nil
 }

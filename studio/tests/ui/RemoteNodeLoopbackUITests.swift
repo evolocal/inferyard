@@ -4,7 +4,9 @@ import XCTest
 @MainActor
 final class RemoteNodeLoopbackUITests: StudioUITestCase {
     private static let remoteDisplayName = "Loopback-Test-Node"
+    private static let renamedDisplayName = "Loopback-Renamed-Node"
     private static let stagedModelFilename = "Remote-Demo-Q4_K_M.gguf"
+    private static let remoteChatReply = "Remote loopback OK"
     private static let stagedEngineRelease = "prism-b10743-adfffbe"
     private static let defaultHubPort = 48860
 
@@ -42,14 +44,15 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         // 5. Start unsandboxed `inferyardd node connect` via host loopback controller.
         try postController("/connect", payload: ["hub_port": hubPort])
 
-        // 6-11. Full remote lifecycle: switcher, config, engines, models, services/tunnel/logs, remove.
+        // 6-12. Full remote lifecycle: switcher, config, engines, models, services/tunnel/chat/logs, rename, remove.
         waitRemoteNodeOnlineAndSelect()
         keepScreenshot("03-remote-node-online")
         verifyRemoteNodeConfigDrawer()
         verifyRemoteEnginesPage()
         verifyRemoteModelsPageAndAddDirCancel()
-        verifyRemoteServiceTunnelAndLogsLifecycle()
-        switchToLocalAndRemoveRemoteNode()
+        verifyRemoteServiceTunnelChatAndLogsLifecycle()
+        verifyPostPairingRename()
+        switchToLocalAndRemoveRemoteNode(displayName: Self.renamedDisplayName)
     }
 
     // MARK: - Steps
@@ -196,7 +199,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         wait("Add Remote Model Directory dialog closes", timeout: 10) { !self.textExists(dialogTitle) }
     }
 
-    private func verifyRemoteServiceTunnelAndLogsLifecycle() {
+    private func verifyRemoteServiceTunnelChatAndLogsLifecycle() {
         click("服务", timeout: 15)
         expectText("受管服务", timeout: 15)
         click("启动模型", timeout: 20)
@@ -218,25 +221,19 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         }
         keepScreenshot("08-remote-service-running")
 
-        // Toggle Port Tunnel ON and verify footer Port Tunnels Popover.
+        // Toggle Port Tunnel ON and verify real HTTP connectivity + live Chat over the mapped tunnel.
         togglePortTunnelSwitch(expectedOn: true)
         wait("Port Tunnel activates with loopback URL and footer status", timeout: 20) {
             self.anyTextContains("http://127.0.0.1:") && self.sidebarTunnelButton().exists
         }
-        let tunnelFooterBtn = sidebarTunnelButton()
-        waitForHittableStable(tunnelFooterBtn, description: "Footer Port Tunnels button hittable", requireEnabled: true, reveal: false, timeout: 10)
-        tunnelFooterBtn.click()
-        expectText("本地映射端口", timeout: 10)
-        wait("Port Tunnels popover lists active tunnel", timeout: 10) {
-            self.anyTextContains("\(Self.remoteDisplayName) · ")
-                && self.anyTextContains("http://127.0.0.1:")
-                && self.anyTextContains("关闭映射")
-        }
-        keepScreenshot("09-port-tunnels-popover")
-        sendKey(app, .escape)
-        wait("Port Tunnels popover closes", timeout: 10) { !self.textExists("本地映射端口") }
+        verifyServiceConnectivity(
+            label: "remote tunneled llama.cpp",
+            screenshotName: "08b-remote-tunnel-connectivity",
+            timeout: 45
+        )
+        verifyRemoteTunneledChat()
 
-        // Open Remote Service Log Dialog via overflow menu ("更多" -> "日志") & close.
+        // Open Remote Service Log Dialog via overflow menu ("更多" -> "日志") & strictly verify log line.
         let moreBtn = app.buttons.matching(
             NSPredicate(format: "label == %@ OR title == %@ OR label BEGINSWITH %@ OR title BEGINSWITH %@",
                         "更多", "更多", "更多 · ", "更多 · ")
@@ -247,51 +244,108 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
 
         let copyLogBtn = buttonMatching("复制")
         wait("Remote Service Log dialog loads fake llama-server logs", timeout: 15) {
-            copyLogBtn.exists && (self.anyTextContains("fake llama-server listening") || copyLogBtn.isEnabled)
+            copyLogBtn.exists && self.anyTextContains("fake llama-server listening")
         }
         keepScreenshot("10-remote-service-log-dialog")
         click("关闭", timeout: 10)
         wait("Remote Service Log dialog closes", timeout: 10) { !copyLogBtn.exists }
 
-        // Toggle Port Tunnel OFF and stop remote service cleanly.
-        togglePortTunnelSwitch(expectedOn: false)
+        // Open footer Port Tunnels popover and click "关闭映射" inside the popover to close the tunnel.
+        let tunnelFooterBtn = sidebarTunnelButton()
+        waitForHittableStable(tunnelFooterBtn, description: "Footer Port Tunnels button hittable", requireEnabled: true, reveal: false, timeout: 10)
+        tunnelFooterBtn.click()
+        expectText("本地映射端口", timeout: 10)
+        let closeTunnelBtn = buttonMatching("关闭映射 · \(Self.stagedModelFilename)")
+        wait("Port Tunnels popover lists active tunnel and Close Tunnel button", timeout: 10) {
+            self.anyTextContains("\(Self.remoteDisplayName) · ")
+                && self.anyTextContains("http://127.0.0.1:")
+                && closeTunnelBtn.exists
+                && closeTunnelBtn.isEnabled
+        }
+        keepScreenshot("09-port-tunnels-popover")
+        waitForHittableStable(closeTunnelBtn, description: "Close Tunnel button inside popover is hittable", requireEnabled: true, reveal: false, timeout: 10)
+        closeTunnelBtn.click()
+
         let loopbackURLText = mainWindow.staticTexts.matching(
             NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", "http://127.0.0.1:", "http://127.0.0.1:")
         ).firstMatch
-        wait("Port Tunnel closes cleanly", timeout: 20) {
-            !self.sidebarTunnelButton().exists && !loopbackURLText.exists
+        wait("Port Tunnel closes cleanly from footer popover", timeout: 20) {
+            !self.sidebarTunnelButton().exists && !self.textExists("本地映射端口") && !loopbackURLText.exists
         }
         stopManagedService(label: "remote llama.cpp", timeout: 30)
         keepScreenshot("11-remote-service-stopped")
     }
 
-    private func switchToLocalAndRemoveRemoteNode() {
+    private func verifyRemoteTunneledChat() {
+        let chatNav = buttonMatching("对话")
+        wait("Chat nav item appears for tunneled remote service", timeout: 20) {
+            chatNav.exists && chatNav.isEnabled
+        }
+        click("对话", timeout: 15)
+        clickSectionSwitch("技术速答", timeout: 15)
+        wait("Remote tunneled Chat receives streamed reply", timeout: 45) {
+            self.anyTextContains(Self.remoteChatReply) && self.descendantStartingWith("思考过程").exists
+        }
+        keepScreenshot("08c-remote-chat-streamed")
+        click("服务", timeout: 15)
+        expectText("受管服务", timeout: 15)
+    }
+
+    private func verifyPostPairingRename() {
+        click("当前机器配置", timeout: 15)
+        expectText("\(Self.remoteDisplayName) · 机器配置", timeout: 15)
+
+        let renameField = app.textFields.matching(NSPredicate(
+            format: "label == %@ OR title == %@ OR placeholderValue == %@", "显示名称", "显示名称", "用于在侧边栏区分此机器"
+        )).firstMatch
+        waitForHittableStable(renameField, description: "Remote node rename field is hittable", requireEnabled: true, reveal: true, timeout: 10)
+        renameField.click()
+        sendKey(renameField, "a", modifierFlags: .command)
+        sendKey(renameField, .delete)
+        typeLiteralText(renameField, Self.renamedDisplayName)
+        click("保存名称", timeout: 15)
+        expectText("\(Self.renamedDisplayName) · 机器配置", timeout: 15)
+        dismissFloatingNotificationsIfPresent()
+        keepScreenshot("11b-remote-node-renamed")
+        closeDrawer(closeLabel: "关闭", markerText: "连接与运行环境")
+
+        wait("Node Switcher reflects renamed node \(Self.renamedDisplayName)", timeout: 15) {
+            String(describing: self.app.popUpButtons["可用机器"].firstMatch.value ?? "") == Self.renamedDisplayName
+        }
+    }
+
+    private func switchToLocalAndRemoveRemoteNode(displayName: String) {
         openNodeSwitcherPopover()
-        let localBtn = localNodeSwitchButton()
+        expectExists(buttonMatching("切换至此机器 · \(displayName)"), timeout: 10)
+        XCTAssertFalse(
+            buttonMatching("切换至此机器 · \(Self.remoteDisplayName)").exists,
+            "Old display name \(Self.remoteDisplayName) must be replaced by \(displayName)"
+        )
+        let localBtn = localNodeSwitchButton(excluding: displayName)
         expectExists(localBtn, timeout: 10)
         wait("Local node row hittable", timeout: 10) { localBtn.isHittable }
         localBtn.click()
         wait("Active node switches back to local", timeout: 15) {
             !self.textExists("已接入机器")
-                && String(describing: self.app.popUpButtons["可用机器"].firstMatch.value ?? "") != Self.remoteDisplayName
+                && String(describing: self.app.popUpButtons["可用机器"].firstMatch.value ?? "") != displayName
         }
 
         openNodeSwitcherPopover()
-        let removeBtn = buttonMatching("移除机器 · \(Self.remoteDisplayName)")
+        let removeBtn = buttonMatching("移除机器 · \(displayName)")
         expectExists(removeBtn, timeout: 10)
         wait("Remove remote node button hittable", timeout: 10) { removeBtn.isHittable }
         removeBtn.click()
 
         expectText("移除目标机器", timeout: 10)
-        expectText(Self.remoteDisplayName, timeout: 5)
+        expectText(displayName, timeout: 5)
         keepScreenshot("12-remove-remote-node-dialog")
         click("确认移除", timeout: 10)
         wait("Remove Remote Node dialog dismisses", timeout: 15) { !self.textExists("移除目标机器") }
 
         openNodeSwitcherPopover()
-        wait("Removed node \(Self.remoteDisplayName) is gone", timeout: 15) {
-            !self.buttonMatching("切换至此机器 · \(Self.remoteDisplayName)").exists
-                && !self.buttonMatching("移除机器 · \(Self.remoteDisplayName)").exists
+        wait("Removed node \(displayName) is gone", timeout: 15) {
+            !self.buttonMatching("切换至此机器 · \(displayName)").exists
+                && !self.buttonMatching("移除机器 · \(displayName)").exists
                 && self.textExists("1/1 在线")
         }
         keepScreenshot("13-remote-node-removed")
@@ -370,12 +424,12 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         }
     }
 
-    private func localNodeSwitchButton() -> XCUIElement {
+    private func localNodeSwitchButton(excluding remoteName: String) -> XCUIElement {
         let exact = buttonMatching("切换至此机器 · 本机")
         if exact.exists { return exact }
         return app.buttons.matching(NSPredicate(
             format: "(label BEGINSWITH %@ AND label != %@) OR (title BEGINSWITH %@ AND title != %@)",
-            "切换至此机器 · ", "切换至此机器 · \(Self.remoteDisplayName)", "切换至此机器 · ", "切换至此机器 · \(Self.remoteDisplayName)"
+            "切换至此机器 · ", "切换至此机器 · \(remoteName)", "切换至此机器 · ", "切换至此机器 · \(remoteName)"
         )).firstMatch
     }
 

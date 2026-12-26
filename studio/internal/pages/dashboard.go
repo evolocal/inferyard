@@ -37,8 +37,6 @@ func engineMinReusableContext(family string) int64 {
 	return defaultBenchmarkContextSize
 }
 
-// --- Refresh Mask & Feedback / Reasoning Mode ---
-
 type refreshMask uint16
 
 const (
@@ -234,8 +232,6 @@ func (s *viewState) reasoningModeSettingRow() {
 	})
 	labeledSwitchRow(tr("dashboard.candidate.reasoning_mode"), tr("dashboard.candidate.reasoning_mode_hint"), tr("dashboard.candidate.reasoning_mode_switch"), val)
 }
-
-// --- Workflow State Machine & Dashboard View ---
 
 type dashboardSnapshot struct {
 	candidate                        string
@@ -650,8 +646,6 @@ func (s *viewState) renderStageBody(action string, embedBar bool) {
 		ui.Text(cmp.Or(pick(s.progress == nil, tr("dashboard.progress.unreadable"), ""), trf("dashboard.progress.unknown_stage", "stage", action)))
 	}
 }
-
-// --- Candidate Picker & Active Run UI ---
 
 func candidateHintStrip(key string, show bool, body func()) {
 	t := design.TokensOf()
@@ -1135,8 +1129,6 @@ func (s *viewState) verifyTaskEngines() {
 		})
 	}()
 }
-
-// --- Service Binding, Logs & Actions ---
 
 var openLogPathFunc = core.OpenPathInOS
 
@@ -1623,8 +1615,6 @@ func executeExistingBundle(ctx context.Context, b inferyard.BundleProgress, work
 	return runWizardCommand(ctx, execute, commandOf(args))
 }
 
-// --- Local Benchmark Prepare, Run, Reuse & Retry ---
-
 type startChainResult struct {
 	candidate, workspace, reportsRoot string
 	localCandidates                   []core.CandidateRun
@@ -1975,8 +1965,6 @@ func (s *viewState) guardStandaloneForBenchmark(action func()) bool {
 	return false
 }
 
-// --- Completion, Onboarding Assets, Resume Dialog & Helpers ---
-
 func (s *viewState) completionView() {
 	t, keys, path := design.TokensOf(), map[string]bool{}, s.task.report
 	for _, p := range pick(len(s.task.runs) == 0 && s.progress != nil, func() []string { return s.progress.Report.Runs }, func() []string { return s.task.runs })() {
@@ -2317,8 +2305,6 @@ func launchSummaryLine(w *viewState) string {
 	}
 	return l10n.TRf("dashboard.exec.summary_local", "backend", backend, "context", ctxSz, "thinking", thinking)
 }
-
-// --- Local Engine Registration Wizard ---
 
 type localEngineWizardState struct {
 	family, executable, workingDir, dataDir, candidateFamily, candidateExec string

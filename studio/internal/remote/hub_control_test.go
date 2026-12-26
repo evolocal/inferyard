@@ -211,13 +211,7 @@ func startV2TestNode(t *testing.T, h *testHub, cert tls.Certificate, hello Contr
 							_ = sc.Close()
 							return
 						}
-						done := make(chan struct{}, 2)
-						go func() { _, _ = io.Copy(lc, sc); done <- struct{}{} }()
-						go func() { _, _ = io.Copy(sc, lc); done <- struct{}{} }()
-						<-done
-						_ = sc.Close()
-						_ = lc.Close()
-						<-done
+						relayTunnelConns(lc, sc, n.done, nil)
 					}(f.StreamID)
 				}
 			}
@@ -314,7 +308,6 @@ func TestCAPersistenceRevocationAndCertRefresh(t *testing.T) {
 			t.Fatalf("key mode = %o", info.Mode().Perm())
 		}
 	}
-	// Re-issued cert pins new serial; old cert stays rejected across reload.
 	c2 := issueCert(ca2)
 	if _, err := ca2.verifyPeer([]*x509.Certificate{c2}); err != nil {
 		t.Fatal(err)
@@ -330,7 +323,6 @@ func TestCAPersistenceRevocationAndCertRefresh(t *testing.T) {
 	if _, err := ca3.verifyPeer([]*x509.Certificate{c1}); err == nil {
 		t.Fatal("old revoked cert verified after reload")
 	}
-	// Server cert SPKI pinning & dynamic refresh on host change / expiring leaf.
 	h := startTestHub(t)
 	conn, err := tls.Dial("tcp", h.hub.Addr(), &tls.Config{
 		MinVersion: tls.VersionTLS13, InsecureSkipVerify: true,
@@ -372,7 +364,6 @@ func TestCAPersistenceRevocationAndCertRefresh(t *testing.T) {
 
 func TestPairingLifecycleLockoutDiscoveryAndCandidateHosts(t *testing.T) {
 	h := startTestHub(t)
-	// Approve consumes code for concurrent requests & rejects invalid option.
 	s1, err := h.hub.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
 	must(t, err)
 	if !strings.Contains(s1.CLICommand, "--ca-sha256 "+s1.CASha256) {
@@ -402,7 +393,6 @@ func TestPairingLifecycleLockoutDiscoveryAndCandidateHosts(t *testing.T) {
 		t.Fatal("approved session remained active")
 	}
 
-	// Reject, disconnect, expiry.
 	s2, err := h.hub.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
 	must(t, err)
 	cDisc, _, reqDisc := h.requestPairing(t, s2, "disc")
@@ -418,7 +408,6 @@ func TestPairingLifecycleLockoutDiscoveryAndCandidateHosts(t *testing.T) {
 		t.Fatalf("reject resp=%+v", pr)
 	}
 
-	// Lockout + oversized discovery probe dedupe + offer MAC port/framing binding.
 	handler := h.hub.joinHTTPHandler()
 	oversized := strings.Repeat("a", 200)
 	nonce := "0123456789abcdef0123456789abcdef"
@@ -450,7 +439,6 @@ func TestPairingLifecycleLockoutDiscoveryAndCandidateHosts(t *testing.T) {
 		t.Fatal("offer MAC must bind port and framing")
 	}
 
-	// Candidate host filtering & ordering.
 	ifaces := []candidateInterface{
 		{name: "lo0", flags: net.FlagUp | net.FlagLoopback, addrs: []string{"127.0.0.1/8"}},
 		{name: "docker0", flags: net.FlagUp, addrs: []string{"172.17.0.1/16"}},
@@ -475,7 +463,6 @@ func TestControlV2RPCFloodCancelVerifyOnlySupersededAndEventBus(t *testing.T) {
 		ProtocolVersion: ProtocolVersionV2,
 	}
 
-	// Unauthenticated control rejected.
 	rawConn, _ := h.dialTLS(t, nil)
 	_, _ = io.WriteString(rawConn, HandshakeControlV2Prefix+"\n")
 	hb, _ := json.Marshal(hello)
@@ -485,7 +472,6 @@ func TestControlV2RPCFloodCancelVerifyOnlySupersededAndEventBus(t *testing.T) {
 		t.Fatal("unauthenticated control accepted")
 	}
 
-	// VerifyOnly pongs without registering peer.
 	vConn, err := DialControlV2(context.Background(), h.hub.Addr(), h.clientTLSConfig(&cert))
 	must(t, err)
 	vh, _ := json.Marshal(ControlV2Hello{ProtocolVersion: ProtocolVersionV2, VerifyOnly: true})
@@ -501,7 +487,6 @@ func TestControlV2RPCFloodCancelVerifyOnlySupersededAndEventBus(t *testing.T) {
 		t.Fatal("VerifyOnly registered peer")
 	}
 
-	// Connect peer 1, run concurrent RPCs, flood progress, verify cancel + ping + duplicate ID.
 	n1 := startV2TestNode(t, h, cert, hello, "")
 	defer n1.close()
 	h.waitEvent(t, HubEventPeerConnected)
@@ -521,7 +506,6 @@ func TestControlV2RPCFloodCancelVerifyOnlySupersededAndEventBus(t *testing.T) {
 			}
 		}(i)
 	}
-	// Flood low-priority progress frames concurrently with ping & cancel.
 	for i := range 200 {
 		n1.send(ControlV2Frame{
 			Type: ControlV2FrameEvent, Event: EventJobProgress, CoalesceKey: "job-1",
@@ -547,7 +531,6 @@ func TestControlV2RPCFloodCancelVerifyOnlySupersededAndEventBus(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Superseding peer sends EventPeerSuperseded to n1.
 	n2 := startV2TestNode(t, h, cert, hello, "")
 	defer n2.close()
 	select {
@@ -559,7 +542,6 @@ func TestControlV2RPCFloodCancelVerifyOnlySupersededAndEventBus(t *testing.T) {
 		t.Fatal("n1 did not receive peer.superseded")
 	}
 
-	// Revoke disconnects n2 and blocks reconnect.
 	must(t, h.hub.RevokeNode(paired.NodeID))
 	select {
 	case <-n2.done:
@@ -567,7 +549,6 @@ func TestControlV2RPCFloodCancelVerifyOnlySupersededAndEventBus(t *testing.T) {
 		t.Fatal("n2 not closed on revoke")
 	}
 
-	// EventBus sheds noisy progress and emits single resync sentinel on critical overflow.
 	var bus eventBus
 	ch, unsub := bus.subscribe()
 	defer unsub()
@@ -597,7 +578,6 @@ func TestControlV2RPCFloodCancelVerifyOnlySupersededAndEventBus(t *testing.T) {
 		t.Fatalf("expected 1 resync sentinel, got %d", resyncs)
 	}
 
-	// Idle pre-Peek raw TCP connection must not stall Hub.Close.
 	idle, err := net.DialTimeout("tcp", h.hub.Addr(), 2*time.Second)
 	must(t, err)
 	defer idle.Close()
@@ -606,5 +586,73 @@ func TestControlV2RPCFloodCancelVerifyOnlySupersededAndEventBus(t *testing.T) {
 	must(t, h.hub.Close())
 	if time.Since(start) > 2*time.Second {
 		t.Fatal("hub.Close stalled on idle connection")
+	}
+}
+
+func TestHubCloseBeforeStartDoesNotPanic(t *testing.T) {
+	h, err := NewHub(HubConfig{DataDir: t.TempDir(), ListenAddr: "127.0.0.1:0", UDPJoinAddr: "127.0.0.1:0"})
+	must(t, err)
+	must(t, h.Close())
+	must(t, h.Close())
+}
+
+func TestControlV2CallWithIDSaturatedHighTxCancel(t *testing.T) {
+	h, err := NewHub(HubConfig{DataDir: t.TempDir(), ListenAddr: "127.0.0.1:0", UDPJoinAddr: "127.0.0.1:0"})
+	must(t, err)
+	must(t, h.Start(context.Background()))
+	defer h.Close()
+
+	newStalledPeer := func(id string) *controlV2Peer {
+		p := &controlV2Peer{
+			hub:              h.(*hub),
+			nodeID:           id,
+			highTx:           make(chan ControlV2Frame, 256),
+			inProgress:       map[string]ControlV2Frame{},
+			inProgressNotify: make(chan struct{}, 1),
+			rpcCalls:         map[string]*rpcCallEntry{},
+			rpcStates:        map[string]RPCTerminalState{},
+			pendingPings:     map[string]chan struct{}{},
+			done:             make(chan struct{}),
+		}
+		for range 255 {
+			p.highTx <- ControlV2Frame{Type: ControlV2FramePing}
+		}
+		return p
+	}
+
+	pStalled := newStalledPeer("node-stalled")
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel1()
+	if err := pStalled.CallWithID(ctx1, "req-stalled", MethodNodePing, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	}
+	if pStalled.Connected() {
+		t.Fatal("expected stalled peer to shut down when RPCCancel cannot be enqueued")
+	}
+	if state, ok := pStalled.RequestState("req-stalled"); !ok || state != RPCStateCancelled {
+		t.Fatalf("RequestState = (%q, %v), want (%q, true)", state, ok, RPCStateCancelled)
+	}
+
+	pTransient := newStalledPeer("node-transient")
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel2()
+	go func() {
+		time.Sleep(35 * time.Millisecond)
+		<-pTransient.highTx
+	}()
+	if err := pTransient.CallWithID(ctx2, "req-transient", MethodNodePing, nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	}
+	if !pTransient.Connected() {
+		t.Fatal("peer should remain connected when highTx drains within cancel enqueue window")
+	}
+	sawCancel := false
+	for len(pTransient.highTx) > 0 {
+		if f := <-pTransient.highTx; f.Type == ControlV2FrameRPCCancel && f.RequestID == "req-transient" {
+			sawCancel = true
+		}
+	}
+	if !sawCancel {
+		t.Fatal("expected RPCCancel frame enqueued after transient backpressure cleared")
 	}
 }

@@ -40,7 +40,6 @@ var (
 	bindRequirePlatformFn = provisioning.RequirePlatform
 )
 
-// BindService loads the candidate config and dispatches to BindLocalService or BindCommunityService.
 func BindService(ctx context.Context, opts BindServiceOptions) (map[string]any, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
@@ -55,12 +54,10 @@ func BindService(ctx context.Context, opts BindServiceOptions) (map[string]any, 
 	return bindCommunityServiceLoaded(ctx, opts, loaded)
 }
 
-// BindLocalService persists a verified local-engine service identity into a new immutable output directory.
 func BindLocalService(ctx context.Context, opts BindServiceOptions) (map[string]any, error) {
 	return bindLocalServiceLoaded(ctx, opts, nil)
 }
 
-// BindCommunityService binds an existing legacy community service's observed process identity into a new output directory.
 func BindCommunityService(ctx context.Context, opts BindServiceOptions) (map[string]any, error) {
 	return bindCommunityServiceLoaded(ctx, opts, nil)
 }

@@ -39,7 +39,6 @@ func TestCLILinkInspectInstallTakeoverAndProfileIdempotency(t *testing.T) {
 		t.Fatalf("expected not_installed, got %+v", st)
 	}
 
-	// Install creates symlink + writes ~/.zshrc idempotently (no duplicate marker on repeat).
 	st, apiErr := installPlatformCLILink(env)
 	if apiErr != nil || st.State != CLILinkLinked || !st.InPATH {
 		t.Fatalf("installPlatformCLILink: %+v err=%+v", st, apiErr)
@@ -60,7 +59,6 @@ func TestCLILinkInspectInstallTakeoverAndProfileIdempotency(t *testing.T) {
 		t.Fatalf("expected idempotent profile edit, got %q", string(raw2))
 	}
 
-	// Stale symlink repair updates target pointing to an old bundled inferyard path.
 	linkPath := filepath.Join(home, ".local", "bin", "inferyard")
 	_ = os.Remove(linkPath)
 	requireSymlink(t, filepath.Join(t.TempDir(), "InferYard Studio.app", "Contents", "MacOS", "inferyard"), linkPath)
@@ -69,7 +67,6 @@ func TestCLILinkInspectInstallTakeoverAndProfileIdempotency(t *testing.T) {
 		t.Fatalf("expected stale symlink repaired, repaired=%v st=%+v", repaired, st)
 	}
 
-	// Conflict on PATH triggers takeover path cleanly.
 	env.PathEnv = func() string { return conflictDir + string(os.PathListSeparator) + "/usr/bin" }
 	if st := inspectPlatformCLILink(env); len(st.Conflicts) == 0 {
 		t.Fatalf("expected PATH conflict detected: %+v", st)
@@ -77,7 +74,6 @@ func TestCLILinkInspectInstallTakeoverAndProfileIdempotency(t *testing.T) {
 }
 
 func TestChatSQLiteFallbackThinkSplitterAndMagpieOnboarding(t *testing.T) {
-	// Legacy chat-sessions.json fallback loads when studio.db has 0 sessions.
 	ws := initTestWorkspace(t)
 	settingsDir := t.TempDir()
 	settingsPath := filepath.Join(settingsDir, "settings.json")
@@ -97,7 +93,6 @@ func TestChatSQLiteFallbackThinkSplitterAndMagpieOnboarding(t *testing.T) {
 		t.Fatalf("create/delete chat session failed: %+v", created)
 	}
 
-	// <think> tag splitter separates reasoning and answer across chunk boundaries.
 	var sp thinkTagSplitter
 	var think, ans strings.Builder
 	for _, chunk := range []string{"<thi", "nk>step 1</th", "ink>Hello"} {
@@ -112,7 +107,6 @@ func TestChatSQLiteFallbackThinkSplitterAndMagpieOnboarding(t *testing.T) {
 		t.Fatalf("thinkTagSplitter mismatch: think=%q ans=%q", think.String(), ans.String())
 	}
 
-	// Magpie deep link and probe deps.
 	link := MagpieImportDeepLink("http://127.0.0.1:11435/v1")
 	if !strings.HasPrefix(link, "magpie://import?") {
 		t.Fatalf("unexpected Magpie link: %q", link)
@@ -139,7 +133,6 @@ func TestChatSQLiteFallbackThinkSplitterAndMagpieOnboarding(t *testing.T) {
 		t.Fatalf("unexpected MagpieStatus: %+v", ms)
 	}
 
-	// Starter recommendation parsing + fallback + WizardExecute invalid command rejection.
 	fb := StaticFallbackStarterRecommendation()
 	if fb.ModelID == "" || fb.Engine == "" {
 		t.Fatalf("invalid static fallback starter: %+v", fb)

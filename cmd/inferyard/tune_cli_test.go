@@ -201,7 +201,6 @@ func TestTuneCLIPlanRunAndOutArtifactForAllEngines(t *testing.T) {
 				return tuning.PlanCLITune(ctx, req)
 			}
 
-			// 1. --plan --json via --installation
 			code, planOut, errOut := captureStdio(t, func() int {
 				return run([]string{
 					"tune", tc.family,
@@ -228,7 +227,6 @@ func TestTuneCLIPlanRunAndOutArtifactForAllEngines(t *testing.T) {
 			tryRaw, _ := planObj["try"].([]any)
 			want(t, len(tryRaw) >= 5, "%s expected multiple planned arms, got %d (%+v)", tc.family, len(tryRaw), planObj)
 
-			// 2. --engine-dir resolution without installation.json (symlinked binary dir for llama-cpp; real venv detection via engines.Detect for mlx-lm/vllm).
 			engineDirTarget := tc.engineDir
 			switch tc.family {
 			case "llama-cpp":
@@ -257,7 +255,6 @@ func TestTuneCLIPlanRunAndOutArtifactForAllEngines(t *testing.T) {
 				"%s human plan mismatch: code=%d out=%q err=%q", tc.family, code, humanPlan, errOut)
 			want(t, capturedPlan.Executable != "", "%s --engine-dir failed to resolve executable", tc.family)
 
-			// 3. Full run with --out and --json
 			cliTuneRunFn = func(_ context.Context, req tuning.CLITuneRequest, onProgress func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error) {
 				if onProgress != nil {
 					onProgress(tuning.AutoTuneProgress{Phase: "evaluating", Step: 1, TotalSteps: 2, CurrentArm: "arm1"})
@@ -315,7 +312,6 @@ func TestTuneCLIPlanRunAndOutArtifactForAllEngines(t *testing.T) {
 			want(t, artifact["source"] == tc.sourceID && artifact["outcome"] == "tuned" && artifact["engine"] == tc.family,
 				"%s artifact mismatch: %+v", tc.family, artifact)
 
-			// 4. Human run output prints summary and valid flags without invalid `inferyard config create --extra-arg`.
 			code, humanRun, errOut := captureStdio(t, func() int {
 				return run([]string{"tune", tc.family, "--installation", tc.instFile, "--model", tc.modelPath})
 			})
@@ -325,7 +321,6 @@ func TestTuneCLIPlanRunAndOutArtifactForAllEngines(t *testing.T) {
 			want(t, !strings.Contains(humanRun, "--extra-arg") && !strings.Contains(humanRun, "inferyard config create"),
 				"%s human run emitted invalid config create command: %q", tc.family, humanRun)
 
-			// 5. Run error propagates non-zero exitError cleanly.
 			cliTuneRunFn = func(_ context.Context, _ tuning.CLITuneRequest, _ func(tuning.AutoTuneProgress)) (tuning.AutoTuneResult, error) {
 				return tuning.AutoTuneResult{Outcome: "failed", ErrorCode: "all_arms_failed"}, errors.New("all arms failed")
 			}

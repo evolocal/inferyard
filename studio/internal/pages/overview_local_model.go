@@ -13,11 +13,9 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-// --- Overview Local Model Priority Card (P1) ---
-
 type overviewLocalModelCandidate struct {
 	model           core.ModelAsset
-	sourceKind      string // "recent_download", "recent_used", "installed"
+	sourceKind      string
 	preferredEngine string
 	assessment      core.DualLayerMemoryAssessment
 }

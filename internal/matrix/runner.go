@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// RunMatrix executes or resumes a frozen matrix plan, persisting state in SQLite matrix.db
-// and writing report/studio.json and schema-validated matrix-summary.json.
 func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (int, map[string]any, error) {
 	ver := deps.Version
 	if ver == "" {
@@ -136,10 +134,19 @@ func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (i
 	if err := ValidateSummaryDocument(summary); err != nil {
 		return 0, nil, err
 	}
+	if err := appendMatrixTuningLedger(ctx, outDir, summary, trials, records, st, ms, deps); err != nil {
+		if blockedReason == "" {
+			status, exitCode = "partial", ExitPartial
+			if finalReason == "" {
+				finalReason = "tuning_ledger_failed"
+			}
+			summary["status"] = status
+			summary["blocked_reason"] = nullableNonEmpty(finalReason)
+		}
+	}
 	if err := writePrettyJSON(filepath.Join(outDir, "matrix-summary.json"), summary); err != nil {
 		return 0, nil, err
 	}
-	appendMatrixTuningLedger(ctx, outDir, summary, trials, records, st, ms, deps)
 	if err := ms.saveRunHeader(ctx, status, st); err != nil {
 		return 0, nil, err
 	}
@@ -404,7 +411,6 @@ func anyTrialNotDone(records []map[string]any) bool {
 	return false
 }
 
-// ExecuteMatrixRun acquires the output lock, emits STARTED_MARKER, runs RunMatrix, and formats the CLI envelope.
 func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnvelope, error) {
 	stderr := opts.Stderr
 	if stderr == nil {
@@ -497,7 +503,7 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 	}
 	evDir := opts.OutDir
 	details := map[string]any{
-		"summary": filepath.Join(opts.OutDir, "matrix-summary.json"),
+		"summary":       filepath.Join(opts.OutDir, "matrix-summary.json"),
 		"studio_report": summary["studio_report"], "trials": counts,
 	}
 	if sr := asString(summary["studio_report"]); sr != "" && strings.TrimSpace(opts.PublishReportsRoot) != "" {
@@ -535,13 +541,27 @@ func publishStudioReport(srcStudioJSON, runID, reportsRoot string) (string, erro
 		return "", err
 	}
 	dst := filepath.Join(dstDir, "studio.json")
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	f, err := os.CreateTemp(dstDir, filepath.Base(dst)+".tmp-*")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
 		return "", err
 	}
 	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
 		return "", err
 	}
+	cleanup = false
 	return dst, nil
 }

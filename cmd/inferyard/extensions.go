@@ -15,8 +15,6 @@ import (
 var (
 	extLoadOnce sync.Once
 
-	// commandsUsingExtensions lists commands that consume engine, bundle, or tuner registries.
-	// Metadata/help/version/schema/_internal commands intentionally never touch disk for extensions.
 	commandsUsingExtensions = map[string]bool{
 		"agent-bench":     true,
 		"bundles":         true,

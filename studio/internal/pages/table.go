@@ -20,8 +20,6 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-// --- Unified Scrollable Data Table (pageTable), Pager, Search & KV Tree ---
-
 type pageTableState struct {
 	layout                                                               design.TableState
 	scroll                                                               *ui.ScrollState
@@ -423,8 +421,6 @@ func kvview(key string, value any) {
 	})
 }
 
-// --- Shared Table Metric & Formatting Primitives ---
-
 func tblFlexEntry(compact bool, key string, compactGap, wideGap float32) ui.Element {
 	return pick(compact, ui.Column, ui.Row)().Key(key).Style(growMin0, styleIf(!compact, style.Align(style.Center)), style.Gap(pick(compact, compactGap, wideGap)))
 }
@@ -536,9 +532,6 @@ func renderSpeedTokens(val string, weight style.Weight) {
 		shellTxt("tok/s", t.Color.FgTertiary, singleEnd)
 	})
 }
-
-// --- Unified Reports Flex Table ---
-
 
 type reportTableLayout struct {
 	compact, hasActions                                          bool
@@ -1060,8 +1053,6 @@ func (s *viewState) renderReportExpandedSubRows(rowKey, reportRef string, report
 		})
 	})
 }
-
-// --- Unified Sweep Result Flex Table ---
 
 type sweepTableKind int
 

@@ -263,7 +263,6 @@ func TestCloseDoesNotStarveConcurrentWriterWhileReaderOpen(t *testing.T) {
 
 func TestOpenWALConcurrentAndBusyRetries(t *testing.T) {
 	ctx := context.Background()
-	// 1. Concurrent fresh opens must all converge to WAL without spurious ErrWALUnsupported.
 	ws := filepath.Join(t.TempDir(), "conc")
 	if err := os.MkdirAll(ws, 0o700); err != nil {
 		t.Fatal(err)
@@ -299,7 +298,6 @@ func TestOpenWALConcurrentAndBusyRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Transient RESERVED lock succeeds via retry and restores busy_timeout; sustained lock returns SQLITE_BUSY.
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "locked.db")
 	raw, err := sql.Open("sqlite", buildSQLiteURI(dbPath, []string{"mode=rwc"}))

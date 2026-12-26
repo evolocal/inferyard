@@ -75,7 +75,6 @@ func TestSplashDriverContractAndManifestExport(t *testing.T) {
 		t.Fatalf("AutoTuneSpecOf(splash-cli) = (%+v, %v), want (%+v, true)", aliasSpec, aliasOK, wantAuto)
 	}
 
-	// Verify ExportManifest surfaces min_macos_version and min_apple_silicon_gen.
 	var splashManifest *DriverManifest
 	for _, m := range ExportManifest() {
 		if m.ID == "splash" {
@@ -99,7 +98,6 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 		t.Fatal("splash does not implement LaunchArgBuilder")
 	}
 
-	// 1. Valid HF-style owner/repo:variant — passed directly without alias flags.
 	args, err := builder.BuildLaunchArgs(LaunchArgRequest{
 		ModelPath:   "/models/qwen3-8b.gguf",
 		ServedModel: "Qwen/Qwen3-8B:Q4_K_M",
@@ -118,7 +116,6 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 		t.Fatalf("BuildLaunchArgs(valid) = %v, want %v", args, wantValid)
 	}
 
-	// 2. Non-slash served_model (formal mode) — wrapped in local/<sanitized> + alias flags + formal flags.
 	argsFormal, err := builder.BuildLaunchArgs(LaunchArgRequest{
 		ModelPath:   "/models/mlx/smollm2",
 		ServedModel: "smollm2-gate",
@@ -139,7 +136,6 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 		t.Fatalf("BuildLaunchArgs(formal) = %v, want %v", argsFormal, wantFormal)
 	}
 
-	// 3. Pathological names containing "--", "..", ".git", or spaces must produce valid Splash REPO_IDs.
 	for _, raw := range []string{"qwen4--35b..a3b.git", "owner/bad--repo", "owner/repo.git", "my model (Q4)", "a/b/c", "..."} {
 		modelID, needAlias := resolveSplashModelArgs(raw)
 		if !needAlias || !isValidSplashModelID(modelID) {
@@ -147,7 +143,6 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 		}
 	}
 
-	// 4. GGUF names with whitespace or URL delimiters must use a Splash-valid alias.
 	argsSpaced, err := builder.BuildLaunchArgs(LaunchArgRequest{
 		ModelPath:   "/models/Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL.gguf",
 		ServedModel: "Qwen4 35B A3B GSQ-RCO",
@@ -187,7 +182,6 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 		t.Fatalf("BuildLaunchArgs(delimited) = %v, want %v", argsDelimited, wantDelimited)
 	}
 
-	// 5. Valid aliases stay unchanged; invalid ones are sanitized per Splash's parser contract.
 	for _, tc := range []struct{ raw, want string }{
 		{"smollm2-gate", "smollm2-gate"},
 		{"Qwen3-8B-Q4_K_M", "Qwen3-8B-Q4_K_M"},
@@ -206,7 +200,6 @@ func TestSplashBuildLaunchArgsRepoIDSanitizationAndFormalFlags(t *testing.T) {
 		}
 	}
 
-	// 6. Aliases starting with '-' use the attached flag form so argparse cannot treat them as options.
 	argsLeadingDelimiter, err := builder.BuildLaunchArgs(LaunchArgRequest{
 		ModelPath:   "/models/Qwen4.gguf",
 		ServedModel: "#Qwen4 35B",
@@ -250,7 +243,6 @@ func TestSplashStartupEvidenceParsing(t *testing.T) {
 		t.Fatal("splash does not implement StartupEvidenceParser")
 	}
 
-	// 1. Requested CLI params.
 	req := parser.ExtractRequestedParams(RequestedParamsInput{
 		Args: []string{
 			"serve", "--model", "local/qwen", "--model-dir", "/models/qwen.gguf",
@@ -308,7 +300,6 @@ func TestSplashStartupEvidenceParsing(t *testing.T) {
 		}
 	}
 
-	// 2. HTTP /status observed params.
 	statusJSON := []byte(`{
 		"ready": true,
 		"schema_version": 1,
@@ -340,7 +331,6 @@ func TestSplashStartupEvidenceParsing(t *testing.T) {
 		}
 	}
 
-	// 3. Log observed params (uses last matching Runtime precision line).
 	logObs := parser.ExtractLogObservedParams(LogObservedInput{
 		RawLog: "info: Runtime precision on GPU family Apple9: activations=bf16 kv=q8_0 state=fp16 weights=original verify_rows=8\n" +
 			"info: Runtime precision on GPU family Apple9: activations=fp16 kv_format=bf16 state_format=bf16 weights=auto verify_rows=16\n",
@@ -358,7 +348,6 @@ func TestSplashStartupEvidenceParsing(t *testing.T) {
 		}
 	}
 
-	// 4. Real Splash 1.9.1 space-separated Runtime precision startup log line (Apple M5 Pro).
 	realSplashLine := "18:31:11 Runtime precision on GPU family 10 with 16 cores: weights original, as their files store them (--weights), KV cache int8 (--kv-format), cached states int8 (--cached-states), activations bf16 (--activations).\n"
 	realObs := parser.ExtractLogObservedParams(LogObservedInput{RawLog: realSplashLine})
 	wantReal := map[string]string{
@@ -377,7 +366,6 @@ func TestSplashStartupEvidenceParsing(t *testing.T) {
 		}
 	}
 
-	// 5. Colon-separated key: val format and trailing period handling.
 	colonObs := parser.ExtractLogObservedParams(LogObservedInput{
 		RawLog: "info: Runtime precision on GPU family 10: weights: original, kv_format: int8, cached_states: int8, state_format: fp16, activations: bf16, verify_rows: 16.\n",
 	})

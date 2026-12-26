@@ -809,3 +809,67 @@ func TestLocalLlamaWorkspaceDBHostLockAndTeardownInvariants(t *testing.T) {
 	assertT(t, bufClosed.writeFailed.Load() && okEarly && errors.Is(d.Check(), context.Canceled) && d.Expired(), "closedDB/deadline")
 	<-tCtx.Done()
 }
+
+func TestSealWorkspaceRunNilKeepsRunUnsealedForBackfillRepair(t *testing.T) {
+	ctx := context.Background()
+	wdb, err := store.OpenWorkspaceDB(t.TempDir(), store.OpenOptions{AllowDeleteFallback: true})
+	mustNoErr(t, err)
+	defer func() { _ = wdb.Close() }()
+
+	runID := "run-failed-read-repair-1"
+	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		OutputRoot:         t.TempDir(),
+		RunID:              runID,
+		RunMeta:            M{"schema_version": int64(3), "experiment_id": "exp1", "trial_id": "t1", "kind": "run", "execution_mode": "single"},
+		Plan:               M{"schema_version": int64(3)},
+		Selection:          M{"schema_version": int64(3)},
+		Config:             M{"schema_version": int64(3), "engine": M{"adapter": "local_openai_v1"}, "model": M{"display_name": "m1"}},
+		Bundle:             M{"schema_version": int64(3), "bundle_id": "b1", "version": "1"},
+		SkipSyncForTesting: true,
+	})
+	mustNoErr(t, err)
+	defer func() { _ = j.Close() }()
+
+	tr := &trialRun{
+		workspaceDB: wdb,
+		store:       j,
+		cfg:         M{"engine": M{"adapter": "local_openai_v1"}, "model": M{"display_name": "m1"}},
+		bundle:      M{"bundle_id": "b1", "version": "1"},
+		plan:        M{},
+		selected:    []string{"c1"},
+		reason:      "evidence_reconstruction_failed",
+		startedAt:   time.Now(),
+		single:      true,
+		telBuf:      &telemetryBuffer{runID: runID},
+	}
+	tr.beginWorkspaceRun(ctx)
+	tr.sealWorkspaceRun(nil)
+
+	got, found, err := wdb.GetRun(ctx, runID)
+	assertT(t, err == nil && found, "GetRun after sealWorkspaceRun(nil): found=%v err=%v", found, err)
+	assertT(t, !got.Sealed && !got.TelemetryIndexed && got.Status == "partial" && got.Completeness == "incomplete" &&
+		got.StopReason == "evidence_reconstruction_failed" && got.ModelName == "m1" && got.EngineName == "local_openai_v1",
+		"expected unsealed incomplete run preserving begin metadata: %+v", got)
+
+	completeTD := &analysis.TrialData{
+		Root:           j.Dir(),
+		ManifestSealed: true,
+		Run:            M{"run_id": runID, "trial_id": "t1", "kind": "run"},
+		Plan:           M{},
+		Selection:      M{"case_ids": []string{"c1"}},
+		Config:         tr.cfg,
+		Bundle:         tr.bundle,
+		Requests: []M{{
+			"case_id": "c1", "request_id": "r1", "category": "qa",
+			"execution_state": "completed", "quality_state": "pass", "content": "42",
+		}},
+		Summary: M{
+			"completeness": "complete", "stop_reason": "plan_finished",
+			"quality": M{"Q01": M{"qa": M{"passed": int64(1), "valid": int64(1)}}},
+		},
+	}
+	repaired, err := analysis.BackfillTrialToStore(ctx, wdb, completeTD, j.Dir(), "")
+	assertT(t, err == nil && repaired.Sealed && repaired.TelemetryIndexed && repaired.Status == "complete" &&
+		repaired.Completeness == "complete" && repaired.PassedCases == 1 && store.IsValidHexSHA256(repaired.RunDigest),
+		"BackfillTrialToStore repair failed: rec=%+v err=%v", repaired, err)
+}

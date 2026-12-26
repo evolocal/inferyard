@@ -38,7 +38,6 @@ func TestSecurityAndControlEndpoints(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	// Reject non-loopback upstream.
 	if _, err := Start(context.Background(), Config{UpstreamBaseURL: "http://example.com:8080"}); err == nil {
 		t.Fatal("expected Start to reject non-loopback upstream URL")
 	}
@@ -62,7 +61,6 @@ func TestSecurityAndControlEndpoints(t *testing.T) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	healthURL := fmt.Sprintf("http://127.0.0.1:%d/health", srv.Port())
 
-	// 1. Unauthenticated /health succeeds.
 	resp, err := client.Get(healthURL)
 	if err != nil {
 		t.Fatalf("GET /health failed: %v", err)
@@ -91,18 +89,15 @@ func TestSecurityAndControlEndpoints(t *testing.T) {
 		}
 	}
 
-	// 2-4. Wrong bearer token (401), external Host (403), external Origin (403).
 	assertStatus("wrong bearer", srv.BaseURL()+"/models", "", map[string]string{"Authorization": "Bearer wrong-token"}, http.StatusUnauthorized)
 	assertStatus("external host", healthURL, "evil.example:80", nil, http.StatusForbidden)
 	assertStatus("external origin", srv.BaseURL()+"/models", "", map[string]string{"Authorization": "Bearer " + srv.AuthToken(), "Origin": "https://evil.example"}, http.StatusForbidden)
 
-	// 5. Valid X-Api-Key + loopback Origin succeeds and strips auth/origin headers upstream.
 	assertStatus("valid X-Api-Key", srv.BaseURL()+"/models", "", map[string]string{"X-Api-Key": srv.AuthToken(), "Origin": fmt.Sprintf("http://127.0.0.1:%d", srv.Port())}, http.StatusOK)
 	if gotAuth != "" || gotAPIKey != "" || gotOrigin != "" {
 		t.Fatalf("expected auth/origin stripped upstream, got auth=%q key=%q origin=%q", gotAuth, gotAPIKey, gotOrigin)
 	}
 
-	// 6. /v1/tokenize falls back from /tokenize (404) to /v1/tokenize (200).
 	req, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/tokenize", strings.NewReader(`{"content":"hi"}`))
 	req.Header.Set("Authorization", "Bearer "+srv.AuthToken())
 	req.Header.Set("Content-Type", "application/json")
@@ -202,7 +197,6 @@ func TestNativeChatCompletionsStreamingAndNonStreaming(t *testing.T) {
 	defer srv.Close(context.Background())
 
 	client := &http.Client{Timeout: 5 * time.Second}
-	// Turn 1: streaming chat completion.
 	req1, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/chat/completions", strings.NewReader(`{
 		"model":"client-alias",
 		"stream":true,
@@ -220,7 +214,6 @@ func TestNativeChatCompletionsStreamingAndNonStreaming(t *testing.T) {
 		t.Fatalf("unexpected stream response: status=%d body=%s", resp1.StatusCode, string(streamBytes))
 	}
 
-	// Turn 2: non-streaming chat completion.
 	req2, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/chat/completions", strings.NewReader(`{
 		"model":"client-alias",
 		"stream":false,
@@ -286,7 +279,6 @@ func TestNativeChatCompletionsStreamingAndNonStreaming(t *testing.T) {
 		t.Fatalf("expected high CommonPrefixRatio on Turn 2, got %v", t2.CommonPrefixRatio)
 	}
 
-	// Verify OnTurn callback and JSONL log parity.
 	cbMu.Lock()
 	cbLen := len(cbTurns)
 	cbMu.Unlock()
@@ -353,7 +345,6 @@ func TestNativeResponsesPassthroughAndDimaTypelessItems(t *testing.T) {
 	}
 	defer srv.Close(context.Background())
 
-	// dima omits "type": "message" on input[] items.
 	body := `{
 		"model":"alias",
 		"stream":true,
@@ -393,11 +384,6 @@ func TestNativeResponsesPassthroughAndDimaTypelessItems(t *testing.T) {
 }
 
 func TestTurnRoleClassificationAndNullability(t *testing.T) {
-	// Sequence:
-	// 1. dima auto-title (zero tools, ~400B, 90 prompt tokens) -> auxiliary (PrimaryIndex=0)
-	// 2. Turn 1 large tool request (128000 prompt tokens, no timings/cached) -> primary (PrimaryIndex=1)
-	// 3. Turn 2 growing tool request (134000 prompt tokens) -> primary (PrimaryIndex=2)
-	// 4. Turn 3 sudden >=25% drop (90000 prompt tokens) -> compaction (PrimaryIndex=0)
 	promptTokensSeq := []int64{90, 128000, 134000, 90000}
 	var idx int
 	var mu sync.Mutex
@@ -408,7 +394,6 @@ func TestTurnRoleClassificationAndNullability(t *testing.T) {
 		idx++
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		// Deliberately omit cached_tokens, reasoning_tokens, and timings to verify strict nullability!
 		_, _ = fmt.Fprintf(w, `{
 			"id":"c",
 			"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
@@ -443,13 +428,9 @@ func TestTurnRoleClassificationAndNullability(t *testing.T) {
 	}
 
 	toolDef := `[{"type":"function","function":{"name":"bash","parameters":{"type":"object"}}}]`
-	// 1. dima auto-title auxiliary request (~380 bytes, tools: []).
 	send(`{"model":"m","tools":[],"messages":[{"role":"system","content":"Write a short title for this conversation in under 8 words."},{"role":"user","content":"Inspect repo layout and fix race condition in proxy"}]}`)
-	// 2. Turn 1 primary.
 	send(fmt.Sprintf(`{"model":"m","tools":%s,"messages":[{"role":"system","content":"%s"},{"role":"user","content":"turn 1"}]}`, toolDef, strings.Repeat("ctx ", 3000)))
-	// 3. Turn 2 primary growing.
 	send(fmt.Sprintf(`{"model":"m","tools":%s,"messages":[{"role":"system","content":"%s"},{"role":"user","content":"turn 1"},{"role":"assistant","content":"reply 1"},{"role":"user","content":"turn 2"}]}`, toolDef, strings.Repeat("ctx ", 3000)))
-	// 4. Turn 3 compaction (>=25% prompt drop).
 	send(fmt.Sprintf(`{"model":"m","tools":%s,"messages":[{"role":"system","content":"%s"},{"role":"user","content":"compacted summary"}]}`, toolDef, strings.Repeat("ctx ", 1500)))
 
 	turns := srv.Turns()
@@ -466,16 +447,13 @@ func TestTurnRoleClassificationAndNullability(t *testing.T) {
 		}
 	}
 
-	// Turn 1 (first primary) must have CommonPrefixRatio == nil (auxiliary before it must not pollute!).
 	if turns[1].CommonPrefixRatio != nil {
 		t.Fatalf("expected first primary turn CommonPrefixRatio=nil, got %v", *turns[1].CommonPrefixRatio)
 	}
-	// Turn 2 (second primary) must have high CommonPrefixRatio vs Turn 1.
 	if turns[2].CommonPrefixRatio == nil || *turns[2].CommonPrefixRatio < 0.95 {
 		t.Fatalf("expected Turn 2 CommonPrefixRatio > 0.95, got %v", turns[2].CommonPrefixRatio)
 	}
 
-	// Nullability check: missing timings / cached_tokens / reasoning_tokens / new_prompt_tokens stay nil, never 0.
 	rawJSON, err := json.Marshal(turns[1])
 	if err != nil {
 		t.Fatalf("marshal turn failed: %v", err)

@@ -347,8 +347,11 @@ func (s *Service) checkEngineUpdatesInternal(ctx context.Context, manual bool) (
 		m.mu.Unlock()
 		slices.SortFunc(toFetch, func(a, b engineCheckUpstreamTarget) int { return cmp.Compare(a.key, b.key) })
 		if len(toFetch) > 0 {
-			if succeeded, firstErr, apiErr := m.fetchAndMergeTargets(ctx, toFetch, nowTime); apiErr != nil || (succeeded == 0 && firstErr != nil) {
+			if _, firstErr, apiErr := m.fetchAndMergeTargets(ctx, toFetch, nowTime); apiErr != nil || firstErr != nil {
 				checkErr = cmp.Or(apiErr, errWithMsg("engine_update_check_failed", l10n.TR("core.engine_update.err.check_failed")))
+				if apiErr == nil && firstErr != nil {
+					checkErr.Details = map[string]any{"cause": firstErr.Error()}
+				}
 			}
 		}
 	}
@@ -390,7 +393,11 @@ func (m *engineUpdateManager) fetchAndMergeTargets(ctx context.Context, targets 
 	defer m.mu.Unlock()
 	for i, rel := range rels {
 		if errs[i] != nil || strings.TrimSpace(rel.Version) == "" {
-			firstErr = cmp.Or(firstErr, errs[i])
+			err := errs[i]
+			if err == nil {
+				err = fmt.Errorf("empty release version for %s", targets[i].key)
+			}
+			firstErr = cmp.Or(firstErr, err)
 		} else {
 			rel.FetchedAt = nowTime
 			if prev, ok := m.remote[targets[i].key]; ok && strings.EqualFold(strings.TrimSpace(prev.Version), strings.TrimSpace(rel.Version)) {

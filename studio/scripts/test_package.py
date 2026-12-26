@@ -408,7 +408,6 @@ class SingleTargetPackageTests(unittest.TestCase):
                 receipt["cli_binary"]["sha256"], common.sha(b"standalone-cli-payload")
             )
 
-            # Failure during packaging must keep pre-existing files in out intact.
             out_fail = Path(directory) / "out-fail"
             out_fail.mkdir(parents=True)
             keep_cli = out_fail / "inferyard-standalone"

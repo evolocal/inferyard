@@ -92,8 +92,6 @@ func (s *viewState) effectiveDownloadOrigin(t core.DownloadTask) downloadOrigin 
 	return s.currentDownloadOrigin()
 }
 
-// --- Models Default Tab & Focus Navigation ---
-
 func (s *viewState) defaultModelsTabForActiveNode() int {
 	return pick(len(s.activeRegistry().Models) > 0, modelsTabInstalled, modelsTabRecommended)
 }
@@ -177,8 +175,6 @@ func (s *viewState) openInstalledModelForTask(t core.DownloadTask) {
 	}
 }
 
-// --- Recent Completed Model Resolution ---
-
 func parseStudioTimestamp(raw string) time.Time {
 	v := strings.TrimSpace(raw)
 	if v == "" {
@@ -234,7 +230,9 @@ func (s *viewState) matchRemoteRegisteredModelForTask(t core.RemoteDownloadTask,
 	return findFirstMatch(reg.Models,
 		func(m core.ModelAsset) bool { return m.Available && outPath != "" && cleanMatchPath(m.Path) == outPath },
 		func(m core.ModelAsset) bool { return m.Available && src != "" && strings.TrimSpace(m.SourceURL) == src },
-		func(m core.ModelAsset) bool { return m.Available && title != "" && strings.EqualFold(strings.TrimSpace(m.Name), title) },
+		func(m core.ModelAsset) bool {
+			return m.Available && title != "" && strings.EqualFold(strings.TrimSpace(m.Name), title)
+		},
 	)
 }
 
@@ -329,8 +327,6 @@ func (s *viewState) latestCompletedLaunchableModel() (core.ModelAsset, core.Engi
 	}
 	return bestM, bestE, bestIdx >= 0
 }
-
-// --- Dual-Layer Memory Assessment & Runnable-First Default Model Helpers ---
 
 func (s *viewState) activeDeviceMemoryCapturedAt(forceHost bool) *string {
 	hw := s.localHardwareMemoryBudget(forceHost)
@@ -567,8 +563,6 @@ func (s *viewState) reclaimRunningServicesForLaunch(ids []string) {
 	s.notify()
 }
 
-// --- Unified Direct Launch With Budget Fallback (P2) ---
-
 func (s *viewState) openServiceParamsDrawerForModelEngine(m core.ModelAsset, engineName string) {
 	callIf(!s.remoteView(), s.verifyTaskEngines)
 	s.refreshDrawerMemorySnapshot()
@@ -671,7 +665,6 @@ func (s *viewState) startModelForDownloadTask(t core.DownloadTask) {
 			s.openInstalledModel(m)
 			return
 		}
-		// Ensure the user lands on a page where the starting/running service or drawer is immediately visible.
 		if s.selected != "overview" && s.selected != "services" && !(s.selected == "models" && s.modelsTab == modelsTabInstalled) {
 			s.navigateToNow("services", "")
 		}

@@ -13,20 +13,18 @@ extension FullSurfaceUITests {
     private func verifyBenchmarksPage() {
         navigateSidebar("测评", workspace: "测评工作区")
         selectTab("运行历史", timeout: 15)
-        if let histSearch = optionalInputField(labeled: "搜索模型、题集或运行 ID…", timeout: 5) {
-            focusAndType(histSearch, "hist-run-1", clearFirst: true)
-            expectTextContaining("Demo-Small", timeout: 10)
-        }
+        let histSearch = waitForInputField(labeled: "搜索模型、题集或运行 ID…", timeout: 10)
+        focusAndType(histSearch, "hist-run-1", clearFirst: true)
+        expectTextContaining("Demo-Small", timeout: 10)
+
         let histRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "hist-run-1", "hist-run-1")).firstMatch
-        if poll(timeout: 8.0, condition: { histRow.exists }) {
-            revealIfNeeded(histRow)
-            histRow.click()
-            wait("History detail drawer opens", timeout: 10) {
-                self.textExists("运行目录") || self.textExists("独立运行")
-            }
-            closeDrawer(closeLabel: "关闭运行详情", markerText: "运行目录")
+        waitForHittableStable(histRow, description: "Seeded hist-run-1 history row exists and is hittable", requireEnabled: false, reveal: true, timeout: 15)
+        histRow.click()
+        wait("History detail drawer opens", timeout: 10) {
+            self.textExists("运行目录") || self.textExists("独立运行")
         }
-        _ = clickOptionalButton("清空筛选", timeout: 3)
+        closeDrawer(closeLabel: "关闭运行详情", markerText: "运行目录")
+        focusAndType(histSearch, "", clearFirst: true)
 
         selectTab("当前任务", timeout: 15)
         openBenchmarkSetup(engineReadyTimeout: 30)
@@ -65,22 +63,19 @@ extension FullSurfaceUITests {
 
         selectTab("Agent 交互", timeout: 15)
         let agentRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "agent-demo-1", "agent-demo-1")).firstMatch
-        if poll(timeout: 10.0, condition: { agentRow.exists }) {
-            revealIfNeeded(agentRow)
-            agentRow.click()
-            click("查看结果", timeout: 15)
-            expectExists(buttonMatching("返回历史任务"), timeout: 15)
-            click("返回历史任务", timeout: 15)
-        }
+        waitForHittableStable(agentRow, description: "Seeded agent-demo-1 row exists and is hittable", requireEnabled: false, reveal: true, timeout: 15)
+        agentRow.click()
+        click("查看结果", timeout: 15)
+        expectExists(buttonMatching("返回历史任务"), timeout: 15)
+        verifyAgentShareCardModal()
+        click("返回历史任务", timeout: 15)
 
         selectTab("调优", timeout: 15)
         let sweepBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", Self.smallModelName, Self.smallModelName)).firstMatch
-        if poll(timeout: 10.0, condition: { sweepBtn.exists }) {
-            revealIfNeeded(sweepBtn)
-            sweepBtn.click()
-            expectExists(buttonMatching("返回调优批次"), timeout: 15)
-            click("返回调优批次", timeout: 15)
-        }
+        waitForHittableStable(sweepBtn, description: "Seeded sweep-demo-1 row exists and is hittable", requireEnabled: true, reveal: true, timeout: 15)
+        sweepBtn.click()
+        expectExists(buttonMatching("返回调优批次"), timeout: 15)
+        click("返回调优批次", timeout: 15)
 
         selectTab("测评报告", timeout: 15)
         verifyCreateReportFromHistoryDiscard()
@@ -88,59 +83,93 @@ extension FullSurfaceUITests {
         verifyReportCompare()
     }
 
+    private func verifyAgentShareCardModal() {
+        click("导出测评图", timeout: 15)
+        let copyImg = buttonMatching("复制图片")
+        let zoomBtn = buttonMatching("放大预览")
+        expectExists(copyImg, timeout: 10)
+        expectExists(buttonMatching("保存 PNG…"), timeout: 10)
+        wait("Agent Share Card preview finishes rendering", timeout: 20) {
+            copyImg.exists && copyImg.isEnabled && zoomBtn.exists && zoomBtn.isEnabled
+        }
+        click("复制图片", timeout: 10)
+        dismissFloatingNotificationsIfPresent()
+        click("放大预览", timeout: 10)
+        expectExists(buttonMatching("返回设置"), timeout: 10)
+        keepScreenshot("7b-Agent-Share-Card-Enlarged")
+        sendKey(app, .escape)
+        wait("First Escape exits Agent Share Card enlarged preview", timeout: 10) {
+            zoomBtn.exists && !self.buttonMatching("返回设置").exists
+        }
+        sendKey(app, .escape)
+        wait("Second Escape closes Agent Share Card dialog", timeout: 10) {
+            !copyImg.exists && !zoomBtn.exists
+        }
+    }
+
     private func verifyCreateReportFromHistoryDiscard() {
-        guard clickOptionalButton("从历史运行生成报告", timeout: 10) else { return }
+        click("从历史运行生成报告", timeout: 15)
         var targetCheck: XCUIElement?
-        if poll(timeout: 8.0, condition: {
+        wait("Create-report drawer exposes selectable history run checkbox", timeout: 15) {
             let scope = self.app.dialogs.allElementsBoundByIndex.last(where: { $0.exists && !$0.frame.isEmpty }) ?? self.app!
             let cb = scope.checkBoxes.firstMatch
             if cb.exists && cb.isEnabled { targetCheck = cb; return true }
             return false
-        }), let anyCheck = targetCheck {
-            waitForElementFrameToSettle(anyCheck)
-            revealIfNeeded(anyCheck)
-            anyCheck.click()
-            if !clickOptionalButton("关闭", timeout: 5) && !clickOptionalButton("取消", timeout: 3) {
-                sendKey(app, .escape)
-            }
-            if clickOptionalButton("放弃选择", timeout: 8) {
-                wait("Create-report drawer dismissed after discard confirm", timeout: 10) {
-                    !self.buttonMatching("放弃选择").exists && !anyCheck.exists
-                }
-            }
-        } else {
-            sendKey(app, .escape)
+        }
+        guard let anyCheck = targetCheck else { XCTFail("Missing run checkbox in Create-report drawer"); return }
+        waitForHittableStable(anyCheck, description: "History run checkbox is hittable", requireEnabled: true, reveal: true, timeout: 10)
+        anyCheck.click()
+        let drawerScope = app.dialogs.allElementsBoundByIndex.last(where: { $0.exists && !$0.frame.isEmpty }) ?? app!
+        let closeBtn = drawerScope.buttons["关闭"].firstMatch
+        waitForHittableStable(closeBtn, description: "Create-report drawer close button is hittable", requireEnabled: true, reveal: true, timeout: 10)
+        closeBtn.click()
+        expectExists(buttonMatching("放弃选择"), timeout: 10)
+        click("放弃选择", timeout: 10)
+        wait("Create-report drawer dismissed after discard confirm", timeout: 10) {
+            !self.buttonMatching("放弃选择").exists && !anyCheck.exists
         }
     }
 
     private func verifyReportDetailCommunityPushAndShareCard() {
-        let repSearch = optionalInputField(labeled: "搜索模型、引擎、题集或报告 ID…", timeout: 5)
-        if let repSearch {
-            focusAndType(repSearch, "rep-alpha", clearFirst: true)
-        }
+        let repSearch = waitForInputField(labeled: "搜索模型、引擎、题集或报告 ID…", timeout: 10)
+        focusAndType(repSearch, "rep-alpha", clearFirst: true)
         let repBtn = buttonMatching("打开报告 · rep-alpha")
-        wait("Seeded rep-alpha report row exists and is hittable", timeout: 15) {
-            guard repBtn.exists && repBtn.isEnabled else { return false }
-            self.revealIfNeeded(repBtn)
-            if !repBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return repBtn.isHittable
-        }
+        waitForHittableStable(repBtn, description: "Seeded rep-alpha report row exists and is hittable", requireEnabled: true, reveal: true, timeout: 15)
         repBtn.click()
         expectText("各类任务表现", timeout: 20)
         expectText("逐题结果", timeout: 15)
+        expectText("共 4 题", timeout: 10)
 
-        for seg in ["通过", "未通过", "无法评分", "全部"] {
-            _ = selectSegment(seg, reveal: true, timeout: 8)
+        let instRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "inst-01", "inst-01")).firstMatch
+        let mathFailRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "math-02", "math-02")).firstMatch
+        let qaRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "qa-01", "qa-01")).firstMatch
+
+        _ = selectSegment("通过", reveal: true, timeout: 8)
+        wait("Pass filter narrows to 2 passing cases", timeout: 10) {
+            self.textExists("2 / 共 4 题") && instRow.exists && !mathFailRow.exists
+        }
+        _ = selectSegment("未通过", reveal: true, timeout: 8)
+        wait("Fail filter narrows to 1 failing case", timeout: 10) {
+            self.textExists("1 / 共 4 题") && mathFailRow.exists && !instRow.exists
+        }
+        _ = selectSegment("无法评分", reveal: true, timeout: 8)
+        wait("Unscorable filter narrows to 1 unscorable case", timeout: 10) {
+            self.textExists("1 / 共 4 题") && qaRow.exists && !instRow.exists
+        }
+        _ = selectSegment("全部", reveal: true, timeout: 8)
+        wait("All filter restores all 4 cases", timeout: 10) {
+            self.textExists("共 4 题") && instRow.exists
         }
 
-        let caseRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "inst-01", "inst-01")).firstMatch
-        if poll(timeout: 8.0, condition: { caseRow.exists }) {
-            revealIfNeeded(caseRow)
-            caseRow.click()
-            _ = poll(timeout: 5.0) { self.anyTextContains("请用两句话总结") || self.anyTextContains("本地推理可保护隐私") }
-            sendKey(app, .escape)
-            _ = poll(timeout: 5.0) { self.app.dialogs.allElementsBoundByIndex.filter({ $0.exists && !$0.frame.isEmpty }).isEmpty }
-            keepScreenshot("8b-Report-Table-Selected")
+        waitForHittableStable(instRow, description: "Case row inst-01 is hittable", requireEnabled: false, reveal: true, timeout: 15)
+        instRow.click()
+        wait("Case detail dialog shows prompt and response for inst-01", timeout: 10) {
+            self.anyTextContains("请用两句话总结") && self.anyTextContains("本地推理可保护隐私")
+        }
+        keepScreenshot("8b-Report-Case-Detail")
+        sendKey(app, .escape)
+        wait("Case detail dialog closes on Escape", timeout: 10) {
+            !self.anyTextContains("请用两句话总结") && !self.textExists("题目详情")
         }
 
         click("推送到社区", timeout: 20)
@@ -153,10 +182,8 @@ extension FullSurfaceUITests {
         expectText("导出测评图", timeout: 10)
         _ = selectSegment("深色", reveal: true, timeout: 10)
         _ = selectSegment("浅色", reveal: true, timeout: 10)
-        if app.checkBoxes["隐藏硬件信息"].firstMatch.exists {
-            toggleCheckbox("隐藏硬件信息", timeout: 8)
-            toggleCheckbox("隐藏硬件信息", timeout: 8)
-        }
+        toggleCheckbox("隐藏硬件信息", timeout: 8)
+        toggleCheckbox("隐藏硬件信息", timeout: 8)
         wait("Share card preview finishes rendering", timeout: 20) {
             let zoomBtn = self.buttonMatching("放大预览")
             return zoomBtn.exists && zoomBtn.isEnabled
@@ -169,10 +196,8 @@ extension FullSurfaceUITests {
         wait("Share card dialog closes on second Escape", timeout: 10) { !self.buttonMatching("放大预览").exists }
 
         click("返回报告列表", timeout: 15)
-        if !clickOptionalButton("清空筛选", timeout: 3),
-           let repSearch = optionalInputField(labeled: "搜索模型、引擎、题集或报告 ID…", timeout: 3) {
-            focusAndType(repSearch, "", clearFirst: true)
-        }
+        let listSearch = waitForInputField(labeled: "搜索模型、引擎、题集或报告 ID…", timeout: 10)
+        focusAndType(listSearch, "", clearFirst: true)
     }
 
     private func verifyReportCompare() {
@@ -187,7 +212,7 @@ extension FullSurfaceUITests {
 
     // MARK: - Phase 3b: Optimize & Auto-Tune
 
-    private func waitForSegmentControl(_ name: String, timeout: TimeInterval = 10) -> XCUIElement {
+    func waitForSegmentControl(_ name: String, timeout: TimeInterval = 10) -> XCUIElement {
         let pred = NSPredicate(format: "title == %@ OR label == %@", name, name)
         let candidates = [
             app.radioButtons.matching(pred).firstMatch,
@@ -411,32 +436,38 @@ extension FullSurfaceUITests {
 
     private func verifyLeaderboardPage() {
         navigateSidebar("社区榜单", workspace: "测评工作区")
-        for tab in ["官方基线", "社区聚合", "Pelican 画廊"] {
-            selectTab(tab, timeout: 15)
+        selectTab("官方基线", timeout: 15)
+        wait("Official baseline tab renders non-empty seeded rows and metrics", timeout: 15) {
+            self.anyTextContains("条记录") && self.anyTextContains("tok/s") && !self.textExists("暂无实测记录")
         }
 
+        selectTab("社区聚合", timeout: 15)
+        wait("Community aggregates tab renders seeded aggregate row and metrics", timeout: 20) {
+            self.anyTextContains("demo/small-q4-k-m")
+                && self.anyTextContains("92.0%")
+                && self.anyTextContains("86.4 tok/s")
+                && !self.textExists("暂无实测记录")
+        }
+
+        selectTab("Pelican 画廊", timeout: 15)
         clickFirstMatching(prefix: "查看大图：", timeout: 20)
         expectExists(buttonMatching("复制 SVG"), timeout: 15)
         click("复制 SVG", timeout: 10)
-        if !clickOptionalButton("关闭", timeout: 5) {
-            sendKey(app, .escape)
-        }
+        dismissFloatingNotificationsIfPresent()
+        sendKey(app, .escape)
         wait("Pelican lightbox closes", timeout: 10) { !self.buttonMatching("复制 SVG").exists }
 
         selectTab("社区实测", timeout: 15)
-        if clickOptionalButton("筛选", timeout: 8) {
-            expectExists(buttonMatching("重置筛选"), timeout: 10)
-            _ = selectSegment("思考开", reveal: true, timeout: 8)
-            click("重置筛选", timeout: 10)
+        click("筛选", timeout: 10)
+        expectExists(buttonMatching("重置筛选"), timeout: 10)
+        _ = selectSegment("思考开", reveal: true, timeout: 8)
+        click("重置筛选", timeout: 10)
+        wait("Leaderboard filter popover closes after reset", timeout: 10) {
+            !self.buttonMatching("重置筛选").exists
         }
 
         let authorBtn = buttonMatching("@uitester")
-        wait("Submitter @uitester link appears in community submissions", timeout: 20) {
-            guard authorBtn.exists && authorBtn.isEnabled else { return false }
-            self.revealIfNeeded(authorBtn)
-            if !authorBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return authorBtn.isHittable
-        }
+        waitForHittableStable(authorBtn, description: "Submitter @uitester link appears in community submissions", requireEnabled: true, reveal: true, timeout: 20)
         authorBtn.click()
         expectExists(buttonMatching("返回社区榜单"), timeout: 15)
         keepScreenshot("10-Public-User-Profile")
@@ -462,20 +493,21 @@ extension FullSurfaceUITests {
         let fbRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "我的反馈", "我的反馈")).firstMatch
         wait("My Feedback tab exists", timeout: 15) { fbTab.exists || fbRadio.exists }
         let fbTarget = fbTab.exists ? fbTab : fbRadio
-        revealIfNeeded(fbTarget)
+        waitForHittableStable(fbTarget, description: "My Feedback tab is hittable", requireEnabled: true, reveal: true, timeout: 10)
         fbTarget.click()
         expectText("Seeded UI feedback ticket", timeout: 15)
 
         let previewBtn = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "预览截图", "预览截图")).firstMatch
-        if poll(timeout: 15.0, condition: {
-            guard previewBtn.exists && previewBtn.isEnabled else { return false }
-            self.revealIfNeeded(previewBtn)
-            if !previewBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return previewBtn.isHittable
-        }) {
-            previewBtn.click()
-            _ = poll(timeout: 5.0) { self.textExists("sample.png") }
-            sendKey(app, .escape)
+        waitForHittableStable(previewBtn, description: "Feedback attachment preview button is hittable", requireEnabled: true, reveal: true, timeout: 15)
+        previewBtn.click()
+        let lightboxDialog = app.dialogs["sample.png"].firstMatch
+        wait("Feedback screenshot lightbox opens with sample.png metadata", timeout: 15) {
+            (lightboxDialog.exists || self.textExists("sample.png")) && self.anyTextContains("8 × 8")
+        }
+        keepScreenshot("11b-Feedback-Attachment-Lightbox")
+        sendKey(app, .escape)
+        wait("Feedback screenshot lightbox closes on Escape", timeout: 10) {
+            !lightboxDialog.exists && !self.anyTextContains("8 × 8")
         }
         keepScreenshot("11-My-Space")
     }
@@ -496,8 +528,17 @@ extension FullSurfaceUITests {
         wait("Feedback dialog closes", timeout: 10) { !self.textExists("反馈已提交") }
 
         clickFirstMatching(prefix: "通知", timeout: 10)
-        _ = poll(timeout: 3.0) { self.textExists("通知") }
+        let inboxPanel = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ OR title == %@", "通知列表", "通知列表")
+        ).firstMatch
+        wait("Notification inbox popover opens", timeout: 10) {
+            inboxPanel.exists && (self.buttonMatching("全部已读").exists || self.textExists("暂无未读通知。"))
+        }
+        keepScreenshot("12b-Notifications-Inbox")
         sendKey(app, .escape)
+        wait("Notification inbox popover closes on Escape", timeout: 10) {
+            !inboxPanel.exists && !self.buttonMatching("全部已读").exists && !self.textExists("暂无未读通知。")
+        }
     }
 
     private func verifySettingsAndAppUpdate() {
@@ -507,10 +548,9 @@ extension FullSurfaceUITests {
         }
 
         let accentSwatch = app.radioButtons["深曜靛蓝"].firstMatch
-        if poll(timeout: 10.0, condition: { accentSwatch.exists }) {
-            revealIfNeeded(accentSwatch)
-            accentSwatch.click()
-        }
+        waitForHittableStable(accentSwatch, description: "Accent swatch 深曜靛蓝 is hittable", requireEnabled: true, reveal: true, timeout: 10)
+        accentSwatch.click()
+        wait("Accent swatch 深曜靛蓝 becomes selected", timeout: 5) { self.isControlSelected(accentSwatch) }
         _ = selectSegment("大", reveal: true, timeout: 10)
         _ = selectSegment("小", reveal: true, timeout: 10)
 
@@ -550,13 +590,23 @@ extension FullSurfaceUITests {
             click("检查更新", timeout: 15)
         }
         wait("App Update dialog reports loopback v9.9.9 update", timeout: 30) {
-            self.anyTextContains("9.9.9") || self.buttonMatching("更新并重启").exists || self.anyTextContains("发现新版本")
+            self.anyTextContains("9.9.9")
+                && (self.buttonMatching("立即更新").exists || self.buttonMatching("更新并重启").exists)
+        }
+        if buttonMatching("立即更新").exists && buttonMatching("立即更新").isEnabled {
+            click("立即更新", timeout: 10)
+        }
+        // Verify download + SHA-256 verification reaches UpdateReadyToApply without clicking "更新并重启"
+        // (applyPlatformUpdate on macOS runs hdiutil attach / replaces the .app bundle and quits the app).
+        wait("App Update finishes download and SHA-256 verification for v9.9.9", timeout: 30) {
+            self.anyTextContains("9.9.9")
+                && self.buttonMatching("更新并重启").exists
+                && self.buttonMatching("稍后").exists
         }
         keepScreenshot("13-App-Update-Dialog")
-        if !clickOptionalButton("稍后", timeout: 5) {
-            if !clickOptionalButton("关闭", timeout: 5) {
-                sendKey(app, .escape)
-            }
+        click("稍后", timeout: 10)
+        wait("App Update dialog closes cleanly after clicking Later", timeout: 10) {
+            !self.buttonMatching("更新并重启").exists && !self.buttonMatching("稍后").exists
         }
     }
 

@@ -288,7 +288,6 @@ func TestServicesLifecycleDiscoveryTunnelAndGuardsHeadless(t *testing.T) {
 		t1ClickSeq(t, tt, tr("common.stop")+" · "+m2, tr("services.card.stop_confirm_action"))
 		t1Must(t, s.pendingDestructive.kind == "", "stop confirm")
 
-		// External client conflict dialog, Exited OOM recovery, Failed banner, and Orphan Discard & Stop.
 		probeRes := core.ExternalConnProbe{Status: core.ExclusivityExternal, Port: 8080, SelfPID: 42001, Clients: []string{"python3 (PID 4242)"}}
 		s.probeServiceConnFunc = func(context.Context, string) core.ExternalConnProbe { return probeRes }
 		s.managedServices = []core.EngineState{svc1}

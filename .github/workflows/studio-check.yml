@@ -4,12 +4,15 @@ on:
   push:
     branches: [main]
     paths:
+      - "MAINTENANCE.md"
+      - "AGENTS.md"
       - "README.md"
       - "README.zh-CN.md"
       - "DESIGN.md"
       - "CONTRIBUTING.md"
       - "CHANGELOG.md"
       - "LICENSE"
+      - "topology/**"
       - "go.mod"
       - "go.sum"
       - "assets_embed.go"
@@ -30,12 +33,15 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     paths:
+      - "MAINTENANCE.md"
+      - "AGENTS.md"
       - "README.md"
       - "README.zh-CN.md"
       - "DESIGN.md"
       - "CONTRIBUTING.md"
       - "CHANGELOG.md"
       - "LICENSE"
+      - "topology/**"
       - "go.mod"
       - "go.sum"
       - "assets_embed.go"
@@ -170,7 +176,7 @@ jobs:
           if grep -Eq '(\.go$|\.py$|^\.pluvy/|^mise\.toml$|^\.github/workflows/studio-check\.yml$)' <<<"$changed"; then
             run_pluvy=true
           fi
-          if grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|cmd/|internal/|benchmarks/|models/|schemas/|mise\.toml|\.pluvy/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
+          if grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|MAINTENANCE\.md$|AGENTS\.md$|DESIGN\.md$|CONTRIBUTING\.md$|README\.md$|README\.zh-CN\.md$|studio/README\.md$|tools/README\.md$|benchmarks/README\.md$|report/glossary\.md$|topology/|cmd/|internal/|benchmarks/|models/|schemas/|mise\.toml|\.pluvy/|\.github/workflows/)' <<<"$changed"; then
             run_core=true
           fi
           if grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|internal/|schemas/|studio/[^/]+\.go$|studio/(cmd|internal|resources)/|mise\.toml|\.pluvy/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
@@ -191,7 +197,7 @@ jobs:
           if grep -Eq '^(go\.mod|go\.sum|internal/(hostlock|runtime|store|evidence)/|studio/internal/(core|localnode|remotenode|transfer|mcp|remote)/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
             run_race=true
           fi
-          if grep -Eq '^(go\.mod|go\.sum|studio/internal/(pages|design)/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
+          if grep -Eq '^(go\.mod|go\.sum|studio/internal/(pages|design|dots)/|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
             run_pages_race=true
           fi
           if grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|studio/[^/]+\.go$|studio/cmd/|studio/internal/desktop/|internal/(platforms|supervisor|osenv)/|.*_(darwin|linux|windows)\.go$|\.github/workflows/studio-check\.yml)' <<<"$changed"; then
@@ -543,7 +549,7 @@ jobs:
           key: go-build-${{ runner.os }}-pages-race-${{ github.sha }}
           restore-keys: |
             go-build-${{ runner.os }}-pages-race-
-      - name: Studio pages race-detector tests
+      - name: Studio pages, design, and dots race-detector tests
         shell: bash
         env:
           CGO_ENABLED: "1"
@@ -551,6 +557,8 @@ jobs:
           mise exec -- python3 studio/scripts/run_go_test_parallel.py
           --dir studio
           --package ./internal/pages
+          --also-test ./internal/design/...
+          --also-test ./internal/dots
           --race
           --batch-size 3
           --timeout 10m
@@ -599,6 +607,8 @@ jobs:
         run: >-
           mise exec -- python scripts/run_go_test_parallel.py
           --package ./internal/pages
+          --also-test ./internal/design/...
+          --also-test ./internal/dots
       - name: Windows PowerShell install.ps1 and UI tooling tests
         if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' && needs.scope.outputs.windows_install == 'true' }}
         shell: pwsh

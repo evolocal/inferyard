@@ -14,7 +14,6 @@ const (
 	scenarioSeed int64 = 20261224
 )
 
-// MaterializedScenario describes the generated deterministic repository and Turn-1 prompt.
 type MaterializedScenario struct {
 	ScenarioID       string
 	ScenarioVersion  string
@@ -63,7 +62,6 @@ var repoDebugArchiveSpecs = []archiveModuleSpec{
 	},
 }
 
-// ValidateScenarioID checks whether scenarioID is supported (empty resolves to DefaultScenarioID).
 func ValidateScenarioID(scenarioID string) (string, error) {
 	id := strings.TrimSpace(scenarioID)
 	if id == "" {
@@ -75,8 +73,6 @@ func ValidateScenarioID(scenarioID string) (string, error) {
 	return id, nil
 }
 
-// MaterializeScenario creates a deterministic synthetic Git repository inside workspaceDir
-// and generates a calibrated Turn-1 engineering incident dossier prompt.
 func MaterializeScenario(
 	workspaceDir string,
 	scenarioID string,
@@ -105,8 +101,6 @@ func MaterializeScenario(
 		seedPromptBytes = ComputeSeedPromptBytes(tier.TargetStart, tier.ContextTier, driverBaseBytes, bpt)
 	}
 
-	// Formal runs create ~12K-token archive modules so inspecting them pushes context upward.
-	// Fast test-override runs (small seedPromptBytes) keep archive modules compact.
 	archiveTargetBytes := int(math.Round(12288.0 * bpt))
 	if seedPromptBytes < 32768 {
 		archiveTargetBytes = 2048

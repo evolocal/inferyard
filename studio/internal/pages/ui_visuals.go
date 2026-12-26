@@ -22,8 +22,6 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-// --- Brand SVGs & Icon Boxes ---
-
 //go:embed brand_icons/*.svg brand_icons/org_avatars/*.png brand_icons/org_avatars/manifest.json
 var brandIconsFS embed.FS
 
@@ -381,8 +379,6 @@ func chevronBox(expanded bool) {
 	}).Style(style.AlignSelf(style.Center))
 }
 func sidebarIconSlot(fn func()) { centeredSlot(18, 18, fn).Style(style.AlignSelf(style.Center)) }
-
-// --- Resource Chart & Sample Table ---
 
 type resourceSeries struct {
 	source core.ResourceSource

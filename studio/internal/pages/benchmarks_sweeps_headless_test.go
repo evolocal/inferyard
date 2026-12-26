@@ -451,7 +451,6 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 			requireTexts(t, tt, trf("agent_bench.select.spec_summary", "range", tc.wantRange))
 		}
 
-		// Quiet UX when only missing engine/model selection: start button disabled, no warning notice banner.
 		savedModel := s.model
 		s.model = ""
 		t3Notify(s, tt)
@@ -461,14 +460,14 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 		t3Notify(s, tt)
 
 		res := &agentbench.Result{
-			Kind:             inferyard.AgentInteractionResultKind,
-			ReadState:        agentbench.ReadStateReadable,
-			RunID:            "ab-done-1",
-			Sealed:           true,
-			Suite:            inferyard.AgentInteractionSuiteID,
-			Engine:           &agentbench.EngineInfo{Adapter: "llama-cpp", Release: "unknown"},
-			Agent:            &agentbench.AgentInfo{ID: "dima", Version: "0.4.2"},
-			Scenario:         &agentbench.ScenarioInfo{ID: inferyard.AgentInteractionDefaultScenario, ContextTier: 204800},
+			Kind:      inferyard.AgentInteractionResultKind,
+			ReadState: agentbench.ReadStateReadable,
+			RunID:     "ab-done-1",
+			Sealed:    true,
+			Suite:     inferyard.AgentInteractionSuiteID,
+			Engine:    &agentbench.EngineInfo{Adapter: "llama-cpp", Release: "unknown"},
+			Agent:     &agentbench.AgentInfo{ID: "dima", Version: "0.4.2"},
+			Scenario:  &agentbench.ScenarioInfo{ID: inferyard.AgentInteractionDefaultScenario, ContextTier: 204800},
 			Metrics: &agentbench.CommunityAgentMetrics{
 				AgentID:                "dima",
 				AgentVersion:           "0.4.2",
@@ -511,7 +510,6 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 			{TurnIndex: 3, Role: proxy.TurnRoleCompaction, PromptTokens: ptr(int64(98000)), CachedTokens: ptr(int64(80000)), TTFTMS: ptr(870.0), ClientDecodeTPS: ptr(46.0)},
 		}
 
-		// Loading a result whose Engine.Release is "unknown" must never overwrite a known engine label.
 		seedTask := &agentTask{
 			id: "ab-done-1", model: model.Name, engine: t3LlamaEng.Name, selectionEngine: "llama-cpp",
 			agentID: "dima", agentVersion: "0.4.2", context: inferyard.AgentInteractionTier200K, stage: agentDone,
@@ -531,12 +529,10 @@ func TestBenchmarksFlowExclusivityCompletionAndSpeedHeadless(t *testing.T) {
 		requireRole(t, ttRes, ui.RoleTable, tr("agent_bench.assertions.table_label"))
 		requireTexts(t, ttRes, tr("agent_bench.assertion.bug01_limits_fixed"), "go-test-pass")
 
-		// History table column order, metrics summary, and labeled View Results button.
 		s.agentBench.history = []*agentTask{s.agentBench.opened}
 		ttHist := t3Render(t, s.agentBenchHistoryView, 1120, 600)
 		requireTexts(t, ttHist, tr("agent_bench.history.col_metrics"), "3/3 · 44.8 tok/s", tr("agent_bench.action.view_result"))
 
-		// Recent task subtitle must not duplicate agent driver name and must normalize "unknown" engine.
 		recentTk := core.RunTask{
 			TaskId: "ab-recent-1", Kind: "agent_bench", State: "done", FinishedAt: ptr("2026-12-25T02:00:00Z"),
 			AgentBench: &core.AgentBenchTask{DisplayModel: model.Name, Engine: "llama-cpp", DisplayEngine: "unknown", AgentID: "dima", Context: inferyard.AgentInteractionTier200K, Stage: "done"},
@@ -587,7 +583,6 @@ func TestSweepsLauncherAxesAndSmokeHeadless(t *testing.T) {
 			requireTexts(t, tt, tr("sweep.axis.batch_size"), tr("sweep.axis.ubatch_size"), tr("sweep.axis.spec_draft_n_max"), tr("sweep.exclude.ubatch_exceeds_batch"), tr("sweep.smoke.label"))
 			requireNoTexts(t, tt, tr("sweep.smoke.min_pass_rate"))
 
-			// Reset to valid runnable plan before exercising chips, mode switch, and smoke gating.
 			l.values, l.planKey = map[core.RunParamField]map[string]bool{core.RunParamFlashAttn: {"on": true}}, ""
 			t3Notify(s, tt)
 			if loc == l10n.LanguageZhHans {

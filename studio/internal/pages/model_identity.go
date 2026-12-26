@@ -109,13 +109,9 @@ func buildBrandOrgAvatarMap(builtin map[string]brandOrgIconSpec) map[string]*laz
 }
 
 var (
-	// Strict publishing-organization icon lookup: exact normalized org/publisher aliases only,
-	// preventing community handles (e.g. LiquidYurii) from substring-matching official org logos.
 	brandOrgIconByAlias   = buildBrandOrgIconMap()
 	brandOrgAvatarByAlias = buildBrandOrgAvatarMap(brandOrgIconByAlias)
 
-	// Base-model icon rules: used exclusively for the small secondary "Based on <model>"
-	// indicator, never for the primary publishing-org logo slot.
 	brandBaseModelIconRules = []brandIconRule{
 		bRule("deepseek-color.svg", false, "deepseek|janus|dsv3|dsv4", ""),
 		bRule("nvidia-color.svg", false, "nemotron|nvidia", ""),
@@ -296,7 +292,6 @@ func orgMonogram(org string) string {
 		}
 	}
 	runes := []rune(clean)
-	// Prefer CamelCase initials (e.g. PrismML -> PM, AtomicChat -> AC, WaveCut -> WC).
 	if len(runes) >= 2 {
 		var first, second rune
 		for i, r := range runes {
@@ -437,7 +432,6 @@ func baseModelPublisherFor(baseModel, fallbackModelPub string) string {
 	if lower == "" {
 		return ""
 	}
-	// If baseModel already matches a known family, avoid binding an unrelated derivative publisher.
 	if _, _, ok := matchBrandRules(lower, brandBaseModelIconRules); ok {
 		return ""
 	}
@@ -566,7 +560,6 @@ func resolveModelIdentityByText(name, sourceURL string) modelDisplayIdentity {
 				return resolveCatalogEntryWithExplicitOrg(e, explicitOrg)
 			}
 		}
-		// Match by family title only when all catalog variants share a single org (or an explicit org is known).
 		var familyMatches []core.CatalogEntry
 		for _, e := range catalog {
 			if e.Kind == core.CatalogModel && e.ModelTitle != "" && strings.EqualFold(e.ModelTitle, trimmed) {

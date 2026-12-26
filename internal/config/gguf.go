@@ -393,7 +393,6 @@ func IsSecondarySplitGGUFMetadata(metadata map[string]any) bool {
 	return okC && sc > 1 && okN && sn > 0
 }
 
-// HasGGUFMagic reports whether path resolves to a readable regular file starting with a GGUF v2/v3 header.
 func HasGGUFMagic(path string) bool {
 	p := strings.TrimSpace(path)
 	if p == "" {
@@ -416,8 +415,6 @@ func HasGGUFMagic(path string) bool {
 	return ver == 2 || ver == 3
 }
 
-// IsGGUFPath reports whether raw either carries a .gguf suffix or points to a valid GGUF file on disk
-// (such as an Ollama content-addressed sha256-* blob).
 func IsGGUFPath(raw string) bool {
 	if pathSuffixLower(raw, false) == ".gguf" {
 		return true

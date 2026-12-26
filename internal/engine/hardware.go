@@ -12,7 +12,6 @@ var (
 	reAppleSiliconGen   = regexp.MustCompile(`(?i)\bapple\s+m(\d+)\b`)
 )
 
-// ParseDotVersion parses a leading numeric dot-separated version such as "26.4" or "26.4.1".
 func ParseDotVersion(raw string) ([]int, bool) {
 	m := reLeadingDotVersion.FindStringSubmatch(strings.TrimSpace(raw))
 	if len(m) < 2 {
@@ -30,8 +29,6 @@ func ParseDotVersion(raw string) ([]int, bool) {
 	return out, len(out) > 0
 }
 
-// CompareDotVersion compares two dot-separated versions numerically, padding trailing zeros.
-// Returns (-1/0/1, true) when both versions parse cleanly, or (0, false) otherwise.
 func CompareDotVersion(a, b string) (int, bool) {
 	va, okA := ParseDotVersion(a)
 	vb, okB := ParseDotVersion(b)
@@ -57,8 +54,6 @@ func CompareDotVersion(a, b string) (int, bool) {
 	return 0, true
 }
 
-// ParseAppleSiliconGen extracts the Apple Silicon M-series generation number from a CPU/GPU brand
-// string such as "Apple M3", "Apple M4 Max", or "Apple M5 Pro".
 func ParseAppleSiliconGen(brand string) (int, bool) {
 	m := reAppleSiliconGen.FindStringSubmatch(strings.TrimSpace(brand))
 	if len(m) < 2 {
@@ -71,9 +66,6 @@ func ParseAppleSiliconGen(brand string) (int, bool) {
 	return n, true
 }
 
-// DarwinHardwareIncompatReason checks Darwin-specific macOS version and Apple Silicon generation
-// requirements declared on HardwareSpec. Empty host fields are skipped unless strict is true.
-// Returns ("", "") when compatible, or (reasonCode, humanDetail) when incompatible.
 func (h HardwareSpec) DarwinHardwareIncompatReason(osVersion, cpuBrand string, strict bool) (string, string) {
 	if h.MinAppleSiliconGen > 0 {
 		brand := strings.TrimSpace(cpuBrand)

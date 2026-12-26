@@ -29,7 +29,6 @@ func TestValidateTuningConfigPair(t *testing.T) {
 	if got := ValidateTuningConfigPair(base, cand); len(got) != 0 {
 		t.Fatalf("valid pair blockers = %v", got)
 	}
-	// Symlink to same model passes.
 	dir := t.TempDir()
 	realPath, linkPath := filepath.Join(dir, "qwen.gguf"), filepath.Join(dir, "alias.gguf")
 	_ = os.WriteFile(realPath, []byte("gguf"), 0o644)
@@ -40,7 +39,6 @@ func TestValidateTuningConfigPair(t *testing.T) {
 	); len(got) != 0 {
 		t.Fatalf("symlink same model blockers = %v", got)
 	}
-	// Repo fallback without local_path + context_size change passes.
 	noPath := deepCopyMap(base)
 	noPath["model"].(map[string]any)["local_path"], noPath["model"].(map[string]any)["revision"], noPath["model"].(map[string]any)["packing"] = "", "rev-1", "Q4_K_M"
 	noPathCand := deepCopyMap(noPath)
@@ -48,7 +46,6 @@ func TestValidateTuningConfigPair(t *testing.T) {
 	if got := ValidateTuningConfigPair(noPath, noPathCand); len(got) != 0 {
 		t.Fatalf("repo fallback blockers = %v", got)
 	}
-	// Rejection cases.
 	nonLocal := deepCopyMap(base)
 	delete(nonLocal, "definition")
 	if got := ValidateTuningConfigPair(base, nonLocal); !slices.Equal(got, []string{"tuning_mode_requires_local_profile"}) {
@@ -124,7 +121,6 @@ func TestFreezeAndReadTuningComparisonPlan(t *testing.T) {
 			}
 		}
 	}
-	// Tamper checks and invalid schedule.
 	tamperDir := filepath.Join(t.TempDir(), "tamper")
 	plan, err := FreezeTuningComparisonPlan(TuningComparisonPlanOptions{LeftConfigs: []string{baseFix.candidatePath}, RightConfigs: []string{rightPath}, Destination: tamperDir})
 	if err != nil {

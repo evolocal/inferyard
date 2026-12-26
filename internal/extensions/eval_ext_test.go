@@ -23,7 +23,6 @@ const (
 	evalHelperModeEnvKey = "INFERYARD_EVAL_HELPER_MODE"
 )
 
-// TestEvalHelperProcess acts as a pure-Go NDJSON JSON-RPC 2.0 eval extension subprocess.
 func TestEvalHelperProcess(t *testing.T) {
 	if os.Getenv(evalHelperEnvKey) != "1" {
 		return

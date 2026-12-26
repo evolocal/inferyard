@@ -43,7 +43,6 @@ func init() {
 	registerCLITuneStrategy("mlx-lm", &mlxTuneStrategy{})
 }
 
-// MLXModelFacts captures local MLX directory model and host hardware facts for mlx-lm auto-tuning.
 type MLXModelFacts struct {
 	ModelPath         string `json:"model_path"`
 	ModelName         string `json:"model_name,omitempty"`
@@ -54,7 +53,6 @@ type MLXModelFacts struct {
 	TotalRAMBytes     int64  `json:"total_ram_bytes,omitempty"`
 }
 
-// InspectMLXModelFacts inspects an MLX model directory (summing weights via os.Stat) and config.json.
 func InspectMLXModelFacts(modelPath string) (MLXModelFacts, error) {
 	p := strings.TrimSpace(modelPath)
 	if p == "" {
@@ -83,7 +81,6 @@ func InspectMLXModelFacts(modelPath string) (MLXModelFacts, error) {
 	}, nil
 }
 
-// SanitizeMLXTuneOverlay strictly validates an mlx-lm overlay against the 5-flag formal mlx_server.py contract.
 func SanitizeMLXTuneOverlay(in AutoTuneOverlay) (AutoTuneOverlay, error) {
 	sanitized, err := SanitizeStrataTuneOverlay(in)
 	if err != nil {
@@ -196,11 +193,9 @@ func (*mlxTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTuneP
 		skipped = append(skipped, AutoTunePlanSkipped{Name: name, Reason: reason})
 	}
 
-	// 1. prefill_step_512 (--prefill-step-size 512, exact): always eligible.
 	addTry("prefill_step_512", "Use 512-token prefill steps for lower prefill scratch memory and smoother TTFT",
 		"--prefill-step-size", "512", map[string]any{"--prefill-step-size": "512"}, "exact")
 
-	// 2. prefill_step_2048 (--prefill-step-size 2048, exact)
 	if roomGoal {
 		addSkip("prefill_step_2048", "increases prefill scratch memory (goal is save RAM)")
 	} else {
@@ -208,7 +203,6 @@ func (*mlxTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTuneP
 			"--prefill-step-size", "2048", map[string]any{"--prefill-step-size": "2048"}, "exact")
 	}
 
-	// 3. prefill_step_4096 (--prefill-step-size 4096, exact)
 	if roomGoal {
 		addSkip("prefill_step_4096", "increases prefill scratch memory (goal is save RAM)")
 	} else {
@@ -216,7 +210,6 @@ func (*mlxTuneStrategy) Plan(ctx context.Context, req CLITuneRequest) (AutoTuneP
 			"--prefill-step-size", "4096", map[string]any{"--prefill-step-size": "4096"}, "exact")
 	}
 
-	// 4-7. Quantized KV cache arms (strictly gated by non-recurrent cache + AllowLossy).
 	addKVQuantArm := func(name, desc string, val string, args map[string]any) {
 		switch {
 		case facts.HasRecurrentState:
@@ -334,7 +327,6 @@ func (*mlxTuneStrategy) DefaultProbe(ctx context.Context, req CLITuneRequest, _ 
 		return CLITuneProbeResult{}, fmt.Errorf("materialize formal mlx_server.py: %w", err)
 	}
 
-	// Merge and validate candidate extra args strictly against the 5-flag formal MLX whitelist.
 	extraTokens := mergeCLIFlags(nil, req.BaseExtraArgs, armArgs, nil, nil)
 	if len(extraTokens) > 0 {
 		if err := evidence.ValidateFormalMLXExtraArgs(extraTokens); err != nil {

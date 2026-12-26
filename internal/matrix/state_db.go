@@ -298,8 +298,6 @@ func newMatrixState(startedAt string) *matrixState {
 	}
 }
 
-// readLegacyStateFile provides minimal read-only compatibility when an external caller seeds
-// only legacy state.json without matrix.db (writes always go exclusively to SQLite matrix.db).
 func readLegacyStateFile(path string) (*matrixState, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -351,7 +349,6 @@ func openOutput(ctx context.Context, plan map[string]any, outDir string, deps Ma
 		if err1 != nil || err2 != nil || !bytes.Equal(a, b) {
 			return nil, nil, nil, &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
 		}
-		// Idempotent re-entry on a completed (including --prune-raw) run preserves its summary without recreating matrix.db.
 		if preserved, ok := loadPreservedCompleteSummary(outDir, asString(plan["run_id"])); ok {
 			return nil, nil, preserved, nil
 		}

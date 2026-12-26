@@ -742,7 +742,8 @@ func RankSweepItemsBy(items []SweepItem, floor float64, metric string, include f
 	for _, list := range []*[]sweepRankEntry{&lossless, &lossy} {
 		for len(*list) > 0 {
 			i, _ := pickBestEntry(*list)
-			r.Qualified, *list = append(r.Qualified, (*list)[i].index), slices.Delete(*list, i, i+1)
+			picked := (*list)[i].index
+			r.Qualified, *list = append(r.Qualified, picked), slices.Delete(*list, i, i+1)
 		}
 	}
 	return r
@@ -1484,7 +1485,6 @@ func waitSweepMemoryReclaimPoll(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// sweepTargetIsLocal reports whether t runs against this Studio's workspace.
 func sweepTargetIsLocal(t sweepTarget) bool {
 	l, ok := t.(interface{ sweepTargetLocal() bool })
 	return ok && l.sweepTargetLocal()
@@ -1492,9 +1492,6 @@ func sweepTargetIsLocal(t sweepTarget) bool {
 
 func (t nodeSweepTarget) sweepTargetLocal() bool { return t.local() }
 
-// ensureSweepSmokeBundle lazily stages the embedded smoke bundle when a local
-// sweep enables smoke. WorkspaceBundles intentionally excludes smoke bundles,
-// and an existing user-managed file is preserved as-is.
 func (s *Service) ensureSweepSmokeBundle() *ApiError {
 	ws := workspaceRoot(s.userSettings())
 	if ws == nil || strings.TrimSpace(*ws) == "" {
@@ -1535,9 +1532,6 @@ func (s *Service) ensureSweepSmokeBundle() *ApiError {
 	return nil
 }
 
-// startSweepServiceWithMemoryWait retries sweep candidate starts while the host
-// reports insufficient_memory, giving the OS bounded time to reclaim memory
-// after a previous candidate was stopped. Non-sweep starts still fail fast.
 func (s *Service) startSweepServiceWithMemoryWait(ctx context.Context, t sweepTarget, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
 	deadline := sweepMemoryReclaimNow().Add(sweepMemoryReclaimTimeout)
 	for {

@@ -69,7 +69,6 @@ func TestBuildLaunchConfigFromStartupArgs(t *testing.T) {
 func TestStrataDefaultAndTunedLaunchConfigProjectionAndSanitization(t *testing.T) {
 	tmp := t.TempDir()
 
-	// 1. Strata default run (no inferyard_tuning)
 	defCfg := filepath.Join(tmp, "strata-default.json")
 	if err := os.WriteFile(defCfg, []byte(`{
 		"exe": "component:strata-q4-lite",
@@ -92,7 +91,6 @@ func TestStrataDefaultAndTunedLaunchConfigProjectionAndSanitization(t *testing.T
 		t.Fatalf("unexpected ctx/tuning: ctx=%v tuning=%+v", lcDef.ContextSize, lcDef.Tuning)
 	}
 
-	// 2. Strata auto-tuned run (placement + env + per_request + secret filtering + local path redaction)
 	tunedCfg := filepath.Join(tmp, "strata-tuned.json")
 	if err := os.WriteFile(tunedCfg, []byte(`{
 		"exe": "component:strata-q4-lite",
@@ -146,7 +144,6 @@ func TestStrataDefaultAndTunedLaunchConfigProjectionAndSanitization(t *testing.T
 		t.Fatalf("Tuning = %+v", lcTuned.Tuning)
 	}
 
-	// 3. Sealed ProjectRunDir integration with polystrata_config_path.
 	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(tmp, "empty-cache"))
 	runDir := filepath.Join(tmp, "run-strata-tuned")
 	writeTestSealedRun(t, runDir, testSealedRunOpts{
@@ -240,7 +237,6 @@ func TestLaunchDeepLinkRoundTripAndValidation(t *testing.T) {
 func TestSplashLaunchConfigRetainsWeightsModeAndDropsLocalPaths(t *testing.T) {
 	ctx := int64(16384)
 
-	// 1. BuildLaunchConfigFromStartupArgs retains --weights auto / original and drops local path flags.
 	cfgAuto := BuildLaunchConfigFromStartupArgs("splash", nil, []string{
 		"serve", "--model", "local/qwen", "--model-dir", "/Users/alice/models/qwen.gguf",
 		"--max-context", "16384",
@@ -258,7 +254,6 @@ func TestSplashLaunchConfigRetainsWeightsModeAndDropsLocalPaths(t *testing.T) {
 		t.Fatalf("StartupArgs(auto) = %v, want %v", cfgAuto.StartupArgs, wantAuto)
 	}
 
-	// 2. SanitizeLaunchConfig retains --weights original and strips --weights /local/path.safetensors.
 	sanOrig := SanitizeLaunchConfig(&LaunchConfig{
 		StartupArgs: []string{"--weights", "original", "--kv-format", "q8_0"},
 	})
@@ -286,7 +281,6 @@ func TestSplashAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 		"gain_pct":     18.4,
 	}
 
-	// 1. Direct BuildLaunchConfigFromRunEngineWithTuning + SanitizeLaunchConfig validation.
 	lc := BuildLaunchConfigFromRunEngineWithTuning("splash", nil, splashArgs, "", &ctx, splashTuning)
 	if lc == nil || lc.Tuning == nil {
 		t.Fatalf("expected non-nil Splash LaunchConfig with Tuning, got %+v", lc)
@@ -301,7 +295,6 @@ func TestSplashAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 		t.Fatalf("SanitizeLaunchConfig dropped Splash tuning: %+v", reSan)
 	}
 
-	// Invalid source or out-of-range gain_pct is sanitized cleanly.
 	lcBadSrc := BuildLaunchConfigFromRunEngineWithTuning("splash", nil, splashArgs, "", &ctx, map[string]any{"source": "bogus", "gain_pct": 12.0})
 	if lcBadSrc == nil || lcBadSrc.Tuning != nil {
 		t.Fatalf("expected invalid source tuning to be dropped, got %+v", lcBadSrc)
@@ -311,7 +304,6 @@ func TestSplashAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 		t.Fatalf("expected out-of-range gain_pct to be stripped while keeping valid source, got %+v", lcBadGain)
 	}
 
-	// 2. Sealed ProjectRunDir projection for a Splash run with engine.tuning.
 	tmp := t.TempDir()
 	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(tmp, "empty-cache"))
 	runDir := filepath.Join(tmp, "run-splash-tuned")
@@ -356,7 +348,6 @@ func TestSplashAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 		t.Fatalf("projected splash StartupArgs = %v", sub.LaunchConfig.StartupArgs)
 	}
 
-	// 3. Sealed ProjectStoreRun projection from WorkspaceDB with Splash engine.tuning.
 	ws := t.TempDir()
 	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
 	if err != nil {
@@ -400,7 +391,6 @@ func TestSplashAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 		t.Fatalf("unexpected store-projected splash launch_config: %+v", dbSub.LaunchConfig)
 	}
 
-	// 4. Deep link round-trip with splash_auto.
 	rawURL := BuildLaunchDeepLink(DeepLinkLaunchTarget{
 		ArtifactID: "qwen3-8b-q4-k-m", Engine: "splash", ContextSize: 16384,
 		ExtraArgs: []string{"--kv-format", "bf16", "--disable-ane"},
@@ -484,7 +474,6 @@ func TestMultiEngineAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 				"gain_pct":     tc.gainPct,
 			}
 
-			// 1. Direct BuildLaunchConfigFromRunEngineWithTuning + SanitizeLaunchConfig.
 			lc := BuildLaunchConfigFromRunEngineWithTuning(tc.engine, nil, tc.startupArgs, "", &ctx, tuningMap)
 			if lc == nil || lc.Tuning == nil {
 				t.Fatalf("expected non-nil LaunchConfig with Tuning, got %+v", lc)
@@ -509,7 +498,6 @@ func TestMultiEngineAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 				t.Fatalf("SanitizeLaunchConfig StartupArgs = %v, want %v", reSan.StartupArgs, tc.wantStartupArgs)
 			}
 
-			// 2. Sealed ProjectRunDir projection.
 			runDir := filepath.Join(tmp, "run-"+tc.name)
 			writeTestSealedRun(t, runDir, testSealedRunOpts{
 				artifactID:  tc.artifactID,
@@ -558,7 +546,6 @@ func TestMultiEngineAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 				t.Fatalf("projected Threads = %v, want %d", sub.LaunchConfig.Threads, *tc.wantThreads)
 			}
 
-			// 3. Deep link round-trip.
 			rawURL := BuildLaunchDeepLink(DeepLinkLaunchTarget{
 				ArtifactID:  tc.artifactID,
 				Engine:      tc.engine,

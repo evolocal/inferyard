@@ -19,7 +19,6 @@ const (
 	maxPreflightSettle       = 4 * time.Second
 )
 
-// Probes provides injectable host admission probes.
 type Probes struct {
 	HostDirty    func(ctx context.Context) bool
 	AvailableRAM func(ctx context.Context) int64
@@ -28,10 +27,8 @@ type Probes struct {
 	Sleep        func(ctx context.Context, d time.Duration) error
 }
 
-// DefaultProbes returns live OS probes for host admission checks.
 func DefaultProbes() Probes { return DefaultProbesWithStatePath("") }
 
-// DefaultProbesWithStatePath returns live OS probes using an optional host state path override.
 func DefaultProbesWithStatePath(statePath string) Probes {
 	return Probes{
 		HostDirty:    func(context.Context) bool { return defaultHostDirty(statePath) },
@@ -169,7 +166,6 @@ func normalizeProcessName(name string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".exe")
 }
 
-// CheckOnce returns the first failing admission reason, or "" when admissible.
 func CheckOnce(ctx context.Context, policy PreflightPolicy, probes Probes) string {
 	probes = probes.withDefaults()
 	if probes.HostDirty(ctx) {
@@ -198,8 +194,6 @@ func CheckOnce(ctx context.Context, policy PreflightPolicy, probes Probes) strin
 	return ""
 }
 
-// Admit retries transient admission failures with exponential backoff while failing fast on
-// host_lock_dirty and vram_unobservable.
 func Admit(ctx context.Context, policy PreflightPolicy, probes Probes, attempts int, settle time.Duration) (string, error) {
 	probes = probes.withDefaults()
 	if attempts <= 0 {

@@ -79,7 +79,6 @@ func TestValidateBundleStrictJSONErrors(t *testing.T) {
 	assertContractFail(t, "overflow_float", []byte(`{"a":1e309}`), "document", "non-finite")
 	assertContractFail(t, "trailing_tokens", []byte(`{}{} `), "document", "trailing")
 	assertContractFail(t, "root_array", []byte(`[1,2,3]`), "bundle", "")
-	// Float 3.0 is NOT integer 3 in strict Python validation.
 	raw := strings.Replace(string(mustMarshal(t, baseQualityBundle(validInstructionCase("c1")))), `"schema_version":3`, `"schema_version":3.0`, 1)
 	assertContractFail(t, "float_schema_version", []byte(raw), "bundle.schema_version", "")
 }
@@ -103,7 +102,6 @@ func TestValidateBundleProtocolAndDuplicateCaseID(t *testing.T) {
 }
 
 func TestValidateInstructionInvariants(t *testing.T) {
-	// Empty rules rejected
 	empty := validInstructionCase("inst-empty")
 	empty["rules"] = map[string]any{
 		"literal_contains":    []any{},
@@ -112,7 +110,6 @@ func TestValidateInstructionInvariants(t *testing.T) {
 	}
 	assertContractFail(t, "empty_rules", mustMarshal(t, baseQualityBundle(empty)), "rules", "at least one rule required")
 
-	// nonempty_line_count == 0 counts as a rule (matching Python 0 not in (None, [], ()))
 	zeroLine := validInstructionCase("inst-zero")
 	zeroLine["rules"] = map[string]any{
 		"literal_contains":    []any{},
@@ -123,13 +120,11 @@ func TestValidateInstructionInvariants(t *testing.T) {
 		t.Fatalf("nonempty_line_count=0 should be valid, got: %v", err)
 	}
 
-	// min_chars > max_chars rejected
 	badChars := validInstructionCase("inst-chars")
 	badChars["rules"].(map[string]any)["min_chars"] = 20
 	badChars["rules"].(map[string]any)["max_chars"] = 10
 	assertContractFail(t, "min_gt_max", mustMarshal(t, baseQualityBundle(badChars)), "rules", "min_chars must not exceed max_chars")
 
-	// Invalid regex in regex_matches and regex_forbidden
 	badRe := validInstructionCase("inst-re")
 	badRe["rules"].(map[string]any)["regex_matches"] = []any{"[unclosed"}
 	assertContractFail(t, "bad_regex_matches", mustMarshal(t, baseQualityBundle(badRe)), "regex_matches", "invalid regex pattern")
@@ -138,7 +133,6 @@ func TestValidateInstructionInvariants(t *testing.T) {
 	badReForb["rules"].(map[string]any)["regex_forbidden"] = []any{"(unclosed"}
 	assertContractFail(t, "bad_regex_forbidden", mustMarshal(t, baseQualityBundle(badReForb)), "regex_forbidden", "invalid regex pattern")
 
-	// line_prefixes / line_suffixes length mismatch with nonempty_line_count
 	badPref := validInstructionCase("inst-pref")
 	badPref["rules"].(map[string]any)["nonempty_line_count"] = 2
 	badPref["rules"].(map[string]any)["line_prefixes"] = []any{"A:"}
@@ -149,7 +143,6 @@ func TestValidateInstructionInvariants(t *testing.T) {
 	badSuff["rules"].(map[string]any)["line_suffixes"] = []any{".", "!", "?"}
 	assertContractFail(t, "line_suffixes_mismatch", mustMarshal(t, baseQualityBundle(badSuff)), "line_suffixes", "line rule count differs")
 
-	// Empty line_prefixes with nonempty_line_count set is allowed (matches Python `if line_count is not None and items`)
 	okEmptyPref := validInstructionCase("inst-empty-pref")
 	okEmptyPref["rules"].(map[string]any)["nonempty_line_count"] = 2
 	okEmptyPref["rules"].(map[string]any)["line_prefixes"] = []any{}
@@ -173,7 +166,6 @@ func TestValidateExtractionTypeStrictness(t *testing.T) {
 			},
 		})
 	}
-	// Valid combinations
 	for _, tc := range []struct {
 		typ string
 		val any
@@ -189,7 +181,6 @@ func TestValidateExtractionTypeStrictness(t *testing.T) {
 			t.Fatalf("extraction (%s, %#v) should be valid: %v", tc.typ, tc.val, err)
 		}
 	}
-	// Invalid strict type mismatches (bool != int, float 1.0 != int, bool != number, string != int)
 	assertContractFail(t, "bool_as_int", mustMarshal(t, makeExt("integer", true)), "rules.fields.x", "does not match declared type")
 	assertContractFail(t, "bool_as_number", mustMarshal(t, makeExt("number", false)), "rules.fields.x", "does not match declared type")
 	assertContractFail(t, "float_as_int", mustMarshal(t, makeExt("integer", 1.0)), "rules.fields.x", "does not match declared type")
@@ -259,12 +250,10 @@ func TestValidateStructuredInvariants(t *testing.T) {
 	}
 	validExp := map[string]any{"a": map[string]any{"b": 1}, "ab": "ok"}
 
-	// Non-overlapping prefix-sharing sibling names (/a and /ab) must be valid.
 	if _, err := ValidateBundleBytes(mustMarshal(t, makeStruct(validSch, validExp, []any{"/a", "/ab"}))); err != nil {
 		t.Fatalf("/a and /ab should not overlap: %v", err)
 	}
 
-	// Forbidden $ref / $dynamicRef / $recursiveRef
 	for _, refKey := range []string{"$ref", "$dynamicRef", "$recursiveRef"} {
 		badRefSch := map[string]any{
 			"type":       "object",
@@ -273,14 +262,11 @@ func TestValidateStructuredInvariants(t *testing.T) {
 		assertContractFail(t, "forbidden_"+refKey, mustMarshal(t, makeStruct(badRefSch, validExp, []any{"/a"})), "json_schema", "references are not supported")
 	}
 
-	// Invalid Draft 2020-12 schema
 	assertContractFail(t, "invalid_schema", mustMarshal(t, makeStruct(map[string]any{"type": "bogus"}, validExp, []any{"/a"})), "json_schema", "invalid JSON Schema")
 	assertContractFail(t, "invalid_minimum_schema", mustMarshal(t, makeStruct(map[string]any{"minimum": "nope"}, validExp, []any{"/a"})), "json_schema", "invalid JSON Schema")
 
-	// Expected violates schema
 	assertContractFail(t, "expected_violates_schema", mustMarshal(t, makeStruct(validSch, map[string]any{"a": map[string]any{"b": "not-int"}, "ab": "ok"}, []any{"/a"})), "expected", "reference violates schema")
 
-	// Duplicate, invalid pointer, absent path, overlapping paths
 	assertContractFail(t, "dup_fields", mustMarshal(t, makeStruct(validSch, validExp, []any{"/ab", "/ab"})), "fields", "duplicate scored path")
 	assertContractFail(t, "bad_pointer_no_slash", mustMarshal(t, makeStruct(validSch, validExp, []any{"ab"})), "fields", "invalid JSON pointer")
 	assertContractFail(t, "bad_pointer_escape", mustMarshal(t, makeStruct(validSch, validExp, []any{"/a~2b"})), "fields", "invalid JSON pointer")
@@ -288,7 +274,6 @@ func TestValidateStructuredInvariants(t *testing.T) {
 	assertContractFail(t, "overlap_nested", mustMarshal(t, makeStruct(validSch, validExp, []any{"/a", "/a/b"})), "fields", "overlapping scored paths")
 	assertContractFail(t, "overlap_root", mustMarshal(t, makeStruct(validSch, validExp, []any{"", "/ab"})), "fields", "overlapping scored paths")
 
-	// Nesting depth > 64 rejected, depth == 64 allowed
 	deep64 := buildNestedArray(64)
 	deep65 := buildNestedArray(65)
 	anySch := map[string]any{"type": "array"}
@@ -307,12 +292,10 @@ func buildNestedArray(depth int) any {
 }
 
 func TestValidateBundleSchemaErrorSanitization(t *testing.T) {
-	// Missing required field maps cleanly to bundle.bundle_id
 	missingID := baseQualityBundle(validInstructionCase("c1"))
 	delete(missingID, "bundle_id")
 	assertContractFail(t, "missing_bundle_id", mustMarshal(t, missingID), "bundle.bundle_id", "required field missing")
 
-	// Rejected sensitive value must never appear in ContractError.Error()
 	const secret = "secret_token_do_not_leak!"
 	badLang := baseQualityBundle(validInstructionCase("c1"))
 	badLang["language"] = secret
@@ -325,13 +308,11 @@ func TestValidateBundleSchemaErrorSanitization(t *testing.T) {
 		t.Fatalf("ContractError leaked rejected value: %s", ce.Error())
 	}
 
-	// Duplicate JSON key with secret key name must not leak key name
 	_, err = ValidateBundleBytes([]byte(`{"` + secret + `":1,"` + secret + `":2}`))
 	if !errors.As(err, &ce) || strings.Contains(ce.Error(), secret) {
 		t.Fatalf("duplicate key leaked secret or wrong error: %v", err)
 	}
 
-	// Unknown field with invalid identifier name maps to <unknown-field>
 	extraField := baseQualityBundle(validInstructionCase("c1"))
 	extraField["bad-key-secret!"] = "x"
 	_, err = ValidateBundleBytes(mustMarshal(t, extraField))

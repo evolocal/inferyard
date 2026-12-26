@@ -27,24 +27,13 @@ const (
 	MagpieProviderIconURL   = "https://raw.githubusercontent.com/evolocal/inferyard/3576eaefc7f728c259cf9262e10a6177f546da52/assets/logo-icon.svg"
 	magpieProbeTimeout      = 600 * time.Millisecond
 	magpieBundleID          = "com.yetone.magpie"
-	// The gateway ignores keys. A placeholder keeps Magpie's import from asking for one.
-	magpiePlaceholderKey = "not-needed"
-	// Magpie offers nothing for this long after every picked model left the list.
-	magpiePickWait = time.Hour
+	magpiePlaceholderKey    = "not-needed"
+	magpiePickWait          = time.Hour
 )
 
 type (
-	// MagpieStatus describes how the local Magpie app reaches InferYard. A provider
-	// is either imported from the gateway link or supplied by the community plugin
-	// (ViaPlugin), which finds running services itself and uses the gateway only for
-	// "current", which plugin versions before 0.1.2 do not offer.
-	// ShownModels are the plugin's models Magpie offers. Magpie lists them again
-	// about hourly, so they can lag behind the services running here.
 	MagpieStatus struct {
-		// Installed means the app was found or answers. Settings left behind by an
-		// uninstalled Magpie do not count.
-		Installed bool `json:"installed"`
-		// LaunchCommand opens Magpie's window; empty when the app was not found.
+		Installed              bool     `json:"installed"`
 		LaunchCommand          []string `json:"-"`
 		Running                bool     `json:"running"`
 		Version                string   `json:"version,omitempty"`
@@ -63,8 +52,6 @@ type (
 		GatewayError           string   `json:"gateway_error,omitempty"`
 		ImportDeepLink         string   `json:"import_deep_link"`
 	}
-	// MagpieModels compares the running services with what Magpie shows, by the
-	// ids to look for in Magpie.
 	MagpieModels struct {
 		Usable, Missing, Stopped []string
 	}
@@ -80,8 +67,7 @@ type (
 		helloURL                           func(port int) string
 	}
 	magpieProvider struct {
-		ID, Chat string
-		// Hidden marks a plugin's provider the user removed; its sign-in stays.
+		ID, Chat                     string
 		Off, Hidden, NoModels        bool
 		Models, PickedFrom, Delisted []string
 		DelistedAt                   time.Time
@@ -153,7 +139,6 @@ func magpieDirs(deps magpieProbeDeps) (home, config string) {
 	return home, filepath.Join(home, ".config", "magpie")
 }
 
-// readConfig fills the port and provider state from Magpie's own files.
 func (st *MagpieStatus) readConfig(dir string, readFile func(string) ([]byte, error)) {
 	read := func(name string) []byte { raw, _ := readFile(filepath.Join(dir, name)); return raw }
 	var cfg struct{ Port int }
@@ -179,8 +164,6 @@ func (st *MagpieStatus) readConfig(dir string, readFile func(string) ([]byte, er
 	}
 }
 
-// readPlugin recognizes the InferYard plugin. Its provider entry has no chat URL,
-// so it must not be mistaken for an outdated gateway import.
 func (st *MagpieStatus) readPlugin(read func(string) []byte, provider magpieProvider) {
 	var served magpiePluginProvider
 	for _, p := range decodeMagpieList[magpiePluginProvider](read("plugin-providers.json"), "providers") {
@@ -200,8 +183,6 @@ func (st *MagpieStatus) readPlugin(read func(string) []byte, provider magpieProv
 	}
 }
 
-// magpieShownModels follows Magpie's own rule: without picks every listed model is
-// shown; with picks, those plus models listed since, unless a listed one was left out.
 func magpieShownModels(provider magpieProvider, served magpiePluginProvider) []string {
 	waiting := len(provider.Models) == 0 && len(provider.Delisted) > 0 && time.Since(provider.DelistedAt) < magpiePickWait
 	if provider.NoModels || waiting {
@@ -220,7 +201,6 @@ func magpieShownModels(provider magpieProvider, served magpiePluginProvider) []s
 	return append(shown, added...)
 }
 
-// PluginModels matches running services with the models Magpie shows.
 func (st MagpieStatus) PluginModels(routes []GatewayRoute) MagpieModels {
 	var out MagpieModels
 	for _, r := range routes {
@@ -239,15 +219,11 @@ func (st MagpieStatus) PluginModels(routes []GatewayRoute) MagpieModels {
 	return out
 }
 
-// magpieServes reports whether the plugin's id names the route's model. The plugin
-// adds "@<engine>" when names collide.
 func magpieServes(id string, r GatewayRoute) bool {
 	want := magpieModelID(r)
 	return id == want || strings.HasPrefix(id, want+"@")
 }
 
-// magpieModelID is the plugin's id for a route: remote models start with their node's
-// name, so the same model on two machines stays apart.
 func magpieModelID(r GatewayRoute) string {
 	if r.Scope != "remote" {
 		return r.UpstreamModel
@@ -258,8 +234,6 @@ func magpieModelID(r GatewayRoute) string {
 	return cmp.Or(slug(r.NodeName), slug(r.NodeID), "node") + "/" + r.UpstreamModel
 }
 
-// magpiePluginName is a plugin spec without its scope and version:
-// "@magpie-community/inferyard@latest" is "inferyard".
 func magpiePluginName(spec string) string {
 	spec = strings.TrimSpace(spec)
 	if at := strings.LastIndex(spec, "@"); at > 0 {
@@ -268,8 +242,6 @@ func magpiePluginName(spec string) string {
 	return path.Base(strings.TrimPrefix(spec, "npm:"))
 }
 
-// decodeMagpieList reads a Magpie file holding either a bare list or an object
-// with the list under key.
 func decodeMagpieList[T any](raw []byte, key string) []T {
 	var list []T
 	if json.Unmarshal(raw, &list) == nil {
@@ -302,8 +274,6 @@ func probeMagpieHello(ctx context.Context, deps magpieProbeDeps, port int) (stri
 	return strings.TrimSpace(hello.Version), true
 }
 
-// magpieLaunchCommand finds the installed app. A running macOS app outside the usual
-// folders can still be opened by its bundle ID.
 func magpieLaunchCommand(deps magpieProbeDeps, home string, running bool) []string {
 	exists := func(p string) bool {
 		if deps.stat == nil {
@@ -343,7 +313,6 @@ func magpieLaunchCommand(deps magpieProbeDeps, home string, running bool) []stri
 	return nil
 }
 
-// LaunchMagpie opens Magpie's window, starting the app when needed.
 func LaunchMagpie(command []string) error {
 	if len(command) == 0 {
 		return errors.New("magpie app not found")

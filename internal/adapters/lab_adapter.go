@@ -17,12 +17,10 @@ import (
 	"inferyard/internal/redaction"
 )
 
-// NativeObservationPaths lists endpoints probed during bounded native capability discovery.
 var NativeObservationPaths = []string{
 	"/lab/v1/identity", "/lab/v1/lifecycle", "/health", "/v1/models", "/slots", "/metrics", "/props",
 }
 
-// LabConditionKeys lists frozen condition keys verified by /lab/v1/requests/{id}/parameters.
 var LabConditionKeys = []string{"context_size", "threads", "threads_batch", "slots", "cache_policy"}
 
 var labGenerationKeys = []string{
@@ -34,8 +32,6 @@ var labCancelErrorCodes = []string{
 	"instance_mismatch", "duplicate_request_id", "request_not_found", "request_expired", "request_registry_full",
 }
 
-// LabAdapter implements the formal serial text adapter with discovered lab_observation.v1
-// or native observation capabilities (shared by ninfer, kvmem, and embedded in LocalEngineAdapter).
 type LabAdapter struct {
 	engineID           string
 	client             *LoopbackClient
@@ -57,7 +53,6 @@ type LabAdapter struct {
 	clock              ClockFunc
 }
 
-// NewLabAdapter creates a LabAdapter for engineID pinned to a validated loopback origin.
 func NewLabAdapter(engineID, origin string, opts Options) (*LabAdapter, error) {
 	client, err := NewLoopbackClient(origin, LoopbackClientOptions{
 		Secret: opts.Secret, Transport: opts.Transport, LookupHost: opts.LookupHost,
@@ -89,7 +84,6 @@ func (a *LabAdapter) SeedVerifiedBinding(_, _ map[string]any)                {}
 func (a *LabAdapter) VerifyService(_ context.Context, _ time.Duration) error { return nil }
 func (a *LabAdapter) Close() error                                           { return a.client.Close() }
 
-// LabRequestBody constructs the frozen lab chat-completion request body.
 func LabRequestBody(cfg map[string]any, prompt string, stream bool) map[string]any {
 	model, _ := asMap(cfg["model"])
 	gen, _ := asMap(cfg["generation"])
@@ -420,7 +414,6 @@ func (a *LabAdapter) TokenBudget(ctx context.Context, cfg map[string]any, prompt
 	return a.tokenBudget(ctx, cfg, prompt, true)
 }
 
-// TokenBudgets brackets parallel lab token-budget queries with a single pre/post /lab/v1/identity check.
 func (a *LabAdapter) TokenBudgets(ctx context.Context, cfg map[string]any, prompts []string) ([]map[string]any, error) {
 	if len(prompts) == 0 {
 		return nil, nil
@@ -485,11 +478,8 @@ func (a *LabAdapter) tokenBudget(ctx context.Context, cfg map[string]any, prompt
 	}
 	gen, _ := asMap(cfg["generation"])
 	cond, _ := asMap(cfg["conditions"])
-	inTok, _ := asStrictInt64(val["input_tokens"])
-	outBudget, _ := asStrictInt64(gen["max_tokens"])
-	ctxSize, _ := asStrictInt64(cond["context_size"])
-	if inTok+outBudget > ctxSize {
-		return nil, &evidence.PreflightError{Code: "context_budget_exceeded"}
+	if err := verifyContextTokenBudget(val["input_tokens"], gen["max_tokens"], cond["context_size"]); err != nil {
+		return nil, err
 	}
 	return map[string]any{
 		"input_tokens": normalizeScalar(val["input_tokens"]), "output_budget": normalizeScalar(gen["max_tokens"]),
@@ -551,7 +541,6 @@ func ValidateLabParameters(val, cfg map[string]any) error {
 	return nil
 }
 
-// InspectEndpoint performs a bounded read-only GET on path until deadline.
 func (a *LabAdapter) InspectEndpoint(ctx context.Context, path string, deadline time.Time) map[string]any {
 	out := map[string]any{"available": nil, "missing_reason": nil, "status_code": nil, "body": nil}
 	reqCtx, cancel := context.WithDeadline(ctx, deadline)
@@ -590,7 +579,6 @@ func (a *LabAdapter) InspectEndpoint(ctx context.Context, path string, deadline 
 	return out
 }
 
-// Discover probes lab and native endpoints to determine observation_mode ("lab" or "native").
 func (a *LabAdapter) Discover(ctx context.Context, cfg map[string]any) (map[string]any, error) {
 	matrix := make(map[string]any, len(NativeObservationPaths))
 	var rawIdentity *string

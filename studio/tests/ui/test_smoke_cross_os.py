@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import signal
 import subprocess
 import tempfile
@@ -27,6 +28,8 @@ class _AtspiNode:
     role_name: str | None = "panel"
     pid: int = 0
     children: list[_AtspiNode] = field(default_factory=list)
+    on_action: Callable[[], None] | None = None
+    on_select_child: Callable[[int], bool] | None = None
 
     def get_name(self) -> str | None: return self.name
     def get_description(self) -> str | None: return self.description
@@ -34,6 +37,108 @@ class _AtspiNode:
     def get_child_at_index(self, i: int) -> _AtspiNode | None: return self.children[i] if 0 <= i < len(self.children) else None
     def get_process_id(self) -> int: return self.pid
     def get_role_name(self) -> str | None: return self.role_name
+    def get_n_actions(self) -> int: return 1 if self.on_action is not None else 0
+
+    def do_action(self, index: int) -> bool:
+        if index != 0 or self.on_action is None:
+            return False
+        self.on_action()
+        return True
+
+    def select_child(self, child_index: int) -> bool:
+        if self.on_select_child is None:
+            return False
+        return self.on_select_child(child_index)
+
+
+class _InteractiveStudioDesktop:
+    """Mock AT-SPI desktop tree simulating Studio multi-page and 5-tab Settings navigation."""
+
+    def __init__(
+        self, pid: int, locale: str = "zh-Hans", *,
+        inject_leaks: Mapping[str, Sequence[str]] | None = None,
+        drop_markers: Mapping[str, Sequence[str]] | None = None,
+        use_selection_for_tabs: bool = False,
+    ) -> None:
+        self.pid = pid
+        self.plan = smoke_common.smoke_navigation_plan(locale)
+        self.current_page = self.plan.landing_page_id
+        self.inject_leaks = dict(inject_leaks or {})
+        self.drop_markers = {k: set(v) for k, v in (drop_markers or {}).items()}
+        self.use_selection_for_tabs = use_selection_for_tabs
+        self.invoked_pages: list[str] = []
+        self._page_markers: dict[str, tuple[str, ...]] = {
+            self.plan.landing_page_id: self.plan.required_landing_controls,
+            **{step.page_id: step.expected_markers for step in self.plan.steps},
+        }
+        self._settings_tabs = [step for step in self.plan.steps if step.is_tab]
+
+    def _activate(self, page_id: str) -> None:
+        self.invoked_pages.append(page_id)
+        self.current_page = page_id
+
+    def _filtered(self, page_id: str, items: Sequence[str]) -> list[str]:
+        dropped = self.drop_markers.get(page_id, set())
+        out = [item for item in items if item not in dropped]
+        out.extend(self.inject_leaks.get(page_id, ()))
+        return out
+
+    def _build_window(self) -> _AtspiNode:
+        nav_nodes: list[_AtspiNode] = []
+        step_by_trigger = {step.trigger_label: step.page_id for step in self.plan.steps if not step.is_tab}
+        for label in self.plan.required_landing_controls:
+            target = step_by_trigger.get(label, self.plan.landing_page_id)
+            shown = f"{label} · 2" if target == "models" else label
+            nav_nodes.append(_AtspiNode(
+                name=shown, role_name="push button",
+                on_action=lambda p=target: self._activate(p),
+            ))
+        footer_status = "Engine · Stopped" if self.plan.locale == "en" else "引擎 · 已停止"
+        nav_nodes.append(_AtspiNode(name=footer_status, role_name="push button"))
+
+        body_children: list[_AtspiNode] = []
+        if self.current_page == "settings" or self.current_page.startswith("settings:"):
+            tab_nodes: list[_AtspiNode] = []
+            for tab_step in self._settings_tabs:
+                tab_nodes.append(_AtspiNode(
+                    name=tab_step.trigger_label,
+                    role_name="page tab",
+                    on_action=None if self.use_selection_for_tabs else (lambda p=tab_step.page_id: self._activate(p)),
+                ))
+            def select_tab(idx: int) -> bool:
+                if 0 <= idx < len(self._settings_tabs):
+                    self._activate(self._settings_tabs[idx].page_id)
+                    return True
+                return False
+            body_children.append(_AtspiNode(
+                name="Settings Tabs", role_name="page tab list", children=tab_nodes,
+                on_select_child=select_tab if self.use_selection_for_tabs else None,
+            ))
+            active_tab = "settings:general" if self.current_page == "settings" else self.current_page
+            for marker in self._filtered(active_tab, self._page_markers.get(active_tab, ())):
+                body_children.append(_AtspiNode(name=marker, role_name="label"))
+        else:
+            for marker in self._filtered(self.current_page, self._page_markers.get(self.current_page, ())):
+                shown = f"{marker} (1)" if marker in ("客户端", "Apps") else marker
+                body_children.append(_AtspiNode(name=shown, role_name="label"))
+
+        return _AtspiNode(
+            "InferYard Studio", "Main", "frame",
+            children=[
+                _AtspiNode("Sidebar", "", "panel", children=nav_nodes),
+                _AtspiNode("Content", "", "panel", children=body_children),
+            ],
+        )
+
+    def _app_node(self) -> _AtspiNode:
+        return _AtspiNode("inferyard-studio", "", "application", pid=self.pid, children=[self._build_window()])
+
+    def get_name(self) -> str | None: return "desktop"
+    def get_description(self) -> str | None: return ""
+    def get_child_count(self) -> int: return 1
+    def get_child_at_index(self, i: int) -> _AtspiNode | None: return self._app_node() if i == 0 else None
+    def get_process_id(self) -> int: return 0
+    def get_role_name(self) -> str | None: return "desktop frame"
 
 
 class _FakePopen:
@@ -49,8 +154,100 @@ class _FakePopen:
     def wait(self, timeout: float | None = None) -> int: del timeout; self.returncode = 0 if self.returncode is None else self.returncode; return self.returncode
 
 
+def _extract_swift_string_array(swift_text: str, identifier: str) -> list[str]:
+    match = re.search(rf"static\s+let\s+{re.escape(identifier)}\s*:\s*(?:\[String\]|Set<String>)\s*=\s*\[(.*?)\]", swift_text, re.DOTALL)
+    if match is None:
+        raise AssertionError(f"Could not locate Swift constant {identifier!r}")
+    return re.findall(r'"([^"]+)"', match.group(1))
+
+
+def _build_windows_full_payload(
+    locale: str = "zh-Hans", *,
+    drop_pages: Sequence[str] = (),
+    inject_leaks: Mapping[str, Sequence[str]] | None = None,
+    drop_markers: Mapping[str, Sequence[str]] | None = None,
+) -> smoke_windows_uia.UiaProbePayloadDict:
+    plan = smoke_common.smoke_navigation_plan(locale)
+    leaks = dict(inject_leaks or {})
+    dropped = {k: set(v) for k, v in (drop_markers or {}).items()}
+    skip = set(drop_pages)
+    landing_texts = ["InferYard Studio", *plan.required_landing_controls]
+    pages: list[smoke_windows_uia.UiaPagePayloadDict] = []
+    if plan.landing_page_id not in skip:
+        texts = [t for t in landing_texts if t not in dropped.get(plan.landing_page_id, set())]
+        texts.extend(leaks.get(plan.landing_page_id, ()))
+        pages.append({"page": plan.landing_page_id, "control_count": len(texts) + 4, "unique_texts": texts, "invoked": True, "error": ""})
+    for step in plan.steps:
+        if step.page_id in skip:
+            continue
+        texts = [
+            f"{m} (1)" if m in ("客户端", "Apps") else m
+            for m in step.expected_markers
+            if m not in dropped.get(step.page_id, set())
+        ]
+        texts.extend(leaks.get(step.page_id, ()))
+        pages.append({"page": step.page_id, "control_count": len(texts) + 4, "unique_texts": texts, "invoked": True, "error": ""})
+    return {
+        "found": True,
+        "window_title": "InferYard Studio",
+        "nodes": landing_texts,
+        "control_count": len(landing_texts) + 4,
+        "pages": pages,
+        "closed": True,
+        "error": "",
+    }
+
+
 class TestSmokeCrossOS(unittest.TestCase):
+    def test_i18n_prefix_parity_swift_python_and_locales(self) -> None:
+        locale_prefixes = {
+            key.split(".", 1)[0]
+            for path in (smoke_common.STUDIO_DIR / "internal" / "l10n" / "locales").glob("*/*.json")
+            for key in json.loads(path.read_text(encoding="utf-8"))
+        }
+        self.assertEqual(smoke_common.I18N_KEY_PREFIXES, frozenset(locale_prefixes))
+
+        swift_source = (smoke_common.UI_DIR / "StudioUITestCase.swift").read_text(encoding="utf-8")
+        swift_prefixes = _extract_swift_string_array(swift_source, "i18nKeyPrefixes")
+        self.assertEqual(len(swift_prefixes), len(set(swift_prefixes)), "Swift i18nKeyPrefixes must not contain duplicates")
+        self.assertEqual(frozenset(swift_prefixes), smoke_common.I18N_KEY_PREFIXES)
+        self.assertEqual(frozenset(swift_prefixes), frozenset(locale_prefixes))
+
+        swift_suffixes = _extract_swift_string_array(swift_source, "nonKeyTwoSegmentSuffixes")
+        self.assertEqual(frozenset(swift_suffixes), smoke_common.NON_KEY_TWO_SEGMENT_SUFFIXES)
+
+        for locale in ("zh-Hans", "en"):
+            locale_values: set[str] = set()
+            for path in (smoke_common.STUDIO_DIR / "internal" / "l10n" / "locales").glob(f"*/{locale}.json"):
+                locale_values.update(json.loads(path.read_text(encoding="utf-8")).values())
+            plan = smoke_common.smoke_navigation_plan(locale)
+            for label in plan.required_landing_controls:
+                self.assertIn(label, locale_values, f"Landing control {label!r} missing from {locale} locales")
+            for step in plan.steps:
+                self.assertIn(step.trigger_label, locale_values, f"Step trigger {step.trigger_label!r} missing from {locale} locales")
+                for marker in step.expected_markers:
+                    self.assertIn(marker, locale_values, f"Step marker {marker!r} missing from {locale} locales")
+
     def test_smoke_common_binary_env_i18n_and_host_snapshot(self) -> None:
+        self.assertEqual(smoke_common.MAX_ACCESSIBILITY_NODES, 2048)
+        self.assertEqual(smoke_windows_uia.MAX_UIA_NODES, 2048)
+        self.assertEqual(smoke_linux_atspi.MAX_ATSPI_NODES, 2048)
+
+        self.assertTrue(smoke_common.control_label_matches("模型 · 2", "模型"))
+        self.assertTrue(smoke_common.control_label_matches("引擎 · 3 · 1 个引擎可更新", "引擎"))
+        self.assertFalse(smoke_common.control_label_matches("引擎 · 已停止", "引擎"))
+        self.assertTrue(smoke_common.control_label_matches("客户端 (1)", "客户端"))
+        self.assertTrue(smoke_common.control_label_matches("Apps (2)", "Apps"))
+        self.assertFalse(smoke_common.control_label_matches("模型服务", "模型"))
+
+        dummy_eval = smoke_common.evaluate_smoke_session(
+            "InferYard Studio",
+            [smoke_common.PageSnapshot("overview", 2, ("InferYard Studio", "总览"))],
+            locale="zh-Hans",
+        )
+        self.assertFalse(dummy_eval.ok)
+        self.assertTrue(any("navigation controls" in err for err in dummy_eval.errors))
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.assertFalse(smoke_common.verify_release_binary(root / "missing").ok)
@@ -77,12 +274,6 @@ class TestSmokeCrossOS(unittest.TestCase):
                 smoke_common.find_leaked_i18n_keys(["nav.benchmarks", "common.state.done", "app.title.dev", "client.action.launch"]),
                 ("nav.benchmarks", "common.state.done", "app.title.dev", "client.action.launch"),
             )
-            locale_prefixes = {
-                key.split(".", 1)[0]
-                for path in (smoke_common.STUDIO_DIR / "internal" / "l10n" / "locales").glob("*/*.json")
-                for key in json.loads(path.read_text(encoding="utf-8"))
-            }
-            self.assertEqual(smoke_common.I18N_KEY_PREFIXES, frozenset(locale_prefixes))
 
             hh = root / "hh"
             hh.mkdir()
@@ -105,12 +296,45 @@ class TestSmokeCrossOS(unittest.TestCase):
         self.assertFalse(locked.available)
         self.assertEqual(smoke_windows_uia.parse_leftover_pids('{"pids": [9, 3, 9]}'), (3, 9))
 
-        for label, payload, mutate, want_rc, want_leaked in (
-            ("pass", {"found": True, "window_title": "InferYard Studio", "nodes": ["InferYard Studio", "总览"], "control_count": 4, "closed": True, "error": ""}, False, smoke_common.EXIT_PASS, []),
-            ("empty", {"found": True, "window_title": "InferYard Studio", "nodes": [], "control_count": 0, "closed": True, "error": ""}, False, smoke_common.EXIT_FAIL, []),
-            ("leaked", {"found": True, "window_title": "InferYard Studio", "nodes": ["nav.benchmarks"], "control_count": 2, "closed": True, "error": ""}, False, smoke_common.EXIT_FAIL, ["nav.benchmarks"]),
-            ("mutated", {"found": True, "window_title": "InferYard Studio", "nodes": ["总览"], "control_count": 2, "closed": True, "error": ""}, True, smoke_common.EXIT_FAIL, []),
-        ):
+        scenarios: tuple[tuple[str, str, smoke_windows_uia.UiaProbePayloadDict, bool, int, list[str]], ...] = (
+            ("pass_zh", "zh-Hans", _build_windows_full_payload("zh-Hans"), False, smoke_common.EXIT_PASS, []),
+            ("pass_en", "en", _build_windows_full_payload("en"), False, smoke_common.EXIT_PASS, []),
+            (
+                "dummy_blank_window",
+                "zh-Hans",
+                {"found": True, "window_title": "InferYard Studio", "nodes": ["InferYard Studio", "总览"], "control_count": 2, "closed": True, "error": ""},
+                False,
+                smoke_common.EXIT_FAIL,
+                [],
+            ),
+            (
+                "missing_settings_about",
+                "zh-Hans",
+                _build_windows_full_payload("zh-Hans", drop_pages=("settings:about",)),
+                False,
+                smoke_common.EXIT_FAIL,
+                [],
+            ),
+            (
+                "missing_models_marker",
+                "en",
+                _build_windows_full_payload("en", drop_markers={"models": ("Downloadable",)}),
+                False,
+                smoke_common.EXIT_FAIL,
+                [],
+            ),
+            (
+                "leaked_on_settings_tab",
+                "zh-Hans",
+                _build_windows_full_payload("zh-Hans", inject_leaks={"settings:network": ("settings.proxy.url_label",)}),
+                False,
+                smoke_common.EXIT_FAIL,
+                ["settings.proxy.url_label"],
+            ),
+            ("mutated_host", "zh-Hans", _build_windows_full_payload("zh-Hans"), True, smoke_common.EXIT_FAIL, []),
+        )
+
+        for label, locale, payload, mutate, want_rc, want_leaked in scenarios:
             with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 b, out, hh = root / "s.exe", root / "out", root / "hh"
@@ -122,7 +346,7 @@ class TestSmokeCrossOS(unittest.TestCase):
                     del stdout, stderr
                     return _FakePopen(cmd, env=env, pid=5150, on_launch=(lambda: s.write_text("{1}", encoding="utf-8")) if m else None)
 
-                def frun(cmd: Sequence[str], *, p: dict[str, str | int | bool | list[str]] = payload, **_: str | int | float | bool | None) -> subprocess.CompletedProcess[str]:
+                def frun(cmd: Sequence[str], *, p: smoke_windows_uia.UiaProbePayloadDict = payload, **_: str | int | float | bool | None) -> subprocess.CompletedProcess[str]:
                     return subprocess.CompletedProcess(list(cmd), 0, stdout='{"pids": []}' if "Win32_Process" in " ".join(map(str, cmd)) else json.dumps(p), stderr="")
 
                 with (
@@ -133,20 +357,25 @@ class TestSmokeCrossOS(unittest.TestCase):
                     patch.object(smoke_windows_uia.subprocess, "run", side_effect=frun),
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()),
                 ):
-                    rc = smoke_windows_uia.main(["--binary", str(b), "--out-dir", str(out), "--timeout", "10"], platform_name="win32", host_home=hh)
+                    rc = smoke_windows_uia.main(["--binary", str(b), "--out-dir", str(out), "--locale", locale, "--timeout", "10"], platform_name="win32", host_home=hh)
                 doc = json.loads((out / "run.json").read_text(encoding="utf-8"))
                 self.assertEqual((rc, doc["leaked_i18n_keys"], doc["host_inferyard_unchanged"]), (want_rc, want_leaked, not mutate))
+                plan_doc = json.loads((out / "uia-plan.json").read_text(encoding="utf-8"))
+                self.assertEqual(len(plan_doc["steps"]), 8)
+                if want_rc == smoke_common.EXIT_PASS:
+                    self.assertEqual(len(doc["pages_visited"]), 9)
+                    self.assertIn("settings:about", doc["pages_visited"])
 
     def test_linux_atspi_guards_extraction_and_scenarios(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(smoke_linux_atspi.main(["--check-desktop"], platform_name="darwin"), smoke_common.EXIT_SKIPPED_OFFLINE)
             self.assertEqual(smoke_linux_atspi.main(["--check-desktop"], platform_name="linux", env_override={}), smoke_common.EXIT_SKIPPED_BUSY)
 
-        def mk_desktop(pid: int, items: Sequence[str]) -> _AtspiNode:
+        def mk_static_desktop(pid: int, items: Sequence[str]) -> _AtspiNode:
             win = _AtspiNode("InferYard Studio", "Main", "frame", children=[_AtspiNode(name=i, role_name="push button") for i in items])
             return _AtspiNode("desktop", "", "desktop frame", children=[_AtspiNode("inferyard-studio", "", "application", pid=pid, children=[win])])
 
-        tree = smoke_linux_atspi.extract_atspi_tree(mk_desktop(31337, ["总览", "测评"]), 31337)
+        tree = smoke_linux_atspi.extract_atspi_tree(mk_static_desktop(31337, ["总览", "测评"]), 31337)
         self.assertTrue(tree.found and "测评" in tree.texts)
         with tempfile.TemporaryDirectory() as tmp:
             rd = Path(tmp).resolve()
@@ -161,11 +390,30 @@ class TestSmokeCrossOS(unittest.TestCase):
                 (31337, 31338),
             )
 
-        for label, items, has_atspi, want_rc, want_mode, want_leaked in (
-            ("pass", ["总览", "测评"], True, smoke_common.EXIT_PASS, "atspi", []),
-            ("leaked", ["common.state.done"], True, smoke_common.EXIT_FAIL, "atspi", ["common.state.done"]),
-            ("no_atspi", [], False, smoke_common.EXIT_SKIPPED_OFFLINE, "degraded_no_atspi", []),
-        ):
+        scenarios: tuple[tuple[str, str, Callable[[int], smoke_linux_atspi.AtspiNode | None], int, str, list[str]], ...] = (
+            ("pass_zh_action", "zh-Hans", lambda pid: _InteractiveStudioDesktop(pid, "zh-Hans"), smoke_common.EXIT_PASS, "atspi", []),
+            ("pass_en_selection_tabs", "en", lambda pid: _InteractiveStudioDesktop(pid, "en", use_selection_for_tabs=True), smoke_common.EXIT_PASS, "atspi", []),
+            ("dummy_blank_window", "zh-Hans", lambda pid: mk_static_desktop(pid, ["总览"]), smoke_common.EXIT_FAIL, "atspi", []),
+            (
+                "missing_models_marker",
+                "zh-Hans",
+                lambda pid: _InteractiveStudioDesktop(pid, "zh-Hans", drop_markers={"models": ("可下载",)}),
+                smoke_common.EXIT_FAIL,
+                "atspi",
+                [],
+            ),
+            (
+                "leaked_on_settings_desktop",
+                "zh-Hans",
+                lambda pid: _InteractiveStudioDesktop(pid, "zh-Hans", inject_leaks={"settings:desktop": ("update.action.check",)}),
+                smoke_common.EXIT_FAIL,
+                "atspi",
+                ["update.action.check"],
+            ),
+            ("no_atspi", "zh-Hans", lambda _pid: None, smoke_common.EXIT_SKIPPED_OFFLINE, "degraded_no_atspi", []),
+        )
+
+        for label, locale, desktop_factory, want_rc, want_mode, want_leaked in scenarios:
             with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 b, out, hh = root / "inferyard-studio", root / "out", root / "hh"
@@ -178,17 +426,27 @@ class TestSmokeCrossOS(unittest.TestCase):
                     log.append(p)
                     return p
 
-                desk = mk_desktop(6262, items) if has_atspi else None
+                desk = desktop_factory(6262)
+                has_atspi = desk is not None
                 with (
                     patch.object(smoke_common, "verify_release_binary", return_value=smoke_common.ReleaseBinaryCheck(True, 0, 2)),
                     patch.object(smoke_linux_atspi.subprocess, "Popen", side_effect=fpopen),
                     patch.object(smoke_linux_atspi, "_query_leftovers", return_value=()),
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()),
                 ):
-                    rc = smoke_linux_atspi.main(["--binary", str(b), "--out-dir", str(out), "--timeout", "0.6"], platform_name="linux", host_home=hh, env_override={"WAYLAND_DISPLAY": "wayland-0"}, desktop_loader=lambda d=desk, ok=has_atspi: (d, "") if ok else (None, "no gi"))
+                    rc = smoke_linux_atspi.main(
+                        ["--binary", str(b), "--out-dir", str(out), "--locale", locale, "--timeout", "0.4"],
+                        platform_name="linux", host_home=hh, env_override={"WAYLAND_DISPLAY": "wayland-0"},
+                        desktop_loader=lambda d=desk, ok=has_atspi: (d, "") if ok else (None, "no gi"),
+                    )
                 doc = json.loads((out / "run.json").read_text(encoding="utf-8"))
                 self.assertEqual((rc, doc["accessibility_mode"], doc["leaked_i18n_keys"]), (want_rc, want_mode, want_leaked))
                 self.assertIn(signal.SIGTERM, launched[0].signals)
+                if want_rc == smoke_common.EXIT_PASS:
+                    self.assertEqual(len(doc["pages_visited"]), 9)
+                    self.assertIn("settings:about", doc["pages_visited"])
+                    assert isinstance(desk, _InteractiveStudioDesktop)
+                    self.assertEqual(len(desk.invoked_pages), 8)
 
 
 if __name__ == "__main__":

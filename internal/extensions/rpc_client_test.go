@@ -21,7 +21,6 @@ import (
 
 const rpcHelperEnvKey = "INFERYARD_RPC_HELPER_PROCESS"
 
-// TestHelperProcess acts as a self-contained NDJSON JSON-RPC 2.0 child server for unit tests.
 func TestHelperProcess(t *testing.T) {
 	if os.Getenv(rpcHelperEnvKey) != "1" {
 		return
@@ -226,7 +225,6 @@ func TestRPCRemoteError(t *testing.T) {
 		t.Fatalf("unexpected RPCError: %+v", rpcErr)
 	}
 
-	// Client must remain healthy after an application-level RPCError.
 	var echo struct {
 		OK bool `json:"ok"`
 	}
@@ -256,7 +254,6 @@ func TestRPCOversizeFrameRejected(t *testing.T) {
 		t.Fatalf("expected rpcErrFrameTooLarge, got %v", err)
 	}
 
-	// Connection must be closed and subprocess terminated immediately on frame overflow.
 	rpcTestWaitProcessGone(t, pidRes.PID, 2*time.Second)
 	if err := client.Call(context.Background(), "echo", map[string]bool{"ok": true}, nil); err == nil {
 		t.Fatal("expected follow-up call on closed client to fail")
@@ -299,7 +296,6 @@ func TestRPCContextCancelKillsSubprocessNoLeak(t *testing.T) {
 
 		rpcTestWaitProcessGone(t, pidRes.PID, 2*time.Second)
 
-		// Verify no goroutines were leaked by the cancelled RPC call.
 		deadline := time.Now().Add(1 * time.Second)
 		for time.Now().Before(deadline) && runtime.NumGoroutine() > baseGoroutines+2 {
 			time.Sleep(20 * time.Millisecond)

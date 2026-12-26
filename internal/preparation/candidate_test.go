@@ -33,7 +33,6 @@ func TestCandidateCreateLocalBatchFamiliesAndGuards(t *testing.T) {
 	instFile := writeTestInstallation(t, filepath.Join(llamaDir, "installation.json"), "llama-cpp", llamaExe, llamaDir, []string{llamaDir}, "", nil)
 	results := filepath.Join(tmp, "results")
 
-	// Prompt-cache guard on community route + automatic local routing.
 	_, err := CreateCandidate(context.Background(), CreateCandidateOptions{
 		Preflight: filepath.Join(tmp, "pf.json"), Engine: llamaExe,
 		Bundle: "zh-smoke", Results: results, Out: filepath.Join(tmp, "cand-pc-err"), PromptCache: "disabled",
@@ -47,7 +46,6 @@ func TestCandidateCreateLocalBatchFamiliesAndGuards(t *testing.T) {
 		t.Fatalf("local route failed: %v err=%v", routeRes, err)
 	}
 
-	// Batch 2 bundles (zh-smoke + zh-svg-pelican) -> context raised to model cap 16384; SVG timeout 1200 vs smoke 600.
 	out1, out2 := filepath.Join(tmp, "cand-1"), filepath.Join(tmp, "cand-2")
 	res, err := CreateLocalCandidates(context.Background(), CreateCandidateOptions{
 		Installation: instFile, Model: gguf, Results: results,
@@ -66,7 +64,6 @@ func TestCandidateCreateLocalBatchFamiliesAndGuards(t *testing.T) {
 		t.Fatalf("unexpected batch budgets: cfg1=%+v cfg2=%+v", cfg1["generation"], cfg2["generation"])
 	}
 
-	// Guards: duplicate bundle, duplicate out, existing out, unsupported platform.
 	_, err = CreateLocalCandidates(context.Background(), CreateCandidateOptions{
 		Installation: instFile, Model: gguf, Results: results, Bundles: []string{"zh-smoke", "zh-smoke"}, Outs: []string{filepath.Join(tmp, "d1"), filepath.Join(tmp, "d2")},
 	})
@@ -84,7 +81,6 @@ func TestCandidateCreateLocalBatchFamiliesAndGuards(t *testing.T) {
 	})
 	assertPrepReason(t, err, "unsupported_platform")
 
-	// NInfer model kind & config build.
 	nfPath := writeBytes(t, filepath.Join(tmp, "m.ninfer"), []byte("nf"), 0o644)
 	if k, err := candModelKind(nfPath); err != nil || k != "ninfer" {
 		t.Fatalf("candModelKind(ninfer) = %q, %v", k, err)
@@ -103,7 +99,6 @@ func TestCandidateCreateLocalBatchFamiliesAndGuards(t *testing.T) {
 		t.Fatalf("candBuildLocalConfig ninfer failed: %v", err)
 	}
 
-	// vLLM Linux CUDA/CPU, Darwin Metal, platform guards.
 	if _, _, err := config.CheckFamilyPlatform("vllm"); err == nil {
 		vllmDir := filepath.Join(tmp, "vllm-venv")
 		vllmPy := writeBytes(t, filepath.Join(vllmDir, "bin", "python3"), []byte("#!/bin/sh\n"), 0o755)
@@ -129,7 +124,6 @@ func TestCandidateCreateLocalBatchFamiliesAndGuards(t *testing.T) {
 		assertPrepReason(t, err, "unsupported_platform")
 	}
 
-	// Darwin arm64: MLX formal script materialization + oMLX omlx-base creation.
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
 		stateDir := filepath.Join(tmp, "mlx-state")
 		mlxModel := writeTestDirModel(t, filepath.Join(tmp, "mlx-4bit"), map[string]any{"max_position_embeddings": 32768}, nil)
@@ -176,7 +170,6 @@ func TestCandidateCreateLocalAdoptionAndStrataQwen4Effort(t *testing.T) {
 	altCWDReal, _ := evidence.ResolvePathStrict(altCWD)
 	results := filepath.Join(tmp, "results")
 
-	// llama-cpp live PID adoption + bad SameUser rejection + symlink/.. preservation.
 	adoptOut := filepath.Join(tmp, "cand-adopt")
 	if _, err := CreateLocalCandidates(context.Background(), CreateCandidateOptions{
 		Installation: instFile, Model: gguf, Results: results, Bundle: "zh-smoke", Out: adoptOut, ServicePID: IntPtr(4242), EnvSnapshot: candStubEnv,
@@ -201,7 +194,6 @@ func TestCandidateCreateLocalAdoptionAndStrataQwen4Effort(t *testing.T) {
 	})
 	assertPrepReason(t, err, "local_engine_service_unavailable")
 
-	// Strata live adoption + mismatched model asset + Qwen4 prepared reasoning_effort preserved.
 	strataRoot := filepath.Join(tmp, "strata-v0.2.26")
 	strataPy, strataExe, termDir := makeStrataVersionedLayout(t, strataRoot, hostTestSystem())
 	strataRootReal, _ := evidence.ResolvePathStrict(strataRoot)
@@ -296,7 +288,6 @@ func TestCandidateCreateLocalSplashStage2AdoptionAndTamperGuards(t *testing.T) {
 	}
 	results := filepath.Join(tmp, "results")
 
-	// 1. Valid stage-2 adoption with alias, --max-context, and tuning flags.
 	liveArgv := []string{
 		py, "-B", "-s", "-P", "-m", "server.server", preparedDir,
 		"--model", "local/qwen", "--served-model-name", "qwen-alias", "--announce-served-name",
@@ -339,7 +330,6 @@ func TestCandidateCreateLocalSplashStage2AdoptionAndTamperGuards(t *testing.T) {
 			t.Fatalf("adopted startup_args %v must not contain %q", gotArgs, forbid)
 		}
 	}
-	// Downstream ValidateLocalStartup must accept the adopted config against live stage-2 process.
 	if err := engines.ValidateLocalStartup(engines.StartupValidationInput{
 		Family: "splash", ExpectedExecutable: wrapper, ExpectedCWD: strVal(eng["working_directory"]),
 		DeclarationCWD: strVal(eng["working_directory"]), StartupArgs: gotArgs,
@@ -348,7 +338,6 @@ func TestCandidateCreateLocalSplashStage2AdoptionAndTamperGuards(t *testing.T) {
 		t.Fatalf("downstream ValidateLocalStartup failed: %v", err)
 	}
 
-	// 2. Valid stage-2 adoption where --served-model-name is a valid owner/repo alias distinct from --model.
 	aliasArgv := []string{
 		py, "-B", "-s", "-P", "-m", "server.server", preparedDir,
 		"--model", "local/qwen", "--served-model-name", "org/custom-qwen", "--binary", core, "--port", "48857",
@@ -373,8 +362,6 @@ func TestCandidateCreateLocalSplashStage2AdoptionAndTamperGuards(t *testing.T) {
 		t.Fatalf("expected repo alias flags preserved, got eng=%+v", aliasEng)
 	}
 
-	// 3. Tamper guards: outside-root --binary, mismatched --port, embedded --api-key,
-	// invalid --max-context, missing prepared dir, and prepared dir pointing to another GGUF.
 	for _, tc := range []struct {
 		name   string
 		argv   []string
@@ -434,7 +421,6 @@ func TestCandidateCreateCommunityReceiptBundleAndTightMemory(t *testing.T) {
 	results := filepath.Join(tmp, "results")
 	hw32 := mockDarwinHW(32 << 30)
 
-	// 1. Darwin community candidate + Windows x64 receipt community candidate.
 	commOut := filepath.Join(tmp, "cand-comm")
 	commRes, err := CreateCommunityCandidate(context.Background(), CreateCandidateOptions{
 		Model: gguf, Engine: llamaExe,
@@ -461,7 +447,6 @@ func TestCandidateCreateCommunityReceiptBundleAndTightMemory(t *testing.T) {
 		t.Fatalf("invalid win preparation.json: %v", err)
 	}
 
-	// 2. Acquired v3 gguf_bundle with PLE companion + community candidate --ple wiring.
 	stageDir := filepath.Join(tmp, "stage")
 	mainBytes, _ := os.ReadFile(writeTestGGUF(t, filepath.Join(stageDir, "Fable.gguf"), 911,
 		ggufKV{"general.name", "Fable"}, ggufKV{"general.architecture", "qwen4exp"},
@@ -576,7 +561,6 @@ func TestCandBuildLocalConfigAutoTuneProvenance(t *testing.T) {
 		t.Fatalf("unexpected round-tripped engine.tuning: %+v", tuneMap)
 	}
 
-	// Zero gain_pct and invalid/NaN gain_pct sanitization + preserving existing prompt_cache.
 	zeroGain := 0.0
 	nanGain := math.NaN()
 	engSec := map[string]any{"tuning": map[string]any{"prompt_cache": "disabled"}}
@@ -594,8 +578,6 @@ func TestCandBuildLocalConfigAutoTuneProvenance(t *testing.T) {
 		t.Fatalf("expected 0.0 gain_pct, got %+v", engZero["tuning"])
 	}
 
-	// Multi-engine CLI-flag AutoTune provenance persistence + ValidateRuntimeConfig + TOML round-trip
-	// for llama-cpp, mlx-lm, and vllm.
 	dirModel := writeTestDirModel(t, filepath.Join(tmp, "dir-model"), map[string]any{"max_position_embeddings": 32768}, nil)
 	llamaGain, mlxGain, vllmGain := 11.5, 14.2, 22.8
 	for _, tc := range []struct {
@@ -733,7 +715,6 @@ func TestCandBuildLocalConfigAutoTuneProvenance(t *testing.T) {
 		})
 	}
 
-	// Engines that do not support CLI-flag AutoTune (e.g. ninfer) must not get AutoTune provenance injected.
 	nfPath := writeBytes(t, filepath.Join(tmp, "m.ninfer"), []byte("nf"), 0o644)
 	nfInst := map[string]any{
 		"schema_version": int64(SchemaVersion), "definition": "local-engine-installation.v1", "family": "ninfer",

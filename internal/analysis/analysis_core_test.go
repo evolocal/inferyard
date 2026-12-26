@@ -1,13 +1,19 @@
 package analysis
 
 import (
+	"compress/gzip"
 	"context"
+	"encoding/json"
+	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/timing"
+	"inferyard/internal/evidence"
 	"inferyard/internal/store"
 )
 
@@ -42,7 +48,6 @@ func TestDistributionAndRequestTiming(t *testing.T) {
 		asMap(tm["L04"])["value"] != 500.0 || asMap(tm["L06"])["value"] != 500.0 || asMap(tm["L07"])["value"] != 98.0 {
 		t.Fatalf("unexpected timing metrics: %#v", tm)
 	}
-	// Missing fields remain explicit nil, never 0.
 	miss := RequestTiming(map[string]any{"t_send_ns": int64(10), "t_terminal_ns": int64(20)})
 	if asMap(miss["L01"])["value"] != nil || asMap(miss["L04"])["value"] != nil || asMap(miss["L05"])["reason"] != "evidence_missing" {
 		t.Fatalf("missing timing must stay nil: %#v", miss)
@@ -94,7 +99,6 @@ func TestQualityObservationsThroughputAndFirstBody(t *testing.T) {
 	if err != nil || len(itl) != 4 || !slices.Contains(itl[0]["limitations"].([]string), "arrival_timestamps_batched") {
 		t.Fatalf("InterTokenObservations unexpected: err=%v itl=%#v", err, itl)
 	}
-	// FirstBodyTimes skips empty <think></think> wrapper.
 	fb := FirstBodyTimes([]map[string]any{
 		{"event_type": "content", "request_id": "r1", "monotonic_ns": int64(10), "data": map[string]any{"text": "<think>"}},
 		{"event_type": "content", "request_id": "r1", "monotonic_ns": int64(20), "data": map[string]any{"text": "</think>\n"}},
@@ -158,7 +162,6 @@ func TestTokenTargetRepetitionWindowsCacheGPUAndBackfill(t *testing.T) {
 		t.Fatal("expected ResumeSelection error when nothing unexecuted")
 	}
 
-	// Real sealed_run ReadTrial + VerifyRun + BackfillTrialToStore + CompactPlanMeta roundtrip.
 	fixtureDir := filepath.Join("..", "reporting", "testdata", "sealed_run")
 	ver, err := VerifyRun(fixtureDir)
 	if err != nil || ver.ExitCode != 0 || ver.Status != "verified" {
@@ -183,5 +186,375 @@ func TestTokenTargetRepetitionWindowsCacheGPUAndBackfill(t *testing.T) {
 	}
 	if RunDirSignatureMTime(fixtureDir) == 0 {
 		t.Fatal("expected positive RunDirSignatureMTime")
+	}
+}
+
+func TestReadTrialAndVerifyRunRejectCorruptRequestBodies(t *testing.T) {
+	fixture := filepath.Join("..", "reporting", "testdata", "sealed_run")
+	prepareRun := func(t *testing.T, reqBodies []byte, dropManifest, dropReqBodies bool) string {
+		t.Helper()
+		dir := t.TempDir()
+		entries, err := os.ReadDir(fixture)
+		if err != nil {
+			t.Fatalf("ReadDir: %v", err)
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(fixture, e.Name()))
+			if err != nil {
+				t.Fatalf("ReadFile %s: %v", e.Name(), err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, e.Name()), raw, 0o600); err != nil {
+				t.Fatalf("WriteFile %s: %v", e.Name(), err)
+			}
+		}
+		man, err := evidence.ReadJSONObject(filepath.Join(dir, "manifest.json"))
+		if err != nil {
+			t.Fatalf("ReadJSONObject manifest: %v", err)
+		}
+		files := asMap(man["files"])
+		writeLog := func(logical string, payload []byte) {
+			phys, ok := evidence.HasManifestFile(files, logical)
+			if !ok {
+				t.Fatalf("manifest missing %s", logical)
+			}
+			out := payload
+			if strings.HasSuffix(phys, ".gz") {
+				var b strings.Builder
+				gz := gzip.NewWriter(&b)
+				if _, err := gz.Write(payload); err != nil {
+					t.Fatal(err)
+				}
+				if err := gz.Close(); err != nil {
+					t.Fatal(err)
+				}
+				out = []byte(b.String())
+			}
+			if err := os.WriteFile(filepath.Join(dir, phys), out, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			files[phys] = map[string]any{
+				"sha256":  evidence.SHA256Bytes(out),
+				"bytes":   int64(len(out)),
+				"derived": false,
+			}
+		}
+		writeLog("events.jsonl", nil)
+		writeLog("memory.jsonl", nil)
+		if dropReqBodies {
+			if phys, ok := evidence.HasManifestFile(files, "request-bodies.jsonl"); ok {
+				_ = os.Remove(filepath.Join(dir, phys))
+			}
+		} else {
+			writeLog("request-bodies.jsonl", reqBodies)
+		}
+		if dropManifest {
+			if err := os.Remove(filepath.Join(dir, "manifest.json")); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			manRaw, err := canonicaljson.MarshalCompact(man)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manRaw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+
+	for name, payload := range map[string][]byte{
+		"non_json_garbage":   []byte("{COMPLETELY_CORRUPT_NOT_JSON\n"),
+		"invalid_record_obj": []byte(`{"bad":"prepared_request"}` + "\n"),
+	} {
+		t.Run("sealed_"+name, func(t *testing.T) {
+			dir := prepareRun(t, payload, false, false)
+			if _, err := ReadTrial(dir, ReadTrialOptions{}); !evidence.IsEvidenceCode(err, "invalid_prepared_request") {
+				t.Fatalf("ReadTrial = %v, want invalid_prepared_request", err)
+			}
+			if res, err := VerifyRun(dir); !evidence.IsEvidenceCode(err, "invalid_prepared_request") || res.Status == "verified" {
+				t.Fatalf("VerifyRun = (%+v, %v), want invalid_prepared_request", res, err)
+			}
+		})
+	}
+
+	t.Run("sealed_valid_empty_request_bodies", func(t *testing.T) {
+		dir := prepareRun(t, nil, false, false)
+		res, err := VerifyRun(dir)
+		if err != nil || res.ExitCode != 0 || res.Status != "verified" {
+			t.Fatalf("VerifyRun(empty valid request-bodies) = (%+v, %v), want verified", res, err)
+		}
+	})
+
+	t.Run("unsealed_missing_request_bodies_allowed", func(t *testing.T) {
+		dir := prepareRun(t, nil, true, true)
+		res, err := VerifyRun(dir)
+		if err != nil || res.Status != "partial" {
+			t.Fatalf("VerifyRun(unsealed missing request-bodies) = (%+v, %v), want partial/nil", res, err)
+		}
+	})
+}
+
+func TestBackfillTrialToStoreReplacesOrphanCasesAndRejectsNonFiniteJSONAndBundleErrors(t *testing.T) {
+	ctx := context.Background()
+	wdb, err := store.OpenWorkspaceDB(t.TempDir(), store.OpenOptions{AllowDeleteFallback: true})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	defer func() { _ = wdb.Close() }()
+
+	runID := "run-orphan-replace"
+	if err := wdb.BeginRun(ctx, store.RunRecord{RunID: runID, ModelName: "m", EngineName: "e"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.UpsertRunCases(ctx, []store.RunCaseRecord{
+		{RunID: runID, Ord: 0, CaseID: "c0", ExecutionState: "completed", ResponseText: "stale-0"},
+		{RunID: runID, Ord: 1, CaseID: "c1-stale", ExecutionState: "completed", ResponseText: "stale-1"},
+		{RunID: runID, Ord: 2, CaseID: "c2-stale", ExecutionState: "completed", ResponseText: "stale-2"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	td := &TrialData{
+		Root:           t.TempDir(),
+		ManifestSealed: true,
+		Run:            map[string]any{"run_id": runID, "trial_id": "t1", "kind": "run"},
+		Plan:           map[string]any{},
+		Selection:      map[string]any{"case_ids": []string{"c0"}},
+		Config:         map[string]any{"engine": map[string]any{"adapter": "e"}, "model": map[string]any{"display_name": "m"}},
+		Bundle:         map[string]any{"bundle_id": "b1", "cases": []map[string]any{{"case_id": "c0"}}},
+		Requests: []map[string]any{{
+			"case_id": "c0", "request_id": "r0", "category": "qa",
+			"execution_state": "completed", "quality_state": "pass", "content": "fresh",
+		}},
+		Summary: map[string]any{"completeness": "complete", "stop_reason": "plan_finished"},
+	}
+	rec, err := BackfillTrialToStore(ctx, wdb, td, td.Root, "")
+	if err != nil {
+		t.Fatalf("BackfillTrialToStore: %v", err)
+	}
+	storedCases, err := wdb.ListRunCases(ctx, runID, store.Budget{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rec.Sealed || len(storedCases) != 1 || storedCases[0].CaseID != "c0" || storedCases[0].ResponseText != "fresh" {
+		t.Fatalf("stale orphan cases not replaced: rec=%+v cases=%+v", rec, storedCases)
+	}
+	gotRun, found, err := wdb.GetRun(ctx, runID)
+	if err != nil || !found {
+		t.Fatalf("GetRun: found=%v err=%v", found, err)
+	}
+	wantDigest, err := store.ComputeRunDigest(gotRun, storedCases)
+	if err != nil || gotRun.RunDigest != wantDigest {
+		t.Fatalf("RunDigest mismatch: got=%q want=%q err=%v", gotRun.RunDigest, wantDigest, err)
+	}
+
+	runEmpty := "run-orphan-empty"
+	if err := wdb.BeginRun(ctx, store.RunRecord{RunID: runEmpty, ModelName: "m", EngineName: "e"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.UpsertRunCases(ctx, []store.RunCaseRecord{
+		{RunID: runEmpty, Ord: 0, CaseID: "stale-a", ExecutionState: "completed"},
+		{RunID: runEmpty, Ord: 1, CaseID: "stale-b", ExecutionState: "completed"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tdEmpty := &TrialData{
+		Root:           t.TempDir(),
+		ManifestSealed: true,
+		Run:            map[string]any{"run_id": runEmpty, "trial_id": "t2", "kind": "run"},
+		Plan:           map[string]any{},
+		Selection:      map[string]any{"case_ids": []string{}},
+		Config:         map[string]any{"engine": map[string]any{"adapter": "e"}, "model": map[string]any{"display_name": "m"}},
+		Bundle:         map[string]any{"bundle_id": "b1", "cases": []map[string]any{}},
+		Requests:       nil,
+		Summary:        map[string]any{"completeness": "incomplete", "stop_reason": "user_cancelled"},
+	}
+	if _, err := BackfillTrialToStore(ctx, wdb, tdEmpty, tdEmpty.Root, ""); err != nil {
+		t.Fatalf("BackfillTrialToStore(empty cases): %v", err)
+	}
+	if afterEmpty, err := wdb.ListRunCases(ctx, runEmpty, store.Budget{}); err != nil || len(afterEmpty) != 0 {
+		t.Fatalf("expected 0 cases after empty backfill, got %+v err=%v", afterEmpty, err)
+	}
+
+	mkBaseTD := func(id string) *TrialData {
+		return &TrialData{
+			Root:           t.TempDir(),
+			ManifestSealed: true,
+			Run:            map[string]any{"run_id": id, "trial_id": "t-" + id, "kind": "run"},
+			Plan:           map[string]any{},
+			Selection:      map[string]any{"case_ids": []string{"c0"}},
+			Config:         map[string]any{"engine": map[string]any{"adapter": "e"}, "model": map[string]any{"display_name": "m"}},
+			Bundle:         map[string]any{"bundle_id": "b1", "cases": []map[string]any{}},
+			Summary:        map[string]any{"completeness": "complete", "stop_reason": "plan_finished"},
+		}
+	}
+	badCases := map[string]func(*TrialData){
+		"bundle_nan":  func(x *TrialData) { x.Bundle["bad"] = math.NaN() },
+		"config_inf":  func(x *TrialData) { x.Config["bad"] = math.Inf(1) },
+		"summary_nan": func(x *TrialData) { x.Summary["bad"] = math.NaN() },
+		"plan_nan":    func(x *TrialData) { x.Plan["bad"] = math.NaN() },
+		"case_score": func(x *TrialData) {
+			x.Requests = []map[string]any{{"case_id": "c0", "score": map[string]any{"x": math.NaN()}}}
+		},
+		"telemetry_nan": func(x *TrialData) { x.Samples = []map[string]any{{"metric_name": "cpu_pct", "value": math.NaN()}} },
+	}
+	for name, mutate := range badCases {
+		t.Run(name, func(t *testing.T) {
+			id := "run-bad-" + name
+			badTD := mkBaseTD(id)
+			mutate(badTD)
+			if recBad, err := BackfillTrialToStore(ctx, wdb, badTD, badTD.Root, ""); err == nil || recBad.Sealed {
+				t.Fatalf("expected marshal error for %s, got rec=%+v err=%v", name, recBad, err)
+			}
+			if _, found, err := wdb.GetRun(ctx, id); err != nil || found {
+				t.Fatalf("failed backfill %s must not write run row: found=%v err=%v", name, found, err)
+			}
+		})
+	}
+
+	closedDB, err := store.OpenWorkspaceDB(t.TempDir(), store.OpenOptions{AllowDeleteFallback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = closedDB.Close()
+	if _, err := BackfillTrialToStore(ctx, closedDB, mkBaseTD("run-closed-db"), t.TempDir(), ""); err == nil {
+		t.Fatal("expected error from BackfillTrialToStore on closed DB")
+	}
+}
+
+func TestThroughputGoodputAndMetricsRejectExtremeInputs(t *testing.T) {
+	for _, bad := range []any{math.NaN(), math.Inf(1), math.Inf(-1), float32(math.NaN()), float32(math.Inf(-1)), json.Number("NaN"), json.Number("Inf"), json.Number("1e400")} {
+		if f, ok := strictFiniteFloat(bad); ok || f != 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+			t.Fatalf("strictFiniteFloat(%v) = (%v, %v), want (0, false)", bad, f, ok)
+		}
+		if f := floatOf(bad); f != 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+			t.Fatalf("floatOf(%v) = %v, want 0", bad, f)
+		}
+	}
+
+	run := map[string]any{
+		"run_id": "run-1", "trial_id": "t1",
+		"definition_versions": map[string]any{"measurement": "phase2.v1", "scoring": "phase2.v1", "comparison": "phase2.v1"},
+	}
+	reqs := []map[string]any{{
+		"case_id": "m1", "request_id": "r1", "category": "math",
+		"execution_state": "completed", "quality_state": "pass",
+		"t_send_ns": int64(0), "t_terminal_ns": int64(50_000_000),
+		"completion_tokens": int64(20), "token_source": "endpoint.usage", "token_scope": "completion_tokens",
+	}}
+	for _, tc := range []struct {
+		name   string
+		thresh map[string]any
+		reason string
+	}{
+		{"nil_map", nil, "thresholds_not_preregistered"},
+		{"empty_map", map[string]any{}, "thresholds_not_preregistered"},
+		{"nil_value", map[string]any{"e2e_latency_ms_max": nil}, "thresholds_not_preregistered"},
+		{"nan_value", map[string]any{"e2e_latency_ms_max": math.NaN()}, "invalid_goodput_threshold"},
+		{"inf_value", map[string]any{"e2e_latency_ms_max": math.Inf(1)}, "invalid_goodput_threshold"},
+		{"string_value", map[string]any{"e2e_latency_ms_max": "5000"}, "invalid_goodput_threshold"},
+		{"zero_value", map[string]any{"e2e_latency_ms_max": 0.0}, "invalid_goodput_threshold"},
+		{"negative_value", map[string]any{"e2e_latency_ms_max": -10.0}, "invalid_goodput_threshold"},
+	} {
+		items, err := ThroughputObservations(ThroughputInput{Run: run, WorkloadID: "w1", Complete: true, Thresholds: tc.thresh}, reqs)
+		if err != nil {
+			t.Fatalf("%s: unexpected err: %v", tc.name, err)
+		}
+		n02 := items[2]
+		if n02["metric_id"] != "N02" || n02["status"] != "missing" || n02["value"] != nil || n02["missing_reason"] != tc.reason {
+			t.Fatalf("%s: got N02=%#v, want missing/nil/%q", tc.name, n02, tc.reason)
+		}
+	}
+	if items, err := ThroughputObservations(ThroughputInput{Run: run, WorkloadID: "w1", Complete: true, Thresholds: map[string]any{"e2e_latency_ms_max": 2000.0}}, []map[string]any{
+		{"case_id": "m1", "request_id": "r1", "execution_state": "completed", "t_terminal_ns": int64(50_000_000)},
+	}); err != nil || items[0]["missing_reason"] != "no_formal_requests" || items[2]["value"] != nil {
+		t.Fatalf("missing t_send_ns unexpected: (%#v, %v)", items, err)
+	}
+
+	dNaN := Distribution([]float64{10.0, math.NaN(), math.Inf(1), math.Inf(-1), 20.0})
+	if dNaN["sample_count"] != 2 || dNaN["excluded"] != 3 || dNaN["min"] != 10.0 || dNaN["p50"] != 10.0 || dNaN["max"] != 20.0 {
+		t.Fatalf("Distribution(NaN/Inf) = %#v", dNaN)
+	}
+	if _, err := canonicaljson.MarshalCompact(dNaN); err != nil {
+		t.Fatalf("Distribution canonicaljson failed: %v", err)
+	}
+	dAllBad := Distribution([]float64{math.NaN(), math.Inf(1)})
+	if dAllBad["sample_count"] != 0 || dAllBad["excluded"] != 2 || dAllBad["min"] != nil || dAllBad["p50"] != nil || dAllBad["max"] != nil {
+		t.Fatalf("Distribution(all non-finite) = %#v", dAllBad)
+	}
+
+	tmPre := RequestTiming(map[string]any{
+		"t_send_ns": int64(0), "t_terminal_ns": int64(100_000_000),
+		"arrival_capture": map[string]any{"streaming": true},
+		"block_intervals": map[string]any{"count": int64(5), "min_ms": math.NaN(), "p50_ms": nil, "max_ms": "corrupt"},
+	})
+	l05Pre := asMap(tmPre["L05"])
+	distPre := asMap(l05Pre["distribution"])
+	if l05Pre["reason"] != "invalid_timing" || distPre["sample_count"] != 0 || distPre["min"] != nil || distPre["p50"] != nil || distPre["max"] != nil {
+		t.Fatalf("corrupt block_intervals must stay nil/invalid_timing: %#v", l05Pre)
+	}
+	for _, badArr := range [][]map[string]any{
+		{{"monotonic_ns": int64(50_000_000)}, {"monotonic_ns": nil}},
+		{{"monotonic_ns": int64(50_000_000)}, {"monotonic_ns": int64(10_000_000)}},
+		{{"monotonic_ns": int64(-1)}, {"monotonic_ns": int64(10_000_000)}},
+	} {
+		tmArr := RequestTiming(map[string]any{
+			"t_send_ns": int64(0), "t_terminal_ns": int64(100_000_000),
+			"arrival_capture": map[string]any{"streaming": true},
+			"block_arrivals":  badArr,
+		})
+		l05Arr := asMap(tmArr["L05"])
+		distArr := asMap(l05Arr["distribution"])
+		if l05Arr["reason"] != "invalid_timing" || len(l05Arr["intervals"].([]any)) != 0 || distArr["sample_count"] != 0 || distArr["min"] != nil {
+			t.Fatalf("invalid block_arrivals %#v must not fabricate latency: %#v", badArr, l05Arr)
+		}
+	}
+	itlBad, err := InterTokenObservations(run, "w1", reqs, nil, true, map[string]any{
+		"interval_count": int64(5), "min_ms": math.NaN(), "p50_ms": nil, "max_ms": "bad",
+	})
+	if err != nil || len(itlBad) != 4 || itlBad[0]["value"] != nil || itlBad[0]["missing_reason"] != "invalid_timing" {
+		t.Fatalf("InterTokenObservations(corrupt pooled) = (%#v, %v)", itlBad, err)
+	}
+
+	if got := pythonMedian([]any{math.NaN(), 100.0}); got != 100.0 {
+		t.Fatalf("pythonMedian([NaN, 100]) = %v, want 100.0", got)
+	}
+	if got := pythonMedian([]any{math.NaN(), 100.0, 200.0}); got != 150.0 {
+		t.Fatalf("pythonMedian([NaN, 100, 200]) = %v, want 150.0", got)
+	}
+	if got := pythonMedian([]any{math.NaN(), math.Inf(1), math.Inf(-1)}); got != nil {
+		t.Fatalf("pythonMedian(all non-finite) = %v, want nil", got)
+	}
+	if got := pythonMedian([]any{1e308, 1e308}); got != 1e308 {
+		t.Fatalf("pythonMedian([1e308, 1e308]) = %v, want 1e308", got)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		proto   map[string]any
+		startNS int64
+	}{
+		{"width_overflow", map[string]any{"window_seconds": 1e12, "duration_seconds": 10.0, "min_completed_per_case_per_window": int64(1)}, 1000},
+		{"dur_overflow", map[string]any{"window_seconds": 10.0, "duration_seconds": 1e12, "min_completed_per_case_per_window": int64(1)}, 1000},
+		{"nan_width", map[string]any{"window_seconds": math.NaN(), "duration_seconds": 10.0}, 0},
+		{"inf_dur", map[string]any{"window_seconds": 1.0, "duration_seconds": math.Inf(1)}, 0},
+		{"start_overflow", map[string]any{"window_seconds": 1.0, "duration_seconds": 10.0}, math.MaxInt64 - 100},
+		{"negative_start", map[string]any{"window_seconds": 1.0, "duration_seconds": 10.0}, -1},
+		{"too_many_windows", map[string]any{"window_seconds": 1e-6, "duration_seconds": 10.0}, 0},
+	} {
+		if res, err := SummarizeWindows(tc.proto, []string{"c1"}, tc.startNS, nil); !evidence.IsEvidenceCode(err, "invalid_duration_window") {
+			t.Fatalf("SummarizeWindows(%s) = (%#v, %v), want invalid_duration_window", tc.name, res, err)
+		}
+	}
+	resOne, err := SummarizeWindows(map[string]any{"window_seconds": 5e9, "duration_seconds": 10.0, "min_completed_per_case_per_window": int64(1)}, []string{"c1"}, 1000, nil)
+	if err != nil {
+		t.Fatalf("SummarizeWindows(valid large width): %v", err)
+	}
+	wins := asMapSlice(resOne["windows"])
+	if len(wins) != 1 || wins[0]["start_ns"] != int64(1000) || wins[0]["end_ns"] != int64(10_000_001_000) || wins[0]["full_width"] != false {
+		t.Fatalf("unexpected single large-width window: %#v", wins)
 	}
 }

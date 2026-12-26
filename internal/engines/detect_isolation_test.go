@@ -21,7 +21,6 @@ func TestDetectStrataAndPolystrataAreIsolated(t *testing.T) {
 	makeTestPolystrataLayout(t, polyRoot)
 	sys, _ := currentPlatform()
 
-	// 1. Both roots simultaneously via distinct env vars resolve strictly to their own family.
 	envVars := map[string]string{"STRATA_ROOT": strataRoot, "POLYSTRATA_ROOT": polyRoot}
 	res, err := detectLocalEngines(context.Background(), nil, detectEnv{
 		home: home, cwd: cwd, system: sys,
@@ -48,7 +47,6 @@ func TestDetectStrataAndPolystrataAreIsolated(t *testing.T) {
 		}
 	}
 
-	// 2. Setting POLYSTRATA_ROOT to a Strata Terminal dir must NOT misclassify it as polystrata.
 	crossVars := map[string]string{"POLYSTRATA_ROOT": strataRoot}
 	crossRes, err := detectLocalEngines(context.Background(), nil, detectEnv{
 		home: home, cwd: cwd, system: sys,

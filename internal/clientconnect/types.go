@@ -1,6 +1,3 @@
-// Package clientconnect defines the pure-stdlib contract, dynamic registry, and
-// declarative configuration engine for connecting local AI clients and CLIs to
-// InferYard's local gateway.
 package clientconnect
 
 import (
@@ -11,19 +8,16 @@ import (
 	"strings"
 )
 
-// WireAPI values declare which OpenAI-compatible HTTP endpoint a client speaks.
 const (
 	WireAPIChatCompletions = "chat_completions"
 	WireAPIResponses       = "responses"
 )
 
-// ClientKind values distinguish desktop applications from CLI coding agents.
 const (
 	ClientKindDesktop = "desktop"
 	ClientKindCLI     = "cli"
 )
 
-// ConnectPhase describes the detected connection lifecycle state of a client.
 type ConnectPhase string
 
 const (
@@ -39,7 +33,6 @@ const (
 	PhaseReady          ConnectPhase = "ready"
 )
 
-// ActionKind classifies the primary user action offered for a client's current phase.
 type ActionKind string
 
 const (
@@ -51,7 +44,6 @@ const (
 	ActionStartModel  ActionKind = "start_model"
 )
 
-// ClientMeta holds static metadata and integration policies for one client connector.
 type ClientMeta struct {
 	ID                  string   `json:"id"`
 	DisplayName         string   `json:"display_name"`
@@ -67,7 +59,6 @@ type ClientMeta struct {
 	External            bool     `json:"external,omitempty"`
 }
 
-// GatewayRoute describes one active model route served by the local gateway.
 type GatewayRoute struct {
 	ModelID       string `json:"model_id"`
 	UpstreamModel string `json:"upstream_model"`
@@ -78,7 +69,6 @@ type GatewayRoute struct {
 	IsCurrent     bool   `json:"is_current,omitempty"`
 }
 
-// GatewayInfo conveys the current state of InferYard's local gateway to connectors.
 type GatewayInfo struct {
 	BaseURL      string         `json:"base_url"`
 	Running      bool           `json:"running"`
@@ -87,7 +77,6 @@ type GatewayInfo struct {
 	Routes       []GatewayRoute `json:"routes,omitempty"`
 }
 
-// ConnectAction describes the recommended UI/CLI action for the client's current state.
 type ConnectAction struct {
 	Kind          ActionKind `json:"kind"`
 	LabelKey      string     `json:"label_key,omitempty"`
@@ -98,7 +87,6 @@ type ConnectAction struct {
 	Snippet       string     `json:"snippet,omitempty"`
 }
 
-// ClientStatus reports detection results and ready-to-use snippets for a client.
 type ClientStatus struct {
 	ClientID       string         `json:"client_id"`
 	DisplayName    string         `json:"display_name"`
@@ -122,20 +110,17 @@ type ClientStatus struct {
 	Extra          map[string]any `json:"extra,omitempty"`
 }
 
-// ApplyResult summarizes the outcome of writing or updating a client configuration.
 type ApplyResult struct {
 	ConfigPath string `json:"config_path,omitempty"`
 	Message    string `json:"message,omitempty"`
 }
 
-// LaunchOptions overrides model, working directory, or extra arguments when preparing a launch.
 type LaunchOptions struct {
 	Model     string   `json:"model,omitempty"`
 	WorkDir   string   `json:"work_dir,omitempty"`
 	ExtraArgs []string `json:"extra_args,omitempty"`
 }
 
-// LaunchPlan holds the fully resolved command, environment, and metadata to launch a client.
 type LaunchPlan struct {
 	ClientID    string            `json:"client_id"`
 	DisplayName string            `json:"display_name,omitempty"`
@@ -149,32 +134,26 @@ type LaunchPlan struct {
 	GatewayURL  string            `json:"gateway_url,omitempty"`
 }
 
-// RestoreResult summarizes the outcome of disconnecting and restoring a client configuration.
 type RestoreResult struct {
 	ConfigPath string `json:"config_path,omitempty"`
 	Removed    bool   `json:"removed"`
 	Message    string `json:"message,omitempty"`
 }
 
-// Connector abstracts detecting and configuring one external client against the local gateway.
 type Connector interface {
 	Meta() ClientMeta
 	Detect(ctx context.Context, gw GatewayInfo) ClientStatus
 	Apply(ctx context.Context, gw GatewayInfo) (ApplyResult, error)
 }
 
-// Restorer is an optional capability interface for connectors that can cleanly remove InferYard config.
 type Restorer interface {
 	Restore(ctx context.Context, gw GatewayInfo) (RestoreResult, error)
 }
 
-// Launcher is an optional capability interface for connectors that can build a direct launch plan.
 type Launcher interface {
 	PrepareLaunch(ctx context.Context, gw GatewayInfo, opts LaunchOptions) (LaunchPlan, error)
 }
 
-// WithModel returns a copy of gw with CurrentModel overridden when trimmed model is non-empty,
-// preserving Routes via a defensive clone.
 func WithModel(gw GatewayInfo, model string) GatewayInfo {
 	out := gw
 	if gw.Routes != nil {
@@ -186,7 +165,6 @@ func WithModel(gw GatewayInfo, model string) GatewayInfo {
 	return out
 }
 
-// FormatLaunchSnippet formats an Ollama-style CLI launch command for clientID and optional model.
 func FormatLaunchSnippet(clientID, model string) string {
 	id := NormalizeID(clientID)
 	if id == "" {
@@ -199,7 +177,6 @@ func FormatLaunchSnippet(clientID, model string) string {
 	return fmt.Sprintf("inferyard launch %s --model %s", id, ShellQuote(m))
 }
 
-// SupportsRestore reports whether c supports clean configuration restore/disconnect.
 func SupportsRestore(c Connector) bool {
 	if c == nil {
 		return false
@@ -211,7 +188,6 @@ func SupportsRestore(c Connector) bool {
 	return ok
 }
 
-// SupportsLaunch reports whether c supports preparing a direct launch plan.
 func SupportsLaunch(c Connector) bool {
 	if c == nil {
 		return false
@@ -223,7 +199,6 @@ func SupportsLaunch(c Connector) bool {
 	return ok
 }
 
-// Restore cleanly removes InferYard's configuration from c if supported.
 func Restore(ctx context.Context, c Connector, gw GatewayInfo) (RestoreResult, error) {
 	if c == nil {
 		return RestoreResult{}, errors.New("clientconnect: nil connector")
@@ -235,7 +210,6 @@ func Restore(ctx context.Context, c Connector, gw GatewayInfo) (RestoreResult, e
 	return r.Restore(ctx, gw)
 }
 
-// PrepareLaunch constructs a LaunchPlan for c if supported.
 func PrepareLaunch(ctx context.Context, c Connector, gw GatewayInfo, opts LaunchOptions) (LaunchPlan, error) {
 	if c == nil {
 		return LaunchPlan{}, errors.New("clientconnect: nil connector")

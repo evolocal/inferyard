@@ -174,7 +174,6 @@ func resolveAgentBenchEngineFamily(params map[string]any) string {
 	return ""
 }
 
-// ExtractAgentBenchMetrics maps a verified agent_interaction_result.v1 into matrix_summary trial metrics.
 func ExtractAgentBenchMetrics(res *agentbench.Result) (map[string]any, bool, string) {
 	if res == nil || res.ReadState != agentbench.ReadStateReadable || res.Metrics == nil {
 		if res != nil && res.Error != nil && strings.TrimSpace(res.Error.Code) != "" {
@@ -263,7 +262,6 @@ func ExtractAgentBenchMetrics(res *agentbench.Result) (map[string]any, bool, str
 	return metrics, true, ""
 }
 
-// WriteAgentBenchTrialReport writes agent-interaction-result.json and summary.md into reportDir.
 func WriteAgentBenchTrialReport(reportDir, trialID string, res *agentbench.Result) error {
 	if strings.TrimSpace(reportDir) == "" || res == nil {
 		return nil

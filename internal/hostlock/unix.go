@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -87,7 +89,12 @@ func acquireLockHandle(path string) (*osLockHandle, error) {
 		_ = file.Close()
 		return nil, newError(ErrCodeUnsafeHostLock, "host lock file failed safety checks", nil)
 	}
-	if err := flockExclusiveNB(file); err != nil {
+	gate := hostLockGates.acquire(savedID)
+	gate.mu.Lock()
+	err = flockExclusiveNB(file)
+	gate.mu.Unlock()
+	hostLockGates.release(savedID, gate)
+	if err != nil {
 		_ = file.Close()
 		return nil, err
 	}
@@ -99,9 +106,9 @@ func acquireLockHandle(path string) (*osLockHandle, error) {
 	return h, nil
 }
 
-func flockExclusiveNB(file *os.File) error {
+func flockNB(file *os.File, how int) error {
 	for {
-		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		err := unix.Flock(int(file.Fd()), how|unix.LOCK_NB)
 		if err == nil {
 			return nil
 		}
@@ -112,6 +119,33 @@ func flockExclusiveNB(file *os.File) error {
 			return newError(ErrCodeLockHeld, "host lock is held by another process", err)
 		}
 		return newError(ErrCodeLockUnavailable, "flock host lock failed", err)
+	}
+}
+
+func flockExclusiveNB(file *os.File) error {
+	deadline := time.Now().Add(transientProbeRetryWindow)
+	backoff := 50 * time.Microsecond
+	for attempt := 0; ; attempt++ {
+		err := flockNB(file, unix.LOCK_EX)
+		if err == nil || !IsCode(err, ErrCodeLockHeld) {
+			return err
+		}
+		if shErr := flockNB(file, unix.LOCK_SH); shErr != nil {
+			if IsCode(shErr, ErrCodeLockHeld) {
+				return err
+			}
+			return shErr
+		}
+		_ = unix.Flock(int(file.Fd()), unix.LOCK_UN)
+		if !time.Now().Before(deadline) {
+			return err
+		}
+		if attempt == 0 {
+			runtime.Gosched()
+			continue
+		}
+		time.Sleep(backoff)
+		backoff = min(backoff*2, transientProbeMaxBackoff)
 	}
 }
 
@@ -154,7 +188,7 @@ func probeLockFile(path string) (bool, error) {
 		}
 		return false, err
 	}
-	fd, err := unix.Open(path, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, unix.ENOENT) {
 			return false, nil
@@ -170,10 +204,17 @@ func probeLockFile(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !isSafeFileInfo(info) {
+	id, ok := identityFromInfo(info)
+	if !isSafeFileInfo(info) || !ok {
 		return false, newError(ErrCodeUnsafeHostLock, "host lock file failed safety checks", nil)
 	}
-	if err := flockExclusiveNB(file); err != nil {
+	gate := hostLockGates.acquire(id)
+	gate.mu.RLock()
+	defer func() {
+		gate.mu.RUnlock()
+		hostLockGates.release(id, gate)
+	}()
+	if err := flockNB(file, unix.LOCK_SH); err != nil {
 		if IsCode(err, ErrCodeLockHeld) {
 			return true, nil
 		}
@@ -183,7 +224,6 @@ func probeLockFile(path string) (bool, error) {
 	return false, nil
 }
 
-// ReadStateBytes performs a bounded (1 MiB), no-follow, safety-checked read of statePath.
 func ReadStateBytes(path string) ([]byte, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {

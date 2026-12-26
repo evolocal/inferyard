@@ -522,7 +522,6 @@ func (m *updateManager) fetchLatestRelease(ctx context.Context, currentVerRaw, p
 			firstErr = cmp.Or(firstErr, pick[error](errors.Is(err, context.DeadlineExceeded) && status == 0, newUpdateErr("update_timeout", "core.update.err.check_timeout", err), newUpdateErr("update_network_error", pickStr(status == http.StatusOK, "core.update.err.read_release_failed", "core.update.err.network_error"), err)))
 			continue
 		case status == http.StatusNotFound:
-			firstErr = nil
 			continue
 		case status == http.StatusTooManyRequests || (status == http.StatusForbidden && (hdr.Get("X-RateLimit-Remaining") == "0" || strings.TrimSpace(hdr.Get("Retry-After")) != "")):
 			firstErr = cmp.Or[error](firstErr, newUpdateErr("update_rate_limited", "core.update.err.rate_limited"))

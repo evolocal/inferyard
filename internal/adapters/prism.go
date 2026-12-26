@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -14,7 +15,6 @@ import (
 	"inferyard/internal/redaction"
 )
 
-// PrismAdapter implements the verified llama-server adapter for Prism builds.
 type PrismAdapter struct {
 	client            *LoopbackClient
 	redactor          *redaction.Redactor
@@ -28,7 +28,6 @@ type PrismAdapter struct {
 	clock             ClockFunc
 }
 
-// NewPrismAdapter creates a PrismAdapter pinned to a validated loopback origin.
 func NewPrismAdapter(origin string, opts Options) (*PrismAdapter, error) {
 	client, err := NewLoopbackClient(origin, LoopbackClientOptions{
 		Secret: opts.Secret, Transport: opts.Transport, LookupHost: opts.LookupHost,
@@ -42,26 +41,25 @@ func NewPrismAdapter(origin string, opts Options) (*PrismAdapter, error) {
 	}, nil
 }
 
-func (a *PrismAdapter) AdapterID() string                                        { return PrismAdapterID }
-func (a *PrismAdapter) Origin() string                                           { return a.client.Origin }
-func (a *PrismAdapter) IdleSource() string                                       { return "/slots:is_processing" }
-func (a *PrismAdapter) ObservationMode() string                                  { return "" }
-func (a *PrismAdapter) LocalProfile() bool                                       { return false }
-func (a *PrismAdapter) HaltOnFailed() bool                                       { return false }
-func (a *PrismAdapter) QueueReady() bool                                         { return false }
-func (a *PrismAdapter) NativeUncertain() bool                                    { return false }
-func (a *PrismAdapter) Redactor() *redaction.Redactor                            { return a.redactor }
-func (a *PrismAdapter) LastState() *ResponseState                                { return a.lastState }
-func (a *PrismAdapter) CapabilityEvidence() map[string]any                       { return nil }
-func (a *PrismAdapter) TemplateIdentity() map[string]any                         { return a.templateIdentity }
-func (a *PrismAdapter) SetCaptureArrivals(enabled bool)                          { a.captureArrivals = enabled }
-func (a *PrismAdapter) SetCacheProtocol(protocol string)                         { a.cacheProtocol = protocol }
-func (a *PrismAdapter) SeedVerifiedBinding(_, _ map[string]any)                  {}
-func (a *PrismAdapter) VerifyService(_ context.Context, _ time.Duration) error   { return nil }
+func (a *PrismAdapter) AdapterID() string                                          { return PrismAdapterID }
+func (a *PrismAdapter) Origin() string                                             { return a.client.Origin }
+func (a *PrismAdapter) IdleSource() string                                         { return "/slots:is_processing" }
+func (a *PrismAdapter) ObservationMode() string                                    { return "" }
+func (a *PrismAdapter) LocalProfile() bool                                         { return false }
+func (a *PrismAdapter) HaltOnFailed() bool                                         { return false }
+func (a *PrismAdapter) QueueReady() bool                                           { return false }
+func (a *PrismAdapter) NativeUncertain() bool                                      { return false }
+func (a *PrismAdapter) Redactor() *redaction.Redactor                              { return a.redactor }
+func (a *PrismAdapter) LastState() *ResponseState                                  { return a.lastState }
+func (a *PrismAdapter) CapabilityEvidence() map[string]any                         { return nil }
+func (a *PrismAdapter) TemplateIdentity() map[string]any                           { return a.templateIdentity }
+func (a *PrismAdapter) SetCaptureArrivals(enabled bool)                            { a.captureArrivals = enabled }
+func (a *PrismAdapter) SetCacheProtocol(protocol string)                           { a.cacheProtocol = protocol }
+func (a *PrismAdapter) SeedVerifiedBinding(_, _ map[string]any)                    {}
+func (a *PrismAdapter) VerifyService(_ context.Context, _ time.Duration) error     { return nil }
 func (a *PrismAdapter) PrepareRequest(body map[string]any) (map[string]any, error) { return body, nil }
-func (a *PrismAdapter) Close() error                                             { return a.client.Close() }
+func (a *PrismAdapter) Close() error                                               { return a.client.Close() }
 
-// PrismRequestBody builds the frozen Prism / llama.cpp chat-completion request body.
 func PrismRequestBody(cfg map[string]any, prompt string, stream bool) map[string]any {
 	gen, _ := asMap(cfg["generation"])
 	model, _ := asMap(cfg["model"])
@@ -89,7 +87,6 @@ func (a *PrismAdapter) RequestBody(cfg map[string]any, prompt string, stream boo
 	return PrismRequestBody(cfg, prompt, stream)
 }
 
-// Management performs a GET (when body is nil) or POST JSON management call.
 func (a *PrismAdapter) Management(ctx context.Context, path string, body map[string]any, timeout time.Duration) (any, error) {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
@@ -110,7 +107,6 @@ func (a *PrismAdapter) Management(ctx context.Context, path string, body map[str
 	return parsed, nil
 }
 
-// Slots queries /slots and verifies the single-slot schema (id == 0, bool is_processing).
 func (a *PrismAdapter) Slots(ctx context.Context) ([]map[string]any, error) {
 	raw, err := a.Management(ctx, "/slots", nil, 5*time.Second)
 	if err != nil {
@@ -132,7 +128,6 @@ func (a *PrismAdapter) Slots(ctx context.Context) ([]map[string]any, error) {
 	return []map[string]any{slot}, nil
 }
 
-// WaitIdle polls /slots with bounded backoff until slot 0 reports is_processing == false.
 func (a *PrismAdapter) WaitIdle(ctx context.Context, timeout time.Duration, observe ObserveFunc) (bool, error) {
 	deadline := time.Now().Add(timeout)
 	backoffs := []time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond, 250 * time.Millisecond}
@@ -178,7 +173,6 @@ func (a *PrismAdapter) WaitReady(ctx context.Context, timeout time.Duration, obs
 	return a.WaitIdle(ctx, timeout, observe)
 }
 
-// Generate sends one /v1/chat/completions request (streaming or ordinary) and returns the terminal map.
 func (a *PrismAdapter) Generate(
 	ctx context.Context,
 	body map[string]any,
@@ -223,7 +217,6 @@ func (a *PrismAdapter) Generate(
 	return state.Terminal(now, errCategory, ""), nil
 }
 
-// CheckGPUOffload validates GPU offload flags for CUDA/Metal or CPU pinning (-ngl 0).
 func CheckGPUOffload(backend string, gpuLayers *string) error {
 	if backend == "cuda" || backend == "metal" {
 		if gpuLayers == nil {
@@ -276,7 +269,6 @@ func prismTemplateSource(source string) string {
 	return norm
 }
 
-// MatchesTemplate verifies chat_template against model.template_sha256 and optional Prism binding.
 func MatchesTemplate(model, props, binding map[string]any) bool {
 	serviceTpl, ok := props["chat_template"].(string)
 	if !ok {
@@ -330,8 +322,42 @@ func (a *PrismAdapter) CountTemplate(ctx context.Context, cfg map[string]any, pr
 	return map[string]any{
 		"input_tokens": int64(len(ids)), "output_budget": normalizeScalar(gen["max_tokens"]),
 		"template_prompt_sha256": evidence.SHA256Bytes([]byte(rendered)),
-		"source": "apply-template+tokenize:add_special,parse_special", "verification": "verified",
+		"source":                 "apply-template+tokenize:add_special,parse_special", "verification": "verified",
 	}, nil
+}
+
+func asBudgetInt64(v any) (int64, bool) {
+	if n, ok := asStrictInt64(v); ok {
+		return n, n >= 0
+	}
+	switch f := v.(type) {
+	case float64:
+		if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || math.Trunc(f) != f || f >= float64(1<<63) {
+			return 0, false
+		}
+		return int64(f), true
+	case float32:
+		d := float64(f)
+		if math.IsNaN(d) || math.IsInf(d, 0) || d < 0 || math.Trunc(d) != d || d >= float64(1<<63) {
+			return 0, false
+		}
+		return int64(d), true
+	default:
+		return 0, false
+	}
+}
+
+func verifyContextTokenBudget(inRaw, maxRaw, ctxRaw any) error {
+	inTok, inOK := asBudgetInt64(inRaw)
+	maxTok, maxOK := asBudgetInt64(maxRaw)
+	ctxSize, ctxOK := asBudgetInt64(ctxRaw)
+	if !inOK || !maxOK || !ctxOK || ctxSize <= 0 {
+		return &evidence.PreflightError{Code: "context_budget_invalid"}
+	}
+	if inTok > ctxSize || maxTok > ctxSize-inTok {
+		return &evidence.PreflightError{Code: "context_budget_exceeded"}
+	}
+	return nil
 }
 
 func (a *PrismAdapter) TokenBudget(ctx context.Context, cfg map[string]any, prompt string) (map[string]any, error) {
@@ -341,11 +367,8 @@ func (a *PrismAdapter) TokenBudget(ctx context.Context, cfg map[string]any, prom
 	}
 	gen, _ := asMap(cfg["generation"])
 	cond, _ := asMap(cfg["conditions"])
-	inTok, _ := asStrictInt64(record["input_tokens"])
-	maxTok, _ := asStrictInt64(gen["max_tokens"])
-	ctxSize, _ := asStrictInt64(cond["context_size"])
-	if inTok+maxTok > ctxSize {
-		return nil, &evidence.PreflightError{Code: "context_budget_exceeded"}
+	if err := verifyContextTokenBudget(record["input_tokens"], gen["max_tokens"], cond["context_size"]); err != nil {
+		return nil, err
 	}
 	return record, nil
 }

@@ -301,7 +301,10 @@ func (h *Handler) HandlePayload(ctx context.Context, payload []byte) ([]byte, bo
 	replies, isInit, ver := make([]rpcResponse, 0, len(items)), false, DefaultProtocolVersion
 	for _, item := range items {
 		if ctx != nil && ctx.Err() != nil {
-			break
+			if resp := cancelledRPCResponse(item, ctx.Err()); resp != nil {
+				replies = append(replies, *resp)
+			}
+			continue
 		}
 		resp, initVer := h.handleOneRaw(ctx, item)
 		if initVer != "" {
@@ -318,6 +321,21 @@ func (h *Handler) HandlePayload(ctx context.Context, payload []byte) ([]byte, bo
 		return marshalRPC(replies[0]), isInit, ver
 	}
 	return marshalRPC(replies), isInit, ver
+}
+
+func cancelledRPCResponse(raw []byte, cause error) *rpcResponse {
+	trimmed := bytes.TrimSpace(raw)
+	var req rpcRequest
+	if len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(trimmed, &req) != nil {
+		if len(trimmed) > 0 && trimmed[0] != '{' && json.Valid(trimmed) {
+			return rpcErrorResponse(nil, -32600, "invalid request")
+		}
+		return rpcErrorResponse(nil, -32700, "parse error")
+	}
+	if !hasRPCID(req.ID) {
+		return nil
+	}
+	return rpcErrorResponse(req.ID, -32000, fmt.Sprintf("request cancelled: %v", cause))
 }
 
 func (h *Handler) handleOneRaw(ctx context.Context, raw []byte) (*rpcResponse, string) {

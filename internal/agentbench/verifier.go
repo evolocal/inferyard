@@ -16,10 +16,9 @@ import (
 var (
 	volatileTimestampRe = regexp.MustCompile(`\b(request_timestamp|time\.time|time_ns|monotonic|datetime\.now|uuid)\b`)
 	validQuotaExprRe    = regexp.MustCompile(`used\s*<=\s*limit|limit\s*>=\s*used|not\s*\(\s*used\s*>\s*limit\s*\)`)
-	invertedQuotaRetRe  = regexp.MustCompile(`return\s+used\s*>\s*limit\b`)
+	invertedQuotaRetRe  = regexp.MustCompile(`return\s+\(*\s*used\s*>\s*limit\b`)
 )
 
-// VerifyWorkspace runs deterministic pure-Go assertions over workspaceDir and captures git diff.
 func VerifyWorkspace(workspaceDir string) (VerificationResult, string, error) {
 	if strings.TrimSpace(workspaceDir) == "" {
 		return VerificationResult{}, "", fmt.Errorf("workspace directory is required")
@@ -181,16 +180,180 @@ func extractPythonFunction(src, fnName string) (string, bool) {
 }
 
 func stripPythonComments(src string) string {
-	lines := strings.Split(src, "\n")
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "#") {
+	out, _ := stripPythonCode(src, 0, false)
+	return out
+}
+
+func isPyIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func matchPyStringStart(src string, i int) (quoteIdx int, isFString bool, ok bool) {
+	if i >= len(src) {
+		return 0, false, false
+	}
+	if src[i] == '"' || src[i] == '\'' {
+		return i, false, true
+	}
+	if i > 0 && isPyIdentByte(src[i-1]) {
+		return 0, false, false
+	}
+	if i+2 < len(src) && (src[i+2] == '"' || src[i+2] == '\'') {
+		p := strings.ToLower(src[i : i+2])
+		if p == "fr" || p == "rf" || p == "br" || p == "rb" {
+			return i + 2, p[0] == 'f' || p[1] == 'f', true
+		}
+	}
+	if i+1 < len(src) && (src[i+1] == '"' || src[i+1] == '\'') {
+		switch src[i] {
+		case 'f', 'F':
+			return i + 1, true, true
+		case 'r', 'R', 'b', 'B', 'u', 'U':
+			return i + 1, false, true
+		}
+	}
+	return 0, false, false
+}
+
+func stripPythonCode(src string, start int, stopAtBrace bool) (string, int) {
+	var b strings.Builder
+	b.Grow(len(src) - start)
+	braceDepth, parenDepth, bracketDepth := 0, 0, 0
+	for i := start; i < len(src); {
+		c := src[i]
+		if stopAtBrace {
+			switch c {
+			case '{':
+				braceDepth++
+				b.WriteByte(c)
+				i++
+				continue
+			case '}':
+				if braceDepth == 0 {
+					return b.String(), i + 1
+				}
+				braceDepth--
+				b.WriteByte(c)
+				i++
+				continue
+			case '(':
+				parenDepth++
+				b.WriteByte(c)
+				i++
+				continue
+			case ')':
+				if parenDepth > 0 {
+					parenDepth--
+				}
+				b.WriteByte(c)
+				i++
+				continue
+			case '[':
+				bracketDepth++
+				b.WriteByte(c)
+				i++
+				continue
+			case ']':
+				if bracketDepth > 0 {
+					bracketDepth--
+				}
+				b.WriteByte(c)
+				i++
+				continue
+			case ':':
+				if braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 && (i+1 >= len(src) || src[i+1] != '=') {
+					i++
+					for i < len(src) {
+						if src[i] == '{' {
+							if i+1 < len(src) && src[i+1] == '{' {
+								i += 2
+								continue
+							}
+							nested, next := stripPythonCode(src, i+1, true)
+							b.WriteByte(' ')
+							b.WriteString(nested)
+							b.WriteByte(' ')
+							i = next
+							continue
+						}
+						if src[i] == '}' {
+							return b.String(), i + 1
+						}
+						if src[i] == '\n' {
+							b.WriteByte('\n')
+						}
+						i++
+					}
+					return b.String(), i
+				}
+			}
+		}
+		if c == '#' {
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
 			continue
 		}
-		out = append(out, line)
+		if qIdx, isFStr, ok := matchPyStringStart(src, i); ok {
+			quote := src[qIdx]
+			delimLen := 1
+			if qIdx+2 < len(src) && src[qIdx+1] == quote && src[qIdx+2] == quote {
+				delimLen = 3
+			}
+			b.WriteByte(' ')
+			j := qIdx + delimLen
+			for j < len(src) {
+				if src[j] == '\\' && j+1 < len(src) && (src[j+1] == '\\' || src[j+1] == quote || src[j+1] == '\n') {
+					if src[j+1] == '\n' {
+						b.WriteByte('\n')
+					}
+					j += 2
+					continue
+				}
+				if delimLen == 3 && j+2 < len(src) && src[j] == quote && src[j+1] == quote && src[j+2] == quote {
+					j += 3
+					break
+				}
+				if delimLen == 1 && src[j] == quote {
+					j++
+					break
+				}
+				if delimLen == 1 && src[j] == '\n' {
+					b.WriteByte('\n')
+					j++
+					break
+				}
+				if isFStr {
+					if src[j] == '{' {
+						if j+1 < len(src) && src[j+1] == '{' {
+							j += 2
+							continue
+						}
+						expr, next := stripPythonCode(src, j+1, true)
+						b.WriteByte(' ')
+						b.WriteString(expr)
+						b.WriteByte(' ')
+						j = next
+						continue
+					}
+					if src[j] == '}' && j+1 < len(src) && src[j+1] == '}' {
+						j += 2
+						continue
+					}
+				}
+				if src[j] == '\n' {
+					b.WriteByte('\n')
+				}
+				j++
+			}
+			b.WriteByte(' ')
+			i = j
+			continue
+		}
+		b.WriteByte(c)
+		i++
 	}
-	return strings.Join(out, "\n")
+	return b.String(), len(src)
 }
 
 func captureWorkspaceGitDiff(workspaceDir string) string {
@@ -210,7 +373,6 @@ func captureWorkspaceGitDiff(workspaceDir string) string {
 	cmd.Stdout = &out
 	_ = cmd.Run()
 
-	// Append untracked FIX_SUMMARY.md notice if present and not tracked by git diff HEAD.
 	summaryPath := filepath.Join(workspaceDir, "FIX_SUMMARY.md")
 	if raw, err := os.ReadFile(summaryPath); err == nil && len(raw) > 0 && !strings.Contains(out.String(), "FIX_SUMMARY.md") {
 		if out.Len() > 0 && !strings.HasSuffix(out.String(), "\n") {

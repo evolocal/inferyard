@@ -15,8 +15,6 @@ import (
 	"inferyard/internal/platforms"
 )
 
-// LocalEngineAdapter implements the formal local_openai_v1 adapter for all 6 local families
-// (llama-cpp, mlx-lm, vllm, omlx, polystrata, strata).
 type LocalEngineAdapter struct {
 	*LabAdapter
 	verifyBinding       BindingVerifierFunc
@@ -29,7 +27,6 @@ type LocalEngineAdapter struct {
 	seededFromPreflight bool
 }
 
-// NewLocalEngineAdapter creates a LocalEngineAdapter pinned to a validated loopback origin.
 func NewLocalEngineAdapter(origin string, opts Options) (*LocalEngineAdapter, error) {
 	base, err := NewLabAdapter(LocalOpenAIAdapterID, origin, opts)
 	if err != nil {
@@ -53,7 +50,6 @@ func (a *LocalEngineAdapter) LocalProfile() bool       { return true }
 func (a *LocalEngineAdapter) QueueReady() bool         { return a.queueReady }
 func (a *LocalEngineAdapter) SetQueueReady(ready bool) { a.queueReady = ready }
 
-// LocalRequestBody constructs the per-family OpenAI request body.
 func LocalRequestBody(cfg map[string]any, prompt string, stream bool) map[string]any {
 	eng, _ := asMap(cfg["engine"])
 	gen, _ := asMap(cfg["generation"])
@@ -345,7 +341,6 @@ func (a *LocalEngineAdapter) WaitReady(ctx context.Context, timeout time.Duratio
 	}
 }
 
-// Discover binds the service before and after probing family-specific discovery endpoints.
 func (a *LocalEngineAdapter) Discover(ctx context.Context, cfg map[string]any) (map[string]any, error) {
 	if a.config != nil && !evidence.ValuesEqual(cfg, a.config) {
 		a.verified = false

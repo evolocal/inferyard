@@ -16,10 +16,8 @@ import (
 	embeddedschemas "inferyard/internal/embedded/schemas"
 )
 
-// Draft202012SchemaURI is the required JSON Schema meta-schema URI for all managed contracts.
 const Draft202012SchemaURI = "https://json-schema.org/draft/2020-12/schema"
 
-// ExportedSchemas lists the external JSON Schema contracts in canonical sorted order.
 var ExportedSchemas = []string{
 	"agent_interaction_result",
 	"bundle",
@@ -34,7 +32,6 @@ var ExportedSchemas = []string{
 	"studio_report",
 }
 
-// RawBytes returns the embedded UTF-8 JSON Schema document bytes for name.
 func RawBytes(name string) ([]byte, error) {
 	if !slices.Contains(ExportedSchemas, name) {
 		return nil, fmt.Errorf("unknown schema %q", name)
@@ -46,7 +43,6 @@ func RawBytes(name string) ([]byte, error) {
 	return raw, nil
 }
 
-// Compile compiles the named Draft 2020-12 schema for runtime validation.
 func Compile(name string) (*jsonschema.Schema, error) {
 	raw, err := RawBytes(name)
 	if err != nil {
@@ -55,7 +51,6 @@ func Compile(name string) (*jsonschema.Schema, error) {
 	return CompileBytes("urn:inferyard:schema:"+name, raw)
 }
 
-// CompileBytes compiles raw JSON Schema bytes with Draft 2020-12 validation.
 func CompileBytes(url string, raw []byte) (*jsonschema.Schema, error) {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
@@ -72,8 +67,6 @@ func CompileBytes(url string, raw []byte) (*jsonschema.Schema, error) {
 	return sch, nil
 }
 
-// ValidateJSONFile validates a JSON document on disk against either a named embedded
-// schema (such as "studio_report") or a JSON Schema file path.
 func ValidateJSONFile(schemaRef, jsonPath string) error {
 	sch, err := compileSchemaRef(schemaRef)
 	if err != nil {
@@ -104,9 +97,6 @@ func compileSchemaRef(schemaRef string) (*jsonschema.Schema, error) {
 	return CompileBytes("file://"+filepath.ToSlash(schemaRef), raw)
 }
 
-// ValidateDir verifies the 10 hand-maintained *.schema.json files inside targetDir
-// directly from disk: exact file set, JSON syntax, trailing newline, required metadata,
-// and Draft 2020-12 compilation. Returns any missing or unexpected schema filenames.
 func ValidateDir(targetDir string) ([]string, error) {
 	expected := make(map[string]struct{}, len(ExportedSchemas))
 	for _, name := range ExportedSchemas {
@@ -134,8 +124,6 @@ func ValidateDir(targetDir string) ([]string, error) {
 	return issues, nil
 }
 
-// CheckParity verifies targetDir on disk and ensures every file matches the
-// compile-time embedded copy byte-for-byte.
 func CheckParity(targetDir string) ([]string, error) {
 	issues, err := ValidateDir(targetDir)
 	if err != nil || len(issues) > 0 {

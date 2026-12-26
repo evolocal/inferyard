@@ -12,7 +12,6 @@ import (
 	"inferyard/internal/preparation"
 )
 
-// ParseLaunchDeepLink validates and parses an `inferyard://launch?...` URL safely.
 func ParseLaunchDeepLink(rawURL string) (DeepLinkLaunchTarget, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {

@@ -523,7 +523,6 @@ class TestContractExecution(unittest.TestCase):
             self.assertFalse(seen_work_dirs[0].exists())
             self.assertEqual(list((root / "cache" / "w").iterdir()), [])
 
-            # vLLM on POSIX gets a short exclusive VLLM_RPC_BASE_PATH (safe for AF_UNIX sun_path) that cleans up.
             if sys.platform != "win32":
                 import os
 
@@ -573,7 +572,6 @@ class TestContractExecution(unittest.TestCase):
             used_port = int(str(next(s for s in res.stages if s.stage == "start_health").metrics["port"]))
             self.assertFalse(port_is_open("127.0.0.1", used_port))
 
-            # Injected HTTP 500 failure -> finally still terminates server and releases port
             fail_res = run_engine_contract(
                 catalog, plan, host, opts,
                 model_resolver=lambda _p, _c, _b, _e: fake_model,
@@ -587,7 +585,6 @@ class TestContractExecution(unittest.TestCase):
             fail_port = int(str(next(s for s in fail_res.stages if s.stage == "start_health").metrics["port"]))
             self.assertFalse(port_is_open("127.0.0.1", fail_port))
 
-            # --skip-benchmark marks mini_benchmark SKIPPED (rejected later by promote.py)
             skip_res = run_engine_contract(
                 catalog, plan, host, replace(opts, skip_benchmark=True),
                 model_resolver=lambda _p, _c, _b, _e: fake_model,
@@ -676,14 +673,12 @@ class TestDiscoverAndPromote(unittest.TestCase):
         cand_engines["vllm"] = replace(cand_engines["vllm"], releases=(vllm_cand,))
         cand_catalog: VerifiedCatalog = replace(self.base_catalog, engines=cand_engines)
 
-        # 1) Wrong sha256, skipped mini_benchmark, expired & future timestamps -> all blocked
         self.assertEqual(evaluate_promotion(self.base_catalog, cand_catalog, [_pass_attestation(omlx_cand, "darwin/arm64", _SHA_F, now_iso)], now=now).promoted, ())
         skip_stages = {s: STATUS_PASS for s in REQUIRED_STAGES} | {"mini_benchmark": "SKIPPED"}
         self.assertEqual(evaluate_promotion(self.base_catalog, cand_catalog, [_pass_attestation(omlx_cand, "darwin/arm64", _SHA_A, now_iso, stages=skip_stages)], now=now).promoted, ())
         self.assertEqual(evaluate_promotion(self.base_catalog, cand_catalog, [_pass_attestation(omlx_cand, "darwin/arm64", _SHA_A, stale_iso)], now=now).promoted, ())
         self.assertEqual(evaluate_promotion(self.base_catalog, cand_catalog, [_pass_attestation(omlx_cand, "darwin/arm64", _SHA_A, future_iso)], now=now).promoted, ())
 
-        # 2) Partial promotion: omlx passes, vllm missing linux/amd64:cuda -> omlx promoted, vllm stays base
         vllm_mac_digest = cand_catalog.build_verification_digest(vllm_cand, vllm_cand.builds[0])
         partial = evaluate_promotion(
             self.base_catalog, cand_catalog,
@@ -700,7 +695,6 @@ class TestDiscoverAndPromote(unittest.TestCase):
         reparsed = parse_catalog(partial.merged_catalog.to_dict(), allow_candidate_status=False)
         self.assertEqual(verify_manifest_upgrade(self.base_catalog, reparsed, now=now), [])
 
-        # 3) Full vllm promotion with bundle digest + pip pin attestation succeeds
         full = evaluate_promotion(
             self.base_catalog, cand_catalog,
             [
@@ -713,7 +707,6 @@ class TestDiscoverAndPromote(unittest.TestCase):
         self.assertEqual({p.track for p in full.promoted}, {"omlx", "vllm"})
         self.assertEqual(full.blocked, ())
 
-        # 4) PR --verify-manifest rejects unverified version bump
         bad_pr_engines = dict(self.base_catalog.engines)
         bad_pr_engines["omlx"] = replace(bad_pr_engines["omlx"], releases=(replace(omlx_cand, verification=VerificationSpec("baseline_pinned", now_iso, ("darwin/arm64",), (), ())),))
         with tempfile.TemporaryDirectory() as tmp:
@@ -819,7 +812,6 @@ class TestDiscoverAndPromote(unittest.TestCase):
         )
         from engine_gate.models import DriverManifest, EngineFamilySpec
 
-        # 1) load_driver_manifest parses live `engine list --json` output and falls back on non-zero exit
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fake_cli = _write_exec_script(
@@ -853,8 +845,6 @@ class TestDiscoverAndPromote(unittest.TestCase):
             fallback = load_driver_manifest(failing_cli, strict=False, activate=False)
             self.assertIn("llama-cpp", fallback)
 
-            # 2) A brand-new engine family works through planning, prepare, hardware gating,
-            # and executable discovery purely via DriverManifest without hardcoded family checks.
             custom_dm = DriverManifest(
                 id="custom-bin",
                 display_name="CustomBin",
@@ -990,7 +980,6 @@ class TestSplashIntegration(unittest.TestCase):
             unsupported_reason,
         )
 
-        # Fallback driver manifest covers every family in engines/verified.json including Splash metadata.
         manifest = get_driver_manifest()
         self.assertTrue(set(self.catalog.engines.keys()).issubset(set(manifest.keys())))
         splash_dm = manifest["splash"]
@@ -1001,7 +990,6 @@ class TestSplashIntegration(unittest.TestCase):
         self.assertEqual(splash_dm.min_apple_silicon_gen, 3)
         self.assertEqual(splash_dm.version_path, "/status")
 
-        # parse_driver_manifest parses min_macos_version and min_apple_silicon_gen from CLI JSON.
         parsed = parse_driver_manifest([{
             "id": "splash",
             "display_name": "Splash",
@@ -1015,7 +1003,6 @@ class TestSplashIntegration(unittest.TestCase):
         self.assertEqual(parsed["splash"].min_macos_version, "26.4")
         self.assertEqual(parsed["splash"].min_apple_silicon_gen, 3)
 
-        # Apple Silicon brand parsing, dot-version comparator, and Darwin hardware probe.
         self.assertEqual(parse_apple_silicon_gen("Apple M5 Pro"), 5)
         self.assertEqual(parse_apple_silicon_gen("Apple M3"), 3)
         self.assertEqual(parse_apple_silicon_gen("Apple M2 Max"), 2)
@@ -1040,7 +1027,6 @@ class TestSplashIntegration(unittest.TestCase):
         )
         self.assertEqual((probed_host.macos_version, probed_host.apple_silicon_gen), ("26.4", 3))
 
-        # Hardware gating matrix: M3+/26.4+ accepted; M2, macOS <26.4, unknown Darwin, Linux, Windows skipped.
         for ok_host in (
             _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=3),
             _host("darwin", "arm64", metal=True, macos_version="27.2.1", apple_silicon_gen=5),
@@ -1131,7 +1117,6 @@ class TestSplashIntegration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cache = root / "cache"
-            # SmolLM2 GGUF in cache/gguf must NEVER be used as fallback for Splash.
             (cache / "gguf").mkdir(parents=True)
             (cache / "gguf" / GGUF_MODEL_FILENAME).write_bytes(b"GGUF")
             with patch.dict("os.environ", {"INFERYARD_GATE_SPLASH_MODEL": "", "INFERYARD_GATE_SPLASH_DRAFT_MODEL": ""}, clear=False):
@@ -1144,7 +1129,6 @@ class TestSplashIntegration(unittest.TestCase):
                     (CLASS_MISSING_FIXTURE, ACTION_FIX_ENV_FIXTURE),
                 )
 
-                # Cache MLX directory under cache/splash/
                 mlx_dir = cache / "splash" / "qwen3.8-mlx"
                 mlx_dir.mkdir(parents=True)
                 (mlx_dir / "config.json").write_text("{}", encoding="utf-8")
@@ -1153,7 +1137,6 @@ class TestSplashIntegration(unittest.TestCase):
                     mlx_dir,
                 )
 
-                # Cache GGUF under cache/splash/ takes precedence over MLX dir.
                 gguf_file = cache / "splash" / "qwen3.8.gguf"
                 gguf_file.write_bytes(b"GGUF")
                 self.assertEqual(
@@ -1161,7 +1144,6 @@ class TestSplashIntegration(unittest.TestCase):
                     gguf_file,
                 )
 
-            # Explicit INFERYARD_GATE_SPLASH_MODEL env override works for both GGUF and MLX dir.
             ext_mlx = root / "custom-mlx"
             ext_mlx.mkdir()
             (ext_mlx / "config.json").write_text("{}", encoding="utf-8")
@@ -1171,7 +1153,6 @@ class TestSplashIntegration(unittest.TestCase):
                     ext_mlx.resolve(),
                 )
 
-            # build_launch_spec without and with INFERYARD_GATE_SPLASH_DRAFT_MODEL.
             wrapper = root / "splash-eng" / "splash"
             with patch.dict("os.environ", {"INFERYARD_GATE_SPLASH_DRAFT_MODEL": ""}, clear=False):
                 launch_no_draft = build_launch_spec(
@@ -1199,7 +1180,6 @@ class TestSplashIntegration(unittest.TestCase):
             self.assertIn("--draft-model", launch_draft.argv)
             self.assertEqual(launch_draft.argv[launch_draft.argv.index("--draft-model") + 1], draft_path)
 
-            # discover_executable picks root splash wrapper, NEVER internal engine/splash.
             eng_dir = root / "splash-pkg"
             (eng_dir / "install").mkdir(parents=True)
             (eng_dir / "engine").mkdir(parents=True)
@@ -1212,7 +1192,6 @@ class TestSplashIntegration(unittest.TestCase):
             exe, _, _ = discover_executable(plan, {}, eng_dir)
             self.assertEqual(exe, root_wrapper)
 
-            # poll_server_ready honors Splash's /ready probe (waits on 503 even when /health is 404).
             ready_calls = [0]
 
             class SplashHandler(BaseHTTPRequestHandler):
@@ -1505,7 +1484,6 @@ class TestAutoTuneStage(unittest.TestCase):
             inst_gate = work_dir / "gate-installation.json"
             inst_gate.write_text("{}", encoding="utf-8")
 
-            # 1) llama-cpp with non-canonical gate-installation.json -> uses --engine <llama-server>
             llama_bin = eng_dir / "llama-server"
             llama_plan_cmd, llama_run_cmd, llama_out = build_auto_tune_commands(
                 by_family["llama-cpp"], inferyard_bin=cli_bin, executable=llama_bin,
@@ -1522,7 +1500,6 @@ class TestAutoTuneStage(unittest.TestCase):
             self.assertEqual(llama_run_cmd[llama_run_cmd.index("--out") + 1], str(llama_out))
             self.assertEqual(expected_auto_tune_source("llama-cpp"), "llama_cpp_auto")
 
-            # 2) splash with canonical installation.json + optional INFERYARD_GATE_SPLASH_DRAFT_MODEL
             draft_path = str(root / "draft.gguf")
             with patch.dict("os.environ", {"INFERYARD_GATE_SPLASH_DRAFT_MODEL": draft_path}, clear=False):
                 sp_plan, sp_run, _ = build_auto_tune_commands(
@@ -1535,7 +1512,6 @@ class TestAutoTuneStage(unittest.TestCase):
             self.assertEqual(sp_run[sp_run.index("--draft-model") + 1], draft_path)
             self.assertEqual(expected_auto_tune_source("splash"), "splash_auto")
 
-            # 3) mlx-lm & vllm with canonical installation.json -> --installation
             for fam, want_src in (("mlx-lm", "mlx_lm_auto"), ("vllm", "vllm_auto")):
                 p_cmd, r_cmd, _ = build_auto_tune_commands(
                     by_family[fam], inferyard_bin=cli_bin, executable=eng_dir / "venv" / "bin" / "python3",
@@ -1546,7 +1522,6 @@ class TestAutoTuneStage(unittest.TestCase):
                 self.assertIn("--boot-timeout", r_cmd)
                 self.assertEqual(expected_auto_tune_source(fam), want_src)
 
-            # 4) strata uses --engine-dir (never --installation/--engine/--boot-timeout) and --no-quiet-check on run
             st_plan, st_run, _ = build_auto_tune_commands(
                 by_family["strata"], inferyard_bin=cli_bin, executable=eng_dir / ".venv" / "bin" / "python",
                 inst_path=inst_canonical, engine_dir=eng_dir, model_path=root / "strata-qwen.json",
@@ -1561,7 +1536,6 @@ class TestAutoTuneStage(unittest.TestCase):
             self.assertEqual(st_run[st_run.index("--out") + 1], str(work_dir / "auto-tune.json"))
             self.assertEqual(expected_auto_tune_source("strata"), "strata_auto")
 
-            # Strata falls back to engine_dir when inst_path is not canonical installation.json
             st_plan_fb, _, _ = build_auto_tune_commands(
                 by_family["strata"], inferyard_bin=cli_bin, executable=eng_dir / ".venv" / "bin" / "python",
                 inst_path=inst_gate, engine_dir=eng_dir, model_path=root / "strata-qwen.json",
@@ -1614,7 +1588,6 @@ class TestAutoTuneStage(unittest.TestCase):
                 )
                 return res, evs
 
-            # 1) PASS on `tuned` + proof Stage 2 server stopped BEFORE tune ran + gpu_lock held + teardown ONCE
             lock = threading.Lock()
             lock_held_during_tune: list[bool] = []
             orig_run_auto_tune = contract_mod.run_auto_tune
@@ -1661,14 +1634,12 @@ class TestAutoTuneStage(unittest.TestCase):
             self.assertEqual([e["phase"] for e in evs_tuned], ["plan", "run"])
             self.assertTrue(all(e["stage2_port_open"] is False for e in evs_tuned))
 
-            # 2) PASS on `no_gain`
             res_nogain, _ = _run_case("no_gain")
             self.assertEqual(res_nogain.status, STATUS_PASS, res_nogain.reason)
             assert res_nogain.attestation is not None
             self.assertEqual(res_nogain.attestation.stages["auto_tune"], STATUS_PASS)
             self.assertEqual([s.stage for s in res_nogain.stages].count("teardown"), 1)
 
-            # 3) SKIPPED when --plan --json reports supported: false (run never called, track still passes)
             res_unsup, evs_unsup = _run_case("plan_unsupported")
             self.assertEqual(res_unsup.status, STATUS_PASS, res_unsup.reason)
             assert res_unsup.attestation is not None
@@ -1676,7 +1647,6 @@ class TestAutoTuneStage(unittest.TestCase):
             self.assertEqual([e["phase"] for e in evs_unsup], ["plan"])
             self.assertEqual([s.stage for s in res_unsup.stages].count("teardown"), 1)
 
-            # 4) FAIL cases: non-zero exit, missing artifact, corrupt artifact, mismatched provenance source
             for bad_mode, expected_substr in (
                 ("plan_exit_error", "tune plan failed"),
                 ("plan_bad_json", "malformed JSON"),
@@ -1699,14 +1669,12 @@ class TestAutoTuneStage(unittest.TestCase):
                 self.assertEqual(res_bad.diagnosis["failure_class"], CLASS_AUTO_TUNE)
                 self.assertIn("--with-tune", str(res_bad.diagnosis["repro_command"]))
 
-            # On bad_source (last case above), diagnostics captured redacted auto-tune.json!
             saved_tune = diag_dir / "llama-cpp-upstream__linux_amd64_cpu" / "auto-tune.json"
             self.assertTrue(saved_tune.is_file())
             saved_tune_text = saved_tune.read_text(encoding="utf-8")
             self.assertIn('"source": "manual"', saved_tune_text)
             self.assertNotIn("alice", saved_tune_text)
 
-            # 5) Exception raised by run_auto_tune -> still records teardown ONCE and releases gpu_lock
             with patch.object(contract_mod, "run_auto_tune", side_effect=TimeoutError("CLI command 'inferyard tune llama-cpp' timed out after 300.0s")):
                 res_exc, _ = _run_case("tuned", gpu_lock=lock)
             self.assertFalse(lock.locked())
@@ -1717,7 +1685,6 @@ class TestAutoTuneStage(unittest.TestCase):
             assert res_exc.diagnosis is not None
             self.assertEqual(res_exc.diagnosis["failure_class"], CLASS_INFRA_TRANSIENT)
 
-            # 6) Stage 3 failure with with_tune=True -> auto_tune MUST NOT run, teardown recorded ONCE
             events_path.unlink(missing_ok=True)
             res_inf_fail = run_engine_contract(
                 self.catalog, plan, host,
@@ -1751,7 +1718,6 @@ class TestAutoTuneStage(unittest.TestCase):
             events_path = root / "tune_events.jsonl"
             ctrl_path = root / "tune_control.json"
 
-            # omlx has supports_native_auto_tune=False -> SKIPPED without ever calling `inferyard tune`
             opts = ContractOptions(
                 inferyard_bin=fake_cli, cache_dir=root / "cache",
                 skip_benchmark=True, with_tune=True, health_timeout_s=15.0, inference_timeout_s=15.0,
@@ -1770,7 +1736,6 @@ class TestAutoTuneStage(unittest.TestCase):
             self.assertEqual([s.stage for s in res_omlx.stages].count("teardown"), 1)
             self.assertFalse(events_path.exists())
 
-            # Strata overlay config artifact validation: inferyard_tuning.source == "strata_auto"
             eng_dir = root / "strata-eng"
             eng_dir.mkdir()
             inst_file = eng_dir / "installation.json"
@@ -1826,7 +1791,6 @@ class TestAutoTuneStage(unittest.TestCase):
         )
         from engine_gate.models import EngineRunResult
 
-        # 1) runner CLI flag parsing + non-positive --tune-minutes rejection
         parser = runner.build_parser()
         parsed = parser.parse_args(["--with-tune", "--tune-minutes", "1.5"])
         self.assertTrue(parsed.with_tune)
@@ -1835,7 +1799,6 @@ class TestAutoTuneStage(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 parser.parse_args(["--tune-minutes", bad_val])
 
-        # 2) execute_plans_pipelined forwards with_tune and tune_minutes across parallel workers
         host = _host("linux", "amd64")
         plans, _ = plan_track_runs(self.catalog, host, tracks=("llama-cpp-upstream", "llama-cpp-prism"))
         seen_opts: list[tuple[bool, float]] = []
@@ -1861,7 +1824,6 @@ class TestAutoTuneStage(unittest.TestCase):
             runner.execute_plans_pipelined(self.catalog, plans, host, opts, prepare_workers=2, keep_going=True)
         self.assertEqual(seen_opts, [(True, 1.25), (True, 1.25)])
 
-        # 3) diagnose classification and suspect files for auto_tune
         self.assertEqual(
             classify_failure("auto_tune", "auto_tune: tune run failed (exit 4)"),
             (CLASS_AUTO_TUNE, ACTION_AUTO_HEAL),
@@ -1887,7 +1849,6 @@ class TestAutoTuneStage(unittest.TestCase):
         self.assertIn("cmd/inferyard/tune_cli.go", suspects)
         self.assertIn("tools/engine_gate/contract_stages.py", suspects)
 
-        # 4) promote.py accepts attestations containing extra_stages["auto_tune"] = "PASS"
         now = datetime(2026, 12, 23, 12, 0, 0, tzinfo=UTC)
         now_iso = "2026-12-23T12:00:00Z"
         omlx_base = self.catalog.get_track("omlx")

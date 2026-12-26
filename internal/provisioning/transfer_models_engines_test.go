@@ -350,7 +350,6 @@ func TestHFMirrorFallbackProbeAndScrub(t *testing.T) {
 			t.Fatalf("unexpected hit sequence for code=%d: %v", code, hits)
 		}
 	}
-	// Custom HF_ENDPOINT must NOT fallback to official huggingface.co
 	customHits := 0
 	customHC := newMockClient(t, func(r *http.Request) (*http.Response, error) {
 		customHits++
@@ -362,7 +361,6 @@ func TestHFMirrorFallbackProbeAndScrub(t *testing.T) {
 	}); err == nil || customHits == 0 {
 		t.Fatalf("expected custom mirror error without fallback, hits=%d err=%v", customHits, err)
 	}
-	// ProbeHFMirror: active JSON, HTML captive portal, 503 unreachable
 	for _, tc := range []struct {
 		code       int
 		ct, body   string
@@ -380,7 +378,6 @@ func TestHFMirrorFallbackProbeAndScrub(t *testing.T) {
 			t.Fatalf("probe(%d,%s)=%+v want %s", tc.code, tc.ct, got, tc.wantStatus)
 		}
 	}
-	// ScrubHFCredentialEnv case-insensitive scrub
 	env := map[string]string{"hf_token": "tok", "HF_HUB_TOKEN": "tok2", "HUGGING_FACE_HUB_TOKEN": "tok3", "HF_TOKEN_PATH": "/p", "KEEP": "1"}
 	ScrubHFCredentialEnv(env)
 	if env["KEEP"] != "1" || env[HFImplicitTokenDisableKey] != "1" || env["hf_token"] != "" || env["HF_HUB_TOKEN"] != "" {
@@ -438,7 +435,6 @@ func TestProxyValidationBypassAndOSParsers(t *testing.T) {
 	if err != nil || !strings.Contains(strings.Join(env, "\n"), "HTTPS_PROXY=http://127.0.0.1:7890") || strings.Contains(strings.Join(env, "\n"), "old:1") {
 		t.Fatalf("applySubprocessProxyEnv=%v err=%v", env, err)
 	}
-	// Verify restart-in-place does not splice stale mirror .part bytes
 	partDir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(partDir, "m.gguf.part"), []byte("CORRUPT"), 0o600)
 	if err := preflightModelAcquireOutDir(partDir, true, "m.gguf"); err != nil {
@@ -471,7 +467,6 @@ func TestModelParsingResolutionAndAcquisition(t *testing.T) {
 		}
 	}
 
-	// Mock HF + ModelScope server for resolve + single + sharded + companion + directory acquire
 	files := map[string]string{
 		"/org/repo/resolve/" + rev + "/m.gguf":                           "SINGLE-GGUF",
 		"/org/repo/resolve/" + rev + "/sh-00001-of-00002.gguf":           "SHARD-1",
@@ -509,7 +504,6 @@ func TestModelParsingResolutionAndAcquisition(t *testing.T) {
 	})
 	t.Setenv("TEST_HF_TOK", "hf_secret")
 
-	// 1. ResolveModelURLTyped (file + directory)
 	resolved, err := ResolveModelURLTyped(context.Background(), ModelResolveOptions{
 		URL: "https://huggingface.co/org/repo/blob/main/m.gguf", Client: hc, TokenEnv: "TEST_HF_TOK",
 	})
@@ -522,7 +516,6 @@ func TestModelParsingResolutionAndAcquisition(t *testing.T) {
 	if err != nil || dirRes.Kind != "directory" || dirRes.Bytes == nil || *dirRes.Bytes != 31 {
 		t.Fatalf("ResolveModelURLTyped(dir)=%+v err=%v", dirRes, err)
 	}
-	// 2. Single-file GGUF with cross-platform ModelScope companion (token isolated)
 	compOut := filepath.Join(t.TempDir(), "bundle")
 	res, err := AcquireModel(context.Background(), ModelAcquireOptions{
 		Source: "https://huggingface.co/org/repo/blob/" + rev + "/m.gguf", OutDir: compOut,
@@ -535,7 +528,6 @@ func TestModelParsingResolutionAndAcquisition(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(compOut, "ple.gguf")); err != nil || string(b) != "COMPANION-PLE" {
 		t.Fatalf("companion file=%q err=%v", b, err)
 	}
-	// 3. Multi-shard GGUF
 	shardOut := filepath.Join(t.TempDir(), "sharded")
 	res, err = AcquireModel(context.Background(), ModelAcquireOptions{
 		Source: "https://huggingface.co/org/repo/blob/" + rev + "/sh-00001-of-00002.gguf", OutDir: shardOut, Client: hc, RequirePinned: true,
@@ -543,7 +535,6 @@ func TestModelParsingResolutionAndAcquisition(t *testing.T) {
 	if err != nil || res["bytes"] != int64(14) {
 		t.Fatalf("sharded acquire=%v err=%v", res, err)
 	}
-	// 4. Directory model acquire
 	dirOut := filepath.Join(t.TempDir(), "dirmodel")
 	res, err = AcquireModel(context.Background(), ModelAcquireOptions{
 		Source: "https://huggingface.co/org/repo/tree/" + rev, OutDir: dirOut, Kind: "directory", Client: hc, RequirePinned: true,
@@ -551,7 +542,6 @@ func TestModelParsingResolutionAndAcquisition(t *testing.T) {
 	if err != nil || res["files"] != 3 {
 		t.Fatalf("dir acquire=%v err=%v", res, err)
 	}
-	// 5. Checksum mismatch cleans up staged parts
 	badOut := filepath.Join(t.TempDir(), "bad")
 	requirePrepReason(t, func() error {
 		_, e := AcquireModel(context.Background(), ModelAcquireOptions{
@@ -609,7 +599,6 @@ func TestAutoEngineCatalogAndTier2Mirror(t *testing.T) {
 		t.Fatalf("ExpectedEnginePartNames=%v err=%v", parts, err)
 	}
 
-	// Tier 2 R2 primary -> upstream fallback & StagePinnedWheels dedup
 	t.Setenv(EngineMirrorBaseEnvVar, "https://r2.test.local")
 	origReg := tier2MirrorRegistry
 	t.Cleanup(func() { tier2MirrorRegistry = origReg })
@@ -660,12 +649,10 @@ func TestAcquireAndPrepareEngineWithCUDARuntimeAndNInfer(t *testing.T) {
 		return httpResp(r, 404, "no", nil), nil
 	})
 
-	// 1. AcquireEngine raw archive
 	acqOut := filepath.Join(dir, "acq")
 	if res, err := AcquireEngine(context.Background(), EngineAcquireOptions{Source: "https://dl.example/llama.tar.gz", OutDir: acqOut, Client: hc}); err != nil || res["sha256"] != sha256Hex(engBytes) {
 		t.Fatalf("AcquireEngine=%v err=%v", res, err)
 	}
-	// 2. PrepareEngine with CUDA .so + symlink extraction
 	prepOut := filepath.Join(dir, "prep")
 	res, err := PrepareEngine(context.Background(), EnginePrepareOptions{
 		Source: "https://dl.example/llama.tar.gz", OutDir: prepOut, Client: hc,
@@ -680,7 +667,6 @@ func TestAcquireAndPrepareEngineWithCUDARuntimeAndNInfer(t *testing.T) {
 	if rcpt := ReadManagedEngineReceipt(prepOut); rcpt == nil || rcpt["family"] != "llama-cpp" {
 		t.Fatalf("managed receipt=%v", rcpt)
 	}
-	// 3. PrepareEngine NInfer bundle writes remapped installation.json and stages runtime DLL
 	niOut := filepath.Join(dir, "ninfer")
 	if _, err := PrepareEngine(context.Background(), EnginePrepareOptions{Source: "https://dl.example/ninfer.zip", OutDir: niOut, Client: hc}); err != nil {
 		t.Fatalf("PrepareEngine(ninfer)=%v", err)

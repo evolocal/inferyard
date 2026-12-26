@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build a minimal release InferYard Studio.app bundle and run ReleaseUITests.
-# Must run with cwd=studio and RUNNER_TEMP set.
 : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
 
 echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --app <InferYard Studio.app> --e2e-root <e2e>"

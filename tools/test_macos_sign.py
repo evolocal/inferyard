@@ -96,7 +96,6 @@ class MacOSSignTests(unittest.TestCase):
             list_set = [c for c in cmds if c[:3] == ["security", "list-keychains", "-d"] and "-s" in c]
             self.assertEqual(list_set[-1][-2:], [out["keychain"], "/Users/runner/Library/Keychains/login.keychain-db"])
 
-            # Duplicate G2 CA is ignored; other G2 errors fail; p12 failure cleans up & redacts password.
             self.assertEqual(macos_sign.setup_signing_env(_full_env(), Path(td) / "dup", runner=make_runner(g2_rc=1, g2_err="The specified item already exists in the keychain."))["enabled"], "true")
             with self.assertRaisesRegex(SystemExit, "Unknown format"):
                 macos_sign.setup_signing_env(_full_env(), Path(td) / "badg2", runner=make_runner(g2_rc=1, g2_err="Unknown format"))
@@ -134,7 +133,6 @@ class MacOSSignTests(unittest.TestCase):
             self.assertTrue(any(c[:3] == ["xcrun", "stapler", "staple"] for c in cmds))
             self.assertFalse((state / "darwin-cli-notary.zip").exists())
 
-            # Rejection fetches Apple notary log.
             def rej_run(cmd: list[str], *, capture_output: bool = False, text: bool = False) -> subprocess.CompletedProcess[str]:
                 if cmd[:3] == ["xcrun", "notarytool", "submit"]:
                     return _cp(0, stdout=json.dumps({"id": "bad-sub-9", "status": "Invalid"}))
@@ -145,7 +143,6 @@ class MacOSSignTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, r"(?s)bad-sub-9.*not signed with a valid Developer ID"):
                 macos_sign.sign_and_notarize(dmg_path=dmg, cli_paths=[], identity=SAMPLE_SHA1, keychain=state / "kc", p8_path=p8, key_id=SAMPLE_KEY_ID, issuer_id=SAMPLE_ISSUER, state_dir=state, runner=rej_run)
 
-            # Symlink refusal + duplicate CLI basename refusal.
             if os.name == "posix" and hasattr(os, "O_NOFOLLOW"):
                 victim, link = root / "victim.txt", root / "link.p8"
                 victim.write_bytes(b"keep")
