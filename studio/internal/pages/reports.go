@@ -282,7 +282,7 @@ func (v *viewState) reportSourceView(report *reportViewState, run core.ReportRun
 func reportSweepHistoryBadge(key string, onClick func()) {
 	t, scale, lbl := design.TokensOf(), design.StateScale(rptSI), tr("sweep.history.badge")
 	bdr := pick(currentPreferences().HighContrast, t.Color.BorderStrong, t.Color.BorderDefault)
-	ui.ButtonBase().Key(key).Label(lbl).Style(rptNS, s.AlignSelf(s.Center), rptCenter, s.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact), s.Radius(t.Radius.Full), s.Background(t.Color.Surface), s.BorderWidth(1), s.BorderColor(bdr), s.Hover(s.Background(t.Color.SurfaceHover))).OnClick(onClick).OnShortcut(0, ui.KeyEnter, onClick).Children(func() { scLine(lbl, t.Type.ShellLabel, 500, scale.Fg, true) })
+	ui.ButtonBase().Key(key).Label(lbl).Style(rptNS, s.AlignSelf(s.Center), rptCenter, s.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact), s.Radius(t.Radius.SM), s.Background(t.Color.Surface), s.BorderWidth(1), s.BorderColor(bdr), s.Hover(s.Background(t.Color.SurfaceHover))).OnClick(onClick).OnShortcut(0, ui.KeyEnter, onClick).Children(func() { scLine(lbl, t.Type.ShellLabel, 500, scale.Fg, true) })
 }
 
 func (v *viewState) reportSourcesDialog() {

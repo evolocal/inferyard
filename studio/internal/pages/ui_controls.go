@@ -190,7 +190,7 @@ func phaseProgress(o phaseProgressOptions) {
 				ui.Box().Style(s.Height(2), s.MinWidth(10), s.MaxWidth(28), s.Grow(1), s.Radius(t.Radius.Full), s.Background(pick(i <= o.Current, t.Color.Success.Solid.Alpha(.55), t.Color.BorderDefault)))
 			})
 			stepNum, labelW, curScale := fmt.Sprintf("%d", i+1), boldStableWidth(label, t.Type.Caption), pick(o.Failed, t.Color.Danger, t.Color.Active)
-			pill := ui.Row().Style(s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX, t.Space.Inset.MicroY, t.Space.Inset.MicroY), s.Radius(t.Radius.Full), border1(s.Transparent))
+			pill := ui.Row().Style(s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX, t.Space.Inset.MicroY, t.Space.Inset.MicroY), s.Radius(t.Radius.Control), border1(s.Transparent))
 			var cBg, cBdr, lblFg s.Color
 			var circleBody func()
 			switch {
@@ -781,7 +781,7 @@ func styleSegmentedItem(item ui.Element, label string, active, disabled bool, se
 }
 func segmentedTrackMetrics() (trackPad, trackRadius, itemRadius, segHeight float32, trackAttr s.Attr) {
 	t, dark := design.TokensOf(), ui.Current().Theme().Dark
-	trackPad, trackRadius = t.Space.Inset.ControlY, t.Radius.Floating
+	trackPad, trackRadius = t.Space.Inset.ControlY, t.Radius.Control
 	itemRadius, segHeight = design.ConcentricRadius(trackRadius, trackPad), max(float32(20), t.Control.MD-trackPad*2-2)
 	trackBdr := pick(currentPreferences().HighContrast, t.Color.BorderStrong, pick(dark, t.Color.BorderDefault, t.Color.BorderSubtle))
 	trackAttr = s.Of(noShrink, s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.MinHeight(t.Control.MD),

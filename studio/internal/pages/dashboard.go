@@ -853,8 +853,8 @@ func (w *viewState) activeRunViewWithBar(task *core.RunTask, embedBar bool) {
 				caseText, sc, hc := trf("detail.current_case", "case_id", cid), design.StateScale(design.StateActive), currentPreferences().HighContrast
 				boxOf(func() { truncTextMiddle(caseText, currentTheme().Rem(.86), 400, sc.Fg, true).Style(maxFill) },
 					style.MinWidth(pick(isCompactContent(640), float32(0), float32(120))), maxFill, style.Shrink(1), centerXY,
-					style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Full),
-					style.Background(pick(hc, t.Color.Surface, sc.SubtleBg)), border1(pick(hc, sc.Border, style.Transparent))).Label(caseText)
+					style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.SM),
+					style.Background(pick(hc, t.Color.Surface, sc.SubtleBg)), border1(pick(hc, sc.Border, sc.Border.Alpha(.65)))).Label(caseText)
 			}
 		}, growMin0, style.MinHeight(badgeRowMinHeight()), style.Justify(style.End))
 		emitIf(embedBar, func() {

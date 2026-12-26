@@ -489,7 +489,7 @@ func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
 func (s *viewState) renderCatalogChipGroup(keyPrefix string, items [][2]string, target *string, tabularNonAll, wrap bool) {
 	t := design.TokensOf()
 	in, c, ty := t.Space.Inset, t.Color, t.Type
-	cs := sy.Of(sy.MinHeight(t.Control.SM), sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Full))
+	cs := sy.Of(sy.MinHeight(t.Control.SM), sy.Padding(in.ControlY, in.NestedY), sy.Radius(t.Radius.Control))
 	pick(wrap, hWrapCenter, hShrink)(t.Space.Rel.Atomic, func() {
 		for _, it := range items {
 			id, lbl, act := it[0], tr(it[1]), *target == it[0]

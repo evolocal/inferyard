@@ -768,7 +768,7 @@ func renderJumpToLatestPill(key string, onClick func()) {
 	t, jumpLabel := design.TokensOf(), tr("chat.action.scroll_bottom")
 	ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(10), style.Justify(style.Center)).PassThrough(true).Children(func() {
 		btn := design.ApplyShadow(ui.ButtonBase().Key(key).Style(style.MinHeight(28), style.Padding(0, t.Space.Inset.ControlX, 0, t.Space.Inset.ControlCompact), centerXY,
-			style.Radius(t.Radius.Full), style.Background(t.Color.Elevated), border1(t.Color.BorderDefault), style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong))).Label(jumpLabel), t.Elevation.XS)
+			style.Radius(t.Radius.Control), style.Background(t.Color.Elevated), border1(t.Color.BorderDefault), style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong))).Label(jumpLabel), t.Elevation.XS)
 		emitIf(onClick != nil, func() { btn.OnClick(onClick) })
 		btn.Children(func() {
 			hCenter(t.Space.Rel.Atomic, func() {

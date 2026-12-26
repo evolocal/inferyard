@@ -900,7 +900,7 @@ func pillTextBadge(label string, fontSize, padY, padX float32, bg, bdr, fg style
 		emitIf(leading != nil, leading)
 		txtEl = txtOf(label, fontSize, fg, style.FontWeight(500), tnumSingle, style.MinWidth(0))
 	}, noShrink, maxFill, style.MinWidth(0), style.AlignSelf(style.Start), centerXY,
-		styleIf(leading != nil, style.Gap(t.Space.Rel.Atomic)), style.Padding(padY, padX), style.Radius(t.Radius.Full), style.Background(bg), border1(bdr)).Label(label)
+		styleIf(leading != nil, style.Gap(t.Space.Rel.Atomic)), style.Padding(padY, padX), style.Radius(t.Radius.SM), style.Background(bg), border1(bdr)).Label(label)
 	tooltipOnParentIfTruncated(el, txtEl, label, fontSize, 500)
 	return el
 }
@@ -925,7 +925,7 @@ func badge(label string, kind design.StateKind, opts badgeOptions) ui.Element {
 	}
 	outlined := opts.Style == badgeOutline || c.Preferences().HighContrast
 	bdrCol := pick(c.Preferences().HighContrast, scale.Border, pick(outlined, t.Color.BorderDefault, pick(kind == design.StateNeutral, t.Color.BorderSubtle, scale.Border.Alpha(.65))))
-	return pillTextBadge(label, fontSize, padY, padX, pick(outlined, t.Color.Surface, scale.SubtleBg), bdrCol, scale.Fg, nil).Style(styleIf(opts.Style == badgeOutline, style.Radius(t.Radius.SM)))
+	return pillTextBadge(label, fontSize, padY, padX, pick(outlined, t.Color.Surface, scale.SubtleBg), bdrCol, scale.Fg, nil)
 }
 func inlineBadge(label string, kind design.StateKind, opts badgeOptions) ui.Element {
 	return badge(label, kind, opts).Style(style.AlignSelf(style.Center))
@@ -1471,7 +1471,7 @@ func computeBackendBadgeWithSize(backend string, compact bool) bool {
 		return true
 	}
 	scale, hc := design.StateScale(kind), c.Preferences().HighContrast
-	pillTextBadge(label, c.Theme().Rem(.86), padY, padX, pick(hc, t.Color.Surface, scale.SubtleBg), pick(hc, scale.Border, style.Transparent), scale.Fg, func() {
+	pillTextBadge(label, c.Theme().Rem(.86), padY, padX, pick(hc, t.Color.Surface, scale.SubtleBg), pick(hc, scale.Border, scale.Border.Alpha(.65)), scale.Fg, func() {
 		renderBrandBackendIcon(backend, 12, scale.Fg)
 	}).Style(style.AlignSelf(style.Center))
 	return true

@@ -189,7 +189,7 @@ func (v *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 	lbl, rm, whole := taskLabelFor(design.ContextLocale(), t), currentTheme().Rem(.86), !v.remoteView() && v.task.stage != ""
 	dotB := func() { scLine(lbl, rm, 500, scale.Fg, true) }
 	opt := destructiveOption{kind: destructiveCancelRun, id: t.TaskId, label: tr("common.confirm.cancel_run.label"), confirmLabel: tr("common.confirm.cancel_run.confirm"), prompt: cancelRunPrompt(whole), disabled: (v.remoteView() && !v.activeNodeOnline()) || (v.busy && v.task.stage == "") || terminal(t.State) || t.State == "cancelling"}
-	pillA := []s.Attr{s.AlignSelf(s.Center), s.Justify(s.Center), s.Padding(in.ControlY, in.ControlCompact), s.Radius(tok.Radius.Full), s.Background(pick(hc, c.Surface, scale.SubtleBg)), s.BorderWidth(1), s.BorderColor(pick(hc, scale.Border, scale.Border.Alpha(.65)))}
+	pillA := []s.Attr{s.AlignSelf(s.Center), s.Justify(s.Center), s.Padding(in.ControlY, in.ControlCompact), s.Radius(tok.Radius.SM), s.Background(pick(hc, c.Surface, scale.SubtleBg)), s.BorderWidth(1), s.BorderColor(pick(hc, scale.Border, scale.Border.Alpha(.65)))}
 	midCol := rptDo(func() {
 		hWrapCenter(g.Tight, rptDo(func() { heading(benchmarkTaskTitle(t), 2) }, func() { hShrink(g.Atomic, dotB).Style(pillA...).Label(lbl) }))
 	}, func() { rptCell(t.TaskId, ty.Caption, c.FgSecondary, false, true, true, true, t.TaskId) })

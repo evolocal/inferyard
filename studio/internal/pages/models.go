@@ -1454,7 +1454,7 @@ func (s *viewState) modelStorageAndRootsView() {
 	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
 	extra := slices.DeleteFunc(slices.Clone(s.registry.ModelRoots), func(d string) bool { return mdlTrim(prim) != "" && sameModelRoot(d, prim) })
 	free, sug := cmp.Or(mdlCond(s.registry.DiskFreeBytes != nil, func() string { return compactAssetBytes(*s.registry.DiskFreeBytes) }), "—"), s.suggestedDirsForView()
-	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(t.Control.XS), sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Full), sy.Background(pick(ui.Current().Theme().Dark, c.Sunken, c.Canvas)), border1(c.BorderSubtle)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
+	chipS, rmTip, dS := sy.Of(mdlFullW, mdlMin0, sy.MinHeight(t.Control.XS), sy.Padding(in.ControlY, in.ControlCompact), sy.Radius(t.Radius.Control), sy.Background(pick(ui.Current().Theme().Dark, c.Sunken, c.Canvas)), border1(c.BorderSubtle)), tr("models.roots.remove"), sy.Of(mdlTnum, mdlGrow0, mdlOneLn)
 	sumT, szH := mdlTRf("models.storage.summary", "used", compactAssetBytes(s.registry.TotalModelBytes), "free", free), sizeHeightTransition()
 	extFn := func() {
 		for _, d := range extra {

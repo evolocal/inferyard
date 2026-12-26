@@ -427,7 +427,7 @@ func sweepOptionChip(k, l string, c *bool) { swpOptionChipSig(k, l, bindSignal(c
 func swpOptionChipSig(key, label string, sig *ui.Signal[bool]) {
 	t, clr, in, rel := swpTok()
 	sc, on, mw := design.StateScale(swpSA), sig.Peek(), s.MinWidth(boldStableWidth(label, t.Type.Caption))
-	chip := ui.CheckboxBase(sig).Key(key).Label(label).Style(swpNoShr, s.Align(s.Center), s.Gap(rel.Atomic), s.MinHeight(t.Control.SM), s.Padding(in.ControlY, in.NestedY), s.Radius(t.Radius.Full))
+	chip := ui.CheckboxBase(sig).Key(key).Label(label).Style(swpNoShr, s.Align(s.Center), s.Gap(rel.Atomic), s.MinHeight(t.Control.SM), s.Padding(in.ControlY, in.NestedY), s.Radius(t.Radius.Control))
 	applySweepSelectableStyle(chip, on, clr.BorderStrong, clr.BorderSubtle)
 	w, fg := s.Weight(pick(on, 600, 500)), pick(on, sc.Fg, clr.FgSecondary)
 	tx := func() { swpTxt(label, t.Type.Caption, w, fg, true, swp1L) }
@@ -855,7 +855,7 @@ func sweepHistoryBadge(key string, onClick func()) ui.Element {
 	t, clr, in, _ := swpTok()
 	sc, lbl, sz := design.StateScale(swpSI), tr("sweep.history.badge"), currentTheme().Rem(.86)
 	bdr := pick(currentPreferences().HighContrast, sc.Border, sc.Border.Alpha(.75))
-	btn := ui.ButtonBase().Key(key).Label(lbl).Style(swpNoShr, s.AlignSelf(s.Center), centerXY, s.Padding(in.ControlY, in.ControlCompact), s.Radius(t.Radius.Full), s.Background(clr.Surface), s.Hover(s.Background(clr.SurfaceHover)), border1(bdr)).Children(func() { swpTxt(lbl, sz, 500, sc.Fg, true, swp1L) })
+	btn := ui.ButtonBase().Key(key).Label(lbl).Style(swpNoShr, s.AlignSelf(s.Center), centerXY, s.Padding(in.ControlY, in.ControlCompact), s.Radius(t.Radius.SM), s.Background(clr.Surface), s.Hover(s.Background(clr.SurfaceHover)), border1(bdr)).Children(func() { swpTxt(lbl, sz, 500, sc.Fg, true, swp1L) })
 	emitIf(onClick != nil, func() { btn.OnClick(onClick).OnShortcut(0, ui.KeyEnter, onClick) })
 	return btn
 }

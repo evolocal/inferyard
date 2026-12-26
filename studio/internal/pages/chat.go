@@ -350,7 +350,7 @@ func (v *viewState) chatPageHeader() pageHeaderSpec {
 			ratio := min(1.0, float64(used)/float64(max(1, lim)))
 			sc, txt := design.StateScale(pick(ratio >= 0.9, swpSD, swpSW)), chatFormatK(used)+" / "+chatFormatK(lim)
 			bg, bdr, fg := pick(ratio >= 0.75, sc.SubtleBg, pick(ui.Current().Theme().Dark, clr.Sunken, clr.Surface)), pick(ratio >= 0.75, sc.Border, clr.BorderDefault), pick(ratio >= 0.75, sc.Fg, clr.FgSecondary)
-			m := swpRow("chat-context-meter", func() { swpTxt(txt, t.Type.ShellDetail, 500, fg, true, swp1L) }, swpNoShr, s.Height(t.Control.XS), centerXY, s.Padding(0, in.ControlCompact), s.Radius(t.Radius.Full), s.Background(bg), border1(bdr))
+			m := swpRow("chat-context-meter", func() { swpTxt(txt, t.Type.ShellDetail, 500, fg, true, swp1L) }, swpNoShr, s.Height(t.Control.XS), centerXY, s.Padding(0, in.ControlCompact), s.Radius(t.Radius.SM), s.Background(bg), border1(bdr))
 			design.Tooltip(m, swpFmt("%s · %s (%.0f%%)", tr("chat.context.label"), txt, ratio*100))
 		}
 		toggleBtn := func(ic func() *ui.SVG, lbl string, active bool, fn func()) {
@@ -588,7 +588,7 @@ func (v *viewState) chatComposer() {
 						design.Switch(bindSignal(&sess.Params.ThinkingMode, true, func(bool) { v.chatSaveParams() }), tr("chat.thinking.label")).Key("chat-thinking-switch")
 						summary, pLbl, slIc, fg := trf("chat.composer.params_chip", "temp", swpFmt("%.2g", sess.Params.Temperature), "max", sess.Params.MaxTokens), tr("chat.action.params"), remixicon.SlidersHorizontal, s.Of(s.TextColor(clr.FgSecondary), s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary)))
 						p1, p2 := func() { design.Icon(slIc).Style(s.Width(12), s.Height(12), swpNoShr, fg).Role(ui.RoleNone) }, func() { ui.Text(summary).Style(s.FontSize(t.Type.ShellLabel), s.FontFeatures("tnum"), fg, swp1LMin0) }
-						chip := ui.Row().Key("chat-composer-params").Group().Style(s.MinHeight(t.Control.SM), swpMax100, swpMin0, s.Align(s.Center), s.Gap(rel.Atomic), s.Padding(in.MicroY, in.MicroX), s.Radius(t.Radius.Full), s.Hover(s.Background(clr.SurfaceHover)), s.Pressed(s.Background(clr.SurfacePressed))).Role(ui.RoleButton).Focusable().Label(pLbl).OnClick(v.chatOpenParams()).Children(swpDo(p1, p2))
+						chip := ui.Row().Key("chat-composer-params").Group().Style(s.MinHeight(t.Control.SM), swpMax100, swpMin0, s.Align(s.Center), s.Gap(rel.Atomic), s.Padding(in.MicroY, in.MicroX), s.Radius(t.Radius.SM), s.Hover(s.Background(clr.SurfaceHover)), s.Pressed(s.Background(clr.SurfacePressed))).Role(ui.RoleButton).Focusable().Label(pLbl).OnClick(v.chatOpenParams()).Children(swpDo(p1, p2))
 						design.Tooltip(chip, pLbl+" · "+summary)
 						if len(sess.Messages) > 0 {
 							st, syncSnap := v.chatIsStreaming(), func() { v.applyChatSnapshot(v.service.ChatSnapshot()) }
@@ -790,7 +790,7 @@ func (v *viewState) chatMessagesStage() {
 		design.RenderOverlayScrollbars(stageHost, sc, design.OverlayScrollbarOptions{Key: "chat-" + c.activeSessionID, Scroll: scSt, Vertical: true, SurfaceColor: clr.Canvas, Landmarks: landmarks, OnUserScroll: v.flagClick(&c.autoFollow, false)})
 		ui.Show(func() bool { return !c.autoFollow && scSt.MaxY() > 72 && (scSt.MaxY()-scSt.Y()) > 72 }, func() {
 			hc := currentPreferences().HighContrast
-			jumpLbl, jSt := tr("chat.action.scroll_bottom"), s.Of(s.MinHeight(t.Control.SM), s.Padding(0, in.ControlX, 0, in.ControlCompact), centerXY, s.Radius(t.Radius.Full), s.Background(clr.Elevated), border1(pick(hc, clr.BorderStrong, clr.BorderDefault)), s.Hover(s.Background(clr.SurfaceHover), s.BorderColor(clr.BorderStrong)))
+			jumpLbl, jSt := tr("chat.action.scroll_bottom"), s.Of(s.MinHeight(t.Control.SM), s.Padding(0, in.ControlX, 0, in.ControlCompact), centerXY, s.Radius(t.Radius.Control), s.Background(clr.Elevated), border1(pick(hc, clr.BorderStrong, clr.BorderDefault)), s.Hover(s.Background(clr.SurfaceHover), s.BorderColor(clr.BorderStrong)))
 			jIn, jClick := swpDo(func() { svgGlyph(remixicon.ChevronDown, 14, clr.FgPrimary) }, func() { capTxt(jumpLbl, clr.FgPrimary, s.FontWeight(500), swp1L) }), v.flagClick(&c.autoFollow, true)
 			jC := func() { hCenter(rel.Atomic, jIn) }
 			swpRow("", func() {

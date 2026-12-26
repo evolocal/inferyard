@@ -334,10 +334,10 @@ func agentDriverBadge(agentID, label string, kind design.StateKind) ui.Element {
 		renderAgentBrandIcon(agentID, 12, scale.Fg)
 		txtEl = ui.Text(label).Style(style.FontSize(func() float32 { return c.Theme().Rem(.86) }), style.FontWeight(style.Weight(500)),
 			tnumSingle, style.MinWidth(0), style.TextColor(func() style.Color { return design.StateScale(kind).Fg })).TruncateMiddle()
-	}, noShrink, maxFill, style.MinWidth(0), style.AlignSelf(style.Center), style.MinHeight(22), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Full),
+	}, noShrink, maxFill, style.MinWidth(0), style.AlignSelf(style.Center), style.MinHeight(22), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.SM),
 		style.Background(func() style.Color { return design.StateScale(kind).SubtleBg }), style.BorderWidth(1),
 		style.BorderColor(func() style.Color {
-			return pick(c != nil && c.Preferences().HighContrast, design.StateScale(kind).Border, style.Transparent)
+			return pick(c != nil && c.Preferences().HighContrast, design.StateScale(kind).Border, design.StateScale(kind).Border.Alpha(.65))
 		})).Label(label)
 	tooltipOnParentIfTruncated(pill, txtEl, label, ui.Untrack(c.Theme).Rem(.86), 500)
 	return pill
@@ -348,10 +348,10 @@ func engineBadge(label, hint string, kind design.StateKind, weight int) ui.Eleme
 		renderBrandEngineIcon(hint, 12, scale.Fg)
 		txtEl = ui.Text(label).Style(style.FontSize(func() float32 { return c.Theme().Rem(.86) }), style.FontWeight(style.Weight(weight)),
 			tnumSingle, style.MinWidth(0), style.TextColor(func() style.Color { return design.StateScale(kind).Fg })).TruncateMiddle()
-	}, noShrink, maxFill, style.MinWidth(0), style.AlignSelf(style.Center), style.MinHeight(22), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Full),
+	}, noShrink, maxFill, style.MinWidth(0), style.AlignSelf(style.Center), style.MinHeight(22), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.SM),
 		style.Background(func() style.Color { return design.StateScale(kind).SubtleBg }), style.BorderWidth(1),
 		style.BorderColor(func() style.Color {
-			return pick(c != nil && c.Preferences().HighContrast, design.StateScale(kind).Border, style.Transparent)
+			return pick(c != nil && c.Preferences().HighContrast, design.StateScale(kind).Border, design.StateScale(kind).Border.Alpha(.65))
 		})).Label(label)
 	tooltipOnParentIfTruncated(pill, txtEl, label, ui.Untrack(c.Theme).Rem(.86), weight)
 	return pill
