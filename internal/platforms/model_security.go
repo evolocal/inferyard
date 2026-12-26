@@ -96,8 +96,23 @@ func markSplitGGUFIncomplete(info map[string]any) {
 	delete(info, "chat_template_available")
 }
 
+func canonicalSymlinkOrigin(origPath, resolved string) string {
+	trimmed := strings.TrimSpace(origPath)
+	if trimmed == "" {
+		return ""
+	}
+	absOrig, err := filepath.Abs(trimmed)
+	if err != nil {
+		absOrig = filepath.Clean(trimmed)
+	}
+	if filepath.Clean(absOrig) == filepath.Clean(resolved) {
+		return ""
+	}
+	return absOrig
+}
+
 func withRecommendedOriginalPath(cand, model map[string]any) map[string]any {
-	if orig := strings.TrimSpace(asString(model["original_path"])); orig != "" && orig != asString(cand["model_path"]) {
+	if orig := canonicalSymlinkOrigin(asString(model["original_path"]), asString(cand["model_path"])); orig != "" {
 		cand["model_original_path"] = orig
 	}
 	return cand
@@ -111,8 +126,8 @@ func applyGGUFTemplateAndSecurity(ctx context.Context, origPath, resolved string
 		tplSubj = "tokenizer.chat_template.default"
 	}
 	base["status"], base["chat_template_available"] = "available", tplStr != ""
-	if trimmedOrig := strings.TrimSpace(origPath); trimmedOrig != "" && trimmedOrig != resolved {
-		base["original_path"] = trimmedOrig
+	if orig := canonicalSymlinkOrigin(origPath, resolved); orig != "" {
+		base["original_path"] = orig
 	}
 	if rep := auditGGUFSecurityNoDiskIO(ctx, origPath, resolved, asString(base["name"]), tplStr, tplSubj, ""); rep != nil {
 		base["security"] = rep
