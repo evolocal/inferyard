@@ -109,7 +109,7 @@ func renderCatalogMemoryBar(fit mdlCatFit, assess core.DualLayerMemoryAssessment
 	}
 	t := design.TokensOf()
 	fill = max(fill, 0.06)
-	col, rad, hF, bg := mdlStateCol(kind), sy.Radius(2), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
+	col, rad, hF, bg := mdlStateCol(kind), sy.Radius(1), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
 	bar := mdlDo(func() { ui.Box().Style(sy.Grow(fill), hF, rad, sy.Background(col)) }, mdlFn(1-fill > 0.005, func() { ui.Box().Style(sy.Grow(1-fill), hF) }))
 	trk := func() {
 		ui.Row().Style(mdlGrow1, sy.MinWidth(32), sy.Height(t.Space.Rel.Atomic), rad, bg).Children(bar)
@@ -146,7 +146,7 @@ func renderCatalogCardFitBar(fit mdlCatFit, assess core.DualLayerMemoryAssessmen
 			mdlWhen(mem != "", func() { mdlTxt(mem, ty.Caption, 400, c.FgTertiary, mdlTnum, noShrink, mdlOneLn) })
 		}).Style(sy.MinHeight(captionLineHeight()))
 		if hasMem {
-			col, rad, hF, bg := mdlStateCol(barKind), sy.Radius(2), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
+			col, rad, hF, bg := mdlStateCol(barKind), sy.Radius(1), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
 			bar := mdlDo(func() { ui.Box().Style(sy.Grow(fill), hF, rad, sy.Background(col)) }, mdlFn(1-fill > 0.005, func() { ui.Box().Style(sy.Grow(1-fill), hF) }))
 			mdlTip(ui.Row().Style(mdlFill, sy.Height(4), rad, bg).Children(bar), tip)
 		} else {

@@ -213,8 +213,6 @@
   "models.catalog.drawer.args_heading": "验证过的推荐启动参数",
   "models.catalog.drawer.inspect_req": "查看门槛",
   "models.catalog.drawer.not_installed_badge": "未下载",
-  "models.catalog.hf_only_badge": "仅 Hugging Face",
-  "models.catalog.hf_only_tooltip": "暂无 ModelScope 镜像，将直接从 Hugging Face 下载。",
   "models.catalog.community.heading": "社区实测（思考开启）",
   "models.catalog.community.open_board": "查看完整榜单",
   "models.catalog.community.empty": "暂无开启思考的社区实测。",

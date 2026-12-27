@@ -918,7 +918,7 @@ func (v *viewState) chatMarkdownBlocks(msgID, raw string, buf *design.StreamBuff
 				}).Key("md-" + pfx + "-" + key)
 			case mdQuote:
 				qBar, qF := func() {
-					ui.Box().Style(s.Width(2.5), s.Height(s.Fill), swpNoShr, s.Radius(2), s.Background(clr.BorderStrong))
+					ui.Box().Style(s.Width(2.5), s.Height(s.Fill), swpNoShr, s.Radius(1), s.Background(clr.BorderStrong))
 				}, func() { cur.inline("q-"+key, blk.text, bSz, 0, "", 1.6, clr.FgSecondary).Style(swpGrow0) }
 				swpRow("md-q-"+key, swpDo(qBar, qF), swpWFill, s.Gap(rel.Group), s.Padding(in.ControlY))
 			case mdTable:

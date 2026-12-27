@@ -1130,14 +1130,13 @@ func (s *viewState) downloadTaskCard(tk core.DownloadTask) {
 	mdlWhen(terminal(tk.State), func() { cStore.set(tk.TaskId, false) })
 	cancelling := !terminal(tk.State) && cStore.has(tk.TaskId)
 	bState, sMinW := pick(cancelling, "cancelling", tk.State), dotBadgeMinWidth(mdlDetailSz(), 2*g.Tight+2, stateLabelFor(loc, "downloading"), stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
-	fromHF, hfOnly, _ := modelDownloadSourceState(tk)
+	fromHF, _, _ := modelDownloadSourceState(tk)
 	directHF, name, pVal, pLbl := tk.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff, downloadDisplayName(tk), progressValue(tk.DownloadedBytes, tk.TotalBytes), tr("downloads.progress.download_label")
 	hint, prog := resolveDownloadTaskOrgHint(tk.Kind, cmp.Or(name, tk.OutName), tk.SourceUrl, tk.RequestedSourceUrl), pick(!indet && tk.TotalBytes != nil, pVal, -1.0)
 	mdlCol(g.Tight, func() {
 		downloadTaskHeaderRow("dl-hdr-"+tk.TaskId, downloadTaskStackWidth, func() {
 			downloadTaskLead("dl-dots-"+tk.TaskId, tk.Kind, hint, tk.Stage, tk.State, tk.State == "downloading", prog, name, ty.Caption)
 			smBadge(kind, mdlSN, badgeOutline)
-			mdlWhen(hfOnly, renderHuggingFaceOnlyBadge)
 			renderDownloadTaskStatusBadge(tk, bState, sMinW)
 		}, func() { s.downloadActions(tk, cancelling, cStore) })
 		renderDownloadTaskMetaRow(tk, meta)

@@ -76,7 +76,6 @@ func (s *viewState) overviewView() {
 		}
 	})
 	s.renderActiveLibraryDrawers()
-	s.localModelDirDialog()
 }
 func (s *viewState) overviewPageHeader() pageHeaderSpec {
 	isRemote, node := s.remoteView(), s.activeNode()
@@ -145,7 +144,6 @@ func (s *viewState) modelsPageView() {
 	})
 	s.assetDeleteDialog(pending)
 	s.renderActiveLibraryDrawers()
-	s.localModelDirDialog()
 }
 func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnapshot) {
 	t, opts := design.TokensOf(), s.modelsCatalogOpts(isRemote, node)

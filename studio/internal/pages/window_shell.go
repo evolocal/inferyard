@@ -817,6 +817,11 @@ func (s *viewState) servicesPageHeader() pageHeaderSpec {
 					Key("clients-recheck").
 					Disabled(s.clients.detecting || s.clients.anyBusy()).
 					OnClick(s.act(s.recheckClients))
+			} else if !isRemote {
+				headerRefreshIconButton(tr("engine.discovery.refresh"), s.discovering).
+					Key("services-discovery-refresh").
+					Disabled(s.discovering || s.busy).
+					OnClick(s.act(s.refreshDiscovery))
 			}
 			emitIf(len(s.activeRegistry().Models) > 0 || len(s.activeManagedServices()) > 0, func() {
 				s.headerStartModelButton(isRemote)

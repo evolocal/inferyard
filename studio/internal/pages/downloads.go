@@ -1025,9 +1025,6 @@ func modelDownloadSourceHint(t core.DownloadTask, proxy bool, mm hfMirrorMode) s
 	fromHF, hfOnly, hasMir := modelDownloadSourceState(t)
 	return pick(t.Kind != "model" || t.State != "failed" || !isModelNetworkFailure(t.Error) || !fromHF, "", dlTR(pick(mm == hfMirrorBySetting, pick(hfOnly, "downloads.model.hf_only_mirror_active_hint", pick(hasMir, "downloads.model.hf_mirror_active_ms_hint", "downloads.model.hf_mirror_active_hint")), pick(mm == hfMirrorByEnv, pick(hfOnly, "downloads.model.hf_only_mirror_env_hint", pick(hasMir, "downloads.model.hf_mirror_env_ms_hint", "downloads.model.hf_mirror_env_hint")), pick(hfOnly, pick(proxy, "downloads.model.hf_only_proxy_hint.configured", "downloads.model.hf_only_proxy_hint.unconfigured"), pick(hasMir, "downloads.model.hf_mirror_hint", pick(proxy, "downloads.model.hf_proxy_hint.configured", "downloads.model.hf_proxy_hint.unconfigured")))))))
 }
-func renderHuggingFaceOnlyBadge() {
-	design.Tooltip(smBadge(tr("models.catalog.hf_only_badge"), dlSW, badgeOutline), tr("models.catalog.hf_only_tooltip"))
-}
 func (v *viewState) modelMirrorFallbackNotice(t dlTask) {
 	callIf((t.Kind == "model" || t.Kind == "polystrata" || t.Kind == "polystrata_model") && t.State == "done" && t.Result != nil && t.Result.MirrorFallback, func() {
 		code := cmp.Or(trim(t.Result.MirrorFallbackCause), "-")

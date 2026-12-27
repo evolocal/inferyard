@@ -1215,11 +1215,11 @@ func progressBar(value float64, label string) ui.Element {
 		if r.W <= 0 || r.H <= 0 {
 			return
 		}
-		rad := min(float32(2), r.H/2)
+		rad := min(float32(1.5), r.H/3)
 		p.Fill(r, t.Color.BorderSubtle, rad)
 		if r.H >= 5 {
 			inner := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}
-			p.Fill(inner, t.Color.Sunken, min(float32(1.5), inner.H/2))
+			p.Fill(inner, t.Color.Sunken, min(float32(1), inner.H/3))
 		}
 		x, w := r.X, r.W*float32(value)
 		if value < 0 {
@@ -1250,7 +1250,7 @@ func miniProgressBar(ratio float64, barColor style.Color, maxW float32) ui.Eleme
 	t, clamped := design.TokensOf(), max(0, min(1, ratio))
 	return ui.Box().Style(wFill, style.Height(4), styleIf(maxW > 0, style.MaxWidth(maxW))).Draw(func(p *ui.Painter, r ui.Rect) {
 		if r.W > 0 && r.H > 0 {
-			rad := min(float32(2), r.H/2)
+			rad := min(float32(1), r.H/3)
 			p.Fill(r, t.Color.BorderSubtle, rad)
 			if clamped > 0 {
 				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: min(r.W, max(r.H, r.W*float32(clamped))), H: r.H}, barColor, rad)

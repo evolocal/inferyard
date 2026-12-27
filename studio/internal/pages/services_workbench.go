@@ -361,8 +361,6 @@ func (s *viewState) servicesOverviewTabView() {
 		av, tot := db("memory_available_bytes"), db("memory_total_bytes")
 		aI.Value, aI.Sub = cmp.Or(av, "—"), pick(tot != "", trf("services.page.summary_memory", "available", cmp.Or(av, miss), "total", tot), "")
 	}
-	rl, dis, rfA := tr("engine.discovery.refresh"), s.discovering || s.busy, s.act(s.refreshDiscovery)
-	rf := func() { refreshIconButton(rl, s.discovering).Disabled(dis).OnClick(rfA) }
 	memRefFn := s.drawerMemoryRefreshAction()
 	memRf := svcFn(memRefFn != nil, func() {
 		refreshIconButton(tr("services.params.memory.refresh"), false).Key("services-memory-refresh").OnClick(s.act(memRefFn))
@@ -397,7 +395,7 @@ func (s *viewState) servicesOverviewTabView() {
 						})
 					},
 				)
-				callIf(!rt.IsRemote && len(s.discovery.Services) > 0, func() { sec(g.Group, "services.section.discovered", rf, s.discoveredServicesSection) })
+				callIf(!rt.IsRemote && (len(s.discovery.Services) > 0 || s.discoveryError != nil), func() { sec(g.Group, "services.section.discovered", nil, s.discoveredServicesSection) })
 			})
 		})
 		return
@@ -410,7 +408,7 @@ func (s *viewState) servicesOverviewTabView() {
 				func() {
 					vStack(g.Section, func() {
 						sec(g.Group, "services.section.managed", nil, s.managedServiceSection)
-						callIf(!rt.IsRemote && len(s.discovery.Services) > 0, func() { sec(g.Group, "services.section.discovered", rf, s.discoveredServicesSection) })
+						callIf(!rt.IsRemote && (len(s.discovery.Services) > 0 || s.discoveryError != nil), func() { sec(g.Group, "services.section.discovered", nil, s.discoveredServicesSection) })
 					})
 				},
 				func() {

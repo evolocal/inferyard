@@ -43,7 +43,7 @@ func renderGlobalTaskMicroProgress(fraction float32, barColor, trackColor style.
 		if r.W <= 0 || r.H <= 0 {
 			return
 		}
-		rad := min(float32(1.5), r.H/2)
+		rad := min(float32(1), r.H/3)
 		p.Fill(r, trackColor, rad)
 		if clamped < 0 {
 			phase := 0.25

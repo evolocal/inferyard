@@ -213,8 +213,6 @@
   "models.catalog.drawer.args_heading": "Verified Launch Arguments",
   "models.catalog.drawer.inspect_req": "Requirements",
   "models.catalog.drawer.not_installed_badge": "Not installed",
-  "models.catalog.hf_only_badge": "Hugging Face only",
-  "models.catalog.hf_only_tooltip": "No ModelScope mirror is available; downloads directly from Hugging Face.",
   "models.catalog.community.heading": "Community Benchmarks (Thinking On)",
   "models.catalog.community.open_board": "View Leaderboard",
   "models.catalog.community.empty": "No community results with thinking on yet.",

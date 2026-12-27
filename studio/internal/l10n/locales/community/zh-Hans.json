@@ -56,7 +56,7 @@
   "community.leaderboard.col.pass_rate": "通过率",
   "community.leaderboard.col.speed": "速度",
   "community.leaderboard.col.memory": "内存",
-  "community.leaderboard.col.latency": "首字等待",
+  "community.leaderboard.col.latency": "P50 延迟",
   "community.leaderboard.empty.title": "暂无实测记录",
   "community.leaderboard.empty.desc": "可点击右上角刷新拉取最新社区数据，或在本地完成测评后分享。",
   "community.leaderboard.empty.filtered_title": "没有匹配的记录",

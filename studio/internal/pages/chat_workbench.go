@@ -103,16 +103,17 @@ func (v *viewState) chatOpenParams() func() {
 func (v *viewState) renderChatEmptyReady(target *chatTarget) {
 	t, clr, _, rel := swpTok()
 	if target == nil {
-		hasModels := len(v.activeRegistry().Models) > 0
-		title := tr(pick(hasModels, "chat.empty.no_running_title", "chat.empty.no_model_title"))
-		desc := tr(pick(hasModels, "chat.empty.no_running_desc", "chat.empty.no_model_desc"))
+		isRemote, hasModels := v.remoteView(), len(v.activeRegistry().Models) > 0
+		title := tr(pick(isRemote, pick(hasModels, "chat.empty.remote_no_running_title", "chat.empty.remote_no_model_title"), pick(hasModels, "chat.empty.no_running_title", "chat.empty.no_model_title")))
+		desc := tr(pick(isRemote, pick(hasModels, "chat.empty.remote_no_running_desc", "chat.empty.remote_no_model_desc"), pick(hasModels, "chat.empty.no_running_desc", "chat.empty.no_model_desc")))
+		startLbl := tr(pick(isRemote, "common.action.start_model", "chat.empty.action_start"))
 		ui.Column().Key("chat-empty-no-target").Style(fillMin0, s.Padding(t.Space.Scale.S12, 0, 0, 0)).Children(func() {
 			emptyGuideCard(emptyGuideOptions{
 				Icon: remixicon.MessageSquare, Title: title, Description: desc, Surface: emptyCard,
 				Action: func() {
 					hWrapCenter(rel.Tight, func() {
 						if hasModels {
-							primaryButton(tr("chat.empty.action_start")).OnClick(v.withNotify(func() { v.navigateTo("services", ""); v.openServiceParamsDrawerForNew() }))
+							primaryButton(startLbl).OnClick(v.withNotify(func() { v.navigateTo("services", ""); v.openServiceParamsDrawerForNew() }))
 							outlineButton(tr("chat.empty.action_browse")).OnClick(v.withNotify(func() { v.markModelsTabManual(modelsTabRecommended); v.navigateTo("models", "") }))
 						} else {
 							primaryButton(tr("chat.empty.action_browse")).OnClick(v.withNotify(func() { v.navigateTo("overview", "") }))

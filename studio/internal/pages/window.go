@@ -1001,7 +1001,7 @@ func (s *viewState) renderContentView(withRecede bool) {
 	for _, fn := range []func(){
 		s.resumeDialog, s.settingsDiscardDialog, s.cleanWorkspaceArtifactsDialog, s.standaloneDialogs,
 		s.serviceDrawersAndDialogs, func() { emitIf(page == "chat", s.renderChatDrawers) }, s.shareCardDialog,
-		s.updateDialog, s.modelDownloadConfirmDialog, s.nodesDialogs, s.renderFeedbackDialog, s.renderModelSecurityModal,
+		s.updateDialog, s.modelDownloadConfirmDialog, s.localModelDirDialog, s.nodesDialogs, s.renderFeedbackDialog, s.renderModelSecurityModal,
 		s.renderPelicanLightboxDialog, s.renderSpaceConfirmDialogs, s.renderImageLightboxDialog, s.studioNotifications, studioToasts,
 	} {
 		fn()
