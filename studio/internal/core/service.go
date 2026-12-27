@@ -50,7 +50,7 @@ var (
 )
 
 const (
-	DefaultBenchmarkPort, ReplayCapacity, maxCachedFullReports, maxErrorDetailBytes = 48857, 2048, 6, 512
+	DefaultBenchmarkPort, ReplayCapacity, maxCachedFullReports, maxErrorDetailBytes, maxLogTailSummaryBytes = 48857, 2048, 6, 512, 2048
 	ThemeSystem, ThemeLight, ThemeDark                                              = "system", "light", "dark"
 	AccentCobalt, AccentIndigo, AccentTeal, AccentTerracotta, AccentMono            = "cobalt", "indigo", "teal", "terracotta", "mono"
 	FontSizeSmaller, FontSizeSmall, FontSizeDefault, FontSizeLarge, FontSizeLarger  = "smaller", "small", "default", "large", "larger"
@@ -1815,7 +1815,23 @@ func extractCleanTailLines(raw string, maxLines int) []string {
 }
 func summarizeLogTailLines(raw string, maxLines int) []string {
 	lines := extractCleanTailLines(raw, maxLines)
-	return pick(len(lines) == 0, []string(nil), extractCleanTailLines(truncateUTF8(strings.Join(lines, "\n"), maxErrorDetailBytes, true), maxLines+1))
+	if len(lines) == 0 {
+		return nil
+	}
+	kept, total := make([]string, 0, len(lines)), 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := truncateUTF8(lines[i], maxErrorDetailBytes, false)
+		add := len(line)
+		if len(kept) > 0 {
+			add++
+		}
+		if total+add > maxLogTailSummaryBytes {
+			break
+		}
+		kept, total = append(kept, line), total+add
+	}
+	slices.Reverse(kept)
+	return kept
 }
 func summarizeLogTail(raw string, maxLines int) string {
 	return strings.Join(summarizeLogTailLines(raw, maxLines), "\n")

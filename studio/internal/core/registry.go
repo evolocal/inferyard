@@ -63,6 +63,7 @@ type (
 	}
 	ModelAsset struct {
 		Name, Format, Architecture, Reason, Path          string
+		TokenizerPre                                      string                         `json:"tokenizer_pre,omitempty"`
 		SizeBytes, ResidentBytes, ContextLength, FileType *int64
 		BlockCount                                        *int64                         `json:"block_count,omitempty"`
 		HeadCountKV                                       *int64                         `json:"head_count_kv,omitempty"`
@@ -282,6 +283,7 @@ func populateFallbackRegistryModels(device DeviceResponse, assets AssetsState, m
 	var rawSnap struct {
 		Models []struct {
 			Path, Architecture, Status, Reason string
+			TokenizerPre                       string `json:"tokenizer_pre"`
 			SizeBytes                          *int64 `json:"size_bytes"`
 			ContextLength                      *int64 `json:"context_length"`
 			BlockCount                         *int64 `json:"block_count"`
@@ -302,7 +304,7 @@ func populateFallbackRegistryModels(device DeviceResponse, assets AssetsState, m
 				}
 				models[p], data.models = len(data.models), append(data.models, registryEntry{
 					path: p, rawPath: m.Path, source: l10n.TR("core.registry.source.device_snapshot"),
-					model: ModelAsset{Name: filepath.Base(p), Format: "gguf", SizeBytes: m.SizeBytes, BlockCount: posPtr(m.BlockCount), HeadCountKV: posPtr(m.HeadCountKV), HeadDim: posPtr(m.HeadDim), KVElementsPerToken: posPtr(m.KVElementsPerToken), Architecture: m.Architecture, ContextLength: m.ContextLength, Available: avail, Reason: reason},
+					model: ModelAsset{Name: filepath.Base(p), Format: "gguf", SizeBytes: m.SizeBytes, BlockCount: posPtr(m.BlockCount), HeadCountKV: posPtr(m.HeadCountKV), HeadDim: posPtr(m.HeadDim), KVElementsPerToken: posPtr(m.KVElementsPerToken), Architecture: m.Architecture, TokenizerPre: strings.TrimSpace(m.TokenizerPre), ContextLength: m.ContextLength, Available: avail, Reason: reason},
 				})
 			}
 		}
@@ -460,10 +462,20 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 		result.Models = append(result.Models, m)
 	}
 	result.Engines = builtEng
-	if len(builtEng) > 0 {
-		result.DefaultEngine = builtEng[max(0, slices.IndexFunc(builtEng, func(eng EngineAsset) bool { return eng.IsDefault }))].Name
-	}
+	result.DefaultEngine = defaultRegistryEngineName(builtEng)
 	return result
+}
+
+func defaultRegistryEngineName(engines []EngineAsset) string {
+	if len(engines) == 0 {
+		return ""
+	}
+	if idx := slices.IndexFunc(engines, func(eng EngineAsset) bool {
+		return eng.IsDefault && !IsPrismLlamaEngine(eng.Name, eng.Version, eng.Distribution)
+	}); idx >= 0 {
+		return engines[idx].Name
+	}
+	return engines[max(0, slices.IndexFunc(engines, func(eng EngineAsset) bool { return eng.IsDefault }))].Name
 }
 
 func isLlamaServerBinary(bin string) bool {

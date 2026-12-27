@@ -508,7 +508,8 @@ func findSatisfiedEngine(res provisioning.AutoEngineResolution, cands []detected
 				}
 			}
 			if (res.RequiresPrism && !strings.Contains(strings.ToLower(strings.Join(hints, " ")), "prism")) ||
-				(res.RequiresQwen4 && !provisioning.LlamaVersionSupportsQwen4(hints...)) {
+				(res.RequiresQwen4 && !provisioning.LlamaVersionSupportsQwen4(hints...)) ||
+				(res.RequiresInkling2 && !provisioning.LlamaVersionSupportsInkling2(hints...)) {
 				continue
 			}
 		}
