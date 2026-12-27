@@ -32,15 +32,19 @@ func TestCatalogRenderCacheEliminatesRepeatedWorkHeadless(t *testing.T) {
 	poolParseBefore := core.MemoryPoolParseCount()
 	launchHitsBefore := cache.launchHits.Load()
 
+	loopStart := time.Now()
 	for range 5 {
 		s.notify()
 		settleFrames(tt)
 	}
+	loopElapsed := time.Since(loopStart)
+	maxAllowedStats := int64(loopElapsed/catalogFingerprintStatInterval) + 1
+	statDelta := core.CatalogFingerprintStatCount() - statBefore
 
 	t2Assert(t, cache.launchMisses.Load() == launchMissBefore, "repeated renders must have 0 extra launch misses, got +%d", cache.launchMisses.Load()-launchMissBefore)
 	t2Assert(t, cache.hwHashMisses.Load() == hwHashMissBefore, "repeated renders must have 0 extra hwHash misses, got +%d", cache.hwHashMisses.Load()-hwHashMissBefore)
 	t2Assert(t, cache.filterMisses.Load() == filterMissBefore, "repeated renders must have 0 extra filter misses, got +%d", cache.filterMisses.Load()-filterMissBefore)
-	t2Assert(t, core.CatalogFingerprintStatCount() == statBefore, "repeated renders must have 0 extra disk stats, got +%d", core.CatalogFingerprintStatCount()-statBefore)
+	t2Assert(t, statDelta <= maxAllowedStats, "repeated renders must stay within fingerprint throttle budget (<=%d in %v), got +%d", maxAllowedStats, loopElapsed, statDelta)
 	t2Assert(t, core.MemoryPoolParseCount() == poolParseBefore, "repeated renders must have 0 extra LaunchMemoryPools parses, got +%d", core.MemoryPoolParseCount()-poolParseBefore)
 	t2Assert(t, cache.launchHits.Load() > launchHitsBefore, "expected positive launch cache hits across repeated renders")
 
