@@ -1813,10 +1813,6 @@ func extractCleanTailLines(raw string, maxLines int) []string {
 	}
 	return lines[max(0, len(lines)-maxLines):]
 }
-func summarizeLogTailLines(raw string, maxLines int) []string {
-	lines := extractCleanTailLines(raw, maxLines)
-	return pick(len(lines) == 0, []string(nil), extractCleanTailLines(truncateUTF8(strings.Join(lines, "\n"), maxErrorDetailBytes, true), maxLines+1))
-}
 func summarizeLogTail(raw string, maxLines int) string {
 	return strings.Join(summarizeLogTailLines(raw, maxLines), "\n")
 }

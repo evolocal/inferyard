@@ -95,6 +95,12 @@ func compatibleBenchmarkEngine(m core.ModelAsset, e core.EngineAsset) bool {
 		}
 		return (!known || caps.SupportsFormalBenchmark) && core.CompatibleStandaloneEngine(m, e)
 	}
+	if core.IsInkling2LlamaGGUF(m) {
+		if e == (svcEA{}) || e.Family == "" || e.Family == "llama-cpp" {
+			return g && (e == (svcEA{}) || core.SupportsInkling2LlamaEngine(e))
+		}
+		return (!known || caps.SupportsFormalBenchmark) && core.CompatibleStandaloneEngine(m, e)
+	}
 	return pick(e.Family == "" || e.Family == "llama-cpp", g, (!known || caps.SupportsFormalBenchmark) && core.CompatibleStandaloneEngine(m, e))
 }
 func (s *viewState) findEngineAsset(n string) (core.EngineAsset, bool) {
@@ -347,6 +353,9 @@ func orderEnginesWithinTracks(engines []core.EngineAsset) []core.EngineAsset {
 		tk := engTrackKey(e)
 		pushIf(&order, buckets[tk] == nil, tk)
 		buckets[tk] = append(buckets[tk], e)
+	}
+	if iPrism, iBase := slices.Index(order, "llama-cpp:prism"), slices.Index(order, "llama-cpp"); iPrism >= 0 && iBase > iPrism {
+		order[iPrism], order[iBase] = order[iBase], order[iPrism]
 	}
 	for _, tk := range order {
 		sort.SliceStable(buckets[tk], func(i, j int) bool { return engineSortLess(buckets[tk][i], buckets[tk][j]) })

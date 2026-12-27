@@ -141,7 +141,7 @@ const (
 	StepPending, StepRunning, StepDone, StepFailed, StepSkipped                       SetupStepStatus  = "pending", "running", "done", "failed", "skipped"
 	HFEndpointSourceMirrorSetting, HFEndpointSourceEnv, HFEndpointSourceDefaultMirror                  = "mirror_setting", "env", "default_mirror"
 	HFEndpointSourceOfficialSetting, StarterRecommendationDefinition, uvRelease                        = "official_setting", "starter-recommendation.v1", "0.13.6"
-	defaultHFMirrorProbeTimeout, qwen4MinLlamaBuild                                                    = 8 * time.Second, 12969
+	defaultHFMirrorProbeTimeout                                                                        = 8 * time.Second
 )
 
 var (
@@ -755,35 +755,11 @@ func CompatibleStrataQwen4GGUF(m ModelAsset, eng EngineAsset) bool {
 	hay := strings.ToLower(m.Name + " " + m.Path)
 	return IsStrataCompatibleQwen4GGUF(m) && (!engineUsesMetalBackend(eng) || !strings.Contains(hay, "gsq") || !containsAnySub(hay, "iq2_s", "iq2s", "iq3_xxs", "iq3xxs", "iq3_s", "iq3s", "q2_k_xl", "q2kxl"))
 }
-func SupportsQwen4LlamaVersion(candidates ...string) bool {
-	for _, cand := range candidates {
-		s := strings.TrimSpace(cand)
-		if n, ok := version.ParseBuildVersion(s); s != "" && ok {
-			return n >= qwen4MinLlamaBuild
-		}
-		if m := llamaReportedBuildPattern.FindStringSubmatch(s); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				return n >= qwen4MinLlamaBuild
-			}
-		}
-		sv, ok := version.ParseSemverVersion(s)
-		if m := embeddedSemverTokenPattern.FindStringSubmatch(s); !ok && len(m) == 2 {
-			sv, ok = version.ParseSemverVersion(m[1])
-		}
-		if ok {
-			return sv.Major > 1 || (sv.Major == 1 && sv.Minor >= 2)
-		}
-	}
-	return false
-}
 func EngineWithVerifiedVersion(eng EngineAsset, el EngineEligibility) EngineAsset {
 	if strings.TrimSpace(eng.Version) == "" && el.State == EngineCheckEligible {
 		eng.Version = cmp.Or(strings.TrimSpace(el.Release), strings.TrimSpace(el.Version))
 	}
 	return eng
-}
-func SupportsQwen4LlamaEngine(eng EngineAsset) bool {
-	return (eng.Family == "" || eng.Family == "llama-cpp") && SupportsQwen4LlamaVersion(eng.Version, eng.Name, eng.Path)
 }
 func engineUsesMetalBackend(eng EngineAsset) bool {
 	return cmp.Or(NormalizeComputeBackend(eng.Backend), DetectEngineBackend(EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution})) == "metal"
@@ -886,6 +862,9 @@ func compatibleStandaloneEngineWithHW(model ModelAsset, eng EngineAsset, osVer, 
 		}
 		caps, _ := engine.CapabilitiesOf(fam)
 		return model.Format == string(engine.ModelFormatGGUF) && engine.SupportsFormat(fam, engine.ModelFormatGGUF) && !caps.RequiresRuntimeConfig
+	}
+	if IsInkling2LlamaGGUF(model) && isLlamaFamily(fam) {
+		return model.Format == string(engine.ModelFormatGGUF) && SupportsInkling2LlamaEngine(eng)
 	}
 	mf := engine.ModelFormat(model.Format)
 	if !engine.SupportsFormat(fam, mf) {

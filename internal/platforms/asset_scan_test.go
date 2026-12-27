@@ -256,3 +256,27 @@ func TestAssetScanEnginesMetaAndInstallations(t *testing.T) {
 		t.Fatalf("unexpected co/vllm meta: %+v / %+v", cm, vm)
 	}
 }
+
+func TestAssetScanExtractsGGUFTokPre(t *testing.T) {
+	tmp := t.TempDir()
+	modelsRoot := filepath.Join(tmp, "models")
+	musePath := filepath.Join(modelsRoot, "muse", "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf")
+	writeTestGGUF(t, musePath, map[string]any{
+		"general.name":             "Muse-Glimmer-1.5-30B",
+		"general.architecture":     "muse-glimmer",
+		"tokenizer.ggml.pre":       "inkling2",
+		"tokenizer.chat_template":  "{{ messages }}",
+		"muse-glimmer.block_count": uint32(52),
+	}, 16)
+	exec, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{modelsRoot}})
+	if err != nil || exec.ExitCode != 0 {
+		t.Fatalf("ScanAssets failed: %+v err=%v", exec, err)
+	}
+	res, err := exec.TypedResult()
+	if err != nil || len(res.Models) != 1 {
+		t.Fatalf("TypedResult failed: %+v err=%v", res, err)
+	}
+	if res.Models[0].Architecture == nil || *res.Models[0].Architecture != "muse-glimmer" || res.Models[0].TokenizerPre != "inkling2" {
+		t.Fatalf("unexpected scanned model metadata: %+v", res.Models[0])
+	}
+}

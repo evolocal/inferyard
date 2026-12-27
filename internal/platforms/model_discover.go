@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	ggufMetaCacheLimit, ggufMetaCacheVersion                      = 512, 4
+	ggufMetaCacheLimit, ggufMetaCacheVersion                      = 512, 5
 	maxNinferDirectoryBytes                                uint64 = 16 * 1024 * 1024
 	ninferMagicPrefix                                             = "NINFER\x00"
 	maxCustomTokenizerFileBytes, maxCustomTokenizerModules        = 2 << 20, 16
@@ -81,7 +81,7 @@ var (
 	ggufMetaCacheByKey    = map[ggufMetaCacheKey]ggufMetaCacheValue{}
 	ggufMetaCacheInflight = map[ggufMetaCacheKey]*ggufMetaInflight{}
 	ggufShardRE           = regexp.MustCompile(`(?i)^(.+)-(\d{5})-of-(\d{5})\.gguf$`)
-	ggufStringKeys        = []string{"general.name", "general.architecture", "tokenizer.chat_template", "tokenizer.chat_template.default"}
+	ggufStringKeys        = []string{"general.name", "general.architecture", "tokenizer.chat_template", "tokenizer.chat_template.default", "tokenizer.ggml.pre"}
 	hfQuantMethods        = stringSet("awq", "awq_marlin", "bitsandbytes", "compressed-tensors", "eetq", "exl2", "fbgemm_fp8", "fp8", "gptq", "gptq_marlin", "hqq", "marlin", "modelopt", "quark", "smoothquant")
 	pyIdentRE             = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	applyChatTplDefRE     = regexp.MustCompile(`(?m)^\s*def\s+apply_chat_template\s*\(`)
@@ -294,6 +294,9 @@ func inspectGGUFFileCtx(ctx context.Context, path, fallbackName string) ggufFile
 	splitCount, hasSplitCount := strictInt(meta["split.count"])
 	tensorPtr := pick(hasTC, &tc, nil)
 	base := map[string]any{"path": resolved, "name": firstNonBlankText(meta["general.name"], fallbackName, pathStem(path)), "size_bytes": info.Size(), "architecture": arch, "context_length": ctxLen, "file_type": fileType}
+	if tokPre := strings.TrimSpace(asString(meta["tokenizer.ggml.pre"])); tokPre != "" {
+		base["tokenizer_pre"] = tokPre
+	}
 	applyKVArchFields(base, parseGGUFKVArch(meta, asString(arch)))
 	if config.IsAuxiliaryGGUF(path, meta, tensorPtr) || (resolved != path && config.IsAuxiliaryGGUF(resolved, meta, tensorPtr)) {
 		base["status"], base["reason"] = "unavailable", "auxiliary_gguf_not_standalone"
@@ -767,7 +770,7 @@ func hasDirectoryChatTemplate(dir, tokenizerConfigPath, chatTemplatePath string)
 	return false
 }
 func scannedModelFromInfo(info map[string]any, stem, fmtName string) ScannedModel {
-	out := ScannedModel{Path: asString(info["path"]), Name: asString(info["name"]), Format: fmtName, SizeBytes: optInt64Ptr(info["size_bytes"]), Architecture: optStrPtr(info["architecture"]), ContextLength: optPosInt64Ptr(info["context_length"]), FileType: optInt64Ptr(info["file_type"]), BlockCount: optPosInt64Ptr(info["block_count"]), HeadCountKV: optPosInt64Ptr(info["head_count_kv"]), HeadDim: optPosInt64Ptr(info["head_dim"]), KVElementsPerToken: optPosInt64Ptr(info["kv_elements_per_token"]), Security: extractScannedModelSecurity(info)}
+	out := ScannedModel{Path: asString(info["path"]), Name: asString(info["name"]), Format: fmtName, SizeBytes: optInt64Ptr(info["size_bytes"]), Architecture: optStrPtr(info["architecture"]), TokenizerPre: strings.TrimSpace(asString(info["tokenizer_pre"])), ContextLength: optPosInt64Ptr(info["context_length"]), FileType: optInt64Ptr(info["file_type"]), BlockCount: optPosInt64Ptr(info["block_count"]), HeadCountKV: optPosInt64Ptr(info["head_count_kv"]), HeadDim: optPosInt64Ptr(info["head_dim"]), KVElementsPerToken: optPosInt64Ptr(info["kv_elements_per_token"]), Security: extractScannedModelSecurity(info)}
 	if asString(info["status"]) == "available" {
 		if out.Available, _ = info["chat_template_available"].(bool); !out.Available {
 			out.Reason = strPtr("chat_template_unavailable")

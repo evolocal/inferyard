@@ -19,6 +19,7 @@ func TestReadGGUFMetadataVersionsExtraKeysAndArrays(t *testing.T) {
 		p := filepath.Join(tmp, fmt.Sprintf("v%d.gguf", ver))
 		_ = os.WriteFile(p, buildSyntheticGGUF(t, ver, 12, []ggufKV{
 			{"general.name", 8, "Qwen4-35B-A3B"}, {"general.architecture", 8, "qwen4exp"}, {"general.file_type", 4, uint32(141)},
+			{"tokenizer.ggml.pre", 8, "inkling2"},
 			{"qwen4exp.context_length", 4, uint32(131072)}, {"qwen4exp.block_count", 4, uint32(40)},
 			{"qwen4exp.embedding_length", 4, uint32(5120)}, {"qwen4exp.attention.head_count", 4, uint32(40)},
 			{"qwen4exp.attention.head_count_kv", 9, []uint32{0, 0, 0, 8}},
@@ -29,7 +30,7 @@ func TestReadGGUFMetadataVersionsExtraKeysAndArrays(t *testing.T) {
 		if err != nil {
 			t.Fatalf("v%d ReadGGUFMetadata: %v", ver, err)
 		}
-		if md["general.architecture"] != "qwen4exp" || md["qwen4exp.context_length"] != int64(131072) ||
+		if md["general.architecture"] != "qwen4exp" || md["tokenizer.ggml.pre"] != "inkling2" || md["qwen4exp.context_length"] != int64(131072) ||
 			md["qwen4exp.embedding_length"] != int64(5120) || md["qwen4exp.strata_tier"] != "balanced" ||
 			!reflect.DeepEqual(md["qwen4exp.attention.head_count_kv"], []any{int64(0), int64(0), int64(0), int64(8)}) {
 			t.Fatalf("v%d unexpected metadata: %+v", ver, md)

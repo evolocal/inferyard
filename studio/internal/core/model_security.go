@@ -234,7 +234,7 @@ func registryEntryFromScannedModel(p string, m inferyard.ScannedModel) registryE
 	}
 	return registryEntry{
 		path: p, rawPath: m.Path, displayName: disp, source: l10n.TR(pickStr(m.Format == "directory", "core.registry.source.model_directory", "core.registry.source.local_model")),
-		model: ModelAsset{Name: cmp.Or(disp, filepath.Base(p)), Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat, BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken, Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason), Security: m.Security},
+		model: ModelAsset{Name: cmp.Or(disp, filepath.Base(p)), Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat, BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken, Architecture: str(m.Architecture), TokenizerPre: m.TokenizerPre, ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason), Security: m.Security},
 	}
 }
 

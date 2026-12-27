@@ -1998,7 +1998,7 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 			}
 			del = t != "" && t != r && strings.HasPrefix(t, r+"/")
 		}
-		reg.Models = append(reg.Models, ModelAsset{Name: name, Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat, BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken, Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason), Security: m.Security, Path: m.Path, DeletePath: strings.TrimSpace(m.DeletePath), Deletable: del})
+		reg.Models = append(reg.Models, ModelAsset{Name: name, Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat, BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken, Architecture: str(m.Architecture), TokenizerPre: m.TokenizerPre, ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason), Security: m.Security, Path: m.Path, DeletePath: strings.TrimSpace(m.DeletePath), Deletable: del})
 	}
 	for i := range reg.Models {
 		if m := &reg.Models[i]; names[m.Name] > 1 {
@@ -2039,9 +2039,7 @@ func projectNodeRegistry(snap NodeSnapshot) (Registry, []registryEntry, map[stri
 		}
 	}
 	ApplyDefaultEngineFlags(reg.Engines, nil, nil)
-	if len(reg.Engines) > 0 {
-		reg.DefaultEngine = reg.Engines[max(0, slices.IndexFunc(reg.Engines, func(e EngineAsset) bool { return e.IsDefault }))].Name
-	}
+	reg.DefaultEngine = defaultRegistryEngineName(reg.Engines)
 	return reg, entries, verByName
 }
 func ProjectNodeRegistry(snap NodeSnapshot) Registry {

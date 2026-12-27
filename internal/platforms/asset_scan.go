@@ -84,6 +84,7 @@ type (
 		Format             string             `json:"format"`
 		SizeBytes          *int64             `json:"size_bytes"`
 		Architecture       *string            `json:"architecture"`
+		TokenizerPre       string             `json:"tokenizer_pre,omitempty"`
 		ContextLength      *int64             `json:"context_length"`
 		BlockCount         *int64             `json:"block_count,omitempty"`
 		HeadCountKV        *int64             `json:"head_count_kv,omitempty"`

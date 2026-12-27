@@ -166,7 +166,7 @@ func SelectDefaultModelForEngine(models []ModelAsset, eng EngineAsset, opts Defa
 func SelectDefaultRunnableModel(models []ModelAsset, engines []EngineAsset, opts DefaultModelSelectOptions) DefaultModelSelection {
 	prefEng := strings.TrimSpace(opts.PreferredEngine)
 	var best DefaultModelSelection
-	bestTier, bestPrefEng, bestDefEng := math.MaxInt, false, false
+	bestTier, bestPrefEng, bestDefEng, bestNonPrism := math.MaxInt, false, false, false
 	for _, eng := range engines {
 		sel := SelectDefaultModelForEngine(models, eng, opts)
 		if !sel.Found {
@@ -175,12 +175,14 @@ func SelectDefaultRunnableModel(models []ModelAsset, engines []EngineAsset, opts
 		tier, _ := liveLaunchTierRank(sel.Assessment)
 		isPref := prefEng != "" && eng.Name == prefEng
 		isDef := eng.IsDefault
+		isNonPrism := !IsPrismLlamaEngine(eng.Name, eng.Version, eng.Distribution) || IsPrismOnlyGGUF(sel.Model)
 		better := !best.Found ||
 			tier < bestTier ||
 			(tier == bestTier && isPref && !bestPrefEng) ||
-			(tier == bestTier && isPref == bestPrefEng && isDef && !bestDefEng)
+			(tier == bestTier && isPref == bestPrefEng && isDef && !bestDefEng) ||
+			(tier == bestTier && isPref == bestPrefEng && isDef == bestDefEng && isNonPrism && !bestNonPrism)
 		if better {
-			best, bestTier, bestPrefEng, bestDefEng = sel, tier, isPref, isDef
+			best, bestTier, bestPrefEng, bestDefEng, bestNonPrism = sel, tier, isPref, isDef, isNonPrism
 		}
 	}
 	return best
@@ -230,4 +232,16 @@ func (s *Service) SelectDefaultModelOn(nodeID, engineName string, contextSize in
 		return DefaultModelSelection{}, nil
 	}
 	return SelectDefaultRunnableModel(nd.models, nd.engines, opts), nil
+}
+
+func defaultRegistryEngineName(engines []EngineAsset) string {
+	if len(engines) == 0 {
+		return ""
+	}
+	if idx := slices.IndexFunc(engines, func(eng EngineAsset) bool {
+		return eng.IsDefault && !IsPrismLlamaEngine(eng.Name, eng.Version, eng.Distribution)
+	}); idx >= 0 {
+		return engines[idx].Name
+	}
+	return engines[max(0, slices.IndexFunc(engines, func(eng EngineAsset) bool { return eng.IsDefault }))].Name
 }

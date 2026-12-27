@@ -27,7 +27,7 @@ const (
 
 var (
 	ggufKeepSuffixes = []string{".context_length", ".block_count", ".embedding_length", ".full_attention_interval", ".attention.head_count", ".attention.head_count_kv", ".attention.key_length", ".attention.value_length"}
-	ggufKeepKeys     = wordSet("general.name general.architecture general.file_type split.no split.count split.tensors.count tokenizer.chat_template tokenizer.chat_template.default")
+	ggufKeepKeys     = wordSet("general.name general.architecture general.file_type split.no split.count split.tensors.count tokenizer.chat_template tokenizer.chat_template.default tokenizer.ggml.pre")
 	ggufScalarSizes  = [13]uint8{1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8}
 )
 

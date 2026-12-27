@@ -1191,7 +1191,7 @@ func (v *viewState) matchStarterEngineIn(reg core.Registry, opt starterOption, c
 		}
 		chk, ok := v.checks.Engines[e.Name]
 		hasModes := ok && chk.State == core.EngineCheckEligible && (trim(chk.Mode) != "" || len(chk.Modes) > 0)
-		locBad := chkLoc && ((ok && chk.State == core.EngineCheckIneligible) || (dlHas(mHay, "qwen4") && !core.SupportsQwen4LlamaEngine(pick(ok, core.EngineWithVerifiedVersion(e, chk), e))))
+		locBad := chkLoc && starterLlamaEngineBlocked(mHay, e, chk, ok)
 		return !locBad && pick(chkLoc && (wantB == "" || wantB == "cpu"), true, pick(chkLoc && hasModes, dlEq(trim(chk.Mode), wantB) || chk.Modes[wantB], wantB != "cuda" || dlHas(dlLow(e.Name+" "+e.Path), "cuda")))
 	})
 }
