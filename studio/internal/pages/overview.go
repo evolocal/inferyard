@@ -48,7 +48,6 @@ func (s *viewState) overviewView() {
 					renderHWSlot()
 				}
 				s.renderExitedServiceCard()
-				s.renderActiveDownloadsCard(downloadsScopeAll)
 				s.renderOverviewLocalModelCard(isRemote, node)
 				if hasLive {
 					renderHWSlot()
@@ -64,7 +63,6 @@ func (s *viewState) overviewView() {
 					collapseReveal("overview-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
 					renderTopLive()
 					s.renderExitedServiceCard()
-					s.renderActiveDownloadsCard(downloadsScopeAll)
 					s.renderOverviewLocalModelCard(isRemote, node)
 					s.renderOverviewModelSpotlight(isRemote, node)
 				},
@@ -345,7 +343,7 @@ func (s *viewState) enginesPageView() {
 	layoutDataCanvas(func() {
 		keyCol("engines-page-host-"+nodeID, t.Space.Rel.Section, func() {
 			collapseReveal("engines-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
-			s.renderActiveDownloadsCard(downloadsScopeAll)
+			s.renderActiveDownloadsCard(downloadsScopeEngines)
 			keyCol("library-installed-engines", t.Space.Rel.Tight, func() {
 				tipRow(t.Space.Rel.Tight, func() {
 					heading(tr("models.section.installed_engines"), 2)
@@ -393,4 +391,13 @@ func (s *viewState) enginesPageView() {
 	s.assetDeleteDialog(pending)
 	s.engineCleanupDialog(cleanupPending)
 	s.renderActiveLibraryDrawers()
+}
+func (s *viewState) collectVisibleDownloadErrors(cur string, add func(*core.ApiError)) {
+	if cur != "models" && cur != "engines" {
+		return
+	}
+	scope := pick(cur == "engines", downloadsScopeEngines, downloadsScopeModels)
+	for _, d := range s.downloads {
+		emitIf(s.isDownloadVisibleInCard(d) && scope.includes(d.Kind), func() { add(d.Error) })
+	}
 }

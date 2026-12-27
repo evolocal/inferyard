@@ -69,14 +69,14 @@ func TestDownloadTaskHeaderLayoutChineseWideAndNarrow(t *testing.T) {
 		}
 		s.downloads = []core.DownloadTask{
 			{
-				TaskId: "strata-done", Kind: core.ManagedStrataInstallMode,
-				DisplayName: strataTitle, OutName: "strata-v0.2.26", State: "done",
+				TaskId: "strata-cancelled", Kind: core.ManagedStrataInstallMode,
+				DisplayName: strataTitle, OutName: "strata-v0.2.26", State: "cancelled",
 			},
 			{
-				TaskId: "qwen4-done", Kind: "model",
+				TaskId: "qwen4-cancelled", Kind: "model",
 				DisplayName: longTitle, OutName: "Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf",
 				SourceUrl: hfOnlyURL, ModelSource: core.DownloadSourceHuggingFace,
-				State: "done", DownloadedBytes: total, TotalBytes: &total,
+				State: "cancelled", DownloadedBytes: total / 2, TotalBytes: &total,
 			},
 		}
 		return s
@@ -91,12 +91,12 @@ func TestDownloadTaskHeaderLayoutChineseWideAndNarrow(t *testing.T) {
 				dumpVisualPNG(t, tt, "loca32_zh_wide_920.png")
 			}
 
-			requireTexts(t, tt, strataTitle, longTitle, tr("downloads.strata.task_kind"), tr("common.model"), tr("models.catalog.hf_only_badge"), tr("common.state.done"))
+			requireTexts(t, tt, strataTitle, longTitle, tr("downloads.strata.task_kind"), tr("common.model"), tr("models.catalog.hf_only_badge"), tr("common.state.cancelled"))
 			strataTxt := requireTextNode(t, tt, strataTitle).Bounds
 			longTxt := requireTextNode(t, tt, longTitle).Bounds
-			strataAct := requireRole(t, tt, ui.RoleButton, tr("downloads.action.view_installed")).Bounds
+			strataAct := requireRole(t, tt, ui.RoleButton, tr("downloads.polystrata.resume_install")).Bounds
 			strataDis := requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+strataTitle).Bounds
-			qwenAct := requireRole(t, tt, ui.RoleButton, tr("common.action.start_model")).Bounds
+			qwenAct := requireRole(t, tt, ui.RoleButton, tr("downloads.action.resume")).Bounds
 			qwenDis := requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+longTitle).Bounds
 
 			assertSameLine(t, "strata row", strataTxt, strataAct)
@@ -119,9 +119,9 @@ func TestDownloadTaskHeaderLayoutChineseWideAndNarrow(t *testing.T) {
 
 		strataTxt := requireTextNode(t, tt, strataTitle).Bounds
 		longTxt := requireTextNode(t, tt, longTitle).Bounds
-		strataAct := requireRole(t, tt, ui.RoleButton, tr("downloads.action.view_installed")).Bounds
+		strataAct := requireRole(t, tt, ui.RoleButton, tr("downloads.polystrata.resume_install")).Bounds
 		strataDis := requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+strataTitle).Bounds
-		qwenAct := requireRole(t, tt, ui.RoleButton, tr("common.action.start_model")).Bounds
+		qwenAct := requireRole(t, tt, ui.RoleButton, tr("downloads.action.resume")).Bounds
 		qwenDis := requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+longTitle).Bounds
 
 		assertSameLine(t, "566px strata row", strataTxt, strataAct)
@@ -143,9 +143,9 @@ func TestDownloadTaskHeaderLayoutChineseWideAndNarrow(t *testing.T) {
 
 		strataTxt := requireTextNode(t, tt, strataTitle).Bounds
 		longTxt := requireTextNode(t, tt, longTitle).Bounds
-		strataAct := requireRole(t, tt, ui.RoleButton, tr("downloads.action.view_installed")).Bounds
+		strataAct := requireRole(t, tt, ui.RoleButton, tr("downloads.polystrata.resume_install")).Bounds
 		strataDis := requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+strataTitle).Bounds
-		qwenAct := requireRole(t, tt, ui.RoleButton, tr("common.action.start_model")).Bounds
+		qwenAct := requireRole(t, tt, ui.RoleButton, tr("downloads.action.resume")).Bounds
 		qwenDis := requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+longTitle).Bounds
 
 		t2Assert(t, strataAct.Y >= strataTxt.Y+strataTxt.H-1, "narrow strata actions should wrap below title: title=%+v act=%+v", strataTxt, strataAct)
@@ -208,14 +208,12 @@ func TestDownloadTaskHeaderLayoutEnglishLongActionsAndStates(t *testing.T) {
 		dumpVisualPNG(t, tt, "loca32_en_wide_880_states.png")
 
 		activeTxt := requireTextNode(t, tt, activeTitle).Bounds
-		engineTxt := requireTextNode(t, tt, engineTitle).Bounds
 		failedTxt := requireTextNode(t, tt, failedTitle).Bounds
 		cancelTxt := requireTextNode(t, tt, cancelTitle).Bounds
 		strataTxt := requireTextNode(t, tt, strataTitle).Bounds
+		requireNoTexts(t, tt, engineTitle)
 
 		cancelBtn := requireRole(t, tt, ui.RoleButton, tr("common.action.cancel_download")).Bounds
-		compatBtn := requireRole(t, tt, ui.RoleButton, tr("downloads.action.download_compatible_models")).Bounds
-		engineDis := requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+engineTitle).Bounds
 		retryBtn := requireRole(t, tt, ui.RoleButton, tr("downloads.action.recreate")).Bounds
 		failedDis := requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+failedTitle).Bounds
 		resumeBtn := requireRole(t, tt, ui.RoleButton, tr("downloads.action.resume")).Bounds
@@ -224,7 +222,6 @@ func TestDownloadTaskHeaderLayoutEnglishLongActionsAndStates(t *testing.T) {
 		strataDis := requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+strataTitle).Bounds
 
 		assertSameLine(t, "active downloading", activeTxt, cancelBtn)
-		assertSameLine(t, "engine done", engineTxt, compatBtn)
 		assertSameLine(t, "failed model", failedTxt, retryBtn)
 		assertSameLine(t, "cancelled model", cancelTxt, resumeBtn)
 		assertSameLine(t, "failed strata", strataTxt, strataRetry)
@@ -233,7 +230,6 @@ func TestDownloadTaskHeaderLayoutEnglishLongActionsAndStates(t *testing.T) {
 			name string
 			b    ui.Rect
 		}{
-			{"engine dismiss", engineDis},
 			{"failed dismiss", failedDis},
 			{"cancelled dismiss", cancelDis},
 			{"strata dismiss", strataDis},
@@ -242,16 +238,16 @@ func TestDownloadTaskHeaderLayoutEnglishLongActionsAndStates(t *testing.T) {
 			t2Assert(t, r.b.X+r.b.W <= 880, "%s overflows 880px: %+v", r.name, r.b)
 		}
 		t2Assert(t, activeTxt.W >= 80 && activeTxt.X+activeTxt.W < cancelBtn.X, "active title layout invalid: title=%+v btn=%+v", activeTxt, cancelBtn)
-		t2Assert(t, engineTxt.W >= 80 && engineTxt.X+engineTxt.W < compatBtn.X, "engine title layout invalid: title=%+v btn=%+v", engineTxt, compatBtn)
+		t2Assert(t, cancelTxt.W >= 80 && cancelTxt.X+cancelTxt.W < resumeBtn.X, "cancelled title layout invalid: title=%+v btn=%+v", cancelTxt, resumeBtn)
 
 		requireNoTexts(t, tt, "log")
 		errHeadline := requireTextNode(t, tt, tr("err.network_timeout")).Bounds
 		proxyBtn := requireRole(t, tt, ui.RoleButton, trf("downloads.polystrata.proxy_hint.action_label", "taskId", "dl-failed")).Bounds
 		assertSameLine(t, "error headline vs Configure Proxy", errHeadline, proxyBtn)
 
-		t2Assert(t, tt.Click(tr("downloads.action.dismiss")+" · "+engineTitle) == nil, "click dismiss failed")
+		t2Assert(t, tt.Click(tr("downloads.action.dismiss")+" · "+cancelTitle) == nil, "click dismiss failed")
 		settleFrames(tt)
-		t2Assert(t, s.isDownloadDismissed(s.downloads[1]), "expected engine task to be dismissed")
+		t2Assert(t, s.isDownloadDismissed(s.downloads[3]), "expected cancelled task to be dismissed")
 	})
 
 	t.Run("narrow_640_english", func(t *testing.T) {
@@ -259,15 +255,16 @@ func TestDownloadTaskHeaderLayoutEnglishLongActionsAndStates(t *testing.T) {
 		tt := renderThemed(func() { s.renderActiveDownloadsCard(downloadsScopeAll) }, 640, 1000)
 		settleFrames(tt)
 
-		engineTxt := requireTextNode(t, tt, engineTitle).Bounds
-		compatBtn := requireRole(t, tt, ui.RoleButton, tr("downloads.action.download_compatible_models")).Bounds
-		engineDis := requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+engineTitle).Bounds
+		requireNoTexts(t, tt, engineTitle)
+		cancelTxt := requireTextNode(t, tt, cancelTitle).Bounds
+		resumeBtn := requireRole(t, tt, ui.RoleButton, tr("downloads.action.resume")).Bounds
+		cancelDis := requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+cancelTitle).Bounds
 		cancelBtn := requireRole(t, tt, ui.RoleButton, tr("common.action.cancel_download")).Bounds
 
-		t2Assert(t, compatBtn.Y >= engineTxt.Y+engineTxt.H-1, "narrow English button should stack below title: title=%+v btn=%+v", engineTxt, compatBtn)
-		assertSameLine(t, "narrow English engine action pair", compatBtn, engineDis)
-		assertRightAligned(t, "narrow English right edge", cancelBtn, engineDis)
-		t2Assert(t, engineDis.X+engineDis.W <= 640 && engineDis.X+engineDis.W >= 600, "narrow English actions should sit flush right: %+v", engineDis)
+		t2Assert(t, resumeBtn.Y >= cancelTxt.Y+cancelTxt.H-1, "narrow English button should stack below title: title=%+v btn=%+v", cancelTxt, resumeBtn)
+		assertSameLine(t, "narrow English cancelled action pair", resumeBtn, cancelDis)
+		assertRightAligned(t, "narrow English right edge", cancelBtn, cancelDis)
+		t2Assert(t, cancelDis.X+cancelDis.W <= 640 && cancelDis.X+cancelDis.W >= 600, "narrow English actions should sit flush right: %+v", cancelDis)
 	})
 }
 
