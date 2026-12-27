@@ -224,7 +224,7 @@ func TestModelsCatalogAndModalsHeadless(t *testing.T) {
 		for _, tc := range []struct {
 			k, want string
 			tab     int
-		}{{"models.tab.recommended", tr("downloads.models.source_label"), modelsTabRecommended}, {"models.tab.installed", "Installed-Demo-Q4.gguf", modelsTabInstalled}, {"models.tab.downloadable", tr("library.section.catalog_models"), modelsTabDownloadable}} {
+		}{{"models.tab.recommended", tr("models.catalog.spot.download"), modelsTabRecommended}, {"models.tab.installed", "Installed-Demo-Q4.gguf", modelsTabInstalled}, {"models.tab.downloadable", tr("library.section.catalog_models"), modelsTabDownloadable}} {
 			overlayClickSettle(t, tt, tr(tc.k))
 			t2Assert(t, s.modelsTab == tc.tab, "tab %s", tc.k)
 			requireTexts(t, tt, tc.want)

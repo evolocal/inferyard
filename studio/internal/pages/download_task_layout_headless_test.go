@@ -91,7 +91,8 @@ func TestDownloadTaskHeaderLayoutChineseWideAndNarrow(t *testing.T) {
 				dumpVisualPNG(t, tt, "loca32_zh_wide_920.png")
 			}
 
-			requireTexts(t, tt, strataTitle, longTitle, tr("downloads.strata.task_kind"), tr("common.model"), tr("models.catalog.hf_only_badge"), tr("common.state.cancelled"))
+			requireTexts(t, tt, strataTitle, longTitle, tr("downloads.strata.task_kind"), tr("common.model"), tr("common.state.cancelled"))
+			t2Assert(t, !tt.HasText("仅 Hugging Face"), "download task row should not render Hugging Face only alarm badge")
 			strataTxt := requireTextNode(t, tt, strataTitle).Bounds
 			longTxt := requireTextNode(t, tt, longTitle).Bounds
 			strataAct := requireRole(t, tt, ui.RoleButton, tr("downloads.polystrata.resume_install")).Bounds

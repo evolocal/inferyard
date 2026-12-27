@@ -8,7 +8,7 @@
   "community.leaderboard.tab.official": "官方基线",
   "community.leaderboard.tab.aggregates": "社区聚合",
   "community.leaderboard.tab.submissions": "社区实测",
-  "community.leaderboard.tab.pelican": "Pelican 画廊",
+  "community.leaderboard.tab.pelican": "鹈鹕画廊",
   "community.leaderboard.loading": "正在加载社区实测数据…",
   "community.leaderboard.load_failed": "社区数据加载失败：{error}",
   "community.leaderboard.results_heading": "共 {rows} 条记录 · {groups} 个分组",

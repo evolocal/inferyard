@@ -920,7 +920,7 @@ func (s *viewState) renderContentView(withRecede bool) {
 		setContentWidthHint(max(float32(280), areaW-t.Space.Inset.Page*2))
 	}
 	page := canonicalPageID(s.selected)
-	emitIf(page == "chat" && s.loaded && !s.hasRunningChatTargets(), func() { s.selected, page = "services", "services" })
+	emitIf(page == "chat" && s.loaded && !s.chatNavVisible(), func() { s.selected, page = "services", "services" })
 	emitIf(page != "reports" && s.openedReport != nil && s.openedReport.svgStage != nil, func() { s.openedReport.releaseSVGStage() })
 	emitIf(page != "leaderboard" && s.community.leaderboard.lightboxStage != nil, s.releasePelicanSVGStage)
 	s.consumeFeedback()
@@ -1001,7 +1001,7 @@ func (s *viewState) renderContentView(withRecede bool) {
 	for _, fn := range []func(){
 		s.resumeDialog, s.settingsDiscardDialog, s.cleanWorkspaceArtifactsDialog, s.standaloneDialogs,
 		s.serviceDrawersAndDialogs, func() { emitIf(page == "chat", s.renderChatDrawers) }, s.shareCardDialog,
-		s.updateDialog, s.modelDownloadConfirmDialog, s.nodesDialogs, s.renderFeedbackDialog, s.renderModelSecurityModal,
+		s.updateDialog, s.modelDownloadConfirmDialog, s.localModelDirDialog, s.nodesDialogs, s.renderFeedbackDialog, s.renderModelSecurityModal,
 		s.renderPelicanLightboxDialog, s.renderSpaceConfirmDialogs, s.renderImageLightboxDialog, s.studioNotifications, studioToasts,
 	} {
 		fn()

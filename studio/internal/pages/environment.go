@@ -391,7 +391,7 @@ func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, 
 		})
 		emitIf(canClose, func() {
 			closeLabel, dangerScale := trf("device.interference.close.stop_action", "name", ident.closeName()), design.StateScale(design.StateDanger)
-			btn := ui.ButtonBase().Group().Role(ui.RoleButton).Style(style.Height(t.Control.XS), noShrink, style.Radius(t.Radius.Full), centerXY, style.Gap(t.Space.Rel.Atomic), style.Cursor(style.CursorPointer), style.Padding(0, t.Space.Inset.ControlCompact),
+			btn := ui.ButtonBase().Group().Role(ui.RoleButton).Style(style.Height(t.Control.XS), noShrink, style.Radius(t.Radius.XS), centerXY, style.Gap(t.Space.Rel.Atomic), style.Cursor(style.CursorPointer), style.Padding(0, t.Space.Inset.ControlCompact),
 				style.Background(dangerScale.SubtleBg), border1(dangerScale.Border), styleIf(!s.busy, style.Hover(style.Background(dangerScale.Border)))).Label(closeLabel).Disabled(s.busy)
 			btn.Children(func() {
 				design.Icon(remixicon.X).Style(style.Width(11), style.Height(11), style.TextColor(dangerScale.Fg)).Role(ui.RoleNone)

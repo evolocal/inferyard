@@ -173,7 +173,7 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(tk bmTask, lookup sweepRunL
 	})
 	pFn := func() { lbBox(func() { progressBar(liveProg, title).Style(st.Height(4)) }, lbFill, pPad) }
 	smB := func(k bmKind, lbl string, dot bool) {
-		inlineBadge(lbl, k, badgeOptions{Size: design.SizeSM, Style: pick(dot, badgeDot, badgeSoft), Live: dot})
+		inlineBadge(lbl, k, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: dot})
 	}
 	compactListRowCard("bench-task-"+tk.TaskId, func(iconR float32) listRowOptions {
 		return listRowOptions{

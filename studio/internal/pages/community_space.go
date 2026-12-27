@@ -342,7 +342,7 @@ func (s *viewState) sidebarAccountBar() {
 			ic := func() {
 				remixicon.IconWithHover(remixicon.Globe, sidebar.ControlIconSize, fg, pick(s.community.signingIn, fg, col.FgPrimary), btn)
 			}
-			btn.Children(func() { sidebarIconSlot(ic); bodyTxt(lbl, fg, st.FontWeight(500), st.Grow(1), lbMin0, lb1Line) })
+			btn.Children(func() { sidebarIconSlot(ic); bodyTxt(lbl, fg, st.FontWeight(500), st.Grow(1), lbMin0, lb1Line); emitIf(!s.community.signingIn, func() { txtOf(tr("shell.account.local_optional"), t.Type.ShellDetail, col.FgTertiary, lbNoShr, lb1Line) }) })
 		} else {
 			handle, wsHint, active, outLbl, sd, f3, c1, w5 := "@"+as.GitHubLogin, tr("shell.account.workspace_hint"), canonicalPageID(s.selected) == "space", tr("shell.account.sign_out"), st.FontSize(t.Type.ShellDetail), st.TextColor(col.FgTertiary), pick(canonicalPageID(s.selected) == "space", col.Accent, col.FgPrimary), st.FontWeight(500)
 			hRow(rel.Atomic, func() {

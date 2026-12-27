@@ -11,7 +11,7 @@ extension FullSurfaceUITests {
     }
 
     private func verifyBenchmarksPage() {
-        navigateSidebar("测评", workspace: "测评工作区")
+        navigateSidebar("测评任务", workspace: "跑分测评工作区")
         selectTab("运行历史", timeout: 15)
         let histSearch = waitForInputField(labeled: "搜索模型、题集或运行 ID…", timeout: 10)
         focusAndType(histSearch, "hist-run-1", clearFirst: true)
@@ -59,7 +59,7 @@ extension FullSurfaceUITests {
     }
 
     private func verifyReportsAndCompare() {
-        navigateSidebar("报告", workspace: "测评工作区")
+        navigateSidebar("测评报告", workspace: "跑分测评工作区")
 
         selectTab("Agent 交互", timeout: 15)
         let agentRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "agent-demo-1", "agent-demo-1")).firstMatch
@@ -261,7 +261,7 @@ extension FullSurfaceUITests {
     }
 
     func verifyOptimizeAutoTunePage() {
-        navigateSidebar("调优", workspace: "测评工作区")
+        navigateSidebar("自动调优", workspace: "跑分测评工作区")
         expectText("自动为当前设备寻找更快、更稳的启动参数；完成正式测评后可一键上传社区榜单。", timeout: 15)
 
         _ = selectSegment("选组合", reveal: true, timeout: 10)
@@ -435,7 +435,7 @@ extension FullSurfaceUITests {
     }
 
     private func verifyLeaderboardPage() {
-        navigateSidebar("社区榜单", workspace: "测评工作区")
+        navigateSidebar("社区榜单", workspace: "跑分测评工作区")
         selectTab("官方基线", timeout: 15)
         wait("Official baseline tab renders non-empty seeded rows and metrics", timeout: 15) {
             self.anyTextContains("条记录") && self.anyTextContains("tok/s") && !self.textExists("暂无实测记录")
@@ -449,7 +449,7 @@ extension FullSurfaceUITests {
                 && !self.textExists("暂无实测记录")
         }
 
-        selectTab("Pelican 画廊", timeout: 15)
+        selectTab("鹈鹕画廊", timeout: 15)
         clickFirstMatching(prefix: "查看大图：", timeout: 20)
         expectExists(buttonMatching("复制 SVG"), timeout: 15)
         click("复制 SVG", timeout: 10)
@@ -577,7 +577,7 @@ extension FullSurfaceUITests {
         wsField.click()
         sendKey(wsField, .rightArrow, modifierFlags: .command)
         typeLiteralText(wsField, "-dirty")
-        click(buttonMatching("总览").exists ? "总览" : "报告", timeout: 15)
+        click(buttonMatching("总览").exists ? "总览" : "测评报告", timeout: 15)
         expectExists(buttonMatching("放弃修改并离开"), timeout: 15)
         click("放弃修改并离开", timeout: 15)
         wait("Dirty settings leave dialog dismisses", timeout: 10) { !self.buttonMatching("放弃修改并离开").exists }
@@ -638,12 +638,12 @@ extension FullSurfaceUITests {
         guard resizeStudioWindowTo(width: 1740, height: 950) else { return }
 
         // 1. Wide Overview (7:5 asymmetric workbench)
-        navigateSidebar("总览", workspace: "推理工作区")
+        navigateSidebar("总览", workspace: "使用模型工作区")
         expectText("本地模型与引擎", timeout: 10)
         settleWideShot("W1-Overview-Wide-1740")
 
         // 2. Wide Services Empty (1120px dual-col hero + live memory) -> click 立即运行!
-        navigateSidebar("服务", workspace: "推理工作区")
+        navigateSidebar("服务与应用", workspace: "使用模型工作区")
         expectText("启动你的首个本地推理服务", timeout: 10)
         settleWideShot("W2-Services-Empty-Wide-1740")
 
@@ -652,8 +652,8 @@ extension FullSurfaceUITests {
             settleWideShot("W3-Services-Running-Merged-Dock-Wide-1740")
 
             // 3. Wide Clients 7:5 Master-Detail
-            let clientsTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
-            let clientsRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
+            let clientsTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "应用接入", "应用接入")).firstMatch
+            let clientsRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "应用接入", "应用接入")).firstMatch
             let clientsTarget = clientsTab.exists ? clientsTab : clientsRadio
             if clientsTarget.exists {
                 clientsTarget.click()
@@ -670,23 +670,23 @@ extension FullSurfaceUITests {
         }
 
         // 5. Wide Models (Installed & Downloadable)
-        navigateSidebar("模型", workspace: "推理工作区")
+        navigateSidebar("模型", workspace: "使用模型工作区")
         selectTab("已安装", timeout: 10)
         settleWideShot("W6-Models-Installed-Wide-1740")
         selectTab("可下载", timeout: 10)
         settleWideShot("W6b-Models-Downloadable-Wide-1740")
 
         // 6. Wide Engines
-        navigateSidebar("引擎", workspace: "推理工作区")
+        navigateSidebar("引擎", workspace: "使用模型工作区")
         settleWideShot("W7-Engines-Wide-1740")
 
         // 7. Wide Benchmarks Preflight & Real Suites
-        navigateSidebar("测评", workspace: "测评工作区")
+        navigateSidebar("测评任务", workspace: "跑分测评工作区")
         selectTab("当前任务", timeout: 10)
         settleWideShot("W8-Benchmarks-Wide-1740")
 
         // 8. Wide Leaderboard + Hardware Anchor
-        navigateSidebar("社区榜单", workspace: "测评工作区")
+        navigateSidebar("社区榜单", workspace: "跑分测评工作区")
         settleWideShot("W9-Leaderboard-Wide-1740")
 
         // 9. Dark Theme Wide Shots (Settings, Overview, Services Merged Dock)
@@ -695,10 +695,10 @@ extension FullSurfaceUITests {
         _ = selectSegment("深色", reveal: true, timeout: 10)
         settleWideShot("W10-Dark-Settings-Wide-1740")
 
-        navigateSidebar("总览", workspace: "推理工作区")
+        navigateSidebar("总览", workspace: "使用模型工作区")
         settleWideShot("W11-Dark-Overview-Wide-1740")
 
-        navigateSidebar("服务", workspace: "推理工作区")
+        navigateSidebar("服务与应用", workspace: "使用模型工作区")
         selectTab("模型服务", timeout: 10)
         settleWideShot("W12-Dark-Services-Merged-Dock-Wide-1740")
 

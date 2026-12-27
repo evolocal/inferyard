@@ -494,7 +494,7 @@ func (v *viewState) renderCatalogEngineRow(sp catalogEngineRowSpec) {
 		callIf(canO, func() { aw.OnClick(ndNoop) })
 		design.TooltipGroup(aw, sp.actions)
 	}
-	topB := dlDo(titleFn, func() { dlCatBadge(sp.showRec, sp.key+"-rec-badge", recL, dlSA, 0) }, sp.statusBadges)
+	topB := dlDo(titleFn, func() { dlKeyed(sp.showRec, sp.key+"-rec-badge", collapseTransition(), func() { txtOf("· "+recL, t.Type.Caption, t.Color.AccentFg, s.FontWeight(600), s.SingleLine(true), dlNoSh) }) }, sp.statusBadges)
 	bodyC := dlDo(func() { hWrapCenter(t.Space.Rel.Tight, topB) }, sp.metaLine, func() { dlMutedIf(sp.fam.Description != "", sp.fam.Description) })
 	shB := dlDo(func() { callIf(sp.actions != nil, actWrap) }, func() { callIf(canO, func() { decorIcon(remixicon.ChevronRight, 14, t.Color.FgTertiary) }) })
 	row.Children(dlDo(func() { engineIconBox(sp.fam.Name+" "+sp.fam.ID, engineRowIconSize, t.Radius.Control) }, func() { ui.Column().Key(sp.key + "-body").Style(bSt).Children(bodyC) }, func() { hShrink(t.Space.Rel.Tight, shB) }))
@@ -531,7 +531,7 @@ func (v *viewState) renderManagedCatalogEngineRow(isRem bool, node ndSnap, asset
 func (v *viewState) downloadsEnginesTab() {
 	st, t, host, instB := v.ensureDownloadsUI(), design.TokensOf(), v.downloadsHostPlatform(), v.isCatalogEngineBuildInstalled
 	rec, prefCUDA, hasSupp, zS, zA := v.recommendedEngineFamilies(), v.localPrefersCUDA(), false, ndSnap{}, inferyard.AssetScan{}
-	var managed, extApps, otherPlat []dlFam
+	var managed, managedRest, extApps, otherPlat []dlFam
 	dlEach(v.engineCatalogRegistry().Families(), func(fam dlFam) {
 		hrs := fam.ReleasesForPlatform(host, false)
 		pushIf(&otherPlat, len(hrs) == 0, fam)
@@ -540,10 +540,10 @@ func (v *viewState) downloadsEnginesTab() {
 			hasSupp = true
 			rel := resolveEngineReleaseForInstall(st.selectedRelease[fam.ID], hrs, host)
 			bs := rel.BuildsForPlatform(host)
-			more := len(bs) > 1 && dlAny(bs, func(b dlBld) bool { return dlCI(b, host) && !instB(fam.ID, rel, b, host) })
-			pushIf(&managed, !v.isEngineFamilyInstalled(fam.ID) || more, fam)
+			pushIf(pick(rec[fam.ID], &managed, &managedRest), !v.isEngineFamilyInstalled(fam.ID) || (len(bs) > 1 && dlAny(bs, func(b dlBld) bool { return dlCI(b, host) && !instB(fam.ID, rel, b, host) })), fam)
 		})
 	})
+	managed = append(managed, managedRest...)
 	vStack(t.Space.Rel.Section, func() {
 		cP := s.Of(dlFM, s.Padding(t.Space.Inset.ControlY, 0), s.Gap(0), s.Overflow(s.Clip))
 		mCol := func() {
@@ -1024,9 +1024,6 @@ func isModelNetworkFailure(e *core.ApiError) bool {
 func modelDownloadSourceHint(t core.DownloadTask, proxy bool, mm hfMirrorMode) string {
 	fromHF, hfOnly, hasMir := modelDownloadSourceState(t)
 	return pick(t.Kind != "model" || t.State != "failed" || !isModelNetworkFailure(t.Error) || !fromHF, "", dlTR(pick(mm == hfMirrorBySetting, pick(hfOnly, "downloads.model.hf_only_mirror_active_hint", pick(hasMir, "downloads.model.hf_mirror_active_ms_hint", "downloads.model.hf_mirror_active_hint")), pick(mm == hfMirrorByEnv, pick(hfOnly, "downloads.model.hf_only_mirror_env_hint", pick(hasMir, "downloads.model.hf_mirror_env_ms_hint", "downloads.model.hf_mirror_env_hint")), pick(hfOnly, pick(proxy, "downloads.model.hf_only_proxy_hint.configured", "downloads.model.hf_only_proxy_hint.unconfigured"), pick(hasMir, "downloads.model.hf_mirror_hint", pick(proxy, "downloads.model.hf_proxy_hint.configured", "downloads.model.hf_proxy_hint.unconfigured")))))))
-}
-func renderHuggingFaceOnlyBadge() {
-	design.Tooltip(smBadge(tr("models.catalog.hf_only_badge"), dlSW, badgeOutline), tr("models.catalog.hf_only_tooltip"))
 }
 func (v *viewState) modelMirrorFallbackNotice(t dlTask) {
 	callIf((t.Kind == "model" || t.Kind == "polystrata" || t.Kind == "polystrata_model") && t.State == "done" && t.Result != nil && t.Result.MirrorFallback, func() {

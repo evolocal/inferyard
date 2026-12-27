@@ -42,7 +42,7 @@ final class BonsaiRealUITests: StudioUITestCase {
         }
         keepScreenshot("1-Library-Bonsai-Verified")
 
-        click("服务")
+        click("服务与应用")
         expectText("受管服务", timeout: 15)
         click("启动模型", timeout: 20)
         expectText("启动模型服务", timeout: 10)

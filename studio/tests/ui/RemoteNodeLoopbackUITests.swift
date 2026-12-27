@@ -201,7 +201,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
     }
 
     private func verifyRemoteServiceTunnelChatAndLogsLifecycle() {
-        click("服务", timeout: 15)
+        click("服务与应用", timeout: 15)
         expectText("受管服务", timeout: 15)
         click("启动模型", timeout: 20)
         expectText("启动模型服务", timeout: 10)
@@ -288,7 +288,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
             self.anyTextContains(Self.remoteChatReply) && self.descendantStartingWith("思考过程").exists
         }
         keepScreenshot("08c-remote-chat-streamed")
-        click("服务", timeout: 15)
+        click("服务与应用", timeout: 15)
         expectText("受管服务", timeout: 15)
     }
 

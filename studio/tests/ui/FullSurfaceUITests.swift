@@ -96,7 +96,7 @@ final class FullSurfaceUITests: StudioUITestCase {
     }
 
     func verifySidebarRunningServicePopover() {
-        navigateSidebar("模型", workspace: "推理工作区")
+        navigateSidebar("模型", workspace: "使用模型工作区")
         expectTab("已安装", timeout: 15)
 
         let engineBtn = buttonMatching("引擎 · 运行中")
@@ -183,7 +183,7 @@ final class FullSurfaceUITests: StudioUITestCase {
     // MARK: - Phase 1: Overview, Services & Chat
 
     private func verifyOverviewServicesAndChat() {
-        switchWorkspace("推理工作区", timeout: 15)
+        switchWorkspace("使用模型工作区", timeout: 15)
         click("总览", timeout: 15)
         expectText("最近启动过", timeout: 20)
         expectTextContaining("Demo Preset", timeout: 15)
@@ -209,12 +209,12 @@ final class FullSurfaceUITests: StudioUITestCase {
         verifyServicesPage()
         verifyChatPage()
 
-        navigateSidebar("服务", workspace: "推理工作区")
+        navigateSidebar("服务与应用", workspace: "使用模型工作区")
         stopManagedService(label: "fake llama-server", timeout: 60)
     }
 
     private func verifyServicesPage() {
-        navigateSidebar("服务", workspace: "推理工作区")
+        navigateSidebar("服务与应用", workspace: "使用模型工作区")
         expectText("受管服务", timeout: 15)
         expectText("运行服务", timeout: 15)
         waitForElementFrameToSettle(contentScrollView, timeout: 1.5)
@@ -260,8 +260,8 @@ final class FullSurfaceUITests: StudioUITestCase {
     private func verifyServicesClientsTab() {
         let sc = contentScrollView
         if sc.exists { sc.scroll(byDeltaX: 0, deltaY: 600) }
-        let clientsTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
-        let clientsRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "客户端", "客户端")).firstMatch
+        let clientsTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "应用接入", "应用接入")).firstMatch
+        let clientsRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "应用接入", "应用接入")).firstMatch
         wait("Clients tab exists on Services page", timeout: 15) { clientsTab.exists || clientsRadio.exists }
         let clientsTarget = clientsTab.exists ? clientsTab : clientsRadio
         waitForHittableStable(clientsTarget, description: "Tab 客户端 is hittable", requireEnabled: true, reveal: true, timeout: 10)
@@ -394,11 +394,10 @@ final class FullSurfaceUITests: StudioUITestCase {
     }
 
     private func verifyModelsPage() {
-        navigateSidebar("模型", workspace: "推理工作区")
+        navigateSidebar("模型", workspace: "使用模型工作区")
         selectTab("推荐", timeout: 15)
         wait("Recommended tab renders real hardware recommendations", timeout: 15) {
-            self.textExists("下载源")
-                && (self.textExists("为当前机器推荐") || self.textExists("其他可选模型") || self.anyTextContains("个变体"))
+            (self.textExists("为当前机器推荐") || self.textExists("其他可选模型") || self.anyTextContains("个版本"))
                 && !self.textExists("暂无硬件推荐")
         }
 
@@ -434,12 +433,13 @@ final class FullSurfaceUITests: StudioUITestCase {
 
         selectTab("可下载", timeout: 15)
         expectText("可下载模型", timeout: 15)
+        expectText("下载源", timeout: 10)
         toggleDisclosure("自定义模型地址", timeout: 15)
         keepScreenshot("4-Models-Downloadable")
     }
 
     private func verifyEnginesPage() {
-        navigateSidebar("引擎", workspace: "推理工作区")
+        navigateSidebar("引擎", workspace: "使用模型工作区")
         expectText("已安装的引擎", timeout: 15)
         wait("Staged fake llama.cpp engine is verified", timeout: 30) {
             self.textExists("已核验") && self.anyTextContains(Self.fakeEngineName)

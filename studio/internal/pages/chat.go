@@ -311,8 +311,17 @@ func (v *viewState) chatNewSession() {
 func (v *viewState) chatSaveParams() {
 	emitIf(v.service != nil && v.activeChatSession() != nil && v.activeChatSession().ID != "", func() { s := v.activeChatSession(); _, _ = v.service.UpdateChatSessionParams(s.ID, s.Params) })
 }
-func (v *viewState) renderChatNavRow() {
+func (v *viewState) chatNavVisible() bool {
 	if v.hasRunningChatTargets() {
+		return true
+	}
+	if v.remoteView() {
+		return v.activeNode().Online
+	}
+	return len(v.nodes.snapshots) == 0 || slices.ContainsFunc(v.nodes.snapshots, func(n core.NodeSnapshot) bool { return n.Online })
+}
+func (v *viewState) renderChatNavRow() {
+	if v.chatNavVisible() {
 		t, clr, _, rel := swpTok()
 		c, active, label, rowH, txt := &v.chat, canonicalPageID(v.selected) == "chat", tr("chat.nav.label"), v.sidebarRowHeight(), ui.Element{}
 		onNav := v.withNotify(func() {
@@ -362,7 +371,7 @@ func (v *viewState) chatPageHeader() pageHeaderSpec {
 			ratio := min(1.0, float64(used)/float64(max(1, lim)))
 			sc, txt := design.StateScale(pick(ratio >= 0.9, swpSD, swpSW)), chatFormatK(used)+" / "+chatFormatK(lim)
 			bg, bdr, fg := pick(ratio >= 0.75, sc.SubtleBg, pick(ui.Current().Theme().Dark, clr.Sunken, clr.Surface)), pick(ratio >= 0.75, sc.Border, clr.BorderDefault), pick(ratio >= 0.75, sc.Fg, clr.FgSecondary)
-			m := swpRow("chat-context-meter", func() { swpTxt(txt, t.Type.ShellDetail, 500, fg, true, swp1L) }, swpNoShr, s.Height(t.Control.XS), centerXY, s.Padding(0, in.ControlCompact), s.Radius(t.Radius.SM), s.Background(bg), border1(bdr))
+			m := swpRow("chat-context-meter", func() { swpTxt(txt, t.Type.ShellDetail, 500, fg, true, swp1L) }, swpNoShr, s.Height(t.Control.XS), centerXY, s.Padding(0, in.ControlCompact), s.Radius(t.Radius.XS), s.Background(bg), border1(bdr))
 			design.Tooltip(m, swpFmt("%s · %s (%.0f%%)", tr("chat.context.label"), txt, ratio*100))
 		}
 		toggleBtn := func(ic func() *ui.SVG, lbl string, active bool, fn func()) {
@@ -375,6 +384,9 @@ func (v *viewState) chatPageHeader() pageHeaderSpec {
 					remixicon.IconWithHover(ic, glyph, clr.FgSecondary, clr.FgPrimary, b)
 				}
 			})
+		}
+		if target == nil && len(v.chat.sessions) == 0 {
+			return
 		}
 		wide := v.chatWide3Col()
 		histActive := pick(wide, !v.chat.wideHistoryCollapsed, v.chat.historyOpen)
@@ -906,7 +918,7 @@ func (v *viewState) chatMarkdownBlocks(msgID, raw string, buf *design.StreamBuff
 				}).Key("md-" + pfx + "-" + key)
 			case mdQuote:
 				qBar, qF := func() {
-					ui.Box().Style(s.Width(2.5), s.Height(s.Fill), swpNoShr, s.Radius(2), s.Background(clr.BorderStrong))
+					ui.Box().Style(s.Width(2.5), s.Height(s.Fill), swpNoShr, s.Radius(1), s.Background(clr.BorderStrong))
 				}, func() { cur.inline("q-"+key, blk.text, bSz, 0, "", 1.6, clr.FgSecondary).Style(swpGrow0) }
 				swpRow("md-q-"+key, swpDo(qBar, qF), swpWFill, s.Gap(rel.Group), s.Padding(in.ControlY))
 			case mdTable:

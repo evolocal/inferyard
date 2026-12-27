@@ -372,7 +372,7 @@ func (s *viewState) renderModelSecurityBadge(isRem bool, node core.NodeSnapshot,
 		return
 	}
 	t := design.TokensOf()
-	secBtn := ui.ButtonBase().Style(noShrink, sy.Radius(t.Radius.Full)).Label(secLbl + " · " + title).OnClick(s.withNotify(func() {
+	secBtn := ui.ButtonBase().Style(noShrink, sy.Radius(t.Radius.XS)).Label(secLbl + " · " + title).OnClick(s.withNotify(func() {
 		s.openSecurityModalForModel(isRem, node, m, title, pending)
 	}))
 	secBtn.Children(func() {

@@ -120,7 +120,7 @@ func renderRuleChecksPanelBounded(key string, checks []core.RuleCheck, showLegac
 				centeredSlot(18, 18, func() {
 					txtOf(mark, ty.Caption, rowScale.Fg, s.FontWeight(700), s.SingleLine(true))
 				}).Style(
-					s.Radius(t.Radius.Full),
+					s.Radius(t.Radius.XS),
 					s.Background(pick(currentPreferences().HighContrast, c.Surface, rowScale.SubtleBg)),
 					border1(rowScale.Border),
 				)
@@ -128,9 +128,9 @@ func renderRuleChecksPanelBounded(key string, checks []core.RuleCheck, showLegac
 			ui.Column().Style(growMin0, s.Gap(g.Atomic)).Children(func() {
 				hWrapCenter(g.Tight, func() {
 					bodyTxt(ruleLabel, c.FgPrimary, s.FontWeight(600), s.Pretty(true), s.MinWidth(0))
-					smBadge(statusLabel, rowKind, badgeSoft)
+					inlineBadge(statusLabel, rowKind, badgeOptions{Size: design.SizeSM, Style: badgeDot})
 					emitIf(chk.Rule != "" && !strings.EqualFold(strings.TrimSpace(chk.Rule), ruleLabel), func() {
-						smBadge(chk.Rule, design.StateNeutral, badgeOutline)
+						capTxt("· "+chk.Rule, c.FgTertiary, s.SingleLine(true))
 					})
 				}).Style(fillMin0, s.MinHeight(badgeRowMinHeight()))
 				expVal, actVal := localizeRuleCheckExpected(chk.Rule, chk.Expected), localizeRuleCheckActual(chk.Rule, chk.Actual)

@@ -43,7 +43,7 @@ func renderGlobalTaskMicroProgress(fraction float32, barColor, trackColor style.
 		if r.W <= 0 || r.H <= 0 {
 			return
 		}
-		rad := r.H / 2
+		rad := min(float32(1), r.H/3)
 		p.Fill(r, trackColor, rad)
 		if clamped < 0 {
 			phase := 0.25
@@ -71,11 +71,9 @@ func renderGlobalActiveTaskPill(task globalActiveTask) {
 	detail := strings.TrimSpace(task.Detail)
 
 	accentFg := t.Color.AccentFg
-	restBg := pick(hc, t.Color.Surface, t.Color.Surface.Mix(t.Color.Accent, pick(dark, float32(0.11), float32(0.06))))
-	hoverBg := pick(hc, t.Color.SurfaceHover, t.Color.Surface.Mix(t.Color.Accent, pick(dark, float32(0.18), float32(0.11))))
-	pressedBg := pick(hc, t.Color.SurfacePressed, t.Color.Surface.Mix(t.Color.Accent, pick(dark, float32(0.24), float32(0.16))))
-	restBdr := pick(hc, t.Color.Accent, t.Color.Accent.Alpha(pick(dark, float32(0.36), float32(0.24))))
-	hoverBdr := pick(hc, t.Color.Accent, t.Color.Accent.Alpha(pick(dark, float32(0.55), float32(0.42))))
+	hoverBg := pick(hc, t.Color.SurfaceHover, t.Color.Surface.Mix(t.Color.Canvas, pick(dark, float32(0.45), float32(0.5))))
+	pressedBg := pick(hc, t.Color.SurfacePressed, t.Color.Surface.Mix(t.Color.Canvas, pick(dark, float32(0.3), float32(0.25))))
+	hairline := pick(hc, t.Color.BorderDefault, t.Color.BorderSubtle)
 
 	ariaLabel := joinNonEmptyParts(kindLabel, title, detail)
 	tipText := joinNonEmptyParts(title, detail)
@@ -83,12 +81,13 @@ func renderGlobalActiveTaskPill(task globalActiveTask) {
 		tipText = pick(tipText != "", tipText+"\n"+hint, hint)
 	}
 
-	ui.Box().Key("sidebar-active-task-wrap").Style(
+	ui.Column().Key("sidebar-active-task-wrap").Style(
 		fillMin0,
 		style.PaddingStart(sidebar.SidebarOuterPad),
 		style.PaddingEnd(sidebar.SidebarOuterPad),
 		collapseTransition(),
 	).Children(func() {
+		ui.Box().Style(wFill, style.Height(1), style.Background(hairline))
 		btn := ui.ButtonBase().Key("sidebar-active-task-pill-"+cmp.Or(strings.TrimSpace(task.Kind), "active")).
 			Role(ui.RoleButton).Focusable().FocusRing(true).FocusRingOffset(-2).
 			Label(ariaLabel).
@@ -96,16 +95,14 @@ func renderGlobalActiveTaskPill(task globalActiveTask) {
 				fillMin0,
 				style.Direction(style.Vertical),
 				style.Gap(t.Space.Rel.Atomic),
-				style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX),
-				style.Radius(sidebar.InsetControlRadius),
-				style.Background(restBg),
-				border1(restBdr),
-				style.Hover(style.Background(hoverBg), style.BorderColor(hoverBdr)),
-				style.Pressed(style.Background(pressedBg), style.BorderColor(hoverBdr)),
+				style.Padding(t.Space.Inset.NestedY, t.Space.Inset.MicroX),
+				style.Radius(t.Radius.None),
+				style.Background(style.Transparent),
+				style.Hover(style.Background(hoverBg)),
+				style.Pressed(style.Background(pressedBg)),
 				style.Cursor(style.CursorPointer),
 				design.ButtonTransition(false),
 			)
-		emitIf(hc, func() { design.ApplyBorderOverlay(btn, 1.5, t.Color.Accent, sidebar.InsetControlRadius) })
 		guardElementPress(btn)
 		emitIf(task.OnClick != nil, func() { btn.OnClick(task.OnClick) })
 		btn.Children(func() {
@@ -122,5 +119,6 @@ func renderGlobalActiveTaskPill(task globalActiveTask) {
 			renderGlobalTaskMicroProgress(task.Fraction, accentFg, t.Color.BorderSubtle)
 		})
 		design.Tooltip(btn, tipText)
+		ui.Box().Style(wFill, style.Height(1), style.Background(hairline))
 	})
 }
