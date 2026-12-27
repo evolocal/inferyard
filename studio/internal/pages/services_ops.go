@@ -71,11 +71,12 @@ func (s *viewState) captureServiceStateSnapshot() serviceStateSnapshot {
 }
 func (s *viewState) applyServiceStateSnapshot(sn serviceStateSnapshot) {
 	callIf(sn.seq > s.appliedSnapshotSeq, func() {
-		prev := s.managedServices
+		prev, prevGW := s.managedServices, s.gatewayStatus
 		s.setGatewayStatus(sn.gateway)
 		s.appliedSnapshotSeq, s.recentServices, s.managedServices, s.memorySummary, s.engineState = sn.seq, sn.presets, sn.managed, sn.summary, sn.engine
 		s.syncExitedNotices(sn.notices)
 		s.pruneStoppedManagedDiscovery(prev, sn.managed)
+		callIf(s.shouldRefreshClientsAfterServiceChange(prev, sn.managed, prevGW, sn.gateway), s.refreshVisibleClientsStatus)
 	})
 }
 func (s *viewState) bumpServiceSnapshotSeq() {

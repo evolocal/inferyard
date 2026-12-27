@@ -276,7 +276,7 @@ func (s *viewState) renderRunningServiceCard(st core.EngineState, idx int, multi
 			well.Style(sy.Columns(sy.Repeat(cols, sy.Fr(1))), sy.Gap(g.Section)).Children(svcDo(func() { col("services.card.metric.speed", spd) }, func() { col(pick(memMeasured, "services.card.metric.memory_live", "services.card.metric.memory"), mem) }, func() { col("services.card.metric.runtime", rtm) }))
 			svcRev("svc-progress-"+sk, st.State == "starting" || st.State == "stopping", func() { progressBar(-1, tr("engine.status.transitioning")) })
 			svcCol("svc-footer-"+sk, g.Group, func() { s.renderServiceCardActionsAndTunnel(st, mn, et, innerR, multi) }, siblingPositionTransition())
-			callIf(canonicalPageID(s.selected) == "services" && !rt.IsRemote && st.State == "running" && s.isPrimaryDockService(rt, st, idx), func() {
+			callIf(s.pageSupportsRunningClientsDock() && !rt.IsRemote && st.State == "running" && s.isPrimaryDockService(rt, st, idx), func() {
 				s.renderRunningServiceClientsDock(innerR)
 			})
 		})
