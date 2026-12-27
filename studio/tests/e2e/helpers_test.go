@@ -888,11 +888,11 @@ string host="127.0.0.1",model="",alias="";int port=0;long nctx=0;
 for(int i=0;i+1<a.Length;i++){if(a[i]=="--host")host=a[++i];else if(a[i]=="--port")int.TryParse(a[++i],out port);else if(a[i]=="-m"||a[i]=="--model")model=a[++i];else if(a[i]=="--alias")alias=a[++i];else if(a[i]=="-c"||a[i]=="--ctx-size")long.TryParse(a[++i],out nctx);}
 if(alias==""&&model!="")alias=Path.GetFileName(model);if(port<=0||model==""||nctx<=0)Environment.Exit(2);
 var l=new TcpListener(IPAddress.Parse(host),port);l.Start();
-for(;;){using(var c=l.AcceptTcpClient())using(var ns=c.GetStream())using(var r=new StreamReader(ns,Encoding.ASCII)){
-string line=r.ReadLine();if(line==null)continue;string[] p=line.Split(' ');string path=p.Length>1?p[1]:"/";while((line=r.ReadLine())!=null&&line.Length>0){}
-string body="{}";if(path=="/health")body="{\"status\":\"ok\"}";else if(path=="/v1/models")body="{\"data\":[{\"id\":\""+E(alias)+"\",\"object\":\"model\"}]}";else if(path=="/props")body="{\"model_path\":\""+E(model)+"\",\"default_generation_settings\":{\"n_ctx\":"+nctx+"}}";
-byte[] b=Encoding.UTF8.GetBytes(body),h=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "+b.Length+"\r\n\r\n");
-ns.Write(h,0,h.Length);ns.Write(b,0,b.Length);}}}}`
+for(;;){try{using(var c=l.AcceptTcpClient())using(var ns=c.GetStream())using(var r=new StreamReader(ns,Encoding.ASCII)){
+string line=r.ReadLine();if(line==null)continue;string[] p=line.Split(' ');string path=p.Length>1?p[1]:"/";int q=path.IndexOf('?');if(q>=0)path=path.Substring(0,q);int cl=0;while((line=r.ReadLine())!=null&&line.Length>0){if(line.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))int.TryParse(line.Substring(15).Trim(),out cl);}if(cl>0){char[] buf=new char[Math.Min(cl,65536)];for(int rem=cl;rem>0;){int n=r.Read(buf,0,Math.Min(rem,buf.Length));if(n<=0)break;rem-=n;}}
+string st="200 OK",body="{}";if(path=="/health")body="{\"status\":\"ok\"}";else if(path=="/v1/models")body="{\"data\":[{\"id\":\""+E(alias)+"\",\"object\":\"model\"}]}";else if(path=="/props")body="{\"model_path\":\""+E(model)+"\",\"default_generation_settings\":{\"n_ctx\":"+nctx+"}}";else if(path=="/v1/chat/completions")body="{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"\\u5047\\u5f15\\u64ce\\u56fa\\u5b9a\\u5e94\\u7b54\"},\"finish_reason\":\"stop\"}]}";else if(path=="/v1/responses"){st="404 Not Found";body="{\"error\":{\"message\":\"not found\"}}";}
+byte[] b=Encoding.UTF8.GetBytes(body),h=Encoding.ASCII.GetBytes("HTTP/1.1 "+st+"\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "+b.Length+"\r\n\r\n");
+ns.Write(h,0,h.Length);ns.Write(b,0,b.Length);}}catch{}}}}`
 
 type windowsCommunityProfile struct {
 	Profile                string            `json:"profile"`

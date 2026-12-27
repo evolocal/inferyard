@@ -1,10 +1,14 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"inferyard/internal/catalog"
+	"inferyard/internal/platforms"
 )
 
 func testMac64Snapshot(freeGiB float64) json.RawMessage {
@@ -200,4 +204,77 @@ func TestSelectDefaultRunnableModelPriority(t *testing.T) {
 			t.Fatalf("expected llama+small runnable pair over preferred mlx+huge, got %+v", sel)
 		}
 	})
+}
+
+func TestRefreshDevicePreservesConcurrentHostMemorySnapshot(t *testing.T) {
+	var availGiB atomic.Int64
+	availGiB.Store(32)
+	var gate atomic.Pointer[chan struct{}]
+	entered := make(chan struct{}, 4)
+	t.Cleanup(SetTestInspectDevice(func(ctx context.Context, _ platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error) {
+		if ch := gate.Load(); ch != nil {
+			entered <- struct{}{}
+			select {
+			case <-*ch:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return &platforms.DeviceCheckExecution{
+			ExitCode: 0, Status: "inspected", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"kind": platforms.PreflightKind, "models": []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{},
+				"hardware": map[string]any{"os": "darwin", "arch": "arm64", "cpu_model": "Apple M4", "logical_cpus": 10, "apple_silicon": true, "memory_total_bytes": int64(64) << 30, "memory_available_bytes": availGiB.Load() << 30},
+			},
+		}, nil
+	}))
+	t.Cleanup(SetTestHostAvailableMemoryBytes(func() (int64, bool) { return int64(5) << 30, true }))
+
+	s := newTestService(t, initTestWorkspace(t))
+	waitForDeviceIdle := func() DeviceResponse {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			dev := s.Device()
+			if !dev.Refreshing && len(dev.Snapshot) > 0 {
+				return dev
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for device refresh")
+		return DeviceResponse{}
+	}
+	waitForDeviceIdle()
+
+	release := make(chan struct{})
+	gate.Store(&release)
+	if err := s.RefreshDevice(); err != nil {
+		t.Fatalf("RefreshDevice: %+v", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for inspectDevice entry")
+	}
+	if !s.RefreshHostMemorySnapshot() {
+		t.Fatal("expected RefreshHostMemorySnapshot to patch live available memory")
+	}
+	close(release)
+	gate.Store(nil)
+
+	dev := waitForDeviceIdle()
+	hw := cachedHardwareMemoryBudget(dev.Snapshot, false)
+	if hw.SnapshotFreeGB < 4.9 || hw.SnapshotFreeGB > 5.1 || dev.HostMemoryCapturedAt == nil {
+		t.Fatalf("expected concurrent RefreshDevice to preserve fresher 5 GiB host memory snapshot, got free=%.2f capturedAt=%v", hw.SnapshotFreeGB, dev.HostMemoryCapturedAt)
+	}
+
+	availGiB.Store(24)
+	if err := s.RefreshDevice(); err != nil {
+		t.Fatalf("subsequent RefreshDevice: %+v", err)
+	}
+	dev = waitForDeviceIdle()
+	hw = cachedHardwareMemoryBudget(dev.Snapshot, false)
+	if hw.SnapshotFreeGB < 23.5 || hw.SnapshotFreeGB > 24.5 || dev.HostMemoryCapturedAt != nil {
+		t.Fatalf("expected subsequent RefreshDevice to replace host memory snapshot with 24 GiB and clear HostMemoryCapturedAt, got free=%.2f capturedAt=%v", hw.SnapshotFreeGB, dev.HostMemoryCapturedAt)
+	}
 }
