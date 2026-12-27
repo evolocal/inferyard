@@ -1103,7 +1103,7 @@ func renderDownloadIconAndDot(dotKey, kind, hint, stage, _ string, spin bool, pr
 func (s *viewState) downloadsView(scope downloadsScope) {
 	var ranked []mdlRankedDL
 	for i, tk := range s.downloads {
-		mdlAddIf(&ranked, !s.isDownloadDismissed(tk) && scope.includes(tk.Kind), mdlRankedDL{tk, pick(tk.State == "downloading", 0, pick(tk.State == "failed" && !s.downloadResolved(tk, i), 1, 2))})
+		mdlAddIf(&ranked, s.isDownloadVisibleInCard(tk) && scope.includes(tk.Kind), mdlRankedDL{tk, pick(tk.State == "downloading", 0, pick(tk.State == "failed" && !s.downloadResolved(tk, i), 1, 2))})
 	}
 	mdlIf(len(ranked) == 0, func() { ui.Text(tr("downloads.tasks.empty")) }, func() {
 		ek := func(k string) int { return pick(isEngineDownloadKind(k), 0, 1) }

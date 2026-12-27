@@ -105,7 +105,7 @@ type (
 
 const (
 	dlSN, dlSS, dlSW, dlSD, dlSI, dlSA                                                                             = design.StateNeutral, design.StateSuccess, design.StateWarning, design.StateDanger, design.StateInfo, design.StateActive
-	downloadsScopeAll, downloadsScopeModels                                                                        = downloadsScope(0), downloadsScope(1)
+	downloadsScopeAll, downloadsScopeModels, downloadsScopeEngines                                                 = downloadsScope(0), downloadsScope(1), downloadsScope(2)
 	hfMirrorOff, hfMirrorBySetting, hfMirrorByEnv                                                                  = hfMirrorMode(0), hfMirrorMode(1), hfMirrorMode(2)
 	completionNone, completionGoBenchmark, completionDownloadModels, completionViewInstalled, completionStartModel = downloadCompletionMode(0), downloadCompletionMode(1), downloadCompletionMode(2), downloadCompletionMode(3), downloadCompletionMode(4)
 	taskSelectionKindEngine, taskSelectionKindModel                                                                = taskSelectionKind(0), taskSelectionKind(1)
@@ -217,14 +217,15 @@ func (v *viewState) remoteEngineUI() *downloadsUIState {
 	return st
 }
 func (sc downloadsScope) includes(k string) bool {
-	return sc != downloadsScopeModels || !isEngineDownloadKind(k)
+	return pick(sc == downloadsScopeModels, !isEngineDownloadKind(k), sc != downloadsScopeEngines || isEngineDownloadKind(k))
 }
+func (v *viewState) isDownloadVisibleInCard(d dlTask) bool { return d.State != "done" && !v.isDownloadDismissed(d) }
 func (v *viewState) activeDownloads() []core.RemoteDownloadTask {
 	if v.remoteView() {
 		n := v.activeNode()
 		return visibleRemoteDownloads(n.Downloads, v.nodes.engineUpdateTargets[n.Record.NodeID])
 	}
-	return mapTo(keepWhere(v.downloads, func(d dlTask) bool { return !v.isDownloadDismissed(d) }), func(d dlTask) dlRemTask {
+	return mapTo(keepWhere(v.downloads, v.isDownloadVisibleInCard), func(d dlTask) dlRemTask {
 		return dlRemTask{TaskID: d.TaskId, Kind: d.Kind, Title: cmp.Or(d.DisplayName, d.OutName), Source: d.ModelSource, SourceURL: d.SourceUrl, State: d.State, DownloadedBytes: d.DownloadedBytes, TotalBytes: derefOr(d.TotalBytes), BytesPerSecond: derefOr(d.BytesPerSecond), Percent: cmp.Or(d.OverallPercent, d.Percent), StartedAt: d.StartedAt, FinishedAt: d.FinishedAt}
 	})
 }
@@ -234,7 +235,7 @@ func (v *viewState) activeEngineInstallCount() int {
 func (v *viewState) downloadsPage() string {
 	act := keepWhere(v.activeDownloads(), func(t dlRemTask) bool { return !terminal(t.State) })
 	he, hm := dlAny(act, func(t dlRemTask) bool { return isEngineDownloadKind(t.Kind) }), dlAny(act, func(t dlRemTask) bool { return !isEngineDownloadKind(t.Kind) })
-	return pick(he && hm, "overview", pick(he, "engines", "models"))
+	return pick(he && !hm, "engines", "models")
 }
 func (v *viewState) renderActiveDownloadsCard(scope downloadsScope) {
 	dls, t, tt, n := keepWhere(v.activeDownloads(), func(t dlRemTask) bool { return scope.includes(t.Kind) }), design.TokensOf(), tr("downloads.section.tasks"), v.activeNode()
@@ -1389,18 +1390,17 @@ func (v *viewState) renderDownloadCompletionAction(t core.DownloadTask) {
 func (v *viewState) pushDownloadDoneNotification(key string, t core.DownloadTask) {
 	act := v.downloadCompletionActionFor(t)
 	callIf(act.mode != completionNone, func() {
-		kl, nm := dlTR(pick(core.IsEngineDownloadKind(t.Kind), "common.engine", "common.model")), cmp.Or(trim(t.DisplayName), trim(t.OutName))
-		tgt := pick(nm != "", dlTRf("desktop.notif.download.target", "kind", kl, "name", nm), kl)
-		isP, lbl := t.Kind == "polystrata", cmp.Or(trim(t.DisplayName), "PolyStrata")
-		title := pick(isP, dlTR("desktop.notif.download.polystrata.done.title"), dlTRf("desktop.notif.download.done.title", "kind", kl))
-		var body string
+		isEng, nm := core.IsEngineDownloadKind(t.Kind), cmp.Or(trim(t.DisplayName), trim(t.OutName))
+		kl := dlTR(pick(isEng, "common.engine", "common.model"))
+		tgt, isP, lbl := pick(nm != "", dlTRf("desktop.notif.download.target", "kind", kl, "name", nm), kl), t.Kind == "polystrata", cmp.Or(trim(t.DisplayName), "PolyStrata")
+		title, body := pick(isP, dlTR("desktop.notif.download.polystrata.done.title"), dlTRf("desktop.notif.download.done.title", "kind", kl)), ""
 		switch {
 		case isP && act.mode == completionGoBenchmark:
 			body = dlTRf("notif.download.polystrata.done.body", "label", lbl)
 		case isP && act.mode == completionStartModel:
 			body = dlTRf("notif.download.model_done_ready.body", "target", lbl)
 		case isP && act.mode == completionViewInstalled:
-			body = dlTRf("notif.download.model_done_installed.body", "target", lbl)
+			body = dlTRf("notif.download.engine_done_ready.body", "target", lbl)
 		case isP:
 			body = dlTRf("notif.download.engine_done_need_models.body", "target", lbl)
 		case act.mode == completionDownloadModels:
@@ -1408,7 +1408,7 @@ func (v *viewState) pushDownloadDoneNotification(key string, t core.DownloadTask
 		case act.mode == completionStartModel:
 			body = dlTRf("notif.download.model_done_ready.body", "target", tgt)
 		case act.mode == completionViewInstalled:
-			body = dlTRf("notif.download.model_done_installed.body", "target", tgt)
+			body = dlTRf(pick(isEng, "notif.download.engine_done_ready.body", "notif.download.model_done_installed.body"), "target", tgt)
 		default:
 			body = dlTRf("notif.download.done.body", "target", tgt)
 		}

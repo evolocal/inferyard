@@ -131,20 +131,22 @@ func TestOverviewAndDashboardFeedbackHeadless(t *testing.T) {
 		t1Must(t, !s.overviewHwExpanded, "hw re-collapsed")
 		s.downloads = []core.DownloadTask{{TaskId: "dl-1", Kind: "model", DisplayName: model, OutName: model, State: "downloading", Stage: "downloading", DownloadedBytes: 512 << 20, TotalBytes: ptr(int64(1 << 30)), BytesPerSecond: ptr(float64(10 << 20))}}
 		settleFrames(tt)
+		requireNoTexts(t, tt, tr("downloads.section.tasks"), tr("common.action.cancel_download"))
+		s.selected = "models"
+		settleFrames(tt)
 		requireTexts(t, tt, tr("downloads.section.tasks"), model, tr("common.action.cancel_download"))
 		t1Must(t, strings.Contains(strings.Join(tt.Texts(), "\n"), "512.00 MiB / 1.00 GiB (50.0%)"), "download progress")
 		overlayClickSettle(t, tt, tr("common.action.cancel_download"))
 		t1Must(t, s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == "dl-1", "cancel confirm")
 		click(t, tt, tr("downloads.action.cancel_confirm"))
 		drainNodeUpdates(t, updates, "cancel download", func() bool { return !s.busy })
-		settleFrames(tt)
 		cancelled := core.DownloadTask{TaskId: "dl-c", Kind: "model", DisplayName: "Stopped.gguf", OutName: "Stopped.gguf", State: "cancelled", DownloadedBytes: 512 << 20, TotalBytes: ptr(int64(1 << 30))}
 		s.downloads = []core.DownloadTask{cancelled}
 		settleFrames(tt)
 		overlayClickSettle(t, tt, tr("downloads.action.dismiss")+" · Stopped.gguf")
 		t1Must(t, s.pendingDestructive.kind == "" && s.isDownloadDismissed(cancelled) && !tt.HasText("Stopped.gguf"), "cancel/dismiss")
 		runSvc := runningStandaloneSvc("", model, eng, "llama-cpp", 8192, 8080)
-		runSvc.Endpoint = "http://127.0.0.1:8080"
+		runSvc.Endpoint, s.selected = "http://127.0.0.1:8080", "overview"
 		s.managedServices, s.engineState = []core.EngineState{runSvc}, runSvc
 		settleFrames(tt)
 		requireTexts(t, tt, tr("services.section.managed"), tr("overview.live.manage_services"), model)
@@ -152,10 +154,8 @@ func TestOverviewAndDashboardFeedbackHeadless(t *testing.T) {
 		overlayClickSettle(t, tt, tr("overview.live.manage_services"))
 		t1Must(t, canonicalPageID(s.selected) == "services", "selected=%q", s.selected)
 	})
-
 	t.Run("dashboard_refresh_banner_scoping_and_stale_candidate", func(t *testing.T) {
-		blockedErr := &core.ApiError{Code: "cli_blocked", Limitations: []string{"local_engine_locator_missing"}, Details: map[string]any{"detail": "stale local engine candidate executable missing"}}
-		detailBench := readyState("benchmarks")
+		blockedErr, detailBench := &core.ApiError{Code: "cli_blocked", Limitations: []string{"local_engine_locator_missing"}, Details: map[string]any{"detail": "stale local engine candidate executable missing"}}, readyState("benchmarks")
 		detailBench.detailID = "run-1"
 		for _, s := range []*viewState{readyState("overview"), readyState("models"), readyState("services"), remoteFormTestState("benchmarks", true), detailBench} {
 			s.applyDashboard(dashboardSnapshot{failure: blockedErr}, nil)

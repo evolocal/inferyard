@@ -584,7 +584,7 @@ func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
 		return
 	}
 	failed, isEng := task.State == "failed", core.IsEngineDownloadKind(task.Kind)
-	if !s.remoteView() && ((isEng && s.onAnyPage("engines")) || (!isEng && s.onAnyPage("models")) || (!failed && s.onAnyPage("overview"))) {
+	if failed && !s.remoteView() && ((isEng && s.onAnyPage("engines")) || (!isEng && s.onAnyPage("models"))) {
 		return
 	}
 	kind, key, name := pick(failed, design.StateDanger, design.StateSuccess), "dl:"+task.TaskId+":"+task.State, cmp.Or(strings.TrimSpace(task.DisplayName), strings.TrimSpace(task.OutName))

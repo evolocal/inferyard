@@ -346,8 +346,8 @@ func TestEngineUpdateProgressAndBanner(t *testing.T) {
 
 	s.downloads = []core.DownloadTask{{TaskId: "u1", Kind: "engine_update", DisplayName: "mlx-lm · done", OutName: "d", State: "done"}, {TaskId: "u2", Kind: "engine_update", DisplayName: "mlx-lm · failed", OutName: "f", State: "failed", Step: &step2, StepTotal: &stepTotal, Error: &core.ApiError{Code: "engine_upgrade_failed", Message: "fail"}}, {TaskId: "u3", Kind: "engine_update", DisplayName: "mlx-lm · cancelled", OutName: "c", State: "cancelled", Step: &step2, StepTotal: &stepTotal}}
 	settleFrames(tt)
-	requireNoTexts(t, tt, tr("downloads.polystrata.go_benchmark"), tr("downloads.polystrata.retry_install"), tr("downloads.polystrata.resume_install"))
-	for _, nm := range []string{"mlx-lm · done", "mlx-lm · failed", "mlx-lm · cancelled"} {
+	requireNoTexts(t, tt, "mlx-lm · done", tr("downloads.polystrata.go_benchmark"), tr("downloads.polystrata.retry_install"), tr("downloads.polystrata.resume_install"))
+	for _, nm := range []string{"mlx-lm · failed", "mlx-lm · cancelled"} {
 		requireRole(t, tt, ui.RoleButton, tr("downloads.action.dismiss")+" · "+nm)
 	}
 	wantB, badB := trf("downloads.banner.installing_engine_pct", "names", title, "percent", "85"), trf("downloads.banner.installing_engine_pct", "names", title, "percent", "100")

@@ -352,7 +352,9 @@ func TestInstalledModelLaunchAndBudgetFallbackHeadless(t *testing.T) {
 		}
 		target := ms[len(ms)-1]
 		sPage := newLOCA24TestState("overview", nil, ms, testAppleSiliconSnapshot)
-		sPage.downloads = []core.DownloadTask{{TaskId: "d-page", State: "done", Kind: "model", OutName: target.Name}}
+		doneTask := core.DownloadTask{TaskId: "d-page", State: "done", Kind: "model", OutName: target.Name}
+		sPage.downloads = []core.DownloadTask{doneTask}
+		sPage.ingestDownloadStateEvent(doneTask)
 		ttPage := renderThemed(sPage.view, 1280, 900)
 		defer ttPage.Close()
 		overlayClickSettle(t, ttPage, tr("downloads.action.view_installed"))

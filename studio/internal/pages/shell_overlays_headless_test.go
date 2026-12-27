@@ -309,25 +309,23 @@ func TestShellOverlaysNotificationsHeadless(t *testing.T) {
 		s := readyState("benchmarks")
 		t1IngestRaw(s, "run.state", `{"task":{"task_id":"t1","kind":"agent_bench","state":"done"}}`, "sweep.updated", `{"id":"sw1","state":"completed","label":"Qwen3"}`, "report.created", `{"source":"benchmark","report":{"report_id":"r1"}}`)
 		s.selected = "chat"
-		t1IngestRaw(s,
-			"run.state", `{"task":{"task_id":"t2","state":"done","sweep_id":"sw1"}}`, "run.state", `{"task":{"task_id":"t3","state":"done","auto_report":true,"bundle":"core"}}`,
-			"run.state", `{"task":{"task_id":"t4","state":"cancelled"}}`, "report.created", `{"source":"sweep","report":{"report_id":"rs"}}`,
-			"report.created", `{"source":"manual","report":{"report_id":"rm"}}`, "sweep.updated", `{"id":"swc","state":"cancelled"}`,
-		)
+		t1IngestRaw(s, "run.state", `{"task":{"task_id":"t2","state":"done","sweep_id":"sw1"}}`, "run.state", `{"task":{"task_id":"t3","state":"done","auto_report":true,"bundle":"core"}}`, "run.state", `{"task":{"task_id":"t4","state":"cancelled"}}`, "report.created", `{"source":"sweep","report":{"report_id":"rs"}}`, "report.created", `{"source":"manual","report":{"report_id":"rm"}}`, "sweep.updated", `{"id":"swc","state":"cancelled"}`)
 		s.applyEngineUpdatesStatus(core.EngineUpdatesStatus{State: core.EngineUpdateCheckReady, UpdatableCount: 2, Updates: map[string]core.EngineUpdateInfo{"llama": {Engine: "llama", HasUpdate: true}}}, false)
 		t1Must(t, len(s.notifications().items) == 0, "suppressed=%d", len(s.notifications().items))
 		t1IngestRaw(s, "report.created", `{"source":"benchmark","report":{"report_id":"r2"}}`, "sweep.updated", `{"id":"sw2","state":"completed","label":"Qwen3"}`)
 		t1Must(t, len(s.notifications().items) == 2, "cross-page=%d", len(s.notifications().items))
 		ds := readyState("models")
-		t1IngestRaw(ds, "download.state", `{"task":{"task_id":"dm1","kind":"model","state":"done","out_name":"q.gguf"}}`, "download.state", `{"task":{"task_id":"de1","kind":"engine_install","state":"done","out_name":"omlx"}}`)
+		t1IngestRaw(ds, "download.state", `{"task":{"task_id":"dm1","kind":"model","state":"done","out_name":"q.gguf"}}`, "download.state", `{"task":{"task_id":"dmf","kind":"model","state":"failed","out_name":"mf.gguf"}}`, "download.state", `{"task":{"task_id":"de1","kind":"engine_install","state":"done","out_name":"omlx"}}`)
+		ds.selected = "engines"
+		t1IngestRaw(ds, "download.state", `{"task":{"task_id":"def","kind":"engine_install","state":"failed","out_name":"ef"}}`, "download.state", `{"task":{"task_id":"de2","kind":"engine_install","state":"done","out_name":"strata"}}`)
 		ds.selected = "overview"
 		t1IngestRaw(ds, "download.state", `{"task":{"task_id":"dm2","kind":"model","state":"done","out_name":"m2.gguf"}}`, "download.state", `{"task":{"task_id":"dm3","kind":"model","state":"failed","out_name":"m3.gguf"}}`)
 		ds.selected, ds.engine = "chat", "llama-cpp"
 		inel := `{"engine":"llama-cpp","eligibility":{"state":"ineligible","reason":"missing_binary"}}`
 		t1IngestRaw(ds, "engine.check", inel, "engine.check", inel)
-		t1Must(t, len(ds.notifications().items) == 3, "deduped=%d", len(ds.notifications().items))
+		t1Must(t, len(ds.notifications().items) == 6, "deduped=%d", len(ds.notifications().items))
 		t1IngestRaw(ds, "engine.check", `{"engine":"llama-cpp","eligibility":{"state":"eligible"}}`)
-		t1Must(t, len(ds.notifications().inboxItems()) == 2, "eligible clears warning")
+		t1Must(t, len(ds.notifications().inboxItems()) == 5, "eligible clears warning")
 		ps, base := readyState("chat"), time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
 		pnc := ps.notifications()
 		expire := func(d time.Duration) {

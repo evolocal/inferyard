@@ -1571,9 +1571,7 @@ func (s *viewState) announceChanges() {
 		if _, err := parseDeviceSnapshot(s.device.Snapshot); err != nil {
 			errs = append(errs, tr("shell.announce.device_snapshot_unreadable"))
 		}
-		for _, d := range s.downloads {
-			add(d.Error)
-		}
+		s.collectVisibleDownloadErrors(cur, add)
 	case "benchmarks":
 		if s.detailID != "" {
 			add(s.detailError)

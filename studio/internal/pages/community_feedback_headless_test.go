@@ -702,7 +702,7 @@ func TestFeedbackDialogContextSourcesAndAttachments(t *testing.T) {
 			t.Fatal("local scene/breadcrumbs/error-sources failed")
 		}
 		t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
-		sr := setupFeedbackFixture(t, "overview")
+		sr := setupFeedbackFixture(t, "engines")
 		t4SignInSharer(t, "dev_remote")
 		sr.nodes.activeID, sr.nodes.setActiveNodeFn = testWinNodeID, func(string) *core.ApiError { return nil }
 		winDL := core.RemoteDownloadTask{TaskID: "rd1", Kind: "engine_update", Title: "vLLM", SourceURL: "https://example.com/vllm", State: "failed", StartedAt: "2026-12-19T14:19:00Z", FinishedAt: ptr("2026-12-19T14:20:00Z"), Error: &core.ApiError{Code: "engine_upgrade_failed", Message: "fail", Details: map[string]any{"log_tail": `connection reset C:\Users\bob\w.whl`}}}
