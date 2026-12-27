@@ -24,6 +24,7 @@ VALID_TARGETS = ("darwin-arm64", "windows-amd64", "linux-amd64")
 SMOKE_SCRIPT_RELPATHS = (
     "studio/tests/ui/smoke_windows_uia.py",
     "studio/tests/ui/smoke_linux_atspi.py",
+    "studio/tests/ui/smoke_linux_x11.py",
     "studio/tests/ui/smoke_common.py",
     "studio/tests/ui/ui_runner_common.py",
     "tools/release_gate_peer.py",
