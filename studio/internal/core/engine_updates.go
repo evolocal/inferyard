@@ -114,6 +114,7 @@ type (
 		platform, defaultVLLMPyMinor   string
 		appVersion                     string
 		verifiedCatalog                *enginecatalog.VerifiedCatalog
+		paths                          *BoundPaths
 		remoteNode                     bool
 	}
 	engineUpdateManager struct {
@@ -820,8 +821,14 @@ func (s *Service) extractInstalledVersion(ctx context.Context, e registryEntry, 
 	}
 	return ver
 }
+func engineUpdateCoverageKey(info EngineUpdateInfo) string {
+	fam := cmp.Or(info.Family, info.Engine)
+	spec, ok := engine.UpdateSpecOf(fam)
+	dist := pickStr(ok && len(spec.ReleaseDistributions) > 0, info.Distribution, "")
+	return fam + pickStr(dist != "", ":"+dist, "") + pickStr(info.Variant != "", ":"+info.Variant, "")
+}
 func engineUpdateGroupKey(name string, info EngineUpdateInfo) string {
-	k := cmp.Or(info.Family, info.Engine) + pickStr(info.Distribution != "", ":"+info.Distribution, "") + pickStr(info.Variant != "", ":"+info.Variant, "")
+	k := engineUpdateCoverageKey(info)
 	return pickStr(info.Action == EngineUpdateActionVenv, k+":venv:"+name, k)
 }
 func engineUpdateAtLatest(info EngineUpdateInfo) bool {
@@ -833,7 +840,7 @@ func countUpdatableEngineTargets(updates map[string]EngineUpdateInfo) (n int) {
 	for name, info := range updates {
 		k := engineUpdateGroupKey(name, info)
 		st := groups[k]
-		groups[k] = [2]bool{st[0] || info.HasUpdate, st[1] || (!info.HasUpdate && engineUpdateAtLatest(info))}
+		groups[k] = [2]bool{st[0] || (info.HasUpdate && !info.LatestInstalled), st[1] || (!info.HasUpdate && len(info.MissingComponents) == 0 && engineUpdateAtLatest(info))}
 	}
 	for _, st := range groups {
 		n += pick(st[0] && !st[1], 1, 0)
@@ -904,7 +911,7 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 		if i := slices.IndexFunc(fam.Releases, func(r EngineRelease) bool {
 			return (relID != "" && r.ID == relID) || (relID == "" && minInferYardVersionSatisfied(appVer, releaseMinInferYardVersion(activeCat, famID, r.ID)))
 		}); i >= 0 {
-			info.ReleaseURL = fam.Releases[i].ReleaseURL
+			info.ReleaseURL, info.Distribution = fam.Releases[i].ReleaseURL, cmp.Or(info.Distribution, strings.TrimSpace(fam.Releases[i].Distribution))
 			for _, b := range fam.Releases[i].Builds {
 				if len(catWheels) == 0 && b.CanManagedVenvInstallOn(in.platform) && b.ManagedSpec != nil && len(b.ManagedSpec.WheelURLs) > 0 {
 					catWheels = slices.Clone(b.ManagedSpec.WheelURLs)
@@ -917,7 +924,8 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 				}
 			}
 		}
-		venvReady, installedBackend := hasEntry && ((in.remoteNode && entry.engine.InstallMode == "managed_venv" && entry.engine.Deletable) || (!in.remoteNode && venvPythonPath(entry) != "")), ""
+		isReadOnly := !in.remoteNode && hasEntry && isReadOnlyEnginePath(entry.rawPath, entry.path, in.paths)
+		venvReady, installedBackend := hasEntry && ((in.remoteNode && entry.engine.InstallMode == "managed_venv" && entry.engine.Deletable) || (!in.remoteNode && !isReadOnly && venvPythonPath(entry) != "")), ""
 		if art, ok := strataTerminalArtifact(in.platform); famID == "strata" && ok {
 			info.ArchiveSHA256 = art.SHA256
 		} else if famID == "polystrata" {
@@ -1009,12 +1017,12 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 			}
 		}
 		out[name] = info
-		if !info.HasUpdate && engineUpdateAtLatest(info) {
-			covered[engineUpdateGroupKey(name, info)] = true
+		if !info.HasUpdate && len(info.MissingComponents) == 0 && engineUpdateAtLatest(info) {
+			covered[engineUpdateCoverageKey(info)] = true
 		}
 	}
 	for name, info := range out {
-		if info.HasUpdate && info.Action != EngineUpdateActionVenv && covered[engineUpdateGroupKey(name, info)] {
+		if info.HasUpdate && !info.IsComponentRepairOnly() && covered[engineUpdateCoverageKey(info)] && (info.Action != EngineUpdateActionVenv || entryByName[name].engine.Managed) {
 			info.LatestInstalled, info.Action = true, EngineUpdateActionNone
 			out[name] = info
 		}
@@ -1039,24 +1047,11 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 	for _, id := range engine.IDsByStrategy(engine.UpdateStrategyManagedVenv) {
 		defaultPyMinors[id] = detectInstalledVenvPythonMinorFromEntries(regEngines, id)
 	}
-	updates := evaluateEngineUpdates(engineUpdateEvalInput{
-		engines:            regEngines,
-		versionByName:      verByName,
-		checks:             checks,
-		remote:             rem,
-		platform:           platform,
-		appVersion:         appVer,
-		verifiedCatalog:    verifiedCat,
-		defaultVLLMPyMinor: vllmPy,
-		defaultPyMinors:    defaultPyMinors,
+	return evaluateEngineUpdates(engineUpdateEvalInput{
+		engines: regEngines, versionByName: verByName, checks: checks, remote: rem,
+		platform: platform, appVersion: appVer, verifiedCatalog: verifiedCat,
+		paths: s.paths, defaultVLLMPyMinor: vllmPy, defaultPyMinors: defaultPyMinors,
 	})
-	for _, e := range regEngines {
-		if info, ok := updates[e.engine.Name]; s.paths != nil && len(s.paths.ReadOnlyEngines) > 0 && ok && info.Action == EngineUpdateActionVenv && isReadOnlyEnginePath(e.rawPath, e.path, s.paths) {
-			info.Action = EngineUpdateActionDrawer
-			updates[e.engine.Name] = info
-		}
-	}
-	return updates
 }
 func sanitizeEngineUpdateOutName(prefix, ver string) string {
 	t := strings.TrimSpace(ver)
