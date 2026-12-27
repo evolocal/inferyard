@@ -263,12 +263,12 @@ func (s *viewState) openServiceLog(svc core.EngineState) {
 		callIf(lp != "", func() { s.openEngineCardLog(lp) })
 	})
 }
-func (s *viewState) markStandalonePreparing(req core.StandaloneStartRequest) {
+func (s *viewState) markStandalonePreparing(nodeID string, req core.StandaloneStartRequest) {
 	s.standalone.drawerOpen, s.serviceParams.open, s.standalone.lastModel = false, false, req.Model
 	s.standalone.setPreparing(req.Model, true)
 	setMap(&s.standalone.lastParams, req.Model, standaloneAttempt{engine: req.Engine, context: req.ContextSize})
 	s.standalone.setLastError(req.Model, nil)
-	s.clearServiceLaunchFailure(s.selected)
+	callIf(cmp.Or(nodeID, core.LocalNodeID) == s.activeNodeID(), func() { s.clearServiceLaunchFailure(s.selected) })
 }
 func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, restartID string) {
 	orig, nodeID, stopID := s.selected, pick(s.remoteView(), s.activeNodeID(), ""), trim(restartID)
@@ -282,7 +282,7 @@ func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, rest
 		s.launchStandaloneOnPage(orig, nodeID, req)
 		return
 	}
-	s.markStandalonePreparing(req)
+	s.markStandalonePreparing(nodeID, req)
 	if nodeID != "" {
 		s.stopRemoteServiceOnPageThen(orig, nodeID, stopID, func() { s.launchStandaloneOnPage(orig, nodeID, req) })
 		return
@@ -309,7 +309,7 @@ func (s *viewState) launchStandaloneOnPage(orig, nodeID string, req core.Standal
 		s.launchRemoteStandaloneRequestOnPage(orig, nodeID, req)
 		return
 	}
-	s.markStandalonePreparing(req)
+	s.markStandalonePreparing(core.LocalNodeID, req)
 	if s.service == nil {
 		s.standalone.setPreparing(req.Model, false)
 		return

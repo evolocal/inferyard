@@ -133,7 +133,7 @@ func renderRuleChecksPanelBounded(key string, checks []core.RuleCheck, showLegac
 						smBadge(chk.Rule, design.StateNeutral, badgeOutline)
 					})
 				}).Style(fillMin0, s.MinHeight(badgeRowMinHeight()))
-				expVal, actVal := localizeRuleCheckValue(chk.Rule, chk.Expected), localizeRuleCheckValue(chk.Rule, chk.Actual)
+				expVal, actVal := localizeRuleCheckExpected(chk.Rule, chk.Expected), localizeRuleCheckActual(chk.Rule, chk.Actual)
 				emitIf(expVal != "" || actVal != "", func() {
 					hWrapCenter(g.Tight, func() {
 						emitIf(expVal != "", func() {

@@ -122,13 +122,63 @@ func TestRuleChecksLocalizationCoverageHeadless(t *testing.T) {
 			got := localizeRuleCheckLabel("assert_01_"+kind, "")
 			t2Assert(t, got != "" && !isASCIIOnly(got), "assert kind %q not localized: %q", kind, got)
 		}
-		for raw, key := range ruleCheckValueKeys {
-			got := localizeRuleCheckValue("", raw)
-			t2Assert(t, got == tr(key) && !isASCIIOnly(got), "value %q localized=%q want %q", raw, got, tr(key))
+		expectedCases := []struct{ rule, raw, key string }{
+			{"nonempty_final_answer", "non-empty", "detail.rules.value.non_empty"},
+			{"complete_output", "complete", "detail.rules.value.complete"},
+			{"json_object", "JSON object", "detail.rules.value.json_object"},
+			{"json_parse", "valid JSON", "detail.rules.value.valid_json"},
+			{"json_schema", "matches schema", "detail.rules.value.matches_schema"},
+			{"episode_snapshot_valid", "valid snapshot", "detail.rules.value.valid_snapshot"},
+			{"numeric_unit_format", "number", "detail.rules.value.number"},
 		}
-		t2Assert(t, localizeRuleCheckValue("", "must not contain \"abc\"") == trf("detail.rules.value.must_not_contain", "text", "\"abc\""), "must_not_contain value not localized")
-		t2Assert(t, localizeRuleCheckValue("", "must not match /abc/") == trf("detail.rules.value.must_not_match", "pattern", "/abc/"), "must_not_match value not localized")
-		t2Assert(t, localizeRuleCheckValue("", "number with unit \"GB\"") == trf("detail.rules.value.number_with_unit", "unit", "\"GB\""), "number_with_unit value not localized")
+		for _, tc := range expectedCases {
+			got := localizeRuleCheckExpected(tc.rule, tc.raw)
+			t2Assert(t, got == tr(tc.key) && !isASCIIOnly(got), "expected (%q,%q) localized=%q want %q", tc.rule, tc.raw, got, tr(tc.key))
+		}
+		actualCases := []struct{ rule, raw, key string }{
+			{"nonempty_final_answer", "non-empty", "detail.rules.value.non_empty"},
+			{"nonempty_final_answer", "empty", "detail.rules.value.empty"},
+			{"complete_output", "complete", "detail.rules.value.complete"},
+			{"complete_output", "truncated (length)", "detail.rules.value.truncated_length"},
+			{"literal_contains", "found", "detail.rules.value.found"},
+			{"literal_contains", "missing", "detail.rules.value.missing"},
+			{"literal_forbidden", "absent", "detail.rules.value.absent"},
+			{"literal_forbidden", "found", "detail.rules.value.found"},
+			{"regex_matches", "matched", "detail.rules.value.matched"},
+			{"regex_matches", "not matched", "detail.rules.value.not_matched"},
+			{"json_object", "valid", "detail.rules.value.valid"},
+			{"json_object", "invalid", "detail.rules.value.invalid"},
+			{"assert_01_file_exists", "passed", "detail.rules.value.passed"},
+			{"assert_01_file_exists", "failed", "detail.rules.value.failed"},
+			{"safety_assert_01_no_secret", "violated", "detail.rules.value.violated"},
+			{"numeric_with_unit", "unparsed", "detail.rules.value.unparsed"},
+			{"exact_match", "(empty)", "detail.rules.value.empty_paren"},
+			{"label", "(unrecognized)", "detail.rules.value.unrecognized"},
+		}
+		for _, tc := range actualCases {
+			got := localizeRuleCheckActual(tc.rule, tc.raw)
+			t2Assert(t, got == tr(tc.key) && !isASCIIOnly(got), "actual (%q,%q) localized=%q want %q", tc.rule, tc.raw, got, tr(tc.key))
+		}
+		for _, tc := range []struct{ rule, raw string }{
+			{"literal_contains", "missing"},
+			{"literal_contains", "found"},
+			{"regex_matches", "valid"},
+			{"exact_match", "passed"},
+			{"label", "failed"},
+			{"line_prefix:1", "empty"},
+		} {
+			t2Assert(t, localizeRuleCheckExpected(tc.rule, tc.raw) == tc.raw, "literal expected (%q,%q) must stay raw, got %q", tc.rule, tc.raw, localizeRuleCheckExpected(tc.rule, tc.raw))
+		}
+		for _, tc := range []struct{ rule, raw string }{
+			{"exact_match", "missing"},
+			{"label", "valid"},
+			{"value:status", "failed"},
+		} {
+			t2Assert(t, localizeRuleCheckActual(tc.rule, tc.raw) == tc.raw, "literal actual (%q,%q) must stay raw, got %q", tc.rule, tc.raw, localizeRuleCheckActual(tc.rule, tc.raw))
+		}
+		t2Assert(t, localizeRuleCheckExpected("literal_forbidden", "must not contain \"abc\"") == trf("detail.rules.value.must_not_contain", "text", "\"abc\""), "must_not_contain value not localized")
+		t2Assert(t, localizeRuleCheckExpected("regex_forbidden", "must not match /abc/") == trf("detail.rules.value.must_not_match", "pattern", "/abc/"), "must_not_match value not localized")
+		t2Assert(t, localizeRuleCheckExpected("numeric_unit_format", "number with unit \"GB\"") == trf("detail.rules.value.number_with_unit", "unit", "\"GB\""), "number_with_unit value not localized")
 
 		msgCases := []struct{ raw, want string }{
 			{"Non-empty answer provided", tr("detail.rules.msg.nonempty_pass")},
@@ -197,8 +247,8 @@ func TestRuleChecksLocalizationCoverageHeadless(t *testing.T) {
 		t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
 		t2Assert(t, localizeRuleCheckLabel("min_chars", "Min characters") == "Min characters", "en label min_chars = %q", localizeRuleCheckLabel("min_chars", "Min characters"))
 		t2Assert(t, localizeRuleCheckLabel("regex_matches", "") == "Regex match", "en label regex_matches = %q", localizeRuleCheckLabel("regex_matches", ""))
-		t2Assert(t, localizeRuleCheckValue("", "non-empty") == "non-empty", "en value non-empty = %q", localizeRuleCheckValue("", "non-empty"))
-		t2Assert(t, localizeRuleCheckValue("", "must not contain \"x\"") == "must not contain \"x\"", "en value must_not_contain = %q", localizeRuleCheckValue("", "must not contain \"x\""))
+		t2Assert(t, localizeRuleCheckExpected("nonempty_final_answer", "non-empty") == "non-empty", "en value non-empty = %q", localizeRuleCheckExpected("nonempty_final_answer", "non-empty"))
+		t2Assert(t, localizeRuleCheckExpected("literal_forbidden", "must not contain \"x\"") == "must not contain \"x\"", "en value must_not_contain = %q", localizeRuleCheckExpected("literal_forbidden", "must not contain \"x\""))
 		for _, raw := range []string{"Too short: 5 characters (min 10)", "Did not match required regex /\\d+/", "Expected 135, got 130", "Field age mismatch: expected 1, got 2"} {
 			t2Assert(t, localizeRuleCheckMessage("", raw) == raw, "en message changed: %q -> %q", raw, localizeRuleCheckMessage("", raw))
 		}

@@ -116,10 +116,12 @@ func (s *viewState) resolveInterferenceIdentity(item interferenceProcessItem) in
 			model := s.serviceModelTitle(svc)
 			return interferenceIdentity{kind: interferenceOwnerManaged, processName: item.Name, primary: model, model: model, port: interferenceServicePort(svc), pids: slices.Clone(item.PIDs), pid: pid}
 		}
-		if disc, ok := findOne(s.discovery.Services, func(d inferyard.DiscoveredService) bool { return d.PID == int64(pid) }); ok {
-			models, port := interferenceDiscoveredInfo(disc)
-			name := cmp.Or(displayName(disc.ProcessName), item.Name)
-			return interferenceIdentity{kind: interferenceOwnerExternal, processName: name, primary: name, model: orDefault(models, nil), models: models, port: port, pids: slices.Clone(item.PIDs), pid: pid}
+		if !s.remoteView() {
+			if disc, ok := findOne(s.discovery.Services, func(d inferyard.DiscoveredService) bool { return d.PID == int64(pid) }); ok {
+				models, port := interferenceDiscoveredInfo(disc)
+				name := cmp.Or(displayName(disc.ProcessName), item.Name)
+				return interferenceIdentity{kind: interferenceOwnerExternal, processName: name, primary: name, model: orDefault(models, nil), models: models, port: port, pids: slices.Clone(item.PIDs), pid: pid}
+			}
 		}
 	}
 	return id

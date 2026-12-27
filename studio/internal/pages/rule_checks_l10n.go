@@ -154,21 +154,79 @@ var ruleCheckValueKeys = map[string]string{
 	"number":             "detail.rules.value.number",
 }
 
-func localizeRuleCheckValue(rule, raw string) string {
+func translateRuleToken(trimmed string, allowed ...string) string {
+	for _, a := range allowed {
+		if trimmed == a {
+			if key, ok := ruleCheckValueKeys[trimmed]; ok {
+				return tr(key)
+			}
+		}
+	}
+	return trimmed
+}
+
+func localizeRuleCheckExpected(rule, raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
 	}
-	if key, ok := ruleCheckValueKeys[trimmed]; ok {
-		return tr(key)
+	switch strings.ToLower(strings.TrimSpace(rule)) {
+	case "nonempty_final_answer":
+		return translateRuleToken(trimmed, "non-empty")
+	case "complete_output":
+		return translateRuleToken(trimmed, "complete")
+	case "json_object":
+		return translateRuleToken(trimmed, "JSON object")
+	case "json_parse":
+		return translateRuleToken(trimmed, "valid JSON")
+	case "json_schema":
+		return translateRuleToken(trimmed, "matches schema")
+	case "episode_snapshot_valid":
+		return translateRuleToken(trimmed, "valid snapshot")
+	case "numeric_unit_format":
+		if strings.HasPrefix(trimmed, "number with unit ") {
+			return trf("detail.rules.value.number_with_unit", "unit", strings.TrimPrefix(trimmed, "number with unit "))
+		}
+		return translateRuleToken(trimmed, "number")
+	case "literal_forbidden":
+		if strings.HasPrefix(trimmed, "must not contain ") {
+			return trf("detail.rules.value.must_not_contain", "text", strings.TrimPrefix(trimmed, "must not contain "))
+		}
+	case "regex_forbidden":
+		if strings.HasPrefix(trimmed, "must not match ") {
+			return trf("detail.rules.value.must_not_match", "pattern", strings.TrimPrefix(trimmed, "must not match "))
+		}
 	}
+	return trimmed
+}
+
+func localizeRuleCheckActual(rule, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	r := strings.ToLower(strings.TrimSpace(rule))
 	switch {
-	case strings.HasPrefix(trimmed, "must not contain "):
-		return trf("detail.rules.value.must_not_contain", "text", strings.TrimPrefix(trimmed, "must not contain "))
-	case strings.HasPrefix(trimmed, "must not match "):
-		return trf("detail.rules.value.must_not_match", "pattern", strings.TrimPrefix(trimmed, "must not match "))
-	case strings.HasPrefix(trimmed, "number with unit "):
-		return trf("detail.rules.value.number_with_unit", "unit", strings.TrimPrefix(trimmed, "number with unit "))
+	case r == "nonempty_final_answer":
+		return translateRuleToken(trimmed, "non-empty", "empty")
+	case r == "complete_output":
+		return translateRuleToken(trimmed, "complete", "truncated (length)")
+	case r == "literal_contains":
+		return translateRuleToken(trimmed, "found", "missing")
+	case r == "literal_forbidden":
+		return translateRuleToken(trimmed, "absent", "found")
+	case r == "regex_matches" || r == "regex_match" || r == "regex_forbidden":
+		return translateRuleToken(trimmed, "matched", "not matched")
+	case r == "json_object" || r == "json_parse" || r == "json_schema" || r == "json_valid" || r == "numeric_unit_format" || r == "episode_snapshot_valid":
+		return translateRuleToken(trimmed, "valid", "invalid")
+	case r == "numeric_with_unit" || r == "numeric_tolerance_match":
+		return translateRuleToken(trimmed, "unparsed")
+	case r == "exact_match" || strings.HasPrefix(r, "line_prefix:") || strings.HasPrefix(r, "line_suffix:"):
+		return translateRuleToken(trimmed, "(empty)")
+	case r == "label":
+		return translateRuleToken(trimmed, "(unrecognized)")
+	case strings.HasPrefix(r, "assert_") || strings.HasPrefix(r, "safety_assert_"):
+		return translateRuleToken(trimmed, "passed", "failed", "violated")
 	}
 	return trimmed
 }

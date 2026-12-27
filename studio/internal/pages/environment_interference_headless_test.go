@@ -69,4 +69,16 @@ func TestInterferenceIdentityAndCloseFlowHeadless(t *testing.T) {
 			t.Fatalf("view services button must navigate to services, selected=%q", s.selected)
 		}
 	})
+
+	t.Run("remote_view_skips_local_discovery_on_pid_collision", func(t *testing.T) {
+		t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+		s := readyState("overview")
+		s.discovery = inferyard.ServiceDiscovery{Services: []inferyard.DiscoveredService{{PID: 602, ProcessName: "llama.cpp", Endpoints: []inferyard.DiscoveredEndpoint{{URL: "http://127.0.0.1:18080", Models: []string{"LocalOnly"}}}}}}
+		s.nodes.activeID = "node-r"
+		s.nodes.snapshots = []core.NodeSnapshot{{Record: core.NodeRecord{NodeID: "node-r"}, Online: true}}
+		ident := s.resolveInterferenceIdentity(interferenceProcessItem{Name: "Ollama", PIDs: []int{602}})
+		if ident.kind != interferenceOwnerProcess || ident.primary != "Ollama" || ident.model != "" || ident.port != 0 {
+			t.Fatalf("remote view must not bind local discovery on PID collision: %+v", ident)
+		}
+	})
 }

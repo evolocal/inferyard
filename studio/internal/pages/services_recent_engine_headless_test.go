@@ -63,10 +63,17 @@ func TestRecentEngineMissingAndFailureBannerHeadless(t *testing.T) {
 
 		reqOK := core.StandaloneStartRequest{Model: modelName, Engine: engName, ContextSize: 8192}
 		s.failure, s.failurePage, s.standalone.bannerRepairTarget = core.Err("not_found"), "services", standaloneRepairTarget{core.LocalNodeID, modelName, missingEngine}
-		s.markStandalonePreparing(reqOK)
+		s.markStandalonePreparing(core.LocalNodeID, reqOK)
 		if s.failure != nil || s.failurePage != "" {
 			t.Fatalf("new local launch start must clear old page failure banner: failure=%+v page=%q", s.failure, s.failurePage)
 		}
+		s.nodes.activeID, s.nodes.snapshots = "node-r", []core.NodeSnapshot{{Record: core.NodeRecord{NodeID: "node-r"}, Online: true}}
+		s.failure, s.failurePage, s.standalone.bannerRepairTarget = core.Err("not_found"), "services", standaloneRepairTarget{"node-r", modelName, missingEngine}
+		s.launchStandaloneOnPage("services", "", reqOK)
+		if s.failure == nil || s.failurePage != "services" {
+			t.Fatalf("local restart continuation while viewing remote node must preserve remote failure: failure=%+v page=%q", s.failure, s.failurePage)
+		}
+		s.nodes.activeID = core.LocalNodeID
 		s.recordStandaloneStartError("services", core.LocalNodeID, reqOK, core.Err("not_found"))
 		if s.failure == nil {
 			t.Fatal("expected failure before successful local launch")
