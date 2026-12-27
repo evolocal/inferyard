@@ -18,12 +18,12 @@ final class ReleaseUITests: StudioUITestCase {
     }
 
     func testProductionPagesAndRealReport() {
-        switchWorkspace("测评工作区", timeout: 10)
-        click("报告")
+        switchWorkspace("跑分测评工作区", timeout: 10)
+        click("测评报告")
         expectTab("测评报告", timeout: 10)
         openRealReport(verifyShareCardModal: true)
 
-        switchWorkspace("推理工作区", timeout: 10)
+        switchWorkspace("使用模型工作区", timeout: 10)
         click("模型")
         expectTab("推荐", timeout: 10)
         selectTab("已安装", timeout: 10)
@@ -35,7 +35,7 @@ final class ReleaseUITests: StudioUITestCase {
         openAndCloseEngineStatus()
         click("引擎")
         expectExists(app.buttons["检查引擎更新"], timeout: 10)
-        click("服务")
+        click("服务与应用")
         expectText("受管服务")
         openAndEscapePairingDialog()
         verifySidebarShortcutAndResponsiveResize()
@@ -54,8 +54,8 @@ final class ReleaseUITests: StudioUITestCase {
         expectText(workspace)
         verifyAppearanceLiveLanguageAndAbout()
 
-        switchWorkspace("测评工作区", timeout: 10)
-        click("报告")
+        switchWorkspace("跑分测评工作区", timeout: 10)
+        click("测评报告")
         openRealReport(verifyShareCardModal: false)
     }
 
@@ -237,13 +237,13 @@ final class ReleaseUITests: StudioUITestCase {
         click("Settings")
         selectTab("General", timeout: 10)
         _ = selectSegment("简体中文", in: contentScrollView, reveal: true)
-        expectExists(buttonMatching("测评"), timeout: 10)
-        expectExists(buttonMatching("报告"), timeout: 10)
+        expectExists(buttonMatching("测评任务"), timeout: 10)
+        expectExists(buttonMatching("测评报告"), timeout: 10)
         expectExists(buttonMatching("设置"), timeout: 10)
     }
 
     private func verifyEnglishMultiPageTour() {
-        for nav in ["Overview", "Services", "Models", "Engines", "Settings"] {
+        for nav in ["Overview", "Services & Apps", "Models", "Engines", "Settings"] {
             expectExists(buttonMatching(nav), timeout: 10)
         }
 
@@ -275,7 +275,7 @@ final class ReleaseUITests: StudioUITestCase {
         expectExists(app.buttons["Re-Detect"], timeout: 10)
         assertNoLeakedI18nKeys(page: "English / Overview")
 
-        click("Services")
+        click("Services & Apps")
         expectTab("Model Services", timeout: 10)
         expectText("Managed Service", timeout: 10)
         assertNoLeakedI18nKeys(page: "English / Services / Model Services")
@@ -311,7 +311,7 @@ final class ReleaseUITests: StudioUITestCase {
         assertNoLeakedI18nKeys(page: "English / Engines")
 
         // Benchmark workspace: Benchmarks, Tune, Reports, Leaderboard
-        switchWorkspace("Benchmark workspace", timeout: 10)
+        switchWorkspace("Evaluate workspace", timeout: 10)
         for nav in ["Benchmarks", "Tune", "Reports", "Leaderboard"] {
             expectExists(buttonMatching(nav), timeout: 10)
         }

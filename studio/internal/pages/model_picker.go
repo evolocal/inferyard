@@ -188,7 +188,7 @@ func renderDualLayerMemoryBadges(assess core.DualLayerMemoryAssessment, installe
 	detail := liveLaunchDetailText(assess)
 	ui.Column().Style(fillMin0, s.Gap(t.Space.Rel.Atomic)).Children(func() {
 		hWrapCenter(t.Space.Rel.Tight, func() {
-			smBadge(liveLabel, liveKind, badgeSoft)
+			inlineBadge(liveLabel, liveKind, badgeOptions{Size: design.SizeSM, Style: badgeDot})
 			if assess.Hardware.Known {
 				hwFit := hardwareFitLabel(assess.Hardware.Status)
 				var hwText string
@@ -200,9 +200,9 @@ func renderDualLayerMemoryBadges(assess core.DualLayerMemoryAssessment, installe
 					hwText = trf("common.memory_status.hw_budget_badge", "est", formatMemoryGiB(assess.Hardware.EstimatedGB), "cap", formatMemoryGiB(assess.Hardware.CapGB), "fit", hwFit)
 				}
 				emitIf(hwText != "", func() {
-					badge := smBadge(hwText, design.StateNeutral, badgeOutline)
+					hwEl := capTxt(hwText, t.Color.FgSecondary, s.FontFeatures("tnum"), s.MinWidth(0))
 					if note := catalogBudgetExplanation(assess); note != "" {
-						design.Tooltip(badge, note)
+						design.Tooltip(hwEl, note)
 					}
 				})
 			}
@@ -255,7 +255,7 @@ func renderLiveMemoryBar(assess core.DualLayerMemoryAssessment) {
 				if r.W <= 0 || r.H <= 0 {
 					return
 				}
-				rad := r.H / 2
+				rad := min(float32(2), r.H/2)
 				p.Fill(r, t.Color.Sunken, rad)
 				p.Clip(r, rad, func() {
 					osW, svcW, x := r.W*float32(osOtherGB/totalGB), r.W*float32(managedGB/totalGB), r.X
@@ -296,9 +296,9 @@ func renderRichModelSummaryLines(parent ui.Element, opt richModelOption, iconSz 
 		ui.Column().Style(growMin0, s.Gap(t.Space.Rel.Atomic)).Children(func() {
 			fillRow(t.Space.Rel.Tight, func() {
 				titleEl = bodyTxt(title, t.Color.FgPrimary, styleIf(active, s.FontWeight(600)), growMin0, s.SingleLine(true)).TruncateMiddle()
-				emitIf(showTag && opt.Tag != "", func() { smBadge(opt.Tag, design.StateNeutral, badgeOutline) })
-				emitIf(opt.Running, func() { smBadge(tr("common.model_picker.running_tag"), design.StateActive, badgeSoft) })
-				smBadge(statusLbl, statusKind, badgeSoft)
+				emitIf(showTag && opt.Tag != "", func() { capTxt("· "+opt.Tag, t.Color.FgTertiary, noShrink, s.SingleLine(true)) })
+				emitIf(opt.Running, func() { inlineBadge(tr("common.model_picker.running_tag"), design.StateActive, badgeOptions{Size: design.SizeSM, Style: badgeDot}) })
+				inlineBadge(statusLbl, statusKind, badgeOptions{Size: design.SizeSM, Style: badgeDot})
 			})
 			emitIf(sub != "", func() { capTxt(sub, t.Color.FgSecondary, tnumSingle, s.MinWidth(0)).TruncateMiddle() })
 			emitIf(liveHint != "", func() {

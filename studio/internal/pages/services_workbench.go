@@ -268,8 +268,13 @@ func (s *viewState) renderServicesEmptyHeroCard(rt core.NodeRuntimeSlice) {
 					Disabled(s.busy).
 					OnClick(s.act(s.startManagedEngine))
 			})
-			svcLblBtn(true, button, "overview.action.view_recommendations", false, nav("overview"))
-			svcLblBtn(true, button, "common.action.open_models", false, s.act(func() { s.browseInstalledModels("all", "") }))
+			if !sel.Found && !rt.IsRemote {
+				primaryButton(tr("overview.action.view_recommendations")).OnClick(nav("overview"))
+				sizedIconLabelButton(design.ButtonSecondary, design.SizeMD, buttonIconLeading, remixicon.FolderPlus, tr("models.action.add_model_dir")).Disabled(s.busy).OnClick(s.act(s.openLocalModelDirModal))
+			} else {
+				svcLblBtn(true, button, "overview.action.view_recommendations", false, nav("overview"))
+				svcLblBtn(true, button, "common.action.open_models", false, s.act(func() { s.browseInstalledModels("all", "") }))
+			}
 		}).Style(svcFill0)
 	}).Key("services-empty-hero-card").Role(ui.RoleGroup).Label(tr("services.empty.hero_title"))
 }
@@ -318,7 +323,7 @@ func (s *viewState) renderServicesEmptyQuickStartCard(rt core.NodeRuntimeSlice) 
 							tipTrunc(capTxt(metaTxt, c.FgSecondary, svcTNum, svcOneLine, svcMax100), metaTxt, ty.Caption, false)
 						})
 						hWrapCenter(g.Tight, func() {
-							smBadge(badgeLbl, badgeKind, badgeSoft).Style(sy.Height(btnM.Height), sy.Padding(0, in.ControlCompact))
+							inlineBadge(badgeLbl, badgeKind, badgeOptions{Size: design.SizeSM, Style: badgeDot}).Style(sy.MinHeight(btnM.Height))
 							if canRun {
 								sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Play, startLbl).
 									Key("services-quickstart-run-"+m.Name).
@@ -392,7 +397,7 @@ func (s *viewState) servicesOverviewTabView() {
 						})
 					},
 				)
-				callIf(!rt.IsRemote, func() { sec(g.Group, "services.section.discovered", rf, s.discoveredServicesSection) })
+				callIf(!rt.IsRemote && len(s.discovery.Services) > 0, func() { sec(g.Group, "services.section.discovered", rf, s.discoveredServicesSection) })
 			})
 		})
 		return
@@ -405,7 +410,7 @@ func (s *viewState) servicesOverviewTabView() {
 				func() {
 					vStack(g.Section, func() {
 						sec(g.Group, "services.section.managed", nil, s.managedServiceSection)
-						callIf(!rt.IsRemote, func() { sec(g.Group, "services.section.discovered", rf, s.discoveredServicesSection) })
+						callIf(!rt.IsRemote && len(s.discovery.Services) > 0, func() { sec(g.Group, "services.section.discovered", rf, s.discoveredServicesSection) })
 					})
 				},
 				func() {

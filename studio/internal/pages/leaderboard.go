@@ -556,10 +556,11 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 		vGrow(t.Space.Rel.Atomic, func() {
 			hWrap(t.Space.Rel.Atomic, func() {
 				truncTextMiddle(row.ModelTitle, t.Type.Body, 600, t.Color.FgPrimary, false).Style(st.MaxWidth(st.Percent(100)))
-				lbOpt(row.Quantization)
-				lbNeut(row.Engine + "/" + row.Backend)
+				emitIf(row.Quantization != "", func() { lbMuted1("· " + row.Quantization).Style(lbTnum) })
+				lbMuted1("· " + row.Engine + "/" + row.Backend).Style(lbTnum)
 				on := row.ReasoningMode == leaderboardReasonOn
-				lbSoft(tr(pick(on, "community.leaderboard.reasoning.badge_on", "community.leaderboard.reasoning.badge_off")), pick(on, lbSInfo, lbSNeut))
+				lbMuted1("·")
+				lbT(tr(pick(on, "community.leaderboard.reasoning.badge_on", "community.leaderboard.reasoning.badge_off")), st.FontSize(t.Type.Caption), st.FontWeight(500), st.TextColor(pick(on, t.Color.Info.Fg, t.Color.FgTertiary)), lb1Line, lbNoShr)
 			})
 			emitIf(ident.Org != "" || ident.Derived != nil, func() {
 				hWrapCenter(t.Space.Rel.Atomic, func() {
@@ -586,8 +587,9 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 			chips := launchConfigSummaryChips(row.LaunchConfig, row.ContextSize)
 			emitIf(cmdText != "" || row.ArtifactID != "", func() {
 				hWrapCenter(t.Space.Rel.Atomic, func() {
-					for _, chip := range chips {
-						smBadge(chip, lbSNeut, badgeOutline)
+					for i, chip := range chips {
+						emitIf(i > 0, func() { lbMuted1("·") })
+						lbMuted1(chip).Style(lbTnum)
 					}
 					emitIf(cmdText != "", func() {
 						copyBtn := cardGhostIconButton(remixicon.Copy, tr("community.leaderboard.action.copy_cmd")).Key("lb-copy-" + row.Key).Style(st.Width(t.Control.XS), st.Height(t.Control.XS)).OnClick(s.lbN(func() { s.copyUsageText(cmdText) }))

@@ -75,7 +75,7 @@ final class EnginesRealUITests: StudioUITestCase {
 
         let runnable = targets.filter { enabled.contains($0.family) && ($0.family != "polystrata" || !polystrataModel.isEmpty) }
         if !runnable.isEmpty {
-            click("服务")
+            click("服务与应用")
             expectText("受管服务", timeout: 15)
             for target in runnable {
                 verifyStandaloneService(

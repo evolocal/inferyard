@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 var (
@@ -101,13 +102,33 @@ func (v *viewState) chatOpenParams() func() {
 
 func (v *viewState) renderChatEmptyReady(target *chatTarget) {
 	t, clr, _, rel := swpTok()
-	dis, host := target == nil || !target.ready() || v.chatIsStreaming(), ui.Column().Key("chat-empty-ready").Style(fillMin0, s.Gap(rel.Chapter), s.Padding(t.Space.Scale.S12, 0, 0, 0))
+	if target == nil {
+		hasModels := len(v.activeRegistry().Models) > 0
+		title := tr(pick(hasModels, "chat.empty.no_running_title", "chat.empty.no_model_title"))
+		desc := tr(pick(hasModels, "chat.empty.no_running_desc", "chat.empty.no_model_desc"))
+		ui.Column().Key("chat-empty-no-target").Style(fillMin0, s.Padding(t.Space.Scale.S12, 0, 0, 0)).Children(func() {
+			emptyGuideCard(emptyGuideOptions{
+				Icon: remixicon.MessageSquare, Title: title, Description: desc, Surface: emptyCard,
+				Action: func() {
+					hWrapCenter(rel.Tight, func() {
+						if hasModels {
+							primaryButton(tr("chat.empty.action_start")).OnClick(v.withNotify(func() { v.navigateTo("services", ""); v.openServiceParamsDrawerForNew() }))
+							outlineButton(tr("chat.empty.action_browse")).OnClick(v.withNotify(func() { v.markModelsTabManual(modelsTabRecommended); v.navigateTo("models", "") }))
+						} else {
+							primaryButton(tr("chat.empty.action_browse")).OnClick(v.withNotify(func() { v.navigateTo("overview", "") }))
+							outlineButton(tr("models.catalog.browse_all")).OnClick(v.withNotify(func() { v.browseModels("all", "") }))
+						}
+					})
+				},
+			})
+		})
+		return
+	}
+	dis, host := !target.ready() || v.chatIsStreaming(), ui.Column().Key("chat-empty-ready").Style(fillMin0, s.Gap(rel.Chapter), s.Padding(t.Space.Scale.S12, 0, 0, 0))
 	cols, cSt := gridColumnsForWidth(containerWidth(host, 0), 240, rel.Group, 2), s.Of(fillMin0, s.Gap(rel.Tight), s.Padding(t.Card.PaddingY, t.Card.PaddingX), s.Radius(t.Radius.Surface), s.Background(clr.Surface), border1(clr.BorderSubtle), styleIf(!dis, s.Hover(s.Background(clr.SurfaceHover), s.BorderColor(clr.Accent.Alpha(0.45))), s.Pressed(s.Background(clr.SurfacePressed), s.BorderColor(clr.Accent)), design.ButtonTransition(false)))
 	host.Children(func() {
-		if target != nil {
-			hT, mT := trf(pick(target.ready(), "chat.empty.ready_heading", "chat.empty.pending_heading"), "model", target.ModelName), trf("chat.empty.ready_meta", "engine", target.EngineName, "ctx", chatFormatK(target.ContextLength))
-			vStack(rel.Tight, swpDo(func() { swpTxt(hT, t.Type.PageTitle, 600, clr.FgPrimary, false, swpMin0) }, func() { bodyTxt(mT, clr.FgSecondary, s.FontFeatures("tnum"), swpMin0) }))
-		}
+		hT, mT := trf(pick(target.ready(), "chat.empty.ready_heading", "chat.empty.pending_heading"), "model", target.ModelName), trf("chat.empty.ready_meta", "engine", target.EngineName, "ctx", chatFormatK(target.ContextLength))
+		vStack(rel.Tight, swpDo(func() { swpTxt(hT, t.Type.PageTitle, 600, clr.FgPrimary, false, swpMin0) }, func() { bodyTxt(mT, clr.FgSecondary, s.FontFeatures("tnum"), swpMin0) }))
 		gridCols(cols, rel.Group).Children(func() {
 			for i, item := range chatStarterKeys {
 				title, prompt, tag, titleEl := tr(item[0]), tr(item[1]), tr(item[2]), ui.Element{}
@@ -118,7 +139,7 @@ func (v *viewState) renderChatEmptyReady(target *chatTarget) {
 					func() {
 						hWrapCenter(rel.Tight, func() {
 							titleEl = capTxt(title, clr.FgPrimary, s.FontWeight(600), swpGrow0, s.MaxLines(2))
-							smBadge(tag, tagKind, badgeSoft)
+							capTxt(tag, design.StateScale(tagKind).Fg, s.FontWeight(500), swpNoShr)
 						}).Style(fillMin0)
 					},
 					func() { capTxt(prompt, clr.FgSecondary, s.LineHeight(1.45), swpMin0) },

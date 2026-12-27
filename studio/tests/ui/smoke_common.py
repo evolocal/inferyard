@@ -397,9 +397,9 @@ def smoke_navigation_plan(locale: str = DEFAULT_LOCALE) -> SmokeNavigationPlan:
         return SmokeNavigationPlan(
             locale="en",
             landing_page_id=LANDING_PAGE_ID,
-            required_landing_controls=("Overview", "Services", "Models", "Engines", "Settings"),
+            required_landing_controls=("Overview", "Services & Apps", "Models", "Engines", "Settings"),
             steps=(
-                SmokeNavStep("services", "Services", ("Managed Service", "Model Services", "Apps"), is_tab=False),
+                SmokeNavStep("services", "Services & Apps", ("Managed Service", "Model Services", "Apps"), is_tab=False),
                 SmokeNavStep("models", "Models", ("Recommended", "Installed", "Downloadable"), is_tab=False),
                 SmokeNavStep(
                     "settings", "Settings",
@@ -416,9 +416,9 @@ def smoke_navigation_plan(locale: str = DEFAULT_LOCALE) -> SmokeNavigationPlan:
     return SmokeNavigationPlan(
         locale="zh-Hans",
         landing_page_id=LANDING_PAGE_ID,
-        required_landing_controls=("总览", "服务", "模型", "引擎", "设置"),
+        required_landing_controls=("总览", "服务与应用", "模型", "引擎", "设置"),
         steps=(
-            SmokeNavStep("services", "服务", ("受管服务", "模型服务", "客户端"), is_tab=False),
+            SmokeNavStep("services", "服务与应用", ("受管服务", "模型服务", "应用接入"), is_tab=False),
             SmokeNavStep("models", "模型", ("推荐", "已安装", "可下载"), is_tab=False),
             SmokeNavStep("settings", "设置", ("通用", "下载与网络", "桌面与后台", "工作区", "关于"), is_tab=False),
             SmokeNavStep("settings:general", "通用", ("界面语言",), is_tab=True),

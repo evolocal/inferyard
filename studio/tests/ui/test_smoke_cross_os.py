@@ -119,7 +119,7 @@ class _InteractiveStudioDesktop:
                 body_children.append(_AtspiNode(name=marker, role_name="label"))
         else:
             for marker in self._filtered(self.current_page, self._page_markers.get(self.current_page, ())):
-                shown = f"{marker} (1)" if marker in ("客户端", "Apps") else marker
+                shown = f"{marker} (1)" if marker in ("应用接入", "Apps") else marker
                 body_children.append(_AtspiNode(name=shown, role_name="label"))
 
         return _AtspiNode(
@@ -181,7 +181,7 @@ def _build_windows_full_payload(
         if step.page_id in skip:
             continue
         texts = [
-            f"{m} (1)" if m in ("客户端", "Apps") else m
+            f"{m} (1)" if m in ("应用接入", "Apps") else m
             for m in step.expected_markers
             if m not in dropped.get(step.page_id, set())
         ]
@@ -236,7 +236,7 @@ class TestSmokeCrossOS(unittest.TestCase):
         self.assertTrue(smoke_common.control_label_matches("模型 · 2", "模型"))
         self.assertTrue(smoke_common.control_label_matches("引擎 · 3 · 1 个引擎可更新", "引擎"))
         self.assertFalse(smoke_common.control_label_matches("引擎 · 已停止", "引擎"))
-        self.assertTrue(smoke_common.control_label_matches("客户端 (1)", "客户端"))
+        self.assertTrue(smoke_common.control_label_matches("应用接入 (1)", "应用接入"))
         self.assertTrue(smoke_common.control_label_matches("Apps (2)", "Apps"))
         self.assertFalse(smoke_common.control_label_matches("模型服务", "模型"))
 

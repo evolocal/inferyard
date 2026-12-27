@@ -30,7 +30,56 @@ func (s *viewState) overviewLiveMemoryCard(isRemote bool, node core.NodeSnapshot
 	})
 }
 
+func (s *viewState) overviewIsDay0Empty(isRemote bool) bool {
+	if isRemote {
+		return false
+	}
+	reg := s.activeRegistry()
+	return len(reg.Models) == 0 && len(reg.Engines) == 0 && len(s.activeManagedServices()) == 0
+}
+
+func (s *viewState) overviewDay0OnboardingCard(nodeID string) {
+	t := design.TokensOf()
+	g, c, ty := t.Space.Rel, t.Color, t.Type
+	stepRow := func(key string, icon func() *ui.SVG, title, desc string, onClick func()) {
+		btn := ui.ButtonBase().Key(key).Role(ui.RoleButton).Focusable().Label(title).Style(
+			fillMin0, style.Direction(style.Horizontal), style.Align(style.Start), style.Gap(g.Tight),
+			style.Padding(t.Space.Inset.ControlY, t.Space.Inset.MicroX), style.Radius(t.Radius.Control),
+			style.Background(style.Transparent), style.Hover(style.Background(c.SurfaceHover)),
+			style.Pressed(style.Background(c.SurfacePressed)), style.Cursor(style.CursorPointer),
+			design.ButtonTransition(false),
+		).OnClick(onClick)
+		guardElementPress(btn)
+		btn.Children(func() {
+			centeredSlot(20, 20, func() { svgGlyph(icon, 15, c.AccentFg) })
+			vGrow(g.Atomic, func() {
+				capTxt(title, c.FgPrimary, style.FontWeight(600), style.Pretty(true))
+				txtOf(desc, ty.ShellLabel, c.FgTertiary, style.Pretty(true))
+			})
+		})
+	}
+	design.ApplyMaterial(ui.Column().Key("overview-assets-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
+		heading(tr("overview.onboarding.heading"), 3)
+		vStack(g.Tight, func() {
+			stepRow("overview-onboard-chat", remixicon.MessageSquare, tr("overview.onboarding.chat_title"), tr("overview.onboarding.chat_desc"), s.withNotify(func() { s.selectPage("chat") }))
+			stepRow("overview-onboard-apps", remixicon.Code, tr("overview.onboarding.apps_title"), tr("overview.onboarding.apps_desc"), s.withNotify(func() { s.servicesTab = servicesTabClients; s.navigateTo("services", "") }))
+			stepRow("overview-onboard-eval", remixicon.Gauge, tr("overview.onboarding.eval_title"), tr("overview.onboarding.eval_desc"), s.withNotify(func() { s.switchWorkspace(workspaceBenchmark) }))
+		})
+		cardDivider()
+		hWrap(g.Tight, func() {
+			capTxt(tr("overview.onboarding.existing_hint"), c.FgSecondary, growMin0)
+			sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.FolderPlus, tr("models.action.add_model_dir")).
+				Key("overview-link-local-dir").Disabled(s.busy).
+				OnClick(s.withNotify(s.openLocalModelDirModal))
+		}).Style(wFill, style.Align(style.Center))
+	})
+}
+
 func (s *viewState) overviewWorkbenchAssetsCard(isRemote bool, node core.NodeSnapshot) {
+	if s.overviewIsDay0Empty(isRemote) {
+		s.overviewDay0OnboardingCard(s.activeNodeID())
+		return
+	}
 	t, nodeID, reg := design.TokensOf(), s.activeNodeID(), s.activeRegistry()
 	g, c := t.Space.Rel, t.Color
 	readyEngs, _ := s.checkedStandaloneEngines(reg.Engines)
@@ -43,7 +92,7 @@ func (s *viewState) overviewWorkbenchAssetsCard(isRemote bool, node core.NodeSna
 	design.ApplyMaterial(ui.Column().Key("overview-assets-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
 		heading(tr(pick(isRemote, "nodes.overview.assets_heading", "models.overview.assets_heading")), 3)
 		statTile := func(key string, icon func() *ui.SVG, iconColor style.Color, valueText, actionText string, onClick func()) {
-			btn := ui.ButtonBase().Key(key).Role(ui.RoleButton).Focusable().Label(valueText + " · " + actionText).Style(
+			btn := ui.ButtonBase().Key(key).Role(ui.RoleButton).Focusable().Label(valueText+" · "+actionText).Style(
 				fillMin0, style.Direction(style.Vertical), style.Align(style.Start), style.Gap(g.Atomic),
 				style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control),
 				style.Background(c.Sunken), border1(c.BorderSubtle),
@@ -83,6 +132,9 @@ func (s *viewState) overviewWorkbenchAssetsCard(isRemote bool, node core.NodeSna
 }
 
 func (s *viewState) overviewShortcutsCard(isRemote bool) {
+	if s.overviewIsDay0Empty(isRemote) {
+		return
+	}
 	t, nodeID := design.TokensOf(), s.activeNodeID()
 	g, c := t.Space.Rel, t.Color
 	reportCnt := len(s.reportSummaries())
@@ -191,7 +243,7 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 						rowOf(t.Space.Rel.Tight, func() {
 							hWrapCenter(t.Space.Rel.Tight, func() {
 								rowOf(0, func() {
-									adaptiveStatusBadge(statusText, statusKind, badgeOptions{Size: design.SizeSM, Style: pick(refreshing, badgeDot, badgeSoft), Live: refreshing}, false).Style(style.AlignSelf(style.Center))
+									adaptiveStatusBadge(statusText, statusKind, badgeOptions{Size: design.SizeSM, Style: badgeDot, Live: refreshing}, false).Style(style.AlignSelf(style.Center))
 								}, noShrink, style.MinHeight(badgeRowMinHeight()))
 								tipTrunc(capTxt(subText, t.Color.FgSecondary, style.FontFeatures("tnum"), growMin0, style.MaxLines(2)), subText, t.Type.Caption, false)
 							}).Style(growMin0)

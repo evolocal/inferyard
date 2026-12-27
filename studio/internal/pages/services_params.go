@@ -32,15 +32,15 @@ const (
 type (
 	selectOpt                = design.NativeSelectOption[string]
 	serviceParamsDrawerState struct {
-		open, savingNamedPreset, lanAccess, flashAttn, omlxNoCache, formal                                           bool
-		mode, serviceID, model, engine, lastLookupKey, tier, presetChoice, namedPresetDraft                          string
+		open, savingNamedPreset, lanAccess, flashAttn, omlxNoCache, formal                                                                                bool
+		mode, serviceID, model, engine, lastLookupKey, tier, presetChoice, namedPresetDraft                                                               string
 		portText, contextPreset, customContext, gpuOffloadMode, gpuLayersText, threadsText, extraArgsText, saveError, contextStepDownNotice, engineNotice string
-		kvCacheType, parallelSlots, vllmMemUtil, vllmTP, vllmKVDtype, vllmMaxSeqs, mlxMaxTokens                      string
-		omlxMaxConc, omlxMemGuard, omlxHotCache, omlxSSDCache                                                        string
-		splashKVFormat, splashStateFormat, splashWeights, splashActivations, splashVerifyRows                        string
-		splashMaxConc, splashMaxMemory                                                                               string
-		splashDisableANE, splashLanguageOnly                                                                         bool
-		strataTuning                                                                                                 *tuning.StrataTuneOverlay
+		kvCacheType, parallelSlots, vllmMemUtil, vllmTP, vllmKVDtype, vllmMaxSeqs, mlxMaxTokens                                                           string
+		omlxMaxConc, omlxMemGuard, omlxHotCache, omlxSSDCache                                                                                             string
+		splashKVFormat, splashStateFormat, splashWeights, splashActivations, splashVerifyRows                                                             string
+		splashMaxConc, splashMaxMemory                                                                                                                    string
+		splashDisableANE, splashLanguageOnly                                                                                                              bool
+		strataTuning                                                                                                                                      *tuning.StrataTuneOverlay
 	}
 	previewTokenArgs struct {
 		modelArg, servedName, ctxVal, host, portStr string
@@ -248,9 +248,7 @@ func (s *viewState) serviceParamsDrawer() {
 		svcIconBtn(fn != nil, cardGhostIconButton, remixicon.RefreshCw, "services.params.memory.refresh", false, s.act(fn))
 		svcIconBtn(true, cardGhostIconButton, remixicon.Copy, "services.params.cmd_copy", false, func() { s.copyUsageText(s.buildServiceParamsCommandPreview(ma, hm, req)) })
 	}
-	ftr := func() {
-		s.renderServiceParamsFooter(ma, hm, req, rescueFam, assess, needsRescue, valid, canStart, runK, liveErr, sub)
-	}
+	ftr := func() { s.renderServiceParamsFooter(ma, hm, req, rescueFam, assess, needsRescue, valid, canStart, runK, liveErr, sub) }
 	dOpt := drawerOptions{Title: tr(pick(st.mode == serviceParamsModePreset, "services.params.title.preset", pick(st.mode == serviceParamsModeRunning, "services.params.title.running", "common.action.start_model_service"))), Width: currentTheme().Space(142), ScrollKey: "service-params-scroll", HeaderTools: hdrT, Footer: ftr}
 	drawer(&st.open, dOpt, func(_ ui.Element) {
 		t, eOpts, valErr := design.TokensOf(), s.svcEngOpts(), ""
@@ -260,6 +258,9 @@ func (s *viewState) serviceParamsDrawer() {
 		callIf(!s.remoteView(), s.verifyTaskEngines)
 		if m, ok := s.findModelAsset(st.model); st.mode == serviceParamsModePreset && ok && m.Available {
 			eOpts = s.standaloneEngineOptions(m)
+		}
+		if s.handleServiceParamsDay0Empty(st, eOpts) {
+			return
 		}
 		vStack(g.Section, func() {
 			vStack(g.Group, func() {

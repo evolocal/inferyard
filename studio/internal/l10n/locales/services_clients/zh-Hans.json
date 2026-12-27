@@ -130,7 +130,7 @@
   "services.clients.inspector.select_prompt": "从左侧选择一个客户端查看连接状态、默认模型绑定与配置备份。",
   "services.gateway.action.set_current": "设为 current",
   "services.gateway.badge.current": "current",
-  "services.tab.clients": "客户端",
-  "services.tab.clients_count": "客户端 ({count})",
+  "services.tab.clients": "应用接入",
+  "services.tab.clients_count": "应用接入 ({count})",
   "services.tab.services": "模型服务"
 }

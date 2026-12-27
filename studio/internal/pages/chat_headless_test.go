@@ -276,7 +276,7 @@ func TestChatStreamingLifecycleMarkdownAndUIHeadless(t *testing.T) {
 		s.managedServices = nil
 		bump()
 		_, navOK := tt.AccessNamed(tr("chat.nav.label"))
-		t1Must(t, s.selected == "services" && !navOK, "want auto-exit to services & hidden nav, got selected=%q navOK=%v", s.selected, navOK)
+		t1Must(t, s.selected == "chat" && navOK && !s.hasRunningChatTargets(), "want chat empty onboarding & visible nav, got selected=%q navOK=%v", s.selected, navOK)
 	})
 
 	t.Run("streaming_markdown_and_inline_spans", func(t *testing.T) {

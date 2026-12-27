@@ -104,7 +104,7 @@ func (s *viewState) switchWorkspace(ws string) {
 		p := canonicalPageID(s.lastBenchmarkPage)
 		target = pick(slices.Contains([]string{"benchmarks", "optimize", "reports", "leaderboard"}, p), p, "benchmarks")
 	} else if p := canonicalPageID(s.lastInferencePage); p == "chat" {
-		target = pick(s.hasRunningChatTargets(), p, "overview")
+		target = pick(s.chatNavVisible(), p, "overview")
 	} else if slices.Contains([]string{"overview", "services", "models", "engines"}, p) {
 		target = p
 	}
@@ -396,7 +396,7 @@ func (s *viewState) leftNav() {
 								act = tr("sweep.nav.running")
 							}
 							s.sidebarNavRow(sidebarNavRowSpec{n.id, tr(n.labelKey), countText, act, upd, n.icon, countLive, trailing})
-							emitIf(n.id == "engines" && activeWS == workspaceInference, s.renderChatNavRow)
+							emitIf(n.id == "overview" && activeWS == workspaceInference, s.renderChatNavRow)
 						}
 					}).Role(ui.RoleGroup).Label(tr(pick(activeWS == workspaceBenchmark, "workspace.benchmark.aria", "workspace.inference.aria")))
 				}).Style(style.PaddingTop(t.Space.Inset.ControlY), style.PaddingBottom(t.Space.Inset.ControlY), style.PaddingStart(sidebar.SidebarOuterPad), style.PaddingEnd(max(sidebar.SidebarOuterPad, scrollbarGutter)))
@@ -457,14 +457,10 @@ func renderSidebarCountPill(countText string, countLive bool) {
 	if countText == "" {
 		return
 	}
-	t, bg, txtFg := design.TokensOf(), design.TokensOf().Color.Canvas, design.TokensOf().Color.FgSecondary
-	if countLive {
-		sc := design.StateScale(design.StateSuccess)
-		bg, txtFg = sc.SubtleBg, sc.Fg
-	}
-	pillFont := currentTheme().Rem(.80)
-	pillMinW := max(float32(20), tabularSampleWidth("99+", pillFont, 600)+t.Space.Inset.MicroX*2)
-	ui.Box().Key("sidebar-count-pill").Style(noShrink, style.Height(20), style.MinWidth(pillMinW), centerXY, style.Padding(0, t.Space.Inset.MicroX), style.Radius(t.Radius.SM), style.Background(bg), collapseTransition()).Children(func() {
+	t := design.TokensOf()
+	txtFg := pick(countLive, design.StateScale(design.StateSuccess).Fg, t.Color.FgTertiary)
+	pillFont := currentTheme().Rem(.82)
+	ui.Box().Key("sidebar-count-pill").Style(noShrink, centerXY, style.Padding(0, t.Space.Rel.Atomic), collapseTransition()).Children(func() {
 		txtOf(countText, pillFont, txtFg, tnumSingle, style.FontWeight(600))
 	})
 }
@@ -787,7 +783,7 @@ func (s *viewState) activePageHeader() pageHeaderSpec {
 	}
 	headers := map[string]func() pageHeaderSpec{
 		"chat": func() pageHeaderSpec {
-			return pick(s.hasRunningChatTargets(), s.chatPageHeader, s.servicesPageHeader)()
+			return pick(s.chatNavVisible(), s.chatPageHeader, s.servicesPageHeader)()
 		},
 		"services": s.servicesPageHeader, "models": func() pageHeaderSpec { return s.assetPageHeader("nav.models") },
 		"engines": func() pageHeaderSpec { return s.assetPageHeader("nav.engines") }, "benchmarks": s.benchmarksPageHeader,
@@ -822,7 +818,9 @@ func (s *viewState) servicesPageHeader() pageHeaderSpec {
 					Disabled(s.clients.detecting || s.clients.anyBusy()).
 					OnClick(s.act(s.recheckClients))
 			}
-			s.headerStartModelButton(isRemote)
+			emitIf(len(s.activeRegistry().Models) > 0 || len(s.activeManagedServices()) > 0, func() {
+				s.headerStartModelButton(isRemote)
+			})
 		},
 	}
 }
@@ -1055,7 +1053,7 @@ func sidebarCornerBadge(text string, bg style.Color, fixedH bool) {
 	boxOf(func() { txtOf(text, fs, solidContrastFg(bg), style.FontWeight(style.Bold), tnumSingle) },
 		style.Position(style.Absolute), style.Top(-2), style.Right(-2), style.MinWidth(h),
 		pick(fixedH, style.Height(h), style.MinHeight(h)),
-		style.Padding(0, t.Space.Rel.Atomic), style.Radius(t.Radius.Full), style.Background(bg), centerXY)
+		style.Padding(0, t.Space.Rel.Atomic), style.Radius(t.Radius.XS), style.Background(bg), centerXY)
 }
 func (s *viewState) sidebarServiceRow() {
 	if s.remoteView() {

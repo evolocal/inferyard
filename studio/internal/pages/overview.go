@@ -94,8 +94,10 @@ func (s *viewState) overviewPageHeader() pageHeaderSpec {
 			} else {
 				headerRefreshIconButton(tr("downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(s.withNotify(s.refreshDevice))
 			}
-			headerActionDivider()
-			s.headerStartModelButton(isRemote)
+			emitIf(len(s.activeRegistry().Models) > 0 || len(s.activeManagedServices()) > 0, func() {
+				headerActionDivider()
+				s.headerStartModelButton(isRemote)
+			})
 		},
 	}
 }
@@ -186,13 +188,9 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 		return
 	}
 	hasBaselineBar := len(s.catalogInstalledBaselineCandidates(snap)) > 0
-	emitIf(opts.source != nil || hasBaselineBar, func() {
+	emitIf(hasBaselineBar, func() {
 		keyRow("models-rec-source-bar-"+opts.nodeKey, t.Space.Rel.Tight, func() {
 			s.renderRecommendedBaselineBar(snap, opts)
-			ui.Box().Style(style.Grow(1))
-			emitIf(opts.source != nil, func() {
-				modelSourceSegmented(tr("downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
-			})
 		}, fillMin0, style.Wrap(true), style.Align(style.Center))
 	})
 	emitIf(hasPrimary, func() { s.renderCatalogSpotlight(snap, opts) })
