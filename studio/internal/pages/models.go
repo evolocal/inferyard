@@ -85,6 +85,7 @@ type (
 		linkLocalDirDraft                                                                 string
 		suggestedDirsGen                                                                  int
 		installedQuery, installedEngineFilter, installedEngineName, installedSourceFilter string
+		installedCategoryFilter                                                           string
 		catalogQuery                                                                      string
 	}
 	pendingAssetDelete struct {
@@ -831,6 +832,7 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 					mdlIf(!m.Available, func() { mdlBadge("common.unavailable", mdlSW, badgeDot) }, mdlFn(bs != "", func() {
 						smBadge(tr("models.serve.badge."+bs), pick(bs == "running", mdlSS, pick(bs == "failed", mdlSD, mdlSA)), badgeDot)
 					}))
+					s.installedModelAgentBadge(m, inv, mk)
 					s.renderModelSecurityBadge(isRem, node, m, title, pending)
 				}, growMin0, sy.Align(sy.Start))
 				mdlWhen(sizeVal != "", func() { mdlTxt(sizeVal, ty.Caption, 500, c.FgSecondary, mdlTnum, noShrink, mdlOneLn) })

@@ -36,6 +36,10 @@ func agentReadinessReasonText(ar core.AgentReadiness) string {
 		return tr("services.agent_ready.reason.tool_calling_disabled")
 	case core.AgentReasonLowMaxTokens:
 		return tr("services.agent_ready.reason.low_max_tokens")
+	case core.AgentReasonModelUnsupported:
+		return tr("services.agent_ready.reason.model_unsupported")
+	case core.AgentReasonSecurityBlocked:
+		return tr("services.agent_ready.reason.security_blocked")
 	default:
 		return trf("services.agent_ready.reason.context_too_small", "ctx", ctx)
 	}

@@ -18,6 +18,8 @@ const (
 	AgentReasonToolCallingOff    = "tool_calling_disabled"
 	AgentReasonContextTooSmall   = "context_too_small"
 	AgentReasonLowMaxTokens      = "low_max_tokens"
+	AgentReasonModelUnsupported  = "model_unsupported"
+	AgentReasonSecurityBlocked   = "security_blocked"
 )
 
 type AgentReadiness struct {
@@ -130,6 +132,23 @@ func AssessPresetAgentReadiness(p ServicePreset, family string, modelMaxCtx int6
 
 func AssessStartRequestAgentReadiness(req StandaloneStartRequest, family string, modelMaxCtx int64) AgentReadiness {
 	return AssessAgentReadiness(family, req.ContextSize, modelMaxCtx, req.Formal, req.ExtraArgs)
+}
+
+func AssessModelAssetAgentReadiness(m ModelAsset, engineFamily string, recommendedCtx int64, catalogEntry *CatalogEntry) AgentReadiness {
+	if !m.Available {
+		return AgentReadiness{MinContextWindow: MinAgentContextWindow}
+	}
+	if m.Security != nil && m.Security.Blocked() {
+		return AgentReadiness{MinContextWindow: MinAgentContextWindow, Reason: AgentReasonSecurityBlocked}
+	}
+	if catalogEntry != nil && len(catalogEntry.Capabilities) > 0 && !catalogEntry.HasCapability(catalog.CapabilityToolUse) {
+		return AgentReadiness{MinContextWindow: MinAgentContextWindow, Reason: AgentReasonModelUnsupported}
+	}
+	modelMaxCtx := int64Val(m.ContextLength)
+	if modelMaxCtx == 0 && catalogEntry != nil {
+		modelMaxCtx = catalogEntry.MaxContext
+	}
+	return AssessAgentReadiness(engineFamily, recommendedCtx, modelMaxCtx, false, nil)
 }
 
 func isRemoteGatewayRoute(route GatewayRoute) bool {

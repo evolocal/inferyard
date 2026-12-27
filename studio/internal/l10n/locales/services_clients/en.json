@@ -132,5 +132,7 @@
   "services.gateway.badge.current": "current",
   "services.tab.clients": "Apps",
   "services.tab.clients_count": "Apps ({count})",
-  "services.tab.services": "Model Services"
+  "services.tab.services": "Model Services",
+  "services.agent_ready.reason.model_unsupported": "This model does not support tool calling and cannot be used with Agent",
+  "services.agent_ready.reason.security_blocked": "This model is blocked by security policy and cannot be used with Agent"
 }

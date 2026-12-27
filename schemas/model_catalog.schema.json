@@ -79,7 +79,8 @@
                 "lightweight",
                 "long_context",
                 "polystrata",
-                "multilingual"
+                "multilingual",
+                "community_tuned"
               ]
             },
             "minItems": 0
