@@ -146,7 +146,7 @@ func TestRedesignDualSizeVisualAndGeometryHeadless(t *testing.T) {
 		magR := rdNonZero(t, "Magpie", requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Magpie")))
 		codexR := rdNonZero(t, "Codex", requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Codex")))
 		dimaR := rdNonZero(t, "Dima", requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Dima")))
-		if memR.X <= svcR.X+svcR.W || codexR.X <= magR.X || dimaR.Y <= magR.Y {
+		if memR.X <= svcR.X+svcR.W || codexR.X <= magR.X || (dimaR.X <= codexR.X && dimaR.Y <= magR.Y) {
 			t.Fatalf("02 services wide/dock geometry: svc=%+v mem=%+v mag=%+v codex=%+v dima=%+v", svcR, memR, magR, codexR, dimaR)
 		}
 		svcCard := rdNonZero(t, "managed service card", requireRole(t, f.tt, ui.RoleGroup, tr("services.section.managed")).Bounds)

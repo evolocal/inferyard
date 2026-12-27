@@ -19,12 +19,47 @@ type richSelectOption[T comparable] struct {
 	Leading, Trailing func()
 }
 type studioSelectSpec[T comparable] struct {
-	Key, Name   string
-	Selected    *T
-	Options     []richSelectOption[T]
-	MinPopupW   float32
-	MinTriggerH float32
-	Rich        bool
+	Key, Name    string
+	Prefix       string
+	Selected     *T
+	Options      []richSelectOption[T]
+	MinPopupW    float32
+	MinTriggerH  float32
+	CompactRad   bool
+	Rich         bool
+	Prominent    bool
+}
+
+func styleProminentSelectTrigger(trigger ui.Element, open *ui.Signal[bool], compactRad bool) {
+	c := ui.Current()
+	trigger.Style(s.Dynamic(func() s.Attr {
+		t := design.TokensOf()
+		hc, dark, isOpen := c.Preferences().HighContrast, c.Theme().Dark, open != nil && open.Get()
+		restBg := pick(dark, t.Color.Elevated, t.Color.Surface)
+		bg := pick(isOpen && !hc, t.Color.SurfaceHover.Mix(restBg, .45), restBg)
+		bdr := pick(hc, t.Color.FgPrimary, pick(isOpen, t.Color.FgTertiary, t.Color.BorderStrong))
+		hovBdr := pick(hc, t.Color.FgPrimary, t.Color.FgTertiary)
+		rad := pick(compactRad, t.Radius.SM, t.Radius.Control)
+		return s.Of(
+			s.Radius(rad),
+			s.Background(bg),
+			s.BorderWidth(1),
+			s.BorderColor(bdr),
+			s.Hover(s.Background(t.Color.SurfaceHover), s.BorderColor(hovBdr)),
+			s.Pressed(s.Background(t.Color.SurfacePressed), s.BorderColor(t.Color.FgTertiary)),
+		)
+	}))
+}
+
+func renderSelectTriggerPrefix(prefix string) {
+	if prefix == "" {
+		return
+	}
+	t := design.TokensOf()
+	ui.Row().Style(noShrink, s.Align(s.Center), s.Gap(t.Space.Inset.MicroY+2)).Children(func() {
+		ui.Text(prefix).Style(s.FontSize(t.Type.Caption), s.FontWeight(500), s.TextColor(t.Color.FgSecondary), noShrink, s.SingleLine(true))
+		ui.Box().Style(noShrink, s.Width(1), s.Height(12), s.Background(t.Color.BorderDefault))
+	})
 }
 
 func selectQueryMatches(query string, fields ...string) bool {
@@ -211,7 +246,7 @@ func renderSearchableStudioSelect[T comparable](spec studioSelectSpec[T]) {
 	}
 	_, curVal, curDisp := resolveCur(selSig.Peek())
 	minH := max(t.Control.MD, singleLineTextHeight(t.Type.Body)+t.Space.Inset.ControlY*2+4)
-	if spec.MinTriggerH > minH {
+	if spec.MinTriggerH > 0 {
 		minH = spec.MinTriggerH
 	}
 	trigger := ui.ButtonBase().Role(ui.RolePopUpButton).Style(fillMin0, s.Align(s.Center)).
@@ -221,6 +256,7 @@ func renderSearchableStudioSelect[T comparable](spec studioSelectSpec[T]) {
 	emitIf(spec.Key != "", func() { trigger.Key(spec.Key) })
 	guardElementPress(trigger)
 	styleSelectTriggerButton(trigger, open, minH)
+	emitIf(spec.Prominent, func() { styleProminentSelectTrigger(trigger, open, spec.CompactRad) })
 	trigger.OnClick(func() { open.Set(!open.Peek()) }).OnKey(func(k ui.KeyEvent) bool {
 		if k.Mods == 0 && (k.Key == ui.KeyDown || k.Key == ui.KeyUp) && !open.Peek() {
 			open.Set(true)
@@ -238,6 +274,7 @@ func renderSearchableStudioSelect[T comparable](spec studioSelectSpec[T]) {
 			curOpt, lv, ld := resolveCur(selSig.Get())
 			var el ui.Element
 			fillRow(t.Space.Rel.Tight, func() {
+				renderSelectTriggerPrefix(spec.Prefix)
 				emitIf(curOpt != nil && curOpt.Leading != nil, func() { curOpt.Leading() })
 				fg := t.Color.FgPrimary
 				if curOpt != nil && curOpt.Leading == nil && curOpt.Trailing == nil {
@@ -245,7 +282,7 @@ func renderSearchableStudioSelect[T comparable](spec studioSelectSpec[T]) {
 						fg = t.Color.FgSecondary
 					}
 				}
-				el = ui.Text(ld).Style(s.TextColor(fg), growMin0, s.SingleLine(true)).TruncateMiddle()
+				el = ui.Text(ld).Style(s.TextColor(fg), styleIf(spec.Prominent, s.FontWeight(600)), growMin0, s.SingleLine(true)).TruncateMiddle()
 				emitIf(curOpt != nil && curOpt.Trailing != nil, func() { curOpt.Trailing() })
 			})
 			tooltipOnParentIfCut(trigger, el, ld, lv, t.Type.Body)
