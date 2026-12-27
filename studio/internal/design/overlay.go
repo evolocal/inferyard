@@ -445,10 +445,10 @@ func closeDrawerSlot(sl *overlaySlot, checkSuspend bool) {
 	sl.openSig.Set(false)
 }
 func dockedHeaderHeight(c *ui.Context, gap float32) float32 {
-	if c != nil {
-		return max(gap*2+36, c.TitleBar().Get().Height, c.Theme().Rem(3.25)) - 1
+	if c == nil {
+		return gap*2 + 35
 	}
-	return gap*2 + 35
+	return max(gap*2+36, c.TitleBar().Get().Height-gap*2, c.TitleBar().Get().Bottom-gap, c.Theme().Rem(3.25)) - 1
 }
 func RenderDockedSecondPane(sl *overlaySlot, width, cardRadius float32) {
 	if sl == nil {
