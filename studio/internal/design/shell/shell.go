@@ -112,7 +112,7 @@ func NewShell(options ShellOptions) *Shell {
 	s.window = mygo.NewWindow(mygo.WindowOptions{
 		Hidden: o.Hidden, Title: o.Title, Width: o.Width, Height: o.Height, MinWidth: o.MinWidth, MinHeight: o.MinHeight,
 		StateKey: o.StateKey, TitleBarStyle: mygo.TitleBarHidden, HideWindowButtons: runtime.GOOS == "windows",
-		TrafficLightPosition: &mygo.Point{X: 16, Y: 26}, Transparent: runtime.GOOS == "darwin", Vibrancy: v, Content: ui.View(s.view),
+		TrafficLightPosition: &mygo.Point{X: 16, Y: 27}, Transparent: runtime.GOOS == "darwin", Vibrancy: v, Content: ui.View(s.view),
 	})
 	s.host = s.window
 	if runtime.GOOS == "windows" {
@@ -243,12 +243,11 @@ func (s *Shell) notifyLeftState(collapsed bool, width float32) {
 
 func CardHeaderHeight() float32 {
 	c := ui.Current()
-	return max(InsetGap*2+ControlHeight, c.TitleBar().Get().Height, c.Theme().Rem(3.25))
+	tb := c.TitleBar().Get()
+	return max(InsetGap*2+ControlHeight, tb.Height-InsetGap*2, tb.Bottom-InsetGap, c.Theme().Rem(3.25))
 }
 
-func HeaderHeight() float32 {
-	return InsetGap + CardHeaderHeight()
-}
+func HeaderHeight() float32 { return InsetGap + CardHeaderHeight() }
 
 func headerControlSize() float32   { return design.TactileButtonMetricsFor(design.SizeMD).Height }
 func headerControlRadius() float32 { return design.TokensOf().Radius.Control }
