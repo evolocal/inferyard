@@ -40,18 +40,19 @@ type (
 		Target              ui.Element
 	}
 	OverlayScrollbarOptions struct {
-		Key                   string
-		Scroll                *ui.ScrollState
-		Vertical, Horizontal  bool
-		HitZoneWidth          float32
-		TopInset, BottomInset float32
-		RightInset, LeftInset float32
-		StickyHorizontal      bool
-		ParentViewport        ui.Rect
-		SurfaceColor          s.Color
-		Landmarks             []ScrollbarLandmark
-		GroupLabel            func(scrollY float32) string
-		OnUserScroll          func()
+		Key                     string
+		Scroll                  *ui.ScrollState
+		Vertical, Horizontal    bool
+		HitZoneWidth            float32
+		TopInset, BottomInset   float32
+		RightInset, LeftInset   float32
+		StickyHorizontal        bool
+		HorizontalAlwaysVisible bool
+		ParentViewport          ui.Rect
+		SurfaceColor            s.Color
+		Landmarks               []ScrollbarLandmark
+		GroupLabel              func(scrollY float32) string
+		OnUserScroll            func()
 	}
 	parentViewportSlot struct {
 		rect    ui.Rect
@@ -381,6 +382,9 @@ func renderOverlayAxisBar(host, sc ui.Element, opts OverlayScrollbarOptions, hor
 			st.lastActivity = now
 		}
 		mode, visAlpha := SystemScrollbarVisibilityMode(), float32(1)
+		if horizontal && opts.HorizontalAlwaysVisible {
+			mode = ScrollbarModeAlways
+		}
 		if mode == ScrollbarModeWhenScrolling && !active {
 			if st.lastActivity.IsZero() {
 				visAlpha = 0

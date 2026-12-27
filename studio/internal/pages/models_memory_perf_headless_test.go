@@ -52,7 +52,7 @@ func TestCatalogRenderCacheEliminatesRepeatedWorkHeadless(t *testing.T) {
 	s.notify()
 	settleFrames(tt)
 	t2Assert(t, cache.launchMisses.Load() > launchMissBefore, "changing device memory snapshot must invalidate render cache")
-	requireTexts(t, tt, tr("common.memory_status.exceeds_live_free"))
+	requireTexts(t, tt, tr("models.catalog.live_status.download_exceeds_live_free"))
 }
 
 func TestUnifiedMemoryLedgerDenominatorsAndDrawerConsistencyHeadless(t *testing.T) {
@@ -79,12 +79,12 @@ func TestUnifiedMemoryLedgerDenominatorsAndDrawerConsistencyHeadless(t *testing.
 			},
 		}
 		tt := renderThemed(func() {
-			renderCatalogCardFitBar(fit, assess, nil)
+			renderCatalogCardFitBar(fit, assess, false, nil)
 		}, 420, 120)
 		defer tt.Close()
 
 		requireTexts(t, tt,
-			tr("common.memory_status.exceeds_live_free"),
+			tr("models.catalog.live_status.download_exceeds_live_free"),
 			trf("models.catalog.mem_bar_live_short", "used", "8.3", "free", "1.1"),
 			trf("models.catalog.hw_cap_caption", "cap", "48.0", "fit", hardwareFitLabel(core.HardwareFitOptimal)),
 		)
@@ -109,7 +109,7 @@ func TestUnifiedMemoryLedgerDenominatorsAndDrawerConsistencyHeadless(t *testing.
 		defer tt.Close()
 
 		joined := strings.Join(tt.Texts(), "\n")
-		t2Assert(t, strings.Contains(joined, tr("common.memory_status.exceeds_live_free")), "drawer should display live shortage status")
+		t2Assert(t, strings.Contains(joined, tr("models.catalog.live_status.download_exceeds_live_free")), "drawer should display live shortage status")
 		t2Assert(t, !strings.Contains(joined, "启动前请先释放部分内存"), "drawer must not duplicate live_memory_hint alongside dual-layer badges")
 		t2Assert(t, !strings.Contains(joined, tr("models.catalog.fit.optimal")), "variant rows must not show green hardware-optimal badge under live shortage")
 		t2Assert(t, strings.Contains(joined, "当前可用 1.1 GiB"), "drawer memory bar should show live available denominator")
@@ -238,14 +238,14 @@ func TestModelCardLongFilenameTwoLineReadabilityHeadless(t *testing.T) {
 	sLong.registry.Models[1].Name = longName + "-b"
 	sLong.registry.Models[1].Path = "/models/" + longName + "-b"
 	sLong.markModelsTabManual(modelsTabInstalled)
-	ttLong := renderThemed(sLong.view, 1140, 1200)
+	ttLong := renderThemed(sLong.view, 1190, 1200)
 	defer ttLong.Close()
 
 	sShort := newLOCA24TestState("models", []core.EngineAsset{eng}, []core.ModelAsset{shortMod, shortMod}, testAppleSiliconSnapshot)
 	sShort.registry.Models[1].Name = "Qwen3-8B-Q4_K_M.gguf"
 	sShort.registry.Models[1].Path = "/models/Qwen3-8B-Q4_K_M.gguf"
 	sShort.markModelsTabManual(modelsTabInstalled)
-	ttShort := renderThemed(sShort.view, 1140, 1200)
+	ttShort := renderThemed(sShort.view, 1190, 1200)
 	defer ttShort.Close()
 
 	longCard := requireRole(t, ttLong, ui.RoleGroup, longName).Bounds
@@ -258,7 +258,7 @@ func TestModelCardLongFilenameTwoLineReadabilityHeadless(t *testing.T) {
 	mkFam := func(id, title string) mdlCatFam {
 		v := mdlCatVar{
 			ID: "v-" + id, Engine: "llama-cpp", Format: "gguf", Quantization: "Q4_K_M",
-			URL: "https://huggingface.co/example/" + id + "/resolve/main/" + id + ".gguf",
+			URL:           "https://huggingface.co/example/" + id + "/resolve/main/" + id + ".gguf",
 			DownloadBytes: 4 << 30, Fit: mdlCatFit{Level: catalog.FitOptimal, Backend: "metal"},
 		}
 		return mdlCatFam{
@@ -270,14 +270,14 @@ func TestModelCardLongFilenameTwoLineReadabilityHeadless(t *testing.T) {
 	sCatLong.ensureModelCatalogUI().snapshots["local"] = mdlCatSnap{Families: []mdlCatFam{mkFam("long1", longCatTitle), mkFam("long2", longCatTitle+"-2")}}
 	sCatLong.ensureModelCatalogUI().snapshotHashes["local"] = ""
 	sCatLong.markModelsTabManual(modelsTabDownloadable)
-	ttCatLong := renderThemed(sCatLong.view, 1140, 1200)
+	ttCatLong := renderThemed(sCatLong.view, 1190, 1200)
 	defer ttCatLong.Close()
 
 	sCatShort := newLOCA24TestState("models", []core.EngineAsset{eng}, nil, testAppleSiliconSnapshot)
 	sCatShort.ensureModelCatalogUI().snapshots["local"] = mdlCatSnap{Families: []mdlCatFam{mkFam("short1", shortCatTitle), mkFam("short2", "Qwen3-8B")}}
 	sCatShort.ensureModelCatalogUI().snapshotHashes["local"] = ""
 	sCatShort.markModelsTabManual(modelsTabDownloadable)
-	ttCatShort := renderThemed(sCatShort.view, 1140, 1200)
+	ttCatShort := renderThemed(sCatShort.view, 1190, 1200)
 	defer ttCatShort.Close()
 
 	longCatRect := requireFind(t, ttCatLong, longCatTitle)

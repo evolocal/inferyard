@@ -80,39 +80,6 @@ func renderRuleCheckDiffChip(label, val string, kind design.StateKind) {
 	})
 }
 
-var builtinRuleCheckKindKeys = map[string]string{
-	"nonempty_final_answer": "detail.rules.kind.nonempty_final_answer",
-	"literal_contains":      "detail.rules.kind.literal_contains",
-	"literal_forbidden":     "detail.rules.kind.literal_forbidden",
-	"regex_match":           "detail.rules.kind.regex_match",
-	"json_valid":            "detail.rules.kind.json_valid",
-	"exact_match":           "detail.rules.kind.exact_match",
-	"numeric_match":         "detail.rules.kind.numeric_match",
-	"choice_match":          "detail.rules.kind.choice_match",
-	"length_limit":          "detail.rules.kind.length_limit",
-	"line_count":            "detail.rules.kind.line_count",
-}
-
-func localizeRuleCheckLabel(rule, rawLabel string) string {
-	trimmedLabel := strings.TrimSpace(rawLabel)
-	trimmedRule := strings.TrimSpace(rule)
-	if key, ok := builtinRuleCheckKindKeys[strings.ToLower(trimmedRule)]; ok {
-		if trimmedLabel == "" || isASCIIOnly(trimmedLabel) {
-			return tr(key)
-		}
-	}
-	return cmp.Or(trimmedLabel, trimmedRule)
-}
-
-func isASCIIOnly(v string) bool {
-	for i := 0; i < len(v); i++ {
-		if v[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
-}
-
 func renderRuleChecksPanel(key string, checks []core.RuleCheck, showLegacyFallback bool) {
 	renderRuleChecksPanelBounded(key, checks, showLegacyFallback, 0)
 }
@@ -126,64 +93,81 @@ func renderRuleChecksPanelBounded(key string, checks []core.RuleCheck, showLegac
 		})
 		return
 	}
-	passed := 0
+	var passedChecks, failedChecks []core.RuleCheck
 	for _, chk := range checks {
 		if chk.Passed {
-			passed++
+			passedChecks = append(passedChecks, chk)
+		} else {
+			failedChecks = append(failedChecks, chk)
 		}
 	}
-	allPassed := passed == len(checks)
+	passed := len(passedChecks)
+	allPassed := len(failedChecks) == 0
 	sumKind := pick(allPassed, design.StateSuccess, design.StateDanger)
+	baseKey := cmp.Or(key, "rc")
 
-	rowsFn := func() {
-		for i, chk := range checks {
-			if i > 0 {
-				cardDivider()
-			}
-			rowKind := pick(chk.Passed, design.StateSuccess, design.StateDanger)
-			rowScale := design.StateScale(rowKind)
-			mark := pick(chk.Passed, "✓", "✗")
-			ruleLabel := localizeRuleCheckLabel(chk.Rule, chk.Label)
-			statusLabel := tr(pick(chk.Passed, "detail.rules.pass", "detail.rules.fail"))
+	renderRow := func(chk core.RuleCheck, rowKey string, padX float32) {
+		rowKind := pick(chk.Passed, design.StateSuccess, design.StateDanger)
+		rowScale := design.StateScale(rowKind)
+		mark := pick(chk.Passed, "✓", "✗")
+		ruleLabel := localizeRuleCheckLabel(chk.Rule, chk.Label)
+		statusLabel := tr(pick(chk.Passed, "detail.rules.pass", "detail.rules.fail"))
 
-			ui.Row().Key(fmt.Sprintf("%s-item-%d", cmp.Or(key, "rc"), i)).Style(
-				fillMin0, s.Align(s.Start), s.Gap(g.Tight), s.Padding(in.NestedY, in.NestedX),
-			).Children(func() {
-				ui.Box().Style(noShrink, s.MinHeight(badgeRowMinHeight()), centerXY).Children(func() {
-					centeredSlot(18, 18, func() {
-						txtOf(mark, ty.Caption, rowScale.Fg, s.FontWeight(700), s.SingleLine(true))
-					}).Style(
-						s.Radius(t.Radius.Full),
-						s.Background(pick(currentPreferences().HighContrast, c.Surface, rowScale.SubtleBg)),
-						border1(rowScale.Border),
-					)
-				})
-				ui.Column().Style(growMin0, s.Gap(g.Atomic)).Children(func() {
-					hWrapCenter(g.Tight, func() {
-						bodyTxt(ruleLabel, c.FgPrimary, s.FontWeight(600), s.Pretty(true), s.MinWidth(0))
-						smBadge(statusLabel, rowKind, badgeSoft)
-						emitIf(chk.Rule != "" && !strings.EqualFold(strings.TrimSpace(chk.Rule), ruleLabel), func() {
-							smBadge(chk.Rule, design.StateNeutral, badgeOutline)
-						})
-					}).Style(fillMin0, s.MinHeight(badgeRowMinHeight()))
-					expVal, actVal := strings.TrimSpace(chk.Expected), strings.TrimSpace(chk.Actual)
-					emitIf(expVal != "" || actVal != "", func() {
-						hWrapCenter(g.Tight, func() {
-							emitIf(expVal != "", func() {
-								renderRuleCheckDiffChip(tr("detail.rules.expected"), expVal, design.StateNeutral)
-							})
-							emitIf(actVal != "", func() {
-								renderRuleCheckDiffChip(tr("detail.rules.actual"), actVal, rowKind)
-							})
-						}).Style(fillMin0)
-					})
-					if msg := strings.TrimSpace(chk.Message); msg != "" {
-						msgFg := pick(chk.Passed, c.FgSecondary, rowScale.Fg)
-						prettyText(msg).Style(s.FontSize(ty.Caption), s.TextColor(msgFg)).Selectable()
-					}
-				})
+		ui.Row().Key(rowKey).Style(
+			fillMin0, s.Align(s.Start), s.Gap(g.Tight), s.Padding(in.NestedY, padX),
+		).Children(func() {
+			ui.Box().Style(noShrink, s.MinHeight(badgeRowMinHeight()), centerXY).Children(func() {
+				centeredSlot(18, 18, func() {
+					txtOf(mark, ty.Caption, rowScale.Fg, s.FontWeight(700), s.SingleLine(true))
+				}).Style(
+					s.Radius(t.Radius.Full),
+					s.Background(pick(currentPreferences().HighContrast, c.Surface, rowScale.SubtleBg)),
+					border1(rowScale.Border),
+				)
 			})
+			ui.Column().Style(growMin0, s.Gap(g.Atomic)).Children(func() {
+				hWrapCenter(g.Tight, func() {
+					bodyTxt(ruleLabel, c.FgPrimary, s.FontWeight(600), s.Pretty(true), s.MinWidth(0))
+					smBadge(statusLabel, rowKind, badgeSoft)
+					emitIf(chk.Rule != "" && !strings.EqualFold(strings.TrimSpace(chk.Rule), ruleLabel), func() {
+						smBadge(chk.Rule, design.StateNeutral, badgeOutline)
+					})
+				}).Style(fillMin0, s.MinHeight(badgeRowMinHeight()))
+				expVal, actVal := localizeRuleCheckValue(chk.Rule, chk.Expected), localizeRuleCheckValue(chk.Rule, chk.Actual)
+				emitIf(expVal != "" || actVal != "", func() {
+					hWrapCenter(g.Tight, func() {
+						emitIf(expVal != "", func() {
+							renderRuleCheckDiffChip(tr("detail.rules.expected"), expVal, design.StateNeutral)
+						})
+						emitIf(actVal != "", func() {
+							renderRuleCheckDiffChip(tr("detail.rules.actual"), actVal, rowKind)
+						})
+					}).Style(fillMin0)
+				})
+				if msg := localizeRuleCheckMessage(chk.Rule, chk.Message); msg != "" {
+					msgFg := pick(chk.Passed, c.FgSecondary, rowScale.Fg)
+					prettyText(msg).Style(s.FontSize(ty.Caption), s.TextColor(msgFg)).Selectable()
+				}
+			})
+		})
+	}
+
+	renderList := func(listKey, prefix string, items []core.RuleCheck, padX float32) {
+		rowsFn := func() {
+			for i, chk := range items {
+				if i > 0 {
+					cardDivider()
+				}
+				renderRow(chk, fmt.Sprintf("%s-item-%s-%d", baseKey, prefix, i), padX)
+			}
 		}
+		if maxListH > 0 && len(items) > 4 {
+			ui.ScrollView().Key(listKey).Style(wFill, s.MaxHeight(maxListH)).Children(func() {
+				ui.Column().Style(fillMin0, s.Gap(0)).Children(rowsFn)
+			})
+			return
+		}
+		rowsFn()
 	}
 
 	keyCol(cmp.Or(key, "rule-checks-panel"), g.Tight, func() {
@@ -191,14 +175,23 @@ func renderRuleChecksPanelBounded(key string, checks []core.RuleCheck, showLegac
 			txtOf(tr("detail.rules.title"), ty.Caption, c.FgSecondary, s.FontWeight(700), s.SingleLine(true))
 			smBadge(trf("detail.rules.summary", "passed", passed, "total", len(checks)), sumKind, badgeSoft)
 		})
+		emitIf(len(failedChecks) > 0, func() {
+			capTxt(ruleCheckFailureSummary(failedChecks), c.Danger.Fg, s.FontWeight(600), s.Pretty(true), s.MinWidth(0))
+		})
 		design.ApplyMaterial(ui.Column().Style(fillMin0, s.Gap(0), s.Overflow(s.Clip)), design.MaterialSunken).Children(func() {
-			if maxListH > 0 && len(checks) > 4 {
-				ui.ScrollView().Key(cmp.Or(key, "rc") + "-scroll").Style(wFill, s.MaxHeight(maxListH)).Children(func() {
-					ui.Column().Style(fillMin0, s.Gap(0)).Children(rowsFn)
-				})
+			if allPassed {
+				renderList(baseKey+"-scroll", "pass", passedChecks, in.NestedX)
 				return
 			}
-			rowsFn()
+			renderList(baseKey+"-fail-scroll", "fail", failedChecks, in.NestedX)
+			emitIf(len(passedChecks) > 0, func() {
+				cardDivider()
+				ui.Box().Style(fillMin0, s.Padding(in.ControlY, in.NestedX)).Children(func() {
+					design.FoldKeyedWith(baseKey+"-passed-fold", trf("detail.rules.passed_fold", "count", len(passedChecks)), true, false, func() {
+						renderList(baseKey+"-pass-scroll", "pass", passedChecks, 0)
+					})
+				})
+			})
 		})
 	})
 }

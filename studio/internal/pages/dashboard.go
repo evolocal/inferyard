@@ -154,6 +154,7 @@ func (s *viewState) feedback() {
 		errorRecoveryBannerInReveal(s.failure, func() {
 			emitIf(s.failure.Code == "workspace_artifact_unreadable", s.cleanWorkspaceArtifactsButton)
 			s.mlxRepairErrorBannerAction(s.failure)
+			s.missingLaunchErrorBannerAction(s.failure)
 			outlineIconButton(remixicon.X, tr("dashboard.feedback.close")).OnClick(s.withNotify(clearFailure))
 		})
 	})

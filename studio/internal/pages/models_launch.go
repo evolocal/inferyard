@@ -99,6 +99,13 @@ func (s *viewState) markModelsTabManual(tab int) {
 	if tab < modelsTabRecommended || tab > modelsTabDownloadable {
 		return
 	}
+	if tab != s.modelsTab {
+		s.modelCatalog.drawerOpen = false
+		s.standalone.drawerOpen = false
+		if s.downloadsUI != nil {
+			s.downloadsUI.modelDrawerOpen = false
+		}
+	}
 	nid := s.activeNodeID()
 	s.modelsTab = tab
 	setMap(&s.modelsTabManual, nid, true)

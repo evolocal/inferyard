@@ -205,8 +205,11 @@ func TestC2Models400pxGridQuantAndEnginesWideTwoCol(t *testing.T) {
 			tt.Close()
 			t2Assert(t, got == want, "modelCardGridColumns(6) at contentW=%.0f = %d, want %d", contentW, got, want)
 		}
-		check(842, 2)
+		check(842, 1)
+		check(880, 1)
 		check(932, 2)
+		check(1260, 2)
+		check(1380, 3)
 		check(1442, 3)
 	})
 
@@ -269,11 +272,11 @@ func TestC2Models400pxGridQuantAndEnginesWideTwoCol(t *testing.T) {
 			Live:     core.LiveLaunchability{Known: false, Status: core.LiveLaunchUnknown},
 		}
 		ttIncompat := renderThemed(func() {
-			renderCatalogCardFitBar(nonMemFit, nonMemAssess, nil)
+			renderCatalogCardFitBar(nonMemFit, nonMemAssess, false, nil)
 		}, 420, 100)
 		defer ttIncompat.Close()
 		requireTexts(t, ttIncompat, tr("models.catalog.fit.incompatible"))
-		requireNoTexts(t, ttIncompat, tr("common.memory_status.exceeds_hardware_budget"))
+		requireNoTexts(t, ttIncompat, tr("common.memory_status.exceeds_hardware_budget"), tr("models.catalog.live_status.download_exceeds_hardware_budget"))
 
 		overFit := mdlCatFit{
 			Level:        "incompatible",
@@ -286,10 +289,10 @@ func TestC2Models400pxGridQuantAndEnginesWideTwoCol(t *testing.T) {
 			Live:     core.LiveLaunchability{Known: true, Status: core.LiveLaunchExceedsHardwareBudget, EstimatedGB: 54},
 		}
 		ttOver := renderThemed(func() {
-			renderCatalogCardFitBar(overFit, overAssess, nil)
+			renderCatalogCardFitBar(overFit, overAssess, false, nil)
 		}, 420, 100)
 		defer ttOver.Close()
-		requireTexts(t, ttOver, tr("common.memory_status.exceeds_hardware_budget"))
+		requireTexts(t, ttOver, tr("models.catalog.live_status.download_exceeds_hardware_budget"))
 	})
 }
 

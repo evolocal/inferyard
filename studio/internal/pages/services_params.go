@@ -34,7 +34,7 @@ type (
 	serviceParamsDrawerState struct {
 		open, savingNamedPreset, lanAccess, flashAttn, omlxNoCache, formal                                           bool
 		mode, serviceID, model, engine, lastLookupKey, tier, presetChoice, namedPresetDraft                          string
-		portText, contextPreset, customContext, gpuOffloadMode, gpuLayersText, threadsText, extraArgsText, saveError, contextStepDownNotice string
+		portText, contextPreset, customContext, gpuOffloadMode, gpuLayersText, threadsText, extraArgsText, saveError, contextStepDownNotice, engineNotice string
 		kvCacheType, parallelSlots, vllmMemUtil, vllmTP, vllmKVDtype, vllmMaxSeqs, mlxMaxTokens                      string
 		omlxMaxConc, omlxMemGuard, omlxHotCache, omlxSSDCache                                                        string
 		splashKVFormat, splashStateFormat, splashWeights, splashActivations, splashVerifyRows                        string
@@ -305,6 +305,7 @@ func (s *viewState) serviceParamsDrawer() {
 				ma, hm = s.findModelAsset(st.model)
 				hm = hm && ma.Available
 				compactNoticeReveal("service-params-model-missing", st.mode != serviceParamsModeNew && st.model != "" && !hm, g.Atomic, svcSW, tr("services.params.model_missing"))
+				s.renderServiceParamsEngineNotice(g.Atomic)
 				callIf(st.engine != "" && st.model != "" && st.engine+"\x00"+st.model != st.lastLookupKey, func() { s.applyPresetForSelection(st.model, st.engine) })
 				req, valErr = s.parseServiceParamsRequest(ma, hm)
 				svcRev("service-params-preset-bar", hm && st.engine != "", func() {

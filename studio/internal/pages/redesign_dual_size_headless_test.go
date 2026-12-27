@@ -279,7 +279,7 @@ func TestRedesignDualSizeVisualAndGeometryHeadless(t *testing.T) {
 			},
 		}
 		tt := rdRenderShell(t, s, 1740, 950, false)
-		requireTexts(t, tt, tr("detail.action.skip_case"), trf("detail.timing.avg_case", "duration", "10.0s"), tr("detail.rules.title"), "输出格式校验", "数值与单位校验", "135箱", "130", tr("detail.case_drawer.response_title"), tr("detail.case_drawer.expected_title"))
+		requireTexts(t, tt, tr("detail.action.skip_case"), trf("detail.timing.avg_case", "duration", "10.0s"), tr("detail.rules.title"), "数值与单位校验", "135箱", "130", trf("detail.rules.passed_fold", "count", 1), tr("detail.case_drawer.response_title"), tr("detail.case_drawer.expected_title"))
 		if !hasTextContaining(tt, "预计剩余 ~") {
 			t.Fatalf("07 expected live ETA badge in run detail")
 		}
@@ -367,7 +367,7 @@ func TestRedesignDualSizeVisualAndGeometryHeadless(t *testing.T) {
 		rdCapture(t, tt, "10-overview-compact-1140.png", 1140, 820)
 	})
 
-	t.Run("11_models_compact_1140_2col", func(t *testing.T) {
+	t.Run("11_models_compact_1140_1col", func(t *testing.T) {
 		s, models := rdSeedModelsState()
 		tt := rdRenderShell(t, s, 1140, 820, false)
 		sw := s.shell.EffectiveSidebarWidth()
@@ -380,13 +380,12 @@ func TestRedesignDualSizeVisualAndGeometryHeadless(t *testing.T) {
 			if rects[i].W < 380 {
 				t.Fatalf("11 compact model card %q too narrow: %+v", m.Name, rects[i])
 			}
+			if i > 0 && rects[i].Y <= rects[i-1].Y+rects[i-1].H {
+				t.Fatalf("11 expected single-column stack at 1140px: prev=%+v cur=%+v", rects[i-1], rects[i])
+			}
 		}
-		if math.Abs(float64(rects[1].Y-rects[0].Y)) > 2 || rects[0].X+rects[0].W > rects[1].X+1 ||
-			rects[2].Y <= rects[0].Y+rects[0].H || math.Abs(float64(rects[3].Y-rects[2].Y)) > 2 || rects[2].X+rects[2].W > rects[3].X+1 {
-			t.Fatalf("11 expected EXACTLY 2 columns per row: c0=%+v c1=%+v c2=%+v c3=%+v", rects[0], rects[1], rects[2], rects[3])
-		}
-		t.Logf("11-models-compact-1140-2col: sidebarW=%.0f c0=%+v c1=%+v c2=%+v c3=%+v", sw, rects[0], rects[1], rects[2], rects[3])
-		rdCapture(t, tt, "11-models-compact-1140-2col.png", 1140, 820)
+		t.Logf("11-models-compact-1140-1col: sidebarW=%.0f c0=%+v c1=%+v c2=%+v c3=%+v", sw, rects[0], rects[1], rects[2], rects[3])
+		rdCapture(t, tt, "11-models-compact-1140-1col.png", 1140, 820)
 	})
 
 	t.Run("12_services_merged_dock_compact_1140", func(t *testing.T) {

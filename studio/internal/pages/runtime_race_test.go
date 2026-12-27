@@ -377,9 +377,9 @@ func TestProcessInterferenceExtractDisplayAndClose(t *testing.T) {
 			return platforms.ProcessCloseResult{Status: "closed", ClosedPIDs: []int{101}}, nil
 		}
 		settleFrames(tt)
-		closeOllama := trf("device.interference.close.action", "name", "Ollama")
+		closeOllama := trf("device.interference.close.stop_action", "name", "Ollama · PID 101")
 		requireFind(t, tt, closeOllama)
-		if _, found := tt.Find(trf("device.interference.close.action", "name", "corespotlightd")); found {
+		if _, found := tt.Find(trf("device.interference.close.stop_action", "name", "corespotlightd · PID 202")); found {
 			t.Fatal("unexpected close button for non-closable daemon")
 		}
 		overlayClickSettle(t, tt, closeOllama)

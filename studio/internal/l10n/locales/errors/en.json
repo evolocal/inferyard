@@ -51,6 +51,7 @@
   "err.models_response_too_large": "Model list response exceeded 1 MiB.",
   "err.models_timeout": "Model list request timed out.",
   "err.models_unreachable": "Model list connection, transport, or HTTP protocol failed.",
+  "err.launch_target_missing": "Launch failed: model \"{model}\" or engine \"{engine}\" from {source} is missing or unavailable. Choose an available engine or model and try again.",
   "err.network_timeout": "Network request or read timed out. Check your connection and retry.",
   "err.no_local_model": "No local models available yet. Go to Models to get a model, or add an existing models directory.",
   "err.not_found": "Required file, record, or remote resource was not found. Check paths, workspace status, or download URL and retry.",

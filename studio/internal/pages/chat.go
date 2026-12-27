@@ -131,6 +131,16 @@ func (v *viewState) chatServiceTargetID(st core.EngineState) string {
 func chatFmtNum[T ~int64 | ~float64](p *T, k, fk, f string, div float64) string {
 	return swpMap(p, func(v *T) string { return trf(k, fk, swpFmt(f, float64(*v)/div)) })
 }
+func chatMetricParts(m core.ChatTurnMetrics, hasThinking bool) []string {
+	parts := []string(nil)
+	if hasThinking || m.ThinkingMs > 0 {
+		parts = appendNonEmpty(parts, chatFmtNum(m.TTFTMs, "chat.metric.first_token", "sec", "%.2f", 1000))
+		parts = appendNonEmpty(parts, chatFmtNum(m.FirstAnswerMs, "chat.metric.first_answer", "sec", "%.2f", 1000))
+	} else {
+		parts = appendNonEmpty(parts, chatFmtNum(m.TTFTMs, "chat.metric.ttft", "sec", "%.2f", 1000))
+	}
+	return appendNonEmpty(parts, cmp.Or(chatFmtNum(m.DecodeTokPerSec, "chat.metric.decode", "rate", "%.1f", 1), chatFmtNum(m.OutputThroughputTokPerSec, "chat.metric.throughput", "rate", "%.1f", 1)), pick(m.CompletionTokens > 0, trf("chat.metric.tokens", "count", m.CompletionTokens), ""))
+}
 func (v *viewState) chatTargets() []chatTarget {
 	localName, seen, out := l10n.TR("chat.machine.local"), map[string]bool{}, []chatTarget(nil)
 	push := func(t chatTarget) {
@@ -516,7 +526,7 @@ func (v *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 		})
 		if msg.Status != core.ChatStatusError {
 			m := msg.Metrics
-			parts := appendNonEmpty(nil, chatFmtNum(m.TTFTMs, "chat.metric.ttft", "sec", "%.2f", 1000), cmp.Or(chatFmtNum(m.DecodeTokPerSec, "chat.metric.decode", "rate", "%.1f", 1), chatFmtNum(m.OutputThroughputTokPerSec, "chat.metric.throughput", "rate", "%.1f", 1)), pick(m.CompletionTokens > 0, trf("chat.metric.tokens", "count", m.CompletionTokens), ""))
+			parts := chatMetricParts(m, msg.Thinking != "" || m.ThinkingMs > 0)
 			fSt := s.Of(s.Align(s.Center), s.Gap(rel.Atomic), styleIf(design.MotionAnimated(), s.Enter(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.MotionDuration(design.MotionPage.Tokens().Fade), Ease: design.MotionEaseOut}, Opacity: true})))
 			cpL, rgL, rgIc, onRg, rad := tr("chat.action.copy"), tr("chat.action.regenerate"), remixicon.RotateCw, v.withNotify(v.chatRegenLast), t.Radius.SM
 			f1, f2 := swpFn(msg.Content != "", func() { v.chatCopyBtn("msg-"+msg.ID, cpL, msg.Content) }), swpFn(isLast, func() {

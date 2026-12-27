@@ -54,26 +54,28 @@ func formatShellCommandMultiline(args []string, win, placeholders bool) string {
 }
 
 type studioCodeBlockOptions struct {
-	Key        string
-	Title      string
-	Lang       string
-	LangLabel  string
-	Code       string
-	CopyText   string
-	CopyLabel  string
-	OnCopy     func(string)
-	OnCanvas   bool
-	MinHeight  float32
-	MaxHeight  float32
-	Compact    bool
-	HideHeader bool
-	Wrap       bool
-	ResetToken uint64
+	Key             string
+	Title           string
+	Lang            string
+	LangLabel       string
+	Code            string
+	CopyText        string
+	CopyLabel       string
+	OnCopy          func(string)
+	OnCanvas        bool
+	MinHeight       float32
+	MaxHeight       float32
+	Compact         bool
+	HideHeader      bool
+	Wrap            bool
+	AllowWrapToggle bool
+	ResetToken      uint64
 }
 
 type (
 	studioCodeScrollKey  struct{ key string }
 	studioCodeResetKey   struct{ key string }
+	studioCodeWrapKey    struct{ key string }
 	studioUsageActiveKey struct{}
 	studioUsageActiveVal struct {
 		key     string
@@ -213,6 +215,10 @@ func renderStudioCodeBlock(opts studioCodeBlockOptions) ui.Element {
 	in, rel, clr, ty := t.Space.Inset, t.Space.Rel, t.Color, t.Type
 	headBg, bodyBg, bdrCol := studioCodeSurfaceColors(opts.OnCanvas)
 	copyPayload := cmp.Or(opts.CopyText, opts.Code)
+	wrap := opts.Wrap
+	if opts.AllowWrapToggle {
+		wrap = *pageStateOr(studioCodeWrapKey{opts.Key}, func() bool { return opts.Wrap })
+	}
 	codeText := strings.ReplaceAll(opts.Code, "\t", "    ")
 	resolvedLang := detectCodeLanguage(codeText, opts.Lang)
 	spans := highlightStudioCode(codeText, resolvedLang, dark, clr.FgPrimary)
@@ -226,7 +232,7 @@ func renderStudioCodeBlock(opts studioCodeBlockOptions) ui.Element {
 			s.LineHeight(1.58),
 			s.FontFeatures("tnum"),
 			s.TextColor(clr.FgPrimary),
-			styleIf(!opts.Wrap, s.NoWrap(true)),
+			styleIf(!wrap, s.NoWrap(true)),
 		).Selectable()
 	}
 
@@ -240,14 +246,14 @@ func renderStudioCodeBlock(opts studioCodeBlockOptions) ui.Element {
 					st.ScrollTo(0, 0, ui.Animation{})
 				}
 			}
-			host := ui.Column().Key("code-scroll-host-" + opts.Key).Style(fillMin0, styleIf(opts.MinHeight > 0, s.MinHeight(opts.MinHeight)), s.MaxHeight(opts.MaxHeight))
+			host := ui.Column().Key("code-scroll-host-"+opts.Key).Style(fillMin0, styleIf(opts.MinHeight > 0, s.MinHeight(opts.MinHeight)), s.MaxHeight(opts.MaxHeight))
 			host.Children(func() {
 				sc := ui.ScrollView().Key("code-scroll-"+opts.Key).Style(
-					fillMin0, styleIf(!opts.Wrap, s.Overflow(s.ScrollBoth)),
+					fillMin0, styleIf(!wrap, s.Overflow(s.ScrollBoth)),
 					styleIf(opts.MinHeight > 0, s.MinHeight(opts.MinHeight)),
 					s.MaxHeight(opts.MaxHeight),
 				).TrackScroll(st).Scrollbars(false)
-				if !opts.Wrap {
+				if !wrap {
 					ui.Effect(func() {
 						x, maxX, hostW := st.X(), st.MaxX(), host.Size().Get().Width
 						if g, ok := horizontalFadeMask(x > 1, maxX > 1 && x < maxX-1, pick(hostW > 0, min(0.14, max(0.04, 24/max(1, hostW))), float32(0.08))); ok {
@@ -258,24 +264,24 @@ func renderStudioCodeBlock(opts studioCodeBlockOptions) ui.Element {
 					})
 				}
 				sc.Children(func() {
-					ui.Box().Style(pick(opts.Wrap, fillMin0, noShrink), s.Padding(func() s.Edges {
-						bPad := pick(!opts.Wrap && st.MaxX() > 0.5, padY+scrollbarGutter, padY)
+					ui.Box().Style(pick(wrap, fillMin0, noShrink), s.Padding(func() s.Edges {
+						bPad := pick(!wrap && st.MaxX() > 0.5, padY+scrollbarGutter, padY)
 						rPad := pick(st.MaxY() > 0.5, padX+scrollbarGutter, padX)
 						return s.Pad(padY, rPad, bPad, padX)
 					})).Children(renderSpans)
 				})
 				design.RenderOverlayScrollbars(host, sc, design.OverlayScrollbarOptions{
-					Key: "cb-" + opts.Key, Scroll: st, Vertical: true, Horizontal: !opts.Wrap, SurfaceColor: bodyBg,
+					Key: "cb-" + opts.Key, Scroll: st, Vertical: true, Horizontal: !wrap, HorizontalAlwaysVisible: !wrap, SurfaceColor: bodyBg,
 				})
 			})
 			return
 		}
-		if opts.Wrap {
+		if wrap {
 			boxOf(renderSpans, fillMin0, s.Padding(padY, padX))
 			return
 		}
 		studioHorizontalOverlayScroll("cb-"+opts.Key, horizontalOverlayOptions{
-			SurfaceColor: bodyBg, StickyHorizontal: true, ReserveBottomPad: true,
+			SurfaceColor: bodyBg, StickyHorizontal: true, ReserveBottomPad: true, AlwaysVisible: true,
 		}, func() {
 			boxOf(renderSpans, noShrink, s.Padding(padY, padX))
 		})
@@ -313,6 +319,15 @@ func renderStudioCodeBlock(opts studioCodeBlockOptions) ui.Element {
 					}, noShrink, s.MinHeight(18), centerXY, s.Padding(t.Space.Scale.Zero, in.MicroX), s.Radius(t.Radius.XS), s.Background(pick(dark, clr.SurfaceHover, pick(opts.OnCanvas, clr.Canvas, clr.Sunken))), border1(clr.BorderSubtle))
 				})
 				ui.Spacer()
+				emitIf(opts.AllowWrapToggle, func() {
+					wrapLbl := pick(wrap, tr("common.codeblock.wrap_mode"), tr("common.codeblock.single_line_mode"))
+					aria := pick(wrap, tr("common.codeblock.switch_to_single_line"), tr("common.codeblock.switch_to_wrap"))
+					inlineButton(design.ButtonGhost, wrapLbl).Key("code-wrap-" + opts.Key).Label(aria).OnClick(func() {
+						st := pageStateOr(studioCodeWrapKey{opts.Key}, func() bool { return opts.Wrap })
+						*st = !*st
+						notifyActiveView()
+					})
+				})
 				emitIf(showCopy, func() {
 					renderStudioCodeCopyButton(opts.Key, opts.CopyLabel, "", copyPayload, opts.OnCopy)
 				})

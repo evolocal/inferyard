@@ -51,6 +51,7 @@
   "err.models_response_too_large": "模型列表响应超过 1 MiB。",
   "err.models_timeout": "模型列表请求超时。",
   "err.models_unreachable": "模型列表连接、传输或 HTTP 协议失败。",
+  "err.launch_target_missing": "启动失败：{source}中的模型「{model}」与引擎「{engine}」已缺失或不可用。请重新选择引擎或模型后再启动。",
   "err.network_timeout": "网络请求或读取超时，请检查网络连接后重试。",
   "err.no_local_model": "还没有可用的本地模型，请前往模型页获取模型，或添加已有模型目录。",
   "err.not_found": "所需文件、记录或远端资源不存在，请检查路径、工作区状态或下载地址后重试。",

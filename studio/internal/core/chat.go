@@ -28,6 +28,7 @@ type (
 	ChatMessageStatus string
 	ChatTurnMetrics   struct {
 		TTFTMs                    *int64   `json:"ttft_ms,omitempty"`
+		FirstAnswerMs             *int64   `json:"first_answer_ms,omitempty"`
 		DecodeTokPerSec           *float64 `json:"decode_tok_per_sec,omitempty"`
 		OutputThroughputTokPerSec *float64 `json:"output_throughput_tok_per_sec,omitempty"`
 		PromptTokens              int      `json:"prompt_tokens,omitempty"`
@@ -272,14 +273,12 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 		return ChatTurnMetrics{}, errors.New(errMsg)
 	}
 	metrics, splitter, thinkStartedAt := ChatTurnMetrics{}, thinkTagSplitter{}, time.Time{}
-	firstTokenRecorded, sawFinish, sawOutput, isJSON := false, false, false, strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "application/json")
+	sawFinish, sawOutput, isJSON := false, false, strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "application/json")
 	emit := func(thinkChunk, contentChunk string) {
 		if thinkChunk == "" && contentChunk == "" {
 			return
 		}
-		if !isJSON && !firstTokenRecorded {
-			firstTokenRecorded, metrics.TTFTMs = true, ptr(max(int64(1), time.Since(startedAt).Milliseconds()))
-		}
+		recordChatFirstOutput(&metrics, startedAt, isJSON, thinkChunk, contentChunk)
 		status := ChatStatusStreaming
 		if !isJSON && thinkChunk != "" {
 			thinkStartedAt = pick(thinkStartedAt.IsZero(), time.Now(), thinkStartedAt)

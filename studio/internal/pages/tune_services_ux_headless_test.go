@@ -93,18 +93,28 @@ func TestManagedServicesUsageParityAndScrollResetHeadless(t *testing.T) {
 
 	overlayClickSettle(t, tt, tr("common.usage_examples")+" · "+mA)
 	t3Assert(t, s.serviceUsage.open && s.serviceUsage.baseURL == "http://127.0.0.1:8080/v1" && s.serviceUsage.model == mA, "expected service A usage drawer")
+	requireTexts(t, tt, tr("common.codeblock.wrap_mode"))
+	t3Assert(t, scA.MaxX() <= 0.5, "usage snippet should wrap by default without horizontal overflow, maxX=%.1f", scA.MaxX())
 
+	overlayClickSettle(t, tt, tr("services.usage.copy_code"))
+	t3Assert(t, tt.Clipboard() == buildUsageSnippet("curl", "http://127.0.0.1:8080/v1", mA), "copy must keep original un-wrapped snippet, got %q", tt.Clipboard())
+
+	overlayClickSettle(t, tt, tr("common.codeblock.switch_to_single_line"))
+	requireTexts(t, tt, tr("common.codeblock.single_line_mode"))
+	t3Assert(t, scA.MaxX() > 0.5, "single-line mode should expose horizontal overflow, maxX=%.1f", scA.MaxX())
 	scA.ScrollTo(140, 24, ui.Animation{})
 	settleFrames(tt)
 	t3Assert(t, scA.X() > 0, "expected scrolled X on service A curl, got %.1f", scA.X())
 
 	overlayClickSettle(t, tt, tr("services.usage.tab.python"))
 	t3Assert(t, s.serviceUsage.tab == "python" && scAPy.X() == 0 && scAPy.Y() == 0, "python tab must start at (0,0), got (%.1f,%.1f)", scAPy.X(), scAPy.Y())
+	requireTexts(t, tt, tr("common.codeblock.wrap_mode"))
 
 	scAPy.ScrollTo(90, 12, ui.Animation{})
 	settleFrames(tt)
 	overlayClickSettle(t, tt, tr("services.usage.tab.curl"))
 	t3Assert(t, s.serviceUsage.tab == "curl" && scA.X() == 0 && scA.Y() == 0, "switching back to curl must reset scroll to (0,0), got (%.1f,%.1f)", scA.X(), scA.Y())
+	requireTexts(t, tt, tr("common.codeblock.single_line_mode"))
 
 	scA.ScrollTo(110, 16, ui.Animation{})
 	settleFrames(tt)
@@ -113,11 +123,13 @@ func TestManagedServicesUsageParityAndScrollResetHeadless(t *testing.T) {
 
 	overlayClickSettle(t, tt, tr("common.usage_examples")+" · "+mB)
 	t3Assert(t, s.serviceUsage.open && s.serviceUsage.baseURL == "http://127.0.0.1:8081/v1" && scB.X() == 0 && scB.Y() == 0, "service B must start at (0,0), got (%.1f,%.1f)", scB.X(), scB.Y())
+	requireTexts(t, tt, tr("common.codeblock.wrap_mode"))
 
 	s.serviceUsage.open = false
 	t3Notify(s, tt)
 	overlayClickSettle(t, tt, tr("common.usage_examples")+" · "+mA)
 	t3Assert(t, s.serviceUsage.open && scA.X() == 0 && scA.Y() == 0, "reopening service A must reset scroll to (0,0), got (%.1f,%.1f)", scA.X(), scA.Y())
+	requireTexts(t, tt, tr("common.codeblock.single_line_mode"))
 }
 
 func TestRemoteEvalPreflightCostBarTuneSkipTickAndRoutingHeadless(t *testing.T) {
