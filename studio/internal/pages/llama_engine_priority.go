@@ -26,7 +26,7 @@ func svcEngineOptionRank(s *viewState, o selectOpt) int {
 	}
 	fam := trim(s.serviceParamsEngineFamily(o.Value))
 	r := cmp.Or(engineFamilyPriority[fam], 7) * 2
-	if fam == "llama-cpp" {
+	if r == 2 {
 		eng, ok := s.findEngineAsset(o.Value)
 		if (ok && core.IsPrismLlamaEngine(eng.Name, eng.Version, eng.Distribution)) || (!ok && core.IsPrismLlamaEngine(o.Value, "", "")) {
 			r++

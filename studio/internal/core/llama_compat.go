@@ -36,7 +36,7 @@ func SupportsQwen4LlamaVersion(candidates ...string) bool {
 }
 
 func SupportsQwen4LlamaEngine(eng EngineAsset) bool {
-	return (eng.Family == "" || eng.Family == "llama-cpp") && SupportsQwen4LlamaVersion(eng.Version, eng.Name, eng.Path)
+	return isLlamaFamily(eng.Family) && SupportsQwen4LlamaVersion(eng.Version, eng.Name, eng.Path)
 }
 
 func IsInkling2LlamaGGUF(m ModelAsset) bool {
@@ -81,5 +81,5 @@ func SupportsInkling2LlamaVersion(candidates ...string) bool {
 }
 
 func SupportsInkling2LlamaEngine(eng EngineAsset) bool {
-	return (eng.Family == "" || eng.Family == "llama-cpp") && !IsPrismLlamaEngine(eng.Name, eng.Version, eng.Distribution) && SupportsInkling2LlamaVersion(eng.Version, eng.Name, eng.Path)
+	return isLlamaFamily(eng.Family) && !IsPrismLlamaEngine(eng.Name, eng.Version, eng.Distribution) && SupportsInkling2LlamaVersion(eng.Version, eng.Name, eng.Path)
 }
