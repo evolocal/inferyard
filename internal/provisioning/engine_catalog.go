@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,7 +22,7 @@ import (
 )
 
 const (
-	DefaultManagedVenvPython, qwen4MinLlamaBuild, inkling2MinLlamaBuild = "3.12", 12969, 12774
+	DefaultManagedVenvPython                                          = "3.12"
 	DefaultEngineMirrorBase, EngineMirrorBaseEnvVar                   = "https://updates.evolocal.ai", "INFERYARD_ENGINE_MIRROR_BASE"
 	EngineMirrorSchemaVersion, EngineMirrorTier2, engineMirrorBlobPfx = 1, "tier2", "engines/blobs"
 )
@@ -312,12 +311,11 @@ func ResolveAutoInstallEngine(req AutoEngineResolveRequest) AutoEngineResolution
 		family = pick(pref == "strata", pref, "polystrata")
 	}
 	hay := strings.ToLower(strings.Join([]string{req.CatalogID, req.Name, req.Source}, " "))
-	archLower := normLower(req.Architecture)
+	reqPrism := format == "gguf" && (strings.Contains(hay, "ptq1_0") || strings.Contains(hay, "pq2_0") || strings.Contains(hay, "ptq1-0") || strings.Contains(hay, "pq2-0"))
 	res := AutoEngineResolution{
-		Family: family, Format: format,
-		RequiresQwen4:    format == "gguf" && (strings.HasPrefix(archLower, "qwen4") || strings.Contains(hay, "qwen4") || strings.Contains(hay, "qwen-4")),
-		RequiresInkling2: format == "gguf" && (strings.HasPrefix(archLower, "inkling2") || strings.HasPrefix(archLower, "inkling-2") || strings.HasPrefix(archLower, "muse-glimmer") || strings.HasPrefix(archLower, "museglimmer") || strings.Contains(hay, "muse-glimmer") || strings.Contains(hay, "inkling-2") || strings.Contains(hay, "inkling2")),
-		RequiresPrism:    format == "gguf" && (strings.Contains(hay, "ptq1_0") || strings.Contains(hay, "pq2_0") || strings.Contains(hay, "ptq1-0") || strings.Contains(hay, "pq2-0")),
+		Family: family, Format: format, RequiresPrism: reqPrism,
+		RequiresQwen4:    format == "gguf" && (strings.HasPrefix(normLower(req.Architecture), "qwen4") || strings.Contains(hay, "qwen4") || strings.Contains(hay, "qwen-4")),
+		RequiresInkling2: requiresInkling2LlamaGGUF(format, req.Architecture, hay, reqPrism),
 		RequiresMLXVLM:   format == "directory" && family == "mlx-lm" && (engines.ModelNeedsMLXVLMByMeta(req.CatalogID, req.Name, req.Architecture) || engines.ModelNeedsMLXVLMByMeta("", req.Source, "") || strings.Contains(strings.ToLower(req.Note), "mlx-vlm")),
 	}
 	res.MinMLXVLMVersion = pick(res.RequiresMLXVLM, engines.MinMLXVLMVersion, "")
@@ -362,11 +360,8 @@ func resolveAutoBuildForFamily(platform string, req AutoEngineResolveRequest, re
 			if b, ok := upRel.FindBuild(platform, wantBackend); ok && b.AutoInstall {
 				return buildDirect(upRel, b)
 			}
-			if res.RequiresQwen4 {
-				return manual(upRel, "upstream llama.cpp "+upRel.Version+" (required for Qwen4 GGUF) has no direct auto-install build on "+platform)
-			}
-			if res.RequiresInkling2 {
-				return manual(upRel, "upstream llama.cpp "+upRel.Version+" (required for inkling2 / Muse-Glimmer GGUF) has no direct auto-install build on "+platform)
+			if res.RequiresQwen4 || res.RequiresInkling2 {
+				return manual(upRel, "upstream llama.cpp "+upRel.Version+" (required for "+pick(res.RequiresQwen4, "Qwen4", "inkling2 / Muse-Glimmer")+" GGUF) has no direct auto-install build on "+platform)
 			}
 		}
 		prismTrack := pick(platform == "windows/amd64", "llama-cpp-prism-win", "llama-cpp-prism")
@@ -448,53 +443,6 @@ func resolveAutoBuildForFamily(platform string, req AutoEngineResolveRequest, re
 	default:
 		return AutoEngineBuildSpec{Family: res.Family, Platform: platform, InstallMode: AutoEngineInstallManual, ManualOnly: true, ManualReason: "no auto-installable engine build for family " + res.Family}
 	}
-}
-
-func LlamaVersionSupportsQwen4(candidates ...string) bool {
-	for _, raw := range candidates {
-		s := strings.TrimSpace(raw)
-		if m := llamaBuildNumRE.FindStringSubmatch(s); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				return n >= qwen4MinLlamaBuild
-			}
-		}
-		if s != "" && !strings.Contains(strings.ToLower(s), "prism") {
-			if m := llamaVerSemverRE.FindStringSubmatch(s); len(m) >= 3 {
-				maj, e1 := strconv.Atoi(m[1])
-				minV, e2 := strconv.Atoi(m[2])
-				if e1 == nil && e2 == nil {
-					return maj > 1 || (maj == 1 && minV >= 2)
-				}
-			}
-		}
-	}
-	return false
-}
-
-func LlamaVersionSupportsInkling2(candidates ...string) bool {
-	for _, raw := range candidates {
-		if strings.Contains(strings.ToLower(raw), "prism") {
-			return false
-		}
-	}
-	for _, raw := range candidates {
-		s := strings.TrimSpace(raw)
-		if m := llamaBuildNumRE.FindStringSubmatch(s); len(m) == 2 {
-			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
-				return n >= inkling2MinLlamaBuild
-			}
-		}
-		if s != "" {
-			if m := llamaVerSemverRE.FindStringSubmatch(s); len(m) >= 3 {
-				maj, e1 := strconv.Atoi(m[1])
-				minV, e2 := strconv.Atoi(m[2])
-				if e1 == nil && e2 == nil {
-					return maj > 1 || (maj == 1 && minV >= 1)
-				}
-			}
-		}
-	}
-	return false
 }
 
 func knownArchiveBytes(rawURL string) *int64 {

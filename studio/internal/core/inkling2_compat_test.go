@@ -89,7 +89,6 @@ func TestInkling2LlamaCompatibility(t *testing.T) {
 		t.Fatal("expected upstream b13722 to support inkling2 pre-tokenizer GGUF")
 	}
 
-	// Prism-only quantization keeps routing to PrismML first.
 	ft := int64(141)
 	prismQuant := ModelAsset{Name: "Muse-Glimmer-PTQ1_0.gguf", Format: "gguf", FileType: &ft, Available: true}
 	if !CompatibleStandaloneEngine(prismQuant, prismB12397) || CompatibleStandaloneEngine(prismQuant, upstreamB13722) {
@@ -136,11 +135,11 @@ func TestSummarizeLogTailLinesPreservesRootCause(t *testing.T) {
 		"0.03.790.522 I srv  llama_server: initializing ...",
 		"0.03.790.529 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)",
 		"0.03.790.847 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)",
-		"0.03.792.390 I srv    load_model: loading model '/Users/xd/.inferyard/models/model-muse-glimmer-1.5-30b-ud-q4kxl/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'",
+		"0.03.792.390 I srv    load_model: loading model '/var/lib/inferyard/models/model-muse-glimmer-1.5-30b-ud-q4kxl/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'",
 		"0.03.880.343 E llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: 'inkling2'",
 		"0.03.880.347 E llama_model_load_from_file_impl: failed to load model",
-		"0.03.880.349 E cmn  common_init_: failed to load model '/Users/xd/.inferyard/models/model-muse-glimmer-1.5-30b-ud-q4kxl/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'",
-		"0.03.880.350 E srv    load_model: failed to load model, '/Users/xd/.inferyard/models/model-muse-glimmer-1.5-30b-ud-q4kxl/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'",
+		"0.03.880.349 E cmn  common_init_: failed to load model '/var/lib/inferyard/models/model-muse-glimmer-1.5-30b-ud-q4kxl/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'",
+		"0.03.880.350 E srv    load_model: failed to load model, '/var/lib/inferyard/models/model-muse-glimmer-1.5-30b-ud-q4kxl/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf'",
 		"0.03.880.351 I srv    operator(): operator(): cleaning up before exit...",
 		"0.03.880.574 E srv  server_run_i: exiting due to model loading error",
 	}, "\n")
@@ -159,7 +158,6 @@ func TestSummarizeLogTailLinesPreservesRootCause(t *testing.T) {
 		}
 	}
 
-	// Oversized trailing line is individually capped so earlier error lines still fit.
 	huge := strings.Repeat("x", maxErrorDetailBytes*3)
 	over := "first real error: bad vocab\n" + huge
 	lines := summarizeLogTailLines(over, 8)
@@ -196,7 +194,6 @@ func TestBundledCatalogGGUFVerifiedLlamaMatrix(t *testing.T) {
 		Backend:      "metal",
 		IsDefault:    true,
 	}
-	// Put PrismML first to simulate a more recently installed PrismML fork.
 	bothEngines := []EngineAsset{prism, upstream}
 	capAt := "2026-12-27T01:25:00Z"
 	snap := testMac64Snapshot(64)

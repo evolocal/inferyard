@@ -466,18 +466,6 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 	return result
 }
 
-func defaultRegistryEngineName(engines []EngineAsset) string {
-	if len(engines) == 0 {
-		return ""
-	}
-	if idx := slices.IndexFunc(engines, func(eng EngineAsset) bool {
-		return eng.IsDefault && !IsPrismLlamaEngine(eng.Name, eng.Version, eng.Distribution)
-	}); idx >= 0 {
-		return engines[idx].Name
-	}
-	return engines[max(0, slices.IndexFunc(engines, func(eng EngineAsset) bool { return eng.IsDefault }))].Name
-}
-
 func isLlamaServerBinary(bin string) bool {
 	return strings.EqualFold(strings.TrimSuffix(strings.ToLower(bin), ".exe"), "llama-server")
 }

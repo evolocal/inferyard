@@ -565,7 +565,6 @@ func TestAutoEngineCatalogAndTier2Mirror(t *testing.T) {
 		{AutoEngineResolveRequest{Format: "gguf", GOOS: "darwin", GOARCH: "arm64"}, "llama-cpp", AutoEngineInstallDirect, "engine-upstream-b12973-macos-arm64"},
 		{AutoEngineResolveRequest{Format: "gguf", Name: "foo-PTQ1_0.gguf", GOOS: "linux", GOARCH: "amd64", HasCUDA: true}, "llama-cpp", AutoEngineInstallDirect, "engine-linux-cuda-x64"},
 		{AutoEngineResolveRequest{Format: "gguf", Architecture: "qwen4_moe", GOOS: "windows", GOARCH: "amd64"}, "llama-cpp", AutoEngineInstallManual, ""},
-		{AutoEngineResolveRequest{Format: "gguf", Architecture: "MuseGlimmer", Name: "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf", GOOS: "windows", GOARCH: "amd64"}, "llama-cpp", AutoEngineInstallManual, ""},
 		{AutoEngineResolveRequest{Format: "directory", GOOS: "darwin", GOARCH: "arm64", Architecture: "qwen3_vl"}, "mlx-lm", AutoEngineInstallManagedVenv, "engine-mlx-lm-macos-arm64"},
 		{AutoEngineResolveRequest{Format: "directory", PreferredEngine: "omlx", GOOS: "darwin", GOARCH: "arm64"}, "omlx", AutoEngineInstallManagedVenv, "engine-omlx-macos-arm64"},
 		{AutoEngineResolveRequest{Format: "directory", PreferredEngine: "vllm", GOOS: "linux", GOARCH: "amd64", HasCUDA: true}, "vllm", AutoEngineInstallManagedVenv, "engine-vllm-linux-x64"},
@@ -580,11 +579,6 @@ func TestAutoEngineCatalogAndTier2Mirror(t *testing.T) {
 	}
 	if !LlamaVersionSupportsQwen4("b12973") || LlamaVersionSupportsQwen4("prism-b12232") || !LlamaVersionSupportsQwen4("v1.2.0") {
 		t.Fatal("LlamaVersionSupportsQwen4 mismatch")
-	}
-	if !LlamaVersionSupportsInkling2("b12774") || !LlamaVersionSupportsInkling2("b13526") || !LlamaVersionSupportsInkling2("v1.1.0") ||
-		LlamaVersionSupportsInkling2("prism-b12368-cefef7c") || LlamaVersionSupportsInkling2("prism-b12397-30256a2") ||
-		LlamaVersionSupportsInkling2("prism-b13999") || LlamaVersionSupportsInkling2("b12368") || LlamaVersionSupportsInkling2("v0.7.0") {
-		t.Fatal("LlamaVersionSupportsInkling2 mismatch")
 	}
 	manifest := BuildTier2MirrorManifest("")
 	if wantCount := len(enginecatalog.Embedded().Tier2Artifacts()); len(manifest.Assets) != wantCount || manifest.TotalBytes <= 0 || manifest.MirrorBase != DefaultEngineMirrorBase {

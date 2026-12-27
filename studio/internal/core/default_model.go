@@ -233,3 +233,15 @@ func (s *Service) SelectDefaultModelOn(nodeID, engineName string, contextSize in
 	}
 	return SelectDefaultRunnableModel(nd.models, nd.engines, opts), nil
 }
+
+func defaultRegistryEngineName(engines []EngineAsset) string {
+	if len(engines) == 0 {
+		return ""
+	}
+	if idx := slices.IndexFunc(engines, func(eng EngineAsset) bool {
+		return eng.IsDefault && !IsPrismLlamaEngine(eng.Name, eng.Version, eng.Distribution)
+	}); idx >= 0 {
+		return engines[idx].Name
+	}
+	return engines[max(0, slices.IndexFunc(engines, func(eng EngineAsset) bool { return eng.IsDefault }))].Name
+}

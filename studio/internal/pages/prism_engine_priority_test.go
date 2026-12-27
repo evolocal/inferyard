@@ -68,9 +68,19 @@ func TestOrderEnginesWithinTracksAndServiceChoicePreferOfficialLlama(t *testing.
 			},
 		},
 	}
-	// Even if PrismML appears first in options, svcDefEngChoice prefers official llama.cpp.
 	got := s.svcDefEngChoice([]selectOpt{svcOpt(prism.Name, prism.Name), svcOpt(official.Name, official.Name)})
 	if got != official.Name {
 		t.Fatalf("svcDefEngChoice = %q, want %q", got, official.Name)
+	}
+
+	chkOK := core.EngineEligibility{State: core.EngineCheckEligible}
+	if !starterLlamaEngineBlocked("muse-glimmer-1.5-30b-ud-q4kxl", prism, chkOK, true) {
+		t.Fatal("expected normal Muse-Glimmer starter to block PrismML")
+	}
+	if starterLlamaEngineBlocked("muse-glimmer-1.5-30b-ud-q4kxl", official, chkOK, true) {
+		t.Fatal("expected normal Muse-Glimmer starter to allow official llama.cpp b13722")
+	}
+	if starterLlamaEngineBlocked("muse-glimmer-ptq1_0", prism, chkOK, true) || starterLlamaEngineBlocked("muse-glimmer-pq2_0", prism, chkOK, true) {
+		t.Fatal("expected Prism-only Muse-Glimmer starter to allow PrismML")
 	}
 }

@@ -114,14 +114,7 @@ func (s *viewState) serviceParamsEngineFamily(en string) string {
 func (s *viewState) svcDefEngChoice(opts []selectOpt) string {
 	best, rank := "", 999
 	for _, o := range opts {
-		fam := trim(s.serviceParamsEngineFamily(o.Value))
-		r := pick(o.Value == s.engine, 0, cmp.Or(engineFamilyPriority[fam], 7)*2)
-		if r > 0 && fam == "llama-cpp" {
-			eng, ok := s.findEngineAsset(o.Value)
-			if (ok && core.IsPrismLlamaEngine(eng.Name, eng.Version, eng.Distribution)) || (!ok && core.IsPrismLlamaEngine(o.Value, "", "")) {
-				r++
-			}
-		}
+		r := svcEngineOptionRank(s, o)
 		callIf(r < rank && len(s.svcCompatModels(o.Value)) > 0, func() { best, rank = o.Value, r })
 	}
 	return cmp.Or(best, pick(s.engine != "" && hasSelectOption(opts, s.engine), s.engine, orDefault(opts, nil).Value))
