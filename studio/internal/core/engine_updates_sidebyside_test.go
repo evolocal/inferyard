@@ -347,6 +347,29 @@ func TestEngineUpdatesSideBySideMLXLMRepairAndManagedSuppression(t *testing.T) {
 			t.Fatalf("expected UpdatableCount=0, got %d", st.UpdatableCount)
 		}
 	})
+
+	t.Run("incomplete_read_only_latest_missing_tiktoken_does_not_suppress_writable_old", func(t *testing.T) {
+		paths, engDir, roEngDir := setupBoundUpdatePaths(t, true)
+		oldInst := setupVenvEngineFixture(t, engDir, "mlx-lm-"+oldVer, "mlx-lm", "mlx-lm", oldVer, "12", true, healthyExtras)
+		roInst := setupVenvEngineFixture(t, roEngDir, "mlx-lm-"+latestVer+"-ro", "mlx-lm", "mlx-lm", latestVer, "12", true, map[string]string{"mlx-vlm": provisioning.MLXVLMVersion})
+		s := newBoundUpdateService(t, paths, nil, "darwin/arm64")
+
+		reg := s.Registry()
+		oldEng := findEngineByInstallPath(t, reg, oldInst)
+		roEng := findEngineByInstallPath(t, reg, roInst)
+		st := s.EngineUpdateStatus()
+		roUpd := st.Updates[roEng.Name]
+		oldUpd := st.Updates[oldEng.Name]
+		if roUpd.HasUpdate || roUpd.Action != EngineUpdateActionNone || len(roUpd.MissingComponents) != 1 || roUpd.MissingComponents[0] != "tiktoken" {
+			t.Fatalf("expected read-only mlx-lm missing tiktoken reported without in-place repair, got %+v", roUpd)
+		}
+		if !oldUpd.HasUpdate || oldUpd.LatestInstalled || oldUpd.Action != EngineUpdateActionVenv || !oldUpd.CanOneClickUpdate() {
+			t.Fatalf("expected writable old mlx-lm to remain actionable when read-only latest lacks tiktoken, got %+v", oldUpd)
+		}
+		if st.UpdatableCount != 1 {
+			t.Fatalf("expected UpdatableCount=1, got %d", st.UpdatableCount)
+		}
+	})
 }
 
 func TestEngineUpdatesCoverageKeyMultiDistributionAndVariantIsolation(t *testing.T) {

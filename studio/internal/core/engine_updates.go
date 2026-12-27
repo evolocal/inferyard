@@ -924,8 +924,8 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 				}
 			}
 		}
-		isReadOnly := !in.remoteNode && hasEntry && isReadOnlyEnginePath(entry.rawPath, entry.path, in.paths)
-		venvReady, installedBackend := hasEntry && ((in.remoteNode && entry.engine.InstallMode == "managed_venv" && entry.engine.Deletable) || (!in.remoteNode && !isReadOnly && venvPythonPath(entry) != "")), ""
+		localVenv, isReadOnly := !in.remoteNode && hasEntry && venvPythonPath(entry) != "", !in.remoteNode && hasEntry && isReadOnlyEnginePath(entry.rawPath, entry.path, in.paths)
+		venvReady, installedBackend := (hasEntry && in.remoteNode && entry.engine.InstallMode == "managed_venv" && entry.engine.Deletable) || (localVenv && !isReadOnly), ""
 		if art, ok := strataTerminalArtifact(in.platform); famID == "strata" && ok {
 			info.ArchiveSHA256 = art.SHA256
 		} else if famID == "polystrata" {
@@ -940,7 +940,7 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 			if (!in.remoteNode && !engines.MLXVLMVersionSatisfied(DetectLocalEngineMLXVLMVersion(entry.publicEngine()))) || (in.remoteNode && !engines.MLXVLMVersionSatisfied(EngineMLXVLMVersion(entry.engine))) {
 				info.MissingComponents = append(info.MissingComponents, "mlx-vlm")
 			}
-			if vr := cmp.Or(venvRootFromEntry(entry), engines.VenvRootFromExecutable(entry.installation)); !in.remoteNode && venvReady && vr != "" && !engines.HasVenvPackage(vr, "tiktoken") {
+			if vr := cmp.Or(venvRootFromEntry(entry), engines.VenvRootFromExecutable(entry.installation)); localVenv && vr != "" && !engines.HasVenvPackage(vr, "tiktoken") {
 				info.MissingComponents = append(info.MissingComponents, "tiktoken")
 			}
 		} else if (famID == "vllm" || famID == "omlx") && info.HasUpdate && ((famID == "vllm" && in.platform != "darwin/arm64") || (in.platform == "darwin/arm64" && pyMinor == "12")) {
