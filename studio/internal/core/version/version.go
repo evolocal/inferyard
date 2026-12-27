@@ -183,6 +183,9 @@ func CompareEngineVersions(installed, latest string) (int, bool) {
 					return cmp.Compare(na, nb), true
 				}
 				if ra, rb := prereleaseStageRank(pa[i]), prereleaseStageRank(pb[i]); ra > 0 && rb > 0 {
+					if ra == rb {
+						continue
+					}
 					return cmp.Compare(ra, rb), true
 				}
 				return 0, false
