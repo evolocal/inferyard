@@ -424,7 +424,9 @@ func renderStudioSelect[T comparable](spec studioSelectSpec[T]) {
 	_, curVal, curDisp := resolveCur(sel.selected.Peek())
 	var triggerTxt ui.Element
 	sel.Trigger.Style(fillMin0, styleIf(spec.MinTriggerH > 0, s.MinHeight(spec.MinTriggerH))).Disabled(len(spec.Options) == 0).Label(spec.Name).
-		Value(func() string { _, v, _ := resolveCur(sel.selected.Get()); return v }).Children(func() {
+		Value(func() string { _, v, _ := resolveCur(sel.selected.Get()); return v })
+	emitIf(spec.Prominent, func() { styleProminentSelectTrigger(sel.Trigger, sel.open, spec.CompactRad) })
+	sel.Trigger.Children(func() {
 		if !spec.Rich {
 			triggerTxt = ui.Text(func() string { _, _, d := resolveCur(sel.selected.Get()); return d }).Style(growMin0, s.SingleLine(true)).TruncateMiddle()
 			return
@@ -433,6 +435,7 @@ func renderStudioSelect[T comparable](spec studioSelectSpec[T]) {
 			curOpt, lv, ld := resolveCur(sel.selected.Get())
 			var el ui.Element
 			fillRow(t.Space.Rel.Tight, func() {
+				renderSelectTriggerPrefix(spec.Prefix)
 				emitIf(curOpt != nil && curOpt.Leading != nil, func() { curOpt.Leading() })
 				fg := t.Color.FgPrimary
 				if curOpt != nil && curOpt.Leading == nil && curOpt.Trailing == nil {
@@ -440,7 +443,7 @@ func renderStudioSelect[T comparable](spec studioSelectSpec[T]) {
 						fg = t.Color.FgSecondary
 					}
 				}
-				el = ui.Text(ld).Style(s.TextColor(fg), growMin0, s.SingleLine(true)).TruncateMiddle()
+				el = ui.Text(ld).Style(s.TextColor(fg), styleIf(spec.Prominent, s.FontWeight(600)), growMin0, s.SingleLine(true)).TruncateMiddle()
 				emitIf(curOpt != nil && curOpt.Trailing != nil, func() { curOpt.Trailing() })
 			})
 			tooltipOnParentIfCut(sel.Trigger, el, ld, lv, t.Type.Body)

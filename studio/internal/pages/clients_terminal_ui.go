@@ -144,12 +144,23 @@ func (s *viewState) clientTerminalOptions(terms []core.ClientTerminalApp) []rich
 			break
 		}
 	}
+	defaultID := defaultClientTerminalID(terms)
 	autoLabel := tr("services.clients.terminal.auto")
 	if defaultName != "" {
 		autoLabel = trf("services.clients.terminal.auto_with_name", "terminal", defaultName)
 	}
+	leadingFor := func(termID string) func() {
+		return func() {
+			renderTerminalBrandIcon(termID, 15, design.TokensOf().Color.FgPrimary)
+		}
+	}
 	opts := make([]richSelectOption[string], 0, len(terms)+1)
-	opts = append(opts, richSelectOption[string]{Value: "", Label: autoLabel, Display: autoLabel})
+	opts = append(opts, richSelectOption[string]{
+		Value:   "",
+		Label:   autoLabel,
+		Display: autoLabel,
+		Leading: leadingFor(defaultID),
+	})
 	seen := map[string]bool{}
 	for _, app := range terms {
 		id := clientconnect.NormalizeTerminalID(app.ID)
@@ -161,7 +172,12 @@ func (s *viewState) clientTerminalOptions(terms []core.ClientTerminalApp) []rich
 		if name == "" {
 			name = id
 		}
-		opts = append(opts, richSelectOption[string]{Value: id, Label: name, Display: name})
+		opts = append(opts, richSelectOption[string]{
+			Value:   id,
+			Label:   name,
+			Display: name,
+			Leading: leadingFor(id),
+		})
 	}
 	return opts
 }
@@ -178,15 +194,17 @@ func (s *viewState) renderClientsBarTerminalSelect() {
 
 	row := ui.Row().Key("clients-terminal-bar-select").Style(svcNoShr, sy.Align(sy.Center), sy.Gap(g.Tight))
 	row.Children(func() {
-		lbl := ui.Text(tr("services.clients.terminal.label")).Style(sy.FontSize(ty.Caption), sy.FontWeight(500), sy.TextColor(c.FgSecondary), svcNoShr, svc1L)
+		lbl := ui.Text(tr("services.clients.terminal.label")).Style(sy.FontSize(ty.Caption), sy.FontWeight(600), sy.TextColor(c.FgPrimary), svcNoShr, svc1L)
 		design.Tooltip(lbl, tr("services.clients.terminal.tip"))
-		ui.Box().Style(sy.MinWidth(148), sy.MaxWidth(220)).Children(func() {
+		ui.Box().Style(sy.MinWidth(164), sy.MaxWidth(236)).Children(func() {
 			renderStudioSelect(studioSelectSpec[string]{
 				Key:       "clients-terminal-select",
 				Name:      tr("services.clients.terminal.label"),
 				Selected:  &s.clients.terminals.barDraft,
 				Options:   s.clientTerminalOptions(terms),
-				MinPopupW: 210,
+				MinPopupW: 224,
+				Rich:      true,
+				Prominent: true,
 			})
 		})
 	})
@@ -211,7 +229,9 @@ func (s *viewState) renderClientDetailTerminalSelect(cs core.ClientStatus) {
 			Name:      tr("services.clients.terminal.detail_label"),
 			Selected:  &s.clients.terminals.detailDraft,
 			Options:   s.clientTerminalOptions(terms),
-			MinPopupW: 220,
+			MinPopupW: 228,
+			Rich:      true,
+			Prominent: true,
 		})
 	})
 }
@@ -222,22 +242,23 @@ func (s *viewState) renderClientsDockTerminalSelect() {
 		return
 	}
 	t := design.TokensOf()
-	g, c, ty := t.Space.Rel, t.Color, t.Type
 	s.clients.terminals.dockDraft = s.effectiveClientTerminal()
 	bindSignal(&s.clients.terminals.dockDraft, true, s.setSelectedClientTerminal)
 
-	ui.Row().Key("svc-dock-terminal-row").Style(svcNoShr, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
-		lbl := ui.Text(tr("services.clients.terminal.label")).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary), svcNoShr, svc1L)
-		design.Tooltip(lbl, tr("services.clients.terminal.tip"))
-		ui.Box().Style(sy.MinWidth(116), sy.MaxWidth(176)).Children(func() {
-			renderStudioSelect(studioSelectSpec[string]{
-				Key:         "svc-dock-terminal-select",
-				Name:        tr("services.clients.terminal.label"),
-				Selected:    &s.clients.terminals.dockDraft,
-				Options:     s.clientTerminalOptions(terms),
-				MinPopupW:   196,
-				MinTriggerH: t.Control.SM,
-			})
+	box := ui.Box().Key("svc-dock-terminal-row").Style(svcNoShr, sy.MinWidth(156), sy.MaxWidth(244))
+	design.Tooltip(box, tr("services.clients.terminal.tip"))
+	box.Children(func() {
+		renderStudioSelect(studioSelectSpec[string]{
+			Key:         "svc-dock-terminal-select",
+			Name:        tr("services.clients.terminal.label"),
+			Prefix:      tr("services.clients.terminal.label"),
+			Selected:    &s.clients.terminals.dockDraft,
+			Options:     s.clientTerminalOptions(terms),
+			MinPopupW:   216,
+			MinTriggerH: t.Control.SM,
+			CompactRad:  true,
+			Rich:        true,
+			Prominent:   true,
 		})
 	})
 }
