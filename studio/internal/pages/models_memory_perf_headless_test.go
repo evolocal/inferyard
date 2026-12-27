@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -177,12 +178,16 @@ func TestPresetContextStepDownAndRescueEscapeHatchHeadless(t *testing.T) {
 
 func TestFreshMemorySnapshotsAndSplashParityHeadless(t *testing.T) {
 	t.Run("openServiceParamsDrawerForNew_sync_refreshes_memory_before_default_pick", func(t *testing.T) {
-		curFree := int64(5) << 30
-		t.Cleanup(core.SetTestHostAvailableMemoryBytes(func() (int64, bool) { return curFree, true }))
+		var curFree atomic.Int64
+		curFree.Store(int64(5) << 30)
+		t.Cleanup(core.SetTestHostAvailableMemoryBytes(func() (int64, bool) { return curFree.Load(), true }))
 		t1StubAppleDevice(t, 64, 32, nil)
 		svc, _ := newTestService(t, core.UserSettings{})
 		_ = svc.RefreshDevice()
-		t1Poll(t, "initial device snapshot", func() bool { return len(svc.Device().Snapshot) > 0 })
+		t1Poll(t, "initial device snapshot", func() bool {
+			dev := svc.Device()
+			return !dev.Refreshing && len(dev.Snapshot) > 0
+		})
 
 		eng := core.EngineAsset{Name: "llama.cpp · b13712", Family: "llama-cpp", Backend: "metal", Version: "b13712", Path: "/engines/llama"}
 		med := core.ModelAsset{Name: "Med-14B-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(10) << 30), Path: "/models/Med-14B-Q4_K_M.gguf"}
@@ -194,7 +199,7 @@ func TestFreshMemorySnapshotsAndSplashParityHeadless(t *testing.T) {
 		s.openServiceParamsDrawerForNew()
 		t2Assert(t, s.serviceParams.model == small.Name, "expected fresh 5 GiB live RAM to pick runnable %q over stale-preferred %q, got %q", small.Name, med.Name, s.serviceParams.model)
 
-		curFree = int64(28) << 30
+		curFree.Store(int64(28) << 30)
 		s.modelCatalog.memoryRefreshedAt = time.Now().Add(-5 * time.Second)
 		s.mdlOpenDrawer("local", "qwen3-0.6b", "model-qwen3-0.6b-q8")
 		hw := s.localHardwareMemoryBudget(true)

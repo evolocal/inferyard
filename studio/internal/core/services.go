@@ -464,18 +464,11 @@ func (s *Service) RefreshHostMemorySnapshot() bool {
 			needRefresh = true
 			return
 		}
-		doc, ok := unjson[map[string]any](s.device.Snapshot)
-		if !ok || doc == nil {
-			return
-		}
-		target := pick(obj(doc["hardware"]) != nil, obj(doc["hardware"]), doc)
-		if total := integer(target["memory_total_bytes"]); total != nil && *total > 0 && avail > *total {
-			return
-		}
-		target["memory_available_bytes"] = avail
-		if patched, err := json.Marshal(doc); err == nil {
+		if patched, ok := patchSnapshotHostAvailableMemory(s.device.Snapshot, avail); ok {
 			ts = ptr(now())
-			s.device.Snapshot, s.device.HostMemoryCapturedAt, snapCopy = json.RawMessage(patched), ts, slices.Clone(patched)
+			s.hostMemoryGen++
+			s.hostMemoryBytes = avail
+			s.device.Snapshot, s.device.HostMemoryCapturedAt, snapCopy = patched, ts, slices.Clone(patched)
 		}
 	})
 	if needRefresh {

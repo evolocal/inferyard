@@ -384,7 +384,8 @@ type Service struct {
 	checks                                                                                                                                                                       map[string]engineCheckEntry
 	checkInflight                                                                                                                                                                map[string]bool
 	checkNames                                                                                                                                                                   []engineCheckTarget
-	checkGeneration, envRunID, deviceGeneration, assetsGen                                                                                                                       uint64
+	checkGeneration, envRunID, deviceGeneration, assetsGen, hostMemoryGen                                                                                                        uint64
+	hostMemoryBytes                                                                                                                                                              int64
 	checkMutSeq                                                                                                                                                                  atomic.Uint64
 	envState                                                                                                                                                                     EnvironmentState
 	envWaitHook                                                                                                                                                                  func(uint64)
@@ -1128,7 +1129,7 @@ func (s *Service) launchDeviceRefresh(withAssets bool) *ApiError {
 	if withAssets {
 		s.assets.AssetsRefreshing = true
 	}
-	assetsGen, devGen, capturedAt, ctx, scanFn, inspectFn, needsPrelim := s.assetsGen, s.deviceGeneration, now(), s.ctx, scanAssets, inspectDevice, len(s.device.Snapshot) == 0
+	assetsGen, devGen, hostMemGen, capturedAt, ctx, scanFn, inspectFn, needsPrelim := s.assetsGen, s.deviceGeneration, s.hostMemoryGen, now(), s.ctx, scanAssets, inspectDevice, len(s.device.Snapshot) == 0
 	s.mu.Unlock()
 	var onPrelim func(map[string]any)
 	if needsPrelim {
@@ -1199,7 +1200,8 @@ func (s *Service) launchDeviceRefresh(withAssets bool) *ApiError {
 			if devGen == s.deviceGeneration {
 				s.device.Refreshing, s.device.LastError = false, devErr
 				if devErr == nil {
-					s.device.Snapshot, s.device.CapturedAt, s.device.HostMemoryCapturedAt = devSnap, ptr(capturedAt), nil
+					devSnap, hostAt := mergeDeviceRefreshSnapshot(devSnap, s.hostMemoryGen != hostMemGen, s.hostMemoryBytes, s.device.HostMemoryCapturedAt)
+					s.device.Snapshot, s.device.CapturedAt, s.device.HostMemoryCapturedAt = devSnap, ptr(capturedAt), hostAt
 				}
 				s.pub("device.updated", map[string]any{"snapshot": s.device.Snapshot, "captured_at": s.device.CapturedAt, "error": devErr})
 			}

@@ -376,3 +376,29 @@ func (s *Service) AssessNodeServiceMemory(nodeID string, req StandaloneStartRequ
 	hw := cachedHardwareMemoryBudget(nd.dev.Snapshot, isCPUOnlyGPULayers(req.GPULayers))
 	return AssessDualLayerMemory(nd.dev.Snapshot, devicePoolCapturedAt(nd.dev, hw), nd.services, m, fam, req.ContextSize, req.GPULayers, req.ExtraArgs, excludeID), nil
 }
+
+func patchSnapshotHostAvailableMemory(raw json.RawMessage, avail int64) (json.RawMessage, bool) {
+	doc, ok := unjson[map[string]any](raw)
+	if !ok || doc == nil {
+		return nil, false
+	}
+	target := pick(obj(doc["hardware"]) != nil, obj(doc["hardware"]), doc)
+	if total := integer(target["memory_total_bytes"]); total != nil && *total > 0 && avail > *total {
+		return nil, false
+	}
+	target["memory_available_bytes"] = avail
+	patched, err := json.Marshal(doc)
+	if err != nil {
+		return nil, false
+	}
+	return json.RawMessage(patched), true
+}
+
+func mergeDeviceRefreshSnapshot(devSnap json.RawMessage, preserveHostMem bool, hostMemBytes int64, hostCapturedAt *string) (json.RawMessage, *string) {
+	if preserveHostMem {
+		if patched, ok := patchSnapshotHostAvailableMemory(devSnap, hostMemBytes); ok {
+			return patched, hostCapturedAt
+		}
+	}
+	return devSnap, nil
+}

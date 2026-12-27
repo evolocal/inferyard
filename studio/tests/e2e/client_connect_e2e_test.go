@@ -90,7 +90,7 @@ func newClientConnectFixture(t *testing.T, cliPath, home, binDir string) *client
 	} else {
 		stageFakeEngineBinary(t, filepath.Join(env.Workspace, "engines", "fake-llama", "llama-server"), "standalone")
 	}
-	svc := newTestService(t, env, 30*time.Second, false)
+	svc := newTestService(t, env, 30*time.Second, true)
 	updateSettings(t, svc, map[string]any{"workspace_root": env.Workspace})
 	_ = svc.RefreshAssets()
 	modelName, engineName := discoverFakeAssets(t, svc, func(m core.ModelAsset) bool { return strings.HasSuffix(m.Name, ".gguf") })
