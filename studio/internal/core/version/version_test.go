@@ -47,3 +47,53 @@ func TestNInferCalverAndLegacyComparison(t *testing.T) {
 		}
 	}
 }
+
+func TestPEP440DevAndPrereleaseEngineVersions(t *testing.T) {
+	cases := []struct {
+		raw       string
+		ok        bool
+		wantPre   string
+		strictSem bool
+	}{
+		{"0.8.10.dev1", true, "dev.1", false},
+		{"v0.8.10.dev12", true, "dev.12", false},
+		{"0.8.6rc2", true, "rc.2", false},
+		{"0.8.6a1", true, "a.1", false},
+		{"0.8.6b2", true, "b.2", false},
+		{"0.8.10", true, "", true},
+		{"0.8.10.post1", true, "", false},
+	}
+	for _, tc := range cases {
+		got, ok := ParseSemverVersion(tc.raw)
+		if ok != tc.ok || (ok && got.Pre != tc.wantPre) {
+			t.Fatalf("ParseSemverVersion(%q) = (%+v, %v), want pre=%q ok=%v", tc.raw, got, ok, tc.wantPre, tc.ok)
+		}
+		if _, strictOK := ParseSemver(tc.raw); strictOK != tc.strictSem {
+			t.Fatalf("ParseSemver(%q) = %v, want %v", tc.raw, strictOK, tc.strictSem)
+		}
+	}
+
+	cmps := []struct {
+		a, b string
+		want int
+	}{
+		{"0.8.7", "0.8.10.dev1", -1},
+		{"0.8.9", "0.8.10.dev1", -1},
+		{"0.8.10.dev1", "0.8.10.dev1", 0},
+		{"0.8.10.dev1", "0.8.10.dev2", -1},
+		{"0.8.10.dev2", "0.8.10.dev10", -1},
+		{"0.8.10.dev1", "0.8.10a1", -1},
+		{"0.8.10a1", "0.8.10b1", -1},
+		{"0.8.10b1", "0.8.10rc1", -1},
+		{"0.8.10rc1", "0.8.10", -1},
+		{"0.8.10.dev1", "0.8.10", -1},
+		{"0.8.10", "0.8.10.dev1", 1},
+		{"0.8.10", "0.8.10.post1", -1},
+	}
+	for _, tc := range cmps {
+		got, ok := CompareEngineVersions(tc.a, tc.b)
+		if !ok || got != tc.want {
+			t.Fatalf("CompareEngineVersions(%q, %q) = (%d, %v), want (%d, true)", tc.a, tc.b, got, ok, tc.want)
+		}
+	}
+}

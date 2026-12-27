@@ -13,7 +13,7 @@ import (
 
 var (
 	buildVersionPattern           = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{3,})(?:[^0-9]|$)`)
-	semverVersionPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9a-zA-Z.-]+))?(?:\.post(\d+))?(?:\+[0-9a-zA-Z.-]+)?$`)
+	semverVersionPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9a-zA-Z.-]+)|\.(dev)(\d+)|(a|b|rc)(\d+))?(?:\.post(\d+))?(?:\+[0-9a-zA-Z.-]+)?$`)
 	ninferVersionPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)\.ninfer(\d+)$`)
 	calverVersionPattern          = regexp.MustCompile(`(?i)^(?:ninfer-serve\s+)?v?(\d{4})-(\d{2})-(\d{2})(?:\.(\d+))?(?:\+[0-9a-zA-Z.-]+)?$`)
 	llamaServerVersionLinePattern = regexp.MustCompile(`(?i)\bversion:\s*(\d{3,})\b`)
@@ -135,13 +135,19 @@ func ParseSemverVersion(raw string) (Semver, bool) {
 	if m[3] != "" {
 		pat, e3 = strconv.Atoi(m[3])
 	}
-	if len(m) > 5 && m[5] != "" {
-		post, e4 = strconv.Atoi(m[5])
+	if len(m) > 9 && m[9] != "" {
+		post, e4 = strconv.Atoi(m[9])
 	}
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || maj < 0 || minV < 0 || pat < 0 || post < 0 {
 		return Semver{}, false
 	}
-	return Semver{Major: maj, Minor: minV, Patch: pat, Pre: m[4], Post: post}, true
+	pre := m[4]
+	if pre == "" && len(m) > 6 && m[5] != "" {
+		pre = strings.ToLower(m[5]) + "." + m[6]
+	} else if pre == "" && len(m) > 8 && m[7] != "" {
+		pre = strings.ToLower(m[7]) + "." + m[8]
+	}
+	return Semver{Major: maj, Minor: minV, Patch: pat, Pre: pre, Post: post}, true
 }
 
 func IsKnownEngineVersion(s string) bool {
@@ -176,6 +182,9 @@ func CompareEngineVersions(installed, latest string) (int, bool) {
 				if ea == nil && eb == nil {
 					return cmp.Compare(na, nb), true
 				}
+				if ra, rb := prereleaseStageRank(pa[i]), prereleaseStageRank(pb[i]); ra > 0 && rb > 0 {
+					return cmp.Compare(ra, rb), true
+				}
 				return 0, false
 			}
 			if c := cmp.Compare(len(pa), len(pb)); c != 0 {
@@ -190,6 +199,21 @@ func CompareEngineVersions(installed, latest string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+func prereleaseStageRank(tok string) int {
+	switch tok {
+	case "dev":
+		return 1
+	case "a", "alpha":
+		return 2
+	case "b", "beta":
+		return 3
+	case "rc":
+		return 4
+	default:
+		return 0
+	}
 }
 
 func NormalizeCatalogFamilyID(candidates ...string) string {
