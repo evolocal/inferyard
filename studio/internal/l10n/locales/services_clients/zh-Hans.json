@@ -102,7 +102,7 @@
   "services.clients.toast.website_opened": "已打开 {client} 页面",
   "services.agent_ready.action.adjust_service": "调整服务参数",
   "services.agent_ready.action.fix_params": "一键切至 Agent 配置",
-  "services.agent_ready.badge": "Agent 可用",
+  "services.agent_ready.badge": "Agent 就绪",
   "services.agent_ready.badge_not": "不适用 Agent",
   "services.agent_ready.ctx_tag": "{ctx} · Agent",
   "services.agent_ready.dock_warn": "当前服务不适用 Agent：{reason}",

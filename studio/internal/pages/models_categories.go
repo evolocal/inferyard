@@ -55,14 +55,26 @@ func (s *viewState) installedModelAgentReadiness(m core.ModelAsset, inv modelEng
 }
 
 func (s *viewState) installedModelAgentBadge(m core.ModelAsset, inv modelEngineInventory, mk string) {
-	if !m.Available {
+	if !m.Available || s.modelLibrary.installedCategoryFilter == installedCategoryAgent {
 		return
 	}
 	ar := s.installedModelAgentReadiness(m, inv)
 	if !ar.Ready {
 		return
 	}
-	mdlTipVis(smBadge(tr("services.agent_ready.badge"), mdlSS, badgeSoft).Style(mdlSelfC).Key("installed-agent-ready-"+mk), agentReadinessReasonText(ar))
+	t := design.TokensOf()
+	c, in, ty := t.Color, t.Space.Inset, t.Type
+	el := ui.Row().Key("installed-agent-ready-"+mk).Style(
+		noShrink, sy.Align(sy.Center), sy.Gap(t.Space.Rel.Atomic),
+		sy.Padding(in.MicroY, in.MicroX), sy.Radius(t.Radius.XS),
+		sy.Background(c.SurfaceHover), border1(pick(currentPreferences().HighContrast, c.BorderDefault, c.BorderSubtle)),
+	).Children(func() {
+		svgGlyph(remixicon.Code, 11, c.FgSecondary)
+		ui.Text(tr("models.installed.agent_tag")).Style(
+			sy.FontSize(ty.Caption), sy.FontWeight(500), sy.TextColor(c.FgSecondary), noShrink, mdlOneLn,
+		)
+	})
+	mdlTipVis(el, agentReadinessReasonText(ar))
 }
 
 func (s *viewState) renderInstalledModelSections(node core.NodeSnapshot, engines modelEngineInventory, usable, unavailable []core.ModelAsset, isRemote bool, pending *pendingAssetDelete) {

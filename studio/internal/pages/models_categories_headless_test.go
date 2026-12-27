@@ -57,6 +57,7 @@ func TestModelsInstalledCategoriesHeadless(t *testing.T) {
 		}
 		tt := renderThemed(s.view, 1280, 2200)
 		defer tt.Close()
+		badgeText := tr("models.installed.agent_tag")
 		requireTexts(t, tt,
 			trf("models.installed.category.all", "count", 2),
 			trf("models.installed.category.agent", "count", 1),
@@ -65,16 +66,31 @@ func TestModelsInstalledCategoriesHeadless(t *testing.T) {
 			tr("models.installed.other.heading"),
 			agentModel.Name,
 			otherModel.Name,
-			tr("services.agent_ready.badge"),
+			badgeText,
 		)
+		t2Assert(t, countText(tt, badgeText) == 1, "only the Agent-capable card should show the micro badge, got %d", countText(tt, badgeText))
 		agentBounds := requireFind(t, tt, agentModel.Name)
 		otherBounds := requireFind(t, tt, otherModel.Name)
-		t2Assert(t, agentBounds.Y < otherBounds.Y, "Agent Ready section must render above Other models: agent=%+v other=%+v", agentBounds, otherBounds)
+		t2Assert(t, agentBounds.Y < otherBounds.Y, "Agent section must render above Other models: agent=%+v other=%+v", agentBounds, otherBounds)
+		textBounds := func(name string) ui.Rect {
+			for _, info := range tt.AccessAll() {
+				if !info.Offscreen && info.Role == ui.RoleText && info.Name == name {
+					return info.Bounds
+				}
+			}
+			t.Fatalf("missing text node bounds for %q", name)
+			return ui.Rect{}
+		}
+		badgeBounds, engBounds, titleBounds := requireFind(t, tt, badgeText), requireFind(t, tt, "llama.cpp"), textBounds(agentModel.Name)
+		t2Assert(t, badgeBounds.Y >= titleBounds.Y+titleBounds.H, "Agent micro badge must sit in card footer below the title, got badge=%+v title=%+v", badgeBounds, titleBounds)
+		t2Assert(t, badgeBounds.X >= engBounds.X+engBounds.W, "Agent micro badge must sit right of the engine trigger, got badge=%+v engine=%+v", badgeBounds, engBounds)
+		assertMidYParity(t, "Agent micro badge vs engine trigger", badgeBounds, engBounds, 2)
 
 		clickCategoryChip(t, tt, trf("models.installed.category.agent", "count", 1))
 		t2Assert(t, s.modelLibrary.installedCategoryFilter == installedCategoryAgent, "agent filter state = %q", s.modelLibrary.installedCategoryFilter)
 		requireTexts(t, tt, agentModel.Name)
 		requireNoTexts(t, tt, otherModel.Name)
+		t2Assert(t, countText(tt, badgeText) == 0, "Agent micro badge must hide under the Agent filter tab, got %d", countText(tt, badgeText))
 
 		clickCategoryChip(t, tt, trf("models.installed.category.other", "count", 1))
 		t2Assert(t, s.modelLibrary.installedCategoryFilter == installedCategoryOther, "other filter state = %q", s.modelLibrary.installedCategoryFilter)
