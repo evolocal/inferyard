@@ -2,42 +2,30 @@ package pages
 
 import (
 	"cmp"
-	"encoding/base64"
-	"encoding/xml"
-	"errors"
 	"fmt"
-	"io"
 	"math"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
 const (
-	batchOverviewSortDefault, batchOverviewSortQuality, batchOverviewSortSpeed, reportRequestPageSize, svgStageHeight, svgStageMaxHTML = 0, 1, 2, 50, 420, 1024 * 1024
-	svgNamespaceURI                                                                                                                    = "http://www.w3.org/2000/svg"
-	svgStageFramePrefix                                                                                                                = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';"><style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#ffffff;display:flex;align-items:center;justify-content:center;}img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;}</style></head><body><img src="data:image/svg+xml;base64,`
-	svgStageFrameSuffix                                                                                                                = `" alt=""></body></html>`
+	batchOverviewSortDefault, batchOverviewSortQuality, batchOverviewSortSpeed, reportRequestPageSize = 0, 1, 2, 50
 )
 
 var (
 	stopReasonKinds       = map[string]design.StateKind{"plan_finished": rptSS, "completed": rptSS, "run_in_progress": rptSA, "user_cancelled": rptSW, "cancelled": rptSW, "interrupted_checkpoint": rptSW, "diagnostic_run_not_formal": rptSW, "unscorable_case": rptSW, "service_stop_unconfirmed": rptSW}
 	canonicalCategoryKeys = [][2]string{{"instruction", "common.category.instruction"}, {"extraction", "common.category.extraction"}, {"qa", "common.category.qa"}, {"math", "common.category.math"}, {"classification", "common.category.classification"}, {"structured", "common.category.structured"}, {"os_windows", "common.category.os_windows"}, {"os_linux", "common.category.os_linux"}, {"os_macos", "common.category.os_macos"}, {"svg", "common.category.svg"}}
 	qualityBadgeKinds     = map[string]design.StateKind{"pass": rptSS, "passed": rptSS, "fail": rptSD, "failed": rptSD, "unscorable": rptSW}
-	svgLeadingProlog      = regexp.MustCompile(`^(?:\s+|<\?[\s\S]*?\?>|<!--[\s\S]*?-->)*`)
-	svgRootAttrRe         = regexp.MustCompile(`([A-Za-z_:][\w:.-]*)\s*=\s*("[^"]*"|'[^']*')`)
 )
 
 type (
@@ -52,6 +40,7 @@ type (
 		run, overviewSort, requestsPage, svgIndex, detailCaseIndex       int
 		overview, categories, requests                                   pageTableState
 		svgStage                                                         svgStageView
+		svgBg                                                            svgStageBackground
 	}
 	reportBatchFacets struct {
 		multiModel, multiEngine, multiContext, multiBundle, allDecodeSpeed, hasOSOps, allOSOps bool
@@ -64,12 +53,6 @@ type (
 		hasRatio                              bool
 		ratio                                 float64
 	}
-	svgStageView interface {
-		loadHTML(html string)
-		native() ui.NativeWebView
-		destroy()
-	}
-	mygoSVGStage struct{ view *mygo.WebView }
 )
 
 func rptN(n int, fn func(int)) {
@@ -637,77 +620,6 @@ func reportQualityBadgeKind(v *string) (design.StateKind, bool) {
 func reportQualityFor(v *string) string {
 	return pick(v == nil, "—", rptMsg("reports.quality.", rptPtr(v), reportText(rptPtr(v))))
 }
-func (m *mygoSVGStage) ok() bool                 { return m.view != nil && !m.view.IsDestroyed() }
-func (m *mygoSVGStage) loadHTML(h string)        { rptWhen(m.ok(), func() { m.view.Page().LoadHTML(h, "") }) }
-func (m *mygoSVGStage) native() ui.NativeWebView { return pick(m.ok(), ui.NativeWebView(m.view), nil) }
-func (m *mygoSVGStage) destroy()                 { rptWhen(m.ok(), func() { m.view.Destroy() }); m.view = nil }
-func ensureSVGNamespace(svg string) (string, bool) {
-	off := pick(strings.HasPrefix(svg, "\ufeff"), len("\ufeff"), 0)
-	body, dec := svg[off:], xml.NewDecoder(strings.NewReader(svg[off:]))
-	dec.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
-	var root xml.StartElement
-	for found := false; !found; {
-		tok, err := dec.Token()
-		if err != nil {
-			return pick(err == io.EOF, "", svg), err != io.EOF
-		}
-		root, found = tok.(xml.StartElement)
-	}
-	if root.Name.Local != "svg" || (root.Name.Space != "" && root.Name.Space != svgNamespaceURI) {
-		return "", false
-	}
-	pos, end, q := off+svgLeadingProlog.FindStringIndex(body)[1], -1, byte(0)
-	if root.Name.Space == svgNamespaceURI || !strings.HasPrefix(svg[pos:], "<svg") || pos+4 >= len(svg) || !strings.ContainsRune(">/ \t\n\r", rune(svg[pos+4])) {
-		return svg, true
-	}
-	for i := pos + 4; i < len(svg) && end < 0; i++ {
-		ch := svg[i]
-		q, end = pick(q != 0, pick(ch == q, byte(0), q), pick(ch == '\'' || ch == '"', ch, q)), pick(q == 0 && ch == '>', i, end)
-	}
-	if end < 0 {
-		return svg, true
-	}
-	attrs := svg[pos+4 : end]
-	ms := svgRootAttrRe.FindAllStringSubmatchIndex(attrs, -1)
-	if k := slices.IndexFunc(ms, func(m []int) bool { return attrs[m[2]:m[3]] == "xmlns" }); k >= 0 {
-		return svg[:pos+4+ms[k][4]+1] + svgNamespaceURI + svg[pos+4+ms[k][5]-1:], true
-	}
-	return svg[:pos+4] + ` xmlns="` + svgNamespaceURI + `"` + svg[pos+4:], true
-}
-func buildSVGPreviewHTML(svg string) (string, bool) {
-	r, ok := pick(len(svg) > 0 && len(svg) <= inferyard.StudioMaxSVGBytes, func() (string, bool) { return ensureSVGNamespace(svg) }, func() (string, bool) { return "", false })()
-	doc := pick(ok, svgStageFramePrefix+base64.StdEncoding.EncodeToString([]byte(r))+svgStageFrameSuffix, "")
-	return doc, ok && len(doc) <= svgStageMaxHTML
-}
-func (v *viewState) createSVGStage() (svgStageView, error) {
-	if v.newSVGStage != nil || v.win == nil {
-		return pick(v.newSVGStage != nil, v.newSVGStage, func() (svgStageView, error) { return nil, errors.New("window unavailable") })()
-	}
-	w, err := v.win.NewWebView(mygo.WebViewOptions{BackgroundColor: "#ffffff", ScrollToContainer: true, Page: mygo.PageOptions{Untrusted: true}})
-	return pick(err == nil, svgStageView(&mygoSVGStage{view: w}), nil), err
-}
-func (v *viewState) ensureSVGStage(rep *reportViewState, item core.ReportSVGOutput) bool {
-	key, valid := rptPtr(item.SVG), item.Status == "ok" && item.SVG != nil
-	if valid && rep.svgLoadedKey == key {
-		return rep.svgStage != nil
-	}
-	doc, ok := pick(valid, func() (string, bool) { return buildSVGPreviewHTML(key) }, func() (string, bool) { return "", false })()
-	if !ok {
-		rep.releaseSVGStage()
-		return false
-	}
-	if rep.svgStage == nil {
-		st, err := pick(rep.svgStageErr, func() (svgStageView, error) { return nil, errors.New("") }, v.createSVGStage)()
-		if err != nil {
-			rep.svgStageErr, rep.svgLoadedKey = true, key
-			return false
-		}
-		rep.svgStage = st
-	}
-	rep.svgLoadedKey = key
-	rep.svgStage.loadHTML(doc)
-	return true
-}
 func svgCaseLatencyMS(run core.ReportRun, outputs []core.ReportSVGOutput, index int) *float64 {
 	if index < 0 || index >= len(outputs) {
 		return nil
@@ -747,18 +659,30 @@ func (v *viewState) reportSVGSection(rep *reportViewState, run core.ReportRun) {
 		item := outputs[rep.svgIndex]
 		stLbl, lat := rptMsg("reports.svg.status.", item.Status, reportText(item.Status)), svgCaseLatencyMS(run, outputs, rep.svgIndex)
 		metaS := trf("reports.svg.meta_bytes", "bytes", item.Bytes) + pick(lat != nil, " · "+trf("reports.svg.meta_latency", "latency", reportScaled(lat, 1000, "s")), "")
-		hdr := rptDo(func() { truncText(item.CaseID, ty.Body, 700, c.FgPrimary, true) }, func() { rptSoft(stLbl, pick(item.Status == "ok", rptSS, rptSW)); ui.Spacer(); rptCap(metaS) })
+		hdr := rptDo(func() { truncText(item.CaseID, ty.Body, 700, c.FgPrimary, true) }, func() {
+			rptSoft(stLbl, pick(item.Status == "ok", rptSN, rptSW))
+			rptWhen(item.Status == "ok", func() { secondaryCaption(tr("reports.svg.not_scored")) })
+			ui.Spacer()
+			rptCap(metaS)
+		})
 		prA, prT := s.Of(s.MinHeight(captionLineHeight()), sizeHeightTransition()), func() { prettyText(item.Prompt).Style(s.FontSize(ty.Caption), s.TextColor(c.FgSecondary)).Selectable() }
 		rptCol("", s.Gap(g.Atomic), s.Padding(in.NestedY, 0)).Children(rptDo(func() { hWrap(g.Tight, hdr) }, func() { rptCol("report-svg-prompt", prA).Children(func() { rptWhen(item.Prompt != "", prT) }) }))
-		validSVG, stageBox, stH, rad := item.Status == "ok" && item.SVG != nil, ui.Box().Key("report-svg-stage"), s.Height(svgStageHeight), s.Radius(t.Radius.Inset)
+		validSVG, stH, rad := item.Status == "ok" && item.SVG != nil, s.Height(svgStageHeight), s.Radius(t.Radius.Inset)
+		rptWhen(validSVG, func() { svgStageToolbar(rep) })
+		stageBox := ui.Box().Key("report-svg-stage")
 		if validSVG && v.ensureSVGStage(rep, item) {
 			aria, wv := trf("reports.svg.stage_aria", "case_id", item.CaseID), rep.svgStage.native()
-			stageBox.Style(rptWFill, stH, s.Background(design.PaletteFor(false).Background), s.BorderWidth(1), s.BorderColor(pick(currentPreferences().HighContrast, c.BorderStrong, c.BorderDefault)), rad, s.Overflow(s.Clip)).Children(func() { ui.WebView(wv).Key("report-svg-webview").Style(rptWFill, stH, rad).Label(aria) })
+			stageBox.Style(rptWFill, stH, s.Background(svgStageBackdropColor(rep.svgBg, currentTheme().Dark)), s.BorderWidth(1), s.BorderColor(pick(currentPreferences().HighContrast, c.BorderStrong, c.BorderDefault)), rad, s.Overflow(s.Clip)).Children(func() { ui.WebView(wv).Key("report-svg-webview").Style(rptWFill, stH, rad).Label(aria) })
 		} else {
 			rptWhen(!validSVG, rep.releaseSVGStage)
 			msg, unav := rptMsg("reports.svg.message.", item.Status, tr("reports.svg.message.not_found")), tr("reports.svg.webview_unavailable")
 			design.ApplyMaterial(stageBox.Style(rptWFill, stH, rptCenter, s.Padding(in.Surface)), design.MaterialSunken).Children(pick(!validSVG, func() { compactNotice(rptSW, msg) }, func() { infoBanner(unav) }))
 		}
+		rptWhen(validSVG && svgIsLightOnly(rptPtr(item.SVG)) && rep.svgBg.normalized() != svgStageBgDark, func() {
+			noticeBanner(noticeBannerOptions{Kind: rptSI, Size: bannerCompact, Message: tr("reports.svg.light_hint"), Actions: func() {
+				inlineButton(design.ButtonSecondary, tr("reports.svg.light_hint_switch_dark")).OnClick(v.withNotify(func() { rep.svgBg = svgStageBgDark }))
+			}})
+		})
 		collapseReveal("report-svg-source-wrap", validSVG, 0, func() {
 			id := run.Source.RunID + "-" + item.CaseID
 			design.FoldKeyed("svg-source-"+id, tr("reports.svg.source_fold"), func() {

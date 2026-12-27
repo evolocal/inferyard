@@ -30,8 +30,9 @@ type bundleDescriptor struct {
 }
 
 type benchmarkETAProfile struct {
-	Model       *core.ModelAsset
-	MeasuredTPS float64
+	Model         *core.ModelAsset
+	MeasuredTPS   float64
+	ReasoningMode string
 }
 
 type cachedFileBundleDesc struct {
@@ -236,6 +237,20 @@ func benchmarkSpeedMultiplier(profile benchmarkETAProfile) float64 {
 	return 1.0
 }
 
+func benchmarkReasoningMultiplier(kind bundleTimingKind, mode string) float64 {
+	if core.NormalizeReasoningMode(mode) != core.ReasoningModeOff {
+		return 1.0
+	}
+	switch kind {
+	case bundleTimingVisual:
+		return 0.35
+	case bundleTimingMultiTurn:
+		return 0.7
+	default:
+		return 0.65
+	}
+}
+
 func bundleBaselineSecondsPerCase(kind bundleTimingKind) (lowSec, highSec float64) {
 	switch kind {
 	case bundleTimingVisual:
@@ -247,23 +262,42 @@ func bundleBaselineSecondsPerCase(kind bundleTimingKind) (lowSec, highSec float6
 	}
 }
 
-func benchmarkBundleMetaFor(bundle string, profile benchmarkETAProfile) (questions, minMin, maxMin int, known bool) {
+func benchmarkMinutesFor(lowSec, highSec float64) (minM, maxM int) {
+	minM = max(1, int(math.Round(lowSec/60.0)))
+	maxM = max(minM+1, int(math.Round(highSec/60.0)))
+	return minM, maxM
+}
+
+func benchmarkBundleSecondsFor(bundle string, profile benchmarkETAProfile) (questions int, lowSec, highSec float64, known bool) {
 	desc := resolveBundleDescriptor(bundle)
 	if !desc.Known || desc.Questions <= 0 {
 		return 0, 0, 0, false
 	}
-	lowSec, highSec := bundleBaselineSecondsPerCase(desc.Kind)
-	mult := benchmarkSpeedMultiplier(profile)
-	minM := max(1, int(math.Round(float64(desc.Questions)*lowSec*mult/60.0)))
-	maxM := max(minM+1, int(math.Round(float64(desc.Questions)*highSec*mult/60.0)))
-	return desc.Questions, minM, maxM, true
+	baseLow, baseHigh := bundleBaselineSecondsPerCase(desc.Kind)
+	mult := benchmarkSpeedMultiplier(profile) * benchmarkReasoningMultiplier(desc.Kind, profile.ReasoningMode)
+	q := float64(desc.Questions)
+	return desc.Questions, q * baseLow * mult, q * baseHigh * mult, true
+}
+
+func benchmarkBundleMetaFor(bundle string, profile benchmarkETAProfile) (questions, minMin, maxMin int, known bool) {
+	q, lowSec, highSec, known := benchmarkBundleSecondsFor(bundle, profile)
+	if !known {
+		return 0, 0, 0, false
+	}
+	minMin, maxMin = benchmarkMinutesFor(lowSec, highSec)
+	return q, minMin, maxMin, true
 }
 
 func benchmarkBundleMetaTextFor(bundle string, profile benchmarkETAProfile) string {
-	q, minM, maxM, known := benchmarkBundleMetaFor(bundle, profile)
+	q, lowSec, highSec, known := benchmarkBundleSecondsFor(bundle, profile)
 	if !known {
 		return tr("dashboard.bundle.meta_external")
 	}
+	if highSec < 60 {
+		key := pick(q == 1, "dashboard.bundle.meta_single_under_min", "dashboard.bundle.meta_count_under_min")
+		return trf(key, "questions", q)
+	}
+	minM, maxM := benchmarkMinutesFor(lowSec, highSec)
 	key := pick(q == 1, "dashboard.bundle.meta_single_eta", "dashboard.bundle.meta_count_eta")
 	return trf(key, "questions", q, "min", minM, "max", maxM)
 }
@@ -273,22 +307,29 @@ func benchmarkSelectionCostSummaryFor(selected []string, profile benchmarkETAPro
 		return tr("dashboard.cost.none_selected")
 	}
 	totalQ, totalMin, totalMax, knownCount, unknownCount := 0, 0, 0, 0, 0
+	totalHigh := 0.0
 	for _, b := range selected {
-		q, minM, maxM, known := benchmarkBundleMetaFor(b, profile)
-		if known {
-			knownCount++
-			totalQ += q
-			totalMin += minM
-			totalMax += maxM
-		} else {
+		q, lowSec, highSec, known := benchmarkBundleSecondsFor(b, profile)
+		if !known {
 			unknownCount++
+			continue
 		}
+		knownCount++
+		totalQ += q
+		totalHigh += highSec
+		minM, maxM := benchmarkMinutesFor(lowSec, highSec)
+		totalMin += minM
+		totalMax += maxM
 	}
 	if knownCount == 0 {
 		return trf("dashboard.cost.selected_summary_external", "suites", len(selected))
 	}
 	if unknownCount > 0 {
 		return trf("dashboard.cost.selected_summary_mixed", "suites", len(selected), "questions", totalQ, "min", totalMin)
+	}
+	if totalHigh < 60 {
+		key := pick(len(selected) == 1, "dashboard.cost.selected_summary_one_under_min", "dashboard.cost.selected_summary_under_min")
+		return trf(key, "suites", len(selected), "questions", totalQ)
 	}
 	if len(selected) == 1 {
 		return trf("dashboard.cost.selected_summary_one", "questions", totalQ, "min", totalMin, "max", totalMax)
@@ -330,5 +371,5 @@ func (s *viewState) benchmarkETAProfile() benchmarkETAProfile {
 			m = &found
 		}
 	}
-	return benchmarkETAProfile{Model: m, MeasuredTPS: s.measuredModelTPSForBenchmark(m)}
+	return benchmarkETAProfile{Model: m, MeasuredTPS: s.measuredModelTPSForBenchmark(m), ReasoningMode: s.effectiveReasoningMode()}
 }

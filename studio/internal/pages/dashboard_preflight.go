@@ -158,6 +158,9 @@ func (w *viewState) renderBenchmarkCostSummaryBar(checked []string, createDisabl
 					svgGlyph(remixicon.Clock, 14, pick(len(checked) > 0, t.Color.AccentFg, t.Color.FgTertiary))
 					bodyTxt(costText, pick(len(checked) > 0, t.Color.FgPrimary, t.Color.FgSecondary), style.FontWeight(600), style.FontFeatures("tnum"), style.Pretty(true), style.MinWidth(0))
 				}).Style(fillMin0)
+				emitIf(len(checked) > 0, func() {
+					capTxt(tr("dashboard.cost.eta_hint"), t.Color.FgTertiary, style.MinWidth(0), style.Pretty(true))
+				})
 				emitIf(assess.Live.Known || assess.Hardware.Known, func() {
 					renderDualLayerMemoryBadges(assess)
 				})

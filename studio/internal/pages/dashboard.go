@@ -1765,6 +1765,7 @@ func (s *viewState) completionView() {
 			})
 		}
 	}, style.MinHeight(120), sizeHeightTransition())
+	s.completionServiceBar(runs)
 	tipRow(t.Space.Rel.Tight, func() {
 		outlineIconButton(remixicon.RotateCw, tr("dashboard.completion.run_again")).OnClick(s.withNotify(s.newBenchmark))
 		primaryButton(tr(pick(path != "", "common.action.view_report", "dashboard.completion.view_reports"))).OnClick(s.withNotify(func() {
@@ -1787,9 +1788,6 @@ func runPassRate(run core.RunSummary) string {
 	emitIf(run.Score.Rate != nil, func() { line += fmt.Sprintf(" · %.1f%%", *run.Score.Rate*100) })
 	emitIf(run.Score.Failed > 0, func() { line += l10n.TRf("dashboard.completion.failed_note", "count", run.Score.Failed) })
 	return line
-}
-func gapDescription(score core.RunScore) string {
-	return pick(score.Unscorable > 0, l10n.TRf("dashboard.score.gap_unscorable", "count", score.Unscorable), pick(score.Missing > 0, l10n.TRf("dashboard.score.gap_missing", "count", score.Missing), l10n.TR("dashboard.score.gap_incomplete")))
 }
 func runDuration(run core.RunSummary) string {
 	from, err1 := time.Parse(time.RFC3339Nano, emptyText(run.StartedAt))

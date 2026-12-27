@@ -639,7 +639,7 @@ func (s *Service) CurrentServiceMemorySummary() ServiceMemoryBudget {
 	var hasActive bool
 	var hw catalog.MemoryPool
 	s.withLock(func() {
-		hasActive = len(s.preparingServices) > 0 || slices.ContainsFunc(s.managedServicesLocked(), func(st EngineState) bool { return st.State == "starting" || st.State == "running" })
+		hasActive = len(s.preparingServices) > 0 || s.hasStartingOrRunningServicesLocked()
 		hw = parseHardwareMemoryBudget(s.device.Snapshot, false)
 	})
 	var used, ref float64

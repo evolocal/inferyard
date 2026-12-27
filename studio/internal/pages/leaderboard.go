@@ -592,7 +592,7 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 						lbMuted1(chip).Style(lbTnum)
 					}
 					emitIf(cmdText != "", func() {
-						copyBtn := cardGhostIconButton(remixicon.Copy, tr("community.leaderboard.action.copy_cmd")).Key("lb-copy-" + row.Key).Style(st.Width(t.Control.XS), st.Height(t.Control.XS)).OnClick(s.lbN(func() { s.copyUsageText(cmdText) }))
+						copyBtn := cardGhostIconButton(remixicon.Copy, tr("community.leaderboard.action.copy_cmd")).Key("lb-copy-"+row.Key).Style(st.Width(t.Control.XS), st.Height(t.Control.XS)).OnClick(s.lbN(func() { s.copyUsageText(cmdText) }))
 						design.Tooltip(copyBtn, cmdText)
 					})
 					emitIf(row.ArtifactID != "", func() {
@@ -670,7 +670,11 @@ func (s *viewState) renderPelicanGallery() {
 							tFn := func() {
 								tipTrunc(capTxt(title, col.FgPrimary, w6, st.Grow(1), lbMin0, lb1Line).TruncateMiddle(), title, t.Type.Caption, false)
 							}
-							hCenter(rel.Atomic, func() { modelIconBox(resolveRichModelBrandIconHint(ident.Org, title), 20, t.Radius.XS); tFn(); lbOpt(quant) }).Style(lbFill)
+							hCenter(rel.Atomic, func() {
+								modelIconBox(resolveRichModelBrandIconHint(ident.Org, title), 20, t.Radius.XS)
+								tFn()
+								lbOpt(quant)
+							}).Style(lbFill)
 							emitIf(ident.Org != "" || ident.Derived != nil, func() {
 								hWrapCenter(rel.Atomic, func() {
 									emitIf(ident.Org != "", func() { lbMuted1(ident.Org) })
@@ -707,14 +711,15 @@ func (s *viewState) renderPelicanLightboxDialog() {
 	title, quant, _ := resolveModelMeta(lb.metaIdx, it.ArtifactID, it.ModelTitle, it.ModelQuantization, "")
 	modalW, stageH := lightboxModalBounds(460, 260)
 	onClose, copyLbl, onCopy := func() { lb.lightboxOpen, lb.lightboxItem = false, nil; s.releasePelicanSVGStage() }, tr("community.pelican.copy_svg"), func() { s.copyToClipboardKeys(it.SVG, "community.pelican.copied", "community.pelican.copy_failed") }
+	dark, stageKey := currentTheme().Dark, it.SVG+pick(currentTheme().Dark, "\x00dark", "\x00light")
 	stageReady := func() bool {
-		if doc, ok := buildSVGPreviewHTML(it.SVG); lbTrim(it.SVG) != "" && ok {
+		if doc, ok := buildSVGPreviewHTMLWithTheme(it.SVG, svgStageBgCheckerboard, dark); lbTrim(it.SVG) != "" && ok {
 			if lb.lightboxStage == nil && !lb.lightboxStageFail {
 				var err error
-				lb.lightboxStage, err = s.createSVGStage()
+				lb.lightboxStage, err = s.createSVGStage(svgStageBgCheckerboard, dark)
 				lb.lightboxStageFail, lb.lightboxStageKey = err != nil, ""
 			}
-			emitIf(lb.lightboxStage != nil && lb.lightboxStageKey != it.SVG, func() { lb.lightboxStage.loadHTML(doc); lb.lightboxStageKey = it.SVG })
+			emitIf(lb.lightboxStage != nil && lb.lightboxStageKey != stageKey, func() { lb.lightboxStage.loadHTML(doc); lb.lightboxStageKey = stageKey })
 			return lb.lightboxStage != nil && lb.lightboxStage.native() != nil
 		}
 		s.releasePelicanSVGStage()
@@ -722,7 +727,7 @@ func (s *viewState) renderPelicanLightboxDialog() {
 	}
 	hdrBody := func() { truncText(title, ct, 600, fp, false); lbOpt(quant); lbNeut(it.CaseID) }
 	s.renderLightboxDialog("pelican-lightbox", title, &lb.lightboxOpen, modalW, onClose, nil, func(func()) { hCenter(rel.Atomic, hdrBody) }, func() {
-		ui.Box().Key("pelican-lightbox-stage").Style(lbFill, st.Height(stageH), st.Radius(t.Radius.Control), st.Background(design.PaletteFor(false).Background), border1(pick(currentPreferences().HighContrast, t.Color.BorderStrong, t.Color.BorderSubtle)), centerXY, st.Overflow(st.Clip)).Children(func() {
+		ui.Box().Key("pelican-lightbox-stage").Style(lbFill, st.Height(stageH), st.Radius(t.Radius.Control), st.Background(svgStageBackdropColor(svgStageBgCheckerboard, dark)), border1(pick(currentPreferences().HighContrast, t.Color.BorderStrong, t.Color.BorderSubtle)), centerXY, st.Overflow(st.Clip)).Children(func() {
 			if stageReady() {
 				ui.WebView(lb.lightboxStage.native()).Key("pelican-lightbox-webview").Style(lbFill, st.Height(st.Fill))
 			} else if svg := lb.cachedPelicanSVG(it); svg != nil {
