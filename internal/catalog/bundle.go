@@ -603,6 +603,17 @@ func backfillEmbeddedMetadata(doc *RawCatalog) {
 	for i := range models {
 		origModelPub := strings.TrimSpace(models[i].Publisher)
 		if em, ok := embModels[models[i].ID]; ok {
+			if len(em.Capabilities) > 0 {
+				merged := slices.Clone(models[i].Capabilities)
+				for _, cap := range em.Capabilities {
+					if !slices.Contains(merged, cap) {
+						merged = append(merged, cap)
+					}
+				}
+				if len(merged) != len(models[i].Capabilities) {
+					models[i].Capabilities = merged
+				}
+			}
 			if strings.TrimSpace(models[i].BaseModel) == "" && strings.TrimSpace(em.BaseModel) != "" {
 				models[i].BaseModel = strings.TrimSpace(em.BaseModel)
 				if embPub := strings.TrimSpace(em.Publisher); embPub != "" && !strings.EqualFold(origModelPub, embPub) {

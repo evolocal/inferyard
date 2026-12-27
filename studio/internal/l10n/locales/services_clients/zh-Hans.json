@@ -132,5 +132,7 @@
   "services.gateway.badge.current": "current",
   "services.tab.clients": "应用接入",
   "services.tab.clients_count": "应用接入 ({count})",
-  "services.tab.services": "模型服务"
+  "services.tab.services": "模型服务",
+  "services.agent_ready.reason.model_unsupported": "该模型不支持工具调用，无法用于 Agent",
+  "services.agent_ready.reason.security_blocked": "该模型已被安全策略禁用，无法用于 Agent"
 }

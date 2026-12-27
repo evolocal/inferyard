@@ -2,7 +2,6 @@ package pages
 
 import (
 	"cmp"
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -10,7 +9,6 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
-	"inferyard/studio/internal/inferyard"
 )
 
 const (
@@ -145,70 +143,6 @@ func (s *viewState) modelsPageView() {
 	s.assetDeleteDialog(pending)
 	s.renderActiveLibraryDrawers()
 }
-func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnapshot) {
-	t, opts := design.TokensOf(), s.modelsCatalogOpts(isRemote, node)
-	opts.keyPrefix, opts.hideHeading = "models-rec", true
-	snap, used := s.launchableSpotlight(s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)), map[string]bool{}
-	hasPrimary := snap.Spotlight.Primary != nil
-	emitIf(hasPrimary, func() {
-		_, hasPrimary = findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
-		used[snap.Spotlight.Primary.FamilyID] = true
-	})
-	for _, sp := range snap.Spotlight.SidePicks {
-		used[sp.FamilyID] = true
-	}
-	var verified, fallback []inferyard.ModelCatalogFamily
-	for _, fam := range snap.Families {
-		emitIf(!used[fam.ID] && fam.BestVariant.Fit.Level != "incompatible", func() {
-			if fam.CurationTier == "verified" {
-				verified = append(verified, fam)
-			} else {
-				fallback = append(fallback, fam)
-			}
-		})
-	}
-	more := pick(len(verified) > 0 || snap.Spotlight.Primary != nil, verified, fallback)
-	if !hasPrimary && len(more) == 0 {
-		if s.isCatalogSpotlightPending(opts) {
-			renderCatalogSpotlightSkeleton(opts)
-			return
-		}
-		offline := isRemote && !node.Online
-		emptyGuideCard(emptyGuideOptions{
-			Icon: remixicon.Star, Title: tr(pick(offline, "nodes.lib.rec_unavailable", "models.recommended.empty_title")), Description: pick(offline, "", tr("models.recommended.empty_desc")), Surface: emptySunken,
-			Action: func() {
-				hWrapCenter(t.Space.Rel.Tight, func() {
-					button(tr("models.catalog.browse_all")).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
-					emitIf(!isRemote && !s.deviceCollectionBlocked(), func() { outlineButton(tr("downloads.starter.redetect")).OnClick(s.withNotify(s.refreshDevice)) })
-				})
-			},
-		})
-		return
-	}
-	hasBaselineBar := len(s.catalogInstalledBaselineCandidates(snap)) > 0
-	emitIf(hasBaselineBar, func() {
-		keyRow("models-rec-source-bar-"+opts.nodeKey, t.Space.Rel.Tight, func() {
-			s.renderRecommendedBaselineBar(snap, opts)
-		}, fillMin0, style.Wrap(true), style.Align(style.Center))
-	})
-	emitIf(hasPrimary, func() { s.renderCatalogSpotlight(snap, opts) })
-	emitIf(len(more) > 0, func() {
-		vStack(t.Space.Rel.Tight, func() {
-			rowOf(t.Space.Rel.Tight, func() {
-				hCenter(t.Space.Rel.Tight, func() {
-					heading(tr("models.recommended.more_heading"), 2)
-					mutedNum(fmt.Sprintf("%d", len(more)))
-				}).Style(style.MinWidth(0))
-				trailingIconButton(design.ButtonGhost, tr("models.catalog.browse_all"), remixicon.ArrowRight).Style(noShrink, style.Margin(0, -design.TactileButtonMetricsFor(design.SizeMD).IconPaddingX, 0, 0)).OnClick(s.withNotify(func() { s.browseModels("all", "") }))
-			}, fillMin0, style.Wrap(true), style.Justify(style.SpaceBetween))
-			renderModelCardGrid("models-recommended-grid-"+opts.nodeKey, modelCardGridColumns(len(more)), func() {
-				for _, fam := range more {
-					s.renderCatalogFamilyCard(fam, opts)
-				}
-			})
-		}).Key("models-recommended-more-" + opts.nodeKey)
-	})
-}
 func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
 	t := design.TokensOf()
 	querySig := bindSignal(&s.modelLibrary.installedQuery, false)
@@ -297,22 +231,7 @@ func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapsh
 					return
 				}
 				engines, usable, unavailable := s.modelEngineInventory(reg.Engines), retainSlice(filtered, func(m core.ModelAsset) bool { return m.Available }), retainSlice(filtered, func(m core.ModelAsset) bool { return !m.Available })
-				renderCard := func(m core.ModelAsset) {
-					pick(isRemote, func() { s.remoteInstalledModelCard(node, engines, m, pending) }, func() { s.installedModelCard(m, engines, pending) })()
-				}
-				grid := func(key string, items []core.ModelAsset) {
-					renderModelCardGrid(key, modelCardGridColumns(len(items)), func() { mdlEach(items, renderCard) })
-				}
-				if len(usable) > 0 {
-					grid("library-installed-models-grid", usable)
-					mdlWhen(len(unavailable) > 0, func() {
-						design.FoldKeyedWith("installed-unavailable-fold-"+node.Record.NodeID, trf("models.installed.fold.unavailable", "count", len(unavailable)), true, false, func() {
-							grid("library-installed-models-unavailable-grid", unavailable)
-						})
-					})
-				} else if len(unavailable) > 0 {
-					grid("library-installed-models-grid", unavailable)
-				}
+				s.renderInstalledModelSections(node, engines, usable, unavailable, isRemote, pending)
 			})
 		}, style.MinHeight(220), siblingPositionTransition())
 	})

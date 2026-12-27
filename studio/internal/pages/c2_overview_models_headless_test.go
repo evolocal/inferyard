@@ -358,9 +358,9 @@ func TestVisualGridRowHeightAndBaselineParity(t *testing.T) {
 	t.Run("installed_models_3col_mixed_running_state_equal_card_heights", func(t *testing.T) {
 		eng := core.EngineAsset{Name: "llama.cpp · b13712", Family: "llama-cpp", Backend: "metal", Version: "b13712", Path: "/engines/llama"}
 		models := []core.ModelAsset{
-			{Name: "Demo-Dir-Model", Format: "directory", Available: true, SizeBytes: ptr(int64(111)), ContextLength: ptr(int64(8192)), Path: "/models/Demo-Dir-Model"},
+			{Name: "Demo-Dir-Model", Format: "directory", Available: true, SizeBytes: ptr(int64(111)), ContextLength: ptr(int64(32768)), Path: "/models/Demo-Dir-Model"},
 			{Name: "Demo-LongCtx-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(239)), ContextLength: ptr(int64(262144)), Path: "/models/Demo-LongCtx-Q4_K_M.gguf"},
-			{Name: "Demo-Small-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(237)), ContextLength: ptr(int64(8192)), Path: "/models/Demo-Small-Q4_K_M.gguf"},
+			{Name: "Demo-Small-Q4_K_M.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(237)), ContextLength: ptr(int64(32768)), Path: "/models/Demo-Small-Q4_K_M.gguf"},
 		}
 		s := newLOCA24TestState("models", []core.EngineAsset{eng}, models, c2Snap64G22Free)
 		s.managedServices = []core.EngineState{runningStandaloneSvc("svc-long", models[1].Name, eng.Name, "llama-cpp", 8192, 48857)}

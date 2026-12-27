@@ -61,3 +61,45 @@ func TestAssessAgentReadiness(t *testing.T) {
 		t.Fatalf("remote route must not match local service with same ServiceID, got %+v", got)
 	}
 }
+
+func TestAssessModelAssetAgentReadiness(t *testing.T) {
+	int64Ref := func(v int64) *int64 { return &v }
+	toolEntry := &CatalogEntry{Capabilities: []string{"reasoning", "tool_use"}, MaxContext: 131072}
+	toolModel := ModelAsset{Available: true, ContextLength: int64Ref(131072)}
+	if got := AssessModelAssetAgentReadiness(toolModel, "llama-cpp", 32768, toolEntry); !got.Ready || got.ContextWindow != 32768 {
+		t.Fatalf("tool-use catalog model = %+v, want Ready=true", got)
+	}
+	lightEntry := &CatalogEntry{Capabilities: []string{"lightweight"}, MaxContext: 32768}
+	if got := AssessModelAssetAgentReadiness(toolModel, "llama-cpp", 32768, lightEntry); got.Ready || got.Reason != AgentReasonModelUnsupported {
+		t.Fatalf("lightweight non-tool model = %+v, want model_unsupported", got)
+	}
+	smallEntry := &CatalogEntry{Capabilities: []string{"tool_use"}, MaxContext: 16384}
+	smallModel := ModelAsset{Available: true, ContextLength: int64Ref(16384)}
+	if got := AssessModelAssetAgentReadiness(smallModel, "llama-cpp", 16384, smallEntry); got.Ready || got.Reason != AgentReasonContextTooSmall {
+		t.Fatalf("small-context model = %+v, want context_too_small", got)
+	}
+	if got := AssessModelAssetAgentReadiness(toolModel, "llama-cpp", 8192, toolEntry); got.Ready || got.Reason != AgentReasonContextTooSmall {
+		t.Fatalf("small recommended context = %+v, want context_too_small", got)
+	}
+	blocked := toolModel
+	blocked.Security = CheckCatalogModelSecurity("https://huggingface.co/AmbreAi/Qwen4-35B-A3B-Uncensored-GGUF/blob/main/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf", "")
+	if blocked.Security == nil {
+		t.Fatal("expected blocked security report")
+	}
+	if got := AssessModelAssetAgentReadiness(blocked, "llama-cpp", 32768, toolEntry); got.Ready || got.Reason != AgentReasonSecurityBlocked {
+		t.Fatalf("security-blocked model = %+v, want security_blocked", got)
+	}
+	uncataloged := ModelAsset{Available: true, ContextLength: int64Ref(65536)}
+	if got := AssessModelAssetAgentReadiness(uncataloged, "mlx-lm", 32768, nil); !got.Ready {
+		t.Fatalf("uncataloged >=32K model = %+v, want Ready=true", got)
+	}
+	unavailable := toolModel
+	unavailable.Available = false
+	if got := AssessModelAssetAgentReadiness(unavailable, "llama-cpp", 32768, toolEntry); got.Ready || got.Reason != "" || got.MinContextWindow != MinAgentContextWindow {
+		t.Fatalf("unavailable model = %+v, want non-ready without reason", got)
+	}
+	maxCtxFromCatalog := ModelAsset{Available: true}
+	if got := AssessModelAssetAgentReadiness(maxCtxFromCatalog, "llama-cpp", 32768, &CatalogEntry{Capabilities: []string{"tool_use"}, MaxContext: 16384}); got.Ready || got.Reason != AgentReasonContextTooSmall {
+		t.Fatalf("catalog max context fallback = %+v, want context_too_small", got)
+	}
+}

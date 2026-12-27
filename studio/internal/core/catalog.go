@@ -71,9 +71,11 @@ type (
 	}
 	CatalogEntry struct {
 		ID, Format, Title, Family, Publisher, ModelTitle, ModelPublisher, BaseModel, Architecture, Parameters, Quantization, HomepageURL, Summary, URL, MirrorLabel, MirrorURL, SHA256, Profile, RuntimeURL, RuntimeSHA256, Revision, Platform, PolystrataFamily, PolystrataModel, Reason, Note string
-		Kind                                                                                                                                                                                                                                             CatalogKind
-		RecommendedContext, MinRAMBytes, Bytes, RuntimeBytes                                                                                                                                                                                             int64
-		RuntimeArchives                                                                                                                                                                                                                                  []CatalogRuntimeArchive
+		Kind                                                                                                                                                                                                                                                                                    CatalogKind
+		RecommendedContext, MinRAMBytes, Bytes, RuntimeBytes                                                                                                                                                                                                                                    int64
+		MaxContext                                                                                                                                                                                                                                                                              int64
+		Capabilities                                                                                                                                                                                                                                                                            []string
+		RuntimeArchives                                                                                                                                                                                                                                                                         []CatalogRuntimeArchive
 	}
 	EngineSpeedRecord struct {
 		Measurement     *catalog.RawEvidence `json:"-"`
@@ -143,6 +145,7 @@ func CatalogEntryByID(id string) (CatalogEntry, bool) {
 func CatalogEntryByURL(u string) (CatalogEntry, bool) {
 	return catalogFind(func(e CatalogEntry) bool { return u != "" && (e.URL == u || e.MirrorURL == u) })
 }
+func (e CatalogEntry) HasCapability(cap string) bool { return slices.Contains(e.Capabilities, cap) }
 func ReleaseChannelRank(ch ReleaseChannel) int {
 	return cmp.Or(map[ReleaseChannel]int{ReleaseStable: 1, ReleaseLatest: 2, ReleasePreRelease: 3, ReleaseSnapshot: 4}[ch], 5) - 1
 }
@@ -648,7 +651,7 @@ func RefreshModelCatalogRemote(ctx context.Context) catalog.RefreshResult {
 	return res
 }
 func CatalogEntryFromVariant(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, locale string) CatalogEntry {
-	e := CatalogEntry{Kind: CatalogModel, ID: v.ID, Format: v.Format, Title: v.Title.ForLocale(locale), Family: pickStr(v.Format == "strata_pack", "polystrata", v.Engine), Publisher: v.Publisher, ModelTitle: fam.Title, ModelPublisher: fam.Publisher, BaseModel: fam.BaseModel, Architecture: fam.Architecture, Parameters: fam.Params, Quantization: v.Quantization, RecommendedContext: v.RecommendedContext, MinRAMBytes: v.Fit.MemUsedBytes, Bytes: v.DownloadBytes, HomepageURL: pickStr(v.Format == "strata_pack", cmp.Or(v.HomepageURL, "https://github.com/simplexai-labs/PolyStrata"), v.HomepageURL), Summary: v.Summary.ForLocale(locale), URL: v.URL, MirrorLabel: v.MirrorLabel, MirrorURL: v.MirrorURL, SHA256: v.SHA256, Platform: v.Platform, PolystrataFamily: v.PolystrataFamily, PolystrataModel: v.PolystrataModel}
+	e := CatalogEntry{Kind: CatalogModel, ID: v.ID, Format: v.Format, Title: v.Title.ForLocale(locale), Family: pickStr(v.Format == "strata_pack", "polystrata", v.Engine), Publisher: v.Publisher, ModelTitle: fam.Title, ModelPublisher: fam.Publisher, BaseModel: fam.BaseModel, Architecture: fam.Architecture, Parameters: fam.Params, Quantization: v.Quantization, RecommendedContext: v.RecommendedContext, MinRAMBytes: v.Fit.MemUsedBytes, Bytes: v.DownloadBytes, HomepageURL: pickStr(v.Format == "strata_pack", cmp.Or(v.HomepageURL, "https://github.com/simplexai-labs/PolyStrata"), v.HomepageURL), Summary: v.Summary.ForLocale(locale), URL: v.URL, MirrorLabel: v.MirrorLabel, MirrorURL: v.MirrorURL, SHA256: v.SHA256, Platform: v.Platform, PolystrataFamily: v.PolystrataFamily, PolystrataModel: v.PolystrataModel, MaxContext: fam.MaxContext, Capabilities: slices.Clone(fam.Capabilities)}
 	if v.Note != nil {
 		e.Note = v.Note.ForLocale(locale)
 	}
@@ -682,7 +685,7 @@ func unifiedModelCatalogEntries() (out []CatalogEntry) {
 				continue
 			}
 			prof := pick(len(art.Profiles) > 0, append(art.Profiles, catalog.RawProfile{})[0], catalog.RawProfile{})
-			e := CatalogEntry{Kind: CatalogModel, ID: art.ID, Format: art.Format, Title: art.Title.ForLocale(locale), Family: pickStr(art.Format == "strata_pack", "polystrata", prof.Engine), Publisher: art.Publisher, ModelTitle: fam.Title, ModelPublisher: fam.Publisher, BaseModel: fam.BaseModel, Architecture: fam.Architecture, Parameters: fam.Params, Quantization: art.Quantization, RecommendedContext: prof.EffectiveRecommendedContext(), MinRAMBytes: prof.MinRAMBytes, Bytes: art.DownloadBytes, HomepageURL: pickStr(art.Format == "strata_pack", cmp.Or(homepage, "https://github.com/simplexai-labs/PolyStrata"), homepage), Summary: art.Summary.ForLocale(locale), URL: urlStr, MirrorLabel: mirrorLabel, MirrorURL: mirrorURL, SHA256: art.SHA256, Platform: art.Platform}
+			e := CatalogEntry{Kind: CatalogModel, ID: art.ID, Format: art.Format, Title: art.Title.ForLocale(locale), Family: pickStr(art.Format == "strata_pack", "polystrata", prof.Engine), Publisher: art.Publisher, ModelTitle: fam.Title, ModelPublisher: fam.Publisher, BaseModel: fam.BaseModel, Architecture: fam.Architecture, Parameters: fam.Params, Quantization: art.Quantization, RecommendedContext: prof.EffectiveRecommendedContext(), MinRAMBytes: prof.MinRAMBytes, Bytes: art.DownloadBytes, HomepageURL: pickStr(art.Format == "strata_pack", cmp.Or(homepage, "https://github.com/simplexai-labs/PolyStrata"), homepage), Summary: art.Summary.ForLocale(locale), URL: urlStr, MirrorLabel: mirrorLabel, MirrorURL: mirrorURL, SHA256: art.SHA256, Platform: art.Platform, MaxContext: fam.MaxContext, Capabilities: slices.Clone(fam.Capabilities)}
 			if art.Note != nil {
 				e.Note = art.Note.ForLocale(locale)
 			}

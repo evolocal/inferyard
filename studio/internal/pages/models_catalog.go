@@ -29,7 +29,7 @@ var (
 	mdlFitKind               = map[mdlFitTier]design.StateKind{"optimal": mdlSS, "fits": mdlSI, "tight": mdlSW, "hybrid": mdlSA}
 	mdlFitReasonKind         = map[string]int{"optimal_headroom": 1, "fits_recommended_context": 1, "tight_memory": 1, "hybrid_offload": 1, "cpu_runs": 1, "smaller_tier_available": 1, "platform_unsupported": 2, "backend_unsupported": 2, "apple_silicon_gen_unsupported": 2, "macos_version_unsupported": 2, "insufficient_vram": 3, "insufficient_ram": 3, "insufficient_disk": 3, "launch_memory": 4}
 	mdlCatCurations          = [][2]string{{"all", "models.catalog.curation.all"}, {"verified", "models.catalog.curation.verified"}, {"pending", "models.catalog.curation.pending"}}
-	mdlCatIntents            = [][2]string{{"all", "models.catalog.intent.all"}, {"balanced", "models.catalog.intent.balanced"}, {"coding", "models.catalog.intent.coding"}, {"fast", "models.catalog.intent.fast"}, {"quality", "models.catalog.intent.quality"}, {"long_context", "models.catalog.intent.long_context"}}
+	mdlCatIntents            = [][2]string{{"all", "models.catalog.intent.all"}, {"balanced", "models.catalog.intent.balanced"}, {"coding", "models.catalog.intent.coding"}, {"fast", "models.catalog.intent.fast"}, {"quality", "models.catalog.intent.quality"}, {"long_context", "models.catalog.intent.long_context"}, {"agent", "models.catalog.intent.agent"}, {"community_tuned", "models.catalog.intent.community_tuned"}}
 	mdlSpeedMetricKeys       = map[string]string{"decode_tps": "models.catalog.metric.decode", "output_tps": "models.catalog.metric.output"}
 	mdlUnitSuffixes          = []string{" tok/s", " GiB", " MiB", " KiB", " TiB", " TB", " GB", " MB", " KB"}
 )
@@ -47,6 +47,7 @@ type (
 		snapshots                                                                 map[string]mdlCatSnap
 		snapshotHashes, loadingHashes                                             map[string]string
 		cachedFingerprint, curationFilter, intentFilter, engineFilter, engineName string
+		recommendedCategory                                                       string
 		drawerNodeKey, drawerFamilyID, drawerVariantID                            string
 		baselineModelKey                                                          string
 		fingerprintCheckedAt, memoryRefreshedAt                                   time.Time
@@ -173,7 +174,9 @@ func (s *viewState) catalogEngineFilterActive() bool {
 func (s *viewState) resetModelSearch() {
 	st, ml := s.ensureModelCatalogUI(), &s.modelLibrary
 	st.curationFilter, st.intentFilter, st.engineFilter, st.engineName, st.onlyCompatible, st.drawerOpen = "all", "all", "all", "", false, false
+	st.recommendedCategory = "all"
 	ml.catalogQuery, ml.installedEngineFilter, ml.installedEngineName, ml.installedSourceFilter, ml.installedQuery = "", "all", "", installedSourceAll, ""
+	ml.installedCategoryFilter = "all"
 }
 func (s *viewState) browseModelsTab(dl bool, fam, eng string) {
 	mdlDo(s.clearModelsReturn, s.resetInferenceAssetPage, s.resetModelSearch)()
@@ -191,6 +194,10 @@ func (s *viewState) browseModelsTab(dl bool, fam, eng string) {
 }
 func (s *viewState) browseModels(f, e string)          { s.browseModelsTab(true, f, e) }
 func (s *viewState) browseInstalledModels(f, e string) { s.browseModelsTab(false, f, e) }
+func (s *viewState) browseModelsWithIntent(intent string) {
+	s.browseModels("all", "")
+	s.modelCatalog.intentFilter = cmp.Or(intent, "all")
+}
 func (s *viewState) supportedModelsCount(nk string, snap inferyard.ModelCatalogSnapshot, famID, engName string) int {
 	return s.cachedSupportedModelsCount(nk, snap, famID, engName, func() int {
 		engs, dw := s.catalogFilterEngines(&modelCatalogUIState{engineFilter: famID, engineName: engName}), s.activeTargetIsDarwin()
@@ -893,10 +900,15 @@ func (s *viewState) filterCatalogFamilies(families []inferyard.ModelCatalogFamil
 			}
 			vars := pick(len(proj.Variants) == 0 && proj.BestVariant.ID != "", []mdlCatVar{proj.BestVariant}, proj.Variants)
 			proj.Variants = mdlFilterMap(vars, func(v mdlCatVar) (mdlCatVar, bool) {
-				mdlWhen(st.intentFilter == "long_context", func() { v = v.ForRun(v.Engine, v.Fit.Backend, catalog.LongContext) })
+				if st.intentFilter == "long_context" {
+					v = v.ForRun(v.Engine, v.Fit.Backend, catalog.LongContext)
+				}
+				if st.intentFilter == catalog.IntentAgent && !s.variantFitsAgentHardware(proj, v) {
+					return v, false
+				}
 				plan := s.catalogLaunchFor(proj, v)
 				v, v.Fit, v.Ready = plan.variant, plan.fit, plan.canLaunch()
-				return v, !plan.missingSource && (st.intentFilter != "long_context" || plan.opt.RecommendedContext >= catalog.LongContext) && v.MatchesFilters(proj.Intents, proj.MaxContext, st.intentFilter, st.curationFilter)
+				return v, !plan.missingSource && (st.intentFilter != "long_context" || plan.opt.RecommendedContext >= catalog.LongContext) && catalog.MatchesCategoryFilter(proj, v, st.intentFilter, st.curationFilter)
 			})
 			if len(proj.Variants) == 0 {
 				return proj, false

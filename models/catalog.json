@@ -171,7 +171,8 @@
       "capabilities": [
         "moe",
         "reasoning",
-        "polystrata"
+        "polystrata",
+        "tool_use"
       ],
       "featured_rank": 100,
       "id": "qwen3.8-flash-next",
@@ -241,7 +242,8 @@
       ],
       "capabilities": [
         "multilingual",
-        "reasoning"
+        "reasoning",
+        "tool_use"
       ],
       "featured_rank": 99,
       "id": "gemma-4-31b",
@@ -429,7 +431,8 @@
       "capabilities": [
         "moe",
         "multilingual",
-        "polystrata"
+        "polystrata",
+        "tool_use"
       ],
       "featured_rank": 98,
       "id": "gemma-4-26b-a4b",
@@ -1678,7 +1681,8 @@
         "moe",
         "reasoning",
         "coding",
-        "polystrata"
+        "polystrata",
+        "tool_use"
       ],
       "featured_rank": 96,
       "id": "qwen3.6-35b-a3b",
@@ -1850,7 +1854,8 @@
       ],
       "capabilities": [
         "reasoning",
-        "coding"
+        "coding",
+        "tool_use"
       ],
       "featured_rank": 95,
       "id": "qwen3.8-27b",
@@ -1922,7 +1927,8 @@
       "capabilities": [
         "moe",
         "reasoning",
-        "long_context"
+        "long_context",
+        "tool_use"
       ],
       "featured_rank": 93,
       "id": "qwen3-next-80b-a3b",
@@ -2202,7 +2208,8 @@
       "capabilities": [
         "moe",
         "coding",
-        "polystrata"
+        "polystrata",
+        "tool_use"
       ],
       "featured_rank": 90,
       "id": "qwen3.8-flash-next-coder",
@@ -2275,7 +2282,9 @@
       "capabilities": [
         "moe",
         "coding",
-        "reasoning"
+        "reasoning",
+        "community_tuned",
+        "tool_use"
       ],
       "featured_rank": 89,
       "id": "glm-5.3-flash-152e",
@@ -2358,7 +2367,8 @@
       ],
       "capabilities": [
         "reasoning",
-        "multilingual"
+        "multilingual",
+        "tool_use"
       ],
       "featured_rank": 88,
       "id": "qwen3-8b",
@@ -3940,7 +3950,8 @@
         "moe",
         "reasoning",
         "coding",
-        "tool_use"
+        "tool_use",
+        "community_tuned"
       ],
       "featured_rank": 75,
       "id": "qwen4-35b-a3b-uncensored",
@@ -4174,7 +4185,9 @@
         "reasoning",
         "coding",
         "multilingual",
-        "long_context"
+        "long_context",
+        "community_tuned",
+        "tool_use"
       ],
       "featured_rank": 50,
       "id": "qwen4-27b-a3b-heretic-reap",
@@ -4276,7 +4289,8 @@
         "reasoning",
         "coding",
         "tool_use",
-        "long_context"
+        "long_context",
+        "community_tuned"
       ],
       "featured_rank": 60,
       "id": "qwen4-35b-a3b-fable-5-coding",
