@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strings"
 
@@ -279,55 +280,65 @@ func (s *viewState) renderServicesEmptyQuickStartCard(rt core.NodeRuntimeSlice) 
 	cands := s.servicesQuickStartModels(4)
 
 	cardColumn(g.Group, func() {
-			vStack(g.Atomic, func() {
-				heading(tr("services.empty.quickstart_title"), 3).Style(svcMin0)
-				capTxt(tr("services.empty.quickstart_sub"), c.FgSecondary, svcMin0)
+		vStack(g.Atomic, func() {
+			heading(tr("services.empty.quickstart_title"), 3).Style(svcMin0)
+			capTxt(tr("services.empty.quickstart_sub"), c.FgSecondary, svcMin0)
+		})
+		if len(cands) == 0 {
+			cardInsetWell(ui.Column().Key("services-empty-no-models").Style(svcFill0, sy.Gap(g.Atomic), sy.Padding(in.NestedX, in.Surface))).Children(func() {
+				bodyTxt(tr("services.empty.quickstart_none_title"), c.FgPrimary, sy.FontWeight(600))
+				prettyText(tr("services.empty.quickstart_none_desc")).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary))
 			})
-			if len(cands) == 0 {
-				cardInsetWell(ui.Column().Key("services-empty-no-models").Style(svcFill0, sy.Gap(g.Atomic), sy.Padding(in.NestedX, in.Surface))).Children(func() {
-					bodyTxt(tr("services.empty.quickstart_none_title"), c.FgPrimary, sy.FontWeight(600))
-					prettyText(tr("services.empty.quickstart_none_desc")).Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary))
-				})
-				return
-			}
-			vStack(g.Tight, func() {
-				for _, item := range cands {
-					m, eng, assess := item.model, item.engine, item.assess
-					title := cmp.Or(trim(m.Name), modelLabel(m))
-					badgeLbl, badgeKind := liveLaunchStatusBadgeSpec(assess.Live.Status)
-					metaParts := appendNonEmpty(nil,
-						pick(m.SizeBytes != nil && *m.SizeBytes > 0, formatBytes(m.SizeBytes), ""),
-						pick(assess.Live.EstimatedGB > 0, trf("common.model_picker.est_memory", "gb", formatMemoryGiB(assess.Live.EstimatedGB)), ""),
-						eng.Name,
-					)
-					canRun := (!assess.Live.Known || assess.Live.RunnableNow) && !s.busy && rt.Online
-					cardInsetWell(ui.Row().Key("services-quickstart-row-"+m.Name).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX))).Children(func() {
-						modelIconBox(resolveRichModelBrandIconHint(s.modelIconHint(title), formatModelBrandArch(m.Architecture), title), t.Control.SM, t.Radius.SM)
-						vGrow(g.Atomic, func() {
-							hWrapCenter(g.Tight, func() {
-								truncTextMiddle(title, ty.Body, 600, c.FgPrimary, false).Style(svcGrow0)
-								smBadge(badgeLbl, badgeKind, badgeSoft)
-							}).Style(svcFill0)
-							capTxt(strings.Join(metaParts, " · "), c.FgSecondary, svcTNum, svcOneLine).TruncateMiddle()
+			return
+		}
+		btnM := design.TactileButtonMetricsFor(design.SizeSM)
+		btnTxtStyle := sy.Of(sy.FontSize(btnM.LabelSize), sy.FontWeight(600))
+		startLbl, paramsLbl := tr("common.start"), tr("common.params")
+		actionMinW := float32(math.Ceil(float64(max(
+			ui.Current().ShapeText(startLbl, btnTxtStyle, 0).Width+btnM.IconSize+btnM.IconGap+btnM.IconPaddingX+btnM.PaddingX,
+			ui.Current().ShapeText(paramsLbl, btnTxtStyle, 0).Width+btnM.PaddingX*2,
+		) + btnM.Border*2)))
+		vStack(g.Tight, func() {
+			for _, item := range cands {
+				m, eng, assess := item.model, item.engine, item.assess
+				title := cmp.Or(trim(m.Name), modelLabel(m))
+				badgeLbl, badgeKind := liveLaunchStatusBadgeSpec(assess.Live.Status)
+				metaParts := appendNonEmpty(nil,
+					pick(m.SizeBytes != nil && *m.SizeBytes > 0, formatBytes(m.SizeBytes), ""),
+					pick(assess.Live.EstimatedGB > 0, trf("common.model_picker.est_memory", "gb", formatMemoryGiB(assess.Live.EstimatedGB)), ""),
+					eng.Name,
+				)
+				metaTxt := strings.Join(metaParts, " · ")
+				canRun := (!assess.Live.Known || assess.Live.RunnableNow) && !s.busy && rt.Online
+				cardInsetWell(ui.Row().Key("services-quickstart-row-"+m.Name).Style(svcFill0, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX))).Children(func() {
+					modelIconBox(resolveRichModelBrandIconHint(s.modelIconHint(title), formatModelBrandArch(m.Architecture), title), t.Control.SM, t.Radius.SM)
+					rowOf(g.Tight, func() {
+						ui.Column().Style(sy.Grow(1), sy.Basis(0), sy.MinWidth(140), svcMax100, sy.Gap(g.Atomic)).Children(func() {
+							truncTextMiddle(title, ty.Body, 600, c.FgPrimary, false).Style(svcMax100)
+							tipTrunc(capTxt(metaTxt, c.FgSecondary, svcTNum, svcOneLine, svcMax100), metaTxt, ty.Caption, false)
 						})
-						if canRun {
-							sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Play, tr("common.start")).
-								Key("services-quickstart-run-" + m.Name).
-								Label(tr("common.start") + " · " + title).
-								Style(svcNoShr, sy.AlignSelf(sy.Center)).
-								OnClick(s.act(func() { s.launchModelWithBudgetFallback(m, eng.Name) }))
-						} else {
-							sizedButton(design.ButtonOutline, design.SizeSM, tr("common.params")).
-								Key("services-quickstart-params-" + m.Name).
-								Label(tr("common.params") + " · " + title).
-								Style(svcNoShr, sy.AlignSelf(sy.Center)).
-								Disabled(s.busy || !rt.Online).
-								OnClick(s.act(func() { s.openServiceParamsDrawerForModelEngine(m, eng.Name) }))
-						}
-					})
-				}
-			}).Key("services-quickstart-list")
-		}).Key("services-empty-quickstart-card")
+						hWrapCenter(g.Tight, func() {
+							smBadge(badgeLbl, badgeKind, badgeSoft).Style(sy.Height(btnM.Height), sy.Padding(0, in.ControlCompact))
+							if canRun {
+								sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Play, startLbl).
+									Key("services-quickstart-run-"+m.Name).
+									Label(startLbl+" · "+title).
+									Style(svcNoShr, sy.MinWidth(actionMinW), sy.AlignSelf(sy.Center)).
+									OnClick(s.act(func() { s.launchModelWithBudgetFallback(m, eng.Name) }))
+							} else {
+								sizedButton(design.ButtonOutline, design.SizeSM, paramsLbl).
+									Key("services-quickstart-params-"+m.Name).
+									Label(paramsLbl+" · "+title).
+									Style(svcNoShr, sy.MinWidth(actionMinW), sy.AlignSelf(sy.Center)).
+									Disabled(s.busy || !rt.Online).
+									OnClick(s.act(func() { s.openServiceParamsDrawerForModelEngine(m, eng.Name) }))
+							}
+						}).Style(svcMax100, sy.AlignSelf(sy.Center))
+					}, svcGrow0, sy.Wrap(true))
+				})
+			}
+		}).Key("services-quickstart-list")
+	}).Key("services-empty-quickstart-card")
 }
 
 func (s *viewState) servicesOverviewTabView() {

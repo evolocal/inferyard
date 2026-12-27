@@ -30,6 +30,63 @@ func assertMidYParity(t *testing.T, label string, a, b ui.Rect, tol float64) {
 	}
 }
 
+func assertQuickStartRowsAligned(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	quickStartCard := requireFind(t, tt, tr("services.empty.quickstart_title"))
+	startPfx, paramsPfx := tr("common.start")+" · ", tr("common.params")+" · "
+	badgeNames := map[string]bool{
+		tr("common.memory_status.runnable_now"):            true,
+		tr("common.memory_status.runnable_after_stop"):     true,
+		tr("common.memory_status.exceeds_live_free"):       true,
+		tr("common.memory_status.exceeds_hardware_budget"): true,
+		tr("common.memory_status.unknown"):                 true,
+	}
+	var quickBadges, quickBtns []ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Offscreen || info.Bounds.Y <= quickStartCard.Y || info.Bounds.X < quickStartCard.X-4 {
+			continue
+		}
+		if info.Role == ui.RoleButton && (strings.HasPrefix(info.Name, startPfx) || strings.HasPrefix(info.Name, paramsPfx)) {
+			quickBtns = append(quickBtns, info)
+		}
+		if info.Role == 0 && badgeNames[info.Name] {
+			quickBadges = append(quickBadges, info)
+		}
+	}
+	if len(quickBtns) == 0 {
+		t.Fatalf("expected quick-start action buttons below %q", tr("services.empty.quickstart_title"))
+	}
+	for i, btn := range quickBtns {
+		matched := false
+		bestDiff := math.MaxFloat64
+		var bestBadge ui.AccessInfo
+		for _, b := range quickBadges {
+			if b.Bounds.X+b.Bounds.W > btn.Bounds.X+1 {
+				continue
+			}
+			d := math.Abs(float64((b.Bounds.Y + b.Bounds.H/2) - (btn.Bounds.Y + btn.Bounds.H/2)))
+			if d < bestDiff {
+				bestDiff = d
+				bestBadge = b
+				matched = true
+			}
+		}
+		if !matched {
+			t.Fatalf("missing quick-start status badge to the left of %q (btn=%+v badges=%+v)", btn.Name, btn.Bounds, quickBadges)
+		}
+		assertHeightParity(t, "quick-start badge vs action ("+btn.Name+")", bestBadge.Bounds, btn.Bounds, 0.5)
+		assertMidYParity(t, "quick-start badge vs action ("+btn.Name+")", bestBadge.Bounds, btn.Bounds, 0.5)
+		if i > 0 {
+			if diff := math.Abs(float64(btn.Bounds.W - quickBtns[0].Bounds.W)); diff > 0.5 {
+				t.Fatalf("quick-start action button width mismatch %.2fpx > 0.50px (%q=%.2f %q=%.2f)", diff, quickBtns[0].Name, quickBtns[0].Bounds.W, btn.Name, btn.Bounds.W)
+			}
+			if diff := math.Abs(float64(btn.Bounds.X - quickBtns[0].Bounds.X)); diff > 0.5 {
+				t.Fatalf("quick-start action button left rail mismatch %.2fpx > 0.50px (%q=%.2f %q=%.2f)", diff, quickBtns[0].Name, quickBtns[0].Bounds.X, btn.Name, btn.Bounds.X)
+			}
+		}
+	}
+}
+
 func TestVisualAlignmentAndControlHeightParityHeadless(t *testing.T) {
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
 
@@ -170,6 +227,7 @@ func TestVisualAlignmentAndControlHeightParityHeadless(t *testing.T) {
 		if diff := math.Abs(float64(heroCard.Y - memCard.Y)); diff > 0.5 {
 			t.Fatalf("empty services top cards misaligned: heroY=%.2f memY=%.2f", heroCard.Y, memCard.Y)
 		}
+		assertQuickStartRowsAligned(t, ttIdle)
 	})
 
 	t.Run("english_sidebar_workspace_switcher_shows_full_labels", func(t *testing.T) {
