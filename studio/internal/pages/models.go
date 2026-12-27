@@ -38,7 +38,7 @@ const (
 )
 
 var (
-	environmentName, modelParamSizeRe                                                                          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`), regexp.MustCompile(`(?i)(?:^|[-_.\s])(\d+(?:\.\d+)?[BM])(?:$|[-_.\s])`)
+	environmentName, modelParamSizeRe                                                                          = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`), regexp.MustCompile(`(?i)(?:^|[-_.\s])(\d+(?:\.\d+)?[BM](?:-A\d+(?:\.\d+)?[BM])?)(?:$|[-_.\s])`)
 	standaloneContextPresets                                                                                   = []int64{4096, 8192, 16384, 32768, 65536, 131072, 204800, 262144}
 	downloadStateKinds                                                                                         = map[string]design.StateKind{"done": mdlSS, "cancelling": mdlSW, "failed": mdlSD, "downloading": mdlSA}
 	modelBrandCanon                                                                                            = map[string]string{"qwen": "Qwen", "qwen2": "Qwen2", "qwen2.5": "Qwen2.5", "qwen3": "Qwen3", "llama": "Llama", "llama3": "Llama 3", "bonsai": "Bonsai", "ternary-bonsai": "Ternary-Bonsai", "smollm2": "SmolLM2", "deepseek": "DeepSeek", "deepseek2": "DeepSeek2", "gemma": "Gemma", "gemma2": "Gemma 2", "gemma3": "Gemma 3", "mistral": "Mistral", "phi": "Phi", "phi3": "Phi-3", "phi4": "Phi-4", "lfm2": "LFM2"}
@@ -826,15 +826,15 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 			fillRow(g.Tight, func() {
 				rowOf(g.Tight, func() {
 					modelIconBox(cmp.Or(resolveRichModelBrandIconHint(ident.Org, formatModelBrandArch(m.Architecture), title), ident.Org), t.Space.Scale.S6, t.Radius.SM)
-					te := mdlTxt(title, ty.Body, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
+					te := mdlTxt(title, ty.Body, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), sy.MaxLines(2), sy.LineHeight(1.32)).TruncateMiddle()
 					mdlIf(sumTxt != "" && m.Available, func() { design.TooltipVisual(te, title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, title, title, ty.Body, true) })
 					mdlIf(!m.Available, func() { mdlBadge("common.unavailable", mdlSW, badgeDot) }, mdlFn(bs != "", func() {
 						smBadge(tr("models.serve.badge."+bs), pick(bs == "running", mdlSS, pick(bs == "failed", mdlSD, mdlSA)), badgeDot)
 					}))
 					s.renderModelSecurityBadge(isRem, node, m, title, pending)
-				}, growMin0, sy.Align(sy.Center))
+				}, growMin0, sy.Align(sy.Start))
 				mdlWhen(sizeVal != "", func() { mdlTxt(sizeVal, ty.Caption, 500, c.FgSecondary, mdlTnum, noShrink, mdlOneLn) })
-			}).Style(sy.MinHeight(t.Control.XS))
+			}).Style(sy.MinHeight(t.Control.XS), sy.Align(sy.Start))
 
 			fl := mdlCond(isRem || m.Format != "", func() string { return core.ModelFormatLabel(m.Format) })
 			srcLbl, roLbl := installedModelSourceParts(isRem, m)
@@ -1564,7 +1564,8 @@ func (s *viewState) recommendedStandaloneContext(m core.ModelAsset) int64 {
 	return s.recommendedStandaloneContextFor(m, "")
 }
 func (s *viewState) recommendedStandaloneContextFor(m core.ModelAsset, engineName string) int64 {
-	return core.RecommendStandaloneContext(s.activeDevice().Snapshot, m, s.serviceParamsEngineFamily(engineName), nil, nil)
+	liveFree, liveKnown := s.liveAvailableMemoryForContext(m, engineName, nil)
+	return core.RecommendStandaloneContextForBudget(s.activeDevice().Snapshot, liveFree, liveKnown, m, s.serviceParamsEngineFamily(engineName), nil, nil)
 }
 func standaloneContextOptions(m core.ModelAsset) []design.NativeSelectOption[string] {
 	cl := mdlPosInt64(m.ContextLength)

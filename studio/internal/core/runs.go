@@ -134,10 +134,12 @@ type CaseProgress struct {
 	DurationMs      *float64    `json:"duration_ms"`
 	ElapsedMs       *int64      `json:"elapsed_ms,omitempty"`
 	ErrorCategory   *string     `json:"error_category"`
-	Prompt          *string     `json:"prompt,omitempty"`
-	Response        *string     `json:"response,omitempty"`
-	ReferenceAnswer *string     `json:"reference_answer,omitempty"`
-	RuleChecks      []RuleCheck `json:"rule_checks,omitempty"`
+	Prompt            *string     `json:"prompt,omitempty"`
+	ReasoningResponse *string     `json:"reasoning_response,omitempty"`
+	ReasoningChars    int         `json:"reasoning_chars,omitempty"`
+	Response          *string     `json:"response,omitempty"`
+	ReferenceAnswer   *string     `json:"reference_answer,omitempty"`
+	RuleChecks        []RuleCheck `json:"rule_checks,omitempty"`
 }
 type RunProgress struct {
 	Phase                *string        `json:"phase"`

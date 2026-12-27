@@ -15,7 +15,7 @@ import (
 
 func (s *viewState) openServiceParamsDrawerForNew() {
 	callIf(!s.remoteView(), s.verifyTaskEngines)
-	s.refreshDrawerMemorySnapshot()
+	s.refreshDrawerMemorySnapshotSync()
 	prefModel, prefEng := s.model, s.engine
 	if m, eng, ok := s.latestCompletedLaunchableModel(); ok {
 		prefModel, prefEng = m.Name, eng.Name
@@ -95,20 +95,19 @@ func (s *viewState) renderLaunchMemoryRescueCard(
 					Key("rescue-stop-services").
 					Disabled(s.busy || s.stoppingForHandoff).
 					OnClick(s.act(func() { s.reclaimRunningServicesForLaunch(reclaimIDs) }))
-			} else {
-				forceDis := !valid || s.busy || s.standalone.isPreparing(st.model) || !s.activeCanLaunchService()
-				btn := sizedIconLabelButton(design.ButtonOutline, design.SizeSM, buttonIconLeading, remixicon.Play, tr("models.launch.rescue.force_launch")).
-					Key("rescue-force-launch").
-					Disabled(forceDis).
-					OnClick(s.act(func() {
-						r, err := s.parseServiceParamsRequest(ma, hm)
-						callIf(err == "", func() {
-							st.saveError = ""
-							s.launchStandaloneRequest(r)
-						})
-					}))
-				design.Tooltip(btn, tr("models.launch.rescue.force_launch_tip"))
 			}
+			forceDis := !valid || s.busy || s.standalone.isPreparing(st.model) || !s.activeCanLaunchService()
+			btn := sizedIconLabelButton(design.ButtonOutline, design.SizeSM, buttonIconLeading, remixicon.Play, tr("models.launch.rescue.force_launch")).
+				Key("rescue-force-launch").
+				Disabled(forceDis).
+				OnClick(s.act(func() {
+					r, err := s.parseServiceParamsRequest(ma, hm)
+					callIf(err == "", func() {
+						st.saveError = ""
+						s.launchStandaloneRequest(r)
+					})
+				}))
+			design.Tooltip(btn, tr("models.launch.rescue.force_launch_tip"))
 		}).Style(svcFill0)
 	})
 }
@@ -280,6 +279,7 @@ func (s *viewState) renderServiceParamsMemoryCard(hm bool, b core.ServiceMemoryB
 			if wGB > 0 || kvGB > 0 {
 				captionNum(trf("services.params.memory.breakdown", "weights", svcFmt("%.1f", wGB), "kv", svcFmt("%.1f", kvGB), "est", svcFmt("%.1f", pick(assess.Live.EstimatedGB > 0, assess.Live.EstimatedGB, b.EstimatedGB)), "remaining", svcFmt("%.1f", pick(assess.Live.Known, assess.Live.LiveFreeGB, b.RemainingGB))))
 			}
+			s.renderServiceParamsContextStepDownNotice()
 		})
 	})
 }

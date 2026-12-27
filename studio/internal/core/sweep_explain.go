@@ -4,16 +4,21 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"inferyard/internal/tuning"
 )
 
 const (
-	SweepReasonNoQualified    = "no_qualified"
-	SweepReasonFastest        = "fastest_speed"
-	SweepReasonLowestMemory   = "lowest_memory"
-	SweepReasonLargestContext = "largest_context"
+	SweepReasonNoQualified       = "no_qualified"
+	SweepReasonFastest           = "fastest_speed"
+	SweepReasonLowestMemory      = "lowest_memory"
+	SweepReasonLargestContext    = "largest_context"
+	SweepTieBreakerLargerContext = "larger_context"
+	SweepTieBreakerHigherSpeed   = "higher_speed"
+	SweepTieBreakerLowerMemory   = "lower_memory"
+	SweepTieBreakerStableKey     = "stable_key"
 )
 
 type SweepRankPreference string
@@ -30,8 +35,10 @@ type SweepRecommendationExplanation struct {
 	RunnerUpIndex    *int                `json:"runner_up_index,omitempty"`
 	Preference       SweepRankPreference `json:"preference"`
 	ReasonCode       string              `json:"reason_code,omitempty"`
+	TieBreaker       string              `json:"tie_breaker,omitempty"`
 	SpeedMetric      string              `json:"speed_metric,omitempty"`
 	Lossy            bool                `json:"lossy,omitempty"`
+	WinnerContext    *int64              `json:"winner_context,omitempty"`
 	QualityDelta     *int64              `json:"quality_delta,omitempty"`
 	SpeedDeltaPct    *float64            `json:"speed_delta_pct,omitempty"`
 	MemoryDeltaBytes *float64            `json:"memory_delta_bytes,omitempty"`
@@ -70,6 +77,12 @@ func comparePrefEntries(pref SweepRankPreference, a, b sweepRankEntry) int {
 			return c
 		}
 		if c := cmp.Compare(a.memory, b.memory); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.contextSize, a.contextSize); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.stableKey, b.stableKey); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.index, b.index)
@@ -112,6 +125,9 @@ func buildSweepExplanation(
 	win := ordered[0]
 	exp.WinnerIndex = ptr(win.index)
 	exp.Lossy = win.lossy
+	if win.contextSize > 0 {
+		exp.WinnerContext = ptr(win.contextSize)
+	}
 	if len(ordered) < 2 {
 		return exp
 	}
@@ -126,7 +142,26 @@ func buildSweepExplanation(
 	if win.contextSize > 0 || ru.contextSize > 0 {
 		exp.ContextDelta = ptr(win.contextSize - ru.contextSize)
 	}
+	if reasonCode == SweepReasonTieWithinNoise {
+		exp.TieBreaker = classifyNoiseTieBreaker(win, ru)
+	}
 	return exp
+}
+
+func classifyNoiseTieBreaker(win, ru sweepRankEntry) string {
+	if !memoryWithinNoiseBand(win.memory, ru.memory, SweepMemoryNoiseBandPct) && win.memory < ru.memory {
+		return SweepTieBreakerLowerMemory
+	}
+	switch {
+	case win.contextSize > ru.contextSize:
+		return SweepTieBreakerLargerContext
+	case win.speed > ru.speed:
+		return SweepTieBreakerHigherSpeed
+	case win.memory < ru.memory:
+		return SweepTieBreakerLowerMemory
+	default:
+		return SweepTieBreakerStableKey
+	}
 }
 
 func RankSweepItemsWithPreference(items []SweepItem, floor float64, metric string, pref SweepRankPreference) SweepPreferenceRanking {
@@ -227,6 +262,70 @@ type sweepRankEntry struct {
 	contextSize   int64
 	speed, memory float64
 	lossy         bool
+	stableKey     string
+}
+
+func sweepItemContextLength(it SweepItem) int64 {
+	if n := cmp.Or(it.Request.ContextSize, it.Params.ContextSize); n > 0 {
+		return n
+	}
+	if raw := strings.TrimSpace(it.Values[SweepAxisContextSize]); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+func sweepItemStableKey(it SweepItem) string {
+	parts := []string{
+		strings.TrimSpace(it.Request.Engine),
+		strings.TrimSpace(it.Request.Model),
+		strings.TrimSpace(it.Family),
+		strconv.FormatInt(sweepItemContextLength(it), 10),
+	}
+	if it.Request.GPULayers != nil {
+		parts = append(parts, "gpu="+strconv.Itoa(*it.Request.GPULayers))
+	}
+	if it.Request.Threads != nil {
+		parts = append(parts, "thr="+strconv.Itoa(*it.Request.Threads))
+	}
+	if it.Request.Formal {
+		parts = append(parts, "formal=1")
+	}
+	if len(it.Values) > 0 {
+		keys := make([]string, 0, len(it.Values))
+		for k := range it.Values {
+			keys = append(keys, string(k))
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			parts = append(parts, k+"="+strings.TrimSpace(it.Values[RunParamField(k)]))
+		}
+	}
+	if len(it.Request.ExtraArgs) > 0 {
+		parts = append(parts, strings.Join(it.Request.ExtraArgs, " "))
+	}
+	if id := cmp.Or(strings.TrimSpace(it.RunID), strings.TrimSpace(it.TaskID)); id != "" {
+		parts = append(parts, id)
+	}
+	return strings.Join(parts, "|")
+}
+
+func betterNoiseTieEntry(a, b sweepRankEntry) bool {
+	if a.contextSize != b.contextSize {
+		return a.contextSize > b.contextSize
+	}
+	if a.speed != b.speed {
+		return a.speed > b.speed
+	}
+	if a.memory != b.memory {
+		return a.memory < b.memory
+	}
+	if a.stableKey != b.stableKey {
+		return a.stableKey < b.stableKey
+	}
+	return a.index < b.index
 }
 
 func sweepEntry(it SweepItem, metric string) (sweepRankEntry, bool) {
@@ -241,8 +340,8 @@ func sweepEntry(it SweepItem, metric string) (sweepRankEntry, bool) {
 	if sp == nil || math.IsNaN(*sp) || math.IsInf(*sp, 0) {
 		return sweepRankEntry{}, false
 	}
-	ctxSize := cmp.Or(it.Request.ContextSize, it.Params.ContextSize)
-	return sweepRankEntry{it.Index, *it.Metrics.Passed, ctxSize, *sp, mem, it.Lossy}, true
+	ctxSize := sweepItemContextLength(it)
+	return sweepRankEntry{it.Index, *it.Metrics.Passed, ctxSize, *sp, mem, it.Lossy, sweepItemStableKey(it)}, true
 }
 func SweepUnranked(it SweepItem, metric string) bool {
 	_, ok := sweepEntry(it, metric)
@@ -304,7 +403,7 @@ func pickFastestEntry(es []sweepRankEntry) (int, int, bool, int) {
 			continue
 		}
 		memTied++
-		if best < 0 || e.index < es[best].index {
+		if best < 0 || betterNoiseTieEntry(e, es[best]) {
 			best = idx
 		}
 	}

@@ -121,14 +121,14 @@ type (
 		Cases         []ReportCompareCase  `json:"cases"`
 	}
 	aggregate struct {
-		Progress                    RunProgress
-		caseIndex, requests         map[string]int
-		casePrompts, caseRefAnswers map[string]string
-		caseDocs                    map[string]map[string]any
-		partials                    map[string]*strings.Builder
-		stop, started, finished     *string
-		cpuPrevious                 map[ResourceSource]object
-		resourceGap                 time.Duration
+		Progress                        RunProgress
+		caseIndex, requests, reasoningRunes map[string]int
+		casePrompts, caseRefAnswers     map[string]string
+		caseDocs                        map[string]map[string]any
+		partials, reasoningPartials     map[string]*strings.Builder
+		stop, started, finished         *string
+		cpuPrevious                     map[ResourceSource]object
+		resourceGap                     time.Duration
 	}
 	scannedRun struct {
 		batchPath, id, path, trialID, relation, parentRunID string
@@ -184,7 +184,7 @@ func newAggregate(raw []byte) *aggregate {
 			refAnswers[id] = ref
 		}
 	}
-	a := &aggregate{Progress: RunProgress{Cases: []CaseProgress{}}, caseIndex: map[string]int{}, requests: map[string]int{}, casePrompts: prompts, caseRefAnswers: refAnswers, caseDocs: caseDocs, partials: map[string]*strings.Builder{}, cpuPrevious: map[ResourceSource]object{}, resourceGap: 2 * time.Second}
+	a := &aggregate{Progress: RunProgress{Cases: []CaseProgress{}}, caseIndex: map[string]int{}, requests: map[string]int{}, reasoningRunes: map[string]int{}, casePrompts: prompts, caseRefAnswers: refAnswers, caseDocs: caseDocs, partials: map[string]*strings.Builder{}, reasoningPartials: map[string]*strings.Builder{}, cpuPrevious: map[ResourceSource]object{}, resourceGap: 2 * time.Second}
 	if iv := number(obj(doc("config")["telemetry"])["interval_ms"]); iv != nil && *iv > 0 {
 		a.resourceGap = time.Duration(*iv * 2 * float64(time.Millisecond))
 	}
@@ -199,7 +199,7 @@ func newAggregate(raw []byte) *aggregate {
 	return a
 }
 func (a *aggregate) applyBatch(n int, at func(int) (int64, string, string, object)) {
-	dirty := map[string]int{}
+	dirty, dirtyReasoning := map[string]int{}, map[string]int{}
 	for k := range n {
 		seq, phase, eventType, m := at(k)
 		utc, d, req := text(m["utc"]), obj(m["data"]), str(text(m["request_id"]))
@@ -212,32 +212,23 @@ func (a *aggregate) applyBatch(n int, at func(int) (int64, string, string, objec
 				}
 				i := a.caseIndex[id]
 				a.requests[req] = i
-				delete(a.partials, req)
-				delete(dirty, req)
 				c := &a.Progress.Cases[i]
+				a.resetRequestStreamState(req, c, dirty, dirtyReasoning)
 				c.State, c.StartedAt, c.PlanIndex, c.Prompt, c.ReferenceAnswer, a.Progress.CurrentCaseId = "running", utc, integer(d["plan_index"]), cmp.Or(c.Prompt, optStrPtr(a.casePrompts[id])), cmp.Or(c.ReferenceAnswer, optStrPtr(a.caseRefAnswers[id])), &c.CaseId
 			}
 		case "content":
-			if i, ok := a.requests[req]; ok && str(text(d["text"])) != "" {
-				if a.partials[req] == nil {
-					a.partials[req] = &strings.Builder{}
-				}
-				if buf := a.partials[req]; maxLiveCaseResponseBytes > buf.Len() {
-					buf.WriteString(truncateUTF8Bytes(str(text(d["text"])), maxLiveCaseResponseBytes-buf.Len()))
-				}
-				dirty[req] = i
+			if i, ok := a.requests[req]; ok {
+				a.appendContentDelta(req, i, streamDeltaText(d, "content"), dirty)
+			}
+		case "reasoning":
+			if i, ok := a.requests[req]; ok {
+				a.appendReasoningDelta(req, i, streamDeltaText(d, "reasoning"), dirtyReasoning)
 			}
 		case "request_finished":
 			if i, ok := a.requests[req]; ok {
 				c := &a.Progress.Cases[i]
-				c.State, c.FinishedAt, c.ErrorCategory, c.Response, a.Progress.CurrentCaseId = str(text(d["execution_state"])), utc, text(d["error_category"]), nil, nil
-				if content := str(text(d["content"])); content != "" {
-					c.Response = ptr(truncateUTF8Bytes(content, maxLiveCaseResponseBytes))
-				} else if buf := a.partials[req]; buf != nil && buf.Len() > 0 {
-					c.Response = ptr(buf.String())
-				}
-				delete(a.partials, req)
-				delete(dirty, req)
+				c.State, c.FinishedAt, c.ErrorCategory, a.Progress.CurrentCaseId = str(text(d["execution_state"])), utc, text(d["error_category"]), nil
+				a.finishRequestStreamState(req, c, d, dirty, dirtyReasoning)
 				if start, end := number(d["t_send_ns"]), number(d["t_terminal_ns"]); start != nil && end != nil && *end >= *start {
 					c.DurationMs = ptr((*end - *start) / 1e6)
 				}
@@ -253,11 +244,7 @@ func (a *aggregate) applyBatch(n int, at func(int) (int64, string, string, objec
 			a.stop, a.finished = text(d["reason"]), utc
 		}
 	}
-	for req, idx := range dirty {
-		if buf := a.partials[req]; buf != nil && buf.Len() > 0 {
-			a.Progress.Cases[idx].Response = ptr(buf.String())
-		}
-	}
+	a.flushDirtyStreamState(dirty, dirtyReasoning)
 	a.Progress.Done = 0
 	for _, c := range a.Progress.Cases {
 		a.Progress.Done += pick(slices.Contains([]string{"completed", "failed", "cancelled", "invalid"}, c.State), int64(1), 0)

@@ -79,8 +79,8 @@ func TestSweepIssue14CanRecommendAndMemoryNoiseTieBreak(t *testing.T) {
 		t.Fatal("expected normalized ReasoningMode ' ON ' to satisfy CanRecommend")
 	}
 	eff := onRec.EffectiveRecommendation()
-	if eff == nil || eff.Index == nil || *eff.Index != 0 || eff.Reason != SweepReasonTieWithinNoise {
-		t.Fatalf("expected baseline 2K (index 0) under RSS jitter, got %+v", eff)
+	if eff == nil || eff.Index == nil || *eff.Index != 1 || eff.Reason != SweepReasonTieWithinNoise {
+		t.Fatalf("expected larger-context 4K (index 1) under dual noise band, got %+v", eff)
 	}
 
 	realMemItems := []SweepItem{

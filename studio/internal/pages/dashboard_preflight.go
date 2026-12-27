@@ -2,7 +2,6 @@ package pages
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -20,53 +19,15 @@ var dashBundleDescKeys = map[string]string{
 }
 
 func benchmarkBundleMeta(bundle string) (questions, minMin, maxMin int, known bool) {
-	switch inferyard.CanonicalBundleName(strings.TrimSpace(bundle)) {
-	case inferyard.DefaultBundleCore:
-		return 120, 6, 12, true
-	case inferyard.DefaultBundlePelican:
-		return 1, 1, 2, true
-	case inferyard.DefaultBundleOSOps:
-		return 30, 5, 10, true
-	default:
-		return 0, 0, 0, false
-	}
+	return benchmarkBundleMetaFor(bundle, benchmarkETAProfile{})
 }
 
 func benchmarkBundleMetaText(bundle string) string {
-	q, minM, maxM, known := benchmarkBundleMeta(bundle)
-	if !known {
-		return tr("dashboard.bundle.meta_external")
-	}
-	key := pick(q == 1, "dashboard.bundle.meta_single_eta", "dashboard.bundle.meta_count_eta")
-	return trf(key, "questions", q, "min", minM, "max", maxM)
+	return benchmarkBundleMetaTextFor(bundle, benchmarkETAProfile{})
 }
 
 func benchmarkSelectionCostSummary(bundles []string) string {
-	if len(bundles) == 0 {
-		return tr("dashboard.cost.none_selected")
-	}
-	totalQ, totalMin, totalMax, knownCount, unknownCount := 0, 0, 0, 0, 0
-	for _, b := range bundles {
-		q, minM, maxM, known := benchmarkBundleMeta(b)
-		if known {
-			knownCount++
-			totalQ += q
-			totalMin += minM
-			totalMax += maxM
-		} else {
-			unknownCount++
-		}
-	}
-	if knownCount == 0 {
-		return trf("dashboard.cost.selected_summary_external", "suites", len(bundles))
-	}
-	if unknownCount > 0 {
-		return trf("dashboard.cost.selected_summary_mixed", "suites", len(bundles), "questions", totalQ, "min", totalMin)
-	}
-	if len(bundles) == 1 {
-		return trf("dashboard.cost.selected_summary_one", "questions", totalQ, "min", totalMin, "max", totalMax)
-	}
-	return trf("dashboard.cost.selected_summary", "suites", len(bundles), "questions", totalQ, "min", totalMin, "max", totalMax)
+	return benchmarkSelectionCostSummaryFor(bundles, benchmarkETAProfile{})
 }
 
 func (s *viewState) benchmarkHardwareLine() string {
@@ -181,7 +142,7 @@ func (s *viewState) renderBenchmarkPreflightStrip() {
 
 func (w *viewState) renderBenchmarkCostSummaryBar(checked []string, createDisabled bool) {
 	t := design.TokensOf()
-	costText := benchmarkSelectionCostSummary(checked)
+	costText := benchmarkSelectionCostSummaryFor(checked, w.benchmarkETAProfile())
 	var assess core.DualLayerMemoryAssessment
 	if m := w.selectedModel(); m != nil && w.engine != "" {
 		assess = w.assessBenchmarkModelMemory(*m)
@@ -238,7 +199,7 @@ func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundle
 							tipTrunc(capTxt(desc, t.Color.FgSecondary, style.Pretty(true), style.MinWidth(0), style.MaxLines(2)), desc, t.Type.Caption, false)
 						})
 						ui.Spacer()
-						metaText := benchmarkBundleMetaText(name)
+						metaText := benchmarkBundleMetaTextFor(name, s.benchmarkETAProfile())
 						hCenter(t.Space.Rel.Atomic, func() {
 							svgGlyph(remixicon.Clock, 11, pick(checked, t.Color.AccentFg, t.Color.FgTertiary))
 							txtOf(metaText, t.Type.ShellLabel, pick(checked, t.Color.AccentFg, t.Color.FgSecondary), styleIf(checked, style.FontWeight(600)), tnumSingle, style.MinWidth(0))

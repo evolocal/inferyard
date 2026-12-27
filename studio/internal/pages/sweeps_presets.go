@@ -201,7 +201,7 @@ func (v *viewState) swpListRowWithTask(rec swpRec, liveTask *swpRT) {
 		swpSet(&sub, subSig != nil, swpMap(subSig, (*ui.Signal[string]).Peek))
 	}
 	tabL, stL, stK, cL, cDis := tr("sweep.tab"), sweepStateLabelFor(rec.State), sweepStateKind(rec.State), tr("sweep.action.continue"), v.busy || v.activeSweepID() != ""
-	onCont, onOpen := v.withNotify(func() { v.continueSweep(rec.ID, false) }), v.withNotify(func() { v.openSweep(rec.ID) })
+	onCont, onOpen := v.withNotify(func() { v.continueSweep(rec.ID, false) }), v.withNotify(func() { v.openSweepInOptimize(rec.ID) })
 	isRun := rec.State == core.SweepStateRunning
 	t1, t2, t3 := swpFn(!multi && single != "", func() { computeBackendBadge(v.engineComputeBackendByName(single)) }), func() { smBadge(tabL, swpSN, badgeOutline) }, func() {
 		inlineBadge(stL, stK, badgeOptions{Size: design.SizeSM, Style: pick(isRun, badgeDot, badgeSoft), Live: isRun})
@@ -272,7 +272,7 @@ func (v *viewState) swpActiveTrialStrip(rec swpRec, liveTask *swpRT, rad float32
 	emitIf(backend == "" && eng != "" && !v.remoteView(), func() { backend = v.engineComputeBackendByName(eng) })
 	cardDivider()
 	swpBox(func() {
-		selF, opF := func() { v.selectTask(liveTask.TaskId) }, func() { v.openSweep(rec.ID) }
+		selF, opF := func() { v.selectTask(liveTask.TaskId) }, func() { v.openSweepInOptimize(rec.ID) }
 		strip := cardInsetWell(ui.Column().Key("bench-sweep-trial-"+rec.ID).Style(fillMin0, s.Gap(rel.Atomic), s.Padding(in.NestedY, in.NestedX))).Style(s.Radius(rad), s.Hover(s.Background(clr.SurfaceHover))).Label(heading).Role(ui.RoleButton).Focusable().OnClick(v.withNotify(func() { swpElse(liveTask != nil, selF, opF) }))
 		var headEl, subEl ui.Element
 		mw, stW, bH, iR, posT, capSz, fgP := s.MinWidth(pick(compactForWidth(containerWidth(strip, 0), 560), float32(180), float32(140))), s.MinWidth(taskStatusBadgeMinWidth()), s.MinHeight(badgeRowMinHeight()), design.ConcentricRadius(rad, rel.Atomic), siblingPositionTransition(), t.Type.Caption, clr.FgPrimary

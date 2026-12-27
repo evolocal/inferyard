@@ -68,6 +68,45 @@ type studioCodeBlockOptions struct {
 	Compact    bool
 	HideHeader bool
 	Wrap       bool
+	ResetToken uint64
+}
+
+type (
+	studioCodeScrollKey  struct{ key string }
+	studioCodeResetKey   struct{ key string }
+	studioUsageActiveKey struct{}
+	studioUsageActiveVal struct {
+		key     string
+		openSeq uint64
+	}
+)
+
+func studioCodeBlockScrollState(key string) *ui.ScrollState {
+	return *pageStateOr(studioCodeScrollKey{key}, ui.NewScrollState)
+}
+
+func resetStudioCodeBlockScroll(key string) {
+	if st := pageWindowState(studioCodeScrollKey{key}, ui.NewScrollState); st != nil && *st != nil {
+		(*st).ScrollTo(0, 0, ui.Animation{})
+	}
+}
+
+func serviceUsageCodeBlockKey(baseURL, model, tab string) string {
+	return "usage-snippet-" + strings.TrimSpace(baseURL) + "|" + strings.TrimSpace(model) + "-" + cmp.Or(strings.TrimSpace(tab), "curl")
+}
+
+func resetServiceUsageCodeScrolls(baseURL, model string) {
+	for _, tab := range []string{"curl", "python", "env"} {
+		resetStudioCodeBlockScroll(serviceUsageCodeBlockKey(baseURL, model, tab))
+	}
+}
+
+func syncServiceUsageCodeBlockScroll(key string, openSeq uint64) {
+	prev := pageStateOr(studioUsageActiveKey{}, func() studioUsageActiveVal { return studioUsageActiveVal{} })
+	if prev.key != key || prev.openSeq != openSeq {
+		prev.key, prev.openSeq = key, openSeq
+		resetStudioCodeBlockScroll(key)
+	}
 }
 
 type studioCommandStripOptions struct {
@@ -193,8 +232,14 @@ func renderStudioCodeBlock(opts studioCodeBlockOptions) ui.Element {
 
 	renderBody := func() {
 		if opts.MaxHeight > 0 {
-			type codeScrollKey struct{ key string }
-			st := *pageStateOr(codeScrollKey{opts.Key}, ui.NewScrollState)
+			st := studioCodeBlockScrollState(opts.Key)
+			if opts.ResetToken > 0 {
+				tok := pageStateOr(studioCodeResetKey{opts.Key}, func() uint64 { return 0 })
+				if *tok != opts.ResetToken {
+					*tok = opts.ResetToken
+					st.ScrollTo(0, 0, ui.Animation{})
+				}
+			}
 			host := ui.Column().Key("code-scroll-host-" + opts.Key).Style(fillMin0, styleIf(opts.MinHeight > 0, s.MinHeight(opts.MinHeight)), s.MaxHeight(opts.MaxHeight))
 			host.Children(func() {
 				sc := ui.ScrollView().Key("code-scroll-"+opts.Key).Style(

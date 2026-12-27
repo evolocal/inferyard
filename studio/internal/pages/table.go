@@ -559,6 +559,20 @@ func (s *viewState) renderUnifiedReportRow(rep core.UnifiedReportSummary, multiS
 					})
 				}, growMin0)
 				if report.Unreadable {
+					statusBadge := func() { smBadge(tr("reports.list.unreadable_status"), design.StateDanger, badgeSoft) }
+					inspectHint := func() { capTxt(tr("reports.list.unreadable_inspect"), t.Color.FgTertiary, singleMin0) }
+					if layout.compact {
+						boxOf(func() {
+							hWrapCenter(t.Space.Rel.Tight, func() { statusBadge(); inspectHint() }).Style(wFill, style.Padding(t.Space.Inset.ControlY, 0, 0, 0))
+						}, wFill, style.PaddingStart(t.Space.Scale.S10))
+						return
+					}
+					metricsSpanW := layout.engineW + layout.passW + layout.throughputW + layout.memoryW + 3*layout.colGap
+					tblColRow(metricsSpanW, t.Space.Rel.Tight, true, func() {
+						statusBadge()
+						inspectHint()
+						emitIf(!layout.hasActions, func() { svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary).Role(ui.RoleNone) })
+					})
 					return
 				}
 				if layout.compact {
@@ -626,10 +640,13 @@ func (s *viewState) renderUnifiedReportRow(rep core.UnifiedReportSummary, multiS
 					})
 				}, style.Align(style.End))
 				emitIf(hasSpeed, func() { speedCol.Label(speedLabel + " " + speedVal + " tok/s") })
-				tblColRow(layout.memoryW, 0, true, func() { tblOrDash(hasMem, func() { captionNum(memText).Style(singleEnd) }) })
+				tblColRow(layout.memoryW, t.Space.Rel.Atomic, true, func() {
+					tblOrDash(hasMem, func() { captionNum(memText).Style(singleEnd) })
+					emitIf(!layout.hasActions, func() { svgGlyph(remixicon.ChevronRight, 14, t.Color.FgTertiary).Role(ui.RoleNone) })
+				})
 			})
 			hasRowActions := extraActions != nil || canToggle
-			emitIf(hasRowActions || !layout.compact, func() {
+			emitIf(hasRowActions || (!layout.compact && layout.hasActions), func() {
 				tipRow(t.Space.Rel.Tight, func() {
 					emitIf(extraActions != nil, extraActions)
 					emitIf(canToggle, func() {

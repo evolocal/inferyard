@@ -41,7 +41,7 @@ type (
 		open, external, testing     bool
 		baseURL, model, engine, tab string
 		testResult                  *core.ServiceTestResult
-		testSeq                     uint64
+		testSeq, openSeq            uint64
 		testProbeFn                 func(ctx context.Context, baseURL, model string) core.ServiceTestResult
 	}
 	extConnCheckDialogState struct {
@@ -449,7 +449,8 @@ func (s *viewState) serviceCopyRow(rk, lbl, val, hint, bk, tip, aria string, sz 
 }
 func (s *viewState) openServiceUsageDrawer(ep, m, e string) {
 	su := &s.serviceUsage
-	su.open, su.external, su.testing, su.testResult, su.baseURL, su.model, su.engine, su.tab, su.testSeq = true, false, false, nil, normalizeOpenAIBaseURL(ep), trim(m), trim(e), cmp.Or(su.tab, "curl"), su.testSeq+1
+	su.open, su.external, su.testing, su.testResult, su.baseURL, su.model, su.engine, su.tab, su.testSeq, su.openSeq = true, false, false, nil, normalizeOpenAIBaseURL(ep), trim(m), trim(e), cmp.Or(su.tab, "curl"), su.testSeq+1, su.openSeq+1
+	resetServiceUsageCodeScrolls(su.baseURL, su.model)
 	s.refreshVisibleClientsStatus()
 }
 func (s *viewState) openExternalServiceUsageDrawer(ep, m, e string) {
@@ -470,20 +471,22 @@ func (s *viewState) serviceUsageDrawer() {
 					}
 				})
 				snip := buildUsageSnippet(st.tab, st.baseURL, st.model)
-				segL, cpL, tabs, tabK, tabI := tr("services.usage.snippet_label"), tr("services.usage.copy_code"), []selectOpt{svcOpt("curl", tr("services.usage.tab.curl")), svcOpt("python", tr("services.usage.tab.python")), svcOpt("env", tr("services.usage.tab.env"))}, "usage-snippet-"+st.tab, max(0, slices.Index([]string{"curl", "python", "env"}, st.tab))
+				segL, cpL, tabs, tabK, tabI := tr("services.usage.snippet_label"), tr("services.usage.copy_code"), []selectOpt{svcOpt("curl", tr("services.usage.tab.curl")), svcOpt("python", tr("services.usage.tab.python")), svcOpt("env", tr("services.usage.tab.env"))}, serviceUsageCodeBlockKey(st.baseURL, st.model, st.tab), max(0, slices.Index([]string{"curl", "python", "env"}, st.tab))
+				syncServiceUsageCodeBlockScroll(tabK, st.openSeq)
 				codeLang := pick(st.tab == "python", "python", pick(st.tab == "env", "env", "sh"))
 				codeTitle := tr("services.usage.tab." + st.tab)
 				segF := func() { segmentedControl(segL, &st.tab, tabs) }
 				pan := func() {
 					s.studioCodeBlock(studioCodeBlockOptions{
-						Key:       tabK,
-						Title:     codeTitle,
-						Lang:      codeLang,
-						Code:      snip,
-						CopyLabel: cpL,
-						OnCopy:    s.copyUsageText,
-						MinHeight: 220,
-						MaxHeight: 340,
+						Key:        tabK,
+						Title:      codeTitle,
+						Lang:       codeLang,
+						Code:       snip,
+						CopyLabel:  cpL,
+						OnCopy:     s.copyUsageText,
+						MinHeight:  220,
+						MaxHeight:  340,
+						ResetToken: st.openSeq,
 					}).Style(sizeHeightTransition())
 				}
 				svcV(g.Tight, func() { svcW(g.Tight, segF) }, func() { design.TabPanel("usage-snippet", tabI, 0, pan) })

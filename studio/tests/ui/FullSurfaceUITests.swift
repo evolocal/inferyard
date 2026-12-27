@@ -317,15 +317,23 @@ final class FullSurfaceUITests: StudioUITestCase {
         keepScreenshot("3a-Chat-Empty")
 
         clickSectionSwitch("润色邮件与沟通文案", timeout: 15)
-        wait("Chat receives streamed assistant reply and thinking header", timeout: 45) {
-            self.anyTextContains("本地模拟引擎回复") && self.descendantStartingWith("思考过程").exists
+        wait("Chat receives streamed assistant reply and collapsed thinking header", timeout: 45) {
+            self.anyTextContains("本地模拟引擎回复") && self.descendantStartingWith("已折叠思考").exists
         }
-        clickFirstMatching(prefix: "思考过程", timeout: 10)
+        XCTAssertFalse(
+            self.anyTextContains("先确认问题要点"),
+            "Thinking body must remain collapsed by default when thinking mode is off"
+        )
+        keepScreenshot("3-Chat-CollapsedThinking")
+        clickFirstMatching(prefix: "已折叠思考", timeout: 10)
         expectTextContaining("先确认问题要点", timeout: 10)
+        wait("Expanded thinking header switches back to 思考过程", timeout: 10) {
+            self.descendantStartingWith("思考过程").exists
+        }
         keepScreenshot("3-Chat-Streamed")
         clickFirstMatching(prefix: "思考过程", timeout: 10)
         wait("Thinking body collapses after second click", timeout: 10) {
-            !self.anyTextContains("先确认问题要点")
+            !self.anyTextContains("先确认问题要点") && self.descendantStartingWith("已折叠思考").exists
         }
 
         click("对话参数", timeout: 15)

@@ -19,19 +19,65 @@ func catalogFitReasonText(f mdlCatFit) string {
 	return pick(k == 0, func() string { return mdlFitLbl(f.Level) }, func() string { return tr(pick(k == 4, "services.params.memory.over_budget", key)) })()
 }
 
-func renderCatalogMemoryBar(fit mdlCatFit) {
+func catalogMemoryBarSpec(fit mdlCatFit, assess core.DualLayerMemoryAssessment) (hasMem bool, memText, tipText string, fill float32, kind design.StateKind, hwCaption string) {
+	memOverCap := fit.MemUsedBytes > 0 && fit.MemCapBytes > 0 && fit.MemUsedBytes > fit.MemCapBytes
+	useLive := assess.Live.Known && (fit.Level != catalog.FitIncompatible || memOverCap)
+	if useLive {
+		estGB := cmp.Or(assess.Live.EstimatedGB, float64(fit.MemUsedBytes)/float64(1<<30))
+		if assess.Live.Status == core.LiveLaunchExceedsHardwareBudget {
+			capGB := cmp.Or(assess.Hardware.CapGB, float64(fit.MemCapBytes)/float64(1<<30))
+			if estGB > 0 && capGB > 0 {
+				hasMem = true
+				memText = trf("models.catalog.mem_bar_hw_exceed", "used", mdlFmt("%.1f", estGB), "cap", mdlFmt("%.1f", capGB))
+				tipText = memText
+				fill = 1
+				kind = mdlSD
+			}
+			return
+		}
+		_, kind = liveLaunchStatusBadgeSpec(assess.Live.Status)
+		freeGB := max(0.0, assess.Live.LiveFreeGB)
+		if estGB > 0 {
+			hasMem = true
+			key := pick(assess.Live.Status == core.LiveLaunchRunnableNow, "models.catalog.mem_bar_live", "models.catalog.mem_bar_live_short")
+			memText = trf(key, "used", mdlFmt("%.1f", estGB), "free", mdlFmt("%.1f", freeGB))
+			if freeGB <= 0 {
+				fill = 1
+			} else {
+				fill = min(max(float32(estGB/freeGB), 0.04), 1)
+			}
+		}
+		if assess.Hardware.Known && assess.Hardware.CapGB > 0 {
+			hwCaption = trf("models.catalog.hw_cap_caption", "cap", mdlFmt("%.1f", assess.Hardware.CapGB), "fit", hardwareFitLabel(assess.Hardware.Status))
+		}
+		tipText = pick(hwCaption != "" && memText != "", memText+" · "+hwCaption, cmp.Or(memText, hwCaption))
+		return
+	}
+	kind = pick(fit.Level == catalog.FitIncompatible, mdlSD, mdlFitKind[fit.Level])
+	if fit.MemUsedBytes > 0 && fit.MemCapBytes > 0 {
+		hasMem = true
+		memText = trf("models.catalog.mem_bar", "used", mdlFmt("%.1f", float64(fit.MemUsedBytes)/float64(1<<30)), "cap", mdlFmt("%.1f", float64(fit.MemCapBytes)/float64(1<<30)))
+		tipText = memText
+		fill = min(max(float32(fit.MemRatio), 0.04), 1)
+	}
+	return
+}
+
+func renderCatalogMemoryBar(fit mdlCatFit, assess core.DualLayerMemoryAssessment) {
 	slotH := max(float32(16), shellLabelLineHeight())
-	if fit.MemUsedBytes <= 0 || fit.MemCapBytes <= 0 {
+	hasMem, mem, tip, fill, kind, _ := catalogMemoryBarSpec(fit, assess)
+	if !hasMem {
 		ui.Box().Style(mdlFill, sy.MinHeight(slotH))
 		return
 	}
-	t, fill := design.TokensOf(), min(max(float32(fit.MemRatio), 0.06), 1)
-	mem, col, rad, hF, bg := trf("models.catalog.mem_bar", "used", mdlFmt("%.1f", float64(fit.MemUsedBytes)/float64(1<<30)), "cap", mdlFmt("%.1f", float64(fit.MemCapBytes)/float64(1<<30))), mdlStateCol(mdlFitKind[fit.Level]), sy.Radius(t.Radius.Full), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
+	t := design.TokensOf()
+	fill = max(fill, 0.06)
+	col, rad, hF, bg := mdlStateCol(kind), sy.Radius(t.Radius.Full), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
 	bar := mdlDo(func() { ui.Box().Style(sy.Grow(fill), hF, rad, sy.Background(col)) }, mdlFn(1-fill > 0.005, func() { ui.Box().Style(sy.Grow(1-fill), hF) }))
 	trk := func() {
 		ui.Row().Style(mdlGrow1, sy.MinWidth(32), sy.Height(t.Space.Rel.Atomic), rad, bg).Children(bar)
 	}
-	mdlTip(mdlMinRow(slotH, t.Space.Rel.Tight, mdlDo(trk, func() { mdlDetailNum(mem) })), mem)
+	mdlTip(mdlMinRow(slotH, t.Space.Rel.Tight, mdlDo(trk, func() { mdlDetailNum(mem) })), tip)
 }
 
 func renderCatalogCardFitBar(fit mdlCatFit, assess core.DualLayerMemoryAssessment, extra func()) {
@@ -49,11 +95,11 @@ func renderCatalogCardFitBar(fit mdlCatFit, assess core.DualLayerMemoryAssessmen
 		fitLbl, fitKind = liveLaunchStatusBadgeSpec(assess.Live.Status)
 	}
 	fitFg := design.StateScale(fitKind).Fg
-	hasMem := fit.MemUsedBytes > 0 && fit.MemCapBytes > 0
-	mem := ""
-	if hasMem {
-		mem = trf("models.catalog.mem_bar", "used", mdlFmt("%.1f", float64(fit.MemUsedBytes)/float64(1<<30)), "cap", mdlFmt("%.1f", float64(fit.MemCapBytes)/float64(1<<30)))
+	hasMem, mem, tip, fill, barKind, hwCap := catalogMemoryBarSpec(fit, assess)
+	if !hasMem {
+		barKind = fitKind
 	}
+	hwSlotH := shellLabelLineHeight()
 	vStack(g.Atomic, func() {
 		fillRow(g.Tight, func() {
 			hCenter(g.Atomic, func() {
@@ -63,12 +109,17 @@ func renderCatalogCardFitBar(fit mdlCatFit, assess core.DualLayerMemoryAssessmen
 			mdlWhen(mem != "", func() { mdlTxt(mem, ty.Caption, 400, c.FgTertiary, mdlTnum, noShrink, mdlOneLn) })
 		}).Style(sy.MinHeight(captionLineHeight()))
 		if hasMem {
-			fill := min(max(float32(fit.MemRatio), 0.04), 1)
-			col, rad, hF, bg := mdlStateCol(fitKind), sy.Radius(t.Radius.Full), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
+			col, rad, hF, bg := mdlStateCol(barKind), sy.Radius(t.Radius.Full), sy.Height(sy.Fill), sy.Background(t.Color.BorderSubtle)
 			bar := mdlDo(func() { ui.Box().Style(sy.Grow(fill), hF, rad, sy.Background(col)) }, mdlFn(1-fill > 0.005, func() { ui.Box().Style(sy.Grow(1-fill), hF) }))
-			mdlTip(ui.Row().Style(mdlFill, sy.Height(4), rad, bg).Children(bar), mem)
+			mdlTip(ui.Row().Style(mdlFill, sy.Height(4), rad, bg).Children(bar), tip)
 		} else {
 			ui.Box().Style(mdlFill, sy.Height(4))
+		}
+		if hwCap != "" {
+			hwEl := mdlTxt(hwCap, ty.ShellLabel, 400, c.FgTertiary, mdlTnum, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
+			mdlIfTip(hwEl, hwCap, ty.ShellLabel)
+		} else {
+			ui.Box().Style(mdlFill, sy.MinHeight(hwSlotH))
 		}
 	})
 }
@@ -78,6 +129,12 @@ func (plan catalogLaunch) canLaunch() bool {
 }
 
 func (s *viewState) catalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
+	return s.cachedCatalogLaunchFor(fam, v, func() catalogLaunch {
+		return s.computeCatalogLaunchFor(fam, v)
+	})
+}
+
+func (s *viewState) computeCatalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
 	mdlWhen(!v.Evidence.UsableForRecommendation(), func() { v = v.ForRun(v.Engine, v.Fit.Backend, v.RecommendedContext) })
 	entry, opt, reg := core.CatalogEntryFromVariant(fam, v, "en"), starterOptionFromVariant(v, "en"), s.activeRegistry()
 	m, installed := mdlModel{}, false
@@ -116,8 +173,20 @@ func (s *viewState) catalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
 		mdlWhen(rec.Measurement != nil, func() { pv.Evidence, pv.ReferenceOnly, pv.CurationTier = rec.Measurement, false, "verified" })
 	})
 	var liveBudget core.ServiceMemoryBudget
-	kvFactor := core.ExtraArgsKVFactor(opt.Engine, opt.RecommendedArgs)
-	estGB := v.EstimatedLaunchGBFor(opt.RecommendedContext, kvFactor)
+	engFam := cmp.Or(eng.Family, opt.Engine)
+	kvFactor := core.ExtraArgsKVFactor(engFam, opt.RecommendedArgs)
+	assessModel := m
+	if mdlPosInt64(assessModel.EffectiveMemoryBytes()) == 0 && v.DownloadBytes > 0 {
+		sz := v.DownloadBytes
+		assessModel.SizeBytes = &sz
+	}
+	if mdlTrim(assessModel.SourceURL) == "" {
+		assessModel.SourceURL = cmp.Or(v.URL, v.MirrorURL)
+	}
+	if !installed && v.ID != "" {
+		assessModel.Name = v.ID
+	}
+	estGB := core.EstimateCatalogVariantLaunchGB(assessModel, v, engFam, opt.RecommendedContext, kvFactor)
 	baseFit := v.HardwareFitForInstalled(installed)
 	if v.Fit.Backend != "" {
 		baseFit.Backend = v.Fit.Backend
@@ -129,7 +198,7 @@ func (s *viewState) catalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
 	} else {
 		mem := m.EffectiveMemoryBytes()
 		mdlWhen(mdlPosInt64(mem) == 0, func() { mem = &v.DownloadBytes })
-		liveBudget, _, _ = s.modelMemoryBudget(mem, pick(installed, m.Name, ""), eng.Name, opt.RecommendedContext, pick(opt.Backend == "cpu", mdlPtr(0), (*int)(nil)), kvFactor)
+		liveBudget, _, _ = s.modelMemoryBudget(mem, pick(installed, m.Name, ""), cmp.Or(eng.Name, engFam), opt.RecommendedContext, pick(opt.Backend == "cpu", mdlPtr(0), (*int)(nil)), kvFactor)
 	}
 	if estGB <= 0 {
 		estGB = liveBudget.EstimatedGB
@@ -151,14 +220,9 @@ func (s *viewState) catalogLaunchFor(fam mdlCatFam, v mdlCatVar) catalogLaunch {
 		}
 	}
 	plan.fit = catalog.WithLaunchBudget(baseFit, estGB, steadyCapGB, steadyKnown)
-	assessModel := m
-	if mdlPosInt64(assessModel.EffectiveMemoryBytes()) == 0 && v.DownloadBytes > 0 {
-		sz := v.DownloadBytes
-		assessModel.SizeBytes = &sz
-	}
 	gpuPtr := pick(opt.Backend == "cpu", mdlPtr(0), (*int)(nil))
 	exclID := pick(installed && eng.Name != "", core.ServiceIDFor(m.Name, eng.Name), "")
-	assess := s.assessDualLayerMemoryFor(assessModel, cmp.Or(eng.Name, opt.Engine), opt.RecommendedContext, gpuPtr, opt.RecommendedArgs, exclID)
+	assess := s.assessDualLayerMemoryFor(assessModel, cmp.Or(eng.Name, engFam), opt.RecommendedContext, gpuPtr, opt.RecommendedArgs, exclID)
 	if estGB > 0 && liveBudget.Known {
 		assess.Hardware.EstimatedGB = estGB
 		assess.Live.EstimatedGB = estGB

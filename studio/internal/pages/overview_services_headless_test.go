@@ -262,7 +262,7 @@ func TestServicesLifecycleDiscoveryTunnelAndGuardsHeadless(t *testing.T) {
 		t1Must(t, s.sidebarServiceOpen && tt.HasText(":8080") && tt.HasText(fmt.Sprintf(":%d", srvPort)), "sidebar multi-service")
 		s.sidebarServiceOpen = false
 		settleFrames(tt)
-		t1ClickSeq(t, tt, m2, tr("common.more")+" · "+m2, tr("common.usage_examples"), tr("services.usage.tab.python"))
+		t1ClickSeq(t, tt, m2, tr("common.usage_examples")+" · "+m2, tr("services.usage.tab.python"))
 		t1Must(t, s.serviceUsage.open && s.serviceUsage.baseURL == srv.URL+"/v1", "usage drawer")
 		click(t, tt, tr("services.usage.copy_code"))
 		t1Must(t, strings.Contains(tt.Clipboard(), "from openai import OpenAI"), "python copy")
@@ -281,7 +281,7 @@ func TestServicesLifecycleDiscoveryTunnelAndGuardsHeadless(t *testing.T) {
 		requireTexts(t, tt, "service unavailable")
 		s.serviceUsage.open = false
 		settleFrames(tt)
-		overlayClickSettle(t, tt, tr("common.usage_examples"))
+		clickMatchedRole(t, tt, ui.RoleButton, tr("common.usage_examples"), true)
 		t1Must(t, s.serviceUsage.open && s.serviceUsage.baseURL == "http://127.0.0.1:11434/v1" && s.serviceUsage.model == "qwen3:8b-q4_K_M", "ollama usage")
 		s.serviceUsage.open = false
 		settleFrames(tt)

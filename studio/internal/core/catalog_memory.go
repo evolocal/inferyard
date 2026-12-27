@@ -5,10 +5,149 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"inferyard/internal/catalog"
 	"inferyard/internal/engine"
+	"inferyard/studio/internal/inferyard"
 )
+
+const catalogFingerprintStatInterval = 500 * time.Millisecond
+
+var (
+	catalogFingerprintMu        sync.RWMutex
+	catalogFingerprintDir       string
+	catalogFingerprintValue     string
+	catalogFingerprintCheckedAt time.Time
+	catalogFingerprintStatCount atomic.Int64
+
+	catalogArtifactIdxMu  sync.RWMutex
+	catalogArtifactIdxPtr *catalog.RawCatalog
+	catalogArtifactIdx    *catalogArtifactIndex
+)
+
+type catalogNormalizedSourceKey struct {
+	repo  string
+	rel   string
+	isDir bool
+}
+
+type catalogArtifactIndex struct {
+	artifacts  []catalog.RawArtifact
+	byID       map[string][]int
+	byExactURL map[string][]int
+	byNormKey  map[catalogNormalizedSourceKey][]int
+	byBaseName map[string][]int
+}
+
+func CatalogFingerprintStatCount() int64 {
+	return catalogFingerprintStatCount.Load()
+}
+
+func cachedCatalogBundleFingerprint() string {
+	dir := catalog.CacheDir()
+	now := time.Now()
+	catalogFingerprintMu.RLock()
+	hit := catalogFingerprintDir == dir && !catalogFingerprintCheckedAt.IsZero() && now.Sub(catalogFingerprintCheckedAt) < catalogFingerprintStatInterval
+	val := catalogFingerprintValue
+	catalogFingerprintMu.RUnlock()
+	if hit {
+		return val
+	}
+	catalogFingerprintMu.Lock()
+	defer catalogFingerprintMu.Unlock()
+	now = time.Now()
+	if catalogFingerprintDir == dir && !catalogFingerprintCheckedAt.IsZero() && now.Sub(catalogFingerprintCheckedAt) < catalogFingerprintStatInterval {
+		return catalogFingerprintValue
+	}
+	catalogFingerprintStatCount.Add(1)
+	val = catalog.CachedBundleFingerprint()
+	catalogFingerprintDir, catalogFingerprintValue, catalogFingerprintCheckedAt = dir, val, now
+	return val
+}
+
+func invalidateBestCatalogCache() {
+	catalogFingerprintMu.Lock()
+	catalogFingerprintDir, catalogFingerprintValue, catalogFingerprintCheckedAt = "", "", time.Time{}
+	catalogFingerprintMu.Unlock()
+	cachedCatalogMu.Lock()
+	cachedCatalogKey, cachedCatalogRaw, cachedEvidenceRaw, cachedCatalogSource = "", nil, nil, ""
+	cachedCatalogMu.Unlock()
+	catalogArtifactIdxMu.Lock()
+	catalogArtifactIdxPtr, catalogArtifactIdx = nil, nil
+	catalogArtifactIdxMu.Unlock()
+	SetLiveModelCatalogSnapshot(nil)
+}
+
+func buildCatalogArtifactIndex(repo *catalog.RawCatalog) *catalogArtifactIndex {
+	idx := &catalogArtifactIndex{
+		byID:       map[string][]int{},
+		byExactURL: map[string][]int{},
+		byNormKey:  map[catalogNormalizedSourceKey][]int{},
+		byBaseName: map[string][]int{},
+	}
+	addInt := func(m map[string][]int, k string, v int) {
+		if k == "" {
+			return
+		}
+		if list := m[k]; len(list) > 0 && list[len(list)-1] == v {
+			return
+		}
+		m[k] = append(m[k], v)
+	}
+	addNorm := func(k catalogNormalizedSourceKey, v int) {
+		if list := idx.byNormKey[k]; len(list) > 0 && list[len(list)-1] == v {
+			return
+		}
+		idx.byNormKey[k] = append(idx.byNormKey[k], v)
+	}
+	for _, fam := range repo.Models {
+		for _, art := range fam.Artifacts {
+			pos := len(idx.artifacts)
+			idx.artifacts = append(idx.artifacts, art)
+			addInt(idx.byID, strings.ToLower(strings.TrimSpace(art.ID)), pos)
+			urlStr, _, mirrorURL, _ := catalog.ArtifactURLs(art)
+			for _, raw := range []string{strings.TrimSpace(urlStr), strings.TrimSpace(mirrorURL)} {
+				if raw == "" {
+					continue
+				}
+				addInt(idx.byExactURL, raw, pos)
+				if repoKey, relPath, isDir, ok := NormalizeModelSourceKey(raw); ok {
+					wantDir := art.Format == "directory" || isDir
+					addNorm(catalogNormalizedSourceKey{repo: repoKey, rel: relPath, isDir: wantDir}, pos)
+				}
+			}
+			for _, base := range catalogArtifactAssetBasenames(art, urlStr, mirrorURL) {
+				addInt(idx.byBaseName, strings.ToLower(base), pos)
+			}
+		}
+	}
+	return idx
+}
+
+func getCatalogArtifactIndex(repo *catalog.RawCatalog) *catalogArtifactIndex {
+	if repo == nil {
+		return nil
+	}
+	catalogArtifactIdxMu.RLock()
+	if catalogArtifactIdxPtr == repo && catalogArtifactIdx != nil {
+		idx := catalogArtifactIdx
+		catalogArtifactIdxMu.RUnlock()
+		return idx
+	}
+	catalogArtifactIdxMu.RUnlock()
+	idx := buildCatalogArtifactIndex(repo)
+	catalogArtifactIdxMu.Lock()
+	if catalogArtifactIdxPtr == repo && catalogArtifactIdx != nil {
+		idx = catalogArtifactIdx
+	} else {
+		catalogArtifactIdxPtr, catalogArtifactIdx = repo, idx
+	}
+	catalogArtifactIdxMu.Unlock()
+	return idx
+}
 
 func NormalizeModelSourceKey(rawURL string) (repoKey, relPath string, isDir bool, ok bool) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
@@ -133,7 +272,8 @@ func modelAssetCandidateNames(m ModelAsset) []string {
 
 func matchCatalogProfileForAsset(m ModelAsset, engineFamily string) (catalog.RawArtifact, catalog.RawProfile, bool) {
 	repo, _ := BundledCatalogData()
-	if repo == nil {
+	idx := getCatalogArtifactIndex(repo)
+	if idx == nil {
 		return catalog.RawArtifact{}, catalog.RawProfile{}, false
 	}
 	srcURL := strings.TrimSpace(m.SourceURL)
@@ -156,18 +296,29 @@ func matchCatalogProfileForAsset(m ModelAsset, engineFamily string) (catalog.Raw
 		}
 		return fallback, hasFallback
 	}
-	for _, fam := range repo.Models {
-		for _, art := range fam.Artifacts {
-			urlStr, _, mirrorURL, _ := catalog.ArtifactURLs(art)
-			matched := (srcURL != "" && CatalogURLMatches(urlStr, mirrorURL, art.Format, srcURL)) ||
-				(name != "" && strings.EqualFold(name, art.ID))
-			if !matched {
+	bestPos := -1
+	var bestProf catalog.RawProfile
+	consider := func(positions []int) {
+		for _, pos := range positions {
+			if bestPos >= 0 && pos >= bestPos {
 				continue
 			}
-			if prof, ok := pickProfile(art); ok {
-				return art, prof, true
+			if prof, ok := pickProfile(idx.artifacts[pos]); ok {
+				bestPos, bestProf = pos, prof
 			}
 		}
+	}
+	if srcURL != "" {
+		consider(idx.byExactURL[srcURL])
+		if rRepo, rRel, rDir, rOK := NormalizeModelSourceKey(srcURL); rOK {
+			consider(idx.byNormKey[catalogNormalizedSourceKey{repo: rRepo, rel: rRel, isDir: rDir}])
+		}
+	}
+	if name != "" {
+		consider(idx.byID[strings.ToLower(name)])
+	}
+	if bestPos >= 0 {
+		return idx.artifacts[bestPos], bestProf, true
 	}
 	candNames := modelAssetCandidateNames(m)
 	if len(candNames) == 0 {
@@ -175,22 +326,16 @@ func matchCatalogProfileForAsset(m ModelAsset, engineFamily string) (catalog.Raw
 	}
 	var uniqueArt catalog.RawArtifact
 	var uniqueProf catalog.RawProfile
+	seenPos := map[int]bool{}
 	matches := 0
-	for _, fam := range repo.Models {
-		for _, art := range fam.Artifacts {
-			if m.Format != "" && art.Format != "" && !strings.EqualFold(m.Format, art.Format) {
+	for _, cn := range candNames {
+		for _, pos := range idx.byBaseName[strings.ToLower(cn)] {
+			if seenPos[pos] {
 				continue
 			}
-			urlStr, _, mirrorURL, _ := catalog.ArtifactURLs(art)
-			bases := catalogArtifactAssetBasenames(art, urlStr, mirrorURL)
-			matched := false
-			for _, cn := range candNames {
-				if catalogContainsFold(bases, cn) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
+			seenPos[pos] = true
+			art := idx.artifacts[pos]
+			if m.Format != "" && art.Format != "" && !strings.EqualFold(m.Format, art.Format) {
 				continue
 			}
 			if prof, ok := pickProfile(art); ok {
@@ -225,7 +370,7 @@ func EstimateModelAssetMemory(m ModelAsset, engineFamily string, contextSize int
 		dlBytes := cmp.Or(art.DownloadBytes, sizeBytes)
 		if w, kv, tot, calOK := catalog.EstimateCalibratedModelMemoryGB(
 			dlBytes, prof.EstimatedMemBytes, prof.EffectiveRecommendedContext(), contextSize,
-			catalog.ExtraArgsKVFactor(prof.Engine, prof.RecommendedArgs), kvFactor,
+			ExtraArgsKVFactor(prof.Engine, prof.RecommendedArgs), kvFactor,
 		); calOK {
 			w, kv, tot = applyEngineKVMemoryCap(engineFamily, w, kv, tot)
 			return w, kv, tot, true
@@ -240,4 +385,26 @@ func EstimateModelAssetMemory(m ModelAsset, engineFamily string, contextSize int
 	}
 	w, kv, tot = applyEngineKVMemoryCap(engineFamily, w, kv, tot)
 	return w, kv, tot, true
+}
+
+func EstimateCatalogVariantLaunchGB(m ModelAsset, v inferyard.ModelCatalogVariant, engineFamily string, contextSize int64, kvFactor float64) float64 {
+	fam := cmp.Or(strings.TrimSpace(engineFamily), CatalogVariantEngineFamily(v))
+	fit := v.HardwareFit()
+	if fit.Level == catalog.FitHybrid {
+		return v.EstimatedLaunchGBFor(contextSize, kvFactor)
+	}
+	if int64Val(m.EffectiveMemoryBytes()) <= 0 && v.DownloadBytes > 0 {
+		sz := v.DownloadBytes
+		m.SizeBytes = &sz
+	}
+	if strings.TrimSpace(m.SourceURL) == "" {
+		m.SourceURL = cmp.Or(v.URL, v.MirrorURL)
+	}
+	if strings.TrimSpace(m.Name) == "" {
+		m.Name = v.ID
+	}
+	if _, _, total, ok := EstimateModelAssetMemory(m, fam, contextSize, kvFactor); ok && total > 0 {
+		return total
+	}
+	return v.EstimatedLaunchGBFor(contextSize, kvFactor)
 }

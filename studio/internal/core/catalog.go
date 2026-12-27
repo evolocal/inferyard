@@ -130,7 +130,7 @@ func (p StaticEngineProvider) Catalog() EngineFamilyCatalog { return clone(p.Fam
 func CatalogGeneration() uint64                             { return liveCatalogGen.Load() }
 func CurrentPlatform() string                               { return runtime.GOOS + "/" + runtime.GOARCH }
 func Catalog() []CatalogEntry                               { return append(catalogEngineEntries(), unifiedModelCatalogEntries()...) }
-func CatalogCacheFingerprint() string                       { return catalog.CachedBundleFingerprint() }
+func CatalogCacheFingerprint() string                       { return cachedCatalogBundleFingerprint() }
 func (e CatalogEntry) ModelScopeOnly() bool {
 	return e.Kind == CatalogModel && e.Format != "strata_pack" && strings.TrimSpace(e.URL) == "" && strings.TrimSpace(e.MirrorURL) != ""
 }
@@ -624,7 +624,7 @@ func LiveModelCatalogSnapshot() *inferyard.ModelCatalogSnapshot {
 }
 func loadBestCatalogCached() (*catalog.RawCatalog, map[string][]catalog.RawEvidence, string) {
 	bundledBundleFileOnce.Do(func() { bundledBundlePath = catalog.FindBundledBundleFile() })
-	key := catalog.CachedBundleFingerprint() + "|" + bundledBundlePath
+	key := cachedCatalogBundleFingerprint() + "|" + bundledBundlePath
 	cachedCatalogMu.RLock()
 	doc, ev, src, hit := cachedCatalogRaw, cachedEvidenceRaw, cachedCatalogSource, cachedCatalogRaw != nil && cachedCatalogKey == key
 	cachedCatalogMu.RUnlock()
@@ -643,10 +643,7 @@ func loadBestCatalogCached() (*catalog.RawCatalog, map[string][]catalog.RawEvide
 func RefreshModelCatalogRemote(ctx context.Context) catalog.RefreshResult {
 	res := catalog.RefreshRemote(ctx, "", nil)
 	if res.Status == "updated" {
-		cachedCatalogMu.Lock()
-		cachedCatalogKey, cachedCatalogRaw, cachedEvidenceRaw, cachedCatalogSource = "", nil, nil, ""
-		cachedCatalogMu.Unlock()
-		SetLiveModelCatalogSnapshot(nil)
+		invalidateBestCatalogCache()
 	}
 	return res
 }

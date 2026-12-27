@@ -106,6 +106,8 @@
   "reports.list.search_placeholder": "搜索模型、引擎、题集或报告 ID…",
   "reports.list.unreadable_body": "报告文件无法读取",
   "reports.list.unreadable_heading": "无法读取的报告 · {id}",
+  "reports.list.unreadable_inspect": "点击查看或重新读取",
+  "reports.list.unreadable_status": "无法读取",
   "reports.list.updated_inline": "更新于 {time}",
   "reports.metrics.answer_pass": "答案通过",
   "reports.metrics.answer_pass_detail": "通过 / 评分题",

@@ -474,6 +474,7 @@ func (s *viewState) sidebarNavRow(spec sidebarNavRowSpec) {
 	renderButton := func(btn, bgTarget ui.Element) {
 		emitIf(!active, func() { btn.Group() })
 		bgTarget.Style(sidebarRowSurfaceStyle(active), siblingPositionTransition())
+		guardElementPress(btn)
 		btn.FocusRing(true).FocusRingOffset(-2).Current(pick(active, ui.CurrentPage, ui.CurrentNone)).OnClick(s.withNotify(func() {
 			s.pendingDestructive = destructiveRequest{}
 			emitIf(spec.id == "benchmarks", func() { s.detailID = "" })

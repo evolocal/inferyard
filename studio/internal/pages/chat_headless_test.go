@@ -431,10 +431,12 @@ func TestChatDrawersAndMessageActionsHeadless(t *testing.T) {
 
 	t.Run("params_drawer_presets_inputs_system_thinking_reset_and_done", func(t *testing.T) {
 		s, svc, tt, hit := newFixture(t, []core.ChatSession{t1ChatSess("sess-params", "Params Session", 0)})
+		hit(ui.RoleSwitch, tr("chat.thinking.label"), false)
 		hdr := clickTopmostRole(t, tt, ui.RoleButton, tr("chat.action.params"))
 		settleFrames(tt)
 		t1Must(t, hdr.Bounds.Y <= 120 && s.chat.paramsOpen, "expected header Params drawer open: %+v", hdr.Bounds)
 		requireTexts(t, tt, tr("chat.params.title"), "Qwen3-8B-Q4_K_M")
+		requireNoRole(t, tt, ui.RoleSwitch, tr("chat.thinking.label"))
 		assertParams := func(wantT, wantP float64, wantMax int, wantThink bool, wantSys string) {
 			t.Helper()
 			for _, got := range [2]core.ChatParams{s.activeChatSession().Params, svc.ChatSnapshot().Sessions[0].Params} {
@@ -446,7 +448,7 @@ func TestChatDrawersAndMessageActionsHeadless(t *testing.T) {
 			t, p float64
 		}{{"chat.params.preset.precise", 0.2, 0.85}, {"chat.params.preset.creative", 1.0, 0.95}, {"chat.params.preset.balanced", 0.7, 0.9}} {
 			hit(ui.RoleRadio, tr(p.key), true)
-			assertParams(p.t, p.p, 2048, false, "")
+			assertParams(p.t, p.p, 2048, true, "")
 			t1Must(t, p.t != 0.2 || (s.chat.tempInput == "0.2" && s.chat.topPInput == "0.85"), "preset inputs: %q %q", s.chat.tempInput, s.chat.topPInput)
 		}
 		for _, step := range [9]struct {
@@ -459,15 +461,13 @@ func TestChatDrawersAndMessageActionsHeadless(t *testing.T) {
 			{"chat.params.max_tokens", "4096", 1.35, 0.75, 4096}, {"chat.params.max_tokens", "32", 1.35, 0.75, 4096}, {"chat.params.max_tokens", "70000", 1.35, 0.75, 4096},
 		} {
 			replaceTextBoxInput(t, tt, tr(step.key), step.val, true)
-			assertParams(step.t, step.p, step.max, false, "")
+			assertParams(step.t, step.p, step.max, true, "")
 		}
 		requireTexts(t, tt, tr("chat.params.custom"))
 		replaceTextBoxInput(t, tt, tr("chat.params.system_title"), "Answer concisely.", true)
-		hit(ui.RoleSwitch, tr("chat.thinking.label"), true)
 		assertParams(1.35, 0.75, 4096, true, "Answer concisely.")
 		hit(ui.RoleButton, tr("chat.params.reset"), true)
-		def := core.DefaultChatParams()
-		assertParams(def.Temperature, def.TopP, def.MaxTokens, def.ThinkingMode, def.SystemPrompt)
+		assertParams(0.7, 0.9, 2048, false, "")
 		t1Must(t, s.chat.tempInput == "0.7" && s.chat.topPInput == "0.9" && s.chat.maxTokensInput == "2048", "reset inputs: %q %q %q", s.chat.tempInput, s.chat.topPInput, s.chat.maxTokensInput)
 		requireNoTexts(t, tt, tr("chat.params.custom"))
 		hit(ui.RoleButton, tr("chat.action.done"), true)

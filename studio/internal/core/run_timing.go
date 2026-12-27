@@ -168,7 +168,7 @@ func lightweightRunProgress(p *RunProgress) RunProgress {
 		Cases:                slices.Clone(p.Cases),
 	}
 	for i := range out.Cases {
-		out.Cases[i].Prompt, out.Cases[i].ReferenceAnswer, out.Cases[i].Response = nil, nil, nil
+		out.Cases[i].Prompt, out.Cases[i].ReferenceAnswer, out.Cases[i].Response, out.Cases[i].ReasoningResponse = nil, nil, nil, nil
 	}
 	return out
 }

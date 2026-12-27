@@ -9,7 +9,6 @@ import (
 	"time"
 
 	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"inferyard/internal/bundles"
 	"inferyard/internal/engine"
 	"inferyard/internal/proxy"
@@ -196,7 +195,6 @@ func (v *viewState) remoteBenchmarkFlowView() {
 		v.engine = pick(len(eOpts) == 0, "", pick(hasSelectOption(eOpts, v.engine), v.engine, pick(w.selected && firstEn.Value != "", firstEn.Value, orDefault(eOpts, nil).Value)))
 		steps, stepCount, stepKind, eL := ([]design.WorkflowStepItem)(nil), "", design.StateKind(0), tr("common.engine")
 		callIf(!w.sweep && w.selected, func() { steps, stepCount, stepKind = agentWorkflowSteps(0, false, nil) })
-		callIf(!w.sweep && !w.selected, func() { steps, _, _, stepCount, stepKind = v.benchmarkWorkflowSteps() })
 		eFld := func() { v.engineSelectField("remote-benchmark-engine-select", eL, "", &v.engine, eOpts) }
 		renderSel := func() {
 			sizeMeta := ""
@@ -211,15 +209,19 @@ func (v *viewState) remoteBenchmarkFlowView() {
 		candBody := func() {
 			avail, selB := remoteWorkspaceBundles(), v.remoteSelectedBundleIDs()
 			v.renderBundlePicker("remote-bundle-", "remote-bundle-required-slot", avail, false, len(selB))
-			dlDo(v.benchmarkReasoningView, func() { v.renderBenchmarkProcessInterference("remote-candidate-process-interference", true) }, func() { cardDivider() })()
-			can, lbl, busy, onGo := node.Online && !v.busy && !remoteNodeHasActiveJob(node) && hasM && v.engine != "" && len(selB) > 0, tr("dashboard.candidate.start"), v.actionBusy("start-remote-candidate"), v.act(func() { v.startRemoteBenchmark(false) })
-			dialogActionsRow(func() { primaryActionButton(lbl, busy).Disabled(!can).OnClick(onGo) })
+			dlDo(v.benchmarkReasoningView, func() { v.renderBenchmarkProcessInterference("remote-candidate-process-interference", true) })()
+			can, busy, onGo := node.Online && !v.busy && !remoteNodeHasActiveJob(node) && hasM && v.engine != "" && len(selB) > 0, v.actionBusy("start-remote-candidate"), v.act(func() { v.startRemoteBenchmark(false) })
+			v.renderRemoteBenchmarkCostSummaryBar(selB, !can, busy, onGo)
 		}
 		bd := func(_ bool) {
 			callIf(v.task.failure != nil && !w.sweep, func() { errorView(v.task.failure) })
-			callIf(!v.sweepModeSwitchWithParams(dlDo(renderSel, func() { v.sweepSelection() })), dlDo(renderSel, func() { ndIf(w.selected, func() { v.renderAgentBenchConfigPanel(abSpec) }, candBody) }))
+			callIf(!v.sweepModeSwitchWithParams(dlDo(renderSel, func() { v.sweepSelection() })), dlDo(
+				func() { callIf(!w.selected, func() { v.renderRemoteBenchmarkPreflightStrip(node, reg) }) },
+				renderSel,
+				func() { ndIf(w.selected, func() { v.renderAgentBenchConfigPanel(abSpec) }, candBody) },
+			))
 		}
-		pipelineCard(design.PipelineCardOptions{Key: "remote-benchmark-wizard-" + id, ModeSwitch: func() { v.agentBenchTypeSwitch() }, Steps: steps, Current: 2, Failed: v.task.failure != nil, StepCount: stepCount, StepKind: stepKind, RowLabel: tr(pick(w.sweep, "sweep.tab", pick(w.selected, "agent_bench.task.progress_card", "dashboard.progress.row_label"))), Body: bd})
+		pipelineCard(design.PipelineCardOptions{Key: "remote-benchmark-wizard-" + id, ModeSwitch: func() { v.agentBenchTypeSwitch() }, Steps: steps, Current: 0, Failed: v.task.failure != nil, StepCount: stepCount, StepKind: stepKind, RowLabel: tr(pick(w.sweep, "sweep.tab", pick(w.selected, "agent_bench.task.progress_card", "dashboard.progress.row_label"))), Body: bd})
 	}
 	layoutFocusedFlow(func() { vStack(design.TokensOf().Space.Rel.Group, body) })
 }
@@ -456,43 +458,4 @@ func (v *viewState) dismissRemoteExitNotice(nid, noticeID string) {
 	}
 	rm := func(n core.ServiceExitNotice) bool { return noticeID == "" || n.ID == noticeID }
 	v.updateNodeSnap(nid, func(sn *ndSnap) { sn.ExitNotices = slices.DeleteFunc(sn.ExitNotices, rm) })
-}
-func ndTipCardBtn(danger bool, icon func() *ui.SVG, tip, lbl string, dis bool, fn func()) {
-	mk := pick(danger, cardDangerIconButton, cardGhostIconButton)
-	iconButtonWithTooltip(tip, func() ui.Element { return mk(icon, "").Label(lbl).Disabled(dis) }).OnClick(fn)
-}
-func (v *viewState) renderServiceCardActionsAndTunnel(st core.EngineState, modelName, engineTitle string, innerR float32, multi bool) {
-	t, rt, act := design.TokensOf(), v.activeRuntimeSlice(), ndActCtx(pick(multi, " · "+modelName, ""))
-	gw, tgtKey := v.gatewayStatusSnapshot(), v.serviceGatewayTargetKey(rt, st)
-	uiURL, webReason, locURL, canWeb, hasLoc := "", pick(rt.IsRemote, tr("nodes.remote.usage_requires_tunnel"), ""), "", false, false
-	if !rt.IsRemote {
-		uiURL, canWeb, webReason = serviceWebUIInfo(st)
-		locURL, hasLoc = serviceLocalURL(st)
-	} else if tn := v.tunnelForService(rt.NodeID, st.ServiceID); tn != nil {
-		locURL, hasLoc, webReason = tn.LocalURL, true, ""
-		callIf(st.State == "running", func() { uiURL, canWeb, webReason = webUIInfoForURL(st, dlTrimSfx(tn.LocalURL, "/v1"), true) })
-	}
-	svcKey, served := serviceKey(st), cmp.Or(trim(st.ServedModel), modelName)
-	canChat, canLogs := st.State == "running" && (!rt.IsRemote || rt.Online) && !v.busy && !v.chatTargetSwitchBlocked(v.chatServiceTargetID(st)), (!rt.IsRemote && st.LogPath != "") || (rt.IsRemote && rt.Online && st.ServiceID != "")
-	overflow := []moreMenuItem{{Label: tr("workspace.benchmark"), Icon: remixicon.Gauge, Disabled: (rt.IsRemote && !rt.Online) || v.probingReuse || v.busy, OnClick: func() { v.startBenchmarkForManagedService(st) }}, {Label: tr("common.usage_examples"), Icon: remixicon.Code, Disabled: !hasLoc, OnClick: func() { callIf(hasLoc, func() { v.openServiceUsageDrawer(locURL, served, engineTitle) }) }}}
-	pushIf(&overflow, tgtKey != "" && len(gw.Routes) > 1 && gatewayHasRoute(gw, tgtKey) && !isCurrentGatewayTarget(gw, tgtKey), moreMenuItem{Label: tr("services.gateway.action.set_current"), Icon: remixicon.Star, OnClick: func() { v.setCurrentGatewayTarget(tgtKey) }})
-	overflow = append(overflow, moreMenuItem{Label: tr("services.card.action.log"), Icon: remixicon.FileText, Disabled: !canLogs, OnClick: func() { callIf(canLogs, func() { v.openServiceLog(st) }) }})
-	best, _ := v.bestSpeedForService(st)
-	pushIf(&overflow, best != nil && best.ReportRef != "", moreMenuItem{Label: tr("common.action.view_report"), Icon: remixicon.FileSearch, DividerBefore: true, OnClick: func() { v.openReport(best.ReportRef) }})
-	hWrap(t.Space.Rel.Tight, func() {
-		v.renderServiceEndpointCopyChip(st, innerR)
-		ui.Box().Style(dlGrow)
-		tooltipRow(t.Space.Rel.Atomic, func() {
-			tactileLabeledButton(labeledActionSecondary, remixicon.MessageSquare, tr("chat.nav.label")).Label(act.aria(tr("services.card.action.chat"))).Disabled(!canChat).OnClick(v.act(func() { v.openChatForService(st) }))
-			ndTipCardBtn(false, remixicon.ExternalLink, cmp.Or(webReason, tr("common.action.open_web_ui")), act.aria(tr("common.action.open_web_ui")), !canWeb, v.act(func() { callIf(canWeb, func() { v.openEngineWebUI(uiURL) }) }))
-			pT, pA, pD, pC := tr("common.params"), act.aria(tr("services.card.action.params")), rt.IsRemote && !rt.Online, v.act(func() { v.openServiceParamsDrawerForService(st) })
-			dlKeyed(rt.IsRemote || st.Origin == core.EngineOriginStandalone || v.serveSupported, "svc-act-params-"+svcKey, collapseTransition(), func() { cardGhostIconButton(remixicon.SlidersHorizontal, pT).Label(pA).Disabled(pD).OnClick(pC) })
-			q, stopLbl := v.activeQueueActivity(), tr("common.stop")
-			stopDis, stopOpt := !v.serviceStopEnabled(st, q.active()), destructiveOption{kind: pick(st.ServiceID != "", destructiveStopService, destructiveStopEngine), id: cmp.Or(st.ServiceID, "header")}
-			stopTip, onStop := cmp.Or(pick(stopDis && q.active(), tr("engine.tooltip.stop_busy_run"), ""), stopLbl), v.act(func() { v.pendingDestructive = v.destructiveRequestFor(stopOpt) })
-			keyedWrap("svc-act-stop-"+svcKey, siblingPositionTransition(), func() { ndTipCardBtn(true, remixicon.Square, stopTip, act.aria(stopLbl), stopDis, onStop) })
-			moreMenuButton(moreMenuOptions{ID: "svc-" + svcKey, Tooltip: act.aria(tr("common.more")), Items: overflow})
-		})
-	}).Style(dlMin0)
-	collapseReveal("remote-tunnel-bar-"+st.ServiceID, rt.IsRemote && st.Port > 0, t.Space.Rel.Atomic, func() { v.remoteTunnelBar(rt.NodeID, st.ServiceID, st.Port) })
 }

@@ -2,21 +2,20 @@ import XCTest
 
 extension StudioUITestCase {
     func verifyServiceConnectivity(label: String, screenshotName: String? = nil, timeout: TimeInterval = 120) {
-        let moreBtn = app.buttons.matching(
+        let usageBtn = app.buttons.matching(
             NSPredicate(
                 format: "title == %@ OR label == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@",
-                "更多", "更多", "更多 · ", "更多 · "
+                "调用示例", "调用示例", "调用示例 · ", "调用示例 · "
             )
         ).firstMatch
         waitForHittableStable(
-            moreBtn,
-            description: "Managed service overflow button exists and becomes hittable",
+            usageBtn,
+            description: "Managed service usage examples button exists and becomes hittable",
             requireEnabled: true,
             reveal: true,
             timeout: 15
         )
-        moreBtn.click()
-        clickPopoverMenuItem("调用示例", timeout: 10)
+        usageBtn.click()
         expectText("连通性测试", timeout: 10)
         click("发一条测试请求", timeout: 15)
         let okLine = descendantStartingWith("HTTP 200 · 延迟 "), replyLine = descendantStartingWith("回复：")

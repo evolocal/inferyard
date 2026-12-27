@@ -3,6 +3,8 @@ package pages
 import (
 	"cmp"
 	"math"
+	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,7 +14,34 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func renderSweepItemLiveProgressRow(key string, rec swpRec, it swpIt, itemLP *core.SweepItemLiveProgress) {
+func (v *viewState) sweepCaseLiveElapsedText(rowKey string, itemLP *core.SweepItemLiveProgress) (*ui.Signal[string], string) {
+	if itemLP == nil {
+		return nil, ""
+	}
+	if itemLP.CurrentCaseStartedAt != nil && strings.TrimSpace(*itemLP.CurrentCaseStartedAt) != "" {
+		return v.caseLiveElapsedText(itemLP.CurrentCaseStartedAt, itemLP.CurrentCaseElapsedMS, true)
+	}
+	if itemLP.CurrentCaseElapsedMS == nil {
+		return nil, ""
+	}
+	type sweepCaseAnchorKey struct {
+		rowKey string
+		caseID string
+	}
+	nowAt := time.Now()
+	if c := safeCurrentContext(); c != nil {
+		if cn := c.Now(); !cn.IsZero() {
+			nowAt = cn
+		}
+	}
+	anchor := pageStateOr(sweepCaseAnchorKey{rowKey: rowKey, caseID: itemLP.CurrentCaseID}, func() string {
+		ms := max(int64(0), *itemLP.CurrentCaseElapsedMS)
+		return nowAt.Add(-time.Duration(ms) * time.Millisecond).UTC().Format(time.RFC3339Nano)
+	})
+	return v.caseLiveElapsedText(anchor, itemLP.CurrentCaseElapsedMS, true)
+}
+
+func (v *viewState) renderSweepItemLiveProgressRow(key string, rec swpRec, it swpIt, itemLP *core.SweepItemLiveProgress) {
 	if itemLP == nil {
 		return
 	}
@@ -26,6 +55,15 @@ func renderSweepItemLiveProgressRow(key string, rec swpRec, it swpIt, itemLP *co
 	}
 	target := joinNonEmptyParts(it.Request.Model, it.Request.Engine, pick(len(it.Values) > 0, sweepItemParamSummary(rec, it), ""))
 	title := trf("sweep.live.active_trial_title", "index", it.Index+1, "target", cmp.Or(target, rec.Bundle))
+	skipTaskID := cmp.Or(
+		strings.TrimSpace(itemLP.TaskID),
+		strings.TrimSpace(pick(itemLP.Stage == core.SweepStageSmoke, it.SmokeTaskID, it.TaskID)),
+		strings.TrimSpace(it.TaskID),
+		strings.TrimSpace(itemLP.RunID),
+		strings.TrimSpace(it.RunID),
+	)
+	canSkip := itemLP.CanSkipCurrentCase && skipTaskID != "" && (rec.NodeID == "" || rec.NodeID == core.LocalNodeID)
+	curSig, curTxt := v.sweepCaseLiveElapsedText(key, itemLP)
 	sunkenColumn(in.NestedY, in.NestedX, rel.Atomic, func() {
 		hWrapCenter(rel.Tight, func() {
 			capTxt(title, clr.FgPrimary, s.FontWeight(600), swpGrow1L).TruncateMiddle()
@@ -38,12 +76,26 @@ func renderSweepItemLiveProgressRow(key string, rec swpRec, it swpIt, itemLP *co
 			})
 		}).Style(fillMin0)
 		progressBar(frac, title).Style(s.Height(4))
-		emitIf(itemLP.CurrentCaseID != "", func() {
-			caseLine := trf("detail.current_case", "case_id", itemLP.CurrentCaseID)
-			if itemLP.CurrentCaseElapsedMS != nil {
-				caseLine += " · " + trf("detail.timing.current_elapsed", "duration", formatCompactDurationMS(*itemLP.CurrentCaseElapsedMS))
-			}
-			capTxt(caseLine, clr.FgSecondary, s.FontFeatures("tnum"), swp1LMin0).TruncateMiddle()
+		emitIf(itemLP.CurrentCaseID != "" || canSkip, func() {
+			hWrapCenter(rel.Tight, func() {
+				emitIf(itemLP.CurrentCaseID != "", func() {
+					capTxt(trf("detail.current_case", "case_id", itemLP.CurrentCaseID), clr.FgSecondary, s.FontFeatures("tnum"), swp1LMin0).TruncateMiddle()
+				})
+				emitIf(curSig != nil || curTxt != "", func() {
+					emitIf(itemLP.CurrentCaseID != "", func() { tertiaryCaption("·").Style(swp1L) })
+					if curSig != nil {
+						captionNumSignal(curSig).Style(swp1L, s.FontWeight(600), s.TextColor(clr.FgSecondary))
+					} else {
+						capTxt(curTxt, clr.FgSecondary, s.FontWeight(600), s.FontFeatures("tnum"), swp1L)
+					}
+				})
+				emitIf(canSkip, func() {
+					ui.Spacer()
+					sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconTrailing, remixicon.ArrowRight, tr("detail.action.skip_case")).
+						Key(key + "-skip-case-btn").
+						OnClick(v.withNotify(func() { v.skipCurrentCase(skipTaskID, itemLP.CurrentCaseID) }))
+				})
+			}).Style(fillMin0)
 		})
 	}).Key(key)
 }
@@ -58,11 +110,28 @@ func formatSweepDeltaMemoryBytes(delta float64) (string, design.StateKind) {
 	return swpFmt("%s%.0f MiB", sign, abs/float64(1<<20)), kind
 }
 
+func sweepNoiseExplanationText(exp core.SweepRecommendationExplanation) string {
+	if exp.ReasonCode != core.SweepReasonTieWithinNoise {
+		return ""
+	}
+	switch exp.TieBreaker {
+	case core.SweepTieBreakerLargerContext:
+		if exp.WinnerContext != nil && *exp.WinnerContext > 0 {
+			return trf("sweep.recommend.noise_note_larger_context", "ctx", formatContextTokens(*exp.WinnerContext))
+		}
+	case core.SweepTieBreakerHigherSpeed:
+		return tr("sweep.recommend.noise_note_higher_speed")
+	case core.SweepTieBreakerLowerMemory:
+		return tr("sweep.recommend.noise_note_lower_memory")
+	}
+	return tr("sweep.recommend.noise_note")
+}
+
 func renderSweepWhiteBoxDeltas(exp core.SweepRecommendationExplanation) {
 	_, clr, in, rel := swpTok()
 	hasRunner := exp.RunnerUpIndex != nil
-	hasNoise := exp.ReasonCode == core.SweepReasonTieWithinNoise
-	if !hasRunner && !hasNoise {
+	noiseText := sweepNoiseExplanationText(exp)
+	if !hasRunner && noiseText == "" {
 		return
 	}
 	sunkenColumn(in.NestedY, in.NestedX, rel.Atomic, func() {
@@ -97,8 +166,8 @@ func renderSweepWhiteBoxDeltas(exp core.SweepRecommendationExplanation) {
 				}
 			}).Style(fillMin0)
 		})
-		emitIf(hasNoise, func() {
-			capTxt(tr("sweep.recommend.noise_note"), clr.FgSecondary, s.Pretty(true))
+		emitIf(noiseText != "", func() {
+			capTxt(noiseText, clr.FgPrimary, s.Pretty(true)).Key("sweep-noise-explanation")
 		})
 	}).Key("sweep-whitebox-deltas")
 }

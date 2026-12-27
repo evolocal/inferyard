@@ -329,7 +329,7 @@ func (s *viewState) latestCompletedLaunchableModel() (core.ModelAsset, core.Engi
 
 func (s *viewState) openServiceParamsDrawerForModelEngine(m core.ModelAsset, engineName string) {
 	callIf(!s.remoteView(), s.verifyTaskEngines)
-	s.refreshDrawerMemorySnapshot()
+	s.refreshDrawerMemorySnapshotSync()
 	nm := cmp.Or(m.Name, remotePathBase(m.Path))
 	eng := strings.TrimSpace(engineName)
 	if eng == "" {

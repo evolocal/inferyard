@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -29,12 +30,14 @@ var (
 type (
 	caseOutcomes   struct{ pass, fail, execFail int }
 	caseDetailItem struct {
-		Key, CaseID, Category, StateLabel, QualityText, DurationText, ErrorCategory, Prompt, Response, ExpectedAnswer string
-		StateKind, QualityKind                                                                                        design.StateKind
-		HasQualityBadge, ShowExpected, IsReport, IsLiveStreaming                                                      bool
-		Index, Total                                                                                                  int
-		RuleChecks                                                                                                    []core.RuleCheck
-		OnPrev, OnNext                                                                                                func()
+		Key, CaseID, Category, StateLabel, QualityText, DurationText, ErrorCategory, Prompt, Reasoning, Response, ExpectedAnswer string
+		ReasoningChars                                                                                                           int
+		StartedAt                                                                                                                *string
+		StateKind, QualityKind                                                                                                   design.StateKind
+		HasQualityBadge, ShowExpected, IsReport, IsLiveStreaming                                                                 bool
+		Index, Total                                                                                                             int
+		RuleChecks                                                                                                               []core.RuleCheck
+		OnPrev, OnNext                                                                                                           func()
 	}
 	caseDetailModalStateKey struct{ key string }
 	caseDetailModalState    struct {
@@ -285,18 +288,25 @@ func (v *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 	rptWhen(st.openSig.Peek() != open, func() { st.openSig.Set(open) })
 	watchChanges(st.openSig.Get, func(n, _ bool) { rptWhen(n != st.lastSynced, func() { st.lastSynced = n; rptWhen(!n, closeReset) }) })
 	winW, winH := pick(sz.Width > 0, sz.Width, float32(1120)), pick(sz.Height > 0, sz.Height, float32(800))
-	hasP, hasR, showE := rptTrim(item.Prompt) != "", rptTrim(item.Response) != "" || item.IsLiveStreaming, item.ShowExpected && rptTrim(item.ExpectedAnswer) != ""
+	hasP, hasResp := rptTrim(item.Prompt) != "", rptTrim(item.Response) != ""
+	hasThink := rptTrim(item.Reasoning) != "" || item.ReasoningChars > 0
+	isLiveThinking := item.IsLiveStreaming && !hasResp && hasThink
+	hasR, showE := hasResp || hasThink || item.IsLiveStreaming, item.ShowExpected && rptTrim(item.ExpectedAnswer) != ""
 	modalW, maxH := pick(winW >= 860, min(float32(940), max(float32(720), winW-80)), min(float32(640), max(float32(360), winW-80))), min(float32(680), max(float32(340), winH-96))
-	var respBuf *design.StreamBuffer
-	rptWhen(open && (hasR || showE), func() { respBuf = v.syncCaseResponseBuffer(item) })
-	ariaTitle, respLive, pIn, sIn := trd("title"), hasR || (respBuf != nil && respBuf.Streaming()), in.Page, in.Surface
+	var respBuf, thinkBuf *design.StreamBuffer
+	rptWhen(open && !item.IsReport && hasThink, func() {
+		thinkBuf = v.streams.Sync("case-think-"+item.Key, item.Reasoning, isLiveThinking)
+	})
+	rptWhen(open && (hasR || showE) && !isLiveThinking, func() { respBuf = v.syncCaseResponseBuffer(item) })
+	ariaTitle, respLive, pIn, sIn := trd("title"), hasResp || item.IsLiveStreaming || (respBuf != nil && respBuf.Streaming()), in.Page, in.Surface
 	scrollPane := func(k string, b *design.StreamBuffer, fn func()) {
 		sv := func() { ui.ScrollView().Key(k).Style(rptGrowBox).TrackScroll(st.scrollState(k)).Children(fn) }
 		pick(k == "", fn, pick(b != nil, func() { renderStreamedScrollWrap(k, b, fn) }, sv))()
 	}
+	pane1Buf := pick(isLiveThinking, thinkBuf, pick(respLive, respBuf, (*design.StreamBuffer)(nil)))
 	panes := [3]rptCasePane{
 		{remixicon.FileText, c.FgTertiary, "prompt_title", "copy_prompt", item.Prompt, "case-prompt-scroll-", "", false, nil},
-		{pick(item.HasQualityBadge && item.QualityKind == rptSD, remixicon.CircleAlert, remixicon.CircleCheck), semanticAccentColor(design.StateScale(pick(item.HasQualityBadge, item.QualityKind, rptSA))), "response_title", "copy_response", pick(respLive, item.Response, trd("response_empty")), "case-response-scroll-", item.Key, !respLive, pick(respLive, respBuf, (*design.StreamBuffer)(nil))},
+		{pick(item.HasQualityBadge && item.QualityKind == rptSD, remixicon.CircleAlert, remixicon.CircleCheck), semanticAccentColor(design.StateScale(pick(item.HasQualityBadge, item.QualityKind, rptSA))), "response_title", "copy_response", pick(respLive, item.Response, trd("response_empty")), "case-response-scroll-", item.Key, !respLive, pane1Buf},
 		{remixicon.CircleCheck, semanticAccentColor(design.StateScale(rptSS)), "expected_title", "copy_expected", item.ExpectedAnswer, "case-expected-scroll-", "", false, nil},
 	}
 	pane := func(idx int, sc bool, pS, pE float32, extra ...s.Attr) {
@@ -310,10 +320,19 @@ func (v *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 			hdr := rptDo(func() { truncText(trd(p.title), ty.Caption, 700, c.FgSecondary, false).Style(rptG1) }, func() { caseModalIconButton(design.ButtonGhost, remixicon.Copy, 14, trd(p.copyK), dis, cp) })
 			hRow(g.Tight, hdr).Style(s.PaddingTop(sIn), s.PaddingBottom(in.NestedX), s.PaddingStart(pS), s.PaddingEnd(pE))
 			scrollPane(sKey, p.buf, func() {
-				col, fg, fnt, wait := ui.Column().Style(rptWFill, s.PaddingStart(pS), s.PaddingEnd(pE), s.PaddingBottom(pB)), pick(p.muted, c.FgTertiary, c.FgPrimary), ui.Font{Family: geistFontFamily, Size: ty.Body, Lang: uiLang()}, tr("chat.wait.thinking")
+				col, fg, fnt, wait := ui.Column().Style(rptWFill, s.Gap(g.Tight), s.PaddingStart(pS), s.PaddingEnd(pE), s.PaddingBottom(pB)), pick(p.muted, c.FgTertiary, c.FgPrimary), ui.Font{Family: geistFontFamily, Size: ty.Body, Lang: uiLang()}, tr("chat.wait.thinking")
 				rptWhen(p.buf != nil, func() { col.Busy(p.buf.Streaming() || !p.buf.Settled()) })
 				sK := "case-resp-" + cmp.Or(p.sKey, sKey)
-				col.Children(pick(p.buf == nil, func() { ui.Text(p.body).Style(s.FontSize(ty.Body), s.TextColor(fg)).Selectable() }, func() { renderStreamedBodyWithWait(sK, p.buf, fnt, c.FgPrimary, wait) }))
+				col.Children(func() {
+					if idx == 1 && hasThink {
+						v.renderCaseReasoningBlock("drawer-think-"+item.Key, item.Reasoning, item.ReasoningChars, item.StartedAt, isLiveThinking, isLiveThinking || !hasResp, thinkBuf, 0)
+						if isLiveThinking {
+							return
+						}
+					}
+					rBuf := pick(idx == 1, pick(respLive, respBuf, (*design.StreamBuffer)(nil)), p.buf)
+					pick(rBuf == nil, func() { ui.Text(p.body).Style(s.FontSize(ty.Body), s.TextColor(fg)).Selectable() }, func() { renderStreamedBodyWithWait(sK, rBuf, fnt, c.FgPrimary, wait) })()
+				})
 			})
 		})
 	}
@@ -334,7 +353,18 @@ func (v *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 		topRow := rptDo(func() { truncTextMiddle(ttl, ty.CardTitle, 700, c.FgPrimary, true).Style(rptMaxW).Selectable() }, rptFn(item.StateLabel != "", func() {
 			inlineBadge(item.StateLabel, item.StateKind, badgeOptions{Size: design.SizeSM, Style: pick(item.IsLiveStreaming, badgeDot, badgeSoft), Live: item.IsLiveStreaming})
 		}), rptFn(item.QualityText != "" && (item.HasQualityBadge || item.QualityText != "—"), func() { rptSoft(item.QualityText, qKind) }))
-		metaRow := rptDo(func() { meta(remixicon.Layers, item.Category, secondaryCaption) }, func() { meta(remixicon.Clock, item.DurationText, captionNum) }, rptFn(item.ErrorCategory != "", func() { rptSoft(item.ErrorCategory, rptSD) }))
+		metaRow := rptDo(func() { meta(remixicon.Layers, item.Category, secondaryCaption) }, func() {
+			if item.IsLiveStreaming && item.StartedAt != nil && rptTrim(*item.StartedAt) != "" {
+				if dSig, dInit := liveElapsedSignal(safeCurrentContext(), *item.StartedAt, func(d time.Duration) string { return formatCompactDurationMS(d.Milliseconds()) }, nil); dSig != nil {
+					hCenter(g.Atomic, rptDo(func() { rptIcon(remixicon.Clock, 12, c.FgTertiary).Role(ui.RoleNone) }, func() { captionNumSignal(dSig).Style(rpt1L) }))
+					return
+				} else if dInit != "" {
+					meta(remixicon.Clock, dInit, captionNum)
+					return
+				}
+			}
+			meta(remixicon.Clock, item.DurationText, captionNum)
+		}, rptFn(item.ErrorCategory != "", func() { rptSoft(item.ErrorCategory, rptSD) }))
 		fillRow(g.Group, func() {
 			vGrow(g.Tight, rptDo(func() { hWrap(g.Tight, topRow).Style(s.MinHeight(rowH)) }, func() { hWrap(g.Group, metaRow).Style(s.MinHeight(rowH)) }))
 			ctl := ui.Row().Style(rptNS, s.Align(s.Center), s.Gap(g.Tight))
@@ -403,7 +433,8 @@ func (v *viewState) detailCaseDrawer(d *core.RunTaskDetail) {
 		} else {
 			c := cases[idx]
 			v.casesTable.selectedKey, q = c.CaseId, c.QualityState
-			item = caseDetailItem{Key: rptFmt("detail-%s-%s", d.Task.TaskId, c.CaseId), CaseID: c.CaseId, Category: pick(emptyText(c.Category) != "", categoryLabelFor(emptyText(c.Category)), ""), StateLabel: stateLabel(c.State), StateKind: caseStateKind(c.State), QualityText: caseQualityFor(c), DurationText: pick(c.DurationMs != nil, formatDurationMs(c.DurationMs), pick(c.ElapsedMs != nil, formatCompactDurationMS(rptPtr(c.ElapsedMs)), "")), ErrorCategory: localizeCaseErrorCategory(emptyText(c.ErrorCategory)), Prompt: emptyText(c.Prompt), Response: emptyText(c.Response), ExpectedAnswer: emptyText(c.ReferenceAnswer), RuleChecks: c.RuleChecks, IsLiveStreaming: d.Task.State != "" && !terminal(d.Task.State) && (c.State == "running" || c.State == "starting")}
+			reasonTxt := emptyText(c.ReasoningResponse)
+			item = caseDetailItem{Key: rptFmt("detail-%s-%s", d.Task.TaskId, c.CaseId), CaseID: c.CaseId, Category: pick(emptyText(c.Category) != "", categoryLabelFor(emptyText(c.Category)), ""), StateLabel: stateLabel(c.State), StateKind: caseStateKind(c.State), QualityText: caseQualityFor(c), DurationText: pick(c.DurationMs != nil, formatDurationMs(c.DurationMs), pick(c.ElapsedMs != nil, formatCompactDurationMS(rptPtr(c.ElapsedMs)), "")), ErrorCategory: localizeCaseErrorCategory(emptyText(c.ErrorCategory)), Prompt: emptyText(c.Prompt), Reasoning: reasonTxt, ReasoningChars: max(c.ReasoningChars, utf8.RuneCountInString(reasonTxt)), StartedAt: c.StartedAt, Response: emptyText(c.Response), ExpectedAnswer: emptyText(c.ReferenceAnswer), RuleChecks: c.RuleChecks, IsLiveStreaming: d.Task.State != "" && !terminal(d.Task.State) && (c.State == "running" || c.State == "starting")}
 		}
 	}
 	rptShowCase(v, "detail-case-drawer", open, item, q, idx, len(cases), func(n int) {

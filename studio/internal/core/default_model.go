@@ -52,7 +52,15 @@ func defaultModelContextFor(m ModelAsset, eng EngineAsset, opts DefaultModelSele
 	if opts.ContextSize > 0 {
 		return opts.ContextSize
 	}
-	return RecommendStandaloneContext(opts.Snapshot, m, eng.Family, opts.GPULayers, opts.ExtraArgs)
+	hw := cachedHardwareMemoryBudget(opts.Snapshot, isCPUOnlyGPULayers(opts.GPULayers))
+	if !hw.Known {
+		return RecommendStandaloneContext(opts.Snapshot, m, eng.Family, opts.GPULayers, opts.ExtraArgs)
+	}
+	exclID := pickStr(m.Name != "" && eng.Name != "", ServiceIDFor(m.Name, eng.Name), "")
+	used, ref, excl, _ := activeServicesSliceMemoryForPool(opts.ActiveServices, hw, exclID, opts.CapturedAt)
+	availAfterStop := effectiveAvailableMemoryGB(hw, ref, excl)
+	remNow := roundMemoryGB(max(0, availAfterStop-used))
+	return RecommendStandaloneContextForBudget(opts.Snapshot, remNow, true, m, eng.Family, opts.GPULayers, opts.ExtraArgs)
 }
 
 func liveLaunchTierRank(a DualLayerMemoryAssessment) (int, string) {
@@ -192,7 +200,7 @@ func (s *Service) SelectDefaultModel(engineName string, contextSize int64) Defau
 	reg := s.Registry()
 	dev := s.Device()
 	svcs := s.ManagedServices()
-	hw := parseHardwareMemoryBudget(dev.Snapshot, false)
+	hw := cachedHardwareMemoryBudget(dev.Snapshot, false)
 	opts := DefaultModelSelectOptions{
 		PreferredEngine: strings.TrimSpace(engineName),
 		ContextSize:     contextSize,
@@ -217,7 +225,7 @@ func (s *Service) SelectDefaultModelOn(nodeID, engineName string, contextSize in
 	if err != nil {
 		return DefaultModelSelection{}, err
 	}
-	hw := parseHardwareMemoryBudget(nd.dev.Snapshot, false)
+	hw := cachedHardwareMemoryBudget(nd.dev.Snapshot, false)
 	opts := DefaultModelSelectOptions{
 		PreferredEngine: strings.TrimSpace(engineName),
 		ContextSize:     contextSize,

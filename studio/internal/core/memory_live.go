@@ -1,15 +1,76 @@
 package core
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"math"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"inferyard/internal/catalog"
 )
+
+const cachedMemoryPoolSlotCount = 8
+
+type cachedMemoryPoolEntry struct {
+	raw     []byte
+	host    catalog.MemoryPool
+	primary catalog.MemoryPool
+}
+
+var (
+	memoryPoolCacheMu    sync.RWMutex
+	memoryPoolCacheSlots [cachedMemoryPoolSlotCount]cachedMemoryPoolEntry
+	memoryPoolCacheNext  int
+	memoryPoolParseCount atomic.Int64
+)
+
+func MemoryPoolParseCount() int64 {
+	return memoryPoolParseCount.Load()
+}
+
+func cachedLaunchMemoryPools(snapshot json.RawMessage) (host, primary catalog.MemoryPool) {
+	if len(snapshot) == 0 {
+		return catalog.MemoryPool{}, catalog.MemoryPool{}
+	}
+	memoryPoolCacheMu.RLock()
+	for i := range memoryPoolCacheSlots {
+		e := &memoryPoolCacheSlots[i]
+		if len(e.raw) == len(snapshot) && bytes.Equal(e.raw, snapshot) {
+			h, p := e.host, e.primary
+			memoryPoolCacheMu.RUnlock()
+			return h, p
+		}
+	}
+	memoryPoolCacheMu.RUnlock()
+
+	memoryPoolParseCount.Add(1)
+	host, primary = catalog.LaunchMemoryPools(snapshot)
+	memoryPoolCacheMu.Lock()
+	for i := range memoryPoolCacheSlots {
+		e := &memoryPoolCacheSlots[i]
+		if len(e.raw) == len(snapshot) && bytes.Equal(e.raw, snapshot) {
+			h, p := e.host, e.primary
+			memoryPoolCacheMu.Unlock()
+			return h, p
+		}
+	}
+	slot := &memoryPoolCacheSlots[memoryPoolCacheNext]
+	slot.raw = append(slot.raw[:0], snapshot...)
+	slot.host, slot.primary = host, primary
+	memoryPoolCacheNext = (memoryPoolCacheNext + 1) % cachedMemoryPoolSlotCount
+	memoryPoolCacheMu.Unlock()
+	return host, primary
+}
+
+func cachedHardwareMemoryBudget(snapshot json.RawMessage, forceHost bool) catalog.MemoryPool {
+	h, p := cachedLaunchMemoryPools(snapshot)
+	return pick(forceHost, h, p)
+}
 
 type HardwareFitStatus string
 
@@ -246,7 +307,7 @@ func AssessDualLayerMemory(
 	extraArgs []string,
 	excludeServiceID string,
 ) DualLayerMemoryAssessment {
-	hw := parseHardwareMemoryBudget(snapshot, isCPUOnlyGPULayers(gpuLayers))
+	hw := cachedHardwareMemoryBudget(snapshot, isCPUOnlyGPULayers(gpuLayers))
 	used, ref, excl, ids := activeServicesSliceMemoryForPool(activeServices, hw, strings.TrimSpace(excludeServiceID), capturedAt)
 	fam := cmp.Or(strings.TrimSpace(engineFamily), "llama-cpp")
 	w, kv, est, estOK := EstimateModelAssetMemory(m, fam, contextSize, ExtraArgsKVFactor(fam, extraArgs))
@@ -263,7 +324,7 @@ func (s *Service) assessModelAssetLocked(
 	reg registryData,
 ) DualLayerMemoryAssessment {
 	modelName, engineName = strings.TrimSpace(modelName), strings.TrimSpace(engineName)
-	hw := parseHardwareMemoryBudget(s.device.Snapshot, isCPUOnlyGPULayers(gpuLayers))
+	hw := cachedHardwareMemoryBudget(s.device.Snapshot, isCPUOnlyGPULayers(gpuLayers))
 	excludeID := pickStr(modelName != "" && engineName != "", ServiceIDFor(modelName, engineName), "")
 	used, ref, excl := s.activeServicesMemoryForPoolLocked(reg, hw, excludeID, devicePoolCapturedAt(s.device, hw))
 	ids := s.reclaimableServiceIDsForPoolLocked(hw, excludeID)
@@ -312,6 +373,6 @@ func (s *Service) AssessNodeServiceMemory(nodeID string, req StandaloneStartRequ
 		fam = cmp.Or(nd.engines[eIdx].Family, "llama-cpp")
 	}
 	excludeID := pickStr(strings.TrimSpace(req.Model) != "" && strings.TrimSpace(req.Engine) != "", ServiceIDFor(req.Model, req.Engine), "")
-	hw := parseHardwareMemoryBudget(nd.dev.Snapshot, isCPUOnlyGPULayers(req.GPULayers))
+	hw := cachedHardwareMemoryBudget(nd.dev.Snapshot, isCPUOnlyGPULayers(req.GPULayers))
 	return AssessDualLayerMemory(nd.dev.Snapshot, devicePoolCapturedAt(nd.dev, hw), nd.services, m, fam, req.ContextSize, req.GPULayers, req.ExtraArgs, excludeID), nil
 }
