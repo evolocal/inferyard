@@ -193,6 +193,7 @@ func TestC3ServicesEmptyRunnableFirstDualColHeadless(t *testing.T) {
 	heroCard := requireRole(t, tt, ui.RoleGroup, tr("services.empty.hero_title")).Bounds
 	emptyMemCard := requireRole(t, tt, ui.RoleGroup, tr("services.memory_card.title")).Bounds
 	t1Must(t, math.Abs(float64(heroCard.Y-emptyMemCard.Y)) <= 0.5, "wide empty services top cards must align vertically: hero=%+v mem=%+v", heroCard, emptyMemCard)
+	assertQuickStartRowsAligned(t, tt)
 
 	click(t, tt, tr("overview.rec.action.run_now"))
 	advanceSettle(tt, 300*time.Millisecond)
