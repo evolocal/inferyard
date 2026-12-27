@@ -22,12 +22,17 @@ from smoke_common import (
     has_matching_control, prepare_binary_or_dry_run, smoke_navigation_plan,
     wait_for_graceful_exit, write_skip_report,
 )
+from smoke_linux_x11 import (
+    atspi_error_types, check_hyprland_monitors_awake, click_atspi_component,
+    get_atspi_window_extents, try_atspi_action, try_atspi_selection,
+)
 
 SUITE_NAME = "linux-atspi-smoke"
 DEFAULT_OUT_DIR = Path("build/linux-atspi-smoke")
 MAX_ATSPI_NODES = MAX_ACCESSIBILITY_NODES
 MAX_ATSPI_DEPTH = 24
 WINDOW_ROLES = frozenset({"frame", "window", "dialog", "application"})
+SIDEBAR_TOGGLE_LABELS = {"en": "Toggle sidebar", "zh-Hans": "展开或收起侧边栏"}
 
 
 class AtspiNode(Protocol):
@@ -83,6 +88,9 @@ def check_linux_desktop(
     backend, disp_err = detect_display_backend(env)
     if not backend:
         return LinuxDesktopCheck(False, "", False, disp_err)
+    awake, dpms_err = check_hyprland_monitors_awake(env)
+    if not awake:
+        return LinuxDesktopCheck(False, backend, False, dpms_err)
     desktop, atspi_err = desktop_loader()
     return LinuxDesktopCheck(True, backend, desktop is not None, "" if desktop is not None else atspi_err)
 
@@ -90,28 +98,35 @@ def check_linux_desktop(
 def _safe_str(fn: Callable[[], str | None]) -> str:
     try:
         return val.strip() if isinstance(val := fn(), str) else ""
-    except (RuntimeError, OSError, ValueError):
+    except atspi_error_types():
         return ""
 
 
 def _safe_int(fn: Callable[[], int], default: int = -1) -> int:
     try:
         return int(fn())
-    except (RuntimeError, OSError, ValueError):
+    except atspi_error_types():
         return default
+
+
+def _safe_child(node: AtspiNode, index: int) -> AtspiNode | None:
+    try:
+        return node.get_child_at_index(index)
+    except atspi_error_types():
+        return None
 
 
 def _find_matching_app(desktop: AtspiNode, target_pid: int, expected_title: str) -> AtspiNode | None:
     fallback, needle = None, expected_title.lower()
     for idx in range(max(_safe_int(desktop.get_child_count, 0), 0)):
-        if (app := desktop.get_child_at_index(idx)) is None:
+        if (app := _safe_child(desktop, idx)) is None:
             continue
         if (pid := _safe_int(app.get_process_id, -1)) == target_pid:
             return app
         if fallback is None and pid <= 0:
             names = [_safe_str(app.get_name)] + [
                 _safe_str(w.get_name) for i in range(max(_safe_int(app.get_child_count, 0), 0))
-                if (w := app.get_child_at_index(i)) is not None
+                if (w := _safe_child(app, i)) is not None
             ]
             if any(needle in name.lower() for name in names):
                 fallback = app
@@ -144,7 +159,7 @@ def extract_atspi_tree(
             for idx in range(max(_safe_int(node.get_child_count, 0), 0)):
                 if visited + len(queue) >= max_nodes:
                     break
-                if (child := node.get_child_at_index(idx)) is not None:
+                if (child := _safe_child(node, idx)) is not None:
                     queue.append((child, depth + 1))
     return AtspiTreeSnapshot(True, window_title or fallback_title, dedupe_nonempty_texts(texts), visited)
 
@@ -188,56 +203,36 @@ def _find_atspi_target(
             for idx in range(max(_safe_int(node.get_child_count, 0), 0)):
                 if visited + len(queue) >= max_nodes:
                     break
-                if (child := node.get_child_at_index(idx)) is not None:
+                if (child := _safe_child(node, idx)) is not None:
                     queue.append((child, node, idx, depth + 1))
     return best
 
 
-def _try_action_invoke(node: AtspiNode) -> bool:
-    try:
-        get_action = getattr(node, "get_action_iface", None)
-        action_target = get_action() if callable(get_action) else node
-        if action_target is not None:
-            get_n = getattr(action_target, "get_n_actions", None)
-            do_act = getattr(action_target, "do_action", None)
-            if callable(do_act):
-                if callable(get_n) and int(get_n()) <= 0:
-                    return False
-                result = do_act(0)
-                return bool(result) if isinstance(result, bool) else True
-        atspi_mod = sys.modules.get("gi.repository.Atspi")
-        if atspi_mod is not None:
-            action_cls = getattr(atspi_mod, "Action", None)
-            if action_cls is not None and int(action_cls.get_n_actions(node)) > 0:
-                return bool(action_cls.do_action(node, 0))
-    except (RuntimeError, OSError, ValueError, TypeError, AttributeError):
-        return False
-    return False
+def _find_frame_width(desktop: AtspiNode | None, target_pid: int) -> int | None:
+    if desktop is None:
+        return None
+    app = _find_matching_app(desktop, target_pid, DEFAULT_WINDOW_TITLE)
+    if app is None:
+        return None
+    for idx in range(max(_safe_int(app.get_child_count, 0), 0)):
+        child = _safe_child(app, idx)
+        if child is not None and _safe_str(child.get_role_name).lower() in ("frame", "window"):
+            if (rect := get_atspi_window_extents(child)) is not None:
+                return rect.width
+    return None
 
 
-def _try_selection_invoke(parent: AtspiNode | None, child_index: int) -> bool:
-    if parent is None or child_index < 0:
-        return False
-    try:
-        get_sel = getattr(parent, "get_selection_iface", None)
-        sel_target = get_sel() if callable(get_sel) else parent
-        if sel_target is not None:
-            select_fn = getattr(sel_target, "select_child", None)
-            if callable(select_fn):
-                result = select_fn(child_index)
-                return bool(result) if isinstance(result, bool) else True
-        atspi_mod = sys.modules.get("gi.repository.Atspi")
-        if atspi_mod is not None:
-            sel_cls = getattr(atspi_mod, "Selection", None)
-            if sel_cls is not None:
-                return bool(sel_cls.select_child(parent, child_index))
-    except (RuntimeError, OSError, ValueError, TypeError, AttributeError):
-        return False
-    return False
-
-
-def invoke_atspi_node(node: AtspiNode, parent: AtspiNode | None, child_index: int) -> bool:
-    return _try_action_invoke(node) or _try_selection_invoke(parent, child_index)
+def invoke_atspi_node(
+    node: AtspiNode, parent: AtspiNode | None, child_index: int,
+    *, desktop: AtspiNode | None = None, target_pid: int = 0, env: Mapping[str, str] | None = None,
+) -> bool:
+    return (
+        try_atspi_action(node)
+        or try_atspi_selection(parent, child_index)
+        or click_atspi_component(
+            node, target_pid=target_pid, frame_width=_find_frame_width(desktop, target_pid), env=env
+        )
+    )
 
 
 def _ancestor_pids(start_pid: int, ppid_by_pid: Mapping[int, int]) -> set[int]:
@@ -281,11 +276,39 @@ def _all_markers_present(texts: Sequence[str], markers: Sequence[str]) -> bool:
     return all(has_matching_control(texts, marker) for marker in markers)
 
 
+def _sidebar_toggle_label(locale: str) -> str:
+    return SIDEBAR_TOGGLE_LABELS["en"] if locale.strip().lower().startswith("en") else SIDEBAR_TOGGLE_LABELS["zh-Hans"]
+
+
+def _sidebar_is_collapsed(texts: Sequence[str], required_controls: Sequence[str], locale: str) -> bool:
+    if not has_matching_control(texts, _sidebar_toggle_label(locale)):
+        return False
+    nav_only = required_controls[1:] if len(required_controls) > 1 else required_controls
+    return not any(has_matching_control(texts, item) for item in nav_only)
+
+
+def _try_expand_narrow_sidebar(
+    desktop: AtspiNode, target_pid: int, required_controls: Sequence[str],
+    locale: str, env: Mapping[str, str] | None,
+) -> bool:
+    snap = extract_atspi_tree(desktop, target_pid)
+    if not snap.found or not _sidebar_is_collapsed(snap.texts, required_controls, locale):
+        return False
+    target = _find_atspi_target(desktop, target_pid, _sidebar_toggle_label(locale), is_tab=False)
+    if target is None:
+        return False
+    node, parent, child_index = target
+    return invoke_atspi_node(node, parent, child_index, desktop=desktop, target_pid=target_pid, env=env)
+
+
 def _poll_atspi_ready(
     proc: subprocess.Popen[bytes], desktop: AtspiNode, timeout: float,
-    required_controls: Sequence[str],
+    required_controls: Sequence[str], *, locale: str = "zh-Hans",
+    env: Mapping[str, str] | None = None,
 ) -> tuple[AtspiTreeSnapshot, str]:
     deadline, latest = time.monotonic() + timeout, AtspiTreeSnapshot(False, "", (), 0)
+    collapsed_since: float | None = None
+    toggle_clicked = False
     while True:
         if proc.poll() is not None:
             return latest, f"Studio process exited early with code {proc.returncode}"
@@ -293,6 +316,14 @@ def _poll_atspi_ready(
         if latest.found and latest.texts and DEFAULT_WINDOW_TITLE.lower() in latest.window_title.lower():
             if _all_markers_present(latest.texts, required_controls):
                 return latest, ""
+            if not toggle_clicked and _sidebar_is_collapsed(latest.texts, required_controls, locale):
+                now = time.monotonic()
+                collapsed_since = now if collapsed_since is None else collapsed_since
+                if now - collapsed_since >= min(0.6, timeout / 4.0):
+                    if _try_expand_narrow_sidebar(desktop, proc.pid, required_controls, locale, env):
+                        toggle_clicked = True
+            else:
+                collapsed_since = None
         if time.monotonic() >= deadline:
             break
         time.sleep(min(0.2, max(0.02, deadline - time.monotonic())))
@@ -301,8 +332,11 @@ def _poll_atspi_ready(
 
 def run_atspi_navigation_session(
     proc: subprocess.Popen[bytes], desktop: AtspiNode, timeout: float, plan: SmokeNavigationPlan,
+    *, env: Mapping[str, str] | None = None,
 ) -> tuple[AtspiTreeSnapshot, tuple[PageSnapshot, ...], str]:
-    landing, poll_err = _poll_atspi_ready(proc, desktop, timeout, plan.required_landing_controls)
+    landing, poll_err = _poll_atspi_ready(
+        proc, desktop, timeout, plan.required_landing_controls, locale=plan.locale, env=env
+    )
     if poll_err or not landing.found:
         return landing, (), poll_err
     pages: list[PageSnapshot] = [
@@ -310,23 +344,32 @@ def run_atspi_navigation_session(
     ]
     step_find_timeout = min(3.0, max(0.2, timeout / 3.0))
     step_render_timeout = min(4.0, max(0.2, timeout / 3.0))
+    toggle_grace = min(0.6, step_find_timeout / 3.0)
     for step in plan.steps:
         if proc.poll() is not None:
             pages.append(PageSnapshot(step.page_id, 0, (), invoked=False, error=f"Studio process exited early with code {proc.returncode}"))
             break
         target: tuple[AtspiNode, AtspiNode | None, int] | None = None
-        find_deadline = time.monotonic() + step_find_timeout
+        reopened_sidebar, find_start = False, time.monotonic()
+        find_deadline = find_start + step_find_timeout
         while True:
             target = _find_atspi_target(desktop, proc.pid, step.trigger_label, is_tab=step.is_tab)
-            if target is not None or time.monotonic() >= find_deadline:
+            if target is not None:
+                break
+            if not step.is_tab and not reopened_sidebar and (time.monotonic() - find_start) >= toggle_grace:
+                if _try_expand_narrow_sidebar(desktop, proc.pid, plan.required_landing_controls, plan.locale, env):
+                    reopened_sidebar = True
+                    time.sleep(min(0.35, max(0.02, find_deadline - time.monotonic())))
+                    continue
+            if time.monotonic() >= find_deadline:
                 break
             time.sleep(min(0.15, max(0.02, find_deadline - time.monotonic())))
         if target is None:
             pages.append(PageSnapshot(step.page_id, 0, (), invoked=False, error=f"Control {step.trigger_label!r} not found in AT-SPI tree"))
             continue
         node, parent, child_index = target
-        if not invoke_atspi_node(node, parent, child_index):
-            pages.append(PageSnapshot(step.page_id, 0, (), invoked=False, error=f"Control {step.trigger_label!r} failed AT-SPI Action/Selection invoke"))
+        if not invoke_atspi_node(node, parent, child_index, desktop=desktop, target_pid=proc.pid, env=env):
+            pages.append(PageSnapshot(step.page_id, 0, (), invoked=False, error=f"Control {step.trigger_label!r} failed AT-SPI Action/Selection/XTEST invoke"))
             continue
         latest_snap = AtspiTreeSnapshot(False, "", (), 0)
         render_deadline = time.monotonic() + step_render_timeout
@@ -368,9 +411,13 @@ def main(
             SUITE_NAME, plat, out_dir, binary=args.binary, locale=args.locale, started=started,
             exit_code=EXIT_SKIPPED_BUSY, accessibility_mode="atspi", reason=desktop_status.reason,
         )
+    base_env = os.environ if env_override is None else env_override
+    extra_env = {"GTK_A11Y": "atspi", "NO_AT_BRIDGE": "0"}
+    if base_env.get("DISPLAY", "").strip() and not base_env.get("GDK_BACKEND", "").strip():
+        extra_env["GDK_BACKEND"] = "x11"
     isolated = build_isolated_env(
         out_dir, locale=args.locale, target_platform="linux", base_env=env_override,
-        extra_env={"GTK_A11Y": "atspi", "NO_AT_BRIDGE": "0"},
+        extra_env=extra_env,
     )
     binary, early_rc = prepare_binary_or_dry_run(
         SUITE_NAME, plat, args, out_dir, started, target_platform="linux",
@@ -388,7 +435,9 @@ def main(
         with (out_dir / "studio.log").open("wb") as log_fh:
             proc = subprocess.Popen([str(binary)], env=isolated.env, stdout=log_fh, stderr=subprocess.STDOUT)
             if desktop is not None:
-                tree, pages, poll_err = run_atspi_navigation_session(proc, desktop, args.timeout, plan)
+                tree, pages, poll_err = run_atspi_navigation_session(
+                    proc, desktop, args.timeout, plan, env=isolated.env
+                )
                 if poll_err:
                     errors.append(poll_err)
             else:

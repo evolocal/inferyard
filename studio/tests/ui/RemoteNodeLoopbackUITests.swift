@@ -285,7 +285,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         click("对话", timeout: 15)
         clickSectionSwitch("润色邮件与沟通文案", timeout: 15)
         wait("Remote tunneled Chat receives streamed reply", timeout: 45) {
-            self.anyTextContains(Self.remoteChatReply) && self.descendantStartingWith("思考过程").exists
+            self.anyTextContains(Self.remoteChatReply) && self.descendantStartingWith("已折叠思考").exists
         }
         keepScreenshot("08c-remote-chat-streamed")
         click("服务与应用", timeout: 15)

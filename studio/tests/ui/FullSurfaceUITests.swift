@@ -244,6 +244,8 @@ final class FullSurfaceUITests: StudioUITestCase {
         let folds = app.disclosureTriangles.matching(foldPred).allElementsBoundByIndex
             + app.buttons.matching(foldPred).allElementsBoundByIndex
         for fold in folds where fold.exists && fold.isEnabled {
+            if anyTextContains("external-demo-model") { break }
+            if isControlSelected(fold) { continue }
             revealIfNeeded(fold)
             if !fold.isHittable { dismissFloatingNotificationsIfPresent() }
             if fold.isHittable {

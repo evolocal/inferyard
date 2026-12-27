@@ -8,6 +8,7 @@ class StudioUITestCase: XCTestCase {
     var app: XCUIApplication!
     private var savedInputSourceBeforeTest: TISInputSource?
     private var launchedAppURL: URL?
+    private var foreignOverlayMonitor: NSObjectProtocol?
 
     var mainWindow: XCUIElement {
         app.windows.matching(NSPredicate(format: "title CONTAINS %@", "InferYard Studio")).firstMatch
@@ -49,6 +50,31 @@ class StudioUITestCase: XCTestCase {
         for key in extraEnvKeys {
             if let value = env[key], !value.isEmpty { app.launchEnvironment[key] = value }
         }
+        if let existing = foreignOverlayMonitor {
+            removeUIInterruptionMonitor(existing)
+            foreignOverlayMonitor = nil
+        }
+        foreignOverlayMonitor = addUIInterruptionMonitor(withDescription: "Ignore unrelated desktop overlays") { [weak self] element in
+            guard let self else { return false }
+            if self.dismissSystemLocalNetworkPromptIfPresent() {
+                return true
+            }
+            let desc = element.description
+            let allowedApps = [
+                "com.apple.UserNotificationCenter",
+                "com.apple.coreservices.uiagent",
+                "com.apple.notificationcenterui",
+                "com.apple.SecurityAgent",
+                "com.apple.BluetoothSetupAssistant",
+                "local.inferyard",
+                "InferYard Studio",
+            ]
+            if desc.contains("Application '") && !allowedApps.contains(where: { desc.contains($0) }) {
+                self.app.activate()
+                return true
+            }
+            return false
+        }
         app.launch()
         if activate { app.activate() }
         expectExists(exactWindowTitle.map { app.windows[$0] } ?? mainWindow, timeout: windowTimeout)
@@ -57,7 +83,13 @@ class StudioUITestCase: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        defer { restoreInputSourceIfNeeded() }
+        defer {
+            if let monitor = foreignOverlayMonitor {
+                removeUIInterruptionMonitor(monitor)
+                foreignOverlayMonitor = nil
+            }
+            restoreInputSourceIfNeeded()
+        }
         guard let app, app.state != .notRunning else { return }
         if let testRun, testRun.totalFailureCount > 0 {
             if screenshotWindow.exists { keepScreenshot(failureScreenshotName) }
@@ -447,7 +479,7 @@ class StudioUITestCase: XCTestCase {
         }
         let winFrame = screenshotWindow.frame
         let outsideViewport = initialFrame.minY >= initialViewport.maxY || initialFrame.maxY <= initialViewport.minY
-        if outsideViewport && !winFrame.isEmpty && winFrame.intersects(initialFrame) && element.isHittable {
+        if outsideViewport && !winFrame.isEmpty && winFrame.contains(initialFrame) && element.isHittable {
             return
         }
         for _ in 0..<10 {
@@ -498,7 +530,7 @@ class StudioUITestCase: XCTestCase {
                 lastFrame = nil; stableIntervals = 0; return false
             }
             let winFrame = self.screenshotWindow.frame
-            let inWindow = !winFrame.isEmpty && winFrame.intersects(initial)
+            let inWindow = !winFrame.isEmpty && winFrame.contains(initial)
             if reveal && (!inWindow || !element.isHittable) {
                 self.revealIfNeeded(element)
             }
@@ -697,7 +729,7 @@ class StudioUITestCase: XCTestCase {
             let frame = element.frame
             guard !frame.isEmpty && frame.origin.x.isFinite && frame.origin.y.isFinite else { lastFrame = nil; stableIntervals = 0; return false }
             let winFrame = self.mainWindow.frame
-            let inWindow = !winFrame.isEmpty && winFrame.intersects(frame)
+            let inWindow = !winFrame.isEmpty && winFrame.contains(frame)
             if reveal && (!inWindow || !element.isHittable) { self.revealBeforeClick(element) }
             if !element.isHittable { self.dismissFloatingNotificationsIfPresent() }
             guard element.exists && element.isHittable else { lastFrame = nil; stableIntervals = 0; return false }
