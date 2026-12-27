@@ -57,6 +57,7 @@ func TestModelsInstalledCategoriesHeadless(t *testing.T) {
 		}
 		tt := renderThemed(s.view, 1280, 2200)
 		defer tt.Close()
+		badgeText := tr("models.installed.agent_tag")
 		requireTexts(t, tt,
 			trf("models.installed.category.all", "count", 2),
 			trf("models.installed.category.agent", "count", 1),
@@ -65,21 +66,57 @@ func TestModelsInstalledCategoriesHeadless(t *testing.T) {
 			tr("models.installed.other.heading"),
 			agentModel.Name,
 			otherModel.Name,
-			tr("services.agent_ready.badge"),
+			badgeText,
 		)
+		t2Assert(t, countText(tt, badgeText) == 1, "only the Agent-capable card should show the micro badge, got %d", countText(tt, badgeText))
 		agentBounds := requireFind(t, tt, agentModel.Name)
 		otherBounds := requireFind(t, tt, otherModel.Name)
-		t2Assert(t, agentBounds.Y < otherBounds.Y, "Agent Ready section must render above Other models: agent=%+v other=%+v", agentBounds, otherBounds)
+		t2Assert(t, agentBounds.Y < otherBounds.Y, "Agent section must render above Other models: agent=%+v other=%+v", agentBounds, otherBounds)
+		textBounds := func(name string) ui.Rect {
+			for _, info := range tt.AccessAll() {
+				if !info.Offscreen && info.Role == ui.RoleText && info.Name == name {
+					return info.Bounds
+				}
+			}
+			t.Fatalf("missing text node bounds for %q", name)
+			return ui.Rect{}
+		}
+		badgeBounds, engBounds, titleBounds := requireFind(t, tt, badgeText), requireFind(t, tt, "llama.cpp"), textBounds(agentModel.Name)
+		t2Assert(t, badgeBounds.Y >= titleBounds.Y+titleBounds.H, "Agent micro badge must sit in card footer below the title, got badge=%+v title=%+v", badgeBounds, titleBounds)
+		t2Assert(t, badgeBounds.X >= engBounds.X+engBounds.W, "Agent micro badge must sit right of the engine trigger, got badge=%+v engine=%+v", badgeBounds, engBounds)
+		assertMidYParity(t, "Agent micro badge vs engine trigger", badgeBounds, engBounds, 2)
 
 		clickCategoryChip(t, tt, trf("models.installed.category.agent", "count", 1))
 		t2Assert(t, s.modelLibrary.installedCategoryFilter == installedCategoryAgent, "agent filter state = %q", s.modelLibrary.installedCategoryFilter)
 		requireTexts(t, tt, agentModel.Name)
 		requireNoTexts(t, tt, otherModel.Name)
+		t2Assert(t, countText(tt, badgeText) == 0, "Agent micro badge must hide under the Agent filter tab, got %d", countText(tt, badgeText))
 
 		clickCategoryChip(t, tt, trf("models.installed.category.other", "count", 1))
 		t2Assert(t, s.modelLibrary.installedCategoryFilter == installedCategoryOther, "other filter state = %q", s.modelLibrary.installedCategoryFilter)
 		requireTexts(t, tt, otherModel.Name)
 		requireNoTexts(t, tt, agentModel.Name)
+	})
+
+	t.Run("narrow_card_hides_micro_badge_to_preserve_engine_trigger", func(t *testing.T) {
+		s := modelsCategoryTestState(t, []core.ModelAsset{agentModel}, testM5Pro64GHealthyDisk)
+		s.markModelsTabManual(modelsTabInstalled)
+		tt := renderThemed(func() { s.renderContentView(false) }, 360, 800)
+		defer tt.Close()
+		settleFrames(tt)
+		btn := requireFind(t, tt, tr("models.card.compare")+" · "+agentModel.Name)
+		engName, ok := tt.Find("llama.cpp")
+		t2Assert(t, ok && engName.W > 0, "engine name must stay visible on narrow cards, got ok=%v bounds=%+v", ok, engName)
+		if extra, ok := tt.Find("· +1"); ok {
+			t2Assert(t, extra.X+extra.W <= btn.X+btn.W+1, "engine count must stay inside selector on narrow cards: extra=%+v btn=%+v", extra, btn)
+		}
+		titleBounds := requireFind(t, tt, agentModel.Name)
+		tagText := tr("models.installed.agent_tag")
+		for _, info := range tt.AccessAll() {
+			if !info.Offscreen && info.Role == ui.RoleText && info.Name == tagText && info.Bounds.Y >= titleBounds.Y {
+				t.Fatalf("narrow card must hide footer Agent micro badge, found %+v below title %+v", info.Bounds, titleBounds)
+			}
+		}
 	})
 
 	t.Run("empty_agent_ready_cta_opens_recommended_agent_category", func(t *testing.T) {
