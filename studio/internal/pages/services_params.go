@@ -34,7 +34,7 @@ type (
 	serviceParamsDrawerState struct {
 		open, savingNamedPreset, lanAccess, flashAttn, omlxNoCache, formal                                           bool
 		mode, serviceID, model, engine, lastLookupKey, tier, presetChoice, namedPresetDraft                          string
-		portText, contextPreset, customContext, gpuOffloadMode, gpuLayersText, threadsText, extraArgsText, saveError string
+		portText, contextPreset, customContext, gpuOffloadMode, gpuLayersText, threadsText, extraArgsText, saveError, contextStepDownNotice string
 		kvCacheType, parallelSlots, vllmMemUtil, vllmTP, vllmKVDtype, vllmMaxSeqs, mlxMaxTokens                      string
 		omlxMaxConc, omlxMemGuard, omlxHotCache, omlxSSDCache                                                        string
 		splashKVFormat, splashStateFormat, splashWeights, splashActivations, splashVerifyRows                        string
@@ -126,7 +126,7 @@ func (s *viewState) defaultServiceEngineForModel(mn string) string {
 	return orDefault(orderEnginesWithinTracks(s.activeRegistry().Engines), func(e svcEA) bool { return s.engine != "" && e.Name == s.engine }).Name
 }
 func (s *viewState) openServiceParamsDrawerForPreset(p core.ServicePreset) {
-	s.refreshDrawerMemorySnapshot()
+	s.refreshDrawerMemorySnapshotSync()
 	s.serviceParams = serviceParamsDrawerState{open: true, mode: serviceParamsModePreset, model: p.Model, engine: p.Engine, presetChoice: p.PresetName, lastLookupKey: p.Engine + "\x00" + p.Model}
 	s.svcPopulatePreset(p)
 }
@@ -146,6 +146,7 @@ func (s *viewState) applyPresetForSelection(m, e string) {
 	p := pick(len(ps) > 0, s.upgradeLegacyDefaultPresetContext(orDefault(ps, func(x svcSP) bool { return trim(x.PresetName) == "" }), ma, ok), svcSP{Model: m, Engine: e, ContextSize: pick(ok, s.recommendedStandaloneContextFor(ma, e), core.DefaultStandaloneContext)})
 	s.serviceParams.lastLookupKey, s.serviceParams.savingNamedPreset, s.serviceParams.namedPresetDraft, s.serviceParams.presetChoice = e+"\x00"+m, false, "", p.PresetName
 	s.svcPopulatePreset(p)
+	s.stepDownPresetContextToLiveBudget(ma, ok, e)
 }
 func (s *viewState) svcSetCtx(m svcMA, hm bool, v int64) {
 	s.serviceParams.customContext = strconv.FormatInt(v, 10)
@@ -156,7 +157,7 @@ func (s *viewState) svcPopulatePreset(pr svcSP) {
 	m, hm := s.findModelAsset(pr.Model)
 	f, ex := svcFormalMLX(fam, pr.Formal, pr.ExtraArgs)
 	p := core.ParseDrawerRunParams(fam, core.StandaloneStartRequest{ExtraArgs: ex})
-	st.portText, st.lanAccess, st.gpuLayersText, st.threadsText, st.formal, st.strataTuning = pick(pr.Port > 0, strconv.Itoa(pr.Port), ""), pr.LANAccess, formatOptInt(pr.GPULayers), formatOptInt(pr.Threads), f, cloneStrataOverlayUI(pr.StrataTuning)
+	st.portText, st.lanAccess, st.gpuLayersText, st.threadsText, st.formal, st.strataTuning, st.contextStepDownNotice = pick(pr.Port > 0, strconv.Itoa(pr.Port), ""), pr.LANAccess, formatOptInt(pr.GPULayers), formatOptInt(pr.Threads), f, cloneStrataOverlayUI(pr.StrataTuning), ""
 	s.svcSetCtx(m, hm, defaultServiceContextSize(pr.ContextSize))
 	svcSetTun(st, p)
 	st.gpuOffloadMode, st.extraArgsText = cmp.Or(gpuLayersToOffload[trim(st.gpuLayersText)], "custom"), formatCommand(p.ExtraArgs, 2, false)
@@ -166,7 +167,7 @@ func (s *viewState) svcApplyTier(tier string) {
 	callIf(tier != serviceParamsTierCustom, func() {
 		st, fam, t := &s.serviceParams, s.serviceParamsEngineFamily(s.serviceParams.engine), pick(tier == serviceParamsTierMemory || tier == serviceParamsTierThroughput, tier, serviceParamsTierBalanced)
 		m, ok := s.findModelAsset(st.model)
-		st.tier, st.extraArgsText = t, stripTierManagedExtraArgs(fam, t, st.extraArgsText)
+		st.tier, st.extraArgsText, st.contextStepDownNotice = t, stripTierManagedExtraArgs(fam, t, st.extraArgsText), ""
 		tierParams := svcRunParams(st, nil).WithTier(fam, t)
 		svcSetTun(st, tierParams)
 		s.svcSetCtx(m, ok, s.clampTierContextWithArgs(m, ok, max(pick(ok, s.recommendedStandaloneContextFor(m, st.engine), core.DefaultStandaloneContext), core.RunParamsTierMinContext(t)), fam, tierParams.ComposeExtraArgs(fam)))
@@ -340,7 +341,7 @@ func (s *viewState) serviceParamsDrawer() {
 			fam := s.serviceParamsEngineFamily(st.engine)
 			vStack(g.Group, func() {
 				bindSignal(&st.tier, true, s.svcApplyTier)
-				bindSignal(&st.contextPreset, true, func(string) { st.tier = serviceParamsTierCustom })
+				bindSignal(&st.contextPreset, true, func(string) { st.tier, st.contextStepDownNotice = serviceParamsTierCustom, "" })
 				tLbl, pLbl, pDesc, cLbl, ctxL, lanL, lanD, lanW := tr("services.params.tier.label"), tr("services.params.port_label"), tr("services.params.port_desc"), tr("common.context_length"), tr("models.serve.drawer.context_custom_label"), tr("services.params.lan_label"), tr("services.params.lan_desc"), tr("services.params.lan_warning")
 				tOpts, pOpt, ch, cOpts, tk, stS := svcTuningOpts(st, serviceParamsTierBalanced+"=@services.params.tier.balanced|"+serviceParamsTierMemory+"=@services.params.tier.memory|"+serviceParamsTierThroughput+"=@services.params.tier.throughput", ""), design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")}, pick(hm && derefOr(ma.ContextLength) > 0, trf("models.serve.drawer.context_limit", "limit", formatContextTokens(derefOr(ma.ContextLength))), ""), standaloneContextOptions(ma), "service-params-tier", sy.AlignSelf(sy.Start)
 				t1, tS, pBox := func() { bodyTxt(tLbl, c.FgPrimary, sy.FontWeight(600), svcNoShr, svc1L) }, func() { segmentedControlNoClamp(tk, tLbl, &st.tier, tOpts).Style(stS) }, func() { studioTextBox(&st.portText, pOpt).Style(svcTNum) }

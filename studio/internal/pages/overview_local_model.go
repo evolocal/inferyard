@@ -151,7 +151,8 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 				modelIconBox(resolveRichModelBrandIconHint(ident.Org, title), installedModelIconSize, t.Radius.Control)
 				vStack(g.Atomic, func() {
 					hWrap(g.Tight, func() {
-						truncTextMiddle(title, ty.CardTitle, 700, c.FgPrimary, false).Style(style.Shrink(1))
+						te := ui.Text(title).Style(style.FontSize(ty.CardTitle), style.FontWeight(700), style.TextColor(c.FgPrimary), style.MinWidth(0), style.Shrink(1), style.MaxLines(2), style.LineHeight(1.32)).TruncateMiddle()
+						design.TooltipIfTruncated(te, title, title, ty.CardTitle, true)
 					})
 					if len(specs) > 0 || ident.Derived != nil {
 						hWrapCenter(g.Tight, func() {

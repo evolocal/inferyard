@@ -106,6 +106,8 @@
   "reports.list.search_placeholder": "Search model, engine, task set, or report ID…",
   "reports.list.unreadable_body": "Report file cannot be read.",
   "reports.list.unreadable_heading": "Unreadable Report · {id}",
+  "reports.list.unreadable_inspect": "Open to inspect or reload",
+  "reports.list.unreadable_status": "Unreadable",
   "reports.list.updated_inline": "Updated {time}",
   "reports.metrics.answer_pass": "Answers Passed",
   "reports.metrics.answer_pass_detail": "Passed / Scored",

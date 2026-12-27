@@ -201,7 +201,7 @@ func (v *viewState) continueSweep(id string, stopRunning bool) {
 			swpSet(&r.continuingID, ok, "")
 			swpSet(&r.continueCancel, ok, nil)
 		}
-		onCf := func(svcs []string) { r.continueConfirmID, r.continueConfirmServices = id, svcs; v.openSweep(id) }
+		onCf := func(svcs []string) { r.continueConfirmID, r.continueConfirmServices = id, svcs; v.openSweepInOptimize(id) }
 		v.swpWorkOp("sweep.toast.continued", run, onCf, clrC, swpDo(cancel, func() { v.updateView(clrS) }))
 	}
 }
@@ -371,7 +371,7 @@ func (v *viewState) swpSummaryCard(rec swpRec) {
 				for _, it := range rec.Items {
 					if it.Status == core.SweepItemRunning {
 						if itemLP := sweepItemLiveProgressFor(it, liveProg); itemLP != nil {
-							renderSweepItemLiveProgressRow(swpFmt("sweep-intra-live-%s-%d", rec.ID, it.Index), rec, it, itemLP)
+							v.renderSweepItemLiveProgressRow(swpFmt("sweep-intra-live-%s-%d", rec.ID, it.Index), rec, it, itemLP)
 						}
 					}
 				}
@@ -462,7 +462,7 @@ func (v *viewState) renderSweepItemDetail(rec core.SweepRecord, item core.SweepI
 			if item.Status == core.SweepItemRunning {
 				lp := v.sweepLiveProgressFor(rec, nil)
 				if itemLP := sweepItemLiveProgressFor(item, lp); itemLP != nil {
-					renderSweepItemLiveProgressRow(swpFmt("sweep-detail-live-%s-%d", rec.ID, idx), rec, item, itemLP)
+					v.renderSweepItemLiveProgressRow(swpFmt("sweep-detail-live-%s-%d", rec.ID, idx), rec, item, itemLP)
 				}
 			}
 			v.swpDetailHeader(rec, item, r)

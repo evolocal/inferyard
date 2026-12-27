@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"math"
 	"os"
@@ -51,8 +49,9 @@ type (
 		cachedFingerprint, curationFilter, intentFilter, engineFilter, engineName string
 		drawerNodeKey, drawerFamilyID, drawerVariantID                            string
 		baselineModelKey                                                          string
-		fingerprintCheckedAt                                                      time.Time
+		fingerprintCheckedAt, memoryRefreshedAt                                   time.Time
 		remoteRefreshStarted, onlyCompatible, drawerOpen                          bool
+		renderCache                                                               *catalogRenderCache
 	}
 	modelsReturnTarget struct {
 		page, labelKey, nodeID string
@@ -96,6 +95,7 @@ func mdlEvScore(v mdlCatVar) (string, bool) {
 	return mdlCond(ok, func() string { return mdlFmt("%d/%d", *v.Evidence.Passed, *v.Evidence.Total) }), ok
 }
 func (s *viewState) mdlOpenDrawer(nk, fid, vid string) {
+	s.refreshCatalogMemorySnapshotThrottled()
 	st := s.ensureModelCatalogUI()
 	mdlDo(func() { st.drawerOpen, st.drawerNodeKey, st.drawerFamilyID, st.drawerVariantID = true, nk, fid, vid }, s.notify)()
 }
@@ -132,19 +132,9 @@ func (s *viewState) modelCatalogSnapshotFor(nk string, rawDeviceJSON json.RawMes
 			}()
 		})
 	}
-	trimmed, hwKey := bytes.TrimSpace(rawDeviceJSON), "empty"
+	trimmed := bytes.TrimSpace(rawDeviceJSON)
 	mdlWhen(st.fingerprintCheckedAt.IsZero() || time.Since(st.fingerprintCheckedAt) >= catalogFingerprintStatInterval, func() { st.cachedFingerprint, st.fingerprintCheckedAt = core.CatalogCacheFingerprint(), time.Now() })
-	mdlWhen(len(trimmed) > 0, func() {
-		norm, doc := trimmed, map[string]any(nil)
-		mdlWhen(json.Unmarshal(trimmed, &doc) == nil && doc != nil, func() {
-			hw, _ := doc["hardware"].(map[string]any)
-			mdlEach([]string{"memory_available_bytes", "host_memory_captured_at"}, func(k string) { delete(doc, k); delete(hw, k) })
-			b, err := json.Marshal(doc)
-			mdlWhen(err == nil, func() { norm = b })
-		})
-		sum := sha256.Sum256(norm)
-		hwKey = hex.EncodeToString(sum[:8])
-	})
+	hwKey := s.cachedHardwareSnapshotKey(trimmed)
 	hwHash := pick(st.cachedFingerprint == "", hwKey, hwKey+"|cache:"+st.cachedFingerprint)
 	if snap, ok := st.snapshots[nk]; ok && len(snap.Families) > 0 && (st.snapshotHashes[nk] == hwHash || (st.snapshotHashes[nk] == "" && s.service == nil)) {
 		return snap
@@ -196,13 +186,16 @@ func (s *viewState) browseModelsTab(dl bool, fam, eng string) {
 		l.installedEngineFilter, l.installedEngineName = fam, eng
 	})
 	s.recordProgrammaticModelsTab(targetTab)
+	mdlWhen(dl, s.refreshCatalogMemorySnapshotThrottled)
 	mdlDo(func() { s.navigateTo("models", "") }, func() { s.recordProgrammaticModelsTab(targetTab); s.pageScroll().ScrollTo(0, 0, ui.Animation{}) })()
 }
 func (s *viewState) browseModels(f, e string)          { s.browseModelsTab(true, f, e) }
 func (s *viewState) browseInstalledModels(f, e string) { s.browseModelsTab(false, f, e) }
-func (s *viewState) supportedModelsCount(_ string, snap inferyard.ModelCatalogSnapshot, famID, engName string) int {
-	engs, dw := s.catalogFilterEngines(&modelCatalogUIState{engineFilter: famID, engineName: engName}), s.activeTargetIsDarwin()
-	return len(retainSlice(snap.Families, func(f mdlCatFam) bool { _, ok := catalogFamilyForEngineOnPlatform(f, famID, engs, dw); return ok }))
+func (s *viewState) supportedModelsCount(nk string, snap inferyard.ModelCatalogSnapshot, famID, engName string) int {
+	return s.cachedSupportedModelsCount(nk, snap, famID, engName, func() int {
+		engs, dw := s.catalogFilterEngines(&modelCatalogUIState{engineFilter: famID, engineName: engName}), s.activeTargetIsDarwin()
+		return len(retainSlice(snap.Families, func(f mdlCatFam) bool { _, ok := catalogFamilyForEngineOnPlatform(f, famID, engs, dw); return ok }))
+	})
 }
 func (s *viewState) installedModelsCount(_, famID, engName string) int {
 	engs, _ := s.resolveFilterEngines(famID, engName)
@@ -283,8 +276,12 @@ func (s *viewState) activeTargetIsDarwin() bool {
 		})
 	})
 	mdlWhen(plat == "" && len(raw) > 0, func() {
-		var d struct{ Hardware struct{ Platform string } }
-		mdlWhen(json.Unmarshal(raw, &d) == nil, func() { plat = mdlTrim(d.Hardware.Platform) })
+		if s != nil {
+			plat = s.cachedSnapshotPlatform(raw)
+		} else {
+			var d struct{ Hardware struct{ Platform string } }
+			mdlWhen(json.Unmarshal(raw, &d) == nil, func() { plat = mdlTrim(d.Hardware.Platform) })
+		}
 	})
 	return strings.HasPrefix(strings.ToLower(cmp.Or(plat, pick(s != nil && !s.remoteView(), core.CurrentPlatform(), ""))), "darwin")
 }
@@ -395,6 +392,7 @@ func (s *viewState) renderRemoteUnifiedModelCatalog(node core.NodeSnapshot, _ in
 	s.renderUnifiedModelCatalog(s.modelsCatalogOpts(true, node))
 }
 func (s *viewState) renderUnifiedModelCatalog(opts unifiedCatalogOpts) {
+	mdlWhen(!opts.isRemote, s.refreshCatalogMemorySnapshotThrottled)
 	snap, st, ml, nk := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON), s.ensureModelCatalogUI(), &s.modelLibrary, opts.nodeKey
 	if len(snap.Families) == 0 {
 		mdlIf(s.isCatalogSpotlightPending(opts), func() { renderCatalogGridSkeleton(opts) }, func() {
@@ -523,8 +521,10 @@ func renderEngineFilterSelect(key string, families []string, selected *string, o
 	boxOf(mdlDo(func() { bindSignal(selected, true, onChange) }, func() { renderStudioSelect(spec) }), sy.Width(catalogEngineSelectWidth()), mdlFullW, mdlNoShr).Key(key + "-wrap")
 }
 func (s *viewState) catalogEngineFilterFamilies(nk string, snap inferyard.ModelCatalogSnapshot, active string) []string {
-	empty := len(snap.Families) == 0
-	return retainSlice(catalogEngineFilterOrder, func(f string) bool { return f == active || empty || s.supportedModelsCount(nk, snap, f, "") > 0 })
+	return s.cachedCatalogEngineFilterFamilies(nk, snap, active, func() []string {
+		empty := len(snap.Families) == 0
+		return retainSlice(catalogEngineFilterOrder, func(f string) bool { return f == active || empty || s.supportedModelsCount(nk, snap, f, "") > 0 })
+	})
 }
 func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
 	t, loc, v := design.TokensOf(), design.ContextLocale(), fam.BestVariant
@@ -571,15 +571,15 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 			fillRow(g.Tight, func() {
 				rowOf(g.Tight, func() {
 					modelIconBox(ident.Org, t.Space.Scale.S6, t.Radius.SM)
-					te := mdlTxt(fam.Title, ty.Body, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
+					te := mdlTxt(fam.Title, ty.Body, 600, c.FgPrimary, mdlMin0, sy.Shrink(1), sy.MaxLines(2), sy.LineHeight(1.32)).TruncateMiddle()
 					mdlIf(sumTxt != "", func() { design.TooltipVisual(te, fam.Title+"\n"+sumTxt) }, func() { design.TooltipIfTruncated(te, fam.Title, fam.Title, ty.Body, true) })
-				}, growMin0, sy.Align(sy.Center))
+				}, growMin0, sy.Align(sy.Start))
 				if okEv {
 					mdlTxt(score, ty.Body, 600, c.FgPrimary, mdlTnum, noShrink, mdlOneLn)
 				} else {
 					mdlTxt(curLbl, ty.Caption, 500, curFg, noShrink, mdlOneLn)
 				}
-			}).Style(sy.MinHeight(t.Control.XS))
+			}).Style(sy.MinHeight(t.Control.XS), sy.Align(sy.Start))
 
 			fillRow(g.Tight, func() {
 				ui.Row().Style(growMin0, sy.Align(sy.Center), sy.Gap(g.Atomic)).Children(func() {
@@ -796,7 +796,7 @@ func (s *viewState) renderModelFamilyDrawer() {
 				func() { mdlCurBadge(sel.CurationTier) },
 				mdlFn(selPlan.installed, func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }),
 			))
-		}, func() { prettyText(fam.Summary.ForLocale(loc)) }, func() { renderCatalogMemoryBar(selPlan.fit) }, func() { mdlRev("catalog-drawer-hf-only", isHuggingFaceOnlyVariant(sel), hfFn) }
+		}, func() { prettyText(fam.Summary.ForLocale(loc)) }, func() { renderCatalogMemoryBar(selPlan.fit, selPlan.assess) }, func() { mdlRev("catalog-drawer-hf-only", isHuggingFaceOnlyVariant(sel), hfFn) }
 		vStack(g.Section, func() {
 			vStack(g.Atomic, mdlDo(s1, s2, s3, mdlFn(selPlan.assess.Live.Known || selPlan.assess.Hardware.Known, func() { renderDualLayerMemoryBadges(selPlan.assess) }), cmpFn, func() { renderLiveMemoryBudgetHint(selPlan) }, s4))
 			vStack(g.Tight, func() {
@@ -820,7 +820,16 @@ func (s *viewState) renderModelFamilyDrawer() {
 						qEl, recB := func() { quantEl = mdlT(v.Quantization, ty.Body, 600, c.FgPrimary, false, true, mdlFullW) }, func() { mdlBadge("models.catalog.drawer.recommended", mdlSI, badgeSoft) }
 						instRowB := func() { mdlBadge("downloads.badge.installed", mdlSS, badgeSoft) }
 						tKids, bKids := mdlDo(func() { modelIconBox(vIdent.Org, t.Space.Scale.S4, t.Radius.XS) }, qEl, func() { mdlTag(engS) }, mdlFn(plan.installed, instRowB), mdlFn(rec, recB), mdlFn(hf, renderHuggingFaceOnlyBadge)), mdlDo(mdlFn(vIdent.Org != "", func() { secondaryCaption(vIdent.Org).Style(mdlNoShr, mdlOneLn) }), func() { mdlDetailNum(szS) }, mdlFn(ctxS != "", func() { mdlDetailNum(ctxS) }))
-						topL, topR := func() { hWrapCenter(g.Atomic, tKids).Style(mdlGrow0) }, func() { mdlNoShrink(func() { mdlFitBadge(v.Fit.Level) }) }
+						topL, topR := func() { hWrapCenter(g.Atomic, tKids).Style(mdlGrow0) }, func() {
+							mdlNoShrink(func() {
+								if plan.assess.Live.Known {
+									lbl, kind := liveLaunchStatusBadgeSpec(plan.assess.Live.Status)
+									smBadge(lbl, kind, badgeSoft)
+								} else {
+									mdlFitBadge(v.Fit.Level)
+								}
+							})
+						}
 						dC, botL := pick(hasEv, c.FgSecondary, c.FgTertiary), func() { hShrink(g.Tight, bKids) }
 						botR := func() { mdlGrow(); detailEl = mdlT(dTxt, dSz, 400, dC, true, false, mdlFullW) }
 						row.OnClick(s.withNotify(func() { st.drawerVariantID = vid })).Children(mdlDo(func() { mdlStartRow(g.Tight, mdlDo(topL, topR)) }, func() { toolbarRow(mdlDo(botL, botR)).Style(mdlMin0) }))
@@ -872,36 +881,40 @@ func (s *viewState) renderCatalogNextAction(fam mdlCatFam, v mdlCatVar, opts uni
 }
 func (s *viewState) filterCatalogFamilies(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string) (compatible, excluded []inferyard.ModelCatalogFamily) {
 	engines, darwin := s.catalogFilterEngines(st), s.activeTargetIsDarwin()
-	cands := mdlFilterMap(families, func(fam mdlCatFam) (mdlCatFam, bool) {
-		proj, ok := catalogFamilyForEngineOnPlatform(fam, st.engineFilter, engines, darwin)
-		if !ok {
-			return proj, false
-		}
-		vars := pick(len(proj.Variants) == 0 && proj.BestVariant.ID != "", []mdlCatVar{proj.BestVariant}, proj.Variants)
-		proj.Variants = mdlFilterMap(vars, func(v mdlCatVar) (mdlCatVar, bool) {
-			mdlWhen(st.intentFilter == "long_context", func() { v = v.ForRun(v.Engine, v.Fit.Backend, catalog.LongContext) })
-			plan := s.catalogLaunchFor(proj, v)
-			v, v.Fit, v.Ready = plan.variant, plan.fit, plan.canLaunch()
-			return v, !plan.missingSource && (st.intentFilter != "long_context" || plan.opt.RecommendedContext >= catalog.LongContext) && v.MatchesFilters(proj.Intents, proj.MaxContext, st.intentFilter, st.curationFilter)
+	return s.cachedFilterCatalogFamilies(s.activeNodeID(), families, st, query, locale, func() (compat, excl []inferyard.ModelCatalogFamily) {
+		cands := mdlFilterMap(families, func(fam mdlCatFam) (mdlCatFam, bool) {
+			proj, ok := catalogFamilyForEngineOnPlatform(fam, st.engineFilter, engines, darwin)
+			if !ok {
+				return proj, false
+			}
+			vars := pick(len(proj.Variants) == 0 && proj.BestVariant.ID != "", []mdlCatVar{proj.BestVariant}, proj.Variants)
+			proj.Variants = mdlFilterMap(vars, func(v mdlCatVar) (mdlCatVar, bool) {
+				mdlWhen(st.intentFilter == "long_context", func() { v = v.ForRun(v.Engine, v.Fit.Backend, catalog.LongContext) })
+				plan := s.catalogLaunchFor(proj, v)
+				v, v.Fit, v.Ready = plan.variant, plan.fit, plan.canLaunch()
+				return v, !plan.missingSource && (st.intentFilter != "long_context" || plan.opt.RecommendedContext >= catalog.LongContext) && v.MatchesFilters(proj.Intents, proj.MaxContext, st.intentFilter, st.curationFilter)
+			})
+			if len(proj.Variants) == 0 {
+				return proj, false
+			}
+			proj.BestVariant = proj.Variants[0]
+			matchV := func(v mdlCatVar) bool {
+				return strings.Contains(strings.ToLower(v.ID+" "+v.Title.ForLocale(locale)+" "+v.Publisher+" "+v.Engine+" "+starterEngineLabel(core.CatalogVariantEngineFamily(v))+" "+v.Quantization), query)
+			}
+			return proj, query == "" || strings.Contains(strings.ToLower(proj.Title+" "+proj.Publisher+" "+proj.BaseModel+" "+proj.Architecture+" "+proj.Params+" "+proj.Summary.ForLocale(locale)), query) || slices.ContainsFunc(proj.Variants, matchV)
 		})
-		if len(proj.Variants) == 0 {
-			return proj, false
+		for _, f := range catalog.RankModels(cands, st.intentFilter) {
+			mdlAddIf(pick(f.BestVariant.Fit.Level == catalog.FitIncompatible, &excl, &compat), true, f)
 		}
-		proj.BestVariant = proj.Variants[0]
-		matchV := func(v mdlCatVar) bool {
-			return strings.Contains(strings.ToLower(v.ID+" "+v.Title.ForLocale(locale)+" "+v.Publisher+" "+v.Engine+" "+starterEngineLabel(core.CatalogVariantEngineFamily(v))+" "+v.Quantization), query)
-		}
-		return proj, query == "" || strings.Contains(strings.ToLower(proj.Title+" "+proj.Publisher+" "+proj.BaseModel+" "+proj.Architecture+" "+proj.Params+" "+proj.Summary.ForLocale(locale)), query) || slices.ContainsFunc(proj.Variants, matchV)
+		return
 	})
-	for _, f := range catalog.RankModels(cands, st.intentFilter) {
-		mdlAddIf(pick(f.BestVariant.Fit.Level == catalog.FitIncompatible, &excluded, &compatible), true, f)
-	}
-	return
 }
 func (s *viewState) launchableSpotlight(snap inferyard.ModelCatalogSnapshot) inferyard.ModelCatalogSnapshot {
-	snap.Families, _ = s.filterCatalogFamilies(snap.Families, &modelCatalogUIState{engineFilter: "all", intentFilter: "all", curationFilter: "all"}, "", "")
-	snap.Spotlight = catalog.BuildSpotlight(snap.Families)
-	return snap
+	return s.cachedLaunchableSpotlight(s.activeNodeID(), snap, func() inferyard.ModelCatalogSnapshot {
+		snap.Families, _ = s.filterCatalogFamilies(snap.Families, &modelCatalogUIState{engineFilter: "all", intentFilter: "all", curationFilter: "all"}, "", "")
+		snap.Spotlight = catalog.BuildSpotlight(snap.Families)
+		return snap
+	})
 }
 func (s *viewState) recommendedEngineFamilies() map[string]bool {
 	ids, raw := map[string]bool{}, s.activeDevice().Snapshot
@@ -1011,10 +1024,17 @@ func (s *viewState) renderCatalogSpotlightPrimary(fam mdlCatFam, opts unifiedCat
 	mdlWhen(plan.fit.ReasonCode != "launch_memory", func() {
 		parts := []string{pick(plan.ready, tr("models.catalog.spot.engine_ready"), "")}
 		mdlAddIf(&parts, v.Evidence != nil && v.Evidence.HardwareLabel != "" && plan.localSpeed == 0, mdlCond(v.Evidence != nil && v.Evidence.HardwareLabel != "", func() string { return trf("models.catalog.spot.test_device", "hardware", v.Evidence.HardwareLabel) }))
-		hr := plan.fit.MemCapBytes >= plan.fit.MemUsedBytes && plan.fit.MemUsedBytes > 0 && plan.fit.Level != "hybrid"
-		mdlIf(hr, func() {
-			parts = append(parts, trf("models.catalog.spot.headroom", "context", starterContextShort(plan.opt.RecommendedContext), "free", mdlFmt("%.1f", float64(plan.fit.MemCapBytes-plan.fit.MemUsedBytes)/uiBytesPerGiB)))
-		}, func() { mdlAddIf(&parts, plan.fit.ReasonCode != "", catalogFitReasonText(plan.fit)) })
+		if plan.assess.Live.Known {
+			if plan.assess.Live.RunnableNow && plan.fit.Level != "hybrid" {
+				liveHeadroom := max(0.0, plan.assess.Live.LiveFreeGB-plan.assess.Live.EstimatedGB)
+				parts = append(parts, trf("models.catalog.spot.headroom", "context", starterContextShort(plan.opt.RecommendedContext), "free", mdlFmt("%.1f", liveHeadroom)))
+			}
+		} else {
+			hr := plan.fit.MemCapBytes >= plan.fit.MemUsedBytes && plan.fit.MemUsedBytes > 0 && plan.fit.Level != "hybrid"
+			mdlIf(hr, func() {
+				parts = append(parts, trf("models.catalog.spot.headroom", "context", starterContextShort(plan.opt.RecommendedContext), "free", mdlFmt("%.1f", float64(plan.fit.MemCapBytes-plan.fit.MemUsedBytes)/uiBytesPerGiB)))
+			}, func() { mdlAddIf(&parts, plan.fit.ReasonCode != "", catalogFitReasonText(plan.fit)) })
+		}
 		reason = cmp.Or(mdlJoin(" ", parts...), tr("models.catalog.spot.primary_why"))
 	})
 	infoFg, engLbl := mdlStateFg(mdlSI), pick(plan.engine.Name == "", starterEngineLabel(plan.opt.Engine), mdlJoin(" ", modelEngineLabel(plan.engine), core.EngineDisplayVersion(plan.engine)))
@@ -1023,7 +1043,7 @@ func (s *viewState) renderCatalogSpotlightPrimary(fam mdlCatFam, opts unifiedCat
 		badgeKey = pick(cmpDelta.hasQualityDelta && cmpDelta.passedDelta > 0, "models.catalog.spot.sibling_upgrade_badge", "models.catalog.spot.sibling_alt_badge")
 	}
 	badgeTxt, vCnt, vAria := tr(badgeKey), trf("models.catalog.variants_count", "count", len(fam.Variants)), trf("models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))
-	openD, showFit := func() { s.mdlOpenDrawer(opts.nodeKey, fam.ID, fam.BestVariant.ID) }, plan.fit.Level == "tight" || plan.fit.Level == "hybrid" || plan.fit.Level == "incompatible"
+	openD, showFit := func() { s.mdlOpenDrawer(opts.nodeKey, fam.ID, fam.BestVariant.ID) }, (!plan.assess.Live.Known && (plan.fit.Level == "tight" || plan.fit.Level == "incompatible")) || plan.fit.Level == "hybrid"
 	spotIdent := resolveCatalogVariantIdentity(fam, v)
 	subMeta := mdlDo(
 		mdlFn(spotIdent.Org != "", func() { mdlTxt(spotIdent.Org, ty.Caption, 500, c.FgSecondary, mdlNoShr, mdlOneLn) }),
@@ -1056,12 +1076,12 @@ func (s *viewState) renderCatalogSpotlightPrimary(fam mdlCatFam, opts unifiedCat
 			mdlFn(plan.assess.Live.Known || plan.assess.Hardware.Known, func() { renderDualLayerMemoryBadges(plan.assess) }),
 			mdlFn(cmpDelta != nil, func() { renderCatalogComparisonStrip(*cmpDelta, !cmpDelta.sameFamily) }),
 			func() { renderLiveMemoryBudgetHint(plan) },
-			func() { renderCatalogSpotlightMetrics(v, plan.localSpeed) },
+			func() { renderCatalogSpotlightMetrics(v, plan.localSpeed, plan.assess) },
 		)()
 		toolbarRow(mdlDo(func() { hCenter(g.Atomic, stepsFn).Style(mdlNoShr, mdlFullW) }, func() { s.renderCatalogNextAction(fam, v, opts, plan) })).Style(mdlMin0, mdlSpBet)
 	})
 }
-func renderCatalogSpotlightMetrics(v mdlCatVar, localSpeed float64) {
+func renderCatalogSpotlightMetrics(v mdlCatVar, localSpeed float64, assess core.DualLayerMemoryAssessment) {
 	t, unm := design.TokensOf(), tr("models.catalog.unmeasured")
 	g, c, ty := t.Space.Rel, t.Color, t.Type
 	scoreVal, suite, tpsVal, tpsLabel := unm, "zh-core", unm, tr("models.catalog.metric.speed")
@@ -1084,8 +1104,9 @@ func renderCatalogSpotlightMetrics(v mdlCatVar, localSpeed float64) {
 	}
 	row := mdlStartRow(g.Group, nil).Style(mdlWrap)
 	mdlStyle(row, compactForWidth(containerWidth(row, max(float32(180), estimatedContentWidth()-g.Group*2-2)), 420), sy.Gap(g.Tight))
-	memH := pick(v.Fit.MemUsedBytes > 0 && v.Fit.MemCapBytes > 0, func() { secondaryCaption(memLbl).Style(lblS) }, func() { ui.Box().Style(mdlFill, sy.MinHeight(shH)) })
-	m1, m2, m3 := func() { metric(scoreVal, trf("models.catalog.metric.score", "suite", suite), 132); metric(tpsVal, tpsLabel, 92) }, func() { metric(catalogHumanSize(v.DownloadBytes), tr("models.catalog.metric.size"), 80) }, mdlDo(memH, func() { renderCatalogMemoryBar(v.Fit) })
+	hasMem := (assess.Live.Known && assess.Live.EstimatedGB > 0) || (v.Fit.MemUsedBytes > 0 && v.Fit.MemCapBytes > 0)
+	memH := pick(hasMem, func() { secondaryCaption(memLbl).Style(lblS) }, func() { ui.Box().Style(mdlFill, sy.MinHeight(shH)) })
+	m1, m2, m3 := func() { metric(scoreVal, trf("models.catalog.metric.score", "suite", suite), 132); metric(tpsVal, tpsLabel, 92) }, func() { metric(catalogHumanSize(v.DownloadBytes), tr("models.catalog.metric.size"), 80) }, mdlDo(memH, func() { renderCatalogMemoryBar(v.Fit, assess) })
 	row.Children(mdlDo(m1, m2, func() { mdlCol(g.Atomic, m3, sy.Grow(2), sy.MinWidth(172), mdlFullW) }))
 }
 func spotlightCompactSizeColWidth(t design.Tokens) float32 {

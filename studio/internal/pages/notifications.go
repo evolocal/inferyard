@@ -487,12 +487,12 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			return
 		}
 		emitIf(p.State == core.SweepStateRunning || p.State == core.SweepStateCompleted || p.State == core.SweepStateCancelled, func() { s.dismissNotificationByKey("sweep:" + sid + ":interrupted") })
-		emitIf(!s.onAnyPage("benchmarks") && (p.State == core.SweepStateCompleted || p.State == core.SweepStateInterrupted), func() {
+		emitIf(!s.onAnyPage("benchmarks", "optimize") && (p.State == core.SweepStateCompleted || p.State == core.SweepStateInterrupted), func() {
 			done := p.State == core.SweepStateCompleted
 			s.pushActionNotification("sweep:"+sid+pick(done, ":done", ":interrupted"), l10n.TR(pick(done, "desktop.notif.sweep.done.title", "desktop.notif.sweep.interrupted.title")),
 				pick(lbl != "", l10n.TRf(pick(done, "notif.sweep.done.body_label", "notif.sweep.interrupted.body_label"), "label", lbl), l10n.TR(pick(done, "notif.sweep.done.body", "notif.sweep.interrupted.body"))),
 				pick(done, design.StateSuccess, design.StateWarning), !done, l10n.TR(pick(done, "notif.action.view_details", "notif.action.troubleshoot")),
-				func() { s.navigateTo("benchmarks", ""); s.openSweep(sid) })
+				func() { s.openSweepInOptimize(sid) })
 		})
 	case "download.state":
 		if p, ok := decodeEventData[struct{ Task core.DownloadTask }](event.Data); ok {

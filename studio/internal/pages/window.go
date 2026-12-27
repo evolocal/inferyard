@@ -274,6 +274,7 @@ type refreshRuntimeState struct {
 	updateWindow                                                            func(func())
 	workRefreshHook                                                         func(refreshMask)
 	runtimeRead                                                             runtimeReadState
+	eventWake                                                               eventWakeCoalescer
 	lastAutoDeviceRefresh                                                   time.Time
 }
 type viewState struct {
@@ -551,14 +552,7 @@ func (s *viewState) handleEventBusWake(ctx context.Context, cursor uint64) (uint
 		if ctx.Err() != nil {
 			return next, false
 		}
-		s.updateView(func() {
-			emitIf(ctx.Err() == nil, func() {
-				emitIf(len(events) > 0, func() { s.ingestCoreEvents(events) })
-				emitIf(openAdd, func() { s.nodes.addOpen = true })
-				emitIf(clearRemoteExcl, func() { s.nodes.remoteReportExclusivities = nil })
-				s.applyNodeStateSnapshot(nodeSnap)
-			})
-		})
+		s.enqueueEventWakeUpdate(ctx, events, nodeSnap, openAdd, clearRemoteExcl)
 	}
 	if mask := refreshMaskFor(events, reset); mask != refreshNone {
 		s.refreshMask(mask)

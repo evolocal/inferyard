@@ -146,13 +146,10 @@ func (v *viewState) renderChatParamsBody() {
 			mIn := swpDo(func() { swpBox(t2, s.Grow(1), s.MinWidth(120), swpMax100) }, func() { truncTextMiddle(meta, t.Type.Caption, 400, clr.FgSecondary, true).Style(swpNoShr, swpMax100) })
 			ui.Column().Key("chat-params-target").Style(fillMin0, s.Gap(rel.Atomic), s.Padding(in.NestedY, 0)).Children(swpDo(func() { shellTxt(atL, clr.FgTertiary, swp1L) }, func() { hWrap(rel.Tight, mIn).Style(swpMin0) }))
 		}
-		sysL, thL, thD, sK := tr("chat.params.system_title"), tr("chat.thinking.label"), tr("chat.params.thinking_desc"), "chat-params-system"
-		sysO, swO, sysSt := design.TextBoxOptions{Multiline: true, Placeholder: tr("chat.params.system_placeholder")}, design.SwitchOptions{HideLabel: true}, s.Of(swpWFill, s.MinHeight(88), s.MaxHeight(168))
+		sysL, sK := tr("chat.params.system_title"), "chat-params-system"
+		sysO, sysSt := design.TextBoxOptions{Multiline: true, Placeholder: tr("chat.params.system_placeholder")}, s.Of(swpWFill, s.MinHeight(88), s.MaxHeight(168))
 		bindSignal(&sess.Params.SystemPrompt, false, func(string) { v.chatSaveParams() })
 		vStack(rel.Atomic, swpDo(func() { bodyTxt(sysL, clr.FgPrimary, s.FontWeight(600), swp1L) }, func() { studioTextBox(&sess.Params.SystemPrompt, sysO).Key(sK).Style(sysSt).Label(sysL) }))
-		cardSettingRow(thL, thD, func() {
-			design.Switch(bindSignal(&sess.Params.ThinkingMode, true, func(bool) { v.chatSaveParams() }), thL, swO).Key("chat-params-thinking-switch")
-		})
 		sp, curPair, presetOpts := &sess.Params, swpFmt("%.2g/%.2g", sess.Params.Temperature, sess.Params.TopP), make([]swpOpt, len(chatSamplingPresets))
 		c.samplingPreset = "custom"
 		for i, p := range chatSamplingPresets {

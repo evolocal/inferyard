@@ -411,17 +411,19 @@ func (s *viewState) modelMemoryBudget(mb *int64, model, eng string, ctx int64, g
 	hwK := hw.Known || (!s.remoteView() && !fh && s.memorySummary.Known)
 	tot, av := pick(hw.Known, hw.TotalGB, pick(hwK, s.memorySummary.TotalGB, 0)), pick(hw.Known, uiEffectiveAvailableMemoryGB(hw, ref, excl), pick(hwK, s.memorySummary.AvailableGB, 0))
 	w, k, est, estK := 0.0, 0.0, 0.0, false
+	engFam := ""
+	if ea, okE := s.findEngineAsset(eng); okE {
+		engFam = s.engineCatalogFamilyFor(ea, false)
+	} else if trim(eng) != "" {
+		engFam = s.serviceParamsEngineFamily(eng)
+	}
 	if hasM {
-		engFam := ""
-		if ea, okE := s.findEngineAsset(eng); okE {
-			engFam = s.engineCatalogFamilyFor(ea, false)
-		}
 		if derefOr(m.EffectiveMemoryBytes()) == 0 && derefOr(mb) > 0 {
 			m.SizeBytes = mb
 		}
 		w, k, est, estK = core.EstimateModelAssetMemory(m, engFam, ctx, kv)
 	} else if derefOr(mb) > 0 {
-		w, k, est, estK = catalog.EstimateModelMemoryWithArch(*mb, ctx, kv, m.KVArch())
+		w, k, est, estK = core.EstimateModelAssetMemory(core.ModelAsset{Name: model, SizeBytes: mb}, engFam, ctx, kv)
 	}
 	rem, known := roundUIMemoryGB(max(0.0, av-used)), hwK && estK
 	return core.ServiceMemoryBudget{TotalGB: tot, AvailableGB: av, UsedGB: used, EstimatedGB: est, RemainingGB: rem, Enough: !known || est <= rem+1e-6, Known: known}, w, k
@@ -438,6 +440,20 @@ func (s *viewState) memorySummaryForPool(hw uiHardwareMemoryInfo) core.ServiceMe
 	av := uiEffectiveAvailableMemoryGB(hw, ref, 0)
 	rem := roundUIMemoryGB(max(0.0, av-used))
 	return pick(!hw.Known, core.ServiceMemoryBudget{UsedGB: used, Enough: true}, core.ServiceMemoryBudget{TotalGB: hw.TotalGB, AvailableGB: av, UsedGB: used, RemainingGB: rem, Enough: rem > 0, Known: true})
+}
+const catalogMemoryRefreshInterval = 2 * time.Second
+
+func (s *viewState) refreshCatalogMemorySnapshotThrottled() {
+	if s.remoteView() || s.service == nil {
+		return
+	}
+	st := s.ensureModelCatalogUI()
+	now := time.Now()
+	if !st.memoryRefreshedAt.IsZero() && now.Sub(st.memoryRefreshedAt) < catalogMemoryRefreshInterval {
+		return
+	}
+	st.memoryRefreshedAt = now
+	s.refreshDrawerMemorySnapshot()
 }
 func (s *viewState) refreshDrawerMemorySnapshotSync() {
 	callIf(!s.remoteView() && s.service != nil && s.service.RefreshHostMemorySnapshot(), func() { s.device, s.memorySummary = s.service.Device(), s.service.CurrentServiceMemorySummary() })

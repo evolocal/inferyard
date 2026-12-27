@@ -207,11 +207,17 @@ func (s *viewState) reportsTableView() {
 						layout := computeReportTableLayout(reports, sweepByRef, w)
 						design.ApplyMaterial(keyCol("reports-unified-table", 0, func() {
 							emitIf(!layout.compact, func() {
-								flexTableHeader(layout.padX, layout.colGap, false, []flexTableCol{
-									{Title: tr("reports.list.col.model")}, {Title: tr("common.engine"), Width: layout.engineW},
-									{Title: tr("reports.metrics.answer_pass"), Width: layout.passW}, {Title: tr("reports.list.col.throughput"), Width: layout.throughputW, Right: true},
-									{Title: tr("common.memory"), Width: layout.memoryW, Right: true}, {Title: pick(layout.hasActions, tr("reports.list.col.actions"), ""), Width: layout.actionsW, Right: true},
-								})
+								hdrCols := []flexTableCol{
+									{Title: tr("reports.list.col.model")},
+									{Title: tr("common.engine"), Width: layout.engineW},
+									{Title: tr("reports.metrics.answer_pass"), Width: layout.passW},
+									{Title: tr("reports.list.col.throughput"), Width: layout.throughputW, Right: true},
+									{Title: tr("common.memory"), Width: layout.memoryW, Right: true},
+								}
+								if layout.hasActions {
+									hdrCols = append(hdrCols, flexTableCol{Title: tr("reports.list.col.actions"), Width: layout.actionsW, Right: true})
+								}
+								flexTableHeader(layout.padX, layout.colGap, false, hdrCols)
 								cardDivider()
 							})
 							for idx, rep := range filtered {
@@ -234,14 +240,17 @@ func computeReportTableLayout(reports []core.UnifiedReportSummary, sweepByRef ma
 	engineW := max(colW(106, 8.2), max(hdrW("common.engine"), tabularSampleWidth("llama-server", t.Type.Caption, 400)+18))
 	passW := max(colW(116, 9.2), max(hdrW("reports.metrics.answer_pass"), max(tabularSampleWidth(trf("reports.list.best_inline", "value", "120 / 120"), t.Type.Caption, 600)+14, max(float32(72), tabularSampleWidth("120 / 120", t.Type.Caption, 600))+42)))
 	throughputW := max(colW(108, 8.2), max(hdrW("reports.list.col.throughput"), max(tabularSampleWidth(tr("common.metric.output_throughput"), t.Type.ShellLabel, 400), tabularSampleWidth("999.99", t.Type.Caption, 600)+3+tabularSampleWidth("tok/s", t.Type.ShellLabel, 400))))
-	memoryW := max(colW(78, 6.2), max(hdrW("common.memory"), tabularSampleWidth("128.45 GiB", t.Type.Caption, 400)))
 	maxActions := 0
 	for _, rep := range reports {
 		hasSw, remote := sweepByRef[rep.ReportRef] != "", rep.IsRemote && rep.SourceOnline
 		sec := pick(hasSw && remote, 1, min(2, pick(hasSw, 1, 0)+pick(remote, 2, 0)))
 		maxActions = max(maxActions, pick(!rep.Unreadable && len(rep.RunSummaries) > 1, 1, 0)+sec)
 	}
-	actionsW := pick(maxActions > 0, max(max(float32(56), hdrW("reports.list.col.actions")), float32(maxActions)*squareIconButtonSize()+float32(max(0, maxActions-1))*t.Space.Rel.Tight), t.Space.Scale.S6)
+	hasActions := maxActions > 0
+	memSample := tabularSampleWidth("128.45 GiB", t.Type.Caption, 400) + pick(!hasActions, 14+t.Space.Rel.Atomic, float32(0))
+	memoryW := max(colW(78, 6.2), max(hdrW("common.memory"), memSample))
+	actionsW := pick(hasActions, max(max(float32(56), hdrW("reports.list.col.actions")), float32(maxActions)*squareIconButtonSize()+float32(max(0, maxActions-1))*t.Space.Rel.Tight), float32(0))
+	gapCount := pick(hasActions, float32(5), float32(4))
 	availW := max(float32(0), pick(containerW > 0, containerW, estimatedContentWidth())-2*padX)
-	return reportTableLayout{availW > 0 && availW-(engineW+passW+throughputW+memoryW+actionsW+5*colGap) < 210, maxActions > 0, padX, colGap, engineW, passW, throughputW, memoryW, actionsW}
+	return reportTableLayout{availW > 0 && availW-(engineW+passW+throughputW+memoryW+actionsW+gapCount*colGap) < 210, hasActions, padX, colGap, engineW, passW, throughputW, memoryW, actionsW}
 }

@@ -183,6 +183,7 @@
   "services.params.memory.tight": "接近内存上限",
   "services.params.memory.over_budget": "超出可用内存",
   "services.params.memory.refresh": "刷新可用内存",
+  "services.params.memory.context_stepped_down": "当前可用内存 {free} GiB，已将默认上下文从 {from} 自动下调至 {to} 以便立即启动。",
   "services.params.memory.insufficient": "可用内存不足：当前剩余 {remaining} GiB，预计需要 {est} GiB。请切换「省内存」档位、减小上下文长度或停止其他服务。",
   "services.params.memory.insufficient_ctx_stop": "可用内存不足：当前剩余 {remaining} GiB，预计需要 {est} GiB。请减小上下文长度、停止其他服务，或关闭占用内存的应用后点击刷新。",
   "services.params.memory.insufficient_stop": "可用内存不足：当前剩余 {remaining} GiB，预计需要 {est} GiB。请停止其他服务，或关闭占用内存的应用后点击刷新。",

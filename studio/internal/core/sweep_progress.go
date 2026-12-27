@@ -22,8 +22,9 @@ type SweepItemLiveProgress struct {
 	Phase                string `json:"phase,omitempty"`
 	CompletedCases       int64  `json:"completed_cases"`
 	TotalCases           *int64 `json:"total_cases,omitempty"`
-	CurrentCaseID        string `json:"current_case_id,omitempty"`
-	CurrentCaseElapsedMS *int64 `json:"current_case_elapsed_ms,omitempty"`
+	CurrentCaseID        string  `json:"current_case_id,omitempty"`
+	CurrentCaseStartedAt *string `json:"current_case_started_at,omitempty"`
+	CurrentCaseElapsedMS *int64  `json:"current_case_elapsed_ms,omitempty"`
 	ElapsedMS            int64  `json:"elapsed_ms"`
 	EstimatedRemainingMS *int64 `json:"estimated_remaining_ms,omitempty"`
 	CanSkipCurrentCase   bool   `json:"can_skip_current_case,omitempty"`
@@ -90,6 +91,7 @@ func BuildSweepItemLiveProgress(rec SweepRecord, it SweepItem, detail *RunTaskDe
 		prog.CanSkipCurrentCase = detail.Progress.CanSkipCurrentCase
 		est := EstimateRunTiming(detail.Task, detail.Progress, at)
 		prog.CurrentCaseID = est.CurrentCaseID
+		prog.CurrentCaseStartedAt = cloneValPtr(est.CurrentCaseStartedAt)
 		prog.CurrentCaseElapsedMS = est.CurrentCaseElapsedMS
 		prog.EstimatedRemainingMS = est.EstimatedRemainingMS
 		if prog.ElapsedMS == 0 && est.ElapsedMS > 0 {

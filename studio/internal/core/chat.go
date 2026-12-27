@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"inferyard/studio/internal/inferyard"
 	"io"
 	"math"
 	"net/http"
@@ -34,18 +33,20 @@ type (
 		PromptTokens              int      `json:"prompt_tokens,omitempty"`
 		CompletionTokens          int      `json:"completion_tokens,omitempty"`
 		ThinkingMs                int64    `json:"thinking_ms,omitempty"`
+		ThinkingHiddenByDefault   bool     `json:"thinking_hidden_by_default,omitempty"`
 	}
 	ChatMessage struct {
-		ID          string            `json:"id"`
-		Role        string            `json:"role"`
-		Content     string            `json:"content"`
-		Thinking    string            `json:"thinking,omitempty"`
-		Status      ChatMessageStatus `json:"status"`
-		ErrorText   string            `json:"error_text,omitempty"`
-		Metrics     ChatTurnMetrics   `json:"metrics,omitempty"`
-		ModelLabel  string            `json:"model_label,omitempty"`
-		EngineLabel string            `json:"engine_label,omitempty"`
-		CreatedAt   time.Time         `json:"created_at"`
+		ID                      string            `json:"id"`
+		Role                    string            `json:"role"`
+		Content                 string            `json:"content"`
+		Thinking                string            `json:"thinking,omitempty"`
+		ThinkingHiddenByDefault bool              `json:"thinking_hidden_by_default,omitempty"`
+		Status                  ChatMessageStatus `json:"status"`
+		ErrorText               string            `json:"error_text,omitempty"`
+		Metrics                 ChatTurnMetrics   `json:"metrics,omitempty"`
+		ModelLabel              string            `json:"model_label,omitempty"`
+		EngineLabel             string            `json:"engine_label,omitempty"`
+		CreatedAt               time.Time         `json:"created_at"`
 	}
 	ChatParams struct {
 		SystemPrompt string  `json:"system_prompt,omitempty"`
@@ -232,11 +233,7 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 		msgs = append(msgs, map[string]string{"role": "user", "content": u})
 	}
 	payload := map[string]any{"model": strings.TrimSpace(req.Model), "messages": msgs, "stream": true, "stream_options": map[string]any{"include_usage": true}, "temperature": p.Temperature, "top_p": p.TopP, "max_tokens": p.MaxTokens}
-	if inferyard.UsesReasoningEffort(req.EngineFamily) {
-		payload["reasoning_effort"] = pickStr(!p.ThinkingMode, "none", "medium")
-	} else {
-		payload["chat_template_kwargs"] = map[string]any{"enable_thinking": p.ThinkingMode}
-	}
+	applyChatThinkingPayload(payload, req.EngineFamily, p.ThinkingMode)
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return ChatTurnMetrics{}, fmt.Errorf("encode chat request: %w", err)
@@ -425,7 +422,7 @@ func (c *chatStore) endStream(reqSeq uint64, sessID, msgID string, status ChatMe
 		if m != nil {
 			m.Status, m.ErrorText = status, cmp.Or(errText, m.ErrorText)
 			if metrics != nil {
-				m.Metrics = metrics.Clone()
+				applyChatMetricsPreserveIntent(m, *metrics)
 			}
 		}
 		sess.UpdatedAt = time.Now().UTC()
@@ -457,6 +454,7 @@ func (c *chatStore) ensureLoadedLocked() {
 	if len(c.sessions) == 0 && c.service.settingsPath != "" && readJSONFile(filepath.Join(filepath.Dir(c.service.settingsPath), "chat-sessions.json"), &doc) && len(doc.Sessions) > 0 {
 		c.sessions = doc.Sessions[:min(len(doc.Sessions), maxChatSessions)]
 	}
+	hydrateChatSessionsThinkingIntent(c.sessions)
 }
 func (c *chatStore) persistSessionLocked(sess ChatSession, metaOnly bool) {
 	if c.service != nil && c.hasDB && strings.TrimSpace(sess.ID) != "" {
@@ -656,7 +654,7 @@ func (s *Service) startChatTurn(req ChatSendRequest, editMsgID string, regenerat
 			sess.Messages = append(sess.Messages, ChatMessage{ID: "u-" + uuid()[:12], Role: "user", Content: prompt, Status: ChatStatusDone, CreatedAt: nowUTC})
 		}
 		msgID := "a-" + uuid()[:12]
-		sess.Messages, sess.UpdatedAt = append(sess.Messages, ChatMessage{ID: msgID, Role: "assistant", Status: pick(sess.Params.ThinkingMode, ChatStatusThinking, ChatStatusStreaming), ModelLabel: cmp.Or(strings.TrimSpace(req.ModelLabel), strings.TrimSpace(req.Model)), EngineLabel: strings.TrimSpace(req.EngineLabel), CreatedAt: nowUTC}), nowUTC
+		sess.Messages, sess.UpdatedAt = append(sess.Messages, newAssistantTurnMessage(msgID, sess.Params, cmp.Or(strings.TrimSpace(req.ModelLabel), strings.TrimSpace(req.Model)), strings.TrimSpace(req.EngineLabel), nowUTC)), nowUTC
 		if idx > 0 {
 			moved := c.sessions[idx]
 			c.sessions = append([]ChatSession{moved}, slices.Delete(c.sessions, idx, idx+1)...)
@@ -686,7 +684,8 @@ func (c *chatStore) applyDelta(seq uint64, sessID, msgID string, delta ChatStrea
 	c.mu.Lock()
 	if _, m := c.findMessageLocked(sessID, msgID); c.streamSeq == seq && m != nil {
 		prevStatus := m.Status
-		m.Thinking, m.Content, m.Status, m.Metrics = m.Thinking+delta.Thinking, m.Content+delta.Content, cmp.Or(delta.Status, m.Status), delta.Metrics.Clone()
+		m.Thinking, m.Content, m.Status = m.Thinking+delta.Thinking, m.Content+delta.Content, cmp.Or(delta.Status, m.Status)
+		applyChatMetricsPreserveIntent(m, delta.Metrics)
 		c.seq++
 		if nowT, elapsed := time.Now(), time.Since(c.lastEmit); prevStatus != m.Status || elapsed >= chatEmitThrottle {
 			c.stopTimerLocked()

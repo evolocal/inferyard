@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -66,6 +67,148 @@ func (v *viewState) inlineDetailCasesCard(d *core.RunTaskDetail) {
 	rptProgressCard("inline-detail-cases-card-"+id, "inline-detail-progress-body-"+id, rptFn(d.Progress != nil, func() { detailOutcomeBadges(countCaseOutcomes(d.Progress.Cases), d.Progress.Total) }), func() { v.detailRunPathRow("inline-detail-run-path-"+id, emptyText(d.Task.RunPath)) }, body)
 }
 
+const slowSkipCueThreshold = 15 * time.Second
+
+func caseSlowSkipSignal(startedAt *string, fallbackMS *int64, live bool) (*ui.Signal[bool], bool) {
+	if !live {
+		return nil, false
+	}
+	c := safeCurrentContext()
+	nowAt := time.Now()
+	if c != nil {
+		if cn := c.Now(); !cn.IsZero() {
+			nowAt = cn
+		}
+	}
+	elapsed := time.Duration(0)
+	hasClock := false
+	if startedAt != nil && strings.TrimSpace(*startedAt) != "" {
+		if started, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*startedAt)); err == nil && !started.IsZero() && !nowAt.Before(started) {
+			elapsed = nowAt.Sub(started)
+			hasClock = true
+		}
+	}
+	if !hasClock && fallbackMS != nil && *fallbackMS > 0 {
+		elapsed = time.Duration(*fallbackMS) * time.Millisecond
+		hasClock = true
+	}
+	if !hasClock {
+		return nil, false
+	}
+	if elapsed >= slowSkipCueThreshold {
+		return nil, true
+	}
+	if c == nil {
+		return nil, false
+	}
+	sig, stopped := ui.NewSignal(false), false
+	cancel := c.After(slowSkipCueThreshold-elapsed, func() {
+		emitIf(!stopped, func() { sig.Set(true) })
+	})
+	ui.OnCleanup(func() {
+		stopped = true
+		emitIf(cancel != nil, func() { cancel(); cancel = nil })
+	})
+	return sig, false
+}
+
+func caseRowLiveElapsedSignal(it core.CaseProgress, live bool) (*ui.Signal[string], string) {
+	if !live || (it.State != "running" && it.State != "starting") || it.DurationMs != nil {
+		return nil, ""
+	}
+	started := strings.TrimSpace(emptyText(it.StartedAt))
+	if started == "" {
+		return nil, ""
+	}
+	return liveElapsedSignal(safeCurrentContext(), started, func(d time.Duration) string {
+		return formatCompactDurationMS(d.Milliseconds())
+	}, nil)
+}
+
+func (v *viewState) renderCaseReasoningBlock(blockKey, reasoning string, chars int, startedAt *string, liveThinking, defaultExpanded bool, buf *design.StreamBuffer, maxBodyH float32) {
+	trimmed := strings.TrimSpace(reasoning)
+	count := max(chars, utf8.RuneCountInString(reasoning))
+	if trimmed == "" && count == 0 {
+		return
+	}
+	type toggleKey struct{ key string }
+	type toggleState struct {
+		userToggled bool
+		expanded    bool
+	}
+	t := design.TokensOf()
+	g, in, c, ty := t.Space.Rel, t.Space.Inset, t.Color, t.Type
+	st := pageStateOr(toggleKey{blockKey}, func() toggleState { return toggleState{} })
+	expanded := pick(st.userToggled, st.expanded, defaultExpanded)
+	title := pick(liveThinking, trf("detail.reasoning.live_chars", "chars", count), trf("detail.reasoning.chars", "chars", count))
+	var liveDurSig *ui.Signal[string]
+	var liveDurInit string
+	if liveThinking && startedAt != nil && strings.TrimSpace(*startedAt) != "" {
+		liveDurSig, liveDurInit = liveElapsedSignal(safeCurrentContext(), strings.TrimSpace(*startedAt), func(d time.Duration) string {
+			return formatCompactDurationMS(d.Milliseconds())
+		}, nil)
+	}
+	keyCol(blockKey, g.Atomic, func() {
+		fg := s.Of(s.TextColor(c.FgSecondary), s.GroupHover(s.TextColor(c.FgPrimary)))
+		ic := pick(expanded, remixicon.ChevronDown, remixicon.ChevronRight)
+		toggle := ui.Row().Key(blockKey+"-toggle").Group().Role(ui.RoleButton).Focusable().Expanded(expanded).
+			Label(title + " · " + tr(pick(expanded, "detail.reasoning.collapse", "detail.reasoning.expand"))).
+			Style(s.AlignSelf(s.Start), s.MinHeight(t.Control.SM), s.Align(s.Center), s.Gap(g.Atomic), s.Padding(0, in.ControlCompact, 0, in.ControlY), s.Radius(t.Radius.SM), s.Hover(s.Background(c.SurfaceHover))).
+			OnClick(v.withNotify(func() { st.userToggled, st.expanded = true, !expanded }))
+		toggle.Children(func() {
+			centeredSlot(14, 14, func() { design.Icon(ic).Style(s.Width(13), s.Height(13), rptNS, fg).Role(ui.RoleNone) })
+			ui.Text(title).Style(s.FontSize(ty.Caption), s.FontWeight(600), s.FontFeatures("tnum"), fg, rpt1L)
+			rptWhen(liveDurSig != nil || liveDurInit != "", func() {
+				tertiaryCaption("·").Style(rpt1L)
+				if liveDurSig != nil {
+					captionNumSignal(liveDurSig).Style(rpt1L, s.TextColor(c.FgSecondary))
+				} else {
+					capTxt(liveDurInit, c.FgSecondary, rptTNum)
+				}
+			})
+			rptWhen(liveThinking, func() { design.DotTyping(10, c.Accent, "") })
+		})
+		collapseReveal(blockKey+"-body", expanded && trimmed != "", g.Atomic, func() {
+			vis := reasoning
+			if buf != nil {
+				vis = cmp.Or(buf.VisibleText(), reasoning)
+			}
+			bodyContent := func() {
+				ui.Row().Style(rptFill, s.Gap(g.Tight), s.Padding(in.ControlY, in.ControlY, in.ControlY, in.NestedY)).Children(func() {
+					ui.Box().Style(s.Width(2), s.Height(s.Fill), rptNS, s.Radius(1), s.Background(pick(liveThinking, c.Accent, c.BorderDefault)))
+					ui.Box().Style(growMin0).Children(func() {
+						if buf != nil {
+							design.StreamText(vis, design.StreamTextOptions{
+								Key:        blockKey + "-stream",
+								Font:       ui.Font{Family: geistFontFamily, Size: ty.Caption, Lang: uiLang()},
+								LineHeight: 1.55,
+								Color:      c.FgSecondary,
+								Dark:       currentTheme().Dark,
+								Reduced:    !design.MotionAnimated(),
+								Selectable: true,
+								Buffer:     buf,
+							})
+							return
+						}
+						ui.Text(vis).Style(s.FontSize(ty.Caption), s.LineHeight(1.55), s.TextColor(c.FgSecondary)).Selectable()
+					})
+				})
+			}
+			if maxBodyH > 0 {
+				design.ApplyMaterial(ui.Box().Style(rptFill, s.MaxHeight(maxBodyH), s.Overflow(s.Clip)), design.MaterialSunken).Children(func() {
+					if buf != nil {
+						renderStreamedScrollWrap(blockKey+"-scroll", buf, bodyContent)
+						return
+					}
+					ui.ScrollView().Key(blockKey + "-scroll").Style(rptWFill, s.MaxHeight(maxBodyH)).Children(bodyContent)
+				})
+				return
+			}
+			bodyContent()
+		})
+	})
+}
+
 func (v *viewState) detailTimingAndSkipStrip(d *core.RunTaskDetail, est core.RunTimingEstimate, live bool) {
 	p := d.Progress
 	if p == nil {
@@ -81,6 +224,24 @@ func (v *viewState) detailTimingAndSkipStrip(d *core.RunTaskDetail, est core.Run
 		return
 	}
 	curCaseID := cmp.Or(est.CurrentCaseID, emptyText(p.CurrentCaseId))
+	slowSig, initSlow := caseSlowSkipSignal(est.CurrentCaseStartedAt, est.CurrentCaseElapsedMS, canSkip)
+	renderSkipArea := func(slow bool) {
+		hCenter(g.Tight, func() {
+			rptWhen(slow, func() {
+				capTxt(tr("detail.timing.slow_skip_hint"), design.StateScale(rptSW).Fg, rpt1L)
+			})
+			var btn ui.Element
+			if slow && !currentPreferences().HighContrast {
+				sc := design.StateScale(rptSW)
+				vt := design.TactileLightTintedTokens(sc.SubtleBg, sc.SubtleBg.Mix(c.SurfaceHover, .25), c.SurfacePressed, sc.Border, sc.Solid, sc.Solid, sc.Fg, currentTheme().Dark)
+				btn = renderCustomTactileButton(design.ButtonOutline, vt, design.SizeSM, buttonIconTrailing, remixicon.ArrowRight, tr("detail.action.skip_case"), false)
+			} else {
+				btn = sizedIconLabelButton(pick(slow, design.ButtonOutline, design.ButtonSecondary), design.SizeSM, buttonIconTrailing, remixicon.ArrowRight, tr("detail.action.skip_case"))
+				rptWhen(slow, func() { btn.Style(border1(design.StateScale(rptSW).Border)) })
+			}
+			btn.Key("detail-skip-case-btn").OnClick(v.withNotify(func() { v.skipCurrentCase(d.Task.TaskId, curCaseID) }))
+		})
+	}
 	hWrapCenter(g.Tight, func() {
 		rptWhen(curSig != nil || curTxt != "", func() {
 			hCenter(g.Atomic, func() {
@@ -96,9 +257,11 @@ func (v *viewState) detailTimingAndSkipStrip(d *core.RunTaskDetail, est core.Run
 		rptWhen(etaTxt != "", func() { smBadge(etaTxt, rptSI, badgeSoft) })
 		rptWhen(canSkip, func() {
 			ui.Spacer()
-			sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconTrailing, remixicon.ArrowRight, tr("detail.action.skip_case")).
-				Key("detail-skip-case-btn").
-				OnClick(v.withNotify(func() { v.skipCurrentCase(d.Task.TaskId, curCaseID) }))
+			if slowSig != nil {
+				ui.Dynamic(func() { renderSkipArea(slowSig.Get()) })
+			} else {
+				renderSkipArea(initSlow)
+			}
 		})
 	}).Style(rptFill)
 }
@@ -182,8 +345,18 @@ func (v *viewState) detailCaseInspectorCard(d *core.RunTaskDetail, est core.RunT
 			renderRuleChecksPanelBounded("detail-insp-latest-rules-"+latestChecked.CaseId, latestChecked.RuleChecks, false, 340)
 		}
 		resp, ref := emptyText(fc.Response), emptyText(fc.ReferenceAnswer)
+		think := emptyText(fc.ReasoningResponse)
+		thinkChars := max(fc.ReasoningChars, utf8.RuneCountInString(think))
+		hasThink := strings.TrimSpace(think) != "" || thinkChars > 0
+		hasResp := strings.TrimSpace(resp) != ""
+		isLiveThinking := live && (fc.State == "running" || fc.State == "starting") && !hasResp && hasThink
+		if hasThink {
+			thinkKey := "insp-think-" + d.Task.TaskId + "-" + fc.CaseId
+			thinkBuf := v.streams.Sync(thinkKey, think, isLiveThinking)
+			v.renderCaseReasoningBlock(thinkKey, think, thinkChars, fc.StartedAt, isLiveThinking, isLiveThinking || !hasResp, thinkBuf, 200)
+		}
 		showRef := (qRaw == "fail" || qRaw == "failed") && strings.TrimSpace(ref) != ""
-		if strings.TrimSpace(resp) != "" || showRef {
+		if hasResp || showRef {
 			renderOutputReferenceSideBySide(
 				"detail-insp-diff-"+fc.CaseId,
 				resp, ref, showRef,
@@ -197,7 +370,7 @@ func (v *viewState) detailCaseInspectorCard(d *core.RunTaskDetail, est core.RunT
 					notifyActiveView()
 				},
 			)
-		} else if len(fc.RuleChecks) == 0 && latestChecked == nil {
+		} else if !hasThink && len(fc.RuleChecks) == 0 && latestChecked == nil {
 			capTxt(tr("detail.inspector.empty_hint"), c.FgSecondary, s.Pretty(true))
 		}
 	}).Key("detail-case-inspector-" + d.Task.TaskId)
@@ -276,11 +449,20 @@ func (v *viewState) detailCasesTable(p *core.RunProgress, live bool) {
 					ui.Row().Style(s.MinHeight(rowMinH), s.Align(s.Center)).Children(func() { rptQualityCell(it.QualityState, caseQualityFor(it), true) })
 				},
 				func() {
+					elSig, elInit := caseRowLiveElapsedSignal(it, live)
+					renderDur := func() {
+						if elSig != nil {
+							captionNumSignal(elSig).Style(rptM0, rpt1L, s.TextColor(c.FgPrimary))
+							return
+						}
+						dTxt, dHas := cmp.Or(elInit, dur), elInit != "" || hasDur
+						rptCell(dTxt, 0, pick(dHas, c.FgPrimary, c.FgTertiary), false, true, false, true, pick(dHas, dTxt, ""))
+					}
 					if hasErrCat {
-						rptCell(dur, 0, pick(hasDur, c.FgPrimary, c.FgTertiary), false, true, false, true, pick(hasDur, dur, ""))
+						renderDur()
 						return
 					}
-					fillRow(g.Atomic, rptDo(func() { ui.Spacer() }, func() { rptCell(dur, 0, pick(hasDur, c.FgPrimary, c.FgTertiary), false, true, false, true, pick(hasDur, dur, "")) }, func() { rptIcon(remixicon.ChevronRight, 14, c.FgTertiary).Role(ui.RoleNone) }))
+					fillRow(g.Atomic, rptDo(func() { ui.Spacer() }, renderDur, func() { rptIcon(remixicon.ChevronRight, 14, c.FgTertiary).Role(ui.RoleNone) }))
 				},
 				func() {
 					dFg := pick(ec != "", design.StateScale(rptSD).Fg, c.FgTertiary)

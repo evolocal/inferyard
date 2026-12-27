@@ -70,48 +70,53 @@ func (s *viewState) matchInstalledCatalogVariantIn(reg core.Registry, remote boo
 
 func (s *viewState) catalogFamilyInstalled(fam mdlCatFam) catalogFamilyInstalledState {
 	opts := s.modelsCatalogOpts(s.remoteView(), s.activeNode())
-	if fullSnap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON); len(fullSnap.Families) > 0 {
-		if fullFam, ok := findCatalogFamily(fullSnap.Families, fam.ID); ok && len(fullFam.Variants) > 0 {
-			fam = fullFam
+	return s.cachedCatalogFamilyInstalled(opts.nodeKey, fam, func() catalogFamilyInstalledState {
+		target := fam
+		if fullSnap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON); len(fullSnap.Families) > 0 {
+			if fullFam, ok := findCatalogFamily(fullSnap.Families, fam.ID); ok && len(fullFam.Variants) > 0 {
+				target = fullFam
+			}
 		}
-	}
-	vars := pick(len(fam.Variants) == 0 && fam.BestVariant.ID != "", []mdlCatVar{fam.BestVariant}, fam.Variants)
-	var out catalogFamilyInstalledState
-	seen := map[string]bool{}
-	for _, v := range vars {
-		plan := s.catalogLaunchFor(fam, v)
-		if !plan.installed {
-			continue
-		}
-		key := cmp.Or(plan.model.Path, plan.model.Name, v.ID)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		out.installed = append(out.installed, catalogInstalledVariant{family: fam, variant: plan.variant, plan: plan})
-	}
-	if len(out.installed) > 0 {
-		first := out.installed[0]
-		out.best = &first
-	}
-	return out
-}
-
-func (s *viewState) catalogInstalledBaselineCandidates(snap mdlCatSnap) []catalogInstalledVariant {
-	var out []catalogInstalledVariant
-	seen := map[string]bool{}
-	for _, fam := range snap.Families {
-		st := s.catalogFamilyInstalled(fam)
-		for _, item := range st.installed {
-			key := cmp.Or(item.plan.model.Path, item.plan.model.Name, item.variant.ID)
+		vars := pick(len(target.Variants) == 0 && target.BestVariant.ID != "", []mdlCatVar{target.BestVariant}, target.Variants)
+		var out catalogFamilyInstalledState
+		seen := map[string]bool{}
+		for _, v := range vars {
+			plan := s.catalogLaunchFor(target, v)
+			if !plan.installed {
+				continue
+			}
+			key := cmp.Or(plan.model.Path, plan.model.Name, v.ID)
 			if seen[key] {
 				continue
 			}
 			seen[key] = true
-			out = append(out, item)
+			out.installed = append(out.installed, catalogInstalledVariant{family: target, variant: plan.variant, plan: plan})
 		}
-	}
-	return out
+		if len(out.installed) > 0 {
+			first := out.installed[0]
+			out.best = &first
+		}
+		return out
+	})
+}
+
+func (s *viewState) catalogInstalledBaselineCandidates(snap mdlCatSnap) []catalogInstalledVariant {
+	return s.cachedInstalledBaselineCandidates(s.activeNodeID(), snap, func() []catalogInstalledVariant {
+		var out []catalogInstalledVariant
+		seen := map[string]bool{}
+		for _, fam := range snap.Families {
+			st := s.catalogFamilyInstalled(fam)
+			for _, item := range st.installed {
+				key := cmp.Or(item.plan.model.Path, item.plan.model.Name, item.variant.ID)
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				out = append(out, item)
+			}
+		}
+		return out
+	})
 }
 
 func catalogBaselineOptionKey(item catalogInstalledVariant) string {
@@ -301,7 +306,7 @@ func renderCatalogComparisonStrip(d catalogVariantDelta, includeEngineReuse bool
 }
 
 func renderLiveMemoryBudgetHint(plan catalogLaunch) {
-	if plan.fit.Level == catalog.FitIncompatible || !plan.liveBudget.Known || plan.liveBudget.Enough {
+	if plan.assess.Live.Known || plan.fit.Level == catalog.FitIncompatible || !plan.liveBudget.Known || plan.liveBudget.Enough {
 		return
 	}
 	msg := trf("models.catalog.live_memory_hint",
