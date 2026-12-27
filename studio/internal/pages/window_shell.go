@@ -122,7 +122,7 @@ func (s *viewState) sidebarNavCount(id string) (string, bool) {
 	case "services":
 		n, live = len(s.activeManagedServices()), true
 	case "models":
-		n = len(s.activeRegistry().Models)
+		n = displayModelCount(s.activeRegistry().Models)
 	case "engines":
 		n = len(s.activeRegistry().Engines)
 	case "reports":

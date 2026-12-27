@@ -162,11 +162,11 @@ func (v *viewState) renderChatParamsBody() {
 	target := v.activeChatTarget()
 	t, clr, in, rel := swpTok()
 	vStack(rel.Section, func() {
-		if target != nil {
-			atL, meta := tr("chat.params.active_target"), target.EngineName+" · "+chatFormatK(target.ContextLength)
-			t2 := func() { truncTextMiddle(target.ModelName, t.Type.Body, 600, clr.FgPrimary, false).Style(swpWFill) }
+		mdl, meta := v.chatParamsTargetMeta(target)
+		if mdl != "" {
+			t2 := func() { truncTextMiddle(mdl, t.Type.Body, 600, clr.FgPrimary, false).Style(swpWFill) }
 			mIn := swpDo(func() { swpBox(t2, s.Grow(1), s.MinWidth(120), swpMax100) }, func() { truncTextMiddle(meta, t.Type.Caption, 400, clr.FgSecondary, true).Style(swpNoShr, swpMax100) })
-			ui.Column().Key("chat-params-target").Style(fillMin0, s.Gap(rel.Atomic), s.Padding(in.NestedY, 0)).Children(swpDo(func() { shellTxt(atL, clr.FgTertiary, swp1L) }, func() { hWrap(rel.Tight, mIn).Style(swpMin0) }))
+			ui.Column().Key("chat-params-target").Style(fillMin0, s.Gap(rel.Atomic), s.Padding(in.NestedY, 0)).Children(swpDo(func() { shellTxt(tr("chat.params.active_target"), clr.FgTertiary, swp1L) }, func() { hWrap(rel.Tight, mIn).Style(swpMin0) }))
 		}
 		sysL, sK := tr("chat.params.system_title"), "chat-params-system"
 		sysO, sysSt := design.TextBoxOptions{Multiline: true, Placeholder: tr("chat.params.system_placeholder")}, s.Of(swpWFill, s.MinHeight(88), s.MaxHeight(168))

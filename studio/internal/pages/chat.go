@@ -155,7 +155,7 @@ func (v *viewState) chatTargets() []chatTarget {
 		push(chatTarget{ID: id, Kind: kind, NodeID: nodeID, ServiceID: svc.ServiceID, MachineName: machine, ModelName: mdl, ServedModel: cmp.Or(swpTrim(svc.ServedModel), mdl), EngineName: cmp.Or(svc.EngineName, svc.Family), EngineFamily: svc.Family, ContextLength: int(svc.ContextSize), Endpoint: ep, IsRemote: remote, NeedsTunnel: remote, TunnelOpened: tunOpen, TunnelLocalPort: port, WebUIUnavailable: !remote && (svc.WebUIDisabled || (known && !caps.SupportsWebUI)), BusyBenchmark: busy})
 	}
 	localBusy := v.queueActivity().active() || (v.localAgentBenchCurrent() != nil && v.localAgentBenchCurrent().active())
-	for _, svc := range v.managedServices {
+	for _, svc := range core.LocalRuntimeServices(v.managedServices, v.engineState) {
 		ep, ok := serviceLocalURL(svc)
 		emitIf(svc.State == "running" && ok, func() {
 			addSvc(chatTargetLocalManaged, "svc-"+cmp.Or(svc.ServiceID, svc.ModelName, svc.Model), "", localName, normalizeOpenAIBaseURL(ep), 0, false, false, localBusy, svc)
@@ -190,8 +190,9 @@ func (v *viewState) chatTargets() []chatTarget {
 }
 func (v *viewState) activeChatTarget() (tgt *chatTarget) {
 	if ts := v.chatTargets(); len(ts) > 0 {
-		tgt = cmp.Or(chatFindTarget(ts, swpMap(v.activeChatSession(), func(x *chatSess) string { return x.TargetID })), chatFindTarget(ts, v.chat.selectedTargetID), &ts[0])
-		v.chat.selectedTargetID = tgt.ID
+		sess := v.activeChatSession()
+		tgt = cmp.Or(chatFindTarget(ts, swpMap(sess, func(x *chatSess) string { return x.TargetID })), chatFindTarget(ts, v.chat.selectedTargetID), &ts[0])
+		swpSet(&v.chat.selectedTargetID, !v.chatSessionTargetMissing(sess), tgt.ID)
 	}
 	return
 }
@@ -247,7 +248,7 @@ func (v *viewState) chatStartEdit(msgID string) {
 }
 func (v *viewState) chatSubmitTurn(sess *chatSess, mode int, editID, prompt string) bool {
 	target, c := v.activeChatTarget(), &v.chat
-	if target == nil || !target.ready() || v.chatIsStreaming() {
+	if target == nil || !target.ready() || v.chatIsStreaming() || v.chatSessionTargetMissing(sess) {
 		return false
 	}
 	c.autoFollow = true
@@ -326,7 +327,7 @@ func (v *viewState) renderChatNavRow() {
 		c, active, label, rowH, txt := &v.chat, canonicalPageID(v.selected) == "chat", tr("chat.nav.label"), v.sidebarRowHeight(), ui.Element{}
 		onNav := v.withNotify(func() {
 			v.pendingDestructive = destructiveRequest{}
-			if cur, targets := v.activeChatSession(), v.chatTargets(); !v.chatIsStreaming() && !c.blankActive && len(c.sessions) > 0 && len(targets) > 0 && cur != nil && len(cur.Messages) > 0 {
+			if cur, targets := v.activeChatSession(), v.chatTargets(); !v.chatIsStreaming() && !c.blankActive && len(c.sessions) > 0 && len(targets) > 0 && cur != nil && len(cur.Messages) > 0 && !v.chatSessionOffline(cur) {
 				pending := (strings.HasPrefix(cur.TargetID, "disc-") && (!v.discoveryLoaded || v.discovering)) || (strings.HasPrefix(cur.TargetID, "remote-") && (v.nodes.checkAllBusy || len(v.nodes.checking) > 0))
 				emitIf(!pending && chatFindTarget(targets, cur.TargetID) == nil, func() { v.chatStartBlank(targets[0].ID) })
 			}
@@ -356,7 +357,7 @@ func (v *viewState) chatPageHeader() pageHeaderSpec {
 	}
 	actions := func() {
 		t, clr, in, _ := swpTok()
-		if target != nil && target.ContextLength > 0 {
+		if target != nil && target.ContextLength > 0 && !v.chatSessionOffline(v.activeChatSession()) {
 			used, start, lim, rc := 0, 0, target.ContextLength, utf8.RuneCountInString
 			if sess := v.activeChatSession(); sess != nil {
 				used = rc(sess.Params.SystemPrompt) / 2
@@ -404,41 +405,6 @@ func (v *viewState) chatPageHeader() pageHeaderSpec {
 		headerPlainIconButton(remixicon.Plus, tr("chat.action.new_chat")).OnClick(v.withNotify(v.chatNewSession))
 	}
 	return pageHeaderSpec{title: tr("chat.nav.label"), badges: badges, actions: actions}
-}
-func (v *viewState) renderChatHeaderModelPicker(targets []chatTarget, target *chatTarget) {
-	if len(targets) > 0 && target != nil {
-		ch, curLbl, pLbl := &v.chat, target.displayLabel(), tr("chat.target.label")
-		t, clr, in, rel := swpTok()
-		cw := estimatedContentWidth()
-		maxW := pick(cw < 460, max(float32(96), cw*0.32), max(float32(160), min(float32(460), cw*0.48)))
-		bindSignal(&ch.selectedTargetID, true, func(next string) {
-			ch.selectedTargetID = next
-			if sess := v.activeChatSession(); sess != nil {
-				sess.TargetID = next
-				emitIf(v.service != nil && sess.ID != "", func() { _, _ = v.service.UpdateChatSessionTarget(sess.ID, next) })
-			}
-		})
-		sel, trigTxt := studioSelect(&ch.selectedTargetID), ui.Element{}
-		sel.Trigger.Key("chat-target-picker").Style(s.MinHeight(t.Control.SM), s.Shrink(1), swpMin0, s.MaxWidth(maxW), s.Padding(in.ControlY, t.Space.Scale.S7, in.ControlY, in.ControlX), s.Radius(t.Radius.Control), siblingPositionTransition()).Label(pLbl).Value(curLbl).Children(func() { trigTxt = capTxt(curLbl, clr.FgPrimary, s.FontFeatures("tnum"), swpGrow1L).TruncateMiddle() })
-		tooltipOnParentIfTruncated(sel.Trigger, trigTxt, curLbl, t.Type.Caption, 400)
-		sel.Popup(func(panel ui.Element) {
-			panel.Style(selectPopupWidthAttrs(sel.Trigger, min(maxW, 240), 420))
-			menuVerticalFadeScroll("chat-target-list", 280, pLbl, func() {
-				for _, cand := range targets {
-					lbl, active, ov := cand.displayLabel(), cand.ID == ch.selectedTargetID, false
-					r1, r2 := func() {
-						var txt ui.Element
-						txt, ov = fadedMenuText(lbl, t.Type.Caption, pick(active, 600, 400), clr.FgPrimary)
-						txt.Style(s.FontFeatures("tnum"))
-					}, func() {
-						centeredSlot(14, 14, func() { emitIf(active, func() { svgGlyph(remixicon.Check, 14, clr.Accent) }) })
-					}
-					item := sel.Item(cand.ID).Label(lbl).Children(func() { fillRow(rel.Tight, swpDo(r1, r2)) })
-					emitIf(ov, func() { design.Tooltip(item, lbl) })
-				}
-			})
-		})
-	}
 }
 func (v *viewState) chatUserMsg(msg *core.ChatMessage, idx int, target *ui.Element) {
 	t, clr, in, rel := swpTok()
@@ -538,7 +504,7 @@ func (v *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 		})
 		if msg.Status != core.ChatStatusError {
 			m := msg.Metrics
-			parts := chatMetricParts(m, msg.Thinking != "" || m.ThinkingMs > 0)
+			parts := appendNonEmpty([]string{swpTrim(msg.ModelLabel)}, chatMetricParts(m, msg.Thinking != "" || m.ThinkingMs > 0)...)
 			fSt := s.Of(s.Align(s.Center), s.Gap(rel.Atomic), styleIf(design.MotionAnimated(), s.Enter(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: design.MotionDuration(design.MotionPage.Tokens().Fade), Ease: design.MotionEaseOut}, Opacity: true})))
 			cpL, rgL, rgIc, onRg, rad := tr("chat.action.copy"), tr("chat.action.regenerate"), remixicon.RotateCw, v.withNotify(v.chatRegenLast), t.Radius.SM
 			f1, f2 := swpFn(msg.Content != "", func() { v.chatCopyBtn("msg-"+msg.ID, cpL, msg.Content) }), swpFn(isLast, func() {
@@ -596,19 +562,20 @@ func (v *viewState) chatCopyBtn(copyKey, label, text string) {
 func (v *viewState) chatComposer() {
 	if target := v.activeChatTarget(); target != nil {
 		t, clr, in, rel := swpTok()
-		c, ch, sess, ready, draftSig := ui.Current(), &v.chat, v.activeChatSession(), target.ready(), bindSignal(&v.chat.draft, false)
+		c, ch, sess, offline := ui.Current(), &v.chat, v.activeChatSession(), v.chatSessionOffline(v.activeChatSession())
+		ready, draftSig := target.ready() && !v.chatSessionTargetMissing(sess), bindSignal(&v.chat.draft, false)
 		swpBox(func() {
 			var composer ui.Element
 			hc := c.Preferences().HighContrast
 			bdrC := func() s.Color {
 				f := ready && composer.Valid() && composer.FocusWithin()
-				return pick(f, clr.Accent, clr.BorderStrong)
+				return pick(offline, clr.BorderSubtle, pick(f, clr.Accent, clr.BorderStrong))
 			}
 			bdrW := pick(hc, float32(2), float32(1.5))
-			composer = ui.Column().Key("chat-composer").Style(swpWFill, s.MaxWidth(780), s.AlignSelf(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedX, in.Surface), s.Radius(t.Radius.Modal), s.Background(clr.Elevated), s.BorderWidth(bdrW), s.BorderColor(bdrC))
-			design.ApplyShadow(composer, pick(hc, design.ShadowSpec{}, t.Elevation.MD))
+			composer = ui.Column().Key("chat-composer").Style(swpWFill, s.MaxWidth(780), s.AlignSelf(s.Center), s.Gap(rel.Tight), s.Padding(in.NestedX, in.Surface), s.Radius(t.Radius.Modal), s.Background(pick(offline, clr.Sunken, clr.Elevated)), s.BorderWidth(bdrW), s.BorderColor(bdrC))
+			design.ApplyShadow(composer, pick(hc || offline, design.ShadowSpec{}, t.Elevation.MD))
 			composer.Children(func() {
-				ph := tr("chat.composer.placeholder")
+				ph := pick(offline, tr("chat.composer.offline_placeholder"), tr("chat.composer.placeholder"))
 				onKey := func(k ui.TextKey) bool {
 					ok := k.Key == ui.KeyEnter && (k.Mods == 0 || k.Mods == ui.Cmd)
 					emitIf(ok && ready && swpTrim(k.Text()) != "" && !v.chatIsStreaming(), func() { v.chatSendPrompt(k.Text()); k.SetText(""); v.notify() })
@@ -623,7 +590,7 @@ func (v *viewState) chatComposer() {
 				}
 				design.TooltipGroup(ui.Row().Key("chat-composer-toolbar").Style(fillMin0, s.Wrap(true), s.Align(s.Center), s.Gap(rel.Tight)), func() {
 					if sess != nil {
-						thinkSw := design.Switch(bindSignal(&sess.Params.ThinkingMode, true, func(bool) { v.chatSaveParams() }), tr("chat.thinking.label")).Key("chat-thinking-switch")
+						thinkSw := design.Switch(bindSignal(&sess.Params.ThinkingMode, true, func(bool) { v.chatSaveParams() }), tr("chat.thinking.label")).Key("chat-thinking-switch").Disabled(offline)
 						design.Tooltip(thinkSw, tr("chat.params.thinking_desc"))
 						summary, pLbl, slIc, fg := trf("chat.composer.params_chip", "temp", swpFmt("%.2g", sess.Params.Temperature), "max", sess.Params.MaxTokens), tr("chat.action.params"), remixicon.SlidersHorizontal, s.Of(s.TextColor(clr.FgSecondary), s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary)))
 						p1, p2 := func() { design.Icon(slIc).Style(s.Width(12), s.Height(12), swpNoShr, fg).Role(ui.RoleNone) }, func() { ui.Text(summary).Style(s.FontSize(t.Type.ShellLabel), s.FontFeatures("tnum"), fg, swp1LMin0) }
@@ -676,7 +643,7 @@ func (v *viewState) renderChatHistoryContent(inline bool) {
 							shown++
 							var rowEl ui.Element
 							items.Item("chat-sess-"+sess.ID, func() {
-								active, tgtMdl, turns := sess.ID == c.activeSessionID, swpMap(chatFindTarget(targets, sess.TargetID), func(x *chatTarget) string { return x.ModelName }), trf("chat.history.turns", "count", len(sess.Messages))
+								active, tgtMdl, turns := sess.ID == c.activeSessionID, v.chatHistoryTargetLabel(targets, &sess), trf("chat.history.turns", "count", len(sess.Messages))
 								if !sess.UpdatedAt.IsZero() {
 									d := max(0, now.Sub(sess.UpdatedAt))
 									turns += " · " + pick(d >= time.Hour, trf("chat.time.hours_ago", "count", int(d/time.Hour)), pick(d >= time.Minute, trf("chat.time.minutes_ago", "count", int(d/time.Minute)), tr("chat.time.just_now")))
@@ -688,7 +655,7 @@ func (v *viewState) renderChatHistoryContent(inline bool) {
 										c.historyOpen = false
 									}
 									if cur := v.activeChatSession(); cur != nil {
-										swpSet(&c.selectedTargetID, chatFindTarget(v.chatTargets(), cur.TargetID) != nil, cur.TargetID)
+										c.selectedTargetID = swpIf(chatFindTarget(v.chatTargets(), cur.TargetID) != nil, func() string { return cur.TargetID })
 										v.chatSyncParamInputs()
 									}
 								})
@@ -783,6 +750,7 @@ func (v *viewState) chatMessagesStage() {
 		emitIf((act || (c.autoFollow && !c.followSettleUntil.IsZero())) && c.autoFollow && cur[1] > cur[0]+1, scrollBot)
 	})
 	stageHost.Children(func() {
+		v.chatOfflineBanner()
 		sc := ui.ScrollView().Key("chat-messages-scroll-"+c.activeSessionID).Style(s.Grow(1), s.MinHeight(0), swpWFill).TrackScroll(scSt).Scrollbars(false)
 		scRect := sc.Bounds()
 		scRect = pick(scRect.W <= 0 || scRect.H <= 0, sc.LayoutBounds(), scRect)

@@ -166,7 +166,7 @@ func (s *viewState) applyServicesStateEvent(svcs []core.EngineState, eid uint64)
 	setIf(&s.engineState, len(svcs) > 0, orDefault(svcs, nil))
 	callIf(len(svcs) == 0 && s.service != nil, func() { s.engineState = s.service.Engine() })
 	s.runtimeRead.guard.PatchLocalServices(svcs, s.engineState, eid)
-	callIf(s.service != nil, func() { s.memorySummary = s.service.CurrentServiceMemorySummary() })
+	s.refreshMemorySummary()
 }
 func (s *viewState) pruneStoppedManagedDiscovery(prev, next []svcES) {
 	if len(s.discovery.Services) == 0 || len(prev) == 0 {

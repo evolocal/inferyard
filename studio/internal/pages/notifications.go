@@ -290,7 +290,6 @@ func relativeNotificationTimeFor(locale string, at time.Time) string {
 		return at.Format("01-02 15:04")
 	}
 }
-
 func (s *viewState) onAnyPage(pages ...string) bool {
 	return slices.Contains(pages, canonicalPageID(s.selected))
 }
@@ -509,6 +508,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		if !ok {
 			return
 		}
+		s.refreshMemorySummary()
 		sk := cmp.Or(strings.TrimSpace(p.Engine.ServiceID), "default")
 		failK, orphK := "engine:failed:"+sk, "engine:orphaned:"+sk
 		switch p.Engine.State {

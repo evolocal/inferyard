@@ -83,10 +83,7 @@ func (s *viewState) overviewWorkbenchAssetsCard(isRemote bool, node core.NodeSna
 	t, nodeID, reg := design.TokensOf(), s.activeNodeID(), s.activeRegistry()
 	g, c := t.Space.Rel, t.Color
 	readyEngs, _ := s.checkedStandaloneEngines(reg.Engines)
-	modelCount := len(retainSlice(reg.Models, func(m core.ModelAsset) bool { return m.Available }))
-	if modelCount == 0 {
-		modelCount = len(reg.Models)
-	}
+	modelCount := displayModelCount(reg.Models)
 	engText := pick(len(reg.Engines) > 0, trf("engines.overview.ready_count", "ready", len(readyEngs), "total", len(reg.Engines)), tr("engines.overview.none_installed"))
 	mdlText := pick(modelCount > 0, trf("models.overview.installed_count", "count", modelCount), tr("models.overview.no_models_short"))
 	design.ApplyMaterial(ui.Column().Key("overview-assets-card-"+nodeID).Style(wFill, style.Gap(g.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
@@ -214,7 +211,8 @@ func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot)
 	remoteHW := nodeHardware(snapshot)
 	canExpand, hwHint := !isRemote || (len(remoteHW) > 0 && parseErr == nil), cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), title)
 	expanded := canExpand && s.overviewHwExpanded
-	subParts := appendNonEmpty(nil, pick(len(reg.Models) > 0, trf("overview.hw.models_count", "count", len(reg.Models)), ""), pick(len(reg.Engines) > 0, trf("overview.hw.engines_count", "count", len(reg.Engines)), ""))
+	modelCount := displayModelCount(reg.Models)
+	subParts := appendNonEmpty(nil, pick(modelCount > 0, trf("overview.hw.models_count", "count", modelCount), ""), pick(len(reg.Engines) > 0, trf("overview.hw.engines_count", "count", len(reg.Engines)), ""))
 	subText := pick(len(subParts) > 0, strings.Join(subParts, " · "), tr("overview.hw.empty_hint"))
 	deviceErr := pick[*core.ApiError](isRemote || s.suppressOutdatedCLIError(s.device.LastError), nil, s.device.LastError)
 	hasInlineDetails := pick(isRemote, len(remoteHW) > 0 && parseErr == nil, (snapshot != nil && parseErr == nil) || parseErr != nil || (snapshot == nil && s.device.LastError == nil && !s.device.Refreshing))
