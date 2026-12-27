@@ -968,9 +968,9 @@ func lookupGroupLabelRect(scRect ui.Rect, curScrollY float32, anchors []scrollGr
 }
 
 type horizontalOverlayOptions struct {
-	SurfaceColor                       style.Color
-	FadeWidth                          float32
-	StickyHorizontal, ReserveBottomPad bool
+	SurfaceColor                                      style.Color
+	FadeWidth                                         float32
+	StickyHorizontal, ReserveBottomPad, AlwaysVisible bool
 }
 
 func studioHorizontalOverlayScroll(key string, opts horizontalOverlayOptions, build func()) ui.Element {
@@ -995,7 +995,7 @@ func studioHorizontalOverlayScroll(key string, opts horizontalOverlayOptions, bu
 			}
 		})
 		design.RenderOverlayScrollbars(host, sc, design.OverlayScrollbarOptions{
-			Key: "h-" + key, Scroll: st, Horizontal: true, StickyHorizontal: opts.StickyHorizontal, SurfaceColor: surfaceColor,
+			Key: "h-" + key, Scroll: st, Horizontal: true, StickyHorizontal: opts.StickyHorizontal, HorizontalAlwaysVisible: opts.AlwaysVisible, SurfaceColor: surfaceColor,
 		})
 	})
 	return host

@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"net/url"
+	"strings"
 
 	sy "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -19,17 +20,52 @@ func catalogFitReasonText(f mdlCatFit) string {
 	return pick(k == 0, func() string { return mdlFitLbl(f.Level) }, func() string { return tr(pick(k == 4, "services.params.memory.over_budget", key)) })()
 }
 
-func catalogMemoryBarSpec(fit mdlCatFit, assess core.DualLayerMemoryAssessment) (hasMem bool, memText, tipText string, fill float32, kind design.StateKind, hwCaption string) {
+func catalogLiveLaunchStatusBadgeSpec(status core.LiveLaunchabilityStatus, installed bool) (string, design.StateKind) {
+	if installed {
+		return liveLaunchStatusBadgeSpec(status)
+	}
+	switch status {
+	case core.LiveLaunchRunnableNow:
+		return tr("models.catalog.live_status.download_runnable_now"), design.StateSuccess
+	case core.LiveLaunchRunnableAfterStop:
+		return tr("models.catalog.live_status.download_runnable_after_stop"), design.StateWarning
+	case core.LiveLaunchExceedsLiveFree:
+		return tr("models.catalog.live_status.download_exceeds_live_free"), design.StateWarning
+	case core.LiveLaunchExceedsHardwareBudget:
+		return tr("models.catalog.live_status.download_exceeds_hardware_budget"), design.StateDanger
+	default:
+		return liveLaunchStatusBadgeSpec(status)
+	}
+}
+
+func catalogBudgetExplanation(assess core.DualLayerMemoryAssessment) string {
+	if assess.Hardware.CapGB > 0 && assess.Budget.TotalGB > assess.Hardware.CapGB+0.5 {
+		return trf("models.catalog.budget_explain", "total", mdlFmt("%.1f", assess.Budget.TotalGB), "cap", mdlFmt("%.1f", assess.Hardware.CapGB))
+	}
+	return ""
+}
+
+func catalogJoinTip(parts ...string) string {
+	kept := retainSlice(parts, func(p string) bool { return strings.TrimSpace(p) != "" })
+	return strings.Join(kept, " · ")
+}
+
+func catalogMemoryBarSpec(fit mdlCatFit, assess core.DualLayerMemoryAssessment) (hasMem bool, memText, tipText string, fill float32, kind design.StateKind, hwCaption, hwTip string) {
 	memOverCap := fit.MemUsedBytes > 0 && fit.MemCapBytes > 0 && fit.MemUsedBytes > fit.MemCapBytes
 	useLive := assess.Live.Known && (fit.Level != catalog.FitIncompatible || memOverCap)
+	budgetNote := catalogBudgetExplanation(assess)
 	if useLive {
 		estGB := cmp.Or(assess.Live.EstimatedGB, float64(fit.MemUsedBytes)/float64(1<<30))
 		if assess.Live.Status == core.LiveLaunchExceedsHardwareBudget {
 			capGB := cmp.Or(assess.Hardware.CapGB, float64(fit.MemCapBytes)/float64(1<<30))
+			if assess.Hardware.Known && assess.Hardware.CapGB > 0 {
+				hwCaption = trf("models.catalog.hw_cap_caption", "cap", mdlFmt("%.1f", assess.Hardware.CapGB), "fit", hardwareFitLabel(assess.Hardware.Status))
+				hwTip = catalogJoinTip(hwCaption, budgetNote)
+			}
 			if estGB > 0 && capGB > 0 {
 				hasMem = true
 				memText = trf("models.catalog.mem_bar_hw_exceed", "used", mdlFmt("%.1f", estGB), "cap", mdlFmt("%.1f", capGB))
-				tipText = memText
+				tipText = catalogJoinTip(memText, budgetNote)
 				fill = 1
 				kind = mdlSD
 			}
@@ -49,23 +85,24 @@ func catalogMemoryBarSpec(fit mdlCatFit, assess core.DualLayerMemoryAssessment) 
 		}
 		if assess.Hardware.Known && assess.Hardware.CapGB > 0 {
 			hwCaption = trf("models.catalog.hw_cap_caption", "cap", mdlFmt("%.1f", assess.Hardware.CapGB), "fit", hardwareFitLabel(assess.Hardware.Status))
+			hwTip = catalogJoinTip(hwCaption, budgetNote)
 		}
-		tipText = pick(hwCaption != "" && memText != "", memText+" · "+hwCaption, cmp.Or(memText, hwCaption))
+		tipText = catalogJoinTip(memText, hwCaption, budgetNote)
 		return
 	}
 	kind = pick(fit.Level == catalog.FitIncompatible, mdlSD, mdlFitKind[fit.Level])
 	if fit.MemUsedBytes > 0 && fit.MemCapBytes > 0 {
 		hasMem = true
 		memText = trf("models.catalog.mem_bar", "used", mdlFmt("%.1f", float64(fit.MemUsedBytes)/float64(1<<30)), "cap", mdlFmt("%.1f", float64(fit.MemCapBytes)/float64(1<<30)))
-		tipText = memText
 		fill = min(max(float32(fit.MemRatio), 0.04), 1)
 	}
+	tipText = catalogJoinTip(memText, budgetNote)
 	return
 }
 
 func renderCatalogMemoryBar(fit mdlCatFit, assess core.DualLayerMemoryAssessment) {
 	slotH := max(float32(16), shellLabelLineHeight())
-	hasMem, mem, tip, fill, kind, _ := catalogMemoryBarSpec(fit, assess)
+	hasMem, mem, tip, fill, kind, _, _ := catalogMemoryBarSpec(fit, assess)
 	if !hasMem {
 		ui.Box().Style(mdlFill, sy.MinHeight(slotH))
 		return
@@ -80,7 +117,7 @@ func renderCatalogMemoryBar(fit mdlCatFit, assess core.DualLayerMemoryAssessment
 	mdlTip(mdlMinRow(slotH, t.Space.Rel.Tight, mdlDo(trk, func() { mdlDetailNum(mem) })), tip)
 }
 
-func renderCatalogCardFitBar(fit mdlCatFit, assess core.DualLayerMemoryAssessment, extra func()) {
+func renderCatalogCardFitBar(fit mdlCatFit, assess core.DualLayerMemoryAssessment, installed bool, extra func()) {
 	t := design.TokensOf()
 	g, c, ty := t.Space.Rel, t.Color, t.Type
 	fitLbl, fitKind := mdlFitLbl(fit.Level), mdlFitKind[fit.Level]
@@ -92,10 +129,10 @@ func renderCatalogCardFitBar(fit mdlCatFit, assess core.DualLayerMemoryAssessmen
 		}
 	}
 	if assess.Live.Known && (fit.Level != catalog.FitIncompatible || memOverCap) {
-		fitLbl, fitKind = liveLaunchStatusBadgeSpec(assess.Live.Status)
+		fitLbl, fitKind = catalogLiveLaunchStatusBadgeSpec(assess.Live.Status, installed)
 	}
 	fitFg := design.StateScale(fitKind).Fg
-	hasMem, mem, tip, fill, barKind, hwCap := catalogMemoryBarSpec(fit, assess)
+	hasMem, mem, tip, fill, barKind, hwCap, hwTip := catalogMemoryBarSpec(fit, assess)
 	if !hasMem {
 		barKind = fitKind
 	}
@@ -117,7 +154,11 @@ func renderCatalogCardFitBar(fit mdlCatFit, assess core.DualLayerMemoryAssessmen
 		}
 		if hwCap != "" {
 			hwEl := mdlTxt(hwCap, ty.ShellLabel, 400, c.FgTertiary, mdlTnum, mdlMin0, sy.Shrink(1), mdlOneLn).TruncateMiddle()
-			mdlIfTip(hwEl, hwCap, ty.ShellLabel)
+			if hwTip != hwCap {
+				mdlTip(hwEl, hwTip)
+			} else {
+				mdlIfTip(hwEl, hwCap, ty.ShellLabel)
+			}
 		} else {
 			ui.Box().Style(mdlFill, sy.MinHeight(hwSlotH))
 		}

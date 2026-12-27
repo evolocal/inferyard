@@ -413,6 +413,7 @@ func (v *viewState) launchRemoteStandaloneRequestOnPage(origin, nid string, req 
 		sa.drawerOpen, v.serviceParams.open = false, false
 		sa.setPreparingForNode(nid, req.Model, fn != nil, v.activeNodeID())
 		v.onActiveNode(nid, func() {
+			v.clearServiceLaunchFailure(origin)
 			sa.lastModel = req.Model
 			setMap(&sa.lastParams, req.Model, standaloneAttempt{engine: req.Engine, context: req.ContextSize})
 			sa.setLastErrorForTarget(req.Model, nid, req.Engine, nil)
@@ -424,7 +425,7 @@ func (v *viewState) launchRemoteStandaloneRequestOnPage(origin, nid string, req 
 					sa.setPreparingForNode(nid, req.Model, false, v.activeNodeID())
 					v.onActiveNode(nid, func() {
 						callIf(err != nil, func() { v.recordStandaloneStartError(origin, nid, req, err) })
-						callIf(err == nil, dlDo(func() { v.clearStandaloneStartError(nid, req); v.markServiceExpanded(serviceKey(st)) }, func() { v.enqueueStatusToast(dlTR("models.serve.toast.started")) }))
+						callIf(err == nil, dlDo(func() { v.clearStandaloneStartError(nid, req); v.clearServiceLaunchFailure(origin); v.markServiceExpanded(serviceKey(st)) }, func() { v.enqueueStatusToast(dlTR("models.serve.toast.started")) }))
 					})
 				})
 			}()

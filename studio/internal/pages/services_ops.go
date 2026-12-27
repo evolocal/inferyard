@@ -263,11 +263,12 @@ func (s *viewState) openServiceLog(svc core.EngineState) {
 		callIf(lp != "", func() { s.openEngineCardLog(lp) })
 	})
 }
-func (s *viewState) markStandalonePreparing(req core.StandaloneStartRequest) {
+func (s *viewState) markStandalonePreparing(nodeID string, req core.StandaloneStartRequest) {
 	s.standalone.drawerOpen, s.serviceParams.open, s.standalone.lastModel = false, false, req.Model
 	s.standalone.setPreparing(req.Model, true)
 	setMap(&s.standalone.lastParams, req.Model, standaloneAttempt{engine: req.Engine, context: req.ContextSize})
 	s.standalone.setLastError(req.Model, nil)
+	callIf(cmp.Or(nodeID, core.LocalNodeID) == s.activeNodeID(), func() { s.clearServiceLaunchFailure(s.selected) })
 }
 func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, restartID string) {
 	orig, nodeID, stopID := s.selected, pick(s.remoteView(), s.activeNodeID(), ""), trim(restartID)
@@ -281,7 +282,7 @@ func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, rest
 		s.launchStandaloneOnPage(orig, nodeID, req)
 		return
 	}
-	s.markStandalonePreparing(req)
+	s.markStandalonePreparing(nodeID, req)
 	if nodeID != "" {
 		s.stopRemoteServiceOnPageThen(orig, nodeID, stopID, func() { s.launchStandaloneOnPage(orig, nodeID, req) })
 		return
@@ -308,7 +309,7 @@ func (s *viewState) launchStandaloneOnPage(orig, nodeID string, req core.Standal
 		s.launchRemoteStandaloneRequestOnPage(orig, nodeID, req)
 		return
 	}
-	s.markStandalonePreparing(req)
+	s.markStandalonePreparing(core.LocalNodeID, req)
 	if s.service == nil {
 		s.standalone.setPreparing(req.Model, false)
 		return
@@ -324,10 +325,7 @@ func (s *viewState) launchStandaloneOnPage(orig, nodeID string, req core.Standal
 				if s.activeNodeID() == core.LocalNodeID && err != nil {
 					s.recordStandaloneStartError(orig, core.LocalNodeID, req, err)
 				} else if s.activeNodeID() == core.LocalNodeID {
-					s.standalone.setLastError(req.Model, nil)
-					s.standalone.bannerRepairTarget = standaloneRepairTarget{}
-					s.markServiceExpanded(serviceKey(st))
-					s.enqueueStatusToast(l10n.TR("models.serve.toast.started"))
+					s.finishStandaloneLaunchSuccess(orig, req, st)
 				}
 			})
 		})
@@ -478,15 +476,17 @@ func (s *viewState) serviceUsageDrawer() {
 				segF := func() { segmentedControl(segL, &st.tab, tabs) }
 				pan := func() {
 					s.studioCodeBlock(studioCodeBlockOptions{
-						Key:        tabK,
-						Title:      codeTitle,
-						Lang:       codeLang,
-						Code:       snip,
-						CopyLabel:  cpL,
-						OnCopy:     s.copyUsageText,
-						MinHeight:  220,
-						MaxHeight:  340,
-						ResetToken: st.openSeq,
+						Key:             tabK,
+						Title:           codeTitle,
+						Lang:            codeLang,
+						Code:            snip,
+						CopyLabel:       cpL,
+						OnCopy:          s.copyUsageText,
+						MinHeight:       220,
+						MaxHeight:       340,
+						ResetToken:      st.openSeq,
+						Wrap:            true,
+						AllowWrapToggle: true,
 					}).Style(sizeHeightTransition())
 				}
 				svcV(g.Tight, func() { svcW(g.Tight, segF) }, func() { design.TabPanel("usage-snippet", tabI, 0, pan) })

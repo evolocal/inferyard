@@ -276,9 +276,7 @@ type interferenceProcessReport struct {
 	Truncated    bool
 }
 
-func (item interferenceProcessItem) isHighImpact() bool {
-	return slices.Contains(item.Reasons, "ai_runtime") || slices.Contains(item.Reasons, "gpu_memory")
-}
+func (item interferenceProcessItem) isHighImpact() bool { return slices.Contains(item.Reasons, "ai_runtime") || slices.Contains(item.Reasons, "gpu_memory") }
 func deviceFloat64Value(v any) float64 {
 	switch x := v.(type) {
 	case json.Number:
@@ -349,9 +347,7 @@ func extractProcessInterference(snapshot deviceObject, excludePIDs ...int) inter
 	total = max(total, len(items))
 	return interferenceProcessReport{strings.TrimSpace(pi.valueWithMissing("status", "")), items, total, pi.flag("truncated") || total > len(items)}
 }
-func formatInterferenceBytesCompact(bytes int64) string {
-	return pick(bytes >= 1<<30, fmt.Sprintf("%.2f GiB", float64(bytes)/float64(1<<30)), fmt.Sprintf("%.0f MiB", float64(bytes)/float64(1<<20)))
-}
+func formatInterferenceBytesCompact(bytes int64) string { return pick(bytes >= 1<<30, fmt.Sprintf("%.2f GiB", float64(bytes)/float64(1<<30)), fmt.Sprintf("%.0f MiB", float64(bytes)/float64(1<<20))) }
 func formatInterferenceChipMetric(item interferenceProcessItem) (compact, fullDetail, tooltip string) {
 	hasAI, hasGPU, hasMem, hasCPU := slices.Contains(item.Reasons, "ai_runtime"), slices.Contains(item.Reasons, "gpu_memory"), slices.Contains(item.Reasons, "high_memory"), slices.Contains(item.Reasons, "high_cpu")
 	var shortP, fullP []string
@@ -362,7 +358,7 @@ func formatInterferenceChipMetric(item interferenceProcessItem) (compact, fullDe
 	} else if hasGPU {
 		addBoth(tr("device.interference.reason.gpu_memory"))
 	}
-	if item.RSSBytes > 0 && (hasMem || (!hasAI && !hasGPU && !hasCPU) || (hasAI && item.GPUMemoryBytes == 0 && item.RSSBytes >= 512<<20)) {
+	if item.RSSBytes > 0 && (item.GPUMemoryBytes == 0 || hasMem || (!hasAI && !hasGPU && !hasCPU)) {
 		sz := formatInterferenceBytesCompact(item.RSSBytes)
 		shortP, fullP = append(shortP, sz), append(fullP, trf("device.interference.metric.memory", "size", sz))
 	} else if hasMem {
@@ -384,25 +380,27 @@ func (s *viewState) reusableStandalonePIDForBenchmark() int {
 }
 func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, warnScale design.StateColorScale, allowClose bool) {
 	t, theme := design.TokensOf(), currentTheme()
-	metric, fullDetail, tip := formatInterferenceChipMetric(item)
-	high, canClose := item.isHighImpact(), allowClose && item.Closable && len(item.Targets) > 0
+	ident := s.resolveInterferenceIdentity(item)
+	metric, fullDetail, _ := formatInterferenceChipMetric(item)
+	high, canClose, tip := item.isHighImpact(), allowClose && item.Closable && len(item.Targets) > 0, s.interferenceChipTooltip(item, ident, fullDetail)
 	chip := rowOf(t.Space.Rel.Atomic, func() {
-		txtOf(item.Name, theme.Rem(.88), t.Color.FgPrimary, style.FontWeight(500), singleMin0)
+		s.renderInterferenceIdentityChip(ident, theme, t)
 		emitIf(metric != "", func() {
 			txtOf("·", theme.Rem(.84), t.Color.FgTertiary, singleEnd)
 			txtOf(metric, theme.Rem(.86), pick(high, warnScale.Fg, t.Color.FgSecondary), tnumSingle, noShrink)
 		})
 		emitIf(canClose, func() {
-			closeLabel, dangerScale := trf("device.interference.close.action", "name", item.Name), design.StateScale(design.StateDanger)
-			btn := ui.ButtonBase().Group().Role(ui.RoleButton).Style(style.Width(t.Control.XS), style.Height(t.Control.XS), noShrink, style.Radius(t.Radius.Full), centerXY, style.Cursor(style.CursorPointer),
-				styleIf(!s.busy, style.Hover(style.Background(dangerScale.SubtleBg)))).Label(closeLabel).Disabled(s.busy)
+			closeLabel, dangerScale := trf("device.interference.close.stop_action", "name", ident.closeName()), design.StateScale(design.StateDanger)
+			btn := ui.ButtonBase().Group().Role(ui.RoleButton).Style(style.Height(t.Control.XS), noShrink, style.Radius(t.Radius.Full), centerXY, style.Gap(t.Space.Rel.Atomic), style.Cursor(style.CursorPointer), style.Padding(0, t.Space.Inset.ControlCompact),
+				style.Background(dangerScale.SubtleBg), border1(dangerScale.Border), styleIf(!s.busy, style.Hover(style.Background(dangerScale.Border)))).Label(closeLabel).Disabled(s.busy)
 			btn.Children(func() {
-				design.Icon(remixicon.X).Style(style.Width(12), style.Height(12), style.TextColor(t.Color.FgTertiary), styleIf(!s.busy, style.GroupHover(style.TextColor(dangerScale.Fg)))).Role(ui.RoleNone)
+				design.Icon(remixicon.X).Style(style.Width(11), style.Height(11), style.TextColor(dangerScale.Fg)).Role(ui.RoleNone)
+				txtOf(tr("device.interference.close.stop_label"), theme.Rem(.78), dangerScale.Fg, style.FontWeight(600), tnumSingle)
 			})
 			design.Tooltip(btn, closeLabel)
 			btn.OnClick(s.withNotify(func() {
 				emitIf(item.Closable && len(item.Targets) > 0 && !s.busy && !s.remoteView(), func() {
-					s.libraryHwExpanded, s.pendingProcessClose = false, pendingProcessCloseState{true, item.Name, strings.TrimSpace(fullDetail), slices.Clone(item.Targets)}
+					s.libraryHwExpanded, s.pendingProcessClose = false, s.newPendingProcessClose(item, ident, fullDetail)
 				})
 			}))
 		})
@@ -420,28 +418,26 @@ func (s *viewState) renderProcessInterferenceNotice(key string, show bool, snaps
 	maxShown = cmp.Or(maxShown, benchmarkInterferenceMaxShown)
 	warnScale, elevated := design.StateScale(design.StateWarning), slices.ContainsFunc(report.Processes, func(it interferenceProcessItem) bool { return it.isHighImpact() })
 	collapseReveal(key, show && len(report.Processes) > 0, t.Space.Rel.Atomic, func() {
-		row := hcBorderOr(ui.Row().Key(key+"-card").Style(fillMin0, style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control)),
+		row := hcBorderOr(ui.Column().Key(key+"-card").Style(fillMin0, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control)),
 			t.Radius.Control, pick(elevated, warnScale.Solid, t.Color.BorderStrong), pick(elevated, warnScale.SubtleBg, t.Color.Sunken), pick(elevated, warnScale.Border, t.Color.BorderSubtle))
 		row.Children(func() {
-			vGrow(t.Space.Rel.Tight, func() {
+			fillRow(t.Space.Rel.Tight, func() {
 				hWrapCenter(t.Space.Rel.Atomic, func() {
 					svgGlyph(defaultStateIcon(design.StateWarning), 14, semanticAccentColor(warnScale))
 					capTxt(tr("device.interference.title"), t.Color.FgPrimary, style.FontWeight(600)).Role(ui.RoleStatus)
 					emitIf(maxShown > sidebarInterferenceMaxShown, func() { txtOf("· "+tr("device.interference.hint"), currentTheme().Rem(.86), t.Color.FgSecondary) })
-				}).Style(fillMin0)
-				allowClose, limit := !s.remoteView() && (s.service != nil || s.closeInterferenceProcessFn != nil), min(len(report.Processes), maxShown)
-				hWrapCenter(t.Space.Rel.Atomic, func() {
-					for _, item := range report.Processes[:limit] {
-						s.renderInterferenceProcessChip(item, warnScale, allowClose)
-					}
-					if remaining := max(report.TotalMatched, len(report.Processes)) - limit; remaining > 0 {
-						txtOf(trf("device.interference.more_count", "count", strconv.Itoa(remaining)), currentTheme().Rem(.86), t.Color.FgTertiary, style.FontFeatures("tnum"), style.Padding(t.Space.Inset.MicroY, t.Space.Rel.Atomic))
-					}
-				}).Style(fillMin0)
+				}).Style(growMin0)
+				s.renderInterferenceNoticeActions(showRecheck)
 			})
-			emitIf(showRecheck && !s.remoteView() && s.service != nil, func() {
-				refreshIconButton(tr("device.interference.recheck"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(s.withNotify(s.refreshDevice))
-			})
+			allowClose, limit := !s.remoteView() && (s.service != nil || s.closeInterferenceProcessFn != nil), min(len(report.Processes), maxShown)
+			hWrapCenter(t.Space.Rel.Atomic, func() {
+				for _, item := range report.Processes[:limit] {
+					s.renderInterferenceProcessChip(item, warnScale, allowClose)
+				}
+				if remaining := max(report.TotalMatched, len(report.Processes)) - limit; remaining > 0 {
+					txtOf(trf("device.interference.more_count", "count", strconv.Itoa(remaining)), currentTheme().Rem(.86), t.Color.FgTertiary, style.FontFeatures("tnum"), style.Padding(t.Space.Inset.MicroY, t.Space.Rel.Atomic))
+				}
+			}).Style(fillMin0)
 		})
 	})
 }
@@ -463,14 +459,14 @@ type pendingProcessCloseState struct {
 	open         bool
 	name, detail string
 	targets      []platforms.ProcessCloseTarget
+	identity     interferenceIdentity
 }
 
 func (s *viewState) processCloseDialog() {
 	d := s.pendingProcessClose
-	msg := pick(d.detail != "", trf("device.interference.close.dialog_message", "name", d.name, "detail", d.detail), trf("device.interference.close.dialog_message_plain", "name", d.name))
 	alertDialogScaffold(&s.pendingProcessClose.open, alertDialogSpec{
-		Key: "process-interference-close-dialog", Title: trf("device.interference.close.dialog_title", "name", d.name), WidthSpaces: 120,
-		Body: func() { prettyText(msg).Style(style.TextColor(design.TokensOf().Color.FgSecondary)) },
+		Key: "process-interference-close-dialog", Title: trf("device.interference.close.dialog_title", "name", d.identity.title()), WidthSpaces: 120,
+		Body: func() { s.renderProcessCloseDialogBody(d) },
 		Actions: func() {
 			button(tr("common.cancel")).OnClick(s.withNotify(func() { s.pendingProcessClose = pendingProcessCloseState{} }))
 			dangerButton(tr("device.interference.close.confirm")).Disabled(s.busy).OnClick(s.withNotify(s.confirmCloseInterferenceProcess))

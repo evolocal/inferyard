@@ -182,9 +182,9 @@ func buildRichModelOption(m core.ModelAsset, engineName string, assess core.Dual
 	}
 }
 
-func renderDualLayerMemoryBadges(assess core.DualLayerMemoryAssessment) {
+func renderDualLayerMemoryBadges(assess core.DualLayerMemoryAssessment, installed ...bool) {
 	t := design.TokensOf()
-	liveLabel, liveKind := liveLaunchStatusBadgeSpec(assess.Live.Status)
+	liveLabel, liveKind := catalogLiveLaunchStatusBadgeSpec(assess.Live.Status, len(installed) == 0 || installed[0])
 	detail := liveLaunchDetailText(assess)
 	ui.Column().Style(fillMin0, s.Gap(t.Space.Rel.Atomic)).Children(func() {
 		hWrapCenter(t.Space.Rel.Tight, func() {
@@ -192,12 +192,19 @@ func renderDualLayerMemoryBadges(assess core.DualLayerMemoryAssessment) {
 			if assess.Hardware.Known {
 				hwFit := hardwareFitLabel(assess.Hardware.Status)
 				var hwText string
-				if assess.Hardware.TotalGB > 0 {
+				if assess.Hardware.TotalGB > 0 && assess.Hardware.CapGB > 0 && assess.Hardware.TotalGB > assess.Hardware.CapGB+0.5 {
+					hwText = trf("common.memory_status.hw_spec_budget_badge", "total", formatMemoryGiB(assess.Hardware.TotalGB), "pool", memoryPoolLabel(assess.Hardware.Pool), "cap", formatMemoryGiB(assess.Hardware.CapGB), "fit", hwFit)
+				} else if assess.Hardware.TotalGB > 0 {
 					hwText = trf("common.memory_status.hw_spec_badge", "total", formatMemoryGiB(assess.Hardware.TotalGB), "pool", memoryPoolLabel(assess.Hardware.Pool), "fit", hwFit)
 				} else if assess.Hardware.CapGB > 0 {
 					hwText = trf("common.memory_status.hw_budget_badge", "est", formatMemoryGiB(assess.Hardware.EstimatedGB), "cap", formatMemoryGiB(assess.Hardware.CapGB), "fit", hwFit)
 				}
-				emitIf(hwText != "", func() { smBadge(hwText, design.StateNeutral, badgeOutline) })
+				emitIf(hwText != "", func() {
+					badge := smBadge(hwText, design.StateNeutral, badgeOutline)
+					if note := catalogBudgetExplanation(assess); note != "" {
+						design.Tooltip(badge, note)
+					}
+				})
 			}
 		}).Style(fillMin0)
 		emitIf(detail != "", func() {

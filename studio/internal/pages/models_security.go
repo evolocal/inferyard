@@ -283,6 +283,7 @@ func (s *viewState) handleStandaloneSecurityError(req core.StandaloneStartReques
 }
 
 func (s *viewState) recordStandaloneStartError(orig, nodeID string, req core.StandaloneStartRequest, err *core.ApiError) {
+	err = s.annotateStandaloneStartError(req, err)
 	s.standalone.setLastErrorForTarget(req.Model, nodeID, req.Engine, err)
 	if s.handleStandaloneSecurityError(req, nodeID, err) {
 		s.standalone.bannerRepairTarget = standaloneRepairTarget{}

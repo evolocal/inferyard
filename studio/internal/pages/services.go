@@ -595,7 +595,7 @@ func (s *viewState) renderRecentServicesBlock() {
 						ago, fullTS := s.formatRecentStartedAgo(p.LastStartedAt, compact)
 						row := ui.Row().Key(rowKey).Style(svcWFill, sy.Align(sy.Center), sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX), sy.Radius(rowR), sy.MinHeight(56), pick(sel, sy.Background(c.SurfaceHover), sy.Hover(sy.Background(c.SurfaceHover))))
 						row.Children(func() {
-							body := ui.Row().Key("body-"+rowKey).Style(svcGrow0, sy.Overflow(sy.ClipX), sy.Align(sy.Center), sy.Gap(g.Group)).Role(ui.RoleButton).Focusable().Label(tr("common.params") + " · " + bodyLbl).OnClick(s.act(func() { s.openServiceParamsDrawerForPreset(p) }))
+							body := ui.Row().Key("body-"+rowKey).Style(svcGrow0, sy.Overflow(sy.ClipX), sy.Align(sy.Center), sy.Gap(g.Group)).Role(ui.RoleButton).Focusable().Label(tr("common.params") + " · " + bodyLbl).OnClick(s.act(func() { s.openRecentServiceParamsDrawer(p) }))
 							av, tw, mh, tFg := e.modelAvailable, pick(e.modelAvailable, 700, 400), s.modelIconHint(p.Model), pick(e.modelAvailable, c.FgPrimary, c.FgTertiary)
 							natW := uiC.ShapeText(title, sy.Of(sy.FontSize(ty.Body), sy.FontWeight(sy.Weight(tw))), 0).Width
 							var titleEl, presetEl, tailEl ui.Element
@@ -608,7 +608,7 @@ func (s *viewState) renderRecentServicesBlock() {
 									svcBox("", func() { modelIconBox(mh, t.Control.MD, t.Radius.SM) }, svcNoShr, sy.Opacity(0.55))
 								}
 							}
-							topB := svcDo(func() { titleEl = truncTextMiddleNoFocus(title, ty.Body, tw, tFg, false).Style(tMin, svcMax100) }, svcFn(av, func() { hCenter(g.Atomic, func() { s.enginePill(p.Engine); s.renderPresetAgentBadge(p, av) }) }), svcFn(pName != "", func() { presetEl = smBadge(pName, svcSN, badgeOutline) }), func() { svcBadge(p.LANAccess && av, tr("common.lan"), svcSW, badgeSoft) }, func() { svcBadge(!av, tr("services.recent.badge.model_missing"), svcSN, badgeOutline) })
+							topB := svcDo(func() { titleEl = truncTextMiddleNoFocus(title, ty.Body, tw, tFg, false).Style(tMin, svcMax100) }, svcFn(av, func() { hCenter(g.Atomic, func() { s.enginePill(p.Engine); s.renderPresetAgentBadge(p, av) }) }), svcFn(pName != "", func() { presetEl = smBadge(pName, svcSN, badgeOutline) }), func() { svcBadge(p.LANAccess && av, tr("common.lan"), svcSW, badgeSoft) }, func() { svcBadge(!av, tr("services.recent.badge.model_missing"), svcSN, badgeOutline) }, func() { svcBadge(av && s.recentPresetEngineUnavailable(p), tr("services.recent.badge.engine_missing"), svcSW, badgeOutline) })
 							metaR := func() {
 								metaCount := 0
 								emitMeta := func(l string, danger bool) {
@@ -644,10 +644,10 @@ func (s *viewState) renderRecentServicesBlock() {
 								cardDangerIconButton(remixicon.X, rem).Label(rem + " · " + bodyLbl).OnClick(delA)
 								pLbl, fg := tr("common.params"), pick(sel, c.Accent, c.FgPrimary)
 								pSt := cardSquareButtonStyle{iconSize: 14, bg: pick(sel, c.AccentSubtleBg, c.Surface), hoverBg: c.SurfaceHover, pressedBg: c.SurfacePressed, border: pick(sel, c.Accent.Alpha(.38), c.BorderStrong), hoverBorder: c.BorderStrong, pressedBorder: c.BorderStrong, fg: fg, hoverFg: fg}
-								pick(e.memBlocked || sel, func() ui.Element { return cardSquareIconButton(remixicon.SlidersHorizontal, pLbl, pSt) }, func() ui.Element { return cardGhostIconButton(remixicon.SlidersHorizontal, pLbl) })().Label(pLbl + " · " + p.Model).OnClick(s.act(func() { s.openServiceParamsDrawerForPreset(p) }))
+								pick(e.memBlocked || sel, func() ui.Element { return cardSquareIconButton(remixicon.SlidersHorizontal, pLbl, pSt) }, func() ui.Element { return cardGhostIconButton(remixicon.SlidersHorizontal, pLbl) })().Label(pLbl + " · " + p.Model).OnClick(s.act(func() { s.openRecentServiceParamsDrawer(p) }))
 								lLbl, dis, ic, disB := tr(pick(e.siblingRunning, "services.recent.action.switch_restart", "common.start")), pick(prep, tr("services.recent.disabled.preparing"), pick(e.memBlocked, trf("services.recent.disabled.memory_insufficient", "est", svcFmt("%.1f", e.budget.EstimatedGB), "remaining", svcFmt("%.1f", e.budget.RemainingGB)), pick(s.remoteView() && !s.activeNodeOnline(), tr("services.recent.disabled.node_offline"), pick(!canB, tr("services.recent.disabled.unavailable"), "")))), pick(e.siblingRunning, remixicon.RotateCw, remixicon.Play), !(canB && !prep && av && !e.memBlocked)
 								tip, aria := pick(dis == "", lLbl, ""), lLbl+" · "+p.Model
-								iconButtonWithTooltip(dis, func() ui.Element { return outlineIconButton(ic, tip).Label(aria).Disabled(disB) }).OnClick(s.act(func() { s.startFromPresetWithRestart(p, pick(e.siblingRunning, e.runningSvc.ServiceID, "")) }))
+								iconButtonWithTooltip(dis, func() ui.Element { return outlineIconButton(ic, tip).Label(aria).Disabled(disB) }).OnClick(s.act(func() { s.startFromRecentPreset(p, pick(e.siblingRunning, e.runningSvc.ServiceID, "")) }))
 							}, svcNoShr)
 						})
 					})

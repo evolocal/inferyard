@@ -110,7 +110,8 @@ func TestC4RunDetailTimingSkipAndRuleBreakdownHeadless(t *testing.T) {
 			tr("detail.action.skip_case"),
 			trf("detail.timing.avg_case", "duration", "10.0s"),
 			tr("detail.rules.title"),
-			"Numeric answer with unit",
+			tr("detail.rules.kind.numeric_with_unit"),
+			trf("detail.rules.failure_summary", "count", 1, "names", tr("detail.rules.kind.numeric_with_unit")),
 			"135箱",
 			"130",
 		)
@@ -154,12 +155,16 @@ func TestC4RunDetailTimingSkipAndRuleBreakdownHeadless(t *testing.T) {
 		requireTexts(t, tt,
 			tr("detail.rules.title"),
 			trf("detail.rules.summary", "passed", 1, "total", 2),
-			"Format check",
-			"Numeric with unit",
+			trf("detail.rules.failure_summary", "count", 1, "names", tr("detail.rules.kind.numeric_with_unit")),
+			tr("detail.rules.kind.numeric_with_unit"),
+			trf("detail.rules.passed_fold", "count", 1),
 			"135箱",
 			"130",
 			"Value mismatch",
 		)
+		requireNoTexts(t, tt, "Format check")
+		overlayClickSettle(t, tt, trf("detail.rules.passed_fold", "count", 1))
+		requireTexts(t, tt, "Format check")
 
 		t3ClickCheck(t, tt, "case-rule-fail-01", func() bool { return s.openedReport.detailCaseOpen })
 		respHdr := requireFind(t, tt, tr("detail.case_drawer.response_title"))

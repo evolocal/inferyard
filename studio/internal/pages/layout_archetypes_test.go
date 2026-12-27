@@ -20,13 +20,16 @@ func TestAdaptiveGridColumnsMath(t *testing.T) {
 		maxCols  int
 		want     int
 	}{
-		{"window_1140_content_842_two_cols", 842, modelCardMinWidth, 12, 3, 2},
+		{"window_1140_content_842_one_col", 842, modelCardMinWidth, 12, 3, 1},
 		{"window_1230_content_932_two_cols", 932, modelCardMinWidth, 12, 3, 2},
+		{"window_1260_content_1260_two_cols", 1260, modelCardMinWidth, 12, 3, 2},
+		{"window_880_content_880_one_col", 880, modelCardMinWidth, 12, 3, 1},
+		{"window_1380_content_1380_three_cols", 1380, modelCardMinWidth, 12, 3, 3},
 		{"window_1740_content_1442_three_cols", 1442, modelCardMinWidth, 12, 3, 3},
-		{"exact_two_col_boundary", 812, modelCardMinWidth, 12, 3, 2},
-		{"just_below_two_col_boundary", 811, modelCardMinWidth, 12, 3, 1},
-		{"exact_three_col_boundary", 1224, modelCardMinWidth, 12, 3, 3},
-		{"just_below_three_col_boundary", 1223, modelCardMinWidth, 12, 3, 2},
+		{"exact_two_col_boundary", 892, modelCardMinWidth, 12, 3, 2},
+		{"just_below_two_col_boundary", 891, modelCardMinWidth, 12, 3, 1},
+		{"exact_three_col_boundary", 1344, modelCardMinWidth, 12, 3, 3},
+		{"just_below_three_col_boundary", 1343, modelCardMinWidth, 12, 3, 2},
 		{"narrow_single_col", 600, modelCardMinWidth, 12, 3, 1},
 		{"engine_cards_wide_two_cols", 1442, 520, 12, 2, 2},
 		{"engine_cards_narrow_one_col", 842, 520, 12, 2, 1},
@@ -251,7 +254,7 @@ func TestLayoutArchetypesHeadless(t *testing.T) {
 		}
 
 		tt1140 := renderThemed(func() {
-			withContainerWidthHint(842, func() {
+			withContainerWidthHint(932, func() {
 				layoutAdaptiveGrid(modelCardMinWidth, 3, 12, func(cols int) {
 					cols1140 = cols
 					for i := range 3 {
@@ -259,10 +262,10 @@ func TestLayoutArchetypesHeadless(t *testing.T) {
 					}
 				})
 			})
-		}, 842, 300)
+		}, 932, 300)
 		defer tt1140.Close()
 		if cols1140 != 2 {
-			t.Fatalf("842px adaptiveGrid cols = %d, want 2", cols1140)
+			t.Fatalf("932px adaptiveGrid cols = %d, want 2", cols1140)
 		}
 		rA2, rB2, rC2 := requireFind(t, tt1140, "A-card-sm"), requireFind(t, tt1140, "B-card-sm"), requireFind(t, tt1140, "C-card-sm")
 		if math.Abs(float64(rA2.Y-rB2.Y)) > 2 || rC2.Y < rA2.Y+rA2.H {

@@ -16,7 +16,7 @@ const (
 	layoutBreakFocusedDual    = float32(960)
 	layoutMaxDataCanvas       = float32(1440)
 	layoutMaxAdaptiveGrid     = float32(1480)
-	modelCardMinWidth         = float32(400)
+	modelCardMinWidth         = float32(440)
 	layoutInspectorDefaultW   = float32(380)
 	layoutInspectorMinW       = float32(320)
 	layoutInspectorMaxW       = float32(440)
@@ -181,6 +181,10 @@ func layoutDataCanvas(fn func()) ui.Element {
 }
 
 func layoutAdaptiveGrid(minCardW float32, maxCols int, gap float32, fn func(cols int)) ui.Element {
+	return layoutAdaptiveGridKeyed("", minCardW, maxCols, gap, fn)
+}
+
+func layoutAdaptiveGridKeyed(key string, minCardW float32, maxCols int, gap float32, fn func(cols int)) ui.Element {
 	t := design.TokensOf()
 	if minCardW <= 0 {
 		minCardW = modelCardMinWidth
@@ -189,12 +193,21 @@ func layoutAdaptiveGrid(minCardW float32, maxCols int, gap float32, fn func(cols
 		gap = t.Space.Rel.Group
 	}
 	return centeredCanvas(layoutMaxAdaptiveGrid, func() {
+		host := ui.Box().Style(fillMin0)
+		if key != "" {
+			host.Key("adaptive-grid-host-" + key)
+		}
 		effW := estimatedContentWidth()
+		if measuredW := containerWidth(host, 0); measuredW > 0 && measuredW < effW {
+			effW = measuredW
+		}
 		cols := adaptiveGridColumns(effW, minCardW, gap, maxCols)
 		cardW := max(float32(180), (effW-gap*float32(max(0, cols-1)))/float32(max(1, cols)))
-		gridCols(cols, gap).Children(func() {
-			emitIf(fn != nil, func() {
-				withContainerWidthHint(cardW, func() { fn(cols) })
+		host.Children(func() {
+			gridCols(cols, gap).Children(func() {
+				emitIf(fn != nil, func() {
+					withContainerWidthHint(cardW, func() { fn(cols) })
+				})
 			})
 		})
 	})

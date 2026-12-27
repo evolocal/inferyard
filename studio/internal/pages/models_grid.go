@@ -83,7 +83,7 @@ func (s *viewState) modelCardHomepageButtons(title string, links []modelHomepage
 
 func renderModelCardGrid(key string, _ int, buildCards func()) {
 	t := design.TokensOf()
-	layoutAdaptiveGrid(modelCardMinWidth, 3, t.Space.Rel.Group, func(int) {
+	layoutAdaptiveGridKeyed(key, modelCardMinWidth, 3, t.Space.Rel.Group, func(int) {
 		emitIf(buildCards != nil, buildCards)
 	}).Key(key + "-slot")
 }
