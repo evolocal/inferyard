@@ -13,8 +13,5 @@ func availableModelCount(models []core.ModelAsset) int {
 }
 
 func displayModelCount(models []core.ModelAsset) int {
-	if n := availableModelCount(models); n > 0 {
-		return n
-	}
-	return len(models)
+	return availableModelCount(models)
 }

@@ -34,6 +34,18 @@ func TestDashboardCompletionServiceBarHeadless(t *testing.T) {
 		})
 	})
 
+	t.Run("primary_benchmark_chat_avoids_external_fallback", func(t *testing.T) {
+		s, svc := newState()
+		svc.ServiceID = ""
+		svc.Endpoint = "http://127.0.0.1:8081"
+		s.managedServices, s.engineState = nil, svc
+		s.discoveryLoaded, s.discovery = true, chatProvDiscovery(t1SSEOnce(t, nil, "unused").URL)
+		tt := t3UI(t, s.completionView, 1120, 1600)
+		t3ClickCheck(t, tt, tr("dashboard.completion.service.chat"), func() bool { return s.selected == "chat" })
+		target := s.activeChatTarget()
+		t1Must(t, target != nil && target.Kind == chatTargetLocalManaged && target.ModelName == svc.ModelName && target.ready(), "expected primary benchmark target, got %+v", target)
+	})
+
 	t.Run("hidden_without_active_service", func(t *testing.T) {
 		s, _ := newState()
 		tt := t3UI(t, s.completionView, 1120, 1600)

@@ -155,7 +155,7 @@ func (v *viewState) chatTargets() []chatTarget {
 		push(chatTarget{ID: id, Kind: kind, NodeID: nodeID, ServiceID: svc.ServiceID, MachineName: machine, ModelName: mdl, ServedModel: cmp.Or(swpTrim(svc.ServedModel), mdl), EngineName: cmp.Or(svc.EngineName, svc.Family), EngineFamily: svc.Family, ContextLength: int(svc.ContextSize), Endpoint: ep, IsRemote: remote, NeedsTunnel: remote, TunnelOpened: tunOpen, TunnelLocalPort: port, WebUIUnavailable: !remote && (svc.WebUIDisabled || (known && !caps.SupportsWebUI)), BusyBenchmark: busy})
 	}
 	localBusy := v.queueActivity().active() || (v.localAgentBenchCurrent() != nil && v.localAgentBenchCurrent().active())
-	for _, svc := range v.managedServices {
+	for _, svc := range core.LocalRuntimeServices(v.managedServices, v.engineState) {
 		ep, ok := serviceLocalURL(svc)
 		emitIf(svc.State == "running" && ok, func() {
 			addSvc(chatTargetLocalManaged, "svc-"+cmp.Or(svc.ServiceID, svc.ModelName, svc.Model), "", localName, normalizeOpenAIBaseURL(ep), 0, false, false, localBusy, svc)
@@ -192,7 +192,7 @@ func (v *viewState) activeChatTarget() (tgt *chatTarget) {
 	if ts := v.chatTargets(); len(ts) > 0 {
 		sess := v.activeChatSession()
 		tgt = cmp.Or(chatFindTarget(ts, swpMap(sess, func(x *chatSess) string { return x.TargetID })), chatFindTarget(ts, v.chat.selectedTargetID), &ts[0])
-		swpSet(&v.chat.selectedTargetID, !v.chatSessionOffline(sess), tgt.ID)
+		swpSet(&v.chat.selectedTargetID, !v.chatSessionTargetMissing(sess), tgt.ID)
 	}
 	return
 }
@@ -248,7 +248,7 @@ func (v *viewState) chatStartEdit(msgID string) {
 }
 func (v *viewState) chatSubmitTurn(sess *chatSess, mode int, editID, prompt string) bool {
 	target, c := v.activeChatTarget(), &v.chat
-	if target == nil || !target.ready() || v.chatIsStreaming() || v.chatSessionOffline(sess) {
+	if target == nil || !target.ready() || v.chatIsStreaming() || v.chatSessionTargetMissing(sess) {
 		return false
 	}
 	c.autoFollow = true
@@ -563,7 +563,7 @@ func (v *viewState) chatComposer() {
 	if target := v.activeChatTarget(); target != nil {
 		t, clr, in, rel := swpTok()
 		c, ch, sess, offline := ui.Current(), &v.chat, v.activeChatSession(), v.chatSessionOffline(v.activeChatSession())
-		ready, draftSig := target.ready() && !offline, bindSignal(&v.chat.draft, false)
+		ready, draftSig := target.ready() && !v.chatSessionTargetMissing(sess), bindSignal(&v.chat.draft, false)
 		swpBox(func() {
 			var composer ui.Element
 			hc := c.Preferences().HighContrast

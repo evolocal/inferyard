@@ -49,8 +49,12 @@ func chatSessionTargetPending(v *viewState, sess *chatSess) bool {
 	return (strings.HasPrefix(sess.TargetID, "disc-") && (!v.discoveryLoaded || v.discovering)) || (strings.HasPrefix(sess.TargetID, "remote-") && (v.nodes.checkAllBusy || len(v.nodes.checking) > 0))
 }
 
+func (v *viewState) chatSessionTargetMissing(sess *chatSess) bool {
+	return sess != nil && sess.ID != "" && len(sess.Messages) > 0 && sess.TargetID != "" && chatFindTarget(v.chatTargets(), sess.TargetID) == nil
+}
+
 func (v *viewState) chatSessionOffline(sess *chatSess) bool {
-	return sess != nil && sess.ID != "" && len(sess.Messages) > 0 && sess.TargetID != "" && !chatSessionTargetPending(v, sess) && chatFindTarget(v.chatTargets(), sess.TargetID) == nil
+	return v.chatSessionTargetMissing(sess) && !chatSessionTargetPending(v, sess)
 }
 
 func (v *viewState) chatOfflineFallback(sess *chatSess) *chatTarget {
@@ -140,7 +144,24 @@ func (v *viewState) chatOfflineRestartModel(sess *chatSess) (core.ModelAsset, st
 	return m, eng, true
 }
 
+func (v *viewState) chatOfflineCanRestartInView(sess *chatSess) bool {
+	if sess == nil || sess.TargetID == "" {
+		return false
+	}
+	if strings.HasPrefix(sess.TargetID, "svc-") {
+		return !v.remoteView()
+	}
+	if strings.HasPrefix(sess.TargetID, "remote-") {
+		nodeID := v.activeNodeID()
+		return v.remoteView() && nodeID != "" && v.activeNode().Online && strings.HasPrefix(sess.TargetID, "remote-"+nodeID+"-")
+	}
+	return false
+}
+
 func (v *viewState) chatOfflineRestartRequest(sess *chatSess) (core.StandaloneStartRequest, bool) {
+	if !v.chatOfflineCanRestartInView(sess) {
+		return core.StandaloneStartRequest{}, false
+	}
 	if p, ok := v.chatOfflineRestartPreset(sess); ok {
 		return v.startRequestFromPreset(p), true
 	}

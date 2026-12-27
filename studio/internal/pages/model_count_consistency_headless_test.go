@@ -34,9 +34,9 @@ func TestModelCountUsesAvailableModelsAcrossSidebarOverviewAndInstalled(t *testi
 
 	onlyAux := newLOCA24TestState("overview", []core.EngineAsset{eng}, []core.ModelAsset{aux}, c2Snap64G22Free)
 	att := rdRenderShell(t, onlyAux, 1740, 1100, false)
-	requireRole(t, att, ui.RoleButton, tr("nav.models")+" · 1")
-	mdl1 := trf("overview.hw.models_count", "count", 1)
-	requireTexts(t, att, mdl1, mdl1+" · "+trf("overview.hw.engines_count", "count", 1))
+	requireNoRole(t, att, ui.RoleButton, tr("nav.models")+" · 1")
+	requireNoTexts(t, att, trf("overview.hw.models_count", "count", 1), trf("models.overview.installed_count", "count", 1))
+	requireTexts(t, att, tr("models.overview.no_models_short"))
 	instOnlyAux := newLOCA24TestState("models", []core.EngineAsset{eng}, []core.ModelAsset{aux}, c2Snap64G22Free)
 	instOnlyAux.markModelsTabManual(modelsTabInstalled)
 	iat := renderThemed(instOnlyAux.view, 1280, 2200)

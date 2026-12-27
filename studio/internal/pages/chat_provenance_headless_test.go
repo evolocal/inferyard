@@ -165,10 +165,29 @@ func TestChatProvenanceOfflineRestartHeadless(t *testing.T) {
 		s.chat.activeSessionID = "sess-disc"
 		tt := t1Render(t, s.view, 1280, 900)
 		t1Must(t, !s.chatSessionOffline(s.activeChatSession()), "pending discovery must not be treated as offline")
+		t1Must(t, s.chatSessionTargetMissing(s.activeChatSession()), "pending discovery must still block submit until target resolves")
+		t1Must(t, !s.chatSubmitTurn(s.activeChatSession(), 0, "", "blocked while pending"), "submit must fail while original target is pending")
 		requireNoTexts(t, tt, tr("chat.action.restart_model"), trf("chat.notice.target_stopped", "model", "Qwen3-0.6B-Q8_0"))
 		s.discoveryLoaded, s.discovery = true, chatProvDiscovery(srv.URL)
 		settleFrames(tt)
-		t1Must(t, !s.chatSessionOffline(s.activeChatSession()), "restored discovery target must be online")
+		t1Must(t, !s.chatSessionOffline(s.activeChatSession()) && !s.chatSessionTargetMissing(s.activeChatSession()), "restored discovery target must be online")
 		requireNoTexts(t, tt, trf("chat.notice.target_stopped", "model", "Qwen3-0.6B-Q8_0"))
+	})
+	t.Run("remote_history_hides_local_restart_in_local_view", func(t *testing.T) {
+		sess := chatProvOfflineSession()
+		sess.TargetID = chatRemoteTargetID("win-1", "rsvc-1")
+		s := readyState("chat")
+		s.nodes.snapshots = []core.NodeSnapshot{{Record: core.NodeRecord{NodeID: "win-1"}, Online: false}}
+		s.chat.sessions = []core.ChatSession{sess}
+		s.chat.activeSessionID = sess.ID
+		p := core.ServicePreset{Model: "Qwen3-0.6B-Q8_0.gguf", Engine: "llama.cpp", ContextSize: 32768}
+		s.recentServices = []core.ServicePreset{p}
+		s.registry.Models = []core.ModelAsset{{Name: p.Model, Format: "gguf", Available: true}}
+		s.registry.Engines = []core.EngineAsset{{Name: p.Engine, Family: "llama-cpp"}}
+		s.checks = eligibleChecks(s.registry.Engines...)
+		tt := t1Render(t, s.view, 1280, 900)
+		requireNoRole(t, tt, ui.RoleButton, tr("chat.action.restart_model"))
+		_, ok := s.chatOfflineRestartRequest(s.activeChatSession())
+		t1Must(t, !ok, "remote history must not offer local restart")
 	})
 }
