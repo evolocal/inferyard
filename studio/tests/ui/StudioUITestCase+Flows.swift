@@ -42,7 +42,7 @@ extension StudioUITestCase {
     }
 
     func openBenchmarkSetup(engineReadyTimeout: TimeInterval = 30, expectModelInitiallyDisabled: Bool = false) {
-        clickSectionSwitch("跑分测评工作区", timeout: 10)
+        clickSectionSwitch("模型测评工作区", timeout: 10)
         let newBenchBtn = buttonMatching("新建测评"), engineMenu = app.popUpButtons["引擎"].firstMatch, startBtn = buttonMatching("开始测评")
         wait("Benchmarks page renders", timeout: 20) { newBenchBtn.exists || engineMenu.exists || startBtn.exists }
         if newBenchBtn.exists { click("新建测评", timeout: 15) }

@@ -18,7 +18,7 @@ final class ReleaseUITests: StudioUITestCase {
     }
 
     func testProductionPagesAndRealReport() {
-        switchWorkspace("跑分测评工作区", timeout: 10)
+        switchWorkspace("模型测评工作区", timeout: 10)
         click("测评报告")
         expectTab("测评报告", timeout: 10)
         openRealReport(verifyShareCardModal: true)
@@ -54,7 +54,7 @@ final class ReleaseUITests: StudioUITestCase {
         expectText(workspace)
         verifyAppearanceLiveLanguageAndAbout()
 
-        switchWorkspace("跑分测评工作区", timeout: 10)
+        switchWorkspace("模型测评工作区", timeout: 10)
         click("测评报告")
         openRealReport(verifyShareCardModal: false)
     }

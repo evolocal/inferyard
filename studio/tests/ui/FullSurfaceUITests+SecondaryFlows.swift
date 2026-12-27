@@ -11,7 +11,7 @@ extension FullSurfaceUITests {
     }
 
     private func verifyBenchmarksPage() {
-        navigateSidebar("测评任务", workspace: "跑分测评工作区")
+        navigateSidebar("测评任务", workspace: "模型测评工作区")
         selectTab("运行历史", timeout: 15)
         let histSearch = waitForInputField(labeled: "搜索模型、题集或运行 ID…", timeout: 10)
         focusAndType(histSearch, "hist-run-1", clearFirst: true)
@@ -59,7 +59,7 @@ extension FullSurfaceUITests {
     }
 
     private func verifyReportsAndCompare() {
-        navigateSidebar("测评报告", workspace: "跑分测评工作区")
+        navigateSidebar("测评报告", workspace: "模型测评工作区")
 
         selectTab("Agent 交互", timeout: 15)
         let agentRow = app.tableRows.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "agent-demo-1", "agent-demo-1")).firstMatch
@@ -261,7 +261,7 @@ extension FullSurfaceUITests {
     }
 
     func verifyOptimizeAutoTunePage() {
-        navigateSidebar("自动调优", workspace: "跑分测评工作区")
+        navigateSidebar("自动调优", workspace: "模型测评工作区")
         expectText("自动为当前设备寻找更快、更稳的启动参数；完成正式测评后可一键上传社区榜单。", timeout: 15)
 
         _ = selectSegment("选组合", reveal: true, timeout: 10)
@@ -435,7 +435,7 @@ extension FullSurfaceUITests {
     }
 
     private func verifyLeaderboardPage() {
-        navigateSidebar("社区榜单", workspace: "跑分测评工作区")
+        navigateSidebar("社区榜单", workspace: "模型测评工作区")
         selectTab("官方基线", timeout: 15)
         wait("Official baseline tab renders non-empty seeded rows and metrics", timeout: 15) {
             self.anyTextContains("条记录") && self.anyTextContains("tok/s") && !self.textExists("暂无实测记录")
@@ -681,12 +681,12 @@ extension FullSurfaceUITests {
         settleWideShot("W7-Engines-Wide-1740")
 
         // 7. Wide Benchmarks Preflight & Real Suites
-        navigateSidebar("测评任务", workspace: "跑分测评工作区")
+        navigateSidebar("测评任务", workspace: "模型测评工作区")
         selectTab("当前任务", timeout: 10)
         settleWideShot("W8-Benchmarks-Wide-1740")
 
         // 8. Wide Leaderboard + Hardware Anchor
-        navigateSidebar("社区榜单", workspace: "跑分测评工作区")
+        navigateSidebar("社区榜单", workspace: "模型测评工作区")
         settleWideShot("W9-Leaderboard-Wide-1740")
 
         // 9. Dark Theme Wide Shots (Settings, Overview, Services Merged Dock)

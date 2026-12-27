@@ -11,7 +11,7 @@
   "overview.onboarding.chat_desc": "断网也能用、可看解题思路，数据不上传云端",
   "overview.onboarding.apps_title": "2. 一键接入常用 AI 编程工具",
   "overview.onboarding.apps_desc": "免填地址，直接让 AI 工具（如 Magpie、Codex）用上本机模型",
-  "overview.onboarding.eval_title": "3. 切到「跑分测评」测本机实力",
+  "overview.onboarding.eval_title": "3. 切到「模型测评」测本机实力",
   "overview.onboarding.eval_desc": "用真实题集实测本地速度与能力，对照社区同款设备成绩",
   "overview.onboarding.existing_hint": "电脑里已有模型文件？",
   "overview.rec.go_benchmarks": "前往测评对比 ›",
