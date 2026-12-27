@@ -72,6 +72,7 @@ func (v *viewState) resetTargetTransientSelections() {
 	callIf(v.sweep != nil, func() { v.sweep.confirmServices = nil })
 	callIf(v.agentBench != nil && v.agentBench.current != nil && !v.agentBench.current.active(), func() { v.agentBench.current = nil })
 	v.closeOpenedReport()
+	v.refreshVisibleClientsStatus()
 }
 func (v *viewState) ndCB(a, n, j, k string, f func()) {
 	fn, t, ctx := ndFn3E(v, v.nodes.cancelBenchmarkFn, (*core.Service).CancelNodeBenchmark), dlTR(k), v.nodeContext()

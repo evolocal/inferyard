@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
 	sy "github.com/egoist/mygo/style"
@@ -13,6 +14,55 @@ import (
 )
 
 var runningServiceDockPriorityIDs = []string{"magpie", "codex", "dima", "pi"}
+
+func (s *viewState) pageSupportsRunningClientsDock() bool {
+	page := canonicalPageID(s.selected)
+	return page == "services" || page == "overview"
+}
+
+func hasRunningManagedService(svcs []core.EngineState) bool {
+	return slices.ContainsFunc(svcs, func(st core.EngineState) bool {
+		return st.State == "running"
+	})
+}
+
+func (s *viewState) overviewClientsDockVisible() bool {
+	if canonicalPageID(s.selected) != "overview" || s.remoteView() {
+		return false
+	}
+	return hasRunningManagedService(s.effectiveManagedServices()) ||
+		hasRunningManagedService(core.LocalRuntimeServices(s.managedServices, s.engineState))
+}
+
+func runningServiceSignature(svcs []core.EngineState) string {
+	var keys []string
+	for _, st := range svcs {
+		if st.State == "running" {
+			keys = append(keys, serviceKey(st))
+		}
+	}
+	slices.Sort(keys)
+	return strings.Join(keys, "\x00")
+}
+
+func gatewayClientsSignature(gw core.GatewayStatus) string {
+	cur := ""
+	if gw.CurrentTarget != nil {
+		cur = gw.CurrentTarget.TargetKey
+	}
+	return svcFmt("%t|%s|%d|%s", gw.Running, cur, len(gw.Routes), trim(gw.BaseURL))
+}
+
+func (s *viewState) shouldRefreshClientsAfterServiceChange(prevSvcs, nextSvcs []core.EngineState, prevGW, nextGW core.GatewayStatus) bool {
+	if canonicalPageID(s.selected) != "services" && !s.overviewClientsDockVisible() {
+		return false
+	}
+	if !s.clients.checked {
+		return true
+	}
+	return runningServiceSignature(prevSvcs) != runningServiceSignature(nextSvcs) ||
+		gatewayClientsSignature(prevGW) != gatewayClientsSignature(nextGW)
+}
 
 func (s *viewState) openClientDetailInClientsTab(clientID string) {
 	s.serviceUsage.open = false
@@ -110,24 +160,24 @@ func (s *viewState) renderRunningServiceClientsDock(innerR float32) {
 	ui.Column().Key("svc-running-clients-dock").Style(svcFill0, sy.Gap(g.Tight)).Children(func() {
 		cardDivider()
 		hWrapCenter(g.Tight, func() {
-			hCenter(g.Atomic, func() {
+			hWrapCenter(g.Atomic, func() {
 				svgGlyph(remixicon.Link, 13, c.FgSecondary)
-				ui.Text(tr("services.card.clients_dock.title")).Style(sy.FontSize(ty.Caption), sy.FontWeight(600), sy.TextColor(c.FgPrimary), svc1L)
-				ui.Text("·").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
-				ui.Text(core.LocalGatewayCurrentModel).Style(sy.FontSize(ty.ShellLabel), sy.Font("monospace"), sy.TextColor(c.FgTertiary), svc1L)
+				ui.Text(tr("services.card.clients_dock.title")).Style(sy.FontSize(ty.Caption), sy.FontWeight(600), sy.TextColor(c.FgPrimary), svc1L, svcNoShr)
+				ui.Text("·").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L, svcNoShr)
+				ui.Text(core.LocalGatewayCurrentModel).Style(sy.FontSize(ty.ShellLabel), sy.Font("monospace"), sy.TextColor(c.FgTertiary), svc1L, svcNoShr)
 				callIf(connectedCount > 0, func() {
-					ui.Text("·").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L)
+					ui.Text("·").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgTertiary), svc1L, svcNoShr)
 					clientInlineDotStatus(trf("services.clients.connected_count", "count", connectedCount), design.StateSuccess, false)
 				})
-			}).Style(svcGrow0, sy.MinWidth(260))
-			hCenter(g.Tight, func() {
+			}).Style(svcMax100)
+			hWrapCenter(g.Tight, func() {
 				s.renderClientsDockTerminalSelect()
 				sizedButton(design.ButtonLink, design.SizeSM, tr("services.card.clients_dock.manage_all")).
 					Key("svc-clients-dock-manage").
 					Style(svcNoShr, sy.AlignSelf(sy.Center)).
 					OnClick(s.act(s.startClientsConnect))
-			}).Style(svcNoShr)
-		}).Style(svcFill0, sy.PaddingTop(g.Atomic))
+			}).Style(svcMax100)
+		}).Style(svcFill0, sy.Justify(sy.SpaceBetween), sy.PaddingTop(g.Atomic))
 
 		if r, ok := s.activeClientGatewayRoute(routes); ok {
 			s.renderAgentRouteWarningBar("svc-clients-dock-agent-warn", r)

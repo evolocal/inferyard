@@ -247,7 +247,7 @@ func (s *viewState) probeClientsStatus(force bool) {
 }
 
 func (s *viewState) refreshVisibleClientsStatus() {
-	visible := s.selected == "services" || s.serviceUsage.open || s.clients.detailOpen
+	visible := canonicalPageID(s.selected) == "services" || s.overviewClientsDockVisible() || s.serviceUsage.open || s.clients.detailOpen
 	if visible && !s.isHeadlessView() && (s.service != nil || s.detectClientsFn != nil) {
 		if s.gatewayStatusFn == nil && s.service != nil {
 			s.setGatewayStatus(s.service.GatewayStatus())

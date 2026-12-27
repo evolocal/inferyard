@@ -282,3 +282,145 @@ func TestC3ChatStartersAutoFocusAndWide3ColHeadless(t *testing.T) {
 		t1Must(t, strings.TrimSpace(strings.Join(tt.Texts(), " ")) != "", "empty chat text dark=%v", dark)
 	}
 }
+
+func TestOverviewRunningServiceShowsAgentDockAndRefreshesHeadless(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+	f := c3SeedClientsFixture(t, 1740, 950)
+	f.s.clients.terminals.detectFn = func() []core.ClientTerminalApp {
+		return []core.ClientTerminalApp{
+			{ID: "terminal", DisplayName: "Terminal", IsDefault: true},
+			{ID: "ghostty", DisplayName: "Ghostty"},
+		}
+	}
+	f.s.clients.terminals.loadPrefFn = func() string { return "" }
+	f.s.recentServices = []core.ServicePreset{{
+		NodeID: core.LocalNodeID, Model: "Qwen3-8B-Q4.gguf", Engine: "llama.cpp · Metal",
+		PresetName: "32K-Q8", ContextSize: 32768, LastStartedAt: time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339),
+	}}
+	f.s.selected = "overview"
+	f.s.bumpUIRev()
+	settleFrames(f.tt)
+
+	requireNoTexts(t, f.tt, tr("services.card.clients_dock.title"))
+	f.s.refreshVisibleClientsStatus()
+	t1Must(t, f.calls.Load() == 0, "idle overview should not probe clients, got calls=%d", f.calls.Load())
+
+	svc := runningStandaloneSvc("svc-qwen", "Qwen3-8B-Q4.gguf", "llama.cpp · Metal", "llama-cpp", 32768, 8081)
+	svc.Endpoint, svc.EstimatedMemoryGB = "http://127.0.0.1:8081", 6.2
+	gw := core.GatewayStatus{
+		Running: true, BaseURL: clientsTestGateway, CurrentModel: core.LocalGatewayCurrentModel,
+		CurrentTarget: &f.routes[0], Routes: f.routes,
+	}
+	f.s.applyServiceStateSnapshot(serviceStateSnapshot{
+		seq:     f.s.appliedSnapshotSeq + 1,
+		managed: []core.EngineState{svc},
+		engine:  svc,
+		gateway: gw,
+	})
+	f.s.bumpUIRev()
+	f.drain(t, "overview auto-probes clients after local service starts")
+	t1Must(t, f.calls.Load() == 1, "expected 1 auto client probe after starting service on overview, got %d", f.calls.Load())
+
+	requireTexts(t, f.tt,
+		tr("services.section.managed"),
+		tr("overview.live.manage_services"),
+		tr("services.card.clients_dock.title"),
+		tr("services.card.clients_dock.manage_all"),
+		core.LocalGatewayCurrentModel,
+		trf("services.clients.connected_count", "count", 2),
+		"Magpie", "Codex", "Dima", "Pi",
+	)
+	magR := requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Magpie"))
+	codexR := requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Codex"))
+	dimaR := requireFind(t, f.tt, trf("services.clients.action.details_for", "client", "Dima"))
+	t1Must(t, codexR.X > magR.X && dimaR.Y > magR.Y, "overview dock expected 2x2 grid: mag=%+v codex=%+v dima=%+v", magR, codexR, dimaR)
+	rdCapture(t, f.tt, "ov-01-wide-1740-light-agent-ready.png", 1740, 950)
+
+	f.tt.SetDark(true)
+	f.s.themeMode = core.ThemeDark
+	f.s.bumpUIRev()
+	settleFrames(f.tt)
+	rdCapture(t, f.tt, "ov-02-wide-1740-dark-agent-ready.png", 1740, 950)
+
+	f.tt.SetDark(false)
+	f.s.themeMode = core.ThemeLight
+	smallSvc := runningStandaloneSvc("svc-qwen", "Qwen3-8B-Q4.gguf", "llama.cpp · Metal", "llama-cpp", 8192, 8081)
+	smallSvc.Endpoint, smallSvc.EstimatedMemoryGB = "http://127.0.0.1:8081", 6.2
+	f.s.managedServices, f.s.engineState = []core.EngineState{smallSvc}, smallSvc
+	f.s.bumpUIRev()
+	settleFrames(f.tt)
+	requireTexts(t, f.tt, tr("services.agent_ready.badge_not"), tr("services.agent_ready.action.adjust_service"))
+	rdCapture(t, f.tt, "ov-03-wide-1740-light-agent-warn.png", 1740, 950)
+
+	f.s.managedServices, f.s.engineState = []core.EngineState{svc}, svc
+	f.s.bumpUIRev()
+	settleFrames(f.tt)
+
+	click(t, f.tt, trf("services.card.clients_dock.connect_for", "client", "Codex"))
+	f.drain(t, "overview dock one-click connect codex")
+	t1Must(t, len(f.applied) == 1 && f.applied[0] == (clientApplyCall{id: "codex", model: ""}), "overview dock applied=%+v", f.applied)
+	requireTexts(t, f.tt, trf("services.clients.connected_count", "count", 3))
+
+	click(t, f.tt, trf("services.card.clients_dock.disconnect_for", "client", "Codex"))
+	f.drain(t, "overview dock one-click disconnect codex")
+	t1Must(t, slices.Equal(f.restored, []string{"codex"}), "overview dock restored=%v", f.restored)
+	requireTexts(t, f.tt, trf("services.clients.connected_count", "count", 2))
+
+	rsvc := runningStandaloneSvc("svc-remote", "Remote-Qwen.gguf", "llama.cpp · CUDA", "llama-cpp", 32768, 48857)
+	f.s.nodes.activeID = "node-remote"
+	f.s.nodes.snapshots = []core.NodeSnapshot{{
+		Record:   core.NodeRecord{NodeID: "node-remote", DisplayName: "Win-4090", Platform: "windows/amd64"},
+		Online:   true,
+		Services: []core.EngineState{rsvc},
+	}}
+	f.s.bumpUIRev()
+	settleFrames(f.tt)
+	requireTexts(t, f.tt, "Remote-Qwen.gguf")
+	requireNoTexts(t, f.tt, tr("services.card.clients_dock.title"))
+
+	f.s.nodes.activeID = core.LocalNodeID
+	f.s.bumpUIRev()
+	settleFrames(f.tt)
+	click(t, f.tt, tr("services.card.clients_dock.manage_all"))
+	f.drain(t, "overview dock manage-all opens services clients tab")
+	t1Must(t, f.s.selected == "services" && f.s.servicesTab == servicesTabClients, "expected services/clients tab, got %q/%d", f.s.selected, f.s.servicesTab)
+
+	for _, sz := range []struct {
+		name string
+		w, h float32
+	}{
+		{"ov-04-laptop-1440-light.png", 1440, 900},
+		{"ov-05-compact-1140-light.png", 1140, 820},
+		{"ov-06-narrow-dual-1380-light.png", 1380, 900},
+	} {
+		f2 := c3SeedClientsFixture(t, sz.w, sz.h)
+		f2.s.clients.terminals.detectFn = func() []core.ClientTerminalApp {
+			return []core.ClientTerminalApp{
+				{ID: "terminal", DisplayName: "Terminal", IsDefault: true},
+				{ID: "ghostty", DisplayName: "Ghostty"},
+			}
+		}
+		f2.s.clients.terminals.loadPrefFn = func() string { return "" }
+		f2.s.selected = "overview"
+		f2.s.applyServiceStateSnapshot(serviceStateSnapshot{
+			seq:     f2.s.appliedSnapshotSeq + 1,
+			managed: []core.EngineState{svc},
+			engine:  svc,
+			gateway: gw,
+		})
+		f2.s.bumpUIRev()
+		f2.drain(t, "overview capture "+sz.name)
+		requireTexts(t, f2.tt,
+			tr("services.card.clients_dock.title"),
+			core.LocalGatewayCurrentModel,
+			trf("services.clients.connected_count", "count", 2),
+			tr("services.card.clients_dock.manage_all"),
+			"Magpie", "Codex", "Dima", "Pi",
+		)
+		titleR := requireFind(t, f2.tt, tr("services.card.clients_dock.title"))
+		manageR := requireFind(t, f2.tt, tr("services.card.clients_dock.manage_all"))
+		t1Must(t, manageR.Y >= titleR.Y+titleR.H-2 || manageR.X >= titleR.X+titleR.W,
+			"%s dock header overlap: title=%+v manage=%+v", sz.name, titleR, manageR)
+		rdCapture(t, f2.tt, sz.name, int(sz.w), int(sz.h))
+	}
+}
