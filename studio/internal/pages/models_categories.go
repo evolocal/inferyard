@@ -55,7 +55,7 @@ func (s *viewState) installedModelAgentReadiness(m core.ModelAsset, inv modelEng
 }
 
 func (s *viewState) installedModelAgentBadge(m core.ModelAsset, inv modelEngineInventory, mk string) {
-	if !m.Available || s.modelLibrary.installedCategoryFilter == installedCategoryAgent {
+	if !m.Available || s.modelLibrary.installedCategoryFilter == installedCategoryAgent || estimatedContentWidth() < modelCardMinWidth {
 		return
 	}
 	ar := s.installedModelAgentReadiness(m, inv)

@@ -98,6 +98,27 @@ func TestModelsInstalledCategoriesHeadless(t *testing.T) {
 		requireNoTexts(t, tt, agentModel.Name)
 	})
 
+	t.Run("narrow_card_hides_micro_badge_to_preserve_engine_trigger", func(t *testing.T) {
+		s := modelsCategoryTestState(t, []core.ModelAsset{agentModel}, testM5Pro64GHealthyDisk)
+		s.markModelsTabManual(modelsTabInstalled)
+		tt := renderThemed(func() { s.renderContentView(false) }, 360, 800)
+		defer tt.Close()
+		settleFrames(tt)
+		btn := requireFind(t, tt, tr("models.card.compare")+" · "+agentModel.Name)
+		engName, ok := tt.Find("llama.cpp")
+		t2Assert(t, ok && engName.W > 0, "engine name must stay visible on narrow cards, got ok=%v bounds=%+v", ok, engName)
+		if extra, ok := tt.Find("· +1"); ok {
+			t2Assert(t, extra.X+extra.W <= btn.X+btn.W+1, "engine count must stay inside selector on narrow cards: extra=%+v btn=%+v", extra, btn)
+		}
+		titleBounds := requireFind(t, tt, agentModel.Name)
+		tagText := tr("models.installed.agent_tag")
+		for _, info := range tt.AccessAll() {
+			if !info.Offscreen && info.Role == ui.RoleText && info.Name == tagText && info.Bounds.Y >= titleBounds.Y {
+				t.Fatalf("narrow card must hide footer Agent micro badge, found %+v below title %+v", info.Bounds, titleBounds)
+			}
+		}
+	})
+
 	t.Run("empty_agent_ready_cta_opens_recommended_agent_category", func(t *testing.T) {
 		s := modelsCategoryTestState(t, []core.ModelAsset{otherModel}, testM5Pro64GHealthyDisk)
 		s.markModelsTabManual(modelsTabInstalled)
