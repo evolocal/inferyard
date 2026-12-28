@@ -1562,7 +1562,7 @@ func runBenchmarkFlow(ctx context.Context, flow benchmarkFlowRequest) *core.ApiE
 	if len(cands) > 0 {
 		flow.announce("run")
 		tasks, startErr := local.StartCandidateRuns(core.CandidateRunsRequest{
-			Candidates: cands, AllowSingleBundle: len(cands) == 1, AutoReport: true,
+			Candidates: cands, AllowSingleBundle: len(cands) == 1, ExternalAutoReport: true,
 			ExistingService: flow.result.existingService, InitialExclusivity: flow.bindings.initialExclusivity, InitialExclusivityEvidence: flow.bindings.initialExclusivityEvidence,
 		})
 		if startErr != nil {

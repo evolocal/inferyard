@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,6 +29,10 @@ func TestMain(m *testing.M) {
 }
 
 func runEngineHelper(args []string) {
+	if slices.Contains(args, "--version") {
+		_, _ = os.Stdout.WriteString("version: 13735 (abcdef1)\n")
+		os.Exit(0)
+	}
 	if os.Getenv("ENGINE_HELPER_EXIT") == "1" {
 		if msg := os.Getenv("ENGINE_HELPER_CRASH_LOG"); msg != "" {
 			_, _ = os.Stderr.WriteString(msg)
@@ -53,7 +59,54 @@ func runEngineHelper(args []string) {
 			_, _ = w.Write([]byte(body))
 		}
 	})
-	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, _ *http.Request) {
+	servedModel := "qwen3.gguf"
+	for i := 0; i < len(args); i++ {
+		if (args[i] == "--alias" || args[i] == "-a") && i+1 < len(args) {
+			servedModel = args[i+1]
+		} else if v, ok := strings.CutPrefix(args[i], "--alias="); ok && v != "" {
+			servedModel = v
+		}
+	}
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": []map[string]any{{"id": servedModel, "object": "model"}}})
+	})
+	mux.HandleFunc("/slots", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":0,"is_processing":false,"n_ctx":8192}]`))
+	})
+	mux.HandleFunc("/props", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"build_info":"b13735-abcdef1","default_generation_settings":{"n_ctx":8192}}`))
+	})
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("llamacpp:requests_processing 0\nllamacpp:requests_deferred 0\nllamacpp:tokens_predicted_total 0\n"))
+	})
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		var req struct {
+			Stream bool `json:"stream"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		if req.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			for _, chunk := range []string{
+				`{"choices":[{"index":0,"delta":{"content":"<svg viewBox=\"0 0 100 100\"><circle cx=\"50\" cy=\"50\" r=\"20\"/></svg>"},"finish_reason":null}]}`,
+				`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"timings":{"cache_n":0,"prompt_n":10,"prompt_ms":5.0,"predicted_n":12,"predicted_ms":20.0},"usage":{"prompt_tokens":10,"completion_tokens":12}}`,
+			} {
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
+				if fl != nil {
+					fl.Flush()
+				}
+			}
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			if fl != nil {
+				fl.Flush()
+			}
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"OK"}}]}`))
 	})

@@ -100,11 +100,12 @@ class StudioUITestCase: XCTestCase {
     }
 
     @discardableResult
-    func poll(timeout: TimeInterval, pollInterval: TimeInterval? = nil, condition: () -> Bool) -> Bool {
+    func poll(timeout: TimeInterval, pollInterval: TimeInterval? = nil, failFast: (() -> String?)? = nil, condition: () -> Bool) -> Bool {
         let interval = pollInterval ?? defaultPollInterval
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while true {
             if condition() { return true }
+            if let reason = failFast?(), !reason.isEmpty { return false }
             let remaining = deadline - ProcessInfo.processInfo.systemUptime
             if remaining <= 0 { return false }
             RunLoop.current.run(until: Date().addingTimeInterval(min(interval, remaining)))
@@ -115,12 +116,20 @@ class StudioUITestCase: XCTestCase {
         _ description: String,
         timeout: TimeInterval,
         pollInterval: TimeInterval? = nil,
+        failFast: (() -> String?)? = nil,
         file: StaticString = #filePath,
         line: UInt = #line,
         condition: @escaping () -> Bool
     ) {
-        if !poll(timeout: timeout, pollInterval: pollInterval, condition: condition) {
-            XCTFail(description, file: file, line: line)
+        var abortReason: String?
+        let ok = poll(timeout: timeout, pollInterval: pollInterval, failFast: {
+            guard let reason = failFast?(), !reason.isEmpty else { return nil }
+            abortReason = reason
+            return reason
+        }, condition: condition)
+        if !ok {
+            let msg = abortReason.map { "\(description) (aborted early: \($0))" } ?? description
+            XCTFail(msg, file: file, line: line)
         }
     }
 
