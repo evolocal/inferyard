@@ -34,14 +34,14 @@ func evalRunSuites(ctx context.Context, a *parsedOpts, deps evalDeps, prog evalP
 			prog.event(4, "failed", pErr.Error())
 			return emitCmdError("eval", pErr, cmdErrCfg{label: "eval matrix plan invalid"})
 		}
-		if err := os.MkdirAll(mout, 0o755); err != nil {
+		if err := os.MkdirAll(res.OutDir, 0o755); err != nil {
 			return emitIOError("eval", err)
 		}
 		raw, err := json.MarshalIndent(plan, "", "  ")
 		if err != nil {
 			return emitIOError("eval", err)
 		}
-		planPath := filepath.Join(mout, "matrix-plan.json")
+		planPath := filepath.Join(res.OutDir, "eval-plan-"+suite.DirKey+".json")
 		if err := evidence.AtomicBytes(planPath, append(raw, '\n')); err != nil {
 			return emitIOError("eval", err)
 		}

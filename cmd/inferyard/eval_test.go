@@ -322,6 +322,7 @@ func TestEvalMatrixPlansPublishAndCustomSuite(t *testing.T) {
 	plans := []map[string]any{}
 	code, doc, _, _ := runEvalTest(t, []string{"https://huggingface.co/org/repo", "--out", out, "--reports-root", reports, "--yes"}, evalTestInspect(), func(d *evalDeps) {
 		d.matrixRunFn = func(_ context.Context, o matrix.ExecuteOptions) (int, matrix.CommandEnvelope, error) {
+			want(t, !isSubpath(o.PlanPath, o.OutDir), "plan path %q must not live inside matrix outDir %q", o.PlanPath, o.OutDir)
 			checked, err := matrix.LoadPlan(o.PlanPath)
 			noErr(t, err)
 			plans = append(plans, checked)
@@ -340,7 +341,7 @@ func TestEvalMatrixPlansPublishAndCustomSuite(t *testing.T) {
 	want(t, eng["path"] == "/fake/llama-server" && eng["family"] == "llama-cpp" && strings.HasPrefix(plans[0]["run_id"].(string), "eval-"), "plan engine: %+v", eng)
 	pub := filepath.Join(reports, plans[0]["run_id"].(string), "studio.json")
 	want(t, det["report_paths"].(M)["zh-core"] == pub && det["summary"].(M)["status"] == "completed", "publish: %+v", det)
-	_, err := os.Stat(filepath.Join(realOut, "matrix", "matrix-plan.json"))
+	_, err := os.Stat(filepath.Join(realOut, "eval-plan-zh-core.json"))
 	noErr(t, err)
 
 	out2 := filepath.Join(t.TempDir(), "out2")
