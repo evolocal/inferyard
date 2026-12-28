@@ -418,3 +418,42 @@ func TestStartURLEvalCancelDownloadSkipsFollowUp(t *testing.T) {
 		t.Fatalf("no benchmark run expected, got %d", len(s.RunTasks()))
 	}
 }
+
+func TestResolveURLEvalModelWaitsForStableNameWithDuplicateFilename(t *testing.T) {
+	ws := initTestWorkspace(t)
+	firstDir := filepath.Join(ws, "models", "qwen3")
+	secondDir := filepath.Join(ws, "models", "qwen3-2")
+	must(t, os.MkdirAll(firstDir, 0o755))
+	mustWriteFile(t, filepath.Join(firstDir, "qwen3.gguf"), buildCoreTestGGUF("qwen3"), 0o600)
+	s := newTestService(t, ws)
+	pollUntilCond(t, 8*time.Second, func() bool {
+		reg := s.Registry()
+		_, ok := matchModelAssetPath(reg.Models, firstDir)
+		return !reg.Refreshing && ok
+	})
+	must(t, os.MkdirAll(secondDir, 0o755))
+	mustWriteFile(t, filepath.Join(secondDir, "qwen3.gguf"), buildCoreTestGGUF("qwen3"), 0o600)
+	s.mu.Lock()
+	s.downloads = append(s.downloads, &downloadEntry{Task: DownloadTask{
+		Kind: "model", TaskId: "dup-test", State: "done", OutDir: secondDir, OutName: "qwen3-2",
+	}})
+	s.mu.Unlock()
+	transientName, _ := matchModelAssetPath(s.Registry().Models, secondDir)
+	name, ok := s.resolveURLEvalModel(t.Context(), secondDir)
+	if !ok {
+		t.Fatal("resolveURLEvalModel failed to find second duplicate-filename model")
+	}
+	if transientName != "" && transientName == name {
+		t.Fatalf("expected post-refresh stable name distinct from transient download name %q", transientName)
+	}
+	gotPath, apiErr := s.resourcePath(name, false)
+	if apiErr != nil {
+		t.Fatalf("resourcePath(%q) failed after refresh: %+v", name, apiErr)
+	}
+	if !modelPathUnderOutDir(gotPath, secondDir) {
+		t.Fatalf("resourcePath(%q) = %q, want under %q", name, gotPath, secondDir)
+	}
+	if fam, rel, build, ok := pickURLEvalEngineBuild("llama-cpp", CurrentPlatform()); !ok || fam.ID != "llama-cpp" || rel.ID == "" || build.ID == "" {
+		t.Fatalf("pickURLEvalEngineBuild(llama-cpp, %s) failed: ok=%v fam=%s rel=%s build=%s", CurrentPlatform(), ok, fam.ID, rel.ID, build.ID)
+	}
+}

@@ -146,15 +146,18 @@ func (s *Service) followUpLocalURLEval(ctx context.Context, req URLEvalRequest, 
 		s.publishURLEvalState(LocalNodeID, task.TaskId, pickStr(final.State == "cancelled", "cancelled", "failed"), task.OutDir, final.Error, nil)
 		return
 	}
-	modelName, ok := s.resolveURLEvalModel(ctx, task.OutDir)
-	if !ok {
-		s.publishURLEvalState(LocalNodeID, task.TaskId, "failed", task.OutDir, Err("not_found"), map[string]any{"detail": "downloaded model is not available in registry"})
+	engineName, cancelled, engErr := s.ensureLocalURLEvalEngine(ctx, task.TaskId, task.OutDir, req.Engine, variant.EngineFamily)
+	if cancelled {
+		s.publishURLEvalState(LocalNodeID, task.TaskId, "cancelled", task.OutDir, nil, nil)
 		return
 	}
-	reg := s.Registry()
-	engineName, ok := selectURLEvalEngine(reg.Engines, reg.DefaultEngine, req.Engine, variant.EngineFamily)
+	if engErr != nil {
+		s.publishURLEvalState(LocalNodeID, task.TaskId, "failed", task.OutDir, engErr, map[string]any{"detail": "no compatible engine available"})
+		return
+	}
+	modelName, ok := s.resolveURLEvalModel(ctx, task.OutDir)
 	if !ok {
-		s.publishURLEvalState(LocalNodeID, task.TaskId, "failed", task.OutDir, Err("not_found"), map[string]any{"detail": "no compatible engine available", "model": modelName})
+		s.publishURLEvalState(LocalNodeID, task.TaskId, "failed", task.OutDir, Err("not_found"), map[string]any{"detail": "downloaded model is not available in registry", "engine": engineName})
 		return
 	}
 	fields := map[string]any{"model": modelName, "engine": engineName}
@@ -284,19 +287,31 @@ func (s *Service) waitRemoteDownload(ctx context.Context, nodeID, taskID string)
 }
 
 func (s *Service) resolveURLEvalModel(ctx context.Context, outDir string) (string, bool) {
-	_ = s.RefreshAssets()
 	deadline := time.Now().Add(urlEvalModelRefreshTimeout)
+	refreshed := false
 	for {
-		if name, ok := matchModelAssetPath(s.Registry().Models, outDir); ok {
-			return name, true
+		reg := s.Registry()
+		if !reg.Refreshing {
+			if !refreshed {
+				refreshed = true
+				if apiErr := s.RefreshAssets(); apiErr == nil {
+					continue
+				}
+			}
+			if name, ok := matchModelAssetPath(reg.Models, outDir); ok {
+				return name, true
+			}
 		}
 		if ctx.Err() != nil || time.Now().After(deadline) {
 			return "", false
 		}
+		if !reg.Refreshing {
+			_ = s.RefreshAssets()
+		}
 		select {
 		case <-ctx.Done():
 			return "", false
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(150 * time.Millisecond):
 		}
 	}
 }
@@ -311,8 +326,107 @@ func matchModelAssetPath(models []ModelAsset, outDir string) (string, bool) {
 }
 
 func modelPathUnderOutDir(modelPath, outDir string) bool {
-	mp, od := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(modelPath), `\`, "/"), "/"), strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(outDir), `\`, "/"), "/")
+	mp, od := strings.TrimSpace(modelPath), strings.TrimSpace(outDir)
+	if mp == "" || od == "" {
+		return false
+	}
+	mp = strings.TrimRight(strings.ReplaceAll(cleanOrCanonical(mp), `\`, "/"), "/")
+	od = strings.TrimRight(strings.ReplaceAll(cleanOrCanonical(od), `\`, "/"), "/")
 	return mp != "" && od != "" && (mp == od || strings.HasPrefix(mp, od+"/"))
+}
+
+func pickURLEvalEngineBuild(family, plat string) (EngineFamilyCatalog, EngineRelease, EnginePlatformBuild, bool) {
+	fam, ok := DefaultEngineCatalog().FamilyByID(strings.TrimSpace(family))
+	if !ok {
+		return EngineFamilyCatalog{}, EngineRelease{}, EnginePlatformBuild{}, false
+	}
+	rels := fam.ReleasesForPlatform(plat, false)
+	if len(rels) == 0 {
+		return EngineFamilyCatalog{}, EngineRelease{}, EnginePlatformBuild{}, false
+	}
+	rel := rels[0]
+	for _, r := range rels {
+		if r.Recommended {
+			rel = r
+			break
+		}
+	}
+	if len(rel.Builds) == 0 {
+		return EngineFamilyCatalog{}, EngineRelease{}, EnginePlatformBuild{}, false
+	}
+	return fam, rel, rel.Builds[0], true
+}
+
+func (s *Service) activeEngineDownloadForFamily(family string) (DownloadTask, bool) {
+	want := strings.ToLower(strings.TrimSpace(family))
+	if want == "" {
+		return DownloadTask{}, false
+	}
+	for _, d := range s.Downloads() {
+		if terminal(d.State) || (d.Kind != "engine" && d.Kind != "engine_update") {
+			continue
+		}
+		hay := strings.ToLower(strings.Join([]string{d.DisplayName, d.OutName, d.RequestedSourceUrl, d.SourceUrl}, " "))
+		if strings.Contains(hay, want) || (want == "llama-cpp" && strings.Contains(hay, "llama")) {
+			return d, true
+		}
+	}
+	return DownloadTask{}, false
+}
+
+func (s *Service) ensureLocalURLEvalEngine(ctx context.Context, taskID, outDir, requested, family string) (string, bool, *ApiError) {
+	reg := s.Registry()
+	if name, ok := selectURLEvalEngine(reg.Engines, reg.DefaultEngine, requested, family); ok {
+		return name, false, nil
+	}
+	if strings.TrimSpace(requested) != "" || strings.TrimSpace(family) == "" {
+		return "", false, Err("not_found")
+	}
+	engTask, inFlight := s.activeEngineDownloadForFamily(family)
+	if !inFlight {
+		plat := CurrentPlatform()
+		fam, rel, build, ok := pickURLEvalEngineBuild(family, plat)
+		if !ok {
+			return "", false, Err("not_found")
+		}
+		var apiErr *ApiError
+		if build.CanManagedVenvInstallOn(plat) {
+			engTask, apiErr = s.CreateManagedEngineInstall(ctx, ManagedEngineInstallRequest{Family: fam.ID, ReleaseID: rel.ID, BuildID: build.ID, TargetPlatform: plat})
+		} else if src := strings.TrimSpace(build.PrimaryURL()); src != "" {
+			engTask, apiErr = s.CreateEngineDownload(src, "")
+		} else {
+			return "", false, Err("not_found")
+		}
+		if apiErr != nil {
+			return "", false, apiErr
+		}
+	}
+	s.publishURLEvalState(LocalNodeID, taskID, "installing_engine", outDir, nil, map[string]any{"engine_family": family, "engine_task_id": engTask.TaskId})
+	final, ok := s.waitDownloadTerminal(ctx, engTask.TaskId)
+	if !ok || final.State == "cancelled" {
+		return "", true, nil
+	}
+	if final.State != "done" {
+		return "", false, cmp.Or(final.Error, Err("engine_install_failed"))
+	}
+	deadline := time.Now().Add(urlEvalModelRefreshTimeout)
+	for {
+		reg = s.Registry()
+		if name, found := selectURLEvalEngine(reg.Engines, reg.DefaultEngine, "", family); found {
+			return name, false, nil
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			return "", false, Err("not_found")
+		}
+		if !reg.Refreshing {
+			_ = s.RefreshAssets()
+		}
+		select {
+		case <-ctx.Done():
+			return "", true, nil
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
 }
 
 func selectURLEvalEngine(engines []EngineAsset, defaultEngine, requested, family string) (string, bool) {
@@ -361,6 +475,11 @@ func (s *Service) publishURLEvalState(nodeID, taskID, stage, outDir string, err 
 	}
 	for k, v := range extra {
 		payload[k] = v
+	}
+	if err != nil {
+		coreLog().Warn("url_eval_state", "node_id", cmp.Or(nodeID, LocalNodeID), "task_id", taskID, "stage", stage, "out_dir", outDir, "err_code", err.Code, "err_msg", err.Message, "extra", extra)
+	} else {
+		coreLog().Info("url_eval_state", "node_id", cmp.Or(nodeID, LocalNodeID), "task_id", taskID, "stage", stage, "out_dir", outDir, "extra", extra)
 	}
 	_ = s.Bus.Publish(urlEvalEventKind, payload)
 }
