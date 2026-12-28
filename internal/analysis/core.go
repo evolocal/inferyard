@@ -235,7 +235,6 @@ func intOf(v any) int64                         { n, _ := strictInt(v); return n
 func floatOf(v any) float64                     { f, _ := strictFiniteFloat(v); return f }
 func ptr[T any](v T) *T                         { return &v }
 func intPtrOf(v any) *int64                     { n, ok := strictInt(v); return valPtr(n, ok) }
-func strPtr(v any) *string                      { s := asString(v); return valPtr(s, s != "") }
 func posFloatPtr(v any) *float64                { f, ok := strictFiniteFloat(v); return valPtr(f, ok && f > 0) }
 func nonNegFloatPtr(v any) *float64             { f, ok := strictFiniteFloat(v); return valPtr(f, ok && f >= 0) }
 func strOrNil(s string) any                     { return pick[any](s != "", s, nil) }

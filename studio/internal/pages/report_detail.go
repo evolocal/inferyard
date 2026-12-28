@@ -341,10 +341,6 @@ func shortRunIDTime(runID string) string {
 func countsRatio(num, den *int64) (float64, bool) {
 	return pick(num == nil || rptPtr(den) <= 0, 0.0, float64(rptPtr(num))/float64(max(1, rptPtr(den)))), num != nil && rptPtr(den) > 0
 }
-func reportRunDotColor(run core.ReportRun) s.Color {
-	r, ok := countsRatio(run.Dashboard.Quality.Numerator, run.Dashboard.Quality.Denominator)
-	return pick(ok, reportQualityDotColor(run.Dashboard.Quality, r), design.TokensOf().Color.BorderStrong)
-}
 func reportRunSpeedValue(run core.ReportRun, dec bool) *float64 {
 	tp := run.Dashboard.Throughput
 	return pick(tp == nil, (*float64)(nil), pick(dec, rptPtr(tp).DecodeTokensPerSecond, rptPtr(tp).OutputTokensPerSecond))

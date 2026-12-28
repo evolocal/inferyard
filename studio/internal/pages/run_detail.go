@@ -81,17 +81,9 @@ func rptEach[T any](xs []T, fn func(int, T)) {
 		fn(i, x)
 	}
 }
-func rptMap[A, B any](xs []A, fn func(A) B) []B {
-	out := make([]B, len(xs))
-	for i, x := range xs {
-		out[i] = fn(x)
-	}
-	return out
-}
 func rptFn(c bool, f func()) func()                   { return pick(c, f, nil) }
 func rptCap(v string) ui.Element                      { return captionNum(v).Style(rpt1L) }
 func rptSoft(l string, k design.StateKind) ui.Element { return smBadge(l, k, badgeSoft) }
-func rptDotB(l string, k design.StateKind) ui.Element { return smBadge(l, k, badgeDot) }
 func rptDiv(c bool)                                   { rptWhen(c, func() { cardDivider() }) }
 func rptClick(e ui.Element, f func()) ui.Element {
 	return e.OnClick(func() { f(); notifyActiveView() })

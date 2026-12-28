@@ -22,14 +22,6 @@ func benchmarkBundleMeta(bundle string) (questions, minMin, maxMin int, known bo
 	return benchmarkBundleMetaFor(bundle, benchmarkETAProfile{})
 }
 
-func benchmarkBundleMetaText(bundle string) string {
-	return benchmarkBundleMetaTextFor(bundle, benchmarkETAProfile{})
-}
-
-func benchmarkSelectionCostSummary(bundles []string) string {
-	return benchmarkSelectionCostSummaryFor(bundles, benchmarkETAProfile{})
-}
-
 func (s *viewState) benchmarkHardwareLine() string {
 	snap, err := parseDeviceSnapshot(s.device.Snapshot)
 	if err != nil || snap == nil {

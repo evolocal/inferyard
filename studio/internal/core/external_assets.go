@@ -189,15 +189,6 @@ func localEngineTargetPath(family, executable string) string {
 	return cleanOrCanonical(target)
 }
 
-func localEngineIdentityKey(family, executable string) string {
-	fam := strings.ToLower(strings.TrimSpace(family))
-	canon := localEngineTargetPath(fam, executable)
-	if fam == "" || canon == "" {
-		return ""
-	}
-	return fam + "|" + canon
-}
-
 func registeredEngineSets(registered []EngineAsset) (known map[string]bool, managedTargets map[string]bool) {
 	known = make(map[string]bool, len(registered)*2)
 	managedTargets = make(map[string]bool, len(registered))

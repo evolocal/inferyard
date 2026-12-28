@@ -12,7 +12,11 @@ import tempfile
 
 BASE_OVERHEAD_BYTES = 42113
 
-MANIFEST = {
+type JsonScalar = str | int | float | bool | None
+type JsonData = JsonScalar | list[JsonData] | dict[str, JsonData]
+type JsonObject = dict[str, JsonData]
+
+MANIFEST: JsonObject = {
     "schema_version": 1,
     "id": "dsh",
     "version": "1.0.0",
@@ -126,7 +130,7 @@ def summarize_stderr(stderr_path: str, rc: int) -> str:
     return f"exit status {rc}"
 
 
-def handle_detect(params: dict) -> dict:
+def handle_detect(params: JsonObject) -> JsonObject:
     override = str(params.get("binary_override") or "")
     bin_path, err = resolve_binary(override)
     if not bin_path:
@@ -188,7 +192,7 @@ def render_dsh_model_patch_yaml(served_model: str) -> str:
     )
 
 
-def handle_run(params: dict) -> dict:
+def handle_run(params: JsonObject) -> JsonObject:
     workspace_dir = str(params.get("workspace_dir") or "").strip()
     run_dir = str(params.get("run_dir") or "").strip()
     proxy_base_url = str(params.get("proxy_base_url") or "").strip()
@@ -287,7 +291,7 @@ def handle_run(params: dict) -> dict:
         shutil.rmtree(dsh_home, ignore_errors=True)
 
 
-def dispatch(method: str, params: dict) -> dict:
+def dispatch(method: str, params: JsonObject) -> JsonObject:
     if method == "manifest":
         return MANIFEST
     if method == "detect":
@@ -297,7 +301,7 @@ def dispatch(method: str, params: dict) -> dict:
     raise RPCError(-32601, f"method not found: {method}")
 
 
-def write_response(payload: dict) -> None:
+def write_response(payload: JsonObject) -> None:
     sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
     sys.stdout.flush()
 

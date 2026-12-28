@@ -34,7 +34,6 @@ func bmBadgeMinW(l ...string) float32 {
 func bmRunDone(s string) bool               { return s == "complete" || s == "completed" }
 func bmTextPtr(p *string, fb string) string { return cmp.Or(lbTrim(emptyText(p)), fb) }
 func bmSib(k string, on bool, fn func())    { emitIf(on, func() { siblingSlot(k, fn) }) }
-func bmIntPtr(v *int64) *int                { n := int(lbPtr(v)); return pick(v != nil, &n, (*int)(nil)) }
 func bmStagger[T any](rK, lK, tK string, xs []T, fn func(*bmList, T)) {
 	body := func(it *bmList) {
 		for _, x := range xs {

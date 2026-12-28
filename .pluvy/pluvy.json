@@ -6,14 +6,20 @@
     "internal/*.go",
     "studio/*.go",
     "internal/embedded/data/*.py",
-    "scripts/*.py",
+    "internal/extensions/examples/*.py",
     "studio/scripts/*.py",
-    "studio/tests/*.py",
     "tools/*.py"
   ],
   "exclude": [
     "studio/build/*",
-    "studio/dist/*"
+    "studio/dist/*",
+    "studio/tests/*",
+    "*_test.go",
+    "scripts/test_*.py",
+    "studio/scripts/test_*.py",
+    "tools/test_[!c]*.py",
+    "tools/test_c[!h]*.py",
+    "tools/test_ch[!a]*.py"
   ],
   "third_party_modules": [],
   "checkers": {
@@ -32,6 +38,181 @@
             "inferyard/cmd/*",
             "inferyard/studio",
             "inferyard/studio/*"
+          ]
+        },
+        {
+          "name": "Core pure leaf packages do not depend on other internal packages",
+          "sources": [
+            "internal/embedded/zipfs/*",
+            "internal/engine/*",
+            "internal/fileio/*",
+            "internal/redaction/*",
+            "internal/toml/*"
+          ],
+          "forbidden_imports": ["inferyard/internal/*"]
+        },
+        {
+          "name": "Core contracts, storage, and infrastructure primitives do not depend on config, catalog, modelguard, or higher subsystems",
+          "sources": [
+            "internal/embedded/*",
+            "internal/contracts/*",
+            "internal/enginecatalog/*",
+            "internal/hostlock/*",
+            "internal/logging/*",
+            "internal/osenv/*",
+            "internal/store/*",
+            "internal/scoring/*",
+            "internal/proxy/*",
+            "internal/clientconnect/*",
+            "internal/bundles/*",
+            "internal/evidence/*"
+          ],
+          "forbidden_imports": [
+            "inferyard/internal/catalog",
+            "inferyard/internal/catalog/*",
+            "inferyard/internal/config",
+            "inferyard/internal/config/*",
+            "inferyard/internal/modelguard",
+            "inferyard/internal/modelguard/*",
+            "inferyard/internal/adapters",
+            "inferyard/internal/adapters/*",
+            "inferyard/internal/agentbench",
+            "inferyard/internal/agentbench/*",
+            "inferyard/internal/analysis",
+            "inferyard/internal/analysis/*",
+            "inferyard/internal/cleanup",
+            "inferyard/internal/cleanup/*",
+            "inferyard/internal/community",
+            "inferyard/internal/community/*",
+            "inferyard/internal/engines",
+            "inferyard/internal/engines/*",
+            "inferyard/internal/extensions",
+            "inferyard/internal/extensions/*",
+            "inferyard/internal/matrix",
+            "inferyard/internal/matrix/*",
+            "inferyard/internal/platforms",
+            "inferyard/internal/platforms/*",
+            "inferyard/internal/preparation",
+            "inferyard/internal/preparation/*",
+            "inferyard/internal/progress",
+            "inferyard/internal/progress/*",
+            "inferyard/internal/provisioning",
+            "inferyard/internal/provisioning/*",
+            "inferyard/internal/reporting",
+            "inferyard/internal/reporting/*",
+            "inferyard/internal/runtime",
+            "inferyard/internal/runtime/*",
+            "inferyard/internal/supervisor",
+            "inferyard/internal/supervisor/*",
+            "inferyard/internal/tuning",
+            "inferyard/internal/tuning/*"
+          ]
+        },
+        {
+          "name": "Core configuration, model security, and catalog layers do not depend on runtime execution, platforms, or orchestrators",
+          "sources": [
+            "internal/config/*",
+            "internal/modelguard/*",
+            "internal/catalog/*"
+          ],
+          "forbidden_imports": [
+            "inferyard/internal/adapters",
+            "inferyard/internal/adapters/*",
+            "inferyard/internal/agentbench",
+            "inferyard/internal/agentbench/*",
+            "inferyard/internal/analysis",
+            "inferyard/internal/analysis/*",
+            "inferyard/internal/cleanup",
+            "inferyard/internal/cleanup/*",
+            "inferyard/internal/clientconnect",
+            "inferyard/internal/clientconnect/*",
+            "inferyard/internal/community",
+            "inferyard/internal/community/*",
+            "inferyard/internal/engines",
+            "inferyard/internal/engines/*",
+            "inferyard/internal/extensions",
+            "inferyard/internal/extensions/*",
+            "inferyard/internal/matrix",
+            "inferyard/internal/matrix/*",
+            "inferyard/internal/platforms",
+            "inferyard/internal/platforms/*",
+            "inferyard/internal/preparation",
+            "inferyard/internal/preparation/*",
+            "inferyard/internal/progress",
+            "inferyard/internal/progress/*",
+            "inferyard/internal/provisioning",
+            "inferyard/internal/provisioning/*",
+            "inferyard/internal/proxy",
+            "inferyard/internal/proxy/*",
+            "inferyard/internal/reporting",
+            "inferyard/internal/reporting/*",
+            "inferyard/internal/runtime",
+            "inferyard/internal/runtime/*",
+            "inferyard/internal/supervisor",
+            "inferyard/internal/supervisor/*",
+            "inferyard/internal/tuning",
+            "inferyard/internal/tuning/*"
+          ]
+        },
+        {
+          "name": "Core analysis, reporting, and progress layers do not depend on engine supervision, provisioning, or top-level orchestrators",
+          "sources": [
+            "internal/analysis/*",
+            "internal/reporting/*",
+            "internal/progress/*"
+          ],
+          "forbidden_imports": [
+            "inferyard/internal/adapters",
+            "inferyard/internal/adapters/*",
+            "inferyard/internal/cleanup",
+            "inferyard/internal/cleanup/*",
+            "inferyard/internal/clientconnect",
+            "inferyard/internal/clientconnect/*",
+            "inferyard/internal/community",
+            "inferyard/internal/community/*",
+            "inferyard/internal/engines",
+            "inferyard/internal/engines/*",
+            "inferyard/internal/extensions",
+            "inferyard/internal/extensions/*",
+            "inferyard/internal/matrix",
+            "inferyard/internal/matrix/*",
+            "inferyard/internal/platforms",
+            "inferyard/internal/platforms/*",
+            "inferyard/internal/preparation",
+            "inferyard/internal/preparation/*",
+            "inferyard/internal/provisioning",
+            "inferyard/internal/provisioning/*",
+            "inferyard/internal/runtime",
+            "inferyard/internal/runtime/*",
+            "inferyard/internal/supervisor",
+            "inferyard/internal/supervisor/*"
+          ]
+        },
+        {
+          "name": "Core runtime, engine, and platform subsystems do not depend on top-level matrix, community, or cleanup orchestrators",
+          "sources": [
+            "internal/adapters/*",
+            "internal/agentbench/*",
+            "internal/engines/*",
+            "internal/extensions/*",
+            "internal/platforms/*",
+            "internal/preparation/*",
+            "internal/provisioning/*",
+            "internal/runtime/*",
+            "internal/supervisor/*",
+            "internal/tuning/*"
+          ],
+          "forbidden_imports": [
+            "inferyard/internal/cleanup",
+            "inferyard/internal/cleanup/*",
+            "inferyard/internal/community",
+            "inferyard/internal/community/*",
+            "inferyard/internal/matrix",
+            "inferyard/internal/matrix/*",
+            "inferyard/internal/progress",
+            "inferyard/internal/progress/*",
+            "inferyard/internal/reporting",
+            "inferyard/internal/reporting/*"
           ]
         },
         {
@@ -150,8 +331,7 @@
           "name": "model security policy",
           "paths": [
             "internal/modelguard/*",
-            "tools/check_modelguard_templates.py",
-            "tools/test_check_modelguard_templates.py"
+            "tools/check_modelguard_templates.py"
           ]
         },
         {
@@ -261,19 +441,12 @@
           ]
         },
         {
-          "name": "governance contracts",
-          "paths": ["internal/governance/*"]
-        },
-        {
           "name": "studio desktop shell",
           "paths": [
             "studio/main.go",
             "studio/options.go",
             "studio/dev_mode.go",
-            "studio/dev_mode_release.go",
-            "studio/dev_mode_release_test.go",
-            "studio/internal_dispatch_test.go",
-            "studio/options_release_test.go"
+            "studio/dev_mode_release.go"
           ]
         },
         {
@@ -325,14 +498,6 @@
           "paths": ["studio/scripts/*"]
         },
         {
-          "name": "studio e2e and ui verification",
-          "paths": ["studio/tests/*"]
-        },
-        {
-          "name": "installer script verification",
-          "paths": ["scripts/*.py"]
-        },
-        {
           "name": "release and r2 distribution tooling",
           "paths": [
             "tools/release*.py",
@@ -341,33 +506,22 @@
             "tools/sync_r2_engines.py",
             "tools/sync_org_avatars.py",
             "tools/ensure_r2_cors.py",
-            "tools/macos_sign.py",
-            "tools/test_release*.py",
-            "tools/test_publish_r2_release.py",
-            "tools/test_r2_account_budget.py",
-            "tools/test_sync_r2_engines.py",
-            "tools/test_sync_r2_retry.py",
-            "tools/test_sync_org_avatars.py",
-            "tools/test_ensure_r2_cors.py",
-            "tools/test_macos_sign.py",
-            "tools/test_nightly_ci.py"
+            "tools/macos_sign.py"
           ]
         },
         {
           "name": "engine integration gate tooling",
-          "paths": ["tools/engine_gate/*", "tools/test_engine_gate*.py"]
+          "paths": ["tools/engine_gate/*"]
         },
         {
           "name": "model e2e verification tooling",
-          "paths": ["tools/model_e2e/*", "tools/test_model_e2e.py"]
+          "paths": ["tools/model_e2e/*"]
         },
         {
           "name": "catalog security and tsnet credential tooling",
           "paths": [
             "tools/check_catalog_hf_security.py",
-            "tools/test_check_catalog_hf_security.py",
-            "tools/mint_tsnet_key.py",
-            "tools/test_mint_tsnet_key.py"
+            "tools/mint_tsnet_key.py"
           ]
         },
         {
@@ -376,12 +530,8 @@
             "tools/dev.py",
             "tools/test_changed.py",
             "tools/review_probe.py",
-            "tools/test_review_probe.py",
             "tools/regress_hardware.py",
-            "tools/test_regress_hardware.py",
-            "tools/daily_ops_preflight.py",
-            "tools/test_daily_ops_preflight.py",
-            "tools/test_governance.py"
+            "tools/daily_ops_preflight.py"
           ]
         }
       ]
@@ -391,7 +541,7 @@
         {
           "name": "Go main entrypoints live in cmd or studio entry packages",
           "paths": ["*/main.go"],
-          "allowed_paths": ["cmd/*", "studio/main.go", "studio/cmd/*", "studio/tests/*"]
+          "allowed_paths": ["cmd/*", "studio/main.go", "studio/cmd/*"]
         },
         {
           "name": "engine and agent drivers live in their domain packages",
@@ -404,19 +554,14 @@
           "allowed_paths": ["internal/embedded/data/*"]
         },
         {
-          "name": "studio UI stage scripts live under studio/tests/ui",
-          "paths": ["*_stage.py"],
-          "allowed_paths": ["studio/tests/ui/*"]
+          "name": "extension example subprocess drivers live under internal/extensions/examples",
+          "paths": ["*_agent.py", "*eval_echo.py", "*tuner.py"],
+          "allowed_paths": ["internal/extensions/examples/*"]
         },
         {
           "name": "studio packaging scripts live under studio/scripts",
           "paths": ["*package.py", "*release_common.py", "*_installer.py"],
           "allowed_paths": ["studio/scripts/*"]
-        },
-        {
-          "name": "python test modules stay within tooling or studio verification trees",
-          "paths": ["*test_*.py"],
-          "allowed_paths": ["tools/*", "scripts/*", "studio/scripts/*", "studio/tests/*"]
         }
       ]
     }

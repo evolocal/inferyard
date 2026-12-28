@@ -299,10 +299,6 @@ func (s *viewState) resolveInstalledEngineAssetForRecipe(wanted string) (core.En
 	return core.EngineAsset{}, false
 }
 
-func (s *viewState) launchFromCommunityRecipe(target community.DeepLinkLaunchTarget) {
-	s.launchCommunityRecipeWithMode(target, false)
-}
-
 func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunchTarget, directStart bool) {
 	modelAsset, found := s.resolveInstalledModelForRecipe(target.ArtifactID, target.Title)
 	if s.checkLaunchRecipeSecurity(target, pick(found, &modelAsset, (*core.ModelAsset)(nil))) {

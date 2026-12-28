@@ -47,7 +47,6 @@ type (
 
 var canonicalOSOpsPlatforms = [3]osOpsPlatform{{"os_windows", "common.os.windows"}, {"os_linux", "common.os.linux"}, {"os_macos", "common.os.macos"}}
 
-func rptDot(c s.Color) { ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), rptNS, s.Background(c)) }
 func rptHeadingRow(ic func() *ui.SVG, sz float32, c s.Color, ttl string, l int) ui.Element {
 	return hCenter(design.TokensOf().Space.Rel.Tight, func() { rptIcon(ic, sz, c); heading(ttl, l) })
 }

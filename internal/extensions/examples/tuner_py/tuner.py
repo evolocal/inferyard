@@ -1,12 +1,18 @@
 """Zero-dependency InferYard adaptive tuner extension speaking NDJSON JSON-RPC 2.0 over stdio."""
 
+from __future__ import annotations
+
 import json
 import math
 import sys
 
 SOURCE_ID = "ext_tuner_demo"
 
-MANIFEST = {
+type JsonScalar = str | int | float | bool | None
+type JsonData = JsonScalar | list[JsonData] | dict[str, JsonData]
+type JsonObject = dict[str, JsonData]
+
+MANIFEST: JsonObject = {
     "schema_version": 1,
     "id": "ext-tuner-demo",
     "source_id": SOURCE_ID,
@@ -40,7 +46,7 @@ class RPCError(Exception):
         self.message = message
 
 
-def make_arm(name: str, description: str, knob: str, value: object, answer_class: str, args: dict) -> dict:
+def make_arm(name: str, description: str, knob: str, value: JsonScalar, answer_class: str, args: JsonObject) -> JsonObject:
     return {
         "plan": {
             "name": name,
@@ -53,14 +59,14 @@ def make_arm(name: str, description: str, knob: str, value: object, answer_class
     }
 
 
-def extract_request(params: dict) -> dict:
+def extract_request(params: JsonObject) -> JsonObject:
     req = params.get("request")
     if isinstance(req, dict):
         return req
     return params
 
 
-def handle_plan(params: dict) -> dict:
+def handle_plan(params: JsonObject) -> JsonObject:
     req = extract_request(params)
     family = str(req.get("family") or "sglang").strip().lower()
     opts = req.get("options") if isinstance(req.get("options"), dict) else {}
@@ -142,7 +148,7 @@ def handle_plan(params: dict) -> dict:
     }
 
 
-def handle_suggest_next_arm(params: dict) -> dict:
+def handle_suggest_next_arm(params: JsonObject) -> JsonObject:
     raw_history = params.get("history")
     if raw_history is None:
         raw_history = []
@@ -214,7 +220,7 @@ def handle_suggest_next_arm(params: dict) -> dict:
     return {"done": False, "arm": arm}
 
 
-def validate_flag(flag: str, value: object) -> object:
+def validate_flag(flag: str, value: JsonData) -> JsonScalar:
     key = flag.strip()
     low = key.lower()
     if low in FORBIDDEN_FLAGS:
@@ -256,7 +262,7 @@ def validate_flag(flag: str, value: object) -> object:
     raise RPCError(-32602, f"unsupported overlay flag: {flag}")
 
 
-def handle_sanitize_overlay(params: dict) -> dict:
+def handle_sanitize_overlay(params: JsonObject) -> JsonObject:
     wrapped = isinstance(params.get("overlay"), dict)
     ov = params["overlay"] if wrapped else params
     if not isinstance(ov, dict):
@@ -305,7 +311,7 @@ def handle_sanitize_overlay(params: dict) -> dict:
     return {"overlay": clean} if wrapped else clean
 
 
-def dispatch(method: str, params: dict) -> dict:
+def dispatch(method: str, params: JsonObject) -> JsonObject:
     if method == "manifest":
         return MANIFEST
     if method == "plan":
@@ -317,7 +323,7 @@ def dispatch(method: str, params: dict) -> dict:
     raise RPCError(-32601, f"method not found: {method}")
 
 
-def write_response(payload: dict) -> None:
+def write_response(payload: JsonObject) -> None:
     sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
     sys.stdout.flush()
 
