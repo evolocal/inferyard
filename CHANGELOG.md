@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.78
+
+- fix(provisioning,ui): raise runtime version query timeout floor and prioritize invokable Windows UIA targets (#893)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13759, splash 1.9.3, ninfer 2026-12-28.8) (#891)
+- test(studio): decouple Splash update evaluation test from verified catalog version (#890)
+- fix(studio,ui): stabilize drawer close click, scroll offset retry, and tunnel port test (#889)
+- fix(ui-e2e): match current UID session in macOS desktop preflight (#888)
+- fix(hostlock,ui): honor INFERYARD_HOST_LOCK_DIR centrally and avoid WebView scroll hit-point traps (#887)
+- chore(pluvy): scope policy to production sources, cover extension examples, deepen import boundaries, and prune dead Go helpers (#886)
+- chore(pluvy,ci): upgrade to v0.0.8, unify Go/Python policy, and expand gates (#885)
+- fix(modelguard): avoid false positives on official XML tool templates and add benign corpus gate (#883)
+- feat(eval,studio): add end-to-end URL preflight, security audit, and one-click run/eval (#884)
+- fix(studio): right-align chat sidebar nav count and streaming indicator (#882)
+
 ## 0.0.77
 
 - test(studio,chat): wait for bus chat.updated seq before waking hidden page (#880)
