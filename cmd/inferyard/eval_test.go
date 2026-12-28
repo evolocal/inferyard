@@ -54,7 +54,9 @@ func runEvalTest(t *testing.T, args []string, inspect provisioning.ModelInspectR
 		deps.isTTYFn = func() bool { return false }
 		deps.homeDirFn = func() (string, error) { return t.TempDir(), nil }
 		deps.hostnameFn = func() (string, error) { return "test-node", nil }
-		deps.inspectFn = func(context.Context, provisioning.ModelInspectOptions) (provisioning.ModelInspectResult, error) { return inspect, nil }
+		deps.inspectFn = func(context.Context, provisioning.ModelInspectOptions) (provisioning.ModelInspectResult, error) {
+			return inspect, nil
+		}
 		deps.inspectLocalFn = func(context.Context, modelguard.LocalInspectRequest, modelguard.Policy) (modelguard.Report, error) {
 			return modelguard.Report{Verdict: modelguard.VerdictPass, CanOverride: true}, nil
 		}
@@ -240,7 +242,10 @@ func TestEvalSkipBenchAcquireProbeAndErrors(t *testing.T) {
 	writeJSONFile(t, filepath.Join(engDir, "installation.json"), M{"family": "llama-cpp", "executable": "/fake/llama-server"})
 	acqCalled := false
 	code, doc, _, _ = runEvalTest(t, []string{"https://huggingface.co/org/repo", "--out", filepath.Join(t.TempDir(), "local"), "--engine", engDir, "--yes", "--skip-bench"}, evalTestInspect(), func(d *evalDeps) {
-		d.acquireFn = func(context.Context, provisioning.ModelAcquireOptions, string, bool, bool) (map[string]any, error) { t.Fatal("acquire must not run for local engine"); return nil, nil }
+		d.acquireFn = func(context.Context, provisioning.ModelAcquireOptions, string, bool, bool) (map[string]any, error) {
+			t.Fatal("acquire must not run for local engine")
+			return nil, nil
+		}
 		d.acquireModelFn = func(_ context.Context, o provisioning.ModelAcquireOptions) (map[string]any, error) {
 			acqCalled = true
 			return map[string]any{"model": filepath.Join(o.OutDir, "model.gguf")}, nil
@@ -259,8 +264,14 @@ func TestEvalReuseModelAndLocalAudit(t *testing.T) {
 	writeJSONFile(t, filepath.Join(engDir, "installation.json"), M{"family": "llama-cpp", "executable": "/fake/llama-server"})
 	var auditedPath string
 	code, doc, _, _ := runEvalTest(t, []string{"https://huggingface.co/org/repo", "--out", out, "--engine", engDir, "--yes", "--skip-bench"}, evalTestInspect(), func(d *evalDeps) {
-		d.acquireFn = func(context.Context, provisioning.ModelAcquireOptions, string, bool, bool) (map[string]any, error) { t.Fatal("acquire must not run when model is reused"); return nil, nil }
-		d.acquireModelFn = func(context.Context, provisioning.ModelAcquireOptions) (map[string]any, error) { t.Fatal("acquireModel must not run when model is reused"); return nil, nil }
+		d.acquireFn = func(context.Context, provisioning.ModelAcquireOptions, string, bool, bool) (map[string]any, error) {
+			t.Fatal("acquire must not run when model is reused")
+			return nil, nil
+		}
+		d.acquireModelFn = func(context.Context, provisioning.ModelAcquireOptions) (map[string]any, error) {
+			t.Fatal("acquireModel must not run when model is reused")
+			return nil, nil
+		}
 		d.inspectLocalFn = func(_ context.Context, req modelguard.LocalInspectRequest, _ modelguard.Policy) (modelguard.Report, error) {
 			auditedPath = req.ModelPath
 			return modelguard.Report{Verdict: modelguard.VerdictPass, CanOverride: true}, nil
@@ -284,8 +295,14 @@ func TestEvalReuseModelAndLocalAudit(t *testing.T) {
 
 	blockedAudit := func(canOverride bool) func(*evalDeps) {
 		return func(d *evalDeps) {
-			d.acquireFn = func(context.Context, provisioning.ModelAcquireOptions, string, bool, bool) (map[string]any, error) { t.Fatal("acquire must not run"); return nil, nil }
-			d.acquireModelFn = func(context.Context, provisioning.ModelAcquireOptions) (map[string]any, error) { t.Fatal("acquireModel must not run"); return nil, nil }
+			d.acquireFn = func(context.Context, provisioning.ModelAcquireOptions, string, bool, bool) (map[string]any, error) {
+				t.Fatal("acquire must not run")
+				return nil, nil
+			}
+			d.acquireModelFn = func(context.Context, provisioning.ModelAcquireOptions) (map[string]any, error) {
+				t.Fatal("acquireModel must not run")
+				return nil, nil
+			}
 			d.inspectLocalFn = func(context.Context, modelguard.LocalInspectRequest, modelguard.Policy) (modelguard.Report, error) {
 				return modelguard.Report{Verdict: modelguard.VerdictBlock, CanOverride: canOverride, Findings: []modelguard.Finding{{Code: "unsafe_template", Severity: modelguard.VerdictBlock}}}, nil
 			}
@@ -304,7 +321,7 @@ func TestEvalMatrixPlansPublishAndCustomSuite(t *testing.T) {
 	noErr(t, os.MkdirAll(reports, 0o755))
 	plans := []map[string]any{}
 	code, doc, _, _ := runEvalTest(t, []string{"https://huggingface.co/org/repo", "--out", out, "--reports-root", reports, "--yes"}, evalTestInspect(), func(d *evalDeps) {
-			d.matrixRunFn = func(_ context.Context, o matrix.ExecuteOptions) (int, matrix.CommandEnvelope, error) {
+		d.matrixRunFn = func(_ context.Context, o matrix.ExecuteOptions) (int, matrix.CommandEnvelope, error) {
 			checked, err := matrix.LoadPlan(o.PlanPath)
 			noErr(t, err)
 			plans = append(plans, checked)

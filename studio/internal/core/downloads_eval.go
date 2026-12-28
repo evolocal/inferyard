@@ -211,6 +211,7 @@ func (s *Service) followUpRemoteURLEval(ctx context.Context, nodeID string, req 
 		s.publishURLEvalState(nodeID, taskID, pickStr(task.State == "cancelled", "cancelled", "failed"), task.OutPath, task.Error, nil)
 		return
 	}
+	_, _ = s.RefreshNodeAssets(ctx, nodeID)
 	snap, apiErr := s.Node(nodeID)
 	if apiErr != nil {
 		s.publishURLEvalState(nodeID, taskID, "failed", task.OutPath, apiErr, nil)
@@ -250,7 +251,7 @@ func (s *Service) waitDownloadTerminal(ctx context.Context, taskID string) (Down
 	defer unsub()
 	for {
 		for _, d := range s.Downloads() {
-			if d.TaskId == taskID && d.State != "downloading" {
+			if d.TaskId == taskID && terminal(d.State) {
 				return d, true
 			}
 		}

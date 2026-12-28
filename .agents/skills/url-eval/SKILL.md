@@ -34,7 +34,7 @@ inferyard eval '<url>' --dry-run
 | `suites` | `default`（固定 `zh-core`）、`selected`、`available`（`zh-core`、`zh-smoke`、`zh-os-ops`、`zh-svg-pelican`、`agent-interaction`） |
 | `human_summary` | 面向人类的本地化摘要（来源、安全、推荐、引擎、题集） |
 | `next_command` | 预检生成的下一条执行命令（自动带上条件参数）；为空表示被阻断，不得自行拼命令绕过 |
-| `model_requests_sent` | 预检发出的远端 API 请求计数 |
+| `model_requests_sent` | 预检期间向模型服务发出的推理请求数，固定为 `0` |
 
 ## Step 2 向人类透明汇报并确认边界
 
@@ -75,7 +75,7 @@ inferyard eval '<pinned_url>' --suite zh-core --yes
 
 - 质量分（`passed/total`）、速度、峰值内存（peak RSS）。
 - 是否使用了安全覆盖：出现 `security_override: true` 时必须显式告知人类。
-- 报告路径：`<out>/report/studio.json`（CLI 会自动镜像发布到 Studio 共享 `reports/` 目录，默认工作区 `~/.inferyard/workspace/`），给出绝对路径或 report 引用，说明可在 InferYard Studio 直接打开查看。
+- 报告路径：`<out>/matrix/report/studio.json`（多题集时为 `<out>/matrix-<suite>/report/studio.json`，CLI 也会自动发布到 Studio 共享 `reports/` 目录，默认工作区 `~/.inferyard/workspace/`），给出绝对路径或 report 引用，说明可在 InferYard Studio 直接打开查看。
 - 被跳过或缺失的项（如 `--skip-bench`、安全阻断）保持空值，不补零、不编造。
 
 ## 边界

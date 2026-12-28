@@ -83,7 +83,7 @@ func TestW4cMCPRealBinaryStdioLifecycle(t *testing.T) {
 	call := func(id int, name string, args M) M { return rpc(id, "tools/call", M{"name": name, "arguments": args}) }
 	r := rpc(1, "initialize", M{"protocolVersion": "2024-11-05", "capabilities": M{}})
 	want(t, r["protocolVersion"] == "2024-11-05" && r["serverInfo"].(M)["name"] == "inferyard", "initialize: %+v", r)
-	want(t, len(rpc(2, "tools/list", nil)["tools"].(S)) == 4 && call(3, "schema", M{"name": "matrix_summary"})["isError"] != true && call(4, "matrix_validate", M{"plan": w4cSamplePlan("0.0.0-mismatch")})["structuredContent"].(M)["valid"] == false, "tools/list/schema/validate failed")
+	want(t, len(rpc(2, "tools/list", nil)["tools"].(S)) == 6 && call(3, "schema", M{"name": "matrix_summary"})["isError"] != true && call(4, "matrix_validate", M{"plan": w4cSamplePlan("0.0.0-mismatch")})["structuredContent"].(M)["valid"] == false, "tools/list/schema/validate failed")
 	plan, planPath, outDir := w4cSamplePlan(version), filepath.Join(tmp, "mcp-plan.json"), filepath.Join(tmp, "mcp-out")
 	writeJSONFile(t, planPath, plan)
 	seedTerminalResumeDir(t, outDir, plan)

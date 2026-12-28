@@ -132,31 +132,6 @@ func ParseResolvableSource(rawURL, kind string) (ResolvableModelSource, error) {
 func ParseResolvableSourceWithEndpoint(rawURL, kind, hfEndpoint string) (ResolvableModelSource, error) {
 	return parseResolvableSourceWithEndpoint(rawURL, kind, hfEndpoint)
 }
-func IsPinnedModelURL(rawURL string) bool {
-	_, err := parseSourceWithEndpoint(strings.TrimSpace(rawURL), "")
-	return err == nil
-}
-func IsPinnedDirectoryURL(rawURL string) bool {
-	_, err := parseDirectorySourceWithEndpoint(strings.TrimSpace(rawURL), false, "")
-	return err == nil
-}
-func PinnedModelRevision(rawURL string) string {
-	trimmed := strings.TrimSpace(rawURL)
-	if src, err := parseSourceWithEndpoint(trimmed, ""); err == nil {
-		return src.Revision
-	}
-	if dir, err := parseDirectorySourceWithEndpoint(trimmed, false, ""); err == nil {
-		return dir.Revision
-	}
-	return ""
-}
-func IsResolvableModelURL(rawURL string) bool {
-	_, err := ParseResolvableSource(strings.TrimRight(RewriteModelScopeLegacyURL(strings.TrimSpace(rawURL)), "/"), "auto")
-	return err == nil
-}
-func IsSupportedModelURL(rawURL string) bool {
-	return IsPinnedModelURL(rawURL) || IsPinnedDirectoryURL(rawURL) || IsResolvableModelURL(rawURL)
-}
 func sourceFilename(p string) string { return p[strings.LastIndexByte(p, '/')+1:] }
 func (s ModelDirectorySource) PinnedURL() string {
 	return fmt.Sprintf("https://%s/%s/tree/%s%s", s.Host(), s.Repository, s.Revision, pick(s.Subpath == "", "", "/"+quoteURLPath(s.Subpath)))
@@ -225,18 +200,6 @@ func platformForHostWithEndpoint(host, hfEndpoint string) string {
 		return pick(err == nil && u.Host != "" && low == strings.ToLower(u.Host), "huggingface", "")
 	}
 }
-func canonicalModelHost(host string) string {
-	switch low := strings.ToLower(host); low {
-	case "www.huggingface.co", "hf.co", "www.hf.co":
-		return "huggingface.co"
-	case "www." + HFMirrorHost:
-		return HFMirrorHost
-	case "www.modelscope.cn":
-		return "modelscope.cn"
-	default:
-		return low
-	}
-}
 func buildFileDownloadURLWithEndpoint(platform, repository, revision, filePath, hfEndpoint string) string {
 	if platform == "huggingface" {
 		return fmt.Sprintf("%s/%s/resolve/%s/%s", effectiveHFEndpoint(hfEndpoint), repository, revision, quoteURLPath(filePath))
@@ -260,10 +223,7 @@ func parseModelURLParts(rawURL, hfEndpoint string, allowDownloadQuery bool, minP
 		pErr != nil || u.Scheme != "https" || u.User != nil || strings.Contains(u.Host, "@") {
 		return "", "", nil, nil, bad
 	}
-	host = strings.ToLower(u.Host)
-	if relaxHost {
-		host = canonicalModelHost(host)
-	}
+	host = pick(relaxHost, canonicalModelHost(strings.ToLower(u.Host)), strings.ToLower(u.Host))
 	platform = platformForHostWithEndpoint(host, hfEndpoint)
 	if platform == "" || (allowDownloadQuery && strings.Contains(rawURL, "?") && u.RawQuery != "download=true" && u.RawQuery != "download=1") {
 		return "", "", nil, nil, bad
