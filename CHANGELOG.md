@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.0.77
+
+- test(studio,chat): wait for bus chat.updated seq before waking hidden page (#880)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13735, omlx 0.8.10.dev1) (#878)
+- fix(studio,version): parse and compare PEP 440 dev and prerelease engine versions (#877)
+- fix(studio): preserve concurrent live memory refresh and Windows fake server chat e2e (#876)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13733, ninfer 2026-12-27.9) (#875)
+- fix(studio,ui): refine Agent label copy and installed card micro-badge layout (#874)
+- fix(studio): address newcomer UX audit across chat, SVG reports, services, models, and benchmark ETA (#873)
+- feat(catalog,studio): add Agent Ready category and Community-Tuned column (#872)
+- test(clientconnect,e2e): add Studio gateway E2E and live client contract tests (#871)
+- fix(studio,l10n): rename zh-Hans benchmark workspace copy from 跑分测评 to 模型测评 (#870)
+- fix(studio,ui): repair macOS UI E2E and Linux AT-SPI XTEST smoke navigation (#869)
+- feat(studio,design): streamline Day-0 newcomer UX and enforce zero-capsule visual hierarchy (#868)
+- fix(studio): address round-2 UX audit findings across services, chat, models, and reports (#867)
+- feat(studio): resolve Wave 1-3 UX bottlenecks across chat, memory, eval, tune, and services (#866)
+- fix(studio): optically align macOS traffic lights with back and sidebar toggle buttons (#865)
+- feat(studio): compact agent clients dock and add terminal logo selectors (#864)
+- fix(studio): suppress outdated venv updates in evaluateEngineUpdates (#863)
+- fix(gguf,studio,provisioning): gate inkling2/muse-glimmer llama.cpp compatibility, prefer official llama.cpp, and preserve log tail root cause (#861)
+- feat(studio): show Agent clients dock on Overview for running services (#860)
+- fix(studio): scope download tasks to engines/models pages and auto-hide completed items (#862)
+- fix(studio): align quick-start model badges, action buttons, and metadata (#859)
+- chore(deps): update github.com/egoist/mygo to v1.0.0-beta.17 (#858)
+- fix(ci,studio,engine-gate): repair daily CI regressions and Splash draft discovery (#857)
+- fix(studio): align control heights, empty services headers, and sidebar labels across pages (#854)
+- chore(engines): promote verified upgrades (llama-cpp-upstream b13722, ninfer 2026-12-26.9) (#855)
+- fix(agents,studio): repair local agent launches, add Agent Ready badges and terminal selector (#852)
+- fix(studio): align workbench cards, model picker popups, and cross-page visual layouts (#853)
+- feat(security,studio): add ModelGuard anti-poisoning defense, 6 kernel gates, CLI audit, and Studio UX (#850)
+- fix: eliminate wave-1 hardcoding bugs, unify credential redaction, and align topology (#851)
+- feat(studio): localize auto-tune pending items, skip reasons, and progress details (#849)
+- feat(studio): overhaul first-run UX, wide-screen layouts, Agent connect dock, and visual polish (#848)
+- feat(governance): adopt century maintenance standard, executable topology, and zero-comment tests (#847)
+- fix: eliminate 49 silent-failure vulnerabilities across core, proxy, adapters, community, and studio (#845)
+- test(studio): harden Studio E2E UI coverage, headless matrix, and CI gates (#846)
+
 ## 0.0.76
 
 - test(studio): align native UI E2E suites and cross-OS smoke with recent Studio updates (#843)
