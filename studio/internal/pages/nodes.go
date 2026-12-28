@@ -794,8 +794,8 @@ func (v *viewState) renderRemoteStorageSummary(node core.NodeSnapshot, assets in
 	ndSunken("remote-storage-summary-"+node.Record.NodeID, at, t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Radius.Control, dlDo(func() { captionNum(stLine).Style(dlMin0) }, func() { collapseReveal(exK, hasEx, at, exRows) }), sizeHeightTransition())
 }
 func (v *viewState) renderRemoteModelsCatalog(node core.NodeSnapshot, assets inferyard.AssetScan) {
-	v.renderRemoteUnifiedModelCatalog(node, assets)
 	v.renderRemoteURLEvalFold(node)
+	v.renderRemoteUnifiedModelCatalog(node, assets)
 }
 func (v *viewState) renderRemoteEnginesCatalog(node core.NodeSnapshot, assets inferyard.AssetScan) {
 	t, plat, fams, rec, st, cuda, rend := design.TokensOf(), nodeTargetPlatform(node), v.remoteEngineFamilies(node), v.recommendedEngineFamilies(), v.remoteEngineUI(), nodePrefersCUDA(node), v.renderManagedCatalogEngineRow

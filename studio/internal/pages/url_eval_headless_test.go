@@ -59,8 +59,8 @@ func urlEvalStub(t *testing.T, inspectFn func(string, string, []string) (inferya
 	}
 }
 
-func urlEvalScrollBottom(tt *ui.Tester, s *viewState) {
-	s.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
+func urlEvalScrollTop(tt *ui.Tester, s *viewState) {
+	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 	settleFrames(tt)
 }
 
@@ -85,9 +85,9 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 		s.markModelsTabManual(modelsTabDownloadable)
 		updates, tt := t2BindRefresh(s, nil), renderThemed(s.view, 1280, 2600)
 		defer tt.Close()
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		overlayClickSettle(t, tt, tr("downloads.models.custom_url_fold"))
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		urlLbl, resLbl := tr("downloads.models.custom_url_label"), tr("downloads.models.resolve_url")
 		replaceTextBoxInput(t, tt, urlLbl, "https://hf.co/unsloth/Qwen3-8B-GGUF", true)
 		overlayClickSettle(t, tt, resLbl)
@@ -96,7 +96,7 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 			return s.ensureDownloadsUI().urlEval.inspect != nil
 		})
 		settleFrames(tt)
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		requireTexts(t, tt, tr("downloads.url_eval.security.pass"))
 		panel := &s.ensureDownloadsUI().urlEval
 		t2Assert(t, slices.Equal(panel.suites(), []string{"zh-core"}), "default suites = %v", panel.suites())
@@ -108,7 +108,7 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 		t2Assert(t, slices.Equal(panel.suites(), []string{"zh-core", "zh-smoke"}), "multi suites = %v", panel.suites())
 		overlayClickSettle(t, tt, "zh-smoke")
 		t2Assert(t, slices.Equal(panel.suites(), []string{"zh-core"}), "restored suites = %v", panel.suites())
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		overlayClickSettle(t, tt, tr("downloads.url_eval.action.download_and_eval"))
 		drainNodeUpdates(t, updates, "start url eval", func() bool {
 			tt.Frame()
@@ -136,9 +136,9 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 		s.markModelsTabManual(modelsTabDownloadable)
 		updates, tt := t2BindRefresh(s, nil), renderThemed(s.view, 1280, 2600)
 		defer tt.Close()
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		overlayClickSettle(t, tt, tr("downloads.models.custom_url_fold"))
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		replaceTextBoxInput(t, tt, tr("downloads.models.custom_url_label"), "https://hf.co/unsloth/Qwen3-8B-GGUF", true)
 		overlayClickSettle(t, tt, tr("downloads.models.resolve_url"))
 		drainNodeUpdates(t, updates, "inspect blocked repo", func() bool {
@@ -146,8 +146,10 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 			return s.ensureDownloadsUI().urlEval.inspect != nil
 		})
 		settleFrames(tt)
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		requireTexts(t, tt, tr("downloads.url_eval.security.block_locked"), securityFindingSummaryText(finding), tr("downloads.url_eval.security.override_locked"))
+		requireNoTexts(t, tt, tr("downloads.url_eval.suites_label"))
+		requireNoRole(t, tt, ui.RoleButton, tr("downloads.models.download_custom_label"))
 		for _, key := range []string{"downloads.url_eval.action.download_only", "downloads.url_eval.action.download_and_run", "downloads.url_eval.action.download_and_eval"} {
 			t2Assert(t, requireRole(t, tt, ui.RoleButton, tr(key)).Disabled, "%s must be disabled for confirmed advisory", key)
 		}
@@ -183,7 +185,7 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 		})
 		settleFrames(tt)
 		requireTexts(t, tt, tr("downloads.url_eval.security.pass"))
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		overlayClickSettle(t, tt, tr("downloads.url_eval.action.download_and_eval"))
 		drainNodeUpdates(t, updates, "benchmark page eval start", func() bool {
 			tt.Frame()
@@ -214,9 +216,9 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 		s.markModelsTabManual(modelsTabDownloadable)
 		updates, tt := t2BindRefresh(s, nil), renderThemed(s.view, 1280, 2600)
 		defer tt.Close()
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		overlayClickSettle(t, tt, tr("downloads.models.custom_url_fold"))
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		replaceTextBoxInput(t, tt, tr("downloads.models.custom_url_label"), "https://hf.co/unsloth/Qwen3-8B-GGUF", true)
 		overlayClickSettle(t, tt, tr("downloads.models.resolve_url"))
 		drainNodeUpdates(t, updates, "inspect heuristic block", func() bool {
@@ -224,7 +226,7 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 			return s.ensureDownloadsUI().urlEval.inspect != nil
 		})
 		settleFrames(tt)
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		requireTexts(t, tt, tr("downloads.url_eval.security.block_override"), tr("downloads.url_eval.security.override_allowed"))
 		evalBtn := func() ui.AccessInfo {
 			return requireRole(t, tt, ui.RoleButton, tr("downloads.url_eval.action.download_and_eval"))
@@ -232,7 +234,7 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 		t2Assert(t, evalBtn().Disabled, "override must be required before heuristic block")
 		clickMatchedRole(t, tt, ui.RoleCheckBox, tr("downloads.url_eval.security.override_checkbox"), false)
 		settleFrames(tt)
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		t2Assert(t, !evalBtn().Disabled, "override checkbox must enable eval action")
 		overlayClickSettle(t, tt, tr("downloads.url_eval.action.download_and_eval"))
 		drainNodeUpdates(t, updates, "override eval start", func() bool {
@@ -265,9 +267,9 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 		node.DeviceSnapshot.Snapshot, node.AssetsSnapshot.Parsed = testNodeDeviceJSON("linux", "amd64", "Ryzen", 64, "NVIDIA GeForce RTX 4090", 24, 1), &inferyard.AssetScan{}
 		updates, tt := t2BindRefresh(s, nil), renderThemed(s.view, 1280, 1400)
 		defer tt.Close()
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		overlayClickSettle(t, tt, trf("nodes.lib.custom_url_fold", "node", "Linux GPU"))
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		replaceTextBoxInput(t, tt, tr("nodes.lib.custom_url_label"), "https://hf.co/unsloth/Qwen3-8B-GGUF", true)
 		overlayClickSettle(t, tt, tr("downloads.url_eval.preflight_action"))
 		drainNodeUpdates(t, updates, "remote inspect", func() bool {
@@ -275,7 +277,7 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 			return s.nodes.remoteURLEval.panel.inspect != nil
 		})
 		settleFrames(tt)
-		urlEvalScrollBottom(tt, s)
+		urlEvalScrollTop(tt, s)
 		requireTexts(t, tt, tr("downloads.url_eval.security.pass"))
 		overlayClickSettle(t, tt, tr("downloads.url_eval.action.download_and_eval"))
 		drainNodeUpdates(t, updates, "remote eval start", func() bool {

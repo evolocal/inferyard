@@ -275,8 +275,8 @@ func catalogHumanSize(b int64) string {
 func (v *viewState) downloadsModelsTab() {
 	st, t := v.ensureDownloadsUI(), design.TokensOf()
 	vStack(t.Space.Rel.Section, func() {
-		v.renderLocalUnifiedModelCatalog(st)
 		v.renderLocalURLEvalFold("downloads-custom-model-url", tr("downloads.models.custom_url_fold"), st)
+		v.renderLocalUnifiedModelCatalog(st)
 	}).Key("downloads-models-tab")
 }
 func isCUDAEngineBuild(b core.EnginePlatformBuild) bool {

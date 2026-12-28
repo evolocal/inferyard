@@ -231,7 +231,7 @@ func (v *viewState) startURLInspect(res *modelResolveState, panel *urlEvalPanelS
 		callIf(!stale && reqCtx.Err() == nil, func() { v.updateViewIfActive(ndNoop) })
 	}()
 }
-func (v *viewState) urlEvalResolveAction(res *modelResolveState, panel *urlEvalPanelState, sync func(bool) (string, string)) func() {
+func (v *viewState) urlEvalPreflightAction(res *modelResolveState, panel *urlEvalPanelState, nodeID string, singleResolve bool, sync func(bool) (string, string)) func() {
 	return v.act(func() {
 		trm, tok := sync(true)
 		if trm == "" || !core.IsSupportedModelURL(trm) || tokenNameError(tok) != "" || res.resolving {
@@ -241,21 +241,8 @@ func (v *viewState) urlEvalResolveAction(res *modelResolveState, panel *urlEvalP
 			res.errText = dlTR("downloads.resolve.service_not_ready")
 			return
 		}
-		if urlEvalIsSingleFileURL(trm) {
+		if singleResolve && urlEvalIsSingleFileURL(trm) {
 			v.startURLResolve(res, trm, tok)
-			return
-		}
-		v.startURLInspect(res, panel, trm, tok, "", panel.suites())
-	})
-}
-func (v *viewState) urlEvalInspectAction(res *modelResolveState, panel *urlEvalPanelState, nodeID string, sync func(bool) (string, string)) func() {
-	return v.act(func() {
-		trm, tok := sync(true)
-		if trm == "" || !core.IsSupportedModelURL(trm) || tokenNameError(tok) != "" || res.resolving {
-			return
-		}
-		if v.service == nil {
-			res.errText = dlTR("downloads.resolve.service_not_ready")
 			return
 		}
 		v.startURLInspect(res, panel, trm, tok, nodeID, panel.suites())
@@ -321,14 +308,29 @@ func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelR
 	locked := urlEvalSecurityLocked(sec)
 	dis := v.busy || panel.starting || extraDis || !hasVariant || !variant.DiskOK || !urlEvalStartable(sec, panel.allowUnsafe)
 	secLbl, secKind := urlEvalSecurityBadge(sec)
+	rev, pinnedURL := trim(ins.Revision), trim(cmp.Or(variant.PinnedURL, ins.PinnedURL))
 	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, g.Tight, func() {
-		hWrapCenter(g.Tight, func() {
-			smBadge(secLbl, secKind, badgeSoft)
-			emitIf(hasVariant, func() {
-				smBadge(catalogHumanSize(variant.Bytes), design.StateNeutral, badgeSoft)
-				smBadge(urlEvalFitLabel(variant.Fit), urlEvalFitKind(variant.Fit), badgeSoft)
+		hRow(g.Tight, func() {
+			hWrapCenter(g.Tight, func() {
+				smBadge(secLbl, secKind, badgeSoft)
+				emitIf(hasVariant && !locked && len(ins.Variants) <= 1, func() {
+					secondaryCaption(cmp.Or(variant.Filename, ins.Filename)+" · "+catalogHumanSize(variant.Bytes)).Style(dlMin0, style.FontFeatures("tnum"))
+				})
+			}).Style(dlGrow, dlMin0)
+			emitIf(rev != "" || pinnedURL != "", func() {
+				cpURL := v.act(func() { v.copyDownloadText(tr("downloads.copy_subject.pinned_url"), pinnedURL) })
+				ui.Row().Style(dlNoSh, style.Align(style.Center), style.Gap(g.Atomic)).Children(dlDo(
+					func() {
+						emitIf(rev != "", func() {
+							ui.Text(rev[:min(8, len(rev))]).Selectable().Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(c.FgTertiary))
+						})
+					},
+					func() {
+						emitIf(pinnedURL != "", func() { cardGhostIconButton(remixicon.Copy, tr("downloads.models.copy_pinned_url")).OnClick(cpURL) })
+					},
+				))
 			})
-		})
+		}).Style(style.Align(style.Center))
 		callIf(urlEvalSecuritySummary(sec) != "", func() { mutedCaption(urlEvalSecuritySummary(sec)) })
 		callIf(len(sec.Findings) > 0, func() {
 			vStack(g.Atomic, func() {
@@ -337,31 +339,37 @@ func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelR
 					hRow(g.Tight, func() {
 						colorDot(6, stateCol(kind))
 						bodyTxt(securityFindingSummaryText(f), c.FgSecondary, dlGrow, dlMin0)
-					})
+					}).Style(style.Align(style.Center))
 				}
 			})
 		})
 		emitIf(sec.Blocked() && !locked, func() {
 			design.Checkbox(bindSignal(&panel.allowUnsafe, true), tr("downloads.url_eval.security.override_checkbox"))
 		})
-		emitIf(len(ins.Variants) > 1, func() {
-			opts := make([]design.NativeSelectOption[string], 0, len(ins.Variants))
-			for _, vr := range ins.Variants {
-				opts = append(opts, design.NativeSelectOption[string]{Value: vr.ID, Label: cmp.Or(vr.Label, vr.Filename, vr.ID) + " · " + catalogHumanSize(vr.Bytes) + " · " + urlEvalFitLabel(vr.Fit)})
-			}
-			selectField(tr("downloads.url_eval.variant_label"), "", &panel.variantID, opts)
-		})
-		emitIf(hasVariant, func() {
-			eng := trim(cmp.Or(ins.Engine.Family, variant.EngineFamily) + " " + ins.Engine.Version)
-			emitIf(eng != "", func() { captionNum(trf("downloads.url_eval.engine_line", "engine", eng)) })
-			emitIf(ins.Engine.ManualOnly, func() { capTxt(tr("downloads.url_eval.engine_manual"), stateCol(design.StateWarning)) })
-			hWrapCenter(g.Tight, func() {
-				smBadge(urlEvalFitLabel(variant.Fit), urlEvalFitKind(variant.Fit), badgeSoft)
-				captionNum(trf("downloads.url_eval.hw_fit_memory", "memory", catalogHumanSize(variant.EstimatedMemBytes)))
-				smBadge(pick(variant.DiskOK, tr("downloads.url_eval.hw_disk_ok"), tr("downloads.url_eval.hw_disk_low")), pick(variant.DiskOK, design.StateSuccess, design.StateDanger), badgeSoft)
+		emitIf(!locked, func() {
+			emitIf(len(ins.Variants) > 1, func() {
+				opts := make([]design.NativeSelectOption[string], 0, len(ins.Variants))
+				for _, vr := range ins.Variants {
+					opts = append(opts, design.NativeSelectOption[string]{Value: vr.ID, Label: cmp.Or(vr.Label, vr.Filename, vr.ID) + " · " + catalogHumanSize(vr.Bytes) + " · " + urlEvalFitLabel(vr.Fit)})
+				}
+				selectField(tr("downloads.url_eval.variant_label"), "", &panel.variantID, opts)
 			})
+			emitIf(hasVariant, func() {
+				eng := trim(cmp.Or(ins.Engine.Family, variant.EngineFamily) + " " + ins.Engine.Version)
+				hWrapCenter(g.Tight, func() {
+					emitIf(eng != "", func() { captionNum(trf("downloads.url_eval.engine_line", "engine", eng)) })
+					emitIf(ins.Engine.ManualOnly, func() { capTxt(tr("downloads.url_eval.engine_manual"), stateCol(design.StateWarning)) })
+					emitIf(eng != "" && variant.EstimatedMemBytes > 0, func() { mutedCaption("·") })
+					emitIf(variant.EstimatedMemBytes > 0, func() {
+						captionNum(trf("downloads.url_eval.hw_fit_memory", "memory", catalogHumanSize(variant.EstimatedMemBytes)))
+					})
+					smBadge(urlEvalFitLabel(variant.Fit), urlEvalFitKind(variant.Fit), badgeSoft)
+					smBadge(pick(variant.DiskOK, tr("downloads.url_eval.hw_disk_ok"), tr("downloads.url_eval.hw_disk_low")), pick(variant.DiskOK, design.StateSuccess, design.StateDanger), badgeSoft)
+				})
+			})
+			v.urlEvalSuitesPicker(panel)
 		})
-		v.urlEvalSuitesPicker(panel)
+		cardDivider()
 		dialogActionsRow(dlDo(func() {
 			outlineButton(tr("downloads.url_eval.action.download_only")).Disabled(dis).OnClick(v.urlEvalStartAction(res, panel, nodeID, "download", sync))
 		}, func() {
@@ -380,7 +388,7 @@ func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelR
 }
 func (v *viewState) renderURLEvalResult(key string, res *modelResolveState, panel *urlEvalPanelState, nodeID string, sync func(bool) (string, string), extraDis bool) {
 	t := design.TokensOf()
-	ndCol(key, 0, dlDo(func() {
+	ndCol(key, t.Space.Rel.Tight, dlDo(func() {
 		callIf(res.resolving, func() {
 			hCenter(t.Space.Rel.Tight, func() {
 				design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
@@ -390,13 +398,23 @@ func (v *viewState) renderURLEvalResult(key string, res *modelResolveState, pane
 	}, func() {
 		dlCapIf(!res.resolving && res.errText != "", res.errText, design.StateScale(design.StateDanger).Fg)
 	}, func() {
-		callIf(!res.resolving && res.errText == "" && res.resolved != nil, func() { v.renderURLEvalResolved(res.resolved) })
+		callIf(!res.resolving && res.errText == "" && panel.inspect == nil && res.resolved != nil && (res.resolved.Revision != "" || res.resolved.PinnedURL != ""), func() { v.renderURLEvalResolved(res.resolved) })
 	}, func() {
 		callIf(panel.inspect != nil && !res.resolving, func() { v.renderURLEvalPreflight(panel, res, nodeID, sync, extraDis) })
 	}), sizeHeightTransition())
 }
-func (v *viewState) renderLocalURLEvalFold(key, title string, st *downloadsUIState) {
+func urlEvalCard(key, title string, body func()) {
 	t := design.TokensOf()
+	design.ApplyMaterial(ui.Column().Style(dlFill, style.Padding(t.Space.Inset.NestedY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
+		design.FoldKeyedWith(key, title, false, false, func() {
+			vStack(t.Space.Rel.Tight, func() {
+				cardDivider()
+				body()
+			}).Style(style.Padding(0, t.Space.Inset.ControlY, 0, 0))
+		})
+	})
+}
+func (v *viewState) renderLocalURLEvalFold(key, title string, st *downloadsUIState) {
 	callIf(st.customModelResolve == nil, func() { st.customModelResolve = &modelResolveState{} })
 	callIf(st.customModelResolve.mailbox == nil, func() { st.customModelResolve.mailbox = &modelResolveMailbox{} })
 	res, panel := st.customModelResolve, &st.urlEval
@@ -404,43 +422,46 @@ func (v *viewState) renderLocalURLEvalFold(key, title string, st *downloadsUISta
 	syncIn := func(peek bool) (string, string) {
 		return urlEvalSync(res, panel, &st.customModelURL, &v.tokenEnv, pick(peek, urlSig.Peek(), urlSig.Get()), pick(peek, tokSig.Peek(), tokSig.Get()), "")
 	}
-	design.FoldKeyed(key, title, func() {
-		vStack(t.Space.Rel.Tight, func() {
-			submit := v.act(func() {
-				trm, tok := syncIn(true)
-				in := localCustomModelDownloadIntent(cmp.Or(pick(res.resolved != nil, derefOr(res.resolved).PinnedURL, ""), trm), tok, res.resolved)
-				callIf(!v.busy && trm != "" && customModelURLError(trm) == "" && tokenNameError(tok) == "", func() { v.requestModelDownload(in) })
-			})
-			monoFieldWithSubmit(tr("downloads.models.custom_url_label"), tr("downloads.models.custom_url_desc"), "", customModelURLError(st.customModelURL), &st.customModelURL, submit)
-			aL, aD := tr("downloads.models.token_env_label"), tr("downloads.models.token_env_desc")
-			design.FoldKeyed("downloads-custom-model-auth", tr("downloads.models.auth_fold"), func() { monoFieldWithSubmit(aL, aD, "", tokenNameError(v.tokenEnv), &v.tokenEnv, submit) })
-			ui.Dynamic(func() {
-				trm, tok := syncIn(false)
-				tokOK := tokenNameError(tok) == ""
-				resD, dlD := v.busy || res.resolving || trm == "" || !core.IsSupportedModelURL(trm) || !tokOK, v.busy || trm == "" || customModelURLError(trm) != "" || !tokOK
-				rL, dL, dA := tr("downloads.models.resolve_url"), tr("common.action.download_model"), tr("downloads.models.download_custom_label")
-				dialogActionsRow(dlDo(func() { outlineButton(rL).Disabled(resD).OnClick(v.urlEvalResolveAction(res, panel, syncIn)) }, func() {
-					emitIf(urlEvalIsSingleFileURL(trm) && panel.inspect == nil, func() {
-						outlineButton(tr("downloads.url_eval.preflight_action")).Disabled(resD).OnClick(v.urlEvalInspectAction(res, panel, "", syncIn))
-					})
-				}, func() { dlActBtn(true, pick(panel.inspect != nil, outlineButton, primaryButton), dL, dA, dlD, submit) }))
-			})
-			ui.DynamicOn(func() bool {
-				syncIn(false)
-				return res.resolving || res.errText != "" || res.resolved != nil || panel.inspect != nil || panel.starting || panel.note != ""
-			}, func(show bool) {
-				dlRev("custom-model-resolution-reveal", show, func() {
-					ui.Dynamic(func() {
-						syncIn(false)
-						v.renderURLEvalResult("custom-model-resolution-body", res, panel, "", syncIn, false)
-					})
+	urlEvalCard(key, title, func() {
+		submit := v.act(func() {
+			trm, tok := syncIn(true)
+			if panel.inspect != nil {
+				return
+			}
+			in := localCustomModelDownloadIntent(cmp.Or(pick(res.resolved != nil, derefOr(res.resolved).PinnedURL, ""), trm), tok, res.resolved)
+			callIf(!v.busy && trm != "" && customModelURLError(trm) == "" && tokenNameError(tok) == "", func() { v.requestModelDownload(in) })
+		})
+		monoFieldWithSubmit(tr("downloads.models.custom_url_label"), tr("downloads.models.custom_url_desc"), "", customModelURLError(st.customModelURL), &st.customModelURL, submit)
+		aL, aD := tr("downloads.models.token_env_label"), tr("downloads.models.token_env_desc")
+		design.FoldKeyed("downloads-custom-model-auth", tr("downloads.models.auth_fold"), func() { monoFieldWithSubmit(aL, aD, "", tokenNameError(v.tokenEnv), &v.tokenEnv, submit) })
+		ui.Dynamic(func() {
+			trm, tok := syncIn(false)
+			tokOK := tokenNameError(tok) == ""
+			resD, dlD := v.busy || res.resolving || trm == "" || !core.IsSupportedModelURL(trm) || !tokOK, v.busy || trm == "" || customModelURLError(trm) != "" || !tokOK
+			rL, dL, dA := tr("downloads.models.resolve_url"), tr("common.action.download_model"), tr("downloads.models.download_custom_label")
+			dialogActionsRow(dlDo(func() {
+				outlineButton(rL).Disabled(resD).OnClick(v.urlEvalPreflightAction(res, panel, "", true, syncIn))
+			}, func() {
+				emitIf(urlEvalIsSingleFileURL(trm) && panel.inspect == nil, func() {
+					outlineButton(tr("downloads.url_eval.preflight_action")).Disabled(resD).OnClick(v.urlEvalPreflightAction(res, panel, "", false, syncIn))
+				})
+			}, func() { dlActBtn(panel.inspect == nil, primaryButton, dL, dA, dlD, submit) }))
+		})
+		ui.DynamicOn(func() bool {
+			syncIn(false)
+			return res.resolving || res.errText != "" || res.resolved != nil || panel.inspect != nil || panel.starting || panel.note != ""
+		}, func(show bool) {
+			dlRev("custom-model-resolution-reveal", show, func() {
+				ui.Dynamic(func() {
+					syncIn(false)
+					v.renderURLEvalResult("custom-model-resolution-body", res, panel, "", syncIn, false)
 				})
 			})
 		})
 	})
 }
 func (v *viewState) renderRemoteURLEvalFold(node core.NodeSnapshot) {
-	t, name, nd := design.TokensOf(), v.nodeName(node), &v.nodes
+	name, nd := v.nodeName(node), &v.nodes
 	es := &nd.remoteURLEval
 	callIf(es.resolve.mailbox == nil, func() { es.resolve.mailbox = &modelResolveMailbox{} })
 	res, panel, nid := &es.resolve, &es.panel, node.Record.NodeID
@@ -448,31 +469,29 @@ func (v *viewState) renderRemoteURLEvalFold(node core.NodeSnapshot) {
 	syncIn := func(peek bool) (string, string) {
 		return urlEvalSync(res, panel, &nd.remoteCustomURL, &panel.tokenEnv, pick(peek, urlSig.Peek(), urlSig.Get()), panel.tokenEnv, nid)
 	}
-	design.FoldKeyed("remote-custom-model-url-"+nid, trf("nodes.lib.custom_url_fold", "node", name), func() {
-		vStack(t.Space.Rel.Tight, func() {
-			ui.Dynamic(func() {
-				trm, tok := syncIn(false)
-				req, valid := remoteCustomModelRequest(trm, nd.remoteModelSource)
-				can := node.Online && !v.busy && valid && !remoteDownloadInFlight(node, req.Title, req.SourceURL)
-				bL, uL, uErr, clr := trf("nodes.lib.custom_url_submit", "node", name), tr("nodes.lib.custom_url_label"), pick(trm != "" && !valid, tr("nodes.lib.model_url_invalid"), ""), func() { setIf(&nd.remoteCustomURL, nd.remoteCustomURL == trm, "") }
-				submit := v.act(func() {
-					callIf(can, func() { v.requestModelDownload(remoteCustomModelDownloadIntent(node, req, clr)) })
-				})
-				monoFieldWithSubmit(uL, "", "", uErr, &nd.remoteCustomURL, submit)
-				resD := v.busy || res.resolving || trm == "" || !valid || !node.Online || tokenNameError(tok) != ""
-				dialogActionsRow(dlDo(func() {
-					outlineButton(tr("downloads.url_eval.preflight_action")).Disabled(resD).OnClick(v.urlEvalInspectAction(res, panel, nid, syncIn))
-				}, func() { ndBtn(primaryButton, bL, !can, submit) }))
+	urlEvalCard("remote-custom-model-url-"+nid, trf("nodes.lib.custom_url_fold", "node", name), func() {
+		ui.Dynamic(func() {
+			trm, tok := syncIn(false)
+			req, valid := remoteCustomModelRequest(trm, nd.remoteModelSource)
+			can := node.Online && !v.busy && valid && !remoteDownloadInFlight(node, req.Title, req.SourceURL)
+			bL, uL, uErr, clr := trf("nodes.lib.custom_url_submit", "node", name), tr("nodes.lib.custom_url_label"), pick(trm != "" && !valid, tr("nodes.lib.model_url_invalid"), ""), func() { setIf(&nd.remoteCustomURL, nd.remoteCustomURL == trm, "") }
+			submit := v.act(func() {
+				callIf(can && panel.inspect == nil, func() { v.requestModelDownload(remoteCustomModelDownloadIntent(node, req, clr)) })
 			})
-			ui.DynamicOn(func() bool {
-				syncIn(false)
-				return res.resolving || res.errText != "" || res.resolved != nil || panel.inspect != nil || panel.starting || panel.note != ""
-			}, func(show bool) {
-				dlRev("remote-model-resolution-reveal-"+nid, show, func() {
-					ui.Dynamic(func() {
-						syncIn(false)
-						v.renderURLEvalResult("remote-model-resolution-body-"+nid, res, panel, nid, syncIn, !node.Online)
-					})
+			monoFieldWithSubmit(uL, "", "", uErr, &nd.remoteCustomURL, submit)
+			resD := v.busy || res.resolving || trm == "" || !valid || !node.Online || tokenNameError(tok) != ""
+			dialogActionsRow(dlDo(func() {
+				outlineButton(tr("downloads.url_eval.preflight_action")).Disabled(resD).OnClick(v.urlEvalPreflightAction(res, panel, nid, false, syncIn))
+			}, func() { emitIf(panel.inspect == nil, func() { ndBtn(primaryButton, bL, !can, submit) }) }))
+		})
+		ui.DynamicOn(func() bool {
+			syncIn(false)
+			return res.resolving || res.errText != "" || res.resolved != nil || panel.inspect != nil || panel.starting || panel.note != ""
+		}, func(show bool) {
+			dlRev("remote-model-resolution-reveal-"+nid, show, func() {
+				ui.Dynamic(func() {
+					syncIn(false)
+					v.renderURLEvalResult("remote-model-resolution-body-"+nid, res, panel, nid, syncIn, !node.Online)
 				})
 			})
 		})
