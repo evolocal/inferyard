@@ -92,3 +92,31 @@ func TestModelURLNormalizationAndHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestModelScopeDirectoryRevisionPrefersHeadOverInitGitattributes(t *testing.T) {
+	initRev := "a69e74222fb2fde62f61b6a03dcf3af52cc15dfa"
+	headRev := "41f8005b404b6f630cf8b905bd9eee800aff0dbf"
+	hc := newMockClient(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/v1/models/EvoLocal/tiny-gguf/repo/files" {
+			rev := r.URL.Query().Get("Revision")
+			if rev == "master" || rev == headRev {
+				return httpResp(r, 200, `{"Code":200,"Data":{"LatestCommitter":{"Id":"","ShortId":"41f8005b","CommittedDate":1798090988},"Files":[{"Path":".gitattributes","Revision":"`+initRev+`","CommittedDate":1798090965,"Size":128,"Type":"blob"},{"Path":"tiny-q4km.gguf","Revision":"`+headRev+`","CommittedDate":1798090988,"Size":25664704,"Type":"blob"}]}}`, nil), nil
+			}
+			return httpResp(r, 200, `{"Code":200,"Data":{"Files":[{"Path":".gitattributes","Revision":"`+initRev+`","CommittedDate":1798090965,"Size":128,"Type":"blob"}]}}`, nil), nil
+		}
+		return httpResp(r, 404, "missing", nil), nil
+	})
+	ins, err := InspectModelSource(context.Background(), ModelInspectOptions{
+		URL:    "https://modelscope.cn/models/EvoLocal/tiny-gguf",
+		Client: hc,
+	})
+	if err != nil {
+		t.Fatalf("InspectModelSource failed: %v", err)
+	}
+	if ins.Revision != headRev {
+		t.Fatalf("revision = %q, want %q", ins.Revision, headRev)
+	}
+	if len(ins.Variants) != 1 || ins.Variants[0].Filename != "tiny-q4km.gguf" {
+		t.Fatalf("unexpected variants = %+v", ins.Variants)
+	}
+}

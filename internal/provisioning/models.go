@@ -468,34 +468,7 @@ func resolveRemoteRevision(ctx context.Context, client *HTTPClient, parsed Resol
 	if nested, ok := obj["Data"].(map[string]any); ok {
 		payload = nested
 	}
-	if files, ok := extractModelScopeFiles(obj); ok {
-		isDir, found := parsed.Kind == "directory", false
-		prefix := pick(isDir && parsed.Path != "", parsed.Path+"/", "")
-		for _, rawItem := range files {
-			item, ok := rawItem.(map[string]any)
-			itemPath := strVal(item, "Path")
-			if !ok || (!isDir && itemPath != parsed.Path) || (isDir && prefix != "" && !strings.HasPrefix(itemPath, prefix)) {
-				continue
-			}
-			found = true
-			if rev := strVal(item, "Revision"); revisionRE.MatchString(rev) {
-				return strings.ToLower(rev), nil
-			}
-			if !isDir {
-				break
-			}
-		}
-		if !found && (!isDir || prefix != "") {
-			return "", dlErr(modelResolveFailed, "resolve", "not_found")
-		}
-	}
-	cm, _ := payload["LatestCommitter"].(map[string]any)
-	for _, cand := range []any{payload["Revision"], payload["sha"], cm["Id"]} {
-		if s, ok := cand.(string); ok && revisionRE.MatchString(s) {
-			return strings.ToLower(s), nil
-		}
-	}
-	return "", dlErr(modelResolveFailed, "resolve", "upstream_http_error")
+	return resolveModelScopeRevision(obj, payload, parsed)
 }
 func probeDirectorySummary(ctx context.Context, client *HTTPClient, parsed ResolvableModelSource, revision string, hdrs http.Header, authOrigin *URLOrigin, hfEndpoint string) (*int64, any, error) {
 	val, hdr, err := fetchAPIJSON(ctx, client, buildTreeAPIURLWithEndpoint(parsed.Platform, parsed.Repository, revision, parsed.Path, hfEndpoint), hdrs, authOrigin, modelResolveFailed, "probe", true)
