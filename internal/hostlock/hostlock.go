@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -51,6 +52,13 @@ func (t *lockGateTable) release(id fileIdentity, e *lockGateEntry) {
 		delete(t.entries, id)
 	}
 	t.mu.Unlock()
+}
+
+func ResolveDefaultDir() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv(LockDirEnv)); dir != "" {
+		return filepath.Clean(dir), nil
+	}
+	return resolvePlatformDefaultDir()
 }
 
 func ResolveDefaultLockPath() (string, error) {

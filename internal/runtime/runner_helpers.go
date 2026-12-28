@@ -22,9 +22,6 @@ func ResolveHostStatePath(statePath string) (string, error) {
 	if statePath != "" {
 		return statePath, nil
 	}
-	if dir := os.Getenv(hostLockDirEnv); dir != "" {
-		return filepath.Join(dir, hostlock.StateFileName), nil
-	}
 	return hostlock.ResolveDefaultStatePath()
 }
 
@@ -35,7 +32,7 @@ func acquireHostLock(lockPath, statePath string) (*hostlock.Lock, error) {
 	case statePath != "" && lockPath == "":
 		lockPath = filepath.Join(filepath.Dir(statePath), hostlock.LockFileName)
 	case lockPath == "" && statePath == "":
-		if dir := os.Getenv(hostLockDirEnv); dir != "" {
+		if dir := strings.TrimSpace(os.Getenv(hostlock.LockDirEnv)); dir != "" {
 			if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 				if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
 					err := &evidence.PreflightError{Code: hostlock.ErrCodeLockUnavailable, Message: mkErr.Error()}
@@ -43,15 +40,13 @@ func acquireHostLock(lockPath, statePath string) (*hostlock.Lock, error) {
 					return nil, err
 				}
 			}
-			lockPath, statePath = filepath.Join(dir, hostlock.LockFileName), filepath.Join(dir, hostlock.StateFileName)
-		} else {
-			var err1, err2 error
-			lockPath, err1 = hostlock.ResolveDefaultLockPath()
-			statePath, err2 = hostlock.ResolveDefaultStatePath()
-			if err := cmp.Or(err1, err2); err != nil {
-				logRuntimeWarn("runtime_hostlock_failed", nil, err, "reason", safeErrorCode(err, hostlock.ErrCodeLockUnavailable))
-				return nil, err
-			}
+		}
+		var err1, err2 error
+		lockPath, err1 = hostlock.ResolveDefaultLockPath()
+		statePath, err2 = hostlock.ResolveDefaultStatePath()
+		if err := cmp.Or(err1, err2); err != nil {
+			logRuntimeWarn("runtime_hostlock_failed", nil, err, "reason", safeErrorCode(err, hostlock.ErrCodeLockUnavailable))
+			return nil, err
 		}
 	}
 	lock, err := hostlock.Acquire(lockPath, statePath)

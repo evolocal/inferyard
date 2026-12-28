@@ -17,7 +17,7 @@ var (
 	procSHGetFolderPath = shell32DLL.NewProc("SHGetFolderPathW")
 )
 
-func ResolveDefaultDir() (string, error) {
+func resolvePlatformDefaultDir() (string, error) {
 	var buf [windows.MAX_PATH]uint16
 	r, _, _ := procSHGetFolderPath.Call(0, uintptr(csidlCommonAppData), 0, 0, uintptr(unsafe.Pointer(&buf[0])))
 	if r != 0 {

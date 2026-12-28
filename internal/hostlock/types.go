@@ -9,6 +9,7 @@ const (
 	SchemaVersion          = 1
 	LocalServiceDefinition = "local-host-service.v1"
 	MaxStateBytes          = 1024 * 1024
+	LockDirEnv             = "INFERYARD_HOST_LOCK_DIR"
 	LockFileName           = "inferyard-host.lock"
 	StateFileName          = "inferyard-host.state.json"
 
