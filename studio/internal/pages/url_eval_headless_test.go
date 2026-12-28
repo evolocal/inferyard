@@ -97,7 +97,7 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 		defer tt.Close()
 
 		requireRole(t, tt, ui.RoleButton, tr("downloads.url_eval.entry.run"))
-		requireRole(t, tt, ui.RoleButton, tr("downloads.url_eval.entry.eval"))
+		requireNoRole(t, tt, ui.RoleButton, tr("downloads.url_eval.entry.eval"))
 		overlayClickSettle(t, tt, tr("downloads.url_eval.entry.run"))
 		t2Assert(t, s.ensureDownloadsUI().urlEvalDrawer.open && s.ensureDownloadsUI().urlEvalDrawer.mode == urlEvalIntentRun, "run drawer state")
 		requireTexts(t, tt, tr("downloads.url_eval.drawer.subtitle_run"), tr("downloads.url_eval.action.one_click_run"))
@@ -165,6 +165,8 @@ func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 		updates, tt := t2BindRefresh(s, nil), urlEvalRenderShell(s, 1440, 900)
 		defer tt.Close()
 		requireNoTexts(t, tt, tr("benchmarks.url_eval.fold"))
+		requireRole(t, tt, ui.RoleButton, tr("downloads.url_eval.entry.eval"))
+		requireNoRole(t, tt, ui.RoleButton, tr("downloads.url_eval.entry.run"))
 		overlayClickSettle(t, tt, tr("downloads.url_eval.entry.eval"))
 		settleFrames(tt)
 		replaceTextBoxInput(t, tt, tr("downloads.models.custom_url_label"), "https://www.modelscope.cn/unsloth/Qwen3-8B-GGUF", true)

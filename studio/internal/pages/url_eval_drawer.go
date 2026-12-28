@@ -58,7 +58,7 @@ func (s *viewState) headerURLEvalCompact() bool {
 func (s *viewState) headerBenchURLEvalButton() {
 	isRemote, node := s.remoteView(), s.activeNode()
 	dis := s.busy || (isRemote && !node.Online)
-	s.headerURLEvalActionButton(urlEvalIntentEval, false, s.headerURLEvalCompact(), remixicon.Link, dis, tr("nodes.lib.offline_strip"))
+	s.headerURLEvalActionButton(urlEvalIntentEval, false, s.headerURLEvalCompact(), remixicon.Gauge, dis, tr("nodes.lib.offline_strip"))
 }
 
 func (s *viewState) modelsPageHeader() pageHeaderSpec {
@@ -74,8 +74,7 @@ func (s *viewState) modelsPageHeader() pageHeaderSpec {
 				headerRefreshIconButton(tr("nodes.lib.rescan"), checking).Disabled(checking || s.busy).OnClick(s.withNotify(func() { s.probeNodes(node.Record.NodeID, true) }))
 				headerPlainIconButton(remixicon.Eye, tr("nodes.action.config")).OnClick(s.withNotify(func() { s.openNodeConfig(node.Record.NodeID) }))
 				headerActionDivider()
-				s.headerURLEvalActionButton(urlEvalIntentRun, false, compact, remixicon.Play, dis, tip)
-				s.headerURLEvalActionButton(urlEvalIntentEval, true, compact, remixicon.Gauge, dis, tip)
+				s.headerURLEvalActionButton(urlEvalIntentRun, true, compact, remixicon.Play, dis, tip)
 			},
 		}
 	}
@@ -84,8 +83,7 @@ func (s *viewState) modelsPageHeader() pageHeaderSpec {
 		actions: func() {
 			headerRefreshIconButton(tr("models.action.rescan"), reg.Refreshing || s.refreshing).Disabled(s.busy || reg.Refreshing || s.refreshing).OnClick(s.withNotify(s.refreshAssetsAction))
 			headerActionDivider()
-			s.headerURLEvalActionButton(urlEvalIntentRun, false, compact, remixicon.Play, dis, "")
-			s.headerURLEvalActionButton(urlEvalIntentEval, true, compact, remixicon.Gauge, dis, "")
+			s.headerURLEvalActionButton(urlEvalIntentRun, true, compact, remixicon.Play, dis, "")
 		},
 	}
 }
