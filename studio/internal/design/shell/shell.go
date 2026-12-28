@@ -286,7 +286,7 @@ func IconButton(icon *ui.SVG, label string) ui.Element {
 	return b
 }
 
-func headerBtn(c *ui.Context) ui.Element {
+func headerBtn() ui.Element {
 	attrs := []style.Attr{
 		style.Width(headerControlSize), style.Height(headerControlSize),
 		style.Radius(headerControlRadius),
@@ -880,7 +880,7 @@ func (s *Shell) build() {
 func (s *Shell) captionButtons(c *ui.Context) {
 	w, loc, iconSz := s.host, c.Locale(), func() float32 { return c.Theme().Rem(0.875) }
 	makeBtn := func(icon *ui.SVG, lbl string, fn func(shellCaptionWindow)) ui.Element {
-		b := headerBtn(c).Label(lbl).OnClick(func() {
+		b := headerBtn().Label(lbl).OnClick(func() {
 			if w != nil {
 				fn(w)
 			}
@@ -891,7 +891,7 @@ func (s *Shell) captionButtons(c *ui.Context) {
 	}
 	ui.Row().Key("window-controls").Style(style.NoShrink(true), style.Gap(4), style.Align(style.Center)).Children(func() {
 		makeBtn(minusSVG, l10n.T(loc, "common.shell.minimize_window"), shellCaptionWindow.Minimize).Style(style.Padding(func() style.Edges { return style.Pad(c.Theme().Space(1), 0, 0, 0) }))
-		maxBtn := headerBtn(c).Label(func() string {
+		maxBtn := headerBtn().Label(func() string {
 			if s.maximized.Get() {
 				return l10n.T(c.Locale(), "common.shell.restore_window")
 			}

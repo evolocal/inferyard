@@ -182,7 +182,7 @@ func TestPropSupervisorHealthProbeFailsClosedOnTruncatedAndInvalidFields(t *test
 		mu       sync.Mutex
 		respBody []byte
 	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		body := append([]byte(nil), respBody...)
 		mu.Unlock()

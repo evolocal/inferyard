@@ -219,7 +219,7 @@ func TestPureTSNetJoinVerifyAgentRPCTunnelAndRevocation(t *testing.T) {
 		t.Fatalf("missing persisted tsnet config: %+v", creds.Config.TSNet)
 	}
 
-	backendSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	backendSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "hello-over-tsnet-tunnel")
 	}))
 	t.Cleanup(backendSrv.Close)

@@ -33,7 +33,7 @@ func TestProbeHealthDiagnostics(t *testing.T) {
 	})
 
 	t.Run("HTTP 503 omits raw response body from detail", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"status":"loading","api_key":"secret-token-999"}`))
 		}))
@@ -49,7 +49,7 @@ func TestProbeHealthDiagnostics(t *testing.T) {
 	})
 
 	t.Run("MLX-VLM invalid JSON", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("{bad-json"))
 		}))
@@ -66,7 +66,7 @@ func TestProbeHealthDiagnostics(t *testing.T) {
 
 	t.Run("strict JSON mismatch not_ready and invalid_json", func(t *testing.T) {
 		body := `{"service":"strata","loaded":false}`
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(body))
 		}))
@@ -91,7 +91,7 @@ func TestProbeHealthDiagnostics(t *testing.T) {
 	})
 
 	t.Run("truncated JSON health body", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"status":"` + strings.Repeat("a", maxProbeBodyBytes+128) + `"}`))
 		}))
@@ -200,7 +200,7 @@ func TestProbeHealthModelsFallbackAndMalformedJSONFailClosed(t *testing.T) {
 
 	for _, body := range []string{`{"broken_json": `, `[1, 2`, `{"status":"ok"} trailing`} {
 		t.Run("health_malformed_json", func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(body))
 			}))
@@ -218,7 +218,7 @@ func TestProbeHealthModelsFallbackAndMalformedJSONFailClosed(t *testing.T) {
 
 	for _, body := range []string{`ok`, ``, `{"status":"ok"}`} {
 		t.Run("health_valid_generic", func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(body))
 			}))
@@ -236,7 +236,7 @@ func TestProbeHealthModelsFallbackAndMalformedJSONFailClosed(t *testing.T) {
 
 	t.Run("strict_modes_reject_truncated_body", func(t *testing.T) {
 		pad := strings.Repeat(" ", maxProbeBodyBytes+128)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"service":"strata","loaded":true,"model_ready":true}` + pad))
 		}))

@@ -52,8 +52,8 @@ class _FixtureServer:
                 self.send_response(200); self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 
-            def log_message(self, format: str, *args: str | int | float | bool | None) -> None:
-                del format, args
+            def log_message(self, *_: str | int | float | bool | None) -> None:
+                pass
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), _H)
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
@@ -66,7 +66,7 @@ class _FixtureServer:
     def __enter__(self) -> Self:
         self._thread.start(); return self
 
-    def __exit__(self, _t: type[BaseException] | None, _v: BaseException | None, _tb: TracebackType | None) -> None:
+    def __exit__(self, *_: type[BaseException] | BaseException | TracebackType | None) -> None:
         self._server.shutdown(); self._server.server_close(); self._thread.join(timeout=5)
 
 

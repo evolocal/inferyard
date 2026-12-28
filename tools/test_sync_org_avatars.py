@@ -167,7 +167,7 @@ class SyncOrgAvatarsTest(unittest.TestCase):
             normalize_fn = (
                 mod.normalize_png_bytes
                 if has_pillow_runtime
-                else (lambda _raw, sz: _make_png(sz, sz, b"\x14\x1e\x32\xff"))
+                else (lambda _, sz: _make_png(sz, sz, b"\x14\x1e\x32\xff"))
             )
             aliases, skipped = mod.sync_org_avatars(
                 root, web, size=48, fetch_fn=fake_fetch, normalize_fn=normalize_fn

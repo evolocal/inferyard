@@ -151,7 +151,7 @@ func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptio
 		return HealthProbeResult{Ready: true, ServedModel: served, ProbeURL: target, HTTPStatus: status}
 	}
 	if !opts.AllowModelsFallback || !ok || (status != http.StatusNotFound && status != http.StatusMethodNotAllowed) {
-		return probeHTTPErrorResult(target, status, body, ok, err, false)
+		return probeHTTPErrorResult(target, status, ok, err, false)
 	}
 	return probeModelsEndpoint(ctx, client, base, opts.Timeout, true)
 }
@@ -160,7 +160,7 @@ func probeMLXVLMHealth(ctx context.Context, client *http.Client, base string, ti
 	target := base + "/health"
 	status, raw, truncated, ok, err := probeHTTPGet(ctx, client, target, timeout)
 	if !ok || status < 200 || status >= 300 {
-		return probeHTTPErrorResult(target, status, raw, ok, err, false)
+		return probeHTTPErrorResult(target, status, ok, err, false)
 	}
 	if truncated {
 		return HealthProbeResult{
@@ -242,7 +242,7 @@ func probeStrictJSONHealth(ctx context.Context, client *http.Client, base, path 
 	target := base + "/" + strings.TrimLeft(path, "/")
 	status, raw, truncated, ok, err := probeHTTPGet(ctx, client, target, timeout)
 	if !ok || status < 200 || status >= 300 {
-		return probeHTTPErrorResult(target, status, raw, ok, err, false)
+		return probeHTTPErrorResult(target, status, ok, err, false)
 	}
 	if truncated {
 		return HealthProbeResult{
@@ -295,7 +295,7 @@ func probeModelsEndpoint(ctx context.Context, client *http.Client, base string, 
 	target := base + "/v1/models"
 	status, body, truncated, ok, err := probeHTTPGet(ctx, client, target, timeout)
 	if !ok || status < 200 || status >= 300 {
-		return probeHTTPErrorResult(target, status, body, ok, err, fallback)
+		return probeHTTPErrorResult(target, status, ok, err, fallback)
 	}
 	if truncated {
 		return HealthProbeResult{
@@ -353,7 +353,7 @@ func probeModelsEndpoint(ctx context.Context, client *http.Client, base string, 
 	}
 }
 
-func probeHTTPErrorResult(target string, status int, body []byte, ok bool, err error, fallback bool) HealthProbeResult {
+func probeHTTPErrorResult(target string, status int, ok bool, err error, fallback bool) HealthProbeResult {
 	if !ok {
 		detail := ""
 		if err != nil {

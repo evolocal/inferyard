@@ -193,9 +193,7 @@ def _read_x11_window_pid(x11: ctypes.CDLL, dpy: ctypes.c_void_p, win: int, pid_a
         x11.XFree(prop)
 
 
-def _find_x11_window_origin(
-    pid: int, frame_width: int | None, env: Mapping[str, str]
-) -> tuple[int, int] | None:
+def _find_x11_window_origin(pid: int, env: Mapping[str, str]) -> tuple[int, int] | None:
     display = env.get("DISPLAY", "").strip()
     if not display:
         return None
@@ -264,7 +262,7 @@ def find_window_origin(
     which: Callable[[str], str | None] = shutil.which,
 ) -> tuple[int, int] | None:
     source = os.environ if env is None else env
-    origin = _find_x11_window_origin(pid, frame_width, source)
+    origin = _find_x11_window_origin(pid, source)
     if origin is not None:
         return origin
     return _find_hyprland_window_origin(

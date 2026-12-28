@@ -193,7 +193,7 @@ func TestLabAdapterFullLabModeFlowAndNonWhitespaceTTFT(t *testing.T) {
 	var contentJoined strings.Builder
 	var sawLabUsage bool
 	var sawForbiddenCold bool
-	res, err := adapter.Generate(context.Background(), body, 5*time.Second, func(kind string, data map[string]any, ts int64) error {
+	res, err := adapter.Generate(context.Background(), body, 5*time.Second, func(kind string, data map[string]any, _ int64) error {
 		if kind == "lab_wire" || kind == "native_wire" || kind == "block_arrived" {
 			sawForbiddenCold = true
 		}

@@ -371,7 +371,7 @@ func TestStdioBridgeLifecycleConcurrencyAndRedirects(t *testing.T) {
 	}
 
 	var targetHits atomic.Int32
-	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { targetHits.Add(1) }))
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { targetHits.Add(1) }))
 	defer targetSrv.Close()
 	redirSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, targetSrv.URL+"/steal", http.StatusFound)
@@ -480,7 +480,7 @@ func TestStdioBridgeResponseValidationCompactionAndTimeouts(t *testing.T) {
 	}
 
 	unblock := make(chan struct{})
-	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
 		case <-unblock:
 		case <-r.Context().Done():

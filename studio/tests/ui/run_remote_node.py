@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None, *, host_home: Path | None = None) -> int
             return execute_xcode_suite(
                 cmd, env, output, suite=SUITE_NAME, label="Remote node loopback UI E2E", pass_marker=PASS_MARKER, test_name="RemoteNodeLoopbackUITests",
                 extra_manifest={"app": str(app), "daemon": str(daemon), "workspace": str(staged.workspace), "agent_dir": str(staged.agent_state_dir), "agent_workspace": str(staged.agent_workspace)},
-                runner=subprocess.run, on_failure=lambda _log: dump_log_tails((output / "join.log", output / "connect.log")),
+                runner=subprocess.run, on_failure=lambda _: dump_log_tails((output / "join.log", output / "connect.log")),
             )
     finally:
         terminate_run_processes(output)

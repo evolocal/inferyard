@@ -6,7 +6,7 @@ Reports non-underscore module-level functions in the configured core domain,
 service and extension implementation paths, where behavior must belong to
 objects.
 
-**Severity**: error.
+**Severity**: error for non-underscore module-level functions in configured paths; warning (full audit only) when a configured path pattern matches no selected source file.
 
 **Languages**: every analyzer registers the check, but only grammars that have
 module-level functions can produce findings. Candidates differ by language:

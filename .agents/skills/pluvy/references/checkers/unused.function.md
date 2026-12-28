@@ -12,7 +12,7 @@ Declarations that keep an external-use contract are not reported as dead:
 
 | Language | External-use contract |
 | --- | --- |
-| Python | public module APIs, plus recognized runtime entry points and declaration-only signatures. |
+| Python | public module APIs; undecorated methods whose name starts with `test` directly on a class whose directly listed base is `TestCase` imported explicitly from `unittest` (`import unittest` with `unittest.TestCase`, `import unittest as ut` with `ut.TestCase`, or `from unittest import TestCase`/`as X` with that local name); recognized runtime entry points; and declaration-only signatures. Only direct imports at module top level count; nested imports inside `if`, `try`, `TYPE_CHECKING` or functions do not establish entry evidence. Indirect TestCase subclasses, `test_*` methods on ordinary classes and non-`test`-prefixed helper methods on TestCase subclasses remain reportable. |
 | Go, JavaScript, TypeScript and TSX | exported functions, plus recognized runtime entry points and declaration-only signatures. |
 | Java | declarations that carry no modifier block, carry an annotation, are overloaded (more than one method with the same name in the enclosing type) or are not `private`, constructors included. Only a private, unannotated, unoverloaded declaration with no resolved reference is a candidate. |
 

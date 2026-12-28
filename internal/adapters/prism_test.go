@@ -20,7 +20,7 @@ func TestPrismAdapterStreamingWhitespaceTTFTAndRedaction(t *testing.T) {
 	tick.Store(1000)
 	clock := func() int64 { return tick.Add(10) }
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
 		chunks := []string{
@@ -49,7 +49,7 @@ func TestPrismAdapterStreamingWhitespaceTTFTAndRedaction(t *testing.T) {
 
 	var events []string
 	var capturedTiming map[string]any
-	res, err := adapter.Generate(context.Background(), map[string]any{"stream": true}, 5*time.Second, func(kind string, data map[string]any, ts int64) error {
+	res, err := adapter.Generate(context.Background(), map[string]any{"stream": true}, 5*time.Second, func(kind string, data map[string]any, _ int64) error {
 		events = append(events, kind)
 		if kind == "engine_timings" {
 			capturedTiming = data

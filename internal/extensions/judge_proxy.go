@@ -68,7 +68,7 @@ func StartJudgeProxy(runCtx context.Context, cfg JudgeProxyConfig) (*JudgeProxy,
 					pr.Out.Header.Set("Authorization", "Bearer "+key)
 				}
 			},
-			ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 				http.Error(w, "upstream error", http.StatusBadGateway)
 			},
 		},

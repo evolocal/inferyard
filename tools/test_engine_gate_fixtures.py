@@ -53,9 +53,7 @@ class _FakeHTTPResponse(io.BytesIO):
 
     def __exit__(
         self,
-        _exc_type: type[BaseException] | None,
-        _exc: BaseException | None,
-        _tb: TracebackType | None,
+        *_: type[BaseException] | BaseException | TracebackType | None,
     ) -> None:
         self.close()
 
@@ -85,8 +83,7 @@ class TestEnsureCachedFileSha256(unittest.TestCase):
         bad_sha = "0" * 64
         calls: list[str] = []
 
-        def fake_urlopen(req: urllib.request.Request, timeout: float = 300.0) -> _FakeHTTPResponse:
-            del timeout
+        def fake_urlopen(req: urllib.request.Request, **_: float) -> _FakeHTTPResponse:
             calls.append(req.full_url)
             return _FakeHTTPResponse(payload)
 
@@ -119,8 +116,7 @@ class TestEnsureCachedFileSha256(unittest.TestCase):
         good_sha = hashlib.sha256(payload).hexdigest()
         seen: list[str] = []
 
-        def fake_urlopen(req: urllib.request.Request, timeout: float = 300.0) -> _FakeHTTPResponse:
-            del timeout
+        def fake_urlopen(req: urllib.request.Request, **_: float) -> _FakeHTTPResponse:
             seen.append(req.full_url)
             if "primary.invalid" in req.full_url:
                 raise urllib.error.URLError("primary unreachable")
@@ -144,8 +140,7 @@ class TestEnsureCachedFileSha256(unittest.TestCase):
         full_body = b'{"version":"1.0","vocab":24576}'
         seen_hosts: list[str] = []
 
-        def fake_urlopen(req: urllib.request.Request, timeout: float = 300.0) -> http.client.HTTPResponse:
-            del timeout
+        def fake_urlopen(req: urllib.request.Request, **_: float) -> http.client.HTTPResponse:
             seen_hosts.append(req.host)
             body = full_body[:5] if req.host == "primary.invalid" else full_body
             raw = f"HTTP/1.1 200 OK\r\nContent-Length: {len(full_body)}\r\n\r\n".encode() + body
@@ -201,11 +196,10 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             url: str,
             dest: Path,
             *,
-            timeout_s: float = 300.0,
             expected_sha256: str = "",
             fallback_urls: Sequence[str] = (),
+            **_: float,
         ) -> Path:
-            del timeout_s
             downloads.append((url, dest, expected_sha256, tuple(fallback_urls)))
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(b"DATA")
@@ -272,11 +266,10 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             url: str,
             dest: Path,
             *,
-            timeout_s: float = 300.0,
             expected_sha256: str = "",
             fallback_urls: Sequence[str] = (),
+            **_: float,
         ) -> Path:
-            del timeout_s
             calls.append((url, dest, expected_sha256, tuple(fallback_urls)))
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(b"BIN")
@@ -334,15 +327,7 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
         mlx_plan = plan_track_runs(self.catalog, mac_host, tracks=("mlx-lm",))[0][0]
         seen_sources: list[str] = []
 
-        def fake_run(
-            cmd: list[str],
-            *,
-            env: dict[str, str],
-            capture_output: bool = True,
-            text: bool = True,
-            check: bool = False,
-        ) -> subprocess.CompletedProcess[str]:
-            del env, capture_output, text, check
+        def fake_run(cmd: list[str], **_: dict[str, str] | bool) -> subprocess.CompletedProcess[str]:
             src = cmd[cmd.index("--source") + 1]
             out = Path(cmd[cmd.index("--out") + 1])
             seen_sources.append(src)

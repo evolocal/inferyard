@@ -58,17 +58,17 @@ func validateBundleBytesWithName(raw []byte, name string) (map[string]any, error
 	if err := validateBundleSchema(doc); err != nil {
 		return nil, err
 	}
-	if err := validateBundleSemantics(doc, name); err != nil {
+	if err := validateBundleSemantics(doc); err != nil {
 		return nil, err
 	}
 	return doc, nil
 }
 
 func ValidateBundleSemantics(doc map[string]any) error {
-	return validateBundleSemantics(doc, "")
+	return validateBundleSemantics(doc)
 }
 
-func validateBundleSemantics(doc map[string]any, name string) error {
+func validateBundleSemantics(doc map[string]any) error {
 	if doc == nil {
 		return &ContractError{Field: "bundle", Reason: "bundle must be a JSON object"}
 	}

@@ -16,9 +16,19 @@ the gate compares the baseline commit with the current snapshot. A file that the
 comparison reports as deleted, subject to the configured test paths, reports one
 `test.deletion` error at line 1, column 1 with `scope: "file"`. An exact rename
 that Git detects with 100% similarity is excluded; a partial rename appears as a
-new file plus a deletion, so its removed path is still reported. The message
+new file plus a deletion, so its removed path is still reported. Within one
+changed set, removed declarations are treated as moved only up to the multiset
+count of net-new declarations with the exact same names in other changed or new
+test files matching `paths`, using direct name evidence alone; moved declarations
+and their baseline assertions are excluded from that file's erosion comparison,
+while unchanged files, files outside `paths`, and declaration renames without an
+old-name arrival do not excuse a removal. For nested declarations, each moved
+assertion site is excluded from every baseline declaration that collected it.
+The message
 includes the baseline test-declaration and assertion counts when the baseline can
-be parsed.
+be parsed cleanly. When the baseline raises `SyntaxFailure` or parses to a
+recovered tree with syntax errors, the deletion error is still reported but the
+baseline counts are unavailable.
 
 A surviving changed test file is compared with its own baseline. Test declaration
 names are compared as a multiset, so removing one of two same-named declarations
@@ -28,9 +38,13 @@ nested function bodies count toward their outer test. The checker reports one
 error per file when a baseline declaration name is missing or when the assertion
 count fell by more than `removed_assertions`. Pure reordering and renaming of
 helpers therefore stay silent, but renaming a test declaration itself changes the
-multiset and is reported. A parser rejection of either tree skips the erosion
-signal for that file, while a deleted file is still reported even when its
-baseline syntax is rejected.
+multiset and is reported. Only `SyntaxFailure` skips the erosion comparison for
+that file; the built-in tree-sitter parser instead warns on syntax errors and
+continues on the recovered tree, so the erosion comparison still runs and may be
+inaccurate. When a syntax warning and a `test.deletion` erosion finding occur
+for the same file, fix that file's syntax errors and rerun. A deleted file is
+still reported when its baseline raises `SyntaxFailure` or produces a recovered
+tree with syntax errors; only its baseline counts are unavailable.
 
 A changed path matching `snapshot_paths` reports one warning per path. Addition,
 modification, deletion and both sides of a non-exact rename are included, and in

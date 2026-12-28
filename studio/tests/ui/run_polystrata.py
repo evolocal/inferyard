@@ -69,7 +69,7 @@ def main() -> int:
             xcode_command(derived_data, output=output, only_testing="PreviewUITests/PolystrataRealUITests", timeout=1800),
             env, output, suite="polystrata-real", label="PolyStrata real UI E2E", pass_marker=PASS_MARKER,
             test_name="PolystrataRealUITests", extra_manifest={"model": staged.model_name, "app": str(app)},
-            workspace_for_report=workspace, post_check=lambda code, _log: (code, {"runs": _collect_run_summaries(workspace)}),
+            workspace_for_report=workspace, post_check=lambda code, _: (code, {"runs": _collect_run_summaries(workspace)}),
         )
     finally:
         terminate_workspace_processes(workspace)

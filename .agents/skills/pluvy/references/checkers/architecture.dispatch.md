@@ -4,8 +4,21 @@
 
 Reports identity dispatch: comparisons of the configured selector names with
 literal identities or uppercase member constants, and `match`/`switch`
-statements on those selectors. The default selectors are `language` and
-`rule_id`.
+statements on those selectors. Assertion calls exempt comparisons in their
+arguments only when the call is a standalone statement whose direct parent is
+an expression statement: Python `assert` statements and unittest `assert*`
+methods (including `self.assertTrue(...)`), Java `assert` statements and
+`assert*` methods, JavaScript, TypeScript and TSX `assert*` calls and
+`expect(...)` matcher chains such as `expect(...).toBe(...)` and
+`expect(...).not.toBe(...)`, Go testify `assert.*`/`require.*` calls, and
+`assert`/`_assert`-prefixed ordinary function calls in every supported grammar.
+A bare `expect(...)` call without a matcher chain is not an assertion. Rust
+assertion macros contain token sequences rather than comparison nodes, so they
+do not form comparison candidates. When an assertion call's result drives a
+branch or value—`if`/`return`/assignment/conditional expression—its
+comparisons remain findings. Control flow in callbacks or branches and
+`match`/`switch` subjects also remain findings. The default selectors are
+`language` and `rule_id`.
 
 **Severity**: error.
 
@@ -22,7 +35,14 @@ the text after its last `.`, compared exactly and case-sensitively with each
 configured selector, and a parenthesized operand is unwrapped with the same
 rule: `source.language` matches the selector `language`, while `source.Language`
 and `source.language_name` do not. Rust matches the text after its last `::` or
-`.`, and a parenthesized operand stays as written.
+`.`, unwraps parenthesized operands the same way, and keeps raw string literals
+as identities. Comparisons in `if`/`elif`/`while`, `match`/`switch`, returns,
+assignments, conditional expressions, callbacks and other non-assertion
+contexts remain findings, including inside test files; the assertion exemption
+follows only transparent expression wrappers (parentheses, boolean
+combinations, negation, argument lists and nested comparisons) from the
+comparison to a standalone assertion call and stops at control flow, callbacks,
+assignments or other intervening constructs.
 
 Comparing two runtime identities for compatibility is allowed. The check cannot
 detect every alias or indirect dispatch, so cohesion and interface conformance

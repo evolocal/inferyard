@@ -59,7 +59,7 @@ mise run regress:hardware -- --list
 mise run lint:arch
 ```
 
-- `mise run lint:arch` runs Pluvy (`v0.0.7`) against `.pluvy/pluvy.json` (Go import boundaries, suppression guard, and test integrity) and `.pluvy/python.json` (Python flow handling, type annotations/signatures, boundary, wildcard import, assertion, suppression, guarded projection, and test integrity); CI also runs `--base` for `test.deletion`.
+- `mise run lint:arch` runs Pluvy (`v0.0.8`) against `.pluvy/pluvy.json` (unified Go + Python policy covering business-domain responsibility owners, module placement rules, Go import boundaries, Python flow handling/annotations/signatures/wildcard imports/assertions, plus shared boundary, guarded projection, unused-parameter hygiene, suppression guard, and test integrity; `architecture.object_model` stays without `paths` because Go packages and Python tooling are function-oriented); CI also runs `--base` for `test.deletion`.
 - `test:changed` (L0, `tools/test_changed.py`) runs cached `-short` checks only for files/packages changed locally (or against `--base <ref>`).
 - `test:unit` (L1) runs cached `-short` pure Go unit tests across core and Studio. `regress:fast` (L1) adds `check:fast` (`lint`, `lint:arch`, `schemas`, `check:benchmarks`, `check:models`, `lint:studio`, `test:go-core:short`, `test:studio:short`) plus `test:tools`.
 - `test:integration` (L2) runs full non-`-short` Go unit and integration tests (cached).

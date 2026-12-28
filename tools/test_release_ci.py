@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 
@@ -23,8 +24,15 @@ class _FakeResp(io.BytesIO):
     def __enter__(self) -> _FakeResp:
         return self
 
-    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
+    def __exit__(self, *_: type[BaseException] | BaseException | TracebackType | None) -> None:
         self.close()
+
+
+def _runner_opener(body: bytes) -> Callable[[urllib.request.Request], _FakeResp]:
+    def opener(req: urllib.request.Request, **_: float) -> _FakeResp:
+        assert req.full_url.endswith("/actions/runners?per_page=100")
+        return _FakeResp(body)
+    return opener
 
 
 class ReleaseCITests(unittest.TestCase):
@@ -72,24 +80,24 @@ class ReleaseCITests(unittest.TestCase):
     def test_select_darwin_runner_api_and_fallback(self) -> None:
         base_labels = [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}]
         online = json.dumps({"runners": [{"status": "online", "labels": base_labels}]}).encode()
-        out, _ = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=lambda _r, timeout=10: _FakeResp(online))
+        out, _ = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=_runner_opener(online))
         self.assertEqual((out["is_self_hosted"], json.loads(out["runner_json"])), ("true", ["self-hosted", "macOS", "ARM64"]))
 
         extra = json.dumps({"runners": [{"status": "online", "labels": base_labels}, {"status": "online", "labels": [*base_labels, {"name": "64g"}]}]}).encode()
-        e_out, e_reason = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=lambda _r, timeout=10: _FakeResp(extra))
+        e_out, e_reason = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=_runner_opener(extra))
         self.assertEqual((e_out["is_self_hosted"], json.loads(e_out["runner_json"])), ("true", ["self-hosted", "macOS", "ARM64"]))
         self.assertNotIn("64g", e_reason)
 
         offline = json.dumps({"runners": [{"status": "offline", "labels": base_labels}]}).encode()
-        off_out, off_reason = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=lambda _r, timeout=10: _FakeResp(offline))
+        off_out, off_reason = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=_runner_opener(offline))
         self.assertEqual((off_out["is_self_hosted"], json.loads(off_out["runner_json"])), ("false", "macos-15"))
         self.assertIn("offline", off_reason)
 
         self.assertEqual(release_ci.select_darwin_runner(token="", repo="o/r", self_hosted_var="")[0]["is_self_hosted"], "false")
         self.assertEqual(release_ci.select_darwin_runner(token="", repo="o/r", self_hosted_var="true")[0]["is_self_hosted"], "true")
 
-        def broken(_req: urllib.request.Request, timeout: float = 10) -> _FakeResp:
-            raise OSError("network down")
+        def broken(req: urllib.request.Request, **_: float) -> _FakeResp:
+            raise OSError(f"network down: {req.full_url}")
 
         err_out, err_reason = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=broken)
         self.assertEqual(err_out["is_self_hosted"], "false")
@@ -105,7 +113,7 @@ class ReleaseCITests(unittest.TestCase):
             ]
         }).encode("utf-8")
 
-        def fake_open(req: urllib.request.Request, *, timeout: float = 10) -> _FakeResp:
+        def fake_open(req: urllib.request.Request, **_: float) -> _FakeResp:
             calls.append(req.full_url)
             return _FakeResp(payload)
 
@@ -127,7 +135,7 @@ class ReleaseCITests(unittest.TestCase):
             ]
         }).encode("utf-8")
         out_busy, reason_busy = release_ci.probe_all_runners(
-            "tok", "o/r", {}, lambda _r, *, timeout=10: _FakeResp(busy_mac)
+            "tok", "o/r", {}, _runner_opener(busy_mac)
         )
         self.assertEqual((out_busy["darwin_is_self_hosted"], json.loads(out_busy["darwin_runner_json"])), ("false", "macos-15"))
         self.assertEqual((out_busy["linux_is_self_hosted"], json.loads(out_busy["linux_runner_json"])), ("false", "ubuntu-24.04"))
@@ -140,8 +148,8 @@ class ReleaseCITests(unittest.TestCase):
         self.assertEqual((env_out["darwin_is_self_hosted"], env_out["linux_is_self_hosted"], env_out["windows_is_self_hosted"]), ("true", "true", "false"))
         self.assertIn("env var fallback", env_reason)
 
-        def broken(_req: urllib.request.Request, *, timeout: float = 10) -> _FakeResp:
-            raise OSError("network down")
+        def broken(req: urllib.request.Request, **_: float) -> _FakeResp:
+            raise OSError(f"network down: {req.full_url}")
 
         err_out, err_reason = release_ci.probe_all_runners("tok", "o/r", {"ENGINE_GATE_WINDOWS_RUNNER": "true"}, broken)
         self.assertEqual((err_out["darwin_is_self_hosted"], err_out["linux_is_self_hosted"], err_out["windows_is_self_hosted"]), ("false", "false", "true"))

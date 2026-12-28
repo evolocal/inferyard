@@ -37,8 +37,8 @@ class _HealthHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(404)
         self.end_headers()
 
-    def log_message(self, fmt: str, *args: str) -> None:
-        del fmt, args
+    def log_message(self, *_: str) -> None:
+        pass
 
 
 class _CLIRecorder:
@@ -46,9 +46,8 @@ class _CLIRecorder:
         self.calls: list[list[str]] = []
 
     def __call__(
-        self, args: list[str], *, check: bool = True
+        self, args: list[str], **_: bool
     ) -> tuple[int, ci_model_e2e.JsonData]:
-        del check
         self.calls.append(list(args))
         return 0, None
 
@@ -215,9 +214,8 @@ class ModelE2ETests(unittest.TestCase):
         calls: list[tuple[str, Path, str, tuple[str, ...]]] = []
 
         def fake_fetch(
-            url: str, dest: Path, *, timeout_s: float = 300.0, expected_sha256: str = "", fallback_urls: tuple[str, ...] = ()
+            url: str, dest: Path, *, expected_sha256: str = "", fallback_urls: tuple[str, ...] = (), **_: float
         ) -> Path:
-            del timeout_s
             calls.append((url, dest, expected_sha256, tuple(fallback_urls)))
             return dest
 
@@ -240,11 +238,10 @@ class ModelE2ETests(unittest.TestCase):
                 url: str,
                 dest: Path,
                 *,
-                timeout_s: float = 300.0,
                 expected_sha256: str = "",
                 fallback_urls: tuple[str, ...] = (),
+                **_: float,
             ) -> Path:
-                del timeout_s
                 sink.append((url, dest.name, expected_sha256, tuple(fallback_urls)))
                 return dest
 
@@ -289,7 +286,7 @@ class ModelE2ETests(unittest.TestCase):
                     platform=plat,
                     backend=backend,
                     dest_dir=Path(td),
-                    fetcher=lambda _u, dest, **_kw: dest,
+                    fetcher=lambda *args, **_: args[1],
                 )
             self.assertEqual(res["track"], "llama-cpp-prism")
             self.assertTrue(str(res["engine_archive"]).endswith(".tar.gz"))

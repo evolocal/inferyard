@@ -129,7 +129,7 @@ func TestStrataAutoTunePanelPlanProgressAndResultHeadless(t *testing.T) {
 			return tuning.StrataTunePlan{Supported: true, Try: []tuning.StrataTunePlanArm{{Name: "kv_grow"}}}, nil
 		}
 		benchTriggered := false
-		st.benchFn = func(_ context.Context, id string, _ bool, _ ...string) (core.StrataAutoTuneJob, *core.ApiError) {
+		st.benchFn = func(_ context.Context, _ string, _ bool, _ ...string) (core.StrataAutoTuneJob, *core.ApiError) {
 			benchTriggered = true
 			cp := *st.job
 			cp.State = core.StrataTuneStateBenchmarking

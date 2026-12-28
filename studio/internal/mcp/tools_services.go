@@ -154,7 +154,7 @@ func serviceAndNodeTools() []Tool {
 				return apiResult(svc.StopTargetService(ctx, nodeID, a.ServiceID))
 			}),
 		toolDef("services_stop_all", "Stop all active local services and wait for exit, respecting active benchmark and sweep guards. Destructive: requires confirm=true.", annD("Stop All Local Services", false),
-			func(ctx context.Context, svc *core.Service, a struct {
+			func(ctx context.Context, svc *core.Service, _ struct {
 				Confirm bool `json:"confirm" confirm:"1" desc:"Must be true to stop all running local services."`
 			}) (any, error) {
 				if err := svc.StopActiveServicesAndWait(ctx); err != nil {

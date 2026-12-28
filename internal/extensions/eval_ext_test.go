@@ -23,7 +23,7 @@ const (
 	evalHelperModeEnvKey = "INFERYARD_EVAL_HELPER_MODE"
 )
 
-func TestEvalHelperProcess(t *testing.T) {
+func TestEvalHelperProcess(_ *testing.T) {
 	if os.Getenv(evalHelperEnvKey) != "1" {
 		return
 	}

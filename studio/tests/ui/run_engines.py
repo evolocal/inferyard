@@ -54,7 +54,7 @@ def main() -> int:
             if v := os.environ.get(k, "").strip():
                 env[f"TEST_RUNNER_{k}"] = v
 
-        def _post(code: int, _log: str) -> tuple[int, dict[str, dict[str, str] | list[str]]]:
+        def _post(code: int, _: str) -> tuple[int, dict[str, dict[str, str] | list[str]]]:
             vers, errs = verify_post_upgrade_disk_state(staged.workspace, engines)
             if code == 0 and errs:
                 code = 67
@@ -68,7 +68,7 @@ def main() -> int:
             env, output, suite="engines-real-lightweight" if engines == LIGHTWEIGHT_ENGINES else "engines-real",
             label="Engines real UI E2E", pass_marker=PASS_MARKER, test_name="EnginesRealUITests",
             extra_manifest={"engines": list(engines), "app": str(app)}, workspace_for_report=staged.workspace,
-            post_check=_post, on_failure=lambda _log: dump_log_tails(sorted((staged.workspace / "logs").glob("*.log"))[-4:]),
+            post_check=_post, on_failure=lambda _: dump_log_tails(sorted((staged.workspace / "logs").glob("*.log"))[-4:]),
         )
     finally:
         terminate_workspace_processes(staged.workspace)

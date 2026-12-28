@@ -531,7 +531,7 @@ def execute_bound_benchmark(
 
 def run_mini_benchmark(
     plan: EnginePlan, *, inferyard_bin: Path, executable: Path, inst_path: Path | None,
-    engine_dir: Path, model_path: Path, served_model: str, server_pid: int,
+    engine_dir: Path, model_path: Path, server_pid: int,
     base_url: str, port: int, work_dir: Path, iso_env: dict[str, str], timeout_s: float,
 ) -> dict[str, JsonData]:
     bench_ops, cand_toml, _ = prepare_benchmark_candidate(

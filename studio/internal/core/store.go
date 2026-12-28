@@ -499,11 +499,11 @@ func (s *Service) releaseDBMemoryForModel(ctx context.Context) {
 func (s *Service) ResolveRunShareDigest(ctx context.Context, runDir, runID string) (string, error) {
 	return community.ResolveRunShareDigest(ctx, s.workspaceDBForRead(), runDir, runID)
 }
-func (s *Service) ProjectRunForCommunity(ctx context.Context, runDir, runID string, opts community.ProjectOptions) (community.SubmissionPayload, error) {
+func (s *Service) ProjectRunForCommunity(_ context.Context, runDir, runID string, opts community.ProjectOptions) (community.SubmissionPayload, error) {
 	opts.WorkspaceDB, opts.RunID = s.workspaceDBForRead(), cmp.Or(opts.RunID, runID)
 	return community.ProjectRunDir(runDir, opts)
 }
-func (s *Service) ProjectReportRunForCommunity(ctx context.Context, runDir string, run ReportRun, opts community.ProjectOptions) (community.SubmissionPayload, error) {
+func (s *Service) ProjectReportRunForCommunity(_ context.Context, runDir string, run ReportRun, opts community.ProjectOptions) (community.SubmissionPayload, error) {
 	opts.WorkspaceDB, opts.RunID = s.workspaceDBForRead(), cmp.Or(opts.RunID, run.Source.RunID)
 	return community.ProjectStudioRun(runDir, community.StudioRunInputFromReportRun(run), opts)
 }

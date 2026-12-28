@@ -151,7 +151,7 @@ class _FakePopen:
     def send_signal(self, sig: int) -> None: self.signals.append(sig); self.returncode = 0
     def terminate(self) -> None: self.returncode = 0
     def kill(self) -> None: self.returncode = -9
-    def wait(self, timeout: float | None = None) -> int: del timeout; self.returncode = 0 if self.returncode is None else self.returncode; return self.returncode
+    def wait(self, **_: float | None) -> int: self.returncode = 0 if self.returncode is None else self.returncode; return self.returncode
 
 
 def _extract_swift_string_array(swift_text: str, identifier: str) -> list[str]:
@@ -342,8 +342,7 @@ class TestSmokeCrossOS(unittest.TestCase):
                 sent = hh / ".inferyard/c.json"
                 sent.write_text("{}", encoding="utf-8")
 
-                def fpopen(cmd: Sequence[str], *, env: Mapping[str, str] | None = None, stdout: BinaryIO | int | None = None, stderr: int | None = None, m: bool = mutate, s: Path = sent) -> _FakePopen:
-                    del stdout, stderr
+                def fpopen(cmd: Sequence[str], *, env: Mapping[str, str] | None = None, m: bool = mutate, s: Path = sent, **_: BinaryIO | int | None) -> _FakePopen:
                     return _FakePopen(cmd, env=env, pid=5150, on_launch=(lambda: s.write_text("{1}", encoding="utf-8")) if m else None)
 
                 def frun(cmd: Sequence[str], *, p: smoke_windows_uia.UiaProbePayloadDict = payload, **_: str | int | float | bool | None) -> subprocess.CompletedProcess[str]:
@@ -410,7 +409,7 @@ class TestSmokeCrossOS(unittest.TestCase):
                 "atspi",
                 ["update.action.check"],
             ),
-            ("no_atspi", "zh-Hans", lambda _pid: None, smoke_common.EXIT_SKIPPED_OFFLINE, "degraded_no_atspi", []),
+            ("no_atspi", "zh-Hans", lambda _: None, smoke_common.EXIT_SKIPPED_OFFLINE, "degraded_no_atspi", []),
         )
 
         for label, locale, desktop_factory, want_rc, want_mode, want_leaked in scenarios:
@@ -420,8 +419,7 @@ class TestSmokeCrossOS(unittest.TestCase):
                 b.write_bytes(b"x"); hh.mkdir()
                 launched: list[_FakePopen] = []
 
-                def fpopen(cmd: Sequence[str], *, env: Mapping[str, str] | None = None, stdout: BinaryIO | int | None = None, stderr: int | None = None, log: list[_FakePopen] = launched) -> _FakePopen:
-                    del stdout, stderr
+                def fpopen(cmd: Sequence[str], *, env: Mapping[str, str] | None = None, log: list[_FakePopen] = launched, **_: BinaryIO | int | None) -> _FakePopen:
                     p = _FakePopen(cmd, env=env, pid=6262)
                     log.append(p)
                     return p

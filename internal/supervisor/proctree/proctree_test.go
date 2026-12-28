@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-func TestProctreeHelperProcess(t *testing.T) {
+func TestProctreeHelperProcess(_ *testing.T) {
 	if os.Getenv("INFERYARD_PROCTREE_TEST_HELPER") != "1" {
 		return
 	}
@@ -241,8 +241,8 @@ func TestDiscoverWorkersSkipsRootAndDeduplicatesPrev(t *testing.T) {
 		Table: func() ([]Row, error) {
 			return []Row{{PID: 100, Parent: 1, Group: 100}, {PID: 200, Parent: 100, Group: 100}}, nil
 		},
-		ReadParent: func(pid int64) (int64, error) { return 100, nil },
-		ReadGroup:  func(pid int64) (int64, error) { return 100, nil },
+		ReadParent: func(_ int64) (int64, error) { return 100, nil },
+		ReadGroup:  func(_ int64) (int64, error) { return 100, nil },
 		ReadTicks: func(pid int64) (int64, error) {
 			if v, ok := ticks[pid]; ok {
 				return v, nil

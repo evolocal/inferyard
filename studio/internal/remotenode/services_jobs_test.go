@@ -23,7 +23,7 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
-func TestHelperProcess(t *testing.T) {
+func TestHelperProcess(_ *testing.T) {
 	if os.Getenv("INFERYARD_TEST_HELPER_MODE") == "" {
 		return
 	}

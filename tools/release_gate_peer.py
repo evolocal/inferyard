@@ -130,8 +130,8 @@ class _LocalProbeServer:
                 self.end_headers()
                 self.wfile.write(outer._body)
 
-            def log_message(self, fmt: str, *args: str | int | float | bool | None) -> None:
-                del fmt, args
+            def log_message(self, *_: str | int | float | bool | None) -> None:
+                pass
 
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", port), _Handler)
         self.port = int(self._server.server_address[1])

@@ -144,7 +144,7 @@ func renderRuleChecksPanelBounded(key string, checks []core.RuleCheck, showLegac
 						})
 					}).Style(fillMin0)
 				})
-				if msg := localizeRuleCheckMessage(chk.Rule, chk.Message); msg != "" {
+				if msg := localizeRuleCheckMessage(chk.Message); msg != "" {
 					msgFg := pick(chk.Passed, c.FgSecondary, rowScale.Fg)
 					prettyText(msg).Style(s.FontSize(ty.Caption), s.TextColor(msgFg)).Selectable()
 				}

@@ -178,8 +178,8 @@ def _make_readonly_handler(serve_root: Path) -> type[http.server.BaseHTTPRequest
         def do_GET(self) -> None:
             self._send_file(include_body=True)
 
-        def log_message(self, fmt: str, *args: str | int | float | bool | None) -> None:
-            del fmt, args
+        def log_message(self, *_: str | int | float | bool | None) -> None:
+            pass
 
     return _CandidateHandler
 

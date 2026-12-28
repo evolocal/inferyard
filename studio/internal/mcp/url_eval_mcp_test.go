@@ -39,7 +39,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func newFakeHFServer(t *testing.T, repo, file string, size int64) *httptest.Server {
+func newFakeHFServer(t *testing.T, file string, size int64) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -140,7 +140,7 @@ func TestURLToolsCatalogSchemas(t *testing.T) {
 }
 
 func TestModelResolveURLReturnsFullInspectResult(t *testing.T) {
-	newFakeHFServer(t, "TestOrg/TestRepo", "model.gguf", 4)
+	newFakeHFServer(t, "model.gguf", 4)
 	svc := newTestCoreService(t)
 	h := NewHandler(svc)
 	out, isErr := callTool(t, h, "model_resolve_url", M{"url": "https://huggingface.co/TestOrg/TestRepo/blob/main/model.gguf"})
@@ -248,7 +248,7 @@ func TestEvalURLStartBlocksAndRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestEvalURLStartStartsWithDefaultSuite(t *testing.T) {
-	newFakeHFServer(t, "TestOrg/TestRepo", "model.gguf", 4)
+	newFakeHFServer(t, "model.gguf", 4)
 	var (
 		captureMu      sync.Mutex
 		capturedSource string

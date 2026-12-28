@@ -24,7 +24,7 @@ const (
 	tunerHelperLogEnvKey  = "INFERYARD_TUNER_HELPER_LOG"
 )
 
-func TestTunerHelperProcess(t *testing.T) {
+func TestTunerHelperProcess(_ *testing.T) {
 	if os.Getenv(tunerHelperEnvKey) != "1" {
 		return
 	}

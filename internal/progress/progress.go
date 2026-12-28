@@ -178,7 +178,7 @@ func InspectWorkspaceTyped(ctx context.Context, opts InspectOptions) (WorkspaceP
 		if err != nil {
 			return WorkspaceProgress{}, err
 		}
-		state, reportRuns, err := buildBundleState(ctx, workspace, name, bundlePath, bundleVal, preflightDoc, candPath, candDoc, boundRecs, runs, results)
+		state, reportRuns, err := buildBundleState(workspace, name, bundlePath, bundleVal, preflightDoc, candPath, candDoc, boundRecs, runs, results)
 		if err != nil {
 			return WorkspaceProgress{}, err
 		}
@@ -390,7 +390,7 @@ func latestMatchingPrep(records []prepRecord, refKey, targetResolved string, kee
 }
 
 func buildBundleState(
-	ctx context.Context, workspace, name, bundlePath string, bundleVal any, preflightDoc map[string]any,
+	workspace, name, bundlePath string, bundleVal any, preflightDoc map[string]any,
 	candidatePath string, candidate map[string]any, boundRecords []prepRecord, runs []runRecord, resultsRoot string,
 ) (BundleProgress, []string, error) {
 	bundleMap, _ := bundleVal.(map[string]any)

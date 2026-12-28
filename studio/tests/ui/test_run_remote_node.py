@@ -43,7 +43,7 @@ class TestRemoteNodeRunner(unittest.TestCase):
                 stdout.write(log_text)
             return subprocess.CompletedProcess(cmd, 0)
 
-        def fake_stage_llama(aws: Path, _scratch: Path | None = None) -> Path:
+        def fake_stage_llama(aws: Path, _: Path | None = None) -> Path:
             ed = (aws / "engines" / run_remote_node.FAKE_ENGINE_DIR_NAME).resolve()
             ed.mkdir(parents=True, exist_ok=True)
             bp = ed / "llama-server"
@@ -117,7 +117,7 @@ class TestRemoteNodeRunner(unittest.TestCase):
             self.assertFalse((next(o65.iterdir()) / "workspace").exists())
 
             with self.assertRaisesRegex(RuntimeError, r"host ~/.inferyard"):
-                self._invoke(["--app", str(app), "--inferyardd", str(daemon), "--out-dir", str(root / "omut")], host_home=hh, hook=Mock(side_effect=lambda _c: sentinel.write_text("bad\n", encoding="utf-8")))
+                self._invoke(["--app", str(app), "--inferyardd", str(daemon), "--out-dir", str(root / "omut")], host_home=hh, hook=Mock(side_effect=lambda _: sentinel.write_text("bad\n", encoding="utf-8")))
 
 
 if __name__ == "__main__":

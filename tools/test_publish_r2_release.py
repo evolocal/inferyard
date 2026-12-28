@@ -182,7 +182,7 @@ class PublishR2ReleaseTests(unittest.TestCase):
             }
             stale_ev: list[str] = []
 
-            def stale_cf(url: str, token: str) -> dict[str, r2_account_budget.JsonData]:
+            def stale_cf(url: str, _: str) -> dict[str, r2_account_budget.JsonData]:
                 if url.endswith("/r2/buckets"):
                     return {"success": True, "result": {"buckets": [{"name": _BUCKET}, {"name": "other"}]}}
                 if url.endswith(f"/r2/buckets/{_BUCKET}/usage"):

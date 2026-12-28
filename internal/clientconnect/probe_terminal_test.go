@@ -20,7 +20,7 @@ import (
 func TestProbeLocalGateway(t *testing.T) {
 	ctx := context.Background()
 
-	nonGW := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	nonGW := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
 	}))
 	defer nonGW.Close()

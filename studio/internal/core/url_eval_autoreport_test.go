@@ -222,7 +222,7 @@ func TestInspectModelURLForNodeUsesRemoteHardwareAndDisk(t *testing.T) {
 	}}
 	s.nodes.mu.Unlock()
 
-	seen := stubURLEvalInspect(t, func(opts provisioning.ModelInspectOptions) (inferyard.ModelInspectResult, error) {
+	seen := stubURLEvalInspect(t, func(_ provisioning.ModelInspectOptions) (inferyard.ModelInspectResult, error) {
 		return testInspectResult(modelguard.Report{Verdict: modelguard.VerdictPass, CanOverride: true}), nil
 	})
 	if _, apiErr := s.InspectModelURLForNode(t.Context(), "remote-gpu", "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF", "", nil); apiErr != nil {

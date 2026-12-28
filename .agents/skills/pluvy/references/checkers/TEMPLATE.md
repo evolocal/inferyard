@@ -108,10 +108,14 @@ its links and satisfies the contract that each page names its own checker.
 3. Update `.agents/skills/pluvy/SKILL.md` in the same batch: the checker
    table, the logical-checker and diagnostic-ID count sentence, and the
    base-set diagnostic-ID list.
-4. Update the explicit lists in `tests/test_guidance_contract.py` — `CHECKER_IDS`
-   and `DIAGNOSTIC_IDS`; the per-page link arguments are derived from the ID set.
-   Missing this step fails no test: it only silently drops the contract
-   protection for the new page.
+4. `tests/test_guidance_contract.py` derives `CHECKER_IDS`, `DIAGNOSTIC_IDS` and
+   the per-page link arguments automatically from
+   `Policy().checkers.checker_states()` (plus the explicit run-level
+   `policy.include` diagnostic), so registering a new checker brings it into the
+   document contract automatically and fails the guidance tests if its page,
+   link, backticked title or index entry is missing. Update the expected size
+   guard in `test_registry_derived_contract_sets_keep_expected_sizes` in
+   `tests/test_guidance_contract.py` when adding a checker or diagnostic ID.
 5. Keep the Correct example consistent with the policy schema in
    `src/pluvy/policy/` and with `docs/checker-configuration.md`; the index,
    the checker pages and `docs/checker-configuration.md` change in the same batch.

@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 
@@ -48,20 +50,27 @@ class _FakeResp(io.BytesIO):
     def __enter__(self) -> _FakeResp:
         return self
 
-    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
+    def __exit__(self, *_: type[BaseException] | BaseException | TracebackType | None) -> None:
         self.close()
+
+
+def _runner_opener(body: bytes) -> Callable[[urllib.request.Request], _FakeResp]:
+    def opener(req: urllib.request.Request, **_: float) -> _FakeResp:
+        assert req.full_url.endswith("/actions/runners?per_page=100")
+        return _FakeResp(body)
+    return opener
 
 
 class NightlyCITests(unittest.TestCase):
     def test_select_darwin_runner_skips_busy_self_hosted_runners(self) -> None:
         labels = [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}]
         all_busy = json.dumps({"runners": [{"status": "online", "busy": True, "labels": labels}]}).encode("utf-8")
-        out, reason = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=lambda _r, timeout=10: _FakeResp(all_busy))
+        out, reason = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=_runner_opener(all_busy))
         self.assertEqual((out["is_self_hosted"], json.loads(out["runner_json"])), ("false", "macos-15"))
         self.assertIn("busy", reason)
 
         mixed = json.dumps({"runners": [{"status": "online", "busy": True, "labels": labels}, {"status": "online", "busy": False, "labels": labels}]}).encode("utf-8")
-        out2, reason2 = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=lambda _r, timeout=10: _FakeResp(mixed))
+        out2, reason2 = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=_runner_opener(mixed))
         self.assertEqual((out2["is_self_hosted"], json.loads(out2["runner_json"])), ("true", ["self-hosted", "macOS", "ARM64"]))
         self.assertIn("idle", reason2)
 

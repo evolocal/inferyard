@@ -65,10 +65,9 @@ class MintTSNetKeyTests(unittest.TestCase):
             counter = 0
 
             def fake_post(
-                url: str, *, data: bytes, headers: Mapping[str, str], timeout: float
+                url: str, *, data: bytes, headers: Mapping[str, str], **_: float
             ) -> tuple[int, bytes]:
                 nonlocal counter
-                del timeout
                 calls.append((url, data, dict(headers)))
                 if url.endswith("/api/v2/oauth/token"):
                     return 200, json.dumps({"access_token": "tok-ephemeral-access"}).encode("utf-8")

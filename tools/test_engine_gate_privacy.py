@@ -28,7 +28,7 @@ class TestBuildTitleAndRunnerPrivacy(unittest.TestCase):
         rel = cat.get_track("llama-cpp-upstream")
         new_tag = "b19999"
 
-        def fake_fetch(_url: str, _headers: dict[str, str]) -> JsonData:
+        def fake_fetch(*_: str | dict[str, str]) -> JsonData:
             return [{
                 "tag_name": new_tag, "draft": False, "prerelease": False,
                 "assets": [
@@ -40,7 +40,7 @@ class TestBuildTitleAndRunnerPrivacy(unittest.TestCase):
                 ],
             }]
 
-        updated, diff = discover_github_release(rel, fetch_json=fake_fetch, hash_downloader=lambda _u, _h: (_SHA_A, 100), no_download_hash=False)
+        updated, diff = discover_github_release(rel, fetch_json=fake_fetch, hash_downloader=lambda *_: (_SHA_A, 100), no_download_hash=False)
         self.assertTrue(diff.changed)
         for build in updated.builds:
             self.assertNotIn(rel.version, build.title)
@@ -137,14 +137,10 @@ class TestBuildTitleAndRunnerPrivacy(unittest.TestCase):
             fetched: list[Path] = []
 
             def _fake_ensure(
-                url: str,
-                dest: Path,
-                *,
-                timeout_s: float = 300.0,
-                expected_sha256: str = "",
-                fallback_urls: tuple[str, ...] = (),
+                *args: str | Path,
+                **_: float | str | tuple[str, ...],
             ) -> Path:
-                del url, timeout_s, expected_sha256, fallback_urls
+                dest = Path(args[1])
                 fetched.append(dest)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(b"FAKE")
@@ -180,8 +176,8 @@ class TestBuildTitleAndRunnerPrivacy(unittest.TestCase):
         ]
         updated, diff = discover_github_release(
             rel,
-            fetch_json=lambda _u, _h: [{"tag_name": new_tag, "draft": False, "prerelease": False, "assets": assets}],
-            hash_downloader=lambda _u, _h: (sha, 400),
+            fetch_json=lambda *_: [{"tag_name": new_tag, "draft": False, "prerelease": False, "assets": assets}],
+            hash_downloader=lambda *_: (sha, 400),
             no_download_hash=False,
         )
         self.assertTrue(diff.changed)

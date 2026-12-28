@@ -4,7 +4,7 @@
 
 Reports dependencies forbidden by the configured boundaries.
 
-**Severity**: error.
+**Severity**: error for forbidden dependencies; warning (full audit only) when a boundary source pattern matches no selected source file.
 
 **Languages**: every analyzer; selectors use language-appropriate names.
 

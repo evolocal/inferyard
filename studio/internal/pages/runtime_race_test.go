@@ -57,7 +57,7 @@ func t4RequireDefaultBundles(t *testing.T, progress *inferyard.WorkspaceProgress
 	}
 }
 
-func t4InterferenceSnapshot(t *testing.T, processes ...map[string]any) json.RawMessage {
+func t4InterferenceSnapshot(_ *testing.T, processes ...map[string]any) json.RawMessage {
 	if processes == nil {
 		processes = []map[string]any{}
 	}

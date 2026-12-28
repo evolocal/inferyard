@@ -136,8 +136,7 @@ class TestReleaseRunner(unittest.TestCase):
 
         events.clear()
         with tempfile.TemporaryDirectory() as tmp:
-            def fake_runner(cmd: list[str], *, stdout: TextIO, stderr: int, check: bool, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-                del stderr, check, env
+            def fake_runner(cmd: list[str], *, stdout: TextIO, **_: int | bool | dict[str, str] | None) -> subprocess.CompletedProcess[str]:
                 events.append("xcodebuild")
                 stdout.write(RELEASE_PASS)
                 return subprocess.CompletedProcess(cmd, 0)

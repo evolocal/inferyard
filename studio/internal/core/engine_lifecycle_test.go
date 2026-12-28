@@ -131,8 +131,8 @@ func TestOrphanOwnerDetectionAndIdentityGuard(t *testing.T) {
 	signaled := false
 	ws2 := initTestWorkspace(t)
 	s2 := newTestService(t, ws2, func(o *Options) {
-		o.ProcessStartTicks = func(pid int64) (int64, error) { return 999999, nil }
-		o.SignalProcess = func(pid int64, sig os.Signal) error { signaled = true; return nil }
+		o.ProcessStartTicks = func(_ int64) (int64, error) { return 999999, nil }
+		o.SignalProcess = func(_ int64, _ os.Signal) error { signaled = true; return nil }
 	})
 	same, err := s2.sameEngineProcess(proctree.Identity{PID: int64(os.Getpid()), StartTicks: 12345})
 	must(t, err)

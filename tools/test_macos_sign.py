@@ -69,7 +69,7 @@ class MacOSSignTests(unittest.TestCase):
             cmds: list[list[str]] = []
 
             def make_runner(*, g2_rc: int = 0, g2_err: str = "", p12_fail: bool = False) -> macos_sign.Runner:
-                def run(cmd: list[str], *, capture_output: bool = False, text: bool = False) -> subprocess.CompletedProcess[str]:
+                def run(cmd: list[str], **_: bool) -> subprocess.CompletedProcess[str]:
                     cmds.append(cmd)
                     if cmd == ["xcode-select", "-p"]:
                         return _cp(0, stdout=f"{xcode_dev}\n")
@@ -107,7 +107,7 @@ class MacOSSignTests(unittest.TestCase):
     def test_sign_notarize_rejection_and_safety_guards(self) -> None:
         cmds: list[list[str]] = []
 
-        def ok_run(cmd: list[str], *, capture_output: bool = False, text: bool = False) -> subprocess.CompletedProcess[str]:
+        def ok_run(cmd: list[str], **_: bool) -> subprocess.CompletedProcess[str]:
             cmds.append(cmd)
             if cmd[:3] == ["xcrun", "notarytool", "submit"]:
                 return _cp(0, stdout=json.dumps({"id": "sub-123", "status": "Accepted"}))
@@ -133,7 +133,7 @@ class MacOSSignTests(unittest.TestCase):
             self.assertTrue(any(c[:3] == ["xcrun", "stapler", "staple"] for c in cmds))
             self.assertFalse((state / "darwin-cli-notary.zip").exists())
 
-            def rej_run(cmd: list[str], *, capture_output: bool = False, text: bool = False) -> subprocess.CompletedProcess[str]:
+            def rej_run(cmd: list[str], **_: bool) -> subprocess.CompletedProcess[str]:
                 if cmd[:3] == ["xcrun", "notarytool", "submit"]:
                     return _cp(0, stdout=json.dumps({"id": "bad-sub-9", "status": "Invalid"}))
                 if cmd[:3] == ["xcrun", "notarytool", "log"]:
@@ -165,7 +165,7 @@ class MacOSSignTests(unittest.TestCase):
             root = Path(td)
             macos_sign.verify_signed_artifacts(
                 dmg_path=root / "s.dmg", app_path=root / "s.app", cli_paths=[root / "cli"], team_id=SAMPLE_TEAM,
-                runner=lambda cmd, *, capture_output=False, text=False: _cp(0, stderr=dmg_dvv if cmd[-1].endswith(".dmg") else app_dvv) if cmd[:2] == ["codesign", "-dvv"] else _cp(0),
+                runner=lambda cmd, **_: _cp(0, stderr=dmg_dvv if cmd[-1].endswith(".dmg") else app_dvv) if cmd[:2] == ["codesign", "-dvv"] else _cp(0),
             )
             macos_sign.assert_codesign_metadata(dmg_dvv, artifact_label="dmg", team_id=SAMPLE_TEAM, require_runtime=False)
             for bad, team, regex in (
@@ -183,7 +183,7 @@ class MacOSSignTests(unittest.TestCase):
             kc = state / "signing.keychain-db"
             cmds: list[list[str]] = []
 
-            def cl_run(cmd: list[str], *, capture_output: bool = False, text: bool = False) -> subprocess.CompletedProcess[str]:
+            def cl_run(cmd: list[str], **_: bool) -> subprocess.CompletedProcess[str]:
                 cmds.append(cmd)
                 if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
                     return _cp(0, stdout=f'    "{kc}"\n    "/Users/runner/Library/Keychains/login.keychain-db"\n')

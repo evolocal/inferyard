@@ -388,7 +388,7 @@ func TestTurnRoleClassificationAndNullability(t *testing.T) {
 	var idx int
 	var mu sync.Mutex
 
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		pt := promptTokensSeq[idx]
 		idx++

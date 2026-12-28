@@ -470,7 +470,7 @@ func collectStartAndFinish(events []map[string]any) ([]map[string]any, map[strin
 	return starts, ends
 }
 
-func VerifyFixedOutputExecution(trial *TrialEvidence, workload, config, _ map[string]any, events []map[string]any, caps *EngineCapabilities, _ map[string]map[string]any) error {
+func VerifyFixedOutputExecution(trial *TrialEvidence, workload, _, _ map[string]any, events []map[string]any, caps *EngineCapabilities, _ map[string]map[string]any) error {
 	strict := FixedOutputEnabled(workload)
 	starts, ends := collectStartAndFinish(events)
 	hasFormal, probeID, probeCount := false, map[bool]string{}, map[bool]int{}

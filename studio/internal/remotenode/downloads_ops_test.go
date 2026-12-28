@@ -97,7 +97,7 @@ func TestDownloadValidationConflictsAndCancel(t *testing.T) {
 	}
 
 	startedReq := make(chan struct{}, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
 		case startedReq <- struct{}{}:
 		default:

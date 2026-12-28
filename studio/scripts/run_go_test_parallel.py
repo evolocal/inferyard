@@ -342,7 +342,7 @@ def execute_batches(
 def install_signal_handlers(tracker: ProcessTracker) -> dict[int, SignalHandler]:
     previous: dict[int, SignalHandler] = {}
 
-    def _handle(signum: int, _frame: FrameType | None) -> None:
+    def _handle(signum: int, _: FrameType | None) -> None:
         tracker.interrupted_signal = signum
         tracker.stop_event.set()
         raise InterruptedRun(signum)

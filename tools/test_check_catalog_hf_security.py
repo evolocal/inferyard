@@ -53,7 +53,7 @@ class CatalogHFSecurityPatrolTests(unittest.TestCase):
             _write_raw(pol, json.dumps({"schema_version": 1, "definition": "model-security-policy.v1", "advisories": []}))
             before_sha = hashlib.sha256(pol.read_bytes()).hexdigest()
 
-            def fake_fetch(url: str, timeout: float, token: str) -> patrol.FetchResult:
+            def fake_fetch(url: str, *_: float | str) -> patrol.FetchResult:
                 self.assertIn("?securityStatus=true", url)
                 return patrol.FetchResult(
                     status_code=200,
@@ -125,7 +125,7 @@ class CatalogHFSecurityPatrolTests(unittest.TestCase):
             )
             policy_before = pol.read_bytes()
 
-            def fake_fetch(url: str, timeout: float, token: str) -> patrol.FetchResult:
+            def fake_fetch(url: str, *_: float | str) -> patrol.FetchResult:
                 if "AmbreAi/Qwen4-35B-A3B-Uncensored-GGUF" in url:
                     return patrol.FetchResult(status_code=200, body=json.dumps({"disabled": True}))
                 if "Evil/UnsafePickle" in url:
@@ -174,7 +174,7 @@ class CatalogHFSecurityPatrolTests(unittest.TestCase):
             _write_catalog(cat, ["Qwen/Qwen3-0.6B-GGUF"])
             calls = 0
 
-            def fake_fetch(url: str, timeout: float, token: str) -> patrol.FetchResult:
+            def fake_fetch(*_: float | str) -> patrol.FetchResult:
                 nonlocal calls
                 calls += 1
                 if calls == 1:

@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-func recordChatFirstOutput(metrics *ChatTurnMetrics, startedAt time.Time, nonStreamJSON bool, thinkChunk, contentChunk string) {
+func recordChatFirstOutput(metrics *ChatTurnMetrics, startedAt time.Time, nonStreamJSON bool, contentChunk string) {
 	if metrics == nil || nonStreamJSON {
 		return
 	}

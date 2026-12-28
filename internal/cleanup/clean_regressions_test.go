@@ -28,7 +28,7 @@ func TestCleanWorkspaceHoldsLockAndRefusesDirtyState(t *testing.T) {
 	}
 
 	var sawLocked bool
-	ticks := func(pid int) (int64, error) {
+	ticks := func(_ int) (int64, error) {
 		if held, err := hostlock.ProbeLock(lockPath); err == nil && held {
 			sawLocked = true
 		}

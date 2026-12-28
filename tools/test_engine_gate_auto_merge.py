@@ -228,7 +228,7 @@ class TestPromotionAutoMerge(unittest.TestCase):
             self.assertEqual(manifest.read_text(encoding="utf-8"), orig_text)
 
             def _invoke_rebased(
-                manifest_p: Path, _body: Path, *, promoted_summary: str, branch: str, repo: str,
+                manifest_p: Path, _: Path, *, promoted_summary: str, branch: str, repo: str,
                 on_rebased: Callable[[Path], None] | None = None,
             ) -> None:
                 assert on_rebased is not None and promoted_summary and branch and repo == ""
