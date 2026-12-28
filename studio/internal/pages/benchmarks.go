@@ -50,6 +50,7 @@ func (s *viewState) benchmarksView() {
 	} else if s.benchmarksOwnsOpenedSweep() {
 		s.sweepResultView()
 	} else {
+		defer s.renderURLEvalDrawer()
 		if !s.remoteView() {
 			defer func() { s.historyRunDrawer(); s.reportSourcesDialog() }()
 		}
@@ -79,9 +80,6 @@ func (s *viewState) benchmarksView() {
 func (s *viewState) benchmarksTasksTabView() {
 	t, isRemote, tasks := lbTok(), s.remoteView(), s.activeBenchmarkTasks()
 	rel, col, lookup, ren := t.Space.Rel, t.Color, s.buildSweepRunLookup(), s.renderBenchmarkTaskRowWithLookup
-	lbDo(isRemote, func() { s.renderRemoteURLEvalFold(s.activeNode()) }, func() {
-		s.renderLocalURLEvalFold("benchmarks-url-eval", tr("benchmarks.url_eval.fold"), s.ensureDownloadsUI())
-	})
 	if !isRemote {
 		cur := s.localAgentBenchCurrent()
 		emitIf(cur != nil && cur.active() && !lbAny(s.tasks, func(rt bmTask) bool { return rt.TaskId == cur.id }), func() { tasks = append(slices.Clone(tasks), cur.toRunTask()) })

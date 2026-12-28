@@ -46,6 +46,7 @@ type (
 		drawerStableOnly, engineDrawerOpen, sourceCustomized, modelDrawerOpen                                                  bool
 		customModelResolve                                                                                                     *modelResolveState
 		urlEval                                                                                                                urlEvalPanelState
+		urlEvalDrawer                                                                                                          urlEvalDrawerState
 		execHooks                                                                                                              *modelDownloadExecHooks
 	}
 	modelResolveOutcome struct {
@@ -252,6 +253,7 @@ func (v *viewState) renderActiveLibraryDrawers() {
 	callIf(rem, func() { n = v.activeNode() })
 	ndIf(rem, dlDo(func() { v.renderModelDetailDrawer(true, n, nodeAssetScan(n)) }, func() { v.renderEngineDetailDrawer(true, n) }), dlDo(v.standaloneDrawer, v.standaloneStopDialog, func() { v.renderEngineDetailDrawer(false, n) }, func() { v.renderModelDetailDrawer(false, n, inferyard.AssetScan{}) }))
 	v.renderModelFamilyDrawer()
+	v.renderURLEvalDrawer()
 }
 func (v *viewState) copyDownloadText(lbl, val string) {
 	v.copyToClipboard(val, dlTRf("downloads.toast.copied", "label", lbl), dlTRf("downloads.toast.copy_failed", "label", lbl), nil)

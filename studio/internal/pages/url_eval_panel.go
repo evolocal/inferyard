@@ -36,11 +36,11 @@ var (
 
 type (
 	urlEvalPanelState struct {
-		source, tokenEnv, nodeID, variantID, note string
-		suiteSel                                  map[string]bool
-		allowUnsafe, starting                     bool
-		inspect                                   *inferyard.ModelInspectResult
-		cancel                                    context.CancelFunc
+		source, tokenEnv, nodeID, variantID, note, intent string
+		suiteSel                                          map[string]bool
+		allowUnsafe, starting                             bool
+		inspect                                           *inferyard.ModelInspectResult
+		cancel                                            context.CancelFunc
 	}
 	urlEvalState struct {
 		resolve modelResolveState
@@ -49,8 +49,8 @@ type (
 )
 
 func (p *urlEvalPanelState) reset(source, tokenEnv, nodeID string) {
-	cancel, suites := p.cancel, p.suiteSel
-	*p = urlEvalPanelState{source: source, tokenEnv: tokenEnv, nodeID: nodeID, suiteSel: suites}
+	cancel, suites, intent := p.cancel, p.suiteSel, p.intent
+	*p = urlEvalPanelState{source: source, tokenEnv: tokenEnv, nodeID: nodeID, intent: intent, suiteSel: suites}
 	callIf(cancel != nil, cancel)
 }
 func (p *urlEvalPanelState) suiteOn(name string) bool {
@@ -298,7 +298,7 @@ func (v *viewState) renderURLEvalResolved(r *inferyard.ModelResolve) {
 	hR := dlDo(func() { secondaryCaption(pT).Style(dlGrow, dlMin0).Selectable() }, func() { outlineIconButton(remixicon.Copy, cT).Style(dlNoSh).OnClick(cpPin) })
 	insetColumn("custom-model-resolved-inset", dlDo(func() { ui.Text(rvT).Selectable().Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum")) }, func() { captionNum(fT) }, func() { hRow(t.Space.Rel.Atomic, hR) }))
 }
-func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelResolveState, nodeID string, sync func(bool) (string, string), extraDis bool) {
+func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelResolveState, nodeID string, sync func(bool) (string, string), extraDis, showActions bool) {
 	t, c, g := design.TokensOf(), design.TokensOf().Color, design.TokensOf().Space.Rel
 	ins := *panel.inspect
 	sec := ins.Security
@@ -306,6 +306,8 @@ func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelR
 	variant, hasVariant := urlEvalSelectedVariant(&ins, panel.variantID)
 	callIf(hasVariant, func() { panel.variantID = variant.ID })
 	locked := urlEvalSecurityLocked(sec)
+	mode := urlEvalNormalizeIntent(panel.intent)
+	panel.intent = mode
 	dis := v.busy || panel.starting || extraDis || !hasVariant || !variant.DiskOK || !urlEvalStartable(sec, panel.allowUnsafe)
 	secLbl, secKind := urlEvalSecurityBadge(sec)
 	rev, pinnedURL := trim(ins.Revision), trim(cmp.Or(variant.PinnedURL, ins.PinnedURL))
@@ -347,6 +349,9 @@ func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelR
 			design.Checkbox(bindSignal(&panel.allowUnsafe, true), tr("downloads.url_eval.security.override_checkbox"))
 		})
 		emitIf(!locked, func() {
+			emitIf(showActions, func() {
+				segmentedControl(tr("downloads.url_eval.mode_label"), &panel.intent, urlEvalModeOptions())
+			})
 			emitIf(len(ins.Variants) > 1, func() {
 				opts := make([]design.NativeSelectOption[string], 0, len(ins.Variants))
 				for _, vr := range ins.Variants {
@@ -363,20 +368,23 @@ func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelR
 					emitIf(variant.EstimatedMemBytes > 0, func() {
 						captionNum(trf("downloads.url_eval.hw_fit_memory", "memory", catalogHumanSize(variant.EstimatedMemBytes)))
 					})
-					smBadge(urlEvalFitLabel(variant.Fit), urlEvalFitKind(variant.Fit), badgeSoft)
-					smBadge(pick(variant.DiskOK, tr("downloads.url_eval.hw_disk_ok"), tr("downloads.url_eval.hw_disk_low")), pick(variant.DiskOK, design.StateSuccess, design.StateDanger), badgeSoft)
+					ui.Row().Style(dlNoSh, style.Align(style.Center), style.Gap(g.Tight)).Children(func() {
+						smBadge(urlEvalFitLabel(variant.Fit), urlEvalFitKind(variant.Fit), badgeSoft)
+						smBadge(pick(variant.DiskOK, tr("downloads.url_eval.hw_disk_ok"), tr("downloads.url_eval.hw_disk_low")), pick(variant.DiskOK, design.StateSuccess, design.StateDanger), badgeSoft)
+					})
 				})
 			})
-			v.urlEvalSuitesPicker(panel)
+			emitIf(mode == urlEvalIntentEval, func() { v.urlEvalSuitesPicker(panel) })
 		})
-		cardDivider()
-		dialogActionsRow(dlDo(func() {
-			outlineButton(tr("downloads.url_eval.action.download_only")).Disabled(dis).OnClick(v.urlEvalStartAction(res, panel, nodeID, "download", sync))
-		}, func() {
-			outlineButton(tr("downloads.url_eval.action.download_and_run")).Disabled(dis).OnClick(v.urlEvalStartAction(res, panel, nodeID, "run", sync))
-		}, func() {
-			primaryButton(tr("downloads.url_eval.action.download_and_eval")).Disabled(dis).OnClick(v.urlEvalStartAction(res, panel, nodeID, "eval", sync))
-		}))
+		emitIf(showActions, func() {
+			cardDivider()
+			priIcon := pick(mode == urlEvalIntentRun, remixicon.Play, remixicon.Gauge)
+			dialogActionsRow(dlDo(func() {
+				outlineButton(tr("downloads.url_eval.action.download_only")).Disabled(dis).OnClick(v.urlEvalStartAction(res, panel, nodeID, "download", sync))
+			}, func() {
+				leadingIconButton(design.ButtonPrimary, priIcon, urlEvalPrimaryModeLabel(mode)).Disabled(dis).OnClick(v.urlEvalStartAction(res, panel, nodeID, mode, sync))
+			}))
+		})
 		emitIf(panel.starting, func() {
 			hCenter(g.Tight, func() {
 				design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
@@ -386,7 +394,7 @@ func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelR
 		dlCapIf(panel.note != "", panel.note, pick(locked, design.StateScale(design.StateDanger).Fg, c.FgSecondary))
 	})
 }
-func (v *viewState) renderURLEvalResult(key string, res *modelResolveState, panel *urlEvalPanelState, nodeID string, sync func(bool) (string, string), extraDis bool) {
+func (v *viewState) renderURLEvalResult(key string, res *modelResolveState, panel *urlEvalPanelState, nodeID string, sync func(bool) (string, string), extraDis, showActions bool) {
 	t := design.TokensOf()
 	ndCol(key, t.Space.Rel.Tight, dlDo(func() {
 		callIf(res.resolving, func() {
@@ -400,19 +408,8 @@ func (v *viewState) renderURLEvalResult(key string, res *modelResolveState, pane
 	}, func() {
 		callIf(!res.resolving && res.errText == "" && panel.inspect == nil && res.resolved != nil && (res.resolved.Revision != "" || res.resolved.PinnedURL != ""), func() { v.renderURLEvalResolved(res.resolved) })
 	}, func() {
-		callIf(panel.inspect != nil && !res.resolving, func() { v.renderURLEvalPreflight(panel, res, nodeID, sync, extraDis) })
+		callIf(panel.inspect != nil && !res.resolving, func() { v.renderURLEvalPreflight(panel, res, nodeID, sync, extraDis, showActions) })
 	}), sizeHeightTransition())
-}
-func urlEvalCard(key, title string, body func()) {
-	t := design.TokensOf()
-	design.ApplyMaterial(ui.Column().Style(dlFill, style.Padding(t.Space.Inset.NestedY, t.Card.PaddingX)), design.MaterialCard).Children(func() {
-		design.FoldKeyedWith(key, title, false, false, func() {
-			vStack(t.Space.Rel.Tight, func() {
-				cardDivider()
-				body()
-			}).Style(style.Padding(0, t.Space.Inset.ControlY, 0, 0))
-		})
-	})
 }
 func (v *viewState) renderLocalURLEvalFold(key, title string, st *downloadsUIState) {
 	callIf(st.customModelResolve == nil, func() { st.customModelResolve = &modelResolveState{} })
@@ -454,7 +451,7 @@ func (v *viewState) renderLocalURLEvalFold(key, title string, st *downloadsUISta
 			dlRev("custom-model-resolution-reveal", show, func() {
 				ui.Dynamic(func() {
 					syncIn(false)
-					v.renderURLEvalResult("custom-model-resolution-body", res, panel, "", syncIn, false)
+					v.renderURLEvalResult("custom-model-resolution-body", res, panel, "", syncIn, false, true)
 				})
 			})
 		})
@@ -491,7 +488,7 @@ func (v *viewState) renderRemoteURLEvalFold(node core.NodeSnapshot) {
 			dlRev("remote-model-resolution-reveal-"+nid, show, func() {
 				ui.Dynamic(func() {
 					syncIn(false)
-					v.renderURLEvalResult("remote-model-resolution-body-"+nid, res, panel, nid, syncIn, !node.Online)
+					v.renderURLEvalResult("remote-model-resolution-body-"+nid, res, panel, nid, syncIn, !node.Online, true)
 				})
 			})
 		})
