@@ -336,8 +336,12 @@ func (v *viewState) renderChatNavRow() {
 		fg := pick(active, clr.Accent, clr.FgSecondary)
 		bgStream := v.chatIsStreaming() && !active
 		trW, lbA := max(t.Control.XS, tabularSampleWidth("99+", t.Type.ShellDetail, 600)+12), s.Of(s.FontWeight(500), styleIf(!active, s.GroupHover(s.TextColor(clr.FgPrimary)), s.GroupPressed(s.TextColor(clr.FgPrimary)), design.ButtonTransition(false)))
-		trF := pick(bgStream, func() { design.DotTyping(10, clr.Accent, "") }, func() { renderSidebarCountPill(strconv.Itoa(len(c.sessions)), false) })
-		c3 := swpFn(bgStream || len(c.sessions) > 0, func() { centeredSlot(trW, 20, trF).Key("nav-chat-trail") })
+		trF := pick(bgStream, func() {
+			ui.Box().Style(swpNoShr, centerXY, s.Padding(0, rel.Atomic)).Children(func() { design.DotTyping(10, clr.Accent, "") })
+		}, func() { renderSidebarCountPill(strconv.Itoa(len(c.sessions)), false) })
+		c3 := swpFn(bgStream || len(c.sessions) > 0, func() {
+			ui.Row().Key("nav-chat-trail").Style(s.MinWidth(trW), s.Height(20), swpNoShr, s.Align(s.Center), s.Justify(s.End)).Children(trF)
+		})
 		row := ui.Row().Key("nav-chat").Group().FocusRing(true).FocusRingOffset(-2).Style(swpWFill, s.MinHeight(rowH), s.Align(s.Center), s.Gap(rel.Tight), s.Padding(0, rel.Tight), s.Radius(sidebar.InsetControlRadius), sidebarRowSurfaceStyle(active), collapseTransition()).Role(ui.RoleButton).Focusable().AccessSelected(active).Current(pick(active, ui.CurrentPage, ui.CurrentNone)).Label(label)
 		guardElementPress(row)
 		row.OnClick(onNav)
