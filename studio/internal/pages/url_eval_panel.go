@@ -18,11 +18,11 @@ import (
 )
 
 var (
-	urlEvalInspect = func(ctx context.Context, svc *core.Service, rawURL, tokenEnv string, suites []string) (inferyard.ModelInspectResult, *core.ApiError) {
+	urlEvalInspect = func(ctx context.Context, svc *core.Service, nodeID, rawURL, tokenEnv string, suites []string) (inferyard.ModelInspectResult, *core.ApiError) {
 		if svc == nil {
 			return inferyard.ModelInspectResult{}, core.Err("invalid_request")
 		}
-		return svc.InspectModelURL(ctx, rawURL, tokenEnv, suites)
+		return svc.InspectModelURLForNode(ctx, nodeID, rawURL, tokenEnv, suites)
 	}
 	urlEvalStart = func(ctx context.Context, svc *core.Service, req core.URLEvalRequest) (core.URLEvalResult, *core.ApiError) {
 		if svc == nil {
@@ -218,7 +218,7 @@ func (v *viewState) startURLInspect(res *modelResolveState, panel *urlEvalPanelS
 	reqID, mb, keys := res.reqID, res.mailbox, slices.Clone(suites)
 	go func() {
 		defer cancel()
-		ins, err := urlEvalInspect(reqCtx, v.service, trm, tok, keys)
+		ins, err := urlEvalInspect(reqCtx, v.service, nodeID, trm, tok, keys)
 		out := &modelResolveOutcome{reqID: reqID, source: trm, tokenEnv: tok, errText: urlEvalErrText(err)}
 		if err == nil {
 			resolved := ins.ToModelResolve()

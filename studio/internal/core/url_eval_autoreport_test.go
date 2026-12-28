@@ -14,6 +14,7 @@ import (
 
 	"inferyard/internal/bundles"
 	"inferyard/internal/modelguard"
+	"inferyard/internal/preparation"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 )
@@ -187,5 +188,82 @@ func TestStartCandidateRunsAutoReportGuardsAndSkipsFailure(t *testing.T) {
 	}
 	if len(summaries) != 0 {
 		t.Fatalf("failed run must not generate a report, got %+v", summaries)
+	}
+}
+
+func TestSelectURLEvalEngineRejectsIncompatibleDefault(t *testing.T) {
+	engines := []EngineAsset{{Name: "llama.cpp · b13735", Family: "llama-cpp", IsDefault: true}}
+	if got, ok := selectURLEvalEngine(engines, "llama.cpp · b13735", "", "mlx-lm"); ok || got != "" {
+		t.Fatalf("must not fall back to incompatible default engine for required family: got=%q ok=%v", got, ok)
+	}
+	if got, ok := selectURLEvalEngine(engines, "llama.cpp · b13735", "", "llama-cpp"); !ok || got != "llama.cpp · b13735" {
+		t.Fatalf("expected matching family selected: got=%q ok=%v", got, ok)
+	}
+	if got, ok := selectURLEvalEngine(engines, "llama.cpp · b13735", "", ""); !ok || got != "llama.cpp · b13735" {
+		t.Fatalf("expected default fallback only when required family is empty: got=%q ok=%v", got, ok)
+	}
+}
+
+func TestInspectModelURLForNodeUsesRemoteHardwareAndDisk(t *testing.T) {
+	s := newTestService(t, initTestWorkspace(t))
+	freeBytes := int64(2 << 40)
+	rec := NodeRecord{NodeID: "remote-gpu"}
+	recUnknown := NodeRecord{NodeID: "remote-unknown"}
+	s.nodes.mu.Lock()
+	s.nodes.records[rec.NodeID] = rec
+	s.nodes.runtimes[rec.NodeID] = &RemoteNodeRuntime{NodeID: rec.NodeID, NodeSnapshot: NodeSnapshot{
+		Record:         rec,
+		Online:         true,
+		DeviceSnapshot: DeviceResponse{Snapshot: json.RawMessage(fmt.Sprintf(`{"platform":"linux","memory_total_bytes":68719476736,"models_disk_free_bytes":%d}`, freeBytes))},
+	}}
+	s.nodes.records[recUnknown.NodeID] = recUnknown
+	s.nodes.runtimes[recUnknown.NodeID] = &RemoteNodeRuntime{NodeID: recUnknown.NodeID, NodeSnapshot: NodeSnapshot{
+		Record: recUnknown, Online: true,
+	}}
+	s.nodes.mu.Unlock()
+
+	seen := stubURLEvalInspect(t, func(opts provisioning.ModelInspectOptions) (inferyard.ModelInspectResult, error) {
+		return testInspectResult(modelguard.Report{Verdict: modelguard.VerdictPass, CanOverride: true}), nil
+	})
+	if _, apiErr := s.InspectModelURLForNode(t.Context(), "remote-gpu", "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF", "", nil); apiErr != nil {
+		t.Fatalf("InspectModelURLForNode(remote-gpu): %+v", apiErr)
+	}
+	if _, apiErr := s.InspectModelURLForNode(t.Context(), "remote-unknown", "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF", "", nil); apiErr != nil {
+		t.Fatalf("InspectModelURLForNode(remote-unknown): %+v", apiErr)
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("inspect calls = %d, want 2", len(*seen))
+	}
+	got, gotUnk := (*seen)[0], (*seen)[1]
+	if got.DiskPath != "" || got.Hardware == nil || got.Hardware.Platform != "linux" || got.Hardware.DiskFreeBytes == nil || *got.Hardware.DiskFreeBytes != freeBytes {
+		t.Fatalf("remote inspect must pass target node hardware/disk without local DiskPath: %+v hw=%+v", got, got.Hardware)
+	}
+	if gotUnk.DiskPath != "" || gotUnk.Hardware == nil || gotUnk.Hardware.DiskFreeBytes != nil {
+		t.Fatalf("unprobed remote node must keep DiskFreeBytes=nil instead of probing local disk: %+v hw=%+v", gotUnk, gotUnk.Hardware)
+	}
+}
+
+func TestPrepareLocalCandidatesForwardsAllowUnsafeModel(t *testing.T) {
+	ws, s := setupHelperLlamaWorkspace(t)
+	modelDir := filepath.Join(ws, "models", "unsafe-model")
+	must(t, os.MkdirAll(modelDir, 0o755))
+	mustWriteFile(t, filepath.Join(modelDir, "qwen3.gguf"), buildCoreTestGGUF("qwen3"), 0o600)
+	modelName, ok := s.resolveURLEvalModel(t.Context(), modelDir)
+	if !ok {
+		t.Fatal("resolveURLEvalModel failed")
+	}
+	engName := s.Registry().Engines[0].Name
+	origCreate := createLocalCandidates
+	var captured preparation.CreateCandidateOptions
+	createLocalCandidates = func(_ context.Context, opts preparation.CreateCandidateOptions) (map[string]any, error) {
+		captured = opts
+		return nil, context.Canceled
+	}
+	t.Cleanup(func() { createLocalCandidates = origCreate })
+	_, _ = s.PrepareLocalCandidates(t.Context(), LocalCandidateRequest{
+		ModelName: modelName, EngineName: engName, Bundles: []string{"zh-svg-pelican"}, AllowUnsafeModel: true,
+	})
+	if !captured.AllowUnsafeModel {
+		t.Fatalf("PrepareLocalCandidates did not forward AllowUnsafeModel=true: %+v", captured)
 	}
 }

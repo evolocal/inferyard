@@ -27,6 +27,7 @@ type keptEngineService struct {
 type NodeTrialExecutor struct {
 	StateDir, HostLockPath, HostStatePath string
 	ReadyTimeout                          time.Duration
+	AllowUnsafeModel                      bool
 	SingleRunOptionsHook                  func(*rt.SingleRunOptions)
 	BatchRunOptionsHook                   func(*rt.BatchRunOptions)
 	AgentBenchRunHook                     func(context.Context, agentbench.RunOptions) (*agentbench.Result, error)
@@ -315,7 +316,7 @@ func (e *NodeTrialExecutor) runCandidateJob(ctx context.Context, jobDir string, 
 		Installation: instFile, Model: asString(params["model_path"]), Bundle: bundles[0], Bundles: bundles,
 		Out: outPaths[0], Outs: outPaths, Results: resultsRoot, Port: preparation.IntPtr(port),
 		ContextSize: optionalInt(params["context_size"]), ReasoningMode: asString(params["reasoning_mode"]),
-		ServedModel: servedModel, ServicePID: serverPID, ExtraArgs: candExtraArgs,
+		ServedModel: servedModel, ServicePID: serverPID, ExtraArgs: candExtraArgs, AllowUnsafeModel: e.AllowUnsafeModel,
 	}); err != nil {
 		return mapJobFailure(ctx, err)
 	}

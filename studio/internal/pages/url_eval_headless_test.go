@@ -60,7 +60,7 @@ func urlEvalStub(t *testing.T, inspectFn func(string, string, []string) (inferya
 	t.Helper()
 	prevInspect, prevStart := urlEvalInspect, urlEvalStart
 	t.Cleanup(func() { urlEvalInspect, urlEvalStart = prevInspect, prevStart })
-	urlEvalInspect = func(_ context.Context, _ *core.Service, rawURL, tokenEnv string, suites []string) (inferyard.ModelInspectResult, *core.ApiError) {
+	urlEvalInspect = func(_ context.Context, _ *core.Service, _ string, rawURL, tokenEnv string, suites []string) (inferyard.ModelInspectResult, *core.ApiError) {
 		return inspectFn(rawURL, tokenEnv, suites)
 	}
 	urlEvalStart = func(_ context.Context, _ *core.Service, req core.URLEvalRequest) (core.URLEvalResult, *core.ApiError) {

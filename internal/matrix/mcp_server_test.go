@@ -315,6 +315,24 @@ func TestMCPEvalStartTool(t *testing.T) {
 	if !slices.Equal(spawned[1], want2) {
 		t.Fatalf("unexpected full argv: %v", spawned[1])
 	}
+	payload2 := asMap(res2["structuredContent"])
+	wantMultiOuts := []string{filepath.Join(outDir, "matrix-zh-core"), filepath.Join(outDir, "matrix-zh-smoke")}
+	if asString(payload2["matrix_out"]) != wantMultiOuts[0] {
+		t.Fatalf("multi-suite matrix_out = %v, want %s", payload2["matrix_out"], wantMultiOuts[0])
+	}
+	gotMultiOuts, _ := asStringSlice(payload2["matrix_outs"])
+	if !slices.Equal(gotMultiOuts, wantMultiOuts) {
+		t.Fatalf("multi-suite matrix_outs = %v, want %v", gotMultiOuts, wantMultiOuts)
+	}
+	multiLock, err := AcquireOutputLock(wantMultiOuts[1], 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dupMulti := callMCPTool(t, srv, "eval_start", map[string]any{"url": msURL, "out": outDir, "suites": []any{"zh-core", "zh-smoke"}})
+	_ = multiLock.Release()
+	if dupMulti["isError"] != true || asString(asMap(dupMulti["content"].([]any)[0])["text"]) != "eval_already_running" {
+		t.Fatalf("expected multi-suite eval_already_running, got %+v", dupMulti)
+	}
 
 	heldLock, err := AcquireOutputLock(filepath.Join(outDir, "matrix"), 0)
 	if err != nil {

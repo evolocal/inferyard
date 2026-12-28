@@ -137,9 +137,11 @@ func (t *MCPTools) handleEvalStart(arguments map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	matrixOut := filepath.Join(outDir, "matrix")
-	if OutputRunning(matrixOut) {
-		return nil, &ToolError{Message: "eval_already_running"}
+	matrixOuts := EvalMatrixDirs(outDir, suites)
+	for _, m := range matrixOuts {
+		if OutputRunning(m) {
+			return nil, &ToolError{Message: "eval_already_running"}
+		}
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return nil, err
@@ -195,9 +197,32 @@ func (t *MCPTools) handleEvalStart(arguments map[string]any) (any, error) {
 	t.children = append(t.children, proc)
 	t.mu.Unlock()
 	return map[string]any{
-		"started": true, "pid": proc.PID(), "out": outDir, "matrix_out": matrixOut,
+		"started": true, "pid": proc.PID(), "out": outDir, "matrix_out": matrixOuts[0], "matrix_outs": matrixOuts,
 		"log": logPath, "suites": suites, "url": url,
 	}, nil
+}
+
+func EvalSuiteMatrixDir(outDir, suiteDirKey string, multi bool) string {
+	if !multi {
+		return filepath.Join(outDir, "matrix")
+	}
+	return filepath.Join(outDir, "matrix-"+suiteDirKey)
+}
+
+func EvalMatrixDirs(outDir string, suites []string) []string {
+	if len(suites) <= 1 {
+		return []string{filepath.Join(outDir, "matrix")}
+	}
+	dirs := make([]string, 0, len(suites))
+	for _, raw := range suites {
+		s := strings.TrimSpace(raw)
+		key := s
+		if strings.ContainsAny(s, `/\`) || strings.HasSuffix(strings.ToLower(s), ".json") {
+			key = strings.TrimSuffix(filepath.Base(s), ".json")
+		}
+		dirs = append(dirs, EvalSuiteMatrixDir(outDir, key, true))
+	}
+	return dirs
 }
 
 func requiredStringArg(arguments map[string]any, key string) (string, error) {

@@ -45,7 +45,7 @@ func evalRunSuites(ctx context.Context, a *parsedOpts, deps evalDeps, prog evalP
 		if err := evidence.AtomicBytes(planPath, append(raw, '\n')); err != nil {
 			return emitIOError("eval", err)
 		}
-		code, env, err := evalExecuteMatrix(ctx, deps, matrix.ExecuteOptions{PlanPath: planPath, OutDir: mout, Version: effectiveVersion(), Stderr: deps.stderr, PublishReportsRoot: publishRoot, PruneRaw: a.b("prune-raw")}, suite)
+		code, env, err := evalExecuteMatrix(ctx, deps, matrix.ExecuteOptions{PlanPath: planPath, OutDir: mout, Version: effectiveVersion(), Stderr: deps.stderr, PublishReportsRoot: publishRoot, PruneRaw: a.b("prune-raw"), AllowUnsafeModel: a.b("allow-unsafe-model")}, suite)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return emitCancelled("eval")
@@ -120,10 +120,7 @@ func evalExecuteMatrix(ctx context.Context, deps evalDeps, opts matrix.ExecuteOp
 }
 
 func evalMatrixOut(outDir string, suite evalSuite, multi bool) string {
-	if !multi {
-		return filepath.Join(outDir, "matrix")
-	}
-	return filepath.Join(outDir, "matrix-"+suite.DirKey)
+	return matrix.EvalSuiteMatrixDir(outDir, suite.DirKey, multi)
 }
 
 func evalMatrixPlan(suite evalSuite, inspect provisioning.ModelInspectResult, selected provisioning.ModelInspectVariant, eng evalEngine, modelPath string, ctxSize int, node string) (map[string]any, error) {

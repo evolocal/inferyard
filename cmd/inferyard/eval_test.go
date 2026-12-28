@@ -387,3 +387,25 @@ func TestEvalMatrixPlansPublishAndCustomSuite(t *testing.T) {
 	c, dDoc, _, _ := runEvalTest(t, []string{"https://huggingface.co/org/repo", "--dry-run", "--suite", bad}, evalTestInspect(), nil)
 	want(t, c == exitBlocked && dDoc["status"] == "blocked", "bad bundle: %d %+v", c, dDoc)
 }
+
+func TestEvalReuseRejectsSameBasenameDifferentVariantPath(t *testing.T) {
+	tmp := t.TempDir()
+	out := filepath.Join(tmp, "out")
+	writeJSONFile(t, filepath.Join(out, "model", "source.json"), M{"platform": "huggingface", "repository": "org/repo", "revision": evalTestRev, "path": "q4/model.gguf", "kind": "gguf"})
+	writeTestFile(t, filepath.Join(out, "model", "model.gguf"), []byte("old-q4"), 0o644)
+	engDir := filepath.Join(tmp, "eng")
+	writeJSONFile(t, filepath.Join(engDir, "installation.json"), M{"family": "llama-cpp", "executable": "/fake/llama-server"})
+	ins := evalTestInspect()
+	ins.Variants[0].Path, ins.Variants[0].Filename = "q8/model.gguf", "model.gguf"
+	ins.Variants[0].PinnedURL = "https://huggingface.co/org/repo/blob/" + evalTestRev + "/q8/model.gguf"
+	downloaded := false
+	code, _, _, _ := runEvalTest(t, []string{"https://huggingface.co/org/repo", "--out", out, "--engine", engDir, "--yes", "--skip-bench"}, ins, func(d *evalDeps) {
+		d.acquireModelFn = func(_ context.Context, o provisioning.ModelAcquireOptions) (map[string]any, error) {
+			downloaded = true
+			p := filepath.Join(o.OutDir, "model.gguf")
+			writeTestFile(t, p, []byte("new-q8"), 0o644)
+			return M{"model": p, "bytes": int64(6), "sha256": strings.Repeat("b", 64)}, nil
+		}
+	})
+	want(t, code == exitOK && downloaded, "must re-download when variant relative path differs: code=%d downloaded=%v", code, downloaded)
+}

@@ -197,6 +197,7 @@ type LocalCandidateRequest struct {
 	ServicePID                                     int64
 	ExtraArgs                                      []string
 	AutoTune                                       *tuning.AutoTuneOverlay
+	AllowUnsafeModel                               bool
 }
 type CandidateRun struct {
 	CandidatePath, Bundle, Family string
@@ -1700,7 +1701,7 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 		Model: model, Results: *results, Port: &port, ReasoningMode: normalizedMode,
 		Installation: selected.installation, Bundles: make([]string, 0, len(req.Bundles)),
 		Outs: make([]string, 0, len(req.Bundles)), ExtraArgs: slices.Clone(req.ExtraArgs),
-		AutoTune: cloneStrataTuneOverlay(req.AutoTune),
+		AutoTune: cloneStrataTuneOverlay(req.AutoTune), AllowUnsafeModel: req.AllowUnsafeModel,
 	}
 	if selected.installation == "" {
 		if runtime.GOOS == "windows" {

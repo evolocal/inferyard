@@ -410,9 +410,25 @@ func evalTryReuseModel(ctx context.Context, deps evalDeps, modelDir string, insp
 		!strings.EqualFold(strings.TrimSpace(rec.Revision), strings.TrimSpace(inspect.Revision)) {
 		return "", false, modelguard.Report{}
 	}
+	if wantPlat := strings.TrimSpace(inspect.Platform); wantPlat != "" && !strings.EqualFold(strings.TrimSpace(rec.Platform), wantPlat) {
+		return "", false, modelguard.Report{}
+	}
+	selKind, recKind := strings.ToLower(strings.TrimSpace(selected.Kind)), strings.ToLower(strings.TrimSpace(rec.Kind))
+	gotPath := strings.Trim(strings.ReplaceAll(strings.TrimSpace(rec.Path), `\`, "/"), "/")
+	wantPath := strings.Trim(strings.ReplaceAll(strings.TrimSpace(selected.Path), `\`, "/"), "/")
+	if wantPath == "" && selKind != "directory" {
+		wantPath = strings.Trim(strings.ReplaceAll(strings.TrimSpace(selected.Filename), `\`, "/"), "/")
+	}
+	if selKind == "directory" {
+		if (recKind != "" && recKind != "directory") || gotPath != wantPath {
+			return "", false, modelguard.Report{}
+		}
+	} else if recKind == "directory" || (recKind != "" && selKind != "" && recKind != selKind) || gotPath == "" || gotPath != wantPath {
+		return "", false, modelguard.Report{}
+	}
 	modelPath := modelDir
-	if rec.Kind != "directory" && selected.Kind != "directory" {
-		base := path.Base(cmp.Or(selected.Path, rec.Path, selected.Filename))
+	if selKind != "directory" {
+		base := path.Base(wantPath)
 		if base == "." || base == "/" || base == "" {
 			return "", false, modelguard.Report{}
 		}
