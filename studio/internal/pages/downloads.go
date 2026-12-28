@@ -22,7 +22,6 @@ import (
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
-	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -46,12 +45,14 @@ type (
 		selectedRelease, selectedPlatform, selectedBuild                                                                       dlSM
 		drawerStableOnly, engineDrawerOpen, sourceCustomized, modelDrawerOpen                                                  bool
 		customModelResolve                                                                                                     *modelResolveState
+		urlEval                                                                                                                urlEvalPanelState
 		execHooks                                                                                                              *modelDownloadExecHooks
 	}
 	modelResolveOutcome struct {
 		reqID                     uint64
 		source, tokenEnv, errText string
 		resolved                  *inferyard.ModelResolve
+		inspect                   *inferyard.ModelInspectResult
 	}
 	modelResolveMailbox struct {
 		mu      sync.Mutex
@@ -219,7 +220,9 @@ func (v *viewState) remoteEngineUI() *downloadsUIState {
 func (sc downloadsScope) includes(k string) bool {
 	return pick(sc == downloadsScopeModels, !isEngineDownloadKind(k), sc != downloadsScopeEngines || isEngineDownloadKind(k))
 }
-func (v *viewState) isDownloadVisibleInCard(d dlTask) bool { return d.State != "done" && !v.isDownloadDismissed(d) }
+func (v *viewState) isDownloadVisibleInCard(d dlTask) bool {
+	return d.State != "done" && !v.isDownloadDismissed(d)
+}
 func (v *viewState) activeDownloads() []core.RemoteDownloadTask {
 	if v.remoteView() {
 		n := v.activeNode()
@@ -273,79 +276,7 @@ func (v *viewState) downloadsModelsTab() {
 	st, t := v.ensureDownloadsUI(), design.TokensOf()
 	vStack(t.Space.Rel.Section, func() {
 		v.renderLocalUnifiedModelCatalog(st)
-		res, urlSig, tokSig := st.customModelResolve, bindSignal(&st.customModelURL, false), bindSignal(&v.tokenEnv, false)
-		syncIn := func(peek bool) (string, string) {
-			raw, tok := pick(peek, urlSig.Peek(), urlSig.Get()), pick(peek, tokSig.Peek(), tokSig.Get())
-			st.customModelURL, v.tokenEnv = raw, tok
-			trm, mb := trim(raw), res.mailbox
-			callIf(res.source != trm || res.tokenEnv != tok, func() { res.invalidate(trm, tok) })
-			mb.mu.Lock()
-			p := mb.pending
-			mb.pending = nil
-			mb.mu.Unlock()
-			callIf(p != nil && p.reqID == res.reqID && p.source == trm && p.tokenEnv == tok, func() { res.resolving, res.resolved, res.errText = false, p.resolved, p.errText })
-			return trm, tok
-		}
-		design.FoldKeyed("downloads-custom-model-url", tr("downloads.models.custom_url_fold"), func() {
-			vStack(t.Space.Rel.Tight, func() {
-				submit := v.act(func() {
-					trm, tok := syncIn(true)
-					in := localCustomModelDownloadIntent(cmp.Or(pick(res.resolved != nil, derefOr(res.resolved).PinnedURL, ""), trm), tok, res.resolved)
-					callIf(!v.busy && trm != "" && customModelURLError(trm) == "" && tokenNameError(tok) == "", func() { v.requestModelDownload(in) })
-				})
-				monoFieldWithSubmit(tr("downloads.models.custom_url_label"), tr("downloads.models.custom_url_desc"), "", customModelURLError(st.customModelURL), &st.customModelURL, submit)
-				aL, aD := tr("downloads.models.token_env_label"), tr("downloads.models.token_env_desc")
-				design.FoldKeyed("downloads-custom-model-auth", tr("downloads.models.auth_fold"), func() { monoFieldWithSubmit(aL, aD, "", tokenNameError(v.tokenEnv), &v.tokenEnv, submit) })
-				ui.Dynamic(func() {
-					trm, tok := syncIn(false)
-					tokOK := tokenNameError(tok) == ""
-					onRes := v.act(func() {
-						callIf(res.mailbox == nil, func() { res.mailbox = &modelResolveMailbox{} })
-						res.invalidate(trm, tok)
-						ndIf(v.service == nil, func() { res.errText = dlTR("downloads.resolve.service_not_ready") }, func() {
-							reqCtx, cancel := context.WithCancel(v.nodeContext())
-							res.cancel, res.resolving = cancel, true
-							reqID, mb := res.reqID, res.mailbox
-							go func() {
-								defer cancel()
-								resolved, err := v.service.ResolveModelURL(reqCtx, trm, tok)
-								msg, cause := "", ""
-								callIf(err != nil, func() { msg, cause = cmp.Or(err.Message, human(err.Code)), stringDetail(err.Details, "failure_cause") })
-								out := &modelResolveOutcome{reqID: reqID, source: trm, tokenEnv: tok, resolved: pick(err == nil, &resolved, (*inferyard.ModelResolve)(nil)), errText: pick(err == nil, "", pick(cause != "", dlTRf("downloads.resolve.error_with_cause", "message", msg, "cause", human(cause)), msg))}
-								mb.mu.Lock()
-								stale := mb.latest != reqID
-								setIf(&mb.pending, !stale, out)
-								mb.mu.Unlock()
-								callIf(!stale && reqCtx.Err() == nil, func() { v.updateViewIfActive(ndNoop) })
-							}()
-						})
-					})
-					resD, dlD := v.busy || res.resolving || trm == "" || !core.IsResolvableModelURL(trm) || !tokOK, v.busy || trm == "" || customModelURLError(trm) != "" || !tokOK
-					rL, dL, dA := tr("downloads.models.resolve_url"), tr("common.action.download_model"), tr("downloads.models.download_custom_label")
-					dialogActionsRow(dlDo(func() { outlineButton(rL).Disabled(resD).OnClick(onRes) }, func() { dlActBtn(true, primaryButton, dL, dA, dlD, submit) }))
-				})
-				rBody := func() {
-					syncIn(false)
-					rOK := func() {
-						r := res.resolved
-						cpPin, pT, cT, rvT, fT := v.act(func() { v.copyDownloadText(tr("downloads.copy_subject.pinned_url"), r.PinnedURL) }), trf("downloads.models.resolved_pinned_url", "url", r.PinnedURL), tr("downloads.models.copy_pinned_url"), trf("downloads.models.resolved_revision", "revision", r.Revision), trf("downloads.models.resolved_file", "filename", r.Filename, "size", catalogHumanSize(derefOr(r.Bytes)))
-						hR := dlDo(func() { secondaryCaption(pT).Style(dlGrow, dlMin0).Selectable() }, func() { outlineIconButton(remixicon.Copy, cT).Style(dlNoSh).OnClick(cpPin) })
-						insetColumn("custom-model-resolved-inset", dlDo(func() { ui.Text(rvT).Selectable().Style(s.FontSize(t.Type.Caption), s.FontFeatures("tnum")) }, func() { captionNum(fT) }, func() { hRow(t.Space.Rel.Atomic, hR) }))
-					}
-					ndCol("custom-model-resolution-body", 0, dlDo(func() {
-						callIf(res.resolving, func() {
-							hCenter(t.Space.Rel.Tight, func() {
-								design.DotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
-								mutedCaption(tr("downloads.models.resolving"))
-							})
-						})
-					}, func() {
-						dlCapIf(!res.resolving && res.errText != "", res.errText, design.StateScale(design.StateDanger).Fg)
-					}, func() { callIf(!res.resolving && res.errText == "" && res.resolved != nil, rOK) }), sizeHeightTransition())
-				}
-				ui.DynamicOn(func() bool { syncIn(false); return res.resolving || res.errText != "" || res.resolved != nil }, func(show bool) { dlRev("custom-model-resolution-reveal", show, func() { ui.Dynamic(rBody) }) })
-			})
-		})
+		v.renderLocalURLEvalFold("downloads-custom-model-url", tr("downloads.models.custom_url_fold"), st)
 	}).Key("downloads-models-tab")
 }
 func isCUDAEngineBuild(b core.EnginePlatformBuild) bool {
@@ -494,7 +425,11 @@ func (v *viewState) renderCatalogEngineRow(sp catalogEngineRowSpec) {
 		callIf(canO, func() { aw.OnClick(ndNoop) })
 		design.TooltipGroup(aw, sp.actions)
 	}
-	topB := dlDo(titleFn, func() { dlKeyed(sp.showRec, sp.key+"-rec-badge", collapseTransition(), func() { txtOf("· "+recL, t.Type.Caption, t.Color.AccentFg, s.FontWeight(600), s.SingleLine(true), dlNoSh) }) }, sp.statusBadges)
+	topB := dlDo(titleFn, func() {
+		dlKeyed(sp.showRec, sp.key+"-rec-badge", collapseTransition(), func() {
+			txtOf("· "+recL, t.Type.Caption, t.Color.AccentFg, s.FontWeight(600), s.SingleLine(true), dlNoSh)
+		})
+	}, sp.statusBadges)
 	bodyC := dlDo(func() { hWrapCenter(t.Space.Rel.Tight, topB) }, sp.metaLine, func() { dlMutedIf(sp.fam.Description != "", sp.fam.Description) })
 	shB := dlDo(func() { callIf(sp.actions != nil, actWrap) }, func() { callIf(canO, func() { decorIcon(remixicon.ChevronRight, 14, t.Color.FgTertiary) }) })
 	row.Children(dlDo(func() { engineIconBox(sp.fam.Name+" "+sp.fam.ID, engineRowIconSize, t.Radius.Control) }, func() { ui.Column().Key(sp.key + "-body").Style(bSt).Children(bodyC) }, func() { hShrink(t.Space.Rel.Tight, shB) }))
