@@ -259,9 +259,6 @@ func enqueueLiveInboxEvent(inbox *liveEventInbox, kind string, payload map[strin
 	default:
 	}
 }
-func newInboxLiveEmitter(inbox *liveEventInbox) *evidence.LiveEventEmitter {
-	return newInboxLiveEmitterWithSkipper(inbox, nil)
-}
 
 func newInboxLiveEmitterWithSkipper(inbox *liveEventInbox, skipper *caseSkipController) *evidence.LiveEventEmitter {
 	return evidence.NewLiveEventEmitter(func(eventType string, payload map[string]any) {

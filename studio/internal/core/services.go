@@ -1144,15 +1144,6 @@ func portInUseError(port int) *ApiError {
 	}
 	return apiErrTR("engine_port_in_use", "core.engine.err.port_in_use")
 }
-func rewriteStartupPort(startup Startup, newPort int) (Startup, bool) {
-	host, _, err := validateStartup(startup)
-	if newPort <= 0 || newPort > 65535 || err != nil {
-		return Startup{}, false
-	}
-	startup.Args, startup.Endpoint = replaceOrAppendFlag(startup.Args, []string{"--port"}, "--port", strconv.Itoa(newPort)), "http://"+net.JoinHostPort(host, strconv.Itoa(newPort))
-	_, port, vErr := validateStartup(startup)
-	return startup, vErr == nil && port == newPort
-}
 func (s *Service) releaseReservedPort(port int) {
 	if port > 0 && withMu(&s.mu, func() bool { owned := s.reservedPorts[port]; delete(s.reservedPorts, port); return owned }) {
 		releaseProcessPort(port)

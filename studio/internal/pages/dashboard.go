@@ -411,16 +411,6 @@ func (s *viewState) dashboardView() {
 func workflowStepMeta(current, total int, failed bool) (string, design.StateKind) {
 	return pick(current >= total, fmt.Sprintf("%d / %d", total, total), fmt.Sprintf("%d / %d", min(total, max(1, current+1)), total)), pick(current >= total, design.StateSuccess, pick(failed, design.StateDanger, design.StateActive))
 }
-func (s *viewState) benchmarkWorkflowSteps() ([]design.WorkflowStepItem, int, bool, string, design.StateKind) {
-	step, failed := s.step(), s.stepFailed()
-	stepText, stepKind := workflowStepMeta(step, 6, failed)
-	bindSummary := pick(s.engineState.Pid > 0 && s.engineState.Endpoint != "", fmt.Sprintf("PID %d · %s", s.engineState.Pid, s.engineState.Endpoint), s.engineState.Endpoint)
-	return []design.WorkflowStepItem{
-		{Label: tr("common.stage.prepare")}, {Label: tr("dashboard.stage.device_check")},
-		{Label: tr("dashboard.stage.configure"), Summary: joinParts(appendNonEmpty(nil, s.model, s.engine))},
-		{Label: tr("common.stage.bind"), Summary: bindSummary}, {Label: tr("common.stage.run")}, {Label: tr("common.report")},
-	}, step, failed, stepText, stepKind
-}
 func (s *viewState) workflowView() {
 	action := ""
 	emitIf(s.progress != nil, func() { action = pick(s.progress.DefaultScopeComplete, "done", s.progress.NextAction) })

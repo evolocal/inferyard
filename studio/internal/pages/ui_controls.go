@@ -517,9 +517,6 @@ func richSelectFieldWithMinH[T comparable](key, name, description string, select
 		renderStudioSelect(studioSelectSpec[T]{Key: key, Name: name, Selected: selected, Options: options, MinPopupW: 240, MinTriggerH: minH, Rich: true})
 	})
 }
-func disabledSelectFieldStableHint(name, description, placeholder string) {
-	disabledSelectFieldStableHintWithMinH(name, description, placeholder, 0)
-}
 func disabledSelectFieldStableHintWithMinH(name, description, placeholder string, minH float32) {
 	t := design.TokensOf()
 	fieldWithOptionalStableHint(name, description, true, func() {
@@ -1190,9 +1187,6 @@ func cardActiveDangerIconButton(icon func() *ui.SVG, label string) ui.Element {
 	prsBg := danger.Mix(c.Theme().Text, .14)
 	return cardSquareIconButton(icon, label, cardSquareButtonStyle{0, 0, 13, c.Theme().Surface.Mix(danger, .10), danger, prsBg, danger.Alpha(.34), danger, prsBg, danger, solidContrastFg(danger)})
 }
-func renderRefreshGlyph(size float32, fg s.Color, active bool, trigger ...ui.Element) {
-	renderRefreshGlyphWithHover(size, fg, s.Color{}, active, trigger...)
-}
 func renderRefreshGlyphWithHover(size float32, fg, hoverFg s.Color, active bool, trigger ...ui.Element) {
 	if !active {
 		if len(trigger) > 0 && trigger[0].Valid() {
@@ -1370,49 +1364,6 @@ func factGridWell(items []factGridItem, opts ...factGridOptions) {
 	well := ui.Column().Style(fillMin0, s.Padding(t.Space.Inset.NestedY, 0))
 	innerW := max(float32(160), containerWidth(well, 0))
 	well.Children(func() { withContainerWidthHint(innerW, func() { factGrid(items, opts...) }) })
-}
-
-type filterableTableOptions struct {
-	SearchPlaceholder, EmptyTitle, EmptyDescription      string
-	Query                                                *string
-	Filters, Actions, OnClearFilters, EmptyAction, Table func()
-	HasActiveFilters                                     bool
-	TotalCount, FilteredCount                            int
-}
-
-func filterableTable(opts filterableTableOptions) {
-	t := design.TokensOf()
-	var onClear func()
-	emitIf(opts.OnClearFilters != nil, func() { onClear = notifyClick(opts.OnClearFilters) })
-	vStack(t.Space.Rel.Group, func() {
-		activeFilter := (opts.Query != nil && *opts.Query != "") || opts.HasActiveFilters
-		emitIf(opts.Query != nil || opts.Filters != nil || opts.Actions != nil, func() {
-			hWrap(t.Space.Rel.Tight, func() {
-				searchW := min(float32(240), max(float32(160), estimatedContentWidth()*0.30))
-				emitIf(opts.Query != nil, func() { searchQueryBox(opts.Query, opts.SearchPlaceholder, searchW) })
-				emitIf(opts.Filters != nil, opts.Filters)
-				emitIf(opts.Actions != nil, opts.Actions)
-				emitIf(onClear != nil, func() {
-					outlineIconButton(remixicon.X, tr("common.table.clear_filters")).Style(s.Width(t.Control.MD), s.Height(t.Control.MD)).Disabled(!activeFilter).OnClick(onClear)
-				})
-			})
-		})
-		ui.Column().Style(wFill, s.MinHeight(240), s.Gap(t.Space.Rel.Group), sizeHeightTransition()).Children(func() {
-			switch {
-			case opts.TotalCount == 0:
-				emptyState(emptyStateOptions{Icon: remixicon.Inbox, Title: cmp.Or(opts.EmptyTitle, tr("common.table.empty_title")), Description: opts.EmptyDescription, Surface: emptySunken, Action: opts.EmptyAction})
-			case opts.FilteredCount == 0:
-				tableNoMatchEmptyState(onClear)
-			default:
-				emitIf(opts.Table != nil, opts.Table)
-			}
-			boxOf(func() {
-				emitIf(opts.TotalCount > 0 && opts.FilteredCount > 0, func() {
-					capTxt(pick(opts.FilteredCount != opts.TotalCount, trf("common.table.filtered_count", "filtered", opts.FilteredCount, "total", opts.TotalCount), trf("common.table.total_count", "count", opts.TotalCount)), t.Color.FgSecondary, s.FontFeatures("tnum"))
-				})
-			}, wFill, s.MinHeight(captionLineHeight()))
-		})
-	})
 }
 
 func pathError(value string) string {

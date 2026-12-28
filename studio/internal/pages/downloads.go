@@ -932,9 +932,6 @@ func effectiveHFMirrorMode(st core.SettingsResponse) hfMirrorMode {
 }
 func isHFMirrorURL(raw string) bool    { orig, hf := hfHostKind(raw); return !orig && hf }
 func isHuggingFaceURL(raw string) bool { _, hf := hfHostKind(raw); return hf }
-func isHuggingFaceOnlyVariant(v inferyard.ModelCatalogVariant) bool {
-	return v.Format != "strata_pack" && trim(v.MirrorURL) == "" && isHuggingFaceURL(v.URL)
-}
 func lookupCatalogModelEntry(urls ...string) (out core.CatalogEntry, found bool) {
 	var cands []string
 	dlEach(urls, func(raw string) {

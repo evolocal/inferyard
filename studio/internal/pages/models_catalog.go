@@ -80,16 +80,12 @@ type (
 )
 
 func mdlSwallow(fn func())                { mdlNoShrink(fn).OnClick(func() {}) }
-func mdlFitBadge(l mdlFitTier) ui.Element { return smBadge(mdlFitLbl(l), mdlFitKind[l], badgeSoft) }
 func mdlDetailNum(s string)               { mutedNum(s).Style(sy.FontSize(mdlDetailSz()), mdlNoShr, mdlOneLn) }
 func mdlEndNum(w float32, s string, sz float32, c sy.Color) {
 	boxOf(func() { mdlT(s, sz, 400, c, true, false) }, sy.Width(w), mdlNoShr, sy.Align(sy.End))
 }
 func mdlFitLbl(l mdlFitTier) string {
 	return tr(pick(mdlFitKind[l] != 0, "models.catalog.fit."+string(l), "models.catalog.fit.incompatible"))
-}
-func mdlCurBadge(tier string) {
-	mdlBadge(pick(tier == "verified", "models.catalog.curation_badge.verified", "models.catalog.curation_badge.pending"), pick(tier == "verified", mdlSN, mdlSW), badgeOutline)
 }
 func mdlEvScore(v mdlCatVar) (string, bool) {
 	ok := v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil

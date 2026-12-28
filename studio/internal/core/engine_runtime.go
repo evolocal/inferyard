@@ -868,12 +868,6 @@ func (s *Service) StopOrphanEngine() (EngineState, *ApiError) {
 func (s *Service) DiscardOrphanRecord() (EngineState, *ApiError) {
 	return s.mutateOrphanByID("", Conflict("no_orphan_record"), false)
 }
-func (s *Service) stopOrphanByID(id string, miss *ApiError) (EngineState, *ApiError) {
-	return s.mutateOrphanByID(id, miss, true)
-}
-func (s *Service) discardOrphanByID(id string, miss *ApiError) (EngineState, *ApiError) {
-	return s.mutateOrphanByID(id, miss, false)
-}
 
 func (s *Service) mutateOrphanByID(serviceID string, missingErr *ApiError, stop bool) (EngineState, *ApiError) {
 	id, idErrMsg := strings.TrimSpace(serviceID), apiErrTR("service_identity_unreadable", "core.engine.err.orphan_tree_identity_unreadable")

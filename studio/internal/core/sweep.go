@@ -324,9 +324,6 @@ func setSweepValue(p *RunParams, field RunParamField, v string) {
 		}
 	}
 }
-func lastFlagValue(args []string, spec runParamSpec) (string, bool) {
-	return effectiveRunParamValue(collectRunParamSpans(args, []runParamSpec{spec})[spec.key])
-}
 func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxis, contextLimit *int64) ([]SweepPlanItem, *ApiError) {
 	if err := cmp.Or(validateStandaloneStartRequest(base), pick(HasForbiddenStandaloneExtraArgs(base.ExtraArgs), Err("invalid_input"), (*ApiError)(nil))); err != nil {
 		return nil, err

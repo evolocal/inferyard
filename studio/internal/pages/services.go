@@ -495,9 +495,6 @@ func (s *viewState) serviceMemoryBudgetBarWithOptions(b core.ServiceMemoryBudget
 		compactNoticeReveal("service-memory-over-budget", !b.Enough, g.Atomic, svcSD, trf(nk, "remaining", svcFmt("%.1f", b.RemainingGB), "est", svcFmt("%.1f", b.EstimatedGB)))
 	})
 }
-func serviceMetricTile(r float32, l, v, sub string, tab bool) {
-	serviceMetricTileWithIcon(serviceMetricTileSpec{r, l, v, sub, tab, nil})
-}
 func serviceMetricTileWithIcon(sp serviceMetricTileSpec) {
 	t := design.TokensOf()
 	g, in, c, ty, hd := t.Space.Rel, t.Space.Inset, t.Color, t.Type, hasDigit(sp.Sub)

@@ -163,13 +163,9 @@ func mdlTip(e ui.Element, s string)                                   { mdlWhen(
 func mdlIsEngineTaskKind(k string) bool                               { return isEngineDownloadKind(k) || k == "engine_install" }
 func mdlHasCPU(v string) bool                                         { return slices.Contains(core.ComputeBackendList(v), "cpu") }
 func mdlBadge(k string, st design.StateKind, b badgeStyle) ui.Element { return smBadge(tr(k), st, b) }
-func mdlTag(s string) ui.Element                                      { return smBadge(s, mdlSN, badgeSoft) }
 func mdlRev(k string, show bool, fn func())                           { collapseReveal(k, show, 0, fn) }
 func mdlRevTop(k string, show bool, fn func()) {
 	collapseRevealPadded(k, show, collapseSpacing{Top: design.TokensOf().Space.Inset.NestedY}, fn)
-}
-func mdlSunk(fn func()) {
-	sunkenColumn(design.TokensOf().Space.Inset.NestedY, design.TokensOf().Space.Inset.NestedX, design.TokensOf().Space.Rel.Atomic, fn)
 }
 func mdlChatBtn(lbl, aria string, dis bool, fn func()) {
 	tactileLabeledButton(labeledActionSecondary, remixicon.MessageSquare, lbl).Label(aria).Style(mdlNoShr).Disabled(dis).OnClick(fn)

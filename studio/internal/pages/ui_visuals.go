@@ -325,9 +325,6 @@ func renderAgentBrandIcon(agentID string, size float32, tint style.Color) {
 	svg, mono := resolveAgentBrandIcon(agentID)
 	renderBrandIconWithFallback(svg, mono, size, remixicon.Code, tint)
 }
-func agentBrandIconBox(agentID string, size, radius float32) {
-	brandIconBox(size, radius, func() { renderAgentBrandIcon(agentID, size*0.72, design.TokensOf().Color.FgPrimary) })
-}
 func agentDriverBadge(agentID, label string, kind design.StateKind) ui.Element {
 	c, t, scale, txtEl := ui.Current(), design.TokensOf(), design.StateScale(kind), ui.Element{}
 	pill := rowOf(t.Space.Rel.Atomic, func() {

@@ -1,11 +1,17 @@
 """Zero-dependency InferYard eval extension speaking NDJSON JSON-RPC 2.0 over stdio."""
 
+from __future__ import annotations
+
 import json
 import sys
 import urllib.error
 import urllib.request
 
-MANIFEST = {
+type JsonScalar = str | int | float | bool | None
+type JsonData = JsonScalar | list[JsonData] | dict[str, JsonData]
+type JsonObject = dict[str, JsonData]
+
+MANIFEST: JsonObject = {
     "schema_version": 1,
     "id": "ext:echo-demo",
     "name": "ext:echo-demo",
@@ -18,7 +24,7 @@ MANIFEST = {
     "methods": ["manifest", "list_cases", "score_case"],
 }
 
-CASES = [
+CASES: list[JsonObject] = [
     {
         "case_id": "echo-exact-01",
         "category": "instruction",
@@ -45,7 +51,7 @@ CASES = [
     },
 ]
 
-CASES_BY_ID = {c["case_id"]: c for c in CASES}
+CASES_BY_ID: dict[str, JsonObject] = {str(c["case_id"]): c for c in CASES}
 
 
 class RPCError(Exception):
@@ -55,7 +61,7 @@ class RPCError(Exception):
         self.message = message
 
 
-def call_judge_proxy(judge: dict, case: dict, answer: str) -> tuple[bool, str, str]:
+def call_judge_proxy(judge: JsonObject, case: JsonObject, answer: str) -> tuple[bool, str, str]:
     """Call InferYard's loopback JudgeProxy via stdlib urllib.request."""
     base_url = str(judge.get("base_url") or "").strip().rstrip("/")
     token = str(judge.get("token") or "").strip()
@@ -119,7 +125,7 @@ def call_judge_proxy(judge: dict, case: dict, answer: str) -> tuple[bool, str, s
     return passed, content or ("judge_pass" if passed else "judge_fail"), content
 
 
-def score_deterministic(case: dict, answer: str) -> tuple[bool, bool, str, str, list[dict]]:
+def score_deterministic(case: JsonObject, answer: str) -> tuple[bool, bool, str, str, list[JsonObject]]:
     mode = str(case.get("match_mode") or "exact")
     expected = case.get("expected", case.get("reference_answer", ""))
     cleaned = answer.strip()
@@ -161,7 +167,7 @@ def score_deterministic(case: dict, answer: str) -> tuple[bool, bool, str, str, 
     raise RPCError(-32602, f"unsupported match_mode: {mode}")
 
 
-def handle_score_case(params: dict) -> dict:
+def handle_score_case(params: JsonObject) -> JsonObject:
     inline_case = params.get("case") if isinstance(params.get("case"), dict) else None
     case_id = str(params.get("case_id") or (inline_case.get("case_id") if inline_case else "") or "").strip()
     if not case_id:
@@ -239,7 +245,7 @@ def handle_score_case(params: dict) -> dict:
     }
 
 
-def dispatch(method: str, params: dict) -> dict:
+def dispatch(method: str, params: JsonObject) -> JsonObject:
     if method == "manifest":
         return MANIFEST
     if method == "list_cases":
@@ -249,7 +255,7 @@ def dispatch(method: str, params: dict) -> dict:
     raise RPCError(-32601, f"method not found: {method}")
 
 
-def write_response(payload: dict) -> None:
+def write_response(payload: JsonObject) -> None:
     sys.stdout.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
     sys.stdout.flush()
 
