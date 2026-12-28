@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"inferyard/internal/config"
+	"inferyard/internal/engine"
 	"inferyard/internal/modelguard"
 	"inferyard/internal/platforms"
 )
@@ -191,7 +192,7 @@ func inspectQuantRank(q string) int {
 	return pick(strings.HasPrefix(up, "MXFP4"), 1, 8)
 }
 func discoverInspectCandidates(ctx context.Context, in inspectDiscoveryInput) ([]inspectCandidate, error) {
-	if in.Parsed.Kind == "gguf" || in.Parsed.Kind == "ninfer" {
+	if engine.ModelFormat(in.Parsed.Kind) == engine.ModelFormatGGUF || engine.ModelFormat(in.Parsed.Kind) == engine.ModelFormatNInfer {
 		return discoverSingleFileCandidate(ctx, in)
 	}
 	return discoverRepoCandidates(in)

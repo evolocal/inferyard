@@ -61,6 +61,13 @@ func (s *viewState) headerBenchURLEvalButton() {
 	s.headerURLEvalActionButton(urlEvalIntentEval, false, s.headerURLEvalCompact(), remixicon.Gauge, dis, tr("nodes.lib.offline_strip"))
 }
 
+func (s *viewState) headerBenchNewButton(label string) ui.Element {
+	if compactForWidth(max(float32(320), s.shellContentAreaWidth()), 480) {
+		return primaryIconButton(remixicon.Plus, label)
+	}
+	return headerPrimaryCTAButton(remixicon.Plus, label, "")
+}
+
 func (s *viewState) modelsPageHeader() pageHeaderSpec {
 	isRemote, node, reg := s.remoteView(), s.activeNode(), s.activeRegistry()
 	dis, compact := s.busy || (isRemote && !node.Online), s.headerURLEvalCompact()

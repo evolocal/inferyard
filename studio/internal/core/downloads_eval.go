@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -362,12 +363,20 @@ func (s *Service) activeEngineDownloadForFamily(family string) (DownloadTask, bo
 	if want == "" {
 		return DownloadTask{}, false
 	}
+	tokens := []string{want}
+	if drv, ok := engine.Lookup(want); ok {
+		for _, raw := range append(drv.Aliases(), drv.Meta().DisplayName, drv.Protocol().ServeBinaryHint) {
+			if tok := strings.ToLower(strings.TrimSpace(raw)); tok != "" {
+				tokens = append(tokens, tok)
+			}
+		}
+	}
 	for _, d := range s.Downloads() {
 		if terminal(d.State) || (d.Kind != "engine" && d.Kind != "engine_update") {
 			continue
 		}
 		hay := strings.ToLower(strings.Join([]string{d.DisplayName, d.OutName, d.RequestedSourceUrl, d.SourceUrl}, " "))
-		if strings.Contains(hay, want) || (want == "llama-cpp" && strings.Contains(hay, "llama")) {
+		if slices.ContainsFunc(tokens, func(tok string) bool { return strings.Contains(hay, tok) }) {
 			return d, true
 		}
 	}

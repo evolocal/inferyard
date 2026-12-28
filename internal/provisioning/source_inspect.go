@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"inferyard/internal/catalog"
+	"inferyard/internal/engine"
 	"inferyard/internal/modelguard"
 )
 
@@ -313,7 +314,8 @@ func buildRankedInspectVariants(cands []inspectCandidate, hw catalog.HardwarePro
 		v := cands[i].variant
 		eng := ResolveAutoInstallEngine(AutoEngineResolveRequest{Source: v.PinnedURL, Format: v.Kind, Name: v.Filename, GOOS: goos, GOARCH: goarch, GPUName: hw.GPULabel, HasMetal: strings.EqualFold(strings.TrimSpace(hw.Backend), "metal"), HasCUDA: strings.EqualFold(strings.TrimSpace(hw.Backend), "cuda")})
 		v.EngineFamily = eng.Family
-		v.RequiresMLXVLM = eng.RequiresMLXVLM || (eng.Family == "mlx-lm" && v.Kind == "directory" && cands[i].hasVision)
+		caps, _ := engine.CapabilitiesOf(eng.Family)
+		v.RequiresMLXVLM = eng.RequiresMLXVLM || (caps.SupportsFormalMode && v.Kind == "directory" && cands[i].hasVision)
 		if i == 0 {
 			v.Recommended, recommended = true, eng
 		}
@@ -351,7 +353,7 @@ func applyInspectFit(v *ModelInspectVariant, hw catalog.HardwareProfile) {
 	ratio := float64(v.EstimatedMemBytes) / float64(capBytes)
 	v.Fit = pick(ratio <= 0.65, "optimal", pick(ratio <= 0.90, "fits", pick(ratio <= 1.05, "tight", "wont_fit")))
 	v.FitReason = map[string]string{"optimal": "optimal_headroom", "fits": "fits_memory", "tight": "tight_memory", "wont_fit": "insufficient_memory"}[v.Fit]
-	if (backend == "cuda" || backend == "hip" || backend == "rocm") && (v.Kind == "gguf" || v.Kind == "ninfer") && v.EstimatedMemBytes > capBytes && hw.RAMTotalBytes > 0 && v.EstimatedMemBytes <= int64(float64(hw.RAMTotalBytes)*0.75) {
+	if (backend == "cuda" || backend == "hip" || backend == "rocm") && (engine.ModelFormat(v.Kind) == engine.ModelFormatGGUF || engine.ModelFormat(v.Kind) == engine.ModelFormatNInfer) && v.EstimatedMemBytes > capBytes && hw.RAMTotalBytes > 0 && v.EstimatedMemBytes <= int64(float64(hw.RAMTotalBytes)*0.75) {
 		v.Fit, v.FitReason = "tight", "partial_offload_ram"
 	}
 }

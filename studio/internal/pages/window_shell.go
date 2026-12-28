@@ -873,7 +873,7 @@ func (s *viewState) benchmarksPageHeader() pageHeaderSpec {
 }
 func (s *viewState) headerNewBenchmarkCTA(label string, onLocal, onRemote func()) {
 	tip, onClick := s.benchmarkCreateAction(design.ContextLocale(), onLocal, onRemote)
-	btn := design.WithDisabledTooltip(tip, func() ui.Element { return headerPrimaryCTAButton(remixicon.Plus, label, "").Disabled(tip != "") })
+	btn := design.WithDisabledTooltip(tip, func() ui.Element { return s.headerBenchNewButton(label).Disabled(tip != "") })
 	emitIf(tip == "" && onClick != nil, func() { btn.OnClick(s.withNotify(onClick)) })
 }
 func (s *viewState) headerShareCardButton(enabled bool, build func() shareCardSpec) {
