@@ -179,7 +179,8 @@ func inspectModelSourceOnce(ctx context.Context, opts ModelInspectOptions) (Mode
 		}
 	}
 	base.Revision = revision
-	base.Security = modelguard.AuditRemoteModel(modelguard.RemoteAuditInput{Platform: parsed.Platform, Repo: parsed.Repository, Revision: revision, SourceURL: sourceURL, Kind: base.Kind, Files: entries, TextFiles: texts}, modelguard.ActivePolicy())
+	auditFiles := filterInspectAuditFiles(entries, parsed)
+	base.Security = modelguard.AuditRemoteModel(modelguard.RemoteAuditInput{Platform: parsed.Platform, Repo: parsed.Repository, Revision: revision, SourceURL: sourceURL, Kind: base.Kind, Files: auditFiles, TextFiles: texts}, modelguard.ActivePolicy())
 	hw := catalog.HardwareProfile{}
 	if opts.Hardware != nil {
 		hw = *opts.Hardware
@@ -342,7 +343,7 @@ func applyInspectFit(v *ModelInspectVariant, hw catalog.HardwareProfile) {
 	}
 	v.DiskOK = hw.DiskFreeBytes == nil || *hw.DiskFreeBytes >= v.MinDiskBytes
 	backend := strings.ToLower(strings.TrimSpace(hw.Backend))
-	capBytes := pick(backend == "metal" || backend == "cuda" || backend == "hip" || backend == "rocm", hw.VRAMBytes, hw.RAMTotalBytes)
+	capBytes := pick(backend == "metal" || backend == "cuda" || backend == "hip" || backend == "rocm", hw.VRAMBytes, int64(float64(hw.RAMTotalBytes)*catalog.HostMemoryFraction))
 	v.Fit, v.FitReason = "unknown", pick(capBytes <= 0 && v.Bytes > 0, "unknown_hardware", "unknown_size")
 	if v.Bytes <= 0 || v.EstimatedMemBytes <= 0 || capBytes <= 0 {
 		return
@@ -358,7 +359,11 @@ func inspectEngineGOOS(hw catalog.HardwareProfile) string {
 	return cmp.Or(map[string]string{"darwin": "darwin", "macos": "darwin", "linux": "linux", "windows": "windows"}[strings.ToLower(strings.TrimSpace(hw.Platform))], runtime.GOOS)
 }
 func inspectEngineGOARCH(hw catalog.HardwareProfile) string {
-	return pick(inspectEngineGOOS(hw) == "darwin", "arm64", "amd64")
+	goos := inspectEngineGOOS(hw)
+	if goos == runtime.GOOS {
+		return runtime.GOARCH
+	}
+	return pick(goos == "darwin", "arm64", "amd64")
 }
 func inspectKindRank(kind string, hw catalog.HardwareProfile) int {
 	order := map[bool][]string{true: {"directory", "gguf", "ninfer"}, false: {"gguf", "ninfer", "directory"}}[inspectEngineGOOS(hw) == "darwin" && strings.EqualFold(strings.TrimSpace(hw.Backend), "metal")]

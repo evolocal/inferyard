@@ -95,6 +95,45 @@ func scopeRelative(repoPath, scope string) (string, bool) {
 	rel, ok := strings.CutPrefix(p, s+"/")
 	return rel, ok
 }
+func filterInspectAuditFiles(entries []modelguard.RemoteFileEntry, parsed ResolvableModelSource) []modelguard.RemoteFileEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	if parsed.Kind == "directory" {
+		scope := strings.Trim(parsed.Path, "/")
+		if scope == "" {
+			return entries
+		}
+		out := make([]modelguard.RemoteFileEntry, 0, len(entries))
+		for _, e := range entries {
+			if _, ok := scopeRelative(e.RelPath, scope); ok {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	target := strings.Trim(parsed.Path, "/")
+	dir := strings.TrimSuffix(strings.TrimSuffix(target, path.Base(target)), "/")
+	prefix, _, total, sharded := platforms.ParseGGUFShardFilename(path.Base(target))
+	out := make([]modelguard.RemoteFileEntry, 0, max(1, total))
+	for _, e := range entries {
+		if e.RelPath == target {
+			out = append(out, e)
+			continue
+		}
+		if !sharded {
+			continue
+		}
+		eDir := path.Dir(e.RelPath)
+		if eDir == "." {
+			eDir = ""
+		}
+		if p, _, tot, ok := platforms.ParseGGUFShardFilename(path.Base(e.RelPath)); ok && eDir == dir && tot == total && strings.EqualFold(p, prefix) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
 func inspectTextFileTargets(entries []modelguard.RemoteFileEntry, scope string) []modelguard.RemoteFileEntry {
 	rankOf := func(rel string) int {
 		base := strings.ToLower(path.Base(rel))
