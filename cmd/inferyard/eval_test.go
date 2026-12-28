@@ -408,4 +408,19 @@ func TestEvalReuseRejectsSameBasenameDifferentVariantPath(t *testing.T) {
 		}
 	})
 	want(t, code == exitOK && downloaded, "must re-download when variant relative path differs: code=%d downloaded=%v", code, downloaded)
+
+	for _, savedKind := range []string{"gguf_sharded", "gguf_bundle"} {
+		shOut := filepath.Join(tmp, "reuse-"+savedKind)
+		writeJSONFile(t, filepath.Join(shOut, "model", "source.json"), M{"platform": "huggingface", "repository": "org/repo", "revision": evalTestRev, "path": "model-00001-of-00002.gguf", "kind": savedKind})
+		writeTestFile(t, filepath.Join(shOut, "model", "model-00001-of-00002.gguf"), []byte("shard1"), 0o644)
+		shIns := evalTestInspect()
+		shIns.Variants[0].Path, shIns.Variants[0].Filename = "model-00001-of-00002.gguf", "model-00001-of-00002.gguf"
+		shCode, _, _, _ := runEvalTest(t, []string{"https://huggingface.co/org/repo", "--out", shOut, "--engine", engDir, "--yes", "--skip-bench"}, shIns, func(d *evalDeps) {
+			d.acquireModelFn = func(context.Context, provisioning.ModelAcquireOptions) (map[string]any, error) {
+				t.Fatalf("saved kind %q must reuse without re-downloading", savedKind)
+				return nil, nil
+			}
+		})
+		want(t, shCode == exitOK, "saved kind %q reuse failed: code=%d", savedKind, shCode)
+	}
 }

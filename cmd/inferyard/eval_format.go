@@ -403,6 +403,15 @@ func evalAlternatives(inspect provisioning.ModelInspectResult, selected provisio
 	return out
 }
 
+func evalNormalizeModelKind(k string) string {
+	switch low := strings.ToLower(strings.TrimSpace(k)); low {
+	case "gguf_sharded", "gguf_bundle":
+		return "gguf"
+	default:
+		return low
+	}
+}
+
 func evalTryReuseModel(ctx context.Context, deps evalDeps, modelDir string, inspect provisioning.ModelInspectResult, selected provisioning.ModelInspectVariant) (string, bool, modelguard.Report) {
 	raw, err := os.ReadFile(filepath.Join(modelDir, "source.json"))
 	var rec struct{ Platform, Repository, Revision, Path, Kind string }
@@ -413,7 +422,7 @@ func evalTryReuseModel(ctx context.Context, deps evalDeps, modelDir string, insp
 	if wantPlat := strings.TrimSpace(inspect.Platform); wantPlat != "" && !strings.EqualFold(strings.TrimSpace(rec.Platform), wantPlat) {
 		return "", false, modelguard.Report{}
 	}
-	selKind, recKind := strings.ToLower(strings.TrimSpace(selected.Kind)), strings.ToLower(strings.TrimSpace(rec.Kind))
+	selKind, recKind := evalNormalizeModelKind(selected.Kind), evalNormalizeModelKind(rec.Kind)
 	gotPath := strings.Trim(strings.ReplaceAll(strings.TrimSpace(rec.Path), `\`, "/"), "/")
 	wantPath := strings.Trim(strings.ReplaceAll(strings.TrimSpace(selected.Path), `\`, "/"), "/")
 	if wantPath == "" && selKind != "directory" {
