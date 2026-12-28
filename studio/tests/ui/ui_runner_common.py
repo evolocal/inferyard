@@ -43,16 +43,16 @@ class CommandRunner(Protocol):
     ) -> CommandResult: ...
 
 
-def require_unlocked_desktop() -> None:
-    res = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, check=True)
-    state = plistlib.loads(res.stdout)
-    if isinstance(state, list) and len(state) == 1:
-        state = state[0]
+def require_unlocked_desktop(current_uid: int | None = None) -> None:
+    raw = plistlib.loads(subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, check=True).stdout)
+    state = raw[0] if isinstance(raw, list) and len(raw) == 1 else raw
     if not isinstance(state, dict) or not isinstance(state.get("IOConsoleUsers"), list):
         raise TypeError("cannot determine the active macOS desktop session")
-    sessions = [s for s in state["IOConsoleUsers"] if isinstance(s, dict) and s.get("kCGSSessionOnConsoleKey") is True]
+    users = [s for s in state["IOConsoleUsers"] if isinstance(s, dict)]
+    uid = current_uid if current_uid is not None else getattr(os, "getuid", lambda: -1)()
+    sessions = [s for s in users if s.get("kCGSSessionUserIDKey") == uid] if any("kCGSSessionUserIDKey" in s for s in users) else [s for s in users if s.get("kCGSSessionOnConsoleKey") is True]
     if len(sessions) != 1 or sessions[0].get("kCGSessionLoginDoneKey") is not True:
-        raise ValueError("native UI e2e requires a logged-in console desktop")
+        raise ValueError("native UI e2e requires a logged-in desktop session for the current user")
     if sessions[0].get("CGSSessionScreenIsLocked", False) is not False:
         raise ValueError("unlock the macOS desktop and keep it unlocked during native UI e2e")
 

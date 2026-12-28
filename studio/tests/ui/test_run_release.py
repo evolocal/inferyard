@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -96,6 +97,45 @@ class TestReleaseRunner(unittest.TestCase):
             kw = {"side_effect": side} if isinstance(side, Exception) else {"return_value": side}
             with patch.object(ui_runner_common, "require_unlocked_desktop"), patch.object(ui_runner_common.subprocess, "run", **kw), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(ui_runner_common.main(["--check-desktop"]), ui_runner_common.DESKTOP_UNAVAILABLE_EXIT_CODE)
+
+    def test_require_unlocked_desktop_matches_current_uid_for_offscreen_aqua(self) -> None:
+        def fake_ioreg(sessions: list[dict[str, object]]) -> subprocess.CompletedProcess[bytes]:
+            return subprocess.CompletedProcess(["ioreg"], 0, stdout=plistlib.dumps([{"IOConsoleUsers": sessions}]))
+
+        primary_locked_e2e_unlocked = [
+            {"kCGSSessionUserIDKey": 501, "kCGSSessionOnConsoleKey": True, "kCGSessionLoginDoneKey": True, "CGSSessionScreenIsLocked": True},
+            {"kCGSSessionUserIDKey": 502, "kCGSSessionOnConsoleKey": False, "kCGSessionLoginDoneKey": True},
+        ]
+        with patch.object(ui_runner_common.subprocess, "run", return_value=fake_ioreg(primary_locked_e2e_unlocked)):
+            ui_runner_common.require_unlocked_desktop(current_uid=502)
+            with self.assertRaisesRegex(ValueError, "unlock"):
+                ui_runner_common.require_unlocked_desktop(current_uid=501)
+
+        primary_unlocked_e2e_locked = [
+            {"kCGSSessionUserIDKey": 501, "kCGSSessionOnConsoleKey": True, "kCGSessionLoginDoneKey": True},
+            {"kCGSSessionUserIDKey": 502, "kCGSSessionOnConsoleKey": False, "kCGSessionLoginDoneKey": True, "CGSSessionScreenIsLocked": True},
+        ]
+        with patch.object(ui_runner_common.subprocess, "run", return_value=fake_ioreg(primary_unlocked_e2e_locked)):
+            ui_runner_common.require_unlocked_desktop(current_uid=501)
+            with self.assertRaisesRegex(ValueError, "unlock"):
+                ui_runner_common.require_unlocked_desktop(current_uid=502)
+
+        only_primary_logged_in = [
+            {"kCGSSessionUserIDKey": 501, "kCGSSessionOnConsoleKey": True, "kCGSessionLoginDoneKey": True},
+        ]
+        with patch.object(ui_runner_common.subprocess, "run", return_value=fake_ioreg(only_primary_logged_in)):
+            with self.assertRaisesRegex(ValueError, "logged-in desktop session"):
+                ui_runner_common.require_unlocked_desktop(current_uid=502)
+
+        legacy_without_uid = [
+            {"kCGSSessionOnConsoleKey": True, "kCGSessionLoginDoneKey": True, "CGSSessionScreenIsLocked": False},
+        ]
+        with patch.object(ui_runner_common.subprocess, "run", return_value=fake_ioreg(legacy_without_uid)):
+            ui_runner_common.require_unlocked_desktop(current_uid=502)
+
+        with patch.object(ui_runner_common.subprocess, "run", return_value=subprocess.CompletedProcess(["ioreg"], 0, stdout=plistlib.dumps({"bad": True}))):
+            with self.assertRaises(TypeError):
+                ui_runner_common.require_unlocked_desktop(current_uid=502)
 
     def test_temporary_ascii_keyboard_layout_switches_restores_and_degrades_safely(self) -> None:
         events: list[str] = []
