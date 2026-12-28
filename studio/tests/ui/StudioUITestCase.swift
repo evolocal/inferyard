@@ -405,11 +405,13 @@ class StudioUITestCase: XCTestCase {
             let frame = closeBtn.frame
             guard !frame.isEmpty && frame.origin.x.isFinite && frame.origin.y.isFinite else { return false }
             if !closeBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return closeBtn.isHittable
+            if closeBtn.isHittable { return true }
+            let winFrame = self.screenshotWindow.frame
+            return !winFrame.isEmpty && winFrame.contains(frame)
         }
         if ready {
             waitForElementFrameToSettle(closeBtn)
-            closeBtn.click()
+            clickElementCenter(closeBtn)
         } else {
             sendKey(app, .escape)
             if !poll(timeout: 1.0, condition: { !self.textExists(markerText) }) {
@@ -491,29 +493,6 @@ class StudioUITestCase: XCTestCase {
         if outsideViewport && !winFrame.isEmpty && winFrame.contains(initialFrame) && element.isHittable {
             return
         }
-        for _ in 0..<10 {
-            guard scroll.exists, element.exists else { return }
-            let viewport = scroll.frame, frame = element.frame
-            if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
-            if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
-            let margin = min(96.0, max(24.0, (viewport.height - frame.height) / 4))
-            let delta = (frame.maxY > viewport.maxY
-                ? (viewport.maxY - frame.maxY - margin)
-                : (viewport.minY - frame.minY + margin)).rounded(.awayFromZero)
-            scrollContainerSafely(scroll, viewport: viewport, deltaY: delta)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-            if abs(element.frame.minY - frame.minY) < 0.5 { return }
-        }
-    }
-
-    private func scrollContainerSafely(_ scroll: XCUIElement, viewport: CGRect, deltaY: CGFloat) {
-        if !scroll.webViews.firstMatch.exists {
-            scroll.scroll(byDeltaX: 0, deltaY: deltaY)
-            return
-        }
-        let blockers = scroll.webViews.allElementsBoundByIndex
-            .filter { $0.exists && !$0.frame.isEmpty }
-            .map { $0.frame.insetBy(dx: -8, dy: -8) }
         let offsets = [
             CGVector(dx: 0.5, dy: 0.5),
             CGVector(dx: 0.96, dy: 0.5),
@@ -523,14 +502,67 @@ class StudioUITestCase: XCTestCase {
             CGVector(dx: 0.96, dy: 0.06),
             CGVector(dx: 0.96, dy: 0.94),
         ]
-        for offset in offsets {
+        var preferredOffsetIndex = 0
+        for _ in 0..<12 {
+            guard scroll.exists, element.exists else { return }
+            let viewport = scroll.frame, frame = element.frame
+            if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
+            if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
+            let margin = min(96.0, max(24.0, (viewport.height - frame.height) / 4))
+            let delta = (frame.maxY > viewport.maxY
+                ? (viewport.maxY - frame.maxY - margin)
+                : (viewport.minY - frame.minY + margin)).rounded(.awayFromZero)
+            let usedIndex = scrollContainerSafely(
+                scroll,
+                viewport: viewport,
+                deltaY: delta,
+                offsets: offsets,
+                startingAt: preferredOffsetIndex
+            )
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            if abs(element.frame.minY - frame.minY) < 0.5 {
+                let nextIndex = usedIndex + 1
+                if nextIndex < offsets.count {
+                    preferredOffsetIndex = nextIndex
+                    continue
+                }
+                return
+            }
+            preferredOffsetIndex = usedIndex
+        }
+    }
+
+    private func scrollContainerSafely(
+        _ scroll: XCUIElement,
+        viewport: CGRect,
+        deltaY: CGFloat,
+        offsets: [CGVector],
+        startingAt startIndex: Int
+    ) -> Int {
+        let blockers: [CGRect]
+        if scroll.webViews.firstMatch.exists {
+            blockers = scroll.webViews.allElementsBoundByIndex
+                .filter { $0.exists && !$0.frame.isEmpty }
+                .map { $0.frame.insetBy(dx: -8, dy: -8) }
+        } else {
+            blockers = []
+        }
+        let center = CGPoint(x: viewport.midX, y: viewport.midY)
+        if startIndex == 0 && !blockers.contains(where: { $0.contains(center) }) {
+            scroll.scroll(byDeltaX: 0, deltaY: deltaY)
+            return 0
+        }
+        for idx in startIndex..<offsets.count {
+            let offset = offsets[idx]
             let pt = CGPoint(x: viewport.minX + viewport.width * offset.dx, y: viewport.minY + viewport.height * offset.dy)
             if !blockers.contains(where: { $0.contains(pt) }) {
                 scroll.coordinate(withNormalizedOffset: offset).scroll(byDeltaX: 0, deltaY: deltaY)
-                return
+                return idx
             }
         }
-        scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.06)).scroll(byDeltaX: 0, deltaY: deltaY)
+        let fallbackIdx = max(0, offsets.count - 1)
+        scroll.coordinate(withNormalizedOffset: offsets[fallbackIdx]).scroll(byDeltaX: 0, deltaY: deltaY)
+        return fallbackIdx
     }
 
     func revealBeforeClick(_ element: XCUIElement) { revealIfNeeded(element) }
@@ -676,6 +708,25 @@ class StudioUITestCase: XCTestCase {
         return true
     }
 
+    func clickFrameCenter(_ frame: CGRect, fallback element: XCUIElement? = nil) {
+        let window = screenshotWindow
+        let winFrame = window.frame
+        if !frame.isEmpty && !winFrame.isEmpty
+            && frame.origin.x.isFinite && frame.origin.y.isFinite
+            && frame.width.isFinite && frame.height.isFinite
+            && winFrame.contains(frame) {
+            window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX - winFrame.minX, dy: frame.midY - winFrame.minY))
+                .click()
+            return
+        }
+        element?.click()
+    }
+
+    func clickElementCenter(_ element: XCUIElement) {
+        clickFrameCenter(element.frame, fallback: element)
+    }
+
     func click(_ label: String, timeout: TimeInterval? = nil, file: StaticString = #filePath, line: UInt = #line) {
         let button = buttonMatching(label)
         waitForHittableStable(
@@ -786,11 +837,7 @@ class StudioUITestCase: XCTestCase {
         }
         let clickStartedAt = ProcessInfo.processInfo.systemUptime
         guard let target = lastFrame else { return clickStartedAt }
-        let window = mainWindow
-        let origin = window.frame.origin
-        window.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: target.midX - origin.x, dy: target.midY - origin.y))
-            .click()
+        clickFrameCenter(target, fallback: element)
         return clickStartedAt
     }
 
