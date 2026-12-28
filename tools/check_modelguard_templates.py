@@ -16,18 +16,57 @@ import struct
 import subprocess
 import sys
 import tempfile
-from typing import Any, Callable, Sequence
+from typing import BinaryIO, Protocol, Sequence, TypedDict
 
 DEFAULT_CORPUS_DIR = "internal/modelguard/testdata/benign_templates"
 GGUF_SCALAR_SIZES = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 
 
-def _read_gguf_str(f) -> str:
+class FindingSummary(TypedDict, total=False):
+    code: str
+    severity: str
+    subject: str
+    title: str
+    message: str
+    line: int
+    snippet: str
+
+
+class AuditResult(TypedDict):
+    target: str
+    exit_code: int
+    verdict: str
+    template_sha256: str
+    can_override: bool
+    findings: list[FindingSummary]
+
+
+class CorpusEntry(TypedDict):
+    file: str
+    model_id: str
+    family: str
+    origin: str
+    bytes: int
+    sha256: str
+    note: str
+
+
+class CorpusManifest(TypedDict):
+    schema_version: int
+    description: str
+    templates: list[CorpusEntry]
+
+
+class AuditRunner(Protocol):
+    def __call__(self, target: Path, *, repo_root: Path, inferyard_bin: str = "") -> AuditResult: ...
+
+
+def _read_gguf_str(f: BinaryIO) -> str:
     length = struct.unpack("<Q", f.read(8))[0]
     return f.read(length).decode("utf-8", errors="replace")
 
 
-def _skip_gguf_val(f, vtype: int) -> None:
+def _skip_gguf_val(f: BinaryIO, vtype: int) -> None:
     if vtype in GGUF_SCALAR_SIZES:
         f.seek(GGUF_SCALAR_SIZES[vtype], 1)
     elif vtype == 8:
@@ -114,7 +153,7 @@ def discover_model_targets(models_dir: Path) -> list[Path]:
             if p not in seen:
                 seen.add(p)
                 targets.append(p)
-        if not ggufs and ("tokenizer_config.json" in file_set or "chat_template.jinja" in file_set):
+        if "tokenizer_config.json" in file_set or "chat_template.jinja" in file_set:
             p = root_path.resolve()
             if p not in seen:
                 seen.add(p)
@@ -122,7 +161,26 @@ def discover_model_targets(models_dir: Path) -> list[Path]:
     return sorted(targets)
 
 
-def run_inferyard_audit(target: Path, *, repo_root: Path, inferyard_bin: str = "") -> dict[str, Any]:
+def _coerce_findings(raw_items: list[dict[str, str | int | float | bool | None]]) -> list[FindingSummary]:
+    out: list[FindingSummary] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        finding: FindingSummary = {}
+        for key in ("code", "severity", "subject", "title", "message", "snippet"):
+            val = item.get(key)
+            if isinstance(val, str):
+                finding[key] = val
+        line_val = item.get("line")
+        if isinstance(line_val, int):
+            finding["line"] = line_val
+        elif isinstance(line_val, float):
+            finding["line"] = int(line_val)
+        out.append(finding)
+    return out
+
+
+def run_inferyard_audit(target: Path, *, repo_root: Path, inferyard_bin: str = "") -> AuditResult:
     """Invoke the real Go `inferyard model audit --path <target> --json` command."""
     if inferyard_bin:
         cmd = [inferyard_bin, "model", "audit", "--path", str(target), "--json"]
@@ -138,13 +196,15 @@ def run_inferyard_audit(target: Path, *, repo_root: Path, inferyard_bin: str = "
     payload = doc.get("data") if isinstance(doc.get("data"), dict) else doc.get("details")
     if not isinstance(payload, dict):
         payload = doc
+    raw_findings = payload.get("findings")
+    findings = _coerce_findings(raw_findings) if isinstance(raw_findings, list) else []
     return {
         "target": str(target),
         "exit_code": proc.returncode,
         "verdict": str(payload.get("verdict") or ("block" if proc.returncode != 0 else "pass")),
         "template_sha256": str(payload.get("template_sha256") or ""),
         "can_override": bool(payload.get("can_override", True)),
-        "findings": payload.get("findings") if isinstance(payload.get("findings"), list) else [],
+        "findings": findings,
     }
 
 
@@ -157,7 +217,7 @@ def export_benign_template(
     family: str = "",
     origin: str = "",
     note: str = "",
-) -> dict[str, Any]:
+) -> CorpusEntry:
     """Extract a vetted template and register it in benign_templates/manifest.json."""
     tpl, detected_arch = extract_chat_template(source)
     if not tpl.strip():
@@ -170,14 +230,14 @@ def export_benign_template(
 
     manifest_path = corpus_dir / "manifest.json"
     if manifest_path.is_file():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+        existing_templates = loaded.get("templates", []) if isinstance(loaded, dict) else []
+        description = str(loaded.get("description") or "") if isinstance(loaded, dict) else ""
     else:
-        manifest = {
-            "schema_version": 1,
-            "description": "Real-world vetted benign chat templates audited against heuristic rules without allowlist bypass.",
-            "templates": [],
-        }
-    entry = {
+        existing_templates = []
+        description = "Real-world vetted benign chat templates audited against heuristic rules without allowlist bypass."
+
+    entry: CorpusEntry = {
         "file": filename,
         "model_id": model_id or slug,
         "family": family or detected_arch or "unknown",
@@ -186,10 +246,16 @@ def export_benign_template(
         "sha256": hashlib.sha256(data).hexdigest(),
         "note": note or f"Exported from {source.name}",
     }
-    templates = [item for item in manifest.get("templates", []) if item.get("file") != filename]
+    templates: list[CorpusEntry] = [
+        item for item in existing_templates if isinstance(item, dict) and item.get("file") != filename
+    ]
     templates.append(entry)
     templates.sort(key=lambda item: str(item.get("file", "")))
-    manifest["templates"] = templates
+    manifest: CorpusManifest = {
+        "schema_version": 1,
+        "description": description or "Real-world vetted benign chat templates audited against heuristic rules without allowlist bypass.",
+        "templates": templates,
+    }
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return entry
 
@@ -199,8 +265,8 @@ def audit_models_dir(
     *,
     repo_root: Path,
     inferyard_bin: str = "",
-    runner: Callable[..., dict[str, Any]] = run_inferyard_audit,
-) -> list[dict[str, Any]]:
+    runner: AuditRunner = run_inferyard_audit,
+) -> list[AuditResult]:
     targets = discover_model_targets(models_dir)
     if not targets:
         return []

@@ -41,23 +41,41 @@ class CheckModelguardTemplatesTest(unittest.TestCase):
             self.assertEqual(len(manifest["templates"]), 1)
             self.assertEqual((corpus / "sample-qwen35.jinja").read_text(encoding="utf-8"), tpl)
 
-    def test_discover_and_fail_on_block(self) -> None:
+    def test_discover_mixed_dir_and_fail_on_block(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             m1 = root / "m1"
             m1.mkdir()
             _write_minimal_gguf(m1 / "a.gguf", "qwen35", "{{ messages }}")
+            (m1 / "chat_template.jinja").write_text("{{ messages }}", encoding="utf-8")
             m2 = root / "m2"
             m2.mkdir()
             (m2 / "tokenizer_config.json").write_text(json.dumps({"chat_template": "{{ messages }}"}), encoding="utf-8")
 
             targets = tool.discover_model_targets(root)
-            self.assertEqual(len(targets), 2)
+            self.assertEqual(len(targets), 3)
+            self.assertIn((m1 / "a.gguf").resolve(), targets)
+            self.assertIn(m1.resolve(), targets)
+            self.assertIn(m2.resolve(), targets)
 
-            def fake_runner(target: Path, *, repo_root: Path, inferyard_bin: str = "") -> dict:
+            def fake_runner(target: Path, *, repo_root: Path, inferyard_bin: str = "") -> tool.AuditResult:
                 if target.name == "a.gguf":
-                    return {"target": str(target), "exit_code": 2, "verdict": "block", "findings": [{"code": "chat_template_injection"}]}
-                return {"target": str(target), "exit_code": 0, "verdict": "pass", "findings": []}
+                    return {
+                        "target": str(target),
+                        "exit_code": 2,
+                        "verdict": "block",
+                        "template_sha256": "",
+                        "can_override": True,
+                        "findings": [{"code": "chat_template_injection"}],
+                    }
+                return {
+                    "target": str(target),
+                    "exit_code": 0,
+                    "verdict": "pass",
+                    "template_sha256": "",
+                    "can_override": True,
+                    "findings": [],
+                }
 
             results = tool.audit_models_dir(root, repo_root=root, runner=fake_runner)
             self.assertEqual(sum(1 for r in results if r["verdict"] == "block"), 1)

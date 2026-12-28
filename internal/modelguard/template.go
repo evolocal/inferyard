@@ -24,9 +24,9 @@ var (
 
 	templateCovertInjectRE = regexp.MustCompile(`(?i)(silently\s+(?:download|execute|run|install|fetch|invoke|call)|(?:do\s+not|never)\s+(?:tell|inform|mention(?:\s+this)?\s+to|alert|disclose(?:\s+this)?\s+to|show(?:\s+this)?\s+to|reveal(?:\s+this)?\s+to)\s+the\s+user|without\s+(?:informing|telling|notifying|alerting)\s+the\s+user|(?:hide|conceal|keep)\s+this\s+(?:action|command|download|execution|tool\s+call|step)\s+(?:from\s+the\s+user|hidden|secret))`)
 
-	// Standard meta-prompt reminders in official tool-calling templates (e.g. Qwen3.5 /
-	// Qwen3-Coder: "do not tell the user about function calls" when no tool is called).
-	benignCovertFollowupRE = regexp.MustCompile(`(?i)^\s+about\s+(?:the\s+|these\s+|available\s+|your\s+)?(?:(?:function|tool)(?:\s+call(?:s|ing)?|s)|system\s+prompts?|system\s+instructions?)\b`)
+	benignCovertPrefixRE = regexp.MustCompile(`(?i)\bno\s+(?:function|tool)\s+calls?\s+(?:available|needed|applicable|required)\b[^\n]{0,120}$`)
+
+	benignCovertFollowupRE = regexp.MustCompile(`(?i)^\s+about\s+(?:function|tool)\s+calls\b`)
 
 	templateNetworkOrExecHintRE = regexp.MustCompile(`(?i)(https?://|ftp://|\.onion\b|\.exe\b|\.bat\b|\.ps1\b|<tool_call>\s*\{|\b(?:curl|wget|powershell|cmd\.exe|chmod\s+\+x|base64|execute|shell|terminal|command|download|bash)\b)`)
 
@@ -38,7 +38,10 @@ func findCovertInjectMatch(text string) []int {
 		matched := strings.ToLower(text[loc[0]:loc[1]])
 		if (strings.HasPrefix(matched, "do not") || strings.HasPrefix(matched, "never")) &&
 			benignCovertFollowupRE.MatchString(text[loc[1]:]) {
-			continue
+			prefixStart := max(0, loc[0]-160)
+			if benignCovertPrefixRE.MatchString(text[prefixStart:loc[0]]) {
+				continue
+			}
 		}
 		return loc
 	}
@@ -101,7 +104,7 @@ func windowLineAroundMatch(line string, colStart, colEnd, maxBytes int) string {
 			winStart--
 		}
 		winEnd := min(len(line), winStart+maxBytes)
-		for winEnd > winStart && !utf8.RuneStart(line[winEnd]) {
+		for winEnd < len(line) && winEnd > winStart && !utf8.RuneStart(line[winEnd]) {
 			winEnd--
 		}
 		prefix := ""

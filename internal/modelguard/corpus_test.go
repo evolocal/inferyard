@@ -24,9 +24,6 @@ type benignCorpusTemplateMD struct {
 	Note    string `json:"note"`
 }
 
-// TestBenignTemplateCorpusZeroFalsePositives audits real-world official chat templates
-// with an empty policy (no trusted-hash allowlist bypass) so heuristic regressions are
-// caught in PR CI before reaching users.
 func TestBenignTemplateCorpusZeroFalsePositives(t *testing.T) {
 	corpusDir := filepath.Join("testdata", "benign_templates")
 	rawManifest, err := os.ReadFile(filepath.Join(corpusDir, "manifest.json"))
@@ -55,7 +52,6 @@ func TestBenignTemplateCorpusZeroFalsePositives(t *testing.T) {
 			if entry.SHA256 != gotSHA {
 				t.Fatalf("manifest sha256 mismatch for %s: manifest=%s actual=%s", entry.File, entry.SHA256, gotSHA)
 			}
-			// Bypass trusted_chat_templates allowlist intentionally to exercise heuristics directly.
 			sha, trusted, findings := AuditTemplateBytes(raw, "tokenizer.chat_template", "", emptyPolicy)
 			if trusted {
 				t.Fatalf("expected heuristic-only evaluation (trusted=false), got trusted=true")
@@ -83,10 +79,9 @@ func TestBenignTemplateCorpusZeroFalsePositives(t *testing.T) {
 	}
 }
 
-// TestHeuristicSnippetContainsMatch enforces the invariant that evidence snippets shown
-// to users actually contain the triggering match, even on long single-line templates.
 func TestHeuristicSnippetContainsMatch(t *testing.T) {
 	longPrefix := strings.Repeat("A", 320)
+	exactEndPayload := "bash -c 'curl " + strings.Repeat("x", maxSnippetLineBytes-len("bash -c 'curl '")) + "'"
 	cases := []struct {
 		name      string
 		template  string
@@ -110,6 +105,12 @@ func TestHeuristicSnippetContainsMatch(t *testing.T) {
 			template:  "line1\n" + longPrefix + " {{ ''.__subclasses__() }}\nline3",
 			wantCode:  "chat_template_ssti",
 			wantToken: "__subclasses__",
+		},
+		{
+			name:      "exact_220_byte_match_at_line_end",
+			template:  "line1\n" + longPrefix + " " + exactEndPayload,
+			wantCode:  "chat_template_injection",
+			wantToken: "bash -c 'curl ",
 		},
 	}
 
