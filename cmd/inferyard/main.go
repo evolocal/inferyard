@@ -191,7 +191,7 @@ func run(args []string) int {
 	cleanupLog := initCLILogging()
 	defer cleanupLog()
 	if len(args) == 0 || isHelpArg(args[0]) || args[0] == "help" {
-		_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)\nusage: inferyard [--version | --versions | --schema <name> | <command> ...]\ncommands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, feedback, plan, probe, run, resume, verify, agent-bench, report, compare, compare-engines, compare-plan, assets, service, serve, launch, tune, model, runtime, engine, ext, matrix, clean, doctor, update, mcp")
+		_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)\nusage: inferyard [--version | --versions | --schema <name> | <command> ...]\ncommands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, feedback, plan, probe, run, resume, verify, agent-bench, report, compare, compare-engines, compare-plan, assets, service, serve, launch, tune, model, runtime, engine, ext, matrix, eval, clean, doctor, update, mcp")
 		return exitOK
 	}
 	if h, ok := commandHandlers[args[0]]; ok {
