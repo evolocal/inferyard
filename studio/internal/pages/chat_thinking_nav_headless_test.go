@@ -2,8 +2,14 @@ package pages
 
 import (
 	"encoding/json"
+	"image"
+	"image/png"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -322,4 +328,94 @@ func TestSweepNotificationRoutesToOptimizeWorkspaceHeadless(t *testing.T) {
 		Data: json.RawMessage(`{"id":"sw-opt-2","state":"completed","label":"While On Optimize"}`),
 	}})
 	t1Must(t, len(s.notifications().inboxItems()) == 1, "sweep notification on optimize page should be suppressed")
+}
+
+func TestSidebarNavCountRightAlignmentHeadless(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+	captureSidebar := func(t *testing.T, tt *ui.Tester, name string) {
+		t.Helper()
+		dir := strings.TrimSpace(os.Getenv("INFERYARD_CAPTURE_SIDEBAR_DIR"))
+		if dir == "" {
+			return
+		}
+		t1Must(t, os.MkdirAll(dir, 0o755) == nil, "mkdir capture dir")
+		img := tt.Image()
+		t1Must(t, img != nil && img.Bounds().Dx() > 0, "empty screenshot for %s", name)
+		cropW := min(img.Bounds().Dx(), 280)
+		out := img.SubImage(image.Rect(0, 0, cropW, img.Bounds().Dy()))
+		f, err := os.Create(filepath.Join(dir, name))
+		t1Must(t, err == nil, "create screenshot %s: %v", name, err)
+		defer f.Close()
+		t1Must(t, png.Encode(f, out) == nil, "encode screenshot %s", name)
+	}
+
+	makeState := func(selected string, chatCount, svcCount int, streaming bool) *viewState {
+		s := readyState(selected)
+		s.device = core.DeviceResponse{Snapshot: json.RawMessage(`{"hardware":{"os":"darwin","arch":"arm64","cpu_model":"Apple M4","memory_total_bytes":17179869184,"apple_silicon":true,"unified_memory":true}}`)}
+		for i := range chatCount {
+			s.chat.sessions = append(s.chat.sessions, t1ChatSess("s"+string(rune('a'+i)), "Session", time.Duration(i)*time.Minute))
+		}
+		if streaming && len(s.chat.sessions) > 0 {
+			s.chat.activeSessionID = s.chat.sessions[0].ID
+			s.chat.streamingSessionID = s.chat.sessions[0].ID
+			s.chat.streamingMsgID = "m-stream"
+		}
+		for i := range svcCount {
+			s.managedServices = append(s.managedServices, t1ChatLocalSvc("svc-"+string(rune('a'+i)), "Qwen3-8B", "qwen3-8b", "http://127.0.0.1:18080", 16384))
+		}
+		s.registry = core.Registry{
+			Models: []core.ModelAsset{
+				{Name: "m1.gguf", Format: "gguf", Available: true, Path: "/models/m1.gguf"},
+				{Name: "m2.gguf", Format: "gguf", Available: true, Path: "/models/m2.gguf"},
+				{Name: "m3.gguf", Format: "gguf", Available: true, Path: "/models/m3.gguf"},
+			},
+			Engines: []core.EngineAsset{
+				{Name: "llama.cpp", Family: "llama-cpp", Backend: "metal", Version: "b1", Path: "/engines/llama"},
+				{Name: "mlx", Family: "mlx", Backend: "metal", Version: "1.0", Path: "/engines/mlx"},
+			},
+		}
+		s.engineUpdateStatus.UpdatableCount = 1
+		return s
+	}
+
+	assertAligned := func(t *testing.T, tt *ui.Tester, labels ...string) {
+		t.Helper()
+		first := requireFind(t, tt, labels[0])
+		wantRight := first.X + first.W
+		for _, lbl := range labels[1:] {
+			r := requireFind(t, tt, lbl)
+			gotRight := r.X + r.W
+			t1Must(t, math.Abs(float64(wantRight-gotRight)) <= 0.5, "count %q right edge %.2f misaligned with %q right edge %.2f", lbl, gotRight, labels[0], wantRight)
+		}
+	}
+
+	t.Run("light_single_digit_counts", func(t *testing.T) {
+		tt := rdRenderShell(t, makeState("engines", 4, 0, false), 1100, 720, false)
+		assertAligned(t, tt, "4", "3", "2")
+		captureSidebar(t, tt, "01-sidebar-light-4-3-2.png")
+	})
+
+	t.Run("light_multi_digit_and_live_service", func(t *testing.T) {
+		tt := rdRenderShell(t, makeState("services", 12, 1, false), 1100, 720, false)
+		assertAligned(t, tt, "12", "1", "3", "2")
+		captureSidebar(t, tt, "02-sidebar-light-12-1-3-2.png")
+	})
+
+	t.Run("light_chat_bg_streaming", func(t *testing.T) {
+		tt := rdRenderShell(t, makeState("models", 4, 1, true), 1100, 720, false)
+		assertAligned(t, tt, "1", "3", "2")
+		captureSidebar(t, tt, "03-sidebar-light-bg-stream.png")
+	})
+
+	t.Run("dark_single_digit_counts", func(t *testing.T) {
+		tt := rdRenderShell(t, makeState("engines", 4, 0, false), 1100, 720, true)
+		assertAligned(t, tt, "4", "3", "2")
+		captureSidebar(t, tt, "04-sidebar-dark-4-3-2.png")
+	})
+
+	t.Run("light_chat_active", func(t *testing.T) {
+		tt := rdRenderShell(t, makeState("chat", 4, 0, false), 1100, 720, false)
+		assertAligned(t, tt, "4", "3", "2")
+		captureSidebar(t, tt, "05-sidebar-light-chat-active.png")
+	})
 }
