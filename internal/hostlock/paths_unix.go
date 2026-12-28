@@ -4,6 +4,6 @@ package hostlock
 
 const unixDefaultDir = "/var/tmp"
 
-func ResolveDefaultDir() (string, error) {
+func resolvePlatformDefaultDir() (string, error) {
 	return unixDefaultDir, nil
 }

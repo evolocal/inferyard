@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"inferyard/internal/hostlock"
 )
 
 func TestReportsIndexCompareAndRemoteReportFallback(t *testing.T) {
@@ -114,5 +116,46 @@ func TestWorkspaceCleanupBindingRedactionAndEventBus(t *testing.T) {
 	}
 	if evs, overflow, _ := bus.After(seq); overflow || len(evs) != 3 {
 		t.Fatalf("expected 3 events after seq=%d, got len=%d overflow=%v", seq, len(evs), overflow)
+	}
+}
+
+func TestHistoryHonorsHostLockDirEnv(t *testing.T) {
+	ws := initTestWorkspace(t)
+	lockDir := t.TempDir()
+	t.Setenv("INFERYARD_HOST_LOCK_DIR", lockDir)
+
+	lk, err := hostlock.Acquire(filepath.Join(lockDir, hostlock.LockFileName), filepath.Join(lockDir, hostlock.StateFileName))
+	must(t, err)
+	if _, err := lk.MarkDirty("isolated-dirty-run", "http://127.0.0.1:8080", 1234, 5678, "req-1", "run"); err != nil {
+		_ = lk.Release()
+		t.Fatalf("MarkDirty: %v", err)
+	}
+	must(t, lk.Release())
+
+	runDir := filepath.Join(ws, "results", "isolated-dirty-run")
+	inputs, err := json.Marshal(map[string]any{
+		"schema_version":          3,
+		"evidence_layout_version": 2,
+		"kind":                    "run_inputs.v1",
+		"run_id":                  "isolated-dirty-run",
+		"documents": map[string]any{
+			"run":    map[string]any{"payload": map[string]any{"kind": "run", "run_id": "isolated-dirty-run", "started_at": "2026-06-01T08:00:00Z"}},
+			"config": map[string]any{"payload": map[string]any{"model": map[string]any{"display_name": "Demo"}, "engine": map[string]any{"family": "llama-cpp", "name": "llama-cpp", "backend": "metal"}}},
+			"bundle": map[string]any{"payload": map[string]any{"bundle_id": "zh-core-v3", "name": "zh-core", "version": "3.1.0"}},
+		},
+	})
+	must(t, err)
+	mustWriteFile(t, filepath.Join(runDir, "inputs.json"), inputs, 0o600)
+
+	s := newTestService(t, ws)
+	hist, apiErr := s.History()
+	if apiErr != nil {
+		t.Fatalf("History returned error: %+v", apiErr)
+	}
+	if len(hist.StandaloneRuns) != 1 || hist.StandaloneRuns[0].RunId != "isolated-dirty-run" {
+		t.Fatalf("unexpected standalone runs: %+v", hist.StandaloneRuns)
+	}
+	if hist.StandaloneRuns[0].Status != "dirty" {
+		t.Fatalf("Status = %q, want dirty (Service.History ignored INFERYARD_HOST_LOCK_DIR)", hist.StandaloneRuns[0].Status)
 	}
 }

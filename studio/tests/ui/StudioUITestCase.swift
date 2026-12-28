@@ -492,18 +492,45 @@ class StudioUITestCase: XCTestCase {
             return
         }
         for _ in 0..<10 {
-            guard let liveScroll = scrollContainer(for: element), liveScroll.exists, element.exists else { return }
-            let viewport = liveScroll.frame, frame = element.frame
+            guard scroll.exists, element.exists else { return }
+            let viewport = scroll.frame, frame = element.frame
             if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
             if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
-            let margin = min(24.0, max(0.0, (viewport.height - frame.height) / 2))
-            let delta = frame.maxY > viewport.maxY
+            let margin = min(96.0, max(24.0, (viewport.height - frame.height) / 4))
+            let delta = (frame.maxY > viewport.maxY
                 ? (viewport.maxY - frame.maxY - margin)
-                : (viewport.minY - frame.minY + margin)
-            liveScroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
+                : (viewport.minY - frame.minY + margin)).rounded(.awayFromZero)
+            scrollContainerSafely(scroll, viewport: viewport, deltaY: delta)
             RunLoop.current.run(until: Date().addingTimeInterval(0.08))
             if abs(element.frame.minY - frame.minY) < 0.5 { return }
         }
+    }
+
+    private func scrollContainerSafely(_ scroll: XCUIElement, viewport: CGRect, deltaY: CGFloat) {
+        if !scroll.webViews.firstMatch.exists {
+            scroll.scroll(byDeltaX: 0, deltaY: deltaY)
+            return
+        }
+        let blockers = scroll.webViews.allElementsBoundByIndex
+            .filter { $0.exists && !$0.frame.isEmpty }
+            .map { $0.frame.insetBy(dx: -8, dy: -8) }
+        let offsets = [
+            CGVector(dx: 0.5, dy: 0.5),
+            CGVector(dx: 0.96, dy: 0.5),
+            CGVector(dx: 0.04, dy: 0.5),
+            CGVector(dx: 0.5, dy: 0.06),
+            CGVector(dx: 0.5, dy: 0.94),
+            CGVector(dx: 0.96, dy: 0.06),
+            CGVector(dx: 0.96, dy: 0.94),
+        ]
+        for offset in offsets {
+            let pt = CGPoint(x: viewport.minX + viewport.width * offset.dx, y: viewport.minY + viewport.height * offset.dy)
+            if !blockers.contains(where: { $0.contains(pt) }) {
+                scroll.coordinate(withNormalizedOffset: offset).scroll(byDeltaX: 0, deltaY: deltaY)
+                return
+            }
+        }
+        scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.06)).scroll(byDeltaX: 0, deltaY: deltaY)
     }
 
     func revealBeforeClick(_ element: XCUIElement) { revealIfNeeded(element) }

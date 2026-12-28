@@ -19,8 +19,6 @@ import (
 
 type M = map[string]any
 
-const hostLockDirEnv = "INFERYARD_HOST_LOCK_DIR"
-
 var (
 	backendLabels = [][2]string{
 		{"cuda", "GPU · CUDA"}, {"rocm", "GPU · HIP"}, {"hip", "GPU · HIP"}, {"vulkan", "GPU · Vulkan"},

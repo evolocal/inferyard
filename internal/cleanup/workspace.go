@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	hostLockDirEnv         = "INFERYARD_HOST_LOCK_DIR"
 	exclusivitySidecarName = "benchmark-exclusivity.json"
 )
 
@@ -30,9 +29,6 @@ var (
 func resolveHostLockPaths(explicit string) (string, string, error) {
 	if strings.TrimSpace(explicit) != "" {
 		return explicit, filepath.Join(filepath.Dir(explicit), hostlock.StateFileName), nil
-	}
-	if dir := strings.TrimSpace(os.Getenv(hostLockDirEnv)); dir != "" {
-		return filepath.Join(dir, hostlock.LockFileName), filepath.Join(dir, hostlock.StateFileName), nil
 	}
 	lockPath, err := hostlock.ResolveDefaultLockPath()
 	if err != nil {
