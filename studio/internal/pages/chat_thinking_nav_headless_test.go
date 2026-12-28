@@ -59,13 +59,41 @@ func TestChatEventWakeCoalescingAndHiddenPageIsolationHeadless(t *testing.T) {
 			}
 		}
 
+		waitChatBusSeq := func(desc string, cur, wantSeq uint64) {
+			t.Helper()
+			t1Poll(t, desc, func() bool {
+				events, reset, _ := svc.Bus.After(cur)
+				if reset {
+					return true
+				}
+				for _, ev := range events {
+					if ev.Type != "chat.updated" {
+						continue
+					}
+					var p struct {
+						Seq uint64 `json:"seq"`
+					}
+					if json.Unmarshal(ev.Data, &p) == nil && p.Seq >= wantSeq {
+						return true
+					}
+				}
+				return false
+			})
+		}
+
 		_, _, cursor := svc.Bus.Subscribe()
 		s.chatSendPrompt("background stream")
 		t1WaitCh(t, st.thinkArrived, "thinking arrived")
+		var thinkSeq uint64
 		t1Poll(t, "thinking delta published in core", func() bool {
 			snap := svc.ChatSnapshot()
-			return len(snap.Sessions) > 0 && len(snap.Sessions[0].Messages) >= 2 && snap.Sessions[0].Messages[1].Thinking != ""
+			if len(snap.Sessions) > 0 && len(snap.Sessions[0].Messages) >= 2 && snap.Sessions[0].Messages[1].Thinking != "" {
+				thinkSeq = snap.Seq
+				return true
+			}
+			return false
 		})
+		waitChatBusSeq("thinking chat.updated on bus", cursor, thinkSeq)
 
 		cursor, ok := s.handleEventBusWake(t.Context(), cursor)
 		t1Must(t, ok, "wake 1 failed")
@@ -80,10 +108,16 @@ func TestChatEventWakeCoalescingAndHiddenPageIsolationHeadless(t *testing.T) {
 
 		close(st.allowContent)
 		t1WaitCh(t, st.contentSent, "content arrived")
+		var contentSeq uint64
 		t1Poll(t, "content delta visible in core", func() bool {
 			snap := svc.ChatSnapshot()
-			return len(snap.Sessions) > 0 && len(snap.Sessions[0].Messages) >= 2 && snap.Sessions[0].Messages[1].Content != ""
+			if len(snap.Sessions) > 0 && len(snap.Sessions[0].Messages) >= 2 && snap.Sessions[0].Messages[1].Content != "" {
+				contentSeq = snap.Seq
+				return true
+			}
+			return false
 		})
+		waitChatBusSeq("content chat.updated on bus", cursor, contentSeq)
 		cursor, ok = s.handleEventBusWake(t.Context(), cursor)
 		t1Must(t, ok, "content wake failed")
 		drainAll()
@@ -92,10 +126,16 @@ func TestChatEventWakeCoalescingAndHiddenPageIsolationHeadless(t *testing.T) {
 		t1Must(t, len(s.chat.sessions) > 0 && len(s.chat.sessions[0].Messages) >= 2 && s.chat.sessions[0].Messages[1].Content != "", "hidden chat state must still ingest latest delta")
 
 		close(st.allowFinish)
+		var doneSeq uint64
 		t1Poll(t, "stream done in core", func() bool {
 			snap := svc.ChatSnapshot()
-			return snap.StreamingMessageID == "" && len(snap.Sessions) > 0 && snap.Sessions[0].Messages[1].Status == core.ChatStatusDone
+			if snap.StreamingMessageID == "" && len(snap.Sessions) > 0 && snap.Sessions[0].Messages[1].Status == core.ChatStatusDone {
+				doneSeq = snap.Seq
+				return true
+			}
+			return false
 		})
+		waitChatBusSeq("finish chat.updated on bus", cursor, doneSeq)
 		_, ok = s.handleEventBusWake(t.Context(), cursor)
 		t1Must(t, ok, "finish wake failed")
 		drainAll()
