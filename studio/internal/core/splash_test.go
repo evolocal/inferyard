@@ -158,6 +158,7 @@ func TestSplashVersionExtractionUpdateEvalAndDiscovery(t *testing.T) {
 	}
 
 	const testSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const remoteVer = "99.0.0"
 	eval := evaluateEngineUpdates(engineUpdateEvalInput{
 		platform: "darwin/arm64",
 		engines: []registryEntry{
@@ -167,11 +168,11 @@ func TestSplashVersionExtractionUpdateEvalAndDiscovery(t *testing.T) {
 		versionByName: map[string]string{"Splash · 1.8.0": "1.8.0", "Splash · brew": "1.8.0"},
 		remote: map[string]remoteEngineRelease{
 			"splash": {
-				Key: "splash", Family: "splash", Distribution: "incoai", Version: "1.9.2",
-				ReleaseURL: "https://github.com/incoai/splash/releases/tag/1.9.2",
+				Key: "splash", Family: "splash", Distribution: "incoai", Version: remoteVer,
+				ReleaseURL: "https://github.com/incoai/splash/releases/tag/" + remoteVer,
 				Assets: []remoteReleaseAsset{{
-					Name:   "splash-1.9.2-arm64-macos26.tar.gz",
-					URL:    "https://github.com/incoai/splash/releases/download/1.9.2/splash-1.9.2-arm64-macos26.tar.gz",
+					Name:   "splash-" + remoteVer + "-arm64-macos26.tar.gz",
+					URL:    "https://github.com/incoai/splash/releases/download/" + remoteVer + "/splash-" + remoteVer + "-arm64-macos26.tar.gz",
 					Bytes:  12345678,
 					SHA256: testSHA,
 				}},
@@ -179,7 +180,7 @@ func TestSplashVersionExtractionUpdateEvalAndDiscovery(t *testing.T) {
 		},
 	})
 	managedUpd := eval["Splash · 1.8.0"]
-	if !managedUpd.HasUpdate || managedUpd.Action != EngineUpdateActionDownload || managedUpd.ArchiveSHA256 != testSHA || !strings.Contains(managedUpd.DownloadURL, "splash-1.9.2-arm64-macos26.tar.gz") {
+	if !managedUpd.HasUpdate || managedUpd.Action != EngineUpdateActionDownload || managedUpd.ArchiveSHA256 != testSHA || !strings.Contains(managedUpd.DownloadURL, "splash-"+remoteVer+"-arm64-macos26.tar.gz") {
 		t.Fatalf("unexpected managed Splash update info: %+v", managedUpd)
 	}
 	brewUpd := eval["Splash · brew"]
