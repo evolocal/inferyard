@@ -446,6 +446,13 @@ class TestSmokeCrossOS(unittest.TestCase):
                     assert isinstance(desk, _InteractiveStudioDesktop)
                     self.assertEqual(len(desk.invoked_pages), 8)
 
+    def test_windows_uia_probe_prefers_invokable_targets_and_retries_missing_pattern(self) -> None:
+        script = smoke_windows_uia.UIA_PROBE_PS
+        self.assertIn("function Test-UiaInvokable($el, [bool]$isTab)", script)
+        self.assertIn("if (Test-UiaInvokable $cur $isTab) { $score += 10 }", script)
+        self.assertIn("if (Test-UiaInvokable $target ([bool]$step.is_tab)) { break }", script)
+        self.assertNotIn('supports neither InvokePattern nor SelectionItemPattern"\n            break', script)
+
 
 if __name__ == "__main__":
     unittest.main()

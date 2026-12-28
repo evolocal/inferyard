@@ -98,6 +98,21 @@ function Collect-UiaTree($win, $walker, [int]$maxNodes) {
     return @{ control_count = $count; unique_texts = @($ordered.ToArray()) }
 }
 
+function Test-UiaInvokable($el, [bool]$isTab) {
+    if ($null -eq $el) { return $false }
+    $pat = $null
+    try {
+        if ($isTab) {
+            if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pat)) { return $true }
+            if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) { return $true }
+            return $false
+        }
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) { return $true }
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pat)) { return $true }
+    } catch [System.Windows.Automation.ElementNotAvailableException] {}
+    return $false
+}
+
 function Find-UiaTarget($win, $walker, [string]$label, [bool]$isTab, [int]$maxNodes) {
     $stack = New-Object 'System.Collections.Generic.Stack[System.Windows.Automation.AutomationElement]'
     $stack.Push($win); $count = 0; $best = $null; $bestScore = 0
@@ -115,7 +130,8 @@ function Find-UiaTarget($win, $walker, [string]$label, [bool]$isTab, [int]$maxNo
                     if ($ct -eq [System.Windows.Automation.ControlType]::Button) { $score = 3 }
                     elseif ($ct -eq [System.Windows.Automation.ControlType]::ListItem -or $ct -eq [System.Windows.Automation.ControlType]::TabItem -or $ct -eq [System.Windows.Automation.ControlType]::RadioButton) { $score = 2 }
                 }
-                if ($score -gt $bestScore) { $best = $cur; $bestScore = $score; if ($score -eq 3) { break } }
+                if (Test-UiaInvokable $cur $isTab) { $score += 10 }
+                if ($score -gt $bestScore) { $best = $cur; $bestScore = $score; if ($score -eq 13) { break } }
             }
             $child = $walker.GetFirstChild($cur)
             while ($null -ne $child -and $count -lt $maxNodes) {
@@ -162,8 +178,11 @@ foreach ($step in @($plan.steps)) {
     }
     $target = $null; $findDeadline = [DateTime]::UtcNow.AddSeconds(3.0)
     while ([DateTime]::UtcNow -lt $findDeadline) {
-        $target = Find-UiaTarget $win $walker ([string]$step.trigger_label) ([bool]$step.is_tab) $MaxNodes
-        if ($null -ne $target) { break }
+        $cand = Find-UiaTarget $win $walker ([string]$step.trigger_label) ([bool]$step.is_tab) $MaxNodes
+        if ($null -ne $cand) {
+            $target = $cand
+            if (Test-UiaInvokable $target ([bool]$step.is_tab)) { break }
+        }
         Start-Sleep -Milliseconds 150
     }
     if ($null -eq $target) {
@@ -181,7 +200,6 @@ foreach ($step in @($plan.steps)) {
             $invoked = Invoke-UiaTarget $target ([bool]$step.is_tab)
             if ($invoked) { $stepErr = ""; break }
             $stepErr = "Control '$($step.trigger_label)' supports neither InvokePattern nor SelectionItemPattern"
-            break
         } catch {
             $stepErr = "Failed to invoke '$($step.trigger_label)': $($_.Exception.Message)"
         }
