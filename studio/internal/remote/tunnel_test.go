@@ -59,10 +59,12 @@ func TestTunnelBidirectionalStreamGuardsAndClose(t *testing.T) {
 	if _, err := readWireLine(badReader, 32); err == nil {
 		t.Fatal("unknown tunnel stream accepted")
 	}
-	occ, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", DefaultTunnelMin))
+	occ, err := net.Listen("tcp", "127.0.0.1:0")
 	must(t, err)
 	defer occ.Close()
-	h.hub.cfg.TunnelPortMax = DefaultTunnelMin
+	occPort := occ.Addr().(*net.TCPAddr).Port
+	h.hub.cfg.TunnelPortMin = occPort
+	h.hub.cfg.TunnelPortMax = occPort
 	if _, err := h.hub.OpenTunnel(context.Background(), OpenTunnelRequest{
 		NodeID: paired.NodeID, ServiceID: "svc-test", RemotePort: echoPort,
 	}); !errors.Is(err, ErrTunnelPortExhaust) {
