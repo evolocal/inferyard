@@ -258,10 +258,10 @@ func TestModelsCatalogAndModalsHeadless(t *testing.T) {
 		t2PickSelect(t, tt, engTrig, tr("models.catalog.engine.all"))
 		t2Assert(t, s.modelCatalog.engineFilter == "all", "engine reset")
 
-		s.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
+		s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 		settleFrames(tt)
 		overlayClickSettle(t, tt, tr("downloads.models.custom_url_fold"))
-		s.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
+		s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 		settleFrames(tt)
 		urlLbl, resLbl, dlLbl := tr("downloads.models.custom_url_label"), tr("downloads.models.resolve_url"), tr("downloads.models.download_custom_label")
 		for _, bad := range [][2]string{{"http://example.com/bad.gguf", "downloads.validation.https_url"}, {"https://example.com/not-a-model.txt", "downloads.validation.model_url"}} {
@@ -276,7 +276,7 @@ func TestModelsCatalogAndModalsHeadless(t *testing.T) {
 		resSt := s.ensureDownloadsUI().customModelResolve
 		drainNodeUpdates(t, updates, "resolve", func() bool { tt.Frame(); return !resSt.resolving && resSt.resolved != nil })
 		settleFrames(tt)
-		s.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
+		s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 		settleFrames(tt)
 		requireTexts(t, tt, trf("downloads.models.resolved_revision", "revision", resSt.resolved.Revision))
 		overlayClickSettle(t, tt, tr("downloads.models.copy_pinned_url"))
@@ -708,10 +708,10 @@ func TestModelDownloadConfirmLocalAndRemote(t *testing.T) {
 
 		started, rs.modelsTab, rs.nodes.remoteCustomURL = nil, modelsTabDownloadable, "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf"
 		settleFrames(rtt)
-		rs.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
+		rs.pageScroll().ScrollTo(0, 0, ui.Animation{})
 		settleFrames(rtt)
 		overlayClickSettle(t, rtt, trf("nodes.lib.custom_url_fold", "node", "Linux GPU"))
-		rs.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
+		rs.pageScroll().ScrollTo(0, 0, ui.Animation{})
 		settleFrames(rtt)
 		overlayClickSettle(t, rtt, trf("nodes.lib.custom_url_submit", "node", "Linux GPU"))
 		confirmRemote("downloads.confirm.action.install_and_download")
@@ -730,7 +730,7 @@ func TestModelDownloadConfirmLocalAndRemote(t *testing.T) {
 
 		started, rs.nodes.engineUpdateTargets, rs.nodes.remoteCustomURL = nil, nil, "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M.gguf"
 		settleFrames(rtt)
-		rs.pageScroll().ScrollTo(0, 1e6, ui.Animation{})
+		rs.pageScroll().ScrollTo(0, 0, ui.Animation{})
 		settleFrames(rtt)
 		overlayClickSettle(t, rtt, trf("nodes.lib.custom_url_submit", "node", "Mac Studio"))
 		confirmRemote("downloads.confirm.action.install_and_download")

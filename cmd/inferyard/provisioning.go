@@ -105,7 +105,7 @@ func init() {
 
 func runModelAcquire(args []string) int {
 	const cmd = "model acquire"
-	a, code := parseOpts(cmd, args, "source! out!@ mirror{huggingface|modelscope} token-env* kind{auto|gguf|ninfer|directory}=auto proxy-origin* resume:b+ progress-stream:b+ timeout-seconds:f=1800 with-engine:b engine-out~ yes/y:b allow-unsafe-model:b+")
+	a, code := parseOpts(cmd, args, "source! out!@ mirror{huggingface|modelscope} token-env* kind{auto|gguf|ninfer|directory}=auto proxy-origin* resume:b+ progress-stream:b+ timeout-seconds:f=1800 with-engine:b engine-out~ yes/y:b allow-unsafe-model:b+ require-pinned:b+")
 	if code >= 0 {
 		return code
 	}
@@ -115,7 +115,7 @@ func runModelAcquire(args []string) int {
 	}
 	opts := provisioning.ModelAcquireOptions{
 		Source: a.s("source"), OutDir: a.s("out"), Kind: a.s("kind"), Mirror: a.s("mirror"), TokenEnv: a.s("token-env"), ProxyOrigin: a.s("proxy-origin"),
-		Resume: a.b("resume"), RequirePinned: true, AllowUnsafeModel: a.b("allow-unsafe-model"), Timeout: parseTransferTimeout(a.f("timeout-seconds")), ProgressStream: pick[io.Writer](a.b("progress-stream"), os.Stderr, nil),
+		Resume: a.b("resume"), RequirePinned: a.b("require-pinned"), AllowUnsafeModel: a.b("allow-unsafe-model"), Timeout: parseTransferTimeout(a.f("timeout-seconds")), ProgressStream: pick[io.Writer](a.b("progress-stream"), os.Stderr, nil),
 	}
 	return runProvisioned(cmd, cmdErrCfg{label: "model acquisition failed", successStatus: "prepared", includeCause: true}, func(ctx context.Context) (map[string]any, error) {
 		if !a.b("with-engine") {

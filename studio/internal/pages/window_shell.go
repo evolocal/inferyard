@@ -785,7 +785,7 @@ func (s *viewState) activePageHeader() pageHeaderSpec {
 		"chat": func() pageHeaderSpec {
 			return pick(s.chatNavVisible(), s.chatPageHeader, s.servicesPageHeader)()
 		},
-		"services": s.servicesPageHeader, "models": func() pageHeaderSpec { return s.assetPageHeader("nav.models") },
+		"services": s.servicesPageHeader, "models": s.modelsPageHeader,
 		"engines": func() pageHeaderSpec { return s.assetPageHeader("nav.engines") }, "benchmarks": s.benchmarksPageHeader,
 		"optimize": s.optimizePageHeader, "reports": s.reportsPageHeader, "leaderboard": s.leaderboardPageHeader, "space": s.spacePageHeader,
 		"settings": func() pageHeaderSpec { return pageHeaderSpec{title: tr("nav.settings")} },
@@ -873,7 +873,7 @@ func (s *viewState) benchmarksPageHeader() pageHeaderSpec {
 }
 func (s *viewState) headerNewBenchmarkCTA(label string, onLocal, onRemote func()) {
 	tip, onClick := s.benchmarkCreateAction(design.ContextLocale(), onLocal, onRemote)
-	btn := design.WithDisabledTooltip(tip, func() ui.Element { return headerPrimaryCTAButton(remixicon.Plus, label, "").Disabled(tip != "") })
+	btn := design.WithDisabledTooltip(tip, func() ui.Element { return s.headerBenchNewButton(label).Disabled(tip != "") })
 	emitIf(tip == "" && onClick != nil, func() { btn.OnClick(s.withNotify(onClick)) })
 }
 func (s *viewState) headerShareCardButton(enabled bool, build func() shareCardSpec) {
@@ -891,6 +891,7 @@ func (s *viewState) benchmarksListPageHeader() pageHeaderSpec {
 				}, collapseTransition())
 			})
 			headerPlainIconButton(remixicon.SlidersHorizontal, tr("nav.optimize")).Key("benchmarks-header-optimize").OnClick(s.withNotify(func() { s.openOptimizePage("", "", false) }))
+			s.headerBenchURLEvalButton()
 			headerActionDivider()
 			s.headerNewBenchmarkCTA(tr("benchmarks.action.new"), s.newBenchmark, s.openRemoteNewBenchmark)
 		},

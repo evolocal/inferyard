@@ -56,6 +56,7 @@ type (
 		compareLeftRef, compareRightRef, logTitle, logText                                                                                                                  string
 		copiedUntil                                                                                                                                                         time.Time
 		remoteEngineSelection                                                                                                                                               downloadsUIState
+		remoteURLEval                                                                                                                                                       urlEvalState
 		checking, engineUpdatesChecking, remoteReportExclLoading                                                                                                            map[string]bool
 		remoteReportExclusivities                                                                                                                                           dlSM
 		downloadRequests                                                                                                                                                    map[string]map[string]ndReq
@@ -533,7 +534,7 @@ func remoteModelURLTitle(raw string) string {
 }
 func remoteModelSourceFromURL(raw, fb string) string {
 	u, err := url.Parse(raw)
-	h := pick(err == nil && u != nil, func() string { return dlLow(u.Hostname()) }, func() string { return "" })()
+	h := urlEvalCanonicalHost(pick(err == nil && u != nil, u, &url.URL{}).Hostname())
 	return pick(h == "huggingface.co", core.DownloadSourceHuggingFace, pick(h == "modelscope.cn", core.DownloadSourceModelScope, fb))
 }
 func remoteCatalogModelRequest(e core.CatalogEntry, src string) core.NodeDownloadStartRequest {
@@ -546,26 +547,19 @@ func remoteCatalogModelRequest(e core.CatalogEntry, src string) core.NodeDownloa
 	return ndReq{Kind: "model", Title: modelCatalogTitle(e), Format: modelCatalogFormat(e), Source: remoteModelSourceFromURL(su, src), SourceURL: su, TotalBytes: e.Bytes, ExpectedSHA256: sha}
 }
 func remoteCustomModelRequest(raw, src string) (core.NodeDownloadStartRequest, bool) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
+	t := trim(raw)
+	u, err := url.Parse(t)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || !core.IsSupportedModelURL(t) {
 		return ndReq{}, false
 	}
-	kind, title := "gguf", path.Base(u.Path)
-	if lo := dlLow(title); strings.HasSuffix(lo, ".ninfer") {
-		kind = "ninfer"
-	} else if !strings.HasSuffix(lo, ".gguf") {
-		ps, host := strings.Split(strings.Trim(u.Path, "/"), "/"), dlLow(u.Hostname())
-		callIf(host == "modelscope.cn" && len(ps) > 0 && ps[0] == "models", func() { ps = ps[1:] })
-		callIf((host == "modelscope.cn" || host == "huggingface.co") && len(ps) == 2, func() {
-			u.Path, u.RawPath = "/"+strings.Join(ps, "/")+"/tree/"+pick(host == "modelscope.cn", "master", "main"), ""
-			raw = u.String()
-		})
-		if (host != "modelscope.cn" && host != "huggingface.co") || !core.IsSupportedModelURL(raw) || len(ps) < 2 {
-			return ndReq{}, false
-		}
-		kind, title = "directory", ps[1]
+	base, lo := path.Base(u.Path), dlLow(path.Base(u.Path))
+	kind := pick(strings.HasSuffix(lo, ".ninfer"), "ninfer", pick(strings.HasSuffix(lo, ".gguf"), "gguf", "directory"))
+	ps, title := strings.FieldsFunc(strings.Trim(u.Path, "/"), func(r rune) bool { return r == '/' }), base
+	callIf(dlLow(u.Hostname()) == "modelscope.cn" && len(ps) > 0 && ps[0] == "models", func() { ps = ps[1:] })
+	if kind == "directory" && len(ps) >= 2 {
+		title = ps[1]
 	}
-	return ndReq{Kind: "model", Title: title, Format: kind, Source: remoteModelSourceFromURL(raw, src), SourceURL: raw}, true
+	return ndReq{Kind: "model", Title: title, Format: kind, Source: remoteModelSourceFromURL(t, src), SourceURL: t}, true
 }
 func sanitizeRemoteOutName(raw string) string {
 	return strings.Trim(strings.Map(func(r rune) rune {
@@ -800,22 +794,24 @@ func (v *viewState) renderRemoteStorageSummary(node core.NodeSnapshot, assets in
 	ndSunken("remote-storage-summary-"+node.Record.NodeID, at, t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Radius.Control, dlDo(func() { captionNum(stLine).Style(dlMin0) }, func() { collapseReveal(exK, hasEx, at, exRows) }), sizeHeightTransition())
 }
 func (v *viewState) renderRemoteModelsCatalog(node core.NodeSnapshot, assets inferyard.AssetScan) {
-	t, name, nd := design.TokensOf(), v.nodeName(node), &v.nodes
+	v.renderRemoteURLEvalFold(node)
 	v.renderRemoteUnifiedModelCatalog(node, assets)
-	design.FoldKeyed("remote-custom-model-url-"+node.Record.NodeID, trf("nodes.lib.custom_url_fold", "node", name), func() {
-		bindSignal(&nd.remoteCustomURL, true)
-		trm := trim(nd.remoteCustomURL)
-		req, valid := remoteCustomModelRequest(trm, nd.remoteModelSource)
-		can, bL, uL, uErr, clr := node.Online && !v.busy && valid && !remoteDownloadInFlight(node, req.Title, req.SourceURL), trf("nodes.lib.custom_url_submit", "node", name), tr("nodes.lib.custom_url_label"), pick(trm != "" && !valid, tr("nodes.lib.model_url_invalid"), ""), func() { setIf(&nd.remoteCustomURL, nd.remoteCustomURL == trm, "") }
-		in := remoteCustomModelDownloadIntent(node, req, clr)
-		submit := v.act(func() { callIf(can, func() { v.requestModelDownload(in) }) })
-		vStack(t.Space.Rel.Tight, dlDo(func() { monoFieldWithSubmit(uL, "", "", uErr, &nd.remoteCustomURL, submit) }, func() { dialogActionsRow(func() { ndBtn(primaryButton, bL, !can, submit) }) }))
-	})
 }
 func (v *viewState) renderRemoteEnginesCatalog(node core.NodeSnapshot, assets inferyard.AssetScan) {
 	t, plat, fams, rec, st, cuda, rend := design.TokensOf(), nodeTargetPlatform(node), v.remoteEngineFamilies(node), v.recommendedEngineFamilies(), v.remoteEngineUI(), nodePrefersCUDA(node), v.renderManagedCatalogEngineRow
-	rows := func() { i := 0; dlEach(fams, func(f dlFam) { callIf(i > 0, func() { cardDivider() }); i++; rend(true, node, assets, st, f, plat, cuda, rec[f.ID]) }) }
-	ttl, bk, body := trf("nodes.lib.catalog_engines_title", "platform", core.PlatformLabel(plat)), "remote-catalog-engines-body-"+node.Record.NodeID, dlDo(func() { dlSecIf(len(fams) == 0, tr("nodes.remote.library_empty")) }, func() { callIf(len(fams) > 0, func() { design.ApplyMaterial(ui.Column().Style(dlFM, s.Padding(t.Space.Inset.ControlY, 0), s.Gap(0), s.Overflow(s.Clip)), design.MaterialCard).Children(rows) }) })
+	rows := func() {
+		i := 0
+		dlEach(fams, func(f dlFam) {
+			callIf(i > 0, func() { cardDivider() })
+			i++
+			rend(true, node, assets, st, f, plat, cuda, rec[f.ID])
+		})
+	}
+	ttl, bk, body := trf("nodes.lib.catalog_engines_title", "platform", core.PlatformLabel(plat)), "remote-catalog-engines-body-"+node.Record.NodeID, dlDo(func() { dlSecIf(len(fams) == 0, tr("nodes.remote.library_empty")) }, func() {
+		callIf(len(fams) > 0, func() {
+			design.ApplyMaterial(ui.Column().Style(dlFM, s.Padding(t.Space.Inset.ControlY, 0), s.Gap(0), s.Overflow(s.Clip)), design.MaterialCard).Children(rows)
+		})
+	})
 	vStack(t.Space.Rel.Tight, dlDo(func() { heading(ttl, 2) }, func() { ndCol(bk, 0, body, sizeHeightTransition()) })).Key("remote-catalog-engines")
 }
 func (v *viewState) openNodeConfig(id string) {
@@ -1375,7 +1371,7 @@ func (v *viewState) nodeSwitcher() {
 							pick(sel, []s.Attr{s.Background(t.Color.AccentSelection), border1(selBdr)}, []s.Attr{s.Background(s.Transparent), border1(s.Transparent), s.Hover(s.Background(t.Color.SurfaceHover)), s.Pressed(s.Background(t.Color.SurfacePressed))})...)
 						rSt = append(rSt, design.ButtonTransition(false), siblingPositionTransition())
 						ui.Row().Key("switcher-row-" + nid).Style(rSt...).Children(func() {
-							selBtn := ui.Row().Key("switcher-sel-"+nid).Style(dlGrow, dlMin0, s.Align(s.Center), s.Gap(ti), s.Padding(ny, t.Space.Inset.ControlY, ny, ny), s.Radius(r)).FocusRingOffset(-2).Role(ui.RoleButton).Focusable().AccessSelected(sel).Label(tr("nodes.action.switch")+" · "+nm).OnClick(closeSw(func() { v.selectViewNode(nid) }))
+							selBtn := ui.Row().Key("switcher-sel-"+nid).Style(dlGrow, dlMin0, s.Align(s.Center), s.Gap(ti), s.Padding(ny, t.Space.Inset.ControlY, ny, ny), s.Radius(r)).FocusRingOffset(-2).Role(ui.RoleButton).Focusable().AccessSelected(sel).Label(tr("nodes.action.switch") + " · " + nm).OnClick(closeSw(func() { v.selectViewNode(nid) }))
 							rNE, rHE, gH, outV := dlEl{}, dlEl{}, distinctNodeGPUHint(node, hwT), v.nodeCLIOutdated(node) && ver != ""
 							avB := dlDo(func() { renderBrandOSIcon(nodeOSHint(node), 16, pick(sel, fg1, fg2)) }, func() { ndCB(9, 9, func() { statusDot(6, dk) }, av2St) })
 							rN := func() {
@@ -1400,7 +1396,9 @@ func (v *viewState) nodeSwitcher() {
 								cDis, cP, onCk, onCf, onRm := chk || v.busy, pick(chk, dots.PatternRadar, dots.PatternName("")), v.act(func() { v.checkNode(nid) }), closeSw(func() { v.openNodeConfig(nid) }), closeSw(func() { v.requestRemoveNode(nid) })
 								a1 := func() { ndGhost(cP, saC, remixicon.RefreshCw, fg3, fg1, ckL, nm, cDis, onCk) }
 								a2 := func() { ndGhost("", zC, remixicon.Eye, fg3, fg1, cfL, nm, false, onCf) }
-								a3 := func() { callIf(hasRem && !isL, func() { ndGhost("", zC, remixicon.Trash, fg3, sdC, rmL, nm, false, onRm) }) }
+								a3 := func() {
+									callIf(hasRem && !isL, func() { ndGhost("", zC, remixicon.Trash, fg3, sdC, rmL, nm, false, onRm) })
+								}
 								a4 := func() { callIf(hasRem && isL, func() { ui.Box().Style(sq28, dlNoSh) }) }
 								hShrink(at, dlDo(a1, a2, a3, a4)).Key("node-actions-trailing-" + nid).Style(siblingPositionTransition())
 							})
@@ -1409,7 +1407,9 @@ func (v *viewState) nodeSwitcher() {
 					verticalFadeScrollBleed("node-switcher-list", 310, tr("nodes.switcher.list_aria"), t.Card.Padding, func() { vStack(at, func() { dlEach(filt, renderRow) }) })
 					dlDo(func() { callIf(len(filt) == 0, func() { studioSelectNoMatch(sSt.query, len(nodes)) }) }, func() { cardDivider() })()
 					addL, addR := tr("nodes.switcher.add"), ui.Row().Key("popover-add-node").Style(dlFill, s.Align(s.Center), s.Gap(ti), s.Padding(ny, ny), s.Radius(r), border1(s.Transparent)).Role(ui.RoleButton).Focusable()
-					applyHoverPressBg(addR.Label(addL), s.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).OnClick(onAdd).Children(dlDo(func() { centeredSlot(24, 24, func() { remixicon.Icon(remixicon.Plus, 15, acc, addR) }) }, func() { tooltipOnParentIfTruncated(addR, ndTxt(addL, bodySz, fg1, s.FontWeight(500), dlGrow), addL, bodySz, 500) }))
+					applyHoverPressBg(addR.Label(addL), s.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).OnClick(onAdd).Children(dlDo(func() { centeredSlot(24, 24, func() { remixicon.Icon(remixicon.Plus, 15, acc, addR) }) }, func() {
+						tooltipOnParentIfTruncated(addR, ndTxt(addL, bodySz, fg1, s.FontWeight(500), dlGrow), addL, bodySz, 500)
+					}))
 				}, sizeHeightTransition())
 			})
 		}, ui.Placement{Side: ui.SideBottom, Align: s.Start, EdgeMargin: t.Space.Rel.Group})

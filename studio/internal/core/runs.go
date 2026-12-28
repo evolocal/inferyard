@@ -124,16 +124,16 @@ type RunTask struct {
 	Error            *ApiError       `json:"error"`
 }
 type CaseProgress struct {
-	CaseId          string      `json:"case_id"`
-	PlanIndex       *int64      `json:"plan_index"`
-	State           string      `json:"state"`
-	Category        *string     `json:"category"`
-	QualityState    *string     `json:"quality_state"`
-	StartedAt       *string     `json:"started_at"`
-	FinishedAt      *string     `json:"finished_at"`
-	DurationMs      *float64    `json:"duration_ms"`
-	ElapsedMs       *int64      `json:"elapsed_ms,omitempty"`
-	ErrorCategory   *string     `json:"error_category"`
+	CaseId            string      `json:"case_id"`
+	PlanIndex         *int64      `json:"plan_index"`
+	State             string      `json:"state"`
+	Category          *string     `json:"category"`
+	QualityState      *string     `json:"quality_state"`
+	StartedAt         *string     `json:"started_at"`
+	FinishedAt        *string     `json:"finished_at"`
+	DurationMs        *float64    `json:"duration_ms"`
+	ElapsedMs         *int64      `json:"elapsed_ms,omitempty"`
+	ErrorCategory     *string     `json:"error_category"`
 	Prompt            *string     `json:"prompt,omitempty"`
 	ReasoningResponse *string     `json:"reasoning_response,omitempty"`
 	ReasoningChars    int         `json:"reasoning_chars,omitempty"`
@@ -197,6 +197,7 @@ type LocalCandidateRequest struct {
 	ServicePID                                     int64
 	ExtraArgs                                      []string
 	AutoTune                                       *tuning.AutoTuneOverlay
+	AllowUnsafeModel                               bool
 }
 type CandidateRun struct {
 	CandidatePath, Bundle, Family string
@@ -208,6 +209,7 @@ type CandidateRunsRequest struct {
 	ExistingService            *EngineState
 	SweepID                    string               `json:"-"`
 	AutoReport                 bool                 `json:"-"`
+	ExternalAutoReport         bool                 `json:"-"`
 	InitialExclusivity         string               `json:"initial_exclusivity,omitempty"`
 	InitialExclusivityEvidence *ExclusivityEvidence `json:"-"`
 }
@@ -1699,7 +1701,7 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 		Model: model, Results: *results, Port: &port, ReasoningMode: normalizedMode,
 		Installation: selected.installation, Bundles: make([]string, 0, len(req.Bundles)),
 		Outs: make([]string, 0, len(req.Bundles)), ExtraArgs: slices.Clone(req.ExtraArgs),
-		AutoTune: cloneStrataTuneOverlay(req.AutoTune),
+		AutoTune: cloneStrataTuneOverlay(req.AutoTune), AllowUnsafeModel: req.AllowUnsafeModel,
 	}
 	if selected.installation == "" {
 		if runtime.GOOS == "windows" {
@@ -1783,7 +1785,7 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
-	if len(req.Candidates) < 1 || (len(req.Candidates) == 1 && !req.AllowSingleBundle) {
+	if len(req.Candidates) < 1 || (len(req.Candidates) == 1 && !req.AllowSingleBundle) || (req.AutoReport && req.ExternalAutoReport) {
 		return nil, Err("invalid_request")
 	}
 	results := s.resultsRoot(s.userSettings())
@@ -1839,12 +1841,19 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 				TaskId: uuid(), Kind: "run", State: "starting", Queued: true, Bundle: &bundle, CreatedAt: now(),
 				CandidatePath: &p, ModelName: modelName, EngineName: cmp.Or(engineName, desc.Adapter), EngineFamily: desc.Family,
 				Backend:       cmp.Or(BackendFromConfigTOML(p), DetectEngineBackend(EngineBackendQuery{Family: desc.Family, EnginePath: launchPath, Name: desc.Adapter, CheckLocalFS: true})),
-				ReasoningMode: desc.Generation.ReasoningMode, SweepID: req.SweepID, AutoReport: req.AutoReport,
+				ReasoningMode: desc.Generation.ReasoningMode, SweepID: req.SweepID, AutoReport: req.AutoReport || req.ExternalAutoReport,
 			},
 			root: root, Resources: []ResourceSample{}, local: local, initialExclusivity: excl, initialEvidence: clone(initEv),
 		})
 	}
-	return s.submitRuns(req.SweepID, true, nil, entries)
+	tasks, apiErr := s.submitRuns(req.SweepID, true, nil, entries)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if req.AutoReport {
+		s.goPostSetup(func(ctx context.Context) { s.autoReportCandidateRuns(ctx, tasks) })
+	}
+	return tasks, nil
 }
 func (s *Service) reusableGroupEngine(t *runEntry, desc inferyard.CandidateDescription) (EngineState, bool) {
 	var state EngineState

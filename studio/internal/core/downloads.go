@@ -30,8 +30,6 @@ var (
 	ManagedEngineInstallStages = []string{"preparing_uv", "creating_venv", "installing_packages", "registering_engine"}
 	VenvEngineUpdateStages     = []string{"preparing_uv", "installing_packages", "verifying_installation"}
 	outputName                 = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	revision                   = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
-	repoOwner                  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	shortCommitSuffix          = regexp.MustCompile(`-[0-9a-f]{7,40}$`)
 	nonSlugRun                 = regexp.MustCompile(`-[^A-Za-z0-9._-]+|[^A-Za-z0-9._-]+`)
 )
@@ -43,6 +41,7 @@ type (
 		tokenEnv, retryOf, dataDir     string
 		expectedSHA256                 string
 		resume, commitSealed           bool
+		allowUnsafeModel               bool
 		polystrata                     *PolystrataSetupRequest
 		polystrataModel, followUpModel *PolystrataModelRequest
 		strata                         *StrataSetupRequest
@@ -134,64 +133,13 @@ func ValidDownloadName(name string) bool {
 func isPrintableASCII(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool { return r < 33 || r >= 127 })
 }
-func hasModelFileExt(s string) bool {
-	return strings.HasSuffix(s, ".gguf") || strings.HasSuffix(s, ".ninfer")
-}
 func retryTaskID(r *downloadRetrySpec) string { return cmp.Or(r, &downloadRetrySpec{}).retryOf }
 
-func parseModelURL(raw string, pinned bool) (mode, ref string, ok bool) {
-	u, err := url.Parse(raw)
-	if raw == "" || strings.Contains(raw, "#") || !isPrintableASCII(raw) || err != nil || u.Scheme != "https" || u.User != nil || strings.Contains(u.Host, "@") || u.Fragment != "" {
-		return "", "", false
-	}
-	host := pickStr(pinned, u.Host, strings.ToLower(u.Host))
-	if (pinned && ((host != "huggingface.co" && host != "modelscope.cn") || u.RawQuery != "")) || (!pinned && (!slices.Contains([]string{"huggingface.co", "hf-mirror.com", "modelscope.cn"}, host) || (strings.Contains(raw, "?") && u.RawQuery != "download=true" && u.RawQuery != "download=1"))) {
-		return "", "", false
-	}
-	p := strings.Split(strings.TrimPrefix(u.EscapedPath(), "/"), "/")
-	for i, part := range p {
-		if d, err := url.PathUnescape(part); err != nil || part == "" || part == "." || part == ".." || d == "" || d == "." || d == ".." || strings.TrimSpace(d) != d || strings.ContainsFunc(d, func(r rune) bool { return r < 32 || r >= 127 || strings.ContainsRune("/\\:", r) }) {
-			return "", "", false
-		} else {
-			p[i] = d
-		}
-	}
-	var owner, repo string
-	var files []string
-	switch {
-	case len(p) < 4:
-		return "", "", false
-	case !pinned && host == "modelscope.cn" && p[0] == "models" && len(p) >= 5 && slices.Contains([]string{"blob", "resolve", "tree"}, p[3]):
-		owner, repo, mode, ref, files = p[1], p[2], p[3], p[4], p[5:]
-	case !pinned && host == "modelscope.cn" && p[0] == "models" && len(p) >= 7 && p[3] == "file" && p[4] == "view":
-		owner, repo, mode, ref, files = p[1], p[2], "blob", p[5], p[6:]
-	case p[2] == "tree", len(p) >= 5 && (p[2] == "blob" || (!pinned && p[2] == "resolve")):
-		owner, repo, mode, ref, files = p[0], p[1], p[2], p[3], p[4:]
-	default:
-		return "", "", false
-	}
-	if !repoOwner.MatchString(owner) || !repoOwner.MatchString(repo) || !pick(pinned, revision.MatchString(ref), ref != "" && !strings.Contains(ref, "..") && isPrintableASCII(ref)) {
-		return "", "", false
-	}
-	if mode == "tree" {
-		ok = len(files) == 0 || !hasModelFileExt(pickStr(pinned, files[len(files)-1], strings.ToLower(files[len(files)-1])))
-	} else if len(files) > 0 {
-		last := files[len(files)-1]
-		ok = pick(pinned, hasModelFileExt(last), (strings.HasSuffix(last, ".ninfer") && len(last) > 7) || (strings.HasSuffix(last, ".gguf") && len(last) > 5))
-	}
-	return mode, pickStr(ok, ref, ""), ok
-}
-func validSource(s string) bool { m, _, ok := parseModelURL(s, true); return ok && m == "blob" }
-func validDirectorySource(s string) bool {
-	m, _, ok := parseModelURL(s, true)
-	return ok && m == "tree"
-}
-func PinnedSourceRevision(s string) string { _, r, _ := parseModelURL(s, true); return r }
-func IsResolvableModelURL(s string) bool   { _, _, ok := parseModelURL(s, false); return ok }
-func IsSupportedModelURL(s string) bool {
-	_, _, ok := parseModelURL(s, true)
-	return ok || IsResolvableModelURL(s)
-}
+func validSource(s string) bool            { return provisioning.IsPinnedModelURL(s) }
+func validDirectorySource(s string) bool   { return provisioning.IsPinnedDirectoryURL(s) }
+func PinnedSourceRevision(s string) string { return provisioning.PinnedModelRevision(s) }
+func IsResolvableModelURL(s string) bool   { return provisioning.IsResolvableModelURL(s) }
+func IsSupportedModelURL(s string) bool    { return provisioning.IsSupportedModelURL(s) }
 
 func urlSourceBaseName(kind, sourceURL string) string {
 	u, err := url.Parse(strings.TrimSpace(sourceURL))
@@ -275,7 +223,7 @@ func (s *Service) CreateOrResolveModelDownload(ctx context.Context, req CreateDo
 	}
 	orig := req.SourceUrl
 	req.SourceUrl = resolved.PinnedURL
-	return s.createModelDownload(req, orig, tokenEnv)
+	return s.createModelDownload(req, orig, tokenEnv, false)
 }
 func catalogTotalBytes(sourceURL string) *int64 {
 	entry, ok := CatalogEntryByURL(sourceURL)
@@ -450,7 +398,7 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		s.mu.Unlock()
 		return DownloadTask{}, apiErr
 	}
-	task, strata, ps, psModel, followUp, tokenEnv, expectedSHA, replaced := clone(orig.Task), clone(orig.strata), clone(orig.polystrata), clone(orig.polystrataModel), clone(orig.followUpModel), orig.tokenEnv, orig.expectedSHA256, orig.replacedEngine
+	task, strata, ps, psModel, followUp, tokenEnv, expectedSHA, replaced, allowUnsafe := clone(orig.Task), clone(orig.strata), clone(orig.polystrata), clone(orig.polystrataModel), clone(orig.followUpModel), orig.tokenEnv, orig.expectedSHA256, orig.replacedEngine, orig.allowUnsafeModel
 	retry := &downloadRetrySpec{retryOf: taskID, prevOutName: task.OutName, prevOutDir: task.OutDir, displayName: task.DisplayName, totalBytes: task.TotalBytes, dataDir: orig.dataDir, modelSource: strings.TrimSpace(task.ModelSource)}
 	s.mu.Unlock()
 	switch task.Kind {
@@ -471,9 +419,9 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 		if managedReq, ok := managedEngineRequestFromTask(task); ok {
 			return s.createManagedEngineInstallWithRetry(s.ctx, managedReq, retry)
 		}
-		return s.startTransferDownload("engine", task.SourceUrl, "", "", "", task.DisplayName, "", 0, expectedSHA, replaced, retry, s.downloadEngine)
+		return s.startTransferDownload("engine", task.SourceUrl, "", "", "", task.DisplayName, "", false, 0, expectedSHA, replaced, retry, s.downloadEngine)
 	default:
-		return s.startTransferDownload("model", task.SourceUrl, task.RequestedSourceUrl, "", "", "", tokenEnv, 0, "", nil, retry, s.download)
+		return s.startTransferDownload("model", task.SourceUrl, task.RequestedSourceUrl, "", "", "", tokenEnv, allowUnsafe, 0, "", nil, retry, s.download)
 	}
 }
 func (s *Service) Downloads() []DownloadTask {
@@ -509,18 +457,18 @@ func (s *Service) sealDownloadCommit(ctx context.Context, d *downloadEntry) bool
 }
 
 func (s *Service) CreateModelDownload(r CreateDownloadRequest, tok string) (DownloadTask, *ApiError) {
-	return s.createModelDownload(r, "", tok)
+	return s.createModelDownload(r, "", tok, false)
 }
-func (s *Service) createModelDownload(r CreateDownloadRequest, reqSrc, tok string) (DownloadTask, *ApiError) {
-	return s.startTransferDownload("model", r.SourceUrl, reqSrc, r.OutName, "", "", tok, 0, "", nil, nil, s.download)
+func (s *Service) createModelDownload(r CreateDownloadRequest, reqSrc, tok string, allowUnsafe bool) (DownloadTask, *ApiError) {
+	return s.startTransferDownload("model", r.SourceUrl, reqSrc, r.OutName, "", "", tok, allowUnsafe, 0, "", nil, nil, s.download)
 }
 func (s *Service) CreateEngineDownload(src, out string) (DownloadTask, *ApiError) {
 	return s.createEngineDownloadTask(src, out, "", "", 0, "", nil)
 }
 func (s *Service) createEngineDownloadTask(src, out, base, name string, bytes int64, expectedSHA256 string, rep *replacedEngineTarget) (DownloadTask, *ApiError) {
-	return s.startTransferDownload("engine", src, "", out, base, name, "", bytes, expectedSHA256, rep, nil, s.downloadEngine)
+	return s.startTransferDownload("engine", src, "", out, base, name, "", false, bytes, expectedSHA256, rep, nil, s.downloadEngine)
 }
-func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, preferredBase, displayName, tokenEnv string, knownBytes int64, expectedSHA256 string, replaced *replacedEngineTarget, retry *downloadRetrySpec, run func(context.Context, *downloadEntry)) (DownloadTask, *ApiError) {
+func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, preferredBase, displayName, tokenEnv string, allowUnsafe bool, knownBytes int64, expectedSHA256 string, replaced *replacedEngineTarget, retry *downloadRetrySpec, run func(context.Context, *downloadEntry)) (DownloadTask, *ApiError) {
 	if (reqOutName != "" && !ValidDownloadName(reqOutName)) || (kind == "engine" && !validEngineSource(sourceURL)) || (kind == "model" && ((!validSource(sourceURL) && !validDirectorySource(sourceURL)) || (tokenEnv != "" && !envName.MatchString(tokenEnv)))) {
 		return DownloadTask{}, Err("invalid_request")
 	}
@@ -549,7 +497,7 @@ func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, 
 	}
 	totalBytes = cmp.Or(totalBytes, pick(knownBytes > 0, ptr(knownBytes), (*int64)(nil)))
 	ctx, cancel := context.WithCancel(s.ctx)
-	d := &downloadEntry{Task: DownloadTask{Kind: kind, DisplayName: cmp.Or(strings.TrimSpace(displayName), ResolveDownloadDisplayName(kind, sourceURL)), TaskId: uuid(), State: "downloading", SourceUrl: sourceURL, RequestedSourceUrl: reqSource, OutName: outName, OutDir: dir, DownloadedBytes: partBytes, TotalBytes: totalBytes, StartedAt: now(), ProgressReason: pick(kind == "engine" && partBytes == 0, ptr("engine_transfer_progress_unavailable"), (*string)(nil))}, cancel: cancel, tokenEnv: tokenEnv, expectedSHA256: strings.TrimSpace(expectedSHA256), resume: resume, retryOf: retryOf, replacedEngine: replaced}
+	d := &downloadEntry{Task: DownloadTask{Kind: kind, DisplayName: cmp.Or(strings.TrimSpace(displayName), ResolveDownloadDisplayName(kind, sourceURL)), TaskId: uuid(), State: "downloading", SourceUrl: sourceURL, RequestedSourceUrl: reqSource, OutName: outName, OutDir: dir, DownloadedBytes: partBytes, TotalBytes: totalBytes, StartedAt: now(), ProgressReason: pick(kind == "engine" && partBytes == 0, ptr("engine_transfer_progress_unavailable"), (*string)(nil))}, cancel: cancel, tokenEnv: tokenEnv, expectedSHA256: strings.TrimSpace(expectedSHA256), resume: resume, retryOf: retryOf, replacedEngine: replaced, allowUnsafeModel: allowUnsafe}
 	snap := s.registerDownloadLocked(d)
 	go run(ctx, d)
 	return snap, nil
@@ -586,7 +534,7 @@ func (s *Service) download(ctx context.Context, d *downloadEntry) {
 	var streamSeen atomic.Bool
 	done, details, runErr := make(chan struct{}), map[string]any(nil), error(nil)
 	go func() {
-		opts := provisioning.ModelAcquireOptions{Source: d.Task.SourceUrl, OutDir: d.Task.OutDir, Kind: pickStr(validDirectorySource(d.Task.SourceUrl), "directory", "auto"), TokenEnv: d.tokenEnv, ProxyOrigin: s.downloadProxy(), Resume: d.resume, RequirePinned: true, OnProgress: s.newTransferProgressCallback(d, &streamSeen), HFEndpoint: s.hfEndpointOverride()}
+		opts := provisioning.ModelAcquireOptions{Source: d.Task.SourceUrl, OutDir: d.Task.OutDir, Kind: pickStr(validDirectorySource(d.Task.SourceUrl), "directory", "auto"), TokenEnv: d.tokenEnv, ProxyOrigin: s.downloadProxy(), Resume: d.resume, RequirePinned: true, AllowUnsafeModel: d.allowUnsafeModel, OnProgress: s.newTransferProgressCallback(d, &streamSeen), HFEndpoint: s.hfEndpointOverride()}
 		details, runErr = runTrackedExec(s, ctx, func(c context.Context) (map[string]any, error) { return acquireModel(c, opts) })
 		close(done)
 	}()

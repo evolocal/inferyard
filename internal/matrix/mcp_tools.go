@@ -83,9 +83,9 @@ type MCPTools struct {
 	PollInterval time.Duration
 	Executable   func() (string, error)
 	Spawn        func(argv []string, logFile *os.File, token string) (SpawnedProcess, error)
-
-	mu       sync.Mutex
-	children []SpawnedProcess
+	InspectModel ModelInspectFunc
+	mu           sync.Mutex
+	children     []SpawnedProcess
 }
 
 type mcpToolDef struct {
@@ -104,7 +104,7 @@ func NewMCPTools(version string) *MCPTools {
 func (t *MCPTools) defs() []mcpToolDef {
 	planPathProp := map[string]any{"type": "string", "description": "path to a matrix_plan JSON file"}
 	outProp := map[string]any{"type": "string", "description": "matrix output directory"}
-	return []mcpToolDef{
+	return append([]mcpToolDef{
 		{
 			Name: "schema", Description: "Return the JSON Schema of matrix_plan or matrix_summary.",
 			InputSchema: map[string]any{
@@ -138,7 +138,7 @@ func (t *MCPTools) defs() []mcpToolDef {
 			InputSchema: map[string]any{"type": "object", "required": []string{"out"}, "properties": map[string]any{"out": outProp}},
 			Handler:     t.handleStatus,
 		},
-	}
+	}, t.evalToolDefs()...)
 }
 
 func (t *MCPTools) ToolList() []map[string]any {

@@ -675,7 +675,7 @@ func newHTTPClientForHF(proxyOrigin, hfEndpoint string, isHF bool, timeout time.
 }
 func sourceURLIsHuggingFace(sourceURL, hfEndpoint string) bool {
 	u, err := url.Parse(strings.TrimSpace(sourceURL))
-	return err == nil && u.Host != "" && platformForHostWithEndpoint(u.Host, hfEndpoint) == "huggingface"
+	return err == nil && u.Host != "" && platformForHostWithEndpoint(canonicalModelHost(u.Host), hfEndpoint) == "huggingface"
 }
 func (e *downloadOriginError) Error() string { return e.err.Error() }
 func (e *downloadOriginError) Unwrap() error { return e.err }

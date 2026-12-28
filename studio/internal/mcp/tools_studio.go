@@ -285,12 +285,13 @@ func studioTools() []Tool {
 				return apiOk(svc.DeleteNodeAsset(ctx, id, a.TargetPath, a.Kind), M{"deleted": true, "node_id": id, "kind": a.Kind, "target_path": a.TargetPath})
 			}),
 
-		toolDef("model_resolve_url", "Resolve a Hugging Face or ModelScope model URL into pinned download metadata without downloading.", annRO("Resolve Model URL", true),
+		toolDef("model_resolve_url", "Run a zero-weight-download preflight for a Hugging Face or ModelScope model URL without downloading weights. Returns pinned_url, download_url, filename, bytes, revision, platform, repository, variants, recommended_variant, needs_variant_select, security, engine, suites, human_summary, and next_command.", annRO("Resolve Model URL", true),
 			func(ctx context.Context, svc *core.Service, a struct {
-				URL      string `json:"url" req:"1" desc:"Raw model URL or repository reference."`
-				TokenEnv string `json:"token_env" desc:"Optional environment variable name holding an auth token (never pass raw secrets)."`
+				URL      string   `json:"url" req:"1" desc:"Raw model URL or repository reference."`
+				TokenEnv string   `json:"token_env" desc:"Optional environment variable name holding an auth token (never pass raw secrets)."`
+				Suites   []string `json:"suites" desc:"Optional eval suites (default ['zh-core'])."`
 			}) (any, error) {
-				return apiResult(svc.ResolveModelURL(ctx, a.URL, a.TokenEnv))
+				return apiResult(svc.InspectModelURL(ctx, a.URL, a.TokenEnv, a.Suites))
 			}),
 		toolDef("downloads_list", "List active and recent download/install tasks on this machine or a remote node.", annRO("List Downloads", false),
 			func(_ context.Context, svc *core.Service, a nodeArg) (any, error) {

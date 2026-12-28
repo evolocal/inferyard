@@ -108,6 +108,24 @@ func benchmarkAndReportTools() []Tool {
 				})
 				return apiNodeEnv(id, "tasks", tasks, err)
 			}),
+		toolDef("eval_url_start", "Start the end-to-end URL workflow from a Hugging Face or ModelScope URL: zero-download preflight, download, optional service start, and optional benchmark (default suites ['zh-core']; mode 'download', 'run', or 'eval'). Progress is shown live in the Studio UI on this machine or a remote node_id. Never pass a raw token; pass only the token_env environment variable name. Security advisory blocks cannot be bypassed.", annW("Evaluate Model from URL", false, true),
+			func(ctx context.Context, svc *core.Service, a struct {
+				NodeID           string   `json:"node_id"`
+				SourceURL        string   `json:"source_url" req:"1" desc:"Hugging Face or ModelScope model URL."`
+				Variant          string   `json:"variant" desc:"Optional variant ID, quantization, or filename from model_resolve_url; omit or 'auto' for the recommended variant."`
+				Mode             string   `json:"mode" enum:"download,run,eval" desc:"Workflow mode: download only, download and start service, or download and run evaluation (default 'eval')."`
+				Suites           []string `json:"suites" desc:"Optional eval suites (default ['zh-core'])."`
+				ContextSize      int64    `json:"context_size" desc:"Optional context window override for service start or benchmark."`
+				Engine           string   `json:"engine" desc:"Optional engine name override; omit to auto-select."`
+				TokenEnv         string   `json:"token_env" desc:"Optional environment variable name holding an auth token (never pass raw secrets)."`
+				OutName          string   `json:"out_name" desc:"Optional model output name."`
+				AllowUnsafeModel bool     `json:"allow_unsafe_model" desc:"Allow overriding a heuristic security block when can_override is true; confirmed advisories can never be overridden."`
+			}) (any, error) {
+				return apiResult(svc.StartURLEval(ctx, core.URLEvalRequest{
+					NodeID: a.NodeID, SourceURL: a.SourceURL, Variant: a.Variant, Mode: a.Mode, Suites: a.Suites,
+					ContextSize: a.ContextSize, Engine: a.Engine, TokenEnv: a.TokenEnv, OutName: a.OutName, AllowUnsafeModel: a.AllowUnsafeModel,
+				}))
+			}),
 		toolDef("benchmark_control", "Cancel, resume, or rerun a benchmark task on this machine or a remote node.", annW("Control Benchmark", false, false),
 			func(ctx context.Context, svc *core.Service, a struct {
 				NodeID            string   `json:"node_id"`

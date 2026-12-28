@@ -50,6 +50,7 @@ func (s *viewState) benchmarksView() {
 	} else if s.benchmarksOwnsOpenedSweep() {
 		s.sweepResultView()
 	} else {
+		defer s.renderURLEvalDrawer()
 		if !s.remoteView() {
 			defer func() { s.historyRunDrawer(); s.reportSourcesDialog() }()
 		}

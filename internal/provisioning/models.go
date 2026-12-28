@@ -216,14 +216,14 @@ func isSafeURLPathSegment(part string) bool {
 	return part != "" && part != "." && part != ".." && part == strings.TrimSpace(part) &&
 		!strings.ContainsFunc(part, func(r rune) bool { return r < 32 || r >= 127 || r == '/' || r == '\\' || r == ':' })
 }
-func parseModelURLParts(rawURL, hfEndpoint string, allowDownloadQuery bool, minParts int) (platform, host string, rawParts, decoded []string, err error) {
+func parseModelURLParts(rawURL, hfEndpoint string, allowDownloadQuery bool, minParts int, relaxHost bool) (platform, host string, rawParts, decoded []string, err error) {
 	bad := prepErr("invalid_model_source")
 	u, pErr := url.Parse(rawURL)
 	if !isCleanASCIIURLText(rawURL) || strings.Contains(rawURL, "#") || (!allowDownloadQuery && strings.Contains(rawURL, "?")) ||
 		pErr != nil || u.Scheme != "https" || u.User != nil || strings.Contains(u.Host, "@") {
 		return "", "", nil, nil, bad
 	}
-	host = strings.ToLower(u.Host)
+	host = pick(relaxHost, canonicalModelHost(strings.ToLower(u.Host)), strings.ToLower(u.Host))
 	platform = platformForHostWithEndpoint(host, hfEndpoint)
 	if platform == "" || (allowDownloadQuery && strings.Contains(rawURL, "?") && u.RawQuery != "download=true" && u.RawQuery != "download=1") {
 		return "", "", nil, nil, bad
@@ -249,7 +249,7 @@ func parseModelURLParts(rawURL, hfEndpoint string, allowDownloadQuery bool, minP
 	return platform, host, rawParts, decoded, nil
 }
 func parsePinnedRepoParts(rawURL, hfEndpoint string, minParts int) (platform, repo, rev string, rawParts, dec []string, err error) {
-	platform, _, rawParts, dec, err = parseModelURLParts(rawURL, hfEndpoint, false, minParts)
+	platform, _, rawParts, dec, err = parseModelURLParts(rawURL, hfEndpoint, false, minParts, false)
 	if err != nil || !revisionRE.MatchString(rawParts[4]) || !ownerRepoRE.MatchString(dec[0]) || !ownerRepoRE.MatchString(dec[1]) {
 		return "", "", "", nil, nil, prepErr("invalid_model_source")
 	}
@@ -366,7 +366,7 @@ func parseResolvableSourceWithEndpoint(rawURL, kind, hfEndpoint string) (Resolva
 	if kind = cmp.Or(kind, "auto"); !validAcquireKinds[kind] {
 		return ResolvableModelSource{}, prepErr("invalid_model_source")
 	}
-	platform, host, _, dec, err := parseModelURLParts(rawURL, hfEndpoint, true, 3)
+	platform, host, _, dec, err := parseModelURLParts(strings.TrimRight(rawURL, "/"), hfEndpoint, true, 3, true)
 	if err != nil {
 		return ResolvableModelSource{}, err
 	}
@@ -468,34 +468,7 @@ func resolveRemoteRevision(ctx context.Context, client *HTTPClient, parsed Resol
 	if nested, ok := obj["Data"].(map[string]any); ok {
 		payload = nested
 	}
-	if files, ok := extractModelScopeFiles(obj); ok {
-		isDir, found := parsed.Kind == "directory", false
-		prefix := pick(isDir && parsed.Path != "", parsed.Path+"/", "")
-		for _, rawItem := range files {
-			item, ok := rawItem.(map[string]any)
-			itemPath := strVal(item, "Path")
-			if !ok || (!isDir && itemPath != parsed.Path) || (isDir && prefix != "" && !strings.HasPrefix(itemPath, prefix)) {
-				continue
-			}
-			found = true
-			if rev := strVal(item, "Revision"); revisionRE.MatchString(rev) {
-				return strings.ToLower(rev), nil
-			}
-			if !isDir {
-				break
-			}
-		}
-		if !found && (!isDir || prefix != "") {
-			return "", dlErr(modelResolveFailed, "resolve", "not_found")
-		}
-	}
-	cm, _ := payload["LatestCommitter"].(map[string]any)
-	for _, cand := range []any{payload["Revision"], payload["sha"], cm["Id"]} {
-		if s, ok := cand.(string); ok && revisionRE.MatchString(s) {
-			return strings.ToLower(s), nil
-		}
-	}
-	return "", dlErr(modelResolveFailed, "resolve", "upstream_http_error")
+	return resolveModelScopeRevision(obj, payload, parsed)
 }
 func probeDirectorySummary(ctx context.Context, client *HTTPClient, parsed ResolvableModelSource, revision string, hdrs http.Header, authOrigin *URLOrigin, hfEndpoint string) (*int64, any, error) {
 	val, hdr, err := fetchAPIJSON(ctx, client, buildTreeAPIURLWithEndpoint(parsed.Platform, parsed.Repository, revision, parsed.Path, hfEndpoint), hdrs, authOrigin, modelResolveFailed, "probe", true)

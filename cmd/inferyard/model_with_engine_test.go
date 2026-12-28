@@ -174,3 +174,34 @@ func TestModelAcquireWithEnginePreflightAndResume(t *testing.T) {
 	c, d, _, _ = captureModelCLI(t, "--source", "model-qwen4-35b-a3b-q4km", "--out", partDir, "--resume", "--with-engine", "-y")
 	want(t, c == exitOK && calls == 1, "partial resume: %d calls=%d %+v", c, calls, d)
 }
+
+func TestModelAcquireAutoResolveAndRequirePinned(t *testing.T) {
+	tmp := t.TempDir()
+	const unpinned = "https://huggingface.co/org/repo/blob/main/m.gguf"
+	resetModelAcquireHooks(t)
+	var gotOpts provisioning.ModelAcquireOptions
+	modelAcquireFn = func(_ context.Context, o provisioning.ModelAcquireOptions) (M, error) {
+		gotOpts = o
+		if err := provisioning.PreflightModelAcquire(o); err != nil {
+			return nil, err
+		}
+		return M{"out": o.OutDir, "model": o.OutDir}, nil
+	}
+	c, _, _, _ := captureModelCLI(t, "--source", unpinned, "--out", filepath.Join(tmp, "auto"))
+	want(t, c == exitOK && !gotOpts.RequirePinned && gotOpts.Source == unpinned, "default auto-resolve: code=%d opts=%+v", c, gotOpts)
+
+	modelAcquireFn = provisioning.AcquireModel
+	c, d, _, _ := captureModelCLI(t, "--source", unpinned, "--out", filepath.Join(tmp, "pinned"), "--require-pinned")
+	want(t, c == 2 && d["status"] == "blocked" && stringSliceFromAny(d["limitations"])[0] == "invalid_model_source", "require-pinned: code=%d doc=%+v", c, d)
+
+	stubMacAcquireEnv(t, []M{{"family": "llama-cpp", "executable": "/e/llama-server", "version": "b12973"}})
+	modelAcquireFn = func(_ context.Context, o provisioning.ModelAcquireOptions) (M, error) {
+		gotOpts = o
+		if err := provisioning.PreflightModelAcquire(o); err != nil {
+			return nil, err
+		}
+		return M{"out": o.OutDir, "model": o.OutDir}, nil
+	}
+	c, d, _, _ = captureModelCLI(t, "--source", unpinned, "--out", filepath.Join(tmp, "auto-eng"), "--with-engine")
+	want(t, c == exitOK && !gotOpts.RequirePinned && gotOpts.Source == unpinned && d["details"].(M)["engine"].(M)["status"] == "already_installed", "with-engine auto-resolve: code=%d opts=%+v doc=%+v", c, gotOpts, d)
+}

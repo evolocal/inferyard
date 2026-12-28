@@ -128,6 +128,7 @@ type ExecuteOptions struct {
 	PlanPath, OutDir, Version, HostLockPath, HostStatePath, PublishReportsRoot string
 	Stderr                                                                     io.Writer
 	PruneRaw                                                                   bool
+	AllowUnsafeModel                                                           bool
 	Deps                                                                       *MatrixDeps
 }
 

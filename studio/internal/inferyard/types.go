@@ -77,6 +77,10 @@ type (
 	EngineDetectResult         = engines.EngineDetectResult
 	InitInstallationResult     = engines.InitInstallationResult
 	ModelResolve               = provisioning.ModelResolve
+	ModelInspectResult         = provisioning.ModelInspectResult
+	ModelInspectVariant        = provisioning.ModelInspectVariant
+	ModelInspectEngine         = provisioning.ModelInspectEngine
+	ModelInspectSuites         = provisioning.ModelInspectSuites
 	ServePlan                  = preparation.ServePlan
 	WorkspaceProgress          = progress.WorkspaceProgress
 	ProgressPreflight          = progress.ProgressPreflight
