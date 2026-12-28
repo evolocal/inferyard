@@ -31,10 +31,15 @@ type RemoteAuditInput struct {
 
 func AuditRemoteModel(in RemoteAuditInput, policy Policy) Report {
 	pol := effectivePolicy(policy)
+	repoClean := strings.Trim(strings.TrimSpace(in.Repo), "/")
+	repoBase := ""
+	if repoClean != "" {
+		repoBase = path.Base(repoClean)
+	}
 	report := Report{
 		Verdict:    VerdictPass,
 		Target:     cmp.Or(strings.TrimSpace(in.Repo), strings.TrimSpace(in.SourceURL), strings.TrimSpace(in.ModelName)),
-		ModelName:  cmp.Or(strings.TrimSpace(in.ModelName), path.Base(strings.Trim(strings.TrimSpace(in.Repo), "/"))),
+		ModelName:  cmp.Or(strings.TrimSpace(in.ModelName), repoBase),
 		Format:     strings.TrimSpace(in.Kind),
 		FamilyHint: cmp.Or(strings.TrimSpace(in.FamilyHint), inferFamilyHint(in.ModelName, in.Repo)),
 	}
@@ -83,16 +88,32 @@ func AuditRemoteModel(in RemoteAuditInput, policy Policy) Report {
 			continue
 		}
 		sha, trusted, tf := AuditTemplateBytes(raw, normalizeRelPath(k), report.FamilyHint, pol)
-		report.TemplateSHA256 = sha
-		report.TemplateTrusted = trusted
-		report.Findings = append(report.Findings, tf...)
-		havePrimary = true
+		if !havePrimary {
+			report.TemplateSHA256 = sha
+			report.TemplateTrusted = trusted
+			report.Findings = append(report.Findings, tf...)
+			havePrimary = true
+			continue
+		}
+		for _, f := range tf {
+			if f.Severity == VerdictBlock {
+				report.Findings = append(report.Findings, f)
+			}
+		}
 	}
 
 	var (
 		pyFiles          []string
+		seenPy           = map[string]bool{}
 		maliciousPyFound bool
 	)
+	for _, f := range files {
+		rel := normalizeRelPath(f.RelPath)
+		if rel != "" && strings.HasSuffix(baseNameLower(rel), ".py") && !seenPy[rel] {
+			seenPy[rel] = true
+			pyFiles = append(pyFiles, rel)
+		}
+	}
 	for _, k := range keys {
 		base := baseNameLower(k)
 		if base == "chat_template.jinja" {
@@ -126,7 +147,10 @@ func AuditRemoteModel(in RemoteAuditInput, policy Policy) Report {
 				}
 			}
 		case strings.HasSuffix(base, ".py"):
-			pyFiles = append(pyFiles, rel)
+			if rel != "" && !seenPy[rel] {
+				seenPy[rel] = true
+				pyFiles = append(pyFiles, rel)
+			}
 			if len(raw) == 0 || len(raw) > maxPythonFileInspectBytes {
 				continue
 			}
