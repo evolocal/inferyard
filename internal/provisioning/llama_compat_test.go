@@ -27,3 +27,15 @@ func TestInkling2LlamaAutoInstallAndPrismPriority(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRuntimeProfileVersionTimeoutFloor(t *testing.T) {
+	for _, name := range []string{"prism-b10743-adfffbe-win-cpu-x64", "prism-b10743-adfffbe-win-cuda-12.4-x64"} {
+		prof, _, err := loadRuntimeProfile(name)
+		if err != nil {
+			t.Fatalf("loadRuntimeProfile(%q) failed: %v", name, err)
+		}
+		if prof.versionTimeoutSeconds < 30 {
+			t.Fatalf("loadRuntimeProfile(%q).versionTimeoutSeconds = %d, want >= 30", name, prof.versionTimeoutSeconds)
+		}
+	}
+}

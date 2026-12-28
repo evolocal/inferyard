@@ -716,7 +716,7 @@ func loadRuntimeProfile(name string) (*loadedRuntimeProfile, string, error) {
 	if err != nil {
 		return nil, "", prepErr4("package_resource_invalid")
 	}
-	return &loadedRuntimeProfile{obj, name, mode, cmp.Or(doc.EngineRelease, pinnedWinRelease), server, manifest, cmp.Or(doc.VersionPat, pinnedWinVersionPattern), max(int64(10), doc.VersionTO), doc.Archives, doc.Members}, evidence.SHA256Bytes(raw), nil
+	return &loadedRuntimeProfile{obj, name, mode, cmp.Or(doc.EngineRelease, pinnedWinRelease), server, manifest, cmp.Or(doc.VersionPat, pinnedWinVersionPattern), max(int64(30), doc.VersionTO), doc.Archives, doc.Members}, evidence.SHA256Bytes(raw), nil
 }
 func checkWindowsProfileMode(profile *loadedRuntimeProfile, hasRuntime bool) error {
 	return errIf((profile.mode == "cuda" && !hasRuntime) || (profile.mode == "cpu" && hasRuntime), pick(profile.mode == "cpu", "runtime_archive_forbidden", "runtime_archive_required"))
