@@ -53,7 +53,7 @@ func (c *DeclarativeConnector) Restore(_ context.Context, _ GatewayInfo) (Restor
 			}
 			return RestoreResult{}, fmt.Errorf("clientconnect: read %s config %q: %w", c.spec.ID, cfgPath, err)
 		}
-		if !c.matchesFileTemplateOwnership(string(existing), cfgPath) {
+		if !c.matchesFileTemplateOwnership(string(existing)) {
 			return RestoreResult{
 				ConfigPath: cfgPath,
 				Removed:    false,
@@ -133,7 +133,7 @@ func (c *DeclarativeConnector) Restore(_ context.Context, _ GatewayInfo) (Restor
 	}, nil
 }
 
-func (c *DeclarativeConnector) matchesFileTemplateOwnership(text, cfgPath string) bool {
+func (c *DeclarativeConnector) matchesFileTemplateOwnership(text string) bool {
 	tmpl := strings.TrimSpace(strings.ReplaceAll(c.spec.ConfigWrite.Template, "\r\n", "\n"))
 	if tmpl == "" {
 		return false

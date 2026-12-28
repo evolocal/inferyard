@@ -40,7 +40,7 @@ def _json(value: WireData) -> bytes: return json.dumps(value, ensure_ascii=False
 def _object(pairs: list[tuple[str, WireData]]) -> dict[str, WireData]:
     if len(res := dict(pairs)) != len(pairs): raise ValueError("duplicate_json_key")
     return res
-def _constant(_v: str) -> NoReturn: raise ValueError("invalid_json_number")
+def _constant(_: str) -> NoReturn: raise ValueError("invalid_json_number")
 def validate_context(value: int | None) -> int:
     if type(value) is not int or not 1 <= value <= MAX_TOKENS: raise ValueError("invalid_max_model_len")
     return value
@@ -230,7 +230,7 @@ class DiagnosticServer(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     server: DiagnosticServer
     def setup(self) -> None: self.request.settimeout(SOCKET_TIMEOUT); super().setup()
-    def log_message(self, *_args: str | int | float | bool | None) -> None: pass
+    def log_message(self, *_: str | int | float | bool | None) -> None: pass
     def _authorized(self) -> bool:
         key, headers = self.server.api_key, self.headers.get_all("Authorization", [])
         return key is None or (len(headers) == 1 and hmac.compare_digest(headers[0].encode(), ("Bearer " + key).encode()))
@@ -293,7 +293,7 @@ class Handler(BaseHTTPRequestHandler):
                     with self.server.generations.lock: self.server.generations.poisoned = True
     def _respond(self, job: Job, stream: bool, formal: bool) -> bool:
         base = {"id": "chatcmpl-" + uuid.uuid4().hex, "model": self.server.served_model, **({"object": "chat.completion.chunk" if stream else "chat.completion", "created": int(time.time())} if formal else {})}
-        spec = getattr(self.server.generations.backend, "thinking_spec", lambda _p: None)(job.prompt) if formal else None
+        spec = getattr(self.server.generations.backend, "thinking_spec", lambda _: None)(job.prompt) if formal else None
         splitter = _ThinkingSplitter(spec[0], spec[1], initial_reasoning=spec[2]) if spec is not None else None
         content_parts, reasoning_parts = [], []
         def emit_segs(segs: list[tuple[str, str]]) -> None:

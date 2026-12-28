@@ -255,7 +255,7 @@ func TestLaunchExplicitStandaloneCodexBridgeAndDimaEnvIsolation(t *testing.T) {
 		stdout:           io.Discard,
 		stderr:           &errBuf,
 		discoverServices: offlineDiscoverStub,
-		execClient: func(ctx context.Context, plan clientconnect.LaunchPlan, _ []string, _ io.Reader, _, _ io.Writer) (int, error) {
+		execClient: func(_ context.Context, plan clientconnect.LaunchPlan, _ []string, _ io.Reader, _, _ io.Writer) (int, error) {
 			codexPlan = plan
 			want(t, plan.GatewayURL != upstream.URL+"/v1", "expected bridge proxy for explicit standalone server, got %q", plan.GatewayURL)
 			want(t, slices.Contains(plan.Args, "model_context_window=65536") && slices.Contains(plan.Args, "model_auto_compact_token_limit=58982"),

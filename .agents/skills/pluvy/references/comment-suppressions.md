@@ -93,18 +93,26 @@ while an unrelated partial audit does not report false unused directives.
 
 ## Ownership and verification
 
-`languages/comments.py` owns the single shared, parameterized directive syntax.
-Each consumer supplies that grammar's comment node types and line marker, and the
-shared implementation walks the syntax tree itself, so grammars with distinct
-line and block comment node types are filtered correctly. Application composition
+`languages/comments.py` owns the single shared, parameterized `DirectiveSyntax`.
+Each consumer supplies that grammar's comment node types and line marker, and
+`DirectiveSyntax.candidates(context)` filters `TreeContext.nodes` (the
+snapshot's lazily materialized document-preorder tuple of named syntax nodes),
+so grammars with distinct line and block comment node types are filtered
+accurately without re-walking the tree. Application composition
 (`plugins/builtins.py`) binds Python `({"comment"}, "#")`, Go
 `({"comment"}, "//")`, Java `({"line_comment", "block_comment"}, "//")`, Rust
 `({"line_comment", "block_comment"}, "//")` and the JavaScript family
 `({"comment"}, "//")`. The JavaScript family uses the same
 shared implementation, so the supported languages stay behaviorally identical by
-construction. Shared `suppressions.py` owns the concrete selector contract,
-syntax and registered-ID validation, usage validation and exact diagnostic
-filtering. Application composition opts in compatible analyzers; shared analysis
+construction. Shared `suppressions.py` owns `SuppressionEvidence`, the concrete
+selector contract, syntax and registered-ID validation, usage validation and
+exact diagnostic filtering. During execution, `TypedAnalyzer` prepares
+`SuppressionEvidence` once per snapshot on `context.suppression_evidence`, and
+both `SuppressionRule` and `CommentSuppressions.parse()` reuse those prepared
+candidates only when `evidence.syntax is syntax` (isolating distinct
+`DirectiveSyntax` instances by object identity and falling back to
+`syntax.candidates(context)` on unprepared contexts or mismatched instances).
+Application composition opts in compatible analyzers; shared analysis
 has no language identity dispatch. `analysis/scopes.py` expands supplied target
 lines; `snapshots.py` retains conservative diff scope hints. Existing ownership
 and import policies cover these modules without configuration changes.
@@ -115,7 +123,11 @@ blank/comment targets, parser literal isolation, stale directives, partial scope
 and CRLF/indentation for the JavaScript family, and the same acceptance,
 rejection, literal, stale and scope behavior for Python, Go and Java, including
 block-comment rejection, per-language registered-rule selection and the Java
-foreign-marker reason case. CLI regressions in `tests/test_cli.py` cover
+foreign-marker reason case. `tests/test_suppression_evidence.py` covers
+single-pass candidate scanning per file with `type.suppression` enabled and
+disabled, multi-file session and changed-line isolation, distinct
+`DirectiveSyntax` instance isolation and unprepared-context fallback. CLI
+regressions in `tests/test_suppression_directives.py` cover
 additions, removals and replacements in both changed modes plus disk/index
 isolation for the JavaScript family, the full Python matrix and sampled Go and
 Java operations. Rust suppression acceptance, block-comment and invalid-directive

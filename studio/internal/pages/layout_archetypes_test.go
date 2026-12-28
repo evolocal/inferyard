@@ -274,7 +274,7 @@ func TestLayoutArchetypesHeadless(t *testing.T) {
 
 		tbl := pageTableState{
 			Key:   func(i int) any { return i },
-			Label: func(i int) string { return "row-0" },
+			Label: func(int) string { return "row-0" },
 		}
 		cols := []ui.TableColumn{
 			{Title: "Name", Width: 200},

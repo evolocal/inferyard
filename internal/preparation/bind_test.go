@@ -22,7 +22,7 @@ import (
 	"inferyard/internal/platforms"
 )
 
-func TestBindServiceHelperProcess(t *testing.T) {
+func TestBindServiceHelperProcess(_ *testing.T) {
 	mode := os.Getenv("GO_BIND_HELPER_MODE")
 	if mode == "" {
 		return

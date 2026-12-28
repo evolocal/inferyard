@@ -62,6 +62,11 @@ Because `raise` still searches the full handler subtree while the three
 additional Python forms stay within the current handler scope, a `raise` inside
 a nested function suppresses `flow.swallow` whereas a nonzero `return`,
 `sys.exit` or `= True` flag inside a nested function, lambda or class does not.
+Transparent parentheses around a capture type or a tuple element do not affect
+recognition (`except (Exception):` and `except ((ValueError, Exception)):` are
+recognized as their unwrapped forms), and the diagnostic message spells the
+unwrapped capture type, while a single-element tuple such as
+`except (Exception,):` remains reported as a tuple alternative.
 
 #### JavaScript, JSX, TypeScript and TSX
 

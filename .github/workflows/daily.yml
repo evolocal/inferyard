@@ -277,15 +277,14 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
-          key: uv-tools-${{ runner.os }}-pluvy-0.0.7-ruff-0.17.3
+          key: uv-tools-${{ runner.os }}-pluvy-0.0.8-ruff-0.17.3
           restore-keys: |
             uv-tools-${{ runner.os }}-
       - name: Full Pluvy architecture audit (Go + Python)
         shell: bash
         run: |
           set -euo pipefail
-          mise exec -- uvx --python 3.13 --from pluvy==0.0.7 pluvy --all
-          mise exec -- uvx --python 3.13 --from pluvy==0.0.7 pluvy --config .pluvy/python.json --all
+          mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --all
       - name: Go core vet, schemas, and full test suite
         shell: bash
         run: |

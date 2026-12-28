@@ -238,7 +238,7 @@ func TestRuleChecksLocalizationCoverageHeadless(t *testing.T) {
 			{"Invalid or unreadable OS episode snapshot", tr("detail.rules.msg.episode_fail")},
 		}
 		for _, tc := range msgCases {
-			got := localizeRuleCheckMessage("", tc.raw)
+			got := localizeRuleCheckMessage(tc.raw)
 			t2Assert(t, got == tc.want && !isASCIIOnly(got), "message %q localized=%q want %q", tc.raw, got, tc.want)
 		}
 	})
@@ -250,7 +250,7 @@ func TestRuleChecksLocalizationCoverageHeadless(t *testing.T) {
 		t2Assert(t, localizeRuleCheckExpected("nonempty_final_answer", "non-empty") == "non-empty", "en value non-empty = %q", localizeRuleCheckExpected("nonempty_final_answer", "non-empty"))
 		t2Assert(t, localizeRuleCheckExpected("literal_forbidden", "must not contain \"x\"") == "must not contain \"x\"", "en value must_not_contain = %q", localizeRuleCheckExpected("literal_forbidden", "must not contain \"x\""))
 		for _, raw := range []string{"Too short: 5 characters (min 10)", "Did not match required regex /\\d+/", "Expected 135, got 130", "Field age mismatch: expected 1, got 2"} {
-			t2Assert(t, localizeRuleCheckMessage("", raw) == raw, "en message changed: %q -> %q", raw, localizeRuleCheckMessage("", raw))
+			t2Assert(t, localizeRuleCheckMessage(raw) == raw, "en message changed: %q -> %q", raw, localizeRuleCheckMessage(raw))
 		}
 	})
 }

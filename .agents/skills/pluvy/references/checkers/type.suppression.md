@@ -36,6 +36,12 @@ references to the checking-disabling markers `typing.no_type_check` and
 as `typing.no_type_check(1)`; import aliases resolve to the same identity, so
 `from typing import no_type_check` followed by `@no_type_check` is reported too.
 Only the `no_type_check(...)` call form additionally reports `type.assertion`.
+Import aliases for `no_type_check` and `no_type_check_decorator` resolve in the
+scope visible at the marker reference. Class-body imports are visible to
+definition-site expressions such as method signatures, defaults and decorators,
+but not to method bodies or nested class bodies, and `global` / `nonlocal`
+redirection, conditional execution and control-flow-sensitive import order are
+not tracked.
 
 ## Configuration
 

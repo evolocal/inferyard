@@ -27,7 +27,7 @@ func TestCalibrateTokenizerLogsHeuristicFallback(t *testing.T) {
 	logging.SetDefault(logger)
 	defer logging.SetDefault(prev)
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte("model still loading"))
 	}))

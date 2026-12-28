@@ -278,7 +278,7 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 		if thinkChunk == "" && contentChunk == "" {
 			return
 		}
-		recordChatFirstOutput(&metrics, startedAt, isJSON, thinkChunk, contentChunk)
+		recordChatFirstOutput(&metrics, startedAt, isJSON, contentChunk)
 		status := ChatStatusStreaming
 		if !isJSON && thinkChunk != "" {
 			thinkStartedAt = pick(thinkStartedAt.IsZero(), time.Now(), thinkStartedAt)

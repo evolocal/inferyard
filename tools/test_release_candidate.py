@@ -65,11 +65,9 @@ class ReleaseCandidateTests(unittest.TestCase):
             def fake_runner(
                 args: Sequence[str],
                 *,
-                cwd: Path,
                 env: dict[str, str] | None = None,
-                capture: bool = False,
+                **_: Path | bool,
             ) -> subprocess.CompletedProcess[str]:
-                del cwd, capture
                 argv = list(args)
                 calls.append((argv, dict(env or {})))
                 if argv[:2] == ["git", "rev-parse"]:
@@ -150,12 +148,8 @@ class ReleaseCandidateTests(unittest.TestCase):
 
             def fake_gh(
                 args: Sequence[str],
-                *,
-                cwd: Path,
-                env: dict[str, str] | None = None,
-                capture: bool = False,
+                **_: Path | dict[str, str] | bool | None,
             ) -> subprocess.CompletedProcess[str]:
-                del cwd, env, capture
                 argv = list(args)
                 seen_cmds.append(argv)
                 dest = Path(argv[argv.index("-D") + 1])

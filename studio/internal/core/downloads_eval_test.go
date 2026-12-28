@@ -184,7 +184,7 @@ func TestModelURLHelpersMatchProvisioning(t *testing.T) {
 
 func TestInspectModelURLDelegatesAndValidates(t *testing.T) {
 	s := newTestService(t, initTestWorkspace(t))
-	seen := stubURLEvalInspect(t, func(opts provisioning.ModelInspectOptions) (inferyard.ModelInspectResult, error) {
+	seen := stubURLEvalInspect(t, func(_ provisioning.ModelInspectOptions) (inferyard.ModelInspectResult, error) {
 		return testInspectResult(modelguard.Report{Verdict: modelguard.VerdictPass, CanOverride: true}), nil
 	})
 	for _, tc := range []struct{ url, token string }{

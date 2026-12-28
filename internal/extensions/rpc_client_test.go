@@ -21,7 +21,7 @@ import (
 
 const rpcHelperEnvKey = "INFERYARD_RPC_HELPER_PROCESS"
 
-func TestHelperProcess(t *testing.T) {
+func TestHelperProcess(_ *testing.T) {
 	if os.Getenv(rpcHelperEnvKey) != "1" {
 		return
 	}

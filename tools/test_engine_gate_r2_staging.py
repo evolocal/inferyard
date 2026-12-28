@@ -67,7 +67,7 @@ class TestR2EphemeralStaging(unittest.TestCase):
 
         uploaded_cmds: list[list[str]] = []
 
-        def fake_aws(cmd: list[str], env: dict[str, str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        def fake_aws(cmd: list[str], env: dict[str, str], _: float) -> subprocess.CompletedProcess[str]:
             self.assertEqual(env["AWS_REQUEST_CHECKSUM_CALCULATION"], "when_required")
             self.assertEqual(env["AWS_RESPONSE_CHECKSUM_VALIDATION"], "when_required")
             if cmd[:3] == ["aws", "s3api", "head-object"]:
@@ -75,7 +75,8 @@ class TestR2EphemeralStaging(unittest.TestCase):
             uploaded_cmds.append(cmd)
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
-        def fake_dl(_url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:
+        def fake_dl(*args: str | Path | dict[str, str] | float) -> None:
+            dest = Path(args[1])
             dest.write_bytes(win_bytes)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -104,7 +105,7 @@ class TestR2EphemeralStaging(unittest.TestCase):
 
             warm_urls: list[str] = []
 
-            def fake_warm_dl(url: str, dest: Path, headers: dict[str, str], _timeout: float) -> None:
+            def fake_warm_dl(url: str, dest: Path, headers: dict[str, str], _: float) -> None:
                 self.assertNotIn("Authorization", headers)
                 warm_urls.append(url)
                 dest.write_bytes(win_bytes)
@@ -130,7 +131,7 @@ class TestR2EphemeralStaging(unittest.TestCase):
         prod_key = f"engines/blobs/{'d' * 64}/prod.zip"
         deleted_keys: list[str] = []
 
-        def fake_aws(cmd: list[str], _env: dict[str, str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        def fake_aws(cmd: list[str], *_: dict[str, str] | float) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
                 return subprocess.CompletedProcess(
                     cmd, 0,
@@ -171,11 +172,11 @@ class TestR2EphemeralStaging(unittest.TestCase):
         cand = load_catalog(DEFAULT_MANIFEST_PATH)
         downloaded: list[str] = []
 
-        def fake_dl(url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:
+        def fake_dl(url: str, dest: Path, *_: dict[str, str] | float) -> None:
             downloaded.append(url)
             dest.write_bytes(b"x")
 
-        def fake_aws(cmd: list[str], _env: dict[str, str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        def fake_aws(cmd: list[str], *_: dict[str, str] | float) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["aws", "s3api", "head-object"]:
                 return subprocess.CompletedProcess(cmd, 1, "", "NotFound")
             return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -230,7 +231,7 @@ class TestR2EphemeralStaging(unittest.TestCase):
             },
         )
 
-        def fake_aws(cmd: list[str], _env: dict[str, str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        def fake_aws(cmd: list[str], *_: dict[str, str] | float) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["aws", "s3api", "head-object"]:
                 return subprocess.CompletedProcess(cmd, 1, "", "NotFound")
             return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -240,8 +241,8 @@ class TestR2EphemeralStaging(unittest.TestCase):
         ) -> tuple[list[dict[str, JsonData]], list[str]]:
             downloaded: list[str] = []
 
-            def fake_dl(url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:
-                del url
+            def fake_dl(*args: str | Path | dict[str, str] | float) -> None:
+                dest = Path(args[1])
                 downloaded.append(dest.name)
                 dest.write_bytes(big_bytes if "ninfer" in dest.name else small_bytes)
 
@@ -264,16 +265,16 @@ class TestR2EphemeralStaging(unittest.TestCase):
                 )
             return items, downloaded
 
-        items_ok, dl_ok = run_with_measurer(lambda *_a: (3_400_000_000, 7_500_000_000))
+        items_ok, dl_ok = run_with_measurer(lambda *_: (3_400_000_000, 7_500_000_000))
         self.assertEqual([it["filename"] for it in items_ok], ["llama-new-win.zip", "ninfer-new-rtx40.7z.001"])
         self.assertEqual(len(dl_ok), 2)
 
-        items_tight, dl_tight = run_with_measurer(lambda *_a: (7_000_000_000, 7_500_000_000))
+        items_tight, dl_tight = run_with_measurer(lambda *_: (7_000_000_000, 7_500_000_000))
         self.assertEqual([it["filename"] for it in items_tight], ["llama-new-win.zip"])
         self.assertFalse(any("ninfer" in name for name in dl_tight))
 
         def fail_measurer(
-            _bucket: str, _ep: str, _acct: str | None, _soft: float, _hard: float
+            *_: str | float | None
         ) -> tuple[int, int]:
             raise RuntimeError("API unavailable")
 
@@ -283,8 +284,8 @@ class TestR2EphemeralStaging(unittest.TestCase):
 
         unaudited_dl: list[str] = []
 
-        def fake_unaudited_dl(url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:
-            del url
+        def fake_unaudited_dl(*args: str | Path | dict[str, str] | float) -> None:
+            dest = Path(args[1])
             unaudited_dl.append(dest.name)
             dest.write_bytes(big_bytes if "ninfer" in dest.name else small_bytes)
 
@@ -309,7 +310,7 @@ class TestR2EphemeralStaging(unittest.TestCase):
         src_key = f"engines/staging/{'e' * 64}/repo-source.tar.gz"
         deleted_keys: list[str] = []
 
-        def fake_aws(cmd: list[str], _env: dict[str, str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        def fake_aws(cmd: list[str], *_: dict[str, str] | float) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
                 return subprocess.CompletedProcess(cmd, 0, json.dumps({"Contents": []}), "")
             if cmd[:3] == ["aws", "s3api", "delete-object"]:
@@ -353,7 +354,7 @@ class TestR2EphemeralStaging(unittest.TestCase):
                         return
                     time.sleep(0.1)
 
-            def log_message(self, _fmt: str, *_args: str | int) -> None:
+            def log_message(self, *_: str | int) -> None:
                 return
 
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), TrickleHandler)

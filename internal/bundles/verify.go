@@ -141,7 +141,7 @@ func verifyLocalBundle(resolved string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := validateBundleSemantics(doc, name); err != nil {
+	if err := validateBundleSemantics(doc); err != nil {
 		return nil, err
 	}
 	return verifyOne(name, raw, resolved, nil, doc)

@@ -478,7 +478,7 @@ func TestRemoteNodeUpgradeAndCleanConfirmHeadless(t *testing.T) {
 
 func TestP0RegressionFixesChatOrderShareCardAndLiveModelSearch(t *testing.T) {
 	t.Run("chat_send_on_non_first_session_preserves_session_and_promotes_to_top", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`))
 		}))

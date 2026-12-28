@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,7 +34,7 @@ from engine_gate.diagnose import (
     redact_text,
     suspect_files_for,
 )
-from engine_gate.engines import LaunchSpec, plan_track_runs
+from engine_gate.engines import EnginePlan, LaunchSpec, plan_track_runs
 from engine_gate.healer import build_heal_plan, render_heal_markdown, report_blocked_issues
 from engine_gate.manifest import load_catalog
 from engine_gate.models import (
@@ -103,6 +104,13 @@ elif args[:2] == ["engine", "check"]:
 else:
     sys.exit(2)
 """
+
+
+def _launch_spec_builder(
+    *args: EnginePlan | Path | int, extra_env: dict[str, str] | None = None, cwd_engine_dir: bool = False,
+) -> LaunchSpec:
+    _, exe, engine_dir, mdl, port, work_dir = args
+    return LaunchSpec((sys.executable, str(exe), "--port", str(port)), Path(str(engine_dir if cwd_engine_dir else work_dir)), dict(extra_env or {}), "smollm2-gate", Path(str(mdl)))
 
 
 def _write_exec(path: Path, body: str) -> Path:
@@ -217,11 +225,8 @@ class TestRetryAndDiagnosticCapture(unittest.TestCase):
             res_ok = run_engine_contract(
                 catalog, plan, host,
                 ContractOptions(inferyard_bin=fake_cli, cache_dir=root / "cache", skip_benchmark=True, diagnostics_dir=diag_dir, retries=1),
-                model_resolver=lambda _p, _c, _b, _e: model_file,
-                launch_builder=lambda _p, exe, eng, mdl, port, _w: LaunchSpec(
-                    (sys.executable, str(exe), "--port", str(port)), eng,
-                    {"FLAKY_COUNTER_FILE": str(counter_transient), "FLAKY_MODE": "transient_once"}, "smollm2-gate", mdl,
-                ),
+                model_resolver=lambda *_: model_file,
+                launch_builder=partial(_launch_spec_builder, cwd_engine_dir=True, extra_env={"FLAKY_COUNTER_FILE": str(counter_transient), "FLAKY_MODE": "transient_once"}),
             )
             self.assertEqual((res_ok.status, res_ok.attempts), (STATUS_PASS, 2))
             self.assertIsNone(res_ok.diagnosis)
@@ -230,11 +235,8 @@ class TestRetryAndDiagnosticCapture(unittest.TestCase):
             res_fail = run_engine_contract(
                 catalog, plan, host,
                 ContractOptions(inferyard_bin=fake_cli, cache_dir=root / "cache", skip_benchmark=True, diagnostics_dir=diag_dir, retries=2),
-                model_resolver=lambda _p, _c, _b, _e: model_file,
-                launch_builder=lambda _p, exe, eng, mdl, port, _w: LaunchSpec(
-                    (sys.executable, str(exe), "--port", str(port)), eng,
-                    {"FLAKY_COUNTER_FILE": str(counter_bad), "FLAKY_MODE": "bad_contract"}, "smollm2-gate", mdl,
-                ),
+                model_resolver=lambda *_: model_file,
+                launch_builder=partial(_launch_spec_builder, cwd_engine_dir=True, extra_env={"FLAKY_COUNTER_FILE": str(counter_bad), "FLAKY_MODE": "bad_contract"}),
             )
             self.assertEqual((res_fail.status, res_fail.attempts), (STATUS_FAIL, 1))
             assert res_fail.diagnosis is not None
@@ -427,7 +429,7 @@ class TestReviewHardeningRegressions(unittest.TestCase):
             marker = "secret_user_r1"
             res = run_engine_contract(
                 catalog, plan, host, ContractOptions(Path(sys.executable), root),
-                prepare_cmd_builder=lambda *_a: [sys.executable, "-B", "-c", f'import sys; sys.exit("/Users/{marker}/dir")'],
+                prepare_cmd_builder=lambda *_: [sys.executable, "-B", "-c", f'import sys; sys.exit("/Users/{marker}/dir")'],
             )
             self.assertEqual(res.status, STATUS_FAIL)
             self.assertNotIn(marker, res.reason)
@@ -451,10 +453,8 @@ class TestReviewHardeningRegressions(unittest.TestCase):
                 model.write_bytes(b"GGUF")
                 res_tree = run_engine_contract(
                     catalog, plan, host, ContractOptions(cli, root / "cache", health_timeout_s=teardown_health_timeout, skip_benchmark=True),
-                    model_resolver=lambda *_a: model,
-                    launch_builder=lambda _p, exe, eng, mdl, port, _w: LaunchSpec(
-                        (sys.executable, str(exe), "--port", str(port)), eng, {}, "smollm2-gate", mdl,
-                    ),
+                    model_resolver=lambda *_: model,
+                    launch_builder=partial(_launch_spec_builder, cwd_engine_dir=True),
                 )
                 self.assertEqual(res_tree.status, STATUS_FAIL)
                 assert res_tree.attestation is not None
@@ -511,7 +511,7 @@ class TestReviewHardeningRegressions(unittest.TestCase):
                 self.pid = 4242
                 self._rc = rc
             def poll(self) -> int | None: return self._rc
-            def wait(self, timeout: float | None = None) -> int:
+            def wait(self, **_: float | None) -> int:
                 self._rc = 0
                 return 0
             def terminate(self) -> None: self._rc = 0

@@ -353,7 +353,7 @@ for line in sys.stdin:
 		Backend:     "metal",
 		System:      "Darwin",
 		Options:     tuning.AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "chat"},
-		ProbeFn: func(_ context.Context, _ tuning.CLITuneRequest, armName string, armArgs map[string]any, _ int) (tuning.CLITuneProbeResult, error) {
+		ProbeFn: func(_ context.Context, _ tuning.CLITuneRequest, armName string, _ map[string]any, _ int) (tuning.CLITuneProbeResult, error) {
 			probeCount++
 			tps := 800.0 + float64(probeCount)*45.0
 			if armName == "baseline" {

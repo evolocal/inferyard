@@ -20,7 +20,7 @@ import (
 
 func TestProbeHFMirrorRejectsBrokenStreamsAndNonJSON200(t *testing.T) {
 	t.Run("mid_stream_chunk_abort", func(t *testing.T) {
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			hj, ok := w.(http.Hijacker)
 			if !ok {
 				return
@@ -65,7 +65,7 @@ func TestProbeHFMirrorRejectsBrokenStreamsAndNonJSON200(t *testing.T) {
 		{"valid_json_array", "application/json", `[{"id":"model-1"}]`, HFMirrorProbeActive, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", tc.ct)
 				w.WriteHeader(http.StatusOK)
 				_, _ = io.WriteString(w, tc.body)
@@ -167,7 +167,7 @@ func TestDownloadResume206UnknownTotalEnforcesRangeLength(t *testing.T) {
 		{"exact_with_content_length", "bytes 100-199/*", "100", fullSuffix, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Range", tc.contentRange)
 				w.Header().Set("Content-Encoding", "identity")
 				if tc.contentLength != "" {

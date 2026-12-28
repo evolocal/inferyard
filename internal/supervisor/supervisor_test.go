@@ -413,7 +413,7 @@ func TestInspectHealthAndTruncatedBodyFailClosed(t *testing.T) {
 	}
 
 	var mode atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		switch mode.Load() {
 		case 0:
 			_, _ = w.Write([]byte(truncatedJSON))

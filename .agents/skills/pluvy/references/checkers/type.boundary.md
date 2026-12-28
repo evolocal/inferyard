@@ -5,7 +5,8 @@
 Reports recognized third-party results and callback inputs that reach
 application code without conversion into a declared typed object.
 
-**Severity**: error.
+**Severity**: error for boundary violations; warning during full audits for a
+`third_party_modules` declaration that matches no selected source import.
 
 **Languages**: every analyzer.
 
@@ -92,7 +93,9 @@ retain that identity. An empty list is
 the default. This setting grants a
 directional boundary exception, not a file or checker exemption, and disabling
 `type.boundary` does not change the third-party classification that other type
-and field checks use.
+and field checks use. During `--all`, each unmatched declaration warns once at
+the policy file without changing the exit status; the empty list and changed
+modes stay silent, and the warning follows the `type.boundary` enable flag.
 
 Correct:
 

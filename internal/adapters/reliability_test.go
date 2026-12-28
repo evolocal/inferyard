@@ -18,7 +18,7 @@ import (
 
 func TestPrismSSEUsagePreservesPreviouslyReportedCounters(t *testing.T) {
 	t.Run("partial_null_and_empty_usage_chunks_preserve_prior_counters", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":128}}\n\n")
 			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{}}],\"usage\":{\"completion_tokens\":32}}\n\n")
@@ -64,7 +64,7 @@ func TestPrismSSEUsagePreservesPreviouslyReportedCounters(t *testing.T) {
 	})
 
 	t.Run("later_valid_counter_updates_and_invalid_counter_fails", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":10}}\n\n")
 			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":25,\"prompt_tokens\":-1}}\n\n")
@@ -378,7 +378,7 @@ func TestPrismConsumeSSEChecksReadErrAndDecoderFinishOnDone(t *testing.T) {
 
 func TestPrismDualReasoningDeduplication(t *testing.T) {
 	t.Run("ordinary_prefers_reasoning_content_over_reasoning", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","reasoning_content":"step1","reasoning":"step1","content":"42"},"finish_reason":"stop"}]}`)
 		}))
@@ -404,7 +404,7 @@ func TestPrismDualReasoningDeduplication(t *testing.T) {
 	})
 
 	t.Run("streaming_deduplicates_and_falls_back_when_empty_or_absent", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"a\",\"reasoning\":\"a\"}}]}\n\n")
 			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"\",\"reasoning\":\"b\"}}]}\n\n")
@@ -442,7 +442,7 @@ func TestPrismDualReasoningDeduplication(t *testing.T) {
 			{"invalid_reasoning_alongside_valid_rc", `{"choices":[{"index":0,"message":{"role":"assistant","reasoning_content":"ok","reasoning":123,"content":"42"},"finish_reason":"stop"}]}`},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = io.WriteString(w, tc.payload)
 				}))

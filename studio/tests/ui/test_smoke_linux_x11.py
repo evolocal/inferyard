@@ -43,7 +43,7 @@ class _ComponentOnlyNode:
     def get_process_id(self) -> int: return self.pid
     def get_role_name(self) -> str | None: return self.role_name
     def get_n_actions(self) -> int: return 0
-    def get_extents(self, coord_type: int) -> _RectObj | None: del coord_type; return self.rect
+    def get_extents(self, _: int) -> _RectObj | None: return self.rect
 
 
 class _NarrowComponentDesktop:
@@ -138,18 +138,18 @@ class _FakePopen:
         self.command, self.env, self.pid, self.returncode = list(cmd), dict(env or {}), pid, None
 
     def poll(self) -> int | None: return self.returncode
-    def send_signal(self, sig: int) -> None: del sig; self.returncode = 0
+    def send_signal(self, _: int) -> None: self.returncode = 0
     def terminate(self) -> None: self.returncode = 0
     def kill(self) -> None: self.returncode = -9
-    def wait(self, timeout: float | None = None) -> int: del timeout; self.returncode = 0 if self.returncode is None else self.returncode; return self.returncode
+    def wait(self, **_: float | None) -> int: self.returncode = 0 if self.returncode is None else self.returncode; return self.returncode
 
 
 class TestSmokeLinuxX11(unittest.TestCase):
     def test_hyprland_dpms_sleep_and_origin_normalization(self) -> None:
-        def dpms_off(_cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        def dpms_off(_: Sequence[str]) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(["hyprctl"], 0, stdout=json.dumps([{"name": "eDP-1", "dpmsStatus": False}]), stderr="")
 
-        def dpms_on(_cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        def dpms_on(_: Sequence[str]) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(["hyprctl"], 0, stdout=json.dumps([{"name": "eDP-1", "dpmsStatus": True}]), stderr="")
 
         env = {"HYPRLAND_INSTANCE_SIGNATURE": "sig-1", "WAYLAND_DISPLAY": "wayland-1"}
@@ -166,7 +166,7 @@ class TestSmokeLinuxX11(unittest.TestCase):
                 smoke_common.EXIT_SKIPPED_BUSY,
             )
 
-        def clients_runner(_cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        def clients_runner(_: Sequence[str]) -> subprocess.CompletedProcess[str]:
             payload = [{"pid": 999, "mapped": True, "at": [775, 38], "size": [749, 814]}]
             return subprocess.CompletedProcess(["hyprctl"], 0, stdout=json.dumps(payload), stderr="")
 
@@ -194,8 +194,7 @@ class TestSmokeLinuxX11(unittest.TestCase):
             desk = _NarrowComponentDesktop(7373, "zh-Hans", origin=(12, 38))
             launched: list[_FakePopen] = []
 
-            def fpopen(cmd: Sequence[str], *, env: Mapping[str, str] | None = None, stdout: BinaryIO | int | None = None, stderr: int | None = None) -> _FakePopen:
-                del stdout, stderr
+            def fpopen(cmd: Sequence[str], *, env: Mapping[str, str] | None = None, **_: BinaryIO | int | None) -> _FakePopen:
                 proc = _FakePopen(cmd, env=env, pid=7373)
                 launched.append(proc)
                 return proc

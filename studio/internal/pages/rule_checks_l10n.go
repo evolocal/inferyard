@@ -292,7 +292,7 @@ var ruleCheckMessagePatterns = []ruleCheckMessagePattern{
 	{regexp.MustCompile(`^Expected (.*), got (.*)$`), "detail.rules.msg.expected_got", []string{"expected", "actual"}},
 }
 
-func localizeRuleCheckMessage(rule, raw string) string {
+func localizeRuleCheckMessage(raw string) string {
 	msg := strings.TrimSpace(raw)
 	if msg == "" {
 		return ""

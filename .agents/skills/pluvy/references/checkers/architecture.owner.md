@@ -4,7 +4,7 @@
 
 Reports files whose responsibility ownership is missing or overlapping.
 
-**Severity**: error.
+**Severity**: error for missing/overlapping ownership; warning (full audit only) when an owner path pattern matches no selected source file.
 
 **Languages**: every analyzer; the check is structural and language-independent.
 
@@ -24,7 +24,10 @@ non-empty `paths` list. Each pattern is a case-sensitive shell pattern where `*`
 spans `/`, and paths are relative to the source root. Validation requires at
 least one path entry; it does not require each entry to be non-empty, so an empty
 string pattern is accepted by the configuration and matches no file, which
-contributes no ownership.
+contributes no ownership. In a full audit (`--all`), an owner path pattern that
+matches no selected source file, including an empty string, emits an
+`architecture.owner` warning anchored at `.pluvy/pluvy.json:1:1`; it does not
+change the exit code.
 
 Correct:
 

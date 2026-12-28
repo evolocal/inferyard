@@ -45,7 +45,7 @@ class TestArtifactCacheAndEnv(unittest.TestCase):
         sha = hashlib.sha256(payload).hexdigest()
         seen_urls: list[str] = []
 
-        def fake_download(url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:
+        def fake_download(url: str, dest: Path, *_: dict[str, str] | float) -> None:
             seen_urls.append(url)
             if "updates.evolocal.ai" in url:
                 raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
@@ -146,8 +146,9 @@ class TestPipelinedParallelAndDeltaSkip(unittest.TestCase):
         barrier = threading.Barrier(len(plans), timeout=5.0)
 
         def fake_contract(
-            _cat: VerifiedCatalog, plan: engines.EnginePlan, _host: HostCapabilities, opts: contract.ContractOptions
+            *args: VerifiedCatalog | engines.EnginePlan | HostCapabilities | contract.ContractOptions
         ) -> EngineRunResult:
+            _, plan, _, opts = args
             nonlocal prep_active, max_prep_parallel, gpu_active, max_gpu_parallel
             with state_lock:
                 prep_active += 1
@@ -194,7 +195,7 @@ class TestPipelineOrchestrator(unittest.TestCase):
         self.assertEqual(noop.run_mode, "noop")
         self.assertFalse(noop.run_macos or noop.run_linux or noop.run_windows)
 
-        def fake_runners(_repo: str, _token: str) -> list[dict[str, JsonData]]:
+        def fake_runners(*_: str) -> list[dict[str, JsonData]]:
             return [
                 {"status": "online", "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}]},
                 {"status": "offline", "labels": [{"name": "self-hosted"}, {"name": "Linux"}, {"name": "X64"}]},
@@ -226,8 +227,8 @@ class TestPipelineOrchestrator(unittest.TestCase):
         cat = load_catalog(DEFAULT_MANIFEST_PATH)
         cand, diffs = discover.discover_candidates(
             cat, tracks=("llama-cpp-prism-win",), workers=4,
-            fetch_json=lambda _u, _h: [],
-            hash_downloader=lambda _u, _h: ("0" * 64, 1),
+            fetch_json=lambda *_: [],
+            hash_downloader=lambda *_: ("0" * 64, 1),
         )
         self.assertEqual(len(diffs), 1)
         self.assertEqual(diffs[0].reason, "pinned_manual")
@@ -340,7 +341,7 @@ class TestPipelineOrchestrator(unittest.TestCase):
 
         seen_urls: list[str] = []
 
-        def fake_download(url: str, dest: Path, _headers: dict[str, str], _timeout: float) -> None:
+        def fake_download(url: str, dest: Path, *_: dict[str, str] | float) -> None:
             seen_urls.append(url)
             if "updates.evolocal.ai" in url:
                 raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
@@ -362,7 +363,7 @@ class TestPipelineOrchestrator(unittest.TestCase):
             )
             self.assertEqual(empty, [])
 
-            def failing_download(_url: str, _dest: Path, _headers: dict[str, str], _timeout: float) -> None:
+            def failing_download(*_: str | Path | dict[str, str] | float) -> None:
                 raise urllib.error.URLError("simulated upstream outage")
 
             degraded = cache.prefetch_platform_artifacts(
@@ -476,7 +477,8 @@ class TestPipelineOrchestrator(unittest.TestCase):
         clock = [1000.0]
         waits: list[float] = []
 
-        def fake_dl(_url: str, _dest: Path, _headers: dict[str, str], timeout_s: float) -> None:
+        def fake_dl(*args: str | Path | dict[str, str] | float) -> None:
+            timeout_s = float(args[3])
             waits.append(timeout_s)
             clock[0] += timeout_s
             raise TimeoutError("timed out")

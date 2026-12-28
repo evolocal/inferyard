@@ -361,7 +361,7 @@ def _run_engine_contract_once(
                 else:
                     bench_metrics = run_mini_benchmark(
                         plan, inferyard_bin=options.inferyard_bin, executable=executable, inst_path=inst_path,
-                        engine_dir=engine_dir, model_path=launch.model_for_benchmark, served_model=served_model,
+                        engine_dir=engine_dir, model_path=launch.model_for_benchmark,
                         server_pid=server_proc.pid, base_url=base_url, port=port,
                         work_dir=work_dir, iso_env=iso_env, timeout_s=options.benchmark_timeout_s,
                     )

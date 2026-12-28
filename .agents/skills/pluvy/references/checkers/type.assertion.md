@@ -25,6 +25,11 @@ calls to `typing.cast` and `typing_extensions.cast`, and calls to
 `type.suppression` and no `type.assertion` finding, because it is not a call.
 A `typing.no_type_check(...)` call reports both `type.assertion` for the call
 and `type.suppression` for the marker reference.
+Import aliases for `cast` and the call form of `no_type_check` resolve in the
+scope visible at the call site. Class-body imports are visible to definition-site
+expressions such as method signatures, defaults and decorators, but not to method
+bodies or nested class bodies, and `global` / `nonlocal` redirection, conditional
+execution and control-flow-sensitive import order are not tracked.
 
 #### Rust
 

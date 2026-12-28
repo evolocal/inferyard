@@ -5,7 +5,7 @@
 Reports selected source modules that fall outside their configured owning
 locations.
 
-**Severity**: error.
+**Severity**: error for source modules outside their configured owning locations; warning (full audit only) when a placement path pattern matches no selected source file.
 
 **Languages**: every analyzer; the check is structural and language-independent.
 

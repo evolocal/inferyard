@@ -15,7 +15,7 @@ import (
 
 const hostlockHelperEnv = "INFERYARD_HOSTLOCK_TEST_HELPER"
 
-func TestHostLockSubprocessHelper(t *testing.T) {
+func TestHostLockSubprocessHelper(_ *testing.T) {
 	mode := os.Getenv(hostlockHelperEnv)
 	if mode == "" {
 		return

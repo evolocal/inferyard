@@ -89,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
             }
             print(f"Full-surface UI artifacts: {output}\nStubs: {stubs.supabase_url} / {stubs.external_url}", flush=True)
 
-            def _post(code: int, _log: str) -> tuple[int, Mapping[str, JsonData]]:
+            def _post(code: int, _: str) -> tuple[int, Mapping[str, JsonData]]:
                 receipts = stubs.receipts()
                 stubs.write_receipts()
                 missing = [k for k in REQUIRED_RECEIPTS if int(receipts.get(k, 0)) < 1]
@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
             return execute_xcode_suite(
                 cmd, env, output, suite="full-surface", label="Full-surface UI E2E", pass_marker=PASS_MARKER, test_name="FullSurfaceUITests",
                 extra_manifest={"app": str(app), "supabase_url": stubs.supabase_url, "update_url": stubs.update_url, "external_url": stubs.external_url, "timeout": args.timeout},
-                runner=subprocess.run, post_check=_post, on_failure=lambda _log: dump_log_tails(sorted((staged.workspace / "logs").glob("*.log"))[-4:], max_lines=60) if staged else None,
+                runner=subprocess.run, post_check=_post, on_failure=lambda _: dump_log_tails(sorted((staged.workspace / "logs").glob("*.log"))[-4:], max_lines=60) if staged else None,
             )
         finally:
             if staged is not None:

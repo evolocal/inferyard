@@ -52,7 +52,7 @@ func (f *fakeSamplerSink) ClockNS() int64 {
 	return v
 }
 
-func writeFakeProcRoot(t *testing.T, pid int, startTicks int64, utime, stime, vmRSSKB int64) string {
+func writeFakeProcRoot(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(root, "sys/kernel/random"), 0o755)
@@ -68,7 +68,7 @@ func writeFakeProcRoot(t *testing.T, pid int, startTicks int64, utime, stime, vm
 }
 
 func TestLiveSamplerMemoryAndResourceModes(t *testing.T) {
-	procRoot := writeFakeProcRoot(t, 4242, 77777, 120, 30, 65536)
+	procRoot := writeFakeProcRoot(t)
 	sink := newFakeSamplerSink()
 	s := NewResourceSampler(LiveSamplerOptions{
 		Sink: sink, ServerPID: 4242, ProcessStartTicks: 77777, IntervalMS: 20,

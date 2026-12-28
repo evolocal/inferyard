@@ -58,7 +58,7 @@ func TestRunQueueExecuteCancelAndExclusivitySQLite(t *testing.T) {
 	cfgPath := filepath.Join(cfgDir, "config.toml")
 	mustWriteFile(t, cfgPath, []byte(patched), 0o600)
 
-	t.Cleanup(SetTestExecuteSingleRun(func(_ context.Context, opts iyruntime.SingleRunOptions) iyruntime.RunResult {
+	t.Cleanup(SetTestExecuteSingleRun(func(_ context.Context, _ iyruntime.SingleRunOptions) iyruntime.RunResult {
 		return iyruntime.RunResult{ExitCode: 0, Status: "complete", Completeness: "complete"}
 	}))
 
@@ -234,7 +234,7 @@ func TestAgentBenchValidationPersistenceAndHistory(t *testing.T) {
 
 	sealedDir := filepath.Join(ws, "results", "agent-bench-discovered")
 	mustWriteFile(t, filepath.Join(sealedDir, "manifest.json"), []byte(`{"kind":"`+agentbench.ManifestKind+`","sealed":true}`), 0o600)
-	t.Cleanup(SetTestAnalyzeAgentBench(func(dir string) (*agentbench.Result, error) {
+	t.Cleanup(SetTestAnalyzeAgentBench(func(_ string) (*agentbench.Result, error) {
 		r := sampleReadableAgentResult("discovered-1", agentbench.Tier200K)
 		r.Engine = &agentbench.EngineInfo{Adapter: "llama-cpp", Release: "unknown"}
 		return &r, nil

@@ -993,7 +993,7 @@ func TestInspectSplashModelFactsDefaultDraftCache(t *testing.T) {
 		{"online", func(t *testing.T) {
 			t.Setenv("HF_HUB_OFFLINE", "0")
 		}, nil, false},
-		{"explicit", func(t *testing.T) {}, []string{"--draft-model", "/models/draft.gguf"}, true},
+		{"explicit", func(*testing.T) {}, []string{"--draft-model", "/models/draft.gguf"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateSplashHubEnv(t)

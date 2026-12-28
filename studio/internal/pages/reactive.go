@@ -1144,7 +1144,7 @@ func elapsedPillMinWidth() float32 {
 func attachUnderlineTabIndicator(list ui.Element, _ any, sig *ui.Signal[int], tabEls []ui.Element) {
 	t, in, h := design.TokensOf(), design.TokensOf().Space.Inset.ControlCompact, float32(2)
 	ui.Effect(func() { _ = sig.Get(); list.Repaint() })
-	list.DrawOver(func(p *ui.Painter, r ui.Rect) {
+	list.DrawOver(func(p *ui.Painter, _ ui.Rect) {
 		if idx := sig.Peek(); idx >= 0 && idx < len(tabEls) && tabEls[idx].Valid() {
 			b, leftIn := tabEls[idx].LayoutBounds(), pick(idx == 0, float32(0), in)
 			if w := max(0, b.W-leftIn-in); w > 0 {

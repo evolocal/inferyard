@@ -4,7 +4,12 @@
     "assets_embed.go",
     "cmd/*.go",
     "internal/*.go",
-    "studio/*.go"
+    "studio/*.go",
+    "internal/embedded/data/*.py",
+    "scripts/*.py",
+    "studio/scripts/*.py",
+    "studio/tests/*.py",
+    "tools/*.py"
   ],
   "exclude": [
     "studio/build/*",
@@ -12,24 +17,11 @@
   ],
   "third_party_modules": [],
   "checkers": {
-    "structure.guarded_projection": {"enabled": false},
     "function_size": {"enabled": false},
-    "flow.handling": {"enabled": false},
-    "type.contract": {"enabled": false},
-    "type.annotation": {"enabled": false},
-    "type.signature": {"enabled": false},
     "type.broad": {"enabled": false},
-    "type.boundary": {"enabled": false},
-    "unused.parameter": {"enabled": false},
     "unused.function": {"enabled": false},
     "unused.field": {"enabled": false},
     "unused.return": {"enabled": false},
-    "type.assertion": {"enabled": false},
-    "imports.wildcard": {"enabled": false},
-    "architecture.owner": {"enabled": false},
-    "architecture.structure": {"enabled": false},
-    "architecture.dispatch": {"enabled": false},
-    "architecture.object_model": {"enabled": false},
     "architecture.import": {
       "boundaries": [
         {
@@ -137,6 +129,294 @@
             "studio/internal/remote/*"
           ],
           "forbidden_imports": ["inferyard/studio/internal/*"]
+        }
+      ]
+    },
+    "architecture.owner": {
+      "owners": [
+        {
+          "name": "CLI commands",
+          "paths": ["cmd/*"]
+        },
+        {
+          "name": "embedded benchmark and catalog assets",
+          "paths": ["assets_embed.go", "internal/embedded/*"]
+        },
+        {
+          "name": "model catalog and curation",
+          "paths": ["internal/catalog/*"]
+        },
+        {
+          "name": "model security policy",
+          "paths": [
+            "internal/modelguard/*",
+            "tools/check_modelguard_templates.py",
+            "tools/test_check_modelguard_templates.py"
+          ]
+        },
+        {
+          "name": "engine catalog",
+          "paths": ["internal/enginecatalog/*"]
+        },
+        {
+          "name": "benchmark bundles and schema contracts",
+          "paths": ["internal/bundles/*", "internal/contracts/*"]
+        },
+        {
+          "name": "community platform integration",
+          "paths": ["internal/community/*"]
+        },
+        {
+          "name": "inference engine drivers",
+          "paths": ["internal/engine/*"]
+        },
+        {
+          "name": "local engine protocol adapters",
+          "paths": ["internal/adapters/*"]
+        },
+        {
+          "name": "engine detection and verification",
+          "paths": ["internal/engines/*"]
+        },
+        {
+          "name": "engine provisioning",
+          "paths": ["internal/provisioning/*"]
+        },
+        {
+          "name": "engine process supervision",
+          "paths": ["internal/supervisor/*"]
+        },
+        {
+          "name": "engine tuning",
+          "paths": ["internal/tuning/*"]
+        },
+        {
+          "name": "model service preparation",
+          "paths": ["internal/preparation/*"]
+        },
+        {
+          "name": "benchmark runtime",
+          "paths": ["internal/runtime/*"]
+        },
+        {
+          "name": "benchmark matrix orchestration",
+          "paths": ["internal/matrix/*"]
+        },
+        {
+          "name": "agent interaction benchmark",
+          "paths": ["internal/agentbench/*"]
+        },
+        {
+          "name": "benchmark analysis",
+          "paths": ["internal/analysis/*"]
+        },
+        {
+          "name": "benchmark scoring",
+          "paths": ["internal/scoring/*"]
+        },
+        {
+          "name": "benchmark reporting",
+          "paths": ["internal/reporting/*"]
+        },
+        {
+          "name": "evidence ledger",
+          "paths": ["internal/evidence/*"]
+        },
+        {
+          "name": "benchmark progress telemetry",
+          "paths": ["internal/progress/*"]
+        },
+        {
+          "name": "extension plugin system",
+          "paths": ["internal/extensions/*"]
+        },
+        {
+          "name": "local gateway proxy",
+          "paths": ["internal/proxy/*"]
+        },
+        {
+          "name": "client connection and launch",
+          "paths": ["internal/clientconnect/*"]
+        },
+        {
+          "name": "workspace store",
+          "paths": ["internal/store/*"]
+        },
+        {
+          "name": "configuration and toml codecs",
+          "paths": ["internal/config/*", "internal/toml/*"]
+        },
+        {
+          "name": "platform detection and hardware probes",
+          "paths": ["internal/platforms/*", "internal/osenv/*"]
+        },
+        {
+          "name": "filesystem lock cleanup and redaction safety",
+          "paths": [
+            "internal/fileio/*",
+            "internal/hostlock/*",
+            "internal/cleanup/*",
+            "internal/redaction/*",
+            "internal/logging/*"
+          ]
+        },
+        {
+          "name": "governance contracts",
+          "paths": ["internal/governance/*"]
+        },
+        {
+          "name": "studio desktop shell",
+          "paths": [
+            "studio/main.go",
+            "studio/options.go",
+            "studio/dev_mode.go",
+            "studio/dev_mode_release.go",
+            "studio/dev_mode_release_test.go",
+            "studio/internal_dispatch_test.go",
+            "studio/options_release_test.go"
+          ]
+        },
+        {
+          "name": "remote node daemon entrypoint",
+          "paths": ["studio/cmd/inferyardd/*"]
+        },
+        {
+          "name": "studio core services",
+          "paths": ["studio/internal/core/*"]
+        },
+        {
+          "name": "studio pages",
+          "paths": ["studio/internal/pages/*"]
+        },
+        {
+          "name": "studio design system",
+          "paths": ["studio/internal/design/*", "studio/internal/dots/*", "studio/internal/icons/*"]
+        },
+        {
+          "name": "studio localization",
+          "paths": ["studio/internal/l10n/*"]
+        },
+        {
+          "name": "studio desktop integration",
+          "paths": ["studio/internal/desktop/*"]
+        },
+        {
+          "name": "studio mcp server",
+          "paths": ["studio/internal/mcp/*"]
+        },
+        {
+          "name": "studio local node service",
+          "paths": ["studio/internal/localnode/*"]
+        },
+        {
+          "name": "studio remote node agent",
+          "paths": ["studio/internal/remotenode/*"]
+        },
+        {
+          "name": "studio remote transport",
+          "paths": ["studio/internal/remote/*"]
+        },
+        {
+          "name": "studio inferyard report parser",
+          "paths": ["studio/internal/inferyard/*"]
+        },
+        {
+          "name": "studio packaging and build scripts",
+          "paths": ["studio/scripts/*"]
+        },
+        {
+          "name": "studio e2e and ui verification",
+          "paths": ["studio/tests/*"]
+        },
+        {
+          "name": "installer script verification",
+          "paths": ["scripts/*.py"]
+        },
+        {
+          "name": "release and r2 distribution tooling",
+          "paths": [
+            "tools/release*.py",
+            "tools/publish_r2_release.py",
+            "tools/r2_account_budget.py",
+            "tools/sync_r2_engines.py",
+            "tools/sync_org_avatars.py",
+            "tools/ensure_r2_cors.py",
+            "tools/macos_sign.py",
+            "tools/test_release*.py",
+            "tools/test_publish_r2_release.py",
+            "tools/test_r2_account_budget.py",
+            "tools/test_sync_r2_engines.py",
+            "tools/test_sync_r2_retry.py",
+            "tools/test_sync_org_avatars.py",
+            "tools/test_ensure_r2_cors.py",
+            "tools/test_macos_sign.py",
+            "tools/test_nightly_ci.py"
+          ]
+        },
+        {
+          "name": "engine integration gate tooling",
+          "paths": ["tools/engine_gate/*", "tools/test_engine_gate*.py"]
+        },
+        {
+          "name": "model e2e verification tooling",
+          "paths": ["tools/model_e2e/*", "tools/test_model_e2e.py"]
+        },
+        {
+          "name": "catalog security and tsnet credential tooling",
+          "paths": [
+            "tools/check_catalog_hf_security.py",
+            "tools/test_check_catalog_hf_security.py",
+            "tools/mint_tsnet_key.py",
+            "tools/test_mint_tsnet_key.py"
+          ]
+        },
+        {
+          "name": "developer workflow and hardware regression tooling",
+          "paths": [
+            "tools/dev.py",
+            "tools/test_changed.py",
+            "tools/review_probe.py",
+            "tools/test_review_probe.py",
+            "tools/regress_hardware.py",
+            "tools/test_regress_hardware.py",
+            "tools/daily_ops_preflight.py",
+            "tools/test_daily_ops_preflight.py",
+            "tools/test_governance.py"
+          ]
+        }
+      ]
+    },
+    "architecture.structure": {
+      "placements": [
+        {
+          "name": "Go main entrypoints live in cmd or studio entry packages",
+          "paths": ["*/main.go"],
+          "allowed_paths": ["cmd/*", "studio/main.go", "studio/cmd/*", "studio/tests/*"]
+        },
+        {
+          "name": "engine and agent drivers live in their domain packages",
+          "paths": ["*/driver_*.go"],
+          "allowed_paths": ["internal/engine/*", "internal/agentbench/*"]
+        },
+        {
+          "name": "embedded MLX engine scripts live under internal/embedded/data",
+          "paths": ["*mlx_backend.py", "*mlx_server.py"],
+          "allowed_paths": ["internal/embedded/data/*"]
+        },
+        {
+          "name": "studio UI stage scripts live under studio/tests/ui",
+          "paths": ["*_stage.py"],
+          "allowed_paths": ["studio/tests/ui/*"]
+        },
+        {
+          "name": "studio packaging scripts live under studio/scripts",
+          "paths": ["*package.py", "*release_common.py", "*_installer.py"],
+          "allowed_paths": ["studio/scripts/*"]
+        },
+        {
+          "name": "python test modules stay within tooling or studio verification trees",
+          "paths": ["*test_*.py"],
+          "allowed_paths": ["tools/*", "scripts/*", "studio/scripts/*", "studio/tests/*"]
         }
       ]
     }

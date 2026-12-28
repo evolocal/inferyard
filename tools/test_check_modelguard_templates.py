@@ -58,7 +58,7 @@ class CheckModelguardTemplatesTest(unittest.TestCase):
             self.assertIn(m1.resolve(), targets)
             self.assertIn(m2.resolve(), targets)
 
-            def fake_runner(target: Path, *, repo_root: Path, inferyard_bin: str = "") -> tool.AuditResult:
+            def fake_runner(target: Path, **_: Path | str) -> tool.AuditResult:
                 if target.name == "a.gguf":
                     return {
                         "target": str(target),

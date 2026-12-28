@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func TestMatrixSupervisorHelperServerProcess(t *testing.T) {
+func TestMatrixSupervisorHelperServerProcess(_ *testing.T) {
 	if os.Getenv("INFERYARD_TEST_SUPERVISOR_SERVER") != "1" {
 		return
 	}

@@ -289,7 +289,7 @@ class SyncR2EnginesTests(unittest.TestCase):
                 return _cp(0)
             raise AssertionError(f"unexpected cmd: {cmd}")
 
-        def corrupt_downloader(url: str, dest: Path) -> tuple[str, int]:
+        def corrupt_downloader(_: str, dest: Path) -> tuple[str, int]:
             tampered = b"tampered-data"
             dest.write_bytes(tampered)
             return _sha(tampered), len(tampered)
@@ -335,7 +335,7 @@ class SyncR2EnginesTests(unittest.TestCase):
                 rc = sync_mod.sync_r2_engines(
                     bucket=BUCKET, endpoint_url=ENDPOINT, manifest_json=mpath,
                     summary_json=summary_path, runner=fake_runner,
-                    downloader=lambda u, d: (downloads.append(u), ("0" * 64, 0))[1],
+                    downloader=lambda u, _: (downloads.append(u), ("0" * 64, 0))[1],
                 )
             self.assertEqual(rc, 1)
             self.assertEqual(downloads, [])
@@ -391,7 +391,7 @@ class SyncR2EnginesTests(unittest.TestCase):
                 return _cp(0)
             raise AssertionError(f"unexpected cmd: {cmd}")
 
-        def fake_downloader(url: str, dest: Path) -> tuple[str, int]:
+        def fake_downloader(_: str, dest: Path) -> tuple[str, int]:
             dest.write_bytes(new_payload)
             return _sha(new_payload), int(1.5 * GB)
 
@@ -657,7 +657,7 @@ class SyncR2EnginesTests(unittest.TestCase):
         uploaded: list[str] = []
         deleted: list[str] = []
 
-        def stale_cf_fetcher(url: str, token: str) -> dict[str, budget.JsonData]:
+        def stale_cf_fetcher(url: str, _: str) -> dict[str, budget.JsonData]:
             if url.endswith("/r2/buckets"):
                 return {"success": True, "result": {"buckets": [{"name": BUCKET}, {"name": "other"}]}}
             if url.endswith(f"/r2/buckets/{BUCKET}/usage"):

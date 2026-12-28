@@ -66,7 +66,7 @@ class StagedRemoteEnv:
     host_inferyard_snapshot: dict[str, str] | None
 
 
-def stage_fake_llama_server(agent_workspace: Path, _build_scratch: Path | None = None) -> Path:
+def stage_fake_llama_server(agent_workspace: Path, _: Path | None = None) -> Path:
     return build_fake_llama_server(
         (agent_workspace / "engines" / FAKE_ENGINE_DIR_NAME).resolve(),
         version_banner=f"version: 10743 (adfffbe41) {FAKE_ENGINE_RELEASE}",
@@ -149,15 +149,15 @@ class RemoteAgentController:
     def __enter__(self) -> RemoteAgentController:
         return self
 
-    def __exit__(self, _t: type[BaseException] | None, _v: BaseException | None, _tb: TracebackType | None) -> None:
+    def __exit__(self, *_: type[BaseException] | BaseException | TracebackType | None) -> None:
         self.close()
 
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
         ctrl = self
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: str | int | float | bool | None) -> None:
-                del fmt, args
+            def log_message(self, *_: str | int | float | bool | None) -> None:
+                pass
 
             def _send(self, status: int, body: dict[str, JsonData]) -> None:
                 raw = json.dumps(body).encode("utf-8")

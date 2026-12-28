@@ -125,7 +125,7 @@ func TestStrataAutoTunePlanRunProgressCancelAndAutoBenchmark(t *testing.T) {
 				Skipped: []tuning.StrataTunePlanSkipped{{Name: "kv_q8", Reason: "requires allow_small_differences"}},
 			}, nil
 		},
-		RunTune: func(ctx context.Context, _ map[string]any, _ string, _ tuning.StrataTuneOptions, onProgress func(tuning.StrataTuneProgress)) (tuning.StrataTuneResult, error) {
+		RunTune: func(_ context.Context, _ map[string]any, _ string, _ tuning.StrataTuneOptions, onProgress func(tuning.StrataTuneProgress)) (tuning.StrataTuneResult, error) {
 			p1 := tuning.StrataTuneProgress{Phase: "baseline", Step: 1, TotalSteps: 2, ElapsedSeconds: 5, Message: "measuring baseline"}
 			onProgress(p1)
 			progMu.Lock()

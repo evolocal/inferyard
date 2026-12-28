@@ -379,7 +379,7 @@ func TestVerifiedFeedDefaultGateHotUpdateChecksumAndCUDARuntimes(t *testing.T) {
 	})
 
 	var upstreamHits atomic.Int32
-	trapSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	trapSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		upstreamHits.Add(1)
 		http.Error(w, "upstream must not be called", http.StatusForbidden)
 	}))

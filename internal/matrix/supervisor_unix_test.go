@@ -18,7 +18,7 @@ import (
 	"inferyard/internal/supervisor/proctree"
 )
 
-func TestMatrixTerminateHelperEscapedWorker(t *testing.T) {
+func TestMatrixTerminateHelperEscapedWorker(_ *testing.T) {
 	if os.Getenv("INFERYARD_TEST_ESCAPED_WORKER") != "1" {
 		return
 	}
@@ -234,7 +234,7 @@ func TestTerminateServiceTreeKillsOrphanWorkersAndBypassesTableCache(t *testing.
 	})
 }
 
-func TestMatrixTerminateHelperRootSpawnsEscaped(t *testing.T) {
+func TestMatrixTerminateHelperRootSpawnsEscaped(_ *testing.T) {
 	if os.Getenv("INFERYARD_TEST_ROOT_SPAWN_ESCAPED") != "1" {
 		return
 	}

@@ -48,7 +48,7 @@ _PUBLIC_DOWNLOAD_HEADERS: dict[str, str] = {"User-Agent": "inferyard-engine-gate
 
 
 def _resolve_asset_hash_and_size(
-    asset: dict[str, JsonData], *, no_download_hash: bool, hash_downloader: HashDownloader, headers: dict[str, str]
+    asset: dict[str, JsonData], *, no_download_hash: bool, hash_downloader: HashDownloader
 ) -> tuple[str, int] | None:
     url = str(asset.get("browser_download_url") or "").strip()
     size_raw = asset.get("size")
@@ -164,7 +164,7 @@ def discover_github_release(
             if not build.auto_install:
                 continue
             return rel, TrackCandidateDiff(rel.track, rel.family, rel.version, new_version, False, f"missing asset matching {pattern!r} for {build.id}")
-        resolved = _resolve_asset_hash_and_size(matched, no_download_hash=no_download_hash, hash_downloader=hash_downloader, headers=headers)
+        resolved = _resolve_asset_hash_and_size(matched, no_download_hash=no_download_hash, hash_downloader=hash_downloader)
         if resolved is None:
             return rel, TrackCandidateDiff(rel.track, rel.family, rel.version, new_version, False, f"missing sha256 digest for {matched.get('name')}")
         fname, dl_url = str(matched["name"]), str(matched["browser_download_url"])
@@ -303,8 +303,8 @@ def discover_paired_wheels(
 
     main_tag, main_whl = main_idx[chosen_ver]
     _, comp_whl = comp_idx[chosen_ver]
-    res_main = _resolve_asset_hash_and_size(main_whl, no_download_hash=no_download_hash, hash_downloader=hash_downloader, headers=headers)
-    res_comp = _resolve_asset_hash_and_size(comp_whl, no_download_hash=no_download_hash, hash_downloader=hash_downloader, headers=headers)
+    res_main = _resolve_asset_hash_and_size(main_whl, no_download_hash=no_download_hash, hash_downloader=hash_downloader)
+    res_comp = _resolve_asset_hash_and_size(comp_whl, no_download_hash=no_download_hash, hash_downloader=hash_downloader)
     if res_main is None or res_comp is None:
         return rel, TrackCandidateDiff(rel.track, rel.family, rel.version, chosen_ver, False, "missing paired wheel digest")
 
@@ -353,7 +353,7 @@ def discover_github_wheel(
     )
     if whl is None:
         return rel, TrackCandidateDiff(rel.track, rel.family, rel.version, ver, False, "no cp312 macOS wheel found")
-    resolved = _resolve_asset_hash_and_size(whl, no_download_hash=no_download_hash, hash_downloader=hash_downloader, headers=headers)
+    resolved = _resolve_asset_hash_and_size(whl, no_download_hash=no_download_hash, hash_downloader=hash_downloader)
     if resolved is None:
         return rel, TrackCandidateDiff(rel.track, rel.family, rel.version, ver, False, "missing wheel digest")
 

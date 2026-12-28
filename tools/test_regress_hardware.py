@@ -80,7 +80,7 @@ class RegressHardwareTest(unittest.TestCase):
             kp, skp_p = Path(tmp) / "keep.json", Path(tmp) / "skip.json"
             with contextlib.redirect_stdout(io.StringIO()):
                 rc_k = rh.main(["--profile", "cross-os", "--platform", "darwin", "--keep-going", "--summary-json", str(kp)], runner=lambda t: (keep_calls.append(t), exit_map[t])[1])
-                rc_skp = rh.main(["--profile", "macos-ui", "--platform", "linux", "--summary-json", str(skp_p)], runner=lambda _t: 1)
+                rc_skp = rh.main(["--profile", "macos-ui", "--platform", "linux", "--summary-json", str(skp_p)], runner=lambda _: 1)
             self.assertEqual((rc_k, len(keep_calls)), (1, 4))
             self.assertEqual(json.loads(kp.read_text(encoding="utf-8"))["counts"], {"pass": 2, "fail": 1, "skipped_busy": 0, "skipped_offline": 1, "skipped_os": 0})
             self.assertEqual((rc_skp, json.loads(skp_p.read_text(encoding="utf-8"))["counts"]["skipped_os"]), (0, 4))

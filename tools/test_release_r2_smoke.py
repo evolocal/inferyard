@@ -44,8 +44,8 @@ class _FixtureServer:
                     self.send_header("Content-Length", "1"); self.end_headers(); self.wfile.write(body[:1]); return
                 self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 
-            def log_message(self, fmt: str, *args: str | int | float | bool | None) -> None:
-                del fmt, args
+            def log_message(self, *_: str | int | float | bool | None) -> None:
+                pass
 
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _H)
         self.base_url = f"http://127.0.0.1:{int(self._server.server_address[1])}"
@@ -54,7 +54,7 @@ class _FixtureServer:
     def __enter__(self) -> _FixtureServer:
         self._thread.start(); return self
 
-    def __exit__(self, _exc_type: type[BaseException] | None, _exc_val: BaseException | None, _exc_tb: BaseException | None) -> None:
+    def __exit__(self, *_: type[BaseException] | BaseException | None) -> None:
         self._server.shutdown(); self._server.server_close(); self._thread.join(timeout=5)
 
 
@@ -238,8 +238,8 @@ class ReleaseR2SmokeTest(unittest.TestCase):
                 self.assertTrue(any(needle in str(x) and needle2 in str(x) for x in val))
 
     def test_allow_offline_and_is_safe_url(self) -> None:
-        def offline_opener(_req: url_request.Request, *, timeout: float = 15.0) -> smoke._HttpResponse:
-            raise url_error.URLError(socket.gaierror("DNS lookup failed"))
+        def offline_opener(req: url_request.Request, **_: float) -> smoke._HttpResponse:
+            raise url_error.URLError(f"DNS lookup failed for {req.full_url}")
 
         with tempfile.TemporaryDirectory() as tmp:
             sp = Path(tmp) / "off.json"

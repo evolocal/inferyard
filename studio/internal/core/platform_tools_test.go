@@ -111,7 +111,7 @@ func TestChatSQLiteFallbackThinkSplitterAndMagpieOnboarding(t *testing.T) {
 	if !strings.HasPrefix(link, "magpie://import?") {
 		t.Fatalf("unexpected Magpie link: %q", link)
 	}
-	magpieSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	magpieSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"name":"magpie","version":"1.2.3"}`))
 	}))
 	defer magpieSrv.Close()

@@ -148,7 +148,7 @@ func TestResponsesSSEBridgeTruncatedEOFAndLegitimateTerminals(t *testing.T) {
 	})
 
 	t.Run("upstream_error_chunk_does_not_save_history", func(t *testing.T) {
-		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")
 			_, _ = io.WriteString(w, "data: {\"error\":{\"type\":\"server_error\",\"message\":\"oom\"}}\n\n")
@@ -261,7 +261,7 @@ func TestResponsesSSEBridgeTruncatedEOFAndLegitimateTerminals(t *testing.T) {
 
 	for _, tc := range legitCases {
 		t.Run(tc.name, func(t *testing.T) {
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = io.WriteString(w, tc.sse)
 			}))
@@ -450,7 +450,7 @@ func TestResponsesNonStreamingBridgeRejectsErrorsAndMalformed200(t *testing.T) {
 	}
 
 	t.Run("valid_empty_content_completion_still_succeeds", func(t *testing.T) {
-		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"id":"c1","choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}`)
 		}))

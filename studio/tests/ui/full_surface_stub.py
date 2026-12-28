@@ -293,8 +293,8 @@ def _filter_rows(rows: list[JsonRow], query: dict[str, list[str]]) -> list[JsonR
 class _BaseStubHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, fmt: str, *args: str | int | float | BaseException | None) -> None:
-        del fmt, args
+    def log_message(self, *_: str | int | float | BaseException | None) -> None:
+        pass
 
     def _send_bytes(
         self, status: int, body: bytes, content_type: str, extra: dict[str, str] | None = None
@@ -489,5 +489,5 @@ class FullSurfaceStubs:
     def __enter__(self) -> FullSurfaceStubs:
         return self
 
-    def __exit__(self, _t: type[BaseException] | None, _v: BaseException | None, _tb: TracebackType | None) -> None:
+    def __exit__(self, *_: type[BaseException] | BaseException | TracebackType | None) -> None:
         self.close()

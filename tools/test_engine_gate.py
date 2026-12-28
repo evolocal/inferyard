@@ -13,6 +13,7 @@ import textwrap
 import threading
 import unittest
 from dataclasses import replace
+from functools import partial
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -177,6 +178,13 @@ else: sys.exit(2)
 """
 
 
+def _launch_spec_builder(
+    *args: EnginePlan | Path | int, extra_env: dict[str, str] | None = None, cwd_engine_dir: bool = False,
+) -> LaunchSpec:
+    _, exe, engine_dir, mdl, port, work_dir = args
+    return LaunchSpec((sys.executable, str(exe), "--port", str(port)), Path(str(engine_dir if cwd_engine_dir else work_dir)), dict(extra_env or {}), "smollm2-gate", Path(str(mdl)))
+
+
 def _gh_asset(name: str, url: str, size: int, sha: str) -> dict[str, JsonData]:
     return {"name": name, "browser_download_url": url, "size": size, "digest": f"sha256:{sha}"}
 
@@ -232,7 +240,7 @@ class TestManifestAndHost(unittest.TestCase):
         self.assertEqual(parse_rtx_series("NVIDIA GeForce RTX 5080"), "50")
         self.assertEqual(parse_rtx_series("Tesla T4"), "")
 
-        def fake_smi(_cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        def fake_smi(_: list[str]) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess([], 0, "NVIDIA GeForce RTX 4070 Ti, 12288\n", "")
 
         self.assertEqual(probe_nvidia_gpu(fake_smi), ("NVIDIA GeForce RTX 4070 Ti", 12288, "40"))
@@ -323,8 +331,7 @@ class TestEnginePlanning(unittest.TestCase):
                 "go": str(go_dir / "go"),
             }
 
-            def _fake_run(cmd: list[str], *, capture_output: bool = False, text: bool = False, check: bool = False) -> _Completed:
-                del capture_output, text, check
+            def _fake_run(cmd: list[str], **_: bool) -> _Completed:
                 calls.append(cmd)
                 return _Completed(mapping.get(cmd[-1], ""))
 
@@ -507,13 +514,13 @@ class TestContractExecution(unittest.TestCase):
             opts = ContractOptions(inferyard_bin=fake_cli, cache_dir=root / "cache", health_timeout_s=15.0, inference_timeout_s=15.0)
 
             seen_work_dirs: list[Path] = []
-            def _capture_launch(_p: EnginePlan, exe: Path, _ed: Path, mdl: Path, port: int, wd: Path) -> LaunchSpec:
-                seen_work_dirs.append(wd)
-                return LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl)
+            def _capture_launch(*args: EnginePlan | Path | int) -> LaunchSpec:
+                seen_work_dirs.append(Path(str(args[5])))
+                return _launch_spec_builder(*args)
 
             res = run_engine_contract(
                 catalog, plan, host, opts,
-                model_resolver=lambda _p, _c, _b, _e: fake_model,
+                model_resolver=lambda *_: fake_model,
                 launch_builder=_capture_launch,
             )
             self.assertEqual(res.status, STATUS_PASS, res.reason)
@@ -558,7 +565,7 @@ class TestContractExecution(unittest.TestCase):
                         health_timeout_s=15.0,
                         inference_timeout_s=15.0,
                     ),
-                    model_resolver=lambda _p, _c, _b, _e: vllm_model,
+                    model_resolver=lambda *_: vllm_model,
                 )
                 self.assertEqual(vllm_res.status, STATUS_PASS, vllm_res.reason)
                 recorded_rpc = Path(rpc_record.read_text(encoding="utf-8").strip())
@@ -574,8 +581,8 @@ class TestContractExecution(unittest.TestCase):
 
             fail_res = run_engine_contract(
                 catalog, plan, host, opts,
-                model_resolver=lambda _p, _c, _b, _e: fake_model,
-                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {"FAKE_FAIL_CHAT": "1"}, "smollm2-gate", mdl),
+                model_resolver=lambda *_: fake_model,
+                launch_builder=partial(_launch_spec_builder, extra_env={"FAKE_FAIL_CHAT": "1"}),
             )
             self.assertEqual(fail_res.status, STATUS_FAIL)
             self.assertEqual(fail_res.exit_code, EXIT_FAIL)
@@ -587,8 +594,8 @@ class TestContractExecution(unittest.TestCase):
 
             skip_res = run_engine_contract(
                 catalog, plan, host, replace(opts, skip_benchmark=True),
-                model_resolver=lambda _p, _c, _b, _e: fake_model,
-                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((sys.executable, str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl),
+                model_resolver=lambda *_: fake_model,
+                launch_builder=_launch_spec_builder,
             )
             assert skip_res.attestation is not None
             self.assertEqual(skip_res.attestation.stages["mini_benchmark"], "SKIPPED")
@@ -604,7 +611,7 @@ class TestDiscoverAndPromote(unittest.TestCase):
         self.base_catalog = load_catalog(DEFAULT_MANIFEST_PATH)
 
     def test_discover_all_upstream_kinds_never_modifies_base(self) -> None:
-        def fake_fetch(url: str, _headers: dict[str, str]) -> JsonData:
+        def fake_fetch(url: str, _: dict[str, str]) -> JsonData:
             if "ggml-org/llama.cpp/releases" in url:
                 return [{"tag_name": "b13001", "draft": False, "prerelease": False, "assets": [
                     _gh_asset("llama-b13001-bin-macos-arm64.tar.gz", "https://example.com/a.tar.gz", 100, _SHA_A),
@@ -631,7 +638,7 @@ class TestDiscoverAndPromote(unittest.TestCase):
         before_hash = hashlib.sha256(DEFAULT_MANIFEST_PATH.read_bytes()).hexdigest()
         cand, diffs = discover_candidates(
             self.base_catalog, tracks=("llama-cpp-upstream", "llama-cpp-prism-win", "mlx-lm", "vllm", "omlx"),
-            fetch_json=fake_fetch, hash_downloader=lambda _u, _h: (_SHA_A, 123),
+            fetch_json=fake_fetch, hash_downloader=lambda *_: (_SHA_A, 123),
         )
         by_track = {d.track: d for d in diffs}
         self.assertTrue(by_track["llama-cpp-upstream"].changed)
@@ -766,15 +773,7 @@ class TestDiscoverAndPromote(unittest.TestCase):
                 resolve_model_fixture(by_t["strata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env)
             poly_urls: list[str] = []
 
-            def _fake_ensure(
-                url: str,
-                dest: Path,
-                *,
-                timeout_s: float = 300.0,
-                expected_sha256: str = "",
-                fallback_urls: tuple[str, ...] = (),
-            ) -> Path:
-                del timeout_s, expected_sha256, fallback_urls
+            def _fake_ensure(url: str, dest: Path, **_: float | str | tuple[str, ...]) -> Path:
                 poly_urls.append(url)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(b"FAKE")
@@ -791,8 +790,7 @@ class TestDiscoverAndPromote(unittest.TestCase):
             cfg.write_text("{}", encoding="utf-8")
             self.assertEqual(resolve_model_fixture(by_t["strata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env), cfg)
             seen_cmds: list[list[str]] = []
-            def _fake_cli(cmd: list[str], *, env: dict[str, str], timeout_s: float, cwd: Path | None = None) -> tuple[int, dict[str, JsonData], str]:
-                del env, timeout_s, cwd
+            def _fake_cli(cmd: list[str], **_: dict[str, str] | float | Path | None) -> tuple[int, dict[str, JsonData], str]:
                 seen_cmds.append(cmd)
                 if cmd[1:3] == ["config", "create"]:
                     cand = Path(cmd[cmd.index("--out") + 1]) / "candidate.toml"
@@ -923,7 +921,7 @@ class TestDiscoverAndPromote(unittest.TestCase):
             turns = [0]
 
             class Handler(BaseHTTPRequestHandler):
-                def log_message(self, _fmt: str, *_args: str | int) -> None:
+                def log_message(self, *_: str | int) -> None:
                     return
 
                 def do_GET(self) -> None:
@@ -1066,7 +1064,7 @@ class TestSplashIntegration(unittest.TestCase):
         ):
             self.assertFalse(_matches_asset_pattern(rejected, pattern), f"must reject {rejected}")
 
-        def fake_fetch(url: str, _headers: dict[str, str]) -> JsonData:
+        def fake_fetch(url: str, _: dict[str, str]) -> JsonData:
             self.assertIn("incoai/splash/releases", url)
             return [{
                 "tag_name": "1.10.0",
@@ -1082,7 +1080,7 @@ class TestSplashIntegration(unittest.TestCase):
             }]
 
         updated, diff = discover_github_release(
-            self.splash_rel, fetch_json=fake_fetch, hash_downloader=lambda _u, _h: (_SHA_F, 1), no_download_hash=False,
+            self.splash_rel, fetch_json=fake_fetch, hash_downloader=lambda *_: (_SHA_F, 1), no_download_hash=False,
         )
         self.assertTrue(diff.changed)
         self.assertEqual((updated.id, updated.version, updated.revision), ("splash-1.10.0", "1.10.0", "1.10.0"))
@@ -1195,7 +1193,7 @@ class TestSplashIntegration(unittest.TestCase):
             ready_calls = [0]
 
             class SplashHandler(BaseHTTPRequestHandler):
-                def log_message(self, _fmt: str, *_args: str | int) -> None:
+                def log_message(self, *_: str | int) -> None:
                     return
 
                 def do_GET(self) -> None:
@@ -1579,7 +1577,7 @@ class TestAutoTuneStage(unittest.TestCase):
                 )
                 res = run_engine_contract(
                     self.catalog, plan, host, opts,
-                    model_resolver=lambda _p, _c, _b, _e: fake_model,
+                    model_resolver=lambda *_: fake_model,
                 )
                 evs = (
                     [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -1689,8 +1687,8 @@ class TestAutoTuneStage(unittest.TestCase):
             res_inf_fail = run_engine_contract(
                 self.catalog, plan, host,
                 ContractOptions(inferyard_bin=fake_cli, cache_dir=root / "cache", with_tune=True, gpu_lock=lock, health_timeout_s=15.0, inference_timeout_s=15.0, stage_artifacts=False),
-                model_resolver=lambda _p, _c, _b, _e: fake_model,
-                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec((str(exe), "--port", str(port)), wd, {"FAKE_FAIL_CHAT": "1"}, "smollm2-gate", mdl),
+                model_resolver=lambda *_: fake_model,
+                launch_builder=lambda *args: LaunchSpec((str(args[1]), "--port", str(args[4])), args[5], {"FAKE_FAIL_CHAT": "1"}, "smollm2-gate", args[3]),
             )
             self.assertFalse(lock.locked())
             self.assertEqual(res_inf_fail.status, STATUS_FAIL)
@@ -1725,10 +1723,8 @@ class TestAutoTuneStage(unittest.TestCase):
             )
             res_omlx = run_engine_contract(
                 self.catalog, omlx_plan, mac_host, opts,
-                model_resolver=lambda _p, _c, _b, _e: model_dir,
-                launch_builder=lambda _p, exe, _ed, mdl, port, wd: LaunchSpec(
-                    (sys.executable, str(exe), "--port", str(port)), wd, {}, "smollm2-gate", mdl,
-                ),
+                model_resolver=lambda *_: model_dir,
+                launch_builder=_launch_spec_builder,
             )
             self.assertEqual(res_omlx.status, STATUS_PASS, res_omlx.reason)
             assert res_omlx.attestation is not None
@@ -1803,7 +1799,8 @@ class TestAutoTuneStage(unittest.TestCase):
         plans, _ = plan_track_runs(self.catalog, host, tracks=("llama-cpp-upstream", "llama-cpp-prism"))
         seen_opts: list[tuple[bool, float]] = []
 
-        def fake_contract(_cat: VerifiedCatalog, plan: EnginePlan, _host: HostCapabilities, opts: ContractOptions) -> EngineRunResult:
+        def fake_contract(*args: VerifiedCatalog | EnginePlan | HostCapabilities | ContractOptions) -> EngineRunResult:
+            _, plan, _, opts = args
             seen_opts.append((opts.with_tune, opts.tune_minutes))
             return EngineRunResult(
                 track=plan.track,

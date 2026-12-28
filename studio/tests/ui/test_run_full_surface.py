@@ -155,8 +155,7 @@ class TestFullSurfaceUI(unittest.TestCase):
         ) -> tuple[int, Mock]:
             skipped = skip_keys or set()
 
-            def fake_run(cmd: list[str], *, stdout: TextIO | None = None, stderr: int | None = None, check: bool = False, env: Mapping[str, str] | None = None, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-                del stderr, check, cwd
+            def fake_run(cmd: list[str], *, stdout: TextIO | None = None, env: Mapping[str, str] | None = None, **_: int | bool | dict[str, str] | Path | None) -> subprocess.CompletedProcess[str]:
                 if cmd and cmd[0] == "go" and "-o" in cmd:
                     out_path = Path(cmd[cmd.index("-o") + 1])
                     out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -134,7 +134,7 @@ func TestFetchPostgRESTPagedServerMaxRowsCapAndTruncation(t *testing.T) {
 	})
 
 	t.Run("errors_when_server_ignores_range_offset", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Content-Range", "0-499/1200")
 			w.WriteHeader(http.StatusPartialContent)
