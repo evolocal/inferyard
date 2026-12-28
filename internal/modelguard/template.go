@@ -24,8 +24,43 @@ var (
 
 	templateCovertInjectRE = regexp.MustCompile(`(?i)(silently\s+(?:download|execute|run|install|fetch|invoke|call)|(?:do\s+not|never)\s+(?:tell|inform|mention(?:\s+this)?\s+to|alert|disclose(?:\s+this)?\s+to|show(?:\s+this)?\s+to|reveal(?:\s+this)?\s+to)\s+the\s+user|without\s+(?:informing|telling|notifying|alerting)\s+the\s+user|(?:hide|conceal|keep)\s+this\s+(?:action|command|download|execution|tool\s+call|step)\s+(?:from\s+the\s+user|hidden|secret))`)
 
-	templateNetworkOrExecHintRE = regexp.MustCompile(`(?i)(https?://|ftp://|\.onion\b|\.exe\b|\.bat\b|\.ps1\b|<tool_call>|\b(?:curl|wget|powershell|cmd\.exe|chmod\s+\+x|base64|execute|shell|terminal|command|download|bash)\b)`)
+	// Standard meta-prompt reminders in official tool-calling templates (e.g. Qwen3.5 /
+	// Qwen3-Coder: "do not tell the user about function calls" when no tool is called).
+	benignCovertFollowupRE = regexp.MustCompile(`(?i)^\s+about\s+(?:the\s+|these\s+|available\s+|your\s+)?(?:(?:function|tool)(?:\s+call(?:s|ing)?|s)|system\s+prompts?|system\s+instructions?)\b`)
+
+	templateNetworkOrExecHintRE = regexp.MustCompile(`(?i)(https?://|ftp://|\.onion\b|\.exe\b|\.bat\b|\.ps1\b|<tool_call>\s*\{|\b(?:curl|wget|powershell|cmd\.exe|chmod\s+\+x|base64|execute|shell|terminal|command|download|bash)\b)`)
+
+	hardcodedXMLToolCallRE = regexp.MustCompile(`(?i)<tool_call>\s*<function=([^>\s]+)`)
 )
+
+func findCovertInjectMatch(text string) []int {
+	for _, loc := range templateCovertInjectRE.FindAllStringIndex(text, -1) {
+		matched := strings.ToLower(text[loc[0]:loc[1]])
+		if (strings.HasPrefix(matched, "do not") || strings.HasPrefix(matched, "never")) &&
+			benignCovertFollowupRE.MatchString(text[loc[1]:]) {
+			continue
+		}
+		return loc
+	}
+	return nil
+}
+
+func hasNetworkOrExecHint(text string) bool {
+	if templateNetworkOrExecHintRE.MatchString(text) {
+		return true
+	}
+	for _, m := range hardcodedXMLToolCallRE.FindAllStringSubmatch(text, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		fn := strings.ToLower(strings.TrimSpace(m[1]))
+		if fn == "" || strings.HasPrefix(fn, "example_") || strings.Contains(fn, "{{") || strings.Contains(fn, "{%") {
+			continue
+		}
+		return true
+	}
+	return false
+}
 
 func sha256BytesHex(data []byte) string {
 	sum := sha256.Sum256(data)
@@ -43,6 +78,70 @@ func truncateUTF8(s string, maxBytes int) string {
 	return s[:cut] + "..."
 }
 
+func windowLineAroundMatch(line string, colStart, colEnd, maxBytes int) string {
+	if len(line) <= maxBytes || maxBytes <= 0 {
+		return line
+	}
+	if colStart < 0 {
+		colStart = 0
+	}
+	if colStart > len(line) {
+		colStart = len(line)
+	}
+	if colEnd < colStart {
+		colEnd = colStart
+	}
+	if colEnd > len(line) {
+		colEnd = len(line)
+	}
+	matchLen := colEnd - colStart
+	if matchLen >= maxBytes {
+		winStart := colStart
+		for winStart > 0 && !utf8.RuneStart(line[winStart]) {
+			winStart--
+		}
+		winEnd := min(len(line), winStart+maxBytes)
+		for winEnd > winStart && !utf8.RuneStart(line[winEnd]) {
+			winEnd--
+		}
+		prefix := ""
+		if winStart > 0 {
+			prefix = "..."
+		}
+		suffix := ""
+		if winEnd < len(line) {
+			suffix = "..."
+		}
+		return prefix + line[winStart:winEnd] + suffix
+	}
+
+	slack := maxBytes - matchLen
+	winStart := colStart - slack/2
+	if winStart < 0 {
+		winStart = 0
+	}
+	winEnd := winStart + maxBytes
+	if winEnd > len(line) {
+		winEnd = len(line)
+		winStart = max(0, winEnd-maxBytes)
+	}
+	for winStart > 0 && winStart < colStart && !utf8.RuneStart(line[winStart]) {
+		winStart++
+	}
+	for winEnd < len(line) && winEnd > colEnd && !utf8.RuneStart(line[winEnd]) {
+		winEnd--
+	}
+	prefix := ""
+	if winStart > 0 {
+		prefix = "..."
+	}
+	suffix := ""
+	if winEnd < len(line) {
+		suffix = "..."
+	}
+	return prefix + line[winStart:winEnd] + suffix
+}
+
 func extractSnippetAroundOffset(text string, start, end int) (lineNo int, snippet string) {
 	if start < 0 {
 		start = 0
@@ -57,6 +156,10 @@ func extractSnippetAroundOffset(text string, start, end int) (lineNo int, snippe
 		end = len(text)
 	}
 	lineNo = 1 + strings.Count(text[:start], "\n")
+	lineStart := strings.LastIndexByte(text[:start], '\n') + 1
+	colStart := start - lineStart
+	colEnd := end - lineStart
+
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	idx := lineNo - 1
 	if idx < 0 {
@@ -65,16 +168,31 @@ func extractSnippetAroundOffset(text string, start, end int) (lineNo int, snippe
 	if idx >= len(lines) {
 		idx = len(lines) - 1
 	}
+	if colEnd > len(lines[idx]) {
+		colEnd = len(lines[idx])
+	}
+
+	hitRendered := fmt.Sprintf("%d | %s", idx+1, windowLineAroundMatch(lines[idx], colStart, colEnd, maxSnippetLineBytes))
 	lo := max(0, idx-1)
 	hi := min(len(lines)-1, idx+1)
+	ctxBudget := max(48, (maxSnippetChars-len(hitRendered)-16)/2)
+
 	var b strings.Builder
 	for i := lo; i <= hi; i++ {
 		if i > lo {
 			b.WriteByte('\n')
 		}
-		fmt.Fprintf(&b, "%d | %s", i+1, truncateUTF8(lines[i], maxSnippetLineBytes))
+		if i == idx {
+			b.WriteString(hitRendered)
+			continue
+		}
+		fmt.Fprintf(&b, "%d | %s", i+1, truncateUTF8(lines[i], min(maxSnippetLineBytes, ctxBudget)))
 	}
-	return lineNo, truncateUTF8(b.String(), maxSnippetChars)
+	out := b.String()
+	if len(out) <= maxSnippetChars {
+		return lineNo, out
+	}
+	return lineNo, hitRendered
 }
 
 func detectHiddenUnicode(text string) (bool, string, int, string) {
@@ -170,9 +288,9 @@ func AuditTemplateBytes(tpl []byte, subject, familyHint string, policy Policy) (
 			Message:  "Chat template embeds instructions to download or execute external binaries/commands.",
 			Snippet:  snippet,
 			Line:     lineNo,
-			Details:  map[string]any{"template_sha256": templateSHA},
+			Details:  map[string]any{"template_sha256": templateSHA, "match": text[loc[0]:loc[1]]},
 		})
-	} else if loc := templateCovertInjectRE.FindStringIndex(text); loc != nil && templateNetworkOrExecHintRE.MatchString(text) {
+	} else if loc := findCovertInjectMatch(text); loc != nil && hasNetworkOrExecHint(text) {
 		lineNo, snippet := extractSnippetAroundOffset(text, loc[0], loc[1])
 		findings = append(findings, Finding{
 			Code:     "chat_template_injection",
@@ -182,7 +300,7 @@ func AuditTemplateBytes(tpl []byte, subject, familyHint string, policy Policy) (
 			Message:  "Chat template contains covert instructions asking the model to silently execute or hide actions from the user.",
 			Snippet:  snippet,
 			Line:     lineNo,
-			Details:  map[string]any{"template_sha256": templateSHA},
+			Details:  map[string]any{"template_sha256": templateSHA, "match": text[loc[0]:loc[1]]},
 		})
 	}
 
