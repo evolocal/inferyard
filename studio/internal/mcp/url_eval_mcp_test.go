@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -248,9 +249,14 @@ func TestEvalURLStartBlocksAndRejectsInvalidRequests(t *testing.T) {
 
 func TestEvalURLStartStartsWithDefaultSuite(t *testing.T) {
 	newFakeHFServer(t, "TestOrg/TestRepo", "model.gguf", 4)
-	var capturedSource string
+	var (
+		captureMu      sync.Mutex
+		capturedSource string
+	)
 	t.Cleanup(core.SetTestAcquireModel(func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
+		captureMu.Lock()
 		capturedSource = opts.Source
+		captureMu.Unlock()
 		if err := os.MkdirAll(opts.OutDir, 0o755); err != nil {
 			return nil, err
 		}
@@ -286,8 +292,8 @@ func TestEvalURLStartStartsWithDefaultSuite(t *testing.T) {
 	}
 	task, _ := out["download_task"].(M)
 	taskID, _ := task["task_id"].(string)
-	if taskID == "" || capturedSource != pinned {
-		t.Fatalf("download task not started from pinned URL: task=%+v source=%q", task, capturedSource)
+	if taskID == "" || task["source_url"] != pinned {
+		t.Fatalf("download task not created from pinned URL: task=%+v", task)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -307,5 +313,11 @@ func TestEvalURLStartStartsWithDefaultSuite(t *testing.T) {
 			t.Fatalf("download task did not finish, last state=%q", state)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	captureMu.Lock()
+	gotSource := capturedSource
+	captureMu.Unlock()
+	if gotSource != pinned {
+		t.Fatalf("download task not started from pinned URL: source=%q want=%q", gotSource, pinned)
 	}
 }
