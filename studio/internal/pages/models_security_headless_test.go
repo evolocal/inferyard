@@ -461,4 +461,37 @@ func TestModelSecurityEnglishAndEntrypointFlows(t *testing.T) {
 		t3Assert(t, s.securityModal.onOverrideLaunch != nil, "heuristic block must wire override launch callback")
 		t3Assert(t, !s.securityModal.report.HasAdvisoryBlock(), "heuristic report must not be marked advisory")
 	})
+
+	t.Run("close_buttons_dismiss_modal", func(t *testing.T) {
+		for _, targetIdx := range []int{0, 1} {
+			s := newSecurityTestBaseState()
+			s.openModelSecurityModal(modelSecurityModalState{
+				report:    testHeuristicPythonRCEReport(),
+				modelName: "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
+			})
+			view := func() {
+				defer s.bindFrameViewState()()
+				tok := design.TokensOf()
+				ui.Box().Style(style.Width(style.Percent(100)), style.Height(style.Percent(100)), style.Background(tok.Color.Canvas))
+				s.renderModelSecurityModal()
+			}
+			tt := renderSecurityThemed(t, false, view, 980, 740)
+			var closeBtns []ui.AccessInfo
+			for _, info := range tt.AccessAll() {
+				if info.Role == ui.RoleButton && info.Name == tr("common.close") {
+					closeBtns = append(closeBtns, info)
+				}
+			}
+			t3Assert(t, len(closeBtns) == 2, "expected header and footer close buttons")
+			if closeBtns[0].Bounds.Y > closeBtns[1].Bounds.Y {
+				closeBtns[0], closeBtns[1] = closeBtns[1], closeBtns[0]
+			}
+			b := closeBtns[targetIdx].Bounds
+			tt.ClickAt(b.Center())
+			settleMotion(tt)
+			tt.Frame()
+			t3Assert(t, !s.securityModal.open, "close button should set modal closed")
+			t3Assert(t, !slices.Contains(tt.Texts(), tr("models.security.modal.title.block")), "close button must dismiss modal from UI")
+		}
+	})
 }

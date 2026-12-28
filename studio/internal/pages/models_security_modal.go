@@ -15,23 +15,28 @@ import (
 
 func (s *viewState) renderModelSecurityModal() {
 	st := &s.securityModal
-	if !st.open {
-		return
-	}
 	rep := st.report
 	isBlock := rep.Blocked()
-	primary, hasPrimary := rep.PrimaryFinding()
-	t := design.TokensOf()
-	c, g, ty := t.Color, t.Space.Rel, t.Type
-	stateKind := pick(isBlock, design.StateDanger, design.StateWarning)
-	sc := design.StateScale(stateKind)
-	accentCol := semanticAccentColor(sc)
-	badgeBg := sc.SubtleBg
 	title := tr(pick(isBlock, "models.security.modal.title.block", "models.security.modal.title.warn"))
-	subtitle := joinNonEmptyParts(st.nodeLabel, cmp.Or(st.modelName, rep.ModelName, rep.Target))
-	closeModal := func() { st.open = false }
+	openSig := bindSignal(&st.open, true)
+	markClosed := func() {
+		st.open = false
+		openSig.Set(false)
+	}
+	closeModal := s.withNotify(markClosed)
 
-	studioDialogWidth(&st.open, design.DialogOptions{Key: "model-security-modal", Label: title}, 660, func(panel ui.Element) {
+	studioDialogSig(openSig, design.DialogOptions{Key: "model-security-modal", Label: title}, 660, func(panel ui.Element) {
+		if !st.open {
+			return
+		}
+		primary, hasPrimary := rep.PrimaryFinding()
+		t := design.TokensOf()
+		c, g, ty := t.Color, t.Space.Rel, t.Type
+		stateKind := pick(isBlock, design.StateDanger, design.StateWarning)
+		sc := design.StateScale(stateKind)
+		accentCol := semanticAccentColor(sc)
+		badgeBg := sc.SubtleBg
+		subtitle := joinNonEmptyParts(st.nodeLabel, cmp.Or(st.modelName, rep.ModelName, rep.Target))
 		panel.Role(ui.RoleAlertDialog)
 		design.DialogScrollScaffold("dlg-scroll-model-security",
 			func() {
@@ -87,12 +92,12 @@ func (s *viewState) renderModelSecurityModal() {
 					}
 
 					if isBlock {
-						s.renderSecurityModalOverride(st, rep)
+						s.renderSecurityModalOverride(st, rep, markClosed)
 					}
 				}).Style(wFill)
 			},
 			func() {
-				s.renderSecurityModalFooter(st, rep, primary, closeModal)
+				s.renderSecurityModalFooter(st, rep, primary, markClosed, closeModal)
 			},
 		)
 	})
@@ -169,7 +174,7 @@ func (s *viewState) renderSecurityModalEvidence(rep modelguard.Report, primary m
 	}).Style(wFill)
 }
 
-func (s *viewState) renderSecurityModalOverride(st *modelSecurityModalState, rep modelguard.Report) {
+func (s *viewState) renderSecurityModalOverride(st *modelSecurityModalState, rep modelguard.Report, markClosed func()) {
 	t := design.TokensOf()
 	c, g, ty, ins := t.Color, t.Space.Rel, t.Type, t.Space.Inset
 	if rep.HasAdvisoryBlock() || !rep.CanOverride {
@@ -191,7 +196,7 @@ func (s *viewState) renderSecurityModalOverride(st *modelSecurityModalState, rep
 					Style(sy.AlignSelf(sy.Start)).
 					OnClick(s.withNotify(func() {
 						fn := st.onOverrideLaunch
-						st.open = false
+						markClosed()
 						if fn != nil {
 							fn()
 						}
@@ -204,7 +209,7 @@ func (s *viewState) renderSecurityModalOverride(st *modelSecurityModalState, rep
 	})
 }
 
-func (s *viewState) renderSecurityModalFooter(st *modelSecurityModalState, rep modelguard.Report, primary modelguard.Finding, closeModal func()) {
+func (s *viewState) renderSecurityModalFooter(st *modelSecurityModalState, rep modelguard.Report, primary modelguard.Finding, markClosed, closeModal func()) {
 	t := design.TokensOf()
 	g := t.Space.Rel
 	dangerFg := design.StateScale(mdlSD).Fg
@@ -216,7 +221,7 @@ func (s *viewState) renderSecurityModalFooter(st *modelSecurityModalState, rep m
 					Message: cmp.Or(primary.Title, tr("models.security.reason.generic_block")),
 					Details: map[string]any{"security_report": rep.ToMap(), "model": st.modelName},
 				}
-				st.open = false
+				markClosed()
 				s.openFeedbackDialogFromErrorForNode(s.requestedNodeID(), errPayload, tr("models.security.modal.action.report_fp")+" · "+st.modelName)
 			}))
 
@@ -240,7 +245,7 @@ func (s *viewState) renderSecurityModalFooter(st *modelSecurityModalState, rep m
 				design.Button(tr("models.security.modal.action.safe_alt"), design.ButtonPrimary).
 					OnClick(s.withNotify(func() {
 						q := st.familyQuery
-						st.open = false
+						markClosed()
 						s.modelsTab = modelsTabDownloadable
 						s.modelLibrary.catalogQuery = q
 						s.navigateTo("models", "")
