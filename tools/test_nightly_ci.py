@@ -450,6 +450,22 @@ class NightlyCITests(unittest.TestCase):
         self.assertEqual(rc_fail, 1)
         self.assertIn("::error::", err_fail)
 
+    def test_daily_self_hosted_mise_steps_pass_github_token(self) -> None:
+        daily_text = (REPO_ROOT / ".github/workflows/daily.yml").read_text(encoding="utf-8")
+        checks = (
+            ("engine-gate-macos", ("Run pipelined macOS integration gate",)),
+            ("engine-gate-linux", ("Warm Linux artifact cache from R2 staging mirror", "Run pipelined Linux integration gate")),
+            ("engine-gate-windows", ("Warm Windows artifact cache from R2 staging mirror", "Run pipelined Windows integration gate")),
+            ("macos-suite", ("Install mise tools (self-hosted macOS)",)),
+        )
+        for job_name, step_names in checks:
+            block = _extract_job_block(daily_text, job_name)
+            for step_name in step_names:
+                idx = block.index(f"- name: {step_name}\n")
+                next_idx = block.find("\n      - name: ", idx + 1)
+                step_block = block[idx:] if next_idx == -1 else block[idx:next_idx]
+                self.assertIn("GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}", step_block, msg=f"{job_name}/{step_name}")
+
 
 if __name__ == "__main__":
     unittest.main()
