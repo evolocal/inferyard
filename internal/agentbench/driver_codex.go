@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"inferyard/internal/evidence"
 	"inferyard/internal/proxy"
@@ -96,22 +97,11 @@ func (d codexDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOu
 	runCtx, cancel := runWithContextTimeout(ctx, req.Timeout)
 	defer cancel()
 
+	helpText := probeCodexExecHelp(runCtx, binPath)
 	cmd := exec.CommandContext(
 		runCtx,
 		binPath,
-		"exec",
-		"--json",
-		"--strict-config",
-		"--web-search", "disabled",
-		"--no-read-memories",
-		"--no-subagents",
-		"--ephemeral",
-		"--ignore-rules",
-		"--color", "never",
-		"--sandbox", "workspace-write",
-		"--cd", req.WorkspaceDir,
-		"-o", lastMsgPath,
-		"-",
+		buildCodexExecArgs(helpText, req.WorkspaceDir, lastMsgPath)...,
 	)
 	cmd.Dir = req.WorkspaceDir
 	cmd.Env = env
@@ -188,4 +178,77 @@ func extractCodexSessionID(eventsPath string) string {
 		}
 	}
 	return ""
+}
+
+func probeCodexExecHelp(ctx context.Context, binPath string) string {
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, binPath, "exec", "--help")
+	cmd.Env = sanitizedEnv([]string{"OPENAI_", "CODEX_", "ANTHROPIC_", "GEMINI_"}, map[string]string{
+		"NO_COLOR": "1",
+	})
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return ""
+	}
+	if out := stdout.String(); strings.TrimSpace(out) != "" {
+		return out
+	}
+	return stderr.String()
+}
+
+func buildCodexExecArgs(helpText, workspaceDir, lastMsgPath string) []string {
+	args := []string{"exec", "--json"}
+	has := func(flag string) bool {
+		return strings.TrimSpace(helpText) == "" || codexHelpSupportsFlag(helpText, flag)
+	}
+	if has("--strict-config") {
+		args = append(args, "--strict-config")
+	}
+	if has("--web-search") {
+		args = append(args, "--web-search", "disabled")
+	}
+	if has("--no-read-memories") {
+		args = append(args, "--no-read-memories")
+	}
+	if has("--no-subagents") {
+		args = append(args, "--no-subagents")
+	}
+	if has("--ephemeral") {
+		args = append(args, "--ephemeral")
+	}
+	if has("--ignore-rules") {
+		args = append(args, "--ignore-rules")
+	}
+	return append(args,
+		"--color", "never",
+		"--sandbox", "workspace-write",
+		"--cd", workspaceDir,
+		"-o", lastMsgPath,
+		"-",
+	)
+}
+
+func codexHelpSupportsFlag(helpText, flag string) bool {
+	for start := 0; start < len(helpText); {
+		idx := strings.Index(helpText[start:], flag)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		after := pos + len(flag)
+		beforeOK := pos == 0 || isCodexFlagDelim(helpText[pos-1])
+		afterOK := after == len(helpText) || isCodexFlagDelim(helpText[after])
+		if beforeOK && afterOK {
+			return true
+		}
+		start = after
+	}
+	return false
+}
+
+func isCodexFlagDelim(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == ',' || b == '=' || b == '[' || b == ']' || b == '(' || b == ')'
 }
