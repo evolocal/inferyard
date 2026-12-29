@@ -4,7 +4,7 @@ import "testing"
 
 func TestDeriveHardwareSpec(t *testing.T) {
 	apple := DeriveHardwareSpec("Apple M5 Pro 64GB", "apple-m5-pro-64gb")
-	if apple == nil || apple.Vendor != "apple" || apple.Accelerator != "unified" || apple.RAMGB == nil || *apple.RAMGB != 64 {
+	if apple == nil || apple.Vendor != "apple" || apple.Accelerator != "unified" || apple.RAMGB == nil || *apple.RAMGB != 64 || apple.VRAMGB != nil {
 		t.Fatalf("unexpected apple spec: %+v", apple)
 	}
 
@@ -13,8 +13,38 @@ func TestDeriveHardwareSpec(t *testing.T) {
 		t.Fatalf("unexpected nvidia spec: %+v", nvidia)
 	}
 
+	rtxHostRAM := DeriveHardwareSpec("NVIDIA GeForce RTX 4090 · Intel Core i9-14900K · 64GB", "nvidia-geforce-rtx-4090-intel-core-i9-14900k-64gb")
+	if rtxHostRAM == nil || rtxHostRAM.Vendor != "nvidia" || rtxHostRAM.Accelerator != "gpu" || rtxHostRAM.ChipFamily != "RTX 4090" || rtxHostRAM.RAMGB == nil || *rtxHostRAM.RAMGB != 64 || rtxHostRAM.VRAMGB != nil {
+		t.Fatalf("unexpected rtx host ram spec: %+v", rtxHostRAM)
+	}
+
+	rtxShareCard := DeriveHardwareSpec("Intel Core i9-14900K · NVIDIA GeForce RTX 4090 · 64GB", "intel-core-i9-14900k-nvidia-geforce-rtx-4090-64gb")
+	if rtxShareCard == nil || rtxShareCard.Vendor != "nvidia" || rtxShareCard.Accelerator != "gpu" || rtxShareCard.RAMGB == nil || *rtxShareCard.RAMGB != 64 || rtxShareCard.VRAMGB != nil {
+		t.Fatalf("unexpected share card host ram spec: %+v", rtxShareCard)
+	}
+
+	rtxExplicitRAM := DeriveHardwareSpec("NVIDIA GeForce RTX 4090 (64GB RAM)", "nvidia-geforce-rtx-4090-64gb-ram")
+	if rtxExplicitRAM == nil || rtxExplicitRAM.RAMGB == nil || *rtxExplicitRAM.RAMGB != 64 || rtxExplicitRAM.VRAMGB != nil {
+		t.Fatalf("unexpected explicit ram spec: %+v", rtxExplicitRAM)
+	}
+
+	rxGPU := DeriveHardwareSpec("RX 7900 XTX · Ryzen 7 · 64GB", "rx-7900-xtx-ryzen-7-64gb")
+	if rxGPU == nil || rxGPU.Vendor != "amd" || rxGPU.Accelerator != "gpu" || rxGPU.ChipFamily != "RX 7900 XTX" || rxGPU.RAMGB == nil || *rxGPU.RAMGB != 64 || rxGPU.VRAMGB != nil {
+		t.Fatalf("unexpected rx 7900 xtx spec: %+v", rxGPU)
+	}
+
+	rxWithVRAM := DeriveHardwareSpec("Ubuntu 24.04 · RX 7900 XTX 24GB", "ubuntu-24-04-rx-7900-xtx-24gb")
+	if rxWithVRAM == nil || rxWithVRAM.Vendor != "amd" || rxWithVRAM.Accelerator != "gpu" || rxWithVRAM.VRAMGB == nil || *rxWithVRAM.VRAMGB != 24 || rxWithVRAM.RAMGB != nil {
+		t.Fatalf("unexpected rx 7900 xtx vram spec: %+v", rxWithVRAM)
+	}
+
+	arc := DeriveHardwareSpec("Arc A770 16GB VRAM + 32GB RAM", "arc-a770-16gb-vram-32gb-ram")
+	if arc == nil || arc.Vendor != "intel" || arc.Accelerator != "gpu" || arc.ChipFamily != "Intel ARC A770" || arc.VRAMGB == nil || *arc.VRAMGB != 16 || arc.RAMGB == nil || *arc.RAMGB != 32 {
+		t.Fatalf("unexpected arc spec: %+v", arc)
+	}
+
 	cpu := DeriveHardwareSpec("Intel Core i7-1255U + 38.8 GiB RAM", "intel-core-i7-1255u")
-	if cpu == nil || cpu.Vendor != "intel" || cpu.Accelerator != "cpu" || cpu.RAMGB == nil || *cpu.RAMGB != 38.8 {
+	if cpu == nil || cpu.Vendor != "intel" || cpu.Accelerator != "cpu" || cpu.RAMGB == nil || *cpu.RAMGB != 38.8 || cpu.VRAMGB != nil {
 		t.Fatalf("unexpected cpu spec: %+v", cpu)
 	}
 

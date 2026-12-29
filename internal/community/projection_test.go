@@ -377,6 +377,9 @@ func TestQualityRoundingUTF16NotesVisibilityAndHardwareBackfill(t *testing.T) {
 	if err != nil || backfilled.HardwareLabel != "NVIDIA GeForce RTX 4090 · Intel Core i9-14900K · 64GB" {
 		t.Fatalf("hardware backfill = %q err=%v", backfilled.HardwareLabel, err)
 	}
+	if backfilled.HardwareSpec == nil || backfilled.HardwareSpec.Vendor != "nvidia" || backfilled.HardwareSpec.Accelerator != "gpu" || backfilled.HardwareSpec.RAMGB == nil || *backfilled.HardwareSpec.RAMGB != 64 || backfilled.HardwareSpec.VRAMGB != nil {
+		t.Fatalf("unexpected backfilled hardware_spec = %+v", backfilled.HardwareSpec)
+	}
 }
 
 func TestWindowsPathsManifestSecurityAndPelicanSVGSelection(t *testing.T) {

@@ -17,19 +17,23 @@ type HardwareSpec struct {
 }
 
 var (
-	hwAppleRe     = regexp.MustCompile(`\b(?:apple|m[1-9](?:\s*(?:pro|max|ultra))?)\b`)
-	hwAppleChipRe = regexp.MustCompile(`\b(m[1-9](?:\s+(?:pro|max|ultra))?)\b`)
-	hwNvidiaRe    = regexp.MustCompile(`\b(?:nvidia|rtx|gtx|geforce|tesla|quadro|a100|a6000|h100|h200|l40s?|b200|dgx|jetson)\b`)
-	hwNvidiaChip  = regexp.MustCompile(`\b((?:rtx|gtx)\s*\d{3,4}(?:\s*(?:ti|super|laptop|mobile))?|[ahbl]\d{2,3}s?)\b`)
-	hwAMDRe       = regexp.MustCompile(`\b(?:amd|radeon|rx\s*\d|instinct|mi\d{3}|ryzen|epyc|strix)\b`)
-	hwAMDUnified  = regexp.MustCompile(`\bryzen\s+ai\s+max\b|\bstrix\s+halo\b`)
-	hwAMDGPU      = regexp.MustCompile(`\b(?:radeon|rx\s*\d|mi\d{3}|instinct)\b`)
-	hwIntelRe     = regexp.MustCompile(`\b(?:intel|core\s*i\d|core\s*ultra|xeon|arc\s*[ab]\d)\b`)
-	hwIntelGPU    = regexp.MustCompile(`\barc\s*[ab]\d`)
-	hwRAMRe       = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(g|gb|gib|tb|tib)\s*(?:ram|system\s*ram|memory|unified)`)
-	hwVRAMRe      = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(g|gb|gib|tb|tib)\s*vram`)
-	hwSizeRe      = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(gb|gib|tb|tib)\b`)
-	hwSpaceRe     = regexp.MustCompile(`\s+`)
+	hwAppleRe        = regexp.MustCompile(`\b(?:apple|m[1-9](?:[\s-]*(?:pro|max|ultra))?)\b`)
+	hwAppleChipRe    = regexp.MustCompile(`\b(m[1-9](?:[\s-]+(?:pro|max|ultra))?)\b`)
+	hwNvidiaRe       = regexp.MustCompile(`\b(?:nvidia|rtx|gtx|geforce|tesla|quadro|a100|a6000|h100|h200|l40s?|b200|dgx|jetson)\b`)
+	hwNvidiaChip     = regexp.MustCompile(`\b((?:rtx|gtx)\s*\d{3,4}(?:\s*(?:ti|super|laptop|mobile))?|[ahbl]\d{2,3}s?)\b`)
+	hwAMDRe          = regexp.MustCompile(`\b(?:amd|radeon|rx\s*\d{3,4}(?:\s*(?:xtx|xt|x|m))?|instinct|mi\d{2,4}x?|ryzen|epyc|strix)\b`)
+	hwAMDUnified     = regexp.MustCompile(`\bryzen\s+ai\s+max\b|\bstrix\s+halo\b`)
+	hwAMDGPU         = regexp.MustCompile(`\b(?:radeon|rx\s*\d{3,4}(?:\s*(?:xtx|xt|x|m))?|mi\d{2,4}x?|instinct)\b`)
+	hwAMDChip        = regexp.MustCompile(`\b((?:rx|mi)\s*\d{3,4}(?:\s*(?:xtx|xt|x|m))?|ryzen\s+ai\s+max\+?\s*\d{3})\b`)
+	hwIntelRe        = regexp.MustCompile(`\b(?:intel|core\s*i\d|core\s*ultra|xeon|arc\s*[ab]\d{3}m?)\b`)
+	hwIntelGPU       = regexp.MustCompile(`\barc\s*[ab]\d{3}m?\b`)
+	hwIntelChip      = regexp.MustCompile(`\b(arc\s*[ab]\d{3}m?)\b`)
+	hwRAMRe          = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(g|gb|gib|tb|tib)\s*(?:ram|system\s*ram|memory|unified)\b`)
+	hwVRAMRe         = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(g|gb|gib|tb|tib)\s*vram\b`)
+	hwStandaloneMem  = regexp.MustCompile(`^\s*(\d+(?:\.\d+)?)\s*(gb|gib|tb|tib)\s*$`)
+	hwSizeRe         = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(gb|gib|tb|tib)\b`)
+	hwSegmentSplitRe = regexp.MustCompile(`[·+,]`)
+	hwSpaceRe        = regexp.MustCompile(`\s+`)
 )
 
 func parseMemGB(numText, unit string) *float64 {
@@ -49,76 +53,95 @@ func isUnknownHWText(raw string) bool {
 	return k == "" || k == "unknown" || k == "unknown-hardware"
 }
 
+func isDiscreteGPUSegment(seg string) bool {
+	return hwNvidiaRe.MatchString(seg) || hwAMDGPU.MatchString(seg) || hwIntelGPU.MatchString(seg)
+}
+
 func DeriveHardwareSpec(hardwareLabel, hardwareClass string) *HardwareSpec {
 	if isUnknownHWText(hardwareLabel) && isUnknownHWText(hardwareClass) {
 		return nil
 	}
-	lower := strings.ToLower(strings.TrimSpace(hardwareLabel + " " + hardwareClass))
+	primary := strings.ToLower(strings.TrimSpace(hardwareLabel))
+	if isUnknownHWText(hardwareLabel) {
+		primary = strings.ToLower(strings.TrimSpace(hardwareClass))
+	}
+	combined := strings.ToLower(strings.TrimSpace(hardwareLabel + " " + hardwareClass))
+
 	vendor := "other"
+	accelerator := "cpu"
 	switch {
-	case hwAppleRe.MatchString(lower):
+	case hwAppleRe.MatchString(combined):
 		vendor = "apple"
-	case hwNvidiaRe.MatchString(lower):
+		accelerator = "unified"
+	case hwNvidiaRe.MatchString(combined):
 		vendor = "nvidia"
-	case hwAMDRe.MatchString(lower):
+		accelerator = "gpu"
+	case hwAMDGPU.MatchString(combined):
 		vendor = "amd"
-	case hwIntelRe.MatchString(lower):
+		accelerator = "gpu"
+	case hwIntelGPU.MatchString(combined):
+		vendor = "intel"
+		accelerator = "gpu"
+	case hwAMDUnified.MatchString(combined):
+		vendor = "amd"
+		accelerator = "unified"
+	case hwAMDRe.MatchString(combined):
+		vendor = "amd"
+	case hwIntelRe.MatchString(combined):
 		vendor = "intel"
 	}
 
 	chipFamily := ""
 	switch vendor {
 	case "apple":
-		if m := hwAppleChipRe.FindStringSubmatch(lower); len(m) > 1 {
-			chipFamily = "Apple " + strings.ToUpper(m[1])
+		if m := hwAppleChipRe.FindStringSubmatch(primary); len(m) > 1 {
+			chipFamily = "Apple " + strings.ToUpper(strings.ReplaceAll(m[1], "-", " "))
 		}
 	case "nvidia":
-		if m := hwNvidiaChip.FindStringSubmatch(lower); len(m) > 1 {
+		if m := hwNvidiaChip.FindStringSubmatch(primary); len(m) > 1 {
 			chipFamily = strings.ToUpper(hwSpaceRe.ReplaceAllString(m[1], " "))
+		}
+	case "amd":
+		if m := hwAMDChip.FindStringSubmatch(primary); len(m) > 1 {
+			chipFamily = strings.ToUpper(hwSpaceRe.ReplaceAllString(m[1], " "))
+		}
+	case "intel":
+		if m := hwIntelChip.FindStringSubmatch(primary); len(m) > 1 {
+			chipFamily = "Intel " + strings.ToUpper(hwSpaceRe.ReplaceAllString(m[1], " "))
 		}
 	}
 
 	var ramGB, vramGB *float64
-	var allSizes []float64
-	for _, m := range hwSizeRe.FindAllStringSubmatch(lower, -1) {
-		if parsed := parseMemGB(m[1], m[2]); parsed != nil {
-			allSizes = append(allSizes, *parsed)
-		}
-	}
-	if m := hwRAMRe.FindStringSubmatch(lower); len(m) > 2 {
+	if m := hwRAMRe.FindStringSubmatch(primary); len(m) > 2 {
 		ramGB = parseMemGB(m[1], m[2])
 	}
-	if m := hwVRAMRe.FindStringSubmatch(lower); len(m) > 2 {
+	if m := hwVRAMRe.FindStringSubmatch(primary); len(m) > 2 {
 		vramGB = parseMemGB(m[1], m[2])
 	}
 
-	accelerator := "cpu"
-	switch {
-	case vendor == "apple" || (vendor == "amd" && hwAMDUnified.MatchString(lower)):
-		accelerator = "unified"
-		if ramGB == nil && len(allSizes) > 0 {
-			v := allSizes[0]
-			ramGB = &v
-		}
-	case vendor == "nvidia" || (vendor == "amd" && hwAMDGPU.MatchString(lower)) || (vendor == "intel" && hwIntelGPU.MatchString(lower)):
-		accelerator = "gpu"
-		if vramGB == nil {
-			for _, sz := range allSizes {
-				if ramGB == nil || math.Abs(sz-*ramGB) > 0.1 {
-					v := sz
-					vramGB = &v
-					break
+	segments := hwSegmentSplitRe.Split(primary, -1)
+	if accelerator == "gpu" {
+		for _, rawSeg := range segments {
+			seg := strings.TrimSpace(rawSeg)
+			if seg == "" {
+				continue
+			}
+			if m := hwStandaloneMem.FindStringSubmatch(seg); len(m) > 2 {
+				if ramGB == nil {
+					ramGB = parseMemGB(m[1], m[2])
+				}
+				continue
+			}
+			if vramGB == nil && isDiscreteGPUSegment(seg) {
+				stripped := hwRAMRe.ReplaceAllString(seg, "")
+				if m := hwSizeRe.FindStringSubmatch(stripped); len(m) > 2 {
+					vramGB = parseMemGB(m[1], m[2])
 				}
 			}
-			if vramGB == nil && len(allSizes) > 0 {
-				v := allSizes[0]
-				vramGB = &v
-			}
 		}
-	default:
-		if ramGB == nil && len(allSizes) > 0 {
-			v := allSizes[0]
-			ramGB = &v
+	} else if ramGB == nil {
+		if m := hwSizeRe.FindStringSubmatch(primary); len(m) > 2 {
+			ramGB = parseMemGB(m[1], m[2])
 		}
 	}
 
