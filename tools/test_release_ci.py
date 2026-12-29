@@ -255,13 +255,17 @@ class ReleaseCITests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         release_yml = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
         studio_block = release_yml.split("\n  studio:\n", 1)[1].split("\n  candidate-bundle:\n", 1)[0]
-        self.assertIn("INFERYARD_HOST_LOCK_DIR: ${{ runner.temp }}/inferyard-host-lock", studio_block)
-        self.assertIn('mkdir -p "$INFERYARD_HOST_LOCK_DIR"', studio_block)
+        studio_header, studio_steps = studio_block.split("\n    steps:\n", 1)
+        self.assertNotIn("runner.", studio_header)
+        self.assertIn("HOST_LOCK_DIR: ${{ runner.temp }}/inferyard-host-lock", studio_steps)
+        self.assertIn('mkdir -p "$HOST_LOCK_DIR"', studio_steps)
+        self.assertIn('echo "INFERYARD_HOST_LOCK_DIR=$HOST_LOCK_DIR" >> "$GITHUB_ENV"', studio_steps)
 
         daily_yml = (root / ".github/workflows/daily.yml").read_text(encoding="utf-8")
         macos_block = daily_yml.split("\n  macos-suite:\n", 1)[1].split("\n      - name: Check macOS host lock for model E2E\n", 1)[0]
         job_header, steps_block = macos_block.split("\n    steps:\n", 1)
         self.assertNotIn("INFERYARD_HOST_LOCK_DIR", job_header)
+        self.assertNotIn("runner.", job_header)
         for step_name in (
             "Run Go core and CLI test suite",
             "Build and smoke-test standalone Go inferyard & inferyardd binaries",
