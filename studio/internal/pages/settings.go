@@ -685,13 +685,13 @@ func cliLinkDisplayProfileFile(st core.CLILinkStatus) string {
 		return ""
 	}
 	clean, homes := filepath.Clean(target), []string(nil)
-	if h, err := os.UserHomeDir(); err == nil && strings.TrimSpace(h) != "" {
-		homes = append(homes, filepath.Clean(h))
-	}
 	if b := filepath.Dir(filepath.Clean(strings.TrimSpace(st.LinkPath))); strings.TrimSpace(st.LinkPath) != "" && filepath.Base(b) == "bin" && filepath.Base(filepath.Dir(b)) == ".local" {
 		if lh := filepath.Dir(filepath.Dir(b)); lh != "" && lh != filepath.Dir(b) {
 			homes = append(homes, lh)
 		}
+	}
+	if h, err := os.UserHomeDir(); err == nil && strings.TrimSpace(h) != "" {
+		homes = append(homes, filepath.Clean(h))
 	}
 	for _, h := range homes {
 		if clean == h {

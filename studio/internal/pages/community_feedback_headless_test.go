@@ -638,15 +638,14 @@ func TestFeedbackDialogContextSourcesAndAttachments(t *testing.T) {
 		requireFind(t, tt, tr("feedback.attachments.error.clipboard_empty"))
 		prevSub, prevCap := s.feedbackDialog.submitSeq, s.feedbackDialog.captureSeq
 		s.openDraftAttachmentLightbox(0)
+		waitSpace := func() { s.notify(); settleFrames(tt); t4Wait(t, tt, pending, "", func() bool { return !s.community.space.loading }) }
 		t4SignInSharer(t, "bob")
-		s.notify()
-		settleFrames(tt)
+		waitSpace()
 		cleared := !s.feedbackDialog.open && len(s.feedbackDialog.attachments) == 0 && !s.imageLightbox.open && s.feedbackDialog.submitSeq > prevSub && s.feedbackDialog.captureSeq > prevCap
 		s.signOutCommunity()
 		openGen()
 		t4SignInSharer(t, "alice")
-		s.notify()
-		settleFrames(tt)
+		waitSpace()
 		st.mu.Lock()
 		fb, hdrOK := st.lastFB, st.ua == "InferYard-Studio/1" && st.auth == "Bearer test-alice" && st.ak == "pk-test"
 		st.mu.Unlock()

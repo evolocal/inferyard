@@ -506,11 +506,7 @@ func TestSettingsCLILinkHeadless(t *testing.T) {
 		localPath := func(f t4CLIFixture) string { return f.localBin + ":/usr/bin" }
 		shadowPath := func(f t4CLIFixture) string { return filepath.Join(f.tmp, "usr-local-bin") + ":" + f.localBin }
 		sysPath := func(t4CLIFixture) string { return "/usr/bin:/bin" }
-		clickDrain := func(tt *ui.Tester, drain func(*testing.T, int), key string) {
-			click(t, tt, tr(key))
-			drain(t, 1)
-			settleFrames(tt)
-		}
+		clickDrain := func(tt *ui.Tester, drain func(*testing.T, int), key string) { click(t, tt, tr(key)); drain(t, 1); settleFrames(tt) }
 		assertBtns := func(tt *ui.Tester, have, lack []string) {
 			for _, k := range have {
 				requireRole(t, tt, ui.RoleButton, tr(k))
@@ -574,6 +570,9 @@ func TestSettingsCLILinkHeadless(t *testing.T) {
 		clickDrain(tt5, drain5, "settings.cli.action.configure_path")
 		if s5.cliLink.status.State != core.CLILinkLinked || len(s5.pendingToasts) == 0 || s5.pendingToasts[len(s5.pendingToasts)-1].Title != trf("settings.cli.toast.linked_profile_updated", "file", "~/.zshrc") {
 			t.Fatalf("configure PATH failed: status=%+v toasts=%+v", s5.cliLink.status, s5.pendingToasts)
+		}
+		if h, _ := os.UserHomeDir(); h != "" && cliLinkDisplayProfileFile(core.CLILinkStatus{LinkPath: filepath.Join(h, "nested", ".local", "bin", "inferyard"), PathConfigFile: filepath.Join(h, "nested", ".zshrc")}) != "~/.zshrc" {
+			t.Fatal("nested home profile file must prefer LinkPath home")
 		}
 		assertBtns(tt5, nil, []string{"settings.cli.action.configure_path"})
 		_, _, _, tt6 := t4MountCLI(t, t4CLIOpts{prelink: true, pathFn: sysPath, shell: "/opt/bin/nu"})
