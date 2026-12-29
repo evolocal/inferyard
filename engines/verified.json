@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-28T18:33:25Z",
+  "generated_at": "2026-12-29T17:48:27Z",
   "mirror_base": "https://updates.evolocal.ai",
   "shared_runtimes": {
     "windows-cuda-12.4-cudart": {
@@ -1308,13 +1308,13 @@
       "releases": [
         {
           "track": "ninfer",
-          "id": "ninfer-2026-12-28.8",
-          "version": "2026-12-28.8",
-          "revision": "2026-12-28.8",
+          "id": "ninfer-2026-12-29.3",
+          "version": "2026-12-29.3",
+          "revision": "2026-12-29.3",
           "distribution": "iamwavecut",
           "channel": "stable",
           "recommended": true,
-          "release_url": "https://github.com/iamwavecut/ninfer-all/releases/tag/2026-12-28.8",
+          "release_url": "https://github.com/iamwavecut/ninfer-all/releases/tag/2026-12-29.3",
           "min_inferyard_version": "0.0.73",
           "upstream": {
             "kind": "github_release",
@@ -1323,7 +1323,7 @@
           },
           "verification": {
             "status": "verified",
-            "verified_at": "2026-12-28T18:33:25Z",
+            "verified_at": "2026-12-29T17:48:27Z",
             "required_targets": [
               "windows/amd64:cuda"
             ],
@@ -1335,11 +1335,11 @@
                 "arch": "amd64",
                 "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU (8188 MiB)",
                 "model": "EvoLocal/inferyard-tiny-muse-glimmer-ninfer",
-                "artifact_sha256": "90182393cde003e6297ac5d750362dbca85ed69a7fbbd474849a4c04cb2b30a2",
-                "tok_per_sec": 3048.78,
-                "elapsed_s": 304.559,
-                "tested_at": "2026-12-28T18:32:47Z",
-                "runner": "gha-52357473390",
+                "artifact_sha256": "0d6debfeb6b889b763401c843fbda981995fde01277bfe28bfcfa02198788d51",
+                "tok_per_sec": 3012.048,
+                "elapsed_s": 346.794,
+                "tested_at": "2026-12-29T17:47:53Z",
+                "runner": "gha-52576428410",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -1359,20 +1359,20 @@
               "gpu_series": "40",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-28.8 · RTX 40 (CUDA 12.9)",
+              "title": "NInfer 2026-12-29.3 · RTX 40 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx40-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-28.8",
+                  "release_id": "ninfer-2026-12-29.3",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 12.9 · RTX 40)",
-                  "version": "2026-12-28.8",
-                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-28.8/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "sha256": "90182393cde003e6297ac5d750362dbca85ed69a7fbbd474849a4c04cb2b30a2",
-                  "bytes": 1182307242,
+                  "version": "2026-12-29.3",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-de802f07c108.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-29.3/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-de802f07c108.7z.001",
+                  "sha256": "0d6debfeb6b889b763401c843fbda981995fde01277bfe28bfcfa02198788d51",
+                  "bytes": 1181888614,
                   "tier2_mirror": false
                 }
               ]
@@ -1385,20 +1385,20 @@
               "gpu_series": "50",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-28.8 · RTX 50 (CUDA 13.4)",
+              "title": "NInfer 2026-12-29.3 · RTX 50 (CUDA 13.4)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx50-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-28.8",
+                  "release_id": "ninfer-2026-12-29.3",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 13.4 · RTX 50)",
-                  "version": "2026-12-28.8",
-                  "filename": "ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-d035ba333310.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-28.8/ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-d035ba333310.7z.001",
-                  "sha256": "55c2cc04114510164fd524da260aeb0a2f6c77e264777b3f2d70b2fd36c7d60a",
-                  "bytes": 866620946,
+                  "version": "2026-12-29.3",
+                  "filename": "ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-de802f07c108.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-29.3/ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-de802f07c108.7z.001",
+                  "sha256": "a009961b5be6fbd72bca665dd5f7e75e81f78ca53234cd03fa18f10e17692475",
+                  "bytes": 868883524,
                   "tier2_mirror": false
                 }
               ]
@@ -1411,20 +1411,20 @@
               "gpu_series": "30",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-28.8 · RTX 30 (CUDA 12.9)",
+              "title": "NInfer 2026-12-29.3 · RTX 30 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx30-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-28.8",
+                  "release_id": "ninfer-2026-12-29.3",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 12.9 · RTX 30)",
-                  "version": "2026-12-28.8",
-                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-28.8/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "sha256": "90182393cde003e6297ac5d750362dbca85ed69a7fbbd474849a4c04cb2b30a2",
-                  "bytes": 1182307242,
+                  "version": "2026-12-29.3",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-de802f07c108.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-29.3/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-de802f07c108.7z.001",
+                  "sha256": "0d6debfeb6b889b763401c843fbda981995fde01277bfe28bfcfa02198788d51",
+                  "bytes": 1181888614,
                   "tier2_mirror": false
                 }
               ]
@@ -1437,20 +1437,20 @@
               "gpu_series": "20",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-28.8 · RTX 20 (CUDA 12.9)",
+              "title": "NInfer 2026-12-29.3 · RTX 20 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx20-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-28.8",
+                  "release_id": "ninfer-2026-12-29.3",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 12.9 · RTX 20)",
-                  "version": "2026-12-28.8",
-                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-28.8/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "sha256": "90182393cde003e6297ac5d750362dbca85ed69a7fbbd474849a4c04cb2b30a2",
-                  "bytes": 1182307242,
+                  "version": "2026-12-29.3",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-de802f07c108.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-29.3/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-de802f07c108.7z.001",
+                  "sha256": "0d6debfeb6b889b763401c843fbda981995fde01277bfe28bfcfa02198788d51",
+                  "bytes": 1181888614,
                   "tier2_mirror": false
                 }
               ]
