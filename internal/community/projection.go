@@ -1111,11 +1111,6 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 		return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
 	}
 	bundleID, bundleVer := strings.TrimSpace(run.BundleID), strings.TrimSpace(run.BundleVersion)
-	if bundleVer == "" && run.BundleSHA256 != "" {
-		if bRec, ok, bErr := wsDB.GetBundle(ctx, run.BundleSHA256); bErr == nil && ok {
-			bundleID, bundleVer = cmp.Or(bundleID, strings.TrimSpace(bRec.BundleID)), strings.TrimSpace(bRec.Version)
-		}
-	}
 	if bundleVer == "" {
 		if rawSuite, parsedVer := parseBundleLabelParts(bundleID); parsedVer != "" {
 			bundleID, bundleVer = rawSuite, parsedVer
@@ -1125,12 +1120,6 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 	var indexedCats map[string]CategoryScore
 	unmarshalNonEmptyJSON(run.CategoryScoresJSON, &indexedCats)
 	indexedCats = sanitizeCategoryScores(indexedCats, true)
-	var cases []store.RunCaseRecord
-	if suite == svgSuite || finiteFloat(run.LatencyP50MS, false) == nil || len(indexedCats) == 0 {
-		if cases, err = wsDB.ListRunCases(ctx, runID, store.Budget{}); err != nil {
-			return SubmissionPayload{}, err
-		}
-	}
 	var cfg frozenConfigPayload
 	unmarshalNonEmptyJSON(run.ConfigSnapshotJSON, &cfg)
 	var envSnap struct {
@@ -1148,30 +1137,29 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 		qNum, qDen = &n, &d
 	}
 	latP50, latP95 := finiteFloat(run.LatencyP50MS, false), finiteFloat(run.LatencyP95MS, false)
-	if latP50 == nil && len(cases) > 0 {
-		latP50, latP95 = storeCasesLatency(cases)
-	}
 	ctxSize := cfg.Conditions.ContextSize
 	if run.ContextSize > 0 {
 		v := run.ContextSize
 		ctxSize = &v
 	}
 	var svgs []SubmissionSVG
-	if suite == svgSuite {
-		outputs := make([]analysis.SVGRequestOutput, 0, len(cases))
-		for _, rc := range cases {
-			if rc.Category == "svg" {
+	if suite == svgSuite && strings.TrimSpace(run.SVGOutputsJSON) != "" {
+		var rawSVGs []struct {
+			CaseID       string `json:"case_id"`
+			ResponseText string `json:"response_text"`
+		}
+		if json.Unmarshal([]byte(run.SVGOutputsJSON), &rawSVGs) == nil && len(rawSVGs) > 0 {
+			outputs := make([]analysis.SVGRequestOutput, 0, len(rawSVGs))
+			for _, rc := range rawSVGs {
 				insp := scoring.InspectSVGContent(rc.ResponseText)
 				outputs = append(outputs, analysis.SVGRequestOutput{CaseID: rc.CaseID, Status: insp.Status, SVG: insp.SVG, Bytes: insp.Bytes})
 			}
+			svgs = selectSubmissionSVGs(outputs)
 		}
-		svgs = selectSubmissionSVGs(outputs)
 	}
 	cats := indexedCats
 	if !qualityComplete {
 		cats = nil
-	} else if len(cats) == 0 {
-		cats = extractStoreCategoryScores(cases)
 	}
 	engineName := cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family), strings.TrimSpace(run.EngineName), strings.TrimSpace(cfg.Engine.Adapter))
 	in := StudioRunInput{
@@ -1218,55 +1206,4 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 		sub.AgentMetrics = nil
 	}
 	return sub, nil
-}
-
-func extractStoreCategoryScores(cases []store.RunCaseRecord) map[string]CategoryScore {
-	if len(cases) == 0 {
-		return nil
-	}
-	groups := map[string]CategoryScore{}
-	for _, rc := range cases {
-		if !scoredCategories[rc.Category] {
-			continue
-		}
-		if rc.ExecutionState != "completed" && rc.ExecutionState != "failed" {
-			return nil
-		}
-		g := groups[rc.Category]
-		g.Total++
-		if rc.ExecutionState == "completed" {
-			if rc.QualityState != "pass" && rc.QualityState != "fail" {
-				return nil
-			}
-			if rc.QualityState == "pass" {
-				g.Passed++
-			}
-		}
-		groups[rc.Category] = g
-	}
-	return sanitizeCategoryScores(groups, true)
-}
-
-func storeCasesLatency(cases []store.RunCaseRecord) (*float64, *float64) {
-	var vals []float64
-	for _, rc := range cases {
-		if rc.ExecutionState == "completed" {
-			if f := finiteFloat(rc.DurationMS, false); f != nil {
-				vals = append(vals, *f)
-			} else if rc.TSendNS != nil && rc.TTerminalNS != nil && *rc.TTerminalNS >= *rc.TSendNS {
-				vals = append(vals, float64(*rc.TTerminalNS-*rc.TSendNS)/1e6)
-			}
-		}
-	}
-	if len(vals) == 0 {
-		return nil, nil
-	}
-	dist := analysis.Distribution(vals)
-	toPtr := func(k string) *float64 {
-		if f, ok := dist[k].(float64); ok {
-			return finiteFloat(&f, false)
-		}
-		return nil
-	}
-	return toPtr("p50"), toPtr("p95")
 }

@@ -192,7 +192,7 @@ func InspectWorkspaceTyped(ctx context.Context, opts InspectOptions) (WorkspaceP
 	if slices.ContainsFunc(scopeBundles, func(b BundleProgress) bool { return b.Phase != "run_complete" }) {
 		completed = nil
 	}
-	report, err := inspectReportState(ctx, workspace, completed, reports, opts.WorkspaceDB)
+	report, err := inspectReportState(ctx, workspace, completed, reports)
 	if err != nil {
 		return WorkspaceProgress{}, err
 	}
@@ -491,29 +491,10 @@ func buildBundleState(
 	return result, reportRuns, nil
 }
 
-func inspectReportState(ctx context.Context, workspace string, completed []string, reportsRoot string, wdb *store.WorkspaceDB) (ProgressReport, error) {
+func inspectReportState(ctx context.Context, workspace string, completed []string, reportsRoot string) (ProgressReport, error) {
 	markers, err := artifactPaths(cmp.Or(reportsRoot, filepath.Join(workspace, "reports")), "studio.json")
 	if err != nil {
 		return ProgressReport{}, err
-	}
-	dbByDir := map[string]store.ReportSummaryRow{}
-	if wdb != nil && len(markers) > 0 {
-		rows, lErr := wdb.ListReportSummaries(ctx, store.Budget{})
-		if lErr != nil && store.IsClosedError(lErr) {
-			return ProgressReport{}, lErr
-		}
-		for _, row := range rows {
-			if row.ReportPath != "" {
-				dir := filepath.Clean(row.ReportPath)
-				if filepath.Base(dir) == "studio.json" {
-					dir = filepath.Dir(dir)
-				}
-				dbByDir[dir] = row
-				if resolved, rErr := resolveNonStrict(dir); rErr == nil {
-					dbByDir[resolved] = row
-				}
-			}
-		}
 	}
 	matched := map[string][]string{}
 	var dirs []string
@@ -522,23 +503,21 @@ func inspectReportState(ctx context.Context, workspace string, completed []strin
 			return ProgressReport{}, err
 		}
 		parent := filepath.Dir(marker)
-		paths, ok := reportRunPathsFromDB(wdb, dbByDir, marker, parent)
-		if !ok {
-			saved, err := reporting.ReadStudioReport(parent)
+		saved, err := reporting.ReadStudioReport(parent)
+		if err != nil {
+			return ProgressReport{}, err
+		}
+		rep, err := reporting.StudioReportFromMap(saved)
+		if err != nil {
+			return ProgressReport{}, unreadableErr(err)
+		}
+		paths := make([]string, 0, len(rep.Runs))
+		for _, r := range rep.Runs {
+			resolved, err := evidence.ResolveSourceFrom(parent, r.Source.Path, nil)
 			if err != nil {
 				return ProgressReport{}, err
 			}
-			rep, err := reporting.StudioReportFromMap(saved)
-			if err != nil {
-				return ProgressReport{}, unreadableErr(err)
-			}
-			for _, r := range rep.Runs {
-				resolved, err := evidence.ResolveSourceFrom(parent, r.Source.Path, nil)
-				if err != nil {
-					return ProgressReport{}, err
-				}
-				paths = append(paths, resolved)
-			}
+			paths = append(paths, resolved)
 		}
 		if len(completed) > 0 && !slices.ContainsFunc(completed, func(need string) bool { return !slices.Contains(paths, need) }) {
 			matched[parent] = paths
@@ -551,33 +530,6 @@ func inspectReportState(ctx context.Context, workspace string, completed []strin
 		return ProgressReport{Status: "present", Path: &bestDir, Runs: matched[bestDir]}, nil
 	}
 	return ProgressReport{Status: "missing", Runs: []string{}}, nil
-}
-
-func reportRunPathsFromDB(wdb *store.WorkspaceDB, byDir map[string]store.ReportSummaryRow, marker, parent string) ([]string, bool) {
-	if wdb == nil {
-		return nil, false
-	}
-	st, err := os.Lstat(marker)
-	if err != nil || !st.Mode().IsRegular() {
-		return nil, false
-	}
-	canonParent, _ := resolveNonStrict(parent)
-	row, ok := byDir[canonParent]
-	if !ok {
-		row, ok = byDir[filepath.Clean(parent)]
-	}
-	if !ok || row.SourceSize != st.Size() || row.SourceMTimeNS != st.ModTime().UnixNano() || len(row.RunPaths) == 0 {
-		return nil, false
-	}
-	paths := make([]string, 0, len(row.RunPaths))
-	for _, srcPath := range row.RunPaths {
-		resolved, err := evidence.ResolveSourceFrom(parent, srcPath, nil)
-		if err != nil {
-			return nil, false
-		}
-		paths = append(paths, resolved)
-	}
-	return paths, true
 }
 
 func runRecordFromStoreRow(rawPath, resolved string, row store.RunRecord) runRecord {

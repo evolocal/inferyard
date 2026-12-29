@@ -167,3 +167,45 @@ func TestLiveProcessInspectionAndEnvParsers(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveSamplerThrottlesSensorCollectionCadence(t *testing.T) {
+	runTicks := func(collectorID string) int {
+		procRoot := writeFakeProcRoot(t)
+		sink := newFakeSamplerSink()
+		var clockNS int64 = 1_000_000_000
+		var sensorCalls int
+		s := NewResourceSampler(LiveSamplerOptions{
+			Sink: sink, ServerPID: 4242, ProcessStartTicks: 77777, IntervalMS: 500,
+			ProcRoot: procRoot, DisableGPU: true, DisableSensors: true,
+		})
+		s.collectorID = collectorID
+		s.clock = func() int64 { return clockNS }
+		s.hasSensors = true
+		s.sensors = samplerSensors{
+			collect: func(phase, requestID any) []map[string]any {
+				sensorCalls++
+				return []map[string]any{{
+					"metric_name":      "temperature",
+					"source":           "AppleSMC:Tg0a",
+					"phase":            phase,
+					"value":            45.0,
+					"read_started_ns":  clockNS,
+					"read_finished_ns": clockNS + 1000,
+				}}
+			},
+		}
+		for i := range 12 {
+			clockNS = int64(i+1) * 500 * int64(time.Millisecond)
+			if err := s.runPeriodicTick(context.Background()); err != nil {
+				t.Fatalf("%s runPeriodicTick %d: %v", collectorID, i, err)
+			}
+		}
+		return sensorCalls
+	}
+	if got := runTicks("macos-resource.v1"); got != 3 {
+		t.Fatalf("expected 3 throttled macOS sensor polls across 6s at 2s floor, got %d", got)
+	}
+	if got := runTicks("linux-resource.v2"); got != 12 {
+		t.Fatalf("expected 12 unthrottled Linux sensor polls across 6s at 500ms interval, got %d", got)
+	}
+}

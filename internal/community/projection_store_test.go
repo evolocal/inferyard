@@ -2,7 +2,6 @@ package community
 
 import (
 	"context"
-	"math"
 	"strings"
 	"testing"
 
@@ -43,25 +42,11 @@ func TestProjectStoreRunDirectFromWorkspaceDBAndSVGExtraction(t *testing.T) {
 		t.Fatalf("BeginRun: %v", err)
 	}
 
-	svgText := "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><circle cx=\"100\" cy=\"100\" r=\"40\"/></svg>\n```"
-	if err := wdb.UpsertRunCaseWithTelemetry(ctx, store.RunCaseRecord{
-		RunID:           "db-svg-run-1",
-		Ord:             0,
-		CaseID:          "svg-pelican-01",
-		RequestID:       "req-svg-1",
-		Category:        "svg",
-		ExecutionState:  "completed",
-		QualityState:    "not_applicable",
-		RawFinishReason: "stop",
-		ResponseText:    svgText,
-	}, nil); err != nil {
-		t.Fatalf("UpsertRunCaseWithTelemetry: %v", err)
-	}
-
 	if _, err := ProjectStoreRun(ctx, wdb, "db-svg-run-1", ProjectOptions{Visibility: "public"}); err == nil || !strings.Contains(err.Error(), "run_not_sealed") {
 		t.Fatalf("expected run_not_sealed before SealRun, got %v", err)
 	}
 
+	svgJSON := `[{"case_id":"svg-pelican-01","response_text":"` + "```svg\\n<svg xmlns=\\\"http://www.w3.org/2000/svg\\\" viewBox=\\\"0 0 200 200\\\"><circle cx=\\\"100\\\" cy=\\\"100\\\" r=\\\"40\\\"/></svg>\\n```" + `"}]`
 	decodeTPS, outputTPS, prefillTPS, latP50 := 52.3, 48.1, 410.0, 18.2
 	peakMem := int64(4 * 1024 * 1024 * 1024)
 	digest, err := wdb.SealRun(ctx, store.RunSealParams{
@@ -80,6 +65,7 @@ func TestProjectStoreRunDirectFromWorkspaceDBAndSVGExtraction(t *testing.T) {
 		PeakMemoryBytes:    &peakMem,
 		EnvSnapshotJSON:    envJSON,
 		ConfigSnapshotJSON: cfgJSON,
+		SVGOutputsJSON:     svgJSON,
 	})
 	if err != nil || !store.IsValidHexSHA256(digest) {
 		t.Fatalf("SealRun: digest=%q err=%v", digest, err)
@@ -118,7 +104,7 @@ func TestProjectStoreRunDirectFromWorkspaceDBAndSVGExtraction(t *testing.T) {
 	}
 }
 
-func TestProjectStoreRunSkipsListRunCasesWhenMetricsAndCategoriesIndexed(t *testing.T) {
+func TestProjectStoreRunIndexedMetricsAndInvalidSanitization(t *testing.T) {
 	ctx := context.Background()
 	ws := t.TempDir()
 	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
@@ -182,76 +168,27 @@ func TestProjectStoreRunSkipsListRunCasesWhenMetricsAndCategoriesIndexed(t *test
 	if sub.SourceManifestSHA256 != digest || sub.LatencyP50Ms == nil || *sub.LatencyP50Ms != 22.5 || sub.CategoryScores["math"].Passed != 2 {
 		t.Fatalf("unexpected fast-path projection: %+v", sub)
 	}
-}
 
-func TestProjectStoreRunFallsBackOnInvalidMetricsAndUnscorableCase(t *testing.T) {
-	ctx := context.Background()
-	ws := t.TempDir()
-	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
-	if err != nil {
-		t.Fatalf("OpenWorkspaceDB: %v", err)
-	}
-	defer func() { _ = wdb.Close() }()
-
-	cfgJSON := `{"model":{"artifact_id":"Qwen3-4B-Q4_K_M.gguf"},"engine":{"family":"llama-cpp","backend":"metal"}}`
-	if err := wdb.BeginRun(ctx, store.RunRecord{
-		RunID:              "db-fallback-run",
-		RunPath:            "db://runs/db-fallback-run",
-		BundleID:           "zh-smoke-v3",
-		BundleVersion:      "3.0.0",
-		ModelName:          "Qwen3-4B-Q4_K_M",
-		EngineFamily:       "llama-cpp",
-		Backend:            "metal",
-		TotalCases:         1,
-		ConfigSnapshotJSON: cfgJSON,
-	}); err != nil {
-		t.Fatalf("BeginRun: %v", err)
-	}
-	dur := 33.5
-	passed := true
-	if err := wdb.UpsertRunCaseWithTelemetry(ctx, store.RunCaseRecord{
-		RunID:          "db-fallback-run",
-		Ord:            0,
-		CaseID:         "math-01",
-		Category:       "math",
-		ExecutionState: "completed",
-		QualityState:   "fail",
-		Passed:         &passed,
-		DurationMS:     &dur,
-	}, nil); err != nil {
-		t.Fatalf("UpsertRunCaseWithTelemetry: %v", err)
-	}
 	negLat := -5.0
-	if _, err := wdb.SealRun(ctx, store.RunSealParams{
-		RunID:              "db-fallback-run",
-		Status:             "complete",
-		Completeness:       "complete",
-		StopReason:         "plan_finished",
-		BundleVersion:      "3.0.0",
-		PassedCases:        0,
-		ValidCases:         1,
-		TotalCases:         1,
-		LatencyP50MS:       &negLat,
-		CategoryScoresJSON: `{"BAD-KEY":{"passed":1,"total":1,"pass_rate":1}}`,
-		ConfigSnapshotJSON: cfgJSON,
+	if err := wdb.BeginRun(ctx, store.RunRecord{
+		RunID: "db-sanitized-run", RunPath: "db://runs/db-sanitized-run", BundleID: "zh-smoke-v3",
+		BundleVersion: "3.0.0", ModelName: "Qwen3-4B-Q4_K_M", EngineFamily: "llama-cpp", Backend: "metal",
+		TotalCases: 1, ConfigSnapshotJSON: cfgJSON,
 	}); err != nil {
-		t.Fatalf("SealRun: %v", err)
+		t.Fatalf("BeginRun sanitized: %v", err)
 	}
-	sub, err := ProjectStoreRun(ctx, wdb, "db-fallback-run", ProjectOptions{Visibility: "public"})
+	if _, err := wdb.SealRun(ctx, store.RunSealParams{
+		RunID: "db-sanitized-run", Status: "complete", Completeness: "complete", StopReason: "plan_finished",
+		BundleVersion: "3.0.0", PassedCases: 0, ValidCases: 1, TotalCases: 1,
+		LatencyP50MS: &negLat, CategoryScoresJSON: `{"BAD-KEY":{"passed":1,"total":1,"pass_rate":1}}`, ConfigSnapshotJSON: cfgJSON,
+	}); err != nil {
+		t.Fatalf("SealRun sanitized: %v", err)
+	}
+	subSan, err := ProjectStoreRun(ctx, wdb, "db-sanitized-run", ProjectOptions{Visibility: "public"})
 	if err != nil {
-		t.Fatalf("ProjectStoreRun fallback: %v", err)
+		t.Fatalf("ProjectStoreRun sanitized: %v", err)
 	}
-	if sub.LatencyP50Ms == nil || math.Abs(*sub.LatencyP50Ms-33.5) > 1e-9 {
-		t.Fatalf("expected fallback latency 33.5 from run_cases, got %v", sub.LatencyP50Ms)
-	}
-	if got := sub.CategoryScores["math"]; got.Passed != 0 || got.Total != 1 {
-		t.Fatalf("expected QualityState==fail to yield 0/1, got %+v", got)
-	}
-
-	cats := extractStoreCategoryScores([]store.RunCaseRecord{
-		{Category: "math", ExecutionState: "completed", QualityState: "unscorable", Passed: &passed},
-	})
-	if cats != nil {
-		t.Fatalf("expected nil category scores when case is unscorable, got %+v", cats)
+	if subSan.LatencyP50Ms != nil || len(subSan.CategoryScores) != 0 {
+		t.Fatalf("expected invalid latency and bad category key sanitized out, got lat=%v cats=%+v", subSan.LatencyP50Ms, subSan.CategoryScores)
 	}
 }

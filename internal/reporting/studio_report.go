@@ -23,8 +23,7 @@ const (
 )
 
 var (
-	ErrStoreRunIncomplete = errors.New("reporting: run not fully indexed in workspace.db")
-	genericModelTitles    = map[string]bool{"hf": true, "unknown": true, "local": true, "模型": true}
+	genericModelTitles = map[string]bool{"hf": true, "unknown": true, "local": true, "模型": true}
 	studioCategories      = [][2]string{
 		{"instruction", "指令遵循"}, {"extraction", "信息提取"}, {"qa", "知识问答"},
 		{"math", "数学计算"}, {"classification", "文本分类"}, {"structured", "结构化输出"},
@@ -211,18 +210,9 @@ func BuildStudioReportContext(ctx context.Context, roots []string) (map[string]a
 	return res.Document, err
 }
 
-func BuildStudioReportFromStore(ctx context.Context, wsDB *store.WorkspaceDB, runKeys []string) (map[string]any, []TrialTuningSnapshot, error) {
-	if wsDB == nil {
-		return nil, nil, ErrStoreRunIncomplete
-	}
-	rep, snaps, err := buildStudioReport(ctx, runKeys, func(c context.Context, k string) (*analysis.TrialData, TrialTuningSnapshot, error) {
-		return loadTrialDataFromStore(c, wsDB, k)
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	res, _, err := finalizeStudioReport(ctx, rep, snaps, nil, "")
-	return res.Document, snaps, err
+type loadedStudioTrial struct {
+	td   *analysis.TrialData
+	snap TrialTuningSnapshot
 }
 
 func WriteStudioReport(roots []string, outDir string) (StudioReportResult, error) {
@@ -234,18 +224,8 @@ func WriteStudioReportContext(ctx context.Context, roots []string, outDir string
 	return res, err
 }
 
-func WriteStudioReportWithStoreContext(ctx context.Context, wsDB *store.WorkspaceDB, roots []string, outDir string) (StudioReportResult, []byte, error) {
-	var rep *StudioReport
-	var snaps []TrialTuningSnapshot
-	var err error
-	if wsDB != nil {
-		rep, snaps, err = buildStudioReport(ctx, roots, func(c context.Context, k string) (*analysis.TrialData, TrialTuningSnapshot, error) {
-			return loadTrialDataFromStore(c, wsDB, k)
-		})
-	}
-	if wsDB == nil || errors.Is(err, ErrStoreRunIncomplete) {
-		rep, snaps, err = buildStudioReport(ctx, roots, loadTrialFromDisk)
-	}
+func WriteStudioReportWithStoreContext(ctx context.Context, _ *store.WorkspaceDB, roots []string, outDir string) (StudioReportResult, []byte, error) {
+	rep, snaps, err := buildStudioReport(ctx, roots, loadTrialFromDisk)
 	if err != nil {
 		return StudioReportResult{}, nil, err
 	}
@@ -311,10 +291,10 @@ func finalizeStudioReport(ctx context.Context, rep *StudioReport, snaps []TrialT
 	}, raw, nil
 }
 
-func loadTrialFromDisk(_ context.Context, root string) (*analysis.TrialData, TrialTuningSnapshot, error) {
+func loadTrialFromDisk(_ context.Context, root string) (loadedStudioTrial, error) {
 	td, err := analysis.ComparisonInput(root, true)
 	if err != nil {
-		return nil, TrialTuningSnapshot{}, err
+		return loadedStudioTrial{}, err
 	}
 	snap := TrialTuningSnapshot{RunID: asString(td.SourceRef["run_id"]), MeasurementContext: asMap(td.Summary["measurement_context"])}
 	if td.Evidence != nil {
@@ -322,10 +302,10 @@ func loadTrialFromDisk(_ context.Context, root string) (*analysis.TrialData, Tri
 			snap.StartupParameters = obs
 		}
 	}
-	return td, snap, nil
+	return loadedStudioTrial{td: td, snap: snap}, nil
 }
 
-func buildStudioReport(ctx context.Context, keys []string, load func(context.Context, string) (*analysis.TrialData, TrialTuningSnapshot, error)) (*StudioReport, []TrialTuningSnapshot, error) {
+func buildStudioReport(ctx context.Context, keys []string, load func(context.Context, string) (loadedStudioTrial, error)) (*StudioReport, []TrialTuningSnapshot, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, nil, ctx.Err()
 	}
@@ -337,15 +317,15 @@ func buildStudioReport(ctx context.Context, keys []string, load func(context.Con
 		if ctx != nil && ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
-		td, snap, err := load(ctx, key)
+		loaded, err := load(ctx, key)
 		if err != nil {
 			return nil, nil, err
 		}
-		rid := asString(td.SourceRef["run_id"])
+		rid := asString(loaded.td.SourceRef["run_id"])
 		if seen[rid] {
 			return nil, nil, evidence.NewEvidenceError("duplicate_report_run")
 		}
-		seen[rid], runs, snaps = true, append(runs, buildStudioRun(td)), append(snaps, snap)
+		seen[rid], runs, snaps = true, append(runs, buildStudioRun(loaded.td)), append(snaps, loaded.snap)
 	}
 	return &StudioReport{SchemaVersion: StudioReportSchemaVersion, Kind: StudioReportKind, Runs: runs}, snaps, nil
 }
@@ -596,7 +576,13 @@ func buildStudioDashboard(summary map[string]any, requests, samples []map[string
 	tps, tpsR := obsPair("N04", "output_tokens_per_second")
 	gp, gpR := obsPair("N02", "goodput_per_second")
 
-	iv := &StudioOutputBlockIntervals{RequestCount: int64(len(l05Reqs)), P95Reason: ptr("insufficient_samples"), Reason: ptr("observation_missing")}
+	l05ReqCount := int64(len(l05Reqs))
+	if l05ReqCount == 0 {
+		if c, ok := strictInt(summary["l05_request_count"]); ok && c >= 0 {
+			l05ReqCount = c
+		}
+	}
+	iv := &StudioOutputBlockIntervals{RequestCount: l05ReqCount, P95Reason: ptr("insufficient_samples"), Reason: ptr("observation_missing")}
 	if anchor, ok := pooledL05["pooled_min"]; ok {
 		cnt, _ := strictInt(anchor["sample_count"])
 		var p95R *string
@@ -605,7 +591,7 @@ func buildStudioDashboard(summary map[string]any, requests, samples []map[string
 		}
 		statF := func(name string) *float64 { return optFloat64Ptr(pooledL05["pooled_"+name]["value"]) }
 		iv = &StudioOutputBlockIntervals{
-			IntervalCount: cnt, RequestCount: int64(len(l05Reqs)), Min: statF("min"), P50: statF("p50"),
+			IntervalCount: cnt, RequestCount: l05ReqCount, Min: statF("min"), P50: statF("p50"),
 			P95: statF("p95"), P95Reason: p95R, Max: statF("max"), Reason: optStrPtr(anchor["missing_reason"]),
 		}
 	}
@@ -633,132 +619,4 @@ func DashboardView(summary map[string]any, requests, samples []map[string]any) m
 	var out map[string]any
 	_ = json.Unmarshal(raw, &out)
 	return out
-}
-
-func loadTrialDataFromStore(ctx context.Context, wsDB *store.WorkspaceDB, key string) (*analysis.TrialData, TrialTuningSnapshot, error) {
-	var rec store.RunRecord
-	var found bool
-	var err error
-	if resolved, rErr := evidence.ResolvePath(key); rErr == nil && resolved != "" {
-		rec, found, err = wsDB.GetRunByPath(ctx, resolved)
-	}
-	if err == nil && !found {
-		rec, found, err = wsDB.GetRunByPath(ctx, key)
-	}
-	if err == nil && !found {
-		rec, found, err = wsDB.GetRun(ctx, key)
-	}
-	if err != nil {
-		return nil, TrialTuningSnapshot{}, err
-	}
-	stale := rec.SourceMTimeNS > 0 && rec.RunPath != "" && !strings.HasPrefix(rec.RunPath, "db://") && analysis.RunDirSignatureMTime(rec.RunPath) > rec.SourceMTimeNS
-	summaryDoc, configDoc := parseStrictJSONMap(rec.SummaryJSON), parseStrictJSONMap(rec.ConfigSnapshotJSON)
-	if !found || !rec.Sealed || rec.IsAgentBench || !rec.TelemetryIndexed || stale ||
-		len(summaryDoc) == 0 || summaryDoc["completion_rate"] == nil || summaryDoc["stop_reason"] == nil || len(configDoc) == 0 {
-		return nil, TrialTuningSnapshot{}, ErrStoreRunIncomplete
-	}
-	bundleRec, foundBundle, err := wsDB.GetBundle(ctx, rec.BundleSHA256)
-	if err == nil && !foundBundle && rec.BundleID != "" {
-		bundleRec, foundBundle, err = wsDB.GetBundleByID(ctx, rec.BundleID, rec.BundleVersion)
-	}
-	if err != nil {
-		return nil, TrialTuningSnapshot{}, err
-	}
-	bundleDoc := parseStrictJSONMap(string(bundleRec.PayloadJSON))
-	if !foundBundle || len(bundleDoc) == 0 {
-		return nil, TrialTuningSnapshot{}, ErrStoreRunIncomplete
-	}
-	cases, err := wsDB.ListRunCases(ctx, rec.RunID, store.Budget{})
-	if err != nil {
-		return nil, TrialTuningSnapshot{}, err
-	}
-	if len(cases) == 0 && rec.TotalCases > 0 {
-		return nil, TrialTuningSnapshot{}, ErrStoreRunIncomplete
-	}
-	telemetry, err := wsDB.ListRunTelemetry(ctx, rec.RunID, store.Budget{})
-	if err != nil {
-		return nil, TrialTuningSnapshot{}, err
-	}
-	requests, samples := make([]map[string]any, len(cases)), make([]map[string]any, 0, len(telemetry))
-	for i, c := range cases {
-		requests[i] = storeCaseToRequestMap(c)
-	}
-	for _, t := range telemetry {
-		if m := parseStrictJSONMap(t.PayloadJSON); len(m) > 0 && m["metric_name"] != nil {
-			samples = append(samples, m)
-			continue
-		}
-		if t.MetricName == "" {
-			continue
-		}
-		var val any
-		if (t.MetricName == "service_rss" || t.MetricName == "system_mem_available") && t.RSSBytes != nil {
-			val = float64(*t.RSSBytes)
-		} else if t.MetricName == "service_gpu_memory" && t.VRAMBytes != nil {
-			val = float64(*t.VRAMBytes)
-		}
-		row := map[string]any{"seq": t.Seq, "phase": t.Phase, "request_id": t.RequestID, "metric_name": t.MetricName, "source": t.Source, "clock_id": t.ClockID, "value": val}
-		if t.MonotonicNS != nil {
-			row["monotonic_ns"] = *t.MonotonicNS
-		}
-		samples = append(samples, row)
-	}
-	envStart := parseStrictJSONMap(rec.EnvSnapshotJSON)
-	if envStart == nil {
-		envStart = map[string]any{}
-	}
-	td := &analysis.TrialData{
-		Root: rec.RunPath, Run: map[string]any{"run_id": rec.RunID, "diagnostic": rec.Diagnostic, "kind": rec.Kind, "relation": rec.Relation},
-		Config: configDoc, Bundle: bundleDoc, Requests: requests, Samples: samples, Summary: summaryDoc,
-		ManifestSealed: rec.Sealed, EnvironmentStart: envStart, SourceRef: map[string]any{"run_id": rec.RunID, "path": rec.RunPath},
-	}
-	return td, TrialTuningSnapshot{
-		RunID: rec.RunID, StartupParameters: parseStrictJSONMap(rec.StartupParamsJSON), MeasurementContext: asMap(summaryDoc["measurement_context"]),
-	}, nil
-}
-
-func storeCaseToRequestMap(c store.RunCaseRecord) map[string]any {
-	row := parseStrictJSONMap(c.PayloadJSON)
-	if row == nil {
-		row = map[string]any{}
-	}
-	row["case_id"], row["category"], row["execution_state"], row["quality_state"] = c.CaseID, c.Category, c.ExecutionState, c.QualityState
-	if c.ResponseText != "" {
-		row["content"] = c.ResponseText
-	} else if _, exists := row["content"]; !exists {
-		row["content"] = ""
-	}
-	for k, v := range map[string]string{
-		"request_id": c.RequestID, "reasoning": c.ReasoningText, "raw_finish_reason": c.RawFinishReason,
-		"error_category": c.ErrorCategory, "token_source": c.TokenSource, "token_scope": c.TokenScope,
-	} {
-		if v != "" {
-			row[k] = v
-		}
-	}
-	for k, p := range map[string]*int64{
-		"t_send_ns": c.TSendNS, "t_first_content_ns": c.TFirstContentNS, "t_first_answer_ns": c.TFirstAnswerNS,
-		"t_terminal_ns": c.TTerminalNS, "completion_tokens": c.CompletionTokens,
-	} {
-		if p != nil {
-			row[k] = *p
-		}
-	}
-	if sc := parseStrictJSONMap(c.ScoreDetailJSON); len(sc) > 0 {
-		row["score"] = sc
-	}
-	if _, has := row["engine_timings"]; !has && strings.TrimSpace(c.TimingsJSON) != "" && c.TimingsJSON != "{}" {
-		if parsed, err := canonicaljson.ParseStrict([]byte(c.TimingsJSON)); err == nil {
-			if arr, ok := parsed.([]any); ok {
-				row["engine_timings"] = arr
-			} else if m, ok := parsed.(map[string]any); ok && len(m) > 0 {
-				if et, hasET := m["engine_timings"]; hasET {
-					row["engine_timings"] = et
-				} else {
-					row["engine_timings"] = []any{m}
-				}
-			}
-		}
-	}
-	return row
 }

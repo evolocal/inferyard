@@ -34,7 +34,6 @@ type trialRequests struct {
 	CacheProtocol, ScorerSHA256, Kind, idleConfirmedPhase, cancellationReason string
 	Redactor                                                                  *redaction.Redactor
 	WorkspaceDB                                                               *store.WorkspaceDB
-	TelemetryBuffer                                                           *telemetryBuffer
 	Ordinal, NextFormal, pooledBlockRequests                                  int
 	cases                                                                     map[string]M
 	clockNS                                                                   func() int64
@@ -253,7 +252,6 @@ func (r *trialRequests) One(ctx context.Context, phase, prompt string, index *in
 	if err != nil || !admit {
 		return nil, err
 	}
-	var reqTimings []M
 	emit := func(kind string, data M, ts int64) error {
 		switch kind {
 		case "content", "reasoning":
@@ -261,10 +259,6 @@ func (r *trialRequests) One(ctx context.Context, phase, prompt string, index *in
 			return nil
 		case "block_arrived", "native_wire", "lab_wire":
 			return nil
-		case "engine_timings":
-			if r.WorkspaceDB != nil && data != nil {
-				reqTimings = append(reqTimings, compactCopyMap(data))
-			}
 		}
 		if eErr := appendJournalEvent(r.Store, kind, phase, pr.key, data, &ts); eErr != nil {
 			return eErr
@@ -301,7 +295,7 @@ func (r *trialRequests) One(ctx context.Context, phase, prompt string, index *in
 	if curState := r.Adapter.LastState(); curState != nil && curState != prevState {
 		reqIntervals = curState.BlockIntervals
 	}
-	return r.finalizeTerminal(ctx, phase, pr.key, caseDoc, terminal, reqIntervals, index, reqTimings)
+	return r.finalizeTerminal(ctx, phase, pr.key, caseDoc, terminal, reqIntervals)
 }
 
 func (r *trialRequests) awaitGenerationWithCancel(ctx context.Context, body M, emit adapters.EmitFunc, beforeSend adapters.BeforeSendFunc, onCancel func(int64)) (M, error) {
@@ -395,7 +389,7 @@ func (r *trialRequests) finishCancelResidual(key string, started bool, curState 
 	}
 }
 
-func (r *trialRequests) finalizeTerminal(ctx context.Context, phase, key string, caseDoc, terminal M, intervals *evidence.BlockIntervalCollector, planIdx *int, reqTimings []M) (M, error) {
+func (r *trialRequests) finalizeTerminal(ctx context.Context, phase, key string, caseDoc, terminal M, intervals *evidence.BlockIntervalCollector) (M, error) {
 	termNS, _ := strictInt64(terminal["t_terminal_ns"])
 	if err := appendJournalEvent(r.Store, "request_finished", phase, key, terminal, &termNS); err != nil {
 		intervals.Reset()
@@ -462,14 +456,6 @@ func (r *trialRequests) finalizeTerminal(ctx context.Context, phase, key string,
 		if err = appendJournalEvent(r.Store, "score", "scoring", key, score, nil); err != nil {
 			return nil, err
 		}
-	}
-	if phase == "formal" && caseDoc != nil && r.WorkspaceDB != nil {
-		ord := max(r.NextFormal-1, 0)
-		if planIdx != nil {
-			ord = *planIdx
-		}
-		lastState := r.Adapter.LastState()
-		r.persistCaseToWorkspaceDB(caseDoc, terminal, score, key, ord, (lastState != nil && lastState.Redacted) || (r.Redactor != nil && r.Redactor.ContainsSecret(caseDoc)), reqTimings)
 	}
 	if r.Adapter.HaltOnFailed() && execState == "failed" {
 		return nil, preflightErr("lab_generation_failed")

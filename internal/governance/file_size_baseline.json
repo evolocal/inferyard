@@ -81,7 +81,6 @@
   "internal/runtime/runner_test.go": 875,
   "internal/store/open.go": 568,
   "internal/store/workspace_runs.go": 714,
-  "internal/store/workspace_runs_test.go": 506,
   "internal/supervisor/probe.go": 576,
   "internal/toml/parser.go": 1125,
   "internal/toml/toml_test.go": 658,

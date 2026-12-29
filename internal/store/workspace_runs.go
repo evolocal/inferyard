@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -47,8 +48,8 @@ type RunRecord struct {
 	PassRate, DecodeTPS, OutputTPS, PrefillTPS, LatencyP50MS, LatencyP95MS *float64
 	PeakMemoryBytes, PeakGPUMemoryBytes                                    *int64
 	StartedAt, FinishedAt                                                  string
-	L05StatsJSON, StartupParamsJSON, EnvSnapshotJSON, ConfigSnapshotJSON   string
-	LimitationsJSON, CategoryScoresJSON, PlanTrialsJSON, SummaryJSON       string
+	EnvSnapshotJSON, ConfigSnapshotJSON, CategoryScoresJSON                string
+	PlanTrialsJSON, SVGOutputsJSON, SummaryJSON                            string
 	SourceMTimeNS                                                          int64
 	UpdatedAt                                                              string
 }
@@ -66,16 +67,8 @@ type RunCaseRecord struct {
 	ResponseText, ReasoningText, ScoreDetailJSON, TimingsJSON, PayloadJSON string
 }
 
-type RunTelemetryRecord struct {
-	RunID                                            string
-	Seq                                              int64
-	RecordedAt, Phase, RequestID, MetricName, Source string
-	ClockID                                          string
-	MonotonicNS                                      *int64
-	CPUPct                                           *float64
-	RSSBytes, VRAMBytes                              *int64
-	GPUUtilPct, PowerWatts                           *float64
-	PayloadJSON                                      string
+type RunDigestExtras struct {
+	StartupParamsJSON, ConfigSnapshotJSON, EnvSnapshotJSON, L05StatsJSON, LimitationsJSON string
 }
 
 type RunSealParams struct {
@@ -85,88 +78,129 @@ type RunSealParams struct {
 	PeakMemoryBytes, PeakGPUMemoryBytes                                    *int64
 	FinishedAt, ScorerVersion, BundleVersion                               string
 	TelemetryIndexed, ResumableByEvents                                    bool
-	L05StatsJSON, StartupParamsJSON, EnvSnapshotJSON, ConfigSnapshotJSON   string
-	LimitationsJSON, CategoryScoresJSON, SummaryJSON                       string
+	EnvSnapshotJSON, ConfigSnapshotJSON, CategoryScoresJSON                string
+	SVGOutputsJSON, SummaryJSON                                            string
 	AgentID, AgentMetricsJSON                                              string
 	SourceMTimeNS                                                          int64
 	RunDigest                                                              string
 }
 
 type RunListOptions struct {
-	Budget                                                       Budget
-	Offset, Limit                                                int
-	BatchID                                                      string
+	Budget                                                        Budget
+	Offset, Limit                                                 int
+	BatchID                                                       string
 	OnlyStandalone, SealedOnly, ExcludeAgentBench, OnlyAgentBench bool
 }
 
-var (
-	runCols = []string{
-		"run_id", "batch_id", "run_path", "run_digest", "bundle_id", "bundle_version", "bundle_sha256",
-		"model_name", "model_path", "served_model", "engine_name", "engine_family", "backend",
-		"context_size", "reasoning_mode", "kind", "relation", "parent_run_id", "trial_id", "plan_sha256",
-		"execution_mode", "diagnostic", "scorer_version", "status", "completeness", "stop_reason",
-		"sealed", "telemetry_indexed", "resumable_by_events", "is_agent_bench", "agent_id", "agent_metrics_json",
-		"passed_cases", "valid_cases", "total_cases", "pass_rate", "decode_tps", "output_tps", "prefill_tps",
-		"latency_p50_ms", "latency_p95_ms", "peak_memory_bytes", "peak_gpu_memory_bytes",
-		"started_at", "finished_at", "l05_stats_json", "startup_params_json", "env_snapshot_json",
-		"config_snapshot_json", "limitations_json", "category_scores_json", "plan_trials_json",
-		"summary_json", "source_mtime_ns", "updated_at",
-	}
-	runSelectCols = strings.Join(runCols, ", ")
-	upsertRunSQL  = buildUpsertSQL("runs", runCols, []string{"run_id"}, map[string]string{
-		"run_digest":        "CASE WHEN excluded.run_digest <> '' THEN excluded.run_digest ELSE runs.run_digest END",
-		"telemetry_indexed": "MAX(runs.telemetry_indexed, excluded.telemetry_indexed)",
-		"started_at":        "CASE WHEN excluded.started_at <> '' THEN excluded.started_at ELSE runs.started_at END",
-	}, "runs.sealed = 0")
-
-	caseCols = []string{
-		"run_id", "ord", "case_id", "request_id", "category", "execution_state", "quality_state", "passed",
-		"prompt_tokens", "completion_tokens", "ttft_ms", "decode_tps", "output_tps", "duration_ms",
-		"t_send_ns", "t_first_content_ns", "t_first_answer_ns", "t_terminal_ns",
-		"token_source", "token_scope", "raw_finish_reason", "error_category", "redacted",
-		"response_text", "reasoning_text", "score_detail_json", "timings_json", "payload_json",
-	}
-	caseSelectCols = strings.Join(caseCols, ", ")
-	upsertCaseSQL  = buildUpsertSQL("run_cases", caseCols, []string{"run_id", "ord"}, nil, "")
-
-	telemetryCols = []string{
-		"run_id", "seq", "recorded_at", "phase", "request_id", "metric_name", "source", "clock_id",
-		"monotonic_ns", "cpu_pct", "rss_bytes", "vram_bytes", "gpu_util_pct", "power_watts", "payload_json",
-	}
-	telemetrySelectCols = strings.Join(telemetryCols, ", ")
-	upsertTelemetrySQL  = buildUpsertSQL("run_telemetry", telemetryCols, []string{"run_id", "seq"}, nil, "")
-)
-
-func (r *RunRecord) fieldPtrs() []any {
-	return []any{
-		&r.RunID, &r.BatchID, &r.RunPath, &r.RunDigest, &r.BundleID, &r.BundleVersion, &r.BundleSHA256,
-		&r.ModelName, &r.ModelPath, &r.ServedModel, &r.EngineName, &r.EngineFamily, &r.Backend,
-		&r.ContextSize, &r.ReasoningMode, &r.Kind, &r.Relation, &r.ParentRunID, &r.TrialID, &r.PlanSHA256,
-		&r.ExecutionMode, &r.Diagnostic, &r.ScorerVersion, &r.Status, &r.Completeness, &r.StopReason,
-		&r.Sealed, &r.TelemetryIndexed, &r.ResumableByEvents, &r.IsAgentBench, &r.AgentID, &r.AgentMetricsJSON,
-		&r.PassedCases, &r.ValidCases, &r.TotalCases, &r.PassRate, &r.DecodeTPS, &r.OutputTPS, &r.PrefillTPS,
-		&r.LatencyP50MS, &r.LatencyP95MS, &r.PeakMemoryBytes, &r.PeakGPUMemoryBytes,
-		&r.StartedAt, &r.FinishedAt, &r.L05StatsJSON, &r.StartupParamsJSON, &r.EnvSnapshotJSON,
-		&r.ConfigSnapshotJSON, &r.LimitationsJSON, &r.CategoryScoresJSON, &r.PlanTrialsJSON,
-		&r.SummaryJSON, &r.SourceMTimeNS, &r.UpdatedAt,
-	}
+type packedRunMeta struct {
+	RunDigest          string          `json:"rd,omitempty"`
+	BundleID           string          `json:"bi,omitempty"`
+	BundleVersion      string          `json:"bv,omitempty"`
+	BundleSHA256       string          `json:"bs,omitempty"`
+	ModelName          string          `json:"mn,omitempty"`
+	ModelPath          string          `json:"mp,omitempty"`
+	ServedModel        string          `json:"sm,omitempty"`
+	EngineName         string          `json:"en,omitempty"`
+	EngineFamily       string          `json:"ef,omitempty"`
+	Backend            string          `json:"bk,omitempty"`
+	ContextSize        int64           `json:"cs,omitempty"`
+	ReasoningMode      string          `json:"rm,omitempty"`
+	Kind               string          `json:"kd,omitempty"`
+	Relation           string          `json:"rl,omitempty"`
+	ParentRunID        string          `json:"pr,omitempty"`
+	TrialID            string          `json:"ti,omitempty"`
+	PlanSHA256         string          `json:"ps,omitempty"`
+	ExecutionMode      string          `json:"em,omitempty"`
+	Diagnostic         bool            `json:"dg,omitempty"`
+	ScorerVersion      string          `json:"sv,omitempty"`
+	Status             string          `json:"st,omitempty"`
+	Completeness       string          `json:"cm,omitempty"`
+	StopReason         string          `json:"sr,omitempty"`
+	TelemetryIndexed   bool            `json:"tx,omitempty"`
+	ResumableByEvents  bool            `json:"re,omitempty"`
+	AgentID            string          `json:"ai,omitempty"`
+	AgentMetrics       json.RawMessage `json:"am,omitempty"`
+	PassedCases        int64           `json:"pc,omitempty"`
+	ValidCases         int64           `json:"vc,omitempty"`
+	TotalCases         int64           `json:"tc,omitempty"`
+	PassRate           *float64        `json:"pa,omitempty"`
+	DecodeTPS          *float64        `json:"dt,omitempty"`
+	OutputTPS          *float64        `json:"ot,omitempty"`
+	PrefillTPS         *float64        `json:"pt,omitempty"`
+	LatencyP50MS       *float64        `json:"l5,omitempty"`
+	LatencyP95MS       *float64        `json:"l9,omitempty"`
+	PeakMemoryBytes    *int64          `json:"pm,omitempty"`
+	PeakGPUMemoryBytes *int64          `json:"pg,omitempty"`
+	PlanTrials         json.RawMessage `json:"pl,omitempty"`
+	SVGOutputs         json.RawMessage `json:"sg,omitempty"`
+	Summary            json.RawMessage `json:"su,omitempty"`
+	SourceMTimeNS      int64           `json:"mt,omitempty"`
+	UpdatedAt          string          `json:"ua,omitempty"`
 }
 
-func (c *RunCaseRecord) fieldPtrs() []any {
-	return []any{
-		&c.RunID, &c.Ord, &c.CaseID, &c.RequestID, &c.Category, &c.ExecutionState, &c.QualityState, &c.Passed,
-		&c.PromptTokens, &c.CompletionTokens, &c.TTFTMS, &c.DecodeTPS, &c.OutputTPS, &c.DurationMS,
-		&c.TSendNS, &c.TFirstContentNS, &c.TFirstAnswerNS, &c.TTerminalNS,
-		&c.TokenSource, &c.TokenScope, &c.RawFinishReason, &c.ErrorCategory, &c.Redacted,
-		&c.ResponseText, &c.ReasoningText, &c.ScoreDetailJSON, &c.TimingsJSON, &c.PayloadJSON,
+func encodeRunMetaBlob(r RunRecord) ([]byte, error) {
+	m := packedRunMeta{
+		RunDigest: r.RunDigest, BundleID: r.BundleID, BundleVersion: r.BundleVersion, BundleSHA256: r.BundleSHA256,
+		ModelName: r.ModelName, ModelPath: r.ModelPath, ServedModel: r.ServedModel,
+		EngineName: r.EngineName, EngineFamily: r.EngineFamily, Backend: r.Backend,
+		ContextSize: r.ContextSize, ReasoningMode: r.ReasoningMode, Kind: r.Kind, Relation: r.Relation,
+		ParentRunID: r.ParentRunID, TrialID: r.TrialID, PlanSHA256: r.PlanSHA256, ExecutionMode: r.ExecutionMode,
+		Diagnostic: r.Diagnostic, ScorerVersion: r.ScorerVersion, Status: r.Status,
+		Completeness: r.Completeness, StopReason: r.StopReason,
+		TelemetryIndexed: r.TelemetryIndexed, ResumableByEvents: r.ResumableByEvents,
+		AgentID: r.AgentID, AgentMetrics: jsonRawOrNil(r.AgentMetricsJSON, "{}"),
+		PassedCases: r.PassedCases, ValidCases: r.ValidCases, TotalCases: r.TotalCases,
+		PassRate: r.PassRate, DecodeTPS: r.DecodeTPS, OutputTPS: r.OutputTPS, PrefillTPS: r.PrefillTPS,
+		LatencyP50MS: r.LatencyP50MS, LatencyP95MS: r.LatencyP95MS,
+		PeakMemoryBytes: r.PeakMemoryBytes, PeakGPUMemoryBytes: r.PeakGPUMemoryBytes,
+		PlanTrials: jsonRawOrNil(r.PlanTrialsJSON, "[]"),
+		SVGOutputs: jsonRawOrNil(r.SVGOutputsJSON, "[]"),
+		SourceMTimeNS: r.SourceMTimeNS, UpdatedAt: r.UpdatedAt,
 	}
+	if r.IsAgentBench {
+		m.Summary = jsonRawOrNil(r.SummaryJSON, "{}")
+	}
+	raw, err := marshalJSONNoEscape(m)
+	if err != nil {
+		return nil, err
+	}
+	return deflateDict(raw)
 }
 
-func (t *RunTelemetryRecord) fieldPtrs() []any {
-	return []any{
-		&t.RunID, &t.Seq, &t.RecordedAt, &t.Phase, &t.RequestID, &t.MetricName, &t.Source, &t.ClockID,
-		&t.MonotonicNS, &t.CPUPct, &t.RSSBytes, &t.VRAMBytes, &t.GPUUtilPct, &t.PowerWatts, &t.PayloadJSON,
+func decodeRunRow(runID, runPath, batchID string, sealed, isAgent bool, startedAt, finishedAt, envJSON, cfgJSON, catJSON string, metaBlob []byte) (RunRecord, error) {
+	raw, err := inflateDict(metaBlob)
+	if err != nil {
+		return RunRecord{}, fmt.Errorf("store: inflate run %s: %w", runID, err)
 	}
+	var m packedRunMeta
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return RunRecord{}, fmt.Errorf("store: unmarshal run %s: %w", runID, err)
+		}
+	}
+	r := RunRecord{
+		RunID: runID, BatchID: batchID, RunPath: runPath, RunDigest: m.RunDigest,
+		BundleID: m.BundleID, BundleVersion: m.BundleVersion, BundleSHA256: m.BundleSHA256,
+		ModelName: m.ModelName, ModelPath: m.ModelPath, ServedModel: m.ServedModel,
+		EngineName: m.EngineName, EngineFamily: m.EngineFamily, Backend: m.Backend,
+		ContextSize: m.ContextSize, ReasoningMode: m.ReasoningMode, Kind: defStr(m.Kind, "run"),
+		Relation: m.Relation, ParentRunID: m.ParentRunID, TrialID: m.TrialID, PlanSHA256: m.PlanSHA256,
+		ExecutionMode: m.ExecutionMode, Diagnostic: m.Diagnostic, ScorerVersion: m.ScorerVersion,
+		Status: m.Status, Completeness: m.Completeness, StopReason: m.StopReason,
+		Sealed: sealed, TelemetryIndexed: m.TelemetryIndexed, ResumableByEvents: m.ResumableByEvents,
+		IsAgentBench: isAgent, AgentID: m.AgentID, AgentMetricsJSON: rawJSONOrDefault(m.AgentMetrics, "{}"),
+		PassedCases: m.PassedCases, ValidCases: m.ValidCases, TotalCases: m.TotalCases,
+		PassRate: m.PassRate, DecodeTPS: m.DecodeTPS, OutputTPS: m.OutputTPS, PrefillTPS: m.PrefillTPS,
+		LatencyP50MS: m.LatencyP50MS, LatencyP95MS: m.LatencyP95MS,
+		PeakMemoryBytes: m.PeakMemoryBytes, PeakGPUMemoryBytes: m.PeakGPUMemoryBytes,
+		StartedAt: startedAt, FinishedAt: finishedAt,
+		EnvSnapshotJSON: defStr(envJSON, "{}"), ConfigSnapshotJSON: defStr(cfgJSON, "{}"),
+		CategoryScoresJSON: defStr(catJSON, "{}"), PlanTrialsJSON: rawJSONOrDefault(m.PlanTrials, "[]"),
+		SVGOutputsJSON: rawJSONOrDefault(m.SVGOutputs, ""),
+		SummaryJSON:    rawJSONOrDefault(m.Summary, "{}"),
+		SourceMTimeNS:  m.SourceMTimeNS, UpdatedAt: m.UpdatedAt,
+	}
+	return r, nil
 }
 
 func normalizeRunDefaults(r *RunRecord) {
@@ -175,20 +209,28 @@ func normalizeRunDefaults(r *RunRecord) {
 	}
 	r.Kind = defStr(r.Kind, "run")
 	r.AgentMetricsJSON = defStr(r.AgentMetricsJSON, "{}")
-	r.L05StatsJSON, r.StartupParamsJSON = defStr(r.L05StatsJSON, "{}"), defStr(r.StartupParamsJSON, "{}")
-	r.EnvSnapshotJSON, r.ConfigSnapshotJSON = defStr(r.EnvSnapshotJSON, "{}"), defStr(r.ConfigSnapshotJSON, "{}")
-	r.LimitationsJSON, r.CategoryScoresJSON = defStr(r.LimitationsJSON, "[]"), defStr(r.CategoryScoresJSON, "{}")
-	r.PlanTrialsJSON, r.SummaryJSON = defStr(r.PlanTrialsJSON, "[]"), defStr(r.SummaryJSON, "{}")
+	r.EnvSnapshotJSON = compactEnvSnapshotJSON(r.EnvSnapshotJSON)
+	r.ConfigSnapshotJSON = compactConfigSnapshotJSON(r.ConfigSnapshotJSON)
+	r.CategoryScoresJSON = compactCategoryScoresJSON(r.CategoryScoresJSON)
+	r.PlanTrialsJSON = defStr(r.PlanTrialsJSON, "[]")
+	r.SVGOutputsJSON = rawJSONOrDefault(jsonRawOrNil(r.SVGOutputsJSON, "[]"), "")
+	if !r.IsAgentBench {
+		r.SummaryJSON = "{}"
+	} else {
+		r.SummaryJSON = defStr(r.SummaryJSON, "{}")
+	}
 	r.UpdatedAt = defStr(r.UpdatedAt, nowUTC())
 }
 
 func sameRunContent(a, b RunRecord) bool {
+	normalizeRunDefaults(&a)
+	normalizeRunDefaults(&b)
 	a.RunID, a.RunDigest, a.StartedAt, a.Sealed, a.TelemetryIndexed, a.UpdatedAt = "", "", "", false, false, ""
 	b.RunID, b.RunDigest, b.StartedAt, b.Sealed, b.TelemetryIndexed, b.UpdatedAt = "", "", "", false, false, ""
 	return reflect.DeepEqual(a, b)
 }
 
-func ComputeRunDigest(run RunRecord, cases []RunCaseRecord) (string, error) {
+func ComputeRunDigest(run RunRecord, extras RunDigestExtras, cases []RunCaseRecord) (string, error) {
 	sorted := append([]RunCaseRecord(nil), cases...)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		if sorted[i].Ord != sorted[j].Ord {
@@ -216,12 +258,14 @@ func ComputeRunDigest(run RunRecord, cases []RunCaseRecord) (string, error) {
 		"trial_id": run.TrialID, "plan_sha256": run.PlanSHA256, "diagnostic": run.Diagnostic,
 		"stop_reason": run.StopReason, "completeness": run.Completeness, "cases": caseDocs,
 	}
+	cfgJSON := defStr(extras.ConfigSnapshotJSON, run.ConfigSnapshotJSON)
+	envJSON := defStr(extras.EnvSnapshotJSON, run.EnvSnapshotJSON)
 	for _, s := range [][3]string{
-		{"startup_params_json", run.StartupParamsJSON, "{}"},
-		{"config_snapshot_json", run.ConfigSnapshotJSON, "{}"},
-		{"env_snapshot_json", run.EnvSnapshotJSON, "{}"},
-		{"l05_stats_json", run.L05StatsJSON, "{}"},
-		{"limitations_json", run.LimitationsJSON, "[]"},
+		{"startup_params_json", extras.StartupParamsJSON, "{}"},
+		{"config_snapshot_json", cfgJSON, "{}"},
+		{"env_snapshot_json", envJSON, "{}"},
+		{"l05_stats_json", extras.L05StatsJSON, "{}"},
+		{"limitations_json", extras.LimitationsJSON, "[]"},
 	} {
 		trimmed := defStr(strings.TrimSpace(s[1]), s[2])
 		parsed, err := canonicaljson.ParseStrict([]byte(trimmed))
@@ -262,20 +306,6 @@ func (r RunRecord) validateFloats() error {
 	)
 }
 
-func (c RunCaseRecord) validateFloats() error {
-	return validateFiniteFloats(
-		floatField{"ttft_ms", c.TTFTMS}, floatField{"decode_tps", c.DecodeTPS},
-		floatField{"output_tps", c.OutputTPS}, floatField{"duration_ms", c.DurationMS},
-	)
-}
-
-func (t RunTelemetryRecord) validateFloats() error {
-	return validateFiniteFloats(
-		floatField{"cpu_pct", t.CPUPct}, floatField{"gpu_util_pct", t.GPUUtilPct},
-		floatField{"power_watts", t.PowerWatts},
-	)
-}
-
 func (p RunSealParams) validateFloats() error {
 	return validateFiniteFloats(
 		floatField{"pass_rate", p.PassRate}, floatField{"decode_tps", p.DecodeTPS},
@@ -303,6 +333,29 @@ func (w *WorkspaceDB) UpsertRun(ctx context.Context, r RunRecord) error {
 	return w.db.WriteTx(ctx, func(tx *sql.Tx) error { return upsertRunTx(ctx, tx, r) })
 }
 
+func insertRunV6Tx(ctx context.Context, tx *sql.Tx, r RunRecord) error {
+	normalizeRunDefaults(&r)
+	envID, err := putSharedBlobTx(ctx, tx, []byte(r.EnvSnapshotJSON))
+	if err != nil {
+		return err
+	}
+	cfgID, err := putSharedBlobTx(ctx, tx, []byte(r.ConfigSnapshotJSON))
+	if err != nil {
+		return err
+	}
+	catID, err := putSharedBlobTx(ctx, tx, []byte(r.CategoryScoresJSON))
+	if err != nil {
+		return err
+	}
+	metaBlob, err := encodeRunMetaBlob(r)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO runs (run_id, run_path, batch_id, sealed, is_agent_bench, started_at, finished_at, env_blob_id, cfg_blob_id, cat_blob_id, meta_blob) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET run_path=excluded.run_path, batch_id=excluded.batch_id, sealed=excluded.sealed, is_agent_bench=excluded.is_agent_bench, started_at=excluded.started_at, finished_at=excluded.finished_at, env_blob_id=excluded.env_blob_id, cfg_blob_id=excluded.cfg_blob_id, cat_blob_id=excluded.cat_blob_id, meta_blob=excluded.meta_blob;`,
+		r.RunID, r.RunPath, r.BatchID, boolToInt(r.Sealed), boolToInt(r.IsAgentBench), r.StartedAt, r.FinishedAt, envID, cfgID, catID, metaBlob)
+	return err
+}
+
 func upsertRunTx(ctx context.Context, tx *sql.Tx, r RunRecord) error {
 	var conflictID string
 	var conflictSealed int
@@ -316,224 +369,28 @@ func upsertRunTx(ctx context.Context, tx *sql.Tx, r RunRecord) error {
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, upsertRunSQL, valsFromPtrs(r.fieldPtrs())...)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n > 0 {
-		return err
-	}
 	existing, found, err := getRunWithQuerier(ctx, tx, r.RunID)
 	if err != nil {
 		return err
 	}
-	if found && existing.Sealed {
-		if r.Sealed && (r.RunDigest == "" || r.RunDigest == existing.RunDigest) &&
-			(r.StartedAt == "" || r.StartedAt == existing.StartedAt) &&
-			(existing.TelemetryIndexed || !r.TelemetryIndexed) && sameRunContent(existing, r) {
-			return nil
-		}
-		return fmt.Errorf("%w: cannot overwrite or unseal run %q", errRunSealed, r.RunID)
-	}
-	return fmt.Errorf("store: upsert run %q affected no rows", r.RunID)
-}
-
-func checkRunMutableTx(ctx context.Context, tx *sql.Tx, runID string, allowUnindexedTelemetry bool) error {
-	var sealed, telIndexed int
-	err := tx.QueryRowContext(ctx, `SELECT sealed, telemetry_indexed FROM runs WHERE run_id = ?;`, runID).Scan(&sealed, &telIndexed)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if sealed != 0 && (!allowUnindexedTelemetry || telIndexed != 0) {
-		return fmt.Errorf("%w: cannot modify sealed run %q", errRunSealed, runID)
-	}
-	return nil
-}
-
-func (w *WorkspaceDB) UpsertRunCaseWithTelemetry(ctx context.Context, c RunCaseRecord, telemetry []RunTelemetryRecord) error {
-	if err := w.checkOpen(); err != nil {
-		return err
-	}
-	if strings.TrimSpace(c.RunID) == "" || strings.TrimSpace(c.CaseID) == "" {
-		return errors.New("store: run_id and case_id are required")
-	}
-	if err := c.validateFloats(); err != nil {
-		return err
-	}
-	for _, t := range telemetry {
-		if err := t.validateFloats(); err != nil {
-			return err
-		}
-	}
-	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if err := upsertRunCaseTx(ctx, tx, c); err != nil {
-			return err
-		}
-		checked := map[string]bool{c.RunID: true}
-		for _, t := range telemetry {
-			targetRunID := defStr(t.RunID, c.RunID)
-			if !checked[targetRunID] {
-				if err := checkRunMutableTx(ctx, tx, targetRunID, false); err != nil {
-					return err
-				}
-				checked[targetRunID] = true
+	if found {
+		if existing.Sealed {
+			if r.Sealed && (r.RunDigest == "" || r.RunDigest == existing.RunDigest) &&
+				(r.StartedAt == "" || r.StartedAt == existing.StartedAt) &&
+				(existing.TelemetryIndexed || !r.TelemetryIndexed) && sameRunContent(existing, r) {
+				return nil
 			}
-			if err := insertTelemetryTx(ctx, tx, c.RunID, t); err != nil {
-				return err
-			}
+			return fmt.Errorf("%w: cannot overwrite or unseal run %q", errRunSealed, r.RunID)
 		}
-		return nil
-	})
-}
-
-func (w *WorkspaceDB) UpsertRunCases(ctx context.Context, cases []RunCaseRecord) error {
-	if err := w.checkOpen(); err != nil {
-		return err
-	}
-	if len(cases) == 0 {
-		return nil
-	}
-	for _, c := range cases {
-		if err := c.validateFloats(); err != nil {
-			return err
+		if r.RunDigest == "" {
+			r.RunDigest = existing.RunDigest
+		}
+		r.TelemetryIndexed = existing.TelemetryIndexed || r.TelemetryIndexed
+		if r.StartedAt == "" {
+			r.StartedAt = existing.StartedAt
 		}
 	}
-	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		checked := make(map[string]bool, 1)
-		for _, c := range cases {
-			if !checked[c.RunID] {
-				if err := checkRunMutableTx(ctx, tx, c.RunID, false); err != nil {
-					return err
-				}
-				checked[c.RunID] = true
-			}
-			if err := upsertRunCaseUncheckedTx(ctx, tx, c); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func (w *WorkspaceDB) ReplaceRunCases(ctx context.Context, runID string, cases []RunCaseRecord) error {
-	if err := w.checkOpen(); err != nil {
-		return err
-	}
-	if strings.TrimSpace(runID) == "" {
-		return errors.New("store: run_id is required")
-	}
-	for _, c := range cases {
-		if err := c.validateFloats(); err != nil {
-			return err
-		}
-	}
-	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if err := checkRunMutableTx(ctx, tx, runID, false); err != nil {
-			return err
-		}
-		for _, c := range cases {
-			if c.RunID != "" && c.RunID != runID {
-				if err := checkRunMutableTx(ctx, tx, c.RunID, false); err != nil {
-					return err
-				}
-				return fmt.Errorf("store: case run_id %q does not match %q", c.RunID, runID)
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM run_cases WHERE run_id = ?;`, runID); err != nil {
-			return err
-		}
-		for _, c := range cases {
-			c.RunID = defStr(c.RunID, runID)
-			if err := upsertRunCaseUncheckedTx(ctx, tx, c); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func upsertRunCaseTx(ctx context.Context, tx *sql.Tx, c RunCaseRecord) error {
-	if err := checkRunMutableTx(ctx, tx, c.RunID, false); err != nil {
-		return err
-	}
-	return upsertRunCaseUncheckedTx(ctx, tx, c)
-}
-
-func upsertRunCaseUncheckedTx(ctx context.Context, tx *sql.Tx, c RunCaseRecord) error {
-	c.ScoreDetailJSON, c.TimingsJSON, c.PayloadJSON = defStr(c.ScoreDetailJSON, "{}"), defStr(c.TimingsJSON, "{}"), defStr(c.PayloadJSON, "{}")
-	_, err := tx.ExecContext(ctx, upsertCaseSQL, valsFromPtrs(c.fieldPtrs())...)
-	return err
-}
-
-func (w *WorkspaceDB) AppendRunTelemetry(ctx context.Context, runID string, rows []RunTelemetryRecord) error {
-	if err := w.checkOpen(); err != nil || len(rows) == 0 {
-		return err
-	}
-	for _, t := range rows {
-		if err := t.validateFloats(); err != nil {
-			return err
-		}
-	}
-	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		checked := make(map[string]bool, 1)
-		for _, t := range rows {
-			targetRunID := defStr(t.RunID, runID)
-			if !checked[targetRunID] {
-				if err := checkRunMutableTx(ctx, tx, targetRunID, false); err != nil {
-					return err
-				}
-				checked[targetRunID] = true
-			}
-			if err := insertTelemetryTx(ctx, tx, runID, t); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func (w *WorkspaceDB) ReplaceRunTelemetry(ctx context.Context, runID string, rows []RunTelemetryRecord) error {
-	if err := w.checkOpen(); err != nil {
-		return err
-	}
-	for _, t := range rows {
-		if err := t.validateFloats(); err != nil {
-			return err
-		}
-	}
-	return w.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if err := checkRunMutableTx(ctx, tx, runID, true); err != nil {
-			return err
-		}
-		checked := map[string]bool{runID: true}
-		for _, t := range rows {
-			targetRunID := defStr(t.RunID, runID)
-			if !checked[targetRunID] {
-				if err := checkRunMutableTx(ctx, tx, targetRunID, true); err != nil {
-					return err
-				}
-				checked[targetRunID] = true
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM run_telemetry WHERE run_id = ?;`, runID); err != nil {
-			return err
-		}
-		for _, t := range rows {
-			if err := insertTelemetryTx(ctx, tx, runID, t); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func insertTelemetryTx(ctx context.Context, tx *sql.Tx, fallbackRunID string, t RunTelemetryRecord) error {
-	t.RunID, t.RecordedAt, t.PayloadJSON = defStr(t.RunID, fallbackRunID), defStr(t.RecordedAt, nowUTC()), defStr(t.PayloadJSON, "{}")
-	_, err := tx.ExecContext(ctx, upsertTelemetrySQL, valsFromPtrs(t.fieldPtrs())...)
-	return err
+	return insertRunV6Tx(ctx, tx, r)
 }
 
 func (w *WorkspaceDB) SealRun(ctx context.Context, p RunSealParams) (string, error) {
@@ -559,33 +416,33 @@ func (w *WorkspaceDB) SealRun(ctx context.Context, p RunSealParams) (string, err
 		if !found {
 			return fmt.Errorf("store: run %q not found", p.RunID)
 		}
-		cases, err := listRunCasesWithQuerier(ctx, tx, p.RunID, Budget{})
-		if err != nil {
-			return err
-		}
 		merged := applyRunSealParams(existing, p)
 		computed := digest
 		if computed == "" {
-			if computed, err = ComputeRunDigest(merged, cases); err != nil {
+			if computed, err = ComputeRunDigest(merged, RunDigestExtras{
+				ConfigSnapshotJSON: p.ConfigSnapshotJSON,
+				EnvSnapshotJSON:    p.EnvSnapshotJSON,
+			}, nil); err != nil {
 				return err
 			}
 		}
 		merged.RunDigest = computed
 		normalizeRunDefaults(&merged)
 		if existing.Sealed {
+			backfill := !existing.TelemetryIndexed && merged.TelemetryIndexed
 			if !(merged.RunDigest == existing.RunDigest && merged.StartedAt == existing.StartedAt &&
 				(!existing.TelemetryIndexed || merged.TelemetryIndexed) && sameRunContent(existing, merged)) {
 				return fmt.Errorf("%w: cannot re-seal run %q with different data", errRunSealed, p.RunID)
 			}
-			if !existing.TelemetryIndexed && merged.TelemetryIndexed {
-				if _, err := tx.ExecContext(ctx, `UPDATE runs SET telemetry_indexed = 1, updated_at = ? WHERE run_id = ? AND sealed = 1;`, merged.UpdatedAt, p.RunID); err != nil {
+			if backfill {
+				if err := insertRunV6Tx(ctx, tx, merged); err != nil {
 					return err
 				}
 			}
 			sealedDigest = existing.RunDigest
 			return nil
 		}
-		if err := upsertRunTx(ctx, tx, merged); err != nil {
+		if err := insertRunV6Tx(ctx, tx, merged); err != nil {
 			return err
 		}
 		sealedDigest = computed
@@ -606,9 +463,12 @@ func applyRunSealParams(m RunRecord, p RunSealParams) RunRecord {
 	m.FinishedAt = defStr(p.FinishedAt, defStr(m.FinishedAt, nowUTC()))
 	m.ScorerVersion, m.BundleVersion = defStr(p.ScorerVersion, m.ScorerVersion), defStr(p.BundleVersion, m.BundleVersion)
 	m.TelemetryIndexed, m.ResumableByEvents = m.TelemetryIndexed || p.TelemetryIndexed, p.ResumableByEvents
-	m.L05StatsJSON, m.StartupParamsJSON = defStr(p.L05StatsJSON, m.L05StatsJSON), defStr(p.StartupParamsJSON, m.StartupParamsJSON)
 	m.EnvSnapshotJSON, m.ConfigSnapshotJSON = defStr(p.EnvSnapshotJSON, m.EnvSnapshotJSON), defStr(p.ConfigSnapshotJSON, m.ConfigSnapshotJSON)
-	m.LimitationsJSON, m.CategoryScoresJSON, m.SummaryJSON = defStr(p.LimitationsJSON, m.LimitationsJSON), defStr(p.CategoryScoresJSON, m.CategoryScoresJSON), defStr(p.SummaryJSON, m.SummaryJSON)
+	m.CategoryScoresJSON = defStr(p.CategoryScoresJSON, m.CategoryScoresJSON)
+	m.SVGOutputsJSON = defStr(p.SVGOutputsJSON, m.SVGOutputsJSON)
+	if m.IsAgentBench {
+		m.SummaryJSON = defStr(p.SummaryJSON, m.SummaryJSON)
+	}
 	m.AgentID, m.AgentMetricsJSON = defStr(p.AgentID, m.AgentID), defStr(p.AgentMetricsJSON, m.AgentMetricsJSON)
 	if p.SourceMTimeNS > 0 {
 		m.SourceMTimeNS = p.SourceMTimeNS
@@ -617,34 +477,63 @@ func applyRunSealParams(m RunRecord, p RunSealParams) RunRecord {
 	return m
 }
 
+type rawRunRow struct {
+	runID, runPath, batchID    string
+	sealed, isAgent            bool
+	startedAt, finishedAt      string
+	envID, cfgID, catID        int64
+	metaBlob                   []byte
+}
+
+func scanSingleRun(ctx context.Context, q rowQuerier, query string, arg any) (RunRecord, bool, error) {
+	var rr rawRunRow
+	err := q.QueryRowContext(ctx, query, arg).Scan(
+		&rr.runID, &rr.runPath, &rr.batchID, &rr.sealed, &rr.isAgent,
+		&rr.startedAt, &rr.finishedAt, &rr.envID, &rr.cfgID, &rr.catID, &rr.metaBlob,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RunRecord{}, false, nil
+	}
+	if err != nil {
+		return RunRecord{}, false, err
+	}
+	blobs, err := loadSharedBlobsMap(ctx, q, []int64{rr.envID, rr.cfgID, rr.catID})
+	if err != nil {
+		return RunRecord{}, false, err
+	}
+	rec, err := decodeRunRow(rr.runID, rr.runPath, rr.batchID, rr.sealed, rr.isAgent, rr.startedAt, rr.finishedAt, blobs[rr.envID], blobs[rr.cfgID], blobs[rr.catID], rr.metaBlob)
+	return rec, err == nil, err
+}
+
+const runRowSelect = `SELECT run_id, run_path, batch_id, sealed, is_agent_bench, started_at, finished_at, env_blob_id, cfg_blob_id, cat_blob_id, meta_blob FROM runs`
+
 func getRunWithQuerier(ctx context.Context, q rowQuerier, runID string) (RunRecord, bool, error) {
-	return queryOne(ctx, q, `SELECT `+runSelectCols+` FROM runs WHERE run_id = ?;`, func(row *sql.Row) (RunRecord, error) {
-		var r RunRecord
-		return r, row.Scan(r.fieldPtrs()...)
-	}, runID)
+	return scanSingleRun(ctx, q, runRowSelect+` WHERE run_id = ?;`, runID)
 }
 
 func (w *WorkspaceDB) GetRun(ctx context.Context, runID string) (RunRecord, bool, error) {
-	if err := w.checkOpen(); err != nil {
-		return RunRecord{}, false, err
-	}
-	return getRunWithQuerier(ctx, w.db.Reader, runID)
+	var out RunRecord
+	var found bool
+	err := w.withReadTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		out, found, err = getRunWithQuerier(ctx, tx, runID)
+		return err
+	})
+	return out, found, err
 }
 
 func (w *WorkspaceDB) GetRunByPath(ctx context.Context, runPath string) (RunRecord, bool, error) {
-	if err := w.checkOpen(); err != nil {
-		return RunRecord{}, false, err
-	}
-	return queryOne(ctx, w.db.Reader, `SELECT `+runSelectCols+` FROM runs WHERE run_path = ?;`, func(row *sql.Row) (RunRecord, error) {
-		var r RunRecord
-		return r, row.Scan(r.fieldPtrs()...)
-	}, runPath)
+	var out RunRecord
+	var found bool
+	err := w.withReadTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		out, found, err = scanSingleRun(ctx, tx, runRowSelect+` WHERE run_path = ?;`, runPath)
+		return err
+	})
+	return out, found, err
 }
 
 func (w *WorkspaceDB) ListRuns(ctx context.Context, opts RunListOptions) ([]RunRecord, error) {
-	if err := w.checkOpen(); err != nil {
-		return nil, err
-	}
 	var conds []string
 	var args []any
 	if opts.BatchID != "" {
@@ -660,7 +549,7 @@ func (w *WorkspaceDB) ListRuns(ctx context.Context, opts RunListOptions) ([]RunR
 	} else if opts.OnlyAgentBench {
 		conds = append(conds, "is_agent_bench = 1")
 	}
-	q := `SELECT ` + runSelectCols + ` FROM runs`
+	q := runRowSelect
 	if len(conds) > 0 {
 		q += ` WHERE ` + strings.Join(conds, " AND ")
 	}
@@ -673,42 +562,66 @@ func (w *WorkspaceDB) ListRuns(ctx context.Context, opts RunListOptions) ([]RunR
 	} else if opts.Offset > 0 {
 		q, args = q+` LIMIT -1 OFFSET ?`, append(args, opts.Offset)
 	}
-	return queryList(ctx, w.db.Reader, opts.Budget, q+";", func(rows *sql.Rows) (RunRecord, int64, error) {
-		var r RunRecord
-		err := rows.Scan(r.fieldPtrs()...)
-		sz := int64(len(r.RunID) + len(r.RunPath) + len(r.SummaryJSON) + len(r.ConfigSnapshotJSON) +
-			len(r.EnvSnapshotJSON) + len(r.StartupParamsJSON) + len(r.L05StatsJSON) + len(r.CategoryScoresJSON) + 256)
-		return r, sz, err
-	}, args...)
-}
-
-func (w *WorkspaceDB) ListRunCases(ctx context.Context, runID string, budget Budget) ([]RunCaseRecord, error) {
-	if err := w.checkOpen(); err != nil {
-		return nil, err
-	}
-	return listRunCasesWithQuerier(ctx, w.db.Reader, runID, budget)
-}
-
-func listRunCasesWithQuerier(ctx context.Context, q rowQuerier, runID string, budget Budget) ([]RunCaseRecord, error) {
-	return queryList(ctx, q, budget, `SELECT `+caseSelectCols+` FROM run_cases WHERE run_id = ? ORDER BY ord ASC;`, func(rows *sql.Rows) (RunCaseRecord, int64, error) {
-		var c RunCaseRecord
-		err := rows.Scan(c.fieldPtrs()...)
-		sz := int64(len(c.CaseID) + len(c.ResponseText) + len(c.ReasoningText) + len(c.ScoreDetailJSON) + len(c.TimingsJSON) + len(c.PayloadJSON) + 192)
-		return c, sz, err
-	}, runID)
-}
-
-func (w *WorkspaceDB) ListRunTelemetry(ctx context.Context, runID string, budget Budget) ([]RunTelemetryRecord, error) {
-	if err := w.checkOpen(); err != nil {
-		return nil, err
-	}
-	return queryList(ctx, w.db.Reader, budget, `SELECT `+telemetrySelectCols+` FROM run_telemetry WHERE run_id = ? ORDER BY seq ASC;`, func(rows *sql.Rows) (RunTelemetryRecord, int64, error) {
-		var t RunTelemetryRecord
-		err := rows.Scan(t.fieldPtrs()...)
-		return t, int64(len(t.PayloadJSON) + 128), err
-	}, runID)
+	var out []RunRecord
+	err := w.withReadTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, q+";", args...)
+		if err != nil {
+			return err
+		}
+		var rawRows []rawRunRow
+		var blobIDs []int64
+		for rows.Next() {
+			var rr rawRunRow
+			if err := rows.Scan(&rr.runID, &rr.runPath, &rr.batchID, &rr.sealed, &rr.isAgent,
+				&rr.startedAt, &rr.finishedAt, &rr.envID, &rr.cfgID, &rr.catID, &rr.metaBlob); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			rawRows = append(rawRows, rr)
+			blobIDs = append(blobIDs, rr.envID, rr.cfgID, rr.catID)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		_ = rows.Close()
+		blobs, err := loadSharedBlobsMap(ctx, tx, blobIDs)
+		if err != nil {
+			return err
+		}
+		bc := budgetCounter{limit: opts.Budget}
+		out = make([]RunRecord, 0, len(rawRows))
+		for _, rr := range rawRows {
+			rec, err := decodeRunRow(rr.runID, rr.runPath, rr.batchID, rr.sealed, rr.isAgent, rr.startedAt, rr.finishedAt, blobs[rr.envID], blobs[rr.cfgID], blobs[rr.catID], rr.metaBlob)
+			if err != nil {
+				return err
+			}
+			sz := int64(len(rec.RunID) + len(rec.RunPath) + len(rec.SummaryJSON) + len(rec.ConfigSnapshotJSON) + len(rec.EnvSnapshotJSON) + len(rec.CategoryScoresJSON) + 256)
+			if err := bc.add(sz); err != nil {
+				return err
+			}
+			out = append(out, rec)
+		}
+		return nil
+	})
+	return out, err
 }
 
 func (w *WorkspaceDB) DeleteRun(ctx context.Context, runID string) error {
-	return w.execWrite(ctx, `DELETE FROM runs WHERE run_id = ?;`, runID)
+	if err := w.checkOpen(); err != nil {
+		return err
+	}
+	if err := w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE run_id = ?;`, runID); err != nil {
+			return err
+		}
+		return pruneOrphanSharedBlobsTx(ctx, tx)
+	}); err != nil {
+		return err
+	}
+	_ = w.db.withOpenRLock(func() error {
+		_, _ = w.db.Writer.ExecContext(ctx, "PRAGMA incremental_vacuum(256);")
+		return nil
+	})
+	return nil
 }

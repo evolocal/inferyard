@@ -269,11 +269,6 @@ func TestRuntimeStructuredLoggingTeardownSealAndDBFailures(t *testing.T) {
 		redactor:    redaction.NewRedactor("custom-db-secret"),
 	}
 	tr.beginWorkspaceRun(context.Background())
-	(&trialRequests{Store: j, WorkspaceDB: closedDB, TelemetryBuffer: &telemetryBuffer{runID: j.RunID()}}).persistCaseToWorkspaceDB(
-		M{"case_id": "c1", "category": "math"},
-		M{"execution_state": "completed"},
-		nil, "req-1", 0, false, nil,
-	)
 	tr.sealWorkspaceRun(nil)
 	dbRecs := parseJSONLogRecords(t, bufDB.String())
 	assertT(t, findLogRecord(dbRecs, "runtime_workspace_db_failed") != nil, "expected runtime_workspace_db_failed in:\n%s", bufDB.String())
