@@ -94,34 +94,34 @@
       "bundle_version": "3.1.0",
       "category_scores": {
         "classification": {
+          "pass_rate": 1,
           "passed": 20,
-          "total": 20,
-          "pass_rate": 1
+          "total": 20
         },
         "extraction": {
+          "pass_rate": 1,
           "passed": 20,
-          "total": 20,
-          "pass_rate": 1
+          "total": 20
         },
         "instruction": {
+          "pass_rate": 0.85,
           "passed": 17,
-          "total": 20,
-          "pass_rate": 0.85
+          "total": 20
         },
         "math": {
+          "pass_rate": 1,
           "passed": 20,
-          "total": 20,
-          "pass_rate": 1
+          "total": 20
         },
         "qa": {
+          "pass_rate": 1,
           "passed": 20,
-          "total": 20,
-          "pass_rate": 1
+          "total": 20
         },
         "structured": {
+          "pass_rate": 1,
           "passed": 20,
-          "total": 20,
-          "pass_rate": 1
+          "total": 20
         }
       },
       "context_size": 8192,
@@ -147,6 +147,7 @@
           "--expert-memory",
           "off"
         ],
+        "context_size": 8192,
         "startup_args": [
           "--served-model-name",
           "Qwen4-35B-A3B-Uncensored",
@@ -157,17 +158,16 @@
           "--expert-memory",
           "off"
         ],
-        "context_size": 8192,
         "tuning": {
-          "source": "splash_auto",
           "answer_class": "exact",
-          "mode": "quick",
-          "gain_pct": 1.8687630979556946,
           "base_tps": 164.14868881379942,
-          "tuned_tps": 167.21623893612983,
           "changed_args": [
             "--expert-memory"
-          ]
+          ],
+          "gain_pct": 1.8687630979556946,
+          "mode": "quick",
+          "source": "splash_auto",
+          "tuned_tps": 167.21623893612983
         }
       },
       "measured_at": "2026-12-24T11:53:17.20363+00:00",
@@ -182,6 +182,220 @@
       "speed_tps": 210.19,
       "suite": "zh-core",
       "total": 120
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "vision_chart": {
+          "pass_rate": 1,
+          "passed": 6,
+          "total": 6
+        },
+        "vision_dev_multi": {
+          "pass_rate": 0.8333,
+          "passed": 5,
+          "total": 6
+        },
+        "vision_ocr": {
+          "pass_rate": 1,
+          "passed": 6,
+          "total": 6
+        },
+        "vision_spatial": {
+          "pass_rate": 0.8333,
+          "passed": 5,
+          "total": 6
+        },
+        "vision_struct": {
+          "pass_rate": 1,
+          "passed": 6,
+          "total": 6
+        }
+      },
+      "context_size": 32768,
+      "decode_tps": 170.33,
+      "engine": "splash",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 3842.02,
+      "latency_p95_ms": 25525.23,
+      "launch_config": {
+        "command": [
+          "splash",
+          "serve",
+          "--model",
+          "<model>",
+          "--max-context",
+          "32768",
+          "--served-model-name",
+          "Qwen4-35B-A3B-Uncensored-MLX-AD-4bit",
+          "--announce-served-name",
+          "--no-webui",
+          "--max-concurrent-requests",
+          "1"
+        ],
+        "context_size": 32768,
+        "startup_args": [
+          "--served-model-name",
+          "Qwen4-35B-A3B-Uncensored-MLX-AD-4bit",
+          "--announce-served-name",
+          "--no-webui",
+          "--max-concurrent-requests",
+          "1"
+        ]
+      },
+      "measured_at": "2026-12-29T10:29:01.31102+00:00",
+      "output_tps": 156.55,
+      "pass_rate": 0.9333,
+      "passed": 28,
+      "peak_mem_bytes": 3621060608,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261229T091106Z-b0ced30730b2f98d2845d83768062bc5",
+      "speed_metric": "decode_tps",
+      "speed_tps": 170.33,
+      "suite": "zh-vision",
+      "total": 30
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "vision_chart": {
+          "pass_rate": 1,
+          "passed": 6,
+          "total": 6
+        },
+        "vision_dev_multi": {
+          "pass_rate": 0.8333,
+          "passed": 5,
+          "total": 6
+        },
+        "vision_ocr": {
+          "pass_rate": 1,
+          "passed": 6,
+          "total": 6
+        },
+        "vision_spatial": {
+          "pass_rate": 0.6667,
+          "passed": 4,
+          "total": 6
+        },
+        "vision_struct": {
+          "pass_rate": 0.8333,
+          "passed": 5,
+          "total": 6
+        }
+      },
+      "context_size": 32768,
+      "engine": "mlx-lm",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 16125.15,
+      "latency_p95_ms": 87155.14,
+      "launch_config": {
+        "command": [
+          "python",
+          "-m",
+          "mlx_lm.server",
+          "--model",
+          "<model>",
+          "--served-model-name",
+          "Qwen4-35B-A3B-Uncensored-MLX-AD-4bit"
+        ],
+        "context_size": 32768,
+        "startup_args": [
+          "--served-model-name",
+          "Qwen4-35B-A3B-Uncensored-MLX-AD-4bit"
+        ]
+      },
+      "measured_at": "2026-12-29T10:29:01.382771+00:00",
+      "output_tps": 49.55,
+      "pass_rate": 0.8667,
+      "passed": 26,
+      "peak_mem_bytes": 19083018240,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261229T093159Z-f2376cf7d6e8c24aa3d69ce5e713b0f5",
+      "speed_metric": "output_tps",
+      "speed_tps": 49.55,
+      "suite": "zh-vision",
+      "total": 30
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "vision_chart": {
+          "passed": 6,
+          "total": 6,
+          "pass_rate": 1
+        },
+        "vision_dev_multi": {
+          "passed": 5,
+          "total": 6,
+          "pass_rate": 0.8333
+        },
+        "vision_ocr": {
+          "passed": 6,
+          "total": 6,
+          "pass_rate": 1
+        },
+        "vision_spatial": {
+          "passed": 4,
+          "total": 6,
+          "pass_rate": 0.6667
+        },
+        "vision_struct": {
+          "passed": 6,
+          "total": 6,
+          "pass_rate": 1
+        }
+      },
+      "context_size": 32768,
+      "decode_tps": 69.4,
+      "engine": "omlx",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 12188.52,
+      "latency_p95_ms": 77007.26,
+      "launch_config": {
+        "command": [
+          "omlx",
+          "serve",
+          "--model-dir",
+          "<model>",
+          "--no-hf-cache",
+          "--headless",
+          "--max-concurrent-requests",
+          "1",
+          "--no-cache"
+        ],
+        "startup_args": [
+          "--no-hf-cache",
+          "--headless",
+          "--max-concurrent-requests",
+          "1",
+          "--no-cache"
+        ],
+        "context_size": 32768
+      },
+      "measured_at": "2026-12-29T10:29:01.451915+00:00",
+      "output_tps": 64.89,
+      "pass_rate": 0.9,
+      "passed": 27,
+      "peak_mem_bytes": 25685917696,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261229T100711Z-3393919e21be38bf4b7b0c245191156a",
+      "speed_metric": "decode_tps",
+      "speed_tps": 69.4,
+      "suite": "zh-vision",
+      "total": 30
     }
   ],
   "schema_version": 1
