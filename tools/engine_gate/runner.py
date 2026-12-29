@@ -299,15 +299,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         base_catalog = load_catalog(args.base.resolve())
         plans, unchanged = filter_unchanged_plans(base_catalog, catalog, plans)
 
-    if not args.dry_run and host.host_busy_reason:
-        print(f"Skipping engine gate: {host.host_busy_reason}", file=sys.stderr)
-        if args.summary_json is not None:
-            _write_json(
-                args.summary_json,
-                _build_summary(host=host, manifest_path=manifest_path, results=[*unchanged, *skipped], exit_code=EXIT_SKIPPED_BUSY, busy_reason=host.host_busy_reason),
-            )
-        return EXIT_SKIPPED_BUSY
-
     if not plans:
         for item in unchanged:
             print(f"[SKIPPED_UNCHANGED] {item.track} ({item.target}): {item.reason}")
@@ -317,6 +308,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.summary_json is not None:
             _write_json(args.summary_json, _build_summary(host=host, manifest_path=manifest_path, results=[*unchanged, *skipped], exit_code=exit_code))
         return exit_code
+
+    if not args.dry_run and host.host_busy_reason:
+        print(f"Skipping engine gate: {host.host_busy_reason}", file=sys.stderr)
+        if args.summary_json is not None:
+            _write_json(
+                args.summary_json,
+                _build_summary(host=host, manifest_path=manifest_path, results=[*unchanged, *skipped], exit_code=EXIT_SKIPPED_BUSY, busy_reason=host.host_busy_reason),
+            )
+        return EXIT_SKIPPED_BUSY
 
     if args.dry_run:
         fake_bin = args.inferyard_bin or Path("inferyard")

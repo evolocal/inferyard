@@ -602,8 +602,11 @@ class TestContractExecution(unittest.TestCase):
             self.assertEqual(skip_res.attestation.stages["teardown"], STATUS_PASS)
 
     def test_runner_cli_list_and_unsupported_exit_76(self) -> None:
+        from unittest.mock import patch
         self.assertEqual(runner_main(["--list", "--os", "linux", "--arch", "amd64"]), EXIT_PASS)
-        self.assertEqual(runner_main(["--track", "mlx-lm", "--os", "linux", "--arch", "amd64"]), EXIT_SKIPPED_UNSUPPORTED)
+        with tempfile.TemporaryDirectory() as td, patch.dict("os.environ", {"INFERYARD_HOST_LOCK_DIR": td}):
+            (Path(td) / "inferyard-host.state.json").write_text('{"dirty": true}\n', encoding="utf-8")
+            self.assertEqual(runner_main(["--track", "mlx-lm", "--os", "linux", "--arch", "amd64"]), EXIT_SKIPPED_UNSUPPORTED)
 
 
 class TestDiscoverAndPromote(unittest.TestCase):
