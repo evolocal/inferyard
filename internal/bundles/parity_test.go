@@ -24,8 +24,8 @@ func TestBundlesVerifyBuiltinAndPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify(\"\") failed: %v", err)
 	}
-	if gotAll["verified"] != true || len(gotAll["items"].([]map[string]any)) != 4 {
-		t.Fatalf("Verify(\"\") = %#v, want verified=true and 4 items", gotAll)
+	if gotAll["verified"] != true || len(gotAll["items"].([]map[string]any)) != 5 {
+		t.Fatalf("Verify(\"\") = %#v, want verified=true and 5 items", gotAll)
 	}
 
 	singlePath := filepath.Join(repoRoot(t), "benchmarks", "bundles", "zh-smoke.json")
@@ -42,8 +42,8 @@ func TestBundlesVerifyBuiltinAndPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify(%s) failed: %v", dirPath, err)
 	}
-	if gotDir["verified"] != true || len(gotDir["items"].([]map[string]any)) != 4 {
-		t.Fatalf("Verify(dir) = %#v, want verified=true and 4 items", gotDir)
+	if gotDir["verified"] != true || len(gotDir["items"].([]map[string]any)) != 5 {
+		t.Fatalf("Verify(dir) = %#v, want verified=true and 5 items", gotDir)
 	}
 }
 
@@ -86,7 +86,7 @@ func TestWorkspaceBundlesIncludesOSOpsAndExcludesSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WorkspaceBundles: %v", err)
 	}
-	wantWS := []string{"zh-core", "zh-svg-pelican", "zh-os-ops"}
+	wantWS := []string{"zh-core", "zh-svg-pelican", "zh-os-ops", "zh-vision"}
 	if !slices.Equal(ws, wantWS) {
 		t.Fatalf("WorkspaceBundles() = %v, want %v", ws, wantWS)
 	}
@@ -98,7 +98,7 @@ func TestWorkspaceBundlesIncludesOSOpsAndExcludesSmoke(t *testing.T) {
 	if !slices.Equal(defs, wantDef) {
 		t.Fatalf("DefaultBundles() = %v, want %v", defs, wantDef)
 	}
-	if !IsStandardWorkspaceBundleSet([]string{"zh-core", "zh-svg-pelican"}) || !IsStandardWorkspaceBundleSet(wantWS) {
+	if !IsStandardWorkspaceBundleSet([]string{"zh-core", "zh-svg-pelican"}) || !IsStandardWorkspaceBundleSet([]string{"zh-core", "zh-svg-pelican", "zh-os-ops"}) || !IsStandardWorkspaceBundleSet(wantWS) {
 		t.Fatal("expected current and historical standard workspace sets to match")
 	}
 	if IsStandardWorkspaceBundleSet([]string{"zh-core"}) || IsStandardWorkspaceBundleSet([]string{"zh-smoke"}) {

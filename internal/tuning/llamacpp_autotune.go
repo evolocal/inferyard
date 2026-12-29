@@ -33,6 +33,7 @@ var (
 		"--model-draft":      true,
 		"--spec-draft-model": true,
 		"--ple":              true,
+		"--mmproj":           true,
 		"--metrics":          true,
 		"--no-context-shift": true,
 		"-np":                true,

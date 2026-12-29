@@ -32,7 +32,7 @@ var (
 	studioStates        = []string{"completed", "failed", "cancelled", "invalid", "not_executed"}
 	studioQualities     = []string{"pass", "fail", "unscorable", "not_applicable", "not_scored"}
 	studioSVGStatus     = []string{"ok", "not_found", "malformed", "too_large"}
-	studioCategories    = []string{"instruction", "extraction", "qa", "math", "classification", "structured", "os_windows", "os_linux", "os_macos"}
+	studioCategories    = []string{"instruction", "extraction", "qa", "math", "classification", "structured", "os_windows", "os_linux", "os_macos", "vision_ocr", "vision_chart", "vision_struct", "vision_spatial", "vision_dev_multi"}
 	agentProtocolModes  = []proxy.ProtocolMode{proxy.ProtocolModeNativeChat, proxy.ProtocolModeNativeResponses, proxy.ProtocolModeResponsesToChatBridge}
 	agentPrefillSources = []string{agentbench.PrefillSourceEngine, agentbench.PrefillSourceClientTTFT}
 	agentCalSources     = []string{agentbench.CalibrationSourceTokenize, agentbench.CalibrationSourceChatProbe, agentbench.CalibrationSourceHeuristic}

@@ -10,6 +10,7 @@ from this catalog rather than hardcoding IDs in source code.
   display metadata, and default `execution_hints`.
 - `bundles/*.json`: Individual task set documents conforming to
   [schemas/bundle.schema.json](../schemas/bundle.schema.json).
+- `bundles/assets/<suite>/*`: Embedded image assets referenced by multimodal task sets (such as `zh-vision`) via relative `path` and verified by `sha256`.
 
 ## Testing a New Task Set Locally
 

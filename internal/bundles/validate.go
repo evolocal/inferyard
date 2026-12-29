@@ -80,13 +80,17 @@ func validateBundleSemantics(doc map[string]any) error {
 	if !ok || (protocol != "quality" && protocol != "performance") {
 		return &ContractError{Field: "bundle.task_protocol", Reason: "unsupported enum value"}
 	}
+	assets, err := parseBundleAssets(doc)
+	if err != nil {
+		return err
+	}
 	seen := make(map[string]struct{}, len(cases))
 	for idx, rawCase := range cases {
 		cm, ok := rawCase.(map[string]any)
 		if !ok {
 			return &ContractError{Field: fmt.Sprintf("bundle.cases[%d]", idx), Reason: "invalid type or non-finite number"}
 		}
-		if err := validateCaseSemantics(cm, fmt.Sprintf("bundle.cases[%d]", idx)); err != nil {
+		if err := validateCaseSemantics(cm, fmt.Sprintf("bundle.cases[%d]", idx), assets); err != nil {
 			return err
 		}
 		cid, ok := cm["case_id"].(string)
@@ -105,11 +109,14 @@ func validateBundleSemantics(doc map[string]any) error {
 	return nil
 }
 
-func validateCaseSemantics(cm map[string]any, path string) error {
+func validateCaseSemantics(cm map[string]any, path string, assets map[string]BundleAsset) error {
 	cat, _ := cm["category"].(string)
 	rules, ok := cm["rules"].(map[string]any)
 	if !ok {
 		return &ContractError{Field: path + ".rules", Reason: "invalid type or non-finite number"}
+	}
+	if scoring.IsVisionCategory(cat) {
+		return validateVisionCase(path, cm, rules, assets)
 	}
 	switch cat {
 	case "svg", "performance", "qa":

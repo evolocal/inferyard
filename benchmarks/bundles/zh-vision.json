@@ -1,0 +1,1164 @@
+{
+  "schema_version": 3,
+  "bundle_id": "zh-vision-v1",
+  "version": "1.0.0",
+  "language": "zh-CN",
+  "license_note": "本项目原创程序合成中文视觉感知与空间推理测试题，不引用外部题库；可随项目测评证据公开。",
+  "task_protocol": "quality",
+  "answer_policy": {
+    "instruction_newlines": "crlf_to_lf",
+    "strip_line_edges": true,
+    "ignore_empty_lines": true,
+    "unicode_normalization": "none",
+    "reasoning": "separate_channel_excluded_content_unchanged"
+  },
+  "assets": [
+    {
+      "asset_id": "vision-chart-01",
+      "file": "assets/zh-vision/vision-chart-01.png",
+      "mime": "image/png",
+      "bytes": 37592,
+      "width": 1050,
+      "height": 622,
+      "sha256": "c9e11c560c679bced93e9e3c0a50db59257cdc286963e904e066f80f81291df6"
+    },
+    {
+      "asset_id": "vision-chart-02",
+      "file": "assets/zh-vision/vision-chart-02.png",
+      "mime": "image/png",
+      "bytes": 33931,
+      "width": 840,
+      "height": 660,
+      "sha256": "7201d5d81c8a8fbb315aef550e27aa803c0fb42a1ed347dee4c2dd33cdf1914a"
+    },
+    {
+      "asset_id": "vision-chart-03",
+      "file": "assets/zh-vision/vision-chart-03.png",
+      "mime": "image/png",
+      "bytes": 93970,
+      "width": 960,
+      "height": 645,
+      "sha256": "1c38848f1f724cea8c74759a5c83d1ce6f9dc439fbb11ede3281f9c9e3feb045"
+    },
+    {
+      "asset_id": "vision-chart-04",
+      "file": "assets/zh-vision/vision-chart-04.png",
+      "mime": "image/png",
+      "bytes": 34055,
+      "width": 1050,
+      "height": 638,
+      "sha256": "1fa12ca20be99da9d759a2950b825564da57eb39ae0c73eb7470f479a9eeba72"
+    },
+    {
+      "asset_id": "vision-chart-05",
+      "file": "assets/zh-vision/vision-chart-05.png",
+      "mime": "image/png",
+      "bytes": 72849,
+      "width": 1086,
+      "height": 654,
+      "sha256": "6e7cbc3f93d4979e98c4ea93875a2f19b9a50057b9e80fe9bf786f17edcd4e93"
+    },
+    {
+      "asset_id": "vision-chart-06",
+      "file": "assets/zh-vision/vision-chart-06.png",
+      "mime": "image/png",
+      "bytes": 53874,
+      "width": 1050,
+      "height": 600,
+      "sha256": "1b3eab768c66830707dc6befcf1839b855e5f25efee5a5c04bde26dc5495c532"
+    },
+    {
+      "asset_id": "vision-dev-01",
+      "file": "assets/zh-vision/vision-dev-01.png",
+      "mime": "image/png",
+      "bytes": 93954,
+      "width": 1140,
+      "height": 465,
+      "sha256": "ee51bd9bf92663d1d7d49617a0a130d07bb1d617002afe7b1a90d8f4203f3f6a"
+    },
+    {
+      "asset_id": "vision-dev-02",
+      "file": "assets/zh-vision/vision-dev-02.png",
+      "mime": "image/png",
+      "bytes": 79578,
+      "width": 1110,
+      "height": 638,
+      "sha256": "1fd994decf49c183dab8e692df4f5fba605adeaf4fc080237c5a1338c834a923"
+    },
+    {
+      "asset_id": "vision-dev-03",
+      "file": "assets/zh-vision/vision-dev-03.png",
+      "mime": "image/png",
+      "bytes": 58168,
+      "width": 1080,
+      "height": 585,
+      "sha256": "42c82f630dcec4f301a601409b6e086b908b34be4f8eba24f18c38ade1af3b14"
+    },
+    {
+      "asset_id": "vision-multi-01a",
+      "file": "assets/zh-vision/vision-multi-01a.png",
+      "mime": "image/png",
+      "bytes": 51293,
+      "width": 930,
+      "height": 585,
+      "sha256": "11ee00c9a5500c2883e18d6ca50eb6ccb2cee978123f6f5976a5f4a6315237d2"
+    },
+    {
+      "asset_id": "vision-multi-01b",
+      "file": "assets/zh-vision/vision-multi-01b.png",
+      "mime": "image/png",
+      "bytes": 50067,
+      "width": 930,
+      "height": 585,
+      "sha256": "14da898a8dea991e8707fb57095047a2cbbd93b471c3de7f731cb530a839b79d"
+    },
+    {
+      "asset_id": "vision-multi-02a",
+      "file": "assets/zh-vision/vision-multi-02a.png",
+      "mime": "image/png",
+      "bytes": 43178,
+      "width": 750,
+      "height": 585,
+      "sha256": "c7c637560a50fb90f76181967fd6419e0488b922abadd292f55a72da9a0aae3b"
+    },
+    {
+      "asset_id": "vision-multi-02b",
+      "file": "assets/zh-vision/vision-multi-02b.png",
+      "mime": "image/png",
+      "bytes": 17840,
+      "width": 750,
+      "height": 600,
+      "sha256": "6bcca9fa65e4ab08ee36c2f10d880c09934e5036326bde20a75fd9a0c46255c2"
+    },
+    {
+      "asset_id": "vision-multi-03a",
+      "file": "assets/zh-vision/vision-multi-03a.png",
+      "mime": "image/png",
+      "bytes": 17600,
+      "width": 675,
+      "height": 645,
+      "sha256": "928fb13a5bbad658bad77f8ae5e3ed7e02d1e5b02c54683e0a05655a6e8d4669"
+    },
+    {
+      "asset_id": "vision-multi-03b",
+      "file": "assets/zh-vision/vision-multi-03b.png",
+      "mime": "image/png",
+      "bytes": 15100,
+      "width": 675,
+      "height": 645,
+      "sha256": "cc5ae5b2059cf30372bceac4fe8edcf0289f8598212e48e149b0f4cbca013679"
+    },
+    {
+      "asset_id": "vision-multi-03c",
+      "file": "assets/zh-vision/vision-multi-03c.png",
+      "mime": "image/png",
+      "bytes": 17842,
+      "width": 675,
+      "height": 645,
+      "sha256": "6957a590d0af13d58af6244ad95436fd0cc4c1b54a0f18bebb2501e7594746d5"
+    },
+    {
+      "asset_id": "vision-ocr-01",
+      "file": "assets/zh-vision/vision-ocr-01.png",
+      "mime": "image/png",
+      "bytes": 51569,
+      "width": 990,
+      "height": 615,
+      "sha256": "a75d3964bef64494a2e41efc429a8649ec7da287e18030e2cb8ec75de5fa549b"
+    },
+    {
+      "asset_id": "vision-ocr-02",
+      "file": "assets/zh-vision/vision-ocr-02.png",
+      "mime": "image/png",
+      "bytes": 99738,
+      "width": 720,
+      "height": 660,
+      "sha256": "86f8ad72e803e8c95f04d311129d5f748d03ceb1dbe0e6002994bbe6114bd73e"
+    },
+    {
+      "asset_id": "vision-ocr-03",
+      "file": "assets/zh-vision/vision-ocr-03.png",
+      "mime": "image/png",
+      "bytes": 455586,
+      "width": 1110,
+      "height": 675,
+      "sha256": "8b277fd5e6213b35da034a4a61fb3d0cd8a73b234306588044796fafb30df279"
+    },
+    {
+      "asset_id": "vision-ocr-04",
+      "file": "assets/zh-vision/vision-ocr-04.png",
+      "mime": "image/png",
+      "bytes": 40582,
+      "width": 735,
+      "height": 712,
+      "sha256": "b34133fa0fc5647cd183368671f94a8489cd1e8f19c543b4c754280da179d2ab"
+    },
+    {
+      "asset_id": "vision-ocr-05",
+      "file": "assets/zh-vision/vision-ocr-05.png",
+      "mime": "image/png",
+      "bytes": 231865,
+      "width": 840,
+      "height": 780,
+      "sha256": "235e44c78ffff28cdcfb81e1d90c90b7cdc9a705a4e84176b8a05615b103e8ff"
+    },
+    {
+      "asset_id": "vision-ocr-06",
+      "file": "assets/zh-vision/vision-ocr-06.png",
+      "mime": "image/png",
+      "bytes": 143522,
+      "width": 1095,
+      "height": 668,
+      "sha256": "c5e35eeca475d947091ad6b4f8622ceb960c084be2639f9b1b5894a6c81a85bf"
+    },
+    {
+      "asset_id": "vision-spatial-01",
+      "file": "assets/zh-vision/vision-spatial-01.png",
+      "mime": "image/png",
+      "bytes": 40150,
+      "width": 1080,
+      "height": 510,
+      "sha256": "9aa091844d837b479bfbab07dd1badb5e6f8bcca1889de1e49cab89c66c72fb8"
+    },
+    {
+      "asset_id": "vision-spatial-02",
+      "file": "assets/zh-vision/vision-spatial-02.png",
+      "mime": "image/png",
+      "bytes": 74709,
+      "width": 1020,
+      "height": 698,
+      "sha256": "942eaf3fefadf02b77acb3afd07692fb43e585afb1471d0372aaa9ee4caa4222"
+    },
+    {
+      "asset_id": "vision-spatial-03",
+      "file": "assets/zh-vision/vision-spatial-03.png",
+      "mime": "image/png",
+      "bytes": 24317,
+      "width": 900,
+      "height": 615,
+      "sha256": "d1e27e3b97335cb36daca60cc5449f3617e5bf9e01738affb08d8c7efb45c879"
+    },
+    {
+      "asset_id": "vision-spatial-04",
+      "file": "assets/zh-vision/vision-spatial-04.png",
+      "mime": "image/png",
+      "bytes": 20384,
+      "width": 735,
+      "height": 698,
+      "sha256": "a54b4e41e07f66eba4cf78a39906d615c4f548e09576881a861c00ba5999b69f"
+    },
+    {
+      "asset_id": "vision-spatial-05",
+      "file": "assets/zh-vision/vision-spatial-05.png",
+      "mime": "image/png",
+      "bytes": 76410,
+      "width": 1080,
+      "height": 675,
+      "sha256": "1a0bf308380665c34f4a5e9a439d1c7d1a512b52fcacf8cf757c5a06672f1261"
+    },
+    {
+      "asset_id": "vision-spatial-06",
+      "file": "assets/zh-vision/vision-spatial-06.png",
+      "mime": "image/png",
+      "bytes": 51171,
+      "width": 870,
+      "height": 660,
+      "sha256": "544e8845c7269df8180aaf0ae457cd3540b7998d947596960e4a0d593d31f07a"
+    },
+    {
+      "asset_id": "vision-struct-01",
+      "file": "assets/zh-vision/vision-struct-01.png",
+      "mime": "image/png",
+      "bytes": 61038,
+      "width": 1110,
+      "height": 705,
+      "sha256": "796474bb21dc7db1a6c6b18bdf3b6e998664ca6732b02b4bc82d593c2ea8d38e"
+    },
+    {
+      "asset_id": "vision-struct-02",
+      "file": "assets/zh-vision/vision-struct-02.png",
+      "mime": "image/png",
+      "bytes": 67702,
+      "width": 1050,
+      "height": 780,
+      "sha256": "8ae7b14a599de5bb853d4156d2d82ce5ed5f10198bb1c11ed906bd3f09c566a0"
+    },
+    {
+      "asset_id": "vision-struct-03",
+      "file": "assets/zh-vision/vision-struct-03.png",
+      "mime": "image/png",
+      "bytes": 76574,
+      "width": 1170,
+      "height": 660,
+      "sha256": "e1c935acc03834addbeec5cb971ca878c03155497516819a63361edb4e27321e"
+    },
+    {
+      "asset_id": "vision-struct-04",
+      "file": "assets/zh-vision/vision-struct-04.png",
+      "mime": "image/png",
+      "bytes": 40555,
+      "width": 765,
+      "height": 758,
+      "sha256": "2c0225a893e3bb530417d5df233ad52b0ed633006dd518c527cf753ba73adadc"
+    },
+    {
+      "asset_id": "vision-struct-05",
+      "file": "assets/zh-vision/vision-struct-05.png",
+      "mime": "image/png",
+      "bytes": 41060,
+      "width": 1110,
+      "height": 645,
+      "sha256": "d50b28b2e84b13977f84854ca23bc297fa8b3e0a15db6f6be226888570ba0379"
+    },
+    {
+      "asset_id": "vision-struct-06",
+      "file": "assets/zh-vision/vision-struct-06.png",
+      "mime": "image/png",
+      "bytes": 57432,
+      "width": 1080,
+      "height": 585,
+      "sha256": "cbb0381f7cd9ca4645a40311e79f8329f0756c94925acd947cd451a5260852b3"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "vision-ocr-01",
+      "category": "vision_ocr",
+      "difficulty": "L1",
+      "scoring_type": "qa",
+      "attachments": [
+        {
+          "asset_id": "vision-ocr-01"
+        }
+      ],
+      "prompt": "请读取快递面单上的“路由集散码”，仅输出编码本身，不要解释。",
+      "reference_answer": "021-B14-08",
+      "rules": {
+        "answers": [
+          "021-B14-08"
+        ],
+        "normalization": "zh_strict"
+      }
+    },
+    {
+      "case_id": "vision-ocr-02",
+      "category": "vision_ocr",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-ocr-02"
+        }
+      ],
+      "prompt": "读取图片中红色圆形公章外圈顺时针排列的机构全称，以及印章正下方弧形排列的 13 位数字防伪编码的最后 5 位。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：org_name（string）、code_last5（string）。",
+      "reference_answer": "{\"org_name\": \"海风智算研究院有限公司\", \"code_last5\": \"92763\"}",
+      "rules": {
+        "fields": {
+          "org_name": {
+            "type": "string",
+            "value": "海风智算研究院有限公司"
+          },
+          "code_last5": {
+            "type": "string",
+            "value": "92763"
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-ocr-03",
+      "category": "vision_ocr",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-ocr-03"
+        }
+      ],
+      "prompt": "读取斜拍白板上的修订后排期，提取“MLX 视觉服务端”修订后的最新负责人与新截止日期，以及“榜单套件上线”修订后的新截止日期。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：mlx_owner（string）、mlx_due（string，MM-DD）、web_due（string，MM-DD）。",
+      "reference_answer": "{\"mlx_owner\": \"林蔚\", \"mlx_due\": \"01-16\", \"web_due\": \"01-25\"}",
+      "rules": {
+        "fields": {
+          "mlx_owner": {
+            "type": "string",
+            "value": "林蔚"
+          },
+          "mlx_due": {
+            "type": "string",
+            "value": "01-16"
+          },
+          "web_due": {
+            "type": "string",
+            "value": "01-25"
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-ocr-04",
+      "category": "vision_ocr",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-ocr-04"
+        }
+      ],
+      "prompt": "图中 10×10 网格（列 A–J，行 1–10）共有 100 个汉字，其中 99 个完全相同，只有 1 个字与众不同。请找出这个唯一不同的汉字及其所在格坐标。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：unique_char（string，单个汉字）、coord（string，如 A1）。",
+      "reference_answer": "{\"unique_char\": \"戌\", \"coord\": \"G7\"}",
+      "rules": {
+        "fields": {
+          "unique_char": {
+            "type": "string",
+            "value": "戌"
+          },
+          "coord": {
+            "type": "string",
+            "value": "G7"
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-ocr-05",
+      "category": "vision_ocr",
+      "difficulty": "L3",
+      "scoring_type": "math",
+      "attachments": [
+        {
+          "asset_id": "vision-ocr-05"
+        }
+      ],
+      "prompt": "读取斜放带折痕的小票，按规则（剔除已退货项、85折项按原价85%计、折后合计满600再减40）计算最终实付金额是多少元？仅输出整数和单位（如：500元），不要计算过程。",
+      "reference_answer": "722元",
+      "rules": {
+        "expected": 722,
+        "absolute_tolerance": 0,
+        "relative_tolerance": 0,
+        "unit": "元",
+        "unit_aliases": [
+          "元",
+          ""
+        ]
+      }
+    },
+    {
+      "case_id": "vision-ocr-06",
+      "category": "vision_ocr",
+      "difficulty": "L3",
+      "scoring_type": "structured",
+      "attachments": [
+        {
+          "asset_id": "vision-ocr-06"
+        }
+      ],
+      "prompt": "观察三列倾斜便利贴看板（每张便利贴顶部正中有一颗红/蓝/绿色圆形图钉）。请找出：① “已阻塞”一列中插着红色图钉的工单编号列表；② 整个三列看板上红色图钉的总颗数。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），格式：{\"red_pin_blocked\": [\"K-xxx\", ...], \"total_red_pins\": 整数}。",
+      "reference_answer": "{\"red_pin_blocked\": [\"K-304\", \"K-315\"], \"total_red_pins\": 5}",
+      "rules": {
+        "json_schema": {
+          "type": "object",
+          "properties": {
+            "red_pin_blocked": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "total_red_pins": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "red_pin_blocked",
+            "total_red_pins"
+          ],
+          "additionalProperties": false
+        },
+        "expected": {
+          "red_pin_blocked": [
+            "K-304",
+            "K-315"
+          ],
+          "total_red_pins": 5
+        },
+        "fields": [
+          "/red_pin_blocked",
+          "/total_red_pins"
+        ],
+        "array_matching": "unordered"
+      }
+    },
+    {
+      "case_id": "vision-chart-01",
+      "category": "vision_chart",
+      "difficulty": "L2",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-chart-01"
+        }
+      ],
+      "prompt": "观察箱线图（忽略上下须与离群圆点，仅看蓝色箱体本身），找出四分位距（箱体高度 = Q3 − Q1）最大的模型编号及其箱体高度（单位 ms，精确到 5ms 刻度）。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：model（string，如 M1）、iqr_ms（integer）。",
+      "reference_answer": "{\"model\": \"M4\", \"iqr_ms\": 45}",
+      "rules": {
+        "fields": {
+          "model": {
+            "type": "string",
+            "value": "M4"
+          },
+          "iqr_ms": {
+            "type": "integer",
+            "value": 45
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-chart-02",
+      "category": "vision_chart",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-chart-02"
+        }
+      ],
+      "prompt": "观察 8×8 热力图与右侧色标（深蓝最低接近 0，深红最高接近 100），找出全图数值最高（最深红）与数值最低（最深蓝）的两个单元格坐标（格式如 R1C1）。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：max_cell（string）、min_cell（string）。",
+      "reference_answer": "{\"max_cell\": \"R6C3\", \"min_cell\": \"R2C7\"}",
+      "rules": {
+        "fields": {
+          "max_cell": {
+            "type": "string",
+            "value": "R6C3"
+          },
+          "min_cell": {
+            "type": "string",
+            "value": "R2C7"
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-chart-03",
+      "category": "vision_chart",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-chart-03"
+        }
+      ],
+      "prompt": "观察六维雷达图，判断：① 在 6 个维度中，“模型甲（蓝）”得分严格高于“模型乙（橙）”的维度共有几个？② “模型丙（绿）”得分最低的是哪一个维度？仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：a_beats_b_count（integer）、c_lowest_dim（string）。",
+      "reference_answer": "{\"a_beats_b_count\": 3, \"c_lowest_dim\": \"工具\"}",
+      "rules": {
+        "fields": {
+          "a_beats_b_count": {
+            "type": "integer",
+            "value": 3
+          },
+          "c_lowest_dim": {
+            "type": "string",
+            "value": "工具"
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-chart-04",
+      "category": "vision_chart",
+      "difficulty": "L3",
+      "scoring_type": "structured",
+      "attachments": [
+        {
+          "asset_id": "vision-chart-04"
+        }
+      ],
+      "prompt": "观察 10 项任务甘特图（横轴每格为一天，任务条覆盖该天格即表示当天正在进行）。统计在“第 11 天”同时处于进行中的任务总数，以及这批任务中标为红色（高风险）的任务编号列表。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），格式：{\"day11_active_count\": 整数, \"day11_risk_tasks\": [\"T01\", ...]}。",
+      "reference_answer": "{\"day11_active_count\": 5, \"day11_risk_tasks\": [\"T05\", \"T08\"]}",
+      "rules": {
+        "json_schema": {
+          "type": "object",
+          "properties": {
+            "day11_active_count": {
+              "type": "integer"
+            },
+            "day11_risk_tasks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "day11_active_count",
+            "day11_risk_tasks"
+          ],
+          "additionalProperties": false
+        },
+        "expected": {
+          "day11_active_count": 5,
+          "day11_risk_tasks": [
+            "T05",
+            "T08"
+          ]
+        },
+        "fields": [
+          "/day11_active_count",
+          "/day11_risk_tasks"
+        ],
+        "array_matching": "unordered"
+      }
+    },
+    {
+      "case_id": "vision-chart-05",
+      "category": "vision_chart",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-chart-05"
+        }
+      ],
+      "prompt": "对比四个大区的月度峰值功耗子图（注意每张子图纵轴量程不同），找出全网单月峰值功耗绝对值最高的大区名称以及对应的月份（1–12 的整数）。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：region（string，如 华北区）、peak_month（integer）。",
+      "reference_answer": "{\"region\": \"西南区\", \"peak_month\": 9}",
+      "rules": {
+        "fields": {
+          "region": {
+            "type": "string",
+            "value": "西南区"
+          },
+          "peak_month": {
+            "type": "integer",
+            "value": 9
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-chart-06",
+      "category": "vision_chart",
+      "difficulty": "L3",
+      "scoring_type": "math",
+      "attachments": [
+        {
+          "asset_id": "vision-chart-06"
+        }
+      ],
+      "prompt": "请仔细数出图中蓝色曲线与橙色曲线相交的精确交点总数。仅输出一个整数（例如：5），不要解释。",
+      "reference_answer": "7",
+      "rules": {
+        "expected": 7,
+        "absolute_tolerance": 0,
+        "relative_tolerance": 0,
+        "unit": "",
+        "unit_aliases": [
+          "",
+          "个"
+        ]
+      }
+    },
+    {
+      "case_id": "vision-struct-01",
+      "category": "vision_struct",
+      "difficulty": "L2",
+      "scoring_type": "classification",
+      "attachments": [
+        {
+          "asset_id": "vision-struct-01"
+        }
+      ],
+      "prompt": "按图中决策流程图，给定初始输入 x = 14, retry = 2, flag = false，沿箭头执行最终会到达哪一个终点节点？仅输出节点编号（E1、E2、E3、E4 或 E5），不要解释。",
+      "reference_answer": "E4",
+      "rules": {
+        "labels": [
+          "E1",
+          "E2",
+          "E3",
+          "E4",
+          "E5"
+        ],
+        "expected": "E4"
+      }
+    },
+    {
+      "case_id": "vision-struct-02",
+      "category": "vision_struct",
+      "difficulty": "L3",
+      "scoring_type": "structured",
+      "attachments": [
+        {
+          "asset_id": "vision-struct-02"
+        }
+      ],
+      "prompt": "观察 16×6 服务状态矩阵，精确统计：① 全表“红叉（故障）”总数；② “新加坡”一列中全部“橙三角（告警）”的服务编号列表；③ “法兰克福”一列中“紫菱（维护）”的总个数。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），格式：{\"total_errors\": 整数, \"singapore_warnings\": [\"S01\", ...], \"frankfurt_maint\": 整数}。",
+      "reference_answer": "{\"total_errors\": 11, \"singapore_warnings\": [\"S02\", \"S05\", \"S10\", \"S14\"], \"frankfurt_maint\": 4}",
+      "rules": {
+        "json_schema": {
+          "type": "object",
+          "properties": {
+            "total_errors": {
+              "type": "integer"
+            },
+            "singapore_warnings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "frankfurt_maint": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total_errors",
+            "singapore_warnings",
+            "frankfurt_maint"
+          ],
+          "additionalProperties": false
+        },
+        "expected": {
+          "total_errors": 11,
+          "singapore_warnings": [
+            "S02",
+            "S05",
+            "S10",
+            "S14"
+          ],
+          "frankfurt_maint": 4
+        },
+        "fields": [
+          "/total_errors",
+          "/singapore_warnings",
+          "/frankfurt_maint"
+        ],
+        "array_matching": "unordered"
+      }
+    },
+    {
+      "case_id": "vision-struct-03",
+      "category": "vision_struct",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-struct-03"
+        }
+      ],
+      "prompt": "仔细对齐黑白合并单元格排班表（每个基础时段格为 4 小时）：查询周四 12:00-16:00 与周六 16:00-20:00 的值班人，并统计“陆瑶”在本周全部排班的累计总时长（小时）。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：thu_12_16（string）、sat_16_20（string）、luyao_total_hours（integer）。",
+      "reference_answer": "{\"thu_12_16\": \"顾明\", \"sat_16_20\": \"唐哲\", \"luyao_total_hours\": 24}",
+      "rules": {
+        "fields": {
+          "thu_12_16": {
+            "type": "string",
+            "value": "顾明"
+          },
+          "sat_16_20": {
+            "type": "string",
+            "value": "唐哲"
+          },
+          "luyao_total_hours": {
+            "type": "integer",
+            "value": 24
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-struct-04",
+      "category": "vision_struct",
+      "difficulty": "L3",
+      "scoring_type": "qa",
+      "attachments": [
+        {
+          "asset_id": "vision-struct-04"
+        }
+      ],
+      "prompt": "图中 10×10 阵列（列 A–J，行 1–10）共有 100 台路由器图标，其中 99 台有两根天线且 3 颗绿灯全亮，只有 1 台右侧少了一根天线且中间灯亮红灯。请问这台异常路由器的坐标是什么？仅输出坐标（例如 A1），不要解释。",
+      "reference_answer": "D8",
+      "rules": {
+        "answers": [
+          "D8"
+        ],
+        "normalization": "strip"
+      }
+    },
+    {
+      "case_id": "vision-struct-05",
+      "category": "vision_struct",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-struct-05"
+        }
+      ],
+      "prompt": "根据图中的组合逻辑电路（实心黑圆点表示分支连通，白边跨过表示导线不相连；左侧输入 A=1, B=0, C=1, D=1, E=0, F=1），推导右侧输出 Y1 和 Y2 的逻辑值（0 或 1）。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：Y1（integer）、Y2（integer）。",
+      "reference_answer": "{\"Y1\": 0, \"Y2\": 1}",
+      "rules": {
+        "fields": {
+          "Y1": {
+            "type": "integer",
+            "value": 0
+          },
+          "Y2": {
+            "type": "integer",
+            "value": 1
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-struct-06",
+      "category": "vision_struct",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-struct-06"
+        }
+      ],
+      "prompt": "根据地铁线路图（红叉站“科技园”停运封闭，禁止经过或换乘），找出从“松涛路”到“青岚港”的最少乘车站数（不含起点、含终点），以及这条最短路径在“东湖”之后紧接着经过的站点名称。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：min_stops（integer）、next_after_donghu（string）。",
+      "reference_answer": "{\"min_stops\": 6, \"next_after_donghu\": \"港口南\"}",
+      "rules": {
+        "fields": {
+          "min_stops": {
+            "type": "integer",
+            "value": 6
+          },
+          "next_after_donghu": {
+            "type": "string",
+            "value": "港口南"
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-spatial-01",
+      "category": "vision_spatial",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-spatial-01"
+        }
+      ],
+      "prompt": "用图中的毫米直尺（单位 cm，每小格 0.1 cm）精确测量蓝色“金属条 A”与橙色“金属条 B”的实际长度（注意两端均未从 0 开始，结果精确到一位小数）。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：len_a_cm（number）、len_b_cm（number）。",
+      "reference_answer": "{\"len_a_cm\": 7.5, \"len_b_cm\": 4.8}",
+      "rules": {
+        "fields": {
+          "len_a_cm": {
+            "type": "number",
+            "value": 7.5
+          },
+          "len_b_cm": {
+            "type": "number",
+            "value": 4.8
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-spatial-02",
+      "category": "vision_spatial",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-spatial-02"
+        }
+      ],
+      "prompt": "按国际象棋规则分析盘面（注意车和象的攻击线会被己方或对方棋子挡住）：① 共有多少枚黑“兵”正处于至少一枚白子（车、象或马）的直接攻击范围内？② 白“马”可直接攻击到的那枚黑“兵”位于哪个坐标（如 A1）？仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：attacked_pawn_count（integer）、knight_target_coord（string）。",
+      "reference_answer": "{\"attacked_pawn_count\": 4, \"knight_target_coord\": \"G7\"}",
+      "rules": {
+        "fields": {
+          "attacked_pawn_count": {
+            "type": "integer",
+            "value": 4
+          },
+          "knight_target_coord": {
+            "type": "string",
+            "value": "G7"
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-spatial-03",
+      "category": "vision_spatial",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-spatial-03"
+        }
+      ],
+      "prompt": "将图中阶梯形展开图沿边界折成一个正方体：① 与数字 2 所在面完全相对的是哪一个数字面？② 折叠后，数字 1 所在面上的红色箭头指向哪一条棱相邻的数字面？仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：opposite_of_2（integer）、arrow_points_to（integer）。",
+      "reference_answer": "{\"opposite_of_2\": 5, \"arrow_points_to\": 6}",
+      "rules": {
+        "fields": {
+          "opposite_of_2": {
+            "type": "integer",
+            "value": 5
+          },
+          "arrow_points_to": {
+            "type": "integer",
+            "value": 6
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-spatial-04",
+      "category": "vision_spatial",
+      "difficulty": "L3",
+      "scoring_type": "math",
+      "attachments": [
+        {
+          "asset_id": "vision-spatial-04"
+        }
+      ],
+      "prompt": "在 10×10 格子迷宫中（黑格为墙，白格可通行，每次仅可向上、下、左、右移动 1 格），求从绿色起点 S 走到红色终点 E 最少需要移动多少步？仅输出整数（例如：16），不要解释。",
+      "reference_answer": "22",
+      "rules": {
+        "expected": 22,
+        "absolute_tolerance": 0,
+        "relative_tolerance": 0,
+        "unit": "",
+        "unit_aliases": [
+          "",
+          "步"
+        ]
+      }
+    },
+    {
+      "case_id": "vision-spatial-05",
+      "category": "vision_spatial",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-spatial-05"
+        }
+      ],
+      "prompt": "顺着深蓝色导线仔细追踪（交叉处白色断口表示导线上下跨过，不发生分叉）。请问左侧端口 P2 和 P5 分别连接到右侧的哪个端口？仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：P2（string，S1-S6之一）、P5（string，S1-S6之一）。",
+      "reference_answer": "{\"P2\": \"S6\", \"P5\": \"S2\"}",
+      "rules": {
+        "fields": {
+          "P2": {
+            "type": "string",
+            "value": "S6"
+          },
+          "P5": {
+            "type": "string",
+            "value": "S2"
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-spatial-06",
+      "category": "vision_spatial",
+      "difficulty": "L3",
+      "scoring_type": "math",
+      "attachments": [
+        {
+          "asset_id": "vision-spatial-06"
+        }
+      ],
+      "prompt": "图中是由相同大小的小正方体堆叠而成的非对称立体图形（假设被遮挡的底层全部实心支撑，无悬空、无中空）。请问图中一共有多少个小正方体？仅输出整数（例如：18），不要解释。",
+      "reference_answer": "24",
+      "rules": {
+        "expected": 24,
+        "absolute_tolerance": 0,
+        "relative_tolerance": 0,
+        "unit": "",
+        "unit_aliases": [
+          "",
+          "个"
+        ]
+      }
+    },
+    {
+      "case_id": "vision-dev-01",
+      "category": "vision_dev_multi",
+      "difficulty": "L1",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-dev-01"
+        }
+      ],
+      "prompt": "阅读终端日志，区分首个真实根因错误与后续连锁报错。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：root_error_code（string）、line_number（integer）。",
+      "reference_answer": "{\"root_error_code\": \"E_VISION_CTX_OVERFLOW\", \"line_number\": 218}",
+      "rules": {
+        "fields": {
+          "root_error_code": {
+            "type": "string",
+            "value": "E_VISION_CTX_OVERFLOW"
+          },
+          "line_number": {
+            "type": "integer",
+            "value": 218
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-dev-02",
+      "category": "vision_dev_multi",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-dev-02"
+        }
+      ],
+      "prompt": "观察 6 格监控面板（横轴每竖格 5 分钟，GPU 显存每横格 4 GB）：计算从“GC 停顿”首次剧烈飙升到“5xx 错误率”出现尖峰峰值之间相隔了多少分钟，并读出故障峰值时 GPU 显存的最高值（GB）。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：lag_minutes（integer）、peak_vram_gb（integer）。",
+      "reference_answer": "{\"lag_minutes\": 15, \"peak_vram_gb\": 28}",
+      "rules": {
+        "fields": {
+          "lag_minutes": {
+            "type": "integer",
+            "value": 15
+          },
+          "peak_vram_gb": {
+            "type": "integer",
+            "value": 28
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-dev-03",
+      "category": "vision_dev_multi",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-dev-03"
+        }
+      ],
+      "prompt": "分析 CPU 火焰图（横轴每小格 5%）：① 找出“独占占比（Self Time，即顶部未被子函数覆盖的暴露宽度）”最大的函数名；② 读出 mmproj_encode 的总宽度占比（%）。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：top_self_func（string）、mmproj_total_pct（integer）。",
+      "reference_answer": "{\"top_self_func\": \"attn_gemm\", \"mmproj_total_pct\": 35}",
+      "rules": {
+        "fields": {
+          "top_self_func": {
+            "type": "string",
+            "value": "attn_gemm"
+          },
+          "mmproj_total_pct": {
+            "type": "integer",
+            "value": 35
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-multi-01",
+      "category": "vision_dev_multi",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-multi-01a"
+        },
+        {
+          "asset_id": "vision-multi-01b"
+        }
+      ],
+      "prompt": "对比两张 10 节点有向调用图（所有节点位置完全不变，仅连线有 2 处变化）：① 哪一条有向边在图 2 中彻底消失了（按图 1 方向写，如 A->B）？② 哪一条有向边在图 2 中箭头方向发生了反转（按图 1 原方向写，如 A->B）？仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：removed_edge（string）、reversed_from（string）。",
+      "reference_answer": "{\"removed_edge\": \"C->G\", \"reversed_from\": \"E->H\"}",
+      "rules": {
+        "fields": {
+          "removed_edge": {
+            "type": "string",
+            "value": "C->G"
+          },
+          "reversed_from": {
+            "type": "string",
+            "value": "E->H"
+          }
+        },
+        "allow_extra_fields": false
+      }
+    },
+    {
+      "case_id": "vision-multi-02",
+      "category": "vision_dev_multi",
+      "difficulty": "L3",
+      "scoring_type": "classification",
+      "attachments": [
+        {
+          "asset_id": "vision-multi-02a"
+        },
+        {
+          "asset_id": "vision-multi-02b"
+        }
+      ],
+      "prompt": "结合图 1（立体图形，正前方在下）与图 2（四个候选俯视图，白色代表无方块的空格），哪一个选项是图 1 严格从正上方俯视看到的顶面颜色分布？仅输出单个大写字母（A、B、C 或 D），不要解释。",
+      "reference_answer": "C",
+      "rules": {
+        "labels": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "expected": "C"
+      }
+    },
+    {
+      "case_id": "vision-multi-03",
+      "category": "vision_dev_multi",
+      "difficulty": "L3",
+      "scoring_type": "extraction",
+      "attachments": [
+        {
+          "asset_id": "vision-multi-03a"
+        },
+        {
+          "asset_id": "vision-multi-03b"
+        },
+        {
+          "asset_id": "vision-multi-03c"
+        }
+      ],
+      "prompt": "追踪三帧 8×8 棋盘（第 0 帧 → 第 1 帧 → 第 2 帧）中 4 枚棋子（蓝色圆形、红色正方形、绿色三角形、紫色菱形）的移动轨迹。曼哈顿距离 = |Δ列| + |Δ行|。找出：① 三帧全程原地未动的棋子名称；② 两步累计曼哈顿距离总和最大的棋子及其第 2 帧最终坐标。仅输出一个合法 JSON 对象（不要 Markdown 代码块或任何解释），必须且仅包含字段：static_piece（string）、farthest_piece（string）、farthest_final_coord（string，如 A1）。",
+      "reference_answer": "{\"static_piece\": \"红色正方形\", \"farthest_piece\": \"绿色三角形\", \"farthest_final_coord\": \"G3\"}",
+      "rules": {
+        "fields": {
+          "static_piece": {
+            "type": "string",
+            "value": "红色正方形"
+          },
+          "farthest_piece": {
+            "type": "string",
+            "value": "绿色三角形"
+          },
+          "farthest_final_coord": {
+            "type": "string",
+            "value": "G3"
+          }
+        },
+        "allow_extra_fields": false
+      }
+    }
+  ]
+}

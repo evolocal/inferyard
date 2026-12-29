@@ -2,15 +2,35 @@
 
 from __future__ import annotations
 
-import ast, contextlib, inspect, json, os, re
+import ast, base64, contextlib, inspect, io, json, os, re
 from collections.abc import Iterator
 from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Protocol
+from typing import Protocol, TypedDict
 
 type _JsonScalar = str | int | float | bool | None
 type _JsonValue = _JsonScalar | list[_JsonValue] | dict[str, _JsonValue]
+
+
+class _ImageLike(Protocol):
+    def convert(self, mode: str) -> _ImageLike: ...
+
+
+class MultimodalPrompt(TypedDict):
+    text: str
+    images: list[str]
+
+
+class PreparedMultimodalPrompt(TypedDict, total=False):
+    formatted_prompt: str
+    images: list[_ImageLike]
+    prompt_tokens: int
+    prepared_inputs: dict[str, _TokenInputLike]
+
+
+type _PromptInput = str | list[int] | MultimodalPrompt | PreparedMultimodalPrompt
+type _PreparedInput = list[int] | PreparedMultimodalPrompt
 
 
 class _ResponseLike(Protocol):
@@ -228,6 +248,15 @@ def _scoped_local_imports(root: Path, enabled: bool) -> Iterator[None]:
     finally:
         dmu.get_imports = orig
 
+def _decode_data_uri_image(uri: str) -> _ImageLike:
+    if not isinstance(uri, str) or ";base64," not in uri or not uri.startswith("data:image/"):
+        raise ValueError("invalid_image_data_uri")
+    _, b64 = uri.split(";base64,", 1)
+    raw = base64.b64decode(b64, validate=True)
+    from PIL import Image
+    with Image.open(io.BytesIO(raw)) as img:
+        return img.convert("RGB")
+
 def _detect_thinking_tags(tokenizer: _TokenizerLike, processor: _TokenizerLike | None, model_dir: Path) -> tuple[str, str] | None:
     if getattr(tokenizer, "has_thinking", False):
         s, e = getattr(tokenizer, "think_start", None), getattr(tokenizer, "think_end", None)
@@ -307,11 +336,13 @@ class MLXBackend:
             self._vlm_stream, self.sampler = generation_stream, vlm_sampler(temp=0.0)
         return True
 
-    def thinking_spec(self, prompt: str | list[int]) -> tuple[str, str, bool] | None:
+    def thinking_spec(self, prompt: _PromptInput) -> tuple[str, str, bool] | None:
         if self._thinking is None:
             return None
         start_tag, end_tag, initial = self._thinking[0], self._thinking[1], False
-        if isinstance(prompt, list) and prompt and callable(getattr(self.tokenizer, "decode", None)):
+        if isinstance(prompt, dict) and isinstance(fp := prompt.get("formatted_prompt"), str):
+            initial = fp.rstrip().endswith(start_tag)
+        elif isinstance(prompt, list) and prompt and callable(getattr(self.tokenizer, "decode", None)):
             try:
                 tail = self.tokenizer.decode(prompt[-32:], skip_special_tokens=False)
             except TypeError:
@@ -319,7 +350,90 @@ class MLXBackend:
             initial = isinstance(tail, str) and tail.rstrip().endswith(start_tag)
         return start_tag, end_tag, initial
 
-    def prepare_prompt(self, prompt: str | list[int], max_tokens: int, *, enable_thinking: bool | None = None) -> list[int]:
+    def _format_multimodal_prompt(self, text: str, num_images: int, enable_thinking: bool | None) -> str:
+        from mlx_vlm.prompt_utils import apply_chat_template
+        cfg = getattr(self.model, "config", None)
+        think_kw = {"enable_thinking": enable_thinking} if enable_thinking is not None else {}
+        tok = getattr(self, "tokenizer", None)
+        if getattr(self._vlm_processor, "chat_template", None) is None and getattr(tok, "chat_template", None) is None:
+            messages = apply_chat_template(self._vlm_processor, cfg, text, num_images=num_images, return_messages=True)
+            if isinstance(messages, list):
+                for target in (self._vlm_processor, tok):
+                    fn = getattr(target, "apply_chat_template", None)
+                    if not callable(fn):
+                        continue
+                    try:
+                        rendered = fn(messages, tokenize=False, add_generation_prompt=True, **think_kw)
+                    except TypeError:
+                        try:
+                            rendered = fn(messages, tokenize=False, add_generation_prompt=True)
+                        except (TypeError, ValueError):
+                            continue
+                    except ValueError:
+                        continue
+                    if isinstance(rendered, str) and rendered:
+                        return rendered
+        try:
+            formatted = apply_chat_template(self._vlm_processor, cfg, text, num_images=num_images, **think_kw)
+        except TypeError:
+            formatted = apply_chat_template(self._vlm_processor, cfg, text, num_images=num_images)
+        if not isinstance(formatted, str) or not formatted:
+            raise ValueError("invalid_request")
+        return formatted
+
+    def _measure_multimodal_inputs(self, formatted: str, images: list[_ImageLike]) -> tuple[int, dict[str, _TokenInputLike] | None]:
+        if callable(self._vlm_processor):
+            try:
+                from mlx_vlm.utils import prepare_inputs, should_add_special_tokens
+            except ImportError:
+                prepare_inputs = None
+            if callable(prepare_inputs):
+                cfg = getattr(self.model, "config", None)
+                mt = cfg.get("model_type") if isinstance(cfg, dict) else getattr(cfg, "model_type", None)
+                img_idx = cfg.get("image_token_index") if isinstance(cfg, dict) else getattr(cfg, "image_token_index", None)
+                add_sp = should_add_special_tokens(mt, self._vlm_processor) if isinstance(mt, str) and mt else False
+                raw_in = prepare_inputs(self._vlm_processor, images=images, prompts=formatted, image_token_index=img_idx, add_special_tokens=add_sp)
+                if isinstance(raw_in, dict) and (ids := raw_in.get("input_ids")) is not None:
+                    shape = getattr(ids, "shape", None)
+                    tok_n = int(shape[-1]) if isinstance(shape, tuple) and shape else len(_normalize_tokens(ids))
+                    extra = {k: v for k, v in raw_in.items() if k not in ("input_ids", "pixel_values", "attention_mask")}
+                    prepared_in: dict[str, _TokenInputLike] = {"input_ids": ids, **extra}
+                    if (pv := raw_in.get("pixel_values")) is not None:
+                        prepared_in["pixel_values"] = pv
+                    if (am := raw_in.get("attention_mask")) is not None:
+                        prepared_in["mask"] = am
+                    return tok_n, prepared_in
+        for target in (getattr(self, "tokenizer", None), self._vlm_processor):
+            if callable(enc := getattr(target, "encode", None)):
+                return len(_normalize_tokens(enc(formatted))), None
+        raise ValueError("prompt_tokens_out_of_bounds")
+
+    def _prepare_multimodal_prompt(self, prompt: MultimodalPrompt | PreparedMultimodalPrompt, max_tokens: int, *, enable_thinking: bool | None = None) -> PreparedMultimodalPrompt:
+        if self._vlm_processor is None:
+            raise ValueError("multimodal_not_supported")
+        if "formatted_prompt" in prompt and "images" in prompt:
+            pt = prompt.get("prompt_tokens")
+            if isinstance(pt, int) and self.max_model_len is not None and pt + max_tokens > self.max_model_len:
+                raise ValueError("context_length_exceeded")
+            return prompt
+        text, raw_images = prompt.get("text"), prompt.get("images")
+        if not isinstance(text, str) or not isinstance(raw_images, list) or not raw_images:
+            raise ValueError("invalid_request")
+        images = [_decode_data_uri_image(uri) for uri in raw_images]
+        formatted = self._format_multimodal_prompt(text, len(images), enable_thinking)
+        prompt_tokens, prepared_inputs = self._measure_multimodal_inputs(formatted, images)
+        if not 1 <= prompt_tokens <= MAX_TOKENS:
+            raise ValueError("prompt_tokens_out_of_bounds")
+        if self.max_model_len is not None and prompt_tokens + max_tokens > self.max_model_len:
+            raise ValueError("context_length_exceeded")
+        out: PreparedMultimodalPrompt = {"formatted_prompt": formatted, "images": images, "prompt_tokens": prompt_tokens}
+        if prepared_inputs is not None:
+            out["prepared_inputs"] = prepared_inputs
+        return out
+
+    def prepare_prompt(self, prompt: _PromptInput, max_tokens: int, *, enable_thinking: bool | None = None) -> _PreparedInput:
+        if isinstance(prompt, dict):
+            return self._prepare_multimodal_prompt(prompt, max_tokens, enable_thinking=enable_thinking)
         if type(prompt) is list:
             raw = prompt
         else:
@@ -335,11 +449,31 @@ class MLXBackend:
             raise ValueError("context_length_exceeded")
         return tokens
 
-    def responses(self, prompt: str | list[int], max_tokens: int) -> Iterator[_ResponseLike]:
-        tokens = self.prepare_prompt(prompt, max_tokens)
+    def responses(self, prompt: _PromptInput, max_tokens: int) -> Iterator[_ResponseLike]:
+        prepared = self.prepare_prompt(prompt, max_tokens)
+        if isinstance(prepared, dict):
+            return self._vlm_multimodal_responses(prepared, max_tokens)
         if self._vlm_processor is None:
-            return self.generate(self.model, self.tokenizer, prompt=tokens, max_tokens=max_tokens, sampler=self.sampler, stream=self.stream, **self._generate_tuning)
-        return self._vlm_responses(tokens, max_tokens)
+            return self.generate(self.model, self.tokenizer, prompt=prepared, max_tokens=max_tokens, sampler=self.sampler, stream=self.stream, **self._generate_tuning)
+        return self._vlm_responses(prepared, max_tokens)
+
+    def _vlm_multimodal_responses(self, prepared: PreparedMultimodalPrompt, max_tokens: int) -> Iterator[_ResponseLike]:
+        extra = prepared.get("prepared_inputs") or {}
+        gen = self.generate(self.model, self._vlm_processor, prompt=str(prepared["formatted_prompt"]), image=prepared["images"], max_tokens=max_tokens, temperature=0.0, sampler=self.sampler, **self._generate_tuning, **extra)
+        pending = None
+        try:
+            for resp in gen:
+                if (merged := _merge_vlm_final(pending, resp)) is not None:
+                    pending = merged
+                else:
+                    if pending is not None:
+                        yield pending
+                    pending = resp
+            if pending is not None:
+                yield pending
+        finally:
+            if hasattr(gen, "close"):
+                gen.close()
 
     def _vlm_responses(self, tokens: list[int], max_tokens: int) -> Iterator[_ResponseLike]:
         ids = self.mx.array([tokens])

@@ -72,6 +72,24 @@
         "default_max_tokens": 2048,
         "reasoning_max_tokens": 8192
       }
+    },
+    {
+      "name": "zh-vision",
+      "file": "bundles/zh-vision.json",
+      "default": false,
+      "display_name": {
+        "zh-Hans": "中文视觉与多模态",
+        "en": "Chinese Vision"
+      },
+      "description": {
+        "zh-Hans": "文档识图、图表解析、结构理解、空间推理与开发多图对比",
+        "en": "Document OCR, chart reading, structural understanding, spatial reasoning, and multi-image dev analysis"
+      },
+      "tags": ["quality", "vision", "multimodal"],
+      "execution_hints": {
+        "default_max_tokens": 1024,
+        "reasoning_max_tokens": 8192
+      }
     }
   ]
 }

@@ -224,6 +224,7 @@ func WorkspaceBundles() ([]string, error) {
 
 var historicalWorkspaceBundleSets = [][]string{
 	{"zh-core", "zh-svg-pelican"},
+	{"zh-core", "zh-svg-pelican", "zh-os-ops"},
 }
 
 func IsStandardWorkspaceBundleSet(names []string) bool {

@@ -779,7 +779,7 @@ func validateMessagesValue(v any) error {
 	for _, item := range sl {
 		m, ok := asMap(item)
 		role := strAt(m, "role")
-		if !ok || len(m) != 2 || !isStr(m["content"]) || (role != "system" && role != "user" && role != "assistant") {
+		if !ok || len(m) != 2 || !isValidMessageContent(m["content"]) || (role != "system" && role != "user" && role != "assistant") {
 			return &ContractError{Field: "messages", Reason: "invalid message fields"}
 		}
 	}

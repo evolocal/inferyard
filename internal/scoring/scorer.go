@@ -128,7 +128,7 @@ func (c *Context) Prepare(cases []map[string]any) error {
 		}
 		var validator *jsonschema.Schema
 		regexes := map[string]*CompiledRegex{}
-		cat := stringField(item, "category")
+		cat := EffectiveScoringCategory(item)
 		rules := mapField(item, "rules")
 		if cat == "structured" {
 			for _, path := range stringSliceField(rules, "fields") {
@@ -309,8 +309,9 @@ func markTruncated(res map[string]any, cat, finishReason string) {
 
 func scorePrepared(pc preparedCase, answer string, policy map[string]any, identity string, declaredLine bool) (map[string]any, error) {
 	cat := stringField(pc.data, "category")
+	effCat := EffectiveScoringCategory(pc.data)
 	res := emptyResult(cat, identity)
-	switch cat {
+	switch effCat {
 	case "instruction", "extraction":
 		if err := scoreRuleCategory(pc, answer, policy, res, declaredLine); err != nil {
 			return nil, err

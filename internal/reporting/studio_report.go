@@ -29,6 +29,8 @@ var (
 		{"instruction", "指令遵循"}, {"extraction", "信息提取"}, {"qa", "知识问答"},
 		{"math", "数学计算"}, {"classification", "文本分类"}, {"structured", "结构化输出"},
 		{"os_windows", "Windows 操作"}, {"os_linux", "Linux 操作"}, {"os_macos", "macOS 操作"},
+		{"vision_ocr", "文档识图"}, {"vision_chart", "图表解析"}, {"vision_struct", "结构理解"},
+		{"vision_spatial", "空间推理"}, {"vision_dev_multi", "开发与多图"},
 	}
 )
 

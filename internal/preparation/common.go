@@ -58,7 +58,7 @@ type ServePrepareOptions struct {
 type LocalLaunchOptions struct {
 	Installation                                                                      map[string]any
 	ModelPath, ServedModel, PolystrataConfig, OMLXBasePath, Backend, System, StateDir string
-	PLEPaths                                                                          []string
+	PLEPaths, MMProjPaths                                                             []string
 	ContextSize, Port                                                                 int
 	Standalone                                                                        bool
 	DarwinNoMetal                                                                     *bool

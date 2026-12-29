@@ -314,7 +314,9 @@ func FileReference(root, relPath string) (map[string]any, error) {
 	return map[string]any{"path": relPath, "sha256": digest}, err
 }
 
-func MessagesSHA256(messages any) (string, error) { return canonicaljson.Digest(messages, true) }
+func MessagesSHA256(messages any) (string, error) {
+	return canonicaljson.Digest(SanitizeMessagesForEvidence(messages), true)
+}
 
 func VerifyMessageSnapshotsWithEvents(trial *TrialEvidence, events []map[string]any) error {
 	for _, event := range events {

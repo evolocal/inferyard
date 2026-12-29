@@ -142,7 +142,7 @@ func (v *viewState) ensureAgentBenchWorkspace() *agentBenchWorkspace {
 }
 func remoteWorkspaceBundles() []inferyard.BundleProgress {
 	ns, err := bundles.WorkspaceBundles()
-	setIf(&ns, err != nil || len(ns) == 0, []string{inferyard.DefaultBundleCore, inferyard.DefaultBundlePelican, inferyard.DefaultBundleOSOps})
+	setIf(&ns, err != nil || len(ns) == 0, []string{inferyard.DefaultBundleCore, inferyard.DefaultBundlePelican, inferyard.DefaultBundleOSOps, inferyard.DefaultBundleVision})
 	return mapTo(ns, func(n string) inferyard.BundleProgress {
 		raw, e := json.Marshal(bundles.CatalogEntry(n)["description"])
 		return inferyard.BundleProgress{Bundle: n, Description: pick(e == nil && string(raw) != "null", json.RawMessage(raw), nil)}

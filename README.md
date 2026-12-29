@@ -84,6 +84,7 @@ Prebuilt standalone binaries (5 targets: macOS Apple Silicon/Intel, Linux x64/AR
 | `zh-smoke` | 24-task quick check across all 6 quality categories |
 | `zh-svg-pelican` | Animated SVG drawing preview in Studio (unscored) |
 | `zh-os-ops` | 30 multi-turn tool-calling system operations and safety-defense tasks across simulated Windows, Linux, and macOS |
+| `zh-vision` | 30 multimodal vision tasks (34 images) across document OCR, chart parsing, structured tables/layouts, spatial reasoning, and developer/multi-frame analysis |
 
 See [benchmarks/README.md](benchmarks/README.md) for details and custom task sets.
 

@@ -76,6 +76,7 @@ type ResolvedModelCompanions struct {
 	PresentPaths []string
 	RawPaths     []string
 	PLEPaths     []string
+	MMProjPaths  []string
 	MissingRoles []string
 	MissingPaths []string
 }
@@ -481,9 +482,12 @@ func ResolveModelCompanions(modelPath string) ResolvedModelCompanions {
 		cm := companionShardFilenameRE.FindStringSubmatch(rel)
 		if role == "ple" && !(pm != nil && cm != nil && strings.EqualFold(pm[1], cm[1]) && pm[3] == cm[3]) {
 			out.PLEPaths = append(out.PLEPaths, resolved)
+		} else if role == "mmproj" {
+			out.MMProjPaths = append(out.MMProjPaths, resolved)
 		}
 	}
 	return out
 }
 
-func (r ResolvedModelCompanions) HasMissingPLE() bool { return slices.Contains(r.MissingRoles, "ple") }
+func (r ResolvedModelCompanions) HasMissingPLE() bool    { return slices.Contains(r.MissingRoles, "ple") }
+func (r ResolvedModelCompanions) HasMissingMMProj() bool { return slices.Contains(r.MissingRoles, "mmproj") }

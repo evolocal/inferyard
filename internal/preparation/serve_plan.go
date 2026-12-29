@@ -234,14 +234,6 @@ func contextUnsupportedErr(requested int, maximum *int) error {
 	return provisioning.NewPrepError("model_context_unsupported", 2, nil)
 }
 
-func resolveLlamaCppPLEPaths(modelPath string) ([]string, error) {
-	comp := config.ResolveModelCompanions(modelPath)
-	if comp.HasMissingPLE() {
-		return nil, provisioning.NewPrepError("ple_companion_missing", 2, nil)
-	}
-	return comp.PLEPaths, nil
-}
-
 func checkGGUFContext(ctx context.Context, model string, contextSize int, capLimit *int) (map[string]any, error) {
 	md, tc, hasTC, err := config.ReadGGUFMetadataWithTensorCount(ctx, model)
 	if err != nil {
@@ -260,7 +252,7 @@ func checkGGUFContext(ctx context.Context, model string, contextSize int, capLim
 	if !platforms.HasCompleteGGUFShards(model, md) {
 		return nil, provisioning.NewPrepError("split_gguf_incomplete", 2, nil)
 	}
-	if _, err := resolveLlamaCppPLEPaths(model); err != nil {
+	if _, err := resolveLlamaCppCompanions(model); err != nil {
 		return nil, err
 	}
 	maxVal := ggufMaxContext(md)
@@ -277,9 +269,9 @@ func checkGGUFContext(ctx context.Context, model string, contextSize int, capLim
 	return md, nil
 }
 
-func validateGGUFServeModel(ctx context.Context, rawPath, model string, contextSize int) (string, []string, error) {
+func validateGGUFServeModel(ctx context.Context, rawPath, model string, contextSize int) (string, llamaCppCompanions, error) {
 	if !fileio.IsRegularFile(model) || !config.IsGGUFPath(model) {
-		return "", nil, provisioning.NewPrepError("invalid_input", 2, nil)
+		return "", llamaCppCompanions{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	if rawPath != "" {
 		absRaw, err := evidence.AbsolutePreserveLinks(rawPath)
@@ -293,18 +285,18 @@ func validateGGUFServeModel(ctx context.Context, rawPath, model string, contextS
 			}
 		}
 		if logical != model && config.IsAuxiliaryGGUF(logical, nil, nil) {
-			return "", nil, provisioning.NewPrepError("auxiliary_gguf_not_standalone", 2, nil)
+			return "", llamaCppCompanions{}, provisioning.NewPrepError("auxiliary_gguf_not_standalone", 2, nil)
 		}
 	}
 	md, err := checkGGUFContext(ctx, model, contextSize, nil)
 	if err != nil {
-		return "", nil, err
+		return "", llamaCppCompanions{}, err
 	}
-	plePaths, err := resolveLlamaCppPLEPaths(model)
+	comps, err := resolveLlamaCppCompanions(model)
 	if err != nil {
-		return "", nil, err
+		return "", llamaCppCompanions{}, err
 	}
-	return firstNonEmpty(strVal(md["general.name"]), pathStem(model)), plePaths, nil
+	return firstNonEmpty(strVal(md["general.name"]), pathStem(model)), comps, nil
 }
 
 func validateNinferServeModel(model string, contextSize int) (string, error) {
@@ -424,7 +416,7 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 			}
 		}
 	}
-	alias, plePaths, err := validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+	alias, comps, err := validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
 	if err != nil {
 		return ServePlan{}, err
 	}
@@ -451,8 +443,11 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 		}
 	}
 	argv := []string{exe, "-m", model}
-	for _, p := range plePaths {
+	for _, p := range comps.plePaths {
 		argv = append(argv, "--ple", p)
+	}
+	for _, p := range comps.mmprojPaths {
+		argv = append(argv, "--mmproj", p)
 	}
 	argv = append(argv, "-ngl", ngl, "-c", strconv.Itoa(opts.ContextSize), "-np", "1", "-fa", "on", "--cache-reuse", "256", "--jinja", "--metrics", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--alias", alias)
 	exeDir, _ := splitRawParentBase(exe)
@@ -621,12 +616,12 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 		}
 	}
 
-	resolvedModel, plePaths, polystrataCfg, served, modelKind, backend := model, []string(nil), "", "", "", ""
+	resolvedModel, comps, polystrataCfg, served, modelKind, backend := model, llamaCppCompanions{}, "", "", "", ""
 	switch {
 	case isStrataFamily(family):
 		resolvedModel, polystrataCfg, served, modelKind, err = prepareStrataModel(ctx, installation, model, outDir, opts.ContextSize, port, system, opts)
 	case family == "llama-cpp":
-		served, plePaths, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+		served, comps, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
 		modelKind = "gguf"
 		if err == nil && system == "Darwin" {
 			backend = defaultLlamaCppBackend(ctx, strVal(installation["executable"]), "Darwin", opts)
@@ -702,7 +697,7 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 		}
 	}
 	spec, err := BuildLocalLaunchSpec(LocalLaunchOptions{
-		Installation: launchInst, ModelPath: resolvedModel, PLEPaths: plePaths, ServedModel: served,
+		Installation: launchInst, ModelPath: resolvedModel, PLEPaths: comps.plePaths, MMProjPaths: comps.mmprojPaths, ServedModel: served,
 		ContextSize: opts.ContextSize, Port: port, PolystrataConfig: polystrataCfg, OMLXBasePath: omlxBase,
 		Standalone: !formalMLX, Backend: backend, System: system, StateDir: opts.StateDir, DarwinNoMetal: opts.DarwinNoMetal,
 	})

@@ -26,7 +26,7 @@ const (
 )
 
 var (
-	inspectAvailableSuites = []string{"zh-core", "zh-smoke", "zh-os-ops", "zh-svg-pelican", "agent-interaction"}
+	inspectAvailableSuites = []string{"zh-core", "zh-smoke", "zh-os-ops", "zh-vision", "zh-svg-pelican", "agent-interaction"}
 	inspectSlugRE          = regexp.MustCompile(`[^a-z0-9_]+`)
 	inspectFitRanks        = map[string]int{"optimal": 4, "fits": 3, "tight": 2, "unknown": 1}
 )

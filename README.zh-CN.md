@@ -84,6 +84,7 @@ inferyard matrix run --plan ./matrix-plan.json --out ./mx-out --prune-raw
 | `zh-smoke` | 24 道轻量题（覆盖全部 6 类质量题），用于快速检查 |
 | `zh-svg-pelican` | 动画 SVG 绘图题，支持在 Studio 内实时预览（不计质量分） |
 | `zh-os-ops` | 30 道跨平台（Windows / Linux / macOS）虚拟系统多轮 Tool Calling 操作与安全防御题 |
+| `zh-vision` | 30 道中文多模态视觉理解题（34 张图），覆盖文档识图、图表解析、结构理解、空间推理与开发/多图对比 5 个类别 |
 
 详见 [benchmarks/README.md](benchmarks/README.md)（含自定义测评题集说明）。
 

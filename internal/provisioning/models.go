@@ -662,7 +662,7 @@ func resolveModelCompanions(primaryName string, specs []ModelCompanionSpec, hfEn
 		src, err := parseSourceWithEndpoint(RewriteModelScopeLegacyURL(strings.TrimSpace(sp.SourceURL)), hfEndpoint)
 		fname := cmp.Or(strings.TrimSpace(sp.Filename), sourceFilename(src.Path))
 		low := strings.ToLower(fname)
-		if role != "ple" || err != nil || !strings.HasSuffix(strings.ToLower(sourceFilename(src.Path)), ".gguf") ||
+		if (role != "ple" && role != "mmproj") || err != nil || !strings.HasSuffix(strings.ToLower(sourceFilename(src.Path)), ".gguf") ||
 			!config.IsSafeCompanionFilename(fname) || !strings.HasSuffix(low, ".gguf") || (primaryLow != "" && low == primaryLow) || seen[low] ||
 			(sha != "" && !sha256RE.MatchString(sha)) {
 			return nil, prepErr("invalid_model_source")

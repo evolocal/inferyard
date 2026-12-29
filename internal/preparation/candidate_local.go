@@ -760,15 +760,15 @@ func candResolveTargetLaunch(ctx context.Context, bctx *candBatchContext, out st
 	if bctx.family == "omlx" {
 		spec.omlxBase = filepath.Join(out, "omlx-base")
 	}
-	var plePaths []string
+	var comps llamaCppCompanions
 	if bctx.family == "llama-cpp" {
 		var err error
-		if plePaths, err = resolveLlamaCppPLEPaths(spec.model); err != nil {
+		if comps, err = resolveLlamaCppCompanions(spec.model); err != nil {
 			return candPreparedLaunch{}, cachedAdopted, err
 		}
 	}
 	launch, err := BuildLocalLaunchSpec(LocalLaunchOptions{
-		Installation: bctx.installation, ModelPath: spec.model, PLEPaths: plePaths, ServedModel: spec.served,
+		Installation: bctx.installation, ModelPath: spec.model, PLEPaths: comps.plePaths, MMProjPaths: comps.mmprojPaths, ServedModel: spec.served,
 		ContextSize: spec.context, Port: bctx.port, PolystrataConfig: spec.polystrataCfgPath, OMLXBasePath: spec.omlxBase,
 		Backend: spec.backend, System: bctx.system, StateDir: bctx.opts.MLXStateDir, DarwinNoMetal: bctx.opts.DarwinNoMetal,
 	})

@@ -35,7 +35,7 @@ func scoreRuleCategory(pc preparedCase, answer string, policy, res map[string]an
 		contentOK bool
 		err       error
 	)
-	if stringField(pc.data, "category") == "instruction" {
+	if EffectiveScoringCategory(pc.data) == "instruction" {
 		rules, err = scoreInstructionRules(spec, answer, policy, declaredLine, pc.regexes)
 		if err != nil {
 			return err
