@@ -76,15 +76,15 @@ func DeriveHardwareSpec(hardwareLabel, hardwareClass string) *HardwareSpec {
 	case hwNvidiaRe.MatchString(combined):
 		vendor = "nvidia"
 		accelerator = "gpu"
+	case hwAMDUnified.MatchString(combined):
+		vendor = "amd"
+		accelerator = "unified"
 	case hwAMDGPU.MatchString(combined):
 		vendor = "amd"
 		accelerator = "gpu"
 	case hwIntelGPU.MatchString(combined):
 		vendor = "intel"
 		accelerator = "gpu"
-	case hwAMDUnified.MatchString(combined):
-		vendor = "amd"
-		accelerator = "unified"
 	case hwAMDRe.MatchString(combined):
 		vendor = "amd"
 	case hwIntelRe.MatchString(combined):

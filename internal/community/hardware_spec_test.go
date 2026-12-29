@@ -38,6 +38,11 @@ func TestDeriveHardwareSpec(t *testing.T) {
 		t.Fatalf("unexpected rx 7900 xtx vram spec: %+v", rxWithVRAM)
 	}
 
+	strixHalo := DeriveHardwareSpec("AMD Radeon 8060S Graphics · AMD Ryzen AI Max+ 395 · 128GB", "amd-radeon-8060s-graphics-amd-ryzen-ai-max-395-128gb")
+	if strixHalo == nil || strixHalo.Vendor != "amd" || strixHalo.Accelerator != "unified" || strixHalo.ChipFamily != "RYZEN AI MAX+ 395" || strixHalo.RAMGB == nil || *strixHalo.RAMGB != 128 || strixHalo.VRAMGB != nil {
+		t.Fatalf("unexpected strix halo spec: %+v", strixHalo)
+	}
+
 	arc := DeriveHardwareSpec("Arc A770 16GB VRAM + 32GB RAM", "arc-a770-16gb-vram-32gb-ram")
 	if arc == nil || arc.Vendor != "intel" || arc.Accelerator != "gpu" || arc.ChipFamily != "Intel ARC A770" || arc.VRAMGB == nil || *arc.VRAMGB != 16 || arc.RAMGB == nil || *arc.RAMGB != 32 {
 		t.Fatalf("unexpected arc spec: %+v", arc)
