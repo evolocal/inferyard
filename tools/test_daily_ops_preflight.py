@@ -321,7 +321,45 @@ class DailyOpsPreflightTests(unittest.TestCase):
 
         report = preflight.run_preflight(now=datetime.now(UTC), runner=fake_runner)
         self.assertTrue(report.needs_attention)
+        self.assertFalse(report.inferyard_daily.triage_warning_triggered)
+        self.assertTrue(report.inferyard_daily.awaiting_runner_warning_triggered)
         self.assertTrue(any("awaiting" in r.lower() for r in report.attention_reasons))
+        md = preflight.render_markdown(report)
+        self.assertIn("awaiting_runner_warning=true", md)
+        self.assertNotIn("ai_triage_warning=true", md)
+        self.assertFalse(report.to_dict()["inferyard_daily"]["triage_warning_triggered"])
+        self.assertTrue(report.to_dict()["inferyard_daily"]["awaiting_runner_warning_triggered"])
+
+    def test_flags_expected_finalize_artifact_download_failure_without_false_positive_on_skip(self) -> None:
+        fresh_ts = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for upload_conclusion, expect_attention in (("success", True), ("skipped", False)):
+            with self.subTest(upload_conclusion=upload_conclusion):
+                def fake_runner(cmd: list[str], concl: str = upload_conclusion) -> subprocess.CompletedProcess[str]:
+                    if cmd[:3] == ["gh", "run", "list"]:
+                        wf = cmd[cmd.index("--workflow") + 1]
+                        run_id = {"daily.yml": 9002, "ingest-and-deploy.yml": 202, "ci.yml": 303, "deploy-static.yml": 404}[wf]
+                        return _cp(json.dumps([{
+                            "databaseId": run_id, "status": "completed", "conclusion": "success",
+                            "url": f"https://example.test/{run_id}", "createdAt": fresh_ts,
+                        }]))
+                    if cmd[:2] == ["gh", "api"] and "9002/jobs" in cmd[2]:
+                        return _cp(json.dumps({"jobs": [{
+                            "name": "Promote verified engines, triage failures, and R2 sync/GC",
+                            "conclusion": "success",
+                            "steps": [{"name": "Upload finalize summary and heal plan", "conclusion": concl}],
+                        }]}))
+                    if cmd[:2] == ["gh", "api"] and "/jobs" in cmd[2]:
+                        return _cp(json.dumps({"jobs": []}))
+                    if cmd[:3] == ["gh", "run", "download"]:
+                        return _cp("", "HTTP 502 Bad Gateway", 1)
+                    if cmd[:3] == ["gh", "issue", "list"]:
+                        return _cp("[]")
+                    raise AssertionError(f"unexpected cmd: {cmd}")
+
+                report = preflight.run_preflight(now=datetime.now(UTC), runner=fake_runner)
+                self.assertEqual(report.needs_attention, expect_attention)
+                if expect_attention:
+                    self.assertTrue(any("HTTP 502" in r for r in report.attention_reasons))
 
 
 if __name__ == "__main__":

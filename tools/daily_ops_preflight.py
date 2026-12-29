@@ -22,6 +22,7 @@ DEFAULT_WEBSITE_REPO = "evolocal/website"
 DEFAULT_FEEDBACK_PROJECT_REF = "qyztxpuzteyninwldgps"
 TRIAGE_WARNING_STEP = "surface ai triage failure warning"
 AWAITING_RUNNER_WARNING_STEP = "surface engine gate awaiting-runner warning"
+FINALIZE_UPLOAD_STEP = "upload finalize summary and heal plan"
 ENGINE_GATE_FINALIZE_ARTIFACT = "engine-gate-finalize"
 DAILY_MAX_AGE_HOURS = 20.0
 INGEST_MAX_AGE_HOURS = 28.0
@@ -53,12 +54,15 @@ class WorkflowSummary:
     error: str = ""
     age_hours: float | None = None
     stale: bool = False
+    awaiting_runner_warning_triggered: bool = False
+    finalize_artifact_uploaded: bool = False
 
     def to_dict(self) -> dict[str, JsonData]:
         return {
             "repo": self.repo, "workflow": self.workflow, "status": self.status, "conclusion": self.conclusion,
             "run_id": self.run_id, "url": self.url, "created_at": self.created_at,
             "failed_jobs": list(self.failed_jobs), "triage_warning_triggered": self.triage_warning_triggered,
+            "awaiting_runner_warning_triggered": self.awaiting_runner_warning_triggered,
             "error": self.error, "age_hours": self.age_hours, "stale": self.stale,
         }
 
@@ -164,65 +168,73 @@ def _parse_utc_timestamp(raw: str) -> datetime | None:
 
 
 def _inspect_run_jobs(
-    repo: str, run_id: int, *, check_triage_warning: bool, warning_step: str | None = None, runner: CommandRunner
-) -> tuple[tuple[str, ...], bool, str]:
+    repo: str, run_id: int, *, check_triage_warning: bool, check_awaiting_warning: bool = False, runner: CommandRunner
+) -> tuple[tuple[str, ...], bool, bool, bool, str]:
     res = runner(["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"])
     if res.returncode != 0:
-        return (), False, (res.stderr or res.stdout).strip() or f"gh api jobs exit {res.returncode}"
+        return (), False, False, False, (res.stderr or res.stdout).strip() or f"gh api jobs exit {res.returncode}"
     doc, err = _parse_json(res.stdout)
     if err or not isinstance(doc, dict):
-        return (), False, err or "jobs response is not a JSON object"
+        return (), False, False, False, err or "jobs response is not a JSON object"
     failed: list[str] = []
-    step_needle = warning_step.lower() if warning_step else (TRIAGE_WARNING_STEP if check_triage_warning else "")
-    warning_triggered = False
+    triage_triggered, awaiting_triggered, finalize_uploaded = False, False, False
     for job in (doc.get("jobs") if isinstance(doc.get("jobs"), list) else []):
         if not isinstance(job, dict):
             continue
         if str(job.get("conclusion") or "").lower() in _FAILED:
             failed.append(str(job.get("name") or "job"))
-        if step_needle and isinstance(steps := job.get("steps"), list):
+        if (check_triage_warning or check_awaiting_warning) and isinstance(steps := job.get("steps"), list):
             for step in steps:
-                if isinstance(step, dict) and step_needle in str(step.get("name") or "").lower():
-                    if str(step.get("conclusion") or "").lower() not in ("", "skipped"):
-                        warning_triggered = True
-    return tuple(failed), warning_triggered, ""
+                if not isinstance(step, dict):
+                    continue
+                name = str(step.get("name") or "").lower()
+                concl = str(step.get("conclusion") or "").lower()
+                if check_triage_warning and TRIAGE_WARNING_STEP in name and concl not in ("", "skipped"):
+                    triage_triggered = True
+                if check_awaiting_warning and AWAITING_RUNNER_WARNING_STEP in name and concl not in ("", "skipped"):
+                    awaiting_triggered = True
+                if check_awaiting_warning and FINALIZE_UPLOAD_STEP in name and concl == "success":
+                    finalize_uploaded = True
+    return tuple(failed), triage_triggered, awaiting_triggered, finalize_uploaded, ""
 
 
 def inspect_engine_gate_awaiting(
-    repo: str, run_id: int | None, *, runner: CommandRunner = default_runner
-) -> tuple[AwaitingTrackSummary, ...]:
+    repo: str, run_id: int | None, *, expected: bool = False, runner: CommandRunner = default_runner
+) -> tuple[tuple[AwaitingTrackSummary, ...], str]:
     if run_id is None:
-        return ()
+        return (), ""
     with tempfile.TemporaryDirectory(prefix="inferyard-preflight-eg-") as tmp:
         res = runner([
             "gh", "run", "download", str(run_id), "--repo", repo,
             "-n", ENGINE_GATE_FINALIZE_ARTIFACT, "-D", tmp,
         ])
         if res.returncode != 0:
-            return ()
+            if not expected:
+                return (), ""
+            detail = (res.stderr or res.stdout).strip() or f"exit {res.returncode}"
+            return (), f"engine-gate-finalize artifact download failed ({detail})"
         plan_file = Path(tmp) / "heal-plan.json"
         if not plan_file.is_file():
-            return ()
+            return (), "engine-gate-finalize artifact missing heal-plan.json" if expected else ""
         doc, err = _parse_json(plan_file.read_text(encoding="utf-8"))
         if err or not isinstance(doc, dict) or not isinstance(raw_items := doc.get("awaiting_runner"), list):
-            return ()
+            return (), f"engine-gate-finalize invalid heal-plan.json ({err or 'missing awaiting_runner'})"
         tracks: list[AwaitingTrackSummary] = []
         for item in raw_items:
             if not isinstance(item, dict):
                 continue
-            track = str(item.get("track") or "").strip()
-            cand = str(item.get("candidate_version") or "").strip()
+            track, cand = str(item.get("track") or "").strip(), str(item.get("candidate_version") or "").strip()
             if not track or not cand:
                 continue
             old = str(item.get("old_version") or "").strip()
             reasons = tuple(str(r) for r in (item.get("reasons") if isinstance(item.get("reasons"), list) else []) if str(r))
             tracks.append(AwaitingTrackSummary(track, old, cand, reasons))
-        return tuple(tracks)
+        return tuple(tracks), ""
 
 
 def inspect_workflow(
     repo: str, workflow: str, *, branch: str = "main",
-    check_triage_warning: bool = False, warning_step: str | None = None, max_age_hours: float | None = None,
+    check_triage_warning: bool = False, check_awaiting_warning: bool = False, max_age_hours: float | None = None,
     now: datetime | None = None, runner: CommandRunner = default_runner,
 ) -> WorkflowSummary:
     res = runner(["gh", "run", "list", "--repo", repo, "--workflow", workflow, "--branch", branch, "--limit", "1", "--json", "databaseId,status,conclusion,url,createdAt"])
@@ -248,14 +260,16 @@ def inspect_workflow(
         age_hours = round(raw_age_hours, 2)
         if max_age_hours is not None and raw_age_hours > max_age_hours:
             stale = True
-    failed_jobs, warning_triggered, job_err = (), False, ""
-    if run_id is not None and (check_triage_warning or warning_step or status != "completed" or conclusion in _FAILED):
-        failed_jobs, warning_triggered, job_err = _inspect_run_jobs(
-            repo, run_id, check_triage_warning=check_triage_warning, warning_step=warning_step, runner=runner,
+    failed_jobs, triage_triggered, awaiting_triggered, finalize_uploaded, job_err = (), False, False, False, ""
+    if run_id is not None and (check_triage_warning or check_awaiting_warning or status != "completed" or conclusion in _FAILED):
+        failed_jobs, triage_triggered, awaiting_triggered, finalize_uploaded, job_err = _inspect_run_jobs(
+            repo, run_id, check_triage_warning=check_triage_warning,
+            check_awaiting_warning=check_awaiting_warning, runner=runner,
         )
     return WorkflowSummary(
         repo, workflow, status, conclusion, run_id, str(row.get("url") or ""), created_at,
-        failed_jobs, warning_triggered, job_err, age_hours=age_hours, stale=stale,
+        failed_jobs, triage_triggered, job_err, age_hours=age_hours, stale=stale,
+        awaiting_runner_warning_triggered=awaiting_triggered, finalize_artifact_uploaded=finalize_uploaded,
     )
 
 
@@ -348,7 +362,7 @@ def inspect_feedback(
 
 
 def _collect_workflow_reasons(
-    wf: WorkflowSummary, *, require_present: bool, require_completed: bool, warning_label: str = "AI triage failure warning"
+    wf: WorkflowSummary, *, require_present: bool, require_completed: bool
 ) -> list[str]:
     reasons: list[str] = []
     if wf.error:
@@ -364,7 +378,9 @@ def _collect_workflow_reasons(
     if wf.stale:
         reasons.append(f"{wf.repo}/{wf.workflow} stale ({wf.age_hours}h old)")
     if wf.triage_warning_triggered:
-        reasons.append(f"{wf.repo}/{wf.workflow} triggered {warning_label}")
+        reasons.append(f"{wf.repo}/{wf.workflow} triggered AI triage failure warning")
+    if wf.awaiting_runner_warning_triggered:
+        reasons.append(f"{wf.repo}/{wf.workflow} triggered engine-gate awaiting-runner warning")
     return reasons
 
 
@@ -377,12 +393,14 @@ def run_preflight(
     curfew = compute_curfew(now)
     daily = inspect_workflow(
         inferyard_repo, "daily.yml", branch=branch,
-        warning_step=AWAITING_RUNNER_WARNING_STEP, max_age_hours=DAILY_MAX_AGE_HOURS, now=now, runner=runner,
+        check_awaiting_warning=True, max_age_hours=DAILY_MAX_AGE_HOURS, now=now, runner=runner,
     )
-    awaiting_eg = (
-        inspect_engine_gate_awaiting(inferyard_repo, daily.run_id, runner=runner)
+    awaiting_eg, awaiting_err = (
+        inspect_engine_gate_awaiting(
+            inferyard_repo, daily.run_id, expected=daily.finalize_artifact_uploaded, runner=runner,
+        )
         if daily.status == "completed" and daily.run_id is not None
-        else ()
+        else ((), "")
     )
     auto_heal, blocked_eg, auto_heal_err = inspect_engine_gate_issues(inferyard_repo, runner=runner)
     ingest = inspect_workflow(
@@ -393,13 +411,13 @@ def run_preflight(
     web_deploy = inspect_workflow(website_repo, "deploy-static.yml", branch=branch, runner=runner)
     feedback = inspect_feedback(feedback_script, project_ref=feedback_project_ref, runner=runner)
     reasons: list[str] = [
-        *_collect_workflow_reasons(
-            daily, require_present=True, require_completed=True, warning_label="engine-gate awaiting-runner warning",
-        ),
+        *_collect_workflow_reasons(daily, require_present=True, require_completed=True),
         *_collect_workflow_reasons(ingest, require_present=True, require_completed=False),
         *_collect_workflow_reasons(web_ci, require_present=False, require_completed=False),
         *_collect_workflow_reasons(web_deploy, require_present=False, require_completed=False),
     ]
+    if awaiting_err:
+        reasons.append(f"{inferyard_repo}/daily.yml {awaiting_err}")
     if awaiting_eg:
         summary = ", ".join(
             f"{t.track}@{t.candidate_version} ({'; '.join(t.reasons) or 'missing attestation'})"
@@ -426,6 +444,8 @@ def _fmt_wf(wf: WorkflowSummary) -> str:
         parts.append(f"stale={wf.age_hours}h")
     if wf.triage_warning_triggered:
         parts.append("ai_triage_warning=true")
+    if wf.awaiting_runner_warning_triggered:
+        parts.append("awaiting_runner_warning=true")
     if wf.error:
         parts.append(f"error={wf.error}")
     return " ".join(parts)
