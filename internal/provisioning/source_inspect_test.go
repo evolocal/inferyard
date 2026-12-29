@@ -58,7 +58,7 @@ func TestInspectModelSourceRepoVariantsRankingAndSelection(t *testing.T) {
 	if res.Engine.Family != "llama-cpp" || res.Engine.Platform != "darwin/arm64" {
 		t.Fatalf("unexpected engine: %+v", res.Engine)
 	}
-	if res.Suites.Default != DefaultEvalSuite || len(res.Suites.Selected) != 2 || res.Suites.Selected[0] != "zh-core" || res.Suites.Selected[1] != "zh-smoke" || len(res.Suites.Available) != 5 {
+	if res.Suites.Default != DefaultEvalSuite || len(res.Suites.Selected) != 2 || res.Suites.Selected[0] != "zh-core" || res.Suites.Selected[1] != "zh-smoke" || len(res.Suites.Available) != 6 {
 		t.Fatalf("unexpected suites: %+v", res.Suites)
 	}
 	if res.ModelRequestsSent != 0 || res.Security.Verdict != modelguard.VerdictPass {

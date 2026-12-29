@@ -370,12 +370,16 @@ func stringSliceField(m map[string]any, key string) []string {
 
 func extractCaseFieldOrder(rawCase []byte) []string {
 	var c struct {
-		Category string `json:"category"`
-		Rules    struct {
+		Category    string `json:"category"`
+		ScoringType string `json:"scoring_type"`
+		Rules       struct {
 			Fields json.RawMessage `json:"fields"`
 		} `json:"rules"`
 	}
-	if err := json.Unmarshal(rawCase, &c); err != nil || c.Category != "extraction" || len(c.Rules.Fields) == 0 {
+	if err := json.Unmarshal(rawCase, &c); err != nil || len(c.Rules.Fields) == 0 {
+		return nil
+	}
+	if c.Category != "extraction" && !(IsVisionCategory(c.Category) && c.ScoringType == "extraction") {
 		return nil
 	}
 	return jsonObjectKeyOrder(c.Rules.Fields)

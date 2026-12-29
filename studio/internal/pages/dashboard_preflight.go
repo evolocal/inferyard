@@ -16,6 +16,7 @@ var dashBundleDescKeys = map[string]string{
 	inferyard.DefaultBundleCore:    "dashboard.bundle.desc_core",
 	inferyard.DefaultBundlePelican: "dashboard.bundle.desc_pelican",
 	inferyard.DefaultBundleOSOps:   "dashboard.bundle.desc_os_ops",
+	inferyard.DefaultBundleVision:  "dashboard.bundle.desc_vision",
 }
 
 func benchmarkBundleMeta(bundle string) (questions, minMin, maxMin int, known bool) {

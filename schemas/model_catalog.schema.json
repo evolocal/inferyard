@@ -80,7 +80,8 @@
                 "long_context",
                 "polystrata",
                 "multilingual",
-                "community_tuned"
+                "community_tuned",
+                "vision"
               ]
             },
             "minItems": 0
@@ -247,7 +248,8 @@
                       "role": {
                         "type": "string",
                         "enum": [
-                          "ple"
+                          "ple",
+                          "mmproj"
                         ]
                       },
                       "filename": {

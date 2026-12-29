@@ -28,7 +28,7 @@ var (
 	coreFilesV2              = []string{"inputs.json", "observations.jsonl", "request-bodies.jsonl", "events.jsonl", "memory.jsonl", "environment.jsonl", "schedule.jsonl"}
 	sampleMacOSSourceRe      = regexp.MustCompile(`^AppleSMC:T[pg][\x20-\x7e]{2}$`)
 	validSamplePhases        = map[string]bool{"probe": true, "warmup": true, "baseline": true, "formal": true, "scoring": true, "residual": true, "finalizing": true}
-	validScoreCats           = []string{"instruction", "extraction", "qa", "math", "classification", "structured", "performance", "svg", "os_windows", "os_linux", "os_macos"}
+	validScoreCats           = []string{"instruction", "extraction", "qa", "math", "classification", "structured", "performance", "svg", "os_windows", "os_linux", "os_macos", "vision_ocr", "vision_chart", "vision_struct", "vision_spatial", "vision_dev_multi"}
 	validScoreStates         = []string{"pass", "fail", "unscorable", "not_applicable"}
 	scoreRequiredKeys        = []string{"schema_version", "category", "scorer_id", "scorer_version", "scorer_sha256", "quality_state", "format_ok", "content_ok", "json_parse_ok", "schema_ok", "rule_results", "field_results", "constraint_results", "expected_label", "predicted_label", "explanation", "reason"}
 	runAllowedKeys           = toStrSet("schema_version", "run_id", "kind", "execution_mode", "origin", "experiment_id", "trial_id", "plan_sha256", "parent_run_id", "relation", "tool_version", "tool_source_sha256", "implementation_identity", "definition_versions", "resumed_case_ids", "diagnostic")

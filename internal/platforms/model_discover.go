@@ -375,8 +375,8 @@ func inspectGGUFEntriesDetailedCtx(ctx context.Context, paths []string, skipSeco
 					}
 					files := singleFile(info, it.resolved)
 					if len(it.comp.Declared) > 0 {
-						if it.comp.HasMissingPLE() {
-							info["status"], info["reason"] = "unavailable", "ple_companion_missing"
+						if reason := missingCompanionReason(it.comp); reason != "" {
+							info["status"], info["reason"] = "unavailable", reason
 							delete(info, "chat_template_available")
 						} else if asString(info["status"]) == "available" && len(it.comp.PresentPaths) > 0 {
 							seen, total := map[string]bool{it.resolved: true}, asInt64Default(info["size_bytes"], 0)

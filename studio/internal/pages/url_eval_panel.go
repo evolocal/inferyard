@@ -30,7 +30,7 @@ var (
 		}
 		return svc.StartURLEval(ctx, req)
 	}
-	urlEvalSuiteOrder = []string{inferyard.DefaultBundleCore, "zh-smoke", "zh-os-ops", inferyard.DefaultBundlePelican}
+	urlEvalSuiteOrder = []string{inferyard.DefaultBundleCore, "zh-smoke", inferyard.DefaultBundleOSOps, inferyard.DefaultBundleVision, inferyard.DefaultBundlePelican}
 	urlEvalFitKinds   = map[string]design.StateKind{"optimal": design.StateSuccess, "fits": design.StateInfo, "tight": design.StateWarning, "wont_fit": design.StateDanger, "unknown": design.StateNeutral}
 )
 

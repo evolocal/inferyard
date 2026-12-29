@@ -133,7 +133,7 @@ type LaunchArgRequest struct {
 	Standalone         bool
 	RuntimeConfig      string
 	ServerScriptPath   string
-	PLEPaths           []string
+	PLEPaths, MMProjPaths []string
 	OMLXBasePath       string
 	ExecutableIsPython bool
 	UseMLXVLM          bool

@@ -131,6 +131,13 @@
       ],
       "additionalProperties": false
     },
+    "assets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/bundle_asset"
+      },
+      "minItems": 0
+    },
     "cases": {
       "type": "array",
       "items": {
@@ -755,6 +762,264 @@
               "rules"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reference_answer": {
+                "type": "string"
+              },
+              "category": {
+                "$ref": "#/$defs/vision_category"
+              },
+              "difficulty": {
+                "$ref": "#/$defs/vision_difficulty"
+              },
+              "scoring_type": {
+                "type": "string",
+                "const": "instruction"
+              },
+              "attachments": {
+                "$ref": "#/$defs/vision_attachments"
+              },
+              "rules": {
+                "$ref": "#/$defs/rules_instruction"
+              }
+            },
+            "required": [
+              "case_id",
+              "prompt",
+              "reference_answer",
+              "category",
+              "difficulty",
+              "scoring_type",
+              "attachments",
+              "rules"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reference_answer": {
+                "type": "string"
+              },
+              "category": {
+                "$ref": "#/$defs/vision_category"
+              },
+              "difficulty": {
+                "$ref": "#/$defs/vision_difficulty"
+              },
+              "scoring_type": {
+                "type": "string",
+                "const": "extraction"
+              },
+              "attachments": {
+                "$ref": "#/$defs/vision_attachments"
+              },
+              "rules": {
+                "$ref": "#/$defs/rules_extraction"
+              }
+            },
+            "required": [
+              "case_id",
+              "prompt",
+              "reference_answer",
+              "category",
+              "difficulty",
+              "scoring_type",
+              "attachments",
+              "rules"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reference_answer": {
+                "type": "string"
+              },
+              "category": {
+                "$ref": "#/$defs/vision_category"
+              },
+              "difficulty": {
+                "$ref": "#/$defs/vision_difficulty"
+              },
+              "scoring_type": {
+                "type": "string",
+                "const": "qa"
+              },
+              "attachments": {
+                "$ref": "#/$defs/vision_attachments"
+              },
+              "rules": {
+                "$ref": "#/$defs/rules_qa"
+              }
+            },
+            "required": [
+              "case_id",
+              "prompt",
+              "reference_answer",
+              "category",
+              "difficulty",
+              "scoring_type",
+              "attachments",
+              "rules"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reference_answer": {
+                "type": "string"
+              },
+              "category": {
+                "$ref": "#/$defs/vision_category"
+              },
+              "difficulty": {
+                "$ref": "#/$defs/vision_difficulty"
+              },
+              "scoring_type": {
+                "type": "string",
+                "const": "math"
+              },
+              "attachments": {
+                "$ref": "#/$defs/vision_attachments"
+              },
+              "rules": {
+                "$ref": "#/$defs/rules_math"
+              }
+            },
+            "required": [
+              "case_id",
+              "prompt",
+              "reference_answer",
+              "category",
+              "difficulty",
+              "scoring_type",
+              "attachments",
+              "rules"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reference_answer": {
+                "type": "string"
+              },
+              "category": {
+                "$ref": "#/$defs/vision_category"
+              },
+              "difficulty": {
+                "$ref": "#/$defs/vision_difficulty"
+              },
+              "scoring_type": {
+                "type": "string",
+                "const": "classification"
+              },
+              "attachments": {
+                "$ref": "#/$defs/vision_attachments"
+              },
+              "rules": {
+                "$ref": "#/$defs/rules_classification"
+              }
+            },
+            "required": [
+              "case_id",
+              "prompt",
+              "reference_answer",
+              "category",
+              "difficulty",
+              "scoring_type",
+              "attachments",
+              "rules"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reference_answer": {
+                "type": "string"
+              },
+              "category": {
+                "$ref": "#/$defs/vision_category"
+              },
+              "difficulty": {
+                "$ref": "#/$defs/vision_difficulty"
+              },
+              "scoring_type": {
+                "type": "string",
+                "const": "structured"
+              },
+              "attachments": {
+                "$ref": "#/$defs/vision_attachments"
+              },
+              "rules": {
+                "$ref": "#/$defs/rules_structured"
+              }
+            },
+            "required": [
+              "case_id",
+              "prompt",
+              "reference_answer",
+              "category",
+              "difficulty",
+              "scoring_type",
+              "attachments",
+              "rules"
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -814,6 +1079,292 @@
           "type": "null"
         }
       ]
+    },
+    "bundle_asset": {
+      "type": "object",
+      "properties": {
+        "asset_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mime": {
+          "type": "string",
+          "enum": [
+            "image/png",
+            "image/jpeg",
+            "image/webp"
+          ]
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "asset_id",
+        "file",
+        "mime",
+        "bytes",
+        "width",
+        "height",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "vision_category": {
+      "type": "string",
+      "enum": [
+        "vision_ocr",
+        "vision_chart",
+        "vision_struct",
+        "vision_spatial",
+        "vision_dev_multi"
+      ]
+    },
+    "vision_difficulty": {
+      "type": "string",
+      "enum": [
+        "L1",
+        "L2",
+        "L3"
+      ]
+    },
+    "vision_attachments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+          }
+        },
+        "required": [
+          "asset_id"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "rules_instruction": {
+      "type": "object",
+      "properties": {
+        "literal_contains": {
+          "$ref": "#/$defs/non_empty_string_list"
+        },
+        "literal_forbidden": {
+          "$ref": "#/$defs/non_empty_string_list"
+        },
+        "nonempty_line_count": {
+          "$ref": "#/$defs/nullable_non_negative_integer"
+        },
+        "min_chars": {
+          "$ref": "#/$defs/nullable_non_negative_integer"
+        },
+        "max_chars": {
+          "$ref": "#/$defs/nullable_non_negative_integer"
+        },
+        "regex_matches": {
+          "$ref": "#/$defs/non_empty_string_list"
+        },
+        "regex_forbidden": {
+          "$ref": "#/$defs/non_empty_string_list"
+        },
+        "line_prefixes": {
+          "$ref": "#/$defs/non_empty_string_list"
+        },
+        "line_suffixes": {
+          "$ref": "#/$defs/non_empty_string_list"
+        }
+      },
+      "required": [
+        "literal_contains",
+        "literal_forbidden",
+        "nonempty_line_count"
+      ],
+      "additionalProperties": false
+    },
+    "rules_extraction": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "allow_extra_fields": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "fields",
+        "allow_extra_fields"
+      ],
+      "additionalProperties": false
+    },
+    "rules_qa": {
+      "type": "object",
+      "properties": {
+        "answers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "normalization": {
+          "type": "string",
+          "enum": [
+            "strip",
+            "nfkc_strip",
+            "zh_strict"
+          ]
+        }
+      },
+      "required": [
+        "answers",
+        "normalization"
+      ],
+      "additionalProperties": false
+    },
+    "rules_math": {
+      "type": "object",
+      "properties": {
+        "expected": {
+          "type": "number"
+        },
+        "absolute_tolerance": {
+          "type": "number",
+          "minimum": 0
+        },
+        "relative_tolerance": {
+          "type": "number",
+          "minimum": 0
+        },
+        "unit": {
+          "type": "string"
+        },
+        "unit_aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "expected",
+        "absolute_tolerance",
+        "relative_tolerance",
+        "unit"
+      ],
+      "additionalProperties": false
+    },
+    "rules_classification": {
+      "type": "object",
+      "properties": {
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2
+        },
+        "expected": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "labels",
+        "expected"
+      ],
+      "additionalProperties": false
+    },
+    "rules_structured": {
+      "type": "object",
+      "properties": {
+        "json_schema": {
+          "type": "object"
+        },
+        "expected": {
+          "type": [
+            "object",
+            "array",
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "array_matching": {
+          "type": "string",
+          "enum": [
+            "ordered",
+            "unordered"
+          ]
+        }
+      },
+      "required": [
+        "json_schema",
+        "expected",
+        "fields",
+        "array_matching"
+      ],
+      "additionalProperties": false
     }
   }
 }

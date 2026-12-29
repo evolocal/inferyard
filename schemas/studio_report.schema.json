@@ -188,7 +188,12 @@
                         "structured",
                         "os_windows",
                         "os_linux",
-                        "os_macos"
+                        "os_macos",
+                        "vision_ocr",
+                        "vision_chart",
+                        "vision_struct",
+                        "vision_spatial",
+                        "vision_dev_multi"
                       ]
                     },
                     "label": {
@@ -207,7 +212,7 @@
                   "additionalProperties": false
                 },
                 "minItems": 0,
-                "maxItems": 9
+                "maxItems": 14
               },
               "latency": {
                 "type": "object",

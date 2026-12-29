@@ -24,7 +24,7 @@ const (
 
 var (
 	stopReasonKinds       = map[string]design.StateKind{"plan_finished": rptSS, "completed": rptSS, "run_in_progress": rptSA, "user_cancelled": rptSW, "cancelled": rptSW, "interrupted_checkpoint": rptSW, "diagnostic_run_not_formal": rptSW, "unscorable_case": rptSW, "service_stop_unconfirmed": rptSW}
-	canonicalCategoryKeys = [][2]string{{"instruction", "common.category.instruction"}, {"extraction", "common.category.extraction"}, {"qa", "common.category.qa"}, {"math", "common.category.math"}, {"classification", "common.category.classification"}, {"structured", "common.category.structured"}, {"os_windows", "common.category.os_windows"}, {"os_linux", "common.category.os_linux"}, {"os_macos", "common.category.os_macos"}, {"svg", "common.category.svg"}}
+	canonicalCategoryKeys = [][2]string{{"instruction", "common.category.instruction"}, {"extraction", "common.category.extraction"}, {"qa", "common.category.qa"}, {"math", "common.category.math"}, {"classification", "common.category.classification"}, {"structured", "common.category.structured"}, {"os_windows", "common.category.os_windows"}, {"os_linux", "common.category.os_linux"}, {"os_macos", "common.category.os_macos"}, {"vision_ocr", "common.category.vision_ocr"}, {"vision_chart", "common.category.vision_chart"}, {"vision_struct", "common.category.vision_struct"}, {"vision_spatial", "common.category.vision_spatial"}, {"vision_dev_multi", "common.category.vision_dev_multi"}, {"svg", "common.category.svg"}}
 	qualityBadgeKinds     = map[string]design.StateKind{"pass": rptSS, "passed": rptSS, "fail": rptSD, "failed": rptSD, "unscorable": rptSW}
 )
 

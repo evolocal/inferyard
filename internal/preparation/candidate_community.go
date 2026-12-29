@@ -162,10 +162,7 @@ func candCollectSharedLibraries(ctx context.Context, engineID config.FileIdentit
 }
 
 func candBuildLlamaCommunityArgs(modelPath, ngl string, threads, ctxSize int64, port int, reasoningMode string, middleArgs, trailingArgs []string) []string {
-	raw := []string{"-m", modelPath}
-	for _, p := range config.ResolveModelCompanions(modelPath).PLEPaths {
-		raw = append(raw, "--ple", p)
-	}
+	raw := appendLlamaCompanionFlags([]string{"-m", modelPath}, modelPath)
 	raw = append(raw,
 		"-ngl", ngl, "-t", strconv.FormatInt(threads, 10), "-tb", strconv.FormatInt(threads, 10),
 		"-c", strconv.FormatInt(ctxSize, 10), "-np", "1",
@@ -521,7 +518,7 @@ func candValidateManifestFiles(raw any, modelDir, primaryBase string, primarySiz
 			return nil, 0, "", false
 		}
 		if isCompanion {
-			if strVal(m["role"]) != "ple" || !strings.HasSuffix(strings.ToLower(rel), ".gguf") {
+			if role := strVal(m["role"]); (role != "ple" && role != "mmproj") || !strings.HasSuffix(strings.ToLower(rel), ".gguf") {
 				return nil, 0, "", false
 			}
 			if _, okS := candParsePinnedSource(strVal(m["platform"]), strVal(m["repository"]), strVal(m["revision"]), strVal(m["remote_path"])); !okS {

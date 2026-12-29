@@ -16,7 +16,7 @@ var (
 	validPhases          = []string{"probe", "warmup", "baseline", "formal", "scoring", "residual", "finalizing"}
 	validExecStates      = []string{"completed", "failed", "cancelled", "invalid"}
 	validDurationReasons = []string{"duration_elapsed", "request_limit_reached", "drain_deadline_exceeded", "interrupted"}
-	validScoreCategories = []string{"instruction", "extraction", "qa", "math", "classification", "structured", "performance", "svg", "os_windows", "os_linux", "os_macos"}
+	validScoreCategories = []string{"instruction", "extraction", "qa", "math", "classification", "structured", "performance", "svg", "os_windows", "os_linux", "os_macos", "vision_ocr", "vision_chart", "vision_struct", "vision_spatial", "vision_dev_multi"}
 	validScoreQuality    = []string{"pass", "fail", "unscorable", "not_applicable"}
 	eventBaseKeys        = []string{"schema_version", "experiment_id", "trial_id", "run_id", "seq", "phase", "request_id", "monotonic_ns", "clock_id", "utc", "event_type", "data"}
 )

@@ -29,6 +29,7 @@ func DefaultArchives() []ArchiveSpec {
 			Patterns: []string{
 				"benchmarks/catalog.json",
 				"benchmarks/bundles/*.json",
+				"benchmarks/bundles/assets/zh-vision/*.png",
 				"benchmarks/agent-scenarios/*.json",
 			},
 		},

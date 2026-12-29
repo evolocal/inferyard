@@ -86,8 +86,8 @@ func TestGoldenBundlesEvidenceSchemasAndScorers(t *testing.T) {
 	}
 
 	bundleEntries, err := fs.Glob(embedded.BenchmarksFS(), "benchmarks/bundles/*.json")
-	if err != nil || len(bundleEntries) != 4 {
-		t.Fatalf("expected 4 embedded bundles, got %v (err=%v)", bundleEntries, err)
+	if err != nil || len(bundleEntries) != 5 {
+		t.Fatalf("expected 5 embedded bundles, got %v (err=%v)", bundleEntries, err)
 	}
 	for _, entry := range bundleEntries {
 		raw, err := fs.ReadFile(embedded.BenchmarksFS(), entry)

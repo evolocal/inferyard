@@ -12,6 +12,7 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/jsonschema"
 	"inferyard/internal/contracts/schemas"
+	"inferyard/internal/scoring"
 )
 
 var (
@@ -191,6 +192,20 @@ func validateStrictIntegerFields(doc map[string]any) error {
 			return err
 		}
 	}
+	if rawAssets, ok := asSlice(doc["assets"]); ok {
+		for i, rawAsset := range rawAssets {
+			am, ok := rawAsset.(map[string]any)
+			if !ok {
+				continue
+			}
+			prefix := fmt.Sprintf("bundle.assets[%d]", i)
+			for _, key := range []string{"bytes", "width", "height"} {
+				if val, exists := am[key]; exists && !isStrictInt(val) {
+					return &ContractError{Field: prefix + "." + key, Reason: "invalid type or non-finite number"}
+				}
+			}
+		}
+	}
 	cases, ok := asSlice(doc["cases"])
 	if !ok {
 		return nil
@@ -204,7 +219,7 @@ func validateStrictIntegerFields(doc map[string]any) error {
 		if !ok {
 			continue
 		}
-		cat, _ := cm["category"].(string)
+		cat := scoring.EffectiveScoringCategory(cm)
 		prefix := fmt.Sprintf("bundle.cases[%d].rules", i)
 		switch cat {
 		case "instruction":

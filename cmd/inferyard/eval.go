@@ -18,7 +18,7 @@ import (
 const evalSpec = "url~ suite:ss variant~=auto context:i=0 engine~=auto token-env* out@ dry-run:b+ yes/y:b skip-bench:b+ allow-unsafe-model:b+ progress-json:b+ proxy-origin* timeout-seconds:f=1800 reports-root~ prune-raw:b+"
 
 var (
-	evalBuiltinSuites = []string{"zh-core", "zh-smoke", "zh-os-ops", "zh-svg-pelican", "agent-interaction"}
+	evalBuiltinSuites = []string{"zh-core", "zh-smoke", "zh-os-ops", "zh-vision", "zh-svg-pelican", "agent-interaction"}
 	evalSuiteTokenRE  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 	evalPlanFamilyRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
 	evalSlugRE        = regexp.MustCompile(`[^a-z0-9._-]+`)

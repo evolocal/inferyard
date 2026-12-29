@@ -1662,7 +1662,7 @@ func (s *viewState) retryBenchmark() {
 }
 func (s *viewState) benchmarkDefaultContextForBundles(bundles []string, modelAsset core.ModelAsset, hasModel bool, floor int64) int64 {
 	hasSVG, reasoningOn := slices.Contains(bundles, inferyard.DefaultBundlePelican), s != nil && s.effectiveReasoningMode() == core.ReasoningModeOn
-	target := pick(hasSVG && reasoningOn, reasoningSVGDefaultContextSize, pick(hasSVG || (slices.Contains(bundles, inferyard.DefaultBundleOSOps) && reasoningOn), defaultBenchmarkContextSize, int64(0)))
+	target := pick(hasSVG && reasoningOn, reasoningSVGDefaultContextSize, pick(hasSVG || ((slices.Contains(bundles, inferyard.DefaultBundleOSOps) || slices.Contains(bundles, inferyard.DefaultBundleVision)) && reasoningOn), defaultBenchmarkContextSize, int64(0)))
 	if target <= floor {
 		return floor
 	}

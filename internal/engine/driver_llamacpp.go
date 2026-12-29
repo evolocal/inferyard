@@ -103,6 +103,11 @@ func (*llamaCppDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
 			args = append(args, "--ple", trimmed)
 		}
 	}
+	for _, p := range req.MMProjPaths {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			args = append(args, "--mmproj", trimmed)
+		}
+	}
 	args = append(args, "-ngl", ngl, "-c", strconv.Itoa(req.ContextSize))
 	if req.Standalone {
 		args = append(args, "-np", "1", "-fa", "on", "--cache-reuse", "256", "--jinja", "--metrics")

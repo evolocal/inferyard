@@ -4,6 +4,7 @@
   "dashboard.bundle.desc_core": "Chinese Core",
   "dashboard.bundle.desc_os_ops": "Multi-turn tool-calling system operations benchmark across simulated Windows, Linux, and macOS",
   "dashboard.bundle.desc_pelican": "Animated SVG drawing task set",
+  "dashboard.bundle.desc_vision": "Document OCR, chart reading, structural understanding, spatial reasoning, and multi-image dev analysis",
   "dashboard.bundle.failed_badge": "{bundle} · Failed",
   "dashboard.bundle.meta_count_eta": "{questions} cases · ~{min}-{max} min",
   "dashboard.bundle.meta_count_under_min": "{questions} cases · < 1 min",

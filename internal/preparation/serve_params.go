@@ -44,6 +44,7 @@ var (
 			{[]string{"-ub", "--ubatch-size"}, "-ub"},
 			{[]string{"--spec-draft-n-max", "--draft-max", "--draft-n", "--draft"}, "--spec-draft-n-max"},
 			{[]string{"--ple", "--shard"}, "--ple"},
+			{[]string{"--mmproj"}, "--mmproj"},
 		},
 		"vllm": {
 			{[]string{"--gpu-memory-utilization"}, "--gpu-memory-utilization"},

@@ -41,11 +41,12 @@ const (
 var (
 	suiteAliases = map[string]string{
 		"zh-core-v3": "zh-core", "zh-smoke-v3": "zh-smoke", "zh-svg-pelican-v1": "zh-svg-pelican",
-		"zh-os-ops-v1": "zh-os-ops", "agent-interaction-v1": "agent-interaction",
+		"zh-os-ops-v1": "zh-os-ops", "zh-vision-v1": "zh-vision", "agent-interaction-v1": "agent-interaction",
 	}
 	scoredCategories = map[string]bool{
 		"instruction": true, "extraction": true, "qa": true, "math": true,
 		"classification": true, "structured": true, "os_windows": true, "os_linux": true, "os_macos": true,
+		"vision_ocr": true, "vision_chart": true, "vision_struct": true, "vision_spatial": true, "vision_dev_multi": true,
 	}
 	modelFileExts         = []string{".gguf", ".strata", ".safetensors", ".bin", ".mlx"}
 	quantTokenRe          = regexp.MustCompile(`(?i)(?:^|[-_.\s/])((?:UD-)?I?Q\d+(?:_[A-Z0-9]+)*|MXFP4(?:-Q\d+)?|PT?Q\d+(?:_\d+)?|\d+-?bit|BF16|F16)(?:$|[-_.\s/])`)

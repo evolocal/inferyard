@@ -39,7 +39,7 @@ const (
 	AgentInteractionTier256K                                                           = int(agentbench.Tier256K)
 	DefaultAgentInteractionTier                                                        = AgentInteractionTier200K
 	PolystrataFamily, StrataFamily                                                     = "polystrata", "strata"
-	DefaultBundleCore, DefaultBundlePelican, DefaultBundleOSOps                        = "zh-core", "zh-svg-pelican", "zh-os-ops"
+	DefaultBundleCore, DefaultBundlePelican, DefaultBundleOSOps, DefaultBundleVision   = "zh-core", "zh-svg-pelican", "zh-os-ops", "zh-vision"
 )
 
 type (
@@ -119,7 +119,7 @@ var (
 	DefaultBundles        = []string{DefaultBundleCore}
 	AgentInteractionTiers = []int{AgentInteractionTier128K, AgentInteractionTier200K, AgentInteractionTier256K}
 	exitStatusMap         = map[int]ExitStatus{ExitComplete: Complete, ExitBlocked: Blocked, ExitIncomplete: Incomplete, ExitToolError: Error, ExitCancelled: Cancelled}
-	bundleAliases         = map[string]string{"zh-core-v3": DefaultBundleCore, "zh-svg-pelican-v1": DefaultBundlePelican, "zh-os-ops-v1": DefaultBundleOSOps, "agent-interaction-v1": AgentInteractionSuiteID}
+	bundleAliases         = map[string]string{"zh-core-v3": DefaultBundleCore, "zh-svg-pelican-v1": DefaultBundlePelican, "zh-os-ops-v1": DefaultBundleOSOps, "zh-vision-v1": DefaultBundleVision, "agent-interaction-v1": AgentInteractionSuiteID}
 )
 
 func ValidAgentContextTier(c int) bool {

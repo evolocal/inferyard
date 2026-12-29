@@ -11,7 +11,6 @@ import (
 
 	sy "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"inferyard/internal/config"
 	"inferyard/internal/engine"
 	"inferyard/internal/engines"
 	"inferyard/internal/preparation"
@@ -485,9 +484,7 @@ func buildLlamaPreviewTokens(p previewTokenArgs) []string {
 	if len(toks) == 0 {
 		toks = []string{cmp.Or(exe, "llama-server"), "-m", p.modelArg}
 	}
-	for _, ple := range pick(p.hasModel, func() []string { return config.ResolveModelCompanions(p.modelAsset.Path).PLEPaths }, func() []string { return nil })() {
-		toks = append(toks, "--ple", ple)
-	}
+	toks = appendLlamaPreviewCompanions(toks, pick(p.hasModel, p.modelAsset.Path, ""))
 	toks = append(toks, "--n-gpu-layers", pick(p.req.GPULayers != nil, formatOptInt(p.req.GPULayers), "99"), "-c", p.ctxVal, "-np", "1", "-fa", "on", "--cache-reuse", "256", "--jinja", "--metrics", "--alias", p.servedName)
 	return append(append(toks, pick(p.req.Threads != nil, []string{"--threads", formatOptInt(p.req.Threads)}, nil)...), "--host", p.host, "--port", p.portStr)
 }

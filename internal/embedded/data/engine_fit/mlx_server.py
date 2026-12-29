@@ -6,11 +6,28 @@ import argparse, hashlib, hmac, importlib.util, ipaddress, json, os, queue, re, 
 from collections.abc import Iterator, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import NoReturn, Protocol
+from typing import NoReturn, Protocol, TypedDict
 
 type WireScalar = str | int | float | bool | None
 type WireData = WireScalar | list[WireData] | dict[str, WireData]
 type JobEvent = tuple[str, str | tuple[str, int, int] | None]
+
+
+class MultimodalPrompt(TypedDict):
+    text: str
+    images: list[str]
+
+
+class _ImageLike(Protocol):
+    def convert(self, mode: str) -> _ImageLike: ...
+
+
+class PreparedMultimodalPrompt(TypedDict):
+    formatted_prompt: str
+    images: list[_ImageLike]
+
+
+type PromptPayload = str | list[int] | MultimodalPrompt | PreparedMultimodalPrompt
 
 
 class _BackendResponse(Protocol):
@@ -24,8 +41,8 @@ class BackendProtocol(Protocol):
     version: str
     synthetic: bool
     max_model_len: int | None
-    def prepare_prompt(self, prompt: str | list[int], max_tokens: int, *, enable_thinking: bool | None = None) -> list[int]: ...
-    def responses(self, prompt: str | list[int], max_tokens: int) -> Iterator[_BackendResponse]: ...
+    def prepare_prompt(self, prompt: PromptPayload, max_tokens: int, *, enable_thinking: bool | None = None) -> PromptPayload: ...
+    def responses(self, prompt: PromptPayload, max_tokens: int) -> Iterator[_BackendResponse]: ...
     def synchronize(self) -> None: ...
 
 PROTOCOL, FORMAL_PROTOCOL = "mlx-lm.v1", "mlx-lm-formal.v1"
@@ -45,22 +62,60 @@ def validate_context(value: int | None) -> int:
     if type(value) is not int or not 1 <= value <= MAX_TOKENS: raise ValueError("invalid_max_model_len")
     return value
 
-def validate_request(body: WireData, model: str) -> tuple[str, int]:
+_DATA_IMAGE_URI_RE = re.compile(r"^data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$")
+
+def _validate_message_content(content: WireData) -> str | MultimodalPrompt:
+    if type(content) is str:
+        if not content.strip() or len(content.encode()) > MAX_MESSAGE_BYTES:
+            raise ValueError("invalid_request")
+        return content
+    if type(content) is not list or not content:
+        raise ValueError("invalid_request")
+    texts, images, total_bytes = [], [], 0
+    for part in content:
+        if type(part) is not dict or "type" not in part:
+            raise ValueError("invalid_request")
+        kind = part["type"]
+        if kind == "text":
+            if set(part) != {"type", "text"} or type(part["text"]) is not str:
+                raise ValueError("invalid_request")
+            total_bytes += len(part["text"].encode())
+            if part["text"].strip():
+                texts.append(part["text"])
+        elif kind == "image_url":
+            if set(part) != {"type", "image_url"} or type(part["image_url"]) is not dict:
+                raise ValueError("invalid_request")
+            img_obj = part["image_url"]
+            if not (set(img_obj) == {"url"} or (set(img_obj) == {"url", "detail"} and type(img_obj["detail"]) is str)):
+                raise ValueError("invalid_request")
+            url = img_obj["url"]
+            if type(url) is not str or not _DATA_IMAGE_URI_RE.fullmatch(url):
+                raise ValueError("invalid_request")
+            total_bytes += len(url.encode())
+            images.append(url)
+        else:
+            raise ValueError("invalid_request")
+        if total_bytes > MAX_MESSAGE_BYTES:
+            raise ValueError("invalid_request")
+    if not texts or not images:
+        raise ValueError("invalid_request")
+    return {"text": "\n".join(texts), "images": images}
+
+def validate_request(body: WireData, model: str) -> tuple[str | MultimodalPrompt, int]:
     if type(body) is not dict or set(body) != {"model", "messages", "max_tokens", "temperature", "stream", "stream_options"} or body["model"] != model:
         raise ValueError("invalid_request")
     msgs = body["messages"]
     if (
         type(msgs) is not list or len(msgs) != 1 or type(msgs[0]) is not dict or set(msgs[0]) != {"role", "content"}
-        or msgs[0]["role"] != "user" or type(msgs[0]["content"]) is not str or not msgs[0]["content"].strip()
-        or len(msgs[0]["content"].encode()) > MAX_MESSAGE_BYTES or type(body["max_tokens"]) is not int or not 1 <= body["max_tokens"] <= MAX_TOKENS
+        or msgs[0]["role"] != "user" or type(body["max_tokens"]) is not int or not 1 <= body["max_tokens"] <= MAX_TOKENS
         or type(body["temperature"]) not in (int, float) or body["temperature"] != 0
         or body["stream"] is not True or type(body["stream_options"]) is not dict
         or set(body["stream_options"]) != {"include_usage"} or body["stream_options"]["include_usage"] is not True
     ):
         raise ValueError("invalid_request")
-    return msgs[0]["content"], body["max_tokens"]
+    return _validate_message_content(msgs[0]["content"]), body["max_tokens"]
 
-def validate_formal_request(body: WireData, model: str) -> tuple[str, int, bool, bool | None]:
+def validate_formal_request(body: WireData, model: str) -> tuple[str | MultimodalPrompt, int, bool, bool | None]:
     if type(body) is not dict or type(body.get("stream")) is not bool:
         raise ValueError("invalid_request")
     enable_thinking, cleaned = None, body
@@ -108,7 +163,7 @@ class _ThinkingSplitter:
         return ([("content", t)] if (t := buf.lstrip("\r\n")) else []) if self._state == "after_think" else [("content", buf)]
 
 class Job:
-    def __init__(self, prompt: str | list[int], max_tokens: int) -> None:
+    def __init__(self, prompt: PromptPayload, max_tokens: int) -> None:
         self.prompt, self.max_tokens, self.output, self.cancelled = prompt, max_tokens, queue.Queue(maxsize=16), threading.Event()
     def publish(self, value: JobEvent) -> None:
         while not self.cancelled.is_set():
@@ -130,14 +185,14 @@ class GenerationQueue:
         self.thread.start()
     def metrics(self) -> tuple[int, int, int]:
         with self.lock: return self.running, self.waiting, int(self.poisoned or self.closing)
-    def submit(self, prompt: str | list[int], max_tokens: int, *, enable_thinking: bool | None = None) -> Job:
+    def submit(self, prompt: PromptPayload, max_tokens: int, *, enable_thinking: bool | None = None) -> Job:
         with self.lock:
             if self.poisoned or self.closing: raise RuntimeError("service_poisoned")
             if self.waiting >= QUEUE_CAPACITY: raise queue.Full
             self.waiting += 1
         admitted = False
         try:
-            if getattr(self.backend, "max_model_len", None) is not None:
+            if getattr(self.backend, "max_model_len", None) is not None or isinstance(prompt, dict):
                 with self.preparation_lock:
                     with self.lock:
                         if self.poisoned or self.closing: raise RuntimeError("service_poisoned")
@@ -275,7 +330,10 @@ class Handler(BaseHTTPRequestHandler):
                 prompt, tokens = validate_request(body, self.server.served_model)
                 stream, job = True, self.server.generations.submit(prompt, tokens)
         except (ValueError, UnicodeError, TimeoutError) as exc:
-            return self._reply(400, {"error": "context_length_exceeded" if formal and str(exc) == "context_length_exceeded" else "invalid_request"})
+            err_msg = str(exc)
+            if err_msg == "multimodal_not_supported":
+                return self._reply(400, {"error": "multimodal_not_supported"})
+            return self._reply(400, {"error": "context_length_exceeded" if formal and err_msg == "context_length_exceeded" else "invalid_request"})
         except queue.Full: return self._reply(429, {"error": "generation_queue_full"})
         except RuntimeError: return self._reply(503, {"error": "service_poisoned"})
         completed = False

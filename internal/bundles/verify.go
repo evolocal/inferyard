@@ -155,6 +155,9 @@ func verifyOne(name string, raw []byte, source string, entry, doc map[string]any
 			return nil, err
 		}
 	}
+	if err := VerifyBundleAssets(doc, source); err != nil {
+		return nil, err
+	}
 	digest, err := ContentHash(doc)
 	if err != nil {
 		return nil, err

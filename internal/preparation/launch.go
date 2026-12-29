@@ -173,7 +173,7 @@ func BuildLocalLaunchSpec(opts LocalLaunchOptions) (LocalLaunchSpec, error) {
 		Executable: exe, WorkingDirectory: cwd, ModelPath: opts.ModelPath, ServedModel: opts.ServedModel,
 		ContextSize: opts.ContextSize, NetworkArgs: []string{"--host", "127.0.0.1", "--port", strconv.Itoa(opts.Port)},
 		System: system, Backend: opts.Backend, Standalone: opts.Standalone, RuntimeConfig: opts.PolystrataConfig,
-		PLEPaths: opts.PLEPaths, OMLXBasePath: opts.OMLXBasePath,
+		PLEPaths: opts.PLEPaths, MMProjPaths: opts.MMProjPaths, OMLXBasePath: opts.OMLXBasePath,
 		ExecutableIsPython: strings.HasPrefix(exeLow, "python") && !strings.Contains(exeLow, "config"),
 		VLLMEager:          opts.Backend == "cpu" || system == "Darwin",
 	}

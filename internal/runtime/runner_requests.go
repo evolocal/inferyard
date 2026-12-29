@@ -245,7 +245,11 @@ func (r *trialRequests) One(ctx context.Context, phase, prompt string, index *in
 	if caseDoc != nil && scoring.IsOSOpsCategory(asString(caseDoc["category"])) {
 		return r.runOSOpsEpisode(ctx, phase, caseDoc, index, stream, admissionDeadlineNS)
 	}
-	pr, admit, err := r.startPreparedRequest(ctx, phase, r.Adapter.RequestBody(r.Config, prompt, stream), caseDoc, index, stream, true, admissionDeadlineNS)
+	reqBody, err := applyVisionAttachments(r.Adapter.RequestBody(r.Config, prompt, stream), caseDoc, r.Bundle, r.Config, prompt)
+	if err != nil {
+		return nil, err
+	}
+	pr, admit, err := r.startPreparedRequest(ctx, phase, reqBody, caseDoc, index, stream, true, admissionDeadlineNS)
 	if err != nil || !admit {
 		return nil, err
 	}
