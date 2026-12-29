@@ -12,7 +12,10 @@ type Draft struct {
 
 var (
 	Draft2020 = &Draft{version: 2020, uri: "https://json-schema.org/draft/2020-12/schema"}
+	Draft2019 = &Draft{version: 2019, uri: "https://json-schema.org/draft/2019-09/schema"}
 	Draft7    = &Draft{version: 7, uri: "http://json-schema.org/draft-07/schema#"}
+	Draft6    = &Draft{version: 6, uri: "http://json-schema.org/draft-06/schema#"}
+	Draft4    = &Draft{version: 4, uri: "http://json-schema.org/draft-04/schema#"}
 )
 
 type URLLoader interface {
@@ -41,8 +44,11 @@ type Schema struct {
 
 	boolSchema *bool
 
-	ref    *Schema
-	refRaw string
+	ref            *Schema
+	refRaw         string
+	dynRefAnchor   string
+	dynRefFallback *Schema
+	resDynAnchors  map[string]*Schema
 
 	types []string
 
@@ -99,7 +105,7 @@ func (s *Schema) Validate(v any) error {
 	if s == nil {
 		return nil
 	}
-	err, _ := s.validate(v, nil, "", nil)
+	err, _ := s.validate(v, nil, "", nil, nil)
 	if err == nil {
 		return nil
 	}

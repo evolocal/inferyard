@@ -1,6 +1,7 @@
 package jsonschema
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -16,16 +17,18 @@ type ValidationError struct {
 	SchemaURL        string
 	InstanceLocation []string
 	KeywordLocation  string
+	SchemaKeyword    string
 	ErrorKind        ErrorKind
 	Causes           []*ValidationError
 }
 
 type OutputUnit struct {
-	Valid            bool         `json:"valid"`
-	KeywordLocation  string       `json:"keywordLocation"`
-	InstanceLocation string       `json:"instanceLocation"`
-	Error            *OutputError `json:"error,omitempty"`
-	Errors           []OutputUnit `json:"errors,omitempty"`
+	Valid                   bool         `json:"valid"`
+	KeywordLocation         string       `json:"keywordLocation"`
+	AbsoluteKeywordLocation string       `json:"absoluteKeywordLocation,omitempty"`
+	InstanceLocation        string       `json:"instanceLocation"`
+	Error                   *OutputError `json:"error,omitempty"`
+	Errors                  []OutputUnit `json:"errors,omitempty"`
 }
 
 type OutputError struct {
@@ -37,6 +40,13 @@ func (o *OutputError) String() string {
 		return ""
 	}
 	return o.Message
+}
+
+func (o *OutputError) MarshalJSON() ([]byte, error) {
+	if o == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(o.Message)
 }
 
 func (e *ValidationError) Error() string {
@@ -68,32 +78,46 @@ func (e *ValidationError) BasicOutput() *OutputUnit {
 		KeywordLocation:  "",
 		InstanceLocation: formatJSONPointer(e.InstanceLocation),
 	}
+	rootBase, _, _ := strings.Cut(e.SchemaURL, "#")
 	var units []OutputUnit
-	collectBasicUnits(e, &units)
+	collectBasicUnits(e, rootBase, &units)
 	root.Errors = units
 	return root
 }
 
-func collectBasicUnits(e *ValidationError, out *[]OutputUnit) {
+func collectBasicUnits(e *ValidationError, rootBase string, out *[]OutputUnit) {
 	if e == nil {
 		return
 	}
-	if len(e.Causes) == 0 {
-		msg := "validation failed"
-		if e.ErrorKind != nil {
-			msg = e.ErrorKind.LocalizedString()
+	if e.ErrorKind != nil {
+		if _, isSchemaWrap := e.ErrorKind.(*SchemaKind); !isSchemaWrap {
+			*out = append(*out, OutputUnit{
+				Valid:                   false,
+				KeywordLocation:         e.KeywordLocation,
+				AbsoluteKeywordLocation: e.absKeywordLocation(rootBase),
+				InstanceLocation:        formatJSONPointer(e.InstanceLocation),
+				Error:                   &OutputError{Message: e.ErrorKind.LocalizedString()},
+			})
 		}
-		*out = append(*out, OutputUnit{
-			Valid:            false,
-			KeywordLocation:  e.KeywordLocation,
-			InstanceLocation: formatJSONPointer(e.InstanceLocation),
-			Error:            &OutputError{Message: msg},
-		})
-		return
 	}
 	for _, c := range e.Causes {
-		collectBasicUnits(c, out)
+		collectBasicUnits(c, rootBase, out)
 	}
+}
+
+func (e *ValidationError) absKeywordLocation(rootBase string) string {
+	if e.SchemaURL == "" {
+		return ""
+	}
+	docBase, _, _ := strings.Cut(e.SchemaURL, "#")
+	crossed := docBase != rootBase ||
+		strings.Contains(e.KeywordLocation, "/$ref") ||
+		strings.Contains(e.KeywordLocation, "/$dynamicRef") ||
+		strings.Contains(e.KeywordLocation, "/$recursiveRef")
+	if !crossed {
+		return ""
+	}
+	return e.SchemaURL + e.SchemaKeyword
 }
 
 func (e *ValidationError) leafErrors() []*ValidationError {

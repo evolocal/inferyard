@@ -41,10 +41,10 @@ func (a *evalAnnotation) merge(other evalAnnotation) {
 	}
 }
 
-func (s *Schema) validate(v any, loc []string, kwPath string, active []*Schema) (*ValidationError, evalAnnotation) {
+func (s *Schema) validate(v any, loc []string, kwPath string, active []*Schema, dynScopes []map[string]*Schema) (*ValidationError, evalAnnotation) {
 	var ann evalAnnotation
 	if len(loc) > maxValidateDepth {
-		return leafErr(s.url, loc, kwPath, &RefCycleKind{Ref: s.url}), ann
+		return leafErr(s.url, loc, kwPath, "", &RefCycleKind{Ref: s.url}), ann
 	}
 	if s.boolSchema != nil {
 		if *s.boolSchema {
@@ -59,18 +59,40 @@ func (s *Schema) validate(v any, loc []string, kwPath string, active []*Schema) 
 	}
 	for _, seen := range active {
 		if seen == s {
-			return leafErr(s.url, loc, kwPath+"/$ref", &RefCycleKind{Ref: s.url}), ann
+			return leafErr(s.url, loc, kwPath, "/$ref", &RefCycleKind{Ref: s.url}), ann
 		}
 	}
-	nextActive := append(active, s)
+	nextActive := append(active[:len(active):len(active)], s)
+	nextScopes := dynScopes
+	if len(s.resDynAnchors) > 0 {
+		n := len(dynScopes)
+		nextScopes = append(dynScopes[:n:n], s.resDynAnchors)
+	}
 	var causes []*ValidationError
 
 	if s.ref != nil {
-		refErr, refAnn := s.ref.validate(v, loc, kwPath+"/$ref", nextActive)
+		refErr, refAnn := s.ref.validate(v, loc, kwPath+"/$ref", nextActive, nextScopes)
 		if refErr != nil {
 			causes = append(causes, refErr)
 		} else {
 			ann.merge(refAnn)
+		}
+	}
+	if s.dynRefFallback != nil {
+		target := s.dynRefFallback
+		if s.dynRefAnchor != "" {
+			for _, scope := range nextScopes {
+				if resolved, ok := scope[s.dynRefAnchor]; ok {
+					target = resolved
+					break
+				}
+			}
+		}
+		dynErr, dynAnn := target.validate(v, loc, kwPath+"/$dynamicRef", nextActive, nextScopes)
+		if dynErr != nil {
+			causes = append(causes, dynErr)
+		} else {
+			ann.merge(dynAnn)
 		}
 	}
 
@@ -80,11 +102,11 @@ func (s *Schema) validate(v any, loc []string, kwPath string, active []*Schema) 
 			if got == "" {
 				got = "invalid"
 			}
-			causes = append(causes, leafErr(s.url, loc, kwPath+"/type", &TypeKind{Got: got, Want: slices.Clone(s.types)}))
+			causes = append(causes, leafErr(s.url, loc, kwPath, "/type", &TypeKind{Got: got, Want: slices.Clone(s.types)}))
 		}
 	}
 	if s.hasConst && !jsonEqual(v, s.constVal) {
-		causes = append(causes, leafErr(s.url, loc, kwPath+"/const", &ConstKind{Want: s.constVal}))
+		causes = append(causes, leafErr(s.url, loc, kwPath, "/const", &ConstKind{Want: s.constVal}))
 	}
 	if s.hasEnum {
 		matched := false
@@ -95,7 +117,7 @@ func (s *Schema) validate(v any, loc []string, kwPath string, active []*Schema) 
 			}
 		}
 		if !matched {
-			causes = append(causes, leafErr(s.url, loc, kwPath+"/enum", &EnumKind{Want: s.enumVals}))
+			causes = append(causes, leafErr(s.url, loc, kwPath, "/enum", &EnumKind{Want: s.enumVals}))
 		}
 	}
 
@@ -106,27 +128,27 @@ func (s *Schema) validate(v any, loc []string, kwPath string, active []*Schema) 
 		causes = append(causes, s.validateString(str, loc, kwPath)...)
 	}
 	if arr, ok := v.([]any); ok {
-		arrCauses, arrAnn := s.validateArray(arr, loc, kwPath)
+		arrCauses, arrAnn := s.validateArray(arr, loc, kwPath, nextScopes)
 		causes = append(causes, arrCauses...)
 		ann.merge(arrAnn)
 	}
 	if obj, ok := v.(map[string]any); ok {
-		objCauses, objAnn := s.validateObject(obj, loc, kwPath, nextActive)
+		objCauses, objAnn := s.validateObject(obj, loc, kwPath, nextActive, nextScopes)
 		causes = append(causes, objCauses...)
 		ann.merge(objAnn)
 	}
 
-	combCauses, combAnn := s.validateCombinators(v, loc, kwPath, nextActive)
+	combCauses, combAnn := s.validateCombinators(v, loc, kwPath, nextActive, nextScopes)
 	causes = append(causes, combCauses...)
 	ann.merge(combAnn)
 
 	if obj, ok := v.(map[string]any); ok && s.unevaluatedProperties != nil {
-		uCauses, uAnn := s.validateUnevaluatedProperties(obj, loc, kwPath, ann)
+		uCauses, uAnn := s.validateUnevaluatedProperties(obj, loc, kwPath, ann, nextScopes)
 		causes = append(causes, uCauses...)
 		ann.merge(uAnn)
 	}
 	if arr, ok := v.([]any); ok && s.unevaluatedItems != nil {
-		uCauses, uAnn := s.validateUnevaluatedItems(arr, loc, kwPath, ann)
+		uCauses, uAnn := s.validateUnevaluatedItems(arr, loc, kwPath, ann, nextScopes)
 		causes = append(causes, uCauses...)
 		ann.merge(uAnn)
 	}
@@ -155,11 +177,12 @@ func matchesAnyType(got string, want []string) bool {
 	return false
 }
 
-func leafErr(schemaURL string, loc []string, kwPath string, kind ErrorKind) *ValidationError {
+func leafErr(schemaURL string, loc []string, kwPath, suffix string, kind ErrorKind) *ValidationError {
 	return &ValidationError{
 		SchemaURL:        schemaURL,
 		InstanceLocation: slices.Clone(loc),
-		KeywordLocation:  kwPath,
+		KeywordLocation:  kwPath + suffix,
+		SchemaKeyword:    suffix,
 		ErrorKind:        kind,
 	}
 }
@@ -167,21 +190,21 @@ func leafErr(schemaURL string, loc []string, kwPath string, kind ErrorKind) *Val
 func (s *Schema) validateNumber(num *big.Rat, loc []string, kwPath string) []*ValidationError {
 	var causes []*ValidationError
 	if s.minimum != nil && num.Cmp(s.minimum) < 0 {
-		causes = append(causes, leafErr(s.url, loc, kwPath+"/minimum", &MinimumKind{Got: num, Want: s.minimum}))
+		causes = append(causes, leafErr(s.url, loc, kwPath, "/minimum", &MinimumKind{Got: num, Want: s.minimum}))
 	}
 	if s.maximum != nil && num.Cmp(s.maximum) > 0 {
-		causes = append(causes, leafErr(s.url, loc, kwPath+"/maximum", &MaximumKind{Got: num, Want: s.maximum}))
+		causes = append(causes, leafErr(s.url, loc, kwPath, "/maximum", &MaximumKind{Got: num, Want: s.maximum}))
 	}
 	if s.exclusiveMinimum != nil && num.Cmp(s.exclusiveMinimum) <= 0 {
-		causes = append(causes, leafErr(s.url, loc, kwPath+"/exclusiveMinimum", &ExclusiveMinimumKind{Got: num, Want: s.exclusiveMinimum}))
+		causes = append(causes, leafErr(s.url, loc, kwPath, "/exclusiveMinimum", &ExclusiveMinimumKind{Got: num, Want: s.exclusiveMinimum}))
 	}
 	if s.exclusiveMaximum != nil && num.Cmp(s.exclusiveMaximum) >= 0 {
-		causes = append(causes, leafErr(s.url, loc, kwPath+"/exclusiveMaximum", &ExclusiveMaximumKind{Got: num, Want: s.exclusiveMaximum}))
+		causes = append(causes, leafErr(s.url, loc, kwPath, "/exclusiveMaximum", &ExclusiveMaximumKind{Got: num, Want: s.exclusiveMaximum}))
 	}
 	if s.multipleOf != nil {
 		q := new(big.Rat).Quo(num, s.multipleOf)
 		if !q.IsInt() {
-			causes = append(causes, leafErr(s.url, loc, kwPath+"/multipleOf", &MultipleOfKind{Got: num, Want: s.multipleOf}))
+			causes = append(causes, leafErr(s.url, loc, kwPath, "/multipleOf", &MultipleOfKind{Got: num, Want: s.multipleOf}))
 		}
 	}
 	return causes
@@ -192,37 +215,37 @@ func (s *Schema) validateString(str string, loc []string, kwPath string) []*Vali
 	if s.minLength != nil || s.maxLength != nil {
 		n := utf8.RuneCountInString(str)
 		if s.minLength != nil && n < *s.minLength {
-			causes = append(causes, leafErr(s.url, loc, kwPath+"/minLength", &MinLengthKind{Got: n, Want: *s.minLength}))
+			causes = append(causes, leafErr(s.url, loc, kwPath, "/minLength", &MinLengthKind{Got: n, Want: *s.minLength}))
 		}
 		if s.maxLength != nil && n > *s.maxLength {
-			causes = append(causes, leafErr(s.url, loc, kwPath+"/maxLength", &MaxLengthKind{Got: n, Want: *s.maxLength}))
+			causes = append(causes, leafErr(s.url, loc, kwPath, "/maxLength", &MaxLengthKind{Got: n, Want: *s.maxLength}))
 		}
 	}
 	if s.patternRe != nil && !s.patternRe.MatchString(str) {
-		causes = append(causes, leafErr(s.url, loc, kwPath+"/pattern", &PatternKind{Want: s.patternRaw}))
+		causes = append(causes, leafErr(s.url, loc, kwPath, "/pattern", &PatternKind{Want: s.patternRaw}))
 	}
 	return causes
 }
 
-func (s *Schema) validateArray(arr []any, loc []string, kwPath string) ([]*ValidationError, evalAnnotation) {
+func (s *Schema) validateArray(arr []any, loc []string, kwPath string, dynScopes []map[string]*Schema) ([]*ValidationError, evalAnnotation) {
 	var causes []*ValidationError
 	var ann evalAnnotation
 	if s.minItems != nil && len(arr) < *s.minItems {
-		causes = append(causes, leafErr(s.url, loc, kwPath+"/minItems", &MinItemsKind{Got: len(arr), Want: *s.minItems}))
+		causes = append(causes, leafErr(s.url, loc, kwPath, "/minItems", &MinItemsKind{Got: len(arr), Want: *s.minItems}))
 	}
 	if s.maxItems != nil && len(arr) > *s.maxItems {
-		causes = append(causes, leafErr(s.url, loc, kwPath+"/maxItems", &MaxItemsKind{Got: len(arr), Want: *s.maxItems}))
+		causes = append(causes, leafErr(s.url, loc, kwPath, "/maxItems", &MaxItemsKind{Got: len(arr), Want: *s.maxItems}))
 	}
 	if s.uniqueItems {
 		if i, j, dup := findDuplicateItem(arr); dup {
-			causes = append(causes, leafErr(s.url, loc, kwPath+"/uniqueItems", &UniqueItemsKind{Duplicates: [2]int{i, j}}))
+			causes = append(causes, leafErr(s.url, loc, kwPath, "/uniqueItems", &UniqueItemsKind{Duplicates: [2]int{i, j}}))
 		}
 	}
 	prefixLen := len(s.prefixItems)
 	for i := 0; i < prefixLen && i < len(arr); i++ {
 		ann.markItem(i)
 		childLoc := append(slices.Clone(loc), strconv.Itoa(i))
-		if err, _ := s.prefixItems[i].validate(arr[i], childLoc, kwPath+"/prefixItems/"+strconv.Itoa(i), nil); err != nil {
+		if err, _ := s.prefixItems[i].validate(arr[i], childLoc, kwPath+"/prefixItems/"+strconv.Itoa(i), nil, dynScopes); err != nil {
 			causes = append(causes, err)
 		}
 	}
@@ -230,7 +253,7 @@ func (s *Schema) validateArray(arr []any, loc []string, kwPath string) ([]*Valid
 		ann.allItems = true
 		for i := prefixLen; i < len(arr); i++ {
 			childLoc := append(slices.Clone(loc), strconv.Itoa(i))
-			if err, _ := s.items.validate(arr[i], childLoc, kwPath+"/items", nil); err != nil {
+			if err, _ := s.items.validate(arr[i], childLoc, kwPath+"/items", nil, dynScopes); err != nil {
 				causes = append(causes, err)
 			}
 		}
@@ -239,7 +262,7 @@ func (s *Schema) validateArray(arr []any, loc []string, kwPath string) ([]*Valid
 		matched := 0
 		for i, item := range arr {
 			childLoc := append(slices.Clone(loc), strconv.Itoa(i))
-			if err, _ := s.contains.validate(item, childLoc, kwPath+"/contains", nil); err == nil {
+			if err, _ := s.contains.validate(item, childLoc, kwPath+"/contains", nil, dynScopes); err == nil {
 				matched++
 				ann.markItem(i)
 			}
@@ -249,7 +272,7 @@ func (s *Schema) validateArray(arr []any, loc []string, kwPath string) ([]*Valid
 			minNeed = *s.minContains
 		}
 		if matched < minNeed || (s.maxContains != nil && matched > *s.maxContains) {
-			causes = append(causes, leafErr(s.url, loc, kwPath+"/contains", &ContainsKind{Got: matched, Min: minNeed, Max: s.maxContains}))
+			causes = append(causes, leafErr(s.url, loc, kwPath, "/contains", &ContainsKind{Got: matched, Min: minNeed, Max: s.maxContains}))
 		}
 	}
 	return causes, ann

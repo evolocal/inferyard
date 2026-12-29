@@ -5,14 +5,14 @@ import (
 	"strconv"
 )
 
-func (s *Schema) validateObject(obj map[string]any, loc []string, kwPath string, active []*Schema) ([]*ValidationError, evalAnnotation) {
+func (s *Schema) validateObject(obj map[string]any, loc []string, kwPath string, active []*Schema, dynScopes []map[string]*Schema) ([]*ValidationError, evalAnnotation) {
 	var causes []*ValidationError
 	var ann evalAnnotation
 	if s.minProperties != nil && len(obj) < *s.minProperties {
-		causes = append(causes, leafErr(s.url, loc, kwPath+"/minProperties", &MinPropertiesKind{Got: len(obj), Want: *s.minProperties}))
+		causes = append(causes, leafErr(s.url, loc, kwPath, "/minProperties", &MinPropertiesKind{Got: len(obj), Want: *s.minProperties}))
 	}
 	if s.maxProperties != nil && len(obj) > *s.maxProperties {
-		causes = append(causes, leafErr(s.url, loc, kwPath+"/maxProperties", &MaxPropertiesKind{Got: len(obj), Want: *s.maxProperties}))
+		causes = append(causes, leafErr(s.url, loc, kwPath, "/maxProperties", &MaxPropertiesKind{Got: len(obj), Want: *s.maxProperties}))
 	}
 	if len(s.required) > 0 {
 		var missing []string
@@ -22,7 +22,7 @@ func (s *Schema) validateObject(obj map[string]any, loc []string, kwPath string,
 			}
 		}
 		if len(missing) > 0 {
-			causes = append(causes, leafErr(s.url, loc, kwPath+"/required", &RequiredKind{Missing: missing}))
+			causes = append(causes, leafErr(s.url, loc, kwPath, "/required", &RequiredKind{Missing: missing}))
 		}
 	}
 	for _, dr := range s.dependentRequired {
@@ -36,14 +36,14 @@ func (s *Schema) validateObject(obj map[string]any, loc []string, kwPath string,
 			}
 		}
 		if len(missing) > 0 {
-			causes = append(causes, leafErr(s.url, loc, kwPath+"/dependentRequired/"+escapePointerToken(dr.property), &DependentRequiredKind{Property: dr.property, Missing: missing}))
+			causes = append(causes, leafErr(s.url, loc, kwPath, "/dependentRequired/"+escapePointerToken(dr.property), &DependentRequiredKind{Property: dr.property, Missing: missing}))
 		}
 	}
 	for _, ds := range s.dependentSchemas {
 		if _, exists := obj[ds.property]; !exists {
 			continue
 		}
-		if err, subAnn := ds.schema.validate(obj, loc, kwPath+"/dependentSchemas/"+escapePointerToken(ds.property), active); err != nil {
+		if err, subAnn := ds.schema.validate(obj, loc, kwPath+"/dependentSchemas/"+escapePointerToken(ds.property), active, dynScopes); err != nil {
 			causes = append(causes, err)
 		} else {
 			ann.merge(subAnn)
@@ -52,11 +52,12 @@ func (s *Schema) validateObject(obj map[string]any, loc []string, kwPath string,
 	objKeys := sortedMapKeys(obj)
 	if s.propertyNames != nil {
 		for _, k := range objKeys {
-			if err, _ := s.propertyNames.validate(k, loc, kwPath+"/propertyNames", nil); err != nil {
+			if err, _ := s.propertyNames.validate(k, loc, kwPath+"/propertyNames", nil, dynScopes); err != nil {
 				causes = append(causes, &ValidationError{
 					SchemaURL:        s.url,
 					InstanceLocation: slices.Clone(loc),
 					KeywordLocation:  kwPath + "/propertyNames",
+					SchemaKeyword:    "/propertyNames",
 					ErrorKind:        &PropertyNamesKind{Property: k},
 					Causes:           []*ValidationError{err},
 				})
@@ -72,7 +73,7 @@ func (s *Schema) validateObject(obj map[string]any, loc []string, kwPath string,
 		matchedProps[k] = true
 		ann.markProp(k)
 		childLoc := append(slices.Clone(loc), k)
-		if err, _ := s.properties[k].validate(val, childLoc, kwPath+"/properties/"+escapePointerToken(k), nil); err != nil {
+		if err, _ := s.properties[k].validate(val, childLoc, kwPath+"/properties/"+escapePointerToken(k), nil, dynScopes); err != nil {
 			causes = append(causes, err)
 		}
 	}
@@ -84,7 +85,7 @@ func (s *Schema) validateObject(obj map[string]any, loc []string, kwPath string,
 			matchedProps[k] = true
 			ann.markProp(k)
 			childLoc := append(slices.Clone(loc), k)
-			if err, _ := pp.schema.validate(obj[k], childLoc, kwPath+"/patternProperties/"+escapePointerToken(pp.pattern), nil); err != nil {
+			if err, _ := pp.schema.validate(obj[k], childLoc, kwPath+"/patternProperties/"+escapePointerToken(pp.pattern), nil, dynScopes); err != nil {
 				causes = append(causes, err)
 			}
 		}
@@ -98,12 +99,12 @@ func (s *Schema) validateObject(obj map[string]any, loc []string, kwPath string,
 		}
 		if len(extraKeys) > 0 {
 			if s.additionalProperties.boolSchema != nil && !*s.additionalProperties.boolSchema {
-				causes = append(causes, leafErr(s.url, loc, kwPath+"/additionalProperties", &AdditionalPropertiesKind{Properties: extraKeys}))
+				causes = append(causes, leafErr(s.url, loc, kwPath, "/additionalProperties", &AdditionalPropertiesKind{Properties: extraKeys}))
 			} else {
 				for _, k := range extraKeys {
 					ann.markProp(k)
 					childLoc := append(slices.Clone(loc), k)
-					if err, _ := s.additionalProperties.validate(obj[k], childLoc, kwPath+"/additionalProperties", nil); err != nil {
+					if err, _ := s.additionalProperties.validate(obj[k], childLoc, kwPath+"/additionalProperties", nil, dynScopes); err != nil {
 						causes = append(causes, err)
 					}
 				}
@@ -113,13 +114,13 @@ func (s *Schema) validateObject(obj map[string]any, loc []string, kwPath string,
 	return causes, ann
 }
 
-func (s *Schema) validateCombinators(v any, loc []string, kwPath string, active []*Schema) ([]*ValidationError, evalAnnotation) {
+func (s *Schema) validateCombinators(v any, loc []string, kwPath string, active []*Schema, dynScopes []map[string]*Schema) ([]*ValidationError, evalAnnotation) {
 	var causes []*ValidationError
 	var ann evalAnnotation
 	if len(s.allOf) > 0 {
 		var subErrs []*ValidationError
 		for i, sub := range s.allOf {
-			err, subAnn := sub.validate(v, loc, kwPath+"/allOf/"+strconv.Itoa(i), active)
+			err, subAnn := sub.validate(v, loc, kwPath+"/allOf/"+strconv.Itoa(i), active, dynScopes)
 			if err != nil {
 				subErrs = append(subErrs, err)
 			} else {
@@ -131,6 +132,7 @@ func (s *Schema) validateCombinators(v any, loc []string, kwPath string, active 
 				SchemaURL:        s.url,
 				InstanceLocation: slices.Clone(loc),
 				KeywordLocation:  kwPath + "/allOf",
+				SchemaKeyword:    "/allOf",
 				ErrorKind:        &AllOfKind{},
 				Causes:           subErrs,
 			})
@@ -140,7 +142,7 @@ func (s *Schema) validateCombinators(v any, loc []string, kwPath string, active 
 		var subErrs []*ValidationError
 		matched := false
 		for i, sub := range s.anyOf {
-			err, subAnn := sub.validate(v, loc, kwPath+"/anyOf/"+strconv.Itoa(i), active)
+			err, subAnn := sub.validate(v, loc, kwPath+"/anyOf/"+strconv.Itoa(i), active, dynScopes)
 			if err == nil {
 				matched = true
 				ann.merge(subAnn)
@@ -153,6 +155,7 @@ func (s *Schema) validateCombinators(v any, loc []string, kwPath string, active 
 				SchemaURL:        s.url,
 				InstanceLocation: slices.Clone(loc),
 				KeywordLocation:  kwPath + "/anyOf",
+				SchemaKeyword:    "/anyOf",
 				ErrorKind:        &AnyOfKind{},
 				Causes:           subErrs,
 			})
@@ -163,7 +166,7 @@ func (s *Schema) validateCombinators(v any, loc []string, kwPath string, active 
 		var matchedIdx []int
 		var matchedAnn evalAnnotation
 		for i, sub := range s.oneOf {
-			err, subAnn := sub.validate(v, loc, kwPath+"/oneOf/"+strconv.Itoa(i), active)
+			err, subAnn := sub.validate(v, loc, kwPath+"/oneOf/"+strconv.Itoa(i), active, dynScopes)
 			if err == nil {
 				matchedIdx = append(matchedIdx, i)
 				matchedAnn.merge(subAnn)
@@ -174,35 +177,36 @@ func (s *Schema) validateCombinators(v any, loc []string, kwPath string, active 
 		if len(matchedIdx) == 1 {
 			ann.merge(matchedAnn)
 		} else if len(matchedIdx) > 1 {
-			causes = append(causes, leafErr(s.url, loc, kwPath+"/oneOf", &OneOfKind{Subschemas: matchedIdx}))
+			causes = append(causes, leafErr(s.url, loc, kwPath, "/oneOf", &OneOfKind{Subschemas: matchedIdx}))
 		} else {
 			causes = append(causes, &ValidationError{
 				SchemaURL:        s.url,
 				InstanceLocation: slices.Clone(loc),
 				KeywordLocation:  kwPath + "/oneOf",
+				SchemaKeyword:    "/oneOf",
 				ErrorKind:        &OneOfKind{},
 				Causes:           subErrs,
 			})
 		}
 	}
 	if s.not != nil {
-		if err, _ := s.not.validate(v, loc, kwPath+"/not", active); err == nil {
-			causes = append(causes, leafErr(s.url, loc, kwPath+"/not", &NotKind{}))
+		if err, _ := s.not.validate(v, loc, kwPath+"/not", active, dynScopes); err == nil {
+			causes = append(causes, leafErr(s.url, loc, kwPath, "/not", &NotKind{}))
 		}
 	}
 	if s.ifSch != nil {
-		ifErr, ifAnn := s.ifSch.validate(v, loc, kwPath+"/if", active)
+		ifErr, ifAnn := s.ifSch.validate(v, loc, kwPath+"/if", active, dynScopes)
 		if ifErr == nil {
 			ann.merge(ifAnn)
 			if s.then != nil {
-				if err, thenAnn := s.then.validate(v, loc, kwPath+"/then", active); err != nil {
+				if err, thenAnn := s.then.validate(v, loc, kwPath+"/then", active, dynScopes); err != nil {
 					causes = append(causes, err)
 				} else {
 					ann.merge(thenAnn)
 				}
 			}
 		} else if s.elseS != nil {
-			if err, elseAnn := s.elseS.validate(v, loc, kwPath+"/else", active); err != nil {
+			if err, elseAnn := s.elseS.validate(v, loc, kwPath+"/else", active, dynScopes); err != nil {
 				causes = append(causes, err)
 			} else {
 				ann.merge(elseAnn)
@@ -212,7 +216,7 @@ func (s *Schema) validateCombinators(v any, loc []string, kwPath string, active 
 	return causes, ann
 }
 
-func (s *Schema) validateUnevaluatedProperties(obj map[string]any, loc []string, kwPath string, ann evalAnnotation) ([]*ValidationError, evalAnnotation) {
+func (s *Schema) validateUnevaluatedProperties(obj map[string]any, loc []string, kwPath string, ann evalAnnotation, dynScopes []map[string]*Schema) ([]*ValidationError, evalAnnotation) {
 	var causes []*ValidationError
 	var out evalAnnotation
 	var uneval []string
@@ -225,19 +229,19 @@ func (s *Schema) validateUnevaluatedProperties(obj map[string]any, loc []string,
 		return nil, out
 	}
 	if s.unevaluatedProperties.boolSchema != nil && !*s.unevaluatedProperties.boolSchema {
-		return []*ValidationError{leafErr(s.url, loc, kwPath+"/unevaluatedProperties", &UnevaluatedPropertiesKind{Properties: uneval})}, out
+		return []*ValidationError{leafErr(s.url, loc, kwPath, "/unevaluatedProperties", &UnevaluatedPropertiesKind{Properties: uneval})}, out
 	}
 	for _, k := range uneval {
 		out.markProp(k)
 		childLoc := append(slices.Clone(loc), k)
-		if err, _ := s.unevaluatedProperties.validate(obj[k], childLoc, kwPath+"/unevaluatedProperties", nil); err != nil {
+		if err, _ := s.unevaluatedProperties.validate(obj[k], childLoc, kwPath+"/unevaluatedProperties", nil, dynScopes); err != nil {
 			causes = append(causes, err)
 		}
 	}
 	return causes, out
 }
 
-func (s *Schema) validateUnevaluatedItems(arr []any, loc []string, kwPath string, ann evalAnnotation) ([]*ValidationError, evalAnnotation) {
+func (s *Schema) validateUnevaluatedItems(arr []any, loc []string, kwPath string, ann evalAnnotation, dynScopes []map[string]*Schema) ([]*ValidationError, evalAnnotation) {
 	var causes []*ValidationError
 	var out evalAnnotation
 	if ann.allItems {
@@ -248,12 +252,12 @@ func (s *Schema) validateUnevaluatedItems(arr []any, loc []string, kwPath string
 			continue
 		}
 		if s.unevaluatedItems.boolSchema != nil && !*s.unevaluatedItems.boolSchema {
-			causes = append(causes, leafErr(s.url, append(slices.Clone(loc), strconv.Itoa(i)), kwPath+"/unevaluatedItems", &UnevaluatedItemsKind{}))
+			causes = append(causes, leafErr(s.url, append(slices.Clone(loc), strconv.Itoa(i)), kwPath, "/unevaluatedItems", &UnevaluatedItemsKind{}))
 			continue
 		}
 		out.markItem(i)
 		childLoc := append(slices.Clone(loc), strconv.Itoa(i))
-		if err, _ := s.unevaluatedItems.validate(arr[i], childLoc, kwPath+"/unevaluatedItems", nil); err != nil {
+		if err, _ := s.unevaluatedItems.validate(arr[i], childLoc, kwPath+"/unevaluatedItems", nil, dynScopes); err != nil {
 			causes = append(causes, err)
 		}
 	}

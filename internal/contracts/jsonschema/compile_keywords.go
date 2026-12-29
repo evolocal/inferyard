@@ -16,7 +16,7 @@ var (
 )
 
 func validateAnnotationTypes(obj map[string]any, baseURL, ptr string) error {
-	for _, key := range []string{"title", "description", "$comment", "format"} {
+	for _, key := range []string{"title", "description", "$comment", "format", "contentEncoding", "contentMediaType"} {
 		if v, exists := obj[key]; exists {
 			if _, ok := v.(string); !ok {
 				return fmt.Errorf("%s at %s#%s must be a string", key, baseURL, ptr)
@@ -28,17 +28,30 @@ func validateAnnotationTypes(obj map[string]any, baseURL, ptr string) error {
 			return fmt.Errorf("examples at %s#%s must be an array", baseURL, ptr)
 		}
 	}
-	for _, key := range []string{"readOnly", "writeOnly", "deprecated"} {
+	for _, key := range []string{"readOnly", "writeOnly", "deprecated", "$recursiveAnchor"} {
 		if v, exists := obj[key]; exists {
 			if _, ok := v.(bool); !ok {
 				return fmt.Errorf("%s at %s#%s must be a boolean", key, baseURL, ptr)
 			}
 		}
 	}
-	if v, exists := obj["$anchor"]; exists {
-		s, ok := v.(string)
-		if !ok || !anchorRe.MatchString(s) {
-			return fmt.Errorf("invalid $anchor at %s#%s", baseURL, ptr)
+	for _, key := range []string{"$anchor", "$dynamicAnchor"} {
+		if v, exists := obj[key]; exists {
+			s, ok := v.(string)
+			if !ok || !anchorRe.MatchString(s) {
+				return fmt.Errorf("invalid %s at %s#%s", key, baseURL, ptr)
+			}
+		}
+	}
+	if v, exists := obj["$vocabulary"]; exists {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return fmt.Errorf("$vocabulary at %s#%s must be an object", baseURL, ptr)
+		}
+		for _, k := range sortedMapKeys(m) {
+			if _, ok := m[k].(bool); !ok {
+				return fmt.Errorf("$vocabulary.%s at %s#%s must be a boolean", k, baseURL, ptr)
+			}
 		}
 	}
 	return nil
@@ -106,7 +119,7 @@ func (c *Compiler) compileTypeAndValue(sch *Schema, obj map[string]any, baseURL,
 	return nil
 }
 
-func (c *Compiler) compileNumericAndString(sch *Schema, obj map[string]any, baseURL, ptr string) error {
+func (c *Compiler) compileNumericAndString(sch *Schema, obj map[string]any, baseURL, ptr string, draft *Draft) error {
 	if v, exists := obj["minimum"]; exists {
 		r, ok := toBigRat(v)
 		if !ok {
@@ -122,18 +135,40 @@ func (c *Compiler) compileNumericAndString(sch *Schema, obj map[string]any, base
 		sch.maximum = r
 	}
 	if v, exists := obj["exclusiveMinimum"]; exists {
-		r, ok := toBigRat(v)
-		if !ok {
-			return fmt.Errorf("exclusiveMinimum at %s#%s must be a number", baseURL, ptr)
+		if draft.version == 4 {
+			b, ok := v.(bool)
+			if !ok {
+				return fmt.Errorf("exclusiveMinimum at %s#%s must be a boolean in Draft-04", baseURL, ptr)
+			}
+			if b && sch.minimum != nil {
+				sch.exclusiveMinimum = sch.minimum
+				sch.minimum = nil
+			}
+		} else {
+			r, ok := toBigRat(v)
+			if !ok {
+				return fmt.Errorf("exclusiveMinimum at %s#%s must be a number", baseURL, ptr)
+			}
+			sch.exclusiveMinimum = r
 		}
-		sch.exclusiveMinimum = r
 	}
 	if v, exists := obj["exclusiveMaximum"]; exists {
-		r, ok := toBigRat(v)
-		if !ok {
-			return fmt.Errorf("exclusiveMaximum at %s#%s must be a number", baseURL, ptr)
+		if draft.version == 4 {
+			b, ok := v.(bool)
+			if !ok {
+				return fmt.Errorf("exclusiveMaximum at %s#%s must be a boolean in Draft-04", baseURL, ptr)
+			}
+			if b && sch.maximum != nil {
+				sch.exclusiveMaximum = sch.maximum
+				sch.maximum = nil
+			}
+		} else {
+			r, ok := toBigRat(v)
+			if !ok {
+				return fmt.Errorf("exclusiveMaximum at %s#%s must be a number", baseURL, ptr)
+			}
+			sch.exclusiveMaximum = r
 		}
-		sch.exclusiveMaximum = r
 	}
 	if v, exists := obj["multipleOf"]; exists {
 		r, ok := toBigRat(v)

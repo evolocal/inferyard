@@ -1,6 +1,7 @@
 package jsonschema
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -204,8 +205,13 @@ func TestDraft07CompatibilityAndInvalidSchemasRejectedAtCompile(t *testing.T) {
 		"non_bool_unique":     `{"uniqueItems":"yes"}`,
 		"bad_dependentReq":    `{"dependentRequired":{"a":"b"}}`,
 		"dup_required":        `{"required":["a","a"]}`,
-		"bad_def_subschema":   `{"$defs":{"broken":{"type":"not-a-type"}}}`,
-		"non_string_title":    `{"title":123}`,
+		"bad_def_subschema":  `{"$defs":{"broken":{"type":"not-a-type"}}}`,
+		"non_string_title":   `{"title":123}`,
+		"bad_content_media":  `{"contentMediaType":3}`,
+		"bad_content_enc":    `{"contentEncoding":true}`,
+		"bad_content_schema": `{"contentSchema":42}`,
+		"bad_vocabulary":     `{"$vocabulary":{"https://example.com/v":"yes"}}`,
+		"bad_dynamic_anchor": `{"$dynamicAnchor":"9bad"}`,
 	}
 	for name, raw := range invalidSchemas {
 		doc := mustUnmarshal(t, raw)
@@ -222,5 +228,126 @@ func TestDraft07CompatibilityAndInvalidSchemasRejectedAtCompile(t *testing.T) {
 
 	if err := NewCompiler().AddResource("urn:bad:num", 123); err == nil || !strings.Contains(err.Error(), "object or boolean") {
 		t.Fatalf("expected non-object resource rejection, got %v", err)
+	}
+}
+
+func TestDynamicRefLegacyDraftsAndBasicOutputContract(t *testing.T) {
+	dynSelf := mustCompile(t, `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"$id": "urn:dyn:tree",
+		"$dynamicAnchor": "node",
+		"type": "object",
+		"properties": {
+			"child": {"$dynamicRef": "#node"}
+		}
+	}`)
+	if err := dynSelf.Validate(mustUnmarshal(t, `{"child":{"child":{}}}`)); err != nil {
+		t.Fatalf("valid recursive $dynamicRef rejected: %v", err)
+	}
+	if err := dynSelf.Validate(mustUnmarshal(t, `{"child":3}`)); err == nil {
+		t.Fatal("invalid recursive $dynamicRef document accepted")
+	}
+
+	c := NewCompiler()
+	if err := c.AddResource("urn:dyn:base", mustUnmarshal(t, `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"$id": "urn:dyn:base",
+		"$dynamicAnchor": "node",
+		"type": "object",
+		"properties": {"child": {"$dynamicRef": "#node"}}
+	}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AddResource("urn:dyn:ext", mustUnmarshal(t, `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"$id": "urn:dyn:ext",
+		"$dynamicAnchor": "node",
+		"$ref": "urn:dyn:base",
+		"properties": {"tag": {"type": "string"}},
+		"required": ["tag"]
+	}`)); err != nil {
+		t.Fatal(err)
+	}
+	extSch, err := c.Compile("urn:dyn:ext")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := extSch.Validate(mustUnmarshal(t, `{"tag":"root","child":{"tag":"leaf"}}`)); err != nil {
+		t.Fatalf("valid extended $dynamicRef rejected: %v", err)
+	}
+	if err := extSch.Validate(mustUnmarshal(t, `{"tag":"root","child":{}}`)); err == nil {
+		t.Fatal("extended $dynamicRef failed to enforce overridden dynamic anchor")
+	}
+
+	draft2019 := mustCompile(t, `{
+		"$schema": "https://json-schema.org/draft/2019-09/schema",
+		"type": "object",
+		"contentMediaType": "application/json",
+		"x-custom-ext": 123,
+		"properties": {"n": {"type": "integer", "minimum": 1}}
+	}`)
+	if err := draft2019.Validate(mustUnmarshal(t, `{"n":2}`)); err != nil {
+		t.Fatalf("valid Draft 2019-09 doc rejected: %v", err)
+	}
+
+	draft04 := mustCompile(t, `{
+		"$schema": "http://json-schema.org/draft-04/schema#",
+		"type": "number",
+		"minimum": 1,
+		"exclusiveMinimum": true
+	}`)
+	if err := draft04.Validate(mustUnmarshal(t, `1`)); err == nil {
+		t.Fatal("Draft-04 boolean exclusiveMinimum should reject boundary 1")
+	}
+	if err := draft04.Validate(mustUnmarshal(t, `2`)); err != nil {
+		t.Fatalf("Draft-04 valid value rejected: %v", err)
+	}
+
+	anyOfRef := mustCompile(t, `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"$id": "urn:basic:test",
+		"$defs": {
+			"rate": {
+				"anyOf": [
+					{"type": "null"},
+					{"type": "number", "maximum": 1}
+				]
+			}
+		},
+		"type": "object",
+		"properties": {
+			"pass_rate": {"$ref": "#/$defs/rate"}
+		}
+	}`)
+	err = anyOfRef.Validate(mustUnmarshal(t, `{"pass_rate": 2}`))
+	var ve *ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("expected ValidationError, got %v", err)
+	}
+	basic := ve.BasicOutput()
+	if len(basic.Errors) != 3 {
+		t.Fatalf("expected 3 BasicOutput error units (anyOf + 2 branches), got %d: %+v", len(basic.Errors), basic.Errors)
+	}
+	foundAbs := false
+	for _, u := range basic.Errors {
+		if strings.Contains(u.AbsoluteKeywordLocation, "urn:basic:test#/$defs/rate") {
+			foundAbs = true
+		}
+	}
+	if !foundAbs {
+		t.Fatalf("expected AbsoluteKeywordLocation pointing to #/$defs/rate, got %+v", basic.Errors)
+	}
+	rawBasic, err := json.Marshal(basic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(rawBasic, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	errsList, _ := parsed["errors"].([]any)
+	firstUnit, _ := errsList[0].(map[string]any)
+	if _, isStr := firstUnit["error"].(string); !isStr {
+		t.Fatalf("expected BasicOutput unit error to serialize as string, got %T (%s)", firstUnit["error"], rawBasic)
 	}
 }

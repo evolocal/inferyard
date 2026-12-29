@@ -12,8 +12,14 @@ func parseDraftURI(uri string) (*Draft, error) {
 	switch trimmed {
 	case "https://json-schema.org/draft/2020-12/schema", "http://json-schema.org/draft/2020-12/schema":
 		return Draft2020, nil
+	case "https://json-schema.org/draft/2019-09/schema", "http://json-schema.org/draft/2019-09/schema":
+		return Draft2019, nil
 	case "https://json-schema.org/draft-07/schema", "http://json-schema.org/draft-07/schema":
 		return Draft7, nil
+	case "https://json-schema.org/draft-06/schema", "http://json-schema.org/draft-06/schema":
+		return Draft6, nil
+	case "https://json-schema.org/draft-04/schema", "http://json-schema.org/draft-04/schema":
+		return Draft4, nil
 	default:
 		return nil, fmt.Errorf("unsupported $schema %q", uri)
 	}
@@ -166,6 +172,9 @@ func (s *Schema) directChildren() []*Schema {
 	var out []*Schema
 	if s.ref != nil {
 		out = append(out, s.ref)
+	}
+	if s.dynRefFallback != nil {
+		out = append(out, s.dynRefFallback)
 	}
 	out = append(out, s.prefixItems...)
 	if s.items != nil {

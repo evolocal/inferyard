@@ -6,20 +6,26 @@ import (
 	"strings"
 )
 
+const recursiveAnchorKey = "\x00recursive"
+
 type Compiler struct {
-	defaultDraft *Draft
-	loader       URLLoader
-	resources    map[string]any
-	anchors      map[string]map[string]any
-	compiled     map[string]*Schema
+	defaultDraft       *Draft
+	loader             URLLoader
+	resources          map[string]any
+	anchors            map[string]map[string]any
+	dynamicAnchors     map[string]map[string]any
+	compiledDynAnchors map[string]map[string]*Schema
+	compiled           map[string]*Schema
 }
 
 func NewCompiler() *Compiler {
 	return &Compiler{
-		defaultDraft: Draft2020,
-		resources:    make(map[string]any),
-		anchors:      make(map[string]map[string]any),
-		compiled:     make(map[string]*Schema),
+		defaultDraft:       Draft2020,
+		resources:          make(map[string]any),
+		anchors:            make(map[string]map[string]any),
+		dynamicAnchors:     make(map[string]map[string]any),
+		compiledDynAnchors: make(map[string]map[string]*Schema),
+		compiled:           make(map[string]*Schema),
 	}
 }
 
@@ -67,20 +73,34 @@ func (c *Compiler) indexResource(baseURL string, node any, draft *Draft) error {
 		draft = d
 	}
 	curBase := baseURL
-	if rawID, exists := obj["$id"]; exists {
+	idKey := "$id"
+	if draft.version == 4 {
+		if _, hasDollarID := obj["$id"]; !hasDollarID {
+			idKey = "id"
+		}
+	}
+	if rawID, exists := obj[idKey]; exists {
 		idStr, ok := rawID.(string)
 		if !ok || strings.TrimSpace(idStr) == "" {
-			return fmt.Errorf("$id at %s must be a non-empty string", baseURL)
+			return fmt.Errorf("%s at %s must be a non-empty string", idKey, baseURL)
 		}
 		resolved, frag, err := resolveURI(curBase, idStr)
 		if err != nil {
-			return fmt.Errorf("invalid $id %q at %s: %w", idStr, baseURL, err)
+			return fmt.Errorf("invalid %s %q at %s: %w", idKey, idStr, baseURL, err)
 		}
 		if frag != "" {
-			return fmt.Errorf("$id %q at %s must not contain a non-empty fragment", idStr, baseURL)
+			if draft.version <= 7 && anchorRe.MatchString(frag) {
+				if c.anchors[resolved] == nil {
+					c.anchors[resolved] = make(map[string]any)
+				}
+				c.anchors[resolved][frag] = obj
+			} else {
+				return fmt.Errorf("%s %q at %s must not contain a non-empty fragment", idKey, idStr, baseURL)
+			}
+		} else {
+			curBase = resolved
+			c.resources[curBase] = obj
 		}
-		curBase = resolved
-		c.resources[curBase] = obj
 	}
 	if rawAnchor, exists := obj["$anchor"]; exists {
 		aStr, ok := rawAnchor.(string)
@@ -91,6 +111,28 @@ func (c *Compiler) indexResource(baseURL string, node any, draft *Draft) error {
 			c.anchors[curBase] = make(map[string]any)
 		}
 		c.anchors[curBase][aStr] = obj
+	}
+	if rawDynAnchor, exists := obj["$dynamicAnchor"]; exists {
+		aStr, ok := rawDynAnchor.(string)
+		if !ok || !anchorRe.MatchString(aStr) {
+			return fmt.Errorf("invalid $dynamicAnchor %v at %s", rawDynAnchor, curBase)
+		}
+		if c.dynamicAnchors[curBase] == nil {
+			c.dynamicAnchors[curBase] = make(map[string]any)
+		}
+		c.dynamicAnchors[curBase][aStr] = obj
+	}
+	if rawRecAnchor, exists := obj["$recursiveAnchor"]; exists {
+		b, ok := rawRecAnchor.(bool)
+		if !ok {
+			return fmt.Errorf("$recursiveAnchor at %s must be a boolean", curBase)
+		}
+		if b {
+			if c.dynamicAnchors[curBase] == nil {
+				c.dynamicAnchors[curBase] = make(map[string]any)
+			}
+			c.dynamicAnchors[curBase][recursiveAnchorKey] = obj
+		}
 	}
 	for _, mapKey := range []string{"$defs", "definitions", "properties", "patternProperties", "dependentSchemas"} {
 		if sub, ok := obj[mapKey].(map[string]any); ok {
@@ -119,7 +161,7 @@ func (c *Compiler) indexResource(baseURL string, node any, draft *Draft) error {
 	}
 	for _, singleKey := range []string{
 		"items", "additionalItems", "additionalProperties", "propertyNames",
-		"contains", "not", "if", "then", "else", "unevaluatedProperties", "unevaluatedItems",
+		"contains", "not", "if", "then", "else", "unevaluatedProperties", "unevaluatedItems", "contentSchema",
 	} {
 		child, exists := obj[singleKey]
 		if !exists {
@@ -207,6 +249,9 @@ func (c *Compiler) compileTarget(docURL, frag string, draft *Draft) (*Schema, er
 	} else {
 		anchorNode, ok := c.anchors[docURL][frag]
 		if !ok {
+			anchorNode, ok = c.dynamicAnchors[docURL][frag]
+		}
+		if !ok {
 			return nil, fmt.Errorf("unresolved anchor #%s in %s", frag, docURL)
 		}
 		target = anchorNode
@@ -256,23 +301,41 @@ func (c *Compiler) populateSchema(sch *Schema, node any, baseURL, ptr string, dr
 		draft = d
 		sch.draft = d
 	}
-	if rawID, exists := obj["$id"]; exists {
+	idKey := "$id"
+	if draft.version == 4 {
+		if _, hasDollarID := obj["$id"]; !hasDollarID {
+			idKey = "id"
+		}
+	}
+	if rawID, exists := obj[idKey]; exists {
 		idStr, ok := rawID.(string)
 		if !ok || strings.TrimSpace(idStr) == "" {
-			return fmt.Errorf("$id at %s#%s must be a non-empty string", baseURL, ptr)
+			return fmt.Errorf("%s at %s#%s must be a non-empty string", idKey, baseURL, ptr)
 		}
 		resolved, frag, err := resolveURI(baseURL, idStr)
-		if err != nil || frag != "" {
-			return fmt.Errorf("invalid $id %q at %s#%s", idStr, baseURL, ptr)
+		if err != nil {
+			return fmt.Errorf("invalid %s %q at %s#%s", idKey, idStr, baseURL, ptr)
 		}
-		baseURL = resolved
-		ptr = ""
-		if _, exists := c.compiled[baseURL+"#"]; !exists {
-			c.compiled[baseURL+"#"] = sch
+		if frag == "" {
+			baseURL = resolved
+			ptr = ""
+			if _, exists := c.compiled[baseURL+"#"]; !exists {
+				c.compiled[baseURL+"#"] = sch
+			}
+		} else if draft.version > 7 || !anchorRe.MatchString(frag) {
+			return fmt.Errorf("invalid %s %q at %s#%s", idKey, idStr, baseURL, ptr)
 		}
+	}
+	if err := c.ensureResourceDynAnchors(sch, baseURL, draft); err != nil {
+		return err
 	}
 	if err := validateAnnotationTypes(obj, baseURL, ptr); err != nil {
 		return err
+	}
+	if rawCS, exists := obj["contentSchema"]; exists {
+		if _, err := c.compileSubschema(rawCS, baseURL, ptr+"/contentSchema", draft); err != nil {
+			return err
+		}
 	}
 	if err := c.compileDefs(obj, baseURL, ptr, draft); err != nil {
 		return err
@@ -292,14 +355,17 @@ func (c *Compiler) populateSchema(sch *Schema, node any, baseURL, ptr string, dr
 		}
 		sch.ref = targetSch
 		sch.refRaw = refStr
-		if draft.version == 7 {
+		if draft.version <= 7 {
 			return nil
 		}
+	}
+	if err := c.compileDynamicRef(sch, obj, baseURL, ptr, draft); err != nil {
+		return err
 	}
 	if err := c.compileTypeAndValue(sch, obj, baseURL, ptr); err != nil {
 		return err
 	}
-	if err := c.compileNumericAndString(sch, obj, baseURL, ptr); err != nil {
+	if err := c.compileNumericAndString(sch, obj, baseURL, ptr, draft); err != nil {
 		return err
 	}
 	if err := c.compileArrayKeywords(sch, obj, baseURL, ptr, draft); err != nil {
@@ -309,4 +375,70 @@ func (c *Compiler) populateSchema(sch *Schema, node any, baseURL, ptr string, dr
 		return err
 	}
 	return c.compileCombinators(sch, obj, baseURL, ptr, draft)
+}
+
+func (c *Compiler) ensureResourceDynAnchors(sch *Schema, baseURL string, draft *Draft) error {
+	dynNodes := c.dynamicAnchors[baseURL]
+	if len(dynNodes) == 0 {
+		return nil
+	}
+	if existing, ok := c.compiledDynAnchors[baseURL]; ok {
+		sch.resDynAnchors = existing
+		return nil
+	}
+	compiledMap := make(map[string]*Schema, len(dynNodes))
+	c.compiledDynAnchors[baseURL] = compiledMap
+	sch.resDynAnchors = compiledMap
+	for _, name := range sortedMapKeys(dynNodes) {
+		var target *Schema
+		var err error
+		if name == recursiveAnchorKey {
+			target, err = c.compileTarget(baseURL, "", draft)
+		} else {
+			target, err = c.compileTarget(baseURL, name, draft)
+		}
+		if err != nil {
+			return err
+		}
+		compiledMap[name] = target
+	}
+	return nil
+}
+
+func (c *Compiler) compileDynamicRef(sch *Schema, obj map[string]any, baseURL, ptr string, draft *Draft) error {
+	if rawDynRef, exists := obj["$dynamicRef"]; exists {
+		refStr, ok := rawDynRef.(string)
+		if !ok {
+			return fmt.Errorf("$dynamicRef at %s#%s must be a string", baseURL, ptr)
+		}
+		targetDoc, targetFrag, err := resolveURI(baseURL, refStr)
+		if err != nil {
+			return fmt.Errorf("invalid $dynamicRef %q at %s#%s: %w", refStr, baseURL, ptr, err)
+		}
+		fallback, err := c.compileTarget(targetDoc, targetFrag, draft)
+		if err != nil {
+			return err
+		}
+		sch.dynRefFallback = fallback
+		if targetFrag != "" && !strings.HasPrefix(targetFrag, "/") {
+			if _, isDyn := c.dynamicAnchors[targetDoc][targetFrag]; isDyn {
+				sch.dynRefAnchor = targetFrag
+			}
+		}
+	}
+	if rawRecRef, exists := obj["$recursiveRef"]; exists {
+		refStr, ok := rawRecRef.(string)
+		if !ok || refStr != "#" {
+			return fmt.Errorf("$recursiveRef at %s#%s must be \"#\"", baseURL, ptr)
+		}
+		fallback, err := c.compileTarget(baseURL, "", draft)
+		if err != nil {
+			return err
+		}
+		sch.dynRefFallback = fallback
+		if _, isRec := c.dynamicAnchors[baseURL][recursiveAnchorKey]; isRec {
+			sch.dynRefAnchor = recursiveAnchorKey
+		}
+	}
+	return nil
 }
