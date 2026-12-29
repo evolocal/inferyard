@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -13,6 +15,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_ci
@@ -278,6 +281,25 @@ class ReleaseCITests(unittest.TestCase):
             step_block = steps_block[idx:] if next_idx == -1 else steps_block[idx:next_idx]
             self.assertIn("INFERYARD_HOST_LOCK_DIR: ${{ runner.temp }}/inferyard-host-lock", step_block, step_name)
             self.assertIn('mkdir -p "$INFERYARD_HOST_LOCK_DIR"', step_block, step_name)
+
+    def test_check_host_lock_handles_permission_denied_and_symlink(self) -> None:
+        if release_ci._FCNTL is None:
+            self.skipTest("Unix flock host lock test requires fcntl")
+        with tempfile.TemporaryDirectory() as td:
+            lock_dir = Path(td)
+            self.assertIsNone(release_ci.check_host_lock(lock_dir))
+            for err_no, expected in (
+                (errno.EACCES, "host lock unreadable"),
+                (errno.EPERM, "host lock unreadable"),
+                (errno.ELOOP, "unsafe host lock symlink"),
+            ):
+                with self.subTest(errno=err_no), mock.patch.object(
+                    os, "open", side_effect=OSError(err_no, "denied")
+                ):
+                    reason = release_ci.check_host_lock(lock_dir)
+                    self.assertIsNotNone(reason)
+                    assert reason is not None
+                    self.assertIn(expected, reason)
 
 
 if __name__ == "__main__":

@@ -549,6 +549,7 @@ jobs:
       - name: Run pipelined macOS integration gate
         shell: bash
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
           WORK_ROOT: ${{ runner.temp }}/engine-gate-work
@@ -609,6 +610,7 @@ jobs:
         if: needs.plan.outputs.linux_runner_json != '"ubuntu-24.04"'
         shell: bash
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WORK_ROOT: ${{ runner.temp }}/engine-gate-work
         run: |
           set -euo pipefail
@@ -621,6 +623,7 @@ jobs:
       - name: Run pipelined Linux integration gate
         shell: bash
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
           WORK_ROOT: ${{ runner.temp }}/engine-gate-work
@@ -729,6 +732,7 @@ jobs:
       - name: Warm Windows artifact cache from R2 staging mirror
         shell: pwsh
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WORK_ROOT: ${{ runner.temp }}/engine-gate-work
         run: |
           if (Test-Path "$env:WORK_ROOT\plan\r2-staged-keys.json") {
@@ -740,6 +744,7 @@ jobs:
       - name: Run pipelined Windows integration gate
         shell: pwsh
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
           WORK_ROOT: ${{ runner.temp }}/engine-gate-work
@@ -1254,6 +1259,8 @@ jobs:
         if: needs.plan.outputs.darwin_is_self_hosted == 'true'
         timeout-minutes: 5
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           missing="$(mise ls --current --missing --json)"
