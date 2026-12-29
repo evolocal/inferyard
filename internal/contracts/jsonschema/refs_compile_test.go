@@ -212,6 +212,8 @@ func TestDraft07CompatibilityAndInvalidSchemasRejectedAtCompile(t *testing.T) {
 		"bad_content_schema": `{"contentSchema":42}`,
 		"bad_vocabulary":     `{"$vocabulary":{"https://example.com/v":"yes"}}`,
 		"bad_dynamic_anchor": `{"$dynamicAnchor":"9bad"}`,
+		"draft4_exmin_alone": `{"$schema":"http://json-schema.org/draft-04/schema#","exclusiveMinimum":true}`,
+		"draft4_exmax_alone": `{"$schema":"http://json-schema.org/draft-04/schema#","exclusiveMaximum":false}`,
 	}
 	for name, raw := range invalidSchemas {
 		doc := mustUnmarshal(t, raw)
@@ -246,6 +248,35 @@ func TestDynamicRefLegacyDraftsAndBasicOutputContract(t *testing.T) {
 	}
 	if err := dynSelf.Validate(mustUnmarshal(t, `{"child":3}`)); err == nil {
 		t.Fatal("invalid recursive $dynamicRef document accepted")
+	} else {
+		var dynVE *ValidationError
+		if !errors.As(err, &dynVE) {
+			t.Fatalf("expected ValidationError, got %v", err)
+		}
+		dynBasic := dynVE.BasicOutput()
+		if len(dynBasic.Errors) == 0 || dynBasic.Errors[0].AbsoluteKeywordLocation != "urn:dyn:tree#/type" {
+			t.Fatalf("expected canonical AbsoluteKeywordLocation urn:dyn:tree#/type, got %+v", dynBasic.Errors)
+		}
+	}
+
+	recSch := mustCompile(t, `{
+		"$schema": "https://json-schema.org/draft/2019-09/schema",
+		"$id": "urn:rec:tree",
+		"$recursiveAnchor": true,
+		"type": "object",
+		"properties": {"child": {"$recursiveRef": "#"}}
+	}`)
+	if err := recSch.Validate(mustUnmarshal(t, `{"child": 3}`)); err == nil {
+		t.Fatal("invalid $recursiveRef document accepted")
+	} else {
+		var recVE *ValidationError
+		if !errors.As(err, &recVE) {
+			t.Fatalf("expected ValidationError, got %v", err)
+		}
+		recBasic := recVE.BasicOutput()
+		if len(recBasic.Errors) == 0 || !strings.Contains(recBasic.Errors[0].KeywordLocation, "/$recursiveRef/") {
+			t.Fatalf("expected /$recursiveRef/ in KeywordLocation, got %+v", recBasic.Errors)
+		}
 	}
 
 	c := NewCompiler()
@@ -349,5 +380,8 @@ func TestDynamicRefLegacyDraftsAndBasicOutputContract(t *testing.T) {
 	firstUnit, _ := errsList[0].(map[string]any)
 	if _, isStr := firstUnit["error"].(string); !isStr {
 		t.Fatalf("expected BasicOutput unit error to serialize as string, got %T (%s)", firstUnit["error"], rawBasic)
+	}
+	if _, hasUpperAbs := firstUnit["AbsoluteKeywordLocation"].(string); !hasUpperAbs {
+		t.Fatalf("expected JSON key AbsoluteKeywordLocation, got %s", rawBasic)
 	}
 }

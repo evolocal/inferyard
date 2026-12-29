@@ -47,6 +47,7 @@ type Schema struct {
 	ref            *Schema
 	refRaw         string
 	dynRefAnchor   string
+	dynRefKeyword  string
 	dynRefFallback *Schema
 	resDynAnchors  map[string]*Schema
 

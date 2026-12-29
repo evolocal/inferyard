@@ -25,7 +25,7 @@ type ValidationError struct {
 type OutputUnit struct {
 	Valid                   bool         `json:"valid"`
 	KeywordLocation         string       `json:"keywordLocation"`
-	AbsoluteKeywordLocation string       `json:"absoluteKeywordLocation,omitempty"`
+	AbsoluteKeywordLocation string       `json:"AbsoluteKeywordLocation,omitempty"`
 	InstanceLocation        string       `json:"instanceLocation"`
 	Error                   *OutputError `json:"error,omitempty"`
 	Errors                  []OutputUnit `json:"errors,omitempty"`

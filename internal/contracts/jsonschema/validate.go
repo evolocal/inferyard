@@ -88,7 +88,11 @@ func (s *Schema) validate(v any, loc []string, kwPath string, active []*Schema, 
 				}
 			}
 		}
-		dynErr, dynAnn := target.validate(v, loc, kwPath+"/$dynamicRef", nextActive, nextScopes)
+		dynKW := s.dynRefKeyword
+		if dynKW == "" {
+			dynKW = "/$dynamicRef"
+		}
+		dynErr, dynAnn := target.validate(v, loc, kwPath+dynKW, nextActive, nextScopes)
 		if dynErr != nil {
 			causes = append(causes, dynErr)
 		} else {

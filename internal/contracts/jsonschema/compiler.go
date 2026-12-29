@@ -3,6 +3,7 @@ package jsonschema
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -14,6 +15,7 @@ type Compiler struct {
 	resources          map[string]any
 	anchors            map[string]map[string]any
 	dynamicAnchors     map[string]map[string]any
+	anchorPtrs         map[string]map[string]string
 	compiledDynAnchors map[string]map[string]*Schema
 	compiled           map[string]*Schema
 }
@@ -24,6 +26,7 @@ func NewCompiler() *Compiler {
 		resources:          make(map[string]any),
 		anchors:            make(map[string]map[string]any),
 		dynamicAnchors:     make(map[string]map[string]any),
+		anchorPtrs:         make(map[string]map[string]string),
 		compiledDynAnchors: make(map[string]map[string]*Schema),
 		compiled:           make(map[string]*Schema),
 	}
@@ -53,10 +56,17 @@ func (c *Compiler) AddResource(rawURL string, doc any) error {
 		return fmt.Errorf("schema resource %q must be a JSON object or boolean", rawURL)
 	}
 	c.resources[docURL] = doc
-	return c.indexResource(docURL, doc, c.defaultDraft)
+	return c.indexResource(docURL, "", doc, c.defaultDraft)
 }
 
-func (c *Compiler) indexResource(baseURL string, node any, draft *Draft) error {
+func (c *Compiler) recordAnchorPtr(baseURL, name, ptr string) {
+	if c.anchorPtrs[baseURL] == nil {
+		c.anchorPtrs[baseURL] = make(map[string]string)
+	}
+	c.anchorPtrs[baseURL][name] = ptr
+}
+
+func (c *Compiler) indexResource(baseURL, ptr string, node any, draft *Draft) error {
 	obj, ok := node.(map[string]any)
 	if !ok {
 		return nil
@@ -73,6 +83,7 @@ func (c *Compiler) indexResource(baseURL string, node any, draft *Draft) error {
 		draft = d
 	}
 	curBase := baseURL
+	curPtr := ptr
 	idKey := "$id"
 	if draft.version == 4 {
 		if _, hasDollarID := obj["$id"]; !hasDollarID {
@@ -94,11 +105,13 @@ func (c *Compiler) indexResource(baseURL string, node any, draft *Draft) error {
 					c.anchors[resolved] = make(map[string]any)
 				}
 				c.anchors[resolved][frag] = obj
+				c.recordAnchorPtr(resolved, frag, curPtr)
 			} else {
 				return fmt.Errorf("%s %q at %s must not contain a non-empty fragment", idKey, idStr, baseURL)
 			}
 		} else {
 			curBase = resolved
+			curPtr = ""
 			c.resources[curBase] = obj
 		}
 	}
@@ -111,6 +124,7 @@ func (c *Compiler) indexResource(baseURL string, node any, draft *Draft) error {
 			c.anchors[curBase] = make(map[string]any)
 		}
 		c.anchors[curBase][aStr] = obj
+		c.recordAnchorPtr(curBase, aStr, curPtr)
 	}
 	if rawDynAnchor, exists := obj["$dynamicAnchor"]; exists {
 		aStr, ok := rawDynAnchor.(string)
@@ -121,6 +135,7 @@ func (c *Compiler) indexResource(baseURL string, node any, draft *Draft) error {
 			c.dynamicAnchors[curBase] = make(map[string]any)
 		}
 		c.dynamicAnchors[curBase][aStr] = obj
+		c.recordAnchorPtr(curBase, aStr, curPtr)
 	}
 	if rawRecAnchor, exists := obj["$recursiveAnchor"]; exists {
 		b, ok := rawRecAnchor.(bool)
@@ -132,12 +147,14 @@ func (c *Compiler) indexResource(baseURL string, node any, draft *Draft) error {
 				c.dynamicAnchors[curBase] = make(map[string]any)
 			}
 			c.dynamicAnchors[curBase][recursiveAnchorKey] = obj
+			c.recordAnchorPtr(curBase, recursiveAnchorKey, curPtr)
 		}
 	}
 	for _, mapKey := range []string{"$defs", "definitions", "properties", "patternProperties", "dependentSchemas"} {
 		if sub, ok := obj[mapKey].(map[string]any); ok {
 			for _, k := range sortedMapKeys(sub) {
-				if err := c.indexResource(curBase, sub[k], draft); err != nil {
+				childPtr := curPtr + "/" + escapePointerToken(mapKey) + "/" + escapePointerToken(k)
+				if err := c.indexResource(curBase, childPtr, sub[k], draft); err != nil {
 					return err
 				}
 			}
@@ -145,15 +162,17 @@ func (c *Compiler) indexResource(baseURL string, node any, draft *Draft) error {
 	}
 	if deps, ok := obj["dependencies"].(map[string]any); ok {
 		for _, k := range sortedMapKeys(deps) {
-			if err := c.indexResource(curBase, deps[k], draft); err != nil {
+			childPtr := curPtr + "/dependencies/" + escapePointerToken(k)
+			if err := c.indexResource(curBase, childPtr, deps[k], draft); err != nil {
 				return err
 			}
 		}
 	}
 	for _, arrKey := range []string{"allOf", "anyOf", "oneOf", "prefixItems"} {
 		if arr, ok := obj[arrKey].([]any); ok {
-			for _, item := range arr {
-				if err := c.indexResource(curBase, item, draft); err != nil {
+			for idx, item := range arr {
+				childPtr := curPtr + "/" + arrKey + "/" + strconv.Itoa(idx)
+				if err := c.indexResource(curBase, childPtr, item, draft); err != nil {
 					return err
 				}
 			}
@@ -169,15 +188,16 @@ func (c *Compiler) indexResource(baseURL string, node any, draft *Draft) error {
 		}
 		if singleKey == "items" {
 			if arr, isArr := child.([]any); isArr {
-				for _, item := range arr {
-					if err := c.indexResource(curBase, item, draft); err != nil {
+				for idx, item := range arr {
+					childPtr := curPtr + "/items/" + strconv.Itoa(idx)
+					if err := c.indexResource(curBase, childPtr, item, draft); err != nil {
 						return err
 					}
 				}
 				continue
 			}
 		}
-		if err := c.indexResource(curBase, child, draft); err != nil {
+		if err := c.indexResource(curBase, curPtr+"/"+singleKey, child, draft); err != nil {
 			return err
 		}
 	}
@@ -239,6 +259,7 @@ func (c *Compiler) compileTarget(docURL, frag string, draft *Draft) (*Schema, er
 		}
 	}
 	var target any
+	actualPtr := frag
 	if frag == "" {
 		target = doc
 	} else if strings.HasPrefix(frag, "/") {
@@ -255,10 +276,18 @@ func (c *Compiler) compileTarget(docURL, frag string, draft *Draft) (*Schema, er
 			return nil, fmt.Errorf("unresolved anchor #%s in %s", frag, docURL)
 		}
 		target = anchorNode
+		actualPtr = c.anchorPtrs[docURL][frag]
 	}
-	sch := &Schema{url: cacheKey, draft: draft}
+	canonKey := docURL + "#" + actualPtr
+	if existing, ok := c.compiled[canonKey]; ok {
+		c.compiled[cacheKey] = existing
+		return existing, nil
+	}
+	sch := &Schema{url: canonKey, draft: draft}
+	c.compiled[canonKey] = sch
 	c.compiled[cacheKey] = sch
-	if err := c.populateSchema(sch, target, docURL, frag, draft); err != nil {
+	if err := c.populateSchema(sch, target, docURL, actualPtr, draft); err != nil {
+		delete(c.compiled, canonKey)
 		delete(c.compiled, cacheKey)
 		return nil, err
 	}
@@ -319,6 +348,7 @@ func (c *Compiler) populateSchema(sch *Schema, node any, baseURL, ptr string, dr
 		if frag == "" {
 			baseURL = resolved
 			ptr = ""
+			sch.url = baseURL + "#"
 			if _, exists := c.compiled[baseURL+"#"]; !exists {
 				c.compiled[baseURL+"#"] = sch
 			}
@@ -420,6 +450,7 @@ func (c *Compiler) compileDynamicRef(sch *Schema, obj map[string]any, baseURL, p
 			return err
 		}
 		sch.dynRefFallback = fallback
+		sch.dynRefKeyword = "/$dynamicRef"
 		if targetFrag != "" && !strings.HasPrefix(targetFrag, "/") {
 			if _, isDyn := c.dynamicAnchors[targetDoc][targetFrag]; isDyn {
 				sch.dynRefAnchor = targetFrag
@@ -436,6 +467,7 @@ func (c *Compiler) compileDynamicRef(sch *Schema, obj map[string]any, baseURL, p
 			return err
 		}
 		sch.dynRefFallback = fallback
+		sch.dynRefKeyword = "/$recursiveRef"
 		if _, isRec := c.dynamicAnchors[baseURL][recursiveAnchorKey]; isRec {
 			sch.dynRefAnchor = recursiveAnchorKey
 		}

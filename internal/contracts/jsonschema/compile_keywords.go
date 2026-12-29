@@ -140,7 +140,10 @@ func (c *Compiler) compileNumericAndString(sch *Schema, obj map[string]any, base
 			if !ok {
 				return fmt.Errorf("exclusiveMinimum at %s#%s must be a boolean in Draft-04", baseURL, ptr)
 			}
-			if b && sch.minimum != nil {
+			if sch.minimum == nil {
+				return fmt.Errorf("exclusiveMinimum at %s#%s requires minimum in Draft-04", baseURL, ptr)
+			}
+			if b {
 				sch.exclusiveMinimum = sch.minimum
 				sch.minimum = nil
 			}
@@ -158,7 +161,10 @@ func (c *Compiler) compileNumericAndString(sch *Schema, obj map[string]any, base
 			if !ok {
 				return fmt.Errorf("exclusiveMaximum at %s#%s must be a boolean in Draft-04", baseURL, ptr)
 			}
-			if b && sch.maximum != nil {
+			if sch.maximum == nil {
+				return fmt.Errorf("exclusiveMaximum at %s#%s requires maximum in Draft-04", baseURL, ptr)
+			}
+			if b {
 				sch.exclusiveMaximum = sch.maximum
 				sch.maximum = nil
 			}
