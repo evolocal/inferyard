@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -150,6 +151,13 @@ func TestServiceManagerLifecycleProbeStopAndCrash(t *testing.T) {
 	}
 
 	stateDir := t.TempDir()
+	probeLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate isolated service port base: %v", err)
+	}
+	portStart := min(probeLn.Addr().(*net.TCPAddr).Port, 65000)
+	_ = probeLn.Close()
+	t.Setenv("INFERYARD_SERVICE_PORT_START", strconv.Itoa(portStart))
 	dbRef := &agentDBRef{stateDir: stateDir}
 	defer dbRef.Close()
 	receipts := NewReceiptStore(ReceiptStoreOptions{StateDir: stateDir, DBRef: dbRef})
