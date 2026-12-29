@@ -9,34 +9,34 @@
       "bundle_version": "3.1.0",
       "category_scores": {
         "classification": {
+          "pass_rate": 1,
           "passed": 20,
-          "total": 20,
-          "pass_rate": 1
+          "total": 20
         },
         "extraction": {
+          "pass_rate": 1,
           "passed": 20,
-          "total": 20,
-          "pass_rate": 1
+          "total": 20
         },
         "instruction": {
+          "pass_rate": 0.95,
           "passed": 19,
-          "total": 20,
-          "pass_rate": 0.95
+          "total": 20
         },
         "math": {
+          "pass_rate": 1,
           "passed": 20,
-          "total": 20,
-          "pass_rate": 1
+          "total": 20
         },
         "qa": {
+          "pass_rate": 0.95,
           "passed": 19,
-          "total": 20,
-          "pass_rate": 0.95
+          "total": 20
         },
         "structured": {
+          "pass_rate": 1,
           "passed": 20,
-          "total": 20,
-          "pass_rate": 1
+          "total": 20
         }
       },
       "context_size": 8192,
@@ -63,6 +63,8 @@
           "-b",
           "2048"
         ],
+        "context_size": 8192,
+        "gpu_layers": 99,
         "startup_args": [
           "-np",
           "1",
@@ -73,18 +75,16 @@
           "-b",
           "2048"
         ],
-        "context_size": 8192,
-        "gpu_layers": 99,
         "tuning": {
-          "source": "llama_cpp_auto",
           "answer_class": "exact",
-          "mode": "quick",
-          "gain_pct": 1.5855925417502803,
           "base_tps": 60.23791173395782,
-          "tuned_tps": 61.19303956971757,
           "changed_args": [
             "-b"
-          ]
+          ],
+          "gain_pct": 1.5855925417502803,
+          "mode": "quick",
+          "source": "llama_cpp_auto",
+          "tuned_tps": 61.19303956971757
         }
       },
       "measured_at": "2026-12-24T11:53:17.161033+00:00",
@@ -240,42 +240,42 @@
       "bundle_version": "3.1.0",
       "category_scores": {
         "classification": {
-          "pass_rate": 1,
           "passed": 20,
-          "total": 20
+          "total": 20,
+          "pass_rate": 1
         },
         "extraction": {
-          "pass_rate": 1,
           "passed": 20,
-          "total": 20
+          "total": 20,
+          "pass_rate": 1
         },
         "instruction": {
-          "pass_rate": 0.95,
           "passed": 19,
-          "total": 20
+          "total": 20,
+          "pass_rate": 0.95
         },
         "math": {
-          "pass_rate": 1,
           "passed": 20,
-          "total": 20
+          "total": 20,
+          "pass_rate": 1
         },
         "qa": {
-          "pass_rate": 1,
-          "passed": 20,
-          "total": 20
+          "passed": 19,
+          "total": 20,
+          "pass_rate": 0.95
         },
         "structured": {
-          "pass_rate": 0.95,
-          "passed": 19,
-          "total": 20
+          "passed": 20,
+          "total": 20,
+          "pass_rate": 1
         }
       },
       "context_size": 8192,
-      "decode_tps": 217.47,
+      "decode_tps": 231.07,
       "engine": "splash",
       "hardware_label": "Apple M5 Pro 64GB",
-      "latency_p50_ms": 665.08,
-      "latency_p95_ms": 6020.89,
+      "latency_p50_ms": 623.87,
+      "latency_p95_ms": 6332.64,
       "launch_config": {
         "command": [
           "splash",
@@ -287,28 +287,45 @@
           "--served-model-name",
           "Qwen4-35B-A3B",
           "--announce-served-name",
-          "--kv-format=bf16",
-          "--verify-rows=all"
+          "--no-webui",
+          "--max-concurrent-requests",
+          "1",
+          "--ple-memory",
+          "off"
         ],
-        "context_size": 8192,
         "startup_args": [
           "--served-model-name",
           "Qwen4-35B-A3B",
           "--announce-served-name",
-          "--kv-format=bf16",
-          "--verify-rows=all"
-        ]
+          "--no-webui",
+          "--max-concurrent-requests",
+          "1",
+          "--ple-memory",
+          "off"
+        ],
+        "context_size": 8192,
+        "tuning": {
+          "source": "splash_auto",
+          "answer_class": "exact",
+          "mode": "thorough",
+          "gain_pct": 5.569811891060121,
+          "base_tps": 198.782579901568,
+          "tuned_tps": 209.85439567428162,
+          "changed_args": [
+            "--ple-memory"
+          ]
+        }
       },
-      "measured_at": "2026-12-24T05:14:14.592031+00:00",
-      "output_tps": 189.59,
+      "measured_at": "2026-12-29T08:23:03.187072+00:00",
+      "output_tps": 199.01,
       "pass_rate": 0.9833,
       "passed": 118,
-      "peak_mem_bytes": 3490283520,
+      "peak_mem_bytes": 14140751872,
       "reasoning_mode": "on",
       "scorer_version": "phase2.v3",
-      "source_run_id": "20261224T043424Z-8af049c4c188b4520a7b8e72fb117c07",
+      "source_run_id": "20261229T081847Z-9e9db94fafb096d9a43438b1ee7d742b",
       "speed_metric": "decode_tps",
-      "speed_tps": 217.47,
+      "speed_tps": 231.07,
       "suite": "zh-core",
       "total": 120
     }
