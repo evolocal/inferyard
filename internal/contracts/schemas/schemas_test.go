@@ -116,4 +116,34 @@ func TestValidateJSONFileEnforcesFullDraft202012Schema(t *testing.T) {
 	if err := ValidateJSONFile(schemaFile, badPath); err == nil {
 		t.Fatal("expected explicit schema file validation to reject invalid kind")
 	}
+
+	numSchema := filepath.Join(tmp, "number.json")
+	rootSchema := filepath.Join(tmp, "root.json")
+	goodLocal := filepath.Join(tmp, "good.json")
+	badLocal := filepath.Join(tmp, "bad.json")
+	netSchema := filepath.Join(tmp, "net.json")
+	if err := os.WriteFile(numSchema, []byte(`{"type":"number"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rootSchema, []byte(`{"type":"object","properties":{"n":{"$ref":"number.json"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goodLocal, []byte(`{"n":42}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badLocal, []byte(`{"n":"bad"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(netSchema, []byte(`{"$ref":"https://example.com/remote.json"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateJSONFile(rootSchema, goodLocal); err != nil {
+		t.Fatalf("expected adjacent local $ref to validate: %v", err)
+	}
+	if err := ValidateJSONFile(rootSchema, badLocal); err == nil {
+		t.Fatal("expected adjacent local $ref to reject invalid value")
+	}
+	if err := ValidateJSONFile(netSchema, goodLocal); err == nil {
+		t.Fatal("expected remote http(s) $ref to remain forbidden")
+	}
 }

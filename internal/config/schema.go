@@ -11,10 +11,8 @@ import (
 	"strings"
 	"sync"
 
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
-	"github.com/santhosh-tekuri/jsonschema/v6/kind"
-
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/jsonschema"
 	"inferyard/internal/contracts/schemas"
 	"inferyard/internal/evidence"
 )
@@ -29,14 +27,14 @@ var (
 	configBranches    [2][3]compiledBranch
 	configSchemasErr  error
 	schemaKindReasons = map[reflect.Type]string{
-		reflect.TypeFor[*kind.Type](): "invalid type or non-finite number", reflect.TypeFor[*kind.Const](): "must equal the fixed contract value",
-		reflect.TypeFor[*kind.Enum](): "unsupported enum value", reflect.TypeFor[*kind.Minimum](): "violates minimum",
-		reflect.TypeFor[*kind.Maximum](): "violates maximum", reflect.TypeFor[*kind.ExclusiveMinimum](): "violates exclusiveMinimum",
-		reflect.TypeFor[*kind.ExclusiveMaximum](): "violates exclusiveMaximum", reflect.TypeFor[*kind.MinLength](): "must not be empty",
-		reflect.TypeFor[*kind.MaxLength](): "string exceeds maximum length", reflect.TypeFor[*kind.Pattern](): "invalid format",
-		reflect.TypeFor[*kind.MinItems](): "too few items", reflect.TypeFor[*kind.MaxItems](): "too many items",
-		reflect.TypeFor[*kind.MinProperties](): "too few fields", reflect.TypeFor[*kind.OneOf](): "does not match the allowed types or variants",
-		reflect.TypeFor[*kind.AnyOf](): "does not match the allowed types or variants",
+		reflect.TypeFor[*jsonschema.TypeKind](): "invalid type or non-finite number", reflect.TypeFor[*jsonschema.ConstKind](): "must equal the fixed contract value",
+		reflect.TypeFor[*jsonschema.EnumKind](): "unsupported enum value", reflect.TypeFor[*jsonschema.MinimumKind](): "violates minimum",
+		reflect.TypeFor[*jsonschema.MaximumKind](): "violates maximum", reflect.TypeFor[*jsonschema.ExclusiveMinimumKind](): "violates exclusiveMinimum",
+		reflect.TypeFor[*jsonschema.ExclusiveMaximumKind](): "violates exclusiveMaximum", reflect.TypeFor[*jsonschema.MinLengthKind](): "must not be empty",
+		reflect.TypeFor[*jsonschema.MaxLengthKind](): "string exceeds maximum length", reflect.TypeFor[*jsonschema.PatternKind](): "invalid format",
+		reflect.TypeFor[*jsonschema.MinItemsKind](): "too few items", reflect.TypeFor[*jsonschema.MaxItemsKind](): "too many items",
+		reflect.TypeFor[*jsonschema.MinPropertiesKind](): "too few fields", reflect.TypeFor[*jsonschema.OneOfKind](): "does not match the allowed types or variants",
+		reflect.TypeFor[*jsonschema.AnyOfKind](): "does not match the allowed types or variants",
 	}
 )
 
@@ -288,12 +286,12 @@ func schemaErrorToContract(err error, root string) *evidence.ContractError {
 		}
 	}
 	switch k := cur.ErrorKind.(type) {
-	case *kind.Required:
+	case *jsonschema.RequiredKind:
 		if len(k.Missing) > 0 {
 			field = fieldPath(field, slices.Min(k.Missing))
 		}
 		return &evidence.ContractError{Field: field, Reason: "required field missing"}
-	case *kind.AdditionalProperties:
+	case *jsonschema.AdditionalPropertiesKind:
 		if len(k.Properties) > 0 {
 			field = fieldPath(field, slices.Min(k.Properties))
 		}

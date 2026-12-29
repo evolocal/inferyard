@@ -5,14 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
-
+	"inferyard/internal/contracts/jsonschema"
 	embeddedschemas "inferyard/internal/embedded/schemas"
 )
 
@@ -87,15 +87,59 @@ func ValidateJSONFile(schemaRef, jsonPath string) error {
 	return nil
 }
 
+type localFileLoader struct{}
+
+func (localFileLoader) Load(rawURL string) (any, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "file" {
+		return nil, fmt.Errorf("external schema reference %q is not allowed", rawURL)
+	}
+	p := filepath.FromSlash(u.Path)
+	if len(p) >= 3 && p[0] == filepath.Separator && p[2] == ':' {
+		p = p[1:]
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, fmt.Errorf("read referenced schema %s: %w", p, err)
+	}
+	return jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+}
+
+func fileURLFromPath(absPath string) string {
+	slashed := filepath.ToSlash(absPath)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String()
+}
+
 func compileSchemaRef(schemaRef string) (*jsonschema.Schema, error) {
 	if slices.Contains(ExportedSchemas, schemaRef) {
 		return Compile(schemaRef)
 	}
-	raw, err := os.ReadFile(schemaRef)
+	absPath, err := filepath.Abs(schemaRef)
+	if err != nil {
+		return nil, fmt.Errorf("resolve schema %s: %w", schemaRef, err)
+	}
+	raw, err := os.ReadFile(absPath)
 	if err != nil {
 		return nil, fmt.Errorf("read schema %s: %w", schemaRef, err)
 	}
-	return CompileBytes("file://"+filepath.ToSlash(schemaRef), raw)
+	schemaURL := fileURLFromPath(absPath)
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("parse schema %s: %w", schemaURL, err)
+	}
+	c := jsonschema.NewCompiler()
+	c.UseLoader(localFileLoader{})
+	if err := c.AddResource(schemaURL, doc); err != nil {
+		return nil, fmt.Errorf("add schema resource %s: %w", schemaURL, err)
+	}
+	sch, err := c.Compile(schemaURL)
+	if err != nil {
+		return nil, fmt.Errorf("compile schema %s: %w", schemaURL, err)
+	}
+	return sch, nil
 }
 
 func ValidateDir(targetDir string) ([]string, error) {
