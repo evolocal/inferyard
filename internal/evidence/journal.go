@@ -369,9 +369,9 @@ func (j *TrialJournal) PrepareRequest(record map[string]any) error {
 			}
 			ordinal = ord
 		}
-		cleanedBody := cleanMap(j.redactor, body)
+		cleanedBody := sanitizeRequestBodyForEvidence(cleanMap(j.redactor, body))
 		bodySHA, e1 := canonicaljson.Digest(cleanedBody, true)
-		msgDigest, e2 := canonicaljson.Digest(cleanedBody["messages"], true)
+		msgDigest, e2 := MessagesSHA256(cleanedBody["messages"])
 		if firstErr(e1, e2) != nil {
 			return NewEvidenceError("invalid_prepared_request")
 		}
@@ -590,7 +590,7 @@ func (j *TrialJournal) checkPreparedStartLocked(phase, reqID string, body map[st
 	if msgHash == "" && body != nil {
 		if msgs, has := body["messages"]; has {
 			var err error
-			if msgHash, err = canonicaljson.Digest(cleanValue(j.redactor, msgs), true); err != nil {
+			if msgHash, err = MessagesSHA256(cleanValue(j.redactor, msgs)); err != nil {
 				return NewEvidenceError("request_messages_hash_mismatch")
 			}
 		}

@@ -331,13 +331,22 @@ func inspectGGUFEntriesDetailedCtx(ctx context.Context, paths []string, skipSeco
 			standalone = append(standalone, cand)
 		}
 	}
-	compTargets, compByPath := map[string]bool{}, make(map[string]config.ResolvedModelCompanions, len(standalone))
-	for _, p := range standalone {
+	compTargets, compByPath := map[string]bool{}, make(map[string]config.ResolvedModelCompanions, len(standalone)+len(groups))
+	registerComp := func(p string) {
+		if p == "" {
+			return
+		}
 		comp := config.ResolveModelCompanions(p)
 		compByPath[p] = comp
 		for _, cp := range append(slices.Clone(comp.PresentPaths), comp.RawPaths...) {
 			compTargets[safeResolveText(cp)] = true
 		}
+	}
+	for _, p := range standalone {
+		registerComp(p)
+	}
+	for _, shards := range groups {
+		registerComp(shards[1])
 	}
 	var filtered []sItem
 	for _, p := range standalone {
@@ -373,24 +382,7 @@ func inspectGGUFEntriesDetailedCtx(ctx context.Context, paths []string, skipSeco
 					if asString(info["status"]) == "available" && res.hasSplitCount && res.splitCount > 1 {
 						markSplitGGUFIncomplete(info)
 					}
-					files := singleFile(info, it.resolved)
-					if len(it.comp.Declared) > 0 {
-						if reason := missingCompanionReason(it.comp); reason != "" {
-							info["status"], info["reason"] = "unavailable", reason
-							delete(info, "chat_template_available")
-						} else if asString(info["status"]) == "available" && len(it.comp.PresentPaths) > 0 {
-							seen, total := map[string]bool{it.resolved: true}, asInt64Default(info["size_bytes"], 0)
-							for _, cp := range it.comp.PresentPaths {
-								if k := safeResolveText(cp); !seen[k] {
-									seen[k] = true
-									if st, ok := isRegFile(cp); ok {
-										total, files = total+st.Size(), append(files, ggufFileSize{k, st.Size()})
-									}
-								}
-							}
-							info["size_bytes"] = total
-						}
-					}
+					files := applyCompanionsToGGUFEntry(info, singleFile(info, it.resolved), it.comp)
 					slots[idx], keep[idx] = ggufInspectedEntry{info, files}, true
 					continue
 				}
@@ -411,10 +403,12 @@ func inspectGGUFEntriesDetailedCtx(ctx context.Context, paths []string, skipSeco
 					if res.hasSplitCount && res.splitCount != int64(k.total) {
 						markSplitGGUFIncomplete(info)
 					}
+					sFiles = applyCompanionsToGGUFEntry(info, sFiles, compByPath[primary])
 					slots[idx], keep[idx] = ggufInspectedEntry{info, sFiles}, true
 				} else {
 					info["name"] = k.prefix
-					slots[idx], keep[idx] = ggufInspectedEntry{info, singleFile(info, safeResolveText(primary))}, true
+					files := applyCompanionsToGGUFEntry(info, singleFile(info, safeResolveText(primary)), compByPath[primary])
+					slots[idx], keep[idx] = ggufInspectedEntry{info, files}, true
 				}
 			}
 		}()

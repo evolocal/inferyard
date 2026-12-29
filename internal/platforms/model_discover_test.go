@@ -112,3 +112,50 @@ func TestCustomTokenizerChatTemplateFreezing(t *testing.T) {
 		t.Fatal("cross-repo auto_map must be rejected")
 	}
 }
+
+func TestDiscoverShardedGGUFMMProjCompanion(t *testing.T) {
+	dir := t.TempDir()
+	primary := filepath.Join(dir, "Demo-00001-of-00002.gguf")
+	second := filepath.Join(dir, "Demo-00002-of-00002.gguf")
+	mmproj := filepath.Join(dir, "mmproj-Demo.gguf")
+	writeTestGGUF(t, primary, map[string]any{"general.architecture": "llama", "split.no": uint32(0), "split.count": uint32(2), "tokenizer.chat_template": "ok"}, 8)
+	writeTestGGUF(t, second, map[string]any{"split.no": uint32(1), "split.count": uint32(2)}, 8)
+	if err := os.WriteFile(filepath.Join(dir, "source.json"), []byte(`{"definition":"remote_model_source.v3","kind":"gguf_sharded","path":"Demo-00001-of-00002.gguf","companions":[{"role":"mmproj","path":"mmproj-Demo.gguf"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	models, err := DiscoverModels(context.Background(), []string{dir}, "")
+	if err != nil || len(models) != 1 {
+		t.Fatalf("missing mmproj: err=%v len=%d", err, len(models))
+	}
+	if models[0]["status"] != "unavailable" || models[0]["reason"] != "mmproj_companion_missing" {
+		t.Fatalf("expected mmproj_companion_missing, got status=%v reason=%v", models[0]["status"], models[0]["reason"])
+	}
+	writeTestGGUF(t, mmproj, map[string]any{"general.architecture": "clip", "general.name": "mmproj-Demo"}, 8)
+	st1, _ := os.Stat(primary)
+	st2, _ := os.Stat(second)
+	stM, _ := os.Stat(mmproj)
+	models, err = DiscoverModels(context.Background(), []string{dir}, "")
+	if err != nil || len(models) != 1 {
+		t.Fatalf("present mmproj: err=%v len=%d", err, len(models))
+	}
+	if models[0]["status"] != "available" {
+		t.Fatalf("expected available with present mmproj, got status=%v reason=%v", models[0]["status"], models[0]["reason"])
+	}
+	wantBytes := st1.Size() + st2.Size() + stM.Size()
+	if got := asInt64Default(models[0]["size_bytes"], 0); got != wantBytes {
+		t.Fatalf("size_bytes = %d, want %d (shard1+shard2+mmproj)", got, wantBytes)
+	}
+	if err := os.Remove(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(mmproj); err != nil {
+		t.Fatal(err)
+	}
+	models, err = DiscoverModels(context.Background(), []string{dir}, "")
+	if err != nil || len(models) != 1 {
+		t.Fatalf("incomplete shard: err=%v len=%d", err, len(models))
+	}
+	if models[0]["reason"] != "split_gguf_incomplete" {
+		t.Fatalf("expected split_gguf_incomplete to take precedence, got %v", models[0]["reason"])
+	}
+}

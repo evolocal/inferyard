@@ -1,6 +1,11 @@
 package runtime
 
 import (
+	"bytes"
+	"encoding/base64"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -93,5 +98,28 @@ func TestApplyVisionAttachmentsAndJournalRoundTrip(t *testing.T) {
 	}
 	if err := evidence.VerifyMessageSnapshotsWithEvents(te, events); err != nil {
 		t.Fatalf("VerifyMessageSnapshotsWithEvents: %v", err)
+	}
+	reqBodiesRaw, err := os.ReadFile(filepath.Join(j.Dir(), "request-bodies.jsonl"))
+	if err != nil {
+		t.Fatalf("ReadFile request-bodies.jsonl: %v", err)
+	}
+	for _, rawAtt := range multiCase["attachments"].([]any) {
+		asset, raw, err := bundles.LoadBundleAsset(doc, "", asString(rawAtt.(M)["asset_id"]))
+		if err != nil {
+			t.Fatalf("LoadBundleAsset: %v", err)
+		}
+		if bytes.Contains(reqBodiesRaw, []byte(base64.StdEncoding.EncodeToString(raw))) {
+			t.Fatalf("request-bodies.jsonl must not persist raw PNG base64 for %s", asset.AssetID)
+		}
+		wantRef := fmt.Sprintf("data:%s;sha256=%s;bytes=%d", asset.MIME, asset.SHA256, len(raw))
+		if !bytes.Contains(reqBodiesRaw, []byte(wantRef)) {
+			t.Fatalf("request-bodies.jsonl missing sanitized asset digest ref %q", wantRef)
+		}
+	}
+	for i := range 3 {
+		url := asString(asMap(parts[i].(M)["image_url"])["url"])
+		if !strings.HasPrefix(url, "data:image/png;base64,") {
+			t.Fatalf("PrepareRequest must not mutate HTTP body part[%d], got %q", i, url)
+		}
 	}
 }
