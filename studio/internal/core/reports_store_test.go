@@ -159,3 +159,29 @@ func TestHistoryHonorsHostLockDirEnv(t *testing.T) {
 		t.Fatalf("Status = %q, want dirty (Service.History ignored INFERYARD_HOST_LOCK_DIR)", hist.StandaloneRuns[0].Status)
 	}
 }
+
+func TestCleanWorkspaceArtifactsMapsDirtyHostState(t *testing.T) {
+	ws := initTestWorkspace(t)
+	lockDir := t.TempDir()
+	t.Setenv("INFERYARD_HOST_LOCK_DIR", lockDir)
+
+	lk, err := hostlock.Acquire(filepath.Join(lockDir, hostlock.LockFileName), filepath.Join(lockDir, hostlock.StateFileName))
+	must(t, err)
+	if _, err := lk.MarkDirty("dirty-cleanup-run", "http://127.0.0.1:8080", 1234, 5678, "req-1", "run"); err != nil {
+		_ = lk.Release()
+		t.Fatalf("MarkDirty: %v", err)
+	}
+	must(t, lk.Release())
+
+	s := newTestService(t, ws)
+	if _, apiErr := s.CleanWorkspaceArtifacts(); apiErr == nil || apiErr.Code != "host_lock_dirty" {
+		t.Fatalf("CleanWorkspaceArtifacts with dirty host state: got %+v, want host_lock_dirty", apiErr)
+	}
+
+	isolated := newTestService(t, ws, func(o *Options) {
+		o.HostStatePath = filepath.Join(t.TempDir(), hostlock.StateFileName)
+	})
+	if _, apiErr := isolated.CleanWorkspaceArtifacts(); apiErr != nil {
+		t.Fatalf("CleanWorkspaceArtifacts with isolated HostStatePath: %+v", apiErr)
+	}
+}

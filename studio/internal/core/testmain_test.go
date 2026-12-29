@@ -18,14 +18,29 @@ import (
 	"time"
 
 	"inferyard/internal/bundles"
+	"inferyard/internal/hostlock"
 )
+
+var baselineTestHostLockDir string
 
 func TestMain(m *testing.M) {
 	if os.Getenv("ENGINE_HELPER") == "1" {
 		runEngineHelper(os.Args[1:])
 		return
 	}
-	os.Exit(m.Run())
+	var ownedLockDir string
+	if envDir := strings.TrimSpace(os.Getenv(hostlock.LockDirEnv)); envDir != "" {
+		baselineTestHostLockDir = envDir
+	} else if dir, err := os.MkdirTemp("", "inferyard-core-hostlock-*"); err == nil {
+		ownedLockDir = dir
+		baselineTestHostLockDir = dir
+		_ = os.Setenv(hostlock.LockDirEnv, dir)
+	}
+	code := m.Run()
+	if ownedLockDir != "" {
+		_ = os.RemoveAll(ownedLockDir)
+	}
+	os.Exit(code)
 }
 
 func runEngineHelper(args []string) {
@@ -159,6 +174,9 @@ func newTestService(t *testing.T, ws string, opts ...func(*Options)) *Service {
 		mustWriteFile(t, settings, []byte(`{"workspace_root": `+strconv.Quote(ws)+`}`), 0o600)
 	}
 	o := Options{SettingsPath: settings, EngineStartTimeout: 3 * time.Second}
+	if envDir := strings.TrimSpace(os.Getenv(hostlock.LockDirEnv)); envDir == "" || envDir == baselineTestHostLockDir {
+		o.HostStatePath = filepath.Join(t.TempDir(), hostlock.StateFileName)
+	}
 	o.Update.DisableAutoDownload = true
 	o.EngineUpdate.DisableBackgroundCheck = true
 	for _, fn := range opts {

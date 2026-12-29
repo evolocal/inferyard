@@ -2055,7 +2055,7 @@ func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) 
 				res, err := cleanup.Run(cleanup.Options{Workspace: wsPath, Scope: cleanup.ScopeAll, Yes: true, HostLockPath: lockPath, ProcessStartTicks: s.runtimeStartTicksFn()})
 				if err != nil {
 					if be, ok := cleanup.IsBlocked(err); ok {
-						if code := map[string]string{"run_active": "run_active", "workspace_uninitialized": "settings_incomplete"}[be.Code]; code != "" {
+						if code := map[string]string{"run_active": "run_active", "workspace_uninitialized": "settings_incomplete", "host_state_dirty": "host_lock_dirty"}[be.Code]; code != "" {
 							return nil, Err(code)
 						}
 					}
