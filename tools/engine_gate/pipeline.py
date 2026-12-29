@@ -326,6 +326,8 @@ def _cmd_run_host(args: argparse.Namespace) -> int:
 
     rc = runner_main(argv)
     if args.allow_partial_exit and rc in {EXIT_PASS, EXIT_FAIL, EXIT_SKIPPED_BUSY, EXIT_SKIPPED_UNSUPPORTED}:
+        if rc == EXIT_SKIPPED_BUSY:
+            print("::warning::Engine gate host run skipped (exit 75: runner host lock busy or dirty); candidate tracks remain in AWAIT_RUNNER.")
         print(f"[run-host] completed with runner exit={rc} (partial results preserved for finalize)")
         return EXIT_PASS
     return rc
@@ -408,18 +410,22 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
         if resolved_tracks:
             actions.extend(resolve_healed_issues(resolved_tracks, repo=args.repo, dry_run=bool(args.dry_run)))
 
+    awaiting_csv = ",".join(f"{t.track}@{t.candidate_version}" for t in plan.awaiting_runner)
+    if plan.awaiting_runner:
+        print(f"::warning::Engine gate left {len(plan.awaiting_runner)} track(s) unverified (AWAIT_RUNNER): {awaiting_csv}")
     exit_code = EXIT_FAIL if merge_failed else (EXIT_AUTO_HEAL if plan.auto_heal else EXIT_PASS)
     summary_md = heal_md + ("\n## Pipeline Actions\n\n" + "\n".join(f"- {a}" for a in actions) + "\n" if actions else "")
     (out_dir / "finalize-summary.md").write_text(summary_md, encoding="utf-8")
     _write_json(out_dir / "finalize-summary.json", {
         "generated_at": utc_now_iso(), "exit_code": exit_code, "promoted_count": len(report.promoted),
-        "pr_merged": pr_merged,
-        "auto_heal_count": len(plan.auto_heal), "blocked_count": len(plan.block_and_report),
-        "fix_env_count": len(plan.fix_env_fixture), "awaiting_runner_count": len(plan.awaiting_runner),
-        "actions": list(actions),
+        "pr_merged": pr_merged, "auto_heal_count": len(plan.auto_heal), "blocked_count": len(plan.block_and_report),
+        "fix_env_count": len(plan.fix_env_fixture), "awaiting_runner_count": len(plan.awaiting_runner), "actions": list(actions),
     })
-    if args.github_output is not None and not pr_merged_written:
-        _write_github_outputs(args.github_output, {"pr_merged": str(pr_merged).lower()})
+    if args.github_output is not None:
+        gh_out = {"awaiting_runner_count": str(len(plan.awaiting_runner)), "awaiting_runner_tracks": awaiting_csv}
+        if not pr_merged_written:
+            gh_out["pr_merged"] = str(pr_merged).lower()
+        _write_github_outputs(args.github_output, gh_out)
     if args.step_summary is not None:
         args.step_summary.parent.mkdir(parents=True, exist_ok=True)
         with args.step_summary.open("a", encoding="utf-8") as fh:
@@ -484,13 +490,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(list(argv) if argv is not None else None)
-    if args.command == "discover":
-        return _cmd_discover(args)
-    if args.command == "run-host":
-        return _cmd_run_host(args)
-    if args.command == "finalize":
-        return _cmd_finalize(args)
-    return EXIT_FAIL
+    handlers = {"discover": _cmd_discover, "run-host": _cmd_run_host, "finalize": _cmd_finalize}
+    fn = handlers.get(args.command)
+    return fn(args) if fn is not None else EXIT_FAIL
 
 
 if __name__ == "__main__":

@@ -466,6 +466,16 @@ class NightlyCITests(unittest.TestCase):
                 step_block = block[idx:] if next_idx == -1 else block[idx:next_idx]
                 self.assertIn("GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}", step_block, msg=f"{job_name}/{step_name}")
 
+    def test_daily_engine_gate_finalize_surfaces_awaiting_runner_warning(self) -> None:
+        daily_text = (REPO_ROOT / ".github/workflows/daily.yml").read_text(encoding="utf-8")
+        fin_block = _extract_job_block(daily_text, "engine-gate-finalize")
+        self.assertIn("- name: Surface engine gate awaiting-runner warning\n", fin_block)
+        idx = fin_block.index("- name: Surface engine gate awaiting-runner warning\n")
+        next_idx = fin_block.find("\n      - name: ", idx + 1)
+        step_block = fin_block[idx:] if next_idx == -1 else fin_block[idx:next_idx]
+        self.assertIn("steps.finalize.outputs.awaiting_runner_count", step_block)
+        self.assertIn("::warning::", step_block)
+
 
 if __name__ == "__main__":
     unittest.main()

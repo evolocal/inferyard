@@ -54,6 +54,10 @@ class DailyOpsPreflightTests(unittest.TestCase):
                         "steps": [{"name": "Surface AI triage failure warning", "conclusion": "skipped"}],
                     }]
                 }))
+            if cmd[:2] == ["gh", "api"] and "101/jobs" in cmd[2]:
+                return _cp(json.dumps({"jobs": []}))
+            if cmd[:3] == ["gh", "run", "download"]:
+                return _cp("", "no valid artifacts", 1)
             if cmd[:3] == ["gh", "issue", "list"]:
                 return _cp(json.dumps([
                     {"number": 9, "title": "unrelated bug", "labels": [], "url": "https://example.test/i/9"},
@@ -104,6 +108,8 @@ class DailyOpsPreflightTests(unittest.TestCase):
                         "name": "triage", "conclusion": "success",
                         "steps": [{"name": "Surface AI triage failure warning", "conclusion": "success"}],
                     }]}))
+                if cmd[:3] == ["gh", "run", "download"]:
+                    return _cp("", "no valid artifacts", 1)
                 if cmd[:3] == ["gh", "issue", "list"]:
                     return _cp(json.dumps([{
                         "number": 42, "title": "[engine-gate] llama-cpp blocked (auto_heal)",
@@ -153,6 +159,8 @@ class DailyOpsPreflightTests(unittest.TestCase):
             def _runner(cmd: list[str], st: str = state) -> subprocess.CompletedProcess[str]:
                 if cmd[:2] == ["gh", "api"]:
                     return _cp(json.dumps({"jobs": []}))
+                if cmd[:3] == ["gh", "run", "download"]:
+                    return _cp("", "no valid artifacts", 1)
                 if cmd[:3] == ["gh", "issue", "list"]:
                     return _cp("[]")
                 wf = cmd[cmd.index("--workflow") + 1]
@@ -175,6 +183,8 @@ class DailyOpsPreflightTests(unittest.TestCase):
         def _deploy_fail_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:2] == ["gh", "api"]:
                 return _cp(json.dumps({"jobs": [{"name": "deploy", "conclusion": "failure"}]} if "404/jobs" in cmd[2] else {"jobs": []}))
+            if cmd[:3] == ["gh", "run", "download"]:
+                return _cp("", "no valid artifacts", 1)
             if cmd[:3] == ["gh", "issue", "list"]:
                 return _cp("[]")
             wf = cmd[cmd.index("--workflow") + 1]
@@ -194,6 +204,8 @@ class DailyOpsPreflightTests(unittest.TestCase):
                 def _bound_runner(cmd: list[str], wf_t: str = wf_name, ts_t: str = target_ts, ts_f: str = fresh_ts) -> subprocess.CompletedProcess[str]:
                     if cmd[:2] == ["gh", "api"]:
                         return _cp(json.dumps({"jobs": []}))
+                    if cmd[:3] == ["gh", "run", "download"]:
+                        return _cp("", "no valid artifacts", 1)
                     if cmd[:3] == ["gh", "issue", "list"]:
                         return _cp("[]")
                     wf = cmd[cmd.index("--workflow") + 1]
@@ -232,6 +244,84 @@ class DailyOpsPreflightTests(unittest.TestCase):
             self.assertEqual(rep.feedback.detail, "unavailable (exit 2)")
             self.assertNotIn(secret, preflight.render_markdown(rep))
             self.assertNotIn(secret, json.dumps(rep.to_dict()))
+
+    def test_flags_engine_gate_awaiting_runner_tracks_on_green_daily(self) -> None:
+        fresh_ts = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        heal_plan = {
+            "schema_version": 1,
+            "counts": {"promote": 0, "auto_heal": 0, "block_and_report": 0, "fix_env_fixture": 0, "awaiting_runner": 2},
+            "awaiting_runner": [
+                {
+                    "track": "llama-cpp-upstream", "old_version": "b13759", "candidate_version": "b13805",
+                    "action": "AWAIT_RUNNER", "reasons": ["darwin/arm64: missing attestation"],
+                },
+                {
+                    "track": "strata", "old_version": "v0.2.41", "candidate_version": "v0.2.45",
+                    "action": "AWAIT_RUNNER", "reasons": ["darwin/arm64: missing attestation"],
+                },
+            ],
+        }
+
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["gh", "run", "list"]:
+                wf = cmd[cmd.index("--workflow") + 1]
+                run_id = {"daily.yml": 52593275928, "ingest-and-deploy.yml": 202, "ci.yml": 303, "deploy-static.yml": 404}[wf]
+                return _cp(json.dumps([{
+                    "databaseId": run_id, "status": "completed", "conclusion": "success",
+                    "url": f"https://example.test/{run_id}", "createdAt": fresh_ts,
+                }]))
+            if cmd[:2] == ["gh", "api"] and "/jobs" in cmd[2]:
+                return _cp(json.dumps({"jobs": []}))
+            if cmd[:3] == ["gh", "run", "download"]:
+                out_dir = Path(cmd[cmd.index("-D") + 1])
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / "heal-plan.json").write_text(json.dumps(heal_plan), encoding="utf-8")
+                return _cp("")
+            if cmd[:3] == ["gh", "issue", "list"]:
+                return _cp(json.dumps([{
+                    "number": 813, "title": "[engine-gate] strata v0.2.44 blocked (block_and_report)",
+                    "labels": [], "url": "https://example.test/i/813",
+                }]))
+            raise AssertionError(f"unexpected cmd: {cmd}")
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = preflight.main(["--json", "--fail-on-attention"], runner=fake_runner)
+        self.assertEqual(rc, 1)
+        parsed = json.loads(buf.getvalue())
+        self.assertTrue(parsed["needs_attention"])
+        self.assertTrue(any("strata@v0.2.45" in r for r in parsed["attention_reasons"]))
+        self.assertTrue(any("llama-cpp-upstream@b13805" in r for r in parsed["attention_reasons"]))
+        self.assertEqual(len(parsed["awaiting_engine_gate_tracks"]), 2)
+
+    def test_flags_daily_awaiting_runner_warning_step_without_artifact(self) -> None:
+        fresh_ts = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["gh", "run", "list"]:
+                wf = cmd[cmd.index("--workflow") + 1]
+                run_id = {"daily.yml": 9001, "ingest-and-deploy.yml": 202, "ci.yml": 303, "deploy-static.yml": 404}[wf]
+                return _cp(json.dumps([{
+                    "databaseId": run_id, "status": "completed", "conclusion": "success",
+                    "url": f"https://example.test/{run_id}", "createdAt": fresh_ts,
+                }]))
+            if cmd[:2] == ["gh", "api"] and "9001/jobs" in cmd[2]:
+                return _cp(json.dumps({"jobs": [{
+                    "name": "Promote verified engines, triage failures, and R2 sync/GC",
+                    "conclusion": "success",
+                    "steps": [{"name": "Surface engine gate awaiting-runner warning", "conclusion": "success"}],
+                }]}))
+            if cmd[:2] == ["gh", "api"] and "/jobs" in cmd[2]:
+                return _cp(json.dumps({"jobs": []}))
+            if cmd[:3] == ["gh", "run", "download"]:
+                return _cp("", "no valid artifacts found to download", 1)
+            if cmd[:3] == ["gh", "issue", "list"]:
+                return _cp("[]")
+            raise AssertionError(f"unexpected cmd: {cmd}")
+
+        report = preflight.run_preflight(now=datetime.now(UTC), runner=fake_runner)
+        self.assertTrue(report.needs_attention)
+        self.assertTrue(any("awaiting" in r.lower() for r in report.attention_reasons))
 
 
 if __name__ == "__main__":
