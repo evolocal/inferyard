@@ -213,6 +213,7 @@ func normalizeRunDefaults(r *RunRecord) {
 	r.ConfigSnapshotJSON = compactConfigSnapshotJSON(r.ConfigSnapshotJSON)
 	r.CategoryScoresJSON = compactCategoryScoresJSON(r.CategoryScoresJSON)
 	r.PlanTrialsJSON = defStr(r.PlanTrialsJSON, "[]")
+	r.SVGOutputsJSON = rawJSONOrDefault(jsonRawOrNil(r.SVGOutputsJSON, "[]"), "")
 	if !r.IsAgentBench {
 		r.SummaryJSON = "{}"
 	} else {

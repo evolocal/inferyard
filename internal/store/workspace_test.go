@@ -344,3 +344,57 @@ func TestWorkspaceDBV5ToV6MigrationCompactsTo512BAndPreservesSurvivingState(t *t
 		t.Fatalf("migrated service_owners lost: %+v err=%v", owners, err)
 	}
 }
+
+func TestWorkspaceDBConcurrentMigrationCompletes512BCompactionOnExclusiveReopen(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	dbPath := filepath.Join(ws, WorkspaceDBFileName)
+
+	raw, err := Open(dbPath, OpenOptions{RootDir: ws, AllowDeleteFallback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			CREATE TABLE meta_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+			CREATE TABLE runs (run_id TEXT PRIMARY KEY, run_path TEXT NOT NULL UNIQUE, sealed INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+			INSERT INTO meta_kv (key, value, updated_at) VALUES ('k', 'v', '2026-12-29T00:00:00Z');
+			PRAGMA user_version = 5;
+		`)
+		return err
+	}); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	_ = raw.Close()
+
+	peer, err := Open(dbPath, OpenOptions{RootDir: ws, AllowDeleteFallback: true, BusyTimeoutMS: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wdb1, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws, AllowDeleteFallback: true, BusyTimeoutMS: 200})
+	if err != nil {
+		_ = peer.Close()
+		t.Fatalf("concurrent OpenWorkspaceDB: %v", err)
+	}
+	_ = wdb1.Close()
+	_ = peer.Close()
+
+	wdb2, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws, AllowDeleteFallback: true})
+	if err != nil {
+		t.Fatalf("exclusive reopen OpenWorkspaceDB: %v", err)
+	}
+	defer func() { _ = wdb2.Close() }()
+
+	var page, ver, av int
+	var mode string
+	if err := wdb2.DB().Reader.QueryRowContext(ctx, `SELECT page_size, user_version, auto_vacuum, journal_mode FROM pragma_page_size, pragma_user_version, pragma_auto_vacuum, pragma_journal_mode;`).Scan(&page, &ver, &av, &mode); err != nil {
+		t.Fatal(err)
+	}
+	if ver != WorkspaceSchemaVersion || page != workspacePageSize || av != 2 || mode != "wal" {
+		t.Fatalf("exclusive reopen pragmas: ver=%d page=%d av=%d mode=%s", ver, page, av, mode)
+	}
+	if v, ok, err := wdb2.GetMeta(ctx, "k"); err != nil || !ok || v != "v" {
+		t.Fatalf("meta lost after compaction: v=%q ok=%v err=%v", v, ok, err)
+	}
+}

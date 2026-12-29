@@ -192,6 +192,10 @@ func migrateWorkspaceDB(ctx context.Context, db *DB) error {
 		return fmt.Errorf("store: unsupported workspace.db schema version %d > %d", ver, WorkspaceSchemaVersion)
 	}
 	if ver == WorkspaceSchemaVersion {
+		var ps int
+		if err := db.Writer.QueryRowContext(ctx, "PRAGMA page_size;").Scan(&ps); err == nil && ps > workspacePageSize {
+			compactMigratedWorkspaceDB(ctx, db)
+		}
 		return nil
 	}
 	var upgradedFrom int
@@ -247,9 +251,10 @@ func compactMigratedWorkspaceDB(ctx context.Context, db *DB) {
 		_, _ = db.Writer.ExecContext(ctx, "PRAGMA auto_vacuum = INCREMENTAL;")
 		_, _ = db.Writer.ExecContext(ctx, "VACUUM;")
 		if switchedToDelete {
-			var restored string
-			if err := db.Writer.QueryRowContext(ctx, "PRAGMA journal_mode = WAL;").Scan(&restored); err == nil {
+			if restored, err := queryJournalMode(ctx, db.Writer, "PRAGMA journal_mode = WAL;", DefaultBusyTimeoutMS); err == nil {
 				db.journalMode = strings.ToLower(restored)
+			} else {
+				db.journalMode = "delete"
 			}
 		}
 		_ = db.checkpointTruncateLocked(ctx)

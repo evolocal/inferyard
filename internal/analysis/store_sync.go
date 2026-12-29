@@ -341,7 +341,7 @@ func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA stri
 	svgOutputsJSON := ""
 	if len(svgItems) > 0 {
 		if rawSVG, mErr := canonicaljson.MarshalCompact(svgItems); mErr == nil {
-			svgOutputsJSON = string(rawSVG)
+			svgOutputsJSON = strings.TrimSpace(string(rawSVG))
 		}
 	}
 	if g.err != nil {

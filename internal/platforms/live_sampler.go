@@ -405,8 +405,8 @@ func (s *liveSampler) runPeriodicTick(ctx context.Context) error {
 	}
 	s.periodicMu.Unlock()
 	if s.usesUnixResource() && s.hasSensors && s.sensors.collect != nil {
-		if batchStart := s.clock(); !s.hasSensorEmit || batchStart >= s.nextSensorNS {
-			s.nextSensorNS, s.hasSensorEmit = batchStart+max(s.intervalMS*int64(time.Millisecond), int64(5*time.Second)), true
+		if batchStart := s.clock(); s.collectorID != "macos-resource.v1" || !s.hasSensorEmit || batchStart >= s.nextSensorNS {
+			s.nextSensorNS, s.hasSensorEmit = batchStart+max(s.intervalMS*int64(time.Millisecond), int64(2*time.Second)), true
 			if sensorRows := s.sensors.collect(phase, nonEmptyAny(reqID)); len(sensorRows) > 0 {
 				wall0, _ := strictInt(sensorRows[0]["read_started_ns"])
 				span := max(s.clock(), batchStart) - batchStart

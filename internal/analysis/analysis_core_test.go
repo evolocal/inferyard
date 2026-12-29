@@ -336,6 +336,29 @@ func TestBackfillTrialToStoreComputesDigestSVGAndRejectsNonFiniteJSON(t *testing
 		t.Fatalf("expected SVGOutputsJSON persisted for svg case, got %q", gotRun.SVGOutputsJSON)
 	}
 
+	legacySVG := gotRun
+	if err := wdb.DeleteRun(ctx, runID); err != nil {
+		t.Fatal(err)
+	}
+	legacySVG.Sealed, legacySVG.TelemetryIndexed = false, false
+	if err := wdb.UpsertRun(ctx, legacySVG); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wdb.SealRun(ctx, store.RunSealParams{
+		RunID: runID, Status: legacySVG.Status, Completeness: legacySVG.Completeness, StopReason: legacySVG.StopReason,
+		PassedCases: legacySVG.PassedCases, ValidCases: legacySVG.ValidCases, TotalCases: legacySVG.TotalCases,
+		PassRate: legacySVG.PassRate, DecodeTPS: legacySVG.DecodeTPS, OutputTPS: legacySVG.OutputTPS, PrefillTPS: legacySVG.PrefillTPS,
+		LatencyP50MS: legacySVG.LatencyP50MS, LatencyP95MS: legacySVG.LatencyP95MS, PeakMemoryBytes: legacySVG.PeakMemoryBytes, PeakGPUMemoryBytes: legacySVG.PeakGPUMemoryBytes,
+		FinishedAt: legacySVG.FinishedAt, ScorerVersion: legacySVG.ScorerVersion, BundleVersion: legacySVG.BundleVersion, ResumableByEvents: legacySVG.ResumableByEvents,
+		EnvSnapshotJSON: legacySVG.EnvSnapshotJSON, ConfigSnapshotJSON: legacySVG.ConfigSnapshotJSON, CategoryScoresJSON: legacySVG.CategoryScoresJSON,
+		SVGOutputsJSON: legacySVG.SVGOutputsJSON, SourceMTimeNS: legacySVG.SourceMTimeNS, RunDigest: gotRun.RunDigest,
+	}); err != nil {
+		t.Fatalf("seed legacy unindexed svg run: %v", err)
+	}
+	if healed, err := BackfillTrialToStore(ctx, wdb, td, td.Root, ""); err != nil || !healed.TelemetryIndexed || healed.RunDigest != gotRun.RunDigest {
+		t.Fatalf("BackfillTrialToStore legacy svg heal failed: healed=%+v err=%v", healed, err)
+	}
+
 	runEmpty := "run-empty-cases"
 	if err := wdb.BeginRun(ctx, store.RunRecord{RunID: runEmpty, ModelName: "m", EngineName: "e"}); err != nil {
 		t.Fatal(err)

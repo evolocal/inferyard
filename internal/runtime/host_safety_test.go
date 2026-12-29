@@ -470,8 +470,8 @@ func TestSafetyGuardThrottlesPeriodicMacOSThermalPolls(t *testing.T) {
 		clockNS = int64(10+i) * int64(time.Second)
 		mustNoErr(t, g.Check(ctx, "periodic"))
 	}
-	assertT(t, calls == 2, "expected 2 periodic SMC polls over 6s (t=0s and t=5s), got %d", calls)
-	clockNS += int64(time.Second)
+	assertT(t, calls == 3, "expected 3 periodic SMC polls over 6s (t=0s, 2s, 4s), got %d", calls)
+	clockNS += 500 * int64(time.Millisecond)
 	mustNoErr(t, g.Check(ctx, "end"))
-	assertT(t, calls == 3, "expected explicit end thermal check to collect immediately, got %d", calls)
+	assertT(t, calls == 4, "expected explicit end thermal check to collect immediately, got %d", calls)
 }

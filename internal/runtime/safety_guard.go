@@ -20,7 +20,7 @@ import (
 
 const (
 	pstateNoTurboRelPath         = "devices/system/cpu/intel_pstate/no_turbo"
-	periodicThermalMinIntervalNS = int64(5 * time.Second)
+	periodicThermalMinIntervalNS = int64(2 * time.Second)
 )
 
 type SafetySensorSource interface {
