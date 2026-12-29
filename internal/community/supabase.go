@@ -191,6 +191,7 @@ type SubmissionPayload struct {
 	ContextSize          *int64                            `json:"context_size"`
 	HardwareLabel        string                            `json:"hardware_label"`
 	HardwareClass        string                            `json:"hardware_class"`
+	HardwareSpec         *HardwareSpec                     `json:"hardware_spec,omitempty"`
 	Visibility           string                            `json:"visibility"`
 	Note                 string                            `json:"note"`
 	SVGOutputs           []SubmissionSVG                   `json:"svg_outputs,omitempty"`

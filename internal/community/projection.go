@@ -784,6 +784,7 @@ func buildSubmission(
 		DecodeTPS: finiteFloat(in.DecodeTokensPerSecond, true), OutputTPS: finiteFloat(in.OutputTokensPerSecond, true),
 		LatencyP50Ms: finiteFloat(in.LatencyP50Ms, false), LatencyP95Ms: finiteFloat(in.LatencyP95Ms, false),
 		ContextSize: ctx, HardwareLabel: hwLabel, HardwareClass: NormalizeHardwareClass(hwLabel),
+		HardwareSpec: DeriveHardwareSpec(hwLabel, NormalizeHardwareClass(hwLabel)),
 		Visibility: visibility, Note: note, SVGOutputs: svgOutputs, LaunchConfig: launchCfg,
 		SecurityOverride: in.SecurityOverride || detectRunSecurityOverride(runDir, ""),
 	}, nil
@@ -930,6 +931,7 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 		ContextSize:          ctxSize,
 		HardwareLabel:        hwLabel,
 		HardwareClass:        NormalizeHardwareClass(hwLabel),
+		HardwareSpec:         DeriveHardwareSpec(hwLabel, NormalizeHardwareClass(hwLabel)),
 		Visibility:           visibility,
 		Note:                 note,
 		AgentID:              &agentIDCopy,
