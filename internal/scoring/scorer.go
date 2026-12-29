@@ -7,9 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
-
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/jsonschema"
 )
 
 const (

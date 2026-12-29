@@ -14,11 +14,10 @@ import (
 	"strings"
 	"testing"
 
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
-
 	"inferyard/internal/catalog"
 	"inferyard/internal/clientconnect"
 	"inferyard/internal/community"
+	"inferyard/internal/contracts/jsonschema"
 	"inferyard/internal/enginecatalog"
 	"inferyard/internal/provisioning"
 )

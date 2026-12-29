@@ -11,10 +11,9 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
-
 	"inferyard/internal/agentbench"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/jsonschema"
 	"inferyard/internal/contracts/schemas"
 	"inferyard/internal/engine"
 	"inferyard/internal/evidence"

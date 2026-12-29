@@ -9,10 +9,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
-	"github.com/santhosh-tekuri/jsonschema/v6/kind"
-
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/jsonschema"
 	"inferyard/internal/contracts/schemas"
 )
 
@@ -99,47 +97,47 @@ func schemaErrorToContract(err error) *ContractError {
 	leaf := deepestValidationError(verr)
 	field := formatInstanceLocation("bundle", leaf.InstanceLocation)
 	switch k := leaf.ErrorKind.(type) {
-	case *kind.Required:
+	case *jsonschema.RequiredKind:
 		if len(k.Missing) > 0 {
 			missing := append([]string(nil), k.Missing...)
 			sort.Strings(missing)
 			field = fieldPath(field, missing[0])
 		}
 		return &ContractError{Field: field, Reason: "required field missing"}
-	case *kind.AdditionalProperties:
+	case *jsonschema.AdditionalPropertiesKind:
 		if len(k.Properties) > 0 {
 			props := append([]string(nil), k.Properties...)
 			sort.Strings(props)
 			field = fieldPath(field, props[0])
 		}
 		return &ContractError{Field: field, Reason: "unknown field"}
-	case *kind.Type:
+	case *jsonschema.TypeKind:
 		return &ContractError{Field: field, Reason: "invalid type or non-finite number"}
-	case *kind.Const:
+	case *jsonschema.ConstKind:
 		return &ContractError{Field: field, Reason: "must equal the fixed contract value"}
-	case *kind.Enum:
+	case *jsonschema.EnumKind:
 		return &ContractError{Field: field, Reason: "unsupported enum value"}
-	case *kind.Minimum:
+	case *jsonschema.MinimumKind:
 		return &ContractError{Field: field, Reason: "violates minimum"}
-	case *kind.Maximum:
+	case *jsonschema.MaximumKind:
 		return &ContractError{Field: field, Reason: "violates maximum"}
-	case *kind.ExclusiveMinimum:
+	case *jsonschema.ExclusiveMinimumKind:
 		return &ContractError{Field: field, Reason: "violates exclusiveMinimum"}
-	case *kind.ExclusiveMaximum:
+	case *jsonschema.ExclusiveMaximumKind:
 		return &ContractError{Field: field, Reason: "violates exclusiveMaximum"}
-	case *kind.MinLength:
+	case *jsonschema.MinLengthKind:
 		return &ContractError{Field: field, Reason: "must not be empty"}
-	case *kind.MaxLength:
+	case *jsonschema.MaxLengthKind:
 		return &ContractError{Field: field, Reason: "string exceeds maximum length"}
-	case *kind.Pattern:
+	case *jsonschema.PatternKind:
 		return &ContractError{Field: field, Reason: "invalid format"}
-	case *kind.MinItems:
+	case *jsonschema.MinItemsKind:
 		return &ContractError{Field: field, Reason: "too few items"}
-	case *kind.MaxItems:
+	case *jsonschema.MaxItemsKind:
 		return &ContractError{Field: field, Reason: "too many items"}
-	case *kind.MinProperties:
+	case *jsonschema.MinPropertiesKind:
 		return &ContractError{Field: field, Reason: "too few fields"}
-	case *kind.OneOf, *kind.AnyOf:
+	case *jsonschema.OneOfKind, *jsonschema.AnyOfKind:
 		return &ContractError{Field: field, Reason: "does not match the allowed types or variants"}
 	default:
 		return &ContractError{Field: field, Reason: "schema validation failed"}

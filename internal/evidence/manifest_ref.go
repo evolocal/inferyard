@@ -9,9 +9,8 @@ import (
 	"slices"
 	"sync"
 
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
-
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/jsonschema"
 	"inferyard/internal/contracts/schemas"
 )
 

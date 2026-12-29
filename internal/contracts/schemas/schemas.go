@@ -11,8 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
-
+	"inferyard/internal/contracts/jsonschema"
 	embeddedschemas "inferyard/internal/embedded/schemas"
 )
 

@@ -19,8 +19,7 @@ import (
 	"testing"
 	"time"
 
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
-
+	"inferyard/internal/contracts/jsonschema"
 	"inferyard/internal/contracts/schemas"
 )
 
