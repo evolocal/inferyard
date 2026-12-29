@@ -67,7 +67,6 @@ jobs:
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
-      INFERYARD_HOST_LOCK_DIR: ${{ runner.temp }}/inferyard-host-lock
     defaults:
       run:
         working-directory: studio
@@ -116,10 +115,16 @@ jobs:
           key: go-build-${{ runner.os }}-release-${{ github.sha }}
           restore-keys: |
             go-build-${{ runner.os }}-release-
+      - name: Isolate host lock directory
+        shell: bash
+        env:
+          HOST_LOCK_DIR: ${{ runner.temp }}/inferyard-host-lock
+        run: |
+          mkdir -p "$HOST_LOCK_DIR"
+          echo "INFERYARD_HOST_LOCK_DIR=$HOST_LOCK_DIR" >> "$GITHUB_ENV"
       - name: Check Studio unit tests, release packaging, and debug exclusion
         shell: bash
         run: |
-          mkdir -p "$INFERYARD_HOST_LOCK_DIR"
           mise exec -- python scripts/run_go_test_parallel.py --short --package ./internal/pages --also-test . --also-test ./internal/...
           mise exec -- go test -tags release,mygo_noinspector .
           mise exec -- go -C .. test ./internal/embedded
