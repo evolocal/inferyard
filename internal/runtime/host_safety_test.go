@@ -448,3 +448,30 @@ func TestSafetyGuardRejectsNonFiniteExternalCPU(t *testing.T) {
 		})
 	}
 }
+
+func TestSafetyGuardThrottlesPeriodicMacOSThermalPolls(t *testing.T) {
+	ctx := context.Background()
+	var clockNS int64 = 10_000_000_000
+	var calls int
+	sensors := &filteredTempSensors{
+		meta: func() M { return M{"sources": []M{{"metric_name": "temperature", "source": "AppleSMC:Tg0a"}}} },
+		collect: func(any, any) []M {
+			calls++
+			return []M{{"metric_name": "temperature", "value": 48.0}}
+		},
+	}
+	g := NewSafetyGuard(M{"conditions": M{}}, nil, SafetyOptions{
+		Policy:  M{"interval_seconds": 1.0, "check_environment": false},
+		Sensors: sensors,
+		ClockNS: func() int64 { return clockNS },
+	})
+	g.skipBoundarySMC = true
+	for i := range 6 {
+		clockNS = int64(10+i) * int64(time.Second)
+		mustNoErr(t, g.Check(ctx, "periodic"))
+	}
+	assertT(t, calls == 2, "expected 2 periodic SMC polls over 6s (t=0s and t=5s), got %d", calls)
+	clockNS += int64(time.Second)
+	mustNoErr(t, g.Check(ctx, "end"))
+	assertT(t, calls == 3, "expected explicit end thermal check to collect immediately, got %d", calls)
+}

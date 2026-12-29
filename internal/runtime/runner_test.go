@@ -26,7 +26,6 @@ import (
 	"inferyard/internal/bundles"
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/contracts/timing"
 	"inferyard/internal/embedded"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
@@ -763,13 +762,9 @@ func TestLocalLlamaWorkspaceDBHostLockAndTeardownInvariants(t *testing.T) {
 		o.OutputRoot, o.Diagnostic, o.WorkspaceDB = filepath.Join(ws, "results-2"), true, wdb
 	}))
 	assertT(t, r1.ExitCode == 0 && r2.ExitCode == 3 && slices.Contains(r2.Limitations, "diagnostic_run_not_formal"), "wdb runs: %+v / %+v", r1, r2)
-	n, err := wdb.CountBundles(ctx)
-	sr, found, _ := wdb.GetRun(ctx, *r1.RunID)
+	sr, found, err := wdb.GetRun(ctx, *r1.RunID)
 	sr2, _, _ := wdb.GetRun(ctx, *r2.RunID)
-	assertT(t, err == nil && n == 1 && found && sr.Sealed && store.IsValidHexSHA256(sr.RunDigest) && sr.PassedCases == 2 && sr.OutputTPS != nil && sr.PeakMemoryBytes != nil && sr2.Diagnostic, "wdb=%d stored=%+v diag=%+v err=%v", n, sr, sr2, err)
-	_ = os.Remove(filepath.Join(*r1.EvidenceDir, "events.jsonl.gz"))
-	repDoc, _, err := reporting.BuildStudioReportFromStore(ctx, wdb, []string{*r1.RunID})
-	assertT(t, err == nil && len(asMapSlice(repDoc["runs"])) == 1, "BuildStudioReportFromStore: %v", err)
+	assertT(t, err == nil && found && sr.Sealed && store.IsValidHexSHA256(sr.RunDigest) && sr.PassedCases == 2 && sr.OutputTPS != nil && sr.PeakMemoryBytes != nil && sr2.Diagnostic, "stored=%+v diag=%+v err=%v", sr, sr2, err)
 
 	lp, sp := env.lockPaths()
 	lk, _ := hostlock.Acquire(lp, sp)
@@ -788,16 +783,9 @@ func TestLocalLlamaWorkspaceDBHostLockAndTeardownInvariants(t *testing.T) {
 	assertT(t, rethrow && errors.Is(outErr, ufe) && trC.code == 2 && trC.reason == "unsupported_format", "classifyError: %v %v %d %s", rethrow, outErr, trC.code, trC.reason)
 	jT := openMinimalTestJournal(t, filepath.Join(ws, "runs"), "20261220T010000Z-"+strings.Repeat("1", 32), "", nil)
 	_ = wdb.BeginRun(ctx, store.RunRecord{RunID: jT.RunID(), RunPath: jT.Dir(), Status: "running"})
-	buf := &telemetryBuffer{runID: jT.RunID()}
-	(&trialRequests{Store: jT, WorkspaceDB: wdb, TelemetryBuffer: buf}).persistCaseToWorkspaceDB(M{"case_id": "c1", "category": "math"}, M{"execution_state": "completed", "t_send_ns": int64(100), "t_terminal_ns": int64(1000), "completion_tokens": int64(20)}, nil, "req-1", 0, false, []M{{"definition": timing.Definition, "final": true, "speculative": false, "missing_reason": nil, "cache_n": int64(0), "prompt_n": int64(16), "predicted_n": int64(20), "prompt_ms": 10.0, "predicted_ms": 100.0}})
-	cs, _ := wdb.ListRunCases(ctx, jT.RunID(), store.Budget{})
 	(&trialRun{store: jT, workspaceDB: wdb, reason: "user_cancelled", cfg: M{}, bundle: M{"version": "1.0.0"}, selected: []string{"c1"}}).sealWorkspaceRun(nil)
 	got, _, _ := wdb.GetRun(ctx, jT.RunID())
-	assertT(t, !buf.writeFailed.Load() && cs[0].DecodeTPS == nil && got.Completeness == "incomplete" && got.Status == "cancelled", "db/seal: %+v %+v", cs[0], got)
-	closedDB, _ := store.OpenWorkspaceDBAt(filepath.Join(ws, "closed.db"), store.OpenOptions{AllowDeleteFallback: true})
-	_ = closedDB.Close()
-	bufClosed := &telemetryBuffer{runID: jT.RunID()}
-	(&trialRequests{Store: jT, WorkspaceDB: closedDB, TelemetryBuffer: bufClosed}).persistCaseToWorkspaceDB(M{"case_id": "c1", "category": "qa"}, M{"execution_state": "completed"}, nil, "req-1", 0, false, nil)
+	assertT(t, got.Completeness == "incomplete" && got.Status == "cancelled", "db/seal: %+v", got)
 	startedAt := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	curNow := startedAt
 	d := newTrialDeadline(startedAt, 5, true, func() time.Time { return curNow })
@@ -806,7 +794,7 @@ func TestLocalLlamaWorkspaceDBHostLockAndTeardownInvariants(t *testing.T) {
 	curNow = startedAt.Add(3 * time.Second)
 	okEarly := d.Check() == nil && !d.Expired()
 	curNow = startedAt.Add(6 * time.Second)
-	assertT(t, bufClosed.writeFailed.Load() && okEarly && errors.Is(d.Check(), context.Canceled) && d.Expired(), "closedDB/deadline")
+	assertT(t, okEarly && errors.Is(d.Check(), context.Canceled) && d.Expired(), "closedDB/deadline")
 	<-tCtx.Done()
 }
 
@@ -840,7 +828,6 @@ func TestSealWorkspaceRunNilKeepsRunUnsealedForBackfillRepair(t *testing.T) {
 		reason:      "evidence_reconstruction_failed",
 		startedAt:   time.Now(),
 		single:      true,
-		telBuf:      &telemetryBuffer{runID: runID},
 	}
 	tr.beginWorkspaceRun(ctx)
 	tr.sealWorkspaceRun(nil)

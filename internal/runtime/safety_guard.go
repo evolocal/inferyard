@@ -18,7 +18,10 @@ import (
 	"inferyard/internal/platforms"
 )
 
-const pstateNoTurboRelPath = "devices/system/cpu/intel_pstate/no_turbo"
+const (
+	pstateNoTurboRelPath         = "devices/system/cpu/intel_pstate/no_turbo"
+	periodicThermalMinIntervalNS = int64(5 * time.Second)
+)
 
 type SafetySensorSource interface {
 	Metadata() M
@@ -78,25 +81,25 @@ type SafetyOptions struct {
 }
 
 type SafetyGuard struct {
-	intervalS                                                                      float64
-	checkEnv, ownsSensors, skipBoundarySMC, extInitialized, monRunning, hasPrevPer bool
-	maxExtCPU                                                                      *float64
-	intelPstateNoTurbo                                                             *int
-	minDiskBytes, minAvailMemBytes, intervalNS, sequence, prevPeriodicNS           int64
-	envAdmission, rawPolicy, cfg, last                                             M
-	journal                                                                        *evidence.TrialJournal
-	diskPath, sysRoot                                                              string
-	sensors                                                                        SafetySensorSource
-	envFn                                                                          func(ctx context.Context) (M, error)
-	diskFreeFn                                                                     func(path string) (int64, error)
-	memAvailFn                                                                     func(ctx context.Context) (int64, error)
-	extCPUFn                                                                       func() (float64, bool, error)
-	guardFn                                                                        func(ctx context.Context, periodic bool) error
-	clockNS                                                                        func() int64
-	nowUTC                                                                         func() time.Time
-	collectMu, stateMu                                                             sync.Mutex
-	monCancel                                                                      context.CancelFunc
-	monStopCh, monDoneCh                                                           chan struct{}
+	intervalS                                                                                  float64
+	checkEnv, ownsSensors, skipBoundarySMC, extInitialized, monRunning, hasPrevPer, hasThermal bool
+	maxExtCPU                                                                                  *float64
+	intelPstateNoTurbo                                                                         *int
+	minDiskBytes, minAvailMemBytes, intervalNS, sequence, prevPeriodicNS, lastThermalNS        int64
+	envAdmission, rawPolicy, cfg, last                                                         M
+	journal                                                                                    *evidence.TrialJournal
+	diskPath, sysRoot                                                                          string
+	sensors                                                                                    SafetySensorSource
+	envFn                                                                                      func(ctx context.Context) (M, error)
+	diskFreeFn                                                                                 func(path string) (int64, error)
+	memAvailFn                                                                                 func(ctx context.Context) (int64, error)
+	extCPUFn                                                                                   func() (float64, bool, error)
+	guardFn                                                                                    func(ctx context.Context, periodic bool) error
+	clockNS                                                                                    func() int64
+	nowUTC                                                                                     func() time.Time
+	collectMu, stateMu                                                                         sync.Mutex
+	monCancel                                                                                  context.CancelFunc
+	monStopCh, monDoneCh                                                                       chan struct{}
 }
 
 func NewSafetyGuard(cfg M, journal *evidence.TrialJournal, opts SafetyOptions) *SafetyGuard {
@@ -267,7 +270,7 @@ func (g *SafetyGuard) Check(ctx context.Context, stage string) error {
 		g.stateMu.Unlock()
 	}
 	var obs M
-	checkErr := g.runCheck(ctx, periodic, includeThermal, &obs)
+	checkErr := g.runCheck(ctx, started, periodic, includeThermal, &obs)
 	if (errors.Is(checkErr, context.Canceled) || errors.Is(checkErr, context.DeadlineExceeded)) && ctx.Err() != nil {
 		return checkErr
 	}
@@ -317,7 +320,7 @@ func checkDiskMemBudget(ctx context.Context, path string, minDisk, minMem int64,
 	return nil
 }
 
-func (g *SafetyGuard) runCheck(ctx context.Context, periodic, includeThermal bool, obsOut *M) error {
+func (g *SafetyGuard) runCheck(ctx context.Context, checkNS int64, periodic, includeThermal bool, obsOut *M) error {
 	if err := checkDiskMemBudget(ctx, g.diskPath, g.minDiskBytes, g.minAvailMemBytes, g.diskFreeFn, g.memAvailFn); err != nil {
 		return err
 	}
@@ -328,10 +331,12 @@ func (g *SafetyGuard) runCheck(ctx context.Context, periodic, includeThermal boo
 	}
 	g.collectMu.Lock()
 	rows, env := []M{}, M{}
-	if !g.skipBoundarySMC || periodic || includeThermal {
+	collectThermal := !g.skipBoundarySMC || includeThermal || (periodic && (!g.hasThermal || checkNS-g.lastThermalNS >= periodicThermalMinIntervalNS))
+	if collectThermal {
 		if r := g.sensors.Collect("safety", nil); r != nil {
 			rows = r
 		}
+		g.lastThermalNS, g.hasThermal = checkNS, true
 	}
 	if g.checkEnv {
 		var err error

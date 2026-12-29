@@ -2,19 +2,15 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 )
 
-func TestWorkspaceDBLegacyMigrationsV1ToV4(t *testing.T) {
+func TestWorkspaceDBLegacyMigrationsV1ToV6(t *testing.T) {
 	ctx := context.Background()
 
 	wsV1 := t.TempDir()
@@ -45,7 +41,7 @@ func TestWorkspaceDBLegacyMigrationsV1ToV4(t *testing.T) {
 
 	wdb, err := OpenWorkspaceDB(wsV1, OpenOptions{RootDir: wsV1})
 	if err != nil {
-		t.Fatalf("OpenWorkspaceDB migrate v1->v4: %v", err)
+		t.Fatalf("OpenWorkspaceDB migrate v1->v6: %v", err)
 	}
 	defer func() { _ = wdb.Close() }()
 
@@ -53,10 +49,12 @@ func TestWorkspaceDBLegacyMigrationsV1ToV4(t *testing.T) {
 	if err := wdb.DB().Reader.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&ver); err != nil || ver != WorkspaceSchemaVersion {
 		t.Fatalf("user_version = %d (err=%v), want %d", ver, err, WorkspaceSchemaVersion)
 	}
-	var diagCnt int
-	_ = wdb.DB().Reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='diagnostics';`).Scan(&diagCnt)
-	if diagCnt != 0 {
-		t.Fatalf("expected unused diagnostics table dropped on migration")
+	for _, dropped := range []string{"diagnostics", "run_telemetry", "run_cases", "reports", "bundles"} {
+		var cnt int
+		_ = wdb.DB().Reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?;`, dropped).Scan(&cnt)
+		if cnt != 0 {
+			t.Fatalf("expected legacy table %s dropped on migration", dropped)
+		}
 	}
 	rec, ok, err := wdb.GetRun(ctx, "legacy-r1")
 	if err != nil || !ok || !rec.Sealed || rec.TelemetryIndexed {
@@ -65,11 +63,8 @@ func TestWorkspaceDBLegacyMigrationsV1ToV4(t *testing.T) {
 	if _, _, ok, err := wdb.GetSweep(ctx, "legacy-sw"); err != nil || !ok {
 		t.Fatalf("migrated legacy-sw lost: ok=%v err=%v", ok, err)
 	}
-	if _, err := wdb.UpsertBundle(ctx, BundleRecord{BundleID: "b", Version: "v1", PayloadJSON: []byte(`{"cases":[]}`)}); err != nil {
-		t.Fatalf("UpsertBundle after v1->v4 migration: %v", err)
-	}
 	if err := wdb.UpsertServiceOwner(ctx, ServiceOwnerRow{ServiceID: PrimaryServiceOwnerID, IsPrimary: true, OwnerJSON: `{"pid":1}`}); err != nil {
-		t.Fatalf("UpsertServiceOwner after v1->v4 migration: %v", err)
+		t.Fatalf("UpsertServiceOwner after v1->v6 migration: %v", err)
 	}
 }
 
@@ -81,10 +76,18 @@ func TestWorkspaceDBCRUDClearArtifactsAndBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctxLen := int64(32768)
+	sharedTpl := strings.Repeat("{% for m in messages %}{{ m.content }}{% endfor %}", 40)
+	metaJSON := `{"general.architecture":"qwen3","tokenizer.chat_template":"` + sharedTpl + `"}`
 	if err := wdb.UpsertModelMeta(ctx, ModelMetaRow{
 		ModelPath: "/models/qwen.gguf", SizeBytes: 4096, MTimeNS: 123456, CacheVersion: 3,
 		DisplayName: "Qwen3", Architecture: "qwen3", ContextLength: &ctxLen,
-		TensorCount: 42, HasTensorCount: true, MetadataJSON: `{"general.architecture":"qwen3"}`,
+		TensorCount: 42, HasTensorCount: true, MetadataJSON: metaJSON,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wdb.UpsertModelMeta(ctx, ModelMetaRow{
+		ModelPath: "/models/qwen2.gguf", SizeBytes: 8192, MTimeNS: 654321, CacheVersion: 3,
+		DisplayName: "Qwen3-2", Architecture: "qwen3", MetadataJSON: metaJSON,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -136,9 +139,6 @@ func TestWorkspaceDBCRUDClearArtifactsAndBudget(t *testing.T) {
 	if err := wdb.UpsertRun(ctx, RunRecord{RunID: "r1", RunPath: "/results/r1", Status: "done", Sealed: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := wdb.UpsertReport(ctx, ReportRecord{ReportID: "rep1", ReportPath: "/reports/rep1", ModifiedAt: "2026-12-01T00:00:00Z", RunCount: 1, RunIDs: []string{"r1"}}); err != nil {
-		t.Fatal(err)
-	}
 
 	if ok, err := wdb.CompareAndReplaceServiceOwner(ctx, "svc-a", func(string) bool { return false }, ServiceOwnerRow{ServiceID: "svc-a", OwnerJSON: `{}`}); err != nil || ok {
 		t.Fatalf("CAS replace mismatch = (%v, %v)", ok, err)
@@ -159,7 +159,7 @@ func TestWorkspaceDBCRUDClearArtifactsAndBudget(t *testing.T) {
 	if ab, _ := wdb.ListAgentBenchTasks(ctx, Budget{}); len(ab) != 0 {
 		t.Fatalf("agent_bench_tasks not cleared")
 	}
-	if m, ok, err := wdb.GetModelMeta(ctx, "/models/qwen.gguf", 4096, 123456, 3); err != nil || !ok || !m.HasTensorCount || m.TensorCount != 42 {
+	if m, ok, err := wdb.GetModelMeta(ctx, "/models/qwen.gguf", 4096, 123456, 3); err != nil || !ok || !m.HasTensorCount || m.TensorCount != 42 || !strings.Contains(m.MetadataJSON, sharedTpl) {
 		t.Fatalf("model metadata lost: ok=%v m=%+v err=%v", ok, m, err)
 	}
 	if e, ok, err := wdb.GetEngineMeta(ctx, "/engines/llama", "sig-1"); err != nil || !ok || e.Version != "b9000" {
@@ -194,94 +194,153 @@ func TestWorkspaceDBCRUDClearArtifactsAndBudget(t *testing.T) {
 	}
 }
 
-func TestBundleDedupAndReportSweepSnapshotReads(t *testing.T) {
+func TestWorkspaceDBV5ToV6MigrationCompactsTo512BAndPreservesSurvivingState(t *testing.T) {
 	ctx := context.Background()
 	ws := t.TempDir()
-	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws})
+	dbPath := filepath.Join(ws, WorkspaceDBFileName)
+
+	raw, err := Open(dbPath, OpenOptions{RootDir: ws})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = wdb.Close() }()
-
-	payload := []byte(`{"bundle_id":"b1","cases":[]}`)
-	sum := sha256.Sum256(payload)
-	wantSHA := hex.EncodeToString(sum[:])
-	if _, err := wdb.UpsertBundle(ctx, BundleRecord{BundleID: "b1"}); err == nil {
-		t.Fatal("expected error for empty payload")
-	}
-	if _, err := wdb.UpsertBundle(ctx, BundleRecord{BundleID: "b1", BundleSHA256: strings.ToUpper(wantSHA), PayloadJSON: payload}); err == nil {
-		t.Fatal("expected error for uppercase sha256")
-	}
-	if _, err := wdb.UpsertBundle(ctx, BundleRecord{BundleID: "b1", BundleSHA256: strings.Repeat("b", 64), PayloadJSON: payload}); err == nil {
-		t.Fatal("expected error for mismatched sha256")
-	}
-	t1 := "2026-04-01T10:00:00Z"
-	if sha, err := wdb.UpsertBundle(ctx, BundleRecord{BundleID: "b1", Version: "v1", CaseCount: 1, PayloadJSON: payload, UpdatedAt: t1}); err != nil || sha != wantSHA {
-		t.Fatalf("UpsertBundle: sha=%q err=%v", sha, err)
-	}
-	if _, err := wdb.UpsertBundle(ctx, BundleRecord{BundleSHA256: wantSHA, BundleID: "b1", Version: "v1", CaseCount: 1, PayloadJSON: payload, UpdatedAt: "2026-04-02T10:00:00Z"}); err != nil {
-		t.Fatal(err)
-	}
-	if got, ok, err := wdb.GetBundle(ctx, wantSHA); err != nil || !ok || got.UpdatedAt != t1 || string(got.PayloadJSON) != string(payload) {
-		t.Fatalf("GetBundle mismatch: ok=%v got=%+v err=%v", ok, got, err)
-	}
-
-	if err := wdb.UpsertReport(ctx, ReportRecord{ReportID: "bad", RunCount: 2, RunIDs: []string{"r1"}}); err == nil {
-		t.Fatal("expected error for RunCount mismatch")
-	}
-	if err := wdb.UpsertReport(ctx, ReportRecord{ReportID: "rep1", ReportPath: "/r/1", ModifiedAt: t1, RunIDs: []string{"v0-r0"}, SummaryJSON: `{"v":0}`, PayloadJSON: []byte(`{"x":1}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := wdb.UpsertReport(ctx, ReportRecord{ReportID: "rep1", ReportPath: "/r/1", ModifiedAt: t1, RunIDs: []string{"v0-r0"}, SummaryJSON: `{"v":0}`, PayloadJSON: nil}); err != nil {
-		t.Fatal(err)
-	}
-	if got, ok, err := wdb.GetReport(ctx, "rep1"); err != nil || !ok || len(got.PayloadJSON) != 0 || got.PayloadBytes != 0 {
-		t.Fatalf("stale report payload not cleared: ok=%v bytes=%d err=%v", ok, got.PayloadBytes, err)
-	}
-
-	stop := make(chan struct{})
-	errCh := make(chan error, 4)
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-				if r, ok, err := wdb.GetReportSummary(ctx, "rep1"); err != nil {
-					errCh <- err
-					return
-				} else if ok {
-					var h struct{ V int }
-					_ = json.Unmarshal([]byte(r.SummaryJSON), &h)
-					if r.RunCount != len(r.RunIDs) || (len(r.RunIDs) > 0 && !strings.HasPrefix(r.RunIDs[0], fmt.Sprintf("v%d-", h.V))) {
-						errCh <- fmt.Errorf("torn report snapshot: v=%d ids=%v", h.V, r.RunIDs)
-						return
-					}
-				}
+	sharedTpl := strings.Repeat("{% if message['role'] == 'user' %}{{ message['content'] }}{% endif %}\n", 60)
+	bloatedSummary := `{"engine_observation":{"raw":"` + strings.Repeat("x", 32768) + `"}}`
+	envJSON := `{"cpu_model":"Apple M3 Max","memory_total_bytes":68719476736,"extra_noise":"` + strings.Repeat("n", 4096) + `"}`
+	cfgJSON := `{"model":{"display_name":"Qwen3","artifact_id":"qwen3.gguf","security_override":true},"engine":{"family":"llama-cpp","backend":"metal","unused":"` + strings.Repeat("u", 4096) + `"},"conditions":{"context_size":8192}}`
+	bundleSHA := strings.Repeat("a", 64)
+	if err := raw.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			CREATE TABLE meta_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+			CREATE TABLE bundles (bundle_sha256 TEXT PRIMARY KEY, bundle_id TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', case_count INTEGER NOT NULL DEFAULT 0, payload_json TEXT NOT NULL, payload_gz BLOB, updated_at TEXT NOT NULL);
+			CREATE TABLE engines (dir_path TEXT PRIMARY KEY, stat_sig TEXT NOT NULL, family TEXT NOT NULL DEFAULT '', version TEXT NOT NULL DEFAULT '', release_id TEXT NOT NULL DEFAULT '', build_id TEXT NOT NULL DEFAULT '', install_mode TEXT NOT NULL DEFAULT '', source_url TEXT NOT NULL DEFAULT '', installed_at TEXT NOT NULL DEFAULT '', managed INTEGER NOT NULL DEFAULT 0, metadata_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL);
+			CREATE TABLE engine_files (file_path TEXT PRIMARY KEY, dir_path TEXT NOT NULL, rel_path TEXT NOT NULL DEFAULT '', size_bytes INTEGER NOT NULL DEFAULT 0, mtime_ns INTEGER NOT NULL DEFAULT 0, sha256 TEXT NOT NULL DEFAULT '', executable INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+			CREATE TABLE models (model_path TEXT PRIMARY KEY, size_bytes INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, cache_version INTEGER NOT NULL DEFAULT 3, format TEXT NOT NULL DEFAULT 'gguf', display_name TEXT NOT NULL DEFAULT '', architecture TEXT NOT NULL DEFAULT '', context_length INTEGER, file_type INTEGER, tensor_count INTEGER, has_tensor_count INTEGER NOT NULL DEFAULT 0, metadata_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+			CREATE TABLE runs (run_id TEXT PRIMARY KEY, batch_id TEXT NOT NULL DEFAULT '', run_path TEXT NOT NULL UNIQUE, run_digest TEXT NOT NULL DEFAULT '', bundle_id TEXT NOT NULL DEFAULT '', bundle_version TEXT NOT NULL DEFAULT '', bundle_sha256 TEXT NOT NULL DEFAULT '', model_name TEXT NOT NULL DEFAULT '', model_path TEXT NOT NULL DEFAULT '', served_model TEXT NOT NULL DEFAULT '', engine_name TEXT NOT NULL DEFAULT '', engine_family TEXT NOT NULL DEFAULT '', backend TEXT NOT NULL DEFAULT '', context_size INTEGER NOT NULL DEFAULT 0, reasoning_mode TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'run', relation TEXT NOT NULL DEFAULT '', parent_run_id TEXT NOT NULL DEFAULT '', trial_id TEXT NOT NULL DEFAULT '', plan_sha256 TEXT NOT NULL DEFAULT '', execution_mode TEXT NOT NULL DEFAULT '', diagnostic INTEGER NOT NULL DEFAULT 0, scorer_version TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', completeness TEXT NOT NULL DEFAULT '', stop_reason TEXT NOT NULL DEFAULT '', sealed INTEGER NOT NULL DEFAULT 0, telemetry_indexed INTEGER NOT NULL DEFAULT 0, resumable_by_events INTEGER NOT NULL DEFAULT 0, is_agent_bench INTEGER NOT NULL DEFAULT 0, agent_id TEXT NOT NULL DEFAULT '', agent_metrics_json TEXT NOT NULL DEFAULT '{}', passed_cases INTEGER NOT NULL DEFAULT 0, valid_cases INTEGER NOT NULL DEFAULT 0, total_cases INTEGER NOT NULL DEFAULT 0, pass_rate REAL, decode_tps REAL, output_tps REAL, prefill_tps REAL, latency_p50_ms REAL, latency_p95_ms REAL, peak_memory_bytes INTEGER, peak_gpu_memory_bytes INTEGER, started_at TEXT NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT '', l05_stats_json TEXT NOT NULL DEFAULT '{}', startup_params_json TEXT NOT NULL DEFAULT '{}', env_snapshot_json TEXT NOT NULL DEFAULT '{}', config_snapshot_json TEXT NOT NULL DEFAULT '{}', limitations_json TEXT NOT NULL DEFAULT '[]', category_scores_json TEXT NOT NULL DEFAULT '{}', plan_trials_json TEXT NOT NULL DEFAULT '[]', summary_json TEXT NOT NULL DEFAULT '{}', source_mtime_ns INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+			CREATE TABLE run_cases (run_id TEXT NOT NULL, ord INTEGER NOT NULL, case_id TEXT NOT NULL, category TEXT NOT NULL DEFAULT '', response_text TEXT NOT NULL DEFAULT '', reasoning_text TEXT NOT NULL DEFAULT '', score_detail_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (run_id, ord));
+			CREATE TABLE run_telemetry (run_id TEXT NOT NULL, seq INTEGER NOT NULL, recorded_at TEXT NOT NULL, payload_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (run_id, seq));
+			CREATE TABLE reports (report_id TEXT PRIMARY KEY, report_path TEXT NOT NULL UNIQUE, schema_version INTEGER NOT NULL DEFAULT 3, modified_at TEXT NOT NULL, run_count INTEGER NOT NULL DEFAULT 0, summary_json TEXT NOT NULL DEFAULT '{}', payload_gz BLOB, payload_bytes INTEGER NOT NULL DEFAULT 0, source_mtime_ns INTEGER NOT NULL DEFAULT 0, source_size INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+			CREATE TABLE report_runs (report_id TEXT NOT NULL, ord INTEGER NOT NULL, run_id TEXT NOT NULL, run_path TEXT NOT NULL DEFAULT '', PRIMARY KEY (report_id, ord));
+			CREATE TABLE sweeps (sweep_id TEXT PRIMARY KEY, schema_version INTEGER NOT NULL DEFAULT 1, node_id TEXT NOT NULL DEFAULT 'local', state TEXT NOT NULL, mode TEXT NOT NULL DEFAULT '', family TEXT NOT NULL DEFAULT '', bundle TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, header_json TEXT NOT NULL);
+			CREATE TABLE sweep_items (sweep_id TEXT NOT NULL, item_index INTEGER NOT NULL, round INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, run_id TEXT NOT NULL DEFAULT '', item_json TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (sweep_id, item_index));
+			CREATE TABLE tuning_ledger (source TEXT NOT NULL, run_id TEXT NOT NULL, variant TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT '', engine TEXT NOT NULL DEFAULT '', family TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', verdict TEXT NOT NULL DEFAULT '', entry_json TEXT NOT NULL, PRIMARY KEY (source, run_id, variant));
+			CREATE TABLE exclusivity_records (kind TEXT NOT NULL, target_id TEXT NOT NULL, status TEXT NOT NULL, details_json TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (kind, target_id));
+			CREATE TABLE service_owners (service_id TEXT PRIMARY KEY, is_primary INTEGER NOT NULL DEFAULT 0, owner_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+		`)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO bundles (bundle_sha256, bundle_id, version, payload_json, updated_at) VALUES (?, 'zh-svg-pelican', '1.0.0', ?, '2026-12-29T00:00:00Z');`, bundleSHA, strings.Repeat("b", 16384)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (run_id, run_path, bundle_id, bundle_sha256, sealed, telemetry_indexed, env_snapshot_json, config_snapshot_json, summary_json, updated_at) VALUES ('r-svg', '/tmp/r-svg', 'zh-svg-pelican', ?, 1, 1, ?, ?, ?, '2026-12-29T00:00:00Z');`, bundleSHA, envJSON, cfgJSON, bloatedSummary); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (run_id, run_path, sealed, telemetry_indexed, is_agent_bench, summary_json, updated_at) VALUES ('r-agent', '/tmp/r-agent', 1, 1, 1, '{"agent_id":"dima","custom":true}', '2026-12-29T00:00:00Z');`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO run_cases (run_id, ord, case_id, category, response_text, reasoning_text) VALUES ('r-svg', 0, 'svg-01', 'svg', '<svg><circle/></svg>', ?), ('r-svg', 1, 'math-01', 'math', '42', ?);`, strings.Repeat("r", 32768), strings.Repeat("q", 32768)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO reports (report_id, report_path, modified_at, payload_gz, updated_at) VALUES ('rep-legacy', '/tmp/rep', '2026-12-29T00:00:00Z', ?, '2026-12-29T00:00:00Z');`, []byte(strings.Repeat("R", 65536))); err != nil {
+			return err
+		}
+		pad := `{"metric_name":"temperature","pad":"` + strings.Repeat("z", 700) + `"}`
+		for seq := 1; seq <= 400; seq++ {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO run_telemetry (run_id, seq, recorded_at, payload_json) VALUES ('r-svg', ?, '2026-12-29T00:00:06Z', ?);`, seq, pad); err != nil {
+				return err
 			}
 		}
-	}()
-	for v := 1; v <= 12; v++ {
-		ids := make([]string, (v%4)+1)
-		for i := range ids {
-			ids[i] = fmt.Sprintf("v%d-r%d", v, i)
+		modelMeta := `{"general.architecture":"qwen3","tokenizer.chat_template":` + `"` + strings.ReplaceAll(sharedTpl, "\n", `\n`) + `"}`
+		for _, mp := range []string{"/models/m1.gguf", "/models/m2.gguf"} {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO models (model_path, size_bytes, mtime_ns, cache_version, metadata_json, updated_at) VALUES (?, 100, 200, 3, ?, '2026-12-29T00:00:00Z');`, mp, modelMeta); err != nil {
+				return err
+			}
 		}
-		if err := wdb.UpsertReport(ctx, ReportRecord{
-			ReportID: "rep1", ReportPath: "/r/1", ModifiedAt: fmt.Sprintf("2026-04-01T10:%02d:00Z", v),
-			SummaryJSON: fmt.Sprintf(`{"v":%d}`, v), RunIDs: ids,
-		}); err != nil {
-			close(stop)
-			wg.Wait()
-			t.Fatal(err)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sweeps (sweep_id, state, created_at, updated_at, header_json) VALUES ('sw-v5', 'done', '2026-12-29T00:00:00Z', '2026-12-29T00:00:00Z', '{"id":"sw-v5"}');`); err != nil {
+			return err
 		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sweep_items (sweep_id, item_index, round, status, run_id, item_json, updated_at) VALUES ('sw-v5', 0, 1, 'done', 'r-svg', '{"index":0}', '2026-12-29T00:00:00Z');`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO tuning_ledger (source, run_id, variant, entry_json) VALUES ('sweep', 'sw-v5', '#1', '{"v":1}');`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO exclusivity_records (kind, target_id, status, updated_at) VALUES ('run', 'r-svg', 'exclusive', '2026-12-29T00:00:00Z');`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO service_owners (service_id, is_primary, owner_json, updated_at) VALUES ('__primary__', 1, '{"pid":9}', '2026-12-29T00:00:00Z');`); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `PRAGMA user_version = 5;`)
+		return err
+	}); err != nil {
+		_ = raw.Close()
+		t.Fatalf("seed v5: %v", err)
 	}
-	close(stop)
-	wg.Wait()
-	close(errCh)
-	for err := range errCh {
+	_ = raw.Close()
+
+	beforeInfo, err := os.Stat(dbPath)
+	if err != nil {
 		t.Fatal(err)
+	}
+
+	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB v5->v6: %v", err)
+	}
+	defer func() { _ = wdb.Close() }()
+
+	afterInfo, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterInfo.Size() >= beforeInfo.Size()/10 {
+		t.Fatalf("expected v5->v6 compaction >=10x: before=%d after=%d", beforeInfo.Size(), afterInfo.Size())
+	}
+
+	var pageSize, autoVac int
+	_ = wdb.DB().Reader.QueryRowContext(ctx, "PRAGMA page_size;").Scan(&pageSize)
+	_ = wdb.DB().Reader.QueryRowContext(ctx, "PRAGMA auto_vacuum;").Scan(&autoVac)
+	if pageSize != workspacePageSize || autoVac != 2 {
+		t.Fatalf("expected page_size=%d auto_vacuum=2, got page_size=%d auto_vacuum=%d", workspacePageSize, pageSize, autoVac)
+	}
+	if err := wdb.DB().IntegrityCheck(ctx); err != nil {
+		t.Fatalf("IntegrityCheck: %v", err)
+	}
+
+	rec, ok, err := wdb.GetRun(ctx, "r-svg")
+	if err != nil || !ok {
+		t.Fatalf("GetRun(r-svg): ok=%v err=%v", ok, err)
+	}
+	if rec.BundleVersion != "1.0.0" || !strings.Contains(rec.SVGOutputsJSON, "<svg><circle/></svg>") {
+		t.Fatalf("migrated r-svg missing bundle version or SVG output: %+v", rec)
+	}
+	if !strings.Contains(rec.ConfigSnapshotJSON, `"security_override":true`) || strings.Contains(rec.ConfigSnapshotJSON, "unused") {
+		t.Fatalf("config_snapshot_json compaction mismatch: %s", rec.ConfigSnapshotJSON)
+	}
+	if !strings.Contains(rec.EnvSnapshotJSON, `"Apple M3 Max"`) || strings.Contains(rec.EnvSnapshotJSON, "extra_noise") {
+		t.Fatalf("env_snapshot_json compaction mismatch: %s", rec.EnvSnapshotJSON)
+	}
+	if rec.SummaryJSON != "{}" {
+		t.Fatalf("expected non-agent summary_json cleared, got %s", rec.SummaryJSON)
+	}
+	agentRec, okAgent, err := wdb.GetRun(ctx, "r-agent")
+	if err != nil || !okAgent || !strings.Contains(agentRec.SummaryJSON, `"agent_id":"dima"`) {
+		t.Fatalf("agent run summary must remain intact: ok=%v rec=%+v err=%v", okAgent, agentRec, err)
+	}
+	if m1, ok, err := wdb.GetModelMeta(ctx, "/models/m1.gguf", 100, 200, 3); err != nil || !ok || !strings.Contains(m1.MetadataJSON, `message['role']`) {
+		t.Fatalf("migrated model m1 chat_template lost: ok=%v m=%+v err=%v", ok, m1, err)
+	}
+	if _, items, ok, err := wdb.GetSweep(ctx, "sw-v5"); err != nil || !ok || len(items) != 1 || items[0].RunID != "r-svg" {
+		t.Fatalf("migrated sweep lost: ok=%v items=%+v err=%v", ok, items, err)
+	}
+	if ledger, err := wdb.ListTuningLedgerRows(ctx, Budget{}); err != nil || len(ledger) != 1 {
+		t.Fatalf("migrated tuning_ledger lost: %+v err=%v", ledger, err)
+	}
+	if excl, err := wdb.GetExclusivityStatuses(ctx, "run", []string{"r-svg"}); err != nil || excl["r-svg"] != "exclusive" {
+		t.Fatalf("migrated exclusivity lost: %+v err=%v", excl, err)
+	}
+	if owners, err := wdb.ListServiceOwners(ctx); err != nil || len(owners) != 1 || !owners[0].IsPrimary {
+		t.Fatalf("migrated service_owners lost: %+v err=%v", owners, err)
 	}
 }

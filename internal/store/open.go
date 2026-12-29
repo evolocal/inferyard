@@ -85,6 +85,7 @@ type OpenOptions struct {
 	ReaderMaxConns          int
 	WALThresholdBytes       int64
 	Integrity               IntegrityMode
+	PageSize                int
 	forceJournalModeForTest string
 }
 
@@ -138,6 +139,8 @@ func Open(dbPath string, opts OpenOptions) (*DB, error) {
 		fmt.Sprintf("_busy_timeout=%d", busyMS), "_foreign_keys=on",
 		"_pragma=temp_store=FILE", "_pragma=mmap_size=0", "_pragma=wal_autocheckpoint=0",
 	}
+	freshInfo, freshErr := os.Stat(absPath)
+	freshDB := freshErr != nil || freshInfo.Size() == 0
 	writer, err := sql.Open("sqlite", buildSQLiteURI(absPath, append([]string{
 		"mode=rwc", "_txlock=immediate", "_synchronous=" + syncMode, fmt.Sprintf("_pragma=cache_size=-%d", writerKB),
 	}, common...)))
@@ -150,7 +153,10 @@ func Open(dbPath string, opts OpenOptions) (*DB, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-
+	if freshDB && opts.PageSize > 0 {
+		_, _ = writer.ExecContext(ctx, fmt.Sprintf("PRAGMA page_size = %d;", opts.PageSize))
+		_, _ = writer.ExecContext(ctx, "PRAGMA auto_vacuum = INCREMENTAL;")
+	}
 	jMode, err := configureJournalMode(ctx, writer, absPath, opts, busyMS)
 	if err == nil {
 		err = writer.PingContext(ctx)
@@ -174,7 +180,6 @@ func Open(dbPath string, opts OpenOptions) (*DB, error) {
 			}
 		}
 	}
-
 	reader, err := sql.Open("sqlite", buildSQLiteURI(absPath, append([]string{
 		"mode=ro", "_query_only=on", fmt.Sprintf("_pragma=cache_size=-%d", readerKB),
 	}, common...)))
@@ -192,10 +197,7 @@ func Open(dbPath string, opts OpenOptions) (*DB, error) {
 		_ = writer.Close()
 		return nil, fmt.Errorf("store: ping reader: %w", err)
 	}
-	return &DB{
-		Writer: writer, Reader: reader, path: absPath,
-		journalMode: jMode, walThresholdBytes: walThresh, readerIdleConns: readerIdle,
-	}, nil
+	return &DB{Writer: writer, Reader: reader, path: absPath, journalMode: jMode, walThresholdBytes: walThresh, readerIdleConns: readerIdle}, nil
 }
 
 func isSQLiteBusyError(err error) bool {
@@ -312,7 +314,6 @@ func (d *DB) Path() string {
 	}
 	return d.path
 }
-
 func (d *DB) withOpenRLock(fn func() error) error {
 	if d == nil {
 		return ErrClosed
@@ -324,11 +325,9 @@ func (d *DB) withOpenRLock(fn func() error) error {
 	}
 	return fn()
 }
-
 func (d *DB) IntegrityCheck(ctx context.Context) error {
 	return d.withOpenRLock(func() error { return checkPragmaOK(ctx, d.Writer, "PRAGMA integrity_check(1);") })
 }
-
 func (d *DB) WriteTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return d.withOpenRLock(func() error {
 		tx, err := d.Writer.BeginTx(ctx, nil)

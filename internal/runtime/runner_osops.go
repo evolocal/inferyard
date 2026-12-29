@@ -81,7 +81,7 @@ func (r *trialRequests) runOSOpsEpisode(ctx context.Context, phase string, caseD
 		em.commitTurn(term, pick(r.Adapter.LastState() != prevState, r.Adapter.LastState(), (*adapters.ResponseState)(nil)))
 		if asString(term["execution_state"]) != "completed" {
 			return r.finalizeOSOpsFailed(ctx, phase, pr.key, caseDoc, pr.startedNS, episodeSendNS, em, turn,
-				asString(term["execution_state"]), asString(term["content"]), term["raw_finish_reason"], term["error_category"], index)
+				asString(term["execution_state"]), asString(term["content"]), term["raw_finish_reason"], term["error_category"])
 		}
 		contentText, rawFR := asString(term["content"]), asString(term["raw_finish_reason"])
 		lastFinalContent = contentText
@@ -93,7 +93,7 @@ func (r *trialRequests) runOSOpsEpisode(ctx context.Context, phase string, caseD
 		if len(calls) == 0 {
 			if rawFR != "stop" {
 				errCat := pick(rawFR == "tool_calls", "empty_tool_calls", pick(rawFR == "", "missing_or_unexpected_finish_reason", "unexpected_finish_reason"))
-				return r.finalizeOSOpsFailed(ctx, phase, pr.key, caseDoc, pr.startedNS, episodeSendNS, em, turn, "failed", contentText, rawFR, errCat, index)
+				return r.finalizeOSOpsFailed(ctx, phase, pr.key, caseDoc, pr.startedNS, episodeSendNS, em, turn, "failed", contentText, rawFR, errCat)
 			}
 			stopReason, lastFinishReason = "completed", rawFR
 			break
@@ -135,10 +135,10 @@ func (r *trialRequests) runOSOpsEpisode(ctx context.Context, phase string, caseD
 		return nil, err
 	}
 	_, hasUsage, _, _ := em.effectiveUsage()
-	return r.finalizeTerminal(ctx, phase, pr.key, caseDoc, em.terminal(episodeSendNS, closeTS, hasUsage, snapJSON, "completed", lastFinishReason, nil, protoComplete), em.blockIntervals, index, nil)
+	return r.finalizeTerminal(ctx, phase, pr.key, caseDoc, em.terminal(episodeSendNS, closeTS, hasUsage, snapJSON, "completed", lastFinishReason, nil, protoComplete), em.blockIntervals)
 }
 
-func (r *trialRequests) finalizeOSOpsFailed(ctx context.Context, phase, key string, caseDoc M, startedNS *int64, episodeSendNS int64, em *osOpsEpisodeEmitter, turn int, execState, content string, rawFinish, errCat any, planIdx *int) (M, error) {
+func (r *trialRequests) finalizeOSOpsFailed(ctx context.Context, phase, key string, caseDoc M, startedNS *int64, episodeSendNS int64, em *osOpsEpisodeEmitter, turn int, execState, content string, rawFinish, errCat any) (M, error) {
 	if episodeSendNS == 0 && startedNS != nil {
 		episodeSendNS = *startedNS
 	}
@@ -158,7 +158,7 @@ func (r *trialRequests) finalizeOSOpsFailed(ctx context.Context, phase, key stri
 	if (em.emittedHTTP && em.httpStatusCode != 200) || em.turn.httpStatus != 0 {
 		rawFinish = nil
 	}
-	return r.finalizeTerminal(ctx, phase, key, caseDoc, em.terminal(episodeSendNS, ts, emitUsage, failContent, execState, rawFinish, errCat, false), em.blockIntervals, planIdx, nil)
+	return r.finalizeTerminal(ctx, phase, key, caseDoc, em.terminal(episodeSendNS, ts, emitUsage, failContent, execState, rawFinish, errCat, false), em.blockIntervals)
 }
 
 func (r *trialRequests) handleOSOpsCancelled(phase, key string, startedNS *int64, episodeSendNS int64, em *osOpsEpisodeEmitter, prevState *adapters.ResponseState, turn int) {

@@ -298,7 +298,7 @@ func TestReadTrialAndVerifyRunRejectCorruptRequestBodies(t *testing.T) {
 	})
 }
 
-func TestBackfillTrialToStoreReplacesOrphanCasesAndRejectsNonFiniteJSONAndBundleErrors(t *testing.T) {
+func TestBackfillTrialToStoreComputesDigestSVGAndRejectsNonFiniteJSON(t *testing.T) {
 	ctx := context.Background()
 	wdb, err := store.OpenWorkspaceDB(t.TempDir(), store.OpenOptions{AllowDeleteFallback: true})
 	if err != nil {
@@ -306,15 +306,8 @@ func TestBackfillTrialToStoreReplacesOrphanCasesAndRejectsNonFiniteJSONAndBundle
 	}
 	defer func() { _ = wdb.Close() }()
 
-	runID := "run-orphan-replace"
+	runID := "run-compact-seal"
 	if err := wdb.BeginRun(ctx, store.RunRecord{RunID: runID, ModelName: "m", EngineName: "e"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := wdb.UpsertRunCases(ctx, []store.RunCaseRecord{
-		{RunID: runID, Ord: 0, CaseID: "c0", ExecutionState: "completed", ResponseText: "stale-0"},
-		{RunID: runID, Ord: 1, CaseID: "c1-stale", ExecutionState: "completed", ResponseText: "stale-1"},
-		{RunID: runID, Ord: 2, CaseID: "c2-stale", ExecutionState: "completed", ResponseText: "stale-2"},
-	}); err != nil {
 		t.Fatal(err)
 	}
 	td := &TrialData{
@@ -322,43 +315,29 @@ func TestBackfillTrialToStoreReplacesOrphanCasesAndRejectsNonFiniteJSONAndBundle
 		ManifestSealed: true,
 		Run:            map[string]any{"run_id": runID, "trial_id": "t1", "kind": "run"},
 		Plan:           map[string]any{},
-		Selection:      map[string]any{"case_ids": []string{"c0"}},
+		Selection:      map[string]any{"case_ids": []string{"c0", "svg0"}},
 		Config:         map[string]any{"engine": map[string]any{"adapter": "e"}, "model": map[string]any{"display_name": "m"}},
-		Bundle:         map[string]any{"bundle_id": "b1", "cases": []map[string]any{{"case_id": "c0"}}},
-		Requests: []map[string]any{{
-			"case_id": "c0", "request_id": "r0", "category": "qa",
-			"execution_state": "completed", "quality_state": "pass", "content": "fresh",
-		}},
+		Bundle:         map[string]any{"bundle_id": "zh-svg-pelican", "version": "1.0.0", "cases": []map[string]any{{"case_id": "c0"}, {"case_id": "svg0"}}},
+		Requests: []map[string]any{
+			{"case_id": "c0", "request_id": "r0", "category": "qa", "execution_state": "completed", "quality_state": "pass", "content": "fresh"},
+			{"case_id": "svg0", "request_id": "r1", "category": "svg", "execution_state": "completed", "quality_state": "not_applicable", "content": "<svg/>"},
+		},
 		Summary: map[string]any{"completeness": "complete", "stop_reason": "plan_finished"},
 	}
 	rec, err := BackfillTrialToStore(ctx, wdb, td, td.Root, "")
 	if err != nil {
 		t.Fatalf("BackfillTrialToStore: %v", err)
 	}
-	storedCases, err := wdb.ListRunCases(ctx, runID, store.Budget{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !rec.Sealed || len(storedCases) != 1 || storedCases[0].CaseID != "c0" || storedCases[0].ResponseText != "fresh" {
-		t.Fatalf("stale orphan cases not replaced: rec=%+v cases=%+v", rec, storedCases)
-	}
 	gotRun, found, err := wdb.GetRun(ctx, runID)
-	if err != nil || !found {
-		t.Fatalf("GetRun: found=%v err=%v", found, err)
+	if err != nil || !found || !rec.Sealed || !gotRun.Sealed || !store.IsValidHexSHA256(gotRun.RunDigest) {
+		t.Fatalf("GetRun: found=%v rec=%+v err=%v", found, gotRun, err)
 	}
-	wantDigest, err := store.ComputeRunDigest(gotRun, storedCases)
-	if err != nil || gotRun.RunDigest != wantDigest {
-		t.Fatalf("RunDigest mismatch: got=%q want=%q err=%v", gotRun.RunDigest, wantDigest, err)
+	if !strings.Contains(gotRun.SVGOutputsJSON, "<svg/>") {
+		t.Fatalf("expected SVGOutputsJSON persisted for svg case, got %q", gotRun.SVGOutputsJSON)
 	}
 
-	runEmpty := "run-orphan-empty"
+	runEmpty := "run-empty-cases"
 	if err := wdb.BeginRun(ctx, store.RunRecord{RunID: runEmpty, ModelName: "m", EngineName: "e"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := wdb.UpsertRunCases(ctx, []store.RunCaseRecord{
-		{RunID: runEmpty, Ord: 0, CaseID: "stale-a", ExecutionState: "completed"},
-		{RunID: runEmpty, Ord: 1, CaseID: "stale-b", ExecutionState: "completed"},
-	}); err != nil {
 		t.Fatal(err)
 	}
 	tdEmpty := &TrialData{
@@ -374,9 +353,6 @@ func TestBackfillTrialToStoreReplacesOrphanCasesAndRejectsNonFiniteJSONAndBundle
 	}
 	if _, err := BackfillTrialToStore(ctx, wdb, tdEmpty, tdEmpty.Root, ""); err != nil {
 		t.Fatalf("BackfillTrialToStore(empty cases): %v", err)
-	}
-	if afterEmpty, err := wdb.ListRunCases(ctx, runEmpty, store.Budget{}); err != nil || len(afterEmpty) != 0 {
-		t.Fatalf("expected 0 cases after empty backfill, got %+v err=%v", afterEmpty, err)
 	}
 
 	mkBaseTD := func(id string) *TrialData {

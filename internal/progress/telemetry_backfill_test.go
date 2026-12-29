@@ -61,11 +61,28 @@ func TestInspectWorkspaceSelfHealsLegacyUnindexedTelemetryRowAndHandlesClosedDB(
 	if err != nil {
 		t.Fatalf("BackfillTrialToStore: %v", err)
 	}
-	if _, err := wdb.DB().Writer.ExecContext(ctx, `DELETE FROM run_telemetry WHERE run_id = ?;`, rec.RunID); err != nil {
-		t.Fatalf("delete run_telemetry: %v", err)
+	if err := wdb.DeleteRun(ctx, rec.RunID); err != nil {
+		t.Fatalf("DeleteRun: %v", err)
 	}
-	if _, err := wdb.DB().Writer.ExecContext(ctx, `UPDATE runs SET telemetry_indexed = 0 WHERE run_id = ?;`, rec.RunID); err != nil {
-		t.Fatalf("reset telemetry_indexed: %v", err)
+	legacy := rec
+	legacy.Sealed = false
+	legacy.TelemetryIndexed = false
+	if err := wdb.UpsertRun(ctx, legacy); err != nil {
+		t.Fatalf("UpsertRun legacy unindexed: %v", err)
+	}
+	if _, err := wdb.SealRun(ctx, store.RunSealParams{
+		RunID: rec.RunID, Status: rec.Status, Completeness: rec.Completeness, StopReason: rec.StopReason,
+		PassedCases: rec.PassedCases, ValidCases: rec.ValidCases, TotalCases: rec.TotalCases,
+		PassRate: rec.PassRate, DecodeTPS: rec.DecodeTPS, OutputTPS: rec.OutputTPS, PrefillTPS: rec.PrefillTPS,
+		LatencyP50MS: rec.LatencyP50MS, LatencyP95MS: rec.LatencyP95MS,
+		PeakMemoryBytes: rec.PeakMemoryBytes, PeakGPUMemoryBytes: rec.PeakGPUMemoryBytes,
+		FinishedAt: rec.FinishedAt, ScorerVersion: rec.ScorerVersion, BundleVersion: rec.BundleVersion,
+		TelemetryIndexed: false, ResumableByEvents: rec.ResumableByEvents,
+		EnvSnapshotJSON: rec.EnvSnapshotJSON, ConfigSnapshotJSON: rec.ConfigSnapshotJSON,
+		CategoryScoresJSON: rec.CategoryScoresJSON, SVGOutputsJSON: rec.SVGOutputsJSON,
+		SourceMTimeNS: rec.SourceMTimeNS, RunDigest: rec.RunDigest,
+	}); err != nil {
+		t.Fatalf("SealRun legacy unindexed: %v", err)
 	}
 
 	if _, err := InspectWorkspace(ctx, InspectOptions{Workspace: ws, WorkspaceDB: wdb}); err != nil {
@@ -74,10 +91,6 @@ func TestInspectWorkspaceSelfHealsLegacyUnindexedTelemetryRowAndHandlesClosedDB(
 	healed, found, err := wdb.GetRun(ctx, rec.RunID)
 	if err != nil || !found || !healed.TelemetryIndexed {
 		t.Fatalf("expected InspectWorkspace to self-heal TelemetryIndexed=true, found=%v rec=%+v err=%v", found, healed, err)
-	}
-	tel, err := wdb.ListRunTelemetry(ctx, rec.RunID, store.Budget{})
-	if err != nil || len(tel) != len(td.Samples) {
-		t.Fatalf("expected %d self-healed telemetry rows, got %d (err=%v)", len(td.Samples), len(tel), err)
 	}
 
 	if err := wdb.Close(); err != nil {

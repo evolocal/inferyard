@@ -3,14 +3,11 @@ package reporting
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"inferyard/internal/analysis"
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/schemas"
 	"inferyard/internal/evidence"
 	"inferyard/internal/store"
@@ -132,54 +129,21 @@ func TestMemoryPeaksDashboardViewAndModelTitle(t *testing.T) {
 	}
 }
 
-func TestStudioReportFromStoreParityZeroDiskAndFallback(t *testing.T) {
+func TestWriteStudioReportWithStoreContextReadsFromDisk(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
-	runCopy := filepath.Join(tmp, "run_copy")
-	copyDir(t, filepath.Join("testdata", "sealed_run"), runCopy)
-
-	diskDoc, err := BuildStudioReportContext(ctx, []string{runCopy})
-	if err != nil {
-		t.Fatalf("BuildStudioReportContext: %v", err)
-	}
-	td, err := analysis.ReadTrial(runCopy, analysis.ReadTrialOptions{})
-	if err != nil {
-		t.Fatalf("ReadTrial: %v", err)
-	}
 	wdb, err := store.OpenWorkspaceDB(tmp, store.OpenOptions{RootDir: tmp})
 	if err != nil {
 		t.Fatalf("OpenWorkspaceDB: %v", err)
 	}
 	defer func() { _ = wdb.Close() }()
-	if _, err := analysis.BackfillTrialToStore(ctx, wdb, td, runCopy, ""); err != nil {
-		t.Fatalf("BackfillTrialToStore: %v", err)
-	}
 
-	if err := os.RemoveAll(runCopy); err != nil {
-		t.Fatal(err)
-	}
-	storeDoc, snaps, err := BuildStudioReportFromStore(ctx, wdb, []string{runCopy})
-	if err != nil || len(snaps) != 1 {
-		t.Fatalf("BuildStudioReportFromStore err=%v snaps=%d", err, len(snaps))
-	}
-	rawStore, err := canonicaljson.MarshalCompact(storeDoc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	validateStudioSchema(t, rawStore)
-	if !evidence.ValuesEqual(asMapSlice(diskDoc["runs"])[0]["dashboard"], asMapSlice(storeDoc["runs"])[0]["dashboard"]) {
-		t.Fatalf("disk vs store dashboard mismatch:\ndisk:  %#v\nstore: %#v", asMapSlice(diskDoc["runs"])[0]["dashboard"], asMapSlice(storeDoc["runs"])[0]["dashboard"])
-	}
-
-	if _, _, err := BuildStudioReportFromStore(ctx, nil, []string{runCopy}); !errors.Is(err, ErrStoreRunIncomplete) {
-		t.Fatalf("expected ErrStoreRunIncomplete, got %v", err)
-	}
-	fbOut := filepath.Join(tmp, "fallback-out")
-	res, rawFB, err := WriteStudioReportWithStoreContext(ctx, wdb, []string{filepath.Join("testdata", "sealed_run_b")}, fbOut)
+	outDir := filepath.Join(tmp, "studio-out")
+	res, raw, err := WriteStudioReportWithStoreContext(ctx, wdb, []string{filepath.Join("testdata", "sealed_run_b")}, outDir)
 	if err != nil || res.Runs != 1 {
-		t.Fatalf("WriteStudioReportWithStoreContext fallback err=%v runs=%d", err, res.Runs)
+		t.Fatalf("WriteStudioReportWithStoreContext err=%v runs=%d", err, res.Runs)
 	}
-	validateStudioSchema(t, rawFB)
+	validateStudioSchema(t, raw)
 }
 
 func TestDashboardViewFloat64FallbackMissingCountsAndCustomCategories(t *testing.T) {

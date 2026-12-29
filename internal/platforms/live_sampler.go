@@ -93,26 +93,24 @@ type (
 		close    func()
 	}
 	liveSampler struct {
-		resourceMode, disableGPU, disableSens, hasSensors bool
-		collectorID, procRoot, bootID                     string
-		sink                                              TrialSamplerSink
-		config                                            map[string]any
-		serverPID                                         int
-		startTicks, intervalMS, tickRate, pageSize        int64
-		clock                                             func() int64
-		envFn                                             func(ctx context.Context, constants map[string]any) (map[string]any, error)
-		sensors                                           samplerSensors
-		gpuPoller                                         *NvidiaGPUMemoryPoller
-		mu, periodicMu, boundaryMu, extCPUMu              sync.Mutex
-		phase, requestID                                  string
-		workers                                           []BoundWorker
-		envConsts                                         map[string]any
-		processLost, started, alive, stopped              bool
-		loopErr                                           error
-		lastEnvNS                                         int64
-		hasEnvEmit                                        bool
-		stopCh, doneCh                                    chan struct{}
-		cancel                                            context.CancelFunc
+		resourceMode, disableGPU, disableSens, hasSensors                   bool
+		collectorID, procRoot, bootID                                       string
+		sink                                                                TrialSamplerSink
+		config                                                              map[string]any
+		serverPID                                                           int
+		startTicks, intervalMS, tickRate, pageSize, lastEnvNS, nextSensorNS int64
+		clock                                                               func() int64
+		envFn                                                               func(ctx context.Context, constants map[string]any) (map[string]any, error)
+		sensors                                                             samplerSensors
+		gpuPoller                                                           *NvidiaGPUMemoryPoller
+		mu, periodicMu, boundaryMu, extCPUMu                                sync.Mutex
+		phase, requestID                                                    string
+		workers                                                             []BoundWorker
+		envConsts                                                           map[string]any
+		processLost, started, alive, stopped, hasEnvEmit, hasSensorEmit     bool
+		loopErr                                                             error
+		stopCh, doneCh                                                      chan struct{}
+		cancel                                                              context.CancelFunc
 	}
 )
 
@@ -407,17 +405,19 @@ func (s *liveSampler) runPeriodicTick(ctx context.Context) error {
 	}
 	s.periodicMu.Unlock()
 	if s.usesUnixResource() && s.hasSensors && s.sensors.collect != nil {
-		batchStart := s.clock()
-		if sensorRows := s.sensors.collect(phase, nonEmptyAny(reqID)); len(sensorRows) > 0 {
-			wall0, _ := strictInt(sensorRows[0]["read_started_ns"])
-			span := max(s.clock(), batchStart) - batchStart
-			for _, row := range sensorRows {
-				origS, _ := strictInt(row["read_started_ns"])
-				origE, _ := strictInt(row["read_finished_ns"])
-				relS := min(max(origS-wall0, 0), span)
-				row["read_started_ns"], row["read_finished_ns"] = batchStart+relS, batchStart+min(max(origE-wall0, relS), span)
+		if batchStart := s.clock(); !s.hasSensorEmit || batchStart >= s.nextSensorNS {
+			s.nextSensorNS, s.hasSensorEmit = batchStart+max(s.intervalMS*int64(time.Millisecond), int64(5*time.Second)), true
+			if sensorRows := s.sensors.collect(phase, nonEmptyAny(reqID)); len(sensorRows) > 0 {
+				wall0, _ := strictInt(sensorRows[0]["read_started_ns"])
+				span := max(s.clock(), batchStart) - batchStart
+				for _, row := range sensorRows {
+					origS, _ := strictInt(row["read_started_ns"])
+					origE, _ := strictInt(row["read_finished_ns"])
+					relS := min(max(origS-wall0, 0), span)
+					row["read_started_ns"], row["read_finished_ns"] = batchStart+relS, batchStart+min(max(origE-wall0, relS), span)
+				}
+				rows = append(rows, sensorRows...)
 			}
-			rows = append(rows, sensorRows...)
 		}
 	}
 	for _, row := range rows {

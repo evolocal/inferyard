@@ -83,41 +83,40 @@ func ParseCompactPlanMeta(raw string) CompactPlanMeta {
 	return out
 }
 
-func BuildRunTelemetryRecord(runID string, seq int64, row map[string]any) store.RunTelemetryRecord {
-	mn := asString(row["metric_name"])
-	rec := store.RunTelemetryRecord{
-		RunID: runID, Seq: seq, RecordedAt: asString(row["utc"]), Phase: asString(row["phase"]),
-		RequestID: asString(row["request_id"]), MetricName: mn, Source: asString(row["source"]), ClockID: asString(row["clock_id"]),
-		MonotonicNS: intPtrOf(row["monotonic_ns"]), PayloadJSON: compactJSONOr(row, ""),
-	}
-	if val, ok := strictFiniteFloat(row["value"]); ok {
-		switch mn {
-		case "service_rss", "system_mem_available":
-			rec.RSSBytes = ptr(int64(val))
-		case "service_gpu_memory":
-			rec.VRAMBytes = ptr(int64(val))
-		case "cpu_pct":
-			rec.CPUPct = &val
-		case "gpu_util_pct":
-			rec.GPUUtilPct = &val
-		case "power_watts":
-			rec.PowerWatts = &val
+func validateFiniteValue(v any, field string) error {
+	switch x := v.(type) {
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return fmt.Errorf("analysis: non-finite float in %s", field)
+		}
+	case float32:
+		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
+			return fmt.Errorf("analysis: non-finite float in %s", field)
+		}
+	case json.Number:
+		if f, err := x.Float64(); err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return fmt.Errorf("analysis: non-finite number in %s", field)
+		}
+	case map[string]any:
+		for _, item := range x {
+			if err := validateFiniteValue(item, field); err != nil {
+				return err
+			}
+		}
+	case []map[string]any:
+		for _, item := range x {
+			if err := validateFiniteValue(item, field); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range x {
+			if err := validateFiniteValue(item, field); err != nil {
+				return err
+			}
 		}
 	}
-	return rec
-}
-
-func BuildRunTelemetryRecords(runID string, samples []map[string]any) []store.RunTelemetryRecord {
-	if len(samples) == 0 {
-		return nil
-	}
-	out := make([]store.RunTelemetryRecord, 0, len(samples))
-	for i, row := range samples {
-		if len(row) > 0 {
-			out = append(out, BuildRunTelemetryRecord(runID, int64(i), row))
-		}
-	}
-	return out
+	return nil
 }
 
 func SingleSourceMemoryPeaks(samples []map[string]any) (*int64, *int64) {
@@ -216,44 +215,37 @@ func BackfillTrialToStore(ctx context.Context, wdb *store.WorkspaceDB, td *Trial
 	if found && existing.Sealed && existing.TelemetryIndexed {
 		return existing, nil
 	}
-	var rawBundle []byte
+	var bundleSHA string
 	if len(td.Bundle) > 0 {
-		rawBundle, err = canonicaljson.MarshalCompact(td.Bundle)
+		rawBundle, err := canonicaljson.MarshalCompact(td.Bundle)
 		if err != nil {
 			return store.RunRecord{}, fmt.Errorf("analysis: marshal bundle: %w", err)
 		}
+		bundleSHA = evidence.SHA256Bytes(rawBundle)
 	}
 	canonDir := firstStr(canonicalDirPath(runDir), canonicalDirPath(td.Root))
-	rec, sealParams, cases, telemetry, err := buildStoreRecordsFromTrial(td, canonDir, batchID, "")
+	rec, sealParams, extras, cases, err := buildStoreRecordsFromTrial(td, canonDir, batchID, bundleSHA)
 	if err != nil {
 		return store.RunRecord{}, err
 	}
-	if len(rawBundle) > 0 {
-		bundleSHA, bErr := wdb.UpsertBundle(ctx, store.BundleRecord{
-			BundleID:    asString(td.Bundle["bundle_id"]),
-			Version:     asString(td.Bundle["version"]),
-			CaseCount:   len(asMapSlice(td.Bundle["cases"])),
-			PayloadJSON: rawBundle,
-		})
-		if bErr != nil {
-			return store.RunRecord{}, bErr
-		}
-		rec.BundleSHA256 = bundleSHA
-	}
 	var g errGuard
 	if found && existing.Sealed {
-		g.do(func() error { return wdb.ReplaceRunTelemetry(ctx, existing.RunID, telemetry) })
-		sealParams.FinishedAt, sealParams.TelemetryIndexed = existing.FinishedAt, true
+		sealParams.FinishedAt, sealParams.TelemetryIndexed, sealParams.RunDigest = existing.FinishedAt, true, existing.RunDigest
 		existing.RunDigest = guard(&g, func() (string, error) { return wdb.SealRun(ctx, sealParams) })
-		existing.TelemetryIndexed = g.err == nil
+		if g.err == nil {
+			existing.TelemetryIndexed = true
+			if sealParams.SVGOutputsJSON != "" {
+				existing.SVGOutputsJSON = sealParams.SVGOutputsJSON
+			}
+		}
 		return existing, g.err
 	}
 	rec.Sealed, rec.TelemetryIndexed = false, false
 	g.do(func() error { return wdb.UpsertRun(ctx, rec) })
-	g.do(func() error { return wdb.ReplaceRunCases(ctx, rec.RunID, cases) })
-	g.do(func() error { return wdb.ReplaceRunTelemetry(ctx, rec.RunID, telemetry) })
 	rec.TelemetryIndexed, sealParams.TelemetryIndexed = true, true
 	if td.ManifestSealed {
+		digest := guard(&g, func() (string, error) { return store.ComputeRunDigest(rec, extras, cases) })
+		sealParams.RunDigest = digest
 		rec.RunDigest = guard(&g, func() (string, error) { return wdb.SealRun(ctx, sealParams) })
 		rec.Sealed = g.err == nil
 	} else {
@@ -290,34 +282,14 @@ func marshalCompactStrict(v any, fallback, field string) (string, error) {
 	}
 	return string(raw), nil
 }
-func buildRunTelemetryRecordsStrict(runID string, samples []map[string]any) ([]store.RunTelemetryRecord, error) {
-	if len(samples) == 0 {
-		return nil, nil
-	}
-	out := make([]store.RunTelemetryRecord, 0, len(samples))
-	for i, row := range samples {
-		if len(row) == 0 {
-			continue
-		}
-		payload, err := marshalCompactStrict(row, "", "telemetry")
-		if err != nil {
-			return nil, err
-		}
-		rec := BuildRunTelemetryRecord(runID, int64(i), row)
-		rec.PayloadJSON = payload
-		out = append(out, rec)
-	}
-	return out, nil
-}
-
-func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA string) (store.RunRecord, store.RunSealParams, []store.RunCaseRecord, []store.RunTelemetryRecord, error) {
+func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA string) (store.RunRecord, store.RunSealParams, store.RunDigestExtras, []store.RunCaseRecord, error) {
 	runID := asString(td.Run["run_id"])
 	eng, model, gen := asMap(td.Config["engine"]), asMap(td.Config["model"]), asMap(td.Config["generation"])
 	planSHA := firstStr(asString(td.Run["plan_sha256"]), asString(td.Plan["plan_sha256"]))
 	if planSHA == "" && len(td.Plan) > 0 {
 		raw, err := canonicaljson.MarshalCompact(td.Plan)
 		if err != nil {
-			return store.RunRecord{}, store.RunSealParams{}, nil, nil, fmt.Errorf("analysis: marshal plan: %w", err)
+			return store.RunRecord{}, store.RunSealParams{}, store.RunDigestExtras{}, nil, fmt.Errorf("analysis: marshal plan: %w", err)
 		}
 		planSHA = evidence.SHA256Bytes(raw)
 	}
@@ -344,20 +316,43 @@ func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA stri
 	resumable := slices.ContainsFunc(td.Requests, func(r dict) bool { return asString(r["execution_state"]) == "not_executed" }) ||
 		(len(dur) > 0 && !asBool(dur["window_completed"]))
 	var g errGuard
+	g.do(func() error { return validateFiniteValue(td.Summary, "summary") })
+	g.do(func() error { return validateFiniteValue(td.Samples, "telemetry") })
 	l05StatsJSON := guard(&g, func() (string, error) { return marshalCompactStrict(m.L05Stats, "{}", "l05_stats") })
 	startupParamsJSON := guard(&g, func() (string, error) { return marshalCompactStrict(m.StartupParams, "{}", "startup_params") })
 	envSnapshotJSON := guard(&g, func() (string, error) { return marshalCompactStrict(td.EnvironmentStart, "{}", "env_snapshot") })
 	configSnapshotJSON := guard(&g, func() (string, error) { return marshalCompactStrict(td.Config, "{}", "config_snapshot") })
-	limitationsJSON := guard(&g, func() (string, error) { return marshalCompactStrict(stringSlice(td.Summary["limitations"]), "[]", "limitations") })
+	limitationsJSON := guard(&g, func() (string, error) {
+		return marshalCompactStrict(stringSlice(td.Summary["limitations"]), "[]", "limitations")
+	})
 	categoryScoresJSON := guard(&g, func() (string, error) { return marshalCompactStrict(catScores, "{}", "category_scores") })
-	summaryJSON := guard(&g, func() (string, error) { return marshalCompactStrict(td.Summary, "{}", "summary") })
-	telemetry := guard(&g, func() ([]store.RunTelemetryRecord, error) { return buildRunTelemetryRecordsStrict(runID, td.Samples) })
 	cases := make([]store.RunCaseRecord, len(td.Requests))
+	type svgCaseItem struct {
+		CaseID       string `json:"case_id"`
+		ResponseText string `json:"response_text"`
+	}
+	var svgItems []svgCaseItem
 	for i, req := range td.Requests {
 		cases[i] = guard(&g, func() (store.RunCaseRecord, error) { return trialRequestToStoreCase(runID, i, req) })
+		if cases[i].Category == "svg" && cases[i].ResponseText != "" {
+			svgItems = append(svgItems, svgCaseItem{CaseID: cases[i].CaseID, ResponseText: cases[i].ResponseText})
+		}
+	}
+	svgOutputsJSON := ""
+	if len(svgItems) > 0 {
+		if rawSVG, mErr := canonicaljson.MarshalCompact(svgItems); mErr == nil {
+			svgOutputsJSON = string(rawSVG)
+		}
 	}
 	if g.err != nil {
-		return store.RunRecord{}, store.RunSealParams{}, nil, nil, g.err
+		return store.RunRecord{}, store.RunSealParams{}, store.RunDigestExtras{}, nil, g.err
+	}
+	extras := store.RunDigestExtras{
+		StartupParamsJSON:  startupParamsJSON,
+		ConfigSnapshotJSON: configSnapshotJSON,
+		EnvSnapshotJSON:    envSnapshotJSON,
+		L05StatsJSON:       l05StatsJSON,
+		LimitationsJSON:    limitationsJSON,
 	}
 	sp := store.RunSealParams{
 		RunID: runID, Status: evidence.RunStatus(td.ManifestSealed, comp, stopReason, false), Completeness: comp, StopReason: stopReason,
@@ -365,10 +360,8 @@ func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA stri
 		PassedCases: passedSum, ValidCases: validSum, TotalCases: totalCases, PassRate: passRate,
 		DecodeTPS: m.DecodeTPS, OutputTPS: m.OutputTPS, PrefillTPS: m.PrefillTPS,
 		LatencyP50MS: m.LatencyP50MS, LatencyP95MS: m.LatencyP95MS, PeakMemoryBytes: m.PeakMemoryBytes, PeakGPUMemoryBytes: m.PeakGPUMemoryBytes,
-		ResumableByEvents: resumable, L05StatsJSON: l05StatsJSON, StartupParamsJSON: startupParamsJSON,
-		EnvSnapshotJSON: envSnapshotJSON, ConfigSnapshotJSON: configSnapshotJSON,
-		LimitationsJSON: limitationsJSON, CategoryScoresJSON: categoryScoresJSON,
-		SummaryJSON: summaryJSON, SourceMTimeNS: RunDirSignatureMTime(canonDir),
+		ResumableByEvents: resumable, EnvSnapshotJSON: envSnapshotJSON, ConfigSnapshotJSON: configSnapshotJSON,
+		CategoryScoresJSON: categoryScoresJSON, SVGOutputsJSON: svgOutputsJSON, SourceMTimeNS: RunDirSignatureMTime(canonDir),
 	}
 	rec := store.RunRecord{
 		RunID: runID, BatchID: batchID, RunPath: canonDir, BundleID: asString(td.Bundle["bundle_id"]), BundleVersion: sp.BundleVersion, BundleSHA256: bundleSHA,
@@ -381,12 +374,10 @@ func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA stri
 		PassedCases: sp.PassedCases, ValidCases: sp.ValidCases, TotalCases: sp.TotalCases, PassRate: sp.PassRate,
 		DecodeTPS: sp.DecodeTPS, OutputTPS: sp.OutputTPS, PrefillTPS: sp.PrefillTPS, LatencyP50MS: sp.LatencyP50MS, LatencyP95MS: sp.LatencyP95MS,
 		PeakMemoryBytes: sp.PeakMemoryBytes, PeakGPUMemoryBytes: sp.PeakGPUMemoryBytes, StartedAt: asString(td.FirstEventUTC), FinishedAt: sp.FinishedAt,
-		ResumableByEvents: sp.ResumableByEvents,
-		L05StatsJSON: sp.L05StatsJSON, StartupParamsJSON: sp.StartupParamsJSON, EnvSnapshotJSON: sp.EnvSnapshotJSON,
-		ConfigSnapshotJSON: sp.ConfigSnapshotJSON, LimitationsJSON: sp.LimitationsJSON, CategoryScoresJSON: sp.CategoryScoresJSON,
-		PlanTrialsJSON: MarshalCompactPlanMeta(td.Plan), SummaryJSON: sp.SummaryJSON, SourceMTimeNS: sp.SourceMTimeNS,
+		ResumableByEvents: sp.ResumableByEvents, EnvSnapshotJSON: sp.EnvSnapshotJSON, ConfigSnapshotJSON: sp.ConfigSnapshotJSON,
+		CategoryScoresJSON: sp.CategoryScoresJSON, PlanTrialsJSON: MarshalCompactPlanMeta(td.Plan), SVGOutputsJSON: sp.SVGOutputsJSON, SourceMTimeNS: sp.SourceMTimeNS,
 	}
-	return rec, sp, cases, telemetry, nil
+	return rec, sp, extras, cases, nil
 }
 
 func trialRequestToStoreCase(runID string, ord int, req dict) (store.RunCaseRecord, error) {

@@ -58,7 +58,6 @@ type trialRun struct {
 	preflightRes                                                                              PreflightResult
 	files                                                                                     []config.FileIdentity
 	deadline                                                                                  *trialDeadline
-	telBuf                                                                                    *telemetryBuffer
 	code                                                                                      int
 	mu                                                                                        sync.Mutex
 	cancelTrial                                                                               context.CancelFunc

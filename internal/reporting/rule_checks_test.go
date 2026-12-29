@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,10 +12,8 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/schemas"
 	"inferyard/internal/embedded"
-	"inferyard/internal/evidence"
 	"inferyard/internal/osenv"
 	"inferyard/internal/scoring"
-	"inferyard/internal/store"
 )
 
 func TestStudioReportRuleChecksAllCategoriesAndSchema(t *testing.T) {
@@ -178,7 +175,7 @@ func TestStudioReportRuleChecksAllCategoriesAndSchema(t *testing.T) {
 	}
 }
 
-func TestStudioReportRuleChecksStoreParityAndSchemaRejectsInvalid(t *testing.T) {
+func TestStudioReportRuleChecksDiskAndSchemaRejectsInvalid(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	runCopy := filepath.Join(tmp, "sealed_copy")
@@ -194,30 +191,6 @@ func TestStudioReportRuleChecksStoreParityAndSchemaRejectsInvalid(t *testing.T) 
 	}
 	if len(diskRep.Runs[0].Requests[0].RuleChecks) != 1 || diskRep.Runs[0].Requests[0].RuleChecks[0].Rule != "numeric_with_unit" || !diskRep.Runs[0].Requests[0].RuleChecks[0].Passed {
 		t.Fatalf("unexpected sealed_run disk rule_checks: %+v", diskRep.Runs[0].Requests[0].RuleChecks)
-	}
-
-	td, err := analysis.ReadTrial(runCopy, analysis.ReadTrialOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	wdb, err := store.OpenWorkspaceDB(tmp, store.OpenOptions{RootDir: tmp})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = wdb.Close() }()
-	if _, err := analysis.BackfillTrialToStore(ctx, wdb, td, runCopy, ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(runCopy); err != nil {
-		t.Fatal(err)
-	}
-	storeDoc, _, err := BuildStudioReportFromStore(ctx, wdb, []string{runCopy})
-	if err != nil {
-		t.Fatalf("BuildStudioReportFromStore: %v", err)
-	}
-	if !evidence.ValuesEqual(asMapSlice(diskDoc["runs"])[0]["requests"], asMapSlice(storeDoc["runs"])[0]["requests"]) {
-		t.Fatalf("disk vs store requests (including rule_checks) mismatch:\ndisk:  %#v\nstore: %#v",
-			asMapSlice(diskDoc["runs"])[0]["requests"], asMapSlice(storeDoc["runs"])[0]["requests"])
 	}
 
 	sch, err := schemas.Compile("studio_report")

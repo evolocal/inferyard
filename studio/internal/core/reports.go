@@ -589,20 +589,6 @@ func (s *Service) reportSummary(path string) (ReportSummary, error) {
 	meta, _, err := s.loadStudioReportMeta(studioPath, file, false, true)
 	return pick(err == nil, buildReportSummaryFromMeta(path, filepath.Base(path), modStr, meta), ReportSummary{ReportId: filepath.Base(path), Path: path, ModifiedAt: ptr(modStr), RunIds: []string{}, RunPaths: []*string{}, Unreadable: true}), err
 }
-func (s *Service) readPureDBReport(reportID string) (out *ReportIndex, ok bool) {
-	if reportID == "" || strings.ContainsAny(reportID, `/\`) || reportID == "." || reportID == ".." {
-		return nil, false
-	}
-	_ = s.withWorkspaceDBRead(func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		if rec, found, err := wdb.GetReport(ctx, reportID); err == nil && found && len(rec.PayloadJSON) > 0 && (rec.SourceMTimeNS == 0 || rec.ReportPath == "" || strings.HasPrefix(rec.ReportPath, "db://")) {
-			if report, pErr := inferyard.ParseStudioReport(rec.PayloadJSON); pErr == nil {
-				out = &report
-			}
-		}
-		return nil
-	})
-	return out, out != nil
-}
 func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 	root := s.reportsRoot(s.userSettings())
 	if root == nil {
@@ -612,26 +598,15 @@ func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 	if e != nil && !os.IsNotExist(e) {
 		return root, nil, Err("internal_error")
 	}
-	seenDisk, dirs := map[string]bool{}, []string{}
+	dirs := []string{}
 	for _, entry := range entries {
 		dir := filepath.Join(*root, entry.Name())
 		if _, serr := os.Lstat(filepath.Join(dir, "studio.json")); entry.IsDir() && serr == nil {
-			seenDisk[entry.Name()], dirs = true, append(dirs, dir)
+			dirs = append(dirs, dir)
 		}
 	}
 	out := make([]ReportSummary, len(dirs))
 	runParallelBounded(len(dirs), 6, func(i int) { out[i], _ = s.reportSummary(dirs[i]) })
-	_ = s.withWorkspaceDBRead(func(ctx context.Context, wdb *store.WorkspaceDB) error {
-		rows, _ := wdb.ListReportSummaries(ctx, store.Budget{MaxRows: 10000, MaxBytes: 64 << 20})
-		for _, row := range rows {
-			if row.SourceMTimeNS == 0 && !seenDisk[row.ReportID] {
-				if rep, ok := s.readPureDBReport(row.ReportID); ok {
-					out = append(out, buildReportSummaryFromMeta(row.ReportPath, row.ReportID, row.ModifiedAt, buildStudioReportMeta(*rep)))
-				}
-			}
-		}
-		return nil
-	})
 	slices.SortStableFunc(out, func(a, b ReportSummary) int { return strings.Compare(str(b.ModifiedAt), str(a.ModifiedAt)) })
 	return root, out, nil
 }
@@ -752,9 +727,6 @@ func (s *Service) resolveReportStudioJSON(reference string) (string, *ApiError) 
 }
 func (s *Service) ReportIndex(reference string) (*ReportIndex, *ApiError) {
 	if p, e := s.resolveReportStudioJSON(reference); e != nil {
-		if dbReport, ok := s.readPureDBReport(reference); e.Code == "not_found" && ok {
-			return dbReport, nil
-		}
 		return nil, e
 	} else if report, _, err := s.loadStudioReport(p); err != nil {
 		return nil, reportUnreadable()

@@ -13,10 +13,7 @@ import (
 )
 
 func (tr *trialRun) executeWorkload(runCtx context.Context, budgets M) error {
-	if tr.workspaceDB != nil && tr.store != nil {
-		tr.telBuf = &telemetryBuffer{runID: tr.store.RunID()}
-	}
-	tr.sampler = tr.samplerFactory(&journalSamplerSink{tr.store, tr.clockNS, tr.telBuf}, tr.cfg, asMap(tr.identity["environment"]), !tr.single)
+	tr.sampler = tr.samplerFactory(&journalSamplerSink{tr.store, tr.clockNS}, tr.cfg, asMap(tr.identity["environment"]), !tr.single)
 	if tr.sampler != nil {
 		if err := runCtx.Err(); err != nil {
 			return err
@@ -31,7 +28,7 @@ func (tr *trialRun) executeWorkload(runCtx context.Context, budgets M) error {
 		Lock: tr.lock, Guard: tr.checkBound, Files: tr.files, Scoring: tr.scoringCtx, Scorer: tr.scorerFn,
 		Selected: tr.selected, DurationProtocol: tr.durationProtocol, StrictOutput: tr.strictOutput,
 		CacheProtocol: tr.cacheProtocol, ScorerSHA256: tr.scorerSHA256, Kind: tr.effectiveKind(),
-		Redactor: tr.redactor, clockNS: tr.clockNS, WorkspaceDB: tr.workspaceDB, TelemetryBuffer: tr.telBuf, TrialScopedDirty: true,
+		Redactor: tr.redactor, clockNS: tr.clockNS, WorkspaceDB: tr.workspaceDB, TrialScopedDirty: true,
 	})
 	if err != nil {
 		return err
@@ -233,11 +230,9 @@ func runDuration(ctx context.Context, protocol M, caseOrder []string, request fu
 type journalSamplerSink struct {
 	journal *evidence.TrialJournal
 	clockNS func() int64
-	telBuf  *telemetryBuffer
 }
 
 func (s *journalSamplerSink) RecordSample(row M) error {
-	s.telBuf.appendRow(row)
 	return s.journal.AppendMemory(row)
 }
 func (s *journalSamplerSink) RecordObservation(k, st string, p M) error {
