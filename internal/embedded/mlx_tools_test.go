@@ -101,6 +101,15 @@ for bad_body in (
         raise AssertionError(f"expected invalid_request for {bad_body!r}")
     except ValueError as exc:
         assert str(exc) == "invalid_request", f"unexpected err: {exc}"
+
+assert tools_mod.validate_tools(tool_defs, "auto", 4096) == tool_defs
+assert tools_mod.validate_tools(tool_defs, "none", 4096) is None
+for unsupported_tc in ("required", {"type": "function", "function": {"name": "run"}}):
+    try:
+        tools_mod.validate_tools(tool_defs, unsupported_tc, 4096)
+        raise AssertionError(f"expected unsupported_tool_choice for {unsupported_tc!r}")
+    except ValueError as exc:
+        assert str(exc) == "unsupported_tool_choice", f"unexpected err: {exc}"
 `
 
 func TestMaterializedMLXToolCallingHelpers(t *testing.T) {

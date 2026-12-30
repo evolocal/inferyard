@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	ggufMetaCacheLimit, ggufMetaCacheVersion                      = 512, 5
+	ggufMetaCacheLimit, ggufMetaCacheVersion                      = 512, 6
 	maxNinferDirectoryBytes                                uint64 = 16 * 1024 * 1024
 	ninferMagicPrefix                                             = "NINFER\x00"
 	maxCustomTokenizerFileBytes, maxCustomTokenizerModules        = 2 << 20, 16

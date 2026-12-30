@@ -361,8 +361,8 @@ class Handler(BaseHTTPRequestHandler):
                 stream, job = True, self.server.generations.submit(prompt, tokens)
         except (ValueError, UnicodeError, TimeoutError) as exc:
             err_msg = str(exc)
-            if err_msg == "multimodal_not_supported":
-                return self._reply(400, {"error": "multimodal_not_supported"})
+            if err_msg in ("multimodal_not_supported", "unsupported_tool_choice"):
+                return self._reply(400, {"error": err_msg})
             return self._reply(400, {"error": "context_length_exceeded" if formal and err_msg == "context_length_exceeded" else "invalid_request"})
         except queue.Full: return self._reply(429, {"error": "generation_queue_full"})
         except RuntimeError: return self._reply(503, {"error": "service_poisoned"})

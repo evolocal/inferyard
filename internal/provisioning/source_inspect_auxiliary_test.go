@@ -82,6 +82,17 @@ func TestInspectModelSourceExcludesRealWorldAuxiliaryGGUFs(t *testing.T) {
 			wantSelected: "LFM3-1.7B-DFlash2-Q4_K_M.gguf",
 			wantCount:    2,
 		},
+		{
+			name: "imatrix_calibrated_quantized_weights_kept",
+			repo: "T0MANnn/llm-jp-4.2-8b-thinking-imatrix-GGUF",
+			entries: []map[string]any{
+				{"type": "file", "path": "llm-jp-4.2-8b-thinking-imatrix-IQ2_S.gguf", "size": int64(3 << 30)},
+				{"type": "file", "path": "llm-jp-4.2-8b-thinking-imatrix-Q4_K_M.gguf", "size": int64(5 << 30)},
+				{"type": "file", "path": "llm-jp-4.2-8b-thinking-imatrix-Q8_0.gguf", "size": int64(8 << 30)},
+			},
+			wantSelected: "llm-jp-4.2-8b-thinking-imatrix-Q4_K_M.gguf",
+			wantCount:    3,
+		},
 	}
 
 	for _, tc := range cases {

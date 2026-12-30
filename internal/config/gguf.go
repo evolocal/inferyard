@@ -27,7 +27,7 @@ const (
 
 var (
 	ggufKeepSuffixes = []string{".context_length", ".block_count", ".embedding_length", ".full_attention_interval", ".attention.head_count", ".attention.head_count_kv", ".attention.key_length", ".attention.value_length"}
-	ggufKeepKeys     = wordSet("general.name general.architecture general.file_type split.no split.count split.tensors.count tokenizer.chat_template tokenizer.chat_template.default tokenizer.ggml.pre")
+	ggufKeepKeys     = wordSet("general.name general.type general.architecture general.file_type split.no split.count split.tensors.count tokenizer.chat_template tokenizer.chat_template.default tokenizer.ggml.pre")
 	ggufScalarSizes  = [13]uint8{1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8}
 )
 
@@ -390,18 +390,34 @@ func isAuxiliaryGGUFPath(rawPath string) bool {
 	if stem == "mmproj" || stem == "imatrix" || stem == "lora-adapter" {
 		return true
 	}
-	for _, pfx := range []string{"mtp-", "mmproj-", "imatrix-", "eagle3-", "dspark-", "dflash-", "draft-", "lora-adapter-"} {
+	for _, pfx := range []string{"mtp-", "mmproj-", "eagle3-", "dspark-", "dflash-", "draft-", "lora-adapter-"} {
 		if strings.HasPrefix(stem, pfx) {
 			return true
 		}
 	}
-	for _, sfx := range []string{"-mmproj", "-imatrix", "-eagle3", "-draft", "-lora"} {
+	for _, sfx := range []string{"-mmproj", "-eagle3", "-draft", "-lora"} {
 		if strings.HasSuffix(stem, sfx) {
 			return true
 		}
 	}
-	for _, mid := range []string{"-mmproj-", "-imatrix-", "-eagle3-", "-draft-", "-lora-"} {
+	for _, mid := range []string{"-mmproj-", "-eagle3-", "-draft-", "-lora-"} {
 		if strings.Contains(stem, mid) {
+			return true
+		}
+	}
+	return (strings.HasPrefix(stem, "imatrix-") || strings.HasSuffix(stem, "-imatrix") || strings.Contains(stem, "-imatrix-")) && !hasGGUFQuantToken(stem)
+}
+
+func hasGGUFQuantToken(stem string) bool {
+	for _, tok := range strings.FieldsFunc(stem, func(r rune) bool { return r == '-' || r == '.' }) {
+		switch tok {
+		case "f16", "bf16", "f32", "fp16", "fp32", "mxfp4", "nvfp4":
+			return true
+		}
+		if len(tok) >= 3 && tok[0] == 'q' && tok[1] >= '1' && tok[1] <= '8' && tok[2] == '_' {
+			return true
+		}
+		if len(tok) >= 4 && (tok[:2] == "iq" || tok[:2] == "tq") && tok[2] >= '1' && tok[2] <= '8' && tok[3] == '_' {
 			return true
 		}
 	}

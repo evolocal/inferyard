@@ -162,16 +162,19 @@ def validate_tools(raw_tools: WireData, raw_tool_choice: WireData, max_bytes: in
         validated.append({"type": "function", "function": dict(fn)})
     if raw_tool_choice is not None:
         if type(raw_tool_choice) is str:
-            if raw_tool_choice not in ("auto", "none", "required"):
-                raise ValueError("invalid_request")
+            if raw_tool_choice == "auto":
+                return validated
             if raw_tool_choice == "none":
                 return None
-        elif type(raw_tool_choice) is dict:
+            if raw_tool_choice == "required":
+                raise ValueError("unsupported_tool_choice")
+            raise ValueError("invalid_request")
+        if type(raw_tool_choice) is dict:
             tc_fn = raw_tool_choice.get("function")
             if set(raw_tool_choice) != {"type", "function"} or raw_tool_choice.get("type") != "function" or type(tc_fn) is not dict or set(tc_fn) != {"name"} or type(tc_fn["name"]) is not str or not tc_fn["name"].strip():
                 raise ValueError("invalid_request")
-        else:
-            raise ValueError("invalid_request")
+            raise ValueError("unsupported_tool_choice")
+        raise ValueError("invalid_request")
     return validated
 
 

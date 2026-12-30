@@ -315,10 +315,33 @@ func TestIsAuxiliaryGGUFRealWorldPatterns(t *testing.T) {
 		"gemma-4-31B-it-Q4_K_M.gguf",
 		"Eagle-7B-Q4_K_M.gguf",
 		"Lora-Assistant-8B-Q4_K_M.gguf",
+		"llm-jp-4.2-8b-thinking-imatrix-Q4_K_M.gguf",
+		"llm-jp-4.2-8b-thinking-imatrix-IQ2_S.gguf",
+		"Model-Q4_K_M-imatrix.gguf",
+		"imatrix-Model-Q5_K_M.gguf",
 	}
 	for _, p := range standalonePaths {
 		if IsAuxiliaryGGUF(p, nil, nil) {
 			t.Errorf("IsAuxiliaryGGUF(%q) = true, want false", p)
 		}
+	}
+
+	adapterPath := filepath.Join(t.TempDir(), "custom.gguf")
+	if err := os.WriteFile(adapterPath, buildSyntheticGGUF(t, 3, 128, []ggufKV{
+		{"general.architecture", 8, "llama"},
+		{"general.type", 8, "adapter"},
+		{"llama.block_count", 4, uint32(32)},
+	}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	md, tc, ok, err := ReadGGUFMetadataWithTensorCount(context.Background(), adapterPath)
+	if err != nil || !ok {
+		t.Fatalf("ReadGGUFMetadataWithTensorCount: ok=%v err=%v", ok, err)
+	}
+	if md["general.type"] != "adapter" {
+		t.Fatalf("general.type = %v, want adapter", md["general.type"])
+	}
+	if !IsAuxiliaryGGUF(adapterPath, md, &tc) {
+		t.Fatalf("IsAuxiliaryGGUF(adapterPath) = false, want true")
 	}
 }
