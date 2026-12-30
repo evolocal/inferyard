@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,65 @@ import release_ci
 import release_host_lock
 from engine_gate import host as engine_gate_host
 from test_nightly_ci import REPO_ROOT, _extract_job_block, _extract_step_script
+
+_WINDOWS_LOCK_HOLDER_SCRIPT = """import ctypes
+import sys
+
+
+class Overlapped(ctypes.Structure):
+    _fields_ = [
+        ("Internal", ctypes.c_void_p),
+        ("InternalHigh", ctypes.c_void_p),
+        ("Offset", ctypes.c_uint32),
+        ("OffsetHigh", ctypes.c_uint32),
+        ("hEvent", ctypes.c_void_p),
+    ]
+
+
+k = ctypes.WinDLL("kernel32", use_last_error=True)
+k.CreateFileW.argtypes = [
+    ctypes.c_wchar_p,
+    ctypes.c_uint32,
+    ctypes.c_uint32,
+    ctypes.c_void_p,
+    ctypes.c_uint32,
+    ctypes.c_uint32,
+    ctypes.c_void_p,
+]
+k.CreateFileW.restype = ctypes.c_void_p
+k.LockFileEx.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_uint32,
+    ctypes.c_uint32,
+    ctypes.c_uint32,
+    ctypes.c_uint32,
+    ctypes.POINTER(Overlapped),
+]
+k.LockFileEx.restype = ctypes.c_int
+k.UnlockFileEx.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_uint32,
+    ctypes.c_uint32,
+    ctypes.c_uint32,
+    ctypes.POINTER(Overlapped),
+]
+k.UnlockFileEx.restype = ctypes.c_int
+k.CloseHandle.argtypes = [ctypes.c_void_p]
+k.CloseHandle.restype = ctypes.c_int
+
+h = k.CreateFileW(sys.argv[1], 0xC0000000, 7, None, 3, 0x02200000, None)
+if h in (None, ctypes.c_void_p(-1).value):
+    raise SystemExit(f"CreateFileW failed: {ctypes.get_last_error()}")
+ov = Overlapped()
+try:
+    if k.LockFileEx(h, 3, 0, 1, 0, ctypes.byref(ov)) == 0:
+        raise SystemExit(f"LockFileEx failed: {ctypes.get_last_error()}")
+    print("LOCKED", flush=True)
+    sys.stdin.read()
+    k.UnlockFileEx(h, 0, 1, 0, ctypes.byref(ov))
+finally:
+    k.CloseHandle(h)
+"""
 
 
 class ReleaseHostLockTests(unittest.TestCase):
@@ -187,6 +247,7 @@ class ReleaseHostLockTests(unittest.TestCase):
             release_host_lock._windows_long_path(Path("\\\\server\\share\\lock")),
             "\\\\?\\UNC\\server\\share\\lock",
         )
+        compile(_WINDOWS_LOCK_HOLDER_SCRIPT, "<windows-lock-holder>", "exec")
 
     @unittest.skipUnless(sys.platform == "win32", "Native Win32 LockFileEx probe test is Windows-only")
     def test_windows_native_lockfileex_held_and_released(self) -> None:
@@ -200,22 +261,8 @@ class ReleaseHostLockTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertIsNone(release_host_lock.check_host_lock(lock_dir))
-            holder_code = (
-                "import ctypes, sys; "
-                "k = ctypes.WinDLL('kernel32', use_last_error=True); "
-                "k.CreateFileW.restype = ctypes.c_void_p; "
-                "h = k.CreateFileW(sys.argv[1], 0xC0000000, 7, None, 3, 0x02200000, None); "
-                "class OV(ctypes.Structure): "
-                "_fields_=[('a',ctypes.c_void_p),('b',ctypes.c_void_p),('c',ctypes.c_uint32),('d',ctypes.c_uint32),('e',ctypes.c_void_p)]; "
-                "ov = OV(); "
-                "assert k.LockFileEx(h, 3, 0, 1, 0, ctypes.byref(ov)) != 0; "
-                "print('LOCKED', flush=True); "
-                "sys.stdin.read(); "
-                "k.UnlockFileEx(h, 0, 1, 0, ctypes.byref(ov)); "
-                "k.CloseHandle(h)"
-            )
             holder = subprocess.Popen(
-                [sys.executable, "-c", holder_code, str(lock_path)],
+                [sys.executable, "-c", _WINDOWS_LOCK_HOLDER_SCRIPT, str(lock_path)],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 text=True,
@@ -265,6 +312,10 @@ class ReleaseHostLockTests(unittest.TestCase):
             "throw ",
         ):
             self.assertIn(token, win_script)
+        busy_branch = re.search(r"(?ms)elseif\s*\(\$status\s*-eq\s*75\)\s*\{(.*?)\}\s*else\s*\{", win_script)
+        self.assertIsNotNone(busy_branch, msg="missing explicit $status -eq 75 branch")
+        assert busy_branch is not None
+        self.assertIn("exit 0", busy_branch.group(1))
 
         if os.name != "posix":
             return

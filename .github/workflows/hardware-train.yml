@@ -889,12 +889,14 @@ jobs:
           if ($status -eq 0) {
             Write-Output 'Self-hosted Windows host lock is idle: running model E2E on self-hosted runner.'
             'run_model_here=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
           } elseif ($status -eq 75) {
             Write-Output "::warning::Self-hosted Windows host lock is busy ($reason); skipping model E2E to avoid interfering with active local benchmark."
             if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
               ('- windows-hardware: skipped (host lock busy: `{0}`)' -f $reason) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             }
             'run_model_here=false' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
           } else {
             throw "Unexpected Windows host lock check failure (exit $status): $reason"
           }
