@@ -34,7 +34,7 @@ var semverRE = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(
 
 type feedCacheMeta struct {
 	Version   int    `json:"version"`
-	URL       string `json:"url,omitempty"`
+	URLSHA256 string `json:"url_sha256,omitempty"`
 	ETag      string `json:"etag,omitempty"`
 	SHA256    string `json:"sha256,omitempty"`
 	FetchedAt string `json:"fetched_at,omitempty"`
@@ -164,6 +164,54 @@ func MinInferYardVersionSatisfied(currentVersion, minVersion string) bool {
 	return curPre >= reqPre
 }
 
+func SanitizeFeedURL(raw string) string {
+	t := strings.TrimSpace(raw)
+	if t == "" || IsFeedDisabled(t) {
+		return t
+	}
+	u, err := url.Parse(t)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return strings.SplitN(strings.SplitN(t, "?", 2)[0], "#", 2)[0]
+	}
+	return u.Scheme + "://" + u.Host + u.Path
+}
+
+func feedURLDigest(raw string) string {
+	t := strings.TrimSpace(raw)
+	if t == "" {
+		return ""
+	}
+	return feedSHA256Hex([]byte(t))
+}
+
+func sanitizeFeedError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr != nil {
+		op := cmp.Or(strings.TrimSpace(urlErr.Op), "request")
+		inner := ""
+		if urlErr.Err != nil {
+			inner = sanitizeFeedError(urlErr.Err)
+		}
+		if safeURL := SanitizeFeedURL(urlErr.URL); safeURL != "" {
+			return fmt.Sprintf("%s %q: %s", op, safeURL, cmp.Or(inner, "failed"))
+		}
+		return cmp.Or(inner, op+" failed")
+	}
+	msg := err.Error()
+	if idx := strings.IndexAny(msg, "?#"); idx >= 0 {
+		for _, tok := range strings.Fields(msg) {
+			trimmed := strings.Trim(tok, `"'()[]<>.,;:`)
+			if strings.Contains(trimmed, "://") && strings.ContainsAny(trimmed, "?#") {
+				msg = strings.ReplaceAll(msg, trimmed, SanitizeFeedURL(trimmed))
+			}
+		}
+	}
+	return msg
+}
+
 func feedSHA256Hex(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
@@ -215,7 +263,7 @@ func readValidCachedFeed(dir, urlStr, expectedSHA string) ([]byte, feedCacheMeta
 	if rawMeta, mErr := os.ReadFile(filepath.Join(dir, feedMetaFileName)); mErr == nil {
 		_ = json.Unmarshal(rawMeta, &meta)
 	}
-	if meta.URL != "" && urlStr != "" && meta.URL != urlStr {
+	if meta.URLSHA256 != "" && urlStr != "" && !strings.EqualFold(meta.URLSHA256, feedURLDigest(urlStr)) {
 		return nil, feedCacheMeta{}, false
 	}
 	actualSHA := feedSHA256Hex(raw)
@@ -271,7 +319,7 @@ func buildFeedHTTPClient(opts RefreshFeedOptions) (*http.Client, error) {
 	if proxyStr := strings.TrimSpace(opts.ProxyOrigin); proxyStr != "" {
 		proxyURL, err := url.Parse(proxyStr)
 		if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
-			return nil, fmt.Errorf("invalid proxy_origin %q", proxyStr)
+			return nil, fmt.Errorf("invalid proxy_origin %q", SanitizeFeedURL(proxyStr))
 		}
 		var tr *http.Transport
 		if existing, ok := cp.Transport.(*http.Transport); ok && existing != nil {
@@ -294,7 +342,7 @@ func buildFeedHTTPClient(opts RefreshFeedOptions) (*http.Client, error) {
 			return errors.New("stopped after 10 redirects")
 		}
 		if !ValidateFeedURL(r.URL.String()) {
-			return fmt.Errorf("disallowed engine feed redirect: %s", r.URL.String())
+			return fmt.Errorf("disallowed engine feed redirect: %s", SanitizeFeedURL(r.URL.String()))
 		}
 		return nil
 	}
@@ -303,39 +351,40 @@ func buildFeedHTTPClient(opts RefreshFeedOptions) (*http.Client, error) {
 
 func RefreshRemote(ctx context.Context, opts RefreshFeedOptions) RefreshFeedResult {
 	urlStr := cmp.Or(strings.TrimSpace(opts.URL), FeedURL())
+	safeURL := SanitizeFeedURL(urlStr)
 	if IsFeedDisabled(urlStr) {
 		SetLive(nil)
 		emb := Embedded()
 		return RefreshFeedResult{
 			Status:      "disabled",
-			URL:         urlStr,
+			URL:         safeURL,
 			GeneratedAt: emb.GeneratedAt,
 			Families:    len(emb.Engines),
 			Tier2Assets: len(emb.Tier2Artifacts()),
 		}
 	}
 	if !ValidateFeedURL(urlStr) {
-		return RefreshFeedResult{Status: "rejected", URL: urlStr, Error: "invalid_feed_url"}
+		return RefreshFeedResult{Status: "rejected", URL: safeURL, Error: "invalid_feed_url"}
 	}
 	dir := cmp.Or(strings.TrimSpace(opts.CacheDir), CacheDir())
 	if dir == "" {
-		return RefreshFeedResult{Status: "offline_fallback", URL: urlStr, Error: "cache_dir_unavailable"}
+		return RefreshFeedResult{Status: "offline_fallback", URL: safeURL, Error: "cache_dir_unavailable"}
 	}
 	cachePath := filepath.Join(dir, feedCacheFileName)
 	metaPath := filepath.Join(dir, feedMetaFileName)
 	expectedSHA := strings.ToLower(strings.TrimSpace(opts.ExpectedSHA256))
 	fail := func(status, msg string) RefreshFeedResult {
-		return RefreshFeedResult{Status: status, URL: urlStr, CachePath: cachePath, Error: msg}
+		return RefreshFeedResult{Status: status, URL: safeURL, CachePath: cachePath, Error: msg}
 	}
 
 	cachedRaw, cachedMeta, hasCache := readValidCachedFeed(dir, urlStr, expectedSHA)
 	client, err := buildFeedHTTPClient(opts)
 	if err != nil {
-		return fail("offline_fallback", err.Error())
+		return fail("offline_fallback", sanitizeFeedError(err))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
 	if err != nil {
-		return fail("offline_fallback", err.Error())
+		return fail("offline_fallback", sanitizeFeedError(err))
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "InferYard-EngineCatalog/1")
@@ -344,7 +393,7 @@ func RefreshRemote(ctx context.Context, opts RefreshFeedOptions) RefreshFeedResu
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fail("offline_fallback", err.Error())
+		return fail("offline_fallback", sanitizeFeedError(err))
 	}
 	defer resp.Body.Close()
 
@@ -356,19 +405,19 @@ func RefreshRemote(ctx context.Context, opts RefreshFeedOptions) RefreshFeedResu
 		}
 		cat, pErr := Parse(cachedRaw)
 		if pErr != nil {
-			return fail("rejected", pErr.Error())
+			return fail("rejected", sanitizeFeedError(pErr))
 		}
 		compat, fErr := cat.FilterCompatible(Embedded(), func(minVer string) bool {
 			return MinInferYardVersionSatisfied(curVer, minVer)
 		})
 		if fErr != nil {
-			return fail("rejected", fErr.Error())
+			return fail("rejected", sanitizeFeedError(fErr))
 		}
 		SetLive(compat)
 		etag := cmp.Or(strings.TrimSpace(resp.Header.Get("ETag")), cachedMeta.ETag)
 		return RefreshFeedResult{
 			Status:      "not_modified",
-			URL:         urlStr,
+			URL:         safeURL,
 			CachePath:   cachePath,
 			ETag:        etag,
 			SHA256:      feedSHA256Hex(cachedRaw),
@@ -383,7 +432,7 @@ func RefreshRemote(ctx context.Context, opts RefreshFeedOptions) RefreshFeedResu
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes+1))
 	if err != nil {
-		return fail("offline_fallback", err.Error())
+		return fail("offline_fallback", sanitizeFeedError(err))
 	}
 	if int64(len(raw)) > maxFeedBytes {
 		return fail("rejected", "feed_too_large")
@@ -392,7 +441,7 @@ func RefreshRemote(ctx context.Context, opts RefreshFeedOptions) RefreshFeedResu
 	if expectedSHA != "" && actualSHA != expectedSHA {
 		return RefreshFeedResult{
 			Status:    "rejected",
-			URL:       urlStr,
+			URL:       safeURL,
 			CachePath: cachePath,
 			Error:     "sha256_mismatch",
 			Expected:  expectedSHA,
@@ -401,21 +450,21 @@ func RefreshRemote(ctx context.Context, opts RefreshFeedOptions) RefreshFeedResu
 	}
 	cat, err := Parse(raw)
 	if err != nil {
-		return fail("rejected", err.Error())
+		return fail("rejected", sanitizeFeedError(err))
 	}
 	compat, err := cat.FilterCompatible(Embedded(), func(minVer string) bool {
 		return MinInferYardVersionSatisfied(curVer, minVer)
 	})
 	if err != nil {
-		return fail("rejected", err.Error())
+		return fail("rejected", sanitizeFeedError(err))
 	}
 	if err := writeFeedFileAtomic(cachePath, raw); err != nil {
-		return fail("offline_fallback", err.Error())
+		return fail("offline_fallback", sanitizeFeedError(err))
 	}
 	newETag := strings.TrimSpace(resp.Header.Get("ETag"))
 	if metaBytes, mErr := json.Marshal(feedCacheMeta{
 		Version:   1,
-		URL:       urlStr,
+		URLSHA256: feedURLDigest(urlStr),
 		ETag:      newETag,
 		SHA256:    actualSHA,
 		FetchedAt: time.Now().UTC().Format(time.RFC3339),
@@ -425,7 +474,7 @@ func RefreshRemote(ctx context.Context, opts RefreshFeedOptions) RefreshFeedResu
 	SetLive(compat)
 	return RefreshFeedResult{
 		Status:      "updated",
-		URL:         urlStr,
+		URL:         safeURL,
 		CachePath:   cachePath,
 		ETag:        newETag,
 		SHA256:      actualSHA,

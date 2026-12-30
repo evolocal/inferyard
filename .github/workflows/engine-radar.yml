@@ -93,19 +93,37 @@ jobs:
           base_source="git"
           if [ "${INPUT_SYNC_BASELINE_PR}" != "true" ]; then
             fetched=false
+            err_file="/tmp/engine-gate-plan/r2-base.err"
             if [ -n "${R2_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ] && [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ]; then
               if aws s3 cp "s3://${R2_BUCKET}/engines/verified.json" /tmp/engine-gate-plan/r2-base.json \
-                --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" --no-progress >/dev/null 2>&1; then
+                --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" --no-progress >/dev/null 2>"${err_file}"; then
                 fetched=true
+              elif grep -Eiq "404|NoSuchKey|Not Found|does not exist" "${err_file}"; then
+                echo "::notice::R2 engines/verified.json not found; falling back to git baseline."
+              else
+                echo "::error::Failed to fetch live R2 engines/verified.json (refusing stale git fallback): $(cat "${err_file}")" >&2
+                exit 1
               fi
-            elif curl -fsSL --max-time 15 "https://updates.evolocal.ai/engines/verified.json" -o /tmp/engine-gate-plan/r2-base.json >/dev/null 2>&1; then
-              fetched=true
-            fi
-            if [ "${fetched}" = "true" ] && mise exec -- go run ./cmd/inferyard engine verify-catalog --file /tmp/engine-gate-plan/r2-base.json >/dev/null 2>&1; then
-              mv /tmp/engine-gate-plan/r2-base.json /tmp/engine-gate-plan/base-verified.json
-              base_source="r2"
             else
-              rm -f /tmp/engine-gate-plan/r2-base.json
+              http_code="$(curl -sS --max-time 15 -w "%{http_code}" -o /tmp/engine-gate-plan/r2-base.json "https://updates.evolocal.ai/engines/verified.json" 2>"${err_file}" || echo "000")"
+              if [ "${http_code}" = "200" ]; then
+                fetched=true
+              elif [ "${http_code}" = "404" ]; then
+                echo "::notice::Public R2 engines/verified.json returned 404; falling back to git baseline."
+              else
+                echo "::error::Failed to fetch public R2 engines/verified.json (HTTP ${http_code}, refusing stale git fallback): $(cat "${err_file}")" >&2
+                exit 1
+              fi
+            fi
+            rm -f "${err_file}"
+            if [ "${fetched}" = "true" ]; then
+              if mise exec -- go run ./cmd/inferyard engine verify-catalog --file /tmp/engine-gate-plan/r2-base.json >/dev/null; then
+                mv /tmp/engine-gate-plan/r2-base.json /tmp/engine-gate-plan/base-verified.json
+                base_source="r2"
+              else
+                echo "::error::Live R2 engines/verified.json failed schema verification; refusing stale git fallback." >&2
+                exit 1
+              fi
             fi
           fi
           if [ "${base_source}" = "git" ]; then
@@ -674,11 +692,22 @@ jobs:
           git checkout -B main origin/main
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           VERIFIED_FILE="engines/verified.json"
-          if aws s3 cp "s3://${R2_BUCKET}/engines/verified.json" /tmp/r2-live-verified.json --endpoint-url "${ENDPOINT}" --no-progress >/dev/null 2>&1 \
-            && mise exec -- go run ./cmd/inferyard engine verify-catalog --file /tmp/r2-live-verified.json >/dev/null 2>&1; then
-            VERIFIED_FILE="/tmp/r2-live-verified.json"
+          err_file="/tmp/r2-live-verified.err"
+          if aws s3 cp "s3://${R2_BUCKET}/engines/verified.json" /tmp/r2-live-verified.json --endpoint-url "${ENDPOINT}" --no-progress >/dev/null 2>"${err_file}"; then
+            rm -f "${err_file}"
+            if mise exec -- go run ./cmd/inferyard engine verify-catalog --file /tmp/r2-live-verified.json >/dev/null; then
+              VERIFIED_FILE="/tmp/r2-live-verified.json"
+            else
+              echo "::error::Live R2 engines/verified.json failed verification during weekly GC; refusing git baseline overwrite." >&2
+              exit 1
+            fi
+          elif grep -Eiq "404|NoSuchKey|Not Found|does not exist" "${err_file}"; then
+            rm -f "${err_file}" /tmp/r2-live-verified.json
+            echo "::notice::R2 engines/verified.json not found during weekly GC; initializing from git baseline."
           else
-            rm -f /tmp/r2-live-verified.json
+            echo "::error::Failed to read live R2 engines/verified.json during weekly GC (refusing git baseline overwrite): $(cat "${err_file}")" >&2
+            rm -f "${err_file}" /tmp/r2-live-verified.json
+            exit 1
           fi
           mise exec -- go run ./cmd/inferyard engine verify-catalog --file "${VERIFIED_FILE}"
           mise exec -- go run ./cmd/inferyard engine mirror-manifest --file "${VERIFIED_FILE}" --out /tmp/engine-mirror-manifest.json

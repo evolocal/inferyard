@@ -261,12 +261,9 @@ def _default_downloader(url: str, dest: Path) -> tuple[str, int]:
 def _upload_file(src: Path, *, bucket: str, key: str, endpoint_url: str, content_type: str, cache_control: str, runner: budget.Runner, max_attempts: int = 3, sleep_fn: Callable[[float], None] = time.sleep) -> None:
     registry.upload_file_with_retry(src, bucket=bucket, key=key, endpoint_url=endpoint_url, content_type=content_type, cache_control=cache_control, runner=runner, error_cls=EngineSyncError, max_attempts=max_attempts, sleep_fn=sleep_fn)
 
-def rollback_verified_catalog(*, bucket: str, endpoint_url: str, rollback_sha256: str, dry_run: bool = False, summary_json: Path | None = None, runner: budget.Runner = budget._default_runner) -> int:
-    """Restore live engines/verified.json from an immutable engines/snapshots/<sha256>/verified.json snapshot."""
-    def _check(doc: dict[str, budget.JsonData], _: str) -> None:
-        if isinstance(ver := doc.get("schema_version"), bool) or ver != 1 or not isinstance(doc.get("engines"), dict) or not doc["engines"]:
-            raise EngineSyncError("immutable verified.json snapshot failed structural validation")
-    target_sha, src_key = registry.rollback_json_snapshot(bucket=bucket, endpoint_url=endpoint_url, snapshot_prefix=VERIFIED_SNAPSHOTS_PREFIX, live_key=VERIFIED_R2_KEY, filename="verified.json", rollback_sha256=rollback_sha256, validate_doc=_check, dry_run=dry_run, runner=runner, error_cls=EngineSyncError)
+def rollback_verified_catalog(*, bucket: str, endpoint_url: str, rollback_sha256: str, account_id: str | None = None, api_token: str | None = None, public_base: str = DEFAULT_PUBLIC_BASE, soft_limit_gb: float = budget.DEFAULT_SOFT_LIMIT_GB, hard_limit_gb: float = budget.DEFAULT_HARD_LIMIT_GB, dry_run: bool = False, summary_json: Path | None = None, runner: budget.Runner = budget._default_runner, api_fetcher: budget.ApiFetcher = budget._default_cf_api_fetcher) -> int:
+    """Restore live engines/manifest.json and engines/verified.json consistently from an immutable snapshot."""
+    target_sha, src_key = registry.rollback_verified_engine_snapshot(bucket=bucket, endpoint_url=endpoint_url, rollback_sha256=rollback_sha256, account_id=account_id, api_token=api_token, public_base=public_base, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb, dry_run=dry_run, runner=runner, api_fetcher=api_fetcher, error_cls=EngineSyncError)
     if summary_json is not None:
         summary_json.parent.mkdir(parents=True, exist_ok=True)
         summary_json.write_text(json.dumps({"mode": "rollback", "status": "OK", "dry_run": dry_run, "verified_sha256": target_sha, "snapshot_key": src_key}, indent=2) + "\n", encoding="utf-8")
@@ -486,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         if args.rollback_sha256:
-            return rollback_verified_catalog(bucket=args.bucket, endpoint_url=args.endpoint_url, rollback_sha256=args.rollback_sha256, dry_run=args.dry_run, summary_json=args.summary_json)
+            return rollback_verified_catalog(bucket=args.bucket, endpoint_url=args.endpoint_url, rollback_sha256=args.rollback_sha256, account_id=args.account_id, public_base=args.public_base, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb, dry_run=args.dry_run, summary_json=args.summary_json)
         return sync_r2_engines(bucket=args.bucket, endpoint_url=args.endpoint_url, manifest_json=args.manifest_json, verified_json=args.verified_json, account_id=args.account_id, public_base=args.public_base, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb, grace_days=args.grace_days, keep_releases=args.keep_releases, keep_snapshots=args.keep_snapshots, prune=args.prune, dry_run=args.dry_run, summary_json=args.summary_json)
     except (EngineSyncError, budget.AccountBudgetError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

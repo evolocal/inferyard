@@ -117,7 +117,8 @@ jobs:
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           if [ -n "$ROLLBACK_SHA256" ]; then
             args=(tools/sync_r2_engines.py --rollback-sha256 "$ROLLBACK_SHA256"
-              --bucket "$R2_BUCKET" --endpoint-url "$ENDPOINT")
+              --bucket "$R2_BUCKET" --account-id "$R2_ACCOUNT_ID" --endpoint-url "$ENDPOINT"
+              --soft-gb 7.5 --hard-gb 9.0)
           else
             case "$KEEP_RELEASES" in ''|*[!0-9]*) echo "Invalid keep_releases: $KEEP_RELEASES" >&2; exit 1 ;; esac
             case "$GRACE_DAYS" in ''|*[!0-9]*) echo "Invalid grace_days: $GRACE_DAYS" >&2; exit 1 ;; esac
@@ -145,6 +146,13 @@ jobs:
         run: mise exec -- python tools/ensure_r2_cors.py --bucket "$R2_BUCKET" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 
       - name: Verify published R2 Tier 2 engine mirror health
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) && inputs.rollback_sha256 == '' }}
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
         shell: bash
-        run: mise exec -- python tools/release_r2_smoke.py --engines-only --expected-engines-json /tmp/engine-mirror-manifest.json --expected-verified-json engines/verified.json
+        env:
+          ROLLBACK_SHA256: ${{ inputs.rollback_sha256 || '' }}
+        run: |
+          if [ -n "$ROLLBACK_SHA256" ]; then
+            mise exec -- python tools/release_r2_smoke.py --engines-only
+          else
+            mise exec -- python tools/release_r2_smoke.py --engines-only --expected-engines-json /tmp/engine-mirror-manifest.json --expected-verified-json engines/verified.json
+          fi

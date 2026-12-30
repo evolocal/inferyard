@@ -1,6 +1,7 @@
 package enginecatalog
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -172,5 +173,51 @@ func TestMinInferYardVersionSatisfied(t *testing.T) {
 		if got := MinInferYardVersionSatisfied(tc.cur, tc.req); got != tc.want {
 			t.Errorf("MinInferYardVersionSatisfied(%q, %q) = %v, want %v", tc.cur, tc.req, got, tc.want)
 		}
+	}
+}
+
+func TestRefreshRemoteRedactsQueryCredentialsInOutputMetaAndErrors(t *testing.T) {
+	t.Cleanup(func() { SetLive(nil) })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(embedded.VerifiedEnginesJSON())
+	}))
+	defer srv.Close()
+
+	cacheDir := t.TempDir()
+	secret := "super-secret-query-token"
+	feedURL := srv.URL + "/engines/verified.json?token=" + secret
+	res := RefreshRemote(context.Background(), RefreshFeedOptions{
+		URL:      feedURL,
+		CacheDir: cacheDir,
+		Client:   srv.Client(),
+	})
+	if res.Status != "updated" {
+		t.Fatalf("expected updated, got %+v", res)
+	}
+	if res.URL != srv.URL+"/engines/verified.json" {
+		t.Fatalf("expected sanitized URL without query, got %q", res.URL)
+	}
+	metaRaw, err := os.ReadFile(filepath.Join(cacheDir, feedMetaFileName))
+	if err != nil {
+		t.Fatalf("read meta: %v", err)
+	}
+	if bytes.Contains(metaRaw, []byte(secret)) {
+		t.Fatalf("cache metadata leaked query secret: %s", string(metaRaw))
+	}
+
+	if _, _, ok := LoadCachedFeed(FeedLoadOptions{URL: srv.URL + "/engines/verified.json?token=other", CacheDir: cacheDir}); ok {
+		t.Fatalf("expected different query token URL not to reuse cached source")
+	}
+	if _, _, ok := LoadCachedFeed(FeedLoadOptions{URL: feedURL, CacheDir: cacheDir}); !ok {
+		t.Fatalf("expected exact same source URL to load from cache via url_sha256")
+	}
+
+	failRes := RefreshRemote(context.Background(), RefreshFeedOptions{
+		URL:      "http://127.0.0.1:1/feed?token=" + secret,
+		CacheDir: cacheDir,
+	})
+	if failRes.Status != "offline_fallback" || bytes.Contains([]byte(failRes.URL+" "+failRes.Error), []byte(secret)) {
+		t.Fatalf("expected sanitized offline error without secret, got %+v", failRes)
 	}
 }

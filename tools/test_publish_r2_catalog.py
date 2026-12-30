@@ -61,7 +61,7 @@ class PublishR2CatalogTests(unittest.TestCase):
                     return subprocess.CompletedProcess(cmd, 0, json.dumps({"Buckets": [{"Name": BUCKET}]}), "")
                 if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
                     prefix = cmd[cmd.index("--prefix") + 1] if "--prefix" in cmd else ""
-                    if prefix == "catalog/v1/snapshots/":
+                    if prefix in ("catalog/v1/", "catalog/v1/snapshots/"):
                         return subprocess.CompletedProcess(
                             cmd,
                             0,
@@ -146,6 +146,24 @@ class PublishR2CatalogTests(unittest.TestCase):
         copies: list[tuple[str, str, str, str]] = []
 
         def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["aws", "s3api", "list-buckets"]:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"Buckets": [{"Name": BUCKET}]}), "")
+            if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    json.dumps(
+                        {
+                            "IsTruncated": False,
+                            "Contents": [
+                                {"Key": f"catalog/v1/snapshots/{target_sha}/catalog.bundle.json", "Size": 128},
+                                {"Key": f"catalog/v1/snapshots/{target_sha}/catalog.bundle.json.sha256", "Size": 90},
+                                {"Key": f"catalog/v1/snapshots/{target_sha}/catalog-meta.json", "Size": 180},
+                            ],
+                        }
+                    ),
+                    "",
+                )
             if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
                 return subprocess.CompletedProcess(
                     cmd,
@@ -189,6 +207,57 @@ class PublishR2CatalogTests(unittest.TestCase):
                 (f"{BUCKET}/catalog/v1/snapshots/{target_sha}/catalog-meta.json", "catalog/v1/catalog-meta.json", registry.JSON_CONTENT_TYPE, registry.MUTABLE_CACHE_CONTROL),
             ],
         )
+
+    def test_publish_counts_live_objects_in_budget_and_protects_live_snapshot_when_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            bundle, sha_file, meta, _ = _seed_catalog_files(tmp, payload=b'{"catalog":{"models":[]},"pad":"' + b"x" * 2048 + b'"}\n')
+            stale_sha = "0" * 64
+            live_sha = "1" * 64
+            newer_sha = "2" * 64
+            deleted: list[str] = []
+
+            def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+                if cmd[:3] == ["aws", "s3api", "list-buckets"]:
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps({"Buckets": [{"Name": BUCKET}]}), "")
+                if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        0,
+                        json.dumps(
+                            {
+                                "IsTruncated": False,
+                                "Contents": [
+                                    {"Key": "catalog/v1/catalog-meta.json", "Size": 100},
+                                    {"Key": f"catalog/v1/snapshots/{stale_sha}/catalog.bundle.json", "Size": 100, "LastModified": "2026-11-01T00:00:00Z"},
+                                    {"Key": f"catalog/v1/snapshots/{live_sha}/catalog.bundle.json", "Size": 100, "LastModified": "2026-12-01T00:00:00Z"},
+                                    {"Key": f"catalog/v1/snapshots/{newer_sha}/catalog.bundle.json", "Size": 100, "LastModified": "2026-12-10T00:00:00Z"},
+                                ],
+                            }
+                        ),
+                        "",
+                    )
+                if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps({"sha256": live_sha}), "")
+                if cmd[:3] == ["aws", "s3", "rm"]:
+                    deleted.append(cmd[3])
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                raise AssertionError(f"unexpected cmd: {cmd}")
+
+            rc = pub_mod.publish_r2_catalog(
+                bundle_path=bundle,
+                sha256_path=sha_file,
+                meta_path=meta,
+                bucket=BUCKET,
+                endpoint_url=ENDPOINT,
+                soft_limit_gb=1e-7,
+                hard_limit_gb=3e-6,
+                keep_snapshots=1,
+                prune=True,
+                runner=fake_runner,
+            )
+            self.assertEqual(rc, 1)
+            self.assertEqual(deleted, [f"s3://{BUCKET}/catalog/v1/snapshots/{stale_sha}/catalog.bundle.json"])
 
 
 if __name__ == "__main__":

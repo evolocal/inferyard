@@ -112,23 +112,47 @@ def publish_r2_catalog(
     meta_bytes = (json.dumps(meta_doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     sha_bytes_len = sha256_path.stat().st_size
 
-    existing_snaps = budget.list_bucket_objects(
-        clean_bucket, clean_ep, prefix=CATALOG_SNAPSHOTS_PREFIX, runner=runner
+    existing_all = budget.list_bucket_objects(
+        clean_bucket, clean_ep, prefix=f"{CATALOG_LIVE_PREFIX}/", runner=runner
     )
-    existing_by_key = {o.key: o for o in existing_snaps}
+    existing_by_key = {o.key: o for o in existing_all}
+    existing_snaps = [o for o in existing_all if o.key.startswith(CATALOG_SNAPSHOTS_PREFIX)]
+    live_meta_key = f"{CATALOG_LIVE_PREFIX}/{META_FILENAME}"
+    live_sha = ""
+    if live_meta_key in existing_by_key:
+        prev_live_meta = budget.read_s3_json_object(clean_bucket, clean_ep, live_meta_key, runner=runner)
+        raw_live_sha = prev_live_meta.get("sha256") if prev_live_meta else None
+        if isinstance(raw_live_sha, str) and registry.SHA256_RE.fullmatch(raw_live_sha.strip().lower()):
+            live_sha = raw_live_sha.strip().lower()
+
     snap_bundle_key = f"{snap_prefix}/{BUNDLE_FILENAME}"
     snap_sha_key = f"{snap_prefix}/{SHA256_FILENAME}"
     snap_meta_key = f"{snap_prefix}/{META_FILENAME}"
+    live_bundle_key = f"{CATALOG_LIVE_PREFIX}/{BUNDLE_FILENAME}"
+    live_sha_key = f"{CATALOG_LIVE_PREFIX}/{SHA256_FILENAME}"
     snapshot_complete = (
         snap_bundle_key in existing_by_key
         and existing_by_key[snap_bundle_key].size == bundle_bytes
         and snap_sha_key in existing_by_key
         and snap_meta_key in existing_by_key
     )
-    delta_bytes = 0 if snapshot_complete else (bundle_bytes + sha_bytes_len + len(meta_bytes))
+    target_sizes: dict[str, int] = {
+        live_bundle_key: bundle_bytes,
+        live_sha_key: sha_bytes_len,
+        live_meta_key: len(meta_bytes),
+    }
+    if not snapshot_complete:
+        target_sizes[snap_bundle_key] = bundle_bytes
+        target_sizes[snap_sha_key] = sha_bytes_len
+        target_sizes[snap_meta_key] = len(meta_bytes)
+    delta_bytes = sum(
+        max(0, new_size - (existing_by_key[k].size if k in existing_by_key else 0))
+        for k, new_size in target_sizes.items()
+    )
 
-    _, pruned_shas, prune_objs = registry.plan_snapshot_prune(
-        existing_snaps, key_re=_SNAPSHOT_KEY_RE, keep_snapshots=keep_snapshots, protected_shas=(sha,)
+    pre_protected = tuple(s for s in (sha, live_sha) if s)
+    _, pre_pruned_shas, pre_prune_objs = registry.plan_snapshot_prune(
+        existing_snaps, key_re=_SNAPSHOT_KEY_RE, keep_snapshots=keep_snapshots, protected_shas=pre_protected
     )
     usage, verdict = budget.measure_and_evaluate_budget(
         bucket=clean_bucket,
@@ -142,12 +166,15 @@ def publish_r2_catalog(
         api_fetcher=api_fetcher,
     )
 
-    pruned_pre_upload, freed_bytes = False, 0
+    freed_bytes = 0
     deleted_keys: list[str] = []
-    if verdict.status == budget.STATUS_BLOCKED and prune and not dry_run and prune_objs:
-        freed_bytes = budget.delete_s3_keys(clean_bucket, clean_ep, prune_objs, dry_run=False, runner=runner)
-        deleted_keys = [o.key for o in prune_objs]
-        pruned_pre_upload = True
+    pruned_shas_done: list[str] = []
+    if verdict.status == budget.STATUS_BLOCKED and prune and not dry_run and pre_prune_objs:
+        freed_bytes = budget.delete_s3_keys(clean_bucket, clean_ep, pre_prune_objs, dry_run=False, runner=runner)
+        deleted_keys = [o.key for o in pre_prune_objs]
+        pruned_shas_done = list(pre_pruned_shas)
+        deleted_set = set(deleted_keys)
+        existing_snaps = [o for o in existing_snaps if o.key not in deleted_set]
         usage, verdict = budget.measure_and_evaluate_budget(
             bucket=clean_bucket,
             endpoint_url=clean_ep,
@@ -166,7 +193,7 @@ def publish_r2_catalog(
         summary_json.parent.mkdir(parents=True, exist_ok=True)
         uploaded_list: list[budget.JsonData] = list(uploaded)
         deleted_list: list[budget.JsonData] = list(deleted_keys)
-        pruned_list: list[budget.JsonData] = list(pruned_shas if (prune and not dry_run) else ())
+        pruned_list: list[budget.JsonData] = list(pruned_shas_done)
         doc: dict[str, budget.JsonData] = {
             "mode": "publish",
             "status": final_status,
@@ -199,9 +226,9 @@ def publish_r2_catalog(
             (staged_meta, snap_meta_key, registry.JSON_CONTENT_TYPE, registry.IMMUTABLE_CACHE_CONTROL),
         ]
         live_uploads = [
-            (bundle_path, f"{CATALOG_LIVE_PREFIX}/{BUNDLE_FILENAME}", registry.JSON_CONTENT_TYPE, registry.MUTABLE_CACHE_CONTROL),
-            (sha256_path, f"{CATALOG_LIVE_PREFIX}/{SHA256_FILENAME}", registry.TEXT_CONTENT_TYPE, registry.MUTABLE_CACHE_CONTROL),
-            (staged_meta, f"{CATALOG_LIVE_PREFIX}/{META_FILENAME}", registry.JSON_CONTENT_TYPE, registry.MUTABLE_CACHE_CONTROL),
+            (bundle_path, live_bundle_key, registry.JSON_CONTENT_TYPE, registry.MUTABLE_CACHE_CONTROL),
+            (sha256_path, live_sha_key, registry.TEXT_CONTENT_TYPE, registry.MUTABLE_CACHE_CONTROL),
+            (staged_meta, live_meta_key, registry.JSON_CONTENT_TYPE, registry.MUTABLE_CACHE_CONTROL),
         ]
         plan = ([] if snapshot_complete else snapshot_uploads) + live_uploads
         if dry_run:
@@ -222,12 +249,17 @@ def publish_r2_catalog(
                 uploaded_keys.append(key)
                 print(f"Uploaded {key}")
 
-    if prune and not pruned_pre_upload and prune_objs:
-        freed_bytes += budget.delete_s3_keys(
-            clean_bucket, clean_ep, prune_objs, dry_run=dry_run, runner=runner
+    if prune:
+        _, post_pruned_shas, post_prune_objs = registry.plan_snapshot_prune(
+            existing_snaps, key_re=_SNAPSHOT_KEY_RE, keep_snapshots=keep_snapshots, protected_shas=(sha,)
         )
-        if not dry_run:
-            deleted_keys = [o.key for o in prune_objs]
+        if post_prune_objs:
+            freed_bytes += budget.delete_s3_keys(
+                clean_bucket, clean_ep, post_prune_objs, dry_run=dry_run, runner=runner
+            )
+            if not dry_run:
+                deleted_keys.extend(o.key for o in post_prune_objs)
+                pruned_shas_done.extend(post_pruned_shas)
 
     _write_summary(verdict.status, uploaded_keys)
     return 0
@@ -238,9 +270,14 @@ def rollback_r2_catalog(
     bucket: str,
     endpoint_url: str,
     rollback_sha256: str,
+    account_id: str | None = None,
+    api_token: str | None = None,
+    soft_limit_gb: float = budget.DEFAULT_SOFT_LIMIT_GB,
+    hard_limit_gb: float = budget.DEFAULT_HARD_LIMIT_GB,
     dry_run: bool = False,
     summary_json: Path | None = None,
     runner: budget.Runner = budget._default_runner,
+    api_fetcher: budget.ApiFetcher = budget._default_cf_api_fetcher,
 ) -> int:
     """Restore live catalog/v1/* pointers from an immutable catalog/v1/snapshots/<sha256>/ snapshot."""
     clean_bucket = budget.validate_bucket(bucket)
@@ -254,11 +291,31 @@ def rollback_r2_catalog(
         raise CatalogPublishError(f"immutable catalog snapshot not found: {snap_prefix}/{META_FILENAME}")
     _validate_catalog_meta(meta_doc, expected_sha=target_sha)
 
+    existing_cat = budget.list_bucket_objects(clean_bucket, clean_ep, prefix=f"{CATALOG_LIVE_PREFIX}/", runner=runner)
+    size_by_key = {o.key: o.size for o in existing_cat}
     copies = [
         (f"{snap_prefix}/{BUNDLE_FILENAME}", f"{CATALOG_LIVE_PREFIX}/{BUNDLE_FILENAME}", registry.JSON_CONTENT_TYPE),
         (f"{snap_prefix}/{SHA256_FILENAME}", f"{CATALOG_LIVE_PREFIX}/{SHA256_FILENAME}", registry.TEXT_CONTENT_TYPE),
         (f"{snap_prefix}/{META_FILENAME}", f"{CATALOG_LIVE_PREFIX}/{META_FILENAME}", registry.JSON_CONTENT_TYPE),
     ]
+    missing_snaps = [src for src, _, _ in copies if src not in size_by_key]
+    if missing_snaps:
+        raise CatalogPublishError(f"immutable catalog snapshot incomplete: missing {', '.join(missing_snaps)}")
+    net_delta = sum(max(0, size_by_key[src] - size_by_key.get(dst, 0)) for src, dst, _ in copies)
+    _, verdict = budget.measure_and_evaluate_budget(
+        bucket=clean_bucket,
+        endpoint_url=clean_ep,
+        net_delta_bytes=net_delta,
+        account_id=account_id,
+        api_token=api_token,
+        soft_limit_gb=soft_limit_gb,
+        hard_limit_gb=hard_limit_gb,
+        runner=runner,
+        api_fetcher=api_fetcher,
+    )
+    if verdict.status == budget.STATUS_BLOCKED:
+        print(budget.format_budget_report(verdict), file=sys.stderr)
+        return 1
     restored_keys: list[str] = []
     for src_key, dst_key, ct in copies:
         if dry_run:
@@ -320,6 +377,9 @@ def main(argv: list[str] | None = None) -> int:
                 bucket=args.bucket,
                 endpoint_url=args.endpoint_url,
                 rollback_sha256=args.rollback_sha256,
+                account_id=args.account_id,
+                soft_limit_gb=args.soft_gb,
+                hard_limit_gb=args.hard_gb,
                 dry_run=args.dry_run,
                 summary_json=args.summary_json,
             )

@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import r2_account_budget as budget
 import r2_registry as registry
 import sync_r2_engines as sync_mod
 
@@ -149,26 +150,84 @@ class SyncR2EngineSnapshotTests(unittest.TestCase):
             self.assertEqual(summary["verified_sha256"], v_sha)
             self.assertEqual(summary["verified_snapshot_key"], f"engines/snapshots/{v_sha}/verified.json")
 
-    def test_rollback_verified_catalog_copies_immutable_snapshot_to_live_key(self) -> None:
+    def test_rollback_verified_catalog_restores_manifest_and_refuses_when_blobs_missing(self) -> None:
         target_sha = "a" * 64
+        blob_sha = "b" * 64
+        blob_key = f"engines/blobs/{blob_sha}/engine.tar.gz"
+        snap_doc = {
+            "schema_version": 1,
+            "mirror_base": "https://updates.evolocal.ai",
+            "engines": {
+                "llama-cpp": {
+                    "releases": [
+                        {
+                            "builds": [
+                                {
+                                    "artifacts": [
+                                        {
+                                            "id": "eng-1",
+                                            "family": "llama-cpp",
+                                            "release_id": "b1",
+                                            "platform": "darwin/arm64",
+                                            "role": "engine",
+                                            "filename": "engine.tar.gz",
+                                            "url": "https://example.invalid/engine.tar.gz",
+                                            "sha256": blob_sha,
+                                            "bytes": 64,
+                                            "tier2_mirror": True,
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            },
+        }
         copies: list[tuple[str, str]] = []
+        uploaded_manifests: list[dict[str, budget.JsonData]] = []
+        blobs_present = True
 
         def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["aws", "s3api", "list-buckets"]:
+                return _cp(0, json.dumps({"Buckets": [{"Name": BUCKET}]}))
+            if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                prefix = cmd[cmd.index("--prefix") + 1] if "--prefix" in cmd else ""
+                items = [{"Key": blob_key, "Size": 64}] if blobs_present else []
+                if prefix in ("", "engines/"):
+                    items.append({"Key": f"engines/snapshots/{target_sha}/verified.json", "Size": 512})
+                return _cp(0, json.dumps({"Contents": items, "IsTruncated": False}))
             if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
-                return _cp(0, json.dumps({"schema_version": 1, "engines": {"llama-cpp": {}}}))
+                if cmd[3].endswith("verified.json"):
+                    return _cp(0, json.dumps(snap_doc))
+                return _cp(1, stderr="404 Not Found")
+            if cmd[:3] == ["aws", "s3", "cp"]:
+                uploaded_manifests.append(json.loads(Path(cmd[3]).read_text(encoding="utf-8")))
+                return _cp(0)
             if cmd[:3] == ["aws", "s3api", "copy-object"]:
                 copies.append((cmd[cmd.index("--copy-source") + 1], cmd[cmd.index("--key") + 1]))
                 return _cp(0)
             raise AssertionError(f"unexpected cmd: {cmd}")
 
-        rc = sync_mod.rollback_verified_catalog(
-            bucket=BUCKET,
-            endpoint_url=ENDPOINT,
-            rollback_sha256=target_sha,
-            runner=fake_runner,
-        )
-        self.assertEqual(rc, 0)
-        self.assertEqual(copies, [(f"{BUCKET}/engines/snapshots/{target_sha}/verified.json", "engines/verified.json")])
+        with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": ""}, clear=False):
+            rc = sync_mod.rollback_verified_catalog(
+                bucket=BUCKET,
+                endpoint_url=ENDPOINT,
+                rollback_sha256=target_sha,
+                runner=fake_runner,
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(uploaded_manifests), 1)
+            self.assertEqual(copies, [(f"{BUCKET}/engines/snapshots/{target_sha}/verified.json", "engines/verified.json")])
+
+            blobs_present = False
+            with self.assertRaisesRegex(sync_mod.EngineSyncError, "missing from R2"):
+                sync_mod.rollback_verified_catalog(
+                    bucket=BUCKET,
+                    endpoint_url=ENDPOINT,
+                    rollback_sha256=target_sha,
+                    runner=fake_runner,
+                )
 
 
 if __name__ == "__main__":

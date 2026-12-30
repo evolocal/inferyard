@@ -83,8 +83,6 @@ jobs:
           AWS_DEFAULT_REGION: auto
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
           ROLLBACK_SHA256: ${{ inputs.rollback_sha256 || '' }}
@@ -101,7 +99,10 @@ jobs:
             args=(tools/publish_r2_catalog.py
               --rollback-sha256 "$ROLLBACK_SHA256"
               --bucket "$R2_BUCKET"
-              --endpoint-url "$ENDPOINT")
+              --account-id "$R2_ACCOUNT_ID"
+              --endpoint-url "$ENDPOINT"
+              --soft-gb 7.5
+              --hard-gb 9.0)
           else
             case "$KEEP_SNAPSHOTS" in ''|*[!0-9]*) echo "Invalid keep_snapshots: $KEEP_SNAPSHOTS" >&2; exit 1 ;; esac
             args=(tools/publish_r2_catalog.py
