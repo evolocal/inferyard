@@ -1,0 +1,150 @@
+name: Main Cache Warm
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: main-cache-warm
+  cancel-in-progress: true
+env:
+  CGO_ENABLED: "0"
+jobs:
+  warm-linux:
+    name: warm linux caches (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Compute 4-hour UTC cache bucket
+        id: bucket
+        shell: bash
+        run: |
+          slot="$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 4))"
+          echo "slot=${slot}" >> "$GITHUB_OUTPUT"
+          echo "Cache bucket: ${slot}"
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: true
+      - name: Restore Go modules cache
+        id: gomod
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore uv tools cache (Pluvy & Ruff)
+        id: uv
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/uv
+          key: uv-tools-${{ runner.os }}-pluvy-0.0.8-ruff-0.17.3
+          restore-keys: |
+            uv-tools-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        id: gobuild
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Download Go modules
+        if: steps.gomod.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise exec -- go mod download
+      - name: Warm uv tools (Ruff and Pluvy)
+        if: steps.uv.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise exec -- uvx ruff==0.17.3 --version
+          mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --version
+      - name: Warm Go nocgo build cache
+        if: steps.gobuild.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise exec -- go build ./cmd/... ./internal/...
+          mise exec -- go test -exec=true ./cmd/... ./internal/...
+          mise exec -- go -C studio build . ./cmd/... ./internal/...
+          mise exec -- go -C studio build -tags release,mygo_noinspector -o /dev/null .
+          mise exec -- go -C studio test -exec=true . ./internal/...
+          mise exec -- go clean -testcache
+      - name: Save Go modules cache
+        if: steps.gomod.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Save uv tools cache (Pluvy & Ruff)
+        if: steps.uv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/uv
+          key: uv-tools-${{ runner.os }}-pluvy-0.0.8-ruff-0.17.3
+      - name: Save Go build cache (nocgo)
+        if: steps.gobuild.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
+
+  warm-linux-race:
+    name: warm linux race cache (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "1"
+      MISE_DISABLE_TOOLS: python,uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Compute 4-hour UTC cache bucket
+        id: bucket
+        shell: bash
+        run: |
+          slot="$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 4))"
+          echo "slot=${slot}" >> "$GITHUB_OUTPUT"
+          echo "Cache bucket: ${slot}"
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: true
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (race)
+        id: gobuild
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-race-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
+          restore-keys: |
+            go-build-${{ runner.os }}-race-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-race-v1-
+      - name: Warm Go race build cache
+        if: steps.gobuild.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise exec -- go test -race -exec=true ./internal/evidence ./internal/hostlock ./internal/logging ./internal/runtime ./internal/store
+          mise exec -- go -C studio test -race -exec=true . ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp ./internal/remote ./internal/inferyard ./internal/desktop ./internal/l10n ./internal/pages ./internal/design/... ./internal/dots
+          mise exec -- go clean -testcache
+      - name: Save Go build cache (race)
+        if: steps.gobuild.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-race-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}

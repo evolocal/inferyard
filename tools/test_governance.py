@@ -315,10 +315,18 @@ class TestGovernanceZeroComments(unittest.TestCase):
                 go_cmds = [cmd for label, cmd, _ in cmds if label == "go-core"]
                 self.assertEqual(len(go_cmds), 1, msg=f"expected go-core plan for {rel}: {cmds}")
                 self.assertIn("./internal/governance", go_cmds[0])
+                plan = test_changed.compute_scope_plan(REPO_ROOT, [rel], scope_only=True)
+                self.assertTrue(plan.run_core)
+                self.assertTrue(plan.run_governance)
+                self.assertIn("./internal/governance", plan.core_pkgs)
 
         studio_check = (REPO_ROOT / ".github/workflows/studio-check.yml").read_text(encoding="utf-8")
-        for needle in ('- "MAINTENANCE.md"', '- "AGENTS.md"', '- "topology/**"', "MAINTENANCE\\.md", "AGENTS\\.md", "topology/"):
-            self.assertIn(needle, studio_check)
+        trigger_section = studio_check.split("\npermissions:\n", 1)[0]
+        self.assertNotIn("paths:", trigger_section)
+        self.assertNotIn("\n  push:", trigger_section)
+        self.assertIn("\n  merge_group:", trigger_section)
+        self.assertIn("\n  pull_request:", trigger_section)
+        self.assertIn("python3 tools/test_changed.py", studio_check)
 
 
 if __name__ == "__main__":

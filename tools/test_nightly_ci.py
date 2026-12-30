@@ -189,7 +189,7 @@ class NightlyCITests(unittest.TestCase):
             event_name: str = "pull_request",
             pr_base_sha: str = "abc123",
             pr_labels: str = "",
-            push_before_sha: str = "",
+            merge_group_base_sha: str = "",
         ) -> dict[str, str]:
             script = _extract_step_script(rel_path, step_name)
             with tempfile.TemporaryDirectory() as tmp:
@@ -214,10 +214,10 @@ class NightlyCITests(unittest.TestCase):
                     "EVENT_NAME": event_name,
                     "PR_BASE_SHA": pr_base_sha,
                     "PR_LABELS": pr_labels,
-                    "PUSH_BEFORE_SHA": push_before_sha,
+                    "MERGE_GROUP_BASE_SHA": merge_group_base_sha,
                     "STUB_DIFF_FILE": str(diff_file),
                 })
-                res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], env=env, capture_output=True, text=True, check=False)
+                res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=False)
                 self.assertEqual(res.returncode, 0, msg=f"{rel_path} failed: {res.stderr}")
                 outputs: dict[str, str] = {}
                 for raw in out_file.read_text(encoding="utf-8").splitlines():
@@ -228,6 +228,7 @@ class NightlyCITests(unittest.TestCase):
 
         large_diff = [
             "cmd/inferyard/main.go",
+            "internal/hostlock/lock.go",
             "internal/platforms/host_windows.go",
             "studio/internal/core/service.go",
             "studio/internal/pages/dashboard.go",
@@ -238,45 +239,57 @@ class NightlyCITests(unittest.TestCase):
             *[f"docs/padding/file_{i:04d}_with_extra_segment_to_exceed_pipe_buffer.md" for i in range(2500)],
         ]
         all_flags = (
-            "run_pluvy", "run_core", "run_studio", "run_studio_scripts", "run_python",
-            "run_contracts", "run_version", "run_race", "run_pages_race", "run_cross",
-            "windows_go", "windows_pages", "windows_install",
+            "run_pluvy", "run_core", "run_studio", "run_python", "run_contracts",
+            "run_governance", "run_version", "run_race", "run_cross", "run_windows", "win_install",
         )
         studio_out = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", large_diff)
-        self.assertEqual(studio_out.get("full_ci"), "false")
+        self.assertEqual((studio_out.get("full_ci"), studio_out.get("fast_path"), studio_out.get("is_merge_group"), studio_out.get("base_sha")), ("false", "none", "false", "abc123"))
         for key in all_flags:
             self.assertEqual(studio_out.get(key), "true", msg=f"studio-check {key}={studio_out.get(key)!r}")
         self.assertIn("./cmd/inferyard", studio_out.get("core_l2_pkgs", "").split())
         self.assertIn("./internal/core", studio_out.get("studio_l2_pkgs", "").split())
 
         empty_studio = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", [])
+        self.assertEqual((empty_studio.get("fast_path"), empty_studio.get("is_merge_group")), ("none", "false"))
         for key in all_flags:
             self.assertEqual(empty_studio.get(key), "false", msg=f"empty studio-check {key}={empty_studio.get(key)!r}")
 
         verified_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["engines/verified.json"])
-        self.assertEqual(verified_only.get("run_contracts"), "true")
+        self.assertEqual((verified_only.get("fast_path"), verified_only.get("run_contracts")), ("engines_verified_only", "true"))
         for key in (k for k in all_flags if k != "run_contracts"):
             self.assertEqual(verified_only.get(key), "false", msg=f"verified-only {key}={verified_only.get(key)!r}")
 
-        tools_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["tools/daily_ops_preflight.py"])
-        self.assertEqual((tools_only.get("run_python"), tools_only.get("run_pluvy"), tools_only.get("windows_install")), ("true", "true", "false"))
+        ver_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["studio/VERSION", "CHANGELOG.md"])
+        self.assertEqual((ver_only.get("fast_path"), ver_only.get("run_version")), ("release_version_only", "true"))
+        for key in (k for k in all_flags if k != "run_version"):
+            self.assertEqual(ver_only.get(key), "false", msg=f"version-only {key}={ver_only.get(key)!r}")
 
-        push_inc = run_scope(
-            ".github/workflows/studio-check.yml", "Determine tiered CI scope", ["studio/VERSION"],
-            event_name="push", pr_base_sha="", push_before_sha="deadbeef",
+        tools_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["tools/daily_ops_preflight.py"])
+        self.assertEqual((tools_only.get("run_python"), tools_only.get("python_test_dirs"), tools_only.get("run_pluvy"), tools_only.get("run_windows")), ("true", "tools", "true", "false"))
+
+        mg_fast = run_scope(
+            ".github/workflows/studio-check.yml", "Determine tiered CI scope", ["studio/VERSION", "CHANGELOG.md"],
+            event_name="merge_group", pr_base_sha="", merge_group_base_sha="deadbeef",
         )
-        self.assertEqual((push_inc.get("full_ci"), push_inc.get("run_version"), push_inc.get("run_core")), ("false", "true", "false"))
+        self.assertEqual((mg_fast.get("is_merge_group"), mg_fast.get("fast_path"), mg_fast.get("base_sha")), ("true", "release_version_only", "deadbeef"))
+
+        mg_full = run_scope(
+            ".github/workflows/studio-check.yml", "Determine tiered CI scope", ["internal/engine/driver_splash.go"],
+            event_name="merge_group", pr_base_sha="", merge_group_base_sha="deadbeef",
+        )
+        self.assertEqual((mg_full.get("is_merge_group"), mg_full.get("fast_path"), mg_full.get("base_sha"), mg_full.get("full_ci")), ("true", "none", "deadbeef", "false"))
 
         dispatch_full = run_scope(
             ".github/workflows/studio-check.yml", "Determine tiered CI scope", [],
             event_name="workflow_dispatch", pr_base_sha="",
         )
-        self.assertEqual((dispatch_full.get("full_ci"), dispatch_full.get("run_core"), dispatch_full.get("windows_install")), ("true", "true", "true"))
+        self.assertEqual((dispatch_full.get("is_merge_group"), dispatch_full.get("full_ci"), dispatch_full.get("run_core"), dispatch_full.get("win_install")), ("true", "true", "true", "true"))
 
         for ui_path in ("studio/internal/design/tokens.go", "studio/internal/design/shell/shell.go", "studio/internal/dots/lattice.go"):
             with self.subTest(ui_path=ui_path):
                 out = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", [ui_path])
-                self.assertEqual((out.get("run_studio"), out.get("windows_pages"), out.get("run_pages_race")), ("true", "true", "true"))
+                self.assertEqual((out.get("run_studio"), out.get("run_windows")), ("true", "true"))
+                self.assertTrue(out.get("win_studio_pkgs", "").split())
 
     def test_unified_workflow_topology_invariants(self) -> None:
         wf_dir = REPO_ROOT / ".github/workflows"
@@ -313,13 +326,20 @@ class NightlyCITests(unittest.TestCase):
         daily_text = (wf_dir / "daily.yml").read_text(encoding="utf-8")
 
         for label, block in (
-            ("studio-check windows-fast", _extract_job_block(studio_text, "windows-fast")),
-            ("studio-check pages-race", _extract_job_block(studio_text, "pages-race")),
+            ("studio-check windows-pr-gate", _extract_job_block(studio_text, "windows-pr-gate")),
+            ("studio-check mq-pages-race", _extract_job_block(studio_text, "mq-pages-race")),
+            ("studio-check mq-windows-full", _extract_job_block(studio_text, "mq-windows-full")),
             ("daily linux-race", _extract_job_block(daily_text, "linux-race")),
             ("daily macos-suite", _extract_job_block(daily_text, "macos-suite")),
         ):
             for pkg in ("./internal/pages", "./internal/design", "./internal/dots"):
                 self.assertIn(pkg, block, msg=f"{label} missing {pkg}")
+
+        ci_gate_block = _extract_job_block(studio_text, "ci-gate")
+        for job in ("scope", "fast-path", "linux-pr-gate", "windows-pr-gate", "race-pr-gate", "mq-linux-full", "mq-pages-race", "mq-windows-full"):
+            self.assertIn(job, ci_gate_block, msg=f"ci-gate missing dependency/check for {job}")
+        self.assertNotIn("actions/cache@", studio_text)
+        self.assertNotIn("actions/cache/save@", studio_text)
 
     def test_daily_force_all_sets_is_weekly(self) -> None:
         if os.name != "posix":

@@ -184,6 +184,7 @@
       ],
       "source_refs": [
         ".github/workflows/studio-check.yml",
+        ".github/workflows/main-cache-warm.yml",
         ".github/workflows/daily.yml",
         ".github/workflows/engine-gate.yml",
         ".github/workflows/release.yml",
@@ -430,13 +431,27 @@
     {
       "id": "ci-pr-and-push-checks",
       "mode": "ci_verification",
-      "trigger": "pull_request, push to main, workflow_dispatch",
+      "trigger": "pull_request, merge_group, workflow_dispatch",
       "target": "github-actions-ci",
       "workflows": [
         ".github/workflows/studio-check.yml"
       ],
       "source_refs": [
         ".github/workflows/studio-check.yml",
+        "tools/test_changed.py",
+        "mise.toml"
+      ]
+    },
+    {
+      "id": "ci-main-cache-warm",
+      "mode": "ci_verification",
+      "trigger": "push to main, workflow_dispatch",
+      "target": "github-actions-ci",
+      "workflows": [
+        ".github/workflows/main-cache-warm.yml"
+      ],
+      "source_refs": [
+        ".github/workflows/main-cache-warm.yml",
         "mise.toml"
       ]
     },
