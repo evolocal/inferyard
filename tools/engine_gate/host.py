@@ -2,34 +2,27 @@
 
 from __future__ import annotations
 
-import errno
-import json
 import os
 import platform
 import re
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
 
 from .models import HostCapabilities
 
-_FCNTL: ModuleType | None
-try:
-    import fcntl as _fcntl_mod
+_TOOLS_DIR = str(Path(__file__).resolve().parents[1])
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
 
-    _FCNTL = _fcntl_mod
-except ImportError:
-    _FCNTL = None
+from release_host_lock import _FCNTL, check_host_lock
 
 _RTX_SERIES_RE = re.compile(r"\bRTX\s*(20|30|40|50)\d{2}\b", re.IGNORECASE)
 _APPLE_SILICON_GEN_RE = re.compile(r"\bApple\s+M(\d+)\b", re.IGNORECASE)
 _PUBLIC_RUNNER_RE = re.compile(
     r"^(?:[0-9]+|(?:gha|github-actions)-[0-9]+|local-(?:darwin|linux|windows)-(?:arm64|amd64)|local)$"
 )
-_DEFAULT_HOST_LOCK_DIR = Path("/var/tmp")
-_HOST_LOCK_FILENAME = "inferyard-host.lock"
-_HOST_STATE_FILENAME = "inferyard-host.state.json"
 
 type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
@@ -117,51 +110,6 @@ def probe_nvidia_gpu(runner: CommandRunner = _default_cmd_runner) -> tuple[str, 
         if not best_name or vram > best_vram:
             best_name, best_vram = parts[0], vram
     return best_name, best_vram, parse_rtx_series(best_name)
-
-
-def check_host_lock(lock_dir: Path | None = None) -> str | None:
-    """Return a non-empty busy reason when /var/tmp/inferyard-host.lock is held or dirty."""
-    if _FCNTL is None:
-        return None
-    env_dir = os.environ.get("INFERYARD_HOST_LOCK_DIR", "").strip()
-    target_dir = (
-        lock_dir
-        if lock_dir is not None
-        else (Path(env_dir) if env_dir else _DEFAULT_HOST_LOCK_DIR)
-    )
-    lock_path = target_dir / _HOST_LOCK_FILENAME
-    state_path = target_dir / _HOST_STATE_FILENAME
-
-    dirty_reason: str | None = None
-    if state_path.is_file():
-        try:
-            doc = json.loads(state_path.read_text(encoding="utf-8"))
-            if isinstance(doc, dict) and doc.get("dirty") is True:
-                dirty_reason = f"dirty host lock state at {state_path}"
-        except (OSError, ValueError) as exc:
-            dirty_reason = f"unreadable host lock state ({exc})"
-
-    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    try:
-        fd = os.open(lock_path, flags)
-    except FileNotFoundError:
-        return dirty_reason
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            return f"unsafe host lock symlink at {lock_path}"
-        return f"cannot inspect host lock ({exc})"
-
-    try:
-        try:
-            _FCNTL.flock(fd, _FCNTL.LOCK_EX | _FCNTL.LOCK_NB)
-        except OSError as exc:
-            if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
-                return f"host lock held at {lock_path}"
-            return f"host lock error ({exc})"
-        _FCNTL.flock(fd, _FCNTL.LOCK_UN)
-    finally:
-        os.close(fd)
-    return dirty_reason
 
 
 def sanitize_public_runner_name(
