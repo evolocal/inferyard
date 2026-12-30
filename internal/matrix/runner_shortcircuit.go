@@ -17,7 +17,29 @@ type oomShortCircuitTracker struct {
 }
 
 func trialOOMKey(trial Trial) string {
-	return trial.Model.Path + "\x00" + trial.Engine.Path + "\x00" + strconv.Itoa(trial.ContextSize)
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(trial.Model.Path))
+	b.WriteByte(0)
+	b.WriteString(strings.TrimSpace(trial.Engine.Path))
+	b.WriteByte(0)
+	b.WriteString(strings.TrimSpace(trial.Engine.Family))
+	b.WriteByte(0)
+	b.WriteString(strconv.Itoa(trial.ContextSize))
+	b.WriteByte(0)
+	if trial.GPULayers != nil {
+		b.WriteString(strconv.Itoa(*trial.GPULayers))
+	} else {
+		b.WriteString("default")
+	}
+	b.WriteByte(0)
+	b.WriteString(strconv.Itoa(len(trial.ExtraArgs)))
+	for _, arg := range trial.ExtraArgs {
+		b.WriteByte(0)
+		b.WriteString(strconv.Itoa(len(arg)))
+		b.WriteByte(':')
+		b.WriteString(arg)
+	}
+	return b.String()
 }
 
 func seedOOMShortCircuit(trials []Trial, records []map[string]any) *oomShortCircuitTracker {
@@ -51,11 +73,12 @@ func (t *oomShortCircuitTracker) record(trial Trial, rec map[string]any) {
 		return
 	}
 	reason := strings.TrimSpace(asString(rec["reason"]))
-	if !supervisor.IsOOMOrPreloadReason(reason) {
+	code := supervisor.ExtractFailureCode(reason)
+	if !supervisor.IsStartupFailureCode(code) {
 		return
 	}
 	if _, exists := t.failed[key]; !exists {
-		t.failed[key] = string(supervisor.ExtractFailureCode(reason))
+		t.failed[key] = string(code)
 	}
 }
 
@@ -73,9 +96,9 @@ func (t *oomShortCircuitTracker) apply(trial Trial, rec map[string]any) bool {
 	}
 	rec["status"] = "failed"
 	if prevCode != "" {
-		rec["reason"] = "previous_trial_oom: " + prevCode
+		rec["reason"] = "previous_trial_startup_failed: " + prevCode
 	} else {
-		rec["reason"] = "previous_trial_oom"
+		rec["reason"] = "previous_trial_startup_failed"
 	}
 	return true
 }

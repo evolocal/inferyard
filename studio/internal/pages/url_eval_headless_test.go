@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/modelguard"
+	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
 	sidebar "inferyard/studio/internal/design/shell"
@@ -75,6 +76,14 @@ func urlEvalScrollTop(tt *ui.Tester, s *viewState) {
 
 func TestURLEvalUnifiedPanelHeadless(t *testing.T) {
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+	t.Cleanup(core.SetTestInspectDevice(func(context.Context, platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error) {
+		return &platforms.DeviceCheckExecution{ExitCode: 0, Status: "inspected", Completeness: "complete", Limitations: []string{}, Details: map[string]any{
+			"kind": platforms.PreflightKind, "models": []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{},
+			"hardware": map[string]any{"os": "darwin", "arch": "arm64", "cpu_model": "Apple M4 Max", "logical_cpus": 16, "apple_silicon": true, "memory_total_bytes": int64(64) << 30, "memory_available_bytes": int64(56) << 30},
+		}}, nil
+	}))
+	t.Cleanup(core.SetTestHostAvailableMemoryBytes(func() (int64, bool) { return int64(56) << 30, true }))
+	t.Cleanup(core.SetTestLocalDiskFreeBytes(func(string) *int64 { return ptr(int64(500) << 30) }))
 
 	t.Run("models_header_separates_one_click_run_and_one_click_eval_drawers", func(t *testing.T) {
 		var mu sync.Mutex

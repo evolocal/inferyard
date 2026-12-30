@@ -75,6 +75,47 @@ func TestEvalShortCircuitsRemainingSuitesOnStartupFailure(t *testing.T) {
 	}
 }
 
+func TestEvalStartupFailureDoesNotSkipSmallerContextSuite(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	var ranSuites []string
+	var ranContexts []int
+	code, doc, _, _ := runEvalTest(
+		t,
+		[]string{"https://huggingface.co/org/repo", "--out", out, "--yes", "--suite", "zh-os-ops", "--suite", "zh-smoke", "--suite", "zh-svg-pelican"},
+		evalTestInspect(),
+		func(d *evalDeps) {
+			okFn := d.matrixRunFn
+			d.matrixRunFn = func(c context.Context, o matrix.ExecuteOptions) (int, matrix.CommandEnvelope, error) {
+				plan, err := matrix.LoadPlan(o.PlanPath)
+				noErr(t, err)
+				trials, err := matrix.Expand(plan)
+				noErr(t, err)
+				suiteID := plan["suite"].(string)
+				ctxSize := trials[0].ContextSize
+				ranSuites = append(ranSuites, suiteID)
+				ranContexts = append(ranContexts, ctxSize)
+				if ctxSize >= 32768 {
+					dir := o.OutDir
+					return exitIncomplete, matrix.CommandEnvelope{
+						Command: "matrix run", Status: "partial", Completeness: "incomplete",
+						EvidenceDir: &dir, Limitations: []string{"engine_oom"},
+						Details: map[string]any{"failure_reason": "engine_oom: simulated 32K OOM"},
+					}, nil
+				}
+				return okFn(c, o)
+			}
+		},
+	)
+	det := evalDetails(t, doc)
+	summary := det["summary"].(M)
+	suitesMap := summary["suites"].(M)
+	want(t, code == exitIncomplete && doc["status"] == "partial", "status: code=%d doc=%+v", code, doc)
+	want(t, len(ranSuites) == 2 && ranSuites[0] == "zh-os-ops" && ranSuites[1] == "zh-smoke", "expected zh-os-ops and zh-smoke to run while zh-svg-pelican (32K) is skipped: suites=%v ctx=%v", ranSuites, ranContexts)
+	want(t, suitesMap["zh-smoke"].(M)["status"] == "complete", "zh-smoke (8K) should complete after 32K OOM: %+v", suitesMap["zh-smoke"])
+	want(t, suitesMap["zh-svg-pelican"].(M)["status"] == "skipped", "zh-svg-pelican (32K) should be skipped after 32K OOM: %+v", suitesMap["zh-svg-pelican"])
+	want(t, summary["short_circuited"] == true && int(summary["suites_skipped"].(float64)) == 1, "short-circuit summary: %+v", summary)
+}
+
 func TestRunFlagAcceptsAllowMemoryOverride(t *testing.T) {
 	code, stdout, _ := captureStdio(t, func() int {
 		return run([]string{"run", "--allow-memory-override"})

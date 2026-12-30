@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"inferyard/internal/bundles"
 	"inferyard/internal/catalog"
 	"inferyard/internal/supervisor"
 	"inferyard/studio/internal/l10n"
@@ -111,11 +112,25 @@ func (s *Service) checkRemoteServiceMemoryGate(nodeID, modelName, engineName str
 	return err
 }
 
+func candidateBenchmarkDefaultContext(bundleIDs []string, requested int64) int64 {
+	if requested > 0 {
+		return requested
+	}
+	ctxSize := int64(8192)
+	for _, b := range bundleIDs {
+		if rec := int64(bundles.RecommendedContextSize(nil, strings.TrimSpace(b))); rec > ctxSize {
+			ctxSize = rec
+		}
+	}
+	return ctxSize
+}
+
 func (s *Service) checkRemoteCandidateMemoryGate(nodeID, modelName, engineName string, req RemoteCandidateBenchmarkRequest) *ApiError {
 	if strings.TrimSpace(req.ReuseServiceID) != "" {
 		return nil
 	}
-	_, err := s.CheckCandidateMemoryBudget(nodeID, modelName, engineName, int(cmp.Or(req.ContextSize, DefaultStandaloneContext)), req.ForceMemoryOverride)
+	ctxSize := candidateBenchmarkDefaultContext(req.Bundles, req.ContextSize)
+	_, err := s.CheckCandidateMemoryBudget(nodeID, modelName, engineName, int(ctxSize), req.ForceMemoryOverride)
 	return err
 }
 
@@ -172,6 +187,16 @@ func normalizeRemoteServiceError(apiErr *ApiError, rawErr string, exitHint strin
 		mapPut(&apiErr.Details, "exit_hint", any(hint))
 	}
 	return apiErr
+}
+
+func parseRemoteLogTail(raw json.RawMessage) []string {
+	if lines, ok := unjson[[]string](raw); ok && len(lines) > 0 {
+		return lines
+	}
+	if s, ok := unjson[string](raw); ok && s != "" {
+		return strings.Split(s, "\n")
+	}
+	return nil
 }
 
 func resolveRemoteExitNoticeHint(existingHint, errCode string, exitCode *int, logTail []string) string {

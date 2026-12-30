@@ -210,6 +210,10 @@ func IsStartupFailureCode(code FailureCode) bool {
 	}
 }
 
+func IsStartupFailureReason(reason string) bool {
+	return IsStartupFailureCode(ExtractFailureCode(reason))
+}
+
 func IsOOMOrPreloadReason(reason string) bool {
 	code := ExtractFailureCode(reason)
 	return code == FailureOOM || code == FailurePreload

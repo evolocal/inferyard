@@ -143,7 +143,8 @@ func TestMatrixRunnerOOMShortCircuitAndMemoryOverridePlan(t *testing.T) {
 			"context_sizes": []any{8192, 4096},
 			"variants": []any{
 				map[string]any{"label": "v1", "args": []any{}},
-				map[string]any{"label": "v2", "args": []any{"-ctk", "q8_0"}},
+				map[string]any{"label": "v1-dup", "args": []any{}},
+				map[string]any{"label": "v2-kvq8", "args": []any{"-ctk", "q8_0"}},
 			},
 		}},
 	}
@@ -153,7 +154,7 @@ func TestMatrixRunnerOOMShortCircuitAndMemoryOverridePlan(t *testing.T) {
 		t.Fatalf("LoadPlan: %v", err)
 	}
 	trials, err := Expand(loaded)
-	if err != nil || len(trials) != 8 {
+	if err != nil || len(trials) != 12 {
 		t.Fatalf("Expand: err=%v len=%d", err, len(trials))
 	}
 	for _, tr := range trials {
@@ -171,8 +172,9 @@ func TestMatrixRunnerOOMShortCircuitAndMemoryOverridePlan(t *testing.T) {
 			_ = os.MkdirAll(jobDir, 0o755)
 			model := asString(params["model_name"])
 			ctxSz, _ := strictInt64(params["context_size"])
-			executed = append(executed, fmt.Sprintf("%s@%d", model, ctxSz))
-			if model == "Big" && ctxSz == 8192 {
+			extraArgs, _ := asStringSlice(params["extra_args"])
+			executed = append(executed, fmt.Sprintf("%s@%d:%s", model, ctxSz, strings.Join(extraArgs, " ")))
+			if model == "Big" && ctxSz == 8192 && len(extraArgs) == 0 {
 				return TrialOutcome{State: "failed", Reason: "engine_oom: CUDA out of memory"}, nil
 			}
 			return TrialOutcome{
@@ -193,22 +195,74 @@ func TestMatrixRunnerOOMShortCircuitAndMemoryOverridePlan(t *testing.T) {
 	if err != nil || code != ExitPartial {
 		t.Fatalf("ExecuteMatrixRun: code=%d err=%v env=%+v", code, err, env)
 	}
-	if len(executed) != 7 {
-		t.Fatalf("expected Big@8192 second variant short-circuited (7 runs, not 8), got %d: %v", len(executed), executed)
+	if len(executed) != 11 {
+		t.Fatalf("expected only duplicate empty-args Big@8192 short-circuited while -ctk q8_0 still runs (11 runs, not 12), got %d: %v", len(executed), executed)
 	}
-	big8192Runs := 0
+	big8192DefaultRuns, big8192KVQ8Runs := 0, 0
 	for _, e := range executed {
-		if e == "Big@8192" {
-			big8192Runs++
+		switch e {
+		case "Big@8192:":
+			big8192DefaultRuns++
+		case "Big@8192:-ctk q8_0":
+			big8192KVQ8Runs++
 		}
 	}
-	if big8192Runs != 1 {
-		t.Fatalf("expected Big@8192 to run only once, ran %d times: %v", big8192Runs, executed)
+	if big8192DefaultRuns != 1 || big8192KVQ8Runs != 1 {
+		t.Fatalf("expected Big@8192 default=1 and -ctk q8_0=1, got default=%d kvq8=%d executed=%v", big8192DefaultRuns, big8192KVQ8Runs, executed)
 	}
 	if !strings.Contains(strings.Join(env.Limitations, ","), "engine_oom") {
 		t.Fatalf("expected engine_oom surfaced in envelope limitations, got %v", env.Limitations)
 	}
 	if fr := asString(env.Details["failure_reason"]); !strings.Contains(fr, "engine_oom") {
 		t.Fatalf("expected failure_reason in details, got %+v", env.Details)
+	}
+}
+
+func TestMatrixRunnerShortCircuitRespectsGPULayersAndAllStartupFailureCodes(t *testing.T) {
+	for _, reason := range []string{"engine_oom", "model_preload_failed", "startup_timeout", "engine_start_failed"} {
+		t.Run(reason, func(t *testing.T) {
+			tmp := t.TempDir()
+			var groups []any
+			for i, gpu := range []int{99, 99, 0} {
+				groups = append(groups, map[string]any{
+					"id":            fmt.Sprintf("g%d", i),
+					"engines":       []any{map[string]any{"name": "Llama", "path": "/e/llama-server", "family": "llama-cpp"}},
+					"models":        []any{map[string]any{"name": "Big", "path": "/m/big.gguf"}},
+					"context_sizes": []any{8192},
+					"gpu_layers":    gpu,
+				})
+			}
+			planPath := writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), map[string]any{
+				"schema_version": 3, "run_id": "mx-gpu-sc", "node": "test-node",
+				"suite": "zh-core", "reasoning_mode": "off", "groups": groups,
+			})
+			var ran []int
+			deps := MatrixDeps{
+				RunTrial: func(_ context.Context, jobDir string, params map[string]any) (TrialOutcome, error) {
+					n := *optionalInt(params["gpu_layers"])
+					ran = append(ran, n)
+					if n != 0 {
+						return TrialOutcome{State: "failed", Reason: reason}, nil
+					}
+					return TrialOutcome{
+						State:   "done",
+						RunPath: filepath.Join(jobDir, "run"),
+						Metrics: map[string]any{"passed": 10, "total": 10, "decode_tokens_per_second": 30.0},
+					}, nil
+				},
+				ExportReport:   fakeExporter(t),
+				Probes:         okProbes(32),
+				SettleDuration: zeroDurationPtr(),
+			}
+			code, _, err := ExecuteMatrixRun(context.Background(), ExecuteOptions{
+				PlanPath: planPath, OutDir: filepath.Join(tmp, "out"), Version: "0.1.0", Deps: &deps,
+			})
+			if err != nil || code != ExitPartial {
+				t.Fatalf("ExecuteMatrixRun(%s): code=%d err=%v", reason, code, err)
+			}
+			if fmt.Sprint(ran) != "[99 0]" {
+				t.Fatalf("%s gpu_layers ran=%v, want [99 0]", reason, ran)
+			}
+		})
 	}
 }

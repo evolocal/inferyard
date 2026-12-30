@@ -2,6 +2,7 @@ package provisioning
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -90,5 +91,74 @@ func TestAcquireModelDiskPreflightBlocksBeforeWrite(t *testing.T) {
 		if _, statErr := os.Stat(filepath.Join(outDir, "big-model.gguf.part")); !os.IsNotExist(statErr) {
 			t.Fatalf("expected part file not to exist on disk, stat err=%v", statErr)
 		}
+	})
+}
+
+func TestAcquireModelResumeDiskPreflightDeductsExistingPartBytes(t *testing.T) {
+	rev := strings.Repeat("b", 40)
+	pinnedURL := "https://huggingface.co/org/repo/blob/" + rev + "/resume-model.gguf"
+	total := int64(1 << 20)
+	offset := total * 3 / 4
+	fullReq := catalog.DefaultMinDiskBytes(total)
+	body := "GGUF" + strings.Repeat("x", int(total)-4)
+
+	for _, knownSize := range []bool{true, false} {
+		t.Run(fmt.Sprintf("resume_known_%t", knownSize), func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "resume-model.gguf.part"), []byte(body[:offset]), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			hc := newMockClient(t, func(r *http.Request) (*http.Response, error) {
+				if !strings.HasPrefix(r.Header.Get("Range"), fmt.Sprintf("bytes=%d-", offset)) {
+					t.Fatalf("expected Range from %d, got %q", offset, r.Header.Get("Range"))
+				}
+				return httpResp(r, 206, body[offset:], map[string]string{
+					"Content-Range":  fmt.Sprintf("bytes %d-%d/%d", offset, total-1, total),
+					"Content-Length": fmt.Sprint(total - offset),
+				}), nil
+			})
+			var exp *int64
+			if knownSize {
+				exp = &total
+			}
+			free := fullReq - offset + 1024
+			_, err := AcquireModel(context.Background(), ModelAcquireOptions{
+				Source:        pinnedURL,
+				OutDir:        dir,
+				Kind:          "gguf",
+				ExpectedSize:  exp,
+				Resume:        true,
+				RequirePinned: true,
+				DiskFreeFn:    func(string) (int64, error) { return free, nil },
+				Client:        hc,
+			})
+			if err != nil {
+				t.Fatalf("expected resume with existing part offset to pass disk preflight: %v", err)
+			}
+		})
+	}
+
+	t.Run("resume_still_enforces_reserve", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "resume-model.gguf.part"), []byte(body[:offset]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		hc := newMockClient(t, func(r *http.Request) (*http.Response, error) {
+			return httpResp(r, 206, body[offset:], map[string]string{
+				"Content-Range":  fmt.Sprintf("bytes %d-%d/%d", offset, total-1, total),
+				"Content-Length": fmt.Sprint(total - offset),
+			}), nil
+		})
+		_, err := AcquireModel(context.Background(), ModelAcquireOptions{
+			Source:        pinnedURL,
+			OutDir:        dir,
+			Kind:          "gguf",
+			ExpectedSize:  &total,
+			Resume:        true,
+			RequirePinned: true,
+			DiskFreeFn:    func(string) (int64, error) { return total - offset + 1024, nil },
+			Client:        hc,
+		})
+		requirePrepReason(t, err, "insufficient_disk_space")
 	})
 }

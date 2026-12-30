@@ -338,7 +338,7 @@ func (s *Service) checkMemoryBudgetGate(nodeID, modelName, engineName string, co
 }
 
 func (s *Service) CheckCandidateMemoryBudget(nodeID, modelName, engineName string, contextSize int, forceMemory bool) (DualLayerMemoryAssessment, *ApiError) {
-	return s.checkMemoryBudgetGate(nodeID, modelName, engineName, int64(contextSize), nil, nil, forceMemory, false)
+	return s.checkMemoryBudgetGate(nodeID, modelName, engineName, cmp.Or(int64(contextSize), int64(8192)), nil, nil, forceMemory, false)
 }
 
 func (s *Service) checkCandidateDescriptionMemoryGate(desc inferyard.CandidateDescription, forceMemory, allowAfterStop bool) *ApiError {
@@ -349,7 +349,7 @@ func (s *Service) checkCandidateDescriptionMemoryGate(desc inferyard.CandidateDe
 	} else if len(desc.Launch.Argv) > 0 && strings.TrimSpace(desc.Launch.Argv[0]) != "" {
 		engRef = strings.TrimSpace(desc.Launch.Argv[0])
 	}
-	ctxSize := cmp.Or(desc.Conditions.ContextSize, DefaultStandaloneContext)
+	ctxSize := cmp.Or(desc.Conditions.ContextSize, int64(8192))
 	_, err := s.checkMemoryBudgetGate(LocalNodeID, modelRef, engRef, ctxSize, nil, desc.Launch.Argv, forceMemory, allowAfterStop)
 	return err
 }

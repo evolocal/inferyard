@@ -1141,18 +1141,16 @@ func (m *NodeManager) handlePeerEvent(ev remote.HubEvent) {
 		}
 		n := w.ServiceExitNotice
 		n.Model, n.Engine, n.ExitedAt = cmp.Or(strings.TrimSpace(w.ModelName), n.Model), cmp.Or(strings.TrimSpace(w.EngineName), n.Engine), cmp.Or(n.ExitedAt, w.FinishedAt)
+		rawTail := parseRemoteLogTail(w.RawTail)
 		if len(n.LogTail) == 0 {
-			if s, ok := unjson[string](w.RawTail); ok && s != "" {
-				n.LogTail = strings.Split(s, "\n")
-			} else {
-				n.LogTail = []string{string(ev.Payload)}
-			}
+			n.LogTail = pick(len(rawTail) > 0, rawTail, []string{string(ev.Payload)})
 		}
 		n.Hint, n.ID = resolveRemoteExitNoticeHint(cmp.Or(n.Hint, w.ExitHint), w.ErrorText, n.ExitCode, n.LogTail), cmp.Or(n.ID, uuid())
 		rt.mu.Lock()
 		for i := range rt.Services {
 			if rt.Services[i].ServiceID == n.ServiceID {
 				n.PresetName, n.RequestedPort, rt.Services[i].State = cmp.Or(n.PresetName, rt.Services[i].PresetName), cmp.Or(n.RequestedPort, rt.Services[i].RequestedPort), "exited"
+				rt.Services[i].Error = cmp.Or(normalizeRemoteServiceError(nil, w.ErrorText, n.Hint, rawTail), rt.Services[i].Error)
 			}
 		}
 		rt.ExitNotices = append([]ServiceExitNotice{n}, rt.ExitNotices...)
@@ -1891,7 +1889,7 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	if err != nil {
 		return RunTask{}, err
 	}
-	mp, mn, ep, en, fam, inst, rcpt, err := resolveRemoteServiceAssets(snap, StandaloneStartRequest{Model: req.ModelName, Engine: req.EngineName, ContextSize: cmp.Or(req.ContextSize, int64(8192))})
+	mp, mn, ep, en, fam, inst, rcpt, err := resolveRemoteServiceAssets(snap, StandaloneStartRequest{Model: req.ModelName, Engine: req.EngineName, ContextSize: candidateBenchmarkDefaultContext(bundles, req.ContextSize)})
 	if err != nil {
 		return RunTask{}, err
 	}

@@ -31,10 +31,14 @@ func TestRemoteHostMemoryGateAndParamsValidation(t *testing.T) {
 		}
 	}
 	remoteModelSizeBytesFn = func(p string) int64 {
-		if p == "/models/huge.gguf" {
+		switch p {
+		case "/models/huge.gguf":
 			return 24 * catalog.GiB
+		case "/models/mid7g.gguf":
+			return 7 * catalog.GiB
+		default:
+			return 0
 		}
-		return 0
 	}
 
 	rpcErr := checkRemoteHostMemoryGate("/models/huge.gguf", "llama-cpp", 8192, nil, nil, nil, false)
@@ -69,6 +73,16 @@ func TestRemoteHostMemoryGateAndParamsValidation(t *testing.T) {
 	}
 	if gateErr := jm.checkCandidateMemory(candidateRunSpec{ModelPath: "/models/huge.gguf", EngineFamily: "llama-cpp", ReuseServiceID: "svc-1"}); gateErr != nil {
 		t.Fatalf("expected reuse_service_id to bypass memory gate, got %+v", gateErr)
+	}
+	if gateErr := jm.checkCandidateMemory(candidateRunSpec{ModelPath: "/models/mid7g.gguf", EngineFamily: "llama-cpp", Bundles: []string{"zh-core"}}); gateErr != nil {
+		t.Fatalf("7GiB zh-core default context (8192) should pass on 16GiB/10GiB-avail host: %+v", gateErr)
+	}
+	if gateErr := jm.checkCandidateMemory(candidateRunSpec{ModelPath: "/models/mid7g.gguf", EngineFamily: "llama-cpp", Bundles: []string{"zh-os-ops"}}); gateErr == nil || gateErr.Code != "insufficient_memory" {
+		t.Fatalf("7GiB zh-os-ops default context (32768) should reject with insufficient_memory, got %+v", gateErr)
+	}
+	ctx32k := 32768
+	if gateErr := jm.checkCandidateMemory(candidateRunSpec{ModelPath: "/models/mid7g.gguf", EngineFamily: "llama-cpp", Bundles: []string{"zh-core"}, ContextSize: &ctx32k}); gateErr == nil || gateErr.Code != "insufficient_memory" {
+		t.Fatalf("explicit 32768 context on zh-core should reject with insufficient_memory, got %+v", gateErr)
 	}
 
 	origDisk := remoteDiskFreeBytesFn

@@ -2,6 +2,7 @@ package provisioning
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"inferyard/internal/catalog"
@@ -37,11 +38,44 @@ func knownBundleSizeBytes(items []stagedBundleItem, expectedSize *int64) int64 {
 	return 0
 }
 
-func checkModelDiskSpace(targetDir string, sizeBytes int64, diskFreeFn func(string) (int64, error)) error {
-	if sizeBytes <= 0 {
-		return nil
+func existingResumePartBytes(outDir string, items []stagedBundleItem, fallbackExpected *int64) int64 {
+	var sum int64
+	for _, it := range items {
+		if it.partName == "" {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(outDir, it.partName))
+		if err != nil || isSymlinkOrNonRegular(info) || info.Size() <= 0 {
+			continue
+		}
+		sz := info.Size()
+		exp := it.expectedSize
+		if exp == nil && len(items) == 1 {
+			exp = fallbackExpected
+		}
+		if exp != nil && *exp > 0 && sz > *exp {
+			continue
+		}
+		sum += sz
 	}
-	minDisk := catalog.DefaultMinDiskBytes(sizeBytes)
+	return sum
+}
+
+func requiredModelDiskBytes(totalBytes, existingOffset int64) int64 {
+	if totalBytes <= 0 {
+		return 0
+	}
+	if existingOffset <= 0 {
+		return catalog.DefaultMinDiskBytes(totalBytes)
+	}
+	if existingOffset >= totalBytes {
+		return 0
+	}
+	return catalog.DefaultMinDiskBytes(totalBytes - existingOffset)
+}
+
+func checkModelDiskSpaceWithOffset(targetDir string, sizeBytes, existingOffset int64, diskFreeFn func(string) (int64, error)) error {
+	minDisk := requiredModelDiskBytes(sizeBytes, existingOffset)
 	if minDisk <= 0 {
 		return nil
 	}
@@ -66,9 +100,17 @@ func checkModelDiskSpace(targetDir string, sizeBytes int64, diskFreeFn func(stri
 	return nil
 }
 
-func checkDownloadHeaderDiskSpace(opts downloadFileOpts, remoteSize *int64) error {
+func checkModelDiskSpace(targetDir string, sizeBytes int64, diskFreeFn func(string) (int64, error)) error {
+	return checkModelDiskSpaceWithOffset(targetDir, sizeBytes, 0, diskFreeFn)
+}
+
+func checkDownloadHeaderDiskSpace(opts downloadFileOpts, remoteSize *int64, existingOffset int64) error {
 	if !opts.EnforceMinDisk || remoteSize == nil || *remoteSize <= 0 {
 		return nil
 	}
-	return checkModelDiskSpace(filepath.Dir(opts.DestPath), *remoteSize, opts.DiskFreeFn)
+	offset := int64(0)
+	if opts.Resume && existingOffset > 0 && existingOffset <= *remoteSize {
+		offset = existingOffset
+	}
+	return checkModelDiskSpaceWithOffset(filepath.Dir(opts.DestPath), *remoteSize, offset, opts.DiskFreeFn)
 }

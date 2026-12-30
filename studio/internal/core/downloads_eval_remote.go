@@ -73,14 +73,15 @@ func (s *Service) followUpRemoteURLEval(ctx context.Context, nodeID string, req 
 	fields := map[string]any{"model": modelName, "engine": engineName, "mode": mode, "context_size": ctxSize, "memory_override": req.ForceMemoryOverride}
 	if mode == "run" {
 		s.publishURLEvalState(nodeID, taskID, "starting_service", task.OutPath, nil, fields)
-		if _, err := s.StartTargetService(ctx, nodeID, StandaloneStartRequest{
+		st, err := s.StartTargetService(ctx, nodeID, StandaloneStartRequest{
 			Model: modelName, Engine: engineName, ContextSize: ctxSize,
 			AllowUnsafeModel: req.AllowUnsafeModel, ForceMemoryOverride: req.ForceMemoryOverride,
-		}); err != nil {
+		})
+		if err != nil {
 			s.publishURLEvalState(nodeID, taskID, "failed", task.OutPath, err, fields)
 			return
 		}
-		s.publishURLEvalState(nodeID, taskID, "done", task.OutPath, nil, fields)
+		s.finishURLEvalRunService(ctx, nodeID, taskID, task.OutPath, st, fields)
 		return
 	}
 	s.publishURLEvalState(nodeID, taskID, "starting_benchmark", task.OutPath, nil, fields)

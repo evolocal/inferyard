@@ -927,7 +927,11 @@ func executeModelBundle(ctx context.Context, client *HTTPClient, items []stagedB
 	}()
 	var combinedTotal *int64
 	if knownSize := knownBundleSizeBytes(items, opts.ExpectedSize); knownSize > 0 {
-		if err := checkModelDiskSpace(outPath, knownSize, opts.DiskFreeFn); err != nil {
+		existing := int64(0)
+		if opts.Resume {
+			existing = existingResumePartBytes(outPath, items, opts.ExpectedSize)
+		}
+		if err := checkModelDiskSpaceWithOffset(outPath, knownSize, existing, opts.DiskFreeFn); err != nil {
 			return "", nil, 0, "", err
 		}
 		if !singleFile {

@@ -217,3 +217,78 @@ func TestLocalModelDownloadDiskPreflightRejectsBeforeWrite(t *testing.T) {
 		t.Fatalf("CreateOrResolveModelDownload must reject insufficient disk before task creation, err=%+v tasks=%d", resErr, len(s.Downloads()))
 	}
 }
+
+func TestLocalURLEvalRunTracksServiceReadinessAndOOMExit(t *testing.T) {
+	runCase := func(t *testing.T, crashOOM bool) {
+		t.Helper()
+		_, s := setupHelperLlamaWorkspace(t)
+		t.Cleanup(SetTestLocalDiskFreeBytes(func(string) *int64 { return ptr(int64(500 * catalog.GiB)) }))
+		t.Cleanup(SetTestHostAvailableMemoryBytes(func() (int64, bool) { return int64(32 * catalog.GiB), true }))
+		s.withLock(func() {
+			s.deviceGeneration++
+			s.device.Snapshot = testMacSnapshotGB(64, 48)
+		})
+		bin, err := os.Executable()
+		must(t, err)
+		t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (preparation.ServePlan, error) {
+			p := freePort(t)
+			if opts.Port != nil && *opts.Port > 0 {
+				p = *opts.Port
+			}
+			must(t, os.MkdirAll(opts.OutDir, 0o755))
+			portStr := strconv.Itoa(p)
+			env := map[string]string{"ENGINE_HELPER": "1"}
+			if crashOOM {
+				env["ENGINE_HELPER_EXIT"] = "1"
+				env["ENGINE_HELPER_CRASH_LOG"] = "CUDA out of memory. Tried to allocate 8.00 GiB\n"
+			}
+			return preparation.ServePlan{
+				SchemaVersion:    preparation.SchemaVersion,
+				Argv:             []string{bin, "--host", "127.0.0.1", "--port", portStr},
+				Endpoint:         "http://127.0.0.1:" + portStr,
+				WorkingDirectory: opts.OutDir,
+				Environment:      env,
+				Family:           "llama-cpp",
+				Adapter:          "prism_llama_server_v1",
+				Local:            true,
+				ModelPath:        opts.ModelPath,
+				ModelKind:        "gguf",
+				ContextSize:      int64(opts.ContextSize),
+			}, nil
+		}))
+		stubURLEvalInspect(t, func(provisioning.ModelInspectOptions) (inferyard.ModelInspectResult, error) {
+			return testInspectResult(modelguard.Report{Verdict: modelguard.VerdictPass, CanOverride: true}), nil
+		})
+		t.Cleanup(SetTestAcquireModel(func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
+			must(t, os.MkdirAll(opts.OutDir, 0o755))
+			data := buildCoreTestGGUF("qwen3")
+			mustWriteFile(t, filepath.Join(opts.OutDir, "qwen3.gguf"), data, 0o600)
+			return map[string]any{"bytes": int64(len(data)), "sha256": strings.Repeat("e", 64)}, nil
+		}))
+
+		res, apiErr := s.StartURLEval(t.Context(), URLEvalRequest{
+			SourceURL: "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF", Mode: "run", OutName: "local-run-track",
+		})
+		if apiErr != nil {
+			t.Fatalf("StartURLEval: %+v", apiErr)
+		}
+		id := res.DownloadTask.TaskId
+		pollUntilCond(t, 10*time.Second, func() bool {
+			j, ok := s.URLEvalJob(id)
+			return ok && isTerminalURLEvalStage(j.Stage)
+		})
+		j, _ := s.URLEvalJob(id)
+		if crashOOM {
+			if j.Stage != "failed" || j.ServiceID == "" || j.Error == nil || j.Error.Code != "engine_oom" || j.Error.Details["exit_hint"] != ExitHintOOM {
+				t.Fatalf("expected failed engine_oom job with service_id and exit_hint, got job=%+v err=%+v", j, j.Error)
+			}
+			return
+		}
+		if j.Stage != "done" || j.ServiceID == "" || j.Error != nil {
+			t.Fatalf("expected done job after local service ready, got job=%+v err=%+v", j, j.Error)
+		}
+	}
+
+	t.Run("oom_before_ready", func(t *testing.T) { runCase(t, true) })
+	t.Run("ready_marks_done", func(t *testing.T) { runCase(t, false) })
+}

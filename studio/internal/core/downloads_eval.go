@@ -188,14 +188,15 @@ func (s *Service) followUpLocalURLEval(ctx context.Context, req URLEvalRequest, 
 			fields["auto_adjusted_context"] = autoAdjusted
 		}
 		s.publishURLEvalState(LocalNodeID, task.TaskId, "starting_service", task.OutDir, nil, fields)
-		if _, err := s.StartTargetService(ctx, LocalNodeID, StandaloneStartRequest{
+		st, err := s.StartTargetService(ctx, LocalNodeID, StandaloneStartRequest{
 			Model: modelName, Engine: engineName, ContextSize: ctxSize,
 			AllowUnsafeModel: req.AllowUnsafeModel, ForceMemoryOverride: req.ForceMemoryOverride,
-		}); err != nil {
+		})
+		if err != nil {
 			s.publishURLEvalState(LocalNodeID, task.TaskId, "failed", task.OutDir, err, fields)
 			return
 		}
-		s.publishURLEvalState(LocalNodeID, task.TaskId, "done", task.OutDir, nil, fields)
+		s.finishURLEvalRunService(ctx, LocalNodeID, task.TaskId, task.OutDir, st, fields)
 		return
 	}
 	s.publishURLEvalState(LocalNodeID, task.TaskId, "starting_benchmark", task.OutDir, nil, fields)

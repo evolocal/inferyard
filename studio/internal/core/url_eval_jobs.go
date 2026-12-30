@@ -2,12 +2,14 @@ package core
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"inferyard/internal/preflight"
+	"inferyard/internal/supervisor"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -22,6 +24,7 @@ type URLEvalJob struct {
 	NodeID              string    `json:"node_id"`
 	Mode                string    `json:"mode"`
 	Stage               string    `json:"stage"`
+	ServiceID           string    `json:"service_id,omitempty"`
 	Model               string    `json:"model,omitempty"`
 	Engine              string    `json:"engine,omitempty"`
 	ContextSize         int64     `json:"context_size,omitempty"`
@@ -134,6 +137,9 @@ func applyURLEvalJobExtra(job *URLEvalJob, extra map[string]any) {
 	if v, ok := extra["mode"].(string); ok && strings.TrimSpace(v) != "" {
 		job.Mode = strings.TrimSpace(v)
 	}
+	if v, ok := extra["service_id"].(string); ok && strings.TrimSpace(v) != "" {
+		job.ServiceID = strings.TrimSpace(v)
+	}
 	if v, ok := extra["model"].(string); ok && strings.TrimSpace(v) != "" {
 		job.Model = strings.TrimSpace(v)
 	}
@@ -227,6 +233,120 @@ func (s *Service) adjustLocalURLEvalRunContext(modelName, engineName string, ctx
 	mapPut(&memErr.Details, "engine", any(engineName))
 	mapPut(&memErr.Details, "context_size", any(ctxSize))
 	return ctxSize, 0, memErr
+}
+
+func (s *Service) finishURLEvalRunService(ctx context.Context, nodeID, taskID, outDir string, st EngineState, fields map[string]any) {
+	if sid := strings.TrimSpace(st.ServiceID); sid != "" {
+		fields["service_id"] = sid
+	}
+	switch st.State {
+	case "running":
+		s.publishURLEvalState(nodeID, taskID, "done", outDir, nil, fields)
+	case "starting":
+		s.publishURLEvalState(nodeID, taskID, "starting_service", outDir, nil, fields)
+		stage, err := s.waitURLEvalServiceReady(ctx, nodeID, st.ServiceID)
+		s.publishURLEvalState(nodeID, taskID, stage, outDir, err, fields)
+	default:
+		s.publishURLEvalState(nodeID, taskID, "failed", outDir, buildURLEvalServiceFailureError(&st, nil), fields)
+	}
+}
+
+func (s *Service) waitURLEvalServiceReady(ctx context.Context, nodeID, serviceID string) (string, *ApiError) {
+	sid := strings.TrimSpace(serviceID)
+	if sid == "" {
+		return "done", nil
+	}
+	wake, unsub, _ := s.Bus.Subscribe()
+	defer unsub()
+	for {
+		stage, apiErr, done := s.checkURLEvalServiceReady(nodeID, sid)
+		if done {
+			return stage, apiErr
+		}
+		select {
+		case <-ctx.Done():
+			return "cancelled", nil
+		case <-wake:
+		}
+	}
+}
+
+func (s *Service) checkURLEvalServiceReady(nodeID, serviceID string) (string, *ApiError, bool) {
+	if isLocalNode(nodeID) {
+		st, ok := s.ManagedService(serviceID)
+		notice := findExitNoticeByServiceID(s.ExitedServiceNotices(), serviceID)
+		if ok {
+			switch st.State {
+			case "running":
+				return "done", nil, true
+			case "starting", "stopping":
+				return "", nil, false
+			default:
+				return "failed", buildURLEvalServiceFailureError(&st, notice), true
+			}
+		}
+		return "failed", buildURLEvalServiceFailureError(nil, notice), true
+	}
+	snap, apiErr := s.Node(nodeID)
+	if apiErr != nil {
+		return "failed", apiErr, true
+	}
+	notice := findExitNoticeByServiceID(snap.ExitNotices, serviceID)
+	if idx := slices.IndexFunc(snap.Services, func(sv EngineState) bool { return sv.ServiceID == serviceID }); idx >= 0 {
+		sv := snap.Services[idx]
+		switch sv.State {
+		case "running":
+			return "done", nil, true
+		case "starting", "stopping":
+			return "", nil, false
+		default:
+			return "failed", buildURLEvalServiceFailureError(&sv, notice), true
+		}
+	}
+	return "failed", buildURLEvalServiceFailureError(nil, notice), true
+}
+
+func findExitNoticeByServiceID(notices []ServiceExitNotice, serviceID string) *ServiceExitNotice {
+	for i := range notices {
+		if notices[i].ServiceID == serviceID {
+			n := notices[i]
+			return &n
+		}
+	}
+	return nil
+}
+
+func buildURLEvalServiceFailureError(svc *EngineState, notice *ServiceExitNotice) *ApiError {
+	if svc != nil && svc.Error != nil {
+		apiErr := clone(svc.Error)
+		if notice != nil {
+			if notice.Hint != "" && (apiErr.Details == nil || apiErr.Details["exit_hint"] == nil) {
+				mapPut(&apiErr.Details, "exit_hint", any(notice.Hint))
+			}
+			if len(notice.LogTail) > 0 && (apiErr.Details == nil || apiErr.Details["log_tail"] == nil) {
+				mapPut(&apiErr.Details, "log_tail", any(strings.Join(notice.LogTail, "\n")))
+			}
+		}
+		return apiErr
+	}
+	if notice != nil {
+		code := 0
+		if notice.ExitCode != nil {
+			code = *notice.ExitCode
+		}
+		f := supervisor.ClassifyStartFailure(supervisor.StartFailureInput{
+			ExitCode: code,
+			LogTail:  notice.LogTail,
+		})
+		if notice.Hint == ExitHintOOM && f.Code != supervisor.FailureOOM {
+			f.Code, f.IsOOM = supervisor.FailureOOM, true
+		}
+		return buildClassifiedEngineAPIError(f, code, "", notice.LogTail, false, false)
+	}
+	if svc != nil && svc.State == "stopped" {
+		return Err("engine_stopped")
+	}
+	return Err("engine_exited")
 }
 
 func urlEvalVerdictBlockError(verdict preflight.Verdict, ins inferyard.ModelInspectResult, mode string, forceMemory bool) *ApiError {

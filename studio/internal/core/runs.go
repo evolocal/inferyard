@@ -1674,7 +1674,7 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 		return nil, failure
 	}
 	if req.ServicePID == 0 {
-		if _, memErr := s.checkMemoryBudgetGate(LocalNodeID, req.ModelName, req.EngineName, DefaultStandaloneContext, nil, req.ExtraArgs, req.ForceMemoryOverride, true); memErr != nil {
+		if _, memErr := s.checkMemoryBudgetGate(LocalNodeID, req.ModelName, req.EngineName, candidateBenchmarkDefaultContext(req.Bundles, 0), nil, req.ExtraArgs, req.ForceMemoryOverride, true); memErr != nil {
 			return nil, memErr
 		}
 	}

@@ -20,6 +20,22 @@ import (
 	"inferyard/internal/supervisor"
 )
 
+type evalStartupFailure struct {
+	configKey   string
+	contextSize int
+	code        supervisor.FailureCode
+	detail      string
+}
+
+func matchEvalStartupFailure(failures []evalStartupFailure, configKey string, ctxSize int) (evalStartupFailure, bool) {
+	for _, f := range failures {
+		if f.configKey == configKey && ctxSize >= f.contextSize {
+			return f, true
+		}
+	}
+	return evalStartupFailure{}, false
+}
+
 func evalRunSuites(ctx context.Context, a *parsedOpts, deps evalDeps, prog evalProgress, res *evalResult, inspect provisioning.ModelInspectResult, selected provisioning.ModelInspectVariant, eng evalEngine, modelPath string, suites []evalSuite, reqCtx int) int {
 	publishRoot, err := evalPublishRoot(a, res.OutDir)
 	if err != nil {
@@ -29,9 +45,25 @@ func evalRunSuites(ctx context.Context, a *parsedOpts, deps evalDeps, prog evalP
 	prog.event(4, "start", "运行测评")
 	results, reportPaths, lims, codes, completed := map[string]any{}, map[string]string{}, []string{}, []int{}, 0
 	shortCircuited, shortCircuitReason, skippedCount := false, "", 0
-	for idx, suite := range suites {
+	baseCfgKey := strings.TrimSpace(modelPath) + "\x00" + strings.TrimSpace(eng.Path) + "\x00" + strings.TrimSpace(eng.Family)
+	var startupFailures []evalStartupFailure
+	for _, suite := range suites {
+		suiteCtx := evalContextFor(suite.ID, reqCtx)
+		if hit, ok := matchEvalStartupFailure(startupFailures, baseCfgKey, suiteCtx); ok {
+			shortCircuited = true
+			if shortCircuitReason == "" {
+				shortCircuitReason = hit.detail
+			}
+			results[suite.ID] = map[string]any{
+				"suite": suite.ID, "status": "skipped", "completeness": "incomplete",
+				"reason": "skipped_after_" + string(hit.code), "skipped_reason": hit.detail,
+			}
+			skippedCount++
+			prog.event(4, "skipped", "已跳过题集 "+suite.ID+"（前置启动失败："+string(hit.code)+"）")
+			continue
+		}
 		mout := evalMatrixOut(res.OutDir, suite, len(suites) > 1)
-		plan, pErr := evalMatrixPlan(suite, inspect, selected, eng, modelPath, evalContextFor(suite.ID, reqCtx), node, res.MemoryOverride)
+		plan, pErr := evalMatrixPlan(suite, inspect, selected, eng, modelPath, suiteCtx, node, res.MemoryOverride)
 		if pErr != nil {
 			prog.event(4, "failed", pErr.Error())
 			return emitCmdError("eval", pErr, cmdErrCfg{label: "eval matrix plan invalid"})
@@ -75,16 +107,12 @@ func evalRunSuites(ctx context.Context, a *parsedOpts, deps evalDeps, prog evalP
 				if !slices.Contains(lims, string(failCode)) {
 					lims = append([]string{string(failCode)}, lims...)
 				}
-				shortCircuited, shortCircuitReason = true, cmp.Or(failDetail, string(failCode))
-				for _, rem := range suites[idx+1:] {
-					results[rem.ID] = map[string]any{
-						"suite": rem.ID, "status": "skipped", "completeness": "incomplete",
-						"reason": "skipped_after_" + string(failCode), "skipped_reason": shortCircuitReason,
-					}
-					skippedCount++
-					prog.event(4, "skipped", "已跳过题集 "+rem.ID+"（前置启动失败："+string(failCode)+"）")
-				}
-				break
+				startupFailures = append(startupFailures, evalStartupFailure{
+					configKey:   baseCfgKey,
+					contextSize: suiteCtx,
+					code:        failCode,
+					detail:      cmp.Or(failDetail, string(failCode)),
+				})
 			}
 		}
 	}

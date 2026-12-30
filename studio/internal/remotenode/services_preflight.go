@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"inferyard/internal/bundles"
 	"inferyard/internal/catalog"
 	"inferyard/internal/logging"
 	"inferyard/internal/platforms"
@@ -157,6 +158,19 @@ func (m *ServiceManager) checkStartMemory(parsed parsedServiceStart, plan servic
 	return checkRemoteHostMemoryGate(plan.ModelPath, cmp.Or(plan.Family, plan.Engine), plan.ContextSize, parsed.gpuLayers, plan.ExtraArgs, active, parsed.forceMemoryOverride)
 }
 
+func candidateRunDefaultContext(bundleIDs []string, requested *int) int64 {
+	if requested != nil && *requested > 0 {
+		return int64(*requested)
+	}
+	ctxSize := int64(8192)
+	for _, b := range bundleIDs {
+		if rec := int64(bundles.RecommendedContextSize(nil, strings.TrimSpace(b))); rec > ctxSize {
+			ctxSize = rec
+		}
+	}
+	return ctxSize
+}
+
 func (m *JobManager) checkCandidateMemory(spec candidateRunSpec) *remote.RPCError {
 	if strings.TrimSpace(spec.ReuseServiceID) != "" {
 		return nil
@@ -165,10 +179,7 @@ func (m *JobManager) checkCandidateMemory(spec candidateRunSpec) *remote.RPCErro
 	if m != nil && m.services != nil && m.services.receipts != nil {
 		active = m.services.receipts.ListServices()
 	}
-	ctxSize := int64(8192)
-	if spec.ContextSize != nil && *spec.ContextSize > 0 {
-		ctxSize = int64(*spec.ContextSize)
-	}
+	ctxSize := candidateRunDefaultContext(spec.Bundles, spec.ContextSize)
 	return checkRemoteHostMemoryGate(spec.ModelPath, spec.EngineFamily, ctxSize, nil, nil, active, spec.ForceMemoryOverride)
 }
 

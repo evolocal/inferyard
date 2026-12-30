@@ -487,7 +487,7 @@ func (j *downloadJob) execute(ctx context.Context) (transferOutcome, error) {
 					exactPtr = &exact
 				}
 				contentLen := parseContentLength(resp.Header)
-				if err := checkDownloadHeaderDiskSpace(j.opts, contentLen); err != nil {
+				if err := checkDownloadHeaderDiskSpace(j.opts, contentLen, j.offset); err != nil {
 					return transferOutcome{}, false, err
 				}
 				o, e := j.streamSingle(ctx, resp, false, 0, contentLen, exactPtr)
@@ -521,7 +521,7 @@ func (j *downloadJob) execute(ctx context.Context) (transferOutcome, error) {
 					}
 					return fail("transfer_error")
 				}
-				if err := checkDownloadHeaderDiskSpace(j.opts, rangeTotal); err != nil {
+				if err := checkDownloadHeaderDiskSpace(j.opts, rangeTotal, j.offset); err != nil {
 					return transferOutcome{}, false, err
 				}
 				if probe {
