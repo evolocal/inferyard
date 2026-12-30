@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import platform
 import subprocess
 import time
@@ -16,12 +15,10 @@ from pathlib import Path
 from ._util import (
     append_candidate_startup_args,
     patch_linux_env_admission,
-    pick_free_port,
     resolve_splash_draft_model,
     terminate_process_tree,
-    tiny_png_data_uri,
 )
-from .engines import DEFAULT_SERVED_MODEL, VLM_MODEL_SOURCE, EnginePlan, LaunchSpec, expected_mlx_versions
+from .engines import DEFAULT_SERVED_MODEL, EnginePlan, LaunchSpec, expected_mlx_versions
 from .manifest import get_driver_manifest
 from .models import STATUS_FAIL, STATUS_PASS, JsonData, StageOutcome
 
@@ -324,13 +321,14 @@ def _prepare_vlm_launch(
         plan_doc = parse_json_stdout(plan_path.read_text(encoding="utf-8"))
         raw_argv = plan_doc.get("argv")
         argv = [str(tok) for tok in raw_argv] if isinstance(raw_argv, list) and raw_argv else []
-        if "mlx_vlm.server" not in argv:
-            raise RuntimeError(f"expected mlx_vlm.server in VLM serve plan, got {argv!r}")
-        raw_env = plan_doc.get("environment")
-        plan_env = {str(k): str(v) for k, v in raw_env.items()} if isinstance(raw_env, dict) else {}
-        cwd_raw = plan_doc.get("working_directory")
-        cwd = Path(cwd_raw) if isinstance(cwd_raw, str) and cwd_raw.strip() else work_dir
-        return argv, {**base_env, **plan_env}, cwd
+        if "mlx_vlm.server" in argv:
+            raw_env = plan_doc.get("environment")
+            plan_env = {str(k): str(v) for k, v in raw_env.items()} if isinstance(raw_env, dict) else {}
+            cwd_raw = plan_doc.get("working_directory")
+            cwd = Path(cwd_raw) if isinstance(cwd_raw, str) and cwd_raw.strip() else work_dir
+            return argv, {**base_env, **plan_env}, cwd
+        if "mlx_lm.server" not in argv:
+            raise RuntimeError(f"expected mlx_vlm.server or mlx_lm.server in VLM serve plan, got {argv!r}")
     return (
         [str(executable), "-m", "mlx_vlm.server", "--model", str(vlm_model), "--host", "127.0.0.1", "--port", str(vlm_port)],
         {**base_env, "APC_ENABLED": "1", "APC_DISK_ENABLED": "0"},
@@ -338,12 +336,27 @@ def _prepare_vlm_launch(
     )
 
 
+def launch_has_polystrata_vision(launch: LaunchSpec) -> bool:
+    """Return True if a PolyStrata launch config JSON declares a vision encoder block."""
+    if "--config" not in launch.argv:
+        return False
+    idx = launch.argv.index("--config")
+    if idx + 1 >= len(launch.argv):
+        return False
+    cfg_path = Path(launch.argv[idx + 1])
+    if not cfg_path.is_file():
+        return False
+    doc = parse_json_stdout(cfg_path.read_text(encoding="utf-8"))
+    return isinstance(doc.get("vision"), dict) and bool(doc["vision"])
+
+
 def _verify_vlm_apc(base: str, vlm_served: str, inference_timeout_s: float) -> None:
+    """Verify APC prefix reuse on turn 2 (block APC) or turn 3 (hybrid checkpoint APC)."""
     h_status, health = http_get_json(f"{base}/health", timeout_s=5.0)
     if h_status != 200 or not isinstance(health, dict) or health.get("apc_enabled") is not True:
         raise RuntimeError(f"mlx_vlm.server /health expected apc_enabled=true, got status={h_status} body={health!r}")
-    cached_second = 0
-    for idx, prompt in enumerate(("Reply with OK.", "Reply with YES."), start=1):
+    cached_hit = 0
+    for idx, prompt in enumerate(("Reply with OK.", "Reply with YES.", "Reply with NO."), start=1):
         req_payload: dict[str, JsonData] = {
             "model": vlm_served,
             "messages": [
@@ -355,81 +368,15 @@ def _verify_vlm_apc(base: str, vlm_served: str, inference_timeout_s: float) -> N
         status, body = http_post_json(f"{base}/v1/chat/completions", req_payload, inference_timeout_s)
         if status != 200:
             raise RuntimeError(f"VLM APC probe turn {idx} returned HTTP {status}")
-        if idx == 2:
+        if idx >= 2:
             usage = body.get("usage")
             details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
             raw_cached = details.get("cached_tokens") if isinstance(details, dict) else None
-            if isinstance(raw_cached, (int, float)) and not isinstance(raw_cached, bool):
-                cached_second = int(raw_cached)
-    if cached_second <= 0:
-        raise RuntimeError(f"mlx_vlm.server APC did not reuse shared prefix on turn 2 (cached_tokens={cached_second})")
-
-
-def run_vlm_check(
-    executable: Path, work_dir: Path, *, inferyard_bin: Path, cache_dir: Path,
-    with_vlm: bool, inference_timeout_s: float, iso_env: dict[str, str],
-    inst_path: Path | None = None,
-) -> str:
-    vlm_override = os.environ.get("INFERYARD_GATE_VLM_MODEL", "").strip()
-    vlm_model: Path | None = None
-    if vlm_override:
-        cand = Path(vlm_override).expanduser().resolve()
-        if not cand.exists():
-            raise FileNotFoundError(f"INFERYARD_GATE_VLM_MODEL missing: {cand}")
-        vlm_model = cand
-    elif with_vlm:
-        dst = cache_dir / "mlx-vlm" / "smolvlm-256m"
-        if not (dst / "config.json").is_file():
-            rc, _, err = run_cli(
-                [str(inferyard_bin), "model", "acquire", "--kind", "directory", "--source", VLM_MODEL_SOURCE, "--out", str(dst)],
-                env=iso_env, timeout_s=600.0,
-            )
-            if rc != 0:
-                raise RuntimeError(f"failed to acquire VLM model: {err}")
-        vlm_model = dst
-
-    if vlm_model is None:
-        res = subprocess.run([str(executable), "-c", "import mlx_vlm, mlx_vlm.server"], env=iso_env, capture_output=True, text=True, timeout=30, check=False)
-        if res.returncode != 0:
-            raise RuntimeError(f"mlx_vlm import check failed: {(res.stderr or res.stdout).strip()}")
-        return "IMPORT_ONLY"
-
-    vlm_port = pick_free_port("127.0.0.1")
-    vlm_log = work_dir / "mlx-vlm-server.log"
-    vlm_argv, vlm_env, vlm_cwd = _prepare_vlm_launch(
-        executable, vlm_model, vlm_port, work_dir,
-        inferyard_bin=inferyard_bin, inst_path=inst_path, iso_env=iso_env,
-    )
-    with vlm_log.open("w", encoding="utf-8") as log_fh:
-        vlm_proc = subprocess.Popen(
-            vlm_argv,
-            cwd=vlm_cwd, env=vlm_env, stdout=log_fh, stderr=subprocess.STDOUT, text=True,
-            start_new_session=(platform.system() != "Windows"),
-        )
-        vlm_err: BaseException | None = None
-        try:
-            base = f"http://127.0.0.1:{vlm_port}"
-            vlm_served = poll_server_ready(base, vlm_proc, vlm_log, 120.0, str(vlm_model))
-            _verify_vlm_apc(base, vlm_served, inference_timeout_s)
-            payload: dict[str, JsonData] = {
-                "model": vlm_served,
-                "messages": [{"role": "user", "content": [
-                    {"type": "text", "text": "Describe the color of this image in one word."},
-                    {"type": "image_url", "image_url": {"url": tiny_png_data_uri()}},
-                ]}],
-                "max_tokens": 16, "temperature": 0,
-            }
-            status, body = http_post_json(f"{base}/v1/chat/completions", payload, inference_timeout_s)
-            if status != 200:
-                raise RuntimeError(f"VLM chat/completions HTTP {status}")
-            extract_chat_metrics(body, 0.1)
-            return STATUS_PASS
-        except BaseException as exc:
-            vlm_err = exc
-            raise
-        finally:
-            if not terminate_process_tree(vlm_proc, timeout_s=10.0) and vlm_err is None:
-                raise RuntimeError("failed to terminate mlx_vlm server process tree")
+            if isinstance(raw_cached, (int, float)) and not isinstance(raw_cached, bool) and int(raw_cached) > 0:
+                cached_hit = int(raw_cached)
+                break
+    if cached_hit <= 0:
+        raise RuntimeError(f"mlx_vlm.server APC did not reuse shared prefix (cached_tokens={cached_hit})")
 
 
 def prepare_benchmark_candidate(

@@ -150,7 +150,7 @@ class ModelE2ETests(unittest.TestCase):
             doc = tomllib.loads(candidate.read_text(encoding="utf-8"))
             self.assertEqual(doc["endpoint"]["url"], "http://127.0.0.1:54321")
             self.assertEqual(doc["engine"]["release"], "prism-b12232-f702476")
-            self.assertEqual(doc["model"]["display_name"], "InferYard Tiny Qwen3")
+            self.assertEqual(doc["model"]["display_name"], "InferYard Tiny Gemma4 VL")
             self.assertEqual(doc["generation"]["reasoning_mode"], "off")
             self.assertEqual(doc["output"]["min_available_memory_bytes"], 268435456)
             startup_args = doc["engine"]["startup_args"]
@@ -222,11 +222,17 @@ class ModelE2ETests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             out = fetch_assets.fetch_tiny_gguf(Path(td), fetcher=fake_fetch)
             self.assertEqual(out, Path(td) / fetch_assets.GGUF_MODEL_FILENAME)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 3)
         url, _dest, sha, fallbacks = calls[0]
-        self.assertIn("modelscope.cn/models/EvoLocal/inferyard-tiny-qwen3-GGUF", url)
+        self.assertIn("modelscope.cn/models/EvoLocal/inferyard-tiny-gemma4-vl-GGUF", url)
         self.assertEqual(sha, fetch_assets.GGUF_MODEL_SHA256)
         self.assertEqual(fallbacks, (fetch_assets.GGUF_MODEL_FALLBACK_URL,))
+        mm_url, mm_dest, mm_sha, mm_fb = calls[1]
+        self.assertEqual(mm_dest.name, fetch_assets.GGUF_MMPROJ_FILENAME)
+        self.assertIn("modelscope.cn/models/EvoLocal/inferyard-tiny-gemma4-vl-GGUF", mm_url)
+        self.assertEqual(mm_sha, fetch_assets.GGUF_MMPROJ_SHA256)
+        self.assertEqual(mm_fb, (fetch_assets.GGUF_MMPROJ_FALLBACK_URL,))
+        self.assertEqual(calls[2][1].name, "source.json")
 
     def test_fetch_verified_engine_resolves_windows_cuda_and_mirror_priority(self) -> None:
         manifest = REPO_ROOT / "engines" / "verified.json"

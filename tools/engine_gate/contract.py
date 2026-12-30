@@ -29,14 +29,15 @@ from .contract_stages import (
     extract_chat_metrics,
     extract_details,
     http_post_json,
+    launch_has_polystrata_vision,
     poll_server_ready,
     prepare_benchmark_candidate,
     run_auto_tune,
     run_cli,
     run_mini_benchmark,
-    run_vlm_check,
     verify_mlx_joint_imports,
 )
+from .vision_probes import run_multimodal_probe, run_polystrata_vision_check, run_vlm_check
 from .diagnose import capture_failure_diagnostics, is_retryable_failure, redact_text
 from .engines import (
     EnginePlan,
@@ -44,6 +45,7 @@ from .engines import (
     attested_model_id,
     build_launch_spec,
     build_prepare_command,
+    is_multimodal_fixture,
     resolve_model_fixture,
 )
 from .manifest import get_driver_manifest
@@ -331,13 +333,27 @@ def _run_engine_contract_once(
             if status_code != 200:
                 raise RuntimeError(f"chat/completions returned HTTP {status_code}")
             reply_text, tok_per_sec = extract_chat_metrics(resp_doc, inf_elapsed)
+            inf_metrics: dict[str, JsonData] = {"tok_per_sec": round(tok_per_sec, 3) if tok_per_sec is not None else None}
+            if model_resolver is None and is_multimodal_fixture(plan, model_path, options.cache_dir):
+                if plan.family == "polystrata" and not launch_has_polystrata_vision(launch) and inst_path is not None and inst_path.is_file():
+                    vision_reply = run_polystrata_vision_check(
+                        work_dir,
+                        inferyard_bin=options.inferyard_bin,
+                        inst_path=inst_path,
+                        model_path=model_path,
+                        inference_timeout_s=options.inference_timeout_s,
+                        health_timeout_s=health_timeout_s,
+                        iso_env=iso_env,
+                    )
+                else:
+                    vision_reply = run_multimodal_probe(base_url, served_model, options.inference_timeout_s)
+                inf_metrics["vision_reply"] = vision_reply[:48]
             if plan.supports_vlm_check:
                 extra_stages["vlm_check"] = run_vlm_check(
                     executable, work_dir, inferyard_bin=options.inferyard_bin, cache_dir=options.cache_dir,
                     with_vlm=options.with_vlm, inference_timeout_s=options.inference_timeout_s, iso_env=iso_env,
                     inst_path=inst_path,
                 )
-            inf_metrics: dict[str, JsonData] = {"tok_per_sec": round(tok_per_sec, 3) if tok_per_sec is not None else None}
             stages.append(StageOutcome("inference", STATUS_PASS, time.perf_counter() - t0, f"reply={reply_text[:48]!r}", inf_metrics))
         except _STAGE_ERRORS as exc:
             clean_msg = redact_text(str(exc))

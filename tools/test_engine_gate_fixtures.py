@@ -23,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from engine_gate import _util, engines
 from engine_gate._util import DEFAULT_MANIFEST_PATH, ensure_cached_file
 from engine_gate.engines import (
+    GGUF_MMPROJ_FILENAME,
+    GGUF_MMPROJ_SHA256,
     GGUF_MODEL_FILENAME,
     GGUF_MODEL_ID,
     GGUF_MODEL_SHA256,
@@ -40,6 +42,8 @@ from engine_gate.engines import (
     POLYSTRATA_MODEL_SHA256,
     POLYSTRATA_TOKENIZER_FILES,
     attested_model_id,
+    build_launch_spec,
+    is_multimodal_fixture,
     plan_track_runs,
     resolve_model_fixture,
 )
@@ -219,20 +223,28 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             with patch.dict(os.environ, clean_env, clear=False), patch.object(engines, "ensure_cached_file", side_effect=fake_ensure):
                 got = resolve_model_fixture(poly_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
 
-            expected_gguf = cache / "polystrata" / "inferyard-tiny-gemma4" / POLYSTRATA_MODEL_FILENAME
+            expected_gguf = cache / "polystrata" / "inferyard-tiny-gemma4-vl" / POLYSTRATA_MODEL_FILENAME
             self.assertEqual(got, expected_gguf)
             self.assertEqual(downloads[0][1], expected_gguf)
             self.assertEqual(downloads[0][2], POLYSTRATA_MODEL_SHA256)
+            self.assertEqual(downloads[1][1], expected_gguf.parent / GGUF_MMPROJ_FILENAME)
+            self.assertEqual(downloads[1][2], GGUF_MMPROJ_SHA256)
+            self.assertEqual(downloads[2][1], expected_gguf.parent / "source.json")
             self.assertTrue(all(d[0].startswith("https://modelscope.cn/models/EvoLocal/") for d in downloads))
             self.assertTrue(all(d[3] and d[3][0].startswith("https://huggingface.co/evolocal/") for d in downloads))
-            downloaded_rels = [str(d[1].relative_to(expected_gguf.parent)).replace("\\", "/") for d in downloads[1:]]
+            downloaded_rels = [str(d[1].relative_to(expected_gguf.parent)).replace("\\", "/") for d in downloads[3:]]
             self.assertEqual(tuple(downloaded_rels), POLYSTRATA_TOKENIZER_FILES)
             self.assertTrue((expected_gguf.parent / "tokenizer" / "vocab.json").is_file())
+            self.assertTrue((expected_gguf.parent / GGUF_MMPROJ_FILENAME).is_file())
 
             downloads.clear()
+            stale_old = cache / "polystrata" / "inferyard-tiny-gemma4" / "inferyard-tiny-gemma4-q8_0.gguf"
+            stale_old.parent.mkdir(parents=True, exist_ok=True)
+            stale_old.write_bytes(b"OLD")
             with patch.dict(os.environ, clean_env, clear=False), patch.object(engines, "ensure_cached_file", side_effect=fake_ensure):
                 got_again = resolve_model_fixture(poly_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
             self.assertEqual(got_again, expected_gguf)
+            self.assertTrue(is_multimodal_fixture(poly_plan, got_again, cache))
             self.assertEqual(downloads[0][2], POLYSTRATA_MODEL_SHA256)
 
             with patch.dict(os.environ, clean_env, clear=False):
@@ -289,13 +301,15 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
 
             self.assertEqual(nf_got, cache / "ninfer" / NINFER_MODEL_FILENAME)
             self.assertEqual(gg_got, cache / "gguf" / GGUF_MODEL_FILENAME)
-            self.assertEqual(hf_got, cache / "hf" / "inferyard-tiny-qwen3")
+            self.assertEqual(hf_got, cache / "hf" / "inferyard-tiny-gemma4-vl")
             self.assertTrue(all(url.startswith("https://modelscope.cn/models/EvoLocal/") for url, _, _, _ in calls))
             self.assertTrue(all(fbs and fbs[0].startswith("https://huggingface.co/evolocal/") for _, _, _, fbs in calls))
 
             sha_by_name = {dest.name: sha for _, dest, sha, _ in calls}
             self.assertEqual(sha_by_name[NINFER_MODEL_FILENAME], NINFER_MODEL_SHA256)
             self.assertEqual(sha_by_name[GGUF_MODEL_FILENAME], GGUF_MODEL_SHA256)
+            self.assertEqual(sha_by_name[GGUF_MMPROJ_FILENAME], GGUF_MMPROJ_SHA256)
+            self.assertIn("source.json", sha_by_name)
             self.assertEqual(sha_by_name["model.safetensors"], HF_MODEL_WEIGHTS_SHA256)
             hf_names = tuple(dest.name for _, dest, _, _ in calls if dest.parent == hf_got)
             self.assertEqual(hf_names, HF_MODEL_FILES)
@@ -344,7 +358,7 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
                 engines.subprocess, "run", side_effect=fake_run
             ):
                 got = resolve_model_fixture(mlx_plan, cache_dir=cache, inferyard_bin=Path("/bin/inferyard"), env={})
-            self.assertEqual(got, cache / "mlx" / "inferyard-tiny-qwen3-mlx-4bit")
+            self.assertEqual(got, cache / "mlx" / "inferyard-tiny-gemma4-vl-mlx-4bit")
             self.assertEqual(seen_sources, [MLX_MODEL_SOURCE, MLX_MODEL_FALLBACK_SOURCE])
             self.assertTrue(MLX_MODEL_SOURCE.startswith("https://modelscope.cn/EvoLocal/"))
 
@@ -357,7 +371,7 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp) / "cache"
-            auto_poly = cache / "polystrata" / "inferyard-tiny-gemma4" / POLYSTRATA_MODEL_FILENAME
+            auto_poly = cache / "polystrata" / "inferyard-tiny-gemma4-vl" / POLYSTRATA_MODEL_FILENAME
             local_poly = cache / "polystrata" / "LFM2-8B-A1B.gguf"
             auto_nf = cache / "ninfer" / NINFER_MODEL_FILENAME
             local_nf = cache / "ninfer" / "custom.ninfer"
@@ -370,6 +384,44 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             self.assertEqual(attested_model_id(ninfer_plan, local_nf, cache), "local-ninfer-fixture")
             self.assertEqual(attested_model_id(gguf_plan, auto_gguf, cache), GGUF_MODEL_ID)
             self.assertEqual(attested_model_id(gguf_plan, override_gguf, cache), "local-llama-cpp-fixture")
+            self.assertTrue(is_multimodal_fixture(poly_plan, auto_poly, cache))
+            self.assertFalse(is_multimodal_fixture(poly_plan, local_poly, cache))
+            self.assertTrue(is_multimodal_fixture(gguf_plan, auto_gguf, cache))
+            self.assertFalse(is_multimodal_fixture(gguf_plan, override_gguf, cache))
+
+    def test_build_launch_spec_only_attaches_declared_mmproj_for_matching_model(self) -> None:
+        mac_host = _host("darwin", "arm64", metal=True, macos_version="26.4", apple_silicon_gen=4)
+        plans = {p.track: p for p in plan_track_runs(self.catalog, mac_host, tracks=("llama-cpp-upstream", "polystrata"))[0]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models_dir = root / "models"
+            models_dir.mkdir()
+            vl_gguf = models_dir / GGUF_MODEL_FILENAME
+            vl_gguf.write_bytes(b"GGUF")
+            other_gguf = models_dir / "other-text.gguf"
+            other_gguf.write_bytes(b"GGUF")
+            mmproj = models_dir / GGUF_MMPROJ_FILENAME
+            mmproj.write_bytes(b"MMPROJ")
+            (models_dir / "source.json").write_text(
+                f'{{"definition":"remote_model_source.v3","kind":"gguf","path":"{GGUF_MODEL_FILENAME}","companions":[{{"role":"mmproj","path":"{GGUF_MMPROJ_FILENAME}"}}]}}',
+                encoding="utf-8",
+            )
+            eng_dir = root / "engine"
+            eng_dir.mkdir()
+            (eng_dir / "strata-vision").write_bytes(b"BIN")
+            (eng_dir / "strata-vision.exe").write_bytes(b"BIN")
+
+            vl_llama = build_launch_spec(plans["llama-cpp-upstream"], executable=eng_dir / "llama-server", engine_dir=eng_dir, model_path=vl_gguf, port=48857, work_dir=root / "w1")
+            self.assertIn("--mmproj", vl_llama.argv)
+            other_llama = build_launch_spec(plans["llama-cpp-upstream"], executable=eng_dir / "llama-server", engine_dir=eng_dir, model_path=other_gguf, port=48857, work_dir=root / "w2")
+            self.assertNotIn("--mmproj", other_llama.argv)
+
+            (root / "w3").mkdir()
+            (root / "w4").mkdir()
+            vl_poly = build_launch_spec(plans["polystrata"], executable=eng_dir / "py", engine_dir=eng_dir, model_path=vl_gguf, port=48857, work_dir=root / "w3")
+            self.assertIn('"vision"', (root / "w3" / "strata-gate-config.json").read_text(encoding="utf-8"))
+            other_poly = build_launch_spec(plans["polystrata"], executable=eng_dir / "py", engine_dir=eng_dir, model_path=other_gguf, port=48857, work_dir=root / "w4")
+            self.assertNotIn('"vision"', (root / "w4" / "strata-gate-config.json").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

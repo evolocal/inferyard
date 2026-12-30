@@ -1013,7 +1013,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
-          key: model-e2e-ubuntu-24.04-tiny-qwen3-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py') }}
+          key: model-e2e-ubuntu-24.04-tiny-gemma4-vl-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py', 'tools/engine_gate/fixtures.py') }}
       - name: Prepare local persistent assets dir (self-hosted)
         if: needs.plan.outputs.linux_self_hosted_online == 'true'
         shell: bash
@@ -1166,7 +1166,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
-          key: model-e2e-windows-2025-tiny-qwen3-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py') }}
+          key: model-e2e-windows-2025-tiny-gemma4-vl-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py', 'tools/engine_gate/fixtures.py') }}
       - name: Download assets and run Windows model E2E
         shell: pwsh
         env:
@@ -1181,7 +1181,7 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
           $modelFile = (mise exec -- python tools/model_e2e/fetch_assets.py fetch-model --dest-dir $assetDir).Trim()
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $modelFile)) { throw "Failed to fetch verified tiny Qwen3 GGUF model" }
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $modelFile)) { throw "Failed to fetch verified tiny Gemma 4 VL GGUF model" }
           $cliDir = Join-Path $env:RUNNER_TEMP 'inferyard-e2e-bin'
           $cliBin = Join-Path $cliDir 'inferyard.exe'
           $outDir = Join-Path $env:RUNNER_TEMP 'inferyard-e2e'
@@ -1432,7 +1432,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
-          key: model-e2e-macos-15-tiny-qwen3-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py') }}
+          key: model-e2e-macos-15-tiny-gemma4-vl-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py', 'tools/engine_gate/fixtures.py') }}
       - name: Run Metal model E2E
         if: ${{ !cancelled() && steps.host_lock.outputs.run_model_here == 'true' }}
         shell: bash
@@ -1522,7 +1522,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
-          key: model-e2e-macos-15-tiny-qwen3-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py') }}
+          key: model-e2e-macos-15-tiny-gemma4-vl-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py', 'tools/engine_gate/fixtures.py') }}
       - name: Run model E2E
         if: ${{ !cancelled() && needs.macos-suite.outputs.need_model_fallback == 'true' }}
         shell: bash

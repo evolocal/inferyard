@@ -24,10 +24,10 @@ const (
 	defaultMinHeavyVRAMMiB       = int64(7680)
 	defaultWindowsIsolatedPrefix = `%TEMP%\inferyard-e2e\`
 	bytesPerMiB                  = int64(1024 * 1024)
-	remoteE2EModelURL            = "https://modelscope.cn/EvoLocal/inferyard-tiny-qwen3-GGUF/blob/41f8005b404b6f630cf8b905bd9eee800aff0dbf/inferyard-tiny-qwen3-q4km.gguf"
-	remoteE2EModelFallbackURL    = "https://huggingface.co/evolocal/inferyard-tiny-qwen3-GGUF/blob/00771731a8aecf5918cc079ce861d78cb0856396/inferyard-tiny-qwen3-q4km.gguf"
-	remoteE2EModelSHA256         = "4eaee3fc06768749a72d83339f66361c0f903973f4bd4b1afc20b809c522171e"
-	remoteE2EModelMatchToken     = "inferyard-tiny-qwen3"
+	remoteE2EModelURL            = "https://modelscope.cn/EvoLocal/inferyard-tiny-gemma4-vl-GGUF/blob/833ebdea08a74d3ee78eeed5d3e0783df2150f85/inferyard-tiny-gemma4-vl-q8_0.gguf"
+	remoteE2EModelFallbackURL    = "https://huggingface.co/evolocal/inferyard-tiny-gemma4-vl-GGUF/blob/5a63a6467e93dbd9779cb64b0c161d8b52c399f7/inferyard-tiny-gemma4-vl-q8_0.gguf"
+	remoteE2EModelSHA256         = "7773dbaa9264a9029d46c7fa3063cbe414c6bb9caebbdd976bb2c9ed53eb37f2"
+	remoteE2EModelMatchToken     = "inferyard-tiny-gemma4-vl"
 	defaultRemoteMissingVer      = "0.0.99"
 	remoteCleanupTimeout         = 30 * time.Second
 )
@@ -328,7 +328,7 @@ func TestRemoteNodeWindowsIsolatedPaths(t *testing.T) {
 	}{
 		{`C:\Users\Alice\AppData\Local\Temp\inferyard-e2e\node-state\workspace\models`, "", true},
 		{`c:/Users/ALICE~1/AppData/Local/Temp/INFERYARD-E2E/engines/llama-cpp`, `%TEMP%\inferyard-e2e\`, true},
-		{`D:\work\inferyard-e2e\models\inferyard-tiny-qwen3-q4km.gguf`, `d:\WORK\inferyard-e2e\`, true},
+		{`D:\work\inferyard-e2e\models\inferyard-tiny-gemma4-vl-q8_0.gguf`, `d:\WORK\inferyard-e2e\`, true},
 		{`E:\scratch\inferyard-e2e\engines`, `inferyard-e2e`, true},
 		{`C:\Users\Alice\.inferyard\models`, "", false},
 		{`C:\Users\Alice\AppData\Local\InferYard\models`, `C:\Users\Alice\AppData\Local\InferYard`, false},
