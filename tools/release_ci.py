@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import errno
 import hashlib
 import json
 import os
@@ -14,23 +13,21 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from types import ModuleType, TracebackType
+from types import TracebackType
 from typing import Protocol
 
+_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+
+from release_host_lock import (
+    HOST_LOCK_UNAVAILABLE_EXIT_CODE,
+    _FCNTL,
+    _describe_host_state,
+    check_host_lock,
+)
+
 type _JsonData = str | int | float | bool | None | list[_JsonData] | dict[str, _JsonData]
-
-_FCNTL: ModuleType | None
-try:
-    import fcntl as _fcntl_mod
-
-    _FCNTL = _fcntl_mod
-except ImportError:
-    _FCNTL = None
-
-HOST_LOCK_UNAVAILABLE_EXIT_CODE = 75
-_DEFAULT_UNIX_HOST_LOCK_DIR = Path("/var/tmp")
-_HOST_LOCK_FILENAME = "inferyard-host.lock"
-_HOST_STATE_FILENAME = "inferyard-host.state.json"
 
 
 class _ResponseStream(Protocol):
@@ -199,71 +196,6 @@ def probe_all_runners(
         "windows_runner_json": json.dumps(_WINDOWS_RUNNER_LABELS if windows_self else "windows-2025"),
         "windows_is_self_hosted": str(windows_self).lower(),
     }, reason
-
-
-def _describe_host_state(state_path: Path) -> tuple[bool, str]:
-    try:
-        raw = state_path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return False, ""
-    except OSError as exc:
-        return True, f"state unreadable ({exc})"
-    try:
-        doc = json.loads(raw)
-    except ValueError as exc:
-        return True, f"state invalid JSON ({exc})"
-    if not isinstance(doc, dict):
-        return True, "state is not a JSON object"
-    parts: list[str] = []
-    if run_id := doc.get("run_id"):
-        parts.append(f"run_id={run_id}")
-    if pid := doc.get("pid"):
-        parts.append(f"pid={pid}")
-    if phase := doc.get("phase"):
-        parts.append(f"phase={phase}")
-    summary = ", ".join(parts)
-    if doc.get("dirty") is True:
-        return True, f"dirty host state ({summary or 'no metadata'})"
-    return False, summary
-
-
-def check_host_lock(lock_dir: Path | None = None) -> str | None:
-    """Return a non-empty busy reason when InferYard's host lock is held or dirty on Unix."""
-    if _FCNTL is None:
-        return None
-    env_dir = os.environ.get("INFERYARD_HOST_LOCK_DIR", "").strip()
-    target_dir = lock_dir if lock_dir is not None else (
-        Path(env_dir) if env_dir else _DEFAULT_UNIX_HOST_LOCK_DIR
-    )
-    lock_path = target_dir / _HOST_LOCK_FILENAME
-    state_path = target_dir / _HOST_STATE_FILENAME
-    state_dirty, state_summary = _describe_host_state(state_path)
-
-    open_flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    try:
-        fd = os.open(lock_path, open_flags)
-    except FileNotFoundError:
-        return state_summary if state_dirty else None
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            return f"unsafe host lock symlink at {lock_path}"
-        if exc.errno in (errno.EACCES, errno.EPERM):
-            return f"host lock unreadable ({exc})"
-        raise
-
-    try:
-        try:
-            _FCNTL.flock(fd, _FCNTL.LOCK_EX | _FCNTL.LOCK_NB)
-        except OSError as exc:
-            if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
-                detail = f" ({state_summary})" if state_summary else ""
-                return f"host lock held by active benchmark{detail}"
-            raise
-        _FCNTL.flock(fd, _FCNTL.LOCK_UN)
-    finally:
-        os.close(fd)
-
-    return state_summary if state_dirty else None
 
 
 def verify_cli_smoke(runner_temp: Path, expected_version: str) -> None:
