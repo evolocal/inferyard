@@ -28,6 +28,7 @@ jobs:
       run_studio: ${{ steps.changes.outputs.run_studio }}
       studio_pkgs: ${{ steps.changes.outputs.studio_pkgs }}
       studio_l2_pkgs: ${{ steps.changes.outputs.studio_l2_pkgs }}
+      run_studio_e2e: ${{ steps.changes.outputs.run_studio_e2e }}
       run_python: ${{ steps.changes.outputs.run_python }}
       python_test_dirs: ${{ steps.changes.outputs.python_test_dirs }}
       run_contracts: ${{ steps.changes.outputs.run_contracts }}
@@ -158,6 +159,7 @@ jobs:
       (needs.scope.outputs.run_pluvy == 'true' ||
        needs.scope.outputs.run_core == 'true' ||
        needs.scope.outputs.run_studio == 'true' ||
+       needs.scope.outputs.run_studio_e2e == 'true' ||
        needs.scope.outputs.run_python == 'true' ||
        needs.scope.outputs.run_contracts == 'true' ||
        needs.scope.outputs.run_cross == 'true' ||
@@ -174,6 +176,7 @@ jobs:
           needs.scope.outputs.run_pluvy == 'true' ||
           needs.scope.outputs.run_core == 'true' ||
           needs.scope.outputs.run_studio == 'true' ||
+          needs.scope.outputs.run_studio_e2e == 'true' ||
           needs.scope.outputs.run_python == 'true' ||
           needs.scope.outputs.run_contracts == 'true' ||
           needs.scope.outputs.run_cross == 'true'
@@ -183,6 +186,7 @@ jobs:
         if: >-
           needs.scope.outputs.run_core == 'true' ||
           needs.scope.outputs.run_studio == 'true' ||
+          needs.scope.outputs.run_studio_e2e == 'true' ||
           needs.scope.outputs.run_contracts == 'true' ||
           needs.scope.outputs.run_cross == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -195,6 +199,7 @@ jobs:
         if: >-
           needs.scope.outputs.run_core == 'true' ||
           needs.scope.outputs.run_studio == 'true' ||
+          needs.scope.outputs.run_studio_e2e == 'true' ||
           needs.scope.outputs.run_contracts == 'true' ||
           needs.scope.outputs.run_cross == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -380,6 +385,22 @@ jobs:
           if [ "$rc_a" -ne 0 ] || [ "$rc_b" -ne 0 ]; then
             echo "::error::linux-pr-gate failed (lane_a=${rc_a}, lane_b=${rc_b})."
             exit 1
+          fi
+      - name: Compile Studio boundary E2E suite
+        if: >-
+          needs.scope.outputs.run_studio == 'true' ||
+          needs.scope.outputs.run_core == 'true' ||
+          needs.scope.outputs.run_studio_e2e == 'true'
+        shell: bash
+        env:
+          RUN_STUDIO_E2E: ${{ needs.scope.outputs.run_studio_e2e }}
+        run: |
+          set -euo pipefail
+          mise exec -- go -C studio test -c -o /dev/null ./tests/e2e
+          mise exec -- go -C studio build -o /dev/null ./tests/e2e/fakeclient
+          if [ "$RUN_STUDIO_E2E" = "true" ]; then
+            mise exec -- go -C studio vet ./tests/e2e/...
+            mise exec -- go -C studio test -count=1 -timeout 10m ./tests/e2e
           fi
 
   windows-pr-gate:
@@ -645,6 +666,9 @@ jobs:
             --package ./internal/pages \
             --also-test . \
             --also-test ./internal/...
+      - name: Studio boundary E2E
+        shell: bash
+        run: mise exec -- go -C studio test -count=1 -timeout 10m ./tests/e2e
       - name: Backend race-detector tests
         working-directory: studio
         env:

@@ -35,8 +35,11 @@ func isNewSupabaseAPIKey(key string) bool {
 }
 
 func projectionOrderQuery(query, cols string) string {
+	if strings.Contains(query, ",context_tier.asc") && !strings.Contains(cols, "context_tier") {
+		query = strings.ReplaceAll(query, ",context_tier.asc", "")
+	}
 	if strings.Contains(query, ",agent_id.asc") && !strings.Contains(cols, "agent_id") {
-		return strings.ReplaceAll(query, ",agent_id.asc", "")
+		query = strings.ReplaceAll(query, ",agent_id.asc", "")
 	}
 	return query
 }

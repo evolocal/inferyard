@@ -1278,10 +1278,12 @@ jobs:
             0)
               ;;
             75)
-              echo "::warning::Linux GTK4/AT-SPI native UI smoke skipped (exit 75: skipped_busy / headless or unavailable display); see weekly-linux-ui-smoke run.json artifact."
+              echo "::error::Linux GTK4/AT-SPI native UI smoke blocked (exit 75: display locked, DPMS asleep, or unavailable); see weekly-linux-ui-smoke run.json artifact." >&2
+              exit "$rc"
               ;;
             76)
-              echo "::warning::Linux GTK4/AT-SPI native UI smoke skipped (exit 76: skipped_offline / missing AT-SPI bindings); see weekly-linux-ui-smoke run.json artifact."
+              echo "::error::Linux GTK4/AT-SPI native UI smoke blocked (exit 76: missing AT-SPI bindings or environment); see weekly-linux-ui-smoke run.json artifact." >&2
+              exit "$rc"
               ;;
             *)
               echo "::error::Linux GTK4/AT-SPI native UI smoke failed with exit code ${rc}." >&2
@@ -1387,12 +1389,12 @@ jobs:
           switch ($rc) {
             0 { exit 0 }
             75 {
-              Write-Output "::warning::Windows UIA native UI smoke skipped (exit 75: skipped_busy / locked or non-interactive desktop); see weekly-windows-ui-smoke run.json artifact."
-              exit 0
+              Write-Output "::error::Windows UIA native UI smoke blocked (exit 75: locked or non-interactive desktop); see weekly-windows-ui-smoke run.json artifact."
+              exit $rc
             }
             76 {
-              Write-Output "::warning::Windows UIA native UI smoke skipped (exit 76: skipped_offline / missing UIA environment); see weekly-windows-ui-smoke run.json artifact."
-              exit 0
+              Write-Output "::error::Windows UIA native UI smoke blocked (exit 76: missing UIA environment); see weekly-windows-ui-smoke run.json artifact."
+              exit $rc
             }
             default {
               Write-Output "::error::Windows UIA native UI smoke failed with exit code $rc."

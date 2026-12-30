@@ -57,23 +57,38 @@ class TestFullSurfaceUI(unittest.TestCase):
                     self.assertEqual(st, 200, p)
                     self.assertEqual(len(json.loads(body)), 1, p)
 
+                st, body = _http(f"{b}/rest/v1/benchmark_submissions")
+                self.assertEqual(st, 200)
+                seeded_subs = json.loads(body)
+                self.assertEqual([r["id"] for r in seeded_subs], [302, 301])
+
                 st, body = _http(f"{b}/functions/v1/inferyard-submit", method="POST", payload={"suite": "zh-core", "visibility": "public"})
                 self.assertEqual(st, 201)
                 sid = json.loads(body)["submission_id"]
                 self.assertEqual(_http(f"{b}/rest/v1/benchmark_submissions?id=eq.{sid}", method="PATCH", payload={"note": "u"})[0], 200)
-                self.assertEqual(_http(f"{b}/rest/v1/rpc/withdraw_submission", method="POST", payload={"p_submission_id": sid})[0], 200)
-                st, body = _http(f"{b}/rest/v1/rpc/delete_withdrawn_submission", method="POST", payload={"p_submission_id": sid})
+                self.assertEqual(_http(f"{b}/rest/v1/rpc/withdraw_submission", method="POST", payload={"p_id": sid})[0], 200)
+                st, body = _http(f"{b}/rest/v1/rpc/delete_withdrawn_submission", method="POST", payload={"p_id": sid})
                 self.assertEqual((st, json.loads(body)), (200, True))
+                st, body = _http(f"{b}/rest/v1/benchmark_submissions")
+                self.assertEqual([r["id"] for r in json.loads(body)], [302, 301])
 
                 self.assertEqual(_http(f"{b}/rest/v1/rpc/ensure_my_profile", method="POST", payload={})[0], 200)
                 st, body = _http(f"{b}/rest/v1/user_profiles?user_id=eq.uid-uitester-1", method="PATCH", payload={"display_name": "Updated"})
                 self.assertEqual((st, json.loads(body)[0]["display_name"]), (200, "Updated"))
 
+                st, body = _http(f"{b}/rest/v1/feedback_tickets")
+                self.assertEqual(st, 200)
+                self.assertEqual([r["id"] for r in json.loads(body)], [402, 401])
+
                 st, body = _http(f"{b}/functions/v1/inferyard-feedback", method="POST", payload={"title": "Bug", "description": "d", "category": "bug"})
                 tid = json.loads(body)["ticket_id"]
-                self.assertEqual(st, 201)
-                self.assertEqual(_http(f"{b}/rest/v1/rpc/close_my_feedback_ticket", method="POST", payload={"p_ticket_id": tid})[0], 200)
-                self.assertEqual(_http(f"{b}/functions/v1/inferyard-feedback", method="DELETE", payload={"ticket_id": tid})[0], 200)
+                self.assertEqual((st, tid), (201, 403))
+                self.assertEqual(_http(f"{b}/rest/v1/rpc/close_my_feedback_ticket", method="POST", payload={"p_id": tid})[0], 200)
+                st, body = _http(f"{b}/rest/v1/feedback_tickets?id=eq.{tid}")
+                self.assertEqual((st, json.loads(body)[0]["status"]), (200, "closed"))
+                self.assertEqual(_http(f"{b}/functions/v1/inferyard-feedback?id={tid}", method="DELETE")[0], 200)
+                st, body = _http(f"{b}/rest/v1/feedback_tickets")
+                self.assertEqual([r["id"] for r in json.loads(body)], [402, 401])
                 st, png = _http(f"{b}/storage/v1/object/authenticated/feedback-attachments/uid-uitester-1/401/sample.png")
                 self.assertTrue(st == 200 and png.startswith(b"\x89PNG\r\n\x1a\n"))
 
@@ -88,7 +103,7 @@ class TestFullSurfaceUI(unittest.TestCase):
                 self.assertIn("External stub reply", json.loads(body)["choices"][0]["message"]["content"])
                 self.assertEqual(_http(f"{stubs.external_url}/v1/models")[0], 200)
             saved = json.loads(rf.read_text(encoding="utf-8"))
-            for k in ("submit", "profile_patch", "feedback_post", "update_check", "external_models", "external_chat"):
+            for k in ("submit", "submission_withdraw", "submission_delete", "profile_patch", "feedback_post", "feedback_close", "feedback_delete", "update_check", "external_models", "external_chat"):
                 self.assertGreaterEqual(saved[k], 1, k)
 
     def test_stage_artifacts_gguf_and_fake_llama_server(self) -> None:
@@ -174,10 +189,14 @@ class TestFullSurfaceUI(unittest.TestCase):
                         ("public_profiles", f"{sb}/rest/v1/public_user_profiles?github_login=eq.uitester", "GET", None),
                         ("profile_ensure", f"{sb}/rest/v1/rpc/ensure_my_profile", "POST", {}),
                         ("my_submissions", f"{sb}/rest/v1/benchmark_submissions", "GET", None),
+                        ("submission_withdraw", f"{sb}/rest/v1/rpc/withdraw_submission", "POST", {"p_id": 302}),
+                        ("submission_delete", f"{sb}/rest/v1/rpc/delete_withdrawn_submission", "POST", {"p_id": 302}),
                         ("profile_patch", f"{sb}/rest/v1/user_profiles?user_id=eq.uid-uitester-1", "PATCH", {"display_name": "Updated"}),
                         ("feedback_list", f"{sb}/rest/v1/feedback_tickets", "GET", None),
                         ("storage", f"{sb}/storage/v1/object/authenticated/feedback-attachments/uid-uitester-1/401/sample.png", "GET", None),
                         ("feedback_post", f"{sb}/functions/v1/inferyard-feedback", "POST", {"title": "t"}),
+                        ("feedback_close", f"{sb}/rest/v1/rpc/close_my_feedback_ticket", "POST", {"p_id": 402}),
+                        ("feedback_delete", f"{sb}/functions/v1/inferyard-feedback?id=402", "DELETE", None),
                         ("update_check", env["TEST_RUNNER_INFERYARD_APP_UPDATE_URL"], "GET", None),
                         ("update_dmg", f"{sb}/update/{full_surface_stub.UPDATE_DMG_NAME}", "GET", None),
                         ("update_checksums", f"{sb}/update/SHA256SUMS", "GET", None),
@@ -229,9 +248,9 @@ class TestFullSurfaceUI(unittest.TestCase):
             self.assertEqual(invoke(["--app", str(app), "--out-dir", str(root / "o1")], log_text="")[0], 65)
             self.assertEqual(invoke(["--app", str(app), "--out-dir", str(root / "o2")], hit_stubs=False)[0], 67)
             o_part = root / "o3"
-            self.assertEqual(invoke(["--app", str(app), "--out-dir", str(o_part)], skip_keys={"external_models"})[0], 67)
+            self.assertEqual(invoke(["--app", str(app), "--out-dir", str(o_part)], skip_keys={"external_models", "feedback_close", "submission_withdraw"})[0], 67)
             part_dir = next(p for p in o_part.iterdir() if p.name.startswith("run-"))
-            self.assertEqual(json.loads((part_dir / "run.json").read_text(encoding="utf-8"))["missing_receipts"], ["external_models"])
+            self.assertEqual(json.loads((part_dir / "run.json").read_text(encoding="utf-8"))["missing_receipts"], ["external_models", "submission_withdraw", "feedback_close"])
 
     def test_fake_llama_server_autotune_flash_attn_speedup(self) -> None:
         def probe_server(engine_bin: Path, model_path: Path, extra_args: list[str]) -> tuple[dict[str, JsonData], dict[str, JsonData]]:

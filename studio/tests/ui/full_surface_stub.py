@@ -41,8 +41,9 @@ PELICAN_SVG = (
 
 _RECEIPT_KEYS = (
     "auth_user", "aggregates", "public_submissions", "public_svgs", "public_profiles",
-    "submit", "profile_ensure", "profile_patch", "my_submissions", "feedback_list",
-    "feedback_post", "feedback_close", "feedback_delete", "storage",
+    "submit", "profile_ensure", "profile_patch", "my_submissions",
+    "submission_withdraw", "submission_delete",
+    "feedback_list", "feedback_post", "feedback_close", "feedback_delete", "storage",
     "update_check", "update_dmg", "update_checksums",
     "external_health", "external_models", "external_chat",
 )
@@ -78,7 +79,7 @@ class StubState:
     def __init__(self) -> None:
         self._lock, self.base_url = threading.Lock(), ""
         self.receipts: dict[str, int] = {k: 0 for k in _RECEIPT_KEYS}
-        self._next_sub_id, self._next_ticket_id = 500, 402
+        self._next_sub_id, self._next_ticket_id = 500, 403
         self.profile: JsonRow = {
             "id": 1, "user_id": SEED_USER_ID, "github_id": "10001", "github_login": SEED_LOGIN,
             "display_name": "UI Tester", "avatar_url": "", "trust_level": "trusted",
@@ -131,11 +132,16 @@ class StubState:
             "visibility": "public", "submitter_login": SEED_LOGIN, "submitter_display_name": "UI Tester",
             "submitter_avatar_url": "", "verified_at": "2026-06-01T09:00:00Z", "created_at": "2026-06-01T09:00:00Z",
         }]
-        self.my_submissions: list[JsonRow] = [{
+        approved_sub: JsonRow = {
             **{k: v for k, v in self.public_submissions[0].items() if not k.startswith("submitter_")},
             "status": "approved", "reject_reason": "", "reviewed_at": "2026-06-01T08:30:00Z", "note_updated_at": "2026-06-01T08:00:00Z",
-        }]
-        self.tickets: list[JsonRow] = [{
+        }
+        disposable_sub: JsonRow = {
+            **approved_sub, "id": 302, "status": "pending", "reviewed_at": "",
+            "note": "Disposable seeded submission", "created_at": "2026-06-01T09:15:00Z", "note_updated_at": "2026-06-01T09:15:00Z",
+        }
+        self.my_submissions: list[JsonRow] = [disposable_sub, approved_sub]
+        seeded_ticket: JsonRow = {
             "id": 401, "schema_version": "feedback-ticket.v1", "source": "studio", "category": "bug",
             "title": "Seeded UI feedback ticket", "description": "Pre-seeded feedback item with a screenshot attachment.",
             "status": "open", "error_code": "", "app_version": "0.0.63", "os_platform": "darwin/arm64",
@@ -145,7 +151,14 @@ class StubState:
             "admin_reply": "Thanks for submitting this local UI test report.", "admin_replied_at": "2026-06-01T10:00:00Z",
             "admin_replied_by": "maintainer", "github_issue_repo": "", "github_issue_number": None,
             "github_issue_url": "", "created_at": "2026-06-01T09:30:00Z", "updated_at": "2026-06-01T10:00:00Z",
-        }]
+        }
+        disposable_ticket: JsonRow = {
+            **seeded_ticket, "id": 402, "title": "Disposable seeded feedback ticket",
+            "description": "Disposable feedback item for close/delete UI flow.",
+            "attachments": [], "admin_reply": "", "admin_replied_at": "", "admin_replied_by": "",
+            "created_at": "2026-06-01T10:15:00Z", "updated_at": "2026-06-01T10:15:00Z",
+        }
+        self.tickets: list[JsonRow] = [disposable_ticket, seeded_ticket]
 
     def bind_base_url(self, base_url: str) -> None:
         with self._lock:
@@ -296,9 +309,7 @@ class _BaseStubHandler(BaseHTTPRequestHandler):
     def log_message(self, *_: str | int | float | BaseException | None) -> None:
         pass
 
-    def _send_bytes(
-        self, status: int, body: bytes, content_type: str, extra: dict[str, str] | None = None
-    ) -> None:
+    def _send_bytes(self, status: int, body: bytes, content_type: str, extra: dict[str, str] | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -375,7 +386,8 @@ def _make_community_handler(state: StubState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.OK, dict(state.profile))
             elif path in {"/rest/v1/rpc/withdraw_submission", "/rest/v1/rpc/delete_withdrawn_submission"}:
                 is_del = path.endswith("delete_withdrawn_submission")
-                sub_id = body.get("p_submission_id")
+                state.bump("submission_delete" if is_del else "submission_withdraw")
+                sub_id = body.get("p_id") if "p_id" in body else body.get("p_submission_id")
                 state.mutate_submission_status(int(sub_id) if isinstance(sub_id, int) else None, delete=is_del)
                 self._send_json(HTTPStatus.OK, True if is_del else {})
             elif path == "/functions/v1/inferyard-feedback":
@@ -383,7 +395,7 @@ def _make_community_handler(state: StubState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.CREATED, state.record_feedback(body))
             elif path == "/rest/v1/rpc/close_my_feedback_ticket":
                 state.bump("feedback_close")
-                tid = body.get("p_ticket_id")
+                tid = body.get("p_id") if "p_id" in body else body.get("p_ticket_id")
                 state.close_or_delete_ticket(int(tid) if isinstance(tid, int) else None)
                 self._send_json(HTTPStatus.OK, {})
             else:
@@ -460,15 +472,11 @@ class FullSurfaceStubs:
         self.update_url = f"{self.supabase_url}/update/latest.json"
         self.external_url = f"http://127.0.0.1:{self.external_port}"
         self.state.bind_base_url(self.supabase_url)
-        self._threads = [
-            threading.Thread(target=srv.serve_forever, daemon=True)
-            for srv in (self._community_server, self._external_server)
-        ]
+        self._threads = [threading.Thread(target=srv.serve_forever, daemon=True) for srv in (self._community_server, self._external_server)]
         for thread in self._threads:
             thread.start()
 
-    def receipts(self) -> dict[str, int]:
-        return self.state.snapshot_receipts()
+    def receipts(self) -> dict[str, int]: return self.state.snapshot_receipts()
 
     def write_receipts(self, path: Path | None = None) -> Path | None:
         target = path or self._receipts_path
@@ -486,8 +494,5 @@ class FullSurfaceStubs:
         for thread in self._threads:
             thread.join(timeout=2.0)
 
-    def __enter__(self) -> FullSurfaceStubs:
-        return self
-
-    def __exit__(self, *_: type[BaseException] | BaseException | TracebackType | None) -> None:
-        self.close()
+    def __enter__(self) -> FullSurfaceStubs: return self
+    def __exit__(self, *_: type[BaseException] | BaseException | TracebackType | None) -> None: self.close()

@@ -303,6 +303,8 @@ final class FullSurfaceUITests: StudioUITestCase {
         expectText("已复制本地网关地址", timeout: 10)
         dismissFloatingNotificationsIfPresent()
 
+        verifyCodexConfigureAndRestoreInIsolatedHome()
+
         if buttonMatching("完成").exists || buttonMatching("关闭").exists {
             let closeLabel = buttonMatching("完成").exists ? "完成" : "关闭"
             closeDrawer(closeLabel: closeLabel, markerText: "客户端详情")
@@ -310,6 +312,49 @@ final class FullSurfaceUITests: StudioUITestCase {
 
         selectTab("模型服务", timeout: 15)
         expectText("受管服务", timeout: 15)
+    }
+
+    private func verifyCodexConfigureAndRestoreInIsolatedHome() {
+        let codexConfigPath = ProcessInfo.processInfo.environment["INFERYARD_FULL_UI_HOME"]
+            .map { URL(fileURLWithPath: $0).appendingPathComponent(".codex/config.toml").path }
+        let activeScope: () -> XCUIElement = {
+            self.app.dialogs.allElementsBoundByIndex.last(where: { $0.exists && !$0.frame.isEmpty }) ?? self.app!
+        }
+        let drawerButton: (String) -> XCUIElement = { label in
+            activeScope().buttons.matching(NSPredicate(format: "title == %@ OR label == %@", label, label)).firstMatch
+        }
+
+        let writeCfgBtn = drawerButton("仅写入配置")
+        waitForHittableStable(writeCfgBtn, description: "Codex configure-only button is hittable", requireEnabled: true, reveal: true, timeout: 15)
+        writeCfgBtn.click()
+        wait("Codex config write succeeds and exposes Restore and Update actions", timeout: 20) {
+            let restoreBtn = drawerButton("断开并恢复")
+            let updateBtn = drawerButton("更新配置")
+            return restoreBtn.exists && restoreBtn.isEnabled && updateBtn.exists
+        }
+        if let codexConfigPath {
+            let written = (try? String(contentsOfFile: codexConfigPath, encoding: .utf8)) ?? ""
+            XCTAssertTrue(
+                written.contains("[model_providers.inferyard]") && written.contains("127.0.0.1:"),
+                "Expected isolated Codex config.toml to include InferYard provider, got:\n\(written)"
+            )
+        }
+        dismissFloatingNotificationsIfPresent()
+
+        let restoreBtn = drawerButton("断开并恢复")
+        waitForHittableStable(restoreBtn, description: "Codex restore button is hittable", requireEnabled: true, reveal: true, timeout: 15)
+        restoreBtn.click()
+        wait("Codex restore removes InferYard config and returns to Configure Only", timeout: 20) {
+            !drawerButton("断开并恢复").exists && drawerButton("仅写入配置").exists
+        }
+        if let codexConfigPath {
+            let restored = (try? String(contentsOfFile: codexConfigPath, encoding: .utf8)) ?? ""
+            XCTAssertFalse(
+                restored.contains("[model_providers.inferyard]"),
+                "Expected isolated Codex config.toml to remove InferYard provider after restore, got:\n\(restored)"
+            )
+        }
+        dismissFloatingNotificationsIfPresent()
     }
 
     private func verifyChatPage() {
@@ -433,11 +478,40 @@ final class FullSurfaceUITests: StudioUITestCase {
         click("取消", timeout: 10)
         wait("Delete confirm dialog closes safely", timeout: 10) { !self.buttonMatching("确认删除").exists }
 
+        verifyModelsURLEvalDrawer()
+
         selectTab("可下载", timeout: 15)
         expectText("可下载模型", timeout: 15)
         expectText("下载源", timeout: 10)
         toggleDisclosure("自定义模型地址", timeout: 15)
         keepScreenshot("4-Models-Downloadable")
+    }
+
+    private func verifyModelsURLEvalDrawer() {
+        click("一键运行", timeout: 15)
+        expectText("安全预检、匹配量化与引擎，下载后直接启动服务", timeout: 10)
+        let drawerScope = { self.app.dialogs.allElementsBoundByIndex.last(where: { $0.exists && !$0.frame.isEmpty }) ?? self.app! }
+        let preflightBtn = drawerScope().buttons.matching(NSPredicate(format: "title == %@ OR label == %@", "安全预检", "安全预检")).firstMatch
+        expectExists(preflightBtn, timeout: 10)
+        XCTAssertFalse(preflightBtn.isEnabled, "URL Eval preflight must start disabled when URL is empty")
+
+        let urlField = waitForInputField(labeled: "模型地址", timeout: 10)
+        focusAndType(urlField, "http://insecure.example/model.gguf", clearFirst: true)
+        expectText("请输入完整的 HTTPS URL。", timeout: 10)
+        XCTAssertFalse(preflightBtn.isEnabled, "URL Eval preflight must remain disabled for non-HTTPS URL")
+
+        _ = selectSegment("一键测评", reveal: true, timeout: 10)
+        let oneClickEvalBtn = drawerScope().buttons.matching(NSPredicate(format: "title == %@ OR label == %@", "一键下载并测评", "一键下载并测评")).firstMatch
+        expectExists(oneClickEvalBtn, timeout: 10)
+        XCTAssertFalse(oneClickEvalBtn.isEnabled, "One-click eval submit must stay disabled before preflight")
+
+        focusAndType(urlField, "", clearFirst: true)
+        let cancelBtn = drawerScope().buttons.matching(NSPredicate(format: "title == %@ OR label == %@", "取消", "取消")).firstMatch
+        waitForHittableStable(cancelBtn, description: "URL Eval drawer cancel button is hittable", requireEnabled: true, reveal: true, timeout: 10)
+        cancelBtn.click()
+        wait("URL Eval drawer closes cleanly", timeout: 10) {
+            !self.textExists("安全预检、匹配量化与引擎，下载后直接启动服务") && !self.buttonMatching("一键下载并测评").exists
+        }
     }
 
     private func verifyEnginesPage() {
