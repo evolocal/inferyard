@@ -30,7 +30,7 @@ func TestPureFormattersAndMasks(t *testing.T) {
 	if got := DisplayName(`C:\models\qwen.gguf`); got != "qwen.gguf" {
 		t.Fatalf("DisplayName = %q, want qwen.gguf", got)
 	}
-	if got := DisplayValue("/tmp/models/demo.gguf"); got != "demo.gguf" {
+	if got := DisplayValue(filepath.Join(t.TempDir(), "models", "demo.gguf")); got != "demo.gguf" {
 		t.Fatalf("DisplayValue = %q, want demo.gguf", got)
 	}
 	twoGiB := int64(2 << 30)
