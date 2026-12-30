@@ -4631,6 +4631,79 @@
           ]
         }
       ]
+    },
+    {
+      "id": "nemochonk-nano-95b-a7b-preview",
+      "title": "NemoChonk-Nano-95B-A7B-Preview",
+      "publisher": "Mistral AI",
+      "architecture": "NemoChonk-MoE",
+      "params": "95B-A7B",
+      "license": "Mistral-5-Ecosystem-Open-Weight",
+      "homepage_url": "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview",
+      "max_context": 1048576,
+      "intents": [
+        "quality",
+        "balanced",
+        "long_context"
+      ],
+      "capabilities": [
+        "moe",
+        "reasoning",
+        "tool_use",
+        "long_context",
+        "multilingual",
+        "vision"
+      ],
+      "featured_rank": 80,
+      "status": "active",
+      "summary": {
+        "en": "Mistral 5 Nano (NemoChonk 95B-A7B-Preview) MoE model (95B total / 6.7B active, 1M context, text and image input, Mistral 5 Ecosystem Open-Weight License): Unsloth Dynamic UD-Q2_K_XL GGUF scores 114/120 on zh-core (43.9 tok/s decode, 39.5 GiB RSS) and 30/30 on zh-os-ops (32K context, 43.7 tok/s decode, 43.2 GiB RSS) via llama.cpp b13759 on a 64 GiB Apple M5 Pro (thinking mode on).",
+        "zh-Hans": "Mistral 5 Nano（NemoChonk 95B-A7B-Preview）MoE 模型（总参 95B / 激活 6.7B、1M 上下文、支持文本与图片输入、Mistral 5 Ecosystem Open-Weight License）：Unsloth Dynamic UD-Q2_K_XL GGUF 经 llama.cpp b13759 在 64 GiB Apple M5 Pro（开启思考模式）取得 zh-core 114/120（解码 43.9 tok/s、峰值内存 39.5 GiB）与 zh-os-ops 30/30（32K 上下文、解码 43.7 tok/s、峰值内存 43.2 GiB）。"
+      },
+      "artifacts": [
+        {
+          "id": "model-nemochonk-nano-95b-a7b-preview-ud-q2kxl",
+          "title": {
+            "en": "NemoChonk-Nano-95B-A7B-Preview-UD-Q2_K_XL (GGUF)",
+            "zh-Hans": "NemoChonk-Nano-95B-A7B-Preview-UD-Q2_K_XL（GGUF）"
+          },
+          "summary": {
+            "en": "Unsloth Dynamic v3.1 UD-Q2_K_XL GGUF (35.69 GiB) of Mistral 5 Nano: runs via llama.cpp b13759 on 64 GiB Apple Silicon (thinking mode on), scoring 114/120 on zh-core (43.9 tok/s decode, 39.5 GiB RSS) and 30/30 on zh-os-ops (32K context, 43.7 tok/s decode, 43.2 GiB RSS).",
+            "zh-Hans": "Mistral 5 Nano 的 Unsloth Dynamic v3.1 UD-Q2_K_XL GGUF（35.69 GiB）：经 llama.cpp b13759 在 64 GiB Apple Silicon 开启思考模式取得 zh-core 114/120（解码 43.9 tok/s、峰值内存 39.5 GiB）与 zh-os-ops 30/30（32K 上下文、解码 43.7 tok/s、峰值内存 43.2 GiB）。"
+          },
+          "note": {
+            "en": "Requires a llama.cpp build with nemochonk architecture support (verified with b13759). The 35.69 GiB single-file GGUF is a tight fit on 64 GiB unified memory; zh-os-ops at 32K context peaks near 43.2 GiB RSS. Both benchmark trials carry a severe_external_cpu noise flag, so speed figures are indicative only.",
+            "zh-Hans": "需支持 nemochonk 架构的 llama.cpp 构建（已用 b13759 验证）。35.69 GiB 单文件 GGUF 在 64 GiB 统一内存上属 tight 档，zh-os-ops 32K 上下文峰值接近 43.2 GiB。两轮测评均带 severe_external_cpu 噪声标记，速度数据仅供参考。"
+          },
+          "platform": "any",
+          "format": "gguf",
+          "publisher": "Unsloth",
+          "quantization": "UD-Q2_K_XL",
+          "download_bytes": 38325811744,
+          "sources": {
+            "hf": {
+              "repo": "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+              "revision": "230bd63684ec5070de38c6feecec8ce2767de429",
+              "path": "NemoChonk-Nano-95B-A7B-Preview-UD-Q2_K_XL.gguf"
+            },
+            "modelscope": {
+              "repo": "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+              "revision": "ef1d7dc7ffff4f03e254f3ddc08a4a9676e3580a",
+              "path": "NemoChonk-Nano-95B-A7B-Preview-UD-Q2_K_XL.gguf"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 46404698112,
+              "min_disk_bytes": 45148425329,
+              "min_ram_bytes": 51539607552,
+              "quality_rank": 89,
+              "recommended_context": 8192
+            }
+          ]
+        }
+      ]
     }
   ],
   "schema_version": 1

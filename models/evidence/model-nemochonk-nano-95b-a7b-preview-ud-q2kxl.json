@@ -1,0 +1,174 @@
+{
+  "artifact_id": "model-nemochonk-nano-95b-a7b-preview-ud-q2kxl",
+  "definition": "model-evidence.v1",
+  "entries": [
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "category_scores": {
+        "classification": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "extraction": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "instruction": {
+          "pass_rate": 0.75,
+          "passed": 15,
+          "total": 20
+        },
+        "math": {
+          "pass_rate": 0.95,
+          "passed": 19,
+          "total": 20
+        },
+        "qa": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "structured": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        }
+      },
+      "context_size": 8192,
+      "decode_tps": 43.93,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 5533.84,
+      "latency_p95_ms": 78088.24,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "8192",
+          "--n-gpu-layers",
+          "99",
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "NemoChonk-Nano-95B-A7B-Preview"
+        ],
+        "context_size": 8192,
+        "gpu_layers": 99,
+        "startup_args": [
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "NemoChonk-Nano-95B-A7B-Preview"
+        ]
+      },
+      "measured_at": "2026-12-30T09:13:10.144672+00:00",
+      "output_tps": 41.59,
+      "pass_rate": 0.95,
+      "passed": 114,
+      "peak_mem_bytes": 42381787136,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "eval-unsloth-nemochonk-nano-95b-a7b-preview-gguf-230bd63-zh-core",
+      "speed_metric": "decode_tps",
+      "speed_tps": 43.93,
+      "suite": "zh-core",
+      "total": 120
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "passed": 10,
+          "total": 10,
+          "pass_rate": 1
+        },
+        "os_macos": {
+          "passed": 10,
+          "total": 10,
+          "pass_rate": 1
+        },
+        "os_windows": {
+          "passed": 10,
+          "total": 10,
+          "pass_rate": 1
+        }
+      },
+      "context_size": 32768,
+      "decode_tps": 43.66,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 54501.9,
+      "latency_p95_ms": 114857.86,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "32768",
+          "--n-gpu-layers",
+          "99",
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "NemoChonk-Nano-95B-A7B-Preview"
+        ],
+        "startup_args": [
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "NemoChonk-Nano-95B-A7B-Preview"
+        ],
+        "context_size": 32768,
+        "gpu_layers": 99
+      },
+      "measured_at": "2026-12-30T09:13:10.285174+00:00",
+      "output_tps": 39,
+      "pass_rate": 1,
+      "passed": 30,
+      "peak_mem_bytes": 46404698112,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "eval-unsloth-nemochonk-nano-95b-a7b-preview-gg-230bd63-zh-os-ops",
+      "speed_metric": "decode_tps",
+      "speed_tps": 43.66,
+      "suite": "zh-os-ops",
+      "total": 30
+    }
+  ],
+  "schema_version": 1
+}
