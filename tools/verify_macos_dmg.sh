@@ -46,3 +46,31 @@ case "$cli_version" in
     ;;
 esac
 "$cli_binary" --versions > /dev/null
+
+daemon_binary="dist/studio-darwin-arm64/inferyardd-v${VERSION}-darwin-arm64"
+if [ -x "$daemon_binary" ]; then
+  daemon_ver="$("$daemon_binary" --version | tr -d '\r')"
+  case "$daemon_ver" in
+    "inferyardd ${VERSION}"*) ;;
+    *)
+      echo "Unexpected inferyardd --version output: $daemon_ver" >&2
+      exit 1
+      ;;
+  esac
+  node_tmp="$(mktemp -d /tmp/iyd-dmg-XXXXXX)"
+  chmod 700 "$node_tmp"
+  "$daemon_binary" node serve --state-dir "$node_tmp" --socket "$node_tmp/node.sock" --idle-timeout 30s > "$node_tmp/ready.json" 2> "$node_tmp/daemon.log" &
+  daemon_pid=$!
+  trap 'kill "$daemon_pid" 2>/dev/null || true; rm -rf "$node_tmp"' EXIT
+  for _ in $(seq 1 40); do
+    if [ -S "$node_tmp/node.sock" ]; then break; fi
+    sleep 0.1
+  done
+  status_json="$("$daemon_binary" status --state-dir "$node_tmp" --socket "$node_tmp/node.sock")"
+  printf '%s\n' "$status_json" | grep -q '"protocol_version":1'
+  printf '%s\n' "$status_json" | grep -q "\"daemon_version\":\"${VERSION}\""
+  "$daemon_binary" node shutdown --state-dir "$node_tmp" --socket "$node_tmp/node.sock" > /dev/null
+  wait "$daemon_pid"
+  trap - EXIT
+  rm -rf "$node_tmp"
+fi

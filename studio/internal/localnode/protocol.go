@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -58,8 +57,11 @@ type (
 		Result json.RawMessage `json:"result,omitempty"`
 	}
 	RegisterClientResult struct {
-		ClientID   string `json:"client_id"`
-		ClientKind string `json:"client_kind"`
+		ClientID        string   `json:"client_id"`
+		ClientKind      string   `json:"client_kind"`
+		ProtocolVersion int      `json:"protocol_version,omitempty"`
+		DaemonVersion   string   `json:"daemon_version,omitempty"`
+		Capabilities    []string `json:"capabilities,omitempty"`
 	}
 	StartServiceParams struct {
 		ServiceID    string   `json:"service_id"`
@@ -125,15 +127,21 @@ type (
 		Jobs []JobRecord `json:"jobs"`
 	}
 	PingResult struct {
-		PID         int64  `json:"pid"`
-		StartTicks  int64  `json:"start_ticks"`
-		Revision    uint64 `json:"revision"`
-		DBIntegrity string `json:"db_integrity"`
+		PID             int64    `json:"pid"`
+		StartTicks      int64    `json:"start_ticks"`
+		Revision        uint64   `json:"revision"`
+		DBIntegrity     string   `json:"db_integrity"`
+		ProtocolVersion int      `json:"protocol_version,omitempty"`
+		DaemonVersion   string   `json:"daemon_version,omitempty"`
+		Capabilities    []string `json:"capabilities,omitempty"`
 	}
 	StatusResult struct {
 		PID                 int64               `json:"pid"`
 		StartTicks          int64               `json:"start_ticks"`
 		Revision            uint64              `json:"revision"`
+		ProtocolVersion     int                 `json:"protocol_version,omitempty"`
+		DaemonVersion       string              `json:"daemon_version,omitempty"`
+		Capabilities        []string            `json:"capabilities,omitempty"`
 		StateDir            string              `json:"state_dir"`
 		SocketPath          string              `json:"socket_path"`
 		DBIntegrity         string              `json:"db_integrity"`
@@ -146,6 +154,9 @@ type (
 	DialConfig struct {
 		StateDir, SocketPath, HostLockDir, DaemonBinary string
 		ClientID, ClientKind                            string
+		ExpectedVersion                                 string
+		MinProtocolVersion                              int
+		IdleTimeout                                     time.Duration
 		StartTimeout, PollInterval                      time.Duration
 	}
 	Client struct {
@@ -213,12 +224,15 @@ func listenTransport(stateDir, sockPath string) (net.Listener, string, error) {
 		return nil, "", fmt.Errorf("%w: %d >= %d", ErrSocketPathTooLong, len(sockPath), maxSunPath)
 	}
 	sockDir := filepath.Dir(sockPath)
-	if st, err := os.Stat(sockDir); os.IsNotExist(err) {
+	if _, err := os.Lstat(sockDir); os.IsNotExist(err) {
 		if err = ensurePrivateDir(sockDir); err != nil {
 			return nil, "", err
 		}
-	} else if err != nil || !st.IsDir() {
-		return nil, "", fmt.Errorf("unsafe socket dir: %s", sockDir)
+	} else if err != nil {
+		return nil, "", fmt.Errorf("%w: %s: %v", ErrUnsafeSocketDir, sockDir, err)
+	}
+	if err := validateSocketDir(sockDir); err != nil {
+		return nil, "", err
 	}
 	if info, err := os.Lstat(sockPath); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
@@ -315,7 +329,12 @@ func (c *Client) Status(ctx context.Context) (StatusResult, error) {
 	return rpcCall[StatusResult](c, ctx, "Status", nil)
 }
 func (c *Client) RegisterClient(ctx context.Context, id, kind string) (RegisterClientResult, error) {
-	return rpcCall[RegisterClientResult](c, ctx, "RegisterClient", RegisterClientResult{id, kind})
+	return c.RegisterClientWithHandshake(ctx, RegisterClientParams{
+		ClientID:           id,
+		ClientKind:         kind,
+		MinProtocolVersion: CurrentProtocolVersion,
+		MaxProtocolVersion: CurrentProtocolVersion,
+	})
 }
 func (c *Client) StartService(ctx context.Context, p StartServiceParams) (ServiceRecord, error) {
 	return rpcCall[ServiceRecord](c, ctx, "StartService", p)
@@ -348,61 +367,4 @@ func (c *Client) ListServices(ctx context.Context) ([]ServiceRecord, error) {
 func (c *Client) ListJobs(ctx context.Context) ([]JobRecord, error) {
 	r, err := rpcCall[ListJobsResult](c, ctx, "ListJobs", nil)
 	return r.Jobs, err
-}
-
-func EnsureDaemon(ctx context.Context, cfg DialConfig) (*Client, error) {
-	sockPath := ResolveSocketPath(cfg.StateDir, cfg.SocketPath)
-	if sockPath == "" {
-		return nil, errors.New("socket path or state dir is required")
-	}
-	dialPing := func() (*Client, error) {
-		c, err := Dial(ctx, sockPath)
-		if err == nil {
-			if _, err = c.Ping(ctx); err != nil {
-				_ = c.Close()
-				return nil, err
-			}
-		}
-		return c, err
-	}
-	if c, err := dialPing(); err == nil || cfg.DaemonBinary == "" {
-		return c, err
-	}
-	args := []string{"node", "serve", "--state-dir", cmp.Or(cfg.StateDir, filepath.Dir(sockPath)), "--socket", sockPath}
-	if cfg.HostLockDir != "" {
-		args = append(args, "--host-lock-dir", cfg.HostLockDir)
-	}
-	cmd := exec.Command(cfg.DaemonBinary, args...)
-	if err := proctree.IsolateProcess(cmd); err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- cmd.Wait() }()
-	tctx, cancel := context.WithTimeout(ctx, cmp.Or(cfg.StartTimeout, 5*time.Second))
-	ticker := time.NewTicker(cmp.Or(cfg.PollInterval, 25*time.Millisecond))
-	defer func() { cancel(); ticker.Stop() }()
-	for {
-		c, lastErr := dialPing()
-		if lastErr == nil {
-			return c, nil
-		}
-		select {
-		case <-tctx.Done():
-			return nil, cmp.Or(ctx.Err(), fmt.Errorf("timed out waiting for inferyardd at %s: %w", sockPath, lastErr))
-		case waitErr := <-waitCh:
-			waitCh = nil
-			var exitErr *exec.ExitError
-			if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == ExitCodeAlreadyRunning {
-				continue
-			}
-			if c, err := dialPing(); err == nil {
-				return c, nil
-			}
-			return nil, fmt.Errorf("inferyardd exited during auto-start: %v", waitErr)
-		case <-ticker.C:
-		}
-	}
 }

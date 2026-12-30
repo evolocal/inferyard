@@ -177,6 +177,20 @@ class MacOSSignTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, regex):
                     macos_sign.assert_codesign_metadata(bad, artifact_label="app", team_id=team, require_runtime=True)
 
+            macos_sign.assert_non_sandboxed_entitlements("", artifact_label="inferyardd")
+            macos_sign.assert_non_sandboxed_entitlements("<plist><dict><key>com.apple.security.app-sandbox</key><false/></dict></plist>", artifact_label="inferyardd")
+            with self.assertRaisesRegex(SystemExit, "com\\.apple\\.security\\.app-sandbox"):
+                macos_sign.assert_non_sandboxed_entitlements("<plist><dict><key>com.apple.security.app-sandbox</key><true/></dict></plist>", artifact_label="inferyardd")
+            with self.assertRaisesRegex(SystemExit, "com\\.apple\\.security\\.app-sandbox"):
+                macos_sign.verify_signed_artifacts(
+                    dmg_path=root / "s.dmg", app_path=root / "s.app", cli_paths=[root / "inferyardd"], team_id=SAMPLE_TEAM,
+                    runner=lambda cmd, **_: (
+                        _cp(0, stderr=dmg_dvv if cmd[-1].endswith(".dmg") else app_dvv) if cmd[:2] == ["codesign", "-dvv"]
+                        else _cp(0, stdout="<plist><dict><key>com.apple.security.app-sandbox</key><true/></dict></plist>") if "--entitlements" in cmd and cmd[-1].endswith("inferyardd")
+                        else _cp(0)
+                    ),
+                )
+
             state = root / "state"
             state.mkdir()
             (state / "AuthKey.p8").write_text("secret", encoding="utf-8")

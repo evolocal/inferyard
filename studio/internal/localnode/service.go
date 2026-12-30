@@ -18,7 +18,6 @@ import (
 	"syscall"
 	"time"
 
-	"inferyard/internal/engine"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/logging"
 	"inferyard/internal/supervisor"
@@ -34,8 +33,10 @@ type (
 	}
 	Config struct {
 		StateDir, SocketPath, HostLockDir, HostLockPath, HostStatePath string
+		Version                                                        string
 		ProcessOps                                                     ProcessOps
 		AdoptPollInterval                                              time.Duration
+		IdleTimeout                                                    time.Duration
 		Logger                                                         *slog.Logger
 	}
 	managedService struct {
@@ -49,18 +50,21 @@ type (
 		conn                 net.Conn
 		clientID, clientKind string
 		graceful             bool
+		triggerShutdown      bool
 	}
 	Daemon struct {
 		log                                         *slog.Logger
 		lock                                        *InstanceLock
 		ln                                          net.Listener
 		stateDir, sockPath, hostLockPath, hostState string
-		adoptPoll                                   time.Duration
+		daemonVersion                               string
+		adoptPoll, idleTimeout                      time.Duration
 		store                                       *Store
 		ops                                         ProcessOps
 		stopCh                                      chan struct{}
 		mu                                          sync.Mutex
-		closing                                     bool
+		closing, draining                           bool
+		lastActivity                                time.Time
 		revision, nextConnID                        uint64
 		activeClients                               map[string]uint64
 		services                                    map[string]*managedService
@@ -152,8 +156,14 @@ func Start(cfg Config) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	st, err := OpenStore(filepath.Join(cfg.StateDir, DefaultDBName))
+	dbPath := filepath.Join(cfg.StateDir, DefaultDBName)
+	st, err := OpenStore(dbPath)
 	if err != nil {
+		_ = lock.Close()
+		return nil, err
+	}
+	if err := hardenPrivateFile(dbPath); err != nil {
+		_ = st.Close()
 		_ = lock.Close()
 		return nil, err
 	}
@@ -166,9 +176,12 @@ func Start(cfg Config) (*Daemon, error) {
 		baseLog = logging.Component("localnode")
 	}
 	d := &Daemon{
-		log: baseLog, stateDir: cfg.StateDir, lock: lock, hostLockPath: hl, hostState: hs, adoptPoll: cmp.Or(cfg.AdoptPollInterval, 2*time.Second),
-		store: st, ops: cfg.ProcessOps, stopCh: make(chan struct{}), activeClients: map[string]uint64{},
-		services: map[string]*managedService{}, starting: map[string]struct{}{}, conns: map[*connSession]struct{}{},
+		log: baseLog, stateDir: cfg.StateDir, lock: lock, hostLockPath: hl, hostState: hs,
+		daemonVersion: strings.TrimSpace(cfg.Version),
+		adoptPoll:     cmp.Or(cfg.AdoptPollInterval, 2*time.Second), idleTimeout: cfg.IdleTimeout,
+		store: st, ops: cfg.ProcessOps, stopCh: make(chan struct{}), lastActivity: time.Now(),
+		activeClients: map[string]uint64{}, services: map[string]*managedService{},
+		starting: map[string]struct{}{}, conns: map[*connSession]struct{}{},
 	}
 	if err = d.adoptPersistedServices(); err == nil {
 		d.ln, d.sockPath, err = listenTransport(cfg.StateDir, ResolveSocketPath(cfg.StateDir, cfg.SocketPath))
@@ -179,10 +192,14 @@ func Start(cfg Config) (*Daemon, error) {
 		return nil, err
 	}
 	d.log = baseLog.With("socket_path", d.sockPath)
-	d.log.Info("localnode_started", "state_dir", cfg.StateDir, "adopted_services", len(d.services))
+	d.log.Info("localnode_started", "state_dir", cfg.StateDir, "version", d.daemonVersion, "protocol_version", CurrentProtocolVersion, "adopted_services", len(d.services))
 	d.wg.Add(2)
 	go d.acceptLoop()
 	go d.adoptLivenessLoop()
+	if d.idleTimeout > 0 {
+		d.wg.Add(1)
+		go d.idleWatchLoop()
+	}
 	return d, nil
 }
 
@@ -265,7 +282,14 @@ func (d *Daemon) acceptLoop() {
 			}
 			continue
 		}
+		if peerErr := verifyPeerCredentials(conn); peerErr != nil {
+			d.mu.Unlock()
+			d.logger().Warn("localnode_peer_rejected", "error", peerErr)
+			_ = conn.Close()
+			continue
+		}
 		d.nextConnID++
+		d.lastActivity = time.Now()
 		sess := &connSession{id: d.nextConnID, conn: conn}
 		d.conns[sess] = struct{}{}
 		d.wg.Add(1)
@@ -285,7 +309,7 @@ func (d *Daemon) serveConn(sess *connSession) {
 		}
 		d.mu.Unlock()
 		if sess.clientID != "" && !sess.graceful && !closing {
-			res, discErr := d.handleDisconnect(sess.id, sess.clientID, sess.clientKind, false, true)
+			res, discErr := d.handleDisconnect(sess.id, sess.clientID, sess.clientKind, false)
 			if discErr != nil || len(res.FailedServices) > 0 {
 				d.logger().Warn("localnode_disconnect_cleanup_failed",
 					"conn_id", sess.id,
@@ -328,6 +352,10 @@ func (d *Daemon) serveConn(sess *connSession) {
 			}
 			return
 		}
+		if sess.triggerShutdown {
+			go func() { _ = d.Close() }()
+			return
+		}
 	}
 	if sErr := sc.Err(); sErr != nil && !d.isClosing() {
 		d.logger().Warn("localnode_ipc_read_failed", "conn_id", sess.id, "client_id", sess.clientID, "error", sErr)
@@ -343,17 +371,31 @@ func (d *Daemon) ping(ctx context.Context) (PingResult, error) {
 	ticks, _ := d.ops.readTicks(pid)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return PingResult{pid, ticks, d.revision, integrity}, nil
+	return PingResult{
+		PID:             pid,
+		StartTicks:      ticks,
+		Revision:        d.revision,
+		DBIntegrity:     integrity,
+		ProtocolVersion: CurrentProtocolVersion,
+		DaemonVersion:   d.daemonVersion,
+		Capabilities:    daemonCapabilities(),
+	}, nil
 }
 
 func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMessage) (any, error) {
+	d.touchActivity()
 	var p struct {
-		ClientID          string `json:"client_id"`
-		ClientKind        string `json:"client_kind"`
-		ServiceID         string `json:"service_id"`
-		JobID             string `json:"job_id"`
-		OwnerClientID     string `json:"owner_client_id"`
-		StopOwnedServices bool   `json:"stop_owned_services"`
+		ClientID           string `json:"client_id"`
+		ClientKind         string `json:"client_kind"`
+		ClientVersion      string `json:"client_version"`
+		MinProtocolVersion int    `json:"min_protocol_version"`
+		MaxProtocolVersion int    `json:"max_protocol_version"`
+		ServiceID          string `json:"service_id"`
+		JobID              string `json:"job_id"`
+		OwnerClientID      string `json:"owner_client_id"`
+		StopOwnedServices  bool   `json:"stop_owned_services"`
+		Force              bool   `json:"force"`
+		Reason             string `json:"reason"`
 	}
 	if len(rawParams) > 0 && method != "StartService" {
 		if err := json.Unmarshal(rawParams, &p); err != nil {
@@ -365,6 +407,8 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 	switch method {
 	case "Ping":
 		return d.ping(ctx)
+	case "Shutdown":
+		return d.handleShutdown(ctx, sess, ShutdownParams{Force: p.Force, Reason: p.Reason})
 	case "Status":
 		ping, e1 := d.ping(ctx)
 		svcs, e2 := d.store.ListServices(ctx)
@@ -383,13 +427,26 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 				queued++
 			}
 		}
-		return StatusResult{ping.PID, ping.StartTicks, ping.Revision, d.stateDir, d.sockPath, ping.DBIntegrity, len(svcs), running, len(jobs), queued, CheckHostLockAdmission(d.hostLockPath, d.hostState)}, nil
+		return StatusResult{
+			PID: ping.PID, StartTicks: ping.StartTicks, Revision: ping.Revision,
+			ProtocolVersion: ping.ProtocolVersion, DaemonVersion: ping.DaemonVersion, Capabilities: ping.Capabilities,
+			StateDir: d.stateDir, SocketPath: d.sockPath, DBIntegrity: ping.DBIntegrity,
+			ServiceCount: len(svcs), RunningServiceCount: running, JobCount: len(jobs), QueuedJobCount: queued,
+			HostLock: CheckHostLockAdmission(d.hostLockPath, d.hostState),
+		}, nil
 	case "RegisterClient":
 		if p.ClientID == "" || (p.ClientKind != ClientKindStudio && p.ClientKind != ClientKindCLI) {
 			return nil, errors.New("invalid register params")
 		}
+		negotiated, protoErr := validateClientProtocol(p.MinProtocolVersion, p.MaxProtocolVersion)
+		if protoErr != nil {
+			return nil, protoErr
+		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		if d.closing || d.draining {
+			return nil, ErrDaemonDraining
+		}
 		if sess.clientID != "" && sess.clientID != p.ClientID && !sess.graceful {
 			return nil, fmt.Errorf("connection already registered as %s", sess.clientID)
 		}
@@ -397,7 +454,13 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 			return nil, fmt.Errorf("%w: %s", ErrClientIDInUse, p.ClientID)
 		}
 		d.activeClients[p.ClientID], sess.clientID, sess.clientKind, sess.graceful = sess.id, p.ClientID, p.ClientKind, false
-		return RegisterClientResult{p.ClientID, p.ClientKind}, nil
+		return RegisterClientResult{
+			ClientID:        p.ClientID,
+			ClientKind:      p.ClientKind,
+			ProtocolVersion: negotiated,
+			DaemonVersion:   d.daemonVersion,
+			Capabilities:    daemonCapabilities(),
+		}, nil
 	case "ListServices":
 		recs, err := d.store.ListServices(ctx)
 		d.mu.Lock()
@@ -451,6 +514,12 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 		if p.JobID == "" || (p.OwnerClientID != "" && p.OwnerClientID != sess.clientID) {
 			return nil, errors.New("invalid enqueue job request")
 		}
+		d.mu.Lock()
+		draining := d.closing || d.draining
+		d.mu.Unlock()
+		if draining {
+			return nil, ErrDaemonDraining
+		}
 		now := nowRFC3339()
 		job := JobRecord{p.JobID, sess.clientID, sess.clientKind, JobStateQueued, now, now}
 		if err := d.store.InsertJob(ctx, job); err != nil {
@@ -463,7 +532,7 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 			return nil, errors.New("client_id mismatch")
 		}
 		sess.graceful = true
-		return d.handleDisconnect(sess.id, sess.clientID, sess.clientKind, p.StopOwnedServices, false)
+		return d.handleDisconnect(sess.id, sess.clientID, sess.clientKind, p.StopOwnedServices)
 	default:
 		return nil, fmt.Errorf("unknown method: %s", method)
 	}
@@ -559,8 +628,8 @@ func (d *Daemon) reserveStart(id string) error {
 	_, busy := d.starting[id]
 	ms := d.services[id]
 	switch {
-	case d.closing:
-		return errors.New("daemon is shutting down")
+	case d.closing || d.draining:
+		return ErrDaemonDraining
 	case busy:
 		return fmt.Errorf("%w: %s", ErrServiceStarting, id)
 	case ms != nil && ms.rec.State == ServiceStateIdentityUnverified:
@@ -713,64 +782,6 @@ func (d *Daemon) stopService(ctx context.Context, serviceID string) (ServiceReco
 	return d.executeStop(rec, nil)
 }
 
-func (d *Daemon) handleDisconnect(connID uint64, clientID, clientKind string, stopOwned, unexpectedEOF bool) (res ClientDisconnectResult, err error) {
-	var targets []*managedService
-	leasesChanged := false
-	d.mu.Lock()
-	if d.activeClients[clientID] != connID {
-		d.mu.Unlock()
-		return res, nil
-	}
-	delete(d.activeClients, clientID)
-	for _, ms := range d.services {
-		if _, held := ms.leases[clientID]; held {
-			delete(ms.leases, clientID)
-			leasesChanged = true
-		}
-		if ms.rec.OwnerClientID == clientID && ms.rec.Retention == RetentionStopWithOwner && (stopOwned || unexpectedEOF) {
-			ms.pendingStop = true
-		}
-		if ms.pendingStop && len(ms.leases) == 0 && !ms.stopping {
-			ms.stopping = true
-			targets = append(targets, ms)
-		}
-	}
-	d.mu.Unlock()
-	slices.SortFunc(targets, func(a, b *managedService) int { return strings.Compare(a.rec.ServiceID, b.rec.ServiceID) })
-	errs := make([]error, len(targets))
-	var wg sync.WaitGroup
-	for i, ms := range targets {
-		wg.Add(1)
-		go func(idx int, m *managedService) { defer wg.Done(); _, errs[idx] = d.executeStop(m.rec, m.reaped) }(i, ms)
-	}
-	wg.Wait()
-	for i, ms := range targets {
-		if errs[i] == nil {
-			res.StoppedServiceIDs = append(res.StoppedServiceIDs, ms.rec.ServiceID)
-		} else {
-			d.logger().Warn("localnode_disconnect_stop_failed", "client_id", clientID, "service_id", ms.rec.ServiceID, "error", errs[i])
-			if res.FailedServices == nil {
-				res.FailedServices = map[string]string{}
-			}
-			res.FailedServices[ms.rec.ServiceID] = errs[i].Error()
-		}
-	}
-	if len(targets) == 0 && leasesChanged {
-		d.bumpRevision()
-	}
-	if stopOwned && clientKind == ClientKindStudio {
-		ctx, cancel := dbCtx()
-		res.CancelledJobIDs, err = d.store.CancelQueuedJobsByOwner(ctx, clientID, nowRFC3339())
-		cancel()
-		if err != nil {
-			d.logger().Warn("localnode_disconnect_cancel_jobs_failed", "client_id", clientID, "error", err)
-		} else if len(res.CancelledJobIDs) > 0 {
-			d.bumpRevision()
-		}
-	}
-	return res, err
-}
-
 func (d *Daemon) executeStop(rec ServiceRecord, reaped <-chan struct{}) (ServiceRecord, error) {
 	fam := strings.TrimSpace(rec.Engine)
 	if !supervisor.SupportsGracefulUnload(fam) {
@@ -822,35 +833,4 @@ func (d *Daemon) executeStop(rec ServiceRecord, reaped <-chan struct{}) (Service
 		return got, getErr
 	}
 	return got, cmp.Or(err, storeErr, getErr)
-}
-
-func resolveFamily(family, cmd string, args []string) string {
-	if fam := strings.TrimSpace(family); fam != "" {
-		return fam
-	}
-	argv := make([]string, 0, 1+len(args))
-	argv = append(argv, cmd)
-	argv = append(argv, args...)
-	if fam, ok := engine.InferFamilyFromArgv(argv); ok {
-		return fam
-	}
-	base := strings.ToLower(strings.TrimSuffix(filepath.Base(strings.TrimSpace(cmd)), ".exe"))
-	if d, ok := engine.Lookup(base); ok {
-		return d.ID()
-	}
-	joined := " " + strings.ToLower(strings.Join(args, " ")) + " "
-	for _, d := range engine.All() {
-		if det, ok := engine.DetectionOf(d.ID()); ok {
-			for _, mod := range det.PythonEntrypointModules {
-				rootMod := strings.SplitN(strings.ToLower(mod), ".", 2)[0]
-				if rootMod != "" && strings.Contains(joined, " -m "+rootMod) {
-					return d.ID()
-				}
-			}
-		}
-	}
-	if strings.Contains(joined, "--engine strata") || strings.Contains(joined, "--engine=strata") || strings.Contains(joined, "polystrata") {
-		return "polystrata"
-	}
-	return ""
 }
