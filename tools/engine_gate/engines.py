@@ -15,7 +15,7 @@ from ._util import REPO_ROOT, ensure_cached_file, resolve_splash_draft_model
 from .manifest import get_driver_manifest, load_driver_manifest, resolve_builds_for_host, unsupported_reason
 from .models import (
     EXIT_SKIPPED_UNSUPPORTED, STATUS_SKIPPED_UNSUPPORTED,
-    BuildSpec, DriverManifest, EngineRunResult, HostCapabilities, ReleaseSpec, VerifiedCatalog,
+    BuildSpec, DriverManifest, EngineRunResult, HostCapabilities, JsonData, ReleaseSpec, VerifiedCatalog,
 )
 
 _MS_RESOLVE = "https://modelscope.cn/models/EvoLocal"
@@ -442,7 +442,7 @@ def _resolve_declared_mmproj(model_path: Path) -> Path | None:
 
 def _write_strata_gguf_config(gguf_path: Path, work_dir: Path, backend: str, engine_dir: Path | None = None) -> Path:
     cfg_path = work_dir / "strata-gate-config.json"
-    doc: dict[str, object] = {"model": str(gguf_path), "backend": backend or "metal", "context": 2048, "parallel": 1}
+    doc: dict[str, JsonData] = {"model": str(gguf_path), "backend": backend or "metal", "context": 2048, "parallel": 1}
     mmproj = _resolve_declared_mmproj(gguf_path)
     if engine_dir is not None and mmproj is not None:
         vname = "strata-vision.exe" if platform.system() == "Windows" else "strata-vision"

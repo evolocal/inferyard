@@ -409,6 +409,7 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             eng_dir = root / "engine"
             eng_dir.mkdir()
             (eng_dir / "strata-vision").write_bytes(b"BIN")
+            (eng_dir / "strata-vision.exe").write_bytes(b"BIN")
 
             vl_llama = build_launch_spec(plans["llama-cpp-upstream"], executable=eng_dir / "llama-server", engine_dir=eng_dir, model_path=vl_gguf, port=48857, work_dir=root / "w1")
             self.assertIn("--mmproj", vl_llama.argv)
