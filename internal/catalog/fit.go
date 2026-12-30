@@ -81,7 +81,7 @@ func DetectLocalHardware(diskPath string) HardwareProfile {
 	return detectLocalHardwarePlatform(p)
 }
 
-func probeNVIDIAGPU() (int64, string, bool) {
+func probeNVIDIAGPU() (int64, string, string, int, int64, bool) {
 	query := func(fields string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -92,29 +92,39 @@ func probeNVIDIAGPU() (int64, string, bool) {
 	hasCap := err == nil
 	if err != nil {
 		if out, err = query("name,memory.total"); err != nil {
-			return 0, "", false
+			return 0, "", "", 0, 0, false
 		}
 	}
-	var bestVRAM int64
-	var bestName string
+	var bestVRAM, totalVRAM int64
+	var bestName, bestCap string
+	var count int
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		parts := strings.Split(line, ",")
 		if len(parts) < 2 {
 			continue
 		}
+		capStr := ""
+		if hasCap && len(parts) >= 3 {
+			capStr = strings.TrimSpace(parts[2])
+		}
 		mib, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-		if err != nil || mib <= 0 || (hasCap && len(parts) >= 3 && strings.TrimSpace(parts[2]) != "" &&
-			!isEligibleNVIDIA(map[string]any{"compute_capability": strings.TrimSpace(parts[2])})) {
+		if err != nil || mib <= 0 || (capStr != "" && !isEligibleNVIDIA(map[string]any{"compute_capability": capStr})) {
 			continue
 		}
-		if b := int64(mib * 1024 * 1024); b > bestVRAM {
-			bestVRAM, bestName = b, strings.TrimSpace(parts[0])
+		b := int64(mib * 1024 * 1024)
+		count++
+		totalVRAM += b
+		if b > bestVRAM {
+			bestVRAM, bestName, bestCap = b, strings.TrimSpace(parts[0]), capStr
 		}
 	}
 	if bestVRAM <= 0 {
-		return 0, "", false
+		return 0, "", "", 0, 0, false
 	}
-	return bestVRAM, cmp.Or(bestName, "NVIDIA GPU"), true
+	if count <= 1 {
+		count, totalVRAM = 0, 0
+	}
+	return bestVRAM, cmp.Or(bestName, "NVIDIA GPU"), bestCap, count, totalVRAM, true
 }
 
 func unwrapHardwareDoc(doc map[string]any) map[string]any {

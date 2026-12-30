@@ -155,7 +155,21 @@ func computeDeviceCapacityBonus(hwCap DeviceCapability, c Candidate, directMeasu
 	case "fast":
 		return 0.012*(utilScore-0.75) + 0.012*(quantScore-0.75) + archBonus + trustBonus
 	case "quality":
-		return 0.020*(utilScore-0.75) + 0.064*(quantScore-0.75) + 0.035*(scaleScore-0.75) + trustBonus
+		return 0.020*(utilScore-0.75) + 0.070*(quantScore-0.75) + 0.040*(scaleScore-0.75) + trustBonus
+	case "coding":
+		codingBonus := 0.0
+		if c.Traits.CodingFocused {
+			codingBonus = 0.024
+		} else if c.Traits.CodingCapable {
+			codingBonus = 0.006
+		}
+		return 0.024*(utilScore-0.75) + 0.060*(quantScore-0.75) + 0.024*(scaleScore-0.75) + codingBonus + trustBonus
+	case "long_context":
+		headroomBonus := 0.0
+		if capGB > 0 && memGB > 0 && memGB/capGB <= 0.78 {
+			headroomBonus = 0.008
+		}
+		return 0.024*(utilScore-0.75) + 0.048*(quantScore-0.75) + headroomBonus + trustBonus
 	default:
 		return 0.036*(utilScore-0.75) + 0.056*(quantScore-0.75) + 0.022*(scaleScore-0.75) + archBonus + officialBonus + trustBonus
 	}
@@ -205,7 +219,7 @@ func rankCandidate(i int, c Candidate, intent string) candidateRank {
 		r.effTPS = *ev.SpeedTPS
 		r.directSpeed = true
 	} else if hwCap.Known {
-		r.effTPS = EstimateDeviceSpeedTPS(hwCap, c.Traits, c.Engine, c.Fit, c.DownloadBytes, ev, c.ReferenceOnly)
+		r.effTPS = EstimateDeviceSpeedTPS(hwCap, c.Traits, c.Engine, c.Fit, c.DownloadBytes, activeEv, !direct || c.ReferenceOnly)
 	}
 
 	floorTPS := float64(DefaultSpeedFloorTPS)
@@ -426,41 +440,6 @@ func RankCandidates(candidates []Candidate, intent string) []int {
 		pool = slices.Delete(pool, winner, winner+1)
 	}
 	return order
-}
-
-func variantToCandidate(fam RecommendedModel, v RecommendedVariant) Candidate {
-	traits := v.traits
-	if traits.TotalParamsB == 0 && traits.QuantBits == 0 && (fam.Params != "" || v.Quantization != "" || len(fam.Capabilities) > 0) {
-		totalB, activeB, isMoE := ParseParamsBillions(fam.Params, fam.Capabilities)
-		traits = ModelTraits{
-			TotalParamsB:   totalB,
-			ActiveParamsB:  activeB,
-			QuantBits:      ParseQuantBits(v.Quantization, v.ID),
-			IsMoE:          isMoE,
-			CommunityTuned: IsCommunityTunedCapabilities(fam.Capabilities),
-		}
-	}
-	estGB := 0.0
-	if v.Fit.MemUsedBytes > 0 {
-		estGB = float64(v.Fit.MemUsedBytes) / float64(GiB)
-	} else if v.DownloadBytes > 0 {
-		estGB = v.EstimatedLaunchGB()
-	}
-	return Candidate{
-		Fit:                v.Fit,
-		Evidence:           v.Evidence,
-		QualityPrior:       v.qualityPrior,
-		Hardware:           v.hw,
-		Traits:             traits,
-		Engine:             v.Engine,
-		DownloadBytes:      v.DownloadBytes,
-		EstimatedMemGB:     estGB,
-		RecommendedContext: v.RecommendedContext,
-		Ready:              v.Ready,
-		ReferenceOnly:      v.ReferenceOnly,
-		QualityRank:        v.QualityRank,
-		FeaturedRank:       fam.FeaturedRank,
-	}
 }
 
 func RankModels(families []RecommendedModel, intent string) []RecommendedModel {

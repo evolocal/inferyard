@@ -14,6 +14,8 @@ type ModelTraits struct {
 	QuantBits      float64
 	IsMoE          bool
 	CommunityTuned bool
+	CodingCapable  bool
+	CodingFocused  bool
 }
 
 var (
@@ -115,6 +117,16 @@ func ParseQuantBits(quant, artifactID string) float64 {
 	}
 }
 
+func classifyCodingTraits(id, title string, capabilities, intents []string) (capable, focused bool) {
+	capable = slices.Contains(capabilities, "coding") || slices.Contains(intents, "coding")
+	lower := strings.ToLower(id + " " + title)
+	focused = strings.Contains(lower, "coding") || strings.Contains(lower, "coder") || strings.Contains(lower, "codestral")
+	if focused {
+		capable = true
+	}
+	return capable, focused
+}
+
 func ExtractModelTraits(fam RawModel, art RawArtifact) ModelTraits {
 	totalB, activeB, isMoE := ParseParamsBillions(fam.Params, fam.Capabilities)
 	quantBits := ParseQuantBits(art.Quantization, art.ID)
@@ -131,12 +143,15 @@ func ExtractModelTraits(fam RawModel, art RawArtifact) ModelTraits {
 			activeB = totalB
 		}
 	}
+	codingCap, codingFocus := classifyCodingTraits(fam.ID, fam.Title, fam.Capabilities, fam.Intents)
 	return ModelTraits{
 		TotalParamsB:   totalB,
 		ActiveParamsB:  activeB,
 		QuantBits:      quantBits,
 		IsMoE:          isMoE,
 		CommunityTuned: IsCommunityTunedCapabilities(fam.Capabilities),
+		CodingCapable:  codingCap,
+		CodingFocused:  codingFocus,
 	}
 }
 
@@ -148,16 +163,25 @@ func (t ModelTraits) ActiveWeightGB(downloadBytes int64) float64 {
 			if bits <= 0 {
 				bits = 4.5
 			}
-			return max(0.35, t.ActiveParamsB*(bits/8.0))
+			return max(0.45, t.ActiveParamsB*(bits/8.0))
 		}
 		return 4.0
 	}
 	ratio := 1.0
 	if t.IsMoE && t.TotalParamsB > 0 && t.ActiveParamsB > 0 {
-		ratio = min(1.0, max(0.08, t.ActiveParamsB/t.TotalParamsB))
-		ratio = min(1.0, ratio+0.04)
+		ratio = min(1.0, max(0.09, t.ActiveParamsB/t.TotalParamsB))
+		ratio = min(1.0, ratio+0.06)
 	}
-	return max(0.35, dlGB*ratio)
+	return max(0.45, dlGB*ratio)
+}
+
+func isGPUBackend(backend string) bool {
+	switch strings.ToLower(strings.TrimSpace(backend)) {
+	case "metal", "cuda", "hip", "rocm":
+		return true
+	default:
+		return false
+	}
 }
 
 func backendBandwidthEfficiency(backend string, fitLevel FitTier) float64 {
@@ -168,9 +192,9 @@ func backendBandwidthEfficiency(backend string, fitLevel FitTier) float64 {
 	case "cpu":
 		return 0.42
 	case "metal":
-		return 0.66
+		return 0.58
 	default:
-		return 0.62
+		return 0.54
 	}
 }
 
@@ -190,11 +214,16 @@ func EstimateDeviceSpeedTPS(
 		sameBackend := slices.Contains(ev.Backends, fit.Backend) ||
 			(fit.Backend == "hip" && slices.Contains(ev.Backends, "rocm")) ||
 			(fit.Backend == "rocm" && slices.Contains(ev.Backends, "hip"))
-		if sameBackend && ev.matchesEngine(engineName) {
+		crossGPU := !sameBackend && isGPUBackend(fit.Backend) && slices.ContainsFunc(ev.Backends, isGPUBackend)
+		if (sameBackend || crossGPU) && ev.matchesEngine(engineName) {
 			if refBW := EstimateReferenceBandwidthGBs(ev.HardwareLabel, ev.Backends); refBW > 0 {
 				ratio := hwCap.BandwidthGBs / refBW
-				scale := math.Pow(min(max(ratio, 0.15), 5.0), 0.82)
-				return *ev.SpeedTPS * scale
+				exp := 0.82
+				if crossGPU {
+					exp = 0.78
+				}
+				scale := math.Pow(min(max(ratio, 0.15), 6.0), exp)
+				return min(max(*ev.SpeedTPS*scale, 0.5), 450.0)
 			}
 		}
 	}
@@ -212,5 +241,39 @@ func EstimateDeviceSpeedTPS(
 	}
 	eff := backendBandwidthEfficiency(fit.Backend, fit.Level)
 	tps := (effBW * eff) / activeGB
-	return min(max(tps, 0.5), 400.0)
+	return min(max(tps, 0.5), 350.0)
+}
+
+func variantToCandidate(fam RecommendedModel, v RecommendedVariant) Candidate {
+	traits := v.traits
+	if traits.TotalParamsB == 0 && traits.QuantBits == 0 && (fam.Params != "" || v.Quantization != "" || len(fam.Capabilities) > 0) {
+		totalB, activeB, isMoE := ParseParamsBillions(fam.Params, fam.Capabilities)
+		codingCap, codingFocus := classifyCodingTraits(fam.ID, fam.Title, fam.Capabilities, fam.Intents)
+		traits = ModelTraits{
+			TotalParamsB: totalB, ActiveParamsB: activeB, QuantBits: ParseQuantBits(v.Quantization, v.ID),
+			IsMoE: isMoE, CommunityTuned: IsCommunityTunedCapabilities(fam.Capabilities),
+			CodingCapable: codingCap, CodingFocused: codingFocus,
+		}
+	}
+	estGB := 0.0
+	if v.Fit.MemUsedBytes > 0 {
+		estGB = float64(v.Fit.MemUsedBytes) / float64(GiB)
+	} else if v.DownloadBytes > 0 {
+		estGB = v.EstimatedLaunchGB()
+	}
+	return Candidate{
+		Fit:                v.Fit,
+		Evidence:           v.Evidence,
+		QualityPrior:       v.qualityPrior,
+		Hardware:           v.hw,
+		Traits:             traits,
+		Engine:             v.Engine,
+		DownloadBytes:      v.DownloadBytes,
+		EstimatedMemGB:     estGB,
+		RecommendedContext: v.RecommendedContext,
+		Ready:              v.Ready,
+		ReferenceOnly:      v.ReferenceOnly,
+		QualityRank:        v.QualityRank,
+		FeaturedRank:       fam.FeaturedRank,
+	}
 }

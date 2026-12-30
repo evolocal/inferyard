@@ -271,3 +271,70 @@ func TestLiveCatalogHardwareAdaptiveDifferentiation(t *testing.T) {
 		}
 	}
 }
+
+func TestCrossGPUBackendSpeedAnchoring(t *testing.T) {
+	rtx5090 := DeriveDeviceCapability(HardwareProfile{
+		Platform: "Windows", Backend: "cuda", RAMTotalBytes: 64 * GiB, VRAMBytes: 32 * GiB, GPULabel: "NVIDIA GeForce RTX 5090",
+	})
+	cpuOnly := DeriveDeviceCapability(HardwareProfile{
+		Platform: "Linux", Backend: "cpu", RAMTotalBytes: 64 * GiB, CPUModel: "Intel Core i5-12400", LogicalCPUs: 12,
+	})
+	slowMetalSpeed := 21.3
+	metalEv := &RawEvidence{
+		Engine: "llama-cpp", Backends: []string{"metal"}, HardwareLabel: "Apple M5 Pro 64GB", SpeedTPS: &slowMetalSpeed,
+	}
+	traits := ModelTraits{TotalParamsB: 26.4, ActiveParamsB: 3.4, QuantBits: 4.6, IsMoE: true}
+	cudaTPS := EstimateDeviceSpeedTPS(rtx5090, traits, "llama-cpp", FitResult{Level: FitFits, Backend: "cuda"}, 16*GiB, metalEv, true)
+	if cudaTPS < 60 || cudaTPS > 150 {
+		t.Fatalf("expected cross-GPU anchored speed on RTX 5090 in [60, 150], got %.1f", cudaTPS)
+	}
+	cpuTPS := EstimateDeviceSpeedTPS(cpuOnly, traits, "llama-cpp", FitResult{Level: FitFits, Backend: "cpu"}, 16*GiB, metalEv, true)
+	if cpuTPS >= 30 {
+		t.Fatalf("expected CPU backend NOT to scale from Metal GPU evidence, got %.1f", cpuTPS)
+	}
+}
+
+func TestLiveCatalogMultiIntentHardwareDifferentiation(t *testing.T) {
+	modelsDir := FindRepoModelsDir()
+	if modelsDir == "" {
+		t.Skip("repo models/ directory not found")
+	}
+	cat, evMap, err := LoadFromDir(modelsDir)
+	if err != nil {
+		t.Fatalf("LoadFromDir: %v", err)
+	}
+	rtx4090 := HardwareProfile{Platform: "Windows", Backend: "cuda", RAMTotalBytes: 64 * GiB, VRAMBytes: 24 * GiB, GPULabel: "NVIDIA GeForce RTX 4090", CPUModel: "Intel Core i9-14900K", LogicalCPUs: 32}
+	rtx5090 := HardwareProfile{Platform: "Windows", Backend: "cuda", RAMTotalBytes: 64 * GiB, VRAMBytes: 32 * GiB, GPULabel: "NVIDIA GeForce RTX 5090", CPUModel: "AMD Ryzen 9 9950X", LogicalCPUs: 32}
+	a100 := HardwareProfile{Platform: "Linux", Backend: "cuda", RAMTotalBytes: 256 * GiB, VRAMBytes: 80 * GiB, GPULabel: "NVIDIA A100-SXM4-80GB", CPUModel: "AMD EPYC 7763", LogicalCPUs: 64}
+	m5Pro15 := HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true, RAMTotalBytes: 64 * GiB, VRAMBytes: 48 * GiB, GPULabel: "Apple M5 Pro", CPUModel: "Apple M5 Pro", LogicalCPUs: 14, GPUCores: 20}
+
+	pick := func(hw HardwareProfile, intent string) string {
+		snap := RecommendCatalog(cat, evMap, hw, RecommendOptions{Intent: intent})
+		if len(snap.Families) == 0 {
+			return ""
+		}
+		return snap.Families[0].BestVariant.ID
+	}
+
+	if got := pick(rtx5090, "fast"); got != "model-neutrino-2-ninfer" {
+		t.Fatalf("RTX 5090 fast intent = %s, want model-neutrino-2-ninfer", got)
+	}
+	if pick(rtx4090, "long_context") == pick(rtx5090, "long_context") {
+		t.Fatalf("expected RTX 5090 32GB long_context to step up beyond RTX 4090 24GB, both got %s", pick(rtx4090, "long_context"))
+	}
+	if got := pick(a100, "all"); got != "model-qwen4-35b-a3b-q8-0" {
+		t.Fatalf("A100 80GB default = %s, want model-qwen4-35b-a3b-q8-0", got)
+	}
+	if got := pick(a100, "fast"); got == "model-nemochonk-nano-95b-a7b-preview-ud-iq2-xxs" {
+		t.Fatalf("A100 80GB fast intent must not pick 95B nemochonk, got %s", got)
+	}
+	m5Intents := map[string]bool{
+		pick(m5Pro15, "all"):          true,
+		pick(m5Pro15, "fast"):         true,
+		pick(m5Pro15, "coding"):       true,
+		pick(m5Pro15, "long_context"): true,
+	}
+	if len(m5Intents) < 3 {
+		t.Fatalf("expected M5 Pro 64GB (15.4) to differentiate across intents, got %v", m5Intents)
+	}
+}

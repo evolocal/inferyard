@@ -3,14 +3,29 @@
 package catalog
 
 import (
+	"os"
 	"runtime"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
+func detectWindowsCPUModel() string {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `HARDWARE\DESCRIPTION\System\CentralProcessor\0`, registry.QUERY_VALUE)
+	if err == nil {
+		defer k.Close()
+		if name, _, err := k.GetStringValue("ProcessorNameString"); err == nil && strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
+		}
+	}
+	return strings.TrimSpace(os.Getenv("PROCESSOR_IDENTIFIER"))
+}
+
 func detectLocalHardwarePlatform(diskPath string) HardwareProfile {
-	hw := HardwareProfile{Platform: "Windows", Backend: "cpu", LogicalCPUs: runtime.NumCPU()}
+	cpuModel := detectWindowsCPUModel()
+	hw := HardwareProfile{Platform: "Windows", Backend: "cpu", CPUModel: cpuModel, cpuLabel: cpuModel, LogicalCPUs: runtime.NumCPU()}
 	var ms struct {
 		Length, MemoryLoad                                                   uint32
 		TotalPhys, AvailPhys, TotalPage, AvailPage, TotalVirt, AvailVirt, Ex uint64
@@ -27,8 +42,9 @@ func detectLocalHardwarePlatform(diskPath string) HardwareProfile {
 			hw.DiskFreeBytes = &free
 		}
 	}
-	if vram, name, ok := probeNVIDIAGPU(); ok {
+	if vram, name, capStr, gpuCount, totalVRAM, ok := probeNVIDIAGPU(); ok {
 		hw.Backend, hw.VRAMBytes, hw.GPULabel = "cuda", vram, name
+		hw.ComputeCapability, hw.MultiGPUCount, hw.TotalVRAMBytes = capStr, gpuCount, totalVRAM
 	}
 	return hw
 }
