@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -18,6 +19,7 @@ import (
 const (
 	maxPythonFileInspectBytes = 512 * 1024
 	maxDirScanFiles           = 128
+	maxDirScanDepth           = 2
 )
 
 var pyDangerRules = []struct {
@@ -113,17 +115,28 @@ func detectDirectoryAutoMap(dir string) bool {
 	return false
 }
 
+func readBoundedFilePrefix(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, limit))
+}
+
 func AuditDirectoryCode(dir string) []Finding {
 	clean := filepath.Clean(strings.TrimSpace(dir))
 	if clean == "" || !fileio.IsDir(clean) {
 		return nil
 	}
 	var (
-		findings       []Finding
-		pyFiles        []string
-		pickleFiles    []string
-		hasSafetensors bool
-		scanned        int
+		findings      []Finding
+		pyFiles       []string
+		pickleFiles   []string
+		oversizedPy   []string
+		scanned       int
+		hitFileLimit  bool
+		hitDepthLimit bool
 	)
 	hasAutoMap := detectDirectoryAutoMap(clean)
 
@@ -144,19 +157,22 @@ func AuditDirectoryCode(dir string) []Finding {
 		depth := strings.Count(filepath.ToSlash(rel), "/")
 		name := d.Name()
 		if d.IsDir() {
-			if strings.HasPrefix(name, ".") || name == "__pycache__" || depth >= 2 {
+			if strings.HasPrefix(name, ".") || name == "__pycache__" {
+				return filepath.SkipDir
+			}
+			if depth >= maxDirScanDepth {
+				hitDepthLimit = true
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		scanned++
 		if scanned > maxDirScanFiles {
+			hitFileLimit = true
 			return fs.SkipAll
 		}
 		low := strings.ToLower(name)
 		switch {
-		case strings.HasSuffix(low, ".safetensors"):
-			hasSafetensors = true
 		case strings.HasSuffix(low, ".py"):
 			pyFiles = append(pyFiles, p)
 		default:
@@ -170,6 +186,27 @@ func AuditDirectoryCode(dir string) []Finding {
 		guardLogger().Warn("walk_model_dir_aborted", slog.String("dir", clean), slog.String("error", walkErr.Error()))
 	}
 
+	if hitFileLimit {
+		findings = append(findings, Finding{
+			Code:     "directory_scan_truncated",
+			Severity: VerdictWarn,
+			Subject:  filepath.Base(clean),
+			Title:    "Model directory scan reached file limit",
+			Message:  fmt.Sprintf("Directory scan stopped after inspecting %d files; remaining files were not audited.", maxDirScanFiles),
+			Details:  map[string]any{"reason": "max_files", "limit": maxDirScanFiles},
+		})
+	}
+	if hitDepthLimit {
+		findings = append(findings, Finding{
+			Code:     "directory_scan_truncated",
+			Severity: VerdictWarn,
+			Subject:  filepath.Base(clean) + ":depth",
+			Title:    "Model directory scan skipped deeply nested subdirectories",
+			Message:  fmt.Sprintf("Subdirectories deeper than %d levels were skipped during security scan.", maxDirScanDepth),
+			Details:  map[string]any{"reason": "max_depth", "limit": maxDirScanDepth},
+		})
+	}
+
 	maliciousPyFound := false
 	for _, p := range pyFiles {
 		info, err := os.Stat(p)
@@ -179,21 +216,40 @@ func AuditDirectoryCode(dir string) []Finding {
 			}
 			continue
 		}
-		if info.Size() <= 0 || info.Size() > maxPythonFileInspectBytes {
+		if info.Size() <= 0 {
 			continue
 		}
-		raw, err := os.ReadFile(p)
+		rel, _ := filepath.Rel(clean, p)
+		relSlash := filepath.ToSlash(rel)
+		var raw []byte
+		if info.Size() > maxPythonFileInspectBytes {
+			oversizedPy = append(oversizedPy, relSlash)
+			raw, err = readBoundedFilePrefix(p, maxPythonFileInspectBytes)
+		} else {
+			raw, err = os.ReadFile(p)
+		}
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
 				guardLogger().Warn("read_python_file_failed", slog.String("path", p), slog.String("error", err.Error()))
 			}
 			continue
 		}
-		rel, _ := filepath.Rel(clean, p)
-		if pf := AuditPythonBytes(raw, filepath.ToSlash(rel), hasAutoMap); len(pf) > 0 {
+		if pf := AuditPythonBytes(raw, relSlash, hasAutoMap); len(pf) > 0 {
 			maliciousPyFound = true
 			findings = append(findings, pf...)
 		}
+	}
+
+	if len(oversizedPy) > 0 {
+		slices.Sort(oversizedPy)
+		findings = append(findings, Finding{
+			Code:     "python_file_size_limit_exceeded",
+			Severity: VerdictWarn,
+			Subject:  strings.Join(oversizedPy, ", "),
+			Title:    "Custom Python file exceeded inspection size cap",
+			Message:  fmt.Sprintf("Python file(s) exceeded the %d-byte inspection limit and were only partially audited.", maxPythonFileInspectBytes),
+			Details:  map[string]any{"files": oversizedPy, "limit_bytes": maxPythonFileInspectBytes},
+		})
 	}
 
 	if !maliciousPyFound && len(pyFiles) > 0 && hasAutoMap {
@@ -215,10 +271,6 @@ func AuditDirectoryCode(dir string) []Finding {
 	}
 
 	for _, p := range pickleFiles {
-		_, isPt := isPickleCandidateName(filepath.Base(p))
-		if !isPt && hasSafetensors {
-			continue
-		}
 		if IsPickleMagicFile(p) {
 			rel, _ := filepath.Rel(clean, p)
 			findings = append(findings, Finding{

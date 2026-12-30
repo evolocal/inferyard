@@ -10,13 +10,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"inferyard/internal/config"
 	"inferyard/internal/fileio"
 )
 
-func readDirectoryTemplates(dir string) (primary NamedTemplate, secondary []NamedTemplate) {
+func readDirectoryTemplates(dir string) (primary NamedTemplate, secondary []NamedTemplate, warnings []Finding) {
 	jinjaPath := filepath.Join(dir, "chat_template.jinja")
 	if raw, err := os.ReadFile(jinjaPath); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -32,20 +33,28 @@ func readDirectoryTemplates(dir string) (primary NamedTemplate, secondary []Name
 		if !errors.Is(err, os.ErrNotExist) {
 			guardLogger().Warn("read_tokenizer_config_failed", slog.String("path", tokPath), slog.String("error", err.Error()))
 		}
-		return primary, nil
+		return primary, nil, warnings
 	}
 	if len(raw) > maxTemplateInspectBytes {
-		return primary, nil
+		warnings = append(warnings, Finding{
+			Code:     "tokenizer_config_size_limit_exceeded",
+			Severity: VerdictWarn,
+			Subject:  "tokenizer_config.json",
+			Title:    "tokenizer_config.json exceeded inspection size cap",
+			Message:  fmt.Sprintf("tokenizer_config.json (%d bytes) exceeded the %d-byte inspection limit and was not parsed.", len(raw), maxTemplateInspectBytes),
+			Details:  map[string]any{"bytes": len(raw), "limit_bytes": maxTemplateInspectBytes},
+		})
+		return primary, nil, warnings
 	}
 	tpls, err := ExtractTokenizerConfigTemplates(raw)
 	if err != nil {
 		guardLogger().Warn("parse_tokenizer_config_failed", slog.String("path", tokPath), slog.String("error", err.Error()))
-		return primary, nil
+		return primary, nil, warnings
 	}
 	if len(primary.Data) == 0 && len(tpls) > 0 {
-		return tpls[0], tpls[1:]
+		return tpls[0], tpls[1:], warnings
 	}
-	return primary, tpls
+	return primary, tpls, warnings
 }
 
 func ExtractGGUFTemplateFromMetadata(md map[string]any) ([]byte, string) {
@@ -69,16 +78,30 @@ func readGGUFTemplate(ctx context.Context, ggufPath string) ([]byte, string) {
 	return ExtractGGUFTemplateFromMetadata(md)
 }
 
-func inferFamilyHint(modelName, modelPath string) string {
-	joined := strings.ToLower(modelName + " " + filepath.Base(modelPath) + " " + filepath.Base(filepath.Dir(modelPath)))
-	switch {
-	case strings.Contains(joined, "qwen4-35b-a3b") || strings.Contains(joined, "qwen4_35b_a3b"):
-		return "qwen4-35b-a3b"
-	case strings.Contains(joined, "qwen3"):
-		return "qwen3"
-	default:
+func inferFamilyHint(modelName, modelPath string, policy Policy) string {
+	pol := effectivePolicy(policy)
+	if len(pol.TrustedChatTemplates) == 0 {
 		return ""
 	}
+	joined := normalizeFamilyKey(modelName + " " + filepath.Base(modelPath) + " " + filepath.Base(filepath.Dir(modelPath)))
+	keys := make([]string, 0, len(pol.TrustedChatTemplates))
+	for fam := range pol.TrustedChatTemplates {
+		if fam != "" {
+			keys = append(keys, fam)
+		}
+	}
+	slices.SortFunc(keys, func(a, b string) int {
+		if len(a) != len(b) {
+			return cmp.Compare(len(b), len(a))
+		}
+		return cmp.Compare(a, b)
+	})
+	for _, fam := range keys {
+		if containsFamilyToken(joined, fam) {
+			return fam
+		}
+	}
+	return ""
 }
 
 func finalizeReport(r Report) Report {
@@ -125,7 +148,7 @@ func InspectLocalModel(ctx context.Context, req LocalInspectRequest, policy Poli
 	if strings.TrimSpace(req.ModelPath) != "" {
 		modelPath = filepath.Clean(strings.TrimSpace(req.ModelPath))
 	}
-	familyHint := cmp.Or(strings.TrimSpace(req.FamilyHint), inferFamilyHint(req.ModelName, modelPath))
+	familyHint := cmp.Or(strings.TrimSpace(req.FamilyHint), inferFamilyHint(req.ModelName, modelPath, pol))
 	fallbackName := ""
 	if modelPath != "" {
 		fallbackName = filepath.Base(modelPath)
@@ -174,9 +197,10 @@ func InspectLocalModel(ctx context.Context, req LocalInspectRequest, policy Poli
 	var secondaryTemplates []NamedTemplate
 	if len(tplBytes) == 0 && !req.TemplatePreloaded && modelPath != "" {
 		if isDir {
-			primary, extra := readDirectoryTemplates(modelPath)
+			primary, extra, dirWarnings := readDirectoryTemplates(modelPath)
 			tplBytes, tplSubj = primary.Data, primary.Subject
 			secondaryTemplates = extra
+			report.Findings = append(report.Findings, dirWarnings...)
 		} else if strings.HasSuffix(strings.ToLower(modelPath), ".gguf") || config.HasGGUFMagic(modelPath) {
 			tplBytes, tplSubj = readGGUFTemplate(ctx, modelPath)
 		}
@@ -190,7 +214,7 @@ func InspectLocalModel(ctx context.Context, req LocalInspectRequest, policy Poli
 	for _, extra := range secondaryTemplates {
 		_, _, ef := AuditTemplateBytes(extra.Data, extra.Subject, familyHint, pol)
 		for _, f := range ef {
-			if f.Severity == VerdictBlock {
+			if f.Severity == VerdictBlock || f.Severity == VerdictWarn {
 				report.Findings = append(report.Findings, f)
 			}
 		}
@@ -220,7 +244,7 @@ func AuditStagedFile(ctx context.Context, req StagedFileRequest, policy Policy) 
 	}
 	lowRel := strings.ToLower(filepath.ToSlash(relTarget))
 	baseName := path.Base(lowRel)
-	familyHint := cmp.Or(strings.TrimSpace(req.FamilyHint), inferFamilyHint(req.ModelName, relTarget))
+	familyHint := cmp.Or(strings.TrimSpace(req.FamilyHint), inferFamilyHint(req.ModelName, relTarget, pol))
 
 	report := Report{
 		Verdict:    VerdictPass,
@@ -275,7 +299,16 @@ func AuditStagedFile(ctx context.Context, req StagedFileRequest, policy Policy) 
 			}
 			return finalizeReport(report), nil
 		}
-		if len(raw) <= maxTemplateInspectBytes {
+		if len(raw) > maxTemplateInspectBytes {
+			report.Findings = append(report.Findings, Finding{
+				Code:     "tokenizer_config_size_limit_exceeded",
+				Severity: VerdictWarn,
+				Subject:  relTarget,
+				Title:    "tokenizer_config.json exceeded inspection size cap",
+				Message:  fmt.Sprintf("%s (%d bytes) exceeded the %d-byte inspection limit and was not parsed.", relTarget, len(raw), maxTemplateInspectBytes),
+				Details:  map[string]any{"bytes": len(raw), "limit_bytes": maxTemplateInspectBytes},
+			})
+		} else {
 			tpls, pErr := ExtractTokenizerConfigTemplates(raw)
 			if pErr != nil {
 				guardLogger().Warn("parse_staged_tokenizer_config_failed", slog.String("path", partPath), slog.String("error", pErr.Error()))
@@ -289,7 +322,7 @@ func AuditStagedFile(ctx context.Context, req StagedFileRequest, policy Policy) 
 					continue
 				}
 				for _, f := range tf {
-					if f.Severity == VerdictBlock {
+					if f.Severity == VerdictBlock || f.Severity == VerdictWarn {
 						report.Findings = append(report.Findings, f)
 					}
 				}
@@ -304,8 +337,24 @@ func AuditStagedFile(ctx context.Context, req StagedFileRequest, policy Policy) 
 			}
 			return finalizeReport(report), nil
 		}
-		if info.Size() > 0 && info.Size() <= maxPythonFileInspectBytes {
-			raw, rErr := os.ReadFile(partPath)
+		if info.Size() > 0 {
+			var (
+				raw  []byte
+				rErr error
+			)
+			if info.Size() > maxPythonFileInspectBytes {
+				report.Findings = append(report.Findings, Finding{
+					Code:     "python_file_size_limit_exceeded",
+					Severity: VerdictWarn,
+					Subject:  relTarget,
+					Title:    "Custom Python file exceeded inspection size cap",
+					Message:  fmt.Sprintf("%s (%d bytes) exceeded the %d-byte inspection limit and was only partially audited.", relTarget, info.Size(), maxPythonFileInspectBytes),
+					Details:  map[string]any{"file": relTarget, "bytes": info.Size(), "limit_bytes": maxPythonFileInspectBytes},
+				})
+				raw, rErr = readBoundedFilePrefix(partPath, maxPythonFileInspectBytes)
+			} else {
+				raw, rErr = os.ReadFile(partPath)
+			}
 			if rErr != nil {
 				if !errors.Is(rErr, os.ErrNotExist) {
 					guardLogger().Warn("read_staged_python_failed", slog.String("path", partPath), slog.String("error", rErr.Error()))
@@ -315,7 +364,7 @@ func AuditStagedFile(ctx context.Context, req StagedFileRequest, policy Policy) 
 			report.Findings = append(report.Findings, AuditPythonBytes(raw, relTarget, false)...)
 		}
 	default:
-		if cand, isPt := isPickleCandidateName(baseName); cand && (isPt || !req.HasSafetensors) {
+		if cand, _ := isPickleCandidateName(baseName); cand {
 			report.Format = "directory"
 			if IsPickleMagicFile(partPath) {
 				report.Findings = append(report.Findings, Finding{

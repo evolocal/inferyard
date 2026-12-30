@@ -220,7 +220,7 @@ func sanitizeEvidenceEnvStrings(in map[string]string) map[string]string {
 		}
 		k := strings.TrimSpace(rawKey)
 		v := strings.TrimSpace(in[rawKey])
-		if !config.IsValidTuningChangedEnv(k) || v == "" || len(v) > evMaxLaunchEnvValLen ||
+		if !evIsValidChangedEnv(k) || v == "" || len(v) > evMaxLaunchEnvValLen ||
 			evHasControlRunes(v) || evLooksLikeLocalPath(v) || evIsCredToken(v) {
 			continue
 		}
@@ -242,7 +242,7 @@ func sanitizeEvidenceRequestParams(in map[string]any) map[string]any {
 			break
 		}
 		k := strings.TrimSpace(rawKey)
-		if !config.IsValidTuningChangedRequestParam(k) {
+		if !evIsValidChangedReqParam(k) {
 			continue
 		}
 		if val, ok := sanitizeEvidenceReqScalar(in[rawKey]); ok {
@@ -324,9 +324,9 @@ func sanitizeEvidenceTuning(in *EvidenceLaunchTuning) *EvidenceLaunchTuning {
 		v := *in.TunedTPS
 		out.TunedTPS = &v
 	}
-	out.ChangedArgs = config.SanitizeTuningChangedArgs(in.ChangedArgs)
-	out.ChangedEnv = config.SanitizeTuningChangedEnv(in.ChangedEnv)
-	out.ChangedRequestParams = config.SanitizeTuningChangedRequestParams(in.ChangedRequestParams)
+	out.ChangedArgs = evSanitizeChangedArgs(in.ChangedArgs)
+	out.ChangedEnv = evSanitizeChangedEnv(in.ChangedEnv)
+	out.ChangedRequestParams = evSanitizeChangedReqParams(in.ChangedRequestParams)
 	return out
 }
 
@@ -375,17 +375,17 @@ func extractEvidenceTuningFromStrataDoc(raw map[string]any) *EvidenceLaunchTunin
 	}
 	if len(tune.ChangedArgs) == 0 {
 		if argsMap := asMap(raw["args"]); len(argsMap) > 0 {
-			tune.ChangedArgs = config.SanitizeTuningChangedArgs(slices.Sorted(maps.Keys(argsMap)))
+			tune.ChangedArgs = evSanitizeChangedArgs(slices.Sorted(maps.Keys(argsMap)))
 		}
 	}
 	if len(tune.ChangedEnv) == 0 {
 		if envMap := asMap(raw["env"]); len(envMap) > 0 {
-			tune.ChangedEnv = config.SanitizeTuningChangedEnv(slices.Sorted(maps.Keys(envMap)))
+			tune.ChangedEnv = evSanitizeChangedEnv(slices.Sorted(maps.Keys(envMap)))
 		}
 	}
 	if len(tune.ChangedRequestParams) == 0 {
 		if reqMap := asMap(raw["per_request"]); len(reqMap) > 0 {
-			tune.ChangedRequestParams = config.SanitizeTuningChangedRequestParams(slices.Sorted(maps.Keys(reqMap)))
+			tune.ChangedRequestParams = evSanitizeChangedReqParams(slices.Sorted(maps.Keys(reqMap)))
 		}
 	}
 	return sanitizeEvidenceTuning(tune)
@@ -481,7 +481,7 @@ func evLooksLikeLocalPath(s string) bool {
 	if t == "" || t == "<model>" || t == "<config>" {
 		return false
 	}
-	if strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~/") || strings.HasPrefix(t, `\\`) ||
+	if strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~/") || strings.HasPrefix(t, "./") || strings.HasPrefix(t, "../") || strings.HasPrefix(t, `\\`) ||
 		(len(t) >= 3 && t[1] == ':' && (t[2] == '\\' || t[2] == '/')) {
 		return true
 	}

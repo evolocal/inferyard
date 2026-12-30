@@ -236,10 +236,12 @@ func AuditTemplateBytes(tpl []byte, subject, familyHint string, policy Policy) (
 		return "", false, nil
 	}
 	pol := effectivePolicy(policy)
-	if len(tpl) > maxTemplateInspectBytes {
+	origLen := len(tpl)
+	templateSHA = sha256BytesHex(tpl)
+	truncated := origLen > maxTemplateInspectBytes
+	if truncated {
 		tpl = tpl[:maxTemplateInspectBytes]
 	}
-	templateSHA = sha256BytesHex(tpl)
 	subj := cmp.Or(strings.TrimSpace(subject), "tokenizer.chat_template")
 
 	if advFindings := MatchAdvisory(SourceIdentity{TemplateSHA256: templateSHA}, pol); len(advFindings) > 0 {
@@ -315,6 +317,16 @@ func AuditTemplateBytes(tpl []byte, subject, familyHint string, policy Policy) (
 			Title:    "Chat template differs from official family baseline",
 			Message:  fmt.Sprintf("Template SHA-256 (%s) does not match the vetted baseline for %s, though no malicious payload was detected.", templateSHA[:12], familyHint),
 			Details:  map[string]any{"template_sha256": templateSHA, "family": familyHint},
+		})
+	}
+	if truncated {
+		findings = append(findings, Finding{
+			Code:     "chat_template_truncated",
+			Severity: VerdictWarn,
+			Subject:  subj,
+			Title:    "Chat template exceeded inspection size cap",
+			Message:  fmt.Sprintf("Chat template (%d bytes) exceeded the %d-byte inspection limit and was only partially audited.", origLen, maxTemplateInspectBytes),
+			Details:  map[string]any{"template_sha256": templateSHA, "bytes": origLen, "limit_bytes": maxTemplateInspectBytes},
 		})
 	}
 

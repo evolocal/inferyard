@@ -264,4 +264,68 @@ func TestSplashHardwareGateAndDualFormatRecommendation(t *testing.T) {
 	if snapOldOS := RecommendCatalog(cat, nil, osBad, RecommendOptions{Engine: "splash", OnlyCompatible: true}); len(snapOldOS.Families) != 0 {
 		t.Fatalf("expected 0 splash families on macOS 26.3, got %d", len(snapOldOS.Families))
 	}
+
+	genericAppleRaw := []byte(`{"platform":"Darwin","os_version":"26.4","apple_silicon":true,"memory_total_bytes":68719476736,"gpu":{"devices":[{"vendor":"Apple","name":"","metal_supported":true}]}}`)
+	genericApple := ExtractHardwareProfile(genericAppleRaw)
+	if genericApple.GPULabel != "Apple Silicon" || genericApple.Backend != "metal" {
+		t.Fatalf("unexpected generic Apple Silicon profile: %+v", genericApple)
+	}
+	if fit := EvaluateArtifactFit(artGGUF, splashProf, genericApple); fit.Level == FitIncompatible {
+		t.Fatalf("generic Apple Silicon GPU label must not falsely fail splash gen gate: %+v", fit)
+	}
+}
+
+func TestEstimateCalibratedModelMemoryGBGuardrails(t *testing.T) {
+	gib := func(v float64) int64 { return int64(v * float64(GiB)) }
+
+	if _, _, _, ok := EstimateCalibratedModelMemoryGB(gib(33.13), gib(16.22), 8192, 8192, 1.0, 1.0); ok {
+		t.Fatal("calibrated < downloadBytes must fall back to heuristic")
+	}
+	if _, _, _, ok := EstimateCalibratedModelMemoryGB(gib(16.45), gib(27.76), 8192, 8192, 1.0, 1.0); ok {
+		t.Fatal("calibrated > heuristic must fall back to heuristic")
+	}
+	if _, _, _, ok := EstimateCalibratedModelMemoryGB(gib(10), 0, 8192, 8192, 1.0, 1.0); ok {
+		t.Fatal("zero calibratedMemBytes must return ok=false")
+	}
+	w, kv, tot, ok := EstimateCalibratedModelMemoryGB(gib(40.0), gib(46.0), 8192, 8192, 1.0, 1.0)
+	if !ok || tot != 46.0 || roundMemoryGB(w+kv) != tot {
+		t.Fatalf("in-range calibrated memory failed: w=%.2f kv=%.2f tot=%.2f ok=%v", w, kv, tot, ok)
+	}
+	_, _, tot64k, ok64k := EstimateCalibratedModelMemoryGB(gib(40.0), gib(46.0), 8192, 65536, 1.0, 1.0)
+	if !ok64k || tot64k <= 46.0 {
+		t.Fatalf("in-range context scaling failed: tot64k=%.2f ok=%v", tot64k, ok64k)
+	}
+}
+
+func TestDiscreteGPUAndLaunchMemoryPoolsOrderIndependent(t *testing.T) {
+	devAMD := `{"vendor":"AMD","name":"RX 7900 XTX","memory_kind":"dedicated","memory_total_bytes":25769803776,"memory_free_bytes":23622320128}`
+	devNV := `{"vendor":"NVIDIA","name":"RTX 3060","memory_kind":"dedicated","memory_total_bytes":12884901888,"memory_free_bytes":11811160064,"compute_capability":"8.6"}`
+	devOldNV := `{"vendor":"NVIDIA","name":"GTX 1080 Ti","memory_kind":"dedicated","memory_total_bytes":11811160064,"memory_free_bytes":10737418240,"compute_capability":"6.1"}`
+	devShared := `{"vendor":"AMD","name":"Radeon Graphics","memory_kind":"shared_host","memory_total_bytes":34359738368,"memory_free_bytes":30064771072}`
+
+	orders := [][]string{
+		{devAMD, devNV, devOldNV, devShared},
+		{devNV, devAMD, devShared, devOldNV},
+		{devShared, devOldNV, devAMD, devNV},
+		{devOldNV, devShared, devNV, devAMD},
+	}
+	for idx, devs := range orders {
+		raw := []byte(`{"platform":"Linux","memory_total_bytes":68719476736,"memory_available_bytes":51539607552,"gpu":{"devices":[` +
+			devs[0] + `,` + devs[1] + `,` + devs[2] + `,` + devs[3] + `]}}`)
+		hw := ExtractHardwareProfile(raw)
+		if hw.Backend != "cuda" || hw.VRAMBytes != 12*GiB || hw.GPULabel != "RTX 3060" {
+			t.Fatalf("order %d: ExtractHardwareProfile = %+v, want cuda/RTX 3060/12GiB", idx, hw)
+		}
+		_, primary := LaunchMemoryPools(raw)
+		if !primary.Known || primary.UsingHostPool || primary.TotalGB != 12.0 {
+			t.Fatalf("order %d: LaunchMemoryPools primary = %+v, want dedicated 12.0 GiB", idx, primary)
+		}
+	}
+
+	tieA := `{"platform":"Linux","memory_total_bytes":68719476736,"gpu":{"devices":[{"vendor":"NVIDIA","name":"RTX 4090","memory_total_bytes":25769803776,"compute_capability":"8.9"},{"vendor":"NVIDIA","name":"RTX 3090","memory_total_bytes":25769803776,"compute_capability":"8.6"}]}}`
+	tieB := `{"platform":"Linux","memory_total_bytes":68719476736,"gpu":{"devices":[{"vendor":"NVIDIA","name":"RTX 3090","memory_total_bytes":25769803776,"compute_capability":"8.6"},{"vendor":"NVIDIA","name":"RTX 4090","memory_total_bytes":25769803776,"compute_capability":"8.9"}]}}`
+	hwA, hwB := ExtractHardwareProfile([]byte(tieA)), ExtractHardwareProfile([]byte(tieB))
+	if hwA.GPULabel != hwB.GPULabel || hwA.VRAMBytes != hwB.VRAMBytes || hwA.Backend != hwB.Backend {
+		t.Fatalf("tie-breaking depended on order: A=%+v B=%+v", hwA, hwB)
+	}
 }

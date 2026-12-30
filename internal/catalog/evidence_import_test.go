@@ -297,3 +297,49 @@ func TestNormalizeEvidenceEngineStrataPolystrataDistinct(t *testing.T) {
 		t.Fatalf("polystrata should match strata-poly: ok=%v got=%+v", ok, got)
 	}
 }
+
+func TestSpeedMetricNormalizationAndUpsertDedupKeys(t *testing.T) {
+	sp, metric := extractEvidenceSpeed(map[string]any{"speed_tps": 42.5, "speed_metric": "decode_tokens_per_second"})
+	if sp == nil || *sp != 42.5 || metric != "decode_tps" {
+		t.Fatalf("decode_tokens_per_second speed_metric = (%v, %q), want (42.5, decode_tps)", sp, metric)
+	}
+	sp2, metric2 := extractEvidenceSpeed(map[string]any{"speed_tps": 31.0, "speed_metric": "output_tokens_per_second"})
+	if sp2 == nil || *sp2 != 31.0 || metric2 != "output_tps" {
+		t.Fatalf("output_tokens_per_second speed_metric = (%v, %q), want (31.0, output_tps)", sp2, metric2)
+	}
+
+	if b := resolveEvidenceBackend("vulkan", "llama-cpp"); b != "vulkan" {
+		t.Fatalf("resolveEvidenceBackend(vulkan) = %q, want vulkan", b)
+	}
+	if b := resolveEvidenceBackend("sycl", "llama-cpp"); b != "sycl" {
+		t.Fatalf("resolveEvidenceBackend(sycl) = %q, want sycl", b)
+	}
+
+	fields := map[string]any{}
+	addDashboardScores(fields, map[string]any{
+		"categories": []any{map[string]any{"id": "coding", "rate": map[string]any{"numerator": 8, "denominator": 10}}},
+	})
+	if _, hasLegacy := fields["coding_passed"]; hasLegacy {
+		t.Fatalf("dead coding_passed must not be emitted: %+v", fields)
+	}
+	if cats, _ := fields["category_scores"].(map[string]CategoryScore); cats["coding"].Passed != 8 {
+		t.Fatalf("expected coding in category_scores, got %+v", fields)
+	}
+
+	base := func(hw string, ctx int64, passed int) map[string]any {
+		return map[string]any{
+			"engine": "llama-cpp", "backends": []string{"metal"}, "suite": "zh-core",
+			"reasoning_mode": "on", "hardware_label": hw, "context_size": ctx, "passed": passed,
+		}
+	}
+	entries := upsertEvidenceEntry(nil, base("Apple M5 Pro 64GB", 8192, 100))
+	entries = upsertEvidenceEntry(entries, base("Apple M4 Max 128GB", 8192, 105))
+	entries = upsertEvidenceEntry(entries, base("Apple M5 Pro 64GB", 65536, 98))
+	entries = upsertEvidenceEntry(entries, base("apple m5 pro 64gb", 8192, 110))
+	if len(entries) != 3 {
+		t.Fatalf("expected 3 distinct entries (hw + context dedup), got %d: %+v", len(entries), entries)
+	}
+	if fmt.Sprint(entries[0]["passed"]) != "110" {
+		t.Fatalf("expected same hw+context to update in place to passed=110, got %+v", entries[0])
+	}
+}

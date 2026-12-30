@@ -1,6 +1,10 @@
 package catalog
 
-import "strings"
+import (
+	"strings"
+
+	"inferyard/internal/config"
+)
 
 var evCredValuePrefixesLower = []string{
 	"sk-",
@@ -32,4 +36,75 @@ func evHasCredValuePrefix(raw string) bool {
 		}
 	}
 	return false
+}
+
+func evIsSecretLaunchKey(key string) bool {
+	up := strings.ToUpper(strings.TrimSpace(key))
+	if up == "" || strings.HasPrefix(up, "DYLD_") {
+		return true
+	}
+	sanitized := strings.ReplaceAll(up, "TOKENIZER", "")
+	if sanitized == "" {
+		return false
+	}
+	return config.IsSecretTuningKey(sanitized)
+}
+
+func evIsValidChangedArg(raw string) bool {
+	flag := strings.TrimSpace(raw)
+	if !config.TuningArgFlagRe.MatchString(flag) || evIsPortOrHostFlag(flag) {
+		return false
+	}
+	if evIsSecretLaunchKey(flag) {
+		return false
+	}
+	return config.IsValidTuningChangedArg(flag) || strings.Contains(strings.ToUpper(flag), "TOKENIZER")
+}
+
+func evIsValidChangedEnv(raw string) bool {
+	k := strings.TrimSpace(raw)
+	return config.TuningEnvKeyRe.MatchString(k) && !evIsSecretLaunchKey(k)
+}
+
+func evIsValidChangedReqParam(raw string) bool {
+	k := strings.TrimSpace(raw)
+	return config.TuningRequestParamRe.MatchString(k) && !evIsSecretLaunchKey(k)
+}
+
+func evSanitizeKeySlice(in []string, maxItems int, valid func(string) bool) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, min(len(in), maxItems))
+	out := make([]string, 0, min(len(in), maxItems))
+	for _, raw := range in {
+		if len(out) >= maxItems {
+			break
+		}
+		item := strings.TrimSpace(raw)
+		if !valid(item) {
+			continue
+		}
+		if _, dup := seen[item]; dup {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func evSanitizeChangedArgs(in []string) []string {
+	return evSanitizeKeySlice(in, config.MaxTuningChangedArgs, evIsValidChangedArg)
+}
+
+func evSanitizeChangedEnv(in []string) []string {
+	return evSanitizeKeySlice(in, config.MaxTuningChangedEnv, evIsValidChangedEnv)
+}
+
+func evSanitizeChangedReqParams(in []string) []string {
+	return evSanitizeKeySlice(in, config.MaxTuningChangedRequestParams, evIsValidChangedReqParam)
 }

@@ -400,3 +400,63 @@ func TestImportEvidenceStudioRunExtractsLaunchConfigAndRejectsDirtySchema(t *tes
 		}
 	}
 }
+
+func TestEvidenceLaunchConfigAlignmentPathsFlagsNInferAndTokenizer(t *testing.T) {
+	for _, p := range []string{"./local.gguf", "../parent.bin", "weights.ninfer", "./rel-arg", "../other"} {
+		if !evLooksLikeLocalPath(p) {
+			t.Errorf("evLooksLikeLocalPath(%q) = false, want true", p)
+		}
+	}
+	san := sanitizeRawEvidenceLaunchConfig(map[string]any{
+		"command":      []string{"llama-server", "-h", "127.0.0.1", "-h=0.0.0.0", "./rel.bin", "../parent", "model.ninfer", "-fa", "on"},
+		"startup_args": []string{"-h", "127.0.0.1", "-h=0.0.0.0", "./rel.bin", "../parent", "model.ninfer", "-fa", "on"},
+		"env": map[string]any{
+			"TOKENIZERS_PARALLELISM": "false",
+			"TOKENIZER_MODE":         "auto",
+			"TOKENIZER_API_KEY":      "not-allowed",
+			"HF_TOKEN":               "blocked",
+		},
+		"request_params": map[string]any{
+			"tokenizer_mode":   "auto",
+			"tokenizer_secret": "nope",
+		},
+		"tuning": map[string]any{
+			"source":                 "llama_cpp_auto",
+			"changed_args":           []string{"-h", "-fa", "--tokenizer-mode"},
+			"changed_env":            []string{"TOKENIZERS_PARALLELISM", "TOKENIZER_API_KEY"},
+			"changed_request_params": []string{"tokenizer_mode", "tokenizer_secret"},
+		},
+	})
+	if san == nil {
+		t.Fatal("expected sanitized config")
+	}
+	if !slices.Equal(san.StartupArgs, []string{"-fa", "on"}) {
+		t.Fatalf("unexpected StartupArgs: %v", san.StartupArgs)
+	}
+	if len(san.Env) != 2 || san.Env["TOKENIZERS_PARALLELISM"] != "false" || san.Env["TOKENIZER_MODE"] != "auto" {
+		t.Fatalf("TOKENIZER env exemption mismatch: %+v", san.Env)
+	}
+	if len(san.RequestParams) != 1 || san.RequestParams["tokenizer_mode"] != "auto" {
+		t.Fatalf("TOKENIZER request_params exemption mismatch: %+v", san.RequestParams)
+	}
+	if san.Tuning == nil || !slices.Equal(san.Tuning.ChangedArgs, []string{"-fa", "--tokenizer-mode"}) ||
+		!slices.Equal(san.Tuning.ChangedEnv, []string{"TOKENIZERS_PARALLELISM"}) ||
+		!slices.Equal(san.Tuning.ChangedRequestParams, []string{"tokenizer_mode"}) {
+		t.Fatalf("unexpected tuning sanitization: %+v", san.Tuning)
+	}
+
+	var errs errList
+	validateEvidenceLaunchConfigSemantics("lc", map[string]any{
+		"startup_args": []string{"-h", "127.0.0.1", "./rel", "model.ninfer"},
+		"env":          map[string]any{"TOKENIZERS_PARALLELISM": "false", "TOKENIZER_API_KEY": "x"},
+		"tuning":       map[string]any{"changed_args": []string{"-h"}, "changed_env": []string{"TOKENIZERS_PARALLELISM"}},
+	}, &errs)
+	if len(errs) < 5 {
+		t.Fatalf("expected validation errors for -h, ./rel, model.ninfer, TOKENIZER_API_KEY, tuning -h, got %v", errs)
+	}
+	for _, e := range errs {
+		if slices.Contains([]string{"lc.env.TOKENIZERS_PARALLELISM", "lc.tuning.changed_env[0]"}, e) {
+			t.Fatalf("TOKENIZERS_PARALLELISM falsely flagged: %v", errs)
+		}
+	}
+}

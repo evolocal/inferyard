@@ -183,7 +183,7 @@ func detectAppleMetal(hw map[string]any, devices []map[string]any, system string
 		}
 		for _, dev := range devices {
 			if asBool(dev["metal_supported"]) || (!onlyMetal && strings.ToLower(asString(dev["vendor"])) == "apple") {
-				name, found = asString(dev["name"]), true
+				name, found = strings.TrimSpace(asString(dev["name"])), true
 				break
 			}
 		}
@@ -195,23 +195,6 @@ func detectAppleMetal(hw map[string]any, devices []map[string]any, system string
 		return "", 0, "", false
 	}
 	return "metal", int64(float64(ramTotal) * 0.75), cmp.Or(name, "Apple Silicon"), true
-}
-
-func detectDiscreteGPU(devices []map[string]any) (string, int64, string, *int64) {
-	var free *int64
-	backend, vramBytes, gpuLabel := "cpu", int64(0), ""
-	for _, dev := range devices {
-		vram, ok := validBytes(dev["memory_total_bytes"])
-		if !ok || vram <= 0 || vram <= vramBytes {
-			continue
-		}
-		if vendor := strings.ToLower(asString(dev["vendor"])); vendor == "nvidia" && isEligibleNVIDIA(dev) {
-			backend, vramBytes, gpuLabel, free = "cuda", vram, cmp.Or(asString(dev["name"]), "NVIDIA GPU"), firstNonnegInt(dev["memory_free_bytes"])
-		} else if vendor == "amd" && backend != "cuda" {
-			backend, vramBytes, gpuLabel, free = "hip", vram, cmp.Or(asString(dev["name"]), "AMD GPU"), firstNonnegInt(dev["memory_free_bytes"])
-		}
-	}
-	return backend, vramBytes, gpuLabel, free
 }
 
 func decodeJSONUseNumber(raw []byte) (any, error) {
@@ -753,16 +736,21 @@ func memoryPool(total int64, free *int64, host, unified bool) MemoryPool {
 	return pool
 }
 
+type memorySnapshotGPU struct {
+	Vendor            string `json:"vendor"`
+	Name              string `json:"name"`
+	ComputeCapability string `json:"compute_capability"`
+	Kind              string `json:"memory_kind"`
+	Total             int64  `json:"memory_total_bytes"`
+	Free              *int64 `json:"memory_free_bytes"`
+}
+
 type memorySnapshot struct {
 	AppleSilicon bool   `json:"apple_silicon"`
 	Total        int64  `json:"memory_total_bytes"`
 	Available    *int64 `json:"memory_available_bytes"`
 	GPU          struct {
-		Devices []struct {
-			Kind  string `json:"memory_kind"`
-			Total int64  `json:"memory_total_bytes"`
-			Free  *int64 `json:"memory_free_bytes"`
-		} `json:"devices"`
+		Devices []memorySnapshotGPU `json:"devices"`
 	} `json:"gpu"`
 }
 
@@ -780,18 +768,7 @@ func LaunchMemoryPools(snapshot []byte) (host, primary MemoryPool) {
 	}
 	var gpu MemoryPool
 	if !hw.AppleSilicon {
-		var total, free int64
-		var avail *int64
-		for _, d := range hw.GPU.Devices {
-			if d.Kind != "shared_host" {
-				total += max(0, d.Total)
-				if d.Free != nil && *d.Free >= 0 {
-					free += *d.Free
-					avail = &free
-				}
-			}
-		}
-		if total > 0 {
+		if total, avail, ok := selectLaunchPoolGPU(hw.GPU.Devices); ok {
 			gpu = memoryPool(total, avail, false, false)
 		}
 	}

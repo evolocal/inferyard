@@ -20,14 +20,10 @@ import (
 var (
 	categoryScoreKeyRE          = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	evidenceReasoningModes      = map[string]string{"off": "off", "on": "on"}
-	evidenceBackends            = map[string]string{"metal": "metal", "cuda": "cuda", "hip": "hip", "rocm": "hip", "cpu": "cpu"}
+	evidenceBackends            = map[string]string{"metal": "metal", "cuda": "cuda", "hip": "hip", "rocm": "hip", "vulkan": "vulkan", "sycl": "sycl", "cpu": "cpu"}
 	legacyEvidenceEngineAliases = map[string]string{
-		"prism_llama_server_v1": "llama-cpp",
-		"llama_cpp_b11146_v1":   "llama-cpp",
-		"ik-llama":              "llama-cpp",
-		"mlx_lm_v1":             "mlx-lm",
-		"vllm_v1":               "vllm",
-		"omlx_v1":               "omlx",
+		"prism_llama_server_v1": "llama-cpp", "llama_cpp_b11146_v1": "llama-cpp", "ik-llama": "llama-cpp",
+		"mlx_lm_v1": "mlx-lm", "vllm_v1": "vllm", "omlx_v1": "omlx",
 	}
 )
 
@@ -79,9 +75,7 @@ func normalizeEvidenceEngine(cands ...any) string {
 	}
 	return ""
 }
-func normalizeReasoningMode(cands ...any) string {
-	return firstMapped(evidenceReasoningModes, cands...)
-}
+func normalizeReasoningMode(cands ...any) string { return firstMapped(evidenceReasoningModes, cands...) }
 func firstMapped(table map[string]string, cands ...any) string {
 	for _, raw := range cands {
 		if raw != nil {
@@ -120,17 +114,19 @@ func resolveEvidenceBackend(raw any, engineName string) string {
 	return ""
 }
 
+func normalizeSpeedMetric(raw any) string {
+	switch normLower(raw) {
+	case "decode_tps", "decode_tokens_per_second":
+		return "decode_tps"
+	case "output_tps", "output_tokens_per_second":
+		return "output_tps"
+	}
+	return ""
+}
 func extractEvidenceSpeed(record map[string]any) (*float64, string) {
-	custom := cmp.Or(firstTrimmedStr(record["speed_metric"]), "output_tps")
-	for _, c := range [][2]string{
-		{"decode_tokens_per_second", "decode_tps"}, {"decode_tps", "decode_tps"},
-		{"output_tokens_per_second", "output_tps"}, {"output_tps", "output_tps"},
-		{"speed_tps", custom}, {"tokens_per_second", "output_tps"},
-	} {
+	custom := cmp.Or(normalizeSpeedMetric(record["speed_metric"]), "output_tps")
+	for _, c := range [][2]string{{"decode_tokens_per_second", "decode_tps"}, {"decode_tps", "decode_tps"}, {"output_tokens_per_second", "output_tps"}, {"output_tps", "output_tps"}, {"speed_tps", custom}, {"tokens_per_second", "output_tps"}} {
 		if f, ok := optFloat64(record[c[0]]); ok && f > 0 {
-			if c[1] != "decode_tps" {
-				c[1] = "output_tps"
-			}
 			return &f, c[1]
 		}
 	}
@@ -195,10 +191,15 @@ func toStringSlice(v any) ([]string, bool) {
 }
 func upsertEvidenceEntry(entries []map[string]any, newEntry map[string]any) []map[string]any {
 	newBackends, newOK := toStringSlice(newEntry["backends"])
-	for i, existing := range entries {
-		if exBackends, exOK := toStringSlice(existing["backends"]); exOK && newOK &&
-			asString(existing["engine"]) == asString(newEntry["engine"]) && slices.Equal(exBackends, newBackends) &&
-			asString(existing["suite"]) == asString(newEntry["suite"]) && asString(existing["reasoning_mode"]) == asString(newEntry["reasoning_mode"]) {
+	newHW := strings.ToLower(strings.TrimSpace(asString(newEntry["hardware_label"])))
+	newCtx := derefInt64(optInt64(newEntry["context_size"]))
+	for i, ex := range entries {
+		exBackends, exOK := toStringSlice(ex["backends"])
+		exCtx := derefInt64(optInt64(ex["context_size"]))
+		if exOK && newOK &&
+			asString(ex["engine"]) == asString(newEntry["engine"]) && slices.Equal(exBackends, newBackends) &&
+			asString(ex["suite"]) == asString(newEntry["suite"]) && asString(ex["reasoning_mode"]) == asString(newEntry["reasoning_mode"]) &&
+			strings.ToLower(strings.TrimSpace(asString(ex["hardware_label"]))) == newHW && (newCtx <= 0 || exCtx <= 0 || exCtx == newCtx) {
 			entries[i] = newEntry
 			return entries
 		}
@@ -260,9 +261,9 @@ func ImportEvidence(reportPath string, opts ImportEvidenceOptions) (ImportEviden
 }
 
 type reportImportMeta struct {
-	suite, reasoningMode, bundleVersion, scorerVersion, runID, hwLabel, baseDir string
-	companionRuns                                                               map[string]map[string]any
-	nowFn                                                                       func() time.Time
+	suite, reasoningMode, runID, hwLabel, baseDir string
+	companionRuns                                 map[string]map[string]any
+	nowFn                                         func() time.Time
 }
 
 func resolveCompanionPath(raw any, baseDir string) string {
@@ -350,9 +351,6 @@ func addDashboardScores(fields, dashboard map[string]any) {
 		if passed == nil || total == nil || *passed < 0 || *total < 1 || *passed > *total {
 			continue
 		}
-		if id == "coding" {
-			fields["coding_passed"], fields["coding_total"] = *passed, *total
-		}
 		if categoryScoreKeyRE.MatchString(id) && *total <= 100000 {
 			if _, exists := scores[id]; exists || len(scores) < 16 {
 				scores[id] = CategoryScore{Passed: int(*passed), Total: int(*total), PassRate: math.Round(float64(*passed)/float64(*total)*10000) / 10000}
@@ -365,16 +363,16 @@ func addDashboardScores(fields, dashboard map[string]any) {
 }
 
 type rawEvidenceSpec struct {
-	tid, speedMetric, suiteLabel, hwLabel, sourceRunID, baseDir, metaBundleVer, metaScorerVer string
-	passed, total                                                                             int64
-	speed                                                                                     float64
-	engineCands, bundleVerCands, scorerVerCands, reasoningCands                               []any
-	backendRaw, peakMem, runPathRaw, explicitLaunchConfig                                     any
-	engineDoc                                                                                 map[string]any
-	dashboard                                                                                 map[string]any
-	metrics                                                                                   reportMetricCandidates
-	memoryOverride                                                                            bool
-	nowFn                                                                                     func() time.Time
+	tid, speedMetric, suiteLabel, hwLabel, sourceRunID, baseDir string
+	passed, total                                               int64
+	speed                                                       float64
+	engineCands, bundleVerCands, scorerVerCands, reasoningCands []any
+	backendRaw, peakMem, runPathRaw, explicitLaunchConfig       any
+	engineDoc                                                   map[string]any
+	dashboard                                                   map[string]any
+	metrics                                                     reportMetricCandidates
+	memoryOverride                                              bool
+	nowFn                                                       func() time.Time
 }
 
 func finalizeEvidenceRecord(s rawEvidenceSpec) (*extractedEvidenceRecord, *EvidenceRejection) {
@@ -392,8 +390,8 @@ func finalizeEvidenceRecord(s rawEvidenceSpec) (*extractedEvidenceRecord, *Evide
 	}
 	fields := map[string]any{
 		"engine": engine, "backends": []string{backend}, "suite": suite,
-		"bundle_version": cmp.Or(firstTrimmedStr(s.bundleVerCands...), labelVer, s.metaBundleVer, defaultBundleVersion(suite)),
-		"scorer_version": cmp.Or(firstTrimmedStr(s.scorerVerCands...), readRunScorerVersion(s.runPathRaw, s.baseDir), s.metaScorerVer, "phase2.v3"),
+		"bundle_version": cmp.Or(firstTrimmedStr(s.bundleVerCands...), labelVer, defaultBundleVersion(suite)),
+		"scorer_version": cmp.Or(firstTrimmedStr(s.scorerVerCands...), readRunScorerVersion(s.runPathRaw, s.baseDir), "phase2.v3"),
 		"speed_metric":   s.speedMetric, "peak_mem_bytes": s.peakMem, "hardware_label": s.hwLabel, "source_run_id": s.sourceRunID,
 		"passed": s.passed, "total": s.total, "pass_rate": math.RoundToEven((float64(s.passed)/float64(s.total))*10000) / 10000,
 		"speed_tps": round2(s.speed), "measured_at": nowUTC(s.nowFn).Format("2006-01-02T15:04:05.999999+00:00"),
@@ -451,16 +449,15 @@ func extractMatrixTrial(trial map[string]any, meta reportImportMeta, artifactID 
 		engineCands:    []any{trial["engine_family"], rvEng["family"], rvEng["adapter"], inEng["family"], inEng["adapter"], trial["engine"]},
 		backendRaw:     firstTruthy(trial["backend"], rvEng["backend"], inEng["backend"]),
 		suiteLabel:     firstTrimmedStr(firstTruthy(facets["bundle_label"], inBnd["bundle_id"], trial["suite"], meta.suite)),
-		bundleVerCands: []any{trial["bundle_version"], inBnd["version"]}, metaBundleVer: meta.bundleVersion,
-		scorerVerCands: []any{trial["scorer_version"], facets["scorer_version"]}, metaScorerVer: meta.scorerVersion,
-		hwLabel: firstTrimmedStr(trial["hardware_label"], meta.hwLabel), sourceRunID: cmp.Or(meta.runID, "matrix-import"),
-		peakMem: peakMem, runPathRaw: trial["run_path"], explicitLaunchConfig: firstTruthy(trial["launch_config"], runView["launch_config"]),
-		engineDoc: launchEngDoc, baseDir: meta.baseDir, dashboard: rvDash, memoryOverride: asBool(trial["memory_override"]) || asBool(runView["memory_override"]), nowFn: meta.nowFn,
+		bundleVerCands: []any{inBnd["version"]},
+		hwLabel:        meta.hwLabel, sourceRunID: cmp.Or(meta.runID, "matrix-import"),
+		peakMem: peakMem, runPathRaw: trial["run_path"], explicitLaunchConfig: trial["launch_config"],
+		engineDoc: launchEngDoc, baseDir: meta.baseDir, dashboard: rvDash, memoryOverride: asBool(runView["memory_override"]), nowFn: meta.nowFn,
 		metrics: reportMetricCandidates{
-			gpuBytes:   []any{trial["peak_gpu_mem_bytes"], rvDash["sampled_peak_gpu_memory_bytes"]},
-			decodeTPS:  []any{trial["decode_tokens_per_second"], trial["decode_tps"], rvTP["decode_tokens_per_second"]},
-			outputTPS:  []any{trial["output_tokens_per_second"], trial["output_tps"], rvTP["output_tokens_per_second"]},
-			latencyP50: []any{trial["latency_p50_ms"], rvLat["p50"]}, latencyP95: []any{trial["latency_p95_ms"], rvLat["p95"]},
+			gpuBytes:    []any{rvDash["sampled_peak_gpu_memory_bytes"]},
+			decodeTPS:   []any{trial["decode_tokens_per_second"], trial["decode_tps"], rvTP["decode_tokens_per_second"]},
+			outputTPS:   []any{trial["output_tokens_per_second"], trial["output_tps"], rvTP["output_tokens_per_second"]},
+			latencyP50:  []any{rvLat["p50"]}, latencyP95: []any{rvLat["p95"]},
 			contextSize: []any{trial["context_size"], runView["context_size"], asMap(asMap(inputsDoc["config"])["conditions"])["context_size"]},
 		},
 		reasoningCands: []any{asMap(asMap(inputsDoc["config"])["generation"])["reasoning_mode"], trial["reasoning_mode"], meta.reasoningMode},
@@ -501,17 +498,18 @@ func extractStudioRun(run map[string]any, baseDir, artifactID string, nowFn func
 	return finalizeEvidenceRecord(rawEvidenceSpec{
 		tid: tid, passed: *passed, total: *total, speed: *speedVal, speedMetric: speedMetric,
 		engineCands: []any{engObj["family"], engObj["adapter"]}, backendRaw: engObj["backend"],
-		suiteLabel: firstTrimmedStr(facets["bundle_label"]), bundleVerCands: []any{facets["bundle_version"]},
-		scorerVerCands: []any{facets["scorer_version"]}, hwLabel: studioHardwareLabel(profile),
+		suiteLabel: firstTrimmedStr(facets["bundle_label"]),
+		bundleVerCands: []any{asMap(inputsDoc["bundle"])["version"]},
+		hwLabel: studioHardwareLabel(profile),
 		sourceRunID: cmp.Or(firstTrimmedStr(source["run_id"]), "studio-import"),
-		peakMem:     peakMem, runPathRaw: source["path"], explicitLaunchConfig: run["launch_config"],
+		peakMem:     peakMem, runPathRaw: source["path"],
 		engineDoc: launchEngDoc, baseDir: baseDir, dashboard: dashboard, memoryOverride: asBool(run["memory_override"]), nowFn: nowFn,
 		metrics: reportMetricCandidates{
 			gpuBytes: []any{dashboard["sampled_peak_gpu_memory_bytes"]}, decodeTPS: []any{tp["decode_tokens_per_second"]},
 			outputTPS: []any{tp["output_tokens_per_second"]}, latencyP50: []any{lat["p50"]}, latencyP95: []any{lat["p95"]},
 			contextSize: []any{run["context_size"], asMap(asMap(inputsDoc["config"])["conditions"])["context_size"]},
 		},
-		reasoningCands: []any{asMap(asMap(inputsDoc["config"])["generation"])["reasoning_mode"], facets["reasoning_mode"]},
+		reasoningCands: []any{asMap(asMap(inputsDoc["config"])["generation"])["reasoning_mode"]},
 	})
 }
 
@@ -528,7 +526,6 @@ func extractTrialsFromReport(report map[string]any, baseDir, artifactID string, 
 		planDoc := readJSONObjectFile(filepath.Join(baseDir, "matrix-plan.json"))
 		meta := reportImportMeta{
 			suite: firstTrimmedStr(report["suite"]), reasoningMode: normalizeReasoningMode(report["reasoning_mode"], planDoc["reasoning_mode"]),
-			bundleVersion: firstTrimmedStr(report["bundle_version"]), scorerVersion: firstTrimmedStr(report["scorer_version"]),
 			runID: asString(report["run_id"]), hwLabel: asString(report["node"]),
 			baseDir: baseDir, companionRuns: loadCompanionStudioRuns(report, baseDir), nowFn: nowFn,
 		}

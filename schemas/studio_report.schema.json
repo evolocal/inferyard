@@ -182,22 +182,7 @@
                   "properties": {
                     "id": {
                       "type": "string",
-                      "enum": [
-                        "instruction",
-                        "extraction",
-                        "qa",
-                        "math",
-                        "classification",
-                        "structured",
-                        "os_windows",
-                        "os_linux",
-                        "os_macos",
-                        "vision_ocr",
-                        "vision_chart",
-                        "vision_struct",
-                        "vision_spatial",
-                        "vision_dev_multi"
-                      ]
+                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
                     },
                     "label": {
                       "type": "string",
@@ -215,7 +200,7 @@
                   "additionalProperties": false
                 },
                 "minItems": 0,
-                "maxItems": 14
+                "maxItems": 64
               },
               "latency": {
                 "type": "object",

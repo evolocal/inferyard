@@ -193,6 +193,13 @@ type EvidenceLaunchConfig struct {
 	RequestParams map[string]any        `json:"request_params,omitempty"`
 	Tuning        *EvidenceLaunchTuning `json:"tuning,omitempty"`
 }
+type EvidenceHardwareSpec struct {
+	Vendor      string   `json:"vendor"`
+	Accelerator string   `json:"accelerator"`
+	ChipFamily  string   `json:"chip_family,omitempty"`
+	RAMGB       *float64 `json:"ram_gb,omitempty"`
+	VRAMGB      *float64 `json:"vram_gb,omitempty"`
+}
 type RawEvidence struct {
 	Engine          string                   `json:"engine"`
 	Backends        []string                 `json:"backends"`
@@ -219,6 +226,9 @@ type RawEvidence struct {
 	SourceRunID     string                   `json:"source_run_id,omitempty"`
 	MeasuredAt      string                   `json:"measured_at,omitempty"`
 	LaunchConfig    *EvidenceLaunchConfig    `json:"launch_config,omitempty"`
+	AgentID         string                   `json:"agent_id,omitempty"`
+	AgentMetrics    map[string]any           `json:"agent_metrics,omitempty"`
+	HardwareSpec    *EvidenceHardwareSpec    `json:"hardware_spec,omitempty"`
 }
 type FitResult struct {
 	Level        FitTier `json:"level"`

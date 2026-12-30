@@ -147,3 +147,82 @@ func TestValidateJSONFileEnforcesFullDraft202012Schema(t *testing.T) {
 		t.Fatal("expected remote http(s) $ref to remain forbidden")
 	}
 }
+
+func TestDiskExtensionSchemasAllowCustomAgentIDAndCategories(t *testing.T) {
+	dir := repoSchemasDir(t)
+	if issues, err := ValidateDir(dir); err != nil || len(issues) > 0 {
+		t.Fatalf("ValidateDir(%q) failed: issues=%v err=%v", dir, issues, err)
+	}
+
+	tmp := t.TempDir()
+	writeDoc := func(name, body string) string {
+		p := filepath.Join(tmp, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	matrixSchema := filepath.Join(dir, "matrix_plan.schema.json")
+	goodPlan := writeDoc("good_plan.json", `{
+		"schema_version": 3, "run_id": "r1", "node": "mac", "suite": "agent-interaction", "agent_id": "pi",
+		"groups": [{"id": "g1", "agent_id": "custom-agent_1", "engines": [{"name": "llama", "path": "/bin/llama"}], "models": [{"name": "m", "path": "/m.gguf"}], "context_sizes": [131072]}]
+	}`)
+	badPlan := writeDoc("bad_plan.json", `{
+		"schema_version": 3, "run_id": "r1", "node": "mac", "suite": "agent-interaction", "agent_id": "BAD AGENT",
+		"groups": [{"id": "g1", "engines": [{"name": "llama", "path": "/bin/llama"}], "models": [{"name": "m", "path": "/m.gguf"}], "context_sizes": [131072]}]
+	}`)
+	if err := ValidateJSONFile(matrixSchema, goodPlan); err != nil {
+		t.Fatalf("matrix_plan must accept pattern agent_id: %v", err)
+	}
+	if err := ValidateJSONFile(matrixSchema, badPlan); err == nil {
+		t.Fatal("matrix_plan must reject invalid agent_id")
+	}
+
+	studioSchema := filepath.Join(dir, "studio_report.schema.json")
+	makeStudio := func(catID string) string {
+		return `{
+			"schema_version": 3, "kind": "studio-report.v1",
+			"runs": [{
+				"source": {"run_id": "r1", "path": "/tmp/r1"},
+				"model": "m", "threads": null, "diagnostic": false,
+				"facets": {"bundle_label": "custom · 1.0.0"},
+				"profile": {"title": "m", "engine": {"binary_path": null, "adapter": "local_openai_v1", "backend": "metal"}, "machine": {"cpu": "Apple M5", "logical_cpus": 14, "memory_total_bytes": 68719476736}},
+				"summary": {"completion_rate": {"numerator": 1, "denominator": 1, "excluded": 0}, "stop_reason": "completed"},
+				"dashboard": {
+					"quality": {"numerator": 1, "denominator": 1, "excluded": 0, "complete": true, "reason": null},
+					"categories": [
+						{"id": "instruction", "label": "Instruction", "rate": {"numerator": 1, "denominator": 1, "excluded": 0}},
+						{"id": "` + catID + `", "label": "Custom", "rate": {"numerator": 1, "denominator": 1, "excluded": 0}}
+					],
+					"latency": {"sample_count": 1, "excluded": 0, "min": 1, "p50": 1, "p95": 1, "max": 1},
+					"sampled_peak_rss_bytes": null, "sampled_peak_rss_reason": null,
+					"sampled_minimum_available_bytes": null, "minimum_available_reason": null
+				},
+				"requests": []
+			}]
+		}`
+	}
+	if err := ValidateJSONFile(studioSchema, writeDoc("good_studio.json", makeStudio("custom_eval_1"))); err != nil {
+		t.Fatalf("studio_report must accept custom category id: %v", err)
+	}
+	if err := ValidateJSONFile(studioSchema, writeDoc("bad_studio.json", makeStudio("Bad-Category"))); err == nil {
+		t.Fatal("studio_report must reject invalid category id")
+	}
+
+	evSchema := filepath.Join(dir, "model_evidence.schema.json")
+	goodEv := writeDoc("good_ev.json", `{
+		"schema_version": 1, "definition": "model-evidence.v1", "artifact_id": "demo-art",
+		"entries": [{
+			"engine": "polystrata", "backends": ["vulkan", "sycl"], "suite": "agent-interaction",
+			"bundle_version": "1.0.0", "scorer_version": "phase2.v3",
+			"passed": 5, "total": 5, "pass_rate": 1.0, "speed_tps": 42.0, "speed_metric": "decode_tps",
+			"peak_mem_bytes": 1024, "hardware_label": "Intel Arc B580",
+			"agent_id": "pi",
+			"hardware_spec": {"vendor": "intel", "accelerator": "gpu", "ram_gb": 32, "vram_gb": 12}
+		}]
+	}`)
+	if err := ValidateJSONFile(evSchema, goodEv); err != nil {
+		t.Fatalf("model_evidence schema rejected valid extended entry: %v", err)
+	}
+}
