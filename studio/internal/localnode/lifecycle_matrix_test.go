@@ -326,3 +326,78 @@ func TestIdleTimeoutShutdownAndHostLockNonInterference(t *testing.T) {
 		t.Fatalf("hostlock file unexpectedly exists after localnode lifecycle: err=%v", err)
 	}
 }
+
+func TestShutdownRefusesWhileStoppingAndSerializesWithEnqueue(t *testing.T) {
+	ctx := context.Background()
+	stateDir := testStateDir(t)
+	stopStarted := make(chan struct{})
+	releaseStop := make(chan struct{})
+	var ops ProcessOps
+	ops.Signal = func(int64, os.Signal) error {
+		select {
+		case <-stopStarted:
+		default:
+			close(stopStarted)
+		}
+		<-releaseStop
+		return nil
+	}
+	ops.ReadTicks = func(int64) (int64, error) {
+		select {
+		case <-releaseStop:
+			return 0, os.ErrNotExist
+		default:
+			return 7777, nil
+		}
+	}
+	d, err := Start(Config{StateDir: stateDir, Version: "1.0.0", ProcessOps: ops, AdoptPollInterval: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+
+	c1, err := Dial(ctx, d.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c1.Close() }()
+	c2, err := Dial(ctx, d.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c2.Close() }()
+	if _, err := c1.RegisterClient(ctx, "cli-stop", ClientKindCLI); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c1.StartService(ctx, sleeperParams(t, "svc-slow-stop", RetentionKeepOnExit, false)); err != nil {
+		t.Fatal(err)
+	}
+	stopDone := make(chan error, 1)
+	go func() {
+		_, sErr := c1.StopService(ctx, "svc-slow-stop")
+		stopDone <- sErr
+	}()
+	<-stopStarted
+	if _, sErr := c2.Shutdown(ctx, ShutdownParams{Force: false, Reason: "mid_stop"}); sErr == nil || !strings.Contains(sErr.Error(), ErrDaemonBusy.Error()) {
+		close(releaseStop)
+		t.Fatalf("expected ErrDaemonBusy while service is stopping, got %v", sErr)
+	}
+	close(releaseStop)
+	if sErr := <-stopDone; sErr != nil {
+		t.Fatalf("StopService failed: %v", sErr)
+	}
+
+	if _, err := c1.EnqueueJob(ctx, "job-serial", "cli-stop"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c2.Shutdown(ctx, ShutdownParams{Force: false, Reason: "has_job"}); err == nil || !strings.Contains(err.Error(), ErrDaemonBusy.Error()) {
+		t.Fatalf("expected ErrDaemonBusy while job queued, got %v", err)
+	}
+	if _, err := c1.CancelJob(ctx, "job-serial"); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := c2.Shutdown(ctx, ShutdownParams{Force: false, Reason: "now_idle"}); err != nil || !res.Accepted {
+		t.Fatalf("expected accepted Shutdown after job cancelled, got (%+v, %v)", res, err)
+	}
+	<-d.Done()
+}

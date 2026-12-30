@@ -61,9 +61,10 @@ type (
 		adoptPoll, idleTimeout                      time.Duration
 		store                                       *Store
 		ops                                         ProcessOps
-		stopCh                                      chan struct{}
-		mu                                          sync.Mutex
+		stopCh, closedCh                            chan struct{}
+		jobMu, mu                                   sync.Mutex
 		closing, draining                           bool
+		untrackedStops                              int
 		lastActivity                                time.Time
 		revision, nextConnID                        uint64
 		activeClients                               map[string]uint64
@@ -179,7 +180,7 @@ func Start(cfg Config) (*Daemon, error) {
 		log: baseLog, stateDir: cfg.StateDir, lock: lock, hostLockPath: hl, hostState: hs,
 		daemonVersion: strings.TrimSpace(cfg.Version),
 		adoptPoll:     cmp.Or(cfg.AdoptPollInterval, 2*time.Second), idleTimeout: cfg.IdleTimeout,
-		store: st, ops: cfg.ProcessOps, stopCh: make(chan struct{}), lastActivity: time.Now(),
+		store: st, ops: cfg.ProcessOps, stopCh: make(chan struct{}), closedCh: make(chan struct{}), lastActivity: time.Now(),
 		activeClients: map[string]uint64{}, services: map[string]*managedService{},
 		starting: map[string]struct{}{}, conns: map[*connSession]struct{}{},
 	}
@@ -229,12 +230,14 @@ func (d *Daemon) Close() error {
 	d.mu.Lock()
 	if d.closing {
 		d.mu.Unlock()
+		<-d.closedCh
 		return nil
 	}
 	d.closing = true
 	close(d.stopCh)
 	conns := slices.Collect(maps.Keys(d.conns))
 	d.mu.Unlock()
+	defer close(d.closedCh)
 	var lnErr error
 	if d.ln != nil {
 		if e := d.ln.Close(); e != nil && !errors.Is(e, net.ErrClosed) {
@@ -514,6 +517,8 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 		if p.JobID == "" || (p.OwnerClientID != "" && p.OwnerClientID != sess.clientID) {
 			return nil, errors.New("invalid enqueue job request")
 		}
+		d.jobMu.Lock()
+		defer d.jobMu.Unlock()
 		d.mu.Lock()
 		draining := d.closing || d.draining
 		d.mu.Unlock()
@@ -779,6 +784,14 @@ func (d *Daemon) stopService(ctx context.Context, serviceID string) (ServiceReco
 	if rec.State != ServiceStateRunning && rec.State != ServiceStateIdentityUnverified {
 		return rec, nil
 	}
+	d.mu.Lock()
+	d.untrackedStops++
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.untrackedStops--
+		d.mu.Unlock()
+	}()
 	return d.executeStop(rec, nil)
 }
 

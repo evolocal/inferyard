@@ -3,47 +3,24 @@
 package localnode
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows"
 )
 
-func assertWindowsProtectedUserDACL(t *testing.T, path string, wantSID string) {
+func readSDDL(t *testing.T, path string) string {
 	t.Helper()
-	sd, err := windows.GetNamedSecurityInfo(
-		path,
-		windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION,
-	)
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatalf("GetNamedSecurityInfo(%s): %v", path, err)
 	}
-	ctrl, _, err := sd.Control()
-	if err != nil {
-		t.Fatalf("sd.Control(%s): %v", path, err)
-	}
-	if ctrl&windows.SE_DACL_PROTECTED == 0 {
-		t.Fatalf("%s DACL is not protected (control=0x%x)", path, ctrl)
-	}
-	sddl := sd.String()
-	if !strings.Contains(sddl, "D:P") {
-		t.Fatalf("%s SDDL missing D:P: %s", path, sddl)
-	}
-	if !strings.Contains(sddl, wantSID) {
-		t.Fatalf("%s SDDL missing current user SID %s: %s", path, wantSID, sddl)
-	}
-	if strings.Contains(sddl, ";WD)") || strings.Contains(sddl, ";AU)") || strings.Contains(sddl, ";BU)") {
-		t.Fatalf("%s SDDL unexpectedly grants broad user access: %s", path, sddl)
-	}
+	return sd.String()
 }
 
 func TestWindowsPrivateUserACLAppliedToStateDirLockDBAndSocket(t *testing.T) {
-	wantSID, err := currentUserSIDString()
-	if err != nil {
-		t.Fatalf("currentUserSIDString: %v", err)
-	}
 	stateDir := filepath.Join(testStateDir(t), "node-priv")
 	d, err := Start(Config{StateDir: stateDir, Version: "1.0.0"})
 	if err != nil {
@@ -51,8 +28,39 @@ func TestWindowsPrivateUserACLAppliedToStateDirLockDBAndSocket(t *testing.T) {
 	}
 	defer func() { _ = d.Close() }()
 
-	assertWindowsProtectedUserDACL(t, stateDir, wantSID)
-	assertWindowsProtectedUserDACL(t, filepath.Join(stateDir, DefaultLockName), wantSID)
-	assertWindowsProtectedUserDACL(t, filepath.Join(stateDir, DefaultDBName), wantSID)
-	assertWindowsProtectedUserDACL(t, d.SocketPath(), wantSID)
+	for _, target := range []string{
+		stateDir,
+		filepath.Join(stateDir, DefaultLockName),
+		filepath.Join(stateDir, DefaultDBName),
+		d.SocketPath(),
+	} {
+		if err := verifyPrivateUserACL(target); err != nil {
+			t.Fatalf("verifyPrivateUserACL(%s) failed: %v (sddl=%s)", target, err, readSDDL(t, target))
+		}
+	}
+}
+
+func TestWindowsExternalSocketDirRejectedWithoutMutatingACL(t *testing.T) {
+	stateDir := filepath.Join(testStateDir(t), "node-state")
+	extDir := filepath.Join(testStateDir(t), "external-shared")
+	if err := os.MkdirAll(extDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	beforeSDDL := readSDDL(t, extDir)
+
+	if d, err := Start(Config{
+		StateDir:   stateDir,
+		SocketPath: filepath.Join(extDir, DefaultSocketName),
+		Version:    "1.0.0",
+	}); !errors.Is(err, ErrUnsafeSocketDir) {
+		if d != nil {
+			_ = d.Close()
+		}
+		t.Fatalf("expected ErrUnsafeSocketDir for non-private external dir, got %v (sddl=%s)", err, readSDDL(t, extDir))
+	}
+
+	afterSDDL := readSDDL(t, extDir)
+	if afterSDDL != beforeSDDL {
+		t.Fatalf("validateSocketDir mutated external directory ACL: before=%s after=%s", beforeSDDL, afterSDDL)
+	}
 }

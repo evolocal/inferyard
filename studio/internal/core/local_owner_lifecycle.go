@@ -107,7 +107,9 @@ func (b *localOwnerBridge) withReadClient(ctx context.Context, fn func(*localnod
 	if ctx != nil && ctx.Err() != nil {
 		return Err("cancelled")
 	}
-	closed, sock := withMu(&b.mu, func() bool { return b.closed }), withMu(&b.mu, func() string { return b.socketPath })
+	b.mu.Lock()
+	closed, sock, cfg := b.closed, b.socketPath, b.dialCfg
+	b.mu.Unlock()
 	if closed || sock == "" {
 		return pick(closed, Err("service_closing"), apiErrorWithDetail("not_found", "local node owner socket is not configured"))
 	}
@@ -116,31 +118,74 @@ func (b *localOwnerBridge) withReadClient(ctx context.Context, fn func(*localnod
 		return localOwnerRPCError(err)
 	}
 	defer func() { _ = rc.Close() }()
+	if cfg.ExpectedVersion != "" || cfg.MinProtocolVersion > 0 {
+		ping, pErr := rc.Ping(ctx)
+		if pErr != nil {
+			return localOwnerRPCError(pErr)
+		}
+		if hErr := localnode.ValidateHandshake(ping, cfg); hErr != nil {
+			return localOwnerRPCError(hErr)
+		}
+	}
 	return localOwnerRPCError(fn(rc))
+}
+
+func (b *localOwnerBridge) pingRaw(ctx context.Context) (localnode.PingResult, localnode.DialConfig, *ApiError) {
+	if b == nil {
+		return localnode.PingResult{}, localnode.DialConfig{}, apiErrorWithDetail("not_found", "local node owner is not configured")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return localnode.PingResult{}, localnode.DialConfig{}, Err("cancelled")
+	}
+	b.mu.Lock()
+	closed, sock, cfg := b.closed, b.socketPath, b.dialCfg
+	b.mu.Unlock()
+	if closed || sock == "" {
+		return localnode.PingResult{}, cfg, pick(closed, Err("service_closing"), apiErrorWithDetail("not_found", "local node owner socket is not configured"))
+	}
+	rc, err := localnode.Dial(ctx, sock)
+	if err != nil {
+		return localnode.PingResult{}, cfg, localOwnerRPCError(err)
+	}
+	defer func() { _ = rc.Close() }()
+	ping, err := rc.Ping(ctx)
+	if err != nil {
+		return localnode.PingResult{}, cfg, localOwnerRPCError(err)
+	}
+	return ping, cfg, nil
 }
 
 func (b *localOwnerBridge) syncBusIfChanged(ctx context.Context, bus *EventBus) error {
 	if b == nil {
 		return nil
 	}
-	var ping localnode.PingResult
-	if err := b.withReadClient(ctx, func(rc *localnode.Client) (e error) { ping, e = rc.Ping(ctx); return e }); err != nil {
-		return err
+	ping, cfg, apiErr := b.pingRaw(ctx)
+	if apiErr != nil {
+		return apiErr
 	}
-	restarted := false
-	changed := withMu(&b.mu, func() bool {
-		if b.hasObserved && (b.lastPID != ping.PID || b.lastTicks != ping.StartTicks) {
-			restarted = true
+	restarted := withMu(&b.mu, func() bool {
+		return b.hasObserved && (b.lastPID != ping.PID || b.lastTicks != ping.StartTicks)
+	})
+	handshakeErr := localnode.ValidateHandshake(ping, cfg)
+	if restarted || handshakeErr != nil {
+		fresh, rErr := b.reconnect(ctx)
+		if rErr != nil {
+			return localOwnerRPCError(rErr)
 		}
-		diff := !b.hasObserved || restarted || ping.Revision > b.lastRevision
+		if freshPing, pErr := fresh.Ping(ctx); pErr == nil {
+			if hErr := localnode.ValidateHandshake(freshPing, cfg); hErr != nil {
+				return localOwnerRPCError(hErr)
+			}
+			ping = freshPing
+		}
+	}
+	changed := withMu(&b.mu, func() bool {
+		diff := !b.hasObserved || b.lastPID != ping.PID || b.lastTicks != ping.StartTicks || ping.Revision > b.lastRevision
 		if diff {
 			b.hasObserved, b.lastPID, b.lastTicks, b.lastRevision = true, ping.PID, ping.StartTicks, ping.Revision
 		}
 		return diff
 	})
-	if restarted {
-		_, _ = b.reconnect(ctx)
-	}
 	if changed && bus != nil {
 		_ = bus.Publish("services.state", map[string]any{"source": "local_owner", "daemon_pid": ping.PID, "revision": ping.Revision})
 	}

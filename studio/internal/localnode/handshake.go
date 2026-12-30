@@ -70,6 +70,10 @@ func validateClientProtocol(minV, maxV int) (int, error) {
 	return min(maxV, CurrentProtocolVersion), nil
 }
 
+func ValidateHandshake(ping PingResult, cfg DialConfig) error {
+	return validateDaemonHandshake(ping, cfg)
+}
+
 func validateDaemonHandshake(ping PingResult, cfg DialConfig) error {
 	minProto := cfg.MinProtocolVersion
 	if minProto == 0 && (strings.TrimSpace(cfg.ExpectedVersion) != "" || strings.TrimSpace(cfg.DaemonBinary) != "") {
@@ -97,10 +101,12 @@ func (c *Client) Shutdown(ctx context.Context, p ShutdownParams) (ShutdownResult
 }
 
 func (d *Daemon) Done() <-chan struct{} {
-	return d.stopCh
+	return d.closedCh
 }
 
 func (d *Daemon) handleShutdown(ctx context.Context, sess *connSession, p ShutdownParams) (ShutdownResult, error) {
+	d.jobMu.Lock()
+	defer d.jobMu.Unlock()
 	jobs, err := d.store.ListJobs(ctx)
 	if err != nil {
 		return ShutdownResult{}, err
@@ -112,10 +118,10 @@ func (d *Daemon) handleShutdown(ctx context.Context, sess *connSession, p Shutdo
 		}
 	}
 	d.mu.Lock()
-	activeServices := len(d.starting)
+	activeServices := len(d.starting) + d.untrackedStops
 	activeLeases := 0
 	for _, ms := range d.services {
-		if !ms.stopping && (ms.rec.State == ServiceStateRunning || ms.rec.State == ServiceStateStarting) {
+		if ms.stopping || ms.rec.State == ServiceStateRunning || ms.rec.State == ServiceStateStarting {
 			activeServices++
 		}
 		activeLeases += len(ms.leases)

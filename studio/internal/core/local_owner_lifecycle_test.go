@@ -96,7 +96,28 @@ func TestLocalOwnerBridgeMetadataAndReconnectAcrossDaemonRestart(t *testing.T) {
 	if _, apiErr := svc.StopLocalOwnedService(ctx, "nonexistent-svc"); apiErr == nil || apiErr.Code != "not_found" {
 		t.Fatalf("expected reconnect + not_found after daemon restart, got %+v", apiErr)
 	}
+	if err := d2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d3, err := localnode.Start(localnode.Config{
+		StateDir:          stateDir,
+		Version:           "9.9.9-incompatible",
+		AdoptPollInterval: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("start mismatched daemon: %v", err)
+	}
+	defer func() { _ = d3.Close() }()
+	for attempt := range 2 {
+		if err := bridge.syncBusIfChanged(ctx, nil); err == nil {
+			t.Fatalf("attempt %d: expected version mismatch error from syncBusIfChanged, got nil", attempt)
+		}
+		var slice NodeRuntimeSlice
+		if err := svc.mergeLocalOwnerIntoSlice(&slice); err == nil {
+			t.Fatalf("attempt %d: expected version mismatch error from mergeLocalOwnerIntoSlice, got nil", attempt)
+		}
+	}
 	if err := bridge.disconnect(ctx, false); err != nil {
-		t.Fatalf("disconnect after reconnect failed: %v", err)
+		t.Fatalf("disconnect after closed previous client failed: %v", err)
 	}
 }

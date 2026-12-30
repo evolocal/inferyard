@@ -43,6 +43,86 @@ func currentUserSIDString() (string, error) {
 	return tu.User.Sid.String(), nil
 }
 
+func parseSDDLACEs(sddl string) (string, []string, error) {
+	idx := strings.IndexByte(sddl, '(')
+	if idx < 2 || !strings.HasPrefix(sddl, "D:") {
+		return "", nil, fmt.Errorf("unexpected SDDL format: %s", sddl)
+	}
+	header := sddl[:idx]
+	rest := sddl[idx:]
+	var aces []string
+	for len(rest) > 0 {
+		if rest[0] != '(' {
+			return "", nil, fmt.Errorf("malformed ACE sequence: %s", sddl)
+		}
+		end := strings.IndexByte(rest, ')')
+		if end <= 1 {
+			return "", nil, fmt.Errorf("unterminated ACE: %s", sddl)
+		}
+		aces = append(aces, rest[1:end])
+		rest = rest[end+1:]
+	}
+	return header, aces, nil
+}
+
+func aceTrustee(ace string) (string, string, bool) {
+	parts := strings.Split(ace, ";")
+	if len(parts) != 6 {
+		return "", "", false
+	}
+	return parts[0], parts[5], true
+}
+
+func canonicalUserTrustee(sid string) (string, error) {
+	sd, err := windows.SecurityDescriptorFromString(fmt.Sprintf("D:P(A;;FA;;;%s)", sid))
+	if err != nil {
+		return "", err
+	}
+	_, aces, err := parseSDDLACEs(sd.String())
+	if err != nil || len(aces) != 1 {
+		return sid, nil
+	}
+	_, trustee, ok := aceTrustee(aces[0])
+	if !ok || trustee == "" {
+		return sid, nil
+	}
+	return trustee, nil
+}
+
+func verifyPrivateUserACL(path string) error {
+	sid, err := currentUserSIDString()
+	if err != nil {
+		return err
+	}
+	canonTrustee, err := canonicalUserTrustee(sid)
+	if err != nil {
+		return err
+	}
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("%w: read ACL for %s: %v", ErrUnsafeSocketDir, path, err)
+	}
+	ctrl, _, err := sd.Control()
+	if err != nil {
+		return fmt.Errorf("%w: read ACL control for %s: %v", ErrUnsafeSocketDir, path, err)
+	}
+	if ctrl&windows.SE_DACL_PROTECTED == 0 {
+		return fmt.Errorf("%w: %s DACL is not protected", ErrUnsafeSocketDir, path)
+	}
+	sddl := sd.String()
+	header, aces, err := parseSDDLACEs(sddl)
+	if err != nil || !strings.Contains(header, "P") || len(aces) == 0 {
+		return fmt.Errorf("%w: %s has non-private DACL: %s", ErrUnsafeSocketDir, path, sddl)
+	}
+	for _, ace := range aces {
+		aceType, trustee, ok := aceTrustee(ace)
+		if !ok || aceType != "A" || (trustee != sid && trustee != canonTrustee) {
+			return fmt.Errorf("%w: %s grants non-owner ACL entry (%s): %s", ErrUnsafeSocketDir, path, ace, sddl)
+		}
+	}
+	return nil
+}
+
 func applyPrivateUserACL(path string, isDir bool) error {
 	sid, err := currentUserSIDString()
 	if err != nil {
@@ -121,17 +201,7 @@ func AcquireExclusiveLock(lockPath string) (*InstanceLock, error) {
 func chmodSocket(sockPath string) error       { return applyPrivateUserACL(sockPath, false) }
 func hardenPrivateFile(filePath string) error { return applyPrivateUserACL(filePath, false) }
 
-func ensurePrivateDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := validateSocketDir(dir); err != nil {
-		return err
-	}
-	return applyPrivateUserACL(dir, true)
-}
-
-func validateSocketDir(dir string) error {
+func checkDirNoReparseWin(dir string) error {
 	h, info, err := openNoReparseWin(dir, 0, windows.OPEN_EXISTING)
 	if err != nil {
 		return fmt.Errorf("%w: %s: %v", ErrUnsafeSocketDir, dir, err)
@@ -140,5 +210,25 @@ func validateSocketDir(dir string) error {
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
 		return fmt.Errorf("%w: %s is not a directory", ErrUnsafeSocketDir, dir)
 	}
-	return applyPrivateUserACL(dir, true)
+	return nil
+}
+
+func ensurePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := checkDirNoReparseWin(dir); err != nil {
+		return err
+	}
+	if err := applyPrivateUserACL(dir, true); err != nil {
+		return err
+	}
+	return verifyPrivateUserACL(dir)
+}
+
+func validateSocketDir(dir string) error {
+	if err := checkDirNoReparseWin(dir); err != nil {
+		return err
+	}
+	return verifyPrivateUserACL(dir)
 }

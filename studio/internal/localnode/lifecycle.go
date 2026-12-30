@@ -30,24 +30,27 @@ func (d *Daemon) touchActivity() {
 	d.mu.Unlock()
 }
 
-func (d *Daemon) isIdle() bool {
+func (d *Daemon) hasActiveStateLocked() bool {
+	if d.closing || d.draining || len(d.activeClients) > 0 || len(d.conns) > 0 || len(d.starting) > 0 || d.untrackedStops > 0 {
+		return true
+	}
+	for _, ms := range d.services {
+		if ms.stopping || ms.rec.State == ServiceStateRunning || ms.rec.State == ServiceStateStarting {
+			return true
+		}
+	}
+	return time.Since(d.lastActivity) < d.idleTimeout
+}
+
+func (d *Daemon) tryIdleDrain() bool {
+	d.jobMu.Lock()
+	defer d.jobMu.Unlock()
 	d.mu.Lock()
-	if d.closing || d.draining || len(d.activeClients) > 0 || len(d.conns) > 0 || len(d.starting) > 0 {
+	if d.hasActiveStateLocked() {
 		d.mu.Unlock()
 		return false
 	}
-	for _, ms := range d.services {
-		if ms.rec.State == ServiceStateRunning || ms.rec.State == ServiceStateStarting {
-			d.mu.Unlock()
-			return false
-		}
-	}
-	lastAct := d.lastActivity
-	timeout := d.idleTimeout
 	d.mu.Unlock()
-	if time.Since(lastAct) < timeout {
-		return false
-	}
 	ctx, cancel := dbCtx()
 	jobs, err := d.store.ListJobs(ctx)
 	cancel()
@@ -59,6 +62,13 @@ func (d *Daemon) isIdle() bool {
 			return false
 		}
 	}
+	d.mu.Lock()
+	if d.hasActiveStateLocked() {
+		d.mu.Unlock()
+		return false
+	}
+	d.draining = true
+	d.mu.Unlock()
 	return true
 }
 
@@ -72,16 +82,9 @@ func (d *Daemon) idleWatchLoop() {
 		case <-d.stopCh:
 			return
 		case <-ticker.C:
-			if !d.isIdle() {
+			if !d.tryIdleDrain() {
 				continue
 			}
-			d.mu.Lock()
-			if d.closing || d.draining || len(d.activeClients) > 0 || len(d.conns) > 0 || len(d.starting) > 0 {
-				d.mu.Unlock()
-				continue
-			}
-			d.draining = true
-			d.mu.Unlock()
 			d.logger().Info("localnode_idle_shutdown", "idle_timeout", d.idleTimeout.String())
 			go func() { _ = d.Close() }()
 			return
