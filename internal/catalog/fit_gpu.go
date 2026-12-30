@@ -6,10 +6,11 @@ import (
 )
 
 type discreteGPUChoice struct {
-	backend string
-	vram    int64
-	label   string
-	free    *int64
+	backend    string
+	vram       int64
+	label      string
+	free       *int64
+	computeCap string
 }
 
 func discreteGPURank(backend string) int {
@@ -41,9 +42,11 @@ func betterDiscreteGPU(a, b discreteGPUChoice) bool {
 	return a.label < b.label
 }
 
-func detectDiscreteGPU(devices []map[string]any) (string, int64, string, *int64) {
+func detectDiscreteGPU(devices []map[string]any) (string, int64, string, *int64, string, int, int64) {
 	var best discreteGPUChoice
 	found := false
+	var eligibleCount int
+	var totalVRAM int64
 	for _, dev := range devices {
 		if strings.EqualFold(strings.TrimSpace(asString(dev["memory_kind"])), "shared_host") {
 			continue
@@ -59,10 +62,11 @@ func detectDiscreteGPU(devices []map[string]any) (string, int64, string, *int64)
 				continue
 			}
 			cand = discreteGPUChoice{
-				backend: "cuda",
-				vram:    vram,
-				label:   cmp.Or(strings.TrimSpace(asString(dev["name"])), "NVIDIA GPU"),
-				free:    firstNonnegInt(dev["memory_free_bytes"]),
+				backend:    "cuda",
+				vram:       vram,
+				label:      cmp.Or(strings.TrimSpace(asString(dev["name"])), "NVIDIA GPU"),
+				free:       firstNonnegInt(dev["memory_free_bytes"]),
+				computeCap: strings.TrimSpace(asString(dev["compute_capability"])),
 			}
 		case "amd":
 			cand = discreteGPUChoice{
@@ -74,14 +78,16 @@ func detectDiscreteGPU(devices []map[string]any) (string, int64, string, *int64)
 		default:
 			continue
 		}
+		eligibleCount++
+		totalVRAM += vram
 		if !found || betterDiscreteGPU(cand, best) {
 			best, found = cand, true
 		}
 	}
 	if !found {
-		return "cpu", 0, "", nil
+		return "cpu", 0, "", nil, "", 0, 0
 	}
-	return best.backend, best.vram, best.label, best.free
+	return best.backend, best.vram, best.label, best.free, best.computeCap, eligibleCount, totalVRAM
 }
 
 func selectLaunchPoolGPU(devices []memorySnapshotGPU) (int64, *int64, bool) {

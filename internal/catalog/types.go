@@ -44,6 +44,15 @@ type HardwareProfile struct {
 	Platform           string `json:"platform"`
 	Backend            string `json:"backend"`
 	OSVersion          string `json:"os_version,omitempty"`
+	CPUModel           string `json:"cpu_model,omitempty"`
+	LogicalCPUs        int    `json:"logical_cpus,omitempty"`
+	GPUCores           int    `json:"gpu_cores,omitempty"`
+	ComputeCapability  string `json:"compute_capability,omitempty"`
+	AVX2               *bool  `json:"avx2,omitempty"`
+	AVX512             *bool  `json:"avx512,omitempty"`
+	AppleSilicon       bool   `json:"apple_silicon,omitempty"`
+	MultiGPUCount      int    `json:"multi_gpu_count,omitempty"`
+	TotalVRAMBytes     int64  `json:"total_vram_bytes,omitempty"`
 	RAMTotalBytes      int64  `json:"ram_total_bytes"`
 	RAMAvailableBytes  *int64 `json:"ram_available_bytes"`
 	VRAMBytes          int64  `json:"vram_bytes"`
@@ -248,6 +257,9 @@ type RecommendedVariant struct {
 	profileEstimatedMem int64
 	measurements        []RawEvidence
 	device              string
+	hw                  HardwareProfile
+	traits              ModelTraits
+	qualityPrior        *RawEvidence
 	ReferenceOnly       bool           `json:"reference_only,omitempty"`
 	ID                  string         `json:"id"`
 	Title               LocalizedText  `json:"title"`

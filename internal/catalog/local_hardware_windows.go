@@ -3,13 +3,14 @@
 package catalog
 
 import (
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
 func detectLocalHardwarePlatform(diskPath string) HardwareProfile {
-	hw := HardwareProfile{Platform: "Windows", Backend: "cpu"}
+	hw := HardwareProfile{Platform: "Windows", Backend: "cpu", LogicalCPUs: runtime.NumCPU()}
 	var ms struct {
 		Length, MemoryLoad                                                   uint32
 		TotalPhys, AvailPhys, TotalPage, AvailPage, TotalVirt, AvailVirt, Ex uint64

@@ -5,6 +5,7 @@ package catalog
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -12,7 +13,16 @@ import (
 )
 
 func detectLocalHardwarePlatform(diskPath string) HardwareProfile {
-	hw := HardwareProfile{Platform: "Linux", Backend: "cpu"}
+	hw := HardwareProfile{Platform: "Linux", Backend: "cpu", LogicalCPUs: runtime.NumCPU()}
+	if raw, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "model name" {
+				hw.CPUModel = strings.TrimSpace(v)
+				hw.cpuLabel = hw.CPUModel
+				break
+			}
+		}
+	}
 	if raw, err := os.ReadFile("/proc/meminfo"); err == nil {
 		for line := range strings.SplitSeq(string(raw), "\n") {
 			if f := strings.Fields(line); len(f) >= 2 {
