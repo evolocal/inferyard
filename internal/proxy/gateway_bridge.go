@@ -14,14 +14,24 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 )
 
-const maxCachedUpstreams = 128
+const (
+	maxCachedUpstreams        = 128
+	defaultNegativeSupportTTL = 60 * time.Second
+)
+
+type supportCacheEntry struct {
+	val       int32
+	expiresAt time.Time
+}
 
 type ResponsesGatewayBridge struct {
-	client     *http.Client
-	monoOrigin time.Time
+	client      *http.Client
+	monoOrigin  time.Time
+	nowFn       func() time.Time
+	negativeTTL time.Duration
 
 	mu                   sync.Mutex
-	support              map[string]int32
+	support              map[string]supportCacheEntry
 	responseHistory      map[string][]any
 	responseHistoryOrder []string
 }
@@ -45,7 +55,9 @@ func NewResponsesGatewayBridge(transport http.RoundTripper) *ResponsesGatewayBri
 	return &ResponsesGatewayBridge{
 		client:          client,
 		monoOrigin:      time.Now(),
-		support:         make(map[string]int32),
+		nowFn:           time.Now,
+		negativeTTL:     defaultNegativeSupportTTL,
+		support:         make(map[string]supportCacheEntry),
 		responseHistory: make(map[string][]any),
 	}
 }
@@ -279,10 +291,25 @@ func (b *ResponsesGatewayBridge) nowMonoNS() int64 {
 	return time.Since(b.monoOrigin).Nanoseconds()
 }
 
+func (b *ResponsesGatewayBridge) now() time.Time {
+	if b.nowFn != nil {
+		return b.nowFn()
+	}
+	return time.Now()
+}
+
 func (b *ResponsesGatewayBridge) getSupport(origin string) int32 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.support[origin]
+	entry, ok := b.support[origin]
+	if !ok {
+		return 0
+	}
+	if entry.val == -1 && !entry.expiresAt.IsZero() && !b.now().Before(entry.expiresAt) {
+		delete(b.support, origin)
+		return 0
+	}
+	return entry.val
 }
 
 func (b *ResponsesGatewayBridge) InvalidateOrigin(upstreamBaseURL string) {
@@ -304,7 +331,15 @@ func (b *ResponsesGatewayBridge) setSupport(origin string, val int32) {
 	if len(b.support) >= maxCachedUpstreams {
 		clear(b.support)
 	}
-	b.support[origin] = val
+	entry := supportCacheEntry{val: val}
+	if val == -1 {
+		ttl := b.negativeTTL
+		if ttl <= 0 {
+			ttl = defaultNegativeSupportTTL
+		}
+		entry.expiresAt = b.now().Add(ttl)
+	}
+	b.support[origin] = entry
 }
 
 func (b *ResponsesGatewayBridge) saveResponseHistory(respID string, inputMsgs []any, content string, calls []*observedToolCall) {

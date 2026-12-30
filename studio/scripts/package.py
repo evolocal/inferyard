@@ -95,6 +95,10 @@ def build_bundled_catalog_bytes() -> bytes:
     if not catalog_path.is_file():
         raise ValueError("catalog_missing")
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    security_path = MODELS_SOURCE_DIR / "security-policy.json"
+    if not security_path.is_file():
+        raise ValueError("security_policy_missing")
+    security_policy = json.loads(security_path.read_text(encoding="utf-8"))
     evidence: dict[str, list[dict[str, common.JsonData]]] = {}
     evidence_dir = MODELS_SOURCE_DIR / "evidence"
     if evidence_dir.is_dir():
@@ -104,7 +108,8 @@ def build_bundled_catalog_bytes() -> bytes:
             entries = doc.get("entries")
             if isinstance(artifact_id, str) and artifact_id and isinstance(entries, list):
                 evidence[artifact_id] = [e for e in entries if isinstance(e, dict)]
-    return (json.dumps({"catalog": catalog, "evidence": evidence}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    payload = {"catalog": catalog, "evidence": evidence, "security": security_policy}
+    return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
 def assemble_distribution(

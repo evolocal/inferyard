@@ -1,6 +1,7 @@
 package preflight
 
 import (
+	"slices"
 	"testing"
 
 	"inferyard/internal/catalog"
@@ -221,5 +222,29 @@ func TestEvaluateOverridableSecurityNotBypassedByMemoryOverride(t *testing.T) {
 	}, HardwareSnapshot{Profile: testMac32GB()})
 	if v.Level != LevelSoftBlock || v.PrimaryReason != ReasonSecurityBlocked || v.SecurityOverridden {
 		t.Fatalf("OverrideMemory must not bypass overridable security block, got %+v", v)
+	}
+}
+
+func TestEvaluateContextTooLargeWithOverrideMemoryAndLivePressure(t *testing.T) {
+	qwen32B := catalog.ModelKVArch{BlockCount: 64, KVHeadCount: 8, HeadDim: 128}
+	v := Evaluate(TargetSpec{
+		ModelBytes:     16 * catalog.GiB,
+		KVArch:         qwen32B,
+		Format:         "gguf",
+		EngineFamily:   "llama-cpp",
+		Mode:           ModeRun,
+		ContextSize:    65536,
+		OverrideMemory: true,
+	}, HardwareSnapshot{
+		Profile:               testMac32GB(),
+		LiveFreeBytes:         i64p(8 * catalog.GiB),
+		ReclaimableBytes:      6 * catalog.GiB,
+		ReclaimableServiceIDs: []string{"svc-1"},
+	})
+	if v.Level != LevelWarn || !v.MemoryOverridden || !slices.Contains(v.Reasons, ReasonMemoryOverridden) || !slices.Contains(v.Reasons, ReasonContextTooLarge) || !slices.Contains(v.Reasons, ReasonInsufficientLiveMemory) {
+		t.Fatalf("unexpected context-too-large override verdict: %+v", v)
+	}
+	if !v.HasAction(ActionLowerContext) || !v.HasAction(ActionStopServices) {
+		t.Fatalf("expected lower_context and stop_services actions, got %+v", v.Actions)
 	}
 }

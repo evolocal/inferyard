@@ -29,10 +29,7 @@
     },
     "agent_id": {
       "type": "string",
-      "enum": [
-        "dima",
-        "codex"
-      ]
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
     },
     "scenario_id": {
       "type": "string",
@@ -169,10 +166,7 @@
           },
           "agent_id": {
             "type": "string",
-            "enum": [
-              "dima",
-              "codex"
-            ]
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
           },
           "scenario_id": {
             "type": "string",

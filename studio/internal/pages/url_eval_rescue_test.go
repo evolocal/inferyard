@@ -160,7 +160,7 @@ func TestURLEvalMemoryRescueAndOverrideHeadless(t *testing.T) {
 		fixture := urlEvalRescueInspectFixture()
 		urlEvalStub(t, func(string, string, []string) (inferyard.ModelInspectResult, *core.ApiError) {
 			return fixture, nil
-		}, func(req core.URLEvalRequest) (core.URLEvalResult, *core.ApiError) {
+		}, func(_ core.URLEvalRequest) (core.URLEvalResult, *core.ApiError) {
 			return core.URLEvalResult{}, nil
 		})
 		prevInspect := urlEvalInspect

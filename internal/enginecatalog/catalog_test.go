@@ -177,3 +177,59 @@ func TestParseRejectsMissingRequiredTrackAndFilterCompatibleFallsBack(t *testing
 		t.Fatalf("expected unrelated compatible omlx upgraded to 0.9.9, got %q", omlxGot.Version)
 	}
 }
+
+func TestBuildByURLIndexesAllArtifactsAndFindBuildForGPU(t *testing.T) {
+	cat := Embedded()
+	for _, trackID := range []string{"mlx-lm", "vllm"} {
+		_, rel, ok := cat.Track(trackID)
+		if !ok {
+			t.Fatalf("missing track %q", trackID)
+		}
+		multiChecked := 0
+		for _, b := range rel.Builds {
+			if len(b.Artifacts) < 2 {
+				continue
+			}
+			for idx, a := range b.Artifacts {
+				_, _, gotBuild, found := cat.BuildByURL(a.URL)
+				if !found || gotBuild.ID != b.ID {
+					t.Fatalf("%s artifact[%d] URL %q not indexed in BuildByURL: found=%v got=%q want=%q", trackID, idx, a.URL, found, gotBuild.ID, b.ID)
+				}
+				multiChecked++
+			}
+		}
+		if multiChecked < 2 {
+			t.Fatalf("expected multi-artifact build for %s, checked %d", trackID, multiChecked)
+		}
+	}
+
+	_, ninferRel, ok := cat.Track("ninfer")
+	if !ok {
+		t.Fatal("missing ninfer track")
+	}
+	for _, tc := range []struct {
+		series string
+		wantID string
+		wantOK bool
+	}{
+		{"40", "engine-ninfer-win-cuda-rtx40-x64", true},
+		{"rtx50", "engine-ninfer-win-cuda-rtx50-x64", true},
+		{"NVIDIA GeForce RTX 3060", "engine-ninfer-win-cuda-rtx30-x64", true},
+		{"rtx20", "engine-ninfer-win-cuda-rtx20-x64", true},
+		{"rtx90", "", false},
+	} {
+		got, found := ninferRel.FindBuildForGPU("windows/amd64", "cuda", tc.series)
+		if found != tc.wantOK || (tc.wantOK && got.ID != tc.wantID) {
+			t.Fatalf("ninfer FindBuildForGPU(%q) = (%q, %v), want (%q, %v)", tc.series, got.ID, found, tc.wantID, tc.wantOK)
+		}
+	}
+
+	_, llamaRel, _ := cat.Track("llama-cpp-upstream")
+	if b, ok := llamaRel.FindBuildForGPU("linux/amd64", "cuda", "rtx50"); !ok || b.Platform != "linux/amd64" || b.Backend != "cuda" {
+		t.Fatalf("generic CUDA build fallback failed for llama-cpp-upstream: (%+v, %v)", b, ok)
+	}
+	_, winPrismRel, _ := cat.Track("llama-cpp-prism-win")
+	if b, ok := winPrismRel.FindBuildForGPU("windows/amd64", "cuda", "rtx50"); !ok || b.Platform != "windows/amd64" || b.Backend != "cuda" {
+		t.Fatalf("generic CUDA build fallback failed for llama-cpp-prism-win: (%+v, %v)", b, ok)
+	}
+}

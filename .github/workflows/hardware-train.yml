@@ -356,12 +356,15 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-nocgo-v1-
-      - name: Restore uv tools cache (Pluvy)
+      - name: Restore uv tools cache (Pluvy & Ruff)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ~/.cache/uv
-          key: uv-tools-${{ runner.os }}-pluvy-0.0.8-ruff-0.17.3
+          path: |
+            ~/.cache/uv
+            ~/.local/share/uv/python
+          key: uv-tools-${{ runner.os }}-v2-pluvy-0.0.8-ruff-0.17.3
           restore-keys: |
+            uv-tools-${{ runner.os }}-v2-
             uv-tools-${{ runner.os }}-
       - name: Full Pluvy architecture audit (Go + Python)
         shell: bash
@@ -489,6 +492,7 @@ jobs:
           mise exec -- python3 studio/scripts/run_go_test_parallel.py
           --dir studio
           --package ./internal/pages
+          --also-test ./internal/pages/widgets
           --also-test ./internal/design/...
           --also-test ./internal/dots
           --race
@@ -507,7 +511,7 @@ jobs:
     steps:
       - name: Exclude CI workspace and Go caches from Windows Defender
         shell: pwsh
-        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -521,6 +525,14 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
       - name: Go core vet, schemas, and full test suite
         shell: bash
         run: |
@@ -562,7 +574,7 @@ jobs:
     steps:
       - name: Exclude CI workspace and Go caches from Windows Defender
         shell: pwsh
-        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -576,6 +588,14 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
       - name: Studio boundary E2E
         working-directory: studio
         shell: bash
@@ -793,7 +813,7 @@ jobs:
       - name: Exclude CI workspace and Go caches from Windows Defender (cloud fallback)
         if: needs.plan.outputs.windows_self_hosted != 'true'
         shell: pwsh
-        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
       - name: Fetch verified source archive from R2 staging (no-proxy Windows self-hosted)
         id: source_r2
         if: needs.plan.outputs.windows_self_hosted == 'true' && needs.plan.outputs.source_r2_url != '' && needs.plan.outputs.source_sha256 != ''
@@ -823,7 +843,7 @@ jobs:
           exit 0
       - name: Download source archive artifact (no-proxy Windows fallback)
         if: needs.plan.outputs.windows_self_hosted == 'true' && steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: daily-repo-source
           path: ${{ runner.temp }}/daily-source
@@ -863,6 +883,15 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo, cloud fallback)
+        if: needs.plan.outputs.windows_self_hosted != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
       - name: Cache downloaded assets (cloud fallback)
         if: needs.plan.outputs.windows_self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -1091,6 +1120,7 @@ jobs:
           mkdir -p "$INFERYARD_HOST_LOCK_DIR"
           mise exec -- python scripts/run_go_test_parallel.py \
             --package ./internal/pages \
+            --also-test ./internal/pages/widgets \
             --also-test ./internal/design/... \
             --also-test ./internal/dots
       - name: Run macOS core Go race-detector tests
@@ -1400,7 +1430,7 @@ jobs:
           exit 0
       - name: Download source archive artifact (fallback)
         if: steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: daily-repo-source
           path: ${{ runner.temp }}/daily-source

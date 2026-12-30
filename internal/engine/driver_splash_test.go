@@ -425,6 +425,9 @@ func TestDarwinHardwareGateHelpers(t *testing.T) {
 		{"15.4", "Apple M4", false, "macos_version_unsupported"},
 		{"", "", false, ""},
 		{"", "", true, "apple_silicon_gen_unsupported"},
+		{"26.4", "Apple Silicon", false, ""},
+		{"26.4", "  apple silicon ", false, ""},
+		{"26.4", "Apple Silicon", true, "apple_silicon_gen_unsupported"},
 	} {
 		reason, _ := spec.DarwinHardwareIncompatReason(tc.osVer, tc.brand, tc.strict)
 		if reason != tc.wantReason {

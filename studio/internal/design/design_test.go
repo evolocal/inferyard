@@ -105,7 +105,7 @@ func TestGestaltSpaceTokensAnd4pxGuardrail(t *testing.T) {
 	repoRoot := filepath.Join(filepath.Dir(thisFile), "..", "..", "..")
 	var violations []string
 	for _, relDir := range []string{"studio/internal/design", "studio/internal/pages"} {
-		dirViolations, err := auditSpacingGuardrailDir(repoRoot, relDir, relDir == "studio/internal/design")
+		dirViolations, err := auditSpacingGuardrailDir(repoRoot, relDir, true)
 		if err != nil {
 			t.Fatalf("audit %s: %v", relDir, err)
 		}

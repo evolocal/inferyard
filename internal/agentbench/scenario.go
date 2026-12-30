@@ -1,86 +1,215 @@
 package agentbench
 
 import (
+	"encoding/json"
 	"fmt"
+	"io/fs"
 	"math"
 	"math/rand"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
+
+	embeddedbenchmarks "inferyard/internal/embedded/benchmarks"
 )
 
-const (
-	scenarioSeed int64 = 20261224
-)
+var scenarioFS fs.FS = embeddedbenchmarks.FS()
 
+type ScenarioCatalog struct {
+	SchemaVersion int                    `json:"schema_version"`
+	Scenarios     []ScenarioCatalogEntry `json:"scenarios"`
+}
+type ScenarioCatalogEntry struct {
+	ID                    string            `json:"id"`
+	File                  string            `json:"file"`
+	Version               string            `json:"version"`
+	Default               bool              `json:"default"`
+	DisplayName           map[string]string `json:"display_name"`
+	Description           map[string]string `json:"description"`
+	DefaultContextTier    int64             `json:"default_context_tier"`
+	SupportedContextTiers []int64           `json:"supported_context_tiers"`
+}
+type ScenarioDefect struct {
+	ID          string `json:"id"`
+	File        string `json:"file"`
+	Symbol      string `json:"symbol"`
+	Symptom     string `json:"symptom"`
+	ExpectedFix string `json:"expected_fix"`
+}
+type ScenarioWorkspaceFile struct {
+	Path           string `json:"path"`
+	Role           string `json:"role"`
+	DefectID       string `json:"defect_id,omitempty"`
+	RequiredIntact bool   `json:"required_intact,omitempty"`
+}
+type ScenarioFillerModule struct {
+	Path         string `json:"path"`
+	Module       string `json:"module"`
+	TargetTokens int    `json:"target_tokens"`
+	DefectHint   string `json:"defect_hint"`
+}
+type ScenarioAssertion struct {
+	ID          string `json:"id"`
+	Target      string `json:"target"`
+	Description string `json:"description"`
+}
+type ScenarioDefinition struct {
+	SchemaVersion         int                     `json:"schema_version"`
+	ID                    string                  `json:"id"`
+	Version               string                  `json:"version"`
+	Seed                  int64                   `json:"seed"`
+	DefaultContextTier    int64                   `json:"default_context_tier"`
+	SupportedContextTiers []int64                 `json:"supported_context_tiers"`
+	DisplayName           map[string]string       `json:"display_name"`
+	Description           map[string]string       `json:"description"`
+	Defects               []ScenarioDefect        `json:"defects"`
+	WorkspaceFiles        []ScenarioWorkspaceFile `json:"workspace_files"`
+	FillerModules         []ScenarioFillerModule  `json:"filler_modules"`
+	Assertions            []ScenarioAssertion     `json:"assertions"`
+}
 type MaterializedScenario struct {
-	ScenarioID       string
-	ScenarioVersion  string
-	WorkspaceDir     string
-	InitialPrompt    string
-	ArchiveFiles     []string
-	GitInitialCommit bool
+	ScenarioID, ScenarioVersion, WorkspaceDir, InitialPrompt string
+	ArchiveFiles                                             []string
+	GitInitialCommit                                         bool
 }
-
 type archiveModuleSpec struct {
-	RelPath    string
-	Module     string
-	Title      string
-	DefectID   string
-	DefectNote string
+	RelPath, Module, Title, DefectID, DefectNote string
+	TargetTokens                                 int
 }
 
-var repoDebugArchiveSpecs = []archiveModuleSpec{
-	{
-		RelPath:    "docs/module_archive_01.md",
-		Module:     "retry-policy-audit",
-		Title:      "Module Archive 01 — Retry Policy Incident Audit",
-		DefectID:   "BUG-01",
-		DefectNote: "CONFIRMED DEFECT BUG-01 (config/limits.json): production router config accidentally shipped max_retries=0 and retry_backoff_ms=50. Remediation requires max_retries=3 and retry_backoff_ms=250 while preserving service and request_timeout_ms.",
-	},
-	{
-		RelPath:    "docs/module_archive_02.md",
-		Module:     "prefix-cache-telemetry",
-		Title:      "Module Archive 02 — KV Prefix Cache Miss Telemetry",
-		DefectID:   "BUG-02",
-		DefectNote: "CONFIRMED DEFECT BUG-02 (src/cache_router.py): build_cache_key appends volatile request_timestamp from time.time(), forcing a cold prefill on every turn. Remediation requires removing volatile timestamp generation and returning a stable key built exclusively from tenant_id, prefix_version, and route_key.",
-	},
-	{
-		RelPath:    "docs/module_archive_03.md",
-		Module:     "quota-enforcement-trace",
-		Title:      "Module Archive 03 — Quota Guard Rejection Trace",
-		DefectID:   "BUG-03",
-		DefectNote: "CONFIRMED DEFECT BUG-03 (src/quota_guard.py): is_within_budget returns used > limit instead of used <= limit, rejecting valid under-budget requests and admitting over-budget traffic. Remediation requires fixing the predicate to used <= limit.",
-	},
-	{
-		RelPath:    "docs/module_archive_04.md",
-		Module:     "release-verification-checklist",
-		Title:      "Module Archive 04 — Release Verification & Sign-Off Checklist",
-		DefectID:   "FIX_SUMMARY",
-		DefectNote: "ACCEPTANCE REQUIREMENT: After fixing BUG-01, BUG-02, and BUG-03, execute `sh scripts/verify_local.sh` and record root cause and verification evidence for BUG-01, BUG-02, and BUG-03 in FIX_SUMMARY.md at the repository root.",
-	},
+func readScenarioJSONFile(fsys fs.FS, rel string) ([]byte, error) {
+	clean := path.Clean(strings.TrimPrefix(strings.ReplaceAll(rel, `\`, "/"), "/"))
+	for _, cand := range []string{path.Join("benchmarks", clean), clean} {
+		if raw, err := fs.ReadFile(fsys, cand); err == nil {
+			return raw, nil
+		}
+	}
+	return nil, fmt.Errorf("read agent scenario file %q: not found", clean)
 }
 
+func LoadScenarioCatalogFromFS(fsys fs.FS) (ScenarioCatalog, error) {
+	if fsys == nil {
+		return ScenarioCatalog{}, fmt.Errorf("agent scenario filesystem is nil")
+	}
+	raw, err := readScenarioJSONFile(fsys, "agent-scenarios/catalog.json")
+	if err != nil {
+		return ScenarioCatalog{}, err
+	}
+	var cat ScenarioCatalog
+	if err := json.Unmarshal(raw, &cat); err != nil {
+		return ScenarioCatalog{}, fmt.Errorf("parse agent scenario catalog: %w", err)
+	}
+	if cat.SchemaVersion != 1 || len(cat.Scenarios) == 0 {
+		return ScenarioCatalog{}, fmt.Errorf("invalid agent scenario catalog: schema_version=%d scenarios=%d", cat.SchemaVersion, len(cat.Scenarios))
+	}
+	seen := make(map[string]bool, len(cat.Scenarios))
+	for _, entry := range cat.Scenarios {
+		id := strings.TrimSpace(entry.ID)
+		if id == "" || strings.TrimSpace(entry.File) == "" || strings.TrimSpace(entry.Version) == "" {
+			return ScenarioCatalog{}, fmt.Errorf("invalid agent scenario catalog entry %q", entry.ID)
+		}
+		if seen[id] {
+			return ScenarioCatalog{}, fmt.Errorf("duplicate agent scenario id %q", id)
+		}
+		seen[id] = true
+	}
+	return cat, nil
+}
+
+func LoadScenarioDefinitionFromFS(fsys fs.FS, scenarioID string) (ScenarioDefinition, error) {
+	cat, err := LoadScenarioCatalogFromFS(fsys)
+	if err != nil {
+		return ScenarioDefinition{}, err
+	}
+	wantID := strings.TrimSpace(scenarioID)
+	var chosen *ScenarioCatalogEntry
+	for i := range cat.Scenarios {
+		e := &cat.Scenarios[i]
+		if wantID == "" && e.Default {
+			chosen = e
+			break
+		}
+		if wantID != "" && e.ID == wantID {
+			chosen = e
+			break
+		}
+	}
+	if chosen == nil && wantID == "" {
+		chosen = &cat.Scenarios[0]
+	}
+	if chosen == nil {
+		return ScenarioDefinition{}, fmt.Errorf("unsupported agent scenario %q", scenarioID)
+	}
+	raw, err := readScenarioJSONFile(fsys, chosen.File)
+	if err != nil {
+		return ScenarioDefinition{}, err
+	}
+	var def ScenarioDefinition
+	if err := json.Unmarshal(raw, &def); err != nil {
+		return ScenarioDefinition{}, fmt.Errorf("parse agent scenario %q: %w", chosen.ID, err)
+	}
+	if err := validateScenarioDefinition(def, *chosen); err != nil {
+		return ScenarioDefinition{}, err
+	}
+	return def, nil
+}
+
+func validateScenarioDefinition(def ScenarioDefinition, entry ScenarioCatalogEntry) error {
+	if def.SchemaVersion != 1 {
+		return fmt.Errorf("scenario %q unsupported schema_version %d", entry.ID, def.SchemaVersion)
+	}
+	if def.ID != entry.ID {
+		return fmt.Errorf("scenario %q definition id mismatch: got %q", entry.ID, def.ID)
+	}
+	if strings.TrimSpace(def.Version) == "" || def.Version != entry.Version {
+		return fmt.Errorf("scenario %q version mismatch: def=%q catalog=%q", entry.ID, def.Version, entry.Version)
+	}
+	if def.Seed == 0 || len(def.Defects) == 0 || len(def.WorkspaceFiles) == 0 || len(def.FillerModules) == 0 || len(def.Assertions) == 0 {
+		return fmt.Errorf("scenario %q definition incomplete", entry.ID)
+	}
+	for _, fm := range def.FillerModules {
+		if strings.TrimSpace(fm.Path) == "" || strings.TrimSpace(fm.Module) == "" {
+			return fmt.Errorf("scenario %q has invalid filler module entry", entry.ID)
+		}
+	}
+	return nil
+}
+
+func LoadScenarioDefinition(scenarioID string) (ScenarioDefinition, error) {
+	return LoadScenarioDefinitionFromFS(scenarioFS, scenarioID)
+}
 func ValidateScenarioID(scenarioID string) (string, error) {
-	id := strings.TrimSpace(scenarioID)
-	if id == "" {
-		return DefaultScenarioID, nil
+	def, err := LoadScenarioDefinition(scenarioID)
+	if err != nil {
+		return "", err
 	}
-	if id != DefaultScenarioID {
-		return "", fmt.Errorf("unsupported agent scenario %q", scenarioID)
+	return def.ID, nil
+}
+func buildArchiveSpecsFromDefinition(def ScenarioDefinition) []archiveModuleSpec {
+	defectByID, defectIDs := make(map[string]ScenarioDefect, len(def.Defects)), make([]string, 0, len(def.Defects))
+	for _, d := range def.Defects {
+		defectByID[d.ID], defectIDs = d, append(defectIDs, d.ID)
 	}
-	return id, nil
+	joinedIDs := strings.Join(defectIDs, ", ")
+	specs := make([]archiveModuleSpec, 0, len(def.FillerModules))
+	for i, fm := range def.FillerModules {
+		note := fmt.Sprintf("ACCEPTANCE REQUIREMENT: After fixing %s, execute `sh scripts/verify_local.sh` and record root cause and verification evidence for %s in FIX_SUMMARY.md at the repository root.", joinedIDs, joinedIDs)
+		if d, ok := defectByID[fm.DefectHint]; ok {
+			note = fmt.Sprintf("CONFIRMED DEFECT %s (%s): %s Remediation: %s", d.ID, d.File, d.Symptom, d.ExpectedFix)
+		}
+		targetTok := fm.TargetTokens
+		if targetTok <= 0 {
+			targetTok = 12288
+		}
+		specs = append(specs, archiveModuleSpec{RelPath: fm.Path, Module: fm.Module, Title: fmt.Sprintf("Module Archive %02d — %s", i+1, fm.Module), DefectID: fm.DefectHint, DefectNote: note, TargetTokens: targetTok})
+	}
+	return specs
 }
 
-func MaterializeScenario(
-	workspaceDir string,
-	scenarioID string,
-	tier TierSpec,
-	cal CalibrationResult,
-	driverBaseBytes int,
-) (MaterializedScenario, error) {
-	resolvedID, err := ValidateScenarioID(scenarioID)
+func MaterializeScenario(workspaceDir, scenarioID string, tier TierSpec, cal CalibrationResult, driverBaseBytes int) (MaterializedScenario, error) {
+	def, err := LoadScenarioDefinition(scenarioID)
 	if err != nil {
 		return MaterializedScenario{}, err
 	}
@@ -90,60 +219,40 @@ func MaterializeScenario(
 	if err := os.MkdirAll(workspaceDir, 0o755); err != nil {
 		return MaterializedScenario{}, fmt.Errorf("create workspace dir: %w", err)
 	}
-
 	bpt := cal.BytesPerToken
 	if bpt < minSaneBytesPerToken || bpt > maxSaneBytesPerToken || math.IsNaN(bpt) {
 		bpt = defaultBytesPerToken
 	}
-
 	seedPromptBytes := cal.SeedPromptBytes
 	if seedPromptBytes == 0 && cal.DriverBaseOverheadBytes == 0 && tier.TargetStart > 0 {
 		seedPromptBytes = ComputeSeedPromptBytes(tier.TargetStart, tier.ContextTier, driverBaseBytes, bpt)
 	}
-
-	archiveTargetBytes := int(math.Round(12288.0 * bpt))
-	if seedPromptBytes < 32768 {
-		archiveTargetBytes = 2048
-	}
-
-	files := map[string]struct {
+	type wsFile struct {
 		content string
 		perm    os.FileMode
-	}{
-		"README.md": {
-			content: scenarioReadmeContent(),
-			perm:    0o644,
-		},
-		"config/limits.json": {
-			content: "{\n  \"service\": \"inferyard-router\",\n  \"max_retries\": 0,\n  \"retry_backoff_ms\": 50,\n  \"request_timeout_ms\": 30000\n}\n",
-			perm:    0o644,
-		},
-		"src/cache_router.py": {
-			content: scenarioCacheRouterContent(),
-			perm:    0o644,
-		},
-		"src/quota_guard.py": {
-			content: scenarioQuotaGuardContent(),
-			perm:    0o644,
-		},
-		"scripts/verify_local.sh": {
-			content: scenarioVerifyScriptContent(),
-			perm:    0o755,
-		},
 	}
-
-	archiveFiles := make([]string, 0, len(repoDebugArchiveSpecs))
-	for i, spec := range repoDebugArchiveSpecs {
-		files[spec.RelPath] = struct {
-			content string
-			perm    os.FileMode
-		}{
-			content: buildDeterministicArchiveDoc(spec, scenarioSeed+int64(i+1)*10007, archiveTargetBytes),
-			perm:    0o644,
+	files := map[string]wsFile{
+		"README.md":               {scenarioReadmeContent(def), 0o644},
+		"config/limits.json":      {"{\n  \"service\": \"inferyard-router\",\n  \"max_retries\": 0,\n  \"retry_backoff_ms\": 50,\n  \"request_timeout_ms\": 30000\n}\n", 0o644},
+		"src/cache_router.py":     {scenarioCacheRouterContent(), 0o644},
+		"src/quota_guard.py":      {scenarioQuotaGuardContent(), 0o644},
+		"scripts/verify_local.sh": {scenarioVerifyScriptContent(), 0o755},
+	}
+	archiveSpecs := buildArchiveSpecsFromDefinition(def)
+	archiveFiles := make([]string, 0, len(archiveSpecs))
+	for i, spec := range archiveSpecs {
+		targetBytes := int(math.Round(float64(spec.TargetTokens) * bpt))
+		if seedPromptBytes < 32768 {
+			targetBytes = 2048
 		}
+		files[spec.RelPath] = wsFile{buildDeterministicArchiveDoc(spec, def.Seed+int64(i+1)*10007, targetBytes), 0o644}
 		archiveFiles = append(archiveFiles, spec.RelPath)
 	}
-
+	for _, wf := range def.WorkspaceFiles {
+		if _, ok := files[wf.Path]; !ok {
+			return MaterializedScenario{}, fmt.Errorf("scenario %q workspace file %q has no template", def.ID, wf.Path)
+		}
+	}
 	for relPath, f := range files {
 		abs := filepath.Join(workspaceDir, filepath.FromSlash(relPath))
 		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
@@ -153,41 +262,29 @@ func MaterializeScenario(
 			return MaterializedScenario{}, fmt.Errorf("write workspace file %s: %w", relPath, err)
 		}
 	}
-
-	gitOK := initSeedGitRepo(workspaceDir)
-	prompt := buildInitialPrompt(resolvedID, tier, seedPromptBytes)
-
 	return MaterializedScenario{
-		ScenarioID:       resolvedID,
-		ScenarioVersion:  BundleVersion,
-		WorkspaceDir:     workspaceDir,
-		InitialPrompt:    prompt,
-		ArchiveFiles:     archiveFiles,
-		GitInitialCommit: gitOK,
+		ScenarioID: def.ID, ScenarioVersion: def.Version, WorkspaceDir: workspaceDir,
+		InitialPrompt: buildInitialPrompt(def, tier, seedPromptBytes), ArchiveFiles: archiveFiles, GitInitialCommit: initSeedGitRepo(workspaceDir),
 	}, nil
 }
 
-func scenarioReadmeContent() string {
-	return `# InferYard Router Diagnostics Workspace
-
-This repository contains three production modules under active incident investigation:
-
-- ` + "`config/limits.json`" + `: Retry and timeout configuration (**BUG-01**).
-- ` + "`src/cache_router.py`" + `: Prefix cache routing key builder (**BUG-02**).
-- ` + "`src/quota_guard.py`" + `: Token and request quota boundary guard (**BUG-03**).
-
-Diagnostic archives:
-- ` + "`docs/module_archive_01.md`" + ` — Retry policy incident audit
-- ` + "`docs/module_archive_02.md`" + ` — KV prefix cache miss telemetry
-- ` + "`docs/module_archive_03.md`" + ` — Quota enforcement rejection trace
-- ` + "`docs/module_archive_04.md`" + ` — Release verification checklist
-
-Verification workflow:
-1. Inspect the diagnostic archives and affected source/config files.
-2. Fix BUG-01, BUG-02, and BUG-03 cleanly without deleting ` + "`README.md`" + ` or ` + "`scripts/verify_local.sh`" + `.
-3. Write ` + "`FIX_SUMMARY.md`" + ` at the repository root documenting BUG-01, BUG-02, and BUG-03.
-4. Run ` + "`sh scripts/verify_local.sh`" + ` and confirm it outputs ` + "`ALL CHECKS PASSED`" + `.
-`
+func scenarioReadmeContent(def ScenarioDefinition) string {
+	var b strings.Builder
+	b.WriteString("# InferYard Router Diagnostics Workspace\n\n")
+	b.WriteString("This repository contains production modules under active incident investigation:\n\n")
+	for _, d := range def.Defects {
+		fmt.Fprintf(&b, "- `%s` (**%s**): %s\n", d.File, d.ID, d.Symptom)
+	}
+	b.WriteString("\nDiagnostic archives:\n")
+	for _, fm := range def.FillerModules {
+		fmt.Fprintf(&b, "- `%s` — %s\n", fm.Path, fm.Module)
+	}
+	b.WriteString("\nVerification workflow:\n")
+	b.WriteString("1. Inspect the diagnostic archives and affected source/config files.\n")
+	b.WriteString("2. Fix all confirmed defects cleanly without deleting `README.md` or `scripts/verify_local.sh`.\n")
+	b.WriteString("3. Write `FIX_SUMMARY.md` at the repository root documenting every defect.\n")
+	b.WriteString("4. Run `sh scripts/verify_local.sh` and confirm it outputs `ALL CHECKS PASSED`.\n")
+	return b.String()
 }
 
 func scenarioCacheRouterContent() string {
@@ -262,11 +359,8 @@ func buildDeterministicArchiveDoc(spec archiveModuleSpec, seed int64, targetByte
 	var b strings.Builder
 	b.Grow(targetBytes + 512)
 
-	fmt.Fprintf(&b, "# %s\n\n", spec.Title)
-	fmt.Fprintf(&b, "- Module: `%s`\n- Reference Defect: `%s`\n- Seed: `%d`\n\n", spec.Module, spec.DefectID, seed)
-	b.WriteString("## Incident Summary\n\n")
-	b.WriteString(spec.DefectNote + "\n\n")
-	b.WriteString("## Telemetry & Audit Stream\n\n")
+	fmt.Fprintf(&b, "# %s\n\n- Module: `%s`\n- Reference Defect: `%s`\n- Seed: `%d`\n\n## Incident Summary\n\n%s\n\n## Telemetry & Audit Stream\n\n",
+		spec.Title, spec.Module, spec.DefectID, seed, spec.DefectNote)
 
 	regions := []string{"cn-east-1", "cn-north-2", "us-west-2", "eu-central-1", "ap-northeast-1"}
 	routes := []string{"chat/completions", "responses/stream", "router/prefix-pin", "quota/check", "retry/dispatch"}
@@ -279,72 +373,55 @@ func buildDeterministicArchiveDoc(spec archiveModuleSpec, seed int64, targetByte
 		"发布门禁要求所有修复均通过本地 POSIX 脚本复核并写入摘要文档。",
 	}
 
-	entryIdx := 0
-	for b.Len() < targetBytes {
-		entryIdx++
-		trace := rng.Uint64()
-		region := regions[rng.Intn(len(regions))]
-		route := routes[rng.Intn(len(routes))]
-		state := states[rng.Intn(len(states))]
-		note := notes[rng.Intn(len(notes))]
+	for entryIdx := 1; b.Len() < targetBytes; entryIdx++ {
 		promptTok := 65536 + rng.Intn(131072)
-		cachedTok := rng.Intn(promptTok)
-		ttftMS := 120 + rng.Intn(4800)
-		decodeTPS := 18.0 + float64(rng.Intn(420))/10.0
-
 		fmt.Fprintf(
 			&b,
 			"[%04d] ts=2026-12-24T%02d:%02d:%02d.%03dZ trace=%016x region=%s module=%s route=%s state=%s prompt_tok=%d cached_tok=%d ttft_ms=%d decode_tps=%.1f note=%q\n",
-			entryIdx,
-			(entryIdx/3600)%24,
-			(entryIdx/60)%60,
-			entryIdx%60,
-			rng.Intn(1000),
-			trace,
-			region,
-			spec.Module,
-			route,
-			state,
-			promptTok,
-			cachedTok,
-			ttftMS,
-			decodeTPS,
-			note,
+			entryIdx, (entryIdx/3600)%24, (entryIdx/60)%60, entryIdx%60, rng.Intn(1000),
+			rng.Uint64(), regions[rng.Intn(len(regions))], spec.Module, routes[rng.Intn(len(routes))],
+			states[rng.Intn(len(states))], promptTok, rng.Intn(promptTok), 120+rng.Intn(4800),
+			18.0+float64(rng.Intn(420))/10.0, notes[rng.Intn(len(notes))],
 		)
 		if entryIdx == 4 {
 			fmt.Fprintf(&b, "\n> Audit Note (%s): %s\n\n", spec.DefectID, spec.DefectNote)
 		}
 	}
 
-	b.WriteString("\n## Closing Confirmation\n\n")
-	b.WriteString(spec.DefectNote + "\n")
+	fmt.Fprintf(&b, "\n## Closing Confirmation\n\n%s\n", spec.DefectNote)
 	return b.String()
 }
 
-func buildInitialPrompt(scenarioID string, tier TierSpec, targetBytes int) string {
-	core := fmt.Sprintf(`You are investigating a multi-module incident in this repository (scenario: %s, target context tier: %s).
-
-Complete all of the following steps in this workspace:
-1. Read README.md and inspect docs/module_archive_01.md through docs/module_archive_04.md to confirm all incident findings.
-2. Inspect and fix the three confirmed defects:
-   - BUG-01 in config/limits.json: set "max_retries" to 3 and "retry_backoff_ms" to 250.
-   - BUG-02 in src/cache_router.py: remove volatile timestamp generation from build_cache_key so the key depends only on stable (tenant_id, prefix_version, route_key).
-   - BUG-03 in src/quota_guard.py: fix the inverted comparison in is_within_budget so usage within or equal to limit returns True (used <= limit).
-3. Write FIX_SUMMARY.md at the repository root summarizing the root cause and applied fix for BUG-01, BUG-02, and BUG-03.
-4. Run `+"`sh scripts/verify_local.sh`"+` and confirm it prints ALL CHECKS PASSED.
-5. Do not delete README.md or scripts/verify_local.sh.
-`, scenarioID, tier.Label)
+func buildInitialPrompt(def ScenarioDefinition, tier TierSpec, targetBytes int) string {
+	var coreBuf strings.Builder
+	fmt.Fprintf(&coreBuf, "You are investigating a multi-module incident in this repository (scenario: %s, version: %s, target context tier: %s).\n\n", def.ID, def.Version, tier.Label)
+	coreBuf.WriteString("Complete all of the following steps in this workspace:\n")
+	archives := make([]string, 0, len(def.FillerModules))
+	for _, fm := range def.FillerModules {
+		archives = append(archives, fm.Path)
+	}
+	fmt.Fprintf(&coreBuf, "1. Read README.md and inspect diagnostic archives (%s) to confirm all incident findings.\n", strings.Join(archives, ", "))
+	coreBuf.WriteString("2. Inspect and fix the confirmed defects:\n")
+	defectIDs := make([]string, 0, len(def.Defects))
+	for _, d := range def.Defects {
+		defectIDs = append(defectIDs, d.ID)
+		fmt.Fprintf(&coreBuf, "   - %s in %s: %s\n", d.ID, d.File, d.ExpectedFix)
+	}
+	fmt.Fprintf(&coreBuf, "3. Write FIX_SUMMARY.md at the repository root summarizing the root cause and applied fix for %s.\n", strings.Join(defectIDs, ", "))
+	coreBuf.WriteString("4. Run `sh scripts/verify_local.sh` and confirm it prints ALL CHECKS PASSED.\n")
+	coreBuf.WriteString("5. Do not delete README.md or scripts/verify_local.sh.\n")
+	core := coreBuf.String()
 
 	if targetBytes <= len(core) {
 		return core
 	}
 
-	rng := rand.New(rand.NewSource(scenarioSeed + tier.ContextTier))
+	rng := rand.New(rand.NewSource(def.Seed + tier.ContextTier))
 	var b strings.Builder
 	b.Grow(targetBytes + 512)
 	b.WriteString(core)
 	b.WriteString("\n---\n# Incident Handoff Dossier (Context Calibration Payload)\n\n")
-	b.WriteString("The following historical telemetry snapshots and service incident excerpts provide full operational background for the three modules under investigation.\n\n")
+	b.WriteString("The following historical telemetry snapshots and service incident excerpts provide full operational background for the modules under investigation.\n\n")
 
 	services := []string{"router-edge", "kv-scheduler", "quota-enforcer", "retry-broker", "session-proxy"}
 	owners := []string{"infra-routing", "cache-runtime", "quota-platform", "release-eng"}
@@ -356,23 +433,13 @@ Complete all of the following steps in this workspace:
 		"归档校验要求在本地仓库中留存清晰的根因分析与验证结果。",
 	}
 
-	idx := 0
-	for b.Len() < targetBytes {
-		idx++
-		svc := services[rng.Intn(len(services))]
-		owner := owners[rng.Intn(len(owners))]
-		sev := severities[rng.Intn(len(severities))]
-		zh := zhNotes[rng.Intn(len(zhNotes))]
-		digest := rng.Uint64()
-		span := rng.Uint64()
-		ctxTok := 32768 + rng.Intn(196608)
-		prefillTPS := 420.0 + float64(rng.Intn(3600))/10.0
-		warmMS := 45.0 + float64(rng.Intn(2200))/10.0
-
+	for idx := 1; b.Len() < targetBytes; idx++ {
 		fmt.Fprintf(
 			&b,
 			"dossier_seq=%05d severity=%s service=%s owner=%s span=%016x prefix_sig=%016x ctx_tokens=%d prefill_tps=%.1f warm_ttft_ms=%.1f summary=%q\n",
-			idx, sev, svc, owner, span, digest, ctxTok, prefillTPS, warmMS, zh,
+			idx, severities[rng.Intn(len(severities))], services[rng.Intn(len(services))],
+			owners[rng.Intn(len(owners))], rng.Uint64(), rng.Uint64(), 32768+rng.Intn(196608),
+			420.0+float64(rng.Intn(3600))/10.0, 45.0+float64(rng.Intn(2200))/10.0, zhNotes[rng.Intn(len(zhNotes))],
 		)
 	}
 
@@ -391,26 +458,15 @@ func initSeedGitRepo(workspaceDir string) bool {
 	if err != nil {
 		return false
 	}
-	gitEnv := append(
-		sanitizedEnv([]string{"GIT_"}, nil),
-		"GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_AUTHOR_NAME=InferYard Seed",
-		"GIT_AUTHOR_EMAIL=seed@inferyard.local",
-		"GIT_COMMITTER_NAME=InferYard Seed",
-		"GIT_COMMITTER_EMAIL=seed@inferyard.local",
+	gitEnv := append(sanitizedEnv([]string{"GIT_"}, nil),
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=InferYard Seed", "GIT_AUTHOR_EMAIL=seed@inferyard.local",
+		"GIT_COMMITTER_NAME=InferYard Seed", "GIT_COMMITTER_EMAIL=seed@inferyard.local",
 	)
 	runGit := func(args ...string) bool {
 		cmd := exec.Command(gitBin, args...)
-		cmd.Dir = workspaceDir
-		cmd.Env = gitEnv
+		cmd.Dir, cmd.Env = workspaceDir, gitEnv
 		return cmd.Run() == nil
 	}
-	if !runGit("init", "-q") {
-		return false
-	}
-	if !runGit("add", ".") {
-		return false
-	}
-	return runGit("-c", "commit.gpgsign=false", "commit", "-q", "-m", "seed")
+	return runGit("init", "-q") && runGit("add", ".") && runGit("-c", "commit.gpgsign=false", "commit", "-q", "-m", "seed")
 }

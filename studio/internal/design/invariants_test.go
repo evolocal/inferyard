@@ -16,7 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var pagesHexLiteralRE = regexp.MustCompile(`#[0-9a-fA-F]{6}\b`)
+var pagesHexLiteralRE = regexp.MustCompile(`#[0-9a-fA-F]{3}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{8}\b`)
 
 func TestSpaceAndControlTokenInvariants(t *testing.T) {
 	th := &ui.Theme{Spacing: 4, FontSize: 13}
@@ -149,10 +149,24 @@ func auditPagesDesignTokensDir(pagesDir string) ([]string, error) {
 		if parseErr != nil {
 			return fmt.Errorf("parse %s: %w", rel, parseErr)
 		}
+		var stack []ast.Node
 		ast.Inspect(file, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return false
+			}
+			stack = append(stack, n)
 			switch node := n.(type) {
 			case *ast.BasicLit:
-				if node.Kind == token.STRING && !allowedHexFiles[rel] && pagesHexLiteralRE.MatchString(node.Value) {
+				inSampleWidth := false
+				if len(stack) >= 2 {
+					if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok {
+						if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "tabularSampleWidth" {
+							inSampleWidth = true
+						}
+					}
+				}
+				if node.Kind == token.STRING && !allowedHexFiles[rel] && !inSampleWidth && pagesHexLiteralRE.MatchString(node.Value) {
 					violations = append(violations, fmt.Sprintf("%s:%d: raw hex color literal %s", rel, fset.Position(node.Pos()).Line, node.Value))
 				}
 			case *ast.CompositeLit:
@@ -227,7 +241,7 @@ func TestDesignWalkDirAuditsCatchNestedSubdirViolations(t *testing.T) {
 
 	t.Run("pages_tokens_audit_catches_nested_subdir", func(t *testing.T) {
 		root := t.TempDir()
-		badSrc := "package subpkg\nimport \"time\"\nfunc bad() {\n\t_ = \"#ff00aa\"\n\t_ = ui.Animation{Duration: 250 * time.Millisecond}\n}\n"
+		badSrc := "package subpkg\nimport \"time\"\nfunc bad() {\n\t_ = \"#f0a\"\n\t_ = \"#ff00aa\"\n\t_ = \"#ff00aa80\"\n\t_ = ui.Animation{Duration: 250 * time.Millisecond}\n}\n"
 		writeFile(filepath.Join(root, "subpkg", "bad.go"), badSrc)
 		writeFile(filepath.Join(root, "testdata", "ignored.go"), badSrc)
 		writeFile(filepath.Join(root, "brand_icons", "ignored.go"), badSrc)
@@ -238,8 +252,8 @@ func TestDesignWalkDirAuditsCatchNestedSubdirViolations(t *testing.T) {
 		if err != nil {
 			t.Fatalf("auditPagesDesignTokensDir: %v", err)
 		}
-		if len(violations) != 2 || !strings.Contains(violations[0], "subpkg/bad.go") || !strings.Contains(violations[1], "subpkg/bad.go") {
-			t.Fatalf("expected 2 violations in subpkg/bad.go, got: %v", violations)
+		if len(violations) != 4 || !strings.Contains(violations[0], "subpkg/bad.go") || !strings.Contains(violations[3], "subpkg/bad.go") {
+			t.Fatalf("expected 4 violations in subpkg/bad.go, got: %v", violations)
 		}
 	})
 }

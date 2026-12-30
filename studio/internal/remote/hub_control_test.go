@@ -14,7 +14,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -419,17 +418,7 @@ func TestPairingLifecycleLockoutDiscoveryAndCandidateHosts(t *testing.T) {
 	if _, ok := h.hub.ActivePairingSession(); !ok {
 		t.Fatal("duplicate failed probes should not lock out")
 	}
-	for i := range maxPairingFailures {
-		rec := httptest.NewRecorder()
-		wrong := fmt.Sprintf("%06d", (i+123456)%1000000)
-		if wrong == s2.Code {
-			wrong = "999999"
-		}
-		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+wrong, nil))
-	}
-	if _, ok := h.hub.ActivePairingSession(); ok {
-		t.Fatal("session should lock out after maxPairingFailures")
-	}
+	assertPerIPPairingLockout(t, h.hub, handler, s2.Code)
 	key := []byte("0123456789abcdef0123456789abcdef")
 	fp := strings.Repeat("cd", 32)
 	if DiscoveryOfferMAC(key, nonce, fp, 48860, []string{"127.0.0.1:48860"}) ==

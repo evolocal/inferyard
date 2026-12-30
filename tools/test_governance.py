@@ -335,6 +335,15 @@ class TestGovernanceZeroComments(unittest.TestCase):
         self.assertIn("python3 tools/test_changed.py", studio_check)
         self.assertIn("fast_path == 'docs_only'", studio_check)
         self.assertIn("promote.py --verify-manifest engines/verified.json", studio_check)
+        linux_pr = studio_check.split("\n  linux-pr-gate:\n", 1)[1].split("\n  windows-pr-gate:\n", 1)[0]
+        for tok in (
+            "needs.scope.outputs.run_governance == 'true'",
+            "RUN_GOVERNANCE: ${{ needs.scope.outputs.run_governance }}",
+            "mise exec -- go test ./internal/governance",
+            "mise exec -- go -C studio test ./internal/design ./internal/l10n",
+            "mise exec -- python3 -m unittest tools/test_governance.py",
+        ):
+            self.assertIn(tok, linux_pr, msg=f"linux-pr-gate missing {tok}")
         backend_race = studio_check.split("\n  mq-backend-race:\n", 1)[1].split("\n  mq-cross-compile:\n", 1)[0]
         self.assertIn("go-build-${{ runner.os }}-race-v1-", backend_race)
         self.assertNotIn("go-build-${{ runner.os }}-nocgo-v1-", backend_race)
@@ -371,13 +380,28 @@ class TestGovernanceZeroComments(unittest.TestCase):
         mq_win_block = studio_check.split("\n  mq-windows-full:\n", 1)[1].split("\n  ci-gate:\n", 1)[0]
         warm_wf = (REPO_ROOT / ".github/workflows/main-cache-warm.yml").read_text(encoding="utf-8")
         warm_win_block = warm_wf.split("\n  warm-windows:\n", 1)[1]
+        train_wf = (REPO_ROOT / ".github/workflows/hardware-train.yml").read_text(encoding="utf-8")
+        release_wf = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         for label, block in (
             ("studio-check windows-pr-gate", win_pr_block),
             ("studio-check mq-windows-full", mq_win_block),
             ("main-cache-warm warm-windows", warm_win_block),
+            ("hardware-train windows-full-a", train_wf.split("\n  windows-full-a:\n", 1)[1].split("\n  windows-full-b:\n", 1)[0]),
+            ("hardware-train windows-full-b", train_wf.split("\n  windows-full-b:\n", 1)[1].split("\n  linux-hardware:\n", 1)[0]),
+            ("hardware-train windows-hardware", train_wf.split("\n  windows-hardware:\n", 1)[1].split("\n  macos-hardware:\n", 1)[0]),
+            ("release studio", release_wf.split("\n  studio:\n", 1)[1].split("\n  candidate-bundle:\n", 1)[0]),
         ):
             self.assertIn("Add-MpPreference -ExclusionPath", block, msg=label)
             self.assertIn('"$env:TEMP"', block, msg=label)
+        for wf_name in ("publish-catalog.yml", "publish-install-scripts.yml"):
+            text = (REPO_ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8")
+            self.assertIn("group: r2-updates-publish", text, msg=wf_name)
+            self.assertIn("AWS_REQUEST_CHECKSUM_CALCULATION: when_required", text, msg=wf_name)
+            self.assertIn("AWS_RESPONSE_CHECKSUM_VALIDATION: when_required", text, msg=wf_name)
+        for wf_name in ("release.yml", "engine-radar.yml", "hardware-train.yml"):
+            text = (REPO_ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8")
+            self.assertIn("actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", text, msg=wf_name)
+            self.assertNotIn("actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", text, msg=wf_name)
 
 
 if __name__ == "__main__":

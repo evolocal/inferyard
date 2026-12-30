@@ -18,6 +18,8 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
+func ptrOf[T any](v T) *T { return &v }
+
 type DownloadRecord struct {
 	TaskID          string         `json:"task_id"`
 	Kind            string         `json:"kind"`
@@ -168,7 +170,7 @@ func (m *DownloadManager) Start(params map[string]any) (DownloadRecord, *remote.
 						}
 						task.record.State, task.record.Stage, task.record.BytesPerSecond = "failed", "failed", 0
 						task.record.Error = errMap("download_failed", "internal panic")
-						task.record.FinishedAt = new(nowRFC3339())
+						task.record.FinishedAt = ptrOf(nowRFC3339())
 						return task.record
 					})
 					emitControlEvent(m.onEvent, remote.EventDownloadUpdated, map[string]any{"download": snap})
@@ -231,14 +233,14 @@ func (m *DownloadManager) runTask(ctx context.Context, task *downloadTask, param
 			if cleanupErr != nil {
 				r.State, r.Error = "failed", cleanupErr
 			} else {
-				r.State, r.Percent = "done", new(100.0)
+				r.State, r.Percent = "done", ptrOf(100.0)
 			}
 		case task.stopped && stringField(workerErr, "code") != "cleanup_failed":
 			r.State = "cancelled"
 		default:
 			r.State, r.Error = "failed", pick(workerErr != nil, workerErr, errMap("download_failed", "worker exited"))
 		}
-		r.Stage, r.BytesPerSecond, r.FinishedAt = r.State, 0, new(nowRFC3339())
+		r.Stage, r.BytesPerSecond, r.FinishedAt = r.State, 0, ptrOf(nowRFC3339())
 		return *r
 	})
 	emitControlEvent(m.onEvent, remote.EventDownloadUpdated, map[string]any{"download": snap})
@@ -250,7 +252,7 @@ func (m *DownloadManager) executeWorker(ctx context.Context, task *downloadTask,
 	}
 	emitUpdate := func(fn func(*DownloadRecord) bool) {
 		if snap := withLockVal(&task.mu, func() *DownloadRecord {
-			return pick[*DownloadRecord](!task.stopped && fn(&task.record), new(task.record), nil)
+			return pick[*DownloadRecord](!task.stopped && fn(&task.record), ptrOf(task.record), nil)
 		}); snap != nil {
 			emitControlEvent(m.onEvent, remote.EventDownloadUpdated, map[string]any{"download": *snap})
 		}
@@ -264,9 +266,9 @@ func (m *DownloadManager) executeWorker(ctx context.Context, task *downloadTask,
 			total := pick(deref(prog.TotalBytes) > 0, deref(prog.TotalBytes), r.TotalBytes)
 			var pct *float64
 			if prog.Percent != nil {
-				pct = new(*prog.Percent)
+				pct = ptrOf(*prog.Percent)
 			} else if total > 0 {
-				pct = new(math.Round(min(100.0, 100.0*float64(prog.DownloadedBytes)/float64(total))*100) / 100)
+				pct = ptrOf(math.Round(min(100.0, 100.0*float64(prog.DownloadedBytes)/float64(total))*100) / 100)
 			}
 			r.State, r.Stage, r.DownloadedBytes, r.TotalBytes, r.BytesPerSecond, r.Percent =
 				pick(strings.HasPrefix(prog.Stage, "downloading"), "downloading", "preparing"), prog.Stage, prog.DownloadedBytes, total, deref(prog.BytesPerSecond), pct

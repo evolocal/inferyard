@@ -132,7 +132,7 @@ func BenchmarkSplashGGUFHasEmbeddedPLE8Shards(b *testing.B) {
 func BenchmarkWaitForAnyReadyLatency(b *testing.B) {
 	var readyAt atomic.Int64
 	var probes atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		probes.Add(1)
 		if time.Now().UnixNano() >= readyAt.Load() {
 			w.WriteHeader(http.StatusOK)
@@ -212,7 +212,7 @@ func TestSplashGGUFHasEmbeddedPLEOrderingAndEdgeCases(t *testing.T) {
 
 func TestWaitForAnyReadyBackoffAndErrorPaths(t *testing.T) {
 	var ready atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if ready.Load() {
 			w.WriteHeader(http.StatusOK)
 			return

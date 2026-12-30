@@ -66,10 +66,15 @@ func ParseAppleSiliconGen(brand string) (int, bool) {
 	return n, true
 }
 
+func isGenericAppleSiliconBrand(brand string) bool {
+	return strings.EqualFold(strings.TrimSpace(brand), "apple silicon")
+}
+
 func (h HardwareSpec) DarwinHardwareIncompatReason(osVersion, cpuBrand string, strict bool) (string, string) {
 	if h.MinAppleSiliconGen > 0 {
 		brand := strings.TrimSpace(cpuBrand)
-		if brand != "" || strict {
+		knownBrand := brand != "" && !isGenericAppleSiliconBrand(brand)
+		if knownBrand || strict {
 			gen, ok := ParseAppleSiliconGen(brand)
 			if !ok || gen < h.MinAppleSiliconGen {
 				return "apple_silicon_gen_unsupported", fmt.Sprintf("Apple M%d+", h.MinAppleSiliconGen)

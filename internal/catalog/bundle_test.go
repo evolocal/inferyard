@@ -340,3 +340,53 @@ func TestBuildCatalogBundleStopsOnBundleWriteError(t *testing.T) {
 		t.Fatalf("checksum file must not be written after bundle write failure: err=%v", err)
 	}
 }
+
+func TestModelEvidenceSchemaExtensionsAndDiskParity(t *testing.T) {
+	catDoc, _, err := LoadEmbedded()
+	if err != nil {
+		t.Fatalf("LoadEmbedded: %v", err)
+	}
+	artID := catDoc.Models[0].Artifacts[0].ID
+	entries := []any{
+		map[string]any{
+			"engine": "polystrata", "backends": []string{"vulkan", "sycl"}, "suite": "agent-interaction",
+			"bundle_version": "1.0.0", "scorer_version": "phase2.v3", "reasoning_mode": "on",
+			"passed": 5, "total": 5, "pass_rate": 1.0,
+			"speed_tps": 55.2, "speed_metric": "decode_tps",
+			"peak_mem_bytes": 16 * GiB, "hardware_label": "Intel Arc B580 12GB",
+			"agent_id": "pi",
+			"agent_metrics": map[string]any{
+				"agent_id": "pi", "agent_version": "1.0.0", "protocol_mode": "native_chat",
+				"scenario_id": "agent-repo-debug-v1", "context_tier": 131072, "sweet_spot_reached": true,
+				"primary_turns": 6, "total_tool_calls": 14, "protocol_errors": 0, "compaction_count": 0,
+				"completion_status": "completed", "cold_prefill_tps": 1200.5, "cache_hit_rate": 0.92,
+			},
+			"hardware_spec": map[string]any{
+				"vendor": "intel", "accelerator": "gpu", "chip_family": "Intel ARC B580", "ram_gb": 32, "vram_gb": 12,
+			},
+		},
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"catalog":  catDoc,
+		"evidence": map[string]any{artID: entries},
+	})
+	_, evMap, err := ParseBundle(raw)
+	if err != nil || len(evMap[artID]) != 1 {
+		t.Fatalf("ParseBundle rejected extended evidence entry: err=%v len=%d", err, len(evMap[artID]))
+	}
+	got := evMap[artID][0]
+	if got.Engine != "polystrata" || got.AgentID != "pi" || got.HardwareSpec == nil || got.HardwareSpec.Vendor != "intel" || got.AgentMetrics == nil {
+		t.Fatalf("extended evidence fields lost during unmarshal: %+v", got)
+	}
+
+	if modelsDir := FindRepoModelsDir(); modelsDir != "" {
+		diskSchemaPath := filepath.Join(filepath.Dir(modelsDir), "schemas", "model_evidence.schema.json")
+		diskBytes, err := os.ReadFile(diskSchemaPath)
+		if err != nil {
+			t.Fatalf("read %s: %v", diskSchemaPath, err)
+		}
+		if string(diskBytes) != modelEvidenceSchemaJSON {
+			t.Fatalf("schemas/model_evidence.schema.json differs from modelEvidenceSchemaJSON")
+		}
+	}
+}

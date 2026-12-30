@@ -99,7 +99,7 @@ class TestReleaseRunner(unittest.TestCase):
                 self.assertEqual(ui_runner_common.main(["--check-desktop"]), ui_runner_common.DESKTOP_UNAVAILABLE_EXIT_CODE)
 
     def test_require_unlocked_desktop_matches_current_uid_for_offscreen_aqua(self) -> None:
-        def fake_ioreg(sessions: list[dict[str, object]]) -> subprocess.CompletedProcess[bytes]:
+        def fake_ioreg(sessions: list[dict[str, int | bool | str]]) -> subprocess.CompletedProcess[bytes]:
             return subprocess.CompletedProcess(["ioreg"], 0, stdout=plistlib.dumps([{"IOConsoleUsers": sessions}]))
 
         primary_locked_e2e_unlocked = [

@@ -1,6 +1,6 @@
 ---
 name: pluvy
-description: Run the pluvy gate after code tasks only in repositories with a project policy or an explicit project requirement, or when the user explicitly requests a run. Use also to adopt, install, configure or explain pluvy, edit `.pluvy/pluvy.json`, triage findings, inspect checker coverage and options, or use approved line suppression with a reason in every supported language. A global installation or skill availability alone does not enable a repository; without adoption or an explicit run request, skip the run and the gate notice.
+description: Run the pluvy gate after code tasks only in repositories with a project policy or an explicit project requirement, or when the user explicitly requests a run. Use also to adopt, install, configure or explain pluvy, edit `.pluvy/pluvy.json`, triage findings, or inspect checker coverage and options. A global installation or skill availability alone does not enable a repository; without adoption or an explicit run request, skip the run and the gate notice.
 ---
 
 # pluvy
@@ -98,14 +98,7 @@ of gate applicability.
 ## Triage
 
 1. Fix the code first: findings are evidence of policy violations.
-2. A standalone next-line suppression comment naming the exact rule id is
-   allowed, in every supported language, only for an exception explicitly
-   approved by a human beforehand; the written reason only records that
-   approval. Use the language's own line-comment marker: `#` in Python, `//`
-   in Go, Java, Rust and the JavaScript family. Block-comment forms, wildcards,
-   lists, `type.suppression` itself and a missing reason are invalid and
-   report `type.suppression`. Syntax and validation rules:
-   [approved next-line diagnostic exceptions](references/comment-suppressions.md).
+2. Inline suppression comments (`# pluvy: ignore` / `// pluvy: ignore`) are **FORBIDDEN** in this repository because the repository enforces a strict zero-comments invariant across all `.go`, `.py`, `.sh`, `.ps1`, and `.swift` files (`internal/governance/no_comments_test.go` and `tools/test_governance.py`). Always fix the underlying code instead of adding suppression comments.
 3. Policy changes (thresholds, excludes, owners, boundaries, placements,
    object-model paths, enable flags) are architecture decisions: they require a
    separate `--all` full audit and review. Never weaken the policy to force a
@@ -436,8 +429,6 @@ first read `.agents/skills/pluvy/SKILL.md` and follow it.
   paths for any agent and the limits that apply.
 - [Checker index](references/checkers.md) — the 22 checkers and the 30
   diagnostic IDs, with coverage tables and one page per checker.
-- [Approved next-line diagnostic exceptions](references/comment-suppressions.md)
-  — suppression directive syntax, validation rules and snapshot scope.
 - [Policy sample](references/policy-sample.md) — a domain-oriented policy
   covering file selection, object owners, one-direction import boundaries,
   object-model paths, placements and function-size thresholds.

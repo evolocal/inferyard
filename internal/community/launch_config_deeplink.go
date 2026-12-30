@@ -5,11 +5,19 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
 	"inferyard/internal/preparation"
+)
+
+const deepLinkStringPrefix = "str:"
+
+var (
+	deepLinkIntRe   = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)$`)
+	deepLinkFloatRe = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
 )
 
 func ParseLaunchDeepLink(rawURL string) (DeepLinkLaunchTarget, error) {
@@ -31,10 +39,11 @@ func ParseLaunchDeepLink(rawURL string) (DeepLinkLaunchTarget, error) {
 		return DeepLinkLaunchTarget{}, errors.New("missing_deeplink_model")
 	}
 	target := DeepLinkLaunchTarget{
-		ArtifactID: truncateRunes(artifactID, 160),
-		Title:      truncateRunes(title, 160),
-		Engine:     truncateRunes(strings.ToLower(strings.TrimSpace(q.Get("engine"))), 64),
-		Formal:     q.Get("formal") == "1" || strings.EqualFold(q.Get("formal"), "true"),
+		ArtifactID:     truncateRunes(artifactID, 160),
+		Title:          truncateRunes(title, 160),
+		Engine:         truncateRunes(strings.ToLower(strings.TrimSpace(q.Get("engine"))), 64),
+		Formal:         q.Get("formal") == "1" || strings.EqualFold(q.Get("formal"), "true"),
+		MemoryOverride: q.Get("memory_override") == "1" || strings.EqualFold(q.Get("memory_override"), "true"),
 	}
 	if rawCtx := strings.TrimSpace(q.Get("context_size")); rawCtx != "" {
 		n, err := strconv.ParseInt(rawCtx, 10, 64)
@@ -61,6 +70,11 @@ func ParseLaunchDeepLink(rawURL string) (DeepLinkLaunchTarget, error) {
 		cleaned, err := preparation.SanitizeExtraArgs(rawArgs)
 		if err != nil {
 			return DeepLinkLaunchTarget{}, errors.New("invalid_deeplink_args")
+		}
+		for _, tok := range cleaned {
+			if isLaunchCredentialToken(tok) {
+				return DeepLinkLaunchTarget{}, errors.New("invalid_deeplink_args")
+			}
 		}
 		target.ExtraArgs = cleaned
 	}
@@ -92,6 +106,9 @@ func BuildLaunchDeepLink(target DeepLinkLaunchTarget) string {
 	}
 	if target.Formal {
 		q.Set("formal", "1")
+	}
+	if target.MemoryOverride {
+		q.Set("memory_override", "1")
 	}
 	for _, arg := range target.ExtraArgs {
 		if trimmed := strings.TrimSpace(arg); trimmed != "" {
@@ -155,10 +172,18 @@ func parseDeepLinkTuningFields(q url.Values, target *DeepLinkLaunchTarget) error
 	return nil
 }
 
+func needsDeepLinkStringPrefix(s string) bool {
+	return s == "true" || s == "false" || strings.HasPrefix(s, deepLinkStringPrefix) ||
+		deepLinkIntRe.MatchString(s) || deepLinkFloatRe.MatchString(s)
+}
+
 func parseDeepLinkScalar(raw string) (any, bool) {
 	t := strings.TrimSpace(raw)
 	if t == "" {
 		return nil, false
+	}
+	if strings.HasPrefix(t, deepLinkStringPrefix) {
+		return sanitizeLaunchReqValue(strings.TrimPrefix(t, deepLinkStringPrefix))
 	}
 	switch t {
 	case "true":
@@ -166,11 +191,15 @@ func parseDeepLinkScalar(raw string) (any, bool) {
 	case "false":
 		return false, true
 	}
-	if i, err := strconv.ParseInt(t, 10, 64); err == nil {
-		return i, true
+	if deepLinkIntRe.MatchString(t) {
+		if i, err := strconv.ParseInt(t, 10, 64); err == nil {
+			return i, true
+		}
 	}
-	if f, err := strconv.ParseFloat(t, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-		return f, true
+	if deepLinkFloatRe.MatchString(t) {
+		if f, err := strconv.ParseFloat(t, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return f, true
+		}
 	}
 	return sanitizeLaunchReqValue(t)
 }
@@ -193,7 +222,11 @@ func appendDeepLinkTuningFields(q url.Values, target DeepLinkLaunchTarget) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			q.Add("req_param", k+"="+fmt.Sprint(reqs[k]))
+			encoded := fmt.Sprint(reqs[k])
+			if s, ok := reqs[k].(string); ok && needsDeepLinkStringPrefix(s) {
+				encoded = deepLinkStringPrefix + s
+			}
+			q.Add("req_param", k+"="+encoded)
 		}
 	}
 	if tune := sanitizeLaunchTuning(target.Tuning); tune != nil {

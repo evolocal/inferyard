@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -66,8 +68,38 @@ class EnsureR2CorsTests(unittest.TestCase):
                 return _cp(254, stderr="An error occurred (NoSuchCORSConfiguration)")
             return _cp(254, stderr="An error occurred (AccessDenied) when calling PutBucketCors")
 
-        rc = ensure_r2_cors("demo-bucket", "https://acct.r2.cloudflarestorage.com", runner=fake_runner)
+        warn_buf = io.StringIO()
+        with contextlib.redirect_stderr(warn_buf):
+            rc = ensure_r2_cors(
+                "demo-bucket",
+                "https://acct.r2.cloudflarestorage.com",
+                allow_access_denied=True,
+                runner=fake_runner,
+            )
         self.assertEqual(rc, 0)
+        self.assertIn("::warning::", warn_buf.getvalue())
+
+    def test_access_denied_fails_non_zero(self) -> None:
+        def deny_put(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if "get-bucket-cors" in cmd:
+                return _cp(254, stderr="An error occurred (NoSuchCORSConfiguration)")
+            return _cp(254, stderr="An error occurred (AccessDenied) when calling PutBucketCors")
+
+        err_buf = io.StringIO()
+        with contextlib.redirect_stderr(err_buf):
+            rc = ensure_r2_cors("demo-bucket", "https://acct.r2.cloudflarestorage.com", runner=deny_put)
+        self.assertEqual(rc, 254)
+        self.assertIn("::error::", err_buf.getvalue())
+
+        def deny_get(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            self.assertIn("get-bucket-cors", cmd)
+            return _cp(254, stderr="An error occurred (AccessDenied) when calling GetBucketCors")
+
+        err_buf2 = io.StringIO()
+        with contextlib.redirect_stderr(err_buf2):
+            rc2 = ensure_r2_cors("demo-bucket", "https://acct.r2.cloudflarestorage.com", runner=deny_get)
+        self.assertEqual(rc2, 254)
+        self.assertIn("::error::", err_buf2.getvalue())
 
 
 if __name__ == "__main__":

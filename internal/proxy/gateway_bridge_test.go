@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestResponsesGatewayBridgeNativePassthroughAndHeaders(t *testing.T) {
@@ -206,5 +207,67 @@ func TestResponsesGatewayBridgeRejectsUpstreamRedirects(t *testing.T) {
 
 	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "upstream_redirect") {
 		t.Fatalf("expected 502 upstream_redirect, got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestResponsesGatewayBridgeNegativeCacheTTLExpiresAndRecovers(t *testing.T) {
+	var nativeEnabled atomic.Bool
+	var responsesHits atomic.Int32
+	var chatHits atomic.Int32
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/responses":
+			responsesHits.Add(1)
+			if !nativeEnabled.Load() {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"resp_recovered","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"recovered native"}]}]}`))
+		case "/v1/chat/completions":
+			chatHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"chat-fallback","choices":[{"index":0,"message":{"role":"assistant","content":"bridged ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	bridge := NewResponsesGatewayBridge(upstream.Client().Transport)
+	bridge.nowFn = func() time.Time { return now }
+
+	send := func() *httptest.ResponseRecorder {
+		body := []byte(`{"model":"current","input":"hi"}`)
+		req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		bridge.ServeHTTP(rec, req, upstream.URL+"/v1", "qwen3", body, nil)
+		return rec
+	}
+
+	if rec := send(); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "bridged ok") {
+		t.Fatalf("initial fallback failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if responsesHits.Load() != 1 || chatHits.Load() != 1 {
+		t.Fatalf("expected 1 probe and 1 chat hit, got %d/%d", responsesHits.Load(), chatHits.Load())
+	}
+
+	nativeEnabled.Store(true)
+	now = now.Add(30 * time.Second)
+	if rec := send(); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "bridged ok") {
+		t.Fatalf("within TTL should stay bridged: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if responsesHits.Load() != 1 || chatHits.Load() != 2 {
+		t.Fatalf("within TTL should not re-probe /v1/responses, got %d/%d", responsesHits.Load(), chatHits.Load())
+	}
+
+	now = now.Add(31 * time.Second)
+	if rec := send(); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "recovered native") {
+		t.Fatalf("after TTL expiry should recover native /v1/responses: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if responsesHits.Load() != 2 || chatHits.Load() != 2 {
+		t.Fatalf("expected re-probe after TTL expiry, got %d/%d", responsesHits.Load(), chatHits.Load())
 	}
 }

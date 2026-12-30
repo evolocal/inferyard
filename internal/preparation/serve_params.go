@@ -27,10 +27,14 @@ type replaceableFlagSpec struct {
 var (
 	forbiddenCredentialFlags = map[string]bool{
 		"--api-key": true, "--api_key": true, "--api-key-file": true, "-k": true,
-		"--password": true, "--token": true, "--auth-token": true, "--bearer-token": true, "-hft": true, "--hf-token": true, "--hf_token": true,
+		"--password": true, "--passwd": true, "--secret": true, "--token": true,
+		"--auth-token": true, "--access-token": true, "--bearer-token": true,
+		"-hft": true, "--hf-token": true, "--hf_token": true,
+		"--openai-api-key": true, "--client-secret": true,
 	}
 	forbiddenPortFlags = map[string]bool{
-		"--port": true, "-p": true, "-c": true, "--ctx-size": true, "--context-length": true, "--max-model-len": true,
+		"--port": true, "-p": true, "-c": true, "--ctx-size": true, "--context-length": true,
+		"--max-model-len": true, "--max-context": true, "--max-ctx": true,
 	}
 	replaceableSpecs = map[string][]replaceableFlagSpec{
 		"llama-cpp": {
@@ -125,7 +129,10 @@ func validateHostArgs(args []string, lanAccess bool) error {
 	if lanAccess {
 		return nil
 	}
-	isLoopback := func(h string) bool { return strings.Trim(strings.ToLower(strings.TrimSpace(h)), "[]") == "127.0.0.1" }
+	isLoopback := func(h string) bool {
+		host := strings.Trim(strings.ToLower(strings.TrimSpace(h)), "[]")
+		return host == "127.0.0.1" || host == "localhost" || host == "::1"
+	}
 	for i := 0; i < len(args); i++ {
 		if tok := args[i]; tok == "--host" || tok == "-H" {
 			if i+1 >= len(args) || !isLoopback(args[i+1]) {
@@ -507,13 +514,18 @@ func PrepareServicePlanTyped(ctx context.Context, params map[string]any, service
 	if installation != "" {
 		enginePath = ""
 	}
+	lanAccess, _ := params["lan_access"].(bool)
 	var preflightExtra []string
 	if raw, exists := params["extra_args"]; exists && raw != nil {
-		if list, ok := stringSliceFromAny(raw); ok {
-			if cleaned, err := SanitizeExtraArgs(list); err == nil {
-				preflightExtra = cleaned
-			}
+		list, ok := stringSliceFromAny(raw)
+		if !ok {
+			return ServePlan{}, errors.New("invalid_extra_args")
 		}
+		cleaned, err := SanitizeExtraArgsWithLAN(list, lanAccess)
+		if err != nil {
+			return ServePlan{}, err
+		}
+		preflightExtra = cleaned
 	}
 	return PrepareServePlanTyped(ctx, ServePrepareOptions{
 		ModelPath: modelPath, ContextSize: ctxSize, Port: IntPtr(port), OutDir: serviceDir,

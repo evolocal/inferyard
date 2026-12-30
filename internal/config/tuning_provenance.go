@@ -32,8 +32,9 @@ var (
 		"--auth-token": true, "--access-token": true, "--bearer-token": true,
 		"-hft": true, "--hf-token": true, "--hf_token": true,
 		"--openai-api-key": true, "--client-secret": true,
-		"--port": true, "-p": true, "--host": true,
+		"--port": true, "-p": true, "--host": true, "-h": true,
 		"-c": true, "--ctx-size": true, "--context-length": true, "--max-model-len": true,
+		"--max-context": true, "--max-ctx": true,
 	}
 )
 
@@ -50,8 +51,9 @@ func IsSecretTuningKey(key string) bool {
 	if up == "" || tuningBlockedLoaderEnv[up] || strings.HasPrefix(up, "DYLD_") {
 		return true
 	}
+	sanitized := strings.ReplaceAll(up, "TOKENIZER", "")
 	for _, w := range tuningSecretWords {
-		if strings.Contains(up, w) {
+		if strings.Contains(sanitized, w) {
 			return true
 		}
 	}

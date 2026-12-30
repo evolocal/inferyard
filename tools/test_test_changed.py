@@ -429,6 +429,7 @@ class TestScopePlanRules(unittest.TestCase):
             with self.subTest(swift_path=swift_path):
                 swift_plan = test_changed.compute_scope_plan(REPO_ROOT, [swift_path], scope_only=True)
                 self.assertTrue(swift_plan.run_python)
+                self.assertTrue(swift_plan.run_governance)
                 self.assertEqual(swift_plan.python_test_dirs, ("studio/tests/ui",))
                 self.assertFalse(swift_plan.run_studio_e2e)
                 swift_cmds, swift_notes = test_changed.collect_plan(REPO_ROOT, [swift_path], full=False)

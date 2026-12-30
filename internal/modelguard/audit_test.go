@@ -256,8 +256,9 @@ func TestAuditDirectoryCodeStrataPicklePythonAndTokenizerArray(t *testing.T) {
 		t.Fatalf("expected unsafe_pickle_weights block, got %+v", fPickle)
 	}
 	_ = os.WriteFile(filepath.Join(pickleDir, "model.safetensors"), []byte("safe"), 0o600)
-	if fWithSafe := AuditDirectoryCode(pickleDir); len(fWithSafe) != 0 {
-		t.Fatalf("pytorch_model.bin should be skipped when .safetensors is present: %+v", fWithSafe)
+	fWithSafe := AuditDirectoryCode(pickleDir)
+	if len(fWithSafe) != 1 || fWithSafe[0].Code != "unsafe_pickle_weights" || fWithSafe[0].Severity != VerdictBlock {
+		t.Fatalf("pytorch_model.bin must still be flagged even when .safetensors is present: %+v", fWithSafe)
 	}
 
 	cleanDir := t.TempDir()

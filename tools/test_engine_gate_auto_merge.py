@@ -48,9 +48,9 @@ def _gql_pr(
 def _api_checks(
     cmd: list[str],
     *,
-    wf_runs: list[dict[str, object]] | None = None,
-    check_runs: list[dict[str, object]] | None = None,
-    statuses: list[dict[str, object]] | None = None,
+    wf_runs: list[dict[str, str | int | bool | None]] | None = None,
+    check_runs: list[dict[str, str | int | bool | None]] | None = None,
+    statuses: list[dict[str, str | int | bool | None]] | None = None,
 ) -> subprocess.CompletedProcess[str] | None:
     if cmd[:2] != ["gh", "api"]:
         return None

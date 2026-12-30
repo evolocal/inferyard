@@ -66,6 +66,9 @@ func launchConfigSummaryChips(cfg *community.LaunchConfig, ctxSize *int64) []str
 	if cfg.Formal {
 		chips = append(chips, "formal")
 	}
+	if cfg.MemoryOverride {
+		chips = append(chips, tr("reports.detail.memory_override_badge"))
+	}
 	if cfg.Tuning != nil && cfg.Tuning.AnswerClass != "" {
 		if lbl, _ := strataAnswerClassMeta(cfg.Tuning.AnswerClass); lbl != "" {
 			chips = append(chips, lbl)
@@ -83,6 +86,9 @@ func launchConfigSummaryChips(cfg *community.LaunchConfig, ctxSize *int64) []str
 
 func parseDeepLinkStrataScalar(raw string) any {
 	t := strings.TrimSpace(raw)
+	if strings.HasPrefix(t, "str:") {
+		return strings.TrimPrefix(t, "str:")
+	}
 	switch t {
 	case "true":
 		return true
@@ -319,6 +325,22 @@ func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunc
 	engAsset, engFound := s.resolveInstalledEngineAssetForRecipe(target.Engine)
 	engineName := cmp.Or(engAsset.Name, target.Engine)
 	family := cmp.Or(engAsset.Family, s.serviceParamsEngineFamily(engineName))
+	preset, req := s.buildLaunchRecipePresetAndRequest(modelAsset, engineName, family, target)
+
+	s.navigateTo("services", "")
+	if directStart && engFound && !s.busy {
+		if s.isModelEngineServiceRunning(modelAsset.Name, engAsset.Name) {
+			return
+		}
+		if s.startFitsMemoryBudget(req, modelAsset) {
+			s.launchOrRestartService(req, "")
+			return
+		}
+	}
+	s.openServiceParamsDrawerForPreset(preset)
+}
+
+func (s *viewState) buildLaunchRecipePresetAndRequest(modelAsset core.ModelAsset, engineName, family string, target community.DeepLinkLaunchTarget) (core.ServicePreset, core.StandaloneStartRequest) {
 	formal := target.Formal && (family == "" || engineSupportsFormalMode(family))
 	extraArgs := slices.Clone(target.ExtraArgs)
 	if cleaned, err := preparation.SanitizeExtraArgs(extraArgs); err == nil {
@@ -351,27 +373,17 @@ func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunc
 		StrataTuning: cloneStrataOverlayUI(strataTuning),
 	}
 	req := core.StandaloneStartRequest{
-		Model:        preset.Model,
-		Engine:       preset.Engine,
-		ContextSize:  preset.ContextSize,
-		GPULayers:    cloneIntPtrUI(preset.GPULayers),
-		Threads:      cloneIntPtrUI(preset.Threads),
-		ExtraArgs:    slices.Clone(preset.ExtraArgs),
-		Formal:       preset.Formal,
-		StrataTuning: cloneStrataOverlayUI(strataTuning),
+		Model:               preset.Model,
+		Engine:              preset.Engine,
+		ContextSize:         preset.ContextSize,
+		GPULayers:           cloneIntPtrUI(preset.GPULayers),
+		Threads:             cloneIntPtrUI(preset.Threads),
+		ExtraArgs:           slices.Clone(preset.ExtraArgs),
+		Formal:              preset.Formal,
+		ForceMemoryOverride: target.MemoryOverride,
+		StrataTuning:        cloneStrataOverlayUI(strataTuning),
 	}
-
-	s.navigateTo("services", "")
-	if directStart && engFound && !s.busy {
-		if s.isModelEngineServiceRunning(modelAsset.Name, engAsset.Name) {
-			return
-		}
-		if s.startFitsMemoryBudget(req, modelAsset) {
-			s.launchOrRestartService(req, "")
-			return
-		}
-	}
-	s.openServiceParamsDrawerForPreset(preset)
+	return preset, req
 }
 
 func (s *viewState) consumePendingDeepLinkRecipeIfReady() bool {
@@ -404,6 +416,7 @@ func (s *viewState) launchFromLeaderboardRow(row leaderboardRow) {
 		target.Threads = cloneIntPtrUI(cfg.Threads)
 		target.ExtraArgs = slices.Clone(cfg.StartupArgs)
 		target.Formal = cfg.Formal
+		target.MemoryOverride = cfg.MemoryOverride
 		if len(cfg.Env) > 0 {
 			target.Env = maps.Clone(cfg.Env)
 		}

@@ -41,7 +41,7 @@ func AuditRemoteModel(in RemoteAuditInput, policy Policy) Report {
 		Target:     cmp.Or(strings.TrimSpace(in.Repo), strings.TrimSpace(in.SourceURL), strings.TrimSpace(in.ModelName)),
 		ModelName:  cmp.Or(strings.TrimSpace(in.ModelName), repoBase),
 		Format:     strings.TrimSpace(in.Kind),
-		FamilyHint: cmp.Or(strings.TrimSpace(in.FamilyHint), inferFamilyHint(in.ModelName, in.Repo)),
+		FamilyHint: cmp.Or(strings.TrimSpace(in.FamilyHint), inferFamilyHint(in.ModelName, in.Repo, pol)),
 	}
 
 	files := slices.Clone(in.Files)
@@ -96,7 +96,7 @@ func AuditRemoteModel(in RemoteAuditInput, policy Policy) Report {
 			continue
 		}
 		for _, f := range tf {
-			if f.Severity == VerdictBlock {
+			if f.Severity == VerdictBlock || f.Severity == VerdictWarn {
 				report.Findings = append(report.Findings, f)
 			}
 		}
@@ -124,6 +124,14 @@ func AuditRemoteModel(in RemoteAuditInput, policy Policy) Report {
 		switch {
 		case base == "tokenizer_config.json":
 			if len(raw) > maxTemplateInspectBytes {
+				report.Findings = append(report.Findings, Finding{
+					Code:     "tokenizer_config_size_limit_exceeded",
+					Severity: VerdictWarn,
+					Subject:  rel,
+					Title:    "tokenizer_config.json exceeded inspection size cap",
+					Message:  fmt.Sprintf("%s (%d bytes) exceeded the %d-byte inspection limit and was not parsed.", rel, len(raw), maxTemplateInspectBytes),
+					Details:  map[string]any{"bytes": len(raw), "limit_bytes": maxTemplateInspectBytes},
+				})
 				continue
 			}
 			tpls, err := ExtractTokenizerConfigTemplates(raw)
@@ -141,7 +149,7 @@ func AuditRemoteModel(in RemoteAuditInput, policy Policy) Report {
 					continue
 				}
 				for _, f := range tf {
-					if f.Severity == VerdictBlock {
+					if f.Severity == VerdictBlock || f.Severity == VerdictWarn {
 						report.Findings = append(report.Findings, f)
 					}
 				}

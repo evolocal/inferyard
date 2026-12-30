@@ -517,7 +517,7 @@ func validateStudioRun(run *StudioRun, rawRun map[string]any) error {
 	d := &run.Dashboard
 	seenCat, sumN, sumD, sumE := make(map[string]bool, len(d.Categories)), int64(0), int64(0), int64(0)
 	for i := range d.Categories {
-		if c := &d.Categories[i]; !slices.Contains(studioCategories, c.ID) || seenCat[c.ID] || *c.Rate.Numerator > *c.Rate.Denominator {
+		if c := &d.Categories[i]; !isValidStudioCategoryID(c.ID) || seenCat[c.ID] || *c.Rate.Numerator > *c.Rate.Denominator {
 			return errStudioReport
 		} else {
 			seenCat[c.ID], sumN, sumD, sumE = true, sumN+*c.Rate.Numerator, sumD+*c.Rate.Denominator, sumE+*c.Rate.Excluded

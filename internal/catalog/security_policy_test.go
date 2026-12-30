@@ -161,3 +161,54 @@ func TestImportEvidenceRejectsSecurityOverride(t *testing.T) {
 		t.Fatalf("expected security_override_not_allowed for companion preparation override, got %v", err)
 	}
 }
+
+func TestVerifyModelsDirCatchesBlockedPolystrataGGUFSources(t *testing.T) {
+	pol := modelguard.Policy{
+		SchemaVersion: modelguard.PolicySchemaVersion,
+		Definition:    modelguard.PolicyDefinition,
+		Advisories: []modelguard.Advisory{
+			{
+				ID: "EVO-SEC-TEST-3001", Status: "active", Severity: modelguard.VerdictBlock, Scope: "repo",
+				Platform: "huggingface", Repo: "EvilOrg/Poisoned-Poly-GGUF", Summary: "Blocked HF poly repo", AddedAt: "2026-12-28",
+			},
+			{
+				ID: "EVO-SEC-TEST-3002", Status: "active", Severity: modelguard.VerdictBlock, Scope: "repo",
+				Platform: "modelscope", Repo: "EvilMS/Poisoned-Poly-MS", Summary: "Blocked MS poly repo", AddedAt: "2026-12-28",
+			},
+			{
+				ID: "EVO-SEC-TEST-3003", Status: "active", Severity: modelguard.VerdictBlock, Scope: "repo",
+				Platform: "huggingface", Repo: "EvilOrg/Poisoned-Draft", Summary: "Blocked draft repo", AddedAt: "2026-12-28",
+			},
+		},
+	}
+	rawCat := map[string]any{
+		"models": []any{
+			map[string]any{
+				"publisher": "SafeOrg",
+				"artifacts": []any{
+					map[string]any{
+						"id": "poly-evil-hf",
+						"sources": map[string]any{
+							"polystrata": map[string]any{
+								"family": "gemma4", "size": "UD-Q3_K_M", "engine_core": "strata-poly",
+								"gguf_sources": map[string]any{
+									"huggingface_repo":       "EvilOrg/Poisoned-Poly-GGUF",
+									"modelscope_repo":        "EvilMS/Poisoned-Poly-MS",
+									"draft_huggingface_repo": "EvilOrg/Poisoned-Draft",
+									"filename":               "m.gguf",
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	errs := validateCatalogAgainstSecurityPolicy(rawCat, pol)
+	joined := strings.Join(errs, "\n")
+	for _, want := range []string{"EVO-SEC-TEST-3001", "EVO-SEC-TEST-3002", "EVO-SEC-TEST-3003"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %s in polystrata security policy errors, got:\n%s", want, joined)
+		}
+	}
+}

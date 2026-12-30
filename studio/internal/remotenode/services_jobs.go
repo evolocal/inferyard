@@ -239,7 +239,7 @@ func (s *ReceiptStore) StopService(ctx context.Context, serviceID string, timeou
 			check(ErrProcessIdentityMismatch)
 		}
 		check(s.gracefulTerminate(ctx, rec.Status, rec.Family, rec.Port, rec.PID, rec.StartTicks, durationOr(timeout, s.stopTimeout), nil))
-		rec.Status, rec.State, rec.Crashed, rec.FinishedAt = "stopped", "stopped", false, new(nowRFC3339())
+		rec.Status, rec.State, rec.Crashed, rec.FinishedAt = "stopped", "stopped", false, ptrOf(nowRFC3339())
 		check(s.UpsertService(rec))
 		return rec
 	})
@@ -565,7 +565,7 @@ func exitCodeOf(cmd *exec.Cmd) int {
 }
 
 func markRecordExited(rec *ServiceRecord, errMsg string, exitCode *int) {
-	rec.Status, rec.State, rec.Crashed, rec.FinishedAt, rec.LogTail = "exited", "exited", true, new(nowRFC3339()), sanitizedLogTail(rec.LogPath, 8)
+	rec.Status, rec.State, rec.Crashed, rec.FinishedAt, rec.LogTail = "exited", "exited", true, ptrOf(nowRFC3339()), sanitizedLogTail(rec.LogPath, 8)
 	if exitCode != nil {
 		rec.ExitCode = exitCode
 	}
@@ -598,12 +598,12 @@ func (m *ServiceManager) launchPreparedService(parsed parsedServiceStart, params
 			LogPath: logPath, StartedAt: nowRFC3339(), EndpointURL: plan.Endpoint, Endpoint: plan.Endpoint,
 			Model: plan.ModelPath, ModelName: trimField(params, "model_name"), Engine: plan.Engine,
 			EngineName: trimField(params, "engine_name"), EnginePath: plan.EnginePath, Family: plan.Family, Adapter: plan.Adapter,
-			ContextSize: pick[*int](plan.ContextSize > 0, new(int(plan.ContextSize)), nil), LanAccess: parsed.lanAccess,
+			ContextSize: pick[*int](plan.ContextSize > 0, ptrOf(int(plan.ContextSize)), nil), LanAccess: parsed.lanAccess,
 			GPULayers: parsed.gpuLayers, Threads: parsed.threads, ExtraArgs: plan.ExtraArgs, Command: plan.Command, ReadyTimeout: parsed.readyTimeout.Seconds(),
 		}
 		if tickErr != nil {
 			_ = cmd.Wait()
-			markRecordExited(&rec, "engine_start_failed", new(exitCodeOf(cmd)))
+			markRecordExited(&rec, "engine_start_failed", ptrOf(exitCodeOf(cmd)))
 			_ = m.receipts.UpsertService(rec)
 			withLock(&m.mu, func() { delete(m.reservedPorts, port) })
 			committed = true
@@ -644,7 +644,7 @@ func (m *ServiceManager) monitorManagedExit(ms *managedService) {
 			f := classifyRemoteProcessFailure(ms.cmd.ProcessState, waitErr, ms.record.LogPath, "")
 			applyClassifiedRemoteExit(&ms.record, f, &code, ms.record.Status == "running")
 			_ = m.receipts.UpsertService(ms.record)
-			exitedSnap = new(ms.record)
+			exitedSnap = ptrOf(ms.record)
 		}
 		ms.markSettledLocked()
 	})
@@ -706,7 +706,7 @@ func (m *ServiceManager) watchServiceLifecycle(ctx context.Context, ms *managedS
 			}
 			if mem != nil {
 				v, same := *mem, r.MemoryBytes != nil && *r.MemoryBytes == *mem
-				r.MemoryBytes = new(v)
+				r.MemoryBytes = ptrOf(v)
 				if (!hasPushed && !same) || (minDelta == 0 && !same) || (minDelta > 0 && (!hasPushed || max(v-lastPushed, lastPushed-v) >= minDelta)) {
 					lastPushed, hasPushed, changed = v, true, true
 				}
@@ -817,12 +817,12 @@ func (m *ServiceManager) Stop(ctx context.Context, serviceID string, timeout tim
 		select {
 		case <-ms.exited:
 		case <-time.After(3 * time.Second):
-			m.mutateService(ms, id, "", false, func(r *ServiceRecord) bool { r.ForcedTerminationReason = new("stop_wait_timeout"); return true })
+			m.mutateService(ms, id, "", false, func(r *ServiceRecord) bool { r.ForcedTerminationReason = ptrOf("stop_wait_timeout"); return true })
 			return ServiceRecord{}, errors.New("service_stop_timeout")
 		}
 	}
 	snap, _ := m.mutateService(ms, id, remote.EventServiceUpdated, false, func(r *ServiceRecord) bool {
-		r.Status, r.State, r.Crashed, r.FinishedAt, r.LogTail = "stopped", "stopped", false, new(nowRFC3339()), sanitizedLogTail(r.LogPath, 8)
+		r.Status, r.State, r.Crashed, r.FinishedAt, r.LogTail = "stopped", "stopped", false, ptrOf(nowRFC3339()), sanitizedLogTail(r.LogPath, 8)
 		return true
 	})
 	return snap, nil
@@ -1504,7 +1504,7 @@ func reqBuildJobCommandRequest(ctx context.Context, jobsRoot, jobID string, para
 		rec, ok := services[sid]
 		assertRPC(ok, "", "unknown service_id")
 		assertRPC(rec.Status == "running", "", "service_not_running")
-		epOverride = new(serviceRecordToEndpoint(rec))
+		epOverride = ptrOf(serviceRecordToEndpoint(rec))
 	} else if rawURL := params["endpoint_url"]; rawURL != nil {
 		urlStr := fmt.Sprint(rawURL)
 		assertRPC(isLoopbackHTTPURL(urlStr), "", "remote jobs require a loopback endpoint")
@@ -1516,7 +1516,7 @@ func reqBuildJobCommandRequest(ctx context.Context, jobsRoot, jobID string, para
 			if epOverride == nil || epOverride.ServerPID == nil {
 				for _, sid := range slices.Sorted(maps.Keys(services)) {
 					if services[sid].Status == "running" {
-						epOverride = new(serviceRecordToEndpoint(services[sid]))
+						epOverride = ptrOf(serviceRecordToEndpoint(services[sid]))
 						break
 					}
 				}
@@ -1563,7 +1563,7 @@ func reqBuildJobCommandRequest(ctx context.Context, jobsRoot, jobID string, para
 }
 
 func serviceRecordToEndpoint(rec ServiceRecord) jobServiceEndpoint {
-	return jobServiceEndpoint{URL: loopbackPortEndpoint(rec.Port), ServerPID: new(int(rec.PID)), ProcessStartTicks: new(rec.StartTicks), ServedModel: rec.ServedModel}
+	return jobServiceEndpoint{URL: loopbackPortEndpoint(rec.Port), ServerPID: ptrOf(int(rec.PID)), ProcessStartTicks: ptrOf(rec.StartTicks), ServedModel: rec.ServedModel}
 }
 
 func mapJobPrepareError(ctx context.Context, err error) *remote.RPCError {

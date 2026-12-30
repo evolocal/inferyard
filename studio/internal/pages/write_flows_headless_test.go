@@ -56,7 +56,7 @@ func TestWriteFlowsURLEvalDrawerValidationSubmitAndError(t *testing.T) {
 	var lastStart core.URLEvalRequest
 	failInspect, failStart := true, true
 
-	urlEvalStub(t, func(rawURL, _ string, _ []string) (inferyard.ModelInspectResult, *core.ApiError) {
+	urlEvalStub(t, func(_, _ string, _ []string) (inferyard.ModelInspectResult, *core.ApiError) {
 		mu.Lock()
 		inspectCalls++
 		shouldFail := failInspect

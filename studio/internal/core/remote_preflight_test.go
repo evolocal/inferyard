@@ -21,13 +21,13 @@ func setupFakeRemoteMemoryNode(t *testing.T, ramGB, diskFreeGB float64, modelSiz
 		id: "node-mem", connected: true,
 		info: remote.NodePeerInfo{NodeID: "node-mem", Hostname: "worker-1", OS: "linux", Arch: "amd64", Platform: "linux/amd64"},
 		handlers: map[string]func(any) (any, error){
-			remote.MethodServiceStart: func(params any) (any, error) {
+			remote.MethodServiceStart: func(_ any) (any, error) {
 				return map[string]any{"service_id": "svc-remote-1", "status": "starting", "port": 48857, "endpoint_url": "http://127.0.0.1:48857"}, nil
 			},
-			remote.MethodJobStart: func(params any) (any, error) {
+			remote.MethodJobStart: func(_ any) (any, error) {
 				return map[string]any{"job_id": "job-remote-1", "status": "starting"}, nil
 			},
-			remote.MethodNodeDownloadStart: func(params any) (any, error) {
+			remote.MethodNodeDownloadStart: func(_ any) (any, error) {
 				return map[string]any{"task_id": "dl-remote-1", "kind": "model", "state": "queued"}, nil
 			},
 		},

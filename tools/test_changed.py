@@ -28,7 +28,7 @@ STUDIO_L2_DIRS = frozenset({"core", "remote", "mcp", "remotenode"})
 RACE_TRIGGER_PREFIXES = ("internal/hostlock/", "internal/store/", "internal/runtime/", "studio/internal/remotenode/", "studio/internal/localnode/", "studio/internal/remote/")
 RACE_CORE_PREFIXES = ("./internal/evidence", "./internal/hostlock", "./internal/logging", "./internal/runtime", "./internal/store")
 RACE_STUDIO_PREFIXES = ("./internal/core", "./internal/localnode", "./internal/mcp", "./internal/remote", "./internal/remotenode")
-FULL_RACE_STUDIO_PKGS = (".", "./internal/core/...", "./internal/design/...", "./internal/desktop", "./internal/dots", "./internal/inferyard", "./internal/l10n", "./internal/localnode", "./internal/mcp", "./internal/pages", "./internal/remote", "./internal/remotenode")
+FULL_RACE_STUDIO_PKGS = (".", "./internal/core/...", "./internal/design/...", "./internal/desktop", "./internal/dots", "./internal/inferyard", "./internal/l10n", "./internal/localnode", "./internal/mcp", "./internal/pages", "./internal/pages/widgets", "./internal/remote", "./internal/remotenode")
 WIN_CORE_PREFIXES = ("./internal/evidence", "./internal/platforms", "./internal/preparation", "./internal/runtime", "./internal/store", "./internal/supervisor")
 WIN_STUDIO_PREFIXES = ("./internal/core", "./internal/design", "./internal/dots", "./internal/icons", "./internal/l10n", "./internal/localnode", "./internal/pages", "./internal/remotenode")
 ALL_PYTHON_TEST_DIRS = ("scripts", "studio/scripts", "studio/tests/ui", "tools")
@@ -42,7 +42,7 @@ _ENGINE_NAME_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 _PROVISIONING_SHARED = frozenset({"engine_catalog.go", "engine_prepare.go", "managed_runtime.go", "python_venv.go"})
 _CROSS_PREFIXES = ("studio/cmd/", "studio/internal/desktop/", "internal/platforms/", "internal/supervisor/", "internal/osenv/")
 _PY_DIR_PREFIXES = (("scripts/", "scripts"), ("studio/scripts/", "studio/scripts"), ("studio/tests/ui/", "studio/tests/ui"), ("tools/", "tools"))
-_CONTRACT_SEED_RULES = (("schemas/", False, ("internal/contracts/schemas", "internal/embedded")), ("benchmarks/", True, ("internal/bundles",)), ("models/", True, ("internal/catalog",)))
+_CONTRACT_SEED_RULES = (("schemas/", False, ("internal/contracts/schemas", "internal/embedded")), ("benchmarks/", True, ("internal/bundles", "internal/embedded")), ("models/", True, ("internal/catalog", "internal/embedded")))
 _GO_SKIP_PARTS = frozenset({".git", "build", "dist", "testdata", "node_modules", "__pycache__"})
 _MOD_PATH_RE = re.compile(r"^module\s+(\S+)", re.MULTILINE)
 _IMPORT_BLOCK_RE = re.compile(r"\bimport\s*\((.*?)\)", re.DOTALL)
@@ -351,8 +351,8 @@ def compute_scope_plan(
         parts = rel.split("/")
         if rel in GOVERNANCE_DOCS or rel.startswith(("topology/", ".github/workflows/")):
             extra_core.add("./internal/governance")
-        if rel.startswith((".github/workflows/", ".github/actions/")):
-            py_dirs.add("tools")
+        if rel.startswith("internal/embedded/data/"):
+            seed_dir("internal/embedded")
         for prefix, skip_md, dirs in _CONTRACT_SEED_RULES:
             if rel.startswith(prefix) and not (skip_md and rel.endswith(".md")):
                 run_contracts = True
@@ -362,7 +362,7 @@ def compute_scope_plan(
             run_contracts = True
         if py_hit := [target for prefix, target in _PY_DIR_PREFIXES if rel.startswith(prefix)]:
             py_dirs.update(py_hit)
-        elif rel.endswith((".py", ".sh", ".ps1")):
+        if rel.endswith((".py", ".sh", ".ps1")) or rel in GOVERNANCE_DOCS or rel.startswith((".github/workflows/", ".github/actions/", "internal/governance/", "topology/")):
             py_dirs.add("tools")
         if rel.startswith("cmd/inferyard/"):
             core_l2.add("./cmd/inferyard")
@@ -395,7 +395,9 @@ def compute_scope_plan(
     win_core = sorted({p for p in core_pkgs if _matches_pkg_group(p, WIN_CORE_PREFIXES)} | {p for p in extra_win_core if p != "."})
     win_studio = sorted({p for p in studio_pkgs if _matches_pkg_group(p, WIN_STUDIO_PREFIXES)} | extra_win_studio)
     run_studio_e2e = any(r.startswith("studio/tests/e2e/") and not r.endswith(".md") for r in changed)
-    run_gov = run_pluvy or ("./internal/governance" in core_pkgs) or any(r.endswith((".sh", ".ps1")) for r in changed)
+    run_gov = run_pluvy or ("./internal/governance" in core_pkgs) or any(r.endswith((".sh", ".ps1", ".swift")) for r in changed)
+    if not (run_pluvy or core_pkgs or studio_pkgs or run_studio_e2e or py_dirs or run_contracts or run_gov or ("studio/VERSION" in changed_set)):
+        core_pkgs, run_gov = ["./internal/governance"], True
     return ScopePlan(
         False, "none", run_pluvy, bool(core_pkgs), tuple(core_pkgs), tuple(sorted(core_l2)),
         bool(studio_pkgs), tuple(studio_pkgs), tuple(sorted(studio_l2)), run_studio_e2e, bool(py_dirs), tuple(sorted(py_dirs)),

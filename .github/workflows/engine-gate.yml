@@ -66,12 +66,15 @@ jobs:
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-nocgo-v1-
 
-      - name: Cache uv (Ruff)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore uv tools cache (Pluvy & Ruff)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ~/.cache/uv
-          key: uv-tools-${{ runner.os }}-ruff-0.17.3
+          path: |
+            ~/.cache/uv
+            ~/.local/share/uv/python
+          key: uv-tools-${{ runner.os }}-v2-pluvy-0.0.8-ruff-0.17.3
           restore-keys: |
+            uv-tools-${{ runner.os }}-v2-
             uv-tools-${{ runner.os }}-
 
       - name: Verify schemas and verified engine catalog

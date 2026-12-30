@@ -324,8 +324,10 @@ func buildRuntimeConfigLaunchConfig(engineName string, command, startupArgs []st
 			}
 		case portOrHostFlags[lowKey], modelPathFlags[lowKey], dropLocalPathFlags[lowKey]:
 			_, _ = nextVal()
+		case isLaunchCredentialFlag(lowKey):
+			_, _ = nextVal()
 		default:
-			if !looksLikeLocalPath(tok) {
+			if !isLaunchCredentialToken(tok) && !looksLikeLocalPath(tok) {
 				cleanServerFlags = append(cleanServerFlags, tok)
 			}
 		}

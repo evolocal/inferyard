@@ -403,7 +403,7 @@ def _load_catalog_from_git_ref(git_ref: str, rel_path: str, repo_root: Path = RE
 
 def _open_upgrade_pr(write_out: Path, pr_body_path: Path, *, repo_root: Path = REPO_ROOT) -> None:
     date_tag = datetime.now(UTC).strftime("%Y%m%d")
-    branch, title = f"chore/engine-upgrade-{date_tag}", f"chore(engines): upgrade verified engines ({date_tag})"
+    branch, title = "chore/engine-gate-promote", f"chore(engines): upgrade verified engines ({date_tag})"
     for cmd in (
         ["git", "checkout", "-B", branch],
         ["git", "add", str(write_out)],

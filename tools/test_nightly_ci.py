@@ -298,14 +298,14 @@ class NightlyCITests(unittest.TestCase):
             ("hardware-train linux-race", _extract_job_block(train_text, "linux-race")),
             ("hardware-train macos-hardware", _extract_job_block(train_text, "macos-hardware")),
         ):
-            for pkg in ("./internal/pages", "./internal/design", "./internal/dots"):
+            for pkg in ("./internal/pages", "./internal/pages/widgets", "./internal/design", "./internal/dots"):
                 self.assertIn(pkg, block, msg=f"{label} missing {pkg}")
         ci_gate_block = _extract_job_block(studio_text, "ci-gate")
         for job in ("scope", "fast-path", "linux-pr-gate", "windows-pr-gate", "race-pr-gate", "mq-linux-full", "mq-backend-race", "mq-pages-race", "mq-cross-compile", "mq-windows-full"):
             self.assertIn(job, ci_gate_block, msg=f"ci-gate missing dependency/check for {job}")
         self.assertIn("run_studio_e2e: ${{ steps.changes.outputs.run_studio_e2e }}", _extract_job_block(studio_text, "scope"))
         linux_pr_block, mq_linux_block = _extract_job_block(studio_text, "linux-pr-gate"), _extract_job_block(studio_text, "mq-linux-full")
-        for tok in ("needs.scope.outputs.run_studio_e2e == 'true'", "go -C studio test -c -o /dev/null ./tests/e2e", "go -C studio build -o /dev/null ./tests/e2e/fakeclient", "go -C studio test -count=1 -timeout 10m ./tests/e2e"):
+        for tok in ("needs.scope.outputs.run_studio_e2e == 'true'", "needs.scope.outputs.run_governance == 'true'", "go -C studio test -c -o /dev/null ./tests/e2e", "go -C studio build -o /dev/null ./tests/e2e/fakeclient", "go -C studio test -count=1 -timeout 10m ./tests/e2e"):
             self.assertIn(tok, linux_pr_block, msg=f"linux-pr-gate missing {tok}")
         self.assertIn("go -C studio test -count=1 -timeout 10m ./tests/e2e", mq_linux_block)
         self.assertNotIn("actions/cache@", studio_text)

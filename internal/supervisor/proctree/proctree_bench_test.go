@@ -202,8 +202,8 @@ func TestDiscoverWorkersDeepTreeAndEdgeCases(t *testing.T) {
 				}
 				return 0, os.ErrNotExist
 			},
-			ReadParent: func(pid int64) (int64, error) { return 1, nil },
-			ReadGroup:  func(pid int64) (int64, error) { return 100, nil },
+			ReadParent: func(_ int64) (int64, error) { return 1, nil },
+			ReadGroup:  func(_ int64) (int64, error) { return 100, nil },
 		}
 		if _, err := ops.DiscoverWorkers(Identity{PID: 100, StartTicks: 10}, 100, []Identity{{PID: 200, StartTicks: 20}}, false); !errors.Is(err, os.ErrInvalid) {
 			t.Fatalf("DiscoverWorkers(prevWorker tick mismatch) = %v, want os.ErrInvalid", err)

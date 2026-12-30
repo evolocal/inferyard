@@ -1,8 +1,10 @@
 package pages
 
 import (
+	"slices"
 	"testing"
 
+	"inferyard/internal/community"
 	"inferyard/studio/internal/core"
 )
 
@@ -171,4 +173,41 @@ func TestDeepLinkLaunchMultiEngineCLIAutoTuneHydratesDrawerNotStrataOverlay(t *t
 				s.serviceParams.vllmMemUtil, s.serviceParams.vllmKVDtype, s.serviceParams.extraArgsText)
 		}
 	})
+}
+
+func TestDeepLinkAndLeaderboardMemoryOverridePropagation(t *testing.T) {
+	s := &viewState{
+		ctx:                 t.Context(),
+		navigationViewState: navigationViewState{selected: "overview"},
+		assetsViewState: assetsViewState{
+			registry: core.Registry{
+				Engines: []core.EngineAsset{{Name: "llama-cpp-b5000", Family: "llama-cpp"}},
+			},
+		},
+	}
+
+	s.handleLaunchDeepLink("inferyard://launch?artifact_id=missing-big-model&engine=llama-cpp&context_size=16384&memory_override=1")
+	if s.community.pendingLaunchRecipe == nil || !s.community.pendingLaunchRecipe.MemoryOverride {
+		t.Fatalf("expected pendingLaunchRecipe.MemoryOverride=true, got %+v", s.community.pendingLaunchRecipe)
+	}
+
+	model := core.ModelAsset{Name: "big-model.gguf", Format: "gguf", Path: "/models/big-model.gguf"}
+	_, req := s.buildLaunchRecipePresetAndRequest(model, "llama-cpp-b5000", "llama-cpp", *s.community.pendingLaunchRecipe)
+	if !req.ForceMemoryOverride {
+		t.Fatalf("expected StandaloneStartRequest.ForceMemoryOverride=true, got %+v", req)
+	}
+
+	chips := launchConfigSummaryChips(&community.LaunchConfig{MemoryOverride: true}, nil)
+	if !slices.Contains(chips, tr("reports.detail.memory_override_badge")) {
+		t.Fatalf("expected localized memory override chip %q, got %v", tr("reports.detail.memory_override_badge"), chips)
+	}
+
+	s.launchFromLeaderboardRow(leaderboardRow{
+		ArtifactID:   "missing-row-model",
+		Engine:       "llama-cpp",
+		LaunchConfig: &community.LaunchConfig{MemoryOverride: true},
+	})
+	if s.community.pendingLaunchRecipe == nil || !s.community.pendingLaunchRecipe.MemoryOverride {
+		t.Fatalf("expected launchFromLeaderboardRow to propagate MemoryOverride, got %+v", s.community.pendingLaunchRecipe)
+	}
 }

@@ -145,7 +145,8 @@ func assessEnvironment(start, end dict, observations []dict, conditions dict, re
 	snapshots = append(snapshots, nonNilMap(end))
 	reasons.addIf(len(times) == 0, "environment_timeline_missing")
 	isDarwin := slices.ContainsFunc(snapshots, func(s dict) bool { return asString(s["platform"]) == "Darwin" })
-	for _, f := range pick(isDarwin, MacOSFields, LinuxFields) {
+	isWindows := !isDarwin && isWindowsPlatformSnapshot(snapshots)
+	for _, f := range environmentFieldsForPlatform(isDarwin, isWindows, snapshots, conditions) {
 		anyNil := slices.ContainsFunc(snapshots, func(s dict) bool { return s[f] == nil })
 		cv, ok := conditions[f]
 		reasons.addConds(
@@ -154,21 +155,23 @@ func assessEnvironment(start, end dict, observations []dict, conditions dict, re
 			condTag{ok && RequiresEnvMatch(conditions, f) && slices.ContainsFunc(snapshots, func(s dict) bool { return !deepEqualJSON(s[f], cv) }), "frozen_environment_mismatch:" + f},
 		)
 	}
-	for _, f := range []string{"pswpin", "pswpout"} {
-		vals, unknown, reset := make([]int64, len(snapshots)), false, false
-		for i, s := range snapshots {
-			if v, ok := strictInt(asMap(s["swap_pages"])[f]); !ok || v < 0 {
-				unknown = true
-				break
-			} else {
-				vals[i], reset = v, reset || (i > 0 && v < vals[i-1])
+	if !isWindows || hasAnySwapPages(snapshots) {
+		for _, f := range []string{"pswpin", "pswpout"} {
+			vals, unknown, reset := make([]int64, len(snapshots)), false, false
+			for i, s := range snapshots {
+				if v, ok := strictInt(asMap(s["swap_pages"])[f]); !ok || v < 0 {
+					unknown = true
+					break
+				} else {
+					vals[i], reset = v, reset || (i > 0 && v < vals[i-1])
+				}
 			}
+			reasons.addConds(
+				condTag{unknown, "swap_counter_unknown:" + f},
+				condTag{!unknown && reset, "swap_counter_reset:" + f},
+				condTag{!unknown && !reset && vals[len(vals)-1] > vals[0], "system_swap_activity:" + f},
+			)
 		}
-		reasons.addConds(
-			condTag{unknown, "swap_counter_unknown:" + f},
-			condTag{!unknown && reset, "swap_counter_reset:" + f},
-			condTag{!unknown && !reset && vals[len(vals)-1] > vals[0], "system_swap_activity:" + f},
-		)
 	}
 	var maxGap *int64
 	for _, row := range requests {
@@ -192,23 +195,14 @@ func assessEnvironment(start, end dict, observations []dict, conditions dict, re
 		updateMaxInt64(&maxGap, gap)
 		reasons.addConds(condTag{inside == 0 && !nearLeft, "environment_request_window_unobserved"}, condTag{gap > 2_000_000_000, "environment_sampling_gap"})
 	}
-	polSnaps := mapSlice(snapshots, func(s dict) any { return s[pick(isDarwin, "macos_power_policy", "cpu_policies")] })
 	var policies dict
-	if isDarwin {
-		ps, frozen := strSet{}, conditions["macos_power_policy"]
-		ps.addIf(!ValidPowerPolicy(frozen), "macos_power_policy_not_frozen")
-		for i, val := range polSnaps {
-			valid := ValidPowerPolicy(val)
-			ps.addConds(
-				condTag{!valid, "macos_power_policy_unavailable"},
-				condTag{valid && !deepEqualJSON(val, frozen), "macos_power_policy_frozen_mismatch"},
-				condTag{i > 0 && !deepEqualJSON(val, polSnaps[0]), "macos_power_policy_changed"},
-			)
-		}
-		pr := ps.sorted()
-		policies = dict{"complete_and_stable": len(polSnaps) > 0 && len(pr) == 0, "reasons": pr, "snapshot_count": len(polSnaps)}
-	} else {
-		policies = assessCPUPolicies(polSnaps, conditions)
+	switch {
+	case isDarwin:
+		policies = assessDarwinPowerPolicies(snapshots, conditions)
+	case isWindows:
+		policies = assessWindowsPowerPolicies(snapshots, conditions)
+	default:
+		policies = assessCPUPolicies(mapSlice(snapshots, func(s dict) any { return s["cpu_policies"] }), conditions)
 	}
 	reasons.add(policies["reasons"].([]string)...)
 	rs := reasons.sorted()
@@ -344,7 +338,7 @@ func parseExternalCPURecords(records []dict, endpoint dict) ([]externalCPUSample
 	macos, samples, lastStart := source == ExternalCPUMacOSSource, make([]externalCPUSample, 0, len(records)), int64(-1)
 	for _, row := range records {
 		rs, rf, okT := intPair(row, "read_started_ns", "read_finished_ns")
-		if row == nil || !strIn(source, ExternalCPULinuxSource, ExternalCPUMacOSSource) || asString(row["source"]) != source || !okT || rs < 0 || rf < rs || rs < lastStart {
+		if row == nil || !isKnownExternalCPUSource(source) || asString(row["source"]) != source || !okT || rs < 0 || rf < rs || rs < lastStart {
 			return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_record"}
 		}
 		lastStart = rs
@@ -364,7 +358,7 @@ func parseExternalCPURecords(records []dict, endpoint dict) ([]externalCPUSample
 			}
 			svc, hz, okSH := intPair(row, "service_ticks", "clock_ticks_per_second")
 			boot, okBoot := row["boot_id"].(string)
-			if !okH || len(hs) != pick(macos, 4, 8) || !okSH || svc < 0 || hz <= 0 || row["missing_reason"] != nil || !okBoot || boot == "" || (macos && hz != ExternalCPUMacOSTicksPerSecond) {
+			if !okH || !validExternalCPUHostLen(source, len(hs)) || !okSH || svc < 0 || hz <= 0 || row["missing_reason"] != nil || !okBoot || boot == "" || (macos && hz != ExternalCPUMacOSTicksPerSecond) {
 				return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_counters"}
 			}
 			s.known, s.host, s.service, s.bootID, s.hz = true, host, svc, boot, hz
@@ -387,7 +381,7 @@ func extCPURegressed(a, b externalCPUSample) bool {
 	}
 	return false
 }
-func extCPUSpan(a, b externalCPUSample, macos bool) (total int64, pct float64, reason string) {
+func extCPUSpan(a, b externalCPUSample, source string) (total int64, pct float64, reason string) {
 	if extCPURegressed(a, b) {
 		return 0, 0, "counter_regression"
 	}
@@ -397,10 +391,7 @@ func extCPUSpan(a, b externalCPUSample, macos bool) (total int64, pct float64, r
 	if total == 0 {
 		return 0, 0, "zero_host_interval"
 	}
-	busy := total - (b.host[3] - a.host[3])
-	if !macos {
-		busy -= b.host[4] - a.host[4]
-	}
+	busy := extCPUBusyTicks(a, b, source, total)
 	if svcDelta := b.service - a.service; svcDelta > busy {
 		return total, 0, "host_process_counter_skew"
 	} else {
@@ -413,16 +404,16 @@ func extCPUStepValid(prev, cur externalCPUSample, rawGapNS int64) bool {
 func isZeroHostStep(prev, cur externalCPUSample, rawGapNS int64) bool {
 	return extCPUStepValid(prev, cur, rawGapNS) && slices.Equal(cur.host, prev.host)
 }
-func isSubResStep(prev, cur externalCPUSample, rawGapNS int64, macos bool) bool {
+func isSubResStep(prev, cur externalCPUSample, rawGapNS int64, source string) bool {
 	if !extCPUStepValid(prev, cur, rawGapNS) {
 		return false
 	}
-	total, _, r := extCPUSpan(prev, cur, macos)
-	return total < pick(macos, minMacOSExternalCPUTicks, minExternalCPUTicks) && strIn(r, "", "zero_host_interval", "host_process_counter_skew")
+	total, _, r := extCPUSpan(prev, cur, source)
+	return total < minExternalCPUTicksFor(source, cur.hz) && strIn(r, "", "zero_host_interval", "host_process_counter_skew")
 }
 func macOSZeroFlush(samples []externalCPUSample, zStart, zEnd int, rawGapNS int64, maxZeroSpanNS float64) (int, float64, string, bool) {
 	if nextIdx := zEnd + 1; nextIdx < len(samples) && extCPUStepValid(samples[zEnd], samples[nextIdx], rawGapNS) && float64(samples[nextIdx].at-samples[zStart].at) <= maxZeroSpanNS {
-		total, pct, reason := extCPUSpan(samples[zStart], samples[nextIdx], true)
+		total, pct, reason := extCPUSpan(samples[zStart], samples[nextIdx], ExternalCPUMacOSSource)
 		return nextIdx, pct, reason, total >= minMacOSExternalCPUTicks
 	}
 	return 0, 0, "", false
@@ -437,8 +428,8 @@ func appendCoalesced(intervals []dict, samples []externalCPUSample, startIdx, fr
 	return intervals
 }
 
-func appendSubResExternalCPU(intervals []dict, samples []externalCPUSample, runStart, runEnd int, maxCoalesceNS float64, macos bool) []dict {
-	minTicks, n := pick(macos, minMacOSExternalCPUTicks, minExternalCPUTicks), runEnd-runStart
+func appendSubResExternalCPU(intervals []dict, samples []externalCPUSample, runStart, runEnd int, maxCoalesceNS float64, source string) []dict {
+	minTicks, n := minExternalCPUTicksFor(source, samples[runStart].hz), runEnd-runStart
 	cumTicks := make([]int64, n+1)
 	for k := range n {
 		var step int64
@@ -458,7 +449,7 @@ func appendSubResExternalCPU(intervals []dict, samples []externalCPUSample, runS
 			hi--
 		}
 		for k := nextTrue[min(lo, n+1)]; lo <= hi && k <= hi; k = nextTrue[k+1] {
-			if _, _, r := extCPUSpan(samples[runStart+j], samples[runStart+k], macos); r == "" {
+			if _, _, r := extCPUSpan(samples[runStart+j], samples[runStart+k], source); r == "" {
 				canCover[j], nextEnd[j] = true, k
 				break
 			}
@@ -475,7 +466,7 @@ func appendSubResExternalCPU(intervals []dict, samples []externalCPUSample, runS
 		} else {
 			for k := j + 1; k <= n && float64(samples[runStart+k].at-samples[runStart+j].at) <= maxCoalesceNS; k++ {
 				if cumTicks[k]-cumTicks[j] >= minTicks {
-					if _, _, r := extCPUSpan(samples[runStart+j], samples[runStart+k], macos); r == "" {
+					if _, _, r := extCPUSpan(samples[runStart+j], samples[runStart+k], source); r == "" {
 						endIdx = k
 						break
 					}
@@ -483,7 +474,7 @@ func appendSubResExternalCPU(intervals []dict, samples []externalCPUSample, runS
 			}
 		}
 		if endIdx > j {
-			_, pct, _ := extCPUSpan(samples[runStart+j], samples[runStart+endIdx], macos)
+			_, pct, _ := extCPUSpan(samples[runStart+j], samples[runStart+endIdx], source)
 			emit(j, endIdx, pct, "")
 			j = endIdx
 			continue
@@ -492,7 +483,7 @@ func appendSubResExternalCPU(intervals []dict, samples []externalCPUSample, runS
 		for lim+1 <= n && !canCover[lim] && float64(samples[runStart+lim+1].at-samples[runStart+j].at) <= maxCoalesceNS {
 			lim++
 		}
-		_, _, r := extCPUSpan(samples[runStart+j], samples[runStart+lim], macos)
+		_, _, r := extCPUSpan(samples[runStart+j], samples[runStart+lim], source)
 		emit(j, lim, nil, firstStr(r, "below_resolution_interval"))
 		j = lim
 	}
@@ -541,9 +532,9 @@ func reduceExternalCPU(records []dict, endpoint dict, intervalMS int64, policyMa
 				continue
 			}
 		}
-		if isSubResStep(prev, cur, rawGapNS, macos) {
+		if isSubResStep(prev, cur, rawGapNS, source) {
 			rStart, rEnd := i-1, i
-			for rEnd+1 < len(samples) && isSubResStep(samples[rEnd], samples[rEnd+1], rawGapNS, macos) {
+			for rEnd+1 < len(samples) && isSubResStep(samples[rEnd], samples[rEnd+1], rawGapNS, source) {
 				rEnd++
 			}
 			if macos {
@@ -553,15 +544,15 @@ func reduceExternalCPU(records []dict, endpoint dict, intervalMS int64, policyMa
 				}
 				if zStart > rStart && zStart < rEnd {
 					if _, _, _, ok := macOSZeroFlush(samples, zStart, rEnd, rawGapNS, maxZeroSpanNS); ok {
-						intervals, i = appendSubResExternalCPU(intervals, samples, rStart, zStart, maxCoalesceNS, macos), zStart+1
+						intervals, i = appendSubResExternalCPU(intervals, samples, rStart, zStart, maxCoalesceNS, source), zStart+1
 						continue
 					}
 				}
 			}
-			intervals, i = appendSubResExternalCPU(intervals, samples, rStart, rEnd, maxCoalesceNS, macos), rEnd+1
+			intervals, i = appendSubResExternalCPU(intervals, samples, rStart, rEnd, maxCoalesceNS, source), rEnd+1
 			continue
 		}
-		_, pct, r := extCPUSpan(prev, cur, macos)
+		_, pct, r := extCPUSpan(prev, cur, source)
 		intervals, i = append(intervals, extRow(prev.at, cur, pick[any](r == "", pct, nil), r)), i+1
 	}
 	validCnt := 0
@@ -579,7 +570,7 @@ func reduceExternalCPU(records []dict, endpoint dict, intervalMS int64, policyMa
 		"observed_max_percent": ptrVal(maxPct), "comparison_eligible": false,
 		"limitations": []string{
 			"host_capacity_percent_not_single_core_percent", "host_busy_minus_bound_pid_includes_collector_kernel_and_other_work",
-			pick(macos, "darwin_user_nice_system_idle_seconds_converted_to_microseconds", "iowait_excluded_guest_not_double_counted"),
+			extCPUSourceLimitation(source),
 			"service_children_not_subtracted", "sequential_reads_not_atomic_no_negative_clamping", "request_coverage_and_frozen_threshold_assessed_separately",
 		},
 	}, nil

@@ -140,12 +140,19 @@ func ActivePolicy() Policy {
 func MergePolicies(base Policy, overlays ...Policy) Policy {
 	merged := normalizePolicy(base)
 	advIndex := make(map[string]int, len(merged.Advisories))
+	protectedBlocks := make(map[string]bool, len(merged.Advisories))
 	for i, a := range merged.Advisories {
 		advIndex[a.ID] = i
+		if a.Status == "active" && a.Severity == VerdictBlock {
+			protectedBlocks[a.ID] = true
+		}
 	}
 	for _, ov := range overlays {
 		norm := normalizePolicy(ov)
 		for _, a := range norm.Advisories {
+			if protectedBlocks[a.ID] {
+				continue
+			}
 			if idx, exists := advIndex[a.ID]; exists {
 				merged.Advisories[idx] = a
 			} else {
@@ -333,6 +340,35 @@ func validateAdvisory(i int, a Advisory, seenID map[string]bool) []string {
 	return errs
 }
 
+func familyHintMatchesKey(hint, fam string) bool {
+	return fam == hint || strings.HasPrefix(hint, fam+"-")
+}
+
+func isFamilyIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '.'
+}
+
+func containsFamilyToken(text, fam string) bool {
+	if fam == "" || text == "" {
+		return false
+	}
+	for off := 0; off < len(text); {
+		idx := strings.Index(text[off:], fam)
+		if idx < 0 {
+			return false
+		}
+		start := off + idx
+		end := start + len(fam)
+		leftOK := start == 0 || !isFamilyIdentChar(text[start-1])
+		rightOK := end == len(text) || !isFamilyIdentChar(text[end])
+		if leftOK && rightOK {
+			return true
+		}
+		off = start + 1
+	}
+	return false
+}
+
 func IsTrustedTemplateHash(sha256Hex, familyHint string, policy Policy) (trusted bool, familyHasBaseline bool) {
 	pol := effectivePolicy(policy)
 	h := strings.ToLower(strings.TrimSpace(sha256Hex))
@@ -342,7 +378,7 @@ func IsTrustedTemplateHash(sha256Hex, familyHint string, policy Policy) (trusted
 	hint := normalizeFamilyKey(familyHint)
 	if hint != "" {
 		for fam, list := range pol.TrustedChatTemplates {
-			if fam == hint || strings.HasPrefix(hint, fam) || strings.HasPrefix(fam, hint) {
+			if familyHintMatchesKey(hint, fam) {
 				familyHasBaseline = true
 				for _, t := range list {
 					if t.SHA256 == h {
@@ -351,13 +387,14 @@ func IsTrustedTemplateHash(sha256Hex, familyHint string, policy Policy) (trusted
 				}
 			}
 		}
+		return false, familyHasBaseline
 	}
 	for _, list := range pol.TrustedChatTemplates {
 		for _, t := range list {
 			if t.SHA256 == h {
-				return true, familyHasBaseline
+				return true, false
 			}
 		}
 	}
-	return false, familyHasBaseline
+	return false, false
 }

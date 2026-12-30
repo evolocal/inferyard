@@ -23,11 +23,11 @@ type Candidate struct {
 	QualityRank, FeaturedRank int
 }
 type candidateRank struct {
-	index                                        int
-	candidate                                    Candidate
-	measured, qualified, atContext, coding, core bool
-	passed, total                                int
-	rate                                         float64
+	index                                                  int
+	candidate                                              Candidate
+	measured, qualified, atContext, coding, core, thinking bool
+	passed, total                                          int
+	rate                                                   float64
 }
 
 func positive(v *float64) bool         { return v != nil && *v > 0 && !math.IsInf(*v, 0) }
@@ -74,7 +74,7 @@ func rankCandidate(i int, c Candidate, intent string) candidateRank {
 		r.candidate.Evidence = nil
 		return r
 	}
-	r.measured, r.passed, r.total, r.core = true, *ev.Passed, *ev.Total, ev.Suite == "zh-core"
+	r.measured, r.passed, r.total, r.core, r.thinking = true, *ev.Passed, *ev.Total, ev.Suite == "zh-core", ev.ReasoningMode == RecommendationReasoningMode
 	r.atContext = intent == "long_context" && ev.context() == LongContext && !c.ReferenceOnly
 	if intent == "coding" && ev.hasCodingScore() {
 		r.coding, r.passed, r.total = true, *ev.CodingPassed, *ev.CodingTotal
@@ -96,6 +96,7 @@ func (r candidateRank) betterBase(other candidateRank) int {
 	if d := cmp.Or(
 		prefer(r.eligible(), other.eligible()), prefer(r.atContext, other.atContext),
 		prefer(r.coding, other.coding), prefer(r.core, other.core),
+		prefer(r.thinking, other.thinking),
 		prefer(r.qualified, other.qualified), prefer(r.measured, other.measured),
 		cmp.Compare(other.rate, r.rate),
 	); d != 0 {
@@ -233,12 +234,7 @@ func RecommendCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, hw Har
 	if cat == nil {
 		return snap
 	}
-	allIDs := make(map[string]bool, len(cat.Models))
-	for _, fam := range cat.Models {
-		if fam.Status == "" || fam.Status == "active" {
-			allIDs[fam.ID] = true
-		}
-	}
+	allIDs, baseLookup := buildRawBaseModelLookup(cat.Models)
 	for _, fam := range cat.Models {
 		if fam.Status != "" && fam.Status != "active" {
 			continue
@@ -257,7 +253,7 @@ func RecommendCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, hw Har
 			}
 		}
 		snap.Families = append(snap.Families, RecommendedModel{
-			baseGroup: resolveBaseModelGroup(fam.ID, allIDs),
+			baseGroup: resolveBaseModelGroup(fam.ID, fam.BaseModel, allIDs, baseLookup),
 			ID:        fam.ID, Title: fam.Title, Publisher: fam.Publisher, BaseModel: fam.BaseModel, Architecture: fam.Architecture,
 			Params: fam.Params, License: fam.License, MaxContext: fam.MaxContext,
 			Intents: copyStringsOrEmpty(fam.Intents), Capabilities: copyStringsOrEmpty(fam.Capabilities),
@@ -301,7 +297,11 @@ func evaluateFamilyVariants(fam RawModel, evidence map[string][]RawEvidence, hw 
 	for _, art := range fam.Artifacts {
 		profiles := art.Profiles
 		if len(profiles) == 0 {
-			profiles = []RawProfile{{Engine: "llama-cpp"}}
+			if strings.EqualFold(strings.TrimSpace(art.Format), "gguf") {
+				profiles = []RawProfile{{Engine: "llama-cpp"}}
+			} else {
+				continue
+			}
 		}
 		for _, profile := range profiles {
 			v, ok := evaluateVariant(art, profile, evidence[art.ID], hw, opts.Intent).forEngine(opts.Engine, hw)
@@ -347,28 +347,17 @@ func evaluateVariant(art RawArtifact, profile RawProfile, evEntries []RawEvidenc
 	return v.ForRun(engine, fitBackend, ctx).WithHardwareBudget(hw)
 }
 
-func resolveBaseModelGroup(id string, knownIDs map[string]bool) string {
-	best := id
-	for other := range knownIDs {
-		if len(other) < len(best) && strings.HasPrefix(id, other+"-") {
-			best = other
-		}
-	}
-	return best
-}
-
-func spotlightBaseGroup(fam RecommendedModel, knownIDs map[string]bool) string {
+func spotlightBaseGroup(fam RecommendedModel, knownIDs map[string]bool, baseLookup map[string]string) string {
 	if fam.baseGroup != "" {
 		return fam.baseGroup
 	}
-	return resolveBaseModelGroup(fam.ID, knownIDs)
+	return resolveBaseModelGroup(fam.ID, fam.BaseModel, knownIDs, baseLookup)
 }
 
 func BuildSpotlight(families []RecommendedModel) Spotlight {
 	eligible := make([]RecommendedModel, 0, len(families))
-	knownIDs := make(map[string]bool, len(families))
+	knownIDs, baseLookup := buildRecommendedBaseModelLookup(families)
 	for _, fam := range families {
-		knownIDs[fam.ID] = true
 		if fam.BestVariant.Fit.Level != FitIncompatible {
 			eligible = append(eligible, fam)
 		}
@@ -377,17 +366,17 @@ func BuildSpotlight(families []RecommendedModel) Spotlight {
 		return Spotlight{SidePicks: []SpotlightPick{}}
 	}
 	used := map[string]bool{eligible[0].ID: true}
-	usedGroups := map[string]bool{spotlightBaseGroup(eligible[0], knownIDs): true}
+	usedGroups := map[string]bool{spotlightBaseGroup(eligible[0], knownIDs, baseLookup): true}
 	primary := SpotlightPick{Role: "primary", FamilyID: eligible[0].ID, ArtifactID: eligible[0].BestVariant.ID}
 	sidePicks := make([]SpotlightPick, 0, 3)
 	addPick := func(role string, fam RecommendedModel) {
 		used[fam.ID] = true
-		usedGroups[spotlightBaseGroup(fam, knownIDs)] = true
+		usedGroups[spotlightBaseGroup(fam, knownIDs, baseLookup)] = true
 		sidePicks = append(sidePicks, SpotlightPick{Role: role, FamilyID: fam.ID, ArtifactID: fam.BestVariant.ID})
 	}
 	pickRole := func(role string, pred func(RecommendedModel) bool) {
 		for _, fam := range eligible {
-			if !used[fam.ID] && !usedGroups[spotlightBaseGroup(fam, knownIDs)] && pred(fam) {
+			if !used[fam.ID] && !usedGroups[spotlightBaseGroup(fam, knownIDs, baseLookup)] && pred(fam) {
 				addPick(role, fam)
 				return
 			}
@@ -402,7 +391,7 @@ func BuildSpotlight(families []RecommendedModel) Spotlight {
 		if len(sidePicks) >= 3 {
 			break
 		}
-		if !used[fam.ID] && !usedGroups[spotlightBaseGroup(fam, knownIDs)] {
+		if !used[fam.ID] && !usedGroups[spotlightBaseGroup(fam, knownIDs, baseLookup)] {
 			addPick("balanced", fam)
 		}
 	}
@@ -410,17 +399,22 @@ func BuildSpotlight(families []RecommendedModel) Spotlight {
 }
 
 func (ev *RawEvidence) UsableForRecommendation() bool {
-	return ev != nil && ev.ReasoningMode == RecommendationReasoningMode && IsValidEvidenceEntry(*ev)
+	return ev != nil && (ev.ReasoningMode == RecommendationReasoningMode || ev.ReasoningMode == "off") && IsValidEvidenceEntry(*ev)
 }
 func (ev *RawEvidence) hasCodingScore() bool {
 	return ev != nil && ev.CodingPassed != nil && ev.CodingTotal != nil && *ev.CodingTotal > 0 && *ev.CodingPassed >= 0 && *ev.CodingPassed <= *ev.CodingTotal
 }
-func (ev *RawEvidence) matches(engine, backend string) bool {
-	return ev != nil && cmp.Or(normalizeEvidenceEngine(engine), engine) == cmp.Or(normalizeEvidenceEngine(ev.Engine), ev.Engine) && slices.Contains(ev.Backends, backend)
+func (ev *RawEvidence) matchesEngine(engineName string) bool {
+	return ev != nil && cmp.Or(normalizeEvidenceEngine(engineName), engineName) == cmp.Or(normalizeEvidenceEngine(ev.Engine), ev.Engine)
+}
+func (ev *RawEvidence) matches(engineName, backend string) bool {
+	if backend == "rocm" {
+		backend = "hip"
+	}
+	return ev.matchesEngine(engineName) && slices.Contains(ev.Backends, backend)
 }
 func (ev *RawEvidence) matchesDevice(device string) bool {
-	device = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(device)), "nvidia geforce ")
-	return device != "" && strings.Contains(strings.ToLower(ev.HardwareLabel), device)
+	return ev != nil && deviceMatchesLabel(device, ev.HardwareLabel)
 }
 func (ev *RawEvidence) referenceOnly(device string, context int64) bool {
 	if ev == nil {
@@ -436,6 +430,7 @@ func betterEvidence(a, b *RawEvidence, device string, context int64) bool {
 	}
 	for _, pair := range [][2]bool{
 		{a.Suite == "zh-core", b.Suite == "zh-core"},
+		{a.ReasoningMode == RecommendationReasoningMode, b.ReasoningMode == RecommendationReasoningMode},
 		{a.context() == context, b.context() == context},
 		{a.matchesDevice(device), b.matchesDevice(device)},
 	} {
@@ -485,29 +480,6 @@ func (v RecommendedVariant) ForRun(engine, backend string, context int64) Recomm
 	return v
 }
 
-func (v RecommendedVariant) DirectoryQuant() string {
-	hw, hasHW := engine.HardwareOf(v.Engine)
-	switch quant := strings.ToLower(v.Quantization); {
-	case quant == "pytorch_bin":
-		return "pytorch_bin"
-	case quant == "hf_quant", strings.Contains(quant, "awq"), strings.Contains(quant, "gptq"):
-		return "hf_quant"
-	case (hasHW && hw.AppleSiliconOnly), v.Publisher == "mlx-community", quant == "mlx":
-		return "mlx"
-	}
-	return ""
-}
-func DirectoryEngineCompatible(quant, engineName string, metal bool) bool {
-	caps, ok := engine.CapabilitiesOf(engineName)
-	if !ok || caps.RequiresRuntimeConfig || !engine.SupportsFormat(engineName, engine.ModelFormatDirectory) {
-		return false
-	}
-	hw, _ := engine.HardwareOf(engineName)
-	if hw.AppleSiliconOnly {
-		return quant != "hf_quant" && quant != "pytorch_bin"
-	}
-	return quant != "mlx" || (metal && hw.SupportsAppleMetalVenv)
-}
 func (v RecommendedVariant) forEngine(engineName string, hw HardwareProfile) (RecommendedVariant, bool) {
 	if engineName == "all" || engineName == v.Engine {
 		return v, true
@@ -521,15 +493,30 @@ func (v RecommendedVariant) forEngine(engineName string, hw HardwareProfile) (Re
 	ctx := defaultRecommendedContext
 	switch v.Format {
 	case "directory":
-		if !DirectoryEngineCompatible(v.DirectoryQuant(), engineName, v.Fit.Backend == "metal") {
+		if caps.RequiresRuntimeConfig {
+			if !hasCaps || !engine.SupportsFormat(engineName, engine.ModelFormatDirectory) || !v.hasEvidenceForEngine(engineName, v.Fit.Backend) {
+				return v, false
+			}
+		} else if !DirectoryEngineCompatible(v.DirectoryQuant(), engineName, v.Fit.Backend == "metal") {
 			return v, false
 		}
 		if v.RecommendedContext >= LongContext {
 			ctx = v.RecommendedContext
 		}
 	case "gguf":
-		if !hasCaps || caps.RequiresRuntimeConfig || origCaps.RequiresRuntimeConfig || v.PolystrataFamily != "" ||
-			!engine.SupportsFormat(engineName, engine.ModelFormatGGUF) {
+		if !hasCaps || !engine.SupportsFormat(engineName, engine.ModelFormatGGUF) {
+			return v, false
+		}
+		if caps.RequiresRuntimeConfig {
+			if !v.hasEvidenceForEngine(engineName, v.Fit.Backend) {
+				return v, false
+			}
+		} else if origCaps.RequiresRuntimeConfig || v.PolystrataFamily != "" {
+			return v, false
+		}
+		ctx = cmp.Or(v.RecommendedContext, defaultRecommendedContext)
+	case "strata_pack":
+		if !hasCaps || !engine.SupportsFormat(engineName, engine.ModelFormatStrataPack) || !v.hasEvidenceForEngine(engineName, v.Fit.Backend) {
 			return v, false
 		}
 		ctx = cmp.Or(v.RecommendedContext, defaultRecommendedContext)

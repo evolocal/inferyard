@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -149,6 +150,9 @@ var (
 	liveMu      sync.RWMutex
 	liveCatalog *VerifiedCatalog
 
+	reGPUSeriesToken = regexp.MustCompile(`(?i)(?:rtx|gtx)\s*([1-9]0)\d*`)
+	reBareGPUSeries  = regexp.MustCompile(`^([1-9]0)$`)
+
 	canonicalFamilyOrder = []string{
 		"llama-cpp",
 		"mlx-lm",
@@ -289,11 +293,11 @@ func (c *VerifiedCatalog) buildIndex() error {
 				}
 				bref := buildRef{family: fam, release: rel, build: b}
 				c.byBuildID[b.ID] = bref
-				for idx, a := range b.Artifacts {
+				for _, a := range b.Artifacts {
 					if err := recordArtifact(a); err != nil {
 						return err
 					}
-					if idx == 0 {
+					if _, exists := c.byBuildURL[a.URL]; !exists {
 						c.byBuildURL[a.URL] = bref
 					}
 				}
@@ -414,6 +418,20 @@ func (b EngineBuild) PrimaryArtifact() (Artifact, bool) {
 	return b.Artifacts[0], true
 }
 
+func normalizeGPUSeries(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return ""
+	}
+	if m := reBareGPUSeries.FindStringSubmatch(s); len(m) == 2 {
+		return m[1]
+	}
+	if m := reGPUSeriesToken.FindStringSubmatch(s); len(m) == 2 {
+		return m[1]
+	}
+	return s
+}
+
 func (r EngineRelease) FindBuild(platform, backend string) (EngineBuild, bool) {
 	for _, b := range r.Builds {
 		if b.Platform == platform && (backend == "" || b.Backend == backend) {
@@ -424,10 +442,34 @@ func (r EngineRelease) FindBuild(platform, backend string) (EngineBuild, bool) {
 }
 
 func (r EngineRelease) FindBuildByGPUSeries(platform, series string) (EngineBuild, bool) {
+	want := normalizeGPUSeries(series)
 	for _, b := range r.Builds {
-		if b.Platform == platform && b.GPUSeries == series {
+		if b.Platform == platform && normalizeGPUSeries(b.GPUSeries) == want {
 			return b, true
 		}
 	}
 	return EngineBuild{}, false
+}
+
+func (r EngineRelease) FindBuildForGPU(platform, backend, gpuSeries string) (EngineBuild, bool) {
+	want := normalizeGPUSeries(gpuSeries)
+	if want != "" {
+		for _, b := range r.Builds {
+			if b.Platform == platform && (backend == "" || b.Backend == backend) && normalizeGPUSeries(b.GPUSeries) == want {
+				return b, true
+			}
+		}
+		for _, b := range r.Builds {
+			if b.Platform == platform && (backend == "" || b.Backend == backend) && strings.TrimSpace(b.GPUSeries) == "" {
+				return b, true
+			}
+		}
+		return EngineBuild{}, false
+	}
+	for _, b := range r.Builds {
+		if b.Platform == platform && (backend == "" || b.Backend == backend) && strings.TrimSpace(b.GPUSeries) == "" {
+			return b, true
+		}
+	}
+	return r.FindBuild(platform, backend)
 }

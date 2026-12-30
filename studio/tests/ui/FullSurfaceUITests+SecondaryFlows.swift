@@ -3,7 +3,6 @@ import XCTest
 
 @MainActor
 extension FullSurfaceUITests {
-    // MARK: - Phase 3: Benchmarks, Reports, Compare & Share Card
 
     func verifyBenchmarksAndReports() {
         verifyBenchmarksPage()
@@ -241,8 +240,6 @@ extension FullSurfaceUITests {
         click("返回报告列表", timeout: 15)
     }
 
-    // MARK: - Phase 3b: Optimize & Auto-Tune
-
     func waitForSegmentControl(_ name: String, timeout: TimeInterval = 10) -> XCUIElement {
         let pred = NSPredicate(format: "title == %@ OR label == %@", name, name)
         let candidates = [
@@ -454,8 +451,6 @@ extension FullSurfaceUITests {
             self.textExists("受管服务") || self.textExists("暂无运行中的受管服务")
         }
     }
-
-    // MARK: - Phase 4: Leaderboard, My Space, Feedback, Bell, Settings & App Update
 
     func verifyLeaderboardSpaceFeedbackSettingsAndUpdate() {
         verifyLeaderboardPage()
@@ -677,8 +672,6 @@ extension FullSurfaceUITests {
         if buttonMatching("立即更新").exists && buttonMatching("立即更新").isEnabled {
             click("立即更新", timeout: 10)
         }
-        // Verify download + SHA-256 verification reaches UpdateReadyToApply without clicking "更新并重启"
-        // (applyPlatformUpdate on macOS runs hdiutil attach / replaces the .app bundle and quits the app).
         wait("App Update finishes download and SHA-256 verification for v9.9.9", timeout: 30) {
             self.anyTextContains("9.9.9")
                 && self.buttonMatching("更新并重启").exists
@@ -690,8 +683,6 @@ extension FullSurfaceUITests {
             !self.buttonMatching("更新并重启").exists && !self.buttonMatching("稍后").exists
         }
     }
-
-    // MARK: - Phase 5: Real Wide-Window (1740x950) & Dark Mode Visual Audit (5K/Wide Displays Only)
 
     private func resizeStudioWindowTo(width: CGFloat, height: CGFloat) -> Bool {
         let updatedW = resizeMainWindow(toWidth: width, tolerance: 40, maxAttempts: 4)
@@ -710,19 +701,16 @@ extension FullSurfaceUITests {
         guard hasWideScreen else {
             return
         }
-        // Reset font size to Default ("默认") and theme to Light ("浅色") before wide shots.
         selectTab("通用", timeout: 10)
         _ = selectSegment("默认", reveal: true, timeout: 8)
         _ = selectSegment("浅色", reveal: true, timeout: 8)
 
         guard resizeStudioWindowTo(width: 1740, height: 950) else { return }
 
-        // 1. Wide Overview (7:5 asymmetric workbench)
         navigateSidebar("总览", workspace: "使用模型工作区")
         expectText("本地模型与引擎", timeout: 10)
         settleWideShot("W1-Overview-Wide-1740")
 
-        // 2. Wide Services Empty (1120px dual-col hero + live memory) -> click 立即运行!
         navigateSidebar("服务与应用", workspace: "使用模型工作区")
         expectText("启动你的首个本地推理服务", timeout: 10)
         settleWideShot("W2-Services-Empty-Wide-1740")
@@ -731,7 +719,6 @@ extension FullSurfaceUITests {
             waitForManagedServiceRunning(label: "fake llama-server", timeout: 60)
             settleWideShot("W3-Services-Running-Merged-Dock-Wide-1740")
 
-            // 3. Wide Clients 7:5 Master-Detail
             let clientsTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "应用接入", "应用接入")).firstMatch
             let clientsRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "应用接入", "应用接入")).firstMatch
             let clientsTarget = clientsTab.exists ? clientsTab : clientsRadio
@@ -741,7 +728,6 @@ extension FullSurfaceUITests {
                 settleWideShot("W4-Clients-MasterDetail-Wide-1740")
             }
 
-            // 4. Wide Chat 3-Col
             let chatNav = buttonMatching("对话")
             if poll(timeout: 10.0, condition: { chatNav.exists && chatNav.isEnabled }) {
                 chatNav.click()
@@ -749,27 +735,22 @@ extension FullSurfaceUITests {
             }
         }
 
-        // 5. Wide Models (Installed & Downloadable)
         navigateSidebar("模型", workspace: "使用模型工作区")
         selectTab("已安装", timeout: 10)
         settleWideShot("W6-Models-Installed-Wide-1740")
         selectTab("可下载", timeout: 10)
         settleWideShot("W6b-Models-Downloadable-Wide-1740")
 
-        // 6. Wide Engines
         navigateSidebar("引擎", workspace: "使用模型工作区")
         settleWideShot("W7-Engines-Wide-1740")
 
-        // 7. Wide Benchmarks Preflight & Real Suites
         navigateSidebar("测评任务", workspace: "模型测评工作区")
         selectTab("当前任务", timeout: 10)
         settleWideShot("W8-Benchmarks-Wide-1740")
 
-        // 8. Wide Leaderboard + Hardware Anchor
         navigateSidebar("社区榜单", workspace: "模型测评工作区")
         settleWideShot("W9-Leaderboard-Wide-1740")
 
-        // 9. Dark Theme Wide Shots (Settings, Overview, Services Merged Dock)
         navigateSidebar("设置")
         selectTab("通用", timeout: 10)
         _ = selectSegment("深色", reveal: true, timeout: 10)
@@ -782,7 +763,6 @@ extension FullSurfaceUITests {
         selectTab("模型服务", timeout: 10)
         settleWideShot("W12-Dark-Services-Merged-Dock-Wide-1740")
 
-        // Cleanly stop service & restore Light theme before tearDown.
         if buttonMatching("停止").exists {
             stopManagedService(label: "fake llama-server", timeout: 60)
         }

@@ -151,6 +151,17 @@ func extractGoConsts(t *testing.T, filePath string) map[string]string {
 	return consts
 }
 
+func assertUniqueStrings(t *testing.T, owner, field string, items []string) {
+	t.Helper()
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		if seen[item] {
+			t.Errorf("%s has duplicate %s entry %q", owner, field, item)
+		}
+		seen[item] = true
+	}
+}
+
 func assertFilesExist(t *testing.T, root, owner string, refs []string) {
 	t.Helper()
 	for _, ref := range refs {
@@ -176,6 +187,8 @@ func TestTopologySchemaAndReferentialIntegrity(t *testing.T) {
 			t.Errorf("duplicate node id %q", n.ID)
 		}
 		nodesByID[n.ID] = n
+		assertUniqueStrings(t, "node:"+n.ID, "endpoints", n.Endpoints)
+		assertUniqueStrings(t, "node:"+n.ID, "source_refs", n.SourceRefs)
 		assertFilesExist(t, root, "node:"+n.ID, n.SourceRefs)
 	}
 
@@ -191,6 +204,7 @@ func TestTopologySchemaAndReferentialIntegrity(t *testing.T) {
 		if _, ok := nodesByID[e.To]; !ok {
 			t.Errorf("edge %q references unknown to node %q", e.ID, e.To)
 		}
+		assertUniqueStrings(t, "edge:"+e.ID, "source_refs", e.SourceRefs)
 		assertFilesExist(t, root, "edge:"+e.ID, e.SourceRefs)
 	}
 
@@ -200,6 +214,8 @@ func TestTopologySchemaAndReferentialIntegrity(t *testing.T) {
 			t.Errorf("duplicate deployment id %q", d.ID)
 		}
 		seenDeps[d.ID] = true
+		assertUniqueStrings(t, "deployment:"+d.ID, "workflows", d.Workflows)
+		assertUniqueStrings(t, "deployment:"+d.ID, "source_refs", d.SourceRefs)
 		assertFilesExist(t, root, "deployment:"+d.ID, d.Workflows)
 		assertFilesExist(t, root, "deployment:"+d.ID, d.SourceRefs)
 	}
@@ -210,6 +226,7 @@ func TestTopologySchemaAndReferentialIntegrity(t *testing.T) {
 			t.Errorf("duplicate cross_repo_contract id %q", c.ID)
 		}
 		seenContracts[c.ID] = true
+		assertUniqueStrings(t, "contract:"+c.ID, "source_refs", c.SourceRefs)
 		assertFilesExist(t, root, "contract:"+c.ID, c.SourceRefs)
 	}
 }

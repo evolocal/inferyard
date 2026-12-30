@@ -38,14 +38,28 @@ var (
 
 func parseMemGB(numText, unit string) *float64 {
 	v, err := strconv.ParseFloat(numText, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v > 65536 {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
 		return nil
 	}
 	if strings.HasPrefix(strings.ToLower(unit), "t") {
 		v *= 1024
 	}
+	if v > 65536 {
+		return nil
+	}
 	rounded := math.Round(v*10) / 10
+	if rounded <= 0 || rounded > 65536 {
+		return nil
+	}
 	return &rounded
+}
+
+func titleCaseASCIIWords(s string) string {
+	parts := strings.Fields(strings.ReplaceAll(s, "-", " "))
+	for i, p := range parts {
+		parts[i] = strings.ToUpper(p[:1]) + strings.ToLower(p[1:])
+	}
+	return strings.Join(parts, " ")
 }
 
 func isUnknownHWText(raw string) bool {
@@ -95,7 +109,7 @@ func DeriveHardwareSpec(hardwareLabel, hardwareClass string) *HardwareSpec {
 	switch vendor {
 	case "apple":
 		if m := hwAppleChipRe.FindStringSubmatch(primary); len(m) > 1 {
-			chipFamily = "Apple " + strings.ToUpper(strings.ReplaceAll(m[1], "-", " "))
+			chipFamily = "Apple " + titleCaseASCIIWords(m[1])
 		}
 	case "nvidia":
 		if m := hwNvidiaChip.FindStringSubmatch(primary); len(m) > 1 {

@@ -199,6 +199,37 @@ func checkCatalogSourcesAgainstPolicy(label, publisher, sha string, srcs map[str
 			}
 		}
 	}
+	if ps := asMap(srcs["polystrata"]); ps != nil {
+		if gguf := asMap(ps["gguf_sources"]); gguf != nil {
+			mainSHAs := cleanNonEmptyStrings([]string{sha, asString(gguf["sha256"])})
+			draftSHAs := cleanNonEmptyStrings([]string{asString(gguf["draft_sha256"])})
+			for _, psSrc := range []struct {
+				field, platform, repo string
+				shas                  []string
+			}{
+				{"polystrata.gguf_sources.huggingface_repo", "huggingface", asString(gguf["huggingface_repo"]), mainSHAs},
+				{"polystrata.gguf_sources.modelscope_repo", "modelscope", asString(gguf["modelscope_repo"]), mainSHAs},
+				{"polystrata.gguf_sources.draft_huggingface_repo", "huggingface", asString(gguf["draft_huggingface_repo"]), draftSHAs},
+				{"polystrata.gguf_sources.draft_modelscope_repo", "modelscope", asString(gguf["draft_modelscope_repo"]), draftSHAs},
+			} {
+				if strings.TrimSpace(psSrc.repo) == "" && len(psSrc.shas) == 0 {
+					continue
+				}
+				checkedSource = true
+				findings := modelguard.MatchAdvisory(modelguard.SourceIdentity{
+					Platform:    psSrc.platform,
+					Repo:        psSrc.repo,
+					Publisher:   publisher,
+					FileSHA256s: psSrc.shas,
+				}, pol)
+				for _, f := range findings {
+					if f.Severity == modelguard.VerdictBlock {
+						errs = append(errs, fmt.Sprintf("%s.%s: blocked by security advisory %s (%s)", label, psSrc.field, f.AdvisoryID, f.Message))
+					}
+				}
+			}
+		}
+	}
 	if !checkedSource && (sha != "" || publisher != "") {
 		findings := modelguard.MatchAdvisory(modelguard.SourceIdentity{
 			Publisher:   publisher,

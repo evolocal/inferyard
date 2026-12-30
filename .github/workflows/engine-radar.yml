@@ -212,7 +212,7 @@ jobs:
         shell: bash
         run: rm -rf "${{ runner.temp }}/engine-gate-work"
       - name: Download frozen candidate bundle
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: engine-gate-candidate
           path: ${{ runner.temp }}/engine-gate-work/plan
@@ -272,7 +272,7 @@ jobs:
         shell: bash
         run: rm -rf "${{ runner.temp }}/engine-gate-work"
       - name: Download frozen candidate bundle
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: engine-gate-candidate
           path: ${{ runner.temp }}/engine-gate-work/plan
@@ -362,7 +362,7 @@ jobs:
           exit 0
       - name: Download source archive artifact (fallback)
         if: steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: daily-repo-source
           path: ${{ runner.temp }}/daily-source
@@ -395,7 +395,7 @@ jobs:
         shell: pwsh
         run: Remove-Item -Recurse -Force "$env:RUNNER_TEMP\engine-gate-work" -ErrorAction SilentlyContinue
       - name: Download frozen candidate bundle
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: engine-gate-candidate
           path: ${{ runner.temp }}/engine-gate-work/plan
@@ -505,7 +505,7 @@ jobs:
             go-build-${{ runner.os }}-nocgo-v1-
       - name: Download candidate and all host gate results
         if: needs.plan.outputs.engine_should_run == 'true'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: engine-gate-*
           path: /tmp/engine-gate-artifacts

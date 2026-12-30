@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"inferyard/internal/config"
 	"inferyard/internal/engine"
 )
 
@@ -37,7 +36,7 @@ var (
 		"--serve-record": true, "-md": true, "--model-draft": true, "--draft-model": true, "--ple": true, "--ple-gguf": true,
 	}
 	evPortOrHostFlags = map[string]bool{
-		"--port": true, "-p": true, "--host": true,
+		"--port": true, "-p": true, "--host": true, "-h": true,
 	}
 	evCtxFlags = map[string]bool{
 		"-c": true, "--ctx-size": true, "--context-length": true, "--max-model-len": true,
@@ -62,9 +61,9 @@ var (
 	}
 	evStrataDropMetaFlags = map[string]bool{
 		"--max-context": true, "--max-ctx": true, "--engine": true, "--config": true,
-		"--host": true, "--port": true, "-p": true,
+		"--host": true, "-h": true, "--port": true, "-p": true,
 	}
-	evModelFileExts = []string{".gguf", ".strata", ".safetensors", ".bin", ".mlx", ".jinja", ".jinja2", ".j2"}
+	evModelFileExts = []string{".gguf", ".strata", ".safetensors", ".bin", ".mlx", ".ninfer", ".jinja", ".jinja2", ".j2"}
 	evValidSources  = map[string]bool{
 		"strata_auto": true, "splash_auto": true, "llama_cpp_auto": true,
 		"mlx_lm_auto": true, "vllm_auto": true, "inferyard_sweep": true, "manual": true,
@@ -78,12 +77,12 @@ func validateEvidenceLaunchConfigSemantics(prefix string, lc map[string]any, err
 	validateEvidenceLaunchTokens(prefix, "startup_args", lc["startup_args"], errs)
 	if env := asMap(lc["env"]); len(env) > 0 {
 		for _, k := range slices.Sorted(maps.Keys(env)) {
-			errs.checkf(config.IsSecretTuningKey(k), "%s.env.%s: secret or blocked env key not allowed", prefix, k)
+			errs.checkf(evIsSecretLaunchKey(k), "%s.env.%s: secret or blocked env key not allowed", prefix, k)
 		}
 	}
 	if reqs := asMap(lc["request_params"]); len(reqs) > 0 {
 		for _, k := range slices.Sorted(maps.Keys(reqs)) {
-			errs.checkf(config.IsSecretTuningKey(k), "%s.request_params.%s: secret key not allowed", prefix, k)
+			errs.checkf(evIsSecretLaunchKey(k), "%s.request_params.%s: secret key not allowed", prefix, k)
 		}
 	}
 	tune := asMap(lc["tuning"])
@@ -94,9 +93,9 @@ func validateEvidenceLaunchConfigSemantics(prefix string, lc map[string]any, err
 		key   string
 		valid func(string) bool
 	}{
-		{"changed_args", config.IsValidTuningChangedArg},
-		{"changed_env", config.IsValidTuningChangedEnv},
-		{"changed_request_params", config.IsValidTuningChangedRequestParam},
+		{"changed_args", evIsValidChangedArg},
+		{"changed_env", evIsValidChangedEnv},
+		{"changed_request_params", evIsValidChangedReqParam},
 	} {
 		items, ok := toStringSlice(tune[spec.key])
 		if !ok {

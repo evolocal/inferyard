@@ -17,7 +17,7 @@ description: "Run InferYard's fast PR-compliant release workflow (`mise run rele
 
 ### 1. 了解 macOS 构建 Runner 路由（可选）
 
-`.github/workflows/release.yml` 的 `Studio (darwin-arm64)` job 默认使用 GitHub 托管的 `macos-15`。若仓库启用了带 `self-hosted, macOS, ARM64` 标签的自托管 runner（通过仓库变量 `MACOS_SELF_HOSTED_RUNNER=true` 或只读 `RUNNER_STATUS_TOKEN` 实时探测在线状态），工作流会自动优先路由到自托管 runner，离线时回退到 `macos-15`。如临时开启过该变量，发布结束后按需清理恢复默认。
+`.github/workflows/release.yml` 的 `Studio (darwin-arm64)` job 默认使用 GitHub 托管的 `macos-15`。若仓库启用了带 `self-hosted, macOS, ARM64, macos-build` 标签的自托管 runner（通过仓库变量 `MACOS_SELF_HOSTED_RUNNER=true` 或只读 `RUNNER_STATUS_TOKEN` 实时探测在线状态），工作流会自动优先路由到自托管 runner，离线或繁忙时回退到 `macos-15`。如临时开启过该变量，发布结束后按需清理恢复默认。
 
 ### 2. 确定目标版本并直接执行
 
@@ -36,7 +36,7 @@ mise run release <target>
 - `--wait-pr-checks`：开 PR 后等待 PR 检查通过再执行 squash 合并
 - `--no-watch`：推送 tag 后立即返回，不阻塞等待 `release.yml`
 
-该命令使用本地仓库所有者 `gh` 账号自动完成：切出 `chore/release-vX.Y.Z` → 同步 `studio/VERSION` 与 `CHANGELOG.md` → 运行本地快检（`go vet`、`go run ./cmd/export-schemas --check`、`scripts/` / `studio/scripts` / `tools` 单测）→ 提交并开 PR → `--squash --delete-branch` 合并回 `main` → 核对 `HEAD == mergeCommit.oid` → 推送 `vX.Y.Z` tag 并监听 `.github/workflows/release.yml`。
+该命令使用本地仓库所有者 `gh` 账号自动完成：切出 `chore/release-vX.Y.Z` → 同步 `studio/VERSION` 与 `CHANGELOG.md` → 运行本地快检（`go run ./cmd/export-schemas --check`、`go run ./cmd/inferyard bundles verify`、`go run ./cmd/inferyard catalog verify`、`studio/scripts` / `studio/tests/ui` / `tools` 单测）→ 提交并开 PR → `--squash --delete-branch`（或 Merge Queue `--auto`）合并回 `main` → 核对合并提交版本 → 推送 `vX.Y.Z` tag 并监听 `.github/workflows/release.yml`。
 
 ### 3. 前置阻塞项处理
 

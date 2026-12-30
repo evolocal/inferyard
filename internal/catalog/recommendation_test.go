@@ -116,6 +116,7 @@ func TestRecommendationComparabilityAndBudget(t *testing.T) {
 	check("near")
 	hw.RAMAvailableBytes = ptrInt64(8 * GiB)
 	cat.Models[1].Artifacts[0].DownloadBytes = 12 * GiB
+	cat.Models[1].Artifacts[0].Profiles[0].EstimatedMemBytes = 0
 	check("near")
 	hw.RAMTotalBytes, hw.VRAMBytes = 12*GiB, 9*GiB
 	check("best")
@@ -190,25 +191,34 @@ func TestOnlyThinkingScoresAreRecommended(t *testing.T) {
 	for _, intent := range []string{"all", "balanced", "quality", "fast", "coding", "long_context"} {
 		t.Run(intent, func(t *testing.T) {
 			got := RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: intent})
-			if got.Spotlight.Primary == nil || got.Spotlight.Primary.ArtifactID != "fast" || got.Stats.VerifiedCount != 1 || len(got.PendingForHardware) != 2 {
+			if got.Spotlight.Primary == nil || got.Stats.VerifiedCount != 2 || len(got.PendingForHardware) != 1 {
 				t.Fatalf("primary=%+v verified=%d pending=%d", got.Spotlight.Primary, got.Stats.VerifiedCount, len(got.PendingForHardware))
 			}
-			m := got.Families[0].BestVariant.Evidence
-			if m == nil || m.ReasoningMode != "on" || *m.Passed != 85 || *m.SpeedTPS != 27 {
-				t.Fatalf("used wrong mode: %+v", m)
+			if intent != "coding" && got.Spotlight.Primary.ArtifactID != "fast" {
+				t.Fatalf("intent=%s primary=%+v, want fast (reasoning_mode=on)", intent, got.Spotlight.Primary)
 			}
-			for _, f := range got.Families[1:] {
-				if f.CurationTier != "pending" || f.BestVariant.Evidence != nil || f.BestVariant.ReferenceOnly {
-					t.Errorf("showed non-thinking metrics for %s", f.ID)
-				}
+			byID := map[string]RecommendedModel{}
+			for _, f := range got.Families {
+				byID[f.ID] = f
+			}
+			mFast := byID["fast"].BestVariant.Evidence
+			if mFast == nil || mFast.ReasoningMode != "on" || *mFast.Passed != 85 || *mFast.SpeedTPS != 27 {
+				t.Fatalf("fast must prefer reasoning_mode=on over off: %+v", mFast)
+			}
+			mSlow := byID["slow"].BestVariant.Evidence
+			if byID["slow"].CurationTier != "verified" || mSlow == nil || mSlow.ReasoningMode != "off" {
+				t.Fatalf("off-only slow must fall back to verified off evidence: %+v", byID["slow"])
+			}
+			if byID["tiny"].CurationTier != "pending" || byID["tiny"].BestVariant.Evidence != nil || byID["tiny"].BestVariant.ReferenceOnly {
+				t.Errorf("unknown reasoning_mode must stay pending: %+v", byID["tiny"])
 			}
 		})
 	}
 	if r := ListPendingFromCatalog(cat, ev, "", "zh-core"); r.Count != 2 {
 		t.Errorf("expected off and unknown in pending, got %+v", r)
 	}
-	if order := RankCandidates([]Candidate{{Evidence: &off}, {Evidence: &unknown}, {Evidence: &on}}, "fast"); order[0] != 2 {
-		t.Errorf("engine comparison used disabled scores: %v", order)
+	if order := RankCandidates([]Candidate{{Evidence: &off}, {Evidence: &unknown}, {Evidence: &on}}, "fast"); order[0] != 2 || order[1] != 0 || order[2] != 1 {
+		t.Errorf("expected order [on, off, unknown], got: %v", order)
 	}
 }
 
@@ -264,8 +274,8 @@ func TestRecommendationSteadyStateCalibratedMemoryAndDiskExempt(t *testing.T) {
 	if got6.Fit.Level == FitIncompatible || got6.EstimatedLaunchGB() != 46.0 {
 		t.Fatalf("calibrated AD-6bit should fit at 46.0 GiB, got level=%s reason=%s est=%.2f", got6.Fit.Level, got6.Fit.ReasonCode, got6.EstimatedLaunchGB())
 	}
-	if got4.EstimatedLaunchGB() < 33.13 {
-		t.Fatalf("underestimated RSS for AD-4bit must fall back >= download size, got %.2f", got4.EstimatedLaunchGB())
+	if got4.EstimatedLaunchGB() < float64(got4.DownloadBytes)/float64(GiB) {
+		t.Fatalf("under-calibrated AD-4bit must fall back safely >= download size, got %.2f", got4.EstimatedLaunchGB())
 	}
 
 	hwLowDisk := hw
