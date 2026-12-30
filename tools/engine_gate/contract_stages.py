@@ -440,11 +440,10 @@ def run_polystrata_vision_check(
 
 
 def _verify_vlm_apc(base: str, vlm_served: str, inference_timeout_s: float) -> None:
+    """Verify APC prefix reuse on turn 2 (block APC) or turn 3 (hybrid checkpoint APC)."""
     h_status, health = http_get_json(f"{base}/health", timeout_s=5.0)
     if h_status != 200 or not isinstance(health, dict) or health.get("apc_enabled") is not True:
         raise RuntimeError(f"mlx_vlm.server /health expected apc_enabled=true, got status={h_status} body={health!r}")
-    # Dense models (block APC) hit on turn 2; hybrid sliding-window models (e.g. Gemma 4,
-    # checkpoint APC) record the shared system-prefix boundary on turn 2 and hit on turn 3.
     cached_hit = 0
     for idx, prompt in enumerate(("Reply with OK.", "Reply with YES.", "Reply with NO."), start=1):
         req_payload: dict[str, JsonData] = {

@@ -58,6 +58,7 @@ POLYSTRATA_TOKENIZER_FILES: tuple[str, ...] = (
     "tokenizer/token_type.json", "tokenizer/tokenizer.json",
     "tokenizer/vocab.json",
 )
+_LEGACY_POLYSTRATA_AUTO_DIRS: tuple[str, ...] = ("inferyard-tiny-gemma4",)
 NINFER_MODEL_ID = "EvoLocal/inferyard-tiny-gemma4-vl-ninfer"
 NINFER_MODEL_FILENAME = "inferyard-tiny-gemma4-vl.ninfer"
 NINFER_MODEL_URL = f"{_MS_RESOLVE}/inferyard-tiny-gemma4-vl-ninfer/resolve/0f3032d739b3cbed3cc261568385c3cf7178b64f/{NINFER_MODEL_FILENAME}"
@@ -338,12 +339,17 @@ def resolve_model_fixture(
 
     if plan.model_kind == "polystrata" and default_dst is not None:
         fam_cache, auto_dir, auto_gguf = cache_dir / "polystrata", default_dst.parent, default_dst
+        ignored_auto_dirs = (auto_dir, *(fam_cache / name for name in _LEGACY_POLYSTRATA_AUTO_DIRS))
         if fam_cache.is_dir():
             for cfg in sorted(fam_cache.rglob("strata-*.json")):
                 if cfg.is_file():
                     return cfg
             for gguf in sorted(fam_cache.rglob("*.gguf")):
-                if gguf.is_file() and not gguf.is_relative_to(auto_dir) and not gguf.name.lower().startswith("mmproj"):
+                if (
+                    gguf.is_file()
+                    and not any(gguf.is_relative_to(skip) for skip in ignored_auto_dirs)
+                    and not gguf.name.lower().startswith("mmproj")
+                ):
                     return gguf
         for cfg in sorted(cache_dir.glob("strata-*.json")):
             if cfg.is_file():
@@ -407,11 +413,38 @@ def resolve_model_fixture(
     raise ValueError(f"unsupported model_kind: {plan.model_kind!r}")
 
 
+def _resolve_declared_mmproj(model_path: Path) -> Path | None:
+    """Resolve an mmproj companion declared for model_path in a sibling source.json."""
+    src_meta = model_path.parent / "source.json"
+    if not src_meta.is_file():
+        return None
+    try:
+        doc = json.loads(src_meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("path") != model_path.name:
+        return None
+    companions = doc.get("companions")
+    if not isinstance(companions, list):
+        return None
+    parent_real = model_path.parent.resolve()
+    for comp in companions:
+        if not isinstance(comp, dict) or str(comp.get("role") or "").strip().lower() != "mmproj":
+            continue
+        rel = str(comp.get("path") or "").strip()
+        if not rel or "/" in rel or "\\" in rel:
+            continue
+        cand = model_path.parent / rel
+        if cand.is_file() and cand.resolve().is_relative_to(parent_real):
+            return cand
+    return None
+
+
 def _write_strata_gguf_config(gguf_path: Path, work_dir: Path, backend: str, engine_dir: Path | None = None) -> Path:
     cfg_path = work_dir / "strata-gate-config.json"
     doc: dict[str, object] = {"model": str(gguf_path), "backend": backend or "metal", "context": 2048, "parallel": 1}
-    mmproj = gguf_path.parent / GGUF_MMPROJ_FILENAME
-    if engine_dir is not None and mmproj.is_file():
+    mmproj = _resolve_declared_mmproj(gguf_path)
+    if engine_dir is not None and mmproj is not None:
         vname = "strata-vision.exe" if platform.system() == "Windows" else "strata-vision"
         vexe = next((p for p in sorted(engine_dir.rglob(vname)) if p.is_file()), None)
         if vexe is not None:
@@ -453,8 +486,7 @@ def build_launch_spec(
             bin_dir = str(executable.parent)
             extra_env["LD_LIBRARY_PATH"] = f"{bin_dir}:{existing_ld}" if existing_ld else bin_dir
         args = [str(executable), "-m", str(model_path), "-ngl", ngl, "-c", "2048", "-np", "1", "--alias", served]
-        mmproj = model_path.parent / GGUF_MMPROJ_FILENAME
-        if mmproj.is_file():
+        if (mmproj := _resolve_declared_mmproj(model_path)) is not None:
             args.extend(["--mmproj", str(mmproj), "--jinja"])
         args.extend(host_args)
         return LaunchSpec(tuple(args), executable.parent, extra_env, served, model_path)

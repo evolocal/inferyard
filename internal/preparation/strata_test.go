@@ -76,6 +76,36 @@ func TestResolvePolystrataAndStrataIsolation(t *testing.T) {
 	if err != nil || resVLNoVis.DerivedConfig["vision"] != nil {
 		t.Fatalf("direct VL gguf IncludeVision=false = %+v err=%v", resVLNoVis.DerivedConfig, err)
 	}
+	buildVisDir := filepath.Join(polyRootReal, "build-vision")
+	buildVisExe := writeBytes(t, filepath.Join(buildVisDir, "strata-vision"), []byte("vis-split"), 0o755)
+	buildVisExeReal, _ := evidence.ResolvePathStrict(buildVisExe)
+	extVis := writeBytes(t, filepath.Join(tmp, "outside", "strata-vision"), []byte("ext"), 0o755)
+	polyVisLink := filepath.Join(polyRootReal, "terminal", "engine-poly", "strata-vision")
+	_ = os.Remove(polyVisLink)
+	_ = os.Symlink(extVis, polyVisLink)
+	instNoBuildVis := map[string]any{
+		"family": "polystrata", "executable": pyExe, "working_directory": polyRootReal,
+		"runtime_roots": []string{filepath.Join(polyRootReal, "terminal", "engine-poly")},
+	}
+	resExt, err := ResolvePolystrataModel(PolystrataResolveOptions{
+		Installation: instNoBuildVis, ModelInput: vlGGUF, OutDir: outDir, ContextSize: IntPtr(2048), System: "Darwin", Port: 48857,
+	})
+	if err != nil || resExt.DerivedConfig["vision"] != nil {
+		t.Fatalf("symlinked outside strata-vision must not be selected: %+v err=%v", resExt.DerivedConfig, err)
+	}
+	instWithBuildVis := map[string]any{
+		"family": "polystrata", "executable": pyExe, "working_directory": polyRootReal,
+		"runtime_roots": []string{filepath.Join(polyRootReal, "terminal", "engine-poly"), buildVisDir},
+	}
+	resSplitVis, err := ResolvePolystrataModel(PolystrataResolveOptions{
+		Installation: instWithBuildVis, ModelInput: vlGGUF, OutDir: outDir, ContextSize: IntPtr(2048), System: "Darwin", Port: 48857,
+	})
+	splitCfg, _ := resSplitVis.DerivedConfig["vision"].(map[string]any)
+	if err != nil || splitCfg == nil || strVal(splitCfg["exe"]) != buildVisExeReal {
+		t.Fatalf("declared build-vision strata-vision not selected: %+v err=%v", splitCfg, err)
+	}
+	_ = os.Remove(polyVisLink)
+	writeBytes(t, polyVisLink, []byte("vis"), 0o755)
 	badGGUF := writeTestGGUF(t, filepath.Join(tmp, "models", "llama.gguf"), 12, ggufKV{"general.architecture", "llama"}, ggufKV{"llama.context_length", uint32(8192)})
 	_, err = ResolvePolystrataModel(PolystrataResolveOptions{Installation: inst, ModelInput: badGGUF, OutDir: outDir, ContextSize: IntPtr(4096), System: "Darwin"})
 	assertPrepReason(t, err, "polystrata_gguf_architecture_unsupported")

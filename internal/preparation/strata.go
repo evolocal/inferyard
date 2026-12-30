@@ -162,13 +162,7 @@ func resolveExistingStrataOrPolyJSON(opts PolystrataResolveOptions, configFile, 
 	}
 	rawDD := strVal(opts.Installation["data_dir"])
 	dataDir := map[bool]string{true: resolveStrictOrEmpty(rawDD)}[rawDD != "" && isRealDir(rawDD)]
-	rawRoots, _ := stringSliceFromAny(opts.Installation["runtime_roots"])
-	var runtimeRoots []string
-	for _, raw := range rawRoots {
-		if res := resolveStrictOrEmpty(raw); strings.TrimSpace(raw) != "" && !fileio.IsLinkedPath(raw) && res != "" {
-			runtimeRoots = append(runtimeRoots, res)
-		}
-	}
+	runtimeRoots := installationRuntimeRoots(opts.Installation)
 	origBases := config.OrderedBases(payload, baseTuple, true)
 	targetExe, exeRebound := "", false
 	if trimmed := strings.TrimSpace(strVal(payload["exe"])); strings.HasPrefix(trimmed, "component:strata-q4-lite") {
@@ -352,9 +346,7 @@ func resolveDirectStrataOrPolyGGUF(opts PolystrataResolveOptions, system string,
 		if comp := config.ResolveModelCompanions(opts.ModelInput); comp.HasMissingMMProj() {
 			return strataErr("mmproj_companion_missing")
 		} else if len(comp.MMProjPaths) > 0 {
-			polyDir, _ := splitRawParentBase(polyExe)
-			vexeCand := filepath.Join(polyDir, "strata-vision"+map[bool]string{true: ".exe"}[system == "Windows"])
-			if vexe := resolveStrictOrEmpty(vexeCand); !fileio.IsLinkedPath(polyDir) && isUsableBinary(vexeCand, system) && vexe != "" {
+			if vexe := findStrataVisionBinary(polyExe, system, installationRuntimeRoots(opts.Installation)); vexe != "" {
 				derived["vision"] = map[string]any{"exe": vexe, "mmproj": comp.MMProjPaths[0], "model": opts.ModelInput}
 			}
 		}
@@ -712,6 +704,33 @@ func selectPolystrataBackend(installation map[string]any, system, engineDir, exp
 	return "cpu"
 }
 
+func installationRuntimeRoots(installation map[string]any) []string {
+	rawRoots, _ := stringSliceFromAny(installation["runtime_roots"])
+	var runtimeRoots []string
+	for _, raw := range rawRoots {
+		if res := resolveStrictOrEmpty(raw); strings.TrimSpace(raw) != "" && !fileio.IsLinkedPath(raw) && res != "" {
+			runtimeRoots = append(runtimeRoots, res)
+		}
+	}
+	return runtimeRoots
+}
+
+func findStrataVisionBinary(targetExe, system string, runtimeRoots []string) string {
+	vexeName := "strata-vision" + map[bool]string{true: ".exe"}[system == "Windows"]
+	exeDir, _ := splitRawParentBase(targetExe)
+	cands := []string{filepath.Join(exeDir, vexeName)}
+	for _, r := range runtimeRoots {
+		cands = append(cands, filepath.Join(r, vexeName), filepath.Join(r, "bin", vexeName))
+	}
+	for _, cand := range cands {
+		parent, _ := splitRawParentBase(cand)
+		if res := resolveStrictOrEmpty(cand); !fileio.IsLinkedPath(parent) && isUsableBinary(cand, system) && res != "" && inRoots(res, runtimeRoots) {
+			return res
+		}
+	}
+	return ""
+}
+
 func rebindVision(payload map[string]any, targetExe, system string, runtimeRoots, origBases []string) (map[string]any, bool, error) {
 	rawVision, ok := asMap(payload["vision"])
 	if !ok {
@@ -731,18 +750,9 @@ func rebindVision(payload map[string]any, targetExe, system string, runtimeRoots
 		vdict["exe"] = resolved
 		return vdict, false, nil
 	}
-	vexeName, exeDir := "strata-vision"+map[bool]string{true: ".exe"}[system == "Windows"], ""
-	exeDir, _ = splitRawParentBase(targetExe)
-	cands := []string{filepath.Join(exeDir, vexeName)}
-	for _, r := range runtimeRoots {
-		cands = append(cands, filepath.Join(r, vexeName), filepath.Join(r, "bin", vexeName))
-	}
-	for _, cand := range cands {
-		parent, _ := splitRawParentBase(cand)
-		if res := resolveStrictOrEmpty(cand); !fileio.IsLinkedPath(parent) && isUsableBinary(cand, system) && res != "" && inRoots(res, runtimeRoots) {
-			vdict["exe"] = res
-			return vdict, true, nil
-		}
+	if vexe := findStrataVisionBinary(targetExe, system, runtimeRoots); vexe != "" {
+		vdict["exe"] = vexe
+		return vdict, true, nil
 	}
 	return nil, false, provisioning.NewPrepError("local_engine_polystrata_engine_missing", 2, nil)
 }
