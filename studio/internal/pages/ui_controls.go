@@ -16,18 +16,16 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
-	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
+	"inferyard/studio/internal/pages/widgets"
 )
 
 const (
-	selectSearchThreshold      = 6
-	defaultMoreMenuMinWidth    = float32(168)
-	defaultMoreMenuMaxWidth    = float32(280)
-	defaultFactGridMaxCols     = 3
-	defaultFactGridMinColWidth = float32(180)
+	selectSearchThreshold   = 6
+	defaultMoreMenuMinWidth = float32(168)
+	defaultMoreMenuMaxWidth = float32(280)
 )
 
 type validatedFieldOptions struct {
@@ -144,75 +142,19 @@ func listRow(opts listRowOptions) ui.Element {
 	}
 	return row
 }
-func renderKeyValueRow(key, value string, tabular, singleLinePath bool) {
-	t := design.TokensOf()
-	row := ui.Row().Style(fillMin0, s.Wrap(true), s.Align(pick(singleLinePath, s.Center, s.Start)), s.Gap(t.Space.Rel.Section), s.Padding(t.Space.Inset.ControlY, 0))
-	labelW := kvLabelWidthFor(containerWidth(row, 0))
-	row.Children(func() {
-		boxOf(func() { capTxt(key, t.Color.FgSecondary) }, s.Width(labelW), noShrink)
-		display, valColor := cmp.Or(value, tr("common.missing")), pick(value != "", t.Color.FgPrimary, t.Color.FgTertiary)
-		val := bodyTxt(display, valColor, s.Grow(1), s.MinWidth(pick(singleLinePath, float32(0), float32(140))), styleIf(tabular, s.FontFeatures("tnum")), styleIf(singleLinePath, s.SingleLine(true))).Selectable()
-		emitIf(singleLinePath, func() {
-			val.TruncateMiddle()
-			emitIf(value != "", func() { design.TooltipIfTruncated(val, display, value, t.Type.Body, false) })
-		})
-	})
-}
-func keyValueRow(key, value string, tabular bool) { renderKeyValueRow(key, value, tabular, false) }
-func pathKeyValueRow(key, value string)           { renderKeyValueRow(key, value, false, true) }
+func keyValueRow(key, value string, tabular bool) { widgets.KeyValueRow(key, value, tabular) }
+func pathKeyValueRow(key, value string)           { widgets.PathKeyValueRow(key, value) }
 func keyValueRowWithIcon(label, value string, mono bool, icon func()) {
-	t := design.TokensOf()
-	row := ui.Row().Style(fillMin0, s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Section), s.Padding(t.Space.Inset.ControlY, 0))
-	labelW := kvLabelWidthFor(containerWidth(row, 0))
-	row.Children(func() {
-		tipTrunc(capTxt(label, t.Color.FgSecondary, s.Width(labelW), singleEnd), label, t.Type.Caption, false)
-		rowOf(t.Space.Rel.Tight, func() {
-			emitIf(icon != nil, func() { centeredSlot(16, 16, icon) })
-			bodyTxt(value, t.Color.FgPrimary, growMin0, styleIf(mono, s.FontFeatures("tnum"))).Selectable()
-		}, s.Grow(1), s.MinWidth(140))
-	})
+	widgets.KeyValueRowWithIcon(label, value, mono, icon)
 }
 
-type phaseProgressOptions struct {
-	Labels   []string
-	Current  int
-	RowLabel string
-	Failed   bool
-}
+type phaseProgressOptions = widgets.PhaseProgressOptions
 
 func phaseProgress(o phaseProgressOptions) {
-	t, stepFont := design.TokensOf(), currentTheme().Rem(.86)
-	row := ui.Row().Style(wFill, s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)).Label(o.RowLabel)
-	showConn := !compactForWidth(containerWidth(row, 0), 500)
-	row.Children(func() {
-		for i, label := range o.Labels {
-			emitIf(i > 0 && showConn, func() {
-				ui.Box().Style(s.Height(2), s.MinWidth(10), s.MaxWidth(28), s.Grow(1), s.Radius(t.Radius.Full), s.Background(pick(i <= o.Current, t.Color.Success.Solid.Alpha(.55), t.Color.BorderDefault)))
-			})
-			stepNum, labelW, curScale := fmt.Sprintf("%d", i+1), boldStableWidth(label, t.Type.Caption), pick(o.Failed, t.Color.Danger, t.Color.Active)
-			pill := ui.Row().Style(s.Align(s.Center), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX, t.Space.Inset.MicroY, t.Space.Inset.MicroY), s.Radius(t.Radius.Control), border1(s.Transparent))
-			var cBg, cBdr, lblFg s.Color
-			var circleBody func()
-			switch {
-			case i < o.Current:
-				cBg, cBdr, lblFg, circleBody = t.Color.Success.SubtleBg, t.Color.Success.Border, t.Color.FgPrimary, func() { svgGlyph(remixicon.Check, 12, t.Color.Success.Fg) }
-			case i == o.Current:
-				pill.Style(s.Background(curScale.SubtleBg), s.BorderColor(curScale.Border)).Description(trf("common.phase.current", "label", label))
-				lblFg = curScale.Fg
-				if o.Failed {
-					cBg, cBdr, circleBody = curScale.Solid, s.Transparent, func() { txtOf(stepNum, stepFont, solidContrastFg(curScale.Solid), s.FontWeight(s.Bold), tnumSingle) }
-				} else {
-					cBg, cBdr, circleBody = curScale.SubtleBg, curScale.Border, func() { design.DotLoader(dots.PatternSpinner, 14, curScale.Fg, "") }
-				}
-			default:
-				cBg, cBdr, lblFg, circleBody = t.Color.Sunken, t.Color.BorderSubtle, t.Color.FgTertiary, func() { txtOf(stepNum, stepFont, t.Color.FgTertiary, tnumSingle) }
-			}
-			pill.Children(func() {
-				centeredSlot(20, 20, circleBody).Style(s.Radius(t.Radius.Full), s.Background(cBg), border1(cBdr))
-				boxOf(func() { capTxt(label, lblFg, s.SingleLine(true), styleIf(i == o.Current, s.FontWeight(s.Bold))) }, s.MinWidth(labelW))
-			})
-		}
-	})
+	if o.BoldStableWidth == nil {
+		o.BoldStableWidth = boldStableWidth
+	}
+	widgets.PhaseProgress(o)
 }
 func studioUnderlineTabs(selected *int, labels ...string) *ui.TabsParts {
 	return studioUnderlineTabsWithReclick(selected, nil, nil, labels...)
@@ -1268,102 +1210,26 @@ func headerPrimaryCTAButton(icon func() *ui.SVG, visibleLabel, accessibleLabel s
 	return b
 }
 
-type factGridItem struct {
-	Label, Value, Subtext, CopyText            string
-	ValueNode, Leading                         func()
-	FullWidth, Monospace, SingleLine, Copyable bool
-}
-type factGridOptions struct {
-	MaxCols                     int
-	MinColWidth, HintWidth, Gap float32
-}
+type (
+	factGridItem    = widgets.FactGridItem
+	factGridOptions = widgets.FactGridOptions
+)
 
-func factGrid(items []factGridItem, opts ...factGridOptions) {
-	if len(items) == 0 {
-		return
-	}
-	t := design.TokensOf()
-	maxCols, minColW, hintW, gap := defaultFactGridMaxCols, defaultFactGridMinColWidth, float32(0), t.Space.Rel.Group
+func resolveFactGridOptions(opts []factGridOptions) factGridOptions {
+	var o factGridOptions
 	if len(opts) > 0 {
-		o := opts[0]
-		maxCols, minColW, hintW, gap = cmp.Or(o.MaxCols, maxCols), cmp.Or(o.MinColWidth, minColW), o.HintWidth, cmp.Or(o.Gap, gap)
+		o = opts[0]
 	}
-	host := ui.Box().Style(fillMin0)
-	cols := gridColumnsForWidth(containerWidth(host, hintW), minColW, gap, maxCols)
-	rowNeed := make([]bool, len(items))
-	rowStart, colUsed, hasCtrl := 0, 0, false
-	flush := func(end int) {
-		if hasCtrl {
-			for j := rowStart; j < end; j++ {
-				rowNeed[j] = true
-			}
-		}
-		rowStart, colUsed, hasCtrl = end, 0, false
+	if o.CopyAction == nil {
+		o.CopyAction = copyStudioTextAction
 	}
-	for i, it := range items {
-		span := pick(cols <= 1 || it.FullWidth, max(1, cols), 1)
-		emitIf(colUsed > 0 && colUsed+span > cols, func() { flush(i) })
-		hasCtrl = hasCtrl || it.ValueNode != nil || (it.Copyable && strings.TrimSpace(cmp.Or(it.CopyText, it.Value)) != "")
-		colUsed += span
-		emitIf(colUsed >= cols, func() { flush(i + 1) })
-	}
-	flush(len(items))
-	host.Children(func() {
-		gridCols(cols, gap, s.MinWidth(0)).Children(func() {
-			for i, item := range items {
-				valMinH := pick(rowNeed[i], t.Control.XS, float32(0))
-				ui.Column().Style(s.MinWidth(0), s.Gap(t.Space.Rel.Atomic), styleIf(item.FullWidth && cols > 1, s.ColumnSpan(cols))).Children(func() {
-					emitIf(item.Label != "", func() {
-						tipTrunc(capTxt(item.Label, t.Color.FgTertiary, singleMin0), item.Label, t.Type.Caption, false)
-					})
-					copyTarget := strings.TrimSpace(cmp.Or(item.CopyText, item.Value))
-					showCopy := item.Copyable && copyTarget != ""
-					inRow := item.Leading != nil || showCopy || valMinH > 0
-					renderVal := func() {
-						wAttr := pick(inRow, s.Grow(1), wFill)
-						if item.ValueNode != nil {
-							rowOf(0, item.ValueNode, s.MinWidth(0), s.Justify(s.Start), wAttr)
-							return
-						}
-						disp := pick(strings.TrimSpace(item.Value) != "", item.Value, tr("common.missing"))
-						el := bodyTxt(disp, pick(strings.TrimSpace(item.Value) != "", t.Color.FgPrimary, t.Color.FgTertiary), s.FontWeight(500), s.MinWidth(0), wAttr,
-							styleIf(item.Monospace || hasDigit(disp), s.FontFeatures("tnum")), styleIf(item.SingleLine, s.SingleLine(true))).Selectable()
-						emitIf(item.SingleLine, func() {
-							el.TruncateMiddle()
-							if copyTarget != "" && copyTarget != disp {
-								design.Tooltip(el, copyTarget)
-							} else if item.Value != "" {
-								design.TooltipIfTruncated(el, disp, item.Value, t.Type.Body, false)
-							}
-						})
-					}
-					if !inRow {
-						renderVal()
-					} else {
-						fillRow(t.Space.Rel.Atomic, func() {
-							emitIf(item.Leading != nil, func() { centeredSlot(14, 14, item.Leading) })
-							renderVal()
-							emitIf(showCopy, func() {
-								iconButton(remixicon.Copy, tr("common.copy")+pick(item.Label != "", " "+item.Label, ""), design.IconButtonCompact).Style(s.Width(t.Control.XS), s.Height(t.Control.XS), s.Padding(0)).OnClick(copyStudioTextAction(copyTarget))
-							})
-						}).Style(styleIf(valMinH > 0, s.MinHeight(valMinH)))
-					}
-					emitIf(item.Subtext != "", func() {
-						prettyText(item.Subtext).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgSecondary), s.MinWidth(0))
-					})
-				})
-			}
-		})
-	})
+	return o
+}
+func factGrid(items []factGridItem, opts ...factGridOptions) {
+	widgets.FactGrid(items, resolveFactGridOptions(opts))
 }
 func factGridWell(items []factGridItem, opts ...factGridOptions) {
-	if len(items) == 0 {
-		return
-	}
-	t := design.TokensOf()
-	well := ui.Column().Style(fillMin0, s.Padding(t.Space.Inset.NestedY, 0))
-	innerW := max(float32(160), containerWidth(well, 0))
-	well.Children(func() { withContainerWidthHint(innerW, func() { factGrid(items, opts...) }) })
+	widgets.FactGridWell(items, resolveFactGridOptions(opts))
 }
 
 func pathError(value string) string {

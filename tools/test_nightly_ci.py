@@ -182,14 +182,9 @@ class NightlyCITests(unittest.TestCase):
             self.skipTest("bash workflow scope test requires POSIX")
 
         def run_scope(
-            rel_path: str,
-            step_name: str,
-            changed_lines: list[str],
-            *,
-            event_name: str = "pull_request",
-            pr_base_sha: str = "abc123",
-            pr_labels: str = "",
-            merge_group_base_sha: str = "",
+            rel_path: str, step_name: str, changed_lines: list[str], *,
+            event_name: str = "pull_request", pr_base_sha: str = "abc123",
+            pr_labels: str = "", merge_group_base_sha: str = "",
         ) -> dict[str, str]:
             script = _extract_step_script(rel_path, step_name)
             with tempfile.TemporaryDirectory() as tmp:
@@ -199,43 +194,22 @@ class NightlyCITests(unittest.TestCase):
                 out_file.write_text("", encoding="utf-8")
                 diff_file.write_text("\n".join(changed_lines) + ("\n" if changed_lines else ""), encoding="utf-8")
                 git_stub = bin_dir / "git"
-                git_stub.write_text(
-                    '#!/bin/sh\n'
-                    'if [ "$1" = "cat-file" ]; then exit 0; fi\n'
-                    'if [ "$1" = "diff" ]; then cat "$STUB_DIFF_FILE"; exit 0; fi\n'
-                    'exit 1\n',
-                    encoding="utf-8",
-                )
+                git_stub.write_text('#!/bin/sh\nif [ "$1" = "cat-file" ]; then exit 0; fi\nif [ "$1" = "diff" ]; then cat "$STUB_DIFF_FILE"; exit 0; fi\nexit 1\n', encoding="utf-8")
                 git_stub.chmod(0o755)
                 env = {k: v for k, v in os.environ.items() if k != "BASH_ENV"}
                 env.update({
-                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
-                    "GITHUB_OUTPUT": str(out_file),
-                    "EVENT_NAME": event_name,
-                    "PR_BASE_SHA": pr_base_sha,
-                    "PR_LABELS": pr_labels,
-                    "MERGE_GROUP_BASE_SHA": merge_group_base_sha,
-                    "STUB_DIFF_FILE": str(diff_file),
+                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "GITHUB_OUTPUT": str(out_file),
+                    "EVENT_NAME": event_name, "PR_BASE_SHA": pr_base_sha, "PR_LABELS": pr_labels,
+                    "MERGE_GROUP_BASE_SHA": merge_group_base_sha, "STUB_DIFF_FILE": str(diff_file),
                 })
                 res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=False)
                 self.assertEqual(res.returncode, 0, msg=f"{rel_path} failed: {res.stderr}")
-                outputs: dict[str, str] = {}
-                for raw in out_file.read_text(encoding="utf-8").splitlines():
-                    k, sep, v = raw.partition("=")
-                    if sep:
-                        outputs[k] = v
-                return outputs
+                return dict(line.split("=", 1) for line in out_file.read_text(encoding="utf-8").splitlines() if "=" in line)
 
         large_diff = [
-            "cmd/inferyard/main.go",
-            "internal/hostlock/lock.go",
-            "internal/platforms/host_windows.go",
-            "studio/internal/core/service.go",
-            "studio/internal/pages/dashboard.go",
-            "studio/scripts/build.py",
-            "scripts/install.ps1",
-            "models/catalog.json",
-            "studio/VERSION",
+            "cmd/inferyard/main.go", "internal/hostlock/lock.go", "internal/platforms/host_windows.go",
+            "studio/internal/core/service.go", "studio/internal/pages/dashboard.go", "studio/scripts/build.py",
+            "scripts/install.ps1", "models/catalog.json", "studio/VERSION",
             *[f"docs/padding/file_{i:04d}_with_extra_segment_to_exceed_pipe_buffer.md" for i in range(2500)],
         ]
         all_flags = (
@@ -267,22 +241,11 @@ class NightlyCITests(unittest.TestCase):
         tools_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["tools/daily_ops_preflight.py"])
         self.assertEqual((tools_only.get("run_python"), tools_only.get("python_test_dirs"), tools_only.get("run_pluvy"), tools_only.get("run_windows")), ("true", "tools", "true", "false"))
 
-        mg_fast = run_scope(
-            ".github/workflows/studio-check.yml", "Determine tiered CI scope", ["studio/VERSION", "CHANGELOG.md"],
-            event_name="merge_group", pr_base_sha="", merge_group_base_sha="deadbeef",
-        )
+        mg_fast = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["studio/VERSION", "CHANGELOG.md"], event_name="merge_group", pr_base_sha="", merge_group_base_sha="deadbeef")
         self.assertEqual((mg_fast.get("is_merge_group"), mg_fast.get("fast_path"), mg_fast.get("base_sha")), ("true", "release_version_only", "deadbeef"))
-
-        mg_full = run_scope(
-            ".github/workflows/studio-check.yml", "Determine tiered CI scope", ["internal/engine/driver_splash.go"],
-            event_name="merge_group", pr_base_sha="", merge_group_base_sha="deadbeef",
-        )
+        mg_full = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["internal/engine/driver_splash.go"], event_name="merge_group", pr_base_sha="", merge_group_base_sha="deadbeef")
         self.assertEqual((mg_full.get("is_merge_group"), mg_full.get("fast_path"), mg_full.get("base_sha"), mg_full.get("full_ci")), ("true", "none", "deadbeef", "false"))
-
-        dispatch_full = run_scope(
-            ".github/workflows/studio-check.yml", "Determine tiered CI scope", [],
-            event_name="workflow_dispatch", pr_base_sha="",
-        )
+        dispatch_full = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", [], event_name="workflow_dispatch", pr_base_sha="")
         self.assertEqual((dispatch_full.get("is_merge_group"), dispatch_full.get("full_ci"), dispatch_full.get("run_core"), dispatch_full.get("win_install")), ("true", "true", "true", "true"))
 
         for ui_path in ("studio/internal/design/tokens.go", "studio/internal/design/shell/shell.go", "studio/internal/dots/lattice.go"):
@@ -360,6 +323,11 @@ class NightlyCITests(unittest.TestCase):
     def test_hardware_train_scope_mode_and_only_jobs(self) -> None:
         if os.name != "posix":
             self.skipTest("bash hardware-train scope test requires POSIX")
+        train_text = (REPO_ROOT / ".github/workflows/hardware-train.yml").read_text(encoding="utf-8")
+        for tok in ("delta_skipped: ${{ steps.scope.outputs.delta_skipped }}", "resolved_tracks: ${{ steps.scope.outputs.resolved_tracks }}"):
+            self.assertIn(tok, _extract_job_block(train_text, "plan"))
+        for job in ("linux-hardware", "windows-hardware"):
+            self.assertIn("RESOLVED_TRACKS: ${{ needs.plan.outputs.resolved_tracks }}", _extract_job_block(train_text, job))
         script = _extract_step_script(".github/workflows/hardware-train.yml", "Compute hardware train scope and job plan")
 
         def run_plan(weekday: str, mode: str, force_all: str, only_jobs: str, recent_commit: str) -> dict[str, str]:
@@ -383,19 +351,77 @@ class NightlyCITests(unittest.TestCase):
                 return dict(line.split("=", 1) for line in out_file.read_text(encoding="utf-8").splitlines() if "=" in line)
 
         cases = (
-            ("2", "full", "false", "", "", {"is_weekly": "false", "run_heavy": "false", "run_macos_hardware": "false"}),
+            ("2", "full", "false", "", "", {"is_weekly": "false", "run_heavy": "false", "delta_skipped": "false", "run_macos_hardware": "false"}),
             ("2", "full", "false", "", "abc feat", {"is_weekly": "false", "run_heavy": "true", "run_linux_full": "true", "run_macos_hardware": "true", "run_weekly_linux_ui": "false"}),
             ("6", "full", "false", "", "", {"is_weekly": "true", "run_heavy": "true", "run_weekly_linux_ui": "true", "run_weekly_windows_ui": "true"}),
             ("2", "full", "true", "", "", {"is_weekly": "true", "run_heavy": "true", "run_macos_hardware": "true", "run_weekly_linux_ui": "true"}),
-            ("2", "delta-nonintrusive", "true", "", "", {"run_linux_hardware": "true", "run_windows_hardware": "true", "run_macos_hardware": "false", "run_linux_full": "false", "run_weekly_linux_ui": "false"}),
+            ("2", "delta-nonintrusive", "true", "", "", {"delta_skipped": "false", "run_linux_hardware": "true", "run_windows_hardware": "true", "run_macos_hardware": "false", "run_linux_full": "false", "run_weekly_linux_ui": "false"}),
             ("2", "full", "false", "linux-hardware", "", {"run_linux_hardware": "true", "run_windows_hardware": "false", "run_macos_hardware": "false", "run_linux_full": "false"}),
             ("2", "delta-nonintrusive", "false", "macos-hardware, linux-hardware", "", {"run_linux_hardware": "true", "run_windows_hardware": "false", "run_macos_hardware": "false"}),
+            ("2", "delta-nonintrusive", "false", "macos-hardware", "", {"run_linux_hardware": "false", "run_windows_hardware": "false", "run_macos_hardware": "false"}),
         )
         for weekday, mode, force_all, only_jobs, recent, want in cases:
             with self.subTest(weekday=weekday, mode=mode, force_all=force_all, only_jobs=only_jobs):
                 got = run_plan(weekday, mode, force_all, only_jobs, recent)
                 for k, v in want.items():
                     self.assertEqual(got.get(k), v, msg=f"{k}={got.get(k)!r}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            for sub in ("tools", "docs", "internal/engine"):
+                (repo / sub).mkdir(parents=True)
+            (repo / "tools/test_changed.py").write_text((REPO_ROOT / "tools/test_changed.py").read_text(encoding="utf-8"), encoding="utf-8")
+            (repo / "go.mod").write_text("module inferyard\n\ngo 1.27\n", encoding="utf-8")
+            (repo / "docs/note.md").write_text("v1\n", encoding="utf-8")
+            (repo / "internal/engine/driver_splash.go").write_text("package engine\n", encoding="utf-8")
+            git_env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+
+            def g(*args: str) -> str:
+                return subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=repo, env=git_env, capture_output=True, text=True, check=True).stdout.strip()
+
+            def run_real(*, base_sha: str = "", tracks: str = "", only_jobs: str = "") -> tuple[dict[str, str], str, str]:
+                out_file, sum_file = Path(tmp) / "out.txt", Path(tmp) / "summary.md"
+                out_file.write_text("", encoding="utf-8")
+                sum_file.write_text("", encoding="utf-8")
+                env = {k: v for k, v in os.environ.items() if k != "BASH_ENV"}
+                env.update({
+                    "PATH": f"{Path(sys.executable).parent}:{os.environ.get('PATH', '')}",
+                    "GITHUB_OUTPUT": str(out_file), "GITHUB_STEP_SUMMARY": str(sum_file),
+                    "MODE": "delta-nonintrusive", "FORCE_ALL": "false",
+                    "ONLY_JOBS": only_jobs, "TRACKS": tracks, "BASE_SHA": base_sha,
+                })
+                res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], cwd=repo, env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+                parsed = dict(line.split("=", 1) for line in out_file.read_text(encoding="utf-8").splitlines() if "=" in line)
+                return parsed, res.stdout, sum_file.read_text(encoding="utf-8")
+
+            g("init", "-q")
+            g("add", ".")
+            g("commit", "-q", "-m", "init")
+            sha_init = g("rev-parse", "HEAD")
+            (repo / "docs/note.md").write_text("v2\n", encoding="utf-8")
+            g("add", "docs/note.md")
+            g("commit", "-q", "-m", "docs")
+            docs_out, docs_log, docs_sum = run_real(base_sha=sha_init)
+            self.assertEqual((docs_out["delta_skipped"], docs_out["run_heavy"], docs_out["run_linux_hardware"], docs_out["run_windows_hardware"], docs_out["run_macos_hardware"]), ("true", "false", "false", "false", "false"))
+            self.assertIn("zero engine/core/hardware changes detected", docs_log)
+            self.assertIn("delta_skipped: `true`", docs_sum)
+            exp_out, _, exp_sum = run_real(base_sha=sha_init, tracks="vllm")
+            self.assertEqual((exp_out["delta_skipped"], exp_out["resolved_tracks"], exp_out["run_linux_hardware"], exp_out["run_windows_hardware"], exp_out["run_macos_hardware"]), ("false", "vllm", "true", "true", "false"))
+            self.assertIn("resolved_tracks: `vllm`", exp_sum)
+            miss_out, miss_log, _ = run_real(base_sha="deadbeef" * 5)
+            self.assertEqual((miss_out["delta_skipped"], miss_out["run_linux_hardware"], miss_out["run_windows_hardware"], miss_out["run_macos_hardware"]), ("false", "true", "true", "false"))
+            self.assertIn("::warning::", miss_log)
+            sha_docs = g("rev-parse", "HEAD")
+            (repo / "internal/engine/driver_splash.go").write_text("package engine\nconst Splash = 1\n", encoding="utf-8")
+            g("add", "internal/engine/driver_splash.go")
+            g("commit", "-q", "-m", "splash")
+            eng_out, _, eng_sum = run_real(base_sha=sha_docs)
+            self.assertEqual((eng_out["delta_skipped"], eng_out["run_linux_hardware"], eng_out["run_windows_hardware"], eng_out["run_macos_hardware"]), ("false", "true", "true", "false"))
+            self.assertIn("splash", eng_out["resolved_tracks"].split(","))
+            self.assertIn("resolved_tracks: `splash`", eng_sum)
+            mac_only, _, _ = run_real(base_sha=sha_docs, only_jobs="macos-hardware")
+            self.assertEqual((mac_only["run_macos_hardware"], mac_only["run_linux_hardware"], mac_only["run_windows_hardware"]), ("false", "false", "false"))
 
     def test_weekly_native_ui_jobs_harden_exit_codes_and_headless_xvfb(self) -> None:
         train_text = (REPO_ROOT / ".github/workflows/hardware-train.yml").read_text(encoding="utf-8")
@@ -416,43 +442,25 @@ class NightlyCITests(unittest.TestCase):
             return
         script = _extract_step_script(".github/workflows/hardware-train.yml", "Build release Studio binary and run Linux AT-SPI smoke")
 
-        def run_linux_step(
-            *, smoke_rc: int, display: str = "", wayland: str = "", dbus: str = ""
-        ) -> tuple[int, str, str, list[str]]:
+        def run_linux_step(*, smoke_rc: int, display: str = "", wayland: str = "", dbus: str = "") -> tuple[int, str, str, list[str]]:
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 bin_dir, runner_temp, log_file = root / "bin", root / "temp", root / "calls.log"
                 bin_dir.mkdir()
                 runner_temp.mkdir()
-                (bin_dir / "mise").write_text(
-                    '#!/bin/sh\necho "mise:${GIO_USE_VFS:-}:$*" >> "$STUB_LOG"\n'
-                    'case "$*" in *smoke_linux_atspi.py*) exit "$STUB_SMOKE_RC" ;; esac\nexit 0\n',
-                    encoding="utf-8",
-                )
-                (bin_dir / "mise").chmod(0o755)
-                (bin_dir / "xvfb-run").write_text(
-                    '#!/bin/sh\necho "xvfb-run:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n',
-                    encoding="utf-8",
-                )
-                (bin_dir / "xvfb-run").chmod(0o755)
-                (bin_dir / "dbus-run-session").write_text(
-                    '#!/bin/sh\necho "dbus-run-session:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n',
-                    encoding="utf-8",
-                )
-                (bin_dir / "dbus-run-session").chmod(0o755)
+                stubs = {
+                    "mise": '#!/bin/sh\necho "mise:${GIO_USE_VFS:-}:$*" >> "$STUB_LOG"\ncase "$*" in *smoke_linux_atspi.py*) exit "$STUB_SMOKE_RC" ;; esac\nexit 0\n',
+                    "xvfb-run": '#!/bin/sh\necho "xvfb-run:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n',
+                    "dbus-run-session": '#!/bin/sh\necho "dbus-run-session:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n',
+                }
+                for name, body in stubs.items():
+                    (bin_dir / name).write_text(body, encoding="utf-8")
+                    (bin_dir / name).chmod(0o755)
                 env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
-                env.update({
-                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
-                    "RUNNER_TEMP": str(runner_temp),
-                    "STUB_LOG": str(log_file),
-                    "STUB_SMOKE_RC": str(smoke_rc),
-                })
-                if display:
-                    env["DISPLAY"] = display
-                if wayland:
-                    env["WAYLAND_DISPLAY"] = wayland
-                if dbus:
-                    env["DBUS_SESSION_BUS_ADDRESS"] = dbus
+                env.update({"PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "RUNNER_TEMP": str(runner_temp), "STUB_LOG": str(log_file), "STUB_SMOKE_RC": str(smoke_rc)})
+                for k, v in (("DISPLAY", display), ("WAYLAND_DISPLAY", wayland), ("DBUS_SESSION_BUS_ADDRESS", dbus)):
+                    if v:
+                        env[k] = v
                 res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], env=env, capture_output=True, text=True, check=False)
                 calls = log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else []
                 return res.returncode, res.stdout, res.stderr, calls
@@ -463,23 +471,19 @@ class NightlyCITests(unittest.TestCase):
         self.assertIn("xvfb-run:-a", calls0)
         self.assertIn("dbus-run-session:--", calls0)
         self.assertTrue(any(c.startswith("mise:local:exec -- python studio/tests/ui/smoke_linux_atspi.py") for c in calls0))
-
         rc_dbus, _, _, calls_dbus = run_linux_step(smoke_rc=0, dbus="unix:path=/tmp/bus")
         self.assertEqual(rc_dbus, 0)
         self.assertIn("xvfb-run:-a", calls_dbus)
         self.assertFalse(any(c.startswith("dbus-run-session:") for c in calls_dbus))
-
         rc_disp, _, _, calls_disp = run_linux_step(smoke_rc=0, display=":0")
         self.assertEqual(rc_disp, 0)
         self.assertFalse(any(c.startswith("xvfb-run:") for c in calls_disp))
-
         for skip_rc in (75, 76):
             with self.subTest(skip_rc=skip_rc):
                 rc_skip, out_skip, _, _ = run_linux_step(smoke_rc=skip_rc)
                 self.assertEqual(rc_skip, 0)
                 self.assertIn("::warning::", out_skip)
                 self.assertIn(str(skip_rc), out_skip)
-
         rc_fail, _, err_fail, _ = run_linux_step(smoke_rc=1)
         self.assertEqual(rc_fail, 1)
         self.assertIn("::error::", err_fail)

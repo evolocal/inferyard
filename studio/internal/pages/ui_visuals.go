@@ -3,23 +3,19 @@ package pages
 import (
 	"cmp"
 	"embed"
-	"encoding/json"
-	"fmt"
 	"math"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
-	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
+	"inferyard/studio/internal/pages/widgets"
 )
 
 //go:embed brand_icons/*.svg brand_icons/org_avatars/*.png brand_icons/org_avatars/manifest.json
@@ -370,80 +366,22 @@ func (s *viewState) enginePill(name string) {
 	emitIf(kind == design.StateNeutral && hasAnySubstring(lower, "llama", "splash"), func() { kind = design.StateInfo })
 	engineBadge(name, hint, kind, 400)
 }
-func chevronBox(expanded bool) {
-	centeredSlot(20, 20, func() {
-		design.Icon(pick(expanded, remixicon.ChevronDown, remixicon.ChevronRight)).Style(style.Width(14), style.Height(14), style.TextColor(func() style.Color { return design.TokensOf().Color.FgSecondary }))
-	}).Style(style.AlignSelf(style.Center))
-}
-func sidebarIconSlot(fn func()) { centeredSlot(18, 18, fn).Style(style.AlignSelf(style.Center)) }
+func chevronBox(expanded bool)   { widgets.ChevronBox(expanded) }
+func sidebarIconSlot(fn func())  { widgets.SidebarIconSlot(fn) }
 
-type resourceSeries struct {
-	source core.ResourceSource
-	id     string
-	points []core.ResourceSample
-}
+type resourceSeries = widgets.ResourceSeries
 type resourceChartState struct {
 	source string
 	chart  design.ChartState
 }
 
-var resourceMetricAllowed = map[string]bool{
-	"system_mem_available": true, "service_rss": true, "service_cpu_percent": true, "service_gpu_memory": true, "temperature": true,
-}
-
-func finite(v *float64) bool { return v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) }
-func formatSampleValUnit(pt core.ResourceSample) string {
-	v, u := formatResourceSample(pt)
-	return pick(u == "%" || u == "", v+u, v+" "+u)
-}
-func collectResourceSeries(samples []core.ResourceSample) (valid []resourceSeries, selected []core.ResourceSample) {
-	groups := map[core.ResourceSource][]core.ResourceSample{}
-	for _, sample := range samples {
-		if _, err := time.Parse(time.RFC3339Nano, sample.Utc); err == nil {
-			groups[sample.Source] = append(groups[sample.Source], sample)
-		}
-	}
-	all := make([]resourceSeries, 0, len(groups))
-	for src, pts := range groups {
-		sort.SliceStable(pts, func(i, j int) bool {
-			return pick(pts[i].ReadStartedNs != pts[j].ReadStartedNs, pts[i].ReadStartedNs < pts[j].ReadStartedNs, pts[i].Seq < pts[j].Seq)
-		})
-		raw, _ := json.Marshal(src)
-		all = append(all, resourceSeries{src, string(raw), pts})
-	}
-	sort.Slice(all, func(i, j int) bool { return all[i].id < all[j].id })
-	for _, sr := range all {
-		hasZero, hasWDDM, ok := false, false, false
-		for _, pt := range sr.points {
-			if finite(pt.Value) && pt.MissingReason == nil {
-				if sr.source.Metric != "service_gpu_memory" || *pt.Value > 0 {
-					ok = true
-					break
-				}
-				hasZero = true
-			} else if emptyText(pt.MissingReason) == "per_process_memory_unavailable" {
-				hasWDDM = true
-			}
-		}
-		emitIf(ok || (hasZero && !hasWDDM), func() {
-			valid = append(valid, sr)
-			emitIf(resourceMetricAllowed[sr.source.Metric], func() { selected = append(selected, sr.points...) })
-		})
-	}
-	sort.SliceStable(selected, func(i, j int) bool { return selected[i].Seq < selected[j].Seq })
-	return valid, selected
+func finite(v *float64) bool                           { return widgets.Finite(v) }
+func formatSampleValUnit(pt core.ResourceSample) string { return widgets.FormatSampleValUnit(pt) }
+func collectResourceSeries(samples []core.ResourceSample) ([]resourceSeries, []core.ResourceSample) {
+	return widgets.CollectResourceSeries(samples)
 }
 func resourceLineData(series resourceSeries, color style.Color) design.ChartData {
-	data, values, origin := design.ChartData{Labels: make([]string, len(series.points))}, make([]float64, len(series.points)), int64(0)
-	for i, pt := range series.points {
-		mid := pt.ReadStartedNs + (pt.ReadFinishedNs-pt.ReadStartedNs)/2
-		emitIf(i == 0, func() { origin = mid })
-		el := max(int64(0), (mid-origin+50_000_000)/100_000_000)
-		data.Labels[i], values[i] = fmt.Sprintf("%02d:%02d", el/600, el/10%60)+pick(el%10 != 0, fmt.Sprintf(".%d", el%10), ""), math.NaN()
-		emitIf(finite(pt.Value) && pt.MissingReason == nil, func() { values[i] = pick(series.source.Unit == "bytes", *pt.Value/1073741824, *pt.Value) })
-	}
-	data.Series = []design.ChartSeries{{ID: series.id, Label: series.source.Name, Color: color, Values: values}}
-	return data
+	return widgets.ResourceLineData(series, color)
 }
 func (s *viewState) resourceViewForTask(task core.RunTask, samples []core.ResourceSample) {
 	type hoverGrpKey struct{}
@@ -454,7 +392,7 @@ func (s *viewState) resourceViewForTask(task core.RunTask, samples []core.Resour
 		series, selected := collectResourceSeries(samples)
 		byMetric := map[string][]resourceSeries{}
 		for _, sr := range series {
-			byMetric[sr.source.Metric] = append(byMetric[sr.source.Metric], sr)
+			byMetric[sr.Source.Metric] = append(byMetric[sr.Source.Metric], sr)
 		}
 		hWrapCenter(t.Space.Rel.Tight, func() {
 			heading(tr("common.loading.resource_chart_title"), 2)
@@ -476,14 +414,7 @@ func (s *viewState) resourceViewForTask(task core.RunTask, samples []core.Resour
 		chartCols := gridColumnsForWidth(containerWidth(chartHost, 0), 300, t.Space.Rel.Group, 2)
 		chartHost.Children(func() {
 			if len(visible) == 0 {
-				cardInsetWell(ui.Row().Style(wFill, style.MinHeight(184), centerXY, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface))).Children(func() {
-					if active && len(samples) == 0 {
-						design.DotMatrix(design.DotMatrixOptions{Key: "resource-waiting-dots-" + task.TaskId, Pattern: dots.PatternHeartbeat, Lattice: dots.LatticeBar, Size: 18, Grid: 5, Color: t.Color.Active.Solid, Decorative: true})
-					} else {
-						svgGlyph(remixicon.Activity, 14, t.Color.FgTertiary)
-					}
-					capTxt(tr(pick(len(samples) > 0, "chart.resource.no_valid_samples", "chart.resource.waiting")), t.Color.FgSecondary, style.Pretty(true))
-				})
+				widgets.ResourceEmptyState(active, len(samples) > 0, task.TaskId)
 				return
 			}
 			grp, subLineH := pageStateOr(hoverGrpKey{}, func() design.ResourceHoverGroupState { return design.ResourceHoverGroupState{} }), shellLabelLineHeight()
@@ -501,30 +432,17 @@ func (s *viewState) resourceViewForTask(task core.RunTask, samples []core.Resour
 						}
 					}
 					state := pageStateOr(chartKey{metric.id}, func() resourceChartState { return resourceChartState{chart: design.ChartState{Index: -1}} })
-					emitIf(state.source != chosen.id, func() { state.source, state.chart.Index = chosen.id, -1 })
+					emitIf(state.source != chosen.ID, func() { state.source, state.chart.Index = chosen.ID, -1 })
 					ui.Column().Key("resource-metric-"+metric.id).Style(wFill, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
-						hCenter(t.Space.Rel.Atomic, func() {
-							truncText(metricLabel, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.Grow(1))
-							rowOf(0, func() {
-								for i := len(chosen.points) - 1; i >= 0; i-- {
-									if pt := chosen.points[i]; finite(pt.Value) && pt.MissingReason == nil {
-										capTxt(formatSampleValUnit(pt), t.Color.FgPrimary, style.FontWeight(style.Bold), tnumSingle, noShrink)
-										break
-									}
-								}
-							}, style.MinWidth(tabularSampleWidth("999.99 GiB", t.Type.Caption, 700)), style.Justify(style.End), noShrink)
-						}).Style(wFill)
-						boxOf(func() {
-							name := cmp.Or(chosen.source.Name, tr("chart.source.unrecorded"))
-							lbl := pick(metric.id == "service_cpu_percent", tr("chart.resource.service_cpu_note"), pick(metric.id == "temperature" || !strings.Contains(name, ":"), name, ""))
-							emitIf(lbl != "", func() { truncText(lbl, t.Type.ShellLabel, 400, t.Color.FgTertiary, false) })
-						}, wFill, style.MinHeight(subLineH))
+						name := cmp.Or(chosen.Source.Name, tr("chart.source.unrecorded"))
+						lbl := pick(metric.id == "service_cpu_percent", tr("chart.resource.service_cpu_note"), pick(metric.id == "temperature" || !strings.Contains(name, ":"), name, ""))
+						widgets.ResourceMetricCardHeader(metricLabel, chosen.Points, tabularSampleWidth("999.99 GiB", t.Type.Caption, 700), lbl, subLineH)
 						design.ResourceLinePlot(grp, &state.chart, data, design.ResourcePlotOptions{
 							ID: metric.id, Label: trf("chart.resource.curve_label", "metric", metricLabel), Description: tr("chart.resource.curve_description"), Height: 140,
 							Detail: func(idx int) {
 								ui.Column().Children(func() {
-									emitIf(idx >= 0 && idx < len(chosen.points), func() {
-										pt := chosen.points[idx]
+									emitIf(idx >= 0 && idx < len(chosen.Points), func() {
+										pt := chosen.Points[idx]
 										ui.Text(formatTimestamp(pt.Utc)+" · "+pick(pt.MissingReason != nil, trf("chart.resource.missing_reason", "reason", formatResourceMissingReason(pt.MissingReason)), formatSampleValUnit(pt))).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum")).Selectable()
 									})
 								})
@@ -566,25 +484,8 @@ func (s *viewState) resourceTable(samples []core.ResourceSample) {
 	})
 }
 func formatResourceSample(sample core.ResourceSample) (value, unit string) {
-	unit = pick(sample.Source.Unit == "bytes", "GiB", pick(sample.Source.Unit == "celsius", "°C", sample.Source.Unit))
-	if !finite(sample.Value) || sample.MissingReason != nil {
-		return tr("common.missing"), unit
-	}
-	v := math.Round(pick(sample.Source.Unit == "bytes", *sample.Value/1073741824, *sample.Value)*100) / 100
-	return pick(v != 0, fmt.Sprintf("%.2f", v), "0.00"), unit
+	return widgets.FormatResourceSample(sample)
 }
 func formatResourceMissingReason(reason *string) string {
-	raw := strings.TrimSpace(emptyText(reason))
-	switch {
-	case raw == "":
-		return ""
-	case raw == "invalid_counter" || raw == "invalid_memory_value" || raw == "invalid_sensor_value":
-		return tr("chart.reason.invalid_reading")
-	case strings.HasPrefix(raw, "smc_"):
-		return tr("chart.reason.sensor_unavailable")
-	}
-	if msg, ok := l10nLookupPrefix(design.ContextLocale(), "chart.reason.", raw); ok {
-		return msg
-	}
-	return raw
+	return widgets.FormatResourceMissingReason(reason)
 }

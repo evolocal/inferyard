@@ -49,6 +49,8 @@ jobs:
       mode: ${{ steps.scope.outputs.mode }}
       is_weekly: ${{ steps.scope.outputs.is_weekly }}
       run_heavy: ${{ steps.scope.outputs.run_heavy }}
+      delta_skipped: ${{ steps.scope.outputs.delta_skipped }}
+      resolved_tracks: ${{ steps.scope.outputs.resolved_tracks }}
       run_linux_full: ${{ steps.scope.outputs.run_linux_full }}
       run_linux_race: ${{ steps.scope.outputs.run_linux_race }}
       run_windows_full_a: ${{ steps.scope.outputs.run_windows_full_a }}
@@ -89,20 +91,56 @@ jobs:
             echo "::error::Unsupported hardware-train mode: ${mode}" >&2
             exit 1
           fi
+          force_all="${FORCE_ALL:-false}"
           is_weekly=false
-          if [ "$(date -u +%u)" = "6" ] || [ "${FORCE_ALL}" = "true" ]; then
+          if [ "$(date -u +%u)" = "6" ] || [ "${force_all}" = "true" ]; then
             is_weekly=true
           fi
 
           only_clean="$(printf '%s' "${ONLY_JOBS:-}" | tr -d '[:space:]')"
+          tracks_clean="$(printf '%s' "${TRACKS:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          base_sha="$(printf '%s' "${BASE_SHA:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          delta_skipped=false
+          resolved_tracks="${tracks_clean}"
           run_heavy=false
           if [ -n "$only_clean" ]; then
             echo "only_jobs=${ONLY_JOBS}: enabling targeted jobs."
             run_heavy=true
           elif [ "$mode" = "delta-nonintrusive" ]; then
-            echo "mode=delta-nonintrusive: running Linux + Windows hardware only without touching macOS."
-            run_heavy=true
-          elif [ "${FORCE_ALL}" = "true" ]; then
+            if [ "${force_all}" = "true" ] || [ -z "$base_sha" ]; then
+              echo "mode=delta-nonintrusive: running Linux + Windows hardware only without touching macOS."
+              run_heavy=true
+            else
+              if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+                git fetch --no-tags --depth=50 origin "${base_sha}" 2>/dev/null || true
+              fi
+              if git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+                rm -f /tmp/hw-delta-scope.json
+                python3 tools/test_changed.py --base "${base_sha}" --scope-only --emit-json /tmp/hw-delta-scope.json
+                delta_parsed="$(python3 -c 'import json, pathlib, sys; d = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")); t = [str(x).strip() for x in (d.get("engine_tracks") or []) if str(x).strip()]; w = bool(t or d.get("full_ci") or d.get("run_core") or d.get("run_windows")); print(("true" if w else "false") + "|" + ",".join(t))' /tmp/hw-delta-scope.json)"
+                rm -f /tmp/hw-delta-scope.json
+                IFS='|' read -r delta_has_work delta_tracks <<< "$delta_parsed"
+                if [ -n "$tracks_clean" ]; then
+                  resolved_tracks="$tracks_clean"
+                  run_heavy=true
+                  echo "mode=delta-nonintrusive with base_sha=${base_sha} and explicit tracks=${resolved_tracks}: running Linux + Windows hardware only without touching macOS."
+                elif [ "$delta_has_work" = "true" ]; then
+                  resolved_tracks="${delta_tracks:-}"
+                  run_heavy=true
+                  echo "mode=delta-nonintrusive with base_sha=${base_sha} (resolved_tracks=${resolved_tracks:-default}): running Linux + Windows hardware only without touching macOS."
+                else
+                  delta_skipped=true
+                  run_heavy=false
+                  resolved_tracks=""
+                  echo "mode=delta-nonintrusive with base_sha=${base_sha}: zero engine/core/hardware changes detected; skipping hardware jobs."
+                fi
+              else
+                echo "::warning::mode=delta-nonintrusive could not resolve base_sha=${base_sha}; fail-closed to running Linux + Windows hardware without touching macOS."
+                delta_skipped=false
+                run_heavy=true
+              fi
+            fi
+          elif [ "${force_all}" = "true" ]; then
             echo "force_all=true: running full hardware train and weekly suites."
             run_heavy=true
           elif [ "${is_weekly}" = "true" ]; then
@@ -209,6 +247,8 @@ jobs:
           mode=${mode}
           is_weekly=${is_weekly}
           run_heavy=${run_heavy}
+          delta_skipped=${delta_skipped}
+          resolved_tracks=${resolved_tracks}
           run_linux_full=${run_linux_full}
           run_linux_race=${run_linux_race}
           run_windows_full_a=${run_windows_full_a}
@@ -224,10 +264,11 @@ jobs:
             {
               echo "### Hardware Verification Train Plan"
               echo ""
-              echo "- mode: \`${mode}\` | is_weekly: \`${is_weekly}\` | run_heavy: \`${run_heavy}\`"
-              [ -n "${ONLY_JOBS}" ] && echo "- only_jobs: \`${ONLY_JOBS}\`"
-              [ -n "${TRACKS}" ] && echo "- tracks: \`${TRACKS}\`"
-              [ -n "${BASE_SHA}" ] && echo "- base_sha: \`${BASE_SHA}\`"
+              echo "- mode: \`${mode}\` | is_weekly: \`${is_weekly}\` | run_heavy: \`${run_heavy}\` | delta_skipped: \`${delta_skipped}\`"
+              [ -n "${ONLY_JOBS:-}" ] && echo "- only_jobs: \`${ONLY_JOBS}\`"
+              [ -n "${TRACKS:-}" ] && echo "- tracks: \`${TRACKS}\`"
+              [ -n "${resolved_tracks}" ] && echo "- resolved_tracks: \`${resolved_tracks}\`"
+              [ -n "${BASE_SHA:-}" ] && echo "- base_sha: \`${BASE_SHA}\`"
               echo "- jobs: linux-full=${run_linux_full}, linux-race=${run_linux_race}, windows-full-a=${run_windows_full_a}, windows-full-b=${run_windows_full_b}, linux-hardware=${run_linux_hardware}, windows-hardware=${run_windows_hardware}, macos-hardware=${run_macos_hardware}, weekly-linux-ui=${run_weekly_linux_ui}, weekly-windows-ui=${run_weekly_windows_ui}"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -623,8 +664,13 @@ jobs:
         env:
           IS_SELF_HOSTED: ${{ needs.plan.outputs.linux_self_hosted }}
           SMOKE_CASES: ${{ needs.plan.outputs.linux_self_hosted == 'true' && '6' || '2' }}
+          RESOLVED_TRACKS: ${{ needs.plan.outputs.resolved_tracks }}
         run: |
           set -euo pipefail
+          echo "Linux model E2E resolved_tracks=${RESOLVED_TRACKS:-default}"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            echo "- linux-hardware resolved_tracks: \`${RESOLVED_TRACKS:-default}\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
           mkdir -p e2e-assets
           model_file="$(mise exec -- python tools/model_e2e/fetch_assets.py fetch-model --dest-dir e2e-assets)"
           engine_args=(
@@ -768,8 +814,14 @@ jobs:
         env:
           IS_SELF_HOSTED: ${{ needs.plan.outputs.windows_self_hosted }}
           SMOKE_CASES: ${{ needs.plan.outputs.windows_self_hosted == 'true' && '6' || '2' }}
+          RESOLVED_TRACKS: ${{ needs.plan.outputs.resolved_tracks }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $resolvedLabel = if ([string]::IsNullOrWhiteSpace($env:RESOLVED_TRACKS)) { 'default' } else { $env:RESOLVED_TRACKS }
+          Write-Output "Windows model E2E resolved_tracks=$resolvedLabel"
+          if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
+            ('- windows-hardware resolved_tracks: `{0}`' -f $resolvedLabel) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
           if ($env:IS_SELF_HOSTED -eq 'true') {
             $assetDir = Join-Path $env:LOCALAPPDATA 'inferyard-ci\model-e2e-windows'
           } else {
