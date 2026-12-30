@@ -90,26 +90,38 @@ def third_party_notices_text() -> str:
     return ("\n\n" + "=" * 80 + "\n\n").join(sections) + "\n"
 
 
-def build_bundled_catalog_bytes() -> bytes:
-    catalog_path = MODELS_SOURCE_DIR / "catalog.json"
-    if not catalog_path.is_file():
+def load_validated_catalog_bundle(bundle_path: Path) -> bytes:
+    if not bundle_path.is_file():
+        raise ValueError(f"catalog_bundle_missing: {bundle_path}")
+    raw = bundle_path.read_bytes()
+    doc = json.loads(raw.decode("utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError("catalog_bundle_invalid")
+    for key in ("catalog", "evidence", "security"):
+        if not isinstance(doc.get(key), dict):
+            raise ValueError(f"catalog_bundle_missing_{key}")
+    return raw
+
+
+def build_bundled_catalog_bytes(catalog_bundle: Path | None = None) -> bytes:
+    if catalog_bundle is not None:
+        return load_validated_catalog_bundle(catalog_bundle)
+    if not (MODELS_SOURCE_DIR / "catalog.json").is_file():
         raise ValueError("catalog_missing")
-    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    security_path = MODELS_SOURCE_DIR / "security-policy.json"
-    if not security_path.is_file():
+    if not (MODELS_SOURCE_DIR / "security-policy.json").is_file():
         raise ValueError("security_policy_missing")
-    security_policy = json.loads(security_path.read_text(encoding="utf-8"))
-    evidence: dict[str, list[dict[str, common.JsonData]]] = {}
-    evidence_dir = MODELS_SOURCE_DIR / "evidence"
-    if evidence_dir.is_dir():
-        for path in sorted(evidence_dir.glob("*.json")):
-            doc = json.loads(path.read_text(encoding="utf-8"))
-            artifact_id = doc.get("artifact_id")
-            entries = doc.get("entries")
-            if isinstance(artifact_id, str) and artifact_id and isinstance(entries, list):
-                evidence[artifact_id] = [e for e in entries if isinstance(e, dict)]
-    payload = {"catalog": catalog, "evidence": evidence, "security": security_policy}
-    return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    with tempfile.TemporaryDirectory(prefix="inferyard-package-catalog-") as tmp:
+        out_path = Path(tmp) / "catalog.bundle.json"
+        subprocess.run(
+            [
+                "go", "run", "./cmd/inferyard", "catalog", "build-bundle",
+                "--models-dir", str(MODELS_SOURCE_DIR),
+                "--out", str(out_path),
+            ],
+            cwd=REPO_ROOT,
+            check=True,
+        )
+        return load_validated_catalog_bundle(out_path)
 
 
 def assemble_distribution(
@@ -118,6 +130,8 @@ def assemble_distribution(
     target: str,
     binary: Path,
     cli_binary: Path | None = None,
+    *,
+    catalog_bundle: Path | None = None,
 ) -> None:
     executable = common.executable_name(target)
     if not LICENSE_SOURCE.is_file():
@@ -125,7 +139,7 @@ def assemble_distribution(
     if cli_binary is not None and not cli_binary.is_file():
         raise ValueError(f"cli build output missing: {cli_binary}")
     notices = third_party_notices_text()
-    bundled_catalog = build_bundled_catalog_bytes()
+    bundled_catalog = build_bundled_catalog_bytes(catalog_bundle=catalog_bundle)
     directory.mkdir(parents=True)
     if target.startswith("darwin"):
         if not ICON_ICNS_SOURCE.is_file():
@@ -283,6 +297,7 @@ def package_target(
     root: Path = common.STUDIO_ROOT,
     *,
     cli_binary: Path | None = None,
+    catalog_bundle: Path | None = None,
     sign_identity: str | None = None,
     sign_keychain: str | None = None,
 ) -> dict[str, common.JsonData]:
@@ -315,7 +330,9 @@ def package_target(
     out_existed = out.exists()
     out.mkdir(parents=True, exist_ok=True)
     try:
-        assemble_distribution(dist_dir, version, target, binary, resolved_cli)
+        assemble_distribution(
+            dist_dir, version, target, binary, resolved_cli, catalog_bundle=catalog_bundle
+        )
         if sign_identity and target.startswith("darwin"):
             sign_macos_artifact(
                 dist_dir / packaged_cli_relpath(target),
@@ -381,6 +398,11 @@ def main() -> None:
         type=Path,
         help="path to standalone inferyard CLI binary (defaults to build/<target>/inferyard[.exe])",
     )
+    parser.add_argument(
+        "--catalog-bundle",
+        type=Path,
+        help="optional pre-built catalog.bundle.json (defaults to building via inferyard catalog build-bundle)",
+    )
     parser.add_argument("--sign-identity", help="macOS codesign identity (SHA-1 or Common Name)")
     parser.add_argument("--sign-keychain", help="optional macOS keychain path for codesign")
     args = parser.parse_args()
@@ -394,6 +416,7 @@ def main() -> None:
         args.source_commit,
         args.out,
         cli_binary=args.cli_binary,
+        catalog_bundle=args.catalog_bundle,
         sign_identity=args.sign_identity,
         sign_keychain=args.sign_keychain,
     )

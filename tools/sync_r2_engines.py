@@ -21,15 +21,14 @@ if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 
 import r2_account_budget as budget
+import r2_registry as registry
 
-DEFAULT_PUBLIC_BASE, DEFAULT_GRACE_DAYS = "https://updates.evolocal.ai", 14
-MANIFEST_R2_KEY, VERIFIED_R2_KEY, BLOBS_PREFIX = "engines/manifest.json", "engines/verified.json", "engines/blobs/"
-IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
-MUTABLE_CACHE_CONTROL = "public, max-age=300"
-JSON_CONTENT_TYPE = "application/json; charset=utf-8"
-_USER_AGENT, _CHUNK_SIZE = "inferyard-sync-r2-engines", 1024 * 1024
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+DEFAULT_PUBLIC_BASE, DEFAULT_GRACE_DAYS, DEFAULT_KEEP_SNAPSHOTS = "https://updates.evolocal.ai", 14, 20
+MANIFEST_R2_KEY, VERIFIED_R2_KEY, BLOBS_PREFIX, VERIFIED_SNAPSHOTS_PREFIX = "engines/manifest.json", "engines/verified.json", "engines/blobs/", "engines/snapshots/"
+IMMUTABLE_CACHE_CONTROL, MUTABLE_CACHE_CONTROL, JSON_CONTENT_TYPE = registry.IMMUTABLE_CACHE_CONTROL, registry.MUTABLE_CACHE_CONTROL, registry.JSON_CONTENT_TYPE
+_USER_AGENT, _CHUNK_SIZE, _SHA256_RE = "inferyard-sync-r2-engines", 1024 * 1024, registry.SHA256_RE
 _BLOB_KEY_RE = re.compile(r"^engines/blobs/([0-9a-f]{64})/([^/]+)$")
+_VERIFIED_SNAPSHOT_KEY_RE = re.compile(r"^engines/snapshots/([0-9a-f]{64})/verified\.json$")
 
 type Downloader = Callable[[str, Path], tuple[str, int]]
 
@@ -259,23 +258,19 @@ def _default_downloader(url: str, dest: Path) -> tuple[str, int]:
         raise EngineSyncError(f"failed to download {clean_url}: {exc}") from exc
     return hasher.hexdigest(), total
 
-_TRANSIENT_UPLOAD_ERRORS = ("invalidpart", "slowdown", "internalerror", "serviceunavailable", "requesttimeout", "connection reset", "broken pipe", "timed out")
+def _upload_file(src: Path, *, bucket: str, key: str, endpoint_url: str, content_type: str, cache_control: str, runner: budget.Runner, max_attempts: int = 3, sleep_fn: Callable[[float], None] = time.sleep) -> None:
+    registry.upload_file_with_retry(src, bucket=bucket, key=key, endpoint_url=endpoint_url, content_type=content_type, cache_control=cache_control, runner=runner, error_cls=EngineSyncError, max_attempts=max_attempts, sleep_fn=sleep_fn)
 
-def _upload_file(
-    src: Path, *, bucket: str, key: str, endpoint_url: str, content_type: str, cache_control: str,
-    runner: budget.Runner, max_attempts: int = 3, sleep_fn: Callable[[float], None] = time.sleep,
-) -> None:
-    target = f"s3://{bucket}/{key}"
-    cmd = ["aws", "s3", "cp", str(src), target, "--endpoint-url", endpoint_url, "--content-type", content_type, "--cache-control", cache_control, "--no-progress"]
-    for attempt in range(1, max(1, max_attempts) + 1):
-        res = runner(cmd)
-        if res.returncode == 0:
-            return
-        err_text = (res.stderr or res.stdout or "").strip()
-        if attempt < max_attempts and any(tok in err_text.lower() for tok in _TRANSIENT_UPLOAD_ERRORS):
-            sleep_fn(2.0 * attempt)
-            continue
-        raise EngineSyncError(f"failed to upload {src.name} to {target}: {err_text}")
+def rollback_verified_catalog(*, bucket: str, endpoint_url: str, rollback_sha256: str, dry_run: bool = False, summary_json: Path | None = None, runner: budget.Runner = budget._default_runner) -> int:
+    """Restore live engines/verified.json from an immutable engines/snapshots/<sha256>/verified.json snapshot."""
+    def _check(doc: dict[str, budget.JsonData], _: str) -> None:
+        if isinstance(ver := doc.get("schema_version"), bool) or ver != 1 or not isinstance(doc.get("engines"), dict) or not doc["engines"]:
+            raise EngineSyncError("immutable verified.json snapshot failed structural validation")
+    target_sha, src_key = registry.rollback_json_snapshot(bucket=bucket, endpoint_url=endpoint_url, snapshot_prefix=VERIFIED_SNAPSHOTS_PREFIX, live_key=VERIFIED_R2_KEY, filename="verified.json", rollback_sha256=rollback_sha256, validate_doc=_check, dry_run=dry_run, runner=runner, error_cls=EngineSyncError)
+    if summary_json is not None:
+        summary_json.parent.mkdir(parents=True, exist_ok=True)
+        summary_json.write_text(json.dumps({"mode": "rollback", "status": "OK", "dry_run": dry_run, "verified_sha256": target_sha, "snapshot_key": src_key}, indent=2) + "\n", encoding="utf-8")
+    return 0
 
 def _classify_orphans(
     existing_blobs: list[budget.S3Object], desired_keys: set[str],
@@ -322,6 +317,7 @@ def sync_r2_engines(
     hard_limit_gb: float = budget.DEFAULT_HARD_LIMIT_GB,
     grace_days: int = DEFAULT_GRACE_DAYS,
     keep_releases: int = budget.DEFAULT_KEEP_RELEASES,
+    keep_snapshots: int = DEFAULT_KEEP_SNAPSHOTS,
     prune: bool = False,
     dry_run: bool = False,
     summary_json: Path | None = None,
@@ -331,14 +327,17 @@ def sync_r2_engines(
     downloader: Downloader = _default_downloader,
 ) -> int:
     """Sync Tier 2 engine archives to R2 under account-wide <= 9.0 GB hard gate and dual GC."""
-    if grace_days < 0 or keep_releases < 0:
-        raise ValueError(f"grace_days ({grace_days}) and keep_releases ({keep_releases}) must be >= 0")
+    if grace_days < 0 or keep_releases < 0 or keep_snapshots < 1:
+        raise ValueError(f"grace_days ({grace_days}), keep_releases ({keep_releases}), and keep_snapshots ({keep_snapshots}) are invalid")
     clean_bucket, clean_ep = budget.validate_bucket(bucket), budget.validate_endpoint_url(endpoint_url)
     current_time = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
 
     manifest = load_desired_manifest(manifest_json=manifest_json, public_base=public_base, runner=runner)
+    verified_sha, verified_snap_key = "", ""
     if verified_json is not None:
         validate_verified_catalog(verified_json, manifest)
+        verified_sha, _ = registry.sha256_file(verified_json)
+        verified_snap_key = f"{VERIFIED_SNAPSHOTS_PREFIX}{verified_sha}/verified.json"
     existing_blobs = budget.list_bucket_objects(clean_bucket, clean_ep, prefix=BLOBS_PREFIX, runner=runner)
     prev_doc = budget.read_s3_json_object(clean_bucket, clean_ep, MANIFEST_R2_KEY, runner=runner)
     prev_retired = {r.r2_key: r for r in _parse_retired(prev_doc.get("retired") if prev_doc else None)}
@@ -393,6 +392,7 @@ def sync_r2_engines(
         del_releases: list[budget.JsonData] = list(deleted_releases)
         summary_doc: dict[str, budget.JsonData] = {
             "status": final_status, "dry_run": dry_run, "verified_uploaded": verified_uploaded,
+            "verified_sha256": verified_sha, "verified_snapshot_key": verified_snap_key,
             "uploaded_keys": uploaded_list, "skipped_keys": skipped_list, "retired_keys": retired_list,
             "deleted_orphan_keys": del_orphans, "deleted_release_keys": del_releases,
             "uploaded_bytes": upload_bytes if (not dry_run and final_status != budget.STATUS_BLOCKED) else 0,
@@ -413,6 +413,7 @@ def sync_r2_engines(
             print(f"[dry-run] Would upload s3://{clean_bucket}/{asset.r2_key} ({asset.bytes} B)")
         print(f"[dry-run] Would upload s3://{clean_bucket}/{MANIFEST_R2_KEY} (assets={len(manifest.assets)}, retired={len(published_retired)})")
         if verified_json is not None:
+            print(f"[dry-run] Would upload s3://{clean_bucket}/{verified_snap_key}")
             print(f"[dry-run] Would upload s3://{clean_bucket}/{VERIFIED_R2_KEY}")
     else:
         with tempfile.TemporaryDirectory(prefix="inferyard-r2-sync-") as tmp:
@@ -435,27 +436,28 @@ def sync_r2_engines(
                 print(f"Uploaded {asset.r2_key} ({asset.bytes} B)")
             manifest_file = tmp_dir / "manifest.json"
             manifest_file.write_text(json.dumps(serialize_manifest(manifest, published_retired), indent=2) + "\n", encoding="utf-8")
-            _upload_file(
-                manifest_file, bucket=clean_bucket, key=MANIFEST_R2_KEY, endpoint_url=clean_ep,
-                content_type=JSON_CONTENT_TYPE, cache_control=MUTABLE_CACHE_CONTROL, runner=runner,
-            )
+            _upload_file(manifest_file, bucket=clean_bucket, key=MANIFEST_R2_KEY, endpoint_url=clean_ep, content_type=JSON_CONTENT_TYPE, cache_control=MUTABLE_CACHE_CONTROL, runner=runner)
             print(f"Uploaded {MANIFEST_R2_KEY} (assets={len(manifest.assets)}, retired={len(published_retired)})")
             if verified_json is not None:
-                _upload_file(
-                    verified_json, bucket=clean_bucket, key=VERIFIED_R2_KEY, endpoint_url=clean_ep,
-                    content_type=JSON_CONTENT_TYPE, cache_control=MUTABLE_CACHE_CONTROL, runner=runner,
-                )
+                _upload_file(verified_json, bucket=clean_bucket, key=verified_snap_key, endpoint_url=clean_ep, content_type=JSON_CONTENT_TYPE, cache_control=IMMUTABLE_CACHE_CONTROL, runner=runner)
+                print(f"Uploaded {verified_snap_key}")
+                _upload_file(verified_json, bucket=clean_bucket, key=VERIFIED_R2_KEY, endpoint_url=clean_ep, content_type=JSON_CONTENT_TYPE, cache_control=MUTABLE_CACHE_CONTROL, runner=runner)
                 verified_uploaded = True
                 print(f"Uploaded {VERIFIED_R2_KEY}")
 
     post_freed = 0
     if prune and not pruned_pre_upload:
-        deleted_orphans, deleted_releases, post_freed = _execute_prune(
-            clean_bucket, clean_ep, expired_objs, old_release_objs, dry_run=dry_run, runner=runner
-        )
+        deleted_orphans, deleted_releases, post_freed = _execute_prune(clean_bucket, clean_ep, expired_objs, old_release_objs, dry_run=dry_run, runner=runner)
         freed_bytes += post_freed
+    if prune and verified_json is not None:
+        snap_objs = budget.list_bucket_objects(clean_bucket, clean_ep, prefix=VERIFIED_SNAPSHOTS_PREFIX, runner=runner)
+        _, _, old_snaps = registry.plan_snapshot_prune(snap_objs, key_re=_VERIFIED_SNAPSHOT_KEY_RE, keep_snapshots=keep_snapshots, protected_shas=(verified_sha,))
+        if old_snaps:
+            snap_freed = budget.delete_s3_keys(clean_bucket, clean_ep, old_snaps, dry_run=dry_run, runner=runner)
+            freed_bytes += snap_freed
+            post_freed += snap_freed
 
-    final_bytes = usage.total_bytes + (0 if dry_run else upload_bytes) - post_freed
+    final_bytes = max(0, usage.total_bytes + (0 if dry_run else upload_bytes) - post_freed)
     print(
         f"Sync complete [{verdict.status}]: uploaded={len(uploaded_keys)}, skipped={len(skipped)}, "
         f"pruned_orphans={len(deleted_orphans)}, pruned_releases={len(deleted_releases)}, "
@@ -468,6 +470,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--manifest-json", type=Path, default=None)
     p.add_argument("--verified-json", type=Path, default=None)
+    p.add_argument("--rollback-sha256", default=None)
     p.add_argument("--bucket", required=True)
     p.add_argument("--account-id", default=None)
     p.add_argument("--endpoint-url", required=True)
@@ -476,18 +479,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--hard-gb", type=float, default=budget.DEFAULT_HARD_LIMIT_GB)
     p.add_argument("--grace-days", type=int, default=DEFAULT_GRACE_DAYS)
     p.add_argument("--keep-releases", type=int, default=budget.DEFAULT_KEEP_RELEASES)
+    p.add_argument("--keep-snapshots", type=int, default=DEFAULT_KEEP_SNAPSHOTS)
     p.add_argument("--prune", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--summary-json", type=Path, default=None)
     args = p.parse_args(argv)
     try:
-        return sync_r2_engines(
-            bucket=args.bucket, endpoint_url=args.endpoint_url, manifest_json=args.manifest_json,
-            verified_json=args.verified_json, account_id=args.account_id, public_base=args.public_base,
-            soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb,
-            grace_days=args.grace_days, keep_releases=args.keep_releases,
-            prune=args.prune, dry_run=args.dry_run, summary_json=args.summary_json,
-        )
+        if args.rollback_sha256:
+            return rollback_verified_catalog(bucket=args.bucket, endpoint_url=args.endpoint_url, rollback_sha256=args.rollback_sha256, dry_run=args.dry_run, summary_json=args.summary_json)
+        return sync_r2_engines(bucket=args.bucket, endpoint_url=args.endpoint_url, manifest_json=args.manifest_json, verified_json=args.verified_json, account_id=args.account_id, public_base=args.public_base, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb, grace_days=args.grace_days, keep_releases=args.keep_releases, keep_snapshots=args.keep_snapshots, prune=args.prune, dry_run=args.dry_run, summary_json=args.summary_json)
     except (EngineSyncError, budget.AccountBudgetError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

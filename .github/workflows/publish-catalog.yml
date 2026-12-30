@@ -6,6 +6,19 @@ on:
     paths:
       - "models/**"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview R2 catalog publish or rollback without uploading or dispatching website deploy
+        type: boolean
+        default: false
+      rollback_sha256:
+        description: Optional 64-hex catalog bundle SHA-256 to restore from immutable catalog/v1/snapshots/<sha256>/
+        type: string
+        default: ""
+      keep_snapshots:
+        description: Number of immutable catalog snapshots to retain when pruning
+        type: string
+        default: "20"
 
 concurrency:
   group: r2-updates-publish
@@ -48,6 +61,7 @@ jobs:
             go-build-${{ runner.os }}-nocgo-v1-
 
       - name: Verify and build catalog bundle
+        if: ${{ inputs.rollback_sha256 == '' }}
         shell: bash
         run: |
           mise exec -- go run ./cmd/inferyard catalog verify --models-dir models
@@ -59,7 +73,7 @@ jobs:
             --meta-out catalog-meta.json \
             --source-commit "$SOURCE_COMMIT"
 
-      - name: Upload catalog bundle to Cloudflare R2
+      - name: Publish or rollback catalog bundle on Cloudflare R2
         shell: bash
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -69,6 +83,12 @@ jobs:
           AWS_DEFAULT_REGION: auto
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
+          ROLLBACK_SHA256: ${{ inputs.rollback_sha256 || '' }}
+          KEEP_SNAPSHOTS: ${{ inputs.keep_snapshots || '20' }}
         run: |
           for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
             if [ -z "${!name}" ]; then
@@ -77,20 +97,31 @@ jobs:
             fi
           done
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          aws s3 cp catalog.bundle.json "s3://${R2_BUCKET}/catalog/v1/catalog.bundle.json" \
-            --endpoint-url "$ENDPOINT" \
-            --content-type "application/json; charset=utf-8" \
-            --cache-control "public, max-age=300"
-          aws s3 cp catalog.bundle.json.sha256 "s3://${R2_BUCKET}/catalog/v1/catalog.bundle.json.sha256" \
-            --endpoint-url "$ENDPOINT" \
-            --content-type "text/plain; charset=utf-8" \
-            --cache-control "public, max-age=300"
-          aws s3 cp catalog-meta.json "s3://${R2_BUCKET}/catalog/v1/catalog-meta.json" \
-            --endpoint-url "$ENDPOINT" \
-            --content-type "application/json; charset=utf-8" \
-            --cache-control "public, max-age=300"
+          if [ -n "$ROLLBACK_SHA256" ]; then
+            args=(tools/publish_r2_catalog.py
+              --rollback-sha256 "$ROLLBACK_SHA256"
+              --bucket "$R2_BUCKET"
+              --endpoint-url "$ENDPOINT")
+          else
+            case "$KEEP_SNAPSHOTS" in ''|*[!0-9]*) echo "Invalid keep_snapshots: $KEEP_SNAPSHOTS" >&2; exit 1 ;; esac
+            args=(tools/publish_r2_catalog.py
+              --bundle catalog.bundle.json
+              --sha256-file catalog.bundle.json.sha256
+              --meta catalog-meta.json
+              --bucket "$R2_BUCKET"
+              --account-id "$R2_ACCOUNT_ID"
+              --endpoint-url "$ENDPOINT"
+              --soft-gb 7.5
+              --hard-gb 9.0
+              --keep-snapshots "$KEEP_SNAPSHOTS"
+              --prune)
+          fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          echo "Publishing catalog/v1/catalog.bundle.json and catalog/v1/catalog-meta.json"
+          mise exec -- python "${args[@]}"
 
       - name: Ensure R2 CORS for browser catalog reads
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
         shell: bash
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -107,6 +138,7 @@ jobs:
             --endpoint-url "$ENDPOINT"
 
       - name: Trigger website static deploy
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
         shell: bash
         env:
           WEBSITE_DISPATCH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}

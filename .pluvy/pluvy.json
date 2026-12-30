@@ -511,7 +511,9 @@
           "paths": [
             "tools/release*.py",
             "tools/publish_r2_release.py",
+            "tools/publish_r2_catalog.py",
             "tools/r2_account_budget.py",
+            "tools/r2_registry.py",
             "tools/sync_r2_engines.py",
             "tools/sync_org_avatars.py",
             "tools/ensure_r2_cors.py",
