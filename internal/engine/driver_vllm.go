@@ -113,12 +113,111 @@ func InferVLLMToolCallParser(modelPath string) string {
 	}
 }
 
+func vllmGCD(a, b int) int {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
+}
+
+func vllmConfigField(cfg, textCfg map[string]any, key string) (any, bool) {
+	if textCfg != nil {
+		if v, ok := textCfg[key]; ok {
+			return v, true
+		}
+	}
+	v, ok := cfg[key]
+	return v, ok
+}
+
+func vllmConfigLayerInfo(cfg map[string]any) ([]string, int, int, int) {
+	textCfg, _ := asMap(cfg["text_config"])
+	var layerTypes []string
+	if rawVal, ok := vllmConfigField(cfg, textCfg, "layer_types"); ok {
+		if raw, ok := rawVal.([]any); ok {
+			for _, item := range raw {
+				if s, ok := item.(string); ok {
+					if norm := strings.ToLower(strings.TrimSpace(s)); norm != "" {
+						layerTypes = append(layerTypes, norm)
+					}
+				}
+			}
+		}
+	}
+	rawNumLayers, _ := vllmConfigField(cfg, textCfg, "num_hidden_layers")
+	numLayers, _ := asInt64(rawNumLayers)
+	rawKVShared, _ := vllmConfigField(cfg, textCfg, "num_kv_shared_layers")
+	kvShared, _ := asInt64(rawKVShared)
+	rawSWPattern, ok := vllmConfigField(cfg, textCfg, "sliding_window_pattern")
+	if !ok {
+		rawSWPattern, _ = vllmConfigField(cfg, textCfg, "_sliding_window_pattern")
+	}
+	swPattern, _ := asInt64(rawSWPattern)
+	return layerTypes, int(numLayers), int(kvShared), int(swPattern)
+}
+
+func vllmCollapsesMetalKVRegion(modelPath string) bool {
+	trimmed := strings.TrimSpace(modelPath)
+	if trimmed == "" {
+		return false
+	}
+	cfg := readBoundedJSONObject(filepath.Join(trimmed, "config.json"), vllmMaxConfigBytes)
+	if len(cfg) == 0 {
+		return false
+	}
+	layerTypes, numLayers, kvShared, swPattern := vllmConfigLayerInfo(cfg)
+	if len(layerTypes) > 0 {
+		if kvShared > 0 && kvShared < len(layerTypes) {
+			layerTypes = layerTypes[:len(layerTypes)-kvShared]
+		}
+		if len(layerTypes) == 1 {
+			return true
+		}
+		counts := map[string]int{}
+		for _, lt := range layerTypes {
+			counts[lt]++
+		}
+		if len(counts) <= 1 {
+			return false
+		}
+		g := 0
+		for _, c := range counts {
+			g = vllmGCD(g, c)
+		}
+		return g == 1
+	}
+	if numLayers <= 0 {
+		return false
+	}
+	activeLayers := numLayers
+	if kvShared > 0 && kvShared < activeLayers {
+		activeLayers -= kvShared
+	}
+	if activeLayers == 1 {
+		return true
+	}
+	if swPattern > 1 && activeLayers > swPattern {
+		full := activeLayers / swPattern
+		sliding := activeLayers - full
+		return full > 0 && sliding > 0 && vllmGCD(full, sliding) == 1
+	}
+	return false
+}
+
+func DefaultVLLMGPUMemoryUtilization(system, backend, modelPath string, standalone bool) string {
+	b := strings.ToLower(strings.TrimSpace(backend))
+	if !standalone || b == "cpu" {
+		return "0.40"
+	}
+	if strings.EqualFold(strings.TrimSpace(system), "darwin") && (b == "" || b == "metal") && vllmCollapsesMetalKVRegion(modelPath) {
+		return "0.70"
+	}
+	return "0.85"
+}
+
 func (*vllmDriver) BuildLaunchArgs(req LaunchArgRequest) ([]string, error) {
 	useEager := req.VLLMEager || req.Backend == "cpu" || req.System == "Darwin"
-	gpuMemUtil := "0.40"
-	if req.Standalone && req.Backend != "cpu" {
-		gpuMemUtil = "0.85"
-	}
+	gpuMemUtil := DefaultVLLMGPUMemoryUtilization(req.System, req.Backend, req.ModelPath, req.Standalone)
 	args := []string{
 		"-m", "vllm.entrypoints.openai.api_server",
 		"--model", req.ModelPath,
