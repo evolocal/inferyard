@@ -21,6 +21,19 @@ def _git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
 
 
+def _gql_pr(
+    *, state: str = "OPEN", merge_oid: str | None = None,
+    mq: dict[str, str] | None = None, auto_req: dict[str, str] | None = None, head_oid: str = "",
+) -> str:
+    return json.dumps({
+        "data": {"repository": {"pullRequest": {
+            "state": state, "headRefOid": head_oid,
+            "mergeCommit": {"oid": merge_oid} if merge_oid else None,
+            "mergeQueueEntry": mq, "autoMergeRequest": auto_req,
+        }}}
+    })
+
+
 def _init_repo_with_remote(root: Path) -> tuple[Path, Path]:
     origin, work = root / "origin.git", root / "work"
     subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True)
@@ -182,10 +195,14 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
                         _git(sim, "push", "origin", "--delete", "chore/release-v0.0.8")
                         state["merge_sha"] = _git(sim, "rev-parse", "HEAD")
                         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
-                    if sub == ["pr", "view"]:
-                        payload = json.dumps({"state": "MERGED", "mergeCommit": {"oid": state["merge_sha"]}, "mergeQueueEntry": None})
-                        return subprocess.CompletedProcess(args, 0, stdout=payload, stderr="")
+                    if sub == ["api", "graphql"]:
+                        self.assertIn("owner=o", args)
+                        self.assertIn("name=r", args)
+                        self.assertIn("number=172", args)
+                        return subprocess.CompletedProcess(args, 0, stdout=_gql_pr(state="MERGED", merge_oid=state["merge_sha"]), stderr="")
                     if sub == ["run", "list"] and "hardware-train.yml" in args:
+                        self.assertIn("--status", args)
+                        self.assertNotIn("--conclusion", args)
                         payload = json.dumps([{"headSha": head_before, "url": "https://github.com/o/r/actions/runs/55", "createdAt": "2026-12-30T00:00:00Z"}])
                         return subprocess.CompletedProcess(args, 0, stdout=payload, stderr="")
                     if sub == ["run", "list"]:
@@ -242,10 +259,13 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
                                 stderr="Pull request #180 is not mergeable: the base branch policy prohibits the merge; changes must be made through the merge queue",
                             )
                         return subprocess.CompletedProcess(args, 0, stdout="Added to merge queue", stderr="")
-                    if sub == ["pr", "view"]:
+                    if sub == ["api", "graphql"]:
+                        self.assertIn("owner=o", args)
+                        self.assertIn("name=r", args)
+                        self.assertIn("number=180", args)
                         view_calls[0] += 1
                         if view_calls[0] == 1:
-                            return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"state": "OPEN", "mergeCommit": None, "mergeQueueEntry": {"state": "QUEUED"}}), stderr="")
+                            return subprocess.CompletedProcess(args, 0, stdout=_gql_pr(state="OPEN", mq={"state": "QUEUED"}), stderr="")
                         if view_calls[0] == 2:
                             sim = tmp_path / "sim_mq"
                             real_run(["git", "clone", "-b", "main", str(origin), str(sim)], check=True, capture_output=True)
@@ -261,8 +281,8 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
                             state["after_sha"] = _git(sim, "rev-parse", "HEAD")
                             _git(sim, "push", "origin", "main")
                             _git(sim, "push", "origin", "--delete", "chore/release-v0.0.8")
-                            return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"state": "OPEN", "mergeCommit": None, "mergeQueueEntry": {"state": "AWAITING_CHECKS"}}), stderr="")
-                        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"state": "MERGED", "mergeCommit": {"oid": state["merge_sha"]}, "mergeQueueEntry": None}), stderr="")
+                            return subprocess.CompletedProcess(args, 0, stdout=_gql_pr(state="OPEN", mq={"state": "AWAITING_CHECKS"}), stderr="")
+                        return subprocess.CompletedProcess(args, 0, stdout=_gql_pr(state="MERGED", merge_oid=state["merge_sha"]), stderr="")
                     if sub == ["run", "list"]:
                         return subprocess.CompletedProcess(args, 0, stdout=json.dumps([{"databaseId": 777, "headSha": state["merge_sha"], "event": "push"}]), stderr="")
                     if sub == ["run", "watch"]:
@@ -309,10 +329,11 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
                         return subprocess.CompletedProcess(args, 0, stdout="[]", stderr="")
                     if sub == ["pr", "create"]:
                         return subprocess.CompletedProcess(args, 0, stdout="https://github.com/o/r/pull/199\n", stderr="")
-                    if sub == ["pr", "view"]:
+                    if sub == ["api", "graphql"]:
                         pos = min(idx[0], len(views) - 1)
                         idx[0] += 1
-                        return subprocess.CompletedProcess(args, 0, stdout=json.dumps(views[pos]), stderr="")
+                        payload = json.dumps({"data": {"repository": {"pullRequest": views[pos]}}})
+                        return subprocess.CompletedProcess(args, 0, stdout=payload, stderr="")
                 return real_run(args, **kw)
 
             ctx = release.ReleaseContext()
@@ -350,8 +371,13 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
             ),
             (
                 "closed",
-                [{"state": "CLOSED", "mergeCommit": None, "mergeQueueEntry": None}],
+                [{"state": "CLOSED", "mergeCommit": None, "mergeQueueEntry": None, "autoMergeRequest": None}],
                 "closed without merging",
+            ),
+            (
+                "head-drift",
+                [{"state": "OPEN", "headRefOid": "f" * 40, "mergeCommit": None, "mergeQueueEntry": {"state": "QUEUED"}}],
+                "head SHA drifted",
             ),
         )
         for mode, views, expected_err in cases:
@@ -371,6 +397,9 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
                     args: list[str], **kw: Path | str | int | bool | None
                 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
                     if args and args[0] == "gh":
+                        self.assertIn("--status", args)
+                        self.assertIn("success", args)
+                        self.assertNotIn("--conclusion", args)
                         if isinstance(gh_result, Exception):
                             raise gh_result
                         return gh_result
@@ -426,11 +455,9 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
                         return subprocess.CompletedProcess(args, 0, stdout="[]", stderr="")
                     if args[1:3] == ["pr", "create"]:
                         return subprocess.CompletedProcess(args, 0, stdout="https://example.invalid/pr/1\n", stderr="")
-                    if args[1:3] == ["pr", "view"]:
+                    if args[1:3] == ["api", "graphql"]:
                         return subprocess.CompletedProcess(
-                            args, 0,
-                            stdout=json.dumps({"state": "MERGED", "mergeCommit": {"oid": "0" * 40}, "mergeQueueEntry": None}),
-                            stderr="",
+                            args, 0, stdout=_gql_pr(state="MERGED", merge_oid="0" * 40), stderr="",
                         )
                 return real_run(args, **kw)
 

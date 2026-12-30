@@ -18,6 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RUFF_CMD = ["uvx", "ruff==0.17.3", "check", "--target-version", "py315", "--line-length", "100", "--select", "E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE"]
 FastPath = Literal["none", "release_version_only", "engines_verified_only"]
 ScopeValue = bool | str | list[str]
+type JsonData = str | int | float | bool | None | list[JsonData] | dict[str, JsonData]
 GOVERNANCE_DOCS = frozenset({"MAINTENANCE.md", "AGENTS.md", "DESIGN.md", "CONTRIBUTING.md", "README.md", "README.zh-CN.md", "studio/README.md", "tools/README.md", "benchmarks/README.md", "report/glossary.md"})
 FULL_CI_FILES = frozenset({"go.mod", "go.sum", "assets_embed.go", ".github/workflows/studio-check.yml", "mise.toml"})
 CORE_L2_DIRS = frozenset({"matrix", "analysis", "runtime", "platforms", "progress", "store", "evidence", "provisioning", "preparation", "reporting", "cleanup"})
@@ -134,22 +135,18 @@ def _parse_go_list_nodes(repo_root: Path, raw: str) -> list[GoPackageNode]:
         except ValueError:
             continue
         imports = {d for f in ("Imports", "TestImports", "XTestImports") for d in _str_list(obj, f)}
-        nodes.append(GoPackageNode(
-            obj["ImportPath"], *_scope_and_rel_pkg(rel_dir), rel_dir, tuple(sorted(imports)),
-            tuple(sorted(_str_list(obj, "EmbedFiles"))), tuple(sorted(_str_list(obj, "EmbedPatterns"))),
-        ))
+        nodes.append(GoPackageNode(obj["ImportPath"], *_scope_and_rel_pkg(rel_dir), rel_dir, tuple(sorted(imports)), tuple(sorted(_str_list(obj, "EmbedFiles"))), tuple(sorted(_str_list(obj, "EmbedPatterns")))))
     return nodes
 
 
 def _build_graph_from_nodes(nodes: list[GoPackageNode]) -> GoDependencyGraph:
     by_import = {n.import_path: n for n in nodes}
     rev: dict[str, set[str]] = {imp: set() for imp in by_import}
-    dir_to_import = {n.rel_dir: imp for imp, n in by_import.items()}
     for imp, node in by_import.items():
         for dep in node.imports:
             if dep in rev and dep != imp:
                 rev[dep].add(imp)
-    return GoDependencyGraph(by_import, {k: tuple(sorted(v)) for k, v in rev.items()}, dir_to_import)
+    return GoDependencyGraph(by_import, {k: tuple(sorted(v)) for k, v in rev.items()}, {n.rel_dir: imp for imp, n in by_import.items()})
 
 
 def _build_go_reverse_graph_python(repo_root: Path) -> GoDependencyGraph:
@@ -159,10 +156,7 @@ def _build_go_reverse_graph_python(repo_root: Path) -> GoDependencyGraph:
         return GoDependencyGraph({}, {}, {})
     mod_path = mod_match.group(1)
     pkg_imports, pkg_embeds, pkg_rel_dirs = dict[str, set[str]](), dict[str, set[str]](), dict[str, str]()
-    go_files = list(repo_root.glob("*.go")) + [
-        p for d in ("internal", "cmd", "studio") if (repo_root / d).is_dir() for p in (repo_root / d).rglob("*.go")
-    ]
-    for go_file in go_files:
+    for go_file in list(repo_root.glob("*.go")) + [p for d in ("internal", "cmd", "studio") if (repo_root / d).is_dir() for p in (repo_root / d).rglob("*.go")]:
         rel_file = go_file.relative_to(repo_root).as_posix()
         if rel_file.startswith("studio/tests/") or any(p in _GO_SKIP_PARTS for p in rel_file.split("/")):
             continue
@@ -175,22 +169,17 @@ def _build_go_reverse_graph_python(repo_root: Path) -> GoDependencyGraph:
         imps.update(e for e in raw_imps if e == mod_path or e.startswith(f"{mod_path}/"))
         for line in _EMBED_LINE_RE.findall(text):
             embeds.update(t[0] or t[1] or t[2] for t in _EMBED_TOKEN_RE.findall(line) if t[0] or t[1] or t[2])
-    return _build_graph_from_nodes([
-        GoPackageNode(imp, *_scope_and_rel_pkg(rd), rd, tuple(sorted(pkg_imports[imp])), (), tuple(sorted(pkg_embeds[imp])))
-        for imp, rd in sorted(pkg_rel_dirs.items())
-    ])
+    return _build_graph_from_nodes([GoPackageNode(imp, *_scope_and_rel_pkg(rd), rd, tuple(sorted(pkg_imports[imp])), (), tuple(sorted(pkg_embeds[imp]))) for imp, rd in sorted(pkg_rel_dirs.items())])
 
 
 def build_go_reverse_graph(repo_root: Path, *, use_go_list: bool = True) -> GoDependencyGraph:
     if not use_go_list:
         return _build_go_reverse_graph_python(repo_root)
-    commands: list[list[str]] = []
-    for prefix, base in ((None, repo_root), ("studio", repo_root / "studio")):
-        if not base.is_dir():
-            continue
-        pats = [p for ok, p in ((any(base.glob("*.go")), "."), ((base / "internal").is_dir(), "./internal/..."), ((base / "cmd").is_dir(), "./cmd/...")) if ok]
-        if pats:
-            commands.append(["go", "list", "-json", *pats] if prefix is None else ["go", "-C", prefix, "list", "-json", *pats])
+    commands = [
+        (["go", "list", "-json", *pats] if prefix is None else ["go", "-C", prefix, "list", "-json", *pats])
+        for prefix, base in ((None, repo_root), ("studio", repo_root / "studio")) if base.is_dir()
+        for pats in ([p for ok, p in ((any(base.glob("*.go")), "."), ((base / "internal").is_dir(), "./internal/..."), ((base / "cmd").is_dir(), "./cmd/...")) if ok],) if pats
+    ]
     if not commands:
         return _build_go_reverse_graph_python(repo_root)
     all_nodes: list[GoPackageNode] = []
@@ -212,13 +201,9 @@ def _node_matches_embed(node: GoPackageNode, rel: str) -> bool:
         rel_in_pkg = rel[len(node.rel_dir) + 1 :]
     else:
         return False
-    if rel_in_pkg in node.embed_files:
-        return True
-    return any(
+    return rel_in_pkg in node.embed_files or any(
         fnmatch.fnmatch(rel_in_pkg, pat) or rel_in_pkg == norm or rel_in_pkg.startswith(f"{norm}/")
-        for raw_pat in node.embed_patterns
-        for pat in (raw_pat[4:] if raw_pat.startswith("all:") else raw_pat,)
-        for norm in (pat.rstrip("/"),)
+        for raw_pat in node.embed_patterns for pat in (raw_pat[4:] if raw_pat.startswith("all:") else raw_pat,) for norm in (pat.rstrip("/"),)
     )
 
 
@@ -230,9 +215,7 @@ def resolve_affected_packages(graph: GoDependencyGraph, seeds: set[str]) -> tupl
             if dep not in visited:
                 visited.add(dep)
                 queue.append(dep)
-    core = sorted({graph.nodes[i].rel_pkg for i in visited if graph.nodes[i].scope == "core" and graph.nodes[i].rel_pkg != "."})
-    studio = sorted({graph.nodes[i].rel_pkg for i in visited if graph.nodes[i].scope == "studio"})
-    return core, studio
+    return sorted({graph.nodes[i].rel_pkg for i in visited if graph.nodes[i].scope == "core" and graph.nodes[i].rel_pkg != "."}), sorted({graph.nodes[i].rel_pkg for i in visited if graph.nodes[i].scope == "studio"})
 
 
 def _matches_pkg_group(pkg: str, prefixes: tuple[str, ...]) -> bool:
@@ -254,11 +237,56 @@ def detect_changed_files(repo_root: Path, base: str | None) -> list[str]:
     return sorted(files)
 
 
-def detect_engine_tracks(changed: list[str]) -> list[str]:
+def _extract_manifest_tracks(raw: str) -> tuple[dict[str, JsonData], dict[str, set[str]], dict[str, JsonData], str] | None:
+    try:
+        doc: JsonData = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    tracks, rt_refs = dict[str, JsonData](), dict[str, set[str]]()
+    rel_groups = [fam["releases"] for fam in doc["engines"].values() if isinstance(fam, dict) and isinstance(fam.get("releases"), list)] if isinstance(doc.get("engines"), dict) else ([doc["releases"]] if isinstance(doc.get("releases"), list) else [])
+    for rels in rel_groups:
+        for rel in rels:
+            if isinstance(rel, dict) and isinstance(t := rel.get("track"), str) and t.strip():
+                tid = t.strip()
+                tracks[tid] = rel
+                rt_refs[tid] = {r for b in (rel.get("builds") if isinstance(rel.get("builds"), list) else []) if isinstance(b, dict) for r in (b.get("runtime_refs") if isinstance(b.get("runtime_refs"), list) else []) if isinstance(r, str)}
+    shared = doc.get("shared_runtimes")
+    return tracks, rt_refs, shared if isinstance(shared, dict) else {}, str(doc.get("mirror_base") or "")
+
+
+def _diff_verified_engine_tracks(repo_root: Path, base_ref: str | None) -> set[str]:
+    manifest = repo_root / "engines/verified.json"
+    if not manifest.is_file() or (cur := _extract_manifest_tracks(manifest.read_text(encoding="utf-8", errors="ignore"))) is None or not cur[0]:
+        return set(ALL_ENGINE_TRACKS)
+    cur_tracks, cur_refs, cur_shared, cur_mirror = cur
+    ref = (base_ref or "").strip()
+    if not ref or ref == _ZERO_SHA:
+        return set(cur_tracks)
+    try:
+        proc = subprocess.run(["git", "show", f"{ref}:engines/verified.json"], cwd=repo_root, capture_output=True, text=True, check=False)
+    except OSError:
+        return set(cur_tracks)
+    if proc.returncode != 0 or (base := _extract_manifest_tracks(proc.stdout)) is None:
+        return set(cur_tracks)
+    base_tracks, base_refs, base_shared, base_mirror = base
+    if cur_mirror != base_mirror:
+        return set(cur_tracks)
+    changed = {t for t in set(cur_tracks) | set(base_tracks) if cur_tracks.get(t) != base_tracks.get(t)}
+    changed_rts = {k for k in set(cur_shared) | set(base_shared) if cur_shared.get(k) != base_shared.get(k)}
+    if changed_rts:
+        changed.update(t for m in (cur_refs, base_refs) for t, refs in m.items() if refs & changed_rts)
+    return changed
+
+
+def detect_engine_tracks(changed: list[str], *, repo_root: Path | None = None, base_ref: str | None = None) -> list[str]:
     tracks: set[str] = set()
     for rel in changed:
         name = Path(rel).name.lower()
-        if rel.startswith(_ENGINE_DOMAINS):
+        if rel == "engines/verified.json" and repo_root is not None:
+            tracks.update(_diff_verified_engine_tracks(repo_root, base_ref))
+        elif rel.startswith(_ENGINE_DOMAINS):
             hit = next((mapped for needles, mapped in _ENGINE_NAME_RULES if any(n in name for n in needles)), None)
             if hit is not None:
                 tracks.update(hit)
@@ -275,24 +303,16 @@ def detect_engine_tracks(changed: list[str]) -> list[str]:
 
 
 def _full_scope_plan(engine_tracks: tuple[str, ...]) -> ScopePlan:
-    return ScopePlan(
-        True, "none", True, True, ("./internal/...", "./cmd/..."), (), True, (".", "./internal/..."), (),
-        True, ALL_PYTHON_TEST_DIRS, True, True, True, True, RACE_CORE_PREFIXES, FULL_RACE_STUDIO_PKGS,
-        True, True, WIN_CORE_PREFIXES, WIN_STUDIO_PREFIXES, True, engine_tracks,
-    )
+    return ScopePlan(True, "none", True, True, ("./internal/...", "./cmd/..."), (), True, (".", "./internal/..."), (), True, ALL_PYTHON_TEST_DIRS, True, True, True, True, RACE_CORE_PREFIXES, FULL_RACE_STUDIO_PKGS, True, True, WIN_CORE_PREFIXES, WIN_STUDIO_PREFIXES, True, engine_tracks)
 
 
 def _needs_go_graph(changed: list[str]) -> bool:
-    return any(
-        rel.endswith(".go") or rel.startswith(("internal/", "cmd/", "schemas/", "benchmarks/", "models/", "engines/"))
-        or (rel.startswith("studio/") and not rel.startswith(("studio/scripts/", "studio/tests/", "studio/README.md")))
-        for rel in changed
-    )
+    return any(rel.endswith(".go") or rel.startswith(("internal/", "cmd/", "schemas/", "benchmarks/", "models/", "engines/")) or (rel.startswith("studio/") and not rel.startswith(("studio/scripts/", "studio/tests/", "studio/README.md"))) for rel in changed)
 
 
 def compute_scope_plan(
     repo_root: Path, changed: list[str] | None, *, force_full: bool = False,
-    scope_only: bool = False, graph: GoDependencyGraph | None = None,
+    scope_only: bool = False, graph: GoDependencyGraph | None = None, base_ref: str | None = None,
 ) -> ScopePlan:
     if force_full or changed is None:
         return _full_scope_plan(ALL_ENGINE_TRACKS)
@@ -300,20 +320,15 @@ def compute_scope_plan(
         return ScopePlan()
     changed_set = set(changed)
     if any(rel in FULL_CI_FILES or rel.startswith(".pluvy/") for rel in changed_set):
-        tracks = ALL_ENGINE_TRACKS if ({"go.mod", "go.sum"} & changed_set) else tuple(detect_engine_tracks(changed))
-        return _full_scope_plan(tracks)
+        return _full_scope_plan(ALL_ENGINE_TRACKS if ({"go.mod", "go.sum"} & changed_set) else tuple(detect_engine_tracks(changed, repo_root=repo_root, base_ref=base_ref)))
     if "studio/VERSION" in changed_set and changed_set.issubset({"studio/VERSION", "CHANGELOG.md"}):
         return ScopePlan(fast_path="release_version_only", run_version=True)
     if changed_set == {"engines/verified.json"}:
-        return ScopePlan(fast_path="engines_verified_only", run_contracts=True)
+        return ScopePlan(fast_path="engines_verified_only", run_contracts=True, engine_tracks=tuple(sorted(_diff_verified_engine_tracks(repo_root, base_ref))))
 
-    resolved_graph = graph if graph is not None else (
-        build_go_reverse_graph(repo_root, use_go_list=not scope_only) if _needs_go_graph(changed) else None
-    )
-    seeds, extra_core, extra_studio = set[str](), set[str](), set[str]()
-    extra_win_core, extra_win_studio = set[str](), set[str]()
-    core_l2, studio_l2, py_dirs = set[str](), set[str](), set[str]()
-    run_contracts = False
+    resolved_graph = graph if graph is not None else (build_go_reverse_graph(repo_root, use_go_list=not scope_only) if _needs_go_graph(changed) else None)
+    seeds, extra_core, extra_studio, extra_win_core, extra_win_studio = set[str](), set[str](), set[str](), set[str](), set[str]()
+    core_l2, studio_l2, py_dirs, run_contracts = set[str](), set[str](), set[str](), False
 
     def seed_dir(rel_dir: str) -> None:
         if resolved_graph is not None and rel_dir in resolved_graph.dir_to_import:
@@ -338,8 +353,7 @@ def compute_scope_plan(
                     seed_dir(target)
         if rel.startswith(("engines/", "studio/internal/l10n/")):
             run_contracts = True
-        py_hit = [target for prefix, target in _PY_DIR_PREFIXES if rel.startswith(prefix)]
-        if py_hit:
+        if py_hit := [target for prefix, target in _PY_DIR_PREFIXES if rel.startswith(prefix)]:
             py_dirs.update(py_hit)
         elif rel.endswith((".py", ".sh", ".ps1")):
             py_dirs.add("tools")
@@ -367,29 +381,19 @@ def compute_scope_plan(
     core_pkgs, studio_pkgs = sorted(set(core_bfs) | extra_core), sorted(set(studio_bfs) | extra_studio)
     run_pluvy = any(r.endswith((".go", ".py")) for r in changed)
     run_race = any(r.startswith(RACE_TRIGGER_PREFIXES) for r in changed)
-    run_cross = any(
-        r.startswith(_CROSS_PREFIXES) or (r.startswith("studio/") and r.count("/") == 1 and r.endswith(".go"))
-        or r.endswith(("_darwin.go", "_linux.go", "_windows.go")) for r in changed
-    )
-    win_install = any(
-        r == "scripts/install.ps1" or (r.startswith("scripts/test_") and r.endswith(".py"))
-        or r.startswith(("studio/scripts/", "studio/tests/ui/")) for r in changed
-    )
+    run_cross = any(r.startswith(_CROSS_PREFIXES) or (r.startswith("studio/") and r.count("/") == 1 and r.endswith(".go")) or r.endswith(("_darwin.go", "_linux.go", "_windows.go")) for r in changed)
+    win_install = any(r == "scripts/install.ps1" or (r.startswith("scripts/test_") and r.endswith(".py")) or r.startswith(("studio/scripts/", "studio/tests/ui/")) for r in changed)
     race_core = [p for p in core_pkgs if _matches_pkg_group(p, RACE_CORE_PREFIXES)] if run_race else []
     race_studio = [p for p in studio_pkgs if _matches_pkg_group(p, RACE_STUDIO_PREFIXES)] if run_race else []
     win_core = sorted({p for p in core_pkgs if _matches_pkg_group(p, WIN_CORE_PREFIXES)} | {p for p in extra_win_core if p != "."})
     win_studio = sorted({p for p in studio_pkgs if _matches_pkg_group(p, WIN_STUDIO_PREFIXES)} | extra_win_studio)
     run_gov = run_pluvy or ("./internal/governance" in core_pkgs) or any(r.endswith((".sh", ".ps1")) for r in changed)
     return ScopePlan(
-        full_ci=False, fast_path="none", run_pluvy=run_pluvy, run_core=bool(core_pkgs),
-        core_pkgs=tuple(core_pkgs), core_l2_pkgs=tuple(sorted(core_l2)), run_studio=bool(studio_pkgs),
-        studio_pkgs=tuple(studio_pkgs), studio_l2_pkgs=tuple(sorted(studio_l2)), run_python=bool(py_dirs),
-        python_test_dirs=tuple(sorted(py_dirs)), run_contracts=run_contracts, run_governance=run_gov,
-        run_version="studio/VERSION" in changed_set, run_race=run_race, race_core_pkgs=tuple(race_core),
-        race_studio_pkgs=tuple(race_studio), run_cross=run_cross,
-        run_windows=bool(win_core or win_studio or win_install),
-        win_core_pkgs=tuple(win_core), win_studio_pkgs=tuple(win_studio),
-        win_install=win_install, engine_tracks=tuple(detect_engine_tracks(changed)),
+        False, "none", run_pluvy, bool(core_pkgs), tuple(core_pkgs), tuple(sorted(core_l2)),
+        bool(studio_pkgs), tuple(studio_pkgs), tuple(sorted(studio_l2)), bool(py_dirs), tuple(sorted(py_dirs)),
+        run_contracts, run_gov, "studio/VERSION" in changed_set, run_race, tuple(race_core), tuple(race_studio),
+        run_cross, bool(win_core or win_studio or win_install), tuple(win_core), tuple(win_studio),
+        win_install, tuple(detect_engine_tracks(changed, repo_root=repo_root, base_ref=base_ref)),
     )
 
 
@@ -402,21 +406,20 @@ def format_github_output(plan: ScopePlan) -> str:
 
 
 def collect_plan(
-    repo_root: Path, changed: list[str], full: bool, *, force_full: bool = False
+    repo_root: Path, changed: list[str], full: bool, *, force_full: bool = False, base_ref: str | None = None
 ) -> tuple[list[tuple[str, list[str], Path]], list[str]]:
     if not changed and not force_full:
         return [], ["No changed files detected."]
-    plan = compute_scope_plan(repo_root, changed, force_full=force_full, scope_only=False)
+    plan = compute_scope_plan(repo_root, changed, force_full=force_full, scope_only=False, base_ref=base_ref)
     py_files = [rel for rel in changed if rel.endswith(".py") and (repo_root / rel).exists()]
     commands: list[tuple[str, list[str], Path]] = []
     short_flag = [] if full else ["-short"]
-    contract_checks = (
+    for label, enabled, cmd in (
         ("schemas", any(r.startswith("schemas/") for r in changed) or plan.full_ci, ["go", "run", "./cmd/export-schemas", "--check"]),
         ("bundles", any(r.startswith("benchmarks/") and not r.endswith(".md") for r in changed), ["go", "run", "./cmd/inferyard", "bundles", "verify"]),
         ("catalog", any(r.startswith("models/") and not r.endswith(".md") for r in changed), ["go", "run", "./cmd/inferyard", "catalog", "verify"]),
         ("engines", any(r.startswith("engines/") for r in changed), ["go", "run", "./cmd/inferyard", "engine", "verify-catalog", "--file", "engines/verified.json"]),
-    )
-    for label, enabled, cmd in contract_checks:
+    ):
         if enabled:
             commands.append((label, cmd, repo_root))
     if plan.core_pkgs:
@@ -425,10 +428,11 @@ def collect_plan(
         commands.append(("go-studio", ["go", "test", *short_flag, *plan.studio_pkgs], repo_root / "studio"))
     if py_files:
         commands.append(("ruff", [*RUFF_CMD, *py_files], repo_root))
-    for test_dir in plan.python_test_dirs:
-        commands.append((f"py:{test_dir}", [sys.executable, "-m", "unittest", "discover", "-s", test_dir, "-p", "test_*.py"], repo_root))
-    notes = ["No runnable checks matched changed files (docs/config-only change)."] if not commands and changed else []
-    return commands, notes
+    commands.extend(
+        (f"py:{d}", [sys.executable, "-m", "unittest", "discover", "-s", d, "-p", "test_*.py"], repo_root)
+        for d in plan.python_test_dirs
+    )
+    return commands, (["No runnable checks matched changed files (docs/config-only change)."] if not commands and changed else [])
 
 
 def _write_text_ensure(path: Path, text: str, *, append: bool = False) -> None:
@@ -447,7 +451,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force-full", action="store_true", help="Fail-closed full CI ScopePlan")
     parser.add_argument("--github-output", default=None, help="Append key=value ScopePlan outputs")
     args = parser.parse_args(argv)
-
     if args.emit_json or args.scope_only or args.github_output:
         changed: list[str] | None = None
         if not args.force_full:
@@ -458,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
                     changed = detect_changed_files(REPO_ROOT, base_ref)
                 except RuntimeError as exc:
                     print(f"Unable to resolve base {base_ref}: {exc}; defaulting to full CI scope.", file=sys.stderr)
-        plan = compute_scope_plan(REPO_ROOT, changed, force_full=args.force_full, scope_only=args.scope_only)
+        plan = compute_scope_plan(REPO_ROOT, changed, force_full=args.force_full, scope_only=args.scope_only, base_ref=args.base)
         if args.github_output:
             _write_text_ensure(Path(args.github_output), format_github_output(plan), append=True)
         payload = json.dumps(plan.to_dict(), indent=2) + "\n"
@@ -467,9 +470,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.emit_json:
             _write_text_ensure(Path(args.emit_json), payload)
         return 0
-
     changed_list = [] if args.force_full else detect_changed_files(REPO_ROOT, args.base)
-    commands, notes = collect_plan(REPO_ROOT, changed_list, args.full, force_full=args.force_full)
+    commands, notes = collect_plan(REPO_ROOT, changed_list, args.full, force_full=args.force_full, base_ref=args.base)
     for note in notes:
         print(note)
     for label, cmd, cwd in commands:

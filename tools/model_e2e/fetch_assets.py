@@ -164,6 +164,43 @@ def fetch_verified_engine(
     }
 
 
+def select_model_e2e_tracks(
+    manifest: Path,
+    *,
+    platform: str,
+    backend: str,
+    default_track: str,
+    requested_tracks: str = "",
+) -> list[dict[str, str]]:
+    """Select verified llama-cpp model E2E (track, backend) targets for a platform."""
+    catalog = load_catalog(manifest.resolve(), allow_candidate_status=False)
+    want_plat = platform.strip().lower()
+    want_backend = backend.strip().lower()
+    requested = [item.strip() for item in requested_tracks.split(",") if item.strip()]
+    if not requested:
+        return [{"track": default_track.strip(), "backend": want_backend}]
+
+    selected: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for track in requested:
+        if track in seen:
+            continue
+        seen.add(track)
+        rel = catalog.find_track(track)
+        if rel is None or rel.family.strip().lower() != "llama-cpp":
+            continue
+        avail = {
+            b.backend.strip().lower()
+            for b in rel.builds
+            if b.platform.strip().lower() == want_plat and b.artifacts
+        }
+        if want_backend in avail:
+            selected.append({"track": track, "backend": want_backend})
+        elif want_backend != "cpu" and "cpu" in avail:
+            selected.append({"track": track, "backend": "cpu"})
+    return selected
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
@@ -181,6 +218,13 @@ def _build_parser() -> argparse.ArgumentParser:
     e.add_argument("--dest-dir", type=Path, required=True)
     e.add_argument("--prefer-mirror", action="store_true")
     e.add_argument("--timeout", type=float, default=300.0)
+
+    s = sub.add_parser("select-tracks", help="Select applicable llama-cpp model E2E tracks from verified.json.")
+    s.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST_PATH)
+    s.add_argument("--platform", required=True)
+    s.add_argument("--backend", required=True)
+    s.add_argument("--default-track", required=True)
+    s.add_argument("--tracks", default="")
     return p
 
 
@@ -204,6 +248,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             timeout_s=float(args.timeout),
         )
         print(json.dumps(result))
+        return 0
+    if args.command == "select-tracks":
+        tracks = select_model_e2e_tracks(
+            args.manifest,
+            platform=args.platform,
+            backend=args.backend,
+            default_track=args.default_track,
+            requested_tracks=args.tracks,
+        )
+        print(json.dumps(tracks))
         return 0
     return 1
 

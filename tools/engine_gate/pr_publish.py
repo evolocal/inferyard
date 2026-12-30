@@ -27,7 +27,15 @@ _MERGE_QUEUE_ERROR_MARKERS: tuple[str, ...] = (
 _ASYNC_MERGE_OUTPUT_MARKERS: tuple[str, ...] = (
     "merge queue", "auto-merge", "automatically merged", "added to the queue",
 )
+_PR_MERGE_STATE_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!){"
+    "repository(owner:$owner,name:$name){"
+    "pullRequest(number:$number){"
+    "state headRefOid mergeCommit{oid} mergeQueueEntry{state} autoMergeRequest{enabledAt}"
+    "}}}"
+)
 
+type JsonData = str | int | float | bool | None | list[JsonData] | dict[str, JsonData]
 type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 type SleepFn = Callable[[float], None]
 type ClockFn = Callable[[], float]
@@ -308,25 +316,44 @@ def _is_async_merge_output(stdout: str, stderr: str) -> bool:
     return any(m in combined for m in _ASYNC_MERGE_OUTPUT_MARKERS)
 
 
+def _query_pr_merge_state(
+    *, repo: str, pr_number: int, runner: CommandRunner = default_cmd_runner,
+) -> tuple[dict[str, JsonData] | None, str]:
+    slug = repo.strip()
+    if "/" not in slug:
+        return None, f"invalid GitHub repo slug: {repo!r}"
+    owner, name = slug.split("/", 1)
+    res = runner([
+        "gh", "api", "graphql", "-f", f"query={_PR_MERGE_STATE_QUERY}",
+        "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={pr_number}",
+    ])
+    if res.returncode != 0:
+        return None, (res.stderr or res.stdout or "").strip() or f"gh api graphql exit {res.returncode}"
+    try:
+        payload: JsonData = json.loads(res.stdout) if res.stdout.strip() else {}
+    except json.JSONDecodeError as exc:
+        return None, f"invalid JSON ({exc})"
+    pr_doc = (
+        payload["data"]["repository"].get("pullRequest")
+        if isinstance(payload, dict)
+        and isinstance(payload.get("data"), dict)
+        and isinstance(payload["data"].get("repository"), dict)
+        else None
+    )
+    if not isinstance(pr_doc, dict):
+        return None, "unexpected gh api graphql response"
+    return pr_doc, ""
+
+
 def _wait_for_pr_merged(
     pr: PromotionPR, *, repo_slug: str, deadline: float, interval: float,
     async_expected: bool, runner: CommandRunner, sleep_fn: SleepFn, clock_fn: ClockFn,
 ) -> tuple[bool, bool, str]:
     seen_queued, seen_auto, last_state = False, False, ""
     while True:
-        view_res = runner([
-            "gh", "pr", "view", str(pr.number), "--repo", repo_slug,
-            "--json", "state,headRefOid,mergeCommit,mergeQueueEntry,autoMergeRequest",
-        ])
-        if view_res.returncode != 0:
-            detail = (view_res.stderr or view_res.stdout or "").strip()
-            return False, True, f"auto-merge failed while polling PR #{pr.number}: {detail}"
-        try:
-            doc = json.loads(view_res.stdout) if view_res.stdout.strip() else {}
-        except json.JSONDecodeError as exc:
-            return False, True, f"auto-merge failed while polling PR #{pr.number}: invalid JSON ({exc})"
-        if not isinstance(doc, dict):
-            return False, True, f"auto-merge failed while polling PR #{pr.number}: unexpected gh pr view response"
+        doc, err = _query_pr_merge_state(repo=repo_slug, pr_number=pr.number, runner=runner)
+        if err or doc is None:
+            return False, True, f"auto-merge failed while polling PR #{pr.number}: {err}"
 
         state = str(doc.get("state") or "").upper()
         last_state = state or last_state
@@ -335,7 +362,7 @@ def _wait_for_pr_merged(
             return False, True, f"auto-merge failed for PR #{pr.number}: head SHA drifted ({head_oid!r} != {pr.head_sha!r})"
         if state == "MERGED":
             return True, False, f"auto-merged PR #{pr.number} ({pr.head_sha[:12]}): {pr.url}"
-        if state == "CLOSED":
+        if state != "OPEN":
             return False, True, f"auto-merge failed for PR #{pr.number}: PR closed without merging"
 
         mq, auto_req = doc.get("mergeQueueEntry"), doc.get("autoMergeRequest")

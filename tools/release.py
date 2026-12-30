@@ -11,14 +11,14 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_files import (
-    CHANGELOG, SEMVER_RE, STUDIO_VERSION, ReleaseError, compute_next_version,
-    format_changelog_bullets, parse_semver, prepend_changelog, read_versions,
-    resolve_current_version, update_studio_version,
+    CHANGELOG, SEMVER_RE, STUDIO_VERSION, ReleaseContext, ReleaseError, compute_next_version,
+    format_changelog_bullets, parse_semver, prepend_changelog, print_dry_run,
+    print_recovery_hint as _print_recovery_hint, read_versions, resolve_current_version,
+    update_studio_version,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,22 +33,21 @@ __all__ = [
 
 type SleepFn = Callable[[float], None]
 type ClockFn = Callable[[], float]
+type JsonData = str | int | float | bool | None | list[JsonData] | dict[str, JsonData]
 
+_PR_URL_RE = re.compile(r"github\.com/([^/]+)/([^/]+)/pull/(\d+)")
+_PR_NUM_RE = re.compile(r"(?:^|/)(\d+)(?:[/?#].*)?$")
+_PR_MERGE_STATE_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!){"
+    "repository(owner:$owner,name:$name){"
+    "pullRequest(number:$number){"
+    "state headRefOid mergeCommit{oid} mergeQueueEntry{state} autoMergeRequest{enabledAt}"
+    "}}}"
+)
 _AUTO_MERGE_FALLBACK_MARKERS: tuple[str, ...] = (
     "merge queue", "branch policy", "auto-merge", "required status", "must be queued",
     "cannot be merged directly", "protected branch", "not mergeable", "waiting for",
 )
-
-
-@dataclass
-class ReleaseContext:
-    """Mutable progress tracker used for contextual error recovery hints."""
-
-    branch_name: str | None = None
-    tag_name: str | None = None
-    pr_url: str | None = None
-    merged: bool = False
-    merge_sha: str | None = None
 
 
 def _run_raw(
@@ -177,11 +176,56 @@ def _apply_version_bump(root: Path, current: str, next_version: str, bullets: li
         raise ReleaseError(f"Version verification failed: expected {next_version}, got {actual}")
 
 
-def _repo_web_url(root: Path) -> str:
+def _repo_slug(root: Path) -> str:
     res = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, check=False, text=True, capture_output=True)
     raw = res.stdout.strip() if res.returncode == 0 else ""
     match = re.search(r"github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$", raw)
-    return f"https://github.com/{match.group(1) if match else 'evolocal/inferyard'}"
+    return match.group(1) if match else "evolocal/inferyard"
+
+
+def _repo_web_url(root: Path) -> str:
+    return f"https://github.com/{_repo_slug(root)}"
+
+
+def _parse_pr_ref(root: Path, pr_ref: str, repo: str = "") -> tuple[str, str, int]:
+    cleaned = pr_ref.strip()
+    url_match = _PR_URL_RE.search(cleaned)
+    if url_match:
+        owner, name, pr_num = url_match.group(1), url_match.group(2), int(url_match.group(3))
+        if "/" in repo.strip():
+            owner, name = repo.strip().split("/", 1)
+        return owner, name, pr_num
+    num_match = _PR_NUM_RE.search(cleaned)
+    if not num_match:
+        raise ReleaseError(f"Cannot parse PR number from {pr_ref!r}")
+    slug = repo.strip() if "/" in repo.strip() else _repo_slug(root)
+    owner, name = slug.split("/", 1)
+    return owner, name, int(num_match.group(1))
+
+
+def _query_pr_merge_state(root: Path, pr_ref: str, *, repo: str = "") -> dict[str, JsonData]:
+    owner, name, pr_number = _parse_pr_ref(root, pr_ref, repo)
+    res = _run(
+        [
+            "gh", "api", "graphql", "-f", f"query={_PR_MERGE_STATE_QUERY}",
+            "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={pr_number}",
+        ],
+        cwd=root, capture=True,
+    )
+    try:
+        payload: JsonData = json.loads(res.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise ReleaseError(f"Invalid JSON from gh api graphql for {pr_ref}: {exc}") from exc
+    pr_doc = (
+        payload["data"]["repository"].get("pullRequest")
+        if isinstance(payload, dict)
+        and isinstance(payload.get("data"), dict)
+        and isinstance(payload["data"].get("repository"), dict)
+        else None
+    )
+    if not isinstance(pr_doc, dict):
+        raise ReleaseError(f"Unexpected gh api graphql payload for {pr_ref}: {payload!r}")
+    return pr_doc
 
 
 def _watch_release_workflow(root: Path, merge_sha: str, actions_url: str) -> None:
@@ -209,7 +253,7 @@ def check_hardware_train_advisory(root: Path, head_sha: str) -> str:
     """Best-effort read-only check of the latest green hardware-train.yml run on main."""
     cmd = [
         "gh", "run", "list", "--workflow", "hardware-train.yml",
-        "--branch", "main", "--conclusion", "success", "--limit", "1",
+        "--branch", "main", "--status", "success", "--limit", "1",
         "--json", "headSha,url,createdAt",
     ]
     try:
@@ -245,75 +289,31 @@ def check_hardware_train_advisory(root: Path, head_sha: str) -> str:
     return f"Hardware train advisory: HEAD ({head_sha[:7]}) differs from latest green hardware-train.yml ({train_sha[:7]}){suffix}."
 
 
-def _print_recovery_hint(ctx: ReleaseContext) -> None:
-    if ctx.merged and ctx.tag_name:
-        target = f" {ctx.merge_sha}" if ctx.merge_sha else ""
-        print(
-            f"Recovery: PR {ctx.pr_url} is already merged on main.\n"
-            f"  git fetch origin main && git checkout main && git pull --ff-only origin main\n"
-            f"  git tag -a {ctx.tag_name}{target} -m 'Release {ctx.tag_name}' && git push origin {ctx.tag_name}",
-            file=sys.stderr,
-        )
-    elif ctx.pr_url and ctx.tag_name:
-        print(
-            f"Recovery: Release PR is open at {ctx.pr_url}.\n"
-            f"  gh pr merge {ctx.pr_url} --auto --squash --delete-branch\n"
-            f"  git fetch origin main && git checkout main && git pull --ff-only origin main\n"
-            f"  git tag -a {ctx.tag_name} <merge_sha> -m 'Release {ctx.tag_name}' && git push origin {ctx.tag_name}",
-            file=sys.stderr,
-        )
-    elif ctx.branch_name:
-        print(
-            f"Recovery: local branch {ctx.branch_name} may still exist with uncommitted edits.\n"
-            f"  git status && git restore --staged --worktree . && git checkout main && git branch -D {ctx.branch_name}",
-            file=sys.stderr,
-        )
-
-
-def _print_dry_run(
-    current: str, next_version: str, bullets: list[str], warnings: list[str], args: argparse.Namespace
-) -> None:
-    tag_name = f"v{next_version}"
-    print(f"Dry run: {current} -> {next_version} (tag {tag_name}, branch chore/release-{tag_name})")
-    print("Files to update:")
-    for rel in (STUDIO_VERSION, CHANGELOG):
-        print(f"  - {rel.as_posix()}")
-    print(f"\nChangelog preview:\n## {next_version}\n")
-    print("\n".join(bullets) if bullets else "  (no commits since previous tag; pass --notes)")
-    if warnings:
-        print("\nPreflight warnings:\n" + "\n".join(f"  ! {w}" for w in warnings))
-    mode = "prepare-only (local commit)" if args.prepare_only else "PR -> squash merge -> tag -> watch CI"
-    print(f"\nMode: {mode}")
-
-
 def _needs_auto_merge_fallback(detail: str) -> bool:
     lower = detail.lower()
     return "conflict" not in lower and any(m in lower for m in _AUTO_MERGE_FALLBACK_MARKERS)
 
 
 def _wait_for_pr_merge(
-    root: Path, pr_url: str, *, merge_timeout_s: float = 900.0, poll_interval_s: float = 5.0,
+    root: Path, pr_url: str, *, expected_head_sha: str = "", repo: str = "",
+    merge_timeout_s: float = 900.0, poll_interval_s: float = 5.0,
     sleep_fn: SleepFn = time.sleep, clock_fn: ClockFn = time.monotonic,
 ) -> str:
     deadline, interval = clock_fn() + max(1.0, float(merge_timeout_s)), max(0.1, float(poll_interval_s))
-    seen_queued, last_state = False, ""
+    seen_queued, seen_auto, last_state = False, False, ""
     while True:
-        res = _run(["gh", "pr", "view", pr_url, "--json", "state,mergeCommit,mergeQueueEntry"], cwd=root, capture=True)
-        try:
-            doc = json.loads(res.stdout or "{}")
-        except json.JSONDecodeError as exc:
-            raise ReleaseError(f"Invalid JSON from gh pr view for {pr_url}: {exc}") from exc
-        if not isinstance(doc, dict):
-            raise ReleaseError(f"Unexpected gh pr view payload for {pr_url}: {doc!r}")
-
+        doc = _query_pr_merge_state(root, pr_url, repo=repo)
         state = str(doc.get("state") or "").upper()
         last_state = state or last_state
-        mc, mq = doc.get("mergeCommit"), doc.get("mergeQueueEntry")
+        head_oid = str(doc.get("headRefOid") or "").strip()
+        if expected_head_sha and head_oid and head_oid != expected_head_sha:
+            raise ReleaseError(f"Release PR {pr_url} head SHA drifted ({head_oid[:7]} != {expected_head_sha[:7]}).")
+        mc, mq, auto_req = doc.get("mergeCommit"), doc.get("mergeQueueEntry"), doc.get("autoMergeRequest")
         merge_sha = str(mc.get("oid") or "").strip() if isinstance(mc, dict) else ""
         if state == "MERGED" and merge_sha:
             return merge_sha
-        if state == "CLOSED":
-            raise ReleaseError(f"Release PR {pr_url} was closed without merging; reopen or re-run release.")
+        if state != "OPEN" and state != "MERGED":
+            raise ReleaseError(f"Release PR {pr_url} was closed without merging (state={state or 'UNKNOWN'}); reopen or re-run release.")
         if isinstance(mq, dict) and mq:
             mq_state = str(mq.get("state") or "QUEUED")
             if not seen_queued:
@@ -321,7 +321,9 @@ def _wait_for_pr_merge(
             seen_queued = True
             if mq_state.upper() == "UNMERGEABLE":
                 raise ReleaseError(f"Release PR {pr_url} became UNMERGEABLE in the merge queue; inspect checks and re-enqueue.")
-        elif state == "OPEN" and seen_queued:
+        elif isinstance(auto_req, dict) and auto_req:
+            seen_auto = True
+        elif state == "OPEN" and (seen_queued or seen_auto):
             raise ReleaseError(f"Release PR {pr_url} was ejected from the merge queue while still OPEN; inspect checks and re-enqueue.")
 
         now = clock_fn()
@@ -335,11 +337,11 @@ def _merge_release_pr(
     wait_checks: bool, ctx: ReleaseContext, *, merge_timeout_s: float = 900.0,
     poll_interval_s: float = 5.0, sleep_fn: SleepFn = time.sleep, clock_fn: ClockFn = time.monotonic,
 ) -> str:
+    head_sha = _run(["git", "rev-parse", "HEAD"], cwd=root, capture=True).stdout.strip()
     _run(["git", "push", "-u", "origin", branch_name], cwd=root, capture=True)
     pr_body = f"## Release {tag_name}\n\n" + "\n".join(bullets)
     pr_res = _run(
-        ["gh", "pr", "create", "--base", "main", "--head", branch_name,
-         "--title", f"chore(release): prepare {tag_name}", "--body", pr_body],
+        ["gh", "pr", "create", "--base", "main", "--head", branch_name, "--title", f"chore(release): prepare {tag_name}", "--body", pr_body],
         cwd=root, capture=True,
     )
     ctx.pr_url = pr_res.stdout.strip().splitlines()[-1].strip()
@@ -357,7 +359,7 @@ def _merge_release_pr(
         _run(["gh", "pr", "merge", ctx.pr_url, "--auto", "--squash", "--delete-branch"], cwd=root, capture=True)
 
     merge_sha = _wait_for_pr_merge(
-        root, ctx.pr_url, merge_timeout_s=merge_timeout_s,
+        root, ctx.pr_url, expected_head_sha=head_sha, merge_timeout_s=merge_timeout_s,
         poll_interval_s=poll_interval_s, sleep_fn=sleep_fn, clock_fn=clock_fn,
     )
     ctx.merged, ctx.merge_sha = True, merge_sha
@@ -368,12 +370,7 @@ def _merge_release_pr(
         print(f"Warning: best-effort git pull --ff-only origin main skipped: {detail}", file=sys.stderr)
     if _git_ref_exists(root, f"refs/heads/{branch_name}"):
         _run(["git", "branch", "-D", branch_name], cwd=root, capture=True)
-
-    anc = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", merge_sha, "origin/main"],
-        cwd=root, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    if anc.returncode != 0:
+    if subprocess.run(["git", "merge-base", "--is-ancestor", merge_sha, "origin/main"], cwd=root, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
         raise ReleaseError(f"Merged commit mismatch: {merge_sha} is not an ancestor of origin/main.")
     version_at_merge = _run(["git", "show", f"{merge_sha}:{STUDIO_VERSION.as_posix()}"], cwd=root, capture=True).stdout.strip()
     if version_at_merge != next_version:
@@ -402,7 +399,7 @@ def run_release(
     tag = latest_version_tag(root, current)
     bullets = format_changelog_bullets(collect_commit_subjects(root, tag), args.notes)
     if args.dry_run:
-        _print_dry_run(current, next_version, bullets, warnings, args)
+        print_dry_run(current, next_version, bullets, warnings, prepare_only=bool(args.prepare_only))
         return 0
     if not bullets:
         raise ReleaseError("No changelog entries found since latest tag; pass --notes '...' to provide highlights.")

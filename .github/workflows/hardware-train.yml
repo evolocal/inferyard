@@ -671,31 +671,54 @@ jobs:
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
             echo "- linux-hardware resolved_tracks: \`${RESOLVED_TRACKS:-default}\`" >> "$GITHUB_STEP_SUMMARY"
           fi
+          tracks_json="$(mise exec -- python tools/model_e2e/fetch_assets.py select-tracks \
+            --manifest engines/verified.json \
+            --platform linux/amd64 \
+            --backend cpu \
+            --default-track llama-cpp-prism \
+            --tracks "${RESOLVED_TRACKS:-}")"
+          selected_rows=()
+          while IFS= read -r row; do
+            [ -n "$row" ] && selected_rows+=("$row")
+          done < <(TRACKS_JSON="$tracks_json" mise exec -- python -c 'import json, os; [print(x["track"] + "|" + x["backend"]) for x in json.loads(os.environ["TRACKS_JSON"])]')
+          if [ "${#selected_rows[@]}" -eq 0 ]; then
+            echo "::notice::No Linux llama-cpp model E2E tracks applicable for resolved_tracks=${RESOLVED_TRACKS:-default}; skipping."
+            exit 0
+          fi
           mkdir -p e2e-assets
           model_file="$(mise exec -- python tools/model_e2e/fetch_assets.py fetch-model --dest-dir e2e-assets)"
-          engine_args=(
-            tools/model_e2e/fetch_assets.py fetch-engine
-            --manifest engines/verified.json
-            --track llama-cpp-prism
-            --platform linux/amd64
-            --backend cpu
-            --dest-dir e2e-assets
-          )
-          if [ "${IS_SELF_HOSTED}" = "true" ]; then
-            engine_args+=(--prefer-mirror)
-          fi
-          engine_json="$(mise exec -- python "${engine_args[@]}")"
-          engine_archive="$(ENGINE_JSON="$engine_json" mise exec -- python -c 'import json, os; print(json.loads(os.environ["ENGINE_JSON"])["engine_archive"])')"
           cli_bin="$RUNNER_TEMP/inferyard-e2e-bin/inferyard"
           rm -rf "$RUNNER_TEMP/inferyard-e2e"
-          mkdir -p "$(dirname "$cli_bin")"
+          mkdir -p "$(dirname "$cli_bin")" "$RUNNER_TEMP/inferyard-e2e"
           mise exec -- go build -o "$cli_bin" ./cmd/inferyard
-          mise exec -- python tools/model_e2e/ci_model_e2e.py \
-            --cli "$cli_bin" \
-            --model "$model_file" \
-            --engine-archive "$engine_archive" \
-            --smoke-cases "${SMOKE_CASES}" \
-            --out "$RUNNER_TEMP/inferyard-e2e"
+          multi=0
+          [ "${#selected_rows[@]}" -gt 1 ] && multi=1
+          for row in "${selected_rows[@]}"; do
+            IFS='|' read -r track backend <<< "$row"
+            echo "Running Linux model E2E for track=${track} backend=${backend}"
+            engine_args=(
+              tools/model_e2e/fetch_assets.py fetch-engine
+              --manifest engines/verified.json
+              --track "$track"
+              --platform linux/amd64
+              --backend "$backend"
+              --dest-dir e2e-assets
+            )
+            if [ "${IS_SELF_HOSTED}" = "true" ]; then
+              engine_args+=(--prefer-mirror)
+            fi
+            engine_json="$(mise exec -- python "${engine_args[@]}")"
+            engine_archive="$(ENGINE_JSON="$engine_json" mise exec -- python -c 'import json, os; print(json.loads(os.environ["ENGINE_JSON"])["engine_archive"])')"
+            run_out="$RUNNER_TEMP/inferyard-e2e"
+            [ "$multi" -eq 1 ] && run_out="$RUNNER_TEMP/inferyard-e2e/${track}"
+            mkdir -p "$run_out"
+            mise exec -- python tools/model_e2e/ci_model_e2e.py \
+              --cli "$cli_bin" \
+              --model "$model_file" \
+              --engine-archive "$engine_archive" \
+              --smoke-cases "${SMOKE_CASES}" \
+              --out "$run_out"
+          done
       - name: Collect E2E output
         if: always()
         shell: bash
@@ -708,6 +731,14 @@ jobs:
           if [ -f "$RUNNER_TEMP/inferyard-e2e/server.log" ]; then
             cp "$RUNNER_TEMP/inferyard-e2e/server.log" e2e-output/
           fi
+          for sub in "$RUNNER_TEMP/inferyard-e2e"/*; do
+            [ -d "$sub" ] || continue
+            name="$(basename "$sub")"
+            [ "$name" = "bench-work" ] && continue
+            mkdir -p "e2e-output/${name}"
+            [ -d "$sub/bench-work/report" ] && cp -r "$sub/bench-work/report" "e2e-output/${name}/report"
+            [ -f "$sub/server.log" ] && cp "$sub/server.log" "e2e-output/${name}/"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -843,40 +874,73 @@ jobs:
           $selectedMode = [string]$preflightDoc.recommendation.selected.mode
           Remove-Item -Recurse -Force $probeDir -ErrorAction SilentlyContinue
           $backend = if ($selectedMode -eq 'cuda') { 'cuda' } else { 'cpu' }
-          $fetchArgs = @(
-            'tools/model_e2e/fetch_assets.py', 'fetch-engine',
-            '--manifest', 'engines/verified.json',
-            '--track', 'llama-cpp-prism-win',
-            '--platform', 'windows/amd64',
-            '--backend', $backend,
-            '--dest-dir', $assetDir
-          )
-          if ($env:IS_SELF_HOSTED -eq 'true') { $fetchArgs += '--prefer-mirror' }
-          $engineJson = mise exec -- python @fetchArgs
-          if ($LASTEXITCODE -ne 0) { throw "Failed to fetch verified Windows engine from engines/verified.json" }
-          $engineInfo = $engineJson | ConvertFrom-Json
-          $e2eArgs = @(
-            'tools/model_e2e/ci_model_e2e.py',
-            '--cli', $cliBin,
-            '--model', $modelFile,
-            '--engine-archive', [string]$engineInfo.engine_archive,
-            '--smoke-cases', $env:SMOKE_CASES,
-            '--out', $outDir
-          )
-          if ($engineInfo.runtime_archives -and $engineInfo.runtime_archives.Count -gt 0) {
-            $e2eArgs += @('--runtime-archive', [string]$engineInfo.runtime_archives[0])
+          $selectJson = mise exec -- python tools/model_e2e/fetch_assets.py select-tracks `
+            --manifest engines/verified.json `
+            --platform windows/amd64 `
+            --backend $backend `
+            --default-track llama-cpp-prism-win `
+            --tracks "$env:RESOLVED_TRACKS"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to select Windows model E2E tracks from engines/verified.json" }
+          $selectedTracks = @($selectJson | ConvertFrom-Json | Where-Object { $null -ne $_ })
+          if ($selectedTracks.Count -eq 0) {
+            Write-Output "::notice::No Windows llama-cpp model E2E tracks applicable for resolved_tracks=$resolvedLabel; skipping."
+            exit 0
           }
-          mise exec -- python @e2eArgs
+          $multi = $selectedTracks.Count -gt 1
+          foreach ($entry in $selectedTracks) {
+            $track = [string]$entry.track
+            $trackBackend = [string]$entry.backend
+            Write-Output "Running Windows model E2E for track=$track backend=$trackBackend"
+            $fetchArgs = @(
+              'tools/model_e2e/fetch_assets.py', 'fetch-engine',
+              '--manifest', 'engines/verified.json',
+              '--track', $track,
+              '--platform', 'windows/amd64',
+              '--backend', $trackBackend,
+              '--dest-dir', $assetDir
+            )
+            if ($env:IS_SELF_HOSTED -eq 'true') { $fetchArgs += '--prefer-mirror' }
+            $engineJson = mise exec -- python @fetchArgs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to fetch verified Windows engine ($track/$trackBackend) from engines/verified.json" }
+            $engineInfo = $engineJson | ConvertFrom-Json
+            $runOut = if ($multi) { Join-Path $outDir $track } else { $outDir }
+            New-Item -ItemType Directory -Force -Path $runOut | Out-Null
+            $e2eArgs = @(
+              'tools/model_e2e/ci_model_e2e.py',
+              '--cli', $cliBin,
+              '--model', $modelFile,
+              '--engine-archive', [string]$engineInfo.engine_archive,
+              '--smoke-cases', $env:SMOKE_CASES,
+              '--out', $runOut
+            )
+            if ($engineInfo.runtime_archives -and $engineInfo.runtime_archives.Count -gt 0) {
+              $e2eArgs += @('--runtime-archive', [string]$engineInfo.runtime_archives[0])
+            }
+            mise exec -- python @e2eArgs
+            if ($LASTEXITCODE -ne 0) { throw "Windows model E2E failed for track=$track (exit $LASTEXITCODE)" }
+          }
       - name: Collect E2E output
         if: always()
         shell: pwsh
         run: |
           Remove-Item -Recurse -Force e2e-output -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path e2e-output | Out-Null
-          $reportSrc = Join-Path $env:RUNNER_TEMP 'inferyard-e2e\bench-work\report'
+          $rootOut = Join-Path $env:RUNNER_TEMP 'inferyard-e2e'
+          $reportSrc = Join-Path $rootOut 'bench-work\report'
           if (Test-Path $reportSrc) { Copy-Item -Recurse -Force $reportSrc 'e2e-output\report' }
-          $logSrc = Join-Path $env:RUNNER_TEMP 'inferyard-e2e\server.log'
+          $logSrc = Join-Path $rootOut 'server.log'
           if (Test-Path $logSrc) { Copy-Item -Force $logSrc 'e2e-output\' }
+          if (Test-Path $rootOut) {
+            foreach ($sub in Get-ChildItem -Path $rootOut -Directory) {
+              if ($sub.Name -eq 'bench-work') { continue }
+              $destSub = Join-Path 'e2e-output' $sub.Name
+              New-Item -ItemType Directory -Force -Path $destSub | Out-Null
+              $subReport = Join-Path $sub.FullName 'bench-work\report'
+              if (Test-Path $subReport) { Copy-Item -Recurse -Force $subReport (Join-Path $destSub 'report') }
+              $subLog = Join-Path $sub.FullName 'server.log'
+              if (Test-Path $subLog) { Copy-Item -Force $subLog $destSub }
+            }
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

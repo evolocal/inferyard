@@ -25,23 +25,24 @@ def _ok(cmd: list[str], out: str = "") -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(cmd, 0, out, "")
 
 
-def _pr_view(
-    sha: str,
-    *,
-    state: str = "OPEN",
-    files: list[str] | None = None,
-    mq: dict[str, str] | None = None,
-    auto_req: dict[str, str] | None = None,
-) -> str:
-    doc: dict[str, object] = {
+def _pr_view(sha: str, *, state: str = "OPEN", files: list[str] | None = None) -> str:
+    return json.dumps({
         "state": state, "headRefOid": sha, "baseRefName": "main",
         "files": [{"path": p} for p in (files if files is not None else ["engines/verified.json"])],
-    }
-    if mq is not None:
-        doc["mergeQueueEntry"] = mq
-    if auto_req is not None:
-        doc["autoMergeRequest"] = auto_req
-    return json.dumps(doc)
+    })
+
+
+def _gql_pr(
+    sha: str, *, state: str = "OPEN", merge_oid: str | None = None,
+    mq: dict[str, str] | None = None, auto_req: dict[str, str] | None = None,
+) -> str:
+    return json.dumps({
+        "data": {"repository": {"pullRequest": {
+            "state": state, "headRefOid": sha,
+            "mergeCommit": {"oid": merge_oid} if merge_oid else None,
+            "mergeQueueEntry": mq, "autoMergeRequest": auto_req,
+        }}}
+    })
 
 
 def _api_checks(
@@ -72,6 +73,8 @@ class TestPromotionAutoMerge(unittest.TestCase):
         def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
                 return _ok(cmd, _pr_view(pr.head_sha))
+            if cmd[:3] == ["gh", "api", "graphql"]:
+                return _ok(cmd, _gql_pr(pr.head_sha, state="MERGED", merge_oid="d" * 40))
             if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
                 check_calls[0] += 1
                 status, concl = ("in_progress", None) if check_calls[0] == 1 else ("completed", "success")
@@ -135,6 +138,8 @@ class TestPromotionAutoMerge(unittest.TestCase):
         def no_check_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
                 return _ok(cmd, _pr_view(pr.head_sha))
+            if cmd[:3] == ["gh", "api", "graphql"]:
+                return _ok(cmd, _gql_pr(pr.head_sha, state="MERGED", merge_oid="d" * 40))
             if (api := _api_checks(cmd)) is not None:
                 return api
             if cmd[:3] == ["gh", "pr", "merge"]:
@@ -317,6 +322,8 @@ class TestPromotionAutoMerge(unittest.TestCase):
         def bot_ar_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
                 return _ok(cmd, _pr_view(pr.head_sha))
+            if cmd[:3] == ["gh", "api", "graphql"]:
+                return _ok(cmd, _gql_pr(pr.head_sha, state="MERGED", merge_oid="d" * 40))
             wf = [{"name": "Engine Integration Gate", "status": "completed", "conclusion": "action_required", "triggering_actor": {"login": "github-actions[bot]"}}]
             if (api := _api_checks(cmd, wf_runs=wf)) is not None:
                 return api
@@ -359,11 +366,15 @@ class TestPromotionAutoMerge(unittest.TestCase):
 
         def runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
-                if merge_cmds:
-                    out = post_merge_seq[min(post_views[0], len(post_merge_seq) - 1)]
-                    post_views[0] += 1
-                    return _ok(cmd, out)
                 return _ok(cmd, _pr_view(pr.head_sha))
+            if cmd[:3] == ["gh", "api", "graphql"]:
+                self.assertIn("owner=evolocal", cmd)
+                self.assertIn("name=inferyard", cmd)
+                self.assertIn(f"number={pr.number}", cmd)
+                self.assertTrue(any("mergeQueueEntry" in tok for tok in cmd))
+                out = post_merge_seq[min(post_views[0], len(post_merge_seq) - 1)]
+                post_views[0] += 1
+                return _ok(cmd, out)
             if (api := _api_checks(cmd, wf_runs=green_chk, check_runs=green_chk)) is not None:
                 return api
             if cmd[:3] == ["gh", "pr", "merge"]:
@@ -383,9 +394,9 @@ class TestPromotionAutoMerge(unittest.TestCase):
     def test_auto_merge_merge_queue_enqueue_and_poll_until_merged(self) -> None:
         pr = self._pr()
         seq = [
-            _pr_view(pr.head_sha, state="OPEN", mq={"state": "QUEUED"}),
-            _pr_view(pr.head_sha, state="OPEN", mq={"state": "AWAITING_CHECKS"}),
-            _pr_view(pr.head_sha, state="MERGED"),
+            _gql_pr(pr.head_sha, state="OPEN", mq={"state": "QUEUED"}),
+            _gql_pr(pr.head_sha, state="OPEN", mq={"state": "AWAITING_CHECKS"}),
+            _gql_pr(pr.head_sha, state="MERGED", merge_oid="e" * 40),
         ]
         for mode, direct_res, expect_auto in (
             ("fallback-auto", subprocess.CompletedProcess([], 1, "", "Pull request #733 is not mergeable: the base branch policy prohibits the merge"), True),
@@ -406,10 +417,10 @@ class TestPromotionAutoMerge(unittest.TestCase):
         pr = self._pr()
         reject = subprocess.CompletedProcess([], 1, "", "Changes must be made through the merge queue")
         cases = (
-            ("ejected", [_pr_view(pr.head_sha, mq={"state": "QUEUED"}), _pr_view(pr.head_sha)], True, "ejected from merge queue"),
-            ("unmergeable", [_pr_view(pr.head_sha, mq={"state": "UNMERGEABLE"})], True, "UNMERGEABLE"),
-            ("closed", [_pr_view(pr.head_sha, mq={"state": "QUEUED"}), _pr_view(pr.head_sha, state="CLOSED")], True, "closed without merging"),
-            ("timeout", [_pr_view(pr.head_sha, mq={"state": "QUEUED"})], False, "timed out waiting for merge queue"),
+            ("ejected", [_gql_pr(pr.head_sha, mq={"state": "QUEUED"}), _gql_pr(pr.head_sha)], True, "ejected from merge queue"),
+            ("unmergeable", [_gql_pr(pr.head_sha, mq={"state": "UNMERGEABLE"})], True, "UNMERGEABLE"),
+            ("closed", [_gql_pr(pr.head_sha, mq={"state": "QUEUED"}), _gql_pr(pr.head_sha, state="CLOSED")], True, "closed without merging"),
+            ("timeout", [_gql_pr(pr.head_sha, mq={"state": "QUEUED"})], False, "timed out waiting for merge queue"),
         )
         for mode, seq, expect_failed, needle in cases:
             with self.subTest(mode=mode):

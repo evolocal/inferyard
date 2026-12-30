@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -249,6 +251,55 @@ class TestScopePlanRules(unittest.TestCase):
         self.assertFalse(plan.run_studio)
         self.assertFalse(plan.run_pluvy)
         self.assertFalse(plan.run_version)
+        self.assertIn("llama-cpp-upstream", plan.engine_tracks)
+
+    def test_engines_verified_json_diff_extracts_changed_tracks_and_shared_runtimes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            git_env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+
+            def g(*args: str) -> str:
+                return subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=repo, env=git_env, capture_output=True, text=True, check=True).stdout.strip()
+
+            manifest = {
+                "schema_version": 1,
+                "mirror_base": "https://updates.evolocal.ai",
+                "shared_runtimes": {"linux-cuda-12.8-cudart": {"sha256": "1" * 64}},
+                "engines": {
+                    "llama-cpp": {"releases": [
+                        {"track": "llama-cpp-upstream", "version": "b100", "builds": [{"platform": "linux/amd64", "backend": "cuda", "runtime_refs": ["linux-cuda-12.8-cudart"]}]},
+                        {"track": "llama-cpp-prism", "version": "p100", "builds": [{"platform": "linux/amd64", "backend": "cpu", "runtime_refs": []}]},
+                    ]},
+                    "mlx-lm": {"releases": [{"track": "mlx-lm", "version": "0.1", "builds": []}]},
+                },
+            }
+            _write_text(repo / "engines/verified.json", json.dumps(manifest))
+            g("init", "-q")
+            g("add", ".")
+            g("commit", "-q", "-m", "v1")
+            sha1 = g("rev-parse", "HEAD")
+
+            manifest["engines"]["llama-cpp"]["releases"][0]["version"] = "b101"
+            _write_text(repo / "engines/verified.json", json.dumps(manifest))
+            g("add", "engines/verified.json")
+            g("commit", "-q", "-m", "bump upstream")
+            sha2 = g("rev-parse", "HEAD")
+            plan = test_changed.compute_scope_plan(repo, ["engines/verified.json"], scope_only=True, base_ref=sha1)
+            self.assertEqual(plan.fast_path, "engines_verified_only")
+            self.assertTrue(plan.run_contracts)
+            self.assertFalse(plan.run_core)
+            self.assertEqual(plan.engine_tracks, ("llama-cpp-upstream",))
+
+            manifest["shared_runtimes"]["linux-cuda-12.8-cudart"]["sha256"] = "2" * 64
+            _write_text(repo / "engines/verified.json", json.dumps(manifest))
+            g("add", "engines/verified.json")
+            g("commit", "-q", "-m", "bump shared runtime")
+            rt_plan = test_changed.compute_scope_plan(repo, ["engines/verified.json"], scope_only=True, base_ref=sha2)
+            self.assertEqual(rt_plan.fast_path, "engines_verified_only")
+            self.assertEqual(rt_plan.engine_tracks, ("llama-cpp-upstream",))
+
+            fail_closed = test_changed.compute_scope_plan(repo, ["engines/verified.json"], scope_only=True, base_ref="deadbeef" * 5)
+            self.assertEqual(fail_closed.engine_tracks, ("llama-cpp-prism", "llama-cpp-upstream", "mlx-lm"))
 
     def test_race_windows_l2_and_python_scopes(self) -> None:
         hostlock_plan = test_changed.compute_scope_plan(
