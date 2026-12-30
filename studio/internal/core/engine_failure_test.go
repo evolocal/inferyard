@@ -80,10 +80,15 @@ func TestEffectiveEngineReadyTimeoutScalesAndRespectsExplicitOverride(t *testing
 	if got := s.effectiveEngineReadyTimeout(&engineEntry{}); got != supervisor.RecommendedReadyTimeout(0) {
 		t.Fatalf("unknown model timeout = %v, want %v", got, supervisor.RecommendedReadyTimeout(0))
 	}
+	tmpDir := t.TempDir()
+	smallPath := filepath.Join(tmpDir, "small.gguf")
+	largePath := filepath.Join(tmpDir, "large.gguf")
+	mustWriteFile(t, smallPath, []byte("x"), 0o600)
+	mustWriteFile(t, largePath, []byte("x"), 0o600)
 	s.assets.Parsed = &inferyard.AssetScan{
 		Models: []inferyard.ScannedModel{
-			{Path: "/m/small.gguf", Name: "small.gguf", Format: "gguf", SizeBytes: ptr(int64(4 * catalog.GiB)), Available: true},
-			{Path: "/m/large.gguf", Name: "large.gguf", Format: "gguf", SizeBytes: ptr(int64(32 * catalog.GiB)), Available: true},
+			{Path: smallPath, Name: "small.gguf", Format: "gguf", SizeBytes: ptr(int64(4 * catalog.GiB)), Available: true},
+			{Path: largePath, Name: "large.gguf", Format: "gguf", SizeBytes: ptr(int64(32 * catalog.GiB)), Available: true},
 		},
 	}
 	if got := s.effectiveEngineReadyTimeout(&engineEntry{state: EngineState{ModelName: "small.gguf"}}); got != 120*time.Second {

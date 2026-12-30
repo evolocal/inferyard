@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	"inferyard/internal/catalog"
@@ -140,7 +141,12 @@ func TestEvaluateURLEvalVerdictSoftBlockAlternativesAndRemoteNode(t *testing.T) 
 }
 
 func TestCheckCandidateMemoryBudgetGatesAndOverrides(t *testing.T) {
-	s := newTestService(t, initTestWorkspace(t))
+	ws := initTestWorkspace(t)
+	s := newTestService(t, ws)
+	hugePath := filepath.Join(ws, "models", "huge-70b.gguf")
+	engPath := filepath.Join(ws, "engines", "llama-server")
+	mustWriteFile(t, hugePath, []byte("x"), 0o600)
+	mustWriteFile(t, engPath, []byte("x"), 0o755)
 	capAt := now()
 	s.withLock(func() {
 		s.deviceGeneration++
@@ -149,11 +155,11 @@ func TestCheckCandidateMemoryBudgetGatesAndOverrides(t *testing.T) {
 		s.device.CapturedAt = &capAt
 		s.assets.Parsed = &inferyard.AssetScan{
 			Models: []inferyard.ScannedModel{{
-				Path: "/models/huge-70b.gguf", Name: "huge-70b.gguf", Format: "gguf",
+				Path: hugePath, Name: "huge-70b.gguf", Format: "gguf",
 				SizeBytes: ptr(int64(36 * catalog.GiB)), Available: true,
 			}},
 			Engines: []inferyard.ScannedEngine{{
-				Path: "/engines/llama-server", Family: "llama-cpp", Version: "b13735",
+				Path: engPath, Family: "llama-cpp", Version: "b13735",
 			}},
 		}
 	})

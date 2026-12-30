@@ -151,10 +151,12 @@ func TestURLEvalLocalRunAutoAdjustsContextAndTracksJobState(t *testing.T) {
 		t.Fatalf("expected context stepped down below 65536, got effCtx=%d adjusted=%d", effCtx, adjusted)
 	}
 
-	if _, startErr := s.StartTargetService(t.Context(), LocalNodeID, StandaloneStartRequest{
+	if st, startErr := s.StartTargetService(t.Context(), LocalNodeID, StandaloneStartRequest{
 		Model: "qwen3-8b.gguf", Engine: engName, ContextSize: effCtx,
 	}); startErr != nil {
 		t.Fatalf("StartTargetService with stepped-down context failed: %+v", startErr)
+	} else if st.ServiceID != "" {
+		t.Cleanup(func() { _ = s.StopTargetServiceAndWait(context.Background(), LocalNodeID, st.ServiceID) })
 	}
 	if seenPrepCtx != int(effCtx) {
 		t.Fatalf("expected PrepareServePlan ContextSize=%d, got %d", effCtx, seenPrepCtx)
@@ -222,6 +224,7 @@ func TestLocalURLEvalRunTracksServiceReadinessAndOOMExit(t *testing.T) {
 	runCase := func(t *testing.T, crashOOM bool) {
 		t.Helper()
 		_, s := setupHelperLlamaWorkspace(t)
+		t.Cleanup(func() { _ = s.StopActiveServicesAndWait(context.Background()) })
 		t.Cleanup(SetTestLocalDiskFreeBytes(func(string) *int64 { return ptr(int64(500 * catalog.GiB)) }))
 		t.Cleanup(SetTestHostAvailableMemoryBytes(func() (int64, bool) { return int64(32 * catalog.GiB), true }))
 		s.withLock(func() {
