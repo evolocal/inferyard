@@ -602,8 +602,8 @@ func readStrataRuntimeReceipt(dir string) (strataRuntimeReceipt, bool) {
 	return r, ok && isHex64(r.ArchiveSHA256) && strings.TrimSpace(r.TerminalVersion) != ""
 }
 func isResumableStrataDir(dir string, u UserSettings, req StrataSetupRequest) bool {
-	target := cleanOrCanonical(dir)
-	if target == "" || !isNonSymlinkDir(target) || isRegularNonSymlink(filepath.Join(target, "installation.json")) {
+	target, ok := canonicalNonSymlinkDir(dir)
+	if !ok || isRegularNonSymlink(filepath.Join(target, "installation.json")) {
 		return false
 	}
 	if slices.ContainsFunc(u.EngineInstallations, func(r string) bool { return sameFileOrPath(filepath.Dir(cleanOrCanonical(r)), target) }) {
