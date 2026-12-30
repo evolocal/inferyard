@@ -98,8 +98,6 @@ func TestPropB845_43_SafetyGuardNonFiniteExternalCPU(t *testing.T) {
 }
 
 func TestPropB845_43_SealWorkspaceRunNilStaysUnsealed(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	ws := t.TempDir()
 	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws, AllowDeleteFallback: true})
 	if err != nil {
@@ -112,6 +110,8 @@ func TestPropB845_43_SealWorkspaceRunNilStaysUnsealed(t *testing.T) {
 	var iter atomic.Int64
 
 	rapid.Check(t, func(rt *rapid.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		n := iter.Add(1)
 		runID := fmt.Sprintf("prop-nilseal-%d", n)
 		reason := rapid.SampledFrom(reasons).Draw(rt, "stop_reason")

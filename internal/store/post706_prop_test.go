@@ -52,8 +52,6 @@ func setSealFloatField(p *RunSealParams, slot int, v *float64) {
 }
 
 func TestPropB845_44_SealedImmutabilityAndFiniteFloats(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	ws := t.TempDir()
 	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws, AllowDeleteFallback: true})
 	if err != nil {
@@ -65,6 +63,8 @@ func TestPropB845_44_SealedImmutabilityAndFiniteFloats(t *testing.T) {
 	var seq atomic.Int64
 
 	rapid.Check(t, func(rt *rapid.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
 		n := seq.Add(1)
 		runID := fmt.Sprintf("prop-run-%d", n)
 		badID := fmt.Sprintf("prop-bad-%d", n)
@@ -170,12 +170,12 @@ CREATE TABLE service_owners (service_id TEXT PRIMARY KEY, is_primary INTEGER NOT
 
 func TestPropG28_V5ToV6CompactionAndRetry(t *testing.T) {
 	const v6PageSize = 512
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
 	baseDir := t.TempDir()
 	var iter atomic.Int64
 
 	rapid.Check(t, func(rt *rapid.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		n := iter.Add(1)
 		ws := filepath.Join(baseDir, fmt.Sprintf("ws-%d", n))
 		dbPath := filepath.Join(ws, WorkspaceDBFileName)
@@ -321,8 +321,6 @@ func TestPropG28_V5ToV6CompactionAndRetry(t *testing.T) {
 }
 
 func TestPropG81_WALConcurrentReadWriteNoDeadlock(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
 	ws := t.TempDir()
 	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws, BusyTimeoutMS: 1})
 	if err != nil {
@@ -341,7 +339,7 @@ func TestPropG81_WALConcurrentReadWriteNoDeadlock(t *testing.T) {
 		readers := rapid.IntRange(2, 3).Draw(rt, "readers")
 		ops := rapid.IntRange(2, 5).Draw(rt, "ops")
 
-		iterCtx, iterCancel := context.WithTimeout(ctx, 15*time.Second)
+		iterCtx, iterCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer iterCancel()
 
 		start := make(chan struct{})
