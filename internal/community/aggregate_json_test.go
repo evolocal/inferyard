@@ -1,7 +1,11 @@
 package community
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -118,6 +122,126 @@ func TestAggregateEntryUnmarshalMemoryEdgeCases(t *testing.T) {
 			if err := json.Unmarshal([]byte(raw), &got); err == nil {
 				t.Fatalf("expected error for %s, got %+v", raw, got)
 			}
+		}
+	})
+}
+
+func TestFetchPublicBenchmarksFallbackPreservesContextTierAndLegacyFallback(t *testing.T) {
+	t.Run("edge_404_fallback_preserves_context_tier_order_and_cache", func(t *testing.T) {
+		resetPublicBenchmarksEdgeCache()
+		var gotSelect, gotOrder string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case publicBenchmarksEdgePath:
+				w.WriteHeader(http.StatusNotFound)
+			case "/rest/v1/public_community_aggregates":
+				gotSelect = r.URL.Query().Get("select")
+				gotOrder = r.URL.Query().Get("order")
+				cols := strings.Split(gotSelect, ",")
+				row := map[string]any{
+					"artifact_id":           "qwen3-coder-30b-q4",
+					"hardware_class":        "apple-m4-max-64gb",
+					"engine":                "llama-cpp",
+					"backend":               "metal",
+					"suite":                 "agent-interaction",
+					"bundle_version":        "1.0.0",
+					"scorer_version":        "phase2.v3",
+					"reasoning_mode":        "off",
+					"speed_metric":          "decode_tps",
+					"median_tps":            44.5,
+					"sample_count":          2,
+					"contributor_count":     2,
+					"updated_at":            "2026-12-30T00:00:00Z",
+					"median_peak_mem_bytes": 1610612735.5,
+					"agent_id":              "dima",
+					"context_tier":          204800,
+				}
+				filtered := make(map[string]any, len(cols))
+				for _, col := range cols {
+					if val, ok := row[col]; ok {
+						filtered[col] = val
+					}
+				}
+				raw, _ := json.Marshal([]map[string]any{filtered})
+				w.Header().Set("Content-Range", "0-0/1")
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write(raw)
+			case "/rest/v1/public_benchmark_submissions":
+				w.Header().Set("Content-Range", "*/0")
+				_, _ = w.Write([]byte("[]"))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
+		t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "test-pub-key")
+		t.Setenv("XDG_CACHE_HOME", t.TempDir())
+
+		res, err := FetchPublicBenchmarks(context.Background(), srv.Client())
+		if err != nil {
+			t.Fatalf("FetchPublicBenchmarks: %v", err)
+		}
+		if !slices.Contains(strings.Split(gotSelect, ","), "context_tier") {
+			t.Fatalf("fallback select missing context_tier: %q", gotSelect)
+		}
+		if !strings.Contains(gotOrder, ",context_tier.asc") {
+			t.Fatalf("fallback order missing context_tier.asc: %q", gotOrder)
+		}
+		if len(res.Aggregates) != 1 || res.Aggregates[0].ContextTier != 204800 || res.Aggregates[0].AgentID != "dima" {
+			t.Fatalf("unexpected fallback aggregates: %+v", res.Aggregates)
+		}
+		if res.Aggregates[0].MedianPeakMemBytes == nil || *res.Aggregates[0].MedianPeakMemBytes != 1610612736 {
+			t.Fatalf("unexpected rounded median memory: %v", res.Aggregates[0].MedianPeakMemBytes)
+		}
+		cached := LoadCachedPublicBenchmarksAggregates()
+		if len(cached) != 1 || cached[0].ContextTier != 204800 || cached[0].AgentID != "dima" {
+			t.Fatalf("cached aggregates lost context_tier: %+v", cached)
+		}
+	})
+
+	t.Run("legacy_view_missing_context_tier_falls_back_cleanly", func(t *testing.T) {
+		resetPublicBenchmarksEdgeCache()
+		var orders []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case publicBenchmarksEdgePath:
+				w.WriteHeader(http.StatusNotFound)
+			case "/rest/v1/public_community_aggregates":
+				sel := r.URL.Query().Get("select")
+				ord := r.URL.Query().Get("order")
+				orders = append(orders, ord)
+				if strings.Contains(sel, "context_tier") || strings.Contains(ord, "context_tier") {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"code":"42703","message":"column context_tier does not exist"}`))
+					return
+				}
+				w.Header().Set("Content-Range", "0-0/1")
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write([]byte(`[{"artifact_id":"qwen3-coder-30b-q4","hardware_class":"apple-m4-max-64gb","engine":"llama-cpp","backend":"metal","suite":"agent-interaction","bundle_version":"1.0.0","scorer_version":"phase2.v3","reasoning_mode":"off","speed_metric":"decode_tps","median_tps":44.5,"sample_count":2,"contributor_count":2,"updated_at":"2026-12-30T00:00:00Z","median_peak_mem_bytes":1001.5,"agent_id":"dima"}]`))
+			case "/rest/v1/public_benchmark_submissions":
+				w.Header().Set("Content-Range", "*/0")
+				_, _ = w.Write([]byte("[]"))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
+		t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "test-pub-key")
+		t.Setenv("XDG_CACHE_HOME", t.TempDir())
+
+		res, err := FetchPublicBenchmarks(context.Background(), srv.Client())
+		if err != nil {
+			t.Fatalf("FetchPublicBenchmarks legacy fallback: %v", err)
+		}
+		if len(orders) != 2 || !strings.Contains(orders[0], "context_tier.asc") || strings.Contains(orders[1], "context_tier") {
+			t.Fatalf("unexpected fallback order sequence: %v", orders)
+		}
+		if len(res.Aggregates) != 1 || res.Aggregates[0].AgentID != "dima" || res.Aggregates[0].MedianPeakMemBytes == nil || *res.Aggregates[0].MedianPeakMemBytes != 1002 {
+			t.Fatalf("unexpected legacy fallback result: %+v", res.Aggregates)
 		}
 	})
 }
