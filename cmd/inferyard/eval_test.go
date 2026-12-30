@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"inferyard/internal/bundles"
 	"inferyard/internal/matrix"
 	"inferyard/internal/modelguard"
 	"inferyard/internal/provisioning"
@@ -422,5 +423,50 @@ func TestEvalReuseRejectsSameBasenameDifferentVariantPath(t *testing.T) {
 			}
 		})
 		want(t, shCode == exitOK, "saved kind %q reuse failed: code=%d", savedKind, shCode)
+	}
+}
+
+func TestEvalContextForEmbeddedSuitesHasPromptHeadroom(t *testing.T) {
+	names, err := bundles.BundleNames()
+	if err != nil || len(names) == 0 {
+		t.Fatalf("BundleNames: %v %v", names, err)
+	}
+	hintInt := func(m map[string]any, key string) int {
+		switch v := m[key].(type) {
+		case json.Number:
+			if n, err := v.Int64(); err == nil {
+				return int(n)
+			}
+		case int64:
+			return int(v)
+		case int:
+			return v
+		case float64:
+			return int(v)
+		}
+		return 0
+	}
+	for _, name := range names {
+		ctx := evalContextFor(name, 0)
+		hints := bundles.EffectiveExecutionHints(nil, name)
+		maxTok := max(512, hintInt(hints, "default_max_tokens"), hintInt(hints, "reasoning_max_tokens"))
+		switch name {
+		case "zh-os-ops":
+			if ctx < 32768 || ctx-maxTok < 16384 {
+				t.Errorf("suite %s default context %d leaves insufficient headroom for max_tokens=%d", name, ctx, maxTok)
+			}
+		case "zh-vision":
+			if ctx < 16384 || ctx-maxTok < 4096 {
+				t.Errorf("suite %s default context %d leaves insufficient vision prompt headroom for max_tokens=%d", name, ctx, maxTok)
+			}
+		case "zh-core", "zh-smoke":
+			if ctx != 8192 {
+				t.Errorf("suite %s default context = %d, want 8192", name, ctx)
+			}
+		default:
+			if ctx < maxTok {
+				t.Errorf("suite %s default context %d < max_tokens %d", name, ctx, maxTok)
+			}
+		}
 	}
 }

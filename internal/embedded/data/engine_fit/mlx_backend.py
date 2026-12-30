@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
-import ast, base64, contextlib, inspect, io, json, os, re
+import ast, base64, contextlib, importlib.util, inspect, io, json, os, re
 from collections.abc import Iterator
 from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Protocol, TypedDict
+
+_TOOLS_PATH = Path(__file__).resolve().parent / "mlx_tools.py"
+_tools_spec = importlib.util.spec_from_file_location("inferyard_bundled_mlx_tools_backend", _TOOLS_PATH)
+_tools_mod = importlib.util.module_from_spec(_tools_spec)
+_tools_spec.loader.exec_module(_tools_mod)
+ChatPrompt, ToolSpec = _tools_mod.ChatPrompt, _tools_mod.ToolSpec
+apply_chat_tokens, detect_thinking_tags, detect_tool_spec, normalize_template_messages = _tools_mod.apply_chat_tokens, _tools_mod.detect_thinking_tags, _tools_mod.detect_tool_spec, _tools_mod.normalize_template_messages
 
 type _JsonScalar = str | int | float | bool | None
 type _JsonValue = _JsonScalar | list[_JsonValue] | dict[str, _JsonValue]
@@ -29,7 +36,7 @@ class PreparedMultimodalPrompt(TypedDict, total=False):
     prepared_inputs: dict[str, _TokenInputLike]
 
 
-type _PromptInput = str | list[int] | MultimodalPrompt | PreparedMultimodalPrompt
+type _PromptInput = str | list[int] | MultimodalPrompt | PreparedMultimodalPrompt | ChatPrompt
 type _PreparedInput = list[int] | PreparedMultimodalPrompt
 
 
@@ -67,7 +74,6 @@ _AUTO_MAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$")
 _TOKENIZER_CONFIG_FILES = ("tokenizer_config.json", "processor_config.json", "preprocessor_config.json", "video_preprocessor_config.json")
 _KNOWN_VLM_MODEL_TYPES = frozenset({"florence2", "idefics2", "idefics3", "internvl_chat", "llava", "llava_next", "mllama", "molmo", "paligemma", "pixtral", "qwen2_5_vl", "qwen2_vl", "qwen3_vl", "qwen3_vl_moe", "qwen4_moe", "smolvlm"})
 _KV_QUANT_KEYS = frozenset({"kv_bits", "kv_group_size", "quantized_kv_start"})
-_THINK_TAG_PAIRS = (("<|channel>thought", "<channel|>"), ("<think>", "</think>"))
 
 def validate_tuning(*, kv_bits: int | None = None, kv_group_size: int | None = None, quantized_kv_start: int | None = None, prefill_step_size: int | None = None, max_kv_size: int | None = None) -> dict[str, int | None]:
     if kv_bits is not None and (type(kv_bits) is not int or kv_bits not in (4, 8)):
@@ -257,27 +263,6 @@ def _decode_data_uri_image(uri: str) -> _ImageLike:
     with Image.open(io.BytesIO(raw)) as img:
         return img.convert("RGB")
 
-def _detect_thinking_tags(tokenizer: _TokenizerLike, processor: _TokenizerLike | None, model_dir: Path) -> tuple[str, str] | None:
-    if getattr(tokenizer, "has_thinking", False):
-        s, e = getattr(tokenizer, "think_start", None), getattr(tokenizer, "think_end", None)
-        if isinstance(s, str) and s and isinstance(e, str) and e:
-            return s, e
-    jinja_text = None
-    if (jp := model_dir / "chat_template.jinja").is_file():
-        with contextlib.suppress(OSError):
-            jinja_text = jp.read_text(encoding="utf-8")
-    for tpl in (getattr(tokenizer, "chat_template", None), getattr(processor, "chat_template", None) if processor else None, jinja_text):
-        if isinstance(tpl, str):
-            for s, e in _THINK_TAG_PAIRS:
-                if s in tpl and e in tpl:
-                    return s, e
-    if isinstance(specials := getattr(tokenizer, "all_special_tokens", None), (list, tuple, set)):
-        toks = set(specials)
-        for s, e in _THINK_TAG_PAIRS:
-            if s in toks and e in toks:
-                return s, e
-    return None
-
 class MLXBackend:
     synthetic = False
     def __init__(self, model_path: str | Path, max_model_len: int | None = None, *, kv_bits: int | None = None, kv_group_size: int | None = None, quantized_kv_start: int | None = None, prefill_step_size: int | None = None, max_kv_size: int | None = None) -> None:
@@ -317,7 +302,7 @@ class MLXBackend:
                         raise
         self.sampler = self.sampler or make_sampler(temp=0)
         self._generate_tuning, self.verified_tuning = _resolve_tuning_support(self.generate, self.model, self.configured_tuning)
-        self._model_dir, self._thinking = root, _detect_thinking_tags(self.tokenizer, self._vlm_processor, root)
+        self._model_dir, self._thinking, self._tools = root, detect_thinking_tags(self.tokenizer, self._vlm_processor, root), detect_tool_spec(self.tokenizer, root)
         self.synchronize()
 
     def _try_load_vlm(self, root: Path, local_only: bool, trust_local: bool = False) -> bool:
@@ -335,6 +320,8 @@ class MLXBackend:
             from mlx_vlm.sample_utils import make_sampler as vlm_sampler
             self._vlm_stream, self.sampler = generation_stream, vlm_sampler(temp=0.0)
         return True
+
+    def tool_spec(self) -> ToolSpec | None: return getattr(self, "_tools", None)
 
     def thinking_spec(self, prompt: _PromptInput) -> tuple[str, str, bool] | None:
         if self._thinking is None:
@@ -432,16 +419,14 @@ class MLXBackend:
         return out
 
     def prepare_prompt(self, prompt: _PromptInput, max_tokens: int, *, enable_thinking: bool | None = None) -> _PreparedInput:
-        if isinstance(prompt, dict):
+        if isinstance(prompt, dict) and "messages" not in prompt:
             return self._prepare_multimodal_prompt(prompt, max_tokens, enable_thinking=enable_thinking)
         if type(prompt) is list:
             raw = prompt
+        elif isinstance(prompt, dict):
+            raw = apply_chat_tokens(self.tokenizer, normalize_template_messages(prompt["messages"]), tools=prompt.get("tools"), enable_thinking=enable_thinking)
         else:
-            msgs = [{"role": "user", "content": prompt}]
-            try:
-                raw = self.tokenizer.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True, **({"enable_thinking": enable_thinking} if enable_thinking is not None else {}))
-            except TypeError:
-                raw = self.tokenizer.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True)
+            raw = apply_chat_tokens(self.tokenizer, [{"role": "user", "content": prompt}], tools=None, enable_thinking=enable_thinking)
         tokens = _normalize_tokens(raw)
         if type(tokens) is not list or not 1 <= len(tokens) <= MAX_TOKENS:
             raise ValueError("prompt_tokens_out_of_bounds")

@@ -376,6 +376,27 @@ func EffectiveExecutionHints(bundle map[string]any, name string) map[string]any 
 	return hints
 }
 
+func RecommendedContextSize(bundle map[string]any, name string) int {
+	hints := EffectiveExecutionHints(bundle, name)
+	if prof, _ := hints["profile"].(string); prof == "os-ops.v1" {
+		return 32768
+	}
+	target := 0
+	for _, key := range []string{"default_max_tokens", "reasoning_max_tokens"} {
+		if n, ok := asInt64(hints[key]); ok && int(n) > target {
+			target = int(n)
+		}
+	}
+	switch {
+	case target >= 32768:
+		return 32768
+	case target >= 8192:
+		return 16384
+	default:
+		return 8192
+	}
+}
+
 func EffectiveMetadata(bundle map[string]any, name string) map[string]any {
 	meta := map[string]any{}
 	if entry := matchingCatalogEntry(bundle, name); entry != nil {
