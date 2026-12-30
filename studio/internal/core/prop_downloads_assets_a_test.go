@@ -42,12 +42,6 @@ func propDANewService(t *testing.T, ws string) *Service {
 }
 
 func TestPropAssetDeleteAtomicityAndGuards(t *testing.T) {
-	ws := t.TempDir()
-	s := propDANewService(t, ws)
-	modelsRoot := filepath.Join(ws, "models")
-	enginesRoot := filepath.Join(ws, "engines")
-	propDAMkdir(t, modelsRoot, enginesRoot)
-
 	restoreScan := swapHook(&scanAssets, func(context.Context, platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
 		return &platforms.AssetScanExecution{
 			ExitCode:     0,
@@ -62,6 +56,12 @@ func TestPropAssetDeleteAtomicityAndGuards(t *testing.T) {
 		}, nil
 	})
 	t.Cleanup(restoreScan)
+
+	ws := t.TempDir()
+	s := propDANewService(t, ws)
+	modelsRoot := filepath.Join(ws, "models")
+	enginesRoot := filepath.Join(ws, "engines")
+	propDAMkdir(t, modelsRoot, enginesRoot)
 
 	rapid.Check(t, func(rt *rapid.T) {
 		iter := rapid.StringMatching(`[a-z0-9]{4,8}`).Draw(rt, "iter")
@@ -292,11 +292,6 @@ func TestPropApplyTransferProgressIgnoresNonDownloading(t *testing.T) {
 }
 
 func TestPropDownloadEngineSealsCommitBeforeReplacingOldEngine(t *testing.T) {
-	ws := t.TempDir()
-	s := propDANewService(t, ws)
-	enginesRoot := filepath.Join(ws, "engines")
-	propDAMkdir(t, enginesRoot)
-
 	restoreCheck := SetTestCheckEngine(func(context.Context, engines.CheckOptions) (*engines.CheckExecution, error) {
 		return &engines.CheckExecution{ExitCode: 0}, nil
 	})
@@ -315,6 +310,11 @@ func TestPropDownloadEngineSealsCommitBeforeReplacingOldEngine(t *testing.T) {
 		}, nil
 	})
 	t.Cleanup(restoreScan)
+
+	ws := t.TempDir()
+	s := propDANewService(t, ws)
+	enginesRoot := filepath.Join(ws, "engines")
+	propDAMkdir(t, enginesRoot)
 
 	rapid.Check(t, func(rt *rapid.T) {
 		iter := rapid.StringMatching(`[a-z0-9]{4,8}`).Draw(rt, "iter")
@@ -362,9 +362,32 @@ func TestPropDownloadEngineSealsCommitBeforeReplacingOldEngine(t *testing.T) {
 				"sha256": strings.Repeat("a", 64),
 			}, nil
 		})
+		var evWake <-chan struct{}
+		var unsub func()
+		var seq uint64
+		if mode == "succeed_and_replace" {
+			evWake, unsub, seq = s.Bus.Subscribe()
+		}
 		s.downloadEngine(ctx, d)
 		restore()
+		if evWake != nil {
+			for done := false; !done; {
+				evs, _, next := s.Bus.After(seq)
+				seq = next
+				for _, ev := range evs {
+					if ev.Type == "engine.updates" {
+						done = true
+						break
+					}
+				}
+				if !done {
+					<-evWake
+				}
+			}
+			unsub()
+		}
 		s.postSetupWG.Wait()
+		s.execWG.Wait()
 
 		s.mu.Lock()
 		sealedLeft := d.commitSealed

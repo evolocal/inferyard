@@ -327,7 +327,6 @@ func TestPropG76IsResumableStrataDirGuards(t *testing.T) {
 
 func TestPropG76StrataRetryReusesPartialDir(t *testing.T) {
 	ws := initTestWorkspace(t)
-	s := newTestService(t, ws)
 	req := StrataSetupRequest{
 		DisplayVersion: "v0.2.88",
 		TerminalURL:    "https://github.com/Niko1221/Strata/releases/download/v0.2.88/strata-control-0.1.74-macos-arm64.tar.gz",
@@ -342,6 +341,7 @@ func TestPropG76StrataRetryReusesPartialDir(t *testing.T) {
 		propWriteFile(t, filepath.Join(opts.OutDir, ".inferyard-runtime.json"), []byte(receipt), 0o600)
 		return nil, provisioning.NewPrepError("strata_engine_install_failed", 2, nil)
 	}))
+	s := newTestService(t, ws)
 	waitFailed := func(id string) DownloadTask {
 		var got DownloadTask
 		pollUntilCond(t, 5*time.Second, func() bool {
