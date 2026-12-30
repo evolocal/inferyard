@@ -566,7 +566,8 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 			"device_snapshot": map[string]any{"logical_cpus": runtime.NumCPU(), "os": runtime.GOOS, "arch": runtime.GOARCH},
 			"autostart_mode":  autoMode, "source_hint": sourceHint,
 		}
-		timeout, connectTimeout := durationOr(opts.Timeout, defaultJoinTimeout), durationOr(opts.ConnectTimeout, defaultJoinConnectTimeout)
+		budgets := timeoutsForTransport(opts.UseTSNet)
+		timeout, connectTimeout := durationOr(opts.Timeout, defaultJoinTimeout), durationOr(opts.ConnectTimeout, budgets.pairConnect)
 		var resp PairingResponse
 		var pairedHub string
 		var errs []map[string]string
@@ -576,11 +577,7 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 				resp, pairedHub = r, hubAddr
 				break
 			} else {
-				reason := "pairing_connection_failed"
-				if pe, ok := errors.AsType[*PairingError](pErr); ok && pe.Reason != "" {
-					reason = pe.Reason
-				}
-				errs = append(errs, map[string]string{"hub": hubAddr, "reason": reason})
+				errs = append(errs, pairingAttemptErrorEntry(hubAddr, pErr))
 			}
 		}
 		switch {
@@ -613,7 +610,7 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 				verifyTargets = dedupe(append(append([]string{pairedHub}, cfg.TSNet.HubAddrs...), verifyTargets...))
 			}
 			for _, target := range verifyTargets {
-				if lastErr = verifyPairedHubControlV2WithDialer(ctx, dialFn, creds, target, cliVer, string(hwJSON), durationOr(opts.VerifyTimeout, defaultJoinVerifyTimeout)); lastErr == nil {
+				if lastErr = verifyPairedHubControlV2WithDialer(ctx, dialFn, creds, target, cliVer, string(hwJSON), durationOr(opts.VerifyTimeout, budgets.verifyControl)); lastErr == nil {
 					verified = true
 					break
 				}
@@ -668,12 +665,14 @@ func pairAtHubWithDialer(ctx context.Context, dialFn dialFunc, hubAddr string, h
 		} else {
 			raw, err = (&net.Dialer{Timeout: dialTimeout}).DialContext(dialCtx, "tcp", hubAddr)
 		}
-		checkPair(err, "pairing_connection_failed", "")
+		if err != nil {
+			check(pairErr("pairing_connection_failed", fmt.Sprintf("dial: %v", err), err))
+		}
 		tlsConn := tls.Client(raw, tlsCfg)
 		_ = tlsConn.SetDeadline(time.Now().Add(dialTimeout))
 		if hErr := tlsConn.HandshakeContext(dialCtx); hErr != nil {
 			_ = tlsConn.Close()
-			checkPair(hErr, "pairing_connection_failed", "")
+			check(pairErr("pairing_connection_failed", fmt.Sprintf("tls handshake: %v", hErr), hErr))
 		}
 		_ = tlsConn.SetDeadline(time.Time{})
 		stopWatch := watchContextCloseConn(ctx, tlsConn)

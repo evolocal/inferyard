@@ -19,6 +19,7 @@ type tunnelTracker struct {
 	receipts               *ReceiptStore
 	tlsConfig              *tls.Config
 	dialTimeout            time.Duration
+	tsnetDialTimeout       time.Duration
 	mu                     sync.Mutex
 	closed                 bool
 	conns                  map[net.Conn]struct{}
@@ -52,7 +53,8 @@ func (t *tunnelTracker) handleOpen(ctx context.Context, dialFn dialFunc, hubAddr
 			log := t.logger()
 			defer recoverAgentGoroutine(log, "tunnel_relay", "stream_id", frame.StreamID, "target_port", frame.TargetPort)
 			ctx = ctxOrBg(ctx)
-			dialCtx, cancel := context.WithTimeout(ctx, t.dialTimeout)
+			dialTimeout := pick(dialFn != nil && t.tsnetDialTimeout > 0, t.tsnetDialTimeout, t.dialTimeout)
+			dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 			defer cancel()
 			localConn, err := (&net.Dialer{Timeout: t.dialTimeout}).DialContext(dialCtx, "tcp", fmt.Sprintf("127.0.0.1:%d", frame.TargetPort))
 			if err != nil {

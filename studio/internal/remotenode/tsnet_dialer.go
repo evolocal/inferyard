@@ -21,9 +21,36 @@ import (
 
 const (
 	directFallbackDialTimeout = 1500 * time.Millisecond
+	defaultTSNetWaitTimeout   = 30 * time.Second
+	defaultTSNetDialTimeout   = 30 * time.Second
 	nodeTSNetStateSubdir      = "tsnet"
 	nodeTSNetHostPrefix       = "inferyard-node"
 )
+
+type transportTimeoutBudget struct {
+	waitConnected time.Duration
+	pairConnect   time.Duration
+	verifyControl time.Duration
+	controlDial   time.Duration
+	tunnelDial    time.Duration
+}
+
+func timeoutsForTransport(useTSNet bool) transportTimeoutBudget {
+	if useTSNet {
+		return transportTimeoutBudget{
+			waitConnected: defaultTSNetWaitTimeout,
+			pairConnect:   defaultTSNetDialTimeout,
+			verifyControl: defaultTSNetDialTimeout,
+			controlDial:   defaultTSNetDialTimeout,
+			tunnelDial:    defaultTSNetDialTimeout,
+		}
+	}
+	return transportTimeoutBudget{
+		pairConnect:   defaultJoinConnectTimeout,
+		verifyControl: defaultJoinVerifyTimeout,
+		tunnelDial:    defaultTunnelDialTimeout,
+	}
+}
 
 type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
@@ -212,6 +239,27 @@ func (s *nodeTSNetSession) Close() error {
 	s.closed = true
 	s.mu.Unlock()
 	return s.backend.Close()
+}
+
+func pairingAttemptErrorEntry(hubAddr string, err error) map[string]string {
+	reason := "pairing_connection_failed"
+	detail := ""
+	if pe, ok := errors.AsType[*PairingError](err); ok {
+		if pe.Reason != "" {
+			reason = pe.Reason
+		}
+		detail = strings.TrimSpace(pe.Message)
+		if detail == "" && pe.Err != nil {
+			detail = strings.TrimSpace(pe.Err.Error())
+		}
+	} else if err != nil {
+		detail = strings.TrimSpace(err.Error())
+	}
+	entry := map[string]string{"hub": hubAddr, "reason": reason}
+	if detail != "" && detail != reason {
+		entry["detail"] = detail
+	}
+	return entry
 }
 
 func jitteredBackoff(base time.Duration) time.Duration {
