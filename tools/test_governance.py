@@ -333,6 +333,15 @@ class TestGovernanceZeroComments(unittest.TestCase):
         self.assertIn("\n  merge_group:", trigger_section)
         self.assertIn("\n  pull_request:", trigger_section)
         self.assertIn("python3 tools/test_changed.py", studio_check)
+        self.assertIn("fast_path == 'docs_only'", studio_check)
+        self.assertIn("promote.py --verify-manifest engines/verified.json", studio_check)
+        backend_race = studio_check.split("\n  mq-backend-race:\n", 1)[1].split("\n  mq-cross-compile:\n", 1)[0]
+        self.assertIn("go-build-${{ runner.os }}-race-v1-", backend_race)
+        self.assertNotIn("go-build-${{ runner.os }}-nocgo-v1-", backend_race)
+        warm_wf = (REPO_ROOT / ".github/workflows/main-cache-warm.yml").read_text(encoding="utf-8")
+        self.assertIn("\n  warm-windows:\n", warm_wf)
+        self.assertIn("~/AppData/Local/go-build", warm_wf)
+        self.assertIn("~/.local/share/uv/python", warm_wf)
 
 
 if __name__ == "__main__":

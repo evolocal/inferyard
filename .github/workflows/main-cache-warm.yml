@@ -41,9 +41,12 @@ jobs:
         id: uv
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ~/.cache/uv
-          key: uv-tools-${{ runner.os }}-pluvy-0.0.8-ruff-0.17.3
+          path: |
+            ~/.cache/uv
+            ~/.local/share/uv/python
+          key: uv-tools-${{ runner.os }}-v2-pluvy-0.0.8-ruff-0.17.3
           restore-keys: |
+            uv-tools-${{ runner.os }}-v2-
             uv-tools-${{ runner.os }}-
       - name: Restore Go build cache (nocgo)
         id: gobuild
@@ -88,8 +91,10 @@ jobs:
         if: steps.uv.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ~/.cache/uv
-          key: uv-tools-${{ runner.os }}-pluvy-0.0.8-ruff-0.17.3
+          path: |
+            ~/.cache/uv
+            ~/.local/share/uv/python
+          key: uv-tools-${{ runner.os }}-v2-pluvy-0.0.8-ruff-0.17.3
       - name: Save Go build cache (nocgo)
         if: steps.gobuild.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -148,3 +153,71 @@ jobs:
         with:
           path: ~/.cache/go-build
           key: go-build-${{ runner.os }}-race-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
+
+  warm-windows:
+    name: warm windows caches (windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
+    steps:
+      - name: Exclude CI workspace and Go caches from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Compute 4-hour UTC cache bucket
+        id: bucket
+        shell: bash
+        run: |
+          slot="$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 4))"
+          echo "slot=${slot}" >> "$GITHUB_OUTPUT"
+          echo "Cache bucket: ${slot}"
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: true
+      - name: Restore Go modules cache
+        id: gomod
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        id: gobuild
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Download Go modules
+        if: steps.gomod.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise exec -- go mod download
+      - name: Warm Go nocgo build cache (Windows)
+        if: steps.gobuild.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise exec -- go test -list='^$' ./internal/supervisor/... ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
+          mise exec -- go -C studio test -list='^$' ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/pages ./internal/pages/widgets ./internal/design/... ./internal/dots ./internal/icons/... ./internal/l10n
+          mise exec -- go clean -testcache
+      - name: Save Go modules cache
+        if: steps.gomod.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Save Go build cache (nocgo)
+        if: steps.gobuild.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
