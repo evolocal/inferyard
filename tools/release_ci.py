@@ -97,7 +97,8 @@ def validate_version(
     }
 
 
-_MACOS_RUNNER_LABELS = ["self-hosted", "macOS", "ARM64"]
+_MACOS_BUILD_RUNNER_LABELS = ["self-hosted", "macOS", "ARM64", "macos-build"]
+_MACOS_GUI_RUNNER_LABELS = ["self-hosted", "macOS", "ARM64", "macos-gui"]
 _LINUX_RUNNER_LABELS = ["self-hosted", "Linux", "X64"]
 _WINDOWS_RUNNER_LABELS = ["self-hosted", "Windows", "X64"]
 _RUNNER_API_ERRORS = (OSError, urllib.error.URLError, ValueError, KeyError, TypeError, AttributeError)
@@ -134,24 +135,34 @@ def _matching_online_runners(
 
 
 def select_darwin_runner(
-    *, token: str, repo: str, self_hosted_var: str, opener: UrlOpener = urllib.request.urlopen
+    *,
+    token: str,
+    repo: str,
+    self_hosted_var: str,
+    allow_hosted_fallback: bool = True,
+    opener: UrlOpener = urllib.request.urlopen,
 ) -> tuple[dict[str, str], str]:
     use_self_hosted, reason, token = False, "default macos-15", token.strip()
     if token:
         try:
-            matching_online = _matching_online_runners(_fetch_repo_runners(token, repo.strip(), opener), _MACOS_RUNNER_LABELS)
+            matching_online = _matching_online_runners(_fetch_repo_runners(token, repo.strip(), opener), _MACOS_BUILD_RUNNER_LABELS)
             if any(not bool(r.get("busy", False)) for r in matching_online):
-                use_self_hosted, reason = True, "self-hosted macOS ARM64 runner is online and idle (API check)"
+                use_self_hosted, reason = True, "self-hosted macOS ARM64 (macos-build) runner is online and idle (API check)"
             elif matching_online:
-                reason = "self-hosted macOS ARM64 runner is busy (API check); falling back to macos-15"
+                reason = "self-hosted macOS ARM64 (macos-build) runner is busy (API check)"
             else:
-                reason = "self-hosted macOS ARM64 runner is offline (API check); falling back to macos-15"
+                reason = "self-hosted macOS ARM64 (macos-build) runner is offline (API check)"
         except _RUNNER_API_ERRORS as exc:
-            reason = f"runner API check failed ({exc}); falling back to macos-15"
+            reason = f"runner API check failed ({exc})"
     elif self_hosted_var.strip().lower() == "true":
         use_self_hosted, reason = True, "vars.MACOS_SELF_HOSTED_RUNNER=true"
+    if not use_self_hosted:
+        if not allow_hosted_fallback:
+            raise RuntimeError(f"{reason}; hosted macos-15 fallback disabled (allow_hosted_fallback=false)")
+        if reason != "default macos-15":
+            reason = f"{reason}; falling back to macos-15"
     return {
-        "runner_json": json.dumps(_MACOS_RUNNER_LABELS if use_self_hosted else "macos-15"),
+        "runner_json": json.dumps(_MACOS_BUILD_RUNNER_LABELS if use_self_hosted else "macos-15"),
         "is_self_hosted": str(use_self_hosted).lower(),
     }, reason
 
@@ -170,7 +181,7 @@ def probe_all_runners(
     if clean_tok and clean_repo:
         try:
             runners = _fetch_repo_runners(clean_tok, clean_repo, opener)
-            darwin_online = _matching_online_runners(runners, _MACOS_RUNNER_LABELS)
+            darwin_online = _matching_online_runners(runners, _MACOS_GUI_RUNNER_LABELS)
             darwin_self = any(not bool(r.get("busy", False)) for r in darwin_online)
             linux_self = bool(_matching_online_runners(runners, _LINUX_RUNNER_LABELS))
             windows_self = bool(_matching_online_runners(runners, _WINDOWS_RUNNER_LABELS))
@@ -181,7 +192,7 @@ def probe_all_runners(
     else:
         reason = "no token/repo; using env var fallback"
     return {
-        "darwin_runner_json": json.dumps(_MACOS_RUNNER_LABELS if darwin_self else "macos-15"),
+        "darwin_runner_json": json.dumps(_MACOS_GUI_RUNNER_LABELS if darwin_self else "macos-15"),
         "darwin_is_self_hosted": str(darwin_self).lower(),
         "linux_runner_json": json.dumps(_LINUX_RUNNER_LABELS if linux_self else "ubuntu-24.04"),
         "linux_is_self_hosted": str(linux_self).lower(),
@@ -428,11 +439,18 @@ def main(argv: list[str] | None = None) -> int:
         _write_github_output(outputs)
         return 0
     if args.cmd == "select-darwin-runner":
-        outputs, reason = select_darwin_runner(
-            token=os.environ.get("RUNNER_STATUS_TOKEN", ""),
-            repo=os.environ.get("REPOSITORY", ""),
-            self_hosted_var=os.environ.get("MACOS_SELF_HOSTED_RUNNER", ""),
-        )
+        raw_fallback = os.environ.get("ALLOW_HOSTED_MACOS_FALLBACK", "").strip()
+        allow_fallback = True if not raw_fallback else _is_truthy(raw_fallback)
+        try:
+            outputs, reason = select_darwin_runner(
+                token=os.environ.get("RUNNER_STATUS_TOKEN", ""),
+                repo=os.environ.get("REPOSITORY", ""),
+                self_hosted_var=os.environ.get("MACOS_SELF_HOSTED_RUNNER", ""),
+                allow_hosted_fallback=allow_fallback,
+            )
+        except RuntimeError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
         print(f"Selected darwin-arm64 runner: {outputs['runner_json']} ({reason})")
         _write_github_output(outputs)
         return 0

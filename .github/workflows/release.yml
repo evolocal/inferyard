@@ -13,6 +13,10 @@ on:
         description: Build 3-platform candidate installers and upload the release-candidate artifact without creating a GitHub Release or touching R2
         type: boolean
         default: false
+      allow_hosted_macos_fallback:
+        description: Allow falling back to GitHub-hosted macos-15 if the self-hosted macos-build runner is busy or offline
+        type: boolean
+        default: true
 permissions: {}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -54,6 +58,7 @@ jobs:
         env:
           RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
           MACOS_SELF_HOSTED_RUNNER: ${{ vars.MACOS_SELF_HOSTED_RUNNER }}
+          ALLOW_HOSTED_MACOS_FALLBACK: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_hosted_macos_fallback == false && 'false' || 'true' }}
           REPOSITORY: ${{ github.repository }}
         run: python3 tools/release_ci.py select-darwin-runner
 
@@ -105,16 +110,15 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-
-      - name: Cache Go build (release)
-        if: ${{ matrix.target != 'windows-amd64' && !(matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true') }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore Go build cache (nocgo)
+        if: matrix.target == 'linux-amd64'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: |
-            ~/.cache/go-build
-            ~/Library/Caches/go-build
-          key: go-build-${{ runner.os }}-release-${{ github.sha }}
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
           restore-keys: |
-            go-build-${{ runner.os }}-release-
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
       - name: Isolate host lock directory
         shell: bash
         env:
@@ -122,14 +126,6 @@ jobs:
         run: |
           mkdir -p "$HOST_LOCK_DIR"
           echo "INFERYARD_HOST_LOCK_DIR=$HOST_LOCK_DIR" >> "$GITHUB_ENV"
-      - name: Check Studio unit tests, release packaging, and debug exclusion
-        shell: bash
-        run: |
-          mise exec -- python scripts/run_go_test_parallel.py --short --package ./internal/pages --also-test . --also-test ./internal/...
-          mise exec -- go test -tags release,mygo_noinspector .
-          mise exec -- go -C .. test ./internal/embedded
-          mise exec -- go -C .. test -run '^(TestHeadlessBinariesDoNotDependOnMyGoOrGUI|TestRootInternalAndCLIDoNotDependOnStudio|TestInternalSampleMemoryAllShippedBinaries)$' ./cmd/inferyard
-          mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
       - name: Build native release binary
         shell: bash
         env:

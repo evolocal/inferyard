@@ -63,7 +63,7 @@ def _runner_opener(body: bytes) -> Callable[[urllib.request.Request], _FakeResp]
 
 class NightlyCITests(unittest.TestCase):
     def test_select_darwin_runner_skips_busy_self_hosted_runners(self) -> None:
-        labels = [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}]
+        labels = [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}, {"name": "macos-build"}]
         all_busy = json.dumps({"runners": [{"status": "online", "busy": True, "labels": labels}]}).encode("utf-8")
         out, reason = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=_runner_opener(all_busy))
         self.assertEqual((out["is_self_hosted"], json.loads(out["runner_json"])), ("false", "macos-15"))
@@ -71,7 +71,7 @@ class NightlyCITests(unittest.TestCase):
 
         mixed = json.dumps({"runners": [{"status": "online", "busy": True, "labels": labels}, {"status": "online", "busy": False, "labels": labels}]}).encode("utf-8")
         out2, reason2 = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=_runner_opener(mixed))
-        self.assertEqual((out2["is_self_hosted"], json.loads(out2["runner_json"])), ("true", ["self-hosted", "macOS", "ARM64"]))
+        self.assertEqual((out2["is_self_hosted"], json.loads(out2["runner_json"])), ("true", ["self-hosted", "macOS", "ARM64", "macos-build"]))
         self.assertIn("idle", reason2)
 
     @unittest.skipIf(sys.platform == "win32", "Unix flock host lock probe is macOS/Linux only")
@@ -293,100 +293,114 @@ class NightlyCITests(unittest.TestCase):
 
     def test_unified_workflow_topology_invariants(self) -> None:
         wf_dir = REPO_ROOT / ".github/workflows"
-        for removed in ("package-check.yml", "nightly.yml", "nightly-macos.yml", "engine-gate-daily.yml"):
+        for removed in ("package-check.yml", "nightly.yml", "nightly-macos.yml", "engine-gate-daily.yml", "daily.yml"):
             self.assertFalse((wf_dir / removed).exists(), msg=f"legacy workflow should be removed: {removed}")
-        daily_text = (wf_dir / "daily.yml").read_text(encoding="utf-8")
-        self.assertIn("workflow_dispatch:", daily_text)
-        self.assertNotIn("\n  schedule:", daily_text)
-        self.assertIn("./.github/actions/macos-xcuitest", daily_text)
-        self.assertTrue((REPO_ROOT / ".github/actions/macos-xcuitest/action.yml").is_file())
-        sync_text = (wf_dir / "sync-r2-engines.yml").read_text(encoding="utf-8")
-        self.assertIn("workflow_dispatch:", sync_text)
-        self.assertNotIn("schedule:", sync_text)
-        self.assertNotIn("\n  push:", sync_text)
-
+        wfs = {n: (wf_dir / n).read_text(encoding="utf-8") for n in (
+            "hardware-train.yml", "engine-radar.yml", "catalog-security.yml",
+            "sync-r2-engines.yml", "publish-catalog.yml", "release.yml", "engine-gate.yml",
+        )}
         xcui_text = (REPO_ROOT / ".github/actions/macos-xcuitest/action.yml").read_text(encoding="utf-8")
-        eg_text = (wf_dir / "engine-gate.yml").read_text(encoding="utf-8")
-        for label, text in (("daily.yml", daily_text), ("engine-gate.yml", eg_text), ("macos-xcuitest", xcui_text)):
-            self.assertNotIn("SmolLM2-135M", text, msg=f"stale SmolLM2-135M reference in {label}")
-            self.assertNotIn("hf-mirror.com", text, msg=f"stale hf-mirror.com reference in {label}")
-        self.assertNotIn("updates.evolocal.ai/engines/blobs/", daily_text)
-        self.assertIn("tools/model_e2e/fetch_assets.py", daily_text)
-        self.assertIn("--account-id \"${R2_ACCOUNT_ID}\"", daily_text)
-        self.assertIn("--soft-gb 7.5", daily_text)
-        self.assertIn("cleanup-source-staging:", daily_text)
-        self.assertIn("--extra-key \"engines/staging/${SOURCE_SHA256}/repo-source.tar.gz\"", daily_text)
-        win_block = daily_text.split("  engine-gate-windows:", 1)[1].split("  engine-gate-finalize:", 1)[0]
+        train_text, radar_text = wfs["hardware-train.yml"], wfs["engine-radar.yml"]
+
+        for name in ("hardware-train.yml", "engine-radar.yml", "catalog-security.yml", "sync-r2-engines.yml"):
+            self.assertIn("workflow_dispatch:", wfs[name], msg=name)
+            self.assertNotIn("\n  schedule:", wfs[name], msg=name)
+        self.assertNotIn("\n  push:", wfs["sync-r2-engines.yml"])
+        self.assertIn("./.github/actions/macos-xcuitest", train_text)
+        self.assertTrue((REPO_ROOT / ".github/actions/macos-xcuitest/action.yml").is_file())
+
+        bare_mac_re = re.compile(r'\[\s*"self-hosted"\s*,\s*"macOS"\s*,\s*"ARM64"\s*\]')
+        for label, text in (*((k, wfs[k]) for k in ("hardware-train.yml", "engine-radar.yml", "catalog-security.yml", "engine-gate.yml", "release.yml")), ("macos-xcuitest", xcui_text)):
+            self.assertNotIn("SmolLM2-135M", text, msg=label)
+            self.assertNotIn("hf-mirror.com", text, msg=label)
+            self.assertIsNone(bare_mac_re.search(text), msg=f"bare macOS self-hosted label set in {label}")
+        for label in ("hardware-train.yml", "engine-radar.yml"):
+            self.assertNotIn("updates.evolocal.ai/engines/blobs/", wfs[label], msg=label)
+            self.assertIn("cleanup-source-staging:", wfs[label], msg=label)
+            self.assertIn('--extra-key "engines/staging/${SOURCE_SHA256}/repo-source.tar.gz"', wfs[label], msg=label)
+        self.assertIn("tools/model_e2e/fetch_assets.py", train_text)
+        for job in ("linux-full", "linux-race", "windows-full-a", "windows-full-b", "linux-hardware", "windows-hardware", "macos-hardware"):
+            self.assertIn("\n    needs: plan\n", _extract_job_block(train_text, job), msg=job)
+        for job in ("engine-gate-macos", "engine-gate-linux", "engine-gate-windows"):
+            self.assertIn("\n    needs: plan\n", _extract_job_block(radar_text, job), msg=job)
+
+        for tok in ('--account-id "${R2_ACCOUNT_ID}"', "--soft-gb 7.5", "actions/create-github-app-token@", "ENGINE_RADAR_APP_ID"):
+            self.assertIn(tok, radar_text)
+        win_block = _extract_job_block(radar_text, "engine-gate-windows")
         self.assertIn("timeout-minutes: 30", win_block)
         self.assertIn('"--prepare-timeout", "600"', win_block)
+        auto_heal_script = _extract_step_script(".github/workflows/engine-radar.yml", "Surface AUTO_HEAL action required (exit 2)")
+        self.assertIn("::notice::", auto_heal_script)
+        self.assertNotIn("exit 1", auto_heal_script)
+        self.assertIn("chore/engine-gate-promote", _extract_job_block(wfs["engine-gate.yml"], "cpu-integration-gate"))
+        for name in ("hardware-train.yml", "engine-radar.yml", "engine-gate.yml", "sync-r2-engines.yml", "publish-catalog.yml", "release.yml"):
+            self.assertIn("actions/cache/restore@", wfs[name], msg=name)
+            self.assertIn("go-build-${{ runner.os }}-nocgo-v1-", wfs[name], msg=name)
+            self.assertIsNone(re.search(r"key:\s*go-build-.*\$\{\{\s*github\.sha\s*\}\}", wfs[name]), msg=name)
 
     def test_studio_check_and_daily_ui_package_coverage(self) -> None:
         wf_dir = REPO_ROOT / ".github/workflows"
         studio_text = (wf_dir / "studio-check.yml").read_text(encoding="utf-8")
-        daily_text = (wf_dir / "daily.yml").read_text(encoding="utf-8")
-
+        train_text = (wf_dir / "hardware-train.yml").read_text(encoding="utf-8")
         for label, block in (
             ("studio-check windows-pr-gate", _extract_job_block(studio_text, "windows-pr-gate")),
             ("studio-check mq-pages-race", _extract_job_block(studio_text, "mq-pages-race")),
             ("studio-check mq-windows-full", _extract_job_block(studio_text, "mq-windows-full")),
-            ("daily linux-race", _extract_job_block(daily_text, "linux-race")),
-            ("daily macos-suite", _extract_job_block(daily_text, "macos-suite")),
+            ("hardware-train linux-race", _extract_job_block(train_text, "linux-race")),
+            ("hardware-train macos-hardware", _extract_job_block(train_text, "macos-hardware")),
         ):
             for pkg in ("./internal/pages", "./internal/design", "./internal/dots"):
                 self.assertIn(pkg, block, msg=f"{label} missing {pkg}")
-
         ci_gate_block = _extract_job_block(studio_text, "ci-gate")
         for job in ("scope", "fast-path", "linux-pr-gate", "windows-pr-gate", "race-pr-gate", "mq-linux-full", "mq-pages-race", "mq-windows-full"):
             self.assertIn(job, ci_gate_block, msg=f"ci-gate missing dependency/check for {job}")
         self.assertNotIn("actions/cache@", studio_text)
         self.assertNotIn("actions/cache/save@", studio_text)
 
-    def test_daily_force_all_sets_is_weekly(self) -> None:
+    def test_hardware_train_scope_mode_and_only_jobs(self) -> None:
         if os.name != "posix":
-            self.skipTest("bash daily scope test requires POSIX")
-        script = _extract_step_script(".github/workflows/daily.yml", "Compute Nightly scope and weekly sweep")
+            self.skipTest("bash hardware-train scope test requires POSIX")
+        script = _extract_step_script(".github/workflows/hardware-train.yml", "Compute hardware train scope and job plan")
 
-        def run_gate(weekday: str, force_all: str, run_nightly: str, recent_commit: str) -> dict[str, str]:
+        def run_plan(weekday: str, mode: str, force_all: str, only_jobs: str, recent_commit: str) -> dict[str, str]:
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 bin_dir, out_file = root / "bin", root / "github_output"
                 bin_dir.mkdir()
                 out_file.write_text("", encoding="utf-8")
-                date_stub = bin_dir / "date"
-                date_stub.write_text('#!/bin/sh\necho "$STUB_WEEKDAY"\n', encoding="utf-8")
-                date_stub.chmod(0o755)
-                git_stub = bin_dir / "git"
-                git_stub.write_text('#!/bin/sh\n[ -n "$STUB_RECENT" ] && echo "$STUB_RECENT"\nexit 0\n', encoding="utf-8")
-                git_stub.chmod(0o755)
+                (bin_dir / "date").write_text('#!/bin/sh\necho "$STUB_WEEKDAY"\n', encoding="utf-8")
+                (bin_dir / "date").chmod(0o755)
+                (bin_dir / "git").write_text('#!/bin/sh\n[ -n "$STUB_RECENT" ] && echo "$STUB_RECENT"\nexit 0\n', encoding="utf-8")
+                (bin_dir / "git").chmod(0o755)
                 env = {k: v for k, v in os.environ.items() if k != "BASH_ENV"}
                 env.update({
-                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
-                    "GITHUB_OUTPUT": str(out_file),
-                    "FORCE_ALL": force_all,
-                    "RUN_NIGHTLY": run_nightly,
-                    "STUB_WEEKDAY": weekday,
-                    "STUB_RECENT": recent_commit,
+                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "GITHUB_OUTPUT": str(out_file),
+                    "MODE": mode, "FORCE_ALL": force_all, "ONLY_JOBS": only_jobs,
+                    "STUB_WEEKDAY": weekday, "STUB_RECENT": recent_commit,
                 })
                 res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], env=env, capture_output=True, text=True, check=False)
                 self.assertEqual(res.returncode, 0, msg=res.stderr)
                 return dict(line.split("=", 1) for line in out_file.read_text(encoding="utf-8").splitlines() if "=" in line)
 
         cases = (
-            ("2", "true", "true", "", "true", "true"),
-            ("2", "false", "true", "", "false", "false"),
-            ("2", "false", "true", "abc1234 feat: test", "false", "true"),
-            ("6", "false", "true", "", "true", "true"),
-            ("2", "true", "false", "", "true", "false"),
+            ("2", "full", "false", "", "", {"is_weekly": "false", "run_heavy": "false", "run_macos_hardware": "false"}),
+            ("2", "full", "false", "", "abc feat", {"is_weekly": "false", "run_heavy": "true", "run_linux_full": "true", "run_macos_hardware": "true", "run_weekly_linux_ui": "false"}),
+            ("6", "full", "false", "", "", {"is_weekly": "true", "run_heavy": "true", "run_weekly_linux_ui": "true", "run_weekly_windows_ui": "true"}),
+            ("2", "full", "true", "", "", {"is_weekly": "true", "run_heavy": "true", "run_macos_hardware": "true", "run_weekly_linux_ui": "true"}),
+            ("2", "delta-nonintrusive", "true", "", "", {"run_linux_hardware": "true", "run_windows_hardware": "true", "run_macos_hardware": "false", "run_linux_full": "false", "run_weekly_linux_ui": "false"}),
+            ("2", "full", "false", "linux-hardware", "", {"run_linux_hardware": "true", "run_windows_hardware": "false", "run_macos_hardware": "false", "run_linux_full": "false"}),
+            ("2", "delta-nonintrusive", "false", "macos-hardware, linux-hardware", "", {"run_linux_hardware": "true", "run_windows_hardware": "false", "run_macos_hardware": "false"}),
         )
-        for weekday, force_all, run_nightly, recent, want_weekly, want_nightly in cases:
-            with self.subTest(weekday=weekday, force_all=force_all, run_nightly=run_nightly, recent=bool(recent)):
-                got = run_gate(weekday, force_all, run_nightly, recent)
-                self.assertEqual((got.get("is_weekly"), got.get("nightly_should_run")), (want_weekly, want_nightly))
+        for weekday, mode, force_all, only_jobs, recent, want in cases:
+            with self.subTest(weekday=weekday, mode=mode, force_all=force_all, only_jobs=only_jobs):
+                got = run_plan(weekday, mode, force_all, only_jobs, recent)
+                for k, v in want.items():
+                    self.assertEqual(got.get(k), v, msg=f"{k}={got.get(k)!r}")
 
     def test_weekly_native_ui_jobs_harden_exit_codes_and_headless_xvfb(self) -> None:
-        daily_text = (REPO_ROOT / ".github/workflows/daily.yml").read_text(encoding="utf-8")
-        linux_block = _extract_job_block(daily_text, "weekly-linux-ui")
-        win_block = _extract_job_block(daily_text, "weekly-windows-ui")
+        train_text = (REPO_ROOT / ".github/workflows/hardware-train.yml").read_text(encoding="utf-8")
+        linux_block = _extract_job_block(train_text, "weekly-linux-ui")
+        win_block = _extract_job_block(train_text, "weekly-windows-ui")
 
         for label, block in (("weekly-linux-ui", linux_block), ("weekly-windows-ui", win_block)):
             self.assertNotIn("continue-on-error:", block, msg=f"{label} must not use blanket continue-on-error")
@@ -400,7 +414,7 @@ class NightlyCITests(unittest.TestCase):
 
         if os.name != "posix":
             return
-        script = _extract_step_script(".github/workflows/daily.yml", "Build release Studio binary and run Linux AT-SPI smoke")
+        script = _extract_step_script(".github/workflows/hardware-train.yml", "Build release Studio binary and run Linux AT-SPI smoke")
 
         def run_linux_step(
             *, smoke_rc: int, display: str = "", wayland: str = "", dbus: str = ""

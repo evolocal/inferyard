@@ -197,7 +197,7 @@ class TestPipelineOrchestrator(unittest.TestCase):
 
         def fake_runners(*_: str) -> list[dict[str, JsonData]]:
             return [
-                {"status": "online", "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}]},
+                {"status": "online", "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}, {"name": "macos-metal"}]},
                 {"status": "offline", "labels": [{"name": "self-hosted"}, {"name": "Linux"}, {"name": "X64"}]},
                 {"status": "offline", "labels": [{"name": "self-hosted"}, {"name": "Windows"}, {"name": "X64"}]},
             ]
