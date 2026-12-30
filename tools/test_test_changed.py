@@ -180,6 +180,7 @@ class TestScopePlanRules(unittest.TestCase):
                 self.assertTrue(plan.run_pluvy)
                 self.assertTrue(plan.run_core)
                 self.assertTrue(plan.run_studio)
+                self.assertTrue(plan.run_studio_e2e)
                 self.assertTrue(plan.run_python)
                 self.assertTrue(plan.run_contracts)
                 self.assertTrue(plan.run_governance)
@@ -236,6 +237,7 @@ class TestScopePlanRules(unittest.TestCase):
                 self.assertFalse(plan.run_windows)
                 self.assertFalse(plan.run_core)
                 self.assertFalse(plan.run_studio)
+                self.assertFalse(plan.run_studio_e2e)
                 self.assertFalse(plan.run_contracts)
                 self.assertFalse(plan.run_pluvy)
 
@@ -249,6 +251,7 @@ class TestScopePlanRules(unittest.TestCase):
         self.assertFalse(plan.run_windows)
         self.assertFalse(plan.run_core)
         self.assertFalse(plan.run_studio)
+        self.assertFalse(plan.run_studio_e2e)
         self.assertFalse(plan.run_pluvy)
         self.assertFalse(plan.run_version)
         self.assertIn("llama-cpp-upstream", plan.engine_tracks)
@@ -332,6 +335,52 @@ class TestScopePlanRules(unittest.TestCase):
         self.assertEqual(py_plan.python_test_dirs, ("scripts", "tools"))
         self.assertTrue(py_plan.win_install)
         self.assertTrue(py_plan.run_windows)
+
+    def test_studio_tests_e2e_and_ui_swift_scopes(self) -> None:
+        for e2e_path in ("studio/tests/e2e/local_lifecycle_test.go", "studio/tests/e2e/fakeclient/main.go"):
+            with self.subTest(e2e_path=e2e_path):
+                with mock.patch.object(
+                    test_changed.subprocess, "run", side_effect=AssertionError("go list must not run")
+                ):
+                    plan = test_changed.compute_scope_plan(REPO_ROOT, [e2e_path], scope_only=True)
+                self.assertFalse(plan.full_ci)
+                self.assertEqual(plan.fast_path, "none")
+                self.assertTrue(plan.run_studio_e2e)
+                self.assertTrue(plan.run_pluvy)
+                self.assertTrue(plan.run_governance)
+                self.assertFalse(plan.run_core)
+                self.assertFalse(plan.run_studio)
+                self.assertTrue(plan.to_dict()["run_studio_e2e"])
+                self.assertIn("run_studio_e2e=true\n", test_changed.format_github_output(plan))
+                cmds, notes = test_changed.collect_plan(REPO_ROOT, [e2e_path], full=False)
+                self.assertEqual(notes, [])
+                e2e_cmds = [(cmd, cwd) for label, cmd, cwd in cmds if label == "go-studio-e2e"]
+                self.assertEqual(
+                    e2e_cmds,
+                    [(["go", "test", "-count=1", "-timeout", "10m", "./tests/e2e"], REPO_ROOT / "studio")],
+                )
+
+        readme_plan = test_changed.compute_scope_plan(
+            REPO_ROOT, ["studio/tests/e2e/README.md"], scope_only=True
+        )
+        self.assertFalse(readme_plan.run_studio_e2e)
+
+        core_cmds, _ = test_changed.collect_plan(REPO_ROOT, ["studio/internal/core/service.go"], full=False)
+        compile_cmds = [(cmd, cwd) for label, cmd, cwd in core_cmds if label == "go-studio-e2e-compile"]
+        self.assertEqual(
+            compile_cmds,
+            [(["go", "test", "-c", "-o", os.devnull, "./tests/e2e"], REPO_ROOT / "studio")],
+        )
+
+        for swift_path in ("studio/tests/ui/StudioUITestCase.swift", "studio/tests/ui/ReleaseUITests.swift"):
+            with self.subTest(swift_path=swift_path):
+                swift_plan = test_changed.compute_scope_plan(REPO_ROOT, [swift_path], scope_only=True)
+                self.assertTrue(swift_plan.run_python)
+                self.assertEqual(swift_plan.python_test_dirs, ("studio/tests/ui",))
+                self.assertFalse(swift_plan.run_studio_e2e)
+                swift_cmds, swift_notes = test_changed.collect_plan(REPO_ROOT, [swift_path], full=False)
+                self.assertEqual(swift_notes, [])
+                self.assertTrue(any(label == "py:studio/tests/ui" for label, _, _ in swift_cmds))
 
 
 class TestCLIOutputs(unittest.TestCase):

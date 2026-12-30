@@ -8,6 +8,7 @@ from collections import deque
 from dataclasses import dataclass
 import fnmatch
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -80,6 +81,7 @@ class ScopePlan:
     run_studio: bool = False
     studio_pkgs: tuple[str, ...] = ()
     studio_l2_pkgs: tuple[str, ...] = ()
+    run_studio_e2e: bool = False
     run_python: bool = False
     python_test_dirs: tuple[str, ...] = ()
     run_contracts: bool = False
@@ -99,7 +101,7 @@ class ScopePlan:
         return {
             "full_ci": self.full_ci, "fast_path": self.fast_path, "run_pluvy": self.run_pluvy,
             "run_core": self.run_core, "core_pkgs": list(self.core_pkgs), "core_l2_pkgs": list(self.core_l2_pkgs),
-            "run_studio": self.run_studio, "studio_pkgs": list(self.studio_pkgs), "studio_l2_pkgs": list(self.studio_l2_pkgs),
+            "run_studio": self.run_studio, "studio_pkgs": list(self.studio_pkgs), "studio_l2_pkgs": list(self.studio_l2_pkgs), "run_studio_e2e": self.run_studio_e2e,
             "run_python": self.run_python, "python_test_dirs": list(self.python_test_dirs),
             "run_contracts": self.run_contracts, "run_governance": self.run_governance, "run_version": self.run_version,
             "run_race": self.run_race, "race_core_pkgs": list(self.race_core_pkgs), "race_studio_pkgs": list(self.race_studio_pkgs),
@@ -303,11 +305,11 @@ def detect_engine_tracks(changed: list[str], *, repo_root: Path | None = None, b
 
 
 def _full_scope_plan(engine_tracks: tuple[str, ...]) -> ScopePlan:
-    return ScopePlan(True, "none", True, True, ("./internal/...", "./cmd/..."), (), True, (".", "./internal/..."), (), True, ALL_PYTHON_TEST_DIRS, True, True, True, True, RACE_CORE_PREFIXES, FULL_RACE_STUDIO_PKGS, True, True, WIN_CORE_PREFIXES, WIN_STUDIO_PREFIXES, True, engine_tracks)
+    return ScopePlan(True, "none", True, True, ("./internal/...", "./cmd/..."), (), True, (".", "./internal/..."), (), True, True, ALL_PYTHON_TEST_DIRS, True, True, True, True, RACE_CORE_PREFIXES, FULL_RACE_STUDIO_PKGS, True, True, WIN_CORE_PREFIXES, WIN_STUDIO_PREFIXES, True, engine_tracks)
 
 
 def _needs_go_graph(changed: list[str]) -> bool:
-    return any(rel.endswith(".go") or rel.startswith(("internal/", "cmd/", "schemas/", "benchmarks/", "models/", "engines/")) or (rel.startswith("studio/") and not rel.startswith(("studio/scripts/", "studio/tests/", "studio/README.md"))) for rel in changed)
+    return any((rel.endswith(".go") and not rel.startswith("studio/tests/")) or rel.startswith(("internal/", "cmd/", "schemas/", "benchmarks/", "models/", "engines/")) or (rel.startswith("studio/") and not rel.startswith(("studio/scripts/", "studio/tests/", "studio/README.md"))) for rel in changed)
 
 
 def compute_scope_plan(
@@ -387,10 +389,11 @@ def compute_scope_plan(
     race_studio = [p for p in studio_pkgs if _matches_pkg_group(p, RACE_STUDIO_PREFIXES)] if run_race else []
     win_core = sorted({p for p in core_pkgs if _matches_pkg_group(p, WIN_CORE_PREFIXES)} | {p for p in extra_win_core if p != "."})
     win_studio = sorted({p for p in studio_pkgs if _matches_pkg_group(p, WIN_STUDIO_PREFIXES)} | extra_win_studio)
+    run_studio_e2e = any(r.startswith("studio/tests/e2e/") and not r.endswith(".md") for r in changed)
     run_gov = run_pluvy or ("./internal/governance" in core_pkgs) or any(r.endswith((".sh", ".ps1")) for r in changed)
     return ScopePlan(
         False, "none", run_pluvy, bool(core_pkgs), tuple(core_pkgs), tuple(sorted(core_l2)),
-        bool(studio_pkgs), tuple(studio_pkgs), tuple(sorted(studio_l2)), bool(py_dirs), tuple(sorted(py_dirs)),
+        bool(studio_pkgs), tuple(studio_pkgs), tuple(sorted(studio_l2)), run_studio_e2e, bool(py_dirs), tuple(sorted(py_dirs)),
         run_contracts, run_gov, "studio/VERSION" in changed_set, run_race, tuple(race_core), tuple(race_studio),
         run_cross, bool(win_core or win_studio or win_install), tuple(win_core), tuple(win_studio),
         win_install, tuple(detect_engine_tracks(changed, repo_root=repo_root, base_ref=base_ref)),
@@ -426,6 +429,10 @@ def collect_plan(
         commands.append(("go-core", ["go", "test", *short_flag, *plan.core_pkgs], repo_root))
     if plan.studio_pkgs:
         commands.append(("go-studio", ["go", "test", *short_flag, *plan.studio_pkgs], repo_root / "studio"))
+    if plan.run_studio_e2e and (not plan.full_ci or full):
+        commands.append(("go-studio-e2e", ["go", "test", "-count=1", "-timeout", "10m", "./tests/e2e"], repo_root / "studio"))
+    elif (plan.run_studio_e2e or plan.run_studio or any(p != "./internal/governance" for p in plan.core_pkgs)) and (repo_root / "studio/tests/e2e").is_dir():
+        commands.append(("go-studio-e2e-compile", ["go", "test", "-c", "-o", os.devnull, "./tests/e2e"], repo_root / "studio"))
     if py_files:
         commands.append(("ruff", [*RUFF_CMD, *py_files], repo_root))
     commands.extend(

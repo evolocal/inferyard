@@ -103,7 +103,6 @@ type (
 
 var (
 	communityAuthDiskRev atomic.Uint64
-	shareCodeProblems    = map[string]string{"unsupported_suite_or_bundle_version": "reports.community.error_suite", "unsupported_scorer_version": "reports.community.error_suite", "payload_too_large": "reports.community.error_size", "rate_limit_exceeded": "reports.community.error_limit", "already_withdrawn": "reports.community.error_withdrawn", "account_blocked": "reports.community.error_account", "profile_unavailable": "reports.community.error_account", "invalid_or_expired_token": "reports.community.error_auth", "github_identity_required": "reports.community.error_auth"}
 	csConfirmTable       = map[spaceConfirmAction]csConfirmMeta{spaceConfirmWithdrawSubmission: {"community.space.confirm.withdraw_title", "community.space.confirm.withdraw_desc", "community.space.submissions.withdraw", "community.space.toast.submission_withdrawn", community.WithdrawMySubmission}, spaceConfirmDeleteSubmission: {"community.space.confirm.delete_sub_title", "community.space.confirm.delete_sub_desc", "community.space.submissions.delete", "community.space.toast.submission_deleted", community.DeleteMyWithdrawnSubmission}, spaceConfirmDeleteFeedback: {"community.space.confirm.delete_fb_title", "community.space.confirm.delete_fb_desc", "community.space.feedback.delete", "community.space.toast.feedback_deleted", community.DeleteMyFeedbackTicket}}
 	csBadgeK             = map[string]string{"trusted": "community.space.trust.trusted", "blocked": "community.space.trust.blocked", "approved": "reports.community.approved", "pending": "reports.community.pending", "rejected": "reports.community.rejected", "withdrawn": "community.space.submissions.status_withdrawn", "open": "community.space.feedback.status.open", "new": "community.space.feedback.status.open", "triaged": "community.space.feedback.status.in_progress", "in_progress": "community.space.feedback.status.in_progress", "resolved": "community.space.feedback.status.resolved", "closed": "community.space.feedback.status.closed"}
 	csBadgeS             = map[string]design.StateKind{"trusted": lbSSuc, "blocked": lbSDng, "approved": lbSSuc, "pending": lbSInfo, "rejected": lbSWarn, "withdrawn": lbSNeut, "open": lbSInfo, "new": lbSInfo, "triaged": lbSWarn, "in_progress": lbSWarn, "resolved": lbSSuc, "closed": lbSNeut}
@@ -153,7 +152,7 @@ func classifyCommunityErrorKey(raw string) string {
 		return "err.network_timeout"
 	case strings.Contains(low, "canceled"), strings.Contains(low, "cancelled"):
 		return "err.cancelled"
-	case strings.Contains(low, "401"), strings.Contains(low, "403"), strings.Contains(low, "not_authenticated"), strings.Contains(low, "token_refresh_failed"), strings.Contains(low, "oauth_"), strings.Contains(low, "invalid_token"):
+	case strings.Contains(low, "401"), strings.Contains(low, "403"), strings.Contains(low, "not_authenticated"), strings.Contains(low, "auth_expired"), strings.Contains(low, "token_refresh_failed"), strings.Contains(low, "oauth_"), strings.Contains(low, "invalid_token"):
 		return "err.auth_required"
 	case strings.Contains(low, "429"), strings.Contains(low, "rate_limit"):
 		return "err.rate_limited"
@@ -544,10 +543,7 @@ func (src *shareSource) submit(ctx context.Context, key shareKey, vis, note stri
 	} else if res, err := community.SubmitPayloadForUser(ctx, key.userID, p, nil); err == nil {
 		return res, ""
 	} else {
-		msg := err.Error()
-		return community.SubmitResult{}, cmp.Or(shareCodeProblems[res.Error], pick(errors.Is(err, community.ErrInvalidSubmissionResponse), "reports.community.error_response",
-			pick(strings.HasPrefix(msg, "token_refresh_failed") || msg == "not_authenticated" || msg == "account_changed_reconfirm" || msg == "invalid_refresh_response", "reports.community.error_auth",
-				pick(strings.HasPrefix(msg, "submit_failed (4"), "reports.community.error_rejected", "reports.community.error_network"))))
+		return community.SubmitResult{}, classifyCommunityShareError(res, err)
 	}
 }
 func (s *viewState) spaceScrollKey() string {

@@ -398,7 +398,7 @@ func selectSubmissionSVGs(outputs []analysis.SVGRequestOutput) []SubmissionSVG {
 			break
 		}
 		if item.Status == "ok" && item.SVG != nil && *item.SVG != "" && len(*item.SVG) <= maxSubmissionSVGBytes &&
-			submissionSVGCaseIDRe.MatchString(item.CaseID) && !seen[item.CaseID] {
+			submissionSVGCaseIDRe.MatchString(item.CaseID) && !seen[item.CaseID] && isAcceptableSubmissionSVG(*item.SVG) {
 			seen[item.CaseID] = true
 			out = append(out, SubmissionSVG{CaseID: item.CaseID, SVG: *item.SVG})
 		}

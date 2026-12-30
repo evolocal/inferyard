@@ -158,6 +158,7 @@ type AggregateEntry struct {
 	MedianCategoryPassRates map[string]float64                `json:"median_category_pass_rates,omitempty"`
 	RecommendedLaunchConfig *LaunchConfig                     `json:"recommended_launch_config,omitempty"`
 	AgentID                 string                            `json:"agent_id,omitempty"`
+	ContextTier             int                               `json:"context_tier,omitempty"`
 	MedianAgentMetrics      *agentbench.CommunityAgentMetrics `json:"median_agent_metrics,omitempty"`
 }
 

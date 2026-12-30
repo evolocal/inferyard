@@ -320,6 +320,12 @@ class TestGovernanceZeroComments(unittest.TestCase):
                 self.assertTrue(plan.run_governance)
                 self.assertIn("./internal/governance", plan.core_pkgs)
 
+        e2e_plan = test_changed.compute_scope_plan(
+            REPO_ROOT, ["studio/tests/e2e/local_lifecycle_test.go"], scope_only=True
+        )
+        self.assertTrue(e2e_plan.run_studio_e2e)
+        self.assertTrue(e2e_plan.run_governance)
+
         studio_check = (REPO_ROOT / ".github/workflows/studio-check.yml").read_text(encoding="utf-8")
         trigger_section = studio_check.split("\npermissions:\n", 1)[0]
         self.assertNotIn("paths:", trigger_section)

@@ -78,7 +78,7 @@ extension FullSurfaceUITests {
         click("返回调优批次", timeout: 15)
 
         selectTab("测评报告", timeout: 15)
-        verifyCreateReportFromHistoryDiscard()
+        verifyCreateReportFromHistory()
         verifyReportDetailCommunityPushAndShareCard()
         verifyReportCompare()
     }
@@ -107,7 +107,21 @@ extension FullSurfaceUITests {
         }
     }
 
-    private func verifyCreateReportFromHistoryDiscard() {
+    private func reportDirectoryIDs() -> Set<String> {
+        guard let ws = ProcessInfo.processInfo.environment["INFERYARD_FULL_UI_WORKSPACE"], !ws.isEmpty else {
+            return []
+        }
+        let reportsDir = URL(fileURLWithPath: ws).appendingPathComponent("reports")
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: reportsDir, includingPropertiesForKeys: nil) else {
+            return []
+        }
+        return Set(entries.filter {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent("studio.json").path)
+        }.map(\.lastPathComponent))
+    }
+
+    private func verifyCreateReportFromHistory() {
+        let beforeIDs = reportDirectoryIDs()
         click("从历史运行生成报告", timeout: 15)
         var targetCheck: XCUIElement?
         wait("Create-report drawer exposes selectable history run checkbox", timeout: 15) {
@@ -119,15 +133,32 @@ extension FullSurfaceUITests {
         guard let anyCheck = targetCheck else { XCTFail("Missing run checkbox in Create-report drawer"); return }
         waitForHittableStable(anyCheck, description: "History run checkbox is hittable", requireEnabled: true, reveal: true, timeout: 10)
         anyCheck.click()
+
         let drawerScope = app.dialogs.allElementsBoundByIndex.last(where: { $0.exists && !$0.frame.isEmpty }) ?? app!
-        let closeBtn = drawerScope.buttons["关闭"].firstMatch
-        waitForHittableStable(closeBtn, description: "Create-report drawer close button is hittable", requireEnabled: true, reveal: true, timeout: 10)
-        closeBtn.click()
-        expectExists(buttonMatching("放弃选择"), timeout: 10)
-        click("放弃选择", timeout: 10)
-        wait("Create-report drawer dismissed after discard confirm", timeout: 10) {
-            !self.buttonMatching("放弃选择").exists && !anyCheck.exists
+        let createBtn = drawerScope.buttons.matching(NSPredicate(format: "title == %@ OR label == %@", "生成报告", "生成报告")).firstMatch
+        waitForHittableStable(createBtn, description: "Create-report submit button becomes enabled and hittable", requireEnabled: true, reveal: true, timeout: 10)
+        createBtn.click()
+
+        var createdID = ""
+        wait("Create-report drawer closes and new report is written and listed", timeout: 30) {
+            if self.textExists("生成报告失败") {
+                XCTFail("Creating manual report from history failed")
+                return true
+            }
+            if !beforeIDs.isEmpty {
+                let added = self.reportDirectoryIDs().subtracting(beforeIDs)
+                if let first = added.sorted().first {
+                    createdID = first
+                    return !anyCheck.exists && (self.buttonMatching("打开报告 · \(first)").exists || self.anyTextContains(first))
+                }
+                return false
+            }
+            return !anyCheck.exists && self.textExists("报告已生成")
         }
+        if !createdID.isEmpty {
+            expectExists(buttonMatching("打开报告 · \(createdID)"), timeout: 15)
+        }
+        dismissFloatingNotificationsIfPresent()
     }
 
     private func verifyReportDetailCommunityPushAndShareCard() {
@@ -474,6 +505,24 @@ extension FullSurfaceUITests {
         click("返回社区榜单", timeout: 15)
     }
 
+    private func clickAlertConfirm(dialogTitle: String, confirmLabel: String, timeout: TimeInterval = 15) {
+        expectText(dialogTitle, timeout: timeout)
+        let pred = NSPredicate(format: "title == %@ OR label == %@", confirmLabel, confirmLabel)
+        var target: XCUIElement?
+        wait("Alert dialog \(dialogTitle) exposes confirm button \(confirmLabel)", timeout: timeout) {
+            let scope = self.app.dialogs.allElementsBoundByIndex.last(where: { $0.exists && !$0.frame.isEmpty }) ?? self.app!
+            let btn = scope.buttons.matching(pred).firstMatch
+            guard btn.exists && btn.isEnabled else { return false }
+            self.revealIfNeeded(btn)
+            if !btn.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            if btn.isHittable { target = btn; return true }
+            return false
+        }
+        guard let confirmBtn = target else { XCTFail("Missing confirm button \(confirmLabel) in \(dialogTitle)"); return }
+        waitForElementFrameToSettle(confirmBtn)
+        confirmBtn.click()
+    }
+
     private func verifyMySpacePage() {
         dismissFloatingNotificationsIfPresent()
         clickFirstMatching(prefix: "@uitester · ", timeout: 15)
@@ -489,6 +538,22 @@ extension FullSurfaceUITests {
             self.textExists("UI Tester Updated") && !self.buttonMatching("保存").exists
         }
 
+        expectText("Seeded public submission", timeout: 15)
+        click("撤回", timeout: 15)
+        clickAlertConfirm(dialogTitle: "撤回这条实测？", confirmLabel: "撤回", timeout: 15)
+        wait("Submission withdrawal succeeds and reveals permanent delete action", timeout: 20) {
+            self.textExists("已撤回") && self.buttonMatching("永久删除").exists
+        }
+        dismissFloatingNotificationsIfPresent()
+        click("永久删除", timeout: 15)
+        clickAlertConfirm(dialogTitle: "永久删除已撤回记录？", confirmLabel: "永久删除", timeout: 15)
+        wait("Withdrawn submission is permanently deleted while seeded approved row remains", timeout: 20) {
+            !self.textExists("永久删除已撤回记录？")
+                && !self.buttonMatching("永久删除").exists
+                && self.textExists("Seeded public submission")
+        }
+        dismissFloatingNotificationsIfPresent()
+
         let fbTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "我的反馈", "我的反馈")).firstMatch
         let fbRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "我的反馈", "我的反馈")).firstMatch
         wait("My Feedback tab exists", timeout: 15) { fbTab.exists || fbRadio.exists }
@@ -496,6 +561,7 @@ extension FullSurfaceUITests {
         waitForHittableStable(fbTarget, description: "My Feedback tab is hittable", requireEnabled: true, reveal: true, timeout: 10)
         fbTarget.click()
         expectText("Seeded UI feedback ticket", timeout: 15)
+        expectText("Disposable seeded feedback ticket", timeout: 15)
 
         let previewBtn = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "预览截图", "预览截图")).firstMatch
         waitForHittableStable(previewBtn, description: "Feedback attachment preview button is hittable", requireEnabled: true, reveal: true, timeout: 15)
@@ -509,6 +575,20 @@ extension FullSurfaceUITests {
         wait("Feedback screenshot lightbox closes on Escape", timeout: 10) {
             !lightboxDialog.exists && !self.anyTextContains("8 × 8")
         }
+
+        click("关闭工单", timeout: 15)
+        wait("Disposable feedback ticket closes against loopback stub", timeout: 20) {
+            self.textExists("已关闭")
+        }
+        dismissFloatingNotificationsIfPresent()
+        click("删除", timeout: 15)
+        clickAlertConfirm(dialogTitle: "永久删除这条反馈？", confirmLabel: "删除", timeout: 15)
+        wait("Disposable feedback ticket is deleted while seeded attachment ticket remains", timeout: 20) {
+            !self.textExists("永久删除这条反馈？")
+                && !self.textExists("Disposable seeded feedback ticket")
+                && self.textExists("Seeded UI feedback ticket")
+        }
+        dismissFloatingNotificationsIfPresent()
         keepScreenshot("11-My-Space")
     }
 

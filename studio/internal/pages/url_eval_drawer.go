@@ -168,17 +168,23 @@ func (v *viewState) renderURLEvalDrawer() {
 				segmentedControlWith(tr("downloads.url_eval.mode_label"), modeSig, urlEvalModeOptions())
 			})
 			inspectSubmit := v.urlEvalPreflightAction(res, panel, nid, false, syncIn)
-			urlErr := customModelURLError(*urlPtr)
-			if isRemote && trim(*urlPtr) != "" {
-				if _, valid := remoteCustomModelRequest(trim(*urlPtr), v.nodes.remoteModelSource); !valid {
-					urlErr = tr("nodes.lib.model_url_invalid")
+			urlErrFn := func(raw string) string {
+				if isRemote {
+					if trim(raw) == "" {
+						return ""
+					}
+					if _, valid := remoteCustomModelRequest(trim(raw), v.nodes.remoteModelSource); !valid {
+						return tr("nodes.lib.model_url_invalid")
+					}
+					return ""
 				}
+				return customModelURLError(raw)
 			}
-			monoFieldWithSubmit(tr("downloads.models.custom_url_label"), tr("downloads.models.custom_url_desc"), "", urlErr, urlPtr, inspectSubmit)
+			reactiveMonoFieldWithSubmit(tr("downloads.models.custom_url_label"), tr("downloads.models.custom_url_desc"), "", urlPtr, urlSig, urlErrFn, inspectSubmit)
 			emitIf(!isRemote, func() {
 				aL, aD := tr("downloads.models.token_env_label"), tr("downloads.models.token_env_desc")
 				design.FoldKeyed("url-eval-drawer-auth", tr("downloads.models.auth_fold"), func() {
-					monoFieldWithSubmit(aL, aD, "", tokenNameError(v.tokenEnv), &v.tokenEnv, inspectSubmit)
+					reactiveMonoFieldWithSubmit(aL, aD, "", &v.tokenEnv, tokSig, tokenNameError, inspectSubmit)
 				})
 			})
 			ui.Dynamic(func() {
@@ -203,6 +209,35 @@ func (v *viewState) renderURLEvalDrawer() {
 			v.renderURLEvalJobsCard(cmp.Or(nid, core.LocalNodeID), true)
 		})
 	})
+}
+
+func reactiveMonoFieldWithSubmit(label, description, placeholder string, value *string, sig *ui.Signal[string], errFn func(string) string, onSubmit func()) ui.Element {
+	t := design.TokensOf()
+	var msgEl ui.Element
+	var applyA11y func(string)
+	field := ui.Field(label, func() {
+		vStack(t.Space.Rel.Atomic, func() {
+			studioTextBox(value, design.TextBoxOptions{Placeholder: placeholder, OnSubmit: onSubmit}).Style(wFill)
+			ui.Dynamic(func() {
+				errMsg := errFn(sig.Get())
+				msgEl = stableFieldMessageSlot(description, errMsg)
+				if applyA11y != nil {
+					applyA11y(errMsg)
+				}
+			})
+		})
+	})
+	applyA11y = func(errMsg string) {
+		field.Invalid(errMsg != "")
+		if errMsg != "" {
+			emitIf(msgEl.Valid(), func() { field.ErrorMessage(msgEl) })
+		} else if description != "" && msgEl.Valid() {
+			field.DescribedBy(msgEl)
+		}
+	}
+	field.Style(sizeHeightTransition())
+	applyA11y(errFn(sig.Peek()))
+	return field.Element
 }
 
 func urlEvalCard(key, title string, body func()) {

@@ -390,9 +390,9 @@ func (v *viewState) renderLocalURLEvalFold(key, title string, st *downloadsUISta
 			in := localCustomModelDownloadIntent(cmp.Or(pick(res.resolved != nil, derefOr(res.resolved).PinnedURL, ""), trm), tok, res.resolved)
 			callIf(!v.busy && trm != "" && customModelURLError(trm) == "" && tokenNameError(tok) == "", func() { v.requestModelDownload(in) })
 		})
-		monoFieldWithSubmit(tr("downloads.models.custom_url_label"), tr("downloads.models.custom_url_desc"), "", customModelURLError(st.customModelURL), &st.customModelURL, submit)
+		reactiveMonoFieldWithSubmit(tr("downloads.models.custom_url_label"), tr("downloads.models.custom_url_desc"), "", &st.customModelURL, urlSig, customModelURLError, submit)
 		aL, aD := tr("downloads.models.token_env_label"), tr("downloads.models.token_env_desc")
-		design.FoldKeyed("downloads-custom-model-auth", tr("downloads.models.auth_fold"), func() { monoFieldWithSubmit(aL, aD, "", tokenNameError(v.tokenEnv), &v.tokenEnv, submit) })
+		design.FoldKeyed("downloads-custom-model-auth", tr("downloads.models.auth_fold"), func() { reactiveMonoFieldWithSubmit(aL, aD, "", &v.tokenEnv, tokSig, tokenNameError, submit) })
 		ui.Dynamic(func() {
 			trm, tok := syncIn(false)
 			tokOK := tokenNameError(tok) == ""

@@ -194,25 +194,29 @@ class NightlyCITests(unittest.TestCase):
         self.assertIn("./cmd/inferyard", studio_out.get("core_l2_pkgs", "").split())
         self.assertIn("./internal/core", studio_out.get("studio_l2_pkgs", "").split())
         empty_studio = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", [])
-        self.assertEqual((empty_studio.get("fast_path"), empty_studio.get("is_merge_group")), ("none", "false"))
+        self.assertEqual((empty_studio.get("fast_path"), empty_studio.get("is_merge_group"), empty_studio.get("run_studio_e2e")), ("none", "false", "false"))
         for key in all_flags:
             self.assertEqual(empty_studio.get(key), "false", msg=f"empty studio-check {key}={empty_studio.get(key)!r}")
         verified_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["engines/verified.json"])
-        self.assertEqual((verified_only.get("fast_path"), verified_only.get("run_contracts")), ("engines_verified_only", "true"))
+        self.assertEqual((verified_only.get("fast_path"), verified_only.get("run_contracts"), verified_only.get("run_studio_e2e")), ("engines_verified_only", "true", "false"))
         for key in (k for k in all_flags if k != "run_contracts"):
             self.assertEqual(verified_only.get(key), "false", msg=f"verified-only {key}={verified_only.get(key)!r}")
         ver_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["studio/VERSION", "CHANGELOG.md"])
-        self.assertEqual((ver_only.get("fast_path"), ver_only.get("run_version")), ("release_version_only", "true"))
+        self.assertEqual((ver_only.get("fast_path"), ver_only.get("run_version"), ver_only.get("run_studio_e2e")), ("release_version_only", "true", "false"))
         for key in (k for k in all_flags if k != "run_version"):
             self.assertEqual(ver_only.get(key), "false", msg=f"version-only {key}={ver_only.get(key)!r}")
         tools_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["tools/daily_ops_preflight.py"])
-        self.assertEqual((tools_only.get("run_python"), tools_only.get("python_test_dirs"), tools_only.get("run_pluvy"), tools_only.get("run_windows")), ("true", "tools", "true", "false"))
+        self.assertEqual((tools_only.get("run_python"), tools_only.get("python_test_dirs"), tools_only.get("run_pluvy"), tools_only.get("run_windows"), tools_only.get("run_studio_e2e")), ("true", "tools", "true", "false", "false"))
+        e2e_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["studio/tests/e2e/local_lifecycle_test.go"])
+        self.assertEqual((e2e_only.get("fast_path"), e2e_only.get("run_studio_e2e"), e2e_only.get("run_pluvy"), e2e_only.get("run_core"), e2e_only.get("run_studio")), ("none", "true", "true", "false", "false"))
+        swift_only = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["studio/tests/ui/ReleaseUITests.swift"])
+        self.assertEqual((swift_only.get("run_python"), swift_only.get("python_test_dirs"), swift_only.get("run_studio_e2e")), ("true", "studio/tests/ui", "false"))
         mg_fast = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["studio/VERSION", "CHANGELOG.md"], event_name="merge_group", pr_base_sha="", merge_group_base_sha="deadbeef")
         self.assertEqual((mg_fast.get("is_merge_group"), mg_fast.get("fast_path"), mg_fast.get("base_sha")), ("true", "release_version_only", "deadbeef"))
         mg_full = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", ["internal/engine/driver_splash.go"], event_name="merge_group", pr_base_sha="", merge_group_base_sha="deadbeef")
         self.assertEqual((mg_full.get("is_merge_group"), mg_full.get("fast_path"), mg_full.get("base_sha"), mg_full.get("full_ci")), ("true", "none", "deadbeef", "false"))
         dispatch_full = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", [], event_name="workflow_dispatch", pr_base_sha="")
-        self.assertEqual((dispatch_full.get("is_merge_group"), dispatch_full.get("full_ci"), dispatch_full.get("run_core"), dispatch_full.get("win_install")), ("true", "true", "true", "true"))
+        self.assertEqual((dispatch_full.get("is_merge_group"), dispatch_full.get("full_ci"), dispatch_full.get("run_core"), dispatch_full.get("run_studio_e2e"), dispatch_full.get("win_install")), ("true", "true", "true", "true", "true"))
         for ui_path in ("studio/internal/design/tokens.go", "studio/internal/design/shell/shell.go", "studio/internal/dots/lattice.go"):
             with self.subTest(ui_path=ui_path):
                 out = run_scope(".github/workflows/studio-check.yml", "Determine tiered CI scope", [ui_path])
@@ -299,20 +303,17 @@ class NightlyCITests(unittest.TestCase):
         ci_gate_block = _extract_job_block(studio_text, "ci-gate")
         for job in ("scope", "fast-path", "linux-pr-gate", "windows-pr-gate", "race-pr-gate", "mq-linux-full", "mq-pages-race", "mq-windows-full"):
             self.assertIn(job, ci_gate_block, msg=f"ci-gate missing dependency/check for {job}")
+        self.assertIn("run_studio_e2e: ${{ steps.changes.outputs.run_studio_e2e }}", _extract_job_block(studio_text, "scope"))
+        linux_pr_block, mq_linux_block = _extract_job_block(studio_text, "linux-pr-gate"), _extract_job_block(studio_text, "mq-linux-full")
+        for tok in ("needs.scope.outputs.run_studio_e2e == 'true'", "go -C studio test -c -o /dev/null ./tests/e2e", "go -C studio build -o /dev/null ./tests/e2e/fakeclient", "go -C studio test -count=1 -timeout 10m ./tests/e2e"):
+            self.assertIn(tok, linux_pr_block, msg=f"linux-pr-gate missing {tok}")
+        self.assertIn("go -C studio test -count=1 -timeout 10m ./tests/e2e", mq_linux_block)
         self.assertNotIn("actions/cache@", studio_text)
         self.assertNotIn("actions/cache/save@", studio_text)
         conc_line = next(ln.strip() for ln in studio_text.splitlines() if ln.strip().startswith("group:"))
         self.assertIn("github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full' && '-noop-label'", conc_line)
-
-        def eval_group(event_name: str, action: str, label: str, pr_num: str, mg_sha: str, ref: str = "refs/heads/main") -> str:
-            base = pr_num or mg_sha or ref
-            suffix = "-noop-label" if (event_name == "pull_request" and action == "labeled" and label != "ci:full") else ""
-            return f"Studio checks-{base}{suffix}"
-
-        self.assertEqual(eval_group("pull_request", "synchronize", "", "915", ""), "Studio checks-915")
-        self.assertEqual(eval_group("pull_request", "labeled", "ci:full", "915", ""), "Studio checks-915")
-        self.assertEqual(eval_group("pull_request", "labeled", "enhancement", "915", ""), "Studio checks-915-noop-label")
-        self.assertEqual(eval_group("merge_group", "checks_requested", "", "", "abc123"), "Studio checks-abc123")
+        eval_group = lambda ev, act, lbl, pr, mg, ref="refs/heads/main": f"Studio checks-{pr or mg or ref}{'-noop-label' if (ev == 'pull_request' and act == 'labeled' and lbl != 'ci:full') else ''}"
+        self.assertEqual((eval_group("pull_request", "synchronize", "", "915", ""), eval_group("pull_request", "labeled", "ci:full", "915", ""), eval_group("pull_request", "labeled", "enhancement", "915", ""), eval_group("merge_group", "checks_requested", "", "", "abc123")), ("Studio checks-915", "Studio checks-915", "Studio checks-915-noop-label", "Studio checks-abc123"))
 
     def test_hardware_train_scope_mode_and_only_jobs(self) -> None:
         if os.name != "posix":
@@ -439,12 +440,21 @@ class NightlyCITests(unittest.TestCase):
         linux_block, win_block = _extract_job_block(train_text, "weekly-linux-ui"), _extract_job_block(train_text, "weekly-windows-ui")
         for label, block in (("weekly-linux-ui", linux_block), ("weekly-windows-ui", win_block)):
             self.assertNotIn("continue-on-error:", block, msg=f"{label} must not use blanket continue-on-error")
-            for token in ("75", "76", "::warning::", "::error::"):
+            self.assertNotIn("::warning::", block, msg=f"{label} must not downgrade exit 75/76 to warning")
+            for token in ("75", "76", "::error::", "if: always()"):
                 self.assertIn(token, block, msg=f"{label} missing {token}")
         for tok in ("xvfb-run -a", "dbus-run-session --", 'exit "$rc"'):
             self.assertIn(tok, linux_block)
-        for tok in ("$LASTEXITCODE", "exit $rc"):
-            self.assertIn(tok, win_block)
+        win_script = _extract_step_script(".github/workflows/hardware-train.yml", "Build release Studio binary and run Windows UIA smoke")
+        self.assertIn("$LASTEXITCODE", win_script)
+        self.assertEqual(len(re.findall(r"\bexit\s+0\b", win_script)), 1, msg="only rc=0 branch may exit 0")
+        for code in ("75", "76"):
+            branch = re.search(rf"(?ms)^\s*{code}\s*\{{(.*?)\}}", win_script)
+            self.assertIsNotNone(branch, msg=f"weekly-windows-ui missing switch branch for {code}")
+            assert branch is not None
+            self.assertIn("::error::", branch.group(1))
+            self.assertIn("exit $rc", branch.group(1))
+            self.assertNotIn("exit 0", branch.group(1))
         if os.name != "posix":
             return
         script = _extract_step_script(".github/workflows/hardware-train.yml", "Build release Studio binary and run Linux AT-SPI smoke")
@@ -462,37 +472,26 @@ class NightlyCITests(unittest.TestCase):
                 ):
                     (bin_dir / name).write_text(body, encoding="utf-8")
                     (bin_dir / name).chmod(0o755)
-                env = {
-                    **{k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")},
-                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "RUNNER_TEMP": str(runner_temp),
-                    "STUB_LOG": str(log_file), "STUB_SMOKE_RC": str(smoke_rc),
-                    **({"DISPLAY": display} if display else {}), **({"DBUS_SESSION_BUS_ADDRESS": dbus} if dbus else {}),
-                }
+                env = {**{k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "RUNNER_TEMP": str(runner_temp), "STUB_LOG": str(log_file), "STUB_SMOKE_RC": str(smoke_rc), **({"DISPLAY": display} if display else {}), **({"DBUS_SESSION_BUS_ADDRESS": dbus} if dbus else {})}
                 res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], env=env, capture_output=True, text=True, check=False)
                 return res.returncode, res.stdout, res.stderr, (log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else [])
 
-        rc0, out0, _, calls0 = run_linux_step(smoke_rc=0)
-        self.assertEqual(rc0, 0)
-        self.assertNotIn("::warning::", out0)
+        rc0, out0, err0, calls0 = run_linux_step(smoke_rc=0)
+        self.assertEqual((rc0, "::warning::" in out0, "::error::" in err0), (0, False, False))
         self.assertIn("xvfb-run:-a", calls0)
         self.assertIn("dbus-run-session:--", calls0)
         self.assertTrue(any(c.startswith("mise:local:exec -- python studio/tests/ui/smoke_linux_atspi.py") for c in calls0))
         rc_dbus, _, _, calls_dbus = run_linux_step(smoke_rc=0, dbus="unix:path=/tmp/bus")
-        self.assertEqual(rc_dbus, 0)
-        self.assertIn("xvfb-run:-a", calls_dbus)
-        self.assertFalse(any(c.startswith("dbus-run-session:") for c in calls_dbus))
+        self.assertEqual((rc_dbus, "xvfb-run:-a" in calls_dbus, any(c.startswith("dbus-run-session:") for c in calls_dbus)), (0, True, False))
         rc_disp, _, _, calls_disp = run_linux_step(smoke_rc=0, display=":0")
-        self.assertEqual(rc_disp, 0)
-        self.assertFalse(any(c.startswith("xvfb-run:") for c in calls_disp))
-        for skip_rc in (75, 76):
-            with self.subTest(skip_rc=skip_rc):
-                rc_skip, out_skip, _, _ = run_linux_step(smoke_rc=skip_rc)
-                self.assertEqual(rc_skip, 0)
-                self.assertIn("::warning::", out_skip)
-                self.assertIn(str(skip_rc), out_skip)
-        rc_fail, _, err_fail, _ = run_linux_step(smoke_rc=1)
-        self.assertEqual(rc_fail, 1)
-        self.assertIn("::error::", err_fail)
+        self.assertEqual((rc_disp, any(c.startswith("xvfb-run:") for c in calls_disp)), (0, False))
+        for fail_rc in (75, 76, 1):
+            with self.subTest(fail_rc=fail_rc):
+                rc_fail, out_fail, err_fail, _ = run_linux_step(smoke_rc=fail_rc)
+                self.assertEqual(rc_fail, fail_rc)
+                self.assertIn("::error::", err_fail)
+                self.assertIn(str(fail_rc), err_fail)
+                self.assertNotIn("::warning::", out_fail + err_fail)
 
 
 if __name__ == "__main__":
