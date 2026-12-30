@@ -309,10 +309,19 @@ func (s *viewState) preflightStandaloneStart(orig, nodeID string, req core.Stand
 			return false
 		}
 	}
+	if req.ForceMemoryOverride {
+		return true
+	}
 	if nodeID == "" {
 		s.refreshDrawerMemorySnapshotSync()
 		if b, _, _ := s.estimateLocalMemoryBudgetWithFactor(req.Model, req.Engine, req.ContextSize, req.GPULayers, core.ExtraArgsKVFactor(s.serviceParamsEngineFamily(req.Engine), req.ExtraArgs)); b.Known && !b.Enough {
 			s.failure, s.failurePage = &core.ApiError{Code: "insufficient_memory", Message: l10n.TRf("core.engine.err.insufficient_memory", "required", svcFmt("%.1f", b.EstimatedGB), "remaining", svcFmt("%.1f", b.RemainingGB))}, orig
+			return false
+		}
+	} else if m, ok := s.findModelAsset(req.Model); ok {
+		assess := s.assessDualLayerMemoryFor(m, req.Engine, defaultServiceContextSize(req.ContextSize), req.GPULayers, req.ExtraArgs, core.ServiceIDFor(req.Model, req.Engine))
+		if assess.Budget.Known && !assess.Budget.Enough {
+			s.failure, s.failurePage = &core.ApiError{Code: "insufficient_memory", Message: l10n.TRf("core.engine.err.insufficient_memory", "required", svcFmt("%.1f", assess.Budget.EstimatedGB), "remaining", svcFmt("%.1f", assess.Budget.RemainingGB))}, orig
 			return false
 		}
 	}

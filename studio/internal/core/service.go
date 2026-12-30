@@ -279,8 +279,9 @@ type DownloadTask struct {
 	setupBytesSeen     bool
 }
 type CreateDownloadRequest struct {
-	SourceUrl string `json:"source_url"`
-	OutName   string `json:"out_name"`
+	SourceUrl  string `json:"source_url"`
+	OutName    string `json:"out_name"`
+	TotalBytes int64  `json:"total_bytes,omitempty"`
 }
 
 func (t DownloadTask) MarshalJSON() ([]byte, error) {
@@ -294,27 +295,27 @@ func (t DownloadTask) MarshalJSON() ([]byte, error) {
 }
 
 type Startup struct {
-	Path              string            `json:"path"`
-	Args              []string          `json:"startup_args"`
-	Kind              string            `json:"kind"`
-	Family            string            `json:"family"`
-	Adapter           string            `json:"adapter,omitempty"`
-	Local             bool              `json:"local"`
-	WorkingDirectory  string            `json:"working_directory"`
-	Environment       map[string]string `json:"environment"`
-	Endpoint          string            `json:"endpoint"`
-	ModelPath         string            `json:"model_path,omitempty"`
-	ModelKind         string            `json:"model_kind,omitempty"`
-	ContextSize       int64             `json:"context_size,omitempty"`
-	WebUIDisabled     bool              `json:"webui_disabled,omitempty"`
-	EngineName        string            `json:"engine_name,omitempty"`
-	ModelName         string            `json:"model_name,omitempty"`
-	PresetName        string            `json:"preset_name,omitempty"`
-	ServedModel       string            `json:"served_model,omitempty"`
-	ServiceID         string            `json:"service_id,omitempty"`
-	SweepID           string            `json:"-"`
-	RequestedPort     int               `json:"requested_port,omitempty"`
-	LANAccess         bool              `json:"lan_access,omitempty"`
+	Path              string                    `json:"path"`
+	Args              []string                  `json:"startup_args"`
+	Kind              string                    `json:"kind"`
+	Family            string                    `json:"family"`
+	Adapter           string                    `json:"adapter,omitempty"`
+	Local             bool                      `json:"local"`
+	WorkingDirectory  string                    `json:"working_directory"`
+	Environment       map[string]string         `json:"environment"`
+	Endpoint          string                    `json:"endpoint"`
+	ModelPath         string                    `json:"model_path,omitempty"`
+	ModelKind         string                    `json:"model_kind,omitempty"`
+	ContextSize       int64                     `json:"context_size,omitempty"`
+	WebUIDisabled     bool                      `json:"webui_disabled,omitempty"`
+	EngineName        string                    `json:"engine_name,omitempty"`
+	ModelName         string                    `json:"model_name,omitempty"`
+	PresetName        string                    `json:"preset_name,omitempty"`
+	ServedModel       string                    `json:"served_model,omitempty"`
+	ServiceID         string                    `json:"service_id,omitempty"`
+	SweepID           string                    `json:"-"`
+	RequestedPort     int                       `json:"requested_port,omitempty"`
+	LANAccess         bool                      `json:"lan_access,omitempty"`
 	EstimatedMemoryGB float64                   `json:"estimated_memory_gb,omitempty"`
 	GPULayers         *int                      `json:"gpu_layers,omitempty"`
 	Threads           *int                      `json:"threads,omitempty"`
@@ -375,6 +376,7 @@ type Service struct {
 	reservedPorts                                                                                                                                                                map[int]bool
 	preparingServices                                                                                                                                                            map[string]preparingService
 	startingServices                                                                                                                                                             map[string]chan struct{}
+	urlEvalJobs                                                                                                                                                                  map[string]URLEvalJob
 	exitNotices                                                                                                                                                                  []ServiceExitNotice
 	keepServicesOnShutdown                                                                                                                                                       *bool
 	engineTimeout, orphanStopTimeout, adoptPollInterval, runtimeMemInterval, checkRetry                                                                                          time.Duration
@@ -443,12 +445,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	if raw, err := os.ReadFile(o.SettingsPath); err == nil {
 		if uErr := json.Unmarshal(raw, &settings); uErr != nil {
 			backupPath, backupErr := backupCorruptSettings(o.SettingsPath, raw)
-			coreLog().Error("studio_settings_load_failed",
-				"path", o.SettingsPath,
-				"error", uErr,
-				"backup_path", backupPath,
-				"backup_error", backupErr,
-			)
+			coreLog().Error("studio_settings_load_failed", "path", o.SettingsPath, "error", uErr, "backup_path", backupPath, "backup_error", backupErr)
 			settings = UserSettings{}
 		}
 	} else if !os.IsNotExist(err) {
@@ -1068,6 +1065,7 @@ var (
 		"cli_blocked": "core.err.cli_blocked", "internal_error": "core.err.internal_error", "cli_error": "core.err.cli_error",
 		"cli_unavailable": "core.err.cli_unavailable", "cli_outdated": "core.err.cli_outdated", "node_offline": "core.err.node_offline",
 		"node_platform_unknown": "core.err.node_platform_unknown", "remote_rpc_failed": "core.err.remote_rpc_failed",
+		"engine_oom": "core.engine.err.oom", "engine_start_timeout": "core.engine.err.start_timeout", "insufficient_disk_space": "device.label.insufficient_disk",
 	}
 )
 

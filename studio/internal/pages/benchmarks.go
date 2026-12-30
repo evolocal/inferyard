@@ -101,6 +101,7 @@ func (s *viewState) benchmarksTasksTabView() {
 			},
 		})
 	}
+	s.renderURLEvalJobsCard(s.activeNodeID(), false)
 	section(tr("benchmarks.group.running"), func() {
 		staggerColumn("benchmarks-running-list", rel.Group, func(items *bmList) {
 			found, absorbed := s.renderRunningSweeps(items, tasks, lookup)

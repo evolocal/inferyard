@@ -234,5 +234,6 @@
   "reports.empty.running_desc": "Reports will appear here automatically once the current task finishes.",
   "reports.empty.view_live_progress": "View Live Progress",
   "reports.empty.progress_cases": "{done}/{total} cases",
-  "reports.empty.progress_items": "{done}/{total} configs"
+  "reports.empty.progress_items": "{done}/{total} configs",
+  "reports.detail.memory_override_badge": "Mem override"
 }

@@ -64,7 +64,8 @@ type (
 	downloadFileOpts struct {
 		URL, DestPath, ExpectedSHA256, Token, ProxyOrigin, Stage, VerifyStage, Detail, IncompleteReason, ChecksumMismatchReason string
 		ExpectedSize, CombinedTotal                                                                                             *int64
-		Resume, RequireNonEmpty                                                                                                 bool
+		Resume, RequireNonEmpty, EnforceMinDisk                                                                                 bool
+		DiskFreeFn                                                                                                              func(string) (int64, error)
 		Timeout                                                                                                                 time.Duration
 		Step, StepTotal, MaxChunkRetries                                                                                        *int
 		Emitter                                                                                                                 *ProgressEmitter
@@ -174,14 +175,6 @@ func renamePathWithRetry(oldPath, newPath string, noOverwrite bool) error {
 		}
 		retrySleepFn(min(50*time.Millisecond<<min(attempt, 5), time.Second))
 	}
-}
-func dlErr(reason, stage, cause string) *PreparationError {
-	return NewPrepError(reason, 2, FailureDetails(stage, cause))
-}
-func diskErr(err error) *PreparationError {
-	p := NewPrepError("io_error", 4, FailureDetails("disk_write", classifyOSError(err)))
-	p.Err = err
-	return p
 }
 func classifyTransferErr(ctx context.Context, err error, incompleteReason, stage string) error {
 	if isPrepErr(err) {
@@ -493,7 +486,11 @@ func (j *downloadJob) execute(ctx context.Context) (transferOutcome, error) {
 					}
 					exactPtr = &exact
 				}
-				o, e := j.streamSingle(ctx, resp, false, 0, parseContentLength(resp.Header), exactPtr)
+				contentLen := parseContentLength(resp.Header)
+				if err := checkDownloadHeaderDiskSpace(j.opts, contentLen, j.offset); err != nil {
+					return transferOutcome{}, false, err
+				}
+				o, e := j.streamSingle(ctx, resp, false, 0, contentLen, exactPtr)
 				return o, false, e
 			case http.StatusRequestedRangeNotSatisfiable:
 				if j.opts.Resume && j.offset > 0 {
@@ -523,6 +520,9 @@ func (j *downloadJob) execute(ctx context.Context) (transferOutcome, error) {
 						_ = os.Remove(j.opts.DestPath)
 					}
 					return fail("transfer_error")
+				}
+				if err := checkDownloadHeaderDiskSpace(j.opts, rangeTotal, j.offset); err != nil {
+					return transferOutcome{}, false, err
 				}
 				if probe {
 					if rangeTotal == nil {
@@ -729,7 +729,7 @@ func downloadBundleItems(ctx context.Context, client *HTTPClient, outPath string
 	downloadOne := func(dlCtx context.Context, idx int, baseOffset int64, em *ProgressEmitter) (downloadFileResult, error) {
 		it := items[idx]
 		tok, auth := itemTokenAndAuth(it, token, authOrigin)
-		res, err := downloadFile(dlCtx, downloadFileOpts{URL: it.url, DestPath: filepath.Join(outPath, it.partName), ExpectedSize: it.expectedSize, ExpectedSHA256: it.expectedSHA256, Token: tok, ProxyOrigin: opts.ProxyOrigin, Resume: opts.Resume, Timeout: opts.Timeout, Emitter: em, Client: itemHTTPClient(it, client), AuthOrigin: auth, IncompleteReason: modelAcquireIncomplete, ChecksumMismatchReason: "checksum_mismatch", RequireNonEmpty: true, BaseOffset: baseOffset, CombinedTotal: combinedTotal, UseFileTotal: &useFileTotal})
+		res, err := downloadFile(dlCtx, downloadFileOpts{URL: it.url, DestPath: filepath.Join(outPath, it.partName), ExpectedSize: it.expectedSize, ExpectedSHA256: it.expectedSHA256, Token: tok, ProxyOrigin: opts.ProxyOrigin, Resume: opts.Resume, EnforceMinDisk: true, DiskFreeFn: opts.DiskFreeFn, Timeout: opts.Timeout, Emitter: em, Client: itemHTTPClient(it, client), AuthOrigin: auth, IncompleteReason: modelAcquireIncomplete, ChecksumMismatchReason: "checksum_mismatch", RequireNonEmpty: true, BaseOffset: baseOffset, CombinedTotal: combinedTotal, UseFileTotal: &useFileTotal})
 		if err != nil {
 			return res, wrapDownloadOriginError(it.url, err)
 		}

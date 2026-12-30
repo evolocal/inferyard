@@ -301,6 +301,7 @@
   "models.launch.rescue.stop_services": "一键停用已占内存服务（释 {gb} GiB）",
   "models.launch.rescue.force_launch": "仍强制尝试启动",
   "models.launch.rescue.force_launch_tip": "跳过当前内存预估校验，强制尝试启动（若系统缓存可回收可能成功）",
+  "models.launch.rescue.switch_node": "切到节点 {node}",
   "models.overview.assets_heading": "本地模型与引擎",
   "models.overview.installed_count": "已安装 {count} 个模型",
   "models.overview.no_models_short": "尚未安装本地模型",

@@ -223,6 +223,9 @@ func (s *Service) CreateOrResolveModelDownload(ctx context.Context, req CreateDo
 	}
 	orig := req.SourceUrl
 	req.SourceUrl = resolved.PinnedURL
+	if req.TotalBytes <= 0 && resolved.Bytes != nil && *resolved.Bytes > 0 {
+		req.TotalBytes = *resolved.Bytes
+	}
 	return s.createModelDownload(req, orig, tokenEnv, false)
 }
 func catalogTotalBytes(sourceURL string) *int64 {
@@ -460,7 +463,7 @@ func (s *Service) CreateModelDownload(r CreateDownloadRequest, tok string) (Down
 	return s.createModelDownload(r, "", tok, false)
 }
 func (s *Service) createModelDownload(r CreateDownloadRequest, reqSrc, tok string, allowUnsafe bool) (DownloadTask, *ApiError) {
-	return s.startTransferDownload("model", r.SourceUrl, reqSrc, r.OutName, "", "", tok, allowUnsafe, 0, "", nil, nil, s.download)
+	return s.startTransferDownload("model", r.SourceUrl, reqSrc, r.OutName, "", "", tok, allowUnsafe, r.TotalBytes, "", nil, nil, s.download)
 }
 func (s *Service) CreateEngineDownload(src, out string) (DownloadTask, *ApiError) {
 	return s.createEngineDownloadTask(src, out, "", "", 0, "", nil)
@@ -471,6 +474,11 @@ func (s *Service) createEngineDownloadTask(src, out, base, name string, bytes in
 func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, preferredBase, displayName, tokenEnv string, allowUnsafe bool, knownBytes int64, expectedSHA256 string, replaced *replacedEngineTarget, retry *downloadRetrySpec, run func(context.Context, *downloadEntry)) (DownloadTask, *ApiError) {
 	if (reqOutName != "" && !ValidDownloadName(reqOutName)) || (kind == "engine" && !validEngineSource(sourceURL)) || (kind == "model" && ((!validSource(sourceURL) && !validDirectorySource(sourceURL)) || (tokenEnv != "" && !envName.MatchString(tokenEnv)))) {
 		return DownloadTask{}, Err("invalid_request")
+	}
+	if kind == "model" {
+		if err := s.checkLocalModelDiskSpace(sourceURL, knownBytes); err != nil {
+			return DownloadTask{}, err
+		}
 	}
 	u, root, apiErr := s.prepareDownloadEnv(kind)
 	if apiErr != nil {
@@ -501,17 +509,6 @@ func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, 
 	snap := s.registerDownloadLocked(d)
 	go run(ctx, d)
 	return snap, nil
-}
-func findActivePartFile(dir string) (string, int64, bool) {
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if n := e.Name(); strings.HasSuffix(n, ".part") && !strings.HasSuffix(n, ".json.part") {
-			if info, err := e.Info(); err == nil && info.Mode().IsRegular() {
-				return n, info.Size(), true
-			}
-		}
-	}
-	return "", 0, false
 }
 func (s *Service) finishTransferResult(ctx context.Context, d *downloadEntry, runErr error, ok, unseal bool, applyDone func()) bool {
 	state, apiErr := pickStr(isProvisioningCancelled(ctx, runErr), "cancelled", pickStr(runErr == nil && ok, "done", "failed")), (*ApiError)(nil)

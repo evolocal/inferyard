@@ -257,13 +257,14 @@ func (v *viewState) reportHeaderCard(rep *reportViewState, facets reportBatchFac
 				addB := func(ok bool, l, k string, fn func()) {
 					rptWhen(ok, func() { ls, bs = append(ls, l), append(bs, rptKBox(k, fn, rptNS, sib)) })
 				}
-				stop, dLbl, swLbl, swOn := rptTrim(run.Summary.StopReason), tr("reports.detail.diagnostic_badge"), tr("sweep.history.badge"), func() { v.openSweepFromReports(sweepID, ref); notifyActiveView() }
+				stop, dLbl, moLbl, swLbl, swOn := rptTrim(run.Summary.StopReason), tr("reports.detail.diagnostic_badge"), tr("reports.detail.memory_override_badge"), tr("sweep.history.badge"), func() { v.openSweepFromReports(sweepID, ref); notifyActiveView() }
 				showStop := stop != "" && stop != "plan_finished" && stop != "completed"
 				addB(showStop, stopReasonLabelFor(stop), "report-hdr-stop", func() {
 					isLive := stop == "run_in_progress"
 					inlineBadge(stopReasonLabelFor(stop), stopReasonStateKind(stop), badgeOptions{Size: design.SizeSM, Style: pick(isLive, badgeDot, badgeSoft), Live: isLive})
 				})
 				addB(run.Diagnostic, dLbl, "report-hdr-diag", func() { rptSoft(dLbl, rptSW) })
+				addB(run.MemoryOverride, moLbl, "report-hdr-mem-override", func() { rptSoft(moLbl, rptSW) })
 				addB(sweepID != "", swLbl, "report-hdr-sweep", func() { reportSweepHistoryBadge("report-detail-sweep-"+ref, swOn) })
 				if excl := rptTrim(v.reportExclusivity(ref)); excl == core.ExclusivityExclusive || excl == core.ExclusivityExternal {
 					ls, bs = append(ls, tr(pick(excl == core.ExclusivityExclusive, "reports.exclusivity.exclusive", "reports.exclusivity.external"))), append(bs, func() { collapseExclusivityBadge("report-hdr-excl-"+ref, excl) })
@@ -429,7 +430,7 @@ func (r *reportViewState) batchOverviewView(facets reportBatchFacets) {
 					case col == 1:
 						base := reportModel(run)
 						name := base + pick(facets.comboCounts[reportRunComboKey(run)] > 1 && shortRunIDTime(run.Source.RunID) != "", " · "+shortRunIDTime(run.Source.RunID), "")
-						fillRow(g.Tight, rptDo(func() { rptBox(15, 15, func() { renderBrandModelIcon(resolveModelIdentityByText(base, "").Org, 14) }) }, func() { rptCell(name, 0, s.Color{}, idx == r.run, true, true, false, name).Style(rptG1) }))
+						fillRow(g.Tight, rptDo(func() { rptBox(15, 15, func() { renderBrandModelIcon(resolveModelIdentityByText(base, "").Org, 14) }) }, func() { rptCell(name, 0, s.Color{}, idx == r.run, true, true, false, name).Style(rptG1) }, rptFn(run.MemoryOverride, func() { rptSoft(tr("reports.detail.memory_override_badge"), rptSW) })))
 					case col == 2:
 						rawE := reportRunEngine(run)
 						eng := joinNonEmptyParts(cmp.Or(rawE, core.ComputeBackendLabel(run.Profile.Engine.Backend)), pick(rptPtr(run.ContextSize) > 0 && facets.multiContext, formatContextTokens(rptPtr(run.ContextSize)), ""))

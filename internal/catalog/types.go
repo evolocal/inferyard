@@ -187,8 +187,9 @@ type EvidenceLaunchConfig struct {
 	ContextSize   *int64                `json:"context_size,omitempty"`
 	GPULayers     *int                  `json:"gpu_layers,omitempty"`
 	Threads       *int                  `json:"threads,omitempty"`
-	Formal        bool                  `json:"formal,omitempty"`
-	Env           map[string]string     `json:"env,omitempty"`
+	Formal         bool                  `json:"formal,omitempty"`
+	MemoryOverride bool                  `json:"memory_override,omitempty"`
+	Env            map[string]string     `json:"env,omitempty"`
 	RequestParams map[string]any        `json:"request_params,omitempty"`
 	Tuning        *EvidenceLaunchTuning `json:"tuning,omitempty"`
 }

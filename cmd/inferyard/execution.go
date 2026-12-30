@@ -30,7 +30,7 @@ var prepCfg = cmdErrCfg{label: "preparation failed", successStatus: "prepared"}
 func init() {
 	registerCmds(map[string]func([]string) int{
 		"probe":           optCmd("probe", "config!$ recovery-confirm recovery-note", handleProbe),
-		"run":             optCmd("run", "config$ rerun-from$ plan$ diagnostic:b+ allow-unsafe-model:b+ output-root$ "+execBindSpec, handleExec),
+		"run":             optCmd("run", "config$ rerun-from$ plan$ diagnostic:b+ allow-unsafe-model:b+ allow-memory-override:b+ output-root$ "+execBindSpec, handleExec),
 		"resume":          optCmd("resume", "from-run!$ "+execBindSpec, handleResume),
 		"plan":            optCmd("plan", "experiment!$ dry-run:b+ out$", handlePlan),
 		"compare":         optCmd("compare", "left# right# out# mode", handleCompare),
@@ -89,11 +89,11 @@ func validateEndpointAndRecovery(cmd string, a *parsedOpts, checkEP bool) int {
 	return checkArgs(cmd, argCheck{(a.s("recovery-confirm") != "") != (a.s("recovery-note") != ""), "recovery confirmation and note must be provided together"})
 }
 
-func makeBatchOpts(a *parsedOpts, planDir, outRoot, resumeFrom string, diagnostic bool, em *evidence.LiveEventEmitter) rt.BatchRunOptions {
+func makeBatchOpts(a *parsedOpts, planDir, outRoot, resumeFrom string, diagnostic, memoryOverride bool, em *evidence.LiveEventEmitter) rt.BatchRunOptions {
 	return rt.BatchRunOptions{
 		PlanDir: planDir, OutputRoot: outRoot, ResumeFrom: resumeFrom, Workload: a.s("workload"), EndpointURL: a.s("endpoint-url"),
 		ServerPID: a.ip("server-pid"), APIKeyEnv: a.s("api-key-env"), ServiceBinding: a.s("service-binding"), HandoffNote: a.s("handoff-note"),
-		Diagnostic: diagnostic, RecoveryToken: a.s("recovery-confirm"), RecoveryNote: a.s("recovery-note"), LiveEvents: em, Stderr: os.Stderr,
+		Diagnostic: diagnostic, MemoryOverride: memoryOverride, RecoveryToken: a.s("recovery-confirm"), RecoveryNote: a.s("recovery-note"), LiveEvents: em, Stderr: os.Stderr,
 	}
 }
 
@@ -130,7 +130,7 @@ func handleExec(a *parsedOpts) int {
 	defer stop()
 	em := evidence.NewLiveEventEmitter(nil)
 	if hasPlan {
-		return emitRuntimeResult(cmd, rt.ExecuteBatchRun(ctx, makeBatchOpts(a, a.s("plan"), a.s("output-root"), "", a.b("diagnostic"), em)))
+		return emitRuntimeResult(cmd, rt.ExecuteBatchRun(ctx, makeBatchOpts(a, a.s("plan"), a.s("output-root"), "", a.b("diagnostic"), a.b("allow-memory-override"), em)))
 	}
 	secOverridden := false
 	if hasCfg {
@@ -144,7 +144,7 @@ func handleExec(a *parsedOpts) int {
 		ConfigPath: a.s("config"), RerunFrom: a.s("rerun-from"), OutputRoot: a.s("output-root"), Diagnostic: a.b("diagnostic"),
 		EndpointURL: a.s("endpoint-url"), ServerPID: a.ip("server-pid"), APIKeyEnv: a.s("api-key-env"), ServiceBinding: a.s("service-binding"),
 		HandoffNote: a.s("handoff-note"), RecoveryToken: a.s("recovery-confirm"), RecoveryNote: a.s("recovery-note"), LiveEvents: em,
-		SecurityOverride: secOverridden,
+		SecurityOverride: secOverridden, MemoryOverride: a.b("allow-memory-override"),
 	}))
 }
 
@@ -159,7 +159,7 @@ func handleResume(a *parsedOpts) int {
 	}
 	ctx, stop := termCtx()
 	defer stop()
-	return emitRuntimeResult(cmd, rt.ExecuteBatchRun(ctx, makeBatchOpts(a, "", "", a.s("from-run"), false, evidence.NewLiveEventEmitter(nil))))
+	return emitRuntimeResult(cmd, rt.ExecuteBatchRun(ctx, makeBatchOpts(a, "", "", a.s("from-run"), false, false, evidence.NewLiveEventEmitter(nil))))
 }
 
 func checkDryRunOrOut(cmd string, a *parsedOpts) (bool, string, int) {

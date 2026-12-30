@@ -330,6 +330,9 @@ func (s *viewState) ingestCoreEvents(events []core.Event) {
 			syncChecks = true
 		case "strata_tune.updated":
 			syncStrataTune = true
+		case "url_eval.state":
+			s.handleURLEvalStateEvent(ev)
+			continue
 		}
 		s.ingestCoreEvent(ev)
 	}
@@ -440,11 +443,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		}
 		rid := strings.TrimSpace(p.Report.ReportId)
 		s.pushActionNotification("report:"+rid, l10n.TR("common.report_ready"), pick(rid != "", l10n.TRf("notif.report_created.body_id", "id", rid), l10n.TR("notif.report_created.body")), design.StateSuccess, false, l10n.TR("common.action.view_report"), func() {
-			if rid != "" {
-				s.openReport(rid)
-			} else {
-				s.navigateTo("reports", "")
-			}
+			pick(rid != "", func() { s.openReport(rid) }, func() { s.navigateTo("reports", "") })()
 		})
 	case "run.state":
 		p, ok := decodeEventData[struct {

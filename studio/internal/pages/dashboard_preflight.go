@@ -136,15 +136,14 @@ func (s *viewState) renderBenchmarkPreflightStrip() {
 func (w *viewState) renderBenchmarkCostSummaryBar(checked []string, createDisabled bool) {
 	t := design.TokensOf()
 	costText := benchmarkSelectionCostSummaryFor(checked, w.benchmarkETAProfile())
-	var assess core.DualLayerMemoryAssessment
-	if m := w.selectedModel(); m != nil && w.engine != "" {
-		assess = w.assessBenchmarkModelMemory(*m)
-	}
+	assess, ctxSz, _ := w.assessBenchmarkCandidateMemory(checked)
+	showRescue := !w.benchmarkReusesRunningService(checked) && benchmarkMemoryExceedsBudget(assess)
 	design.ApplyMaterial(ui.Column().Key("dashboard-cost-summary-bar").Style(
 		fillMin0, style.Gap(t.Space.Rel.Tight),
 		style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface),
 		styleIf(len(checked) > 0, border1(t.Color.Accent.Alpha(0.32))),
 	), design.MaterialCard).Children(func() {
+		w.renderBenchmarkMemoryRescueBar(checked, assess, ctxSz)
 		hWrapCenter(t.Space.Rel.Group, func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				hCenter(t.Space.Rel.Tight, func() {
@@ -154,7 +153,7 @@ func (w *viewState) renderBenchmarkCostSummaryBar(checked []string, createDisabl
 				emitIf(len(checked) > 0, func() {
 					capTxt(tr("dashboard.cost.eta_hint"), t.Color.FgTertiary, style.MinWidth(0), style.Pretty(true))
 				})
-				emitIf(assess.Live.Known || assess.Hardware.Known, func() {
+				emitIf(!showRescue && (assess.Live.Known || assess.Hardware.Known), func() {
 					renderDualLayerMemoryBadges(assess)
 				})
 			})

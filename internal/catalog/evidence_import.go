@@ -373,6 +373,7 @@ type rawEvidenceSpec struct {
 	engineDoc                                                                                 map[string]any
 	dashboard                                                                                 map[string]any
 	metrics                                                                                   reportMetricCandidates
+	memoryOverride                                                                            bool
 	nowFn                                                                                     func() time.Time
 }
 
@@ -402,9 +403,8 @@ func finalizeEvidenceRecord(s rawEvidenceSpec) (*extractedEvidenceRecord, *Evide
 	if mode := normalizeReasoningMode(s.reasoningCands...); mode != "" {
 		fields["reasoning_mode"] = mode
 	}
-	ctxPtr := optInt64(fields["context_size"])
-	runDir := resolveCompanionPath(s.runPathRaw, s.baseDir)
-	if lc := extractEvidenceLaunchConfig(engine, s.explicitLaunchConfig, s.engineDoc, ctxPtr, runDir, s.baseDir); lc != nil {
+	ctxPtr, runDir := optInt64(fields["context_size"]), resolveCompanionPath(s.runPathRaw, s.baseDir)
+	if lc := extractEvidenceLaunchConfigWithOverride(engine, s.explicitLaunchConfig, s.engineDoc, ctxPtr, s.memoryOverride, runDir, s.baseDir); lc != nil {
 		fields["launch_config"] = lc
 	}
 	return &extractedEvidenceRecord{artifactID: s.tid, entry: fields}, nil
@@ -455,7 +455,7 @@ func extractMatrixTrial(trial map[string]any, meta reportImportMeta, artifactID 
 		scorerVerCands: []any{trial["scorer_version"], facets["scorer_version"]}, metaScorerVer: meta.scorerVersion,
 		hwLabel: firstTrimmedStr(trial["hardware_label"], meta.hwLabel), sourceRunID: cmp.Or(meta.runID, "matrix-import"),
 		peakMem: peakMem, runPathRaw: trial["run_path"], explicitLaunchConfig: firstTruthy(trial["launch_config"], runView["launch_config"]),
-		engineDoc: launchEngDoc, baseDir: meta.baseDir, dashboard: rvDash, nowFn: meta.nowFn,
+		engineDoc: launchEngDoc, baseDir: meta.baseDir, dashboard: rvDash, memoryOverride: asBool(trial["memory_override"]) || asBool(runView["memory_override"]), nowFn: meta.nowFn,
 		metrics: reportMetricCandidates{
 			gpuBytes:   []any{trial["peak_gpu_mem_bytes"], rvDash["sampled_peak_gpu_memory_bytes"]},
 			decodeTPS:  []any{trial["decode_tokens_per_second"], trial["decode_tps"], rvTP["decode_tokens_per_second"]},
@@ -505,7 +505,7 @@ func extractStudioRun(run map[string]any, baseDir, artifactID string, nowFn func
 		scorerVerCands: []any{facets["scorer_version"]}, hwLabel: studioHardwareLabel(profile),
 		sourceRunID: cmp.Or(firstTrimmedStr(source["run_id"]), "studio-import"),
 		peakMem:     peakMem, runPathRaw: source["path"], explicitLaunchConfig: run["launch_config"],
-		engineDoc: launchEngDoc, baseDir: baseDir, dashboard: dashboard, nowFn: nowFn,
+		engineDoc: launchEngDoc, baseDir: baseDir, dashboard: dashboard, memoryOverride: asBool(run["memory_override"]), nowFn: nowFn,
 		metrics: reportMetricCandidates{
 			gpuBytes: []any{dashboard["sampled_peak_gpu_memory_bytes"]}, decodeTPS: []any{tp["decode_tokens_per_second"]},
 			outputTPS: []any{tp["output_tokens_per_second"]}, latencyP50: []any{lat["p50"]}, latencyP95: []any{lat["p95"]},

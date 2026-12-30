@@ -60,6 +60,7 @@ func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (i
 	}
 
 	suite := asString(plan["suite"])
+	oomFailed := seedOOMShortCircuit(trials, records)
 	blockedReason := ""
 	for i, trial := range trials {
 		rec := records[i]
@@ -69,6 +70,13 @@ func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (i
 		if ctx != nil && ctx.Err() != nil {
 			_ = ms.saveRunHeader(ctx, "interrupted", st)
 			return ExitInterrupted, nil, context.Canceled
+		}
+		if oomFailed.apply(trial, rec) {
+			if saveErr := ms.saveTrial(ctx, trial.TrialID, rec, st.CaseQualities[trial.TrialID]); saveErr != nil {
+				return 0, nil, saveErr
+			}
+			logMatrix(deps.Stderr, fmt.Sprintf("%s -> %s (%s)", trial.TrialID, asString(rec["status"]), asString(rec["reason"])))
+			continue
 		}
 		nextFP := ""
 		if !isAgentBenchSuite(suite) {
@@ -102,6 +110,7 @@ func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (i
 			}
 			return 0, nil, trialErr
 		}
+		oomFailed.record(trial, rec)
 		if r := asString(rec["reason"]); r != "" {
 			logMatrix(deps.Stderr, fmt.Sprintf("%s -> %s (%s)", trial.TrialID, asString(rec["status"]), r))
 		} else {
@@ -455,7 +464,7 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 			return 0, CommandEnvelope{}, err
 		}
 		exec := NewNodeTrialExecutor(stateDir)
-		exec.HostLockPath, exec.HostStatePath, exec.AllowUnsafeModel = opts.HostLockPath, opts.HostStatePath, opts.AllowUnsafeModel
+		exec.HostLockPath, exec.HostStatePath, exec.AllowUnsafeModel, exec.MemoryOverride = opts.HostLockPath, opts.HostStatePath, opts.AllowUnsafeModel, opts.MemoryOverride
 		if err := exec.Open(); err != nil {
 			return 0, CommandEnvelope{}, err
 		}
@@ -506,6 +515,7 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 		"summary":       filepath.Join(opts.OutDir, "matrix-summary.json"),
 		"studio_report": summary["studio_report"], "trials": counts,
 	}
+	lims = collectStartupFailureLimitations(summary, lims, details)
 	if sr := asString(summary["studio_report"]); sr != "" && strings.TrimSpace(opts.PublishReportsRoot) != "" {
 		if pubPath, err := publishStudioReport(sr, asString(summary["run_id"]), opts.PublishReportsRoot); err != nil {
 			logMatrix(stderr, fmt.Sprintf("report publish failed (%s): %v", opts.PublishReportsRoot, err))
@@ -525,43 +535,4 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 		Command: "matrix run", Status: status, Completeness: completeness,
 		EvidenceDir: &evDir, Limitations: lims, Details: details,
 	}, nil
-}
-
-func publishStudioReport(srcStudioJSON, runID, reportsRoot string) (string, error) {
-	safeID := strings.TrimSpace(runID)
-	if safeID == "" || strings.ContainsAny(safeID, `/\`) || safeID == "." || safeID == ".." {
-		return "", fmt.Errorf("invalid run_id for report publish: %q", runID)
-	}
-	raw, err := os.ReadFile(srcStudioJSON)
-	if err != nil {
-		return "", err
-	}
-	dstDir := filepath.Join(reportsRoot, safeID)
-	if err := os.MkdirAll(dstDir, 0o700); err != nil {
-		return "", err
-	}
-	dst := filepath.Join(dstDir, "studio.json")
-	f, err := os.CreateTemp(dstDir, filepath.Base(dst)+".tmp-*")
-	if err != nil {
-		return "", err
-	}
-	tmp := f.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err := f.Write(raw); err != nil {
-		_ = f.Close()
-		return "", err
-	}
-	if err := f.Close(); err != nil {
-		return "", err
-	}
-	if err := renameReplaceFile(tmp, dst); err != nil {
-		return "", err
-	}
-	cleanup = false
-	return dst, nil
 }

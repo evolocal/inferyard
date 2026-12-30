@@ -119,6 +119,7 @@ func (e *NodeTrialExecutor) runAgentBenchTrial(ctx context.Context, jobDir strin
 			ContextTier:               ctxTier,
 			UpstreamSupportsResponses: &supportsResponses,
 			ServerPID:                 ep.ServerPID,
+			MemoryOverride:            e.MemoryOverride || asBool(params["memory_override"]),
 		})
 		if runErr != nil {
 			lastErr = runErr

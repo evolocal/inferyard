@@ -141,6 +141,9 @@ func TestParseStudioReportAndSchemaParity(t *testing.T) {
 		{"null throughput", dash("throughput"), json.RawMessage("null"), false},
 		{"empty svg outputs", []string{"runs", "0", "svg_outputs"}, json.RawMessage("[]"), false},
 		{"null prompt", []string{"runs", "0", "requests", "0", "prompt"}, json.RawMessage("null"), false},
+		{"memory_override true", []string{"runs", "0", "memory_override"}, json.RawMessage("true"), false},
+		{"memory_override false", []string{"runs", "0", "memory_override"}, json.RawMessage("false"), false},
+		{"memory_override invalid", []string{"runs", "0", "memory_override"}, json.RawMessage(`"yes"`), false},
 	}
 	for _, p := range probes {
 		base := studioReportFixture
@@ -149,10 +152,29 @@ func TestParseStudioReportAndSchemaParity(t *testing.T) {
 		}
 		patched := studioPatch(t, base, p.path, p.val)
 		sErr := schema.Validate(studioDoc(t, patched))
-		_, pErr := ParseStudioReport(patched)
+		parsed, pErr := ParseStudioReport(patched)
 		if (sErr == nil) != (pErr == nil) {
 			t.Fatalf("schema parity mismatch on %s: schema=%v parser=%v", p.name, sErr, pErr)
 		}
+		if p.name == "memory_override true" && (pErr != nil || !parsed.Runs[0].MemoryOverride) {
+			t.Fatalf("expected memory_override=true preserved, got parsed=%+v err=%v", parsed.Runs[0].MemoryOverride, pErr)
+		}
+	}
+
+	variant := ModelInspectVariant{
+		ID: "q4", Label: "Q4_K_M", Kind: "gguf", Filename: "m.gguf", Path: "m.gguf",
+		Bytes: 4 << 30, EstimatedMemBytes: 6 << 30, EstimatedWeightsBytes: 5 << 30, EstimatedKVBytes: 1 << 30, AssumedContextSize: 8192,
+	}
+	rawVariant, mErr := json.Marshal(variant)
+	if mErr != nil {
+		t.Fatalf("marshal ModelInspectVariant: %v", mErr)
+	}
+	var decodedVariant ModelInspectVariant
+	if uErr := json.Unmarshal(rawVariant, &decodedVariant); uErr != nil {
+		t.Fatalf("unmarshal ModelInspectVariant: %v", uErr)
+	}
+	if decodedVariant.EstimatedWeightsBytes != 5<<30 || decodedVariant.EstimatedKVBytes != 1<<30 || decodedVariant.AssumedContextSize != 8192 {
+		t.Fatalf("ModelInspectVariant memory breakdown mismatch: %+v", decodedVariant)
 	}
 }
 

@@ -90,6 +90,8 @@ type (
 	}
 	ModelAcquireOptions struct {
 		Source, OutDir, Kind, Mirror, TokenEnv, ProxyOrigin, HFEndpoint, ExpectedSHA256 string
+		ExpectedSize                                                                    *int64
+		DiskFreeFn                                                                      func(string) (int64, error)
 		Timeout                                                                         time.Duration
 		Resume, RestartInPlace, RequirePinned, AllowUnsafeModel                         bool
 		Companions                                                                      []ModelCompanionSpec
@@ -99,39 +101,29 @@ type (
 	}
 	modelAcquirePreflight struct {
 		kind, token, sourceURL, primaryExpectedSHA256 string
+		knownSize                                     int64
 		timeout                                       time.Duration
 		companions                                    []resolvedModelCompanion
 	}
 )
 
-func firstNonNilErr(a, b error) error { return cmp.Or(a, b) }
-func hostForPlatform(p string) string {
-	return pick(p == "huggingface", "huggingface.co", "modelscope.cn")
-}
-func (s ModelSource) Host() string                   { return hostForPlatform(s.Platform) }
-func (s ModelDirectorySource) Host() string          { return hostForPlatform(s.Platform) }
-func (r ResolvableModelSource) Host() string         { return hostForPlatform(r.Platform) }
-func (o ModelAcquireOptions) outDirResume() bool     { return o.Resume || o.RestartInPlace }
-func utcNowISO() string                              { return time.Now().UTC().Format("2006-01-02T15:04:05Z") }
-func quoteURLSegment(s string) string                { return strings.ReplaceAll(url.QueryEscape(s), "+", "%20") }
-func quoteURLPath(s string) string                   { return strings.ReplaceAll(quoteURLSegment(s), "%2F", "/") }
-func HFEndpointBase() string                         { return normalizeHFEndpoint(os.Getenv("HF_ENDPOINT")) }
-func PlatformForHost(host string) string             { return platformForHostWithEndpoint(host, "") }
+func firstNonNilErr(a, b error) error        { return cmp.Or(a, b) }
+func hostForPlatform(p string) string        { return pick(p == "huggingface", "huggingface.co", "modelscope.cn") }
+func (s ModelSource) Host() string           { return hostForPlatform(s.Platform) }
+func (s ModelDirectorySource) Host() string  { return hostForPlatform(s.Platform) }
+func (r ResolvableModelSource) Host() string { return hostForPlatform(r.Platform) }
+func (o ModelAcquireOptions) outDirResume() bool { return o.Resume || o.RestartInPlace }
+func utcNowISO() string                      { return time.Now().UTC().Format("2006-01-02T15:04:05Z") }
+func quoteURLSegment(s string) string        { return strings.ReplaceAll(url.QueryEscape(s), "+", "%20") }
+func quoteURLPath(s string) string           { return strings.ReplaceAll(quoteURLSegment(s), "%2F", "/") }
+func HFEndpointBase() string                 { return normalizeHFEndpoint(os.Getenv("HF_ENDPOINT")) }
+func PlatformForHost(host string) string     { return platformForHostWithEndpoint(host, "") }
 func ParseSource(rawURL string) (ModelSource, error) { return parseSourceWithEndpoint(rawURL, "") }
-func PreflightModelAcquire(opts ModelAcquireOptions) error {
-	_, err := preflightModelAcquire(opts)
-	return err
-}
-func isDirectoryAcquireTarget(kind, sourceURL string) bool {
-	return kind == "directory" || (kind == "auto" && strings.Contains(sourceURL, "/tree/"))
-}
+func PreflightModelAcquire(opts ModelAcquireOptions) error { _, err := preflightModelAcquire(opts); return err }
+func isDirectoryAcquireTarget(kind, sourceURL string) bool { return kind == "directory" || (kind == "auto" && strings.Contains(sourceURL, "/tree/")) }
 func itemHTTPClient(it stagedBundleItem, fb *HTTPClient) *HTTPClient { return cmp.Or(it.client, fb) }
-func ParseResolvableSource(rawURL, kind string) (ResolvableModelSource, error) {
-	return parseResolvableSourceWithEndpoint(rawURL, kind, "")
-}
-func ParseResolvableSourceWithEndpoint(rawURL, kind, hfEndpoint string) (ResolvableModelSource, error) {
-	return parseResolvableSourceWithEndpoint(rawURL, kind, hfEndpoint)
-}
+func ParseResolvableSource(rawURL, kind string) (ResolvableModelSource, error) { return parseResolvableSourceWithEndpoint(rawURL, kind, "") }
+func ParseResolvableSourceWithEndpoint(rawURL, kind, hfEndpoint string) (ResolvableModelSource, error) { return parseResolvableSourceWithEndpoint(rawURL, kind, hfEndpoint) }
 func sourceFilename(p string) string { return p[strings.LastIndexByte(p, '/')+1:] }
 func (s ModelDirectorySource) PinnedURL() string {
 	return fmt.Sprintf("https://%s/%s/tree/%s%s", s.Host(), s.Repository, s.Revision, pick(s.Subpath == "", "", "/"+quoteURLPath(s.Subpath)))
@@ -787,7 +779,11 @@ func preflightModelAcquire(opts ModelAcquireOptions) (modelAcquirePreflight, err
 		}
 		err = preflightModelAcquireOutDir(opts.OutDir, opts.outDirResume(), finals...)
 	}
-	return modelAcquirePreflight{kind, token, sourceURL, primarySHA, timeout, companions}, err
+	var knownSize int64
+	if catalogArt != nil && catalogArt.DownloadBytes > 0 {
+		knownSize = catalogArt.DownloadBytes
+	}
+	return modelAcquirePreflight{kind, token, sourceURL, primarySHA, knownSize, timeout, companions}, err
 }
 func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any, error) {
 	res, sourceURL, fromHF, err := acquireModelOnce(ctx, opts)
@@ -835,6 +831,9 @@ func acquireModelOnce(ctx context.Context, opts ModelAcquireOptions) (map[string
 	}
 	kind, token, sourceURL := pre.kind, pre.token, pre.sourceURL
 	opts.Timeout, opts.ExpectedSHA256 = pre.timeout, pre.primaryExpectedSHA256
+	if opts.ExpectedSize == nil && pre.knownSize > 0 {
+		opts.ExpectedSize = &pre.knownSize
+	}
 	isHF := sourceURLIsHuggingFace(sourceURL, opts.HFEndpoint)
 	if isHF {
 		token = tokenForPlatform("huggingface", token, opts.HFEndpoint)
@@ -927,16 +926,17 @@ func executeModelBundle(ctx context.Context, client *HTTPClient, items []stagedB
 		}
 	}()
 	var combinedTotal *int64
-	if !singleFile && len(items) > 0 {
-		var sum int64
-		for _, it := range items {
-			if it.expectedSize == nil || *it.expectedSize <= 0 {
-				sum = 0
-				break
-			}
-			sum += *it.expectedSize
+	if knownSize := knownBundleSizeBytes(items, opts.ExpectedSize); knownSize > 0 {
+		existing := int64(0)
+		if opts.Resume {
+			existing = existingResumePartBytes(outPath, items, opts.ExpectedSize)
 		}
-		combinedTotal = pick(sum > 0, &sum, nil)
+		if err := checkModelDiskSpaceWithOffset(outPath, knownSize, existing, opts.DiskFreeFn); err != nil {
+			return "", nil, 0, "", err
+		}
+		if !singleFile {
+			combinedTotal = &knownSize
+		}
 	}
 	downloaded, totalOff, err := downloadBundleItems(ctx, client, outPath, items, opts, token, authOrigin, emitter, combinedTotal, recordFields["kind"] == "directory")
 	if err != nil {

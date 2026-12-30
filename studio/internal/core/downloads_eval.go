@@ -10,7 +10,6 @@ import (
 	"inferyard/internal/engine"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
-	"inferyard/studio/internal/l10n"
 )
 
 const (
@@ -22,16 +21,17 @@ const (
 var inspectModelSource = provisioning.InspectModelSource
 
 type URLEvalRequest struct {
-	NodeID           string   `json:"node_id,omitempty"`
-	SourceURL        string   `json:"source_url"`
-	Variant          string   `json:"variant,omitempty"`
-	Mode             string   `json:"mode,omitempty"`
-	Suites           []string `json:"suites,omitempty"`
-	ContextSize      int64    `json:"context_size,omitempty"`
-	Engine           string   `json:"engine,omitempty"`
-	TokenEnv         string   `json:"token_env,omitempty"`
-	OutName          string   `json:"out_name,omitempty"`
-	AllowUnsafeModel bool     `json:"allow_unsafe_model,omitempty"`
+	NodeID              string   `json:"node_id,omitempty"`
+	SourceURL           string   `json:"source_url"`
+	Variant             string   `json:"variant,omitempty"`
+	Mode                string   `json:"mode,omitempty"`
+	Suites              []string `json:"suites,omitempty"`
+	ContextSize         int64    `json:"context_size,omitempty"`
+	Engine              string   `json:"engine,omitempty"`
+	TokenEnv            string   `json:"token_env,omitempty"`
+	OutName             string   `json:"out_name,omitempty"`
+	AllowUnsafeModel    bool     `json:"allow_unsafe_model,omitempty"`
+	ForceMemoryOverride bool     `json:"force_memory_override,omitempty"`
 }
 
 type URLEvalResult struct {
@@ -106,8 +106,9 @@ func (s *Service) StartURLEval(ctx context.Context, req URLEvalRequest) (URLEval
 	if err != nil {
 		return URLEvalResult{}, errWithMsg("not_found", err.Error())
 	}
-	if !variant.DiskOK {
-		return URLEvalResult{}, errWithMsg("insufficient_disk_space", l10n.TR("device.label.insufficient_disk"))
+	verdict := s.EvaluateURLEvalVerdict(nodeID, inspect, variant, mode, int(req.ContextSize), req.AllowUnsafeModel, req.ForceMemoryOverride)
+	if blockErr := urlEvalVerdictBlockError(verdict, inspect, mode, req.ForceMemoryOverride); blockErr != nil {
+		return URLEvalResult{}, blockErr
 	}
 	if strings.TrimSpace(variant.PinnedURL) == "" {
 		return URLEvalResult{}, Err("internal_error")
@@ -115,13 +116,16 @@ func (s *Service) StartURLEval(ctx context.Context, req URLEvalRequest) (URLEval
 	if nodeID != LocalNodeID {
 		return s.startRemoteURLEval(ctx, nodeID, req, mode, inspect, variant, suites)
 	}
-	task, apiErr := s.createModelDownload(CreateDownloadRequest{SourceUrl: variant.PinnedURL, OutName: req.OutName}, "", req.TokenEnv, req.AllowUnsafeModel)
+	task, apiErr := s.createModelDownload(CreateDownloadRequest{SourceUrl: variant.PinnedURL, OutName: req.OutName, TotalBytes: variant.Bytes}, "", req.TokenEnv, req.AllowUnsafeModel)
 	if apiErr != nil {
 		return URLEvalResult{}, apiErr
 	}
 	res := URLEvalResult{NodeID: LocalNodeID, Mode: mode, Suites: suites, Inspect: inspect, SelectedVariant: variant, DownloadTask: task, FollowUpPending: mode != "download"}
 	if mode != "download" {
-		s.publishURLEvalState(LocalNodeID, task.TaskId, "downloading", task.OutDir, nil, map[string]any{"model": variant.Filename, "mode": mode, "suites": suites})
+		s.publishURLEvalState(LocalNodeID, task.TaskId, "downloading", task.OutDir, nil, map[string]any{
+			"model": variant.Filename, "mode": mode, "suites": suites,
+			"context_size": cmp.Or(req.ContextSize, urlEvalDefaultContextSize), "memory_override": req.ForceMemoryOverride,
+		})
 		s.goPostSetup(func(c context.Context) { s.followUpLocalURLEval(c, req, mode, task, variant, suites) })
 	}
 	return res, nil
@@ -170,21 +174,43 @@ func (s *Service) followUpLocalURLEval(ctx context.Context, req URLEvalRequest, 
 		s.publishURLEvalState(LocalNodeID, task.TaskId, "failed", task.OutDir, Err("not_found"), map[string]any{"detail": "downloaded model is not available in registry", "engine": engineName})
 		return
 	}
-	fields := map[string]any{"model": modelName, "engine": engineName}
 	ctxSize := cmp.Or(req.ContextSize, urlEvalDefaultContextSize)
+	fields := map[string]any{"model": modelName, "engine": engineName, "mode": mode, "context_size": ctxSize, "memory_override": req.ForceMemoryOverride}
 	if mode == "run" {
-		s.publishURLEvalState(LocalNodeID, task.TaskId, "starting_service", task.OutDir, nil, fields)
-		if _, err := s.StartTargetService(ctx, LocalNodeID, StandaloneStartRequest{Model: modelName, Engine: engineName, ContextSize: ctxSize, AllowUnsafeModel: req.AllowUnsafeModel}); err != nil {
-			s.publishURLEvalState(LocalNodeID, task.TaskId, "failed", task.OutDir, err, fields)
+		effCtx, autoAdjusted, memErr := s.adjustLocalURLEvalRunContext(modelName, engineName, ctxSize, req.ForceMemoryOverride)
+		if memErr != nil {
+			s.publishURLEvalState(LocalNodeID, task.TaskId, "failed", task.OutDir, memErr, fields)
+			return
 		}
+		if autoAdjusted > 0 {
+			ctxSize = effCtx
+			fields["context_size"] = effCtx
+			fields["auto_adjusted_context"] = autoAdjusted
+		}
+		s.publishURLEvalState(LocalNodeID, task.TaskId, "starting_service", task.OutDir, nil, fields)
+		st, err := s.StartTargetService(ctx, LocalNodeID, StandaloneStartRequest{
+			Model: modelName, Engine: engineName, ContextSize: ctxSize,
+			AllowUnsafeModel: req.AllowUnsafeModel, ForceMemoryOverride: req.ForceMemoryOverride,
+		})
+		if err != nil {
+			s.publishURLEvalState(LocalNodeID, task.TaskId, "failed", task.OutDir, err, fields)
+			return
+		}
+		s.finishURLEvalRunService(ctx, LocalNodeID, task.TaskId, task.OutDir, st, fields)
 		return
 	}
-	cands, apiErr := s.PrepareLocalCandidates(ctx, LocalCandidateRequest{ModelName: modelName, EngineName: engineName, Bundles: suites, AllowUnsafeModel: req.AllowUnsafeModel})
+	s.publishURLEvalState(LocalNodeID, task.TaskId, "starting_benchmark", task.OutDir, nil, fields)
+	cands, apiErr := s.PrepareLocalCandidates(ctx, LocalCandidateRequest{
+		ModelName: modelName, EngineName: engineName, Bundles: suites,
+		AllowUnsafeModel: req.AllowUnsafeModel, ForceMemoryOverride: req.ForceMemoryOverride,
+	})
 	if apiErr != nil {
 		s.publishURLEvalState(LocalNodeID, task.TaskId, "failed", task.OutDir, apiErr, fields)
 		return
 	}
-	tasks, apiErr := s.StartCandidateRuns(CandidateRunsRequest{Candidates: cands, AllowSingleBundle: true, AutoReport: true})
+	tasks, apiErr := s.StartCandidateRuns(CandidateRunsRequest{
+		Candidates: cands, AllowSingleBundle: true, AutoReport: true, ForceMemoryOverride: req.ForceMemoryOverride,
+	})
 	if apiErr != nil {
 		s.publishURLEvalState(LocalNodeID, task.TaskId, "failed", task.OutDir, apiErr, fields)
 		return
@@ -194,7 +220,7 @@ func (s *Service) followUpLocalURLEval(ctx context.Context, req URLEvalRequest, 
 		ids[i] = t.TaskId
 	}
 	fields["task_ids"] = ids
-	s.publishURLEvalState(LocalNodeID, task.TaskId, "benchmark_started", task.OutDir, nil, fields)
+	s.publishURLEvalState(LocalNodeID, task.TaskId, "done", task.OutDir, nil, fields)
 }
 
 func (s *Service) waitDownloadTerminal(ctx context.Context, taskID string) (DownloadTask, bool) {
@@ -390,7 +416,8 @@ func selectURLEvalEngine(engines []EngineAsset, defaultEngine, requested, family
 }
 
 func (s *Service) publishURLEvalState(nodeID, taskID, stage, outDir string, err *ApiError, extra map[string]any) {
-	payload := map[string]any{"node_id": cmp.Or(nodeID, LocalNodeID), "task_id": taskID, "stage": stage, "utc": now()}
+	job := s.recordURLEvalJob(nodeID, taskID, stage, outDir, err, extra)
+	payload := map[string]any{"node_id": job.NodeID, "task_id": taskID, "stage": stage, "utc": job.UpdatedAt, "job": job}
 	if outDir = strings.TrimSpace(outDir); outDir != "" {
 		payload["out_dir"] = outDir
 	}
@@ -401,9 +428,9 @@ func (s *Service) publishURLEvalState(nodeID, taskID, stage, outDir string, err 
 		payload[k] = v
 	}
 	if err != nil {
-		coreLog().Warn("url_eval_state", "node_id", cmp.Or(nodeID, LocalNodeID), "task_id", taskID, "stage", stage, "out_dir", outDir, "err_code", err.Code, "err_msg", err.Message, "extra", extra)
+		coreLog().Warn("url_eval_state", "node_id", job.NodeID, "task_id", taskID, "stage", stage, "out_dir", outDir, "err_code", err.Code, "err_msg", err.Message, "extra", extra)
 	} else {
-		coreLog().Info("url_eval_state", "node_id", cmp.Or(nodeID, LocalNodeID), "task_id", taskID, "stage", stage, "out_dir", outDir, "extra", extra)
+		coreLog().Info("url_eval_state", "node_id", job.NodeID, "task_id", taskID, "stage", stage, "out_dir", outDir, "extra", extra)
 	}
 	_ = s.Bus.Publish(urlEvalEventKind, payload)
 }

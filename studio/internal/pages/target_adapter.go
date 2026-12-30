@@ -66,7 +66,7 @@ func (v *viewState) resetTargetTransientSelections() {
 	mc.engineFilter, mc.engineName, mc.drawerOpen, ml.installedEngineFilter, ml.installedEngineName, ml.installedSourceFilter, nd.catalog, nd.catalogNodeID, nd.remoteCustomURL, nd.remoteModelDetails, nd.remoteEngineDetails, nd.remoteEngineUpgradePath = "all", "", false, "all", "", installedSourceAll, nil, "", "", "", "", ""
 	mc.recommendedCategory, ml.installedCategoryFilter = "all", "all"
 	nd.remoteEngineUpgradeExplicit, nd.remoteEngineSelection, nd.cleanNodeConfirm, nd.logOpen, nd.compareOpen, nd.logReqSeq = false, downloadsUIState{}, false, false, false, nd.logReqSeq+1
-	v.cleanArtifactsConfirm, v.serviceParams.open, v.serviceUsage.open, v.standalone.drawerOpen, v.overviewHwExpanded, v.failure, v.failurePage, v.benchFlowOpen, v.detailID, v.extCheckDialog, v.pendingDeletePreset, v.pendingDestructive, v.pendingModelDownload, v.pendingProcessClose, v.resumeSource, v.pendingTaskSelection, v.skipAutoModelAdopt, v.probingReuse, v.probeReuseSeq = false, false, false, false, false, nil, "", false, "", extConnCheckDialogState{}, nil, destructiveRequest{}, nil, pendingProcessCloseState{}, nil, nil, false, false, v.probeReuseSeq+1
+	v.cleanArtifactsConfirm, v.serviceParams.open, v.serviceUsage.open, v.standalone.drawerOpen, v.overviewHwExpanded, v.failure, v.failurePage, v.benchFlowOpen, v.detailID, v.extCheckDialog, v.pendingDeletePreset, v.pendingDestructive, v.pendingModelDownload, v.pendingProcessClose, v.resumeSource, v.pendingTaskSelection, v.skipAutoModelAdopt, v.probingReuse, v.probeReuseSeq, v.benchForceMemoryOverride, v.benchForceMemoryKey = false, false, false, false, false, nil, "", false, "", extConnCheckDialogState{}, nil, destructiveRequest{}, nil, pendingProcessCloseState{}, nil, nil, false, false, v.probeReuseSeq+1, false, ""
 	v.standalone.resetNodeScopedState()
 	v.standalone.syncPreparingView(v.activeNodeID())
 	callIf(v.sweep != nil, func() { v.sweep.confirmServices = nil })
@@ -211,7 +211,7 @@ func (v *viewState) remoteBenchmarkFlowView() {
 			avail, selB := remoteWorkspaceBundles(), v.remoteSelectedBundleIDs()
 			v.renderBundlePicker("remote-bundle-", "remote-bundle-required-slot", avail, false, len(selB))
 			dlDo(v.benchmarkReasoningView, func() { v.renderBenchmarkProcessInterference("remote-candidate-process-interference", true) })()
-			can, busy, onGo := node.Online && !v.busy && !remoteNodeHasActiveJob(node) && hasM && v.engine != "" && len(selB) > 0, v.actionBusy("start-remote-candidate"), v.act(func() { v.startRemoteBenchmark(false) })
+			can, busy, onGo := node.Online && !v.busy && !remoteNodeHasActiveJob(node) && hasM && v.engine != "" && len(selB) > 0 && !v.benchmarkMemoryBlocked(selB), v.actionBusy("start-remote-candidate"), v.act(func() { v.startRemoteBenchmark(false) })
 			v.renderRemoteBenchmarkCostSummaryBar(selB, !can, busy, onGo)
 		}
 		bd := func(_ bool) {
@@ -267,7 +267,7 @@ func (v *viewState) startRemoteBenchmark(isAgent bool) {
 			return
 		}
 		bnds, fn := v.remoteSelectedBundleIDs(), ndFn3E(v, v.nodes.startCandidateBenchmarkFn, (*core.Service).StartNodeCandidateBenchmark)
-		callIf(len(bnds) > 0 && fn != nil, func() {
+		callIf(len(bnds) > 0 && fn != nil && !v.benchmarkMemoryBlocked(bnds), func() {
 			reuseID := ""
 			if ex, ok := v.findRunningServiceByModelEngine(v.model, v.engine); ok && ex.State == "running" {
 				eng, hasE := v.findEngineAsset(v.engine)
@@ -278,7 +278,7 @@ func (v *viewState) startRemoteBenchmark(isAgent bool) {
 				cSz := pick(caps.RequiresRuntimeConfig && ex.ContextSize <= 0, minCtx, ex.ContextSize)
 				setIf(&reuseID, cSz <= 0 || cSz >= v.benchmarkDefaultContextForBundles(bnds, m, hasM, minCtx), ex.ServiceID)
 			}
-			req := core.RemoteCandidateBenchmarkRequest{ModelName: v.model, EngineName: v.engine, Bundles: bnds, ReasoningMode: v.effectiveReasoningMode(), ReuseServiceID: reuseID, InitialExclusivity: v.pendingExclusivity}
+			req := core.RemoteCandidateBenchmarkRequest{ModelName: v.model, EngineName: v.engine, Bundles: bnds, ReasoningMode: v.effectiveReasoningMode(), ReuseServiceID: reuseID, InitialExclusivity: v.pendingExclusivity, ForceMemoryOverride: v.benchForceMemoryOverride}
 			v.clearPendingExclusivity()
 			v.runRemoteSnap("start-remote-candidate", id, false, func() (string, *core.ApiError, func()) {
 				t, err := fn(ctx, id, req)

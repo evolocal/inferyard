@@ -17,7 +17,24 @@ import (
 	"inferyard/internal/matrix"
 	"inferyard/internal/modelguard"
 	"inferyard/internal/provisioning"
+	"inferyard/internal/supervisor"
 )
+
+type evalStartupFailure struct {
+	configKey   string
+	contextSize int
+	code        supervisor.FailureCode
+	detail      string
+}
+
+func matchEvalStartupFailure(failures []evalStartupFailure, configKey string, ctxSize int) (evalStartupFailure, bool) {
+	for _, f := range failures {
+		if f.configKey == configKey && ctxSize >= f.contextSize {
+			return f, true
+		}
+	}
+	return evalStartupFailure{}, false
+}
 
 func evalRunSuites(ctx context.Context, a *parsedOpts, deps evalDeps, prog evalProgress, res *evalResult, inspect provisioning.ModelInspectResult, selected provisioning.ModelInspectVariant, eng evalEngine, modelPath string, suites []evalSuite, reqCtx int) int {
 	publishRoot, err := evalPublishRoot(a, res.OutDir)
@@ -27,9 +44,26 @@ func evalRunSuites(ctx context.Context, a *parsedOpts, deps evalDeps, prog evalP
 	node, _ := deps.hostnameFn()
 	prog.event(4, "start", "运行测评")
 	results, reportPaths, lims, codes, completed := map[string]any{}, map[string]string{}, []string{}, []int{}, 0
+	shortCircuited, shortCircuitReason, skippedCount := false, "", 0
+	baseCfgKey := strings.TrimSpace(modelPath) + "\x00" + strings.TrimSpace(eng.Path) + "\x00" + strings.TrimSpace(eng.Family)
+	var startupFailures []evalStartupFailure
 	for _, suite := range suites {
+		suiteCtx := evalContextFor(suite.ID, reqCtx)
+		if hit, ok := matchEvalStartupFailure(startupFailures, baseCfgKey, suiteCtx); ok {
+			shortCircuited = true
+			if shortCircuitReason == "" {
+				shortCircuitReason = hit.detail
+			}
+			results[suite.ID] = map[string]any{
+				"suite": suite.ID, "status": "skipped", "completeness": "incomplete",
+				"reason": "skipped_after_" + string(hit.code), "skipped_reason": hit.detail,
+			}
+			skippedCount++
+			prog.event(4, "skipped", "已跳过题集 "+suite.ID+"（前置启动失败："+string(hit.code)+"）")
+			continue
+		}
 		mout := evalMatrixOut(res.OutDir, suite, len(suites) > 1)
-		plan, pErr := evalMatrixPlan(suite, inspect, selected, eng, modelPath, evalContextFor(suite.ID, reqCtx), node)
+		plan, pErr := evalMatrixPlan(suite, inspect, selected, eng, modelPath, suiteCtx, node, res.MemoryOverride)
 		if pErr != nil {
 			prog.event(4, "failed", pErr.Error())
 			return emitCmdError("eval", pErr, cmdErrCfg{label: "eval matrix plan invalid"})
@@ -45,7 +79,7 @@ func evalRunSuites(ctx context.Context, a *parsedOpts, deps evalDeps, prog evalP
 		if err := evidence.AtomicBytes(planPath, append(raw, '\n')); err != nil {
 			return emitIOError("eval", err)
 		}
-		code, env, err := evalExecuteMatrix(ctx, deps, matrix.ExecuteOptions{PlanPath: planPath, OutDir: mout, Version: effectiveVersion(), Stderr: deps.stderr, PublishReportsRoot: publishRoot, PruneRaw: a.b("prune-raw"), AllowUnsafeModel: a.b("allow-unsafe-model")}, suite)
+		code, env, err := evalExecuteMatrix(ctx, deps, matrix.ExecuteOptions{PlanPath: planPath, OutDir: mout, Version: effectiveVersion(), Stderr: deps.stderr, PublishReportsRoot: publishRoot, PruneRaw: a.b("prune-raw"), AllowUnsafeModel: a.b("allow-unsafe-model"), MemoryOverride: res.MemoryOverride}, suite)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return emitCancelled("eval")
@@ -68,10 +102,29 @@ func evalRunSuites(ctx context.Context, a *parsedOpts, deps evalDeps, prog evalP
 			completed++
 		}
 		prog.event(4, "done", "题集 "+suite.ID+"："+cmp.Or(env.Status, "done"))
+		if code != exitOK {
+			if failCode, failDetail := evalSuiteStartupFailure(env); failCode != "" {
+				if !slices.Contains(lims, string(failCode)) {
+					lims = append([]string{string(failCode)}, lims...)
+				}
+				startupFailures = append(startupFailures, evalStartupFailure{
+					configKey:   baseCfgKey,
+					contextSize: suiteCtx,
+					code:        failCode,
+					detail:      cmp.Or(failDetail, string(failCode)),
+				})
+			}
+		}
 	}
 	overall := evalAggregateCode(codes)
 	res.Status, res.ReportPaths = evalStatusForCode(overall), reportPaths
-	res.Summary = map[string]any{"status": res.Status, "suites_total": len(suites), "suites_completed": completed, "suites": results}
+	sumMap := map[string]any{"status": res.Status, "suites_total": len(suites), "suites_completed": completed, "suites": results}
+	if shortCircuited {
+		sumMap["short_circuited"] = true
+		sumMap["short_circuit_reason"] = shortCircuitReason
+		sumMap["suites_skipped"] = skippedCount
+	}
+	res.Summary = sumMap
 	if overall != exitOK && len(lims) == 0 {
 		lims = append(lims, "matrix_incomplete")
 	}
@@ -80,6 +133,44 @@ func evalRunSuites(ctx context.Context, a *parsedOpts, deps evalDeps, prog evalP
 	}
 	prog.event(5, "done", "完成摘要与报告路径")
 	return emitEvalResultWithLims(overall, prog, res, lims, "")
+}
+
+func evalSuiteStartupFailure(env matrix.CommandEnvelope) (supervisor.FailureCode, string) {
+	detail := stringField(env.Details, "failure_reason")
+	for _, l := range env.Limitations {
+		if code := supervisor.ExtractFailureCode(l); supervisor.IsStartupFailureCode(code) {
+			return code, cmp.Or(detail, l)
+		}
+	}
+	if code := supervisor.ExtractFailureCode(detail); supervisor.IsStartupFailureCode(code) {
+		return code, detail
+	}
+	summaryPath := stringField(env.Details, "summary")
+	if summaryPath == "" {
+		return "", ""
+	}
+	raw, err := os.ReadFile(summaryPath)
+	if err != nil {
+		return "", ""
+	}
+	var doc struct {
+		Trials []struct {
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		} `json:"trials"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return "", ""
+	}
+	for _, tr := range doc.Trials {
+		if tr.Status != "failed" && tr.Status != "smoke_blocked" {
+			continue
+		}
+		if code := supervisor.ExtractFailureCode(tr.Reason); supervisor.IsStartupFailureCode(code) {
+			return code, strings.TrimSpace(tr.Reason)
+		}
+	}
+	return "", ""
 }
 
 func evalAggregateCode(codes []int) int {
@@ -123,7 +214,7 @@ func evalMatrixOut(outDir string, suite evalSuite, multi bool) string {
 	return matrix.EvalSuiteMatrixDir(outDir, suite.DirKey, multi)
 }
 
-func evalMatrixPlan(suite evalSuite, inspect provisioning.ModelInspectResult, selected provisioning.ModelInspectVariant, eng evalEngine, modelPath string, ctxSize int, node string) (map[string]any, error) {
+func evalMatrixPlan(suite evalSuite, inspect provisioning.ModelInspectResult, selected provisioning.ModelInspectVariant, eng evalEngine, modelPath string, ctxSize int, node string, memoryOverride bool) (map[string]any, error) {
 	if strings.TrimSpace(eng.Path) == "" {
 		return nil, errors.New("engine_path_missing")
 	}
@@ -132,7 +223,7 @@ func evalMatrixPlan(suite evalSuite, inspect provisioning.ModelInspectResult, se
 		engObj["family"] = fam
 	}
 	modelName := cmp.Or(selected.Filename, selected.ID, filepath.Base(modelPath), "model")
-	return matrix.CheckPlan(map[string]any{
+	planDoc := map[string]any{
 		"schema_version": 3,
 		"run_id":         evalRunID(inspect.Repository, inspect.Revision, suite.DirKey),
 		"node":           cmp.Or(strings.TrimSpace(node), "local"),
@@ -143,7 +234,11 @@ func evalMatrixPlan(suite evalSuite, inspect provisioning.ModelInspectResult, se
 			"models":        []any{map[string]any{"name": modelName, "path": modelPath}},
 			"context_sizes": []any{ctxSize},
 		}},
-	})
+	}
+	if memoryOverride {
+		planDoc["memory_override"] = true
+	}
+	return matrix.CheckPlan(planDoc)
 }
 
 func evalRunID(repo, rev, suite string) string {

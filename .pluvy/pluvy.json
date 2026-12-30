@@ -94,6 +94,8 @@
             "inferyard/internal/platforms/*",
             "inferyard/internal/preparation",
             "inferyard/internal/preparation/*",
+            "inferyard/internal/preflight",
+            "inferyard/internal/preflight/*",
             "inferyard/internal/progress",
             "inferyard/internal/progress/*",
             "inferyard/internal/provisioning",
@@ -113,7 +115,8 @@
           "sources": [
             "internal/config/*",
             "internal/modelguard/*",
-            "internal/catalog/*"
+            "internal/catalog/*",
+            "internal/preflight/*"
           ],
           "forbidden_imports": [
             "inferyard/internal/adapters",
@@ -333,6 +336,10 @@
             "internal/modelguard/*",
             "tools/check_modelguard_templates.py"
           ]
+        },
+        {
+          "name": "launch and benchmark preflight",
+          "paths": ["internal/preflight/*"]
         },
         {
           "name": "engine catalog",

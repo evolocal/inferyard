@@ -47,11 +47,15 @@ func (m *DownloadManager) planDownloadTask(params map[string]any) (DownloadRecor
 			assertRPC(ok && v >= 0, "", "total_bytes must be a non-negative integer")
 			totalBytes = v
 		}
+		plan := m.reqDownloadPlan(params, kind, sourceURL, outName, managed)
+		if kind == "model" && totalBytes > 0 {
+			checkRPC(checkRemoteDownloadDiskSpace(filepath.Dir(plan.destination), totalBytes))
+		}
 		return planned{DownloadRecord{
 			TaskID: cmp.Or(taskID, randomHexID()), Kind: kind, Title: title, Format: format,
 			Source: source, SourceURL: sourceURL, State: "queued", Stage: "queued", TotalBytes: totalBytes,
 			Percent: pick[*float64](totalBytes > 0, new(0.0), nil), StartedAt: nowRFC3339(),
-		}, m.reqDownloadPlan(params, kind, sourceURL, outName, managed)}
+		}, plan}
 	})
 	return res.rec, res.plan, err
 }

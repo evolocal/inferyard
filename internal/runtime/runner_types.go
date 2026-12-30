@@ -71,7 +71,7 @@ type SingleRunOptions struct {
 	LockPath, StatePath, EngineLogPath, SourceIdentity                   string
 	Loaded                                                               *config.LoadedConfig
 	ServerPID                                                            *int
-	Diagnostic, RecoveryConfirm, SecurityOverride                        bool
+	Diagnostic, RecoveryConfirm, SecurityOverride, MemoryOverride        bool
 	LiveEvents                                                           *evidence.LiveEventEmitter
 	WorkspaceDB                                                          *store.WorkspaceDB
 	AdapterFactory                                                       AdapterFactoryFunc
@@ -88,7 +88,7 @@ type BatchRunOptions struct {
 	ServiceBinding, HandoffNote, RecoveryToken, RecoveryNote          string
 	LockPath, StatePath, EngineLogPath, SourceIdentity                string
 	ServerPID                                                         *int
-	Diagnostic, RecoveryConfirm                                       bool
+	Diagnostic, RecoveryConfirm, MemoryOverride                       bool
 	LiveEvents                                                        *evidence.LiveEventEmitter
 	WorkspaceDB                                                       *store.WorkspaceDB
 	AdapterFactory                                                    AdapterFactoryFunc

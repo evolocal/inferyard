@@ -108,6 +108,7 @@ type RunTask struct {
 	Exclusivity      string          `json:"exclusivity,omitempty"`
 	SweepID          string          `json:"sweep_id,omitempty"`
 	AutoReport       bool            `json:"auto_report,omitempty"`
+	MemoryOverride   bool            `json:"memory_override,omitempty"`
 	TaskId           string          `json:"task_id"`
 	Kind             string          `json:"kind"`
 	State            string          `json:"state"`
@@ -198,10 +199,12 @@ type LocalCandidateRequest struct {
 	ExtraArgs                                      []string
 	AutoTune                                       *tuning.AutoTuneOverlay
 	AllowUnsafeModel                               bool
+	ForceMemoryOverride                            bool `json:"force_memory_override,omitempty"`
 }
 type CandidateRun struct {
 	CandidatePath, Bundle, Family string
 	Description                   *inferyard.CandidateDescription
+	ForceMemoryOverride           bool `json:"force_memory_override,omitempty"`
 }
 type CandidateRunsRequest struct {
 	Candidates                 []CandidateRun
@@ -212,6 +215,7 @@ type CandidateRunsRequest struct {
 	ExternalAutoReport         bool                 `json:"-"`
 	InitialExclusivity         string               `json:"initial_exclusivity,omitempty"`
 	InitialExclusivityEvidence *ExclusivityEvidence `json:"-"`
+	ForceMemoryOverride        bool                 `json:"force_memory_override,omitempty"`
 }
 
 const (
@@ -1669,6 +1673,11 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 	if failure != nil {
 		return nil, failure
 	}
+	if req.ServicePID == 0 {
+		if _, memErr := s.checkMemoryBudgetGate(LocalNodeID, req.ModelName, req.EngineName, candidateBenchmarkDefaultContext(req.Bundles, 0), nil, req.ExtraArgs, req.ForceMemoryOverride, true); memErr != nil {
+			return nil, memErr
+		}
+	}
 	var instKey, expectedDeclSHA string
 	if selected.installation != "" {
 		instKey = installationKey(selected.installation)
@@ -1778,7 +1787,7 @@ func (s *Service) PrepareLocalCandidates(ctx context.Context, req LocalCandidate
 		if selected.installation != "" {
 			s.cacheInstallationCheck(cliKey, generation, selected.path, instKey, inferyard.EngineCheck{Eligible: true, Family: &desc.Family, DeclarationSHA256: &expectedDeclSHA, VerificationScope: "installation_runtime_closure_only"})
 		}
-		candidates = append(candidates, CandidateRun{cand, bundle, desc.Family, ptr(desc)})
+		candidates = append(candidates, CandidateRun{cand, bundle, desc.Family, ptr(desc), req.ForceMemoryOverride})
 	}
 	return candidates, nil
 }
@@ -1808,6 +1817,11 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 		}
 		if i == 0 {
 			batchFamily, batchModel = desc.Family, desc.Assets.Model.Path
+			if req.ExistingService == nil {
+				if memErr := s.checkCandidateDescriptionMemoryGate(desc, req.ForceMemoryOverride || cand.ForceMemoryOverride, true); memErr != nil {
+					return nil, memErr
+				}
+			}
 		}
 		if desc.Definition != "local-engine-description.v2" || desc.Family != cand.Family || desc.Family != batchFamily || desc.Assets.Model.Path != batchModel {
 			return nil, Err("candidate_mismatch")
@@ -1841,7 +1855,7 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 				TaskId: uuid(), Kind: "run", State: "starting", Queued: true, Bundle: &bundle, CreatedAt: now(),
 				CandidatePath: &p, ModelName: modelName, EngineName: cmp.Or(engineName, desc.Adapter), EngineFamily: desc.Family,
 				Backend:       cmp.Or(BackendFromConfigTOML(p), DetectEngineBackend(EngineBackendQuery{Family: desc.Family, EnginePath: launchPath, Name: desc.Adapter, CheckLocalFS: true})),
-				ReasoningMode: desc.Generation.ReasoningMode, SweepID: req.SweepID, AutoReport: req.AutoReport || req.ExternalAutoReport,
+				ReasoningMode: desc.Generation.ReasoningMode, SweepID: req.SweepID, AutoReport: req.AutoReport || req.ExternalAutoReport, MemoryOverride: req.ForceMemoryOverride || cand.ForceMemoryOverride,
 			},
 			root: root, Resources: []ResourceSample{}, local: local, initialExclusivity: excl, initialEvidence: clone(initEv),
 		})
@@ -1948,6 +1962,9 @@ func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure
 		}
 		if ctx.Err() != nil {
 			return Err("cancelled")
+		}
+		if failure = s.checkCandidateDescriptionMemoryGate(desc, t.Task.MemoryOverride, false); failure != nil {
+			return failure
 		}
 		setStage("starting_engine")
 		if state, failure = s.StartEngine(t.local.candidate); failure != nil {
@@ -2508,29 +2525,6 @@ func runtimeResultError(res iyruntime.RunResult) *ApiError {
 	populateDirectExecutionErrorWithStderr(e, res.Limitations, res.Details, []byte(res.Stderr))
 	return e
 }
-func IncompleteRunError(task RunTask) *ApiError {
-	e, details := Err("run_incomplete"), map[string]any{}
-	if st := strings.TrimSpace(task.State); st != "" && st != "done" {
-		details["task_state"] = st
-	}
-	if task.Exit != nil {
-		if len(task.Exit.Limitations) > 0 {
-			e.Limitations = slices.Clone(task.Exit.Limitations)
-		}
-		for k, v := range map[string]string{"stop_reason": str(task.Exit.StopReason), "cli_status": str(task.Exit.CliStatus), "completeness": str(task.Exit.Completeness)} {
-			if t := strings.TrimSpace(v); t != "" {
-				details[k] = t
-			}
-		}
-		if task.Exit.ExitCode != 0 {
-			details["exit_code"] = task.Exit.ExitCode
-		}
-	}
-	if len(details) > 0 {
-		e.Details = details
-	}
-	return e
-}
 func (s *Service) runtimeStartTicksFn() func(int) (int64, error) {
 	if s.identityReader == nil {
 		return nil
@@ -2565,10 +2559,9 @@ func (s *Service) executeRunInProcess(ctx context.Context, t *runEntry, emitter 
 		fn := executeSingleRunFn
 		runtimeHooksMu.RUnlock()
 		return fn(callCtx, iyruntime.SingleRunOptions{
-			ConfigPath: str(t.Task.ConfigPath), Kind: "run",
+			ConfigPath: str(t.Task.ConfigPath), Kind: "run", MemoryOverride: t.Task.MemoryOverride,
 			RecoveryConfirm: rec.Confirm, RecoveryToken: rec.Token, RecoveryNote: rec.Note,
-			LiveEvents: emitter, StatePath: s.hostStatePath, ProcessStartTicksFn: s.runtimeStartTicksFn(), WorkspaceDB: s.workspaceDBForWrite(),
-			AdapterFactory: adapterFactory,
+			LiveEvents: emitter, StatePath: s.hostStatePath, ProcessStartTicksFn: s.runtimeStartTicksFn(), WorkspaceDB: s.workspaceDBForWrite(), AdapterFactory: adapterFactory,
 		})
 	})
 	return runExecResult{res, err}

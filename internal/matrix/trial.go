@@ -28,6 +28,7 @@ type NodeTrialExecutor struct {
 	StateDir, HostLockPath, HostStatePath string
 	ReadyTimeout                          time.Duration
 	AllowUnsafeModel                      bool
+	MemoryOverride                        bool
 	SingleRunOptionsHook                  func(*rt.SingleRunOptions)
 	BatchRunOptionsHook                   func(*rt.BatchRunOptions)
 	AgentBenchRunHook                     func(context.Context, agentbench.RunOptions) (*agentbench.Result, error)
@@ -362,6 +363,7 @@ func (e *NodeTrialExecutor) runCandidateJob(ctx context.Context, jobDir string, 
 			ConfigPath: filepath.Join(boundDir, "config.toml"), OutputRoot: resultsRoot,
 			RecoveryToken: recToken, RecoveryNote: recNote, LockPath: e.HostLockPath,
 			StatePath: e.HostStatePath, EngineLogPath: activeEP.LogPath,
+			MemoryOverride: e.MemoryOverride || asBool(params["memory_override"]),
 		}
 		if e.SingleRunOptionsHook != nil {
 			e.SingleRunOptionsHook(&runOpts)

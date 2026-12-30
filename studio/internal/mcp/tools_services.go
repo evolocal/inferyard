@@ -82,17 +82,18 @@ func serviceAndNodeTools() []Tool {
 			}),
 		toolDef("service_start", "Start a standalone model service on this machine or a remote node, or start the local benchmark primary engine from a candidate config path.", annW("Start Model Service", false, false),
 			func(ctx context.Context, svc *core.Service, a struct {
-				NodeID      string   `json:"node_id"`
-				Candidate   string   `json:"candidate" desc:"Local only: start benchmark primary engine using a candidate config path instead of standalone mode."`
-				PresetName  string   `json:"preset_name" desc:"Optional preset label to associate with this service."`
-				Model       string   `json:"model" desc:"Model name from assets_list (standalone mode)."`
-				Engine      string   `json:"engine" desc:"Engine name from assets_list (standalone mode)."`
-				ContextSize int64    `json:"context_size" desc:"Context window size (standalone mode)."`
-				Port        int      `json:"port" desc:"Optional explicit port (0 or omit for auto allocation)."`
-				LANAccess   bool     `json:"lan_access" desc:"Bind to 0.0.0.0 when true; default false (loopback only)."`
-				GPULayers   *int     `json:"gpu_layers" desc:"Optional GPU layers override."`
-				Threads     *int     `json:"threads" desc:"Optional CPU threads override."`
-				ExtraArgs   []string `json:"extra_args" desc:"Optional extra engine CLI arguments."`
+				NodeID              string   `json:"node_id"`
+				Candidate           string   `json:"candidate" desc:"Local only: start benchmark primary engine using a candidate config path instead of standalone mode."`
+				PresetName          string   `json:"preset_name" desc:"Optional preset label to associate with this service."`
+				Model               string   `json:"model" desc:"Model name from assets_list (standalone mode)."`
+				Engine              string   `json:"engine" desc:"Engine name from assets_list (standalone mode)."`
+				ContextSize         int64    `json:"context_size" desc:"Context window size (standalone mode)."`
+				Port                int      `json:"port" desc:"Optional explicit port (0 or omit for auto allocation)."`
+				LANAccess           bool     `json:"lan_access" desc:"Bind to 0.0.0.0 when true; default false (loopback only)."`
+				GPULayers           *int     `json:"gpu_layers" desc:"Optional GPU layers override."`
+				Threads             *int     `json:"threads" desc:"Optional CPU threads override."`
+				ExtraArgs           []string `json:"extra_args" desc:"Optional extra engine CLI arguments."`
+				ForceMemoryOverride bool     `json:"force_memory_override" desc:"Allow overriding memory budget rejection when starting a service."`
 			}) (any, error) {
 				if strings.TrimSpace(a.Candidate) != "" {
 					if !isLocalNode(a.NodeID) {
@@ -106,6 +107,7 @@ func serviceAndNodeTools() []Tool {
 				return apiResult(svc.StartTargetService(ctx, normalizeNodeID(a.NodeID), core.StandaloneStartRequest{
 					PresetName: a.PresetName, Model: a.Model, Engine: a.Engine, ContextSize: a.ContextSize,
 					Port: a.Port, LANAccess: a.LANAccess, GPULayers: a.GPULayers, Threads: a.Threads, ExtraArgs: a.ExtraArgs,
+					ForceMemoryOverride: a.ForceMemoryOverride,
 				}))
 			}),
 		toolDef("service_stop", "Stop a managed service (local or remote), stop/discard a local orphan service, or stop/discard the local primary benchmark engine.", annW("Stop Model Service", true, false),

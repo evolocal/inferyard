@@ -131,7 +131,7 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (batchOutcome, error) {
 			guardFn: opts.GuardFn, scorerFn: opts.ScorerFn, envFn: opts.EnvironmentFn, processStartTicks: opts.ProcessStartTicksFn,
 			lockPath: opts.LockPath, statePath: opts.StatePath, clockNS: adapters.MonotonicNS, hostLock: lock,
 			serviceBinding: binding, wallBudgetSeconds: &wall, scoringCtx: scoringCtx, sourceID: sourceID,
-			liveEvents: live, engineLogPath: opts.EngineLogPath, workspaceDB: opts.WorkspaceDB, batchID: batchID,
+			liveEvents: live, engineLogPath: opts.EngineLogPath, workspaceDB: opts.WorkspaceDB, batchID: batchID, memoryOverride: opts.MemoryOverride,
 		})
 		if runErr != nil {
 			return batchOutcome{}, runErr

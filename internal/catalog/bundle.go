@@ -78,7 +78,7 @@ const (
           "context_size": {"type": "integer", "minimum": 1, "maximum": 10000000},
           "gpu_layers": {"type": "integer", "minimum": -1, "maximum": 9999},
           "threads": {"type": "integer", "minimum": 1, "maximum": 4096},
-          "formal": {"type": "boolean"},
+          "formal": {"type": "boolean"}, "memory_override": {"type": "boolean"},
           "env": {"type": "object", "minProperties": 1, "maxProperties": 8, "additionalProperties": false, "patternProperties": {
             "^[A-Z][A-Z0-9_]{1,63}$": {"type": "string", "minLength": 1, "maxLength": 128}
           }},
