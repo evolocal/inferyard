@@ -439,12 +439,13 @@ jobs:
             mise exec -- python scripts/run_go_test_parallel.py \
               --short \
               --package ./internal/pages \
+              --also-test ./internal/pages/widgets \
               --also-test ./internal/design/... \
               --also-test ./internal/dots \
               --also-test ./internal/core/... \
               --also-test ./internal/localnode \
               --also-test ./internal/remotenode \
-              --also-test ./internal/icons \
+              --also-test ./internal/icons/... \
               --also-test ./internal/l10n
           else
             has_pages=false
@@ -456,6 +457,8 @@ jobs:
                 other_pkgs+=(./internal/design/...)
               elif [ "$pkg" = "./internal/core" ]; then
                 other_pkgs+=(./internal/core/...)
+              elif [ "$pkg" = "./internal/icons" ]; then
+                other_pkgs+=(./internal/icons/...)
               else
                 other_pkgs+=("$pkg")
               fi

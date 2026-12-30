@@ -320,11 +320,19 @@ class NightlyCITests(unittest.TestCase):
         train_text = (REPO_ROOT / ".github/workflows/hardware-train.yml").read_text(encoding="utf-8")
         for tok in ("delta_skipped: ${{ steps.scope.outputs.delta_skipped }}", "resolved_tracks: ${{ steps.scope.outputs.resolved_tracks }}"):
             self.assertIn(tok, _extract_job_block(train_text, "plan"))
-        for job, hardcoded in (("linux-hardware", "--track llama-cpp-prism"), ("windows-hardware", "'--track', 'llama-cpp-prism-win'")):
+        for job, hardcoded, bad_mkdir in (
+            ("linux-hardware", "--track llama-cpp-prism", 'mkdir -p "$run_out"'),
+            ("windows-hardware", "'--track', 'llama-cpp-prism-win'", "New-Item -ItemType Directory -Force -Path $runOut"),
+        ):
             blk = _extract_job_block(train_text, job)
             self.assertIn("RESOLVED_TRACKS: ${{ needs.plan.outputs.resolved_tracks }}", blk)
             self.assertIn("fetch_assets.py select-tracks", blk)
             self.assertNotIn(hardcoded, blk)
+            self.assertNotIn(bad_mkdir, blk)
+        self.assertNotIn('"$RUNNER_TEMP/inferyard-e2e"', _extract_job_block(train_text, "linux-hardware").split("go build")[0].split("rm -rf")[1])
+        sc_win = _extract_job_block((REPO_ROOT / ".github/workflows/studio-check.yml").read_text(encoding="utf-8"), "windows-pr-gate")
+        self.assertIn("--also-test ./internal/icons/...", sc_win)
+        self.assertIn("--also-test ./internal/pages/widgets", sc_win)
         script = _extract_step_script(".github/workflows/hardware-train.yml", "Compute hardware train scope and job plan")
 
         def run_plan(weekday: str, mode: str, force_all: str, only_jobs: str, recent_commit: str) -> dict[str, str]:

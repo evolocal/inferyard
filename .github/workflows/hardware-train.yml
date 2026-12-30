@@ -689,7 +689,7 @@ jobs:
           model_file="$(mise exec -- python tools/model_e2e/fetch_assets.py fetch-model --dest-dir e2e-assets)"
           cli_bin="$RUNNER_TEMP/inferyard-e2e-bin/inferyard"
           rm -rf "$RUNNER_TEMP/inferyard-e2e"
-          mkdir -p "$(dirname "$cli_bin")" "$RUNNER_TEMP/inferyard-e2e"
+          mkdir -p "$(dirname "$cli_bin")"
           mise exec -- go build -o "$cli_bin" ./cmd/inferyard
           multi=0
           [ "${#selected_rows[@]}" -gt 1 ] && multi=1
@@ -711,7 +711,7 @@ jobs:
             engine_archive="$(ENGINE_JSON="$engine_json" mise exec -- python -c 'import json, os; print(json.loads(os.environ["ENGINE_JSON"])["engine_archive"])')"
             run_out="$RUNNER_TEMP/inferyard-e2e"
             [ "$multi" -eq 1 ] && run_out="$RUNNER_TEMP/inferyard-e2e/${track}"
-            mkdir -p "$run_out"
+            rm -rf "$run_out"
             mise exec -- python tools/model_e2e/ci_model_e2e.py \
               --cli "$cli_bin" \
               --model "$model_file" \
@@ -904,7 +904,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Failed to fetch verified Windows engine ($track/$trackBackend) from engines/verified.json" }
             $engineInfo = $engineJson | ConvertFrom-Json
             $runOut = if ($multi) { Join-Path $outDir $track } else { $outDir }
-            New-Item -ItemType Directory -Force -Path $runOut | Out-Null
+            Remove-Item -Recurse -Force $runOut -ErrorAction SilentlyContinue
             $e2eArgs = @(
               'tools/model_e2e/ci_model_e2e.py',
               '--cli', $cliBin,

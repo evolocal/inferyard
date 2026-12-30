@@ -164,6 +164,9 @@ def fetch_verified_engine(
     }
 
 
+_WINDOWS_MODEL_E2E_TRACKS = frozenset({"llama-cpp-prism-win"})
+
+
 def select_model_e2e_tracks(
     manifest: Path,
     *,
@@ -180,12 +183,15 @@ def select_model_e2e_tracks(
     if not requested:
         return [{"track": default_track.strip(), "backend": want_backend}]
 
+    is_windows = want_plat == "windows/amd64"
     selected: list[dict[str, str]] = []
     seen: set[str] = set()
     for track in requested:
         if track in seen:
             continue
         seen.add(track)
+        if is_windows and track not in _WINDOWS_MODEL_E2E_TRACKS:
+            continue
         rel = catalog.find_track(track)
         if rel is None or rel.family.strip().lower() != "llama-cpp":
             continue
@@ -196,7 +202,7 @@ def select_model_e2e_tracks(
         }
         if want_backend in avail:
             selected.append({"track": track, "backend": want_backend})
-        elif want_backend != "cpu" and "cpu" in avail:
+        elif not is_windows and want_backend != "cpu" and "cpu" in avail:
             selected.append({"track": track, "backend": "cpu"})
     return selected
 

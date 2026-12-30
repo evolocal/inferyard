@@ -312,7 +312,19 @@ class ModelE2ETests(unittest.TestCase):
         )
         self.assertEqual(
             fetch_assets.select_model_e2e_tracks(manifest, platform="windows/amd64", backend="cuda", default_track="llama-cpp-prism-win", requested_tracks="llama-cpp-upstream"),
-            [{"track": "llama-cpp-upstream", "backend": "cpu"}],
+            [],
+        )
+        self.assertEqual(
+            fetch_assets.select_model_e2e_tracks(manifest, platform="windows/amd64", backend="cpu", default_track="llama-cpp-prism-win", requested_tracks="llama-cpp-upstream"),
+            [],
+        )
+        self.assertEqual(
+            fetch_assets.select_model_e2e_tracks(manifest, platform="windows/amd64", backend="cuda", default_track="llama-cpp-prism-win", requested_tracks="llama-cpp-prism-win"),
+            [{"track": "llama-cpp-prism-win", "backend": "cuda"}],
+        )
+        self.assertEqual(
+            fetch_assets.select_model_e2e_tracks(manifest, platform="windows/amd64", backend="cpu", default_track="llama-cpp-prism-win", requested_tracks="llama-cpp-prism-win"),
+            [{"track": "llama-cpp-prism-win", "backend": "cpu"}],
         )
         self.assertEqual(
             fetch_assets.select_model_e2e_tracks(manifest, platform="linux/amd64", backend="cpu", default_track="llama-cpp-prism", requested_tracks="llama-cpp-prism, llama-cpp-upstream, llama-cpp-prism"),
@@ -327,10 +339,10 @@ class ModelE2ETests(unittest.TestCase):
             rc = fetch_assets.main([
                 "select-tracks", "--manifest", str(manifest),
                 "--platform", "windows/amd64", "--backend", "cuda",
-                "--default-track", "llama-cpp-prism-win", "--tracks", "llama-cpp-upstream,ninfer",
+                "--default-track", "llama-cpp-prism-win", "--tracks", "llama-cpp-upstream,llama-cpp-prism-win,ninfer",
             ])
         self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(buf.getvalue()), [{"track": "llama-cpp-upstream", "backend": "cpu"}])
+        self.assertEqual(json.loads(buf.getvalue()), [{"track": "llama-cpp-prism-win", "backend": "cuda"}])
 
 
 if __name__ == "__main__":
