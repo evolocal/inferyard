@@ -359,7 +359,9 @@ class TestGovernanceZeroComments(unittest.TestCase):
         scope_block = studio_check.split("\n  scope:\n", 1)[1].split("\n  fast-path:\n", 1)[0]
         self.assertIn("github.event.action != 'destroyed'", scope_block)
         ci_gate_block = studio_check.split("\n  ci-gate:\n", 1)[1]
-        self.assertIn("always() && github.event.action != 'destroyed'", ci_gate_block)
+        self.assertIn("github.event.action != 'destroyed'", ci_gate_block)
+        self.assertIn("!cancelled()", ci_gate_block)
+        self.assertNotIn("always()", ci_gate_block)
 
         pages_race_block = studio_check.split("\n  mq-pages-race:\n", 1)[1].split("\n  mq-windows-full:\n", 1)[0]
         self.assertIn("fail-fast: true", pages_race_block)

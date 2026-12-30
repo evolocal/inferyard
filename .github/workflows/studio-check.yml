@@ -953,7 +953,7 @@ jobs:
   ci-gate:
     name: ci-gate
     needs: [scope, fast-path, linux-pr-gate, windows-pr-gate, race-pr-gate, mq-linux-full, mq-backend-race, mq-pages-race, mq-cross-compile, mq-windows-full]
-    if: always() && github.event.action != 'destroyed' && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'ci:full')
+    if: github.event.action != 'destroyed' && !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'ci:full')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
