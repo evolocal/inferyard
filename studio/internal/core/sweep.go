@@ -1280,7 +1280,7 @@ var (
 	sweepMemoryReclaimTimeout = sweepMemoryReclaimDefaultTimeout
 	sweepMemoryReclaimPoll    = sweepMemoryReclaimDefaultPoll
 	sweepMemoryReclaimNow     = time.Now
-	sweepMemoryReclaimWait    = waitSweepMemoryReclaimPoll
+	sweepMemoryReclaimWait    func(context.Context, time.Duration) bool
 )
 
 func waitSweepMemoryReclaimPoll(ctx context.Context, d time.Duration) bool {
@@ -1291,6 +1291,58 @@ func waitSweepMemoryReclaimPoll(ctx context.Context, d time.Duration) bool {
 		return false
 	case <-timer.C:
 		return true
+	}
+}
+
+func isSweepMemoryReclaimEvent(kind string, includeDeviceMemory bool) bool {
+	switch kind {
+	case "engine.state", "services.state", "service.exited", "services.memory", "device.updated", "node.updated", "node.service.updated", "node.service.exited":
+		return true
+	case "device.memory":
+		return includeDeviceMemory
+	default:
+		return false
+	}
+}
+
+func (s *Service) consumeSweepMemoryReclaimEvents(cursor *uint64, includeDeviceMemory bool) bool {
+	events, truncated, next := s.Bus.After(*cursor)
+	*cursor = next
+	if truncated {
+		return true
+	}
+	for _, ev := range events {
+		if isSweepMemoryReclaimEvent(ev.Type, includeDeviceMemory) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) waitSweepMemoryReclaimBus(ctx context.Context, d time.Duration, wake <-chan struct{}, cursor *uint64) bool {
+	select {
+	case <-wake:
+	default:
+	}
+	if s.consumeSweepMemoryReclaimEvents(cursor, false) {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for {
+		if ctx.Err() != nil {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return true
+		case <-wake:
+			if s.consumeSweepMemoryReclaimEvents(cursor, true) {
+				return ctx.Err() == nil
+			}
+		}
 	}
 }
 
@@ -1343,6 +1395,13 @@ func (s *Service) ensureSweepSmokeBundle() *ApiError {
 
 func (s *Service) startSweepServiceWithMemoryWait(ctx context.Context, t sweepTarget, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError) {
 	deadline := sweepMemoryReclaimNow().Add(sweepMemoryReclaimTimeout)
+	var wake <-chan struct{}
+	var unsub func()
+	var cursor uint64
+	if sweepMemoryReclaimWait == nil && s != nil && s.Bus != nil {
+		wake, unsub, cursor = s.Bus.Subscribe()
+		defer unsub()
+	}
 	for {
 		svc, command, err := t.StartService(ctx, sweepID, req)
 		if err == nil || err.Code != "insufficient_memory" {
@@ -1356,7 +1415,16 @@ func (s *Service) startSweepServiceWithMemoryWait(ctx context.Context, t sweepTa
 			return svc, command, err
 		}
 		wait := min(sweepMemoryReclaimPoll, deadline.Sub(current))
-		if !sweepMemoryReclaimWait(ctx, wait) || ctx.Err() != nil {
+		var ok bool
+		switch {
+		case sweepMemoryReclaimWait != nil:
+			ok = sweepMemoryReclaimWait(ctx, wait)
+		case wake != nil:
+			ok = s.waitSweepMemoryReclaimBus(ctx, wait, wake, &cursor)
+		default:
+			ok = waitSweepMemoryReclaimPoll(ctx, wait)
+		}
+		if !ok || ctx.Err() != nil {
 			return EngineState{}, nil, Err("cancelled")
 		}
 	}

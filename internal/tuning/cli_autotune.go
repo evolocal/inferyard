@@ -34,7 +34,6 @@ import (
 const (
 	cliDefaultContextSize = 8192
 	cliDefaultBootTimeout = 180 * time.Second
-	cliReadyPollInterval  = 250 * time.Millisecond
 	cliQuickMaxArms       = 5
 	cliSpeedMinGainPct    = 1.5
 	cliRoomMinSavedPct    = 3.0
@@ -1237,24 +1236,12 @@ func buildStandardProbeEnv(drv engine.Driver, extra map[string]string) []string 
 	return out
 }
 
-func waitForAnyReady(
-	ctx context.Context,
-	client *http.Client,
-	baseURL string,
-	readyPaths []string,
-	timeout time.Duration,
-	waitCh <-chan error,
-	exited *bool,
-	stderrBuf *proctree.BoundedOutput,
-	engineLabel string,
-) error {
+func waitForAnyReady(ctx context.Context, client *http.Client, baseURL string, readyPaths []string, timeout time.Duration, waitCh <-chan error, exited *bool, stderrBuf *proctree.BoundedOutput, engineLabel string) error {
 	if len(readyPaths) == 0 {
 		readyPaths = []string{"/health", "/v1/models"}
 	}
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	ticker := time.NewTicker(cliReadyPollInterval)
-	defer ticker.Stop()
 
 	checkOnce := func() bool {
 		for _, path := range readyPaths {
@@ -1282,7 +1269,10 @@ func waitForAnyReady(
 	if checkOnce() {
 		return nil
 	}
-	for {
+	backoff := [...]time.Duration{5 * time.Millisecond, 10 * time.Millisecond, 25 * time.Millisecond, 50 * time.Millisecond, 75 * time.Millisecond}
+	pollTimer := time.NewTimer(backoff[0])
+	defer pollTimer.Stop()
+	for attempt := 0; ; {
 		select {
 		case runErr := <-waitCh:
 			*exited = true
@@ -1298,10 +1288,18 @@ func waitForAnyReady(
 			return ctx.Err()
 		case <-deadline.C:
 			return fmt.Errorf("%s server did not become ready within %s", engineLabel, timeout)
-		case <-ticker.C:
+		case <-pollTimer.C:
 			if checkOnce() {
 				return nil
 			}
+			attempt++
+			if !pollTimer.Stop() {
+				select {
+				case <-pollTimer.C:
+				default:
+				}
+			}
+			pollTimer.Reset(backoff[min(attempt, len(backoff)-1)])
 		}
 	}
 }

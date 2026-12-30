@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -28,6 +30,7 @@ import (
 const (
 	discoveryHealthMaxBytes, discoveryModelsMaxBytes                = 16 * 1024, 1024 * 1024
 	discoveryProbeTimeout                                           = 2 * time.Second
+	discoveryProbeConcurrency                                       = 16
 	TCPSocketListen                                  TCPSocketState = iota + 1
 	TCPSocketEstablished
 )
@@ -84,6 +87,16 @@ type (
 		ProcessStartTicks int64
 		Listeners         []listenerEndpoint
 		Executable        string
+	}
+	probeTask struct {
+		url       string
+		ambiguous bool
+	}
+	probeGetResult struct {
+		cat, reason string
+		raw         []byte
+		oversized   bool
+		err         error
 	}
 	discoveryError struct{ code string }
 )
@@ -226,7 +239,7 @@ func isExcludedLocalService(processName, executable string) bool {
 	return clientconnect.IsExcludedProcess(processName, executable)
 }
 func newDiscoveryHTTPClient() (*http.Client, func()) {
-	tr := &http.Transport{Proxy: nil, ForceAttemptHTTP2: false, MaxIdleConns: 16, IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: discoveryProbeTimeout, ExpectContinueTimeout: 1 * time.Second, DialContext: (&net.Dialer{Timeout: discoveryProbeTimeout, KeepAlive: 30 * time.Second}).DialContext}
+	tr := &http.Transport{Proxy: nil, ForceAttemptHTTP2: false, MaxIdleConns: 32, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: discoveryProbeTimeout, ExpectContinueTimeout: 1 * time.Second, DialContext: (&net.Dialer{Timeout: discoveryProbeTimeout, KeepAlive: 30 * time.Second}).DialContext}
 	return &http.Client{Transport: tr, Timeout: discoveryProbeTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, tr.CloseIdleConnections
 }
 func doProbeGet(ctx context.Context, client *http.Client, targetURL, prefix string, maxBytes int) (cat string, raw []byte, oversized bool, failReason string, err error) {
@@ -260,9 +273,27 @@ func doProbeGet(ctx context.Context, client *http.Client, targetURL, prefix stri
 	}
 }
 func probeEndpoint(ctx context.Context, client *http.Client, baseURL string, ambiguous bool) (DiscoveredEndpoint, error) {
-	hCat, hRaw, hOver, hReason, err := doProbeGet(ctx, client, baseURL+"/health", "health", discoveryHealthMaxBytes)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return DiscoveredEndpoint{}, err
+	}
+	probeCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var mRes probeGetResult
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mRes.cat, mRes.raw, mRes.oversized, mRes.reason, mRes.err = doProbeGet(probeCtx, client, baseURL+"/v1/models", "models", discoveryModelsMaxBytes)
+		if mRes.err != nil {
+			cancel()
+		}
+	}()
+	hCat, hRaw, hOver, hReason, hErr := doProbeGet(probeCtx, client, baseURL+"/health", "health", discoveryHealthMaxBytes)
+	if hErr != nil {
+		cancel()
+	}
+	<-done
+	if hErr != nil || mRes.err != nil {
+		return DiscoveredEndpoint{}, cmp.Or(ctx.Err(), hErr, mRes.err)
 	}
 	ep := DiscoveredEndpoint{URL: baseURL, AmbiguousListener: ambiguous}
 	if hReason == "" && hCat != "" {
@@ -275,18 +306,15 @@ func probeEndpoint(ctx context.Context, client *http.Client, baseURL string, amb
 			}
 		}
 	}
-	mCat, mRaw, mOver, mReason, err := doProbeGet(ctx, client, baseURL+"/v1/models", "models", discoveryModelsMaxBytes)
-	if err != nil {
-		return DiscoveredEndpoint{}, err
-	}
+	mReason := mRes.reason
 	switch {
 	case mReason != "":
-	case mCat != "2xx":
-		mReason = "models_http_" + mCat
-	case mOver:
+	case mRes.cat != "2xx":
+		mReason = "models_http_" + mRes.cat
+	case mRes.oversized:
 		mReason = "models_response_too_large"
 	default:
-		ep.Models, mReason = parseModelsPayload(mRaw)
+		ep.Models, mReason = parseModelsPayload(mRes.raw)
 	}
 	if r := firstNonBlankText(mReason, hReason); r != "" {
 		ep.Reason = strPtr(r)
@@ -317,31 +345,75 @@ func probeProcesses(ctx context.Context, processes []listenerProcess, owners map
 	if len(processes) == 0 {
 		return []DiscoveredService{}, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	sorted := slices.Clone(processes)
 	slices.SortFunc(sorted, func(a, b listenerProcess) int { return cmp.Compare(a.PID, b.PID) })
-	client, cleanup := clientFactory()
-	if cleanup != nil {
-		defer cleanup()
+	taskIndex := make(map[string]int, len(sorted))
+	tasks := make([]probeTask, 0, len(sorted))
+	procTaskIdx := make([][]int, len(sorted))
+	for i, proc := range sorted {
+		idxs := make([]int, len(proc.Listeners))
+		for j, ep := range proc.Listeners {
+			u := fmt.Sprintf(pick(strings.Contains(ep.Host, ":"), "http://[%s]:%d", "http://%s:%d"), ep.Host, ep.Port)
+			idx, ok := taskIndex[u]
+			if !ok {
+				idx = len(tasks)
+				taskIndex[u] = idx
+				tasks = append(tasks, probeTask{url: u, ambiguous: len(owners[ep.Port]) > 1})
+			}
+			idxs[j] = idx
+		}
+		procTaskIdx[i] = idxs
 	}
-	probes, services := map[string]DiscoveredEndpoint{}, make([]DiscoveredService, 0, len(sorted))
-	for _, proc := range sorted {
-		if err := ctx.Err(); err != nil {
+	results := make([]DiscoveredEndpoint, len(tasks))
+	if len(tasks) > 0 {
+		client, cleanup := clientFactory()
+		if cleanup != nil {
+			defer cleanup()
+		}
+		probeCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		workers := min(len(tasks), discoveryProbeConcurrency)
+		var (
+			next     atomic.Int64
+			errOnce  sync.Once
+			firstErr error
+			wg       sync.WaitGroup
+		)
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					idx := int(next.Add(1) - 1)
+					if idx >= len(tasks) || probeCtx.Err() != nil {
+						return
+					}
+					probed, err := probeEndpoint(probeCtx, client, tasks[idx].url, tasks[idx].ambiguous)
+					if err != nil {
+						errOnce.Do(func() { firstErr = cmp.Or(ctx.Err(), err) })
+						cancel()
+						return
+					}
+					results[idx] = probed
+				}
+			}()
+		}
+		wg.Wait()
+		if err := cmp.Or(firstErr, ctx.Err()); err != nil {
 			return nil, err
 		}
-		eps := make([]DiscoveredEndpoint, 0, len(proc.Listeners))
-		for _, ep := range proc.Listeners {
-			u := fmt.Sprintf(pick(strings.Contains(ep.Host, ":"), "http://[%s]:%d", "http://%s:%d"), ep.Host, ep.Port)
-			cached, ok := probes[u]
-			if !ok {
-				probed, err := probeEndpoint(ctx, client, u, len(owners[ep.Port]) > 1)
-				if err != nil {
-					return nil, err
-				}
-				probes[u], cached = probed, probed
-			}
-			eps = append(eps, cached)
+	}
+	services := make([]DiscoveredService, len(sorted))
+	for i, proc := range sorted {
+		idxs := procTaskIdx[i]
+		eps := make([]DiscoveredEndpoint, len(idxs))
+		for j, idx := range idxs {
+			eps[j] = results[idx]
 		}
-		services = append(services, DiscoveredService{int64(proc.PID), proc.ProcessName, proc.ProcessStartTicks, eps})
+		services[i] = DiscoveredService{int64(proc.PID), proc.ProcessName, proc.ProcessStartTicks, eps}
 	}
 	return services, nil
 }

@@ -514,31 +514,8 @@ func SplashGGUFHasEmbeddedPLE(ctx context.Context, modelPath string) (bool, erro
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cands := []string{modelPath}
-	if m := reGGUFSplitPart.FindStringSubmatch(filepath.Base(modelPath)); len(m) == 4 {
-		dir, prefix, total := filepath.Dir(modelPath), strings.ToLower(m[1]), m[3]
-		if entries, err := os.ReadDir(dir); err == nil {
-			for _, ent := range entries {
-				sm := reGGUFSplitPart.FindStringSubmatch(ent.Name())
-				if len(sm) != 4 || strings.ToLower(sm[1]) != prefix || sm[3] != total {
-					continue
-				}
-				p := filepath.Join(dir, ent.Name())
-				seen := false
-				for _, existing := range cands {
-					if existing == p {
-						seen = true
-						break
-					}
-				}
-				if !seen {
-					cands = append(cands, p)
-				}
-			}
-		}
-	}
 	var firstErr error
-	for _, cand := range cands {
+	for _, cand := range splashGGUFPLEShardCandidates(modelPath) {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}

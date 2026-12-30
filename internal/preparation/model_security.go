@@ -36,9 +36,11 @@ func securityBlockedPrepErr(rep modelguard.Report) *provisioning.PreparationErro
 }
 
 type modelSecurityHints struct {
-	originalPath string
-	repo         string
-	revision     string
+	originalPath      string
+	repo              string
+	revision          string
+	templateSubject   string
+	templatePreloaded bool
 }
 
 func mergeAdvisoryFindings(rep *modelguard.Report, target, modelName string, extra []modelguard.Finding) {
@@ -99,12 +101,14 @@ func enforceModelSecurityWithHints(ctx context.Context, modelPath, modelName, fa
 	if trimmedPath != "" || len(preReadTpl) > 0 {
 		var err error
 		rep, err = modelguard.InspectLocalModel(ctx, modelguard.LocalInspectRequest{
-			ModelPath:      trimmedPath,
-			ModelName:      modelName,
-			FamilyHint:     familyHint,
-			SourceRepo:     declRepo,
-			SourceRevision: declRev,
-			TemplateBytes:  preReadTpl,
+			ModelPath:         trimmedPath,
+			ModelName:         modelName,
+			FamilyHint:        familyHint,
+			SourceRepo:        declRepo,
+			SourceRevision:    declRev,
+			TemplateBytes:     preReadTpl,
+			TemplateSubject:   hints.templateSubject,
+			TemplatePreloaded: hints.templatePreloaded,
 		}, pol)
 		if err != nil {
 			if cerr, ok := unwrapContextErr(ctx, err); ok {
@@ -142,7 +146,17 @@ func enforceModelSecurityWithHints(ctx context.Context, modelPath, modelName, fa
 }
 
 func enforceServeModelSecurity(ctx context.Context, modelPath string, opts ServePrepareOptions) error {
-	_, _, err := enforceModelSecurityWithHints(ctx, modelPath, "", "", modelSecurityHints{originalPath: opts.ModelPath}, nil, opts.AllowUnsafeModel)
+	return enforceServeModelSecurityWithPreloaded(ctx, modelPath, opts, nil)
+}
+
+func enforceServeModelSecurityWithPreloaded(ctx context.Context, modelPath string, opts ServePrepareOptions, pre *preloadedGGUF) error {
+	hints := modelSecurityHints{originalPath: opts.ModelPath}
+	var preReadTpl []byte
+	if pre.matches(modelPath) {
+		preReadTpl, hints.templateSubject = modelguard.ExtractGGUFTemplateFromMetadata(pre.meta)
+		hints.templatePreloaded = true
+	}
+	_, _, err := enforceModelSecurityWithHints(ctx, modelPath, "", "", hints, preReadTpl, opts.AllowUnsafeModel)
 	return err
 }
 

@@ -212,11 +212,7 @@ func (r *ggufReader) readValue(kind uint32, keep bool) any {
 	if itemKind != 8 {
 		return r.fail("unsupported_gguf_value_type")
 	}
-	for i := range count {
-		if (i&255 == 0 && r.checkCanceled()) || (r.readString(false) == "" && r.err != nil) {
-			return nil
-		}
-	}
+	r.skipStringArray(count)
 	return nil
 }
 

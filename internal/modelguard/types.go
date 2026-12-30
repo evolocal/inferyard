@@ -93,6 +93,7 @@ type LocalInspectRequest struct {
 	SourceSHA256       string
 	TemplateBytes      []byte
 	TemplateSubject    string
+	TemplatePreloaded  bool
 	OllamaManifestPath string
 }
 

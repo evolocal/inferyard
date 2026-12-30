@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"inferyard/internal/redaction"
@@ -194,29 +195,62 @@ func (o Ops) DiscoverWorkers(root Identity, processGroup int64, prevWorkers []Id
 	if rootErr != nil && !errors.Is(rootErr, os.ErrNotExist) {
 		return nil, rootErr
 	}
-	known := map[int64]int64{root.PID: root.StartTicks}
-	for _, w := range prevWorkers {
-		if w.PID == root.PID {
-			continue
-		}
-		known[w.PID] = w.StartTicks
-	}
-	anchored := (rootErr == nil && rootTicks == root.StartTicks) ||
-		(allowExitedRootGroup && processGroup > 0 && errors.Is(rootErr, os.ErrNotExist))
+	rootAlive := rootErr == nil && rootTicks == root.StartTicks
+	anchored := rootAlive || (allowExitedRootGroup && processGroup > 0 && errors.Is(rootErr, os.ErrNotExist))
+	var known map[int64]int64
 	if !anchored {
-		for _, row := range rows {
-			if expected, ok := known[row.PID]; ok {
-				if ticks, err := o.ticks(row.PID); err == nil && ticks == expected {
-					anchored = true
-					break
+		known = make(map[int64]int64, len(prevWorkers)+1)
+		known[root.PID] = root.StartTicks
+		for _, w := range prevWorkers {
+			if w.PID == root.PID {
+				continue
+			}
+			known[w.PID] = w.StartTicks
+		}
+	}
+
+	var parentHead map[int64]int
+	var nextChild []int
+	var sameGroupIndices []int
+	var knownRowPIDs []int64
+	if len(rows) > 0 {
+		parentHead = make(map[int64]int, len(rows)/8)
+		nextChild = make([]int, len(rows))
+		for i := len(rows) - 1; i >= 0; i-- {
+			row := rows[i]
+			if !anchored {
+				if _, ok := known[row.PID]; ok {
+					knownRowPIDs = append(knownRowPIDs, row.PID)
 				}
+			}
+			if row.PID == root.PID {
+				continue
+			}
+			if processGroup > 0 && row.Group == processGroup {
+				sameGroupIndices = append(sameGroupIndices, i)
+			}
+			if row.Parent > 0 {
+				nextChild[i] = parentHead[row.Parent]
+				parentHead[row.Parent] = i + 1
+			}
+		}
+		slices.Reverse(sameGroupIndices)
+		slices.Reverse(knownRowPIDs)
+	}
+
+	if !anchored {
+		for _, pid := range knownRowPIDs {
+			if ticks, err := o.ticks(pid); err == nil && ticks == known[pid] {
+				anchored = true
+				break
 			}
 		}
 	}
+
 	var liveWorkers []Identity
 	liveKnown := map[int64]int64{root.PID: root.StartTicks}
 	liveParents := map[int64]int64{}
-	if rootErr == nil && rootTicks == root.StartTicks {
+	if rootAlive {
 		liveParents[root.PID] = root.StartTicks
 	}
 	for _, w := range prevWorkers {
@@ -238,65 +272,88 @@ func (o Ops) DiscoverWorkers(root Identity, processGroup int64, prevWorkers []Id
 			liveKnown[w.PID], liveParents[w.PID] = w.StartTicks, w.StartTicks
 		}
 	}
-	for progress := true; progress; {
-		progress = false
-		for _, row := range rows {
-			if row.PID == root.PID {
-				continue
-			}
-			sameGroup := row.Group > 0 && row.Group == processGroup
-			parentTicks, childOfLive := liveParents[row.Parent]
-			if !sameGroup && !childOfLive {
-				continue
-			}
-			ticks, err := o.ticks(row.PID)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil || ticks <= 0 {
-				return nil, os.ErrPermission
-			}
-			if expected, exists := liveKnown[row.PID]; exists {
-				if expected != ticks {
-					return nil, os.ErrInvalid
-				}
-				continue
-			}
-			minTicks := root.StartTicks
-			if !sameGroup && parentTicks > minTicks {
-				minTicks = parentTicks
-			}
-			if !anchored || (sameGroup && rootErr == nil && rootTicks != root.StartTicks) || ticks < minTicks {
-				if !sameGroup {
-					continue
-				}
-				return nil, os.ErrInvalid
-			}
-			if len(liveWorkers) >= 128 {
-				return nil, os.ErrInvalid
-			}
-			identity := Identity{PID: row.PID, StartTicks: ticks}
-			var confirmErr error
-			if sameGroup {
-				confirmErr = o.ConfirmGroup(identity, processGroup)
-			} else {
-				confirmErr = o.ConfirmParent(identity, Identity{PID: row.Parent, StartTicks: parentTicks})
-			}
-			if confirmErr != nil {
-				if same, checkErr := o.SameProcess(identity); checkErr == nil && !same {
-					continue
-				}
-				if !sameGroup {
-					if parentSame, pErr := o.SameProcess(Identity{PID: row.Parent, StartTicks: parentTicks}); pErr == nil && !parentSame {
-						continue
-					}
-				}
-				return nil, confirmErr
-			}
-			liveWorkers = append(liveWorkers, identity)
-			liveKnown[identity.PID], liveParents[identity.PID] = identity.StartTicks, identity.StartTicks
-			progress = true
+
+	if len(rows) == 0 {
+		return liveWorkers, nil
+	}
+
+	queued := make([]bool, len(rows))
+	queue := make([]int, 0, len(sameGroupIndices)+16)
+	enqueue := func(idx int) {
+		if !queued[idx] {
+			queued[idx] = true
+			queue = append(queue, idx)
 		}
+	}
+	enqueueChildren := func(parentPID int64) {
+		for cur := parentHead[parentPID]; cur != 0; cur = nextChild[cur-1] {
+			enqueue(cur - 1)
+		}
+	}
+	for _, idx := range sameGroupIndices {
+		enqueue(idx)
+	}
+	if rootAlive {
+		enqueueChildren(root.PID)
+	}
+	for _, w := range liveWorkers {
+		enqueueChildren(w.PID)
+	}
+
+	for head := 0; head < len(queue); head++ {
+		row := rows[queue[head]]
+		sameGroup := row.Group > 0 && row.Group == processGroup
+		parentTicks, childOfLive := liveParents[row.Parent]
+		if !sameGroup && !childOfLive {
+			continue
+		}
+		ticks, err := o.ticks(row.PID)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || ticks <= 0 {
+			return nil, os.ErrPermission
+		}
+		if expected, exists := liveKnown[row.PID]; exists {
+			if expected != ticks {
+				return nil, os.ErrInvalid
+			}
+			continue
+		}
+		minTicks := root.StartTicks
+		if !sameGroup && parentTicks > minTicks {
+			minTicks = parentTicks
+		}
+		if !anchored || (sameGroup && rootErr == nil && rootTicks != root.StartTicks) || ticks < minTicks {
+			if !sameGroup {
+				continue
+			}
+			return nil, os.ErrInvalid
+		}
+		if len(liveWorkers) >= 128 {
+			return nil, os.ErrInvalid
+		}
+		identity := Identity{PID: row.PID, StartTicks: ticks}
+		var confirmErr error
+		if sameGroup {
+			confirmErr = o.ConfirmGroup(identity, processGroup)
+		} else {
+			confirmErr = o.ConfirmParent(identity, Identity{PID: row.Parent, StartTicks: parentTicks})
+		}
+		if confirmErr != nil {
+			if same, checkErr := o.SameProcess(identity); checkErr == nil && !same {
+				continue
+			}
+			if !sameGroup {
+				if parentSame, pErr := o.SameProcess(Identity{PID: row.Parent, StartTicks: parentTicks}); pErr == nil && !parentSame {
+					continue
+				}
+			}
+			return nil, confirmErr
+		}
+		liveWorkers = append(liveWorkers, identity)
+		liveKnown[identity.PID], liveParents[identity.PID] = identity.StartTicks, identity.StartTicks
+		enqueueChildren(identity.PID)
 	}
 	return liveWorkers, nil
 }
