@@ -48,6 +48,16 @@ func readDirectoryTemplates(dir string) (primary NamedTemplate, secondary []Name
 	return primary, tpls
 }
 
+func ExtractGGUFTemplateFromMetadata(md map[string]any) ([]byte, string) {
+	if raw, ok := md["tokenizer.chat_template"].(string); ok && strings.TrimSpace(raw) != "" {
+		return []byte(raw), "tokenizer.chat_template"
+	}
+	if raw, ok := md["tokenizer.chat_template.default"].(string); ok && strings.TrimSpace(raw) != "" {
+		return []byte(raw), "tokenizer.chat_template.default"
+	}
+	return nil, ""
+}
+
 func readGGUFTemplate(ctx context.Context, ggufPath string) ([]byte, string) {
 	md, err := config.ReadGGUFMetadataContext(ctx, ggufPath, "tokenizer.chat_template", "tokenizer.chat_template.default", "general.name")
 	if err != nil {
@@ -56,13 +66,7 @@ func readGGUFTemplate(ctx context.Context, ggufPath string) ([]byte, string) {
 		}
 		return nil, ""
 	}
-	if raw, ok := md["tokenizer.chat_template"].(string); ok && strings.TrimSpace(raw) != "" {
-		return []byte(raw), "tokenizer.chat_template"
-	}
-	if raw, ok := md["tokenizer.chat_template.default"].(string); ok && strings.TrimSpace(raw) != "" {
-		return []byte(raw), "tokenizer.chat_template.default"
-	}
-	return nil, ""
+	return ExtractGGUFTemplateFromMetadata(md)
 }
 
 func inferFamilyHint(modelName, modelPath string) string {
@@ -168,7 +172,7 @@ func InspectLocalModel(ctx context.Context, req LocalInspectRequest, policy Poli
 	}
 
 	var secondaryTemplates []NamedTemplate
-	if len(tplBytes) == 0 && modelPath != "" {
+	if len(tplBytes) == 0 && !req.TemplatePreloaded && modelPath != "" {
 		if isDir {
 			primary, extra := readDirectoryTemplates(modelPath)
 			tplBytes, tplSubj = primary.Data, primary.Subject

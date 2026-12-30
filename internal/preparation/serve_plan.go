@@ -189,7 +189,8 @@ func PrepareServePlanTyped(ctx context.Context, opts ServePrepareOptions) (Serve
 	if err != nil {
 		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
-	if err := enforceServeModelSecurity(ctx, model, opts); err != nil {
+	pre := preloadServeGGUF(ctx, model)
+	if err := enforceServeModelSecurityWithPreloaded(ctx, model, opts, pre); err != nil {
 		return ServePlan{}, err
 	}
 	var outDir string
@@ -201,9 +202,9 @@ func PrepareServePlanTyped(ctx context.Context, opts ServePrepareOptions) (Serve
 	system := normalizeHostOS(opts.System)
 	var plan ServePlan
 	if opts.InstallationPath != "" {
-		plan, err = prepareInstallation(ctx, opts, model, outDir, port, system)
+		plan, err = prepareInstallation(ctx, opts, model, outDir, port, system, pre)
 	} else {
-		plan, err = prepareCommunity(ctx, opts, model, port, system)
+		plan, err = prepareCommunity(ctx, opts, model, port, system, pre)
 	}
 	if err != nil {
 		return ServePlan{}, err
@@ -234,42 +235,50 @@ func contextUnsupportedErr(requested int, maximum *int) error {
 	return provisioning.NewPrepError("model_context_unsupported", 2, nil)
 }
 
-func checkGGUFContext(ctx context.Context, model string, contextSize int, capLimit *int) (map[string]any, error) {
-	md, tc, hasTC, err := config.ReadGGUFMetadataWithTensorCount(ctx, model)
-	if err != nil {
-		if cerr, ok := unwrapContextErr(ctx, err); ok {
-			return nil, cerr
+func checkGGUFContext(ctx context.Context, model string, contextSize int, capLimit *int, pre *preloadedGGUF) (map[string]any, llamaCppCompanions, error) {
+	var md map[string]any
+	var tc int64
+	var hasTC bool
+	if pre.matches(model) {
+		md, tc, hasTC = pre.meta, pre.tensorCount, pre.hasTensorCount
+	} else {
+		var err error
+		if md, tc, hasTC, err = config.ReadGGUFMetadataWithTensorCount(ctx, model); err != nil {
+			if cerr, ok := unwrapContextErr(ctx, err); ok {
+				return nil, llamaCppCompanions{}, cerr
+			}
+			return nil, llamaCppCompanions{}, provisioning.NewPrepError("invalid_or_unreadable_gguf", 2, nil)
 		}
-		return nil, provisioning.NewPrepError("invalid_or_unreadable_gguf", 2, nil)
 	}
 	var tcPtr *int64
 	if hasTC {
 		tcPtr = &tc
 	}
 	if config.IsAuxiliaryGGUF(model, md, tcPtr) {
-		return nil, provisioning.NewPrepError("auxiliary_gguf_not_standalone", 2, nil)
+		return nil, llamaCppCompanions{}, provisioning.NewPrepError("auxiliary_gguf_not_standalone", 2, nil)
 	}
 	if !platforms.HasCompleteGGUFShards(model, md) {
-		return nil, provisioning.NewPrepError("split_gguf_incomplete", 2, nil)
+		return nil, llamaCppCompanions{}, provisioning.NewPrepError("split_gguf_incomplete", 2, nil)
 	}
-	if _, err := resolveLlamaCppCompanions(model); err != nil {
-		return nil, err
+	comps, err := resolveLlamaCppCompanions(model)
+	if err != nil {
+		return nil, llamaCppCompanions{}, err
 	}
 	maxVal := ggufMaxContext(md)
 	if maxVal <= 0 {
-		return nil, provisioning.NewPrepError("model_context_unsupported", 2, nil)
+		return nil, llamaCppCompanions{}, provisioning.NewPrepError("model_context_unsupported", 2, nil)
 	}
 	eff := int(maxVal)
 	if capLimit != nil && *capLimit > 0 && *capLimit < eff {
 		eff = *capLimit
 	}
 	if contextSize > eff {
-		return nil, contextUnsupportedErr(contextSize, &eff)
+		return nil, llamaCppCompanions{}, contextUnsupportedErr(contextSize, &eff)
 	}
-	return md, nil
+	return md, comps, nil
 }
 
-func validateGGUFServeModel(ctx context.Context, rawPath, model string, contextSize int) (string, llamaCppCompanions, error) {
+func validateGGUFServeModel(ctx context.Context, rawPath, model string, contextSize int, pre *preloadedGGUF) (string, llamaCppCompanions, error) {
 	if !fileio.IsRegularFile(model) || !config.IsGGUFPath(model) {
 		return "", llamaCppCompanions{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
@@ -288,11 +297,7 @@ func validateGGUFServeModel(ctx context.Context, rawPath, model string, contextS
 			return "", llamaCppCompanions{}, provisioning.NewPrepError("auxiliary_gguf_not_standalone", 2, nil)
 		}
 	}
-	md, err := checkGGUFContext(ctx, model, contextSize, nil)
-	if err != nil {
-		return "", llamaCppCompanions{}, err
-	}
-	comps, err := resolveLlamaCppCompanions(model)
+	md, comps, err := checkGGUFContext(ctx, model, contextSize, nil, pre)
 	if err != nil {
 		return "", llamaCppCompanions{}, err
 	}
@@ -344,7 +349,7 @@ func splashPreflightExtraArgs(opts ServePrepareOptions) []string {
 	return append(append([]string(nil), opts.ExtraArgs...), opts.PreflightExtraArgs...)
 }
 
-func prepareCommunityDirectFamily(ctx context.Context, opts ServePrepareOptions, family, exe, model string, port int, system string) (ServePlan, error) {
+func prepareCommunityDirectFamily(ctx context.Context, opts ServePrepareOptions, family, exe, model string, port int, system string, pre *preloadedGGUF) (ServePlan, error) {
 	var served, modelKind string
 	var err error
 	if fileio.IsDir(model) {
@@ -362,9 +367,9 @@ func prepareCommunityDirectFamily(ctx context.Context, opts ServePrepareOptions,
 		if !engine.SupportsFormat(family, engine.ModelFormatGGUF) {
 			return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 		}
-		served, _, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+		served, _, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize, pre)
 		if err == nil && family == "splash" {
-			err = preflightSplashModel(ctx, model, splashPreflightExtraArgs(opts), nil)
+			err = preflightSplashModelWithPreloaded(ctx, model, splashPreflightExtraArgs(opts), nil, pre)
 		}
 		if err != nil {
 			return ServePlan{}, err
@@ -389,7 +394,7 @@ func prepareCommunityDirectFamily(ctx context.Context, opts ServePrepareOptions,
 	return newServePlan(spec.Argv, nil, spec.WorkingDirectory, port, model, modelKind, opts.ContextSize, family, LocalAdapter, false), nil
 }
 
-func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model string, port int, system string) (ServePlan, error) {
+func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model string, port int, system string, pre *preloadedGGUF) (ServePlan, error) {
 	if opts.RuntimeReceiptPath == "" && fileio.IsRegularFile(model) && lowerSuffix(model) == ".ninfer" {
 		exe, err := resolveExistingFile(opts.EnginePath)
 		if err != nil || !isNInferBinary(exe) {
@@ -412,11 +417,11 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 	if opts.RuntimeReceiptPath == "" && opts.EnginePath != "" {
 		if exe, eErr := resolveExistingFile(opts.EnginePath); eErr == nil {
 			if inferredFam, ok := engine.InferFamilyFromBinary(exe); ok && inferredFam != "llama-cpp" && inferredFam != "ninfer" {
-				return prepareCommunityDirectFamily(ctx, opts, inferredFam, exe, model, port, system)
+				return prepareCommunityDirectFamily(ctx, opts, inferredFam, exe, model, port, system, pre)
 			}
 		}
 	}
-	alias, comps, err := validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+	alias, comps, err := validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize, pre)
 	if err != nil {
 		return ServePlan{}, err
 	}
@@ -455,7 +460,7 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 }
 
 func prepareStrataModel(
-	ctx context.Context, installation map[string]any, model, outDir string, contextSize, port int, system string, opts ServePrepareOptions,
+	ctx context.Context, installation map[string]any, model, outDir string, contextSize, port int, system string, opts ServePrepareOptions, pre *preloadedGGUF,
 ) (asset, cfgPath, served, modelKind string, err error) {
 	if err := checkCtx(ctx); err != nil {
 		return "", "", "", "", err
@@ -473,7 +478,7 @@ func prepareStrataModel(
 		return "", "", "", "", err
 	}
 	if fileio.IsRegularFile(resolved.ModelAsset) && config.IsGGUFPath(resolved.ModelAsset) {
-		if _, err := checkGGUFContext(ctx, resolved.ModelAsset, contextSize, declCtx); err != nil {
+		if _, _, err := checkGGUFContext(ctx, resolved.ModelAsset, contextSize, declCtx, pre); err != nil {
 			return "", "", "", "", err
 		}
 		if declCtx != nil && contextSize > *declCtx {
@@ -589,7 +594,7 @@ func vllmVenvSupportsMetal(executable string) string {
 	return ""
 }
 
-func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, outDir string, port int, system string) (ServePlan, error) {
+func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, outDir string, port int, system string, pre *preloadedGGUF) (ServePlan, error) {
 	instPath := opts.InstallationPath
 	if fileio.IsDir(instPath) {
 		instPath = evidence.JoinRaw(instPath, "installation.json")
@@ -619,9 +624,9 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 	resolvedModel, comps, polystrataCfg, served, modelKind, backend := model, llamaCppCompanions{}, "", "", "", ""
 	switch {
 	case isStrataFamily(family):
-		resolvedModel, polystrataCfg, served, modelKind, err = prepareStrataModel(ctx, installation, model, outDir, opts.ContextSize, port, system, opts)
+		resolvedModel, polystrataCfg, served, modelKind, err = prepareStrataModel(ctx, installation, model, outDir, opts.ContextSize, port, system, opts, pre)
 	case family == "llama-cpp":
-		served, comps, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+		served, comps, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize, pre)
 		modelKind = "gguf"
 		if err == nil && system == "Darwin" {
 			backend = defaultLlamaCppBackend(ctx, strVal(installation["executable"]), "Darwin", opts)
@@ -639,7 +644,7 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 				}
 			}
 		} else {
-			served, _, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+			served, _, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize, pre)
 			modelKind = "gguf"
 		}
 		if err == nil {
@@ -648,7 +653,7 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 			}
 		}
 	case engine.SupportsFormat(family, engine.ModelFormatGGUF):
-		served, _, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize)
+		served, _, err = validateGGUFServeModel(ctx, opts.ModelPath, model, opts.ContextSize, pre)
 		modelKind = "gguf"
 		if err == nil {
 			if hw, ok := engine.HardwareOf(family); ok && hw.DefaultBackend != "" {
@@ -672,7 +677,7 @@ func prepareInstallation(ctx context.Context, opts ServePrepareOptions, model, o
 		err = provisioning.NewPrepError("serve_family_unsupported", 2, nil)
 	}
 	if err == nil && family == "splash" && modelKind == "gguf" {
-		err = preflightSplashModel(ctx, model, splashPreflightExtraArgs(opts), envMapFromInstallation(installation))
+		err = preflightSplashModelWithPreloaded(ctx, model, splashPreflightExtraArgs(opts), envMapFromInstallation(installation), pre)
 	}
 	if err != nil {
 		return ServePlan{}, err

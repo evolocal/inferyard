@@ -21,15 +21,25 @@ const (
 var splashDefaultDraftAvailable = tuning.SplashDefaultDraftAvailable
 
 func preflightSplashModel(ctx context.Context, modelPath string, extraArgs []string, instEnv map[string]string) error {
+	return preflightSplashModelWithPreloaded(ctx, modelPath, extraArgs, instEnv, nil)
+}
+
+func preflightSplashModelWithPreloaded(ctx context.Context, modelPath string, extraArgs []string, instEnv map[string]string, pre *preloadedGGUF) error {
 	if !fileio.IsRegularFile(modelPath) || !config.IsGGUFPath(modelPath) {
 		return nil
 	}
-	md, err := config.ReadGGUFMetadataContext(ctx, modelPath)
-	if err != nil {
-		if cerr, ok := unwrapContextErr(ctx, err); ok {
-			return cerr
+	var md map[string]any
+	if pre.matches(modelPath) {
+		md = pre.meta
+	} else {
+		var err error
+		md, err = config.ReadGGUFMetadataContext(ctx, modelPath)
+		if err != nil {
+			if cerr, ok := unwrapContextErr(ctx, err); ok {
+				return cerr
+			}
+			return provisioning.NewPrepError("invalid_or_unreadable_gguf", 2, nil)
 		}
-		return provisioning.NewPrepError("invalid_or_unreadable_gguf", 2, nil)
 	}
 	arch := strings.ToLower(strings.TrimSpace(strVal(md["general.architecture"])))
 	if arch != "qwen4exp" {
