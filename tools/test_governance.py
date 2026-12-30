@@ -343,6 +343,42 @@ class TestGovernanceZeroComments(unittest.TestCase):
         self.assertIn("~/AppData/Local/go-build", warm_wf)
         self.assertIn("~/.local/share/uv/python", warm_wf)
 
+    def test_ci_merge_queue_cancel_and_windows_defender_contracts(self) -> None:
+        studio_check = (REPO_ROOT / ".github/workflows/studio-check.yml").read_text(encoding="utf-8")
+        trigger_section = studio_check.split("\npermissions:\n", 1)[0]
+        merge_group_block = trigger_section.split("\n  merge_group:\n", 1)[1].split("\n  pull_request:\n", 1)[0]
+        self.assertIn("checks_requested", merge_group_block)
+        self.assertIn("destroyed", merge_group_block)
+
+        concurrency_block = studio_check.split("\nconcurrency:\n", 1)[1].split("\nenv:\n", 1)[0]
+        self.assertIn(
+            "cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}",
+            concurrency_block,
+        )
+
+        scope_block = studio_check.split("\n  scope:\n", 1)[1].split("\n  fast-path:\n", 1)[0]
+        self.assertIn("github.event.action != 'destroyed'", scope_block)
+        ci_gate_block = studio_check.split("\n  ci-gate:\n", 1)[1]
+        self.assertIn("github.event.action != 'destroyed'", ci_gate_block)
+        self.assertIn("!cancelled()", ci_gate_block)
+        self.assertNotIn("always()", ci_gate_block)
+
+        pages_race_block = studio_check.split("\n  mq-pages-race:\n", 1)[1].split("\n  mq-windows-full:\n", 1)[0]
+        self.assertIn("fail-fast: true", pages_race_block)
+        self.assertNotIn("fail-fast: false", pages_race_block)
+
+        win_pr_block = studio_check.split("\n  windows-pr-gate:\n", 1)[1].split("\n  race-pr-gate:\n", 1)[0]
+        mq_win_block = studio_check.split("\n  mq-windows-full:\n", 1)[1].split("\n  ci-gate:\n", 1)[0]
+        warm_wf = (REPO_ROOT / ".github/workflows/main-cache-warm.yml").read_text(encoding="utf-8")
+        warm_win_block = warm_wf.split("\n  warm-windows:\n", 1)[1]
+        for label, block in (
+            ("studio-check windows-pr-gate", win_pr_block),
+            ("studio-check mq-windows-full", mq_win_block),
+            ("main-cache-warm warm-windows", warm_win_block),
+        ):
+            self.assertIn("Add-MpPreference -ExclusionPath", block, msg=label)
+            self.assertIn('"$env:TEMP"', block, msg=label)
+
 
 if __name__ == "__main__":
     unittest.main()

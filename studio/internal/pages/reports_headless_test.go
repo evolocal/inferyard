@@ -315,13 +315,15 @@ func TestReportsDetailBatchPaginationRetryAndSVGHeadless(t *testing.T) {
 	t3WriteRuns(t, root, "compare-report", t3SevenRunBatch(t)...)
 	_, reports, apiErr := svc.Reports()
 	t3Assert(t, apiErr == nil && len(reports) == 1, "seeded reports: len=%d err=%v", len(reports), apiErr)
-	s := readyState("reports")
-	s.ctx, s.service, s.reports = t.Context(), svc, reports
-	s.openReport("compare-report")
-	tt := t3Render(t, s.view, 1280, 2200)
-	open := func(id string) { s.openReport(id); t3Notify(s, tt) }
-
+	newView := func(t *testing.T) (*viewState, *ui.Tester, func(string)) {
+		s := readyState("reports")
+		s.ctx, s.service, s.reports = t.Context(), svc, reports
+		s.openReport("compare-report")
+		tt := t3Render(t, s.view, 1280, 2200)
+		return s, tt, func(id string) { s.openReport(id); t3Notify(s, tt) }
+	}
 	t.Run("batch_overview_nav_expanded_list_and_manual_create", func(t *testing.T) {
+		s, tt, open := newView(t)
 		t3Assert(t, s.openedReport != nil && s.openedReport.index != nil && len(s.openedReport.index.Runs) == 7, "7 runs")
 		requireTexts(t, tt, tr("reports.batch.title"), trf("reports.list.run_count", "count", 7), "Preview-Model-Q4.gguf", "Qwen3.6-35B-A3B-8bit", "Qwen3.8-Flash-Next-Q2_0", "PolyStrata · 8K", "vLLM · 32K")
 		requireNoTexts(t, tt, "local_openai_v1", "9bc1426d6ed44958aa101cc76faee991")
@@ -359,15 +361,14 @@ func TestReportsDetailBatchPaginationRetryAndSVGHeadless(t *testing.T) {
 		rlClickSettle(t, tt, tr("reports.batch.sort_default"))
 		t3ClickCheck(t, tt, tr("reports.batch.sort_speed"), func() bool { return s.openedReport.overviewSort == batchOverviewSortSpeed })
 	})
-
 	t.Run("requests_filter_case_drawer_pagination_retry_and_pelican_svg", func(t *testing.T) {
+		s, tt, open := newView(t)
 		raw, lat := reportFixture(t), 320.0
 		mkReq := func(id, cat, q, p, r string) core.ReportRequest {
 			return core.ReportRequest{CaseID: id, CategoryLabel: cat, State: "completed", Quality: ptr(q), LatencyMS: &lat, Prompt: ptr(p), Response: ptr(r)}
 		}
 		reqIdx := t3ParseReport(t, raw)
-		reqIdx.Runs[0].Requests = []core.ReportRequest{mkReq("case-pass-01", "math", "pass", "2+2", "4"), mkReq("case-fail-02", "qa", "fail", "Capital of Atlantis?", "Unknown Island"), mkReq("case-unscorable-03", "math", "unscorable", "Paradox", "Incomplete"), mkReq("case-pass-04", "qa", "pass", "Boiling?", "100C"), mkReq("case-fail-05", "math", "fail", "Integrate x", "wrong")}
-		reqIdx.Runs[0].Dashboard.Latency.SampleCount, reqIdx.Runs[0].Dashboard.Latency.Excluded = ptr(int64(5)), ptr(int64(0))
+		reqIdx.Runs[0].Requests, reqIdx.Runs[0].Dashboard.Latency.SampleCount, reqIdx.Runs[0].Dashboard.Latency.Excluded = []core.ReportRequest{mkReq("case-pass-01", "math", "pass", "2+2", "4"), mkReq("case-fail-02", "qa", "fail", "Capital of Atlantis?", "Unknown Island"), mkReq("case-unscorable-03", "math", "unscorable", "Paradox", "Incomplete"), mkReq("case-pass-04", "qa", "pass", "Boiling?", "100C"), mkReq("case-fail-05", "math", "fail", "Integrate x", "wrong")}, ptr(int64(5)), ptr(int64(0))
 		t3WriteRuns(t, root, "req-filter-report", reqIdx.Runs...)
 		open("req-filter-report")
 		for _, tc := range [][4]string{{tr("reports.quality.pass"), "pass", "case-pass-01", "case-fail-02"}, {tr("reports.quality.fail"), "fail", "case-fail-02", "case-pass-01"}, {tr("reports.quality.unscorable"), "unscorable", "case-unscorable-03", "case-pass-01"}, {tr("dashboard.history.filter.all"), "", "case-pass-01", ""}} {
@@ -404,8 +405,7 @@ func TestReportsDetailBatchPaginationRetryAndSVGHeadless(t *testing.T) {
 		})
 		pelIdx, svgStr, pLat := t3ParseReport(t, raw), t3PelicanSVG, 2480.0
 		r0 := &pelIdx.Runs[0]
-		r0.Facets.BundleLabel, r0.Dashboard.Categories = inferyard.DefaultBundlePelican+" · 1.0.0", []core.ReportCategory{}
-		r0.Dashboard.Quality = core.ReportQuality{StudioCounts: core.ReportCounts{Numerator: ptr(int64(0)), Denominator: ptr(int64(0)), Excluded: ptr(int64(0))}, Reason: ptr("quality_incomplete_or_not_applicable")}
+		r0.Facets.BundleLabel, r0.Dashboard.Categories, r0.Dashboard.Quality = inferyard.DefaultBundlePelican+" · 1.0.0", []core.ReportCategory{}, core.ReportQuality{StudioCounts: core.ReportCounts{Numerator: ptr(int64(0)), Denominator: ptr(int64(0)), Excluded: ptr(int64(0))}, Reason: ptr("quality_incomplete_or_not_applicable")}
 		r0.Summary.CompletionRate, r0.Dashboard.Latency = core.ReportCounts{Numerator: ptr(int64(1)), Denominator: ptr(int64(1)), Excluded: ptr(int64(0))}, core.ReportLatency{SampleCount: ptr(int64(1)), Excluded: ptr(int64(0)), Min: &pLat, P50: &pLat, Max: &pLat}
 		r0.Requests = []core.ReportRequest{{CaseID: "svg-pelican-01", CategoryLabel: "svg", State: "completed", Quality: ptr("not_applicable"), LatencyMS: &pLat, Prompt: ptr("Generate SVG"), Response: ptr(svgStr)}}
 		r0.SVGOutputs = []core.ReportSVGOutput{{CaseID: "svg-pelican-01", Prompt: "Generate SVG", Status: "ok", SVG: &svgStr, Bytes: int64(len(svgStr))}}
