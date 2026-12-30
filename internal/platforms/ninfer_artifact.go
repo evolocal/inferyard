@@ -86,12 +86,7 @@ func ninferChatTemplateAvailable(dir map[string]any) bool {
 	return ok && b > 0
 }
 
-func ReadNinferChatTemplate(path string) ([]byte, bool) {
-	container, ok := openNinferContainer(path)
-	if !ok {
-		return nil, false
-	}
-	defer container.file.Close()
+func readNinferChatTemplate(container *ninferContainer) ([]byte, bool) {
 	if tpl := asString(container.dir["chat_template"]); strings.TrimSpace(tpl) != "" && utf8.ValidString(tpl) {
 		return []byte(tpl), true
 	}
@@ -132,6 +127,15 @@ func ReadNinferChatTemplate(path string) ([]byte, bool) {
 	return buf, true
 }
 
+func ReadNinferChatTemplate(path string) ([]byte, bool) {
+	container, ok := openNinferContainer(path)
+	if !ok {
+		return nil, false
+	}
+	defer container.file.Close()
+	return readNinferChatTemplate(container)
+}
+
 func InspectNinferFile(path, fallbackName string) map[string]any {
 	resolved := safeResolveText(path)
 	container, ok := openNinferContainer(path)
@@ -151,7 +155,11 @@ func InspectNinferFile(path, fallbackName string) map[string]any {
 		low := strings.ToLower(firstNonBlankText(truthyStringField(rawObj["name"]), truthyStringField(rawObj["id"])))
 		hasMTP = hasMTP || strings.HasPrefix(low, "mtp.") || strings.HasPrefix(low, "mtp/") || strings.HasPrefix(low, "component/mtp")
 	}
-	out := map[string]any{"path": resolved, "name": nonEmptyAny(firstNonBlankText(meta["name"], meta["model_id"], identity["model_id"], fallbackName, pathStem(path))), "version": int(container.version), "size_bytes": container.fileSize, "architecture": arch, "context_length": ctxLen, "has_mtp": hasMTP, "status": "available", "chat_template_available": ninferChatTemplateAvailable(dir)}
+	chatTemplateAvailable := ninferChatTemplateAvailable(dir)
+	if container.version == 4 {
+		_, chatTemplateAvailable = readNinferChatTemplate(container)
+	}
+	out := map[string]any{"path": resolved, "name": nonEmptyAny(firstNonBlankText(meta["name"], meta["model_id"], identity["model_id"], fallbackName, pathStem(path))), "version": int(container.version), "size_bytes": container.fileSize, "architecture": arch, "context_length": ctxLen, "has_mtp": hasMTP, "status": "available", "chat_template_available": chatTemplateAvailable}
 	applyKVArchFields(out, extractConfigKVArch(textCfg))
 	return out
 }

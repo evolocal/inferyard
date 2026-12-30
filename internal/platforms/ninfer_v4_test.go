@@ -254,6 +254,28 @@ func TestNinferV4TokenizerConfigTemplateAndExtents(t *testing.T) {
 	}
 }
 
+func TestNinferV4TokenizerConfigWithoutChatTemplateUnavailable(t *testing.T) {
+	tmp := t.TempDir()
+	spec := testV4Spec{
+		components: map[string]any{
+			"text": map[string]any{
+				"config":    map[string]any{"model_type": "qwen3", "max_position_embeddings": int64(8192)},
+				"resources": map[string]any{"tokenizer_config.json": "r.tokenizer_config"},
+			},
+		},
+		metadata: map[string]any{"name": "V4-Base"},
+		objects:  []testV4Object{{id: "r.tokenizer_config", kind: "resource", data: []byte(`{"pad_token":"<|endoftext|>"}`)}},
+	}
+	model := writeTestNinferV4(t, filepath.Join(tmp, "v4-base-tokenizer.ninfer"), spec)
+	info := InspectNinferFile(model, "")
+	if info["status"] != "available" || info["chat_template_available"] != false {
+		t.Fatalf("v4 base tokenizer inspect = %#v", info)
+	}
+	if _, ok := ReadNinferChatTemplate(model); ok {
+		t.Fatal("v4 tokenizer_config without chat_template must not be readable")
+	}
+}
+
 func TestNinferV4MTPDetectionRequiresMTPComponentOrObject(t *testing.T) {
 	tmp := t.TempDir()
 	plain := writeTestNinferV4(t, filepath.Join(tmp, "draft-only.ninfer"), neutrinoV4Spec("{{ messages }}"))
