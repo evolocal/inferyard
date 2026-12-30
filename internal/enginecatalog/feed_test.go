@@ -220,4 +220,17 @@ func TestRefreshRemoteRedactsQueryCredentialsInOutputMetaAndErrors(t *testing.T)
 	if failRes.Status != "offline_fallback" || bytes.Contains([]byte(failRes.URL+" "+failRes.Error), []byte(secret)) {
 		t.Fatalf("expected sanitized offline error without secret, got %+v", failRes)
 	}
+
+	for _, bad := range []string{
+		"//user:" + secret + "@example.invalid/feed",
+		"https://user:" + secret + "@example.invalid:badport/feed",
+	} {
+		rej := RefreshRemote(context.Background(), RefreshFeedOptions{
+			URL:      bad,
+			CacheDir: cacheDir,
+		})
+		if rej.Status != "rejected" || bytes.Contains([]byte(rej.URL+" "+rej.Error), []byte(secret)) {
+			t.Fatalf("expected sanitized rejected result for %q, got %+v", bad, rej)
+		}
+	}
 }

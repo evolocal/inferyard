@@ -171,7 +171,7 @@ func SanitizeFeedURL(raw string) string {
 	}
 	u, err := url.Parse(t)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return strings.SplitN(strings.SplitN(t, "?", 2)[0], "#", 2)[0]
+		return ""
 	}
 	return u.Scheme + "://" + u.Host + u.Path
 }
@@ -201,11 +201,12 @@ func sanitizeFeedError(err error) string {
 		return cmp.Or(inner, op+" failed")
 	}
 	msg := err.Error()
-	if idx := strings.IndexAny(msg, "?#"); idx >= 0 {
+	if strings.ContainsAny(msg, "?#@") {
 		for _, tok := range strings.Fields(msg) {
 			trimmed := strings.Trim(tok, `"'()[]<>.,;:`)
-			if strings.Contains(trimmed, "://") && strings.ContainsAny(trimmed, "?#") {
-				msg = strings.ReplaceAll(msg, trimmed, SanitizeFeedURL(trimmed))
+			if (strings.Contains(trimmed, "://") || strings.HasPrefix(trimmed, "//")) && strings.ContainsAny(trimmed, "?#@") {
+				safe := cmp.Or(SanitizeFeedURL(trimmed), "[redacted-url]")
+				msg = strings.ReplaceAll(msg, trimmed, safe)
 			}
 		}
 	}

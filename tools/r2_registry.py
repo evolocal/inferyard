@@ -380,16 +380,38 @@ def rollback_verified_engine_snapshot(
             runner=runner,
             error_cls=error_cls,
         )
-    copy_s3_object(
-        src_key,
-        "engines/verified.json",
-        bucket=clean_bucket,
-        endpoint_url=clean_ep,
-        content_type=JSON_CONTENT_TYPE,
-        cache_control=MUTABLE_CACHE_CONTROL,
-        runner=runner,
-        error_cls=error_cls,
-    )
+        try:
+            copy_s3_object(
+                src_key,
+                "engines/verified.json",
+                bucket=clean_bucket,
+                endpoint_url=clean_ep,
+                content_type=JSON_CONTENT_TYPE,
+                cache_control=MUTABLE_CACHE_CONTROL,
+                runner=runner,
+                error_cls=error_cls,
+            )
+        except Exception as copy_exc:
+            live_after = budget.read_s3_json_object(clean_bucket, clean_ep, "engines/verified.json", runner=runner)
+            if live_after != doc and prev_manifest is not None:
+                prev_path = Path(tmp) / "prev-manifest.json"
+                prev_path.write_text(json.dumps(prev_manifest, indent=2) + "\n", encoding="utf-8")
+                try:
+                    upload_file_with_retry(
+                        prev_path,
+                        bucket=clean_bucket,
+                        key="engines/manifest.json",
+                        endpoint_url=clean_ep,
+                        content_type=JSON_CONTENT_TYPE,
+                        cache_control=MUTABLE_CACHE_CONTROL,
+                        runner=runner,
+                        error_cls=error_cls,
+                    )
+                except Exception as restore_exc:
+                    raise error_cls(
+                        f"{copy_exc}; failed to restore previous engines/manifest.json: {restore_exc}"
+                    ) from copy_exc
+            raise
     print(f"Restored engines/manifest.json and engines/verified.json from {src_key}")
     return target_sha, src_key
 

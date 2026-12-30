@@ -229,6 +229,79 @@ class SyncR2EngineSnapshotTests(unittest.TestCase):
                     runner=fake_runner,
                 )
 
+    def test_rollback_restores_previous_manifest_when_verified_copy_fails(self) -> None:
+        target_sha = "a" * 64
+        blob_sha = "b" * 64
+        blob_key = f"engines/blobs/{blob_sha}/engine.tar.gz"
+        snap_doc = {
+            "schema_version": 1,
+            "mirror_base": "https://updates.evolocal.ai",
+            "engines": {
+                "llama-cpp": {
+                    "releases": [
+                        {
+                            "builds": [
+                                {
+                                    "artifacts": [
+                                        {
+                                            "id": "eng-1",
+                                            "family": "llama-cpp",
+                                            "release_id": "b1",
+                                            "platform": "darwin/arm64",
+                                            "role": "engine",
+                                            "filename": "engine.tar.gz",
+                                            "url": "https://example.invalid/engine.tar.gz",
+                                            "sha256": blob_sha,
+                                            "bytes": 64,
+                                            "tier2_mirror": True,
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            },
+        }
+        prev_manifest: dict[str, budget.JsonData] = {"schema_version": 1, "tier": "tier2", "assets": [{"id": "old"}], "retired": []}
+        live_verified: dict[str, budget.JsonData] = {"schema_version": 1, "engines": {}}
+        state: dict[str, dict[str, budget.JsonData]] = {"engines/manifest.json": prev_manifest, "engines/verified.json": live_verified}
+
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["aws", "s3api", "list-buckets"]:
+                return _cp(0, json.dumps({"Buckets": [{"Name": BUCKET}]}))
+            if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                prefix = cmd[cmd.index("--prefix") + 1] if "--prefix" in cmd else ""
+                items = [{"Key": blob_key, "Size": 64}]
+                if prefix in ("", "engines/"):
+                    items.append({"Key": f"engines/snapshots/{target_sha}/verified.json", "Size": 512})
+                return _cp(0, json.dumps({"Contents": items, "IsTruncated": False}))
+            if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
+                key = cmd[3].split("/", 3)[3]
+                if key == f"engines/snapshots/{target_sha}/verified.json":
+                    return _cp(0, json.dumps(snap_doc))
+                if key in state:
+                    return _cp(0, json.dumps(state[key]))
+                return _cp(1, stderr="404 Not Found")
+            if cmd[:3] == ["aws", "s3", "cp"]:
+                key = cmd[4].split("/", 3)[3]
+                state[key] = json.loads(Path(cmd[3]).read_text(encoding="utf-8"))
+                return _cp(0)
+            if cmd[:3] == ["aws", "s3api", "copy-object"]:
+                return _cp(1, stderr="503 ServiceUnavailable")
+            raise AssertionError(f"unexpected cmd: {cmd}")
+
+        with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": ""}, clear=False):
+            with self.assertRaisesRegex(sync_mod.EngineSyncError, "503 ServiceUnavailable"):
+                sync_mod.rollback_verified_catalog(
+                    bucket=BUCKET,
+                    endpoint_url=ENDPOINT,
+                    rollback_sha256=target_sha,
+                    runner=fake_runner,
+                )
+        self.assertEqual(state["engines/manifest.json"], prev_manifest)
+        self.assertEqual(state["engines/verified.json"], live_verified)
+
 
 if __name__ == "__main__":
     unittest.main()
