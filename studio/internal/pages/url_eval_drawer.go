@@ -133,7 +133,7 @@ func (v *viewState) renderURLEvalDrawer() {
 	syncIn := func(peek bool) (string, string) {
 		raw := pick(peek, urlSig.Peek(), urlSig.Get())
 		tok := pick(peek, tokSig.Peek(), tokSig.Get())
-		return urlEvalSync(res, panel, urlPtr, tokPtr, raw, tok, nid)
+		return v.urlEvalSync(res, panel, urlPtr, tokPtr, raw, tok, nid)
 	}
 	modeSig := bindSignal(&st.urlEvalDrawer.mode, true)
 	footer := func() {
