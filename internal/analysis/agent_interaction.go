@@ -107,7 +107,7 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 		peakVRAM = res.Resources.PeakVRAMBytes
 	}
 
-	status, completeness := agentStatusAndCompleteness(stopReason)
+	status, completeness := agentStatusAndCompleteness(stopReason, res.Execution)
 	finishedAt := strings.TrimSpace(res.FinishedAt)
 	if finishedAt == "" {
 		finishedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -188,9 +188,14 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 	return rec, sp
 }
 
-func agentStatusAndCompleteness(completionStatus string) (string, string) {
+func agentStatusAndCompleteness(completionStatus string, exec *agentbench.ExecutionSummary) (string, string) {
 	switch completionStatus {
 	case agentbench.CompletionStatusCompleted:
+		return "completed", "complete"
+	case agentbench.CompletionStatusTaskFailed:
+		if exec != nil && exec.DriverExitCode != 0 {
+			return "failed", "partial"
+		}
 		return "completed", "complete"
 	case agentbench.CompletionStatusCancelled:
 		return "cancelled", "partial"

@@ -81,9 +81,9 @@ func rankCandidate(i int, c Candidate, intent string) candidateRank {
 	}
 	r.rate = float64(r.passed) / float64(r.total)
 	switch intent {
-	case "quality", "coding", "long_context":
+	case "quality", "coding":
 		r.qualified = true
-	case "fast":
+	case "fast", "long_context":
 		r.qualified = r.rate >= .5
 	default:
 		r.qualified = r.rate >= .5 && !c.ReferenceOnly && *ev.SpeedTPS >= DefaultSpeedFloorTPS
@@ -126,8 +126,8 @@ func (r candidateRank) inWindow(best candidateRank, intent string) bool {
 		return false
 	}
 	switch {
-	case intent == "long_context":
-		return best.atContext
+	case intent == "long_context" && !best.atContext:
+		return false
 	case intent == "fast" && best.qualified:
 		return true
 	case intent == "quality" || intent == "coding" || !best.qualified:
