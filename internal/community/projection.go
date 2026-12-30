@@ -279,44 +279,7 @@ func ResolveCatalogBinding(candidates []string, explicitArtifactID, modelsDir st
 	} else {
 		doc, _, _, _ = catalog.LoadBestCatalog()
 	}
-	known, byBase, ambiguous := map[string]bool{}, map[string]string{}, map[string]bool{}
-	if doc != nil {
-		addBase := func(raw, artID string) {
-			if strings.TrimSpace(raw) == "" {
-				return
-			}
-			key := strings.ToLower(portableBase(raw))
-			if key == "" {
-				return
-			}
-			if prev, ok := byBase[key]; !ok {
-				byBase[key] = artID
-			} else if prev != artID {
-				ambiguous[key] = true
-			}
-		}
-		for _, fam := range doc.Models {
-			for _, art := range fam.Artifacts {
-				if art.ID != "" {
-					known[art.ID] = true
-					for _, src := range []*catalog.RawSource{art.Sources.HF, art.Sources.ModelScope} {
-						if src != nil && src.Path != "" {
-							addBase(src.Path, art.ID)
-						}
-					}
-					if art.Sources.Polystrata != nil && art.Sources.Polystrata.GGUFSources != nil {
-						g := art.Sources.Polystrata.GGUFSources
-						addBase(g.Filename, art.ID)
-						addBase(g.HuggingFaceRepo, art.ID)
-						addBase(g.ModelScopeRepo, art.ID)
-					}
-				}
-			}
-		}
-		for k := range ambiguous {
-			delete(byBase, k)
-		}
-	}
+	known, byBase, byRepo := buildCatalogBindingIndex(doc)
 	if aid := strings.TrimSpace(explicitArtifactID); aid != "" {
 		if known[aid] {
 			return aid, "catalog_matched", nil
@@ -329,6 +292,13 @@ func ResolveCatalogBinding(candidates []string, explicitArtifactID, modelsDir st
 				return text, "catalog_matched", nil
 			}
 			if aid, ok := byBase[strings.ToLower(portableBase(text))]; ok {
+				return aid, "catalog_matched", nil
+			}
+		}
+	}
+	for _, cand := range candidates {
+		if text := strings.TrimSpace(cand); text != "" && !strings.EqualFold(text, "local") {
+			if aid, ok := byRepo[strings.ToLower(portableBase(text))]; ok {
 				return aid, "catalog_matched", nil
 			}
 		}

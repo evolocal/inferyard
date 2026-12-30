@@ -67,7 +67,7 @@ func launchConfigSummaryChips(cfg *community.LaunchConfig, ctxSize *int64) []str
 		chips = append(chips, "formal")
 	}
 	if cfg.MemoryOverride {
-		chips = append(chips, "memory override")
+		chips = append(chips, tr("reports.detail.memory_override_badge"))
 	}
 	if cfg.Tuning != nil && cfg.Tuning.AnswerClass != "" {
 		if lbl, _ := strataAnswerClassMeta(cfg.Tuning.AnswerClass); lbl != "" {
@@ -86,6 +86,9 @@ func launchConfigSummaryChips(cfg *community.LaunchConfig, ctxSize *int64) []str
 
 func parseDeepLinkStrataScalar(raw string) any {
 	t := strings.TrimSpace(raw)
+	if strings.HasPrefix(t, "str:") {
+		return strings.TrimPrefix(t, "str:")
+	}
 	switch t {
 	case "true":
 		return true

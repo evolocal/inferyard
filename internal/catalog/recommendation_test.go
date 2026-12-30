@@ -175,7 +175,7 @@ func TestRecommendationHybridNeedsFreeVRAMAndHostMemory(t *testing.T) {
 	}
 }
 
-func TestThinkingScoresPreferredWithOffFallback(t *testing.T) {
+func TestOnlyThinkingScoresAreRecommended(t *testing.T) {
 	cat, ev, hw := rankedFixture()
 	cat.Models = cat.Models[:3]
 	on := rankedMeasurement("llama-cpp", 85, 27)

@@ -62,6 +62,23 @@ class EnsureR2CorsTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(len(calls), 1)
 
+    def test_access_denied_is_non_fatal_warning(self) -> None:
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if "get-bucket-cors" in cmd:
+                return _cp(254, stderr="An error occurred (NoSuchCORSConfiguration)")
+            return _cp(254, stderr="An error occurred (AccessDenied) when calling PutBucketCors")
+
+        warn_buf = io.StringIO()
+        with contextlib.redirect_stderr(warn_buf):
+            rc = ensure_r2_cors(
+                "demo-bucket",
+                "https://acct.r2.cloudflarestorage.com",
+                allow_access_denied=True,
+                runner=fake_runner,
+            )
+        self.assertEqual(rc, 0)
+        self.assertIn("::warning::", warn_buf.getvalue())
+
     def test_access_denied_fails_non_zero(self) -> None:
         def deny_put(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if "get-bucket-cors" in cmd:

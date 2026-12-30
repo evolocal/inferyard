@@ -198,8 +198,8 @@ func TestDeepLinkAndLeaderboardMemoryOverridePropagation(t *testing.T) {
 	}
 
 	chips := launchConfigSummaryChips(&community.LaunchConfig{MemoryOverride: true}, nil)
-	if !slices.Contains(chips, "memory override") {
-		t.Fatalf("expected memory override chip, got %v", chips)
+	if !slices.Contains(chips, tr("reports.detail.memory_override_badge")) {
+		t.Fatalf("expected localized memory override chip %q, got %v", tr("reports.detail.memory_override_badge"), chips)
 	}
 
 	s.launchFromLeaderboardRow(leaderboardRow{

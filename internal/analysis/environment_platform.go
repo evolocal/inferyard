@@ -73,6 +73,25 @@ func extCPUSourceLimitation(source string) string {
 	}
 }
 
+func isWindowsPlaceholderValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	s, ok := v.(string)
+	if !ok {
+		return false
+	}
+	t := strings.ToLower(strings.TrimSpace(s))
+	return t == "" || t == "unknown" || t == "unavailable"
+}
+
+func hasActiveWindowsPowerField(f string, snapshots []dict, conditions dict) bool {
+	if !isWindowsPlaceholderValue(conditions[f]) {
+		return true
+	}
+	return slices.ContainsFunc(snapshots, func(s dict) bool { return !isWindowsPlaceholderValue(s[f]) })
+}
+
 func environmentFieldsForPlatform(isDarwin, isWindows bool, snapshots []dict, conditions dict) []string {
 	if isDarwin {
 		return MacOSFields
@@ -82,8 +101,7 @@ func environmentFieldsForPlatform(isDarwin, isWindows bool, snapshots []dict, co
 	}
 	fields := append(make([]string, 0, len(WindowsFields)+len(windowsOptionalPowerFields)), WindowsFields...)
 	for _, f := range windowsOptionalPowerFields {
-		_, inCond := conditions[f]
-		if inCond || slices.ContainsFunc(snapshots, func(s dict) bool { return s[f] != nil }) {
+		if hasActiveWindowsPowerField(f, snapshots, conditions) {
 			fields = append(fields, f)
 		}
 	}
@@ -123,16 +141,18 @@ func assessWindowsPowerPolicies(snapshots []dict, conditions dict) dict {
 		}
 	}
 	for _, f := range windowsOptionalPowerFields {
-		cv, inCond := conditions[f]
-		if !inCond && !slices.ContainsFunc(snapshots, func(s dict) bool { return s[f] != nil }) {
+		if !hasActiveWindowsPowerField(f, snapshots, conditions) {
 			continue
 		}
+		cv := conditions[f]
+		hasFrozen := !isWindowsPlaceholderValue(cv)
 		for i, s := range snapshots {
 			val := s[f]
+			missing := isWindowsPlaceholderValue(val)
 			ps.addConds(
-				condTag{val == nil, "windows_power_policy_unavailable:" + f},
-				condTag{val != nil && i > 0 && !deepEqualJSON(val, snapshots[0][f]), "windows_power_policy_changed:" + f},
-				condTag{inCond && val != nil && !deepEqualJSON(val, cv), "windows_power_policy_frozen_mismatch:" + f},
+				condTag{missing, "windows_power_policy_unavailable:" + f},
+				condTag{!missing && i > 0 && !deepEqualJSON(val, snapshots[0][f]), "windows_power_policy_changed:" + f},
+				condTag{hasFrozen && !missing && !deepEqualJSON(val, cv), "windows_power_policy_frozen_mismatch:" + f},
 			)
 		}
 	}

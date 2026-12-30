@@ -5,6 +5,8 @@ import (
 	"math"
 	"regexp"
 	"strings"
+
+	"inferyard/internal/catalog"
 )
 
 const (
@@ -123,4 +125,53 @@ func sanitizeFeedbackSingleLine(v string) string {
 func sanitizeFeedbackMultiline(v string) string {
 	norm := strings.ReplaceAll(strings.ReplaceAll(v, "\r\n", "\n"), "\r", "\n")
 	return strings.TrimSpace(stripFeedbackControlRunes(norm))
+}
+
+func buildCatalogBindingIndex(doc *catalog.RawCatalog) (map[string]bool, map[string]string, map[string]string) {
+	known, byBase, ambiguous := map[string]bool{}, map[string]string{}, map[string]bool{}
+	byRepo, ambiguousRepo := map[string]string{}, map[string]bool{}
+	if doc == nil {
+		return known, byBase, byRepo
+	}
+	addKey := func(target map[string]string, amb map[string]bool, raw, artID string) {
+		if strings.TrimSpace(raw) == "" {
+			return
+		}
+		key := strings.ToLower(portableBase(raw))
+		if key == "" {
+			return
+		}
+		if prev, ok := target[key]; !ok {
+			target[key] = artID
+		} else if prev != artID {
+			amb[key] = true
+		}
+	}
+	for _, fam := range doc.Models {
+		for _, art := range fam.Artifacts {
+			if art.ID == "" {
+				continue
+			}
+			known[art.ID] = true
+			for _, src := range []*catalog.RawSource{art.Sources.HF, art.Sources.ModelScope} {
+				if src != nil {
+					addKey(byBase, ambiguous, src.Path, art.ID)
+					addKey(byRepo, ambiguousRepo, src.Repo, art.ID)
+				}
+			}
+			if art.Sources.Polystrata != nil && art.Sources.Polystrata.GGUFSources != nil {
+				g := art.Sources.Polystrata.GGUFSources
+				addKey(byBase, ambiguous, g.Filename, art.ID)
+				addKey(byRepo, ambiguousRepo, g.HuggingFaceRepo, art.ID)
+				addKey(byRepo, ambiguousRepo, g.ModelScopeRepo, art.ID)
+			}
+		}
+	}
+	for k := range ambiguous {
+		delete(byBase, k)
+	}
+	for k := range ambiguousRepo {
+		delete(byRepo, k)
+	}
+	return known, byBase, byRepo
 }
