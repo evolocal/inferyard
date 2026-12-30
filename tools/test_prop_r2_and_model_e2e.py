@@ -323,6 +323,7 @@ class R2AndModelE2EPropTests(unittest.TestCase):
             fake_bin.write_text("", encoding="utf-8")
             fake_model.write_bytes(b"gguf")
             details = {"details": {"model": {"path": str(fake_model)}, "template": {"sha256": "a" * 64}, "engine": {"path": str(fake_bin), "sha256": "b" * 64}}}
+            win_details = {"details": {"model": {"path": r"C:\Users\runneradmin\models\model.gguf"}, "template": {"sha256": "a" * 64}, "engine": {"path": r"C:\Users\runneradmin\bin\llama-server.exe", "sha256": "b" * 64}}}
             for trial in range(50):
                 build = rng.randint(1, 999999)
                 build = 10744 if build == 10743 else build
@@ -340,8 +341,9 @@ class R2AndModelE2EPropTests(unittest.TestCase):
                 (ops / "configs/linux.example.toml").write_text(tpl_text, encoding="utf-8")
                 (ops / "bundles/zh-smoke.json").write_text(json.dumps({"version": f"1.{trial}.0"}), encoding="utf-8")
                 fake_env = {"profile": "performance", "governor": "performance", "epp": "performance" if rng.randrange(2) else None, "ac_online": bool(rng.randrange(2))}
+                active_details = win_details if trial == 0 else details
                 with mock.patch.object(linux_candidate, "_linux_environment_snapshot", return_value=fake_env), mock.patch("subprocess.run", return_value=completed):
-                    cand = linux_candidate.prepare_linux_candidate(lambda _: (0, details), root, ops, "zh-smoke", model=fake_model, engine_binary=fake_bin, source_args=[], port=port)
+                    cand = linux_candidate.prepare_linux_candidate(lambda _, d=active_details: (0, d), root, ops, "zh-smoke", model=fake_model, engine_binary=fake_bin, source_args=[], port=port)
                 doc = tomllib.loads(cand.read_text(encoding="utf-8"))
                 ctx, sargs = f"seed={seed} trial={trial} fmt={fmt} ver_line={ver_line!r}", doc["engine"]["startup_args"]
                 self.assertEqual((doc["engine"]["release"], doc["generation"]["reasoning_mode"]), (f"prism-b{build}-{commit}", "off"), msg=ctx)

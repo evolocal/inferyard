@@ -64,7 +64,7 @@ func TestPropStudioUpdaterFallbackTimeoutStickyFlagAndMetaCleanup(t *testing.T) 
 				APIURL:            primarySrv.URL + "/latest.json",
 				FallbackAPIURL:    fallbackSrv.URL + "/latest.json",
 				CurrentVersion:    "1.0.0",
-				CheckTimeout:      35 * time.Millisecond,
+				CheckTimeout:      150 * time.Millisecond,
 				AllowInsecureHTTP: true,
 				InspectTarget:     func() updateInstallTarget { return updateInstallTarget{CanSelfUpdate: true} },
 			})
