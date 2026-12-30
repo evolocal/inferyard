@@ -26,13 +26,13 @@ final class EnginesRealUITests: StudioUITestCase {
         selectTab("已安装", timeout: 15)
         expectText("已安装的模型", timeout: 25)
         if enabled.contains("llama-cpp") {
-            expectInstalledModelCard(title: "inferyard-tiny-qwen3-q4km.gguf", format: "GGUF", timeout: 20)
+            expectInstalledModelCard(title: "inferyard-tiny-gemma4-vl-q8_0.gguf", format: "GGUF", timeout: 20)
         }
         if enabled.contains("mlx-lm") {
-            expectInstalledModelCard(title: "tiny-qwen3-mlx", format: "目录模型", timeout: 20)
+            expectInstalledModelCard(title: "tiny-gemma4-vl-mlx", format: "目录模型", timeout: 20)
         }
         if enabled.contains("vllm") {
-            expectInstalledModelCard(title: "tiny-qwen3-hf", format: "目录模型", timeout: 20)
+            expectInstalledModelCard(title: "tiny-gemma4-vl-hf", format: "目录模型", timeout: 20)
         }
         if enabled.contains("polystrata") && !polystrataModel.isEmpty {
             expectInstalledModelCard(title: polystrataModel, format: "PolyStrata 模型包", timeout: 20)
@@ -54,9 +54,9 @@ final class EnginesRealUITests: StudioUITestCase {
         // llama-cpp is the benchmark engine on Metal-less VM runners, where the single
         // pelican case can decode the full ~8k-token budget in ~720s on 3 vCPUs.
         let targets: [(family: String, engineName: String, prefix: String, modelOption: String, upgradeTimeout: TimeInterval, startTimeout: TimeInterval, benchTimeout: TimeInterval)] = [
-            ("llama-cpp", "llama.cpp · PrismML · b10743", "llama.cpp · PrismML · ", "inferyard-tiny-qwen3-q4km.gguf", 300, 120, 1200),
-            ("mlx-lm", "mlx-lm · 0.31.1", "mlx-lm · ", "tiny-qwen3-mlx", 300, 180, 720),
-            ("vllm", "vLLM · 0.30.0+cpu", "vLLM · ", "tiny-qwen3-hf", 600, 240, 720),
+            ("llama-cpp", "llama.cpp · PrismML · b10743", "llama.cpp · PrismML · ", "inferyard-tiny-gemma4-vl-q8_0.gguf", 300, 120, 1200),
+            ("mlx-lm", "mlx-lm · 0.31.1", "mlx-lm · ", "tiny-gemma4-vl-mlx", 300, 180, 720),
+            ("vllm", "vLLM · 0.30.0+cpu", "vLLM · ", "tiny-gemma4-vl-hf", 600, 240, 720),
             ("polystrata", "PolyStrata · v0.2.20-poly.4", "PolyStrata · ", polystrataModel, 900, 360, 1200),
         ]
         for target in targets where enabled.contains(target.family) {

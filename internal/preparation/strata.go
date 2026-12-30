@@ -347,8 +347,20 @@ func resolveDirectStrataOrPolyGGUF(opts PolystrataResolveOptions, system string,
 	if polyExe == "" {
 		return strataErr("local_engine_polystrata_engine_missing")
 	}
+	derived := map[string]any{"exe": polyExe, "args": []string{"--model", opts.ModelInput}, "cwd": root, "port": port}
+	if opts.IncludeVision == nil || *opts.IncludeVision {
+		if comp := config.ResolveModelCompanions(opts.ModelInput); comp.HasMissingMMProj() {
+			return strataErr("mmproj_companion_missing")
+		} else if len(comp.MMProjPaths) > 0 {
+			polyDir, _ := splitRawParentBase(polyExe)
+			vexeCand := filepath.Join(polyDir, "strata-vision"+map[bool]string{true: ".exe"}[system == "Windows"])
+			if vexe := resolveStrictOrEmpty(vexeCand); !fileio.IsLinkedPath(polyDir) && isUsableBinary(vexeCand, system) && vexe != "" {
+				derived["vision"] = map[string]any{"exe": vexe, "mmproj": comp.MMProjPaths[0], "model": opts.ModelInput}
+			}
+		}
+	}
 	return finalizeDirectStrataDerived(opts, md, opts.ModelInput, polyExe, discoverPolystrataTokenizerDir(opts.Installation, opts.ModelInput), system,
-		map[string]any{"exe": polyExe, "args": []string{"--model", opts.ModelInput}, "cwd": root, "port": port}, true), nil
+		derived, true), nil
 }
 
 func polystrataDeclaredContext(installation map[string]any, modelInput string) (*int, error) {

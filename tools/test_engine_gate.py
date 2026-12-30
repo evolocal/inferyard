@@ -920,7 +920,7 @@ class TestDiscoverAndPromote(unittest.TestCase):
             self.assertEqual(env["APC_DISK_ENABLED"], "0")
             self.assertEqual(cwd, root / "mlx-vlm-serve")
 
-        def run_fake_server(apc_enabled: bool, cached_turn2: int) -> None:
+        def run_fake_server(apc_enabled: bool, cached_turn2: int, cached_turn3: int = 0) -> int:
             turns = [0]
 
             class Handler(BaseHTTPRequestHandler):
@@ -938,7 +938,7 @@ class TestDiscoverAndPromote(unittest.TestCase):
                     length = int(self.headers.get("Content-Length", "0"))
                     self.rfile.read(length)
                     turns[0] += 1
-                    cached = cached_turn2 if turns[0] >= 2 else 0
+                    cached = cached_turn2 if turns[0] == 2 else (cached_turn3 if turns[0] >= 3 else 0)
                     resp = {
                         "choices": [{"message": {"role": "assistant", "content": "OK"}}],
                         "usage": {"prompt_tokens": 100, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": cached}},
@@ -954,16 +954,18 @@ class TestDiscoverAndPromote(unittest.TestCase):
             thread.start()
             try:
                 _verify_vlm_apc(f"http://127.0.0.1:{srv.server_port}", "/m", 5.0)
+                return turns[0]
             finally:
                 srv.shutdown()
                 srv.server_close()
                 thread.join(timeout=2.0)
 
-        run_fake_server(apc_enabled=True, cached_turn2=80)
+        self.assertEqual(run_fake_server(apc_enabled=True, cached_turn2=80), 2)
+        self.assertEqual(run_fake_server(apc_enabled=True, cached_turn2=0, cached_turn3=128), 3)
         with self.assertRaisesRegex(RuntimeError, "apc_enabled=true"):
             run_fake_server(apc_enabled=False, cached_turn2=80)
         with self.assertRaisesRegex(RuntimeError, "did not reuse shared prefix"):
-            run_fake_server(apc_enabled=True, cached_turn2=0)
+            run_fake_server(apc_enabled=True, cached_turn2=0, cached_turn3=0)
 
 
 class TestSplashIntegration(unittest.TestCase):

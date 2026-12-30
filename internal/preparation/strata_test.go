@@ -46,6 +46,36 @@ func TestResolvePolystrataAndStrataIsolation(t *testing.T) {
 	if err != nil || res.Backend != "metal" || res.ServedModel != "Gemma4-Test" || res.FallbackTokenizer != tokDirReal || res.DerivedConfig["exe"] != polyExeReal {
 		t.Fatalf("direct gguf resolution failed: %+v err=%v", res, err)
 	}
+	// Direct GGUF with sibling mmproj companion wires strata-vision automatically unless IncludeVision=false.
+	vlDir := filepath.Join(tmp, "models-vl")
+	vlGGUF := writeTestGGUF(t, filepath.Join(vlDir, "gemma4-vl.gguf"), 12,
+		ggufKV{"general.name", "Gemma4-VL"}, ggufKV{"general.architecture", "gemma4"},
+		ggufKV{"gemma4.context_length", uint32(16384)}, ggufKV{"gemma4.block_count", uint32(4)},
+	)
+	vlMMProj := writeBytes(t, filepath.Join(vlDir, "mmproj-BF16.gguf"), []byte("mmproj"), 0o644)
+	vlMMProjReal, _ := evidence.ResolvePathStrict(vlMMProj)
+	writeJSONFixture(t, filepath.Join(vlDir, "source.json"), map[string]any{
+		"definition": "remote_model_source.v3",
+		"kind":       "gguf",
+		"path":       "gemma4-vl.gguf",
+		"companions": []map[string]any{{"role": "mmproj", "path": "mmproj-BF16.gguf"}},
+	})
+	resVL, err := ResolvePolystrataModel(PolystrataResolveOptions{
+		Installation: inst, ModelInput: vlGGUF, OutDir: outDir, ContextSize: IntPtr(2048), System: "Darwin", Port: 48857,
+	})
+	if err != nil {
+		t.Fatalf("direct VL gguf resolution failed: %v", err)
+	}
+	visCfg, _ := resVL.DerivedConfig["vision"].(map[string]any)
+	if visCfg == nil || !strings.HasPrefix(strVal(visCfg["exe"]), polyRootReal) || strVal(visCfg["mmproj"]) != vlMMProjReal || strVal(visCfg["model"]) != vlGGUF {
+		t.Fatalf("direct VL gguf vision config = %+v, want strata-vision + %s + %s", visCfg, vlMMProjReal, vlGGUF)
+	}
+	resVLNoVis, err := ResolvePolystrataModel(PolystrataResolveOptions{
+		Installation: inst, ModelInput: vlGGUF, OutDir: outDir, ContextSize: IntPtr(2048), System: "Darwin", Port: 48857, IncludeVision: BoolPtr(false),
+	})
+	if err != nil || resVLNoVis.DerivedConfig["vision"] != nil {
+		t.Fatalf("direct VL gguf IncludeVision=false = %+v err=%v", resVLNoVis.DerivedConfig, err)
+	}
 	badGGUF := writeTestGGUF(t, filepath.Join(tmp, "models", "llama.gguf"), 12, ggufKV{"general.architecture", "llama"}, ggufKV{"llama.context_length", uint32(8192)})
 	_, err = ResolvePolystrataModel(PolystrataResolveOptions{Installation: inst, ModelInput: badGGUF, OutDir: outDir, ContextSize: IntPtr(4096), System: "Darwin"})
 	assertPrepReason(t, err, "polystrata_gguf_architecture_unsupported")

@@ -24,27 +24,31 @@ ALL_UPGRADABLE_ENGINES: tuple[str, ...] = ("llama-cpp", "mlx-lm", "vllm", "polys
 LIGHTWEIGHT_ENGINES: tuple[str, ...] = ("llama-cpp", "mlx-lm", "vllm")
 LLAMA_BASE_URL = "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe/llama-prism-b10743-adfffbe-bin-macos-arm64.tar.gz"
 LLAMA_BASE_SHA256 = "596d257973080ca5011a4be50477c5f93ed1d231fcccfc2afb44bb573bb9629a"
-GGUF_MODEL_FILE = "inferyard-tiny-qwen3-q4km.gguf"
-GGUF_MODEL_DIR = "tiny-qwen3-gguf"
-GGUF_MODEL_URL = f"https://modelscope.cn/EvoLocal/inferyard-tiny-qwen3-GGUF/blob/41f8005b404b6f630cf8b905bd9eee800aff0dbf/{GGUF_MODEL_FILE}"
-GGUF_MODEL_FALLBACK_URL = f"https://huggingface.co/evolocal/inferyard-tiny-qwen3-GGUF/blob/00771731a8aecf5918cc079ce861d78cb0856396/{GGUF_MODEL_FILE}"
+GGUF_MODEL_FILE = "inferyard-tiny-gemma4-vl-q8_0.gguf"
+GGUF_MODEL_DIR = "tiny-gemma4-vl-gguf"
+GGUF_MODEL_URL = f"https://modelscope.cn/EvoLocal/inferyard-tiny-gemma4-vl-GGUF/blob/833ebdea08a74d3ee78eeed5d3e0783df2150f85/{GGUF_MODEL_FILE}"
+GGUF_MODEL_FALLBACK_URL = f"https://huggingface.co/evolocal/inferyard-tiny-gemma4-vl-GGUF/blob/5a63a6467e93dbd9779cb64b0c161d8b52c399f7/{GGUF_MODEL_FILE}"
+GGUF_MMPROJ_FILE = "mmproj-BF16.gguf"
+GGUF_MMPROJ_URL = f"https://modelscope.cn/models/EvoLocal/inferyard-tiny-gemma4-vl-GGUF/resolve/833ebdea08a74d3ee78eeed5d3e0783df2150f85/{GGUF_MMPROJ_FILE}"
+GGUF_MMPROJ_FALLBACK_URL = f"https://huggingface.co/evolocal/inferyard-tiny-gemma4-vl-GGUF/resolve/5a63a6467e93dbd9779cb64b0c161d8b52c399f7/{GGUF_MMPROJ_FILE}"
+GGUF_MMPROJ_SHA256 = "47430b499aeca2d38611c7714552614815b11135ab507d8e0de68a87989a8510"
 MLX_BASE_VERSION = "0.31.1"
-MLX_MODEL_URL = "https://modelscope.cn/EvoLocal/inferyard-tiny-qwen3-MLX-4bit/tree/262163480162685ee4a468d7b610c5c9baada1da"
-MLX_MODEL_FALLBACK_URL = "https://huggingface.co/evolocal/inferyard-tiny-qwen3-MLX-4bit/tree/13cd2a1932e1255d341b12e98ac5f963e72d33d2"
-MLX_MODEL_NAME = "tiny-qwen3-mlx"
+MLX_MODEL_URL = "https://modelscope.cn/EvoLocal/inferyard-tiny-gemma4-vl-MLX-4bit/tree/baa98a2522ea69e3b271e7ef7fa9077a45cc3305"
+MLX_MODEL_FALLBACK_URL = "https://huggingface.co/evolocal/inferyard-tiny-gemma4-vl-MLX-4bit/tree/65410de2bee6039a9b4b44aabe1d8f449dcd5197"
+MLX_MODEL_NAME = "tiny-gemma4-vl-mlx"
 VLLM_BASE_VERSION = "0.30.0"
 VLLM_BASE_WHEELS: tuple[str, ...] = (
     f"https://github.com/vllm-project/vllm/releases/download/v{VLLM_BASE_VERSION}/vllm-{VLLM_BASE_VERSION}%2Bcpu-cp312-cp312-macosx_11_0_arm64.whl",
     f"https://github.com/vllm-project/vllm-metal/releases/download/v{VLLM_BASE_VERSION}/vllm_metal-{VLLM_BASE_VERSION}-cp312-cp312-macosx_15_0_arm64.whl",
 )
-HF_MODEL_BASE = "https://modelscope.cn/models/EvoLocal/inferyard-tiny-qwen3/resolve/b2c335ca90addb5e853be84540e6ad6e1e8a3d87"
-HF_MODEL_FALLBACK_BASE = "https://huggingface.co/evolocal/inferyard-tiny-qwen3/resolve/5f345220ad570d036f727c6fe832b6e45908cd36"
-HF_MODEL_WEIGHTS_SHA256 = "7510a05f0022cf18f3f48a0b92a797ca4c5322f361a560ac1d8006a027b2f177"
-HF_MODEL_NAME = "tiny-qwen3-hf"
+HF_MODEL_BASE = "https://modelscope.cn/models/EvoLocal/inferyard-tiny-gemma4-vl/resolve/a917e354ec60a8af14315df958b61e0ff9916dad"
+HF_MODEL_FALLBACK_BASE = "https://huggingface.co/evolocal/inferyard-tiny-gemma4-vl/resolve/290afa9bdad7fe6db71e10fe8ff23c3ec3ccb5b1"
+HF_MODEL_WEIGHTS_SHA256 = "914eeb7fa3bc803ba7bfe64c7bf917afab962817a7bb96fbb0a3086d3146a264"
+HF_MODEL_NAME = "tiny-gemma4-vl-hf"
 HF_MODEL_FILES = (
-    "added_tokens.json", "config.json", "generation_config.json", "merges.txt",
-    "model.safetensors", "special_tokens_map.json", "tokenizer.json",
-    "tokenizer_config.json", "vocab.json",
+    "chat_template.jinja", "config.json", "generation_config.json",
+    "model.safetensors", "processor_config.json", "tokenizer.json",
+    "tokenizer_config.json",
 )
 POLYSTRATA_DOWNGRADED_VERSION = "v0.2.20-poly.4"
 
@@ -192,6 +196,16 @@ def stage_engines_environment(
             shutil.rmtree(eng_dir, ignore_errors=True); eng_dir.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run([str(cli), "engine", "prepare", "--source", LLAMA_BASE_URL, "--expected-sha256", LLAMA_BASE_SHA256, "--out", str(eng_dir)], env=cli_env, check=True)
         gguf_dir = _ensure_cli_model(cache_dir / f"models/{GGUF_MODEL_DIR}", cache_dir / f"models/{GGUF_MODEL_DIR}/{GGUF_MODEL_FILE}", cli, cli_env, "gguf", GGUF_MODEL_URL, fallback_source=GGUF_MODEL_FALLBACK_URL)
+        mmproj_dst = gguf_dir / GGUF_MMPROJ_FILE
+        if not mmproj_dst.is_file():
+            _download_file(GGUF_MMPROJ_URL, mmproj_dst, fallback_urls=(GGUF_MMPROJ_FALLBACK_URL,), expected_sha256=GGUF_MMPROJ_SHA256)
+        src_meta = gguf_dir / "source.json"
+        if src_meta.is_file():
+            doc = load_json_dict(src_meta)
+            comps = doc.get("companions")
+            if not (isinstance(comps, list) and any(isinstance(c, dict) and c.get("role") == "mmproj" for c in comps)):
+                doc["companions"] = [{"role": "mmproj", "path": GGUF_MMPROJ_FILE, "sha256": GGUF_MMPROJ_SHA256}]
+                write_json(src_meta, doc)
         clone_tree_cow(eng_dir, workspace / "engines/llama-prism-b10743")
         clone_tree_cow(gguf_dir, workspace / f"models/{GGUF_MODEL_DIR}")
     if "mlx-lm" in engines:

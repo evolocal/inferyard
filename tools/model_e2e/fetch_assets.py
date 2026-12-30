@@ -17,10 +17,16 @@ if str(_TOOLS_DIR) not in sys.path:
 from engine_gate._util import DEFAULT_MANIFEST_PATH, ensure_cached_file
 from engine_gate.cache import mirror_blob_url
 from engine_gate.engines import (
+    GGUF_MMPROJ_FALLBACK_URL,
+    GGUF_MMPROJ_FILENAME,
+    GGUF_MMPROJ_SHA256,
+    GGUF_MMPROJ_URL,
     GGUF_MODEL_FALLBACK_URL,
     GGUF_MODEL_FILENAME,
     GGUF_MODEL_SHA256,
     GGUF_MODEL_URL,
+    GGUF_SOURCE_JSON_FALLBACK_URL,
+    GGUF_SOURCE_JSON_URL,
 )
 from engine_gate.manifest import load_catalog
 from engine_gate.models import ArtifactSpec, ReleaseSpec, VerifiedCatalog
@@ -47,10 +53,25 @@ def fetch_tiny_gguf(
     timeout_s: float = 300.0,
     fetcher: FileFetcher = ensure_cached_file,
 ) -> Path:
-    """Download and SHA-256 verify the EvoLocal tiny Qwen3 GGUF fixture (ModelScope primary, HF fallback)."""
+    """Download and SHA-256 verify the EvoLocal tiny Gemma 4 VL GGUF fixture and mmproj companion (ModelScope primary, HF fallback)."""
     dest = dest_dir / filename
     fallbacks = (fallback_url,) if fallback_url and fallback_url != url else ()
-    return fetcher(url, dest, timeout_s=timeout_s, expected_sha256=sha256, fallback_urls=fallbacks)
+    model_path = fetcher(url, dest, timeout_s=timeout_s, expected_sha256=sha256, fallback_urls=fallbacks)
+    if url == GGUF_MODEL_URL and filename == GGUF_MODEL_FILENAME:
+        fetcher(
+            GGUF_MMPROJ_URL,
+            dest_dir / GGUF_MMPROJ_FILENAME,
+            timeout_s=timeout_s,
+            expected_sha256=GGUF_MMPROJ_SHA256,
+            fallback_urls=(GGUF_MMPROJ_FALLBACK_URL,),
+        )
+        fetcher(
+            GGUF_SOURCE_JSON_URL,
+            dest_dir / "source.json",
+            timeout_s=timeout_s,
+            fallback_urls=(GGUF_SOURCE_JSON_FALLBACK_URL,),
+        )
+    return model_path
 
 
 def resolve_engine_specs(
@@ -147,7 +168,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
 
-    m = sub.add_parser("fetch-model", help="Download and verify the EvoLocal tiny Qwen3 GGUF model.")
+    m = sub.add_parser("fetch-model", help="Download and verify the EvoLocal tiny Gemma 4 VL GGUF model and mmproj companion.")
     m.add_argument("--dest-dir", type=Path, required=True)
     m.add_argument("--timeout", type=float, default=300.0)
     m.add_argument("--json", dest="as_json", action="store_true")

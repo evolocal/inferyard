@@ -185,6 +185,13 @@ func candBundleHasSVG(bundle map[string]any) bool {
 	return slices.ContainsFunc(mapSliceFromAny(bundle["cases"]), func(cm map[string]any) bool { return strVal(cm["category"]) == "svg" })
 }
 
+func candBundleHasVision(bundle map[string]any) bool {
+	return slices.ContainsFunc(mapSliceFromAny(bundle["cases"]), func(cm map[string]any) bool {
+		atts, ok := cm["attachments"].([]any)
+		return ok && len(atts) > 0
+	})
+}
+
 func candBundleTargetMaxTokens(bundle map[string]any, mode string) int {
 	hints, hasSVG := bundles.EffectiveExecutionHints(bundle, ""), candBundleHasSVG(bundle)
 	key, svgDef, baseDef := "default_max_tokens", DefaultContextSize, 512
@@ -219,7 +226,7 @@ type candBatchContext struct {
 	installation, runtime, environment                                                         map[string]any
 	inferredMode, engineLocator, family, system, modelInput, results, resolvedMode, budgetMode string
 	port, batchContext                                                                         int
-	reusingManaged                                                                             bool
+	reusingManaged, polystrataIncludeVision                                                    bool
 	polystrataMinCtx                                                                           *int
 	securityOverride                                                                           *modelSecurityOverride
 }
@@ -689,7 +696,7 @@ func candResolveTargetLaunch(ctx context.Context, bctx *candBatchContext, out st
 		res, err := ResolvePolystrataModel(PolystrataResolveOptions{
 			Ctx: ctx, Installation: bctx.installation, ModelInput: bctx.modelInput, OutDir: out,
 			ContextSize: bctx.opts.ContextSize, System: bctx.system, ServedModel: bctx.opts.ServedModel,
-			Port: bctx.port, IncludeVision: BoolPtr(false), ManagedLogPath: psLogPath, MinContext: bctx.polystrataMinCtx, GPUProbe: bctx.opts.GPUProbe,
+			Port: bctx.port, IncludeVision: BoolPtr(bctx.polystrataIncludeVision), ManagedLogPath: psLogPath, MinContext: bctx.polystrataMinCtx, GPUProbe: bctx.opts.GPUProbe,
 		})
 		if err != nil {
 			return candPreparedLaunch{}, cachedAdopted, err
@@ -1010,7 +1017,8 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 	bctx := &candBatchContext{
 		opts: opts, installation: inst, runtime: rt, inferredMode: inferredMode, engineLocator: engineLocator,
 		family: family, system: plat.System, modelInput: modelInput, results: results, port: port,
-		reusingManaged: reusingManaged, environment: candEnvironmentSnapshot(ctx, opts.EnvSnapshot),
+		reusingManaged: reusingManaged, polystrataIncludeVision: slices.ContainsFunc(targets, func(t candBundleTarget) bool { return candBundleHasVision(t.bundle) }),
+		environment: candEnvironmentSnapshot(ctx, opts.EnvSnapshot),
 		resolvedMode: resolvedMode, budgetMode: budgetMode, batchContext: batchCtx, polystrataMinCtx: psMinCtx, securityOverride: secOv,
 	}
 
