@@ -41,11 +41,12 @@ class EngineGateAwaitingWarningTests(unittest.TestCase):
         base_cat = load_catalog(DEFAULT_MANIFEST_PATH)
         cand_engines = dict(base_cat.engines)
         strata_fam = cand_engines["strata"]
+        next_ver = f"{strata_fam.releases[0].version}-next"
         upgraded_rel = replace(
             strata_fam.releases[0],
-            id="strata-v0.2.46",
-            version="v0.2.46",
-            revision="v0.2.46",
+            id=f"strata-{next_ver}",
+            version=next_ver,
+            revision=next_ver,
         )
         cand_engines["strata"] = replace(strata_fam, releases=(upgraded_rel,))
         cand_cat = replace(base_cat, engines=cand_engines)
@@ -68,9 +69,9 @@ class EngineGateAwaitingWarningTests(unittest.TestCase):
             self.assertEqual(rc, EXIT_PASS)
             outputs = gh_out.read_text(encoding="utf-8")
             self.assertIn("awaiting_runner_count=1", outputs)
-            self.assertIn("awaiting_runner_tracks=strata@v0.2.46", outputs)
+            self.assertIn(f"awaiting_runner_tracks=strata@{next_ver}", outputs)
             self.assertIn("::warning::", buf.getvalue())
-            self.assertIn("strata@v0.2.46", buf.getvalue())
+            self.assertIn(f"strata@{next_ver}", buf.getvalue())
 
 
 if __name__ == "__main__":
