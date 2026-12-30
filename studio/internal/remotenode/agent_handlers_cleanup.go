@@ -11,13 +11,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"inferyard/internal/cleanup"
 	"inferyard/internal/engine"
 	"inferyard/internal/logging"
 	"inferyard/internal/provisioning"
-	"inferyard/internal/store"
 	"inferyard/studio/internal/remote"
 )
 
@@ -63,70 +61,21 @@ func hasActiveJobsInDB(ref *agentDBRef, stateDir string) bool {
 	return ok
 }
 
-func activeWorkspaceOwnerLogs(ws string, receipts *ReceiptStore) (map[string]struct{}, *remote.RPCError) {
-	active := map[string]struct{}{}
-	inspectJSON := func(raw []byte) {
-		var doc struct {
-			PID        int64  `json:"pid"`
-			StartTicks int64  `json:"start_ticks"`
-			LogFile    string `json:"log_file"`
-		}
-		if json.Unmarshal(raw, &doc) != nil {
-			return
-		}
-		logFile := strings.TrimSpace(doc.LogFile)
-		if logFile == "" || filepath.Base(logFile) != logFile {
-			return
-		}
-		if doc.PID <= 0 || doc.StartTicks <= 0 || receipts == nil || receipts.isLiveIdentity(doc.PID, doc.StartTicks) {
-			active[logFile] = struct{}{}
-		}
+func inspectWorkspaceOwnerLogs(ws string, receipts *ReceiptStore) (map[string]struct{}, *remote.RPCError) {
+	var ticksFn func(int) (int64, error)
+	if receipts != nil && receipts.ops.ReadTicks != nil {
+		readTicks := receipts.ops.ReadTicks
+		ticksFn = func(pid int) (int64, error) { return readTicks(int64(pid)) }
 	}
-	dbPath := filepath.Join(ws, store.WorkspaceDBFileName)
-	info, statErr := os.Lstat(dbPath)
-	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-		return nil, rpcErrFailed(statErr.Error())
-	}
-	if statErr == nil {
-		if isLinkOrReparse(info) {
-			return nil, rpcErrInvalid("workspace_cleanup_symlink_refused")
-		}
-		if !info.Mode().IsRegular() {
-			return nil, rpcErrFailed("workspace_db_not_regular")
-		}
-		wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws, AllowDeleteFallback: true})
-		if err != nil {
-			if !errors.Is(err, os.ErrNotExist) {
-				return nil, rpcErrFailed(err.Error())
+	active, err := cleanup.ActiveWorkspaceEngineLogs(ws, ticksFn)
+	if err != nil {
+		if be, ok := cleanup.IsBlocked(err); ok {
+			if be.Code == "symlink_refused" {
+				return nil, rpcErrInvalid("workspace_cleanup_symlink_refused")
 			}
-		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			rows, lErr := wdb.ListServiceOwners(ctx)
-			cancel()
-			_ = wdb.Close()
-			if lErr != nil {
-				return nil, rpcErrFailed(lErr.Error())
-			}
-			for _, row := range rows {
-				inspectJSON([]byte(row.OwnerJSON))
-			}
+			return nil, &remote.RPCError{Code: be.Code, Message: be.Message}
 		}
-	}
-	inspectFile := func(ownerFile string) {
-		if !isPlainRegularFile(ownerFile) {
-			return
-		}
-		if raw, err := os.ReadFile(ownerFile); err == nil {
-			inspectJSON(raw)
-		}
-	}
-	inspectFile(filepath.Join(ws, "logs", "engine-owner.json"))
-	if entries, err := os.ReadDir(filepath.Join(ws, "engine-owners")); err == nil {
-		for _, ent := range entries {
-			if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".json") {
-				inspectFile(filepath.Join(ws, "engine-owners", ent.Name()))
-			}
-		}
+		return nil, rpcErrFailed(err.Error())
 	}
 	return active, nil
 }
@@ -372,7 +321,7 @@ func (a *Agent) cleanManagedStateAndWorkspacesLocked() any {
 				checkRPC(rpcErrFailed(cErr.Error()))
 			}
 		}
-		wsOwnerLogs := mustRPC(activeWorkspaceOwnerLogs(ws, a.receipts))
+		wsOwnerLogs := mustRPC(inspectWorkspaceOwnerLogs(ws, a.receipts))
 		for _, name := range remoteWorkspaceArtifactDirs {
 			if root := filepath.Join(ws, name); checkRealDir(root) {
 				rmEntries(root, ws, nil)

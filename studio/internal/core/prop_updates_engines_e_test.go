@@ -402,7 +402,7 @@ func TestPropEngineCheckKeySymlinkLibsAndReceiptChanges(t *testing.T) {
 		ws := filepath.Join(root, "ws")
 		engDir := filepath.Join(ws, "engines", "eng")
 		propUEMkdir(t, engDir)
-		engBin := filepath.Join(engDir, "llama-server")
+		engBin := filepath.Join(engDir, pickStr(runtime.GOOS == "windows", "llama-server.exe", "llama-server"))
 		mustWriteFile(t, engBin, []byte("bin"), 0o755)
 		receiptPath := filepath.Join(engDir, "runtime-receipt.json")
 

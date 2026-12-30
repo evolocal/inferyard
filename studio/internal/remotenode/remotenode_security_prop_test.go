@@ -112,16 +112,27 @@ func TestPropCleanupBlocksSymlinkAncestorsAndCorruptOwnerDB(t *testing.T) {
 
 		switch dbState {
 		case 0:
-			logs, rpcErr := activeWorkspaceOwnerLogs(wsDir, nil)
-			if rpcErr != nil || len(logs) != 0 {
-				r.Fatalf("absent workspace.db got logs=%v err=%+v, want empty nil", logs, rpcErr)
+			if !withPrepJSON {
+				if _, cleanErr := agent.handleAssetOrWorkspaceClean(json.RawMessage(`{}`), false); cleanErr != nil {
+					r.Fatalf("clean on absent workspace.db failed: %+v", cleanErr)
+				}
+				if isExistingDir(resultsSub) {
+					r.Fatalf("clean on absent workspace.db left stale results %q", resultsSub)
+				}
 			}
 		case 1:
 			wdb, err := store.OpenWorkspaceDB(wsDir, store.OpenOptions{RootDir: wsDir, AllowDeleteFallback: true})
 			if err != nil {
 				r.Fatalf("OpenWorkspaceDB: %v", err)
 			}
-			ownerRaw, _ := json.Marshal(map[string]any{"pid": 0, "start_ticks": 0, "log_file": activeLogName})
+			pathMode := rapid.IntRange(0, 2).Draw(r, "owner_path_mode")
+			ownerLogRef := activeLogName
+			if pathMode == 1 {
+				ownerLogRef = filepath.Join("logs", activeLogName)
+			} else if pathMode == 2 {
+				ownerLogRef = activeLogPath
+			}
+			ownerRaw, _ := json.Marshal(map[string]any{"pid": 0, "start_ticks": 0, "log_file": ownerLogRef})
 			if err := wdb.UpsertServiceOwner(context.Background(), store.ServiceOwnerRow{
 				ServiceID: "svc-owner-1",
 				IsPrimary: true,
@@ -131,30 +142,20 @@ func TestPropCleanupBlocksSymlinkAncestorsAndCorruptOwnerDB(t *testing.T) {
 				r.Fatalf("UpsertServiceOwner: %v", err)
 			}
 			_ = wdb.Close()
-			logs, rpcErr := activeWorkspaceOwnerLogs(wsDir, nil)
-			if rpcErr != nil {
-				r.Fatalf("valid workspace.db failed: %+v", rpcErr)
-			}
-			if _, kept := logs[activeLogName]; !kept {
-				r.Fatalf("valid workspace.db missed active log %q: %v", activeLogName, logs)
-			}
 			if !withPrepJSON {
 				if _, cleanErr := agent.handleAssetOrWorkspaceClean(json.RawMessage(`{}`), false); cleanErr != nil {
 					r.Fatalf("clean on valid workspace.db failed: %+v", cleanErr)
 				}
 				if !isPlainRegularFile(activeLogPath) {
-					r.Fatalf("clean deleted active workspace.db owner log %q", activeLogPath)
+					r.Fatalf("clean deleted active workspace.db owner log %q (mode=%d)", activeLogPath, pathMode)
 				}
 			}
 		case 2:
 			if err := os.Symlink(filepath.Join(outsideDir, "fake.db"), dbPath); err != nil {
 				r.Fatalf("symlink workspace.db: %v", err)
 			}
-			if _, rpcErr := activeWorkspaceOwnerLogs(wsDir, nil); rpcErr == nil || rpcErr.Message != "workspace_cleanup_symlink_refused" {
-				r.Fatalf("symlink workspace.db got %+v, want workspace_cleanup_symlink_refused", rpcErr)
-			}
-			if _, cleanErr := agent.handleAssetOrWorkspaceClean(json.RawMessage(`{}`), false); cleanErr == nil {
-				r.Fatalf("clean succeeded on symlink workspace.db (withPrepJSON=%v)", withPrepJSON)
+			if _, cleanErr := agent.handleAssetOrWorkspaceClean(json.RawMessage(`{}`), false); cleanErr == nil || cleanErr.Message != "workspace_cleanup_symlink_refused" {
+				r.Fatalf("clean on symlink workspace.db got %+v, want workspace_cleanup_symlink_refused (withPrepJSON=%v)", cleanErr, withPrepJSON)
 			}
 			if !isPlainRegularFile(activeLogPath) || !isExistingDir(resultsSub) {
 				r.Fatalf("clean deleted workspace files despite symlink workspace.db (withPrepJSON=%v)", withPrepJSON)
@@ -162,9 +163,6 @@ func TestPropCleanupBlocksSymlinkAncestorsAndCorruptOwnerDB(t *testing.T) {
 		case 3:
 			if err := os.MkdirAll(dbPath, 0o700); err != nil {
 				r.Fatalf("mkdir workspace.db: %v", err)
-			}
-			if _, rpcErr := activeWorkspaceOwnerLogs(wsDir, nil); rpcErr == nil || rpcErr.Message != "workspace_db_not_regular" {
-				r.Fatalf("directory workspace.db got %+v, want workspace_db_not_regular", rpcErr)
 			}
 			if _, cleanErr := agent.handleAssetOrWorkspaceClean(json.RawMessage(`{}`), false); cleanErr == nil {
 				r.Fatalf("clean succeeded on directory workspace.db (withPrepJSON=%v)", withPrepJSON)
@@ -175,9 +173,6 @@ func TestPropCleanupBlocksSymlinkAncestorsAndCorruptOwnerDB(t *testing.T) {
 		default:
 			if err := os.WriteFile(dbPath, []byte("corrupt-sqlite-bytes-!@#$"), 0o600); err != nil {
 				r.Fatalf("write corrupt workspace.db: %v", err)
-			}
-			if _, rpcErr := activeWorkspaceOwnerLogs(wsDir, nil); rpcErr == nil || rpcErr.Code != "operation_failed" {
-				r.Fatalf("corrupt workspace.db got %+v, want operation_failed", rpcErr)
 			}
 			if _, cleanErr := agent.handleAssetOrWorkspaceClean(json.RawMessage(`{}`), false); cleanErr == nil {
 				r.Fatalf("clean succeeded on corrupt workspace.db (withPrepJSON=%v)", withPrepJSON)

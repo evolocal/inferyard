@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"inferyard/internal/provisioning"
@@ -95,7 +96,18 @@ func TestPropStrataPolystrataMutualExclusionAndSafeResume(t *testing.T) {
 	})
 
 	t.Run("resolve_strata_output_safe_resume_conditions", func(t *testing.T) {
-		t.Cleanup(swapHook(&prepareStrata, func(_ context.Context, _ provisioning.StrataPrepareOptions) (map[string]any, error) {
+		var hookMu sync.Mutex
+		var hookEntered chan context.Context
+		t.Cleanup(swapHook(&prepareStrata, func(c context.Context, _ provisioning.StrataPrepareOptions) (map[string]any, error) {
+			hookMu.Lock()
+			ch := hookEntered
+			hookMu.Unlock()
+			if ch != nil {
+				select {
+				case ch <- c:
+				default:
+				}
+			}
 			return nil, context.Canceled
 		}))
 
@@ -165,6 +177,10 @@ func TestPropStrataPolystrataMutualExclusionAndSafeResume(t *testing.T) {
 
 			req := StrataSetupRequest{TerminalURL: srcURL, TerminalSHA256: shaB, FeedURL: srcURL}
 			retry := &downloadRetrySpec{retryOf: "old-1", prevOutDir: retryDir, prevOutName: retryName}
+			entered := make(chan context.Context, 1)
+			hookMu.Lock()
+			hookEntered = entered
+			hookMu.Unlock()
 			snap, apiErr := s.createStrataSetup(req, nil, retry)
 			if apiErr != nil {
 				rt.Fatalf("createStrataSetup unexpected error: %+v", apiErr)
@@ -182,6 +198,8 @@ func TestPropStrataPolystrataMutualExclusionAndSafeResume(t *testing.T) {
 				rt.Fatalf("created download entry %q not registered", snap.TaskId)
 			}
 			resume := created.resume
+			taskCtx := <-entered
+			<-taskCtx.Done()
 			cancel()
 			s.execWG.Wait()
 

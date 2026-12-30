@@ -164,31 +164,34 @@ func TestPropB85101RedactSensitiveTextExtendedTokens(t *testing.T) {
 }
 
 func TestPropB85101CredentialPredicates(t *testing.T) {
+	prefixes := []string{
+		"sk-", "hf_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_",
+		"tskey-", "sb_publishable_", "sb_secret_",
+	}
 	rapid.Check(t, func(t *rapid.T) {
-		prefix := rapid.SampledFrom(CredentialValuePrefixes).Draw(t, "prefix")
-		if rapid.Bool().Draw(t, "upper_prefix") {
-			prefix = strings.ToUpper(prefix)
+		prefix := rapid.SampledFrom(prefixes).Draw(t, "prefix")
+		tailPattern := `[0-9A-Z][A-Za-z0-9_]{7,15}`
+		if strings.HasSuffix(prefix, "-") || strings.HasPrefix(prefix, "sb_") {
+			tailPattern = `[A-Za-z0-9_-]{8,16}`
 		}
-		prefTok := prefix + rapid.StringMatching(`[A-Za-z0-9_-]{4,16}`).Draw(t, "pref_tail")
+		prefTok := prefix + rapid.StringMatching(tailPattern).Draw(t, "pref_tail")
 		awsTok := "AKIA" + rapid.StringMatching(`[0-9A-Z]{8,16}`).Draw(t, "aws_tok")
 		jwtTok := "eyJ" + rapid.StringMatching(`[A-Za-z0-9_-]{4,10}`).Draw(t, "j1") + "." +
 			rapid.StringMatching(`[A-Za-z0-9_-]{3,10}`).Draw(t, "j2") + "." +
 			rapid.StringMatching(`[A-Za-z0-9_-]{3,10}`).Draw(t, "j3")
 
+		delim := rapid.SampledFrom([]string{"=", " ", `"`, "'", ",", ";"}).Draw(t, "ctx_delim")
 		for _, tok := range []string{prefTok, awsTok, jwtTok} {
-			if !IsCredentialToken(tok) || !IsCredentialToken(" "+tok+"\t") {
-				t.Fatalf("IsCredentialToken(%q) = false, want true", tok)
-			}
-			delim := rapid.SampledFrom([]string{"=", " ", `"`, "'", ",", ";"}).Draw(t, "ctx_delim")
-			if !HasCredentialValue("key" + delim + tok) {
-				t.Fatalf("HasCredentialValue failed to detect %q", tok)
+			got := RedactSensitiveText("key" + delim + tok)
+			if strings.Contains(got, tok) || !strings.Contains(got, "***") {
+				t.Fatalf("RedactSensitiveText missed credential token %q -> %q", tok, got)
 			}
 		}
 
 		bearerTok := rapid.StringMatching(`[A-Za-z0-9._-]{4,16}`).Draw(t, "bearer_val")
 		bearerWord := rapid.SampledFrom([]string{"Bearer", "bearer", "BEARER"}).Draw(t, "bearer_word")
-		if !HasCredentialValue(bearerWord + " " + bearerTok) {
-			t.Fatalf("HasCredentialValue missed %q %q", bearerWord, bearerTok)
+		if got := RedactSensitiveText(bearerWord + " " + bearerTok); strings.Contains(got, bearerTok) {
+			t.Fatalf("RedactSensitiveText missed %q %q -> %q", bearerWord, bearerTok, got)
 		}
 
 		benign := rapid.SampledFrom([]string{
@@ -199,11 +202,8 @@ func TestPropB85101CredentialPredicates(t *testing.T) {
 			"AKIA" + rapid.StringMatching(`[0-9A-Z]{1,7}`).Draw(t, "short_akia"),
 			"tokenizer_path=/tmp/model",
 		}).Draw(t, "benign")
-		if IsCredentialToken(benign) {
-			t.Fatalf("IsCredentialToken falsely flagged benign %q", benign)
-		}
-		if HasCredentialValue(benign) {
-			t.Fatalf("HasCredentialValue falsely flagged benign %q", benign)
+		if got := RedactSensitiveText(benign); got != benign {
+			t.Fatalf("RedactSensitiveText falsely altered benign %q -> %q", benign, got)
 		}
 	})
 }

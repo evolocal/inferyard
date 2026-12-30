@@ -271,12 +271,17 @@ func TestPropAggregateRFC3339SortCanonicalPathAndResumableIsolation(t *testing.T
 
 				chainLen := rapid.IntRange(1, 3).Draw(rt, fmt.Sprintf("chain_%d", ti))
 				resumable := rapid.Bool().Draw(rt, fmt.Sprintf("resumable_%d", ti))
+				isRepeat := ti > 0 && rapid.Bool().Draw(rt, fmt.Sprintf("repeat_%d", ti))
 				for k := 0; k < chainLen; k++ {
 					rel := "resume"
 					parent := fmt.Sprintf("%s-r%d", tid, k-1)
 					if k == 0 {
 						rel = "initial"
 						parent = ""
+						if isRepeat {
+							rel = "repeat"
+							parent = fmt.Sprintf("%s-r0", plan[ti-1])
+						}
 					}
 					runID := fmt.Sprintf("%s-r%d", tid, k)
 					addRun(runID, tid, rel, parent, resumable && k == chainLen-1)
