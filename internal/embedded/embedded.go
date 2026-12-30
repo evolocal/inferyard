@@ -20,6 +20,7 @@ import (
 
 const (
 	mlxBackendRel    = "engine_fit/mlx_backend.py"
+	mlxToolsRel      = "engine_fit/mlx_tools.py"
 	mlxDiagnosticRel = "engine_fit/mlx_server.py"
 	mlxFormalRel     = "local_engine/mlx_server.py"
 )
@@ -36,9 +37,11 @@ func ToolVersion() string {
 type MLXMaterialized struct {
 	RootDir          string
 	BackendPath      string
+	ToolsPath        string
 	DiagnosticPath   string
 	FormalPath       string
 	BackendSHA256    string
+	ToolsSHA256      string
 	DiagnosticSHA256 string
 	FormalSHA256     string
 	BundleSHA256     string
@@ -75,21 +78,30 @@ func MaterializeMLX(stateDir string) (MLXMaterialized, error) {
 	if err != nil {
 		return MLXMaterialized{}, fmt.Errorf("read embedded mlx backend script: %w", err)
 	}
+	toolsBytes, err := fs.ReadFile(DataFS(), mlxToolsRel)
+	if err != nil {
+		return MLXMaterialized{}, fmt.Errorf("read embedded mlx tools script: %w", err)
+	}
 	diagBytes, formalBytes, err := MLXScriptBytes()
 	if err != nil {
 		return MLXMaterialized{}, err
 	}
 	backendSum := sha256Hex(backendBytes)
+	toolsSum := sha256Hex(toolsBytes)
 	diagSum := sha256Hex(diagBytes)
 	formalSum := sha256Hex(formalBytes)
-	bundleSum := sha256Hex([]byte(backendSum + ":" + diagSum + ":" + formalSum))
+	bundleSum := sha256Hex([]byte(backendSum + ":" + toolsSum + ":" + diagSum + ":" + formalSum))
 
 	rootDir := filepath.Join(stateDir, "runtime-scripts", "mlx", bundleSum)
 	backendPath := filepath.Join(rootDir, "engine_fit", "mlx_backend.py")
+	toolsPath := filepath.Join(rootDir, "engine_fit", "mlx_tools.py")
 	diagPath := filepath.Join(rootDir, "engine_fit", "mlx_server.py")
 	formalPath := filepath.Join(rootDir, "local_engine", "mlx_server.py")
 
 	if err := writeFileIfChanged(backendPath, backendBytes); err != nil {
+		return MLXMaterialized{}, err
+	}
+	if err := writeFileIfChanged(toolsPath, toolsBytes); err != nil {
 		return MLXMaterialized{}, err
 	}
 	if err := writeFileIfChanged(diagPath, diagBytes); err != nil {
@@ -101,9 +113,11 @@ func MaterializeMLX(stateDir string) (MLXMaterialized, error) {
 	return MLXMaterialized{
 		RootDir:          rootDir,
 		BackendPath:      backendPath,
+		ToolsPath:        toolsPath,
 		DiagnosticPath:   diagPath,
 		FormalPath:       formalPath,
 		BackendSHA256:    backendSum,
+		ToolsSHA256:      toolsSum,
 		DiagnosticSHA256: diagSum,
 		FormalSHA256:     formalSum,
 		BundleSHA256:     bundleSum,

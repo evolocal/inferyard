@@ -1002,7 +1002,7 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 	}
 	batchMaxTok, batchCtx := 0, DefaultContextSize
 	for _, t := range targets {
-		batchMaxTok = max(batchMaxTok, min(candBundleTargetMaxTokens(t.bundle, budgetMode), MaxGenerationTokens))
+		batchMaxTok = max(batchMaxTok, min(candBundleTargetMaxTokens(t.bundle, budgetMode), MaxGenerationTokens), bundles.RecommendedContextSize(t.bundle, ""))
 	}
 	var psMinCtx *int
 	if opts.ContextSize != nil {

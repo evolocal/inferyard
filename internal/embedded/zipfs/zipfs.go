@@ -55,6 +55,7 @@ func DefaultArchives() []ArchiveSpec {
 			Patterns: []string{
 				"engine_fit/mlx_backend.py",
 				"engine_fit/mlx_server.py",
+				"engine_fit/mlx_tools.py",
 				"local_engine/mlx_server.py",
 				"methods.json",
 				"metrics.json",
