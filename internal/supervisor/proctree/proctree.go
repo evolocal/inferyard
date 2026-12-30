@@ -300,6 +300,7 @@ func (o Ops) DiscoverWorkers(root Identity, processGroup int64, prevWorkers []Id
 		enqueueChildren(w.PID)
 	}
 
+	discoveredNew := false
 	for head := 0; head < len(queue); head++ {
 		row := rows[queue[head]]
 		sameGroup := row.Group > 0 && row.Group == processGroup
@@ -353,7 +354,27 @@ func (o Ops) DiscoverWorkers(root Identity, processGroup int64, prevWorkers []Id
 		}
 		liveWorkers = append(liveWorkers, identity)
 		liveKnown[identity.PID], liveParents[identity.PID] = identity.StartTicks, identity.StartTicks
+		discoveredNew = true
 		enqueueChildren(identity.PID)
+	}
+	if discoveredNew {
+		for _, idx := range queue {
+			row := rows[idx]
+			expected, exists := liveKnown[row.PID]
+			if !exists {
+				continue
+			}
+			ticks, err := o.ticks(row.PID)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil || ticks <= 0 {
+				return nil, os.ErrPermission
+			}
+			if expected != ticks {
+				return nil, os.ErrInvalid
+			}
+		}
 	}
 	return liveWorkers, nil
 }

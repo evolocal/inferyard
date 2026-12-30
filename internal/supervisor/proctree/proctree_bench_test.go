@@ -148,8 +148,35 @@ func TestDiscoverWorkersDeepTreeAndEdgeCases(t *testing.T) {
 		if !reflect.DeepEqual(got, f.wantWorkers) {
 			t.Fatalf("workers mismatch: got %d, want %d", len(got), len(f.wantWorkers))
 		}
-		if readTicks != 72 {
-			t.Fatalf("ReadTicks calls = %d, want 72", readTicks)
+		if readTicks != 96 {
+			t.Fatalf("ReadTicks calls = %d, want 96", readTicks)
+		}
+	})
+
+	t.Run("mid_discovery_worker_pid_reuse", func(t *testing.T) {
+		recycled := false
+		ops := Ops{
+			Table: func() ([]Row, error) {
+				return []Row{
+					{PID: 200, Parent: 100, Group: 100},
+					{PID: 300, Parent: 100, Group: 100},
+				}, nil
+			},
+			ReadGroup: func(pid int64) (int64, error) {
+				if pid == 300 {
+					recycled = true
+				}
+				return 100, nil
+			},
+			ReadTicks: func(pid int64) (int64, error) {
+				if pid == 200 && recycled {
+					return 99, nil
+				}
+				return pid / 10, nil
+			},
+		}
+		if _, err := ops.DiscoverWorkers(Identity{PID: 100, StartTicks: 10}, 100, nil, false); !errors.Is(err, os.ErrInvalid) {
+			t.Fatalf("DiscoverWorkers(mid-discovery PID reuse) = %v, want os.ErrInvalid", err)
 		}
 	})
 
