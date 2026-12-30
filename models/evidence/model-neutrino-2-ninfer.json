@@ -1,0 +1,219 @@
+{
+  "artifact_id": "model-neutrino-2-ninfer",
+  "definition": "model-evidence.v1",
+  "entries": [
+    {
+      "backends": [
+        "cuda"
+      ],
+      "bundle_version": "3.1.0",
+      "category_scores": {
+        "classification": {
+          "pass_rate": 0.95,
+          "passed": 19,
+          "total": 20
+        },
+        "extraction": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "instruction": {
+          "pass_rate": 0.9,
+          "passed": 18,
+          "total": 20
+        },
+        "math": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "qa": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "structured": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        }
+      },
+      "context_size": 8192,
+      "engine": "ninfer",
+      "hardware_label": "RTX 4060 Laptop 8GB + 16GB RAM",
+      "latency_p50_ms": 3149.5,
+      "latency_p95_ms": 15772.92,
+      "launch_config": {
+        "command": [
+          "ninfer-serve",
+          "<model>",
+          "--max-context",
+          "8192",
+          "--model-id",
+          "neutrino-2",
+          "--kv-dtype",
+          "int8"
+        ],
+        "context_size": 8192,
+        "startup_args": [
+          "--model-id",
+          "neutrino-2",
+          "--kv-dtype",
+          "int8"
+        ]
+      },
+      "measured_at": "2026-12-30T06:10:35.593680+00:00",
+      "output_tps": 103.21,
+      "pass_rate": 0.975,
+      "passed": 117,
+      "peak_mem_bytes": 7533957120,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261230T055938Z-1d4b89c75a2fc68fc80673390dea8f78",
+      "speed_metric": "output_tps",
+      "speed_tps": 103.21,
+      "suite": "zh-core",
+      "total": 120
+    },
+    {
+      "backends": [
+        "cuda"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "vision_chart": {
+          "pass_rate": 0.6667,
+          "passed": 4,
+          "total": 6
+        },
+        "vision_dev_multi": {
+          "pass_rate": 0.6667,
+          "passed": 4,
+          "total": 6
+        },
+        "vision_ocr": {
+          "pass_rate": 0.5,
+          "passed": 3,
+          "total": 6
+        },
+        "vision_spatial": {
+          "pass_rate": 0.5,
+          "passed": 3,
+          "total": 6
+        },
+        "vision_struct": {
+          "pass_rate": 0.6667,
+          "passed": 4,
+          "total": 6
+        }
+      },
+      "context_size": 16384,
+      "engine": "ninfer",
+      "hardware_label": "RTX 4060 Laptop 8GB + 16GB RAM",
+      "latency_p50_ms": 10295.93,
+      "latency_p95_ms": 59236.44,
+      "launch_config": {
+        "command": [
+          "ninfer-serve",
+          "<model>",
+          "--max-context",
+          "16384",
+          "--model-id",
+          "neutrino-2",
+          "--kv-dtype",
+          "int8",
+          "--vision",
+          "--vision-residency",
+          "overlay",
+          "--media-urls",
+          "20M"
+        ],
+        "context_size": 16384,
+        "startup_args": [
+          "--model-id",
+          "neutrino-2",
+          "--kv-dtype",
+          "int8",
+          "--vision",
+          "--vision-residency",
+          "overlay",
+          "--media-urls",
+          "20M"
+        ]
+      },
+      "measured_at": "2026-12-30T06:37:48.154796+00:00",
+      "output_tps": 103.36,
+      "pass_rate": 0.6,
+      "passed": 18,
+      "peak_mem_bytes": 7762538496,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261230T062849Z-1c2e0d36d5303917052ae5729bb2d257",
+      "speed_metric": "output_tps",
+      "speed_tps": 103.36,
+      "suite": "zh-vision",
+      "total": 30
+    },
+    {
+      "backends": [
+        "cuda"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "pass_rate": 0.8,
+          "passed": 8,
+          "total": 10
+        },
+        "os_macos": {
+          "pass_rate": 0.9,
+          "passed": 9,
+          "total": 10
+        },
+        "os_windows": {
+          "pass_rate": 0.8,
+          "passed": 8,
+          "total": 10
+        }
+      },
+      "context_size": 32768,
+      "engine": "ninfer",
+      "hardware_label": "RTX 4060 Laptop 8GB + 16GB RAM",
+      "latency_p50_ms": 23252.72,
+      "latency_p95_ms": 121014.58,
+      "launch_config": {
+        "command": [
+          "ninfer-serve",
+          "<model>",
+          "--max-context",
+          "32768",
+          "--model-id",
+          "neutrino-2",
+          "--kv-dtype",
+          "rk4v4"
+        ],
+        "context_size": 32768,
+        "startup_args": [
+          "--model-id",
+          "neutrino-2",
+          "--kv-dtype",
+          "rk4v4"
+        ]
+      },
+      "measured_at": "2026-12-30T06:55:22.510602+00:00",
+      "output_tps": 90.49,
+      "pass_rate": 0.8333,
+      "passed": 25,
+      "peak_mem_bytes": 7543365632,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261230T063822Z-c645d1cb48e49e1d7a3dd9d60872ba06",
+      "speed_metric": "output_tps",
+      "speed_tps": 90.49,
+      "suite": "zh-os-ops",
+      "total": 30
+    }
+  ],
+  "schema_version": 1
+}

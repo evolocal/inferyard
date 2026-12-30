@@ -4547,6 +4547,90 @@
           ]
         }
       ]
+    },
+    {
+      "id": "neutrino-2",
+      "title": "Neutrino-2",
+      "publisher": "Fermion Research",
+      "base_model": "Inkling-2-Mini",
+      "architecture": "Inkling2-Loop-MoE",
+      "params": "26.4B",
+      "license": "Fermion-Community-1.1",
+      "homepage_url": "https://huggingface.co/FermionResearch/Neutrino-2",
+      "max_context": 131072,
+      "intents": [
+        "balanced",
+        "coding",
+        "fast",
+        "quality",
+        "long_context"
+      ],
+      "capabilities": [
+        "moe",
+        "reasoning",
+        "coding",
+        "tool_use",
+        "long_context",
+        "multilingual",
+        "vision"
+      ],
+      "featured_rank": 87,
+      "status": "active",
+      "summary": {
+        "en": "Neutrino-2 (26.4B looped MoE compressed by Fermion Research from Inkling-2-Mini, 128K context, vision + tool calling): 5.51 GiB NInfer v4 container scores 117/120 (97.5%) on zh-core (103.21 tok/s output, 8K), 25/30 (83.3%) on zh-os-ops (90.49 tok/s output, 32K rk4v4), and 18/30 (60.0%) on zh-vision (103.36 tok/s output, 16K overlay) on RTX 4060 Laptop 8GB (thinking mode on).",
+        "zh-Hans": "Neutrino-2（Fermion Research 基于 Inkling-2-Mini 压缩的 26.4B 循环 MoE 模型，128K 上下文，支持视觉与工具调用）：5.51 GiB NInfer v4 容器在 RTX 4060 Laptop 8GB（开启思考模式）取得 zh-core 117/120（97.5%，输出 103.21 tok/s，8K）、zh-os-ops 25/30（83.3%，输出 90.49 tok/s，32K rk4v4）与 zh-vision 18/30（60.0%，输出 103.36 tok/s，16K overlay）。"
+      },
+      "artifacts": [
+        {
+          "id": "model-neutrino-2-ninfer",
+          "legacy_pool": "ninfer_models",
+          "title": {
+            "en": "Neutrino-2 (NInfer v4 Container)",
+            "zh-Hans": "Neutrino-2（NInfer v4 容器）"
+          },
+          "summary": {
+            "en": "5.51 GiB NInfer v4 container of Fermion Research Neutrino-2 (Trellis ~1.34 bpw experts + vision + EAGLE-3): verified on RTX 4060 Laptop 8GB with zh-core 117/120 (103.21 tok/s output), zh-os-ops 25/30 (32K rk4v4), and zh-vision 18/30 (16K overlay).",
+            "zh-Hans": "Fermion Research Neutrino-2 的 5.51 GiB NInfer v4 容器（Trellis ~1.34 bpw 专家权重 + 视觉 + EAGLE-3）：在 RTX 4060 Laptop 8GB 实测取得 zh-core 117/120（输出 103.21 tok/s）、zh-os-ops 25/30（32K rk4v4）与 zh-vision 18/30（16K overlay）。"
+          },
+          "note": {
+            "en": "NInfer v4 container · NInfer (single-file .ninfer package with embedded tokenizer, chat template, vision tower, and EAGLE-3 draft head; fits 8 GiB+ CUDA GPUs).",
+            "zh-Hans": "NInfer v4 容器 · NInfer（单文件 .ninfer 容器，内置分词器、聊天模板、视觉编码器与 EAGLE-3 预测头，适配 8 GiB+ CUDA 显卡）。"
+          },
+          "platform": "windows/amd64",
+          "format": "ninfer",
+          "publisher": "WaveCut",
+          "quantization": "Trellis-1.34bpw",
+          "download_bytes": 5921088000,
+          "sha256": "7f87b81ef348471c55a033166fcf6242f2014acf77c270e0988f799e39a8dcd1",
+          "sources": {
+            "hf": {
+              "repo": "WaveCut/Neutrino-2-NInfer-all",
+              "revision": "2654886507b04dfc6935edc73893dca47a3527bb",
+              "path": "Neutrino-2-ninferall-v4.ninfer"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "ninfer",
+              "estimated_mem_bytes": 8245272576,
+              "min_disk_bytes": 8589934592,
+              "min_ram_bytes": 12884901888,
+              "min_vram_bytes": 7516192768,
+              "platforms": {
+                "Windows": [
+                  "cuda"
+                ]
+              },
+              "quality_rank": 88,
+              "recommended_args": [
+                "--kv-dtype",
+                "int8"
+              ],
+              "recommended_context": 8192
+            }
+          ]
+        }
+      ]
     }
   ],
   "schema_version": 1
