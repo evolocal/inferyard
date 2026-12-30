@@ -136,7 +136,8 @@ jobs:
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           mise exec -- python tools/ensure_r2_cors.py \
             --bucket "$R2_BUCKET" \
-            --endpoint-url "$ENDPOINT"
+            --endpoint-url "$ENDPOINT" \
+            --public-probe-url "https://updates.evolocal.ai/catalog/v1/catalog-meta.json"
 
       - name: Trigger website static deploy
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}

@@ -58,6 +58,18 @@ class RegistryWorkflowDecouplingTests(unittest.TestCase):
 
         self.assertIn("catalog build-bundle", release)
         self.assertIn("--catalog-bundle", release)
+        self.assertIn('--public-probe-url "https://updates.evolocal.ai/engines/verified.json"', radar)
+        self.assertIn('--public-probe-url "https://updates.evolocal.ai/catalog/v1/catalog-meta.json"', pub_cat)
+        self.assertIn('--public-probe-url "https://updates.evolocal.ai/engines/verified.json"', sync_eng)
+
+        hw = (wf_dir / "hardware-train.yml").read_text(encoding="utf-8")
+        for wf_name, wf_text in (("engine-radar.yml", radar), ("hardware-train.yml", hw)):
+            cleanup_block = wf_text.split("cleanup-source-staging:", 1)[1]
+            self.assertIn(
+                "tools/release_host_lock.py",
+                cleanup_block,
+                msg=f"{wf_name} cleanup-source-staging sparse-checkout missing tools/release_host_lock.py",
+            )
 
     def test_finalize_without_open_pr_writes_temp_manifest_and_emits_promoted_outputs(self) -> None:
         base_doc = json.loads((REPO_ROOT / "engines" / "verified.json").read_text(encoding="utf-8"))

@@ -69,6 +69,7 @@ func TestURLEvalRealCLIE2E(t *testing.T) {
 
 	extraEnv := []string{
 		"HOME", home,
+		"USERPROFILE", home,
 		"XDG_CONFIG_HOME", filepath.Join(home, ".config"),
 		"HF_ENDPOINT", hubSrv.URL,
 		"SSL_CERT_FILE", certPath,
@@ -122,7 +123,7 @@ func TestModelGuardSecurityEnforcementRealCLIE2E(t *testing.T) {
 	env := NewEnv(t, cli)
 	home := filepath.Join(t.TempDir(), "home")
 	mustOK(t, os.MkdirAll(home, 0o700), "mkdir home")
-	baseEnv := []string{"HOME", home, "XDG_CONFIG_HOME", filepath.Join(home, ".config")}
+	baseEnv := []string{"HOME", home, "USERPROFILE", home, "XDG_CONFIG_HOME", filepath.Join(home, ".config")}
 
 	code, _, doc, stderr := runCLICmd(t, env, baseEnv, "init", "--out", env.Workspace, "--bundle", "zh-svg-pelican")
 	require(t, code == 0 && doc["status"] == "prepared", "init failed: code=%d doc=%+v stderr=%s", code, doc, stderr)

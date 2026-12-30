@@ -25,7 +25,7 @@ func runFullCLISuitePipeline(t *testing.T, suiteName, fakeMode string, ctxSize i
 	env := NewEnv(t, cli)
 	home := filepath.Join(t.TempDir(), "home")
 	mustOK(t, os.MkdirAll(home, 0o700), "mkdir home")
-	baseEnv = []string{"HOME", home, "XDG_CONFIG_HOME", filepath.Join(home, ".config")}
+	baseEnv = []string{"HOME", home, "USERPROFILE", home, "XDG_CONFIG_HOME", filepath.Join(home, ".config")}
 
 	code, _, doc, stderr := runCLICmd(t, env, baseEnv, "init", "--out", env.Workspace, "--bundle", suiteName)
 	require(t, code == 0 && doc["status"] == "prepared", "init failed: code=%d doc=%+v stderr=%s", code, doc, stderr)
