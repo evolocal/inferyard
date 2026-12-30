@@ -46,7 +46,6 @@ func TestResolvePolystrataAndStrataIsolation(t *testing.T) {
 	if err != nil || res.Backend != "metal" || res.ServedModel != "Gemma4-Test" || res.FallbackTokenizer != tokDirReal || res.DerivedConfig["exe"] != polyExeReal {
 		t.Fatalf("direct gguf resolution failed: %+v err=%v", res, err)
 	}
-	// Direct GGUF with sibling mmproj companion wires strata-vision automatically unless IncludeVision=false.
 	vlDir := filepath.Join(tmp, "models-vl")
 	vlGGUF := writeTestGGUF(t, filepath.Join(vlDir, "gemma4-vl.gguf"), 12,
 		ggufKV{"general.name", "Gemma4-VL"}, ggufKV{"general.architecture", "gemma4"},

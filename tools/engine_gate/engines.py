@@ -12,59 +12,32 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ._util import REPO_ROOT, ensure_cached_file, resolve_splash_draft_model
+from .fixtures import (
+    DEFAULT_SERVED_MODEL as DEFAULT_SERVED_MODEL, GGUF_MMPROJ_FALLBACK_URL as GGUF_MMPROJ_FALLBACK_URL,
+    GGUF_MMPROJ_FILENAME as GGUF_MMPROJ_FILENAME, GGUF_MMPROJ_SHA256 as GGUF_MMPROJ_SHA256,
+    GGUF_MMPROJ_URL as GGUF_MMPROJ_URL, GGUF_MODEL_FALLBACK_URL as GGUF_MODEL_FALLBACK_URL,
+    GGUF_MODEL_FILENAME as GGUF_MODEL_FILENAME, GGUF_MODEL_ID as GGUF_MODEL_ID,
+    GGUF_MODEL_SHA256 as GGUF_MODEL_SHA256, GGUF_MODEL_URL as GGUF_MODEL_URL,
+    GGUF_SOURCE_JSON_FALLBACK_URL as GGUF_SOURCE_JSON_FALLBACK_URL, GGUF_SOURCE_JSON_URL as GGUF_SOURCE_JSON_URL,
+    HF_MODEL_BASE as HF_MODEL_BASE, HF_MODEL_FALLBACK_BASE as HF_MODEL_FALLBACK_BASE,
+    HF_MODEL_FILES as HF_MODEL_FILES, HF_MODEL_ID as HF_MODEL_ID,
+    HF_MODEL_WEIGHTS_SHA256 as HF_MODEL_WEIGHTS_SHA256, LEGACY_POLYSTRATA_AUTO_DIRS,
+    MLX_MODEL_FALLBACK_SOURCE as MLX_MODEL_FALLBACK_SOURCE, MLX_MODEL_ID as MLX_MODEL_ID,
+    MLX_MODEL_SOURCE as MLX_MODEL_SOURCE, NINFER_MODEL_FALLBACK_URL as NINFER_MODEL_FALLBACK_URL,
+    NINFER_MODEL_FILENAME as NINFER_MODEL_FILENAME, NINFER_MODEL_ID as NINFER_MODEL_ID,
+    NINFER_MODEL_SHA256 as NINFER_MODEL_SHA256, NINFER_MODEL_URL as NINFER_MODEL_URL,
+    POLYSTRATA_MODEL_BASE as POLYSTRATA_MODEL_BASE, POLYSTRATA_MODEL_FALLBACK_BASE as POLYSTRATA_MODEL_FALLBACK_BASE,
+    POLYSTRATA_MODEL_FILENAME as POLYSTRATA_MODEL_FILENAME, POLYSTRATA_MODEL_ID as POLYSTRATA_MODEL_ID,
+    POLYSTRATA_MODEL_SHA256 as POLYSTRATA_MODEL_SHA256, POLYSTRATA_TOKENIZER_FILES as POLYSTRATA_TOKENIZER_FILES,
+    VLM_MODEL_FALLBACK_SOURCE as VLM_MODEL_FALLBACK_SOURCE, VLM_MODEL_ID as VLM_MODEL_ID,
+    VLM_MODEL_SOURCE as VLM_MODEL_SOURCE, resolve_declared_mmproj,
+)
 from .manifest import get_driver_manifest, load_driver_manifest, resolve_builds_for_host, unsupported_reason
 from .models import (
     EXIT_SKIPPED_UNSUPPORTED, STATUS_SKIPPED_UNSUPPORTED,
     BuildSpec, DriverManifest, EngineRunResult, HostCapabilities, JsonData, ReleaseSpec, VerifiedCatalog,
 )
 
-_MS_RESOLVE = "https://modelscope.cn/models/EvoLocal"
-_HF_RESOLVE = "https://huggingface.co/evolocal"
-_GGUF_MS_BASE = f"{_MS_RESOLVE}/inferyard-tiny-gemma4-vl-GGUF/resolve/833ebdea08a74d3ee78eeed5d3e0783df2150f85"
-_GGUF_HF_BASE = f"{_HF_RESOLVE}/inferyard-tiny-gemma4-vl-GGUF/resolve/5a63a6467e93dbd9779cb64b0c161d8b52c399f7"
-GGUF_MODEL_ID = "EvoLocal/inferyard-tiny-gemma4-vl-GGUF"
-GGUF_MODEL_FILENAME = "inferyard-tiny-gemma4-vl-q8_0.gguf"
-GGUF_MODEL_URL = f"{_GGUF_MS_BASE}/{GGUF_MODEL_FILENAME}"
-GGUF_MODEL_FALLBACK_URL = f"{_GGUF_HF_BASE}/{GGUF_MODEL_FILENAME}"
-GGUF_MODEL_SHA256 = "7773dbaa9264a9029d46c7fa3063cbe414c6bb9caebbdd976bb2c9ed53eb37f2"
-GGUF_MMPROJ_FILENAME = "mmproj-BF16.gguf"
-GGUF_MMPROJ_URL = f"{_GGUF_MS_BASE}/{GGUF_MMPROJ_FILENAME}"
-GGUF_MMPROJ_FALLBACK_URL = f"{_GGUF_HF_BASE}/{GGUF_MMPROJ_FILENAME}"
-GGUF_MMPROJ_SHA256 = "47430b499aeca2d38611c7714552614815b11135ab507d8e0de68a87989a8510"
-GGUF_SOURCE_JSON_URL = f"{_GGUF_MS_BASE}/source.json"
-GGUF_SOURCE_JSON_FALLBACK_URL = f"{_GGUF_HF_BASE}/source.json"
-MLX_MODEL_ID = "EvoLocal/inferyard-tiny-gemma4-vl-MLX-4bit"
-MLX_MODEL_SOURCE = "https://modelscope.cn/EvoLocal/inferyard-tiny-gemma4-vl-MLX-4bit/tree/baa98a2522ea69e3b271e7ef7fa9077a45cc3305"
-MLX_MODEL_FALLBACK_SOURCE = f"{_HF_RESOLVE}/inferyard-tiny-gemma4-vl-MLX-4bit/tree/65410de2bee6039a9b4b44aabe1d8f449dcd5197"
-VLM_MODEL_ID = MLX_MODEL_ID
-VLM_MODEL_SOURCE = MLX_MODEL_SOURCE
-VLM_MODEL_FALLBACK_SOURCE = MLX_MODEL_FALLBACK_SOURCE
-HF_MODEL_ID = "EvoLocal/inferyard-tiny-gemma4-vl"
-HF_MODEL_BASE = f"{_MS_RESOLVE}/inferyard-tiny-gemma4-vl/resolve/a917e354ec60a8af14315df958b61e0ff9916dad"
-HF_MODEL_FALLBACK_BASE = f"{_HF_RESOLVE}/inferyard-tiny-gemma4-vl/resolve/290afa9bdad7fe6db71e10fe8ff23c3ec3ccb5b1"
-HF_MODEL_WEIGHTS_SHA256 = "914eeb7fa3bc803ba7bfe64c7bf917afab962817a7bb96fbb0a3086d3146a264"
-HF_MODEL_FILES: tuple[str, ...] = (
-    "chat_template.jinja", "config.json", "generation_config.json",
-    "model.safetensors", "processor_config.json", "tokenizer.json",
-    "tokenizer_config.json",
-)
-POLYSTRATA_MODEL_ID = GGUF_MODEL_ID
-POLYSTRATA_MODEL_BASE = _GGUF_MS_BASE
-POLYSTRATA_MODEL_FALLBACK_BASE = _GGUF_HF_BASE
-POLYSTRATA_MODEL_FILENAME = GGUF_MODEL_FILENAME
-POLYSTRATA_MODEL_SHA256 = GGUF_MODEL_SHA256
-POLYSTRATA_TOKENIZER_FILES: tuple[str, ...] = (
-    "tokenizer/chat_template.jinja", "tokenizer/merges.json",
-    "tokenizer/token_type.json", "tokenizer/tokenizer.json",
-    "tokenizer/vocab.json",
-)
-_LEGACY_POLYSTRATA_AUTO_DIRS: tuple[str, ...] = ("inferyard-tiny-gemma4",)
-NINFER_MODEL_ID = "EvoLocal/inferyard-tiny-gemma4-vl-ninfer"
-NINFER_MODEL_FILENAME = "inferyard-tiny-gemma4-vl.ninfer"
-NINFER_MODEL_URL = f"{_MS_RESOLVE}/inferyard-tiny-gemma4-vl-ninfer/resolve/0f3032d739b3cbed3cc261568385c3cf7178b64f/{NINFER_MODEL_FILENAME}"
-NINFER_MODEL_FALLBACK_URL = f"{_HF_RESOLVE}/inferyard-tiny-gemma4-vl-ninfer/resolve/6cb5981d433ebc5fad7e416c7c679d9e6b3cd830/{NINFER_MODEL_FILENAME}"
-NINFER_MODEL_SHA256 = "4f787b96823538d98b1405484c8b90ddabaed4af715229fc50c2fa24fde471d4"
-DEFAULT_SERVED_MODEL = "inferyard-tiny-gate"
 _MODEL_LOCKS_GUARD = threading.Lock()
 _MODEL_LOCKS: dict[str, threading.Lock] = {}
 
@@ -339,7 +312,7 @@ def resolve_model_fixture(
 
     if plan.model_kind == "polystrata" and default_dst is not None:
         fam_cache, auto_dir, auto_gguf = cache_dir / "polystrata", default_dst.parent, default_dst
-        ignored_auto_dirs = (auto_dir, *(fam_cache / name for name in _LEGACY_POLYSTRATA_AUTO_DIRS))
+        ignored_auto_dirs = (auto_dir, *(fam_cache / name for name in LEGACY_POLYSTRATA_AUTO_DIRS))
         if fam_cache.is_dir():
             for cfg in sorted(fam_cache.rglob("strata-*.json")):
                 if cfg.is_file():
@@ -413,37 +386,10 @@ def resolve_model_fixture(
     raise ValueError(f"unsupported model_kind: {plan.model_kind!r}")
 
 
-def _resolve_declared_mmproj(model_path: Path) -> Path | None:
-    """Resolve an mmproj companion declared for model_path in a sibling source.json."""
-    src_meta = model_path.parent / "source.json"
-    if not src_meta.is_file():
-        return None
-    try:
-        doc = json.loads(src_meta.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(doc, dict) or doc.get("path") != model_path.name:
-        return None
-    companions = doc.get("companions")
-    if not isinstance(companions, list):
-        return None
-    parent_real = model_path.parent.resolve()
-    for comp in companions:
-        if not isinstance(comp, dict) or str(comp.get("role") or "").strip().lower() != "mmproj":
-            continue
-        rel = str(comp.get("path") or "").strip()
-        if not rel or "/" in rel or "\\" in rel:
-            continue
-        cand = model_path.parent / rel
-        if cand.is_file() and cand.resolve().is_relative_to(parent_real):
-            return cand
-    return None
-
-
 def _write_strata_gguf_config(gguf_path: Path, work_dir: Path, backend: str, engine_dir: Path | None = None) -> Path:
     cfg_path = work_dir / "strata-gate-config.json"
     doc: dict[str, JsonData] = {"model": str(gguf_path), "backend": backend or "metal", "context": 2048, "parallel": 1}
-    mmproj = _resolve_declared_mmproj(gguf_path)
+    mmproj = resolve_declared_mmproj(gguf_path)
     if engine_dir is not None and mmproj is not None:
         vname = "strata-vision.exe" if platform.system() == "Windows" else "strata-vision"
         vexe = next((p for p in sorted(engine_dir.rglob(vname)) if p.is_file()), None)
@@ -486,7 +432,7 @@ def build_launch_spec(
             bin_dir = str(executable.parent)
             extra_env["LD_LIBRARY_PATH"] = f"{bin_dir}:{existing_ld}" if existing_ld else bin_dir
         args = [str(executable), "-m", str(model_path), "-ngl", ngl, "-c", "2048", "-np", "1", "--alias", served]
-        if (mmproj := _resolve_declared_mmproj(model_path)) is not None:
+        if (mmproj := resolve_declared_mmproj(model_path)) is not None:
             args.extend(["--mmproj", str(mmproj), "--jinja"])
         args.extend(host_args)
         return LaunchSpec(tuple(args), executable.parent, extra_env, served, model_path)

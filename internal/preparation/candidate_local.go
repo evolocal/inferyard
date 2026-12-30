@@ -184,12 +184,8 @@ func candRequestedTargetPairs(opts CreateCandidateOptions) ([][2]string, error) 
 func candBundleHasSVG(bundle map[string]any) bool {
 	return slices.ContainsFunc(mapSliceFromAny(bundle["cases"]), func(cm map[string]any) bool { return strVal(cm["category"]) == "svg" })
 }
-
 func candBundleHasVision(bundle map[string]any) bool {
-	return slices.ContainsFunc(mapSliceFromAny(bundle["cases"]), func(cm map[string]any) bool {
-		atts, ok := cm["attachments"].([]any)
-		return ok && len(atts) > 0
-	})
+	return slices.ContainsFunc(mapSliceFromAny(bundle["cases"]), func(cm map[string]any) bool { atts, _ := cm["attachments"].([]any); return len(atts) > 0 })
 }
 
 func candBundleTargetMaxTokens(bundle map[string]any, mode string) int {
@@ -1017,8 +1013,7 @@ func CreateLocalCandidates(ctx context.Context, opts CreateCandidateOptions) (ma
 	bctx := &candBatchContext{
 		opts: opts, installation: inst, runtime: rt, inferredMode: inferredMode, engineLocator: engineLocator,
 		family: family, system: plat.System, modelInput: modelInput, results: results, port: port,
-		reusingManaged: reusingManaged, polystrataIncludeVision: slices.ContainsFunc(targets, func(t candBundleTarget) bool { return candBundleHasVision(t.bundle) }),
-		environment: candEnvironmentSnapshot(ctx, opts.EnvSnapshot),
+		reusingManaged: reusingManaged, polystrataIncludeVision: slices.ContainsFunc(targets, func(t candBundleTarget) bool { return candBundleHasVision(t.bundle) }), environment: candEnvironmentSnapshot(ctx, opts.EnvSnapshot),
 		resolvedMode: resolvedMode, budgetMode: budgetMode, batchContext: batchCtx, polystrataMinCtx: psMinCtx, securityOverride: secOv,
 	}
 

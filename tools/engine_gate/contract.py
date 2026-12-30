@@ -35,11 +35,9 @@ from .contract_stages import (
     run_auto_tune,
     run_cli,
     run_mini_benchmark,
-    run_multimodal_probe,
-    run_polystrata_vision_check,
-    run_vlm_check,
     verify_mlx_joint_imports,
 )
+from .vision_probes import run_multimodal_probe, run_polystrata_vision_check, run_vlm_check
 from .diagnose import capture_failure_diagnostics, is_retryable_failure, redact_text
 from .engines import (
     EnginePlan,

@@ -704,33 +704,6 @@ func selectPolystrataBackend(installation map[string]any, system, engineDir, exp
 	return "cpu"
 }
 
-func installationRuntimeRoots(installation map[string]any) []string {
-	rawRoots, _ := stringSliceFromAny(installation["runtime_roots"])
-	var runtimeRoots []string
-	for _, raw := range rawRoots {
-		if res := resolveStrictOrEmpty(raw); strings.TrimSpace(raw) != "" && !fileio.IsLinkedPath(raw) && res != "" {
-			runtimeRoots = append(runtimeRoots, res)
-		}
-	}
-	return runtimeRoots
-}
-
-func findStrataVisionBinary(targetExe, system string, runtimeRoots []string) string {
-	vexeName := "strata-vision" + map[bool]string{true: ".exe"}[system == "Windows"]
-	exeDir, _ := splitRawParentBase(targetExe)
-	cands := []string{filepath.Join(exeDir, vexeName)}
-	for _, r := range runtimeRoots {
-		cands = append(cands, filepath.Join(r, vexeName), filepath.Join(r, "bin", vexeName))
-	}
-	for _, cand := range cands {
-		parent, _ := splitRawParentBase(cand)
-		if res := resolveStrictOrEmpty(cand); !fileio.IsLinkedPath(parent) && isUsableBinary(cand, system) && res != "" && inRoots(res, runtimeRoots) {
-			return res
-		}
-	}
-	return ""
-}
-
 func rebindVision(payload map[string]any, targetExe, system string, runtimeRoots, origBases []string) (map[string]any, bool, error) {
 	rawVision, ok := asMap(payload["vision"])
 	if !ok {

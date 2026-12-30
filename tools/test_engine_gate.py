@@ -935,15 +935,10 @@ class TestDiscoverAndPromote(unittest.TestCase):
                     self.wfile.write(body)
 
                 def do_POST(self) -> None:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    self.rfile.read(length)
+                    self.rfile.read(int(self.headers.get("Content-Length", "0")))
                     turns[0] += 1
                     cached = cached_turn2 if turns[0] == 2 else (cached_turn3 if turns[0] >= 3 else 0)
-                    resp = {
-                        "choices": [{"message": {"role": "assistant", "content": "OK"}}],
-                        "usage": {"prompt_tokens": 100, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": cached}},
-                    }
-                    body = json.dumps(resp).encode()
+                    body = json.dumps({"choices": [{"message": {"role": "assistant", "content": "OK"}}], "usage": {"prompt_tokens": 100, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": cached}}}).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
