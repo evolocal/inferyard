@@ -177,7 +177,7 @@ func TestFetchPublicBenchmarksFallbackPreservesContextTierAndLegacyFallback(t *t
 
 		t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
 		t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "test-pub-key")
-		t.Setenv("XDG_CACHE_HOME", t.TempDir())
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
 
 		res, err := FetchPublicBenchmarks(context.Background(), srv.Client())
 		if err != nil {
@@ -231,7 +231,7 @@ func TestFetchPublicBenchmarksFallbackPreservesContextTierAndLegacyFallback(t *t
 
 		t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
 		t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "test-pub-key")
-		t.Setenv("XDG_CACHE_HOME", t.TempDir())
+		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
 
 		res, err := FetchPublicBenchmarks(context.Background(), srv.Client())
 		if err != nil {
