@@ -1464,6 +1464,7 @@ func (m *JobManager) reqPrepareJobs(ctx context.Context, params map[string]any) 
 		}
 		for i, ep := range paramItems {
 			jobID, jobDir := m.reqAllocateJobDir(jobsRoot, ep, reserved)
+			dirs = append(dirs, jobDir)
 			req, effParams := reqBuildJobCommandRequest(ctx, jobsRoot, jobID, ep, services)
 			q := queued || i > 0
 			addItem(jobID, jobDir, pick(q, "queued", "running"), q, map[string]any{"worker_pid": nil, "worker_start_ticks": nil, "forced_termination_reason": nil}, effParams, &req)
@@ -2756,29 +2757,19 @@ func appendRollingResources(existing, newPoints []map[string]any) []map[string]a
 }
 
 func (m *JobManager) startJobLiveTracker(jobID string, record map[string]any, recordMu *sync.Mutex, rollingResources *[]map[string]any) (*evidence.LiveEventEmitter, func()) {
-	type queuedEvt struct {
-		typ     string
-		payload map[string]any
-	}
 	var queueMu sync.Mutex
-	var queue []queuedEvt
+	var queue []liveQueuedEvt
 	var tailer *liveRunTailer
 	lastEventSeq, lastMemSeq := 0, 0
 	emitter := evidence.NewLiveEventEmitter(func(eventType string, payload map[string]any) {
 		if eventType != "run_created" && eventType != "trial_event" && eventType != "memory_sample" {
 			return
 		}
-		withLock(&queueMu, func() {
-			if len(queue) < maxLiveCoalesceQueue {
-				queue = append(queue, queuedEvt{eventType, payload})
-			} else if eventType != "memory_sample" {
-				queue = append(queue[1:], queuedEvt{eventType, payload})
-			}
-		})
+		withLock(&queueMu, func() { queue = enqueueLiveTrackerEvent(queue, maxLiveCoalesceQueue, eventType, payload) })
 	})
 	emitter.SetWorkerMode(true)
 	flush := func() {
-		items := withLockVal(&queueMu, func() []queuedEvt { q := queue; queue = nil; return q })
+		items := withLockVal(&queueMu, func() []liveQueuedEvt { q := queue; queue = nil; return q })
 		var evBatch, memBatch []map[string]any
 		applyPending := func() {
 			if tailer == nil || (len(evBatch) == 0 && len(memBatch) == 0) {

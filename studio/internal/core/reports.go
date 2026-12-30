@@ -375,9 +375,9 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 				for i, r := range validRuns {
 					if r.trialID == id {
 						if count++; r.relation != "resume" {
-							anomalous, latest = anomalous || latest != -1, i
+							anomalous, latest = anomalous || latest != -1 || r.parentRunID != "", i
 						} else {
-							anomalous, childOf[r.parentRunID] = anomalous || hasKey(childOf, r.parentRunID), i
+							anomalous, childOf[r.parentRunID] = anomalous || r.parentRunID == "" || hasKey(childOf, r.parentRunID), i
 						}
 					}
 				}
@@ -385,7 +385,7 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 				for next, ok := childOf[validRuns[max(latest, 0)].id]; !anomalous && latest >= 0 && ok && !visited[next]; next, ok = childOf[validRuns[latest].id] {
 					latest, visited[next] = next, true
 				}
-				if !anomalous && latest >= 0 && len(visited) == count && validRuns[latest].resumableByEvents {
+				if !anomalous && latest >= 0 && !hasKey(childOf, validRuns[latest].id) && len(visited) == count && validRuns[latest].resumableByEvents {
 					bs.Runs[latest].Resumable = true
 					break
 				}

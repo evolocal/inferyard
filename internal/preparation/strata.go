@@ -531,7 +531,7 @@ func discoverPolystrataTokenizerDir(installation map[string]any, modelInput stri
 			} else if len(ns) >= 3 && (strings.Contains(sl, nl) || strings.Contains(ss, ns)) {
 				rank = 2
 			}
-			if negLen := -len(ns); rank < bestRank || (rank == bestRank && (negLen < bestNegLen || (negLen == bestNegLen && (bestRes == "" || res < bestRes)))) {
+			if negLen := -len(ns); rank < 3 && (rank < bestRank || (rank == bestRank && (negLen < bestNegLen || (negLen == bestNegLen && (bestRes == "" || res < bestRes))))) {
 				bestRank, bestNegLen, bestRes = rank, negLen, res
 			}
 		}

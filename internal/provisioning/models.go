@@ -919,10 +919,10 @@ func executeModelBundle(ctx context.Context, client *HTTPClient, items []stagedB
 			return "", nil, 0, "", context.Canceled
 		}
 	}
-	var publishedFiles []string
+	bundleOutPath, publishedFiles, createdDirs := outPath, []string(nil), []string(nil)
 	defer func() {
 		if retErr != nil {
-			cleanupFailedBundle(outPath, opts.Resume, allowedParts, publishedFiles)
+			cleanupFailedBundle(bundleOutPath, opts.Resume, allowedParts, publishedFiles, createdDirs)
 		}
 	}()
 	var combinedTotal *int64
@@ -956,7 +956,7 @@ func executeModelBundle(ctx context.Context, client *HTTPClient, items []stagedB
 	entries = make([]map[string]any, 0, len(downloaded))
 	for _, item := range downloaded {
 		if dir := path.Dir(item.relPath); dir != "" && dir != "." {
-			if err := root.MkdirAll(dir, 0o755); err != nil {
+			if err := ensureBundleSubdirs(root, dir, &createdDirs); err != nil {
 				return "", nil, 0, "", mapOutputTreeErr(err)
 			}
 		}
