@@ -90,7 +90,7 @@ jobs:
         if: matrix.target == 'windows-amd64'
         working-directory: .
         shell: pwsh
-        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -115,6 +115,15 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Restore Go build cache (nocgo, Windows)
+        if: matrix.target == 'windows-amd64'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/go-build
           key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
           restore-keys: |
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-

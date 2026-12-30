@@ -182,7 +182,7 @@ func TestLiveSamplerThrottlesSensorCollectionCadence(t *testing.T) {
 		s.clock = func() int64 { return clockNS }
 		s.hasSensors = true
 		s.sensors = samplerSensors{
-			collect: func(phase, requestID any) []map[string]any {
+			collect: func(phase, _ any) []map[string]any {
 				sensorCalls++
 				return []map[string]any{{
 					"metric_name":      "temperature",

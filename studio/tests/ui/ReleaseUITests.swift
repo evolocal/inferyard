@@ -77,7 +77,6 @@ final class ReleaseUITests: StudioUITestCase {
             }
         }
 
-        // 1. Native Cmd+\ collapses and expands desktop sidebar.
         expectExists(toggleBtn, timeout: 10)
         expectExists(settingsBtn, timeout: 10)
         waitForElementFrameToSettle(toggleBtn)
@@ -100,7 +99,6 @@ final class ReleaseUITests: StudioUITestCase {
         }
         waitForElementFrameToSettle(toggleBtn)
 
-        // 2. Native window resize <768px enters mobile breakpoint with overlay drawer and restores cleanly.
         let narrowWidth = resizeMainWindow(toWidth: 680, tolerance: 40)
         XCTAssertLessThan(narrowWidth, 768, "Window should resize below 768px mobile breakpoint (got \(narrowWidth))")
         wait("Desktop sidebar hides below 768px mobile breakpoint", timeout: 5) {
@@ -117,7 +115,6 @@ final class ReleaseUITests: StudioUITestCase {
 
         sendKey(screenshotWindow, XCUIKeyboardKey.escape)
         if !poll(timeout: 1.0, condition: { !closeSidebarBtn.exists }) {
-            // First Escape can be consumed by an open hover tooltip.
             sendKey(screenshotWindow, XCUIKeyboardKey.escape)
         }
         wait("Mobile drawer closes on Escape", timeout: 5) {
@@ -247,7 +244,6 @@ final class ReleaseUITests: StudioUITestCase {
             expectExists(buttonMatching(nav), timeout: 10)
         }
 
-        // Settings: all 5 tabs
         for tab in ["General", "Downloads & Network", "Desktop & Background", "Workspace", "About"] {
             expectTab(tab, timeout: 10)
         }
@@ -270,7 +266,6 @@ final class ReleaseUITests: StudioUITestCase {
         expectText("About InferYard Studio", timeout: 10)
         assertNoLeakedI18nKeys(page: "English / Settings / About")
 
-        // Inference workspace: Overview, Services (Model Services + Apps), Models (3 tabs), Engines
         click("Overview")
         expectExists(app.buttons["Re-Detect"], timeout: 10)
         assertNoLeakedI18nKeys(page: "English / Overview")
@@ -310,7 +305,6 @@ final class ReleaseUITests: StudioUITestCase {
         expectExists(app.buttons["Check Engine Updates"], timeout: 10)
         assertNoLeakedI18nKeys(page: "English / Engines")
 
-        // Benchmark workspace: Benchmarks, Tune, Reports, Leaderboard
         switchWorkspace("Evaluate workspace", timeout: 10)
         for nav in ["Benchmarks", "Tune", "Reports", "Leaderboard"] {
             expectExists(buttonMatching(nav), timeout: 10)

@@ -138,9 +138,6 @@ class StudioUITestCase: XCTestCase {
     }
 
     func text(_ value: String) -> XCUIElement {
-        // Restrict AXValue string matching to text/input/picker elements so recycled non-text
-        // controls (e.g. Button/Group) carrying a stale AXValue from a previous StaticText node
-        // cannot falsely match visible text queries.
         let valueTypes: [NSNumber] = [
             NSNumber(value: XCUIElement.ElementType.staticText.rawValue),
             NSNumber(value: XCUIElement.ElementType.textField.rawValue),
@@ -180,9 +177,6 @@ class StudioUITestCase: XCTestCase {
 
     func buttonMatching(_ label: String) -> XCUIElement {
         let escaped = NSRegularExpression.escapedPattern(for: label)
-        // Match sidebar nav buttons with a numeric count badge and optional activity/update suffix
-        // (e.g. "引擎 · 3 · 3 个引擎可更新", "引擎 · 1 个安装中") without matching footer status icons
-        // such as "引擎 · 已停止" or "引擎 · 运行中".
         let counted = "^\(escaped) · [0-9]+(?: · .+| [^·]+)?$"
         let pred = NSPredicate(format: "title == %@ OR label == %@ OR title MATCHES %@ OR label MATCHES %@", label, label, counted, counted)
         return app.buttons.matching(pred).firstMatch
@@ -217,10 +211,6 @@ class StudioUITestCase: XCTestCase {
 
     @discardableResult
     func dismissSystemLocalNetworkPromptIfPresent(maxAlerts: Int = 4) -> Bool {
-        // Dismiss macOS Sequoia Local Network privacy alert(s) ("Allow ... to find devices on local networks?")
-        // that can stack over the Studio window when loopback/LAN sockets bind during CI runs.
-        // Scope strictly to containers whose text identifies a Local Network prompt so unrelated
-        // NotificationCenter or CoreServicesUIAgent alerts are never clicked.
         let promptMarkers = ["local network", "devices on your networks", "本地网络", "局域网"]
         let markerPred = NSCompoundPredicate(orPredicateWithSubpredicates: promptMarkers.map {
             NSPredicate(format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@ OR value CONTAINS[c] %@", $0, $0, $0)
@@ -242,15 +232,12 @@ class StudioUITestCase: XCTestCase {
                 var targetButton: XCUIElement?
                 var targetScore = -1
                 for container in containers where container.exists {
-                    // Use .firstMatch.exists (never .allElementsBoundByIndex on a transient container)
-                    // so a system dialog disappearing mid-query returns false instead of throwing XCTest snapshot errors.
                     guard container.staticTexts.matching(markerPred).firstMatch.exists else { continue }
                     let allowBtn = container.buttons.matching(allowPred).firstMatch
                     let denyBtn = container.buttons.matching(denyPred).firstMatch
                     for (isAllow, btn) in [(true, allowBtn), (false, denyBtn)] where btn.exists {
                         let f = btn.frame
                         guard f.width > 1 && f.height > 1 else { continue }
-                        // Priority: hittable Allow (3) > hittable other (2) > non-hittable Allow (1) > non-hittable other (0).
                         let score = (btn.isHittable ? 2 : 0) + (isAllow ? 1 : 0)
                         if score > targetScore {
                             targetScore = score
@@ -334,9 +321,6 @@ class StudioUITestCase: XCTestCase {
         return list.first
     }
 
-    /// Switch to an already-enabled ASCII keyboard layout (e.g. ABC) before synthesizing
-    /// keystrokes so testmanagerd never sees a third-party IME as currentInputSource and
-    /// never calls TISEnableInputSource (which triggers System Settings' IME consent sheet).
     func ensureASCIIKeyboardLayoutInputSource() {
         guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return }
         let currentLayout = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
@@ -359,7 +343,6 @@ class StudioUITestCase: XCTestCase {
         savedInputSourceBeforeTest = nil
         guard Self.tisBoolProperty(saved, kTISPropertyInputSourceIsEnabled),
               Self.tisBoolProperty(saved, kTISPropertyInputSourceIsSelectCapable) else { return }
-        // Select only — never call TISEnableInputSource.
         _ = TISSelectInputSource(saved)
     }
 
@@ -415,7 +398,6 @@ class StudioUITestCase: XCTestCase {
         } else {
             sendKey(app, .escape)
             if !poll(timeout: 1.0, condition: { !self.textExists(markerText) }) {
-                // First Escape can be consumed by an open hover tooltip (layerEscape runs before shortcutFor).
                 sendKey(app, .escape)
             }
         }
@@ -693,8 +675,6 @@ class StudioUITestCase: XCTestCase {
             return false
         }) else { return false }
         if let item = chosenMenu {
-            // Wait for popover entrance animation (e.g. MotionMenu slide/squash) to settle
-            // so the synthesized click does not land on an obsolete mid-animation frame.
             waitForElementFrameToSettle(item)
             item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
             if !poll(timeout: 0.6, condition: { !item.exists }) && item.exists && item.isEnabled {
@@ -795,11 +775,6 @@ class StudioUITestCase: XCTestCase {
         return elapsed
     }
 
-    /// Click the center of `element` once it is hittable with a stable frame.
-    /// Clicks the verified frame through the window instead of calling `element.click()`, which
-    /// re-resolves the element during interruption handling and aborts the test if its AX node is
-    /// momentarily invalid. Callers must still assert the effect so swallowed clicks keep failing.
-    /// Returns the system uptime just before the click, for latency assertions.
     private func clickWhenStable(
         _ element: XCUIElement,
         label: String,
@@ -1028,8 +1003,6 @@ class StudioUITestCase: XCTestCase {
         }
     }
 
-    // Exact top-level i18n key namespaces matching smoke_common.I18N_KEY_PREFIXES
-    // and studio/internal/l10n/locales/*/*.json (pinned by test_smoke_cross_os.py).
     static let i18nKeyPrefixes: [String] = [
         "agent_bench", "app", "benchmarks", "browse", "chart", "chat", "client",
         "common", "community", "core", "dashboard", "desktop", "detail", "dev",

@@ -30,21 +30,16 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
     func testRemoteNodeLoopbackFullLifecycle() throws {
         ctrlBaseURL = try loadControllerBaseURL()
 
-        // 1-2. Open Pairing modal and parse live 6-digit code + Hub port.
         let (pairCode, hubPort) = openPairingModalAndParseCodeAndPort()
         keepScreenshot("01-pairing-modal-active")
 
-        // 3. Start unsandboxed `inferyardd node join` via host loopback controller.
         try postController("/join", payload: ["pair_code": pairCode, "hub_port": hubPort])
 
-        // 4. Confirm incoming pairing card, set custom display name, approve, wait for exit 0.
         approveIncomingPairing()
         keepScreenshot("02-pairing-approved")
 
-        // 5. Start unsandboxed `inferyardd node connect` via host loopback controller.
         try postController("/connect", payload: ["hub_port": hubPort])
 
-        // 6-12. Full remote lifecycle: switcher, config, engines, models, services/tunnel/chat/logs, rename, remove.
         waitRemoteNodeOnlineAndSelect()
         keepScreenshot("03-remote-node-online")
         verifyRemoteNodeConfigDrawer()
@@ -54,8 +49,6 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         verifyPostPairingRename()
         switchToLocalAndRemoveRemoteNode(displayName: Self.renamedDisplayName)
     }
-
-    // MARK: - Steps
 
     private func openPairingModalAndParseCodeAndPort() -> (code: String, hubPort: Int) {
         let addButton = app.buttons["添加远端机器"].firstMatch
@@ -88,7 +81,6 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         XCTAssertNotNil(parsedPort, "Install mode command must expose live hub port: \(elementText(curlCmdElem))")
         if let parsedPort { hubPort = parsedPort }
 
-        // Verify local OS toggle and cross-mode round-trip respond on first click without stalls.
         _ = selectSegment("Windows", timeout: 10, maxSwitchLatency: 1.5)
         let winCmdElem = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "irm http://")).firstMatch
         expectResponsive("Windows PowerShell install command appears", maxLatency: 1.5) { winCmdElem.exists }
@@ -173,8 +165,6 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         click("引擎", timeout: 15)
         expectText("已安装的引擎", timeout: 20)
         expectTextContaining("可安装引擎 · 适配 ", timeout: 15)
-        // Remote nodes omit local eligibility badges (`!st.isRemote` in engine_group_rows.go)
-        // and display the scanned llama.cpp row with version/managed metadata and binary path.
         wait("Remote Engines page shows staged fake llama.cpp", timeout: 30) {
             self.anyTextContains("llama.cpp")
                 && (self.anyTextContains(Self.stagedEngineRelease) || self.anyTextContains("b10743") || self.anyTextContains("llama-cpp-fake"))
@@ -222,7 +212,6 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         }
         keepScreenshot("08-remote-service-running")
 
-        // Toggle Port Tunnel ON and verify real HTTP connectivity + live Chat over the mapped tunnel.
         togglePortTunnelSwitch(expectedOn: true)
         wait("Port Tunnel activates with loopback URL and footer status", timeout: 20) {
             self.anyTextContains("http://127.0.0.1:") && self.sidebarTunnelButton().exists
@@ -234,7 +223,6 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         )
         verifyRemoteTunneledChat()
 
-        // Open Remote Service Log Dialog via overflow menu ("更多" -> "日志") & strictly verify log line.
         let moreBtn = app.buttons.matching(
             NSPredicate(format: "label == %@ OR title == %@ OR label BEGINSWITH %@ OR title BEGINSWITH %@",
                         "更多", "更多", "更多 · ", "更多 · ")
@@ -251,7 +239,6 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         click("关闭", timeout: 10)
         wait("Remote Service Log dialog closes", timeout: 10) { !copyLogBtn.exists }
 
-        // Open footer Port Tunnels popover and click "关闭映射" inside the popover to close the tunnel.
         let tunnelFooterBtn = sidebarTunnelButton()
         waitForHittableStable(tunnelFooterBtn, description: "Footer Port Tunnels button hittable", requireEnabled: true, reveal: false, timeout: 10)
         tunnelFooterBtn.click()
@@ -353,8 +340,6 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         sendKey(app, .escape)
     }
 
-    // MARK: - Helpers
-
     private struct ControllerStatus { let running: Bool; let exitCode: Int?; let logTail: String }
     private final class HTTPResultBox: @unchecked Sendable { var data: Data?; var statusCode = 0; var error: Error? }
 
@@ -412,7 +397,6 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         }
         if !textExists("已接入机器") { trigger.click() }
         expectText("已接入机器", timeout: 10)
-        // Wait for MotionMenu entrance animation to settle so compact 28x28 action buttons are clicked at rest.
         let header = text("已接入机器")
         var lastFrame: CGRect?
         _ = poll(timeout: 2.0, pollInterval: 0.08) {

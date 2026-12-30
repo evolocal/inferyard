@@ -84,45 +84,20 @@ class TestGoReverseDependencyGraph(unittest.TestCase):
     def test_leaf_package_change_hits_leaf_and_dependents_only(self) -> None:
         for scope_only in (False, True):
             with self.subTest(scope_only=scope_only):
-                plan = test_changed.compute_scope_plan(
-                    self.repo, ["internal/leaf/leaf.go"], scope_only=scope_only
-                )
-                self.assertFalse(plan.full_ci)
-                self.assertTrue(plan.run_core)
-                self.assertEqual(
-                    plan.core_pkgs,
-                    ("./internal/consumer", "./internal/leaf", "./internal/testdep"),
-                )
+                plan = test_changed.compute_scope_plan(self.repo, ["internal/leaf/leaf.go"], scope_only=scope_only)
+                self.assertEqual((plan.full_ci, plan.run_core, plan.run_studio, plan.studio_pkgs), (False, True, False, ()))
+                self.assertEqual(plan.core_pkgs, ("./internal/consumer", "./internal/leaf", "./internal/testdep"))
                 self.assertNotIn("./internal/unrelated", plan.core_pkgs)
                 self.assertNotIn("./internal/base", plan.core_pkgs)
-                self.assertFalse(plan.run_studio)
-                self.assertEqual(plan.studio_pkgs, ())
 
     def test_shared_base_change_reaches_transitive_core_and_studio_dependents(self) -> None:
         for scope_only in (False, True):
             with self.subTest(scope_only=scope_only):
-                plan = test_changed.compute_scope_plan(
-                    self.repo, ["internal/base/base.go"], scope_only=scope_only
-                )
-                self.assertEqual(
-                    plan.core_pkgs,
-                    (
-                        "./internal/base",
-                        "./internal/consumer",
-                        "./internal/leaf",
-                        "./internal/mid",
-                        "./internal/testdep",
-                    ),
-                )
+                plan = test_changed.compute_scope_plan(self.repo, ["internal/base/base.go"], scope_only=scope_only)
+                self.assertEqual(plan.core_pkgs, ("./internal/base", "./internal/consumer", "./internal/leaf", "./internal/mid", "./internal/testdep"))
                 self.assertNotIn("./internal/unrelated", plan.core_pkgs)
-                self.assertTrue(plan.run_studio)
-                self.assertEqual(
-                    plan.studio_pkgs,
-                    (".", "./internal/core", "./internal/pages"),
-                )
+                self.assertEqual((plan.run_studio, plan.studio_pkgs, plan.run_windows, plan.win_studio_pkgs), (True, (".", "./internal/core", "./internal/pages"), True, ("./internal/core", "./internal/pages")))
                 self.assertNotIn("./internal/dots", plan.studio_pkgs)
-                self.assertTrue(plan.run_windows)
-                self.assertEqual(plan.win_studio_pkgs, ("./internal/core", "./internal/pages"))
 
     def test_embedded_asset_change_triggers_owning_package_and_dependents(self) -> None:
         for scope_only in (False, True):
@@ -170,24 +145,10 @@ class TestScopePlanRules(unittest.TestCase):
         ]
         for label, changed, force_full in cases:
             with self.subTest(case=label):
-                plan = test_changed.compute_scope_plan(
-                    REPO_ROOT, changed, force_full=force_full, scope_only=True
-                )
-                self.assertTrue(plan.full_ci)
-                self.assertEqual(plan.fast_path, "none")
-                self.assertEqual(plan.core_pkgs, ("./internal/...", "./cmd/..."))
-                self.assertEqual(plan.studio_pkgs, (".", "./internal/..."))
-                self.assertTrue(plan.run_pluvy)
-                self.assertTrue(plan.run_core)
-                self.assertTrue(plan.run_studio)
-                self.assertTrue(plan.run_studio_e2e)
-                self.assertTrue(plan.run_python)
-                self.assertTrue(plan.run_contracts)
-                self.assertTrue(plan.run_governance)
-                self.assertTrue(plan.run_race)
-                self.assertTrue(plan.run_cross)
-                self.assertTrue(plan.run_windows)
-                self.assertTrue(plan.win_install)
+                plan = test_changed.compute_scope_plan(REPO_ROOT, changed, force_full=force_full, scope_only=True)
+                self.assertEqual((plan.full_ci, plan.fast_path, plan.core_pkgs, plan.studio_pkgs), (True, "none", ("./internal/...", "./cmd/..."), (".", "./internal/...")))
+                for flag in (plan.run_pluvy, plan.run_core, plan.run_studio, plan.run_studio_e2e, plan.run_python, plan.run_contracts, plan.run_governance, plan.run_race, plan.run_cross, plan.run_windows, plan.win_install):
+                    self.assertTrue(flag)
 
     def test_governance_docs_and_topology_hit_internal_governance(self) -> None:
         for rel in ("MAINTENANCE.md", "topology/topology.json"):
@@ -429,11 +390,44 @@ class TestScopePlanRules(unittest.TestCase):
             with self.subTest(swift_path=swift_path):
                 swift_plan = test_changed.compute_scope_plan(REPO_ROOT, [swift_path], scope_only=True)
                 self.assertTrue(swift_plan.run_python)
+                self.assertTrue(swift_plan.run_governance)
                 self.assertEqual(swift_plan.python_test_dirs, ("studio/tests/ui",))
                 self.assertFalse(swift_plan.run_studio_e2e)
                 swift_cmds, swift_notes = test_changed.collect_plan(REPO_ROOT, [swift_path], full=False)
                 self.assertEqual(swift_notes, [])
                 self.assertTrue(any(label == "py:studio/tests/ui" for label, _, _ in swift_cmds))
+
+    def test_embedded_assets_unclassified_files_tools_governance_and_widgets_race(self) -> None:
+        for rel in ("models/catalog.json", "benchmarks/bundles/zh-core.json", "internal/embedded/data/methods.json", "internal/embedded/data/community/README.md", "schemas/studio_report.schema.json"):
+            with self.subTest(embedded_trigger=rel):
+                plan = test_changed.compute_scope_plan(REPO_ROOT, [rel], scope_only=True)
+                self.assertTrue(plan.run_core)
+                self.assertIn("./internal/embedded", plan.core_pkgs)
+
+        for rel in ("assets/logo-icon.svg", ".gitattributes"):
+            with self.subTest(unclassified=rel):
+                plan = test_changed.compute_scope_plan(REPO_ROOT, [rel], scope_only=True)
+                self.assertEqual(plan.fast_path, "none")
+                self.assertTrue(plan.run_core)
+                self.assertTrue(plan.run_governance)
+                self.assertIn("./internal/governance", plan.core_pkgs)
+
+        for rel, want_dirs in (
+            ("studio/scripts/package.py", ("studio/scripts", "tools")),
+            ("scripts/install.sh", ("scripts", "tools")),
+            ("scripts/install.ps1", ("scripts", "tools")),
+            ("studio/tests/ui/run_release.py", ("studio/tests/ui", "tools")),
+            ("internal/governance/no_comments_test.go", ("tools",)),
+            (".github/workflows/release.yml", ("tools",)),
+        ):
+            with self.subTest(tools_gov=rel):
+                plan = test_changed.compute_scope_plan(REPO_ROOT, [rel], scope_only=True)
+                self.assertTrue(plan.run_python)
+                self.assertEqual(plan.python_test_dirs, want_dirs)
+
+        self.assertIn("./internal/pages/widgets", test_changed.FULL_RACE_STUDIO_PKGS)
+        full_plan = test_changed.compute_scope_plan(REPO_ROOT, ["go.mod"], scope_only=True)
+        self.assertIn("./internal/pages/widgets", full_plan.race_studio_pkgs)
 
 
 class TestCLIOutputs(unittest.TestCase):

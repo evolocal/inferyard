@@ -1,4 +1,5 @@
 import fnmatch
+import json
 import os
 import plistlib
 import stat
@@ -178,6 +179,14 @@ class SingleTargetPackageTests(unittest.TestCase):
             self.assertIn("Dots Engine", notices)
             self.assertIn("Kubai Icons", notices)
             self.assertIn("Copyright (c) 2026 Kubai087", notices)
+            bundle_doc = json.loads(
+                (dist / "InferYard Studio.app/Contents/Resources/catalog.bundle.json").read_text(encoding="utf-8")
+            )
+            repo_security = json.loads(
+                (Path(__file__).resolve().parents[2] / "models" / "security-policy.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(bundle_doc.get("security"), repo_security)
+            self.assertEqual(bundle_doc["security"]["definition"], "model-security-policy.v1")
             plist = plistlib.loads(
                 (dist / "InferYard Studio.app/Contents/Info.plist").read_bytes()
             )

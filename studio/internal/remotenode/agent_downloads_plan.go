@@ -54,7 +54,7 @@ func (m *DownloadManager) planDownloadTask(params map[string]any) (DownloadRecor
 		return planned{DownloadRecord{
 			TaskID: cmp.Or(taskID, randomHexID()), Kind: kind, Title: title, Format: format,
 			Source: source, SourceURL: sourceURL, State: "queued", Stage: "queued", TotalBytes: totalBytes,
-			Percent: pick[*float64](totalBytes > 0, new(0.0), nil), StartedAt: nowRFC3339(),
+			Percent: pick[*float64](totalBytes > 0, ptrOf(0.0), nil), StartedAt: nowRFC3339(),
 		}, plan}
 	})
 	return res.rec, res.plan, err

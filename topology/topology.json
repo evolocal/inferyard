@@ -98,8 +98,10 @@
       "endpoints": [
         "https://updates.evolocal.ai/latest.json",
         "https://updates.evolocal.ai/catalog/v1/catalog.bundle.json",
+        "https://updates.evolocal.ai/catalog/v1/catalog.bundle.json.sha256",
         "https://updates.evolocal.ai/catalog/v1/catalog-meta.json",
         "https://updates.evolocal.ai/engines/verified.json",
+        "https://updates.evolocal.ai/engines/staging/*",
         "https://updates.evolocal.ai/releases",
         "https://updates.evolocal.ai/install.sh",
         "https://updates.evolocal.ai/install.ps1"
@@ -190,8 +192,6 @@
         ".github/workflows/catalog-security.yml",
         ".github/workflows/engine-gate.yml",
         ".github/workflows/release.yml",
-        ".github/workflows/hardware-train.yml",
-        ".github/workflows/engine-radar.yml",
         ".github/workflows/publish-catalog.yml",
         ".github/workflows/publish-install-scripts.yml",
         ".github/workflows/sync-r2-engines.yml"
@@ -504,7 +504,7 @@
     {
       "id": "ci-engine-integration-gate",
       "mode": "ci_verification",
-      "trigger": "pull_request on engines/verified.json or tools/engine_gate, workflow_dispatch",
+      "trigger": "pull_request on engines/verified.json, schemas/engine_verified.schema.json, tools/engine_gate/**, tools/test_engine_gate*.py, or .github/workflows/engine-gate*.yml; workflow_dispatch",
       "target": "github-actions-ci",
       "workflows": [
         ".github/workflows/engine-gate.yml"

@@ -175,6 +175,7 @@ jobs:
        needs.scope.outputs.run_studio_e2e == 'true' ||
        needs.scope.outputs.run_python == 'true' ||
        needs.scope.outputs.run_contracts == 'true' ||
+       needs.scope.outputs.run_governance == 'true' ||
        needs.scope.outputs.run_cross == 'true' ||
        needs.scope.outputs.run_version == 'true')
     runs-on: ubuntu-24.04
@@ -192,6 +193,7 @@ jobs:
           needs.scope.outputs.run_studio_e2e == 'true' ||
           needs.scope.outputs.run_python == 'true' ||
           needs.scope.outputs.run_contracts == 'true' ||
+          needs.scope.outputs.run_governance == 'true' ||
           needs.scope.outputs.run_cross == 'true'
         with:
           cache: true
@@ -201,6 +203,7 @@ jobs:
           needs.scope.outputs.run_studio == 'true' ||
           needs.scope.outputs.run_studio_e2e == 'true' ||
           needs.scope.outputs.run_contracts == 'true' ||
+          needs.scope.outputs.run_governance == 'true' ||
           needs.scope.outputs.run_cross == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -214,6 +217,7 @@ jobs:
           needs.scope.outputs.run_studio == 'true' ||
           needs.scope.outputs.run_studio_e2e == 'true' ||
           needs.scope.outputs.run_contracts == 'true' ||
+          needs.scope.outputs.run_governance == 'true' ||
           needs.scope.outputs.run_cross == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -244,6 +248,7 @@ jobs:
           PYTHON_TEST_DIRS: ${{ needs.scope.outputs.python_test_dirs }}
           RUN_PLUVY: ${{ needs.scope.outputs.run_pluvy }}
           RUN_CONTRACTS: ${{ needs.scope.outputs.run_contracts }}
+          RUN_GOVERNANCE: ${{ needs.scope.outputs.run_governance }}
           RUN_CORE: ${{ needs.scope.outputs.run_core }}
           CORE_PKGS: ${{ needs.scope.outputs.core_pkgs }}
           CORE_L2_PKGS: ${{ needs.scope.outputs.core_l2_pkgs }}
@@ -305,10 +310,19 @@ jobs:
               mise exec -- go run ./cmd/inferyard catalog verify
               mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
             fi
+            if [ "$RUN_GOVERNANCE" = "true" ]; then
+              echo ">>> Governance Python checks"
+              mise exec -- python3 -m unittest tools/test_governance.py
+            fi
           }
 
           lane_b() {
             set -euo pipefail
+            if [ "$RUN_GOVERNANCE" = "true" ]; then
+              echo ">>> Governance, design invariants, and l10n checks"
+              mise exec -- go test ./internal/governance
+              mise exec -- go -C studio test ./internal/design ./internal/l10n
+            fi
             if [ "$RUN_CORE" = "true" ]; then
               echo ">>> Go core vet, schema export, and affected tests"
               mise exec -- go vet ./internal/... ./cmd/...
@@ -884,7 +898,7 @@ jobs:
           set -euo pipefail
           extra=()
           if [ "$SHARD" = "1/2" ]; then
-            extra=(--also-test ./internal/design/... --also-test ./internal/dots)
+            extra=(--also-test ./internal/pages/widgets --also-test ./internal/design/... --also-test ./internal/dots)
           fi
           mise exec -- python3 studio/scripts/run_go_test_parallel.py \
             --dir studio \
@@ -941,6 +955,7 @@ jobs:
         run: >-
           mise exec -- python scripts/run_go_test_parallel.py
           --package ./internal/pages
+          --also-test ./internal/pages/widgets
           --also-test ./internal/design/...
           --also-test ./internal/dots
       - name: Windows PowerShell install.ps1 and Python tooling tests

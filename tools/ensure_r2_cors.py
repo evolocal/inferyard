@@ -60,11 +60,11 @@ def merge_public_read_cors(
     return [*existing_rules, rule], True
 
 
-def _warn_manual_cors(reason: str, origin: str) -> None:
+def _error_manual_cors(reason: str, origin: str) -> None:
     policy = [{**PUBLIC_CATALOG_CORS_RULE, "AllowedOrigins": [origin]}]
     print(
-        f"::warning::Skipping R2 CORS update ({reason}). "
-        f"Configure bucket CORS in Cloudflare Dashboard with: {json.dumps(policy)}",
+        f"::error::R2 CORS check/update failed ({reason}). "
+        f"Grant bucket CORS permissions or configure bucket CORS in Cloudflare Dashboard with: {json.dumps(policy)}",
         file=sys.stderr,
     )
 
@@ -89,8 +89,8 @@ def ensure_r2_cors(
     elif "NoSuchCORSConfiguration" in res.stderr:
         existing = []
     elif _is_access_denied(res.stderr):
-        _warn_manual_cors("R2 credentials lack GetBucketCors permission", origin)
-        return 0
+        _error_manual_cors("R2 credentials lack GetBucketCors permission", origin)
+        return res.returncode or 1
     else:
         print(f"Failed to read R2 bucket CORS: {res.stderr.strip()}", file=sys.stderr)
         return res.returncode or 1
@@ -115,8 +115,8 @@ def ensure_r2_cors(
         print("Updated R2 bucket CORS to allow public GET/HEAD catalog reads.")
         return 0
     if _is_access_denied(put_res.stderr):
-        _warn_manual_cors("R2 credentials lack PutBucketCors permission", origin)
-        return 0
+        _error_manual_cors("R2 credentials lack PutBucketCors permission", origin)
+        return put_res.returncode or 1
     print(f"Failed to update R2 bucket CORS: {put_res.stderr.strip()}", file=sys.stderr)
     return put_res.returncode or 1
 

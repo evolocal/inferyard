@@ -35,8 +35,6 @@ final class FullSurfaceUITests: StudioUITestCase {
         verifyLeaderboardSpaceFeedbackSettingsAndUpdate()
     }
 
-    // MARK: - Shared UI Helpers
-
     func focusAndType(_ element: XCUIElement, _ value: String, clearFirst: Bool = false) {
         waitForHittableStable(element, description: "Input element exists and is hittable", requireEnabled: true, reveal: true, timeout: 15)
         element.click()
@@ -179,8 +177,6 @@ final class FullSurfaceUITests: StudioUITestCase {
         }
         click(pageLabel, timeout: 15)
     }
-
-    // MARK: - Phase 1: Overview, Services & Chat
 
     private func verifyOverviewServicesAndChat() {
         switchWorkspace("使用模型工作区", timeout: 15)
@@ -432,8 +428,6 @@ final class FullSurfaceUITests: StudioUITestCase {
             self.buttonMatching("润色邮件与沟通文案").exists && !self.anyTextContains("手动输入测试消息")
         }
     }
-
-    // MARK: - Phase 2: Models & Engines
 
     private func verifyModelsAndEngines() {
         verifyModelsPage()

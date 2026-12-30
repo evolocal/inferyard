@@ -4,8 +4,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"math"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -139,30 +139,44 @@ func TestWidgetsPackageIsolationInvariants(t *testing.T) {
 		t.Fatal("runtime.Caller failed")
 	}
 	dir := filepath.Dir(thisFile)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read widgets dir: %v", err)
-	}
 	fset := token.NewFileSet()
-	for _, ent := range entries {
-		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".go") || strings.HasSuffix(ent.Name(), "_test.go") {
-			continue
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
-		file, parseErr := parser.ParseFile(fset, filepath.Join(dir, ent.Name()), nil, 0)
+		if d.IsDir() {
+			if path != dir && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		rel, relErr := filepath.Rel(dir, path)
+		if relErr != nil {
+			return relErr
+		}
+		relSlash := filepath.ToSlash(rel)
+		file, parseErr := parser.ParseFile(fset, path, nil, 0)
 		if parseErr != nil {
-			t.Fatalf("parse %s: %v", ent.Name(), parseErr)
+			t.Fatalf("parse %s: %v", relSlash, parseErr)
 		}
 		for _, imp := range file.Imports {
-			path := strings.Trim(imp.Path.Value, `"`)
-			if path == "inferyard/studio/internal/pages" || strings.HasPrefix(path, "inferyard/studio/internal/desktop") || strings.HasPrefix(path, "inferyard/studio/internal/mcp") {
-				t.Errorf("%s imports forbidden package %q", ent.Name(), path)
+			impPath := strings.Trim(imp.Path.Value, `"`)
+			if impPath == "inferyard/studio/internal/pages" || strings.HasPrefix(impPath, "inferyard/studio/internal/desktop") || strings.HasPrefix(impPath, "inferyard/studio/internal/mcp") {
+				t.Errorf("%s imports forbidden package %q", relSlash, impPath)
 			}
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok && id.Name == "viewState" {
-				t.Errorf("%s references viewState", ent.Name())
+				t.Errorf("%s references viewState", relSlash)
 			}
 			return true
 		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk widgets dir: %v", err)
 	}
 }

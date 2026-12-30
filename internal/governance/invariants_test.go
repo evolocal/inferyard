@@ -57,7 +57,7 @@ func TestSourceFileLineBudgetRatchet(t *testing.T) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(relSlash, ".go") && !strings.HasSuffix(relSlash, ".py") {
+		if !strings.HasSuffix(relSlash, ".go") && !strings.HasSuffix(relSlash, ".py") && !strings.HasSuffix(relSlash, ".swift") {
 			return nil
 		}
 		raw, readErr := os.ReadFile(p)

@@ -313,7 +313,7 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
             self.assertEqual(state.get("watched"), "777")
             self.assertGreaterEqual(clock[0], 10.0)
 
-    def _run_queue_failure_case(self, views: list[dict[str, object]], expected_err: str) -> None:
+    def _run_queue_failure_case(self, views: list[dict[str, release.JsonData]], expected_err: str) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work, _ = _init_repo_with_remote(Path(tmp))
             real_run, idx, clock = subprocess.run, [0], [0.0]
@@ -360,7 +360,7 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
             self.assertIn("https://github.com/o/r/pull/199", err_buf.getvalue())
 
     def test_merge_queue_ejection_and_closed_unmerged_raise_with_recovery_hint(self) -> None:
-        cases: tuple[tuple[str, list[dict[str, object]], str], ...] = (
+        cases: tuple[tuple[str, list[dict[str, release.JsonData]], str], ...] = (
             (
                 "ejected",
                 [

@@ -7,19 +7,18 @@
     "studio/*.go",
     "internal/embedded/data/*.py",
     "internal/extensions/examples/*.py",
+    "scripts/*.py",
     "studio/scripts/*.py",
+    "studio/tests/ui/*.py",
     "tools/*.py"
   ],
   "exclude": [
     "studio/build/*",
     "studio/dist/*",
-    "studio/tests/*",
-    "*_test.go",
-    "scripts/test_*.py",
-    "studio/scripts/test_*.py",
-    "tools/test_[!c]*.py",
-    "tools/test_c[!h]*.py",
-    "tools/test_ch[!a]*.py"
+    "internal/progress/progress_test.go",
+    "internal/progress/telemetry_backfill_test.go",
+    "internal/runtime/os_ops_test.go",
+    "internal/runtime/runner_test.go"
   ],
   "third_party_modules": [],
   "checkers": {
@@ -453,7 +452,10 @@
             "studio/main.go",
             "studio/options.go",
             "studio/dev_mode.go",
-            "studio/dev_mode_release.go"
+            "studio/dev_mode_release.go",
+            "studio/dev_mode_release_test.go",
+            "studio/internal_dispatch_test.go",
+            "studio/options_release_test.go"
           ]
         },
         {
@@ -540,6 +542,25 @@
             "tools/regress_hardware.py",
             "tools/daily_ops_preflight.py"
           ]
+        },
+        {
+          "name": "repository governance tests",
+          "paths": ["internal/governance/*"]
+        },
+        {
+          "name": "cli installer tests",
+          "paths": ["scripts/*"]
+        },
+        {
+          "name": "studio e2e and ui tests",
+          "paths": ["studio/tests/*"]
+        },
+        {
+          "name": "tooling unit tests",
+          "paths": [
+            "tools/test_[!c]*.py",
+            "tools/test_check_*.py"
+          ]
         }
       ]
     },
@@ -548,7 +569,7 @@
         {
           "name": "Go main entrypoints live in cmd or studio entry packages",
           "paths": ["*/main.go"],
-          "allowed_paths": ["cmd/*", "studio/main.go", "studio/cmd/*"]
+          "allowed_paths": ["cmd/*", "studio/main.go", "studio/cmd/*", "studio/tests/e2e/fakeclient/*"]
         },
         {
           "name": "engine and agent drivers live in their domain packages",

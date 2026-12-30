@@ -51,8 +51,6 @@ final class EnginesRealUITests: StudioUITestCase {
 
         click("检查引擎更新", timeout: 30)
 
-        // llama-cpp is the benchmark engine on Metal-less VM runners, where the single
-        // pelican case can decode the full ~8k-token budget in ~720s on 3 vCPUs.
         let targets: [(family: String, engineName: String, prefix: String, modelOption: String, upgradeTimeout: TimeInterval, startTimeout: TimeInterval, benchTimeout: TimeInterval)] = [
             ("llama-cpp", "llama.cpp · PrismML · b10743", "llama.cpp · PrismML · ", "inferyard-tiny-gemma4-vl-q8_0.gguf", 300, 120, 1200),
             ("mlx-lm", "mlx-lm · 0.31.1", "mlx-lm · ", "tiny-gemma4-vl-mlx", 300, 180, 720),
