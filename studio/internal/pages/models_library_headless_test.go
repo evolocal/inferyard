@@ -61,6 +61,7 @@ func t2WaitDownloadDone(t *testing.T, svc *core.Service, kind string) {
 
 func t2NewDownloadService(t *testing.T) (*core.Service, *sync.Mutex, *[][]string) {
 	t.Helper()
+	t.Cleanup(core.SetTestLocalDiskFreeBytes(func(string) *int64 { return ptr(int64(500) << 30) }))
 	t2StubEligibleCheck(t, "polystrata")
 	t.Cleanup(core.SetTestScanAssets(func(context.Context, platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error) {
 		return &platforms.AssetScanExecution{ExitCode: 0, Status: "scanned", Completeness: "complete", Limitations: []string{}, Details: map[string]any{"definition": inferyard.AssetScanDefinition, "models": []any{}, "engines": []any{}, "model_requests_sent": 0}}, nil
@@ -647,12 +648,12 @@ func TestModelDownloadConfirmLocalAndRemote(t *testing.T) {
 		s2.checks = eligibleChecks(s2.registry.Engines...)
 		t2Assert(t, s2.resolveModelDownloadPlan(localCatalogEntryDownloadIntent(qwen4, core.DownloadSourceHuggingFace, qwen4.URL)).Kind == modelDownloadProceedDirect, "installed Strata direct")
 	})
-
 	t.Run("local_mlx_vlm_repair_and_remote_confirm_flows", func(t *testing.T) {
 		dir := t.TempDir()
 		t2SetupMLXVenv(t, filepath.Join(dir, "engines", "mlx-lm-0.32.2"), "0.32.2", "", false)
 		t2WriteJSON(t, filepath.Join(dir, "settings.json"), core.UserSettings{WorkspaceRoot: &dir})
 		repairCh, modelCh := make(chan []string, 1), make(chan string, 1)
+		t.Cleanup(core.SetTestLocalDiskFreeBytes(func(string) *int64 { return ptr(int64(500) << 30) }))
 		t.Cleanup(core.SetTestAcquireModel(func(_ context.Context, o provisioning.ModelAcquireOptions) (map[string]any, error) {
 			modelCh <- o.Source
 			return map[string]any{"path": o.OutDir, "bytes": int64(8), "sha256": t2TestSHA}, nil
@@ -663,7 +664,6 @@ func TestModelDownloadConfirmLocalAndRemote(t *testing.T) {
 		}}})
 		t2Assert(t, err == nil, "core.New: %v", err)
 		t.Cleanup(func() { _ = svc.Shutdown(context.Background()) })
-
 		reg := svc.Registry()
 		t2Assert(t, len(reg.Engines) == 1 && core.EngineNeedsMLXVLMRepair(reg.Engines[0]), "mlx-lm needs repair")
 		s := readyState("models")
