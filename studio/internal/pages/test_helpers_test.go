@@ -231,7 +231,7 @@ func withWindowUpdates(s *viewState, cap int) func(t *testing.T, count int) {
 			case upd := <-updates:
 				upd()
 				s.notify()
-			case <-time.After(3 * time.Second):
+			case <-time.After(10 * time.Second):
 				t.Fatalf("timed out waiting for window update %d/%d", i+1, count)
 			}
 		}

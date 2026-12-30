@@ -2,20 +2,20 @@ name: Studio checks
 on:
   workflow_dispatch:
   merge_group:
-    types: [checks_requested]
+    types: [checks_requested, destroyed]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full' && '-noop-label' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 env:
   CGO_ENABLED: "0"
 jobs:
   scope:
     name: detect cross-platform test scope
-    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'ci:full'
+    if: github.event.action != 'destroyed' && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'ci:full')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -434,7 +434,7 @@ jobs:
     steps:
       - name: Exclude CI workspace and Go caches from Windows Defender
         shell: pwsh
-        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -848,7 +848,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         shard: ["1/2", "2/2"]
     env:
@@ -907,7 +907,7 @@ jobs:
     steps:
       - name: Exclude CI workspace and Go caches from Windows Defender
         shell: pwsh
-        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -953,7 +953,7 @@ jobs:
   ci-gate:
     name: ci-gate
     needs: [scope, fast-path, linux-pr-gate, windows-pr-gate, race-pr-gate, mq-linux-full, mq-backend-race, mq-pages-race, mq-cross-compile, mq-windows-full]
-    if: always() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'ci:full')
+    if: always() && github.event.action != 'destroyed' && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'ci:full')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

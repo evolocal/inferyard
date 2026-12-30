@@ -346,6 +346,7 @@ func TestReportsDetailBatchPaginationRetryAndSVGHeadless(t *testing.T) {
 		s.closeOpenedReport()
 		s.history = core.RunHistoryResponse{StandaloneRuns: []core.RunSummary{{RunId: "sealed_run", Path: runA, Status: "complete", ModelName: ptr("Fixture-Model-Q4.gguf"), Bundle: ptr("zh-core")}, {RunId: "sealed_run_b", Path: runB, Status: "complete", ModelName: ptr("Fixture-Small-Q4.gguf"), Bundle: ptr("zh-core")}}}
 		drain := withWindowUpdates(s, 8)
+		t.Cleanup(func() { s.updateWindow = nil })
 		t3Notify(s, tt)
 		t3ClickCheck(t, tt, tr("reports.action.create_from_history"), func() bool { return s.reportDialogOpen && len(s.historyRuns()) >= 2 })
 		s.reportChoices.Add(runA)
@@ -359,7 +360,6 @@ func TestReportsDetailBatchPaginationRetryAndSVGHeadless(t *testing.T) {
 		rlClickSettle(t, tt, tr("reports.batch.sort_default"))
 		t3ClickCheck(t, tt, tr("reports.batch.sort_speed"), func() bool { return s.openedReport.overviewSort == batchOverviewSortSpeed })
 	})
-
 	t.Run("requests_filter_case_drawer_pagination_retry_and_pelican_svg", func(t *testing.T) {
 		raw, lat := reportFixture(t), 320.0
 		mkReq := func(id, cat, q, p, r string) core.ReportRequest {
