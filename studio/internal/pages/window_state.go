@@ -117,6 +117,7 @@ type assetsViewState struct {
 	wizardPresetFamily                                                                 string
 	downloads                                                                          []core.DownloadTask
 	downloadsUI                                                                        *downloadsUIState
+	urlEvalStatus                                                                      urlEvalStatusState
 	downloadOrigins                                                                    downloadOriginTracker
 	dismissedDownloadIDs                                                               map[string]string
 	modelsTab                                                                          int
@@ -133,8 +134,8 @@ type assetsViewState struct {
 type benchmarksViewState struct {
 	agentBench                                                                                                        *agentBenchWorkspace
 	benchmarksTab, casesTablePage, resourceTablePage                                                                  int
-	benchFlowOpen, historyFromFlow, newTaskPending, binding, bindingStale, candidateInvalid, lastCandidateInit        bool
-	bindingBundle, failedBundle, installationPath, initDir, engine, process, bindEndpoint, candidate                  string
+	benchFlowOpen, historyFromFlow, newTaskPending, binding, bindingStale, candidateInvalid, lastCandidateInit, benchForceMemoryOverride bool
+	bindingBundle, failedBundle, installationPath, initDir, engine, process, bindEndpoint, candidate, benchForceMemoryKey                string
 	endpoint, pid, model, lastCandidateEngine, focusedRun, deviceChecked                                              string
 	historyQuery, historyStatusFilter, historyDetailPath, detailID, detailCaseID, viewedDetailTaskID, requestedDetail string
 	bindFailure, historyError, detailError                                                                            *core.ApiError

@@ -138,7 +138,7 @@ func (s *viewState) localCandidateRequest(bs []string, reused *core.EngineState)
 	if s.selectedEngineAsset() == nil {
 		return nil
 	}
-	r := &core.LocalCandidateRequest{ModelName: s.model, EngineName: s.engine, Bundles: bs, ReasoningMode: s.effectiveReasoningMode()}
+	r := &core.LocalCandidateRequest{ModelName: s.model, EngineName: s.engine, Bundles: bs, ReasoningMode: s.effectiveReasoningMode(), ForceMemoryOverride: s.benchForceMemoryOverride}
 	callIf(reused != nil && reused.Pid > 0 && reused.Endpoint != "", func() { r.ServicePID, r.Endpoint = reused.Pid, reused.Endpoint })
 	return r
 }

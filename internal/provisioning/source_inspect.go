@@ -51,8 +51,11 @@ type (
 		ShardCount        int    `json:"shard_count,omitempty"`
 		FileCount         int    `json:"file_count,omitempty"`
 		Quantization      string `json:"quantization,omitempty"`
-		EstimatedMemBytes int64  `json:"estimated_mem_bytes,omitempty"`
-		MinDiskBytes      int64  `json:"min_disk_bytes,omitempty"`
+		EstimatedMemBytes     int64  `json:"estimated_mem_bytes,omitempty"`
+		EstimatedWeightsBytes int64  `json:"estimated_weights_bytes,omitempty"`
+		EstimatedKVBytes      int64  `json:"estimated_kv_bytes,omitempty"`
+		AssumedContextSize    int    `json:"assumed_context_size,omitempty"`
+		MinDiskBytes          int64  `json:"min_disk_bytes,omitempty"`
 		Fit               string `json:"fit"`
 		FitReason         string `json:"fit_reason,omitempty"`
 		DiskOK            bool   `json:"disk_ok"`
@@ -341,7 +344,10 @@ func trimInspectModelExt(s string) string {
 }
 func applyInspectFit(v *ModelInspectVariant, hw catalog.HardwareProfile) {
 	if v.Bytes > 0 {
-		v.EstimatedMemBytes, v.MinDiskBytes = catalog.EstimateMemoryBytes(v.Bytes), catalog.DefaultMinDiskBytes(v.Bytes)
+		const assumedCtx = int64(8192)
+		wBytes, kvBytes, estBytes := catalog.EstimateWeightsAndKVBytes(v.Bytes, assumedCtx, 1.0, catalog.ModelKVArch{})
+		v.EstimatedWeightsBytes, v.EstimatedKVBytes, v.EstimatedMemBytes = wBytes, kvBytes, estBytes
+		v.AssumedContextSize, v.MinDiskBytes = int(assumedCtx), catalog.DefaultMinDiskBytes(v.Bytes)
 	}
 	v.DiskOK = hw.DiskFreeBytes == nil || *hw.DiskFreeBytes >= v.MinDiskBytes
 	backend := strings.ToLower(strings.TrimSpace(hw.Backend))

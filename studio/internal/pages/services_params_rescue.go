@@ -31,6 +31,28 @@ func (s *viewState) openServiceParamsDrawerForNew() {
 	s.applyPresetForSelection(model, s.serviceParams.engine)
 }
 
+func (s *viewState) findRunnableOtherNodeForModel(ma core.ModelAsset, hm bool, fam string, ctxSize int64, gpuLayers *int, extraArgs []string) (string, string, bool) {
+	if !hm {
+		return "", "", false
+	}
+	curNode := s.activeNodeID()
+	bestID, bestName, bestRunnable, bestCap := "", "", false, 0.0
+	for _, snap := range s.nodes.snapshots {
+		id := core.CanonicalNodeID(snap.Record.NodeID)
+		if id == curNode || !snap.Online || len(snap.DeviceSnapshot.Snapshot) == 0 {
+			continue
+		}
+		a := core.AssessDualLayerMemory(snap.DeviceSnapshot.Snapshot, snap.DeviceSnapshot.CapturedAt, snap.Services, ma, fam, ctxSize, gpuLayers, extraArgs, "")
+		if !a.Hardware.Known || !a.Hardware.Fits {
+			continue
+		}
+		if bestID == "" || (a.Live.RunnableNow && !bestRunnable) || (a.Live.RunnableNow == bestRunnable && a.Hardware.CapGB > bestCap) {
+			bestID, bestName, bestRunnable, bestCap = snap.Record.NodeID, s.nodeName(snap), a.Live.RunnableNow, a.Hardware.CapGB
+		}
+	}
+	return bestID, bestName, bestID != ""
+}
+
 func (s *viewState) renderLaunchMemoryRescueCard(
 	ma core.ModelAsset,
 	hm bool,
@@ -50,6 +72,10 @@ func (s *viewState) renderLaunchMemoryRescueCard(
 	canLowerCtx := engineSupportsContextTuning(fam) && nextCtx > 0
 	reclaimIDs := assess.Live.ReclaimableServiceIDs
 	detail := liveLaunchDetailText(assess)
+	altNodeID, altNodeName, hasAltNode := "", "", false
+	if isDanger {
+		altNodeID, altNodeName, hasAltNode = s.findRunnableOtherNodeForModel(ma, hm, fam, curCtx, req.GPULayers, req.ExtraArgs)
+	}
 
 	box := ui.Column().Key("service-params-memory-rescue").Style(
 		svcFill0, sy.Gap(g.Tight), sy.Padding(in.NestedY, in.NestedX), sy.Radius(t.Radius.Control),
@@ -96,6 +122,14 @@ func (s *viewState) renderLaunchMemoryRescueCard(
 					Disabled(s.busy || s.stoppingForHandoff).
 					OnClick(s.act(func() { s.reclaimRunningServicesForLaunch(reclaimIDs) }))
 			}
+			emitIf(hasAltNode, func() {
+				sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Server, trf("models.launch.rescue.switch_node", "node", altNodeName)).
+					Key("rescue-switch-node").
+					OnClick(s.act(func() {
+						st.open = false
+						s.selectViewNode(altNodeID)
+					}))
+			})
 			forceDis := !valid || s.busy || s.standalone.isPreparing(st.model) || !s.activeCanLaunchService()
 			btn := sizedIconLabelButton(design.ButtonOutline, design.SizeSM, buttonIconLeading, remixicon.Play, tr("models.launch.rescue.force_launch")).
 				Key("rescue-force-launch").
@@ -104,6 +138,10 @@ func (s *viewState) renderLaunchMemoryRescueCard(
 					r, err := s.parseServiceParamsRequest(ma, hm)
 					callIf(err == "", func() {
 						st.saveError = ""
+						r.ForceMemoryOverride = true
+						if !s.preflightStandaloneStart(s.selected, pick(s.remoteView(), s.activeNodeID(), ""), r) {
+							return
+						}
 						s.launchStandaloneRequest(r)
 					})
 				}))

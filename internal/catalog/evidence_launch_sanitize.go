@@ -24,9 +24,8 @@ func sanitizeRawEvidenceLaunchConfig(raw map[string]any) *EvidenceLaunchConfig {
 		RequestParams: sanitizeEvidenceRequestParams(asMap(raw["request_params"])),
 		Tuning:        extractEvidenceTuningFromMap(asMap(raw["tuning"])),
 	}
-	if formal, ok := raw["formal"].(bool); ok {
-		cfg.Formal = formal
-	}
+	cfg.Formal, _ = raw["formal"].(bool)
+	cfg.MemoryOverride, _ = raw["memory_override"].(bool)
 	if g := optInt64(raw["gpu_layers"]); g != nil && *g >= -1 && *g <= 9999 {
 		v := int(*g)
 		cfg.GPULayers = &v
@@ -45,7 +44,7 @@ func sanitizeEvidenceLaunchConfig(in *EvidenceLaunchConfig) *EvidenceLaunchConfi
 	out := &EvidenceLaunchConfig{
 		Command:       sanitizeEvidenceCommand(in.Command),
 		StartupArgs:   sanitizeEvidenceStartupArgs(in.StartupArgs),
-		Formal:        in.Formal,
+		Formal:        in.Formal, MemoryOverride: in.MemoryOverride,
 		Env:           sanitizeEvidenceEnvStrings(in.Env),
 		RequestParams: sanitizeEvidenceRequestParams(in.RequestParams),
 		Tuning:        sanitizeEvidenceTuning(in.Tuning),
@@ -63,7 +62,7 @@ func sanitizeEvidenceLaunchConfig(in *EvidenceLaunchConfig) *EvidenceLaunchConfi
 		out.Threads = &v
 	}
 	if len(out.Command) == 0 && len(out.StartupArgs) == 0 && out.ContextSize == nil &&
-		out.GPULayers == nil && out.Threads == nil && !out.Formal &&
+		out.GPULayers == nil && out.Threads == nil && !out.Formal && !out.MemoryOverride &&
 		len(out.Env) == 0 && len(out.RequestParams) == 0 && out.Tuning == nil {
 		return nil
 	}

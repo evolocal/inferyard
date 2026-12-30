@@ -169,6 +169,7 @@ type RunOptions struct {
 	OnProgress                func(ProgressEvent)
 	TargetStartOverrideTokens int64
 	SecurityOverride          bool
+	MemoryOverride            bool
 }
 
 type runManifestDoc struct {
@@ -179,6 +180,7 @@ type runManifestDoc struct {
 	Sealed                bool                         `json:"sealed"`
 	SealedAt              string                       `json:"sealed_at"`
 	SecurityOverride      bool                         `json:"security_override,omitempty"`
+	MemoryOverride        bool                         `json:"memory_override,omitempty"`
 	Files                 map[string]manifestFileEntry `json:"files"`
 }
 

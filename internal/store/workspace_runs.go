@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -18,20 +17,6 @@ import (
 
 var errRunSealed = errors.New("store: run is sealed")
 
-type floatField struct {
-	name string
-	val  *float64
-}
-
-func validateFiniteFloats(fields ...floatField) error {
-	for _, f := range fields {
-		if f.val != nil && (math.IsNaN(*f.val) || math.IsInf(*f.val, 0)) {
-			return fmt.Errorf("store: %s must be finite, got %v", f.name, *f.val)
-		}
-	}
-	return nil
-}
-
 type RunRecord struct {
 	RunID, BatchID, RunPath, RunDigest                                     string
 	BundleID, BundleVersion, BundleSHA256                                  string
@@ -40,7 +25,7 @@ type RunRecord struct {
 	ContextSize                                                            int64
 	ReasoningMode, Kind, Relation, ParentRunID, TrialID, PlanSHA256        string
 	ExecutionMode                                                          string
-	Diagnostic                                                             bool
+	Diagnostic, MemoryOverride                                             bool
 	ScorerVersion, Status, Completeness, StopReason                        string
 	Sealed, TelemetryIndexed, ResumableByEvents, IsAgentBench              bool
 	AgentID, AgentMetricsJSON                                              string
@@ -77,7 +62,7 @@ type RunSealParams struct {
 	PassRate, DecodeTPS, OutputTPS, PrefillTPS, LatencyP50MS, LatencyP95MS *float64
 	PeakMemoryBytes, PeakGPUMemoryBytes                                    *int64
 	FinishedAt, ScorerVersion, BundleVersion                               string
-	TelemetryIndexed, ResumableByEvents                                    bool
+	TelemetryIndexed, ResumableByEvents, MemoryOverride                    bool
 	EnvSnapshotJSON, ConfigSnapshotJSON, CategoryScoresJSON                string
 	SVGOutputsJSON, SummaryJSON                                            string
 	AgentID, AgentMetricsJSON                                              string
@@ -112,6 +97,7 @@ type packedRunMeta struct {
 	PlanSHA256         string          `json:"ps,omitempty"`
 	ExecutionMode      string          `json:"em,omitempty"`
 	Diagnostic         bool            `json:"dg,omitempty"`
+	MemoryOverride     bool            `json:"mo,omitempty"`
 	ScorerVersion      string          `json:"sv,omitempty"`
 	Status             string          `json:"st,omitempty"`
 	Completeness       string          `json:"cm,omitempty"`
@@ -145,7 +131,7 @@ func encodeRunMetaBlob(r RunRecord) ([]byte, error) {
 		EngineName: r.EngineName, EngineFamily: r.EngineFamily, Backend: r.Backend,
 		ContextSize: r.ContextSize, ReasoningMode: r.ReasoningMode, Kind: r.Kind, Relation: r.Relation,
 		ParentRunID: r.ParentRunID, TrialID: r.TrialID, PlanSHA256: r.PlanSHA256, ExecutionMode: r.ExecutionMode,
-		Diagnostic: r.Diagnostic, ScorerVersion: r.ScorerVersion, Status: r.Status,
+		Diagnostic: r.Diagnostic, MemoryOverride: r.MemoryOverride, ScorerVersion: r.ScorerVersion, Status: r.Status,
 		Completeness: r.Completeness, StopReason: r.StopReason,
 		TelemetryIndexed: r.TelemetryIndexed, ResumableByEvents: r.ResumableByEvents,
 		AgentID: r.AgentID, AgentMetrics: jsonRawOrNil(r.AgentMetricsJSON, "{}"),
@@ -185,7 +171,7 @@ func decodeRunRow(runID, runPath, batchID string, sealed, isAgent bool, startedA
 		EngineName: m.EngineName, EngineFamily: m.EngineFamily, Backend: m.Backend,
 		ContextSize: m.ContextSize, ReasoningMode: m.ReasoningMode, Kind: defStr(m.Kind, "run"),
 		Relation: m.Relation, ParentRunID: m.ParentRunID, TrialID: m.TrialID, PlanSHA256: m.PlanSHA256,
-		ExecutionMode: m.ExecutionMode, Diagnostic: m.Diagnostic, ScorerVersion: m.ScorerVersion,
+		ExecutionMode: m.ExecutionMode, Diagnostic: m.Diagnostic, MemoryOverride: m.MemoryOverride, ScorerVersion: m.ScorerVersion,
 		Status: m.Status, Completeness: m.Completeness, StopReason: m.StopReason,
 		Sealed: sealed, TelemetryIndexed: m.TelemetryIndexed, ResumableByEvents: m.ResumableByEvents,
 		IsAgentBench: isAgent, AgentID: m.AgentID, AgentMetricsJSON: rawJSONOrDefault(m.AgentMetrics, "{}"),
@@ -284,18 +270,6 @@ func ComputeRunDigest(run RunRecord, extras RunDigestExtras, cases []RunCaseReco
 	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:]), nil
-}
-
-func IsValidHexSHA256(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for i := 0; i < 64; i++ {
-		if c := s[i]; !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return true
 }
 
 func (r RunRecord) validateFloats() error {
@@ -462,7 +436,7 @@ func applyRunSealParams(m RunRecord, p RunSealParams) RunRecord {
 	m.LatencyP50MS, m.LatencyP95MS, m.PeakMemoryBytes, m.PeakGPUMemoryBytes = p.LatencyP50MS, p.LatencyP95MS, p.PeakMemoryBytes, p.PeakGPUMemoryBytes
 	m.FinishedAt = defStr(p.FinishedAt, defStr(m.FinishedAt, nowUTC()))
 	m.ScorerVersion, m.BundleVersion = defStr(p.ScorerVersion, m.ScorerVersion), defStr(p.BundleVersion, m.BundleVersion)
-	m.TelemetryIndexed, m.ResumableByEvents = m.TelemetryIndexed || p.TelemetryIndexed, p.ResumableByEvents
+	m.TelemetryIndexed, m.ResumableByEvents, m.MemoryOverride = m.TelemetryIndexed || p.TelemetryIndexed, p.ResumableByEvents, m.MemoryOverride || p.MemoryOverride
 	m.EnvSnapshotJSON, m.ConfigSnapshotJSON = defStr(p.EnvSnapshotJSON, m.EnvSnapshotJSON), defStr(p.ConfigSnapshotJSON, m.ConfigSnapshotJSON)
 	m.CategoryScoresJSON = defStr(p.CategoryScoresJSON, m.CategoryScoresJSON)
 	m.SVGOutputsJSON = defStr(p.SVGOutputsJSON, m.SVGOutputsJSON)

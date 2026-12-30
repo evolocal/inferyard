@@ -391,5 +391,10 @@
   "onboarding.assets.title": "Prepare Model & Engine",
   "onboarding.assets.use_existing": "Use Existing Assets",
   "onboarding.assets.view_install": "View Install Progress",
-  "onboarding.guide.back_dashboard": "Back to Tasks"
+  "onboarding.guide.back_dashboard": "Back to Tasks",
+  "dashboard.memory_rescue.title": "Insufficient Memory for Benchmark",
+  "dashboard.memory_rescue.stop_services": "Stop Running Services (Free {gb} GB)",
+  "dashboard.memory_rescue.switch_lighter": "Use Smaller Model",
+  "dashboard.memory_rescue.switch_lighter_tip": "Switch to runnable model: {model}",
+  "dashboard.memory_rescue.force_override": "Force override memory limit to continue (leaderboard will mark override)"
 }

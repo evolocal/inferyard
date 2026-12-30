@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 )
@@ -57,4 +58,28 @@ func (s *Service) autoReportCandidateRuns(ctx context.Context, submitted []RunTa
 	if _, _, apiErr := s.createReportDetailed(ctx, CreateReportRequest{RunPaths: paths}, ReportEventSourceBenchmark); apiErr != nil {
 		coreLog().Warn("auto_report_failed", "run_paths", paths, "err_code", apiErr.Code, "err_msg", apiErr.Message)
 	}
+}
+
+func IncompleteRunError(task RunTask) *ApiError {
+	e, details := Err("run_incomplete"), map[string]any{}
+	if st := strings.TrimSpace(task.State); st != "" && st != "done" {
+		details["task_state"] = st
+	}
+	if task.Exit != nil {
+		if len(task.Exit.Limitations) > 0 {
+			e.Limitations = slices.Clone(task.Exit.Limitations)
+		}
+		for k, v := range map[string]string{"stop_reason": str(task.Exit.StopReason), "cli_status": str(task.Exit.CliStatus), "completeness": str(task.Exit.Completeness)} {
+			if t := strings.TrimSpace(v); t != "" {
+				details[k] = t
+			}
+		}
+		if task.Exit.ExitCode != 0 {
+			details["exit_code"] = task.Exit.ExitCode
+		}
+	}
+	if len(details) > 0 {
+		e.Details = details
+	}
+	return e
 }

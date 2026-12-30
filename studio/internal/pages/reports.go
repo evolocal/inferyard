@@ -572,7 +572,7 @@ func (v *viewState) renderCommunityShare(src *shareSource) {
 			anon, attr, hTxt := share.visibility == "anonymous", trf("reports.community.public_attribution", "login", auth.GitHubLogin), trc("heading")
 			basisW := max(currentTheme().Rem(18), cachedMeasureTextWidth(attr, ty.Caption, 0, false)+shareIconWidth+g.Group)
 			subCap := pick(src.svgCount > 0, trf("reports.community.includes_svg", "count", src.svgCount), pick(src.svg, trc("svg_gallery"), pick(anon, trc("summary_anonymous"), trc(pick(signedIn, "summary", "signed_out")))))
-			hdrRow := rptDo(func() { heading(hTxt, 3).Style(rptNS) }, rptFn(signedIn && !anon, func() { secondaryCaption(attr).Style(rptMaxW) }))
+			hdrRow := rptDo(func() { heading(hTxt, 3).Style(rptNS) }, rptFn(src.reportRun != nil && src.reportRun.MemoryOverride, func() { rptSoft(tr("reports.detail.memory_override_badge"), rptSW) }), rptFn(signedIn && !anon, func() { secondaryCaption(attr).Style(rptMaxW) }))
 			infoCol := rptDo(func() { hWrapCenter(g.Tight, hdrRow).Style(rptFill) }, func() { captionNum(subCap) })
 			ui.Row().Style(s.Align(s.Center), s.Gap(g.Group), rptG1, s.Basis(basisW), rptM0, rptMaxW).Children(rptDo(func() { sIcon(remixicon.Globe, c.FgSecondary) }, func() { vGrow(g.Atomic, infoCol) }))
 			ui.Row().Style(rptNS, rptMaxW, s.Wrap(true), s.Align(s.Center), s.Justify(s.End), s.Gap(g.Tight)).Children(func() {

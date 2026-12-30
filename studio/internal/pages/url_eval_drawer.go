@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/preflight"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -142,14 +143,18 @@ func (v *viewState) renderURLEvalDrawer() {
 			curMode := urlEvalNormalizeIntent(modeSig.Get())
 			panel.intent = curMode
 			ins, variant, ok := urlEvalReady(panel, trm, tok, nid)
-			dis := v.busy || panel.starting || res.resolving || offline || !ok || !variant.DiskOK || !urlEvalStartable(ins.Security, panel.allowUnsafe)
+			callIf(ok && panel.variantID == "", func() { panel.variantID = variant.ID })
+			panel.syncMemoryOverrideKey(nid, curMode)
+			verdict := pick(ok, func() preflight.Verdict { return v.evaluateURLEvalVerdict(nid, ins, variant, curMode, panel.allowUnsafe, panel.allowMemoryOverride) }, func() preflight.Verdict { return preflight.Verdict{} })()
+			downloadDis := v.busy || panel.starting || res.resolving || offline || !ok || !variant.DiskOK || !urlEvalStartable(ins.Security, panel.allowUnsafe)
+			primaryDis := downloadDis || verdict.Blocked()
 			priIcon := pick(curMode == urlEvalIntentRun, remixicon.Play, remixicon.Gauge)
 			priLbl := tr(pick(curMode == urlEvalIntentRun, "downloads.url_eval.action.one_click_run", "downloads.url_eval.action.one_click_eval"))
 			hRow(design.TokensOf().Space.Rel.Tight, func() {
 				outlineButton(tr("common.cancel")).OnClick(v.withNotify(func() { st.urlEvalDrawer.open = false }))
 				ui.Box().Style(dlGrow)
-				outlineButton(tr("downloads.url_eval.action.download_only")).Disabled(dis).OnClick(v.urlEvalStartAction(res, panel, nid, "download", syncIn))
-				leadingIconButton(design.ButtonPrimary, priIcon, priLbl).Disabled(dis).OnClick(v.urlEvalStartAction(res, panel, nid, curMode, syncIn))
+				outlineButton(tr("downloads.url_eval.action.download_only")).Disabled(downloadDis).OnClick(v.urlEvalStartAction(res, panel, nid, "download", syncIn))
+				leadingIconButton(design.ButtonPrimary, priIcon, priLbl).Disabled(primaryDis).OnClick(v.urlEvalStartAction(res, panel, nid, curMode, syncIn))
 			}).Style(style.Align(style.Center))
 		})
 	}
@@ -195,6 +200,7 @@ func (v *viewState) renderURLEvalDrawer() {
 					v.renderURLEvalResult("url-eval-drawer-result", res, panel, nid, syncIn, offline, false)
 				})
 			})
+			v.renderURLEvalJobsCard(cmp.Or(nid, core.LocalNodeID), true)
 		})
 	})
 }

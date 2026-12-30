@@ -148,13 +148,14 @@ type RemoteNodeJob struct {
 	Completeness   string           `json:"completeness,omitempty"`
 }
 type RemoteCandidateBenchmarkRequest struct {
-	ModelName          string   `json:"model_name"`
-	EngineName         string   `json:"engine_name"`
-	Bundles            []string `json:"bundles"`
-	ContextSize        int64    `json:"context_size,omitempty"`
-	ReasoningMode      string   `json:"reasoning_mode,omitempty"`
-	ReuseServiceID     string   `json:"reuse_service_id,omitempty"`
-	InitialExclusivity string   `json:"initial_exclusivity,omitempty"`
+	ModelName           string   `json:"model_name"`
+	EngineName          string   `json:"engine_name"`
+	Bundles             []string `json:"bundles"`
+	ContextSize         int64    `json:"context_size,omitempty"`
+	ReasoningMode       string   `json:"reasoning_mode,omitempty"`
+	ReuseServiceID      string   `json:"reuse_service_id,omitempty"`
+	InitialExclusivity  string   `json:"initial_exclusivity,omitempty"`
+	ForceMemoryOverride bool     `json:"force_memory_override,omitempty"`
 }
 type NodeSnapshot struct {
 	Record                NodeRecord           `json:"record"`
@@ -1035,8 +1036,10 @@ func decodeRemoteService(raw json.RawMessage) (EngineState, error) {
 		Status      string          `json:"status"`
 		EndpointURL string          `json:"endpoint_url"`
 		EnginePath  string          `json:"engine_path"`
+		ExitHint    string          `json:"exit_hint"`
 		MemoryBytes *float64        `json:"memory_bytes"`
 		RawError    json.RawMessage `json:"error"`
+		LogTail     []string        `json:"log_tail"`
 	}
 	if err := json.Unmarshal(unwrapJSONField(raw, "service"), &w); err != nil {
 		return EngineState{}, err
@@ -1047,7 +1050,8 @@ func decodeRemoteService(raw json.RawMessage) (EngineState, error) {
 		svc.RuntimeMemoryGB = ptr(max(math.Round((*w.MemoryBytes/(1024*1024*1024))*100)/100, 0.01))
 	}
 	if len(w.RawError) > 0 {
-		svc.Error = sanitizeRemoteErrorField(w.RawError)
+		rawErrStr, _ := unjson[string](w.RawError)
+		svc.Error = normalizeRemoteServiceError(sanitizeRemoteErrorField(w.RawError), rawErrStr, w.ExitHint, w.LogTail)
 	}
 	return svc, nil
 }
@@ -1125,6 +1129,8 @@ func (m *NodeManager) handlePeerEvent(ev remote.HubEvent) {
 			ModelName     string          `json:"model_name"`
 			EngineName    string          `json:"engine_name"`
 			FinishedAt    string          `json:"finished_at"`
+			ErrorText     string          `json:"error"`
+			ExitHint      string          `json:"exit_hint"`
 			RawTail       json.RawMessage `json:"log_tail"`
 		}
 		if json.Unmarshal(unwrapJSONField(ev.Payload, "notice"), &w) == nil && ((w.Crashed != nil && !*w.Crashed) || w.Status == "stopped" || w.State == "stopped") {
@@ -1142,7 +1148,7 @@ func (m *NodeManager) handlePeerEvent(ev remote.HubEvent) {
 				n.LogTail = []string{string(ev.Payload)}
 			}
 		}
-		n.Hint, n.ID = cmp.Or(n.Hint, detectServiceExitHint(n.LogTail)), cmp.Or(n.ID, uuid())
+		n.Hint, n.ID = resolveRemoteExitNoticeHint(cmp.Or(n.Hint, w.ExitHint), w.ErrorText, n.ExitCode, n.LogTail), cmp.Or(n.ID, uuid())
 		rt.mu.Lock()
 		for i := range rt.Services {
 			if rt.Services[i].ServiceID == n.ServiceID {
@@ -1610,6 +1616,9 @@ func (s *Service) StartNodeDownload(ctx context.Context, nodeID string, req Node
 		req.Source = settings.DownloadSource
 	}
 	if req.Kind == "model" {
+		if err := s.checkRemoteDownloadDiskSpace(nodeID, req); err != nil {
+			return RemoteDownloadTask{}, err
+		}
 		hfEndpoint = s.hfEndpointOverride()
 		if len(req.Companions) == 0 && strings.TrimSpace(req.SourceURL) != "" {
 			if doc, _ := BundledCatalogData(); doc != nil {
@@ -1721,23 +1730,15 @@ func (s *Service) startRemoteService(ctx context.Context, nodeID string, req Sta
 	if err != nil {
 		return EngineState{}, err
 	}
+	if err := s.checkRemoteServiceMemoryGate(nodeID, mn, en, req); err != nil {
+		return EngineState{}, err
+	}
 	cleanedArgs, _ := SanitizeExtraArgs(req.ExtraArgs)
-	params := struct {
-		Model          string   `json:"model"`
-		ModelName      string   `json:"model_name"`
-		Engine         string   `json:"engine"`
-		EngineName     string   `json:"engine_name"`
-		ContextSize    int64    `json:"context_size"`
-		LANAccess      bool     `json:"lan_access"`
-		EngineFamily   string   `json:"engine_family,omitempty"`
-		Installation   string   `json:"installation,omitempty"`
-		RuntimeReceipt string   `json:"runtime_receipt,omitempty"`
-		Port           int      `json:"port,omitempty"`
-		GPULayers      *int     `json:"gpu_layers,omitempty"`
-		Threads        *int     `json:"threads,omitempty"`
-		ExtraArgs      []string `json:"extra_args,omitempty"`
-		Formal         bool     `json:"formal,omitempty"`
-	}{mp, mn, ep, en, req.ContextSize, req.LANAccess, fam, inst, rcpt, req.Port, req.GPULayers, req.Threads, cleanedArgs, req.Formal}
+	params := remote.ServiceStartParams{
+		Model: mp, ModelName: mn, Engine: ep, EngineName: en, ContextSize: req.ContextSize, LANAccess: req.LANAccess,
+		EngineFamily: fam, Installation: inst, RuntimeReceipt: rcpt, Port: req.Port, GPULayers: req.GPULayers,
+		Threads: req.Threads, ExtraArgs: cleanedArgs, Formal: req.Formal, ForceMemoryOverride: req.ForceMemoryOverride,
+	}
 	svc, err := callNodeDecode(s, ctx, nodeID, remote.MethodServiceStart, params, decodeRemoteService)
 	if err != nil {
 		return EngineState{}, err
@@ -1894,22 +1895,19 @@ func (s *Service) StartNodeCandidateBenchmark(ctx context.Context, nodeID string
 	if err != nil {
 		return RunTask{}, err
 	}
-	params := map[string]any{"action": "candidate_run", "model_path": mp, "model_name": mn, "engine_path": ep, "engine_name": en, "bundles": bundles}
-	if req.ContextSize > 0 {
-		params["context_size"] = req.ContextSize
+	if err := s.checkRemoteCandidateMemoryGate(nodeID, mn, en, req); err != nil {
+		return RunTask{}, err
 	}
 	backend := pickStr(strings.TrimSpace(req.ReuseServiceID) == "", DetectEngineBackend(EngineBackendQuery{Family: fam, EnginePath: ep, Name: en, Platform: strings.TrimSpace(snap.Record.Platform)}), "")
-	for k, v := range map[string]string{
-		"engine_family": fam, "backend": backend, "installation": inst, "runtime_receipt": rcpt,
-		"reasoning_mode": cmp.Or(strings.TrimSpace(req.ReasoningMode), s.ReasoningMode()), "reuse_service_id": strings.TrimSpace(req.ReuseServiceID), "initial_exclusivity": strings.TrimSpace(req.InitialExclusivity),
-	} {
-		if v != "" {
-			params[k] = v
-		}
+	params := remote.CandidateBenchmarkParams{
+		Action: "candidate_run", ModelPath: mp, ModelName: mn, EnginePath: ep, EngineName: en, Bundles: bundles,
+		ContextSize: req.ContextSize, EngineFamily: fam, Backend: backend, Installation: inst, RuntimeReceipt: rcpt,
+		ReasoningMode: cmp.Or(strings.TrimSpace(req.ReasoningMode), s.ReasoningMode()), ReuseServiceID: strings.TrimSpace(req.ReuseServiceID),
+		InitialExclusivity: strings.TrimSpace(req.InitialExclusivity), ForceMemoryOverride: req.ForceMemoryOverride,
 	}
 	return s.startRemoteJob(ctx, nodeID, params)
 }
-func (s *Service) startRemoteJob(ctx context.Context, nodeID string, params map[string]any) (RunTask, *ApiError) {
+func (s *Service) startRemoteJob(ctx context.Context, nodeID string, params any) (RunTask, *ApiError) {
 	job, err := callNodeDecode(s, ctx, nodeID, remote.MethodJobStart, params, decodeRemoteJob)
 	if err != nil || job.Task.TaskId == "" {
 		return RunTask{}, cmp.Or(err, Err("remote_rpc_failed"))

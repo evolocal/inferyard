@@ -558,7 +558,7 @@ func TestOSOpsBreakdownDisplayIncompleteAndStudioHeadless(t *testing.T) {
 		mkRemote := func() (*viewState, chan func(), **core.RemoteCandidateBenchmarkRequest) {
 			sr, u := seedHeadlessNodesState("benchmarks", true), make(chan func(), 32)
 			var capReq *core.RemoteCandidateBenchmarkRequest
-			sr.updateWindow = func(fn func()) { u <- fn }
+			sr.nodes.snapshots[1].Services, sr.updateWindow = nil, func(fn func()) { u <- fn }
 			sr.nodes.startCandidateBenchmarkFn = func(_ context.Context, _ string, req core.RemoteCandidateBenchmarkRequest) (core.RunTask, *core.ApiError) {
 				capReq = ptr(req)
 				return core.RunTask{TaskId: "rem-1", Kind: "run", State: "running", Bundle: ptr(req.Bundles[0])}, nil

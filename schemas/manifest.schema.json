@@ -23,6 +23,9 @@
     "security_override": {
       "type": "boolean"
     },
+    "memory_override": {
+      "type": "boolean"
+    },
     "files": {
       "type": "object",
       "additionalProperties": {

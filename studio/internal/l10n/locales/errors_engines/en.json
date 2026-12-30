@@ -11,6 +11,8 @@
   "err.engine_install_failed": "Engine installation failed.",
   "err.engine_isolation_invalid": "Invalid engine working directory or process isolation settings. Startup aborted.",
   "err.engine_not_executable": "Engine binary does not exist or is not executable. Check the path and permissions.",
+  "err.engine_oom": "Model service exited due to insufficient memory or VRAM (OOM). Lower context length, stop other services, or use a smaller quantization.",
+  "err.model_preload_failed": "Model preload failed before the service became ready. Check logs and memory headroom, then retry.",
   "err.engine_owner_invalid": "Orphaned service record is invalid. You can remove only the record without terminating any process.",
   "err.engine_owner_remove_failed": "Unable to clear the orphaned service record. Retry removing only the record without terminating any process.",
   "err.engine_port_in_use": "Port is already in use. Another model service may already be running on this port.",

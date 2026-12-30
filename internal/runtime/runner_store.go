@@ -38,6 +38,17 @@ func (tr *trialRun) baseWorkspaceRunRecord(runID, bundleSHA string) store.RunRec
 	if !tr.startedAt.IsZero() {
 		startedAt = tr.startedAt.UTC().Format(time.RFC3339Nano)
 	}
+	cfgSnap := tr.cfg
+	if tr.memoryOverride || tr.securityOverride {
+		cfgCopy := compactCopyMap(tr.cfg)
+		if tr.memoryOverride {
+			cfgCopy["memory_override"] = true
+		}
+		if tr.securityOverride {
+			cfgCopy["security_override"] = true
+		}
+		cfgSnap = cfgCopy
+	}
 	return store.RunRecord{
 		RunID: runID, BatchID: tr.batchID, RunPath: canonicalRunDir(tr.store.Dir()), BundleID: asString(tr.bundle["bundle_id"]),
 		BundleVersion: asString(tr.bundle["version"]), BundleSHA256: bundleSHA, ModelName: asString(model["display_name"]),
@@ -45,8 +56,8 @@ func (tr *trialRun) baseWorkspaceRunRecord(runID, bundleSHA string) store.RunRec
 		EngineFamily: asString(eng["family"]), Backend: asString(eng["backend"]), ContextSize: ctxSize,
 		ReasoningMode: strings.TrimSpace(asString(gen["reasoning_mode"])), Kind: tr.effectiveKind(), Relation: cmp.Or(tr.relation, "initial"),
 		ParentRunID: tr.parentRunID, TrialID: tr.trialID, PlanSHA256: planDigestOrHash(tr.plan), ExecutionMode: pick(tr.single, "single", "experiment"),
-		Diagnostic: tr.diagnostic, ScorerVersion: scoring.ScorerVersion, Status: "running", TotalCases: int64(len(tr.selected)),
-		StartedAt: startedAt, ConfigSnapshotJSON: marshalCompactOr(tr.cfg, "{}"),
+		Diagnostic: tr.diagnostic, MemoryOverride: tr.memoryOverride, ScorerVersion: scoring.ScorerVersion, Status: "running", TotalCases: int64(len(tr.selected)),
+		StartedAt: startedAt, ConfigSnapshotJSON: marshalCompactOr(cfgSnap, "{}"),
 		PlanTrialsJSON: analysis.MarshalCompactPlanMeta(tr.plan),
 	}
 }

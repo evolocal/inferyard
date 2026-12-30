@@ -119,6 +119,7 @@ type ServiceRecord struct {
 	ExitCode                *int            `json:"exit_code,omitempty"`
 	Crashed                 bool            `json:"crashed"`
 	Error                   string          `json:"error,omitempty"`
+	ExitHint                string          `json:"exit_hint,omitempty"`
 	LogTail                 []string        `json:"log_tail,omitempty"`
 	ForcedTerminationReason *string         `json:"forced_termination_reason,omitempty"`
 }
@@ -447,12 +448,12 @@ func (m *ServiceManager) List() []ServiceRecord {
 }
 
 type parsedServiceStart struct {
-	serviceID          string
-	lanAccess, formal  bool
-	requestedPort      int
-	readyTimeout       time.Duration
-	gpuLayers, threads *int
-	extraArgs          []string
+	serviceID                                                    string
+	lanAccess, formal, forceMemoryOverride, explicitReadyTimeout bool
+	requestedPort                                                int
+	readyTimeout                                                 time.Duration
+	gpuLayers, threads                                           *int
+	extraArgs                                                    []string
 }
 
 func (m *ServiceManager) Start(ctx context.Context, params map[string]any) (ServiceRecord, *remote.RPCError) {
@@ -471,6 +472,8 @@ func (m *ServiceManager) Start(ctx context.Context, params map[string]any) (Serv
 			}
 		}()
 		plan := reqServicePlanDirect(ctx, params, parsed, serviceDir, port)
+		checkRPC(m.checkStartMemory(parsed, plan))
+		parsed.readyTimeout = effectiveRemoteReadyTimeout(parsed.readyTimeout, parsed.explicitReadyTimeout, plan.ModelPath)
 		rec := mustRPC(m.launchPreparedService(parsed, params, serviceDir, port, plan))
 		launched = true
 		return rec
@@ -485,8 +488,9 @@ func parseServiceStartParams(params map[string]any) (parsedServiceStart, *remote
 		out := parsedServiceStart{
 			readyTimeout: defaultReadyTimeout, serviceID: randomHexID(), extraArgs: []string{},
 			lanAccess: reqBoolParam(params, "lan_access", "invalid_lan_access"), formal: reqBoolParam(params, "formal", "invalid_formal"),
-			requestedPort: deref(reqIntParam(params, "port", 0, 65535, "invalid service port")),
-			gpuLayers:     reqIntParam(params, "gpu_layers", -1, 0, "invalid_gpu_layers"), threads: reqIntParam(params, "threads", 1, 0, "invalid_threads"),
+			forceMemoryOverride: reqBoolParam(params, "force_memory_override", "invalid_force_memory_override"),
+			requestedPort:       deref(reqIntParam(params, "port", 0, 65535, "invalid service port")),
+			gpuLayers:           reqIntParam(params, "gpu_layers", -1, 0, "invalid_gpu_layers"), threads: reqIntParam(params, "threads", 1, 0, "invalid_threads"),
 		}
 		if rawID := params["service_id"]; rawID != nil {
 			id, ok := rawID.(string)
@@ -496,7 +500,7 @@ func parseServiceStartParams(params map[string]any) (parsedServiceStart, *remote
 		if raw := params["ready_timeout"]; raw != nil {
 			f, ok := jsonNumberFloat(raw)
 			assertRPC(ok && f > 0, "", "invalid_ready_timeout")
-			out.readyTimeout = time.Duration(f * float64(time.Second))
+			out.readyTimeout, out.explicitReadyTimeout = time.Duration(f*float64(time.Second)), true
 		}
 		if raw := params["extra_args"]; raw != nil {
 			list, ok := extractStringSlice(raw)
@@ -624,7 +628,7 @@ func (m *ServiceManager) launchPreparedService(parsed parsedServiceStart, params
 
 func (m *ServiceManager) monitorManagedExit(ms *managedService) {
 	defer close(ms.monitorDone)
-	_ = ms.cmd.Wait()
+	waitErr := ms.cmd.Wait()
 	code := exitCodeOf(ms.cmd)
 	close(ms.exited)
 	var cancelProbe context.CancelFunc
@@ -637,7 +641,8 @@ func (m *ServiceManager) monitorManagedExit(ms *managedService) {
 			}
 		} else {
 			cancelProbe = ms.probeCancel
-			markRecordExited(&ms.record, cmp.Or(ms.record.Error, pick(ms.record.Status == "running", "engine_exited", "engine_start_failed")), &code)
+			f := classifyRemoteProcessFailure(ms.cmd.ProcessState, waitErr, ms.record.LogPath, "")
+			applyClassifiedRemoteExit(&ms.record, f, &code, ms.record.Status == "running")
 			_ = m.receipts.UpsertService(ms.record)
 			exitedSnap = new(ms.record)
 		}
@@ -719,11 +724,10 @@ func (m *ServiceManager) watchServiceLifecycle(ctx context.Context, ms *managedS
 		}
 		if !ready {
 			timedOut := reason == "timeout"
-			detail, preloadFailed := strings.CutPrefix(reason, supervisor.PreloadFailureReasonPrefix)
+			_, preloadFailed := strings.CutPrefix(reason, supervisor.PreloadFailureReasonPrefix)
 			if !timedOut && !preloadFailed && ms != nil {
 				return
 			}
-			errMsg := pick(timedOut, "startup_timeout", pick(preloadFailed, sanitizeOrFallback("model_preload_failed: "+detail, "model_preload_failed"), ""))
 			if timedOut || preloadFailed {
 				if ms != nil {
 					if !withLockVal(&ms.mu, func() bool {
@@ -739,11 +743,12 @@ func (m *ServiceManager) watchServiceLifecycle(ctx context.Context, ms *managedS
 				}
 				_ = m.receipts.terminateVerifiedProcess(context.Background(), pid, ticks, 2*time.Second, exitedCh)
 			}
+			f := classifyRemoteProcessFailure(nil, nil, rec.LogPath, reason)
 			m.mutateService(ms, rec.ServiceID, remote.EventServiceExited, true, func(r *ServiceRecord) bool {
 				if isTerminalServiceStatus(r.Status) || r.Status == "stopping" || (ms != nil && ms.stopping) {
 					return false
 				}
-				markRecordExited(r, cmp.Or(errMsg, r.Error, pick(r.Status == "running", "engine_exited", "engine_start_failed")), nil)
+				applyClassifiedRemoteExit(r, f, nil, r.Status == "running")
 				return true
 			})
 			return
@@ -973,22 +978,6 @@ func allocateServicePort(reserved map[int]struct{}, lanAccess bool) (int, error)
 
 func loopbackPortEndpoint(port int) string {
 	return pick(port > 0, fmt.Sprintf("http://127.0.0.1:%d", port), "")
-}
-
-func sanitizedLogTail(logPath string, maxLines int) []string {
-	raw, err := readLogTail(logPath, defaultServiceLogLimitBytes)
-	if err != nil || raw == "" || maxLines <= 0 {
-		return nil
-	}
-	lines := strings.Split(raw, "\n")
-	lines = lines[max(0, len(lines)-80):]
-	cleaned := make([]string, 0, min(len(lines), maxLines))
-	for _, line := range lines {
-		if s := redaction.SanitizeText(line, 512, true); s != "" {
-			cleaned = append(cleaned, s)
-		}
-	}
-	return cleaned[max(0, len(cleaned)-maxLines):]
 }
 
 func resolveServiceEndpoint(rec ServiceRecord) string {
@@ -1415,6 +1404,7 @@ func (m *JobManager) reqPrepareJobs(ctx context.Context, params map[string]any) 
 		var jobID, jobDir string
 		if action == "candidate_run" {
 			spec := mustRPC(validateCandidateRunParams(params))
+			checkRPC(m.checkCandidateMemory(spec))
 			jobID, jobDir = m.reqAllocateJobDir(jobsRoot, params, reserved)
 			b := slices.Clone(spec.Bundles)
 			maps.Copy(extra, map[string]any{
@@ -1802,29 +1792,6 @@ func startExclusivityWatch(ctx context.Context, record map[string]any, recordMu 
 	})
 }
 
-type serviceStartupError struct {
-	code, logTail string
-	exitCode      *int
-}
-
-func (e *serviceStartupError) Error() string { return e.code }
-
-func formatJobError(err error) map[string]any {
-	if s, ok := errors.AsType[*serviceStartupError](err); ok {
-		out, details := jobErrMap(s.code, s.code, []string{s.code}), map[string]any{}
-		if s.exitCode != nil {
-			details["exit_code"] = *s.exitCode
-		}
-		setNonEmpty(details, "log_tail", s.logTail)
-		if len(details) > 0 {
-			out["details"] = details
-		}
-		return out
-	}
-	msg := cmp.Or(strings.TrimSpace(err.Error()), "job_failed")
-	return jobErrMap(msg, msg, []string{msg})
-}
-
 func verifyJobServiceIdentity(ep jobServiceEndpoint) error {
 	if ep.ServerPID == nil || ep.ProcessStartTicks == nil {
 		return errors.New("service_identity_changed")
@@ -1847,7 +1814,7 @@ func (m *JobManager) reqLaunchTempServiceFromCandidate(ctx context.Context, st *
 		},
 		ExtraArgs: []string{}, Command: encodeDisplayCommand(desc.Launch.Argv), Engine: family, EnginePath: desc.Launch.Argv[0],
 	}
-	parsed := parsedServiceStart{serviceID: randomHexID(), requestedPort: port, readyTimeout: defaultReadyTimeout}
+	parsed := parsedServiceStart{serviceID: randomHexID(), requestedPort: port, readyTimeout: effectiveRemoteReadyTimeout(0, false, desc.Assets.Model.Path)}
 	serviceDir, actualPort, rpcErr := st.svcMgr.reserveServiceSlot(parsed)
 	checkRPCMsg(rpcErr)
 	rec, rpcErr := st.svcMgr.launchPreparedService(parsed, map[string]any{"model_name": modelName, "engine_name": engineName}, serviceDir, actualPort, plan)
@@ -1873,7 +1840,7 @@ func (m *JobManager) reqLaunchTempServiceFromCandidate(ctx context.Context, st *
 		}
 		if cur.Status != "starting" {
 			tail := strings.Join(cur.LogTail, "\n")
-			abort(&serviceStartupError{code: cmp.Or(strings.TrimSpace(cur.Error), "engine_start_failed"), exitCode: cur.ExitCode, logTail: tail[:min(len(tail), 2048)]})
+			abort(&serviceStartupError{code: cmp.Or(strings.TrimSpace(cur.Error), "engine_start_failed"), exitCode: cur.ExitCode, logTail: tail[:min(len(tail), 2048)], exitHint: cur.ExitHint})
 		}
 		t := time.NewTimer(25 * time.Millisecond)
 		select {
@@ -1951,6 +1918,7 @@ type candidateRunSpec struct {
 	ReuseServiceID, InitialExclusivity                         string
 	Bundles                                                    []string
 	ContextSize                                                *int
+	ForceMemoryOverride                                        bool
 }
 
 type candidateBundleTarget struct{ bundleID, candidateTOML string }
@@ -2040,6 +2008,7 @@ func validateCandidateRunParams(params map[string]any) (candidateRunSpec, *remot
 			Installation: trimField(params, "installation"), RuntimeReceipt: trimField(params, "runtime_receipt"),
 			Bundles: bundleIDs, ContextSize: ctxPtr, ReasoningMode: reasoningMode,
 			Backend: trimField(params, "backend"), ReuseServiceID: reuseID, InitialExclusivity: stringField(params, "initial_exclusivity"),
+			ForceMemoryOverride: reqBoolParam(params, "force_memory_override", "invalid_force_memory_override"),
 		}
 	})
 }
@@ -2091,7 +2060,7 @@ func (m *JobManager) runCandidateJob(ctx context.Context, jobDir string, params,
 				m.setCandidateStage(st, "", extra)
 				emitter, stopTail := m.startJobLiveTracker(st.jobID, st.record, &st.recordMu, &rollingResources)
 				recToken, recNote := dirtyRecoveryFields(activeEP)
-				res := rt.ExecuteSingleRun(ctx, rt.SingleRunOptions{ConfigPath: boundTOML, OutputRoot: resultsRoot, RecoveryToken: recToken, RecoveryNote: recNote, LiveEvents: emitter})
+				res := rt.ExecuteSingleRun(ctx, rt.SingleRunOptions{ConfigPath: boundTOML, OutputRoot: resultsRoot, RecoveryToken: recToken, RecoveryNote: recNote, MemoryOverride: spec.ForceMemoryOverride, LiveEvents: emitter})
 				stopTail()
 				withLock(&st.recordMu, func() { applyRunResult(st.record, "run", res); st.record["code"] = res.ExitCode })
 				if res.ExitCode != 0 {
@@ -2287,7 +2256,7 @@ func validateAgentBenchParams(params map[string]any) (agentBenchSpec, *remote.RP
 }
 
 func (m *JobManager) reqLaunchTempServiceFromPlan(ctx context.Context, st *tempJobState, plan servicePlanResult, port int, modelName, engineName string) jobServiceEndpoint {
-	parsed := parsedServiceStart{serviceID: randomHexID(), requestedPort: port, readyTimeout: defaultReadyTimeout}
+	parsed := parsedServiceStart{serviceID: randomHexID(), requestedPort: port, readyTimeout: effectiveRemoteReadyTimeout(0, false, plan.ModelPath)}
 	serviceDir, actualPort, rpcErr := st.svcMgr.reserveServiceSlot(parsed)
 	checkRPCMsg(rpcErr)
 	rec, rpcErr := st.svcMgr.launchPreparedService(parsed, map[string]any{"model_name": modelName, "engine_name": engineName}, serviceDir, actualPort, plan)
@@ -2313,7 +2282,7 @@ func (m *JobManager) reqLaunchTempServiceFromPlan(ctx context.Context, st *tempJ
 		}
 		if cur.Status != "starting" {
 			tail := strings.Join(cur.LogTail, "\n")
-			abort(&serviceStartupError{code: cmp.Or(strings.TrimSpace(cur.Error), "engine_start_failed"), exitCode: cur.ExitCode, logTail: tail[:min(len(tail), 2048)]})
+			abort(&serviceStartupError{code: cmp.Or(strings.TrimSpace(cur.Error), "engine_start_failed"), exitCode: cur.ExitCode, logTail: tail[:min(len(tail), 2048)], exitHint: cur.ExitHint})
 		}
 		t := time.NewTimer(25 * time.Millisecond)
 		select {

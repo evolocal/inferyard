@@ -33,7 +33,10 @@ func (s *Service) startRemoteURLEval(ctx context.Context, nodeID string, req URL
 	}
 	res := URLEvalResult{NodeID: nodeID, Mode: mode, Suites: suites, Inspect: inspect, SelectedVariant: variant, DownloadTask: downloadTaskFromRemote(rt), FollowUpPending: mode != "download"}
 	if mode != "download" {
-		s.publishURLEvalState(nodeID, rt.TaskID, "downloading", rt.OutPath, nil, map[string]any{"model": variant.Filename, "mode": mode, "suites": suites})
+		s.publishURLEvalState(nodeID, rt.TaskID, "downloading", rt.OutPath, nil, map[string]any{
+			"model": variant.Filename, "mode": mode, "suites": suites,
+			"context_size": cmp.Or(req.ContextSize, urlEvalDefaultContextSize), "memory_override": req.ForceMemoryOverride,
+		})
 		s.goPostSetup(func(c context.Context) { s.followUpRemoteURLEval(c, nodeID, req, mode, variant, suites, rt.TaskID) })
 	}
 	return res, nil
@@ -66,22 +69,30 @@ func (s *Service) followUpRemoteURLEval(ctx context.Context, nodeID string, req 
 		s.publishURLEvalState(nodeID, taskID, "failed", task.OutPath, Err("not_found"), map[string]any{"detail": "no compatible engine available", "model": modelName})
 		return
 	}
-	fields := map[string]any{"model": modelName, "engine": engineName}
 	ctxSize := cmp.Or(req.ContextSize, urlEvalDefaultContextSize)
+	fields := map[string]any{"model": modelName, "engine": engineName, "mode": mode, "context_size": ctxSize, "memory_override": req.ForceMemoryOverride}
 	if mode == "run" {
 		s.publishURLEvalState(nodeID, taskID, "starting_service", task.OutPath, nil, fields)
-		if _, err := s.StartTargetService(ctx, nodeID, StandaloneStartRequest{Model: modelName, Engine: engineName, ContextSize: ctxSize, AllowUnsafeModel: req.AllowUnsafeModel}); err != nil {
+		if _, err := s.StartTargetService(ctx, nodeID, StandaloneStartRequest{
+			Model: modelName, Engine: engineName, ContextSize: ctxSize,
+			AllowUnsafeModel: req.AllowUnsafeModel, ForceMemoryOverride: req.ForceMemoryOverride,
+		}); err != nil {
 			s.publishURLEvalState(nodeID, taskID, "failed", task.OutPath, err, fields)
+			return
 		}
+		s.publishURLEvalState(nodeID, taskID, "done", task.OutPath, nil, fields)
 		return
 	}
-	job, apiErr := s.StartNodeCandidateBenchmark(ctx, nodeID, RemoteCandidateBenchmarkRequest{ModelName: modelName, EngineName: engineName, Bundles: suites, ContextSize: ctxSize})
+	s.publishURLEvalState(nodeID, taskID, "starting_benchmark", task.OutPath, nil, fields)
+	job, apiErr := s.StartNodeCandidateBenchmark(ctx, nodeID, RemoteCandidateBenchmarkRequest{
+		ModelName: modelName, EngineName: engineName, Bundles: suites, ContextSize: ctxSize, ForceMemoryOverride: req.ForceMemoryOverride,
+	})
 	if apiErr != nil {
 		s.publishURLEvalState(nodeID, taskID, "failed", task.OutPath, apiErr, fields)
 		return
 	}
 	fields["task_ids"] = []string{job.TaskId}
-	s.publishURLEvalState(nodeID, taskID, "benchmark_started", task.OutPath, nil, fields)
+	s.publishURLEvalState(nodeID, taskID, "done", task.OutPath, nil, fields)
 }
 
 func (s *Service) waitRemoteDownload(ctx context.Context, nodeID, taskID string) (RemoteDownloadTask, bool) {

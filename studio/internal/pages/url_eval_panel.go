@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/modelguard"
+	"inferyard/internal/preflight"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -36,11 +37,11 @@ var (
 
 type (
 	urlEvalPanelState struct {
-		source, tokenEnv, nodeID, variantID, note, intent string
-		suiteSel                                          map[string]bool
-		allowUnsafe, starting                             bool
-		inspect                                           *inferyard.ModelInspectResult
-		cancel                                            context.CancelFunc
+		source, tokenEnv, nodeID, variantID, note, intent, overrideKey string
+		suiteSel                                                       map[string]bool
+		allowUnsafe, allowMemoryOverride, starting                     bool
+		inspect                                                        *inferyard.ModelInspectResult
+		cancel                                                         context.CancelFunc
 	}
 	urlEvalState struct {
 		resolve modelResolveState
@@ -139,56 +140,12 @@ func urlEvalCanonicalHost(h string) string {
 	h = dlLow(h)
 	return strings.TrimPrefix(pick(h == "hf.co", "huggingface.co", h), "www.")
 }
-func urlEvalSecurityLocked(sec modelguard.Report) bool {
-	return sec.Blocked() && (!sec.CanOverride || sec.HasAdvisoryBlock())
-}
-func urlEvalStartable(sec modelguard.Report, allow bool) bool {
-	return !sec.Blocked() || (sec.CanOverride && !sec.HasAdvisoryBlock() && allow)
-}
-func urlEvalSecurityBadge(sec modelguard.Report) (string, design.StateKind) {
-	switch {
-	case urlEvalSecurityLocked(sec):
-		return tr("downloads.url_eval.security.block_locked"), design.StateDanger
-	case sec.Blocked():
-		return tr("downloads.url_eval.security.block_override"), design.StateDanger
-	case sec.Warned():
-		return tr("downloads.url_eval.security.warn"), design.StateWarning
-	default:
-		return tr("downloads.url_eval.security.pass"), design.StateSuccess
-	}
-}
-func urlEvalSecuritySummary(sec modelguard.Report) string {
-	switch {
-	case urlEvalSecurityLocked(sec):
-		return tr("downloads.url_eval.security.override_locked")
-	case sec.Blocked():
-		return tr("downloads.url_eval.security.override_allowed")
-	case sec.Warned():
-		return tr("downloads.url_eval.security.warn_hint")
-	default:
-		return ""
-	}
-}
 func urlEvalReady(panel *urlEvalPanelState, trm, tok, nodeID string) (inferyard.ModelInspectResult, inferyard.ModelInspectVariant, bool) {
 	if panel.inspect == nil || panel.source != trm || panel.tokenEnv != tok || panel.nodeID != nodeID {
 		return inferyard.ModelInspectResult{}, inferyard.ModelInspectVariant{}, false
 	}
 	variant, ok := urlEvalSelectedVariant(panel.inspect, panel.variantID)
 	return *panel.inspect, variant, ok
-}
-func urlEvalStartBlockedNote(ok bool, variant inferyard.ModelInspectVariant, sec modelguard.Report, allow bool) string {
-	switch {
-	case !ok:
-		return tr("downloads.url_eval.need_preflight")
-	case !variant.DiskOK:
-		return tr("downloads.url_eval.hw_disk_low")
-	case urlEvalSecurityLocked(sec):
-		return tr("downloads.url_eval.security.override_locked")
-	case sec.Blocked() && !allow:
-		return tr("downloads.url_eval.security.need_confirm")
-	default:
-		return ""
-	}
 }
 func (v *viewState) startURLResolve(res *modelResolveState, trm, tok string) {
 	callIf(res.mailbox == nil, func() { res.mailbox = &modelResolveMailbox{} })
@@ -252,12 +209,15 @@ func (v *viewState) urlEvalStartAction(res *modelResolveState, panel *urlEvalPan
 	return v.act(func() {
 		trm, tok := sync(true)
 		ins, variant, ok := urlEvalReady(panel, trm, tok, nodeID)
-		if !ok || v.busy || panel.starting || res.resolving || tokenNameError(tok) != "" || !core.IsSupportedModelURL(trm) || !variant.DiskOK || !urlEvalStartable(ins.Security, panel.allowUnsafe) {
-			panel.note = urlEvalStartBlockedNote(ok, variant, ins.Security, panel.allowUnsafe)
+		panel.syncMemoryOverrideKey(nodeID, pick(mode == "download", panel.intent, mode))
+		verdict := pick(ok, func() preflight.Verdict { return v.evaluateURLEvalVerdict(nodeID, ins, variant, mode, panel.allowUnsafe, panel.allowMemoryOverride) }, func() preflight.Verdict { return preflight.Verdict{} })()
+		blocked := !ok || !variant.DiskOK || !urlEvalStartable(ins.Security, panel.allowUnsafe) || (mode != "download" && verdict.Blocked())
+		if blocked || v.busy || panel.starting || res.resolving || tokenNameError(tok) != "" || !core.IsSupportedModelURL(trm) {
+			panel.note = urlEvalStartBlockedReason(ok, variant, ins, panel.allowUnsafe, verdict, mode)
 			return
 		}
 		panel.starting, panel.note = true, ""
-		req := core.URLEvalRequest{NodeID: nodeID, SourceURL: trm, Variant: variant.ID, Mode: mode, Suites: panel.suites(), TokenEnv: tok, AllowUnsafeModel: panel.allowUnsafe}
+		req := core.URLEvalRequest{NodeID: nodeID, SourceURL: trm, Variant: variant.ID, Mode: mode, Suites: panel.suites(), TokenEnv: tok, AllowUnsafeModel: panel.allowUnsafe, ForceMemoryOverride: panel.allowMemoryOverride}
 		reqCtx, cancel := context.WithCancel(v.nodeContext())
 		p := panel
 		panel.cancel = cancel
@@ -308,7 +268,10 @@ func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelR
 	locked := urlEvalSecurityLocked(sec)
 	mode := urlEvalNormalizeIntent(panel.intent)
 	panel.intent = mode
-	dis := v.busy || panel.starting || extraDis || !hasVariant || !variant.DiskOK || !urlEvalStartable(sec, panel.allowUnsafe)
+	panel.syncMemoryOverrideKey(nodeID, mode)
+	verdict := pick(hasVariant, func() preflight.Verdict { return v.evaluateURLEvalVerdict(nodeID, ins, variant, mode, panel.allowUnsafe, panel.allowMemoryOverride) }, func() preflight.Verdict { return preflight.Verdict{} })()
+	downloadDis := v.busy || panel.starting || extraDis || !hasVariant || !variant.DiskOK || !urlEvalStartable(sec, panel.allowUnsafe)
+	primaryDis := downloadDis || verdict.Blocked()
 	secLbl, secKind := urlEvalSecurityBadge(sec)
 	rev, pinnedURL := trim(ins.Revision), trim(cmp.Or(variant.PinnedURL, ins.PinnedURL))
 	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, g.Tight, func() {
@@ -360,19 +323,18 @@ func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelR
 				selectField(tr("downloads.url_eval.variant_label"), "", &panel.variantID, opts)
 			})
 			emitIf(hasVariant, func() {
-				eng := trim(cmp.Or(ins.Engine.Family, variant.EngineFamily) + " " + ins.Engine.Version)
+				eng, memTxt := trim(cmp.Or(ins.Engine.Family, variant.EngineFamily)+" "+ins.Engine.Version), urlEvalMemorySummaryText(variant, verdict)
 				hWrapCenter(g.Tight, func() {
 					emitIf(eng != "", func() { captionNum(trf("downloads.url_eval.engine_line", "engine", eng)) })
 					emitIf(ins.Engine.ManualOnly, func() { capTxt(tr("downloads.url_eval.engine_manual"), stateCol(design.StateWarning)) })
-					emitIf(eng != "" && variant.EstimatedMemBytes > 0, func() { mutedCaption("·") })
-					emitIf(variant.EstimatedMemBytes > 0, func() {
-						captionNum(trf("downloads.url_eval.hw_fit_memory", "memory", catalogHumanSize(variant.EstimatedMemBytes)))
-					})
+					emitIf(eng != "" && memTxt != "", func() { mutedCaption("·") })
+					emitIf(memTxt != "", func() { captionNum(memTxt) })
 					ui.Row().Style(dlNoSh, style.Align(style.Center), style.Gap(g.Tight)).Children(func() {
 						smBadge(urlEvalFitLabel(variant.Fit), urlEvalFitKind(variant.Fit), badgeSoft)
 						smBadge(pick(variant.DiskOK, tr("downloads.url_eval.hw_disk_ok"), tr("downloads.url_eval.hw_disk_low")), pick(variant.DiskOK, design.StateSuccess, design.StateDanger), badgeSoft)
 					})
 				})
+				v.renderURLEvalMemoryRescueCard(panel, ins, variant, verdict, mode)
 			})
 			emitIf(mode == urlEvalIntentEval, func() { v.urlEvalSuitesPicker(panel) })
 		})
@@ -380,9 +342,9 @@ func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelR
 			cardDivider()
 			priIcon := pick(mode == urlEvalIntentRun, remixicon.Play, remixicon.Gauge)
 			dialogActionsRow(dlDo(func() {
-				outlineButton(tr("downloads.url_eval.action.download_only")).Disabled(dis).OnClick(v.urlEvalStartAction(res, panel, nodeID, "download", sync))
+				outlineButton(tr("downloads.url_eval.action.download_only")).Disabled(downloadDis).OnClick(v.urlEvalStartAction(res, panel, nodeID, "download", sync))
 			}, func() {
-				leadingIconButton(design.ButtonPrimary, priIcon, urlEvalPrimaryModeLabel(mode)).Disabled(dis).OnClick(v.urlEvalStartAction(res, panel, nodeID, mode, sync))
+				leadingIconButton(design.ButtonPrimary, priIcon, urlEvalPrimaryModeLabel(mode)).Disabled(primaryDis).OnClick(v.urlEvalStartAction(res, panel, nodeID, mode, sync))
 			}))
 		})
 		emitIf(panel.starting, func() {

@@ -42,9 +42,10 @@ type StudioRun struct {
 	Source      StudioSource      `json:"source"`
 	Model       string            `json:"model"`
 	Threads     *int64            `json:"threads"`
-	ContextSize *int64            `json:"context_size,omitempty" strict:"pos"`
-	Diagnostic  bool              `json:"diagnostic"`
-	Facets      StudioFacets      `json:"facets"`
+	ContextSize    *int64            `json:"context_size,omitempty" strict:"pos"`
+	Diagnostic     bool              `json:"diagnostic"`
+	MemoryOverride bool              `json:"memory_override,omitempty"`
+	Facets         StudioFacets      `json:"facets"`
 	Profile     StudioProfile     `json:"profile"`
 	Summary     StudioSummary     `json:"summary"`
 	Dashboard   StudioDashboard   `json:"dashboard"`
@@ -369,7 +370,8 @@ func buildStudioRun(td *analysis.TrialData) StudioRun {
 		Source: StudioSource{RunID: asString(td.SourceRef["run_id"]), Path: asString(td.SourceRef["path"])},
 		Model:  asString(asMap(td.Config["model"])["display_name"]), Threads: nonNegInt64Ptr(conds["threads"]),
 		ContextSize: ctxSize, Diagnostic: asBool(td.Run["diagnostic"]),
-		Facets: StudioFacets{BundleLabel: asString(td.Bundle["bundle_id"]) + " · " + asString(td.Bundle["version"])},
+		MemoryOverride: asBool(asMap(td.Manifest)["memory_override"]),
+		Facets:         StudioFacets{BundleLabel: asString(td.Bundle["bundle_id"]) + " · " + asString(td.Bundle["version"])},
 		Profile: StudioProfile{
 			Title: modelTitle(asMap(td.Config["model"])),
 			Engine: StudioEngine{
@@ -386,27 +388,6 @@ func buildStudioRun(td *analysis.TrialData) StudioRun {
 		Requests:   reqs,
 		SVGOutputs: svgs,
 	}
-}
-
-func modelTitle(model map[string]any) *string {
-	display := asString(model["display_name"])
-	if !genericModelTitles[strings.ToLower(display)] {
-		return nonEmptyStrPtr(display)
-	}
-	s := strings.TrimRight(asString(model["local_path"]), `/\`)
-	if idx := strings.LastIndexAny(s, `/\`); idx >= 0 {
-		s = s[idx+1:]
-	}
-	if len(s) >= 2 && s[1] == ':' {
-		s = s[2:]
-	}
-	if dot := strings.LastIndexByte(s, '.'); s != "." && s != ".." && dot > 0 {
-		s = s[:dot]
-	}
-	if packing := asString(model["packing"]); packing != "" {
-		s = strings.TrimSuffix(s, "-"+packing)
-	}
-	return nonEmptyStrPtr(strings.ReplaceAll(s, "-", " "))
 }
 
 type memorySummary struct {

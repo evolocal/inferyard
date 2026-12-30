@@ -176,6 +176,7 @@ func evalPreflightBlock(inspect provisioning.ModelInspectResult, selected provis
 		r.Alternatives = evalAlternatives(inspect, selected)
 		return "insufficient_memory", "目标变体显存/内存不足；请改用备选变体，或用 --yes 显式覆盖"
 	case r.Yes && selected.Fit == "wont_fit":
+		r.MemoryOverride = true
 		r.Message = "已由 --yes 显式覆盖显存不足提示"
 	case !r.Yes && inspect.NeedsVariantSelect && strings.EqualFold(r.VariantSelector, "auto") && !isTTY:
 		return "confirmation_required", "存在多个可用变体；非交互模式需显式指定 --variant 或 --yes"
@@ -190,7 +191,8 @@ func evalMaterialize(ctx context.Context, deps evalDeps, prog evalProgress, res 
 	}
 	modelDir := filepath.Join(outDir, "model")
 	acqOpts := provisioning.ModelAcquireOptions{Source: selected.PinnedURL, OutDir: modelDir, Kind: selected.Kind,
-		TokenEnv: res.TokenEnv, ProxyOrigin: strings.TrimSpace(a.s("proxy-origin")), Resume: true,
+		ExpectedSize: pick(selected.Bytes > 0, &selected.Bytes, nil),
+		TokenEnv:     res.TokenEnv, ProxyOrigin: strings.TrimSpace(a.s("proxy-origin")), Resume: true,
 		AllowUnsafeModel: res.AllowUnsafe, Timeout: parseTransferTimeout(a.f("timeout-seconds"))}
 	modelPath, reusable, localRep := evalTryReuseModel(ctx, deps, modelDir, inspect, selected)
 	var eng evalEngine

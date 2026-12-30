@@ -49,18 +49,19 @@ func benchmarkAndReportTools() []Tool {
 			}),
 		toolDef("benchmark_start", "Start benchmark runs on this machine or a remote node, either by (model_name + engine_name + bundles) or by explicit config_paths.", annW("Start Benchmark", false, false),
 			func(ctx context.Context, svc *core.Service, a struct {
-				NodeID             string   `json:"node_id"`
-				ModelName          string   `json:"model_name" desc:"Model name for candidate benchmark mode."`
-				EngineName         string   `json:"engine_name" desc:"Engine name for candidate benchmark mode."`
-				Bundles            []string `json:"bundles" desc:"Benchmark bundle names (e.g. ['zh-core', 'zh-svg-pelican', 'zh-os-ops'])."`
-				ContextSize        int64    `json:"context_size" desc:"Optional context window override (remote candidate mode)."`
-				ReasoningMode      string   `json:"reasoning_mode" enum:"off,on" desc:"Optional reasoning/thinking mode."`
-				ServiceID          string   `json:"service_id" desc:"Optional running service ID to reuse for benchmarking."`
-				Endpoint           string   `json:"endpoint" desc:"Local only: explicit endpoint URL to reuse."`
-				ServicePID         int64    `json:"service_pid" desc:"Local only: explicit service PID paired with endpoint."`
-				ConfigPaths        []string `json:"config_paths" desc:"Explicit candidate config paths (alternative to model_name/engine_name)."`
-				AllowSingleBundle  *bool    `json:"allow_single_bundle" desc:"Allow starting a single bundle without the full default suite."`
-				InitialExclusivity string   `json:"initial_exclusivity" desc:"Optional exclusivity marker."`
+				NodeID              string   `json:"node_id"`
+				ModelName           string   `json:"model_name" desc:"Model name for candidate benchmark mode."`
+				EngineName          string   `json:"engine_name" desc:"Engine name for candidate benchmark mode."`
+				Bundles             []string `json:"bundles" desc:"Benchmark bundle names (e.g. ['zh-core', 'zh-svg-pelican', 'zh-os-ops'])."`
+				ContextSize         int64    `json:"context_size" desc:"Optional context window override (remote candidate mode)."`
+				ReasoningMode       string   `json:"reasoning_mode" enum:"off,on" desc:"Optional reasoning/thinking mode."`
+				ServiceID           string   `json:"service_id" desc:"Optional running service ID to reuse for benchmarking."`
+				Endpoint            string   `json:"endpoint" desc:"Local only: explicit endpoint URL to reuse."`
+				ServicePID          int64    `json:"service_pid" desc:"Local only: explicit service PID paired with endpoint."`
+				ConfigPaths         []string `json:"config_paths" desc:"Explicit candidate config paths (alternative to model_name/engine_name)."`
+				AllowSingleBundle   *bool    `json:"allow_single_bundle" desc:"Allow starting a single bundle without the full default suite."`
+				InitialExclusivity  string   `json:"initial_exclusivity" desc:"Optional exclusivity marker."`
+				ForceMemoryOverride bool     `json:"force_memory_override" desc:"Allow overriding memory budget rejection and mark run evidence with memory_override=true."`
 			}) (any, error) {
 				id := normalizeNodeID(a.NodeID)
 				if len(a.ConfigPaths) > 0 {
@@ -79,6 +80,7 @@ func benchmarkAndReportTools() []Tool {
 					return apiResult(svc.StartNodeCandidateBenchmark(ctx, id, core.RemoteCandidateBenchmarkRequest{
 						ModelName: a.ModelName, EngineName: a.EngineName, Bundles: a.Bundles, ContextSize: a.ContextSize,
 						ReasoningMode: a.ReasoningMode, ReuseServiceID: a.ServiceID, InitialExclusivity: a.InitialExclusivity,
+						ForceMemoryOverride: a.ForceMemoryOverride,
 					}))
 				}
 				endpoint, pid := a.Endpoint, a.ServicePID
@@ -97,33 +99,36 @@ func benchmarkAndReportTools() []Tool {
 					}
 				}
 				cands, err := svc.PrepareLocalCandidates(ctx, core.LocalCandidateRequest{
-					ModelName: a.ModelName, EngineName: a.EngineName, Bundles: a.Bundles, ServicePID: pid, Endpoint: endpoint, ReasoningMode: a.ReasoningMode,
+					ModelName: a.ModelName, EngineName: a.EngineName, Bundles: a.Bundles, ServicePID: pid, Endpoint: endpoint,
+					ReasoningMode: a.ReasoningMode, ForceMemoryOverride: a.ForceMemoryOverride,
 				})
 				if err != nil {
 					return nil, apiErr(err)
 				}
 				tasks, err := svc.StartCandidateRuns(core.CandidateRunsRequest{
 					Candidates: cands, AllowSingleBundle: a.AllowSingleBundle != nil && *a.AllowSingleBundle,
-					ExistingService: existing, InitialExclusivity: a.InitialExclusivity,
+					ExistingService: existing, InitialExclusivity: a.InitialExclusivity, ForceMemoryOverride: a.ForceMemoryOverride,
 				})
 				return apiNodeEnv(id, "tasks", tasks, err)
 			}),
 		toolDef("eval_url_start", "Start the end-to-end URL workflow from a Hugging Face or ModelScope URL: zero-download preflight, download, optional service start, and optional benchmark (default suites ['zh-core']; mode 'download', 'run', or 'eval'). Progress is shown live in the Studio UI on this machine or a remote node_id. Never pass a raw token; pass only the token_env environment variable name. Security advisory blocks cannot be bypassed.", annW("Evaluate Model from URL", false, true),
 			func(ctx context.Context, svc *core.Service, a struct {
-				NodeID           string   `json:"node_id"`
-				SourceURL        string   `json:"source_url" req:"1" desc:"Hugging Face or ModelScope model URL."`
-				Variant          string   `json:"variant" desc:"Optional variant ID, quantization, or filename from model_resolve_url; omit or 'auto' for the recommended variant."`
-				Mode             string   `json:"mode" enum:"download,run,eval" desc:"Workflow mode: download only, download and start service, or download and run evaluation (default 'eval')."`
-				Suites           []string `json:"suites" desc:"Optional eval suites (default ['zh-core'])."`
-				ContextSize      int64    `json:"context_size" desc:"Optional context window override for service start or benchmark."`
-				Engine           string   `json:"engine" desc:"Optional engine name override; omit to auto-select."`
-				TokenEnv         string   `json:"token_env" desc:"Optional environment variable name holding an auth token (never pass raw secrets)."`
-				OutName          string   `json:"out_name" desc:"Optional model output name."`
-				AllowUnsafeModel bool     `json:"allow_unsafe_model" desc:"Allow overriding a heuristic security block when can_override is true; confirmed advisories can never be overridden."`
+				NodeID              string   `json:"node_id"`
+				SourceURL           string   `json:"source_url" req:"1" desc:"Hugging Face or ModelScope model URL."`
+				Variant             string   `json:"variant" desc:"Optional variant ID, quantization, or filename from model_resolve_url; omit or 'auto' for the recommended variant."`
+				Mode                string   `json:"mode" enum:"download,run,eval" desc:"Workflow mode: download only, download and start service, or download and run evaluation (default 'eval')."`
+				Suites              []string `json:"suites" desc:"Optional eval suites (default ['zh-core'])."`
+				ContextSize         int64    `json:"context_size" desc:"Optional context window override for service start or benchmark."`
+				Engine              string   `json:"engine" desc:"Optional engine name override; omit to auto-select."`
+				TokenEnv            string   `json:"token_env" desc:"Optional environment variable name holding an auth token (never pass raw secrets)."`
+				OutName             string   `json:"out_name" desc:"Optional model output name."`
+				AllowUnsafeModel    bool     `json:"allow_unsafe_model" desc:"Allow overriding a heuristic security block when can_override is true; confirmed advisories can never be overridden."`
+				ForceMemoryOverride bool     `json:"force_memory_override" desc:"Allow overriding memory budget soft blocks and mark resulting benchmark runs with memory_override=true."`
 			}) (any, error) {
 				return apiResult(svc.StartURLEval(ctx, core.URLEvalRequest{
 					NodeID: a.NodeID, SourceURL: a.SourceURL, Variant: a.Variant, Mode: a.Mode, Suites: a.Suites,
-					ContextSize: a.ContextSize, Engine: a.Engine, TokenEnv: a.TokenEnv, OutName: a.OutName, AllowUnsafeModel: a.AllowUnsafeModel,
+					ContextSize: a.ContextSize, Engine: a.Engine, TokenEnv: a.TokenEnv, OutName: a.OutName,
+					AllowUnsafeModel: a.AllowUnsafeModel, ForceMemoryOverride: a.ForceMemoryOverride,
 				}))
 			}),
 		toolDef("benchmark_control", "Cancel, resume, or rerun a benchmark task on this machine or a remote node.", annW("Control Benchmark", false, false),

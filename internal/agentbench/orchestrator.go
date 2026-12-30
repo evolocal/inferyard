@@ -395,7 +395,7 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 			evidenceCandidates = append(evidenceCandidates, optFile)
 		}
 	}
-	if err := sealRunManifestWithOverride(runDir, runID, evidenceCandidates, opts.SecurityOverride); err != nil {
+	if err := sealRunManifestWithOverrides(runDir, runID, evidenceCandidates, opts.SecurityOverride, opts.MemoryOverride); err != nil {
 		return nil, fmt.Errorf("seal manifest.json: %w", err)
 	}
 
@@ -413,10 +413,12 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 }
 
 func sealRunManifest(runDir, runID string, relPaths []string) error {
-	return sealRunManifestWithOverride(runDir, runID, relPaths, false)
+	return sealRunManifestWithOverrides(runDir, runID, relPaths, false, false)
 }
-
 func sealRunManifestWithOverride(runDir, runID string, relPaths []string, securityOverride bool) error {
+	return sealRunManifestWithOverrides(runDir, runID, relPaths, securityOverride, false)
+}
+func sealRunManifestWithOverrides(runDir, runID string, relPaths []string, securityOverride, memoryOverride bool) error {
 	files := make(map[string]manifestFileEntry, len(relPaths))
 	for _, rel := range relPaths {
 		abs, err := evidence.LocalFile(runDir, rel)
@@ -437,14 +439,9 @@ func sealRunManifestWithOverride(runDir, runID string, relPaths []string, securi
 		files[rel] = manifestFileEntry{SHA256: sha, Bytes: size}
 	}
 	manifest := runManifestDoc{
-		SchemaVersion:         SchemaVersion,
-		EvidenceLayoutVersion: 2,
-		Kind:                  ManifestKind,
-		RunID:                 runID,
-		Sealed:                true,
-		SealedAt:              time.Now().UTC().Format(time.RFC3339Nano),
-		SecurityOverride:      securityOverride,
-		Files:                 files,
+		SchemaVersion: SchemaVersion, EvidenceLayoutVersion: 2, Kind: ManifestKind,
+		RunID: runID, Sealed: true, SealedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		SecurityOverride: securityOverride, MemoryOverride: memoryOverride, Files: files,
 	}
 	return writeIndentedJSON(filepath.Join(runDir, "manifest.json"), manifest)
 }

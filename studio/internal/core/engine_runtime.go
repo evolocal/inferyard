@@ -1301,7 +1301,7 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 	var treeTicker *time.Ticker
 	var treeCh <-chan time.Time
 	startedAt := time.Now()
-	deadline := startedAt.Add(cmp.Or(s.engineTimeout, 10*time.Minute))
+	deadline := startedAt.Add(s.effectiveEngineReadyTimeout(e))
 	probeInterval, treeInterval := pick(e.adopted, cmp.Or(s.adoptPollInterval, defaultAdoptPollInterval), engineInitialProbeInterval), 2*time.Second
 	ticker := time.NewTicker(probeInterval)
 	if !e.adopted {
@@ -1375,11 +1375,7 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 				"detail", res.Detail,
 				"elapsed_ms", time.Since(startedAt).Milliseconds(),
 			)
-			failErr := engineErrorWithLogTail("engine_start_timeout", l10n.TR("core.engine.err.start_timeout"), logPath, nil, false)
-			if res.FatalErr != "" {
-				d := cmp.Or(sanitizeErrorDetail(res.FatalErr), "model preload failed")
-				failErr = engineErrorWithLogTail("engine_model_preload_failed", "mlx_vlm.server model preload failed: "+d, logPath, map[string]any{"preload_failures": d}, false)
-			}
+			failErr := classifyEngineMonitorFailure(0, "", logPath, res.FatalErr, timedOut, false)
 			finish("failed", failErr, s.terminateEngine(e, waitCh), true, false)
 			return true
 		case res.Ready:
@@ -1427,21 +1423,16 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 			return
 		case waitErr := <-waitCh:
 			cancelProbe()
-			var stopping bool
+			var stopping, wasHealthy bool
 			var logPath string
-			s.withLock(func() { stopping, logPath = e.state.State == "stopping", e.state.LogPath })
+			s.withLock(func() { stopping, logPath, wasHealthy = e.state.State == "stopping", e.state.LogPath, e.wasHealthy })
 			if stopping {
 				finish("stopped", nil, nil, false, false)
 				return
 			}
-			var exitCode *int
-			if e.cmd != nil && e.cmd.ProcessState != nil {
-				exitCode = ptr(e.cmd.ProcessState.ExitCode())
-			} else if ee := (*exec.ExitError)(nil); errors.As(waitErr, &ee) {
-				exitCode = ptr(ee.ExitCode())
-			}
-			_ = s.recordUnexpectedStandaloneExit(e, exitCode)
-			finish("failed", engineErrorWithLogTail("engine_exited", l10n.TR("core.engine.err.exited"), logPath, nil, true), nil, false, false)
+			exitCode, exitSig, codePtr := extractWaitProcessExit(e.cmd, waitErr)
+			_ = s.recordUnexpectedStandaloneExit(e, codePtr)
+			finish("failed", classifyEngineMonitorFailure(exitCode, exitSig, logPath, "", false, wasHealthy), nil, false, false)
 			return
 		case <-treeCh:
 			refreshTree()
@@ -1493,19 +1484,20 @@ func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 }
 
 type StandaloneStartRequest struct {
-	PresetName       string                    `json:"preset_name,omitempty"`
-	Model            string                    `json:"model"`
-	Engine           string                    `json:"engine"`
-	ContextSize      int64                     `json:"context_size"`
-	Port             int                       `json:"port,omitempty"`
-	LANAccess        bool                      `json:"lan_access,omitempty"`
-	GPULayers        *int                      `json:"gpu_layers,omitempty"`
-	Threads          *int                      `json:"threads,omitempty"`
-	ExtraArgs        []string                  `json:"extra_args,omitempty"`
-	Formal           bool                      `json:"formal,omitempty"`
-	AllowUnsafeModel bool                      `json:"allow_unsafe_model,omitempty"`
-	StrataTuning     *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
-	AutoTune         *tuning.AutoTuneOverlay   `json:"-"`
+	PresetName          string                    `json:"preset_name,omitempty"`
+	Model               string                    `json:"model"`
+	Engine              string                    `json:"engine"`
+	ContextSize         int64                     `json:"context_size"`
+	Port                int                       `json:"port,omitempty"`
+	LANAccess           bool                      `json:"lan_access,omitempty"`
+	GPULayers           *int                      `json:"gpu_layers,omitempty"`
+	Threads             *int                      `json:"threads,omitempty"`
+	ExtraArgs           []string                  `json:"extra_args,omitempty"`
+	Formal              bool                      `json:"formal,omitempty"`
+	AllowUnsafeModel    bool                      `json:"allow_unsafe_model,omitempty"`
+	ForceMemoryOverride bool                      `json:"force_memory_override,omitempty"`
+	StrataTuning        *tuning.StrataTuneOverlay `json:"strata_tuning,omitempty"`
+	AutoTune            *tuning.AutoTuneOverlay   `json:"-"`
 }
 
 func buildServicePreset(req StandaloneStartRequest, model, engName, family string, extraArgs []string) ServicePreset {
@@ -1603,12 +1595,8 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 	case preparing:
 		earlyErr = Err("engine_candidate_mismatch")
 	default:
-		if budget = s.checkServiceMemoryBudgetWithArgsLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, req.ExtraArgs, reg); budget.Known && !budget.Enough {
-			earlyErr = &ApiError{
-				Code: "insufficient_memory", Message: l10n.TRf("core.engine.err.insufficient_memory", "required", fmt.Sprintf("%.1f", budget.EstimatedGB), "remaining", fmt.Sprintf("%.1f", budget.RemainingGB)),
-				Details: map[string]any{"required_gb": budget.EstimatedGB, "remaining_gb": budget.RemainingGB, "available_gb": budget.AvailableGB, "used_gb": budget.UsedGB},
-			}
-		} else {
+		budget = s.checkServiceMemoryBudgetWithArgsLocked(req.Model, req.Engine, req.ContextSize, req.GPULayers, req.ExtraArgs, reg)
+		if earlyErr = standaloneMemoryGateError(req, budget); earlyErr == nil {
 			mapPut(&s.preparingServices, serviceID, preparingService{budget.EstimatedGB, cloneValPtr(req.GPULayers)})
 			ws, occupied = *w, s.occupiedPortsLocked()
 		}

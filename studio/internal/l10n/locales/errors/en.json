@@ -164,5 +164,7 @@
   "err.python_runtime_unavailable": "This action requires the inferyard Python CLI on the target machine. Install it on that machine and retry.",
   "err.mlx_vlm_required": "This model architecture requires mlx-vlm (>= 0.8.4) in the mlx-lm virtual environment. Repair or update the mlx-lm engine and retry.",
   "err.tiktoken_required": "This model tokenizer requires tiktoken in the mlx-lm virtual environment. Update or repair the mlx-lm engine and retry.",
-  "err.model_security_blocked": "Model blocked by security policy due to detected poisoning or unsafe code execution risk."
+  "err.model_security_blocked": "Model blocked by security policy due to detected poisoning or unsafe code execution risk.",
+  "err.insufficient_memory": "Not enough available memory to launch this model. Lower context length, stop running services, or choose a smaller quantization.",
+  "err.insufficient_disk_space": "Insufficient available disk space to download this model. Free up disk space or choose a smaller quantization."
 }

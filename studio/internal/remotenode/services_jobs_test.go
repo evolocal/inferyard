@@ -33,6 +33,10 @@ func TestHelperProcess(_ *testing.T) {
 		fmt.Fprintln(os.Stderr, "simulated engine crash")
 		os.Exit(7)
 	}
+	if mode == "oom" {
+		fmt.Fprintln(os.Stderr, "ValueError: No available memory for the cache blocks")
+		os.Exit(137)
+	}
 	port := os.Getenv("INFERYARD_TEST_HELPER_PORT")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {

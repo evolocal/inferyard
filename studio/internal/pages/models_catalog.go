@@ -746,7 +746,16 @@ func (s *viewState) renderCatalogVariantCTAWithKey(fam mdlCatFam, v mdlCatVar, o
 			st.drawerOpen = false
 			if opts.isRemote || isPolystrataCatalogEntry(entry) || activeURL != "" {
 				m := core.CatalogVariantModel(fam, v)
-				s.requestModelDownload(catalogDownloadIntent(pick(opts.isRemote, &opts.remoteNode, nil), entry, &m, core.CatalogVariantEngineFamily(v), srcPref, activeURL, &req))
+				in := catalogDownloadIntent(pick(opts.isRemote, &opts.remoteNode, nil), entry, &m, core.CatalogVariantEngineFamily(v), srcPref, activeURL, &req)
+				fitCopy := cmp.Or(s.catalogLaunchFor(fam, v).fit.Level, v.Fit.Level)
+				if fitCopy != "" {
+					f := v.Fit
+					if lf := s.catalogLaunchFor(fam, v).fit; lf.Level != "" {
+						f = lf
+					}
+					in.CatalogFit = &f
+				}
+				s.requestModelDownload(in)
 			}
 		})
 		mdlWhen(!dl, func() { btn.OnClick(goDL) })

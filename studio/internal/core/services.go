@@ -328,19 +328,7 @@ func containsASCIIWord(lower, word string) bool {
 	}
 }
 func detectServiceExitHint(lines []string) string {
-	joined := strings.ToLower(strings.Join(lines, "\n"))
-	switch {
-	case containsAnySub(joined, "out of memory", "outofmemory", "sigkill", "cudamalloc", "cudaerrormemoryallocation", "failed to allocate", "can't allocate", "cannot allocate", "insufficient memory", "vk_error_out_of_device_memory") ||
-		containsASCIIWord(joined, "oom") ||
-		slices.ContainsFunc(lines, func(line string) bool {
-			l := strings.ToLower(line)
-			return strings.Contains(l, "metal") && ((strings.Contains(l, "failed") && containsAnySub(l, "buffer", "alloc", "memory")) || (strings.Contains(l, "attempting to allocate") && strings.Contains(l, "maximum allowed")))
-		}):
-		return ExitHintOOM
-	case containsAnySub(joined, "address already in use", "only one usage of each socket address") || containsASCIIWord(joined, "eaddrinuse") || containsASCIIWord(joined, "wsaeaddrinuse"):
-		return ExitHintPortInUse
-	}
-	return ""
+	return detectServiceExitHintFromInput(nil, "", lines, false, false)
 }
 func (s *Service) exitNoticeScopeKeyLocked(ws string) string {
 	return normalizeStudioScopeKey(cmp.Or(strings.TrimSpace(ws), str(workspaceRoot(s.settings))))
@@ -360,13 +348,7 @@ func (s *Service) ensureExitNoticesLoadedLocked() {
 func (s *Service) recordExitNotice(ws string, n ServiceExitNotice, fbModel, fbEngine, endpoint string, publishOnErr bool) error {
 	n.ID, n.Model, n.Engine, n.Port = uuid(), cmp.Or(n.Model, fbModel), cmp.Or(n.Engine, fbEngine), cmp.Or(n.Port, portFromEndpoint(endpoint))
 	n.GPULayers, n.Threads, n.ExtraArgs = cloneValPtr(n.GPULayers), cloneValPtr(n.Threads), slices.Clone(n.ExtraArgs)
-	if strings.TrimSpace(n.LogPath) != "" {
-		if rawTail, err := readLogTailWindow(n.LogPath); err == nil && strings.TrimSpace(rawTail) != "" {
-			if clean := extractCleanTailLines(rawTail, exitNoticeLogTailLines); len(clean) > 0 {
-				n.LogTail, n.Hint = summarizeLogTailLines(rawTail, exitNoticeLogTailLines), detectServiceExitHint(clean)
-			}
-		}
-	}
+	populateExitNoticeDiagnostics(&n)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureExitNoticesLoadedLocked()

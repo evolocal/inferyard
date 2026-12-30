@@ -80,8 +80,9 @@ type Trial struct {
 	MinSpeedTPS             *float64
 	AgentID                 string
 	ScenarioID              string
-	Repeats                 int
-	Preflight               PreflightPolicy
+	Repeats        int
+	MemoryOverride bool
+	Preflight      PreflightPolicy
 }
 
 func (t Trial) PairKey() string { return t.Engine.Path + "\n" + t.Model.Path }
@@ -129,6 +130,7 @@ type ExecuteOptions struct {
 	Stderr                                                                     io.Writer
 	PruneRaw                                                                   bool
 	AllowUnsafeModel                                                           bool
+	MemoryOverride                                                             bool
 	Deps                                                                       *MatrixDeps
 }
 

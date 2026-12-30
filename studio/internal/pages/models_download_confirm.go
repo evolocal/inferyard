@@ -28,6 +28,7 @@ const (
 	modelDownloadRepairMLXVLM
 	modelDownloadManualEngine
 	modelDownloadSiblingExists
+	modelDownloadMemoryIncompatible
 )
 
 type modelDownloadIntent struct {
@@ -38,6 +39,7 @@ type modelDownloadIntent struct {
 	Title, ModelID, Format, Architecture, QuantFormat, PackFamily, PreferredEngine, SourceURL, TokenEnv string
 	PolystrataReq                                                                                       core.PolystrataModelRequest
 	RemoteReq                                                                                           core.NodeDownloadStartRequest
+	CatalogFit                                                                                          *inferyard.ModelCatalogFit
 	OnRemoteStarted                                                                                     func()
 }
 type modelDownloadPlan struct {
@@ -49,6 +51,7 @@ type modelDownloadPlan struct {
 	RepairEngine                core.EngineAsset
 	NeedsMLXVLM, AllowModelOnly bool
 	Sibling                     *modelDownloadSiblingContext
+	MemoryWarning               modelDownloadMemoryWarning
 }
 type pendingModelDownloadConfirm struct {
 	intent modelDownloadIntent
@@ -153,12 +156,14 @@ func (s *viewState) modelDownloadConfirmDialog() {
 		mdlWhen(in.Remote, func() { mach = s.nodeName(in.Node) })
 		var cfg [3]string
 		switch p.Kind {
+		case modelDownloadMemoryIncompatible:
+			cfg = [3]string{"title.memory_incompatible", "action.save_only", "body.memory_incompatible" + sfx}
 		case modelDownloadSiblingExists:
-			cfg = [3]string{"title.sibling_exists", "action.download_alongside", "body.sibling_exists" + sfx}
+			cfg = [3]string{"title.sibling_exists", pick(p.MemoryWarning.Incompatible, "action.save_only", "action.download_alongside"), "body.sibling_exists" + sfx}
 		case modelDownloadRepairMLXVLM:
 			cfg = [3]string{"title.repair_mlx_vlm", "action.repair_and_download", "body.repair_mlx_vlm" + sfx}
 		case modelDownloadManualEngine:
-			cfg = [3]string{"title.manual_engine", "action.download_anyway", "body.manual_engine" + sfx}
+			cfg = [3]string{"title.manual_engine", pick(p.MemoryWarning.Incompatible, "action.save_only", "action.download_anyway"), "body.manual_engine" + sfx}
 		default:
 			cfg = [3]string{"title.install_engine", "action.install_and_download", pick(!p.AllowModelOnly, "body.install_polystrata_required", "body.install_engine"+sfx)}
 		}
@@ -175,6 +180,7 @@ func (s *viewState) modelDownloadConfirmDialog() {
 			mdlWhen(pending != nil, func() {
 				t, p, isRep := design.TokensOf(), pending.plan, pending.plan.Kind == modelDownloadRepairMLXVLM
 				prettyText(body).Style(style.TextColor(t.Color.FgSecondary))
+				renderModelDownloadMemoryWarningBanner(p.MemoryWarning)
 				ui.Column().Style(fillMin0, style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
 					if p.Sibling != nil {
 						keyValueRow(tr("downloads.confirm.field.existing_variant"), p.Sibling.ExistingSummary, true)
@@ -187,16 +193,17 @@ func (s *viewState) modelDownloadConfirmDialog() {
 						keyValueRow(tr("downloads.confirm.field.model"), p.ModelTitle, false)
 					}
 					k, v := tr(pick(isRep, "downloads.confirm.field.component", "downloads.confirm.field.engine")), pick(isRep, "mlx-vlm "+engines.MinMLXVLMVersion, p.EngineLabel)
-					mdlWhen(p.Kind != modelDownloadSiblingExists && (isRep || p.EngineLabel != ""), func() { keyValueRow(k, v, true) })
+					mdlWhen(p.Kind != modelDownloadSiblingExists && p.Kind != modelDownloadMemoryIncompatible && (isRep || p.EngineLabel != ""), func() { keyValueRow(k, v, true) })
 				})
 			})
 		}, func() {
 			mdlWhen(pending != nil, func() {
 				button(tr("common.cancel")).OnClick(dismiss)
-				p, isRep, moLbl := pending.plan, pending.plan.Kind == modelDownloadRepairMLXVLM, tr("downloads.confirm.action.model_only")
+				p, isRep := pending.plan, pending.plan.Kind == modelDownloadRepairMLXVLM
+				moLbl := tr(pick(p.MemoryWarning.Incompatible, "downloads.confirm.action.save_only", "downloads.confirm.action.model_only"))
 				run := func(inc bool) { cp := *pending; dismiss(); s.executeModelDownloadPlan(cp.intent, cp.plan, inc) }
 				act := func(b ui.Element, inc bool) { b.Disabled(s.busy).OnClick(func() { run(inc) }) }
-				mdlWhen(p.Kind != modelDownloadManualEngine && p.Kind != modelDownloadSiblingExists && p.AllowModelOnly, func() { act(outlineButton(moLbl), false) })
+				mdlWhen(p.Kind != modelDownloadManualEngine && p.Kind != modelDownloadSiblingExists && p.Kind != modelDownloadMemoryIncompatible && p.AllowModelOnly, func() { act(outlineButton(moLbl), false) })
 				act(primaryButton(primaryLabel), p.Kind == modelDownloadInstallEngine || isRep)
 			})
 		})
@@ -405,7 +412,7 @@ func (s *viewState) resolveModelDownloadPlan(intent modelDownloadIntent) modelDo
 	isMLX := func(e core.EngineAsset) bool { return strings.EqualFold(strings.TrimSpace(e.Family), "mlx-lm") }
 	all := append(slices.Clone(ready), pending...)
 	compatAll := pick(!qwen4Dir, all, slices.DeleteFunc(slices.Clone(all), func(e core.EngineAsset) bool { return isMLX(e) && !core.EngineHasMLXVLM(e) }))
-	sibling := s.findInstalledFamilySiblings(intent)
+	sibling, memWarn := s.findInstalledFamilySiblings(intent), s.resolveModelDownloadMemoryWarning(intent)
 	compatEngine := func(m core.ModelAsset, e core.EngineAsset) bool {
 		if intent.Remote {
 			return core.CompatibleStandaloneEngineForSnapshot(m, e, intent.Node.DeviceSnapshot.Snapshot)
@@ -418,7 +425,10 @@ func (s *viewState) resolveModelDownloadPlan(intent modelDownloadIntent) modelDo
 	hasExisting := pick(needsMLXVLM, slices.ContainsFunc(all, func(e core.EngineAsset) bool { return isMLX(e) && core.EngineHasMLXVLM(e) }), slices.ContainsFunc(compatAll, func(e core.EngineAsset) bool { return compatEngine(model, e) }))
 	if hasExisting || s.hasInFlightCompatibleEngine(intent, model, needsMLXVLM, families) {
 		if sibling != nil {
-			return modelDownloadPlan{Kind: modelDownloadSiblingExists, ModelTitle: title, NeedsMLXVLM: needsMLXVLM, Sibling: sibling}
+			return modelDownloadPlan{Kind: modelDownloadSiblingExists, ModelTitle: title, NeedsMLXVLM: needsMLXVLM, Sibling: sibling, MemoryWarning: memWarn}
+		}
+		if memWarn.Incompatible {
+			return modelDownloadPlan{Kind: modelDownloadMemoryIncompatible, ModelTitle: title, NeedsMLXVLM: needsMLXVLM, MemoryWarning: memWarn}
 		}
 		return modelDownloadPlan{Kind: modelDownloadProceedDirect, ModelTitle: title, NeedsMLXVLM: needsMLXVLM}
 	}
@@ -426,7 +436,7 @@ func (s *viewState) resolveModelDownloadPlan(intent modelDownloadIntent) modelDo
 		if idx := slices.IndexFunc(all, func(e core.EngineAsset) bool {
 			return core.EngineNeedsMLXVLMRepair(e) && s.isMLXLMRepairable(intent.Remote, e)
 		}); idx >= 0 {
-			return modelDownloadPlan{Kind: modelDownloadRepairMLXVLM, ModelTitle: title, EngineLabel: "mlx-vlm " + engines.MinMLXVLMVersion, RepairEngine: all[idx], NeedsMLXVLM: true, AllowModelOnly: true, Sibling: sibling}
+			return modelDownloadPlan{Kind: modelDownloadRepairMLXVLM, ModelTitle: title, EngineLabel: "mlx-vlm " + engines.MinMLXVLMVersion, RepairEngine: all[idx], NeedsMLXVLM: true, AllowModelOnly: true, Sibling: sibling, MemoryWarning: memWarn}
 		}
 	}
 	type candItem struct {
@@ -457,7 +467,7 @@ func (s *viewState) resolveModelDownloadPlan(intent modelDownloadIntent) modelDo
 		}
 	}
 	cands, kind := pick(len(autoList) > 0, autoList, manualList), pick(len(autoList) > 0, modelDownloadInstallEngine, modelDownloadManualEngine)
-	plan := modelDownloadPlan{Kind: kind, ModelTitle: title, AllowModelOnly: !intent.IsPolystrataPack, NeedsMLXVLM: needsMLXVLM, Sibling: sibling}
+	plan := modelDownloadPlan{Kind: kind, ModelTitle: title, AllowModelOnly: !intent.IsPolystrataPack, NeedsMLXVLM: needsMLXVLM, Sibling: sibling, MemoryWarning: memWarn}
 	if len(cands) > 0 {
 		assets := make([]core.EngineAsset, len(cands))
 		for i, c := range cands {

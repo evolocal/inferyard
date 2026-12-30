@@ -97,18 +97,13 @@ func (v *viewState) renderRemoteBenchmarkPreflightStrip(node core.NodeSnapshot, 
 func (v *viewState) renderRemoteBenchmarkCostSummaryBar(checked []string, createDisabled, busy bool, onStart func()) {
 	t := design.TokensOf()
 	costText := benchmarkSelectionCostSummaryFor(checked, v.benchmarkETAProfile())
-	var assess core.DualLayerMemoryAssessment
-	if selM, ok := v.findModelAsset(v.model); ok && v.engine != "" {
-		fam := v.serviceParamsEngineFamily(v.engine)
-		ctxSz := v.benchmarkDefaultContextForBundles(checked, selM, true, defaultBenchmarkContextSize)
-		dev := v.activeDevice()
-		assess = core.AssessDualLayerMemory(dev.Snapshot, dev.CapturedAt, v.activeStandaloneServices(), selM, fam, ctxSz, nil, nil, "")
-	}
+	assess, ctxSz, _ := v.assessBenchmarkCandidateMemory(checked)
 	design.ApplyMaterial(ui.Column().Key("remote-cost-summary-bar").Style(
 		fillMin0, s.Gap(t.Space.Rel.Tight),
 		s.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface),
 		styleIf(len(checked) > 0, border1(t.Color.Accent.Alpha(0.32))),
 	), design.MaterialCard).Children(func() {
+		v.renderBenchmarkMemoryRescueBar(checked, assess, ctxSz)
 		hWrapCenter(t.Space.Rel.Group, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(220), s.Gap(t.Space.Rel.Atomic)).Children(func() {
 				hCenter(t.Space.Rel.Tight, func() {

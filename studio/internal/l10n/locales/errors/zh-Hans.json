@@ -164,5 +164,7 @@
   "err.python_runtime_unavailable": "此操作需要目标机器安装 inferyard Python CLI，请在该机器安装后重试。",
   "err.mlx_vlm_required": "该模型架构需要在 mlx-lm 虚拟环境中安装 mlx-vlm（>= 0.8.4）。请修复或更新 mlx-lm 引擎后重试。",
   "err.tiktoken_required": "该模型的分词器需要在 mlx-lm 虚拟环境中安装 tiktoken。请更新或修复 mlx-lm 引擎后重试。",
-  "err.model_security_blocked": "检测到该模型存在安全投毒或高危代码执行风险，已拦截加载并阻止落盘。"
+  "err.model_security_blocked": "检测到该模型存在安全投毒或高危代码执行风险，已拦截加载并阻止落盘。",
+  "err.insufficient_memory": "可用内存或显存不足，无法启动该模型。请调低上下文长度、停止运行中服务或换用更小的量化版本。",
+  "err.insufficient_disk_space": "可用磁盘空间不足，无法下载该模型。请清理磁盘空间或换用更小的量化版本。"
 }

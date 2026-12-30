@@ -301,6 +301,7 @@
   "models.launch.rescue.stop_services": "Stop Running Services (Free {gb} GiB)",
   "models.launch.rescue.force_launch": "Try Launching Anyway",
   "models.launch.rescue.force_launch_tip": "Bypass the live memory pre-check and attempt to launch anyway",
+  "models.launch.rescue.switch_node": "Switch to {node}",
   "models.overview.assets_heading": "Local Models & Engines",
   "models.overview.installed_count": "{count, plural, one {# installed model} other {# installed models}}",
   "models.overview.no_models_short": "No local models yet",

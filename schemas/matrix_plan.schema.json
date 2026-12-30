@@ -43,6 +43,9 @@
       "minimum": 1,
       "maximum": 10
     },
+    "memory_override": {
+      "type": "boolean"
+    },
     "smoke": {
       "type": "object",
       "properties": {
@@ -179,6 +182,9 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 10
+          },
+          "memory_override": {
+            "type": "boolean"
           },
           "preflight": {
             "$ref": "#/$defs/preflight"

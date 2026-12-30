@@ -11,6 +11,8 @@
   "err.engine_install_failed": "引擎安装失败。",
   "err.engine_isolation_invalid": "引擎工作目录或进程隔离设置无效，启动已停止。",
   "err.engine_not_executable": "引擎文件不存在或不可执行，请检查引擎路径和权限。",
+  "err.engine_oom": "模型服务因内存或显存不足（OOM）退出，请调低上下文长度、停止其他服务或换用更小的量化版本。",
+  "err.model_preload_failed": "模型预加载失败，服务未能就绪，请检查日志与可用内存后重试。",
   "err.engine_owner_invalid": "遗留服务记录无效；可仅删除记录（不终止进程）。",
   "err.engine_owner_remove_failed": "遗留服务记录未能清除；可重试仅删除记录（不终止进程）。",
   "err.engine_port_in_use": "端口已被占用：该端口可能已有模型服务",

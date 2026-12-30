@@ -271,26 +271,34 @@ func isEmptyJSONValue(v any) bool {
 	return false
 }
 
-func mapHasSecurityOverrideFlag(doc map[string]any) bool {
+func mapHasBoolOverrideFlag(doc map[string]any, field string) bool {
 	if len(doc) == 0 {
 		return false
 	}
-	if b, ok := doc["security_override"].(bool); ok && b {
+	if b, ok := doc[field].(bool); ok && b {
 		return true
 	}
 	for _, key := range []string{"model", "config", "candidate"} {
-		if sub, ok := doc[key].(map[string]any); ok && mapHasSecurityOverrideFlag(sub) {
+		if sub, ok := doc[key].(map[string]any); ok && mapHasBoolOverrideFlag(sub, field) {
 			return true
 		}
 	}
 	if docs, ok := doc["documents"].(map[string]any); ok {
 		if cfgDoc, ok := docs["config"].(map[string]any); ok {
-			if payload, ok := cfgDoc["payload"].(map[string]any); ok && mapHasSecurityOverrideFlag(payload) {
+			if payload, ok := cfgDoc["payload"].(map[string]any); ok && mapHasBoolOverrideFlag(payload, field) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func mapHasSecurityOverrideFlag(doc map[string]any) bool {
+	return mapHasBoolOverrideFlag(doc, "security_override")
+}
+
+func mapHasMemoryOverrideFlag(doc map[string]any) bool {
+	return mapHasBoolOverrideFlag(doc, "memory_override")
 }
 
 func compactEnvSnapshotJSON(raw string) string {
@@ -363,6 +371,9 @@ func compactConfigSnapshotJSON(raw string) string {
 	}
 	if mapHasSecurityOverrideFlag(doc) {
 		keep["security_override"] = true
+	}
+	if mapHasMemoryOverrideFlag(doc) {
+		keep["memory_override"] = true
 	}
 	if len(keep) == 0 {
 		return "{}"

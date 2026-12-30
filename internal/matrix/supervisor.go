@@ -2,8 +2,6 @@ package matrix
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -13,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -38,10 +35,11 @@ type ServiceEndpoint struct {
 }
 
 type managedService struct {
-	id, dir, logPath, status, served, family string
-	port, pid                                int
-	startTicks                               int64
-	exitedCh                                 chan struct{}
+	id, dir, logPath, status, served, family, exitSignal string
+	port, pid, exitCode                                  int
+	startTicks, modelBytes                               int64
+	exited                                               bool
+	exitedCh                                             chan struct{}
 }
 
 var (
@@ -50,10 +48,12 @@ var (
 )
 
 type ServiceSupervisor struct {
-	root          string
-	readyTimeout  time.Duration
-	probeInterval time.Duration
-	httpClient    *http.Client
+	root            string
+	readyTimeout    time.Duration
+	explicitTimeout bool
+	probeInterval   time.Duration
+	httpClient      *http.Client
+	availRAMFn      func(context.Context) int64
 
 	mu       sync.Mutex
 	services map[string]*managedService
@@ -65,13 +65,15 @@ func NewServiceSupervisor(stateDir string, readyTimeout time.Duration) (*Service
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
+	explicitTimeout := readyTimeout > 0
 	if readyTimeout <= 0 {
 		readyTimeout = defaultReadyTimeout
 	}
 	sup := &ServiceSupervisor{
-		root:          root,
-		readyTimeout:  readyTimeout,
-		probeInterval: defaultProbeInterval,
+		root:            root,
+		readyTimeout:    readyTimeout,
+		explicitTimeout: explicitTimeout,
+		probeInterval:   defaultProbeInterval,
 		httpClient: &http.Client{
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Transport:     &http.Transport{MaxIdleConnsPerHost: 2, ResponseHeaderTimeout: 1500 * time.Millisecond},
@@ -146,28 +148,21 @@ func (s *ServiceSupervisor) waitReady(ctx context.Context, svc *managedService) 
 	defer s.httpClient.CloseIdleConnections()
 	ready, served, reason := supervisor.WaitForReady(ctx, s.httpClient, supervisor.WaitReadyOptions{
 		Endpoint:            fmt.Sprintf("http://127.0.0.1:%d", svc.port),
-		Timeout:             s.readyTimeout,
+		Timeout:             s.effectiveReadyTimeout(svc),
 		Interval:            s.probeInterval,
 		AllowModelsFallback: true,
 		FetchServedModel:    true,
 		ExitedCh:            svc.exitedCh,
 	})
 	if !ready {
-		_ = s.Stop(svc.id)
-		switch {
-		case reason == "cancelled":
-			return ServiceEndpoint{}, context.Canceled
-		case reason == "timeout":
-			return ServiceEndpoint{}, errors.New("startup_timeout")
-		case strings.HasPrefix(reason, supervisor.PreloadFailureReasonPrefix):
-			detail := strings.TrimPrefix(reason, supervisor.PreloadFailureReasonPrefix)
-			if detail != "" {
-				return ServiceEndpoint{}, errors.New("model_preload_failed: " + detail)
-			}
-			return ServiceEndpoint{}, errors.New("model_preload_failed")
-		default:
-			return ServiceEndpoint{}, errors.New("engine_start_failed")
+		s.mu.Lock()
+		exited, exitCode, exitSig := svc.exited, svc.exitCode, svc.exitSignal
+		s.mu.Unlock()
+		if !exited {
+			exitCode, exitSig = 0, ""
 		}
+		_ = s.Stop(svc.id)
+		return ServiceEndpoint{}, s.classifyWaitFailure(svc, reason, exitCode, exitSig)
 	}
 	s.mu.Lock()
 	svc.status, svc.served = "running", served
@@ -274,7 +269,7 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	exitedCh := make(chan struct{})
 	svc := &managedService{
 		id: sid, dir: serviceDir, logPath: logPath, port: port, pid: pid,
-		startTicks: ticks, status: "starting", family: family, exitedCh: exitedCh,
+		startTicks: ticks, modelBytes: measureModelPathBytes(params), status: "starting", family: family, exitedCh: exitedCh,
 	}
 	cleanupPort = false
 	s.mu.Lock()
@@ -284,8 +279,10 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	s.mu.Unlock()
 
 	go func() {
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
+		exitCode, exitSig := supervisor.ExtractProcessExit(cmd.ProcessState, waitErr)
 		s.mu.Lock()
+		svc.exitCode, svc.exitSignal, svc.exited = exitCode, exitSig, true
 		if svc.status == "starting" || svc.status == "running" {
 			svc.status = "exited"
 		}
@@ -582,36 +579,4 @@ func isLoopbackPortAvailable(port int) bool {
 	}
 	_ = ln.Close()
 	return true
-}
-
-func allocateFreeLoopbackPort() (int, error) {
-	for port := defaultStartPort; port <= 65535; port++ {
-		if isLoopbackPortAvailable(port) {
-			return port, nil
-		}
-	}
-	return 0, errors.New("no free loopback port")
-}
-
-func mergeProcessEnv(family string, raw any) []string {
-	var overrides map[string]string
-	if rawMap := asMap(raw); len(rawMap) > 0 {
-		overrides = make(map[string]string, len(rawMap))
-		for k, v := range rawMap {
-			if str, ok := v.(string); ok {
-				overrides[k] = str
-			}
-		}
-	}
-	return supervisor.SanitizeProcessEnv(supervisor.EnvOptions{
-		Overrides: overrides, Family: family, LANAccess: false, ApplyFastStart: true,
-	})
-}
-
-func randomHex16() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("%x", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(b[:])
 }

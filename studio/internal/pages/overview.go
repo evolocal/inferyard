@@ -116,6 +116,7 @@ func (s *viewState) modelsPageView() {
 		keyCol("models-page-host-"+nodeID, t.Space.Rel.Section, func() {
 			collapseReveal("models-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
 			s.renderActiveDownloadsCard(downloadsScopeModels)
+			s.renderURLEvalJobsCard(nodeID, false)
 			s.renderActiveEngineInstallsBanner()
 			s.ensureDefaultModelsTab()
 			emitIf(s.modelsTab < modelsTabRecommended || s.modelsTab > modelsTabDownloadable, func() { s.modelsTab = s.defaultModelsTabForActiveNode() })

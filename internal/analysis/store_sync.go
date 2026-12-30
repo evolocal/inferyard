@@ -321,7 +321,23 @@ func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA stri
 	l05StatsJSON := guard(&g, func() (string, error) { return marshalCompactStrict(m.L05Stats, "{}", "l05_stats") })
 	startupParamsJSON := guard(&g, func() (string, error) { return marshalCompactStrict(m.StartupParams, "{}", "startup_params") })
 	envSnapshotJSON := guard(&g, func() (string, error) { return marshalCompactStrict(td.EnvironmentStart, "{}", "env_snapshot") })
-	configSnapshotJSON := guard(&g, func() (string, error) { return marshalCompactStrict(td.Config, "{}", "config_snapshot") })
+	memOverride := asBool(asMap(td.Manifest)["memory_override"])
+	secOverride := asBool(asMap(td.Manifest)["security_override"])
+	cfgForSnap := td.Config
+	if memOverride || secOverride {
+		cfgCopy := make(map[string]any, len(td.Config)+2)
+		for k, v := range td.Config {
+			cfgCopy[k] = v
+		}
+		if memOverride {
+			cfgCopy["memory_override"] = true
+		}
+		if secOverride {
+			cfgCopy["security_override"] = true
+		}
+		cfgForSnap = cfgCopy
+	}
+	configSnapshotJSON := guard(&g, func() (string, error) { return marshalCompactStrict(cfgForSnap, "{}", "config_snapshot") })
 	limitationsJSON := guard(&g, func() (string, error) {
 		return marshalCompactStrict(stringSlice(td.Summary["limitations"]), "[]", "limitations")
 	})
@@ -360,7 +376,7 @@ func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA stri
 		PassedCases: passedSum, ValidCases: validSum, TotalCases: totalCases, PassRate: passRate,
 		DecodeTPS: m.DecodeTPS, OutputTPS: m.OutputTPS, PrefillTPS: m.PrefillTPS,
 		LatencyP50MS: m.LatencyP50MS, LatencyP95MS: m.LatencyP95MS, PeakMemoryBytes: m.PeakMemoryBytes, PeakGPUMemoryBytes: m.PeakGPUMemoryBytes,
-		ResumableByEvents: resumable, EnvSnapshotJSON: envSnapshotJSON, ConfigSnapshotJSON: configSnapshotJSON,
+		ResumableByEvents: resumable, MemoryOverride: memOverride, EnvSnapshotJSON: envSnapshotJSON, ConfigSnapshotJSON: configSnapshotJSON,
 		CategoryScoresJSON: categoryScoresJSON, SVGOutputsJSON: svgOutputsJSON, SourceMTimeNS: RunDirSignatureMTime(canonDir),
 	}
 	rec := store.RunRecord{
@@ -369,7 +385,7 @@ func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA stri
 		EngineName: asString(eng["adapter"]), EngineFamily: asString(eng["family"]), Backend: asString(eng["backend"]), ContextSize: intOf(asMap(td.Config["conditions"])["context_size"]),
 		ReasoningMode: strings.TrimSpace(asString(gen["reasoning_mode"])), Kind: firstStr(asString(td.Run["kind"]), "run"),
 		Relation: firstStr(asString(td.Run["relation"]), "initial"), ParentRunID: asString(td.Run["parent_run_id"]), TrialID: asString(td.Run["trial_id"]),
-		PlanSHA256: planSHA, ExecutionMode: firstStr(asString(td.Run["execution_mode"]), "single"), Diagnostic: asBool(td.Run["diagnostic"]),
+		PlanSHA256: planSHA, ExecutionMode: firstStr(asString(td.Run["execution_mode"]), "single"), Diagnostic: asBool(td.Run["diagnostic"]), MemoryOverride: memOverride,
 		ScorerVersion: sp.ScorerVersion, Status: sp.Status, Completeness: sp.Completeness, StopReason: sp.StopReason, Sealed: td.ManifestSealed,
 		PassedCases: sp.PassedCases, ValidCases: sp.ValidCases, TotalCases: sp.TotalCases, PassRate: sp.PassRate,
 		DecodeTPS: sp.DecodeTPS, OutputTPS: sp.OutputTPS, PrefillTPS: sp.PrefillTPS, LatencyP50MS: sp.LatencyP50MS, LatencyP95MS: sp.LatencyP95MS,

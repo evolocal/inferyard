@@ -52,7 +52,8 @@ func TestInspectModelSourceRepoVariantsRankingAndSelection(t *testing.T) {
 	if res.PinnedURL != wantPinned || rv.PinnedURL != wantPinned || res.Filename != "qwen-Q4_K_M.gguf" || res.Bytes == nil || *res.Bytes != 536870912 {
 		t.Fatalf("unexpected recommendation fields: pinned=%s file=%s bytes=%v", res.PinnedURL, res.Filename, res.Bytes)
 	}
-	if rv.EstimatedMemBytes != catalog.EstimateMemoryBytes(rv.Bytes) || rv.MinDiskBytes != catalog.DefaultMinDiskBytes(rv.Bytes) || rv.Fit != "optimal" || !rv.DiskOK || rv.EngineFamily != "llama-cpp" {
+	wantW, wantKV, wantEst := catalog.EstimateWeightsAndKVBytes(rv.Bytes, 8192, 1.0, catalog.ModelKVArch{})
+	if rv.EstimatedWeightsBytes != wantW || rv.EstimatedKVBytes != wantKV || rv.EstimatedMemBytes != wantEst || rv.AssumedContextSize != 8192 || rv.MinDiskBytes != catalog.DefaultMinDiskBytes(rv.Bytes) || rv.Fit != "optimal" || !rv.DiskOK || rv.EngineFamily != "llama-cpp" {
 		t.Fatalf("unexpected fit fields: %+v", rv)
 	}
 	if res.Engine.Family != "llama-cpp" || res.Engine.Platform != "darwin/arm64" {
@@ -137,7 +138,8 @@ func TestInspectModelSourceShardedGGUFHeadFallbackAndAuxiliary(t *testing.T) {
 			if v.Path != shard1 || v.Filename != "model-Q4_K_M-00001-of-00002.gguf" || v.Bytes != 3000 || v.ShardCount != 2 || v.Quantization != "Q4_K_M" || v.PinnedURL != "https://huggingface.co/org/repo/blob/"+rev+"/"+shard1 {
 				t.Fatalf("unexpected shard variant: %+v", v)
 			}
-			if v.Fit != "optimal" || v.EstimatedMemBytes != catalog.EstimateMemoryBytes(3000) {
+			_, _, wantShardEst := catalog.EstimateWeightsAndKVBytes(3000, 8192, 1.0, catalog.ModelKVArch{})
+			if v.Fit != "optimal" || v.EstimatedMemBytes != wantShardEst || v.AssumedContextSize != 8192 {
 				t.Fatalf("unexpected shard fit: %+v", v)
 			}
 		})

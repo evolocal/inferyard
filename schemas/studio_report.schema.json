@@ -41,6 +41,9 @@
           "diagnostic": {
             "type": "boolean"
           },
+          "memory_override": {
+            "type": "boolean"
+          },
           "facets": {
             "type": "object",
             "properties": {

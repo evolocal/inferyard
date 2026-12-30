@@ -34,6 +34,7 @@ type evalResult struct {
 	Engine           evalEngine
 	ModelPath        string
 	SecurityOverride bool
+	MemoryOverride   bool
 	LocalSecurity    *modelguard.Report
 	ReportPaths      map[string]string
 	Summary          map[string]any
@@ -107,7 +108,7 @@ func evalResultMap(r *evalResult) map[string]any {
 	m := map[string]any{
 		"human_summary": evalHumanSummary(r), "next_command": evalNextCommand(r),
 		"source": evalSourceMap(r.Inspect, r.RawURL), "selected_variant": r.Selected, "variants": variants,
-		"security": r.Inspect.Security.ToMap(), "security_override": r.SecurityOverride,
+		"security": r.Inspect.Security.ToMap(), "security_override": r.SecurityOverride, "memory_override": r.MemoryOverride,
 		"engine": evalEngineMap(r.Engine, r.Inspect), "model_path": r.ModelPath,
 		"suites": evalSuiteIDs(r.Suites), "report_paths": evalStringMap(r.ReportPaths),
 		"summary": evalAnyMap(r.Summary), "out": r.OutDir,
@@ -226,6 +227,9 @@ func evalHumanSummary(r *evalResult) string {
 	}
 	if r.SecurityOverride {
 		lines = append(lines, "安全覆盖：security_override=true（已由 --allow-unsafe-model 显式覆盖启发式阻断）")
+	}
+	if r.MemoryOverride {
+		lines = append(lines, "内存覆盖：memory_override=true（已由 --yes 显式覆盖显存/内存不足阻断）")
 	}
 	lines = append(lines, "状态："+evalStatusPhrase(r))
 	return strings.Join(lines, "\n")

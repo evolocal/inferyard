@@ -391,5 +391,10 @@
   "onboarding.assets.title": "准备模型与引擎",
   "onboarding.assets.use_existing": "使用已有资源",
   "onboarding.assets.view_install": "查看安装进度",
-  "onboarding.guide.back_dashboard": "返回任务"
+  "onboarding.guide.back_dashboard": "返回任务",
+  "dashboard.memory_rescue.title": "内存不足以启动测评",
+  "dashboard.memory_rescue.stop_services": "停止运行中服务腾出 {gb} GB",
+  "dashboard.memory_rescue.switch_lighter": "换用更小模型",
+  "dashboard.memory_rescue.switch_lighter_tip": "切换为当前可运行模型：{model}",
+  "dashboard.memory_rescue.force_override": "强制覆盖内存限制继续测评（提交榜单将标注覆写）"
 }

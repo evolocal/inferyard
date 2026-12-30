@@ -164,6 +164,37 @@ func extractServiceParams(params map[string]any) map[string]any {
 	return out
 }
 
+func buildTrialParams(plan map[string]any, trial Trial, suite string) map[string]any {
+	params := map[string]any{
+		"model_path": trial.Model.Path, "model_name": trial.Model.Name,
+		"engine_path": trial.Engine.Path, "engine_name": trial.Engine.Name,
+		"bundles": []string{suite}, "context_size": trial.ContextSize,
+		"reasoning_mode": effectiveReasoningMode(plan),
+	}
+	if trial.Engine.Family != "" {
+		params["engine_family"] = trial.Engine.Family
+	}
+	if trial.GPULayers != nil {
+		params["gpu_layers"] = *trial.GPULayers
+	}
+	if len(trial.ExtraArgs) > 0 {
+		params["extra_args"] = cloneStrings(trial.ExtraArgs)
+	}
+	if trial.AgentID != "" {
+		params["agent_id"] = trial.AgentID
+	}
+	if trial.ScenarioID != "" {
+		params["scenario_id"] = trial.ScenarioID
+	}
+	if trial.Repeats > 0 {
+		params["repeats"] = trial.Repeats
+	}
+	if trial.MemoryOverride {
+		params["memory_override"] = true
+	}
+	return params
+}
+
 func resolveEndpointTarget(reusedEP *ServiceEndpoint) (int, *int, string, error) {
 	if reusedEP == nil {
 		port, err := allocateFreeLoopbackPort()

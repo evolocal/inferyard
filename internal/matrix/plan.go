@@ -193,6 +193,7 @@ func CheckPlan(raw any) (map[string]any, error) {
 
 func Expand(plan map[string]any) ([]Trial, error) {
 	basePreflight := asMap(plan["preflight"])
+	planMemOverride := asBool(plan["memory_override"])
 	groups, _ := asSliceOfMaps(plan["groups"])
 	trials := make([]Trial, 0)
 	seenIDs := make(map[string]bool)
@@ -237,6 +238,7 @@ func Expand(plan map[string]any) ([]Trial, error) {
 		} else if r := optionalInt(plan["repeats"]); r != nil && *r > 0 {
 			repeats = *r
 		}
+		memOverride := planMemOverride || asBool(group["memory_override"])
 		engines, _ := asSliceOfMaps(group["engines"])
 		models, _ := asSliceOfMaps(group["models"])
 		contexts, err := extractIntSlice(group["context_sizes"], fmt.Sprintf("matrix_plan.groups[%d].context_sizes", gi))
@@ -259,7 +261,7 @@ func Expand(plan map[string]any) ([]Trial, error) {
 							Variant: variant.Label, ExtraArgs: append([]string{}, variant.Args...),
 							GPULayers: gpuLayers, MinSpeedTPS: minSpeed,
 							AgentID: agentID, ScenarioID: scenarioID, Repeats: repeats,
-							Preflight: policy,
+							MemoryOverride: memOverride, Preflight: policy,
 						})
 					}
 				}

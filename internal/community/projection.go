@@ -68,7 +68,7 @@ type SubmissionSVG struct {
 }
 
 type StudioRunInput struct {
-	Diagnostic, QualityComplete, SecurityOverride    bool
+	Diagnostic, QualityComplete, SecurityOverride, MemoryOverride bool
 	Model, BundleLabel, ScorerVersion, ReasoningMode string
 	EngineAdapter, EngineFamily, EngineBackend       string
 	MachineGPU, MachineCPU, MachineRAMLabel          string
@@ -458,16 +458,9 @@ func validateVisibilityAndNote(opts ProjectOptions) (string, string, error) {
 	return vis, trimmed, nil
 }
 
-func derefStr(p *string) string {
-	if p != nil {
-		return *p
-	}
-	return ""
-}
-
 func StudioRunInputFromReportRun(r reporting.StudioRun) StudioRunInput {
 	in := StudioRunInput{
-		Diagnostic: r.Diagnostic, Model: r.Model, BundleLabel: r.Facets.BundleLabel,
+		Diagnostic: r.Diagnostic, MemoryOverride: r.MemoryOverride, Model: r.Model, BundleLabel: r.Facets.BundleLabel,
 		EngineAdapter: r.Profile.Engine.Adapter, EngineFamily: derefStr(r.Profile.Engine.Family), EngineBackend: r.Profile.Engine.Backend,
 		MachineCPU: derefStr(r.Profile.Machine.CPU), MachineGPU: derefStr(r.Profile.Machine.GPU),
 		MachineMemoryTotalBytes: r.Profile.Machine.MemoryTotalBytes,
@@ -770,6 +763,8 @@ func buildSubmission(
 	if launchCfg == nil {
 		launchCfg = BuildLaunchConfigFromRunEngineWithTuning(engineName, cfg.Engine.Command, cfg.Engine.StartupArgs, cfg.Engine.PolystrataConfigPath, ctx, cfg.Engine.Tuning)
 	}
+	memOverride := in.MemoryOverride || (launchCfg != nil && launchCfg.MemoryOverride) || detectRunMemoryOverride(runDir, "")
+	launchCfg = applyMemoryOverrideToLaunchConfig(launchCfg, memOverride)
 	return SubmissionPayload{
 		SchemaVersion: SubmissionSchemaVersion, SourceManifestSHA256: manifestSHA,
 		ArtifactID: boundID, ModelSourceRef: safeModelSourceRef(modelCandidates),
@@ -934,6 +929,7 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 		HardwareSpec:         DeriveHardwareSpec(hwLabel, NormalizeHardwareClass(hwLabel)),
 		Visibility:           visibility,
 		Note:                 note,
+		LaunchConfig:         applyMemoryOverrideToLaunchConfig(nil, detectRunMemoryOverride(runDir, "")),
 		AgentID:              &agentIDCopy,
 		AgentMetrics:         metrics,
 		SecurityOverride:     detectRunSecurityOverride(runDir, ""),
@@ -1080,14 +1076,6 @@ func canonicalDirPath(p string) string {
 	return filepath.Clean(abs)
 }
 
-func nonNegInt64Ptr(p *int64) *int64 {
-	if p == nil || *p < 0 {
-		return nil
-	}
-	v := *p
-	return &v
-}
-
 func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string, opts ProjectOptions) (SubmissionPayload, error) {
 	if wsDB == nil {
 		return SubmissionPayload{}, fmt.Errorf("missing_workspace_db")
@@ -1163,7 +1151,7 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 	}
 	engineName := cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family), strings.TrimSpace(run.EngineName), strings.TrimSpace(cfg.Engine.Adapter))
 	in := StudioRunInput{
-		Diagnostic: run.Diagnostic, SecurityOverride: detectRunSecurityOverride("", run.ConfigSnapshotJSON), Model: run.ModelName, BundleLabel: suite + " · " + bundleVer,
+		Diagnostic: run.Diagnostic, SecurityOverride: detectRunSecurityOverride("", run.ConfigSnapshotJSON), MemoryOverride: run.MemoryOverride || detectRunMemoryOverride("", run.ConfigSnapshotJSON), Model: run.ModelName, BundleLabel: suite + " · " + bundleVer,
 		ScorerVersion: cmp.Or(strings.TrimSpace(run.ScorerVersion), scoring.ScorerVersion),
 		ReasoningMode: cmp.Or(run.ReasoningMode, cfg.Generation.ReasoningMode),
 		EngineFamily:  cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family)),

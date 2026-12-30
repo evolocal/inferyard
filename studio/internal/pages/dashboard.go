@@ -56,7 +56,7 @@ var staticEventRefreshMasks = map[string]refreshMask{
 	"engine.check": refreshNone, "chat.updated": refreshNone, "cli_link.updated": refreshNone, "node.updated": refreshNone,
 	"node.switched": refreshNone, "node.download.updated": refreshNone, "node.engine_updates": refreshNone, "node.job.updated": refreshNone,
 	"node.pairing_requested": refreshNone, "node.pairing_resolved": refreshNone, "node.service.exited": refreshNone, "node.service.updated": refreshNone,
-	"node.tunnel.updated": refreshNone, "node.tsnet.updated": refreshNone, "remote_report.imported": refreshNone, "settings.updated": refreshCore, "services.state": refreshCore,
+	"node.tunnel.updated": refreshNone, "node.tsnet.updated": refreshNone, "remote_report.imported": refreshNone, "url_eval.state": refreshNone, "settings.updated": refreshCore, "services.state": refreshCore,
 	"gateway.state": refreshCore, "engine.state": refreshCore, "service.exited": refreshCore, "service.exit_notice_cleared": refreshCore,
 	"device.updated": refreshCore | refreshRegistry | refreshEngineVfy, "assets.updated": refreshCore | refreshRegistry | refreshEngineVfy,
 	"report.created": refreshCore | refreshReports | refreshProgress, "sweep.updated": refreshCore | refreshHistory | refreshReports,
@@ -165,6 +165,7 @@ func (s *viewState) feedback() {
 			outlineIconButton(remixicon.X, tr("dashboard.feedback.close")).OnClick(s.withNotify(func() { s.refreshFailure = nil }))
 		})
 	})
+	s.renderGlobalURLEvalFailureBanner()
 	s.environmentStrip()
 }
 func (s *viewState) showsRefreshFailure() bool {
@@ -733,7 +734,7 @@ func (w *viewState) candidateFields() {
 	})
 	w.localSelectionView()
 	createDisabled := w.environmentMissing() || !w.preflightReady() || w.busy || !engineReady || w.model == "" || len(compatModels) == 0 ||
-		revoked || !hasEligible || len(checked) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != ""
+		revoked || !hasEligible || len(checked) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != "" || w.benchmarkMemoryBlocked(checked)
 	hintRow := func(lead func(), text string, tail func()) {
 		lead()
 		prettyText(text).Style(style.Grow(1), style.MinWidth(160))
@@ -1463,7 +1464,7 @@ func (s *viewState) finishBenchmarkRunUI(e *core.ApiError) {
 	})
 }
 func (s *viewState) canStartLocalBenchmark(names []string) bool {
-	return !s.environmentMissing() && s.preflightReady() && !s.busy && !s.probingReuse && len(names) > 0 && s.model != "" && s.hasSelectedUsableEngine() && s.engineState.State != "orphaned" && s.localSelectionError() == ""
+	return !s.environmentMissing() && s.preflightReady() && !s.busy && !s.probingReuse && len(names) > 0 && s.model != "" && s.hasSelectedUsableEngine() && s.engineState.State != "orphaned" && s.localSelectionError() == "" && !s.benchmarkMemoryBlocked(names)
 }
 func (w *viewState) startBenchmark() {
 	names := w.checkedBundles()
@@ -1554,6 +1555,7 @@ func runBenchmarkFlow(ctx context.Context, flow benchmarkFlowRequest) *core.ApiE
 		tasks, startErr := local.StartCandidateRuns(core.CandidateRunsRequest{
 			Candidates: cands, AllowSingleBundle: len(cands) == 1, ExternalAutoReport: true,
 			ExistingService: flow.result.existingService, InitialExclusivity: flow.bindings.initialExclusivity, InitialExclusivityEvidence: flow.bindings.initialExclusivityEvidence,
+			ForceMemoryOverride: flow.result.localRequest != nil && flow.result.localRequest.ForceMemoryOverride,
 		})
 		if startErr != nil {
 			return startErr

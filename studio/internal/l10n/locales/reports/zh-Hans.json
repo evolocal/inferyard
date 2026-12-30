@@ -234,5 +234,6 @@
   "reports.empty.running_desc": "当前任务完成后会自动在此生成报告，可随时前往查看实时进度。",
   "reports.empty.view_live_progress": "查看实时进度",
   "reports.empty.progress_cases": "已完成 {done}/{total} 题",
-  "reports.empty.progress_items": "已完成 {done}/{total} 组"
+  "reports.empty.progress_items": "已完成 {done}/{total} 组",
+  "reports.detail.memory_override_badge": "内存覆写"
 }

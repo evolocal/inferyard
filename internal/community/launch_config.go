@@ -35,10 +35,20 @@ type LaunchConfig struct {
 	ContextSize   *int64            `json:"context_size,omitempty"`
 	GPULayers     *int              `json:"gpu_layers,omitempty"`
 	Threads       *int              `json:"threads,omitempty"`
-	Formal        bool              `json:"formal,omitempty"`
-	Env           map[string]string `json:"env,omitempty"`
-	RequestParams map[string]any    `json:"request_params,omitempty"`
-	Tuning        *LaunchTuning     `json:"tuning,omitempty"`
+	Formal         bool              `json:"formal,omitempty"`
+	MemoryOverride bool              `json:"memory_override,omitempty"`
+	Env            map[string]string `json:"env,omitempty"`
+	RequestParams  map[string]any    `json:"request_params,omitempty"`
+	Tuning         *LaunchTuning     `json:"tuning,omitempty"`
+}
+
+func (cfg *LaunchConfig) IsZero() bool {
+	if cfg == nil {
+		return true
+	}
+	return len(cfg.Command) == 0 && len(cfg.StartupArgs) == 0 && cfg.ContextSize == nil &&
+		cfg.GPULayers == nil && cfg.Threads == nil && !cfg.Formal && !cfg.MemoryOverride &&
+		len(cfg.Env) == 0 && len(cfg.RequestParams) == 0 && cfg.Tuning == nil
 }
 
 type DeepLinkLaunchTarget struct {
@@ -203,7 +213,7 @@ func SanitizeLaunchConfig(cfg *LaunchConfig) *LaunchConfig {
 	if cfg == nil {
 		return nil
 	}
-	out := &LaunchConfig{Formal: cfg.Formal}
+	out := &LaunchConfig{Formal: cfg.Formal, MemoryOverride: cfg.MemoryOverride}
 	if len(cfg.Command) > 0 {
 		out.Command = SanitizeLaunchCommand(cfg.Command)
 	}
@@ -264,9 +274,7 @@ func SanitizeLaunchConfig(cfg *LaunchConfig) *LaunchConfig {
 	out.Env = sanitizeLaunchEnv(cfg.Env)
 	out.RequestParams = sanitizeLaunchRequestParams(cfg.RequestParams)
 	out.Tuning = sanitizeLaunchTuning(cfg.Tuning)
-	if len(out.Command) == 0 && len(out.StartupArgs) == 0 && out.ContextSize == nil &&
-		out.GPULayers == nil && out.Threads == nil && !out.Formal &&
-		len(out.Env) == 0 && len(out.RequestParams) == 0 && out.Tuning == nil {
+	if out.IsZero() {
 		return nil
 	}
 	return out
