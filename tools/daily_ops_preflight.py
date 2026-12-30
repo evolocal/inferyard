@@ -104,7 +104,8 @@ class FeedbackSummary:
 @dataclass(frozen=True)
 class PreflightReport:
     curfew: CurfewStatus
-    inferyard_daily: WorkflowSummary
+    inferyard_hardware_train: WorkflowSummary
+    inferyard_engine_radar: WorkflowSummary
     auto_heal_issues: tuple[IssueSummary, ...]
     blocked_engine_gate_issues: tuple[IssueSummary, ...]
     auto_heal_error: str
@@ -118,7 +119,9 @@ class PreflightReport:
 
     def to_dict(self) -> dict[str, JsonData]:
         return {
-            "curfew": self.curfew.to_dict(), "inferyard_daily": self.inferyard_daily.to_dict(),
+            "curfew": self.curfew.to_dict(),
+            "inferyard_hardware_train": self.inferyard_hardware_train.to_dict(),
+            "inferyard_engine_radar": self.inferyard_engine_radar.to_dict(),
             "auto_heal_issues": [i.to_dict() for i in self.auto_heal_issues],
             "blocked_engine_gate_issues": [i.to_dict() for i in self.blocked_engine_gate_issues],
             "awaiting_engine_gate_tracks": [t.to_dict() for t in self.awaiting_engine_gate_tracks],
@@ -391,15 +394,18 @@ def run_preflight(
     now: datetime | None = None, runner: CommandRunner = default_runner,
 ) -> PreflightReport:
     curfew = compute_curfew(now)
-    daily = inspect_workflow(
-        inferyard_repo, "daily.yml", branch=branch,
+    hardware_train = inspect_workflow(
+        inferyard_repo, "hardware-train.yml", branch=branch, max_age_hours=DAILY_MAX_AGE_HOURS, now=now, runner=runner,
+    )
+    engine_radar = inspect_workflow(
+        inferyard_repo, "engine-radar.yml", branch=branch,
         check_awaiting_warning=True, max_age_hours=DAILY_MAX_AGE_HOURS, now=now, runner=runner,
     )
     awaiting_eg, awaiting_err = (
         inspect_engine_gate_awaiting(
-            inferyard_repo, daily.run_id, expected=daily.finalize_artifact_uploaded, runner=runner,
+            inferyard_repo, engine_radar.run_id, expected=engine_radar.finalize_artifact_uploaded, runner=runner,
         )
-        if daily.status == "completed" and daily.run_id is not None
+        if engine_radar.status == "completed" and engine_radar.run_id is not None
         else ((), "")
     )
     auto_heal, blocked_eg, auto_heal_err = inspect_engine_gate_issues(inferyard_repo, runner=runner)
@@ -411,19 +417,20 @@ def run_preflight(
     web_deploy = inspect_workflow(website_repo, "deploy-static.yml", branch=branch, runner=runner)
     feedback = inspect_feedback(feedback_script, project_ref=feedback_project_ref, runner=runner)
     reasons: list[str] = [
-        *_collect_workflow_reasons(daily, require_present=True, require_completed=True),
+        *_collect_workflow_reasons(hardware_train, require_present=True, require_completed=True),
+        *_collect_workflow_reasons(engine_radar, require_present=True, require_completed=True),
         *_collect_workflow_reasons(ingest, require_present=True, require_completed=False),
         *_collect_workflow_reasons(web_ci, require_present=False, require_completed=False),
         *_collect_workflow_reasons(web_deploy, require_present=False, require_completed=False),
     ]
     if awaiting_err:
-        reasons.append(f"{inferyard_repo}/daily.yml {awaiting_err}")
+        reasons.append(f"{inferyard_repo}/engine-radar.yml {awaiting_err}")
     if awaiting_eg:
         summary = ", ".join(
             f"{t.track}@{t.candidate_version} ({'; '.join(t.reasons) or 'missing attestation'})"
             for t in awaiting_eg
         )
-        reasons.append(f"{inferyard_repo}/daily.yml engine-gate awaiting runner: {summary}")
+        reasons.append(f"{inferyard_repo}/engine-radar.yml engine-gate awaiting runner: {summary}")
     if auto_heal_err:
         reasons.append(f"{inferyard_repo} AUTO_HEAL query error: {auto_heal_err}")
     if auto_heal:
@@ -431,7 +438,7 @@ def run_preflight(
     if feedback.status == "ok" and (feedback.open_count or 0) > 0:
         reasons.append(f"feedback open tickets: {feedback.open_count}")
     return PreflightReport(
-        curfew, daily, auto_heal, blocked_eg, auto_heal_err, ingest, web_ci, web_deploy,
+        curfew, hardware_train, engine_radar, auto_heal, blocked_eg, auto_heal_err, ingest, web_ci, web_deploy,
         feedback, bool(reasons), tuple(reasons), awaiting_engine_gate_tracks=awaiting_eg,
     )
 
@@ -459,7 +466,7 @@ def render_markdown(report: PreflightReport) -> str:
     awaiting_suffix = f" | ENGINE_GATE awaiting={len(report.awaiting_engine_gate_tracks)}" if report.awaiting_engine_gate_tracks else ""
     return "\n".join([
         f"- **Preflight** (`{c.bjt_now}` | curfew: {curfew_txt} | needs_attention: **{'YES' if report.needs_attention else 'NO'}**)",
-        f"- **{report.inferyard_daily.repo}**: {_fmt_wf(report.inferyard_daily)} | AUTO_HEAL {heal_txt} | ENGINE_GATE blocked={len(report.blocked_engine_gate_issues)}{awaiting_suffix}",
+        f"- **{report.inferyard_hardware_train.repo}**: {_fmt_wf(report.inferyard_hardware_train)} | {_fmt_wf(report.inferyard_engine_radar)} | AUTO_HEAL {heal_txt} | ENGINE_GATE blocked={len(report.blocked_engine_gate_issues)}{awaiting_suffix}",
         f"- **{report.website_ingest.repo}**: {_fmt_wf(report.website_ingest)}",
         f"- **{report.website_ci.repo}**: {_fmt_wf(report.website_ci)} | {_fmt_wf(report.website_deploy)}",
         f"- **Feedback**: {report.feedback.status} ({report.feedback.detail}) | **Reasons**: {reasons}",

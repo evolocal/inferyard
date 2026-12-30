@@ -3,17 +3,12 @@ package pages
 import (
 	"cmp"
 	_ "embed"
-	"fmt"
 	"math"
 	"os"
-	"path"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/egoist/mygo"
 	mygoi18n "github.com/egoist/mygo/i18n"
@@ -26,6 +21,7 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
+	"inferyard/studio/internal/pages/widgets"
 )
 
 func init() { l10n.SetLocaleProvider(mygoi18n.Locale) }
@@ -51,15 +47,15 @@ var geistBoldTTF []byte
 
 var (
 	geistFontOnce sync.Once
-	wFill         = style.Width(style.Fill)
-	noShrink      = style.NoShrink(true)
-	maxFill       = style.MaxWidth(style.Percent(100))
-	fillMin0      = style.Of(wFill, style.MinWidth(0))
-	growMin0      = style.Of(style.Grow(1), style.MinWidth(0))
-	centerXY      = style.Of(style.Align(style.Center), style.Justify(style.Center))
-	singleMin0    = style.Of(style.MinWidth(0), style.SingleLine(true))
-	tnumSingle    = style.Of(style.FontFeatures("tnum"), style.SingleLine(true))
-	singleEnd     = style.Of(noShrink, style.SingleLine(true))
+	wFill         = widgets.WFill
+	noShrink      = widgets.NoShrink
+	maxFill       = widgets.MaxFill
+	fillMin0      = widgets.FillMin0
+	growMin0      = widgets.GrowMin0
+	centerXY      = widgets.CenterXY
+	singleMin0    = widgets.SingleMin0
+	tnumSingle    = widgets.TNumSingle
+	singleEnd     = widgets.SingleEnd
 )
 
 func ensureGeistFont() {
@@ -115,22 +111,13 @@ func (s *viewState) withNotify(fn func()) func()         { return func() { fn();
 func (s *viewState) flagClick(dst *bool, v bool) func()  { return func() { *dst = v; s.notify() } }
 func notifyClick(fn func()) func()                       { return func() { fn(); notifyActiveView() } }
 func lockDo(mu *sync.Mutex, fn func())                   { mu.Lock(); defer mu.Unlock(); fn() }
-func styleIf(cond bool, a ...style.Attr) style.Attr      { return pick(cond, style.Of(a...), style.Of()) }
-func border1(c style.Color) style.Attr                   { return style.Of(style.BorderWidth(1), style.BorderColor(c)) }
-func tipTrunc(e ui.Element, s string, z float32, b bool) { design.TooltipIfTruncated(e, s, s, z, b) }
-func emitIf(ok bool, fn func()) {
-	if ok {
-		fn()
-	}
-}
-func pick[T any](cond bool, a, b T) T {
-	if cond {
-		return a
-	}
-	return b
-}
+func styleIf(cond bool, a ...style.Attr) style.Attr      { return widgets.StyleIf(cond, a...) }
+func border1(c style.Color) style.Attr                   { return widgets.Border1(c) }
+func tipTrunc(e ui.Element, s string, z float32, b bool) { widgets.TipTrunc(e, s, z, b) }
+func emitIf(ok bool, fn func())                          { widgets.EmitIf(ok, fn) }
+func pick[T any](cond bool, a, b T) T                    { return widgets.Pick(cond, a, b) }
 func firstColor(primary, fallback style.Color) style.Color {
-	return pick(primary.A > 0, primary, fallback)
+	return widgets.FirstColor(primary, fallback)
 }
 func retainSlice[T any](in []T, ok func(T) bool) (out []T) {
 	for _, v := range in {
@@ -176,119 +163,78 @@ func sidebarRowSurfaceStyle(active bool) style.Attr {
 	return style.Of(style.Background(style.Transparent), style.Hover(style.Background(hoverBg)), style.Pressed(style.Background(pressedBg)), tr)
 }
 func svgGlyph(icon func() *ui.SVG, sz float32, fg style.Color) ui.Element {
-	return design.Icon(icon).Style(style.Width(sz), style.Height(sz), noShrink, style.TextColor(fg)).Role(ui.RoleNone)
+	return widgets.SVGGlyph(icon, sz, fg)
 }
 func capTxt(s string, fg style.Color, a ...style.Attr) ui.Element {
-	return txtOf(s, design.TokensOf().Type.Caption, fg, a...)
+	return widgets.CapTxt(s, fg, a...)
 }
 func bodyTxt(s string, fg style.Color, a ...style.Attr) ui.Element {
-	return txtOf(s, design.TokensOf().Type.Body, fg, a...)
+	return widgets.BodyTxt(s, fg, a...)
 }
 func shellTxt(s string, fg style.Color, a ...style.Attr) ui.Element {
-	return txtOf(s, design.TokensOf().Type.ShellLabel, fg, a...)
+	return widgets.ShellTxt(s, fg, a...)
 }
-func containsCJK(str string) bool {
-	for _, r := range str {
-		if unicode.Is(unicode.Han, r) {
-			return true
-		}
-	}
-	return false
-}
+func containsCJK(str string) bool { return widgets.ContainsCJK(str) }
 func txtOf(s string, sz float32, fg style.Color, a ...style.Attr) ui.Element {
-	return ui.Text(s).Style(append([]style.Attr{style.FontSize(sz), style.TextColor(fg)}, a...)...)
+	return widgets.TxtOf(s, sz, fg, a...)
 }
-func colorDot(sz float32, c style.Color) ui.Element {
-	return ui.Box().Style(style.Width(sz), style.Height(sz), noShrink, style.Radius(design.TokensOf().Radius.Full), style.Background(c))
-}
+func colorDot(sz float32, c style.Color) ui.Element { return widgets.ColorDot(sz, c) }
 func siblingSlot(k string, fn func()) {
 	ui.Box().Key(k).Style(noShrink, siblingPositionTransition()).Children(fn)
 }
 func collapseSlot(k string, fn func()) {
 	ui.Box().Key(k).Style(noShrink, collapseTransition()).Children(fn)
 }
-func boxOf(fn func(), a ...style.Attr) ui.Element { return ui.Box().Style(a...).Children(fn) }
+func boxOf(fn func(), a ...style.Attr) ui.Element { return widgets.BoxOf(fn, a...) }
 func keyCol(k string, gap float32, fn func(), a ...style.Attr) ui.Element {
-	return ui.Column().Key(k).Style(append([]style.Attr{fillMin0, style.Gap(gap)}, a...)...).Children(fn)
+	return widgets.KeyCol(k, gap, fn, a...)
 }
 func keyRow(k string, gap float32, fn func(), a ...style.Attr) ui.Element {
-	return ui.Row().Key(k).Style(append([]style.Attr{style.Align(style.Center), style.Gap(gap)}, a...)...).Children(fn)
+	return widgets.KeyRow(k, gap, fn, a...)
 }
-func rowOf(gap float32, fn func(), a ...style.Attr) ui.Element {
-	return ui.Row().Style(append([]style.Attr{style.Align(style.Center), style.Gap(gap)}, a...)...).Children(fn)
-}
+func rowOf(gap float32, fn func(), a ...style.Attr) ui.Element { return widgets.RowOf(gap, fn, a...) }
 func tipRow(gap float32, fn func(), a ...style.Attr) ui.Element {
-	return design.TooltipGroup(ui.Row().Style(append([]style.Attr{style.Align(style.Center), style.Gap(gap)}, a...)...), fn)
+	return widgets.TipRow(gap, fn, a...)
 }
-func insetClipBox(fn func()) {
-	design.ApplyMaterial(ui.Box().Style(fillMin0, style.Overflow(style.Clip)), design.MaterialInset).Children(fn)
-}
-func centeredSlot(w, h float32, fn func()) ui.Element {
-	return ui.Box().Style(style.Width(w), style.Height(h), noShrink, centerXY).Children(fn)
-}
+func insetClipBox(fn func())                              { widgets.InsetClipBox(fn) }
+func centeredSlot(w, h float32, fn func()) ui.Element     { return widgets.CenteredSlot(w, h, fn) }
 func iconTileBox(sz, rad float32, bg, bdr style.Color, icon func() *ui.SVG, isz float32, fg style.Color) ui.Element {
-	return centeredSlot(sz, sz, func() { svgGlyph(icon, isz, fg) }).Style(style.Radius(rad), style.Background(bg), styleIf(bdr.IsSet(), border1(bdr)))
+	return widgets.IconTileBox(sz, rad, bg, bdr, icon, isz, fg)
 }
 func hcBorderOr(el ui.Element, rad float32, hcColor, bg, bdr style.Color) ui.Element {
-	if currentPreferences().HighContrast {
-		return design.ApplyBorderOverlay(el.Style(style.Background(design.TokensOf().Color.Surface)), 1.5, hcColor, rad)
-	}
-	return el.Style(style.Background(bg), border1(bdr))
+	return widgets.HCBorderOr(el, rad, hcColor, bg, bdr)
 }
 func gridCols(cols int, gap float32, a ...style.Attr) ui.Element {
-	return ui.Box().Style(append([]style.Attr{wFill, style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(gap)}, a...)...)
+	return widgets.GridCols(cols, gap, a...)
 }
-func sunkenBar(gap float32, fn func()) {
-	t := design.TokensOf()
-	design.ApplyMaterial(ui.Row().Style(wFill, style.Wrap(true), style.Align(style.Center), style.Gap(gap), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), design.MaterialSunken).Children(fn)
-}
+func sunkenBar(gap float32, fn func()) { widgets.SunkenBar(gap, fn) }
 func watchDraftSig[T comparable](s *viewState, cur T, onChange func(T)) *ui.Signal[T] {
 	sig := ui.NewSignal(cur)
 	watchChanges(sig.Get, func(next, _ T) { onChange(next); s.notify() })
 	return sig
 }
-func vStack(gap float32, fn func()) ui.Element {
-	return ui.Column().Style(wFill, style.Gap(gap)).Children(fn)
-}
-func vGrow(gap float32, fn func()) ui.Element {
-	return ui.Column().Style(growMin0, style.Gap(gap)).Children(fn)
-}
-func hRow(gap float32, fn func()) ui.Element        { return rowOf(gap, fn, wFill) }
-func hWrap(gap float32, fn func()) ui.Element       { return rowOf(gap, fn, wFill, style.Wrap(true)) }
-func hCenter(gap float32, fn func()) ui.Element     { return rowOf(gap, fn) }
-func hShrink(gap float32, fn func()) ui.Element     { return rowOf(gap, fn, noShrink) }
-func hWrapCenter(gap float32, fn func()) ui.Element { return rowOf(gap, fn, style.Wrap(true)) }
-func dialogActionsRow(fn func()) ui.Element {
-	return rowOf(design.TokensOf().Space.Rel.Tight, fn, wFill, style.Wrap(true), style.Justify(style.End))
-}
-func fillRow(gap float32, fn func()) ui.Element { return rowOf(gap, fn, fillMin0) }
-func toolbarRow(fn func()) ui.Element           { return hWrap(design.TokensOf().Space.Rel.Tight, fn) }
+func vStack(gap float32, fn func()) ui.Element      { return widgets.VStack(gap, fn) }
+func vGrow(gap float32, fn func()) ui.Element       { return widgets.VGrow(gap, fn) }
+func hRow(gap float32, fn func()) ui.Element        { return widgets.HRow(gap, fn) }
+func hWrap(gap float32, fn func()) ui.Element       { return widgets.HWrap(gap, fn) }
+func hCenter(gap float32, fn func()) ui.Element     { return widgets.HCenter(gap, fn) }
+func hShrink(gap float32, fn func()) ui.Element     { return widgets.HShrink(gap, fn) }
+func hWrapCenter(gap float32, fn func()) ui.Element { return widgets.HWrapCenter(gap, fn) }
+func dialogActionsRow(fn func()) ui.Element         { return widgets.DialogActionsRow(fn) }
+func fillRow(gap float32, fn func()) ui.Element     { return widgets.FillRow(gap, fn) }
+func toolbarRow(fn func()) ui.Element               { return widgets.ToolbarRow(fn) }
 func staggerColumn(key string, gap float32, fn func(*design.StaggerList)) {
 	list, items := ui.Column().Key(key).Style(wFill, style.Gap(gap)), design.BeginStaggerListKeyed(key, gap)
 	list.Children(func() { fn(items) })
 	items.End()
 }
-func heading(title string, level int) ui.Element {
-	sc := design.TokensOf().Type
-	return ui.Text(title).Style(style.FontWeight(style.Bold), style.FontSize(pick(level == 1, sc.PageTitle, pick(level == 2, sc.CardTitle, sc.Section))), style.Balance(true)).Role(ui.RoleHeading).Level(level)
-}
-func section(title string, fn func()) {
-	ui.Column().Style(style.Gap(design.TokensOf().Space.Rel.Group)).Children(func() { heading(title, 3); fn() })
-}
+func heading(title string, level int) ui.Element { return widgets.Heading(title, level) }
+func section(title string, fn func())            { widgets.Section(title, fn) }
 func withCardInnerWidth(el ui.Element, padX float32, fn func()) ui.Element {
-	innerW := max(float32(200), containerWidth(el, 0)-padX*2-2)
-	return el.Children(func() { withContainerWidthHint(innerW, fn) })
+	return widgets.WithCardInnerWidth(el, padX, fn)
 }
-func card(title string, fn func()) {
-	t := design.TokensOf()
-	col := design.ApplyMaterial(ui.Column().Style(style.MinWidth(0), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX)), design.MaterialCard)
-	innerW := max(float32(200), containerWidth(col, 0)-t.Card.PaddingX*2-2)
-	col.Children(func() { heading(title, 2); withContainerWidthHint(innerW, fn) })
-}
-func cardColumn(gap float32, fn func()) ui.Element {
-	t := design.TokensOf()
-	return withCardInnerWidth(design.ApplyMaterial(ui.Column().Style(fillMin0, style.Gap(gap), style.Padding(t.Card.Padding)), design.MaterialCard), t.Card.Padding, fn)
-}
+func card(title string, fn func())                     { widgets.Card(title, fn) }
+func cardColumn(gap float32, fn func()) ui.Element     { return widgets.CardColumn(gap, fn) }
 func compactListRowCard(key string, build func(iconR float32) listRowOptions, extra func(rowR float32)) {
 	t := design.TokensOf()
 	outer := t.Radius.Surface
@@ -302,53 +248,18 @@ func compactListRowCard(key string, build func(iconR float32) listRowOptions, ex
 	})
 }
 func sunkenColumn(padY, padX, gap float32, fn func()) ui.Element {
-	return cardInsetWell(ui.Column().Style(fillMin0, style.Gap(gap), style.Padding(padY, padX))).Children(fn)
+	return widgets.SunkenColumn(padY, padX, gap, fn)
 }
-func cardDivider() ui.Element { return design.Divider() }
-func cardVerticalDivider() ui.Element {
-	return ui.Box().Style(style.Width(1), style.Height(style.Fill), noShrink, style.Background(design.TokensOf().Color.BorderSubtle))
-}
-func cardInsetWell(el ui.Element) ui.Element { return design.InsetWell(el) }
+func cardDivider() ui.Element                          { return widgets.CardDivider() }
+func cardVerticalDivider() ui.Element                  { return widgets.CardVerticalDivider() }
+func cardInsetWell(el ui.Element) ui.Element           { return widgets.CardInsetWell(el) }
 func cardSettingRow(title, description string, control func()) {
-	t := design.TokensOf()
-	hWrap(t.Space.Rel.Section, func() {
-		ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-			balancedText(title).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))
-			emitIf(description != "", func() {
-				prettyText(description).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
-			})
-		})
-		emitIf(control != nil, func() { hShrink(t.Space.Rel.Tight, control) })
-	})
+	widgets.CardSettingRow(title, description, control)
 }
 func groupedSection(title string, headerRight func(), body func()) {
-	t := design.TokensOf()
-	vStack(t.Space.Rel.Tight, func() {
-		emitIf(title != "" || headerRight != nil, func() {
-			hRow(t.Space.Rel.Tight, func() {
-				emitIf(title != "", func() {
-					tipTrunc(txtOf(title, t.Type.Section, t.Color.FgSecondary, style.FontWeight(600), growMin0, style.SingleLine(true)), title, t.Type.Section, true)
-				})
-				emitIf(headerRight != nil, headerRight)
-			})
-		})
-		cardColumn(t.Space.Rel.Group, body)
-	})
+	widgets.GroupedSection(title, headerRight, body)
 }
-func dangerSection(title string, body func()) {
-	t := design.TokensOf()
-	vStack(t.Space.Rel.Tight, func() {
-		emitIf(title != "", func() {
-			tipTrunc(txtOf(title, t.Type.Section, t.Color.Danger.Fg, style.FontWeight(600), singleMin0), title, t.Type.Section, true)
-		})
-		box := ui.Column().Style(fillMin0, style.Gap(t.Space.Rel.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX),
-			style.Radius(t.Radius.Surface), style.Background(t.Color.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.Danger.Border), sizeHeightTransition())
-		if currentPreferences().HighContrast {
-			design.ApplyBorderOverlay(box, 1.5, t.Color.Danger.Solid, t.Radius.Surface)
-		}
-		withCardInnerWidth(box, t.Card.PaddingX, body)
-	})
-}
+func dangerSection(title string, body func()) { widgets.DangerSection(title, body) }
 
 func fontScaleFactor() float32                        { return design.FontScaleFactor() }
 func estimatedContentWidth() float32                  { return design.EstimatedContentWidth() }
@@ -412,59 +323,38 @@ func compactTimestamp(full string, fontSize, availW float32) string {
 	return trimmed
 }
 
-var (
-	reNoBreakUnit   = regexp.MustCompile(`(\d)\s+(GiB\+?|MiB\+?|KiB|TiB|GB\+?|MB|KB|TB|tok/s|B/s|ms|s|tokens|token|B)\b`)
-	reNoBreakEmDash = regexp.MustCompile(`—\s+(\S)`)
-)
-
-func bindNoBreakPairs(s string) string {
-	if s == "" || !strings.ContainsRune(s, ' ') {
-		return s
-	}
-	return reNoBreakEmDash.ReplaceAllString(reNoBreakUnit.ReplaceAllString(s, "$1\u00a0$2"), "—\u00a0$1")
-}
-func prettyText(s string) ui.Element {
-	bound := bindNoBreakPairs(s)
-	el := ui.Text(bound).Style(style.Pretty(true))
-	emitIf(bound != s, func() { el.Label(s) })
-	return el
-}
-func balancedText(s string) ui.Element { return ui.Text(s).Style(style.Balance(true)) }
-func hasDigit(s string) bool           { return strings.IndexFunc(s, unicode.IsDigit) >= 0 }
+func bindNoBreakPairs(s string) string { return widgets.BindNoBreakPairs(s) }
+func prettyText(s string) ui.Element   { return widgets.PrettyText(s) }
+func balancedText(s string) ui.Element { return widgets.BalancedText(s) }
+func hasDigit(s string) bool           { return widgets.HasDigit(s) }
 func captionNum(text string) ui.Element {
 	return secondaryCaption(text).Style(style.FontFeatures("tnum"))
 }
 func mutedNum(text string) ui.Element { return tertiaryCaption(text).Style(style.FontFeatures("tnum")) }
-func weightAttr(weight int) style.Attr {
-	return pick(weight >= 700, style.FontWeight(style.Bold), styleIf(weight > 0 && weight != 400, style.FontWeight(style.Weight(weight))))
-}
+func weightAttr(weight int) style.Attr { return widgets.WeightAttr(weight) }
 func truncTextAttrs(size float32, weight int, color style.Color, tabular bool) []style.Attr {
-	return []style.Attr{style.FontSize(size), style.TextColor(color), singleMin0, weightAttr(weight), styleIf(tabular, style.FontFeatures("tnum"))}
+	return widgets.TruncTextAttrs(size, weight, color, tabular)
 }
 func truncText(text string, size float32, weight int, color style.Color, tabular bool) ui.Element {
-	el := ui.Text(text).Style(truncTextAttrs(size, weight, color, tabular)...)
-	tipTrunc(el, text, size, weight >= 600)
-	return el
+	return widgets.TruncText(text, size, weight, color, tabular)
 }
 func truncTextMiddle(text string, size float32, weight int, color style.Color, tabular bool) ui.Element {
-	el := ui.Text(text).Style(truncTextAttrs(size, weight, color, tabular)...).TruncateMiddle()
-	design.TooltipIfTruncatedStyled(el, text, text, design.TooltipStyleOptions{FontSize: size, FontWeight: weight, AlignStart: true, ShowArrow: true})
-	return el
+	return widgets.TruncTextMiddle(text, size, weight, color, tabular)
 }
 func truncTextNoFocus(text string, size float32, weight int, color style.Color, tabular bool) ui.Element {
-	return ui.Text(text).Style(truncTextAttrs(size, weight, color, tabular)...)
+	return widgets.TruncTextNoFocus(text, size, weight, color, tabular)
 }
 func truncTextMiddleNoFocus(text string, size float32, weight int, color style.Color, tabular bool) ui.Element {
-	return truncTextNoFocus(text, size, weight, color, tabular).TruncateMiddle()
+	return widgets.TruncTextMiddleNoFocus(text, size, weight, color, tabular)
 }
 func tooltipOnParentIfTruncated(parent, textEl ui.Element, fullText string, fontSize float32, weight int) {
-	design.TooltipOnParentIfTruncated(parent, textEl, fullText, fullText, design.TooltipStyleOptions{FontSize: fontSize, FontWeight: weight, AlignStart: true, ShowArrow: true})
+	widgets.TooltipOnParentIfTruncated(parent, textEl, fullText, fontSize, weight)
 }
 func tooltipOnParentIfCut(parent, textEl ui.Element, displayedText, fullText string, fontSize float32) {
-	design.TooltipOnParentIfTruncated(parent, textEl, displayedText, fullText, design.TooltipStyleOptions{FontSize: fontSize, FontWeight: 400, AlignStart: true, ShowArrow: true})
+	widgets.TooltipOnParentIfCut(parent, textEl, displayedText, fullText, fontSize)
 }
 func hoverTooltipIfTruncated(el ui.Element, displayedText, fullText string, fontSize float32, weight int) {
-	design.TooltipOnParentIfTruncated(el, el, displayedText, fullText, design.TooltipStyleOptions{FontSize: fontSize, FontWeight: weight, AlignStart: true, ShowArrow: true})
+	widgets.HoverTooltipIfTruncated(el, displayedText, fullText, fontSize, weight)
 }
 func fadedMenuText(text string, size float32, weight int, fg style.Color) (ui.Element, bool) {
 	box, natW := ui.Box().Style(growMin0, style.Overflow(style.ClipX)), cachedMeasureTextWidth(text, size, weight, false)
@@ -508,47 +398,22 @@ func textExceedsMaxLines(text string, size, maxW float32, maxLines int) bool {
 }
 
 func linearFadeMask(angle float32, canStart, canEnd bool, fadeFrac, endClear, edgeInset, maxFade float32) (ui.LinearGradient, bool) {
-	if !canStart && !canEnd {
-		return ui.LinearGradient{}, false
-	}
-	black, clearR, ins := style.RGB(0, 0, 0), max(float32(0), min(float32(0.25), endClear)), max(float32(0), min(float32(0.25), edgeInset))
-	sIn, eIn, end, f := pick(canStart, ins, float32(0)), pick(canEnd, ins, float32(0)), 1-clearR, max(float32(0.04), min(maxFade, fadeFrac))
-	emitIf(end-sIn-eIn < f*2+0.02, func() { f = max(float32(0.02), (end-sIn-eIn-0.02)/2) })
-	stops := make([]ui.GradientStop, 0, 6)
-	if canStart {
-		stops = append(stops, ui.GradientStop{Color: style.Transparent, At: sIn}, ui.GradientStop{Color: black, At: sIn + f})
-	} else {
-		stops = append(stops, ui.GradientStop{Color: black, At: 0})
-	}
-	if canEnd {
-		stops = append(stops, ui.GradientStop{Color: black, At: end - eIn - f}, ui.GradientStop{Color: style.Transparent, At: end - eIn})
-		emitIf(clearR > 0, func() {
-			stops = append(stops, ui.GradientStop{Color: black, At: end}, ui.GradientStop{Color: black, At: 1})
-		})
-	} else {
-		stops = append(stops, ui.GradientStop{Color: black, At: 1})
-	}
-	return ui.LinearGradient{Angle: angle, Stops: stops}, true
+	return widgets.LinearFadeMask(angle, canStart, canEnd, fadeFrac, endClear, edgeInset, maxFade)
 }
 func horizontalFadeMask(canLeft, canRight bool, fadeFrac float32) (ui.LinearGradient, bool) {
-	return linearFadeMask(90, canLeft, canRight, fadeFrac, 0, 0, 0.18)
+	return widgets.HorizontalFadeMask(canLeft, canRight, fadeFrac)
 }
 func horizontalFadeMaskClearRight(canLeft, canRight bool, fadeFrac, rightClearFrac float32) (ui.LinearGradient, bool) {
-	return linearFadeMask(90, canLeft, canRight, fadeFrac, rightClearFrac, 0, 0.18)
+	return widgets.HorizontalFadeMaskClearRight(canLeft, canRight, fadeFrac, rightClearFrac)
 }
 func verticalFadeMask(canTop, canBottom bool, fadeFrac float32) (ui.LinearGradient, bool) {
-	return linearFadeMask(180, canTop, canBottom, fadeFrac, 0, 0, 0.16)
+	return widgets.VerticalFadeMask(canTop, canBottom, fadeFrac)
 }
 func drawQuietChevron(left bool, color style.Color) ui.Element {
-	return drawQuietChevronDynamic(left, func() style.Color { return color })
+	return widgets.DrawQuietChevron(left, color)
 }
 func drawQuietChevronDynamic(left bool, color func() style.Color) ui.Element {
-	return ui.Box().Style(style.Width(12), style.Height(12), noShrink).Draw(func(p *ui.Painter, r ui.Rect) {
-		var pt ui.Path
-		cx, cy, dx, dy := r.X+r.W/2, r.Y+r.H/2, pick(left, float32(2.2), float32(-2.2)), float32(3.8)
-		pt.MoveTo(cx+dx, cy-dy).LineTo(cx-dx, cy).LineTo(cx+dx, cy+dy)
-		p.StrokePath(&pt, 1.5, color())
-	})
+	return widgets.DrawQuietChevronDynamic(left, color)
 }
 
 type fadeStripOptions struct {
@@ -861,33 +726,22 @@ func tactileLabeledButton(tone labeledActionTone, icon func() *ui.SVG, text stri
 	return renderCustomTactileButton(variant, vt, design.SizeMD, pick(icon != nil, buttonIconLeading, buttonIconNone), icon, text, true)
 }
 func iconButton(icon func() *ui.SVG, label string, st design.IconButtonStyle) ui.Element {
-	t := design.TokensOf()
-	b := design.IconButton(icon(), "", st).Style(style.Radius(pick(st == design.IconButtonCompact, t.Radius.SM, t.Radius.Control)), styleIf(st == design.IconButtonCompact, style.MinWidth(t.Control.XS), style.MinHeight(t.Control.XS)))
-	emitIf(label != "", func() { b.Label(label); design.Tooltip(b, label) })
-	return b
+	return widgets.IconButton(icon, label, st)
 }
 
-type badgeStyle int
-
-const (
-	badgeSoft badgeStyle = iota
-	badgeOutline
-	badgeDot
+type (
+	badgeStyle   = widgets.BadgeStyle
+	badgeOptions = widgets.BadgeOptions
 )
 
-type badgeOptions struct {
-	Size        design.ControlSize
-	Style       badgeStyle
-	Live        bool
-	LivePattern dots.PatternName
-}
+const (
+	badgeSoft    = widgets.BadgeSoft
+	badgeOutline = widgets.BadgeOutline
+	badgeDot     = widgets.BadgeDot
+)
 
-func dotBadgeSlotSize(size design.ControlSize) float32 {
-	return pick(size == design.SizeSM, float32(12), float32(14))
-}
-func dotBadgeChrome(size design.ControlSize) float32 {
-	return dotBadgeSlotSize(size) + design.TokensOf().Space.Rel.Atomic
-}
+func dotBadgeSlotSize(size design.ControlSize) float32 { return widgets.DotBadgeSlotSize(size) }
+func dotBadgeChrome(size design.ControlSize) float32   { return widgets.DotBadgeChrome(size) }
 func dotBadgeMinWidth(fontSize, extra float32, labels ...string) (maxW float32) {
 	for _, label := range labels {
 		maxW = max(maxW, tabularSampleWidth(label, fontSize, 400))
@@ -895,203 +749,56 @@ func dotBadgeMinWidth(fontSize, extra float32, labels ...string) (maxW float32) 
 	return maxW + extra
 }
 func pillTextBadge(label string, fontSize, padY, padX float32, bg, bdr, fg style.Color, leading func()) ui.Element {
-	t, txtEl := design.TokensOf(), ui.Element{}
-	el := rowOf(0, func() {
-		emitIf(leading != nil, leading)
-		txtEl = txtOf(label, fontSize, fg, style.FontWeight(500), tnumSingle, style.MinWidth(0))
-	}, noShrink, maxFill, style.MinWidth(0), style.AlignSelf(style.Start), centerXY,
-		styleIf(leading != nil, style.Gap(t.Space.Rel.Atomic)), style.Padding(padY, padX), style.Radius(t.Radius.XS), style.Background(bg), border1(bdr)).Label(label)
-	tooltipOnParentIfTruncated(el, txtEl, label, fontSize, 500)
-	return el
+	return widgets.PillTextBadge(label, fontSize, padY, padX, bg, bdr, fg, leading)
 }
 func badge(label string, kind design.StateKind, opts badgeOptions) ui.Element {
-	c, t, scale := ui.Current(), design.TokensOf(), design.StateScale(kind)
-	fontSize, padY, padX := pick(opts.Size == design.SizeSM, c.Theme().Rem(.86), t.Type.Caption), max(float32(1), t.Space.Inset.MicroY/2), pick(opts.Size == design.SizeSM, t.Space.Inset.MicroX, t.Space.Inset.ControlCompact)
-	if opts.Style == badgeDot {
-		pat := pick(opts.LivePattern != "", opts.LivePattern, dots.PatternOrbit)
-		slotSize, txtEl := pick(opts.Live && pat == dots.PatternRadar, max(dotBadgeSlotSize(opts.Size), float32(14)), dotBadgeSlotSize(opts.Size)), ui.Element{}
-		txtFg := pick(kind == design.StateNeutral, t.Color.FgSecondary, scale.Fg)
-		row := rowOf(t.Space.Rel.Atomic, func() {
-			centeredSlot(slotSize, slotSize, func() {
-				if opts.Live {
-					design.DotLoader(pat, slotSize, scale.Solid, "")
-				} else {
-					colorDot(pick(opts.Size == design.SizeSM, float32(5), float32(6)), scale.Solid)
-				}
-			})
-			txtEl = txtOf(label, fontSize, txtFg, style.FontWeight(pick(kind == design.StateNeutral, 500, 600)), tnumSingle, style.MinWidth(0))
-		}, noShrink, maxFill, style.MinWidth(0)).Label(label)
-		tooltipOnParentIfTruncated(row, txtEl, label, fontSize, 600)
-		return row
-	}
-	outlined := opts.Style == badgeOutline || c.Preferences().HighContrast
-	bdrCol := pick(c.Preferences().HighContrast, scale.Border, pick(outlined, t.Color.BorderDefault, pick(kind == design.StateNeutral, t.Color.BorderSubtle, scale.Border.Alpha(.65))))
-	return pillTextBadge(label, fontSize, padY, padX, pick(outlined, t.Color.Surface, scale.SubtleBg), bdrCol, scale.Fg, nil)
+	return widgets.Badge(label, kind, opts)
 }
 func inlineBadge(label string, kind design.StateKind, opts badgeOptions) ui.Element {
-	return badge(label, kind, opts).Style(style.AlignSelf(style.Center))
+	return widgets.InlineBadge(label, kind, opts)
 }
 func smBadge(label string, kind design.StateKind, st badgeStyle) ui.Element {
-	return inlineBadge(label, kind, badgeOptions{Size: design.SizeSM, Style: st})
+	return widgets.SMBadge(label, kind, st)
 }
 func statusBadge(label string, color style.Color) ui.Element {
-	theme, t, hc := currentTheme(), design.TokensOf(), currentPreferences().HighContrast
-	return pillTextBadge(label, t.Type.Caption, t.Space.Inset.MicroY, t.Space.Inset.ControlCompact, pick(hc, style.Palette.Surface, theme.Surface.Mix(color, .12)), pick(hc, color, color.Alpha(.28)), color.Mix(theme.Text, .3), nil)
+	return widgets.StatusBadge(label, color)
 }
 func adaptiveStatusBadge(label string, kind design.StateKind, opts badgeOptions, compactToDot bool) ui.Element {
-	if !compactToDot {
-		return inlineBadge(label, kind, opts)
-	}
-	t, scale := design.TokensOf(), design.StateScale(kind)
-	slot := centeredSlot(18, 18, func() {
-		if opts.Live {
-			pat := pick(opts.LivePattern != "", opts.LivePattern, dots.PatternOrbit)
-			design.DotLoader(pat, pick(pat == dots.PatternRadar, float32(14), float32(12)), scale.Solid, "")
-		} else {
-			colorDot(7, scale.Solid)
-		}
-	}).Style(style.Radius(t.Radius.Full)).Role(ui.RoleStatus).Label(label).Focusable()
-	design.Tooltip(slot, label)
-	return slot
+	return widgets.AdaptiveStatusBadge(label, kind, opts, compactToDot)
 }
 func overflowBadgeChip(hiddenCount int, tooltip string) ui.Element {
-	if hiddenCount <= 0 {
-		return ui.Element{}
-	}
-	el := smBadge(fmt.Sprintf("+%d", hiddenCount), design.StateNeutral, badgeSoft)
-	emitIf(tooltip != "", func() { design.Tooltip(el, tooltip) })
-	return el
+	return widgets.OverflowBadgeChip(hiddenCount, tooltip)
 }
 func capBadges(badges []func(), maxVisible int, overflowTooltip string) {
-	for i := range min(len(badges), max(0, maxVisible)) {
-		emitIf(badges[i] != nil, badges[i])
-	}
-	emitIf(len(badges) > max(0, maxVisible), func() { overflowBadgeChip(len(badges)-max(0, maxVisible), overflowTooltip) })
+	widgets.CapBadges(badges, maxVisible, overflowTooltip)
 }
-func solidContrastFg(solid style.Color) style.Color {
-	return pick(0.2126*float64(solid.R)+0.7152*float64(solid.G)+0.0722*float64(solid.B) > 152, style.Hex("#111827"), style.Hex("#ffffff"))
-}
+func solidContrastFg(solid style.Color) style.Color { return widgets.SolidContrastFg(solid) }
 
-type bannerSize int
-
-const (
-	_ bannerSize = iota
-	bannerCompact
+type (
+	bannerSize          = widgets.BannerSize
+	noticeBannerOptions = widgets.NoticeBannerOptions
 )
 
-type noticeBannerOptions struct {
-	Key, Title, Message string
-	Kind                design.StateKind
-	Size                bannerSize
-	Icon                func() *ui.SVG
-	Actions, Details    func()
-	NoTransition        bool
-}
+const bannerCompact = widgets.BannerCompact
 
-func defaultStateIcon(kind design.StateKind) func() *ui.SVG {
-	switch kind {
-	case design.StateSuccess:
-		return remixicon.CircleCheck
-	case design.StateWarning:
-		return remixicon.TriangleAlert
-	case design.StateDanger:
-		return remixicon.CircleAlert
-	default:
-		return remixicon.Info
-	}
-}
+func defaultStateIcon(kind design.StateKind) func() *ui.SVG { return widgets.DefaultStateIcon(kind) }
 func semanticAccentColor(scale design.StateColorScale) style.Color {
-	c := ui.Current()
-	return pick(c.Preferences().HighContrast, design.TokensOf().Color.FgPrimary, pick(c.Theme().Dark, scale.Fg, scale.Solid))
+	return widgets.SemanticAccentColor(scale)
 }
-func renderNoticeBodyText(opts noticeBannerOptions, compact, quietInfo bool) {
-	t := design.TokensOf()
-	emitIf(opts.Title != "", func() {
-		balancedText(opts.Title).Style(style.FontWeight(600), style.FontSize(pick(compact, t.Type.Caption, t.Type.Body)), style.TextColor(t.Color.FgPrimary))
-	})
-	emitIf(opts.Message != "", func() {
-		size, fg, weight := t.Type.Body, t.Color.FgPrimary, 400
-		switch {
-		case opts.Title != "" || quietInfo:
-			size, fg = t.Type.Caption, t.Color.FgSecondary
-		case compact:
-			size = t.Type.Caption
-		case opts.Details != nil:
-			weight = 500
-		}
-		prettyText(opts.Message).Style(style.FontSize(size), style.TextColor(fg), weightAttr(weight)).Role(ui.RoleStatus)
-	})
-}
-func noticeBanner(opts noticeBannerOptions) {
-	if opts.Title == "" && opts.Message == "" && opts.Actions == nil && opts.Details == nil {
-		return
-	}
-	c, t, scale := ui.Current(), design.TokensOf(), design.StateScale(opts.Kind)
-	icon := opts.Icon
-	if icon == nil {
-		icon = defaultStateIcon(opts.Kind)
-	}
-	compact, hasDetails, hasKey := opts.Size == bannerCompact, opts.Details != nil, opts.Key != ""
-	transAttr := styleIf(!opts.NoTransition, pick(hasKey, collapseTransition(), sizeHeightTransition()))
-	if opts.Actions == nil && !hasDetails && opts.Kind != design.StateWarning && opts.Kind != design.StateDanger {
-		row := ui.Row().Style(wFill, style.Align(pick(opts.Title != "", style.Start, style.Center)), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, 0), transAttr)
-		emitIf(hasKey, func() { row.Key(opts.Key) })
-		row.Children(func() {
-			if opts.Kind == design.StateSuccess || opts.Icon != nil {
-				boxOf(func() { svgGlyph(icon, 14, semanticAccentColor(scale)) }, noShrink)
-			}
-			vGrow(t.Space.Rel.Atomic, func() { renderNoticeBodyText(opts, compact, opts.Kind != design.StateSuccess) })
-		})
-		return
-	}
-	col := ui.Column().Style(wFill, style.Gap(pick(hasDetails, t.Space.Rel.Group, t.Space.Rel.Tight)), transAttr)
-	emitIf(hasKey, func() { col.Key(opts.Key) })
-	isAlert := opts.Kind == design.StateDanger || opts.Kind == design.StateWarning
-	if hasDetails {
-		col.Style(style.Padding(t.Card.PaddingY, t.Card.PaddingX), style.Radius(t.Radius.Surface))
-		if c.Preferences().HighContrast {
-			design.ApplyBorderOverlay(col.Style(style.Background(t.Color.Surface)), 1.5, scale.Solid, t.Radius.Surface)
-		} else {
-			col.Style(style.Background(t.Color.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(pick(opts.Kind == design.StateDanger, scale.Border, t.Color.BorderSubtle)))
-		}
-	} else {
-		padY, padX, rad := pick(compact, t.Space.Inset.NestedY, t.Space.Inset.NestedX), pick(compact, t.Space.Inset.NestedX, t.Space.Inset.Surface), pick(compact, t.Radius.Control, t.Radius.Inset)
-		hcBorderOr(col.Style(style.Padding(padY, padX), style.Radius(rad)), rad, scale.Solid, pick(isAlert, scale.SubtleBg, t.Color.Sunken), pick(opts.Kind == design.StateDanger, scale.Border, style.Transparent))
-	}
-	boxedIcon := hasDetails || (!compact && opts.Title != "")
-	col.Children(func() {
-		ui.Row().Style(wFill, style.Align(pick(!boxedIcon && opts.Title != "" && opts.Actions == nil, style.Start, style.Center)), style.Wrap(true), style.Gap(pick(compact, t.Space.Rel.Tight, t.Space.Rel.Group))).Children(func() {
-			if boxedIcon {
-				noticeIconBadge(icon, scale)
-			} else {
-				boxOf(func() { svgGlyph(icon, 15, semanticAccentColor(scale)) }, noShrink)
-			}
-			ui.Column().Style(style.Grow(1), style.MinWidth(140), style.Gap(t.Space.Rel.Atomic)).Children(func() { renderNoticeBodyText(opts, compact, false) })
-			emitIf(opts.Actions != nil, func() { hWrapCenter(t.Space.Rel.Tight, opts.Actions).Style(maxFill) })
-		})
-		emitIf(hasDetails, func() { ui.Column().Style(fillMin0, style.Gap(t.Space.Rel.Group)).Children(opts.Details) })
-	})
-}
-func infoBanner(msg string) {
-	emitIf(msg != "", func() { noticeBanner(noticeBannerOptions{Kind: design.StateInfo, Message: msg}) })
-}
-func warningBanner(msg string) {
-	emitIf(msg != "", func() { noticeBanner(noticeBannerOptions{Kind: design.StateWarning, Message: msg}) })
-}
+func noticeBanner(opts noticeBannerOptions) { widgets.NoticeBanner(opts) }
+func infoBanner(msg string)                 { widgets.InfoBanner(msg) }
+func warningBanner(msg string)              { widgets.WarningBanner(msg) }
 func compactNotice(kind design.StateKind, msg string) {
-	noticeBanner(noticeBannerOptions{Kind: kind, Size: bannerCompact, Message: msg})
+	widgets.CompactNotice(kind, msg)
 }
 func compactNoticeReveal(key string, show bool, gap float32, kind design.StateKind, msg string) {
-	collapseReveal(key, show, gap, func() {
-		noticeBanner(noticeBannerOptions{Key: key + "-notice", Kind: kind, Size: bannerCompact, Message: msg, NoTransition: true})
-	})
+	widgets.CompactNoticeReveal(key, show, gap, kind, msg)
 }
 func noticeIconBadge(icon func() *ui.SVG, scale design.StateColorScale) {
-	boxOf(func() { svgGlyph(icon, 16, semanticAccentColor(scale)) }, noShrink)
+	widgets.NoticeIconBadge(icon, scale)
 }
 func applyNeutralNoticeStrip(el ui.Element, scale design.StateColorScale, compact bool) ui.Element {
-	t := design.TokensOf()
-	return hcBorderOr(el.Style(style.Padding(pick(compact, t.Space.Inset.NestedY, t.Space.Inset.NestedX), pick(compact, t.Space.Inset.NestedX, t.Space.Inset.Surface)), style.Radius(t.Radius.Inset)), t.Radius.Inset, scale.Solid, t.Color.Sunken, style.Transparent)
+	return widgets.ApplyNeutralNoticeStrip(el, scale, compact)
 }
 func errorView(e *core.ApiError) { errorRecoveryBanner(e, nil) }
 func apiErrorSummary(e *core.ApiError) string {
@@ -1099,84 +806,24 @@ func apiErrorSummary(e *core.ApiError) string {
 	return strings.Join(appendNonEmpty(nil, append([]string{headline}, extraLines...)...), " · ")
 }
 
-type emptyStateSurface int
-
-const (
-	emptySunken emptyStateSurface = iota
-	emptyCard
+type (
+	emptyStateSurface = widgets.EmptyStateSurface
+	emptyStateOptions = widgets.EmptyStateOptions
+	emptyGuideOptions = widgets.EmptyStateOptions
 )
 
-type emptyStateOptions struct {
-	Icon               func() *ui.SVG
-	Title, Description string
-	Surface            emptyStateSurface
-	Action             func()
-}
-type emptyGuideOptions = emptyStateOptions
+const (
+	emptySunken = widgets.EmptySunken
+	emptyCard   = widgets.EmptyCard
+)
 
-func emptyGuideCard(opts emptyGuideOptions) { emptyState(opts) }
-func emptyState(opts emptyStateOptions) {
-	t := design.TokensOf()
-	design.ApplyMaterial(ui.Column().Style(wFill, centerXY, style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.EmptyPadding, t.Space.Inset.Surface)), pick(opts.Surface == emptyCard, design.MaterialCard, design.MaterialSunken)).Children(func() {
-		emitIf(opts.Icon != nil, func() { svgGlyph(opts.Icon, 28, t.Color.FgTertiary) })
-		emitIf(opts.Title != "", func() {
-			balancedText(opts.Title).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Section), style.TextColor(t.Color.FgPrimary))
-		})
-		emitIf(opts.Description != "", func() {
-			prettyText(opts.Description).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
-		})
-		emitIf(opts.Action != nil, func() { ui.Row().Style(style.Padding(t.Space.Inset.ControlY, 0, 0, 0)).Children(opts.Action) })
-	})
-}
+func emptyGuideCard(opts emptyGuideOptions) { widgets.EmptyState(opts) }
+func emptyState(opts emptyStateOptions)     { widgets.EmptyState(opts) }
 
-type kpiStripItem struct {
-	Icon                    func() *ui.SVG
-	Label, Value, Unit, Sub string
-	DotKind, BarKind        design.StateKind
-	ShowDot, ShowBar        bool
-	BarRatio                float64
-}
+type kpiStripItem = widgets.KPIStripItem
 
 func kpiStrip(items []kpiStripItem) {
-	if len(items) == 0 {
-		return
-	}
-	t, host := design.TokensOf(), ui.Box().Style(fillMin0)
-	hostW := containerWidth(host, 0)
-	cols := gridColumnsForWidth(hostW, 158, t.Space.Rel.Group, len(items))
-	perTileInner := max(float32(110), (hostW-t.Space.Rel.Group*float32(max(0, cols-1)))/float32(cols)-t.Space.Inset.Surface*2-2)
-	valSamples := make([]string, 0, len(items)*2)
-	for _, it := range items {
-		valSamples = append(valSamples, strings.TrimSpace(it.Value+" "+it.Unit))
-		emitIf(hasDigit(it.Value) || it.Value == "—", func() { valSamples = append(valSamples, strings.TrimSpace("999.9 "+it.Unit)) })
-	}
-	metricSize, valRowMinH := fitMetricScale(valSamples, t.Type.Metric, 600, perTileInner), max(captionLineHeight(), float32(math.Ceil(float64(t.Type.Metric*1.25))))
-	host.Children(func() {
-		gridCols(cols, t.Space.Rel.Group).Children(func() {
-			for _, item := range items {
-				tile := design.ApplyMaterial(ui.Column().Style(fillMin0, style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)), design.MaterialCard)
-				emitIf(currentPreferences().HighContrast, func() { design.ApplyBorderOverlay(tile, 1.5, t.Color.BorderDefault, t.Radius.Surface) })
-				tile.Children(func() {
-					hRow(t.Space.Rel.Atomic, func() {
-						tipTrunc(capTxt(item.Label, t.Color.FgSecondary, singleMin0), item.Label, t.Type.Caption, false)
-					})
-					fullVal, valEl := strings.TrimSpace(item.Value+" "+item.Unit), ui.Element{}
-					ui.Row().Style(fillMin0, style.MinHeight(valRowMinH), style.Align(style.Baseline), style.Gap(t.Space.Rel.Atomic)).Label(fullVal).Children(func() {
-						valEl = txtOf(item.Value, metricSize, t.Color.FgPrimary, style.FontWeight(600), tnumSingle, style.MinWidth(0))
-						emitIf(item.Unit != "", func() { capTxt(item.Unit, t.Color.FgTertiary, tnumSingle, noShrink) })
-					})
-					design.TooltipIfTruncatedStyled(valEl, item.Value, fullVal, design.TooltipStyleOptions{FontSize: metricSize, FontWeight: 600, AlignStart: true, ShowArrow: true})
-					rowOf(0, func() {
-						if item.ShowBar {
-							miniProgressBar(item.BarRatio, pick(item.BarKind != design.StateNeutral, design.StateScale(item.BarKind).Solid, t.Color.Accent), 0)
-						} else if item.Sub != "" {
-							truncText(item.Sub, t.Type.Caption, 400, t.Color.FgTertiary, true)
-						}
-					}, wFill, style.MinHeight(captionLineHeight()))
-				})
-			}
-		})
-	})
+	widgets.KPIStrip(items, widgets.KPIStripOptions{FitMetricScale: fitMetricScale, CaptionLineHeight: captionLineHeight()})
 }
 
 func delayedElapsed(host ui.Element, key string, active bool) (bool, time.Duration) {
@@ -1194,77 +841,16 @@ func pipelineCard(spec design.PipelineCardOptions) {
 	}
 	design.PipelineCard(spec)
 }
-func progressValue(done int64, total *int64) float64 {
-	if total == nil || *total <= 0 || done < 0 || done > *total {
-		return -1
-	}
-	return float64(done) / float64(*total)
-}
-func progressTotal(total *int64) string {
-	if total == nil || *total <= 0 {
-		return "—"
-	}
-	return fmt.Sprint(*total)
-}
+func progressValue(done int64, total *int64) float64 { return widgets.ProgressValue(done, total) }
+func progressTotal(total *int64) string              { return widgets.ProgressTotal(total) }
 func progressBar(value float64, label string) ui.Element {
-	c, t := ui.Current(), design.TokensOf()
-	emitIf(math.IsNaN(value) || math.IsInf(value, 0) || value > 1, func() { value = -1 })
-	fillColor := pick(value >= 1, t.Color.Success.Solid, t.Color.Active.Solid)
-	sheenColor := fillColor.Mix(style.RGB(255, 255, 255), .24)
-	return ui.Box().Style(style.Height(c.Theme().Space(2)), wFill).Role(ui.RoleProgress).Range(0, 1, value).Label(label).Draw(func(p *ui.Painter, r ui.Rect) {
-		if r.W <= 0 || r.H <= 0 {
-			return
-		}
-		rad := min(float32(1.5), r.H/3)
-		p.Fill(r, t.Color.BorderSubtle, rad)
-		if r.H >= 5 {
-			inner := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}
-			p.Fill(inner, t.Color.Sunken, min(float32(1), inner.H/3))
-		}
-		x, w := r.X, r.W*float32(value)
-		if value < 0 {
-			phase := 0.25
-			if !p.ReduceMotion() {
-				p.RepaintNext()
-				phase = float64(p.Now().UnixMilli()%1400) / 1400
-			}
-			w = r.W * 0.32
-			x = r.X + (r.W-w)*float32((1-math.Cos(phase*2*math.Pi))/2)
-		} else if value > 0 && value < 1 {
-			w = min(r.W, max(r.H, w))
-		}
-		if w > 0 {
-			p.Clip(r, rad, func() {
-				fillRect := ui.Rect{X: x, Y: r.Y, W: w, H: r.H}
-				p.Fill(fillRect, fillColor, rad)
-				if !p.ReduceMotion() && value > 0 && value < 1 && w >= 24 {
-					p.RepaintNext()
-					phase, bandW := float32(p.Now().UnixMilli()%1800)/1800, max(18, w*0.35)
-					p.Clip(fillRect, rad, func() { p.Fill(ui.Rect{X: x - bandW + (w+bandW*2)*phase, Y: r.Y, W: bandW, H: r.H}, sheenColor, rad) })
-				}
-			})
-		}
-	})
+	return widgets.ProgressBar(value, label)
 }
 func miniProgressBar(ratio float64, barColor style.Color, maxW float32) ui.Element {
-	t, clamped := design.TokensOf(), max(0, min(1, ratio))
-	return ui.Box().Style(wFill, style.Height(4), styleIf(maxW > 0, style.MaxWidth(maxW))).Draw(func(p *ui.Painter, r ui.Rect) {
-		if r.W > 0 && r.H > 0 {
-			rad := min(float32(1), r.H/3)
-			p.Fill(r, t.Color.BorderSubtle, rad)
-			if clamped > 0 {
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: min(r.W, max(r.H, r.W*float32(clamped))), H: r.H}, barColor, rad)
-			}
-		}
-	})
+	return widgets.MiniProgressBar(ratio, barColor, maxW)
 }
 func skeletonCard(title string, lines int, label string) {
-	t := design.TokensOf()
-	minH := float32(lines)*max(float32(20), captionLineHeight()+8) + t.Card.Padding*2 + t.Space.Rel.Group + pick(title != "", max(float32(24), t.Type.Section*1.6), float32(0))
-	design.ApplyMaterial(ui.Column().Style(style.MinWidth(0), style.MinHeight(minH), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.Padding)), design.MaterialCard).Children(func() {
-		emitIf(title != "", func() { heading(title, 2) })
-		design.Skeleton(design.SkeletonOptions{Lines: lines, Label: label})
-	})
+	widgets.SkeletonCard(title, lines, label, captionLineHeight())
 }
 func pageLoadingSkeleton() { pageLoadingSkeletonFor("") }
 func pageLoadingSkeletonFor(page string) {
@@ -1317,18 +903,7 @@ func (s *viewState) currentClock() time.Time {
 	return time.Now()
 }
 func formatElapsedDurationFor(locale string, d time.Duration) string {
-	if d < time.Second {
-		return l10n.T(locale, "common.duration.under_second")
-	}
-	secs := int64(d / time.Second)
-	if secs < 60 {
-		return l10n.Tf(locale, "common.duration.seconds", "seconds", secs)
-	}
-	if mins := secs / 60; mins < 60 {
-		return l10n.Tf(locale, "common.duration.minutes_seconds", "minutes", mins, "seconds", secs%60)
-	} else {
-		return l10n.Tf(locale, "common.duration.hours_minutes", "hours", mins/60, "minutes", mins%60)
-	}
+	return widgets.FormatElapsedDurationFor(locale, d)
 }
 func (s *viewState) copyToClipboard(text, copiedMsg, failedMsg string, onCopied func()) {
 	if strings.TrimSpace(text) == "" {
@@ -1409,49 +984,15 @@ func (s *viewState) historyRuns() []core.RunSummary {
 	}
 	return runs
 }
-func formatRate(v float64) string {
-	return pick(v >= 1048576, fmt.Sprintf("%.2f MiB/s", v/1048576), pick(v >= 1024, fmt.Sprintf("%.1f KiB/s", v/1024), fmt.Sprintf("%d B/s", int64(v))))
-}
-func groupedInt(v int64) string {
-	s := fmt.Sprintf("%d", v)
-	if len(s) <= 3 {
-		return s
-	}
-	var b strings.Builder
-	for i := range len(s) {
-		emitIf(i > 0 && (len(s)-i)%3 == 0, func() { b.WriteByte(',') })
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
-func displayName(value string) string {
-	return pick(value == "", "", path.Base(strings.ReplaceAll(value, "\\", "/")))
-}
-func displayValue(value string) string {
-	if filepath.IsAbs(value) || strings.HasPrefix(value, "\\\\") || (len(value) > 2 && value[1] == ':' && (value[2] == '\\' || value[2] == '/')) {
-		return displayName(value)
-	}
-	return value
-}
-func formatBytes(value *int64) string {
-	if value == nil {
-		return l10n.TR("common.missing")
-	}
-	v := *value
-	return pick(v >= 1<<30 || v <= -(1<<30), fmt.Sprintf("%.2f GiB", float64(v)/(1<<30)), pick(v >= 1<<20 || v <= -(1<<20), fmt.Sprintf("%.2f MiB", float64(v)/(1<<20)), fmt.Sprintf("%d B", v)))
-}
+func formatRate(v float64) string         { return widgets.FormatRate(v) }
+func groupedInt(v int64) string           { return widgets.GroupedInt(v) }
+func displayName(value string) string     { return widgets.DisplayName(value) }
+func displayValue(value string) string    { return widgets.DisplayValue(value) }
+func formatBytes(value *int64) string     { return widgets.FormatBytes(value) }
 func formatDurationMs(value *float64) string {
-	if value == nil {
-		return "—"
-	}
-	return pick(*value < 1000, fmt.Sprintf("%.0f ms", *value), fmt.Sprintf("%.2f s", *value/1000))
+	return widgets.FormatDurationMs(value)
 }
-func formatTimestamp(raw string) string {
-	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-		return parsed.Local().Format("2006-01-02 15:04:05")
-	}
-	return raw
-}
+func formatTimestamp(raw string) string { return widgets.FormatTimestamp(raw) }
 func computeBackendStateKind(backend string) design.StateKind {
 	c := core.ComputeBackendClass(backend)
 	return pick(c == "gpu", design.StateInfo, pick(c == "cpu", design.StateWarning, design.StateNeutral))

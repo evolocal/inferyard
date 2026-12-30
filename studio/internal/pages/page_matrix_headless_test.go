@@ -373,6 +373,9 @@ func TestPageMatrixHelpersUnit(t *testing.T) {
 }
 
 func TestPageMatrixShellCoverageHeadless(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy matrix/visual capture test skipped under -short")
+	}
 	routes := pageMatrixRoutes()
 	covered := make(map[string]bool, len(pageMatrixCanonicalPages))
 	for _, rt := range routes {
@@ -474,6 +477,9 @@ func TestPageMatrixShellCoverageHeadless(t *testing.T) {
 }
 
 func TestPageMatrixReactiveHygieneHeadless(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy matrix/visual capture test skipped under -short")
+	}
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
 	for _, rt := range pageMatrixRoutes() {
 		t.Run(rt.name, func(t *testing.T) {

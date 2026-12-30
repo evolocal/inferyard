@@ -42,7 +42,13 @@ class DailyOpsPreflightTests(unittest.TestCase):
         def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "run", "list"]:
                 wf = cmd[cmd.index("--workflow") + 1]
-                run_id = {"daily.yml": 101, "ingest-and-deploy.yml": 202, "ci.yml": 303, "deploy-static.yml": 404}[wf]
+                run_id = {
+                    "hardware-train.yml": 101,
+                    "engine-radar.yml": 102,
+                    "ingest-and-deploy.yml": 202,
+                    "ci.yml": 303,
+                    "deploy-static.yml": 404,
+                }[wf]
                 return _cp(json.dumps([{
                     "databaseId": run_id, "status": "completed", "conclusion": "success",
                     "url": f"https://example.test/{run_id}", "createdAt": fresh_ts,
@@ -54,7 +60,7 @@ class DailyOpsPreflightTests(unittest.TestCase):
                         "steps": [{"name": "Surface AI triage failure warning", "conclusion": "skipped"}],
                     }]
                 }))
-            if cmd[:2] == ["gh", "api"] and "101/jobs" in cmd[2]:
+            if cmd[:2] == ["gh", "api"] and ("101/jobs" in cmd[2] or "102/jobs" in cmd[2]):
                 return _cp(json.dumps({"jobs": []}))
             if cmd[:3] == ["gh", "run", "download"]:
                 return _cp("", "no valid artifacts", 1)
@@ -74,6 +80,8 @@ class DailyOpsPreflightTests(unittest.TestCase):
         md_lines = preflight.render_markdown(report).splitlines()
         self.assertEqual(len(md_lines), 5)
         self.assertIn("needs_attention: **NO**", md_lines[0])
+        self.assertIn("hardware-train.yml=success", md_lines[1])
+        self.assertIn("engine-radar.yml=success", md_lines[1])
         self.assertIn("ENGINE_GATE blocked=1", md_lines[1])
 
         buf = io.StringIO()
@@ -82,7 +90,8 @@ class DailyOpsPreflightTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         parsed = json.loads(buf.getvalue())
         self.assertFalse(parsed["needs_attention"])
-        self.assertEqual(parsed["inferyard_daily"]["conclusion"], "success")
+        self.assertEqual(parsed["inferyard_hardware_train"]["conclusion"], "success")
+        self.assertEqual(parsed["inferyard_engine_radar"]["conclusion"], "success")
         self.assertEqual(len(parsed["blocked_engine_gate_issues"]), 1)
 
     def test_detects_failed_jobs_auto_heal_triage_warning_and_feedback(self) -> None:
@@ -93,16 +102,20 @@ class DailyOpsPreflightTests(unittest.TestCase):
             def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
                 if cmd[:3] == ["gh", "run", "list"]:
                     wf = cmd[cmd.index("--workflow") + 1]
-                    if wf == "daily.yml":
+                    if wf == "hardware-train.yml":
                         return _cp(json.dumps([{"databaseId": 11, "status": "completed", "conclusion": "failure", "url": "u1", "createdAt": "t1"}]))
+                    if wf == "engine-radar.yml":
+                        return _cp(json.dumps([{"databaseId": 12, "status": "completed", "conclusion": "success", "url": "u1b", "createdAt": "t1"}]))
                     if wf == "ingest-and-deploy.yml":
                         return _cp(json.dumps([{"databaseId": 22, "status": "completed", "conclusion": "success", "url": "u2", "createdAt": "t2"}]))
                     return _cp(json.dumps([{"databaseId": 33, "status": "completed", "conclusion": "success", "url": "u3", "createdAt": "t3"}]))
                 if cmd[:2] == ["gh", "api"] and "11/jobs" in cmd[2]:
                     return _cp(json.dumps({"jobs": [
                         {"name": "linux-full", "conclusion": "success"},
-                        {"name": "macos-suite", "conclusion": "failure"},
+                        {"name": "macos-hardware", "conclusion": "failure"},
                     ]}))
+                if cmd[:2] == ["gh", "api"] and "12/jobs" in cmd[2]:
+                    return _cp(json.dumps({"jobs": []}))
                 if cmd[:2] == ["gh", "api"] and "22/jobs" in cmd[2]:
                     return _cp(json.dumps({"jobs": [{
                         "name": "triage", "conclusion": "success",
@@ -124,7 +137,7 @@ class DailyOpsPreflightTests(unittest.TestCase):
                 rc = preflight.main(["--feedback-script", str(fb_script), "--fail-on-attention"], runner=fake_runner)
             self.assertEqual(rc, 1)
             out = buf.getvalue()
-            self.assertIn("macos-suite", out)
+            self.assertIn("macos-hardware", out)
             self.assertIn("ai_triage_warning=true", out)
             self.assertIn("AUTO_HEAL open=1", out)
             self.assertIn("2 open ticket(s)", out)
@@ -137,8 +150,10 @@ class DailyOpsPreflightTests(unittest.TestCase):
             def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
                 if cmd[:3] == ["gh", "run", "list"]:
                     wf = cmd[cmd.index("--workflow") + 1]
-                    if wf == "daily.yml":
-                        return _cp("", "could not find any workflows named daily.yml", 1)
+                    if wf == "hardware-train.yml":
+                        return _cp("", "could not find any workflows named hardware-train.yml", 1)
+                    if wf == "engine-radar.yml":
+                        return _cp("", "could not find any workflows named engine-radar.yml", 1)
                     return _cp("[]")
                 if cmd[:3] == ["gh", "issue", "list"]:
                     return _cp("[]")
@@ -147,38 +162,41 @@ class DailyOpsPreflightTests(unittest.TestCase):
                 raise AssertionError(f"unexpected cmd: {cmd}")
 
             report = preflight.run_preflight(feedback_script=broken_fb, runner=fake_runner)
-            self.assertEqual(report.inferyard_daily.status, "not_found")
+            self.assertEqual(report.inferyard_hardware_train.status, "not_found")
+            self.assertEqual(report.inferyard_engine_radar.status, "not_found")
             self.assertEqual(report.feedback.status, "skipped")
             self.assertIn("missing SUPABASE_SERVICE_ROLE_KEY", report.feedback.detail)
             self.assertTrue(report.needs_attention)
-            self.assertTrue(any("daily.yml missing (not_found)" in r for r in report.attention_reasons))
+            self.assertTrue(any("hardware-train.yml missing (not_found)" in r for r in report.attention_reasons))
+            self.assertTrue(any("engine-radar.yml missing (not_found)" in r for r in report.attention_reasons))
 
     def test_flags_missing_in_progress_stale_daily_and_deploy_static_failure(self) -> None:
         now = datetime(2026, 12, 23, 4, 45, 0, tzinfo=timezone(timedelta(hours=8)))
-        for state in ("none", "queued", "in_progress", "not_found", "stale"):
-            def _runner(cmd: list[str], st: str = state) -> subprocess.CompletedProcess[str]:
-                if cmd[:2] == ["gh", "api"]:
-                    return _cp(json.dumps({"jobs": []}))
-                if cmd[:3] == ["gh", "run", "download"]:
-                    return _cp("", "no valid artifacts", 1)
-                if cmd[:3] == ["gh", "issue", "list"]:
-                    return _cp("[]")
-                wf = cmd[cmd.index("--workflow") + 1]
-                if wf == "daily.yml" and st == "not_found":
-                    return _cp("", "HTTP 404", 1)
-                if wf == "daily.yml" and st == "none":
-                    return _cp("[]")
-                status = st if wf == "daily.yml" and st in ("queued", "in_progress") else "completed"
-                created = "2026-12-21T17:35:00Z" if wf == "daily.yml" and st == "stale" else "2026-12-22T19:35:00Z"
-                return _cp(json.dumps([{
-                    "databaseId": 123, "status": status,
-                    "conclusion": "success" if status == "completed" else "",
-                    "createdAt": created, "url": "",
-                }]))
+        for target_wf in ("hardware-train.yml", "engine-radar.yml"):
+            for state in ("none", "queued", "in_progress", "not_found", "stale"):
+                def _runner(cmd: list[str], st: str = state, twf: str = target_wf) -> subprocess.CompletedProcess[str]:
+                    if cmd[:2] == ["gh", "api"]:
+                        return _cp(json.dumps({"jobs": []}))
+                    if cmd[:3] == ["gh", "run", "download"]:
+                        return _cp("", "no valid artifacts", 1)
+                    if cmd[:3] == ["gh", "issue", "list"]:
+                        return _cp("[]")
+                    wf = cmd[cmd.index("--workflow") + 1]
+                    if wf == twf and st == "not_found":
+                        return _cp("", "HTTP 404", 1)
+                    if wf == twf and st == "none":
+                        return _cp("[]")
+                    status = st if wf == twf and st in ("queued", "in_progress") else "completed"
+                    created = "2026-12-21T17:35:00Z" if wf == twf and st == "stale" else "2026-12-22T19:35:00Z"
+                    return _cp(json.dumps([{
+                        "databaseId": 123, "status": status,
+                        "conclusion": "success" if status == "completed" else "",
+                        "createdAt": created, "url": "",
+                    }]))
 
-            rep = preflight.run_preflight(now=now, runner=_runner)
-            self.assertTrue(rep.needs_attention, f"expected attention for daily state={state}")
-            self.assertNotIn("all green", preflight.render_markdown(rep).lower())
+                rep = preflight.run_preflight(now=now, runner=_runner)
+                self.assertTrue(rep.needs_attention, f"expected attention for {target_wf} state={state}")
+                self.assertNotIn("all green", preflight.render_markdown(rep).lower())
 
         def _deploy_fail_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:2] == ["gh", "api"]:
@@ -196,7 +214,7 @@ class DailyOpsPreflightTests(unittest.TestCase):
         self.assertTrue(dep_rep.needs_attention)
         self.assertTrue(any("deploy-static.yml" in r for r in dep_rep.attention_reasons))
 
-        for wf_name, max_h in (("daily.yml", 20), ("ingest-and-deploy.yml", 28)):
+        for wf_name, max_h in (("hardware-train.yml", 20), ("engine-radar.yml", 20), ("ingest-and-deploy.yml", 28)):
             for extra_s, expect_stale in ((0, False), (10, True)):
                 target_ts = (now.astimezone(UTC) - timedelta(hours=max_h, seconds=extra_s)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 fresh_ts = (now.astimezone(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -265,7 +283,10 @@ class DailyOpsPreflightTests(unittest.TestCase):
         def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "run", "list"]:
                 wf = cmd[cmd.index("--workflow") + 1]
-                run_id = {"daily.yml": 52593275928, "ingest-and-deploy.yml": 202, "ci.yml": 303, "deploy-static.yml": 404}[wf]
+                run_id = {
+                    "hardware-train.yml": 52593275920, "engine-radar.yml": 52593275928,
+                    "ingest-and-deploy.yml": 202, "ci.yml": 303, "deploy-static.yml": 404,
+                }[wf]
                 return _cp(json.dumps([{
                     "databaseId": run_id, "status": "completed", "conclusion": "success",
                     "url": f"https://example.test/{run_id}", "createdAt": fresh_ts,
@@ -300,7 +321,10 @@ class DailyOpsPreflightTests(unittest.TestCase):
         def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "run", "list"]:
                 wf = cmd[cmd.index("--workflow") + 1]
-                run_id = {"daily.yml": 9001, "ingest-and-deploy.yml": 202, "ci.yml": 303, "deploy-static.yml": 404}[wf]
+                run_id = {
+                    "hardware-train.yml": 9000, "engine-radar.yml": 9001,
+                    "ingest-and-deploy.yml": 202, "ci.yml": 303, "deploy-static.yml": 404,
+                }[wf]
                 return _cp(json.dumps([{
                     "databaseId": run_id, "status": "completed", "conclusion": "success",
                     "url": f"https://example.test/{run_id}", "createdAt": fresh_ts,
@@ -321,14 +345,14 @@ class DailyOpsPreflightTests(unittest.TestCase):
 
         report = preflight.run_preflight(now=datetime.now(UTC), runner=fake_runner)
         self.assertTrue(report.needs_attention)
-        self.assertFalse(report.inferyard_daily.triage_warning_triggered)
-        self.assertTrue(report.inferyard_daily.awaiting_runner_warning_triggered)
+        self.assertFalse(report.inferyard_engine_radar.triage_warning_triggered)
+        self.assertTrue(report.inferyard_engine_radar.awaiting_runner_warning_triggered)
         self.assertTrue(any("awaiting" in r.lower() for r in report.attention_reasons))
         md = preflight.render_markdown(report)
         self.assertIn("awaiting_runner_warning=true", md)
         self.assertNotIn("ai_triage_warning=true", md)
-        self.assertFalse(report.to_dict()["inferyard_daily"]["triage_warning_triggered"])
-        self.assertTrue(report.to_dict()["inferyard_daily"]["awaiting_runner_warning_triggered"])
+        self.assertFalse(report.to_dict()["inferyard_engine_radar"]["triage_warning_triggered"])
+        self.assertTrue(report.to_dict()["inferyard_engine_radar"]["awaiting_runner_warning_triggered"])
 
     def test_flags_expected_finalize_artifact_download_failure_without_false_positive_on_skip(self) -> None:
         fresh_ts = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -337,7 +361,10 @@ class DailyOpsPreflightTests(unittest.TestCase):
                 def fake_runner(cmd: list[str], concl: str = upload_conclusion) -> subprocess.CompletedProcess[str]:
                     if cmd[:3] == ["gh", "run", "list"]:
                         wf = cmd[cmd.index("--workflow") + 1]
-                        run_id = {"daily.yml": 9002, "ingest-and-deploy.yml": 202, "ci.yml": 303, "deploy-static.yml": 404}[wf]
+                        run_id = {
+                            "hardware-train.yml": 9000, "engine-radar.yml": 9002,
+                            "ingest-and-deploy.yml": 202, "ci.yml": 303, "deploy-static.yml": 404,
+                        }[wf]
                         return _cp(json.dumps([{
                             "databaseId": run_id, "status": "completed", "conclusion": "success",
                             "url": f"https://example.test/{run_id}", "createdAt": fresh_ts,

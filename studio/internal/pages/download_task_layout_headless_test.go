@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -410,20 +411,41 @@ func auditDownloadTaskHeaderAST(rel string, fset *token.FileSet, file *ast.File)
 	return violations
 }
 
+func auditDownloadTaskHeaderDir(rootDir, relPrefix string) ([]string, error) {
+	var all []string
+	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if shouldSkipPagesAuditDir(rootDir, path, d) {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		relPath, relErr := filepath.Rel(rootDir, path)
+		if relErr != nil {
+			return relErr
+		}
+		label := filepath.ToSlash(relPath)
+		if relPrefix != "" {
+			label = filepath.ToSlash(filepath.Join(relPrefix, relPath))
+		}
+		fset := token.NewFileSet()
+		file, parseErr := parser.ParseFile(fset, path, nil, 0)
+		if parseErr != nil {
+			return fmt.Errorf("parse %s: %w", label, parseErr)
+		}
+		all = append(all, auditDownloadTaskHeaderAST(label, fset, file)...)
+		return nil
+	})
+	return all, err
+}
+
 func TestDownloadTaskHeaderLayoutContractAST(t *testing.T) {
 	t.Run("pages_package_clean", func(t *testing.T) {
-		entries, err := os.ReadDir(".")
-		t2Assert(t, err == nil, "read pages dir: %v", err)
-		var all []string
-		for _, ent := range entries {
-			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".go") || strings.HasSuffix(ent.Name(), "_test.go") {
-				continue
-			}
-			fset := token.NewFileSet()
-			file, err := parser.ParseFile(fset, ent.Name(), nil, 0)
-			t2Assert(t, err == nil, "parse %s: %v", ent.Name(), err)
-			all = append(all, auditDownloadTaskHeaderAST(filepath.ToSlash("studio/internal/pages/"+ent.Name()), fset, file)...)
-		}
+		all, err := auditDownloadTaskHeaderDir(".", "studio/internal/pages")
+		t2Assert(t, err == nil, "walk pages dir: %v", err)
 		if len(all) > 0 {
 			t.Fatalf("download task header layout contract violations:\n%s", strings.Join(all, "\n"))
 		}
@@ -443,5 +465,32 @@ func legacyCard() {
 		t2Assert(t, err == nil, "parse legacy sample: %v", err)
 		got := auditDownloadTaskHeaderAST("legacy_sample.go", fset, file)
 		t2Assert(t, len(got) >= 2, "expected AST guard to reject legacy hWrap + direct icon/slotW pattern, got: %v", got)
+	})
+
+	t.Run("catches_nested_subdir_violation", func(t *testing.T) {
+		const badSample = `package subpkg
+func brokenCard() {
+	hWrap(8, func() {
+		renderDownloadIconAndDot("k", "model", "h", "", "done", false, 1)
+	})
+}`
+		root := t.TempDir()
+		for _, rel := range []string{
+			filepath.Join("subpkg", "bad.go"),
+			filepath.Join("testdata", "ignored.go"),
+			filepath.Join("brand_icons", "ignored.go"),
+			filepath.Join("fonts", "ignored.go"),
+			filepath.Join(".hidden", "ignored.go"),
+		} {
+			dst := filepath.Join(root, rel)
+			t2Assert(t, os.MkdirAll(filepath.Dir(dst), 0o755) == nil, "mkdir %s", rel)
+			t2Assert(t, os.WriteFile(dst, []byte(badSample), 0o600) == nil, "write %s", rel)
+		}
+		got, err := auditDownloadTaskHeaderDir(root, "")
+		t2Assert(t, err == nil, "walk temp dir: %v", err)
+		t2Assert(t, len(got) >= 2 && strings.Contains(got[0], "subpkg/bad.go"), "expected nested subpkg/bad.go violation, got: %v", got)
+		for _, v := range got {
+			t2Assert(t, !strings.Contains(v, "ignored.go"), "skipped directory should not be audited: %v", got)
+		}
 	})
 }

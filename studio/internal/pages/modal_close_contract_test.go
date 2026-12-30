@@ -1,42 +1,105 @@
 package pages
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestOnClickOpenMutationNotifiesUI(t *testing.T) {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("readdir pages: %v", err)
+func shouldSkipPagesAuditDir(rootDir, path string, d fs.DirEntry) bool {
+	if !d.IsDir() || path == rootDir {
+		return false
 	}
+	name := d.Name()
+	return strings.HasPrefix(name, ".") || name == "testdata" || name == "brand_icons" || name == "fonts"
+}
+
+func auditOnClickOpenMutationsDir(rootDir string) ([]string, error) {
 	fset := token.NewFileSet()
-	for _, de := range entries {
-		name := de.Name()
-		if de.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
+	var violations []string
+	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
-		file, err := parser.ParseFile(fset, filepath.Clean(name), nil, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
+		if shouldSkipPagesAuditDir(rootDir, path, d) {
+			return filepath.SkipDir
+		}
+		name := d.Name()
+		if d.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		relPath, relErr := filepath.Rel(rootDir, path)
+		if relErr != nil {
+			return relErr
+		}
+		rel := filepath.ToSlash(relPath)
+		file, parseErr := parser.ParseFile(fset, path, nil, 0)
+		if parseErr != nil {
+			return fmt.Errorf("parse %s: %w", rel, parseErr)
 		}
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
 				continue
 			}
-			checkFuncOnClickOpenMutations(t, fset, fn.Body)
+			violations = append(violations, checkFuncOnClickOpenMutations(rel, fset, fn.Body)...)
 		}
+		return nil
+	})
+	return violations, err
+}
+
+func TestOnClickOpenMutationNotifiesUI(t *testing.T) {
+	violations, err := auditOnClickOpenMutationsDir(".")
+	if err != nil {
+		t.Fatalf("audit pages: %v", err)
+	}
+	for _, v := range violations {
+		t.Error(v)
 	}
 }
 
-func checkFuncOnClickOpenMutations(t *testing.T, fset *token.FileSet, body *ast.BlockStmt) {
-	t.Helper()
+func TestOnClickOpenMutationAuditCatchesNestedSubdir(t *testing.T) {
+	root := t.TempDir()
+	badSrc := `package subpkg
+func broken(btn any, st *struct{ modalOpen bool }) {
+	btn.OnClick(func() {
+		st.modalOpen = false
+	})
+}
+`
+	for _, rel := range []string{
+		filepath.Join("subpkg", "bad.go"),
+		filepath.Join("testdata", "ignored.go"),
+		filepath.Join("brand_icons", "ignored.go"),
+		filepath.Join("fonts", "ignored.go"),
+		filepath.Join(".hidden", "ignored.go"),
+	} {
+		dst := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, []byte(badSrc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	violations, err := auditOnClickOpenMutationsDir(root)
+	if err != nil {
+		t.Fatalf("auditOnClickOpenMutationsDir: %v", err)
+	}
+	if len(violations) != 1 || !strings.Contains(violations[0], "subpkg/bad.go") {
+		t.Fatalf("expected single violation in subpkg/bad.go, got: %v", violations)
+	}
+}
+
+func checkFuncOnClickOpenMutations(rel string, fset *token.FileSet, body *ast.BlockStmt) []string {
+	var violations []string
 	localClosures := map[string]*ast.FuncLit{}
 	ast.Inspect(body, func(n ast.Node) bool {
 		assign, ok := n.(*ast.AssignStmt)
@@ -76,10 +139,11 @@ func checkFuncOnClickOpenMutations(t *testing.T, fset *token.FileSet, body *ast.
 		}
 		if field, mutated := findOpenFieldMutation(handler.Body); mutated && !handlerNotifiesUI(handler.Body) {
 			pos := fset.Position(call.Pos())
-			t.Errorf("%s:%d: OnClick handler mutates %q without notifying UI (wrap with s.withNotify / s.flagClick or call openSig.Set)", pos.Filename, pos.Line, field)
+			violations = append(violations, fmt.Sprintf("%s:%d: OnClick handler mutates %q without notifying UI (wrap with s.withNotify / s.flagClick or call openSig.Set)", rel, pos.Line, field))
 		}
 		return true
 	})
+	return violations
 }
 
 func findOpenFieldMutation(body *ast.BlockStmt) (string, bool) {

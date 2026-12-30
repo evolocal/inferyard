@@ -81,20 +81,42 @@ class ReleaseCITests(unittest.TestCase):
                     release_ci.validate_version(root, event_name="push", ref="refs/tags/v0.0.41", ref_type="tag", ref_name="v0.0.41")
 
     def test_select_darwin_runner_api_and_fallback(self) -> None:
-        base_labels = [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}]
-        online = json.dumps({"runners": [{"status": "online", "labels": base_labels}]}).encode()
+        build_labels = [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}, {"name": "macos-build"}]
+        gui_only_labels = [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}, {"name": "macos-gui"}]
+        online = json.dumps({"runners": [{"status": "online", "labels": build_labels}]}).encode()
         out, _ = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=_runner_opener(online))
-        self.assertEqual((out["is_self_hosted"], json.loads(out["runner_json"])), ("true", ["self-hosted", "macOS", "ARM64"]))
+        self.assertEqual((out["is_self_hosted"], json.loads(out["runner_json"])), ("true", ["self-hosted", "macOS", "ARM64", "macos-build"]))
 
-        extra = json.dumps({"runners": [{"status": "online", "labels": base_labels}, {"status": "online", "labels": [*base_labels, {"name": "64g"}]}]}).encode()
+        extra = json.dumps({"runners": [{"status": "online", "labels": build_labels}, {"status": "online", "labels": [*build_labels, {"name": "64g"}]}]}).encode()
         e_out, e_reason = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=_runner_opener(extra))
-        self.assertEqual((e_out["is_self_hosted"], json.loads(e_out["runner_json"])), ("true", ["self-hosted", "macOS", "ARM64"]))
+        self.assertEqual((e_out["is_self_hosted"], json.loads(e_out["runner_json"])), ("true", ["self-hosted", "macOS", "ARM64", "macos-build"]))
         self.assertNotIn("64g", e_reason)
 
-        offline = json.dumps({"runners": [{"status": "offline", "labels": base_labels}]}).encode()
+        wrong_label = json.dumps({"runners": [{"status": "online", "busy": False, "labels": gui_only_labels}]}).encode()
+        wl_out, wl_reason = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=_runner_opener(wrong_label))
+        self.assertEqual((wl_out["is_self_hosted"], json.loads(wl_out["runner_json"])), ("false", "macos-15"))
+        self.assertIn("offline", wl_reason)
+
+        offline = json.dumps({"runners": [{"status": "offline", "labels": build_labels}]}).encode()
         off_out, off_reason = release_ci.select_darwin_runner(token="tok", repo="o/r", self_hosted_var="", opener=_runner_opener(offline))
         self.assertEqual((off_out["is_self_hosted"], json.loads(off_out["runner_json"])), ("false", "macos-15"))
         self.assertIn("offline", off_reason)
+
+        with self.assertRaisesRegex(RuntimeError, "allow_hosted_fallback=false"):
+            release_ci.select_darwin_runner(
+                token="tok", repo="o/r", self_hosted_var="", allow_hosted_fallback=False, opener=_runner_opener(offline)
+            )
+        busy = json.dumps({"runners": [{"status": "online", "busy": True, "labels": build_labels}]}).encode()
+        with self.assertRaisesRegex(RuntimeError, "busy.*allow_hosted_fallback=false"):
+            release_ci.select_darwin_runner(
+                token="tok", repo="o/r", self_hosted_var="", allow_hosted_fallback=False, opener=_runner_opener(busy)
+            )
+        with self.assertRaisesRegex(RuntimeError, "allow_hosted_fallback=false"):
+            release_ci.select_darwin_runner(token="", repo="o/r", self_hosted_var="", allow_hosted_fallback=False)
+        ok_strict, _ = release_ci.select_darwin_runner(
+            token="tok", repo="o/r", self_hosted_var="", allow_hosted_fallback=False, opener=_runner_opener(online)
+        )
+        self.assertEqual((ok_strict["is_self_hosted"], json.loads(ok_strict["runner_json"])), ("true", ["self-hosted", "macOS", "ARM64", "macos-build"]))
 
         self.assertEqual(release_ci.select_darwin_runner(token="", repo="o/r", self_hosted_var="")[0]["is_self_hosted"], "false")
         self.assertEqual(release_ci.select_darwin_runner(token="", repo="o/r", self_hosted_var="true")[0]["is_self_hosted"], "true")
@@ -110,7 +132,7 @@ class ReleaseCITests(unittest.TestCase):
         calls: list[str] = []
         payload = json.dumps({
             "runners": [
-                {"status": "online", "busy": False, "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}]},
+                {"status": "online", "busy": False, "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}, {"name": "macos-gui"}]},
                 {"status": "online", "busy": True, "labels": [{"name": "self-hosted"}, {"name": "Linux"}, {"name": "X64"}]},
                 {"status": "offline", "busy": False, "labels": [{"name": "self-hosted"}, {"name": "Windows"}, {"name": "X64"}]},
             ]
@@ -124,16 +146,24 @@ class ReleaseCITests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("/repos/evolocal/inferyard/actions/runners?per_page=100", calls[0])
         self.assertEqual(out["darwin_is_self_hosted"], "true")
-        self.assertEqual(json.loads(out["darwin_runner_json"]), ["self-hosted", "macOS", "ARM64"])
+        self.assertEqual(json.loads(out["darwin_runner_json"]), ["self-hosted", "macOS", "ARM64", "macos-gui"])
         self.assertEqual(out["linux_is_self_hosted"], "true")
         self.assertEqual(json.loads(out["linux_runner_json"]), ["self-hosted", "Linux", "X64"])
         self.assertEqual(out["windows_is_self_hosted"], "false")
         self.assertEqual(json.loads(out["windows_runner_json"]), "windows-2025")
         self.assertIn("API probe", reason)
 
+        build_only_mac = json.dumps({
+            "runners": [
+                {"status": "online", "busy": False, "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}, {"name": "macos-build"}]},
+            ]
+        }).encode("utf-8")
+        out_bo, _ = release_ci.probe_all_runners("tok", "o/r", {}, _runner_opener(build_only_mac))
+        self.assertEqual((out_bo["darwin_is_self_hosted"], json.loads(out_bo["darwin_runner_json"])), ("false", "macos-15"))
+
         busy_mac = json.dumps({
             "runners": [
-                {"status": "online", "busy": True, "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}]},
+                {"status": "online", "busy": True, "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}, {"name": "macos-gui"}]},
                 {"status": "online", "busy": False, "labels": [{"name": "self-hosted"}, {"name": "Windows"}, {"name": "X64"}]},
             ]
         }).encode("utf-8")
@@ -263,9 +293,15 @@ class ReleaseCITests(unittest.TestCase):
         self.assertIn("HOST_LOCK_DIR: ${{ runner.temp }}/inferyard-host-lock", studio_steps)
         self.assertIn('mkdir -p "$HOST_LOCK_DIR"', studio_steps)
         self.assertIn('echo "INFERYARD_HOST_LOCK_DIR=$HOST_LOCK_DIR" >> "$GITHUB_ENV"', studio_steps)
+        self.assertIn("allow_hosted_macos_fallback:", release_yml)
+        self.assertIn("ALLOW_HOSTED_MACOS_FALLBACK:", release_yml)
+        self.assertNotIn("Check Studio unit tests", studio_steps)
+        self.assertNotIn("run_go_test_parallel.py", studio_steps)
+        self.assertIn("-tags release,mygo_noinspector", studio_steps)
+        self.assertIn("Verify release binary rejects --debug-ui", studio_steps)
 
-        daily_yml = (root / ".github/workflows/daily.yml").read_text(encoding="utf-8")
-        macos_block = daily_yml.split("\n  macos-suite:\n", 1)[1].split("\n      - name: Check macOS host lock for model E2E\n", 1)[0]
+        train_yml = (root / ".github/workflows/hardware-train.yml").read_text(encoding="utf-8")
+        macos_block = train_yml.split("\n  macos-hardware:\n", 1)[1].split("\n      - name: Check macOS host lock for model E2E\n", 1)[0]
         job_header, steps_block = macos_block.split("\n    steps:\n", 1)
         self.assertNotIn("INFERYARD_HOST_LOCK_DIR", job_header)
         self.assertNotIn("runner.", job_header)

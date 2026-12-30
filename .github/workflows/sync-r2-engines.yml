@@ -53,13 +53,14 @@ jobs:
           restore-keys: |
             go-mod-${{ runner.os }}-
 
-      - name: Cache Go build (r2-sync)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-r2-sync-${{ github.sha }}
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
           restore-keys: |
-            go-build-${{ runner.os }}-r2-sync-
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
 
       - name: Verify single-source-of-truth engine catalog
         shell: bash

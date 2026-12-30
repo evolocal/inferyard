@@ -1,0 +1,712 @@
+name: Engine Radar & R2 Sync
+
+on:
+  # Scheduled daily/weekly trigger is owned by Lody (evolocal-daily-ops-v2)
+  # via workflow_dispatch to prevent GitHub Actions cron drift into daytime hardware hours.
+  workflow_dispatch:
+    inputs:
+      force_all:
+        description: Force full Engine Radar sweep and weekly R2 GC even with no upstream changes
+        type: boolean
+        default: false
+      tracks:
+        description: Optional comma-separated Engine Radar track filter (empty = all)
+        type: string
+        default: ""
+      dry_run:
+        description: Evaluate Engine Radar promotions/issues without opening PRs, filing issues, or mutating R2
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-radar
+  cancel-in-progress: false
+
+env:
+  CGO_ENABLED: "0"
+
+jobs:
+  plan:
+    name: Discover upstream engine candidates and plan runner matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: github-release
+    outputs:
+      is_weekly: ${{ steps.weekly.outputs.is_weekly }}
+      engine_should_run: ${{ steps.engine.outputs.should_run || 'false' }}
+      engine_run_mode: ${{ steps.engine.outputs.run_mode || 'noop' }}
+      is_weekly_sweep: ${{ steps.engine.outputs.is_weekly_sweep || steps.weekly.outputs.is_weekly }}
+      run_macos: ${{ steps.engine.outputs.run_macos || 'false' }}
+      run_linux: ${{ steps.engine.outputs.run_linux || 'false' }}
+      run_windows: ${{ steps.engine.outputs.run_windows || 'false' }}
+      macos_runs_on: ${{ steps.engine.outputs.macos_runner_json || '["self-hosted","macOS","ARM64","macos-metal"]' }}
+      linux_runs_on: ${{ steps.engine.outputs.linux_runner_json || '"ubuntu-24.04"' }}
+      windows_runs_on: ${{ steps.engine.outputs.windows_runner_json || '["self-hosted","Windows","X64"]' }}
+      source_staged: ${{ steps.source_stage.outputs.source_staged || 'false' }}
+      source_sha256: ${{ steps.source_stage.outputs.source_sha256 || '' }}
+      source_r2_url: ${{ steps.source_stage.outputs.source_r2_url || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+
+      - name: Compute weekly sweep window
+        id: weekly
+        shell: bash
+        env:
+          FORCE_ALL: ${{ inputs.force_all == true }}
+        run: |
+          set -euo pipefail
+          is_weekly=false
+          if [ "$(date -u +%u)" = "6" ] || [ "${FORCE_ALL}" = "true" ]; then
+            is_weekly=true
+          fi
+          echo "is_weekly=${is_weekly}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup mise toolchain
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: true
+
+      - name: Discover upstream engine candidates and plan runner matrix
+        id: engine
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          ENGINE_GATE_MACOS_RUNNER: ${{ vars.ENGINE_GATE_MACOS_RUNNER || vars.MACOS_SELF_HOSTED_RUNNER }}
+          ENGINE_GATE_LINUX_RUNNER: ${{ vars.ENGINE_GATE_LINUX_RUNNER }}
+          ENGINE_GATE_WINDOWS_RUNNER: ${{ vars.ENGINE_GATE_WINDOWS_RUNNER }}
+          INPUT_FORCE_ALL: ${{ inputs.force_all == true }}
+          INPUT_TRACKS: ${{ inputs.tracks || '' }}
+        run: |
+          set -euo pipefail
+          args=(
+            discover
+            --base engines/verified.json
+            --out-dir /tmp/engine-gate-plan
+            --workers 6
+            --github-output "$GITHUB_OUTPUT"
+          )
+          if [ "${INPUT_FORCE_ALL}" = "true" ]; then
+            args+=(--force-all)
+          fi
+          if [ -n "${INPUT_TRACKS}" ]; then
+            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
+            for t in "${track_arr[@]}"; do
+              t="$(echo "$t" | xargs)"
+              [ -n "$t" ] && args+=(--track "$t")
+            done
+          fi
+          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
+
+      - name: Stage changed Windows/Linux candidate artifacts to ephemeral R2 mirror
+        if: github.ref == 'refs/heads/main' && inputs.dry_run != true && steps.engine.outputs.should_run == 'true' && (steps.engine.outputs.run_windows == 'true' || (steps.engine.outputs.run_linux == 'true' && steps.engine.outputs.linux_runner_json != '"ubuntu-24.04"'))
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          INPUT_TRACKS: ${{ inputs.tracks || '' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
+            echo "::notice::R2 secrets unavailable; skipping ephemeral R2 staging."
+            exit 0
+          fi
+          args=(
+            tools/engine_gate/r2_staging.py stage
+            --base engines/verified.json
+            --candidate /tmp/engine-gate-plan/candidate.json
+            --diff /tmp/engine-gate-plan/diff.json
+            --dispatch /tmp/engine-gate-plan/dispatch.json
+            --out-manifest /tmp/engine-gate-plan/r2-staged-keys.json
+            --bucket "${R2_BUCKET}"
+            --account-id "${R2_ACCOUNT_ID}"
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            --soft-gb 7.5
+            --hard-gb 9.0
+            --max-file-mb 1500
+            --max-total-mb 2400
+            --workers 4
+          )
+          if [ -n "${INPUT_TRACKS}" ]; then
+            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
+            for t in "${track_arr[@]}"; do
+              t="$(echo "$t" | xargs)"
+              [ -n "$t" ] && args+=(--track "$t")
+            done
+          fi
+          mise exec -- python "${args[@]}"
+
+      - name: Package and stage source archive for no-proxy Windows self-hosted runners
+        id: source_stage
+        if: steps.engine.outputs.run_windows == 'true'
+        shell: bash
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run == true }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/daily-source
+          mkdir -p /tmp/daily-source
+          git archive --format=tar.gz --output /tmp/daily-source/repo-source.tar.gz HEAD
+          sha="$(sha256sum /tmp/daily-source/repo-source.tar.gz | awk '{print $1}')"
+          echo "source_sha256=${sha}" >> "$GITHUB_OUTPUT"
+          r2_url=""
+          staged=false
+          if [ "${INPUT_DRY_RUN}" != "true" ] && [ "${GITHUB_REF}" = "refs/heads/main" ] && [ -n "${R2_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ] && [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ]; then
+            key="engines/staging/${sha}/repo-source.tar.gz"
+            if AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
+              aws s3 cp /tmp/daily-source/repo-source.tar.gz "s3://${R2_BUCKET}/${key}" \
+              --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+              --no-progress --cache-control "public, max-age=86400"; then
+              r2_url="https://updates.evolocal.ai/${key}"
+              staged=true
+            else
+              echo "::warning::Failed to stage repo-source.tar.gz to R2; Windows self-hosted will fall back to Actions artifact."
+            fi
+          fi
+          echo "source_r2_url=${r2_url}" >> "$GITHUB_OUTPUT"
+          echo "source_staged=${staged}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload source archive artifact for no-proxy Windows fallback
+        if: steps.source_stage.outputs.source_sha256 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: daily-repo-source
+          path: /tmp/daily-source/repo-source.tar.gz
+          retention-days: 1
+
+      - name: Upload frozen candidate manifest bundle
+        if: steps.engine.outputs.should_run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-gate-candidate
+          path: /tmp/engine-gate-plan
+          retention-days: 7
+
+  # ── Parallel 3-Host Real-Hardware Engine Gate (zero cross-OS barriers) ─────
+
+  engine-gate-macos:
+    name: engine gate macOS arm64 (Metal)
+    needs: plan
+    if: needs.plan.outputs.engine_should_run == 'true' && needs.plan.outputs.run_macos == 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.macos_runs_on) }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Clean previous workspace artifacts
+        shell: bash
+        run: rm -rf "${{ runner.temp }}/engine-gate-work"
+      - name: Download frozen candidate bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: engine-gate-candidate
+          path: ${{ runner.temp }}/engine-gate-work/plan
+      - name: Run pipelined macOS integration gate
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
+          INPUT_TRACKS: ${{ inputs.tracks || '' }}
+          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
+        run: |
+          set -euo pipefail
+          args=(
+            run-host
+            --base engines/verified.json
+            --candidate "${WORK_ROOT}/plan/candidate.json"
+            --out-dir "${WORK_ROOT}/out"
+            --prepare-workers 4
+            --retries 1
+            --allow-partial-exit
+          )
+          [ "${RUN_MODE}" = "full" ] && args+=(--force-all)
+          if [ -n "${INPUT_TRACKS}" ]; then
+            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
+            for t in "${track_arr[@]}"; do
+              t="$(echo "$t" | xargs)"
+              [ -n "$t" ] && args+=(--track "$t")
+            done
+          fi
+          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
+      - name: Upload macOS attestations and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-gate-results-macos
+          path: ${{ runner.temp }}/engine-gate-work/out
+          if-no-files-found: warn
+          retention-days: 7
+
+  engine-gate-linux:
+    name: engine gate Linux x64
+    needs: plan
+    if: needs.plan.outputs.engine_should_run == 'true' && needs.plan.outputs.run_linux == 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.linux_runs_on) }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Setup mise toolchain (GitHub-hosted fallback only)
+        if: needs.plan.outputs.linux_runs_on == '"ubuntu-24.04"'
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: true
+      - name: Clean previous workspace artifacts
+        shell: bash
+        run: rm -rf "${{ runner.temp }}/engine-gate-work"
+      - name: Download frozen candidate bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: engine-gate-candidate
+          path: ${{ runner.temp }}/engine-gate-work/plan
+      - name: Warm Linux artifact cache from R2 staging mirror
+        if: needs.plan.outputs.linux_runs_on != '"ubuntu-24.04"'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
+        run: |
+          set -euo pipefail
+          if [ -f "${WORK_ROOT}/plan/r2-staged-keys.json" ]; then
+            mise exec -- python tools/engine_gate/r2_staging.py warm \
+              --candidate "${WORK_ROOT}/plan/candidate.json" \
+              --staged-manifest "${WORK_ROOT}/plan/r2-staged-keys.json" \
+              --timeout 480
+          fi
+      - name: Run pipelined Linux integration gate
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
+          INPUT_TRACKS: ${{ inputs.tracks || '' }}
+          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
+        run: |
+          set -euo pipefail
+          args=(
+            run-host
+            --base engines/verified.json
+            --candidate "${WORK_ROOT}/plan/candidate.json"
+            --out-dir "${WORK_ROOT}/out"
+            --prepare-workers 4
+            --retries 1
+            --allow-partial-exit
+          )
+          [ "${RUN_MODE}" = "full" ] && args+=(--force-all)
+          if [ -n "${INPUT_TRACKS}" ]; then
+            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
+            for t in "${track_arr[@]}"; do
+              t="$(echo "$t" | xargs)"
+              [ -n "$t" ] && args+=(--track "$t")
+            done
+          fi
+          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
+      - name: Upload Linux attestations and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-gate-results-linux
+          path: ${{ runner.temp }}/engine-gate-work/out
+          if-no-files-found: warn
+          retention-days: 7
+
+  engine-gate-windows:
+    name: engine gate Windows x64 (RTX)
+    needs: plan
+    if: needs.plan.outputs.engine_should_run == 'true' && needs.plan.outputs.run_windows == 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.windows_runs_on) }}
+    timeout-minutes: 30
+    steps:
+      - name: Fetch verified source archive from R2 staging (no-proxy Windows)
+        id: source_r2
+        if: needs.plan.outputs.source_r2_url != '' && needs.plan.outputs.source_sha256 != ''
+        shell: pwsh
+        env:
+          SOURCE_R2_URL: ${{ needs.plan.outputs.source_r2_url }}
+          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'daily-source'
+          Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $tarball = Join-Path $dir 'repo-source.tar.gz'
+          $ok = $false
+          if ($env:SOURCE_R2_URL.StartsWith('https://updates.evolocal.ai/engines/staging/')) {
+            & curl.exe -sSL --fail --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 -o $tarball $env:SOURCE_R2_URL
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $tarball)) {
+              $actual = (Get-FileHash -Algorithm SHA256 -Path $tarball).Hash.ToLowerInvariant()
+              if ($actual -eq $env:SOURCE_SHA256.ToLowerInvariant()) {
+                $ok = $true
+              } else {
+                Remove-Item -Force $tarball -ErrorAction SilentlyContinue
+              }
+            }
+          }
+          "ready=$($ok.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          exit 0
+      - name: Download source archive artifact (fallback)
+        if: steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: daily-repo-source
+          path: ${{ runner.temp }}/daily-source
+      - name: Verify and extract no-proxy source archive
+        if: needs.plan.outputs.source_sha256 != ''
+        shell: pwsh
+        env:
+          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tarball = Join-Path $env:RUNNER_TEMP 'daily-source\repo-source.tar.gz'
+          if (-not (Test-Path $tarball)) { throw "Missing source archive at $tarball" }
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $tarball).Hash.ToLowerInvariant()
+          if ($actual -ne $env:SOURCE_SHA256.ToLowerInvariant()) {
+            throw "Source archive SHA-256 mismatch: expected $($env:SOURCE_SHA256) got $actual"
+          }
+          if (Test-Path '.git') {
+            Get-ChildItem -Path '.git' -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Attributes = 'Normal' }
+          }
+          Get-ChildItem -Force | Remove-Item -Recurse -Force
+          & tar.exe -xzf $tarball -C $PWD
+          if ($LASTEXITCODE -ne 0) { throw "tar.exe extraction failed (exit $LASTEXITCODE)" }
+          Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'daily-source') -ErrorAction SilentlyContinue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: needs.plan.outputs.source_sha256 == ''
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Clean previous workspace artifacts
+        shell: pwsh
+        run: Remove-Item -Recurse -Force "$env:RUNNER_TEMP\engine-gate-work" -ErrorAction SilentlyContinue
+      - name: Download frozen candidate bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: engine-gate-candidate
+          path: ${{ runner.temp }}/engine-gate-work/plan
+      - name: Warm Windows artifact cache from R2 staging mirror
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
+        run: |
+          if (Test-Path "$env:WORK_ROOT\plan\r2-staged-keys.json") {
+            mise exec -- python tools/engine_gate/r2_staging.py warm `
+              --candidate "$env:WORK_ROOT\plan\candidate.json" `
+              --staged-manifest "$env:WORK_ROOT\plan\r2-staged-keys.json" `
+              --timeout 480
+          }
+      - name: Run pipelined Windows integration gate
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
+          INPUT_TRACKS: ${{ inputs.tracks || '' }}
+          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
+        run: |
+          $argsList = @(
+            "tools/engine_gate/pipeline.py", "run-host",
+            "--base", "engines/verified.json",
+            "--candidate", "$env:WORK_ROOT\plan\candidate.json",
+            "--out-dir", "$env:WORK_ROOT\out",
+            "--prepare-workers", "3",
+            "--prepare-timeout", "600",
+            "--retries", "1",
+            "--allow-partial-exit"
+          )
+          if ($env:RUN_MODE -eq "full") { $argsList += "--force-all" }
+          if ($env:INPUT_TRACKS) {
+            foreach ($t in ($env:INPUT_TRACKS -split ",")) {
+              $trimmed = $t.Trim()
+              if ($trimmed) { $argsList += @("--track", $trimmed) }
+            }
+          }
+          mise exec -- python @argsList
+      - name: Upload Windows attestations and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-gate-results-windows
+          path: ${{ runner.temp }}/engine-gate-work/out
+          if-no-files-found: warn
+          retention-days: 7
+
+  engine-gate-finalize:
+    name: Promote verified engines, triage failures, and R2 sync/GC
+    needs: [plan, engine-gate-macos, engine-gate-linux, engine-gate-windows]
+    if: always() && !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.engine_should_run == 'true' || needs.plan.outputs.is_weekly == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: github-release
+    concurrency:
+      group: r2-updates-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Check GitHub App credentials availability
+        id: app_creds
+        shell: bash
+        env:
+          ENGINE_RADAR_APP_ID: ${{ secrets.ENGINE_RADAR_APP_ID }}
+          ENGINE_RADAR_APP_PRIVATE_KEY: ${{ secrets.ENGINE_RADAR_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "${ENGINE_RADAR_APP_ID}" ] && [ -n "${ENGINE_RADAR_APP_PRIVATE_KEY}" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Mint GitHub App token for promotion PRs
+        id: app_token
+        if: steps.app_creds.outputs.available == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.ENGINE_RADAR_APP_ID }}
+          private-key: ${{ secrets.ENGINE_RADAR_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
+      - name: Setup mise toolchain
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: true
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Download candidate and all host gate results
+        if: needs.plan.outputs.engine_should_run == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: engine-gate-*
+          path: /tmp/engine-gate-artifacts
+      - name: Promote verified upgrades, upsert PR, and file deduplicated issues
+        id: finalize
+        if: needs.plan.outputs.engine_should_run == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run == true }}
+          IS_MAIN_REF: ${{ github.ref == 'refs/heads/main' }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=(
+            finalize
+            --base engines/verified.json
+            --candidate /tmp/engine-gate-artifacts/engine-gate-candidate/candidate.json
+            --out-dir /tmp/engine-gate-finalize
+            --write-manifest engines/verified.json
+            --repo "${GITHUB_REPOSITORY}"
+            --github-output "${GITHUB_OUTPUT}"
+            --step-summary "${GITHUB_STEP_SUMMARY}"
+          )
+          for d in /tmp/engine-gate-artifacts/engine-gate-results-*; do
+            [ -d "$d/attestations" ] && args+=(--attestations "$d/attestations")
+            [ -d "$d/diagnostics" ] && args+=(--diagnostics "$d/diagnostics")
+          done
+          if [ "${IS_MAIN_REF}" = "true" ] && [ "${INPUT_DRY_RUN}" != "true" ]; then
+            args+=(--open-pr --auto-merge --report-issues --report-auto-heal-issues)
+          else
+            echo "Non-main ref or dry_run=true: forcing --dry-run (no PR/issue writes)."
+            args+=(--dry-run)
+          fi
+          set +e
+          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
+          rc=$?
+          set -e
+          echo "finalize_exit=${rc}" >> "$GITHUB_OUTPUT"
+          if [ "${rc}" -eq 1 ]; then
+            exit 1
+          fi
+      - name: Upload finalize summary and heal plan
+        if: always() && needs.plan.outputs.engine_should_run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: engine-gate-finalize
+          path: /tmp/engine-gate-finalize
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Sync auto-merged verified engines to Cloudflare R2
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.finalize.outputs.pr_merged == 'true' }}
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
+            echo "::error::Missing required Cloudflare R2 secrets for post-merge R2 sync." >&2
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          git checkout -B main origin/main
+          mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
+          mise exec -- go run ./cmd/inferyard engine mirror-manifest --out /tmp/engine-mirror-manifest.json
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          mise exec -- python tools/sync_r2_engines.py \
+            --manifest-json /tmp/engine-mirror-manifest.json \
+            --verified-json engines/verified.json \
+            --bucket "${R2_BUCKET}" --account-id "${R2_ACCOUNT_ID}" --endpoint-url "${ENDPOINT}" \
+            --soft-gb 7.5 --hard-gb 9.0 --grace-days 14 --keep-releases 1 --prune
+          mise exec -- python tools/ensure_r2_cors.py \
+            --bucket "${R2_BUCKET}" --endpoint-url "${ENDPOINT}"
+          mise exec -- python tools/release_r2_smoke.py \
+            --engines-only \
+            --expected-engines-json /tmp/engine-mirror-manifest.json \
+            --expected-verified-json engines/verified.json
+      - name: Weekly R2 budget GC and mirror health check
+        if: ${{ !cancelled() && needs.plan.outputs.is_weekly == 'true' && steps.finalize.outputs.pr_merged != 'true' && github.ref == 'refs/heads/main' && inputs.dry_run != true }}
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
+            echo "::error::Missing required Cloudflare R2 secrets for weekly R2 GC." >&2
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          git checkout -B main origin/main
+          mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
+          mise exec -- go run ./cmd/inferyard engine mirror-manifest --out /tmp/engine-mirror-manifest.json
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          mise exec -- python tools/sync_r2_engines.py \
+            --manifest-json /tmp/engine-mirror-manifest.json \
+            --verified-json engines/verified.json \
+            --bucket "${R2_BUCKET}" --account-id "${R2_ACCOUNT_ID}" --endpoint-url "${ENDPOINT}" \
+            --soft-gb 7.5 --hard-gb 9.0 --grace-days 14 --keep-releases 1 --prune
+          mise exec -- python tools/ensure_r2_cors.py \
+            --bucket "${R2_BUCKET}" --endpoint-url "${ENDPOINT}"
+          mise exec -- python tools/release_r2_smoke.py \
+            --engines-only \
+            --expected-engines-json /tmp/engine-mirror-manifest.json \
+            --expected-verified-json engines/verified.json
+      - name: Surface AUTO_HEAL action required (exit 2)
+        if: steps.finalize.outputs.finalize_exit == '2'
+        shell: bash
+        run: |
+          msg="One or more engine tracks require InferYard adapter repair (AUTO_HEAL). Inspect heal-plan.md or the filed GitHub issue."
+          echo "::notice::${msg}"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo ""
+              echo "### AUTO_HEAL Notice (exit 2)"
+              echo ""
+              echo "${msg}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Surface engine gate awaiting-runner warning
+        if: steps.finalize.outputs.awaiting_runner_count != '' && steps.finalize.outputs.awaiting_runner_count != '0'
+        shell: bash
+        env:
+          AWAITING_COUNT: ${{ steps.finalize.outputs.awaiting_runner_count }}
+          AWAITING_TRACKS: ${{ steps.finalize.outputs.awaiting_runner_tracks }}
+        run: |
+          echo "::warning::Engine gate left ${AWAITING_COUNT} track(s) unverified (AWAIT_RUNNER): ${AWAITING_TRACKS}. Inspect engine-gate-finalize/heal-plan.md and self-hosted host lock state."
+      - name: Clean up ephemeral R2 staging objects
+        if: always() && github.ref == 'refs/heads/main' && inputs.dry_run != true && needs.plan.outputs.engine_should_run == 'true'
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
+            exit 0
+          fi
+          args=(
+            tools/engine_gate/r2_staging.py cleanup
+            --bucket "${R2_BUCKET}"
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            --max-age-hours 24
+          )
+          if [ -f /tmp/engine-gate-artifacts/engine-gate-candidate/r2-staged-keys.json ]; then
+            args+=(--staged-manifest /tmp/engine-gate-artifacts/engine-gate-candidate/r2-staged-keys.json)
+          fi
+          mise exec -- python "${args[@]}"
+
+  cleanup-source-staging:
+    name: Clean up ephemeral R2 source archive
+    needs: [plan, engine-gate-windows]
+    if: always() && needs.plan.outputs.source_staged == 'true' && needs.plan.outputs.source_sha256 != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: github-release
+    env:
+      MISE_DISABLE_TOOLS: go,uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            mise.toml
+            tools/engine_gate
+            tools/r2_account_budget.py
+          sparse-checkout-cone-mode: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: true
+      - name: Delete staged repo-source archive and expired staging orphans
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
+            exit 0
+          fi
+          mise exec -- python tools/engine_gate/r2_staging.py cleanup \
+            --bucket "${R2_BUCKET}" \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --extra-key "engines/staging/${SOURCE_SHA256}/repo-source.tar.gz" \
+            --max-age-hours 24

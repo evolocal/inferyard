@@ -19,7 +19,23 @@ _FAILED_CONCLUSIONS = frozenset({
     "failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale",
 })
 _PASSED_CONCLUSIONS = frozenset({"success", "skipped", "neutral"})
+_MERGE_QUEUE_ERROR_MARKERS: tuple[str, ...] = (
+    "merge queue", "branch policy", "auto-merge", "required status", "must be queued",
+    "cannot be merged directly", "protected branch", "not mergeable", "waiting for",
+    "match-head-commit",
+)
+_ASYNC_MERGE_OUTPUT_MARKERS: tuple[str, ...] = (
+    "merge queue", "auto-merge", "automatically merged", "added to the queue",
+)
+_PR_MERGE_STATE_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!){"
+    "repository(owner:$owner,name:$name){"
+    "pullRequest(number:$number){"
+    "state headRefOid mergeCommit{oid} mergeQueueEntry{state} autoMergeRequest{enabledAt}"
+    "}}}"
+)
 
+type JsonData = str | int | float | bool | None | list[JsonData] | dict[str, JsonData]
 type CommandRunner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 type SleepFn = Callable[[float], None]
 type ClockFn = Callable[[], float]
@@ -290,6 +306,86 @@ def _evaluate_commit_checks(
     return "passed", f"{len(wf_runs)} workflow(s), {len(check_runs)} check-run(s), {len(statuses)} status(es) green"
 
 
+def _is_merge_queue_error(detail: str) -> bool:
+    lower = detail.lower()
+    return "conflict" not in lower and any(m in lower for m in _MERGE_QUEUE_ERROR_MARKERS)
+
+
+def _is_async_merge_output(stdout: str, stderr: str) -> bool:
+    combined = f"{stdout}\n{stderr}".lower()
+    return any(m in combined for m in _ASYNC_MERGE_OUTPUT_MARKERS)
+
+
+def _query_pr_merge_state(
+    *, repo: str, pr_number: int, runner: CommandRunner = default_cmd_runner,
+) -> tuple[dict[str, JsonData] | None, str]:
+    slug = repo.strip()
+    if "/" not in slug:
+        return None, f"invalid GitHub repo slug: {repo!r}"
+    owner, name = slug.split("/", 1)
+    res = runner([
+        "gh", "api", "graphql", "-f", f"query={_PR_MERGE_STATE_QUERY}",
+        "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={pr_number}",
+    ])
+    if res.returncode != 0:
+        return None, (res.stderr or res.stdout or "").strip() or f"gh api graphql exit {res.returncode}"
+    try:
+        payload: JsonData = json.loads(res.stdout) if res.stdout.strip() else {}
+    except json.JSONDecodeError as exc:
+        return None, f"invalid JSON ({exc})"
+    pr_doc = (
+        payload["data"]["repository"].get("pullRequest")
+        if isinstance(payload, dict)
+        and isinstance(payload.get("data"), dict)
+        and isinstance(payload["data"].get("repository"), dict)
+        else None
+    )
+    if not isinstance(pr_doc, dict):
+        return None, "unexpected gh api graphql response"
+    return pr_doc, ""
+
+
+def _wait_for_pr_merged(
+    pr: PromotionPR, *, repo_slug: str, deadline: float, interval: float,
+    async_expected: bool, runner: CommandRunner, sleep_fn: SleepFn, clock_fn: ClockFn,
+) -> tuple[bool, bool, str]:
+    seen_queued, seen_auto, last_state = False, False, ""
+    while True:
+        doc, err = _query_pr_merge_state(repo=repo_slug, pr_number=pr.number, runner=runner)
+        if err or doc is None:
+            return False, True, f"auto-merge failed while polling PR #{pr.number}: {err}"
+
+        state = str(doc.get("state") or "").upper()
+        last_state = state or last_state
+        head_oid = str(doc.get("headRefOid") or "").strip()
+        if head_oid and head_oid != pr.head_sha:
+            return False, True, f"auto-merge failed for PR #{pr.number}: head SHA drifted ({head_oid!r} != {pr.head_sha!r})"
+        if state == "MERGED":
+            return True, False, f"auto-merged PR #{pr.number} ({pr.head_sha[:12]}): {pr.url}"
+        if state != "OPEN":
+            return False, True, f"auto-merge failed for PR #{pr.number}: PR closed without merging"
+
+        mq, auto_req = doc.get("mergeQueueEntry"), doc.get("autoMergeRequest")
+        if isinstance(mq, dict) and mq:
+            seen_queued = True
+            if str(mq.get("state") or "").upper() == "UNMERGEABLE":
+                return False, True, f"auto-merge failed for PR #{pr.number}: merge queue marked entry UNMERGEABLE"
+        else:
+            if seen_queued:
+                return False, True, f"auto-merge failed for PR #{pr.number}: ejected from merge queue while still OPEN"
+            if isinstance(auto_req, dict) and auto_req:
+                seen_auto = True
+            elif seen_auto:
+                return False, True, f"auto-merge failed for PR #{pr.number}: auto-merge cancelled or ejected from merge queue while still OPEN"
+            elif not async_expected:
+                return True, False, f"auto-merged PR #{pr.number} ({pr.head_sha[:12]}): {pr.url}"
+
+        now = clock_fn()
+        if now >= deadline:
+            return False, False, f"auto-merge deferred for PR #{pr.number}: timed out waiting for merge queue (state={last_state or 'unknown'})"
+        sleep_fn(min(interval, deadline - now))
+
+
 def auto_merge_promotion_pr(
     pr: PromotionPR,
     *,
@@ -351,8 +447,32 @@ def auto_merge_promotion_pr(
     ):
         return False, True, f"auto-merge refused before merge: {scope_err}"
 
-    _must(runner, [
+    merge_res = runner([
         "gh", "pr", "merge", str(pr.number), "--repo", repo_slug,
         "--squash", "--delete-branch", "--match-head-commit", pr.head_sha,
     ])
-    return True, False, f"auto-merged PR #{pr.number} ({pr.head_sha[:12]}): {pr.url}"
+    used_auto = False
+    if merge_res.returncode != 0:
+        detail = (merge_res.stderr or merge_res.stdout or "").strip()
+        if not _is_merge_queue_error(detail):
+            return False, True, f"auto-merge failed for PR #{pr.number}: {detail}"
+        used_auto = True
+        merge_res = runner([
+            "gh", "pr", "merge", str(pr.number), "--repo", repo_slug,
+            "--auto", "--squash", "--delete-branch",
+        ])
+        if merge_res.returncode != 0:
+            auto_detail = (merge_res.stderr or merge_res.stdout or "").strip()
+            return False, True, f"auto-merge failed to enqueue PR #{pr.number}: {auto_detail}"
+
+    async_expected = used_auto or _is_async_merge_output(merge_res.stdout, merge_res.stderr)
+    return _wait_for_pr_merged(
+        pr,
+        repo_slug=repo_slug,
+        deadline=deadline,
+        interval=interval,
+        async_expected=async_expected,
+        runner=runner,
+        sleep_fn=sleep_fn,
+        clock_fn=clock_fn,
+    )

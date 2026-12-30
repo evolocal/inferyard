@@ -57,13 +57,14 @@ jobs:
           restore-keys: |
             go-mod-${{ runner.os }}-
 
-      - name: Cache Go build (engine-gate)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-engine-gate-${{ github.sha }}
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
           restore-keys: |
-            go-build-${{ runner.os }}-engine-gate-
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
 
       - name: Cache uv (Ruff)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -107,6 +108,7 @@ jobs:
   cpu-integration-gate:
     name: Linux CPU 5-stage integration gate (llama-cpp-upstream)
     needs: validate-and-unit
+    if: github.event_name != 'pull_request' || github.head_ref != 'chore/engine-gate-promote'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -127,13 +129,14 @@ jobs:
           restore-keys: |
             go-mod-${{ runner.os }}-
 
-      - name: Cache Go build (engine-gate)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-engine-gate-${{ github.sha }}
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
           restore-keys: |
-            go-build-${{ runner.os }}-engine-gate-
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
 
       - name: Cache inferyard-tiny-gemma4-vl GGUF test model
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

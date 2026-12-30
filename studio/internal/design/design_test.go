@@ -5,8 +5,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"math"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -103,6 +103,28 @@ func TestGestaltSpaceTokensAnd4pxGuardrail(t *testing.T) {
 		t.Fatal("runtime.Caller failed")
 	}
 	repoRoot := filepath.Join(filepath.Dir(thisFile), "..", "..", "..")
+	var violations []string
+	for _, relDir := range []string{"studio/internal/design", "studio/internal/pages"} {
+		dirViolations, err := auditSpacingGuardrailDir(repoRoot, relDir, relDir == "studio/internal/design")
+		if err != nil {
+			t.Fatalf("audit %s: %v", relDir, err)
+		}
+		violations = append(violations, dirViolations...)
+	}
+	if len(violations) > 0 {
+		t.Fatalf("4px spacing guardrail violations (%d):\n%s", len(violations), strings.Join(violations, "\n"))
+	}
+}
+
+func shouldSkipDesignAuditDir(rootDir, path string, d fs.DirEntry) bool {
+	if !d.IsDir() || path == rootDir {
+		return false
+	}
+	name := d.Name()
+	return strings.HasPrefix(name, ".") || name == "testdata" || name == "brand_icons" || name == "fonts"
+}
+
+func auditSpacingGuardrailDir(repoRoot, relDir string, strictParse bool) ([]string, error) {
 	spacingMethods := map[string]bool{
 		"Padding": true, "PaddingTop": true, "PaddingRight": true, "PaddingBottom": true, "PaddingLeft": true,
 		"PaddingX": true, "PaddingY": true, "Pad": true, "PadXY": true, "PadX": true, "PadY": true,
@@ -133,93 +155,97 @@ func TestGestaltSpaceTokensAnd4pxGuardrail(t *testing.T) {
 		}
 		return 0, false
 	}
+	baseDir := filepath.Join(repoRoot, relDir)
 	var violations []string
-	for _, relDir := range []string{"studio/internal/design", "studio/internal/pages"} {
-		entries, err := os.ReadDir(filepath.Join(repoRoot, relDir))
-		if err != nil {
-			t.Fatalf("read %s: %v", relDir, err)
+	err := filepath.WalkDir(baseDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
-		for _, ent := range entries {
-			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".go") || strings.HasSuffix(ent.Name(), "_test.go") {
-				continue
+		if shouldSkipDesignAuditDir(baseDir, path, d) {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		relPath, relErr := filepath.Rel(repoRoot, path)
+		if relErr != nil {
+			return relErr
+		}
+		rel := filepath.ToSlash(relPath)
+		fset := token.NewFileSet()
+		file, parseErr := parser.ParseFile(fset, path, nil, 0)
+		if parseErr != nil {
+			if strictParse {
+				return fmt.Errorf("parse %s: %w", rel, parseErr)
 			}
-			rel := filepath.Join(relDir, ent.Name())
-			fset := token.NewFileSet()
-			file, err := parser.ParseFile(fset, filepath.Join(repoRoot, rel), nil, 0)
-			if err != nil {
-				if relDir == "studio/internal/design" {
-					t.Fatalf("parse %s: %v", rel, err)
-				}
-				continue
+			return nil
+		}
+		var stack []ast.Node
+		ast.Inspect(file, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return false
 			}
-			var stack []ast.Node
-			ast.Inspect(file, func(n ast.Node) bool {
-				if n == nil {
-					stack = stack[:len(stack)-1]
-					return false
+			stack = append(stack, n)
+			switch node := n.(type) {
+			case *ast.SelectorExpr:
+				if node.Sel.Name == "Density" {
+					violations = append(violations, fmt.Sprintf("%s:%d: forbidden .Density", rel, fset.Position(node.Pos()).Line))
 				}
-				stack = append(stack, n)
-				switch node := n.(type) {
-				case *ast.SelectorExpr:
-					if node.Sel.Name == "Density" {
-						violations = append(violations, fmt.Sprintf("%s:%d: forbidden .Density", rel, fset.Position(node.Pos()).Line))
+			case *ast.KeyValueExpr:
+				if key, ok := node.Key.(*ast.Ident); ok && spacingFields[key.Name] {
+					if v, ok := evalNum(node.Value); ok && !isMultipleOf4(v) {
+						violations = append(violations, fmt.Sprintf("%s:%d: non-4px %v in %s", rel, fset.Position(node.Pos()).Line, v, key.Name))
 					}
-				case *ast.KeyValueExpr:
-					if key, ok := node.Key.(*ast.Ident); ok && spacingFields[key.Name] {
-						if v, ok := evalNum(node.Value); ok && !isMultipleOf4(v) {
-							violations = append(violations, fmt.Sprintf("%s:%d: non-4px %v in %s", rel, fset.Position(node.Pos()).Line, v, key.Name))
-						}
-					}
-				case *ast.CallExpr:
-					sel, ok := node.Fun.(*ast.SelectorExpr)
-					if !ok {
-						return true
-					}
-					if sel.Sel.Name == "Space" && len(node.Args) == 1 {
-						inRadius := filepath.ToSlash(rel) == "studio/internal/design/tokens.go"
-						if inRadius {
-							inRadius = false
-							for _, anc := range stack {
-								if cl, ok := anc.(*ast.CompositeLit); ok {
-									if id, ok := cl.Type.(*ast.Ident); ok && id.Name == "RadiusTokens" {
-										inRadius = true
-										break
-									}
-								}
-							}
-						}
-						if !inRadius {
-							if v, ok := evalNum(node.Args[0]); ok && math.Abs(v-math.Round(v)) > 1e-6 {
-								violations = append(violations, fmt.Sprintf("%s:%d: fractional Space(%v)", rel, fset.Position(node.Pos()).Line, v))
-							}
-						}
-					}
-					if spacingMethods[sel.Sel.Name] {
-						isBand := false
-						ast.Inspect(sel.X, func(x ast.Node) bool {
-							if id, ok := x.(*ast.Ident); ok && strings.Contains(strings.ToLower(id.Name), "band") {
-								isBand = true
-								return false
-							}
-							return true
-						})
-						if !isBand {
-							for _, arg := range node.Args {
-								if v, ok := evalNum(arg); ok && !isMultipleOf4(v) {
-									violations = append(violations, fmt.Sprintf("%s:%d: non-4px %v in .%s()", rel, fset.Position(node.Pos()).Line, v, sel.Sel.Name))
+				}
+			case *ast.CallExpr:
+				sel, ok := node.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				if sel.Sel.Name == "Space" && len(node.Args) == 1 {
+					inRadius := rel == "studio/internal/design/tokens.go"
+					if inRadius {
+						inRadius = false
+						for _, anc := range stack {
+							if cl, ok := anc.(*ast.CompositeLit); ok {
+								if id, ok := cl.Type.(*ast.Ident); ok && id.Name == "RadiusTokens" {
+									inRadius = true
 									break
 								}
 							}
 						}
 					}
+					if !inRadius {
+						if v, ok := evalNum(node.Args[0]); ok && math.Abs(v-math.Round(v)) > 1e-6 {
+							violations = append(violations, fmt.Sprintf("%s:%d: fractional Space(%v)", rel, fset.Position(node.Pos()).Line, v))
+						}
+					}
 				}
-				return true
-			})
-		}
-	}
-	if len(violations) > 0 {
-		t.Fatalf("4px spacing guardrail violations (%d):\n%s", len(violations), strings.Join(violations, "\n"))
-	}
+				if spacingMethods[sel.Sel.Name] {
+					isBand := false
+					ast.Inspect(sel.X, func(x ast.Node) bool {
+						if id, ok := x.(*ast.Ident); ok && strings.Contains(strings.ToLower(id.Name), "band") {
+							isBand = true
+							return false
+						}
+						return true
+					})
+					if !isBand {
+						for _, arg := range node.Args {
+							if v, ok := evalNum(arg); ok && !isMultipleOf4(v) {
+								violations = append(violations, fmt.Sprintf("%s:%d: non-4px %v in .%s()", rel, fset.Position(node.Pos()).Line, v, sel.Sel.Name))
+								break
+							}
+						}
+					}
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	return violations, err
 }
 
 func TestPalettesContrastTypographyAndTheme(t *testing.T) {

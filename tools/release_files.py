@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import re
+import sys
 from pathlib import Path
 
 STUDIO_VERSION = Path("studio/VERSION")
@@ -13,6 +15,58 @@ _RELEASE_CHORE_RE = re.compile(r"^chore\(release\):", re.I)
 
 class ReleaseError(RuntimeError):
     """Raised when a release preflight, edit, git/gh step, or check fails."""
+
+
+@dataclass
+class ReleaseContext:
+    """Mutable progress tracker used for contextual error recovery hints."""
+
+    branch_name: str | None = None
+    tag_name: str | None = None
+    pr_url: str | None = None
+    merged: bool = False
+    merge_sha: str | None = None
+
+
+def print_recovery_hint(ctx: ReleaseContext) -> None:
+    if ctx.merged and ctx.tag_name:
+        target = f" {ctx.merge_sha}" if ctx.merge_sha else ""
+        print(
+            f"Recovery: PR {ctx.pr_url} is already merged on main.\n"
+            f"  git fetch origin main && git checkout main && git pull --ff-only origin main\n"
+            f"  git tag -a {ctx.tag_name}{target} -m 'Release {ctx.tag_name}' && git push origin {ctx.tag_name}",
+            file=sys.stderr,
+        )
+    elif ctx.pr_url and ctx.tag_name:
+        print(
+            f"Recovery: Release PR is open at {ctx.pr_url}.\n"
+            f"  gh pr merge {ctx.pr_url} --auto --squash --delete-branch\n"
+            f"  git fetch origin main && git checkout main && git pull --ff-only origin main\n"
+            f"  git tag -a {ctx.tag_name} <merge_sha> -m 'Release {ctx.tag_name}' && git push origin {ctx.tag_name}",
+            file=sys.stderr,
+        )
+    elif ctx.branch_name:
+        print(
+            f"Recovery: local branch {ctx.branch_name} may still exist with uncommitted edits.\n"
+            f"  git status && git restore --staged --worktree . && git checkout main && git branch -D {ctx.branch_name}",
+            file=sys.stderr,
+        )
+
+
+def print_dry_run(
+    current: str, next_version: str, bullets: list[str], warnings: list[str], *, prepare_only: bool
+) -> None:
+    tag_name = f"v{next_version}"
+    print(f"Dry run: {current} -> {next_version} (tag {tag_name}, branch chore/release-{tag_name})")
+    print("Files to update:")
+    for rel in (STUDIO_VERSION, CHANGELOG):
+        print(f"  - {rel.as_posix()}")
+    print(f"\nChangelog preview:\n## {next_version}\n")
+    print("\n".join(bullets) if bullets else "  (no commits since previous tag; pass --notes)")
+    if warnings:
+        print("\nPreflight warnings:\n" + "\n".join(f"  ! {w}" for w in warnings))
+    mode = "prepare-only (local commit)" if prepare_only else "PR -> squash merge -> tag -> watch CI"
+    print(f"\nMode: {mode}")
 
 
 def parse_semver(version: str) -> tuple[int, int, int]:

@@ -1,36 +1,39 @@
-name: Daily Big CI & Engine Gate
+name: Hardware Verification Train
 
 on:
-  # Scheduled daily/weekly trigger is owned by Lody (evolocal-daily-ops-v2 at 01:35 BJT)
+  # Scheduled daily/weekly/delta triggers are owned by Lody (evolocal-daily-ops-v2)
   # via workflow_dispatch to prevent GitHub Actions cron drift into daytime hardware hours.
   workflow_dispatch:
     inputs:
+      mode:
+        description: Verification mode (full = nightly/weekly suites; delta-nonintrusive = Linux + Windows hardware only, never touches macOS 64G)
+        type: choice
+        options:
+          - full
+          - delta-nonintrusive
+        default: full
       force_all:
-        description: Force full Engine Gate sweep and full Nightly CI even with no recent commits
+        description: Force full Hardware Verification Train and weekly suites even with no recent commits
         type: boolean
         default: false
-      run_engine_gate:
-        description: Run 3-host real-hardware Engine Integration Gate
-        type: boolean
-        default: true
-      run_nightly:
-        description: Run Nightly full suites, model E2E, and macOS/weekly native UI suites
-        type: boolean
-        default: true
-      tracks:
-        description: Optional comma-separated Engine Gate track filter (empty = all)
+      only_jobs:
+        description: Optional comma-separated job IDs to run selectively (e.g. linux-hardware or linux-hardware,windows-hardware)
         type: string
         default: ""
-      dry_run:
-        description: Evaluate Engine Gate promotions/issues without opening PRs, filing issues, or mutating R2
-        type: boolean
-        default: false
+      tracks:
+        description: Optional comma-separated engine tracks surfaced for hardware/model E2E runs
+        type: string
+        default: ""
+      base_sha:
+        description: Optional commit/ref baseline for delta verification runs
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hardware-train
   cancel-in-progress: false
 
 env:
@@ -38,28 +41,32 @@ env:
 
 jobs:
   plan:
-    name: Plan daily CI, runner availability, and engine candidates
+    name: Plan hardware train scope, runner availability, and source staging
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: github-release
     outputs:
-      is_weekly: ${{ steps.nightly.outputs.is_weekly }}
-      nightly_should_run: ${{ steps.nightly.outputs.nightly_should_run }}
-      engine_should_run: ${{ steps.engine.outputs.should_run || 'false' }}
-      engine_run_mode: ${{ steps.engine.outputs.run_mode || 'noop' }}
-      is_weekly_sweep: ${{ steps.engine.outputs.is_weekly_sweep || steps.nightly.outputs.is_weekly }}
-      run_macos: ${{ steps.engine.outputs.run_macos || 'false' }}
-      run_linux: ${{ steps.engine.outputs.run_linux || 'false' }}
-      run_windows: ${{ steps.engine.outputs.run_windows || 'false' }}
-      macos_runner_json: ${{ steps.engine.outputs.macos_runner_json || '["self-hosted","macOS","ARM64"]' }}
-      linux_runner_json: ${{ steps.engine.outputs.linux_runner_json || '"ubuntu-24.04"' }}
-      windows_runner_json: ${{ steps.engine.outputs.windows_runner_json || '["self-hosted","Windows","X64"]' }}
-      darwin_runner_json: ${{ steps.runners.outputs.darwin_runner_json }}
-      darwin_is_self_hosted: ${{ steps.runners.outputs.darwin_is_self_hosted }}
-      linux_self_hosted_online: ${{ steps.runners.outputs.linux_is_self_hosted }}
-      linux_self_hosted_json: ${{ steps.runners.outputs.linux_runner_json }}
-      windows_self_hosted_online: ${{ steps.runners.outputs.windows_is_self_hosted }}
-      windows_self_hosted_json: ${{ steps.runners.outputs.windows_runner_json }}
+      mode: ${{ steps.scope.outputs.mode }}
+      is_weekly: ${{ steps.scope.outputs.is_weekly }}
+      run_heavy: ${{ steps.scope.outputs.run_heavy }}
+      delta_skipped: ${{ steps.scope.outputs.delta_skipped }}
+      resolved_tracks: ${{ steps.scope.outputs.resolved_tracks }}
+      run_linux_full: ${{ steps.scope.outputs.run_linux_full }}
+      run_linux_race: ${{ steps.scope.outputs.run_linux_race }}
+      run_windows_full_a: ${{ steps.scope.outputs.run_windows_full_a }}
+      run_windows_full_b: ${{ steps.scope.outputs.run_windows_full_b }}
+      run_linux_hardware: ${{ steps.scope.outputs.run_linux_hardware }}
+      run_windows_hardware: ${{ steps.scope.outputs.run_windows_hardware }}
+      run_macos_hardware: ${{ steps.scope.outputs.run_macos_hardware }}
+      run_weekly_linux_ui: ${{ steps.scope.outputs.run_weekly_linux_ui }}
+      run_weekly_windows_ui: ${{ steps.scope.outputs.run_weekly_windows_ui }}
+      macos_self_hosted: ${{ steps.runners.outputs.darwin_is_self_hosted }}
+      macos_runner_json: ${{ steps.runners.outputs.darwin_runner_json }}
+      linux_self_hosted: ${{ steps.runners.outputs.linux_is_self_hosted }}
+      linux_runner_json: ${{ steps.runners.outputs.linux_runner_json }}
+      windows_self_hosted: ${{ steps.runners.outputs.windows_is_self_hosted }}
+      windows_runner_json: ${{ steps.runners.outputs.windows_runner_json }}
+      source_staged: ${{ steps.source_stage.outputs.source_staged || 'false' }}
       source_sha256: ${{ steps.source_stage.outputs.source_sha256 || '' }}
       source_r2_url: ${{ steps.source_stage.outputs.source_r2_url || '' }}
     steps:
@@ -68,41 +75,202 @@ jobs:
           persist-credentials: false
           fetch-depth: 5
 
-      - name: Compute Nightly scope and weekly sweep
-        id: nightly
+      - name: Compute hardware train scope and job plan
+        id: scope
         shell: bash
         env:
-          FORCE_ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_all }}
-          RUN_NIGHTLY: ${{ github.event_name != 'workflow_dispatch' || inputs.run_nightly }}
+          MODE: ${{ inputs.mode || 'full' }}
+          FORCE_ALL: ${{ inputs.force_all == true }}
+          ONLY_JOBS: ${{ inputs.only_jobs || '' }}
+          TRACKS: ${{ inputs.tracks || '' }}
+          BASE_SHA: ${{ inputs.base_sha || '' }}
         run: |
           set -euo pipefail
+          mode="${MODE:-full}"
+          if [ "$mode" != "full" ] && [ "$mode" != "delta-nonintrusive" ]; then
+            echo "::error::Unsupported hardware-train mode: ${mode}" >&2
+            exit 1
+          fi
+          force_all="${FORCE_ALL:-false}"
           is_weekly=false
-          if [ "$(date -u +%u)" = "6" ] || [ "${FORCE_ALL}" = "true" ]; then
+          if [ "$(date -u +%u)" = "6" ] || [ "${force_all}" = "true" ]; then
             is_weekly=true
           fi
-          echo "is_weekly=${is_weekly}" >> "$GITHUB_OUTPUT"
-          if [ "${RUN_NIGHTLY}" != "true" ]; then
-            echo "run_nightly=false: skipping Nightly suites."
-            echo "nightly_should_run=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "${FORCE_ALL}" = "true" ]; then
-            echo "force_all=true: running full Nightly and weekly suites."
-            echo "nightly_should_run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "${is_weekly}" = "true" ]; then
-            echo "Weekly sweep (Saturday UTC / Sunday BJT): running full Nightly suites."
-            echo "nightly_should_run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          recent="$(git log --since='26 hours ago' -n 1 --oneline)"
-          if [ -n "$recent" ]; then
-            echo "Recent commit detected ($recent): running full Nightly suites."
-            echo "nightly_should_run=true" >> "$GITHUB_OUTPUT"
+
+          only_clean="$(printf '%s' "${ONLY_JOBS:-}" | tr -d '[:space:]')"
+          tracks_clean="$(printf '%s' "${TRACKS:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          base_sha="$(printf '%s' "${BASE_SHA:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          delta_skipped=false
+          resolved_tracks="${tracks_clean}"
+          run_heavy=false
+          if [ -n "$only_clean" ]; then
+            echo "only_jobs=${ONLY_JOBS}: enabling targeted jobs."
+            run_heavy=true
+          elif [ "$mode" = "delta-nonintrusive" ]; then
+            if [ "${force_all}" = "true" ] || [ -z "$base_sha" ]; then
+              echo "mode=delta-nonintrusive: running Linux + Windows hardware only without touching macOS."
+              run_heavy=true
+            else
+              if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+                git fetch --no-tags --depth=50 origin "${base_sha}" 2>/dev/null || true
+              fi
+              if git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+                rm -f /tmp/hw-delta-scope.json
+                python3 tools/test_changed.py --base "${base_sha}" --scope-only --emit-json /tmp/hw-delta-scope.json
+                delta_parsed="$(python3 -c 'import json, pathlib, sys; d = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")); t = [str(x).strip() for x in (d.get("engine_tracks") or []) if str(x).strip()]; w = bool(t or d.get("full_ci") or d.get("run_core") or d.get("run_windows")); print(("true" if w else "false") + "|" + ",".join(t))' /tmp/hw-delta-scope.json)"
+                rm -f /tmp/hw-delta-scope.json
+                IFS='|' read -r delta_has_work delta_tracks <<< "$delta_parsed"
+                if [ -n "$tracks_clean" ]; then
+                  resolved_tracks="$tracks_clean"
+                  run_heavy=true
+                  echo "mode=delta-nonintrusive with base_sha=${base_sha} and explicit tracks=${resolved_tracks}: running Linux + Windows hardware only without touching macOS."
+                elif [ "$delta_has_work" = "true" ]; then
+                  resolved_tracks="${delta_tracks:-}"
+                  run_heavy=true
+                  echo "mode=delta-nonintrusive with base_sha=${base_sha} (resolved_tracks=${resolved_tracks:-default}): running Linux + Windows hardware only without touching macOS."
+                else
+                  delta_skipped=true
+                  run_heavy=false
+                  resolved_tracks=""
+                  echo "mode=delta-nonintrusive with base_sha=${base_sha}: zero engine/core/hardware changes detected; skipping hardware jobs."
+                fi
+              else
+                echo "::warning::mode=delta-nonintrusive could not resolve base_sha=${base_sha}; fail-closed to running Linux + Windows hardware without touching macOS."
+                delta_skipped=false
+                run_heavy=true
+              fi
+            fi
+          elif [ "${force_all}" = "true" ]; then
+            echo "force_all=true: running full hardware train and weekly suites."
+            run_heavy=true
+          elif [ "${is_weekly}" = "true" ]; then
+            echo "Weekly sweep (Saturday UTC / Sunday BJT): running full hardware train."
+            run_heavy=true
           else
-            echo "No commits on main in the last 26 hours: skipping Nightly suites."
-            echo "nightly_should_run=false" >> "$GITHUB_OUTPUT"
+            recent="$(git log --since='26 hours ago' -n 1 --oneline)"
+            if [ -n "$recent" ]; then
+              echo "Recent commit detected ($recent): running full hardware train."
+              run_heavy=true
+            else
+              echo "No commits on main in the last 26 hours: skipping heavy hardware train suites."
+              run_heavy=false
+            fi
+          fi
+
+          run_linux_full=false
+          run_linux_race=false
+          run_windows_full_a=false
+          run_windows_full_b=false
+          run_linux_hardware=false
+          run_windows_hardware=false
+          run_macos_hardware=false
+          run_weekly_linux_ui=false
+          run_weekly_windows_ui=false
+
+          if [ "$run_heavy" = "true" ]; then
+            if [ "$mode" = "delta-nonintrusive" ]; then
+              run_linux_hardware=true
+              run_windows_hardware=true
+            else
+              run_linux_full=true
+              run_linux_race=true
+              run_windows_full_a=true
+              run_windows_full_b=true
+              run_linux_hardware=true
+              run_windows_hardware=true
+              run_macos_hardware=true
+              if [ "$is_weekly" = "true" ]; then
+                run_weekly_linux_ui=true
+                run_weekly_windows_ui=true
+              fi
+            fi
+          fi
+
+          if [ -n "$only_clean" ]; then
+            sel_linux_full=false
+            sel_linux_race=false
+            sel_windows_full_a=false
+            sel_windows_full_b=false
+            sel_linux_hardware=false
+            sel_windows_hardware=false
+            sel_macos_hardware=false
+            sel_weekly_linux_ui=false
+            sel_weekly_windows_ui=false
+            IFS=',' read -r -a job_arr <<< "${ONLY_JOBS}"
+            for raw_job in "${job_arr[@]}"; do
+              job="$(printf '%s' "$raw_job" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              [ -z "$job" ] && continue
+              case "$job" in
+                linux-full) sel_linux_full=true ;;
+                linux-race) sel_linux_race=true ;;
+                windows-full)
+                  sel_windows_full_a=true
+                  sel_windows_full_b=true
+                  ;;
+                windows-full-a) sel_windows_full_a=true ;;
+                windows-full-b) sel_windows_full_b=true ;;
+                linux-hardware) sel_linux_hardware=true ;;
+                windows-hardware) sel_windows_hardware=true ;;
+                macos-hardware) sel_macos_hardware=true ;;
+                weekly-linux-ui) sel_weekly_linux_ui=true ;;
+                weekly-windows-ui) sel_weekly_windows_ui=true ;;
+                *)
+                  echo "::error::Unknown job ID in only_jobs: ${job}" >&2
+                  exit 1
+                  ;;
+              esac
+            done
+            if [ "$mode" = "delta-nonintrusive" ]; then
+              run_linux_full=false
+              run_linux_race=false
+              run_windows_full_a=false
+              run_windows_full_b=false
+              run_macos_hardware=false
+              run_weekly_linux_ui=false
+              run_weekly_windows_ui=false
+              run_linux_hardware="$sel_linux_hardware"
+              run_windows_hardware="$sel_windows_hardware"
+            else
+              run_linux_full="$sel_linux_full"
+              run_linux_race="$sel_linux_race"
+              run_windows_full_a="$sel_windows_full_a"
+              run_windows_full_b="$sel_windows_full_b"
+              run_linux_hardware="$sel_linux_hardware"
+              run_windows_hardware="$sel_windows_hardware"
+              run_macos_hardware="$sel_macos_hardware"
+              run_weekly_linux_ui="$sel_weekly_linux_ui"
+              run_weekly_windows_ui="$sel_weekly_windows_ui"
+            fi
+          fi
+
+          cat >> "$GITHUB_OUTPUT" <<EOF
+          mode=${mode}
+          is_weekly=${is_weekly}
+          run_heavy=${run_heavy}
+          delta_skipped=${delta_skipped}
+          resolved_tracks=${resolved_tracks}
+          run_linux_full=${run_linux_full}
+          run_linux_race=${run_linux_race}
+          run_windows_full_a=${run_windows_full_a}
+          run_windows_full_b=${run_windows_full_b}
+          run_linux_hardware=${run_linux_hardware}
+          run_windows_hardware=${run_windows_hardware}
+          run_macos_hardware=${run_macos_hardware}
+          run_weekly_linux_ui=${run_weekly_linux_ui}
+          run_weekly_windows_ui=${run_weekly_windows_ui}
+          EOF
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Hardware Verification Train Plan"
+              echo ""
+              echo "- mode: \`${mode}\` | is_weekly: \`${is_weekly}\` | run_heavy: \`${run_heavy}\` | delta_skipped: \`${delta_skipped}\`"
+              [ -n "${ONLY_JOBS:-}" ] && echo "- only_jobs: \`${ONLY_JOBS}\`"
+              [ -n "${TRACKS:-}" ] && echo "- tracks: \`${TRACKS}\`"
+              [ -n "${resolved_tracks}" ] && echo "- resolved_tracks: \`${resolved_tracks}\`"
+              [ -n "${BASE_SHA:-}" ] && echo "- base_sha: \`${BASE_SHA}\`"
+              echo "- jobs: linux-full=${run_linux_full}, linux-race=${run_linux_race}, windows-full-a=${run_windows_full_a}, windows-full-b=${run_windows_full_b}, linux-hardware=${run_linux_hardware}, windows-hardware=${run_windows_hardware}, macos-hardware=${run_macos_hardware}, weekly-linux-ui=${run_weekly_linux_ui}, weekly-windows-ui=${run_weekly_windows_ui}"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Probe all self-hosted runners once
@@ -117,92 +285,11 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: python3 tools/release_ci.py probe-runners
 
-      - name: Setup mise toolchain
-        if: github.event_name != 'workflow_dispatch' || inputs.run_engine_gate
-        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-        with:
-          cache: true
-
-      - name: Discover upstream engine candidates and plan runner matrix
-        id: engine
-        if: github.event_name != 'workflow_dispatch' || inputs.run_engine_gate
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-          ENGINE_GATE_MACOS_RUNNER: ${{ vars.ENGINE_GATE_MACOS_RUNNER || vars.MACOS_SELF_HOSTED_RUNNER }}
-          ENGINE_GATE_LINUX_RUNNER: ${{ vars.ENGINE_GATE_LINUX_RUNNER }}
-          ENGINE_GATE_WINDOWS_RUNNER: ${{ vars.ENGINE_GATE_WINDOWS_RUNNER }}
-          INPUT_FORCE_ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_all }}
-          INPUT_TRACKS: ${{ inputs.tracks || '' }}
-        run: |
-          set -euo pipefail
-          args=(
-            discover
-            --base engines/verified.json
-            --out-dir /tmp/engine-gate-plan
-            --workers 6
-            --github-output "$GITHUB_OUTPUT"
-          )
-          if [ "${INPUT_FORCE_ALL}" = "true" ]; then
-            args+=(--force-all)
-          fi
-          if [ -n "${INPUT_TRACKS}" ]; then
-            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
-            for t in "${track_arr[@]}"; do
-              t="$(echo "$t" | xargs)"
-              [ -n "$t" ] && args+=(--track "$t")
-            done
-          fi
-          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
-
-      - name: Stage changed Windows/Linux candidate artifacts to ephemeral R2 mirror
-        if: github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) && steps.engine.outputs.should_run == 'true' && (steps.engine.outputs.run_windows == 'true' || (steps.engine.outputs.run_linux == 'true' && steps.engine.outputs.linux_runner_json != '"ubuntu-24.04"'))
-        shell: bash
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          INPUT_TRACKS: ${{ inputs.tracks || '' }}
-        run: |
-          set -euo pipefail
-          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
-            echo "::notice::R2 secrets unavailable; skipping ephemeral R2 staging."
-            exit 0
-          fi
-          args=(
-            tools/engine_gate/r2_staging.py stage
-            --base engines/verified.json
-            --candidate /tmp/engine-gate-plan/candidate.json
-            --diff /tmp/engine-gate-plan/diff.json
-            --dispatch /tmp/engine-gate-plan/dispatch.json
-            --out-manifest /tmp/engine-gate-plan/r2-staged-keys.json
-            --bucket "${R2_BUCKET}"
-            --account-id "${R2_ACCOUNT_ID}"
-            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-            --soft-gb 7.5
-            --hard-gb 9.0
-            --max-file-mb 1500
-            --max-total-mb 2400
-            --workers 4
-          )
-          if [ -n "${INPUT_TRACKS}" ]; then
-            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
-            for t in "${track_arr[@]}"; do
-              t="$(echo "$t" | xargs)"
-              [ -n "$t" ] && args+=(--track "$t")
-            done
-          fi
-          mise exec -- python "${args[@]}"
-
       - name: Package and stage source archive for no-proxy Windows self-hosted runners
         id: source_stage
-        if: steps.engine.outputs.run_windows == 'true' || (steps.nightly.outputs.nightly_should_run == 'true' && steps.runners.outputs.windows_is_self_hosted == 'true')
+        if: steps.runners.outputs.windows_is_self_hosted == 'true' && (steps.scope.outputs.run_windows_hardware == 'true' || steps.scope.outputs.run_weekly_windows_ui == 'true')
         shell: bash
         env:
-          INPUT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -215,18 +302,21 @@ jobs:
           sha="$(sha256sum /tmp/daily-source/repo-source.tar.gz | awk '{print $1}')"
           echo "source_sha256=${sha}" >> "$GITHUB_OUTPUT"
           r2_url=""
-          if [ "${INPUT_DRY_RUN}" != "true" ] && [ "${GITHUB_REF}" = "refs/heads/main" ] && [ -n "${R2_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ] && [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ]; then
+          staged=false
+          if [ "${GITHUB_REF}" = "refs/heads/main" ] && [ -n "${R2_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ] && [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ]; then
             key="engines/staging/${sha}/repo-source.tar.gz"
             if AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
               aws s3 cp /tmp/daily-source/repo-source.tar.gz "s3://${R2_BUCKET}/${key}" \
               --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
               --no-progress --cache-control "public, max-age=86400"; then
               r2_url="https://updates.evolocal.ai/${key}"
+              staged=true
             else
               echo "::warning::Failed to stage repo-source.tar.gz to R2; Windows self-hosted will fall back to Actions artifact."
             fi
           fi
           echo "source_r2_url=${r2_url}" >> "$GITHUB_OUTPUT"
+          echo "source_staged=${staged}" >> "$GITHUB_OUTPUT"
 
       - name: Upload source archive artifact for no-proxy Windows fallback
         if: steps.source_stage.outputs.source_sha256 != ''
@@ -236,20 +326,12 @@ jobs:
           path: /tmp/daily-source/repo-source.tar.gz
           retention-days: 1
 
-      - name: Upload frozen candidate manifest bundle
-        if: steps.engine.outputs.should_run == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: engine-gate-candidate
-          path: /tmp/engine-gate-plan
-          retention-days: 7
-
-  # ── Phase 1A: Cloud Nightly (zero self-hosted contention) ──────────────────
+  # ── Cloud Full Suites (zero cross-OS barriers) ─────────────────────────────
 
   linux-full:
     name: linux full suite (ubuntu-24.04)
     needs: plan
-    if: needs.plan.outputs.nightly_should_run == 'true'
+    if: needs.plan.outputs.run_linux_full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -259,22 +341,23 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           cache: true
-      - name: Cache Go modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-
-      - name: Cache Go build (daily)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-daily-${{ github.sha }}
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
           restore-keys: |
-            go-build-${{ runner.os }}-daily-
-      - name: Cache uv (Pluvy)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Restore uv tools cache (Pluvy)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
           key: uv-tools-${{ runner.os }}-pluvy-0.0.8-ruff-0.17.3
@@ -363,7 +446,7 @@ jobs:
   linux-race:
     name: linux full race (ubuntu-24.04)
     needs: plan
-    if: needs.plan.outputs.nightly_should_run == 'true'
+    if: needs.plan.outputs.run_linux_race == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -375,20 +458,21 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           cache: true
-      - name: Cache Go modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-
-      - name: Cache Go build (race)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore Go build cache (race)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-race-${{ github.sha }}
+          key: go-build-${{ runner.os }}-race-v1-${{ hashFiles('go.sum') }}-
           restore-keys: |
-            go-build-${{ runner.os }}-race-
+            go-build-${{ runner.os }}-race-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-race-v1-
       - name: Go core & Studio backend race-detector tests
         shell: bash
         env:
@@ -414,7 +498,7 @@ jobs:
   windows-full-a:
     name: windows core, installer & studio unit (windows-2025)
     needs: plan
-    if: needs.plan.outputs.nightly_should_run == 'true'
+    if: needs.plan.outputs.run_windows_full_a == 'true'
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -469,7 +553,7 @@ jobs:
   windows-full-b:
     name: windows studio e2e & installer smoke (windows-2025)
     needs: plan
-    if: needs.plan.outputs.nightly_should_run == 'true'
+    if: needs.plan.outputs.run_windows_full_b == 'true'
     runs-on: windows-2025
     timeout-minutes: 25
     env:
@@ -525,461 +609,13 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: '& ../tools/verify_windows_installer.ps1'
 
-  # ── Phase 1B: 3-Host Real-Hardware Engine Gate ─────────────────────────────
+  # ── Parallel 3-Host Real Hardware Verification (zero cross-OS barriers) ────
 
-  engine-gate-macos:
-    name: engine gate macOS arm64 (Metal)
+  linux-hardware:
+    name: model e2e Linux (${{ needs.plan.outputs.linux_self_hosted == 'true' && 'self-hosted' || 'ubuntu-24.04' }})
     needs: plan
-    if: needs.plan.outputs.engine_should_run == 'true' && needs.plan.outputs.run_macos == 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.macos_runner_json) }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-      - name: Clean previous workspace artifacts
-        shell: bash
-        run: rm -rf "${{ runner.temp }}/engine-gate-work"
-      - name: Download frozen candidate bundle
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: engine-gate-candidate
-          path: ${{ runner.temp }}/engine-gate-work/plan
-      - name: Run pipelined macOS integration gate
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
-          INPUT_TRACKS: ${{ inputs.tracks || '' }}
-          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
-        run: |
-          set -euo pipefail
-          args=(
-            run-host
-            --base engines/verified.json
-            --candidate "${WORK_ROOT}/plan/candidate.json"
-            --out-dir "${WORK_ROOT}/out"
-            --prepare-workers 4
-            --retries 1
-            --allow-partial-exit
-          )
-          [ "${RUN_MODE}" = "full" ] && args+=(--force-all)
-          if [ -n "${INPUT_TRACKS}" ]; then
-            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
-            for t in "${track_arr[@]}"; do
-              t="$(echo "$t" | xargs)"
-              [ -n "$t" ] && args+=(--track "$t")
-            done
-          fi
-          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
-      - name: Upload macOS attestations and diagnostics
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: engine-gate-results-macos
-          path: ${{ runner.temp }}/engine-gate-work/out
-          if-no-files-found: warn
-          retention-days: 7
-
-  engine-gate-linux:
-    name: engine gate Linux x64
-    needs: plan
-    if: needs.plan.outputs.engine_should_run == 'true' && needs.plan.outputs.run_linux == 'true'
+    if: needs.plan.outputs.run_linux_hardware == 'true'
     runs-on: ${{ fromJSON(needs.plan.outputs.linux_runner_json) }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-      - name: Setup mise toolchain (GitHub-hosted fallback only)
-        if: needs.plan.outputs.linux_runner_json == '"ubuntu-24.04"'
-        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-        with:
-          cache: true
-      - name: Clean previous workspace artifacts
-        shell: bash
-        run: rm -rf "${{ runner.temp }}/engine-gate-work"
-      - name: Download frozen candidate bundle
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: engine-gate-candidate
-          path: ${{ runner.temp }}/engine-gate-work/plan
-      - name: Warm Linux artifact cache from R2 staging mirror
-        if: needs.plan.outputs.linux_runner_json != '"ubuntu-24.04"'
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
-        run: |
-          set -euo pipefail
-          if [ -f "${WORK_ROOT}/plan/r2-staged-keys.json" ]; then
-            mise exec -- python tools/engine_gate/r2_staging.py warm \
-              --candidate "${WORK_ROOT}/plan/candidate.json" \
-              --staged-manifest "${WORK_ROOT}/plan/r2-staged-keys.json" \
-              --timeout 480
-          fi
-      - name: Run pipelined Linux integration gate
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
-          INPUT_TRACKS: ${{ inputs.tracks || '' }}
-          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
-        run: |
-          set -euo pipefail
-          args=(
-            run-host
-            --base engines/verified.json
-            --candidate "${WORK_ROOT}/plan/candidate.json"
-            --out-dir "${WORK_ROOT}/out"
-            --prepare-workers 4
-            --retries 1
-            --allow-partial-exit
-          )
-          [ "${RUN_MODE}" = "full" ] && args+=(--force-all)
-          if [ -n "${INPUT_TRACKS}" ]; then
-            IFS=',' read -r -a track_arr <<< "${INPUT_TRACKS}"
-            for t in "${track_arr[@]}"; do
-              t="$(echo "$t" | xargs)"
-              [ -n "$t" ] && args+=(--track "$t")
-            done
-          fi
-          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
-      - name: Upload Linux attestations and diagnostics
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: engine-gate-results-linux
-          path: ${{ runner.temp }}/engine-gate-work/out
-          if-no-files-found: warn
-          retention-days: 7
-
-  engine-gate-windows:
-    name: engine gate Windows x64 (RTX)
-    needs: plan
-    if: needs.plan.outputs.engine_should_run == 'true' && needs.plan.outputs.run_windows == 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.windows_runner_json) }}
-    timeout-minutes: 30
-    steps:
-      - name: Fetch verified source archive from R2 staging (no-proxy Windows)
-        id: source_r2
-        if: needs.plan.outputs.source_r2_url != '' && needs.plan.outputs.source_sha256 != ''
-        shell: pwsh
-        env:
-          SOURCE_R2_URL: ${{ needs.plan.outputs.source_r2_url }}
-          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $dir = Join-Path $env:RUNNER_TEMP 'daily-source'
-          Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $tarball = Join-Path $dir 'repo-source.tar.gz'
-          $ok = $false
-          if ($env:SOURCE_R2_URL.StartsWith('https://updates.evolocal.ai/engines/staging/')) {
-            & curl.exe -sSL --fail --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 -o $tarball $env:SOURCE_R2_URL
-            if ($LASTEXITCODE -eq 0 -and (Test-Path $tarball)) {
-              $actual = (Get-FileHash -Algorithm SHA256 -Path $tarball).Hash.ToLowerInvariant()
-              if ($actual -eq $env:SOURCE_SHA256.ToLowerInvariant()) {
-                $ok = $true
-              } else {
-                Remove-Item -Force $tarball -ErrorAction SilentlyContinue
-              }
-            }
-          }
-          "ready=$($ok.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          exit 0
-      - name: Download source archive artifact (fallback)
-        if: steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: daily-repo-source
-          path: ${{ runner.temp }}/daily-source
-      - name: Verify and extract no-proxy source archive
-        if: needs.plan.outputs.source_sha256 != ''
-        shell: pwsh
-        env:
-          SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $tarball = Join-Path $env:RUNNER_TEMP 'daily-source\repo-source.tar.gz'
-          if (-not (Test-Path $tarball)) { throw "Missing source archive at $tarball" }
-          $actual = (Get-FileHash -Algorithm SHA256 -Path $tarball).Hash.ToLowerInvariant()
-          if ($actual -ne $env:SOURCE_SHA256.ToLowerInvariant()) {
-            throw "Source archive SHA-256 mismatch: expected $($env:SOURCE_SHA256) got $actual"
-          }
-          if (Test-Path '.git') {
-            Get-ChildItem -Path '.git' -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Attributes = 'Normal' }
-          }
-          Get-ChildItem -Force | Remove-Item -Recurse -Force
-          & tar.exe -xzf $tarball -C $PWD
-          if ($LASTEXITCODE -ne 0) { throw "tar.exe extraction failed (exit $LASTEXITCODE)" }
-          Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'daily-source') -ErrorAction SilentlyContinue
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: needs.plan.outputs.source_sha256 == ''
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-      - name: Clean previous workspace artifacts
-        shell: pwsh
-        run: Remove-Item -Recurse -Force "$env:RUNNER_TEMP\engine-gate-work" -ErrorAction SilentlyContinue
-      - name: Download frozen candidate bundle
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: engine-gate-candidate
-          path: ${{ runner.temp }}/engine-gate-work/plan
-      - name: Warm Windows artifact cache from R2 staging mirror
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
-        run: |
-          if (Test-Path "$env:WORK_ROOT\plan\r2-staged-keys.json") {
-            mise exec -- python tools/engine_gate/r2_staging.py warm `
-              --candidate "$env:WORK_ROOT\plan\candidate.json" `
-              --staged-manifest "$env:WORK_ROOT\plan\r2-staged-keys.json" `
-              --timeout 480
-          }
-      - name: Run pipelined Windows integration gate
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
-          INPUT_TRACKS: ${{ inputs.tracks || '' }}
-          WORK_ROOT: ${{ runner.temp }}/engine-gate-work
-        run: |
-          $argsList = @(
-            "tools/engine_gate/pipeline.py", "run-host",
-            "--base", "engines/verified.json",
-            "--candidate", "$env:WORK_ROOT\plan\candidate.json",
-            "--out-dir", "$env:WORK_ROOT\out",
-            "--prepare-workers", "3",
-            "--prepare-timeout", "600",
-            "--retries", "1",
-            "--allow-partial-exit"
-          )
-          if ($env:RUN_MODE -eq "full") { $argsList += "--force-all" }
-          if ($env:INPUT_TRACKS) {
-            foreach ($t in ($env:INPUT_TRACKS -split ",")) {
-              $trimmed = $t.Trim()
-              if ($trimmed) { $argsList += @("--track", $trimmed) }
-            }
-          }
-          mise exec -- python @argsList
-      - name: Upload Windows attestations and diagnostics
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: engine-gate-results-windows
-          path: ${{ runner.temp }}/engine-gate-work/out
-          if-no-files-found: warn
-          retention-days: 7
-
-  engine-gate-finalize:
-    name: Promote verified engines, triage failures, and R2 sync/GC
-    needs: [plan, engine-gate-macos, engine-gate-linux, engine-gate-windows]
-    if: always() && !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.engine_should_run == 'true' || needs.plan.outputs.is_weekly == 'true')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    environment: github-release
-    concurrency:
-      group: r2-updates-publish
-      cancel-in-progress: false
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Setup mise toolchain
-        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-        with:
-          cache: true
-      - name: Cache Go modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-
-      - name: Cache Go build (engine-gate)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-engine-gate-${{ github.sha }}
-          restore-keys: |
-            go-build-${{ runner.os }}-engine-gate-
-      - name: Download candidate and all host gate results
-        if: needs.plan.outputs.engine_should_run == 'true'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          pattern: engine-gate-*
-          path: /tmp/engine-gate-artifacts
-      - name: Promote verified upgrades, upsert PR, and file deduplicated issues
-        id: finalize
-        if: needs.plan.outputs.engine_should_run == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-          IS_MAIN_REF: ${{ github.ref == 'refs/heads/main' }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          args=(
-            finalize
-            --base engines/verified.json
-            --candidate /tmp/engine-gate-artifacts/engine-gate-candidate/candidate.json
-            --out-dir /tmp/engine-gate-finalize
-            --write-manifest engines/verified.json
-            --repo "${GITHUB_REPOSITORY}"
-            --github-output "${GITHUB_OUTPUT}"
-            --step-summary "${GITHUB_STEP_SUMMARY}"
-          )
-          for d in /tmp/engine-gate-artifacts/engine-gate-results-*; do
-            [ -d "$d/attestations" ] && args+=(--attestations "$d/attestations")
-            [ -d "$d/diagnostics" ] && args+=(--diagnostics "$d/diagnostics")
-          done
-          if [ "${IS_MAIN_REF}" = "true" ] && [ "${INPUT_DRY_RUN}" != "true" ]; then
-            args+=(--open-pr --auto-merge --report-issues --report-auto-heal-issues)
-          else
-            echo "Non-main ref or dry_run=true: forcing --dry-run (no PR/issue writes)."
-            args+=(--dry-run)
-          fi
-          set +e
-          mise exec -- python tools/engine_gate/pipeline.py "${args[@]}"
-          rc=$?
-          set -e
-          echo "finalize_exit=${rc}" >> "$GITHUB_OUTPUT"
-          if [ "${rc}" -eq 1 ]; then
-            exit 1
-          fi
-      - name: Upload finalize summary and heal plan
-        if: always() && needs.plan.outputs.engine_should_run == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: engine-gate-finalize
-          path: /tmp/engine-gate-finalize
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Sync auto-merged verified engines to Cloudflare R2
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.finalize.outputs.pr_merged == 'true' }}
-        shell: bash
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
-            echo "::error::Missing required Cloudflare R2 secrets for post-merge R2 sync." >&2
-            exit 1
-          fi
-          git fetch --no-tags origin main
-          git checkout -B main origin/main
-          mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
-          mise exec -- go run ./cmd/inferyard engine mirror-manifest --out /tmp/engine-mirror-manifest.json
-          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          mise exec -- python tools/sync_r2_engines.py \
-            --manifest-json /tmp/engine-mirror-manifest.json \
-            --verified-json engines/verified.json \
-            --bucket "${R2_BUCKET}" --account-id "${R2_ACCOUNT_ID}" --endpoint-url "${ENDPOINT}" \
-            --soft-gb 7.5 --hard-gb 9.0 --grace-days 14 --keep-releases 1 --prune
-          mise exec -- python tools/ensure_r2_cors.py \
-            --bucket "${R2_BUCKET}" --endpoint-url "${ENDPOINT}"
-          mise exec -- python tools/release_r2_smoke.py \
-            --engines-only \
-            --expected-engines-json /tmp/engine-mirror-manifest.json \
-            --expected-verified-json engines/verified.json
-      - name: Weekly R2 budget GC and mirror health check
-        if: ${{ !cancelled() && needs.plan.outputs.is_weekly == 'true' && steps.finalize.outputs.pr_merged != 'true' && github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
-        shell: bash
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
-            echo "::error::Missing required Cloudflare R2 secrets for weekly R2 GC." >&2
-            exit 1
-          fi
-          git fetch --no-tags origin main
-          git checkout -B main origin/main
-          mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
-          mise exec -- go run ./cmd/inferyard engine mirror-manifest --out /tmp/engine-mirror-manifest.json
-          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          mise exec -- python tools/sync_r2_engines.py \
-            --manifest-json /tmp/engine-mirror-manifest.json \
-            --verified-json engines/verified.json \
-            --bucket "${R2_BUCKET}" --account-id "${R2_ACCOUNT_ID}" --endpoint-url "${ENDPOINT}" \
-            --soft-gb 7.5 --hard-gb 9.0 --grace-days 14 --keep-releases 1 --prune
-          mise exec -- python tools/ensure_r2_cors.py \
-            --bucket "${R2_BUCKET}" --endpoint-url "${ENDPOINT}"
-          mise exec -- python tools/release_r2_smoke.py \
-            --engines-only \
-            --expected-engines-json /tmp/engine-mirror-manifest.json \
-            --expected-verified-json engines/verified.json
-      - name: Surface AUTO_HEAL action required (exit 2)
-        if: steps.finalize.outputs.finalize_exit == '2'
-        shell: bash
-        run: |
-          echo "::warning::One or more engine tracks require InferYard adapter repair (AUTO_HEAL). Inspect heal-plan.md or the filed GitHub issue."
-          exit 1
-      - name: Surface engine gate awaiting-runner warning
-        if: steps.finalize.outputs.awaiting_runner_count != '' && steps.finalize.outputs.awaiting_runner_count != '0'
-        shell: bash
-        env:
-          AWAITING_COUNT: ${{ steps.finalize.outputs.awaiting_runner_count }}
-          AWAITING_TRACKS: ${{ steps.finalize.outputs.awaiting_runner_tracks }}
-        run: |
-          echo "::warning::Engine gate left ${AWAITING_COUNT} track(s) unverified (AWAIT_RUNNER): ${AWAITING_TRACKS}. Inspect engine-gate-finalize/heal-plan.md and self-hosted host lock state."
-      - name: Clean up ephemeral R2 staging objects
-        if: always() && github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) && needs.plan.outputs.engine_should_run == 'true'
-        shell: bash
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
-            exit 0
-          fi
-          args=(
-            tools/engine_gate/r2_staging.py cleanup
-            --bucket "${R2_BUCKET}"
-            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-            --max-age-hours 24
-          )
-          if [ -f /tmp/engine-gate-artifacts/engine-gate-candidate/r2-staged-keys.json ]; then
-            args+=(--staged-manifest /tmp/engine-gate-artifacts/engine-gate-candidate/r2-staged-keys.json)
-          fi
-          mise exec -- python "${args[@]}"
-
-  # ── Phase 2: Self-Hosted Hardware Nightly & Weekly Native UI ───────────────
-
-  model-e2e-linux:
-    name: model e2e Linux (${{ needs.plan.outputs.linux_self_hosted_online == 'true' && 'self-hosted' || 'ubuntu-24.04' }})
-    needs: [plan, engine-gate-macos, engine-gate-linux, engine-gate-windows]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.nightly_should_run == 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.linux_self_hosted_json) }}
     timeout-minutes: 20
     env:
       CGO_ENABLED: "0"
@@ -989,33 +625,34 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-        if: needs.plan.outputs.linux_self_hosted_online != 'true'
+        if: needs.plan.outputs.linux_self_hosted != 'true'
         with:
           cache: true
-      - name: Cache Go modules
-        if: needs.plan.outputs.linux_self_hosted_online != 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore Go modules cache (cloud fallback)
+        if: needs.plan.outputs.linux_self_hosted != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-
-      - name: Cache Go build (daily)
-        if: needs.plan.outputs.linux_self_hosted_online != 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: Restore Go build cache (nocgo, cloud fallback)
+        if: needs.plan.outputs.linux_self_hosted != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-daily-${{ github.sha }}
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
           restore-keys: |
-            go-build-${{ runner.os }}-daily-
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
       - name: Cache downloaded assets (cloud fallback)
-        if: needs.plan.outputs.linux_self_hosted_online != 'true'
+        if: needs.plan.outputs.linux_self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
           key: model-e2e-ubuntu-24.04-tiny-gemma4-vl-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py', 'tools/engine_gate/fixtures.py') }}
       - name: Prepare local persistent assets dir (self-hosted)
-        if: needs.plan.outputs.linux_self_hosted_online == 'true'
+        if: needs.plan.outputs.linux_self_hosted == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -1025,35 +662,63 @@ jobs:
       - name: Download assets and run Linux model E2E
         shell: bash
         env:
-          IS_SELF_HOSTED: ${{ needs.plan.outputs.linux_self_hosted_online }}
-          SMOKE_CASES: ${{ needs.plan.outputs.linux_self_hosted_online == 'true' && '6' || '2' }}
+          IS_SELF_HOSTED: ${{ needs.plan.outputs.linux_self_hosted }}
+          SMOKE_CASES: ${{ needs.plan.outputs.linux_self_hosted == 'true' && '6' || '2' }}
+          RESOLVED_TRACKS: ${{ needs.plan.outputs.resolved_tracks }}
         run: |
           set -euo pipefail
+          echo "Linux model E2E resolved_tracks=${RESOLVED_TRACKS:-default}"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            echo "- linux-hardware resolved_tracks: \`${RESOLVED_TRACKS:-default}\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          tracks_json="$(mise exec -- python tools/model_e2e/fetch_assets.py select-tracks \
+            --manifest engines/verified.json \
+            --platform linux/amd64 \
+            --backend cpu \
+            --default-track llama-cpp-prism \
+            --tracks "${RESOLVED_TRACKS:-}")"
+          selected_rows=()
+          while IFS= read -r row; do
+            [ -n "$row" ] && selected_rows+=("$row")
+          done < <(TRACKS_JSON="$tracks_json" mise exec -- python -c 'import json, os; [print(x["track"] + "|" + x["backend"]) for x in json.loads(os.environ["TRACKS_JSON"])]')
+          if [ "${#selected_rows[@]}" -eq 0 ]; then
+            echo "::notice::No Linux llama-cpp model E2E tracks applicable for resolved_tracks=${RESOLVED_TRACKS:-default}; skipping."
+            exit 0
+          fi
           mkdir -p e2e-assets
           model_file="$(mise exec -- python tools/model_e2e/fetch_assets.py fetch-model --dest-dir e2e-assets)"
-          engine_args=(
-            tools/model_e2e/fetch_assets.py fetch-engine
-            --manifest engines/verified.json
-            --track llama-cpp-prism
-            --platform linux/amd64
-            --backend cpu
-            --dest-dir e2e-assets
-          )
-          if [ "${IS_SELF_HOSTED}" = "true" ]; then
-            engine_args+=(--prefer-mirror)
-          fi
-          engine_json="$(mise exec -- python "${engine_args[@]}")"
-          engine_archive="$(ENGINE_JSON="$engine_json" mise exec -- python -c 'import json, os; print(json.loads(os.environ["ENGINE_JSON"])["engine_archive"])')"
           cli_bin="$RUNNER_TEMP/inferyard-e2e-bin/inferyard"
           rm -rf "$RUNNER_TEMP/inferyard-e2e"
           mkdir -p "$(dirname "$cli_bin")"
           mise exec -- go build -o "$cli_bin" ./cmd/inferyard
-          mise exec -- python tools/model_e2e/ci_model_e2e.py \
-            --cli "$cli_bin" \
-            --model "$model_file" \
-            --engine-archive "$engine_archive" \
-            --smoke-cases "${SMOKE_CASES}" \
-            --out "$RUNNER_TEMP/inferyard-e2e"
+          multi=0
+          [ "${#selected_rows[@]}" -gt 1 ] && multi=1
+          for row in "${selected_rows[@]}"; do
+            IFS='|' read -r track backend <<< "$row"
+            echo "Running Linux model E2E for track=${track} backend=${backend}"
+            engine_args=(
+              tools/model_e2e/fetch_assets.py fetch-engine
+              --manifest engines/verified.json
+              --track "$track"
+              --platform linux/amd64
+              --backend "$backend"
+              --dest-dir e2e-assets
+            )
+            if [ "${IS_SELF_HOSTED}" = "true" ]; then
+              engine_args+=(--prefer-mirror)
+            fi
+            engine_json="$(mise exec -- python "${engine_args[@]}")"
+            engine_archive="$(ENGINE_JSON="$engine_json" mise exec -- python -c 'import json, os; print(json.loads(os.environ["ENGINE_JSON"])["engine_archive"])')"
+            run_out="$RUNNER_TEMP/inferyard-e2e"
+            [ "$multi" -eq 1 ] && run_out="$RUNNER_TEMP/inferyard-e2e/${track}"
+            rm -rf "$run_out"
+            mise exec -- python tools/model_e2e/ci_model_e2e.py \
+              --cli "$cli_bin" \
+              --model "$model_file" \
+              --engine-archive "$engine_archive" \
+              --smoke-cases "${SMOKE_CASES}" \
+              --out "$run_out"
+          done
       - name: Collect E2E output
         if: always()
         shell: bash
@@ -1066,6 +731,14 @@ jobs:
           if [ -f "$RUNNER_TEMP/inferyard-e2e/server.log" ]; then
             cp "$RUNNER_TEMP/inferyard-e2e/server.log" e2e-output/
           fi
+          for sub in "$RUNNER_TEMP/inferyard-e2e"/*; do
+            [ -d "$sub" ] || continue
+            name="$(basename "$sub")"
+            [ "$name" = "bench-work" ] && continue
+            mkdir -p "e2e-output/${name}"
+            [ -d "$sub/bench-work/report" ] && cp -r "$sub/bench-work/report" "e2e-output/${name}/report"
+            [ -f "$sub/server.log" ] && cp "$sub/server.log" "e2e-output/${name}/"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -1078,23 +751,23 @@ jobs:
         shell: bash
         run: rm -rf "$RUNNER_TEMP/inferyard-e2e" "$RUNNER_TEMP/inferyard-e2e-bin"
 
-  model-e2e-windows:
-    name: model e2e Windows (${{ needs.plan.outputs.windows_self_hosted_online == 'true' && 'self-hosted' || 'windows-2025' }})
-    needs: [plan, engine-gate-macos, engine-gate-linux, engine-gate-windows]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.nightly_should_run == 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.windows_self_hosted_json) }}
+  windows-hardware:
+    name: model e2e Windows (${{ needs.plan.outputs.windows_self_hosted == 'true' && 'self-hosted' || 'windows-2025' }})
+    needs: plan
+    if: needs.plan.outputs.run_windows_hardware == 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.windows_runner_json) }}
     timeout-minutes: 20
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
     steps:
       - name: Exclude CI workspace and Go caches from Windows Defender (cloud fallback)
-        if: needs.plan.outputs.windows_self_hosted_online != 'true'
+        if: needs.plan.outputs.windows_self_hosted != 'true'
         shell: pwsh
         run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP" -ErrorAction SilentlyContinue
       - name: Fetch verified source archive from R2 staging (no-proxy Windows self-hosted)
         id: source_r2
-        if: needs.plan.outputs.windows_self_hosted_online == 'true' && needs.plan.outputs.source_r2_url != '' && needs.plan.outputs.source_sha256 != ''
+        if: needs.plan.outputs.windows_self_hosted == 'true' && needs.plan.outputs.source_r2_url != '' && needs.plan.outputs.source_sha256 != ''
         shell: pwsh
         env:
           SOURCE_R2_URL: ${{ needs.plan.outputs.source_r2_url }}
@@ -1120,13 +793,13 @@ jobs:
           "ready=$($ok.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           exit 0
       - name: Download source archive artifact (no-proxy Windows fallback)
-        if: needs.plan.outputs.windows_self_hosted_online == 'true' && steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
+        if: needs.plan.outputs.windows_self_hosted == 'true' && steps.source_r2.outputs.ready != 'true' && needs.plan.outputs.source_sha256 != ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: daily-repo-source
           path: ${{ runner.temp }}/daily-source
       - name: Verify and extract no-proxy source archive (self-hosted Windows)
-        if: needs.plan.outputs.windows_self_hosted_online == 'true' && needs.plan.outputs.source_sha256 != ''
+        if: needs.plan.outputs.windows_self_hosted == 'true' && needs.plan.outputs.source_sha256 != ''
         shell: pwsh
         env:
           SOURCE_SHA256: ${{ needs.plan.outputs.source_sha256 }}
@@ -1146,15 +819,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "tar.exe extraction failed (exit $LASTEXITCODE)" }
           Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'daily-source') -ErrorAction SilentlyContinue
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: needs.plan.outputs.windows_self_hosted_online != 'true' || needs.plan.outputs.source_sha256 == ''
+        if: needs.plan.outputs.windows_self_hosted != 'true' || needs.plan.outputs.source_sha256 == ''
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-        if: needs.plan.outputs.windows_self_hosted_online != 'true'
+        if: needs.plan.outputs.windows_self_hosted != 'true'
         with:
           cache: true
       - name: Cache Go modules (cloud fallback)
-        if: needs.plan.outputs.windows_self_hosted_online != 'true'
+        if: needs.plan.outputs.windows_self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/go/pkg/mod
@@ -1162,7 +835,7 @@ jobs:
           restore-keys: |
             go-mod-${{ runner.os }}-
       - name: Cache downloaded assets (cloud fallback)
-        if: needs.plan.outputs.windows_self_hosted_online != 'true'
+        if: needs.plan.outputs.windows_self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
@@ -1170,10 +843,16 @@ jobs:
       - name: Download assets and run Windows model E2E
         shell: pwsh
         env:
-          IS_SELF_HOSTED: ${{ needs.plan.outputs.windows_self_hosted_online }}
-          SMOKE_CASES: ${{ needs.plan.outputs.windows_self_hosted_online == 'true' && '6' || '2' }}
+          IS_SELF_HOSTED: ${{ needs.plan.outputs.windows_self_hosted }}
+          SMOKE_CASES: ${{ needs.plan.outputs.windows_self_hosted == 'true' && '6' || '2' }}
+          RESOLVED_TRACKS: ${{ needs.plan.outputs.resolved_tracks }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $resolvedLabel = if ([string]::IsNullOrWhiteSpace($env:RESOLVED_TRACKS)) { 'default' } else { $env:RESOLVED_TRACKS }
+          Write-Output "Windows model E2E resolved_tracks=$resolvedLabel"
+          if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
+            ('- windows-hardware resolved_tracks: `{0}`' -f $resolvedLabel) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
           if ($env:IS_SELF_HOSTED -eq 'true') {
             $assetDir = Join-Path $env:LOCALAPPDATA 'inferyard-ci\model-e2e-windows'
           } else {
@@ -1195,40 +874,73 @@ jobs:
           $selectedMode = [string]$preflightDoc.recommendation.selected.mode
           Remove-Item -Recurse -Force $probeDir -ErrorAction SilentlyContinue
           $backend = if ($selectedMode -eq 'cuda') { 'cuda' } else { 'cpu' }
-          $fetchArgs = @(
-            'tools/model_e2e/fetch_assets.py', 'fetch-engine',
-            '--manifest', 'engines/verified.json',
-            '--track', 'llama-cpp-prism-win',
-            '--platform', 'windows/amd64',
-            '--backend', $backend,
-            '--dest-dir', $assetDir
-          )
-          if ($env:IS_SELF_HOSTED -eq 'true') { $fetchArgs += '--prefer-mirror' }
-          $engineJson = mise exec -- python @fetchArgs
-          if ($LASTEXITCODE -ne 0) { throw "Failed to fetch verified Windows engine from engines/verified.json" }
-          $engineInfo = $engineJson | ConvertFrom-Json
-          $e2eArgs = @(
-            'tools/model_e2e/ci_model_e2e.py',
-            '--cli', $cliBin,
-            '--model', $modelFile,
-            '--engine-archive', [string]$engineInfo.engine_archive,
-            '--smoke-cases', $env:SMOKE_CASES,
-            '--out', $outDir
-          )
-          if ($engineInfo.runtime_archives -and $engineInfo.runtime_archives.Count -gt 0) {
-            $e2eArgs += @('--runtime-archive', [string]$engineInfo.runtime_archives[0])
+          $selectJson = mise exec -- python tools/model_e2e/fetch_assets.py select-tracks `
+            --manifest engines/verified.json `
+            --platform windows/amd64 `
+            --backend $backend `
+            --default-track llama-cpp-prism-win `
+            --tracks "$env:RESOLVED_TRACKS"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to select Windows model E2E tracks from engines/verified.json" }
+          $selectedTracks = @($selectJson | ConvertFrom-Json | Where-Object { $null -ne $_ })
+          if ($selectedTracks.Count -eq 0) {
+            Write-Output "::notice::No Windows llama-cpp model E2E tracks applicable for resolved_tracks=$resolvedLabel; skipping."
+            exit 0
           }
-          mise exec -- python @e2eArgs
+          $multi = $selectedTracks.Count -gt 1
+          foreach ($entry in $selectedTracks) {
+            $track = [string]$entry.track
+            $trackBackend = [string]$entry.backend
+            Write-Output "Running Windows model E2E for track=$track backend=$trackBackend"
+            $fetchArgs = @(
+              'tools/model_e2e/fetch_assets.py', 'fetch-engine',
+              '--manifest', 'engines/verified.json',
+              '--track', $track,
+              '--platform', 'windows/amd64',
+              '--backend', $trackBackend,
+              '--dest-dir', $assetDir
+            )
+            if ($env:IS_SELF_HOSTED -eq 'true') { $fetchArgs += '--prefer-mirror' }
+            $engineJson = mise exec -- python @fetchArgs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to fetch verified Windows engine ($track/$trackBackend) from engines/verified.json" }
+            $engineInfo = $engineJson | ConvertFrom-Json
+            $runOut = if ($multi) { Join-Path $outDir $track } else { $outDir }
+            Remove-Item -Recurse -Force $runOut -ErrorAction SilentlyContinue
+            $e2eArgs = @(
+              'tools/model_e2e/ci_model_e2e.py',
+              '--cli', $cliBin,
+              '--model', $modelFile,
+              '--engine-archive', [string]$engineInfo.engine_archive,
+              '--smoke-cases', $env:SMOKE_CASES,
+              '--out', $runOut
+            )
+            if ($engineInfo.runtime_archives -and $engineInfo.runtime_archives.Count -gt 0) {
+              $e2eArgs += @('--runtime-archive', [string]$engineInfo.runtime_archives[0])
+            }
+            mise exec -- python @e2eArgs
+            if ($LASTEXITCODE -ne 0) { throw "Windows model E2E failed for track=$track (exit $LASTEXITCODE)" }
+          }
       - name: Collect E2E output
         if: always()
         shell: pwsh
         run: |
           Remove-Item -Recurse -Force e2e-output -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path e2e-output | Out-Null
-          $reportSrc = Join-Path $env:RUNNER_TEMP 'inferyard-e2e\bench-work\report'
+          $rootOut = Join-Path $env:RUNNER_TEMP 'inferyard-e2e'
+          $reportSrc = Join-Path $rootOut 'bench-work\report'
           if (Test-Path $reportSrc) { Copy-Item -Recurse -Force $reportSrc 'e2e-output\report' }
-          $logSrc = Join-Path $env:RUNNER_TEMP 'inferyard-e2e\server.log'
+          $logSrc = Join-Path $rootOut 'server.log'
           if (Test-Path $logSrc) { Copy-Item -Force $logSrc 'e2e-output\' }
+          if (Test-Path $rootOut) {
+            foreach ($sub in Get-ChildItem -Path $rootOut -Directory) {
+              if ($sub.Name -eq 'bench-work') { continue }
+              $destSub = Join-Path 'e2e-output' $sub.Name
+              New-Item -ItemType Directory -Force -Path $destSub | Out-Null
+              $subReport = Join-Path $sub.FullName 'bench-work\report'
+              if (Test-Path $subReport) { Copy-Item -Recurse -Force $subReport (Join-Path $destSub 'report') }
+              $subLog = Join-Path $sub.FullName 'server.log'
+              if (Test-Path $subLog) { Copy-Item -Force $subLog $destSub }
+            }
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -1243,11 +955,11 @@ jobs:
           Remove-Item -Recurse -Force "$env:RUNNER_TEMP\inferyard-e2e" -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force "$env:RUNNER_TEMP\inferyard-e2e-bin" -ErrorAction SilentlyContinue
 
-  macos-suite:
-    name: macos suite (${{ needs.plan.outputs.darwin_is_self_hosted == 'true' && 'self-hosted' || 'macos-15' }})
-    needs: [plan, engine-gate-macos, engine-gate-linux, engine-gate-windows]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.nightly_should_run == 'true'
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner_json) }}
+  macos-hardware:
+    name: macos suite (${{ needs.plan.outputs.macos_self_hosted == 'true' && 'self-hosted macos-gui' || 'macos-15' }})
+    needs: plan
+    if: needs.plan.outputs.run_macos_hardware == 'true'
+    runs-on: ${{ fromJSON(needs.plan.outputs.macos_runner_json) }}
     timeout-minutes: 55
     outputs:
       need_model_fallback: ${{ steps.host_lock.outputs.need_model_fallback }}
@@ -1261,10 +973,10 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          install: ${{ needs.plan.outputs.darwin_is_self_hosted != 'true' }}
-          cache: ${{ needs.plan.outputs.darwin_is_self_hosted != 'true' }}
+          install: ${{ needs.plan.outputs.macos_self_hosted != 'true' }}
+          cache: ${{ needs.plan.outputs.macos_self_hosted != 'true' }}
       - name: Install mise tools (self-hosted macOS)
-        if: needs.plan.outputs.darwin_is_self_hosted == 'true'
+        if: needs.plan.outputs.macos_self_hosted == 'true'
         timeout-minutes: 5
         shell: bash
         env:
@@ -1278,21 +990,13 @@ jobs:
             mise install
           fi
       - name: Cache Go modules (hosted macOS)
-        if: needs.plan.outputs.darwin_is_self_hosted != 'true'
+        if: needs.plan.outputs.macos_self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-
-      - name: Cache Go build (hosted macOS)
-        if: needs.plan.outputs.darwin_is_self_hosted != 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/Library/Caches/go-build
-          key: go-build-${{ runner.os }}-daily-${{ github.sha }}
-          restore-keys: |
-            go-build-${{ runner.os }}-daily-
       - name: Mark macOS toolchain ready
         id: env_ready
         shell: bash
@@ -1395,7 +1099,7 @@ jobs:
         if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         shell: bash
         env:
-          IS_SELF_HOSTED: ${{ needs.plan.outputs.darwin_is_self_hosted }}
+          IS_SELF_HOSTED: ${{ needs.plan.outputs.macos_self_hosted }}
         run: |
           if [ "${IS_SELF_HOSTED}" != "true" ]; then
             echo "run_model_here=true" >> "$GITHUB_OUTPUT"
@@ -1420,7 +1124,7 @@ jobs:
             exit "$status"
           fi
       - name: Prepare local persistent model E2E cache (self-hosted)
-        if: ${{ !cancelled() && steps.host_lock.outputs.run_model_here == 'true' && needs.plan.outputs.darwin_is_self_hosted == 'true' }}
+        if: ${{ !cancelled() && steps.host_lock.outputs.run_model_here == 'true' && needs.plan.outputs.macos_self_hosted == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1428,7 +1132,7 @@ jobs:
           rm -rf e2e-assets
           ln -s "${HOME}/.cache/inferyard-ci/model-e2e-macos" e2e-assets
       - name: Cache model E2E assets (hosted macOS)
-        if: ${{ !cancelled() && steps.host_lock.outputs.run_model_here == 'true' && needs.plan.outputs.darwin_is_self_hosted != 'true' }}
+        if: ${{ !cancelled() && steps.host_lock.outputs.run_model_here == 'true' && needs.plan.outputs.macos_self_hosted != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
@@ -1438,13 +1142,13 @@ jobs:
         shell: bash
         env:
           PREBUILT_CLI_BIN: ${{ runner.temp }}/nightly-prebuilt/inferyard
-          IS_SELF_HOSTED: ${{ needs.plan.outputs.darwin_is_self_hosted }}
+          IS_SELF_HOSTED: ${{ needs.plan.outputs.macos_self_hosted }}
         run: bash tools/ci_macos_model_e2e.sh
       - name: Upload model E2E results
         if: ${{ always() && steps.host_lock.outputs.run_model_here == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: model-e2e-${{ needs.plan.outputs.darwin_is_self_hosted == 'true' && 'macos-self-hosted' || 'macos-15' }}
+          name: model-e2e-${{ needs.plan.outputs.macos_self_hosted == 'true' && 'macos-self-hosted' || 'macos-15' }}
           path: e2e-output
           if-no-files-found: warn
           retention-days: 7
@@ -1454,7 +1158,7 @@ jobs:
         working-directory: studio
         shell: bash
         env:
-          IS_SELF_HOSTED: ${{ needs.plan.outputs.darwin_is_self_hosted }}
+          IS_SELF_HOSTED: ${{ needs.plan.outputs.macos_self_hosted }}
         run: |
           if [ "${IS_SELF_HOSTED}" != "true" ]; then
             echo "run_ui_here=true" >> "$GITHUB_OUTPUT"
@@ -1482,15 +1186,15 @@ jobs:
         if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.release_e2e.conclusion == 'success' }}
         uses: ./.github/actions/macos-xcuitest
         with:
-          is_self_hosted: ${{ needs.plan.outputs.darwin_is_self_hosted }}
+          is_self_hosted: ${{ needs.plan.outputs.macos_self_hosted }}
           is_weekly: ${{ needs.plan.outputs.is_weekly }}
           prebuilt_studio_bin: ${{ runner.temp }}/nightly-prebuilt/inferyard-studio
           skip_release_e2e_gen: "true"
 
   macos-ui-fallback:
     name: macos fallback (macos-15)
-    needs: [plan, macos-suite]
-    if: always() && !cancelled() && needs.plan.result == 'success' && (needs.macos-suite.outputs.need_ui_fallback == 'true' || needs.macos-suite.outputs.need_model_fallback == 'true')
+    needs: [plan, macos-hardware]
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_macos_hardware == 'true' && (needs.macos-hardware.outputs.need_ui_fallback == 'true' || needs.macos-hardware.outputs.need_model_fallback == 'true')
     runs-on: macos-15
     timeout-minutes: 55
     env:
@@ -1510,25 +1214,18 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-
-      - name: Cache Go build (daily)
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/Library/Caches/go-build
-          key: go-build-${{ runner.os }}-daily-${{ github.sha }}
-          restore-keys: |
-            go-build-${{ runner.os }}-daily-
       - name: Cache model E2E assets
-        if: needs.macos-suite.outputs.need_model_fallback == 'true'
+        if: needs.macos-hardware.outputs.need_model_fallback == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: e2e-assets
           key: model-e2e-macos-15-tiny-gemma4-vl-${{ hashFiles('engines/verified.json', 'tools/engine_gate/engines.py', 'tools/engine_gate/fixtures.py') }}
       - name: Run model E2E
-        if: ${{ !cancelled() && needs.macos-suite.outputs.need_model_fallback == 'true' }}
+        if: ${{ !cancelled() && needs.macos-hardware.outputs.need_model_fallback == 'true' }}
         shell: bash
         run: bash tools/ci_macos_model_e2e.sh
       - name: Upload model E2E results
-        if: ${{ always() && needs.macos-suite.outputs.need_model_fallback == 'true' }}
+        if: ${{ always() && needs.macos-hardware.outputs.need_model_fallback == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: model-e2e-macos-15
@@ -1536,7 +1233,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Run native macOS XCUITest suite (fallback)
-        if: ${{ !cancelled() && needs.macos-suite.outputs.need_ui_fallback == 'true' }}
+        if: ${{ !cancelled() && needs.macos-hardware.outputs.need_ui_fallback == 'true' }}
         uses: ./.github/actions/macos-xcuitest
         with:
           is_self_hosted: "false"
@@ -1545,8 +1242,8 @@ jobs:
 
   weekly-linux-ui:
     name: weekly Linux GTK4/AT-SPI native UI smoke (self-hosted)
-    needs: [plan, engine-gate-linux, model-e2e-linux]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.nightly_should_run == 'true' && needs.plan.outputs.is_weekly == 'true' && needs.plan.outputs.linux_self_hosted_online == 'true'
+    needs: [plan, linux-hardware]
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_weekly_linux_ui == 'true' && needs.plan.outputs.linux_self_hosted == 'true'
     runs-on: ["self-hosted", "Linux", "X64"]
     timeout-minutes: 15
     steps:
@@ -1606,8 +1303,8 @@ jobs:
 
   weekly-windows-ui:
     name: weekly Windows UIA native UI smoke (self-hosted)
-    needs: [plan, engine-gate-windows, model-e2e-windows]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.nightly_should_run == 'true' && needs.plan.outputs.is_weekly == 'true' && needs.plan.outputs.windows_self_hosted_online == 'true'
+    needs: [plan, windows-hardware]
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_weekly_windows_ui == 'true' && needs.plan.outputs.windows_self_hosted == 'true'
     runs-on: ["self-hosted", "Windows", "X64"]
     timeout-minutes: 15
     steps:
@@ -1719,8 +1416,8 @@ jobs:
 
   cleanup-source-staging:
     name: Clean up ephemeral R2 source archive
-    needs: [plan, engine-gate-windows, model-e2e-windows, weekly-windows-ui]
-    if: always() && github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) && needs.plan.outputs.source_r2_url != '' && needs.plan.outputs.source_sha256 != ''
+    needs: [plan, windows-hardware, weekly-windows-ui]
+    if: always() && needs.plan.outputs.source_staged == 'true' && needs.plan.outputs.source_sha256 != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: github-release
@@ -1756,61 +1453,3 @@ jobs:
             --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
             --extra-key "engines/staging/${SOURCE_SHA256}/repo-source.tar.gz" \
             --max-age-hours 24
-
-  catalog-security-patrol:
-    name: Daily catalog Hugging Face security patrol
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-      - name: Run Hugging Face catalog securityStatus patrol
-        id: patrol
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +e
-          python3 tools/check_catalog_hf_security.py \
-            --catalog models/catalog.json \
-            --policy models/security-policy.json \
-            --workers 5 \
-            --out-json /tmp/hf-security-patrol.json \
-            --out-markdown /tmp/hf-security-patrol.md \
-            --fail-on-findings >/dev/null
-          rc=$?
-          set -e
-          cat /tmp/hf-security-patrol.md >> "$GITHUB_STEP_SUMMARY"
-          echo "exit_code=${rc}" >> "$GITHUB_OUTPUT"
-      - name: Upload Hugging Face security patrol report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: catalog-hf-security-patrol
-          path: |
-            /tmp/hf-security-patrol.json
-            /tmp/hf-security-patrol.md
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Open or update security-triage issue on findings
-        if: steps.patrol.outputs.exit_code != '0' && github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          title="[modelguard] Catalog HF security patrol findings"
-          gh label create "security-triage" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --color "d93f0b" \
-            --description "Daily Hugging Face catalog security patrol triage" >/dev/null 2>&1 || true
-          existing="$(gh issue list --repo "${GITHUB_REPOSITORY}" --label "security-triage" --state open --json number,title --jq '.[] | select(.title == "'"${title}"'") | .number' | head -n 1)"
-          if [ -n "${existing}" ]; then
-            gh issue comment "${existing}" --repo "${GITHUB_REPOSITORY}" --body-file /tmp/hf-security-patrol.md
-          else
-            gh issue create --repo "${GITHUB_REPOSITORY}" --title "${title}" --label "security-triage" --body-file /tmp/hf-security-patrol.md
-          fi

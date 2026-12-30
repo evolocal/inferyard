@@ -24,10 +24,10 @@ description = "L0: Run cached -short checks only for packages/files touched by l
 run = "python tools/test_changed.py"
 
 [tasks."test:unit"]
-description = "L1: Run cached pure unit tests (-short) across Go core and Studio"
+description = "L1: Run pure unit tests (-short) across Go core and Studio"
 run = [
   "go test -short ./internal/... ./cmd/...",
-  "go test -C studio -short . ./internal/...",
+  "python studio/scripts/run_go_test_parallel.py --dir studio --short --package ./internal/pages --also-test . --also-test ./internal/...",
 ]
 
 [tasks."test:integration"]
@@ -52,9 +52,9 @@ dir = "studio"
 run = "python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/..."
 
 [tasks."test:studio:short"]
-description = "L1: Run Studio Go unit and headless UI tests (-short, cached)"
+description = "L1: Run Studio Go unit and headless UI tests (-short, parallel)"
 dir = "studio"
-run = "go test -short . ./internal/..."
+run = "python scripts/run_go_test_parallel.py --short --package ./internal/pages --also-test . --also-test ./internal/..."
 
 [tasks."test:studio:race"]
 description = "Run Studio Go race-detector unit tests across core, pages, and backend packages"
@@ -120,6 +120,10 @@ run = "go vet ./... && go test ./internal/l10n && go test -tags release,mygo_noi
 [tasks."lint:arch"]
 description = "Run Pluvy Go and Python architecture, suppression, and test-integrity gates"
 run = "uvx --python 3.13 --from pluvy==0.0.8 pluvy --all"
+
+[tasks."lint:arch:changed"]
+description = "L0: Run Pluvy architecture, suppression, and test-integrity gates on changes against origin/main"
+run = "uvx --python 3.13 --from pluvy==0.0.8 pluvy --base origin/main"
 
 [tasks."check:benchmarks"]
 description = "Verify root benchmarks/ catalog and all bundle schemas/semantics"

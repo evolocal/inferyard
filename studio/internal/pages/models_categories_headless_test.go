@@ -238,6 +238,9 @@ func TestModelsDownloadableCategoryIntentsHeadless(t *testing.T) {
 }
 
 func TestModelsCategoriesVisualCaptureHeadless(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy matrix/visual capture test skipped under -short")
+	}
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
 	qwen4Entry, _ := core.CatalogEntryByID("model-qwen4-35b-a3b-ud-q4kxl")
 	qwen14Entry, _ := core.CatalogEntryByID("model-qwen3-14b-q4km")
