@@ -371,21 +371,21 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 		}
 		if len(validRuns) > 0 {
 			for _, id := range validRuns[0].planTrialIDs {
-				latest, count, anomalous, childOf := -1, 0, false, map[string]int{}
+				latest, count, anomalous, childOf, inTrial := -1, 0, false, map[string]int{}, map[string]bool{}
 				for i, r := range validRuns {
 					if r.trialID == id {
-						if count++; r.relation != "resume" {
-							anomalous, latest = anomalous || latest != -1, i
+						if count, inTrial[r.id] = count+1, true; r.relation != "resume" {
+							anomalous, latest = anomalous || latest != -1 || (r.relation == "initial" && r.parentRunID != ""), i
 						} else {
-							anomalous, childOf[r.parentRunID] = anomalous || hasKey(childOf, r.parentRunID), i
+							anomalous, childOf[r.parentRunID] = anomalous || r.parentRunID == "" || hasKey(childOf, r.parentRunID), i
 						}
 					}
 				}
-				visited := map[int]bool{latest: true}
+				root, visited := latest, map[int]bool{latest: true}
 				for next, ok := childOf[validRuns[max(latest, 0)].id]; !anomalous && latest >= 0 && ok && !visited[next]; next, ok = childOf[validRuns[latest].id] {
 					latest, visited[next] = next, true
 				}
-				if !anomalous && latest >= 0 && len(visited) == count && validRuns[latest].resumableByEvents {
+				if !anomalous && latest >= 0 && !inTrial[validRuns[root].parentRunID] && !hasKey(childOf, validRuns[latest].id) && len(visited) == count && validRuns[latest].resumableByEvents {
 					bs.Runs[latest].Resumable = true
 					break
 				}

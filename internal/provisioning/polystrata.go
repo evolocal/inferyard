@@ -612,10 +612,7 @@ func psBuildSetupEnv(root, modelSource, proxyOrigin string, isJSONL bool, env ma
 	if modelSource != "" {
 		envMap["STRATA_SOURCE"] = modelSource
 	}
-	lookupCI := func(k string) string {
-		v, _ := psLookupEnv(envMap, k, "Windows")
-		return v
-	}
+	lookupCI := func(k string) string { v, _ := psLookupEnv(envMap, k, "Windows"); return v }
 	effSrc, hfRaw := normLower(lookupCI("STRATA_SOURCE")), strings.TrimSpace(lookupCI("HF_ENDPOINT"))
 	effHF := normalizeHFEndpoint(hfRaw)
 	if hfRaw != "" && IsHFMirrorHost(hfRaw) {
@@ -623,6 +620,7 @@ func psBuildSetupEnv(root, modelSource, proxyOrigin string, isJSONL bool, env ma
 	}
 	isHFMirror := effSrc != "modelscope" && effSrc != "ms" && hfRaw != "" && !isHFOriginHost(endpointHostname(effHF))
 	if isHFMirror && strings.TrimSpace(lookupCI("HF_HUB_DISABLE_XET")) == "" {
+		maps.DeleteFunc(envMap, func(k, _ string) bool { return strings.EqualFold(k, "HF_HUB_DISABLE_XET") })
 		envMap["HF_HUB_DISABLE_XET"] = "1"
 	}
 	baseEnv := make([]string, 0, len(envMap))

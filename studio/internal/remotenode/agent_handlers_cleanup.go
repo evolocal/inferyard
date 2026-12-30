@@ -2,6 +2,7 @@ package remotenode
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,8 +56,28 @@ func hasActiveJobsInDB(ref *agentDBRef, stateDir string) bool {
 	ok, err := queryDBExists(ref, stateDir, `SELECT 1 FROM remote_jobs WHERE state IN ('running', 'starting', 'queued') LIMIT 1;`)
 	if err != nil {
 		logging.Component("remotenode").Warn("remotenode_db_active_jobs_query_failed", "error", err)
+		return true
 	}
 	return ok
+}
+
+func inspectWorkspaceOwnerLogs(ws string, receipts *ReceiptStore) (map[string]struct{}, *remote.RPCError) {
+	var ticksFn func(int) (int64, error)
+	if receipts != nil && receipts.ops.ReadTicks != nil {
+		readTicks := receipts.ops.ReadTicks
+		ticksFn = func(pid int) (int64, error) { return readTicks(int64(pid)) }
+	}
+	active, err := cleanup.ActiveWorkspaceEngineLogs(ws, ticksFn)
+	if err != nil {
+		if be, ok := cleanup.IsBlocked(err); ok {
+			if be.Code == "symlink_refused" {
+				return nil, rpcErrInvalid("workspace_cleanup_symlink_refused")
+			}
+			return nil, &remote.RPCError{Code: be.Code, Message: be.Message}
+		}
+		return nil, rpcErrFailed(err.Error())
+	}
+	return active, nil
 }
 
 func readManagedEngineFamily(unitDir string) string {
@@ -249,6 +270,7 @@ func (a *Agent) cleanManagedStateAndWorkspacesLocked() any {
 	}
 	checkRPC(walkSafeDeleteTree(reportsDir, "workspace_cleanup_symlink_refused", "", false, nil, nil))
 	assertRPC(!isSymlinkPath(servicesRoot), "", "workspace_cleanup_symlink_refused")
+	assertRPC(!isSymlinkPath(jobsDir), "", "workspace_cleanup_symlink_refused")
 	activeLogs, stoppedSvcs := map[string]struct{}{}, [][2]string{}
 	for _, rec := range a.receipts.ListServices() {
 		if lp := strings.TrimSpace(rec.LogPath); isActiveServiceStatus(rec.Status) && lp != "" {
@@ -273,7 +295,11 @@ func (a *Agent) cleanManagedStateAndWorkspacesLocked() any {
 		}
 		validWS = append(validWS, ws)
 	}
-	for _, r := range queryDBJobs(a.dbRef, stateDir, `ORDER BY job_id ASC`) {
+	jobRows, jErr := readDB(a.dbRef, stateDir, func(ctx context.Context, db *agentDB) ([]remoteJobRow, error) {
+		return db.queryJobs(ctx, `ORDER BY job_id ASC`)
+	})
+	check(jErr)
+	for _, r := range jobRows {
 		if !isActiveJobState(r.State) && validServiceID(r.JobID) {
 			for _, t := range []string{filepath.Join(jobsDir, r.JobID, "results"), filepath.Join(jobsDir, r.JobID, "ops"), filepath.Join(reportsDir, "report-"+r.JobID)} {
 				rm(t, stateDir)
@@ -286,10 +312,16 @@ func (a *Agent) cleanManagedStateAndWorkspacesLocked() any {
 			if res, cErr := cleanup.Run(cleanup.Options{Workspace: ws, Scope: cleanup.ScopeAll, Yes: true}); cErr == nil {
 				removed = append(removed, res.Removed...)
 				continue
-			} else if be, ok := cleanup.IsBlocked(cErr); ok && be.Code == "symlink_refused" {
-				checkRPC(rpcErrInvalid("workspace_cleanup_symlink_refused"))
+			} else if be, ok := cleanup.IsBlocked(cErr); ok {
+				if be.Code == "symlink_refused" {
+					checkRPC(rpcErrInvalid("workspace_cleanup_symlink_refused"))
+				}
+				checkRPC(&remote.RPCError{Code: be.Code, Message: be.Message})
+			} else {
+				checkRPC(rpcErrFailed(cErr.Error()))
 			}
 		}
+		wsOwnerLogs := mustRPC(inspectWorkspaceOwnerLogs(ws, a.receipts))
 		for _, name := range remoteWorkspaceArtifactDirs {
 			if root := filepath.Join(ws, name); checkRealDir(root) {
 				rmEntries(root, ws, nil)
@@ -302,7 +334,8 @@ func (a *Agent) cleanManagedStateAndWorkspacesLocked() any {
 			}
 			rmEntries(logsDir, ws, func(name string) bool {
 				_, active := activeLogs[resolvePathLikePython(filepath.Join(logsDir, name))]
-				return !active && strings.HasPrefix(name, "engine-") && strings.HasSuffix(name, ".log")
+				_, wsActive := wsOwnerLogs[name]
+				return !active && !wsActive && strings.HasPrefix(name, "engine-") && strings.HasSuffix(name, ".log")
 			})
 		}
 	}

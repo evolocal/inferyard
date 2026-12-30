@@ -1059,7 +1059,6 @@
                 "properties": {
                   "backend": {
                     "enum": [
-                      "metal",
                       "cuda",
                       "cpu"
                     ]

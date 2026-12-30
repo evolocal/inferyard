@@ -311,6 +311,10 @@ func resolveOwnerLogName(wsDir, rawLogFile string) (string, bool) {
 	return "", false
 }
 
+func ActiveWorkspaceEngineLogs(wsDir string, ticksFn func(int) (int64, error)) (map[string]struct{}, error) {
+	return activeWorkspaceEngineLogs(wsDir, ticksFn)
+}
+
 func activeWorkspaceEngineLogs(wsDir string, ticksFn func(int) (int64, error)) (map[string]struct{}, error) {
 	active := map[string]struct{}{}
 	inspectJSON := func(raw []byte, source string) error {

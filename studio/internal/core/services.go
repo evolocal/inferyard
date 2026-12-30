@@ -1078,20 +1078,7 @@ func TestServiceEndpoint(ctx context.Context, baseURL, model string) ServiceTest
 		msg := strings.TrimSpace(string(raw))
 		return ServiceTestResult{StatusCode: resp.StatusCode, LatencyMs: lat, Error: cmp.Or(msg[:min(len(msg), 240)], fmt.Sprintf("HTTP %d", resp.StatusCode))}
 	}
-	reply := ""
-	if parsed, ok := unjson[struct {
-		Choices []struct {
-			Text    string                                                `json:"text"`
-			Message struct{ Content, ReasoningContent, Reasoning string } `json:"message"`
-		} `json:"choices"`
-	}](raw); ok && len(parsed.Choices) > 0 {
-		m := parsed.Choices[0].Message
-		if cand := cmp.Or(strings.TrimSpace(m.Content), strings.TrimSpace(parsed.Choices[0].Text), strings.TrimSpace(m.ReasoningContent), strings.TrimSpace(m.Reasoning)); cand != "" {
-			r := []rune(cand)
-			reply = pickStr(len(r) > 160, string(r[:min(len(r), 160)])+"…", cand)
-		}
-	}
-	return ServiceTestResult{true, resp.StatusCode, lat, reply, ""}
+	return ServiceTestResult{true, resp.StatusCode, lat, extractServiceProbeReply(raw), ""}
 }
 func (s *Service) ServeSupported(_ context.Context) bool { return true }
 func normalizedPath(p string) string {

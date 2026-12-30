@@ -137,7 +137,36 @@ func quarantineStagedParts(outPath string, downloaded []downloadedBundleItem) {
 	cleanupParts(outPath, "source.json.part")
 }
 
-func cleanupFailedBundle(outPath string, resume bool, allowedParts map[string]bool, publishedFiles []string) {
+func ensureBundleSubdirs(root *os.Root, dir string, created *[]string) error {
+	var cur string
+	for seg := range strings.SplitSeq(dir, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if cur == "" {
+			cur = seg
+		} else {
+			cur += "/" + seg
+		}
+		info, err := root.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			if mkErr := root.Mkdir(cur, 0o755); mkErr != nil {
+				return mkErr
+			}
+			*created = append(*created, cur)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return os.ErrExist
+		}
+	}
+	return nil
+}
+
+func cleanupFailedBundle(outPath string, resume bool, allowedParts map[string]bool, publishedFiles, createdDirs []string) {
 	if resume {
 		cleanupParts(outPath, "source.json.part")
 	} else {
@@ -147,5 +176,8 @@ func cleanupFailedBundle(outPath string, resume bool, allowedParts map[string]bo
 	}
 	for i := len(publishedFiles) - 1; i >= 0; i-- {
 		_ = os.Remove(filepath.Join(outPath, filepath.FromSlash(publishedFiles[i])))
+	}
+	for i := len(createdDirs) - 1; i >= 0; i-- {
+		_ = os.Remove(filepath.Join(outPath, filepath.FromSlash(createdDirs[i])))
 	}
 }
