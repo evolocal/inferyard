@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,10 +29,8 @@ import (
 )
 
 const (
-	ggufMetaCacheLimit, ggufMetaCacheVersion                      = 512, 6
-	maxNinferDirectoryBytes                                uint64 = 16 * 1024 * 1024
-	ninferMagicPrefix                                             = "NINFER\x00"
-	maxCustomTokenizerFileBytes, maxCustomTokenizerModules        = 2 << 20, 16
+	ggufMetaCacheLimit, ggufMetaCacheVersion               = 512, 6
+	maxCustomTokenizerFileBytes, maxCustomTokenizerModules = 2 << 20, 16
 )
 
 type (
@@ -772,54 +769,6 @@ func scannedModelFromInfo(info map[string]any, stem, fmtName string) ScannedMode
 	} else {
 		out.Name, out.Reason = firstNonBlankText(out.Name, stem), strPtr(firstNonBlankText(info["reason"], "invalid_or_unreadable_"+fmtName))
 	}
-	return out
-}
-func InspectNinferFile(path, fallbackName string) map[string]any {
-	resolved := safeResolveText(path)
-	fail := func() map[string]any {
-		return map[string]any{"path": resolved, "status": "unavailable", "reason": "invalid_or_unreadable_ninfer"}
-	}
-	st, ok := isRegFile(path)
-	f, err := os.Open(path)
-	if !ok || err != nil {
-		if f != nil {
-			_ = f.Close()
-		}
-		return fail()
-	}
-	defer f.Close()
-	var hdrBuf [32]byte
-	n, err := io.ReadFull(f, hdrBuf[:])
-	hdr := hdrBuf[:n]
-	if (err != nil && err != io.EOF && err != io.ErrUnexpectedEOF) || len(hdr) < 16 || string(hdr[:7]) != ninferMagicPrefix || (hdr[7] != 2 && hdr[7] != 3) {
-		return fail()
-	}
-	ver, hdrSize, length := hdr[7], pick(hdr[7] == 3, int64(32), int64(16)), binary.LittleEndian.Uint64(hdr[8:16])
-	if int64(len(hdr)) < hdrSize || length == 0 || length > maxNinferDirectoryBytes || st.Size() < hdrSize || uint64(st.Size()-hdrSize) < length {
-		return fail()
-	}
-	rawDir := make([]byte, length)
-	_, e1 := f.Seek(hdrSize, io.SeekStart)
-	if _, e2 := io.ReadFull(f, rawDir); cmp.Or(e1, e2) != nil {
-		return fail()
-	}
-	dir, ok := decodeJSONObjectBytes(rawDir)
-	if !ok {
-		return fail()
-	}
-	comps, identity, meta := asMap(dir["components"]), asMap(dir["identity"]), asMap(dir["metadata"])
-	_, hasMTP := comps["mtp"]
-	textCfg := asMap(comps["text"])["config"]
-	arch, ctxLen := extractConfigSummary(textCfg)
-	if arch == nil {
-		arch = nonEmptyAny(firstNonBlankText(identity["architecture"], identity["model_type"], meta["architecture"]))
-	}
-	for _, rawObj := range asMapSlice(dir["objects"]) {
-		low := strings.ToLower(firstNonBlankText(truthyStringField(rawObj["name"]), truthyStringField(rawObj["id"])))
-		hasMTP = hasMTP || strings.HasPrefix(low, "mtp.") || strings.HasPrefix(low, "mtp/") || strings.HasPrefix(low, "component/mtp")
-	}
-	out := map[string]any{"path": resolved, "name": nonEmptyAny(firstNonBlankText(meta["name"], meta["model_id"], identity["model_id"], fallbackName, pathStem(path))), "version": int(ver), "size_bytes": st.Size(), "architecture": arch, "context_length": ctxLen, "has_mtp": hasMTP, "status": "available", "chat_template_available": ninferChatTemplateAvailable(dir)}
-	applyKVArchFields(out, extractConfigKVArch(textCfg))
 	return out
 }
 func ReadCustomTokenizerChatTemplate(dir string, tokenizerCfg map[string]any) ([]byte, bool) {

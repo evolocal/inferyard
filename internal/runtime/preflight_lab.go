@@ -27,7 +27,7 @@ import (
 const labMaxDirectoryBytes = 16 * 1024 * 1024
 
 var (
-	labNInferMagic  = []byte("NINFER\x00\x03")
+	labNInferMagic  = []byte("NINFER\x00")
 	labRequiredKeys = []string{"components", "objects", "bindings", "uses", "files"}
 	labAllowedKeys  = map[string]bool{"components": true, "objects": true, "bindings": true, "uses": true, "files": true, "metadata": true, "provenance": true}
 	labRoleOrder    = map[string]int{"model": 0, "engine": 1, "template": 2, "component_ledger": 3, "library": 4}
@@ -57,17 +57,33 @@ func inspectLabAsset(ctx context.Context, cfg M) (M, error) {
 	_, hErr := io.ReadFull(f, header)
 	dirLen := binary.LittleEndian.Uint64(header[8:16])
 	switch {
-	case hErr != nil || !bytes.Equal(header[:8], labNInferMagic):
+	case hErr != nil || !bytes.Equal(header[:7], labNInferMagic) || (header[7] != 3 && header[7] != 4):
 		return nil, preflightErr("lab_native_container_header_invalid")
 	case dirLen == 0 || dirLen > labMaxDirectoryBytes:
 		return nil, preflightErr("lab_native_directory_bounds")
 	}
 	dirRaw := make([]byte, dirLen)
 	_, dErr := io.ReadFull(f, dirRaw)
-	parsed, pErr := canonicaljson.ParseStrict(dirRaw)
 	info, sErr := f.Stat()
-	if dErr != nil || !utf8.Valid(dirRaw) || pErr != nil || sErr != nil {
+	if dErr != nil || sErr != nil {
 		return nil, preflightErr("lab_asset_invalid")
+	}
+	var parsed any
+	if header[7] == 4 {
+		dir, ok := platforms.DecodeNinferV4Directory(dirRaw, filepath.Base(localPath))
+		if !ok {
+			return nil, preflightErr("lab_asset_invalid")
+		}
+		parsed = dir
+	} else {
+		if !utf8.Valid(dirRaw) {
+			return nil, preflightErr("lab_asset_invalid")
+		}
+		var pErr error
+		parsed, pErr = canonicaljson.ParseStrict(dirRaw)
+		if pErr != nil {
+			return nil, preflightErr("lab_asset_invalid")
+		}
 	}
 	dir, artifactID := asMap(parsed), hex.EncodeToString(header[16:32])
 	components := asMap(dir["components"])
@@ -131,7 +147,11 @@ func inspectLabAsset(ctx context.Context, cfg M) (M, error) {
 	case ledger == nil || !evidence.ValuesEqual(ledger, M{"artifact_id": artifactID, "model_sha256": asString(model["sha256"]), "components_sha256": evidence.SHA256Bytes(compBytes)}):
 		return nil, preflightErr("lab_component_ledger_mismatch")
 	}
-	return M{"kind": "ninfer", "version": int64(3), "artifact_id": artifactID, "components": slices.Sorted(maps.Keys(components)), "component_ledger": ledger, "source": "NINFER:v3:single_file"}, nil
+	source := "NINFER:v3:single_file"
+	if header[7] == 4 {
+		source = "NINFER:v4:single_file"
+	}
+	return M{"kind": "ninfer", "version": int64(header[7]), "artifact_id": artifactID, "components": slices.Sorted(maps.Keys(components)), "component_ledger": ledger, "source": source}, nil
 }
 
 func bindLabFiles(ctx context.Context, cfg M) (modelID, engineID config.FileIdentity, identities []config.FileIdentity, libHashes M, err error) {
