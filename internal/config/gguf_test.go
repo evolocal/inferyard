@@ -271,3 +271,77 @@ func TestHasGGUFMagicAndIsGGUFPath(t *testing.T) {
 		t.Fatalf("validateLocalConfig should reject non-GGUF extensionless file")
 	}
 }
+
+func TestIsAuxiliaryGGUFRealWorldPatterns(t *testing.T) {
+	auxPaths := []string{
+		"mtp-qwen4-35b-a3b-Q8_0.gguf",
+		"MTP/qwen4-helper.gguf",
+		"mmproj-F16.gguf",
+		"mmproj-Hy4.1-flash-Q8_0.gguf",
+		"Qwen3-VL-8B-mmproj-BF16.gguf",
+		"Agent-Venus-35BA3B-imatrix.gguf",
+		"imatrix.gguf",
+		"imatrix-qwen4.gguf",
+		"eagle3-gpt-oss-120b-Q8_0.gguf",
+		"llama-3-eagle3-Q8_0.gguf",
+		"dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf",
+		"dflash-nvidia-nemotron-3.5-nvfp4.gguf",
+		"neutrino-2-draft.gguf",
+		"draft-model-Q8_0.gguf",
+		"SelfForge-35B-Gen8.1-F16-LoRA.gguf",
+		"lora-adapter-f16.gguf",
+	}
+	for _, p := range auxPaths {
+		if !IsAuxiliaryGGUF(p, nil, nil) {
+			t.Errorf("IsAuxiliaryGGUF(%q) = false, want true", p)
+		}
+	}
+	for _, metaType := range []string{"projector", "adapter", "imatrix"} {
+		if !IsAuxiliaryGGUF("opaque-file.gguf", map[string]any{"general.type": metaType}, nil) {
+			t.Errorf("IsAuxiliaryGGUF with general.type=%q = false, want true", metaType)
+		}
+	}
+	if !IsAuxiliaryGGUF("opaque-clip.gguf", map[string]any{"general.architecture": "clip"}, nil) {
+		t.Errorf("IsAuxiliaryGGUF with general.architecture=clip = false, want true")
+	}
+
+	standalonePaths := []string{
+		"Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+		"NemoChonk-Nano-95B-A7B-Preview-UD-IQ3_XXS.gguf",
+		"Agent-Venus-35BA3B-IQ4_XS.gguf",
+		"gpt-oss-120b-MXFP4-00001-of-00002.gguf",
+		"MiniCPM5-2B-DSpark-Q4_K_M.gguf",
+		"LFM3-1.7B-DFlash2-Q4_K_M.gguf",
+		"gemma-4-31B-it-Q4_K_M.gguf",
+		"Eagle-7B-Q4_K_M.gguf",
+		"Lora-Assistant-8B-Q4_K_M.gguf",
+		"llm-jp-4.2-8b-thinking-imatrix-Q4_K_M.gguf",
+		"llm-jp-4.2-8b-thinking-imatrix-IQ2_S.gguf",
+		"Model-Q4_K_M-imatrix.gguf",
+		"imatrix-Model-Q5_K_M.gguf",
+	}
+	for _, p := range standalonePaths {
+		if IsAuxiliaryGGUF(p, nil, nil) {
+			t.Errorf("IsAuxiliaryGGUF(%q) = true, want false", p)
+		}
+	}
+
+	adapterPath := filepath.Join(t.TempDir(), "custom.gguf")
+	if err := os.WriteFile(adapterPath, buildSyntheticGGUF(t, 3, 128, []ggufKV{
+		{"general.architecture", 8, "llama"},
+		{"general.type", 8, "adapter"},
+		{"llama.block_count", 4, uint32(32)},
+	}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	md, tc, ok, err := ReadGGUFMetadataWithTensorCount(context.Background(), adapterPath)
+	if err != nil || !ok {
+		t.Fatalf("ReadGGUFMetadataWithTensorCount: ok=%v err=%v", ok, err)
+	}
+	if md["general.type"] != "adapter" {
+		t.Fatalf("general.type = %v, want adapter", md["general.type"])
+	}
+	if !IsAuxiliaryGGUF(adapterPath, md, &tc) {
+		t.Fatalf("IsAuxiliaryGGUF(adapterPath) = false, want true")
+	}
+}

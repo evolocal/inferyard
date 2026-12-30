@@ -8,6 +8,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NoReturn, Protocol, TypedDict
 
+TOOLS_DEPENDENCY = Path(__file__).resolve().parent / "mlx_tools.py"
+_tools_spec = importlib.util.spec_from_file_location("inferyard_bundled_mlx_tools", TOOLS_DEPENDENCY)
+_tools_mod = importlib.util.module_from_spec(_tools_spec)
+_tools_spec.loader.exec_module(_tools_mod)
+ChatPrompt, ToolCallSplitter, ToolSpec = _tools_mod.ChatPrompt, _tools_mod.ToolCallSplitter, _tools_mod.ToolSpec
+validate_chat_messages, validate_tools, format_tool_calls = _tools_mod.validate_chat_messages, _tools_mod.validate_tools, _tools_mod.format_tool_calls
+
 type WireScalar = str | int | float | bool | None
 type WireData = WireScalar | list[WireData] | dict[str, WireData]
 type JobEvent = tuple[str, str | tuple[str, int, int] | None]
@@ -27,7 +34,7 @@ class PreparedMultimodalPrompt(TypedDict):
     images: list[_ImageLike]
 
 
-type PromptPayload = str | list[int] | MultimodalPrompt | PreparedMultimodalPrompt
+type PromptPayload = str | list[int] | MultimodalPrompt | PreparedMultimodalPrompt | ChatPrompt
 
 
 class _BackendResponse(Protocol):
@@ -115,20 +122,40 @@ def validate_request(body: WireData, model: str) -> tuple[str | MultimodalPrompt
         raise ValueError("invalid_request")
     return _validate_message_content(msgs[0]["content"]), body["max_tokens"]
 
-def validate_formal_request(body: WireData, model: str) -> tuple[str | MultimodalPrompt, int, bool, bool | None]:
+def validate_formal_request(body: WireData, model: str) -> tuple[str | MultimodalPrompt | ChatPrompt, int, bool, bool | None]:
     if type(body) is not dict or type(body.get("stream")) is not bool:
         raise ValueError("invalid_request")
-    enable_thinking, cleaned = None, body
-    if "chat_template_kwargs" in body:
-        kw = body["chat_template_kwargs"]
+    enable_thinking, cleaned = None, dict(body)
+    if "chat_template_kwargs" in cleaned:
+        kw = cleaned.pop("chat_template_kwargs")
         if type(kw) is not dict or set(kw) != {"enable_thinking"} or type(kw["enable_thinking"]) is not bool:
             raise ValueError("invalid_request")
-        enable_thinking, cleaned = kw["enable_thinking"], {k: v for k, v in body.items() if k != "chat_template_kwargs"}
+        enable_thinking = kw["enable_thinking"]
+    has_tools = "tools" in cleaned or "tool_choice" in cleaned
+    validated_tools = validate_tools(cleaned.pop("tools", None), cleaned.pop("tool_choice", None), MAX_MESSAGE_BYTES) if has_tools else None
     stream = cleaned["stream"]
     if not stream:
-        if "stream_options" in cleaned: raise ValueError("invalid_request")
-        cleaned = {**cleaned, "stream": True, "stream_options": {"include_usage": True}}
-    return *validate_request(cleaned, model), stream, enable_thinking
+        if "stream_options" in cleaned:
+            raise ValueError("invalid_request")
+        cleaned["stream"], cleaned["stream_options"] = True, {"include_usage": True}
+    msgs = cleaned.get("messages")
+    if not has_tools and type(msgs) is list and len(msgs) == 1 and type(msgs[0]) is dict and msgs[0].get("role") == "user":
+        prompt, max_tokens = validate_request(cleaned, model)
+        return prompt, max_tokens, stream, enable_thinking
+    if (
+        set(cleaned) != {"model", "messages", "max_tokens", "temperature", "stream", "stream_options"}
+        or cleaned["model"] != model
+        or type(cleaned["max_tokens"]) is not int or not 1 <= cleaned["max_tokens"] <= MAX_TOKENS
+        or type(cleaned["temperature"]) not in (int, float) or cleaned["temperature"] != 0
+        or cleaned["stream"] is not True or type(cleaned["stream_options"]) is not dict
+        or set(cleaned["stream_options"]) != {"include_usage"} or cleaned["stream_options"]["include_usage"] is not True
+    ):
+        raise ValueError("invalid_request")
+    chat_msgs = validate_chat_messages(msgs, MAX_MESSAGE_BYTES)
+    chat_prompt: ChatPrompt = {"messages": chat_msgs}
+    if validated_tools is not None:
+        chat_prompt["tools"] = validated_tools
+    return chat_prompt, cleaned["max_tokens"], stream, enable_thinking
 
 class _ThinkingSplitter:
     def __init__(self, start_tag: str, end_tag: str, *, initial_reasoning: bool = False) -> None:
@@ -267,7 +294,7 @@ class DiagnosticServer(ThreadingHTTPServer):
         if not served_model.strip() or len(served_model.encode()) > 4096: raise ValueError("invalid_served_model")
         self.formal, self.served_model, self.api_key = formal, served_model, api_key
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
-        queue_hash = hashlib.sha256(Path(__file__).read_bytes() + BACKEND_DEPENDENCY.read_bytes()).hexdigest()
+        queue_hash = hashlib.sha256(Path(__file__).read_bytes() + BACKEND_DEPENDENCY.read_bytes() + TOOLS_DEPENDENCY.read_bytes()).hexdigest()
         self.source_hash = hashlib.sha256(formal_file.read_bytes()).hexdigest() if (formal and formal_file) else queue_hash
         self.queue_source_hash, self.capacity, self.generations = queue_hash, threading.BoundedSemaphore(32), GenerationQueue(backend)
         try: super().__init__(address, Handler)
@@ -321,18 +348,21 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized(): return self._reply(401, {"error": "authentication_required"})
         if self.path != "/v1/chat/completions": return self._reply(404, {"error": "unknown_endpoint"})
         formal = self.server.formal
+        req_tools: list[dict[str, WireData]] | None = None
         try:
             body = self._read_json_body()
             if formal:
                 prompt, tokens, stream, enable_thinking = validate_formal_request(body, self.server.served_model)
+                if isinstance(prompt, dict) and isinstance(raw_t := prompt.get("tools"), list):
+                    req_tools = raw_t
                 job = self.server.generations.submit(prompt, tokens, enable_thinking=enable_thinking)
             else:
                 prompt, tokens = validate_request(body, self.server.served_model)
                 stream, job = True, self.server.generations.submit(prompt, tokens)
         except (ValueError, UnicodeError, TimeoutError) as exc:
             err_msg = str(exc)
-            if err_msg == "multimodal_not_supported":
-                return self._reply(400, {"error": "multimodal_not_supported"})
+            if err_msg in ("multimodal_not_supported", "unsupported_tool_choice"):
+                return self._reply(400, {"error": err_msg})
             return self._reply(400, {"error": "context_length_exceeded" if formal and err_msg == "context_length_exceeded" else "invalid_request"})
         except queue.Full: return self._reply(429, {"error": "generation_queue_full"})
         except RuntimeError: return self._reply(503, {"error": "service_poisoned"})
@@ -342,23 +372,59 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-cache"), ("Connection", "close")): self.send_header(k, v)
                 self.end_headers()
-            completed = self._respond(job, stream, formal)
+            completed = self._respond(job, stream, formal, req_tools=req_tools)
         except (OSError, TimeoutError): pass
         finally:
             if not completed:
                 job.cancelled.set()
                 if formal:
                     with self.server.generations.lock: self.server.generations.poisoned = True
-    def _respond(self, job: Job, stream: bool, formal: bool) -> bool:
+    def _respond(self, job: Job, stream: bool, formal: bool, *, req_tools: list[dict[str, WireData]] | None = None) -> bool:
         base = {"id": "chatcmpl-" + uuid.uuid4().hex, "model": self.server.served_model, **({"object": "chat.completion.chunk" if stream else "chat.completion", "created": int(time.time())} if formal else {})}
         spec = getattr(self.server.generations.backend, "thinking_spec", lambda _: None)(job.prompt) if formal else None
         splitter = _ThinkingSplitter(spec[0], spec[1], initial_reasoning=spec[2]) if spec is not None else None
-        content_parts, reasoning_parts = [], []
+        t_spec = getattr(self.server.generations.backend, "tool_spec", lambda: None)() if (formal and req_tools) else None
+        t_splitter = ToolCallSplitter(t_spec[0], t_spec[1]) if t_spec is not None else None
+        content_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        tool_calls_out: list[dict[str, WireData]] = []
+        tool_idx = 0
+        def emit_tool_raw(raw_body: str) -> None:
+            nonlocal tool_idx
+            if t_spec is None:
+                return
+            formatted = format_tool_calls(t_spec[2], [raw_body], req_tools, streaming=stream, start_index=tool_idx)
+            if not formatted:
+                return
+            tool_idx += len(formatted)
+            if stream:
+                self._event({**base, "choices": [{"index": 0, "delta": {"tool_calls": formatted}, "finish_reason": None}]})
+            else:
+                tool_calls_out.extend(formatted)
+        def emit_content_piece(piece: str) -> None:
+            if not piece:
+                return
+            if stream:
+                self._event({**base, "choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": None}]})
+            else:
+                content_parts.append(piece)
         def emit_segs(segs: list[tuple[str, str]]) -> None:
             for ch, piece in segs:
-                if piece:
-                    if stream: self._event({**base, "choices": [{"index": 0, "delta": {"reasoning_content": piece} if ch == "reasoning" else {"content": piece}, "finish_reason": None}]})
-                    else: (reasoning_parts if ch == "reasoning" else content_parts).append(piece)
+                if not piece:
+                    continue
+                if ch == "reasoning":
+                    if stream:
+                        self._event({**base, "choices": [{"index": 0, "delta": {"reasoning_content": piece}, "finish_reason": None}]})
+                    else:
+                        reasoning_parts.append(piece)
+                elif t_splitter is not None:
+                    for t_kind, t_val in t_splitter.feed(piece):
+                        if t_kind == "tool_call":
+                            emit_tool_raw(t_val)
+                        else:
+                            emit_content_piece(t_val)
+                else:
+                    emit_content_piece(piece)
         while True:
             if formal: self._check_connected()
             try: kind, value = job.output.get(timeout=0.1 if formal else 0.5)
@@ -370,7 +436,15 @@ class Handler(BaseHTTPRequestHandler):
                 return False
             if kind == "text": emit_segs(splitter.feed(value) if splitter else [("content", value)]); continue
             if splitter: emit_segs(splitter.flush())
+            if t_splitter:
+                for t_kind, t_val in t_splitter.flush():
+                    if t_kind == "tool_call":
+                        emit_tool_raw(t_val)
+                    else:
+                        emit_content_piece(t_val)
             reason, pt, ct = value
+            if tool_idx > 0 and reason == "stop":
+                reason = "tool_calls"
             usage = {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct}
             if formal: self._check_connected()
             if stream:
@@ -378,7 +452,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._event({**base, "choices": [], "usage": usage})
                 self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
             else:
-                msg = {"role": "assistant", "content": "".join(content_parts), **({"reasoning_content": "".join(reasoning_parts)} if reasoning_parts else {})}
+                msg: dict[str, WireData] = {"role": "assistant", "content": "".join(content_parts)}
+                if reasoning_parts:
+                    msg["reasoning_content"] = "".join(reasoning_parts)
+                if tool_calls_out:
+                    msg["tool_calls"] = tool_calls_out
                 self._reply(200, {**base, "choices": [{"index": 0, "message": msg, "finish_reason": reason}], "usage": usage})
             return True
 

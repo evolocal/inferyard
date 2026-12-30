@@ -247,6 +247,8 @@ def check_host_lock(lock_dir: Path | None = None) -> str | None:
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             return f"unsafe host lock symlink at {lock_path}"
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            return f"host lock unreadable ({exc})"
         raise
 
     try:

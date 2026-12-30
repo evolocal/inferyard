@@ -189,3 +189,38 @@ func TestNormalizeVersionUTF8RuneBoundaries(t *testing.T) {
 		t.Fatalf("normalizeVersion(blank) = %q, want unknown", got)
 	}
 }
+
+func TestBuildCodexExecArgsFeatureDetection(t *testing.T) {
+	fullHelp := `Options:
+      --strict-config
+      --web-search <MODE>
+      --no-read-memories
+      --no-subagents
+      --ephemeral
+      --ignore-rules
+`
+	wantFull := []string{
+		"exec", "--json", "--strict-config", "--web-search", "disabled",
+		"--no-read-memories", "--no-subagents", "--ephemeral", "--ignore-rules",
+		"--color", "never", "--sandbox", "workspace-write", "--cd", "/ws", "-o", "/out.txt", "-",
+	}
+	if got := buildCodexExecArgs(fullHelp, "/ws", "/out.txt"); !slices.Equal(got, wantFull) {
+		t.Fatalf("full help args = %v, want %v", got, wantFull)
+	}
+	if got := buildCodexExecArgs("", "/ws", "/out.txt"); !slices.Equal(got, wantFull) {
+		t.Fatalf("empty help fallback args = %v, want %v", got, wantFull)
+	}
+
+	olderHelp := `Options:
+      --ephemeral
+      --strict-config-legacy
+      --color <COLOR>
+`
+	wantOlder := []string{
+		"exec", "--json", "--ephemeral",
+		"--color", "never", "--sandbox", "workspace-write", "--cd", "/ws", "-o", "/out.txt", "-",
+	}
+	if got := buildCodexExecArgs(olderHelp, "/ws", "/out.txt"); !slices.Equal(got, wantOlder) {
+		t.Fatalf("older help args = %v, want %v", got, wantOlder)
+	}
+}

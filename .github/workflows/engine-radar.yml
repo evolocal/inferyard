@@ -219,6 +219,7 @@ jobs:
       - name: Run pipelined macOS integration gate
         shell: bash
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
           WORK_ROOT: ${{ runner.temp }}/engine-gate-work
@@ -279,6 +280,7 @@ jobs:
         if: needs.plan.outputs.linux_runs_on != '"ubuntu-24.04"'
         shell: bash
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WORK_ROOT: ${{ runner.temp }}/engine-gate-work
         run: |
           set -euo pipefail
@@ -291,6 +293,7 @@ jobs:
       - name: Run pipelined Linux integration gate
         shell: bash
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
           WORK_ROOT: ${{ runner.temp }}/engine-gate-work
@@ -399,6 +402,7 @@ jobs:
       - name: Warm Windows artifact cache from R2 staging mirror
         shell: pwsh
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WORK_ROOT: ${{ runner.temp }}/engine-gate-work
         run: |
           if (Test-Path "$env:WORK_ROOT\plan\r2-staged-keys.json") {
@@ -410,6 +414,7 @@ jobs:
       - name: Run pipelined Windows integration gate
         shell: pwsh
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_MODE: ${{ needs.plan.outputs.engine_run_mode }}
           INPUT_TRACKS: ${{ inputs.tracks || '' }}
           WORK_ROOT: ${{ runner.temp }}/engine-gate-work
@@ -634,6 +639,14 @@ jobs:
               echo "${msg}"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Surface engine gate awaiting-runner warning
+        if: steps.finalize.outputs.awaiting_runner_count != '' && steps.finalize.outputs.awaiting_runner_count != '0'
+        shell: bash
+        env:
+          AWAITING_COUNT: ${{ steps.finalize.outputs.awaiting_runner_count }}
+          AWAITING_TRACKS: ${{ steps.finalize.outputs.awaiting_runner_tracks }}
+        run: |
+          echo "::warning::Engine gate left ${AWAITING_COUNT} track(s) unverified (AWAIT_RUNNER): ${AWAITING_TRACKS}. Inspect engine-gate-finalize/heal-plan.md and self-hosted host lock state."
       - name: Clean up ephemeral R2 staging objects
         if: always() && github.ref == 'refs/heads/main' && inputs.dry_run != true && needs.plan.outputs.engine_should_run == 'true'
         shell: bash

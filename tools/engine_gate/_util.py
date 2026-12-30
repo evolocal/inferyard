@@ -290,9 +290,9 @@ def terminate_process_tree(
 
 
 def tiny_png_data_uri() -> str:
-    """Generate a valid 16x16 RGB PNG data URI using only Python stdlib."""
-    width, height = 16, 16
-    raw_rows = b"".join(b"\x00" + bytes([32, 128, 224]) * width for _ in range(height))
+    """Generate a valid 48x48 RGB PNG data URI (aligned with 16x3 vision pooling) using only Python stdlib."""
+    width, height = 48, 48
+    raw_rows = b"".join(b"\x00" + bytes([224, 32, 32]) * width for _ in range(height))
 
     def _chunk(chunk_type: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF

@@ -27,7 +27,7 @@ const (
 
 var (
 	ggufKeepSuffixes = []string{".context_length", ".block_count", ".embedding_length", ".full_attention_interval", ".attention.head_count", ".attention.head_count_kv", ".attention.key_length", ".attention.value_length"}
-	ggufKeepKeys     = wordSet("general.name general.architecture general.file_type split.no split.count split.tensors.count tokenizer.chat_template tokenizer.chat_template.default tokenizer.ggml.pre")
+	ggufKeepKeys     = wordSet("general.name general.type general.architecture general.file_type split.no split.count split.tensors.count tokenizer.chat_template tokenizer.chat_template.default tokenizer.ggml.pre")
 	ggufScalarSizes  = [13]uint8{1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8}
 )
 
@@ -364,26 +364,88 @@ func readSiblingSourceJSON(modelPath string, strictRegular bool, dst any) bool {
 	return err == nil && json.Unmarshal(raw, dst) == nil
 }
 
+func isAuxiliaryGGUFPath(rawPath string) bool {
+	parts := strings.FieldsFunc(strings.ToLower(strings.TrimSpace(rawPath)), func(r rune) bool { return r == '/' || r == '\\' })
+	if len(parts) == 0 {
+		return false
+	}
+	if slices.Contains(parts[:len(parts)-1], "mtp") {
+		return true
+	}
+	stem := strings.TrimSuffix(parts[len(parts)-1], ".gguf")
+	if idx := strings.Index(stem, "-of-"); idx > 6 {
+		if pre := stem[:idx]; len(pre) > 6 && pre[len(pre)-6] == '-' {
+			allDigits := true
+			for _, ch := range pre[len(pre)-5:] {
+				if ch < '0' || ch > '9' {
+					allDigits = false
+					break
+				}
+			}
+			if allDigits {
+				stem = pre[:len(pre)-6]
+			}
+		}
+	}
+	if stem == "mmproj" || stem == "imatrix" || stem == "lora-adapter" {
+		return true
+	}
+	for _, pfx := range []string{"mtp-", "mmproj-", "eagle3-", "dspark-", "dflash-", "draft-", "lora-adapter-"} {
+		if strings.HasPrefix(stem, pfx) {
+			return true
+		}
+	}
+	for _, sfx := range []string{"-mmproj", "-eagle3", "-draft", "-lora"} {
+		if strings.HasSuffix(stem, sfx) {
+			return true
+		}
+	}
+	for _, mid := range []string{"-mmproj-", "-eagle3-", "-draft-", "-lora-"} {
+		if strings.Contains(stem, mid) {
+			return true
+		}
+	}
+	return (strings.HasPrefix(stem, "imatrix-") || strings.HasSuffix(stem, "-imatrix") || strings.Contains(stem, "-imatrix-")) && !hasGGUFQuantToken(stem)
+}
+
+func hasGGUFQuantToken(stem string) bool {
+	for _, tok := range strings.FieldsFunc(stem, func(r rune) bool { return r == '-' || r == '.' }) {
+		switch tok {
+		case "f16", "bf16", "f32", "fp16", "fp32", "mxfp4", "nvfp4":
+			return true
+		}
+		if len(tok) >= 3 && tok[0] == 'q' && tok[1] >= '1' && tok[1] <= '8' && tok[2] == '_' {
+			return true
+		}
+		if len(tok) >= 4 && (tok[:2] == "iq" || tok[:2] == "tq") && tok[2] >= '1' && tok[2] <= '8' && tok[3] == '_' {
+			return true
+		}
+	}
+	return false
+}
+
 func IsAuxiliaryGGUF(ggufPath string, metadata map[string]any, tensorCount *int64) bool {
-	if strings.HasPrefix(strings.ToLower(filepath.Base(ggufPath)), "mtp-") {
+	if isAuxiliaryGGUFPath(ggufPath) {
 		return true
 	}
 	var doc struct {
 		Path string `json:"path"`
 	}
-	if readSiblingSourceJSON(ggufPath, false, &doc) {
-		if parts := strings.FieldsFunc(strings.ToLower(doc.Path), func(r rune) bool { return r == '/' || r == '\\' }); len(parts) > 0 && (slices.Contains(parts[:len(parts)-1], "mtp") || strings.HasPrefix(parts[len(parts)-1], "mtp-")) {
-			return true
-		}
+	if readSiblingSourceJSON(ggufPath, false, &doc) && isAuxiliaryGGUFPath(doc.Path) {
+		return true
 	}
-	arch := strAt(metadata, "general.architecture")
-	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(arch)), "-mtp") {
+	switch strings.ToLower(strings.TrimSpace(strAt(metadata, "general.type"))) {
+	case "projector", "adapter", "imatrix":
+		return true
+	}
+	arch := strings.ToLower(strings.TrimSpace(strAt(metadata, "general.architecture")))
+	if arch == "clip" || strings.HasSuffix(arch, "-mtp") {
 		return true
 	}
 	if sc, ok := asInt64(metadata["split.count"]); ok && sc > 1 || arch == "" || tensorCount == nil {
 		return false
 	}
-	bc, ok := asInt64(metadata[arch+".block_count"])
+	bc, ok := asInt64(metadata[strAt(metadata, "general.architecture")+".block_count"])
 	return ok && bc >= 4 && *tensorCount > 0 && *tensorCount < bc
 }
 

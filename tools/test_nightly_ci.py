@@ -131,27 +131,25 @@ class NightlyCITests(unittest.TestCase):
                     d.mkdir(parents=True)
                 log_file, state_file = root / "calls.log", root / "detach_count"
                 state_file.write_text("0", encoding="utf-8")
-                (bin_dir / "sleep").write_text('#!/bin/sh\necho sleep >> "$STUB_LOG"\n', encoding="utf-8")
-                (bin_dir / "sleep").chmod(0o755)
-                (bin_dir / "hdiutil").write_text(
-                    '#!/bin/sh\ncmd="$1"; shift\necho "hdiutil:$cmd:$*" >> "$STUB_LOG"\n'
-                    'if [ "$cmd" = info ]; then\n'
-                    '  [ "$STUB_MODE" = info_fail ] && exit 1\n'
-                    '  printf \'/dev/disk8s1\\tApple_HFS\\t%s/inferyard-studio-nightly-dmg\\n\' "$RUNNER_TEMP"\n'
-                    '  printf \'/dev/disk9s1\\tApple_HFS\\t%s0\\n\' "$MOUNT_POINT"\n'
-                    '  [ "$STUB_MODE" = sibling_mount_only ] && exit 0\n'
-                    '  if [ "$STUB_MODE" = resolved_path ]; then printf \'/dev/disk10s1\\tApple_HFS\\t%s\\n\' "$REAL_MOUNT_POINT"; else printf \'/dev/disk10s1\\tApple_HFS\\t%s\\n\' "$MOUNT_POINT"; fi\n'
-                    '  if [ "$STUB_MODE" = big_info ]; then i=0; while [ "$i" -lt 4000 ]; do echo "padding-$i-0123456789abcdef"; i=$((i+1)); done; fi\n'
-                    '  exit 0\nfi\n'
-                    'if [ "$cmd" = detach ]; then\n'
-                    '  if [ "$1" = -force ]; then [ "$STUB_MODE" = force_fail ] && exit 16; exit 0; fi\n'
-                    '  c=$(cat "$STUB_COUNT"); c=$((c+1)); echo "$c" > "$STUB_COUNT"\n'
-                    '  [ "$STUB_MODE" = transient_busy ] && [ "$c" -lt 3 ] && exit 16\n'
-                    '  if [ "$STUB_MODE" = persistent_busy ] || [ "$STUB_MODE" = force_fail ]; then exit 16; fi\n'
-                    '  exit 0\nfi\nexit 1\n',
-                    encoding="utf-8",
-                )
-                (bin_dir / "hdiutil").chmod(0o755)
+                for name, body in (
+                    ("sleep", '#!/bin/sh\necho sleep >> "$STUB_LOG"\n'),
+                    (
+                        "hdiutil",
+                        '#!/bin/sh\ncmd="$1"; shift\necho "hdiutil:$cmd:$*" >> "$STUB_LOG"\n'
+                        'if [ "$cmd" = info ]; then\n  [ "$STUB_MODE" = info_fail ] && exit 1\n'
+                        '  printf \'/dev/disk8s1\\tApple_HFS\\t%s/inferyard-studio-nightly-dmg\\n\' "$RUNNER_TEMP"\n'
+                        '  printf \'/dev/disk9s1\\tApple_HFS\\t%s0\\n\' "$MOUNT_POINT"\n'
+                        '  [ "$STUB_MODE" = sibling_mount_only ] && exit 0\n'
+                        '  if [ "$STUB_MODE" = resolved_path ]; then printf \'/dev/disk10s1\\tApple_HFS\\t%s\\n\' "$REAL_MOUNT_POINT"; else printf \'/dev/disk10s1\\tApple_HFS\\t%s\\n\' "$MOUNT_POINT"; fi\n'
+                        '  if [ "$STUB_MODE" = big_info ]; then i=0; while [ "$i" -lt 4000 ]; do echo "padding-$i-0123456789abcdef"; i=$((i+1)); done; fi\n  exit 0\nfi\n'
+                        'if [ "$cmd" = detach ]; then\n  if [ "$1" = -force ]; then [ "$STUB_MODE" = force_fail ] && exit 16; exit 0; fi\n'
+                        '  c=$(cat "$STUB_COUNT"); c=$((c+1)); echo "$c" > "$STUB_COUNT"\n'
+                        '  [ "$STUB_MODE" = transient_busy ] && [ "$c" -lt 3 ] && exit 16\n'
+                        '  if [ "$STUB_MODE" = persistent_busy ] || [ "$STUB_MODE" = force_fail ]; then exit 16; fi\n  exit 0\nfi\nexit 1\n',
+                    ),
+                ):
+                    (bin_dir / name).write_text(body, encoding="utf-8")
+                    (bin_dir / name).chmod(0o755)
                 env = {
                     **os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
                     "RUNNER_TEMP": str(temp_dir), "MOUNT_POINT": str(mount_dir),
@@ -159,15 +157,13 @@ class NightlyCITests(unittest.TestCase):
                     "STUB_COUNT": str(state_file), "STUB_MODE": mode,
                 }
                 res = subprocess.run(["bash", "--noprofile", "--norc", str(detach_script)], cwd=work_dir, env=env, capture_output=True, text=True, check=False)
-                calls = log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else []
-                return res.returncode, calls, not mount_dir.exists()
+                return res.returncode, (log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else []), not mount_dir.exists()
 
-        cases = (
+        for mode, want_rc, want_rm, want_normal, want_force in (
             ("transient_busy", 0, True, 3, 0), ("persistent_busy", 0, True, 5, 1),
             ("big_info", 0, True, 1, 0), ("resolved_path", 0, True, 1, 0),
             ("sibling_mount_only", 0, True, 0, 0), ("force_fail", 16, False, 5, 1),
-        )
-        for mode, want_rc, want_rm, want_normal, want_force in cases:
+        ):
             with self.subTest(mode=mode):
                 rc, calls, removed = run_case(mode)
                 self.assertEqual((rc, removed), (want_rc, want_rm))
@@ -300,6 +296,23 @@ class NightlyCITests(unittest.TestCase):
             self.assertIn("actions/cache/restore@", wfs[name], msg=name)
             self.assertIn("go-build-${{ runner.os }}-nocgo-v1-", wfs[name], msg=name)
             self.assertIsNone(re.search(r"key:\s*go-build-.*\$\{\{\s*github\.sha\s*\}\}", wfs[name]), msg=name)
+        for wf_text, job_name, step_names in (
+            (radar_text, "engine-gate-macos", ("Run pipelined macOS integration gate",)),
+            (radar_text, "engine-gate-linux", ("Warm Linux artifact cache from R2 staging mirror", "Run pipelined Linux integration gate")),
+            (radar_text, "engine-gate-windows", ("Warm Windows artifact cache from R2 staging mirror", "Run pipelined Windows integration gate")),
+            (train_text, "macos-hardware", ("Install mise tools (self-hosted macOS)",)),
+        ):
+            block = _extract_job_block(wf_text, job_name)
+            for step_name in step_names:
+                idx = block.index(f"- name: {step_name}\n")
+                nxt = block.find("\n      - name: ", idx + 1)
+                self.assertIn("GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}", block[idx:] if nxt == -1 else block[idx:nxt], msg=f"{job_name}/{step_name}")
+        fin_block = _extract_job_block(radar_text, "engine-gate-finalize")
+        idx = fin_block.index("- name: Surface engine gate awaiting-runner warning\n")
+        nxt = fin_block.find("\n      - name: ", idx + 1)
+        warn_step = fin_block[idx:] if nxt == -1 else fin_block[idx:nxt]
+        self.assertIn("steps.finalize.outputs.awaiting_runner_count", warn_step)
+        self.assertIn("::warning::", warn_step)
 
     def test_studio_check_and_daily_ui_package_coverage(self) -> None:
         wf_dir = REPO_ROOT / ".github/workflows"
@@ -336,21 +349,20 @@ class NightlyCITests(unittest.TestCase):
                 bin_dir, out_file = root / "bin", root / "github_output"
                 bin_dir.mkdir()
                 out_file.write_text("", encoding="utf-8")
-                (bin_dir / "date").write_text('#!/bin/sh\necho "$STUB_WEEKDAY"\n', encoding="utf-8")
-                (bin_dir / "date").chmod(0o755)
-                (bin_dir / "git").write_text('#!/bin/sh\n[ -n "$STUB_RECENT" ] && echo "$STUB_RECENT"\nexit 0\n', encoding="utf-8")
-                (bin_dir / "git").chmod(0o755)
-                env = {k: v for k, v in os.environ.items() if k != "BASH_ENV"}
-                env.update({
+                for name, body in (("date", '#!/bin/sh\necho "$STUB_WEEKDAY"\n'), ("git", '#!/bin/sh\n[ -n "$STUB_RECENT" ] && echo "$STUB_RECENT"\nexit 0\n')):
+                    (bin_dir / name).write_text(body, encoding="utf-8")
+                    (bin_dir / name).chmod(0o755)
+                env = {
+                    **{k: v for k, v in os.environ.items() if k != "BASH_ENV"},
                     "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "GITHUB_OUTPUT": str(out_file),
                     "MODE": mode, "FORCE_ALL": force_all, "ONLY_JOBS": only_jobs,
                     "STUB_WEEKDAY": weekday, "STUB_RECENT": recent_commit,
-                })
+                }
                 res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], env=env, capture_output=True, text=True, check=False)
                 self.assertEqual(res.returncode, 0, msg=res.stderr)
                 return dict(line.split("=", 1) for line in out_file.read_text(encoding="utf-8").splitlines() if "=" in line)
 
-        cases = (
+        for weekday, mode, force_all, only_jobs, recent, want in (
             ("2", "full", "false", "", "", {"is_weekly": "false", "run_heavy": "false", "delta_skipped": "false", "run_macos_hardware": "false"}),
             ("2", "full", "false", "", "abc feat", {"is_weekly": "false", "run_heavy": "true", "run_linux_full": "true", "run_macos_hardware": "true", "run_weekly_linux_ui": "false"}),
             ("6", "full", "false", "", "", {"is_weekly": "true", "run_heavy": "true", "run_weekly_linux_ui": "true", "run_weekly_windows_ui": "true"}),
@@ -359,8 +371,7 @@ class NightlyCITests(unittest.TestCase):
             ("2", "full", "false", "linux-hardware", "", {"run_linux_hardware": "true", "run_windows_hardware": "false", "run_macos_hardware": "false", "run_linux_full": "false"}),
             ("2", "delta-nonintrusive", "false", "macos-hardware, linux-hardware", "", {"run_linux_hardware": "true", "run_windows_hardware": "false", "run_macos_hardware": "false"}),
             ("2", "delta-nonintrusive", "false", "macos-hardware", "", {"run_linux_hardware": "false", "run_windows_hardware": "false", "run_macos_hardware": "false"}),
-        )
-        for weekday, mode, force_all, only_jobs, recent, want in cases:
+        ):
             with self.subTest(weekday=weekday, mode=mode, force_all=force_all, only_jobs=only_jobs):
                 got = run_plan(weekday, mode, force_all, only_jobs, recent)
                 for k, v in want.items():
@@ -383,17 +394,16 @@ class NightlyCITests(unittest.TestCase):
                 out_file, sum_file = Path(tmp) / "out.txt", Path(tmp) / "summary.md"
                 out_file.write_text("", encoding="utf-8")
                 sum_file.write_text("", encoding="utf-8")
-                env = {k: v for k, v in os.environ.items() if k != "BASH_ENV"}
-                env.update({
+                env = {
+                    **{k: v for k, v in os.environ.items() if k != "BASH_ENV"},
                     "PATH": f"{Path(sys.executable).parent}:{os.environ.get('PATH', '')}",
                     "GITHUB_OUTPUT": str(out_file), "GITHUB_STEP_SUMMARY": str(sum_file),
                     "MODE": "delta-nonintrusive", "FORCE_ALL": "false",
                     "ONLY_JOBS": only_jobs, "TRACKS": tracks, "BASE_SHA": base_sha,
-                })
+                }
                 res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], cwd=repo, env=env, capture_output=True, text=True, check=False)
                 self.assertEqual(res.returncode, 0, msg=res.stderr)
-                parsed = dict(line.split("=", 1) for line in out_file.read_text(encoding="utf-8").splitlines() if "=" in line)
-                return parsed, res.stdout, sum_file.read_text(encoding="utf-8")
+                return dict(line.split("=", 1) for line in out_file.read_text(encoding="utf-8").splitlines() if "=" in line), res.stdout, sum_file.read_text(encoding="utf-8")
 
             g("init", "-q")
             g("add", ".")
@@ -425,45 +435,40 @@ class NightlyCITests(unittest.TestCase):
 
     def test_weekly_native_ui_jobs_harden_exit_codes_and_headless_xvfb(self) -> None:
         train_text = (REPO_ROOT / ".github/workflows/hardware-train.yml").read_text(encoding="utf-8")
-        linux_block = _extract_job_block(train_text, "weekly-linux-ui")
-        win_block = _extract_job_block(train_text, "weekly-windows-ui")
-
+        linux_block, win_block = _extract_job_block(train_text, "weekly-linux-ui"), _extract_job_block(train_text, "weekly-windows-ui")
         for label, block in (("weekly-linux-ui", linux_block), ("weekly-windows-ui", win_block)):
             self.assertNotIn("continue-on-error:", block, msg=f"{label} must not use blanket continue-on-error")
             for token in ("75", "76", "::warning::", "::error::"):
                 self.assertIn(token, block, msg=f"{label} missing {token}")
-        self.assertIn("xvfb-run -a", linux_block)
-        self.assertIn("dbus-run-session --", linux_block)
-        self.assertIn('exit "$rc"', linux_block)
-        self.assertIn("$LASTEXITCODE", win_block)
-        self.assertIn("exit $rc", win_block)
-
+        for tok in ("xvfb-run -a", "dbus-run-session --", 'exit "$rc"'):
+            self.assertIn(tok, linux_block)
+        for tok in ("$LASTEXITCODE", "exit $rc"):
+            self.assertIn(tok, win_block)
         if os.name != "posix":
             return
         script = _extract_step_script(".github/workflows/hardware-train.yml", "Build release Studio binary and run Linux AT-SPI smoke")
 
-        def run_linux_step(*, smoke_rc: int, display: str = "", wayland: str = "", dbus: str = "") -> tuple[int, str, str, list[str]]:
+        def run_linux_step(*, smoke_rc: int, display: str = "", dbus: str = "") -> tuple[int, str, str, list[str]]:
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 bin_dir, runner_temp, log_file = root / "bin", root / "temp", root / "calls.log"
                 bin_dir.mkdir()
                 runner_temp.mkdir()
-                stubs = {
-                    "mise": '#!/bin/sh\necho "mise:${GIO_USE_VFS:-}:$*" >> "$STUB_LOG"\ncase "$*" in *smoke_linux_atspi.py*) exit "$STUB_SMOKE_RC" ;; esac\nexit 0\n',
-                    "xvfb-run": '#!/bin/sh\necho "xvfb-run:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n',
-                    "dbus-run-session": '#!/bin/sh\necho "dbus-run-session:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n',
-                }
-                for name, body in stubs.items():
+                for name, body in (
+                    ("mise", '#!/bin/sh\necho "mise:${GIO_USE_VFS:-}:$*" >> "$STUB_LOG"\ncase "$*" in *smoke_linux_atspi.py*) exit "$STUB_SMOKE_RC" ;; esac\nexit 0\n'),
+                    ("xvfb-run", '#!/bin/sh\necho "xvfb-run:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n'),
+                    ("dbus-run-session", '#!/bin/sh\necho "dbus-run-session:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n'),
+                ):
                     (bin_dir / name).write_text(body, encoding="utf-8")
                     (bin_dir / name).chmod(0o755)
-                env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
-                env.update({"PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "RUNNER_TEMP": str(runner_temp), "STUB_LOG": str(log_file), "STUB_SMOKE_RC": str(smoke_rc)})
-                for k, v in (("DISPLAY", display), ("WAYLAND_DISPLAY", wayland), ("DBUS_SESSION_BUS_ADDRESS", dbus)):
-                    if v:
-                        env[k] = v
+                env = {
+                    **{k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")},
+                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "RUNNER_TEMP": str(runner_temp),
+                    "STUB_LOG": str(log_file), "STUB_SMOKE_RC": str(smoke_rc),
+                    **({"DISPLAY": display} if display else {}), **({"DBUS_SESSION_BUS_ADDRESS": dbus} if dbus else {}),
+                }
                 res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], env=env, capture_output=True, text=True, check=False)
-                calls = log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else []
-                return res.returncode, res.stdout, res.stderr, calls
+                return res.returncode, res.stdout, res.stderr, (log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else [])
 
         rc0, out0, _, calls0 = run_linux_step(smoke_rc=0)
         self.assertEqual(rc0, 0)

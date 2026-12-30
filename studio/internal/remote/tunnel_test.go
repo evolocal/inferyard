@@ -10,6 +10,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -235,4 +236,135 @@ func TestTunnelHalfCloseShutdownAndPipeFallback(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("CloseTunnel hung while half-closed connection was active")
 	}
+}
+
+func TestTunnelConnectWaitTimeoutMatchesRouteKind(t *testing.T) {
+	newSyntheticHubAndTunnel := func(routeKind string) (*hub, *controlV2Peer, *nodeTunnel) {
+		h := &hub{
+			ctx:            context.Background(),
+			peers:          map[string]*controlV2Peer{},
+			pendingStreams: map[string]*pendingTunnelStream{},
+		}
+		peer := &controlV2Peer{
+			hub:    h,
+			nodeID: "node-route-test",
+			highTx: make(chan ControlV2Frame, 4),
+			done:   make(chan struct{}),
+			info:   NodePeerInfo{NodeID: "node-route-test", RouteKind: routeKind},
+		}
+		h.peers[peer.nodeID] = peer
+		tun := &nodeTunnel{
+			hub:   h,
+			info:  TunnelInfo{TunnelID: "tun-1", NodeID: peer.nodeID, ServiceID: "svc-1", RemotePort: 8080},
+			done:  make(chan struct{}),
+			conns: map[net.Conn]struct{}{},
+		}
+		return h, peer, tun
+	}
+
+	t.Run("tailscale_route_waits_past_15s_and_relays", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h, peer, tun := newSyntheticHubAndTunnel(RouteKindTailscale)
+			clientEnd, localEnd := net.Pipe()
+			defer clientEnd.Close()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				tun.handleLocal(localEnd)
+			}()
+
+			frame := <-peer.highTx
+			if frame.Type != ControlV2FrameOpenTunnel || frame.StreamID == "" {
+				t.Fatalf("unexpected control frame: %+v", frame)
+			}
+			time.Sleep(16 * time.Second)
+
+			h.mu.RLock()
+			pending := h.pendingStreams[frame.StreamID]
+			h.mu.RUnlock()
+			if pending == nil {
+				t.Fatalf("tailscale pending stream %q expired before 16s", frame.StreamID)
+			}
+			remoteEnd, peerEnd := net.Pipe()
+			if !pending.deliver(remoteEnd) {
+				t.Fatal("tailscale pending stream rejected delivery at 16s")
+			}
+			go func() {
+				_, _ = io.WriteString(peerEnd, "tsnet-hub-ok")
+				_ = peerEnd.Close()
+			}()
+			got, err := io.ReadAll(clientEnd)
+			if err != nil || string(got) != "tsnet-hub-ok" {
+				t.Fatalf("relay over 16s tailscale tunnel got %q err=%v", string(got), err)
+			}
+			<-done
+		})
+	})
+
+	t.Run("lan_route_keeps_15s_timeout_and_closes_late_conn", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h, peer, tun := newSyntheticHubAndTunnel(RouteKindLAN)
+			clientEnd, localEnd := net.Pipe()
+			defer clientEnd.Close()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				tun.handleLocal(localEnd)
+			}()
+
+			frame := <-peer.highTx
+			h.mu.RLock()
+			pending := h.pendingStreams[frame.StreamID]
+			h.mu.RUnlock()
+			if pending == nil {
+				t.Fatalf("missing pending stream %q", frame.StreamID)
+			}
+
+			time.Sleep(peerWriteTimeout + 100*time.Millisecond)
+			<-done
+
+			h.mu.RLock()
+			stillTracked := h.pendingStreams[frame.StreamID] != nil
+			h.mu.RUnlock()
+			if stillTracked {
+				t.Fatalf("LAN pending stream %q was not removed after 15s timeout", frame.StreamID)
+			}
+			lateA, lateB := net.Pipe()
+			defer lateB.Close()
+			if pending.deliver(lateA) {
+				t.Fatal("late LAN stream unexpectedly accepted after timeout")
+			}
+			if _, err := lateB.Read(make([]byte, 1)); err == nil {
+				t.Fatal("late LAN stream connection was not closed")
+			}
+		})
+	})
+
+	t.Run("tailscale_route_cancels_promptly_on_tunnel_close", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h, peer, tun := newSyntheticHubAndTunnel(RouteKindTailscale)
+			clientEnd, localEnd := net.Pipe()
+			defer clientEnd.Close()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				tun.handleLocal(localEnd)
+			}()
+
+			frame := <-peer.highTx
+			time.Sleep(time.Second)
+			started := time.Now()
+			close(tun.done)
+			<-done
+			if elapsed := time.Since(started); elapsed > time.Second {
+				t.Fatalf("tailscale handleLocal did not exit promptly on cancel: %v", elapsed)
+			}
+			h.mu.RLock()
+			stillTracked := h.pendingStreams[frame.StreamID] != nil
+			h.mu.RUnlock()
+			if stillTracked {
+				t.Fatalf("pending stream %q leaked after tunnel cancel", frame.StreamID)
+			}
+		})
+	})
 }

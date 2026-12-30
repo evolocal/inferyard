@@ -328,7 +328,7 @@ func evalContextFor(suite string, requested int) int {
 	if suite == "agent-interaction" {
 		return 204800
 	}
-	return 8192
+	return bundles.RecommendedContextSize(nil, suite)
 }
 
 func evalProbeContext(suites []evalSuite, requested int) int {

@@ -1,0 +1,134 @@
+{
+  "artifact_id": "model-nemotron-labs-cascade-3-30b-a3b-mlx-4bit",
+  "definition": "model-evidence.v1",
+  "entries": [
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "category_scores": {
+        "classification": {
+          "pass_rate": 0.8,
+          "passed": 16,
+          "total": 20
+        },
+        "extraction": {
+          "pass_rate": 0.9,
+          "passed": 18,
+          "total": 20
+        },
+        "instruction": {
+          "pass_rate": 0.1,
+          "passed": 2,
+          "total": 20
+        },
+        "math": {
+          "pass_rate": 0.7,
+          "passed": 14,
+          "total": 20
+        },
+        "qa": {
+          "pass_rate": 0.85,
+          "passed": 17,
+          "total": 20
+        },
+        "structured": {
+          "pass_rate": 0.95,
+          "passed": 19,
+          "total": 20
+        }
+      },
+      "context_size": 8192,
+      "engine": "mlx-lm",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 8486.8,
+      "latency_p95_ms": 39695.33,
+      "launch_config": {
+        "command": [
+          "python",
+          "-m",
+          "mlx_lm.server",
+          "--model",
+          "<model>",
+          "--served-model-name",
+          "inferyard-local-model"
+        ],
+        "context_size": 8192,
+        "startup_args": [
+          "--served-model-name",
+          "inferyard-local-model"
+        ]
+      },
+      "measured_at": "2026-12-30T00:36:24.996079+00:00",
+      "output_tps": 103.44,
+      "pass_rate": 0.7167,
+      "passed": 86,
+      "peak_mem_bytes": 18134335488,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261229T150523Z-720345176561b9040fdd04145ab5f368",
+      "speed_metric": "output_tps",
+      "speed_tps": 103.44,
+      "suite": "zh-core",
+      "total": 120
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "passed": 2,
+          "total": 10,
+          "pass_rate": 0.2
+        },
+        "os_macos": {
+          "passed": 4,
+          "total": 10,
+          "pass_rate": 0.4
+        },
+        "os_windows": {
+          "passed": 2,
+          "total": 10,
+          "pass_rate": 0.2
+        }
+      },
+      "context_size": 32768,
+      "engine": "mlx-lm",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 58713.52,
+      "latency_p95_ms": 112523.1,
+      "launch_config": {
+        "command": [
+          "python",
+          "-m",
+          "mlx_lm.server",
+          "--model",
+          "<model>",
+          "--served-model-name",
+          "inferyard-local-model"
+        ],
+        "startup_args": [
+          "--served-model-name",
+          "inferyard-local-model"
+        ],
+        "context_size": 32768
+      },
+      "measured_at": "2026-12-30T00:36:25.025681+00:00",
+      "output_tps": 38.41,
+      "pass_rate": 0.2667,
+      "passed": 8,
+      "peak_mem_bytes": 18165006336,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261230T000000Z-1b0955820718e659ded0ccb953159d3c",
+      "speed_metric": "output_tps",
+      "speed_tps": 38.41,
+      "suite": "zh-os-ops",
+      "total": 30
+    }
+  ],
+  "schema_version": 1
+}

@@ -458,7 +458,19 @@ func assertLiveRunResult(t *testing.T, sch interface{ Validate(any) error }, run
 		t.Fatalf("unexpected run state: read_state=%s sealed=%v manifest=%v", res.ReadState, res.Sealed, res.ManifestSHA256)
 	}
 	if res.Metrics.AgentID != wantAgent || res.Metrics.ProtocolMode != wantMode {
-		t.Fatalf("got agent=%q mode=%q, want agent=%q mode=%q", res.Metrics.AgentID, res.Metrics.ProtocolMode, wantAgent, wantMode)
+		var ver, errMsg string
+		exitCode := 0
+		if res.Agent != nil {
+			ver = res.Agent.Version
+		}
+		if res.Execution != nil {
+			exitCode = res.Execution.DriverExitCode
+			if res.Execution.ErrorMessage != nil {
+				errMsg = *res.Execution.ErrorMessage
+			}
+		}
+		t.Fatalf("got agent=%q mode=%q (ver=%q turns=%d exit=%d err=%q), want agent=%q mode=%q",
+			res.Metrics.AgentID, res.Metrics.ProtocolMode, ver, res.Metrics.PrimaryTurns, exitCode, errMsg, wantAgent, wantMode)
 	}
 	if res.Metrics.PrimaryTurns < 2 || res.Metrics.TotalToolCalls < 1 || res.Metrics.ValidToolCallRate == nil || *res.Metrics.ValidToolCallRate != 1.0 {
 		t.Fatalf("unexpected turns/tools: primary=%d calls=%d rate=%v", res.Metrics.PrimaryTurns, res.Metrics.TotalToolCalls, res.Metrics.ValidToolCallRate)

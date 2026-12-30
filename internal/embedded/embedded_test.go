@@ -27,6 +27,7 @@ func TestEmbeddedAssetsMatchSourceDataByteForByte(t *testing.T) {
 	pairs := [][2]string{
 		{"engine_fit/mlx_backend.py", "internal/embedded/data/engine_fit/mlx_backend.py"},
 		{"engine_fit/mlx_server.py", "internal/embedded/data/engine_fit/mlx_server.py"},
+		{"engine_fit/mlx_tools.py", "internal/embedded/data/engine_fit/mlx_tools.py"},
 		{"local_engine/mlx_server.py", "internal/embedded/data/local_engine/mlx_server.py"},
 		{"methods.json", "internal/embedded/data/methods.json"},
 		{"metrics.json", "internal/embedded/data/metrics.json"},

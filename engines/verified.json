@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-28T18:33:25Z",
+  "generated_at": "2026-12-30T00:55:41Z",
   "mirror_base": "https://updates.evolocal.ai",
   "shared_runtimes": {
     "windows-cuda-12.4-cudart": {
@@ -1172,14 +1172,14 @@
       "releases": [
         {
           "track": "strata",
-          "id": "strata-v0.2.41",
-          "version": "v0.2.41",
-          "revision": "v0.2.41",
+          "id": "strata-v0.2.46",
+          "version": "v0.2.46",
+          "revision": "v0.2.46",
           "distribution": "Niko1221",
           "channel": "stable",
           "recommended": true,
-          "release_url": "https://github.com/Niko1221/Strata/releases/tag/v0.2.41",
-          "feed_base_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41",
+          "release_url": "https://github.com/Niko1221/Strata/releases/tag/v0.2.46",
+          "feed_base_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46",
           "min_inferyard_version": "0.0.1",
           "upstream": {
             "kind": "github_release",
@@ -1188,7 +1188,7 @@
           },
           "verification": {
             "status": "verified",
-            "verified_at": "2026-12-23T20:38:51Z",
+            "verified_at": "2026-12-30T00:55:41Z",
             "required_targets": [
               "darwin/arm64"
             ],
@@ -1204,11 +1204,11 @@
                 "arch": "arm64",
                 "gpu": "Apple Silicon Metal",
                 "model": "local-strata-fixture",
-                "artifact_sha256": "310d33c79d46d0215c77169ff301e255fc6ea81ce05d4952e5992903e424d80c",
-                "tok_per_sec": 66.2,
-                "elapsed_s": 82.256,
-                "tested_at": "2026-12-23T20:29:37Z",
-                "runner": "gha-51430511480",
+                "artifact_sha256": "aa9f73125393211ec92d47bcfa2674061e8ffe5555bc99d72d2f08aec8054982",
+                "tok_per_sec": 48.2,
+                "elapsed_s": 27.155,
+                "tested_at": "2026-12-30T00:48:53Z",
+                "runner": "local-darwin-arm64",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -1227,20 +1227,20 @@
               "backend": "metal",
               "acquire_mode": "managed_setup",
               "auto_install": true,
-              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-feed.json",
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-feed.json",
               "artifacts": [
                 {
                   "id": "engine-strata-darwin-arm64",
                   "family": "strata",
-                  "release_id": "strata-v0.2.41",
+                  "release_id": "strata-v0.2.46",
                   "platform": "darwin/arm64",
                   "role": "engine",
                   "label": "Strata Terminal",
-                  "version": "v0.2.41",
-                  "filename": "strata-control-0.1.93-macos-arm64.tar.gz",
-                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-control-0.1.93-macos-arm64.tar.gz",
-                  "sha256": "310d33c79d46d0215c77169ff301e255fc6ea81ce05d4952e5992903e424d80c",
-                  "bytes": 44342471,
+                  "version": "v0.2.46",
+                  "filename": "strata-control-0.1.98-macos-arm64.tar.gz",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-control-0.1.98-macos-arm64.tar.gz",
+                  "sha256": "aa9f73125393211ec92d47bcfa2674061e8ffe5555bc99d72d2f08aec8054982",
+                  "bytes": 44568174,
                   "tier2_mirror": true
                 }
               ]
@@ -1252,20 +1252,20 @@
               "backend": "cuda",
               "acquire_mode": "managed_setup",
               "auto_install": true,
-              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-feed.json",
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-feed.json",
               "artifacts": [
                 {
                   "id": "engine-strata-linux-amd64",
                   "family": "strata",
-                  "release_id": "strata-v0.2.41",
+                  "release_id": "strata-v0.2.46",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "Strata Terminal",
-                  "version": "v0.2.41",
-                  "filename": "strata-control-0.1.93-linux-x86_64.tar.gz",
-                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-control-0.1.93-linux-x86_64.tar.gz",
-                  "sha256": "eb37a1659b203476f105cb4e023d47969affa92e31d10fe1b9c85b37beecaf59",
-                  "bytes": 97170233,
+                  "version": "v0.2.46",
+                  "filename": "strata-control-0.1.98-linux-x86_64.tar.gz",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-control-0.1.98-linux-x86_64.tar.gz",
+                  "sha256": "30abf11c5e81b180e527f59200f690856aded0c34424aad38ad275dfe5c04f3e",
+                  "bytes": 97393274,
                   "tier2_mirror": true
                 }
               ]
@@ -1277,20 +1277,20 @@
               "backend": "cuda",
               "acquire_mode": "managed_setup",
               "auto_install": true,
-              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-feed.json",
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-feed.json",
               "artifacts": [
                 {
                   "id": "engine-strata-windows-amd64",
                   "family": "strata",
-                  "release_id": "strata-v0.2.41",
+                  "release_id": "strata-v0.2.46",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "Strata Terminal",
-                  "version": "v0.2.41",
-                  "filename": "strata-control-0.1.93-windows-x86_64.zip",
-                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-control-0.1.93-windows-x86_64.zip",
-                  "sha256": "837af644822d3b7ce0fd92d50ce27867bf37b4dcb275dc14329c38dbe2f618e2",
-                  "bytes": 65514340,
+                  "version": "v0.2.46",
+                  "filename": "strata-control-0.1.98-windows-x86_64.zip",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-control-0.1.98-windows-x86_64.zip",
+                  "sha256": "2e791a93431cc63b0ec6ae7f0000eda752fc2c90f51806f9952f215c674469d8",
+                  "bytes": 64410025,
                   "tier2_mirror": true
                 }
               ]
@@ -1308,13 +1308,13 @@
       "releases": [
         {
           "track": "ninfer",
-          "id": "ninfer-2026-12-28.8",
-          "version": "2026-12-28.8",
-          "revision": "2026-12-28.8",
+          "id": "ninfer-2026-12-29.4",
+          "version": "2026-12-29.4",
+          "revision": "2026-12-29.4",
           "distribution": "iamwavecut",
           "channel": "stable",
           "recommended": true,
-          "release_url": "https://github.com/iamwavecut/ninfer-all/releases/tag/2026-12-28.8",
+          "release_url": "https://github.com/iamwavecut/ninfer-all/releases/tag/2026-12-29.4",
           "min_inferyard_version": "0.0.73",
           "upstream": {
             "kind": "github_release",
@@ -1323,7 +1323,7 @@
           },
           "verification": {
             "status": "verified",
-            "verified_at": "2026-12-28T18:33:25Z",
+            "verified_at": "2026-12-29T19:19:05Z",
             "required_targets": [
               "windows/amd64:cuda"
             ],
@@ -1335,11 +1335,11 @@
                 "arch": "amd64",
                 "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU (8188 MiB)",
                 "model": "EvoLocal/inferyard-tiny-muse-glimmer-ninfer",
-                "artifact_sha256": "90182393cde003e6297ac5d750362dbca85ed69a7fbbd474849a4c04cb2b30a2",
-                "tok_per_sec": 3048.78,
-                "elapsed_s": 304.559,
-                "tested_at": "2026-12-28T18:32:47Z",
-                "runner": "gha-52357473390",
+                "artifact_sha256": "9586f5229445eef4c1289a31bb55a4bf80c2f4069a71b46745c1637d92f0945e",
+                "tok_per_sec": 2225.997,
+                "elapsed_s": 309.473,
+                "tested_at": "2026-12-29T19:18:29Z",
+                "runner": "gha-52593275928",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -1359,20 +1359,20 @@
               "gpu_series": "40",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-28.8 · RTX 40 (CUDA 12.9)",
+              "title": "NInfer 2026-12-29.4 · RTX 40 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx40-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-28.8",
+                  "release_id": "ninfer-2026-12-29.4",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 12.9 · RTX 40)",
-                  "version": "2026-12-28.8",
-                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-28.8/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "sha256": "90182393cde003e6297ac5d750362dbca85ed69a7fbbd474849a4c04cb2b30a2",
-                  "bytes": 1182307242,
+                  "version": "2026-12-29.4",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-508bba5011d2.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-29.4/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-508bba5011d2.7z.001",
+                  "sha256": "9586f5229445eef4c1289a31bb55a4bf80c2f4069a71b46745c1637d92f0945e",
+                  "bytes": 1181896967,
                   "tier2_mirror": false
                 }
               ]
@@ -1385,20 +1385,20 @@
               "gpu_series": "50",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-28.8 · RTX 50 (CUDA 13.4)",
+              "title": "NInfer 2026-12-29.4 · RTX 50 (CUDA 13.4)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx50-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-28.8",
+                  "release_id": "ninfer-2026-12-29.4",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 13.4 · RTX 50)",
-                  "version": "2026-12-28.8",
-                  "filename": "ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-d035ba333310.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-28.8/ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-d035ba333310.7z.001",
-                  "sha256": "55c2cc04114510164fd524da260aeb0a2f6c77e264777b3f2d70b2fd36c7d60a",
-                  "bytes": 866620946,
+                  "version": "2026-12-29.4",
+                  "filename": "ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-508bba5011d2.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-29.4/ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-508bba5011d2.7z.001",
+                  "sha256": "811662d1cb98c9170f63d21435de8f51762688ea11d5501c9cbeaa96a23d860b",
+                  "bytes": 868892331,
                   "tier2_mirror": false
                 }
               ]
@@ -1411,20 +1411,20 @@
               "gpu_series": "30",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-28.8 · RTX 30 (CUDA 12.9)",
+              "title": "NInfer 2026-12-29.4 · RTX 30 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx30-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-28.8",
+                  "release_id": "ninfer-2026-12-29.4",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 12.9 · RTX 30)",
-                  "version": "2026-12-28.8",
-                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-28.8/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "sha256": "90182393cde003e6297ac5d750362dbca85ed69a7fbbd474849a4c04cb2b30a2",
-                  "bytes": 1182307242,
+                  "version": "2026-12-29.4",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-508bba5011d2.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-29.4/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-508bba5011d2.7z.001",
+                  "sha256": "9586f5229445eef4c1289a31bb55a4bf80c2f4069a71b46745c1637d92f0945e",
+                  "bytes": 1181896967,
                   "tier2_mirror": false
                 }
               ]
@@ -1437,20 +1437,20 @@
               "gpu_series": "20",
               "acquire_mode": "direct_download",
               "auto_install": true,
-              "title": "NInfer 2026-12-28.8 · RTX 20 (CUDA 12.9)",
+              "title": "NInfer 2026-12-29.4 · RTX 20 (CUDA 12.9)",
               "artifacts": [
                 {
                   "id": "engine-ninfer-win-cuda-rtx20-x64",
                   "family": "ninfer",
-                  "release_id": "ninfer-2026-12-28.8",
+                  "release_id": "ninfer-2026-12-29.4",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "ninfer-serve (CUDA 12.9 · RTX 20)",
-                  "version": "2026-12-28.8",
-                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-28.8/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-d035ba333310.7z.001",
-                  "sha256": "90182393cde003e6297ac5d750362dbca85ed69a7fbbd474849a4c04cb2b30a2",
-                  "bytes": 1182307242,
+                  "version": "2026-12-29.4",
+                  "filename": "ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-508bba5011d2.7z.001",
+                  "url": "https://github.com/iamwavecut/ninfer-all/releases/download/2026-12-29.4/ninfer-windows-x64-cuda12.9-sm60-61-70-75-80-86-89-508bba5011d2.7z.001",
+                  "sha256": "9586f5229445eef4c1289a31bb55a4bf80c2f4069a71b46745c1637d92f0945e",
+                  "bytes": 1181896967,
                   "tier2_mirror": false
                 }
               ]
