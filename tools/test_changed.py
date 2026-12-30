@@ -228,12 +228,12 @@ def _matches_pkg_group(pkg: str, prefixes: tuple[str, ...]) -> bool:
 def detect_changed_files(repo_root: Path, base: str | None) -> list[str]:
     files: set[str] = set()
     if base:
-        proc = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], cwd=repo_root, capture_output=True, text=True, check=False)
+        proc = subprocess.run(["git", "diff", "--no-renames", "--name-only", base, "HEAD"], cwd=repo_root, capture_output=True, text=True, check=False)
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr.strip() or f"git diff {base} failed")
         files.update(line.strip() for line in proc.stdout.splitlines() if line.strip())
     else:
-        for cmd in (["git", "diff", "--name-only", "HEAD"], ["git", "ls-files", "--others", "--exclude-standard"]):
+        for cmd in (["git", "diff", "--no-renames", "--name-only", "HEAD"], ["git", "ls-files", "--others", "--exclude-standard"]):
             proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False)
             if proc.returncode == 0:
                 files.update(line.strip() for line in proc.stdout.splitlines() if line.strip())

@@ -288,6 +288,27 @@ class TestScopePlanRules(unittest.TestCase):
         self.assertEqual(mixed_plan.fast_path, "none")
         self.assertTrue(mixed_plan.run_python)
 
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            git_env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+            g = lambda *a: subprocess.run(["git", "-c", "commit.gpgsign=false", *a], cwd=repo, env=git_env, capture_output=True, text=True, check=True).stdout.strip()
+            _write_text(repo / "internal/embedded/data/community/README.md", "same content\n")
+            _write_text(repo / "docs/a.md", "doc content\n")
+            g("init", "-q")
+            g("add", ".")
+            g("commit", "-q", "-m", "init")
+            base_sha = g("rev-parse", "HEAD")
+            g("mv", "docs/a.md", "docs/b.md")
+            g("commit", "-q", "-m", "rename plain doc")
+            self.assertEqual(test_changed.detect_changed_files(repo, base_sha), ["docs/a.md", "docs/b.md"])
+            self.assertEqual(test_changed.compute_scope_plan(repo, test_changed.detect_changed_files(repo, base_sha), scope_only=True).fast_path, "docs_only")
+            mid_sha = g("rev-parse", "HEAD")
+            g("mv", "internal/embedded/data/community/README.md", "docs/community.md")
+            g("commit", "-q", "-m", "move embedded readme")
+            moved = test_changed.detect_changed_files(repo, mid_sha)
+            self.assertEqual(moved, ["docs/community.md", "internal/embedded/data/community/README.md"])
+            self.assertEqual(test_changed.compute_scope_plan(repo, moved, scope_only=True).fast_path, "none")
+
     def test_engines_verified_json_diff_extracts_changed_tracks_and_shared_runtimes(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
