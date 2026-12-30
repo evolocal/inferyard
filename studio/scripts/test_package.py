@@ -20,6 +20,14 @@ SHA = "a" * 40
 OTHER_SHA = "b" * 40
 
 
+def fake_catalog_bundle_command(command: list[str]) -> subprocess.CompletedProcess[str] | None:
+    if len(command) >= 5 and command[:5] == ["go", "run", "./cmd/inferyard", "catalog", "build-bundle"]:
+        repo_sec = json.loads((Path(__file__).resolve().parents[2] / "models" / "security-policy.json").read_text(encoding="utf-8"))
+        Path(command[command.index("--out") + 1]).write_text(json.dumps({"catalog": {"models": []}, "evidence": {}, "security": repo_sec}), encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, stdout="")
+    return None
+
+
 def fake_run(
     tags: str = "release,mygo_noinspector",
     revision: str = SHA,
@@ -101,6 +109,8 @@ class SingleTargetPackageTests(unittest.TestCase):
         cli_run = fake_run(**cli_defaults)
 
         def handle_go(command: list[str]) -> subprocess.CompletedProcess[str]:
+            if (cat_res := fake_catalog_bundle_command(command)) is not None:
+                return cat_res
             if Path(command[-1]) == studio_binary:
                 return studio_run
             return cli_run
@@ -453,12 +463,12 @@ class SingleTargetPackageTests(unittest.TestCase):
             dev_root = Path(directory) / "dev"
             for target in common.TARGETS:
                 self.seed_target_binaries(dev_root, target)
-            with patch("package.subprocess.run", return_value=fake_run(tags="release,mygo_noinspector")):
+            dev_run = lambda command, **_: fake_catalog_bundle_command(command) or fake_run(tags="release,mygo_noinspector")
+            with patch("package.subprocess.run", side_effect=dev_run):
                 package(dev_root)
             version = common.studio_version()
             for target in common.TARGETS:
-                dist = dev_root / "dist" / common.distribution_name(version, target)
-                self.assertTrue((dist / common.packaged_cli_relpath(target)).is_file())
+                self.assertTrue((dev_root / "dist" / common.distribution_name(version, target) / common.packaged_cli_relpath(target)).is_file())
 
 
 _TEST_METHODS = (

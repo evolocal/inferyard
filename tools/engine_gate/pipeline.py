@@ -352,9 +352,8 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
     (out_dir / "heal-plan.md").write_text(heal_md, encoding="utf-8")
 
     actions: list[str] = []
-    pr_merged = False
-    pr_merged_written = False
-    merge_failed = False
+    pr_merged = pr_merged_written = merge_failed = False
+    promoted_manifest = ""
     if report.promoted and args.write_manifest is not None:
         violations = verify_manifest_upgrade(base_cat, report.merged_catalog, max_age_days=int(args.max_age_days))
         if violations:
@@ -372,6 +371,7 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
             tmp_manifest = target_manifest.with_name(f".{target_manifest.name}.{os.getpid()}.tmp")
             tmp_manifest.write_text(json.dumps(report.merged_catalog.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             tmp_manifest.replace(target_manifest)
+            promoted_manifest = str(target_manifest)
             pr = None
             try:
                 if args.auto_merge:
@@ -418,11 +418,12 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
     (out_dir / "finalize-summary.md").write_text(summary_md, encoding="utf-8")
     _write_json(out_dir / "finalize-summary.json", {
         "generated_at": utc_now_iso(), "exit_code": exit_code, "promoted_count": len(report.promoted),
-        "pr_merged": pr_merged, "auto_heal_count": len(plan.auto_heal), "blocked_count": len(plan.block_and_report),
+        "promoted_manifest_path": promoted_manifest, "pr_merged": pr_merged,
+        "auto_heal_count": len(plan.auto_heal), "blocked_count": len(plan.block_and_report),
         "fix_env_count": len(plan.fix_env_fixture), "awaiting_runner_count": len(plan.awaiting_runner), "actions": list(actions),
     })
     if args.github_output is not None:
-        gh_out = {"awaiting_runner_count": str(len(plan.awaiting_runner)), "awaiting_runner_tracks": awaiting_csv}
+        gh_out = {"promoted_count": str(len(report.promoted)), "promoted_manifest_path": promoted_manifest, "awaiting_runner_count": str(len(plan.awaiting_runner)), "awaiting_runner_tracks": awaiting_csv}
         if not pr_merged_written:
             gh_out["pr_merged"] = str(pr_merged).lower()
         _write_github_outputs(args.github_output, gh_out)

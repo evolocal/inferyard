@@ -109,11 +109,15 @@
       "source_refs": [
         "internal/catalog/bundle.go",
         "cmd/inferyard/maintenance.go",
+        "cmd/inferyard/engine_feed.go",
         "internal/enginecatalog/catalog.go",
+        "internal/enginecatalog/feed.go",
         "internal/provisioning/engine_catalog.go",
         "scripts/install.sh",
         "scripts/install.ps1",
         "tools/publish_r2_release.py",
+        "tools/publish_r2_catalog.py",
+        "tools/r2_registry.py",
         "tools/sync_r2_engines.py"
       ]
     },
@@ -398,6 +402,8 @@
       "data_contract": "r2-release-catalog-installers-and-engines",
       "source_refs": [
         "tools/publish_r2_release.py",
+        "tools/publish_r2_catalog.py",
+        "tools/r2_registry.py",
         "tools/sync_r2_engines.py",
         "tools/r2_account_budget.py",
         ".github/workflows/release.yml",

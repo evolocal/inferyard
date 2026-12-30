@@ -20,7 +20,6 @@ import (
 	"inferyard/internal/engine"
 	"inferyard/internal/enginecatalog"
 	"inferyard/internal/engines"
-	"inferyard/internal/evidence"
 	"inferyard/internal/provisioning"
 )
 
@@ -44,7 +43,7 @@ func init() {
 					})
 				}),
 		}),
-		"engine": sub("engine", "acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation | list | mirror-manifest | verify-catalog", map[string]func([]string) int{
+		"engine": sub("engine", "acquire | prepare | prepare-venv | prepare-strata | prepare-polystrata | detect | check | init-installation | list | mirror-manifest | verify-catalog | refresh", map[string]func([]string) int{
 			"acquire": prepCmd("engine acquire", "source! out!@ proxy-origin* resume:b+ progress-stream:b+ timeout-seconds:f=1800",
 				cmdErrCfg{label: "engine acquisition failed", successStatus: "prepared", includeCause: true}, func(ctx context.Context, a *parsedOpts) (map[string]any, error) {
 					return provisioning.AcquireEngine(ctx, provisioning.EngineAcquireOptions{Source: a.s("source"), OutDir: a.s("out"), ProxyOrigin: a.s("proxy-origin"), Resume: a.b("resume"), Timeout: parseTransferTimeout(a.f("timeout-seconds")), Emitter: progressEmitterIfEnabled(a.b("progress-stream"))})
@@ -97,8 +96,9 @@ func init() {
 				return optCmdEx("engine init-installation", spec, 0, "engine installation init failed: io_error", handleEngineInitInstallation)(args)
 			},
 			"list":            optCmd("engine list", "json:b+", handleEngineList),
-			"mirror-manifest": optCmd("engine mirror-manifest", "mirror-base="+provisioning.DefaultEngineMirrorBase+" out~", handleEngineMirrorManifest),
+			"mirror-manifest": optCmd("engine mirror-manifest", "mirror-base="+provisioning.DefaultEngineMirrorBase+" file@ out~", handleEngineMirrorManifest),
 			"verify-catalog":  optCmd("engine verify-catalog", "file@", handleEngineVerifyCatalog),
+			"refresh":         optCmd("engine refresh", "url~ expected-sha256~ proxy-origin~", handleEngineRefresh),
 		}),
 	})
 }
@@ -205,34 +205,6 @@ func handleEngineList(a *parsedOpts) int {
 		if _, err := fmt.Fprintf(os.Stdout, "%-12s  %-12s  %-14s  %s\n", m.ID, m.DisplayName, m.UpdateStrategy, m.Description); err != nil {
 			return emitIOError("engine list", err)
 		}
-	}
-	return exitOK
-}
-
-func handleEngineMirrorManifest(a *parsedOpts) int {
-	const cmd = "engine mirror-manifest"
-	base, ok := provisioning.ValidateEngineMirrorBase(a.s("mirror-base"))
-	if !ok {
-		return emitArgumentError(cmd, "invalid --mirror-base URL")
-	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	err := enc.Encode(provisioning.BuildTier2MirrorManifest(base))
-	if err == nil && a.has("out") {
-		if a.s("out") == "" {
-			return emitArgumentError(cmd, "--out cannot be empty")
-		}
-		var absOut string
-		if absOut, err = evidence.AbsolutePreserveLinks(a.s("out")); err == nil {
-			err = evidence.AtomicBytes(absOut, buf.Bytes())
-		}
-	} else if err == nil {
-		_, err = os.Stdout.Write(buf.Bytes())
-	}
-	if err != nil {
-		return emitIOError(cmd, err)
 	}
 	return exitOK
 }

@@ -196,7 +196,7 @@ func run(args []string) int {
 	}
 	if h, ok := commandHandlers[args[0]]; ok {
 		if !hasHelpFlag(args[1:]) {
-			ensureExtensionsLoaded(args[0])
+			ensureCommandRuntimeLoaded(args[0], args[1:])
 		}
 		return h(args[1:])
 	}

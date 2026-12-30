@@ -563,15 +563,13 @@ class SyncR2EnginesTests(unittest.TestCase):
                     runner=fake_runner, downloader=fake_downloader,
                 )
             self.assertEqual(rc, 0)
-            self.assertEqual(
-                uploads,
-                [
-                    (f"s3://{BUCKET}/{a_eng['r2_key']}", "application/gzip", sync_mod.IMMUTABLE_CACHE_CONTROL),
-                    (f"s3://{BUCKET}/{a_rt['r2_key']}", "application/octet-stream", sync_mod.IMMUTABLE_CACHE_CONTROL),
-                    (f"s3://{BUCKET}/engines/manifest.json", sync_mod.JSON_CONTENT_TYPE, sync_mod.MUTABLE_CACHE_CONTROL),
-                    (f"s3://{BUCKET}/engines/verified.json", sync_mod.JSON_CONTENT_TYPE, sync_mod.MUTABLE_CACHE_CONTROL),
-                ],
-            )
+            self.assertEqual(uploads, [
+                (f"s3://{BUCKET}/{a_eng['r2_key']}", "application/gzip", sync_mod.IMMUTABLE_CACHE_CONTROL),
+                (f"s3://{BUCKET}/{a_rt['r2_key']}", "application/octet-stream", sync_mod.IMMUTABLE_CACHE_CONTROL),
+                (f"s3://{BUCKET}/engines/manifest.json", sync_mod.JSON_CONTENT_TYPE, sync_mod.MUTABLE_CACHE_CONTROL),
+                (f"s3://{BUCKET}/engines/snapshots/{_sha(vpath.read_bytes())}/verified.json", sync_mod.JSON_CONTENT_TYPE, sync_mod.IMMUTABLE_CACHE_CONTROL),
+                (f"s3://{BUCKET}/engines/verified.json", sync_mod.JSON_CONTENT_TYPE, sync_mod.MUTABLE_CACHE_CONTROL),
+            ])
             summary = json.loads(spath.read_text(encoding="utf-8"))
             self.assertIs(summary["verified_uploaded"], True)
 
@@ -699,7 +697,7 @@ class SyncR2EnginesTests(unittest.TestCase):
             )
             self.assertEqual(rc1, 0)
             self.assertEqual(deleted, [expired_key])
-            self.assertEqual(uploaded, ["engines/manifest.json", "engines/verified.json"])
+            self.assertEqual(uploaded, ["engines/manifest.json", f"engines/snapshots/{_sha(vpath.read_bytes())}/verified.json", "engines/verified.json"])
             s1 = json.loads(spath.read_text(encoding="utf-8"))
             self.assertEqual(s1["budget"]["source"], budget.SOURCE_CLOUDFLARE_API_RECONCILED)
             self.assertEqual(s1["status"], budget.STATUS_OK)
@@ -714,7 +712,7 @@ class SyncR2EnginesTests(unittest.TestCase):
             )
             self.assertEqual(rc2, 0)
             self.assertEqual(deleted, [])
-            self.assertEqual(uploaded, ["engines/manifest.json", "engines/verified.json"])
+            self.assertEqual(uploaded, ["engines/manifest.json", f"engines/snapshots/{_sha(vpath.read_bytes())}/verified.json", "engines/verified.json"])
 
 
 if __name__ == "__main__":
