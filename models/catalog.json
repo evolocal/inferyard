@@ -4401,6 +4401,152 @@
           "sha256": "638bff03d01a73b9a6efb869f8044e629f42664e947d1fc41956cdc192d584fa"
         }
       ]
+    },
+    {
+      "id": "ornith-1.5-35b-a3b",
+      "title": "Ornith-1.5-35B-A3B",
+      "publisher": "Ornith AI",
+      "base_model": "Qwen3.5-35B-A3B",
+      "architecture": "Qwen3.5-MoE",
+      "params": "35B-A3B",
+      "license": "MIT",
+      "homepage_url": "https://huggingface.co/ornith-ai/Ornith-1.5-35B-A3B",
+      "max_context": 262144,
+      "intents": [
+        "balanced",
+        "coding",
+        "fast",
+        "quality",
+        "long_context"
+      ],
+      "capabilities": [
+        "moe",
+        "reasoning",
+        "coding",
+        "tool_use",
+        "long_context",
+        "multilingual"
+      ],
+      "featured_rank": 72,
+      "status": "active",
+      "summary": {
+        "en": "Ornith-1.5-35B-A3B (3B active MoE built on Qwen3.5, 256K context, MIT): 6-bit MLX scores 106/120 on zh-core (76.6 tok/s output, 14.9 GiB RSS) and 18/30 on zh-os-ops (54.5 tok/s output, 32K context) on 64 GiB Apple Silicon (thinking mode on).",
+        "zh-Hans": "Ornith-1.5-35B-A3B（基于 Qwen3.5 架构的 35B/3B 激活 MoE，256K 上下文，MIT）：6-bit MLX 在 64 GiB Apple Silicon（开启思考模式）取得 zh-core 106/120（输出 76.6 tok/s、峰值内存 14.9 GiB）与 zh-os-ops 18/30（32K 上下文、输出 54.5 tok/s）。"
+      },
+      "artifacts": [
+        {
+          "id": "model-ornith-1.5-35b-a3b-mlx-6bit",
+          "title": {
+            "en": "Ornith-1.5-35B-A3B-MLX-6bit (MLX)",
+            "zh-Hans": "Ornith-1.5-35B-A3B-MLX-6bit（MLX）"
+          },
+          "summary": {
+            "en": "6-bit MLX directory model (26.25 GiB) of Ornith-1.5-35B-A3B: scores 106/120 on zh-core (76.6 tok/s output, 14.9 GiB RSS) and 18/30 on zh-os-ops (54.5 tok/s output, 23.2 GiB RSS) via mlx-lm on 64 GiB Apple Silicon.",
+            "zh-Hans": "Ornith-1.5-35B-A3B 6-bit MLX 目录模型（26.25 GiB）：经 mlx-lm 在 64 GiB Apple Silicon 取得 zh-core 106/120（76.6 tok/s 输出、14.9 GiB 内存）与 zh-os-ops 18/30（54.5 tok/s 输出、23.2 GiB 内存）。"
+          },
+          "note": {
+            "en": "Directory model · mlx-lm (requires Apple Silicon mlx-lm venv with mlx-vlm>=0.8.4 for qwen3_5_moe architecture).",
+            "zh-Hans": "目录模型 · mlx-lm（需在 Apple Silicon 的 mlx-lm 虚拟环境中安装 mlx-vlm>=0.8.4 以支持 qwen3_5_moe 架构）。"
+          },
+          "platform": "darwin/arm64",
+          "format": "directory",
+          "publisher": "Ornith AI",
+          "quantization": "6-bit",
+          "download_bytes": 28188832225,
+          "sources": {
+            "hf": {
+              "repo": "ornith-ai/Ornith-1.5-35B-A3B-MLX-6bit",
+              "revision": "585b7867b0517980293ece857b26d64e84491352"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "estimated_mem_bytes": 30064771072,
+              "min_disk_bytes": 32212254720,
+              "min_ram_bytes": 38654705664,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "quality_rank": 80,
+              "recommended_context": 8192
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nemotron-labs-cascade-3-30b-a3b",
+      "title": "Nemotron-Labs-Cascade-3-30B-A3B",
+      "publisher": "NVIDIA",
+      "architecture": "NemotronH-MoE",
+      "params": "30B-A3B",
+      "license": "OpenMDW-1.1",
+      "homepage_url": "https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B",
+      "max_context": 1048576,
+      "intents": [
+        "balanced",
+        "fast",
+        "long_context"
+      ],
+      "capabilities": [
+        "moe",
+        "reasoning",
+        "coding",
+        "tool_use",
+        "long_context"
+      ],
+      "featured_rank": 65,
+      "status": "active",
+      "summary": {
+        "en": "NVIDIA Nemotron-Labs-Cascade-3-30B-A3B hybrid Mamba-Transformer MoE (3B active, 1M context, OpenMDW-1.1): 4-bit MLX scores 86/120 on zh-core (103.4 tok/s output, 16.9 GiB RSS) and 8/30 on zh-os-ops (38.4 tok/s output, 32K context) on 64 GiB Apple Silicon (thinking mode on).",
+        "zh-Hans": "NVIDIA Nemotron-Labs-Cascade-3-30B-A3B 混合 Mamba-Transformer MoE（30B 总参 / 3B 激活、1M 上下文、OpenMDW-1.1）：4-bit MLX 在 64 GiB Apple Silicon（开启思考模式）取得 zh-core 86/120（输出 103.4 tok/s、峰值内存 16.9 GiB）与 zh-os-ops 8/30（32K 上下文、输出 38.4 tok/s）。"
+      },
+      "artifacts": [
+        {
+          "id": "model-nemotron-labs-cascade-3-30b-a3b-mlx-4bit",
+          "title": {
+            "en": "Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit (MLX)",
+            "zh-Hans": "Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit（MLX）"
+          },
+          "summary": {
+            "en": "mlx-community 4-bit MLX directory model (16.57 GiB): scores 86/120 on zh-core (103.4 tok/s output, 16.9 GiB RSS) and 8/30 on zh-os-ops (38.4 tok/s output) via mlx-lm on Apple Silicon.",
+            "zh-Hans": "mlx-community 4-bit MLX 目录模型（16.57 GiB）：经 mlx-lm 在 Apple Silicon 取得 zh-core 86/120（103.4 tok/s 输出、16.9 GiB 内存）与 zh-os-ops 8/30（38.4 tok/s 输出）。"
+          },
+          "note": {
+            "en": "Directory model · mlx-lm (includes config, tokenizer, and weights; asset manifest generated automatically after download).",
+            "zh-Hans": "目录模型 · mlx-lm（含配置、分词器与权重，下载后自动生成资产清单）。"
+          },
+          "platform": "darwin/arm64",
+          "format": "directory",
+          "publisher": "mlx-community",
+          "quantization": "4-bit",
+          "download_bytes": 17792583263,
+          "sources": {
+            "hf": {
+              "repo": "mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+              "revision": "4c140920741482913ea9cc9071387fba1395e226"
+            }
+          },
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "estimated_mem_bytes": 19327352832,
+              "min_disk_bytes": 21474836480,
+              "min_ram_bytes": 25769803776,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "quality_rank": 70,
+              "recommended_context": 8192
+            }
+          ]
+        }
+      ]
     }
   ],
   "schema_version": 1
