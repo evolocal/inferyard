@@ -17,10 +17,11 @@ from typing import Literal
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUFF_CMD = ["uvx", "ruff==0.17.3", "check", "--target-version", "py315", "--line-length", "100", "--select", "E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE"]
-FastPath = Literal["none", "release_version_only", "engines_verified_only"]
+FastPath = Literal["none", "release_version_only", "engines_verified_only", "docs_only"]
 ScopeValue = bool | str | list[str]
 type JsonData = str | int | float | bool | None | list[JsonData] | dict[str, JsonData]
 GOVERNANCE_DOCS = frozenset({"MAINTENANCE.md", "AGENTS.md", "DESIGN.md", "CONTRIBUTING.md", "README.md", "README.zh-CN.md", "studio/README.md", "tools/README.md", "benchmarks/README.md", "report/glossary.md"})
+_DOCS_ONLY_EXCLUDED_PREFIXES = ("internal/", "cmd/", "schemas/", "engines/", "studio/internal/", "studio/tests/")
 FULL_CI_FILES = frozenset({"go.mod", "go.sum", "assets_embed.go", ".github/workflows/studio-check.yml", "mise.toml"})
 CORE_L2_DIRS = frozenset({"matrix", "analysis", "runtime", "platforms", "progress", "store", "evidence", "provisioning", "preparation", "reporting", "cleanup"})
 STUDIO_L2_DIRS = frozenset({"core", "remote", "mcp", "remotenode"})
@@ -327,6 +328,10 @@ def compute_scope_plan(
         return ScopePlan(fast_path="release_version_only", run_version=True)
     if changed_set == {"engines/verified.json"}:
         return ScopePlan(fast_path="engines_verified_only", run_contracts=True, engine_tracks=tuple(sorted(_diff_verified_engine_tracks(repo_root, base_ref))))
+    if all(rel.endswith(".md") and not rel.startswith(_DOCS_ONLY_EXCLUDED_PREFIXES) for rel in changed_set):
+        if changed_set & GOVERNANCE_DOCS:
+            return ScopePlan(fast_path="docs_only", run_core=True, core_pkgs=("./internal/governance",), run_governance=True)
+        return ScopePlan(fast_path="docs_only", run_governance=True)
 
     resolved_graph = graph if graph is not None else (build_go_reverse_graph(repo_root, use_go_list=not scope_only) if _needs_go_graph(changed) else None)
     seeds, extra_core, extra_studio, extra_win_core, extra_win_studio = set[str](), set[str](), set[str](), set[str](), set[str]()

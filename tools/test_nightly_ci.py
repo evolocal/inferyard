@@ -301,7 +301,7 @@ class NightlyCITests(unittest.TestCase):
             for pkg in ("./internal/pages", "./internal/design", "./internal/dots"):
                 self.assertIn(pkg, block, msg=f"{label} missing {pkg}")
         ci_gate_block = _extract_job_block(studio_text, "ci-gate")
-        for job in ("scope", "fast-path", "linux-pr-gate", "windows-pr-gate", "race-pr-gate", "mq-linux-full", "mq-pages-race", "mq-windows-full"):
+        for job in ("scope", "fast-path", "linux-pr-gate", "windows-pr-gate", "race-pr-gate", "mq-linux-full", "mq-backend-race", "mq-pages-race", "mq-cross-compile", "mq-windows-full"):
             self.assertIn(job, ci_gate_block, msg=f"ci-gate missing dependency/check for {job}")
         self.assertIn("run_studio_e2e: ${{ steps.changes.outputs.run_studio_e2e }}", _extract_job_block(studio_text, "scope"))
         linux_pr_block, mq_linux_block = _extract_job_block(studio_text, "linux-pr-gate"), _extract_job_block(studio_text, "mq-linux-full")

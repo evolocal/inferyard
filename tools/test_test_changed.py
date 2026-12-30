@@ -256,6 +256,38 @@ class TestScopePlanRules(unittest.TestCase):
         self.assertFalse(plan.run_version)
         self.assertIn("llama-cpp-upstream", plan.engine_tracks)
 
+    def test_docs_only_fast_path(self) -> None:
+        gov_plan = test_changed.compute_scope_plan(
+            REPO_ROOT, ["MAINTENANCE.md", "docs/guide.md"], scope_only=True
+        )
+        self.assertFalse(gov_plan.full_ci)
+        self.assertEqual(gov_plan.fast_path, "docs_only")
+        self.assertTrue(gov_plan.run_core)
+        self.assertEqual(gov_plan.core_pkgs, ("./internal/governance",))
+        self.assertTrue(gov_plan.run_governance)
+        self.assertFalse(gov_plan.run_studio)
+        self.assertFalse(gov_plan.run_windows)
+
+        plain_plan = test_changed.compute_scope_plan(
+            REPO_ROOT, ["docs/guide.md", ".github/PULL_REQUEST_TEMPLATE.md"], scope_only=True
+        )
+        self.assertFalse(plain_plan.full_ci)
+        self.assertEqual(plain_plan.fast_path, "docs_only")
+        self.assertFalse(plain_plan.run_core)
+        self.assertTrue(plain_plan.run_governance)
+        self.assertFalse(plain_plan.run_windows)
+
+        embedded_plan = test_changed.compute_scope_plan(
+            REPO_ROOT, ["internal/embedded/data/community/README.md"], scope_only=True
+        )
+        self.assertEqual(embedded_plan.fast_path, "none")
+
+        mixed_plan = test_changed.compute_scope_plan(
+            REPO_ROOT, ["README.md", "tools/dev.py"], scope_only=True
+        )
+        self.assertEqual(mixed_plan.fast_path, "none")
+        self.assertTrue(mixed_plan.run_python)
+
     def test_engines_verified_json_diff_extracts_changed_tracks_and_shared_runtimes(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
