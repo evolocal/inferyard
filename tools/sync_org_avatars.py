@@ -31,6 +31,7 @@ HTTP_TIMEOUT_SECONDS = 15
 USER_AGENT = "inferyard-org-avatar-sync/1.0"
 
 EXTRA_HF_OWNERS: dict[str, str] = {
+    "fermion research": "FermionResearch",
     "thinking machines lab": "thinkingmachines",
 }
 
