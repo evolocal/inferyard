@@ -1,65 +1,10 @@
 package platforms
 
 import (
-	"encoding/binary"
-	"io"
-	"os"
 	"slices"
 	"strings"
 	"unicode/utf8"
 )
-
-const maxNinferTemplateBytes int64 = 4 << 20
-
-func openNinferContainer(path string) (byte, map[string]any, int64, int64, *os.File, bool) {
-	st, ok := isRegFile(path)
-	if !ok {
-		return 0, nil, 0, 0, nil, false
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, nil, 0, 0, nil, false
-	}
-	fail := func() (byte, map[string]any, int64, int64, *os.File, bool) {
-		_ = f.Close()
-		return 0, nil, 0, 0, nil, false
-	}
-	var hdr [32]byte
-	n, err := io.ReadFull(f, hdr[:])
-	h := hdr[:n]
-	if (err != nil && err != io.EOF && err != io.ErrUnexpectedEOF) || len(h) < 16 ||
-		string(h[:7]) != ninferMagicPrefix || (h[7] != 2 && h[7] != 3) {
-		return fail()
-	}
-	version := h[7]
-	headerSize := int64(16)
-	if version == 3 {
-		headerSize = 32
-	}
-	if int64(len(h)) < headerSize {
-		return fail()
-	}
-	length := binary.LittleEndian.Uint64(h[8:16])
-	if length == 0 || length > maxNinferDirectoryBytes || st.Size() < headerSize || uint64(st.Size()-headerSize) < length {
-		return fail()
-	}
-	rawDir := make([]byte, length)
-	if _, err := f.Seek(headerSize, io.SeekStart); err != nil {
-		return fail()
-	}
-	if _, err := io.ReadFull(f, rawDir); err != nil {
-		return fail()
-	}
-	dir, ok := decodeJSONObjectBytes(rawDir)
-	if !ok {
-		return fail()
-	}
-	payloadStart := headerSize + int64(length)
-	if version == 3 {
-		payloadStart = (payloadStart + 4095) / 4096 * 4096
-	}
-	return version, dir, payloadStart, st.Size(), f, true
-}
 
 func ninferTextResources(dir map[string]any) map[string]any {
 	return asMap(asMap(asMap(dir["components"])["text"])["resources"])
@@ -142,18 +87,18 @@ func ninferChatTemplateAvailable(dir map[string]any) bool {
 }
 
 func ReadNinferChatTemplate(path string) ([]byte, bool) {
-	version, dir, payloadStart, fileSize, f, ok := openNinferContainer(path)
+	container, ok := openNinferContainer(path)
 	if !ok {
 		return nil, false
 	}
-	defer f.Close()
-	if tpl := asString(dir["chat_template"]); strings.TrimSpace(tpl) != "" && utf8.ValidString(tpl) {
+	defer container.file.Close()
+	if tpl := asString(container.dir["chat_template"]); strings.TrimSpace(tpl) != "" && utf8.ValidString(tpl) {
 		return []byte(tpl), true
 	}
-	if version != 3 {
+	if container.version != 3 && container.version != 4 {
 		return nil, false
 	}
-	obj, tokenizer := ninferSelectChatTemplateObject(dir)
+	obj, tokenizer := ninferSelectChatTemplateObject(container.dir)
 	if obj == nil {
 		return nil, false
 	}
@@ -162,11 +107,11 @@ func ReadNinferChatTemplate(path string) ([]byte, bool) {
 	}
 	offset, okOff := strictInt(obj["offset"])
 	size, okSize := strictInt(obj["bytes"])
-	if !okOff || !okSize || offset < 0 || size <= 0 || size > maxNinferTemplateBytes || offset > fileSize-payloadStart-size {
+	if !okOff || !okSize || offset < 0 || size <= 0 || size > maxNinferTemplateBytes {
 		return nil, false
 	}
-	buf := make([]byte, size)
-	if _, err := f.ReadAt(buf, payloadStart+offset); err != nil {
+	buf, ok := container.readLogical(uint64(offset), uint64(size))
+	if !ok {
 		return nil, false
 	}
 	objID := firstNonBlankText(asString(obj["id"]), asString(obj["name"]))
@@ -185,4 +130,28 @@ func ReadNinferChatTemplate(path string) ([]byte, bool) {
 		return nil, false
 	}
 	return buf, true
+}
+
+func InspectNinferFile(path, fallbackName string) map[string]any {
+	resolved := safeResolveText(path)
+	container, ok := openNinferContainer(path)
+	if !ok {
+		return map[string]any{"path": resolved, "status": "unavailable", "reason": "invalid_or_unreadable_ninfer"}
+	}
+	defer container.file.Close()
+	dir := container.dir
+	comps, identity, meta := asMap(dir["components"]), asMap(dir["identity"]), asMap(dir["metadata"])
+	_, hasMTP := comps["mtp"]
+	textCfg := asMap(comps["text"])["config"]
+	arch, ctxLen := extractConfigSummary(textCfg)
+	if arch == nil {
+		arch = nonEmptyAny(firstNonBlankText(identity["architecture"], identity["model_type"], meta["architecture"]))
+	}
+	for _, rawObj := range asMapSlice(dir["objects"]) {
+		low := strings.ToLower(firstNonBlankText(truthyStringField(rawObj["name"]), truthyStringField(rawObj["id"])))
+		hasMTP = hasMTP || strings.HasPrefix(low, "mtp.") || strings.HasPrefix(low, "mtp/") || strings.HasPrefix(low, "component/mtp")
+	}
+	out := map[string]any{"path": resolved, "name": nonEmptyAny(firstNonBlankText(meta["name"], meta["model_id"], identity["model_id"], fallbackName, pathStem(path))), "version": int(container.version), "size_bytes": container.fileSize, "architecture": arch, "context_length": ctxLen, "has_mtp": hasMTP, "status": "available", "chat_template_available": ninferChatTemplateAvailable(dir)}
+	applyKVArchFields(out, extractConfigKVArch(textCfg))
+	return out
 }
