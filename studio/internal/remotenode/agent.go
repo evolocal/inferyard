@@ -82,8 +82,10 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		a := &Agent{
 			opts: opts, log: agentLog, creds: creds, dbRef: dbRef, hubAddrs: hubAddrs, tsnetCfg: creds.Config.TSNet, receipts: receipts,
 			tunnels: &tunnelTracker{
-				log: agentLog, receipts: receipts, tlsConfig: creds.TLSConfig, dialTimeout: durationOr(opts.TunnelDialTimeout, defaultTunnelDialTimeout),
-				conns: map[net.Conn]struct{}{}, portActive: map[int]int{}, portOpened: map[int]int{},
+				log: agentLog, receipts: receipts, tlsConfig: creds.TLSConfig,
+				dialTimeout:      durationOr(opts.TunnelDialTimeout, timeoutsForTransport(false).tunnelDial),
+				tsnetDialTimeout: durationOr(opts.TunnelDialTimeout, timeoutsForTransport(true).tunnelDial),
+				conns:            map[net.Conn]struct{}{}, portActive: map[int]int{}, portOpened: map[int]int{},
 			},
 			eventCh: make(chan remote.ControlV2Frame, 256),
 		}

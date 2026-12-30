@@ -90,7 +90,8 @@ func (a *Agent) connectAndServeDirect(ctx context.Context) bool {
 	}
 	if conn == nil && hasTSNetFallback {
 		if tsSess := a.ensureTSNet(ctx); tsSess != nil {
-			waitCtx, cancelWait := context.WithTimeout(ctx, 15*time.Second)
+			tsBudget := timeoutsForTransport(true)
+			waitCtx, cancelWait := context.WithTimeout(ctx, tsBudget.waitConnected)
 			waitErr := tsSess.WaitConnected(waitCtx)
 			cancelWait()
 			if waitErr != nil {
@@ -100,7 +101,7 @@ func (a *Agent) connectAndServeDirect(ctx context.Context) bool {
 					if ctx.Err() != nil {
 						return false
 					}
-					dialCtx, cancelDial := context.WithTimeout(ctx, 12*time.Second)
+					dialCtx, cancelDial := context.WithTimeout(ctx, tsBudget.controlDial)
 					c, err := remote.DialControlV2WithDialer(dialCtx, tsSess.Dial, addr, a.creds.TLSConfig)
 					cancelDial()
 					if err == nil {
