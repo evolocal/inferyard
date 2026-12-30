@@ -459,28 +459,29 @@ class NightlyCITests(unittest.TestCase):
             return
         script = _extract_step_script(".github/workflows/hardware-train.yml", "Build release Studio binary and run Linux AT-SPI smoke")
 
-        def run_linux_step(*, smoke_rc: int, display: str = "", dbus: str = "") -> tuple[int, str, str, list[str]]:
+        def run_linux_step(*, smoke_rc: int, display: str = "", dbus: str = "", sys_gi: bool = False) -> tuple[int, str, str, list[str]]:
             with tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                bin_dir, runner_temp, log_file = root / "bin", root / "temp", root / "calls.log"
-                bin_dir.mkdir()
-                runner_temp.mkdir()
+                bin_dir, runner_temp, log_file = Path(tmp) / "bin", Path(tmp) / "temp", Path(tmp) / "calls.log"
+                bin_dir.mkdir(); runner_temp.mkdir()
+                sys_py = bin_dir / "sys-python3"
+                sys_py.write_text(f'#!/bin/sh\n[ "$1" = "-c" ] && exit {0 if sys_gi else 1}\necho "syspy:${{GIO_USE_VFS:-}}:$*" >> "$STUB_LOG"\nexit "$STUB_SMOKE_RC"\n', encoding="utf-8")
+                sys_py.chmod(0o755)
                 for name, body in (
                     ("mise", '#!/bin/sh\necho "mise:${GIO_USE_VFS:-}:$*" >> "$STUB_LOG"\ncase "$*" in *smoke_linux_atspi.py*) exit "$STUB_SMOKE_RC" ;; esac\nexit 0\n'),
                     ("xvfb-run", '#!/bin/sh\necho "xvfb-run:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n'),
                     ("dbus-run-session", '#!/bin/sh\necho "dbus-run-session:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n'),
                 ):
-                    (bin_dir / name).write_text(body, encoding="utf-8")
-                    (bin_dir / name).chmod(0o755)
-                env = {**{k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "RUNNER_TEMP": str(runner_temp), "STUB_LOG": str(log_file), "STUB_SMOKE_RC": str(smoke_rc), **({"DISPLAY": display} if display else {}), **({"DBUS_SESSION_BUS_ADDRESS": dbus} if dbus else {})}
+                    (bin_dir / name).write_text(body, encoding="utf-8"); (bin_dir / name).chmod(0o755)
+                env = {**{k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "RUNNER_TEMP": str(runner_temp), "STUB_LOG": str(log_file), "STUB_SMOKE_RC": str(smoke_rc), "LINUX_ATSPI_PYTHON": str(sys_py), **({"DISPLAY": display} if display else {}), **({"DBUS_SESSION_BUS_ADDRESS": dbus} if dbus else {})}
                 res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], env=env, capture_output=True, text=True, check=False)
                 return res.returncode, res.stdout, res.stderr, (log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else [])
 
         rc0, out0, err0, calls0 = run_linux_step(smoke_rc=0)
-        self.assertEqual((rc0, "::warning::" in out0, "::error::" in err0), (0, False, False))
-        self.assertIn("xvfb-run:-a", calls0)
-        self.assertIn("dbus-run-session:--", calls0)
+        self.assertEqual((rc0, "::warning::" in out0, "::error::" in err0, "xvfb-run:-a" in calls0, "dbus-run-session:--" in calls0), (0, False, False, True, True))
         self.assertTrue(any(c.startswith("mise:local:exec -- python studio/tests/ui/smoke_linux_atspi.py") for c in calls0))
+        rc_sys, out_sys, err_sys, calls_sys = run_linux_step(smoke_rc=0, sys_gi=True)
+        self.assertEqual((rc_sys, "::warning::" in out_sys, "::error::" in err_sys), (0, False, False))
+        self.assertTrue(any(c.startswith("syspy:local:studio/tests/ui/smoke_linux_atspi.py") for c in calls_sys))
         rc_dbus, _, _, calls_dbus = run_linux_step(smoke_rc=0, dbus="unix:path=/tmp/bus")
         self.assertEqual((rc_dbus, "xvfb-run:-a" in calls_dbus, any(c.startswith("dbus-run-session:") for c in calls_dbus)), (0, True, False))
         rc_disp, _, _, calls_disp = run_linux_step(smoke_rc=0, display=":0")

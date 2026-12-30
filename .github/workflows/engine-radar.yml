@@ -665,7 +665,8 @@ jobs:
             --bucket "${R2_BUCKET}" --account-id "${R2_ACCOUNT_ID}" --endpoint-url "${ENDPOINT}" \
             --soft-gb 7.5 --hard-gb 9.0 --grace-days 14 --keep-releases 1 --keep-snapshots 20 --prune
           mise exec -- python tools/ensure_r2_cors.py \
-            --bucket "${R2_BUCKET}" --endpoint-url "${ENDPOINT}"
+            --bucket "${R2_BUCKET}" --endpoint-url "${ENDPOINT}" \
+            --public-probe-url "https://updates.evolocal.ai/engines/verified.json"
           mise exec -- python tools/release_r2_smoke.py \
             --engines-only \
             --expected-engines-json /tmp/engine-mirror-manifest.json \
@@ -717,7 +718,8 @@ jobs:
             --bucket "${R2_BUCKET}" --account-id "${R2_ACCOUNT_ID}" --endpoint-url "${ENDPOINT}" \
             --soft-gb 7.5 --hard-gb 9.0 --grace-days 14 --keep-releases 1 --keep-snapshots 20 --prune
           mise exec -- python tools/ensure_r2_cors.py \
-            --bucket "${R2_BUCKET}" --endpoint-url "${ENDPOINT}"
+            --bucket "${R2_BUCKET}" --endpoint-url "${ENDPOINT}" \
+            --public-probe-url "https://updates.evolocal.ai/engines/verified.json"
           mise exec -- python tools/release_r2_smoke.py \
             --engines-only \
             --expected-engines-json /tmp/engine-mirror-manifest.json \
@@ -785,6 +787,7 @@ jobs:
             mise.toml
             tools/engine_gate
             tools/r2_account_budget.py
+            tools/release_host_lock.py
           sparse-checkout-cone-mode: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:

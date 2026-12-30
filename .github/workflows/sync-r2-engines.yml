@@ -143,7 +143,7 @@ jobs:
           AWS_DEFAULT_REGION: auto
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-        run: mise exec -- python tools/ensure_r2_cors.py --bucket "$R2_BUCKET" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+        run: mise exec -- python tools/ensure_r2_cors.py --bucket "$R2_BUCKET" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" --public-probe-url "https://updates.evolocal.ai/engines/verified.json"
 
       - name: Verify published R2 Tier 2 engine mirror health
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}

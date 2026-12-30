@@ -749,7 +749,7 @@ pstep = int(args[args.index("--prefill-step-size") + 1]) if "--prefill-step-size
 if pstep == 4096:
     sys.stderr.write("unsupported_mlx_tuning_param:prefill_step_size=4096\n")
     sys.exit(2)
-delay = 0.015 if pstep == 2048 else 0.045
+delay = 0.008 if pstep == 2048 else 0.120
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -821,7 +821,7 @@ assert args[:2] == ["-m", "vllm.entrypoints.openai.api_server"], f"bad argv: {ar
 assert args.count("--gpu-memory-utilization") == 1, f"duplicate gpu util: {args}"
 port = int(args[args.index("--port") + 1])
 util = args[args.index("--gpu-memory-utilization") + 1]
-delay = 0.012 if util == "0.90" else 0.045
+delay = 0.008 if util == "0.90" else 0.120
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass

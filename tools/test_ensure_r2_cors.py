@@ -101,6 +101,74 @@ class EnsureR2CorsTests(unittest.TestCase):
         self.assertEqual(rc2, 254)
         self.assertIn("::error::", err_buf2.getvalue())
 
+    def test_access_denied_succeeds_when_live_public_cors_probe_matches(self) -> None:
+        seen: list[tuple[str, str, str]] = []
+
+        def deny_get(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            self.assertIn("get-bucket-cors", cmd)
+            return _cp(254, stderr="An error occurred (AccessDenied) when calling GetBucketCors")
+
+        def ok_probe(method: str, url: str, headers: dict[str, str]) -> tuple[int, dict[str, str]]:
+            seen.append((method, url, headers["Origin"]))
+            if method == "OPTIONS":
+                return 204, {
+                    "access-control-allow-origin": "*",
+                    "access-control-allow-methods": "GET, HEAD",
+                    "access-control-allow-headers": "Accept, Cache-Control, If-None-Match",
+                }
+            return 200, {
+                "access-control-allow-origin": "*",
+                "access-control-expose-headers": "ETag, Last-Modified, Content-Length",
+            }
+
+        out_buf = io.StringIO()
+        with contextlib.redirect_stdout(out_buf):
+            rc = ensure_r2_cors(
+                "demo-bucket",
+                "https://acct.r2.cloudflarestorage.com",
+                public_probe_url="https://updates.evolocal.ai/engines/verified.json",
+                runner=deny_get,
+                http_probe=ok_probe,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            seen,
+            [
+                ("OPTIONS", "https://updates.evolocal.ai/engines/verified.json", "https://evolocal.ai"),
+                ("HEAD", "https://updates.evolocal.ai/engines/verified.json", "https://evolocal.ai"),
+            ],
+        )
+        self.assertIn("live public CORS is verified", out_buf.getvalue())
+
+    def test_access_denied_fails_when_live_public_cors_probe_is_missing_headers(self) -> None:
+        def deny_get(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            self.assertIn("get-bucket-cors", cmd)
+            return _cp(254, stderr="An error occurred (AccessDenied) when calling GetBucketCors")
+
+        def bad_probe(method: str, url: str, headers: dict[str, str]) -> tuple[int, dict[str, str]]:
+            self.assertTrue(url.startswith("https://"))
+            self.assertEqual(headers["Origin"], "https://evolocal.ai")
+            if method == "OPTIONS":
+                return 204, {
+                    "access-control-allow-origin": "*",
+                    "access-control-allow-methods": "GET, HEAD",
+                    "access-control-allow-headers": "Accept, Cache-Control, If-None-Match",
+                }
+            return 200, {"access-control-allow-origin": "*"}
+
+        err_buf = io.StringIO()
+        with contextlib.redirect_stderr(err_buf):
+            rc = ensure_r2_cors(
+                "demo-bucket",
+                "https://acct.r2.cloudflarestorage.com",
+                public_probe_url="https://updates.evolocal.ai/engines/verified.json",
+                runner=deny_get,
+                http_probe=bad_probe,
+            )
+        self.assertEqual(rc, 254)
+        self.assertIn("::error::", err_buf.getvalue())
+        self.assertIn("public CORS probe failed", err_buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
