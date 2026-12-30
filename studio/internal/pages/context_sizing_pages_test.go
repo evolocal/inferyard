@@ -2,6 +2,8 @@ package pages
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -88,5 +90,23 @@ func TestServiceParamsCommandPreviewsMatchStandaloneDefaults(t *testing.T) {
 	vllmPrev := s.buildServiceParamsCommandPreview(hfDir, true, core.StandaloneStartRequest{ContextSize: 32768, Port: 8000})
 	if !strings.Contains(vllmPrev, "--gpu-memory-utilization 0.85") {
 		t.Fatalf("vllm preview %q missing --gpu-memory-utilization 0.85", vllmPrev)
+	}
+
+	tinyDir := filepath.Join(t.TempDir(), "tiny-gemma4-vl-hf")
+	if err := os.MkdirAll(tinyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tinyDir, "config.json"), []byte(`{"model_type":"gemma4","text_config":{"layer_types":["sliding_attention","sliding_attention","sliding_attention","full_attention"],"num_hidden_layers":4,"num_kv_shared_layers":0}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vllmMetalEng := core.EngineAsset{Name: "vLLM · 0.31.0", Family: "vllm", Backend: "metal", Kind: "local_installation", Path: "/engines/vllm/installation.json"}
+	tinyModel := core.ModelAsset{Name: "tiny-gemma4-vl-hf", Format: "directory", Available: true, Path: tinyDir}
+	macState := newRegistryState("services", []core.EngineAsset{vllmMetalEng}, []core.ModelAsset{tinyModel})
+	macState.nodes.activeID = core.LocalNodeID
+	macState.nodes.snapshots = []core.NodeSnapshot{{Record: core.NodeRecord{NodeID: core.LocalNodeID, Platform: "darwin/arm64"}, Online: true}}
+	macState.serviceParams = serviceParamsDrawerState{engine: vllmMetalEng.Name, model: tinyModel.Name, portText: "8000"}
+	macPrev := macState.buildServiceParamsCommandPreview(tinyModel, true, core.StandaloneStartRequest{ContextSize: 16384, Port: 8000})
+	if !strings.Contains(macPrev, "--gpu-memory-utilization 0.70") {
+		t.Fatalf("darwin metal coprime hybrid vllm preview %q missing --gpu-memory-utilization 0.70", macPrev)
 	}
 }

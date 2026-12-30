@@ -230,3 +230,73 @@ func TestVLLMStandaloneAndFormalBuildLaunchArgs(t *testing.T) {
 		t.Fatalf("vllm formal args changed unexpectedly: %v", formalArgs)
 	}
 }
+
+func TestVLLMDarwinSingleRegionMetalGPUMemoryUtilization(t *testing.T) {
+	builder, ok := drvAsLaunchArgBuilder("vllm")
+	if !ok {
+		t.Fatal("vllm does not implement LaunchArgBuilder")
+	}
+	tmp := t.TempDir()
+	writeModel := func(name, cfg string) string {
+		dir := filepath.Join(tmp, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	tinyGemma4 := writeModel("tiny-gemma4-vl", `{"model_type":"gemma4","text_config":{"layer_types":["sliding_attention","sliding_attention","sliding_attention","full_attention"],"num_hidden_layers":4,"num_kv_shared_layers":0}}`)
+	gemma4MultiRegion := writeModel("gemma4-multi", `{"model_type":"gemma4","text_config":{"layer_types":["sliding_attention","sliding_attention","full_attention","sliding_attention","sliding_attention","full_attention"],"num_hidden_layers":6,"num_kv_shared_layers":0}}`)
+	gemma4SharedCoprime := writeModel("gemma4-shared-coprime", `{"model_type":"gemma4","text_config":{"layer_types":["sliding_attention","sliding_attention","sliding_attention","full_attention","sliding_attention","full_attention"],"num_hidden_layers":6,"num_kv_shared_layers":2}}`)
+	gemma3CoprimePattern := writeModel("gemma3-4b", `{"model_type":"gemma3","text_config":{"num_hidden_layers":34,"sliding_window_pattern":6}}`)
+	gemma3MultiPattern := writeModel("gemma3-1b", `{"model_type":"gemma3","text_config":{"num_hidden_layers":26,"_sliding_window_pattern":6}}`)
+	oneLayerUniform := writeModel("one-layer", `{"model_type":"qwen3","num_hidden_layers":1}`)
+	multiLayerUniform := writeModel("multi-layer", `{"model_type":"qwen3","num_hidden_layers":4}`)
+
+	cases := []struct {
+		name       string
+		system     string
+		backend    string
+		modelPath  string
+		standalone bool
+		want       string
+	}{
+		{"darwin_default_backend_coprime_hybrid", "Darwin", "", tinyGemma4, true, "0.70"},
+		{"darwin_metal_coprime_hybrid", "Darwin", "metal", tinyGemma4, true, "0.70"},
+		{"linux_cuda_coprime_hybrid", "Linux", "cuda", tinyGemma4, true, "0.85"},
+		{"darwin_cpu_coprime_hybrid", "Darwin", "cpu", tinyGemma4, true, "0.40"},
+		{"darwin_formal_coprime_hybrid", "Darwin", "metal", tinyGemma4, false, "0.40"},
+		{"darwin_metal_multi_region_hybrid", "Darwin", "metal", gemma4MultiRegion, true, "0.85"},
+		{"darwin_metal_kv_shared_coprime", "Darwin", "metal", gemma4SharedCoprime, true, "0.70"},
+		{"darwin_metal_sw_pattern_coprime", "Darwin", "metal", gemma3CoprimePattern, true, "0.70"},
+		{"darwin_metal_sw_pattern_multi_region", "Darwin", "metal", gemma3MultiPattern, true, "0.85"},
+		{"darwin_metal_one_layer_uniform", "Darwin", "metal", oneLayerUniform, true, "0.70"},
+		{"darwin_metal_multi_layer_uniform", "Darwin", "metal", multiLayerUniform, true, "0.85"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DefaultVLLMGPUMemoryUtilization(tc.system, tc.backend, tc.modelPath, tc.standalone); got != tc.want {
+				t.Fatalf("DefaultVLLMGPUMemoryUtilization(%q, %q, %q, %v) = %q, want %q", tc.system, tc.backend, tc.name, tc.standalone, got, tc.want)
+			}
+			args, err := builder.BuildLaunchArgs(LaunchArgRequest{
+				ModelPath:   tc.modelPath,
+				ServedModel: tc.name,
+				ContextSize: 16384,
+				NetworkArgs: []string{"--host", "127.0.0.1", "--port", "8000"},
+				System:      tc.system,
+				Backend:     tc.backend,
+				Standalone:  tc.standalone,
+			})
+			if err != nil {
+				t.Fatalf("BuildLaunchArgs: %v", err)
+			}
+			idx := slices.Index(args, "--gpu-memory-utilization")
+			if idx < 0 || idx+1 >= len(args) || args[idx+1] != tc.want {
+				t.Fatalf("args = %v, want --gpu-memory-utilization %s", args, tc.want)
+			}
+		})
+	}
+}

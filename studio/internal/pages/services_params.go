@@ -519,7 +519,8 @@ func (s *viewState) buildServiceParamsCommandTokens(m core.ModelAsset, hm bool, 
 	case caps.RequiresRuntimeConfig:
 		toks = expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, "")
 	case fam == "vllm":
-		toks = append(expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, ""), "--max-model-len", p.ctxVal, "--gpu-memory-utilization", "0.85", "--served-model-name", p.servedName)
+		targetOS, _, _ := strings.Cut(cmp.Or(nodeTargetPlatform(s.activeNode()), pick(!s.remoteView(), core.CurrentPlatform(), "")), "/")
+		toks = append(expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, ""), "--max-model-len", p.ctxVal, "--gpu-memory-utilization", engine.DefaultVLLMGPUMemoryUtilization(targetOS, pick(he, ea.Backend, ""), p.modelArg, true), "--served-model-name", p.servedName)
 	case fam == "omlx":
 		toks = expandCommandPreviewPrefix(fam, p.modelArg, previewStrataConfigSentinel, "")
 	case fam == "splash":
