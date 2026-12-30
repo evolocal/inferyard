@@ -7,8 +7,9 @@ import json
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import TypedDict
 
 
@@ -29,31 +30,89 @@ PUBLIC_CATALOG_CORS_RULE: CorsRule = {
     "MaxAgeSeconds": 3600,
 }
 
+PUBLIC_PROBE_USER_AGENT = "InferYard-CORS-Probe/1.0"
+
+type ProbeHeaders = Mapping[str, str | Sequence[str]]
 type Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
-type HttpProbe = Callable[[str, str, dict[str, str]], tuple[int, dict[str, str]]]
+type HttpProbe = Callable[[str, str, dict[str, str]], tuple[int, ProbeHeaders]]
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: object,
+        code: int,
+        msg: str,
+        headers: object,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        _ = (req, fp, code, msg, headers, newurl)
+        return None
 
 
 def _default_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, capture_output=True, text=True, check=False)
 
 
-def _default_http_probe(method: str, url: str, headers: dict[str, str]) -> tuple[int, dict[str, str]]:
-    req = urllib.request.Request(url, headers=headers, method=method)
+def _collect_header_map(items: Sequence[tuple[str, str]]) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {}
+    for key, value in items:
+        grouped.setdefault(key.lower(), []).append(value)
+    return grouped
+
+
+def _default_http_probe(method: str, url: str, headers: dict[str, str]) -> tuple[int, dict[str, list[str]]]:
+    req_headers = {"User-Agent": PUBLIC_PROBE_USER_AGENT, **headers}
+    req = urllib.request.Request(url, headers=req_headers, method=method)
+    opener = urllib.request.build_opener(_NoRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return int(resp.status), {k.lower(): v for k, v in resp.headers.items()}
+        with opener.open(req, timeout=15) as resp:
+            return int(resp.status), _collect_header_map(list(resp.headers.items()))
     except urllib.error.HTTPError as exc:
-        return int(exc.code), {k.lower(): v for k, v in exc.headers.items()}
+        code = int(exc.code)
+        hdrs = _collect_header_map(list(exc.headers.items()))
+        exc.close()
+        return code, hdrs
 
 
-def _csv_tokens(raw: str, *, case: str) -> set[str]:
-    tokens = {part.strip() for part in raw.split(",") if part.strip()}
-    return {t.upper() for t in tokens} if case == "upper" else {t.lower() for t in tokens}
+def _header_values(headers: ProbeHeaders, target_key: str) -> list[str]:
+    want = target_key.lower()
+    values: list[str] = []
+    for key, raw in headers.items():
+        if key.lower() != want:
+            continue
+        if isinstance(raw, str):
+            values.append(raw)
+        else:
+            values.extend(str(item) for item in raw)
+    return values
 
 
-def _origin_matches(allow_origin: str, request_origin: str) -> bool:
-    cleaned = allow_origin.strip()
-    return cleaned == "*" or cleaned == request_origin
+def _csv_tokens(values: Sequence[str], *, case: str) -> set[str]:
+    tokens: set[str] = set()
+    for raw in values:
+        for part in raw.split(","):
+            stripped = part.strip()
+            if stripped:
+                tokens.add(stripped.upper() if case == "upper" else stripped.lower())
+    return tokens
+
+
+def _validate_acao(headers: ProbeHeaders, *, origin: str, request_origin: str, stage: str) -> tuple[bool, str]:
+    vals = _header_values(headers, "access-control-allow-origin")
+    if not vals:
+        return False, f"{stage} missing Access-Control-Allow-Origin for {request_origin}"
+    if len(vals) > 1 or "," in vals[0]:
+        return False, f"{stage} returned duplicate Access-Control-Allow-Origin headers: {vals}"
+    cleaned = vals[0].strip()
+    if origin == "*":
+        if cleaned != "*":
+            return False, f"{stage} Access-Control-Allow-Origin is {cleaned!r}, expected '*'"
+        return True, ""
+    if cleaned not in ("*", request_origin):
+        return False, f"{stage} Access-Control-Allow-Origin is {cleaned!r}, expected '*' or {request_origin!r}"
+    return True, ""
 
 
 def verify_public_cors(
@@ -62,6 +121,9 @@ def verify_public_cors(
     origin: str = "*",
     http_probe: HttpProbe = _default_http_probe,
 ) -> tuple[bool, str]:
+    parsed = urllib.parse.urlsplit(probe_url)
+    if parsed.scheme.lower() != "https" or not parsed.netloc:
+        return False, f"public probe URL must use https://: {probe_url}"
     request_origin = "https://evolocal.ai" if origin == "*" else origin
     required_headers = {"accept", "cache-control", "if-none-match"}
     required_expose = {"etag", "last-modified", "content-length"}
@@ -70,6 +132,7 @@ def verify_public_cors(
             "OPTIONS",
             probe_url,
             {
+                "User-Agent": PUBLIC_PROBE_USER_AGENT,
                 "Origin": request_origin,
                 "Access-Control-Request-Method": "GET",
                 "Access-Control-Request-Headers": "Accept, Cache-Control, If-None-Match",
@@ -79,26 +142,33 @@ def verify_public_cors(
         return False, f"OPTIONS {probe_url} error: {exc}"
     if opt_status not in (200, 204):
         return False, f"OPTIONS {probe_url} returned HTTP {opt_status}"
-    opt_lower = {k.lower(): v for k, v in opt_headers.items()}
-    if not _origin_matches(opt_lower.get("access-control-allow-origin", ""), request_origin):
-        return False, f"OPTIONS missing Access-Control-Allow-Origin for {request_origin}"
-    methods = _csv_tokens(opt_lower.get("access-control-allow-methods", ""), case="upper")
+    opt_ok, opt_err = _validate_acao(opt_headers, origin=origin, request_origin=request_origin, stage="OPTIONS")
+    if not opt_ok:
+        return False, opt_err
+    methods = _csv_tokens(_header_values(opt_headers, "access-control-allow-methods"), case="upper")
     if not {"GET", "HEAD"}.issubset(methods):
         return False, f"OPTIONS Access-Control-Allow-Methods missing GET/HEAD: {sorted(methods)}"
-    allow_headers = _csv_tokens(opt_lower.get("access-control-allow-headers", ""), case="lower")
+    allow_headers = _csv_tokens(_header_values(opt_headers, "access-control-allow-headers"), case="lower")
     if "*" not in allow_headers and not required_headers.issubset(allow_headers):
         return False, f"OPTIONS Access-Control-Allow-Headers missing required headers: {sorted(allow_headers)}"
 
     try:
-        head_status, head_headers = http_probe("HEAD", probe_url, {"Origin": request_origin})
+        head_status, head_headers = http_probe(
+            "HEAD",
+            probe_url,
+            {
+                "User-Agent": PUBLIC_PROBE_USER_AGENT,
+                "Origin": request_origin,
+            },
+        )
     except OSError as exc:
         return False, f"HEAD {probe_url} error: {exc}"
     if not (200 <= head_status < 300):
         return False, f"HEAD {probe_url} returned HTTP {head_status}"
-    head_lower = {k.lower(): v for k, v in head_headers.items()}
-    if not _origin_matches(head_lower.get("access-control-allow-origin", ""), request_origin):
-        return False, f"HEAD missing Access-Control-Allow-Origin for {request_origin}"
-    expose_headers = _csv_tokens(head_lower.get("access-control-expose-headers", ""), case="lower")
+    head_ok, head_err = _validate_acao(head_headers, origin=origin, request_origin=request_origin, stage="HEAD")
+    if not head_ok:
+        return False, head_err
+    expose_headers = _csv_tokens(_header_values(head_headers, "access-control-expose-headers"), case="lower")
     if "*" not in expose_headers and not required_expose.issubset(expose_headers):
         return False, f"HEAD Access-Control-Expose-Headers missing required headers: {sorted(expose_headers)}"
     return True, ""
