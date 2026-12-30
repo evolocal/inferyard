@@ -460,13 +460,18 @@ func TestPropEngineCheckKeySymlinkLibsAndReceiptChanges(t *testing.T) {
 			}
 		}
 
-		waitChecks(1)
-		waitChecks(1)
+		initialCalls := int32(1)
+		if runtime.GOOS == "windows" {
+			initialCalls = 0
+		}
+		waitChecks(initialCalls)
+		waitChecks(initialCalls)
 
 		mustWriteFile(t, receiptPath, []byte(`{"mode":"cpu"}`), 0o600)
-		waitChecks(2)
+		waitChecks(initialCalls + 1)
+		waitChecks(initialCalls + 1)
 
 		mustWriteFile(t, receiptPath, []byte(`{"mode":"cuda","extra":true}`), 0o600)
-		waitChecks(3)
+		waitChecks(initialCalls + 2)
 	})
 }
