@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.79
+
+- **Before upgrading**, back up your workspace if you may need to return to v0.0.78. On first open, InferYard automatically migrates `workspace.db` from schema v5 to v6. The previous release cannot read the upgraded database. (#900)
+- Add `zh-vision` with 30 multimodal tasks covering OCR, charts, table layouts, spatial reasoning, and multi-image analysis. Support `mmproj` companions and `mlx-vlm` serving. (#897)
+- Support multi-turn tool calls on the local MLX server, exclude auxiliary GGUF files from model discovery, and use the recommended context size for each evaluation suite. (#913)
+- Fix vLLM startup on macOS Metal for models that use a single KV cache region by limiting the default GPU memory allocation. (#916)
+- Add Ornith-1.5-35B-A3B and Nemotron-Labs-Cascade-3-30B-A3B to the catalog. Include new Apple Silicon tuning and vision benchmark results. (#898, #901, #914)
+- Include structured hardware specifications in community submissions and open the selected leaderboard track directly from Studio. (#899)
+- Reduce workspace database storage overhead and limit sensor polling frequency on macOS. (#900)
+- Allow more time for remote connections over Tailscale relays and detect supported Codex CLI flags during agent benchmarks. (#907, #912)
+- Improve vision engine discovery and companion file matching across platforms. (#910)
+- Update verified engine versions to ninfer 2026-12-29.4 and strata v0.2.46. (#908, #911)
+
 ## 0.0.78
 
 - fix(provisioning,ui): raise runtime version query timeout floor and prioritize invokable Windows UIA targets (#893)
