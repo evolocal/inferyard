@@ -241,9 +241,14 @@ func TestServiceManagerLifecycleProbeStopAndCrash(t *testing.T) {
 	if rpcErr != nil {
 		t.Fatalf("launchPreparedService crash: %+v", rpcErr)
 	}
+	hasExitedEvent := func() bool {
+		evMu.Lock()
+		defer evMu.Unlock()
+		return strings.Contains(strings.Join(events, ","), remote.EventServiceExited)
+	}
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if cur, err := receipts.GetService("svc-crash"); err == nil && cur.Status == "exited" && cur.Crashed {
+		if cur, err := receipts.GetService("svc-crash"); err == nil && cur.Status == "exited" && cur.Crashed && hasExitedEvent() {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -251,10 +256,7 @@ func TestServiceManagerLifecycleProbeStopAndCrash(t *testing.T) {
 	if cur, err := receipts.GetService("svc-crash"); err != nil || cur.Status != "exited" || !cur.Crashed {
 		t.Fatalf("crashing service did not transition to exited: %+v err=%v", cur, err)
 	}
-	evMu.Lock()
-	hasExited := strings.Contains(strings.Join(events, ","), remote.EventServiceExited)
-	evMu.Unlock()
-	if !hasExited {
+	if !hasExitedEvent() {
 		t.Fatalf("expected service.exited event")
 	}
 }
