@@ -15,11 +15,13 @@ import (
 )
 
 type agentFixtureOpts struct {
-	runID         string
-	cancelled     bool
-	timedOut      bool
-	errorCategory *string
-	toolCalls     int
+	runID          string
+	driverExitCode int
+	noTurns        bool
+	cancelled      bool
+	timedOut       bool
+	errorCategory  *string
+	toolCalls      int
 }
 
 func writeCustomPartialAgentRunFixture(t *testing.T, runDir string, cfg agentFixtureOpts) {
@@ -58,7 +60,7 @@ func writeCustomPartialAgentRunFixture(t *testing.T, runDir string, cfg agentFix
 			"driver_base_overhead_bytes": 1024,
 			"seed_prompt_bytes":          524288,
 		},
-		"execution": map[string]any{"driver_exit_code": 0, "timed_out": cfg.timedOut, "cancelled": cfg.cancelled},
+		"execution": map[string]any{"driver_exit_code": cfg.driverExitCode, "timed_out": cfg.timedOut, "cancelled": cfg.cancelled},
 	}
 	turns := []proxy.TurnRecord{
 		{
@@ -96,6 +98,9 @@ func writeCustomPartialAgentRunFixture(t *testing.T, runDir string, cfg agentFix
 			ToolCallsValidJSON: cfg.toolCalls,
 			ErrorCategory:      cfg.errorCategory,
 		},
+	}
+	if cfg.noTurns {
+		turns = nil
 	}
 	verif := agentbench.VerificationResult{
 		Passed:      false,
@@ -225,6 +230,18 @@ func TestProjectStoreRunKeepsInterruptedAgentInteractionRunsPartial(t *testing.T
 			cfg:        agentFixtureOpts{runID: "agent-proto-err-01", errorCategory: &protoErr, toolCalls: 0},
 			wantStatus: "failed",
 			wantStop:   agentbench.CompletionStatusToolProtocolError,
+		},
+		{
+			name:       "driver_start_failure",
+			cfg:        agentFixtureOpts{runID: "agent-driver-start-fail-01", driverExitCode: -1, noTurns: true},
+			wantStatus: "failed",
+			wantStop:   agentbench.CompletionStatusTaskFailed,
+		},
+		{
+			name:       "driver_nonzero_exit",
+			cfg:        agentFixtureOpts{runID: "agent-driver-exit1-01", driverExitCode: 1, toolCalls: 1},
+			wantStatus: "failed",
+			wantStop:   agentbench.CompletionStatusTaskFailed,
 		},
 	}
 
