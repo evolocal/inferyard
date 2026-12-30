@@ -55,22 +55,24 @@ func loadCachedEngineArchive(sourceURL, expectedSHA, filename, dest string, expe
 	if err != nil {
 		return downloadFileResult{}, false
 	}
-	defer src.Close()
 	if err := mkdirDisk(filepath.Dir(dest)); err != nil {
+		_ = src.Close()
 		return downloadFileResult{}, false
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(dest), ".archive-cache-stage-*.part")
 	if err != nil {
+		_ = src.Close()
 		return downloadFileResult{}, false
 	}
 	tmpPath := tmp.Name()
 	hasher := sha256.New()
 	written, copyErr := io.Copy(tmp, io.TeeReader(src, hasher))
+	srcCloseErr := src.Close()
 	closeErr := tmp.Close()
 	actualSHA := hex.EncodeToString(hasher.Sum(nil))
 	wantSHA := normLower(expectedSHA)
 	sizeMismatch := expectedSize != nil && *expectedSize > 0 && written != *expectedSize
-	if copyErr != nil || closeErr != nil || actualSHA != wantSHA || sizeMismatch {
+	if copyErr != nil || srcCloseErr != nil || closeErr != nil || actualSHA != wantSHA || sizeMismatch {
 		_ = os.Remove(tmpPath)
 		if actualSHA != wantSHA || sizeMismatch {
 			_ = os.Remove(cachedPath)

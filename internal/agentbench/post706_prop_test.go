@@ -104,7 +104,9 @@ func TestPropStripPythonCommentsPreservesCodeAndFStringExprs(t *testing.T) {
 			rt.Fatalf("volatile f-string expr false-passed on:\n%s", volCache)
 		}
 		tok := rapid.StringMatching(`[a-z]{3,8}`).Draw(rt, "commentTok")
-		codeTok := rapid.StringMatching(`[a-z]{3,8}`).Filter(func(s string) bool { return s != tok }).Draw(rt, "codeTok")
+		codeTok := rapid.StringMatching(`[a-z]{3,8}`).Filter(func(s string) bool {
+			return !strings.Contains(s, tok) && !strings.Contains(tok, s)
+		}).Draw(rt, "codeTok")
 		snippet := fmt.Sprintf("%s = %s\"hello #%s\"  # %s\n", codeTok, pfxGen.Draw(rt, "pfx"), tok, tok)
 		if stripped := stripPythonComments(snippet); !strings.Contains(stripped, codeTok) || strings.Contains(stripped, tok) {
 			rt.Fatalf("stripPythonComments(%q) = %q", snippet, stripped)

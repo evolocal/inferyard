@@ -349,8 +349,7 @@ func TestPropB84548ThoroughBudgetExhaustedNeverClaimsTuned(t *testing.T) {
 			TotalRAMBytes:  64 * giB,
 		}
 
-		budget := 3 * time.Millisecond
-		start := time.Now()
+		budget := 2 * time.Millisecond
 		winnerEvaluated := false
 		abbaCalled := false
 
@@ -376,9 +375,7 @@ func TestPropB84548ThoroughBudgetExhaustedNeverClaimsTuned(t *testing.T) {
 					}, nil
 				case "flash_attn_on":
 					winnerEvaluated = true
-					if wait := time.Until(start.Add(budget)) + time.Millisecond; wait > 0 {
-						time.Sleep(wait)
-					}
+					time.Sleep(budget + 8*time.Millisecond)
 					winSpeed := baseSpeed * winMult
 					return CLITuneProbeResult{
 						DecodeTokS:    winSpeed,

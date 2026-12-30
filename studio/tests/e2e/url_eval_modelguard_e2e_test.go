@@ -211,8 +211,12 @@ func TestModelGuardSecurityEnforcementRealCLIE2E(t *testing.T) {
 
 	rawBoundCfg, err := os.ReadFile(boundCfgPath)
 	mustOK(t, err, "read bound config.toml")
+	rawBoundText := string(rawBoundCfg)
+	advisoryCfgText := strings.ReplaceAll(rawBoundText, strconv.Quote(heuristicModel), strconv.Quote(advisoryModel))
+	advisoryCfgText = strings.ReplaceAll(advisoryCfgText, heuristicModel, advisoryModel)
+	require(t, advisoryCfgText != rawBoundText, "expected advisory model path replacement in bound config.toml")
 	advisoryCfgPath := filepath.Join(env.Workspace, "advisory-config.toml")
-	writeFile(t, advisoryCfgPath, []byte(strings.ReplaceAll(string(rawBoundCfg), heuristicModel, advisoryModel)), 0o600)
+	writeFile(t, advisoryCfgPath, []byte(advisoryCfgText), 0o600)
 
 	runAdvCode, _, runAdvDoc, _ := runCLICmd(t, env, baseEnv, "run", "--config", advisoryCfgPath, "--allow-unsafe-model")
 	require(t, runAdvCode == 2 && slices.Contains(stringSliceFromAny(runAdvDoc["limitations"]), modelguard.ErrorCodeBlocked),
