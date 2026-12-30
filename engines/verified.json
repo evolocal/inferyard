@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-29T19:19:05Z",
+  "generated_at": "2026-12-30T00:55:41Z",
   "mirror_base": "https://updates.evolocal.ai",
   "shared_runtimes": {
     "windows-cuda-12.4-cudart": {
@@ -1172,14 +1172,14 @@
       "releases": [
         {
           "track": "strata",
-          "id": "strata-v0.2.41",
-          "version": "v0.2.41",
-          "revision": "v0.2.41",
+          "id": "strata-v0.2.46",
+          "version": "v0.2.46",
+          "revision": "v0.2.46",
           "distribution": "Niko1221",
           "channel": "stable",
           "recommended": true,
-          "release_url": "https://github.com/Niko1221/Strata/releases/tag/v0.2.41",
-          "feed_base_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41",
+          "release_url": "https://github.com/Niko1221/Strata/releases/tag/v0.2.46",
+          "feed_base_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46",
           "min_inferyard_version": "0.0.1",
           "upstream": {
             "kind": "github_release",
@@ -1188,7 +1188,7 @@
           },
           "verification": {
             "status": "verified",
-            "verified_at": "2026-12-23T20:38:51Z",
+            "verified_at": "2026-12-30T00:55:41Z",
             "required_targets": [
               "darwin/arm64"
             ],
@@ -1204,11 +1204,11 @@
                 "arch": "arm64",
                 "gpu": "Apple Silicon Metal",
                 "model": "local-strata-fixture",
-                "artifact_sha256": "310d33c79d46d0215c77169ff301e255fc6ea81ce05d4952e5992903e424d80c",
-                "tok_per_sec": 66.2,
-                "elapsed_s": 82.256,
-                "tested_at": "2026-12-23T20:29:37Z",
-                "runner": "gha-51430511480",
+                "artifact_sha256": "aa9f73125393211ec92d47bcfa2674061e8ffe5555bc99d72d2f08aec8054982",
+                "tok_per_sec": 48.2,
+                "elapsed_s": 27.155,
+                "tested_at": "2026-12-30T00:48:53Z",
+                "runner": "local-darwin-arm64",
                 "stages": {
                   "inference": "PASS",
                   "mini_benchmark": "PASS",
@@ -1227,20 +1227,20 @@
               "backend": "metal",
               "acquire_mode": "managed_setup",
               "auto_install": true,
-              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-feed.json",
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-feed.json",
               "artifacts": [
                 {
                   "id": "engine-strata-darwin-arm64",
                   "family": "strata",
-                  "release_id": "strata-v0.2.41",
+                  "release_id": "strata-v0.2.46",
                   "platform": "darwin/arm64",
                   "role": "engine",
                   "label": "Strata Terminal",
-                  "version": "v0.2.41",
-                  "filename": "strata-control-0.1.93-macos-arm64.tar.gz",
-                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-control-0.1.93-macos-arm64.tar.gz",
-                  "sha256": "310d33c79d46d0215c77169ff301e255fc6ea81ce05d4952e5992903e424d80c",
-                  "bytes": 44342471,
+                  "version": "v0.2.46",
+                  "filename": "strata-control-0.1.98-macos-arm64.tar.gz",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-control-0.1.98-macos-arm64.tar.gz",
+                  "sha256": "aa9f73125393211ec92d47bcfa2674061e8ffe5555bc99d72d2f08aec8054982",
+                  "bytes": 44568174,
                   "tier2_mirror": true
                 }
               ]
@@ -1252,20 +1252,20 @@
               "backend": "cuda",
               "acquire_mode": "managed_setup",
               "auto_install": true,
-              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-feed.json",
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-feed.json",
               "artifacts": [
                 {
                   "id": "engine-strata-linux-amd64",
                   "family": "strata",
-                  "release_id": "strata-v0.2.41",
+                  "release_id": "strata-v0.2.46",
                   "platform": "linux/amd64",
                   "role": "engine",
                   "label": "Strata Terminal",
-                  "version": "v0.2.41",
-                  "filename": "strata-control-0.1.93-linux-x86_64.tar.gz",
-                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-control-0.1.93-linux-x86_64.tar.gz",
-                  "sha256": "eb37a1659b203476f105cb4e023d47969affa92e31d10fe1b9c85b37beecaf59",
-                  "bytes": 97170233,
+                  "version": "v0.2.46",
+                  "filename": "strata-control-0.1.98-linux-x86_64.tar.gz",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-control-0.1.98-linux-x86_64.tar.gz",
+                  "sha256": "30abf11c5e81b180e527f59200f690856aded0c34424aad38ad275dfe5c04f3e",
+                  "bytes": 97393274,
                   "tier2_mirror": true
                 }
               ]
@@ -1277,20 +1277,20 @@
               "backend": "cuda",
               "acquire_mode": "managed_setup",
               "auto_install": true,
-              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-feed.json",
+              "feed_url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-feed.json",
               "artifacts": [
                 {
                   "id": "engine-strata-windows-amd64",
                   "family": "strata",
-                  "release_id": "strata-v0.2.41",
+                  "release_id": "strata-v0.2.46",
                   "platform": "windows/amd64",
                   "role": "engine",
                   "label": "Strata Terminal",
-                  "version": "v0.2.41",
-                  "filename": "strata-control-0.1.93-windows-x86_64.zip",
-                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.41/strata-control-0.1.93-windows-x86_64.zip",
-                  "sha256": "837af644822d3b7ce0fd92d50ce27867bf37b4dcb275dc14329c38dbe2f618e2",
-                  "bytes": 65514340,
+                  "version": "v0.2.46",
+                  "filename": "strata-control-0.1.98-windows-x86_64.zip",
+                  "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.46/strata-control-0.1.98-windows-x86_64.zip",
+                  "sha256": "2e791a93431cc63b0ec6ae7f0000eda752fc2c90f51806f9952f215c674469d8",
+                  "bytes": 64410025,
                   "tier2_mirror": true
                 }
               ]
