@@ -19,7 +19,7 @@ var (
 	svgCSSEscapeHexRe        = regexp.MustCompile(`(?i)\\([0-9a-f]{1,6})[\t\n\f\r ]?`)
 	svgCSSLineContRe         = regexp.MustCompile(`\\(?:\r\n|[\n\r\f])`)
 	svgCSSBackslashRe        = regexp.MustCompile(`\\([^\n\r\f])`)
-	svgEntityReplacer        = strings.NewReplacer("&colon;", ":", "&COLON;", ":", "&lpar;", "(", "&LPAR;", "(", "&rpar;", ")", "&RPAR;", ")", "&quot;", `"`, "&QUOT;", `"`, "&apos;", "'", "&APOS;", "'", "&tab;", "", "&TAB;", "", "&newline;", "", "&NEWLINE;", "")
+	svgNamedEntityRe         = regexp.MustCompile(`(?i)&(colon|lpar|rpar|quot|apos|tab|newline);`)
 	svgForbiddenTags         = map[string]bool{"script": true, "foreignobject": true, "iframe": true, "object": true, "embed": true, "applet": true, "base": true, "meta": true, "link": true, "set": true, "handler": true, "listener": true, "frame": true, "frameset": true, "portal": true}
 	svgURLBearingAttrs       = map[string]bool{"href": true, "src": true, "action": true, "formaction": true, "from": true, "to": true, "by": true, "values": true, "data": true, "poster": true, "background": true, "codebase": true, "cite": true, "ping": true}
 	svgForbiddenAnimateAttrs = map[string]bool{"href": true, "src": true, "srcdoc": true, "action": true, "formaction": true, "style": true, "data": true, "codebase": true, "background": true, "poster": true, "cite": true, "ping": true, "usemap": true, "longdesc": true, "attributename": true, "begin": true, "end": true, "from": true, "to": true, "by": true, "values": true}
@@ -42,7 +42,22 @@ func decodeBasicSVGEntities(input string) string {
 		}
 		return string(rune(code))
 	})
-	return svgEntityReplacer.Replace(out)
+	return svgNamedEntityRe.ReplaceAllStringFunc(out, func(match string) string {
+		switch strings.ToLower(match) {
+		case "&colon;":
+			return ":"
+		case "&lpar;":
+			return "("
+		case "&rpar;":
+			return ")"
+		case "&quot;":
+			return `"`
+		case "&apos;":
+			return "'"
+		default:
+			return ""
+		}
+	})
 }
 
 func stripSVGCSSComments(input string) string {

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -119,7 +121,7 @@ var (
 	DefaultBundles        = []string{DefaultBundleCore}
 	AgentInteractionTiers = []int{AgentInteractionTier128K, AgentInteractionTier200K, AgentInteractionTier256K}
 	exitStatusMap         = map[int]ExitStatus{ExitComplete: Complete, ExitBlocked: Blocked, ExitIncomplete: Incomplete, ExitToolError: Error, ExitCancelled: Cancelled}
-	bundleAliases         = map[string]string{"zh-core-v3": DefaultBundleCore, "zh-svg-pelican-v1": DefaultBundlePelican, "zh-os-ops-v1": DefaultBundleOSOps, "zh-vision-v1": DefaultBundleVision, "agent-interaction-v1": AgentInteractionSuiteID}
+	bundleAliases         = map[string]string{"zh-core-v3": DefaultBundleCore, "zh-smoke-v3": "zh-smoke", "zh-svg-pelican-v1": DefaultBundlePelican, "zh-os-ops-v1": DefaultBundleOSOps, "zh-vision-v1": DefaultBundleVision, "agent-interaction-v1": AgentInteractionSuiteID}
 )
 
 func ValidAgentContextTier(c int) bool {
@@ -220,9 +222,9 @@ func ResolveLocalizedText(raw json.RawMessage, lang string) string {
 					return loc[k]
 				}
 			}
-			for _, v := range loc {
-				if v != "" {
-					return v
+			for _, k := range slices.Sorted(maps.Keys(loc)) {
+				if loc[k] != "" {
+					return loc[k]
 				}
 			}
 		}

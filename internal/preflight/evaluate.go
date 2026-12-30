@@ -154,6 +154,10 @@ func Evaluate(spec TargetSpec, hw HardwareSnapshot) Verdict {
 		case estBytes > effectiveCap:
 			recCtx := findBestFittingContext(assumedCtx, minCtx, effectiveCap, estAt)
 			bd.RecommendedContextSize = recCtx
+			if spec.OverrideMemory && len(hardReasons) == 0 && !secSoftBlocked {
+				memOverridden = true
+				addReason(&warnReasons, ReasonMemoryOverridden)
+			}
 			addReason(&warnReasons, ReasonContextTooLarge)
 			actions = append(actions, Action{
 				Kind:        ActionLowerContext,
@@ -162,13 +166,16 @@ func Evaluate(spec TargetSpec, hw HardwareSnapshot) Verdict {
 				ContextSize: recCtx,
 			})
 			recEst := estAt(recCtx)
-			if recEst > availBytes && len(hw.ReclaimableServiceIDs) > 0 && recEst <= afterReclaim {
-				actions = append(actions, Action{
-					Kind:       ActionStopServices,
-					Label:      "Stop running services",
-					Detail:     "Release memory held by managed services before launch",
-					ServiceIDs: slices.Clone(hw.ReclaimableServiceIDs),
-				})
+			if recEst > availBytes {
+				addReason(&warnReasons, ReasonInsufficientLiveMemory)
+				if len(hw.ReclaimableServiceIDs) > 0 && afterReclaim > availBytes {
+					actions = append(actions, Action{
+						Kind:       ActionStopServices,
+						Label:      "Stop running services",
+						Detail:     "Release memory held by managed services before launch",
+						ServiceIDs: slices.Clone(hw.ReclaimableServiceIDs),
+					})
+				}
 			}
 		case estBytes > availBytes:
 			addReason(&warnReasons, ReasonInsufficientLiveMemory)

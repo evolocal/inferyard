@@ -48,7 +48,7 @@ var (
 		"classification": true, "structured": true, "os_windows": true, "os_linux": true, "os_macos": true,
 		"vision_ocr": true, "vision_chart": true, "vision_struct": true, "vision_spatial": true, "vision_dev_multi": true,
 	}
-	modelFileExts         = []string{".gguf", ".strata", ".safetensors", ".bin", ".mlx"}
+	modelFileExts         = []string{".gguf", ".strata", ".safetensors", ".bin", ".mlx", ".jinja", ".jinja2", ".j2", ".ninfer"}
 	quantTokenRe          = regexp.MustCompile(`(?i)(?:^|[-_.\s/])((?:UD-)?I?Q\d+(?:_[A-Z0-9]+)*|MXFP4(?:-Q\d+)?|PT?Q\d+(?:_\d+)?|\d+-?bit|BF16|F16)(?:$|[-_.\s/])`)
 	repoRefRe             = regexp.MustCompile(`^[A-Za-z0-9][\w.-]*/[\w.-]+$`)
 	categoryScoreKeyRE    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
@@ -281,19 +281,34 @@ func ResolveCatalogBinding(candidates []string, explicitArtifactID, modelsDir st
 	}
 	known, byBase, ambiguous := map[string]bool{}, map[string]string{}, map[string]bool{}
 	if doc != nil {
+		addBase := func(raw, artID string) {
+			if strings.TrimSpace(raw) == "" {
+				return
+			}
+			key := strings.ToLower(portableBase(raw))
+			if key == "" {
+				return
+			}
+			if prev, ok := byBase[key]; !ok {
+				byBase[key] = artID
+			} else if prev != artID {
+				ambiguous[key] = true
+			}
+		}
 		for _, fam := range doc.Models {
 			for _, art := range fam.Artifacts {
 				if art.ID != "" {
 					known[art.ID] = true
 					for _, src := range []*catalog.RawSource{art.Sources.HF, art.Sources.ModelScope} {
 						if src != nil && src.Path != "" {
-							key := strings.ToLower(portableBase(src.Path))
-							if prev, ok := byBase[key]; !ok {
-								byBase[key] = art.ID
-							} else if prev != art.ID {
-								ambiguous[key] = true
-							}
+							addBase(src.Path, art.ID)
 						}
+					}
+					if art.Sources.Polystrata != nil && art.Sources.Polystrata.GGUFSources != nil {
+						g := art.Sources.Polystrata.GGUFSources
+						addBase(g.Filename, art.ID)
+						addBase(g.HuggingFaceRepo, art.ID)
+						addBase(g.ModelScopeRepo, art.ID)
 					}
 				}
 			}
@@ -758,31 +773,41 @@ func buildSubmission(
 	}
 	hwLabel := formatHardwareLabel(in.MachineGPU, in.MachineCPU, in.MachineRAMLabel, in.MachineMemoryTotalBytes, in.ProfileHardwareLabel)
 	desc := describeModel(modelCandidates)
-	engineName := truncateRunes(cmp.Or(strings.TrimSpace(in.EngineFamily), strings.TrimSpace(in.EngineAdapter), "unknown"), 64)
+	engineName := normalizeSubmissionEngine(truncateRunes(cmp.Or(strings.TrimSpace(in.EngineFamily), strings.TrimSpace(in.EngineAdapter), "unknown"), 64))
+	backendName := normalizeSubmissionBackend(truncateRunes(cmp.Or(strings.TrimSpace(in.EngineBackend), "unknown"), 64))
+	latP50, latP95 := finiteFloat(in.LatencyP50Ms, false), finiteFloat(in.LatencyP95Ms, false)
+	if latP50 != nil && latP95 != nil && *latP95 < *latP50 {
+		v := *latP50
+		latP95 = &v
+	}
 	launchCfg := SanitizeLaunchConfig(in.LaunchConfig)
 	if launchCfg == nil {
 		launchCfg = BuildLaunchConfigFromRunEngineWithTuning(engineName, cfg.Engine.Command, cfg.Engine.StartupArgs, cfg.Engine.PolystrataConfigPath, ctx, cfg.Engine.Tuning)
 	}
 	memOverride := in.MemoryOverride || (launchCfg != nil && launchCfg.MemoryOverride) || detectRunMemoryOverride(runDir, "")
 	launchCfg = applyMemoryOverrideToLaunchConfig(launchCfg, memOverride)
-	return SubmissionPayload{
+	sub := SubmissionPayload{
 		SchemaVersion: SubmissionSchemaVersion, SourceManifestSHA256: manifestSHA,
 		ArtifactID: boundID, ModelSourceRef: safeModelSourceRef(modelCandidates),
 		ModelTitle: desc.title, ModelQuantization: desc.quantization, ModelPublisher: desc.publisher,
 		BindingConfidence: confidence,
 		Engine:            engineName,
-		Backend:           truncateRunes(cmp.Or(strings.TrimSpace(in.EngineBackend), "unknown"), 64),
+		Backend:           backendName,
 		Suite:             suite, BundleVersion: bver, ScorerVersion: scorerVer, ReasoningMode: reasoning,
 		SpeedMetric: speedMetric, SpeedTPS: speedTPS, Passed: passed, Total: total, PassRate: passRate,
 		CategoryScores: sanitizeCategoryScores(in.CategoryScores, in.QualityComplete),
 		PeakMemBytes:   peakMem, PeakGPUMemBytes: peakGPU,
 		DecodeTPS: finiteFloat(in.DecodeTokensPerSecond, true), OutputTPS: finiteFloat(in.OutputTokensPerSecond, true),
-		LatencyP50Ms: finiteFloat(in.LatencyP50Ms, false), LatencyP95Ms: finiteFloat(in.LatencyP95Ms, false),
+		LatencyP50Ms: latP50, LatencyP95Ms: latP95,
 		ContextSize: ctx, HardwareLabel: hwLabel, HardwareClass: NormalizeHardwareClass(hwLabel),
 		HardwareSpec: DeriveHardwareSpec(hwLabel, NormalizeHardwareClass(hwLabel)),
-		Visibility: visibility, Note: note, SVGOutputs: svgOutputs, LaunchConfig: launchCfg,
+		Visibility:   visibility, Note: note, SVGOutputs: svgOutputs, LaunchConfig: launchCfg,
 		SecurityOverride: in.SecurityOverride || detectRunSecurityOverride(runDir, ""),
-	}, nil
+	}
+	if err := validateSubmissionPayload(sub); err != nil {
+		return SubmissionPayload{}, err
+	}
+	return sub, nil
 }
 
 func loadStudioRunFromDisk(runDir string) (StudioRunInput, error) {
@@ -856,8 +881,8 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 	if engName == "" {
 		engName = cmp.Or(engAdapter, "unknown")
 	}
-	engName = truncateRunes(engName, 64)
-	backend := truncateRunes(cmp.Or(strings.TrimSpace(opts.Backend), "unknown"), 64)
+	engName = normalizeSubmissionEngine(truncateRunes(engName, 64))
+	backend := normalizeSubmissionBackend(truncateRunes(cmp.Or(strings.TrimSpace(opts.Backend), "unknown"), 64))
 
 	reasoning := "off"
 	if m := strings.ToLower(strings.TrimSpace(opts.ReasoningMode)); m == "on" || m == "off" {
@@ -897,7 +922,7 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 
 	hwLabel := formatHardwareLabel("", "", "", nil, opts.HardwareLabel)
 	agentIDCopy := agentID
-	return SubmissionPayload{
+	sub := SubmissionPayload{
 		SchemaVersion:        SubmissionSchemaVersion,
 		SourceManifestSHA256: strings.ToLower(strings.TrimSpace(*res.ManifestSHA256)),
 		ArtifactID:           boundID,
@@ -933,7 +958,11 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 		AgentID:              &agentIDCopy,
 		AgentMetrics:         metrics,
 		SecurityOverride:     detectRunSecurityOverride(runDir, ""),
-	}, nil
+	}
+	if err := validateSubmissionPayload(sub); err != nil {
+		return SubmissionPayload{}, err
+	}
+	return sub, nil
 }
 
 func isAgentInteractionRunDir(runDir string) bool {

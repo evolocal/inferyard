@@ -124,19 +124,22 @@ func TestValidateExtendedTuningProvenanceRejections(t *testing.T) {
 
 func TestSanitizeTuningChangedKeyHelpers(t *testing.T) {
 	gotArgs := SanitizeTuningChangedArgs([]string{
-		" --kv-grow ", "-fa", "--kv-grow", "--port", "-p", "--host", "-H", "-c", "--ctx-size",
-		"--context-length", "--max-model-len", "--api-key", "-k", "-hft", "--secret-opt",
-		"--kv=q8_0", "no-dash", "--cache-type-k",
+		" --kv-grow ", "-fa", "--kv-grow", "--port", "-p", "--host", "-H", "-h", "-c", "--ctx-size",
+		"--context-length", "--max-model-len", "--max-context", "--max-ctx", "--api-key", "-k", "-hft", "--secret-opt",
+		"--kv=q8_0", "no-dash", "--cache-type-k", "--tokenizer",
 	})
-	if !slices.Equal(gotArgs, []string{"--kv-grow", "-fa", "--cache-type-k"}) {
+	if !slices.Equal(gotArgs, []string{"--kv-grow", "-fa", "--cache-type-k", "--tokenizer"}) {
 		t.Fatalf("SanitizeTuningChangedArgs = %v", gotArgs)
 	}
-	gotEnv := SanitizeTuningChangedEnv([]string{"STRATA_CUDA_GRAPHS", "STRATA_CUDA_GRAPHS", "HF_TOKEN", "LD_PRELOAD", "bad_env", "GGML_FAST"})
-	if !slices.Equal(gotEnv, []string{"STRATA_CUDA_GRAPHS", "GGML_FAST"}) {
+	gotEnv := SanitizeTuningChangedEnv([]string{"STRATA_CUDA_GRAPHS", "STRATA_CUDA_GRAPHS", "TOKENIZERS_PARALLELISM", "TOKENIZER_API_KEY", "HF_TOKEN", "LD_PRELOAD", "bad_env", "GGML_FAST"})
+	if !slices.Equal(gotEnv, []string{"STRATA_CUDA_GRAPHS", "TOKENIZERS_PARALLELISM", "GGML_FAST"}) {
 		t.Fatalf("SanitizeTuningChangedEnv = %v", gotEnv)
 	}
-	gotReq := SanitizeTuningChangedRequestParams([]string{"draft_len", "draft_len", "api_key", "BadKey", "fast_path"})
-	if !slices.Equal(gotReq, []string{"draft_len", "fast_path"}) {
+	gotReq := SanitizeTuningChangedRequestParams([]string{"draft_len", "draft_len", "tokenizer_mode", "api_key", "BadKey", "fast_path"})
+	if !slices.Equal(gotReq, []string{"draft_len", "tokenizer_mode", "fast_path"}) {
 		t.Fatalf("SanitizeTuningChangedRequestParams = %v", gotReq)
+	}
+	if IsValidTuningChangedArg("-h") || IsSecretTuningKey("TOKENIZERS_PARALLELISM") || !IsSecretTuningKey("TOKENIZER_API_KEY") {
+		t.Fatal("tuning provenance -h / TOKENIZER parity mismatch")
 	}
 }

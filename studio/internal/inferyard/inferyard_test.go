@@ -194,7 +194,7 @@ func TestParseAssetScanAndContracts(t *testing.T) {
 		t.Fatalf("ParseAssetScan with security report failed: (%+v, %v)", parsedSec, err)
 	}
 
-	if CanonicalBundleName("zh-core-v3") != DefaultBundleCore || CanonicalBundleName("zh-core-v2") != "zh-core-v2" {
+	if CanonicalBundleName("zh-core-v3") != DefaultBundleCore || CanonicalBundleName("zh-smoke-v3") != "zh-smoke" || CanonicalBundleName("zh-core-v2") != "zh-core-v2" {
 		t.Fatal("CanonicalBundleName mismatch")
 	}
 	if args, err := SplitCommand(`inferyard run --name "a b"`); err != nil || len(args) != 3 || args[2] != "a b" {
@@ -206,8 +206,24 @@ func TestParseAssetScanAndContracts(t *testing.T) {
 	if got := ResolveLocalizedText(json.RawMessage(`{"zh":"中文","en":"English"}`), "zh"); got != "中文" {
 		t.Fatalf("ResolveLocalizedText got %q", got)
 	}
+	for range 20 {
+		if got := ResolveLocalizedText(json.RawMessage(`{"ja":"日本語","fr":"Français","de":"Deutsch"}`), "es"); got != "Deutsch" {
+			t.Fatalf("ResolveLocalizedText fallback not deterministic: got %q, want Deutsch", got)
+		}
+	}
 	if !ValidAgentContextTier(AgentInteractionTier128K) || !ValidAgentContextTier(AgentInteractionTier200K) || !ValidAgentContextTier(AgentInteractionTier256K) || ValidAgentContextTier(65536) {
 		t.Fatal("ValidAgentContextTier mismatch")
+	}
+
+	extCat := studioPatch(t, studioReportFixture, []string{"runs", "0", "dashboard", "categories", "0", "id"}, json.RawMessage(`"custom_eval_1"`))
+	if rep, err := ParseStudioReport(extCat); err != nil || rep.Runs[0].Dashboard.Categories[0].ID != "custom_eval_1" {
+		t.Fatalf("ParseStudioReport rejected valid extension category ID: rep=%+v err=%v", rep, err)
+	}
+	for _, badCat := range []string{`"BAD-CAT"`, `"1cat"`, `""`} {
+		badRep := studioPatch(t, studioReportFixture, []string{"runs", "0", "dashboard", "categories", "0", "id"}, json.RawMessage(badCat))
+		if _, err := ParseStudioReport(badRep); err == nil {
+			t.Fatalf("ParseStudioReport accepted invalid category ID %s", badCat)
+		}
 	}
 }
 

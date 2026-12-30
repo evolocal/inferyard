@@ -3,7 +3,15 @@ package inferyard
 import (
 	"encoding/json"
 	"math"
+	"regexp"
+	"slices"
 )
+
+var studioExtCategoryIDRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+func isValidStudioCategoryID(id string) bool {
+	return slices.Contains(studioCategories, id) || studioExtCategoryIDRe.MatchString(id)
+}
 
 func strictAnyValue(v any) bool {
 	switch val := v.(type) {

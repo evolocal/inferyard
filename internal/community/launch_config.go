@@ -52,17 +52,36 @@ func (cfg *LaunchConfig) IsZero() bool {
 }
 
 type DeepLinkLaunchTarget struct {
-	ArtifactID    string
-	Title         string
-	Engine        string
-	ContextSize   int64
-	GPULayers     *int
-	Threads       *int
-	ExtraArgs     []string
-	Formal        bool
-	Env           map[string]string
-	RequestParams map[string]any
-	Tuning        *LaunchTuning
+	ArtifactID     string
+	Title          string
+	Engine         string
+	ContextSize    int64
+	GPULayers      *int
+	Threads        *int
+	ExtraArgs      []string
+	Formal         bool
+	MemoryOverride bool
+	Env            map[string]string
+	RequestParams  map[string]any
+	Tuning         *LaunchTuning
+}
+
+func (t DeepLinkLaunchTarget) LaunchConfig() *LaunchConfig {
+	cfg := &LaunchConfig{
+		StartupArgs:    slices.Clone(t.ExtraArgs),
+		GPULayers:      t.GPULayers,
+		Threads:        t.Threads,
+		Formal:         t.Formal,
+		MemoryOverride: t.MemoryOverride,
+		Env:            t.Env,
+		RequestParams:  t.RequestParams,
+		Tuning:         t.Tuning,
+	}
+	if t.ContextSize > 0 {
+		v := t.ContextSize
+		cfg.ContextSize = &v
+	}
+	return SanitizeLaunchConfig(cfg)
 }
 
 var (
@@ -138,6 +157,11 @@ func SanitizeLaunchCommand(argv []string) []string {
 	safe := preparation.DisplayCommand(argv)
 	if len(safe) == 0 {
 		return nil
+	}
+	for _, a := range safe {
+		if isLaunchCredentialToken(a) {
+			return nil
+		}
 	}
 	out := make([]string, 0, min(len(safe), MaxLaunchCommandTokens))
 	for i := 0; i < len(safe) && len(out) < MaxLaunchCommandTokens; i++ {
@@ -218,45 +242,9 @@ func SanitizeLaunchConfig(cfg *LaunchConfig) *LaunchConfig {
 		out.Command = SanitizeLaunchCommand(cfg.Command)
 	}
 	if len(cfg.StartupArgs) > 0 {
-		if cleaned, err := preparation.SanitizeExtraArgs(cfg.StartupArgs); err == nil && len(cleaned) > 0 {
-			filtered := make([]string, 0, min(len(cleaned), MaxLaunchStartupArgs))
-			for i := 0; i < len(cleaned) && len(filtered) < MaxLaunchStartupArgs; i++ {
-				tok := cleaned[i]
-				if len(tok) > MaxLaunchTokenLen || hasControlRunes(tok) {
-					continue
-				}
-				key, val, hasEq := strings.Cut(tok, "=")
-				lowKey := strings.ToLower(key)
-				if lowKey == "--weights" {
-					if hasEq {
-						if !looksLikeLocalPath(val) {
-							filtered = append(filtered, tok)
-						}
-						continue
-					}
-					if i+1 < len(cleaned) {
-						next := cleaned[i+1]
-						i++
-						if !looksLikeLocalPath(next) && len(next) <= MaxLaunchTokenLen && !hasControlRunes(next) && len(filtered)+2 <= MaxLaunchStartupArgs {
-							filtered = append(filtered, tok, next)
-						}
-					}
-					continue
-				}
-				if dropLocalPathFlags[lowKey] || portOrHostFlags[lowKey] || modelPathFlags[lowKey] || configPathFlags[lowKey] {
-					if !hasEq && i+1 < len(cleaned) {
-						i++
-					}
-					continue
-				}
-				if isServerPyScriptToken(tok) || looksLikeLocalPath(tok) || (hasEq && looksLikeLocalPath(val)) {
-					continue
-				}
-				filtered = append(filtered, tok)
-			}
-			if len(filtered) > 0 {
-				out.StartupArgs = filtered
-			}
+		filtered := sanitizeLaunchStartupArgs(cfg.StartupArgs)
+		if len(filtered) > 0 {
+			out.StartupArgs = filtered
 		}
 	}
 	if cfg.ContextSize != nil && *cfg.ContextSize >= 1 && *cfg.ContextSize <= 10_000_000 {
@@ -388,8 +376,12 @@ func BuildLaunchConfigFromRunEngineWithTuning(engineName string, command, startu
 			if !hasEq && i+1 < len(source) {
 				i++
 			}
+		case isLaunchCredentialFlag(lowKey):
+			if !hasEq && i+1 < len(source) {
+				i++
+			}
 		default:
-			if !isServerPyScriptToken(tok) && !looksLikeLocalPath(tok) && !(hasEq && looksLikeLocalPath(val)) {
+			if !isLaunchCredentialToken(tok) && !isServerPyScriptToken(tok) && !looksLikeLocalPath(tok) && !(hasEq && looksLikeLocalPath(val)) {
 				extra = append(extra, tok)
 			}
 		}

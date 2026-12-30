@@ -50,7 +50,7 @@ const (
 	aggregatesCacheFile            = "community-aggregates.json"
 	leaderboardAggregatesCacheFile = "community-leaderboard-aggregates.json"
 	publicBenchmarksEdgePath       = "/functions/v1/public-benchmarks"
-	publicAggregateOrderQuery      = "suite=neq." + SVGSuite + "&order=sample_count.desc,artifact_id.asc,hardware_class.asc,engine.asc,backend.asc,suite.asc,bundle_version.asc,scorer_version.asc,reasoning_mode.asc,speed_metric.asc,agent_id.asc,context_tier.asc"
+	publicAggregateOrderQuery      = "suite=neq." + SVGSuite + "&order=sample_count.desc,artifact_id.asc,hardware_class.asc,engine.asc,backend.asc,suite.asc,bundle_version.asc,reasoning_mode.asc,speed_metric.asc,agent_id.asc,context_tier.asc,scorer_version.asc"
 	publicSubmissionOrderQuery     = "suite=neq." + SVGSuite + "&order=verified_at.desc,id.desc"
 	postgRESTPageSize              = 1000
 	postgRESTMaxRows               = 5000
@@ -82,7 +82,7 @@ var (
 	defaultFeedbackHTTPClient  = &http.Client{Timeout: 60 * time.Second, Transport: sharedHTTPTransport}
 
 	aggregateProjections        = []string{aggMetricCols + ",median_category_pass_rates,recommended_launch_config,agent_id,context_tier,median_agent_metrics", aggMetricCols + ",median_category_pass_rates,recommended_launch_config,agent_id,median_agent_metrics", aggMetricCols + ",median_category_pass_rates,recommended_launch_config", aggMetricCols + ",median_category_pass_rates", aggMetricCols, aggBaseCols}
-	publicSubmissionProjections = []string{pubSubFullCols + ",category_scores,launch_config,agent_id,agent_metrics", pubSubFullCols + ",category_scores,launch_config", pubSubFullCols + ",category_scores", pubSubFullCols, pubSubMetCols, pubSubBaseCols}
+	publicSubmissionProjections = []string{pubSubFullCols + ",category_scores,launch_config,agent_id,agent_metrics,hardware_spec", pubSubFullCols + ",category_scores,launch_config,agent_id,agent_metrics", pubSubFullCols + ",category_scores,launch_config", pubSubFullCols + ",category_scores", pubSubFullCols, pubSubMetCols, pubSubBaseCols}
 	svgGalleryProjections       = []string{svgBaseCols + ",model_title,model_quantization,model_publisher", svgBaseCols}
 	mySubmissionProjections     = []string{mySubMetCols + ",category_scores,launch_config,agent_id,agent_metrics", mySubMetCols + ",category_scores,launch_config", mySubMetCols + ",category_scores", mySubMetCols, mySubBaseCols}
 	myFeedbackProjections       = []string{myFbBaseCols + ",attachments", myFbBaseCols}
@@ -260,6 +260,7 @@ type PublicSubmission struct {
 	ContextSize        *int64                            `json:"context_size"`
 	HardwareLabel      string                            `json:"hardware_label"`
 	HardwareClass      string                            `json:"hardware_class"`
+	HardwareSpec       *HardwareSpec                     `json:"hardware_spec,omitempty"`
 	Visibility         string                            `json:"visibility"`
 	SubmitterLogin     string                            `json:"submitter_login"`
 	SubmitterAvatarURL string                            `json:"submitter_avatar_url"`
@@ -522,7 +523,7 @@ func NormalizeHardwareClass(label string) string {
 			prevDash = true
 		}
 	}
-	return cmp.Or(truncateRunes(strings.Trim(b.String(), "-"), 120), "unknown")
+	return cmp.Or(strings.Trim(truncateRunes(strings.Trim(b.String(), "-"), 120), "-"), "unknown")
 }
 
 func AuthCredentialsPath() string {
@@ -1080,6 +1081,9 @@ func SubmitPayloadForUser(ctx context.Context, expectedUserID string, payload Su
 	if err := validateSubmissionSecurity(payload, ""); err != nil {
 		return SubmitResult{}, err
 	}
+	if err := validateSubmissionPayload(payload); err != nil {
+		return SubmitResult{}, err
+	}
 	status, raw, _, err := authedJSON(ctx, expectedUserID, http.MethodPost, SupabaseURL()+"/functions/v1/inferyard-submit", studioUserAgent, nil, payload, client)
 	if err != nil {
 		return SubmitResult{}, err
@@ -1099,7 +1103,7 @@ func SubmitPayloadForUser(ctx context.Context, expectedUserID string, payload Su
 func SubmitRunDir(ctx context.Context, runDir string, opts ProjectOptions, dryRun bool, client *http.Client) (CLISubmitResult, error) {
 	payload, err := ProjectRunDir(runDir, opts)
 	if err == nil {
-		err = validateSubmissionSecurity(payload, runDir)
+		err = cmp.Or(validateSubmissionSecurity(payload, runDir), validateSubmissionPayload(payload))
 	}
 	if err != nil || dryRun {
 		return CLISubmitResult{Status: "previewed", Submission: payload}, err
@@ -1474,23 +1478,26 @@ func ValidateFeedbackPayload(p *FeedbackPayload) error {
 		return fmt.Errorf("%w: nil payload", ErrInvalidFeedbackPayload)
 	}
 	p.SchemaVersion = cmp.Or(strings.TrimSpace(p.SchemaVersion), FeedbackSchemaVersion)
-	p.Source, p.Category, p.Title = strings.TrimSpace(p.Source), strings.TrimSpace(p.Category), strings.TrimSpace(p.Title)
+	p.Source, p.Category, p.Title = strings.TrimSpace(p.Source), strings.TrimSpace(p.Category), sanitizeFeedbackSingleLine(p.Title)
 	if p.SchemaVersion != FeedbackSchemaVersion || !IsValidFeedbackSource(p.Source) || !IsValidFeedbackCategory(p.Category) {
 		return fmt.Errorf("%w: invalid header", ErrInvalidFeedbackPayload)
 	}
 	if n := utf8.RuneCountInString(p.Title); n == 0 || n > MaxFeedbackTitleRunes {
 		return fmt.Errorf("%w: title must be 1..%d characters", ErrInvalidFeedbackPayload, MaxFeedbackTitleRunes)
 	}
+	if p.Description = sanitizeFeedbackMultiline(p.Description); utf8.RuneCountInString(p.Description) > MaxFeedbackDescriptionRunes {
+		return fmt.Errorf("%w: description exceeds %d characters", ErrInvalidFeedbackPayload, MaxFeedbackDescriptionRunes)
+	}
 	for _, f := range []struct {
 		v   *string
 		n   string
 		lim int
 	}{
-		{&p.Description, "description", MaxFeedbackDescriptionRunes}, {&p.ErrorCode, "error_code", MaxFeedbackErrorCodeRunes},
-		{&p.AppVersion, "app_version", MaxFeedbackAppVersionRunes}, {&p.OSPlatform, "os_platform", MaxFeedbackOSPlatformRunes},
-		{&p.HardwareLabel, "hardware_label", MaxFeedbackHardwareLabelRunes}, {&p.HardwareClass, "hardware_class", MaxFeedbackHardwareClassRunes},
+		{&p.ErrorCode, "error_code", MaxFeedbackErrorCodeRunes}, {&p.AppVersion, "app_version", MaxFeedbackAppVersionRunes},
+		{&p.OSPlatform, "os_platform", MaxFeedbackOSPlatformRunes}, {&p.HardwareLabel, "hardware_label", MaxFeedbackHardwareLabelRunes},
+		{&p.HardwareClass, "hardware_class", MaxFeedbackHardwareClassRunes},
 	} {
-		if *f.v = strings.TrimSpace(*f.v); utf8.RuneCountInString(*f.v) > f.lim {
+		if *f.v = sanitizeFeedbackSingleLine(*f.v); utf8.RuneCountInString(*f.v) > f.lim {
 			return fmt.Errorf("%w: %s exceeds %d characters", ErrInvalidFeedbackPayload, f.n, f.lim)
 		}
 	}

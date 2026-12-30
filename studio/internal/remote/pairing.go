@@ -34,9 +34,11 @@ var (
 )
 
 type activePairing struct {
-	session        PairingSession
-	failedAttempts int
-	failedProbes   map[string]struct{}
+	session           PairingSession
+	failedAttempts    int
+	failedProbes      map[string]struct{}
+	httpFailuresByIP  map[string]int
+	httpFailuresTotal int
 }
 
 type pairingResult struct {
@@ -373,35 +375,6 @@ func (h *hub) activePairingHandle() (*activePairing, PairingSession, bool) {
 	return h.pairing, s, true
 }
 
-func (h *hub) recordDiscoveryFailure(target *activePairing, probeKey string) {
-	if target == nil {
-		return
-	}
-	h.mu.Lock()
-	if h.pairing != target {
-		h.mu.Unlock()
-		return
-	}
-	if probeKey != "" {
-		if target.failedProbes == nil {
-			target.failedProbes = make(map[string]struct{}, maxPairingFailures)
-		}
-		if _, seen := target.failedProbes[probeKey]; seen {
-			h.mu.Unlock()
-			return
-		}
-		target.failedProbes[probeKey] = struct{}{}
-	}
-	target.failedAttempts++
-	var pending []*pendingPairing
-	if target.failedAttempts >= maxPairingFailures {
-		h.pairing = nil
-		pending = h.drainPairRequestsLocked(target.session.Code)
-	}
-	h.mu.Unlock()
-	h.resolvePairingErrors(pending, ErrPairingExpired, "pairing_locked")
-}
-
 func (h *hub) joinHTTPHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -425,8 +398,13 @@ func (h *hub) joinHTTPHandler() http.Handler {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
+		peerIP := pairingClientIPKey(r.RemoteAddr)
+		if h.isHTTPPeerLockedOut(active, peerIP) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		if subtle.ConstantTimeCompare([]byte(session.Code), []byte(normalized)) != 1 {
-			h.recordDiscoveryFailure(active, "")
+			h.recordHTTPPairingFailure(active, peerIP)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}

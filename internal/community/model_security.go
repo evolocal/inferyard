@@ -20,29 +20,46 @@ func detectSecurityOverrideFromJSON(raw []byte) bool {
 	if len(raw) == 0 {
 		return false
 	}
-	var doc map[string]any
+	var doc any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return false
 	}
-	return mapHasSecurityOverride(doc)
+	return valueHasSecurityOverride(doc, 0)
 }
 
 func mapHasSecurityOverride(doc map[string]any) bool {
-	if len(doc) == 0 {
+	return valueHasSecurityOverride(doc, 0)
+}
+
+func valueHasSecurityOverride(raw any, depth int) bool {
+	if depth > 5 || raw == nil {
 		return false
 	}
-	if b, ok := doc["security_override"].(bool); ok && b {
-		return true
-	}
-	for _, key := range []string{"model", "config", "candidate"} {
-		if sub, ok := doc[key].(map[string]any); ok && mapHasSecurityOverride(sub) {
+	switch v := raw.(type) {
+	case []any:
+		for _, item := range v {
+			if valueHasSecurityOverride(item, depth+1) {
+				return true
+			}
+		}
+	case map[string]any:
+		if b, ok := v["security_override"].(bool); ok && b {
 			return true
 		}
-	}
-	if docs, ok := doc["documents"].(map[string]any); ok {
-		if cfgDoc, ok := docs["config"].(map[string]any); ok {
-			if payload, ok := cfgDoc["payload"].(map[string]any); ok && mapHasSecurityOverride(payload) {
+		if sec, ok := v["security"].(map[string]any); ok {
+			if b, ok := sec["override"].(bool); ok && b {
 				return true
+			}
+			if b, ok := sec["security_override"].(bool); ok && b {
+				return true
+			}
+		}
+		for _, child := range v {
+			switch child.(type) {
+			case map[string]any, []any:
+				if valueHasSecurityOverride(child, depth+1) {
+					return true
+				}
 			}
 		}
 	}
