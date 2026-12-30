@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -302,7 +303,7 @@ func TestPropG49FileTemplateOwnershipRestoreGuard(t *testing.T) {
 		sentinelVal := "val_" + drawTOMLIdent(t, "sval")
 		modelID := "model-" + drawTOMLIdent(t, "model")
 		port := rapid.IntRange(11435, 19999).Draw(t, "port")
-		cfgPath := fmt.Sprintf("/tmp/iy-g49/%s/config.json", clientID)
+		cfgPath := filepath.Clean(fmt.Sprintf("/tmp/iy-g49/%s/config.json", clientID))
 
 		spec := ClientSpec{
 			SchemaVersion: ClientSpecSchemaVersion,

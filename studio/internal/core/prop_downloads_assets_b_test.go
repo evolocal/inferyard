@@ -21,8 +21,12 @@ func TestPropStrataPolystrataMutualExclusionAndSafeResume(t *testing.T) {
 
 	t.Run("same_engine_mutex_and_cross_engine_independence", func(t *testing.T) {
 		release := make(chan struct{})
-		t.Cleanup(func() { close(release) })
+		entered := make(chan struct{}, 1)
+		var inFlight sync.WaitGroup
 		t.Cleanup(SetTestPreparePolystrata(func(ctx context.Context, _ provisioning.PolystrataPrepareOptions) (map[string]any, error) {
+			inFlight.Add(1)
+			defer inFlight.Done()
+			entered <- struct{}{}
 			select {
 			case <-release:
 			case <-ctx.Done():
@@ -39,6 +43,10 @@ func TestPropStrataPolystrataMutualExclusionAndSafeResume(t *testing.T) {
 
 		ws := t.TempDir()
 		s := propDANewService(t, ws)
+		t.Cleanup(func() {
+			close(release)
+			inFlight.Wait()
+		})
 		_, root, apiErr := s.prepareDownloadEnv(ManagedStrataInstallMode)
 		if apiErr != nil {
 			t.Fatalf("prepareDownloadEnv: %+v", apiErr)
@@ -81,6 +89,7 @@ func TestPropStrataPolystrataMutualExclusionAndSafeResume(t *testing.T) {
 			if errPoly != nil || polyTask.TaskId == "" || polyTask.Kind != "polystrata" {
 				rt.Fatalf("independent PolyStrata setup = (%+v, %+v), want active polystrata task", polyTask, errPoly)
 			}
+			<-entered
 
 			mreq := PolystrataModelRequest{Family: fam, Model: mod}
 			if withInst {
