@@ -154,13 +154,13 @@ func TestLibraryExtraRootsAndPolystrataHeadless(t *testing.T) {
 		drainNodeUpdates(t, updates, "polystrata", func() bool { return !s.busy })
 		t2Assert(t, slices.Contains(t2WaitCall(t, mu, calls, func(a []string) bool { return len(a) >= 2 && a[1] == "prepare-polystrata" }, "prepare-polystrata"), "--engine-only"), "--engine-only")
 		t2WaitDownloadDone(t, svc, "polystrata")
-
-		s.selected, s.modelsTab, s.modelLibrary.catalogQuery = "models", modelsTabDownloadable, "Qwen3.8-Flash-Next"
+		s.downloads, s.settings, s.registry = svc.Downloads(), svc.Settings(), svc.Registry()
+		s.checks, s.selected, s.modelsTab, s.modelLibrary.catalogQuery = eligibleChecks(s.registry.Engines...), "models", modelsTabDownloadable, "Qwen3.8-Flash-Next"
 		settleFrames(tt)
 		strata, ok := core.CatalogEntryByID("polystrata-qwen38-q2-0")
 		t2Assert(t, ok, "missing polystrata-qwen38-q2-0")
 		overlayClickSettle(t, tt, trf("models.catalog.variants_aria", "model", "Qwen3.8-Flash-Next", "count", 3))
-		overlayClickSettle(t, tt, "Q2_0 strata")
+		overlayClickSettle(t, tt, "Q2_0 polystrata")
 		click(t, tt, trf("downloads.model_drawer.download_this_label", "id", strata.ID))
 		drainNodeUpdates(t, updates, "strata", func() bool { return !s.busy })
 		t2WaitCall(t, mu, calls, func(a []string) bool { return len(a) >= 2 && a[1] == "acquire-polystrata" }, "acquire-polystrata")
@@ -169,7 +169,7 @@ func TestLibraryExtraRootsAndPolystrataHeadless(t *testing.T) {
 		mu.Lock()
 		*calls = nil
 		mu.Unlock()
-		s.downloads, s.registry.Engines, s.registry.Models, s.selected = nil, nil, nil, "engines"
+		s.downloads, s.registry.Engines, s.registry.Models, s.checks, s.selected = nil, nil, nil, core.EngineCheckOverview{}, "engines"
 		settleFrames(tt)
 		click(t, tt, trf("downloads.engines.install_label", "id", "polystrata"))
 		drainNodeUpdates(t, updates, "direct", func() bool { return !s.busy })
