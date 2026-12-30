@@ -348,6 +348,9 @@ func EvaluateABBA(s ABBASeries) ABBAResult {
 			continue
 		}
 		count++
+		if !s.HigherIsBetter {
+			d = -d
+		}
 		if math.Abs(d) <= pairedSignTieThreshold {
 			sum += 0.5
 		} else if d > 0 {
@@ -411,10 +414,10 @@ func normalizeNoiseBandPct(b float64) float64 {
 	return b
 }
 
-func isFinite(v float64) bool      { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-func isFinitePtr(v *float64) bool  { return v != nil && isFinite(*v) }
-func floatPtr(v float64) *float64  { return &v }
-func strOf(v any) string           { s, _ := v.(string); return s }
+func isFinite(v float64) bool     { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+func isFinitePtr(v *float64) bool { return v != nil && isFinite(*v) }
+func floatPtr(v float64) *float64 { return &v }
+func strOf(v any) string          { s, _ := v.(string); return s }
 
 func filterFinite(values []float64) []float64 {
 	out := make([]float64, 0, len(values))
@@ -443,7 +446,9 @@ func asMapSlice(raw any) []map[string]any {
 }
 
 func hasSwapActivityReason(raw any) bool {
-	isSwap := func(s string) bool { return s == "system_swap_activity" || strings.HasPrefix(s, "system_swap_activity:") }
+	isSwap := func(s string) bool {
+		return s == "system_swap_activity" || strings.HasPrefix(s, "system_swap_activity:")
+	}
 	switch s := raw.(type) {
 	case []string:
 		return slices.ContainsFunc(s, isSwap)

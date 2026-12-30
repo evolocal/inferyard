@@ -190,7 +190,7 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 
 func agentStatusAndCompleteness(completionStatus string) (string, string) {
 	switch completionStatus {
-	case agentbench.CompletionStatusCompleted:
+	case agentbench.CompletionStatusCompleted, agentbench.CompletionStatusTaskFailed:
 		return "completed", "complete"
 	case agentbench.CompletionStatusCancelled:
 		return "cancelled", "partial"

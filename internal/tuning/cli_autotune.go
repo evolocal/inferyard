@@ -1038,9 +1038,9 @@ func runCLIABBA(
 		memSavedPct = (baseMem - candMemMiB) / baseMem * 100.0
 	}
 
-	if roomGoal && memSavedPct >= cliRoomMinSavedPct && baseDecode > 0 && candDecode/baseDecode >= cliRoomMinSpeedRatio && abbaRes.Verdict != VerdictFailed {
+	if roomGoal && memSavedPct >= cliRoomMinSavedPct && baseDecode > 0 && candDecode/baseDecode >= cliRoomMinSpeedRatio && abbaRes.Verdict != VerdictFailed && abbaRes.Verdict != VerdictBlocked && abbaRes.Stable {
 		confirmed = true
-	} else if abbaRes.Verdict != VerdictFailed && abbaRes.Verdict != VerdictBlocked && gainPct >= cliSpeedMinGainPct {
+	} else if abbaRes.Verdict == VerdictPassed && gainPct >= cliSpeedMinGainPct {
 		confirmed = true
 	}
 	return confirmed, baseDecode, candDecode, gainPct, memSavedPct, candMemMiB, totalPairs, fasterPairs, abbaRes, nil
