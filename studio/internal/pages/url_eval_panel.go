@@ -72,9 +72,9 @@ func (p *urlEvalPanelState) suites() []string {
 	}
 	return out
 }
-func urlEvalSync(res *modelResolveState, panel *urlEvalPanelState, urlPtr, tokPtr *string, raw, tok, nodeID string) (string, string) {
+func (v *viewState) urlEvalSync(res *modelResolveState, panel *urlEvalPanelState, urlPtr, tokPtr *string, raw, tok, nodeID string) (string, string) {
 	*urlPtr, *tokPtr = raw, tok
-	trm := trim(raw)
+	trm, applied := trim(raw), false
 	callIf(res.source != trm || res.tokenEnv != tok, func() { res.invalidate(trm, tok) })
 	callIf(panel.source != trm || panel.tokenEnv != tok || panel.nodeID != nodeID, func() { panel.reset(trm, tok, nodeID) })
 	mb := res.mailbox
@@ -88,7 +88,9 @@ func urlEvalSync(res *modelResolveState, panel *urlEvalPanelState, urlPtr, tokPt
 	callIf(p != nil && p.reqID == res.reqID && p.source == trm && p.tokenEnv == tok, func() {
 		res.resolving, res.resolved, res.errText, panel.inspect = false, p.resolved, p.errText, p.inspect
 		callIf(p.inspect != nil, func() { panel.variantID = urlEvalDefaultVariant(*p.inspect) })
+		applied = true
 	})
+	callIf(applied, v.bumpUIRev)
 	return trm, tok
 }
 func urlEvalIsSingleFileURL(raw string) bool {
@@ -379,7 +381,7 @@ func (v *viewState) renderLocalURLEvalFold(key, title string, st *downloadsUISta
 	res, panel := st.customModelResolve, &st.urlEval
 	urlSig, tokSig := bindSignal(&st.customModelURL, false), bindSignal(&v.tokenEnv, false)
 	syncIn := func(peek bool) (string, string) {
-		return urlEvalSync(res, panel, &st.customModelURL, &v.tokenEnv, pick(peek, urlSig.Peek(), urlSig.Get()), pick(peek, tokSig.Peek(), tokSig.Get()), "")
+		return v.urlEvalSync(res, panel, &st.customModelURL, &v.tokenEnv, pick(peek, urlSig.Peek(), urlSig.Get()), pick(peek, tokSig.Peek(), tokSig.Get()), "")
 	}
 	urlEvalCard(key, title, func() {
 		submit := v.act(func() {
@@ -426,7 +428,7 @@ func (v *viewState) renderRemoteURLEvalFold(node core.NodeSnapshot) {
 	res, panel, nid := &es.resolve, &es.panel, node.Record.NodeID
 	urlSig := bindSignal(&nd.remoteCustomURL, false)
 	syncIn := func(peek bool) (string, string) {
-		return urlEvalSync(res, panel, &nd.remoteCustomURL, &panel.tokenEnv, pick(peek, urlSig.Peek(), urlSig.Get()), panel.tokenEnv, nid)
+		return v.urlEvalSync(res, panel, &nd.remoteCustomURL, &panel.tokenEnv, pick(peek, urlSig.Peek(), urlSig.Get()), panel.tokenEnv, nid)
 	}
 	urlEvalCard("remote-custom-model-url-"+nid, trf("nodes.lib.custom_url_fold", "node", name), func() {
 		ui.Dynamic(func() {
