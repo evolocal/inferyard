@@ -13,6 +13,18 @@ import (
 	"time"
 )
 
+const (
+	DefaultTSNetDialTimeout    = 30 * time.Second
+	tsnetTunnelControlOverhead = 5 * time.Second
+)
+
+func tunnelConnectWaitTimeout(routeKind string) time.Duration {
+	if routeKind == RouteKindTailscale {
+		return DefaultTSNetDialTimeout + tsnetTunnelControlOverhead
+	}
+	return peerWriteTimeout
+}
+
 type pendingTunnelStream struct {
 	nodeID string
 	ready  chan net.Conn
@@ -178,7 +190,7 @@ func (t *nodeTunnel) handleLocal(local net.Conn) {
 		return
 	}
 	var remote net.Conn
-	timer := time.NewTimer(peerWriteTimeout)
+	timer := time.NewTimer(tunnelConnectWaitTimeout(opener.Info().RouteKind))
 	select {
 	case remote = <-pending.ready:
 	case <-pending.done:

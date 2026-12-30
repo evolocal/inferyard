@@ -22,7 +22,7 @@ import (
 const (
 	directFallbackDialTimeout = 1500 * time.Millisecond
 	defaultTSNetWaitTimeout   = 30 * time.Second
-	defaultTSNetDialTimeout   = 30 * time.Second
+	defaultTSNetDialTimeout   = remote.DefaultTSNetDialTimeout
 	nodeTSNetStateSubdir      = "tsnet"
 	nodeTSNetHostPrefix       = "inferyard-node"
 )
