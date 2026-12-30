@@ -25,44 +25,69 @@ def _ok(cmd: list[str], out: str = "") -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(cmd, 0, out, "")
 
 
+def _pr_view(
+    sha: str,
+    *,
+    state: str = "OPEN",
+    files: list[str] | None = None,
+    mq: dict[str, str] | None = None,
+    auto_req: dict[str, str] | None = None,
+) -> str:
+    doc: dict[str, object] = {
+        "state": state, "headRefOid": sha, "baseRefName": "main",
+        "files": [{"path": p} for p in (files if files is not None else ["engines/verified.json"])],
+    }
+    if mq is not None:
+        doc["mergeQueueEntry"] = mq
+    if auto_req is not None:
+        doc["autoMergeRequest"] = auto_req
+    return json.dumps(doc)
+
+
+def _api_checks(
+    cmd: list[str],
+    *,
+    wf_runs: list[dict[str, object]] | None = None,
+    check_runs: list[dict[str, object]] | None = None,
+    statuses: list[dict[str, object]] | None = None,
+) -> subprocess.CompletedProcess[str] | None:
+    if cmd[:2] != ["gh", "api"]:
+        return None
+    if "/actions/runs?" in cmd[2]:
+        return _ok(cmd, json.dumps({"workflow_runs": wf_runs or []}))
+    if cmd[2].endswith("/check-runs"):
+        return _ok(cmd, json.dumps({"check_runs": check_runs or []}))
+    if cmd[2].endswith("/status"):
+        return _ok(cmd, json.dumps({"statuses": statuses or []}))
+    return None
+
+
 class TestPromotionAutoMerge(unittest.TestCase):
     def _pr(self, sha: str = "a" * 40) -> pr_publish.PromotionPR:
         return pr_publish.PromotionPR(733, "https://github.com/evolocal/inferyard/pull/733", sha, "updated PR #733")
 
     def test_auto_merge_waits_for_pending_ci_then_merges_with_match_head_commit(self) -> None:
-        pr = self._pr()
-        clock = [0.0]
-        check_calls = [0]
-        merged_cmds: list[list[str]] = []
+        pr, clock, check_calls, merged_cmds = self._pr(), [0.0], [0], []
 
         def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
-                return _ok(cmd, json.dumps({
-                    "state": "OPEN", "headRefOid": pr.head_sha, "baseRefName": "main",
-                    "files": [{"path": "engines/verified.json"}],
-                }))
-            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
-                if check_calls[0] < 2:
-                    return _ok(cmd, json.dumps({"workflow_runs": [{"name": "Engine Integration Gate", "status": "in_progress", "conclusion": None}]}))
-                return _ok(cmd, json.dumps({"workflow_runs": [{"name": "Engine Integration Gate", "status": "completed", "conclusion": "success"}]}))
+                return _ok(cmd, _pr_view(pr.head_sha))
             if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
                 check_calls[0] += 1
-                if check_calls[0] == 1:
-                    return _ok(cmd, json.dumps({"check_runs": [{"name": "Engine Gate", "status": "in_progress", "conclusion": None}]}))
-                return _ok(cmd, json.dumps({"check_runs": [{"name": "Engine Gate", "status": "completed", "conclusion": "success"}]}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
-                return _ok(cmd, json.dumps({"statuses": []}))
+                status, concl = ("in_progress", None) if check_calls[0] == 1 else ("completed", "success")
+                return _ok(cmd, json.dumps({"check_runs": [{"name": "Engine Gate", "status": status, "conclusion": concl}]}))
+            wf = [{"name": "Engine Integration Gate", "status": "in_progress" if check_calls[0] < 2 else "completed", "conclusion": None if check_calls[0] < 2 else "success"}]
+            if (api := _api_checks(cmd, wf_runs=wf)) is not None:
+                return api
             if cmd[:3] == ["gh", "pr", "merge"]:
                 merged_cmds.append(cmd)
                 return _ok(cmd, "Merged")
             raise AssertionError(f"unexpected cmd: {cmd}")
 
-        def advance(secs: float) -> None:
-            clock[0] += secs
-
         merged, ci_failed, msg = pr_publish.auto_merge_promotion_pr(
             pr, repo="evolocal/inferyard", wait_timeout_s=120.0, grace_period_s=20.0,
-            poll_interval_s=10.0, runner=fake_runner, sleep_fn=advance, clock_fn=lambda: clock[0],
+            poll_interval_s=10.0, runner=fake_runner,
+            sleep_fn=lambda s: clock.__setitem__(0, clock[0] + s), clock_fn=lambda: clock[0],
         )
         self.assertTrue(merged)
         self.assertFalse(ci_failed)
@@ -77,72 +102,41 @@ class TestPromotionAutoMerge(unittest.TestCase):
 
         def fail_ci_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
-                return _ok(cmd, json.dumps({
-                    "state": "OPEN", "headRefOid": pr.head_sha, "baseRefName": "main",
-                    "files": [{"path": "engines/verified.json"}],
-                }))
-            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
-                return _ok(cmd, json.dumps({"workflow_runs": []}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
-                return _ok(cmd, json.dumps({"check_runs": [{"name": "Engine Gate", "status": "completed", "conclusion": "failure"}]}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
-                return _ok(cmd, json.dumps({"statuses": []}))
+                return _ok(cmd, _pr_view(pr.head_sha))
+            if (api := _api_checks(cmd, check_runs=[{"name": "Engine Gate", "status": "completed", "conclusion": "failure"}])) is not None:
+                return api
             raise AssertionError(f"must not call merge: {cmd}")
 
-        merged, ci_failed, msg = pr_publish.auto_merge_promotion_pr(
-            pr, repo="evolocal/inferyard", runner=fail_ci_runner, sleep_fn=lambda _: None,
-        )
-        self.assertFalse(merged)
-        self.assertTrue(ci_failed)
+        merged, ci_failed, msg = pr_publish.auto_merge_promotion_pr(pr, repo="evolocal/inferyard", runner=fail_ci_runner, sleep_fn=lambda _: None)
+        self.assertEqual((merged, ci_failed), (False, True))
         self.assertIn("CI failed", msg)
 
         def extra_file_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
-                return _ok(cmd, json.dumps({
-                    "state": "OPEN", "headRefOid": pr.head_sha, "baseRefName": "main",
-                    "files": [{"path": "engines/verified.json"}, {"path": "cmd/inferyard/main.go"}],
-                }))
+                return _ok(cmd, _pr_view(pr.head_sha, files=["engines/verified.json", "cmd/inferyard/main.go"]))
             raise AssertionError(f"must stop at scope check: {cmd}")
 
-        merged2, ci_failed2, msg2 = pr_publish.auto_merge_promotion_pr(
-            pr, repo="evolocal/inferyard", runner=extra_file_runner, sleep_fn=lambda _: None,
-        )
-        self.assertFalse(merged2)
-        self.assertTrue(ci_failed2)
+        merged2, ci_failed2, msg2 = pr_publish.auto_merge_promotion_pr(pr, repo="evolocal/inferyard", runner=extra_file_runner, sleep_fn=lambda _: None)
+        self.assertEqual((merged2, ci_failed2), (False, True))
         self.assertIn("unexpected files", msg2)
 
         def drift_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
-                return _ok(cmd, json.dumps({
-                    "state": "OPEN", "headRefOid": "b" * 40, "baseRefName": "main",
-                    "files": [{"path": "engines/verified.json"}],
-                }))
+                return _ok(cmd, _pr_view("b" * 40))
             raise AssertionError(f"must stop at SHA check: {cmd}")
 
-        merged3, ci_failed3, msg3 = pr_publish.auto_merge_promotion_pr(
-            pr, repo="evolocal/inferyard", runner=drift_runner, sleep_fn=lambda _: None,
-        )
-        self.assertFalse(merged3)
-        self.assertTrue(ci_failed3)
+        merged3, ci_failed3, msg3 = pr_publish.auto_merge_promotion_pr(pr, repo="evolocal/inferyard", runner=drift_runner, sleep_fn=lambda _: None)
+        self.assertEqual((merged3, ci_failed3), (False, True))
         self.assertIn("SHA drifted", msg3)
 
     def test_auto_merge_schedule_zero_checks_after_grace_and_pending_timeout_defer(self) -> None:
-        pr = self._pr()
-        clock = [0.0]
-        merge_count = [0]
+        pr, clock, merge_count = self._pr(), [0.0], [0]
 
         def no_check_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
-                return _ok(cmd, json.dumps({
-                    "state": "OPEN", "headRefOid": pr.head_sha, "baseRefName": "main",
-                    "files": [{"path": "engines/verified.json"}],
-                }))
-            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
-                return _ok(cmd, json.dumps({"workflow_runs": []}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
-                return _ok(cmd, json.dumps({"check_runs": []}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
-                return _ok(cmd, json.dumps({"statuses": []}))
+                return _ok(cmd, _pr_view(pr.head_sha))
+            if (api := _api_checks(cmd)) is not None:
+                return api
             if cmd[:3] == ["gh", "pr", "merge"]:
                 merge_count[0] += 1
                 return _ok(cmd, "Merged")
@@ -153,25 +147,17 @@ class TestPromotionAutoMerge(unittest.TestCase):
             allow_no_checks_after_local_verify=True, runner=no_check_runner,
             sleep_fn=lambda s: clock.__setitem__(0, clock[0] + s), clock_fn=lambda: clock[0],
         )
-        self.assertTrue(merged)
-        self.assertFalse(ci_failed)
-        self.assertEqual(merge_count[0], 1)
+        self.assertEqual((merged, ci_failed, merge_count[0]), (True, False, 1))
         self.assertGreaterEqual(clock[0], 20.0)
 
         clock[0] = 0.0
 
         def stuck_pending_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
-                return _ok(cmd, json.dumps({
-                    "state": "OPEN", "headRefOid": pr.head_sha, "baseRefName": "main",
-                    "files": [{"path": "engines/verified.json"}],
-                }))
-            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
-                return _ok(cmd, json.dumps({"workflow_runs": [{"name": "Engine Gate", "status": "queued", "conclusion": None}]}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
-                return _ok(cmd, json.dumps({"check_runs": [{"name": "Engine Gate", "status": "queued", "conclusion": None}]}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
-                return _ok(cmd, json.dumps({"statuses": []}))
+                return _ok(cmd, _pr_view(pr.head_sha))
+            q = [{"name": "Engine Gate", "status": "queued", "conclusion": None}]
+            if (api := _api_checks(cmd, wf_runs=q, check_runs=q)) is not None:
+                return api
             raise AssertionError(f"must not merge while pending: {cmd}")
 
         merged_p, ci_failed_p, msg_p = pr_publish.auto_merge_promotion_pr(
@@ -179,8 +165,7 @@ class TestPromotionAutoMerge(unittest.TestCase):
             runner=stuck_pending_runner, sleep_fn=lambda s: clock.__setitem__(0, clock[0] + s),
             clock_fn=lambda: clock[0],
         )
-        self.assertFalse(merged_p)
-        self.assertFalse(ci_failed_p)
+        self.assertEqual((merged_p, ci_failed_p), (False, False))
         self.assertIn("deferred", msg_p)
 
     def test_finalize_auto_merge_aborts_and_restores_manifest_if_local_go_verify_fails(self) -> None:
@@ -291,21 +276,13 @@ class TestPromotionAutoMerge(unittest.TestCase):
             self.assertEqual(gh_out.read_text(encoding="utf-8").count("pr_merged=true"), 1)
 
     def test_auto_merge_short_timeout_never_truncates_grace_and_mid_poll_drift_fails(self) -> None:
-        pr = self._pr()
-        clock = [0.0]
+        pr, clock = self._pr(), [0.0]
 
         def no_checks_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
-                return _ok(cmd, json.dumps({
-                    "state": "OPEN", "headRefOid": pr.head_sha, "baseRefName": "main",
-                    "files": [{"path": "engines/verified.json"}],
-                }))
-            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
-                return _ok(cmd, json.dumps({"workflow_runs": []}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
-                return _ok(cmd, json.dumps({"check_runs": []}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
-                return _ok(cmd, json.dumps({"statuses": []}))
+                return _ok(cmd, _pr_view(pr.head_sha))
+            if (api := _api_checks(cmd)) is not None:
+                return api
             raise AssertionError(f"must not merge before full grace window: {cmd}")
 
         merged, ci_failed, msg = pr_publish.auto_merge_promotion_pr(
@@ -313,27 +290,17 @@ class TestPromotionAutoMerge(unittest.TestCase):
             poll_interval_s=5.0, runner=no_checks_runner,
             sleep_fn=lambda s: clock.__setitem__(0, clock[0] + s), clock_fn=lambda: clock[0],
         )
-        self.assertFalse(merged)
-        self.assertFalse(ci_failed)
+        self.assertEqual((merged, ci_failed), (False, False))
         self.assertIn("deferred", msg)
 
-        view_calls = [0]
-        clock[0] = 0.0
+        view_calls, clock[0] = [0], 0.0
 
         def mid_drift_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
                 view_calls[0] += 1
-                sha = pr.head_sha if view_calls[0] == 1 else "c" * 40
-                return _ok(cmd, json.dumps({
-                    "state": "OPEN", "headRefOid": sha, "baseRefName": "main",
-                    "files": [{"path": "engines/verified.json"}],
-                }))
-            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
-                return _ok(cmd, json.dumps({"workflow_runs": [{"name": "Engine Gate", "status": "in_progress", "conclusion": None}]}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
-                return _ok(cmd, json.dumps({"check_runs": []}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
-                return _ok(cmd, json.dumps({"statuses": []}))
+                return _ok(cmd, _pr_view(pr.head_sha if view_calls[0] == 1 else "c" * 40))
+            if (api := _api_checks(cmd, wf_runs=[{"name": "Engine Gate", "status": "in_progress", "conclusion": None}])) is not None:
+                return api
             raise AssertionError(f"unexpected cmd: {cmd}")
 
         merged_d, ci_failed_d, msg_d = pr_publish.auto_merge_promotion_pr(
@@ -341,33 +308,18 @@ class TestPromotionAutoMerge(unittest.TestCase):
             poll_interval_s=15.0, runner=mid_drift_runner,
             sleep_fn=lambda s: clock.__setitem__(0, clock[0] + s), clock_fn=lambda: clock[0],
         )
-        self.assertFalse(merged_d)
-        self.assertTrue(ci_failed_d)
+        self.assertEqual((merged_d, ci_failed_d, clock[0]), (False, True, 15.0))
         self.assertIn("SHA drifted", msg_d)
-        self.assertEqual(clock[0], 15.0)
 
     def test_auto_merge_allows_bot_anti_recursion_action_required_but_blocks_human_action_required(self) -> None:
-        pr = self._pr()
-        clock = [0.0]
-        merged_calls = [0]
+        pr, clock, merged_calls = self._pr(), [0.0], [0]
 
         def bot_ar_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
-                return _ok(cmd, json.dumps({
-                    "state": "OPEN", "headRefOid": pr.head_sha, "baseRefName": "main",
-                    "files": [{"path": "engines/verified.json"}],
-                }))
-            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
-                return _ok(cmd, json.dumps({
-                    "workflow_runs": [{
-                        "name": "Engine Integration Gate", "status": "completed", "conclusion": "action_required",
-                        "triggering_actor": {"login": "github-actions[bot]"},
-                    }]
-                }))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
-                return _ok(cmd, json.dumps({"check_runs": []}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
-                return _ok(cmd, json.dumps({"statuses": []}))
+                return _ok(cmd, _pr_view(pr.head_sha))
+            wf = [{"name": "Engine Integration Gate", "status": "completed", "conclusion": "action_required", "triggering_actor": {"login": "github-actions[bot]"}}]
+            if (api := _api_checks(cmd, wf_runs=wf)) is not None:
+                return api
             if cmd[:3] == ["gh", "pr", "merge"]:
                 merged_calls[0] += 1
                 return _ok(cmd, "Merged")
@@ -378,36 +330,94 @@ class TestPromotionAutoMerge(unittest.TestCase):
             allow_no_checks_after_local_verify=True, runner=bot_ar_runner,
             sleep_fn=lambda s: clock.__setitem__(0, clock[0] + s), clock_fn=lambda: clock[0],
         )
-        self.assertTrue(merged)
-        self.assertFalse(ci_failed)
-        self.assertEqual(merged_calls[0], 1)
+        self.assertEqual((merged, ci_failed, merged_calls[0]), (True, False, 1))
         self.assertGreaterEqual(clock[0], 25.0)
 
         def human_ar_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["gh", "pr", "view"]:
-                return _ok(cmd, json.dumps({
-                    "state": "OPEN", "headRefOid": pr.head_sha, "baseRefName": "main",
-                    "files": [{"path": "engines/verified.json"}],
-                }))
-            if cmd[:2] == ["gh", "api"] and "/actions/runs?" in cmd[2]:
-                return _ok(cmd, json.dumps({
-                    "workflow_runs": [{
-                        "name": "Engine Integration Gate", "status": "completed", "conclusion": "action_required",
-                        "triggering_actor": {"login": "contributor"},
-                    }]
-                }))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/check-runs"):
-                return _ok(cmd, json.dumps({"check_runs": []}))
-            if cmd[:2] == ["gh", "api"] and cmd[2].endswith("/status"):
-                return _ok(cmd, json.dumps({"statuses": []}))
+                return _ok(cmd, _pr_view(pr.head_sha))
+            wf = [{"name": "Engine Integration Gate", "status": "completed", "conclusion": "action_required", "triggering_actor": {"login": "contributor"}}]
+            if (api := _api_checks(cmd, wf_runs=wf)) is not None:
+                return api
             raise AssertionError(f"must not merge: {cmd}")
 
-        merged2, ci_failed2, msg2 = pr_publish.auto_merge_promotion_pr(
-            pr, repo="evolocal/inferyard", runner=human_ar_runner, sleep_fn=lambda _: None,
-        )
-        self.assertFalse(merged2)
-        self.assertTrue(ci_failed2)
+        merged2, ci_failed2, msg2 = pr_publish.auto_merge_promotion_pr(pr, repo="evolocal/inferyard", runner=human_ar_runner, sleep_fn=lambda _: None)
+        self.assertEqual((merged2, ci_failed2), (False, True))
         self.assertIn("action_required", msg2)
+
+    def _run_mq_scenario(
+        self,
+        pr: pr_publish.PromotionPR,
+        direct_res: subprocess.CompletedProcess[str],
+        post_merge_seq: list[str],
+        *,
+        wait_timeout_s: float = 120.0,
+        grace_period_s: float = 10.0,
+    ) -> tuple[bool, bool, str, list[list[str]], int]:
+        green_chk = [{"name": "ci-gate", "status": "completed", "conclusion": "success"}]
+        clock, merge_cmds, post_views = [0.0], [], [0]
+
+        def runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["gh", "pr", "view"]:
+                if merge_cmds:
+                    out = post_merge_seq[min(post_views[0], len(post_merge_seq) - 1)]
+                    post_views[0] += 1
+                    return _ok(cmd, out)
+                return _ok(cmd, _pr_view(pr.head_sha))
+            if (api := _api_checks(cmd, wf_runs=green_chk, check_runs=green_chk)) is not None:
+                return api
+            if cmd[:3] == ["gh", "pr", "merge"]:
+                merge_cmds.append(cmd)
+                if "--auto" in cmd:
+                    return _ok(cmd, "Auto-merge enabled")
+                return subprocess.CompletedProcess(cmd, direct_res.returncode, direct_res.stdout, direct_res.stderr)
+            raise AssertionError(cmd)
+
+        merged, ci_failed, msg = pr_publish.auto_merge_promotion_pr(
+            pr, repo="evolocal/inferyard", wait_timeout_s=wait_timeout_s, grace_period_s=grace_period_s,
+            poll_interval_s=5.0, runner=runner,
+            sleep_fn=lambda s: clock.__setitem__(0, clock[0] + s), clock_fn=lambda: clock[0],
+        )
+        return merged, ci_failed, msg, merge_cmds, post_views[0]
+
+    def test_auto_merge_merge_queue_enqueue_and_poll_until_merged(self) -> None:
+        pr = self._pr()
+        seq = [
+            _pr_view(pr.head_sha, state="OPEN", mq={"state": "QUEUED"}),
+            _pr_view(pr.head_sha, state="OPEN", mq={"state": "AWAITING_CHECKS"}),
+            _pr_view(pr.head_sha, state="MERGED"),
+        ]
+        for mode, direct_res, expect_auto in (
+            ("fallback-auto", subprocess.CompletedProcess([], 1, "", "Pull request #733 is not mergeable: the base branch policy prohibits the merge"), True),
+            ("direct-enqueued", subprocess.CompletedProcess([], 0, "Pull request #733 will be added to the merge queue", ""), False),
+        ):
+            with self.subTest(mode=mode):
+                merged, ci_failed, msg, merge_cmds, views = self._run_mq_scenario(pr, direct_res, seq)
+                self.assertEqual((merged, ci_failed, views), (True, False, 3))
+                self.assertIn("auto-merged PR #733", msg)
+                if expect_auto:
+                    self.assertEqual(len(merge_cmds), 2)
+                    self.assertIn("--auto", merge_cmds[1])
+                    self.assertNotIn("--match-head-commit", merge_cmds[1])
+                else:
+                    self.assertEqual(len(merge_cmds), 1)
+
+    def test_auto_merge_merge_queue_ejection_closed_and_timeout(self) -> None:
+        pr = self._pr()
+        reject = subprocess.CompletedProcess([], 1, "", "Changes must be made through the merge queue")
+        cases = (
+            ("ejected", [_pr_view(pr.head_sha, mq={"state": "QUEUED"}), _pr_view(pr.head_sha)], True, "ejected from merge queue"),
+            ("unmergeable", [_pr_view(pr.head_sha, mq={"state": "UNMERGEABLE"})], True, "UNMERGEABLE"),
+            ("closed", [_pr_view(pr.head_sha, mq={"state": "QUEUED"}), _pr_view(pr.head_sha, state="CLOSED")], True, "closed without merging"),
+            ("timeout", [_pr_view(pr.head_sha, mq={"state": "QUEUED"})], False, "timed out waiting for merge queue"),
+        )
+        for mode, seq, expect_failed, needle in cases:
+            with self.subTest(mode=mode):
+                merged, ci_failed, msg, _, _ = self._run_mq_scenario(
+                    pr, reject, seq, wait_timeout_s=30.0, grace_period_s=5.0,
+                )
+                self.assertEqual((merged, ci_failed), (False, expect_failed))
+                self.assertIn(needle, msg)
 
     def test_publish_promotion_pr_rebases_onto_latest_main_and_rejects_manifest_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

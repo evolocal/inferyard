@@ -106,6 +106,9 @@ func rdSeedRunningServicesFixture(t *testing.T, w, h float32) *clientsFixture {
 }
 
 func TestRedesignDualSizeVisualAndGeometryHeadless(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy matrix/visual capture test skipped under -short")
+	}
 	t.Setenv("MYGO_LOCALE", l10n.LanguageZhHans)
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
 

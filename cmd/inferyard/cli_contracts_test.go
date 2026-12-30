@@ -39,8 +39,18 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	var ownedLockDir string
+	if strings.TrimSpace(os.Getenv(hostlock.LockDirEnv)) == "" {
+		if dir, err := os.MkdirTemp("", "inferyard-cli-hostlock-*"); err == nil {
+			ownedLockDir = dir
+			_ = os.Setenv(hostlock.LockDirEnv, dir)
+		}
+	}
 	code := m.Run()
 	_ = os.RemoveAll(sharedCLIDir)
+	if ownedLockDir != "" {
+		_ = os.RemoveAll(ownedLockDir)
+	}
 	os.Exit(code)
 }
 

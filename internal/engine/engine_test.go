@@ -113,6 +113,7 @@ func TestBuiltinDriversConformance(t *testing.T) {
 			assertLaunchAndEvidenceRoundTrip(t, id, drv, builder, parser)
 		})
 	}
+	assertAllDriversPlatformConformance(t, drivers)
 }
 
 func assertLaunchAndEvidenceRoundTrip(

@@ -28,17 +28,24 @@ type tsnetTestMesh struct {
 }
 
 type meshBackend struct {
-	mesh     *tsnetTestMesh
-	isHub    bool
-	mu       sync.Mutex
-	onUpdate func(remote.TSNetStatus)
-	closed   bool
+	mesh      *tsnetTestMesh
+	isHub     bool
+	mu        sync.Mutex
+	onUpdate  func(remote.TSNetStatus)
+	startedCh chan struct{}
+	startOnce sync.Once
+	closed    bool
+}
+
+func newMeshBackend(mesh *tsnetTestMesh, isHub bool) *meshBackend {
+	return &meshBackend{mesh: mesh, isHub: isHub, startedCh: make(chan struct{})}
 }
 
 func (b *meshBackend) Start(_ context.Context, onUpdate func(remote.TSNetStatus)) error {
 	b.mu.Lock()
 	b.onUpdate = onUpdate
 	b.mu.Unlock()
+	b.startOnce.Do(func() { close(b.startedCh) })
 	return nil
 }
 
@@ -104,7 +111,7 @@ func startTSNetTestHub(t *testing.T, mesh *tsnetTestMesh) (remote.Hub, *meshBack
 		HTTPJoinAddr:   "127.0.0.1:0",
 		CandidateHosts: []string{"127.0.0.1"},
 		TSNetFactory: func(remote.TSNetBackendOptions) (remote.TSNetBackend, error) {
-			hubBackend = &meshBackend{mesh: mesh, isHub: true}
+			hubBackend = newMeshBackend(mesh, true)
 			return hubBackend, nil
 		},
 	})
@@ -137,6 +144,39 @@ func startTSNetTestHub(t *testing.T, mesh *tsnetTestMesh) (remote.Hub, *meshBack
 	return nil, nil
 }
 
+func approveNextPairingAsync(t *testing.T, hub remote.Hub, displayName string, onHint func(string)) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if reqs := hub.PendingPairingRequests(); len(reqs) > 0 {
+				if onHint != nil {
+					onHint(reqs[0].SourceHint)
+				}
+				_, _ = hub.DecidePairing(remote.PairingDecision{
+					RequestID:   reqs[0].RequestID,
+					Option:      remote.PairingApprove,
+					DisplayName: displayName,
+				})
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
 func TestPureTSNetJoinVerifyAgentRPCTunnelAndRevocation(t *testing.T) {
 	mesh := &tsnetTestMesh{}
 	hub, _ := startTSNetTestHub(t, mesh)
@@ -150,37 +190,22 @@ func TestPureTSNetJoinVerifyAgentRPCTunnelAndRevocation(t *testing.T) {
 	}
 
 	var gotSourceHint atomic.Value
-	go func() {
-		for range 120 {
-			if reqs := hub.PendingPairingRequests(); len(reqs) > 0 {
-				gotSourceHint.Store(reqs[0].SourceHint)
-				_, _ = hub.DecidePairing(remote.PairingDecision{
-					RequestID:   reqs[0].RequestID,
-					Option:      remote.PairingApprove,
-					DisplayName: "Cloud-GPU-TSNet",
-				})
-				return
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
-	}()
+	approveNextPairingAsync(t, hub, "Cloud-GPU-TSNet", func(hint string) {
+		gotSourceHint.Store(hint)
+	})
 
 	var gotAuthURL atomic.Value
+	testCtx := t.Context()
 	nodeFactory := func(remote.TSNetBackendOptions) (remote.TSNetBackend, error) {
-		b := &meshBackend{mesh: mesh}
+		b := newMeshBackend(mesh, false)
 		go func() {
-			for range 100 {
-				b.mu.Lock()
-				ready := b.onUpdate != nil
-				b.mu.Unlock()
-				if ready {
-					b.emit(remote.TSNetStatus{Enabled: true, State: remote.TSNetStateNeedsLogin, AuthURL: "https://login.tailscale.com/a/node-join"})
-					time.Sleep(15 * time.Millisecond)
-					b.emit(remote.TSNetStatus{Enabled: true, State: remote.TSNetStateConnected, IPv4: "100.64.10.2"})
-					return
-				}
-				time.Sleep(5 * time.Millisecond)
+			select {
+			case <-b.startedCh:
+			case <-testCtx.Done():
+				return
 			}
+			b.emit(remote.TSNetStatus{Enabled: true, State: remote.TSNetStateNeedsLogin, AuthURL: "https://login.tailscale.com/a/node-join"})
+			b.emit(remote.TSNetStatus{Enabled: true, State: remote.TSNetStateConnected, IPv4: "100.64.10.2"})
 		}()
 		return b, nil
 	}
@@ -322,15 +347,7 @@ func TestAgentDirectLANPreferredWhenReachable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartPairingSession: %v", err)
 	}
-	go func() {
-		for range 120 {
-			if reqs := hub.PendingPairingRequests(); len(reqs) > 0 {
-				_, _ = hub.DecidePairing(remote.PairingDecision{RequestID: reqs[0].RequestID, Option: remote.PairingApprove})
-				return
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
-	}()
+	approveNextPairingAsync(t, hub, "", nil)
 
 	stateDir := t.TempDir()
 	res, err := Join(context.Background(), JoinOptions{
@@ -395,23 +412,20 @@ func TestAgentDirectLANPreferredWhenReachable(t *testing.T) {
 
 func TestTSNetJoinFastFailsOnBackendAuthError(t *testing.T) {
 	mesh := &tsnetTestMesh{}
+	testCtx := t.Context()
 	nodeFactory := func(remote.TSNetBackendOptions) (remote.TSNetBackend, error) {
-		b := &meshBackend{mesh: mesh}
+		b := newMeshBackend(mesh, false)
 		go func() {
-			for range 100 {
-				b.mu.Lock()
-				ready := b.onUpdate != nil
-				b.mu.Unlock()
-				if ready {
-					b.emit(remote.TSNetStatus{
-						Enabled: true,
-						State:   remote.TSNetStateError,
-						Error:   "invalid key: API key kTest123 not valid",
-					})
-					return
-				}
-				time.Sleep(5 * time.Millisecond)
+			select {
+			case <-b.startedCh:
+			case <-testCtx.Done():
+				return
 			}
+			b.emit(remote.TSNetStatus{
+				Enabled: true,
+				State:   remote.TSNetStateError,
+				Error:   "invalid key: API key kTest123 not valid",
+			})
 		}()
 		return b, nil
 	}
@@ -448,7 +462,7 @@ func TestTSNetJoinFastFailsOnBackendAuthError(t *testing.T) {
 func TestTSNetJoinTimeoutPreservesTimeoutReason(t *testing.T) {
 	mesh := &tsnetTestMesh{}
 	nodeFactory := func(remote.TSNetBackendOptions) (remote.TSNetBackend, error) {
-		return &meshBackend{mesh: mesh}, nil
+		return newMeshBackend(mesh, false), nil
 	}
 
 	_, err := Join(context.Background(), JoinOptions{

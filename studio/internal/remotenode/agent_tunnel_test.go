@@ -18,7 +18,13 @@ func TestAgentTunnelHalfClosePreservesFullResponse(t *testing.T) {
 	stateDir := t.TempDir()
 	joined := pairTestNode(t, hub, stateDir)
 
+	const numConns = 4
 	wantResp := bytes.Repeat([]byte("AGENT_TUNNEL_RESPONSE_012345!\n"), 2048)
+	backendSawEOF := make(chan struct{}, numConns)
+	releaseResp := make(chan struct{})
+	var releaseOnce sync.Once
+	unlockResp := func() { releaseOnce.Do(func() { close(releaseResp) }) }
+	defer unlockResp()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +41,8 @@ func TestAgentTunnelHalfClosePreservesFullResponse(t *testing.T) {
 				if _, err := io.ReadAll(conn); err != nil {
 					return
 				}
-				time.Sleep(15 * time.Millisecond)
+				backendSawEOF <- struct{}{}
+				<-releaseResp
 				_, _ = conn.Write(wantResp)
 			}(c)
 		}
@@ -72,7 +79,7 @@ func TestAgentTunnelHalfClosePreservesFullResponse(t *testing.T) {
 	defer hub.CloseTunnel(ti.TunnelID)
 
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for i := 0; i < numConns; i++ {
 		wg.Go(func() {
 			rawConn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", ti.LocalPort))
 			if err != nil {
@@ -101,6 +108,21 @@ func TestAgentTunnelHalfClosePreservesFullResponse(t *testing.T) {
 			}
 		})
 	}
+	for i := 0; i < numConns; i++ {
+		select {
+		case <-backendSawEOF:
+		case <-time.After(3 * time.Second):
+			unlockResp()
+			wg.Wait()
+			t.Fatalf("timed out waiting for backend EOF %d/%d", i+1, numConns)
+		}
+	}
+	if active, _ := agent.tunnels.portStats(backendPort); active != numConns {
+		unlockResp()
+		wg.Wait()
+		t.Fatalf("half-closed tunnels closed prematurely before response: active=%d want=%d", active, numConns)
+	}
+	unlockResp()
 	wg.Wait()
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -121,6 +143,12 @@ func TestAgentTunnelCancelWhileHalfClosedDoesNotHang(t *testing.T) {
 	joined := pairTestNode(t, hub, stateDir)
 
 	backendSawEOF := make(chan struct{}, 1)
+	releaseBackend := make(chan struct{})
+	var backendWG sync.WaitGroup
+	defer func() {
+		close(releaseBackend)
+		backendWG.Wait()
+	}()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -132,14 +160,16 @@ func TestAgentTunnelCancelWhileHalfClosedDoesNotHang(t *testing.T) {
 			if err != nil {
 				return
 			}
+			backendWG.Add(1)
 			go func(conn net.Conn) {
+				defer backendWG.Done()
 				defer conn.Close()
 				_, _ = io.ReadAll(conn)
 				select {
 				case backendSawEOF <- struct{}{}:
 				default:
 				}
-				time.Sleep(5 * time.Second)
+				<-releaseBackend
 			}(c)
 		}
 	}()

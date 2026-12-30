@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/hostlock"
 	"inferyard/studio/internal/remote"
 )
 
@@ -111,7 +112,21 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "node" {
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	if os.Getenv("INFERYARD_TEST_HELPER_MODE") != "" {
+		os.Exit(m.Run())
+	}
+	var ownedLockDir string
+	if strings.TrimSpace(os.Getenv(hostlock.LockDirEnv)) == "" {
+		if dir, err := os.MkdirTemp("", "inferyard-remotenode-hostlock-*"); err == nil {
+			ownedLockDir = dir
+			_ = os.Setenv(hostlock.LockDirEnv, dir)
+		}
+	}
+	code := m.Run()
+	if ownedLockDir != "" {
+		_ = os.RemoveAll(ownedLockDir)
+	}
+	os.Exit(code)
 }
 
 func TestLANDiscoveryHTTPPairInfoAndJoinReject(t *testing.T) {

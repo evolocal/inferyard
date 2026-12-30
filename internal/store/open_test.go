@@ -249,16 +249,38 @@ func TestCloseDoesNotStarveConcurrentWriterWhileReaderOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	start := time.Now()
+	closeReady := make(chan struct{})
+	closeStart := make(chan struct{})
 	closeDone := make(chan error, 1)
-	go func() { closeDone <- closingDB.Close() }()
-	time.Sleep(40 * time.Millisecond)
-	writeErr := writerDB.SetMeta(ctx, "concurrent", "ok")
+	go func() {
+		close(closeReady)
+		<-closeStart
+		closeDone <- closingDB.Close()
+	}()
+	<-closeReady
+	start := time.Now()
+	close(closeStart)
+	var writeErr error
+	writes := 0
+	for {
+		if err := writerDB.SetMeta(ctx, "concurrent", fmt.Sprintf("ok-%d", writes)); err != nil {
+			writeErr = err
+			break
+		}
+		writes++
+		select {
+		case closeErr := <-closeDone:
+			elapsed := time.Since(start)
+			if closeErr != nil || writeErr != nil || elapsed > 500*time.Millisecond {
+				t.Fatalf("Close/write starved: closeErr=%v writeErr=%v elapsed=%v writes=%d", closeErr, writeErr, elapsed, writes)
+			}
+			return
+		default:
+		}
+	}
 	closeErr := <-closeDone
 	elapsed := time.Since(start)
-	if closeErr != nil || writeErr != nil || elapsed > 500*time.Millisecond {
-		t.Fatalf("Close/write starved: closeErr=%v writeErr=%v elapsed=%v", closeErr, writeErr, elapsed)
-	}
+	t.Fatalf("Close/write starved: closeErr=%v writeErr=%v elapsed=%v writes=%d", closeErr, writeErr, elapsed, writes)
 }
 
 func TestOpenWALConcurrentAndBusyRetries(t *testing.T) {
@@ -329,14 +351,38 @@ func TestOpenWALConcurrentAndBusyRetries(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE;`); err != nil {
 		t.Fatal(err)
 	}
-	rel := make(chan struct{})
+	openStarted := make(chan struct{})
+	type openOutcome struct {
+		db  *DB
+		err error
+	}
+	openDone := make(chan openOutcome, 1)
 	go func() {
-		defer close(rel)
-		time.Sleep(60 * time.Millisecond)
-		_, _ = conn.ExecContext(context.Background(), `ROLLBACK;`)
+		close(openStarted)
+		opened, openErr := Open(dbPath, OpenOptions{RootDir: dir, BusyTimeoutMS: 2000})
+		openDone <- openOutcome{db: opened, err: openErr}
 	}()
-	db, err := Open(dbPath, OpenOptions{RootDir: dir, BusyTimeoutMS: 2000})
-	<-rel
+	<-openStarted
+	holdTimer := time.NewTimer(25 * time.Millisecond)
+	select {
+	case res := <-openDone:
+		holdTimer.Stop()
+		if res.db != nil {
+			_ = res.db.Close()
+		}
+		t.Fatalf("Open returned before RESERVED lock released: err=%v", res.err)
+	case <-holdTimer.C:
+	}
+	if _, err := conn.ExecContext(ctx, `ROLLBACK;`); err != nil {
+		t.Fatal(err)
+	}
+	var db *DB
+	select {
+	case res := <-openDone:
+		db, err = res.db, res.err
+	case <-time.After(5 * time.Second):
+		t.Fatal("Open did not complete after RESERVED lock released")
+	}
 	if err != nil {
 		t.Fatalf("Open after transient RESERVED lock: %v", err)
 	}

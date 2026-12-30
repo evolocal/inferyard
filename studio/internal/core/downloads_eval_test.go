@@ -317,7 +317,7 @@ func TestStartURLEvalDownloadOnly(t *testing.T) {
 	if final := waitDownloadDone(t, s, res.DownloadTask.TaskId); final.State != "done" {
 		t.Fatalf("download state = %s", final.State)
 	}
-	time.Sleep(100 * time.Millisecond)
+	s.postSetupWG.Wait()
 	if events := rec.drain(); len(events) != 0 {
 		t.Fatalf("download-only mode must not emit url_eval.state events: %v", estimateStages(events))
 	}

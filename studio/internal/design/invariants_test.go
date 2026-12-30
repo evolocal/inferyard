@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -120,17 +121,7 @@ func exprContainsDurationLiteral(expr ast.Expr) bool {
 	return found
 }
 
-func TestPagesAvoidRawHexColorsAndHardcodedAnimationDurations(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	pagesDir := filepath.Join(filepath.Dir(thisFile), "..", "pages")
-	entries, err := os.ReadDir(pagesDir)
-	if err != nil {
-		t.Fatalf("read pages dir: %v", err)
-	}
-
+func auditPagesDesignTokensDir(pagesDir string) ([]string, error) {
 	allowedHexFiles := map[string]bool{
 		"report_detail.go":          true,
 		"ui_codeblock_highlight.go": true,
@@ -138,21 +129,31 @@ func TestPagesAvoidRawHexColorsAndHardcodedAnimationDurations(t *testing.T) {
 	}
 
 	var violations []string
-	for _, ent := range entries {
-		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".go") || strings.HasSuffix(ent.Name(), "_test.go") {
-			continue
+	err := filepath.WalkDir(pagesDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
-		full := filepath.Join(pagesDir, ent.Name())
+		if shouldSkipDesignAuditDir(pagesDir, path, d) {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		relPath, relErr := filepath.Rel(pagesDir, path)
+		if relErr != nil {
+			return relErr
+		}
+		rel := filepath.ToSlash(relPath)
 		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, full, nil, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", ent.Name(), err)
+		file, parseErr := parser.ParseFile(fset, path, nil, 0)
+		if parseErr != nil {
+			return fmt.Errorf("parse %s: %w", rel, parseErr)
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.BasicLit:
-				if node.Kind == token.STRING && !allowedHexFiles[ent.Name()] && pagesHexLiteralRE.MatchString(node.Value) {
-					violations = append(violations, fmt.Sprintf("%s:%d: raw hex color literal %s", ent.Name(), fset.Position(node.Pos()).Line, node.Value))
+				if node.Kind == token.STRING && !allowedHexFiles[rel] && pagesHexLiteralRE.MatchString(node.Value) {
+					violations = append(violations, fmt.Sprintf("%s:%d: raw hex color literal %s", rel, fset.Position(node.Pos()).Line, node.Value))
 				}
 			case *ast.CompositeLit:
 				sel, ok := node.Type.(*ast.SelectorExpr)
@@ -169,14 +170,76 @@ func TestPagesAvoidRawHexColorsAndHardcodedAnimationDurations(t *testing.T) {
 						continue
 					}
 					if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Duration" && exprContainsDurationLiteral(kv.Value) {
-						violations = append(violations, fmt.Sprintf("%s:%d: hardcoded ui.Animation.Duration literal", ent.Name(), fset.Position(kv.Pos()).Line))
+						violations = append(violations, fmt.Sprintf("%s:%d: hardcoded ui.Animation.Duration literal", rel, fset.Position(kv.Pos()).Line))
 					}
 				}
 			}
 			return true
 		})
+		return nil
+	})
+	return violations, err
+}
+
+func TestPagesAvoidRawHexColorsAndHardcodedAnimationDurations(t *testing.T) {
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	pagesDir := filepath.Join(filepath.Dir(thisFile), "..", "pages")
+	violations, err := auditPagesDesignTokensDir(pagesDir)
+	if err != nil {
+		t.Fatalf("audit pages dir: %v", err)
 	}
 	if len(violations) > 0 {
 		t.Fatalf("Studio page design token violations (%d):\n%s", len(violations), strings.Join(violations, "\n"))
 	}
+}
+
+func TestDesignWalkDirAuditsCatchNestedSubdirViolations(t *testing.T) {
+	writeFile := func(path, src string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("spacing_guardrail_catches_nested_subdir", func(t *testing.T) {
+		root := t.TempDir()
+		badSrc := "package subpkg\nfunc bad(s any) {\n\t_ = s.Gap(6)\n}\n"
+		writeFile(filepath.Join(root, "pages", "subpkg", "bad.go"), badSrc)
+		writeFile(filepath.Join(root, "pages", "testdata", "ignored.go"), badSrc)
+		writeFile(filepath.Join(root, "pages", "brand_icons", "ignored.go"), badSrc)
+		writeFile(filepath.Join(root, "pages", "fonts", "ignored.go"), badSrc)
+		writeFile(filepath.Join(root, "pages", ".hidden", "ignored.go"), badSrc)
+
+		violations, err := auditSpacingGuardrailDir(root, "pages", true)
+		if err != nil {
+			t.Fatalf("auditSpacingGuardrailDir: %v", err)
+		}
+		if len(violations) != 1 || !strings.Contains(violations[0], "pages/subpkg/bad.go") {
+			t.Fatalf("expected single violation in pages/subpkg/bad.go, got: %v", violations)
+		}
+	})
+
+	t.Run("pages_tokens_audit_catches_nested_subdir", func(t *testing.T) {
+		root := t.TempDir()
+		badSrc := "package subpkg\nimport \"time\"\nfunc bad() {\n\t_ = \"#ff00aa\"\n\t_ = ui.Animation{Duration: 250 * time.Millisecond}\n}\n"
+		writeFile(filepath.Join(root, "subpkg", "bad.go"), badSrc)
+		writeFile(filepath.Join(root, "testdata", "ignored.go"), badSrc)
+		writeFile(filepath.Join(root, "brand_icons", "ignored.go"), badSrc)
+		writeFile(filepath.Join(root, "fonts", "ignored.go"), badSrc)
+		writeFile(filepath.Join(root, ".hidden", "ignored.go"), badSrc)
+
+		violations, err := auditPagesDesignTokensDir(root)
+		if err != nil {
+			t.Fatalf("auditPagesDesignTokensDir: %v", err)
+		}
+		if len(violations) != 2 || !strings.Contains(violations[0], "subpkg/bad.go") || !strings.Contains(violations[1], "subpkg/bad.go") {
+			t.Fatalf("expected 2 violations in subpkg/bad.go, got: %v", violations)
+		}
+	})
 }

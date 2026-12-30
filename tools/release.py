@@ -10,48 +10,34 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_files import (
-    CHANGELOG,
-    SEMVER_RE,
-    STUDIO_VERSION,
-    ReleaseError,
-    compute_next_version,
-    format_changelog_bullets,
-    parse_semver,
-    prepend_changelog,
-    read_versions,
-    resolve_current_version,
-    update_studio_version,
+    CHANGELOG, SEMVER_RE, STUDIO_VERSION, ReleaseError, compute_next_version,
+    format_changelog_bullets, parse_semver, prepend_changelog, read_versions,
+    resolve_current_version, update_studio_version,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 
 __all__ = [
-    "CHANGELOG",
-    "ROOT",
-    "SEMVER_RE",
-    "STUDIO_VERSION",
-    "ReleaseContext",
-    "ReleaseError",
-    "build_parser",
-    "collect_commit_subjects",
-    "compute_next_version",
-    "format_changelog_bullets",
-    "latest_version_tag",
-    "main",
-    "parse_semver",
-    "preflight_git_and_gh",
-    "prepend_changelog",
-    "read_versions",
-    "resolve_current_version",
-    "run_local_checks",
-    "run_release",
-    "update_studio_version",
+    "CHANGELOG", "ROOT", "SEMVER_RE", "STUDIO_VERSION", "ReleaseContext", "ReleaseError",
+    "build_parser", "check_hardware_train_advisory", "collect_commit_subjects",
+    "compute_next_version", "format_changelog_bullets", "latest_version_tag", "main",
+    "parse_semver", "preflight_git_and_gh", "prepend_changelog", "read_versions",
+    "resolve_current_version", "run_local_checks", "run_release", "update_studio_version",
 ]
+
+type SleepFn = Callable[[float], None]
+type ClockFn = Callable[[], float]
+
+_AUTO_MERGE_FALLBACK_MARKERS: tuple[str, ...] = (
+    "merge queue", "branch policy", "auto-merge", "required status", "must be queued",
+    "cannot be merged directly", "protected branch", "not mergeable", "waiting for",
+)
 
 
 @dataclass
@@ -62,18 +48,25 @@ class ReleaseContext:
     tag_name: str | None = None
     pr_url: str | None = None
     merged: bool = False
+    merge_sha: str | None = None
 
 
-def _run(
+def _run_raw(
     args: list[str], *, cwd: Path, capture: bool = False, timeout: int = 600
 ) -> subprocess.CompletedProcess[str]:
     try:
-        result = subprocess.run(
+        return subprocess.run(
             args, cwd=cwd, check=False, text=True, encoding="utf-8",
             errors="replace", capture_output=capture, timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ReleaseError(f"Command failed to run: {' '.join(args)}") from exc
+
+
+def _run(
+    args: list[str], *, cwd: Path, capture: bool = False, timeout: int = 600
+) -> subprocess.CompletedProcess[str]:
+    result = _run_raw(args, cwd=cwd, capture=capture, timeout=timeout)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip() if capture else ""
         raise ReleaseError(
@@ -113,21 +106,16 @@ def collect_commit_subjects(root: Path, since_tag: str | None) -> list[str]:
 
 def run_local_checks(root: Path) -> None:
     """Run fast local checks before committing or opening the release PR."""
-    _run(["go", "run", "./cmd/export-schemas", "--check"], cwd=root)
-    _run(["go", "run", "./cmd/inferyard", "bundles", "verify"], cwd=root)
-    _run(["go", "run", "./cmd/inferyard", "catalog", "verify"], cwd=root)
-    _run(
-        [sys.executable, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"],
-        cwd=root / "studio",
+    cmds: tuple[tuple[list[str], Path], ...] = (
+        (["go", "run", "./cmd/export-schemas", "--check"], root),
+        (["go", "run", "./cmd/inferyard", "bundles", "verify"], root),
+        (["go", "run", "./cmd/inferyard", "catalog", "verify"], root),
+        ([sys.executable, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"], root / "studio"),
+        ([sys.executable, "-m", "unittest", "discover", "-s", "tests/ui", "-p", "test_*.py"], root / "studio"),
+        ([sys.executable, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py"], root / "tools"),
     )
-    _run(
-        [sys.executable, "-m", "unittest", "discover", "-s", "tests/ui", "-p", "test_*.py"],
-        cwd=root / "studio",
-    )
-    _run(
-        [sys.executable, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py"],
-        cwd=root / "tools",
-    )
+    for args, cwd in cmds:
+        _run(args, cwd=cwd)
 
 
 def preflight_git_and_gh(
@@ -140,9 +128,7 @@ def preflight_git_and_gh(
 
     branch_name, tag_name = f"chore/release-v{next_version}", f"v{next_version}"
     status = _run(["git", "status", "--porcelain"], cwd=root, capture=True).stdout.strip()
-    branch = _run(
-        ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, capture=True
-    ).stdout.strip()
+    branch = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, capture=True).stdout.strip()
 
     if dry_run:
         warnings: list[str] = []
@@ -167,16 +153,12 @@ def preflight_git_and_gh(
     local_head = _run(["git", "rev-parse", "HEAD"], cwd=root, capture=True).stdout.strip()
     remote_head = _run(["git", "rev-parse", "origin/main"], cwd=root, capture=True).stdout.strip()
     if local_head != remote_head:
-        raise ReleaseError(
-            f"Local 'main' ({local_head[:7]}) is not aligned with 'origin/main' ({remote_head[:7]})."
-        )
+        raise ReleaseError(f"Local 'main' ({local_head[:7]}) is not aligned with 'origin/main' ({remote_head[:7]}).")
     if _git_ref_exists(root, f"refs/tags/{tag_name}"):
         raise ReleaseError(f"Tag {tag_name} already exists.")
     if _git_ref_exists(root, f"refs/heads/{branch_name}"):
         raise ReleaseError(f"Local branch {branch_name} already exists.")
-    if _run(
-        ["git", "ls-remote", "--heads", "origin", branch_name], cwd=root, capture=True
-    ).stdout.strip():
+    if _run(["git", "ls-remote", "--heads", "origin", branch_name], cwd=root, capture=True).stdout.strip():
         raise ReleaseError(f"Remote branch origin/{branch_name} already exists.")
     return []
 
@@ -187,7 +169,6 @@ def _apply_version_bump(root: Path, current: str, next_version: str, bullets: li
         update_studio_version(version_path.read_text(encoding="utf-8"), current, next_version),
         encoding="utf-8",
     )
-
     cl_path = root / CHANGELOG
     cl_text = cl_path.read_text(encoding="utf-8") if cl_path.is_file() else ""
     cl_path.write_text(prepend_changelog(cl_text, next_version, bullets), encoding="utf-8")
@@ -197,9 +178,7 @@ def _apply_version_bump(root: Path, current: str, next_version: str, bullets: li
 
 
 def _repo_web_url(root: Path) -> str:
-    res = subprocess.run(
-        ["git", "remote", "get-url", "origin"], cwd=root, check=False, text=True, capture_output=True
-    )
+    res = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, check=False, text=True, capture_output=True)
     raw = res.stdout.strip() if res.returncode == 0 else ""
     match = re.search(r"github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$", raw)
     return f"https://github.com/{match.group(1) if match else 'evolocal/inferyard'}"
@@ -219,7 +198,6 @@ def _watch_release_workflow(root: Path, merge_sha: str, actions_url: str) -> Non
         if run_id is not None:
             break
         time.sleep(3)
-
     if run_id is None:
         print(f"Release workflow not visible yet; monitor at: {actions_url}")
         return
@@ -227,20 +205,61 @@ def _watch_release_workflow(root: Path, merge_sha: str, actions_url: str) -> Non
     _run(["gh", "run", "watch", str(run_id), "--exit-status"], cwd=root, capture=False, timeout=1800)
 
 
+def check_hardware_train_advisory(root: Path, head_sha: str) -> str:
+    """Best-effort read-only check of the latest green hardware-train.yml run on main."""
+    cmd = [
+        "gh", "run", "list", "--workflow", "hardware-train.yml",
+        "--branch", "main", "--conclusion", "success", "--limit", "1",
+        "--json", "headSha,url,createdAt",
+    ]
+    try:
+        res = _run_raw(cmd, cwd=root, capture=True, timeout=30)
+    except ReleaseError as exc:
+        return f"Hardware train advisory: unable to query hardware-train.yml ({exc}); continuing."
+    if res.returncode != 0:
+        return "Hardware train advisory: hardware-train.yml unavailable or gh query failed; continuing."
+    try:
+        runs = json.loads(res.stdout or "[]")
+    except json.JSONDecodeError:
+        return "Hardware train advisory: invalid JSON from hardware-train.yml query; continuing."
+    if not isinstance(runs, list) or not runs or not isinstance(runs[0], dict):
+        return "Hardware train advisory: no successful hardware-train.yml run found on main yet."
+
+    latest = runs[0]
+    train_sha = str(latest.get("headSha") or "").strip()
+    url, created_at = str(latest.get("url") or "").strip(), str(latest.get("createdAt") or "").strip()
+    if not train_sha:
+        return "Hardware train advisory: latest hardware-train.yml run is missing headSha."
+    suffix = f" ({url})" if url else ""
+    if train_sha == head_sha:
+        when = f" at {created_at}" if created_at else ""
+        return f"Hardware train advisory: HEAD ({head_sha[:7]}) matches latest green hardware-train.yml{when}{suffix}."
+
+    try:
+        cnt = _run_raw(["git", "rev-list", "--count", f"{train_sha}..HEAD"], cwd=root, capture=True, timeout=30)
+    except ReleaseError:
+        cnt = subprocess.CompletedProcess([], 1, "", "")
+    if cnt.returncode == 0 and cnt.stdout.strip().isdigit() and int(cnt.stdout.strip()) > 0:
+        ahead = int(cnt.stdout.strip())
+        return f"Hardware train advisory: HEAD ({head_sha[:7]}) is {ahead} commit(s) ahead of latest green hardware-train.yml ({train_sha[:7]}){suffix}."
+    return f"Hardware train advisory: HEAD ({head_sha[:7]}) differs from latest green hardware-train.yml ({train_sha[:7]}){suffix}."
+
+
 def _print_recovery_hint(ctx: ReleaseContext) -> None:
     if ctx.merged and ctx.tag_name:
+        target = f" {ctx.merge_sha}" if ctx.merge_sha else ""
         print(
             f"Recovery: PR {ctx.pr_url} is already merged on main.\n"
-            f"  git checkout main && git pull --ff-only origin main\n"
-            f"  git tag -a {ctx.tag_name} -m 'Release {ctx.tag_name}' && git push origin {ctx.tag_name}",
+            f"  git fetch origin main && git checkout main && git pull --ff-only origin main\n"
+            f"  git tag -a {ctx.tag_name}{target} -m 'Release {ctx.tag_name}' && git push origin {ctx.tag_name}",
             file=sys.stderr,
         )
     elif ctx.pr_url and ctx.tag_name:
         print(
             f"Recovery: Release PR is open at {ctx.pr_url}.\n"
-            f"  gh pr merge {ctx.pr_url} --squash --delete-branch\n"
-            f"  git checkout main && git pull --ff-only origin main\n"
-            f"  git tag -a {ctx.tag_name} -m 'Release {ctx.tag_name}' && git push origin {ctx.tag_name}",
+            f"  gh pr merge {ctx.pr_url} --auto --squash --delete-branch\n"
+            f"  git fetch origin main && git checkout main && git pull --ff-only origin main\n"
+            f"  git tag -a {ctx.tag_name} <merge_sha> -m 'Release {ctx.tag_name}' && git push origin {ctx.tag_name}",
             file=sys.stderr,
         )
     elif ctx.branch_name:
@@ -267,9 +286,54 @@ def _print_dry_run(
     print(f"\nMode: {mode}")
 
 
+def _needs_auto_merge_fallback(detail: str) -> bool:
+    lower = detail.lower()
+    return "conflict" not in lower and any(m in lower for m in _AUTO_MERGE_FALLBACK_MARKERS)
+
+
+def _wait_for_pr_merge(
+    root: Path, pr_url: str, *, merge_timeout_s: float = 900.0, poll_interval_s: float = 5.0,
+    sleep_fn: SleepFn = time.sleep, clock_fn: ClockFn = time.monotonic,
+) -> str:
+    deadline, interval = clock_fn() + max(1.0, float(merge_timeout_s)), max(0.1, float(poll_interval_s))
+    seen_queued, last_state = False, ""
+    while True:
+        res = _run(["gh", "pr", "view", pr_url, "--json", "state,mergeCommit,mergeQueueEntry"], cwd=root, capture=True)
+        try:
+            doc = json.loads(res.stdout or "{}")
+        except json.JSONDecodeError as exc:
+            raise ReleaseError(f"Invalid JSON from gh pr view for {pr_url}: {exc}") from exc
+        if not isinstance(doc, dict):
+            raise ReleaseError(f"Unexpected gh pr view payload for {pr_url}: {doc!r}")
+
+        state = str(doc.get("state") or "").upper()
+        last_state = state or last_state
+        mc, mq = doc.get("mergeCommit"), doc.get("mergeQueueEntry")
+        merge_sha = str(mc.get("oid") or "").strip() if isinstance(mc, dict) else ""
+        if state == "MERGED" and merge_sha:
+            return merge_sha
+        if state == "CLOSED":
+            raise ReleaseError(f"Release PR {pr_url} was closed without merging; reopen or re-run release.")
+        if isinstance(mq, dict) and mq:
+            mq_state = str(mq.get("state") or "QUEUED")
+            if not seen_queued:
+                print(f"Release PR {pr_url} is in merge queue ({mq_state}); waiting for merge...")
+            seen_queued = True
+            if mq_state.upper() == "UNMERGEABLE":
+                raise ReleaseError(f"Release PR {pr_url} became UNMERGEABLE in the merge queue; inspect checks and re-enqueue.")
+        elif state == "OPEN" and seen_queued:
+            raise ReleaseError(f"Release PR {pr_url} was ejected from the merge queue while still OPEN; inspect checks and re-enqueue.")
+
+        now = clock_fn()
+        if now >= deadline:
+            raise ReleaseError(f"Timed out after {int(merge_timeout_s)}s waiting for {pr_url} to merge (last state={last_state or 'unknown'}).")
+        sleep_fn(min(interval, deadline - now))
+
+
 def _merge_release_pr(
     root: Path, branch_name: str, tag_name: str, next_version: str, bullets: list[str],
-    wait_checks: bool, ctx: ReleaseContext,
+    wait_checks: bool, ctx: ReleaseContext, *, merge_timeout_s: float = 900.0,
+    poll_interval_s: float = 5.0, sleep_fn: SleepFn = time.sleep, clock_fn: ClockFn = time.monotonic,
 ) -> str:
     _run(["git", "push", "-u", "origin", branch_name], cwd=root, capture=True)
     pr_body = f"## Release {tag_name}\n\n" + "\n".join(bullets)
@@ -283,25 +347,44 @@ def _merge_release_pr(
         _run(["gh", "pr", "checks", ctx.pr_url, "--watch"], cwd=root, capture=False)
 
     _run(["git", "checkout", "main"], cwd=root, capture=True)
-    _run(["gh", "pr", "merge", ctx.pr_url, "--squash", "--delete-branch"], cwd=root, capture=True)
-    ctx.merged = True
-    _run(["git", "pull", "--ff-only", "origin", "main"], cwd=root, capture=True)
+    merge_cmd = ["gh", "pr", "merge", ctx.pr_url, "--squash", "--delete-branch"]
+    merge_res = _run_raw(merge_cmd, cwd=root, capture=True)
+    if merge_res.returncode != 0:
+        detail = (merge_res.stderr or merge_res.stdout or "").strip()
+        if not _needs_auto_merge_fallback(detail):
+            raise ReleaseError(f"Command exited with {merge_res.returncode}: {' '.join(merge_cmd)}" + (f": {detail}" if detail else ""))
+        print(f"Direct squash requires merge queue/policy; enqueuing {ctx.pr_url} with --auto...")
+        _run(["gh", "pr", "merge", ctx.pr_url, "--auto", "--squash", "--delete-branch"], cwd=root, capture=True)
+
+    merge_sha = _wait_for_pr_merge(
+        root, ctx.pr_url, merge_timeout_s=merge_timeout_s,
+        poll_interval_s=poll_interval_s, sleep_fn=sleep_fn, clock_fn=clock_fn,
+    )
+    ctx.merged, ctx.merge_sha = True, merge_sha
+    _run(["git", "fetch", "origin", "main"], cwd=root, capture=True)
+    pull_res = _run_raw(["git", "pull", "--ff-only", "origin", "main"], cwd=root, capture=True)
+    if pull_res.returncode != 0:
+        detail = (pull_res.stderr or pull_res.stdout or "").strip()
+        print(f"Warning: best-effort git pull --ff-only origin main skipped: {detail}", file=sys.stderr)
     if _git_ref_exists(root, f"refs/heads/{branch_name}"):
         _run(["git", "branch", "-D", branch_name], cwd=root, capture=True)
 
-    merge_sha = _run(
-        ["gh", "pr", "view", ctx.pr_url, "--json", "mergeCommit", "--jq", ".mergeCommit.oid"],
-        cwd=root, capture=True,
-    ).stdout.strip()
-    local_sha = _run(["git", "rev-parse", "HEAD"], cwd=root, capture=True).stdout.strip()
-    if not merge_sha or local_sha != merge_sha:
-        raise ReleaseError(f"Merged commit mismatch: local main={local_sha}, PR mergeCommit={merge_sha}")
-    if resolve_current_version(root) != next_version:
-        raise ReleaseError("Version on merged main does not match release target.")
+    anc = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", merge_sha, "origin/main"],
+        cwd=root, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if anc.returncode != 0:
+        raise ReleaseError(f"Merged commit mismatch: {merge_sha} is not an ancestor of origin/main.")
+    version_at_merge = _run(["git", "show", f"{merge_sha}:{STUDIO_VERSION.as_posix()}"], cwd=root, capture=True).stdout.strip()
+    if version_at_merge != next_version:
+        raise ReleaseError(f"Version at merged commit {merge_sha[:7]} is {version_at_merge!r}, expected {next_version!r}.")
     return merge_sha
 
 
-def run_release(args: argparse.Namespace, *, root: Path = ROOT, ctx: ReleaseContext | None = None) -> int:
+def run_release(
+    args: argparse.Namespace, *, root: Path = ROOT, ctx: ReleaseContext | None = None,
+    sleep_fn: SleepFn = time.sleep, clock_fn: ClockFn = time.monotonic,
+) -> int:
     """Execute or preview the InferYard release flow."""
     ctx = ctx or ReleaseContext()
     current = resolve_current_version(root)
@@ -326,8 +409,10 @@ def run_release(args: argparse.Namespace, *, root: Path = ROOT, ctx: ReleaseCont
 
     tag_name, branch_name = f"v{next_version}", f"chore/release-v{next_version}"
     ctx.branch_name, ctx.tag_name = branch_name, tag_name
-    head_sha = _run(["git", "rev-parse", "--short", "HEAD"], cwd=root, capture=True).stdout.strip()
-    print(f"[1/7] Preflight ok (main @ {head_sha})")
+    full_head_sha = _run(["git", "rev-parse", "HEAD"], cwd=root, capture=True).stdout.strip()
+    print(f"[1/7] Preflight ok (main @ {full_head_sha[:7]})")
+    if not args.prepare_only:
+        print(check_hardware_train_advisory(root, full_head_sha))
 
     _run(["git", "checkout", "-b", branch_name], cwd=root, capture=True)
     print(f"[2/7] Created branch {branch_name}")
@@ -355,15 +440,20 @@ def run_release(args: argparse.Namespace, *, root: Path = ROOT, ctx: ReleaseCont
         )
         return 0
 
-    merge_sha = _merge_release_pr(root, branch_name, tag_name, next_version, bullets, args.wait_pr_checks, ctx)
+    merge_sha = _merge_release_pr(
+        root, branch_name, tag_name, next_version, bullets, args.wait_pr_checks, ctx,
+        merge_timeout_s=float(getattr(args, "merge_timeout", 900.0)),
+        poll_interval_s=float(getattr(args, "poll_interval", 5.0)),
+        sleep_fn=sleep_fn, clock_fn=clock_fn,
+    )
     print(f"[6/7] Merged {ctx.pr_url} onto main @ {merge_sha[:7]}")
 
-    _run(["git", "tag", "-a", tag_name, "-m", f"Release {tag_name}"], cwd=root, capture=True)
+    _run(["git", "tag", "-a", tag_name, merge_sha, "-m", f"Release {tag_name}"], cwd=root, capture=True)
     _run(["git", "push", "origin", tag_name], cwd=root, capture=True)
     repo_url = _repo_web_url(root)
     actions_url = f"{repo_url}/actions/workflows/release.yml"
     print(
-        f"[7/7] Pushed tag {tag_name}\n  Actions: {actions_url}\n"
+        f"[7/7] Pushed tag {tag_name} -> {merge_sha[:7]}\n  Actions: {actions_url}\n"
         f"  Release: {repo_url}/releases/tag/{tag_name}"
     )
     if not args.no_watch:
@@ -380,6 +470,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-check", action="store_true", help="Skip local schema/catalog/unit checks")
     parser.add_argument("--wait-pr-checks", action="store_true", help="Wait for PR checks before merging")
     parser.add_argument("--no-watch", action="store_true", help="Do not watch release.yml after pushing tag")
+    parser.add_argument("--merge-timeout", type=float, default=900.0, help="Seconds to wait for PR merge queue")
+    parser.add_argument("--poll-interval", type=float, default=5.0, help="Polling interval while waiting for merge")
     return parser
 
 
