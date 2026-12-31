@@ -24,6 +24,7 @@ type tunnelTracker struct {
 	closed                 bool
 	conns                  map[net.Conn]struct{}
 	portActive, portOpened map[int]int
+	portTraffic            map[int]uint64
 	wg                     sync.WaitGroup
 }
 
@@ -34,6 +35,27 @@ func (t *tunnelTracker) portStats(port int) (int, int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.portActive[port], t.portOpened[port]
+}
+
+func (t *tunnelTracker) portTrafficCount(port int) uint64 {
+	if t == nil || port <= 0 {
+		return 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.portTraffic[port]
+}
+
+func (t *tunnelTracker) recordPortTraffic(port int, n uint64) {
+	if t == nil || port <= 0 || n == 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.portTraffic == nil {
+		t.portTraffic = map[int]uint64{}
+	}
+	t.portTraffic[port] += n
 }
 
 func (t *tunnelTracker) handleOpen(ctx context.Context, dialFn dialFunc, hubAddr string, frame remote.ControlV2Frame) {
@@ -112,7 +134,9 @@ func (t *tunnelTracker) handleOpen(ctx context.Context, dialFn dialFunc, hubAddr
 					done <- struct{}{}
 				}()
 				defer recoverAgentGoroutine(log, "tunnel_copy", "stream_id", frame.StreamID, "direction", direction)
-				if _, cpErr := io.Copy(dst, src); cpErr != nil {
+				n, cpErr := io.Copy(dst, src)
+				t.recordPortTraffic(frame.TargetPort, uint64(max(n, 0)))
+				if cpErr != nil {
 					if !errors.Is(cpErr, net.ErrClosed) && !errors.Is(cpErr, io.EOF) {
 						log.Debug("remotenode_tunnel_copy_ended", "stream_id", frame.StreamID, "direction", direction, "error", cpErr)
 					}

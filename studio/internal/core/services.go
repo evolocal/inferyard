@@ -1216,6 +1216,10 @@ func probeServerPortNative(port int, excludePIDs []int) (ExternalConnProbe, bool
 		is6  bool
 		port int
 	}
+	type ownKey struct {
+		addr netip.Addr
+		port int
+	}
 	serverPIDs := proctree.UniquePositivePIDs(excludePIDs)
 	if port <= 0 || port > 65535 || len(serverPIDs) == 0 {
 		return ExternalConnProbe{}, false, false
@@ -1237,7 +1241,7 @@ func probeServerPortNative(port int, excludePIDs []int) (ExternalConnProbe, bool
 	if len(established) == 0 {
 		return ExternalConnProbe{Status: ExclusivityExclusive, Port: port}, sawListen, false
 	}
-	selfPID, exclude, ownPorts := os.Getpid(), map[int]bool{os.Getpid(): true}, map[connKey]bool{}
+	selfPID, exclude, ownPorts, ownExact := os.Getpid(), map[int]bool{os.Getpid(): true}, map[connKey]bool{}, map[ownKey]bool{}
 	for _, pid := range serverPIDs {
 		exclude[pid] = true
 	}
@@ -1247,7 +1251,8 @@ func probeServerPortNative(port int, excludePIDs []int) (ExternalConnProbe, bool
 		}
 		ss, err := listProcessTreeTCPSocketsFunc(pids)
 		for _, s := range ss {
-			if s.State == platforms.TCPSocketEstablished && s.RemotePort == port && platforms.IsLoopbackAddr(s.RemoteIP) {
+			if s.State == platforms.TCPSocketEstablished && s.RemotePort == port && s.RemoteIP.IsValid() {
+				ownExact[ownKey{s.RemoteIP.Unmap(), s.LocalPort}] = true
 				ownPorts[connKey{s.RemoteIP.Unmap().Is6(), s.LocalPort}] = true
 			}
 		}
@@ -1255,11 +1260,14 @@ func probeServerPortNative(port int, excludePIDs []int) (ExternalConnProbe, bool
 	}
 	classify := func() (lan, lb []platforms.TCPSocket) {
 		for _, c := range established {
+			if ownExact[ownKey{c.LocalIP.Unmap(), c.RemotePort}] || (!c.LocalIP.IsValid() && ownPorts[connKey{c.RemoteIP.Unmap().Is6(), c.RemotePort}]) {
+				continue
+			}
 			if !platforms.IsLoopbackAddr(c.RemoteIP) {
 				if !c.RemoteIP.Unmap().IsUnspecified() {
 					lan = append(lan, c)
 				}
-			} else if !ownPorts[connKey{c.RemoteIP.Unmap().Is6(), c.RemotePort}] {
+			} else {
 				lb = append(lb, c)
 			}
 		}
