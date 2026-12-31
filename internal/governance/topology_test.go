@@ -367,6 +367,41 @@ func TestTopologyBidirectionalDriftAgainstCodeAndWorkflows(t *testing.T) {
 	if !ok || !slices.Contains(gwNode.Endpoints, wantGatewayEP) {
 		t.Errorf("inferyard-local-gateway node missing expected endpoint %q", wantGatewayEP)
 	}
+	if ok && !slices.Contains(gwNode.SourceRefs, "internal/proxy/gateway_bridge.go") {
+		t.Errorf("inferyard-local-gateway node missing source_ref internal/proxy/gateway_bridge.go")
+	}
+
+	proxyNode, ok := nodesByID["inferyard-observability-proxy"]
+	if !ok {
+		t.Fatal("missing inferyard-observability-proxy node")
+	}
+	if proxyNode.Exposure != "loopback" || !slices.Contains(proxyNode.Endpoints, "http://127.0.0.1:0/v1") {
+		t.Errorf("inferyard-observability-proxy node = (%q, %v), want loopback with http://127.0.0.1:0/v1", proxyNode.Exposure, proxyNode.Endpoints)
+	}
+	proxySrvRaw, err := os.ReadFile(filepath.Join(root, "internal", "proxy", "server.go"))
+	if err != nil {
+		t.Fatalf("read internal/proxy/server.go: %v", err)
+	}
+	if !strings.Contains(string(proxySrvRaw), `"127.0.0.1:0"`) {
+		t.Errorf("internal/proxy/server.go no longer binds loopback 127.0.0.1:0")
+	}
+	edgesByID := make(map[string]topologyEdge, len(doc.Edges))
+	for _, e := range doc.Edges {
+		edgesByID[e.ID] = e
+	}
+	if e, exists := edgesByID["agent-bench-to-observability-proxy"]; !exists || e.To != "inferyard-observability-proxy" || e.Auth != "bearer_secret" {
+		t.Errorf("edge agent-bench-to-observability-proxy = %+v, want to=inferyard-observability-proxy auth=bearer_secret", e)
+	}
+	if e, exists := edgesByID["observability-proxy-to-engines"]; !exists || e.From != "inferyard-observability-proxy" || e.To != "local-inference-engines" {
+		t.Errorf("edge observability-proxy-to-engines = %+v, want from=inferyard-observability-proxy to=local-inference-engines", e)
+	}
+	svcRaw, err := os.ReadFile(filepath.Join(root, "studio", "internal", "core", "services.go"))
+	if err != nil {
+		t.Fatalf("read studio/internal/core/services.go: %v", err)
+	}
+	if !strings.Contains(string(svcRaw), "proxy.NewResponsesGatewayBridge(") {
+		t.Errorf("studio/internal/core/services.go missing proxy.NewResponsesGatewayBridge wiring")
+	}
 
 	pubCatRaw, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "publish-catalog.yml"))
 	if err != nil {
