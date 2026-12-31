@@ -304,7 +304,7 @@ func (e *NodeTrialExecutor) runCandidateJob(ctx context.Context, jobDir string, 
 	if err != nil {
 		return TrialOutcome{State: "failed", Reason: err.Error()}, nil
 	}
-	port, serverPID, servedModel, err := resolveEndpointTarget(reusedEP)
+	port, serverPID, servedModel, err := resolveEndpointTarget(ctx, e.Supervisor, reusedEP)
 	if err != nil {
 		return TrialOutcome{State: "failed", Reason: err.Error()}, nil
 	}

@@ -195,8 +195,12 @@ func buildTrialParams(plan map[string]any, trial Trial, suite string) map[string
 	return params
 }
 
-func resolveEndpointTarget(reusedEP *ServiceEndpoint) (int, *int, string, error) {
+func resolveEndpointTarget(ctx context.Context, sup *ServiceSupervisor, reusedEP *ServiceEndpoint) (int, *int, string, error) {
 	if reusedEP == nil {
+		if sup != nil {
+			port, err := sup.pickAvailablePort(ctx)
+			return port, nil, "", err
+		}
 		port, err := allocateFreeLoopbackPort()
 		return port, nil, "", err
 	}

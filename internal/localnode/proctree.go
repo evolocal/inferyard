@@ -242,12 +242,16 @@ func VerifyAndStop(ops ProcessOps, pid, want int64, reaped <-chan struct{}) erro
 }
 
 func VerifyAndStopTree(ops ProcessOps, root proctree.Identity, prevWorkers []proctree.Identity, reaped <-chan struct{}) error {
-	before, _ := ops.discoverWorkers(root, root.PID, prevWorkers, false)
+	pgid := root.PID
+	if selfPGID, err := proctree.ReadGroup(int64(os.Getpid())); err == nil && selfPGID == root.PID {
+		pgid = 0
+	}
+	before, _ := ops.discoverWorkers(root, pgid, prevWorkers, false)
 	if err := VerifyAndStop(ops, root.PID, root.StartTicks, reaped); err != nil {
 		return err
 	}
 	known := mergeWorkerLists(prevWorkers, before)
-	after, _ := ops.discoverWorkers(root, root.PID, known, true)
+	after, _ := ops.discoverWorkers(root, pgid, known, true)
 	return stopVerifiedWorkers(ops, root.PID, mergeWorkerLists(known, after))
 }
 
