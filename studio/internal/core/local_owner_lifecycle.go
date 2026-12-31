@@ -18,6 +18,8 @@ type localOwnerBridge struct {
 	socketPath             string
 	clientID, clientKind   string
 	client                 *localnode.Client
+	watchInterval          time.Duration
+	watcherWG              sync.WaitGroup
 	closed, hasObserved    bool
 	lastPID, lastTicks     int64
 	lastRevision           uint64
@@ -34,7 +36,22 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 		return nil, nil
 	}
 	copied := *cfg
+	if strings.TrimSpace(copied.StateDir) == "" && strings.TrimSpace(copied.SocketPath) == "" {
+		dir, err := localnode.DefaultStateDir()
+		if err != nil {
+			return nil, err
+		}
+		copied.StateDir = dir
+	}
 	client, err := localnode.EnsureDaemon(ctx, copied)
+	if err != nil && copied.ExpectedVersion != "" && errors.Is(err, localnode.ErrVersionMismatch) && errors.Is(err, localnode.ErrDaemonBusy) {
+		coreLog().Warn("local_owner_connected_mismatched_busy_daemon",
+			"expected_version", copied.ExpectedVersion,
+			"socket_path", localnode.ResolveSocketPath(copied.StateDir, copied.SocketPath),
+		)
+		copied.ExpectedVersion = ""
+		client, err = localnode.EnsureDaemon(ctx, copied)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -173,12 +190,17 @@ func (b *localOwnerBridge) pingRaw(ctx context.Context) (localnode.PingResult, l
 }
 
 func (b *localOwnerBridge) syncBusIfChanged(ctx context.Context, bus *EventBus) error {
+	_, err := b.syncBusIfChangedDetailed(ctx, bus)
+	return err
+}
+
+func (b *localOwnerBridge) syncBusIfChangedDetailed(ctx context.Context, bus *EventBus) (bool, error) {
 	if b == nil {
-		return nil
+		return false, nil
 	}
 	ping, cfg, apiErr := b.pingRaw(ctx)
 	if apiErr != nil {
-		return apiErr
+		return false, apiErr
 	}
 	restarted := withMu(&b.mu, func() bool {
 		return b.hasObserved && (b.lastPID != ping.PID || b.lastTicks != ping.StartTicks)
@@ -187,14 +209,14 @@ func (b *localOwnerBridge) syncBusIfChanged(ctx context.Context, bus *EventBus) 
 	if restarted || handshakeErr != nil {
 		fresh, rErr := b.reconnect(ctx)
 		if rErr != nil {
-			return localOwnerRPCError(rErr)
+			return false, localOwnerRPCError(rErr)
 		}
 		freshPing, pErr := fresh.Ping(ctx)
 		if pErr != nil {
-			return localOwnerRPCError(pErr)
+			return false, localOwnerRPCError(pErr)
 		}
 		if hErr := localnode.ValidateHandshake(freshPing, cfg); hErr != nil {
-			return localOwnerRPCError(hErr)
+			return false, localOwnerRPCError(hErr)
 		}
 		ping = freshPing
 	}
@@ -213,7 +235,7 @@ func (b *localOwnerBridge) syncBusIfChanged(ctx context.Context, bus *EventBus) 
 			_ = bus.Publish("services.state", map[string]any{"source": "local_owner", "daemon_pid": ping.PID, "revision": ping.Revision})
 		}
 	}
-	return nil
+	return changed, nil
 }
 
 func (b *localOwnerBridge) disconnect(ctx context.Context, stopOwned bool) error {
@@ -246,13 +268,17 @@ func (b *localOwnerBridge) disconnect(ctx context.Context, stopOwned bool) error
 
 func (s *Service) HasLocalOwner() bool { return s != nil && s.localOwner != nil }
 
-func (s *Service) guardLocalOwnerStop() *ApiError {
+func (s *Service) guardLocalOwnerStopFor(sweepID string) *ApiError {
 	return withMu(&s.mu, func() *ApiError {
-		return cmp.Or(s.sweepBlocksLocked(""), pick(s.runsActiveLocked(), Err("run_active"), (*ApiError)(nil)))
+		return cmp.Or(s.sweepBlocksLocked(sweepID), pick(s.runsActiveLocked(), Err("run_active"), (*ApiError)(nil)))
 	})
 }
 
 func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (localnode.ServiceRecord, *ApiError) {
+	return s.stopLocalOwnedServiceInternal(ctx, serviceID, true, "")
+}
+
+func (s *Service) stopLocalOwnedServiceInternal(ctx context.Context, serviceID string, checkGuard bool, sweepID string) (localnode.ServiceRecord, *ApiError) {
 	id := strings.TrimSpace(serviceID)
 	switch {
 	case id == "":
@@ -262,8 +288,10 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 	case ctx != nil && ctx.Err() != nil:
 		return localnode.ServiceRecord{}, Err("cancelled")
 	}
-	if err := s.guardLocalOwnerStop(); err != nil {
-		return localnode.ServiceRecord{}, err
+	if checkGuard {
+		if err := s.guardLocalOwnerStopFor(sweepID); err != nil {
+			return localnode.ServiceRecord{}, err
+		}
 	}
 	client := withMu(&s.localOwner.mu, func() *localnode.Client {
 		return pick(s.localOwner.closed, (*localnode.Client)(nil), s.localOwner.client)
@@ -288,6 +316,7 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 	if owned, e := client.ListServices(ctx); e == nil {
 		s.localOwner.setCachedServices(owned)
 	}
+	s.invalidateGatewayEndpoints(localOwnerRecordEndpoint(rec))
 	if s.Bus != nil {
 		s.pub("services.state", map[string]any{"services": s.ManagedServices()})
 	}
@@ -295,7 +324,11 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 }
 
 func (s *Service) StopAllLocalOwnedServices(ctx context.Context) *ApiError {
-	if err := s.guardLocalOwnerStop(); err != nil {
+	return s.stopAllLocalOwnedServicesForSweep(ctx, "")
+}
+
+func (s *Service) stopAllLocalOwnedServicesForSweep(ctx context.Context, sweepID string) *ApiError {
+	if err := s.guardLocalOwnerStopFor(sweepID); err != nil {
 		return err
 	}
 	svcs, err := s.localOwner.refreshServices(ctx)
@@ -304,7 +337,7 @@ func (s *Service) StopAllLocalOwnedServices(ctx context.Context) *ApiError {
 	}
 	for _, r := range svcs {
 		if r.State == localnode.ServiceStateRunning || r.State == localnode.ServiceStateStarting {
-			if _, err := s.StopLocalOwnedService(ctx, r.ServiceID); err != nil {
+			if _, err := s.stopLocalOwnedServiceInternal(ctx, r.ServiceID, true, sweepID); err != nil {
 				return err
 			}
 		}

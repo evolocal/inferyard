@@ -490,7 +490,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	if s.modelsRoot(s.settings) != nil {
 		s.refreshDeviceAndAssets()
 	}
-	s.detectEngineOwner()
+	s.initLocalEngineRuntime()
 	return s, nil
 }
 
@@ -616,7 +616,7 @@ func (s *Service) finishShutdown() {
 		go func() {
 			c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			discDone <- s.localOwner.disconnect(c, !keepStandalone)
+			discDone <- s.shutdownLocalOwner(c, keepStandalone)
 		}()
 	}
 	for _, ch := range waitDones {

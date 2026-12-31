@@ -461,6 +461,7 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		WebUIDisabled: st.WebUIDisabled, Pid: rec.PID, StartTicks: rec.StartTicks, Endpoint: endpoint, LogPath: logPath, Candidate: slug,
 	}
 	s.localOwner.setServiceMeta(state)
+	s.invalidateGatewayEndpoints(endpoint)
 	releasePort()
 	if s.Bus != nil {
 		s.pub("services.state", map[string]any{"services": s.ManagedServices()})

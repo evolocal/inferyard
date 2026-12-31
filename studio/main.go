@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,6 +27,7 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/desktop"
 	"inferyard/studio/internal/l10n"
+	"inferyard/studio/internal/localnode"
 	"inferyard/studio/internal/mcp"
 	"inferyard/studio/internal/pages"
 )
@@ -269,6 +273,61 @@ func startDesktopUI(ctx context.Context, service *core.Service, mcpServer *mcp.L
 	status.report("ready", "")
 }
 
+func studioLocalNodeDisabledByEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("INFERYARD_LOCAL_NODE"))) {
+	case "0", "false", "off", "no":
+		return true
+	default:
+		return false
+	}
+}
+
+func resolveStudioLocalNodeConfig(boundPaths *core.BoundPaths, version, hostStatePath string) (*localnode.DialConfig, string) {
+	if studioLocalNodeDisabledByEnv() {
+		return nil, "disabled_by_env"
+	}
+	daemonBin := localnode.ResolveDaemonBinary("")
+	if daemonBin == "" {
+		return nil, "binary_not_found"
+	}
+	stateDir := strings.TrimSpace(os.Getenv("INFERYARD_NODE_STATE_DIR"))
+	if stateDir != "" {
+		stateDir = filepath.Clean(stateDir)
+	} else if boundPaths != nil && strings.TrimSpace(boundPaths.Settings) != "" {
+		stateDir = filepath.Join(filepath.Dir(boundPaths.Settings), "node")
+	} else {
+		var err error
+		if stateDir, err = localnode.DefaultStateDir(); err != nil || strings.TrimSpace(stateDir) == "" {
+			return nil, "state_dir_unavailable"
+		}
+	}
+	hostLockDir := ""
+	if trimmed := strings.TrimSpace(hostStatePath); trimmed != "" {
+		hostLockDir = filepath.Dir(trimmed)
+	}
+	sockPath := strings.TrimSpace(os.Getenv("INFERYARD_NODE_SOCKET"))
+	if sockPath == "" {
+		if candidate := filepath.Join(stateDir, localnode.DefaultSocketName); len(candidate) >= 100 {
+			sum := sha256.Sum256([]byte(filepath.Clean(stateDir)))
+			sockPath = filepath.Join(os.TempDir(), "iyd-"+hex.EncodeToString(sum[:6]), localnode.DefaultSocketName)
+			if runtime.GOOS != "windows" && len(sockPath) >= 100 {
+				sockPath = filepath.Join("/tmp", "iyd-"+hex.EncodeToString(sum[:6]), localnode.DefaultSocketName)
+			}
+		}
+	}
+	return &localnode.DialConfig{
+		StateDir:           stateDir,
+		SocketPath:         sockPath,
+		HostLockDir:        hostLockDir,
+		DaemonBinary:       daemonBin,
+		ClientKind:         localnode.ClientKindStudio,
+		ExpectedVersion:    version,
+		MinProtocolVersion: localnode.CurrentProtocolVersion,
+		IdleTimeout:        5 * time.Minute,
+		StartTimeout:       10 * time.Second,
+	}, ""
+}
+
 func runMain() (exitCode int) {
 	options, err := parseOptions(os.Args[1:], os.Stderr)
 	if err != nil {
@@ -311,6 +370,11 @@ func runMain() (exitCode int) {
 	studioLog.Info("studio_starting", "version", version, "config_dir", resolveStudioConfigDir(boundPaths))
 	coreOpts := core.Options{Paths: boundPaths}
 	applyDevelopmentOptions(&coreOpts)
+	if lnCfg, reason := resolveStudioLocalNodeConfig(boundPaths, version, coreOpts.HostStatePath); lnCfg != nil {
+		coreOpts.LocalNode = lnCfg
+	} else if reason != "" {
+		studioLog.Info("studio_local_node_disabled", "reason", reason)
+	}
 	service, err := core.New(ctx, coreOpts)
 	if err != nil {
 		studioLog.Error("studio_service_init_failed", "error", err)
