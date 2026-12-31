@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shlex
 import sys
 import tempfile
 import unittest
@@ -61,6 +63,8 @@ class RegistryWorkflowDecouplingTests(unittest.TestCase):
         self.assertIn('--public-probe-url "https://updates.evolocal.ai/engines/verified.json"', radar)
         self.assertIn('--public-probe-url "https://updates.evolocal.ai/catalog/v1/catalog-meta.json"', pub_cat)
         self.assertIn('--public-probe-url "https://updates.evolocal.ai/engines/verified.json"', sync_eng)
+        self.assertIn('--public-probe-url "https://updates.evolocal.ai/latest.json"', release)
+        self.assertIn('--public-probe-url "https://updates.evolocal.ai/releases/${TAG}/SHA256SUMS"', release)
 
         hw = (wf_dir / "hardware-train.yml").read_text(encoding="utf-8")
         for wf_name, wf_text in (("engine-radar.yml", radar), ("hardware-train.yml", hw)):
@@ -132,6 +136,57 @@ class RegistryWorkflowDecouplingTests(unittest.TestCase):
             self.assertEqual(outputs["promoted_count"], "1")
             self.assertEqual(outputs["promoted_manifest_path"], str(written_manifest.resolve()))
             self.assertEqual(outputs["pr_merged"], "false")
+
+    def test_all_r2_cors_workflow_invocations_require_https_public_probes(self) -> None:
+        wf_dir = REPO_ROOT / ".github" / "workflows"
+        invocations: list[tuple[str, list[str]]] = []
+        for wf_path in sorted(wf_dir.glob("*.yml")):
+            raw = wf_path.read_text(encoding="utf-8")
+            unfolded = re.sub(r"\\\n[ \t]*", " ", raw)
+            for line in unfolded.splitlines():
+                stripped = line.strip()
+                if "tools/ensure_r2_cors.py" not in stripped:
+                    continue
+                if stripped == "tools/ensure_r2_cors.py":
+                    continue
+                if stripped.startswith("run:"):
+                    stripped = stripped[len("run:") :].strip()
+                tokens = shlex.split(stripped)
+                self.assertIn("tools/ensure_r2_cors.py", tokens, msg=f"{wf_path.name}: {stripped}")
+                self.assertNotIn("--allow-access-denied", tokens, msg=f"{wf_path.name} weakened CORS gate")
+                probes: list[str] = []
+                for idx, tok in enumerate(tokens):
+                    if tok == "--public-probe-url":
+                        self.assertLess(idx + 1, len(tokens), msg=f"{wf_path.name} missing probe URL value")
+                        probes.append(tokens[idx + 1])
+                    elif tok.startswith("--public-probe-url="):
+                        probes.append(tok.split("=", 1)[1])
+                self.assertTrue(probes, msg=f"{wf_path.name} invokes ensure_r2_cors.py without --public-probe-url")
+                for url in probes:
+                    self.assertTrue(
+                        url.startswith("https://updates.evolocal.ai/"),
+                        msg=f"{wf_path.name} unexpected probe URL: {url!r}",
+                    )
+                invocations.append((wf_path.name, probes))
+
+        by_workflow: dict[str, list[list[str]]] = {}
+        for wf_name, probes in invocations:
+            by_workflow.setdefault(wf_name, []).append(probes)
+        self.assertGreaterEqual(len(invocations), 5)
+        self.assertEqual(
+            set(by_workflow),
+            {"engine-radar.yml", "publish-catalog.yml", "release.yml", "sync-r2-engines.yml"},
+        )
+        self.assertEqual(
+            by_workflow["release.yml"],
+            [[
+                "https://updates.evolocal.ai/latest.json",
+                "https://updates.evolocal.ai/releases/${TAG}/SHA256SUMS",
+            ]],
+        )
+        release_text = (wf_dir / "release.yml").read_text(encoding="utf-8")
+        post_verify_block = release_text.split("\n  post-release-verify:\n", 1)[1]
+        self.assertIn("needs.github-release.result == 'success'", post_verify_block)
 
 
 if __name__ == "__main__":
