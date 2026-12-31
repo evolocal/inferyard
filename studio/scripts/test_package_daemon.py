@@ -79,9 +79,9 @@ class DaemonPackageTests(unittest.TestCase):
             with patch("package.subprocess.run", side_effect=run), self.assertRaises(ValueError):
                 package_target("linux-amd64", SHA, Path(directory) / "missing-out", root=root)
 
-            for bad_info in (dict(modified="true"), dict(revision=OTHER_SHA), dict(goos="darwin", goarch="arm64")):
+            for idx, bad_info in enumerate((dict(modified="true"), dict(revision=OTHER_SHA), dict(goos="darwin", goarch="arm64"))):
                 with self.subTest(bad_info=bad_info):
-                    self._assert_rejected_daemon(directory, bad_info)
+                    self._assert_rejected_daemon(directory, idx, bad_info)
 
         with tempfile.TemporaryDirectory() as directory:
             dev_root = Path(directory) / "dev"
@@ -94,8 +94,8 @@ class DaemonPackageTests(unittest.TestCase):
             for target in common.TARGETS:
                 self.assertTrue((dev_root / "dist" / common.distribution_name(version, target) / common.packaged_daemon_relpath(target)).is_file())
 
-    def _assert_rejected_daemon(self, directory: str, bad_info: dict[str, str]) -> None:
-        bad_root = Path(directory) / f"bad-{bad_info}"
+    def _assert_rejected_daemon(self, directory: str, idx: int, bad_info: dict[str, str]) -> None:
+        bad_root = Path(directory) / f"bad-{idx}"
         b_studio, _ = self.helper.seed_target_binaries(bad_root, "linux-amd64")
         b_daemon = bad_root / "build" / "linux-amd64" / common.daemon_executable_name("linux-amd64")
         bad_go = self.helper.make_go_version_runner("linux-amd64", b_studio)
@@ -106,7 +106,7 @@ class DaemonPackageTests(unittest.TestCase):
                 return bad_res
             return bad_go(command)
 
-        bad_out = Path(directory) / f"bad-out-{bad_info}"
+        bad_out = Path(directory) / f"bad-out-{idx}"
         with patch("package.subprocess.run", side_effect=bad_run), self.assertRaises(ValueError):
             package_target("linux-amd64", SHA, bad_out, root=bad_root)
         self.assertFalse(bad_out.exists())
