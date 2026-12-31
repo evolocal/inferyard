@@ -298,6 +298,7 @@ func (d *Daemon) refreshServiceWorkers(rec ServiceRecord) {
 		return
 	}
 	ms.rec.Workers = slices.Clone(filtered)
+	d.revision++
 	d.dbUpdateWG.Add(1)
 	d.mu.Unlock()
 	ctx, cancel := dbCtx()

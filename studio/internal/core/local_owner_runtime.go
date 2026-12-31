@@ -41,23 +41,26 @@ func (s *Service) startLocalOwnerWatcher() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.syncLocalOwnerWithGateway(ctx)
+				_ = s.syncLocalOwnerState(ctx)
 			}
 		}
 	}()
 }
 
-func (s *Service) syncLocalOwnerWithGateway(ctx context.Context) {
+func (s *Service) syncLocalOwnerState(ctx context.Context) error {
 	if s == nil || s.localOwner == nil {
-		return
+		return nil
 	}
 	before := s.localOwnerEndpointsSnapshot()
 	changed, err := s.localOwner.syncBusIfChangedDetailed(ctx, s.Bus)
-	if err != nil || !changed {
-		return
+	if err != nil {
+		return err
 	}
-	after := s.localOwnerEndpointsSnapshot()
-	s.invalidateGatewayEndpoints(append(before, after...)...)
+	if changed {
+		after := s.localOwnerEndpointsSnapshot()
+		s.invalidateGatewayEndpoints(append(before, after...)...)
+	}
+	return nil
 }
 
 func (s *Service) localOwnerEndpointsSnapshot() []string {
@@ -106,38 +109,39 @@ func (s *Service) invalidateGatewayEndpoints(endpoints ...string) {
 	}
 }
 
-func hasExternalLease(holders []string, selfClientID string) bool {
-	for _, h := range holders {
-		if h != "" && h != selfClientID {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Service) shutdownLocalOwner(ctx context.Context, keepStandalone bool) error {
 	if s == nil || s.localOwner == nil {
 		return nil
 	}
 	s.localOwner.watcherWG.Wait()
-	var stopErr error
-	if !keepStandalone {
-		selfID := withMu(&s.localOwner.mu, func() string { return s.localOwner.clientID })
-		if svcs, err := s.localOwner.refreshServices(ctx); err != nil {
-			stopErr = err
-		} else {
-			for _, r := range svcs {
-				if (r.State != localnode.ServiceStateRunning && r.State != localnode.ServiceStateStarting) || hasExternalLease(r.LeaseHolders, selfID) || (r.OwnerClientID != selfID && r.OwnerKind != localnode.ClientKindStudio) {
-					continue
-				}
-				if _, apiErr := s.stopLocalOwnedServiceInternal(ctx, r.ServiceID, false, ""); apiErr != nil && apiErr.Code != "not_found" && stopErr == nil {
-					stopErr = apiErr
-				}
+	return s.localOwner.disconnect(ctx, !keepStandalone)
+}
+
+func (s *Service) localOwnerServiceProbeLocked(serviceID string) (int, []int) {
+	if s == nil || s.localOwner == nil || serviceID == "" {
+		return 0, nil
+	}
+	recs, _ := s.localOwner.snapshotCached()
+	for _, r := range recs {
+		if r.ServiceID != serviceID || (r.State != localnode.ServiceStateRunning && r.State != localnode.ServiceStateStarting) {
+			continue
+		}
+		port := cmp.Or(r.Port, portFromEndpoint(r.Endpoint))
+		if port <= 0 {
+			return 0, nil
+		}
+		var pids []int
+		if r.PID > 0 {
+			pids = append(pids, int(r.PID))
+		}
+		for _, w := range r.Workers {
+			if w.PID > 0 {
+				pids = append(pids, int(w.PID))
 			}
 		}
+		return port, pids
 	}
-	discErr := s.localOwner.disconnect(ctx, !keepStandalone)
-	return cmp.Or(stopErr, discErr)
+	return 0, nil
 }
 
 func (s *Service) firstActiveLocalOwnedLocked() (EngineState, bool) {

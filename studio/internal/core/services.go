@@ -1329,11 +1329,15 @@ func probeServerPortNative(port int, excludePIDs []int) (ExternalConnProbe, bool
 	return ExternalConnProbe{ExclusivityExternal, now(), clients, len(clients), port, selfPID, excPIDs, details}, allAttr, !allAttr
 }
 func (s *Service) ProbeServiceConnections(ctx context.Context, serviceID string) ExternalConnProbe {
+	id := strings.TrimSpace(serviceID)
+	s.localOwner.refreshIfChanged(ctx)
 	var port int
 	var exclude []int
 	s.withLock(func() {
-		if e := s.findManagedEntryLocked(strings.TrimSpace(serviceID)); e != nil {
+		if e := s.findManagedEntryLocked(id); e != nil {
 			port, exclude = cmp.Or(e.state.Port, portFromEndpoint(e.state.Endpoint)), entryProcessPIDsLocked(e)
+		} else {
+			port, exclude = s.localOwnerServiceProbeLocked(id)
 		}
 	})
 	if port <= 0 {

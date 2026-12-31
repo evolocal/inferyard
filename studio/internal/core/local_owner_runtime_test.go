@@ -102,7 +102,6 @@ func TestLocalOwnerWatcherCrossSessionShutdownBusyUpgradeAndRouting(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = prevStudioCli.ClientDisconnect(ctx, "studio-prev", false)
 	extCli, err := localnode.Dial(ctx, d.SocketPath())
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +148,28 @@ func TestLocalOwnerWatcherCrossSessionShutdownBusyUpgradeAndRouting(t *testing.T
 		t.Fatalf("expected bridged response before native enabled, got %+v", doc1)
 	}
 	nativeEnabled.Store(true)
-	s1.invalidateGatewayEndpoints(upstream.URL)
+	if _, err := extCli.StopService(ctx, "svc-cross-a"); err != nil {
+		t.Fatal(err)
+	}
+	recA, err = prevStudioCli.StartService(ctx, localnode.StartServiceParams{
+		ServiceID: "svc-cross-a",
+		Cmd:       os.Args[0],
+		Args:      []string{"-test.run=^TestCoreLocalOwnerDelegationHelper$"},
+		Env:       []string{"INFERYARD_CORE_LOCALOWNER_HELPER=1"},
+		Retention: localnode.RetentionKeepOnExit,
+		Endpoint:  upstream.URL,
+		Port:      upPort,
+		Model:     "model-a",
+		Engine:    "llama-cpp",
+		Origin:    EngineOriginStandalone,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = prevStudioCli.ClientDisconnect(ctx, "studio-prev", false)
+	if _, _, err := s1.ReadNodeRuntime(LocalNodeID); err != nil {
+		t.Fatalf("ReadNodeRuntime after same-endpoint restart: %v", err)
+	}
 	resp2, err := http.Post(fmt.Sprintf("http://127.0.0.1:%d/v1/responses", gw.Port()), "application/json", strings.NewReader(reqBody))
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +178,19 @@ func TestLocalOwnerWatcherCrossSessionShutdownBusyUpgradeAndRouting(t *testing.T
 	_ = json.NewDecoder(resp2.Body).Decode(&doc2)
 	_ = resp2.Body.Close()
 	if doc2["id"] != "resp_nat" {
-		t.Fatalf("expected native response after gateway invalidation, got %+v", doc2)
+		t.Fatalf("expected native response after foreground ReadNodeRuntime sync, got %+v", doc2)
+	}
+	origProbePort := probePortFunc
+	var probedPort int
+	var probedExclude []int
+	probePortFunc = func(_ context.Context, port int, excludePIDs []int) ExternalConnProbe {
+		probedPort, probedExclude = port, slices.Clone(excludePIDs)
+		return ExternalConnProbe{Status: ExclusivityExternal, Port: port, ExcludePIDs: slices.Clone(excludePIDs)}
+	}
+	probe := s1.ProbeServiceConnections(ctx, "svc-cross-a")
+	probePortFunc = origProbePort
+	if probe.Status != ExclusivityExternal || probedPort != upPort || !slices.Contains(probedExclude, int(recA.PID)) {
+		t.Fatalf("ProbeServiceConnections(svc-cross-a) = %+v (port=%d exclude=%v), want port=%d pid=%d", probe, probedPort, probedExclude, upPort, recA.PID)
 	}
 
 	fakeDaemonBin := filepath.Join(t.TempDir(), "inferyardd")
@@ -185,6 +217,12 @@ func TestLocalOwnerWatcherCrossSessionShutdownBusyUpgradeAndRouting(t *testing.T
 	})
 	if err != nil {
 		t.Fatalf("busy older compatible daemon should connect cleanly during upgrade, got %v", err)
+	}
+	if busyBridge.dialCfg.ExpectedVersion != "0.0.80" || busyBridge.fallbackPID <= 0 {
+		t.Fatalf("expected busy fallback to preserve ExpectedVersion and pin daemon PID, got cfg=%+v fbPID=%d", busyBridge.dialCfg, busyBridge.fallbackPID)
+	}
+	if eff := busyBridge.effectiveDialConfig(localnode.PingResult{PID: busyBridge.fallbackPID + 1, StartTicks: busyBridge.fallbackTicks}); eff.ExpectedVersion != "0.0.80" {
+		t.Fatalf("replacement daemon should restore ExpectedVersion=0.0.80, got %+v", eff)
 	}
 	_ = busyBridge.disconnect(ctx, false)
 

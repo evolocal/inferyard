@@ -236,8 +236,9 @@ func TestResolveStudioLocalNodeConfig(t *testing.T) {
 		if cfg == nil || reason != "" {
 			t.Fatalf("got (%+v, %q)", cfg, reason)
 		}
-		if cfg.SocketPath == "" || len(cfg.SocketPath) >= 100 {
-			t.Fatalf("expected short socket path fallback for long stateDir, got %q (len=%d)", cfg.SocketPath, len(cfg.SocketPath))
+		wantSock := localnode.ResolveSocketPath(longState, "")
+		if cfg.SocketPath == "" || len(cfg.SocketPath) >= 100 || cfg.SocketPath != wantSock {
+			t.Fatalf("expected shared short socket path %q for long stateDir, got %q (len=%d)", wantSock, cfg.SocketPath, len(cfg.SocketPath))
 		}
 	})
 

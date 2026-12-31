@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,7 +11,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -305,16 +302,7 @@ func resolveStudioLocalNodeConfig(boundPaths *core.BoundPaths, version, hostStat
 	if trimmed := strings.TrimSpace(hostStatePath); trimmed != "" {
 		hostLockDir = filepath.Dir(trimmed)
 	}
-	sockPath := strings.TrimSpace(os.Getenv("INFERYARD_NODE_SOCKET"))
-	if sockPath == "" {
-		if candidate := filepath.Join(stateDir, localnode.DefaultSocketName); len(candidate) >= 100 {
-			sum := sha256.Sum256([]byte(filepath.Clean(stateDir)))
-			sockPath = filepath.Join(os.TempDir(), "iyd-"+hex.EncodeToString(sum[:6]), localnode.DefaultSocketName)
-			if runtime.GOOS != "windows" && len(sockPath) >= 100 {
-				sockPath = filepath.Join("/tmp", "iyd-"+hex.EncodeToString(sum[:6]), localnode.DefaultSocketName)
-			}
-		}
-	}
+	sockPath := localnode.ResolveSocketPath(stateDir, os.Getenv("INFERYARD_NODE_SOCKET"))
 	return &localnode.DialConfig{
 		StateDir:           stateDir,
 		SocketPath:         sockPath,
