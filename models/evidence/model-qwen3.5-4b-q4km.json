@@ -1,0 +1,174 @@
+{
+  "artifact_id": "model-qwen3.5-4b-q4km",
+  "definition": "model-evidence.v1",
+  "entries": [
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "category_scores": {
+        "classification": {
+          "pass_rate": 0.9,
+          "passed": 18,
+          "total": 20
+        },
+        "extraction": {
+          "pass_rate": 1,
+          "passed": 20,
+          "total": 20
+        },
+        "instruction": {
+          "pass_rate": 0,
+          "passed": 0,
+          "total": 20
+        },
+        "math": {
+          "pass_rate": 0.7,
+          "passed": 14,
+          "total": 20
+        },
+        "qa": {
+          "pass_rate": 0.8,
+          "passed": 16,
+          "total": 20
+        },
+        "structured": {
+          "pass_rate": 0.8,
+          "passed": 16,
+          "total": 20
+        }
+      },
+      "context_size": 8192,
+      "decode_tps": 75.62,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 22491.55,
+      "latency_p95_ms": 56012.98,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "8192",
+          "--n-gpu-layers",
+          "99",
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "Qwen3.5-4B"
+        ],
+        "context_size": 8192,
+        "gpu_layers": 99,
+        "startup_args": [
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "Qwen3.5-4B"
+        ]
+      },
+      "measured_at": "2026-12-31T12:41:28.693161+00:00",
+      "output_tps": 74.03,
+      "pass_rate": 0.7,
+      "passed": 84,
+      "peak_mem_bytes": 11985584128,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "eval-unsloth-qwen3.5-4b-gguf-e87f176-zh-core",
+      "speed_metric": "decode_tps",
+      "speed_tps": 75.62,
+      "suite": "zh-core",
+      "total": 120
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "passed": 7,
+          "total": 10,
+          "pass_rate": 0.7
+        },
+        "os_macos": {
+          "passed": 6,
+          "total": 10,
+          "pass_rate": 0.6
+        },
+        "os_windows": {
+          "passed": 8,
+          "total": 10,
+          "pass_rate": 0.8
+        }
+      },
+      "context_size": 32768,
+      "decode_tps": 75.78,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 24386.09,
+      "latency_p95_ms": 133805.66,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "32768",
+          "--n-gpu-layers",
+          "99",
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "Qwen3.5-4B"
+        ],
+        "startup_args": [
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "Qwen3.5-4B"
+        ],
+        "context_size": 32768,
+        "gpu_layers": 99
+      },
+      "measured_at": "2026-12-31T12:41:28.83087+00:00",
+      "output_tps": 70.21,
+      "pass_rate": 0.7,
+      "passed": 21,
+      "peak_mem_bytes": 13984219136,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "eval-unsloth-qwen3.5-4b-gguf-e87f176-zh-os-ops",
+      "speed_metric": "decode_tps",
+      "speed_tps": 75.78,
+      "suite": "zh-os-ops",
+      "total": 30
+    }
+  ],
+  "schema_version": 1
+}
