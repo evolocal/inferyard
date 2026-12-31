@@ -296,12 +296,12 @@ func (s *Service) StartAgentBench(req StartAgentBenchRequest) (RunTask, *ApiErro
 		},
 		root: runDir,
 	}
-	s.mu.Lock()
+	s.refreshLocalOwnerAndLock()
 	defer s.mu.Unlock()
 	if err := cmp.Or(s.admitRunLocked(), pick(s.runsActiveLocked(), Conflict("run_active"), (*ApiError)(nil))); err != nil {
 		return RunTask{}, err
 	}
-	if p := s.primaryEngineLocked(); p != nil && p.state.State != "stopped" && p.state.State != "failed" {
+	if p := s.primaryEngineLocked(); (p != nil && p.state.State != "stopped" && p.state.State != "failed") || s.localOwnerPrimaryActiveLocked() {
 		return RunTask{}, Conflict("engine_active")
 	}
 	if s.saveAgentBenchTaskDB(s.currentWorkspaceRootLocked(), t.Task) != nil {

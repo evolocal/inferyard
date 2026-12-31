@@ -106,13 +106,30 @@ type engineEntry struct {
 	stop, detach, done  chan struct{}
 }
 
+func (s *Service) primaryEngineSnapshotLocked() (EngineState, bool) {
+	if o := s.primaryOrphanLocked(); o != nil {
+		return clone(o.state), true
+	}
+	p := s.primaryEngineLocked()
+	if p != nil && (isActiveServiceState(p.state.State) || p.state.State == "orphaned") {
+		return clone(p.state), true
+	}
+	if st, ok := s.localOwnerPrimaryStateLocked(); ok {
+		return st, true
+	}
+	if p != nil {
+		return clone(p.state), true
+	}
+	return EngineState{}, false
+}
+
 func (s *Service) Engine() EngineState {
+	if s.localOwner != nil {
+		_ = s.localOwner.refreshIfChanged(s.ctx)
+	}
 	return withMu(&s.mu, func() EngineState {
-		if o := s.primaryOrphanLocked(); o != nil {
-			return clone(o.state)
-		}
-		if p := s.primaryEngineLocked(); p != nil {
-			return clone(p.state)
+		if st, ok := s.primaryEngineSnapshotLocked(); ok {
+			return st
 		}
 		return s.primaryManagedServiceLocked()
 	})
@@ -137,7 +154,14 @@ func (s *Service) startFromStartup(st Startup, origin, ref string) (EngineState,
 }
 func (s *Service) startFromStartupLocked(st Startup, origin, ref string) (EngineState, *ApiError) {
 	s.releaseDBMemoryForModel(s.ctx)
-	state, cleanup, err := s.startEngineEntry(st, origin, ref, "", 0, "")
+	var state EngineState
+	var cleanup func()
+	var err *ApiError
+	if s.localOwner != nil && st.Local {
+		state, cleanup, err = s.startPrimaryViaLocalOwnerLocked(st, origin, ref)
+	} else {
+		state, cleanup, err = s.startEngineEntry(st, origin, ref, "", 0, "")
+	}
 	if cleanup != nil {
 		s.settingsMu.Unlock()
 		cleanup()
@@ -146,7 +170,7 @@ func (s *Service) startFromStartupLocked(st Startup, origin, ref string) (Engine
 	return state, err
 }
 func (s *Service) startManagedServiceLocked(st Startup, slug, serviceID string, reservedPort int, wantWS string) (EngineState, *ApiError) {
-	if s.localOwner != nil && st.SweepID == "" {
+	if s.localOwner != nil {
 		return s.startManagedViaLocalOwner(st, slug, serviceID, reservedPort, wantWS)
 	}
 	state, cleanup, err := s.startEngineEntry(st, EngineOriginStandalone, slug, serviceID, reservedPort, wantWS)
@@ -179,6 +203,7 @@ func (s *Service) checkStartPreconditionsLocked(st Startup, origin, ref, service
 	if err := s.checkStartGuardsLocked(st.EngineName, st.Path, !managed); err != nil {
 		return "", EngineState{}, err
 	}
+	loPrimary, hasLoPrimary := s.localOwnerPrimaryStateLocked()
 	switch {
 	case managed && s.runsActiveLocked():
 		return "", EngineState{}, Err("run_active")
@@ -186,6 +211,8 @@ func (s *Service) checkStartPreconditionsLocked(st Startup, origin, ref, service
 		return "", EngineState{}, pick(w == nil, Conflict("settings_incomplete"), workspaceBusyError())
 	case s.primaryOrphanLocked() != nil:
 		return "", clone(s.primaryOrphanLocked().state), orphanErr
+	case hasLoPrimary && loPrimary.State == "orphaned":
+		return "", loPrimary, orphanErr
 	case managed && s.orphanedServices[serviceID] != nil:
 		return "", clone(s.orphanedServices[serviceID].state), orphanErr
 	case managed && s.services[serviceID] != nil && isActiveServiceState(s.services[serviceID].state.State):
@@ -193,6 +220,8 @@ func (s *Service) checkStartPreconditionsLocked(st Startup, origin, ref, service
 	case !managed && s.primaryEngineLocked() != nil && isActiveServiceState(s.primaryEngineLocked().state.State):
 		p := s.primaryEngineLocked()
 		return "", clone(p.state), pick(p.state.Candidate != ref || normalizeEngineOrigin(p.state.Origin) != origin, Err("engine_candidate_mismatch"), (*ApiError)(nil))
+	case !managed && hasLoPrimary && isActiveServiceState(loPrimary.State):
+		return "", loPrimary, pick(loPrimary.Candidate != ref || normalizeEngineOrigin(loPrimary.Origin) != origin, Err("engine_candidate_mismatch"), (*ApiError)(nil))
 	}
 	return *w, EngineState{}, nil
 }
@@ -604,35 +633,47 @@ func (s *Service) StopEngine() (EngineState, *ApiError) {
 	if rErr := s.localOwner.refreshIfChanged(s.ctx); rErr != nil {
 		return EngineState{}, rErr
 	}
+	var primaryActive, ok bool
 	var target EngineState
-	var ok bool
-	s.withLock(func() { target, ok = s.firstActiveLocalOwnedLocked() })
+	s.withLock(func() {
+		if primaryActive = s.localOwnerPrimaryActiveLocked(); !primaryActive {
+			target, ok = s.firstActiveLocalOwnedLocked()
+		}
+	})
+	if primaryActive {
+		if stopErr := s.stopPrimaryViaLocalOwner(s.ctx, false); stopErr != nil {
+			return EngineState{}, stopErr
+		}
+		return EngineState{State: "stopped"}, nil
+	}
 	if !ok {
 		return st, nil
 	}
 	return s.stopManagedViaLocalOwner(s.ctx, target.ServiceID)
 }
 func (s *Service) stopEngineForHandoff(ctx context.Context) *ApiError {
-	return s.stopEntriesAndWait(ctx, stopModeHandoff, "", "")
-}
-func (s *Service) StopManagedServiceAndWait(ctx context.Context, id string) *ApiError {
-	if err := s.stopManagedServiceAndWait(ctx, id, ""); err != nil {
+	if err := s.stopEntriesAndWait(ctx, stopModeHandoff, "", ""); err != nil {
 		return err
 	}
 	if s.localOwner != nil {
-		_, exists, checkErr := s.localOwnerCheckService(ctx, id)
-		if checkErr != nil {
-			return checkErr
-		}
-		if exists {
-			_, err := s.StopLocalOwnedService(ctx, id)
-			return err
-		}
+		return s.stopPrimaryViaLocalOwner(ctx, true)
 	}
 	return nil
 }
+func (s *Service) StopManagedServiceAndWait(ctx context.Context, id string) *ApiError {
+	if strings.TrimSpace(id) == primaryEngineServiceKey {
+		return s.StopPrimaryEngineAndWait(ctx)
+	}
+	return s.stopManagedServiceAndWait(ctx, id, "")
+}
 func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
-	return s.stopEntriesAndWait(ctx, stopModePrimary, "", "")
+	if err := s.stopEntriesAndWait(ctx, stopModePrimary, "", ""); err != nil {
+		return err
+	}
+	if s.localOwner != nil {
+		return s.stopPrimaryViaLocalOwner(ctx, false)
+	}
+	return nil
 }
 func (s *Service) StopActiveServicesAndWait(ctx context.Context) *ApiError {
 	if err := s.stopEntriesAndWait(ctx, stopModeAll, "", ""); err != nil {
@@ -653,11 +694,17 @@ func (s *Service) stopActiveServicesAndWait(ctx context.Context, sw string) *Api
 	return nil
 }
 func (s *Service) stopManagedServiceAndWait(ctx context.Context, serviceID, sweepID string) *ApiError {
-	if id := strings.TrimSpace(serviceID); id == "" || id == primaryEngineServiceKey {
+	id := strings.TrimSpace(serviceID)
+	if id == "" || id == primaryEngineServiceKey {
 		return Err("invalid_request")
-	} else {
-		return s.stopEntriesAndWait(ctx, stopModeManaged, id, sweepID)
 	}
+	if err := s.stopEntriesAndWait(ctx, stopModeManaged, id, sweepID); err != nil {
+		return err
+	}
+	if s.localOwner != nil {
+		return s.stopManagedViaLocalOwnerForSweep(ctx, id, sweepID)
+	}
+	return nil
 }
 
 type engineOwner struct {
@@ -902,11 +949,23 @@ func (s *Service) detectEngineOwner() {
 func (s *Service) processTicks(pid int64) (int64, error) {
 	return pick(s.identityReader != nil, s.identityReader, proctree.StartTicks)(pid)
 }
+func (s *Service) primaryOrphanOp(stop bool, missingSt EngineState, missingErr *ApiError) (EngineState, *ApiError) {
+	st, err := s.mutateOrphanByID("", Err("not_found"), stop)
+	if err != nil && err.Code == "not_found" {
+		if s.localOwner != nil {
+			if loSt, loErr := s.localOwnerOrphanPrimaryOp(stop); loErr == nil || loErr.Code != "not_found" {
+				return loSt, loErr
+			}
+		}
+		return missingSt, missingErr
+	}
+	return st, err
+}
 func (s *Service) StopOrphanEngine() (EngineState, *ApiError) {
-	return s.mutateOrphanByID("", nil, true)
+	return s.primaryOrphanOp(true, EngineState{State: "stopped"}, nil)
 }
 func (s *Service) DiscardOrphanRecord() (EngineState, *ApiError) {
-	return s.mutateOrphanByID("", Conflict("no_orphan_record"), false)
+	return s.primaryOrphanOp(false, EngineState{}, Conflict("no_orphan_record"))
 }
 
 func (s *Service) mutateOrphanByID(serviceID string, missingErr *ApiError, stop bool) (EngineState, *ApiError) {
@@ -1614,6 +1673,7 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 	var ws string
 	_, preparing := s.preparingServices[serviceID]
 	localOwned, hasLocalOwned := s.localOwnerServiceLocked(serviceID)
+	loPrimary, hasLoPrimary := s.localOwnerPrimaryStateLocked()
 	switch {
 	case s.closing:
 		earlyErr = Err("service_closing")
@@ -1625,6 +1685,8 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		earlyErr = Err("run_active")
 	case s.primaryOrphanLocked() != nil:
 		earlySt, earlyErr = clone(s.primaryOrphanLocked().state), Err("engine_orphaned")
+	case hasLoPrimary && loPrimary.State == "orphaned":
+		earlySt, earlyErr = loPrimary, Err("engine_orphaned")
 	case s.orphanedServices[serviceID] != nil:
 		earlySt, earlyErr = clone(s.orphanedServices[serviceID].state), Err("engine_orphaned")
 	case hasLocalOwned && localOwned.State == "orphaned":
@@ -1724,7 +1786,7 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		delete(s.reservedPorts, reservedPort)
 		s.clearExitNoticesForServiceLocked(serviceID, req.Model, req.Engine)
 	})
-	if state.Port != reservedPort || (s.localOwner != nil && sweepID == "") {
+	if state.Port != reservedPort || s.localOwner != nil {
 		releaseProcessPort(reservedPort)
 	}
 	reservedPort = 0

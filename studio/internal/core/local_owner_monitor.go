@@ -210,8 +210,13 @@ func (s *Service) addLocalOwnerMemoryLocked(reg registryData, hw catalog.MemoryP
 		return roundMemoryGB(used), roundMemoryGB(reflected), roundMemoryGB(exclReflected)
 	}
 	recs, meta := s.localOwner.snapshotCached()
-	for _, st := range mergeLocalOwnedServicesWithMeta(nil, recs, meta) {
-		if seenIDs[st.ServiceID] || (st.State != "starting" && st.State != "running") || (hw.Known && !serviceUsesMemoryPool(hw, st.GPULayers)) {
+	for _, r := range recs {
+		if (r.State != localnode.ServiceStateRunning && r.State != localnode.ServiceStateStarting) || seenIDs[r.ServiceID] {
+			continue
+		}
+		m, hasMeta := meta[r.ServiceID]
+		st := localOwnedRecordToEngineState(r, EngineState{}, false, m, hasMeta && m.State != "stopped")
+		if hw.Known && !serviceUsesMemoryPool(hw, st.GPULayers) {
 			continue
 		}
 		seenIDs[st.ServiceID] = true
@@ -327,9 +332,9 @@ func (b *localOwnerBridge) runningRecordsForMemSample(fullSweep bool) []localnod
 	return out
 }
 
-func (b *localOwnerBridge) applyMemSample(serviceID string, pid, ticks int64, sampled *float64) (EngineState, bool) {
+func (b *localOwnerBridge) applyMemSample(serviceID string, pid, ticks int64, sampled *float64) bool {
 	if b == nil {
-		return EngineState{}, false
+		return false
 	}
 	b.cacheMu.Lock()
 	defer b.cacheMu.Unlock()
@@ -337,11 +342,11 @@ func (b *localOwnerBridge) applyMemSample(serviceID string, pid, ticks int64, sa
 		return r.ServiceID == serviceID
 	})
 	if idx < 0 {
-		return EngineState{}, false
+		return false
 	}
 	rec := b.cachedServices[idx]
 	if rec.State != localnode.ServiceStateRunning || rec.PID != pid || rec.StartTicks != ticks {
-		return EngineState{}, false
+		return false
 	}
 	prevSample, hadSample := b.memByID[serviceID]
 	var prev *float64
@@ -356,16 +361,10 @@ func (b *localOwnerBridge) applyMemSample(serviceID string, pid, ticks int64, sa
 		if !hadSample || prevSample.pid != pid || prevSample.ticks != ticks {
 			b.memByID[serviceID] = localOwnerMemSample{pid: pid, ticks: ticks, gb: cloneValPtr(sampled)}
 		}
-		return EngineState{}, false
+		return false
 	}
 	b.memByID[serviceID] = localOwnerMemSample{pid: pid, ticks: ticks, gb: cloneValPtr(sampled)}
-	meta, hasMeta := b.metaByID[serviceID]
-	if hasMeta {
-		meta = clone(meta)
-	}
-	st := localOwnedRecordToEngineState(rec, EngineState{}, false, meta, hasMeta)
-	st.RuntimeMemoryGB = cloneValPtr(sampled)
-	return st, true
+	return true
 }
 
 func (s *Service) localOwnerServiceLocked(serviceID string) (EngineState, bool) {

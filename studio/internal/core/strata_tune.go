@@ -364,7 +364,7 @@ func (s *Service) publishStrataTuneJobLocked() {
 func (s *Service) claimStrataTuneSlot(ctx context.Context, jobID string, stopRunning bool, confirmedStop []string, validateLocked func() (string, *ApiError)) (string, context.Context, context.CancelFunc, chan struct{}, *ApiError) {
 	jobCtx, cancel := context.WithCancel(cmp.Or[context.Context](s.ctx, context.Background()))
 	done := make(chan struct{})
-	claimErr := withMu(&s.mu, func() *ApiError {
+	claimErr := s.withLocalOwnerLock(ctx, func() *ApiError {
 		switch {
 		case s.closing:
 			return Err("service_closing")
@@ -372,7 +372,7 @@ func (s *Service) claimStrataTuneSlot(ctx context.Context, jobID string, stopRun
 			return Conflict("sweep_active")
 		case s.runsActiveLocked():
 			return Err("run_active")
-		case len(s.orphanedServices) > 0:
+		case len(s.orphanedServices) > 0 || s.localOwnerHasOrphanLocked():
 			return Err("engine_orphaned")
 		}
 		if validateLocked != nil {
@@ -382,7 +382,7 @@ func (s *Service) claimStrataTuneSlot(ctx context.Context, jobID string, stopRun
 				jobID = id
 			}
 		}
-		if busy := s.sweepBusyServicesLocked(); len(busy) > 0 && (!stopRunning || (len(confirmedStop) > 0 && slices.ContainsFunc(busy, func(b string) bool { return !slices.Contains(confirmedStop, b) }))) {
+		if busy := s.sweepBusyServicesLocked(jobID); len(busy) > 0 && (!stopRunning || (len(confirmedStop) > 0 && slices.ContainsFunc(busy, func(b string) bool { return !slices.Contains(confirmedStop, b) }))) {
 			return sweepServicesRunningErr(busy)
 		}
 		s.activeStrataTuneID, s.strataTuneCancel, s.strataTuneDone = jobID, cancel, done
@@ -397,7 +397,7 @@ func (s *Service) claimStrataTuneSlot(ctx context.Context, jobID string, stopRun
 			s.releaseStrataTuneClaim(jobID, cancel, done)
 			return "", nil, nil, nil, err
 		}
-		if rem := withMu(&s.mu, s.sweepBusyServicesLocked); len(rem) > 0 {
+		if rem := s.localSweepBusyServices(ctx, jobID); len(rem) > 0 {
 			s.releaseStrataTuneClaim(jobID, cancel, done)
 			return "", nil, nil, nil, sweepServicesRunningErr(rem)
 		}

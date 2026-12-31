@@ -1809,7 +1809,7 @@ func (src sweepPlanSource) model(name string) (ModelAsset, bool) {
 func serviceLabel(st EngineState) string {
 	return cmp.Or(st.ServiceID, ServiceIDFor(cmp.Or(st.ModelName, filepath.Base(st.Model)), cmp.Or(st.EngineName, st.Executable, st.Family, st.Candidate)))
 }
-func (s *Service) sweepBusyServicesLocked() []string {
+func (s *Service) sweepBusyServicesLocked(sweepID string) []string {
 	var busy []string
 	for id, e := range s.services {
 		if e != nil && isActiveServiceState(e.state.State) {
@@ -1819,6 +1819,7 @@ func (s *Service) sweepBusyServicesLocked() []string {
 	for id := range s.preparingServices {
 		busy = append(busy, id)
 	}
+	busy = append(busy, s.localOwnerBusyServicesLocked(sweepID)...)
 	slices.Sort(busy)
 	return slices.Compact(busy)
 }
@@ -1848,7 +1849,7 @@ func (s *Service) claimSweepOn(id, nodeID string, stopRunning bool, confirmedSto
 		}
 		remoteBusy, remoteRuns = remoteSweepBusy(snap.Services, snap.Jobs)
 	}
-	s.mu.Lock()
+	s.lockForLocalNode(local)
 	defer s.mu.Unlock()
 	switch {
 	case s.closing:
@@ -1857,10 +1858,10 @@ func (s *Service) claimSweepOn(id, nodeID string, stopRunning bool, confirmedSto
 		return nil, Conflict("sweep_active")
 	case local && s.runsActiveLocked(), remoteRuns:
 		return nil, Err("run_active")
-	case local && len(s.orphanedServices) > 0:
+	case local && (len(s.orphanedServices) > 0 || s.localOwnerHasOrphanLocked()):
 		return nil, Err("engine_orphaned")
 	}
-	busy := pick(local, s.sweepBusyServicesLocked(), remoteBusy)
+	busy := pick(local, s.sweepBusyServicesLocked(id), remoteBusy)
 	if len(busy) > 0 && (!stopRunning || slices.ContainsFunc(busy, func(b string) bool { return !slices.Contains(confirmedStop, b) })) {
 		return nil, sweepServicesRunningErr(busy)
 	}
@@ -1885,7 +1886,7 @@ func (c *sweepClaim) prepareContext(caller context.Context) (context.Context, fu
 func (s *Service) clearNodeForSweep(ctx context.Context, nodeID, sweepID string, stopRunning bool, confirmedStop []string) (bool, *ApiError) {
 	busyOf := func() ([]string, []string, *ApiError) {
 		if isLocalNode(nodeID) {
-			return withMu(&s.mu, s.sweepBusyServicesLocked), nil, nil
+			return s.localSweepBusyServices(ctx, sweepID), nil, nil
 		}
 		snap, err := s.onlineNode(nodeID)
 		if err != nil {
@@ -2035,7 +2036,7 @@ func (s *Service) captureSweepHardware(ctx context.Context, nodeID string, names
 			if isLocalNode(nodeID) && !hasEngines(nd) {
 				return SweepHardware{}, false, Err("not_found")
 			}
-			noBusy := pick(isLocalNode(nodeID), func() bool { return len(withMu(&s.mu, s.sweepBusyServicesLocked)) == 0 }, func() bool { b, _ := remoteSweepBusy(nd.services, nd.jobs); return len(b) == 0 })()
+			noBusy := pick(isLocalNode(nodeID), func() bool { return len(s.localSweepBusyServices(ctx, "")) == 0 }, func() bool { b, _ := remoteSweepBusy(nd.services, nd.jobs); return len(b) == 0 })()
 			if noBusy {
 				if out, ok := buildSweepHardware(nd, nd.dev, time.Now().Add(-sweepRecentDeviceMaxAge), names); ok {
 					return out, false, nil
@@ -2139,52 +2140,49 @@ func (t nodeSweepTarget) StartService(ctx context.Context, sweepID string, req S
 	return st, slices.Clone(st.Command), nil
 }
 func (t nodeSweepTarget) WaitReady(ctx context.Context, serviceID string) (EngineState, *ApiError) {
+	if t.local() {
+		return t.s.waitLocalSweepServiceReady(ctx, serviceID)
+	}
 	var out EngineState
 	var outErr *ApiError
 	missingSince := time.Now()
-	if !t.s.pollUntil(ctx, pick(t.local(), 200*time.Millisecond, remoteSweepPoll), func() bool {
-		var st EngineState
-		var found bool
-		if t.local() {
-			st, found = t.s.ManagedService(serviceID)
-		} else {
-			snap, err := t.s.onlineNode(t.nodeID)
-			if err != nil {
-				out, outErr = EngineState{}, err
+	if !t.s.pollUntil(ctx, remoteSweepPoll, func() bool {
+		snap, err := t.s.onlineNode(t.nodeID)
+		if err != nil {
+			out, outErr = EngineState{}, err
+			return true
+		}
+		if idx := slices.IndexFunc(snap.Services, func(s EngineState) bool { return s.ServiceID == serviceID }); idx >= 0 {
+			switch st := snap.Services[idx]; st.State {
+			case "running":
+				out, outErr = st, nil
 				return true
-			}
-			if idx := slices.IndexFunc(snap.Services, func(s EngineState) bool { return s.ServiceID == serviceID }); idx >= 0 {
-				st, found = snap.Services[idx], true
+			case "starting":
+				missingSince = time.Now()
+				return false
+			default:
+				out, outErr = st, cmp.Or(st.Error, Err("engine_start_failed"))
+				return true
 			}
 		}
-		switch {
-		case !found:
-			if t.local() || time.Since(missingSince) > remoteSweepListGrace {
-				out, outErr = EngineState{}, Err("engine_start_failed")
-				return true
-			}
-		case st.State == "running":
-			out, outErr = st, nil
+		if time.Since(missingSince) > remoteSweepListGrace {
+			out, outErr = EngineState{}, Err("engine_start_failed")
 			return true
-		case st.State != "starting":
-			out, outErr = st, cmp.Or(st.Error, Err("engine_start_failed"))
-			return true
-		default:
-			missingSince = time.Now()
 		}
 		return false
 	}) {
-		return pick(t.local(), out, EngineState{}), Err("cancelled")
+		return EngineState{}, Err("cancelled")
 	}
 	return out, outErr
 }
 func (t nodeSweepTarget) LogTail(serviceID string) []string {
 	ctx, cancel := context.WithTimeout(cmp.Or[context.Context](t.s.ctx, context.Background()), 10*time.Second)
 	defer cancel()
-	if text, err := t.s.TargetServiceLogs(ctx, t.nodeID, serviceID, 40); err == nil && strings.TrimSpace(text) != "" {
-		return strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if t.local() {
+		return t.s.localSweepLogTail(ctx, serviceID, 40)
 	}
-	return nil
+	text, err := t.s.TargetServiceLogs(ctx, t.nodeID, serviceID, 40)
+	return pick(err == nil, splitLogTailLines(text), ([]string)(nil))
 }
 func (t nodeSweepTarget) StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, bundle, reasoning string) (string, *ApiError) {
 	b := cmp.Or(strings.TrimSpace(bundle), SweepBundle)

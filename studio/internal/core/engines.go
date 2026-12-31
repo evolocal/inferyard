@@ -474,7 +474,7 @@ func (s *Service) CleanupOldEngines(items []OldEngineCleanupItem) (int, *ApiErro
 	if len(items) == 0 {
 		return 0, nil
 	}
-	s.mu.Lock()
+	s.refreshLocalOwnerAndLock()
 	if s.assetWorkspaceBusyLocked() {
 		s.mu.Unlock()
 		return 0, workspaceBusyError()
@@ -888,7 +888,7 @@ func (s *Service) inspectManagedDirEngineDelete(u UserSettings, paths *BoundPath
 }
 func (s *Service) uninstallManagedDirEngine(eng EngineAsset, rawFallback, expectedTarget, expectedFP, scope string, resolve managedInstallDirResolver, isPoly bool, replaced *replacedEngineTarget) (bool, *ApiError) {
 	busyFn := pick(replaced != nil, func() bool {
-		return len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.isEngineActiveLocked(replaced.name, replaced.entry) || s.isEngineDirInUseLocked(replaced.dir)
+		return len(s.orphanedServices) > 0 || s.localOwnerHasOrphanLocked() || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.isEngineActiveLocked(replaced.name, replaced.entry) || s.isEngineDirInUseLocked(replaced.dir)
 	}, (func() bool)(nil))
 	var stagedDir, installDir string
 	s.settingsMu.Lock()

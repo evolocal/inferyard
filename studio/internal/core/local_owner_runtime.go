@@ -86,7 +86,56 @@ func (s *Service) syncLocalOwnerState(ctx context.Context) error {
 		s.invalidateGatewayEndpoints(append(before, after...)...)
 		s.reconcileLocalOwnerExits(ctx, prevMeta, afterRecs, false)
 	}
+	s.publishLocalOwnerPrimaryIfChanged()
 	return nil
+}
+
+func samePrimaryPublishedState(a, b EngineState) bool {
+	aErr, bErr := "", ""
+	if a.Error != nil {
+		aErr = a.Error.Code
+	}
+	if b.Error != nil {
+		bErr = b.Error.Code
+	}
+	return a.State != "" && a.State == b.State && a.Pid == b.Pid && a.StartTicks == b.StartTicks &&
+		a.ServedModel == b.ServedModel && a.ContextSize == b.ContextSize && aErr == bErr
+}
+
+func (b *localOwnerBridge) syncPrimaryPublished(st EngineState, has bool) (EngineState, bool) {
+	if b == nil {
+		return EngineState{}, false
+	}
+	b.cacheMu.Lock()
+	defer b.cacheMu.Unlock()
+	prev, hadPrev := b.metaByID[primaryEngineServiceKey]
+	if !has {
+		if hadPrev && prev.State == "stopped" {
+			delete(b.metaByID, primaryEngineServiceKey)
+			return EngineState{State: "stopped"}, true
+		}
+		return EngineState{}, false
+	}
+	if hadPrev && samePrimaryPublishedState(prev, st) {
+		return EngineState{}, false
+	}
+	if b.metaByID == nil {
+		b.metaByID = map[string]EngineState{}
+	}
+	stored := clone(st)
+	stored.ServiceID, stored.RuntimeMemoryGB = primaryEngineServiceKey, nil
+	b.metaByID[primaryEngineServiceKey] = stored
+	return clone(st), true
+}
+
+func (s *Service) publishLocalOwnerPrimaryIfChanged() {
+	if s == nil || s.localOwner == nil || s.Closing() {
+		return
+	}
+	st, ok := s.localOwnerPrimaryStateLocked()
+	if pubSt, changed := s.localOwner.syncPrimaryPublished(st, ok); changed {
+		s.pub("engine.state", map[string]any{"engine": pubSt})
+	}
 }
 
 func (s *Service) reconcileLocalOwnerExits(ctx context.Context, prevMeta map[string]EngineState, recs []localnode.ServiceRecord, whileAway bool) {
@@ -95,7 +144,7 @@ func (s *Service) reconcileLocalOwnerExits(ctx context.Context, prevMeta map[str
 	}
 	ws := str(workspaceRoot(s.userSettings()))
 	for _, r := range recs {
-		if r.State != localnode.ServiceStateExited || r.ExitAcked || r.OwnerKind != localnode.ClientKindStudio || localOwnedRecordOrigin(r.Origin) != EngineOriginStandalone {
+		if r.State != localnode.ServiceStateExited || r.ExitAcked || r.OwnerKind != localnode.ClientKindStudio || r.Retention == localnode.RetentionStopWithOwner || r.ServiceID == primaryEngineServiceKey || localOwnedRecordOrigin(r.Origin) != EngineOriginStandalone {
 			continue
 		}
 		exitKey := localOwnerExitKey(r)
@@ -193,13 +242,17 @@ func (s *Service) maybeSampleLocalOwnerMemory(ctx context.Context, last *time.Ti
 		if s.localOwner.refreshIfChanged(ctx) != nil {
 			continue
 		}
-		if _, changed := s.localOwner.applyMemSample(r.ServiceID, r.PID, r.StartTicks, sampled); changed && s.Bus != nil && !s.Closing() {
+		if s.localOwner.applyMemSample(r.ServiceID, r.PID, r.StartTicks, sampled) && s.Bus != nil && !s.Closing() {
 			services := withMu(&s.mu, s.managedServicesLocked)
 			idx := slices.IndexFunc(services, func(st EngineState) bool {
 				return st.ServiceID == r.ServiceID && st.State == "running" && st.Pid == r.PID && st.StartTicks == r.StartTicks
 			})
 			if idx >= 0 {
 				s.pub("services.memory", map[string]any{"services": services, "engine": clone(services[idx])})
+			} else if r.ServiceID == primaryEngineServiceKey {
+				if st, ok := s.localOwnerPrimaryStateLocked(); ok && st.State == "running" && st.Pid == r.PID && st.StartTicks == r.StartTicks {
+					s.pub("services.memory", map[string]any{"services": services, "engine": clone(st)})
+				}
 			}
 		}
 	}
@@ -298,6 +351,12 @@ func (s *Service) firstActiveLocalOwnedLocked() (EngineState, bool) {
 		return EngineState{}, false
 	}
 	recs, meta := s.localOwner.snapshotCached()
+	for _, r := range recs {
+		if r.ServiceID == primaryEngineServiceKey && (r.State == localnode.ServiceStateRunning || r.State == localnode.ServiceStateStarting) {
+			m, hasMeta := meta[r.ServiceID]
+			return localOwnedRecordToEngineState(r, EngineState{}, false, m, hasMeta && m.State != "stopped"), true
+		}
+	}
 	for _, r := range recs {
 		if r.State == localnode.ServiceStateRunning || r.State == localnode.ServiceStateStarting {
 			m, hasMeta := meta[r.ServiceID]

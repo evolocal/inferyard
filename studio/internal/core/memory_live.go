@@ -269,6 +269,7 @@ func activeServicesSliceMemoryForPool(
 func (s *Service) reclaimableServiceIDsForPoolLocked(hw catalog.MemoryPool, excludeID string) []string {
 	var ids []string
 	seen := map[*engineEntry]bool{}
+	seenIDs := map[string]bool{}
 	for k, e := range s.services {
 		if e == nil || seen[e] || (e.state.State != "starting" && e.state.State != "running") || (hw.Known && !serviceUsesMemoryPool(hw, e.state.GPULayers)) {
 			continue
@@ -278,7 +279,8 @@ func (s *Service) reclaimableServiceIDsForPoolLocked(hw catalog.MemoryPool, excl
 		if excludeID != "" && (e.state.ServiceID == excludeID || id == excludeID) {
 			continue
 		}
-		if id != "" {
+		if id != "" && !seenIDs[id] {
+			seenIDs[id] = true
 			ids = append(ids, id)
 		}
 	}
@@ -289,7 +291,14 @@ func (s *Service) reclaimableServiceIDsForPoolLocked(hw catalog.MemoryPool, excl
 		if e := s.services[id]; e != nil && (e.state.State == "starting" || e.state.State == "running") {
 			continue
 		}
-		if prep.estimatedMemoryGB > 0 && id != "" {
+		if prep.estimatedMemoryGB > 0 && id != "" && !seenIDs[id] {
+			seenIDs[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range s.localOwnerReclaimableIDsLocked(hw, excludeID) {
+		if id != "" && !seenIDs[id] {
+			seenIDs[id] = true
 			ids = append(ids, id)
 		}
 	}
@@ -343,6 +352,7 @@ func (s *Service) assessModelAssetLocked(
 func (s *Service) AssessServiceMemory(req StandaloneStartRequest) DualLayerMemoryAssessment {
 	reg := s.registry()
 	m, ok := modelAssetFromRegistry(reg, req.Model)
+	s.refreshLocalOwner(nil)
 	return withMu(&s.mu, func() DualLayerMemoryAssessment {
 		return s.assessModelAssetLocked(m, ok, req.Model, req.Engine, req.ContextSize, req.GPULayers, req.ExtraArgs, reg)
 	})
@@ -350,6 +360,7 @@ func (s *Service) AssessServiceMemory(req StandaloneStartRequest) DualLayerMemor
 
 func (s *Service) AssessModelAssetMemory(m ModelAsset, engineName string, contextSize int64, gpuLayers *int, extraArgs []string) DualLayerMemoryAssessment {
 	reg := s.registry()
+	s.refreshLocalOwner(nil)
 	return withMu(&s.mu, func() DualLayerMemoryAssessment {
 		return s.assessModelAssetLocked(m, true, m.Name, engineName, contextSize, gpuLayers, extraArgs, reg)
 	})
