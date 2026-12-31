@@ -410,17 +410,68 @@ class EnsureR2CorsTests(unittest.TestCase):
             self.assertIn("get-bucket-cors", cmd)
             return _cp(254, stderr="An error occurred (AccessDenied) when calling GetBucketCors")
 
-        cred_err = io.StringIO()
-        with contextlib.redirect_stderr(cred_err):
-            rc_cred = ensure_r2_cors(
+        for bad_cred_url in (
+            cred_url,
+            f" {cred_url}",
+            f"\u00a0{cred_url}",
+            cred_url.replace("://", ": //"),
+        ):
+            cred_err = io.StringIO()
+            with contextlib.redirect_stderr(cred_err):
+                rc_cred = ensure_r2_cors(
+                    "demo-bucket",
+                    "https://acct.r2.cloudflarestorage.com",
+                    public_probe_url=[bad_cred_url],
+                    runner=deny_get,
+                )
+            self.assertEqual(rc_cred, 254)
+            self.assertNotIn("probeuser", cred_err.getvalue())
+            self.assertNotIn("secretpass", cred_err.getvalue())
+
+        signed_url = "https://updates.evolocal.ai/latest.json?X-Amz-Signature=sigsecretvalue#fragsecret"
+        ok_headers = {
+            "access-control-allow-origin": "*",
+            "access-control-allow-methods": "GET, HEAD",
+            "access-control-allow-headers": "*",
+            "access-control-expose-headers": "*",
+        }
+
+        def signed_ok_probe(method: str, url: str, headers: dict[str, str]) -> tuple[int, dict[str, str]]:
+            self.assertEqual(url, signed_url)
+            self.assertEqual(headers["User-Agent"], PUBLIC_PROBE_USER_AGENT)
+            return (204 if method == "OPTIONS" else 200), ok_headers
+
+        ok_buf = io.StringIO()
+        with contextlib.redirect_stdout(ok_buf):
+            rc_sig_ok = ensure_r2_cors(
                 "demo-bucket",
                 "https://acct.r2.cloudflarestorage.com",
-                public_probe_url=[cred_url],
+                public_probe_url=[signed_url, signed_url],
                 runner=deny_get,
+                http_probe=signed_ok_probe,
             )
-        self.assertEqual(rc_cred, 254)
-        self.assertNotIn("probeuser", cred_err.getvalue())
-        self.assertNotIn("secretpass", cred_err.getvalue())
+        self.assertEqual(rc_sig_ok, 0)
+        self.assertNotIn("sigsecretvalue", ok_buf.getvalue())
+        self.assertNotIn("fragsecret", ok_buf.getvalue())
+
+        def signed_exc_probe(method: str, url: str, headers: dict[str, str]) -> tuple[int, dict[str, str]]:
+            self.assertEqual(headers["User-Agent"], PUBLIC_PROBE_USER_AGENT)
+            if method == "HEAD":
+                raise http.client.BadStatusLine(url)
+            return 204, ok_headers
+
+        err_sig_buf = io.StringIO()
+        with contextlib.redirect_stderr(err_sig_buf):
+            rc_sig_err = ensure_r2_cors(
+                "demo-bucket",
+                "https://acct.r2.cloudflarestorage.com",
+                public_probe_url=[signed_url],
+                runner=deny_get,
+                http_probe=signed_exc_probe,
+            )
+        self.assertEqual(rc_sig_err, 254)
+        self.assertNotIn("sigsecretvalue", err_sig_buf.getvalue())
+        self.assertNotIn("fragsecret", err_sig_buf.getvalue())
 
         ok_ws, err_ws = verify_public_cors("https://updates.evolocal.ai/latest.json\n")
         self.assertFalse(ok_ws)
