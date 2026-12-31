@@ -125,7 +125,6 @@
   "studio/internal/pages/agent_bench.go": 1297,
   "studio/internal/pages/benchmarks_sweeps_headless_test.go": 758,
   "studio/internal/pages/chat.go": 1073,
-  "studio/internal/pages/chat_headless_test.go": 509,
   "studio/internal/pages/community_feedback_headless_test.go": 758,
   "studio/internal/pages/community_space.go": 857,
   "studio/internal/pages/dashboard.go": 2169,

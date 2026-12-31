@@ -1,6 +1,9 @@
 package pages
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -11,6 +14,45 @@ import (
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
+
+func t1SSEOnce(t *testing.T, counter *atomic.Int32, reply string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		if counter != nil {
+			counter.Add(1)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\ndata: [DONE]\n\n", reply)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestT1SSEOnceIgnoresNonChatProbes(t *testing.T) {
+	var hits atomic.Int32
+	srv := t1SSEOnce(t, &hits, "ok")
+	for _, tc := range []struct {
+		method, path string
+		wantStatus   int
+	}{
+		{http.MethodGet, "/v1/models", http.StatusNotFound},
+		{http.MethodGet, "/health", http.StatusNotFound},
+		{http.MethodGet, "/v1/chat/completions", http.StatusNotFound},
+		{http.MethodPost, "/v1/chat/completions", http.StatusOK},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), tc.method, srv.URL+tc.path, nil)
+		t1Must(t, err == nil, "new request %s %s: %v", tc.method, tc.path, err)
+		resp, err := srv.Client().Do(req)
+		t1Must(t, err == nil, "do request %s %s: %v", tc.method, tc.path, err)
+		_ = resp.Body.Close()
+		t1Must(t, resp.StatusCode == tc.wantStatus, "%s %s status=%d want=%d", tc.method, tc.path, resp.StatusCode, tc.wantStatus)
+	}
+	t1Must(t, hits.Load() == 1, "want exactly 1 chat hit after discovery probes, got %d", hits.Load())
+}
 
 func chatProvDiscovery(url string) inferyard.ServiceDiscovery {
 	return inferyard.ServiceDiscovery{Services: []inferyard.DiscoveredService{{PID: 5150, ProcessName: "ollama", Endpoints: []inferyard.DiscoveredEndpoint{{URL: url, Models: []string{"qwen3-8b"}}}}}}
