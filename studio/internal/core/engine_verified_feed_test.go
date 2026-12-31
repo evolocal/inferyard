@@ -1,15 +1,19 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"inferyard/internal/embedded"
 	"inferyard/internal/enginecatalog"
 	"inferyard/internal/provisioning"
 )
@@ -181,5 +185,119 @@ func TestReadPolystrataReceiptVersionIgnoresEmptyPinnedCommit(t *testing.T) {
 	writeReceipt(curDir, polystrataDefaultSourceURL)
 	if got := readPolystrataReceiptVersion(curDir); got != polystrataPinnedTag {
 		t.Fatalf("expected current default source URL to match %q, got %q", polystrataPinnedTag, got)
+	}
+}
+
+func TestVerifiedFeedRedactsCredentialsInCacheRedirectAndErrors(t *testing.T) {
+	t.Cleanup(func() { enginecatalog.SetLive(nil) })
+
+	const secret = "studio-feed-secret-token"
+	var mode atomic.Int32
+	var lastIfNoneMatch atomic.Value
+	lastIfNoneMatch.Store("")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inm := r.Header.Get("If-None-Match")
+		lastIfNoneMatch.Store(inm)
+		if mode.Load() == 1 {
+			http.Redirect(w, r, "http://evil.invalid/verified.json?token="+secret, http.StatusFound)
+			return
+		}
+		if inm == `"v1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = w.Write(embedded.VerifiedEnginesJSON())
+	}))
+	defer srv.Close()
+
+	cachePath := filepath.Join(t.TempDir(), "verified-secret-cache.json")
+	curTime := time.Date(2026, 12, 31, 2, 0, 0, 0, time.UTC)
+	feedURL := srv.URL + "/engines/verified.json?token=" + secret
+	svc := newTestService(t, initTestWorkspace(t), func(o *Options) {
+		o.EngineUpdate = EngineUpdateOptions{
+			Platform:               "darwin/arm64",
+			VerifiedFeedURL:        feedURL,
+			CachePath:              cachePath,
+			CacheTTL:               time.Hour,
+			DisableBackgroundCheck: true,
+			HTTPClient:             srv.Client(),
+			Now:                    func() time.Time { return curTime },
+		}
+	})
+	if st, err := svc.CheckEngineUpdates(t.Context()); err != nil || st.State != EngineUpdateCheckReady {
+		t.Fatalf("CheckEngineUpdates failed: st=%+v err=%+v", st, err)
+	}
+	rawCache, err := os.ReadFile(cachePath)
+	if err != nil {
+		t.Fatalf("read cache: %v", err)
+	}
+	if bytes.Contains(rawCache, []byte(secret)) {
+		t.Fatalf("cache file leaked query secret: %s", string(rawCache))
+	}
+	if !bytes.Contains(rawCache, []byte(`"feed_url_sha256"`)) {
+		t.Fatalf("cache file missing feed_url_sha256: %s", string(rawCache))
+	}
+
+	sameSvc := newTestService(t, initTestWorkspace(t), func(o *Options) {
+		o.EngineUpdate = EngineUpdateOptions{
+			Platform:               "darwin/arm64",
+			VerifiedFeedURL:        feedURL,
+			CachePath:              cachePath,
+			CacheTTL:               time.Hour,
+			DisableBackgroundCheck: true,
+			HTTPClient:             srv.Client(),
+			Now:                    func() time.Time { return curTime },
+		}
+	})
+	if st, err := sameSvc.CheckEngineUpdates(t.Context()); err != nil || st.State != EngineUpdateCheckReady {
+		t.Fatalf("sameSvc CheckEngineUpdates failed: st=%+v err=%+v", st, err)
+	}
+	if got := lastIfNoneMatch.Load().(string); got != `"v1"` {
+		t.Fatalf("expected same source URL to send cached ETag via feed_url_sha256, got If-None-Match=%q", got)
+	}
+	rawAfter304, err := os.ReadFile(cachePath)
+	if err != nil || bytes.Contains(rawAfter304, []byte(secret)) {
+		t.Fatalf("304 cache rewrite leaked secret or failed: err=%v", err)
+	}
+
+	otherSvc := newTestService(t, initTestWorkspace(t), func(o *Options) {
+		o.EngineUpdate = EngineUpdateOptions{
+			Platform:               "darwin/arm64",
+			VerifiedFeedURL:        srv.URL + "/engines/verified.json?token=different",
+			CachePath:              cachePath,
+			CacheTTL:               time.Hour,
+			DisableBackgroundCheck: true,
+			HTTPClient:             srv.Client(),
+			Now:                    func() time.Time { return curTime },
+		}
+	})
+	if st, err := otherSvc.CheckEngineUpdates(t.Context()); err != nil || st.State != EngineUpdateCheckReady {
+		t.Fatalf("otherSvc CheckEngineUpdates failed: st=%+v err=%+v", st, err)
+	}
+	if got := lastIfNoneMatch.Load().(string); got != "" {
+		t.Fatalf("different query token URL must not reuse cached ETag, got If-None-Match=%q", got)
+	}
+
+	mode.Store(1)
+	curTime = curTime.Add(2 * time.Hour)
+	if _, err := svc.CheckEngineUpdates(t.Context()); err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("redirect error must reject without leaking secret: err=%v", err)
+	}
+
+	badSvc := newTestService(t, initTestWorkspace(t), func(o *Options) {
+		o.EngineUpdate = EngineUpdateOptions{
+			Platform:               "darwin/arm64",
+			VerifiedFeedURL:        "https://user:" + secret + "@example.invalid/verified.json",
+			CachePath:              filepath.Join(t.TempDir(), "bad.json"),
+			CacheTTL:               time.Hour,
+			DisableBackgroundCheck: true,
+			HTTPClient:             srv.Client(),
+			Now:                    func() time.Time { return curTime },
+		}
+	})
+	if _, err := badSvc.CheckEngineUpdates(t.Context()); err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("invalid feed URL error must redact userinfo secret: err=%v", err)
 	}
 }

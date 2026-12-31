@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -20,49 +19,22 @@ import (
 )
 
 const (
-	verifiedFeedSource           = "verified_feed"
-	verifiedFeedCacheKVKey       = "verified_engine_feed.v1"
-	verifiedFeedMaxBytes   int64 = 4 << 20
+	verifiedFeedSource     = "verified_feed"
+	verifiedFeedCacheKVKey = "verified_engine_feed.v1"
 )
 
 type verifiedEngineFeedCacheDoc struct {
-	Version   int             `json:"version"`
-	FeedURL   string          `json:"feed_url,omitempty"`
-	ETag      string          `json:"etag,omitempty"`
-	FetchedAt time.Time       `json:"fetched_at"`
-	Payload   json.RawMessage `json:"payload"`
+	Version       int             `json:"version"`
+	FeedURL       string          `json:"feed_url,omitempty"`
+	FeedURLSHA256 string          `json:"feed_url_sha256,omitempty"`
+	ETag          string          `json:"etag,omitempty"`
+	FetchedAt     time.Time       `json:"fetched_at"`
+	Payload       json.RawMessage `json:"payload"`
 }
 
 func isLocalHTTPURL(raw string) bool {
 	t := strings.TrimSpace(raw)
 	return strings.HasPrefix(t, "http://127.0.0.1:") || strings.HasPrefix(t, "http://localhost:") || strings.HasPrefix(t, "http://[::1]:")
-}
-
-func isVerifiedFeedDisabled(raw string) bool {
-	return slices.Contains([]string{"off", "disabled", "none"}, strings.ToLower(strings.TrimSpace(raw)))
-}
-
-func validateVerifiedFeedURL(raw string, allowInsecureHTTP bool) bool {
-	t := strings.TrimSpace(raw)
-	u, err := url.Parse(t)
-	if t == "" || !isPrintableASCII(t) || err != nil || u.User != nil || u.Host == "" || u.Fragment != "" {
-		return false
-	}
-	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname())
-	return (scheme == "https" && host != "") || (allowInsecureHTTP && scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1"))
-}
-
-func minInferYardVersionSatisfied(currentVersion, minVersion string) bool {
-	req := strings.TrimSpace(minVersion)
-	if req == "" {
-		return true
-	}
-	cur := cmp.Or(strings.TrimSpace(currentVersion), embedded.ToolVersion())
-	if c, ok := version.CompareEngineVersions(cur, req); ok {
-		return c >= 0
-	}
-	_, reqOK := version.ParseSemverVersion(req)
-	return !reqOK
 }
 
 func releaseMinInferYardVersion(cat *enginecatalog.VerifiedCatalog, famID, releaseID string) string {
@@ -175,7 +147,9 @@ func verifiedCatalogToRemoteReleases(cat *enginecatalog.VerifiedCatalog, platfor
 		return out
 	}
 	plat, appVer := cmp.Or(strings.TrimSpace(platform), CurrentPlatform()), cmp.Or(strings.TrimSpace(appVersion), embedded.ToolVersion())
-	compat := func(rel enginecatalog.EngineRelease) bool { return minInferYardVersionSatisfied(appVer, rel.MinInferYardVersion) }
+	compat := func(rel enginecatalog.EngineRelease) bool {
+		return enginecatalog.MinInferYardVersionSatisfied(appVer, rel.MinInferYardVersion)
+	}
 	mkRel := func(key, fam, fbDist string, rel enginecatalog.EngineRelease, dlURL string, wheels, pkgs []string, assets []remoteReleaseAsset) remoteEngineRelease {
 		return remoteEngineRelease{
 			Key: key, Family: fam, Distribution: cmp.Or(strings.TrimSpace(rel.Distribution), fbDist),
@@ -274,7 +248,7 @@ func (m *engineUpdateManager) currentAppVersion() string {
 }
 
 func (m *engineUpdateManager) activeCatalog() *enginecatalog.VerifiedCatalog {
-	if isVerifiedFeedDisabled(m.opts.VerifiedFeedURL) {
+	if enginecatalog.IsFeedDisabled(m.opts.VerifiedFeedURL) {
 		return enginecatalog.Embedded()
 	}
 	return enginecatalog.Active()
@@ -283,7 +257,7 @@ func (m *engineUpdateManager) activeCatalog() *enginecatalog.VerifiedCatalog {
 func (m *engineUpdateManager) applyCompatibleCatalog(cat *enginecatalog.VerifiedCatalog) (*enginecatalog.VerifiedCatalog, error) {
 	appVer := m.currentAppVersion()
 	compat, err := cat.FilterCompatible(enginecatalog.Active(), func(minVer string) bool {
-		return minInferYardVersionSatisfied(appVer, minVer)
+		return enginecatalog.MinInferYardVersionSatisfied(appVer, minVer)
 	})
 	if err != nil {
 		return nil, err
@@ -293,7 +267,7 @@ func (m *engineUpdateManager) applyCompatibleCatalog(cat *enginecatalog.Verified
 }
 
 func (m *engineUpdateManager) loadVerifiedFeedCache() {
-	if isVerifiedFeedDisabled(m.opts.VerifiedFeedURL) {
+	if enginecatalog.IsFeedDisabled(m.opts.VerifiedFeedURL) {
 		return
 	}
 	var raw []byte
@@ -304,7 +278,15 @@ func (m *engineUpdateManager) loadVerifiedFeedCache() {
 		raw = []byte(val)
 	}
 	var doc verifiedEngineFeedCacheDoc
-	if len(raw) == 0 || json.Unmarshal(raw, &doc) != nil || doc.Version != 1 || len(doc.Payload) == 0 || (doc.FeedURL != "" && doc.FeedURL != m.opts.VerifiedFeedURL) {
+	if len(raw) == 0 || json.Unmarshal(raw, &doc) != nil || doc.Version != 1 || len(doc.Payload) == 0 {
+		return
+	}
+	wantDigest := enginecatalog.FeedURLDigest(m.opts.VerifiedFeedURL)
+	if doc.FeedURLSHA256 != "" {
+		if doc.FeedURLSHA256 != wantDigest {
+			return
+		}
+	} else if doc.FeedURL != "" && doc.FeedURL != m.opts.VerifiedFeedURL {
 		return
 	}
 	cat, err := enginecatalog.Parse(doc.Payload)
@@ -323,6 +305,7 @@ func (m *engineUpdateManager) loadVerifiedFeedCache() {
 }
 
 func (m *engineUpdateManager) saveVerifiedFeedCache(doc verifiedEngineFeedCacheDoc) {
+	doc.FeedURL = ""
 	data, err := json.Marshal(doc)
 	if err != nil {
 		return
@@ -337,7 +320,7 @@ func (m *engineUpdateManager) saveVerifiedFeedCache(doc verifiedEngineFeedCacheD
 func (m *engineUpdateManager) httpGetVerifiedFeed(ctx context.Context, client *http.Client, feedURL, etag string) (int, []byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
 	if err != nil {
-		return 0, nil, "", err
+		return 0, nil, "", errors.New(enginecatalog.SanitizeFeedError(err))
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "InferYard-Studio/"+Version)
@@ -353,28 +336,29 @@ func (m *engineUpdateManager) httpGetVerifiedFeed(ctx context.Context, client *h
 		} else if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
 		}
-		if !validateVerifiedFeedURL(r.URL.String(), m.opts.AllowInsecureHTTP) {
-			return fmt.Errorf("disallowed verified feed redirect: %s", r.URL.String())
+		if !enginecatalog.ValidateFeedURLWithOptions(r.URL.String(), m.opts.AllowInsecureHTTP) {
+			safe := cmp.Or(enginecatalog.SanitizeFeedURL(r.URL.String()), "[redacted-url]")
+			return fmt.Errorf("disallowed verified feed redirect: %s", safe)
 		}
 		return nil
 	}
 	resp, err := copied.Do(req)
 	if err != nil {
-		return 0, nil, "", err
+		return 0, nil, "", errors.New(enginecatalog.SanitizeFeedError(err))
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, verifiedFeedMaxBytes+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, enginecatalog.MaxFeedBytes+1))
 	if err != nil {
-		return resp.StatusCode, nil, "", err
+		return resp.StatusCode, nil, "", errors.New(enginecatalog.SanitizeFeedError(err))
 	}
-	if int64(len(body)) > verifiedFeedMaxBytes {
-		return resp.StatusCode, nil, "", fmt.Errorf("verified engine feed exceeds %d bytes", verifiedFeedMaxBytes)
+	if int64(len(body)) > enginecatalog.MaxFeedBytes {
+		return resp.StatusCode, nil, "", fmt.Errorf("verified engine feed exceeds %d bytes", enginecatalog.MaxFeedBytes)
 	}
 	return resp.StatusCode, body, strings.TrimSpace(resp.Header.Get("ETag")), nil
 }
 
 func (m *engineUpdateManager) refreshVerifiedFeed(ctx context.Context, nowTime time.Time, force bool) (error, *ApiError) {
-	if isVerifiedFeedDisabled(m.opts.VerifiedFeedURL) {
+	if enginecatalog.IsFeedDisabled(m.opts.VerifiedFeedURL) {
 		enginecatalog.SetLive(nil)
 		mapped := verifiedCatalogToRemoteReleases(enginecatalog.Embedded(), m.opts.Platform, m.currentAppVersion(), nowTime)
 		m.mu.Lock()
@@ -383,8 +367,9 @@ func (m *engineUpdateManager) refreshVerifiedFeed(ctx context.Context, nowTime t
 		m.mu.Unlock()
 		return nil, nil
 	}
-	if !validateVerifiedFeedURL(m.opts.VerifiedFeedURL, m.opts.AllowInsecureHTTP) {
-		return fmt.Errorf("invalid verified engine feed URL: %s", m.opts.VerifiedFeedURL), nil
+	if !enginecatalog.ValidateFeedURLWithOptions(m.opts.VerifiedFeedURL, m.opts.AllowInsecureHTTP) {
+		safe := cmp.Or(enginecatalog.SanitizeFeedURL(m.opts.VerifiedFeedURL), "[redacted-url]")
+		return fmt.Errorf("invalid verified engine feed URL: %s", safe), nil
 	}
 	m.mu.Lock()
 	etag, fetchedAt, hasCached := m.feedETag, m.feedFetchedAt, len(m.feedPayload) > 0
@@ -412,10 +397,11 @@ func (m *engineUpdateManager) refreshVerifiedFeed(ctx context.Context, nowTime t
 	if err != nil {
 		return err, nil
 	}
+	urlDigest := enginecatalog.FeedURLDigest(m.opts.VerifiedFeedURL)
 	if status == http.StatusNotModified && sendETag != "" {
 		m.mu.Lock()
 		m.feedFetchedAt, m.feedETag = nowTime, cmp.Or(respETag, m.feedETag)
-		doc := verifiedEngineFeedCacheDoc{Version: 1, FeedURL: m.opts.VerifiedFeedURL, ETag: m.feedETag, FetchedAt: nowTime, Payload: json.RawMessage(slices.Clone(m.feedPayload))}
+		doc := verifiedEngineFeedCacheDoc{Version: 1, FeedURLSHA256: urlDigest, ETag: m.feedETag, FetchedAt: nowTime, Payload: json.RawMessage(slices.Clone(m.feedPayload))}
 		m.remote = verifiedCatalogToRemoteReleases(enginecatalog.Active(), m.opts.Platform, m.currentAppVersion(), nowTime)
 		m.mu.Unlock()
 		m.saveVerifiedFeedCache(doc)
@@ -433,7 +419,7 @@ func (m *engineUpdateManager) refreshVerifiedFeed(ctx context.Context, nowTime t
 		return err, nil
 	}
 	mapped := verifiedCatalogToRemoteReleases(compat, m.opts.Platform, m.currentAppVersion(), nowTime)
-	doc := verifiedEngineFeedCacheDoc{Version: 1, FeedURL: m.opts.VerifiedFeedURL, ETag: respETag, FetchedAt: nowTime, Payload: json.RawMessage(slices.Clone(body))}
+	doc := verifiedEngineFeedCacheDoc{Version: 1, FeedURLSHA256: urlDigest, ETag: respETag, FetchedAt: nowTime, Payload: json.RawMessage(slices.Clone(body))}
 	m.mu.Lock()
 	m.feedETag, m.feedFetchedAt, m.feedPayload, m.remote = respETag, nowTime, slices.Clone(body), mapped
 	m.remoteVersion.Add(1)
