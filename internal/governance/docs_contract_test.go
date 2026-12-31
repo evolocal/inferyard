@@ -187,3 +187,48 @@ func TestAIContributionContract(t *testing.T) {
 		}
 	}
 }
+
+func TestStudioUIScreenshotPRContract(t *testing.T) {
+	root := repoRoot(t)
+	contributing, err := os.ReadFile(filepath.Join(root, "CONTRIBUTING.md"))
+	if err != nil {
+		t.Fatalf("read CONTRIBUTING.md: %v", err)
+	}
+	contributingText := string(contributing)
+	for _, required := range []string{
+		"Studio UI",
+		"screenshots",
+	} {
+		if !strings.Contains(contributingText, required) {
+			t.Errorf("CONTRIBUTING.md missing Studio UI screenshot requirement marker %q", required)
+		}
+	}
+
+	agents, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("read AGENTS.md: %v", err)
+	}
+	agentsText := string(agents)
+	for _, required := range []string{
+		"Studio UI",
+		"截图",
+	} {
+		if !strings.Contains(agentsText, required) {
+			t.Errorf("AGENTS.md missing Studio UI screenshot requirement marker %q", required)
+		}
+	}
+
+	prTemplate, err := os.ReadFile(filepath.Join(root, ".github", "PULL_REQUEST_TEMPLATE.md"))
+	if err != nil {
+		t.Fatalf("read .github/PULL_REQUEST_TEMPLATE.md: %v", err)
+	}
+	prText := string(prTemplate)
+	for _, required := range []string{
+		"## Studio UI Screenshots",
+		"Attached screenshots of all changed Studio UI views/states",
+	} {
+		if !strings.Contains(prText, required) {
+			t.Errorf(".github/PULL_REQUEST_TEMPLATE.md missing Studio UI screenshot marker %q", required)
+		}
+	}
+}

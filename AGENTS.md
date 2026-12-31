@@ -36,5 +36,6 @@
 - 改动须在独立分支完成并在本地通过验证，禁止直接提交到主分支；除明确发版流程外，未经同意不推送远端、不操作 PR/tag、不改写共享远端存储。
 - PR 须由仓库所有者账号合并；涉及用户入口或界面原则变更时同步核验对应 README 与相对链接（遵循 [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md)）。
 - AI 辅助 PR 须遵守 [CONTRIBUTING.md](CONTRIBUTING.md) 并完整保留 [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) 中的 `AI Disclosure`（准确填写工具与模型版本、具体用途，并经人类逐行审阅确认）。
+- 改动涉及 Studio UI 时，须在 PR 描述中附上受影响界面与状态的真实截图（遵循 [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md)）。
 - 收到合入授权将 PR 送入 Merge Queue 后，须持续跟进至 `MERGED`（被队列踢出时在授权范围内排查修复并重新入队），不得停在 `QUEUED` 即汇报完工。
 - 汇报时简要说明改动内容、已执行检查与未验证范围。
