@@ -23,13 +23,13 @@ func ResolveDaemonBinary(explicit string) string {
 }
 
 func resolveDaemonBinaryWith(explicit, envVal, exePath, goos string, lookPath func(string) (string, error)) string {
+	resolvedExe := canonicalBinaryPath(exePath)
 	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
-		return filepath.Clean(trimmed)
+		return resolveOverrideCandidate(trimmed, resolvedExe, goos, lookPath)
 	}
 	if trimmed := strings.TrimSpace(envVal); trimmed != "" {
-		return filepath.Clean(trimmed)
+		return resolveOverrideCandidate(trimmed, resolvedExe, goos, lookPath)
 	}
-	resolvedExe := canonicalBinaryPath(exePath)
 	if resolvedExe != "" {
 		dir := filepath.Dir(resolvedExe)
 		var cands []string
@@ -55,6 +55,25 @@ func resolveDaemonBinaryWith(explicit, envVal, exePath, goos string, lookPath fu
 		}
 	}
 	return ""
+}
+
+func resolveOverrideCandidate(raw, resolvedExe, goos string, lookPath func(string) (string, error)) string {
+	hasSep := strings.ContainsRune(raw, '/') || strings.ContainsRune(raw, filepath.Separator)
+	if !hasSep && raw != "." && raw != ".." {
+		if lookPath == nil {
+			return ""
+		}
+		lp, err := lookPath(raw)
+		if err != nil {
+			return ""
+		}
+		return validDaemonCandidate(lp, resolvedExe, goos)
+	}
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return ""
+	}
+	return validDaemonCandidate(abs, resolvedExe, goos)
 }
 
 func canonicalBinaryPath(p string) string {
