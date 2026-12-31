@@ -466,7 +466,12 @@ class TestSmokeCrossOS(unittest.TestCase):
             studio_bin = smoke_common.build_release_studio_binary(root / "out-lin", target_platform="linux", runner=fake_build)
             self.assertEqual([c[-1] for c in built_cmds], [".", "./cmd/inferyardd"])
             self.assertEqual(smoke_common.resolve_sibling_daemon_binary(studio_bin, target_platform="linux"), studio_bin.parent / "inferyardd")
-            iso = smoke_common.build_isolated_env(root / "run-lin", target_platform="linux")
+            iso = smoke_common.build_isolated_env(
+                root / "run-lin", target_platform="linux",
+                base_env={"INFERYARD_NODE_SOCKET": str(root / "external.sock"), "INFERYARD_DAEMON_BINARY": "/opt/old/inferyardd"},
+            )
+            self.assertNotIn("INFERYARD_NODE_SOCKET", iso.env)
+            self.assertNotIn("INFERYARD_DAEMON_BINARY", iso.env)
             calls: list[list[str]] = []
 
             def fake_daemon(cmd: Sequence[str], **_: bool | float | Path | Mapping[str, str] | None) -> subprocess.CompletedProcess[str]:

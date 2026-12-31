@@ -363,6 +363,8 @@ def build_isolated_env(
         encoding="utf-8",
     )
     env = dict(os.environ if base_env is None else base_env)
+    for key in ("INFERYARD_NODE_SOCKET", "INFERYARD_DAEMON_BINARY"):
+        env.pop(key, None)
     env.update({
         "HOME": str(home), "USERPROFILE": str(home),
         "APPDATA": str(roaming_app), "LOCALAPPDATA": str(local_app),
