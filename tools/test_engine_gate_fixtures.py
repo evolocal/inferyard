@@ -423,6 +423,29 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             other_poly = build_launch_spec(plans["polystrata"], executable=eng_dir / "py", engine_dir=eng_dir, model_path=other_gguf, port=48857, work_dir=root / "w4")
             self.assertNotIn('"vision"', (root / "w4" / "strata-gate-config.json").read_text(encoding="utf-8"))
 
+    def test_build_launch_spec_vllm_mm_budget_and_ninfer_vision_flag(self) -> None:
+        cuda_host = _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+        vllm_plan = plan_track_runs(self.catalog, cuda_host, tracks=("vllm",))[0][0]
+        vllm_launch = build_launch_spec(
+            vllm_plan, executable=Path("/tmp/python"), engine_dir=Path("/tmp/eng"),
+            model_path=Path("/tmp/hf"), port=19002, work_dir=Path("/tmp"),
+        )
+        self.assertEqual(vllm_launch.argv[vllm_launch.argv.index("--max-model-len") + 1], "4096")
+        self.assertEqual(vllm_launch.argv[vllm_launch.argv.index("--max-num-batched-tokens") + 1], "4096")
+
+        win_host = _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+        ninfer_plan = plan_track_runs(self.catalog, win_host, tracks=("ninfer",))[0][0]
+        vl_launch = build_launch_spec(
+            ninfer_plan, executable=Path("C:/eng/ninfer-serve.exe"), engine_dir=Path("C:/eng"),
+            model_path=Path(f"C:/models/{NINFER_MODEL_FILENAME}"), port=19003, work_dir=Path("C:/tmp"),
+        )
+        self.assertIn("--vision", vl_launch.argv)
+        text_launch = build_launch_spec(
+            ninfer_plan, executable=Path("C:/eng/ninfer-serve.exe"), engine_dir=Path("C:/eng"),
+            model_path=Path("C:/models/qwen3.ninfer"), port=19004, work_dir=Path("C:/tmp"),
+        )
+        self.assertNotIn("--vision", text_launch.argv)
+
 
 if __name__ == "__main__":
     unittest.main()

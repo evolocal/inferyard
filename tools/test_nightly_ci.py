@@ -443,7 +443,7 @@ class NightlyCITests(unittest.TestCase):
             self.assertNotIn("::warning::", block, msg=f"{label} must not downgrade exit 75/76 to warning")
             for token in ("75", "76", "::error::", "if: always()"):
                 self.assertIn(token, block, msg=f"{label} missing {token}")
-        for tok in ("xvfb-run -a", "dbus-run-session --", 'exit "$rc"'):
+        for tok in ('xvfb-run -a -s "-screen 0 1440x900x24"', "from gi.repository import Atspi", "dbus-run-session --", 'exit "$rc"'):
             self.assertIn(tok, linux_block)
         win_script = _extract_step_script(".github/workflows/hardware-train.yml", "Build release Studio binary and run Windows UIA smoke")
         self.assertIn("$LASTEXITCODE", win_script)
@@ -468,7 +468,7 @@ class NightlyCITests(unittest.TestCase):
                 sys_py.chmod(0o755)
                 for name, body in (
                     ("mise", '#!/bin/sh\necho "mise:${GIO_USE_VFS:-}:$*" >> "$STUB_LOG"\ncase "$*" in *smoke_linux_atspi.py*) exit "$STUB_SMOKE_RC" ;; esac\nexit 0\n'),
-                    ("xvfb-run", '#!/bin/sh\necho "xvfb-run:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n'),
+                    ("xvfb-run", '#!/bin/sh\necho "xvfb-run:$1:$2:$3" >> "$STUB_LOG"\nshift 3\nexec "$@"\n'),
                     ("dbus-run-session", '#!/bin/sh\necho "dbus-run-session:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n'),
                 ):
                     (bin_dir / name).write_text(body, encoding="utf-8"); (bin_dir / name).chmod(0o755)
@@ -477,13 +477,13 @@ class NightlyCITests(unittest.TestCase):
                 return res.returncode, res.stdout, res.stderr, (log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else [])
 
         rc0, out0, err0, calls0 = run_linux_step(smoke_rc=0)
-        self.assertEqual((rc0, "::warning::" in out0, "::error::" in err0, "xvfb-run:-a" in calls0, "dbus-run-session:--" in calls0), (0, False, False, True, True))
+        self.assertEqual((rc0, "::warning::" in out0, "::error::" in err0, "xvfb-run:-a:-s:-screen 0 1440x900x24" in calls0, "dbus-run-session:--" in calls0), (0, False, False, True, True))
         self.assertTrue(any(c.startswith("mise:local:exec -- python studio/tests/ui/smoke_linux_atspi.py") for c in calls0))
         rc_sys, out_sys, err_sys, calls_sys = run_linux_step(smoke_rc=0, sys_gi=True)
         self.assertEqual((rc_sys, "::warning::" in out_sys, "::error::" in err_sys), (0, False, False))
         self.assertTrue(any(c.startswith("syspy:local:studio/tests/ui/smoke_linux_atspi.py") for c in calls_sys))
         rc_dbus, _, _, calls_dbus = run_linux_step(smoke_rc=0, dbus="unix:path=/tmp/bus")
-        self.assertEqual((rc_dbus, "xvfb-run:-a" in calls_dbus, any(c.startswith("dbus-run-session:") for c in calls_dbus)), (0, True, False))
+        self.assertEqual((rc_dbus, "xvfb-run:-a:-s:-screen 0 1440x900x24" in calls_dbus, any(c.startswith("dbus-run-session:") for c in calls_dbus)), (0, True, False))
         rc_disp, _, _, calls_disp = run_linux_step(smoke_rc=0, display=":0")
         self.assertEqual((rc_disp, any(c.startswith("xvfb-run:") for c in calls_disp)), (0, False))
         for fail_rc in (75, 76, 1):
