@@ -897,9 +897,9 @@ func (s *Service) saveSettings(u UserSettings) (SettingsResponse, *ApiError) {
 		return SettingsResponse{}, Conflict("paths_bound")
 	}
 	var wsChanged, resChanged, modChanged bool
-	if withMu(&s.mu, func() bool {
+	if _ = s.localOwner.refreshIfChanged(s.ctx); withMu(&s.mu, func() bool {
 		wsChanged = str(workspaceRoot(u)) != str(workspaceRoot(s.settings))
-		return wsChanged && (len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.runsActiveLocked() || s.hasActiveServicesLocked())
+		return wsChanged && (len(s.orphanedServices) > 0 || s.localOwnerHasOrphanLocked() || len(s.preparingServices) > 0 || s.runsActiveLocked() || s.hasActiveServicesLocked())
 	}) {
 		return SettingsResponse{}, Err("workspace_busy")
 	}

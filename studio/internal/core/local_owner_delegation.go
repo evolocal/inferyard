@@ -91,45 +91,46 @@ func (b *localOwnerBridge) refreshServices(ctx context.Context) ([]localnode.Ser
 	return svcs, nil
 }
 
-func (b *localOwnerBridge) refreshIfChanged(ctx context.Context) {
+func (b *localOwnerBridge) refreshIfChanged(ctx context.Context) *ApiError {
 	if b == nil {
-		return
+		return nil
 	}
 	if ctx != nil && ctx.Err() != nil {
-		return
+		return Err("cancelled")
 	}
 	ping, cfg, apiErr := b.pingRaw(ctx)
 	if apiErr != nil {
-		return
+		return apiErr
 	}
-	b.mu.Lock()
-	restarted := b.hasObserved && (b.lastPID != ping.PID || b.lastTicks != ping.StartTicks)
-	changed := !b.hasObserved || b.lastPID != ping.PID || b.lastTicks != ping.StartTicks || ping.Revision != b.lastRevision
-	b.mu.Unlock()
 	b.cacheMu.Lock()
 	hasCache := b.hasCache
+	restarted := hasCache && (b.cachePID != ping.PID || b.cacheTicks != ping.StartTicks)
+	changed := !hasCache || b.cachePID != ping.PID || b.cacheTicks != ping.StartTicks || ping.Revision != b.cacheRevision
 	b.cacheMu.Unlock()
 	handshakeErr := localnode.ValidateHandshake(ping, cfg)
 	if restarted || handshakeErr != nil {
 		fresh, rErr := b.reconnect(ctx)
 		if rErr != nil {
-			return
+			return localOwnerRPCError(rErr)
 		}
 		freshPing, pErr := fresh.Ping(ctx)
-		if pErr != nil || localnode.ValidateHandshake(freshPing, cfg) != nil {
-			return
+		if pErr != nil {
+			return localOwnerRPCError(pErr)
+		}
+		if hErr := localnode.ValidateHandshake(freshPing, cfg); hErr != nil {
+			return localOwnerRPCError(hErr)
 		}
 		ping, changed = freshPing, true
 	}
 	if !changed && hasCache {
-		return
+		return nil
 	}
-	if _, err := b.refreshServices(ctx); err != nil {
-		return
+	svcs, err := b.refreshServices(ctx)
+	if err != nil {
+		return err
 	}
-	b.mu.Lock()
-	b.hasObserved, b.lastPID, b.lastTicks, b.lastRevision = true, ping.PID, ping.StartTicks, ping.Revision
-	b.mu.Unlock()
+	b.setCachedServicesWithVersion(svcs, ping.PID, ping.StartTicks, ping.Revision)
+	return nil
 }
 
 func isLocalOwnedVisibleState(state string) bool {
@@ -168,6 +169,9 @@ func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, 
 		Error:      stateErr,
 	}
 	if hasMeta && (r.PID <= 0 || meta.Pid <= 0 || (meta.Pid == r.PID && meta.StartTicks == r.StartTicks)) {
+		if r.State == localnode.ServiceStateRunning && meta.State == "starting" {
+			p.State = "starting"
+		}
 		p.Local = meta.Local
 		p.Origin = cmp.Or(meta.Origin, p.Origin)
 		p.Family = cmp.Or(meta.Family, p.Family)
@@ -214,9 +218,6 @@ func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, 
 	}
 	if p.ModelName == "" && p.Model != "" {
 		p.ModelName = filepath.Base(p.Model)
-	}
-	if p.ServedModel == "" && p.ModelName != "" {
-		p.ServedModel = p.ModelName
 	}
 	return p
 }
@@ -297,15 +298,6 @@ func (s *Service) localOwnerActivePortsLocked() map[int]bool {
 		}
 	}
 	return ports
-}
-
-func (s *Service) localOwnerHasService(ctx context.Context, serviceID string) bool {
-	if s == nil || s.localOwner == nil {
-		return false
-	}
-	s.localOwner.refreshIfChanged(ctx)
-	_, ok := s.localOwnerServiceLocked(strings.TrimSpace(serviceID))
-	return ok
 }
 
 func formatEnvPairs(env map[string]string) []string {
@@ -449,7 +441,7 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		return EngineState{}, apiErr
 	}
 	state := EngineState{
-		ServiceID: serviceID, State: rec.State, Local: st.Local, Origin: EngineOriginStandalone,
+		ServiceID: serviceID, State: "starting", Local: st.Local, Origin: EngineOriginStandalone,
 		Family: st.Family, Adapter: st.Adapter, Executable: filepath.Base(st.Path), EngineName: st.EngineName,
 		Model: st.ModelPath, ModelName: st.ModelName, PresetName: st.PresetName, ModelKind: st.ModelKind,
 		ServedModel: st.ServedModel, Port: port, RequestedPort: st.RequestedPort, LANAccess: st.LANAccess,
@@ -459,6 +451,7 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		WebUIDisabled: st.WebUIDisabled, Pid: rec.PID, StartTicks: rec.StartTicks, Endpoint: endpoint, LogPath: logPath, Candidate: slug,
 	}
 	s.localOwner.setServiceMeta(state)
+	s.startLocalOwnedReadinessMonitor(state)
 	releasePort()
 	if s.Bus != nil {
 		s.pub("services.state", map[string]any{"services": s.ManagedServices()})

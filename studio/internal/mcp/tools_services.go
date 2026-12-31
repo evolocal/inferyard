@@ -21,7 +21,10 @@ func serviceAndNodeTools() []Tool {
 					snap, err := fetchRemoteNode(svc, id)
 					return M{"node_id": id, "online": snap.Online, "services": snap.Services, "exit_notices": snap.ExitNotices, "tunnels": snap.Tunnels}, err
 				}
-				services := svc.ManagedServices()
+				services, sErr := svc.ManagedServicesErr(ctx)
+				if sErr != nil {
+					return nil, apiErr(sErr)
+				}
 				out := M{"node_id": core.LocalNodeID, "services": services, "primary_engine": svc.Engine(), "exit_notices": svc.ExitedServiceNotices(), "memory_summary": svc.CurrentServiceMemorySummary()}
 				if gw := svc.GatewayStatus(); gw.Running {
 					out["gateway"] = M{"base_url": gw.BaseURL, "current_model": gw.CurrentModel, "current_target": gw.CurrentTarget}
@@ -41,10 +44,14 @@ func serviceAndNodeTools() []Tool {
 				return out, nil
 			}),
 		toolDef("service_get", "Get detailed state for a single local managed service by service_id.", annRO("Get Service", false),
-			func(_ context.Context, svc *core.Service, a struct {
+			func(ctx context.Context, svc *core.Service, a struct {
 				ServiceID string `json:"service_id" req:"1" desc:"Managed service ID."`
 			}) (any, error) {
-				if st, ok := svc.ManagedService(a.ServiceID); ok {
+				st, ok, sErr := svc.ManagedServiceErr(ctx, a.ServiceID)
+				if sErr != nil {
+					return nil, apiErr(sErr)
+				}
+				if ok {
 					return st, nil
 				}
 				return nil, newToolError("not_found", "managed service not found")

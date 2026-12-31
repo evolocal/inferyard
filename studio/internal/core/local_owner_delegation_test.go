@@ -2,14 +2,18 @@ package core
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/localnode"
 )
 
@@ -18,6 +22,15 @@ func TestCoreLocalOwnerDelegationHelper(_ *testing.T) {
 		return
 	}
 	fmt.Println("localowner_helper_stdout_ok")
+	if addr := os.Getenv("INFERYARD_CORE_LOCALOWNER_HTTP_ADDR"); addr != "" {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		})
+		srv := &http.Server{Addr: addr, Handler: mux}
+		go func() { _ = srv.ListenAndServe() }()
+	}
 	time.Sleep(30 * time.Second)
 }
 
@@ -187,5 +200,180 @@ func TestLocalOwnerDelegationStartQueryLogsGatewayOrphanAndStop(t *testing.T) {
 	}
 	if _, still := svc.ManagedService("svc-cli-ext"); still {
 		t.Fatalf("svc-cli-ext still present after StopActiveServicesAndWait")
+	}
+}
+
+func TestLocalOwnerDelegationReadinessGuardsPortDeltaAndOrphanStop(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	stateDir, err := os.MkdirTemp("", "ln-core-r2-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+
+	var blockPID atomic.Int64
+	d, err := localnode.Start(localnode.Config{
+		StateDir:          stateDir,
+		Version:           "0.9.0",
+		AdoptPollInterval: 50 * time.Millisecond,
+		ProcessOps: localnode.ProcessOps{
+			ReadTicks: func(pid int64) (int64, error) {
+				if blockPID.Load() == pid {
+					return 0, os.ErrPermission
+				}
+				return proctree.StartTicks(pid)
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("localnode.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	ws := initTestWorkspace(t)
+	modelPath := filepath.Join(ws, "models", "Qwen3-8B-Q4_K_M.gguf")
+	gguf := buildCoreTestGGUF("qwen3")
+	gguf[16] = 3
+	key := "qwen3.context_length"
+	gguf = binary.LittleEndian.AppendUint64(gguf, uint64(len(key)))
+	gguf = append(gguf, key...)
+	gguf = binary.LittleEndian.AppendUint32(gguf, 4)
+	gguf = binary.LittleEndian.AppendUint32(gguf, 32768)
+	mustWriteFile(t, modelPath, gguf, 0o600)
+
+	svc := newTestService(t, ws, func(o *Options) {
+		o.LocalNode = &localnode.DialConfig{
+			StateDir:           stateDir,
+			SocketPath:         d.SocketPath(),
+			ClientID:           "studio-r2-1",
+			ClientKind:         localnode.ClientKindStudio,
+			ExpectedVersion:    "0.9.0",
+			MinProtocolVersion: localnode.CurrentProtocolVersion,
+		}
+	})
+	svc.postSetupWG.Wait()
+
+	port := freeLocalPort(t)
+	baseStartup := Startup{
+		Kind:              "direct_process",
+		Path:              os.Args[0],
+		Args:              []string{"-test.run=^TestCoreLocalOwnerDelegationHelper$"},
+		WorkingDirectory:  ws,
+		Environment:       map[string]string{"INFERYARD_CORE_LOCALOWNER_HELPER": "1"},
+		Family:            "llama-cpp",
+		EngineName:        "llama.cpp",
+		ModelPath:         modelPath,
+		ModelName:         "Qwen3-8B-Q4_K_M.gguf",
+		ServedModel:       "qwen3-8b",
+		Local:             true,
+		Endpoint:          fmt.Sprintf("http://127.0.0.1:%d", port),
+		ContextSize:       8192,
+		EstimatedMemoryGB: 1.5,
+		ServiceID:         "svc-r2-unready",
+	}
+
+	st, apiErr := svc.startManagedServiceLocked(baseStartup, "qwen3-llama-8192", "svc-r2-unready", 0, ws)
+	if apiErr != nil {
+		t.Fatalf("startManagedServiceLocked(unready): %+v", apiErr)
+	}
+	if st.State != "starting" {
+		t.Fatalf("unready delegated service must start in starting state, got %q", st.State)
+	}
+	for _, r := range svc.GatewayRoutes() {
+		if r.ServiceID == st.ServiceID {
+			t.Fatalf("gateway route published before listener became ready: %+v", r)
+		}
+	}
+	if mem := svc.CurrentServiceMemorySummary(); mem.UsedGB <= 0 {
+		t.Fatalf("CurrentServiceMemorySummary missed active daemon service: %+v", mem)
+	}
+	preview, pErr := svc.InspectDeleteAsset("model", "Qwen3-8B-Q4_K_M.gguf")
+	if pErr != nil {
+		t.Fatalf("InspectDeleteAsset: %+v", pErr)
+	}
+	if delErr := svc.DeleteManagedAssetVerified("model", "Qwen3-8B-Q4_K_M.gguf", preview.TargetPath, preview.Fingerprint); delErr == nil || delErr.Code != "conflict" || delErr.Details["reason"] != "workspace_busy" {
+		t.Fatalf("expected conflict/workspace_busy while delegated service active, got %+v", delErr)
+	}
+	if _, statErr := os.Stat(modelPath); statErr != nil {
+		t.Fatalf("model file deleted despite active delegated service: %v", statErr)
+	}
+	if err := svc.StopManagedServiceAndWait(ctx, st.ServiceID); err != nil {
+		t.Fatalf("StopManagedServiceAndWait(unready): %+v", err)
+	}
+
+	readyStartup := baseStartup
+	readyStartup.ServiceID = "svc-r2-ready"
+	readyStartup.Environment = map[string]string{
+		"INFERYARD_CORE_LOCALOWNER_HELPER":    "1",
+		"INFERYARD_CORE_LOCALOWNER_HTTP_ADDR": fmt.Sprintf("127.0.0.1:%d", port),
+	}
+	stReady, apiErr := svc.startManagedServiceLocked(readyStartup, "qwen3-llama-8192", "svc-r2-ready", 0, ws)
+	if apiErr != nil {
+		t.Fatalf("restart on same port failed: %+v", apiErr)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	readyPublished := false
+	for time.Now().Before(deadline) {
+		for _, r := range svc.GatewayRoutes() {
+			if r.ServiceID == stReady.ServiceID {
+				readyPublished = true
+			}
+		}
+		if readyPublished {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if !readyPublished {
+		t.Fatalf("ready delegated service never transitioned to running/gateway route")
+	}
+
+	_, cur, rErr := svc.ReadNodeRuntime(LocalNodeID)
+	if rErr != nil {
+		t.Fatalf("ReadNodeRuntime: %v", rErr)
+	}
+	extCli, err := localnode.Dial(ctx, d.SocketPath())
+	if err != nil {
+		t.Fatalf("Dial extCli: %v", err)
+	}
+	defer func() { _ = extCli.Close() }()
+	if _, err := extCli.RegisterClient(ctx, "cli-r2-ext", localnode.ClientKindCLI); err != nil {
+		t.Fatalf("RegisterClient: %v", err)
+	}
+	extRec, err := extCli.StartService(ctx, localnode.StartServiceParams{
+		ServiceID: "svc-r2-ext",
+		Cmd:       os.Args[0],
+		Args:      []string{"-test.run=^TestCoreLocalOwnerDelegationHelper$"},
+		Env:       []string{"INFERYARD_CORE_LOCALOWNER_HELPER=1"},
+		Retention: localnode.RetentionKeepOnExit,
+		Origin:    EngineOriginStandalone,
+	})
+	if err != nil {
+		t.Fatalf("extCli.StartService: %v", err)
+	}
+	if _, ok := svc.ManagedService("svc-r2-ext"); !ok {
+		t.Fatalf("ManagedService did not see svc-r2-ext")
+	}
+	delta, dErr := svc.PollRuntimeDelta(LocalNodeID, cur)
+	if dErr != nil || !delta.Changed {
+		t.Fatalf("PollRuntimeDelta swallowed change after ManagedService: delta=%+v err=%v", delta, dErr)
+	}
+
+	blockPID.Store(extRec.PID)
+	_, stopUnvErr := extCli.StopService(ctx, "svc-r2-ext")
+	blockPID.Store(0)
+	if stopUnvErr == nil {
+		t.Fatalf("expected identity_unverified stop error")
+	}
+	if gotOrph, ok := svc.ManagedService("svc-r2-ext"); !ok || gotOrph.State != "orphaned" {
+		t.Fatalf("expected orphaned state, got ok=%v st=%+v", ok, gotOrph)
+	}
+	if _, orphErr := svc.StopOrphanService("svc-r2-ext"); orphErr != nil {
+		t.Fatalf("StopOrphanService failed after identity restored: %+v", orphErr)
+	}
+	if err := svc.StopActiveServicesAndWait(ctx); err != nil {
+		t.Fatalf("final StopActiveServicesAndWait: %+v", err)
 	}
 }

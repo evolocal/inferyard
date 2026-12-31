@@ -78,7 +78,7 @@ func (s *Service) hasActiveServicesLocked() bool {
 			return true
 		}
 	}
-	return false
+	return s.localOwnerHasActiveLocked()
 }
 func (s *Service) findManagedEntryLocked(id string) *engineEntry {
 	if id == "" || id == primaryEngineServiceKey {
@@ -93,7 +93,7 @@ func (s *Service) findManagedEntryLocked(id string) *engineEntry {
 	return nil
 }
 func (s *Service) ManagedServices() []EngineState {
-	s.localOwner.refreshIfChanged(s.ctx)
+	_ = s.localOwner.refreshIfChanged(s.ctx)
 	return withMu(&s.mu, s.managedServicesLocked)
 }
 func (s *Service) managedServicesLocked() []EngineState {
@@ -132,7 +132,7 @@ func (s *Service) ManagedService(serviceID string) (EngineState, bool) {
 	if id == "" || id == primaryEngineServiceKey {
 		return EngineState{}, false
 	}
-	s.localOwner.refreshIfChanged(s.ctx)
+	_ = s.localOwner.refreshIfChanged(s.ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if o := s.orphanedServices[id]; o != nil {
@@ -144,26 +144,13 @@ func (s *Service) ManagedService(serviceID string) (EngineState, bool) {
 	return s.localOwnerServiceLocked(id)
 }
 func (s *Service) StopManagedService(serviceID string) (EngineState, *ApiError) {
-	id := strings.TrimSpace(serviceID)
-	if id == "" || id == primaryEngineServiceKey {
-		return EngineState{}, Err("invalid_request")
-	}
-	if res, err := s.stopEntryAsync(id); err == nil || err.Code != "not_found" || !s.localOwnerHasService(s.ctx, id) {
-		return res, err
-	}
-	return s.stopManagedViaLocalOwner(s.ctx, id)
+	return s.stopManagedOrLocalOwner(serviceID)
 }
 func (s *Service) StopOrphanService(id string) (EngineState, *ApiError) {
-	return s.orphanServiceOp(id, true)
+	return s.orphanOrLocalOwnerOp(id, true)
 }
 func (s *Service) DiscardOrphanService(id string) (EngineState, *ApiError) {
-	return s.orphanServiceOp(id, false)
-}
-func (s *Service) orphanServiceOp(id string, stop bool) (EngineState, *ApiError) {
-	if strings.TrimSpace(id) == "" {
-		return EngineState{}, Err("invalid_request")
-	}
-	return s.mutateOrphanByID(id, Err("not_found"), stop)
+	return s.orphanOrLocalOwnerOp(id, false)
 }
 func (s *Service) ServiceLogTail(serviceID string, lines int) ([]string, *ApiError) {
 	st, ok := s.ManagedService(serviceID)
@@ -551,12 +538,12 @@ func effectiveAvailableMemoryGB(hw catalog.MemoryPool, reflected, excluded float
 }
 func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw catalog.MemoryPool, excludeID string, capturedAt *string) (used, reflected, exclReflected float64) {
 	capTime, capErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(str(capturedAt)))
-	seen := map[*engineEntry]bool{}
+	seen, seenIDs := map[*engineEntry]bool{}, map[string]bool{}
 	for _, e := range s.services {
 		if e == nil || seen[e] || (e.state.State != "starting" && e.state.State != "running") || (hw.Known && !serviceUsesMemoryPool(hw, e.state.GPULayers)) {
 			continue
 		}
-		seen[e] = true
+		seen[e], seenIDs[e.state.ServiceID] = true, true
 		usage, _, _ := ServiceMemoryUsage(e.state)
 		if usage <= 0 {
 			if ma, ok := modelAssetFromRegistry(reg, cmp.Or(e.state.ModelName, e.state.Model)); ok {
@@ -585,7 +572,7 @@ func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw catalog
 		}
 		used += max(0, prep.estimatedMemoryGB)
 	}
-	return roundMemoryGB(used), roundMemoryGB(reflected), roundMemoryGB(exclReflected)
+	return s.addLocalOwnerMemoryLocked(reg, hw, excludeID, capTime, capErr, seenIDs, used, reflected, exclReflected)
 }
 func (s *Service) CheckServiceMemoryBudget(model, engine string, ctx int64) ServiceMemoryBudget {
 	return s.CheckServiceMemoryBudgetForRequest(StandaloneStartRequest{Model: model, Engine: engine, ContextSize: ctx})
@@ -623,6 +610,7 @@ func ServiceMemoryUsage(st EngineState) (float64, bool, bool) {
 	return 0, false, false
 }
 func (s *Service) CurrentServiceMemorySummary() ServiceMemoryBudget {
+	_ = s.localOwner.refreshIfChanged(s.ctx)
 	var hasActive bool
 	var hw catalog.MemoryPool
 	s.withLock(func() {

@@ -606,9 +606,15 @@ func (s *Service) StopManagedServiceAndWait(ctx context.Context, id string) *Api
 	if err := s.stopManagedServiceAndWait(ctx, id, ""); err != nil {
 		return err
 	}
-	if s.localOwnerHasService(ctx, id) {
-		_, err := s.StopLocalOwnedService(ctx, id)
-		return err
+	if s.localOwner != nil {
+		_, exists, checkErr := s.localOwnerCheckService(ctx, id)
+		if checkErr != nil {
+			return checkErr
+		}
+		if exists {
+			_, err := s.StopLocalOwnedService(ctx, id)
+			return err
+		}
 	}
 	return nil
 }
@@ -1580,7 +1586,7 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		return EngineState{}, Startup{}, preErr
 	}
 	s.RefreshHostMemorySnapshot()
-	s.localOwner.refreshIfChanged(ctx)
+	_ = s.localOwner.refreshIfChanged(ctx)
 	s.mu.Lock()
 	var earlySt EngineState
 	var earlyErr *ApiError
@@ -1699,7 +1705,7 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		delete(s.reservedPorts, reservedPort)
 		s.clearExitNoticesForServiceLocked(serviceID, req.Model, req.Engine)
 	})
-	if state.Port != reservedPort {
+	if state.Port != reservedPort || (s.localOwner != nil && sweepID == "") {
 		releaseProcessPort(reservedPort)
 	}
 	reservedPort = 0

@@ -125,4 +125,17 @@ func TestMCPServiceToolsDelegateThroughCoreLocalOwner(t *testing.T) {
 	if svcsFinal, _ := listedFinal["services"].([]any); len(svcsFinal) != 0 {
 		t.Fatalf("expected 0 services after services_stop_all, got %+v", listedFinal)
 	}
+
+	if err := d.Close(); err != nil {
+		t.Fatalf("close daemon: %v", err)
+	}
+	if _, isErr := callTool(t, h, "services_list", M{}); !isErr {
+		t.Fatalf("services_list must fail when localOwner daemon is offline")
+	}
+	if _, isErr := callTool(t, h, "service_get", M{"service_id": "svc-mcp-1"}); !isErr {
+		t.Fatalf("service_get must fail when localOwner daemon is offline")
+	}
+	if _, isErr := callTool(t, h, "service_stop", M{"service_id": "svc-mcp-1", "wait": true}); !isErr {
+		t.Fatalf("service_stop(wait=true) must fail when localOwner daemon is offline")
+	}
 }

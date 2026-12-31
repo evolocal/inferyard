@@ -13,18 +13,22 @@ import (
 )
 
 type localOwnerBridge struct {
-	mu                   sync.Mutex
-	dialCfg              localnode.DialConfig
-	socketPath           string
-	clientID, clientKind string
-	client               *localnode.Client
-	closed, hasObserved  bool
-	lastPID, lastTicks   int64
-	lastRevision         uint64
-	cacheMu              sync.Mutex
-	hasCache             bool
-	cachedServices       []localnode.ServiceRecord
-	metaByID             map[string]EngineState
+	mu                     sync.Mutex
+	dialCfg                localnode.DialConfig
+	socketPath             string
+	clientID, clientKind   string
+	client                 *localnode.Client
+	closed, hasObserved    bool
+	lastPID, lastTicks     int64
+	lastRevision           uint64
+	cacheMu                sync.Mutex
+	hasCache               bool
+	cachePID, cacheTicks   int64
+	cacheRevision          uint64
+	cachedServices         []localnode.ServiceRecord
+	metaByID               map[string]EngineState
+	monitors               map[string]context.CancelFunc
+	monitorWG              sync.WaitGroup
 }
 
 func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOwnerBridge, error) {
@@ -62,7 +66,7 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 		lastRevision: ping.Revision,
 	}
 	if svcs, lErr := client.ListServices(ctx); lErr == nil {
-		bridge.setCachedServices(svcs)
+		bridge.setCachedServicesWithVersion(svcs, ping.PID, ping.StartTicks, ping.Revision)
 	}
 	return bridge, nil
 }
@@ -105,7 +109,11 @@ func (b *localOwnerBridge) reconnect(ctx context.Context) (*localnode.Client, er
 	}
 	b.client = fresh
 	b.mu.Unlock()
-	if svcs, lErr := fresh.ListServices(ctx); lErr == nil {
+	if freshPing, pErr := fresh.Ping(ctx); pErr == nil {
+		if svcs, lErr := fresh.ListServices(ctx); lErr == nil {
+			b.setCachedServicesWithVersion(svcs, freshPing.PID, freshPing.StartTicks, freshPing.Revision)
+		}
+	} else if svcs, lErr := fresh.ListServices(ctx); lErr == nil {
 		b.setCachedServices(svcs)
 	}
 	return fresh, nil
@@ -200,7 +208,9 @@ func (b *localOwnerBridge) syncBusIfChanged(ctx context.Context, bus *EventBus) 
 		return diff
 	})
 	if changed {
-		_, _ = b.refreshServices(ctx)
+		if svcs, err := b.refreshServices(ctx); err == nil {
+			b.setCachedServicesWithVersion(svcs, ping.PID, ping.StartTicks, ping.Revision)
+		}
 		if bus != nil {
 			_ = bus.Publish("services.state", map[string]any{"source": "local_owner", "daemon_pid": ping.PID, "revision": ping.Revision})
 		}
@@ -219,6 +229,8 @@ func (b *localOwnerBridge) disconnect(ctx context.Context, stopOwned bool) error
 		b.closed, client, cid, b.client = true, b.client, b.clientID, nil
 	}
 	b.mu.Unlock()
+	b.cancelAllMonitors()
+	b.monitorWG.Wait()
 	if client == nil {
 		return nil
 	}
@@ -257,6 +269,7 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 	if err := s.guardLocalOwnerStop(); err != nil {
 		return localnode.ServiceRecord{}, err
 	}
+	s.localOwner.cancelServiceMonitor(id)
 	client := withMu(&s.localOwner.mu, func() *localnode.Client {
 		return pick(s.localOwner.closed, (*localnode.Client)(nil), s.localOwner.client)
 	})

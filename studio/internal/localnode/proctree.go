@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -288,9 +289,15 @@ func openServiceLogFile(rawPath string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return nil, fmt.Errorf("mkdir service log dir: %w", err)
 	}
+	if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("refuse symlink service log file: %s", p)
+	}
 	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open service log file: %w", err)
+	}
+	if runtime.GOOS != "windows" {
+		_ = f.Chmod(0o600)
 	}
 	return f, nil
 }

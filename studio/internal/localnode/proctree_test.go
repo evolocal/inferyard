@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -309,5 +310,35 @@ func TestAdoptDeadRootSweepsPersistedVerifiedWorkers(t *testing.T) {
 	got, found, err := d.Store().GetService(ctx, "svc-dead-root")
 	if err != nil || !found || got.State != ServiceStateExited || len(got.Workers) != 0 {
 		t.Fatalf("unexpected adopted dead-root record: found=%v rec=%+v err=%v", found, got, err)
+	}
+}
+
+func TestOpenServiceLogFileTightensModeAndRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "existing.log")
+	if err := os.WriteFile(logPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := openServiceLogFile(logPath)
+	if err != nil {
+		t.Fatalf("openServiceLogFile existing: %v", err)
+	}
+	_ = f.Close()
+	if runtime.GOOS != "windows" {
+		st, err := os.Stat(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != 0o600 {
+			t.Fatalf("expected tightened mode 0600, got %o", st.Mode().Perm())
+		}
+		linkPath := filepath.Join(dir, "link.log")
+		if err := os.Symlink(logPath, linkPath); err != nil {
+			t.Fatal(err)
+		}
+		if lf, err := openServiceLogFile(linkPath); err == nil {
+			_ = lf.Close()
+			t.Fatalf("expected symlink log path rejected")
+		}
 	}
 }

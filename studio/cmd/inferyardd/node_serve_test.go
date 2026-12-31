@@ -15,19 +15,19 @@ import (
 )
 
 func TestInferyarddServeHandshakeShutdownAndIdleUpgradeHandoff(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
 	binDir := t.TempDir()
 	binName := "inferyardd"
 	if runtime.GOOS == "windows" {
 		binName += ".exe"
 	}
 	binPath := filepath.Join(binDir, binName)
-	buildCmd := exec.CommandContext(ctx, "go", "build", "-o", binPath, ".")
+	buildCmd := exec.CommandContext(t.Context(), "go", "build", "-o", binPath, ".")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build inferyardd failed: %v\n%s", err, string(out))
 	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
 
 	stateDir, err := os.MkdirTemp("", "iyd-handoff-*")
 	if err != nil {
