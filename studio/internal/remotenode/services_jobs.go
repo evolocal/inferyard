@@ -64,7 +64,6 @@ const (
 	exclusivityExclusive       = "exclusive"
 	exclusivityExternal        = "external"
 	exclusivityUnknown         = "unknown"
-	exclusivityPollInterval    = 3 * time.Second
 	dirtyRecoveryNote          = "node_replaced_service_process"
 	rerunServiceBindingFile    = "service-binding.json"
 	maxLiveCaseResponseBytes   = 512 * 1024
@@ -1698,99 +1697,6 @@ func endpointPort(rawURL string) int {
 		}
 	}
 	return 0
-}
-
-func probeExclusivity(tunnels *tunnelTracker, serverPID, port int) string {
-	if port <= 0 || serverPID <= 0 {
-		return exclusivityUnknown
-	}
-	if active, _ := tunnels.portStats(port); active > 0 {
-		return exclusivityExternal
-	}
-	treePIDs := func(rootPID int) []int {
-		out := []int{rootPID}
-		if ticks, err := proctree.StartTicks(int64(rootPID)); err == nil {
-			workers, _ := (proctree.Ops{}).DiscoverWorkers(proctree.Identity{PID: int64(rootPID), StartTicks: ticks}, 0, nil, false)
-			for _, w := range workers {
-				if pid := int(w.PID); pid > 0 {
-					out = append(out, pid)
-				}
-			}
-		}
-		return dedupe(out)
-	}
-	conns, err := platforms.ListProcessTreeEstablishedTCP(treePIDs(serverPID))
-	if err != nil {
-		return exclusivityUnknown
-	}
-	var est []platforms.TCPSocket
-	for _, c := range conns {
-		if c.LocalPort == port && c.RemotePort > 0 && c.RemoteIP.IsValid() {
-			est = append(est, c)
-		}
-	}
-	if len(est) == 0 {
-		return exclusivityExclusive
-	}
-	ownConns, err := platforms.ListProcessTreeEstablishedTCP(treePIDs(os.Getpid()))
-	if err != nil {
-		return exclusivityUnknown
-	}
-	own := map[int]struct{}{}
-	for _, c := range ownConns {
-		if c.RemotePort == port && platforms.IsLoopbackAddr(c.RemoteIP) {
-			own[c.LocalPort] = struct{}{}
-		}
-	}
-	for _, c := range est {
-		if _, ok := own[c.RemotePort]; !platforms.IsLoopbackAddr(c.RemoteIP) || !ok {
-			return exclusivityExternal
-		}
-	}
-	return exclusivityExclusive
-}
-
-func startExclusivityWatch(ctx context.Context, record map[string]any, recordMu *sync.Mutex, tunnels *tunnelTracker, ep jobServiceEndpoint, publish func()) func() {
-	port, serverPID := endpointPort(ep.URL), deref(ep.ServerPID)
-	return spawnStoppable(func(stop <-chan struct{}) {
-		activeBefore, openedTotal := tunnels.portStats(port)
-		openedBefore := openedTotal - activeBefore
-		note := func(status string) bool {
-			if _, curOpened := tunnels.portStats(port); curOpened != openedBefore {
-				status = exclusivityExternal
-			}
-			changed, isExt := false, false
-			withLock(recordMu, func() {
-				prev := stringField(record, "exclusivity")
-				merged := pick(prev == exclusivityExternal || status == exclusivityExternal, exclusivityExternal,
-					pick((prev == "" || prev == exclusivityExclusive) && status == exclusivityExclusive, exclusivityExclusive, exclusivityUnknown))
-				if changed = merged != prev; changed {
-					record["exclusivity"] = merged
-				}
-				isExt = merged == exclusivityExternal
-			})
-			if changed {
-				callIf(publish)
-			}
-			return isExt
-		}
-		for {
-			if note(probeExclusivity(tunnels, serverPID, port)) {
-				return
-			}
-			t := time.NewTimer(exclusivityPollInterval)
-			select {
-			case <-stop:
-				t.Stop()
-				note(exclusivityExclusive)
-				return
-			case <-ctx.Done():
-				t.Stop()
-				return
-			case <-t.C:
-			}
-		}
-	})
 }
 
 func verifyJobServiceIdentity(ep jobServiceEndpoint) error {

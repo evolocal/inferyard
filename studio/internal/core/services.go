@@ -1212,9 +1212,9 @@ func formatNativeTCPPair(lIP netip.Addr, lPort int, rIP netip.Addr, rPort int) s
 	return net.JoinHostPort(h(lIP), strconv.Itoa(lPort)) + "->" + net.JoinHostPort(h(rIP), strconv.Itoa(rPort))
 }
 func probeServerPortNative(port int, excludePIDs []int) (ExternalConnProbe, bool, bool) {
-	type connKey struct {
-		is6  bool
-		port int
+	type ownKey struct {
+		server, client netip.Addr
+		port           int
 	}
 	serverPIDs := proctree.UniquePositivePIDs(excludePIDs)
 	if port <= 0 || port > 65535 || len(serverPIDs) == 0 {
@@ -1237,7 +1237,7 @@ func probeServerPortNative(port int, excludePIDs []int) (ExternalConnProbe, bool
 	if len(established) == 0 {
 		return ExternalConnProbe{Status: ExclusivityExclusive, Port: port}, sawListen, false
 	}
-	selfPID, exclude, ownPorts := os.Getpid(), map[int]bool{os.Getpid(): true}, map[connKey]bool{}
+	selfPID, exclude, ownExact := os.Getpid(), map[int]bool{os.Getpid(): true}, map[ownKey]bool{}
 	for _, pid := range serverPIDs {
 		exclude[pid] = true
 	}
@@ -1247,19 +1247,22 @@ func probeServerPortNative(port int, excludePIDs []int) (ExternalConnProbe, bool
 		}
 		ss, err := listProcessTreeTCPSocketsFunc(pids)
 		for _, s := range ss {
-			if s.State == platforms.TCPSocketEstablished && s.RemotePort == port && platforms.IsLoopbackAddr(s.RemoteIP) {
-				ownPorts[connKey{s.RemoteIP.Unmap().Is6(), s.LocalPort}] = true
+			if s.State == platforms.TCPSocketEstablished && s.RemotePort == port && s.RemoteIP.IsValid() && s.LocalIP.IsValid() {
+				ownExact[ownKey{s.RemoteIP.Unmap(), s.LocalIP.Unmap(), s.LocalPort}] = true
 			}
 		}
 		return err
 	}
 	classify := func() (lan, lb []platforms.TCPSocket) {
 		for _, c := range established {
+			if c.LocalIP.IsValid() && ownExact[ownKey{c.LocalIP.Unmap(), c.RemoteIP.Unmap(), c.RemotePort}] {
+				continue
+			}
 			if !platforms.IsLoopbackAddr(c.RemoteIP) {
 				if !c.RemoteIP.Unmap().IsUnspecified() {
 					lan = append(lan, c)
 				}
-			} else if !ownPorts[connKey{c.RemoteIP.Unmap().Is6(), c.RemotePort}] {
+			} else {
 				lb = append(lb, c)
 			}
 		}
