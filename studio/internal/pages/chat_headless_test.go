@@ -64,18 +64,6 @@ func t1WaitMsg(t *testing.T, svc *core.Service, s *viewState, tt *ui.Tester, des
 	}
 	return snap
 }
-func t1SSEOnce(t *testing.T, counter *atomic.Int32, reply string) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if counter != nil {
-			counter.Add(1)
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\ndata: [DONE]\n\n", reply)
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
 
 type t1ChatStagedTurn struct{ thinkArrived, allowContent, contentSent, allowFinish chan struct{} }
 type t1ChatGate struct {
