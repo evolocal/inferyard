@@ -420,11 +420,9 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		s.postSetupWG.Done()
 	}()
 	addr := net.JoinHostPort(bindHost, strconv.Itoa(port))
-	if ln, lErr := net.Listen("tcp", addr); lErr != nil {
+	if checkBindPortAvailable(bindHost, port) != nil {
 		releasePort()
 		return EngineState{}, portErr
-	} else {
-		_ = ln.Close()
 	}
 	logName := fmt.Sprintf("engine-%s-%d.log", sanitizeSlugPart(serviceID, 32), time.Now().UnixNano())
 	logPath := filepath.Join(ws, "logs", logName)

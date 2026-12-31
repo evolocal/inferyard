@@ -397,6 +397,20 @@ func TestStreamRedactorPrefixOverlapSplitsMatchBatch(t *testing.T) {
 				"xaaay",
 			},
 		},
+		{
+			name:    "overlapping_secret_suffix_no_leak",
+			secrets: []string{"sk-00", "sk-000s", "sk-000s00"},
+			inputs: []string{
+				"sk-000sk-000s00",
+				"pre sk-000sk-000s00 post",
+				"sk-000sXXXX",
+			},
+		},
+	}
+
+	rOverlap := NewRedactor("sk-00", "sk-000s", "sk-000s00")
+	if got := rOverlap.Text("sk-000sk-000s00"); got != "[REDACTED]" {
+		t.Fatalf("overlapping secrets leaked suffix: got %q, want [REDACTED]", got)
 	}
 
 	for _, tc := range cases {

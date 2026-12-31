@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -573,10 +572,5 @@ func (s *ServiceSupervisor) allocatePortLocked(preferred int) (int, error) {
 }
 
 func isLoopbackPortAvailable(port int) bool {
-	ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil {
-		return false
-	}
-	_ = ln.Close()
-	return true
+	return supervisor.IsLoopbackPortAvailable(port, false)
 }

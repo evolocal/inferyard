@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"syscall"
 	"time"
 
@@ -41,6 +42,37 @@ func isSafeFileInfo(info os.FileInfo) bool {
 	return ok && info.Mode().IsRegular() && uint64(st.Nlink) == 1 && int(st.Uid) == os.Getuid() && (uint32(st.Mode)&0o7777) == 0o600
 }
 
+func isSharedGroupDir(dir string) (uint32, bool) {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return 0, false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || (uint32(st.Mode)&0o7777) != 0o770 {
+		return 0, false
+	}
+	gid := int(st.Gid)
+	if int(st.Uid) == os.Getuid() || gid == os.Getegid() {
+		return st.Gid, true
+	}
+	if groups, gErr := os.Getgroups(); gErr == nil && slices.Contains(groups, gid) {
+		return st.Gid, true
+	}
+	return 0, false
+}
+
+func isSafeFileInfoForDir(dir string, info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.Mode().IsRegular() || uint64(st.Nlink) != 1 {
+		return false
+	}
+	perm := uint32(st.Mode) & 0o7777
+	if sharedGid, shared := isSharedGroupDir(dir); shared {
+		return st.Gid == sharedGid && (perm == 0o660 || (int(st.Uid) == os.Getuid() && perm == 0o600))
+	}
+	return int(st.Uid) == os.Getuid() && perm == 0o600
+}
+
 func rootIdentity(dir string) (fileIdentity, error) {
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -57,11 +89,17 @@ func rootIdentity(dir string) (fileIdentity, error) {
 }
 
 func acquireLockHandle(path string) (*osLockHandle, error) {
-	rootID, err := rootIdentity(filepath.Dir(path))
+	dir := filepath.Dir(path)
+	rootID, err := rootIdentity(dir)
 	if err != nil {
 		return nil, err
 	}
-	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0o600)
+	sharedGid, shared := isSharedGroupDir(dir)
+	filePerm := os.FileMode(0o600)
+	if shared {
+		filePerm = 0o660
+	}
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, uint32(filePerm))
 	created := err == nil
 	if errors.Is(err, unix.EEXIST) {
 		fd, err = unix.Open(path, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
@@ -74,7 +112,10 @@ func acquireLockHandle(path string) (*osLockHandle, error) {
 	}
 	file := os.NewFile(uintptr(fd), path)
 	if created {
-		if err := file.Chmod(0o600); err != nil {
+		if shared {
+			_ = file.Chown(-1, int(sharedGid))
+		}
+		if err := file.Chmod(filePerm); err != nil {
 			_ = file.Close()
 			return nil, newError(ErrCodeLockUnavailable, "chmod host lock failed", err)
 		}
@@ -85,7 +126,7 @@ func acquireLockHandle(path string) (*osLockHandle, error) {
 		return nil, newError(ErrCodeLockUnavailable, "stat host lock failed", err)
 	}
 	savedID, ok := identityFromInfo(info)
-	if !isSafeFileInfo(info) || !ok {
+	if !isSafeFileInfoForDir(dir, info) || !ok {
 		_ = file.Close()
 		return nil, newError(ErrCodeUnsafeHostLock, "host lock file failed safety checks", nil)
 	}
@@ -161,7 +202,7 @@ func (h *osLockHandle) checkIdentity() error {
 	}
 	fid, okF := identityFromInfo(finfo)
 	lid, okL := identityFromInfo(linfo)
-	if !okF || !okL || fid != h.savedID || lid != h.savedID || !isSafeFileInfo(linfo) || rootNow != h.rootID {
+	if !okF || !okL || fid != h.savedID || lid != h.savedID || !isSafeFileInfoForDir(filepath.Dir(h.path), linfo) || rootNow != h.rootID {
 		return newError(ErrCodeIdentityChanged, "host lock identity changed", nil)
 	}
 	return nil
@@ -205,7 +246,7 @@ func probeLockFile(path string) (bool, error) {
 		return false, err
 	}
 	id, ok := identityFromInfo(info)
-	if !isSafeFileInfo(info) || !ok {
+	if !isSafeFileInfoForDir(filepath.Dir(path), info) || !ok {
 		return false, newError(ErrCodeUnsafeHostLock, "host lock file failed safety checks", nil)
 	}
 	gate := hostLockGates.acquire(id)
@@ -241,7 +282,7 @@ func ReadStateBytes(path string) ([]byte, error) {
 	if err != nil {
 		return nil, newError(ErrCodeStateUnreadable, "fstat host state failed", err)
 	}
-	if !isSafeFileInfo(before) {
+	if !isSafeFileInfoForDir(filepath.Dir(path), before) {
 		return nil, newError(ErrCodeUnsafeHostState, "host state file failed safety checks", nil)
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, MaxStateBytes+1))
@@ -304,12 +345,20 @@ func publishStateBytes(path string, content []byte, overwrite bool) error {
 }
 
 func writeTempSynced(tmpPath string, content []byte) error {
-	fd, err := unix.Open(tmpPath, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	sharedGid, shared := isSharedGroupDir(filepath.Dir(tmpPath))
+	filePerm := os.FileMode(0o600)
+	if shared {
+		filePerm = 0o660
+	}
+	fd, err := unix.Open(tmpPath, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(filePerm))
 	if err != nil {
 		return err
 	}
 	file := os.NewFile(uintptr(fd), tmpPath)
-	err = file.Chmod(0o600)
+	if shared {
+		_ = file.Chown(-1, int(sharedGid))
+	}
+	err = file.Chmod(filePerm)
 	for len(content) > 0 && err == nil {
 		var n int
 		n, err = file.Write(content)

@@ -526,7 +526,7 @@ func TestBatchRunnerParityHandoffResumeAndDBFinalization(t *testing.T) {
 			case "budget_exhausted":
 				planDir = planBudget
 				st, _ := OpenOrCreateBatchStateWithOptions(BatchOpenOptions{PlanDir: planBudget, OutputRoot: batchDir, SourceIdentity: strings.Repeat("d", 64)})
-				remainBudget := pick(goruntime.GOOS == "windows", 2.5, 0.75)
+				remainBudget := pick(goruntime.GOOS == "windows", 6.0, 1.0)
 				sealBatchRunFixture(t, st, asMapSlice(st.Plan["trials"])[0], fmt.Sprintf("20261220T000000Z-%032x", i+1), 200.0-remainBudget, true)
 				var preflightAt atomic.Pointer[time.Time]
 				basePF := preflight

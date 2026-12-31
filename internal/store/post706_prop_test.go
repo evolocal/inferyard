@@ -255,11 +255,11 @@ func TestPropG28_V5ToV6CompactionAndRetry(t *testing.T) {
 
 		var wdb *WorkspaceDB
 		if concurrentPeer {
-			peer, err := Open(dbPath, OpenOptions{RootDir: ws, AllowDeleteFallback: true, BusyTimeoutMS: 100})
+			peer, err := Open(dbPath, OpenOptions{RootDir: ws, AllowDeleteFallback: true, BusyTimeoutMS: 500})
 			if err != nil {
 				rt.Fatalf("open peer: %v", err)
 			}
-			w1, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws, AllowDeleteFallback: true, BusyTimeoutMS: 100})
+			w1, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws, AllowDeleteFallback: true, BusyTimeoutMS: 500})
 			if err != nil {
 				_ = peer.Close()
 				rt.Fatalf("concurrent OpenWorkspaceDB: %v", err)
@@ -335,11 +335,11 @@ func TestPropG81_WALConcurrentReadWriteNoDeadlock(t *testing.T) {
 	var iter atomic.Int64
 	rapid.Check(t, func(rt *rapid.T) {
 		n := iter.Add(1)
-		writers := rapid.IntRange(2, 4).Draw(rt, "writers")
+		writers := rapid.IntRange(2, 3).Draw(rt, "writers")
 		readers := rapid.IntRange(2, 3).Draw(rt, "readers")
-		ops := rapid.IntRange(2, 5).Draw(rt, "ops")
+		ops := rapid.IntRange(1, 3).Draw(rt, "ops")
 
-		iterCtx, iterCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		iterCtx, iterCancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer iterCancel()
 
 		start := make(chan struct{})

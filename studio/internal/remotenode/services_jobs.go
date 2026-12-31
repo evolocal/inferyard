@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"maps"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -952,14 +951,7 @@ func encodeDisplayCommand(argv []string) json.RawMessage {
 }
 
 func isServicePortAvailable(port int, lanAccess bool) bool {
-	for _, host := range pick(lanAccess, []string{"127.0.0.1", "0.0.0.0"}, []string{"127.0.0.1"}) {
-		ln, err := net.Listen("tcp4", fmt.Sprintf("%s:%d", host, port))
-		if err != nil {
-			return false
-		}
-		_ = ln.Close()
-	}
-	return true
+	return supervisor.IsLoopbackPortAvailable(port, lanAccess)
 }
 
 func allocateServicePort(reserved map[int]struct{}, lanAccess bool) (int, error) {

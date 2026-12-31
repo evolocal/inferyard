@@ -653,7 +653,9 @@ func TestSettingsHFMirrorHeadless(t *testing.T) {
 				t.Setenv("HF_ENDPOINT", tc.envEndpoint)
 				svc, s, drain := t4SettingsState(t, core.UserSettings{UseHFMirror: ptr(tc.initialOn)})
 				entered, release := make(chan struct{}, 4), make(chan struct{})
-				var canceled atomic.Bool
+				var released, canceled atomic.Bool
+				closeRelease := func() { emitIf(released.CompareAndSwap(false, true), func() { close(release) }) }
+				t.Cleanup(closeRelease)
 				t.Cleanup(core.SetTestProbeHFMirror(func(ctx context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
 					entered <- struct{}{}
 					select {
@@ -675,7 +677,7 @@ func TestSettingsHFMirrorHeadless(t *testing.T) {
 						t.Fatal("expected probing=true while in flight")
 					}
 					click(t, tt, tr("settings.hf_mirror.switch_label"))
-					close(release)
+					emitIf(!tc.wantCancel, closeRelease)
 					drain(t, 1)
 				} else {
 					s.startHFMirrorProbe(tc.initialOn)
@@ -685,10 +687,7 @@ func TestSettingsHFMirrorHeadless(t *testing.T) {
 						t.Fatalf("UpdateSettings: %+v", apiErr)
 					}
 					s.applySettings(updated)
-					if !tc.wantCancel {
-						close(release)
-						drain(t, 1)
-					}
+					emitIf(!tc.wantCancel, func() { closeRelease(); drain(t, 1) })
 				}
 				if tc.wantCancel {
 					for d := time.Now().Add(2 * time.Second); !canceled.Load() && time.Now().Before(d); time.Sleep(10 * time.Millisecond) {

@@ -210,14 +210,14 @@ func isSQLiteBusyError(err error) bool {
 }
 
 func queryJournalMode(ctx context.Context, writer *sql.DB, stmt string, busyMS int) (mode string, retErr error) {
+	conn, err := writer.Conn(ctx)
+	if err != nil {
+		return "", err
+	}
 	budget := time.Duration(busyMS) * time.Millisecond
 	deadline := time.Now().Add(budget)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
-	}
-	conn, err := writer.Conn(ctx)
-	if err != nil {
-		return "", err
 	}
 	adjusted := false
 	defer func() {
@@ -240,7 +240,7 @@ func queryJournalMode(ctx context.Context, writer *sql.DB, stmt string, busyMS i
 			return "", ctx.Err()
 		}
 		rem := time.Until(deadline)
-		if rem <= 0 {
+		if rem <= 0 && attempt > 0 {
 			if lastBusy != nil {
 				return "", lastBusy
 			}

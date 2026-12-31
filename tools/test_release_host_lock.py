@@ -381,6 +381,54 @@ class ReleaseHostLockTests(unittest.TestCase):
         self.assertEqual((rc_err, out_err.get("run_model_here")), (2, None))
         self.assertIn("Unexpected Linux host lock check failure", stderr_err)
 
+    def test_unix_env_override_cannot_blind_default_or_shared_host_lock(self) -> None:
+        if release_host_lock._FCNTL is None:
+            self.skipTest("Unix flock host lock test requires fcntl")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env_dir = root / "env-override-empty"
+            default_dir = root / "default-var-tmp"
+            shared_dir = root / "shared-lock"
+            env_dir.mkdir(mode=0o700)
+            default_dir.mkdir(mode=0o700)
+            shared_dir.mkdir(mode=0o770)
+            os.chmod(shared_dir, 0o770)
+
+            (default_dir / "inferyard-host.state.json").write_text(
+                json.dumps({"dirty": True, "run_id": "xd-live-bench", "server_pid": 48516}),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"INFERYARD_HOST_LOCK_DIR": str(env_dir)}, clear=False):
+                dirs = release_host_lock._unix_host_lock_dirs(
+                    None, default_dir=default_dir, shared_dir=shared_dir
+                )
+                self.assertEqual(dirs, [env_dir, shared_dir, default_dir])
+                reason = release_host_lock._check_unix_host_lock(
+                    None, default_dir=default_dir, shared_dir=shared_dir
+                )
+            self.assertIsNotNone(reason)
+            assert reason is not None
+            self.assertIn("xd-live-bench", reason)
+
+            (default_dir / "inferyard-host.state.json").unlink()
+            (shared_dir / "inferyard-host.state.json").write_text(
+                json.dumps({"dirty": True, "run_id": "shared-live-bench", "server_pid": 5555}),
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"INFERYARD_HOST_LOCK_DIR": ""}, clear=False):
+                reason_shared = release_host_lock._check_unix_host_lock(
+                    None, default_dir=default_dir, shared_dir=shared_dir
+                )
+            self.assertIsNotNone(reason_shared)
+            assert reason_shared is not None
+            self.assertIn("shared-live-bench", reason_shared)
+
+            world_dir = root / "world-shared"
+            world_dir.mkdir()
+            os.chmod(world_dir, 0o775)
+            self.assertFalse(release_host_lock._is_verified_shared_group_dir(world_dir))
+            self.assertTrue(release_host_lock._is_verified_shared_group_dir(shared_dir))
+
 
 if __name__ == "__main__":
     unittest.main()

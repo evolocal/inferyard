@@ -689,15 +689,16 @@ func addProcessReservedPorts(exclude map[int]bool) {
 	processReservedPortsMu.Unlock()
 }
 func listenTCPPort(host string, port int) (int, error) {
-	ln, err := net.Listen("tcp", net.JoinHostPort(cmp.Or(host, "127.0.0.1"), strconv.Itoa(port)))
+	if host == "" || host == "127.0.0.1" || host == "localhost" {
+		return supervisor.ReserveLoopbackPort(port)
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return 0, err
 	}
-	defer ln.Close()
-	if addr, ok := ln.Addr().(*net.TCPAddr); ok && addr.Port > 0 {
-		return addr.Port, nil
-	}
-	return 0, errors.New("unexpected listener address")
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	_ = ln.Close()
+	return pick(ok && addr.Port > 0, addr.Port, 0), pick(ok && addr.Port > 0, error(nil), errors.New("unexpected listener address"))
 }
 func listenPortOnHost(host string, port int) (int, error) {
 	if host == "" || host == "127.0.0.1" || host == "localhost" {
