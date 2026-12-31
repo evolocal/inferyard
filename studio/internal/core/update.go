@@ -1033,7 +1033,7 @@ $deadline = [DateTime]::UtcNow.AddSeconds(60)
 while ([DateTime]::UtcNow -lt $deadline) { if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 150 }
 $exitCode = -1
 try {
-  $res = Start-Process -FilePath $InstallerPath -ArgumentList @('/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$InstallDir+'"')) -Wait -PassThru
+  $daemonExe = Join-Path $InstallDir 'bin\inferyardd.exe'; if (Test-Path -LiteralPath $daemonExe -PathType Leaf) { try { & $daemonExe node shutdown --reason studio_update *> $null; if ($LASTEXITCODE -eq 0) { $dd = [DateTime]::UtcNow.AddSeconds(5); while ([DateTime]::UtcNow -lt $dd) { if (-not (Get-Process -Name inferyardd -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $daemonExe })) { break }; Start-Sleep -Milliseconds 100 } } } catch {} }; $res = Start-Process -FilePath $InstallerPath -ArgumentList @('/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$InstallDir+'"')) -Wait -PassThru
   if ($null -ne $res) { $exitCode = [int]$res.ExitCode }
 } catch { $exitCode = -1 } finally {
   if ($exitCode -ne 0 -and $ErrorRecordPath) {

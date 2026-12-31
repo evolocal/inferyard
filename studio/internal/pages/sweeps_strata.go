@@ -344,7 +344,7 @@ func (v *viewState) buildPresetFromStrataTuneJob(job *core.StrataAutoTuneJob, pr
 		ContextSize: ctxSize,
 		Formal:      caps.SupportsFormalMode,
 	}
-	if job.Result != nil && !job.Result.Overlay.IsEmpty() {
+	if job.Result != nil && !core.IsStrataTuneLeaning(job.Result.Outcome) && !job.Result.Overlay.IsEmpty() {
 		if spec.UsesOverlayConfig {
 			preset.StrataTuning = cloneStrataOverlayUI(&job.Result.Overlay)
 		} else {

@@ -2458,7 +2458,7 @@ func ProjectRemoteRuntimeSlice(snap NodeSnapshot) NodeRuntimeSlice {
 func (s *Service) ReadNodeRuntime(nodeID string) (NodeRuntimeSlice, uint64, error) {
 	targetID, cursor := CanonicalNodeID(nodeID), uint64(0)
 	if targetID == LocalNodeID && s.localOwner != nil {
-		if err := s.localOwner.syncBusIfChanged(s.ctx, s.Bus); err != nil {
+		if err := s.syncLocalOwnerState(s.ctx); err != nil {
 			return NodeRuntimeSlice{}, 0, err
 		}
 	}
@@ -2503,7 +2503,7 @@ func (s *Service) PollRuntimeDelta(nodeID string, afterCursor uint64) (RuntimeDe
 		return reproject(true, "no_bus", 0)
 	}
 	if targetID == LocalNodeID && s.localOwner != nil {
-		if err := s.localOwner.syncBusIfChanged(s.ctx, s.Bus); err != nil {
+		if err := s.syncLocalOwnerState(s.ctx); err != nil {
 			return RuntimeDelta{NodeID: targetID, NextCursor: afterCursor}, err
 		}
 	}

@@ -98,10 +98,10 @@ func TestFreezeAndReadTuningComparisonPlan(t *testing.T) {
 		sched string
 		sides []string
 	}{
+		{"", []string{"a", "b", "b", "a"}},
 		{TuningScheduleABBA, []string{"a", "b", "b", "a"}},
-		{TuningScheduleABAB, []string{"a", "b", "a", "b", "a", "b"}},
 	} {
-		outDir := filepath.Join(t.TempDir(), "plan-"+tc.sched)
+		outDir := filepath.Join(t.TempDir(), "plan-"+cmpOr(tc.sched, "default"))
 		plan, err := FreezeTuningComparisonPlan(TuningComparisonPlanOptions{
 			LeftConfigs: []string{baseFix.candidatePath}, RightConfigs: []string{rightPath}, Schedule: tc.sched, Destination: outDir,
 		})
@@ -112,7 +112,7 @@ func TestFreezeAndReadTuningComparisonPlan(t *testing.T) {
 			t.Fatalf("IsTuningComparisonPlanFile mismatch for %s", tc.sched)
 		}
 		frozen, err := ReadFrozenTuningPlan(outDir)
-		if err != nil || frozen.Schedule != tc.sched || len(frozen.Slots) != len(tc.sides) || plan["plan_sha256"] != frozen.Plan["plan_sha256"] {
+		if err != nil || frozen.Schedule != TuningScheduleABBA || len(frozen.Slots) != len(tc.sides) || plan["plan_sha256"] != frozen.Plan["plan_sha256"] {
 			t.Fatalf("ReadFrozenTuningPlan(%s) failed: err=%v", tc.sched, err)
 		}
 		for i, want := range tc.sides {
@@ -136,7 +136,16 @@ func TestFreezeAndReadTuningComparisonPlan(t *testing.T) {
 	if _, err := ReadFrozenTuningPlan(badPath); !evidence.IsEvidenceCode(err, "plan_content_hash_mismatch") {
 		t.Fatalf("tampered plan err = %v", err)
 	}
-	if _, err := FreezeTuningComparisonPlan(TuningComparisonPlanOptions{LeftConfigs: []string{baseFix.candidatePath}, RightConfigs: []string{rightPath}, Schedule: "ab"}); err == nil {
-		t.Fatal("expected error for invalid schedule")
+	for _, badSched := range []string{"ab", "abab", "aabb"} {
+		if _, err := FreezeTuningComparisonPlan(TuningComparisonPlanOptions{LeftConfigs: []string{baseFix.candidatePath}, RightConfigs: []string{rightPath}, Schedule: badSched}); err == nil {
+			t.Fatalf("expected error for non-ABBA schedule %q", badSched)
+		}
 	}
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

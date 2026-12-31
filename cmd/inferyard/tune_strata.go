@@ -156,7 +156,7 @@ func handleTuneStrata(args []string) int {
 	}
 
 	writtenPath := ""
-	if res.Outcome == "tuned" || a.has("out") {
+	if res.Outcome == "tuned" || (a.has("out") && res.Outcome != tuning.VerdictLeaning) {
 		outPath := a.s("out")
 		if outPath == "" {
 			cwd, cErr := os.Getwd()
@@ -348,6 +348,8 @@ func printStrataTuneResultHuman(w io.Writer, modelName string, ctxSize int, res 
 	targetCfg := cmp.Or(writtenPath, baseCfg)
 	if writtenPath != "" {
 		_, _ = fmt.Fprintf(w, "\nMaterialized tuned config:\n  %s\n", writtenPath)
+	} else if res.Outcome == tuning.VerdictLeaning {
+		_, _ = fmt.Fprintln(w, "\nCandidate win not confirmed (downgraded to leaning); no tuned override written.")
 	} else {
 		_, _ = fmt.Fprintln(w, "\nDefault config already performed best; no tuned override written.")
 	}

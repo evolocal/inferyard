@@ -173,3 +173,20 @@ func TestCLIOfflineMetadataInvariant(t *testing.T) {
 		t.Errorf("--schema studio_report returned invalid JSON Schema: err=%v", err)
 	}
 }
+
+
+func TestRepositoryHygieneNoTrackedBinariesOrOversizedFiles(t *testing.T) {
+	root := repoRoot(t)
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		py, err = exec.LookPath("python")
+	}
+	if err != nil {
+		t.Skip("python interpreter not found in PATH")
+	}
+	cmd := exec.Command(py, filepath.Join(root, "tools", "check_repo_hygiene.py"), "--tracked", "--repo-root", root)
+	cmd.Dir = root
+	if out, runErr := cmd.CombinedOutput(); runErr != nil {
+		t.Fatalf("repository hygiene check failed: %v\n%s", runErr, out)
+	}
+}

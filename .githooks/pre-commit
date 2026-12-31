@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+ROOT=$(git rev-parse --show-toplevel)
+if command -v python3 >/dev/null 2>&1; then
+  exec python3 "$ROOT/tools/check_repo_hygiene.py" --staged --repo-root "$ROOT"
+fi
+exec python "$ROOT/tools/check_repo_hygiene.py" --staged --repo-root "$ROOT"

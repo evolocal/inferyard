@@ -257,7 +257,7 @@ func (d *Daemon) serveConn(sess *connSession) {
 		}
 		d.mu.Unlock()
 		if sess.clientID != "" && !sess.graceful && !closing {
-			res, discErr := d.handleDisconnect(sess.id, sess.clientID, sess.clientKind, false)
+			res, discErr := d.handleDisconnect(sess.id, sess.clientID, sess.clientKind, false, false)
 			if discErr != nil || len(res.FailedServices) > 0 {
 				d.logger().Warn("localnode_disconnect_cleanup_failed",
 					"conn_id", sess.id,
@@ -345,8 +345,9 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 		ContextSize        int64  `json:"context_size"`
 		JobID              string `json:"job_id"`
 		OwnerClientID      string `json:"owner_client_id"`
-		StopOwnedServices  bool   `json:"stop_owned_services"`
-		Force              bool   `json:"force"`
+		StopOwnedServices    bool   `json:"stop_owned_services"`
+		StopUnleasedSameKind bool   `json:"stop_unleased_same_kind"`
+		Force                bool   `json:"force"`
 		Reason             string `json:"reason"`
 	}
 	if len(rawParams) > 0 && method != "StartService" {
@@ -491,7 +492,7 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 			return nil, errors.New("client_id mismatch")
 		}
 		sess.graceful = true
-		return d.handleDisconnect(sess.id, sess.clientID, sess.clientKind, p.StopOwnedServices)
+		return d.handleDisconnect(sess.id, sess.clientID, sess.clientKind, p.StopOwnedServices, p.StopUnleasedSameKind)
 	default:
 		return nil, fmt.Errorf("unknown method: %s", method)
 	}

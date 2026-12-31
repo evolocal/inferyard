@@ -137,4 +137,13 @@ printf '{"ok":true,"result":{"gain_pct":15.4,"pairs":4,"faster_pairs":4,"base":{
 	})
 	want(t, code == 0 && strings.Contains(defOut, modelDef) && !strings.Contains(defOut, "inferyard-tune-base-"),
 		"default_confirmed next-step should reference persistent model path: code=%d out=%s err=%s", code, defOut, defErr)
+
+	instLean, modelLean := makeFakeStrataCLILayout(t, `printf '{"ok":true,"result":{"outcome":"leaning","code":"abba_baseline_drift","gain_pct":8.5,"settings":{"args":{"--kv-grow":true}}}}\n'`)
+	leanOutCfg := filepath.Join(t.TempDir(), "should-not-exist.json")
+	code, leanOut, leanErr := captureStdio(t, func() int {
+		return run([]string{"tune", "strata", "--engine-dir", instLean, "--model", modelLean, "--context", "8192", "--out", leanOutCfg, "--json"})
+	})
+	want(t, code == 0 && strings.Contains(leanOut, `"status":"leaning"`), "leaning strata run failed: code=%d err=%s out=%s", code, leanErr, leanOut)
+	_, statErr := os.Stat(leanOutCfg)
+	want(t, os.IsNotExist(statErr), "leaning strata run must not materialize tuned config: err=%v", statErr)
 }

@@ -7,9 +7,86 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	embeddedbenchmarks "inferyard/internal/embedded/benchmarks"
 )
+
+var (
+	builtinHashesOnce   sync.Once
+	builtinContentHashM map[string]string
+)
+
+func builtinContentHashes() map[string]string {
+	builtinHashesOnce.Do(func() {
+		builtinContentHashM = map[string]string{}
+		_, entries, err := loadCatalogOnce()
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			rel, _ := entry["file"].(string)
+			raw, err := readEmbeddedResource(rel)
+			if err != nil {
+				continue
+			}
+			doc, err := parseStrictObject(raw, "document")
+			if err != nil {
+				continue
+			}
+			bid, _ := doc["bundle_id"].(string)
+			if bid == "" {
+				continue
+			}
+			if dig, err := ContentHash(doc); err == nil && dig != "" {
+				builtinContentHashM[bid] = dig
+			}
+		}
+	})
+	return builtinContentHashM
+}
+
+func isFrozenBuiltinBundle(doc map[string]any) bool {
+	if doc == nil {
+		return false
+	}
+	bid, _ := doc["bundle_id"].(string)
+	if bid == "" {
+		return false
+	}
+	wantHash, ok := builtinContentHashes()[bid]
+	if !ok || wantHash == "" {
+		return false
+	}
+	gotHash, err := ContentHash(doc)
+	return err == nil && gotHash == wantHash
+}
+
+func ValidateStandaloneBundleBytes(raw []byte) (map[string]any, error) {
+	doc, err := ValidateBundleBytes(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateStandaloneWorkload(doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+func ValidateStandaloneWorkload(doc map[string]any) error {
+	if doc == nil {
+		return &ContractError{Field: "bundle", Reason: "bundle must be a JSON object"}
+	}
+	if inline, ok := doc["metadata"].(map[string]any); ok && hasNonEmptyLocalizedText(inline["predicts_workload"]) {
+		return nil
+	}
+	if isFrozenBuiltinBundle(doc) {
+		if entry := matchingCatalogEntry(doc, ""); entry != nil && hasNonEmptyLocalizedText(entry["predicts_workload"]) {
+			return nil
+		}
+	}
+	return &ContractError{Field: "bundle.metadata.predicts_workload", Reason: "required field missing"}
+}
 
 func List() (map[string]any, error) {
 	_, entries, err := loadCatalogOnce()
@@ -144,6 +221,9 @@ func verifyLocalBundle(resolved string) (map[string]any, error) {
 	if err := validateBundleSemantics(doc); err != nil {
 		return nil, err
 	}
+	if err := ValidateStandaloneWorkload(doc); err != nil {
+		return nil, err
+	}
 	return verifyOne(name, raw, resolved, nil, doc)
 }
 
@@ -188,21 +268,22 @@ func verifyOne(name string, raw []byte, source string, entry, doc map[string]any
 		tags = []any{}
 	}
 	return map[string]any{
-		"name":            name,
-		"bundle_id":       doc["bundle_id"],
-		"version":         doc["version"],
-		"language":        doc["language"],
-		"task_protocol":   doc["task_protocol"],
-		"case_count":      len(cases),
-		"categories":      categories,
-		"default":         isDefault,
-		"display_name":    meta["display_name"],
-		"description":     meta["description"],
-		"tags":            tags,
-		"execution_hints": hints,
-		"content_sha256":  digest,
-		"file_sha256":     sha256Hex(raw),
-		"source":          source,
+		"name":              name,
+		"bundle_id":         doc["bundle_id"],
+		"version":           doc["version"],
+		"language":          doc["language"],
+		"task_protocol":     doc["task_protocol"],
+		"case_count":        len(cases),
+		"categories":        categories,
+		"default":           isDefault,
+		"display_name":      meta["display_name"],
+		"description":       meta["description"],
+		"predicts_workload": meta["predicts_workload"],
+		"tags":              tags,
+		"execution_hints":   hints,
+		"content_sha256":    digest,
+		"file_sha256":       sha256Hex(raw),
+		"source":            source,
 	}, nil
 }
 

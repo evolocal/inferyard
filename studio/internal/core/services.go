@@ -1329,11 +1329,15 @@ func probeServerPortNative(port int, excludePIDs []int) (ExternalConnProbe, bool
 	return ExternalConnProbe{ExclusivityExternal, now(), clients, len(clients), port, selfPID, excPIDs, details}, allAttr, !allAttr
 }
 func (s *Service) ProbeServiceConnections(ctx context.Context, serviceID string) ExternalConnProbe {
+	id := strings.TrimSpace(serviceID)
+	s.localOwner.refreshIfChanged(ctx)
 	var port int
 	var exclude []int
 	s.withLock(func() {
-		if e := s.findManagedEntryLocked(strings.TrimSpace(serviceID)); e != nil {
+		if e := s.findManagedEntryLocked(id); e != nil {
 			port, exclude = cmp.Or(e.state.Port, portFromEndpoint(e.state.Endpoint)), entryProcessPIDsLocked(e)
+		} else {
+			port, exclude = s.localOwnerServiceProbeLocked(id)
 		}
 	})
 	if port <= 0 {
@@ -1352,11 +1356,12 @@ func (s *Service) managedPIDsOnPort(port int) []int {
 				pids = append(pids, entryProcessPIDsLocked(e)...)
 			}
 		}
-		return pids
+		return append(pids, s.localOwnerPIDsOnPortLocked(port)...)
 	})
 }
 func (s *Service) ProbeEndpointConnections(ctx context.Context, endpoint string, extra ...int) ExternalConnProbe {
 	if port := portFromEndpoint(endpoint); port > 0 {
+		s.localOwner.refreshIfChanged(ctx)
 		return ProbePortExternalConnections(ctx, port, append(s.managedPIDsOnPort(port), proctree.UniquePositivePIDs(extra)...))
 	}
 	return ExternalConnProbe{Status: ExclusivityUnknown}
@@ -1366,6 +1371,7 @@ func (s *Service) CloseInterferenceProcess(ctx context.Context, req platforms.Pr
 	if len(req.Targets) == 0 {
 		return platforms.ProcessCloseResult{Status: "blocked"}, Err("invalid_request")
 	}
+	s.localOwner.refreshIfChanged(ctx)
 	type closeTgt struct {
 		serviceID  string
 		primary    bool
@@ -1393,6 +1399,9 @@ func (s *Service) CloseInterferenceProcess(ctx context.Context, req platforms.Pr
 				record(id, o.state, false)
 			}
 		}
+		s.recordLocalOwnerCloseTargetsLocked(func(pid int, svcID string, ticks int64) {
+			byPID[pid] = closeTgt{serviceID: svcID, startTicks: ticks}
+		})
 	})
 	var managedStopped []int
 	var extTargets []platforms.ProcessCloseTarget

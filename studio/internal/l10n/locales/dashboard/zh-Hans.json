@@ -1,7 +1,7 @@
 {
   "dashboard.assets.missing_body": "请先在总览、模型或引擎页下载模型并安装引擎，再开始测评。",
   "dashboard.assets.missing_title": "暂无可用模型或引擎",
-  "dashboard.bundle.desc_core": "中文综合能力",
+  "dashboard.bundle.desc_core": "中文指令可靠性代理指标（6 类可核验中文任务，非笼统模型质量）",
   "dashboard.bundle.desc_os_ops": "在确定性虚拟 Windows / Linux / macOS 环境中通过多轮 Tool Calling 完成系统排障与安全红线防御",
   "dashboard.bundle.desc_pelican": "SVG 动画绘图测评题集",
   "dashboard.bundle.desc_vision": "文档识图、图表解析、结构理解、空间推理与开发多图对比",

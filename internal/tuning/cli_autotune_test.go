@@ -749,7 +749,7 @@ pstep = int(args[args.index("--prefill-step-size") + 1]) if "--prefill-step-size
 if pstep == 4096:
     sys.stderr.write("unsupported_mlx_tuning_param:prefill_step_size=4096\n")
     sys.exit(2)
-delay = 0.008 if pstep == 2048 else 0.120
+decode_tps = 120.0 if pstep == 2048 else 60.0
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -768,9 +768,8 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b": generation pending\n\n"); self.wfile.flush()
         self.wfile.write(b'data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}\n\n'); self.wfile.flush()
-        time.sleep(delay)
         self.wfile.write(b'data: {"choices":[{"index":0,"delta":{"content":" there"}}]}\n\n'); self.wfile.flush()
-        self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":32,"completion_tokens":16}}\n\n')
+        self.wfile.write(f'data: {{"choices":[],"usage":{{"prompt_tokens":32,"completion_tokens":16}},"timings":{{"predicted_per_second":{decode_tps},"prompt_per_second":500.0}}}}\n\n'.encode())
         self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
 
 http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
@@ -821,7 +820,7 @@ assert args[:2] == ["-m", "vllm.entrypoints.openai.api_server"], f"bad argv: {ar
 assert args.count("--gpu-memory-utilization") == 1, f"duplicate gpu util: {args}"
 port = int(args[args.index("--port") + 1])
 util = args[args.index("--gpu-memory-utilization") + 1]
-delay = 0.008 if util == "0.90" else 0.120
+decode_tps = 120.0 if util == "0.90" else 60.0
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -837,9 +836,8 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         self.wfile.write(b'data: {"choices":[{"index":0,"delta":{"content":"tok1"}}]}\n\n'); self.wfile.flush()
-        time.sleep(delay)
         self.wfile.write(b'data: {"choices":[{"index":0,"delta":{"content":"tok2"}}]}\n\n'); self.wfile.flush()
-        self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":40,"completion_tokens":20}}\n\n')
+        self.wfile.write(f'data: {{"choices":[],"usage":{{"prompt_tokens":40,"completion_tokens":20}},"timings":{{"predicted_per_second":{decode_tps},"prompt_per_second":500.0}}}}\n\n'.encode())
         self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
 
 http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()

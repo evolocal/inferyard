@@ -138,9 +138,10 @@ func TestPreflightRealBundleCountsAndDynamicETAHeadless(t *testing.T) {
 			extCases[i] = map[string]any{"case_id": "ext-c", "category": "qa"}
 		}
 		if errs := bundles.SetExternalSuites([]bundles.ExternalSuite{{
-			Name:    "ext:custom-40q",
-			Version: "1.0.0",
-			Cases:   extCases,
+			Name:             "ext:custom-40q",
+			Version:          "1.0.0",
+			PredictsWorkload: "Custom Q&A evaluation workload",
+			Cases:            extCases,
 		}}); len(errs) > 0 {
 			t.Fatalf("SetExternalSuites: %v", errs)
 		}

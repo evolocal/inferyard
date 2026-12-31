@@ -99,7 +99,7 @@ func (b *localOwnerBridge) refreshIfChanged(ctx context.Context) *ApiError {
 	if ctx != nil && ctx.Err() != nil {
 		return Err("cancelled")
 	}
-	ping, cfg, apiErr := b.pingRaw(ctx)
+	ping, _, apiErr := b.pingRaw(ctx)
 	if apiErr != nil {
 		return apiErr
 	}
@@ -108,7 +108,7 @@ func (b *localOwnerBridge) refreshIfChanged(ctx context.Context) *ApiError {
 	restarted := hasCache && (b.cachePID != ping.PID || b.cacheTicks != ping.StartTicks)
 	changed := !hasCache || b.cachePID != ping.PID || b.cacheTicks != ping.StartTicks || ping.Revision != b.cacheRevision
 	b.cacheMu.Unlock()
-	handshakeErr := localnode.ValidateHandshake(ping, cfg)
+	handshakeErr := localnode.ValidateHandshake(ping, b.effectiveDialConfig(ping))
 	if restarted || handshakeErr != nil {
 		fresh, rErr := b.reconnect(ctx)
 		if rErr != nil {
@@ -118,7 +118,7 @@ func (b *localOwnerBridge) refreshIfChanged(ctx context.Context) *ApiError {
 		if pErr != nil {
 			return localOwnerRPCError(pErr)
 		}
-		if hErr := localnode.ValidateHandshake(freshPing, cfg); hErr != nil {
+		if hErr := localnode.ValidateHandshake(freshPing, b.effectiveDialConfig(freshPing)); hErr != nil {
 			return localOwnerRPCError(hErr)
 		}
 		ping, changed = freshPing, true
@@ -461,6 +461,7 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		WebUIDisabled: st.WebUIDisabled, Pid: rec.PID, StartTicks: rec.StartTicks, Endpoint: endpoint, LogPath: logPath, Candidate: slug,
 	}
 	s.localOwner.setServiceMeta(state)
+	s.invalidateGatewayEndpoints(endpoint)
 	releasePort()
 	if s.Bus != nil {
 		s.pub("services.state", map[string]any{"services": s.ManagedServices()})

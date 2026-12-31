@@ -49,7 +49,7 @@ type (
 )
 
 func daemonCapabilities() []string {
-	return []string{"handshake", "drain", "idle_exit", "stop_owned_override"}
+	return []string{"handshake", "drain", "idle_exit", "stop_owned_override", "stop_unleased_same_kind"}
 }
 
 func validateClientProtocol(minV, maxV int) (int, error) {

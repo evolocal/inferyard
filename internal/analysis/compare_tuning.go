@@ -141,9 +141,25 @@ func tuningMedianPtr(vals []float64) *float64 {
 	return ptr(tuning.Percentile(vals, 0.50))
 }
 
+func hasABBASandwichSlots(slots []config.TuningComparisonSlot) bool {
+	want := []string{"a", "b", "b", "a"}
+	if len(slots) != len(want) {
+		return false
+	}
+	for i, side := range want {
+		if slots[i].Side != side {
+			return false
+		}
+	}
+	return true
+}
+
 func AnalyzeTuningComparison(frozen *config.FrozenTuningPlan, blockDirs []string, opts TuningCompareOptions) (*TuningComparisonResult, error) {
 	if frozen == nil || frozen.Plan == nil {
 		return nil, &ContractError{Field: "tuning_compare.plan", Reason: "frozen tuning plan is required"}
+	}
+	if frozen.Schedule != config.TuningScheduleABBA || !hasABBASandwichSlots(frozen.Slots) {
+		return nil, &ContractError{Field: "tuning_compare.schedule", Reason: fmt.Sprintf("tuning comparison requires abba sandwich schedule (a,b,b,a), got %q with %d slots", frozen.Schedule, len(frozen.Slots))}
 	}
 	if len(blockDirs) != len(frozen.Slots) {
 		return nil, &ContractError{Field: "tuning_compare.blocks", Reason: fmt.Sprintf("schedule %s requires %d block directories, got %d", frozen.Schedule, len(frozen.Slots), len(blockDirs))}
@@ -216,13 +232,9 @@ func AnalyzeTuningComparison(frozen *config.FrozenTuningPlan, blockDirs []string
 		}
 		return out
 	}
-	var base1, cand, base2, pairedDeltas []float64
-	var pairs [][2]int
-	if frozen.Schedule == config.TuningScheduleABAB && len(blocks) == 6 {
-		base1, cand, base2, pairs = collectSpd(0, 2), collectSpd(1, 3, 5), collectSpd(4), [][2]int{{0, 1}, {2, 3}, {4, 5}}
-	} else if len(blocks) == 4 {
-		base1, cand, base2, pairs = collectSpd(0), collectSpd(1, 2), collectSpd(3), [][2]int{{0, 1}, {3, 2}}
-	}
+	base1, cand, base2 := collectSpd(0), collectSpd(1, 2), collectSpd(3)
+	pairs := [][2]int{{0, 1}, {3, 2}}
+	var pairedDeltas []float64
 	addDelta := func(b, c float64) {
 		if isPos(b) && isPos(c) {
 			pairedDeltas = append(pairedDeltas, (c-b)/b)

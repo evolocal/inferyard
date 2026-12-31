@@ -333,6 +333,7 @@ func bindTestWriteBundle(t *testing.T, dir string) string {
 	p, _ := writeCanonicalJSONFixture(t, filepath.Join(dir, "bundle.json"), map[string]any{
 		"schema_version": 3, "bundle_id": "bind-fixture", "version": "fixture-v1", "language": "zh-CN",
 		"license_note": "Synthetic.", "review_records": []any{}, "task_protocol": "quality",
+		"metadata": map[string]any{"predicts_workload": map[string]any{"en": "Unit test fixture workload", "zh-Hans": "单元测试夹具工作负载"}},
 		"answer_policy": map[string]any{
 			"instruction_newlines": "crlf_to_lf", "strip_line_edges": true, "ignore_empty_lines": true,
 			"unicode_normalization": "none", "reasoning": "separate_channel_excluded_content_unchanged",

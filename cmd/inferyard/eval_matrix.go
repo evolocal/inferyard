@@ -391,7 +391,7 @@ func resolveEvalSuite(raw string) (evalSuite, error) {
 	if err != nil {
 		return evalSuite{}, fmt.Errorf("suite bundle %q: %v", raw, err)
 	}
-	if _, err := bundles.ValidateBundleBytes(rawJSON); err != nil {
+	if _, err := bundles.ValidateStandaloneBundleBytes(rawJSON); err != nil {
 		return evalSuite{}, fmt.Errorf("invalid suite bundle %q: %v", raw, err)
 	}
 	base := filepath.Base(resolved)

@@ -3,7 +3,7 @@
   <h1>InferYard</h1>
   <p>
     <strong>Know how local LLMs actually run on your own hardware.</strong><br/>
-    Run models, measure real speed and accuracy, and find the best setup for your machine.
+    Run models, measure real speed and task pass rates, and find the best setup for your machine.
   </p>
   <p>
     <a href="https://github.com/evolocal/inferyard/releases/latest"><strong>Download Studio</strong></a>
@@ -25,8 +25,8 @@
 ## Why InferYard
 
 - **Know what fits your machine:** Recommends compatible models and engines for your hardware, installs or upgrades engines in one click via the Cloudflare R2 mirror (with upstream fallback), and downloads models from Hugging Face (`hf-mirror` by default, with automatic official fallback) or ModelScope.
-- **Trustworthy, reproducible benchmarks:** Evaluates local models on frozen, human-reviewed task sets with deterministic rules—never another model's opinion. Quality, speed, and live resource curves stay separate, and every raw answer stays on disk for verification.
-- **Find the best setup automatically:** Runs standard quality tests, **Long-Context Speed** (`64K`–`256K`), and **Tune** comparisons so you can quickly find the fastest, most accurate combination for your hardware.
+- **Trustworthy, reproducible benchmarks:** Evaluates local models on frozen, human-reviewed task sets with deterministic rules—never another model's opinion. Task pass rates, speed, and live resource curves stay separate, and every raw answer stays on disk for verification.
+- **Find the best setup automatically:** Runs deterministic task-set benchmarks (such as `zh-core` as a proxy for Chinese instruction reliability), **Long-Context Speed** (`64K`–`256K`), and **Tune** comparisons so you can quickly find the fastest, most reliable combination for your hardware.
 - **Run and chat in one workbench:** Runs local OpenAI-compatible model services side by side behind a unified local gateway (`127.0.0.1:11435/v1`) with an integrated **Services → Apps** tab and `inferyard launch` CLI for one-click launch, model selection, and clean config restore across Magpie, Dima, Codex, Pi, DSH, and custom client extensions, live resource monitoring, and a built-in **Chat** supporting **Thinking Mode**.
 - **Native and ready out of the box:** Ships as a lightweight native desktop app ([InferYard Studio](studio/README.md)) bundled with the matching `inferyard` CLI, plus a standalone headless CLI for servers and CI—no Python setup needed to get started.
 - **Scale across multiple machines:** Pairs remote macOS, Windows, and Linux machines in one workspace, exposes remote model services locally, and compares reports across hardware.
@@ -77,16 +77,18 @@ Prebuilt standalone binaries (5 targets: macOS Apple Silicon/Intel, Linux x64/AR
 
 ## Built-in task sets
 
-| Task set | Focus |
-| --- | --- |
-| `zh-core` *(default)* | 120 Chinese tasks across 6 categories: instruction following, information extraction, grounded Q&A, math & logic, text classification, and structured output |
-| `agent-interaction` | Real coding-agent interaction (`dima`, `codex`, and external agent extensions) at `128K`, `200K`, and `256K` measuring cold prefill, warm TTFT, KV cache hit rate, decode curve, and task verification |
-| `zh-smoke` | 24-task quick check across all 6 quality categories |
-| `zh-svg-pelican` | Animated SVG drawing preview in Studio (unscored) |
-| `zh-os-ops` | 30 multi-turn tool-calling system operations and safety-defense tasks across simulated Windows, Linux, and macOS |
-| `zh-vision` | 30 multimodal vision tasks (34 images) across document OCR, chart parsing, structured tables/layouts, spatial reasoning, and developer/multi-frame analysis |
+Each task set targets a specific real-world workload rather than a vague "model quality" label. Every new built-in, standalone, or external task set must declare `predicts_workload` stating what real workload it predicts.
 
-See [benchmarks/README.md](benchmarks/README.md) for details and custom task sets.
+| Task set | Scope | Predicted real-world workload |
+| --- | --- | --- |
+| `zh-core` *(default)* | Proxy for Chinese instruction reliability (not overall model quality): 120 deterministic tasks across instruction following, extraction, grounded Q&A, math, classification, and structured output | Everyday Chinese instruction execution, structured field extraction, grounded Q&A, and schema-bound JSON pipelines |
+| `agent-interaction` | Real coding-agent sessions (`dima`, `codex`, and external agent extensions) at `128K`, `200K`, and `256K` measuring cold prefill, warm TTFT, KV cache hit rate, decode curve, and task verification | Multi-turn local coding-agent debugging in `128K`–`256K` repositories with sustained KV cache reuse |
+| `zh-smoke` | 24-task quick check across all 6 `zh-core` categories | Pre-benchmark serving, chat-template, and scorer plumbing sanity check only (not production capability) |
+| `zh-svg-pelican` | Animated SVG drawing preview in Studio (unscored) | Qualitative visual preview of one-shot SVG vector/animation code generation (not a quantitative predictor) |
+| `zh-os-ops` | 30 multi-turn tool-calling system operations and safety-defense tasks across simulated Windows, Linux, and macOS | Local DevOps and sysadmin agents performing multi-turn shell troubleshooting, config fixes, and safety defense |
+| `zh-vision` | 30 multimodal vision tasks (34 images) across document OCR, chart parsing, structured tables/layouts, spatial reasoning, and developer/multi-frame analysis | Local multimodal assistants handling Chinese document OCR, chart reading, layout parsing, spatial grounding, and dev screenshot comparison |
+
+See [benchmarks/README.md](benchmarks/README.md) for the `predicts_workload` contract and custom task sets.
 
 ## Supported platforms
 

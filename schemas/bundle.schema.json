@@ -33,6 +33,9 @@
         "description": {
           "$ref": "#/$defs/localized_text"
         },
+        "predicts_workload": {
+          "$ref": "#/$defs/localized_text"
+        },
         "tags": {
           "$ref": "#/$defs/non_empty_string_list"
         }

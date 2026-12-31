@@ -69,8 +69,10 @@ var (
 		"running paired abba confirmation":                     "sweep.strata.progress.confirming_abba",
 		"default settings already performed best":              "sweep.strata.result.default_confirmed",
 		"time budget exhausted before paired abba confirmation": "sweep.strata.progress.budget_exhausted_confirm",
-		"abba confirmation failed":                             "sweep.strata.progress.abba_failed",
-		"abba confirmation did not confirm improvement":        "sweep.strata.progress.abba_no_gain",
+		"abba confirmation failed":                                 "sweep.strata.progress.abba_failed",
+		"abba confirmation did not confirm improvement":            "sweep.strata.progress.abba_no_gain",
+		"abba baseline drift exceeded limit; downgraded to leaning": "sweep.strata.progress.abba_baseline_drift",
+		"abba confirmation downgraded result to leaning":           "sweep.strata.progress.abba_leaning",
 	}
 
 	autoTuneProgressPhaseKeys = map[string]string{

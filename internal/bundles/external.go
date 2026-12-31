@@ -14,15 +14,16 @@ const ExternalPrefix = "ext:"
 var externalNameRe = regexp.MustCompile("^ext:[a-z0-9][a-z0-9._-]{0,39}$")
 
 type ExternalSuite struct {
-	Name          string
-	Version       string
-	DisplayName   string
-	Description   string
-	Tags          []string
-	ScorerVersion string
-	NeedsJudge    bool
-	Cases         []map[string]any
-	LoadCases     func(ctx context.Context) ([]map[string]any, error)
+	Name             string
+	Version          string
+	DisplayName      string
+	Description      string
+	PredictsWorkload string
+	Tags             []string
+	ScorerVersion    string
+	NeedsJudge       bool
+	Cases            []map[string]any
+	LoadCases        func(ctx context.Context) ([]map[string]any, error)
 }
 
 type externalSuiteTable struct {
@@ -62,6 +63,10 @@ func SetExternalSuites(suites []ExternalSuite) []error {
 		}
 		if strings.TrimSpace(suite.Version) == "" {
 			errs = append(errs, fmt.Errorf("bundles: external suite %q requires non-empty Version", suite.Name))
+			continue
+		}
+		if strings.TrimSpace(suite.PredictsWorkload) == "" {
+			errs = append(errs, fmt.Errorf("bundles: external suite %q requires non-empty PredictsWorkload", suite.Name))
 			continue
 		}
 		if len(suite.Cases) == 0 && suite.LoadCases == nil {

@@ -53,7 +53,7 @@ description: "Systematic inference parameter tuning for local LLM engines (Apple
 ### 0. 确认目标环境与资产
 - 明确目标机平台、硬件规格与后台状态；路径未知时先执行 `inferyard assets scan --engine-root <engines_dir> --models-root <models_dir> --include-engine-meta`。
 - 在计划中配置 `preflight`（`min_available_ram_gib`、独显补充 `min_free_vram_gib` 与 `forbid_processes`）。
-- **跨引擎家族**防漂移对比走 `inferyard compare-plan` + `inferyard compare-engines`（6-block 交错 `engine-comparison.v1`）；**同引擎家族**参数变体防漂移交错对比直接走 `inferyard compare-plan --mode tuning --schedule abba|abab`（冻结 4-block ABBA 或 6-block ABABAB `tuning-comparison-plan.v1`）+ `inferyard compare-engines --plan <plan_dir> --batch <batch_dir> --out <out_dir> [--ledger <tuning-ledger.jsonl>]`（自动识别输出 `tuning-comparison.v1` + `report.md` 并可选追加 `tuning-ledger.v1`）；快筛阶段可在同一次 `matrix` 会话内置 `baseline` 锚点，禁止跨天单跑直减。
+- **跨引擎家族**防漂移对比走 `inferyard compare-plan` + `inferyard compare-engines`（6-block 交错 `engine-comparison.v1`）；**同引擎家族**参数变体防漂移交错对比统一走 `inferyard compare-plan --mode tuning --schedule abba`（仅保留 4-block ABBA 夹层 `A→B→B→A` 的 `tuning-comparison-plan.v1`）+ `inferyard compare-engines --plan <plan_dir> --batch <batch_dir> --out <out_dir> [--ledger <tuning-ledger.jsonl>]`（自动识别输出 `tuning-comparison.v1` + `report.md` 并可选追加 `tuning-ledger.v1`）；自动调优（`quick` 与 `thorough`）同样必跑 ABBA 夹层复核，一旦基线漂移超限立即降级为 `leaning`，禁止确认候选胜出；快筛阶段可在同一次 `matrix` 会话内置 `baseline` 锚点，禁止跨天单跑直减。
 
 ### 1. 构造并静态校验 `matrix_plan`（单变量变体）
 - 对照 [engine-knobs.md](references/engine-knobs.md) 核实目标引擎 flags 与默认注入项；每轮必含 `label: "baseline"`（`args: []`）。

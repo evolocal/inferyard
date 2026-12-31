@@ -185,7 +185,8 @@ func evalNewTestExtension(t *testing.T, dir string, needsJudge bool, mode string
 	ext, err := NewEvalExtension(dir, &EvalManifest{
 		SchemaVersion: EvalManifestSchemaVersion, ID: "ext:demo-eval", Version: "1.2.3",
 		DisplayName: "Demo Eval", Description: "Unit test eval extension",
-		Tags: []string{"math", "unit"}, Command: os.Args[0],
+		PredictsWorkload: "Unit test arithmetic verification workload",
+		Tags:             []string{"math", "unit"}, Command: os.Args[0],
 		Args: []string{"-test.run=^TestEvalHelperProcess$"}, NeedsJudge: needsJudge, Env: env,
 	})
 	if err != nil {
@@ -196,7 +197,7 @@ func evalNewTestExtension(t *testing.T, dir string, needsJudge bool, mode string
 
 func TestEvalParseManifest(t *testing.T) {
 	t.Run("valid_auto_scorer_version", func(t *testing.T) {
-		raw := []byte(`{"schema_version":1,"id":"ext:my_eval.v1-a","version":"1.0.0","display_name":"My Eval","command":"python3","args":["scorer.py"],"env":{"EVAL_MODE":"strict","_A1":"ok"}}`)
+		raw := []byte(`{"schema_version":1,"id":"ext:my_eval.v1-a","version":"1.0.0","display_name":"My Eval","predicts_workload":"Strict SQL generation workflow","command":"python3","args":["scorer.py"],"env":{"EVAL_MODE":"strict","_A1":"ok"}}`)
 		m, err := ParseEvalManifest(raw)
 		if err != nil {
 			t.Fatalf("ParseEvalManifest failed: %v", err)
@@ -207,7 +208,7 @@ func TestEvalParseManifest(t *testing.T) {
 	})
 
 	t.Run("valid_explicit_scorer_version", func(t *testing.T) {
-		raw := []byte(`{"schema_version":1,"id":"ext:judge-suite","version":"2.1.0","display_name":"Judge Suite","description":"LLM judge","tags":["judge"],"scorer_version":"ext:custom-scorer@2","command":"/usr/bin/env","needs_judge":true}`)
+		raw := []byte(`{"schema_version":1,"id":"ext:judge-suite","version":"2.1.0","display_name":"Judge Suite","description":"LLM judge","predicts_workload":"Customer support reply grading","tags":["judge"],"scorer_version":"ext:custom-scorer@2","command":"/usr/bin/env","needs_judge":true}`)
 		m, err := ParseEvalManifest(raw)
 		if err != nil {
 			t.Fatalf("ParseEvalManifest failed: %v", err)
@@ -219,18 +220,19 @@ func TestEvalParseManifest(t *testing.T) {
 
 	invalid := []struct{ name, raw, want string }{
 		{"empty", "   ", "empty"},
-		{"unknown_field", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","command":"x","extra":true}`, "unknown field"},
-		{"trailing_json", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","command":"x"} {"y":1}`, "trailing"},
-		{"bad_schema", `{"schema_version":2,"id":"ext:a","version":"1","display_name":"A","command":"x"}`, "schema_version"},
-		{"missing_ext_prefix", `{"schema_version":1,"id":"official","version":"1","display_name":"A","command":"x"}`, "invalid id"},
-		{"uppercase_id", `{"schema_version":1,"id":"ext:BadName","version":"1","display_name":"A","command":"x"}`, "invalid id"},
-		{"id_too_long", `{"schema_version":1,"id":"ext:` + strings.Repeat("a", 41) + `","version":"1","display_name":"A","command":"x"}`, "invalid id"},
-		{"empty_version", `{"schema_version":1,"id":"ext:a","version":" ","display_name":"A","command":"x"}`, "required"},
-		{"empty_display_name", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"","command":"x"}`, "required"},
-		{"empty_command", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","command":""}`, "required"},
-		{"bad_scorer_prefix", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","command":"x","scorer_version":"v1"}`, "scorer_version"},
-		{"bare_scorer_prefix", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","command":"x","scorer_version":"ext: "}`, "scorer_version"},
-		{"invalid_env_key", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","command":"x","env":{"BAD-KEY":"1"}}`, "env key"},
+		{"unknown_field", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","predicts_workload":"w","command":"x","extra":true}`, "unknown field"},
+		{"trailing_json", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","predicts_workload":"w","command":"x"} {"y":1}`, "trailing"},
+		{"bad_schema", `{"schema_version":2,"id":"ext:a","version":"1","display_name":"A","predicts_workload":"w","command":"x"}`, "schema_version"},
+		{"missing_ext_prefix", `{"schema_version":1,"id":"official","version":"1","display_name":"A","predicts_workload":"w","command":"x"}`, "invalid id"},
+		{"uppercase_id", `{"schema_version":1,"id":"ext:BadName","version":"1","display_name":"A","predicts_workload":"w","command":"x"}`, "invalid id"},
+		{"id_too_long", `{"schema_version":1,"id":"ext:` + strings.Repeat("a", 41) + `","version":"1","display_name":"A","predicts_workload":"w","command":"x"}`, "invalid id"},
+		{"empty_version", `{"schema_version":1,"id":"ext:a","version":" ","display_name":"A","predicts_workload":"w","command":"x"}`, "required"},
+		{"empty_display_name", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"","predicts_workload":"w","command":"x"}`, "required"},
+		{"empty_predicts_workload", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","predicts_workload":"  ","command":"x"}`, "required"},
+		{"empty_command", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","predicts_workload":"w","command":""}`, "required"},
+		{"bad_scorer_prefix", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","predicts_workload":"w","command":"x","scorer_version":"v1"}`, "scorer_version"},
+		{"bare_scorer_prefix", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","predicts_workload":"w","command":"x","scorer_version":"ext: "}`, "scorer_version"},
+		{"invalid_env_key", `{"schema_version":1,"id":"ext:a","version":"1","display_name":"A","predicts_workload":"w","command":"x","env":{"BAD-KEY":"1"}}`, "env key"},
 	}
 	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
@@ -350,7 +352,8 @@ func TestEvalSessionValidationAndJudgeInjection(t *testing.T) {
 
 		badExt, err := NewEvalExtension(t.TempDir(), &EvalManifest{
 			SchemaVersion: 1, ID: "ext:bad-cmd", Version: "1.0.0", DisplayName: "Bad",
-			Command: "/nonexistent/eval/binary", NeedsJudge: true,
+			PredictsWorkload: "Negative spawn test workload",
+			Command:          "/nonexistent/eval/binary", NeedsJudge: true,
 		})
 		if err != nil {
 			t.Fatal(err)

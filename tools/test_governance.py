@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import io
 import re
+import shutil
+import struct
+import subprocess
 import sys
+import tempfile
 import tokenize
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_repo_hygiene
 import test_changed
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -402,6 +407,58 @@ class TestGovernanceZeroComments(unittest.TestCase):
             text = (REPO_ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8")
             self.assertIn("actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", text, msg=wf_name)
             self.assertNotIn("actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c", text, msg=wf_name)
+
+    def test_repository_hygiene_and_pre_commit_binary_guard(self) -> None:
+        self.assertEqual(check_repo_hygiene.detect_compiled_binary(b"\x7fELF\x02\x01\x01\x00"), "ELF executable")
+        self.assertEqual(check_repo_hygiene.detect_compiled_binary(b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01"), "Mach-O binary")
+        pe_header = b"MZ" + b"\x00" * 58 + struct.pack("<I", 64) + b"PE\x00\x00" + b"\x00" * 16
+        self.assertEqual(check_repo_hygiene.detect_compiled_binary(pe_header), "Windows PE binary")
+        self.assertIsNone(check_repo_hygiene.detect_compiled_binary(b"MZ plain text prefix"))
+
+        self.assertEqual(check_repo_hygiene.check_tracked(REPO_ROOT), [])
+        self.assertEqual(check_repo_hygiene.check_gitignore_coverage(REPO_ROOT), [])
+
+        with tempfile.TemporaryDirectory(prefix="inferyard-hygiene-") as td:
+            root = Path(td)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
+            subprocess.run(["git", "config", "user.name", "test"], cwd=root, check=True)
+            shutil.copy2(REPO_ROOT / ".gitignore", root / ".gitignore")
+            (root / "studio").mkdir()
+            shutil.copy2(REPO_ROOT / "studio/.gitignore", root / "studio/.gitignore")
+            (root / "tools").mkdir()
+            shutil.copy2(REPO_ROOT / "tools/check_repo_hygiene.py", root / "tools/check_repo_hygiene.py")
+            (root / ".githooks").mkdir()
+            shutil.copy2(REPO_ROOT / ".githooks/pre-commit", root / ".githooks/pre-commit")
+            subprocess.run(["git", "config", "core.hooksPath", ".githooks"], cwd=root, check=True)
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=root, check=True)
+
+            (root / "studio/studio").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 128)
+            (root / "studio/studio.exe").write_bytes(pe_header)
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+            status = subprocess.check_output(["git", "status", "-s"], cwd=root, text=True).strip()
+            self.assertEqual(status, "")
+
+            subprocess.run(["git", "add", "-f", "studio/studio", "studio/studio.exe"], cwd=root, check=True)
+            blocked = subprocess.run(["git", "commit", "-m", "forced-leak"], cwd=root, capture_output=True, text=True, check=False)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("studio/studio", blocked.stderr)
+            self.assertIn("studio/studio.exe", blocked.stderr)
+
+            subprocess.run(["git", "reset", "-q", "HEAD", "studio/studio", "studio/studio.exe"], cwd=root, check=True)
+            (root / "notes.txt").write_bytes(b"1234567\n" * 524288)
+            subprocess.run(["git", "add", "notes.txt"], cwd=root, check=True)
+            ok = subprocess.run(["git", "commit", "-q", "-m", "clean"], cwd=root, capture_output=True, text=True, check=False)
+            self.assertEqual(ok.returncode, 0, msg=ok.stderr)
+
+            subprocess.run(["git", "mv", "notes.txt", "expanded.txt"], cwd=root, check=True)
+            with (root / "expanded.txt").open("ab") as fh:
+                fh.write(b"4567890\n" * 262144)
+            subprocess.run(["git", "add", "expanded.txt"], cwd=root, check=True)
+            renamed_blocked = subprocess.run(["git", "commit", "-m", "rename-expand"], cwd=root, capture_output=True, text=True, check=False)
+            self.assertNotEqual(renamed_blocked.returncode, 0)
+            self.assertIn("BLOCKED expanded.txt: oversized", renamed_blocked.stderr)
 
 
 if __name__ == "__main__":
