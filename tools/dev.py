@@ -171,6 +171,20 @@ def build_studio_staged(root: Path, state_dir: Path) -> tuple[Path, Path]:
     return staged.resolve(), final_bin
 
 
+def build_daemon_staged(root: Path, studio_final_bin: Path) -> tuple[Path, Path]:
+    name = "inferyardd.exe" if os.name == "nt" else "inferyardd"
+    final_daemon = studio_final_bin.with_name(name)
+    final_daemon.parent.mkdir(parents=True, exist_ok=True)
+    staged_daemon = final_daemon.with_name(f"{final_daemon.stem}.next{final_daemon.suffix}")
+    ver_file = root / "studio/VERSION"
+    raw_ver = ver_file.read_text(encoding="utf-8").strip() if ver_file.is_file() else ""
+    ver = raw_ver if re.fullmatch(r"\d+\.\d+\.\d+", raw_ver) else "dev"
+    ldflags = f"-X main.version={ver} -X inferyard/internal/embedded.VersionOverride={ver}"
+    _run(["go", "build", "-ldflags", ldflags, "-o", str(staged_daemon), "./cmd/inferyardd"], cwd=root / "studio", env=_go_env())
+    _run([str(staged_daemon), "--version"], cwd=root, capture=True, timeout=15)
+    return staged_daemon.resolve(), final_daemon
+
+
 def _prepare_assets_root(assets: Path) -> Path:
     assets = assets.expanduser()
     if _is_link(assets):
@@ -380,16 +394,18 @@ def develop(root: Path, action: str, *, prepare_only: bool = False, assets_dir: 
             return
         branch = current_branch(root)
         staged_bin, final_bin = build_studio_staged(root, state_dir)
+        staged_daemon, final_daemon = build_daemon_staged(root, final_bin)
         assets = resolve_assets_dir(root, state_dir, assets_dir)
         is_iso = isolated or os.environ.get("INFERYARD_DEV_ISOLATED", "").strip().lower() in {"1", "true", "yes"}
         ro_models, ro_engines = ([], []) if is_iso else discover_prod_readonly_assets(assets)
         profile, pointer = resolve_profile(state_dir, branch, rebuild=(action == "rebuild"))
         workspace = ensure_workspace(root, profile)
         if prepare_only:
-            print(f"Prepared development build without launching Studio: {staged_bin}\nWorkspace: {workspace}")
+            print(f"Prepared development build without launching Studio: {staged_bin} (daemon: {staged_daemon})\nWorkspace: {workspace}")
             return
         stop_recorded(state_dir)
         os.replace(staged_bin, final_bin)
+        os.replace(staged_daemon, final_daemon)
         label = branch[:19] if branch.startswith("detached-") and len(branch) > 19 else branch
         session = launch_studio(root, state_dir, final_bin.resolve(), profile, assets, label, readonly_assets=(ro_models, ro_engines))
         atomic_write_json(pointer, {"profile_root": str(profile)})

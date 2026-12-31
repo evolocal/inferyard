@@ -417,14 +417,16 @@ jobs:
           version="$(tr -d '\r\n' < VERSION)"
           binary="build/linux-amd64/inferyard-studio"
           cli_binary="build/linux-amd64/inferyard"
+          daemon_binary="build/linux-amd64/inferyardd"
           mkdir -p "$(dirname "$binary")"
           build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           ldflags="-X inferyard/studio/internal/core.BuildTime=${build_time} -X inferyard/studio/internal/core.GitCommit=${SOURCE_COMMIT} -X inferyard/internal/embedded.VersionOverride=${version}"
           cli_ldflags="-X main.version=${version} -X inferyard/internal/embedded.VersionOverride=${version}"
           mise exec -- go build -tags release,mygo_noinspector -ldflags "$ldflags" -o "$binary" .
           mise exec -- go -C .. build -ldflags "$cli_ldflags" -o "studio/${cli_binary}" ./cmd/inferyard
+          mise exec -- go build -ldflags "$cli_ldflags" -o "$daemon_binary" ./cmd/inferyardd
           rm -rf dist/studio-linux-amd64
-          mise exec -- python scripts/package.py --target linux-amd64 --source-commit "$SOURCE_COMMIT" --out dist/studio-linux-amd64 --cli-binary "$cli_binary"
+          mise exec -- python scripts/package.py --target linux-amd64 --source-commit "$SOURCE_COMMIT" --out dist/studio-linux-amd64 --cli-binary "$cli_binary" --daemon-binary "$daemon_binary"
           unpack="$RUNNER_TEMP/studio-linux-unpack"
           rm -rf "$unpack"
           mkdir -p "$unpack"
@@ -434,8 +436,10 @@ jobs:
           test -f "$dist_dir/THIRD_PARTY_NOTICES.txt"
           test -f "$dist_dir/catalog.bundle.json"
           test -x "$dist_dir/inferyard"
+          test -x "$dist_dir/inferyardd"
           "$dist_dir/inferyard" --version > /dev/null
           "$dist_dir/inferyard" --versions > /dev/null
+          "$dist_dir/inferyardd" --version > /dev/null
           "$dist_dir/inferyard-studio" --help > /dev/null
           set +e
           "$dist_dir/inferyard-studio" --debug-ui > /dev/null 2>&1
@@ -614,14 +618,16 @@ jobs:
           set -euo pipefail
           binary="build/windows-amd64/inferyard-studio.exe"
           cli_binary="build/windows-amd64/inferyard.exe"
+          daemon_binary="build/windows-amd64/inferyardd.exe"
           mkdir -p "$(dirname "$binary")"
           build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           ldflags="-X inferyard/studio/internal/core.BuildTime=${build_time} -X inferyard/studio/internal/core.GitCommit=${SOURCE_COMMIT} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
           cli_ldflags="-X main.version=${VERSION} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
           mise exec -- go build -tags release,mygo_noinspector -ldflags "$ldflags" -o "$binary" .
           mise exec -- go -C .. build -ldflags "$cli_ldflags" -o "studio/${cli_binary}" ./cmd/inferyard
+          mise exec -- go build -ldflags "$cli_ldflags" -o "$daemon_binary" ./cmd/inferyardd
           rm -rf dist/studio-windows-amd64
-          mise exec -- python scripts/package.py --target windows-amd64 --source-commit "$SOURCE_COMMIT" --out dist/studio-windows-amd64 --cli-binary "$cli_binary"
+          mise exec -- python scripts/package.py --target windows-amd64 --source-commit "$SOURCE_COMMIT" --out dist/studio-windows-amd64 --cli-binary "$cli_binary" --daemon-binary "$daemon_binary"
       - name: Verify Windows Inno Setup installer (install, smoke, uninstall)
         working-directory: studio
         shell: pwsh
@@ -1150,19 +1156,22 @@ jobs:
           export VERSION="$version"
           binary="build/darwin-arm64/inferyard-studio"
           cli_binary="build/darwin-arm64/inferyard"
+          daemon_binary="build/darwin-arm64/inferyardd"
           mkdir -p "$(dirname "$binary")"
           build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           ldflags="-X inferyard/studio/internal/core.BuildTime=${build_time} -X inferyard/studio/internal/core.GitCommit=${SOURCE_COMMIT} -X inferyard/internal/embedded.VersionOverride=${version}"
           cli_ldflags="-X main.version=${version} -X inferyard/internal/embedded.VersionOverride=${version}"
           mise exec -- go build -tags release,mygo_noinspector -ldflags "$ldflags" -o "$binary" .
           mise exec -- go -C .. build -ldflags "$cli_ldflags" -o "studio/${cli_binary}" ./cmd/inferyard
+          mise exec -- go build -ldflags "$cli_ldflags" -o "$daemon_binary" ./cmd/inferyardd
           rm -rf dist/studio-darwin-arm64
-          mise exec -- python scripts/package.py --target darwin-arm64 --source-commit "$SOURCE_COMMIT" --out dist/studio-darwin-arm64 --cli-binary "$cli_binary"
+          mise exec -- python scripts/package.py --target darwin-arm64 --source-commit "$SOURCE_COMMIT" --out dist/studio-darwin-arm64 --cli-binary "$cli_binary" --daemon-binary "$daemon_binary"
           bash ../tools/verify_macos_dmg.sh
           mkdir -p "$RUNNER_TEMP/nightly-prebuilt"
           cp "$binary" "$RUNNER_TEMP/nightly-prebuilt/inferyard-studio"
           cp "$cli_binary" "$RUNNER_TEMP/nightly-prebuilt/inferyard"
-          chmod +x "$RUNNER_TEMP/nightly-prebuilt/inferyard-studio" "$RUNNER_TEMP/nightly-prebuilt/inferyard"
+          cp "$daemon_binary" "$RUNNER_TEMP/nightly-prebuilt/inferyardd"
+          chmod +x "$RUNNER_TEMP/nightly-prebuilt/inferyard-studio" "$RUNNER_TEMP/nightly-prebuilt/inferyard" "$RUNNER_TEMP/nightly-prebuilt/inferyardd"
       - name: Clean up macOS DMG packaging smoke
         if: always()
         working-directory: studio

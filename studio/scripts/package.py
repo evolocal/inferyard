@@ -70,6 +70,14 @@ def require_verified_cli_build(
     return info
 
 
+def require_verified_daemon_build(
+    executable: Path, source_commit: str, target: str
+) -> dict[str, common.JsonData]:
+    info = build_info(executable)
+    common.validate_cli_build_info(info, source_commit, target)
+    return info
+
+
 def packaged_binary_relpath(target: str) -> str:
     executable = common.executable_name(target)
     if target.startswith("darwin"):
@@ -79,6 +87,10 @@ def packaged_binary_relpath(target: str) -> str:
 
 def packaged_cli_relpath(target: str) -> str:
     return common.packaged_cli_relpath(target)
+
+
+def packaged_daemon_relpath(target: str) -> str:
+    return common.packaged_daemon_relpath(target)
 
 
 def third_party_notices_text() -> str:
@@ -131,6 +143,7 @@ def assemble_distribution(
     binary: Path,
     cli_binary: Path | None = None,
     *,
+    daemon_binary: Path | None = None,
     catalog_bundle: Path | None = None,
 ) -> None:
     executable = common.executable_name(target)
@@ -138,6 +151,8 @@ def assemble_distribution(
         raise ValueError("license_missing")
     if cli_binary is not None and not cli_binary.is_file():
         raise ValueError(f"cli build output missing: {cli_binary}")
+    if daemon_binary is not None and not daemon_binary.is_file():
+        raise ValueError(f"daemon build output missing: {daemon_binary}")
     notices = third_party_notices_text()
     bundled_catalog = build_bundled_catalog_bytes(catalog_bundle=catalog_bundle)
     directory.mkdir(parents=True)
@@ -150,10 +165,11 @@ def assemble_distribution(
         for loc in ("en", "zh-Hans"):
             (bundle / "Resources" / f"{loc}.lproj").mkdir(parents=True, exist_ok=True)
         shutil.copy2(binary, bundle / "MacOS" / executable)
-        if cli_binary is not None:
-            cli_dest = directory / packaged_cli_relpath(target)
-            shutil.copy2(cli_binary, cli_dest)
-            os.chmod(cli_dest, 0o755)
+        for src, rel in ((cli_binary, packaged_cli_relpath(target)), (daemon_binary, packaged_daemon_relpath(target))):
+            if src is not None:
+                dest = directory / rel
+                shutil.copy2(src, dest)
+                os.chmod(dest, 0o755)
         shutil.copy2(ICON_ICNS_SOURCE, bundle / "Resources" / "AppIcon.icns")
         shutil.copy2(LICENSE_SOURCE, bundle / "Resources" / "LICENSE")
         (bundle / "Resources" / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
@@ -173,12 +189,13 @@ def assemble_distribution(
                                NSHighResolutionCapable=True, NSPrincipalClass="NSApplication"), output)
         return
     shutil.copy2(binary, directory / executable)
-    if cli_binary is not None:
-        cli_dest = directory / packaged_cli_relpath(target)
-        cli_dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(cli_binary, cli_dest)
-        if target.startswith("linux"):
-            os.chmod(cli_dest, 0o755)
+    for src, rel in ((cli_binary, packaged_cli_relpath(target)), (daemon_binary, packaged_daemon_relpath(target))):
+        if src is not None:
+            dest = directory / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            if target.startswith("linux"):
+                os.chmod(dest, 0o755)
     shutil.copy2(LICENSE_SOURCE, directory / "LICENSE")
     (directory / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
     (directory / "catalog.bundle.json").write_bytes(bundled_catalog)
@@ -190,6 +207,7 @@ def assemble_distribution(
         instructions += (
             "Run: ./inferyard-studio\n"
             "CLI: ./inferyard\n"
+            "Daemon: ./inferyardd\n"
             "Native UI: GTK 4 (Wayland/X11). Desktop notifications need a notification service.\n"
         )
     else:
@@ -199,6 +217,7 @@ def assemble_distribution(
         instructions += (
             "Run: inferyard-studio.exe\n"
             "CLI: bin\\inferyard.exe (added to user PATH by installer)\n"
+            "Daemon: bin\\inferyardd.exe\n"
             "Requires Windows 10/11; native UI uses Direct3D 11.\n"
         )
     instructions += (
@@ -270,6 +289,9 @@ def package(root: Path) -> None:
         cli_binary = root / "build" / target / common.cli_executable_name(target)
         if not cli_binary.is_file():
             raise ValueError(f"cli build output missing: {cli_binary}")
+        daemon_binary = root / "build" / target / common.daemon_executable_name(target)
+        if not daemon_binary.is_file():
+            raise ValueError(f"daemon build output missing: {daemon_binary}")
     version = common.studio_version()
     directories = [
         root / "dist" / common.distribution_name(version, target) for target in common.TARGETS
@@ -286,6 +308,7 @@ def package(root: Path) -> None:
             target,
             root / "build" / target / common.executable_name(target),
             root / "build" / target / common.cli_executable_name(target),
+            daemon_binary=root / "build" / target / common.daemon_executable_name(target),
         )
         print(f"{directory.relative_to(root)}: packaged")
 
@@ -297,6 +320,7 @@ def package_target(
     root: Path = common.STUDIO_ROOT,
     *,
     cli_binary: Path | None = None,
+    daemon_binary: Path | None = None,
     catalog_bundle: Path | None = None,
     sign_identity: str | None = None,
     sign_keychain: str | None = None,
@@ -317,8 +341,16 @@ def package_target(
     )
     if not resolved_cli.is_file():
         raise ValueError(f"cli build output missing: {resolved_cli}")
+    resolved_daemon = (
+        Path(daemon_binary)
+        if daemon_binary is not None
+        else Path(root) / "build" / target / common.daemon_executable_name(target)
+    )
+    if not resolved_daemon.is_file():
+        raise ValueError(f"daemon build output missing: {resolved_daemon}")
     info = require_verified_build(binary, source_commit, target)
     require_verified_cli_build(resolved_cli, source_commit, target)
+    require_verified_daemon_build(resolved_daemon, source_commit, target)
     version = common.studio_version()
     distribution = common.distribution_name(version, target)
     dist_dir = out / distribution
@@ -331,34 +363,22 @@ def package_target(
     out.mkdir(parents=True, exist_ok=True)
     try:
         assemble_distribution(
-            dist_dir, version, target, binary, resolved_cli, catalog_bundle=catalog_bundle
+            dist_dir, version, target, binary, resolved_cli,
+            daemon_binary=resolved_daemon, catalog_bundle=catalog_bundle,
         )
         if sign_identity and target.startswith("darwin"):
-            sign_macos_artifact(
-                dist_dir / packaged_cli_relpath(target),
-                sign_identity,
-                sign_keychain,
-                hardened_runtime=True,
-            )
-            sign_macos_artifact(
-                dist_dir / "InferYard Studio.app",
-                sign_identity,
-                sign_keychain,
-                hardened_runtime=True,
-            )
+            for rel in (packaged_cli_relpath(target), packaged_daemon_relpath(target), "InferYard Studio.app"):
+                sign_macos_artifact(dist_dir / rel, sign_identity, sign_keychain, hardened_runtime=True)
         make_archive(archive, dist_dir)
         if sign_identity and target.startswith("darwin"):
-            sign_macos_artifact(
-                archive,
-                sign_identity,
-                sign_keychain,
-                hardened_runtime=False,
-            )
+            sign_macos_artifact(archive, sign_identity, sign_keychain, hardened_runtime=False)
         archive_raw = archive.read_bytes()
         binary_relpath = packaged_binary_relpath(target)
         binary_raw = (dist_dir / binary_relpath).read_bytes()
         cli_relpath = packaged_cli_relpath(target)
         cli_raw = (dist_dir / cli_relpath).read_bytes()
+        daemon_relpath = packaged_daemon_relpath(target)
+        daemon_raw = (dist_dir / daemon_relpath).read_bytes()
         receipt = {
             "kind": common.PACKAGE_KIND,
             "version": version,
@@ -366,12 +386,9 @@ def package_target(
             "source_dirty": False,
             "target": target,
             "archive": common.file_record(archive.name, archive_raw),
-            "binary": common.file_record(
-                f"{distribution}/{binary_relpath}", binary_raw
-            ),
-            "cli_binary": common.file_record(
-                f"{distribution}/{cli_relpath}", cli_raw
-            ),
+            "binary": common.file_record(f"{distribution}/{binary_relpath}", binary_raw),
+            "cli_binary": common.file_record(f"{distribution}/{cli_relpath}", cli_raw),
+            "daemon_binary": common.file_record(f"{distribution}/{daemon_relpath}", daemon_raw),
             "build_info": info,
         }
         with receipt_path.open("x", encoding="utf-8") as stream:
@@ -399,6 +416,11 @@ def main() -> None:
         help="path to standalone inferyard CLI binary (defaults to build/<target>/inferyard[.exe])",
     )
     parser.add_argument(
+        "--daemon-binary",
+        type=Path,
+        help="path to standalone inferyardd daemon binary (defaults to build/<target>/inferyardd[.exe])",
+    )
+    parser.add_argument(
         "--catalog-bundle",
         type=Path,
         help="optional pre-built catalog.bundle.json (defaults to building via inferyard catalog build-bundle)",
@@ -416,6 +438,7 @@ def main() -> None:
         args.source_commit,
         args.out,
         cli_binary=args.cli_binary,
+        daemon_binary=args.daemon_binary,
         catalog_bundle=args.catalog_bundle,
         sign_identity=args.sign_identity,
         sign_keychain=args.sign_keychain,

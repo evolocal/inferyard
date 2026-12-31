@@ -42,8 +42,21 @@ def cli_executable_name(target: str) -> str:
     return "inferyard.exe" if target.startswith("windows") else "inferyard"
 
 
+def daemon_executable_name(target: str) -> str:
+    return "inferyardd.exe" if target.startswith("windows") else "inferyardd"
+
+
 def packaged_cli_relpath(target: str) -> str:
     executable = cli_executable_name(target)
+    if target.startswith("darwin"):
+        return f"InferYard Studio.app/Contents/MacOS/{executable}"
+    if target.startswith("windows"):
+        return f"bin/{executable}"
+    return executable
+
+
+def packaged_daemon_relpath(target: str) -> str:
+    executable = daemon_executable_name(target)
     if target.startswith("darwin"):
         return f"InferYard Studio.app/Contents/MacOS/{executable}"
     if target.startswith("windows"):

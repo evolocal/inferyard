@@ -43,6 +43,14 @@ if ($cliVersions.tool_version -ne $env:VERSION) {
   throw "Installed CLI tool_version mismatch: $cliVersionsRaw"
 }
 
+$daemon = Join-Path $install 'bin\inferyardd.exe'
+if (-not (Test-Path -LiteralPath $daemon -PathType Leaf)) { throw 'Installed daemon executable is missing' }
+$daemonVersion = (& $daemon --version | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { throw "Installed daemon --version exit code: $LASTEXITCODE" }
+if (-not $daemonVersion.StartsWith("inferyardd $($env:VERSION)")) {
+  throw "Unexpected installed daemon --version output: $daemonVersion"
+}
+
 $binDir = Join-Path $install 'bin'
 if (-not (Test-UserPathContainsDir -TargetDir $binDir)) {
   throw "Installer did not add '$binDir' to user PATH"
@@ -61,6 +69,7 @@ while (((Test-Path -LiteralPath $install) -or (Test-UserPathContainsDir -TargetD
 }
 if (Test-Path -LiteralPath $install) { throw 'Uninstall did not remove the application directory within 30 seconds' }
 if (Test-Path -LiteralPath $cli) { throw 'Uninstall did not remove the installed CLI executable' }
+if (Test-Path -LiteralPath $daemon) { throw 'Uninstall did not remove the installed daemon executable' }
 if (Test-UserPathContainsDir -TargetDir $binDir) {
   throw "Uninstaller did not remove '$binDir' from user PATH within 30 seconds"
 }

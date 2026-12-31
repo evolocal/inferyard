@@ -200,26 +200,6 @@ jobs:
           MACOS_CERT_P12_PASSWORD: ${{ secrets.MACOS_CERT_P12_PASSWORD }}
           APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
         run: mise exec -- python ../tools/macos_sign.py setup --state-root "$RUNNER_TEMP"
-      - name: Package Studio archive
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.metadata.outputs.version }}
-          SOURCE_COMMIT: ${{ github.sha }}
-          MACOS_SIGN_ENABLED: ${{ steps.macos_sign.outputs.enabled }}
-          MACOS_SIGN_IDENTITY: ${{ steps.macos_sign.outputs.identity }}
-          MACOS_SIGN_KEYCHAIN: ${{ steps.macos_sign.outputs.keychain }}
-        run: |
-          ext=""
-          if [ "$TARGET" = windows-amd64 ]; then ext=".exe"; fi
-          cli_binary="dist/studio-${TARGET}/inferyard-v${VERSION}-${TARGET}${ext}"
-          catalog_bundle="$RUNNER_TEMP/catalog-${TARGET}.bundle.json"
-          "$cli_binary" catalog build-bundle --models-dir ../models --out "$catalog_bundle" --source-commit "$SOURCE_COMMIT"
-          args=(scripts/package.py --target "$TARGET" --source-commit "$SOURCE_COMMIT" --out "dist/studio-$TARGET" --cli-binary "$cli_binary" --catalog-bundle "$catalog_bundle")
-          if [ "$TARGET" = darwin-arm64 ] && [ "$MACOS_SIGN_ENABLED" = true ]; then
-            args+=(--sign-identity "$MACOS_SIGN_IDENTITY" --sign-keychain "$MACOS_SIGN_KEYCHAIN")
-          fi
-          mise exec -- python "${args[@]}"
       - name: Build and smoke-test standalone inferyardd binary
         shell: bash
         env:
@@ -241,6 +221,27 @@ jobs:
           elif [ "$TARGET" = linux-amd64 ]; then
             GOOS=linux GOARCH=arm64 mise exec -- go build -ldflags "$ldflags" -o "dist/studio-${TARGET}/inferyardd-v${VERSION}-linux-arm64" ./cmd/inferyardd
           fi
+      - name: Package Studio archive
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          MACOS_SIGN_ENABLED: ${{ steps.macos_sign.outputs.enabled }}
+          MACOS_SIGN_IDENTITY: ${{ steps.macos_sign.outputs.identity }}
+          MACOS_SIGN_KEYCHAIN: ${{ steps.macos_sign.outputs.keychain }}
+        run: |
+          ext=""
+          if [ "$TARGET" = windows-amd64 ]; then ext=".exe"; fi
+          cli_binary="dist/studio-${TARGET}/inferyard-v${VERSION}-${TARGET}${ext}"
+          daemon_binary="dist/studio-${TARGET}/inferyardd-v${VERSION}-${TARGET}${ext}"
+          catalog_bundle="$RUNNER_TEMP/catalog-${TARGET}.bundle.json"
+          "$cli_binary" catalog build-bundle --models-dir ../models --out "$catalog_bundle" --source-commit "$SOURCE_COMMIT"
+          args=(scripts/package.py --target "$TARGET" --source-commit "$SOURCE_COMMIT" --out "dist/studio-$TARGET" --cli-binary "$cli_binary" --daemon-binary "$daemon_binary" --catalog-bundle "$catalog_bundle")
+          if [ "$TARGET" = darwin-arm64 ] && [ "$MACOS_SIGN_ENABLED" = true ]; then
+            args+=(--sign-identity "$MACOS_SIGN_IDENTITY" --sign-keychain "$MACOS_SIGN_KEYCHAIN")
+          fi
+          mise exec -- python "${args[@]}"
       - name: Sign and notarize macOS release artifacts
         if: ${{ matrix.target == 'darwin-arm64' && steps.macos_sign.outputs.enabled == 'true' }}
         shell: bash
