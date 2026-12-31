@@ -196,6 +196,7 @@ func (d *Daemon) Close() error {
 		}
 	}
 	d.wg.Wait()
+	d.stopOwnedServicesOnClose()
 	d.dbUpdateWG.Wait()
 	if rmErr := os.Remove(d.sockPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 		d.logger().Warn("localnode_close_error", "stage", "remove_socket", "error", rmErr)
@@ -209,6 +210,43 @@ func (d *Daemon) Close() error {
 		d.logger().Warn("localnode_close_error", "stage", "lock", "error", lockErr)
 	}
 	return cmp.Or(lnErr, storeErr, lockErr)
+}
+
+func (d *Daemon) stopOwnedServicesOnClose() {
+	type stopTarget struct {
+		rec    ServiceRecord
+		reaped <-chan struct{}
+	}
+	var targets []stopTarget
+	d.mu.Lock()
+	for _, ms := range d.services {
+		if ms.stopping || ms.rec.Retention != RetentionStopWithOwner {
+			continue
+		}
+		if ms.rec.State != ServiceStateRunning && ms.rec.State != ServiceStateStarting {
+			continue
+		}
+		ms.stopping = true
+		cp := ms.rec
+		cp.Workers = slices.Clone(ms.rec.Workers)
+		targets = append(targets, stopTarget{rec: cp, reaped: ms.reaped})
+	}
+	d.mu.Unlock()
+	if len(targets) == 0 {
+		return
+	}
+	slices.SortFunc(targets, func(a, b stopTarget) int { return strings.Compare(a.rec.ServiceID, b.rec.ServiceID) })
+	var wg sync.WaitGroup
+	for _, tgt := range targets {
+		wg.Add(1)
+		go func(t stopTarget) {
+			defer wg.Done()
+			if _, err := d.executeStop(t.rec, t.reaped); err != nil {
+				d.logger().Warn("localnode_close_stop_owned_failed", "service_id", t.rec.ServiceID, "pid", t.rec.PID, "error", err)
+			}
+		}(tgt)
+	}
+	wg.Wait()
 }
 
 func (d *Daemon) acceptLoop() {

@@ -18,6 +18,7 @@ import (
 )
 
 func registerSelfServe() {
+	localnode.RegisterSelfServeVersion(effectiveVersion())
 	localnode.RegisterSelfServeArgs([]string{"_internal", "localnode-serve"})
 }
 

@@ -157,7 +157,11 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 	if wd := strings.TrimSpace(p.WorkingDirectory); wd != "" {
 		cmd.Dir = wd
 	}
-	cmd.Env = supervisor.SanitizeProcessEnv(supervisor.EnvOptions{ExtraPairs: p.Env, Family: fam, LANAccess: p.LANAccess, SkipLongTmpRewrite: true, ApplyFastStart: fam != ""})
+	envOpts := supervisor.EnvOptions{ExtraPairs: p.Env, Family: fam, LANAccess: p.LANAccess, SkipLongTmpRewrite: true, ApplyFastStart: fam != ""}
+	if p.ReplaceEnv {
+		envOpts.Base, envOpts.ExtraPairs = p.Env, nil
+	}
+	cmd.Env = supervisor.SanitizeProcessEnv(envOpts)
 	logFile, logErr := openServiceLogFile(p.LogFile)
 	if logErr != nil {
 		d.logger().Error("localnode_service_start_failed", "stage", "open_log", "service_id", p.ServiceID, "engine", p.Engine, "log_file", p.LogFile, "error", logErr)

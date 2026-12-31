@@ -52,6 +52,7 @@ func startLocalNodeProbe(ctx context.Context, spec cliServerProbeSpec) (*localNo
 		Args:                 spec.LaunchArgs,
 		WorkingDirectory:     spec.WorkingDir,
 		Env:                  spec.Env,
+		ReplaceEnv:           len(spec.Env) > 0,
 		InitialState:         localnode.ServiceStateStarting,
 		SkipReadinessMonitor: true,
 		Retention:            localnode.RetentionStopWithOwner,

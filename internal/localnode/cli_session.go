@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,7 +55,7 @@ func OpenCLISession(ctx context.Context, opts CLISessionOptions) (*CLISession, e
 		ctx = context.Background()
 	}
 	idleTimeout := cmp.Or(opts.IdleTimeout, defaultCLISessionIdleTimeout)
-	version := strings.TrimSpace(opts.Version)
+	version := cmp.Or(strings.TrimSpace(opts.Version), registeredSelfServeVersion())
 	hostLockDir := cmp.Or(strings.TrimSpace(opts.HostLockDir), DefaultHostLockDir())
 
 	forceEphemeral := opts.ForceEphemeral || (defaultForceEphemeral.Load() &&
@@ -83,7 +84,16 @@ func openSharedCLISession(ctx context.Context, stateDir, sockPath, hostLockDir, 
 		ClientKind: ClientKindCLI, ExpectedVersion: expectedVer,
 		MinProtocolVersion: CurrentProtocolVersion, IdleTimeout: idleTimeout, StartTimeout: defaultCLISessionStartWait,
 	}
+	explicitDaemon := strings.TrimSpace(os.Getenv(EnvDaemonBinary)) != ""
 	client, err := EnsureDaemon(ctx, dialCfg)
+	if err != nil && dialCfg.ExpectedVersion != "" && errors.Is(err, ErrVersionMismatch) && !errors.Is(err, ErrDaemonBusy) && !explicitDaemon {
+		if selfBin, selfArgs := ResolveSelfServeCommand(); selfBin != "" && !sameBinaryPath(selfBin, dialCfg.DaemonBinary, runtime.GOOS) {
+			selfCfg := dialCfg
+			selfCfg.DaemonBinary = selfBin
+			selfCfg.DaemonServeArgs = selfArgs
+			client, err = EnsureDaemon(ctx, selfCfg)
+		}
+	}
 	if err != nil && dialCfg.ExpectedVersion != "" && errors.Is(err, ErrVersionMismatch) && errors.Is(err, ErrDaemonBusy) {
 		fallbackCfg := dialCfg
 		fallbackCfg.ExpectedVersion = ""

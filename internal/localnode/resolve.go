@@ -13,8 +13,9 @@ import (
 const EnvDaemonBinary = "INFERYARD_DAEMON_BINARY"
 
 var (
-	selfServeMu   sync.RWMutex
-	selfServeArgs []string
+	selfServeMu      sync.RWMutex
+	selfServeArgs    []string
+	selfServeVersion string
 )
 
 func RegisterSelfServeArgs(args []string) {
@@ -27,24 +28,30 @@ func RegisterSelfServeArgs(args []string) {
 	selfServeMu.Unlock()
 }
 
+func RegisterSelfServeVersion(version string) {
+	selfServeMu.Lock()
+	selfServeVersion = strings.TrimSpace(version)
+	selfServeMu.Unlock()
+}
+
 func registeredSelfServeArgs() []string {
 	selfServeMu.RLock()
 	defer selfServeMu.RUnlock()
 	return slices.Clone(selfServeArgs)
 }
 
-func ResolveDaemonCommand(explicit string) (string, []string) {
-	exePath, _ := os.Executable()
-	return resolveDaemonCommandWith(explicit, os.Getenv(EnvDaemonBinary), exePath, runtime.GOOS, exec.LookPath, registeredSelfServeArgs())
+func registeredSelfServeVersion() string {
+	selfServeMu.RLock()
+	defer selfServeMu.RUnlock()
+	return selfServeVersion
 }
 
-func resolveDaemonCommandWith(explicit, envVal, exePath, goos string, lookPath func(string) (string, error), selfArgs []string) (string, []string) {
-	if bin := resolveDaemonBinaryWith(explicit, envVal, exePath, goos, lookPath); bin != "" {
-		return bin, []string{"node", "serve"}
-	}
-	if strings.TrimSpace(explicit) != "" || strings.TrimSpace(envVal) != "" {
-		return "", nil
-	}
+func ResolveSelfServeCommand() (string, []string) {
+	exePath, _ := os.Executable()
+	return resolveSelfServeCommandWith(exePath, runtime.GOOS, registeredSelfServeArgs())
+}
+
+func resolveSelfServeCommandWith(exePath, goos string, selfArgs []string) (string, []string) {
 	if len(selfArgs) == 0 {
 		return "", nil
 	}
@@ -60,6 +67,21 @@ func resolveDaemonCommandWith(explicit, envVal, exePath, goos string, lookPath f
 		return "", nil
 	}
 	return resolvedExe, slices.Clone(selfArgs)
+}
+
+func ResolveDaemonCommand(explicit string) (string, []string) {
+	exePath, _ := os.Executable()
+	return resolveDaemonCommandWith(explicit, os.Getenv(EnvDaemonBinary), exePath, runtime.GOOS, exec.LookPath, registeredSelfServeArgs())
+}
+
+func resolveDaemonCommandWith(explicit, envVal, exePath, goos string, lookPath func(string) (string, error), selfArgs []string) (string, []string) {
+	if bin := resolveDaemonBinaryWith(explicit, envVal, exePath, goos, lookPath); bin != "" {
+		return bin, []string{"node", "serve"}
+	}
+	if strings.TrimSpace(explicit) != "" || strings.TrimSpace(envVal) != "" {
+		return "", nil
+	}
+	return resolveSelfServeCommandWith(exePath, goos, selfArgs)
 }
 
 func LocalNodeDisabledByEnv() bool {

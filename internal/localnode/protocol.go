@@ -71,6 +71,7 @@ type (
 		Cmd              string   `json:"cmd"`
 		Args             []string `json:"args,omitempty"`
 		Env              []string `json:"env,omitempty"`
+		ReplaceEnv       bool     `json:"replace_env,omitempty"`
 		WorkingDirectory string   `json:"working_directory,omitempty"`
 		LANAccess        bool     `json:"lan_access,omitempty"`
 		InitialState         string   `json:"initial_state,omitempty"`

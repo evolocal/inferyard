@@ -7,10 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -94,33 +92,6 @@ func (s *ServiceSupervisor) classifyLocalNodeFailure(svc *managedService, rec lo
 	return s.classifyWaitFailure(svc, "exited", exitCode, exitSig)
 }
 
-func envMapToPairs(raw any) []string {
-	switch m := raw.(type) {
-	case map[string]string:
-		if len(m) == 0 {
-			return nil
-		}
-		out := make([]string, 0, len(m))
-		for _, k := range slices.Sorted(maps.Keys(m)) {
-			out = append(out, k+"="+m[k])
-		}
-		return out
-	case map[string]any:
-		if len(m) == 0 {
-			return nil
-		}
-		out := make([]string, 0, len(m))
-		for _, k := range slices.Sorted(maps.Keys(m)) {
-			if str, ok := m[k].(string); ok {
-				out = append(out, k+"="+str)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
 func measureModelPathBytes(params map[string]any) int64 {
 	raw := strings.TrimSpace(asString(params["model_path"]))
 	if raw == "" {
@@ -165,11 +136,21 @@ func allocateFreeLoopbackPort() (int, error) {
 
 func mergeProcessEnv(family string, raw any) []string {
 	var overrides map[string]string
-	if rawMap := asMap(raw); len(rawMap) > 0 {
-		overrides = make(map[string]string, len(rawMap))
-		for k, v := range rawMap {
-			if str, ok := v.(string); ok {
-				overrides[k] = str
+	switch m := raw.(type) {
+	case map[string]string:
+		if len(m) > 0 {
+			overrides = make(map[string]string, len(m))
+			for k, v := range m {
+				overrides[k] = v
+			}
+		}
+	case map[string]any:
+		if len(m) > 0 {
+			overrides = make(map[string]string, len(m))
+			for k, v := range m {
+				if str, ok := v.(string); ok {
+					overrides[k] = str
+				}
 			}
 		}
 	}
