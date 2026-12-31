@@ -67,7 +67,7 @@ func (s *viewState) assessDualLayerMemoryFor(
 			}
 			var ids []string
 			for _, st := range svcs {
-				if st.State != "running" && st.State != "starting" {
+				if (st.State != "running" && st.State != "starting") || st.LeaseProtected {
 					continue
 				}
 				id := cmp.Or(st.ServiceID, core.ServiceIDFor(st.ModelName, st.EngineName))
@@ -76,6 +76,9 @@ func (s *viewState) assessDualLayerMemoryFor(
 				}
 			}
 			reclaimGB := roundUIMemoryGB(max(0.0, b.AvailableGB-b.RemainingGB))
+			if len(ids) == 0 {
+				reclaimGB = 0
+			}
 			liveStatus := core.LiveLaunchExceedsLiveFree
 			runNow, runAfter := false, false
 			switch {
@@ -251,7 +254,7 @@ func (s *viewState) reclaimRunningServicesForLaunch(ids []string) {
 			defer cancel()
 			var firstErr *core.ApiError
 			for _, sid := range cleanIDs {
-				if err := s.service.StopManagedServiceAndWait(stopCtx, sid); err != nil && firstErr == nil {
+				if err := s.service.ReclaimManagedServiceAndWait(stopCtx, sid); err != nil && firstErr == nil {
 					firstErr = err
 				}
 			}
@@ -264,6 +267,9 @@ func (s *viewState) reclaimRunningServicesForLaunch(ids []string) {
 		return
 	}
 	s.managedServices = slices.DeleteFunc(s.managedServices, func(st core.EngineState) bool {
+		if st.LeaseProtected {
+			return false
+		}
 		id := cmp.Or(st.ServiceID, core.ServiceIDFor(st.ModelName, st.EngineName))
 		return seen[st.ServiceID] || seen[id]
 	})

@@ -125,6 +125,37 @@ func measureModelPathBytes(params map[string]any) int64 {
 	return total
 }
 
+func (s *ServiceSupervisor) pickAvailablePort(ctx context.Context) (int, error) {
+	if s == nil {
+		return allocateFreeLoopbackPort()
+	}
+	sess, err := s.ensureSession(ctx)
+	if err != nil {
+		return 0, err
+	}
+	remotePorts := sess.ActivePorts(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	active := make(map[int]bool, len(s.services)+len(s.reserved)+len(remotePorts))
+	for p := range s.reserved {
+		active[p] = true
+	}
+	for p := range remotePorts {
+		active[p] = true
+	}
+	for _, svc := range s.services {
+		if svc.port > 0 && (svc.status == "starting" || svc.status == "running" || svc.status == "stopping") {
+			active[svc.port] = true
+		}
+	}
+	for port := defaultStartPort; port <= 65535; port++ {
+		if !active[port] && isLoopbackPortAvailable(port) {
+			return port, nil
+		}
+	}
+	return 0, errors.New("no free loopback port")
+}
+
 func allocateFreeLoopbackPort() (int, error) {
 	for port := defaultStartPort; port <= 65535; port++ {
 		if isLoopbackPortAvailable(port) {

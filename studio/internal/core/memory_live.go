@@ -179,11 +179,14 @@ func buildDualLayerAssessment(
 ) DualLayerMemoryAssessment {
 	availAfterStop := effectiveAvailableMemoryGB(hw, reflectedGB, exclReflectedGB)
 	remNow := roundMemoryGB(max(0, availAfterStop-usedGB))
-	reclaimableGB := roundMemoryGB(max(0, availAfterStop-remNow))
-	reclaimableBytes := int64(math.Round(reclaimableGB * float64(catalog.GiB)))
 	ids := slices.Clone(reclaimableIDs)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
+	reclaimableGB := roundMemoryGB(max(0, availAfterStop-remNow))
+	if len(ids) == 0 {
+		reclaimableGB = 0
+	}
+	reclaimableBytes := int64(math.Round(reclaimableGB * float64(catalog.GiB)))
 
 	hwFit := classifyHardwareFit(hw, weightsGB, kvGB, estGB, estOK)
 	known := hw.Known && estOK
@@ -259,7 +262,7 @@ func activeServicesSliceMemoryForPool(
 		if ref {
 			reflected += usage
 		}
-		if id != "" {
+		if id != "" && !st.LeaseProtected {
 			reclaimableIDs = append(reclaimableIDs, id)
 		}
 	}

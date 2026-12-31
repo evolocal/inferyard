@@ -410,6 +410,29 @@ func (s *Service) stopLocalOwnedServiceInternal(ctx context.Context, serviceID s
 	return rec, nil
 }
 
+func isActivelyCLILeased(r localnode.ServiceRecord) bool {
+	return r.OwnerKind == localnode.ClientKindCLI && len(r.LeaseHolders) > 0
+}
+
+func (s *Service) ReclaimManagedServiceAndWait(ctx context.Context, serviceID string) *ApiError {
+	id := strings.TrimSpace(serviceID)
+	if id == "" {
+		return Err("invalid_request")
+	}
+	if s.localOwner != nil {
+		svcs, err := s.localOwner.refreshServices(ctx)
+		if err != nil {
+			return err
+		}
+		for _, r := range svcs {
+			if r.ServiceID == id && (r.State == localnode.ServiceStateRunning || r.State == localnode.ServiceStateStarting) && isActivelyCLILeased(r) {
+				return nil
+			}
+		}
+	}
+	return s.StopManagedServiceAndWait(ctx, id)
+}
+
 func (s *Service) StopAllLocalOwnedServices(ctx context.Context) *ApiError {
 	return s.stopAllLocalOwnedServicesForSweep(ctx, "")
 }
@@ -423,10 +446,14 @@ func (s *Service) stopAllLocalOwnedServicesForSweep(ctx context.Context, sweepID
 		return err
 	}
 	for _, r := range svcs {
-		if r.State == localnode.ServiceStateRunning || r.State == localnode.ServiceStateStarting {
-			if _, err := s.stopLocalOwnedServiceInternal(ctx, r.ServiceID, true, sweepID); err != nil {
-				return err
-			}
+		if r.State != localnode.ServiceStateRunning && r.State != localnode.ServiceStateStarting {
+			continue
+		}
+		if isActivelyCLILeased(r) {
+			continue
+		}
+		if _, err := s.stopLocalOwnedServiceInternal(ctx, r.ServiceID, true, sweepID); err != nil {
+			return err
 		}
 	}
 	_, _ = s.localOwner.refreshServices(ctx)

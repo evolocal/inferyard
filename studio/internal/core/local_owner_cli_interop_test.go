@@ -2,12 +2,16 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
+	"inferyard/internal/catalog"
 	"inferyard/internal/localnode"
 )
 
@@ -127,5 +131,133 @@ func TestLocalOwnerCLIBenchmarkServiceInteropWithStudio(t *testing.T) {
 
 	if stillPort || stillActive || stillEngine || stillDir {
 		t.Fatalf("Studio state not cleared after CLI stop: port=%v active=%v engine=%v dir=%v", stillPort, stillActive, stillEngine, stillDir)
+	}
+}
+
+func TestStopAllAndReclaimProtectActivelyCLILeasedService(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	stateDir, d := startParityDaemon(t, localnode.ProcessOps{})
+	ws := initTestWorkspace(t)
+	s := newTestService(t, ws, func(o *Options) {
+		o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-lease-guard")
+	})
+	t.Cleanup(func() {
+		c, cCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cCancel()
+		_ = s.ShutdownWithOptions(c, false)
+	})
+
+	studioPort := freeLocalPort(t)
+	studioSt := Startup{
+		Kind: "direct_process", Path: os.Args[0], Args: []string{"-test.run=^TestCoreLocalOwnerDelegationHelper$"},
+		WorkingDirectory: ws, Environment: map[string]string{"INFERYARD_CORE_LOCALOWNER_HELPER": "1"},
+		Family: "llama-cpp", EngineName: "llama.cpp", ModelPath: filepath.Join(ws, "models", "studio.gguf"),
+		ModelName: "studio.gguf", Local: true, Endpoint: "http://127.0.0.1:" + strconv.Itoa(studioPort),
+		ContextSize: 4096, ServiceID: "svc-studio-stop-target",
+	}
+	if _, err := s.startManagedServiceLocked(studioSt, "studio-stop", "svc-studio-stop-target", 0, ws); err != nil {
+		t.Fatalf("start Studio service: %+v", err)
+	}
+
+	cli := dialParityCLI(t, ctx, d.SocketPath(), "cli-leased-owner")
+	cliPort := freeLocalPort(t)
+	cliRec, err := cli.StartService(ctx, localnode.StartServiceParams{
+		ServiceID:    "cli-leased-standalone-origin",
+		Family:       "llama-cpp",
+		Cmd:          os.Args[0],
+		Args:         []string{"-test.run=^TestCoreLocalOwnerDelegationHelper$"},
+		Env:          []string{"INFERYARD_CORE_LOCALOWNER_HELPER=1"},
+		Retention:    localnode.RetentionStopWithOwner,
+		AcquireLease: true,
+		Endpoint:     "http://127.0.0.1:" + strconv.Itoa(cliPort),
+		Port:         cliPort,
+		Model:        "cli-model.gguf",
+		Engine:       "llama-cpp",
+		Origin:       EngineOriginStandalone,
+	})
+	if err != nil {
+		t.Fatalf("CLI StartService: %v", err)
+	}
+	t.Cleanup(func() {
+		c, cCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cCancel()
+		_, _ = cli.StopService(c, "cli-leased-standalone-origin")
+	})
+
+	if err := s.localOwner.refreshIfChanged(ctx); err != nil {
+		t.Fatalf("refreshIfChanged: %+v", err)
+	}
+
+	reclaimIDs := withMu(&s.mu, func() []string {
+		return s.localOwnerReclaimableIDsLocked(catalog.MemoryPool{}, "")
+	})
+	if slices.Contains(reclaimIDs, "cli-leased-standalone-origin") {
+		t.Fatalf("actively CLI-leased service must not be reclaimable: %v", reclaimIDs)
+	}
+	if !slices.Contains(reclaimIDs, "svc-studio-stop-target") {
+		t.Fatalf("expected Studio standalone service to remain reclaimable: %v", reclaimIDs)
+	}
+
+	managed := s.ManagedServices()
+	var cliProj, studioProj EngineState
+	for _, st := range managed {
+		switch st.ServiceID {
+		case "cli-leased-standalone-origin":
+			cliProj = st
+		case "svc-studio-stop-target":
+			studioProj = st
+		}
+	}
+	if !cliProj.LeaseProtected {
+		t.Fatalf("expected ManagedServices() to project LeaseProtected=true for CLI-leased service: %+v", cliProj)
+	}
+	if studioProj.LeaseProtected {
+		t.Fatalf("expected ManagedServices() to project LeaseProtected=false for Studio service: %+v", studioProj)
+	}
+	cliMem := 8.0
+	cliProj.RuntimeMemoryGB = &cliMem
+	studioMem := 2.0
+	studioProj.RuntimeMemoryGB = &studioMem
+	hwSnap := json.RawMessage(`{"hardware":{"unified_memory":true,"memory_total_bytes":17179869184,"memory_available_bytes":4294967296}}`)
+	targetModel := ModelAsset{Name: "big-target.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(6 * catalog.GiB))}
+	dual := AssessDualLayerMemory(hwSnap, nil, []EngineState{cliProj, studioProj}, targetModel, "llama-cpp", 4096, nil, nil, "")
+	if dual.Live.ManagedUsedGB < 9.9 {
+		t.Fatalf("expected ManagedUsedGB to retain CLI-leased + Studio usage (~10 GiB), got %.2f", dual.Live.ManagedUsedGB)
+	}
+	if slices.Contains(dual.Live.ReclaimableServiceIDs, "cli-leased-standalone-origin") {
+		t.Fatalf("AssessDualLayerMemory must exclude CLI-leased service from reclaimable IDs: %v", dual.Live.ReclaimableServiceIDs)
+	}
+	if !slices.Contains(dual.Live.ReclaimableServiceIDs, "svc-studio-stop-target") {
+		t.Fatalf("AssessDualLayerMemory must retain Studio service in reclaimable IDs: %v", dual.Live.ReclaimableServiceIDs)
+	}
+	cliOnly := AssessDualLayerMemory(hwSnap, nil, []EngineState{cliProj}, targetModel, "llama-cpp", 4096, nil, nil, "")
+	if len(cliOnly.Live.ReclaimableServiceIDs) != 0 || cliOnly.Live.ReclaimableGB != 0 || cliOnly.Live.RunnableAfterStop {
+		t.Fatalf("CLI-only leased memory must not be marked reclaimable: %+v", cliOnly.Live)
+	}
+
+	if err := s.ReclaimManagedServiceAndWait(ctx, "cli-leased-standalone-origin"); err != nil {
+		t.Fatalf("ReclaimManagedServiceAndWait(cli): %+v", err)
+	}
+	if rec, ok, gErr := d.Store().GetService(ctx, "cli-leased-standalone-origin"); gErr != nil || !ok || rec.State != localnode.ServiceStateRunning || rec.PID != cliRec.PID {
+		t.Fatalf("ReclaimManagedServiceAndWait must not stop actively CLI-leased service: ok=%v rec=%+v err=%v", ok, rec, gErr)
+	}
+
+	if err := s.StopAllLocalOwnedServices(ctx); err != nil {
+		t.Fatalf("StopAllLocalOwnedServices: %+v", err)
+	}
+	if rec, ok, gErr := d.Store().GetService(ctx, "svc-studio-stop-target"); gErr != nil || !ok || rec.State != localnode.ServiceStateStopped {
+		t.Fatalf("Studio service should be stopped: ok=%v rec=%+v err=%v", ok, rec, gErr)
+	}
+	if rec, ok, gErr := d.Store().GetService(ctx, "cli-leased-standalone-origin"); gErr != nil || !ok || rec.State != localnode.ServiceStateRunning || rec.PID != cliRec.PID {
+		t.Fatalf("actively CLI-leased service must survive StopAllLocalOwnedServices: ok=%v rec=%+v err=%v", ok, rec, gErr)
+	}
+
+	if _, err := cli.ClientDisconnect(ctx, "cli-leased-owner", true); err != nil {
+		t.Fatalf("cli disconnect: %v", err)
+	}
+	if rec, ok, gErr := d.Store().GetService(ctx, "cli-leased-standalone-origin"); gErr != nil || !ok || rec.State != localnode.ServiceStateStopped {
+		t.Fatalf("CLI service should stop after owner disconnect: ok=%v rec=%+v err=%v", ok, rec, gErr)
 	}
 }

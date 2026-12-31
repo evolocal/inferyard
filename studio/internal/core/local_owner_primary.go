@@ -399,6 +399,7 @@ func (s *Service) localOwnerReclaimableIDsLocked(hw catalog.MemoryPool, excludeI
 		if (r.State != localnode.ServiceStateRunning && r.State != localnode.ServiceStateStarting) ||
 			r.ServiceID == "" || r.ServiceID == primaryEngineServiceKey ||
 			localOwnedRecordOrigin(r.Origin) != EngineOriginStandalone ||
+			isActivelyCLILeased(r) ||
 			(excludeID != "" && r.ServiceID == excludeID) {
 			continue
 		}

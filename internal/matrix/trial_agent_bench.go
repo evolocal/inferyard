@@ -54,12 +54,7 @@ func (e *NodeTrialExecutor) runAgentBenchTrial(ctx context.Context, jobDir strin
 		return TrialOutcome{State: "failed", Reason: "agent_bench_engine_unsupported"}, nil
 	}
 
-	port, err := allocateFreeLoopbackPort()
-	if err != nil {
-		return TrialOutcome{State: "failed", Reason: err.Error()}, nil
-	}
 	svcParams := extractServiceParams(params)
-	svcParams["port"] = port
 	svcParams["context_size"] = int(ctxTier)
 	if family != "" {
 		svcParams["engine_family"] = family
