@@ -1,3 +1,9 @@
+<!--
+For agents: read AGENTS.md, MAINTENANCE.md, and CONTRIBUTING.md first, fill in
+every section, and keep each one short. Never remove the AI disclosure: name
+your tool and your exact model.
+-->
+
 ## Summary
 
 <!-- Briefly describe what changed and why. -->
@@ -10,9 +16,15 @@
 
 ## Verification
 
-<!-- List the commands you ran (e.g. `mise run test:changed`, `mise run regress:fast`, `mise run test:studio:short`). -->
+<!-- List the commands you ran (e.g. `mise run test:changed`, `mise run regress:fast`, `mise run test:studio:short`) and note what remains unverified. -->
 
 - [ ] Relevant automated checks pass locally
+
+Tested on:
+- [ ] macOS
+- [ ] Windows
+- [ ] Linux
+- [ ] Other: (specify here)
 
 ## Copy (i18n) & Documentation Checklist
 
@@ -25,3 +37,11 @@
   - [ ] `studio/README.md`, `DESIGN.md` & `studio/tests/ui/README.md` (Studio pages, UI/navigation guidelines, settings, i18n, UI workflows)
   - [ ] CLI install scripts & docs (`scripts/install.sh`, `scripts/install.ps1`, `benchmarks/README.md`, `AGENTS.md`, `CONTRIBUTING.md`)
   - [ ] No user-facing copy or documentation changes required for this PR
+
+## AI Disclosure
+
+<!-- Required. Write "None" when no AI was used. -->
+
+- Tool and model: <!-- exact name and version, such as Claude Code with Claude Opus 4.6 (claude-opus-4-6) or Codex CLI with GPT-5.4 -->
+- Used for: <!-- such as the code, the tests, the review, this description -->
+- [ ] A human read every line of this change and can explain it.
