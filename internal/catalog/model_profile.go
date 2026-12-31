@@ -18,78 +18,6 @@ type ModelTraits struct {
 	CodingFocused  bool
 }
 
-type ModelEvidenceCoverage struct {
-	EngineCount   int
-	HardwareCount int
-	RunCount      int
-	OtherTrackAvg float64
-}
-
-func computeFamilyEvidenceCoverage(fam RawModel, evidence map[string][]RawEvidence) ModelEvidenceCoverage {
-	engines := map[string]bool{}
-	hardwares := map[string]bool{}
-	otherTrackBest := map[string]float64{}
-	runs := 0
-	for _, art := range fam.Artifacts {
-		for i := range evidence[art.ID] {
-			ev := &evidence[art.ID][i]
-			if !ev.UsableForRecommendation() {
-				continue
-			}
-			runs++
-			if eng := strings.TrimSpace(normalizeEvidenceEngine(ev.Engine)); eng != "" {
-				engines[eng] = true
-			} else if raw := strings.ToLower(strings.TrimSpace(ev.Engine)); raw != "" {
-				engines[raw] = true
-			}
-			if hw := strings.ToLower(strings.TrimSpace(ev.HardwareLabel)); hw != "" {
-				hardwares[hw] = true
-			}
-			if ev.Suite != "" && ev.Suite != "zh-core" && ev.Passed != nil && ev.Total != nil && *ev.Total > 0 {
-				rate := float64(*ev.Passed) / float64(*ev.Total)
-				if prev, ok := otherTrackBest[ev.Suite]; !ok || rate > prev {
-					otherTrackBest[ev.Suite] = rate
-				}
-			}
-		}
-	}
-	otherAvg := -1.0
-	if len(otherTrackBest) > 0 {
-		sum := 0.0
-		for _, r := range otherTrackBest {
-			sum += r
-		}
-		otherAvg = sum / float64(len(otherTrackBest))
-	}
-	return ModelEvidenceCoverage{
-		EngineCount:   len(engines),
-		HardwareCount: len(hardwares),
-		RunCount:      runs,
-		OtherTrackAvg: otherAvg,
-	}
-}
-
-func computeEvidenceConfidence(cov ModelEvidenceCoverage) float64 {
-	if cov.RunCount <= 0 {
-		return 1.0
-	}
-	var breadth float64
-	if cov.EngineCount >= 2 {
-		breadth = clampUnit(0.95 + 0.025*float64(min(cov.EngineCount-2, 1)) + 0.025*float64(min(max(0, cov.HardwareCount-1), 1)))
-	} else {
-		breadth = clampUnit(0.84 + 0.015*float64(min(max(0, cov.RunCount-1), 4)) + 0.03*float64(min(max(0, cov.HardwareCount-1), 1)))
-	}
-	crossFactor := 0.95
-	if cov.OtherTrackAvg >= 0 {
-		floor := 0.80
-		if cov.EngineCount >= 2 {
-			floor = 0.88
-		}
-		crossFactor = clampUnit(floor + (1.0-floor)*clampUnit((cov.OtherTrackAvg-0.50)/0.45))
-	}
-	return clampUnit(breadth * crossFactor)
-}
-
 var (
 	reTotalParamsB  = regexp.MustCompile(`(?i)\b(\d+(?:\.\d+)?)\s*b\b`)
 	reTotalParamsM  = regexp.MustCompile(`(?i)\b(\d+(?:\.\d+)?)\s*m\b`)
@@ -279,10 +207,21 @@ func EstimateDeviceSpeedTPS(
 	ev *RawEvidence,
 	referenceOnly bool,
 ) float64 {
-	if ev != nil && positive(ev.SpeedTPS) && !referenceOnly {
-		return *ev.SpeedTPS
+	refSpeed := 0.0
+	if ev != nil {
+		switch {
+		case positive(ev.SpeedTPS):
+			refSpeed = *ev.SpeedTPS
+		case ev.speed("decode_tps") > 0:
+			refSpeed = ev.speed("decode_tps")
+		default:
+			refSpeed = ev.speed("output_tps")
+		}
 	}
-	if ev != nil && positive(ev.SpeedTPS) && hwCap.Known && hwCap.BandwidthGBs > 0 && fit.Level != FitHybrid {
+	if refSpeed > 0 && !referenceOnly {
+		return refSpeed
+	}
+	if refSpeed > 0 && hwCap.Known && hwCap.BandwidthGBs > 0 && fit.Level != FitHybrid {
 		sameBackend := slices.Contains(ev.Backends, fit.Backend) ||
 			(fit.Backend == "hip" && slices.Contains(ev.Backends, "rocm")) ||
 			(fit.Backend == "rocm" && slices.Contains(ev.Backends, "hip"))
@@ -295,13 +234,13 @@ func EstimateDeviceSpeedTPS(
 					exp = 0.78
 				}
 				scale := math.Pow(min(max(ratio, 0.15), 6.0), exp)
-				return min(max(*ev.SpeedTPS*scale, 0.5), 450.0)
+				return min(max(refSpeed*scale, 0.5), 450.0)
 			}
 		}
 	}
 	if !hwCap.Known || hwCap.BandwidthGBs <= 0 {
-		if ev != nil && positive(ev.SpeedTPS) {
-			return *ev.SpeedTPS
+		if refSpeed > 0 {
+			return refSpeed
 		}
 		return 0
 	}
@@ -327,26 +266,17 @@ func variantToCandidate(fam RecommendedModel, v RecommendedVariant) Candidate {
 			CodingCapable: codingCap, CodingFocused: codingFocus,
 		}
 	}
-	estGB := 0.0
-	if v.Fit.MemUsedBytes > 0 {
-		estGB = float64(v.Fit.MemUsedBytes) / float64(GiB)
-	} else if v.DownloadBytes > 0 {
-		estGB = v.EstimatedLaunchGB()
-	}
 	return Candidate{
-		Fit:                v.Fit,
-		Evidence:           v.Evidence,
-		QualityPrior:       v.qualityPrior,
-		Hardware:           v.hw,
-		Traits:             traits,
-		EvidenceCov:        v.evidenceCov,
-		Engine:             v.Engine,
-		DownloadBytes:      v.DownloadBytes,
-		EstimatedMemGB:     estGB,
-		RecommendedContext: v.RecommendedContext,
-		Ready:              v.Ready,
-		ReferenceOnly:      v.ReferenceOnly,
-		QualityRank:        v.QualityRank,
-		FeaturedRank:       fam.FeaturedRank,
+		Fit:           v.Fit,
+		Evidence:      v.Evidence,
+		QualityPrior:  v.qualityPrior,
+		Hardware:      v.hw,
+		Traits:        traits,
+		Engine:        v.Engine,
+		DownloadBytes: v.DownloadBytes,
+		Ready:         v.Ready,
+		ReferenceOnly: v.ReferenceOnly,
+		QualityRank:   v.QualityRank,
+		FeaturedRank:  fam.FeaturedRank,
 	}
 }

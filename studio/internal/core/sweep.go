@@ -27,8 +27,8 @@ import (
 
 const (
 	sweepSchemaVersion, SweepBundle, SweepSmokeBundle                                                       = 1, "zh-core", "zh-smoke"
-	SweepDefaultSpeedFloorTPS, SweepDefaultSmokeMinPassRate, SweepMemoryNoiseBandPct                        = catalog.DefaultSpeedFloorTPS, 0.75, 1.0
-	SweepTieQuestions, SweepDefaultPromoteK, SweepMaxItems                                                  = catalog.TieQuestions, 3, 24
+	SweepDefaultSpeedFloorTPS, SweepDefaultSmokeMinPassRate, SweepMemoryNoiseBandPct                        = 20, 0.75, 1.0
+	SweepTieQuestions, SweepDefaultPromoteK, SweepMaxItems                                                  = 2, 3, 24
 	SweepDefaultComboContext, SweepMLXMaxContextSize                                                        = int64(8192), int64(32768)
 	sweepComboRound, sweepParamRound, sweepNearestCount                                                     = 1, 2, 3
 	sweepStopTimeout, sweepShutdownStopTimeout, sweepHardwareTimeout                                        = 60 * time.Second, 6 * time.Second, 2 * time.Minute

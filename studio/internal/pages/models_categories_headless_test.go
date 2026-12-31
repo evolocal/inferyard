@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -146,8 +147,8 @@ func TestModelsRecommendedCategoriesHeadless(t *testing.T) {
 		s.markModelsTabManual(modelsTabRecommended)
 		baseSnap := s.modelCatalogSnapshotFor("local", s.device.Snapshot)
 		snap := s.launchableSpotlight(baseSnap)
-		if snap.Spotlight.Primary == nil || snap.Spotlight.Primary.FamilyID != "qwen4-35b-a3b" {
-			t.Fatalf("expected Qwen4-35B-A3B spotlight primary, got %+v", snap.Spotlight.Primary)
+		if len(snap.Frontier.Points) < 2 || !slices.ContainsFunc(snap.Frontier.Points, func(pt catalog.FrontierPoint) bool { return pt.FamilyID == "qwen4-35b-a3b" }) {
+			t.Fatalf("expected Qwen4-35B-A3B on multi-point Pareto frontier, got %+v", snap.Frontier.Points)
 		}
 		agentFamilies, _ := s.recommendedAgentFamilies(baseSnap)
 		communityFamilies, _ := s.recommendedCommunityFamilies(baseSnap)

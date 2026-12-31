@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"inferyard/internal/catalog"
 	"inferyard/internal/tuning"
 )
 
@@ -53,7 +52,7 @@ func enrichSummaryTuningVerdicts(trials []Trial, records []map[string]any, caseQ
 			CandSpeed:           candSpeed,
 			BasePassed:          optionalInt64Ptr(baseRec["passed"]),
 			CandPassed:          optionalInt64Ptr(rec["passed"]),
-			QualityTieTolerance: catalog.TieQuestions,
+			QualityTieTolerance: 2,
 			NoiseBandPct:        tuning.DefaultNoiseBandPct,
 			NoiseStatus:         tuning.CombineNoiseStatus(asString(baseRec["noise_status"]), asString(rec["noise_status"])),
 			ParamMismatchCount:  int(max(optionalInt64Val(baseRec["startup_params_mismatch_count"]), optionalInt64Val(rec["startup_params_mismatch_count"]))),

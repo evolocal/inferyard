@@ -279,7 +279,7 @@ func TestReactiveStateSyncAndStability(t *testing.T) {
 		var colW, w400, w100 float32
 		ctt := reactiveTester(sc, func() {
 			tok := design.TokensOf()
-			colW, w400, w100 = spotlightCompactSizeColWidth(tok), cachedMeasureTextWidth("400.54 MiB", tok.Type.Caption, 400, true), cachedMeasureTextWidth("100.57 MiB", tok.Type.Caption, 400, true)
+			colW, w400, w100 = tabularSampleWidth("999.99 MiB", tok.Type.Caption, 400), cachedMeasureTextWidth("400.54 MiB", tok.Type.Caption, 400, true), cachedMeasureTextWidth("100.57 MiB", tok.Type.Caption, 400, true)
 			sc.flushToasts()
 			studioToasts()
 			ui.Button("Copy Info").Style(style.Width(140), style.Height(36)).OnClick(func() { sc.copyToClipboard("v1.0.0", "Copied version info", "Copy failed", nil) })

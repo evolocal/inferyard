@@ -62,7 +62,8 @@ type (
 	ModelCatalogEvidence       = catalog.RawEvidence
 	ModelCatalogVariant        = catalog.RecommendedVariant
 	ModelCatalogFamily         = catalog.RecommendedModel
-	ModelCatalogSpotlightPick  = catalog.SpotlightPick
+	ModelCatalogFrontierPoint  = catalog.FrontierPoint
+	ModelCatalogFrontier       = catalog.RecommendationFrontier
 	ModelCatalogPendingItem    = catalog.PendingItem
 	ModelCatalogSnapshot       = catalog.RecommendationSnapshot
 	AgentInteractionResult     = agentbench.Result

@@ -45,17 +45,26 @@ func assertRectInViewport(t *testing.T, label string, r ui.Rect, vpW, vpH float3
 }
 
 func seedOrgAvatarCatalogSnapshot() inferyard.ModelCatalogSnapshot {
+	fitLight := inferyard.ModelCatalogFit{Level: catalog.FitOptimal, Backend: "metal", MemUsedBytes: 5 << 30, MemCapBytes: 36 << 30, MemRatio: 0.14, ReasonCode: "optimal_headroom"}
 	fitOpt := inferyard.ModelCatalogFit{Level: catalog.FitOptimal, Backend: "metal", MemUsedBytes: 8 << 30, MemCapBytes: 36 << 30, MemRatio: 0.22, ReasonCode: "optimal_headroom"}
 	fitGood := inferyard.ModelCatalogFit{Level: catalog.FitFits, Backend: "metal", MemUsedBytes: 12 << 30, MemCapBytes: 36 << 30, MemRatio: 0.33, ReasonCode: "fits_recommended_context"}
-	mkVar := func(id, title, pub, quant, url string, bytes int64, fit inferyard.ModelCatalogFit) inferyard.ModelCatalogVariant {
-		return inferyard.ModelCatalogVariant{
-			ID: id, Title: catalog.LocalizedText{En: title, ZhHans: title}, Publisher: pub, Engine: "llama-cpp",
-			Format: "gguf", Quantization: quant, DownloadBytes: bytes, RecommendedContext: 8192, CurationTier: "verified", URL: url, Fit: fit,
+	spdMetric := "decode_tps"
+	mkEv := func(passed int, speed float64) *inferyard.ModelCatalogEvidence {
+		return &inferyard.ModelCatalogEvidence{
+			Suite: "zh-core", Engine: "llama-cpp", Backends: []string{"metal"}, ReasoningMode: "on",
+			Passed: ptr(passed), Total: ptr(120), PassRate: ptr(float64(passed) / 120.0),
+			SpeedTPS: ptr(speed), SpeedMetric: &spdMetric,
 		}
 	}
-	vPrism := mkVar("model-bonsai-2.5-27b-ptq1", "Ternary-Bonsai-2.5-27B", "PrismML", "PTQ1_0", "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/main/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", 7<<30, fitOpt)
-	vAtomic := mkVar("model-qwen4-35b-a3b-uncensored-atomicchat", "Qwen4-35B-A3B-Uncensored", "AtomicChat", "Q4_K_M", "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf", 11<<30, fitGood)
-	vBart := mkVar("model-qwen3-8b-bartowski-q4km", "Qwen3-8B-Q4_K_M", "bartowski", "Q4_K_M", "https://huggingface.co/bartowski/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf", 5<<30, fitOpt)
+	mkVar := func(id, title, pub, quant, url string, bytes int64, fit inferyard.ModelCatalogFit, ev *inferyard.ModelCatalogEvidence) inferyard.ModelCatalogVariant {
+		return inferyard.ModelCatalogVariant{
+			ID: id, Title: catalog.LocalizedText{En: title, ZhHans: title}, Publisher: pub, Engine: "llama-cpp",
+			Format: "gguf", Quantization: quant, DownloadBytes: bytes, RecommendedContext: 8192, CurationTier: "verified", URL: url, Fit: fit, Evidence: ev,
+		}
+	}
+	vPrism := mkVar("model-bonsai-2.5-27b-ptq1", "Ternary-Bonsai-2.5-27B", "PrismML", "PTQ1_0", "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/main/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", 7<<30, fitOpt, mkEv(112, 95))
+	vAtomic := mkVar("model-qwen4-35b-a3b-uncensored-atomicchat", "Qwen4-35B-A3B-Uncensored", "AtomicChat", "Q4_K_M", "https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf", 11<<30, fitGood, mkEv(118, 65))
+	vBart := mkVar("model-qwen3-8b-bartowski-q4km", "Qwen3-8B-Q4_K_M", "bartowski", "Q4_K_M", "https://huggingface.co/bartowski/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf", 5<<30, fitLight, mkEv(98, 120))
 	fams := []inferyard.ModelCatalogFamily{
 		{ID: "bonsai-2.5-27b", Title: "Ternary-Bonsai-2.5-27B", Publisher: "PrismML", BaseModel: "Qwen3.8-27B", Params: "27B", Architecture: "qwen3", CurationTier: "verified", BestVariant: vPrism, Variants: []inferyard.ModelCatalogVariant{vPrism}},
 		{ID: "qwen4-35b-a3b-uncensored", Title: "Qwen4-35B-A3B-Uncensored", Publisher: "Community", BaseModel: "Qwen4-35B-A3B", Params: "35B-A3B", Architecture: "qwen4_moe", CurationTier: "verified", BestVariant: vAtomic, Variants: []inferyard.ModelCatalogVariant{vAtomic}},
@@ -63,13 +72,7 @@ func seedOrgAvatarCatalogSnapshot() inferyard.ModelCatalogSnapshot {
 	}
 	return inferyard.ModelCatalogSnapshot{
 		Families: fams,
-		Spotlight: catalog.Spotlight{
-			Primary: &inferyard.ModelCatalogSpotlightPick{FamilyID: "bonsai-2.5-27b", Role: "primary"},
-			SidePicks: []inferyard.ModelCatalogSpotlightPick{
-				{FamilyID: "qwen4-35b-a3b-uncensored", Role: "fast"},
-				{FamilyID: "qwen3-8b-bartowski", Role: "coding"},
-			},
-		},
+		Frontier: catalog.BuildFrontier(fams, "all", catalog.DefaultQualityFloor),
 	}
 }
 
@@ -136,7 +139,7 @@ func TestOrgAvatarAndDerivedOriginHeadless(t *testing.T) {
 		}
 	})
 
-	t.Run("recommended_spotlight", func(t *testing.T) {
+	t.Run("recommended_frontier", func(t *testing.T) {
 		s := newRegistryState("models", []core.EngineAsset{eng}, nil)
 		s.device.Snapshot = []byte(testAppleSiliconSnapshot)
 		s.ensureModelCatalogUI().snapshots["local"] = snap
@@ -146,23 +149,20 @@ func TestOrgAvatarAndDerivedOriginHeadless(t *testing.T) {
 		settleFrames(tt)
 
 		live := s.launchableSpotlight(snap)
-		if live.Spotlight.Primary == nil || len(live.Spotlight.SidePicks) < 2 {
-			t.Fatalf("expected primary + 2 side picks, got primary=%+v sidePicks=%+v", live.Spotlight.Primary, live.Spotlight.SidePicks)
+		if len(live.Frontier.Points) != 3 {
+			t.Fatalf("expected 3 Pareto frontier points, got %+v", live.Frontier.Points)
 		}
 		requireTexts(t, tt, "Ternary-Bonsai-2.5-27B", "PrismML", trf("models.derived_from", "model", "Qwen3.8-27B"), "AtomicChat", trf("models.derived_from", "model", "Qwen4-35B-A3B"), "bartowski", trf("models.derived_from", "model", "Qwen3-8B"))
 		img := tt.Image()
-		primaryFam, _ := findCatalogFamily(live.Families, live.Spotlight.Primary.FamilyID)
-		primary := requireFind(t, tt, primaryFam.Title)
-		assertRectInViewport(t, "spotlight primary", primary, vpW, vpH)
-		if px := uiGapCountChromaticPixels(img, ui.Rect{X: primary.X, Y: primary.Y, W: min(primary.W, 96), H: min(primary.H, 96)}, 18); px == 0 {
-			t.Fatalf("spotlight primary card rendered 0 colored PNG avatar pixels in %+v", primary)
-		}
-		for _, sp := range live.Spotlight.SidePicks {
-			fam, _ := findCatalogFamily(live.Families, sp.FamilyID)
-			row := requireFind(t, tt, tr("models.catalog.spot."+sp.Role)+" "+fam.Title)
-			assertRectInViewport(t, "spotlight side "+fam.Title, row, vpW, vpH)
-			if px := uiGapCountChromaticPixels(img, ui.Rect{X: row.X, Y: row.Y, W: min(row.W, 72), H: row.H}, 18); px == 0 {
-				t.Fatalf("spotlight side pick %q rendered 0 colored PNG avatar pixels in %+v", fam.Title, row)
+		for _, pt := range live.Frontier.Points {
+			fam, _, ok := catalog.FindVariant(live.Families, pt.FamilyID, pt.ArtifactID, pt.Engine)
+			if !ok {
+				t.Fatalf("missing frontier variant %+v", pt)
+			}
+			card := requireFind(t, tt, fam.Title)
+			assertRectInViewport(t, "frontier card "+fam.Title, card, vpW, vpH)
+			if px := uiGapCountChromaticPixels(img, ui.Rect{X: card.X, Y: card.Y, W: min(card.W, 96), H: min(card.H, 96)}, 18); px == 0 {
+				t.Fatalf("frontier card %q rendered 0 colored PNG avatar pixels in %+v", fam.Title, card)
 			}
 		}
 	})

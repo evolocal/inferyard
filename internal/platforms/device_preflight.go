@@ -32,7 +32,6 @@ var (
 	MinMacOSMetal             = []int{15, 0}
 	SupportedAMDArch          = stringSet("gfx1030", "gfx1100", "gfx1101", "gfx1151", "gfx1200", "gfx1201")
 	ninferNameTags            = buildNInferGPUNameTags()
-	blockedNullKeys           = []string{"engine", "backend", "model_id", "model_title", "family", "size", "engine_core", "model_format", "fit_level", "recommended_context", "estimated_download_bytes", "estimated_ram_bytes", "gpu"}
 	recommendationLimitations = []string{"memory_estimates_require_live_preflight", "runtime_backend_and_model_compatibility_require_verification", "accelerator_execution_requires_verified_backend_and_service_binding"}
 	starterCatMu              sync.Mutex
 	starterCatFP              string
@@ -627,23 +626,6 @@ func evaluatePolystrata(hardware map[string]any, models []map[string]any, accele
 	}
 	return fitting, dedupeStrings(rejects)
 }
-func publicStarterItem(item map[string]any, tier string) map[string]any {
-	out := make(map[string]any, len(item))
-	for k, v := range item {
-		if k != "quality_rank" && !strings.HasPrefix(k, "_") {
-			out[k] = cloneAny(v)
-		}
-	}
-	setIf(out, tier != "", "tier", tier)
-	return out
-}
-func blockedStarterResult(reason string, diskFree *int64, notes []string) map[string]any {
-	out := map[string]any{"definition": StarterDefinition, "status": "blocked", "reason": reason, "notes": dedupeStrings(notes), "alternatives": []map[string]any{}, "disk_free_bytes": ptrVal(diskFree)}
-	for _, field := range blockedNullKeys {
-		out[field] = nil
-	}
-	return out
-}
 func starterBenchmark(v catalog.RecommendedVariant) map[string]any {
 	ev := v.Evidence
 	p64 := func(p *int) any {
@@ -752,67 +734,12 @@ func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]an
 				item["benchmark"] = starterBenchmark(v)
 			}
 			setIf(item, len(v.RecommendedArgs) > 0, "recommended_args", v.RecommendedArgs)
-			cards[v.ID], selected = item, append(selected, v)
+			cards[v.ID+"|"+v.Engine], selected = item, append(selected, v)
 		}
 		if len(selected) > 0 {
 			fam.Variants = selected
 			families = append(families, fam)
 		}
 	}
-	spot := catalog.BuildSpotlight(catalog.RankModels(families, "all"))
-	if spot.Primary == nil {
-		lowDisk, lowVRAM := false, false
-		for _, fam := range snap.Families {
-			for _, v := range fam.Variants {
-				if v.Fit.ReasonCode == "launch_memory" {
-					return blockedStarterResult(pick(v.HardwareFit().UsesVRAMBudget(), "insufficient_vram", "insufficient_host_memory"), diskFree, notes)
-				}
-				lowVRAM = lowVRAM || v.Fit.ReasonCode == "insufficient_vram"
-				lowDisk = lowDisk || v.Fit.ReasonCode == "insufficient_disk"
-			}
-		}
-		if lowDisk || slices.Contains(polyRejects, "insufficient_disk") {
-			return blockedStarterResult("insufficient_disk_space", diskFree, notes)
-		}
-		return blockedStarterResult(pick(lowVRAM, "insufficient_vram", "insufficient_host_memory"), diskFree, notes)
-	}
-	chosen := cards[spot.Primary.ArtifactID]
-	if asString(chosen["engine"]) == "polystrata" {
-		clt, avx2 := asBoolPtr(hardware["xcode_clt_installed"]), asBoolPtr(asMap(hardware["cpu_features"])["avx2"])
-		pf, okPF := validBytes(hardware["page_file_total_bytes"])
-		notes = appendIf(notes, asString(hardware["platform"]) == "Darwin" && hardware["apple_silicon"] == true && clt != nil && !*clt, "xcode_clt_missing")
-		notes = appendIf(notes, avx2 != nil && !*avx2, "cpu_missing_avx2_experimental_build")
-		notes = appendIf(notes, asString(hardware["platform"]) == "Windows" && okPF && pf < 16*GIB, "windows_page_file_low")
-	}
-	estRAM := asInt64Default(chosen["estimated_ram_bytes"], 0)
-	notes = appendIf(notes, hw.RAMAvailableBytes != nil && *hw.RAMAvailableBytes < int64(float64(estRAM)*0.6), "host_available_memory_tight")
-	alts, tiers := make([]map[string]any, 0, len(spot.SidePicks)), map[string]string{spot.Primary.ArtifactID: "best"}
-	for _, pickItem := range spot.SidePicks {
-		item := cards[pickItem.ArtifactID]
-		tier := pick(asInt64Default(item["estimated_ram_bytes"], 0) < estRAM*2/3, "lightweight", "balanced")
-		alts, tiers[pickItem.ArtifactID] = append(alts, publicStarterItem(item, tier)), tier
-	}
-	reason := "fallback_llama_cpp_no_compatible_polystrata_gpu"
-	if asString(chosen["engine"]) == "polystrata" {
-		reason = "polystrata_hardware_fit"
-	} else if asMap(chosen["benchmark"]) != nil {
-		reason = "benchmark_hardware_fit"
-	} else {
-		for _, rej := range []string{"insufficient_disk", "insufficient_ram", "insufficient_vram"} {
-			if slices.Contains(polyRejects, rej) {
-				reason = "fallback_llama_cpp_" + rej + "_for_polystrata"
-				break
-			}
-		}
-	}
-	result := publicStarterItem(chosen, "best")
-	result["definition"], result["status"], result["disk_free_bytes"], result["reason"], result["gpu"], result["notes"], result["alternatives"] = StarterDefinition, "recommended", *diskFree, reason, cloneAny(chosen["_gpu"]), dedupeStrings(notes), alts
-	var polyList []map[string]any
-	for _, item := range polyFits {
-		if id := asString(item["model_id"]); cards[id] != nil {
-			polyList = append(polyList, publicStarterItem(cards[id], tiers[id]))
-		}
-	}
-	setIf(result, len(polyList) > 0, "polystrata_models", polyList)
-	return result
+	return buildStarterFrontierResponse(hardware, hw, snap, families, cards, polyFits, polyRejects, gpu, diskFree, notes)
 }

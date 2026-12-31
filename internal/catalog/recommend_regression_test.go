@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -59,8 +60,8 @@ func TestBaseModelGroupDeduplicatesNamedFamiliesInSpotlight(t *testing.T) {
 		mkFam("flint-poly", "Flint (PolyStrata)", "Flint", 105, 40, []string{"quality"}),
 	}}
 	snap := RecommendCatalog(cat, ev, hw, RecommendOptions{})
-	if snap.Spotlight.Primary == nil {
-		t.Fatal("expected primary spotlight pick")
+	if len(snap.Frontier.Points) == 0 {
+		t.Fatal("expected non-empty frontier")
 	}
 	allIDs, baseLookup := buildRawBaseModelLookup(cat.Models)
 	if g1, g2 := resolveBaseModelGroup("qwen4-35b-a3b", "", allIDs, baseLookup), resolveBaseModelGroup("qwen4-27b-a3b-heretic-reap", "Qwen4-35B-A3B", allIDs, baseLookup); g1 != g2 {
@@ -81,22 +82,9 @@ func TestBaseModelGroupDeduplicatesNamedFamiliesInSpotlight(t *testing.T) {
 	if g := resolveBaseModelGroup("flint-poly", "Flint", allIDs, baseLookup); g != "flint" {
 		t.Fatalf("flint-poly group = %q, want flint", g)
 	}
-
-	seenGroups := map[string]string{}
-	picks := append([]SpotlightPick{*snap.Spotlight.Primary}, snap.Spotlight.SidePicks...)
-	for _, p := range picks {
-		var fam RecommendedModel
-		for _, f := range snap.Families {
-			if f.ID == p.FamilyID {
-				fam = f
-				break
-			}
-		}
-		g := fam.baseGroup
-		if prev, dup := seenGroups[g]; dup {
-			t.Fatalf("spotlight picked duplicate base group %q: %s and %s", g, prev, p.FamilyID)
-		}
-		seenGroups[g] = p.FamilyID
+	want := []string{"qwen4-35b-a3b", "qwen4-27b-a3b-heretic-reap", "bonsai-2.5-27b", "neutrino-2"}
+	if got := frontierArtifactIDs(snap); !slices.Equal(got, want) {
+		t.Fatalf("frontier = %v, want %v", got, want)
 	}
 }
 

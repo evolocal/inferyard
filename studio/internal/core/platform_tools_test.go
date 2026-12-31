@@ -134,7 +134,7 @@ func TestChatSQLiteFallbackThinkSplitterAndMagpieOnboarding(t *testing.T) {
 	}
 
 	fb := StaticFallbackStarterRecommendation()
-	if fb.ModelID == "" || fb.Engine == "" {
+	if len(fb.Frontier) == 0 || fb.Frontier[0].ModelID == "" || fb.Frontier[0].Engine == "" {
 		t.Fatalf("invalid static fallback starter: %+v", fb)
 	}
 	if _, apiErr := s.WizardExecute(t.Context(), WizardRequest{Command: "not-a-valid-command"}); apiErr == nil {

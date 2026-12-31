@@ -423,13 +423,13 @@ func DeriveDeviceCapability(hw HardwareProfile) DeviceCapability {
 		if capInfo.BandwidthGBs <= 130 {
 			capInfo.InteractiveSpeedFloorTPS = 14.0
 		} else {
-			capInfo.InteractiveSpeedFloorTPS = float64(DefaultSpeedFloorTPS)
+			capInfo.InteractiveSpeedFloorTPS = 20.0
 		}
 	case (backend == "cuda" || backend == "hip") && vramGB > 0:
 		capInfo.AcceleratorKind = AcceleratorDiscreteGPU
 		capInfo.UsableMemGB = vramGB * GPUMemoryFraction
 		capInfo.BandwidthGBs = estimateDiscreteGPUBandwidth(backend, gpuLabel, vramGB)
-		capInfo.InteractiveSpeedFloorTPS = float64(DefaultSpeedFloorTPS)
+		capInfo.InteractiveSpeedFloorTPS = 20.0
 	default:
 		capInfo.AcceleratorKind = AcceleratorCPU
 		capInfo.UsableMemGB = ramGB * HostMemoryFraction

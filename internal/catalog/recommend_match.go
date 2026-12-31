@@ -72,25 +72,6 @@ func buildRawBaseModelLookup(models []RawModel) (map[string]bool, map[string]str
 	return allIDs, lookup
 }
 
-func buildRecommendedBaseModelLookup(families []RecommendedModel) (map[string]bool, map[string]string) {
-	knownIDs := make(map[string]bool, len(families))
-	lookup := make(map[string]string, len(families)*2)
-	for _, fam := range families {
-		knownIDs[fam.ID] = true
-		if k := normalizeBaseModelKey(fam.ID); k != "" {
-			if _, exists := lookup[k]; !exists || strings.TrimSpace(fam.BaseModel) == "" {
-				lookup[k] = fam.ID
-			}
-		}
-		if k := normalizeBaseModelKey(fam.Title); k != "" {
-			if _, exists := lookup[k]; !exists || strings.TrimSpace(fam.BaseModel) == "" {
-				lookup[k] = fam.ID
-			}
-		}
-	}
-	return knownIDs, lookup
-}
-
 func isNVIDIASeriesToken(tok string) bool {
 	return nvidiaSeriesPrefixes[tok] || (strings.HasPrefix(tok, "mx") && len(tok) >= 4 && tok[2] >= '0' && tok[2] <= '9')
 }

@@ -3,7 +3,7 @@ package catalog
 import "strings"
 
 const (
-	RecommendationDefinition  = "model-catalog-recommendation.v1"
+	RecommendationDefinition  = "model-catalog-recommendation.v2"
 	GiB                       = int64(1 << 30)
 	VRAMTolerance             = int64(512 * 1024 * 1024)
 	HybridPCExtraRAMTolerance = int64(3 << 29)
@@ -259,7 +259,6 @@ type RecommendedVariant struct {
 	device              string
 	hw                  HardwareProfile
 	traits              ModelTraits
-	evidenceCov         ModelEvidenceCoverage
 	qualityPrior        *RawEvidence
 	ReferenceOnly       bool           `json:"reference_only,omitempty"`
 	ID                  string         `json:"id"`
@@ -304,14 +303,25 @@ type RecommendedModel struct {
 	BestVariant  RecommendedVariant   `json:"best_variant"`
 	Variants     []RecommendedVariant `json:"variants"`
 }
-type SpotlightPick struct {
-	Role       string `json:"role"`
-	FamilyID   string `json:"family_id"`
-	ArtifactID string `json:"artifact_id"`
+type FrontierPoint struct {
+	FamilyID      string   `json:"family_id"`
+	ArtifactID    string   `json:"artifact_id"`
+	Engine        string   `json:"engine"`
+	Backend       string   `json:"backend"`
+	Context       int64    `json:"context"`
+	PassRate      float64  `json:"pass_rate"`
+	Passed        int      `json:"passed"`
+	Total         int      `json:"total"`
+	SpeedTPS      float64  `json:"speed_tps"`
+	SpeedMetric   string   `json:"speed_metric"`
+	MemUsedBytes  int64    `json:"mem_used_bytes"`
+	ReferenceOnly bool     `json:"reference_only,omitempty"`
+	Roles         []string `json:"roles,omitempty"`
 }
-type Spotlight struct {
-	Primary   *SpotlightPick  `json:"primary"`
-	SidePicks []SpotlightPick `json:"side_picks"`
+type RecommendationFrontier struct {
+	QualityFloor    float64         `json:"quality_floor"`
+	BelowFloorCount int             `json:"below_floor_count"`
+	Points          []FrontierPoint `json:"points"`
 }
 type PendingItem struct {
 	FamilyID      string    `json:"family_id"`
@@ -330,17 +340,18 @@ type CatalogStats struct {
 	CompatibleCount int `json:"compatible_count"`
 }
 type RecommendationSnapshot struct {
-	SchemaVersion      int                `json:"schema_version"`
-	Definition         string             `json:"definition"`
-	SourceKind         string             `json:"source_kind"`
-	Hardware           HardwareProfile    `json:"hardware"`
-	Spotlight          Spotlight          `json:"spotlight"`
-	Families           []RecommendedModel `json:"families"`
-	PendingForHardware []PendingItem      `json:"pending_for_hardware"`
-	Stats              CatalogStats       `json:"stats"`
+	SchemaVersion      int                    `json:"schema_version"`
+	Definition         string                 `json:"definition"`
+	SourceKind         string                 `json:"source_kind"`
+	Hardware           HardwareProfile        `json:"hardware"`
+	Frontier           RecommendationFrontier `json:"frontier"`
+	Families           []RecommendedModel     `json:"families"`
+	PendingForHardware []PendingItem          `json:"pending_for_hardware"`
+	Stats              CatalogStats           `json:"stats"`
 }
 type RecommendOptions struct {
 	Intent, Curation, Engine string
 	OnlyCompatible           bool
 	SourceKind               string
+	QualityFloor             *float64
 }

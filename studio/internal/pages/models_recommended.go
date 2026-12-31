@@ -56,7 +56,11 @@ func (s *viewState) recommendedAgentFamilies(baseSnap mdlCatSnap) ([]mdlCatFam, 
 	agentFamilies = catalog.RankModels(agentFamilies, "all")
 	agentSnap := baseSnap
 	agentSnap.Families = agentFamilies
-	agentSnap.Spotlight = catalog.BuildSpotlight(agentFamilies)
+	floor := baseSnap.Frontier.QualityFloor
+	if floor <= 0 {
+		floor = catalog.DefaultQualityFloor
+	}
+	agentSnap.Frontier = catalog.BuildFrontier(agentFamilies, "all", floor)
 	return agentFamilies, agentSnap
 }
 
@@ -105,11 +109,8 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 	st := s.ensureModelCatalogUI()
 	category := cmp.Or(st.recommendedCategory, recommendedCategoryAll)
 	st.recommendedCategory = category
-	hasPrimary := snap.Spotlight.Primary != nil
-	if hasPrimary {
-		_, hasPrimary = findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
-	}
-	if !hasPrimary && len(snap.Families) == 0 && len(agentFamilies) == 0 && len(communityFamilies) == 0 {
+	hasFrontier := len(resolveCatalogFrontierItems(snap)) > 0
+	if !hasFrontier && len(snap.Families) == 0 && len(agentFamilies) == 0 && len(communityFamilies) == 0 {
 		if s.isCatalogSpotlightPending(opts) {
 			renderCatalogSpotlightSkeleton(opts)
 			return
@@ -141,25 +142,22 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 	case recommendedCategoryCommunity:
 		s.renderRecommendedCommunityCategory(opts, communityFamilies, communityIncompat)
 	default:
-		s.renderRecommendedOverview(opts, snap, hasPrimary, agentFamilies, communityFamilies)
+		s.renderRecommendedOverview(opts, snap, hasFrontier, agentFamilies, communityFamilies)
 	}
 }
 
-func (s *viewState) renderRecommendedOverview(opts unifiedCatalogOpts, snap mdlCatSnap, hasPrimary bool, agentFamilies, communityFamilies []mdlCatFam) {
+func (s *viewState) renderRecommendedOverview(opts unifiedCatalogOpts, snap mdlCatSnap, hasFrontier bool, agentFamilies, communityFamilies []mdlCatFam) {
 	t := design.TokensOf()
 	used := map[string]bool{}
-	if hasPrimary {
-		used[snap.Spotlight.Primary.FamilyID] = true
-	}
-	for _, sp := range snap.Spotlight.SidePicks {
-		used[sp.FamilyID] = true
+	for _, pt := range snap.Frontier.Points {
+		used[pt.FamilyID] = true
 	}
 	communityShown := map[string]bool{}
 	for _, fam := range communityFamilies {
 		communityShown[fam.ID] = true
 	}
-	if hasPrimary {
-		s.renderCatalogSpotlight(snap, opts)
+	if hasFrontier {
+		s.renderCatalogFrontier(snap, opts)
 	}
 	agentPreviewShown := map[string]bool{}
 	if len(agentFamilies) > 0 {
@@ -208,7 +206,7 @@ func (s *viewState) renderRecommendedOverview(opts unifiedCatalogOpts, snap mdlC
 			fallback = append(fallback, fam)
 		}
 	}
-	more := pick(len(verified) > 0 || snap.Spotlight.Primary != nil, verified, fallback)
+	more := pick(len(verified) > 0 || hasFrontier, verified, fallback)
 	if len(more) > 0 {
 		vStack(t.Space.Rel.Tight, func() {
 			rowOf(t.Space.Rel.Tight, func() {
@@ -245,13 +243,10 @@ func (s *viewState) renderRecommendedAgentCategory(opts unifiedCatalogOpts, agen
 	})
 	agentOpts := opts
 	agentOpts.keyPrefix, agentOpts.hideHeading = "models-rec-agent", true
-	s.renderCatalogSpotlight(agentSnap, agentOpts)
+	s.renderCatalogFrontier(agentSnap, agentOpts)
 	used := map[string]bool{}
-	if agentSnap.Spotlight.Primary != nil {
-		used[agentSnap.Spotlight.Primary.FamilyID] = true
-	}
-	for _, sp := range agentSnap.Spotlight.SidePicks {
-		used[sp.FamilyID] = true
+	for _, pt := range agentSnap.Frontier.Points {
+		used[pt.FamilyID] = true
 	}
 	more := retainSlice(agentFamilies, func(f mdlCatFam) bool { return !used[f.ID] })
 	if len(more) > 0 {

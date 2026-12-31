@@ -40,7 +40,7 @@ func studioTools() []Tool {
 				snap, err := fetchRemoteNode(svc, id)
 				return snap.DeviceSnapshot, err
 			}),
-		noArgTool("studio_recommendation", "Get hardware-aware starter model and engine recommendation for this machine.", annRO("Starter Recommendation", false),
+		noArgTool("studio_recommendation", "Get hardware-aware 3D Pareto frontier (quality, speed, memory) model and engine recommendations above the quality floor for this machine.", annRO("Pareto Frontier Recommendations", false),
 			func(_ context.Context, svc *core.Service) (any, error) { return svc.RecommendedStarter(), nil }),
 		toolDef("studio_events", "Read recent Studio EventBus events or poll incrementally after a previous cursor ID string.", annRO("Studio Events", false),
 			func(_ context.Context, svc *core.Service, a struct {
