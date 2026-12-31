@@ -1,0 +1,112 @@
+package localnode
+
+import (
+	"cmp"
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"inferyard/internal/supervisor"
+)
+
+const (
+	defaultReadinessPollInterval = 100 * time.Millisecond
+	defaultReadinessTimeout      = 10 * time.Minute
+)
+
+func (d *Daemon) startReadinessMonitor(rec ServiceRecord, fam string, reqMLXVLM bool, readyTimeout time.Duration, reaped <-chan struct{}) {
+	ep := strings.TrimSpace(rec.Endpoint)
+	if rec.State != ServiceStateStarting || ep == "" || rec.PID <= 0 || rec.StartTicks <= 0 {
+		return
+	}
+	d.mu.Lock()
+	if d.closing {
+		d.mu.Unlock()
+		return
+	}
+	d.wg.Add(1)
+	d.mu.Unlock()
+
+	timeout := cmp.Or(readyTimeout, defaultReadinessTimeout)
+	resolvedFam := cmp.Or(strings.TrimSpace(fam), resolveFamily("", rec.Cmd, rec.Args))
+
+	go func() {
+		defer d.wg.Done()
+		probeCtx, cancelProbe := context.WithCancel(context.Background())
+		defer cancelProbe()
+		go func() {
+			select {
+			case <-d.stopCh:
+				cancelProbe()
+			case <-reaped:
+				cancelProbe()
+			case <-probeCtx.Done():
+			}
+		}()
+
+		health := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 2}}
+		defer health.CloseIdleConnections()
+
+		deadline := time.Now().Add(timeout)
+		ticker := time.NewTicker(defaultReadinessPollInterval)
+		defer ticker.Stop()
+		useModelsFallback := false
+
+		for {
+			if !d.isServiceStillStarting(rec.ServiceID, rec.PID, rec.StartTicks) {
+				return
+			}
+			res := supervisor.ProbeHealth(probeCtx, health, supervisor.HealthProbeOptions{
+				Endpoint:            ep,
+				Family:              resolvedFam,
+				AllowModelsFallback: true,
+				UseModelsFallback:   useModelsFallback,
+				RequireMLXVLM:       reqMLXVLM,
+				Timeout:             2 * time.Second,
+			})
+			if probeCtx.Err() != nil {
+				return
+			}
+			useModelsFallback = useModelsFallback || res.UseModelsFallback
+			if res.Ready {
+				ctx, cancel := dbCtx()
+				_, _ = d.markServiceReady(ctx, rec.ServiceID, rec.PID, rec.StartTicks)
+				cancel()
+				return
+			}
+			if res.FatalErr != "" || time.Now().After(deadline) {
+				d.logger().Warn("localnode_service_readiness_failed",
+					"service_id", rec.ServiceID,
+					"pid", rec.PID,
+					"endpoint", ep,
+					"fatal_err", res.FatalErr,
+					"failure_reason", res.FailureReason,
+				)
+				if d.isServiceStillStarting(rec.ServiceID, rec.PID, rec.StartTicks) {
+					ctx, cancel := dbCtx()
+					_, _ = d.stopService(ctx, rec.ServiceID)
+					cancel()
+				}
+				return
+			}
+			select {
+			case <-d.stopCh:
+				return
+			case <-reaped:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+func (d *Daemon) isServiceStillStarting(serviceID string, pid, startTicks int64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closing {
+		return false
+	}
+	ms := d.services[serviceID]
+	return ms != nil && !ms.stopping && ms.rec.PID == pid && ms.rec.StartTicks == startTicks && ms.rec.State == ServiceStateStarting
+}

@@ -415,6 +415,10 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 	logName := fmt.Sprintf("engine-%s-%d.log", sanitizeSlugPart(serviceID, 32), time.Now().UnixNano())
 	logPath := filepath.Join(ws, "logs", logName)
 	endpoint := "http://" + addr
+	readyTimeout := s.effectiveEngineReadyTimeout(&engineEntry{
+		family: st.Family,
+		state:  EngineState{Model: st.ModelPath, ModelName: st.ModelName, Family: st.Family},
+	})
 	params := localnode.StartServiceParams{
 		ServiceID:        serviceID,
 		Family:           st.Family,
@@ -424,6 +428,8 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		WorkingDirectory: st.WorkingDirectory,
 		LANAccess:        st.LANAccess,
 		InitialState:     localnode.ServiceStateStarting,
+		ReadyTimeoutMs:   readyTimeout.Milliseconds(),
+		RequireMLXVLM:    ownerUsesMLXVLMServer(engineOwner{Family: st.Family, ModelKind: st.ModelKind, Adapter: st.Adapter}),
 		Retention:        localnode.RetentionKeepOnExit,
 		Endpoint:         endpoint,
 		Model:            cmp.Or(st.ModelPath, st.ModelName),
@@ -439,7 +445,7 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		return EngineState{}, apiErr
 	}
 	state := EngineState{
-		ServiceID: serviceID, State: "starting", Local: st.Local, Origin: EngineOriginStandalone,
+		ServiceID: serviceID, State: rec.State, Local: st.Local, Origin: EngineOriginStandalone,
 		Family: st.Family, Adapter: st.Adapter, Executable: filepath.Base(st.Path), EngineName: st.EngineName,
 		Model: st.ModelPath, ModelName: st.ModelName, PresetName: st.PresetName, ModelKind: st.ModelKind,
 		ServedModel: st.ServedModel, Port: port, RequestedPort: st.RequestedPort, LANAccess: st.LANAccess,
@@ -449,7 +455,6 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		WebUIDisabled: st.WebUIDisabled, Pid: rec.PID, StartTicks: rec.StartTicks, Endpoint: endpoint, LogPath: logPath, Candidate: slug,
 	}
 	s.localOwner.setServiceMeta(state)
-	s.startLocalOwnedReadinessMonitor(state)
 	releasePort()
 	if s.Bus != nil {
 		s.pub("services.state", map[string]any{"services": s.ManagedServices()})

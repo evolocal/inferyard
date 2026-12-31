@@ -20,7 +20,7 @@ func checkIdentity(ops ProcessOps, pid, want int64, mismatchIsGone bool) (bool, 
 		return false, fmt.Errorf("%w: invalid identity (%d, %d)", ErrIdentityUnverified, pid, want)
 	}
 	ticks, err := ops.readTicks(pid)
-	if errors.Is(err, os.ErrNotExist) || (mismatchIsGone && err == nil && ticks != want) {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) || (mismatchIsGone && err == nil && ticks != want) {
 		return false, nil
 	}
 	if err != nil || ticks <= 0 || ticks != want {
@@ -78,6 +78,9 @@ func (d *Daemon) adoptPersistedServices() error {
 				d.services[rec.ServiceID] = &managedService{rec: rec, leases: map[string]struct{}{}}
 				if rec.State == ServiceStateRunning || rec.State == ServiceStateStarting {
 					d.refreshServiceWorkers(rec)
+				}
+				if rec.State == ServiceStateStarting {
+					d.startReadinessMonitor(rec, rec.Engine, false, 0, nil)
 				}
 			} else if len(rec.Workers) > 0 {
 				_ = d.sweepServiceWorkers(rec.ServiceID, rec.PID, rec.StartTicks, rec.Workers)

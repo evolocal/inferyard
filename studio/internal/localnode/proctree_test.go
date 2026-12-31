@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -100,13 +101,13 @@ func TestDaemonWorkerDiscoveryStopCrashSweepAndLaunchOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start daemon: %v", err)
 	}
-	defer func() { _ = d.Close() }()
+	t.Cleanup(func() { _ = d.Close() })
 
 	cli, err := Dial(ctx, sockPath)
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
 	}
-	defer func() { _ = cli.Close() }()
+	t.Cleanup(func() { _ = cli.Close() })
 	if _, err := cli.RegisterClient(ctx, "studio-pt", ClientKindStudio); err != nil {
 		t.Fatalf("RegisterClient: %v", err)
 	}
@@ -349,5 +350,14 @@ func TestOpenServiceLogFileTightensModeAndRejectsSymlink(t *testing.T) {
 			_ = lf.Close()
 			t.Fatalf("expected symlink log path rejected")
 		}
+	}
+}
+
+func TestCheckIdentityTreatsESRCHAsGone(t *testing.T) {
+	alive, err := checkIdentity(ProcessOps{
+		ReadTicks: func(_ int64) (int64, error) { return 0, syscall.ESRCH },
+	}, 4242, 100, false)
+	if err != nil || alive {
+		t.Fatalf("checkIdentity(ESRCH) = (%v, %v), want (false, nil)", alive, err)
 	}
 }

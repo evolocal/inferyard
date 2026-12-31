@@ -629,6 +629,9 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 	d.revision++
 	d.mu.Unlock()
 	d.logger().Info("localnode_service_started", "service_id", p.ServiceID, "pid", pid, "engine", p.Engine, "client_id", clientID)
+	if rec.State == ServiceStateStarting {
+		d.startReadinessMonitor(rec, fam, p.RequireMLXVLM, time.Duration(p.ReadyTimeoutMs)*time.Millisecond, ms.reaped)
+	}
 	go func() {
 		waitErr := cmd.Wait()
 		if waitErr != nil {

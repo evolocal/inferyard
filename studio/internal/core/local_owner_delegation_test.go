@@ -23,6 +23,13 @@ func TestCoreLocalOwnerDelegationHelper(_ *testing.T) {
 	}
 	fmt.Println("localowner_helper_stdout_ok")
 	if addr := os.Getenv("INFERYARD_CORE_LOCALOWNER_HTTP_ADDR"); addr != "" {
+		if gate := os.Getenv("INFERYARD_CORE_LOCALOWNER_GATE_FILE"); gate != "" {
+			for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				if _, err := os.Stat(gate); err == nil {
+					break
+				}
+			}
+		}
 		mux := http.NewServeMux()
 		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
@@ -403,5 +410,54 @@ func TestLocalOwnerDelegationReadinessGuardsPortDeltaAndOrphanStop(t *testing.T)
 	}
 	if err := svc.StopActiveServicesAndWait(ctx); err != nil {
 		t.Fatalf("final StopActiveServicesAndWait: %+v", err)
+	}
+
+	gateFile := filepath.Join(stateDir, "ready.gate")
+	keepPort := freeLocalPort(t)
+	cliSvc := newTestService(t, ws, func(o *Options) {
+		o.LocalNode = &localnode.DialConfig{
+			StateDir:           stateDir,
+			SocketPath:         d.SocketPath(),
+			ClientID:           "cli-r3-keep",
+			ClientKind:         localnode.ClientKindCLI,
+			ExpectedVersion:    "0.9.0",
+			MinProtocolVersion: localnode.CurrentProtocolVersion,
+		}
+	})
+	cliSvc.postSetupWG.Wait()
+	keepStartup := baseStartup
+	keepStartup.ServiceID = "svc-r3-keep"
+	keepStartup.Endpoint = fmt.Sprintf("http://127.0.0.1:%d", keepPort)
+	keepStartup.Environment = map[string]string{
+		"INFERYARD_CORE_LOCALOWNER_HELPER":    "1",
+		"INFERYARD_CORE_LOCALOWNER_HTTP_ADDR": fmt.Sprintf("127.0.0.1:%d", keepPort),
+		"INFERYARD_CORE_LOCALOWNER_GATE_FILE": gateFile,
+	}
+	if keepSt, kErr := cliSvc.startManagedServiceLocked(keepStartup, "qwen3-llama-8192", "svc-r3-keep", 0, ws); kErr != nil || keepSt.State != "starting" {
+		t.Fatalf("start svc-r3-keep: st=%+v err=%+v", keepSt, kErr)
+	}
+	if err := cliSvc.ShutdownWithOptions(ctx, false); err != nil {
+		t.Fatalf("cliSvc keep shutdown: %v", err)
+	}
+	if err := os.WriteFile(gateFile, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keepPublished := false
+	for dl := time.Now().Add(5 * time.Second); time.Now().Before(dl); time.Sleep(40 * time.Millisecond) {
+		for _, r := range peer.GatewayRoutes() {
+			if r.ServiceID == "svc-r3-keep" {
+				keepPublished = true
+			}
+		}
+		if keepPublished {
+			break
+		}
+	}
+	if !keepPublished {
+		cur, ok := peer.ManagedService("svc-r3-keep")
+		t.Fatalf("peer never saw svc-r3-keep ready after launcher keep-exit: ok=%v st=%+v", ok, cur)
+	}
+	if err := peer.StopManagedServiceAndWait(ctx, "svc-r3-keep"); err != nil {
+		t.Fatalf("peer stop svc-r3-keep: %+v", err)
 	}
 }

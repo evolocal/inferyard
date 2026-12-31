@@ -72,6 +72,8 @@ type (
 		WorkingDirectory string   `json:"working_directory,omitempty"`
 		LANAccess        bool     `json:"lan_access,omitempty"`
 		InitialState     string   `json:"initial_state,omitempty"`
+		ReadyTimeoutMs   int64    `json:"ready_timeout_ms,omitempty"`
+		RequireMLXVLM    bool     `json:"require_mlx_vlm,omitempty"`
 		Retention        string   `json:"retention"`
 		AcquireLease bool     `json:"acquire_lease"`
 		Endpoint     string   `json:"endpoint,omitempty"`

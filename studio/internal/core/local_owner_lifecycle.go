@@ -27,8 +27,6 @@ type localOwnerBridge struct {
 	cacheRevision          uint64
 	cachedServices         []localnode.ServiceRecord
 	metaByID               map[string]EngineState
-	monitors               map[string]context.CancelFunc
-	monitorWG              sync.WaitGroup
 }
 
 func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOwnerBridge, error) {
@@ -229,8 +227,6 @@ func (b *localOwnerBridge) disconnect(ctx context.Context, stopOwned bool) error
 		b.closed, client, cid, b.client = true, b.client, b.clientID, nil
 	}
 	b.mu.Unlock()
-	b.cancelAllMonitors()
-	b.monitorWG.Wait()
 	if client == nil {
 		return nil
 	}
@@ -269,7 +265,6 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 	if err := s.guardLocalOwnerStop(); err != nil {
 		return localnode.ServiceRecord{}, err
 	}
-	s.localOwner.cancelServiceMonitor(id)
 	client := withMu(&s.localOwner.mu, func() *localnode.Client {
 		return pick(s.localOwner.closed, (*localnode.Client)(nil), s.localOwner.client)
 	})
