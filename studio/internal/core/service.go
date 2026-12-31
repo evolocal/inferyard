@@ -1982,11 +1982,11 @@ func readEnginePrepareMetaCached(preparePath string) (enginePrepareMeta, bool) {
 var workspaceArtifactDirs = []string{"candidates", "bound", "results", "reports", "agent-bench-operations", "sweeps"}
 
 func (s *Service) withCleanupLock(fn func() ([]string, *ApiError)) (WorkspaceCleanupResult, *ApiError) {
+	_ = s.localOwner.refreshIfChanged(s.ctx)
 	if err := withMu(&s.mu, func() *ApiError {
-		switch {
-		case s.closing:
+		if s.closing {
 			return Err("service_closing")
-		case len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked():
+		} else if len(s.orphanedServices) > 0 || s.localOwnerHasOrphanLocked() || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked() {
 			return Err("run_active")
 		}
 		s.deletingAssets++

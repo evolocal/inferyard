@@ -18,6 +18,8 @@ import (
 	"inferyard/studio/internal/localnode"
 )
 
+const primaryObservedRunningState = "running_observed"
+
 func localOwnedRecordOrigin(raw string) string {
 	return normalizeEngineOrigin(cmp.Or(strings.TrimSpace(raw), EngineOriginStandalone))
 }
@@ -29,7 +31,7 @@ func (b *localOwnerBridge) setCachedServices(recs []localnode.ServiceRecord) {
 	isStudio := b.isStudioClient()
 	copied := make([]localnode.ServiceRecord, len(recs))
 	active := make(map[string]localnode.ServiceRecord, len(recs))
-	pendingExit := make(map[string]localnode.ServiceRecord)
+	exited := make(map[string]localnode.ServiceRecord)
 	for i, r := range recs {
 		r.Args = slices.Clone(r.Args)
 		r.ExtraArgs = slices.Clone(r.ExtraArgs)
@@ -38,8 +40,8 @@ func (b *localOwnerBridge) setCachedServices(recs []localnode.ServiceRecord) {
 		copied[i] = r
 		if isLocalOwnedVisibleState(r.State) {
 			active[r.ServiceID] = r
-		} else if isStudio && r.State == localnode.ServiceStateExited && !r.ExitAcked && r.OwnerKind == localnode.ClientKindStudio && localOwnedRecordOrigin(r.Origin) == EngineOriginStandalone {
-			pendingExit[r.ServiceID] = r
+		} else if r.State == localnode.ServiceStateExited {
+			exited[r.ServiceID] = r
 		}
 	}
 	b.cacheMu.Lock()
@@ -48,12 +50,38 @@ func (b *localOwnerBridge) setCachedServices(recs []localnode.ServiceRecord) {
 	for id, m := range b.metaByID {
 		rec, ok := active[id]
 		if !ok {
-			if ex, exOK := pendingExit[id]; exOK && b.reportedExits[id] != localOwnerExitKey(ex) {
-				rec, ok = ex, true
+			if ex, exOK := exited[id]; exOK {
+				keepPrimary := id == primaryEngineServiceKey && m.State != "stopped"
+				keepSweep := strings.TrimSpace(m.SweepID) != ""
+				keepExitNotice := isStudio && !ex.ExitAcked && ex.OwnerKind == localnode.ClientKindStudio && ex.Retention != localnode.RetentionStopWithOwner && id != primaryEngineServiceKey && localOwnedRecordOrigin(ex.Origin) == EngineOriginStandalone && b.reportedExits[id] != localOwnerExitKey(ex)
+				if keepPrimary || keepSweep || keepExitNotice {
+					rec, ok = ex, true
+				}
 			}
 		}
 		if !ok || (rec.PID > 0 && m.Pid > 0 && (rec.PID != m.Pid || rec.StartTicks != m.StartTicks)) {
-			delete(b.metaByID, id)
+			if id == primaryEngineServiceKey && !ok && m.State != "" && m.State != "stopped" {
+				b.metaByID[id] = EngineState{ServiceID: id, State: "stopped"}
+			} else {
+				delete(b.metaByID, id)
+			}
+		} else if rec.State == localnode.ServiceStateRunning && m.State != "running" {
+			if id == primaryEngineServiceKey {
+				m.State = primaryObservedRunningState
+			} else {
+				m.State = "running"
+			}
+			b.metaByID[id] = m
+		}
+	}
+	if pRec, ok := active[primaryEngineServiceKey]; ok && (pRec.State == localnode.ServiceStateStarting || pRec.State == localnode.ServiceStateRunning) {
+		if cur, exists := b.metaByID[primaryEngineServiceKey]; !exists || cur.State == "stopped" || (pRec.PID > 0 && cur.Pid > 0 && (cur.Pid != pRec.PID || cur.StartTicks != pRec.StartTicks)) {
+			if b.metaByID == nil {
+				b.metaByID = map[string]EngineState{}
+			}
+			obs := localOwnedRecordToEngineState(pRec, EngineState{}, false, EngineState{}, false)
+			obs.State = pickStr(pRec.State == localnode.ServiceStateRunning, primaryObservedRunningState, "")
+			b.metaByID[primaryEngineServiceKey] = obs
 		}
 	}
 	for id, m := range b.memByID {
@@ -202,6 +230,7 @@ func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, 
 		Error:       stateErr,
 	}
 	if hasMeta && (r.PID <= 0 || meta.Pid <= 0 || (meta.Pid == r.PID && meta.StartTicks == r.StartTicks)) {
+		p.SweepID = meta.SweepID
 		p.Local = meta.Local
 		p.Origin = cmp.Or(meta.Origin, p.Origin)
 		p.Family = cmp.Or(meta.Family, p.Family)
@@ -227,6 +256,7 @@ func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, 
 		p.WebUIDisabled = meta.WebUIDisabled
 		p.Endpoint = cmp.Or(p.Endpoint, meta.Endpoint)
 		p.LogPath = cmp.Or(p.LogPath, meta.LogPath)
+		p.StartedAt = cmp.Or(p.StartedAt, meta.StartedAt)
 		p.Candidate = meta.Candidate
 		if len(meta.Command) > 0 {
 			p.Command = slices.Clone(meta.Command)
@@ -271,7 +301,7 @@ func mergeLocalOwnedServicesWithMeta(existing []EngineState, owned []localnode.S
 		}
 	}
 	for _, r := range owned {
-		if !isLocalOwnedVisibleState(r.State) {
+		if !isLocalOwnedVisibleState(r.State) || r.ServiceID == primaryEngineServiceKey || localOwnedRecordOrigin(r.Origin) != EngineOriginStandalone {
 			continue
 		}
 		seen[r.ServiceID] = true
@@ -414,7 +444,7 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		InitialState:     localnode.ServiceStateStarting,
 		ReadyTimeoutMs:   readyTimeout.Milliseconds(),
 		RequireMLXVLM:    engine.MLXArgsUseVLMServer(st.Args) || ownerUsesMLXVLMServer(engineOwner{Family: st.Family, Executable: st.Path, Model: st.ModelPath, ServedModel: st.ServedModel, ModelKind: st.ModelKind, Adapter: st.Adapter}),
-		Retention:        localnode.RetentionKeepOnExit,
+		Retention:        pickStr(strings.TrimSpace(st.SweepID) != "", localnode.RetentionStopWithOwner, localnode.RetentionKeepOnExit),
 		Endpoint:         endpoint,
 		Model:            cmp.Or(st.ModelPath, st.ModelName),
 		ServedModel:      st.ServedModel,
@@ -431,7 +461,7 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		return EngineState{}, apiErr
 	}
 	state := EngineState{
-		ServiceID: serviceID, State: rec.State, Local: st.Local, Origin: EngineOriginStandalone,
+		ServiceID: serviceID, SweepID: strings.TrimSpace(st.SweepID), State: rec.State, Local: st.Local, Origin: EngineOriginStandalone,
 		Family: st.Family, Adapter: st.Adapter, Executable: filepath.Base(st.Path), EngineName: st.EngineName,
 		Model: st.ModelPath, ModelName: st.ModelName, PresetName: st.PresetName, ModelKind: st.ModelKind,
 		ServedModel: st.ServedModel, Port: port, RequestedPort: st.RequestedPort, LANAccess: st.LANAccess,

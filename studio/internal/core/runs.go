@@ -1787,12 +1787,15 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 	return tasks, nil
 }
 func (s *Service) reusableGroupEngine(t *runEntry, desc inferyard.CandidateDescription) (EngineState, bool) {
+	if s.localOwner != nil {
+		_ = s.localOwner.refreshIfChanged(s.ctx)
+	}
 	var state EngineState
 	var bound *EngineState
 	var prevDesc inferyard.CandidateDescription
 	if !withMu(&s.mu, func() bool {
-		primary := s.primaryEngineLocked()
-		if s.closing || s.primaryOrphanLocked() != nil || primary == nil || primary.state.State != "running" {
+		cur, ok := s.primaryEngineSnapshotLocked()
+		if s.closing || !ok || cur.State != "running" {
 			return false
 		}
 		var matched *runEntry
@@ -1807,7 +1810,7 @@ func (s *Service) reusableGroupEngine(t *runEntry, desc inferyard.CandidateDescr
 		if matched == nil {
 			return false
 		}
-		state, bound, prevDesc = clone(primary.state), matched.local.bound, matched.local.description
+		state, bound, prevDesc = cur, matched.local.bound, matched.local.description
 		return true
 	}) {
 		return EngineState{}, false
@@ -1925,7 +1928,19 @@ func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure
 }
 func (s *Service) awaitSingleEngineReady(ctx context.Context, state EngineState, waitStopping bool) (EngineState, *ApiError) {
 	waiting := func(st string) bool { return st == "starting" || (waitStopping && st == "stopping") }
-	if waiting(state.State) && !s.pollUntil(ctx, 100*time.Millisecond, func() bool { state = s.Engine(); return !waiting(state.State) }) {
+	if waiting(state.State) && !s.pollUntil(ctx, 100*time.Millisecond, func() bool {
+		if ctx != nil && ctx.Err() != nil {
+			return false
+		}
+		if s.localOwner != nil {
+			_ = s.localOwner.refreshIfChanged(cmp.Or(ctx, s.ctx))
+		}
+		state = withMu(&s.mu, func() EngineState {
+			st, ok := s.primaryEngineSnapshotLocked()
+			return pick(ok, st, EngineState{State: "stopped"})
+		})
+		return !waiting(state.State)
+	}) {
 		return state, Err("cancelled")
 	}
 	return state, pick(state.State != "running", cmp.Or(state.Error, Err("engine_start_failed")), (*ApiError)(nil))

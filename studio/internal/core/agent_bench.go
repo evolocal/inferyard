@@ -296,12 +296,12 @@ func (s *Service) StartAgentBench(req StartAgentBenchRequest) (RunTask, *ApiErro
 		},
 		root: runDir,
 	}
-	s.mu.Lock()
+	s.refreshLocalOwnerAndLock()
 	defer s.mu.Unlock()
 	if err := cmp.Or(s.admitRunLocked(), pick(s.runsActiveLocked(), Conflict("run_active"), (*ApiError)(nil))); err != nil {
 		return RunTask{}, err
 	}
-	if p := s.primaryEngineLocked(); p != nil && p.state.State != "stopped" && p.state.State != "failed" {
+	if p := s.primaryEngineLocked(); (p != nil && p.state.State != "stopped" && p.state.State != "failed") || s.localOwnerPrimaryActiveLocked() {
 		return RunTask{}, Conflict("engine_active")
 	}
 	if s.saveAgentBenchTaskDB(s.currentWorkspaceRootLocked(), t.Task) != nil {
@@ -409,13 +409,17 @@ func (s *Service) startAgentBenchEngineService(ctx context.Context, t *runEntry,
 	}
 	readyState, waitErr := s.awaitSingleEngineReady(ctx, engState, false)
 	if waitErr != nil {
-		_ = s.stopEngineOnPrepFail(context.Background())
+		s.stopAgentBenchEngine(t)
 		return EngineState{}, Startup{}, waitErr
 	}
 	return readyState, startup, nil
 }
 
 func defaultServePortStart() int { return 48857 }
+func (s *Service) stopAgentBenchEngine(t *runEntry) {
+	s.withLock(func() { t.commandActive = false })
+	_ = s.stopEngineOnPrepFail(context.Background())
+}
 
 func (s *Service) executeAgentBench(t *runEntry) {
 	ctx, cancel := s.beginRunCtx(t, "preparing")
@@ -477,15 +481,10 @@ func (s *Service) executeAgentBench(t *runEntry) {
 		finishFailed(st, pick(st == "cancelled", (*ApiError)(nil), startErr))
 		return
 	}
-	defer func() {
-		_ = s.stopEngineOnPrepFail(context.Background())
-	}()
+	defer s.stopAgentBenchEngine(t)
 
 	servedModel := cmp.Or(strings.TrimSpace(engState.ServedModel), strings.TrimSpace(startup.ServedModel), mod.model.Name)
-	s.withLock(func() {
-		t.probeEndpoint = engState.Endpoint
-		t.probePID = max(0, int(engState.Pid))
-	})
+	s.withLock(func() { t.probeEndpoint, t.probePID = engState.Endpoint, max(0, int(engState.Pid)) })
 	exclusivity := s.startRunExclusivity(ctx, t)
 	setStage("calibrating", nil)
 
@@ -567,7 +566,7 @@ func (s *Service) executeAgentBench(t *runEntry) {
 	res, runErr := runFn(ctx, opts)
 	close(pollDone)
 
-	_ = s.stopEngineOnPrepFail(context.Background())
+	s.stopAgentBenchEngine(t)
 
 	var state string
 	var failure *ApiError

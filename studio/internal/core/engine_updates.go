@@ -1088,9 +1088,9 @@ func (s *Service) isEngineActiveLocked(engineName string, entry registryEntry) b
 			return true
 		}
 	}
-	return s.runsActiveLocked() && slices.ContainsFunc(s.runs, func(r *runEntry) bool {
+	return s.isLocalOwnerEngineEntryActiveLocked(engineName, entry) || (s.runsActiveLocked() && slices.ContainsFunc(s.runs, func(r *runEntry) bool {
 		return r != nil && !terminal(r.Task.State) && ((r.Task.CandidatePath != nil && ((ePath != "" && filepath.Clean(strings.TrimSpace(*r.Task.CandidatePath)) == ePath) || (eInst != "" && filepath.Clean(strings.TrimSpace(*r.Task.CandidatePath)) == eInst))) || (strings.TrimSpace(r.Task.EngineFamily) != "" && strings.EqualFold(r.Task.EngineFamily, entry.engine.Family)))
-	})
+	}))
 }
 func (s *Service) isEngineDirInUseLocked(canonDir string) bool {
 	inDir := func(raw string) bool {
@@ -1102,7 +1102,7 @@ func (s *Service) isEngineDirInUseLocked(canonDir string) bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(s.runs, func(r *runEntry) bool {
+	return s.localOwnerEngineDirInUseLocked(canonDir) || slices.ContainsFunc(s.runs, func(r *runEntry) bool {
 		return r != nil && !terminal(r.Task.State) && r.Task.CandidatePath != nil && inDir(*r.Task.CandidatePath)
 	}) || slices.ContainsFunc(s.downloads, func(d *downloadEntry) bool {
 		return d != nil && d.Task.State == "downloading" && ((d.Task.InstallationPath != nil && inDir(*d.Task.InstallationPath)) || inDir(d.Task.OutDir))
@@ -1127,7 +1127,7 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 		if strings.TrimSpace(info.DownloadURL) == "" {
 			return DownloadTask{}, engineUpdateManualRequiredErr()
 		}
-		s.mu.Lock()
+		s.refreshLocalOwnerAndLock()
 		if spec, okSpec := engine.UpdateSpecOf(info.Family); okSpec && spec.RequiresInUseGuard && hasEntry && s.isEngineActiveLocked(name, entry) {
 			s.mu.Unlock()
 			return DownloadTask{}, errWithMsg("engine_in_use", l10n.TR("core.engine_update.err.engine_in_use"))
@@ -1229,7 +1229,7 @@ func (s *Service) RepairMLXTiktoken(n string) (DownloadTask, *ApiError) {
 	return s.repairLocalMLXComponent(n, "tiktoken")
 }
 func (s *Service) startVenvEngineUpgrade(engineName string, entry registryEntry, info EngineUpdateInfo, venvPython, pkg, displayName string) (DownloadTask, *ApiError) {
-	s.mu.Lock()
+	s.refreshLocalOwnerAndLock()
 	defer s.mu.Unlock()
 	if err := s.admitDownloadLocked(); err != nil {
 		return DownloadTask{}, err
@@ -1340,7 +1340,7 @@ func (s *Service) cleanupReplacedManagedBinaryEngine(replaced *replacedEngineTar
 	if _, ok := strictlyInsideAnyRoot(canonOld, []string{canonWS}); ws == "" || cmp.Or(e1, e2, e3) != nil || !ok || overlapsResultsRoot(canonOld, derivedResultsRoot(u, s.paths)) || touchesSameOrWithin(canonOld, canonNew) || withinCanonicalDir(canonNew, canonOld) || verifyAssetTreeSafe(canonOld, true) != nil {
 		return
 	}
-	s.mu.Lock()
+	s.refreshLocalOwnerAndLock()
 	if s.isEngineActiveLocked(replaced.name, replaced.entry) || s.isEngineDirInUseLocked(canonOld) {
 		s.mu.Unlock()
 		return
