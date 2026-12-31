@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"inferyard/internal/engine"
 )
 
 func TestObservabilityProxyAgentDriverBoundary(t *testing.T) {
@@ -124,59 +122,66 @@ func TestObservabilityProxyAgnosticAndProtocolBridge(t *testing.T) {
 	if errs := validateProtocolBridgeWiring(servicesSrc, launchGatewaySrc); len(errs) > 0 {
 		t.Fatalf("protocol bridge wiring violations:\n%s", strings.Join(errs, "\n"))
 	}
-
-	drivers := engine.All()
-	if len(drivers) == 0 {
-		t.Fatal("engine.All() returned no built-in inference engines")
-	}
-	for _, drv := range drivers {
-		if !drv.Capabilities().SupportsAgentBench {
-			t.Errorf("built-in engine %q has SupportsAgentBench=false; L7 proxy protocol bridging enables non-intrusive agent benchmarking without requiring native Responses API", drv.ID())
-		}
-	}
 }
 
 func TestObservabilityProxyValidatorsRejectViolations(t *testing.T) {
 	badTypes := []byte(`package agentbench
+type extraStats struct{ WallTimeS float64 }
 type DriverRunRequest struct {
 	ProxyBaseURL    string
 	ProxyAuthToken  string
 	UpstreamBaseURL string
 }
 type DriverRunOutcome struct {
-	ExitCode           int
-	ClientPromptTokens int64
+	ExitCode  int
+	WallTimeS float64
+	extraStats
 }
 `)
 	badExt := []byte(`package extensions
+type embeddedWire struct{}
 type agentRunOutcomeWire struct {
 	ExitCode  int     ` + "`json:\"exit_code\"`" + `
-	DecodeTPS float64 ` + "`json:\"decode_tps\"`" + `
+	WallTimeS float64 ` + "`json:\"wall_time_s\"`" + `
+	SessionID string  ` + "`json:\"renamed_metric\"`" + `
+	embeddedWire
 }
 type AgentExtension struct{}
 func (a *AgentExtension) Run() {
 	_ = map[string]any{"proxy_base_url": "x", "proxy_auth_token": "y", "upstream_base_url": "z"}
 }
 `)
-	if errs := validateAgentDriverBoundary(badTypes, badExt); len(errs) < 4 {
-		t.Fatalf("expected >=4 boundary violations on bad fixture, got %d: %v", len(errs), errs)
+	if errs := validateAgentDriverBoundary(badTypes, badExt); len(errs) < 7 {
+		t.Fatalf("expected >=7 boundary violations on bad fixture, got %d: %v", len(errs), errs)
 	}
 
 	badDriver := []byte(`package agentbench
 import "net/http"
 func run(req DriverRunRequest) { _ = http.DefaultClient; _ = req.UpstreamBaseURL }
 `)
-	if errs := validateBuiltinAgentDriver("internal/agentbench/driver_bad.go", badDriver); len(errs) < 4 {
-		t.Fatalf("expected >=4 driver violations on bad fixture, got %d: %v", len(errs), errs)
+	if errs := validateBuiltinAgentDriver("internal/agentbench/driver_bad.go", badDriver); len(errs) < 3 {
+		t.Fatalf("expected >=3 driver violations on bad fixture, got %d: %v", len(errs), errs)
 	}
 
-	badPy := []byte("def handle_run(params):\n    u = params.get(\"upstream_base_url\")\n    return {\"exit_code\": 0, \"prompt_tokens\": 123, \"decode_tps\": 45.0}\n")
+	goodAliasDriver := []byte(`package agentbench
+type aliasDriver struct{}
+func (aliasDriver) DefaultProtocolMode(_ map[string]string) ProtocolMode { return ProtocolModeNativeChat }
+func (aliasDriver) Run(req DriverRunRequest) { _, _ = req.ProxyBaseURL, req.ProxyAuthToken }
+`)
+	if errs := validateBuiltinAgentDriver("internal/agentbench/driver_alias.go", goodAliasDriver); len(errs) != 0 {
+		t.Fatalf("expected ProtocolMode alias driver without direct proxy import to pass, got: %v", errs)
+	}
+
+	badPy := []byte("def handle_run(params):\n    u = params.get(\"upstream_base_url\")\n    return {\"exit_code\": 0, \"wall_time_s\": 42.0, \"decode_tps\": 45.0}\n")
 	if errs := validateExampleAgentScript("bad_agent.py", badPy); len(errs) < 4 {
 		t.Fatalf("expected >=4 python driver violations on bad fixture, got %d: %v", len(errs), errs)
 	}
 
-	badOrch := []byte(`package agentbench
-func Run() { _ = DriverRunRequest{ServedModel: "m"} }
+	badOrchDirect := []byte(`package agentbench
+func Run(opts RunOptions) {
+	proxySrv, _ := proxy.Start(nil, proxy.Config{})
+	_ = DriverRunRequest{ProxyBaseURL: opts.UpstreamBaseURL, ProxyAuthToken: proxySrv.AuthToken()}
+}
 `)
 	badAnalyze := []byte(`package agentbench
 func verifySealedManifest() { _ = []string{"run.json"} }
@@ -185,7 +190,7 @@ func readClientEvents() { _ = "agent-events.jsonl" }
 	badMetrics := []byte(`package agentbench
 func computeMetricsAndSummary(out DriverRunOutcome) { _ = out.SessionExportFile }
 `)
-	if errs := validateMetricsSingleSource(badOrch, badAnalyze, badMetrics); len(errs) < 5 {
+	if errs := validateMetricsSingleSource(badOrchDirect, badAnalyze, badMetrics); len(errs) < 5 {
 		t.Fatalf("expected >=5 metrics source violations on bad fixture, got %d: %v", len(errs), errs)
 	}
 

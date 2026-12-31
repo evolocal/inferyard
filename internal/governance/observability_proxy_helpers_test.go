@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -12,9 +13,27 @@ import (
 )
 
 var (
-	forbiddenOutcomeMetricMarkers = []string{
-		"metric", "token", "ttft", "tps", "prefill", "decode",
-		"latency", "timing", "usage", "cache", "turn", "toolcall", "tool_call",
+	allowedDriverRunOutcomeFields = map[string]bool{
+		"ExitCode":          true,
+		"TimedOut":          true,
+		"Cancelled":         true,
+		"SessionID":         true,
+		"EventsFile":        true,
+		"SessionExportFile": true,
+		"LastMessageFile":   true,
+		"StderrFile":        true,
+		"ErrorMessage":      true,
+	}
+	allowedAgentRunOutcomeWireJSON = map[string]string{
+		"ExitCode":          "exit_code",
+		"TimedOut":          "timed_out",
+		"Cancelled":         "cancelled",
+		"SessionID":         "session_id",
+		"EventsFile":        "events_file",
+		"SessionExportFile": "session_export_file",
+		"LastMessageFile":   "last_message_file",
+		"StderrFile":        "stderr_file",
+		"ErrorMessage":      "error_message",
 	}
 	forbiddenAgentDirectURLKeys = []string{
 		"upstream_base_url", "upstream_url", "engine_base_url",
@@ -122,34 +141,33 @@ func collectSelectorNames(node ast.Node) map[string]bool {
 	return out
 }
 
-func containsMetricMarker(raw string) (string, bool) {
-	lower := strings.ToLower(strings.TrimSpace(raw))
-	for _, marker := range forbiddenOutcomeMetricMarkers {
-		if strings.Contains(lower, marker) {
-			return marker, true
-		}
-	}
-	return "", false
-}
-
-func validateOutcomeStructNoSelfReportedMetrics(owner string, st *ast.StructType) []string {
+func validateOutcomeStructAllowlist(owner string, st *ast.StructType, allowedJSON map[string]string) []string {
 	if st == nil {
 		return []string{fmt.Sprintf("%s struct not found", owner)}
 	}
 	var errs []string
 	for _, field := range st.Fields.List {
+		if len(field.Names) == 0 {
+			errs = append(errs, fmt.Sprintf("%s embeds an anonymous field; outcome structs must declare only explicit execution/evidence fields", owner))
+			continue
+		}
 		tagVal := ""
 		if field.Tag != nil {
 			if unq, err := strconv.Unquote(field.Tag.Value); err == nil {
 				tagVal = unq
 			}
 		}
+		jsonKey, _, _ := strings.Cut(reflect.StructTag(tagVal).Get("json"), ",")
 		for _, name := range field.Names {
-			if marker, bad := containsMetricMarker(name.Name); bad {
-				errs = append(errs, fmt.Sprintf("%s.%s exposes client self-reported metric field (matched %q); record metrics only via internal/proxy", owner, name.Name, marker))
+			if !allowedDriverRunOutcomeFields[name.Name] {
+				errs = append(errs, fmt.Sprintf("%s.%s is outside allowed execution/evidence outcome fields; record performance metrics only via internal/proxy", owner, name.Name))
+				continue
 			}
-			if marker, bad := containsMetricMarker(tagVal); bad {
-				errs = append(errs, fmt.Sprintf("%s.%s json tag %q exposes client self-reported metric (matched %q); record metrics only via internal/proxy", owner, name.Name, tagVal, marker))
+			if allowedJSON != nil {
+				wantKey := allowedJSON[name.Name]
+				if jsonKey != wantKey {
+					errs = append(errs, fmt.Sprintf("%s.%s json key %q != allowed %q; outcome wire fields must not carry client metrics", owner, name.Name, jsonKey, wantKey))
+				}
 			}
 		}
 	}
@@ -186,13 +204,13 @@ func validateAgentDriverBoundary(typesSrc, extSrc []byte) []string {
 			errs = append(errs, "DriverRunRequest must define both ProxyBaseURL and ProxyAuthToken")
 		}
 	}
-	errs = append(errs, validateOutcomeStructNoSelfReportedMetrics("agentbench.DriverRunOutcome", findStructType(typesFile, "DriverRunOutcome"))...)
+	errs = append(errs, validateOutcomeStructAllowlist("agentbench.DriverRunOutcome", findStructType(typesFile, "DriverRunOutcome"), nil)...)
 
 	extFile, err := parseGoSource("internal/extensions/agent_ext.go", extSrc)
 	if err != nil {
 		return append(errs, fmt.Sprintf("parse agent_ext.go: %v", err))
 	}
-	errs = append(errs, validateOutcomeStructNoSelfReportedMetrics("extensions.agentRunOutcomeWire", findStructType(extFile, "agentRunOutcomeWire"))...)
+	errs = append(errs, validateOutcomeStructAllowlist("extensions.agentRunOutcomeWire", findStructType(extFile, "agentRunOutcomeWire"), allowedAgentRunOutcomeWireJSON)...)
 
 	runFn := findFuncDecl(extFile, "AgentExtension", "Run")
 	if runFn == nil || runFn.Body == nil {
@@ -218,9 +236,6 @@ func validateBuiltinAgentDriver(rel string, src []byte) []string {
 		return []string{fmt.Sprintf("parse %s: %v", rel, err)}
 	}
 	imports := collectImports(file)
-	if !slices.Contains(imports, "inferyard/internal/proxy") {
-		errs = append(errs, fmt.Sprintf("%s must import inferyard/internal/proxy for protocol mode declaration", rel))
-	}
 	if slices.Contains(imports, "net/http") {
 		errs = append(errs, fmt.Sprintf("%s imports net/http; built-in coding agent drivers must configure the agent CLI against req.ProxyBaseURL rather than talking directly to engines", rel))
 	}
@@ -252,7 +267,8 @@ func validateExampleAgentScript(rel string, src []byte) []string {
 	for _, badMetricKey := range []string{
 		`"prompt_tokens":`, `"completion_tokens":`, `"cached_tokens":`,
 		`"reasoning_tokens":`, `"ttft_ms":`, `"decode_tps":`,
-		`"prefill_tps":`, `"metrics":`, `"timings":`, `"usage":`,
+		`"prefill_tps":`, `"wall_time_s":`, `"model_time_s":`,
+		`"metrics":`, `"timings":`, `"usage":`,
 	} {
 		if strings.Contains(runBody, badMetricKey) {
 			errs = append(errs, fmt.Sprintf("%s handle_run emits client self-reported metric key %s; rely on L7 proxy capture instead", rel, badMetricKey))
@@ -285,35 +301,47 @@ func validateMetricsSingleSource(orchSrc, analyzeSrc, metricsSrc []byte) []strin
 	if runFn == nil || runFn.Body == nil {
 		errs = append(errs, "agentbench.Run not found in orchestrator.go")
 	} else {
-		var startsProxy, passesProxyURL, passesProxyToken bool
+		proxyVars := make(map[string]bool)
+		var passesProxyURL, passesProxyToken bool
 		ast.Inspect(runFn.Body, func(n ast.Node) bool {
-			switch node := n.(type) {
-			case *ast.CallExpr:
-				if sel, ok := node.Fun.(*ast.SelectorExpr); ok {
-					if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "proxy" && sel.Sel.Name == "Start" {
-						startsProxy = true
-					}
-				}
-			case *ast.CompositeLit:
-				if id, ok := node.Type.(*ast.Ident); ok && id.Name == "DriverRunRequest" {
-					for _, elt := range node.Elts {
-						if kv, ok := elt.(*ast.KeyValueExpr); ok {
-							if key, ok := kv.Key.(*ast.Ident); ok {
-								if key.Name == "ProxyBaseURL" {
-									passesProxyURL = true
-								}
-								if key.Name == "ProxyAuthToken" {
-									passesProxyToken = true
-								}
-							}
-						}
+			if assign, ok := n.(*ast.AssignStmt); ok && len(assign.Rhs) == 1 && len(assign.Lhs) >= 1 {
+				if isPkgCall(assign.Rhs[0], "proxy", "Start") {
+					if id, ok := assign.Lhs[0].(*ast.Ident); ok && id.Name != "_" {
+						proxyVars[id.Name] = true
 					}
 				}
 			}
 			return true
 		})
-		if !startsProxy || !passesProxyURL || !passesProxyToken {
-			errs = append(errs, "agentbench.Run must start internal/proxy and inject ProxyBaseURL + ProxyAuthToken into DriverRunRequest")
+		ast.Inspect(runFn.Body, func(n ast.Node) bool {
+			lit, ok := n.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			id, ok := lit.Type.(*ast.Ident)
+			if !ok || id.Name != "DriverRunRequest" {
+				return true
+			}
+			for _, elt := range lit.Elts {
+				kv, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				key, ok := kv.Key.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if key.Name == "ProxyBaseURL" && isMethodCallOnAnyIdent(kv.Value, proxyVars, "BaseURL") {
+					passesProxyURL = true
+				}
+				if key.Name == "ProxyAuthToken" && isMethodCallOnAnyIdent(kv.Value, proxyVars, "AuthToken") {
+					passesProxyToken = true
+				}
+			}
+			return true
+		})
+		if len(proxyVars) == 0 || !passesProxyURL || !passesProxyToken {
+			errs = append(errs, "agentbench.Run must start internal/proxy and bind DriverRunRequest.ProxyBaseURL/ProxyAuthToken directly to the proxy server BaseURL()/AuthToken()")
 		}
 	}
 
@@ -337,6 +365,32 @@ func validateMetricsSingleSource(orchSrc, analyzeSrc, metricsSrc []byte) []strin
 	}
 	errs = append(errs, checkNoClientLogConsumption("internal/agentbench/metrics.go", metricsFile, true)...)
 	return errs
+}
+
+func isPkgCall(expr ast.Expr, pkgName, funcName string) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == pkgName && sel.Sel.Name == funcName
+}
+
+func isMethodCallOnAnyIdent(expr ast.Expr, allowedIdents map[string]bool, methodName string) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok || len(call.Args) != 0 {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != methodName {
+		return false
+	}
+	recv, ok := sel.X.(*ast.Ident)
+	return ok && allowedIdents[recv.Name]
 }
 
 func funcAcceptsProxyTurnsSlice(fn *ast.FuncDecl) bool {
