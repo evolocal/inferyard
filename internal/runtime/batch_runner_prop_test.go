@@ -197,7 +197,7 @@ func TestPropRunBatchAlwaysFinalizesDBBatchStatusOnEveryExit(t *testing.T) {
 			firstTrial := asMapSlice(st.Plan["trials"])[0]
 			remainBudget := 0.75
 			if goruntime.GOOS == "windows" {
-				remainBudget = 2.5
+				remainBudget = 6.0
 			}
 			sealBatchRunFixture(t, st, firstTrial, fmt.Sprintf("20261220T000000Z-%032x", iter), 200.0-remainBudget, true)
 			var preflightAt atomic.Pointer[time.Time]

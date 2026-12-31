@@ -145,18 +145,9 @@ class SmokeNavigationPlan:
 
     def to_driver_dict(self) -> DriverNavPlanDict:
         return {
-            "locale": self.locale,
-            "landing_page_id": self.landing_page_id,
+            "locale": self.locale, "landing_page_id": self.landing_page_id,
             "required_landing_controls": list(self.required_landing_controls),
-            "steps": [
-                {
-                    "page_id": step.page_id,
-                    "trigger_label": step.trigger_label,
-                    "expected_markers": list(step.expected_markers),
-                    "is_tab": step.is_tab,
-                }
-                for step in self.steps
-            ],
+            "steps": [{"page_id": s.page_id, "trigger_label": s.trigger_label, "expected_markers": list(s.expected_markers), "is_tab": s.is_tab} for s in self.steps],
         }
 
 
@@ -179,14 +170,7 @@ class PageEvaluation:
     errors: tuple[str, ...]
 
     def to_json_dict(self) -> PageReportDict:
-        return {
-            "page": self.page,
-            "ok": self.ok,
-            "control_count": self.control_count,
-            "missing_markers": list(self.missing_markers),
-            "leaked_i18n_keys": list(self.leaked_i18n_keys),
-            "errors": list(self.errors),
-        }
+        return {"page": self.page, "ok": self.ok, "control_count": self.control_count, "missing_markers": list(self.missing_markers), "leaked_i18n_keys": list(self.leaked_i18n_keys), "errors": list(self.errors)}
 
 
 @dataclass(frozen=True)
@@ -231,29 +215,57 @@ class SmokeRunReport:
 
     def to_json_dict(self) -> SmokeRunReportDict:
         return {
-            "suite": self.suite,
-            "platform": self.platform,
-            "status": self.status,
-            "exit_code": self.exit_code,
-            "binary": self.binary,
-            "locale": self.locale,
-            "elapsed_seconds": round(self.elapsed_seconds, 3),
-            "window_title": self.window_title,
-            "accessible_node_count": self.accessible_node_count,
-            "sample_nodes": list(self.sample_nodes),
-            "leaked_i18n_keys": list(self.leaked_i18n_keys),
-            "pages_visited": list(self.pages_visited),
-            "pages": [result.to_json_dict() for result in self.page_results],
-            "host_inferyard_unchanged": self.host_inferyard_unchanged,
-            "leftover_pids": list(self.leftover_pids),
-            "accessibility_mode": self.accessibility_mode,
-            "reason": self.reason,
+            "suite": self.suite, "platform": self.platform, "status": self.status, "exit_code": self.exit_code,
+            "binary": self.binary, "locale": self.locale, "elapsed_seconds": round(self.elapsed_seconds, 3),
+            "window_title": self.window_title, "accessible_node_count": self.accessible_node_count,
+            "sample_nodes": list(self.sample_nodes), "leaked_i18n_keys": list(self.leaked_i18n_keys),
+            "pages_visited": list(self.pages_visited), "pages": [r.to_json_dict() for r in self.page_results],
+            "host_inferyard_unchanged": self.host_inferyard_unchanged, "leftover_pids": list(self.leftover_pids),
+            "accessibility_mode": self.accessibility_mode, "reason": self.reason,
         }
 
 
 def default_binary_name(target_platform: str | None = None) -> str:
     plat = sys.platform if target_platform is None else target_platform
     return "inferyard-studio.exe" if plat == "win32" else "inferyard-studio"
+
+
+def default_daemon_name(target_platform: str | None = None) -> str:
+    plat = sys.platform if target_platform is None else target_platform
+    return "inferyardd.exe" if plat == "win32" else "inferyardd"
+
+
+def resolve_sibling_daemon_binary(binary: Path, *, target_platform: str | None = None) -> Path | None:
+    plat = sys.platform if target_platform is None else target_platform
+    parent = binary.expanduser().resolve().parent
+    candidates = (parent / "bin" / "inferyardd.exe", parent / "inferyardd.exe") if plat == "win32" else (parent / "inferyardd",)
+    return next((cand for cand in candidates if cand.is_file()), None)
+
+
+def shutdown_isolated_daemon(
+    binary: Path, isolated: IsolatedSmokeEnv, *, target_platform: str | None = None,
+    runner: SubprocessRunner = subprocess.run, timeout: float = 5.0,
+) -> None:
+    daemon = resolve_sibling_daemon_binary(binary, target_platform=target_platform)
+    if daemon is None:
+        return
+    base = [str(daemon)]
+    try:
+        res = runner([*base, "node", "shutdown", "--state-dir", str(isolated.node_state_dir), "--reason", "smoke_cleanup"], capture_output=True, text=True, env=isolated.env, timeout=10.0, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return
+    if res.returncode != 0:
+        return
+    deadline = time.monotonic() + max(timeout, 0.2)
+    while time.monotonic() < deadline:
+        try:
+            st = runner([*base, "status", "--state-dir", str(isolated.node_state_dir)], capture_output=True, text=True, env=isolated.env, timeout=5.0, check=False)
+        except (OSError, subprocess.SubprocessError):
+            break
+        if st.returncode != 0:
+            break
+        time.sleep(0.15)
+    time.sleep(0.15)
 
 
 def go_build_env(base_env: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -269,11 +281,15 @@ def build_release_studio_binary(
 ) -> Path:
     binary = (output_dir.resolve() / "bin" / default_binary_name(target_platform)).resolve()
     binary.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["go", "build", "-tags", "release,mygo_noinspector", "-o", str(binary), "."]
-    res = runner(cmd, capture_output=True, text=True, cwd=studio_dir, env=go_build_env(), check=False)
-    if res.returncode != 0:
-        detail = (res.stderr or res.stdout or "").strip()
-        raise RuntimeError(f"release studio build failed (exit {res.returncode}): {detail}")
+    daemon = binary.parent / default_daemon_name(target_platform)
+    env = go_build_env()
+    for label, cmd in (
+        ("release studio", ["go", "build", "-tags", "release,mygo_noinspector", "-o", str(binary), "."]),
+        ("inferyardd", ["go", "build", "-o", str(daemon), "./cmd/inferyardd"]),
+    ):
+        res = runner(cmd, capture_output=True, text=True, cwd=studio_dir, env=env, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(f"{label} build failed (exit {res.returncode}): {(res.stderr or res.stdout or '').strip()}")
     return binary
 
 
@@ -347,6 +363,8 @@ def build_isolated_env(
         encoding="utf-8",
     )
     env = dict(os.environ if base_env is None else base_env)
+    for key in ("INFERYARD_NODE_SOCKET", "INFERYARD_DAEMON_BINARY"):
+        env.pop(key, None)
     env.update({
         "HOME": str(home), "USERPROFILE": str(home),
         "APPDATA": str(roaming_app), "LOCALAPPDATA": str(local_app),
@@ -395,37 +413,27 @@ def find_leaked_i18n_keys(texts: Sequence[str]) -> tuple[str, ...]:
 def smoke_navigation_plan(locale: str = DEFAULT_LOCALE) -> SmokeNavigationPlan:
     if locale.strip().lower().startswith("en"):
         return SmokeNavigationPlan(
-            locale="en",
-            landing_page_id=LANDING_PAGE_ID,
-            required_landing_controls=("Overview", "Services & Apps", "Models", "Engines", "Settings"),
-            steps=(
-                SmokeNavStep("services", "Services & Apps", ("Managed Service", "Model Services", "Apps"), is_tab=False),
-                SmokeNavStep("models", "Models", ("Recommended", "Installed", "Downloadable"), is_tab=False),
-                SmokeNavStep(
-                    "settings", "Settings",
-                    ("General", "Downloads & Network", "Desktop & Background", "Workspace", "About"),
-                    is_tab=False,
-                ),
-                SmokeNavStep("settings:general", "General", ("Interface Language",), is_tab=True),
-                SmokeNavStep("settings:network", "Downloads & Network", ("Default Model Download Source",), is_tab=True),
-                SmokeNavStep("settings:desktop", "Desktop & Background", ("Software Update",), is_tab=True),
-                SmokeNavStep("settings:workspace", "Workspace", ("Workspace Directory",), is_tab=True),
-                SmokeNavStep("settings:about", "About", ("About InferYard Studio",), is_tab=True),
+            "en", LANDING_PAGE_ID, ("Overview", "Services & Apps", "Models", "Engines", "Settings"), (
+                SmokeNavStep("services", "Services & Apps", ("Managed Service", "Model Services", "Apps"), False),
+                SmokeNavStep("models", "Models", ("Recommended", "Installed", "Downloadable"), False),
+                SmokeNavStep("settings", "Settings", ("General", "Downloads & Network", "Desktop & Background", "Workspace", "About"), False),
+                SmokeNavStep("settings:general", "General", ("Interface Language",), True),
+                SmokeNavStep("settings:network", "Downloads & Network", ("Default Model Download Source",), True),
+                SmokeNavStep("settings:desktop", "Desktop & Background", ("Software Update",), True),
+                SmokeNavStep("settings:workspace", "Workspace", ("Workspace Directory",), True),
+                SmokeNavStep("settings:about", "About", ("About InferYard Studio",), True),
             ),
         )
     return SmokeNavigationPlan(
-        locale="zh-Hans",
-        landing_page_id=LANDING_PAGE_ID,
-        required_landing_controls=("总览", "服务与应用", "模型", "引擎", "设置"),
-        steps=(
-            SmokeNavStep("services", "服务与应用", ("受管服务", "模型服务", "应用接入"), is_tab=False),
-            SmokeNavStep("models", "模型", ("推荐", "已安装", "可下载"), is_tab=False),
-            SmokeNavStep("settings", "设置", ("通用", "下载与网络", "桌面与后台", "工作区", "关于"), is_tab=False),
-            SmokeNavStep("settings:general", "通用", ("界面语言",), is_tab=True),
-            SmokeNavStep("settings:network", "下载与网络", ("模型默认下载源",), is_tab=True),
-            SmokeNavStep("settings:desktop", "桌面与后台", ("软件更新",), is_tab=True),
-            SmokeNavStep("settings:workspace", "工作区", ("工作区目录",), is_tab=True),
-            SmokeNavStep("settings:about", "关于", ("关于 InferYard Studio",), is_tab=True),
+        "zh-Hans", LANDING_PAGE_ID, ("总览", "服务与应用", "模型", "引擎", "设置"), (
+            SmokeNavStep("services", "服务与应用", ("受管服务", "模型服务", "应用接入"), False),
+            SmokeNavStep("models", "模型", ("推荐", "已安装", "可下载"), False),
+            SmokeNavStep("settings", "设置", ("通用", "下载与网络", "桌面与后台", "工作区", "关于"), False),
+            SmokeNavStep("settings:general", "通用", ("界面语言",), True),
+            SmokeNavStep("settings:network", "下载与网络", ("模型默认下载源",), True),
+            SmokeNavStep("settings:desktop", "桌面与后台", ("软件更新",), True),
+            SmokeNavStep("settings:workspace", "工作区", ("工作区目录",), True),
+            SmokeNavStep("settings:about", "关于", ("关于 InferYard Studio",), True),
         ),
     )
 
@@ -668,6 +676,14 @@ def prepare_binary_or_dry_run(
     return binary, None
 
 
+def _emit_report(out_dir: Path, report: SmokeRunReport, errors: Sequence[str]) -> int:
+    write_run_report(out_dir, report)
+    print(f"{report.suite} {'passed' if report.exit_code == EXIT_PASS else 'failed'}: {out_dir / 'run.json'}", flush=True)
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+    return report.exit_code
+
+
 def finalize_tree_report(
     suite: str, plat: str, out_dir: Path, *, binary: Path, locale: str, started: float,
     window_title: str, texts: Sequence[str], control_count: int, tree_found: bool,
@@ -678,33 +694,24 @@ def finalize_tree_report(
     if not host_ok:
         errors.append(host_err)
     if degraded_reason:
-        exit_code = EXIT_FAIL if errors else EXIT_SKIPPED_OFFLINE
-        reason = "; ".join(errors) if errors else degraded_reason
         return _write_status_report(
             suite, plat, out_dir, status="failed" if errors else "skipped_offline",
-            exit_code=exit_code, binary=str(binary), locale=locale, started=started,
-            accessibility_mode=accessibility_mode, reason=reason,
+            exit_code=EXIT_FAIL if errors else EXIT_SKIPPED_OFFLINE, binary=str(binary), locale=locale, started=started,
+            accessibility_mode=accessibility_mode, reason="; ".join(errors) if errors else degraded_reason,
             host_inferyard_unchanged=host_ok, leftover_pids=leftovers,
         )
-    tree_eval = evaluate_accessibility_tree(
-        window_title, texts, control_count=control_count, expected_title=DEFAULT_WINDOW_TITLE
-    )
+    tree_eval = evaluate_accessibility_tree(window_title, texts, control_count=control_count, expected_title=DEFAULT_WINDOW_TITLE)
     if tree_found:
         errors.extend(tree_eval.errors)
-    passed = not errors
-    exit_code = EXIT_PASS if passed else EXIT_FAIL
-    write_run_report(out_dir, SmokeRunReport(
-        suite=suite, platform=plat, status="passed" if passed else "failed", exit_code=exit_code,
+    exit_code = EXIT_PASS if not errors else EXIT_FAIL
+    return _emit_report(out_dir, SmokeRunReport(
+        suite=suite, platform=plat, status="passed" if not errors else "failed", exit_code=exit_code,
         binary=str(binary), locale=locale, elapsed_seconds=time.perf_counter() - started,
         window_title=window_title, accessible_node_count=tree_eval.node_count,
         sample_nodes=tuple(texts[:20]), leaked_i18n_keys=tree_eval.leaked_i18n_keys,
         host_inferyard_unchanged=host_ok, leftover_pids=leftovers,
         accessibility_mode=accessibility_mode, reason="; ".join(errors),
-    ))
-    print(f"{suite} {'passed' if passed else 'failed'}: {out_dir / 'run.json'}", flush=True)
-    if errors:
-        print("\n".join(errors), file=sys.stderr)
-    return exit_code
+    ), errors)
 
 
 def finalize_session_report(
@@ -717,35 +724,26 @@ def finalize_session_report(
     if not host_ok:
         errors.append(host_err)
     if degraded_reason:
-        exit_code = EXIT_FAIL if errors else EXIT_SKIPPED_OFFLINE
-        reason = "; ".join(errors) if errors else degraded_reason
         return _write_status_report(
             suite, plat, out_dir, status="failed" if errors else "skipped_offline",
-            exit_code=exit_code, binary=str(binary), locale=locale, started=started,
-            accessibility_mode=accessibility_mode, reason=reason,
+            exit_code=EXIT_FAIL if errors else EXIT_SKIPPED_OFFLINE, binary=str(binary), locale=locale, started=started,
+            accessibility_mode=accessibility_mode, reason="; ".join(errors) if errors else degraded_reason,
             host_inferyard_unchanged=host_ok, leftover_pids=leftovers,
         )
-    session_eval = evaluate_smoke_session(
-        window_title, pages, locale, expected_title=DEFAULT_WINDOW_TITLE
-    )
+    session_eval = evaluate_smoke_session(window_title, pages, locale, expected_title=DEFAULT_WINDOW_TITLE)
     if tree_found:
         errors.extend(session_eval.errors)
     sample_texts = dedupe_nonempty_texts([text for snap in pages for text in snap.unique_texts])[:20]
-    passed = not errors
-    exit_code = EXIT_PASS if passed else EXIT_FAIL
-    write_run_report(out_dir, SmokeRunReport(
-        suite=suite, platform=plat, status="passed" if passed else "failed", exit_code=exit_code,
+    exit_code = EXIT_PASS if not errors else EXIT_FAIL
+    return _emit_report(out_dir, SmokeRunReport(
+        suite=suite, platform=plat, status="passed" if not errors else "failed", exit_code=exit_code,
         binary=str(binary), locale=locale, elapsed_seconds=time.perf_counter() - started,
         window_title=window_title, accessible_node_count=session_eval.node_count,
         sample_nodes=sample_texts, leaked_i18n_keys=session_eval.leaked_i18n_keys,
         pages_visited=session_eval.pages_visited, page_results=session_eval.page_results,
         host_inferyard_unchanged=host_ok, leftover_pids=leftovers,
         accessibility_mode=accessibility_mode, reason="; ".join(errors),
-    ))
-    print(f"{suite} {'passed' if passed else 'failed'}: {out_dir / 'run.json'}", flush=True)
-    if errors:
-        print("\n".join(errors), file=sys.stderr)
-    return exit_code
+    ), errors)
 
 
 def build_smoke_arg_parser(description: str, default_out_dir: Path) -> argparse.ArgumentParser:

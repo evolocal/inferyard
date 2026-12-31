@@ -19,8 +19,8 @@ from smoke_common import (
     MAX_ACCESSIBILITY_NODES, PageSnapshot, SmokeNavigationPlan,
     build_isolated_env, build_smoke_arg_parser, capture_host_inferyard_snapshot,
     control_label_matches, dedupe_nonempty_texts, finalize_session_report,
-    has_matching_control, prepare_binary_or_dry_run, smoke_navigation_plan,
-    wait_for_graceful_exit, write_skip_report,
+    has_matching_control, prepare_binary_or_dry_run, shutdown_isolated_daemon,
+    smoke_navigation_plan, wait_for_graceful_exit, write_skip_report,
 )
 from smoke_linux_x11 import (
     atspi_error_types, check_hyprland_monitors_awake, click_atspi_component,
@@ -449,6 +449,7 @@ def main(
             if proc.poll() is None:
                 proc.send_signal(signal.SIGTERM)
                 errors.extend(wait_for_graceful_exit(proc, min(15.0, max(5.0, args.timeout / 2.0)), "SIGTERM"))
+        shutdown_isolated_daemon(binary, isolated, target_platform="linux")
         leftovers = _query_leftovers(proc.pid, out_dir)
         if leftovers:
             errors.append(f"Leftover Studio/daemon processes after SIGTERM: {leftovers}")

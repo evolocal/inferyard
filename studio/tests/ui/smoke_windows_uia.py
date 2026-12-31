@@ -17,7 +17,8 @@ from smoke_common import (
     MAX_ACCESSIBILITY_NODES, PageSnapshot, SubprocessRunner,
     build_isolated_env, build_smoke_arg_parser, capture_host_inferyard_snapshot,
     dedupe_nonempty_texts, finalize_session_report, prepare_binary_or_dry_run,
-    smoke_navigation_plan, wait_for_graceful_exit, write_skip_report,
+    shutdown_isolated_daemon, smoke_navigation_plan, wait_for_graceful_exit,
+    write_skip_report,
 )
 
 SUITE_NAME = "windows-uia-smoke"
@@ -447,6 +448,7 @@ def main(
                 (not probe.closed, "Studio window could not be closed cleanly via UIA/WM_CLOSE"),
             ) if cond)
             errors.extend(wait_for_graceful_exit(proc, min(15.0, max(5.0, args.timeout / 2.0)), "window close"))
+        shutdown_isolated_daemon(binary, isolated, target_platform="win32")
         leftovers = _query_leftovers(shell, proc.pid, out_dir)
         if leftovers:
             errors.append(f"Leftover Studio/daemon processes after close: {leftovers}")
