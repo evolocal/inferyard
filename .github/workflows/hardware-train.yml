@@ -791,8 +791,12 @@ jobs:
             name="$(basename "$sub")"
             [ "$name" = "bench-work" ] && continue
             mkdir -p "e2e-output/${name}"
-            [ -d "$sub/bench-work/report" ] && cp -r "$sub/bench-work/report" "e2e-output/${name}/report"
-            [ -f "$sub/server.log" ] && cp "$sub/server.log" "e2e-output/${name}/"
+            if [ -d "$sub/bench-work/report" ]; then
+              cp -r "$sub/bench-work/report" "e2e-output/${name}/report"
+            fi
+            if [ -f "$sub/server.log" ]; then
+              cp "$sub/server.log" "e2e-output/${name}/"
+            fi
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always() && !cancelled() && steps.host_lock.outputs.run_model_here == 'true'

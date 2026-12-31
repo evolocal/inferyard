@@ -5,6 +5,8 @@ from __future__ import annotations
 import http.server
 import io
 import json
+import os
+import re
 import socket
 import subprocess
 import sys
@@ -24,6 +26,7 @@ sys.path.insert(0, str(MODEL_E2E_DIR))
 import ci_model_e2e
 import fetch_assets
 import linux_candidate
+import workspace_layout
 
 
 class _HealthHandler(http.server.BaseHTTPRequestHandler):
@@ -343,6 +346,96 @@ class ModelE2ETests(unittest.TestCase):
             ])
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(buf.getvalue()), [{"track": "llama-cpp-prism-win", "backend": "cuda"}])
+
+    def test_slice_smoke_bundle_sets_predicts_workload_and_preserves_valid_metadata(self) -> None:
+        source_bytes = (REPO_ROOT / "benchmarks" / "bundles" / "zh-smoke.json").read_bytes()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            untouched = root / "full.json"
+            untouched.write_bytes(source_bytes)
+            full_count = workspace_layout.slice_smoke_bundle(untouched, 24)
+            self.assertEqual(full_count, 24)
+            self.assertEqual(untouched.read_bytes(), source_bytes)
+
+            sliced = root / "sliced.json"
+            sliced.write_bytes(source_bytes)
+            got = workspace_layout.slice_smoke_bundle(sliced, 6)
+            self.assertEqual(got, 6)
+            doc = json.loads(sliced.read_text(encoding="utf-8"))
+            self.assertEqual(len(doc["cases"]), 6)
+            self.assertEqual(doc["review_records"], [])
+            workload = doc["metadata"]["predicts_workload"]
+            self.assertEqual(workload, workspace_layout.SLICED_SMOKE_PREDICTS_WORKLOAD)
+            self.assertTrue(workload["en"].strip())
+            self.assertTrue(workload["zh-Hans"].strip())
+
+            preserved = root / "preserved.json"
+            base_doc = json.loads(source_bytes.decode("utf-8"))
+            base_doc["metadata"] = {
+                "display_name": {"en": "Custom Smoke"},
+                "predicts_workload": "Custom smoke check",
+            }
+            preserved.write_text(json.dumps(base_doc, ensure_ascii=False), encoding="utf-8")
+            workspace_layout.slice_smoke_bundle(preserved, 6)
+            preserved_doc = json.loads(preserved.read_text(encoding="utf-8"))
+            self.assertEqual(preserved_doc["metadata"]["display_name"], {"en": "Custom Smoke"})
+            self.assertEqual(preserved_doc["metadata"]["predicts_workload"], "Custom smoke check")
+
+            for bad_workload in ("", "   ", {}, {"en": "ok", "zh-Hans": "  "}):
+                repaired = root / "repaired.json"
+                bad_doc = json.loads(source_bytes.decode("utf-8"))
+                bad_doc["metadata"] = {"predicts_workload": bad_workload}
+                repaired.write_text(json.dumps(bad_doc, ensure_ascii=False), encoding="utf-8")
+                workspace_layout.slice_smoke_bundle(repaired, 6)
+                repaired_doc = json.loads(repaired.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    repaired_doc["metadata"]["predicts_workload"],
+                    workspace_layout.SLICED_SMOKE_PREDICTS_WORKLOAD,
+                )
+
+    def test_linux_collect_e2e_output_tolerates_subdirs_without_server_log(self) -> None:
+        wf_text = (REPO_ROOT / ".github" / "workflows" / "hardware-train.yml").read_text(encoding="utf-8")
+        match = re.search(
+            r"(?ms)^      - name: Collect E2E output\n.*?^        shell: bash\n        run: \|\n(.*?)^      - uses:",
+            wf_text,
+        )
+        self.assertIsNotNone(match)
+        assert match is not None
+        lines = match.group(1).splitlines()
+        script = "\n".join(line[10:] if line.startswith("          ") else line for line in lines) + "\n"
+        self.assertIn('if [ -d "$sub/bench-work/report" ]; then', script)
+        self.assertIn('if [ -f "$sub/server.log" ]; then', script)
+        if os.name != "posix":
+            return
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            runner_temp = root / "runner-temp"
+            (runner_temp / "inferyard-e2e" / "bench-ops-smoke").mkdir(parents=True)
+            res_early = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                cwd=root,
+                env={**os.environ, "RUNNER_TEMP": str(runner_temp)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_early.returncode, 0, msg=res_early.stderr)
+            track_report = runner_temp / "inferyard-e2e" / "llama-cpp-prism" / "bench-work" / "report"
+            track_report.mkdir(parents=True)
+            (track_report / "studio.json").write_text("{}\n", encoding="utf-8")
+            (runner_temp / "inferyard-e2e" / "llama-cpp-prism" / "server.log").write_text("ok\n", encoding="utf-8")
+            (runner_temp / "inferyard-e2e" / "zzz-no-log").mkdir(parents=True)
+            res = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                cwd=root,
+                env={**os.environ, "RUNNER_TEMP": str(runner_temp)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertTrue((root / "e2e-output" / "llama-cpp-prism" / "report" / "studio.json").is_file())
+            self.assertTrue((root / "e2e-output" / "llama-cpp-prism" / "server.log").is_file())
 
 
 if __name__ == "__main__":
