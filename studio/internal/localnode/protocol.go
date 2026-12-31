@@ -64,12 +64,14 @@ type (
 		Capabilities    []string `json:"capabilities,omitempty"`
 	}
 	StartServiceParams struct {
-		ServiceID    string   `json:"service_id"`
-		Family       string   `json:"family,omitempty"`
-		Cmd          string   `json:"cmd"`
-		Args         []string `json:"args,omitempty"`
-		Env          []string `json:"env,omitempty"`
-		Retention    string   `json:"retention"`
+		ServiceID        string   `json:"service_id"`
+		Family           string   `json:"family,omitempty"`
+		Cmd              string   `json:"cmd"`
+		Args             []string `json:"args,omitempty"`
+		Env              []string `json:"env,omitempty"`
+		WorkingDirectory string   `json:"working_directory,omitempty"`
+		LANAccess        bool     `json:"lan_access,omitempty"`
+		Retention        string   `json:"retention"`
 		AcquireLease bool     `json:"acquire_lease"`
 		Endpoint     string   `json:"endpoint,omitempty"`
 		Model        string   `json:"model,omitempty"`

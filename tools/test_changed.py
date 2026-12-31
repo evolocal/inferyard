@@ -25,12 +25,12 @@ _DOCS_ONLY_EXCLUDED_PREFIXES = ("internal/", "cmd/", "schemas/", "engines/", "st
 FULL_CI_FILES = frozenset({"go.mod", "go.sum", "assets_embed.go", ".github/workflows/studio-check.yml", "mise.toml"})
 CORE_L2_DIRS = frozenset({"matrix", "analysis", "runtime", "platforms", "progress", "store", "evidence", "provisioning", "preparation", "reporting", "cleanup"})
 STUDIO_L2_DIRS = frozenset({"core", "remote", "mcp", "remotenode"})
-RACE_TRIGGER_PREFIXES = ("internal/hostlock/", "internal/store/", "internal/runtime/", "studio/internal/remotenode/", "studio/internal/localnode/", "studio/internal/remote/")
+RACE_TRIGGER_PREFIXES = ("internal/hostlock/", "internal/store/", "internal/runtime/", "studio/internal/remotenode/", "studio/internal/localnode/", "studio/internal/remote/", "studio/cmd/inferyardd/")
 RACE_CORE_PREFIXES = ("./internal/evidence", "./internal/hostlock", "./internal/logging", "./internal/runtime", "./internal/store")
-RACE_STUDIO_PREFIXES = ("./internal/core", "./internal/localnode", "./internal/mcp", "./internal/remote", "./internal/remotenode")
-FULL_RACE_STUDIO_PKGS = (".", "./internal/core/...", "./internal/design/...", "./internal/desktop", "./internal/dots", "./internal/inferyard", "./internal/l10n", "./internal/localnode", "./internal/mcp", "./internal/pages", "./internal/pages/widgets", "./internal/remote", "./internal/remotenode")
+RACE_STUDIO_PREFIXES = ("./cmd/inferyardd", "./internal/core", "./internal/localnode", "./internal/mcp", "./internal/remote", "./internal/remotenode")
+FULL_RACE_STUDIO_PKGS = (".", "./cmd/inferyardd", "./internal/core/...", "./internal/design/...", "./internal/desktop", "./internal/dots", "./internal/inferyard", "./internal/l10n", "./internal/localnode", "./internal/mcp", "./internal/pages", "./internal/pages/widgets", "./internal/remote", "./internal/remotenode")
 WIN_CORE_PREFIXES = ("./internal/evidence", "./internal/platforms", "./internal/preparation", "./internal/runtime", "./internal/store", "./internal/supervisor")
-WIN_STUDIO_PREFIXES = ("./internal/core", "./internal/design", "./internal/dots", "./internal/icons", "./internal/l10n", "./internal/localnode", "./internal/pages", "./internal/remotenode")
+WIN_STUDIO_PREFIXES = ("./cmd/inferyardd", "./internal/core", "./internal/design", "./internal/dots", "./internal/icons", "./internal/l10n", "./internal/localnode", "./internal/pages", "./internal/remotenode")
 ALL_PYTHON_TEST_DIRS = ("scripts", "studio/scripts", "studio/tests/ui", "tools")
 ALL_ENGINE_TRACKS = ("llama-cpp-prism", "llama-cpp-prism-win", "llama-cpp-upstream", "mlx-lm", "ninfer", "omlx", "polystrata", "splash", "strata", "vllm")
 _ENGINE_DOMAINS = ("internal/engine/", "internal/adapters/", "internal/engines/", "internal/provisioning/", "tools/engine_gate/")
@@ -306,7 +306,7 @@ def detect_engine_tracks(changed: list[str], *, repo_root: Path | None = None, b
 
 
 def _full_scope_plan(engine_tracks: tuple[str, ...]) -> ScopePlan:
-    return ScopePlan(True, "none", True, True, ("./internal/...", "./cmd/..."), (), True, (".", "./internal/..."), (), True, True, ALL_PYTHON_TEST_DIRS, True, True, True, True, RACE_CORE_PREFIXES, FULL_RACE_STUDIO_PKGS, True, True, WIN_CORE_PREFIXES, WIN_STUDIO_PREFIXES, True, engine_tracks)
+    return ScopePlan(True, "none", True, True, ("./internal/...", "./cmd/..."), (), True, (".", "./internal/...", "./cmd/inferyardd"), (), True, True, ALL_PYTHON_TEST_DIRS, True, True, True, True, RACE_CORE_PREFIXES, FULL_RACE_STUDIO_PKGS, True, True, WIN_CORE_PREFIXES, WIN_STUDIO_PREFIXES, True, engine_tracks)
 
 
 def _needs_go_graph(changed: list[str]) -> bool:

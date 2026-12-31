@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"inferyard/internal/hostlock"
@@ -26,10 +25,11 @@ import (
 
 type (
 	ProcessOps struct {
-		ReadTicks    func(pid int64) (int64, error)
-		Signal       func(pid int64, sig os.Signal) error
-		Isolate      func(cmd *exec.Cmd) error
-		GracefulWait time.Duration
+		ReadTicks       func(pid int64) (int64, error)
+		Signal          func(pid int64, sig os.Signal) error
+		Isolate         func(cmd *exec.Cmd) error
+		DiscoverWorkers func(root proctree.Identity, processGroup int64, prevWorkers []proctree.Identity, allowExitedRootGroup bool) ([]proctree.Identity, error)
+		GracefulWait    time.Duration
 	}
 	Config struct {
 		StateDir, SocketPath, HostLockDir, HostLockPath, HostStatePath string
@@ -84,66 +84,6 @@ func (p ProcessOps) readTicks(pid int64) (int64, error) {
 		return p.ReadTicks(pid)
 	}
 	return proctree.StartTicks(pid)
-}
-
-func checkIdentity(ops ProcessOps, pid, want int64, mismatchIsGone bool) (bool, error) {
-	if pid <= 0 || want <= 0 {
-		return false, fmt.Errorf("%w: invalid identity (%d, %d)", ErrIdentityUnverified, pid, want)
-	}
-	ticks, err := ops.readTicks(pid)
-	if errors.Is(err, os.ErrNotExist) || (mismatchIsGone && err == nil && ticks != want) {
-		return false, nil
-	}
-	if err != nil || ticks <= 0 || ticks != want {
-		return false, fmt.Errorf("%w: pid=%d want=%d got=%d err=%v", ErrIdentityUnverified, pid, want, ticks, err)
-	}
-	return true, nil
-}
-
-func isReaped(ch <-chan struct{}) bool {
-	select {
-	case <-ch:
-		return true
-	default:
-		return false
-	}
-}
-
-func VerifyAndStop(ops ProcessOps, pid, want int64, reaped <-chan struct{}) error {
-	if alive, err := checkIdentity(ops, pid, want, false); err != nil || !alive {
-		return err
-	}
-	sigFn := proctree.SignalPID
-	if ops.Signal != nil {
-		sigFn = ops.Signal
-	}
-	for _, step := range []struct {
-		sig  os.Signal
-		wait time.Duration
-	}{{syscall.SIGTERM, cmp.Or(ops.GracefulWait, 1500*time.Millisecond)}, {os.Kill, time.Second}} {
-		if err := sigFn(pid, step.sig); err != nil && !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.ESRCH) {
-			return fmt.Errorf("signal %v pid=%d: %w", step.sig, pid, err)
-		}
-		for deadline := time.Now().Add(step.wait); ; {
-			if isReaped(reaped) {
-				return nil
-			}
-			if a, err := checkIdentity(ops, pid, want, true); err != nil || !a {
-				return err
-			}
-			rem := time.Until(deadline)
-			if rem <= 0 {
-				break
-			}
-			t := time.NewTimer(min(10*time.Millisecond, rem))
-			select {
-			case <-reaped:
-				t.Stop()
-			case <-t.C:
-			}
-		}
-	}
-	return fmt.Errorf("process pid=%d did not exit after SIGKILL", pid)
 }
 
 func Start(cfg Config) (*Daemon, error) {
@@ -470,6 +410,9 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 		for i := range recs {
 			if ms := d.services[recs[i].ServiceID]; ms != nil {
 				recs[i].Adopted, recs[i].LeaseHolders = ms.rec.Adopted, slices.Sorted(maps.Keys(ms.leases))
+				if len(ms.rec.Workers) > 0 {
+					recs[i].Workers = slices.Clone(ms.rec.Workers)
+				}
 			}
 		}
 		d.mu.Unlock()
@@ -543,46 +486,6 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 	}
 }
 
-func (d *Daemon) probeState(pid, startTicks int64) string {
-	if alive, err := checkIdentity(d.ops, pid, startTicks, false); err != nil {
-		return ServiceStateIdentityUnverified
-	} else if alive {
-		return ServiceStateRunning
-	}
-	return ServiceStateExited
-}
-
-func (d *Daemon) adoptPersistedServices() error {
-	ctx, cancel := dbCtx()
-	defer cancel()
-	records, err := d.store.ListServices(ctx)
-	if err != nil {
-		d.logger().Error("localnode_adopt_list_failed", "error", err)
-		return err
-	}
-	now := nowRFC3339()
-	for _, rec := range records {
-		if rec.State == ServiceStateRunning || rec.State == ServiceStateIdentityUnverified {
-			if next := d.probeState(rec.PID, rec.StartTicks); next != rec.State {
-				if _, uErr := d.store.UpdateServiceStateIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, next, now); uErr != nil {
-					d.logger().Warn("localnode_adopt_state_update_failed",
-						"service_id", rec.ServiceID,
-						"pid", rec.PID,
-						"next_state", next,
-						"error", uErr,
-					)
-				}
-				rec.State, rec.UpdatedAt = next, now
-			}
-			if rec.State != ServiceStateExited {
-				rec.Adopted = true
-				d.services[rec.ServiceID] = &managedService{rec: rec, leases: map[string]struct{}{}}
-			}
-		}
-	}
-	return nil
-}
-
 func (d *Daemon) recordExit(id string, pid, ticks int64, state string, adoptedOnly bool) {
 	ts := nowRFC3339()
 	d.mu.Lock()
@@ -601,31 +504,6 @@ func (d *Daemon) recordExit(id string, pid, ticks int64, state string, adoptedOn
 	}
 	d.dbUpdateWG.Done()
 	d.bumpRevision()
-}
-func (d *Daemon) adoptLivenessLoop() {
-	defer d.wg.Done()
-	ticker := time.NewTicker(d.adoptPoll)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-d.stopCh:
-			return
-		case <-ticker.C:
-			var list []ServiceRecord
-			d.mu.Lock()
-			for _, ms := range d.services {
-				if !d.closing && ms.rec.Adopted && !ms.stopping && ms.rec.State == ServiceStateRunning {
-					list = append(list, ms.rec)
-				}
-			}
-			d.mu.Unlock()
-			for _, c := range list {
-				if ns := d.probeState(c.PID, c.StartTicks); ns != ServiceStateRunning {
-					d.recordExit(c.ServiceID, c.PID, c.StartTicks, ns, true)
-				}
-			}
-		}
-	}
 }
 func (d *Daemon) reserveStart(id string) error {
 	d.mu.Lock()
@@ -668,7 +546,7 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 				if kErr := cmd.Process.Kill(); kErr != nil && !errors.Is(kErr, os.ErrProcessDone) {
 					d.logger().Warn("localnode_start_cleanup_failed", "service_id", p.ServiceID, "pid", pid, "error", kErr)
 				}
-			} else if stopErr := VerifyAndStop(d.ops, pid, ticks, nil); stopErr != nil {
+			} else if stopErr := VerifyAndStopTree(d.ops, proctree.Identity{PID: pid, StartTicks: ticks}, nil, nil); stopErr != nil {
 				d.logger().Warn("localnode_start_cleanup_failed", "service_id", p.ServiceID, "pid", pid, "error", stopErr)
 				_ = cmd.Process.Kill()
 			}
@@ -676,7 +554,23 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 		}
 	}()
 	cmd, fam := exec.Command(p.Cmd, p.Args...), resolveFamily(p.Family, p.Cmd, p.Args)
-	cmd.Env = supervisor.SanitizeProcessEnv(supervisor.EnvOptions{ExtraPairs: p.Env, Family: fam, LANAccess: true, SkipLongTmpRewrite: true, ApplyFastStart: fam != ""})
+	if wd := strings.TrimSpace(p.WorkingDirectory); wd != "" {
+		cmd.Dir = wd
+	}
+	cmd.Env = supervisor.SanitizeProcessEnv(supervisor.EnvOptions{ExtraPairs: p.Env, Family: fam, LANAccess: p.LANAccess, SkipLongTmpRewrite: true, ApplyFastStart: fam != ""})
+	logFile, logErr := openServiceLogFile(p.LogFile)
+	if logErr != nil {
+		d.logger().Error("localnode_service_start_failed", "stage", "open_log", "service_id", p.ServiceID, "engine", p.Engine, "log_file", p.LogFile, "error", logErr)
+		return ServiceRecord{}, logErr
+	}
+	if logFile != nil {
+		cmd.Stdout, cmd.Stderr = logFile, logFile
+		defer func() {
+			if logFile != nil {
+				_ = logFile.Close()
+			}
+		}()
+	}
 	iso := proctree.IsolateProcess
 	if d.ops.Isolate != nil {
 		iso = d.ops.Isolate
@@ -688,6 +582,10 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 	if err := cmd.Start(); err != nil {
 		d.logger().Error("localnode_service_start_failed", "stage", "exec_start", "service_id", p.ServiceID, "engine", p.Engine, "error", err)
 		return ServiceRecord{}, err
+	}
+	if logFile != nil {
+		_ = logFile.Close()
+		logFile = nil
 	}
 	pid = int64(cmd.Process.Pid)
 	var err error
@@ -730,14 +628,27 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 		} else {
 			d.logger().Info("localnode_service_exited", "service_id", p.ServiceID, "pid", pid)
 		}
+		var prevWorkers []proctree.Identity
+		d.mu.Lock()
+		stopping := d.closing
+		if cur := d.services[p.ServiceID]; cur != nil && cur.rec.PID == pid && cur.rec.StartTicks == ticks {
+			prevWorkers = slices.Clone(cur.rec.Workers)
+			stopping = stopping || cur.stopping
+		}
+		d.mu.Unlock()
 		close(ms.reaped)
+		if !stopping {
+			_ = d.sweepServiceWorkers(p.ServiceID, pid, ticks, prevWorkers)
+		}
 		d.recordExit(p.ServiceID, pid, ticks, ServiceStateExited, false)
 	}()
 	return rec, nil
 }
 
 func (d *Daemon) releaseLease(clientID, serviceID string) (LeaseResult, error) {
-	var target *managedService
+	var targetRec ServiceRecord
+	var targetReaped <-chan struct{}
+	stopNow := false
 	d.mu.Lock()
 	ms := d.services[serviceID]
 	if ms == nil {
@@ -750,15 +661,18 @@ func (d *Daemon) releaseLease(clientID, serviceID string) (LeaseResult, error) {
 	}
 	holders := slices.Sorted(maps.Keys(ms.leases))
 	if ms.pendingStop && len(ms.leases) == 0 && !ms.stopping {
-		ms.stopping, target = true, ms
+		ms.stopping, stopNow = true, true
+		targetRec = ms.rec
+		targetRec.Workers = slices.Clone(ms.rec.Workers)
+		targetReaped = ms.reaped
 	}
 	d.mu.Unlock()
-	if target != nil {
-		if _, err := d.executeStop(target.rec, target.reaped); err != nil {
+	if stopNow {
+		if _, err := d.executeStop(targetRec, targetReaped); err != nil {
 			return LeaseResult{ServiceID: serviceID, LeaseHolders: holders}, err
 		}
 	}
-	return LeaseResult{serviceID, holders, target != nil}, nil
+	return LeaseResult{serviceID, holders, stopNow}, nil
 }
 
 func (d *Daemon) stopService(ctx context.Context, serviceID string) (ServiceRecord, error) {
@@ -773,8 +687,11 @@ func (d *Daemon) stopService(ctx context.Context, serviceID string) (ServiceReco
 			return ServiceRecord{}, fmt.Errorf("service already stopping: %s", serviceID)
 		}
 		ms.stopping = true
+		rec := ms.rec
+		rec.Workers = slices.Clone(ms.rec.Workers)
+		reaped := ms.reaped
 		d.mu.Unlock()
-		return d.executeStop(ms.rec, ms.reaped)
+		return d.executeStop(rec, reaped)
 	}
 	d.mu.Unlock()
 	rec, found, err := d.store.GetService(ctx, serviceID)
@@ -808,7 +725,7 @@ func (d *Daemon) executeStop(rec ServiceRecord, reaped <-chan struct{}) (Service
 			supervisor.UnloadEngine(context.Background(), fam, ep, reaped)
 		}
 	}
-	err := VerifyAndStop(d.ops, rec.PID, rec.StartTicks, reaped)
+	err := VerifyAndStopTree(d.ops, proctree.Identity{PID: rec.PID, StartTicks: rec.StartTicks}, rec.Workers, reaped)
 	unverified := errors.Is(err, ErrIdentityUnverified)
 	if err != nil && !unverified {
 		d.mu.Lock()

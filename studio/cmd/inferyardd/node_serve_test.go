@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -18,7 +19,11 @@ func TestInferyarddServeHandshakeShutdownAndIdleUpgradeHandoff(t *testing.T) {
 	defer cancel()
 
 	binDir := t.TempDir()
-	binPath := filepath.Join(binDir, "inferyardd")
+	binName := "inferyardd"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	binPath := filepath.Join(binDir, binName)
 	buildCmd := exec.CommandContext(ctx, "go", "build", "-o", binPath, ".")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build inferyardd failed: %v\n%s", err, string(out))

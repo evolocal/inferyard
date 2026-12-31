@@ -92,7 +92,7 @@ func (s *viewState) activeStandaloneServices() []core.EngineState {
 	return svcSAOnly(s.effectiveManagedServices())
 }
 func (s *viewState) localStandaloneServices() []svcES {
-	return svcSAOnly(core.LocalRuntimeServices(s.managedServices, s.engineState))
+	return svcSAOnly(s.localRuntimeServices())
 }
 func svcSAOnly(all []svcES) []svcES {
 	return keepWhere(all, func(e svcES) bool { return e.Origin == core.EngineOriginStandalone && svcAct(e.State) })

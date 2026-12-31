@@ -146,6 +146,9 @@ func (s *Service) startFromStartupLocked(st Startup, origin, ref string) (Engine
 	return state, err
 }
 func (s *Service) startManagedServiceLocked(st Startup, slug, serviceID string, reservedPort int, wantWS string) (EngineState, *ApiError) {
+	if s.localOwner != nil && st.SweepID == "" {
+		return s.startManagedViaLocalOwner(st, slug, serviceID, reservedPort, wantWS)
+	}
 	state, cleanup, err := s.startEngineEntry(st, EngineOriginStandalone, slug, serviceID, reservedPort, wantWS)
 	if cleanup != nil {
 		cleanup()
@@ -600,13 +603,26 @@ func (s *Service) stopEngineForHandoff(ctx context.Context) *ApiError {
 	return s.stopEntriesAndWait(ctx, stopModeHandoff, "", "")
 }
 func (s *Service) StopManagedServiceAndWait(ctx context.Context, id string) *ApiError {
-	return s.stopManagedServiceAndWait(ctx, id, "")
+	if err := s.stopManagedServiceAndWait(ctx, id, ""); err != nil {
+		return err
+	}
+	if s.localOwnerHasService(ctx, id) {
+		_, err := s.StopLocalOwnedService(ctx, id)
+		return err
+	}
+	return nil
 }
 func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
 	return s.stopEntriesAndWait(ctx, stopModePrimary, "", "")
 }
 func (s *Service) StopActiveServicesAndWait(ctx context.Context) *ApiError {
-	return s.stopEntriesAndWait(ctx, stopModeAll, "", "")
+	if err := s.stopEntriesAndWait(ctx, stopModeAll, "", ""); err != nil {
+		return err
+	}
+	if s.localOwner != nil {
+		return s.StopAllLocalOwnedServices(ctx)
+	}
+	return nil
 }
 func (s *Service) stopActiveServicesAndWait(ctx context.Context, sw string) *ApiError {
 	return s.stopEntriesAndWait(ctx, stopModeAll, "", sw)
@@ -1564,6 +1580,7 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		return EngineState{}, Startup{}, preErr
 	}
 	s.RefreshHostMemorySnapshot()
+	s.localOwner.refreshIfChanged(ctx)
 	s.mu.Lock()
 	var earlySt EngineState
 	var earlyErr *ApiError
@@ -1571,6 +1588,7 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 	var occupied map[int]bool
 	var ws string
 	_, preparing := s.preparingServices[serviceID]
+	localOwned, hasLocalOwned := s.localOwnerServiceLocked(serviceID)
 	switch {
 	case s.closing:
 		earlyErr = Err("service_closing")
@@ -1584,8 +1602,17 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		earlySt, earlyErr = clone(s.primaryOrphanLocked().state), Err("engine_orphaned")
 	case s.orphanedServices[serviceID] != nil:
 		earlySt, earlyErr = clone(s.orphanedServices[serviceID].state), Err("engine_orphaned")
+	case hasLocalOwned && localOwned.State == "orphaned":
+		earlySt, earlyErr = localOwned, Err("engine_orphaned")
 	case s.services[serviceID] != nil && isActiveServiceState(s.services[serviceID].state.State):
 		earlySt = clone(s.services[serviceID].state)
+		earlyCaps, _ := engine.CapabilitiesOf(earlySt.Family)
+		formalOK := !earlyCaps.SupportsFormalMode || len(earlySt.Command) <= 1 || preparation.IsFormalMLXStartupArgs(earlySt.Command[1:]) == req.Formal
+		if !(formalOK && earlySt.Candidate == slug && earlySt.LANAccess == req.LANAccess && (req.Port == 0 || req.Port == cmp.Or(earlySt.Port, portFromEndpoint(earlySt.Endpoint)))) {
+			earlyErr = Err("engine_candidate_mismatch")
+		}
+	case hasLocalOwned && isActiveServiceState(localOwned.State):
+		earlySt = localOwned
 		earlyCaps, _ := engine.CapabilitiesOf(earlySt.Family)
 		formalOK := !earlyCaps.SupportsFormalMode || len(earlySt.Command) <= 1 || preparation.IsFormalMLXStartupArgs(earlySt.Command[1:]) == req.Formal
 		if !(formalOK && earlySt.Candidate == slug && earlySt.LANAccess == req.LANAccess && (req.Port == 0 || req.Port == cmp.Or(earlySt.Port, portFromEndpoint(earlySt.Endpoint)))) {

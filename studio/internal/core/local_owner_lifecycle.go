@@ -13,14 +13,18 @@ import (
 )
 
 type localOwnerBridge struct {
-	mu                       sync.Mutex
-	dialCfg                  localnode.DialConfig
-	socketPath               string
-	clientID, clientKind     string
-	client                   *localnode.Client
-	closed, hasObserved      bool
-	lastPID, lastTicks       int64
-	lastRevision             uint64
+	mu                   sync.Mutex
+	dialCfg              localnode.DialConfig
+	socketPath           string
+	clientID, clientKind string
+	client               *localnode.Client
+	closed, hasObserved  bool
+	lastPID, lastTicks   int64
+	lastRevision         uint64
+	cacheMu              sync.Mutex
+	hasCache             bool
+	cachedServices       []localnode.ServiceRecord
+	metaByID             map[string]EngineState
 }
 
 func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOwnerBridge, error) {
@@ -46,7 +50,7 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 		return nil, err
 	}
 	ping, _ := client.Ping(ctx)
-	return &localOwnerBridge{
+	bridge := &localOwnerBridge{
 		dialCfg:      copied,
 		socketPath:   localnode.ResolveSocketPath(copied.StateDir, copied.SocketPath),
 		clientID:     cid,
@@ -56,7 +60,11 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 		lastPID:      ping.PID,
 		lastTicks:    ping.StartTicks,
 		lastRevision: ping.Revision,
-	}, nil
+	}
+	if svcs, lErr := client.ListServices(ctx); lErr == nil {
+		bridge.setCachedServices(svcs)
+	}
+	return bridge, nil
 }
 
 func (b *localOwnerBridge) reconnect(ctx context.Context) (*localnode.Client, error) {
@@ -97,6 +105,9 @@ func (b *localOwnerBridge) reconnect(ctx context.Context) (*localnode.Client, er
 	}
 	b.client = fresh
 	b.mu.Unlock()
+	if svcs, lErr := fresh.ListServices(ctx); lErr == nil {
+		b.setCachedServices(svcs)
+	}
 	return fresh, nil
 }
 
@@ -188,8 +199,11 @@ func (b *localOwnerBridge) syncBusIfChanged(ctx context.Context, bus *EventBus) 
 		}
 		return diff
 	})
-	if changed && bus != nil {
-		_ = bus.Publish("services.state", map[string]any{"source": "local_owner", "daemon_pid": ping.PID, "revision": ping.Revision})
+	if changed {
+		_, _ = b.refreshServices(ctx)
+		if bus != nil {
+			_ = bus.Publish("services.state", map[string]any{"source": "local_owner", "daemon_pid": ping.PID, "revision": ping.Revision})
+		}
 	}
 	return nil
 }
@@ -263,12 +277,11 @@ func (s *Service) StopLocalOwnedService(ctx context.Context, serviceID string) (
 	if err != nil {
 		return rec, localOwnerRPCError(err)
 	}
+	if owned, e := client.ListServices(ctx); e == nil {
+		s.localOwner.setCachedServices(owned)
+	}
 	if s.Bus != nil {
-		svcs := s.ManagedServices()
-		if owned, e := client.ListServices(ctx); e == nil {
-			svcs = mergeLocalOwnedServices(svcs, owned)
-		}
-		s.pub("services.state", map[string]any{"services": svcs})
+		s.pub("services.state", map[string]any{"services": s.ManagedServices()})
 	}
 	return rec, nil
 }
@@ -277,8 +290,8 @@ func (s *Service) StopAllLocalOwnedServices(ctx context.Context) *ApiError {
 	if err := s.guardLocalOwnerStop(); err != nil {
 		return err
 	}
-	var svcs []localnode.ServiceRecord
-	if err := s.localOwner.withReadClient(ctx, func(rc *localnode.Client) (e error) { svcs, e = rc.ListServices(ctx); return e }); err != nil {
+	svcs, err := s.localOwner.refreshServices(ctx)
+	if err != nil {
 		return err
 	}
 	for _, r := range svcs {
@@ -288,6 +301,7 @@ func (s *Service) StopAllLocalOwnedServices(ctx context.Context) *ApiError {
 			}
 		}
 	}
+	_, _ = s.localOwner.refreshServices(ctx)
 	return nil
 }
 
@@ -302,7 +316,9 @@ func (s *Service) mergeLocalOwnerIntoSlice(slice *NodeRuntimeSlice) error {
 	}); err != nil {
 		return err
 	}
-	slice.Services = mergeLocalOwnedServices(slice.Services, svcs)
+	s.localOwner.setCachedServices(svcs)
+	_, meta := s.localOwner.snapshotCached()
+	slice.Services = mergeLocalOwnedServicesWithMeta(slice.Services, svcs, meta)
 	if len(jobs) == 0 {
 		return nil
 	}
@@ -321,66 +337,6 @@ func (s *Service) mergeLocalOwnerIntoSlice(slice *NodeRuntimeSlice) error {
 	}
 	slice.Tasks = out
 	return nil
-}
-
-func mergeLocalOwnedServices(existing []EngineState, owned []localnode.ServiceRecord) []EngineState {
-	if len(owned) == 0 {
-		return existing
-	}
-	byID, seen, out := make(map[string]EngineState, len(existing)), make(map[string]bool, len(owned)), make([]EngineState, 0, len(owned)+len(existing))
-	for _, svc := range existing {
-		if svc.ServiceID != "" {
-			byID[svc.ServiceID] = svc
-		}
-	}
-	for _, r := range owned {
-		if r.State != localnode.ServiceStateRunning && r.State != localnode.ServiceStateStarting {
-			continue
-		}
-		seen[r.ServiceID] = true
-		origin := strings.TrimSpace(r.Origin)
-		if origin == "" {
-			origin = EngineOriginStandalone
-		}
-		p := EngineState{
-			ServiceID:  r.ServiceID,
-			StartTicks: r.StartTicks,
-			Local:      true,
-			Adopted:    r.Adopted,
-			Origin:     origin,
-			Family:     r.Engine,
-			EngineName: r.Engine,
-			Executable: r.Cmd,
-			Command:    pick(r.Cmd != "", append([]string{r.Cmd}, r.Args...), nil),
-			StartedAt:  r.CreatedAt,
-			State:      r.State,
-			Pid:        r.PID,
-			Endpoint:   r.Endpoint,
-			Port:       r.Port,
-			Model:      r.Model,
-			LogPath:    r.LogFile,
-			ExtraArgs:  r.ExtraArgs,
-		}
-		if prev, ok := byID[r.ServiceID]; ok {
-			p.Endpoint = cmp.Or(p.Endpoint, prev.Endpoint)
-			p.Port = cmp.Or(p.Port, prev.Port)
-			p.Model = cmp.Or(p.Model, prev.Model)
-			p.ServedModel = cmp.Or(p.ServedModel, prev.ServedModel)
-			p.Family = cmp.Or(p.Family, prev.Family)
-			p.EngineName = cmp.Or(p.EngineName, prev.EngineName)
-			p.LogPath = cmp.Or(p.LogPath, prev.LogPath)
-			if len(p.ExtraArgs) == 0 {
-				p.ExtraArgs = prev.ExtraArgs
-			}
-		}
-		out = append(out, p)
-	}
-	for _, svc := range existing {
-		if !seen[svc.ServiceID] {
-			out = append(out, svc)
-		}
-	}
-	return out
 }
 
 func localOwnerRPCError(err error) *ApiError {

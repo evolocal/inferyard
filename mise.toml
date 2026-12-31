@@ -27,14 +27,14 @@ run = "python tools/test_changed.py"
 description = "L1: Run pure unit tests (-short) across Go core and Studio"
 run = [
   "go test -short ./internal/... ./cmd/...",
-  "python studio/scripts/run_go_test_parallel.py --dir studio --short --package ./internal/pages --also-test . --also-test ./internal/...",
+  "python studio/scripts/run_go_test_parallel.py --dir studio --short --package ./internal/pages --also-test . --also-test ./internal/... --also-test ./cmd/inferyardd",
 ]
 
 [tasks."test:integration"]
 description = "L2: Run full non-short Go unit and integration tests (cached)"
 run = [
   "go test ./internal/... ./cmd/...",
-  "go test -C studio . ./internal/...",
+  "go test -C studio . ./internal/... ./cmd/inferyardd",
 ]
 
 [tasks."test:e2e"]
@@ -49,18 +49,18 @@ run = "go test . ./internal/..."
 [tasks."test:studio:all"]
 description = "Run Studio Go unit and headless UI tests across all packages in a single pass"
 dir = "studio"
-run = "python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/..."
+run = "python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/... --also-test ./cmd/inferyardd"
 
 [tasks."test:studio:short"]
 description = "L1: Run Studio Go unit and headless UI tests (-short, parallel)"
 dir = "studio"
-run = "python scripts/run_go_test_parallel.py --short --package ./internal/pages --also-test . --also-test ./internal/..."
+run = "python scripts/run_go_test_parallel.py --short --package ./internal/pages --also-test . --also-test ./internal/... --also-test ./cmd/inferyardd"
 
 [tasks."test:studio:race"]
 description = "Run Studio Go race-detector unit tests across core, pages, and backend packages"
 dir = "studio"
 env = { CGO_ENABLED = "1" }
-run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race --also-test . --also-test ./internal/pages/widgets --also-test ./internal/core/... --also-test ./internal/localnode --also-test ./internal/remotenode --also-test ./internal/mcp --also-test ./internal/remote --also-test ../internal/evidence --also-test ../internal/hostlock --also-test ../internal/logging --also-test ../internal/runtime --also-test ../internal/store --also-test ./internal/inferyard --also-test ./internal/desktop --also-test ./internal/l10n"
+run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race --also-test . --also-test ./cmd/inferyardd --also-test ./internal/pages/widgets --also-test ./internal/core/... --also-test ./internal/localnode --also-test ./internal/remotenode --also-test ./internal/mcp --also-test ./internal/remote --also-test ../internal/evidence --also-test ../internal/hostlock --also-test ../internal/logging --also-test ../internal/runtime --also-test ../internal/store --also-test ./internal/inferyard --also-test ./internal/desktop --also-test ./internal/l10n"
 
 [tasks."test:go-core:race"]
 description = "Run root Go core race-detector tests across concurrency-sensitive packages"

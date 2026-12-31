@@ -93,7 +93,11 @@ func (d *Daemon) idleWatchLoop() {
 }
 
 func (d *Daemon) handleDisconnect(connID uint64, clientID, clientKind string, stopOwned bool) (res ClientDisconnectResult, err error) {
-	var targets []*managedService
+	type stopTarget struct {
+		rec    ServiceRecord
+		reaped <-chan struct{}
+	}
+	var targets []stopTarget
 	leasesChanged := false
 	d.mu.Lock()
 	if d.activeClients[clientID] != connID {
@@ -112,27 +116,29 @@ func (d *Daemon) handleDisconnect(connID uint64, clientID, clientKind string, st
 		}
 		if ms.pendingStop && len(ms.leases) == 0 && !ms.stopping {
 			ms.stopping = true
-			targets = append(targets, ms)
+			cp := ms.rec
+			cp.Workers = slices.Clone(ms.rec.Workers)
+			targets = append(targets, stopTarget{rec: cp, reaped: ms.reaped})
 		}
 	}
 	d.mu.Unlock()
-	slices.SortFunc(targets, func(a, b *managedService) int { return strings.Compare(a.rec.ServiceID, b.rec.ServiceID) })
+	slices.SortFunc(targets, func(a, b stopTarget) int { return strings.Compare(a.rec.ServiceID, b.rec.ServiceID) })
 	errs := make([]error, len(targets))
 	var wg sync.WaitGroup
-	for i, ms := range targets {
+	for i, tgt := range targets {
 		wg.Add(1)
-		go func(idx int, m *managedService) { defer wg.Done(); _, errs[idx] = d.executeStop(m.rec, m.reaped) }(i, ms)
+		go func(idx int, t stopTarget) { defer wg.Done(); _, errs[idx] = d.executeStop(t.rec, t.reaped) }(i, tgt)
 	}
 	wg.Wait()
-	for i, ms := range targets {
+	for i, tgt := range targets {
 		if errs[i] == nil {
-			res.StoppedServiceIDs = append(res.StoppedServiceIDs, ms.rec.ServiceID)
+			res.StoppedServiceIDs = append(res.StoppedServiceIDs, tgt.rec.ServiceID)
 		} else {
-			d.logger().Warn("localnode_disconnect_stop_failed", "client_id", clientID, "service_id", ms.rec.ServiceID, "error", errs[i])
+			d.logger().Warn("localnode_disconnect_stop_failed", "client_id", clientID, "service_id", tgt.rec.ServiceID, "error", errs[i])
 			if res.FailedServices == nil {
 				res.FailedServices = map[string]string{}
 			}
-			res.FailedServices[ms.rec.ServiceID] = errs[i].Error()
+			res.FailedServices[tgt.rec.ServiceID] = errs[i].Error()
 		}
 	}
 	if len(targets) == 0 && leasesChanged {

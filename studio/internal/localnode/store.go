@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"inferyard/internal/store"
+	"inferyard/internal/supervisor/proctree"
 )
 
 const serviceCols = `service_id, owner_client_id, owner_kind, cmd, args_json, pid, start_ticks, retention, state, endpoint, model, engine, port, log_file, workers_json, extra_args_json, origin, created_at, updated_at`
@@ -104,6 +105,15 @@ func (s *Store) UpdateServiceStateIfMatch(ctx context.Context, id string, pid, t
 		q, args = q+` AND state NOT IN (?,?,?)`, append(args, ServiceStateExited, ServiceStateStopped, "failed")
 	}
 	res, err := s.execTx(ctx, q+";", args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+func (s *Store) UpdateServiceWorkersIfMatch(ctx context.Context, id string, pid, ticks int64, workers []proctree.Identity, updatedAt string) (bool, error) {
+	res, err := s.execTx(ctx, `UPDATE services SET workers_json=?, updated_at=? WHERE service_id=? AND pid=? AND start_ticks=?;`,
+		marshalSlice(workers, ""), updatedAt, id, pid, ticks)
 	if err != nil {
 		return false, err
 	}

@@ -22,15 +22,6 @@ func serviceAndNodeTools() []Tool {
 					return M{"node_id": id, "online": snap.Online, "services": snap.Services, "exit_notices": snap.ExitNotices, "tunnels": snap.Tunnels}, err
 				}
 				services := svc.ManagedServices()
-				if svc.HasLocalOwner() {
-					slice, _, err := svc.ReadNodeRuntime(core.LocalNodeID)
-					if err != nil {
-						return nil, err
-					}
-					if services = slice.Services; services == nil {
-						services = []core.EngineState{}
-					}
-				}
 				out := M{"node_id": core.LocalNodeID, "services": services, "primary_engine": svc.Engine(), "exit_notices": svc.ExitedServiceNotices(), "memory_summary": svc.CurrentServiceMemorySummary()}
 				if gw := svc.GatewayStatus(); gw.Running {
 					out["gateway"] = M{"base_url": gw.BaseURL, "current_model": gw.CurrentModel, "current_target": gw.CurrentTarget}
@@ -55,17 +46,6 @@ func serviceAndNodeTools() []Tool {
 			}) (any, error) {
 				if st, ok := svc.ManagedService(a.ServiceID); ok {
 					return st, nil
-				}
-				if svc.HasLocalOwner() {
-					slice, _, err := svc.ReadNodeRuntime(core.LocalNodeID)
-					if err != nil {
-						return nil, err
-					}
-					for _, st := range slice.Services {
-						if st.ServiceID == strings.TrimSpace(a.ServiceID) {
-							return st, nil
-						}
-					}
 				}
 				return nil, newToolError("not_found", "managed service not found")
 			}),
@@ -142,13 +122,6 @@ func serviceAndNodeTools() []Tool {
 					if a.Orphan {
 						return apiResult(svc.StopOrphanService(a.ServiceID))
 					}
-					if _, ok := svc.ManagedService(a.ServiceID); !ok && svc.HasLocalOwner() {
-						rec, err := svc.StopLocalOwnedService(ctx, a.ServiceID)
-						if err == nil && a.Wait {
-							return M{"stopped": true, "node_id": nodeID, "service_id": a.ServiceID, "state": rec.State}, nil
-						}
-						return apiResult(rec, err)
-					}
 				}
 				if a.Wait {
 					return apiOk(svc.StopTargetServiceAndWait(ctx, nodeID, a.ServiceID), M{"stopped": true, "node_id": nodeID, "service_id": a.ServiceID})
@@ -161,9 +134,6 @@ func serviceAndNodeTools() []Tool {
 			}) (any, error) {
 				if err := svc.StopActiveServicesAndWait(ctx); err != nil {
 					return nil, apiErr(err)
-				}
-				if svc.HasLocalOwner() {
-					return apiOk(svc.StopAllLocalOwnedServices(ctx), M{"stopped": true})
 				}
 				return M{"stopped": true}, nil
 			}),

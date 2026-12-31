@@ -356,6 +356,14 @@ func (v *viewState) activeRuntimeSlice() core.NodeRuntimeSlice {
 	}
 	return core.ProjectLocalRuntimeSlice(v.activeNode().Record.DisplayName, v.managedServices, v.engineState, v.localExitedNotices(), v.tasks)
 }
+func (v *viewState) localRuntimeServices() []core.EngineState {
+	if v.nodeReadAPI() != nil {
+		if sn, ok := v.runtimeRead.guard.CurrentFor(core.LocalNodeID); ok {
+			return sn.Services
+		}
+	}
+	return core.LocalRuntimeServices(v.managedServices, v.engineState)
+}
 func (v *viewState) runtimeNodeSnapshot(rt core.NodeRuntimeSlice) core.NodeSnapshot {
 	n, ok := v.findNode(rt.NodeID)
 	setIf(&n, !ok, ndSnap{Record: core.NodeRecord{NodeID: rt.NodeID}})

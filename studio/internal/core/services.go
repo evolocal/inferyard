@@ -92,7 +92,10 @@ func (s *Service) findManagedEntryLocked(id string) *engineEntry {
 	}
 	return nil
 }
-func (s *Service) ManagedServices() []EngineState { return withMu(&s.mu, s.managedServicesLocked) }
+func (s *Service) ManagedServices() []EngineState {
+	s.localOwner.refreshIfChanged(s.ctx)
+	return withMu(&s.mu, s.managedServicesLocked)
+}
 func (s *Service) managedServicesLocked() []EngineState {
 	out, seen := make([]EngineState, 0, len(s.services)+len(s.orphanedServices)), map[string]bool{}
 	for id, e := range s.services {
@@ -112,6 +115,10 @@ func (s *Service) managedServicesLocked() []EngineState {
 			out, seen[id] = append(out, clone(o.state)), true
 		}
 	}
+	if s.localOwner != nil {
+		recs, meta := s.localOwner.snapshotCached()
+		return mergeLocalOwnedServicesWithMeta(out, recs, meta)
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].StartedAt != out[j].StartedAt {
 			return out[i].StartedAt != "" && (out[j].StartedAt == "" || out[i].StartedAt < out[j].StartedAt)
@@ -125,6 +132,7 @@ func (s *Service) ManagedService(serviceID string) (EngineState, bool) {
 	if id == "" || id == primaryEngineServiceKey {
 		return EngineState{}, false
 	}
+	s.localOwner.refreshIfChanged(s.ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if o := s.orphanedServices[id]; o != nil {
@@ -133,14 +141,17 @@ func (s *Service) ManagedService(serviceID string) (EngineState, bool) {
 	if e := s.findManagedEntryLocked(id); e != nil {
 		return clone(e.state), true
 	}
-	return EngineState{}, false
+	return s.localOwnerServiceLocked(id)
 }
 func (s *Service) StopManagedService(serviceID string) (EngineState, *ApiError) {
-	if id := strings.TrimSpace(serviceID); id == "" || id == primaryEngineServiceKey {
+	id := strings.TrimSpace(serviceID)
+	if id == "" || id == primaryEngineServiceKey {
 		return EngineState{}, Err("invalid_request")
-	} else {
-		return s.stopEntryAsync(id)
 	}
+	if res, err := s.stopEntryAsync(id); err == nil || err.Code != "not_found" || !s.localOwnerHasService(s.ctx, id) {
+		return res, err
+	}
+	return s.stopManagedViaLocalOwner(s.ctx, id)
 }
 func (s *Service) StopOrphanService(id string) (EngineState, *ApiError) {
 	return s.orphanServiceOp(id, true)
@@ -217,6 +228,7 @@ func (s *Service) occupiedPortsLocked() map[int]bool {
 			ports[p] = true
 		}
 	}
+	s.mergeLocalOwnerPortsLocked(ports)
 	return ports
 }
 func (s *Service) activePortInUseLocked(port int) bool {
@@ -225,7 +237,7 @@ func (s *Service) activePortInUseLocked(port int) bool {
 			return true
 		}
 	}
-	return false
+	return s.localOwnerActivePortsLocked()[port]
 }
 
 const (
