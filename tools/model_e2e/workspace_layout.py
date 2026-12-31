@@ -19,6 +19,25 @@ RUN_FILES = (
 )
 RESOURCE_FILES = ("external-cpu.jsonl.gz", "request-environment.jsonl.gz")
 REPORT_FILES = ("studio.json",)
+SLICED_SMOKE_PREDICTS_WORKLOAD: dict[str, str] = {
+    "en": (
+        "Pre-benchmark smoke screening for serving, chat-template, and scorer plumbing "
+        "(predicts basic runtime health only, not production workload capability)"
+    ),
+    "zh-Hans": (
+        "本地模型服务部署与调优前的链路可用性快筛"
+        "（仅预测基础请求、模板与评分链路是否通畅，不能外推为生产工作负载表现）"
+    ),
+}
+
+
+def _has_valid_predicts_workload(metadata: dict[str, JsonData]) -> bool:
+    value = metadata.get("predicts_workload")
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict) and value:
+        return all(isinstance(item, str) and bool(item.strip()) for item in value.values())
+    return False
 
 
 def slice_smoke_bundle(bundle_path: Path, count: int) -> int:
@@ -46,6 +65,12 @@ def slice_smoke_bundle(bundle_path: Path, count: int) -> int:
         idx += 1
     doc["cases"] = selected
     doc["review_records"] = []
+    metadata = doc.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+        doc["metadata"] = metadata
+    if not _has_valid_predicts_workload(metadata):
+        metadata["predicts_workload"] = dict(SLICED_SMOKE_PREDICTS_WORKLOAD)
     bundle_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return len(selected)
 
