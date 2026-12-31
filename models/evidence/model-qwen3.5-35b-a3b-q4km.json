@@ -1,0 +1,174 @@
+{
+  "artifact_id": "model-qwen3.5-35b-a3b-q4km",
+  "definition": "model-evidence.v1",
+  "entries": [
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "category_scores": {
+        "classification": {
+          "pass_rate": 0.95,
+          "passed": 19,
+          "total": 20
+        },
+        "extraction": {
+          "pass_rate": 0.95,
+          "passed": 19,
+          "total": 20
+        },
+        "instruction": {
+          "pass_rate": 0,
+          "passed": 0,
+          "total": 20
+        },
+        "math": {
+          "pass_rate": 0.8,
+          "passed": 16,
+          "total": 20
+        },
+        "qa": {
+          "pass_rate": 0.85,
+          "passed": 17,
+          "total": 20
+        },
+        "structured": {
+          "pass_rate": 0.9,
+          "passed": 18,
+          "total": 20
+        }
+      },
+      "context_size": 8192,
+      "decode_tps": 74.18,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 16426.97,
+      "latency_p95_ms": 65906.78,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "8192",
+          "--n-gpu-layers",
+          "99",
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "Qwen3.5-35B-A3B"
+        ],
+        "context_size": 8192,
+        "gpu_layers": 99,
+        "startup_args": [
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "Qwen3.5-35B-A3B"
+        ]
+      },
+      "measured_at": "2026-12-31T12:41:32.059193+00:00",
+      "output_tps": 70.01,
+      "pass_rate": 0.7417,
+      "passed": 89,
+      "peak_mem_bytes": 31161516032,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "eval-unsloth-qwen3.5-35b-a3b-gguf-bc014a1-zh-core",
+      "speed_metric": "decode_tps",
+      "speed_tps": 74.18,
+      "suite": "zh-core",
+      "total": 120
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "passed": 9,
+          "total": 10,
+          "pass_rate": 0.9
+        },
+        "os_macos": {
+          "passed": 8,
+          "total": 10,
+          "pass_rate": 0.8
+        },
+        "os_windows": {
+          "passed": 10,
+          "total": 10,
+          "pass_rate": 1
+        }
+      },
+      "context_size": 32768,
+      "decode_tps": 73,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 22951.44,
+      "latency_p95_ms": 83650.13,
+      "launch_config": {
+        "command": [
+          "llama-server",
+          "-m",
+          "<model>",
+          "--ctx-size",
+          "32768",
+          "--n-gpu-layers",
+          "99",
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "Qwen3.5-35B-A3B"
+        ],
+        "startup_args": [
+          "-np",
+          "1",
+          "-fa",
+          "on",
+          "--cache-reuse",
+          "256",
+          "--jinja",
+          "--metrics",
+          "--alias",
+          "Qwen3.5-35B-A3B"
+        ],
+        "context_size": 32768,
+        "gpu_layers": 99
+      },
+      "measured_at": "2026-12-31T12:41:32.201882+00:00",
+      "output_tps": 66.1,
+      "pass_rate": 0.9,
+      "passed": 27,
+      "peak_mem_bytes": 32774242304,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "eval-unsloth-qwen3.5-35b-a3b-gguf-bc014a1-zh-os-ops",
+      "speed_metric": "decode_tps",
+      "speed_tps": 73,
+      "suite": "zh-os-ops",
+      "total": 30
+    }
+  ],
+  "schema_version": 1
+}

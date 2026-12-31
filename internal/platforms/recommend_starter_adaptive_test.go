@@ -124,8 +124,8 @@ func TestRecommendStarterAdaptsAcrossHardwareTiers(t *testing.T) {
 				if asString(bench["speed_metric"]) != "estimated_tps" || bench["reference_only"] != true || asString(bench["hardware_label"]) == "" {
 					t.Fatalf("mac-m2-16gb: expected estimated_tps with provenance, got %+v", bench)
 				}
-				if spd, _ := bench["speed_tps"].(float64); spd <= 0 || spd >= 20 {
-					t.Fatalf("mac-m2-16gb: expected M2 bandwidth-scaled speed < 20 tok/s (not reference 26.32), got %.2f", spd)
+				if spd, _ := bench["speed_tps"].(float64); spd <= 0 || spd >= 40 {
+					t.Fatalf("mac-m2-16gb: expected M2 bandwidth-scaled speed < 40 tok/s (well below the 75.62 tok/s M5 Pro reference), got %.2f", spd)
 				}
 			}
 			if tc.name == "linux-cpu-16gb" {

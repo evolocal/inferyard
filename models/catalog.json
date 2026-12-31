@@ -2640,6 +2640,48 @@
             "en": "Qwen3.5-9B-UD-Q4_K_XL (GGUF)",
             "zh-Hans": "Qwen3.5-9B-UD-Q4_K_XL（GGUF）"
           }
+        },
+        {
+          "download_bytes": 5680522464,
+          "format": "gguf",
+          "id": "model-qwen3.5-9b-q4km",
+          "note": {
+            "en": "Single-file Unsloth Q4_K_M GGUF for llama.cpp (verified with llama.cpp b13759 on Apple Silicon). The zh-core trial carries a severe_external_cpu noise flag, so speed figures are indicative only. zh-os-ops has no valid score yet: its first trial hit a startup timeout before sending any question.",
+            "zh-Hans": "Unsloth 单文件 Q4_K_M GGUF，适用于 llama.cpp（已在 Apple Silicon 上以 b13759 验证）。zh-core 试次带 severe_external_cpu 噪声标记，速度数据仅供参考。zh-os-ops 尚无有效成绩：首次试次在发题前启动超时。"
+          },
+          "platform": "any",
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 14882701312,
+              "min_disk_bytes": 7606342657,
+              "min_ram_bytes": 17179869184,
+              "quality_rank": 86,
+              "recommended_context": 8192
+            }
+          ],
+          "publisher": "Unsloth",
+          "quantization": "Q4_K_M",
+          "sources": {
+            "hf": {
+              "path": "Qwen3.5-9B-Q4_K_M.gguf",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5"
+            },
+            "modelscope": {
+              "path": "Qwen3.5-9B-Q4_K_M.gguf",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "ae90f0d1c1be2b9250b0ef68265615f6fe3c777b"
+            }
+          },
+          "summary": {
+            "en": "Unsloth Q4_K_M GGUF (5.29 GiB) of Qwen3.5-9B: runs via llama.cpp b13759 on 64 GiB Apple Silicon (thinking mode on), scoring 84/120 on zh-core (46.2 tok/s decode, 13.9 GiB RSS). zh-os-ops has no valid score yet (a startup-timeout trial produced none).",
+            "zh-Hans": "Qwen3.5-9B 的 Unsloth Q4_K_M GGUF（5.29 GiB）：经 llama.cpp b13759 在 64 GiB Apple Silicon 开启思考模式取得 zh-core 84/120（解码 46.2 tok/s、峰值内存 13.9 GiB）；zh-os-ops 尚无有效成绩（一次启动超时试次未产生分数）。"
+          },
+          "title": {
+            "en": "Qwen3.5-9B-Q4_K_M (GGUF)",
+            "zh-Hans": "Qwen3.5-9B-Q4_K_M（GGUF）"
+          }
         }
       ],
       "capabilities": [
@@ -2658,8 +2700,8 @@
       "publisher": "Qwen",
       "status": "active",
       "summary": {
-        "en": "Qwen3.5-9B is available in MLX and GGUF formats for local inference.",
-        "zh-Hans": "Qwen3.5-9B 提供 MLX 与 GGUF 格式，适合本地推理。"
+        "en": "Qwen3.5-9B is available in MLX and GGUF formats for local inference. The Unsloth Q4_K_M GGUF scores 84/120 on zh-core (46.2 tok/s decode, 13.9 GiB RSS) via llama.cpp b13759 on a 64 GiB Apple M5 Pro (thinking mode on); zh-os-ops is not measured yet.",
+        "zh-Hans": "Qwen3.5-9B 提供 MLX 与 GGUF 格式，适合本地推理。Unsloth Q4_K_M GGUF 经 llama.cpp b13759 在 64 GiB Apple M5 Pro（开启思考模式）取得 zh-core 84/120（解码 46.2 tok/s、峰值内存 13.9 GiB）；zh-os-ops 尚未测得。"
       },
       "title": "Qwen3.5-9B"
     },
@@ -2871,6 +2913,48 @@
             "en": "Qwen3.5-4B-MTP (NInfer Container)",
             "zh-Hans": "Qwen3.5-4B-MTP（NInfer 容器）"
           }
+        },
+        {
+          "download_bytes": 2740937888,
+          "format": "gguf",
+          "id": "model-qwen3.5-4b-q4km",
+          "note": {
+            "en": "Single-file Unsloth Q4_K_M GGUF for llama.cpp (verified with llama.cpp b13759 on Apple Silicon). Both benchmark trials carry a severe_external_cpu noise flag, so speed figures are indicative only. The bundled chat template differs from the vetted qwen3 baseline (local security review verdict: warn, no malicious payload detected).",
+            "zh-Hans": "Unsloth 单文件 Q4_K_M GGUF，适用于 llama.cpp（已在 Apple Silicon 上以 b13759 验证）。两轮测评均带 severe_external_cpu 噪声标记，速度数据仅供参考。该文件的聊天模板与 qwen3 官方基线不同（本地安全复审结论为 warn，未发现恶意内容）。"
+          },
+          "platform": "any",
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 13984219136,
+              "min_disk_bytes": 4225820395,
+              "min_ram_bytes": 17179869184,
+              "quality_rank": 79,
+              "recommended_context": 8192
+            }
+          ],
+          "publisher": "Unsloth",
+          "quantization": "Q4_K_M",
+          "sources": {
+            "hf": {
+              "path": "Qwen3.5-4B-Q4_K_M.gguf",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523"
+            },
+            "modelscope": {
+              "path": "Qwen3.5-4B-Q4_K_M.gguf",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118"
+            }
+          },
+          "summary": {
+            "en": "Unsloth Q4_K_M GGUF (2.55 GiB) of Qwen3.5-4B: runs via llama.cpp b13759 on 64 GiB Apple Silicon (thinking mode on), scoring 84/120 on zh-core (75.6 tok/s decode, 11.2 GiB RSS) and 21/30 on zh-os-ops (32K context, 75.8 tok/s decode, 13.0 GiB RSS).",
+            "zh-Hans": "Qwen3.5-4B 的 Unsloth Q4_K_M GGUF（2.55 GiB）：经 llama.cpp b13759 在 64 GiB Apple Silicon 开启思考模式取得 zh-core 84/120（解码 75.6 tok/s、峰值内存 11.2 GiB）与 zh-os-ops 21/30（32K 上下文、解码 75.8 tok/s、峰值内存 13.0 GiB）。"
+          },
+          "title": {
+            "en": "Qwen3.5-4B-Q4_K_M (GGUF)",
+            "zh-Hans": "Qwen3.5-4B-Q4_K_M（GGUF）"
+          }
         }
       ],
       "capabilities": [
@@ -2887,8 +2971,8 @@
       "publisher": "Qwen",
       "status": "active",
       "summary": {
-        "en": "4B NInfer container with embedded MTP multi-token prediction and INT8 KV cache support for 4 GiB+ CUDA GPUs.",
-        "zh-Hans": "内置 MTP 多词并行预测头与 INT8 KV 缓存支持的 4B NInfer 容器，适合 4 GiB+ CUDA 显卡。"
+        "en": "Qwen3.5-4B is available as a 4B NInfer container with embedded MTP multi-token prediction and INT8 KV cache support for 4 GiB+ CUDA GPUs, and as an Unsloth Q4_K_M GGUF: via llama.cpp b13759 on a 64 GiB Apple M5 Pro (thinking mode on) the GGUF scores 84/120 on zh-core (75.6 tok/s decode, 11.2 GiB RSS) and 21/30 on zh-os-ops (32K context, 75.8 tok/s decode, 13.0 GiB RSS).",
+        "zh-Hans": "Qwen3.5-4B 提供内置 MTP 多词并行预测头与 INT8 KV 缓存支持、适合 4 GiB+ CUDA 显卡的 4B NInfer 容器，以及 Unsloth Q4_K_M GGUF：后者经 llama.cpp b13759 在 64 GiB Apple M5 Pro（开启思考模式）取得 zh-core 84/120（解码 75.6 tok/s、峰值内存 11.2 GiB）与 zh-os-ops 21/30（32K 上下文、解码 75.8 tok/s、峰值内存 13.0 GiB）。"
       },
       "title": "Qwen3.5-4B"
     },
@@ -4691,6 +4775,75 @@
           ]
         }
       ]
+    },
+    {
+      "architecture": "Qwen3.5-MoE",
+      "artifacts": [
+        {
+          "download_bytes": 22016023168,
+          "format": "gguf",
+          "id": "model-qwen3.5-35b-a3b-q4km",
+          "note": {
+            "en": "Single-file Unsloth Q4_K_M GGUF for llama.cpp (verified with llama.cpp b13759 on Apple Silicon). At 20.5 GiB it fits comfortably on 64 GiB unified memory (zh-os-ops 32K peaks near 30.5 GiB RSS). Both benchmark trials carry a severe_external_cpu noise flag, so speed figures are indicative only.",
+            "zh-Hans": "Unsloth 单文件 Q4_K_M GGUF，适用于 llama.cpp（已在 Apple Silicon 上以 b13759 验证）。20.5 GiB 单文件在 64 GiB 统一内存上余量充足（zh-os-ops 32K 峰值接近 30.5 GiB）。两轮测评均带 severe_external_cpu 噪声标记，速度数据仅供参考。"
+          },
+          "platform": "any",
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 32774242304,
+              "min_disk_bytes": 26392168467,
+              "min_ram_bytes": 34359738368,
+              "quality_rank": 88,
+              "recommended_context": 8192
+            }
+          ],
+          "publisher": "Unsloth",
+          "quantization": "Q4_K_M",
+          "sources": {
+            "hf": {
+              "path": "Qwen3.5-35B-A3B-Q4_K_M.gguf",
+              "repo": "unsloth/Qwen3.5-35B-A3B-GGUF",
+              "revision": "bc014a17be43adabd7066b7a86075ff935c6a4e2"
+            },
+            "modelscope": {
+              "path": "Qwen3.5-35B-A3B-Q4_K_M.gguf",
+              "repo": "unsloth/Qwen3.5-35B-A3B-GGUF",
+              "revision": "645c01cc0329777db4171bef0ab864b55aa7b04b"
+            }
+          },
+          "summary": {
+            "en": "Unsloth Q4_K_M GGUF (20.50 GiB) of Qwen3.5-35B-A3B: runs via llama.cpp b13759 on 64 GiB Apple Silicon (thinking mode on), scoring 89/120 on zh-core (74.2 tok/s decode, 29.0 GiB RSS) and 27/30 on zh-os-ops (32K context, 73.0 tok/s decode, 30.5 GiB RSS).",
+            "zh-Hans": "Qwen3.5-35B-A3B 的 Unsloth Q4_K_M GGUF（20.50 GiB）：经 llama.cpp b13759 在 64 GiB Apple Silicon 开启思考模式取得 zh-core 89/120（解码 74.2 tok/s、峰值内存 29.0 GiB）与 zh-os-ops 27/30（32K 上下文、解码 73.0 tok/s、峰值内存 30.5 GiB）。"
+          },
+          "title": {
+            "en": "Qwen3.5-35B-A3B-Q4_K_M (GGUF)",
+            "zh-Hans": "Qwen3.5-35B-A3B-Q4_K_M（GGUF）"
+          }
+        }
+      ],
+      "capabilities": [
+        "moe",
+        "reasoning",
+        "tool_use",
+        "multilingual"
+      ],
+      "featured_rank": 88,
+      "id": "qwen3.5-35b-a3b",
+      "intents": [
+        "balanced",
+        "quality",
+        "long_context"
+      ],
+      "max_context": 131072,
+      "params": "35B-A3B",
+      "publisher": "Qwen",
+      "status": "active",
+      "summary": {
+        "en": "Qwen3.5-35B-A3B MoE model (35B total / 3B active, Apache-2.0): the Unsloth Q4_K_M GGUF via llama.cpp b13759 on a 64 GiB Apple M5 Pro (thinking mode on) scores 89/120 on zh-core (74.2 tok/s decode, 29.0 GiB RSS) and 27/30 on zh-os-ops (32K context, 73.0 tok/s decode, 30.5 GiB RSS).",
+        "zh-Hans": "Qwen3.5-35B-A3B MoE 模型（总参 35B / 激活 3B，Apache-2.0）：Unsloth Q4_K_M GGUF 经 llama.cpp b13759 在 64 GiB Apple M5 Pro（开启思考模式）取得 zh-core 89/120（解码 74.2 tok/s、峰值内存 29.0 GiB）与 zh-os-ops 27/30（32K 上下文、解码 73.0 tok/s、峰值内存 30.5 GiB）。"
+      },
+      "title": "Qwen3.5-35B-A3B"
     }
   ],
   "schema_version": 1
