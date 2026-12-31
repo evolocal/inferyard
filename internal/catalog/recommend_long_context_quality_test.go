@@ -36,18 +36,14 @@ func TestRecommendationLongContextEnforcesQualityFloorAndAccuracyWindow(t *testi
 
 	for pass := 0; pass < 2; pass++ {
 		snap := RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: "long_context"})
-		primary := snap.Spotlight.Primary
-		if primary == nil || primary.ArtifactID != "accurate-64k" {
-			t.Fatalf(
-				"pass=%d: long_context crowned low-accuracy fast model as primary: got %+v, want accurate-64k (118/120 @ 35 tok/s over 10/120 @ 160 tok/s)",
-				pass, primary,
-			)
+		if got := frontierArtifactIDs(snap); !slices.Equal(got, []string{"accurate-64k"}) {
+			t.Fatalf("pass=%d: long_context frontier=%v, want [accurate-64k]", pass, got)
+		}
+		if snap.Frontier.BelowFloorCount != 1 {
+			t.Fatalf("pass=%d: below_floor_count=%d, want 1", pass, snap.Frontier.BelowFloorCount)
 		}
 		if snap.Families[0].BestVariant.ID != "accurate-64k" {
-			t.Fatalf(
-				"pass=%d: long_context ranked %s first, want accurate-64k",
-				pass, snap.Families[0].BestVariant.ID,
-			)
+			t.Fatalf("pass=%d: long_context ranked %s first, want accurate-64k", pass, snap.Families[0].BestVariant.ID)
 		}
 		slices.Reverse(cat.Models)
 	}
@@ -61,11 +57,6 @@ func TestRecommendationLongContextWindowBoundariesAndOffContextIsolation(t *test
 		VRAMBytes:     48 * GiB,
 	}
 
-	mk64K := func(passed int, speed float64) RawEvidence {
-		ev := rankedMeasurement("llama-cpp", passed, speed)
-		ev.ContextSize = ptrInt64(LongContext)
-		return ev
-	}
 	mkCat := func(specs []struct {
 		id     string
 		passed int
@@ -88,7 +79,7 @@ func TestRecommendationLongContextWindowBoundariesAndOffContextIsolation(t *test
 		return &RawCatalog{Models: models}, ev
 	}
 
-	t.Run("outside_tie_window_does_not_beat_more_accurate_64k_model", func(t *testing.T) {
+	t.Run("non_dominated_64k_tradeoffs_both_appear_on_frontier", func(t *testing.T) {
 		cat, ev := mkCat([]struct {
 			id     string
 			passed int
@@ -100,33 +91,14 @@ func TestRecommendationLongContextWindowBoundariesAndOffContextIsolation(t *test
 		})
 		for pass := 0; pass < 2; pass++ {
 			snap := RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: "long_context"})
-			if snap.Spotlight.Primary == nil || snap.Spotlight.Primary.ArtifactID != "accurate-64k" {
-				t.Fatalf("pass=%d: got %+v, want accurate-64k", pass, snap.Spotlight.Primary)
+			if got := frontierArtifactIDs(snap); !slices.Equal(got, []string{"accurate-64k", "qualified-mid-fast-64k"}) {
+				t.Fatalf("pass=%d: got %v, want [accurate-64k qualified-mid-fast-64k]", pass, got)
 			}
 			slices.Reverse(cat.Models)
 		}
 	})
 
-	t.Run("within_tie_window_prefers_faster_64k_model", func(t *testing.T) {
-		cat, ev := mkCat([]struct {
-			id     string
-			passed int
-			speed  float64
-			ctx    int64
-		}{
-			{"accurate-64k", 118, 35, LongContext},
-			{"tied-faster-64k", 116, 70, LongContext},
-		})
-		for pass := 0; pass < 2; pass++ {
-			snap := RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: "long_context"})
-			if snap.Spotlight.Primary == nil || snap.Spotlight.Primary.ArtifactID != "tied-faster-64k" {
-				t.Fatalf("pass=%d: got %+v, want tied-faster-64k", pass, snap.Spotlight.Primary)
-			}
-			slices.Reverse(cat.Models)
-		}
-	})
-
-	t.Run("accurate_slow_64k_beats_weaker_faster_64k", func(t *testing.T) {
+	t.Run("below_floor_fast_64k_excluded_even_when_faster", func(t *testing.T) {
 		cat, ev := mkCat([]struct {
 			id     string
 			passed int
@@ -137,30 +109,33 @@ func TestRecommendationLongContextWindowBoundariesAndOffContextIsolation(t *test
 			{"weaker-faster-64k", 70, 30, LongContext},
 		})
 		snap := RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: "long_context"})
-		if snap.Spotlight.Primary == nil || snap.Spotlight.Primary.ArtifactID != "accurate-slow-64k" {
-			t.Fatalf("got %+v, want accurate-slow-64k", snap.Spotlight.Primary)
+		if got := frontierArtifactIDs(snap); !slices.Equal(got, []string{"accurate-slow-64k"}) {
+			t.Fatalf("got %v, want [accurate-slow-64k]", got)
+		}
+		if snap.Frontier.BelowFloorCount != 1 {
+			t.Fatalf("below_floor_count=%d, want 1", snap.Frontier.BelowFloorCount)
 		}
 	})
 
-	t.Run("off_context_candidates_do_not_enter_long_context_window", func(t *testing.T) {
-		ev64 := mk64K(118, 35)
-		ev8A := rankedMeasurement("llama-cpp", 118, 35)
-		ev8A.ContextSize = ptrInt64(8192)
-		ev8B := rankedMeasurement("llama-cpp", 117, 150)
-		ev8B.ContextSize = ptrInt64(8192)
-
-		r64 := rankCandidate(0, Candidate{Evidence: &ev64}, "long_context")
-		r8A := rankCandidate(1, Candidate{Evidence: &ev8A}, "long_context")
-		r8B := rankCandidate(2, Candidate{Evidence: &ev8B}, "long_context")
-		if r8A.inWindow(r64, "long_context") {
-			t.Fatal("off-context candidate must not enter 64k candidate tie window")
+	t.Run("off_context_candidates_do_not_enter_64k_frontier", func(t *testing.T) {
+		cat, ev := mkCat([]struct {
+			id     string
+			passed int
+			speed  float64
+			ctx    int64
+		}{
+			{"accurate-64k", 118, 35, LongContext},
+			{"faster-8k", 120, 200, 8192},
+		})
+		snap := RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: "long_context"})
+		if got := frontierArtifactIDs(snap); !slices.Equal(got, []string{"accurate-64k"}) {
+			t.Fatalf("off-context 8k leaked into 64k frontier: got %v", got)
 		}
-		if r8B.inWindow(r8A, "long_context") {
-			t.Fatal("off-context pair must not enter long_context tie window")
+		if snap.Frontier.BelowFloorCount != 0 {
+			t.Fatalf("expected 0 below_floor_count in 64k cohort, got %d", snap.Frontier.BelowFloorCount)
 		}
-		order := RankCandidates([]Candidate{{Evidence: &ev8A}, {Evidence: &ev8B}}, "long_context")
-		if order[0] != 0 {
-			t.Fatalf("off-context long_context order = %v, want index 0 (higher accuracy) first", order)
+		if snap.Families[0].BestVariant.ID != "accurate-64k" {
+			t.Fatalf("expected 64k model ranked first, got %s", snap.Families[0].BestVariant.ID)
 		}
 	})
 }

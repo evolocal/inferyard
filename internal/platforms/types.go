@@ -20,7 +20,7 @@ import (
 
 const (
 	GIB, MIB, GPUReserve, MinAvailableMemoryBytes       int64 = 1024 * 1024 * 1024, 1024 * 1024, 1024 * 1024 * 1024, 256 * 1024 * 1024
-	StarterDefinition, PreflightKind, PowerPolicySource       = "starter-recommendation.v1", "device_preflight.v1", "macos.iokit.power-policy.v1"
+	StarterDefinition, PreflightKind, PowerPolicySource       = "starter-recommendation.v2", "device_preflight.v1", "macos.iokit.power-policy.v1"
 )
 
 type (

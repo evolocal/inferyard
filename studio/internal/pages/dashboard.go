@@ -1833,7 +1833,7 @@ func (s *viewState) taskAssetsView() {
 	assets, t, spotOpts := registryTaskAssets(s.registry), design.TokensOf(), s.modelsCatalogOpts(false, core.NodeSnapshot{})
 	spotOpts.keyPrefix, spotOpts.showBrowseAll = "dashboard", true
 	spotSnap := s.launchableSpotlight(s.modelCatalogSnapshotFor(spotOpts.nodeKey, spotOpts.rawDeviceJSON))
-	hasSpotlight := spotSnap.Spotlight.Primary != nil || s.isCatalogSpotlightPending(spotOpts)
+	hasSpotlight := len(spotSnap.Frontier.Points) > 0 || s.isCatalogSpotlightPending(spotOpts)
 	card(tr("onboarding.assets.title"), func() {
 		hWrap(t.Space.Rel.Tight, func() {
 			for _, a := range [2]struct {
@@ -1873,7 +1873,7 @@ func (s *viewState) taskAssetsView() {
 			})
 		}, wFill, style.Justify(style.End), style.Wrap(true))
 	})
-	collapseReveal("dashboard-starter-panel", hasSpotlight && s.activeDownloadCount() == 0, 0, func() { s.renderCatalogSpotlight(spotSnap, spotOpts) })
+	collapseReveal("dashboard-starter-panel", hasSpotlight && s.activeDownloadCount() == 0, 0, func() { s.renderCatalogFrontier(spotSnap, spotOpts) })
 }
 func (s *viewState) activeDownloadCount() (n int) {
 	for _, task := range s.downloads {

@@ -40,16 +40,37 @@ func rankedFixture() (*RawCatalog, map[string][]RawEvidence, HardwareProfile) {
 	return &RawCatalog{Models: families}, evidence, HardwareProfile{Platform: "Darwin", Backend: "metal", RAMTotalBytes: 64 * GiB, VRAMBytes: 48 * GiB}
 }
 
+func frontierArtifactIDs(snap RecommendationSnapshot) []string {
+	ids := make([]string, len(snap.Frontier.Points))
+	for i, p := range snap.Frontier.Points {
+		ids[i] = p.ArtifactID
+	}
+	return ids
+}
+
 func TestRecommendationIntentAndTieWindow(t *testing.T) {
 	cat, ev, hw := rankedFixture()
-	for _, intent := range []struct{ mode, want string }{
-		{"all", "near"}, {"balanced", "near"}, {"fast", "fast"}, {"quality", "slow"},
+	for _, intent := range []struct {
+		mode string
+		want []string
+	}{
+		{"all", []string{"slow", "best", "near", "outside", "fast"}},
+		{"balanced", []string{"slow", "best", "near", "outside", "fast"}},
+		{"quality", []string{"slow", "best", "near", "outside", "fast"}},
+		{"fast", []string{"fast", "outside", "near", "best", "slow"}},
 	} {
 		t.Run(intent.mode, func(t *testing.T) {
 			for i := 0; i < 2; i++ {
 				snap := RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: intent.mode})
-				if p := snap.Spotlight.Primary; p == nil || p.ArtifactID != intent.want || snap.Families[0].BestVariant.ID != intent.want {
-					t.Fatalf("first=%s, primary=%+v, want %s", snap.Families[0].ID, p, intent.want)
+				got := frontierArtifactIDs(snap)
+				if !slices.Equal(got, intent.want) {
+					t.Fatalf("pass=%d frontier=%v, want %v", i, got, intent.want)
+				}
+				if snap.Frontier.QualityFloor != DefaultQualityFloor || snap.Frontier.BelowFloorCount != 1 {
+					t.Fatalf("floor=%v below=%d, want 0.70 and 1 (tiny excluded)", snap.Frontier.QualityFloor, snap.Frontier.BelowFloorCount)
+				}
+				if snap.Families[0].BestVariant.ID != intent.want[0] {
+					t.Fatalf("first=%s, want %s", snap.Families[0].BestVariant.ID, intent.want[0])
 				}
 				slices.Reverse(cat.Models)
 			}
@@ -65,8 +86,11 @@ func TestRecommendationVariantCompetesBeforeFamilySelection(t *testing.T) {
 	ev["gguf"] = []RawEvidence{rankedMeasurement("llama-cpp", 119, 40)}
 	cat.Models = []RawModel{{ID: "one", Artifacts: []RawArtifact{mlx, gguf}}}
 	snap := RecommendCatalog(cat, ev, hw, RecommendOptions{})
-	if snap.Families[0].BestVariant.ID != "gguf" || snap.Spotlight.Primary.ArtifactID != "gguf" {
-		t.Fatalf("Apple preference hid a more accurate variant: %+v", snap.Spotlight.Primary)
+	if snap.Families[0].BestVariant.ID != "gguf" {
+		t.Fatalf("Apple preference hid a more accurate variant: %+v", snap.Families[0].BestVariant.ID)
+	}
+	if got := frontierArtifactIDs(snap); !slices.Equal(got, []string{"gguf", "mlx"}) {
+		t.Fatalf("both non-dominated variants belong on frontier: got %v, want [gguf mlx]", got)
 	}
 }
 
@@ -95,17 +119,18 @@ func TestRecommendationEvidenceMatchesActualPair(t *testing.T) {
 
 func TestRecommendationComparabilityAndBudget(t *testing.T) {
 	cat, ev, hw := rankedFixture()
+	hw.GPULabel = "Test Mac"
 	cat.Models = cat.Models[3:5]
 	output := "output_tps"
 	ev["near"][0].SpeedMetric = &output
-	check := func(want string) {
+	check := func(want ...string) {
 		t.Helper()
 		snap := RecommendCatalog(cat, ev, hw, RecommendOptions{})
-		if p := snap.Spotlight.Primary; p == nil || p.ArtifactID != want {
-			t.Fatalf("primary=%+v want %s", p, want)
+		if got := frontierArtifactIDs(snap); !slices.Equal(got, want) {
+			t.Fatalf("frontier=%v want %v", got, want)
 		}
 	}
-	check("best")
+	check("best", "near")
 	ev["near"][0].SpeedMetric = ev["best"][0].SpeedMetric
 	ev["near"][0].ReasoningMode = "off"
 	check("best")
@@ -113,11 +138,11 @@ func TestRecommendationComparabilityAndBudget(t *testing.T) {
 	ev["near"][0].HardwareLabel = "Another Mac"
 	check("best")
 	ev["near"][0].HardwareLabel = "Test Mac"
-	check("near")
+	check("best", "near")
 	hw.RAMAvailableBytes = ptrInt64(8 * GiB)
 	cat.Models[1].Artifacts[0].DownloadBytes = 12 * GiB
 	cat.Models[1].Artifacts[0].Profiles[0].EstimatedMemBytes = 0
-	check("near")
+	check("best", "near")
 	hw.RAMTotalBytes, hw.VRAMBytes = 12*GiB, 9*GiB
 	check("best")
 }
@@ -168,8 +193,11 @@ func TestRecommendationHybridNeedsFreeVRAMAndHostMemory(t *testing.T) {
 		} {
 			hw.VRAMAvailableBytes = tc.free
 			got := RecommendCatalog(cat, nil, hw, RecommendOptions{OnlyCompatible: true})
-			if (got.Spotlight.Primary != nil) != tc.want || (len(got.Families) > 0) != tc.want {
-				t.Errorf("%s VRAM %s: expected compatible=%t, got %+v", backend, name, tc.want, got.Spotlight.Primary)
+			if (len(got.Families) > 0) != tc.want {
+				t.Errorf("%s VRAM %s: expected compatible=%t, got families=%d", backend, name, tc.want, len(got.Families))
+			}
+			if len(got.Frontier.Points) != 0 {
+				t.Errorf("%s VRAM %s: unmeasured catalog must have empty frontier, got %+v", backend, name, got.Frontier.Points)
 			}
 		}
 	}
@@ -191,11 +219,11 @@ func TestOnlyThinkingScoresAreRecommended(t *testing.T) {
 	for _, intent := range []string{"all", "balanced", "quality", "fast", "coding", "long_context"} {
 		t.Run(intent, func(t *testing.T) {
 			got := RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: intent})
-			if got.Spotlight.Primary == nil || got.Stats.VerifiedCount != 2 || len(got.PendingForHardware) != 1 {
-				t.Fatalf("primary=%+v verified=%d pending=%d", got.Spotlight.Primary, got.Stats.VerifiedCount, len(got.PendingForHardware))
+			if len(got.Frontier.Points) == 0 || got.Stats.VerifiedCount != 2 || len(got.PendingForHardware) != 1 {
+				t.Fatalf("frontier=%+v verified=%d pending=%d", got.Frontier, got.Stats.VerifiedCount, len(got.PendingForHardware))
 			}
-			if intent != "coding" && got.Spotlight.Primary.ArtifactID != "fast" {
-				t.Fatalf("intent=%s primary=%+v, want fast (reasoning_mode=on)", intent, got.Spotlight.Primary)
+			if intent != "coding" && !slices.Equal(frontierArtifactIDs(got), []string{"fast"}) {
+				t.Fatalf("intent=%s frontier=%+v, want [fast] (reasoning_mode=on)", intent, got.Frontier.Points)
 			}
 			byID := map[string]RecommendedModel{}
 			for _, f := range got.Families {
@@ -297,42 +325,36 @@ func TestRecommendationSteadyStateCalibratedMemoryAndDiskExempt(t *testing.T) {
 
 func TestBuildSpotlightDeduplicatesBaseModelGroup(t *testing.T) {
 	cat, ev, hw := rankedFixture()
-	mkFam := func(id string, passed int, speed float64, intents []string) RawModel {
+	mkFam := func(id string, passed int, speed float64, memGiB int64) RawModel {
 		ev[id] = []RawEvidence{rankedMeasurement("llama-cpp", passed, speed)}
-		return RawModel{ID: id, Intents: intents, Artifacts: []RawArtifact{rankedArtifact(id, "llama-cpp", 90)}}
+		art := rankedArtifact(id, "llama-cpp", 90)
+		art.DownloadBytes = memGiB * GiB
+		art.Profiles[0].EstimatedMemBytes = memGiB * GiB
+		return RawModel{ID: id, Intents: []string{"balanced", "coding", "quality"}, Artifacts: []RawArtifact{art}}
 	}
 	cat.Models = []RawModel{
-		mkFam("qwen4-35b-a3b", 119, 60, []string{"balanced", "coding", "quality"}),
-		mkFam("qwen4-35b-a3b-uncensored", 119, 58, []string{"balanced", "coding", "quality"}),
-		mkFam("qwen4-35b-a3b-fable-5-coding", 118, 65, []string{"coding"}),
-		mkFam("gemma-4-31b", 114, 42, []string{"balanced", "coding", "quality"}),
-		mkFam("qwen3.5-9b", 104, 95, []string{"fast"}),
-		mkFam("bonsai-2.5-27b", 106, 55, []string{"balanced", "quality"}),
+		mkFam("high-q", 119, 60, 24),
+		mkFam("dominated", 115, 55, 26),
+		mkFam("fast-mid", 114, 120, 18),
+		mkFam("lightweight", 96, 80, 6),
+		mkFam("below-floor", 72, 200, 2),
 	}
 	snap := RecommendCatalog(cat, ev, hw, RecommendOptions{})
-	if snap.Spotlight.Primary == nil {
-		t.Fatal("expected non-nil primary")
+	got := frontierArtifactIDs(snap)
+	want := []string{"high-q", "fast-mid", "lightweight"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("frontier = %v, want %v", got, want)
 	}
-	qwen4Count := 0
-	allPicks := append([]SpotlightPick{*snap.Spotlight.Primary}, snap.Spotlight.SidePicks...)
-	for _, sp := range allPicks {
-		if sp.FamilyID == "qwen4-35b-a3b" || sp.FamilyID == "qwen4-35b-a3b-uncensored" || sp.FamilyID == "qwen4-35b-a3b-fable-5-coding" {
-			qwen4Count++
-		}
+	if snap.Frontier.BelowFloorCount != 1 {
+		t.Fatalf("below_floor_count = %d, want 1", snap.Frontier.BelowFloorCount)
 	}
-	if qwen4Count != 1 {
-		t.Fatalf("expected exactly 1 qwen4-35b-a3b base-group pick in spotlight, got %d: %+v", qwen4Count, snap.Spotlight)
+	if !slices.Contains(snap.Frontier.Points[0].Roles, FrontierRoleBestQuality) {
+		t.Fatalf("expected best_quality role on high-q: %+v", snap.Frontier.Points[0])
 	}
-	if len(snap.Spotlight.SidePicks) != 3 {
-		t.Fatalf("expected 3 distinct side picks, got %+v", snap.Spotlight.SidePicks)
+	if !slices.Contains(snap.Frontier.Points[1].Roles, FrontierRoleFastest) {
+		t.Fatalf("expected fastest role on fast-mid: %+v", snap.Frontier.Points[1])
 	}
-
-	narrowCat := &RawCatalog{Models: []RawModel{
-		mkFam("qwen4-35b-a3b", 119, 60, []string{"coding"}),
-		mkFam("qwen4-35b-a3b-uncensored", 119, 58, []string{"coding"}),
-	}}
-	narrowSnap := RecommendCatalog(narrowCat, ev, hw, RecommendOptions{Intent: "coding"})
-	if narrowSnap.Spotlight.Primary == nil || len(narrowSnap.Spotlight.SidePicks) != 0 {
-		t.Fatalf("expected no same-base backfill in narrow spotlight, got %+v", narrowSnap.Spotlight)
+	if !slices.Contains(snap.Frontier.Points[2].Roles, FrontierRoleLowestMemory) {
+		t.Fatalf("expected lowest_memory role on lightweight: %+v", snap.Frontier.Points[2])
 	}
 }

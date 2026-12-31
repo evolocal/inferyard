@@ -503,13 +503,13 @@ func testNodeDeviceJSON(osName, arch, cpu string, memGB int64, gpuName string, g
 	}
 	raw, _ := json.Marshal(map[string]any{
 		"hardware": map[string]any{
-			"os": osName, "arch": arch, "cpu_model": cpu, "logical_cpus": 16,
+			"platform": strings.ToUpper(osName[:1]) + osName[1:], "os": osName, "arch": arch, "cpu_model": cpu, "logical_cpus": 16,
 			"memory_total_bytes": memGB << 30,
 			"gpu":                map[string]any{"vendor": "nvidia", "backend": "cuda", "devices": devs},
 		},
 		"starter_recommendation": map[string]any{
-			"definition": "starter-recommendation.v1", "status": "recommended",
-			"engine": "llama-cpp", "model_id": "model-qwen3-4b-q4km", "model_title": "Qwen3-4B", "model_format": "gguf",
+			"definition": "starter-recommendation.v2", "status": "recommended", "quality_floor": 0.7,
+			"frontier": []map[string]any{{"engine": "llama-cpp", "backend": "cuda", "model_id": "model-qwen3-4b-q4km", "model_title": "Qwen3-4B", "model_format": "gguf"}},
 		},
 	})
 	return raw

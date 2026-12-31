@@ -14,15 +14,13 @@ import (
 func TestPropLongContextQualityAndWindow(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		total := rapid.IntRange(20, 120).Draw(t, "total")
-		lowPassed := rapid.IntRange(0, (total-1)/2).Draw(t, "lowPassed")
-		minQual := (total + 1) / 2
-		highPassed := rapid.IntRange(min(total, minQual+TieQuestions+2), total).Draw(t, "highPassed")
-		midMax := highPassed - TieQuestions - 1
-		if midMax < minQual {
-			t.Skip("no room for mid candidate outside tie window")
+		minQual := int(math.Ceil(DefaultQualityFloor * float64(total)))
+		if minQual >= total {
+			t.Skip("no room above floor")
 		}
-		midPassed := rapid.IntRange(minQual, midMax).Draw(t, "midPassed")
-		nearPassed := rapid.IntRange(max(minQual, highPassed-TieQuestions), highPassed).Draw(t, "nearPassed")
+		lowPassed := rapid.IntRange(0, minQual-1).Draw(t, "lowPassed")
+		midPassed := rapid.IntRange(minQual, total-1).Draw(t, "midPassed")
+		highPassed := rapid.IntRange(midPassed+1, total).Draw(t, "highPassed")
 
 		slowTPS := rapid.Float64Range(10, 40).Draw(t, "slowTPS")
 		fastTPS := slowTPS + rapid.Float64Range(5, 100).Draw(t, "fastDelta")
@@ -59,42 +57,33 @@ func TestPropLongContextQualityAndWindow(t *testing.T) {
 		lowCand := makeCand(lowPassed, fastTPS*2, longCtx)
 		midCand := makeCand(midPassed, fastTPS, longCtx)
 		highCand := makeCand(highPassed, slowTPS, longCtx)
-		nearCand := makeCand(nearPassed, fastTPS, longCtx)
 		shortCand := makeCand(highPassed, fastTPS, shortCtx)
 
-		lowRank := rankCandidate(0, lowCand, "long_context")
-		highRank := rankCandidate(1, highCand, "long_context")
-		midRank := rankCandidate(2, midCand, "long_context")
-		nearRank := rankCandidate(3, nearCand, "long_context")
-		shortRank := rankCandidate(4, shortCand, "long_context")
+		lowRank := rankCandidate(0, lowCand, "long_context", DefaultQualityFloor)
+		highRank := rankCandidate(1, highCand, "long_context", DefaultQualityFloor)
+		midRank := rankCandidate(2, midCand, "long_context", DefaultQualityFloor)
+		shortRank := rankCandidate(3, shortCand, "long_context", DefaultQualityFloor)
 
 		if lowRank.qualified {
-			t.Fatalf("long_context qualified low accuracy %d/%d", lowPassed, total)
+			t.Fatalf("long_context qualified below-floor accuracy %d/%d", lowPassed, total)
 		}
 		if !highRank.qualified || !midRank.qualified {
 			t.Fatalf("long_context rejected qualified accuracy high=%d/%d mid=%d/%d", highPassed, total, midPassed, total)
 		}
-		if midRank.inWindow(highRank, "long_context") {
-			t.Fatalf("mid candidate %d/%d entered tie window of %d/%d", midPassed, total, highPassed, total)
-		}
-		if !nearRank.inWindow(highRank, "long_context") {
-			t.Fatalf("near candidate %d/%d missed tie window of %d/%d", nearPassed, total, highPassed, total)
-		}
-		if shortRank.inWindow(shortRank, "long_context") {
-			t.Fatalf("non-atContext candidate unexpectedly entered long_context window")
+		if shortRank.atContext {
+			t.Fatalf("8K candidate unexpectedly marked atContext for long_context")
 		}
 
 		orderLow := RankCandidates([]Candidate{lowCand, highCand}, "long_context")
 		if orderLow[0] != 1 {
-			t.Fatalf("unqualified faster candidate beat qualified candidate: order=%v", orderLow)
+			t.Fatalf("below-floor faster candidate beat qualified candidate: order=%v", orderLow)
 		}
-		orderMid := RankCandidates([]Candidate{midCand, highCand}, "long_context")
-		if orderMid[0] != 1 {
-			t.Fatalf("outside-window faster candidate %d/%d beat %d/%d: order=%v", midPassed, total, highPassed, total, orderMid)
+		orderBoth := RankCandidates([]Candidate{midCand, highCand, lowCand, shortCand}, "long_context")
+		if orderBoth[0] != 1 || orderBoth[1] != 0 {
+			t.Fatalf("expected 64K Pareto pair [high, mid] ahead of below-floor and 8K: order=%v", orderBoth)
 		}
-		orderNear := RankCandidates([]Candidate{highCand, nearCand}, "long_context")
-		if orderNear[0] != 1 {
-			t.Fatalf("faster in-window candidate %d/%d lost to slower %d/%d: order=%v", nearPassed, total, highPassed, total, orderNear)
+		if orderShort := RankCandidates([]Candidate{shortCand, highCand}, "long_context"); orderShort[0] != 1 {
+			t.Fatalf("off-context 8K candidate beat qualified 64K candidate: order=%v", orderShort)
 		}
 	})
 }
@@ -297,66 +286,90 @@ func TestPropEvidenceSchemaBuiltInEnginesIncludingSplash(t *testing.T) {
 
 func TestPropSpotlightDedupBaseModelGroup(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		baseCount := rapid.IntRange(2, 5).Draw(t, "baseCount")
-		suffixes := []string{"mlx", "gguf", "fp8", "32k", "instruct"}
-		intentPool := []string{"coding", "fast", "quality", "general"}
-		tierPool := []FitTier{FitOptimal, FitFits, FitTight, FitHybrid}
-
-		bases := make([]string, baseCount)
-		for i := range baseCount {
-			bases[i] = "model" + string(rune('a'+i)) + "-" + rapid.StringMatching(`[1-9]b`).Draw(t, "size")
-		}
+		floor := float64(rapid.IntRange(50, 95).Draw(t, "floorPct")) / 100.0
+		count := rapid.IntRange(1, 14).Draw(t, "count")
 		var families []RecommendedModel
-		for _, base := range bases {
-			tier := rapid.SampledFrom(tierPool).Draw(t, "baseTier")
-			intent := rapid.SampledFrom(intentPool).Draw(t, "baseIntent")
-			families = append(families, RecommendedModel{
-				ID:          base,
-				Intents:     []string{intent},
-				BestVariant: RecommendedVariant{ID: base + "-q4", Fit: FitResult{Level: tier}},
-			})
-			sibCount := rapid.IntRange(1, 3).Draw(t, "sibCount")
-			for j := range sibCount {
-				sibID := base + "-" + suffixes[j]
-				sibTier := rapid.SampledFrom(tierPool).Draw(t, "sibTier")
-				sibIntent := rapid.SampledFrom(intentPool).Draw(t, "sibIntent")
-				families = append(families, RecommendedModel{
-					ID:          sibID,
-					Intents:     []string{sibIntent},
-					BestVariant: RecommendedVariant{ID: sibID + "-q4", Fit: FitResult{Level: sibTier}},
-				})
+		for i := range count {
+			passed := rapid.IntRange(0, 120).Draw(t, "passed")
+			speed := float64(rapid.IntRange(5, 300).Draw(t, "speed"))
+			memGB := rapid.Int64Range(2, 64).Draw(t, "memGB")
+			ev := rankedMeasurement("llama-cpp", passed, speed)
+			id := "m-" + string(rune('a'+i))
+			v := RecommendedVariant{
+				ID:            id + "-q4",
+				Engine:        "llama-cpp",
+				DownloadBytes: memGB * GiB,
+				Fit:           FitResult{Level: FitFits, Backend: "metal", MemUsedBytes: memGB * GiB},
+				Evidence:      &ev,
 			}
+			families = append(families, RecommendedModel{
+				ID:          id,
+				BestVariant: v,
+				Variants:    []RecommendedVariant{v},
+			})
 		}
 
-		spot := BuildSpotlight(families)
-		if spot.Primary == nil {
-			t.Fatalf("BuildSpotlight returned nil Primary for %d compatible families", len(families))
+		front := BuildFrontier(families, "all", floor)
+		if front.QualityFloor != floor {
+			t.Fatalf("QualityFloor = %v, want %v", front.QualityFloor, floor)
 		}
-		if len(spot.SidePicks) > 3 {
-			t.Fatalf("BuildSpotlight returned %d side picks, max 3", len(spot.SidePicks))
+		if front.BelowFloorCount < 0 || front.BelowFloorCount+len(front.Points) > count {
+			t.Fatalf("invalid below_floor_count=%d points=%d total=%d", front.BelowFloorCount, len(front.Points), count)
 		}
 
-		knownIDs := make(map[string]bool, len(families))
-		for _, f := range families {
-			knownIDs[f.ID] = true
+		byArt := map[string]FrontierPoint{}
+		for _, p := range front.Points {
+			if p.PassRate+paretoEpsilon < floor {
+				t.Fatalf("frontier point %s below floor %v: %v", p.ArtifactID, floor, p.PassRate)
+			}
+			byArt[p.ArtifactID] = p
 		}
-		groupOf := func(id string) string {
-			best := id
-			for other := range knownIDs {
-				if len(other) < len(best) && strings.HasPrefix(id, other+"-") {
-					best = other
+
+		for i, a := range front.Points {
+			for j, b := range front.Points {
+				if i == j {
+					continue
+				}
+				if a.PassRate >= b.PassRate-paretoEpsilon &&
+					a.SpeedTPS >= b.SpeedTPS-paretoEpsilon &&
+					a.MemUsedBytes <= b.MemUsedBytes &&
+					(a.PassRate > b.PassRate+paretoEpsilon || a.SpeedTPS > b.SpeedTPS+paretoEpsilon || a.MemUsedBytes < b.MemUsedBytes) {
+					t.Fatalf("frontier contains dominated pair: %+v dominates %+v", a, b)
 				}
 			}
-			return best
 		}
 
-		seenGroups := map[string]string{groupOf(spot.Primary.FamilyID): spot.Primary.FamilyID}
-		for _, sp := range spot.SidePicks {
-			g := groupOf(sp.FamilyID)
-			if prev, dup := seenGroups[g]; dup {
-				t.Fatalf("BuildSpotlight duplicated base group %q via %q and %q", g, prev, sp.FamilyID)
+		for _, fam := range families {
+			v := fam.Variants[0]
+			rate := float64(*v.Evidence.Passed) / float64(*v.Evidence.Total)
+			if rate+paretoEpsilon < floor {
+				continue
 			}
-			seenGroups[g] = sp.FamilyID
+			if _, ok := byArt[v.ID]; ok {
+				continue
+			}
+			dominated := false
+			for _, p := range front.Points {
+				if p.PassRate >= rate-paretoEpsilon &&
+					p.SpeedTPS >= *v.Evidence.SpeedTPS-paretoEpsilon &&
+					p.MemUsedBytes <= v.Fit.MemUsedBytes &&
+					(p.PassRate > rate+paretoEpsilon || p.SpeedTPS > *v.Evidence.SpeedTPS+paretoEpsilon || p.MemUsedBytes < v.Fit.MemUsedBytes) {
+					dominated = true
+					break
+				}
+			}
+			if !dominated {
+				t.Fatalf("qualified non-dominated variant %s (q=%.4f s=%.1f m=%d) missing from frontier %+v", v.ID, rate, *v.Evidence.SpeedTPS, v.Fit.MemUsedBytes, front.Points)
+			}
+		}
+
+		rev := slices.Clone(families)
+		slices.Reverse(rev)
+		frontRev := BuildFrontier(rev, "all", floor)
+		if !slices.EqualFunc(front.Points, frontRev.Points, func(a, b FrontierPoint) bool {
+			return a.FamilyID == b.FamilyID && a.ArtifactID == b.ArtifactID && slices.Equal(a.Roles, b.Roles)
+		}) {
+			t.Fatalf("frontier not permutation invariant:\norig=%+v\nrev =%+v", front.Points, frontRev.Points)
 		}
 	})
 }

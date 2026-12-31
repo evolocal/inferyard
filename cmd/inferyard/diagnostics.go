@@ -22,7 +22,6 @@ import (
 	"inferyard/internal/bundles"
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/engine"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 	"inferyard/internal/progress"
@@ -43,7 +42,8 @@ var (
 		"nvidia_driver_query_failed": "NVIDIA 驱动查询失败", "probe_timeout": "系统查询超时",
 		"invalid_input": "参数无效；使用 device-check --help 查看用法", "io_error": "本地文件读写失败；检查路径、权限及输出目录是否已存在",
 		"cancelled": "检测已取消", "polystrata_hardware_fit": "显卡、内存与磁盘满足 PolyStrata 运行条件",
-		"benchmark_hardware_fit": "按硬件实测表现匹配推荐组合", "disk_space_unavailable": "可用磁盘空间未检测到，无法生成默认推荐",
+		"benchmark_hardware_fit": "按硬件实测表现匹配推荐组合", "pareto_frontier_hardware_fit": "按质量下限之上三维帕累托前沿匹配推荐组合",
+		"no_qualified_frontier": "暂无通过率达到质量下限的可运行实测模型", "disk_space_unavailable": "可用磁盘空间未检测到，无法生成推荐",
 		"insufficient_disk_space": "可用磁盘空间不足", "no_compatible_polystrata_gpu": "当前显卡/系统不满足 PolyStrata 条件，自动回退至 llama.cpp",
 		"insufficient_ram_for_polystrata":  "系统内存不足以运行 PolyStrata 模型，自动回退至 llama.cpp",
 		"insufficient_disk_for_polystrata": "可用磁盘空间不足以安装 PolyStrata 模型，自动回退至 llama.cpp",
@@ -561,29 +561,7 @@ func formatDeviceHuman(res commandResult) string {
 		}
 	}
 	if st := dcMap(report["starter_recommendation"]); st != nil {
-		status, reason := stringField(st, "status"), stringField(st, "reason")
-		if status == "blocked" {
-			add("默认推荐：阻断 — %s", dcReason(reason))
-		} else if status == "recommended" {
-			eng, back := stringField(st, "engine"), stringField(st, "backend")
-			name := cmp.Or(engine.BackendDisplayName(eng, back), "未知引擎")
-			var bench []string
-			if b := dcMap(st["benchmark"]); b != nil {
-				if p, ok := dcNum(b["passed"]); ok {
-					if tot, ok := dcNum(b["total"]); ok && tot > 0 {
-						r, rOK := dcNum(b["pass_rate"])
-						bench = append(bench, fmt.Sprintf("zh-core 得分 %.0f/%.0f%s", p, tot, pick(rOK, fmt.Sprintf("（%.1f%%）", r*100), "")))
-					}
-				}
-				if spd, ok := dcNum(b["speed_tps"]); ok && spd > 0 {
-					bench = append(bench, fmt.Sprintf("%s %.1f tok/s", pick(b["speed_metric"] == "decode_tps", "解码速度", "输出吞吐"), spd))
-				}
-			}
-			ra := stringSliceFromAny(st["recommended_args"])
-			add("默认推荐：%s（%s）· %s；预计下载 %s%s%s；%s",
-				name, cmp.Or(dcBackend(back), "未知后端"), cmp.Or(stringField(st, "model_title"), "未知模型"), dcCap(st["estimated_download_bytes"]),
-				pick(len(bench) > 0, "；"+strings.Join(bench, "，"), ""), pick(len(ra) > 0, "；推荐启动参数 "+strings.Join(ra, " "), ""), dcReason(reason))
-		}
+		formatStarterFrontierLines(st, add)
 	}
 	if pi := dcMap(report["process_interference"]); pi != nil {
 		procs, ok := pi["processes"].([]map[string]any)

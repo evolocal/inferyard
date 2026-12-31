@@ -225,7 +225,7 @@ func TestModelsCatalogAndModalsHeadless(t *testing.T) {
 		for _, tc := range []struct {
 			k, want string
 			tab     int
-		}{{"models.tab.recommended", tr("models.catalog.spot.download"), modelsTabRecommended}, {"models.tab.installed", "Installed-Demo-Q4.gguf", modelsTabInstalled}, {"models.tab.downloadable", tr("library.section.catalog_models"), modelsTabDownloadable}} {
+		}{{"models.tab.recommended", tr("models.recommended.more_heading"), modelsTabRecommended}, {"models.tab.installed", "Installed-Demo-Q4.gguf", modelsTabInstalled}, {"models.tab.downloadable", tr("library.section.catalog_models"), modelsTabDownloadable}} {
 			overlayClickSettle(t, tt, tr(tc.k))
 			t2Assert(t, s.modelsTab == tc.tab, "tab %s", tc.k)
 			requireTexts(t, tt, tc.want)
@@ -955,18 +955,21 @@ func TestInstalledModelCardsRouteBHeadless(t *testing.T) {
 			}
 		}
 		fitMem := inferyard.ModelCatalogFit{Level: "optimal", Backend: "metal", MemUsedBytes: 5 << 30, MemCapBytes: 12 << 30, MemRatio: 0.42}
+		fitExtra := inferyard.ModelCatalogFit{Level: "optimal", Backend: "metal", MemUsedBytes: 6 << 30, MemCapBytes: 12 << 30, MemRatio: 0.50}
 		fitNoMem := inferyard.ModelCatalogFit{Level: "fits", Backend: "metal"}
-		evScoreSpeed := &inferyard.ModelCatalogEvidence{ReasoningMode: "on", Engine: "llama-cpp", Passed: ptr(112), Total: ptr(120), SpeedTPS: ptr(48.5)}
-		evScoreOnly := &inferyard.ModelCatalogEvidence{ReasoningMode: "on", Engine: "llama-cpp", Passed: ptr(96), Total: ptr(120)}
+		spdMetric := "decode_tps"
+		evLead := &inferyard.ModelCatalogEvidence{Suite: "zh-core", Backends: []string{"metal"}, ReasoningMode: "on", Engine: "llama-cpp", Passed: ptr(116), Total: ptr(120), PassRate: ptr(116.0 / 120.0), SpeedTPS: ptr(62.0), SpeedMetric: &spdMetric}
+		evScoreSpeed := &inferyard.ModelCatalogEvidence{Suite: "zh-core", Backends: []string{"metal"}, ReasoningMode: "on", Engine: "llama-cpp", Passed: ptr(108), Total: ptr(120), PassRate: ptr(108.0 / 120.0), SpeedTPS: ptr(48.5), SpeedMetric: &spdMetric}
+		evScoreOnly := &inferyard.ModelCatalogEvidence{Suite: "zh-core", Backends: []string{"metal"}, ReasoningMode: "on", Engine: "llama-cpp", Passed: ptr(96), Total: ptr(120), PassRate: ptr(0.8)}
 		fams := []inferyard.ModelCatalogFamily{
-			mkFam("fam-scored-speed", "Scored-Speed-7B", "verified", "Hidden summary alpha for hover tooltip only", mkVar("v-ss", "Q4_K_M", 4<<30, fitMem, evScoreSpeed, "https://modelscope.cn/models/example/v-ss/resolve/master/v-ss.gguf")),
+			mkFam("fam-scored-speed", "Scored-Speed-7B", "verified", "Hidden summary alpha for hover tooltip only", mkVar("v-ss", "Q4_K_M", 4<<30, fitMem, evLead, "https://modelscope.cn/models/example/v-ss/resolve/master/v-ss.gguf")),
 			mkFam("fam-scored-only", "Scored-Only-7B", "verified", "Hidden summary beta for hover tooltip only", mkVar("v-so", "Q4_K_M", 4<<30, fitMem, evScoreOnly, "")),
 			mkFam("fam-unmeasured", "Unmeasured-7B", "verified", "Hidden summary gamma for hover tooltip only", mkVar("v-un", "Q8_0", 6<<30, fitNoMem, nil, "https://modelscope.cn/models/example/v-un/resolve/master/v-un.gguf")),
 			mkFam("fam-pending", "Pending-L1-7B", "pending", "Hidden summary delta for hover tooltip only", mkVar("v-pe", "Q4_K_M", 4<<30, fitMem, nil, "")),
 		}
 		for i := 0; i < 10; i++ {
 			id := fmt.Sprintf("fam-extra-%d", i)
-			fams = append(fams, mkFam(id, fmt.Sprintf("Extra-Tile-%d", i), "verified", "Extra summary", mkVar("v-"+id, "Q4_K_M", 4<<30, fitMem, evScoreSpeed, "https://modelscope.cn/models/example/"+id+"/resolve/master/"+id+".gguf")))
+			fams = append(fams, mkFam(id, fmt.Sprintf("Extra-Tile-%d", i), "verified", "Extra summary", mkVar("v-"+id, "Q4_K_M", 4<<30, fitExtra, evScoreSpeed, "https://modelscope.cn/models/example/"+id+"/resolve/master/"+id+".gguf")))
 		}
 		installedDemo := mkModel("v-ss.gguf")
 		installedDemo.SourceURL = fams[0].BestVariant.URL
@@ -974,9 +977,7 @@ func TestInstalledModelCardsRouteBHeadless(t *testing.T) {
 		s.ensureDownloadsUI().modelSource = core.DownloadSourceModelScope
 		snap := inferyard.ModelCatalogSnapshot{
 			Families: fams,
-			Spotlight: catalog.Spotlight{
-				Primary: &inferyard.ModelCatalogSpotlightPick{FamilyID: fams[0].ID, Role: "primary"},
-			},
+			Frontier: catalog.BuildFrontier(fams, "all", catalog.DefaultQualityFloor),
 		}
 		s.ensureModelCatalogUI().snapshots["local"] = snap
 		s.ensureModelCatalogUI().snapshotHashes["local"] = ""
@@ -1006,11 +1007,8 @@ func TestInstalledModelCardsRouteBHeadless(t *testing.T) {
 		s.markModelsTabManual(modelsTabRecommended)
 		live := s.launchableSpotlight(snap)
 		used := map[string]bool{}
-		if live.Spotlight.Primary != nil {
-			used[live.Spotlight.Primary.FamilyID] = true
-		}
-		for _, sp := range live.Spotlight.SidePicks {
-			used[sp.FamilyID] = true
+		for _, pt := range live.Frontier.Points {
+			used[pt.FamilyID] = true
 		}
 		var moreFams []inferyard.ModelCatalogFamily
 		for _, fam := range live.Families {

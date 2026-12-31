@@ -3,6 +3,7 @@ package catalog
 import (
 	"math"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -131,34 +132,40 @@ func TestWindowWinnerComparesAgainstCurrentWinnerNotTop(t *testing.T) {
 		Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true,
 		RAMTotalBytes: 192 * GiB, VRAMBytes: 144 * GiB, GPULabel: "Apple M2 Ultra", LogicalCPUs: 24, GPUCores: 76,
 	}
-	mkEv := func(passed int, tps float64) *RawEvidence {
+	mkEv := func(engineName string, passed int, tps float64) *RawEvidence {
 		p, tot, sp, metric := passed, 120, tps, "decode_tps"
 		return &RawEvidence{
-			Engine: "llama-cpp", Backends: []string{"metal"}, HardwareLabel: "Apple M5 Pro 64GB",
+			Engine: engineName, Backends: []string{"metal"}, HardwareLabel: "Apple M5 Pro 64GB",
 			Suite: "zh-core", ReasoningMode: "on", Passed: &p, Total: &tot, SpeedTPS: &sp, SpeedMetric: &metric,
 		}
 	}
-	fit := FitResult{Level: FitOptimal, Backend: "metal"}
 	candidates := []Candidate{
 		{
-			Fit: fit, Evidence: mkEv(120, 47.0), Hardware: hw, Engine: "mlx-lm", ReferenceOnly: true,
-			DownloadBytes: 40 * GiB, EstimatedMemGB: 46,
-			Traits: ModelTraits{TotalParamsB: 35, ActiveParamsB: 3, QuantBits: 6.5, IsMoE: true, CommunityTuned: true},
+			Fit: FitResult{Level: FitOptimal, Backend: "metal", MemUsedBytes: 46 * GiB},
+			Evidence: mkEv("mlx-lm", 120, 47.0), Hardware: hw, Engine: "mlx-lm", ReferenceOnly: true,
+			DownloadBytes: 40 * GiB,
+			Traits:        ModelTraits{TotalParamsB: 35, ActiveParamsB: 3, QuantBits: 6.5, IsMoE: true, CommunityTuned: true},
 		},
 		{
-			Fit: fit, Evidence: mkEv(117, 50.0), Hardware: hw, Engine: "llama-cpp", ReferenceOnly: true,
-			DownloadBytes: 56 * GiB, EstimatedMemGB: 66.7,
-			Traits: ModelTraits{TotalParamsB: 35, ActiveParamsB: 3, QuantBits: 8.0, IsMoE: true, CommunityTuned: false},
+			Fit: FitResult{Level: FitOptimal, Backend: "metal", MemUsedBytes: 67 * GiB},
+			Evidence: mkEv("llama-cpp", 117, 50.0), Hardware: hw, Engine: "llama-cpp", ReferenceOnly: true,
+			DownloadBytes: 56 * GiB,
+			Traits:        ModelTraits{TotalParamsB: 35, ActiveParamsB: 3, QuantBits: 8.0, IsMoE: true, CommunityTuned: false},
 		},
 		{
-			Fit: fit, Evidence: mkEv(119, 62.1), Hardware: hw, Engine: "llama-cpp", ReferenceOnly: true,
-			DownloadBytes: 36 * GiB, EstimatedMemGB: 44.0,
-			Traits: ModelTraits{TotalParamsB: 35, ActiveParamsB: 3, QuantBits: 3.3, IsMoE: true, CommunityTuned: false},
+			Fit: FitResult{Level: FitOptimal, Backend: "metal", MemUsedBytes: 44 * GiB},
+			Evidence: mkEv("llama-cpp", 119, 62.1), Hardware: hw, Engine: "llama-cpp", ReferenceOnly: true,
+			DownloadBytes: 36 * GiB,
+			Traits:        ModelTraits{TotalParamsB: 35, ActiveParamsB: 3, QuantBits: 3.3, IsMoE: true, CommunityTuned: false},
 		},
 	}
 	order := RankCandidates(candidates, "")
-	if order[0] != 1 {
-		t.Fatalf("expected 8-bit official Q8_0 (index 1) to hold win over 3.3-bit IQ3_S (index 2) on 192GB Ultra, got order %v", order)
+	if !slices.Equal(order, []int{0, 2, 1}) {
+		t.Fatalf("expected non-dominated 3D frontier candidates [0, 2] ahead of dominated candidate 1, got order %v", order)
+	}
+	fastOrder := RankCandidates(candidates, "fast")
+	if !slices.Equal(fastOrder, []int{2, 0, 1}) {
+		t.Fatalf("expected fast intent to order frontier [2, 0] ahead of dominated 1, got order %v", fastOrder)
 	}
 }
 
@@ -196,32 +203,47 @@ func TestLiveCatalogHardwareAdaptiveDifferentiation(t *testing.T) {
 		{"linux-epyc-128gb", HardwareProfile{Platform: "Linux", Backend: "cpu", RAMTotalBytes: 128 * GiB, CPUModel: "AMD EPYC 9654 96-Core Processor", LogicalCPUs: 96, AVX2: &avx2, AVX512: &avx512}, false, "cpu"},
 	}
 
-	primaries := map[string]string{}
-	distinctPrimaries := map[string]bool{}
+	frontierSigs := map[string]string{}
+	distinctFrontiers := map[string]bool{}
 	snaps := map[string]RecommendationSnapshot{}
 
 	for _, d := range devices {
 		snap := RecommendCatalog(cat, evMap, d.hw, RecommendOptions{})
 		snaps[d.name] = snap
-		if snap.Spotlight.Primary == nil {
-			t.Fatalf("%s: expected non-nil primary spotlight", d.name)
+		if snap.Frontier.QualityFloor != DefaultQualityFloor {
+			t.Fatalf("%s: quality_floor = %.2f, want %.2f", d.name, snap.Frontier.QualityFloor, DefaultQualityFloor)
 		}
-		var primaryVar RecommendedVariant
-		for _, fam := range snap.Families {
-			if fam.ID == snap.Spotlight.Primary.FamilyID {
-				primaryVar = fam.BestVariant
-				break
+		var parts []string
+		for i, pt := range snap.Frontier.Points {
+			if pt.PassRate+paretoEpsilon < DefaultQualityFloor {
+				t.Fatalf("%s: frontier point %s fell below quality floor: %.3f", d.name, pt.ArtifactID, pt.PassRate)
 			}
+			if d.expectGPU && pt.Backend == "cpu" {
+				t.Fatalf("%s: GPU machine fell back to CPU frontier point %s (%s/%s)", d.name, pt.ArtifactID, pt.Engine, pt.Backend)
+			}
+			if pt.Backend != d.wantBackend {
+				t.Fatalf("%s: frontier backend = %q, want %q (artifact=%s engine=%s)", d.name, pt.Backend, d.wantBackend, pt.ArtifactID, pt.Engine)
+			}
+			if pt.ArtifactID == "model-smollm2-135m" {
+				t.Fatalf("%s: 135M smoke model must never enter quality-floored frontier", d.name)
+			}
+			for j, other := range snap.Frontier.Points {
+				if i == j {
+					continue
+				}
+				a := paretoCandidate{passRate: other.PassRate, speedTPS: other.SpeedTPS, memBytes: other.MemUsedBytes}
+				b := paretoCandidate{passRate: pt.PassRate, speedTPS: pt.SpeedTPS, memBytes: pt.MemUsedBytes}
+				if dominates3D(a, b) {
+					t.Fatalf("%s: frontier point %s dominated by %s", d.name, pt.ArtifactID, other.ArtifactID)
+				}
+			}
+			parts = append(parts, pt.ArtifactID+"|"+pt.Engine+"|"+pt.Backend)
 		}
-		if d.expectGPU && primaryVar.Fit.Backend == "cpu" {
-			t.Fatalf("%s: GPU machine fell back to CPU primary %s (%s/%s)", d.name, primaryVar.ID, primaryVar.Engine, primaryVar.Fit.Backend)
+		sig := strings.Join(parts, ",")
+		frontierSigs[d.name] = sig
+		if len(parts) > 0 {
+			distinctFrontiers[sig] = true
 		}
-		if primaryVar.Fit.Backend != d.wantBackend {
-			t.Fatalf("%s: primary backend = %q, want %q (artifact=%s engine=%s)", d.name, primaryVar.Fit.Backend, d.wantBackend, primaryVar.ID, primaryVar.Engine)
-		}
-		sig := primaryVar.ID + "|" + primaryVar.Engine + "|" + primaryVar.Fit.Backend
-		primaries[d.name] = sig
-		distinctPrimaries[sig] = true
 
 		for _, fam := range snap.Families {
 			for _, v := range fam.Variants {
@@ -242,33 +264,37 @@ func TestLiveCatalogHardwareAdaptiveDifferentiation(t *testing.T) {
 				}
 			}
 		}
+		t.Logf("%-18s frontier(%d, below=%d): %s", d.name, len(snap.Frontier.Points), snap.Frontier.BelowFloorCount, sig)
 	}
 
-	if len(distinctPrimaries) < 10 {
-		t.Fatalf("expected at least 10 distinct primaries across 16 hardware profiles, got %d: %v", len(distinctPrimaries), primaries)
+	if len(distinctFrontiers) < 8 {
+		t.Fatalf("expected at least 8 distinct non-empty frontiers across 16 hardware profiles, got %d: %v", len(distinctFrontiers), frontierSigs)
 	}
-	if primaries["mac-m1-8gb"] == primaries["mac-m2-16gb"] || primaries["mac-m2-16gb"] == primaries["mac-m3-24gb"] || primaries["mac-m3-24gb"] == primaries["mac-m4pro-48gb"] {
-		t.Fatalf("expected Apple Silicon 8GB/16GB/24GB/48GB tiers to differentiate, got %v", primaries)
+	if len(snaps["mac-m1-8gb"].Frontier.Points) != 0 || snaps["mac-m1-8gb"].Frontier.BelowFloorCount == 0 {
+		t.Fatalf("expected 8GB Mac (no model >=70%% fits 6GiB) to have empty frontier with below_floor_count>0, got %+v", snaps["mac-m1-8gb"].Frontier)
 	}
-	if primaries["mac-m5pro-64gb-15"] == primaries["mac-m5pro-64gb-26"] {
-		t.Fatalf("expected macOS 26.4 to unlock Splash differentiation vs 15.4 on M5 Pro 64GB, both got %s", primaries["mac-m5pro-64gb-15"])
+	if frontierSigs["mac-m2-16gb"] == "" || frontierSigs["mac-m2-16gb"] == frontierSigs["mac-m3-24gb"] || frontierSigs["mac-m3-24gb"] == frontierSigs["mac-m4pro-48gb"] {
+		t.Fatalf("expected Apple Silicon 16GB/24GB/48GB frontiers to differentiate, got %v", frontierSigs)
 	}
-	if got := snaps["mac-m5pro-64gb-15"].Spotlight.Primary.ArtifactID; got != "model-qwen4-35b-a3b-ud-q4kxl" && got != "model-qwen4-35b-a3b-ud-iq4xs" {
-		t.Fatalf("expected M5 Pro 64GB (15.4) to pick 4-bit Qwen4 over 3-bit IQ3_XXS, got %s", got)
+	if frontierSigs["mac-m5pro-64gb-15"] == frontierSigs["mac-m5pro-64gb-26"] {
+		t.Fatalf("expected macOS 26.4 to unlock Splash differentiation vs 15.4 on M5 Pro 64GB, both got %s", frontierSigs["mac-m5pro-64gb-15"])
 	}
-	if snaps["mac-m4max-128gb"].Spotlight.Primary.ArtifactID != "model-qwen4-35b-a3b-q8-0" {
-		t.Fatalf("expected M4 Max 128GB to step up to Q8_0, got %s", snaps["mac-m4max-128gb"].Spotlight.Primary.ArtifactID)
+	if len(snaps["mac-m5pro-64gb-15"].Frontier.Points) < 2 || len(snaps["mac-m4max-128gb"].Frontier.Points) < 2 {
+		t.Fatalf("expected multi-point 3D Pareto frontiers on 64GB/128GB Macs, got 64gb=%d 128gb=%d",
+			len(snaps["mac-m5pro-64gb-15"].Frontier.Points), len(snaps["mac-m4max-128gb"].Frontier.Points))
 	}
-	if primaries["win-3050-4gb"] == primaries["win-4060-8gb"] || primaries["win-4060-8gb"] == primaries["win-4090-24gb"] || primaries["win-4090-24gb"] == primaries["linux-a100-80gb"] {
-		t.Fatalf("expected NVIDIA 4GB/8GB/24GB/80GB to differentiate across tiers, got %v", primaries)
+	if frontierSigs["win-4060-8gb"] == "" || frontierSigs["linux-4090-24gb"] == "" || frontierSigs["win-4060-8gb"] == frontierSigs["linux-4090-24gb"] || frontierSigs["linux-4090-24gb"] == frontierSigs["linux-a100-80gb"] || frontierSigs["win-4090-24gb"] == frontierSigs["linux-a100-80gb"] {
+		t.Fatalf("expected NVIDIA 8GB/24GB/80GB frontiers to differentiate across tiers, got %v", frontierSigs)
 	}
-	if primaries["linux-cpu-16gb"] == primaries["win-cpu-39gb"] || primaries["win-cpu-39gb"] == primaries["linux-epyc-128gb"] {
-		t.Fatalf("expected CPU 16GB/39GB/128GB tiers to differentiate, got %v", primaries)
+	if snaps["win-4090-24gb"].Frontier.Points[0].SpeedTPS <= snaps["win-4060-8gb"].Frontier.Points[0].SpeedTPS {
+		t.Fatalf("expected RTX 4090 speed estimate (%.1f) above RTX 4060 Laptop (%.1f)",
+			snaps["win-4090-24gb"].Frontier.Points[0].SpeedTPS, snaps["win-4060-8gb"].Frontier.Points[0].SpeedTPS)
 	}
-	for _, side := range snaps["win-3050-4gb"].Spotlight.SidePicks {
-		if side.Role == "fast" && side.ArtifactID == "model-smollm2-135m" {
-			t.Fatalf("expected win-3050-4gb fast pick to avoid 135M smoke model, got %+v", side)
-		}
+	if frontierSigs["linux-7900xtx-24gb"] == "" {
+		t.Fatalf("expected RX 7900 XTX 24GB HIP frontier to be populated via GGUF quality prior")
+	}
+	if frontierSigs["linux-cpu-16gb"] == "" || frontierSigs["linux-cpu-16gb"] == frontierSigs["win-cpu-39gb"] || frontierSigs["win-cpu-39gb"] == frontierSigs["linux-epyc-128gb"] {
+		t.Fatalf("expected CPU 16GB/39GB/128GB frontiers to differentiate, got %v", frontierSigs)
 	}
 }
 
@@ -308,34 +334,36 @@ func TestLiveCatalogMultiIntentHardwareDifferentiation(t *testing.T) {
 	a100 := HardwareProfile{Platform: "Linux", Backend: "cuda", RAMTotalBytes: 256 * GiB, VRAMBytes: 80 * GiB, GPULabel: "NVIDIA A100-SXM4-80GB", CPUModel: "AMD EPYC 7763", LogicalCPUs: 64}
 	m5Pro15 := HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true, RAMTotalBytes: 64 * GiB, VRAMBytes: 48 * GiB, GPULabel: "Apple M5 Pro", CPUModel: "Apple M5 Pro", LogicalCPUs: 14, GPUCores: 20}
 
-	pick := func(hw HardwareProfile, intent string) string {
+	frontierSig := func(hw HardwareProfile, intent string) (RecommendationFrontier, string) {
 		snap := RecommendCatalog(cat, evMap, hw, RecommendOptions{Intent: intent})
-		if len(snap.Families) == 0 {
-			return ""
-		}
-		return snap.Families[0].BestVariant.ID
+		ids := frontierArtifactIDs(snap)
+		return snap.Frontier, strings.Join(ids, ",")
 	}
 
-	if got := pick(rtx5090, "fast"); got != "model-neutrino-2-ninfer" {
-		t.Fatalf("RTX 5090 fast intent = %s, want model-neutrino-2-ninfer", got)
+	fast5090, sig5090Fast := frontierSig(rtx5090, "fast")
+	if len(fast5090.Points) == 0 || fast5090.Points[0].ArtifactID != "model-neutrino-2-ninfer" {
+		t.Fatalf("RTX 5090 fast frontier first = %q, want model-neutrino-2-ninfer", sig5090Fast)
 	}
-	if pick(rtx4090, "long_context") == pick(rtx5090, "long_context") {
-		t.Fatalf("expected RTX 5090 32GB long_context to step up beyond RTX 4090 24GB, both got %s", pick(rtx4090, "long_context"))
+	lc4090, sigLC4090 := frontierSig(rtx4090, "long_context")
+	lc5090, sigLC5090 := frontierSig(rtx5090, "long_context")
+	if len(lc4090.Points) == 0 || len(lc5090.Points) == 0 {
+		t.Fatalf("expected non-empty long_context frontiers on 4090/5090, got %q / %q", sigLC4090, sigLC5090)
 	}
-	if got := pick(a100, "all"); got != "model-qwen4-35b-a3b-q8-0" {
-		t.Fatalf("A100 80GB default = %s, want model-qwen4-35b-a3b-q8-0", got)
+	a100All, sigA100All := frontierSig(a100, "all")
+	a100Fast, sigA100Fast := frontierSig(a100, "fast")
+	if len(a100All.Points) < 2 || len(a100Fast.Points) < 2 {
+		t.Fatalf("expected multi-point A100 frontiers, got all=%q fast=%q", sigA100All, sigA100Fast)
 	}
-	if got := pick(a100, "fast"); got == "model-nemochonk-nano-95b-a7b-preview-ud-iq2-xxs" {
-		t.Fatalf("A100 80GB fast intent must not pick 95B nemochonk, got %s", got)
+	if a100Fast.Points[0].ArtifactID == "model-nemochonk-nano-95b-a7b-preview-ud-iq2-xxs" {
+		t.Fatalf("A100 80GB fast frontier first must not be 95B nemochonk, got %q", sigA100Fast)
 	}
-	m5Intents := map[string]bool{
-		pick(m5Pro15, "all"):          true,
-		pick(m5Pro15, "fast"):         true,
-		pick(m5Pro15, "coding"):       true,
-		pick(m5Pro15, "long_context"): true,
-	}
+	_, m5All := frontierSig(m5Pro15, "all")
+	_, m5Fast := frontierSig(m5Pro15, "fast")
+	_, m5Coding := frontierSig(m5Pro15, "coding")
+	_, m5Long := frontierSig(m5Pro15, "long_context")
+	m5Intents := map[string]bool{m5All: true, m5Fast: true, m5Coding: true, m5Long: true}
 	if len(m5Intents) < 3 {
-		t.Fatalf("expected M5 Pro 64GB (15.4) to differentiate across intents, got %v", m5Intents)
+		t.Fatalf("expected M5 Pro 64GB (15.4) frontiers to differentiate across intents, got all=%q fast=%q coding=%q long=%q", m5All, m5Fast, m5Coding, m5Long)
 	}
 }
 
@@ -351,25 +379,32 @@ func TestEvidenceConfidenceAndAmplifiedSpeedMemoryWeights(t *testing.T) {
 			Suite: "zh-core", ReasoningMode: "on", Passed: &p, Total: &tot, SpeedTPS: &sp, SpeedMetric: &metric,
 		}
 	}
-	fit := FitResult{Level: FitOptimal, Backend: "metal"}
-	narrow := Candidate{
-		Fit: fit, Evidence: mkEv(118, 90.0), Hardware: hw, Engine: "ninfer",
-		DownloadBytes: 6 * GiB, EstimatedMemGB: 7.7,
-		Traits:      ModelTraits{TotalParamsB: 26.4, ActiveParamsB: 3.4, QuantBits: 1.34, IsMoE: true},
-		EvidenceCov: ModelEvidenceCoverage{EngineCount: 1, HardwareCount: 1, RunCount: 3, OtherTrackAvg: 0.71},
+	light := Candidate{
+		Fit: FitResult{Level: FitOptimal, Backend: "metal", MemUsedBytes: 8 * GiB},
+		Evidence: mkEv(118, 90.0), Hardware: hw, Engine: "llama-cpp", DownloadBytes: 6 * GiB,
 	}
-	thorough := Candidate{
-		Fit: fit, Evidence: mkEv(117, 110.0), Hardware: hw, Engine: "llama-cpp",
-		DownloadBytes: 28 * GiB, EstimatedMemGB: 32.0,
-		Traits:      ModelTraits{TotalParamsB: 35, ActiveParamsB: 3, QuantBits: 4.6, IsMoE: true},
-		EvidenceCov: ModelEvidenceCoverage{EngineCount: 4, HardwareCount: 2, RunCount: 20, OtherTrackAvg: 0.94},
+	faster := Candidate{
+		Fit: FitResult{Level: FitOptimal, Backend: "metal", MemUsedBytes: 32 * GiB},
+		Evidence: mkEv(117, 110.0), Hardware: hw, Engine: "llama-cpp", DownloadBytes: 28 * GiB,
 	}
-	if order := RankCandidates([]Candidate{narrow, thorough}, "all"); order[0] != 1 {
-		t.Fatalf("expected thoroughly tested, well-fitted faster model (index 1) to beat narrowly tested tiny-quant model (index 0), got %v", order)
+	dominated := Candidate{
+		Fit: FitResult{Level: FitOptimal, Backend: "metal", MemUsedBytes: 36 * GiB},
+		Evidence: mkEv(116, 85.0), Hardware: hw, Engine: "llama-cpp", DownloadBytes: 30 * GiB,
 	}
-	if !(computeEvidenceConfidence(thorough.EvidenceCov) > computeEvidenceConfidence(narrow.EvidenceCov)+0.15) {
-		t.Fatalf("expected clear confidence gap: thorough=%.2f narrow=%.2f",
-			computeEvidenceConfidence(thorough.EvidenceCov), computeEvidenceConfidence(narrow.EvidenceCov))
+	belowFloor := Candidate{
+		Fit: FitResult{Level: FitOptimal, Backend: "metal", MemUsedBytes: 2 * GiB},
+		Evidence: mkEv(60, 220.0), Hardware: hw, Engine: "llama-cpp", DownloadBytes: 2 * GiB,
+	}
+	orderAll := RankCandidates([]Candidate{dominated, belowFloor, faster, light}, "all")
+	if !slices.Equal(orderAll[:2], []int{3, 2}) {
+		t.Fatalf("expected both non-dominated frontier points [3 (light), 2 (faster)] first, got %v", orderAll)
+	}
+	orderFast := RankCandidates([]Candidate{dominated, belowFloor, faster, light}, "fast")
+	if !slices.Equal(orderFast[:2], []int{2, 3}) {
+		t.Fatalf("expected fast intent to order frontier [2 (faster), 3 (light)] first, got %v", orderFast)
+	}
+	if orderAll[3] != 1 {
+		t.Fatalf("expected below-floor candidate (index 1) ranked last, got %v", orderAll)
 	}
 }
 

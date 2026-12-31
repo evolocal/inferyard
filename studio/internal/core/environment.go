@@ -104,7 +104,7 @@ type (
 		EngineCore             *string           `json:"engine_core,omitempty"`
 		ModelFormat            string            `json:"model_format,omitempty"`
 		FitLevel               string            `json:"fit_level,omitempty"`
-		Tier                   string            `json:"tier,omitempty"`
+		Roles                  []string          `json:"roles,omitempty"`
 		RecommendedContext     int64             `json:"recommended_context,omitempty"`
 		EstimatedDownloadBytes int64             `json:"estimated_download_bytes,omitempty"`
 		EstimatedRAMBytes      int64             `json:"estimated_ram_bytes,omitempty"`
@@ -121,14 +121,16 @@ type (
 		ComputeCap         string `json:"compute_capability,omitempty"`
 	}
 	StarterRecommendation struct {
-		Definition string `json:"definition"`
-		Status     string `json:"status"`
-		StarterAlternative
+		Definition       string                    `json:"definition"`
+		Status           string                    `json:"status"`
+		QualityFloor     float64                   `json:"quality_floor,omitempty"`
+		BelowFloorCount  int                       `json:"below_floor_count,omitempty"`
+		Frontier         []StarterAlternative      `json:"frontier"`
+		FallbackModels   []StarterAlternative      `json:"fallback_models,omitempty"`
 		DiskFreeBytes    *int64                    `json:"disk_free_bytes,omitempty"`
 		Reason           string                    `json:"reason,omitempty"`
 		GPU              *StarterRecommendationGPU `json:"gpu,omitempty"`
 		Notes            []string                  `json:"notes,omitempty"`
-		Alternatives     []StarterAlternative      `json:"alternatives,omitempty"`
 		PolystrataModels []StarterAlternative      `json:"polystrata_models,omitempty"`
 		FromSnapshot     bool                      `json:"from_snapshot"`
 	}
@@ -140,7 +142,7 @@ const (
 	StepDirectories, StepWorkspace, StepDeviceScan                                    SetupStepID      = "directories", "workspace", "device_scan"
 	StepPending, StepRunning, StepDone, StepFailed, StepSkipped                       SetupStepStatus  = "pending", "running", "done", "failed", "skipped"
 	HFEndpointSourceMirrorSetting, HFEndpointSourceEnv, HFEndpointSourceDefaultMirror                  = "mirror_setting", "env", "default_mirror"
-	HFEndpointSourceOfficialSetting, StarterRecommendationDefinition, uvRelease                        = "official_setting", "starter-recommendation.v1", "0.13.6"
+	HFEndpointSourceOfficialSetting, StarterRecommendationDefinition, uvRelease                        = "official_setting", "starter-recommendation.v2", "0.13.6"
 	defaultHFMirrorProbeTimeout                                                                        = 8 * time.Second
 )
 
@@ -894,47 +896,6 @@ func CompatibleStandaloneEngineForSnapshot(model ModelAsset, eng EngineAsset, sn
 	return compatibleStandaloneEngineWithHW(model, eng, osVer, cpuBrand)
 }
 
-func ParseStarterRecommendation(snapshot json.RawMessage) (StarterRecommendation, bool) {
-	var w struct {
-		StarterRecommendation json.RawMessage `json:"starter_recommendation"`
-	}
-	var rec StarterRecommendation
-	if s := bytes.TrimSpace(snapshot); len(s) == 0 || s[0] != '{' || json.Unmarshal(s, &w) != nil {
-		return rec, false
-	}
-	if raw := bytes.TrimSpace(w.StarterRecommendation); len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &rec) != nil || rec.Definition != StarterRecommendationDefinition || (rec.Status != "blocked" && (rec.Status != "recommended" || strings.TrimSpace(rec.Engine) == "" || strings.TrimSpace(rec.ModelID) == "")) {
-		return StarterRecommendation{}, false
-	}
-	keep := func(b *StarterBenchmark) *StarterBenchmark {
-		return pick(b != nil && b.ReasoningMode == ReasoningModeOn, b, nil)
-	}
-	rec.Benchmark, rec.FromSnapshot = keep(rec.Benchmark), true
-	for _, list := range [][]StarterAlternative{rec.Alternatives, rec.PolystrataModels} {
-		for i := range list {
-			list[i].Benchmark = keep(list[i].Benchmark)
-		}
-	}
-	return rec, true
-}
-func StaticFallbackStarterRecommendation() StarterRecommendation {
-	primaryTitle, primaryBytes, alts := "Qwen3-0.6B-Q8_0 (GGUF)", int64(639446688), []StarterAlternative{}
-	if e, ok := CatalogEntryByID("model-qwen3-0.6b-q8"); ok {
-		primaryTitle, primaryBytes = e.Title, e.Bytes
-	}
-	for _, sp := range []struct {
-		id, tier string
-		ctx, ram int64
-	}{{"model-qwen3-4b-q4km", "balanced", 8192, 6442450944}, {"model-smollm2-135m", "lightweight", 4096, 1073741824}} {
-		if e, ok := CatalogEntryByID(sp.id); ok {
-			alts = append(alts, StarterAlternative{Engine: "llama-cpp", Backend: "cpu", ModelID: e.ID, ModelTitle: e.Title, ModelFormat: "gguf", FitLevel: "fits", Tier: sp.tier, RecommendedContext: sp.ctx, EstimatedDownloadBytes: e.Bytes, EstimatedRAMBytes: sp.ram})
-		}
-	}
-	return StarterRecommendation{Definition: StarterRecommendationDefinition, Status: "fallback_static", StarterAlternative: StarterAlternative{Engine: "llama-cpp", Backend: "cpu", ModelID: "model-qwen3-0.6b-q8", ModelTitle: primaryTitle, ModelFormat: "gguf", FitLevel: "fits", Tier: "best", RecommendedContext: 8192, EstimatedDownloadBytes: primaryBytes, EstimatedRAMBytes: 2147483648}, Reason: "device_snapshot_unavailable", Alternatives: alts}
-}
-func (s *Service) RecommendedStarter() StarterRecommendation {
-	rec, ok := ParseStarterRecommendation(s.Device().Snapshot)
-	return pick(ok, rec, StaticFallbackStarterRecommendation())
-}
 func wizardArgs(command string) (string, []string, map[string][]string, *ApiError) {
 	bad := func() (string, []string, map[string][]string, *ApiError) { return "", nil, nil, Err("invalid_request") }
 	args, err := inferyard.SplitCommand(command)

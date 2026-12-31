@@ -200,13 +200,30 @@ func TestDeviceModelDiskAndStarterCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range []map[string]any{darwinM5Pro64G(), windowsRTX5090(), testHW("Linux", 16, 80, nil, "x64", nil)} {
+	for _, h := range []map[string]any{darwinM5Pro64G(), windowsRTX5090(), testHW("Linux", 48, 200, nil, "x64", nil)} {
 		raw, _ := json.Marshal(h)
 		snap := catalog.RecommendCatalog(cat, ev, catalog.ExtractHardwareProfile(raw), catalog.RecommendOptions{})
 		rec := RecommendStarter(h, nil)
-		if p := snap.Spotlight.Primary; p == nil || p.ArtifactID != rec["model_id"] {
-			t.Errorf("%s catalog=%+v starter=%v", h["platform"], p, rec["model_id"])
+		front, _ := rec["frontier"].([]map[string]any)
+		if len(snap.Frontier.Points) == 0 || len(front) == 0 || rec["status"] != "recommended" {
+			t.Errorf("%s catalog frontier=%d starter frontier=%d status=%v", h["platform"], len(snap.Frontier.Points), len(front), rec["status"])
+			continue
 		}
+		if rec["quality_floor"] != catalog.DefaultQualityFloor {
+			t.Errorf("%s quality_floor=%v, want %v", h["platform"], rec["quality_floor"], catalog.DefaultQualityFloor)
+		}
+		for _, item := range front {
+			id := asString(item["model_id"])
+			if !slices.ContainsFunc(snap.Families, func(f catalog.RecommendedModel) bool {
+				return slices.ContainsFunc(f.Variants, func(v catalog.RecommendedVariant) bool { return v.ID == id })
+			}) {
+				t.Errorf("%s starter frontier model %q missing from catalog snapshot", h["platform"], id)
+			}
+		}
+	}
+	linuxSmall := testHW("Linux", 8, 80, nil, "x64", nil)
+	if rec := RecommendStarter(linuxSmall, nil); rec["status"] != "blocked" || rec["reason"] != "no_qualified_frontier" {
+		t.Fatalf("expected no_qualified_frontier on 8GB Linux CPU, got %+v", rec)
 	}
 	rtx := windowsRTX5090()
 	gpu := rtx["gpu"].(map[string]any)["devices"].([]map[string]any)[0]

@@ -8,6 +8,11 @@ import (
 	"inferyard/internal/engine"
 )
 
+const (
+	RecommendationReasoningMode = "on"
+	LongContext                 = 65536
+)
+
 func (ev *RawEvidence) context() int64 {
 	if ev == nil || ev.ContextSize == nil {
 		return 0
@@ -28,14 +33,6 @@ func (ev *RawEvidence) speed(metric string) float64 {
 	return 0
 }
 
-func (ev *RawEvidence) comparable(other *RawEvidence) bool {
-	return ev != nil && other != nil &&
-		ev.Suite == other.Suite && ev.BundleVersion == other.BundleVersion &&
-		ev.ScorerVersion == other.ScorerVersion && ev.ReasoningMode == other.ReasoningMode &&
-		ev.HardwareLabel == other.HardwareLabel && ev.context() == other.context() &&
-		slices.Equal(ev.Backends, other.Backends)
-}
-
 func BuildRecommendationSnapshot(modelsDir string, hardwareJSON []byte, opts RecommendOptions) (RecommendationSnapshot, error) {
 	return BuildRecommendationSnapshotFromProfile(modelsDir, ExtractHardwareProfile(hardwareJSON), opts)
 }
@@ -54,9 +51,11 @@ func RecommendCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, hw Har
 		opts.SourceKind = cat.SourceKind
 	}
 	opts.SourceKind = cmp.Or(opts.SourceKind, "bundled")
+	floor := EffectiveQualityFloor(opts.QualityFloor)
 	snap := RecommendationSnapshot{
-		SchemaVersion: 1, Definition: RecommendationDefinition, SourceKind: opts.SourceKind, Hardware: hw,
-		Spotlight: Spotlight{SidePicks: []SpotlightPick{}}, Families: []RecommendedModel{}, PendingForHardware: []PendingItem{},
+		SchemaVersion: 2, Definition: RecommendationDefinition, SourceKind: opts.SourceKind, Hardware: hw,
+		Frontier: RecommendationFrontier{QualityFloor: floor, Points: []FrontierPoint{}},
+		Families: []RecommendedModel{}, PendingForHardware: []PendingItem{},
 	}
 	if cat == nil {
 		return snap
@@ -87,7 +86,7 @@ func RecommendCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, hw Har
 			FeaturedRank: fam.FeaturedRank, Summary: fam.Summary, Variants: variants,
 		})
 	}
-	snap.Families = RankModels(snap.Families, opts.Intent)
+	snap.Families = RankModelsWithFloor(snap.Families, opts.Intent, floor)
 	for _, f := range snap.Families {
 		if f.CurationTier == "verified" {
 			snap.Stats.VerifiedCount++
@@ -98,7 +97,7 @@ func RecommendCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, hw Har
 			snap.Stats.CompatibleCount++
 		}
 	}
-	snap.Stats.FamilyCount, snap.Spotlight = len(snap.Families), BuildSpotlight(snap.Families)
+	snap.Stats.FamilyCount, snap.Frontier = len(snap.Families), BuildFrontier(snap.Families, opts.Intent, floor)
 	return snap
 }
 
@@ -121,7 +120,6 @@ func (v RecommendedVariant) MatchesFilters(intents []string, maxContext int64, i
 
 func evaluateFamilyVariants(fam RawModel, evidence map[string][]RawEvidence, hw HardwareProfile, opts RecommendOptions) []RecommendedVariant {
 	var variants []RecommendedVariant
-	cov := computeFamilyEvidenceCoverage(fam, evidence)
 	for _, art := range fam.Artifacts {
 		profiles := art.Profiles
 		if len(profiles) == 0 {
@@ -134,7 +132,7 @@ func evaluateFamilyVariants(fam RawModel, evidence map[string][]RawEvidence, hw 
 		traits := ExtractModelTraits(fam, art)
 		for _, profile := range profiles {
 			v := evaluateVariant(art, profile, evidence[art.ID], hw, opts.Intent)
-			v.traits, v.evidenceCov = traits, cov
+			v.traits = traits
 			v, ok := v.forEngine(opts.Engine, hw)
 			if ok && v.MatchesFilters(fam.Intents, fam.MaxContext, opts.Intent, opts.Curation) && (!opts.OnlyCompatible || v.Fit.Level != FitIncompatible) {
 				variants = append(variants, v)
@@ -176,13 +174,6 @@ func evaluateVariant(art RawArtifact, profile RawProfile, evEntries []RawEvidenc
 		ctx = LongContext
 	}
 	return v.ForRun(engName, fitBackend, ctx).WithHardwareBudget(hw)
-}
-
-func spotlightBaseGroup(fam RecommendedModel, knownIDs map[string]bool, baseLookup map[string]string) string {
-	if fam.baseGroup != "" {
-		return fam.baseGroup
-	}
-	return resolveBaseModelGroup(fam.ID, fam.BaseModel, knownIDs, baseLookup)
 }
 
 func (ev *RawEvidence) UsableForRecommendation() bool {

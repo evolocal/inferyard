@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,7 +22,7 @@ import (
 	"inferyard/internal/platforms"
 )
 
-const catalogRecSpec = "intent~{all|balanced|coding|fast|quality|long_context}=all curation~{all|verified|pending}=all engine~=all only-compatible:b hardware-json~ models-dir~"
+const catalogRecSpec = "intent~{all|balanced|coding|fast|quality|long_context}=all curation~{all|verified|pending}=all engine~=all only-compatible:b quality-floor:f hardware-json~ models-dir~"
 
 var feedbackHardwareSnapshotFn = platforms.HardwareSnapshot
 
@@ -183,6 +184,13 @@ func handleCatalogRecommend(cmd, okStatus string, a *parsedOpts) int {
 		hw = catalog.DetectLocalHardware(cwd)
 	}
 	opts := catalog.RecommendOptions{Intent: a.s("intent"), Curation: a.s("curation"), Engine: a.s("engine"), OnlyCompatible: a.b("only-compatible")}
+	if a.has("quality-floor") {
+		qf := a.f("quality-floor")
+		if math.IsNaN(qf) || math.IsInf(qf, 0) || qf < 0 || qf > 1 {
+			return emitArgumentError(cmd, "--quality-floor must be between 0 and 1")
+		}
+		opts.QualityFloor = &qf
+	}
 	if dir := a.s("models-dir"); dir != "" {
 		snap, err := catalog.BuildRecommendationSnapshotFromProfile(canonicalPath(dir), hw, opts)
 		return okOrIO(cmd, okStatus, snap, err)

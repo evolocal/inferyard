@@ -134,8 +134,13 @@ func TestChatSQLiteFallbackThinkSplitterAndMagpieOnboarding(t *testing.T) {
 	}
 
 	fb := StaticFallbackStarterRecommendation()
-	if fb.ModelID == "" || fb.Engine == "" {
+	if fb.Status != "fallback_static" || len(fb.Frontier) != 0 || len(fb.FallbackModels) == 0 || fb.FallbackModels[0].ModelID == "" || fb.FallbackModels[0].Engine == "" || len(fb.FallbackModels[0].Roles) != 0 {
 		t.Fatalf("invalid static fallback starter: %+v", fb)
+	}
+	priorSnap := []byte(`{"starter_recommendation":{"definition":"starter-recommendation.v2","status":"recommended","quality_floor":0.7,"frontier":[{"engine":"llama-cpp","backend":"cpu","model_id":"model-bonsai-2.5-27b-ptq1","benchmark":{"suite":"zh-core","reasoning_mode":"on","passed":113,"total":120,"pass_rate":0.9417,"speed_tps":4.51,"speed_metric":"estimated_tps","reference_only":true}}]}}`)
+	parsed, ok := ParseStarterRecommendation(priorSnap)
+	if !ok || len(parsed.Frontier) != 1 || parsed.Frontier[0].Benchmark == nil || parsed.Frontier[0].Benchmark.Passed != 113 || parsed.Frontier[0].Benchmark.SpeedMetric != "estimated_tps" {
+		t.Fatalf("expected ParseStarterRecommendation to preserve estimated prior benchmark, got ok=%v rec=%+v", ok, parsed)
 	}
 	if _, apiErr := s.WizardExecute(t.Context(), WizardRequest{Command: "not-a-valid-command"}); apiErr == nil {
 		t.Fatal("expected invalid wizard command rejected")

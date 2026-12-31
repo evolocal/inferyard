@@ -219,7 +219,7 @@ func (s *Service) resolvePolystrataBackend(backend string) string {
 	}
 	snap := s.Device().Snapshot
 	if rec, ok := ParseStarterRecommendation(snap); ok {
-		for _, c := range append([]StarterAlternative{{Engine: rec.Engine, Backend: rec.Backend}}, rec.Alternatives...) {
+		for _, c := range append(slices.Clone(rec.Frontier), rec.PolystrataModels...) {
 			if det := polystrataBackends[strings.ToLower(strings.TrimSpace(c.Backend))]; c.Engine == "polystrata" && det != "" {
 				return det
 			}

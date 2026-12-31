@@ -299,7 +299,7 @@ func nodePrefersCUDA(n core.NodeSnapshot) bool {
 }
 func (v *viewState) localPrefersCUDA() bool {
 	rec, ok := core.ParseStarterRecommendation(v.device.Snapshot)
-	return (ok && rec.Backend == "cuda") || dlSnapHasNVIDIA(v.device.Snapshot)
+	return (ok && slices.ContainsFunc(rec.Frontier, func(item core.StarterAlternative) bool { return item.Backend == "cuda" })) || dlSnapHasNVIDIA(v.device.Snapshot)
 }
 func pickEngineBuildForIDPref(wantID string, builds []core.EnginePlatformBuild, preferCUDA bool) core.EnginePlatformBuild {
 	b, _ := findFirstMatch(builds, func(b dlBld) bool { return b.ID == wantID }, func(b dlBld) bool { return preferCUDA && isCUDAEngineBuild(b) }, func(dlBld) bool { return true })
@@ -1009,15 +1009,15 @@ func (v *viewState) modelDownloadSourceGuidance(t core.DownloadTask) {
 	v.dlSettingsHint("model-source-guidance", t.TaskId, modelDownloadSourceHint(t, emptyTrim(v.settings.Settings.DownloadProxy) != "", mm), pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action", "downloads.polystrata.proxy_hint.action"), pick(mm != hfMirrorOff, "downloads.model.hf_mirror_active.action_label", "downloads.polystrata.proxy_hint.action_label"), v.openNetworkSettings)
 }
 func starterOptions(rec core.StarterRecommendation) (opts []starterOption) {
-	pushIf(&opts, rec.Status != "blocked" && trim(rec.Engine) != "" && trim(rec.ModelID) != "", starterOption{Engine: rec.Engine, Backend: rec.Backend, ModelID: rec.ModelID, ModelTitle: rec.ModelTitle, Family: rec.Family, Size: rec.Size, EngineCore: rec.EngineCore, ModelFormat: rec.ModelFormat, FitLevel: rec.FitLevel, Tier: rec.Tier, RecommendedContext: rec.RecommendedContext, EstimatedDownloadBytes: rec.EstimatedDownloadBytes, EstimatedRAMBytes: rec.EstimatedRAMBytes, Benchmark: rec.Benchmark, RecommendedArgs: slices.Clone(rec.RecommendedArgs)})
-	dlEach(rec.Alternatives, func(alt starterOption) {
+	if rec.Status == "blocked" {
+		return nil
+	}
+	source := pick(len(rec.Frontier) > 0, rec.Frontier, rec.FallbackModels)
+	dlEach(source, func(alt starterOption) {
 		alt.RecommendedArgs = slices.Clone(alt.RecommendedArgs)
+		alt.Roles = slices.Clone(alt.Roles)
 		pushIf(&opts, trim(alt.Engine) != "" && trim(alt.ModelID) != "", alt)
 	})
-	for i := range opts {
-		t := trim(opts[i].Tier)
-		setIf(&opts[i].Tier, t != "best" && t != "balanced" && t != "lightweight" && t != "fallback", pick(i == 0, "best", pick(opts[i].Engine == "llama-cpp", "fallback", pick(emptyText(opts[i].EngineCore) == "strata-poly", "lightweight", "balanced"))))
-	}
 	return opts
 }
 func starterEngineLabel(e string) string { return engineFamilyTitle(e, e) }
