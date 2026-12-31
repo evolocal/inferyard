@@ -372,3 +372,37 @@ func TestEvidenceConfidenceAndAmplifiedSpeedMemoryWeights(t *testing.T) {
 			computeEvidenceConfidence(thorough.EvidenceCov), computeEvidenceConfidence(narrow.EvidenceCov))
 	}
 }
+
+func TestQualityIntentPrioritizesMeasuredPassRateAndCPUNormalization(t *testing.T) {
+	shortCap := DeriveDeviceCapability(HardwareProfile{
+		Platform: "Windows", Backend: "cpu", RAMTotalBytes: 16 * GiB, CPUModel: "Intel Core i7-1255U", LogicalCPUs: 12,
+	})
+	regCap := DeriveDeviceCapability(HardwareProfile{
+		Platform: "Windows", Backend: "cpu", RAMTotalBytes: 16 * GiB, CPUModel: "Intel(R) Core(TM) i7-1255U CPU @ 1.70GHz", LogicalCPUs: 12,
+	})
+	if shortCap.BandwidthGBs != regCap.BandwidthGBs || shortCap.BandwidthGBs != 48.0 {
+		t.Fatalf("expected normalized i7-1255U bandwidth 48.0 for both formats, got short=%.1f reg=%.1f", shortCap.BandwidthGBs, regCap.BandwidthGBs)
+	}
+
+	modelsDir := FindRepoModelsDir()
+	if modelsDir == "" {
+		t.Skip("repo models/ directory not found")
+	}
+	cat, evMap, err := LoadFromDir(modelsDir)
+	if err != nil {
+		t.Fatalf("LoadFromDir: %v", err)
+	}
+	m5 := HardwareProfile{
+		Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true,
+		RAMTotalBytes: 64 * GiB, VRAMBytes: 48 * GiB, GPULabel: "Apple M5 Pro", CPUModel: "Apple M5 Pro", LogicalCPUs: 14, GPUCores: 20,
+	}
+	snap := RecommendCatalog(cat, evMap, m5, RecommendOptions{Intent: "quality", Engine: "llama-cpp", Curation: "verified", OnlyCompatible: true})
+	for _, fam := range snap.Families {
+		if fam.ID != "qwen4-35b-a3b" {
+			continue
+		}
+		if fam.BestVariant.Evidence == nil || *fam.BestVariant.Evidence.Passed < 119 {
+			t.Fatalf("expected quality intent on M5 Pro llama-cpp to pick 119/120 variant, got %s (%+v)", fam.BestVariant.ID, fam.BestVariant.Evidence)
+		}
+	}
+}

@@ -193,8 +193,6 @@ func computeSpeedQualityBonus(hwCap DeviceCapability, c Candidate, effTPS, floor
 	switch intent {
 	case "fast":
 		return 0.060 * (speedScore - 0.50)
-	case "quality":
-		return 0.008 * (speedScore - 0.50)
 	case "coding":
 		return 0.022 * (speedScore - 0.50)
 	case "long_context":
@@ -254,7 +252,10 @@ func rankCandidate(i int, c Candidate, intent string) candidateRank {
 	if hwCap.Known && hwCap.InteractiveSpeedFloorTPS > 0 {
 		floorTPS = hwCap.InteractiveSpeedFloorTPS
 	}
-	r.effQuality = r.rate + r.deviceBonus + computeSpeedQualityBonus(hwCap, c, r.effTPS, floorTPS, intent)
+	r.effQuality = r.rate
+	if intent != "quality" {
+		r.effQuality += r.deviceBonus + computeSpeedQualityBonus(hwCap, c, r.effTPS, floorTPS, intent)
+	}
 
 	switch intent {
 	case "quality", "coding":

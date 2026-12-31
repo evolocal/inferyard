@@ -317,8 +317,18 @@ func estimateDiscreteGPUBandwidth(backend, label string, vramGB float64) float64
 	}
 }
 
+func hasLowPowerCPUToken(tokens []string) bool {
+	for _, tok := range tokens {
+		if len(tok) >= 4 && tok[len(tok)-1] == 'u' && tok[0] >= '0' && tok[0] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
 func estimateCPUBandwidth(cpuLabel string, logicalCPUs int, ramGB float64, hasAVX512 bool) float64 {
-	lower := strings.ToLower(strings.TrimSpace(cpuLabel))
+	tokens := normalizeDeviceTokens(cpuLabel)
+	lower := strings.Join(tokens, " ")
 	base := 55.0
 	switch {
 	case strings.Contains(lower, "epyc") || strings.Contains(lower, "threadripper") || strings.Contains(lower, "xeon"):
@@ -326,7 +336,7 @@ func estimateCPUBandwidth(cpuLabel string, logicalCPUs int, ramGB float64, hasAV
 	case strings.Contains(lower, "ryzen 9") || strings.Contains(lower, "core i9") || strings.Contains(lower, "ultra 9"):
 		base = 92.0
 	case strings.Contains(lower, "ryzen 7") || strings.Contains(lower, "core i7") || strings.Contains(lower, "ultra 7"):
-		if strings.HasSuffix(lower, "u") || strings.Contains(lower, "u ") || strings.Contains(lower, "-1255u") || strings.Contains(lower, "-1355u") {
+		if hasLowPowerCPUToken(tokens) {
 			base = 48.0
 		} else {
 			base = 76.0
