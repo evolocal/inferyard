@@ -358,12 +358,10 @@ func TestAnalyzeTuningComparisonThermalWashoutScenarios(t *testing.T) {
 		hwSrc := "devices/system/cpu/cpufreq/policy0/cpuinfo_cur_freq"
 		scSrc := "devices/system/cpu/cpufreq/policy0/scaling_cur_freq"
 		normalBlock := []map[string]any{
-			linuxFreqSample("probe", scSrc, 2.0e9, 1_000_000),
-			linuxFreqSample("probe", hwSrc, 4.0e9, 1_000_100),
+			linuxFreqSample("formal", scSrc, 2.0e9, 1_900_000),
 			linuxFreqSample("formal", hwSrc, 3.95e9, 2_000_000),
 		}
 		throttledBlock := []map[string]any{
-			linuxFreqSample("probe", hwSrc, 4.0e9, 1_000_000),
 			linuxFreqSample("formal", hwSrc, 3.0e9, 2_000_000),
 		}
 		res := runBatch(t, nil, [4]thermalBlockSpec{
@@ -375,27 +373,45 @@ func TestAnalyzeTuningComparisonThermalWashoutScenarios(t *testing.T) {
 		if res.Verdict != tuning.VerdictLeaning || res.Noise.Status != tuning.NoiseNoisy || !slices.Contains(res.Noise.Reasons, "thermal_throttled") {
 			t.Fatalf("expected throttling wired into NoiseNoisy + leaning: verdict=%s noise=%+v reasons=%v", res.Verdict, res.Noise, res.Reasons)
 		}
-		if res.Blocks[0].Thermal.Start.FreqSensorCount != 1 || res.Blocks[0].Thermal.Start.MedianFreqHz == nil || *res.Blocks[0].Thermal.Start.MedianFreqHz != 4.0e9 {
+		if res.Blocks[0].Thermal.Start.FreqSensorCount != 1 || res.Blocks[0].Thermal.Start.MedianFreqHz == nil || *res.Blocks[0].Thermal.Start.MedianFreqHz != 3.95e9 {
 			t.Fatalf("expected cpuinfo_cur_freq deduplicated over scaling_cur_freq, got %+v", res.Blocks[0].Thermal.Start)
 		}
 		if !res.Blocks[1].Thermal.ThermalThrottled || !res.ABBA.Washout.ThermalThrottled {
 			t.Fatalf("expected block 2 and summary marked ThermalThrottled: blk=%+v sum=%+v", res.Blocks[1].Thermal, res.ABBA.Washout)
 		}
 
-		idleTailBlock := []map[string]any{
-			linuxFreqSample("probe", hwSrc, 4.0e9, 1_000_000),
-			linuxFreqSample("formal", hwSrc, 3.95e9, 2_000_000),
-			linuxFreqSample("formal", hwSrc, 3.92e9, 3_000_000),
-			linuxFreqSample("finalizing", hwSrc, 1.2e9, 4_000_000),
-		}
+		idleProbeA := []map[string]any{linuxFreqSample("probe", hwSrc, 4.0e9, 1_000_000), linuxFreqSample("formal", hwSrc, 4.0e9, 2_000_000), linuxFreqSample("finalizing", hwSrc, 1.2e9, 3_000_000)}
+		idleProbeB := []map[string]any{linuxFreqSample("probe", hwSrc, 2.0e9, 1_000_000), linuxFreqSample("formal", hwSrc, 4.0e9, 2_000_000), linuxFreqSample("finalizing", hwSrc, 1.2e9, 3_000_000)}
 		idleRes := runBatch(t, nil, [4]thermalBlockSpec{
-			{startUTC: t0, duration: 10 * time.Second, decodeTPS: 50, samples: idleTailBlock},
-			{startUTC: t0.Add(30 * time.Second), duration: 10 * time.Second, decodeTPS: 62, samples: idleTailBlock},
-			{startUTC: t0.Add(60 * time.Second), duration: 10 * time.Second, decodeTPS: 63, samples: idleTailBlock},
-			{startUTC: t0.Add(90 * time.Second), duration: 10 * time.Second, decodeTPS: 50.1, samples: idleTailBlock},
+			{startUTC: t0, duration: 10 * time.Second, decodeTPS: 50, samples: idleProbeA},
+			{startUTC: t0.Add(30 * time.Second), duration: 10 * time.Second, decodeTPS: 62, samples: idleProbeB},
+			{startUTC: t0.Add(60 * time.Second), duration: 10 * time.Second, decodeTPS: 63, samples: idleProbeB},
+			{startUTC: t0.Add(90 * time.Second), duration: 10 * time.Second, decodeTPS: 50.1, samples: idleProbeA},
 		})
-		if idleRes.Verdict != tuning.VerdictPassed || idleRes.ABBA.Washout.ThermalThrottled {
-			t.Fatalf("finalizing idle downclocking must not trigger false throttling: verdict=%s washout=%+v", idleRes.Verdict, idleRes.ABBA.Washout)
+		if idleRes.Verdict != tuning.VerdictPassed || idleRes.ABBA.Washout.ThermalThrottled || idleRes.ABBA.Washout.Status != tuning.WashoutStatusSettled {
+			t.Fatalf("idle probe/finalizing freq must not trigger false throttling: verdict=%s washout=%+v", idleRes.Verdict, idleRes.ABBA.Washout)
+		}
+
+		limitBase := []map[string]any{linuxFreqSample("formal", hwSrc, 4.0e9, 2_000_000)}
+		limitCand := []map[string]any{linuxFreqSample("formal", hwSrc, 3.68e9, 2_000_000)}
+		limitRes := runBatch(t, nil, [4]thermalBlockSpec{
+			{startUTC: t0, duration: 10 * time.Second, decodeTPS: 50, samples: limitBase},
+			{startUTC: t0.Add(30 * time.Second), duration: 10 * time.Second, decodeTPS: 62, samples: limitCand},
+			{startUTC: t0.Add(60 * time.Second), duration: 10 * time.Second, decodeTPS: 63, samples: limitCand},
+			{startUTC: t0.Add(90 * time.Second), duration: 10 * time.Second, decodeTPS: 50.1, samples: limitBase},
+		})
+		if limitRes.Verdict != tuning.VerdictLeaning || limitRes.ABBA.Washout.ThermalThrottled || !limitRes.ABBA.Washout.FreqDropExceeded || limitRes.ABBA.Washout.Status != tuning.WashoutStatusUnsettled || !slices.Contains(limitRes.Reasons, "freq_below_baseline") || limitRes.Noise.Status != tuning.NoiseClean {
+			t.Fatalf("8%% drop vs 5%% limit must downgrade without marking severe throttle: verdict=%s noise=%+v reasons=%v washout=%+v", limitRes.Verdict, limitRes.Noise, limitRes.Reasons, limitRes.ABBA.Washout)
+		}
+
+		singleRes := runBatch(t, nil, [4]thermalBlockSpec{
+			{startUTC: t0, duration: 10 * time.Second, decodeTPS: 50, samples: limitBase},
+			{startUTC: t0.Add(30 * time.Second), duration: 10 * time.Second, decodeTPS: 62},
+			{startUTC: t0.Add(60 * time.Second), duration: 10 * time.Second, decodeTPS: 63},
+			{startUTC: t0.Add(90 * time.Second), duration: 10 * time.Second, decodeTPS: 50.1},
+		})
+		if singleRes.Verdict != tuning.VerdictLeaning || singleRes.ABBA.Washout.MaxFreqDropPct != nil || singleRes.ABBA.Washout.AllSettled || singleRes.ABBA.Washout.Status != tuning.WashoutStatusUnsettled || !singleRes.ABBA.Washout.IncompleteEvidence || !slices.Contains(singleRes.Reasons, "incomplete_thermal_evidence") {
+			t.Fatalf("single-block sensor must keep nil drop and unsettled/leaning: verdict=%s reasons=%v washout=%+v", singleRes.Verdict, singleRes.Reasons, singleRes.ABBA.Washout)
 		}
 	})
 

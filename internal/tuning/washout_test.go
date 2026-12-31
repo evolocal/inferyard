@@ -220,6 +220,20 @@ func TestEvaluateABBAWashoutConfounderGating(t *testing.T) {
 		t.Fatalf("throttled win must downgrade to leaning: %+v", resThrot)
 	}
 
+	mildDrop := mkBlks([]float64{50, 50, 50, 50}, []float64{4e9, 3.68e9, 3.68e9, 4e9}, nil)
+	resMild := EvaluateABBA(ABBASeries{Base1: b1, Cand: candWin, Base2: b2, HigherIsBetter: true, PairedDeltas: winDeltas, Washout: mildDrop})
+	if resMild.Verdict != VerdictLeaning || mildDrop.ThermalThrottled || !mildDrop.FreqDropExceeded || mildDrop.Status != WashoutStatusUnsettled || !slices.Contains(resMild.Reasons, "freq_below_baseline") {
+		t.Fatalf("8%% drop vs 5%% tolerance must downgrade without severe throttle: %+v washout=%+v", resMild, mildDrop)
+	}
+
+	onlyA1Starts := []ThermalReading{mkR(50, 4e9), {}, {}, {}}
+	onlyA1Blocks := []ABBAThermalBlock{{Block: "a1", Side: "a"}, {Block: "b1", Side: "b"}, {Block: "b2", Side: "b"}, {Block: "a2", Side: "a"}}
+	onlyA1Sum := SummarizeABBAWashout(pol, onlyA1Starts[0], onlyA1Blocks, onlyA1Starts, nil)
+	resPartial := EvaluateABBA(ABBASeries{Base1: b1, Cand: candWin, Base2: b2, HigherIsBetter: true, PairedDeltas: winDeltas, Washout: onlyA1Sum})
+	if onlyA1Sum.MaxTempDeltaC != nil || onlyA1Sum.MaxFreqDropPct != nil || onlyA1Sum.AllSettled || !onlyA1Sum.IncompleteEvidence || onlyA1Sum.Status != WashoutStatusUnsettled || resPartial.Verdict != VerdictLeaning {
+		t.Fatalf("single-block reading must not self-compare to 0 or settle: sum=%+v res=%+v", onlyA1Sum, resPartial)
+	}
+
 	shortGap := 2.0
 	shortSum := mkBlks([]float64{50, 50, 50, 50}, []float64{4e9, 4e9, 4e9, 4e9}, []*float64{nil, &shortGap, &shortGap, &shortGap})
 	resShort := EvaluateABBA(ABBASeries{Base1: b1, Cand: candWin, Base2: b2, HigherIsBetter: true, PairedDeltas: winDeltas, Washout: shortSum})

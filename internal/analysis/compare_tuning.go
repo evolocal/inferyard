@@ -288,6 +288,7 @@ func AnalyzeTuningComparison(frozen *config.FrozenTuningPlan, blockDirs []string
 		condTag{startupSum.MismatchCount > 0, "startup_parameter_mismatch"}, condTag{noiseAssess.Status == tuning.NoisePaused, "noise_paused"},
 		condTag{noiseAssess.Status == tuning.NoiseNoisy, "noisy_environment"}, condTag{abbaRes.DriftP10 != nil && !abbaRes.Stable, "baseline_drift"},
 		condTag{washoutSum != nil && washoutSum.CarryoverDetected, "thermal_carryover"}, condTag{washoutSum != nil && washoutSum.ThermalThrottled, "thermal_throttled"},
+		condTag{washoutSum != nil && washoutSum.FreqDropExceeded && !washoutSum.ThermalThrottled, "freq_below_baseline"}, condTag{washoutSum != nil && washoutSum.IncompleteEvidence, "incomplete_thermal_evidence"},
 		condTag{washoutSum != nil && washoutSum.ShortGapDetected, "washout_gap_short"},
 		condTag{lossy.Lossy, "lossy_track"}, condTag{verdict == tuning.VerdictBlocked, "comparison_verdict_blocked"},
 	)

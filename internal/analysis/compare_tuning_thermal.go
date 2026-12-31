@@ -103,7 +103,7 @@ func extractTuningBlockThermal(slot config.TuningComparisonSlot, td *TrialData, 
 
 	hasHardwareFreq := map[string]bool{}
 	for _, s := range td.Samples {
-		if !isActiveSample(s) || s["missing_reason"] != nil || asString(s["metric_name"]) != "frequency" {
+		if !isActiveSample(s) || s["missing_reason"] != nil || asString(s["metric_name"]) != "frequency" || strings.ToLower(strings.TrimSpace(asString(s["phase"]))) != "formal" {
 			continue
 		}
 		val, ok := strictFiniteFloat(s["value"])
@@ -117,7 +117,6 @@ func extractTuningBlockThermal(slot config.TuningComparisonSlot, td *TrialData, 
 		}
 	}
 
-	startFreqs, startFreqRank, endFreqs := map[string]float64{}, map[string]int{}, map[string]float64{}
 	formalFreqs := map[string][]float64{}
 	var minFreq *float64
 
@@ -150,7 +149,7 @@ func extractTuningBlockThermal(slot config.TuningComparisonSlot, td *TrialData, 
 				peakTemp = &v
 			}
 		case "frequency":
-			if val <= 0 {
+			if val <= 0 || phase != "formal" {
 				continue
 			}
 			src := strings.TrimSpace(asString(s["source"]))
@@ -162,18 +161,10 @@ func extractTuningBlockThermal(slot config.TuningComparisonSlot, td *TrialData, 
 				continue
 			}
 			collectors.add(collector)
-			if prevRank, exists := startFreqRank[key]; !exists || rank < prevRank {
-				startFreqs[key], startFreqRank[key] = val, rank
-			}
-			if phase == "formal" {
-				formalFreqs[key] = append(formalFreqs[key], val)
-				endFreqs[key] = val
-				if minFreq == nil || val < *minFreq {
-					v := val
-					minFreq = &v
-				}
-			} else if phase != "finalizing" && phase != "scoring" {
-				endFreqs[key] = val
+			formalFreqs[key] = append(formalFreqs[key], val)
+			if minFreq == nil || val < *minFreq {
+				v := val
+				minFreq = &v
 			}
 		}
 	}
@@ -206,9 +197,6 @@ func extractTuningBlockThermal(slot config.TuningComparisonSlot, td *TrialData, 
 	}
 
 	sourceLabel := strings.Join(collectors.sorted(), "+")
-	out.startReading = tuning.NewThermalReading(sourceLabel, startTemps, startFreqs)
-	out.endReading = tuning.NewThermalReading(sourceLabel, endTemps, endFreqs)
-
 	var formalFreqMap, earlyFormalMap, lateFormalMap map[string]float64
 	if len(formalFreqs) > 0 {
 		formalFreqMap = make(map[string]float64, len(formalFreqs))
@@ -224,13 +212,16 @@ func extractTuningBlockThermal(slot config.TuningComparisonSlot, td *TrialData, 
 			}
 		}
 	}
+	out.startReading = tuning.NewThermalReading(sourceLabel, startTemps, formalFreqMap)
+	endFreqMap := formalFreqMap
+	if len(lateFormalMap) > 0 {
+		endFreqMap = lateFormalMap
+	}
+	out.endReading = tuning.NewThermalReading(sourceLabel, endTemps, endFreqMap)
 	out.formalReading = tuning.NewThermalReading(sourceLabel, nil, formalFreqMap)
 	earlyFormal := tuning.NewThermalReading(sourceLabel, nil, earlyFormalMap)
 	lateFormal := tuning.NewThermalReading(sourceLabel, nil, lateFormalMap)
-	blockFreqDrop := maxFiniteFloatPtr(
-		tuning.FreqDropPct(out.formalReading, out.startReading),
-		tuning.FreqDropPct(lateFormal, earlyFormal),
-	)
+	blockFreqDrop := tuning.FreqDropPct(lateFormal, earlyFormal)
 
 	maxFreqDrop := policy.MaxFreqDropPct
 	if math.IsNaN(maxFreqDrop) || math.IsInf(maxFreqDrop, 0) || maxFreqDrop <= 0 {
@@ -262,9 +253,10 @@ func summarizeTuningWashout(frozen *config.FrozenTuningPlan, extracted []*extrac
 	thermalBlocks := make([]tuning.ABBAThermalBlock, len(extracted))
 	startReadings := make([]tuning.ThermalReading, len(extracted))
 	var ref, refFormal tuning.ThermalReading
-	for _, ex := range extracted {
+	refFormalIdx := -1
+	for i, ex := range extracted {
 		if !refFormal.Available && ex.thermal.formalReading.Available {
-			refFormal = ex.thermal.formalReading
+			refFormal, refFormalIdx = ex.thermal.formalReading, i
 		}
 	}
 	for i, ex := range extracted {
@@ -275,7 +267,7 @@ func summarizeTuningWashout(frozen *config.FrozenTuningPlan, extracted []*extrac
 				tb.ObservedGapSeconds = ptr(gap)
 			}
 		}
-		if refFormal.Available && ex.thermal.formalReading.Available {
+		if refFormal.Available && i != refFormalIdx && ex.thermal.formalReading.Available {
 			tb.FreqDropFromRefPct = maxFiniteFloatPtr(tb.FreqDropFromRefPct, tuning.FreqDropPct(ex.thermal.formalReading, refFormal))
 		}
 		thermalBlocks[i] = tb

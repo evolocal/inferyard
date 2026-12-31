@@ -97,6 +97,8 @@ type ABBAWashoutSummary struct {
 	MaxFreqDropPct       *float64            `json:"max_freq_drop_pct,omitempty"`
 	ThermalThrottled     bool                `json:"thermal_throttled,omitempty"`
 	CarryoverDetected    bool                `json:"carryover_detected,omitempty"`
+	FreqDropExceeded     bool                `json:"freq_drop_exceeded,omitempty"`
+	IncompleteEvidence   bool                `json:"incomplete_evidence,omitempty"`
 	ShortGapDetected     bool                `json:"short_gap_detected,omitempty"`
 	AllSettled           bool                `json:"all_settled"`
 	Status               string              `json:"status"`

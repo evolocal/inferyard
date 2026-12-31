@@ -172,11 +172,16 @@ func runCLIABBAWithWashout(
 
 			peakTemp := maxOptFloat(startR.PeakTempC, endR.PeakTempC)
 			minFreq := minOptFloat(startR.MedianFreqHz, endR.MedianFreqHz)
-			deltaRef := ThermalDeltaC(startR, refBaseline)
-			freqDrop := maxOptFloat(
-				maxOptFloat(FreqDropPct(startR, refBaseline), FreqDropPct(endR, refBaseline)),
-				FreqDropPct(endR, startR),
-			)
+			var deltaRef, freqDrop *float64
+			if i > 0 {
+				deltaRef = ThermalDeltaC(startR, refBaseline)
+				freqDrop = maxOptFloat(
+					maxOptFloat(FreqDropPct(startR, refBaseline), FreqDropPct(endR, refBaseline)),
+					FreqDropPct(endR, startR),
+				)
+			} else {
+				freqDrop = FreqDropPct(endR, startR)
+			}
 			throttled := isFinitePtr(freqDrop) && *freqDrop > throttleThresh
 			thermalBlocks[i] = ABBAThermalBlock{
 				Block:              sp.name,
