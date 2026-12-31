@@ -172,12 +172,14 @@ func (b *localOwnerBridge) syncBusIfChanged(ctx context.Context, bus *EventBus) 
 		if rErr != nil {
 			return localOwnerRPCError(rErr)
 		}
-		if freshPing, pErr := fresh.Ping(ctx); pErr == nil {
-			if hErr := localnode.ValidateHandshake(freshPing, cfg); hErr != nil {
-				return localOwnerRPCError(hErr)
-			}
-			ping = freshPing
+		freshPing, pErr := fresh.Ping(ctx)
+		if pErr != nil {
+			return localOwnerRPCError(pErr)
 		}
+		if hErr := localnode.ValidateHandshake(freshPing, cfg); hErr != nil {
+			return localOwnerRPCError(hErr)
+		}
+		ping = freshPing
 	}
 	changed := withMu(&b.mu, func() bool {
 		diff := !b.hasObserved || b.lastPID != ping.PID || b.lastTicks != ping.StartTicks || ping.Revision > b.lastRevision

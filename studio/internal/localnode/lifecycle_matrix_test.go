@@ -7,8 +7,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"inferyard/internal/supervisor/proctree"
 )
 
 func TestHandshakeVersionMismatchAndDrainShutdown(t *testing.T) {
@@ -332,23 +335,18 @@ func TestShutdownRefusesWhileStoppingAndSerializesWithEnqueue(t *testing.T) {
 	stateDir := testStateDir(t)
 	stopStarted := make(chan struct{})
 	releaseStop := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseStop) }) }
+	t.Cleanup(release)
 	var ops ProcessOps
-	ops.Signal = func(int64, os.Signal) error {
+	ops.Signal = func(pid int64, sig os.Signal) error {
 		select {
 		case <-stopStarted:
 		default:
 			close(stopStarted)
 		}
 		<-releaseStop
-		return nil
-	}
-	ops.ReadTicks = func(int64) (int64, error) {
-		select {
-		case <-releaseStop:
-			return 0, os.ErrNotExist
-		default:
-			return 7777, nil
-		}
+		return proctree.SignalPID(pid, sig)
 	}
 	d, err := Start(Config{StateDir: stateDir, Version: "1.0.0", ProcessOps: ops, AdoptPollInterval: 50 * time.Millisecond})
 	if err != nil {
@@ -379,10 +377,10 @@ func TestShutdownRefusesWhileStoppingAndSerializesWithEnqueue(t *testing.T) {
 	}()
 	<-stopStarted
 	if _, sErr := c2.Shutdown(ctx, ShutdownParams{Force: false, Reason: "mid_stop"}); sErr == nil || !strings.Contains(sErr.Error(), ErrDaemonBusy.Error()) {
-		close(releaseStop)
+		release()
 		t.Fatalf("expected ErrDaemonBusy while service is stopping, got %v", sErr)
 	}
-	close(releaseStop)
+	release()
 	if sErr := <-stopDone; sErr != nil {
 		t.Fatalf("StopService failed: %v", sErr)
 	}
