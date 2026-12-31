@@ -16,11 +16,10 @@ import (
 const (
 	TuningComparisonPlanDefinition = "tuning-comparison-plan.v1"
 	TuningScheduleABBA             = "abba"
-	TuningScheduleABAB             = "abab"
 )
 
 var (
-	tuningScheduleSides            = map[string][]string{TuningScheduleABBA: {"a", "b", "b", "a"}, TuningScheduleABAB: {"a", "b", "a", "b", "a", "b"}}
+	tuningScheduleSides            = map[string][]string{TuningScheduleABBA: {"a", "b", "b", "a"}}
 	defaultTuningPlanLimitations   = []any{"same_engine_interleaved_tuning_plan", "operator_service_handoff_required_between_blocks"}
 	ignoredTuningStartupValueFlags = wordSet("--host -H --port -p -m --model --model-dir --model-path --hf-repo --served-model-name")
 )
@@ -66,7 +65,7 @@ func NormalizeTuningSchedule(raw string) (string, []string, error) {
 	if sides, ok := tuningScheduleSides[norm]; ok {
 		return norm, slices.Clone(sides), nil
 	}
-	return "", nil, planContractErr("compare_plan.schedule", fmt.Sprintf("unsupported tuning schedule %q: expected abba or abab", raw))
+	return "", nil, planContractErr("compare_plan.schedule", fmt.Sprintf("unsupported tuning schedule %q: expected abba", raw))
 }
 
 func FreezeTuningComparisonPlan(opts TuningComparisonPlanOptions) (map[string]any, error) {

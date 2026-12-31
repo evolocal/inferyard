@@ -209,7 +209,7 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 
 	adaptive, isAdaptive := asAdaptiveTuneStrategy(strat)
 	totalSteps := 1 + len(plannedArms)
-	if mode == "thorough" && (len(plannedArms) > 0 || isAdaptive) {
+	if len(plannedArms) > 0 || isAdaptive {
 		totalSteps++
 	}
 	completedSteps := 0
@@ -501,96 +501,61 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 		cliPrimarySamples(baseRes, winner.res, use),
 	)
 
-	if mode == "thorough" {
-		if budgetExhausted || (!budgetDeadline.IsZero() && !time.Now().Before(budgetDeadline)) {
-			rawSummary["budget_exhausted"] = true
+	if budgetExhausted || (!budgetDeadline.IsZero() && !time.Now().Before(budgetDeadline)) {
+		rawSummary["budget_exhausted"] = true
+		rawSummary["unconfirmed_winner_arm"] = winner.name
+		emit("done", "", "time budget exhausted before paired ABBA confirmation")
+		zero := 0.0
+		ov := AutoTuneOverlay{
+			Source: strat.SourceID(), AnswerClass: "exact", Mode: mode, Use: use, Goal: goal,
+			GainPct: &zero, BaseDecodeTokS: &finalBaseDecode, ChosenDecodeTokS: &finalBaseDecode,
+			Pairs: pairsCount, FasterPairs: fasterPairs,
+		}
+		return AutoTuneResult{
+			Outcome: "no_gain", Supported: true, ErrorCode: "budget_exhausted_before_confirmation",
+			Message: "time budget exhausted before paired ABBA confirmation", Overlay: ov,
+			GainPct: &zero, BaseDecodeTokS: &finalBaseDecode, ChosenDecodeTokS: &finalBaseDecode,
+			Pairs: pairsCount, FasterPairs: fasterPairs, AnswerClass: "exact", RawResult: rawSummary,
+		}, nil
+	}
+	emit("confirming", winner.name, "running paired ABBA confirmation")
+	abbaOK, abbaBaseDecode, abbaCandDecode, abbaGainPct, abbaMemSaved, abbaCandMem, abbaPairs, abbaFaster, abbaRes, abbaErr := runCLIABBA(
+		ctx, req, probe, winner, baseRes, use, roomGoal, pairsPerProbe,
+	)
+	if ctx.Err() != nil || errors.Is(abbaErr, context.Canceled) {
+		return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
+	}
+	completedSteps++
+	if abbaErr != nil {
+		msg := redaction.RedactSensitiveText(abbaErr.Error())
+		armErrors["abba"] = msg
+		rawSummary["arm_errors"] = armErrors
+		emit("done", winner.name, "ABBA confirmation failed")
+		return AutoTuneResult{
+			Outcome: "failed", Supported: true, ErrorCode: famSlug + "_tune_confirmation_failed",
+			Message: msg, RawResult: rawSummary,
+		}, abbaErr
+	}
+	rawSummary["abba"] = abbaRes
+	rawSummary["verdict"] = abbaRes.Verdict
+	finalBaseDecode, finalChosenDecode, finalGainPct = abbaBaseDecode, abbaCandDecode, abbaGainPct
+	finalMemSavedPct, finalChosenMem, pairsCount, fasterPairs = abbaMemSaved, abbaCandMem, abbaPairs, abbaFaster
+	if !abbaOK {
+		outcome, errCode, msg := cliABBAUnconfirmedOutcome(abbaRes)
+		if outcome == VerdictLeaning {
 			rawSummary["unconfirmed_winner_arm"] = winner.name
-			emit("done", "", "time budget exhausted before paired ABBA confirmation")
-			zero := 0.0
-			ov := AutoTuneOverlay{
-				Source:           strat.SourceID(),
-				AnswerClass:      "exact",
-				Mode:             mode,
-				Use:              use,
-				Goal:             goal,
-				GainPct:          &zero,
-				BaseDecodeTokS:   &finalBaseDecode,
-				ChosenDecodeTokS: &finalBaseDecode,
-				Pairs:            pairsCount,
-				FasterPairs:      fasterPairs,
-			}
-			return AutoTuneResult{
-				Outcome:          "no_gain",
-				Supported:        true,
-				ErrorCode:        "budget_exhausted_before_confirmation",
-				Message:          "time budget exhausted before paired ABBA confirmation",
-				Overlay:          ov,
-				GainPct:          &zero,
-				BaseDecodeTokS:   &finalBaseDecode,
-				ChosenDecodeTokS: &finalBaseDecode,
-				Pairs:            pairsCount,
-				FasterPairs:      fasterPairs,
-				AnswerClass:      "exact",
-				RawResult:        rawSummary,
-			}, nil
 		}
-		emit("confirming", winner.name, "running paired ABBA confirmation")
-		abbaOK, abbaBaseDecode, abbaCandDecode, abbaGainPct, abbaMemSaved, abbaCandMem, abbaPairs, abbaFaster, abbaRes, abbaErr := runCLIABBA(
-			ctx, req, probe, winner, baseRes, use, roomGoal, pairsPerProbe,
-		)
-		if ctx.Err() != nil || errors.Is(abbaErr, context.Canceled) {
-			return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
+		emit("done", "", msg)
+		ov := AutoTuneOverlay{
+			Source: strat.SourceID(), AnswerClass: "exact", Mode: mode, Use: use, Goal: goal,
+			GainPct: &finalGainPct, BaseDecodeTokS: &finalBaseDecode, ChosenDecodeTokS: &finalBaseDecode,
+			Pairs: pairsCount, FasterPairs: fasterPairs,
 		}
-		completedSteps++
-		if abbaErr != nil {
-			msg := redaction.RedactSensitiveText(abbaErr.Error())
-			armErrors["abba"] = msg
-			rawSummary["arm_errors"] = armErrors
-			emit("done", winner.name, "ABBA confirmation failed")
-			return AutoTuneResult{
-				Outcome:   "failed",
-				Supported: true,
-				ErrorCode: famSlug + "_tune_confirmation_failed",
-				Message:   msg,
-				RawResult: rawSummary,
-			}, abbaErr
-		}
-		rawSummary["abba"] = abbaRes
-		finalBaseDecode = abbaBaseDecode
-		finalChosenDecode = abbaCandDecode
-		finalGainPct = abbaGainPct
-		finalMemSavedPct = abbaMemSaved
-		finalChosenMem = abbaCandMem
-		pairsCount = abbaPairs
-		fasterPairs = abbaFaster
-		if !abbaOK {
-			emit("done", "", "ABBA confirmation did not confirm improvement")
-			ov := AutoTuneOverlay{
-				Source:           strat.SourceID(),
-				AnswerClass:      "exact",
-				Mode:             mode,
-				Use:              use,
-				Goal:             goal,
-				GainPct:          &finalGainPct,
-				BaseDecodeTokS:   &finalBaseDecode,
-				ChosenDecodeTokS: &finalBaseDecode,
-				Pairs:            pairsCount,
-				FasterPairs:      fasterPairs,
-			}
-			return AutoTuneResult{
-				Outcome:          "no_gain",
-				Supported:        true,
-				Message:          "ABBA confirmation did not confirm a gain over default settings",
-				Overlay:          ov,
-				GainPct:          &finalGainPct,
-				BaseDecodeTokS:   &finalBaseDecode,
-				ChosenDecodeTokS: &finalBaseDecode,
-				Pairs:            pairsCount,
-				FasterPairs:      fasterPairs,
-				AnswerClass:      "exact",
-				RawResult:        rawSummary,
-			}, nil
-		}
+		return AutoTuneResult{
+			Outcome: outcome, Supported: true, ErrorCode: errCode, Message: msg, Overlay: ov,
+			GainPct: &finalGainPct, BaseDecodeTokS: &finalBaseDecode, ChosenDecodeTokS: &finalBaseDecode,
+			Pairs: pairsCount, FasterPairs: fasterPairs, AnswerClass: "exact", RawResult: rawSummary,
+		}, nil
 	}
 
 	if finalChosenMem > 0 {
@@ -724,6 +689,9 @@ func estimateCLITuneMinutes(mode string, armCount int) float64 {
 		}
 	} else {
 		raw = 0.6 * float64(armCount+1)
+		if armCount >= 1 {
+			raw += 0.5
+		}
 	}
 	rounded := math.Round(raw*10) / 10
 	if rounded < 1.0 {
@@ -1043,6 +1011,16 @@ func runCLIABBA(
 		confirmed = true
 	}
 	return confirmed, baseDecode, candDecode, gainPct, memSavedPct, candMemMiB, totalPairs, fasterPairs, abbaRes, nil
+}
+
+func cliABBAUnconfirmedOutcome(abbaRes ABBAResult) (outcome, errCode, msg string) {
+	if abbaRes.DriftP10 != nil && !abbaRes.Stable {
+		return VerdictLeaning, "abba_baseline_drift", "ABBA baseline drift exceeded limit; downgraded to leaning"
+	}
+	if abbaRes.Verdict == VerdictLeaning {
+		return VerdictLeaning, "abba_unconfirmed", "ABBA confirmation downgraded result to leaning"
+	}
+	return "no_gain", "", "ABBA confirmation did not confirm a gain over default settings"
 }
 
 func maxPositiveFloat(a, b float64) float64 {

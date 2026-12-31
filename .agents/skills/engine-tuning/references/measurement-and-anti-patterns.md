@@ -11,7 +11,7 @@
 ### 1.1 防热漂移与会话内交错（ABBA）
 
 - **跨引擎家族对比**（如 `llama-cpp` vs `mlx-lm` / `oMLX`）：直接使用 InferYard 6-block 交错方案（`inferyard compare-plan` + `inferyard compare-engines`，协议 `engine-comparison.v1`），在相邻时间块内配对消去温升与系统漂移。
-- **同引擎参数变体对比**：快筛阶段在**同一次 `matrix` 会话**内保留 `label: "baseline"`（`args: []`）锚点；严格防漂移复核（热降频敏感硬件如轻薄本 Mac、高功耗独显，或收益接近噪声带时）直接走 `inferyard compare-plan --mode tuning --schedule abba|abab`（冻结 4-block ABBA 或 6-block ABABAB `tuning-comparison-plan.v1`）+ `inferyard compare-engines --plan <plan_dir> --batch <batch_dir> --out <out_dir> [--ledger <tuning-ledger.jsonl>]`（输出 `tuning-comparison.v1` 与 `report.md`，可选追加 `tuning-ledger.v1`），在相邻时间块内交错配对消去单调温升漂移（默认 `engine-comparison.v1` 仍仅支持跨引擎家族）。
+- **同引擎参数变体对比**：每次调优对比都必须保留 **ABBA 夹层结构（`A→B→B→A`）**，用首尾基线锚定单调温升与系统漂移。正式对比走 `inferyard compare-plan --mode tuning --schedule abba`（冻结 4-block ABBA `tuning-comparison-plan.v1`）+ `inferyard compare-engines --plan <plan_dir> --batch <batch_dir> --out <out_dir> [--ledger <tuning-ledger.jsonl>]`（输出 `tuning-comparison.v1` 与 `report.md`，可选追加 `tuning-ledger.v1`）；内置自动调优（`quick` 与 `thorough`）同样在确认候选前必跑 ABBA 夹层。**一旦首尾基线 `p10` 漂移超限，结论必须降级为 `leaning`，不得确认候选胜出**。快筛阶段可在同一次 `matrix` 会话内置 `baseline` 锚点，但默认 `engine-comparison.v1` 仍仅支持跨引擎家族。
 - **严禁跨天 / 跨温态单跑直减**：前一天冷机跑的 `A` 与次日热机跑的 `B` 之间差值混入了环境温度、后台索引与电源策略漂移，不得直接做差裁决。
 
 ### 1.2 冷启剔除、分位统计与稳健胜判定
@@ -20,7 +20,7 @@
 |---|---|---|
 | **丢弃冷启首样本** | 每次新启模型服务后的首个请求（或预热样本）不计入稳态解码/延迟统计 | 首样本包含权重缺页、Metal/CUDA 管线编译与 KV 池初次分配，不能代表稳态 |
 | **中位数 + 分位** | 主报 `p50`（中位数），同时检查 `p10` 与 `p90`（请求耗时并看 `p95`） | 均值易被单次 GC、后台抢占或极长思考题拉偏 |
-| **`p10` 漂移判稳** | 对比同配置会话前段与后段（或首尾 `baseline`）的 `p10` 变化；漂移超出本机噪声底则判**失稳** | 轻度热降频往往先抬高最好 10% 样本的耗时（或压低最佳速率），`p10` 最敏感 |
+| **`p10` 漂移判稳** | 对比同配置会话前段与后段（或首尾 `baseline`）的 `p10` 变化；漂移超限即判**失稳**，结论降级为 `leaning`，禁止确认候选胜出 | 轻度热降频往往先抬高最好 10% 样本的耗时（或压低最佳速率），`p10` 最敏感 |
 | **区间非重叠稳健胜** | **耗时类（越低越好）**：候选 `p90 < base_p10`；<br>**速率类（越高越好）**：候选 `p10 > base_p90` | 分布主体完全分离才属强稳健胜；仅中位数微弱领先但区间大面积重叠不可轻信 |
 | **配对符号率** | 按相同 `case_id` 逐题配对，计算候选优于基线的题数占比；**< `0.55` 判存疑** | 防止 2–3 道超长/超短题撑起整体聚合提速，而多数题目并无改善甚至倒退 |
 | **噪声底标定** | 同配置连续重复（A vs A，可配合 `inferyard repeat-summary --run <batch_dir> --out <out_dir>`）测得基线波动范围 `±ε` | 没量过噪声底就无法判断 `+2%` 是真实收益还是随机抖动 |

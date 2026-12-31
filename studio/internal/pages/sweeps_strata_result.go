@@ -197,6 +197,9 @@ func strataTuneOutcomeHeadline(res *tuning.StrataTuneResult, engDisplay string) 
 	if res == nil {
 		return trf("sweep.strata.result.title", "engine", engDisplay)
 	}
+	if core.IsStrataTuneLeaning(res.Outcome) {
+		return tr(pick(res.ErrorCode == "abba_baseline_drift", "sweep.strata.result.leaning_drift", "sweep.strata.result.leaning"))
+	}
 	if core.IsStrataTuneDefaultConfirmed(res.Outcome) {
 		return tr("sweep.strata.result.default_confirmed")
 	}
@@ -262,18 +265,24 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 	case job.Result == nil:
 		return
 	}
-	res, okSc := job.Result, design.StateScale(swpSS)
+	res := job.Result
+	leaning := core.IsStrataTuneLeaning(res.Outcome)
+	stateSc := design.StateScale(pick(leaning, swpSW, swpSS))
 	cardEl := cardInsetWell(ui.Column().Key("strata-result-card").Style(fillMin0, s.Gap(0), s.Overflow(s.Clip)))
 	cardEl.Children(func() {
 		hWrap(rel.Tight, func() {
-			svgGlyph(remixicon.CircleCheck, 16, semanticAccentColor(okSc))
-			swpTxt(strataTuneOutcomeHeadline(res, engDisplay), t.Type.Section, 600, okSc.Fg, true, s.Grow(1), s.MinWidth(180))
-			renderStrataAnswerClassBadge(res.AnswerClass)
+			svgGlyph(pick(leaning, remixicon.TriangleAlert, remixicon.CircleCheck), 16, semanticAccentColor(stateSc))
+			swpTxt(strataTuneOutcomeHeadline(res, engDisplay), t.Type.Section, 600, stateSc.Fg, true, s.Grow(1), s.MinWidth(180))
+			if !leaning {
+				renderStrataAnswerClassBadge(res.AnswerClass)
+			}
 		}).Style(s.Padding(in.NestedX, in.Surface))
 		cardDivider()
 		vStack(0, func() {
 			vStack(rel.Group, func() {
-				if desc := strataAnswerClassDesc(res.AnswerClass, res.AnswerNotice); desc != "" {
+				if leaning {
+					secondaryCaption(tr(pick(res.ErrorCode == "abba_baseline_drift", "sweep.strata.result.leaning_drift_desc", "sweep.strata.result.leaning_desc")))
+				} else if desc := strataAnswerClassDesc(res.AnswerClass, res.AnswerNotice); desc != "" {
 					secondaryCaption(desc)
 				}
 				renderStrataOverlayChipsOn(&res.Overlay, true)
@@ -315,13 +324,15 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 				if job.RunPath == "" && core.IsStrataTuneBenchmarkable(res) {
 					tactileLabeledButton(labeledActionSecondary, remixicon.Activity, tr("sweep.strata.action.benchmark")).Key("strata-res-bench-btn").OnClick(v.withNotify(func() { v.benchmarkStrataAutoTune(job.ID, false) }))
 				}
-				tactileLabeledButton(labeledActionSecondary, remixicon.FolderPlus, tr("sweep.action.save_preset")).Key("strata-res-save-toggle").OnClick(v.withNotify(func() {
-					st.saveOpen = !st.saveOpen
-					if st.saveOpen && swpTrim(st.saveNameDraft) == "" {
-						st.saveNameDraft = defPreset
-					}
-					st.saveConfirmOW, st.saveError = false, ""
-				}))
+				if !leaning {
+					tactileLabeledButton(labeledActionSecondary, remixicon.FolderPlus, tr("sweep.action.save_preset")).Key("strata-res-save-toggle").OnClick(v.withNotify(func() {
+						st.saveOpen = !st.saveOpen
+						if st.saveOpen && swpTrim(st.saveNameDraft) == "" {
+							st.saveNameDraft = defPreset
+						}
+						st.saveConfirmOW, st.saveError = false, ""
+					}))
+				}
 				tactileLabeledButton(launchRole, remixicon.Play, tr("sweep.strata.action.launch")).Key("strata-res-launch-btn").OnClick(v.withNotify(func() { v.launchFromStrataTuneJob(job) }))
 			}).Style(s.Justify(s.End), s.PaddingTop(rel.Group))
 			collapseRevealPadded("strata-save-preset-wrap", st.saveOpen, collapseSpacing{Top: rel.Group}, func() {

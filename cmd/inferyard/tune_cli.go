@@ -398,6 +398,9 @@ func printCLITuneResultHuman(w io.Writer, fam, displayName, modelName string, re
 	if res.Pairs > 0 {
 		_, _ = fmt.Fprintf(w, "  Measured pairs: %d/%d faster\n", res.FasterPairs, res.Pairs)
 	}
+	if res.Outcome == tuning.VerdictLeaning && strings.TrimSpace(res.Message) != "" {
+		_, _ = fmt.Fprintf(w, "  Note: %s\n", strings.TrimSpace(res.Message))
+	}
 	if res.AnswerClass != "" {
 		_, _ = fmt.Fprintf(w, "  Answer class: %s", res.AnswerClass)
 		if res.AnswerNotice != "" {
