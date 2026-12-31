@@ -41,6 +41,7 @@ jobs:
           sparse-checkout: |
             studio/VERSION
             tools/release_ci.py
+            tools/release_host_lock.py
           sparse-checkout-cone-mode: false
       - name: Read and validate release version
         id: version
@@ -322,6 +323,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             tools/release_ci.py
+            tools/release_host_lock.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -375,6 +377,7 @@ jobs:
             tools/publish_r2_release.py
             tools/r2_account_budget.py
             tools/release_ci.py
+            tools/release_host_lock.py
             tools/release_manifest.py
             tools/release_notes.py
           sparse-checkout-cone-mode: false
