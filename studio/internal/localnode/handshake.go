@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -169,16 +170,34 @@ func dialAndVerify(ctx context.Context, sockPath string, cfg DialConfig) (*Clien
 	return c, ping, nil
 }
 
-func waitDaemonDown(ctx context.Context, sockPath string, poll time.Duration, timeout time.Duration) error {
+func waitDaemonDown(ctx context.Context, stateDir, sockPath string, poll time.Duration, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	lockPath := ""
+	if dir := cmp.Or(strings.TrimSpace(stateDir), filepath.Dir(sockPath)); dir != "" {
+		lockPath = filepath.Join(dir, DefaultLockName)
+	}
 	for {
 		c, err := Dial(ctx, sockPath)
 		if err != nil {
-			return nil
+			if lockPath == "" {
+				return nil
+			}
+			if _, statErr := os.Stat(lockPath); statErr != nil {
+				return nil
+			}
+			lock, lockErr := AcquireExclusiveLock(lockPath)
+			if lockErr == nil {
+				_ = lock.Close()
+				return nil
+			}
+			if !errors.Is(lockErr, ErrAlreadyRunning) {
+				return nil
+			}
+		} else {
+			_ = c.Close()
 		}
-		_ = c.Close()
 		if !time.Now().Before(deadline) {
 			return fmt.Errorf("timed out waiting for previous inferyardd at %s to exit", sockPath)
 		}
@@ -215,7 +234,7 @@ func EnsureDaemon(ctx context.Context, cfg DialConfig) (*Client, error) {
 			}
 			return nil, fmt.Errorf("%w: handoff shutdown failed: %v", err, shutErr)
 		}
-		if wErr := waitDaemonDown(ctx, sockPath, pollInterval, min(startTimeout, 2*time.Second)); wErr != nil {
+		if wErr := waitDaemonDown(ctx, cfg.StateDir, sockPath, pollInterval, min(startTimeout, 5*time.Second)); wErr != nil {
 			return nil, fmt.Errorf("%w: %v", err, wErr)
 		}
 	} else if cfg.DaemonBinary == "" {

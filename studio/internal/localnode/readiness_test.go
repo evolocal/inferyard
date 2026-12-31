@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -165,5 +166,37 @@ func TestAdoptPersistedStartingServicesRaceVLMAndMetadata(t *testing.T) {
 	}
 	if gotVLM.State != ServiceStateRunning || !gotVLM.RequireMLXVLM {
 		t.Fatalf("unexpected adopted VLM service after model_ready: %+v", gotVLM)
+	}
+}
+
+func TestWaitDaemonDownWaitsForLockRelease(t *testing.T) {
+	stateDir := testStateDir(t)
+	sockPath := filepath.Join(stateDir, DefaultSocketName)
+	lock, err := AcquireExclusiveLock(filepath.Join(stateDir, DefaultLockName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan struct{})
+	go func() {
+		time.Sleep(120 * time.Millisecond)
+		_ = lock.Close()
+		close(released)
+	}()
+	start := time.Now()
+	if err := waitDaemonDown(t.Context(), stateDir, sockPath, 15*time.Millisecond, 2*time.Second); err != nil {
+		t.Fatalf("waitDaemonDown failed: %v", err)
+	}
+	<-released
+	if time.Since(start) < 100*time.Millisecond {
+		t.Fatalf("waitDaemonDown returned before lock was released: dur=%v", time.Since(start))
+	}
+
+	lock2, err := AcquireExclusiveLock(filepath.Join(stateDir, DefaultLockName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock2.Close() }()
+	if err := waitDaemonDown(t.Context(), stateDir, sockPath, 15*time.Millisecond, 80*time.Millisecond); err == nil {
+		t.Fatalf("expected waitDaemonDown timeout while lock remains held")
 	}
 }
