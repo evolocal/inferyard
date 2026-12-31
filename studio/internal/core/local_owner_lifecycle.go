@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 type localOwnerMemSample struct {

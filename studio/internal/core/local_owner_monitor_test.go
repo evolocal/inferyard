@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"inferyard/internal/supervisor/proctree"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 func TestCoreLocalOwnerParityHelper(_ *testing.T) {

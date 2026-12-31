@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 func hasLocalOwnerMeta(meta EngineState) bool {

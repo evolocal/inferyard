@@ -26,6 +26,7 @@ type keptEngineService struct {
 
 type NodeTrialExecutor struct {
 	StateDir, HostLockPath, HostStatePath string
+	Version                               string
 	ReadyTimeout                          time.Duration
 	AllowUnsafeModel                      bool
 	MemoryOverride                        bool
@@ -54,15 +55,21 @@ func (e *NodeTrialExecutor) Open() error {
 	if err != nil {
 		return err
 	}
+	hostLockDir := ""
+	if p := strings.TrimSpace(e.HostLockPath); p != "" {
+		hostLockDir = filepath.Dir(p)
+	} else if p := strings.TrimSpace(e.HostStatePath); p != "" {
+		hostLockDir = filepath.Dir(p)
+	}
+	sup.ConfigureLocalNode(e.Version, hostLockDir)
 	e.Supervisor = sup
-	e.Supervisor.StopOwned()
 	return nil
 }
 
 func (e *NodeTrialExecutor) Close() {
 	e.ReleaseKeptService(true)
 	if e.Supervisor != nil {
-		e.Supervisor.StopOwned()
+		_ = e.Supervisor.Close()
 	}
 }
 

@@ -16,7 +16,7 @@ import (
 
 	"inferyard/internal/catalog"
 	"inferyard/internal/supervisor/proctree"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 func TestCoreLocalOwnerPrimaryHelper(_ *testing.T) {

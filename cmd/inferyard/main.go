@@ -59,7 +59,7 @@ func init() {
 		version = embedded.ToolVersion()
 	}
 }
-func main() { os.Exit(run(os.Args[1:])) }
+func main() { registerSelfServe(); os.Exit(run(os.Args[1:])) }
 func registerCmds(m map[string]func([]string) int) {
 	for k, v := range m {
 		commandHandlers[k] = v

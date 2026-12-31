@@ -53,7 +53,7 @@ func (c *detachedChild) Poll() (bool, int) {
 func spawnDetachedMatrix(argv []string, logFile *os.File, token string) (SpawnedProcess, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
-	cmd.Env = append(os.Environ(), StartTokenEnv+"="+token, "INFERYARD_NO_DAEMON=1")
+	cmd.Env = append(os.Environ(), StartTokenEnv+"="+token)
 	_ = proctree.IsolateProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err

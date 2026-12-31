@@ -486,8 +486,8 @@ jobs:
           CGO_ENABLED: "1"
         run: |
           set -euo pipefail
-          mise exec -- go test -race ./internal/evidence ./internal/hostlock ./internal/runtime ./internal/store -count=1 -timeout 10m
-          mise exec -- go test -C studio -race . ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp ./internal/remote ./internal/inferyard ./internal/desktop ./internal/l10n -count=1 -timeout 10m
+          mise exec -- go test -race ./internal/evidence ./internal/hostlock ./internal/localnode ./internal/runtime ./internal/store -count=1 -timeout 10m
+          mise exec -- go test -C studio -race . ./internal/core/... ./internal/remotenode ./internal/mcp ./internal/remote ./internal/inferyard ./internal/desktop ./internal/l10n -count=1 -timeout 10m
       - name: Studio pages, design, and dots race-detector tests
         shell: bash
         env:
@@ -1142,8 +1142,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$INFERYARD_HOST_LOCK_DIR"
-          mise exec -- go test -race ./internal/hostlock ./internal/runtime ./internal/store -count=1 -timeout 5m
-          mise exec -- go test -C studio -race ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp -count=1 -timeout 10m
+          mise exec -- go test -race ./internal/hostlock ./internal/localnode ./internal/runtime ./internal/store -count=1 -timeout 5m
+          mise exec -- go test -C studio -race ./internal/core/... ./internal/remotenode ./internal/mcp -count=1 -timeout 10m
       - name: Unsigned macOS DMG packaging smoke
         if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         working-directory: studio

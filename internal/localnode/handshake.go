@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -241,7 +242,11 @@ func EnsureDaemon(ctx context.Context, cfg DialConfig) (*Client, error) {
 		return nil, err
 	}
 
-	args := []string{"node", "serve", "--state-dir", cmp.Or(cfg.StateDir, filepath.Dir(sockPath)), "--socket", sockPath}
+	serveArgs := cfg.DaemonServeArgs
+	if len(serveArgs) == 0 {
+		serveArgs = []string{"node", "serve"}
+	}
+	args := append(slices.Clone(serveArgs), "--state-dir", cmp.Or(cfg.StateDir, filepath.Dir(sockPath)), "--socket", sockPath)
 	if cfg.HostLockDir != "" {
 		args = append(args, "--host-lock-dir", cfg.HostLockDir)
 	}

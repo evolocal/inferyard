@@ -464,7 +464,7 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 			return 0, CommandEnvelope{}, err
 		}
 		exec := NewNodeTrialExecutor(stateDir)
-		exec.HostLockPath, exec.HostStatePath, exec.AllowUnsafeModel, exec.MemoryOverride = opts.HostLockPath, opts.HostStatePath, opts.AllowUnsafeModel, opts.MemoryOverride
+		exec.Version, exec.HostLockPath, exec.HostStatePath, exec.AllowUnsafeModel, exec.MemoryOverride = opts.Version, opts.HostLockPath, opts.HostStatePath, opts.AllowUnsafeModel, opts.MemoryOverride
 		if err := exec.Open(); err != nil {
 			return 0, CommandEnvelope{}, err
 		}

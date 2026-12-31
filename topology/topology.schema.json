@@ -135,7 +135,8 @@
               "tsnet_mesh",
               "udp_broadcast",
               "github_api",
-              "stdio"
+              "stdio",
+              "unix_socket"
             ]
           },
           "auth": {

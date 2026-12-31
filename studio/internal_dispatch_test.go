@@ -13,7 +13,7 @@ import (
 	"inferyard/internal/embedded"
 	"inferyard/internal/matrix"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 func seedStudioMatrixResumeFixture(t *testing.T, ver string) (string, string) {

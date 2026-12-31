@@ -15,7 +15,7 @@ import (
 
 	"inferyard/internal/engine"
 	"inferyard/internal/preparation"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 const primaryObservedRunningState = "running_observed"

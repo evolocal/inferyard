@@ -24,7 +24,7 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/desktop"
 	"inferyard/studio/internal/l10n"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 	"inferyard/studio/internal/mcp"
 	"inferyard/studio/internal/pages"
 )

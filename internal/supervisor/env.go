@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"inferyard/internal/engine"
-	"inferyard/internal/preparation"
 	"inferyard/internal/redaction"
 	"inferyard/internal/supervisor/proctree"
 )
@@ -80,7 +79,7 @@ func SanitizeProcessEnv(opts EnvOptions) []string {
 		injectVLLMLoopbackIPC(environment)
 	}
 	if opts.ApplyFastStart && family != "" {
-		environment = preparation.ApplyFastStartEnvDefaults(family, environment)
+		environment = applyFastStartEnvDefaults(family, environment)
 	}
 
 	keys := make([]string, 0, len(environment))
@@ -95,6 +94,45 @@ func SanitizeProcessEnv(opts EnvOptions) []string {
 		out = append(out, key+"="+environment[key])
 	}
 	return out
+}
+
+func applyFastStartEnvDefaults(family string, env map[string]string) map[string]string {
+	drv, ok := engine.Lookup(family)
+	if !ok {
+		return env
+	}
+	hook, ok := engine.As[engine.EnvHookProvider](drv)
+	if !ok {
+		return env
+	}
+	defaults := hook.DefaultLaunchEnv()
+	if len(defaults) == 0 {
+		return env
+	}
+	if env == nil {
+		env = make(map[string]string, len(defaults))
+	}
+	ci := runtime.GOOS == "windows"
+	for k, v := range defaults {
+		matchedKey, hasVal := "", false
+		for ek, ev := range env {
+			if (ci && strings.EqualFold(ek, k)) || (!ci && ek == k) {
+				matchedKey = ek
+				if strings.TrimSpace(ev) != "" {
+					hasVal = true
+					break
+				}
+			}
+		}
+		if !hasVal {
+			if matchedKey != "" {
+				env[matchedKey] = v
+			} else {
+				env[k] = v
+			}
+		}
+	}
+	return env
 }
 
 func injectVLLMLoopbackIPC(environment map[string]string) {

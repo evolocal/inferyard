@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"inferyard/internal/localnode"
 	"inferyard/internal/platforms"
 	"inferyard/internal/supervisor"
 )
@@ -67,6 +70,55 @@ func (s *ServiceSupervisor) classifyWaitFailure(svc *managedService, reason stri
 		PreloadDetail:  preloadDetail,
 	})
 	return &StartFailureError{Failure: failure}
+}
+
+func (s *ServiceSupervisor) classifyLocalNodeFailure(svc *managedService, rec localnode.ServiceRecord, hasRec bool) error {
+	if !hasRec {
+		return s.classifyWaitFailure(svc, "exited", 0, "")
+	}
+	reason := strings.TrimSpace(rec.ExitReason)
+	if strings.HasPrefix(reason, supervisor.PreloadFailureReasonPrefix) {
+		return s.classifyWaitFailure(svc, reason, 0, "")
+	}
+	if strings.HasPrefix(reason, "readiness_timeout") {
+		return s.classifyWaitFailure(svc, "timeout", 0, "")
+	}
+	exitCode := 0
+	if rec.ExitCode != nil {
+		exitCode = *rec.ExitCode
+	}
+	exitSig := ""
+	if strings.HasPrefix(reason, "signal:") {
+		exitSig = strings.TrimSpace(strings.TrimPrefix(reason, "signal:"))
+	}
+	return s.classifyWaitFailure(svc, "exited", exitCode, exitSig)
+}
+
+func envMapToPairs(raw any) []string {
+	switch m := raw.(type) {
+	case map[string]string:
+		if len(m) == 0 {
+			return nil
+		}
+		out := make([]string, 0, len(m))
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			out = append(out, k+"="+m[k])
+		}
+		return out
+	case map[string]any:
+		if len(m) == 0 {
+			return nil
+		}
+		out := make([]string, 0, len(m))
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			if str, ok := m[k].(string); ok {
+				out = append(out, k+"="+str)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func measureModelPathBytes(params map[string]any) int64 {

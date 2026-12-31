@@ -181,8 +181,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mise exec -- go test -race -exec=true ./internal/evidence ./internal/hostlock ./internal/logging ./internal/runtime ./internal/store
-          mise exec -- go -C studio test -race -exec=true . ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp ./internal/remote ./internal/inferyard ./internal/desktop ./internal/l10n ./internal/pages ./internal/pages/widgets ./internal/design/... ./internal/dots
+          mise exec -- go test -race -exec=true ./internal/evidence ./internal/hostlock ./internal/localnode ./internal/logging ./internal/runtime ./internal/store
+          mise exec -- go -C studio test -race -exec=true . ./internal/core/... ./internal/remotenode ./internal/mcp ./internal/remote ./internal/inferyard ./internal/desktop ./internal/l10n ./internal/pages ./internal/pages/widgets ./internal/design/... ./internal/dots
           mise exec -- go clean -testcache
       - name: Save Go build cache (race)
         if: steps.gobuild.outputs.cache-hit != 'true'
@@ -252,8 +252,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mise exec -- go test -list='^$' ./internal/supervisor/... ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
-          mise exec -- go -C studio test -list='^$' ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/pages ./internal/pages/widgets ./internal/design/... ./internal/dots ./internal/icons/... ./internal/l10n
+          mise exec -- go test -list='^$' ./internal/supervisor/... ./internal/localnode ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
+          mise exec -- go -C studio test -list='^$' ./internal/core/... ./internal/remotenode ./internal/pages ./internal/pages/widgets ./internal/design/... ./internal/dots ./internal/icons/... ./internal/l10n
           mise exec -- go clean -testcache
       - name: Save Go modules cache
         if: steps.gomod.outputs.cache-hit != 'true'

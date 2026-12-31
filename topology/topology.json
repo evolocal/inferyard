@@ -32,6 +32,23 @@
       ]
     },
     {
+      "id": "inferyard-localnode",
+      "kind": "daemon",
+      "runtime": "go-localnode-daemon",
+      "exposure": "loopback",
+      "endpoints": [
+        "unix://~/.inferyard/node/node.sock"
+      ],
+      "source_refs": [
+        "internal/localnode/service.go",
+        "internal/localnode/service_ops.go",
+        "internal/localnode/protocol.go",
+        "internal/localnode/handshake.go",
+        "studio/cmd/inferyardd/node.go",
+        "cmd/inferyard/localnode_serve.go"
+      ]
+    },
+    {
       "id": "inferyard-local-gateway",
       "kind": "daemon",
       "runtime": "go-http-gateway",
@@ -230,6 +247,46 @@
       "source_refs": [
         "cmd/inferyard/launch_gateway.go",
         "internal/clientconnect/gateway_probe.go"
+      ]
+    },
+    {
+      "id": "cli-to-localnode",
+      "from": "inferyard-cli",
+      "to": "inferyard-localnode",
+      "protocol": "unix_socket",
+      "auth": "local_socket",
+      "data_contract": "localnode-rpc.v1",
+      "source_refs": [
+        "internal/localnode/cli_session.go",
+        "internal/matrix/supervisor.go",
+        "internal/tuning/localnode_probe.go",
+        "cmd/inferyard/localnode_serve.go"
+      ]
+    },
+    {
+      "id": "studio-to-localnode",
+      "from": "inferyard-studio",
+      "to": "inferyard-localnode",
+      "protocol": "unix_socket",
+      "auth": "local_socket",
+      "data_contract": "localnode-rpc.v1",
+      "source_refs": [
+        "studio/main.go",
+        "studio/internal/core/local_owner_lifecycle.go",
+        "studio/internal/core/local_owner_delegation.go"
+      ]
+    },
+    {
+      "id": "localnode-to-engines",
+      "from": "inferyard-localnode",
+      "to": "local-inference-engines",
+      "protocol": "http",
+      "auth": "none",
+      "data_contract": "openai-compatible-v1-health-and-unload",
+      "source_refs": [
+        "internal/localnode/service_ops.go",
+        "internal/localnode/readiness.go",
+        "internal/supervisor/probe.go"
       ]
     },
     {

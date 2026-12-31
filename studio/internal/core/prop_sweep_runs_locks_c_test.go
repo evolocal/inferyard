@@ -11,7 +11,7 @@ import (
 
 	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/inferyard"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 
 	"pgregory.net/rapid"
 )

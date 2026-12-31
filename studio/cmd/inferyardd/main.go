@@ -17,7 +17,7 @@ import (
 	"inferyard/internal/matrix"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 const cliRPCTimeout = 10 * time.Second

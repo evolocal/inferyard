@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 func TestMCPLocalOwnerHelper(_ *testing.T) {

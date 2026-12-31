@@ -87,6 +87,8 @@
             "inferyard/internal/engines/*",
             "inferyard/internal/extensions",
             "inferyard/internal/extensions/*",
+            "inferyard/internal/localnode",
+            "inferyard/internal/localnode/*",
             "inferyard/internal/matrix",
             "inferyard/internal/matrix/*",
             "inferyard/internal/platforms",
@@ -134,6 +136,8 @@
             "inferyard/internal/engines/*",
             "inferyard/internal/extensions",
             "inferyard/internal/extensions/*",
+            "inferyard/internal/localnode",
+            "inferyard/internal/localnode/*",
             "inferyard/internal/matrix",
             "inferyard/internal/matrix/*",
             "inferyard/internal/platforms",
@@ -176,6 +180,8 @@
             "inferyard/internal/engines/*",
             "inferyard/internal/extensions",
             "inferyard/internal/extensions/*",
+            "inferyard/internal/localnode",
+            "inferyard/internal/localnode/*",
             "inferyard/internal/matrix",
             "inferyard/internal/matrix/*",
             "inferyard/internal/platforms",
@@ -191,12 +197,31 @@
           ]
         },
         {
+          "name": "Local node daemon does not depend on CLI orchestrators or tuning",
+          "sources": ["internal/localnode/*"],
+          "forbidden_imports": [
+            "inferyard/internal/cleanup",
+            "inferyard/internal/cleanup/*",
+            "inferyard/internal/community",
+            "inferyard/internal/community/*",
+            "inferyard/internal/matrix",
+            "inferyard/internal/matrix/*",
+            "inferyard/internal/progress",
+            "inferyard/internal/progress/*",
+            "inferyard/internal/reporting",
+            "inferyard/internal/reporting/*",
+            "inferyard/internal/tuning",
+            "inferyard/internal/tuning/*"
+          ]
+        },
+        {
           "name": "Core runtime, engine, and platform subsystems do not depend on top-level matrix, community, or cleanup orchestrators",
           "sources": [
             "internal/adapters/*",
             "internal/agentbench/*",
             "internal/engines/*",
             "internal/extensions/*",
+            "internal/localnode/*",
             "internal/platforms/*",
             "internal/preparation/*",
             "internal/provisioning/*",
@@ -229,7 +254,6 @@
           "name": "Studio core and node runtimes do not depend on UI, desktop, or MCP shells",
           "sources": [
             "studio/internal/core/*",
-            "studio/internal/localnode/*",
             "studio/internal/remotenode/*"
           ],
           "forbidden_imports": [
@@ -249,8 +273,8 @@
           "forbidden_imports": [
             "inferyard/studio/internal/core",
             "inferyard/studio/internal/core/*",
-            "inferyard/studio/internal/localnode",
-            "inferyard/studio/internal/localnode/*",
+            "inferyard/internal/localnode",
+            "inferyard/internal/localnode/*",
             "inferyard/studio/internal/remotenode",
             "inferyard/studio/internal/remotenode/*",
             "inferyard/studio/internal/pages",
@@ -373,6 +397,10 @@
           "paths": ["internal/supervisor/*"]
         },
         {
+          "name": "local node supervision daemon",
+          "paths": ["internal/localnode/*"]
+        },
+        {
           "name": "engine tuning",
           "paths": ["internal/tuning/*"]
         },
@@ -485,10 +513,6 @@
         {
           "name": "studio mcp server",
           "paths": ["studio/internal/mcp/*"]
-        },
-        {
-          "name": "studio local node service",
-          "paths": ["studio/internal/localnode/*"]
         },
         {
           "name": "studio remote node agent",

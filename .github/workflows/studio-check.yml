@@ -524,7 +524,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$FULL_CI" = "true" ]; then
-            mise exec -- go test -short ./internal/supervisor/... ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
+            mise exec -- go test -short ./internal/supervisor/... ./internal/localnode ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
           else
             # shellcheck disable=SC2086
             mise exec -- go test -short $WIN_CORE_PKGS
@@ -546,7 +546,6 @@ jobs:
               --also-test ./internal/design/... \
               --also-test ./internal/dots \
               --also-test ./internal/core/... \
-              --also-test ./internal/localnode \
               --also-test ./internal/remotenode \
               --also-test ./cmd/inferyardd \
               --also-test ./internal/icons/... \
@@ -854,7 +853,7 @@ jobs:
           CGO_ENABLED: "1"
         run: >-
           mise exec -- go test -race
-          . ./cmd/inferyardd ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp ./internal/remote ../internal/evidence ../internal/hostlock ../internal/logging ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n
+          . ./cmd/inferyardd ./internal/core/... ../internal/localnode ./internal/remotenode ./internal/mcp ./internal/remote ../internal/evidence ../internal/hostlock ../internal/logging ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n
           -timeout 10m
 
   mq-cross-compile:
@@ -1058,7 +1057,7 @@ jobs:
             go-build-${{ runner.os }}-nocgo-v1-
       - name: Windows OS-sensitive Go core unit tests
         shell: bash
-        run: mise exec -- go test -count=1 ./internal/supervisor/... ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
+        run: mise exec -- go test -count=1 ./internal/supervisor/... ./internal/localnode ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
 
   mq-windows-studio:
     name: merge queue windows studio (windows-2025)
@@ -1103,7 +1102,7 @@ jobs:
             go-build-${{ runner.os }}-nocgo-v1-
       - name: Windows Studio backend unit tests
         shell: bash
-        run: mise exec -- go test -C studio -count=1 ./internal/core/... ./internal/localnode ./internal/remotenode ./cmd/inferyardd
+        run: mise exec -- go test -C studio -count=1 ./internal/core/... ./internal/remotenode ./cmd/inferyardd
 
   mq-windows-ui:
     name: merge queue windows ui & tooling (windows-2025)

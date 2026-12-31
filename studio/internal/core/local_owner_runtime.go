@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 const defaultLocalOwnerWatchInterval = 500 * time.Millisecond
