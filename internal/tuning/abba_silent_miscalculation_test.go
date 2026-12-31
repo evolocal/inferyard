@@ -111,10 +111,10 @@ func TestRunCLITuneRejectsThermalDriftLeaningABBA(t *testing.T) {
 			if abba.Verdict != VerdictLeaning || abba.Stable || !slices.Contains(abba.Reasons, "baseline_drift") {
 				t.Fatalf("setup drift scenario expected VerdictLeaning/baseline_drift, got %+v", abba)
 			}
-			if res.Outcome != VerdictLeaning || res.ErrorCode != "abba_baseline_drift" || len(res.Overlay.Args) != 0 {
+			if res.Outcome != VerdictLeaning || res.ErrorCode != "abba_baseline_drift" || !res.Overlay.IsEmpty() || res.Overlay.GainPct != nil {
 				t.Fatalf(
-					"RunCLITune(%s) must downgrade to leaning without candidate args on baseline drift: outcome=%q errCode=%q overlay=%+v abba=%+v",
-					mode, res.Outcome, res.ErrorCode, res.Overlay.Args, abba,
+					"RunCLITune(%s) must downgrade to leaning with empty overlay on baseline drift: outcome=%q errCode=%q overlay=%+v abba=%+v",
+					mode, res.Outcome, res.ErrorCode, res.Overlay, abba,
 				)
 			}
 		})
@@ -166,8 +166,8 @@ func TestRunCLITuneRoomGoalDriftAndStability(t *testing.T) {
 	if !ok || driftABBA.Stable {
 		t.Fatalf("expected unstable ABBA for drifting room baseline, got %+v", drifting.RawResult["abba"])
 	}
-	if drifting.Outcome != VerdictLeaning || drifting.ErrorCode != "abba_baseline_drift" || len(drifting.Overlay.Args) != 0 {
-		t.Fatalf("room goal must downgrade to leaning on drifting baseline: outcome=%q errCode=%q overlay=%+v abba=%+v", drifting.Outcome, drifting.ErrorCode, drifting.Overlay.Args, driftABBA)
+	if drifting.Outcome != VerdictLeaning || drifting.ErrorCode != "abba_baseline_drift" || !drifting.Overlay.IsEmpty() || drifting.Overlay.GainPct != nil {
+		t.Fatalf("room goal must downgrade to leaning with empty overlay on drifting baseline: outcome=%q errCode=%q overlay=%+v abba=%+v", drifting.Outcome, drifting.ErrorCode, drifting.Overlay, driftABBA)
 	}
 
 	stable, err := RunCLITune(context.Background(), CLITuneRequest{

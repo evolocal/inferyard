@@ -374,6 +374,8 @@ func EvaluateABBA(s ABBASeries) ABBAResult {
 			reasons = append(reasons, "performance_regression")
 			if res.DriftP10 != nil && !res.Stable {
 				reasons = append(reasons, "baseline_drift")
+				res.Verdict, res.Reasons = VerdictLeaning, sortedUniqueStrings(reasons)
+				return res
 			}
 			res.Verdict, res.Reasons = VerdictFailed, sortedUniqueStrings(reasons)
 			return res

@@ -542,15 +542,16 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 	finalMemSavedPct, finalChosenMem, pairsCount, fasterPairs = abbaMemSaved, abbaCandMem, abbaPairs, abbaFaster
 	if !abbaOK {
 		outcome, errCode, msg := cliABBAUnconfirmedOutcome(abbaRes)
-		if outcome == VerdictLeaning {
-			rawSummary["unconfirmed_winner_arm"] = winner.name
-		}
-		emit("done", "", msg)
 		ov := AutoTuneOverlay{
 			Source: strat.SourceID(), AnswerClass: "exact", Mode: mode, Use: use, Goal: goal,
 			GainPct: &finalGainPct, BaseDecodeTokS: &finalBaseDecode, ChosenDecodeTokS: &finalBaseDecode,
 			Pairs: pairsCount, FasterPairs: fasterPairs,
 		}
+		if outcome == VerdictLeaning {
+			rawSummary["unconfirmed_winner_arm"] = winner.name
+			ov = AutoTuneOverlay{}
+		}
+		emit("done", "", msg)
 		return AutoTuneResult{
 			Outcome: outcome, Supported: true, ErrorCode: errCode, Message: msg, Overlay: ov,
 			GainPct: &finalGainPct, BaseDecodeTokS: &finalBaseDecode, ChosenDecodeTokS: &finalBaseDecode,

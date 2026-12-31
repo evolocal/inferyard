@@ -328,7 +328,7 @@ exit 0
 			"per_request": map[string]any{"draft_len": 4},
 		},
 	}, StrataTuneOptions{Mode: "quick", Goal: "speed", Use: "chat"}, 0)
-	if leaningErr != nil || leaningRes.Outcome != VerdictLeaning || leaningRes.ErrorCode != "abba_baseline_drift" || leaningRes.Overlay.HasChanges() {
-		t.Fatalf("leaning result must keep leaning outcome and strip candidate settings: res=%+v err=%v", leaningRes, leaningErr)
+	if leaningErr != nil || leaningRes.Outcome != VerdictLeaning || leaningRes.ErrorCode != "abba_baseline_drift" || !leaningRes.Overlay.IsEmpty() || leaningRes.Overlay.GainPct != nil || leaningRes.GainPct == nil || *leaningRes.GainPct != 8.5 {
+		t.Fatalf("leaning result must keep measurement gain while clearing applicable overlay: res=%+v err=%v", leaningRes, leaningErr)
 	}
 }

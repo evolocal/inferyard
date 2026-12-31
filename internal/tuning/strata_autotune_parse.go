@@ -412,15 +412,14 @@ func parseStrataTuneResultObj(resObj map[string]any, opts StrataTuneOptions, exi
 	if err != nil {
 		return StrataTuneResult{Outcome: "failed", Supported: true, Message: err.Error()}, err
 	}
-	outcome := "no_gain"
+	outcome, overlay := "no_gain", sanitized
 	if rawOutcome == VerdictLeaning {
-		outcome = VerdictLeaning
-		sanitized.Args, sanitized.Env, sanitized.PerRequest = nil, nil, nil
+		outcome, overlay = VerdictLeaning, StrataTuneOverlay{}
 	} else if rawOutcome == "improved" || rawOutcome == "tuned" || (rawOutcome == "" && (sanitized.HasChanges() || (sanitized.GainPct != nil && *sanitized.GainPct > 0))) {
 		outcome = "tuned"
 	}
 	return StrataTuneResult{
-		Outcome: outcome, Supported: true, ErrorCode: errCode, Message: msg, Overlay: sanitized,
+		Outcome: outcome, Supported: true, ErrorCode: errCode, Message: msg, Overlay: overlay,
 		GainPct: sanitized.GainPct, BaseDecodeTokS: sanitized.BaseDecodeTokS, ChosenDecodeTokS: sanitized.ChosenDecodeTokS,
 		Pairs: sanitized.Pairs, FasterPairs: sanitized.FasterPairs, AnswerClass: sanitized.AnswerClass,
 		AnswerNotice: sanitized.AnswerNotice, RawResult: maps.Clone(resObj),

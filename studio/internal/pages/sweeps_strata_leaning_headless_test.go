@@ -44,6 +44,19 @@ func TestStrataAutoTuneLeaningDriftCardHeadless(t *testing.T) {
 			if gotProg != tr("sweep.strata.progress.abba_baseline_drift") {
 				t.Fatalf("localizedAutoTuneProgressDetail(%s) = %q, want %q", lang, gotProg, tr("sweep.strata.progress.abba_baseline_drift"))
 			}
+
+			gain := 8.5
+			strataJob := &core.StrataAutoTuneJob{
+				ID: "job-leaning-strata", State: core.StrataTuneStateDone, Engine: "strata", Family: "strata", Model: mod.Name, ContextSize: 8192,
+				Result: &tuning.StrataTuneResult{
+					Outcome: tuning.VerdictLeaning, Supported: true, ErrorCode: "abba_baseline_drift", GainPct: &gain,
+					Overlay: tuning.StrataTuneOverlay{Source: "strata_auto", GainPct: &gain},
+				},
+			}
+			preset := s.buildPresetFromStrataTuneJob(strataJob, "")
+			if preset.StrataTuning != nil || len(preset.ExtraArgs) != 0 {
+				t.Fatalf("leaning launch preset must not carry unconfirmed tuning overlay: %+v", preset)
+			}
 		})
 	}
 }

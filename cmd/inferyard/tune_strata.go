@@ -156,7 +156,7 @@ func handleTuneStrata(args []string) int {
 	}
 
 	writtenPath := ""
-	if res.Outcome == "tuned" || a.has("out") {
+	if res.Outcome == "tuned" || (a.has("out") && res.Outcome != tuning.VerdictLeaning) {
 		outPath := a.s("out")
 		if outPath == "" {
 			cwd, cErr := os.Getwd()

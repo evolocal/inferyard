@@ -232,5 +232,11 @@ func TestCLIComparePlanAndEnginesTuning(t *testing.T) {
 		want(t, c == exitOK, "drift compare: %d %q", c, e)
 		driftDoc := decodeJSONEnv(t, string(must(os.ReadFile(filepath.Join(outDrift, "tuning-comparison.json")))(t)))
 		want(t, driftDoc["verdict"] == tuning.VerdictLeaning && driftDoc["abba"].(M)["stable"] == false && slices.Contains(stringSliceFromAny(driftDoc["reasons"]), "baseline_drift"), "drift downgrade doc: %+v", driftDoc)
+		batchDriftReg, _ := sealBatch(nil, nil, nil, []float64{50, 48, 49, 60}, -1)
+		outDriftReg := filepath.Join(t.TempDir(), "odr")
+		c, _, e = runCmp("--plan", planDir, "--batch", batchDriftReg, "--out", outDriftReg)
+		want(t, c == exitOK, "drift regression compare: %d %q", c, e)
+		driftRegDoc := decodeJSONEnv(t, string(must(os.ReadFile(filepath.Join(outDriftReg, "tuning-comparison.json")))(t)))
+		want(t, driftRegDoc["verdict"] == tuning.VerdictLeaning && driftRegDoc["abba"].(M)["stable"] == false && slices.Contains(stringSliceFromAny(driftRegDoc["reasons"]), "baseline_drift") && slices.Contains(stringSliceFromAny(driftRegDoc["reasons"]), "performance_regression"), "drift regression downgrade doc: %+v", driftRegDoc)
 	})
 }
