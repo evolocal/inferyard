@@ -35,6 +35,12 @@ func TestCoreLocalOwnerDelegationHelper(_ *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		})
+		if sm := os.Getenv("INFERYARD_CORE_LOCALOWNER_SERVED_MODEL"); sm != "" {
+			mux.HandleFunc("/v1/models", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"object":"list","data":[{"id":%q,"context_length":4096}]}`, sm)
+			})
+		}
 		srv := &http.Server{Addr: addr, Handler: mux}
 		go func() { _ = srv.ListenAndServe() }()
 	}
@@ -331,38 +337,41 @@ func TestLocalOwnerDelegationReadinessGuardsPortDeltaAndOrphanStop(t *testing.T)
 
 	readyStartup := baseStartup
 	readyStartup.ServiceID = "svc-r2-ready"
+	readyStartup.ServedModel = "Qwen3-8B-Q4_K_M"
+	readyStartup.ContextSize = 8192
 	readyStartup.Environment = map[string]string{
-		"INFERYARD_CORE_LOCALOWNER_HELPER":    "1",
-		"INFERYARD_CORE_LOCALOWNER_HTTP_ADDR": fmt.Sprintf("127.0.0.1:%d", port),
+		"INFERYARD_CORE_LOCALOWNER_HELPER":       "1",
+		"INFERYARD_CORE_LOCALOWNER_HTTP_ADDR":    fmt.Sprintf("127.0.0.1:%d", port),
+		"INFERYARD_CORE_LOCALOWNER_SERVED_MODEL": "actual-served-id",
 	}
 	stReady, apiErr := svc.startManagedServiceLocked(readyStartup, "qwen3-llama-8192", "svc-r2-ready", 0, ws)
 	if apiErr != nil {
 		t.Fatalf("restart on same port failed: %+v", apiErr)
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	readyPublished := false
+	var readyRoute GatewayRoute
 	for time.Now().Before(deadline) {
 		for _, r := range svc.GatewayRoutes() {
 			if r.ServiceID == stReady.ServiceID {
-				readyPublished = true
+				readyRoute = r
 			}
 		}
-		if readyPublished {
+		if readyRoute.ServiceID != "" {
 			break
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
-	if !readyPublished {
-		t.Fatalf("ready delegated service never transitioned to running/gateway route")
+	if readyRoute.ServiceID == "" || readyRoute.UpstreamModel != "actual-served-id" || readyRoute.ContextWindow != 4096 {
+		t.Fatalf("ready delegated service missing observed metadata: %+v", readyRoute)
 	}
-	peerPublished := false
+	var peerRoute GatewayRoute
 	for _, r := range peer.GatewayRoutes() {
 		if r.ServiceID == stReady.ServiceID {
-			peerPublished = true
+			peerRoute = r
 		}
 	}
-	if !peerPublished {
-		t.Fatalf("peer client did not observe gateway route after service became ready")
+	if peerRoute.ServiceID == "" || peerRoute.UpstreamModel != "actual-served-id" || peerRoute.ContextWindow != 4096 {
+		t.Fatalf("peer client did not observe gateway route metadata: %+v", peerRoute)
 	}
 
 	_, cur, rErr := svc.ReadNodeRuntime(LocalNodeID)

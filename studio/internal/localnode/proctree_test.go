@@ -2,6 +2,7 @@ package localnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -359,5 +361,35 @@ func TestCheckIdentityTreatsESRCHAsGone(t *testing.T) {
 	}, 4242, 100, false)
 	if err != nil || alive {
 		t.Fatalf("checkIdentity(ESRCH) = (%v, %v), want (false, nil)", alive, err)
+	}
+}
+
+func TestVerifyAndStopHandlesPermissionDeniedDuringExit(t *testing.T) {
+	var calls atomic.Int32
+	opsExit := ProcessOps{
+		ReadTicks: func(_ int64) (int64, error) {
+			if calls.Add(1) <= 3 {
+				return 1111, nil
+			}
+			return 0, os.ErrNotExist
+		},
+		Signal: func(_ int64, _ os.Signal) error {
+			return fmt.Errorf("TerminateProcess: %w", os.ErrPermission)
+		},
+		GracefulWait: 200 * time.Millisecond,
+	}
+	if err := VerifyAndStop(opsExit, 1712, 1111, nil); err != nil {
+		t.Fatalf("expected nil when dying process finishes after permission error, got %v", err)
+	}
+
+	opsAlive := ProcessOps{
+		ReadTicks: func(_ int64) (int64, error) { return 1111, nil },
+		Signal: func(_ int64, _ os.Signal) error {
+			return fmt.Errorf("TerminateProcess: %w", os.ErrPermission)
+		},
+		GracefulWait: 40 * time.Millisecond,
+	}
+	if err := VerifyAndStop(opsAlive, 1713, 1111, nil); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("expected permission error when process stays alive, got %v", err)
 	}
 }

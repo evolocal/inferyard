@@ -13,7 +13,7 @@ import (
 	"inferyard/internal/supervisor/proctree"
 )
 
-const serviceCols = `service_id, owner_client_id, owner_kind, cmd, args_json, pid, start_ticks, retention, state, endpoint, model, engine, port, log_file, workers_json, extra_args_json, origin, created_at, updated_at`
+const serviceCols = `service_id, owner_client_id, owner_kind, cmd, args_json, pid, start_ticks, retention, state, endpoint, model, served_model, context_size, require_mlx_vlm, engine, port, log_file, workers_json, extra_args_json, origin, created_at, updated_at`
 
 type Store struct{ db *store.DB }
 
@@ -25,9 +25,9 @@ func OpenStore(dbPath string) (*Store, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var ver int
-	if err = db.Writer.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&ver); err == nil && ver > 2 {
-		err = fmt.Errorf("unsupported sqlite schema version %d > 2", ver)
-	} else if err == nil && ver < 2 {
+	if err = db.Writer.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&ver); err == nil && ver > 3 {
+		err = fmt.Errorf("unsupported sqlite schema version %d > 3", ver)
+	} else if err == nil && ver < 3 {
 		err = db.WriteTx(ctx, func(tx *sql.Tx) error {
 			var stmts []string
 			if ver < 1 {
@@ -36,10 +36,15 @@ func OpenStore(dbPath string) (*Store, error) {
 					`CREATE TABLE IF NOT EXISTS jobs (job_id TEXT PRIMARY KEY, owner_client_id TEXT NOT NULL, owner_kind TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`,
 				}
 			}
-			for _, col := range []string{"endpoint TEXT NOT NULL DEFAULT ''", "model TEXT NOT NULL DEFAULT ''", "engine TEXT NOT NULL DEFAULT ''", "port INTEGER NOT NULL DEFAULT 0", "log_file TEXT NOT NULL DEFAULT ''", "workers_json TEXT NOT NULL DEFAULT ''", "extra_args_json TEXT NOT NULL DEFAULT ''", "origin TEXT NOT NULL DEFAULT ''"} {
+			if ver < 2 {
+				for _, col := range []string{"endpoint TEXT NOT NULL DEFAULT ''", "model TEXT NOT NULL DEFAULT ''", "engine TEXT NOT NULL DEFAULT ''", "port INTEGER NOT NULL DEFAULT 0", "log_file TEXT NOT NULL DEFAULT ''", "workers_json TEXT NOT NULL DEFAULT ''", "extra_args_json TEXT NOT NULL DEFAULT ''", "origin TEXT NOT NULL DEFAULT ''"} {
+					stmts = append(stmts, "ALTER TABLE services ADD COLUMN "+col+";")
+				}
+			}
+			for _, col := range []string{"served_model TEXT NOT NULL DEFAULT ''", "context_size INTEGER NOT NULL DEFAULT 0", "require_mlx_vlm INTEGER NOT NULL DEFAULT 0"} {
 				stmts = append(stmts, "ALTER TABLE services ADD COLUMN "+col+";")
 			}
-			for _, stmt := range append(stmts, "PRAGMA user_version = 2;") {
+			for _, stmt := range append(stmts, "PRAGMA user_version = 3;") {
 				if _, e := tx.ExecContext(ctx, stmt); e != nil {
 					return e
 				}
@@ -94,10 +99,27 @@ func marshalSlice[T any](items []T, empty string) string {
 	return string(b)
 }
 
+func boolToInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
 func (s *Store) UpsertService(ctx context.Context, r ServiceRecord) error {
-	_, err := s.execTx(ctx, `INSERT INTO services (`+serviceCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(service_id) DO UPDATE SET owner_client_id=excluded.owner_client_id, owner_kind=excluded.owner_kind, cmd=excluded.cmd, args_json=excluded.args_json, pid=excluded.pid, start_ticks=excluded.start_ticks, retention=excluded.retention, state=excluded.state, endpoint=excluded.endpoint, model=excluded.model, engine=excluded.engine, port=excluded.port, log_file=excluded.log_file, workers_json=excluded.workers_json, extra_args_json=excluded.extra_args_json, origin=excluded.origin, created_at=excluded.created_at, updated_at=excluded.updated_at;`,
-		r.ServiceID, r.OwnerClientID, r.OwnerKind, r.Cmd, marshalSlice(r.Args, "[]"), r.PID, r.StartTicks, r.Retention, r.State, r.Endpoint, r.Model, r.Engine, r.Port, r.LogFile, marshalSlice(r.Workers, ""), marshalSlice(r.ExtraArgs, ""), r.Origin, r.CreatedAt, r.UpdatedAt)
+	_, err := s.execTx(ctx, `INSERT INTO services (`+serviceCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(service_id) DO UPDATE SET owner_client_id=excluded.owner_client_id, owner_kind=excluded.owner_kind, cmd=excluded.cmd, args_json=excluded.args_json, pid=excluded.pid, start_ticks=excluded.start_ticks, retention=excluded.retention, state=excluded.state, endpoint=excluded.endpoint, model=excluded.model, served_model=excluded.served_model, context_size=excluded.context_size, require_mlx_vlm=excluded.require_mlx_vlm, engine=excluded.engine, port=excluded.port, log_file=excluded.log_file, workers_json=excluded.workers_json, extra_args_json=excluded.extra_args_json, origin=excluded.origin, created_at=excluded.created_at, updated_at=excluded.updated_at;`,
+		r.ServiceID, r.OwnerClientID, r.OwnerKind, r.Cmd, marshalSlice(r.Args, "[]"), r.PID, r.StartTicks, r.Retention, r.State, r.Endpoint, r.Model, r.ServedModel, r.ContextSize, boolToInt(r.RequireMLXVLM), r.Engine, r.Port, r.LogFile, marshalSlice(r.Workers, ""), marshalSlice(r.ExtraArgs, ""), r.Origin, r.CreatedAt, r.UpdatedAt)
 	return err
+}
+func (s *Store) UpdateServiceReadyIfMatch(ctx context.Context, id string, pid, ticks int64, servedModel string, contextSize int64, updatedAt string) (bool, error) {
+	sm := strings.TrimSpace(servedModel)
+	res, err := s.execTx(ctx, `UPDATE services SET state=?, served_model=CASE WHEN ? != '' THEN ? ELSE served_model END, context_size=CASE WHEN ? > 0 THEN ? ELSE context_size END, updated_at=? WHERE service_id=? AND pid=? AND start_ticks=? AND state=?;`,
+		ServiceStateRunning, sm, sm, contextSize, contextSize, updatedAt, id, pid, ticks, ServiceStateStarting)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 func (s *Store) UpdateServiceStateIfMatch(ctx context.Context, id string, pid, ticks int64, state, updatedAt string) (bool, error) {
 	q, args := `UPDATE services SET state=?, updated_at=? WHERE service_id=? AND pid=? AND start_ticks=?`, []any{state, updatedAt, id, pid, ticks}
@@ -165,9 +187,11 @@ func (s *Store) ListJobs(ctx context.Context) ([]JobRecord, error) {
 
 func scanServiceRow(sc interface{ Scan(dest ...any) error }) (rec ServiceRecord, err error) {
 	var a, w, x string
-	if err = sc.Scan(&rec.ServiceID, &rec.OwnerClientID, &rec.OwnerKind, &rec.Cmd, &a, &rec.PID, &rec.StartTicks, &rec.Retention, &rec.State, &rec.Endpoint, &rec.Model, &rec.Engine, &rec.Port, &rec.LogFile, &w, &x, &rec.Origin, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+	var reqVLM int
+	if err = sc.Scan(&rec.ServiceID, &rec.OwnerClientID, &rec.OwnerKind, &rec.Cmd, &a, &rec.PID, &rec.StartTicks, &rec.Retention, &rec.State, &rec.Endpoint, &rec.Model, &rec.ServedModel, &rec.ContextSize, &reqVLM, &rec.Engine, &rec.Port, &rec.LogFile, &w, &x, &rec.Origin, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 		return ServiceRecord{}, err
 	}
+	rec.RequireMLXVLM = reqVLM != 0
 	for i, raw := range []string{a, w, x} {
 		dst := []any{&rec.Args, &rec.Workers, &rec.ExtraArgs}[i]
 		if s := strings.TrimSpace(raw); s != "" && s != "null" && s != "[]" {

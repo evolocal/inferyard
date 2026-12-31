@@ -47,15 +47,16 @@ func (d *Daemon) probeState(pid, startTicks int64) string {
 	return ServiceStateExited
 }
 
-func (d *Daemon) adoptPersistedServices() error {
+func (d *Daemon) adoptPersistedServices() ([]ServiceRecord, error) {
 	ctx, cancel := dbCtx()
 	defer cancel()
 	records, err := d.store.ListServices(ctx)
 	if err != nil {
 		d.logger().Error("localnode_adopt_list_failed", "error", err)
-		return err
+		return nil, err
 	}
 	now := nowRFC3339()
+	var pendingReadiness []ServiceRecord
 	for _, rec := range records {
 		if rec.State == ServiceStateRunning || rec.State == ServiceStateStarting || rec.State == ServiceStateIdentityUnverified {
 			next := d.probeState(rec.PID, rec.StartTicks)
@@ -80,7 +81,7 @@ func (d *Daemon) adoptPersistedServices() error {
 					d.refreshServiceWorkers(rec)
 				}
 				if rec.State == ServiceStateStarting {
-					d.startReadinessMonitor(rec, rec.Engine, false, 0, nil)
+					pendingReadiness = append(pendingReadiness, rec)
 				}
 			} else if len(rec.Workers) > 0 {
 				_ = d.sweepServiceWorkers(rec.ServiceID, rec.PID, rec.StartTicks, rec.Workers)
@@ -88,7 +89,7 @@ func (d *Daemon) adoptPersistedServices() error {
 			}
 		}
 	}
-	return nil
+	return pendingReadiness, nil
 }
 
 func (d *Daemon) adoptLivenessLoop() {
@@ -182,23 +183,17 @@ func VerifyAndStop(ops ProcessOps, pid, want int64, reaped <-chan struct{}) erro
 	if ops.Signal != nil {
 		sigFn = ops.Signal
 	}
-	for _, step := range []struct {
-		sig  os.Signal
-		wait time.Duration
-	}{{syscall.SIGTERM, cmp.Or(ops.GracefulWait, 1500*time.Millisecond)}, {os.Kill, time.Second}} {
-		if err := sigFn(pid, step.sig); err != nil && !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.ESRCH) {
-			return fmt.Errorf("signal %v pid=%d: %w", step.sig, pid, err)
-		}
-		for deadline := time.Now().Add(step.wait); ; {
+	waitExit := func(wait time.Duration) (bool, error) {
+		for deadline := time.Now().Add(wait); ; {
 			if isReaped(reaped) {
-				return nil
+				return true, nil
 			}
 			if a, err := checkIdentity(ops, pid, want, true); err != nil || !a {
-				return err
+				return true, err
 			}
 			rem := time.Until(deadline)
 			if rem <= 0 {
-				break
+				return false, nil
 			}
 			t := time.NewTimer(min(10*time.Millisecond, rem))
 			select {
@@ -206,6 +201,32 @@ func VerifyAndStop(ops ProcessOps, pid, want int64, reaped <-chan struct{}) erro
 				t.Stop()
 			case <-t.C:
 			}
+		}
+	}
+	for _, step := range []struct {
+		sig  os.Signal
+		wait time.Duration
+	}{{syscall.SIGTERM, cmp.Or(ops.GracefulWait, 1500*time.Millisecond)}, {os.Kill, time.Second}} {
+		if err := sigFn(pid, step.sig); err != nil && !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.ESRCH) {
+			if isReaped(reaped) {
+				return nil
+			}
+			if a, idErr := checkIdentity(ops, pid, want, true); idErr == nil && !a {
+				return nil
+			}
+			if errors.Is(err, os.ErrPermission) {
+				if gone, idErr := waitExit(step.wait); idErr != nil {
+					return idErr
+				} else if gone {
+					return nil
+				}
+			}
+			return fmt.Errorf("signal %v pid=%d: %w", step.sig, pid, err)
+		}
+		if gone, idErr := waitExit(step.wait); idErr != nil {
+			return idErr
+		} else if gone {
+			return nil
 		}
 	}
 	return fmt.Errorf("process pid=%d did not exit after SIGKILL", pid)

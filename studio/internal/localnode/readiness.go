@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/supervisor"
 )
 
@@ -14,6 +15,20 @@ const (
 	defaultReadinessPollInterval = 100 * time.Millisecond
 	defaultReadinessTimeout      = 10 * time.Minute
 )
+
+func resolveReadinessFamily(fam string, rec ServiceRecord) string {
+	trimmed := strings.TrimSpace(fam)
+	if trimmed != "" {
+		if d, ok := engine.Lookup(trimmed); ok {
+			return d.ID()
+		}
+		if inferred := resolveFamily("", rec.Cmd, rec.Args); inferred != "" {
+			return inferred
+		}
+		return trimmed
+	}
+	return resolveFamily("", rec.Cmd, rec.Args)
+}
 
 func (d *Daemon) startReadinessMonitor(rec ServiceRecord, fam string, reqMLXVLM bool, readyTimeout time.Duration, reaped <-chan struct{}) {
 	ep := strings.TrimSpace(rec.Endpoint)
@@ -29,7 +44,7 @@ func (d *Daemon) startReadinessMonitor(rec ServiceRecord, fam string, reqMLXVLM 
 	d.mu.Unlock()
 
 	timeout := cmp.Or(readyTimeout, defaultReadinessTimeout)
-	resolvedFam := cmp.Or(strings.TrimSpace(fam), resolveFamily("", rec.Cmd, rec.Args))
+	resolvedFam := resolveReadinessFamily(fam, rec)
 
 	go func() {
 		defer d.wg.Done()
@@ -57,7 +72,7 @@ func (d *Daemon) startReadinessMonitor(rec ServiceRecord, fam string, reqMLXVLM 
 			if !d.isServiceStillStarting(rec.ServiceID, rec.PID, rec.StartTicks) {
 				return
 			}
-			res := supervisor.ProbeHealth(probeCtx, health, supervisor.HealthProbeOptions{
+			res := supervisor.ProbeHealthWithMetadata(probeCtx, health, supervisor.HealthProbeOptions{
 				Endpoint:            ep,
 				Family:              resolvedFam,
 				AllowModelsFallback: true,
@@ -68,20 +83,20 @@ func (d *Daemon) startReadinessMonitor(rec ServiceRecord, fam string, reqMLXVLM 
 			if probeCtx.Err() != nil {
 				return
 			}
-			useModelsFallback = useModelsFallback || res.UseModelsFallback
-			if res.Ready {
+			useModelsFallback = useModelsFallback || res.Health.UseModelsFallback
+			if res.Health.Ready {
 				ctx, cancel := dbCtx()
-				_, _ = d.markServiceReady(ctx, rec.ServiceID, rec.PID, rec.StartTicks)
+				_, _ = d.markServiceReady(ctx, rec.ServiceID, rec.PID, rec.StartTicks, res.ServedModel, res.ContextWindow)
 				cancel()
 				return
 			}
-			if res.FatalErr != "" || time.Now().After(deadline) {
+			if res.Health.FatalErr != "" || time.Now().After(deadline) {
 				d.logger().Warn("localnode_service_readiness_failed",
 					"service_id", rec.ServiceID,
 					"pid", rec.PID,
 					"endpoint", ep,
-					"fatal_err", res.FatalErr,
-					"failure_reason", res.FailureReason,
+					"fatal_err", res.Health.FatalErr,
+					"failure_reason", res.Health.FailureReason,
 				)
 				if d.isServiceStillStarting(rec.ServiceID, rec.PID, rec.StartTicks) {
 					ctx, cancel := dbCtx()

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/preparation"
 	"inferyard/studio/internal/localnode"
 )
@@ -161,10 +162,12 @@ func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, 
 		StartedAt:  r.CreatedAt,
 		State:      state,
 		Pid:        r.PID,
-		Endpoint:   r.Endpoint,
-		Port:       r.Port,
-		Model:      r.Model,
-		LogPath:    r.LogFile,
+		Endpoint:    r.Endpoint,
+		Port:        r.Port,
+		Model:       r.Model,
+		ServedModel: r.ServedModel,
+		ContextSize: r.ContextSize,
+		LogPath:     r.LogFile,
 		ExtraArgs:  slices.Clone(r.ExtraArgs),
 		Error:      stateErr,
 	}
@@ -179,12 +182,12 @@ func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, 
 		p.ModelName = meta.ModelName
 		p.PresetName = meta.PresetName
 		p.ModelKind = meta.ModelKind
-		p.ServedModel = meta.ServedModel
+		p.ServedModel = cmp.Or(r.ServedModel, meta.ServedModel)
 		p.Port = cmp.Or(p.Port, meta.Port)
 		p.RequestedPort = meta.RequestedPort
 		p.LANAccess = meta.LANAccess
 		p.EstimatedMemoryGB = meta.EstimatedMemoryGB
-		p.ContextSize = meta.ContextSize
+		p.ContextSize = cmp.Or(r.ContextSize, meta.ContextSize)
 		p.GPULayers = cloneValPtr(meta.GPULayers)
 		p.Threads = cloneValPtr(meta.Threads)
 		if len(p.ExtraArgs) == 0 {
@@ -205,6 +208,7 @@ func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, 
 		p.Model = cmp.Or(p.Model, prev.Model)
 		p.ModelName = cmp.Or(p.ModelName, prev.ModelName)
 		p.ServedModel = cmp.Or(p.ServedModel, prev.ServedModel)
+		p.ContextSize = cmp.Or(p.ContextSize, prev.ContextSize)
 		p.Family = cmp.Or(p.Family, prev.Family)
 		p.EngineName = cmp.Or(p.EngineName, prev.EngineName)
 		p.LogPath = cmp.Or(p.LogPath, prev.LogPath)
@@ -429,10 +433,12 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		LANAccess:        st.LANAccess,
 		InitialState:     localnode.ServiceStateStarting,
 		ReadyTimeoutMs:   readyTimeout.Milliseconds(),
-		RequireMLXVLM:    ownerUsesMLXVLMServer(engineOwner{Family: st.Family, ModelKind: st.ModelKind, Adapter: st.Adapter}),
+		RequireMLXVLM:    engine.MLXArgsUseVLMServer(st.Args) || ownerUsesMLXVLMServer(engineOwner{Family: st.Family, Executable: st.Path, Model: st.ModelPath, ServedModel: st.ServedModel, ModelKind: st.ModelKind, Adapter: st.Adapter}),
 		Retention:        localnode.RetentionKeepOnExit,
 		Endpoint:         endpoint,
 		Model:            cmp.Or(st.ModelPath, st.ModelName),
+		ServedModel:      st.ServedModel,
+		ContextSize:      st.ContextSize,
 		Engine:           cmp.Or(st.EngineName, st.Family),
 		Port:             port,
 		LogFile:          logPath,

@@ -48,8 +48,9 @@ func TestStoreMigrationCRUDAndInvariants(t *testing.T) {
 	rec := ServiceRecord{
 		ServiceID: "svc-v2", OwnerClientID: "studio-1", OwnerKind: ClientKindStudio,
 		Cmd: "/usr/bin/llama-server", Args: []string{"--port", "8080"}, PID: 99, StartTicks: 777,
-		Retention: RetentionKeepOnExit, State: ServiceStateRunning,
-		Endpoint: "http://127.0.0.1:8080", Model: "qwen.gguf", Engine: "llama-cpp", Port: 8080,
+		Retention: RetentionKeepOnExit, State: ServiceStateStarting,
+		Endpoint: "http://127.0.0.1:8080", Model: "qwen.gguf", ServedModel: "launch-model", ContextSize: 8192,
+		RequireMLXVLM: true, Engine: "llama-cpp", Port: 8080,
 		LogFile: "/tmp/s.log", Workers: []proctree.Identity{{PID: 100, StartTicks: 778}},
 		ExtraArgs: []string{"--flash-attn"}, Origin: "studio", CreatedAt: nowRFC3339(), UpdatedAt: nowRFC3339(),
 	}
@@ -57,8 +58,18 @@ func TestStoreMigrationCRUDAndInvariants(t *testing.T) {
 		t.Fatalf("UpsertService: %v", err)
 	}
 	got, found, err := st.GetService(ctx, "svc-v2")
-	if err != nil || !found || got.Endpoint != rec.Endpoint || got.Port != 8080 || !reflect.DeepEqual(got.Workers, rec.Workers) || !reflect.DeepEqual(got.ExtraArgs, rec.ExtraArgs) {
-		t.Fatalf("GetService v2 mismatch: %+v", got)
+	if err != nil || !found || got.Endpoint != rec.Endpoint || got.Port != 8080 || got.ServedModel != "launch-model" || got.ContextSize != 8192 || !got.RequireMLXVLM || !reflect.DeepEqual(got.Workers, rec.Workers) || !reflect.DeepEqual(got.ExtraArgs, rec.ExtraArgs) {
+		t.Fatalf("GetService v3 mismatch: %+v", got)
+	}
+	if upd, err := st.UpdateServiceReadyIfMatch(ctx, "svc-v2", 99, 777, "actual-model", 4096, nowRFC3339()); err != nil || !upd {
+		t.Fatalf("UpdateServiceReadyIfMatch failed: (%v, %v)", upd, err)
+	}
+	if upd, err := st.UpdateServiceReadyIfMatch(ctx, "svc-v2", 99, 777, "late-model", 1024, nowRFC3339()); err != nil || upd {
+		t.Fatalf("UpdateServiceReadyIfMatch should not update non-starting row: (%v, %v)", upd, err)
+	}
+	got, found, err = st.GetService(ctx, "svc-v2")
+	if err != nil || !found || got.State != ServiceStateRunning || got.ServedModel != "actual-model" || got.ContextSize != 4096 {
+		t.Fatalf("GetService after ready mismatch: %+v", got)
 	}
 
 	if upd, err := st.UpdateServiceStateIfMatch(ctx, "svc-v2", 99, 999, ServiceStateStopped, nowRFC3339()); err != nil || upd {

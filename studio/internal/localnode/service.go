@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"inferyard/internal/engine"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/logging"
 	"inferyard/internal/supervisor"
@@ -124,7 +125,8 @@ func Start(cfg Config) (*Daemon, error) {
 		activeClients: map[string]uint64{}, services: map[string]*managedService{},
 		starting: map[string]struct{}{}, conns: map[*connSession]struct{}{},
 	}
-	if err = d.adoptPersistedServices(); err == nil {
+	pendingReadiness, err := d.adoptPersistedServices()
+	if err == nil {
 		d.ln, d.sockPath, err = listenTransport(cfg.StateDir, ResolveSocketPath(cfg.StateDir, cfg.SocketPath))
 	}
 	if err != nil {
@@ -140,6 +142,9 @@ func Start(cfg Config) (*Daemon, error) {
 	if d.idleTimeout > 0 {
 		d.wg.Add(1)
 		go d.idleWatchLoop()
+	}
+	for _, rec := range pendingReadiness {
+		d.startReadinessMonitor(rec, rec.Engine, rec.RequireMLXVLM || engine.MLXArgsUseVLMServer(rec.Args), 0, nil)
 	}
 	return d, nil
 }
@@ -336,6 +341,8 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 		ServiceID          string `json:"service_id"`
 		PID                int64  `json:"pid"`
 		StartTicks         int64  `json:"start_ticks"`
+		ServedModel        string `json:"served_model"`
+		ContextSize        int64  `json:"context_size"`
 		JobID              string `json:"job_id"`
 		OwnerClientID      string `json:"owner_client_id"`
 		StopOwnedServices  bool   `json:"stop_owned_services"`
@@ -447,7 +454,7 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 		}
 		return d.startService(ctx, sess.clientID, sess.clientKind, sp)
 	case "MarkServiceReady":
-		return d.markServiceReady(ctx, p.ServiceID, p.PID, p.StartTicks)
+		return d.markServiceReady(ctx, p.ServiceID, p.PID, p.StartTicks, p.ServedModel, p.ContextSize)
 	case "AcquireLease":
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -602,9 +609,11 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 		return ServiceRecord{}, fmt.Errorf("read process ticks: %w", err)
 	}
 	now := nowRFC3339()
+	reqMLXVLM := p.RequireMLXVLM || engine.MLXArgsUseVLMServer(p.Args)
 	rec := ServiceRecord{
 		ServiceID: p.ServiceID, OwnerClientID: clientID, OwnerKind: clientKind, Cmd: p.Cmd, Args: slices.Clone(p.Args),
 		PID: pid, StartTicks: ticks, Retention: p.Retention, State: initState, Endpoint: p.Endpoint, Model: p.Model,
+		ServedModel: p.ServedModel, ContextSize: p.ContextSize, RequireMLXVLM: reqMLXVLM,
 		Engine: p.Engine, Port: p.Port, LogFile: p.LogFile, ExtraArgs: slices.Clone(p.ExtraArgs), Origin: p.Origin, CreatedAt: now, UpdatedAt: now,
 	}
 	if err = d.store.UpsertService(ctx, rec); err != nil {
@@ -630,7 +639,7 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 	d.mu.Unlock()
 	d.logger().Info("localnode_service_started", "service_id", p.ServiceID, "pid", pid, "engine", p.Engine, "client_id", clientID)
 	if rec.State == ServiceStateStarting {
-		d.startReadinessMonitor(rec, fam, p.RequireMLXVLM, time.Duration(p.ReadyTimeoutMs)*time.Millisecond, ms.reaped)
+		d.startReadinessMonitor(rec, fam, reqMLXVLM, time.Duration(p.ReadyTimeoutMs)*time.Millisecond, ms.reaped)
 	}
 	go func() {
 		waitErr := cmd.Wait()
@@ -776,7 +785,7 @@ func (d *Daemon) executeStop(rec ServiceRecord, reaped <-chan struct{}) (Service
 	return got, cmp.Or(err, storeErr, getErr)
 }
 
-func (d *Daemon) markServiceReady(ctx context.Context, serviceID string, pid, startTicks int64) (ServiceRecord, error) {
+func (d *Daemon) markServiceReady(ctx context.Context, serviceID string, pid, startTicks int64, servedModel string, contextSize int64) (ServiceRecord, error) {
 	if serviceID == "" || pid <= 0 || startTicks <= 0 {
 		return ServiceRecord{}, errors.New("invalid mark service ready params")
 	}
@@ -798,7 +807,7 @@ func (d *Daemon) markServiceReady(ctx context.Context, serviceID string, pid, st
 	}
 	d.mu.Unlock()
 	ts := nowRFC3339()
-	if updated, err := d.store.UpdateServiceStateIfMatch(ctx, serviceID, pid, startTicks, ServiceStateRunning, ts); err != nil {
+	if updated, err := d.store.UpdateServiceReadyIfMatch(ctx, serviceID, pid, startTicks, servedModel, contextSize, ts); err != nil {
 		return ServiceRecord{}, err
 	} else if !updated {
 		return ServiceRecord{}, fmt.Errorf("%w: %s", ErrServiceNotRunning, serviceID)
@@ -806,10 +815,16 @@ func (d *Daemon) markServiceReady(ctx context.Context, serviceID string, pid, st
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	ms = d.services[serviceID]
-	if ms == nil || ms.rec.PID != pid || ms.rec.StartTicks != startTicks {
+	if d.closing || ms == nil || ms.stopping || ms.rec.PID != pid || ms.rec.StartTicks != startTicks || ms.rec.State != ServiceStateStarting {
 		return ServiceRecord{}, fmt.Errorf("%w: %s", ErrServiceNotRunning, serviceID)
 	}
 	ms.rec.State, ms.rec.UpdatedAt = ServiceStateRunning, ts
+	if sm := strings.TrimSpace(servedModel); sm != "" {
+		ms.rec.ServedModel = sm
+	}
+	if contextSize > 0 {
+		ms.rec.ContextSize = contextSize
+	}
 	d.revision++
 	cp := ms.rec
 	cp.Workers = slices.Clone(ms.rec.Workers)

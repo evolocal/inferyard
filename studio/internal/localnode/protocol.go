@@ -76,9 +76,11 @@ type (
 		RequireMLXVLM    bool     `json:"require_mlx_vlm,omitempty"`
 		Retention        string   `json:"retention"`
 		AcquireLease bool     `json:"acquire_lease"`
-		Endpoint     string   `json:"endpoint,omitempty"`
-		Model        string   `json:"model,omitempty"`
-		Engine       string   `json:"engine,omitempty"`
+		Endpoint         string   `json:"endpoint,omitempty"`
+		Model            string   `json:"model,omitempty"`
+		ServedModel      string   `json:"served_model,omitempty"`
+		ContextSize      int64    `json:"context_size,omitempty"`
+		Engine           string   `json:"engine,omitempty"`
 		Port         int      `json:"port,omitempty"`
 		LogFile      string   `json:"log_file,omitempty"`
 		ExtraArgs    []string `json:"extra_args,omitempty"`
@@ -106,6 +108,9 @@ type (
 		State         string              `json:"state"`
 		Endpoint      string              `json:"endpoint,omitempty"`
 		Model         string              `json:"model,omitempty"`
+		ServedModel   string              `json:"served_model,omitempty"`
+		ContextSize   int64               `json:"context_size,omitempty"`
+		RequireMLXVLM bool                `json:"require_mlx_vlm,omitempty"`
 		Engine        string              `json:"engine,omitempty"`
 		Port          int                 `json:"port,omitempty"`
 		LogFile       string              `json:"log_file,omitempty"`
