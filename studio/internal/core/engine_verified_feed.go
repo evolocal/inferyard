@@ -327,21 +327,8 @@ func (m *engineUpdateManager) httpGetVerifiedFeed(ctx context.Context, client *h
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
-	copied, prevRedirect := *client, client.CheckRedirect
-	copied.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-		if prevRedirect != nil {
-			if err := prevRedirect(r, via); err != nil {
-				return err
-			}
-		} else if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
-		}
-		if !enginecatalog.ValidateFeedURLWithOptions(r.URL.String(), m.opts.AllowInsecureHTTP) {
-			safe := cmp.Or(enginecatalog.SanitizeFeedURL(r.URL.String()), "[redacted-url]")
-			return fmt.Errorf("disallowed verified feed redirect: %s", safe)
-		}
-		return nil
-	}
+	copied := *client
+	copied.CheckRedirect = enginecatalog.FeedRedirectPolicy(m.opts.AllowInsecureHTTP, client.CheckRedirect)
 	resp, err := copied.Do(req)
 	if err != nil {
 		return 0, nil, "", errors.New(enginecatalog.SanitizeFeedError(err))

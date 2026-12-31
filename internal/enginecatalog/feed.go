@@ -13,9 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,8 +27,6 @@ const (
 	feedMetaFileName       = "verified.meta.json"
 	MaxFeedBytes     int64 = 4 << 20
 )
-
-var semverRE = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$`)
 
 type feedCacheMeta struct {
 	Version   int    `json:"version"`
@@ -120,52 +116,6 @@ func ValidateFeedURLWithOptions(raw string, allowLoopbackHTTP bool) bool {
 		return true
 	}
 	return allowLoopbackHTTP && scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1")
-}
-
-func parseSemverParts(raw string) (major, minor, patch int, prerelease string, ok bool) {
-	m := semverRE.FindStringSubmatch(strings.TrimSpace(raw))
-	if len(m) < 4 {
-		return 0, 0, 0, "", false
-	}
-	maj, e1 := strconv.Atoi(m[1])
-	min, e2 := strconv.Atoi(m[2])
-	pat, e3 := strconv.Atoi(m[3])
-	if e1 != nil || e2 != nil || e3 != nil {
-		return 0, 0, 0, "", false
-	}
-	return maj, min, pat, m[4], true
-}
-
-func MinInferYardVersionSatisfied(currentVersion, minVersion string) bool {
-	req := strings.TrimSpace(minVersion)
-	if req == "" {
-		return true
-	}
-	reqMaj, reqMin, reqPat, reqPre, reqOK := parseSemverParts(req)
-	if !reqOK {
-		return true
-	}
-	cur := cmp.Or(strings.TrimSpace(currentVersion), embedded.ToolVersion())
-	curMaj, curMin, curPat, curPre, curOK := parseSemverParts(cur)
-	if !curOK {
-		return false
-	}
-	if curMaj != reqMaj {
-		return curMaj > reqMaj
-	}
-	if curMin != reqMin {
-		return curMin > reqMin
-	}
-	if curPat != reqPat {
-		return curPat > reqPat
-	}
-	if reqPre == "" {
-		return curPre == ""
-	}
-	if curPre == "" {
-		return true
-	}
-	return curPre >= reqPre
 }
 
 func SanitizeFeedURL(raw string) string {
@@ -307,6 +257,30 @@ func LoadCachedFeed(opts FeedLoadOptions) (*VerifiedCatalog, string, bool) {
 	return compat, filepath.Join(dir, feedCacheFileName), true
 }
 
+func sameFeedOrigin(a, b *url.URL) bool {
+	return a != nil && b != nil && strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
+}
+
+func FeedRedirectPolicy(allowLoopbackHTTP bool, prev func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(r *http.Request, via []*http.Request) error {
+		if prev != nil {
+			if err := prev(r, via); err != nil {
+				return err
+			}
+		} else if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if !ValidateFeedURLWithOptions(r.URL.String(), allowLoopbackHTTP) {
+			safe := cmp.Or(SanitizeFeedURL(r.URL.String()), "[redacted-url]")
+			return fmt.Errorf("disallowed engine feed redirect: %s", safe)
+		}
+		if len(via) > 0 && !sameFeedOrigin(via[len(via)-1].URL, r.URL) {
+			r.Header.Del("Referer")
+		}
+		return nil
+	}
+}
+
 func buildFeedHTTPClient(opts RefreshFeedOptions) (*http.Client, error) {
 	timeout := opts.Timeout
 	if timeout <= 0 {
@@ -337,20 +311,7 @@ func buildFeedHTTPClient(opts RefreshFeedOptions) (*http.Client, error) {
 		tr.Proxy = http.ProxyURL(proxyURL)
 		cp.Transport = tr
 	}
-	prevRedirect := cp.CheckRedirect
-	cp.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-		if prevRedirect != nil {
-			if err := prevRedirect(r, via); err != nil {
-				return err
-			}
-		} else if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
-		}
-		if !ValidateFeedURL(r.URL.String()) {
-			return fmt.Errorf("disallowed engine feed redirect: %s", SanitizeFeedURL(r.URL.String()))
-		}
-		return nil
-	}
+	cp.CheckRedirect = FeedRedirectPolicy(true, cp.CheckRedirect)
 	return &cp, nil
 }
 

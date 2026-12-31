@@ -285,6 +285,9 @@ func TestVerifiedFeedRedactsCredentialsInCacheRedirectAndErrors(t *testing.T) {
 	if _, err := svc.CheckEngineUpdates(t.Context()); err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("redirect error must reject without leaking secret: err=%v", err)
 	}
+	if internalErr, _ := svc.engineUpdater.refreshVerifiedFeed(t.Context(), curTime, true); internalErr == nil || strings.Contains(internalErr.Error(), secret) {
+		t.Fatalf("internal redirect error must redact secret: err=%v", internalErr)
+	}
 
 	badSvc := newTestService(t, initTestWorkspace(t), func(o *Options) {
 		o.EngineUpdate = EngineUpdateOptions{
@@ -299,5 +302,36 @@ func TestVerifiedFeedRedactsCredentialsInCacheRedirectAndErrors(t *testing.T) {
 	})
 	if _, err := badSvc.CheckEngineUpdates(t.Context()); err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("invalid feed URL error must redact userinfo secret: err=%v", err)
+	}
+	if internalErr, _ := badSvc.engineUpdater.refreshVerifiedFeed(t.Context(), curTime, true); internalErr == nil || strings.Contains(internalErr.Error(), secret) {
+		t.Fatalf("internal invalid feed URL error must redact userinfo secret: err=%v", internalErr)
+	}
+
+	var sawReferer string
+	dstTLS := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawReferer = r.Referer()
+		_, _ = w.Write(embedded.VerifiedEnginesJSON())
+	}))
+	defer dstTLS.Close()
+	srcTLS := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, dstTLS.URL+"/engines/verified.json", http.StatusFound)
+	}))
+	defer srcTLS.Close()
+	tlsSvc := newTestService(t, initTestWorkspace(t), func(o *Options) {
+		o.EngineUpdate = EngineUpdateOptions{
+			Platform:               "darwin/arm64",
+			VerifiedFeedURL:        srcTLS.URL + "/engines/verified.json?token=" + secret,
+			CachePath:              filepath.Join(t.TempDir(), "tls.json"),
+			CacheTTL:               time.Hour,
+			DisableBackgroundCheck: true,
+			HTTPClient:             srcTLS.Client(),
+			Now:                    func() time.Time { return curTime },
+		}
+	})
+	if st, err := tlsSvc.CheckEngineUpdates(t.Context()); err != nil || st.State != EngineUpdateCheckReady {
+		t.Fatalf("cross-origin TLS redirect failed: st=%+v err=%+v", st, err)
+	}
+	if sawReferer != "" {
+		t.Fatalf("Studio cross-origin redirect leaked Referer header: %q", sawReferer)
 	}
 }
