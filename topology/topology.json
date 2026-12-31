@@ -41,8 +41,25 @@
       ],
       "source_refs": [
         "studio/internal/core/services.go",
+        "internal/proxy/gateway_bridge.go",
         "internal/clientconnect/gateway_probe.go",
         "internal/clientconnect/config_writers.go"
+      ]
+    },
+    {
+      "id": "inferyard-observability-proxy",
+      "kind": "daemon",
+      "runtime": "go-l7-observability-proxy",
+      "exposure": "loopback",
+      "endpoints": [
+        "http://127.0.0.1:0/v1"
+      ],
+      "source_refs": [
+        "internal/proxy/server.go",
+        "internal/proxy/handlers.go",
+        "internal/proxy/observe.go",
+        "internal/proxy/responses_bridge.go",
+        "internal/proxy/gateway_bridge.go"
       ]
     },
     {
@@ -232,9 +249,37 @@
       "to": "local-inference-engines",
       "protocol": "http",
       "auth": "none",
-      "data_contract": "openai-compatible-v1",
+      "data_contract": "openai-compatible-v1-and-responses-bridge",
       "source_refs": [
-        "studio/internal/core/services.go"
+        "studio/internal/core/services.go",
+        "internal/proxy/gateway_bridge.go"
+      ]
+    },
+    {
+      "id": "agent-bench-to-observability-proxy",
+      "from": "inferyard-cli",
+      "to": "inferyard-observability-proxy",
+      "protocol": "http",
+      "auth": "bearer_secret",
+      "data_contract": "l7-observability-proxy-chat-and-responses.v1",
+      "source_refs": [
+        "internal/agentbench/orchestrator.go",
+        "internal/agentbench/drivers.go",
+        "internal/extensions/agent_ext.go",
+        "cmd/inferyard/launch_gateway.go"
+      ]
+    },
+    {
+      "id": "observability-proxy-to-engines",
+      "from": "inferyard-observability-proxy",
+      "to": "local-inference-engines",
+      "protocol": "http",
+      "auth": "none",
+      "data_contract": "openai-compatible-v1-and-responses-bridge.v1",
+      "source_refs": [
+        "internal/proxy/server.go",
+        "internal/proxy/handlers.go",
+        "internal/proxy/responses_bridge.go"
       ]
     },
     {
