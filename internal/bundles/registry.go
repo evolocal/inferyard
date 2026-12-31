@@ -338,7 +338,7 @@ func ResolveSpec(spec string) (string, []byte, map[string]any, error) {
 	if err != nil {
 		return "", nil, nil, &ContractError{Field: "bundle.spec", Reason: "invalid_input"}
 	}
-	doc, err := ValidateBundleBytes(raw)
+	doc, err := ValidateStandaloneBundleBytes(raw)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -429,7 +429,7 @@ func hasNonEmptyLocalizedText(v any) bool {
 
 func EffectiveMetadata(bundle map[string]any, name string) map[string]any {
 	meta := map[string]any{}
-	if entry := matchingCatalogEntry(bundle, name); entry != nil {
+	if entry := matchingCatalogEntry(bundle, name); entry != nil && (bundle == nil || isFrozenBuiltinBundle(bundle)) {
 		for _, k := range []string{"display_name", "description", "predicts_workload", "tags"} {
 			if v, exists := entry[k]; exists {
 				meta[k] = deepCopyValue(v)

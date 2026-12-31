@@ -36,7 +36,7 @@ Standalone task sets declare `metadata` (`display_name`, `description`, required
 
 1. Add or edit `benchmarks/bundles/<name>.json`.
 2. Register (or update) its entry in `benchmarks/catalog.json`, including bilingual `display_name`, `description`, and `predicts_workload` stating the real-world workload it predicts.
-3. Run `go run ./cmd/pack-embedded` and `mise run check:benchmarks` (or `inferyard bundles verify`) to verify schema, workload metadata, semantics, and catalog consistency.
+3. Verify schema, workload metadata, semantics, and catalog consistency before merging (e.g. via `inferyard bundles verify`).
 
 During Go compilation, embedded archive packaging bundles this directory into
 `inferyard`, `inferyardd`, and `InferYard Studio` so every shipped binary remains

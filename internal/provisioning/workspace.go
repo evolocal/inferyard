@@ -155,7 +155,7 @@ func loadInitBundles(ctx context.Context, specs []string) ([]loadedBundle, error
 			if e1 != nil || e2 != nil || e3 != nil || !info.Mode().IsRegular() || err != nil {
 				return nil, prepErr("invalid_input")
 			}
-			if doc, err = bundles.ValidateBundleBytes(raw); err != nil {
+			if doc, err = bundles.ValidateStandaloneBundleBytes(raw); err != nil {
 				return nil, prepErr("invalid_input")
 			}
 			base, stem := filepath.Base(res), filepath.Base(res)

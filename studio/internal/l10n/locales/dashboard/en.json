@@ -1,7 +1,7 @@
 {
   "dashboard.assets.missing_body": "Download a model and install an engine in Overview, Models, or Engines before starting a benchmark.",
   "dashboard.assets.missing_title": "No Available Models or Engines",
-  "dashboard.bundle.desc_core": "Proxy for Chinese instruction reliability (6 deterministic tasks, not overall model quality)",
+  "dashboard.bundle.desc_core": "Proxy for Chinese instruction reliability (6 task categories, not overall model quality)",
   "dashboard.bundle.desc_os_ops": "Multi-turn tool-calling system operations benchmark across simulated Windows, Linux, and macOS",
   "dashboard.bundle.desc_pelican": "Animated SVG drawing task set",
   "dashboard.bundle.desc_vision": "Document OCR, chart reading, structural understanding, spatial reasoning, and multi-image dev analysis",

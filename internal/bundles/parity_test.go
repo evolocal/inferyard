@@ -143,6 +143,28 @@ func TestBundlesRequirePredictsWorkloadAndZhCoreProxyFraming(t *testing.T) {
 	if !errors.As(err, &ce) || ce.Field != "bundle.metadata.predicts_workload" {
 		t.Fatalf("Verify(missing predicts_workload) err = %v, want ContractError on bundle.metadata.predicts_workload", err)
 	}
+
+	modifiedBuiltin, err := ValidateBundleBytes(rawSmoke)
+	if err != nil {
+		t.Fatalf("ValidateBundleBytes(zh-smoke) for modified test: %v", err)
+	}
+	cases := modifiedBuiltin["cases"].([]any)
+	modifiedBuiltin["cases"] = cases[:1]
+	rawMod, err := canonicaljson.MarshalCompact(modifiedBuiltin)
+	if err != nil {
+		t.Fatalf("marshal modified builtin: %v", err)
+	}
+	modTarget := filepath.Join(tmp, "zh-smoke-subset.json")
+	if err := os.WriteFile(modTarget, rawMod, 0o644); err != nil {
+		t.Fatalf("write modified builtin: %v", err)
+	}
+	_, err = Verify(modTarget)
+	if !errors.As(err, &ce) || ce.Field != "bundle.metadata.predicts_workload" {
+		t.Fatalf("Verify(modified builtin id without workload) err = %v, want ContractError on bundle.metadata.predicts_workload", err)
+	}
+	if meta := EffectiveMetadata(modifiedBuiltin, "zh-smoke"); meta["predicts_workload"] != nil {
+		t.Fatalf("modified bundle reusing builtin id must not inherit builtin predicts_workload: %#v", meta)
+	}
 }
 
 func TestWorkspaceBundlesIncludesOSOpsAndExcludesSmoke(t *testing.T) {
