@@ -166,6 +166,13 @@ func TestMinInferYardVersionSatisfied(t *testing.T) {
 		{"v0.0.79", "0.0.80", false},
 		{"0.0.79-rc1", "0.0.79", false},
 		{"0.0.79", "0.0.79-rc1", true},
+		{"0.0.79", "9.1", false},
+		{"0.0.79", "9.1.0rc1", false},
+		{"0.1.0-rc.2", "0.1.0-rc.10", false},
+		{"0.1.0-rc.10", "0.1.0-rc.2", true},
+		{"0.1.0-alpha.1", "0.1.0-beta.1", false},
+		{"0.0.79", "0.0.79.post1", false},
+		{"0.0.79.post1", "0.0.79", true},
 		{"dev", "0.0.79", false},
 		{"0.0.79", "not-semver", true},
 	}
@@ -232,5 +239,27 @@ func TestRefreshRemoteRedactsQueryCredentialsInOutputMetaAndErrors(t *testing.T)
 		if rej.Status != "rejected" || bytes.Contains([]byte(rej.URL+" "+rej.Error), []byte(secret)) {
 			t.Fatalf("expected sanitized rejected result for %q, got %+v", bad, rej)
 		}
+	}
+
+	var sawReferer string
+	dst := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawReferer = r.Referer()
+		_, _ = w.Write(embedded.VerifiedEnginesJSON())
+	}))
+	defer dst.Close()
+	src := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, dst.URL+"/engines/verified.json", http.StatusFound)
+	}))
+	defer src.Close()
+	redirRes := RefreshRemote(context.Background(), RefreshFeedOptions{
+		URL:      src.URL + "/engines/verified.json?token=" + secret,
+		CacheDir: t.TempDir(),
+		Client:   src.Client(),
+	})
+	if redirRes.Status != "updated" {
+		t.Fatalf("expected cross-origin TLS redirect to succeed, got %+v", redirRes)
+	}
+	if sawReferer != "" {
+		t.Fatalf("cross-origin redirect leaked Referer header: %q", sawReferer)
 	}
 }

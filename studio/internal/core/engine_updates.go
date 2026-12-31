@@ -880,7 +880,7 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 		pyMinor = cmp.Or(pyMinor, strings.TrimSpace(in.defaultPyMinors[famID]), pickStr(famID == "vllm" || len(in.defaultPyMinors) == 0, strings.TrimSpace(in.defaultVLLMPyMinor), ""), "12")
 		filterCompatRels := func(rels []EngineRelease) []EngineRelease {
 			return slices.DeleteFunc(slices.Clone(rels), func(r EngineRelease) bool {
-				return !minInferYardVersionSatisfied(appVer, releaseMinInferYardVersion(activeCat, famID, r.ID))
+				return !enginecatalog.MinInferYardVersionSatisfied(appVer, releaseMinInferYardVersion(activeCat, famID, r.ID))
 			})
 		}
 		cands, platRels := []string{strings.TrimSpace(elig.Version), strings.TrimSpace(in.versionByName[name]), strings.TrimSpace(entry.engine.Version), verRel}, filterCompatRels(fam.ReleasesForPlatform(in.platform, false))
@@ -909,7 +909,7 @@ func evaluateEngineUpdates(in engineUpdateEvalInput) map[string]EngineUpdateInfo
 		info := EngineUpdateInfo{Engine: name, Family: famID, InstalledVersion: installed, LatestVersion: latest, ReleaseID: relID, ReleaseURL: fam.ReleasesURL, Distribution: dist, Variant: pickStr(famID == "llama-cpp", pickStr(wantCUDA, "cuda", "cpu"), ""), Source: "catalog", HasUpdate: hasUpdate}
 		var catWheels []string
 		if i := slices.IndexFunc(fam.Releases, func(r EngineRelease) bool {
-			return (relID != "" && r.ID == relID) || (relID == "" && minInferYardVersionSatisfied(appVer, releaseMinInferYardVersion(activeCat, famID, r.ID)))
+			return (relID != "" && r.ID == relID) || (relID == "" && enginecatalog.MinInferYardVersionSatisfied(appVer, releaseMinInferYardVersion(activeCat, famID, r.ID)))
 		}); i >= 0 {
 			info.ReleaseURL, info.Distribution = fam.Releases[i].ReleaseURL, cmp.Or(info.Distribution, strings.TrimSpace(fam.Releases[i].Distribution))
 			for _, b := range fam.Releases[i].Builds {
