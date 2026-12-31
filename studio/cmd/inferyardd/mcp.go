@@ -72,6 +72,7 @@ func runMCPCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		LocalNode: &localnode.DialConfig{
 			StateDir: resolvedState, SocketPath: sockPath,
 			ClientID: strings.TrimSpace(*clientID), ClientKind: localnode.ClientKindCLI, DaemonBinary: selfBinary,
+			ExpectedVersion: effectiveVersion(), MinProtocolVersion: localnode.CurrentProtocolVersion,
 		},
 	})
 	stopAbort()

@@ -31,13 +31,43 @@ func AcquireExclusiveLock(lockPath string) (*InstanceLock, error) {
 	return &InstanceLock{file: f}, nil
 }
 
-func chmodSocket(sockPath string) error { return os.Chmod(sockPath, 0o600) }
+func chmodSocket(sockPath string) error       { return os.Chmod(sockPath, 0o600) }
+func hardenPrivateFile(filePath string) error { return os.Chmod(filePath, 0o600) }
+
+func checkDirOwnership(dir string, info os.FileInfo) error {
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w: %s is not a real directory", ErrUnsafeSocketDir, dir)
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Uid != uint32(os.Getuid()) {
+		return fmt.Errorf("%w: %s owned by uid %d (want %d)", ErrUnsafeSocketDir, dir, st.Uid, os.Getuid())
+	}
+	return nil
+}
+
 func ensurePrivateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("unsafe daemon dir %s: %v", dir, err)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("unsafe daemon dir %s: %w", dir, err)
+	}
+	if err := checkDirOwnership(dir, info); err != nil {
+		return err
 	}
 	return os.Chmod(dir, 0o700)
+}
+
+func validateSocketDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrUnsafeSocketDir, dir, err)
+	}
+	if err := checkDirOwnership(dir, info); err != nil {
+		return err
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Errorf("%w: %s mode %04o grants group/other access", ErrUnsafeSocketDir, dir, perm)
+	}
+	return nil
 }

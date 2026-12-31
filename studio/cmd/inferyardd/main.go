@@ -74,7 +74,8 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func printUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `Usage:
   inferyardd --version
-  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]
+  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR] [--idle-timeout DURATION]
+  inferyardd node shutdown [--state-dir DIR] [--socket PATH] [--force] [--reason TEXT]
   inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--tsnet] [--tsnet-control-url URL] [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]
   inferyardd node connect [--state-dir DIR] [--hub HOST:PORT]
   inferyardd node autostart <install|uninstall> [--state-dir DIR] [--json]

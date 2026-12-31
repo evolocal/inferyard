@@ -62,6 +62,8 @@ func runNodeCommand(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "serve":
 		return runNodeServe(args[1:], stdout, stderr)
+	case "shutdown":
+		return runNodeShutdown(args[1:], stdout, stderr)
 	case "join":
 		return runNodeJoin(args[1:], stdout, stderr)
 	case "connect":
@@ -76,18 +78,35 @@ func runNodeCommand(args []string, stdout, stderr io.Writer) int {
 
 func printNodeUsage(w io.Writer) {
 	_, _ = fmt.Fprint(w, `usage:
-  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR]
+  inferyardd node serve [--state-dir DIR] [--socket PATH] [--host-lock-dir DIR] [--idle-timeout DURATION]
+  inferyardd node shutdown [--state-dir DIR] [--socket PATH] [--force] [--reason TEXT]
   inferyardd node join [CODE] [--code CODE] [--hub HOST:PORT]... [--tsnet] [--tsnet-control-url URL] [--ca-sha256 HEX] [--state-dir DIR] [--no-autostart] [--json]
   inferyardd node connect [--state-dir DIR] [--hub HOST:PORT]
   inferyardd node autostart <install|uninstall> [--state-dir DIR] [--json]
 `)
 }
 
+func runNodeShutdown(args []string, stdout, stderr io.Writer) int {
+	fs, stateDir, socketPath := newDaemonFlagSet("node shutdown", stderr)
+	force := fs.Bool("force", false, "force shutdown even when active services, leases, or jobs exist")
+	reason := fs.String("reason", "cli_shutdown", "optional shutdown reason recorded by daemon")
+	if fs.Parse(args) != nil {
+		return 1
+	}
+	return withDaemonClient(*stateDir, *socketPath, "shutdown", stdout, stderr, func(ctx context.Context, c *localnode.Client) (any, error) {
+		return c.Shutdown(ctx, localnode.ShutdownParams{Force: *force, Reason: strings.TrimSpace(*reason)})
+	})
+}
+
 func runNodeServe(args []string, stdout, stderr io.Writer) int {
 	fs, stateDir, socketPath := newDaemonFlagSet("node serve", stderr)
 	hostLockDir := fs.String("host-lock-dir", "", "directory containing inferyard-host.lock and inferyard-host.state.json")
+	idleTimeout := fs.Duration("idle-timeout", 0, "optional duration after which an idle daemon exits cleanly (e.g. 5m)")
 	if fs.Parse(args) != nil {
 		return 1
+	}
+	if *idleTimeout < 0 {
+		return failf(stderr, 1, "invalid --idle-timeout: must be non-negative")
 	}
 	resolvedDir, err := resolveStateDir(*stateDir)
 	if err != nil {
@@ -99,13 +118,19 @@ func runNodeServe(args []string, stdout, stderr io.Writer) int {
 	}
 	logger, cleanupLog := initDaemonLogging("inferyardd.localnode", stderr)
 	defer cleanupLog()
+	ver := effectiveVersion()
 	logger.Info("inferyardd_localnode_starting",
-		"version", effectiveVersion(),
+		"version", ver,
+		"protocol_version", localnode.CurrentProtocolVersion,
 		"state_dir", resolvedDir,
 		"socket_path", localnode.ResolveSocketPath(resolvedDir, *socketPath),
 		"host_lock_dir", lockDir,
+		"idle_timeout", idleTimeout.String(),
 	)
-	daemon, err := localnode.Start(localnode.Config{StateDir: resolvedDir, SocketPath: *socketPath, HostLockDir: lockDir, Logger: logger})
+	daemon, err := localnode.Start(localnode.Config{
+		StateDir: resolvedDir, SocketPath: *socketPath, HostLockDir: lockDir,
+		Version: ver, IdleTimeout: *idleTimeout, Logger: logger,
+	})
 	if err != nil {
 		if errors.Is(err, localnode.ErrAlreadyRunning) {
 			logger.Warn("inferyardd_localnode_already_running", "state_dir", resolvedDir, "error", err)
@@ -114,16 +139,28 @@ func runNodeServe(args []string, stdout, stderr io.Writer) int {
 		logger.Error("inferyardd_localnode_start_failed", "state_dir", resolvedDir, "error", err)
 		return failf(stderr, 1, "start inferyardd: %v", err)
 	}
-	logger.Info("inferyardd_localnode_ready", "pid", os.Getpid(), "socket_path", daemon.SocketPath(), "state_dir", resolvedDir)
-	_ = emitJSON(stdout, stderr, "ready", map[string]any{"ready": true, "pid": os.Getpid(), "socket": daemon.SocketPath(), "state_dir": resolvedDir})
+	logger.Info("inferyardd_localnode_ready", "pid", os.Getpid(), "version", ver, "protocol_version", localnode.CurrentProtocolVersion, "socket_path", daemon.SocketPath(), "state_dir", resolvedDir)
+	_ = emitJSON(stdout, stderr, "ready", map[string]any{
+		"ready": true, "pid": os.Getpid(), "version": ver, "protocol_version": localnode.CurrentProtocolVersion,
+		"socket": daemon.SocketPath(), "state_dir": resolvedDir,
+	})
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	sig := <-sigCh
-	signal.Stop(sigCh)
-	logger.Info("inferyardd_localnode_stopping", "signal", sig.String(), "socket_path", daemon.SocketPath())
-	if err := daemon.Close(); err != nil {
-		logger.Error("inferyardd_localnode_close_failed", "socket_path", daemon.SocketPath(), "error", err)
-		return failf(stderr, 1, "close inferyardd: %v", err)
+	select {
+	case sig := <-sigCh:
+		signal.Stop(sigCh)
+		logger.Info("inferyardd_localnode_stopping", "signal", sig.String(), "socket_path", daemon.SocketPath())
+		if err := daemon.Close(); err != nil {
+			logger.Error("inferyardd_localnode_close_failed", "socket_path", daemon.SocketPath(), "error", err)
+			return failf(stderr, 1, "close inferyardd: %v", err)
+		}
+	case <-daemon.Done():
+		signal.Stop(sigCh)
+		logger.Info("inferyardd_localnode_draining_complete", "socket_path", daemon.SocketPath())
+		if err := daemon.Close(); err != nil {
+			logger.Error("inferyardd_localnode_close_failed", "socket_path", daemon.SocketPath(), "error", err)
+			return failf(stderr, 1, "close inferyardd: %v", err)
+		}
 	}
 	logger.Info("inferyardd_localnode_stopped", "socket_path", daemon.SocketPath())
 	return 0

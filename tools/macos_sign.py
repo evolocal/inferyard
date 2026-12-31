@@ -36,6 +36,7 @@ _TEAM_LINE_RE = re.compile(r"^TeamIdentifier=([A-Z0-9]+)$", re.MULTILINE)
 _AUTHORITY_LINE_RE = re.compile(r"^Authority=Developer ID Application: .+$", re.MULTILINE)
 _FLAGS_LINE_RE = re.compile(r"^CodeDirectory\b.*\bflags=[^\n]*\(([^)]*)\)", re.MULTILINE)
 _TIMESTAMP_LINE_RE = re.compile(r"^Timestamp=.+$", re.MULTILINE)
+_APP_SANDBOX_TRUE_RE = re.compile(r"<key>\s*com\.apple\.security\.app-sandbox\s*</key>\s*<true\s*/>", re.DOTALL)
 _XCODE_G2_REL = Path(
     "SharedFrameworks/DVTFoundation.framework/Versions/A/Resources/DeveloperIDCA-G2.cer"
 )
@@ -406,6 +407,12 @@ def assert_codesign_metadata(
             raise SystemExit(f"{artifact_label}: missing Hardened Runtime flag in signature")
 
 
+def assert_non_sandboxed_entitlements(output: str, *, artifact_label: str) -> None:
+    """Reject accidental App Sandbox entitlement that breaks local engines, sockets, and hostlock."""
+    if _APP_SANDBOX_TRUE_RE.search(output) is not None:
+        raise SystemExit(f"{artifact_label}: unexpected com.apple.security.app-sandbox entitlement")
+
+
 def verify_signed_artifacts(
     *,
     dmg_path: Path,
@@ -414,47 +421,33 @@ def verify_signed_artifacts(
     team_id: str,
     runner: Runner = subprocess.run,
 ) -> None:
-    """Verify Developer ID signatures, Hardened Runtime, stapled ticket, and Gatekeeper status."""
+    """Verify Developer ID signatures, Hardened Runtime, non-sandbox boundary, notarization, and Gatekeeper."""
     _run(["codesign", "--verify", "--verbose=2", str(dmg_path)], runner=runner)
     dmg_info = _run(["codesign", "-dvv", str(dmg_path)], runner=runner)
-    assert_codesign_metadata(
-        dmg_info.stderr + "\n" + dmg_info.stdout,
-        artifact_label=dmg_path.name, team_id=team_id, require_runtime=False,
-    )
+    assert_codesign_metadata(dmg_info.stderr + "\n" + dmg_info.stdout, artifact_label=dmg_path.name, team_id=team_id, require_runtime=False)
     _run(["xcrun", "stapler", "validate", str(dmg_path)], runner=runner)
-    _run(
-        [
-            "spctl", "--assess", "--type", "open", "--context", "context:primary-signature",
-            "--verbose=4", str(dmg_path),
-        ],
-        runner=runner,
-    )
+    _run(["spctl", "--assess", "--type", "open", "--context", "context:primary-signature", "--verbose=4", str(dmg_path)], runner=runner)
 
     _run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app_path)], runner=runner)
     app_info = _run(["codesign", "-dvv", str(app_path)], runner=runner)
-    assert_codesign_metadata(
-        app_info.stderr + "\n" + app_info.stdout,
-        artifact_label=app_path.name, team_id=team_id, require_runtime=True,
-    )
+    assert_codesign_metadata(app_info.stderr + "\n" + app_info.stdout, artifact_label=app_path.name, team_id=team_id, require_runtime=True)
+    app_ent = _run(["codesign", "-d", "--entitlements", ":-", str(app_path)], runner=runner)
+    assert_non_sandboxed_entitlements(app_ent.stdout + "\n" + app_ent.stderr, artifact_label=app_path.name)
     _run(["spctl", "--assess", "--type", "execute", "--verbose=4", str(app_path)], runner=runner)
 
     for cli in cli_paths:
         _run(["codesign", "--verify", "--strict", "--verbose=2", str(cli)], runner=runner)
         cli_info = _run(["codesign", "-dvv", str(cli)], runner=runner)
-        assert_codesign_metadata(
-            cli_info.stderr + "\n" + cli_info.stdout,
-            artifact_label=cli.name, team_id=team_id, require_runtime=True,
-        )
-    print(f"Verified macOS Developer ID signature, notarization, and Gatekeeper for team {team_id}.")
+        assert_codesign_metadata(cli_info.stderr + "\n" + cli_info.stdout, artifact_label=cli.name, team_id=team_id, require_runtime=True)
+        cli_ent = _run(["codesign", "-d", "--entitlements", ":-", str(cli)], runner=runner)
+        assert_non_sandboxed_entitlements(cli_ent.stdout + "\n" + cli_ent.stderr, artifact_label=cli.name)
+    print(f"Verified macOS Developer ID signature, non-sandbox boundary, notarization, and Gatekeeper for team {team_id}.")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
-
-    setup_p = sub.add_parser("setup")
-    setup_p.add_argument("--state-root", type=Path, required=True)
-
+    sub.add_parser("setup").add_argument("--state-root", type=Path, required=True)
     notarize_p = sub.add_parser("notarize")
     notarize_p.add_argument("--dmg", type=Path, required=True)
     notarize_p.add_argument("--cli", type=Path, action="append", default=[])
@@ -462,17 +455,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     notarize_p.add_argument("--keychain", type=Path, required=True)
     notarize_p.add_argument("--p8", type=Path, required=True)
     notarize_p.add_argument("--state-dir", type=Path, required=True)
-
     verify_p = sub.add_parser("verify")
     verify_p.add_argument("--dmg", type=Path, required=True)
     verify_p.add_argument("--app", type=Path, required=True)
     verify_p.add_argument("--cli", type=Path, action="append", default=[])
     verify_p.add_argument("--team-id", required=True)
-
     cleanup_p = sub.add_parser("cleanup")
     cleanup_p.add_argument("--keychain", type=Path, default=None)
     cleanup_p.add_argument("--state-dir", type=Path, default=None)
-
     args = parser.parse_args(argv)
     if args.cmd == "setup":
         _write_github_output(setup_signing_env(os.environ, args.state_root))
@@ -485,9 +475,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
     if args.cmd == "verify":
-        verify_signed_artifacts(
-            dmg_path=args.dmg, app_path=args.app, cli_paths=args.cli, team_id=args.team_id.strip()
-        )
+        verify_signed_artifacts(dmg_path=args.dmg, app_path=args.app, cli_paths=args.cli, team_id=args.team_id.strip())
         return 0
     if args.cmd == "cleanup":
         cleanup_signing_env(keychain=args.keychain, state_dir=args.state_dir)
