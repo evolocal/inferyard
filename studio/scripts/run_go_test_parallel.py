@@ -18,6 +18,11 @@ import threading
 import time
 from types import FrameType
 
+if __package__:
+    from .go_test_batch import batch_environment
+else:
+    from go_test_batch import batch_environment
+
 TEST_LIST_PATTERN = "^(Test|Example|Fuzz)"
 TEST_NAME_RE = re.compile(r"^(?:Test|Example|Fuzz)\S*$")
 SignalHandler = Callable[[int, FrameType | None], object] | int | None
@@ -386,10 +391,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    with batch_environment() as env:
+        return run_suite(args, env)
+
+
+def run_suite(args: argparse.Namespace, env: dict[str, str]) -> int:
     shard = parse_shard(args.shard)
     workers = args.workers if args.workers > 0 else max(1, os.cpu_count() or 2)
     work_dir = args.dir.resolve()
-    env = dict(os.environ)
     if args.race:
         env["CGO_ENABLED"] = "1"
 
