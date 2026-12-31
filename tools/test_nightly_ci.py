@@ -441,7 +441,7 @@ class NightlyCITests(unittest.TestCase):
         for label, block in (("weekly-linux-ui", linux_block), ("weekly-windows-ui", win_block)):
             self.assertNotIn("continue-on-error:", block, msg=f"{label} must not use blanket continue-on-error")
             self.assertNotIn("::warning::", block, msg=f"{label} must not downgrade exit 75/76 to warning")
-            for token in ("75", "76", "::error::", "if: always()"):
+            for token in ("75", "76", "::error::", "if: always()", "./cmd/inferyardd"):
                 self.assertIn(token, block, msg=f"{label} missing {token}")
         for tok in ('xvfb-run -a -s "-screen 0 1440x900x24"', "from gi.repository import Atspi", "dbus-run-session --", 'exit "$rc"'):
             self.assertIn(tok, linux_block)
