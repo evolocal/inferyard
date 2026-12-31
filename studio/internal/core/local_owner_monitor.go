@@ -149,6 +149,9 @@ func (s *Service) startLocalOwnedReadinessMonitor(state EngineState) {
 			}
 			useModelsFallback = useModelsFallback || outcome.health.UseModelsFallback
 			if outcome.health.Ready {
+				if _, mErr := s.markLocalOwnedServiceReady(monCtx, state.ServiceID, state.Pid, state.StartTicks); mErr != nil {
+					return
+				}
 				if b.updateServiceMetaIfMatch(state.ServiceID, state.Pid, state.StartTicks, func(st *EngineState) {
 					st.State = "running"
 					applyObservedEngineState(st, outcome.servedModel, outcome.contextWindow)
@@ -178,6 +181,36 @@ func (s *Service) startLocalOwnedReadinessMonitor(state EngineState) {
 			}
 		}
 	}()
+}
+
+func (s *Service) markLocalOwnedServiceReady(ctx context.Context, serviceID string, pid, startTicks int64) (localnode.ServiceRecord, *ApiError) {
+	if s == nil || s.localOwner == nil {
+		return localnode.ServiceRecord{}, apiErrorWithDetail("not_found", "local node owner is not configured")
+	}
+	client := withMu(&s.localOwner.mu, func() *localnode.Client {
+		return pick(s.localOwner.closed, (*localnode.Client)(nil), s.localOwner.client)
+	})
+	if client == nil {
+		var rErr error
+		client, rErr = s.localOwner.reconnect(ctx)
+		if rErr != nil {
+			return localnode.ServiceRecord{}, Err("service_closing")
+		}
+	}
+	rec, err := client.MarkServiceReady(ctx, serviceID, pid, startTicks)
+	if err != nil && !strings.HasPrefix(err.Error(), "rpc ") {
+		if fresh, rErr := s.localOwner.reconnect(ctx); rErr == nil {
+			client = fresh
+			rec, err = client.MarkServiceReady(ctx, serviceID, pid, startTicks)
+		}
+	}
+	if err != nil {
+		return rec, localOwnerRPCError(err)
+	}
+	if owned, lErr := client.ListServices(ctx); lErr == nil {
+		s.localOwner.setCachedServices(owned)
+	}
+	return rec, nil
 }
 
 func (s *Service) ManagedServicesErr(ctx context.Context) ([]EngineState, *ApiError) {

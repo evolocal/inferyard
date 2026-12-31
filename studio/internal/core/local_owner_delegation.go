@@ -169,9 +169,6 @@ func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, 
 		Error:      stateErr,
 	}
 	if hasMeta && (r.PID <= 0 || meta.Pid <= 0 || (meta.Pid == r.PID && meta.StartTicks == r.StartTicks)) {
-		if r.State == localnode.ServiceStateRunning && meta.State == "starting" {
-			p.State = "starting"
-		}
 		p.Local = meta.Local
 		p.Origin = cmp.Or(meta.Origin, p.Origin)
 		p.Family = cmp.Or(meta.Family, p.Family)
@@ -426,6 +423,7 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		Env:              formatEnvPairs(st.Environment),
 		WorkingDirectory: st.WorkingDirectory,
 		LANAccess:        st.LANAccess,
+		InitialState:     localnode.ServiceStateStarting,
 		Retention:        localnode.RetentionKeepOnExit,
 		Endpoint:         endpoint,
 		Model:            cmp.Or(st.ModelPath, st.ModelName),

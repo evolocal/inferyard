@@ -71,6 +71,7 @@ type (
 		Env              []string `json:"env,omitempty"`
 		WorkingDirectory string   `json:"working_directory,omitempty"`
 		LANAccess        bool     `json:"lan_access,omitempty"`
+		InitialState     string   `json:"initial_state,omitempty"`
 		Retention        string   `json:"retention"`
 		AcquireLease bool     `json:"acquire_lease"`
 		Endpoint     string   `json:"endpoint,omitempty"`
@@ -340,6 +341,9 @@ func (c *Client) RegisterClient(ctx context.Context, id, kind string) (RegisterC
 }
 func (c *Client) StartService(ctx context.Context, p StartServiceParams) (ServiceRecord, error) {
 	return rpcCall[ServiceRecord](c, ctx, "StartService", p)
+}
+func (c *Client) MarkServiceReady(ctx context.Context, id string, pid, startTicks int64) (ServiceRecord, error) {
+	return rpcCall[ServiceRecord](c, ctx, "MarkServiceReady", map[string]any{"service_id": id, "pid": pid, "start_ticks": startTicks})
 }
 func (c *Client) AcquireLease(ctx context.Context, id string) (LeaseResult, error) {
 	return rpcCall[LeaseResult](c, ctx, "AcquireLease", map[string]string{"service_id": id})

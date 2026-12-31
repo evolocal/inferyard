@@ -57,8 +57,12 @@ func (d *Daemon) adoptPersistedServices() error {
 	}
 	now := nowRFC3339()
 	for _, rec := range records {
-		if rec.State == ServiceStateRunning || rec.State == ServiceStateIdentityUnverified {
-			if next := d.probeState(rec.PID, rec.StartTicks); next != rec.State {
+		if rec.State == ServiceStateRunning || rec.State == ServiceStateStarting || rec.State == ServiceStateIdentityUnverified {
+			next := d.probeState(rec.PID, rec.StartTicks)
+			if next == ServiceStateRunning && rec.State == ServiceStateStarting {
+				next = ServiceStateStarting
+			}
+			if next != rec.State {
 				if _, uErr := d.store.UpdateServiceStateIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, next, now); uErr != nil {
 					d.logger().Warn("localnode_adopt_state_update_failed",
 						"service_id", rec.ServiceID,
@@ -72,7 +76,7 @@ func (d *Daemon) adoptPersistedServices() error {
 			if rec.State != ServiceStateExited {
 				rec.Adopted = true
 				d.services[rec.ServiceID] = &managedService{rec: rec, leases: map[string]struct{}{}}
-				if rec.State == ServiceStateRunning {
+				if rec.State == ServiceStateRunning || rec.State == ServiceStateStarting {
 					d.refreshServiceWorkers(rec)
 				}
 			} else if len(rec.Workers) > 0 {
@@ -96,7 +100,7 @@ func (d *Daemon) adoptLivenessLoop() {
 			var list []ServiceRecord
 			d.mu.Lock()
 			for _, ms := range d.services {
-				if !d.closing && !ms.stopping && ms.rec.State == ServiceStateRunning {
+				if !d.closing && !ms.stopping && (ms.rec.State == ServiceStateRunning || ms.rec.State == ServiceStateStarting) {
 					cp := ms.rec
 					cp.Workers = slices.Clone(ms.rec.Workers)
 					list = append(list, cp)
@@ -265,7 +269,7 @@ func (d *Daemon) refreshServiceWorkers(rec ServiceRecord) {
 	}
 	d.mu.Lock()
 	ms := d.services[rec.ServiceID]
-	if d.closing || ms == nil || ms.stopping || ms.rec.PID != rec.PID || ms.rec.StartTicks != rec.StartTicks || ms.rec.State != ServiceStateRunning {
+	if d.closing || ms == nil || ms.stopping || ms.rec.PID != rec.PID || ms.rec.StartTicks != rec.StartTicks || (ms.rec.State != ServiceStateRunning && ms.rec.State != ServiceStateStarting) {
 		d.mu.Unlock()
 		return
 	}

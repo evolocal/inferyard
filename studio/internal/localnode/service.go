@@ -334,6 +334,8 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 		MinProtocolVersion int    `json:"min_protocol_version"`
 		MaxProtocolVersion int    `json:"max_protocol_version"`
 		ServiceID          string `json:"service_id"`
+		PID                int64  `json:"pid"`
+		StartTicks         int64  `json:"start_ticks"`
 		JobID              string `json:"job_id"`
 		OwnerClientID      string `json:"owner_client_id"`
 		StopOwnedServices  bool   `json:"stop_owned_services"`
@@ -361,7 +363,7 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 		}
 		running, queued := 0, 0
 		for _, s := range svcs {
-			if s.State == ServiceStateRunning {
+			if s.State == ServiceStateRunning || s.State == ServiceStateStarting {
 				running++
 			}
 		}
@@ -444,11 +446,13 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 			return nil, err
 		}
 		return d.startService(ctx, sess.clientID, sess.clientKind, sp)
+	case "MarkServiceReady":
+		return d.markServiceReady(ctx, p.ServiceID, p.PID, p.StartTicks)
 	case "AcquireLease":
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		ms := d.services[p.ServiceID]
-		if ms == nil || ms.stopping || ms.rec.State != ServiceStateRunning {
+		if ms == nil || ms.stopping || (ms.rec.State != ServiceStateRunning && ms.rec.State != ServiceStateStarting) {
 			return nil, fmt.Errorf("%w: %s", ErrServiceNotRunning, p.ServiceID)
 		}
 		ms.leases[sess.clientID] = struct{}{}
@@ -528,6 +532,10 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 	if p.ServiceID == "" || p.Cmd == "" || (p.Retention != RetentionKeepOnExit && p.Retention != RetentionStopWithOwner) {
 		return ServiceRecord{}, errors.New("invalid start service params")
 	}
+	initState := cmp.Or(strings.TrimSpace(p.InitialState), ServiceStateRunning)
+	if initState != ServiceStateRunning && initState != ServiceStateStarting {
+		return ServiceRecord{}, errors.New("invalid initial_state")
+	}
 	if err := supervisor.ValidateCommandCredentials(p.Cmd, p.Args); err != nil {
 		return ServiceRecord{}, err
 	}
@@ -596,7 +604,7 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 	now := nowRFC3339()
 	rec := ServiceRecord{
 		ServiceID: p.ServiceID, OwnerClientID: clientID, OwnerKind: clientKind, Cmd: p.Cmd, Args: slices.Clone(p.Args),
-		PID: pid, StartTicks: ticks, Retention: p.Retention, State: ServiceStateRunning, Endpoint: p.Endpoint, Model: p.Model,
+		PID: pid, StartTicks: ticks, Retention: p.Retention, State: initState, Endpoint: p.Endpoint, Model: p.Model,
 		Engine: p.Engine, Port: p.Port, LogFile: p.LogFile, ExtraArgs: slices.Clone(p.ExtraArgs), Origin: p.Origin, CreatedAt: now, UpdatedAt: now,
 	}
 	if err = d.store.UpsertService(ctx, rec); err != nil {
@@ -698,7 +706,7 @@ func (d *Daemon) stopService(ctx context.Context, serviceID string) (ServiceReco
 	if err != nil || !found {
 		return ServiceRecord{}, cmp.Or(err, fmt.Errorf("%w: %s", ErrServiceNotFound, serviceID))
 	}
-	if rec.State != ServiceStateRunning && rec.State != ServiceStateIdentityUnverified {
+	if rec.State != ServiceStateRunning && rec.State != ServiceStateStarting && rec.State != ServiceStateIdentityUnverified {
 		return rec, nil
 	}
 	d.mu.Lock()
@@ -763,4 +771,44 @@ func (d *Daemon) executeStop(rec ServiceRecord, reaped <-chan struct{}) (Service
 		return got, getErr
 	}
 	return got, cmp.Or(err, storeErr, getErr)
+}
+
+func (d *Daemon) markServiceReady(ctx context.Context, serviceID string, pid, startTicks int64) (ServiceRecord, error) {
+	if serviceID == "" || pid <= 0 || startTicks <= 0 {
+		return ServiceRecord{}, errors.New("invalid mark service ready params")
+	}
+	d.mu.Lock()
+	ms := d.services[serviceID]
+	if d.closing || ms == nil || ms.stopping || ms.rec.PID != pid || ms.rec.StartTicks != startTicks {
+		d.mu.Unlock()
+		return ServiceRecord{}, fmt.Errorf("%w: %s", ErrServiceNotRunning, serviceID)
+	}
+	if ms.rec.State == ServiceStateRunning {
+		cp := ms.rec
+		cp.Workers = slices.Clone(ms.rec.Workers)
+		d.mu.Unlock()
+		return cp, nil
+	}
+	if ms.rec.State != ServiceStateStarting {
+		d.mu.Unlock()
+		return ServiceRecord{}, fmt.Errorf("%w: %s", ErrServiceNotRunning, serviceID)
+	}
+	d.mu.Unlock()
+	ts := nowRFC3339()
+	if updated, err := d.store.UpdateServiceStateIfMatch(ctx, serviceID, pid, startTicks, ServiceStateRunning, ts); err != nil {
+		return ServiceRecord{}, err
+	} else if !updated {
+		return ServiceRecord{}, fmt.Errorf("%w: %s", ErrServiceNotRunning, serviceID)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ms = d.services[serviceID]
+	if ms == nil || ms.rec.PID != pid || ms.rec.StartTicks != startTicks {
+		return ServiceRecord{}, fmt.Errorf("%w: %s", ErrServiceNotRunning, serviceID)
+	}
+	ms.rec.State, ms.rec.UpdatedAt = ServiceStateRunning, ts
+	d.revision++
+	cp := ms.rec
+	cp.Workers = slices.Clone(ms.rec.Workers)
+	return cp, nil
 }

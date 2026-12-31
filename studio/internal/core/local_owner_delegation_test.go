@@ -281,6 +281,25 @@ func TestLocalOwnerDelegationReadinessGuardsPortDeltaAndOrphanStop(t *testing.T)
 	if st.State != "starting" {
 		t.Fatalf("unready delegated service must start in starting state, got %q", st.State)
 	}
+	peer := newTestService(t, ws, func(o *Options) {
+		o.LocalNode = &localnode.DialConfig{
+			StateDir:           stateDir,
+			SocketPath:         d.SocketPath(),
+			ClientID:           "studio-r2-peer",
+			ClientKind:         localnode.ClientKindStudio,
+			ExpectedVersion:    "0.9.0",
+			MinProtocolVersion: localnode.CurrentProtocolVersion,
+		}
+	})
+	peer.postSetupWG.Wait()
+	if peerSt, ok := peer.ManagedService(st.ServiceID); !ok || peerSt.State != "starting" {
+		t.Fatalf("peer client must observe starting state before listener is ready: ok=%v st=%+v", ok, peerSt)
+	}
+	for _, r := range peer.GatewayRoutes() {
+		if r.ServiceID == st.ServiceID {
+			t.Fatalf("peer client published gateway route before listener became ready: %+v", r)
+		}
+	}
 	for _, r := range svc.GatewayRoutes() {
 		if r.ServiceID == st.ServiceID {
 			t.Fatalf("gateway route published before listener became ready: %+v", r)
@@ -328,6 +347,15 @@ func TestLocalOwnerDelegationReadinessGuardsPortDeltaAndOrphanStop(t *testing.T)
 	}
 	if !readyPublished {
 		t.Fatalf("ready delegated service never transitioned to running/gateway route")
+	}
+	peerPublished := false
+	for _, r := range peer.GatewayRoutes() {
+		if r.ServiceID == stReady.ServiceID {
+			peerPublished = true
+		}
+	}
+	if !peerPublished {
+		t.Fatalf("peer client did not observe gateway route after service became ready")
 	}
 
 	_, cur, rErr := svc.ReadNodeRuntime(LocalNodeID)

@@ -115,9 +115,9 @@ func TestDaemonWorkerDiscoveryStopCrashSweepAndLaunchOptions(t *testing.T) {
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	realWorkDir, err := filepath.EvalSymlinks(workDir)
+	wantWorkDirInfo, err := os.Stat(workDir)
 	if err != nil {
-		realWorkDir = workDir
+		t.Fatal(err)
 	}
 	pidFile1 := filepath.Join(t.TempDir(), "worker1.pid")
 	logFile1 := filepath.Join(t.TempDir(), "logs", "svc1.log")
@@ -136,6 +136,7 @@ func TestDaemonWorkerDiscoveryStopCrashSweepAndLaunchOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartService svc-tree-stop: %v", err)
 	}
+	t.Cleanup(func() { _, _ = cli.StopService(context.Background(), "svc-tree-stop") })
 	worker1PID := waitForPIDFile(t, pidFile1)
 	worker1Ticks, err := proctree.StartTicks(worker1PID)
 	if err != nil || worker1Ticks <= 0 {
@@ -172,8 +173,16 @@ func TestDaemonWorkerDiscoveryStopCrashSweepAndLaunchOptions(t *testing.T) {
 		t.Fatalf("read log file: %v", err)
 	}
 	logText := string(rawLog)
-	if !strings.Contains(logText, "cwd="+realWorkDir) || !strings.Contains(logText, "vllm_host_ip=127.0.0.1") || !strings.Contains(logText, "stderr_ok") {
-		t.Fatalf("unexpected service log output:\n%s", logText)
+	gotCWD := ""
+	for _, line := range strings.Split(strings.ReplaceAll(logText, "\r\n", "\n"), "\n") {
+		if v, ok := strings.CutPrefix(line, "cwd="); ok {
+			gotCWD = strings.TrimSpace(v)
+			break
+		}
+	}
+	gotCWDInfo, statErr := os.Stat(gotCWD)
+	if statErr != nil || !os.SameFile(gotCWDInfo, wantWorkDirInfo) || !strings.Contains(logText, "vllm_host_ip=127.0.0.1") || !strings.Contains(logText, "stderr_ok") {
+		t.Fatalf("unexpected service log output (gotCWD=%q statErr=%v):\n%s", gotCWD, statErr, logText)
 	}
 
 	if _, err := cli.StopService(ctx, "svc-tree-stop"); err != nil {
