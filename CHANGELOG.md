@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.80
+
+- **Before upgrading**, let active local jobs finish and shut down any running v0.0.79 `inferyardd node serve` process normally before starting the new daemon. The previous daemon does not support the new shutdown handshake. If you use a custom socket directory, make sure it is private to your user account. Existing v0.0.79 workspaces remain on database schema v6. (#934)
+- Review custom NInfer configurations that specify `metal`. Configuration validation now rejects this unsupported backend. (#933)
+- Add protocol and version checks for the local daemon, reconnect clients after daemon restarts, and improve service retention when clients disconnect. Add `inferyardd node shutdown` and an optional `--idle-timeout` for `inferyardd node serve`. Protect active services, leases, and jobs from accidental shutdown. (#934)
+- Restrict local daemon files and sockets to the current user on Windows. Verify local peer identities and socket directory permissions on macOS and Linux. (#934)
+- Add unified memory and disk preflight checks for local and remote model launches and benchmarks. Studio can suggest smaller variants, switch nodes, or adjust context length when memory is limited. Record explicit memory overrides in reports and community submissions. (#920)
+- Improve diagnostics for out-of-memory errors, model preload failures, and startup timeouts. Skip redundant benchmark attempts after a startup failure with the same configuration and an equal or larger context. (#920)
+- Support NInfer v4 containers while retaining v2 and v3 compatibility. Add Neutrino-2 with Windows CUDA benchmark results from an RTX 4060 Laptop GPU with 8 GB of VRAM. (#918, #919)
+- Add Mistral 5 Nano (NemoChonk 95B-A7B-Preview) in UD-Q2_K_XL, UD-IQ2_XXS, and UD-IQ3_XXS GGUF variants, with zh-core and zh-os-ops results from an Apple M5 Pro with 64 GB of unified memory. (#921, #927)
+- Refresh the verified engine catalog independently of application releases with `inferyard engine refresh`. Keep cached and bundled catalog data available for offline use. (#932)
+- Align engine feed validation and version compatibility checks across Studio and the CLI. Redact credentials from feed errors and store URL digests in new Studio cache entries. Existing cache entries remain readable. (#945)
+- Speed up service discovery, process tracking, GGUF metadata scanning, and engine readiness checks. (#928)
+- Preserve partial assertion scores for completed agent benchmarks, correct ABBA tuning decisions for lower-is-better metrics, and account for accuracy when ranking long-context models. (#929)
+- Improve Windows benchmark environment assessment, GPU matching, and model recommendations. Strengthen model security checks and limit repeated remote pairing failures by client IP. (#931)
+- Fix community leaderboard aggregation for fractional memory medians and context tiers. Improve expired-session handling and validate SVG content before sharing. (#923, #931)
+- Fix failed model download cleanup, remote job tracking, and benchmark resume detection. Remove corrupted cached engine archives reliably on Windows. (#933, #940)
+
 ## 0.0.79
 
 - **Before upgrading**, back up your workspace if you may need to return to v0.0.78. On first open, InferYard automatically migrates `workspace.db` from schema v5 to v6. The previous release cannot read the upgraded database. (#900)
