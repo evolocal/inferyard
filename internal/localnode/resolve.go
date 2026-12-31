@@ -5,10 +5,96 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 )
 
 const EnvDaemonBinary = "INFERYARD_DAEMON_BINARY"
+
+var (
+	selfServeMu      sync.RWMutex
+	selfServeArgs    []string
+	selfServeVersion string
+)
+
+func RegisterSelfServeArgs(args []string) {
+	selfServeMu.Lock()
+	if len(args) == 0 {
+		selfServeArgs = nil
+	} else {
+		selfServeArgs = slices.Clone(args)
+	}
+	selfServeMu.Unlock()
+}
+
+func RegisterSelfServeVersion(version string) {
+	selfServeMu.Lock()
+	selfServeVersion = strings.TrimSpace(version)
+	selfServeMu.Unlock()
+}
+
+func registeredSelfServeArgs() []string {
+	selfServeMu.RLock()
+	defer selfServeMu.RUnlock()
+	return slices.Clone(selfServeArgs)
+}
+
+func registeredSelfServeVersion() string {
+	selfServeMu.RLock()
+	defer selfServeMu.RUnlock()
+	return selfServeVersion
+}
+
+func ResolveSelfServeCommand() (string, []string) {
+	exePath, _ := os.Executable()
+	return resolveSelfServeCommandWith(exePath, runtime.GOOS, registeredSelfServeArgs())
+}
+
+func resolveSelfServeCommandWith(exePath, goos string, selfArgs []string) (string, []string) {
+	if len(selfArgs) == 0 {
+		return "", nil
+	}
+	resolvedExe := canonicalBinaryPath(exePath)
+	if resolvedExe == "" {
+		return "", nil
+	}
+	st, err := os.Stat(resolvedExe)
+	if err != nil || !st.Mode().IsRegular() {
+		return "", nil
+	}
+	if goos != "windows" && st.Mode()&0o111 == 0 {
+		return "", nil
+	}
+	return resolvedExe, slices.Clone(selfArgs)
+}
+
+func ResolveDaemonCommand(explicit string) (string, []string) {
+	exePath, _ := os.Executable()
+	return resolveDaemonCommandWith(explicit, os.Getenv(EnvDaemonBinary), exePath, runtime.GOOS, exec.LookPath, registeredSelfServeArgs())
+}
+
+func resolveDaemonCommandWith(explicit, envVal, exePath, goos string, lookPath func(string) (string, error), selfArgs []string) (string, []string) {
+	if bin := resolveDaemonBinaryWith(explicit, envVal, exePath, goos, lookPath); bin != "" {
+		return bin, []string{"node", "serve"}
+	}
+	if strings.TrimSpace(explicit) != "" || strings.TrimSpace(envVal) != "" {
+		return "", nil
+	}
+	return resolveSelfServeCommandWith(exePath, goos, selfArgs)
+}
+
+func LocalNodeDisabledByEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("INFERYARD_LOCAL_NODE"))) {
+	case "0", "false", "off", "no":
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("INFERYARD_NO_DAEMON"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
 
 func daemonBinaryName(goos string) string {
 	if goos == "windows" {

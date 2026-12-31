@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 func TestLocalOwnerBridgeMetadataAndReconnectAcrossDaemonRestart(t *testing.T) {

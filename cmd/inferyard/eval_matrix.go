@@ -333,7 +333,8 @@ func defaultEvalProbeService(ctx context.Context, req evalProbeRequest) (evalPro
 	if err != nil {
 		return evalProbeResult{}, err
 	}
-	defer sup.StopOwned()
+	sup.ConfigureLocalNode(effectiveVersion(), "")
+	defer func() { _ = sup.Close() }()
 	ep, err := sup.StartAndWait(ctx, map[string]any{
 		"model_path": req.ModelPath, "model_name": req.ModelName,
 		"engine_path": req.EnginePath, "engine_name": req.EngineName,

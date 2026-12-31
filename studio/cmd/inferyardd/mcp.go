@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 	"inferyard/studio/internal/mcp"
 	"inferyard/studio/internal/remote"
 )

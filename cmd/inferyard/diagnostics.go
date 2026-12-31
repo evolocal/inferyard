@@ -322,7 +322,7 @@ func runProgress(args []string) int {
 
 func runInternal(args []string) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(os.Stderr, "_internal: expected subcommand (score-jsonl, sample-memory)")
+		_, _ = fmt.Fprintln(os.Stderr, "_internal: expected subcommand (score-jsonl, sample-memory, localnode-serve)")
 		return exitBlocked
 	}
 	parseInt := func(fs *flag.FlagSet, name string, a []string) bool {
@@ -338,6 +338,8 @@ func runInternal(args []string) int {
 		return true
 	}
 	switch args[0] {
+	case "localnode-serve":
+		return runInternalLocalNodeServe(args[1:])
 	case "sample-memory":
 		fs := flag.NewFlagSet("_internal sample-memory", flag.ContinueOnError)
 		maxProcs := fs.Int("max-processes", 4096, "")

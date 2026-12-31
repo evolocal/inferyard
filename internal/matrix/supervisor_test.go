@@ -168,9 +168,10 @@ func TestMatrixSupervisorLifecycleHealthUnloadAndEnvScrub(t *testing.T) {
 		t.Fatalf("expected model_preload_failed, got %v", err)
 	}
 
-	exited := make(chan struct{})
-	close(exited)
-	if !waitProcessGone(0, 0, exited, time.Second) {
-		t.Fatal("waitProcessGone returned false on closed channel")
+	if err := sup.RemoveStopped(ep.ServiceID); err != nil {
+		t.Fatalf("RemoveStopped failed: %v", err)
+	}
+	if err := sup.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
 	}
 }

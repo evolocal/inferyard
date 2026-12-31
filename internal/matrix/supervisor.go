@@ -1,30 +1,30 @@
 package matrix
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"inferyard/internal/engine"
+	"inferyard/internal/localnode"
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
 	"inferyard/internal/supervisor"
-	"inferyard/internal/supervisor/proctree"
 )
 
 const (
-	defaultReadyTimeout     = 180 * time.Second
-	defaultProbeInterval    = 250 * time.Millisecond
-	defaultGracefulStopWait = 5 * time.Second
-	defaultStartPort        = 48857
+	defaultReadyTimeout  = 180 * time.Second
+	defaultProbeInterval = 250 * time.Millisecond
+	defaultStartPort     = 48857
 )
 
 type ServiceEndpoint struct {
@@ -34,29 +34,28 @@ type ServiceEndpoint struct {
 }
 
 type managedService struct {
-	id, dir, logPath, status, served, family, exitSignal string
-	port, pid, exitCode                                  int
-	startTicks, modelBytes                               int64
-	exited                                               bool
-	exitedCh                                             chan struct{}
+	id, remoteID, dir, logPath, status, served, family string
+	port, pid                                          int
+	startTicks, modelBytes                             int64
+	immediateExit                                      *localnode.ServiceRecord
 }
 
-var (
-	liveServicesMu     sync.Mutex
-	liveServicesByRoot = map[string]map[string]managedService{}
-)
-
 type ServiceSupervisor struct {
+	stateDir        string
 	root            string
+	version         string
+	hostLockDir     string
 	readyTimeout    time.Duration
 	explicitTimeout bool
 	probeInterval   time.Duration
 	httpClient      *http.Client
 	availRAMFn      func(context.Context) int64
 
-	mu       sync.Mutex
-	services map[string]*managedService
-	reserved map[int]bool
+	sessionMu sync.Mutex
+	mu        sync.Mutex
+	session   *localnode.CLISession
+	services  map[string]*managedService
+	reserved  map[int]bool
 }
 
 func NewServiceSupervisor(stateDir string, readyTimeout time.Duration) (*ServiceSupervisor, error) {
@@ -68,7 +67,8 @@ func NewServiceSupervisor(stateDir string, readyTimeout time.Duration) (*Service
 	if readyTimeout <= 0 {
 		readyTimeout = defaultReadyTimeout
 	}
-	sup := &ServiceSupervisor{
+	return &ServiceSupervisor{
+		stateDir:        stateDir,
 		root:            root,
 		readyTimeout:    readyTimeout,
 		explicitTimeout: explicitTimeout,
@@ -79,60 +79,72 @@ func NewServiceSupervisor(stateDir string, readyTimeout time.Duration) (*Service
 		},
 		services: make(map[string]*managedService),
 		reserved: make(map[int]bool),
-	}
-	sup.adoptLiveServices()
-	return sup, nil
+	}, nil
 }
 
-func canonicalSupervisorRoot(root string) string {
-	cleaned := filepath.Clean(root)
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		return filepath.Clean(resolved)
+func (s *ServiceSupervisor) ConfigureLocalNode(version, hostLockDir string) {
+	if s == nil {
+		return
 	}
-	return cleaned
+	s.mu.Lock()
+	s.version = strings.TrimSpace(version)
+	s.hostLockDir = strings.TrimSpace(hostLockDir)
+	s.mu.Unlock()
 }
 
-func (s *ServiceSupervisor) registerLiveLocked(svc *managedService) {
-	key := canonicalSupervisorRoot(s.root)
-	liveServicesMu.Lock()
-	if liveServicesByRoot[key] == nil {
-		liveServicesByRoot[key] = map[string]managedService{}
+func (s *ServiceSupervisor) ensureSession(ctx context.Context) (*localnode.CLISession, error) {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	s.mu.Lock()
+	sess := s.session
+	stateDir, version, hostLockDir := s.stateDir, s.version, s.hostLockDir
+	s.mu.Unlock()
+	if sess != nil {
+		return sess, nil
 	}
-	liveServicesByRoot[key][svc.id] = *svc
-	liveServicesMu.Unlock()
+	opened, err := localnode.OpenCLISession(ctx, localnode.CLISessionOptions{
+		Version:     version,
+		StateDir:    stateDir,
+		HostLockDir: hostLockDir,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.session = opened
+	s.mu.Unlock()
+	return opened, nil
 }
 
-func (s *ServiceSupervisor) unregisterLiveLocked(serviceID string) {
-	key := canonicalSupervisorRoot(s.root)
-	liveServicesMu.Lock()
-	if byID := liveServicesByRoot[key]; byID != nil {
-		delete(byID, serviceID)
-		if len(byID) == 0 {
-			delete(liveServicesByRoot, key)
-		}
+func (s *ServiceSupervisor) closeSession(onlyEphemeral bool) error {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	s.mu.Lock()
+	sess := s.session
+	if sess == nil || (onlyEphemeral && sess.IsSharedDaemon()) {
+		s.mu.Unlock()
+		return nil
 	}
-	liveServicesMu.Unlock()
-}
-
-func (s *ServiceSupervisor) adoptLiveServices() {
-	key := canonicalSupervisorRoot(s.root)
-	liveServicesMu.Lock()
-	var snaps []managedService
-	for _, snap := range liveServicesByRoot[key] {
-		snaps = append(snaps, snap)
-	}
-	liveServicesMu.Unlock()
-	for _, snap := range snaps {
-		svc := snap
-		if (svc.status == "starting" || svc.status == "running" || svc.status == "stopping") && !processIdentityMatches(svc.pid, svc.startTicks) {
-			if svc.status == "stopping" {
-				svc.status = "stopped"
-			} else {
-				svc.status = "exited"
+	if onlyEphemeral {
+		for _, svc := range s.services {
+			if svc.status == "starting" || svc.status == "running" || svc.status == "stopping" {
+				s.mu.Unlock()
+				return nil
 			}
 		}
-		s.services[svc.id] = &svc
 	}
+	s.session = nil
+	s.mu.Unlock()
+	return sess.Close()
+}
+
+func (s *ServiceSupervisor) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.StopOwned()
+	s.httpClient.CloseIdleConnections()
+	return s.closeSession(false)
 }
 
 func (s *ServiceSupervisor) StartAndWait(ctx context.Context, params map[string]any) (ServiceEndpoint, error) {
@@ -145,33 +157,69 @@ func (s *ServiceSupervisor) StartAndWait(ctx context.Context, params map[string]
 
 func (s *ServiceSupervisor) waitReady(ctx context.Context, svc *managedService) (ServiceEndpoint, error) {
 	defer s.httpClient.CloseIdleConnections()
-	ready, served, reason := supervisor.WaitForReady(ctx, s.httpClient, supervisor.WaitReadyOptions{
-		Endpoint:            fmt.Sprintf("http://127.0.0.1:%d", svc.port),
-		Timeout:             s.effectiveReadyTimeout(svc),
-		Interval:            s.probeInterval,
-		AllowModelsFallback: true,
-		FetchServedModel:    true,
-		ExitedCh:            svc.exitedCh,
-	})
-	if !ready {
-		s.mu.Lock()
-		exited, exitCode, exitSig := svc.exited, svc.exitCode, svc.exitSignal
-		s.mu.Unlock()
-		if !exited {
-			exitCode, exitSig = 0, ""
-		}
-		_ = s.Stop(svc.id)
-		return ServiceEndpoint{}, s.classifyWaitFailure(svc, reason, exitCode, exitSig)
+	if svc == nil {
+		return ServiceEndpoint{}, errors.New("service is nil")
+	}
+	if svc.immediateExit != nil {
+		return ServiceEndpoint{}, s.classifyLocalNodeFailure(svc, *svc.immediateExit, true)
 	}
 	s.mu.Lock()
-	svc.status, svc.served = "running", served
-	s.registerLiveLocked(svc)
-	ep := ServiceEndpoint{
-		ServiceID: svc.id, URL: fmt.Sprintf("http://127.0.0.1:%d", svc.port),
-		ServerPID: svc.pid, StartTicks: svc.startTicks, ServedModel: svc.served, LogPath: svc.logPath,
-	}
+	sess := s.session
 	s.mu.Unlock()
-	return ep, nil
+	if sess == nil {
+		return ServiceEndpoint{}, errors.New("localnode session not open")
+	}
+	backoff := [...]time.Duration{20 * time.Millisecond, 40 * time.Millisecond, 75 * time.Millisecond, 100 * time.Millisecond}
+	safetyDeadline := time.Now().Add(s.effectiveReadyTimeout(svc) + 15*time.Second)
+
+	for attempt := 0; ; attempt++ {
+		if ctx != nil && ctx.Err() != nil {
+			_ = s.Stop(svc.id)
+			return ServiceEndpoint{}, context.Canceled
+		}
+		rec, found, err := sess.GetService(ctx, svc.remoteID)
+		if err != nil {
+			if ctx != nil && ctx.Err() != nil {
+				_ = s.Stop(svc.id)
+				return ServiceEndpoint{}, context.Canceled
+			}
+			_ = s.Stop(svc.id)
+			return ServiceEndpoint{}, err
+		}
+		if !found {
+			_ = s.Stop(svc.id)
+			return ServiceEndpoint{}, s.classifyLocalNodeFailure(svc, localnode.ServiceRecord{}, false)
+		}
+		switch rec.State {
+		case localnode.ServiceStateRunning:
+			s.mu.Lock()
+			svc.status, svc.served, svc.pid, svc.startTicks = "running", rec.ServedModel, int(rec.PID), rec.StartTicks
+			ep := ServiceEndpoint{
+				ServiceID: svc.id, URL: fmt.Sprintf("http://127.0.0.1:%d", svc.port),
+				ServerPID: svc.pid, StartTicks: svc.startTicks, ServedModel: svc.served, LogPath: svc.logPath,
+			}
+			s.mu.Unlock()
+			return ep, nil
+		case localnode.ServiceStateExited, localnode.ServiceStateStopped:
+			s.mu.Lock()
+			svc.status = rec.State
+			s.mu.Unlock()
+			return ServiceEndpoint{}, s.classifyLocalNodeFailure(svc, rec, true)
+		}
+		if time.Now().After(safetyDeadline) {
+			_ = s.Stop(svc.id)
+			return ServiceEndpoint{}, s.classifyWaitFailure(svc, "timeout", 0, "")
+		}
+		step := backoff[min(attempt, len(backoff)-1)]
+		timer := time.NewTimer(step)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			_ = s.Stop(svc.id)
+			return ServiceEndpoint{}, context.Canceled
+		case <-timer.C:
+		}
+	}
 }
 
 func (s *ServiceSupervisor) IsHealthy(ctx context.Context, ep ServiceEndpoint) bool {
@@ -184,18 +232,24 @@ func (s *ServiceSupervisor) IsHealthy(ctx context.Context, ep ServiceEndpoint) b
 		s.mu.Unlock()
 		return false
 	}
-	port, pid, ticks, exitedCh := svc.port, svc.pid, svc.startTicks, svc.exitedCh
+	port, pid, ticks := svc.port, svc.pid, svc.startTicks
 	s.mu.Unlock()
-	if channelClosed(exitedCh) || !processIdentityMatches(pid, ticks) {
+	if !processIdentityMatches(pid, ticks) {
 		return false
 	}
 	res := supervisor.ProbeHealth(ctx, s.httpClient, supervisor.HealthProbeOptions{
 		Endpoint: fmt.Sprintf("http://127.0.0.1:%d", port), AllowModelsFallback: true, Timeout: 1500 * time.Millisecond,
 	})
-	return res.Ready && !channelClosed(exitedCh) && processIdentityMatches(pid, ticks)
+	return res.Ready && processIdentityMatches(pid, ticks)
 }
 
 func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]any) (*managedService, error) {
+	sess, err := s.ensureSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	remotePorts := sess.ActivePorts(ctx)
+
 	sid := randomHex16()
 	serviceDir := filepath.Join(s.root, sid)
 	if err := os.Mkdir(serviceDir, 0o755); err != nil {
@@ -210,7 +264,7 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	}
 
 	s.mu.Lock()
-	port, err := s.allocatePortLocked(preferredPort)
+	port, err := s.allocatePortLocked(preferredPort, remotePorts)
 	s.mu.Unlock()
 	if err != nil {
 		_ = os.RemoveAll(serviceDir)
@@ -248,52 +302,52 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	}
 
 	logPath := filepath.Join(serviceDir, "engine.log")
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	remoteID := "cli-matrix-" + sid
+	modelBytes := measureModelPathBytes(params)
+	readyTimeout := s.effectiveReadyTimeout(&managedService{modelBytes: modelBytes})
+	ctxVal, _ := strictInt64(params["context_size"])
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d", port)
+	rec, err := sess.Client().StartService(ctx, localnode.StartServiceParams{
+		ServiceID:        remoteID,
+		Family:           family,
+		Engine:           cmp.Or(asString(params["engine_name"]), family),
+		Cmd:              argv[0],
+		Args:             argv[1:],
+		WorkingDirectory: asString(applied["working_directory"]),
+		Env:              mergeProcessEnv(family, applied["environment"]),
+		ReplaceEnv:       true,
+		InitialState:     localnode.ServiceStateStarting,
+		ReadyTimeoutMs:   max(readyTimeout.Milliseconds(), 1),
+		RequireMLXVLM:    engine.MLXArgsUseVLMServer(argv[1:]),
+		Retention:        localnode.RetentionStopWithOwner,
+		AcquireLease:     true,
+		Endpoint:         endpoint,
+		Model:            cmp.Or(asString(params["model_path"]), asString(params["model_name"])),
+		ContextSize:      ctxVal,
+		Port:             port,
+		LogFile:          logPath,
+		ExtraArgs:        extraArgs,
+		Origin:           "benchmark",
+	})
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = asString(applied["working_directory"])
-	cmd.Env = mergeProcessEnv(family, applied["environment"])
-	cmd.Stdout, cmd.Stderr = logFile, logFile
-	_ = proctree.IsolateProcess(cmd)
-	if err := cmd.Start(); err != nil {
-		_ = logFile.Close()
-		return nil, err
-	}
-	_ = logFile.Close()
 
-	pid := cmd.Process.Pid
-	ticks, tErr := platforms.ProcessStartTicks(pid)
-	exitedCh := make(chan struct{})
 	svc := &managedService{
-		id: sid, dir: serviceDir, logPath: logPath, port: port, pid: pid,
-		startTicks: ticks, modelBytes: measureModelPathBytes(params), status: "starting", family: family, exitedCh: exitedCh,
+		id: sid, remoteID: remoteID, dir: serviceDir, logPath: logPath, port: port,
+		pid: int(rec.PID), startTicks: rec.StartTicks, modelBytes: modelBytes,
+		status: "starting", family: family,
+	}
+	if rec.State == localnode.ServiceStateExited || rec.State == localnode.ServiceStateStopped {
+		cp := rec
+		svc.immediateExit = &cp
+		svc.status = rec.State
 	}
 	cleanupPort = false
 	s.mu.Lock()
 	delete(s.reserved, port)
 	s.services[sid] = svc
-	s.registerLiveLocked(svc)
 	s.mu.Unlock()
-
-	go func() {
-		waitErr := cmd.Wait()
-		exitCode, exitSig := supervisor.ExtractProcessExit(cmd.ProcessState, waitErr)
-		s.mu.Lock()
-		svc.exitCode, svc.exitSignal, svc.exited = exitCode, exitSig, true
-		if svc.status == "starting" || svc.status == "running" {
-			svc.status = "exited"
-		}
-		s.unregisterLiveLocked(svc.id)
-		s.mu.Unlock()
-		close(exitedCh)
-	}()
-	if tErr != nil {
-		_ = cmd.Process.Kill()
-		<-exitedCh
-		return nil, errors.New("engine_start_failed")
-	}
 	return svc, nil
 }
 
@@ -304,25 +358,19 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 		s.mu.Unlock()
 		return nil
 	}
-	prevStatus, family, port, pid, ticks, exitedCh := svc.status, svc.family, svc.port, svc.pid, svc.startTicks, svc.exitedCh
+	remoteID, sess := svc.remoteID, s.session
 	svc.status = "stopping"
 	s.mu.Unlock()
 
-	if prevStatus == "running" && port > 0 && supervisor.SupportsGracefulUnload(family) && processIdentityMatches(pid, ticks) {
-		supervisor.UnloadEngine(context.Background(), family, fmt.Sprintf("http://127.0.0.1:%d", port), exitedCh)
-	}
-	terminateServiceTree(pid, ticks, exitedCh, defaultGracefulStopWait)
-	if exitedCh != nil {
-		select {
-		case <-exitedCh:
-		case <-time.After(3 * time.Second):
-		}
+	if sess != nil && remoteID != "" {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_, _ = sess.StopService(stopCtx, remoteID)
+		cancel()
 	}
 	s.httpClient.CloseIdleConnections()
 
 	s.mu.Lock()
 	svc.status = "stopped"
-	s.unregisterLiveLocked(svc.id)
 	s.mu.Unlock()
 	return nil
 }
@@ -345,6 +393,8 @@ func (s *ServiceSupervisor) StopOwned() {
 		}(id)
 	}
 	wg.Wait()
+	s.httpClient.CloseIdleConnections()
+	_ = s.closeSession(true)
 }
 
 func (s *ServiceSupervisor) RemoveStopped(serviceID string) error {
@@ -357,181 +407,14 @@ func (s *ServiceSupervisor) RemoveStopped(serviceID string) error {
 		s.mu.Unlock()
 		return nil
 	}
-	if (svc.status != "stopped" && svc.status != "exited") || (svc.exitedCh != nil && !channelClosed(svc.exitedCh)) || processIdentityMatches(svc.pid, svc.startTicks) {
+	if (svc.status != "stopped" && svc.status != "exited") || processIdentityMatches(svc.pid, svc.startTicks) {
 		s.mu.Unlock()
 		return fmt.Errorf("service %s is still live", serviceID)
 	}
 	dir := svc.dir
 	delete(s.services, serviceID)
-	s.unregisterLiveLocked(serviceID)
 	s.mu.Unlock()
 	return removeMatrixDirectChild(s.root, dir)
-}
-
-func terminateServiceTree(pid int, startTicks int64, exitedCh <-chan struct{}, gracefulTimeout time.Duration) {
-	if pid <= 0 || startTicks <= 0 {
-		return
-	}
-	root := proctree.Identity{PID: int64(pid), StartTicks: startTicks}
-	ops := proctree.FreshOps()
-
-	rootTicks, rootErr := proctree.StartTicks(root.PID)
-	rootAlive := rootErr == nil && rootTicks == startTicks
-	if !rootAlive && !errors.Is(rootErr, os.ErrNotExist) {
-		return
-	}
-
-	var ownedGroup int64
-	selfGroup, selfGroupErr := proctree.ReadGroup(int64(os.Getpid()))
-	if rootAlive {
-		if g, err := proctree.ReadGroup(root.PID); err == nil && g == root.PID && (selfGroupErr != nil || g != selfGroup) {
-			ownedGroup = g
-		}
-	} else if selfGroupErr == nil && root.PID != selfGroup {
-		ownedGroup = root.PID
-	}
-
-	workers := refreshLiveWorkers(ops, root, ownedGroup, nil)
-	if !rootAlive && len(workers) == 0 {
-		return
-	}
-
-	signalWorkers := func(live []proctree.Identity, sig os.Signal, signaled map[proctree.Identity]bool) {
-		for i := len(live) - 1; i >= 0; i-- {
-			w := live[i]
-			if signaled != nil && signaled[w] {
-				continue
-			}
-			if same, err := ops.SameProcess(w); err == nil && same {
-				_ = proctree.SignalPID(w.PID, sig)
-			}
-			if signaled != nil {
-				signaled[w] = true
-			}
-		}
-	}
-	signalGroupKill := func() {
-		if ownedGroup <= 0 {
-			return
-		}
-		curTicks, err := proctree.StartTicks(root.PID)
-		if (err == nil && curTicks == startTicks) || errors.Is(err, os.ErrNotExist) {
-			_ = proctree.SignalGroup(ownedGroup, os.Kill)
-		}
-	}
-	rootGone := func() bool {
-		if exitedCh != nil {
-			return channelClosed(exitedCh)
-		}
-		return !processIdentityMatches(pid, startTicks)
-	}
-	waitTreeGone := func(timeout time.Duration, tracked []proctree.Identity, onLive func([]proctree.Identity, int)) ([]proctree.Identity, bool) {
-		deadline := time.Now().Add(timeout)
-		const pollInterval = 25 * time.Millisecond
-		watchExit := exitedCh
-		if channelClosed(watchExit) {
-			watchExit = nil
-		}
-		for attempt := 0; ; attempt++ {
-			tracked = refreshLiveWorkers(ops, root, ownedGroup, tracked)
-			if rootGone() && len(tracked) == 0 {
-				return nil, true
-			}
-			if onLive != nil {
-				onLive(tracked, attempt)
-			}
-			remaining := time.Until(deadline)
-			if remaining <= 0 {
-				return tracked, false
-			}
-			timer := time.NewTimer(min(remaining, pollInterval))
-			select {
-			case <-watchExit:
-				timer.Stop()
-				watchExit = nil
-			case <-timer.C:
-			}
-		}
-	}
-
-	signaledTerm := make(map[proctree.Identity]bool, len(workers))
-	signalWorkers(workers, syscall.SIGTERM, signaledTerm)
-	if processIdentityMatches(pid, startTicks) {
-		_ = proctree.SignalPID(root.PID, syscall.SIGTERM)
-	}
-	var gone bool
-	workers, gone = waitTreeGone(gracefulTimeout, workers, func(live []proctree.Identity, _ int) {
-		signalWorkers(live, syscall.SIGTERM, signaledTerm)
-	})
-	if gone {
-		return
-	}
-
-	killTree := func(live []proctree.Identity) {
-		signalWorkers(live, os.Kill, nil)
-		if processIdentityMatches(pid, startTicks) {
-			_ = proctree.SignalPID(root.PID, os.Kill)
-		}
-		signalGroupKill()
-	}
-	workers = refreshLiveWorkers(ops, root, ownedGroup, workers)
-	killTree(workers)
-	_, _ = waitTreeGone(2*time.Second, workers, func(live []proctree.Identity, attempt int) {
-		if attempt > 0 {
-			killTree(live)
-		}
-	})
-}
-
-func refreshLiveWorkers(ops proctree.Ops, root proctree.Identity, ownedGroup int64, tracked []proctree.Identity) []proctree.Identity {
-	if workers, err := ops.DiscoverWorkers(root, ownedGroup, tracked, ownedGroup > 0); err == nil {
-		return workers
-	}
-	var alive []proctree.Identity
-	for _, w := range tracked {
-		if same, err := ops.SameProcess(w); err == nil && same {
-			alive = append(alive, w)
-		}
-	}
-	return alive
-}
-
-func waitProcessGone(pid int, startTicks int64, exitedCh <-chan struct{}, timeout time.Duration) bool {
-	if exitedCh != nil {
-		if timeout <= 0 {
-			return channelClosed(exitedCh)
-		}
-		timer := time.NewTimer(timeout)
-		defer timer.Stop()
-		select {
-		case <-exitedCh:
-			return true
-		case <-timer.C:
-			return false
-		}
-	}
-	deadline := time.Now().Add(timeout)
-	for {
-		if !processIdentityMatches(pid, startTicks) {
-			return true
-		}
-		if !time.Now().Before(deadline) {
-			return false
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-}
-
-func channelClosed(ch <-chan struct{}) bool {
-	if ch == nil {
-		return false
-	}
-	select {
-	case <-ch:
-		return true
-	default:
-		return false
-	}
 }
 
 func processIdentityMatches(pid int, ticks int64) bool {
@@ -542,9 +425,12 @@ func processIdentityMatches(pid int, ticks int64) bool {
 	return err == nil && cur == ticks
 }
 
-func (s *ServiceSupervisor) allocatePortLocked(preferred int) (int, error) {
-	active := make(map[int]bool, len(s.services)+len(s.reserved))
+func (s *ServiceSupervisor) allocatePortLocked(preferred int, remotePorts map[int]bool) (int, error) {
+	active := make(map[int]bool, len(s.services)+len(s.reserved)+len(remotePorts))
 	for p := range s.reserved {
+		active[p] = true
+	}
+	for p := range remotePorts {
 		active[p] = true
 	}
 	for _, svc := range s.services {

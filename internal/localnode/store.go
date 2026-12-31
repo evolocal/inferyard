@@ -13,7 +13,12 @@ import (
 	"inferyard/internal/supervisor/proctree"
 )
 
-const serviceCols = `service_id, owner_client_id, owner_kind, cmd, args_json, pid, start_ticks, retention, state, endpoint, model, served_model, context_size, require_mlx_vlm, engine, port, log_file, workers_json, extra_args_json, origin, exit_code, exit_reason, exit_acked, created_at, updated_at`
+const (
+	serviceCols                  = `service_id, owner_client_id, owner_kind, cmd, args_json, pid, start_ticks, retention, state, endpoint, model, served_model, context_size, require_mlx_vlm, engine, port, log_file, workers_json, extra_args_json, origin, exit_code, exit_reason, exit_acked, created_at, updated_at`
+	maxTerminalEphemeralServices = 32
+	maxTerminalKeptServices      = 64
+	listServicesPruneThreshold   = 128
+)
 
 type Store struct{ db *store.DB }
 
@@ -61,7 +66,9 @@ func OpenStore(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	st := &Store{db: db}
+	_ = st.PruneTerminalServices(ctx)
+	return st, nil
 }
 
 func (s *Store) Close() error {
@@ -118,10 +125,45 @@ func nullableInt(v *int) any {
 	return *v
 }
 
-func (s *Store) UpsertService(ctx context.Context, r ServiceRecord) error {
-	_, err := s.execTx(ctx, `INSERT INTO services (`+serviceCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(service_id) DO UPDATE SET owner_client_id=excluded.owner_client_id, owner_kind=excluded.owner_kind, cmd=excluded.cmd, args_json=excluded.args_json, pid=excluded.pid, start_ticks=excluded.start_ticks, retention=excluded.retention, state=excluded.state, endpoint=excluded.endpoint, model=excluded.model, served_model=excluded.served_model, context_size=excluded.context_size, require_mlx_vlm=excluded.require_mlx_vlm, engine=excluded.engine, port=excluded.port, log_file=excluded.log_file, workers_json=excluded.workers_json, extra_args_json=excluded.extra_args_json, origin=excluded.origin, exit_code=excluded.exit_code, exit_reason=excluded.exit_reason, exit_acked=excluded.exit_acked, created_at=excluded.created_at, updated_at=excluded.updated_at;`,
-		r.ServiceID, r.OwnerClientID, r.OwnerKind, r.Cmd, marshalSlice(r.Args, "[]"), r.PID, r.StartTicks, r.Retention, r.State, r.Endpoint, r.Model, r.ServedModel, r.ContextSize, boolToInt(r.RequireMLXVLM), r.Engine, r.Port, r.LogFile, marshalSlice(r.Workers, ""), marshalSlice(r.ExtraArgs, ""), r.Origin, nullableInt(r.ExitCode), strings.TrimSpace(r.ExitReason), boolToInt(r.ExitAcked), r.CreatedAt, r.UpdatedAt)
+func isTerminalServiceState(state string) bool {
+	return state == ServiceStateStopped || state == ServiceStateExited || state == "failed"
+}
+
+func pruneTerminalServicesTx(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE service_id IN (
+		SELECT service_id FROM services
+		WHERE state IN (?,?,?) AND (retention = ? OR origin = ?)
+		ORDER BY updated_at DESC, created_at DESC, service_id DESC
+		LIMIT -1 OFFSET ?
+	);`, ServiceStateStopped, ServiceStateExited, "failed", RetentionStopWithOwner, "benchmark", maxTerminalEphemeralServices); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM services WHERE service_id IN (
+		SELECT service_id FROM services
+		WHERE (state IN (?,?) OR (state = ? AND exit_acked = 1)) AND retention != ? AND origin != ?
+		ORDER BY updated_at DESC, created_at DESC, service_id DESC
+		LIMIT -1 OFFSET ?
+	);`, ServiceStateStopped, "failed", ServiceStateExited, RetentionStopWithOwner, "benchmark", maxTerminalKeptServices)
 	return err
+}
+
+func (s *Store) PruneTerminalServices(ctx context.Context) error {
+	return s.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		return pruneTerminalServicesTx(ctx, tx)
+	})
+}
+
+func (s *Store) UpsertService(ctx context.Context, r ServiceRecord) error {
+	return s.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO services (`+serviceCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(service_id) DO UPDATE SET owner_client_id=excluded.owner_client_id, owner_kind=excluded.owner_kind, cmd=excluded.cmd, args_json=excluded.args_json, pid=excluded.pid, start_ticks=excluded.start_ticks, retention=excluded.retention, state=excluded.state, endpoint=excluded.endpoint, model=excluded.model, served_model=excluded.served_model, context_size=excluded.context_size, require_mlx_vlm=excluded.require_mlx_vlm, engine=excluded.engine, port=excluded.port, log_file=excluded.log_file, workers_json=excluded.workers_json, extra_args_json=excluded.extra_args_json, origin=excluded.origin, exit_code=excluded.exit_code, exit_reason=excluded.exit_reason, exit_acked=excluded.exit_acked, created_at=excluded.created_at, updated_at=excluded.updated_at;`,
+			r.ServiceID, r.OwnerClientID, r.OwnerKind, r.Cmd, marshalSlice(r.Args, "[]"), r.PID, r.StartTicks, r.Retention, r.State, r.Endpoint, r.Model, r.ServedModel, r.ContextSize, boolToInt(r.RequireMLXVLM), r.Engine, r.Port, r.LogFile, marshalSlice(r.Workers, ""), marshalSlice(r.ExtraArgs, ""), r.Origin, nullableInt(r.ExitCode), strings.TrimSpace(r.ExitReason), boolToInt(r.ExitAcked), r.CreatedAt, r.UpdatedAt); err != nil {
+			return err
+		}
+		if isTerminalServiceState(r.State) {
+			return pruneTerminalServicesTx(ctx, tx)
+		}
+		return nil
+	})
 }
 func (s *Store) UpdateServiceReadyIfMatch(ctx context.Context, id string, pid, ticks int64, servedModel string, contextSize int64, updatedAt string) (bool, error) {
 	sm := strings.TrimSpace(servedModel)
@@ -138,29 +180,62 @@ func (s *Store) UpdateServiceStateIfMatch(ctx context.Context, id string, pid, t
 	if state == ServiceStateIdentityUnverified {
 		q, args = q+` AND state NOT IN (?,?,?)`, append(args, ServiceStateExited, ServiceStateStopped, "failed")
 	}
-	res, err := s.execTx(ctx, q+";", args...)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	var changed bool
+	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, q+";", args...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		changed = n > 0
+		if changed && isTerminalServiceState(state) {
+			return pruneTerminalServicesTx(ctx, tx)
+		}
+		return nil
+	})
+	return changed, err
 }
 func (s *Store) UpdateServiceExitIfMatch(ctx context.Context, id string, pid, ticks int64, state string, exitCode *int, exitReason, updatedAt string) (bool, error) {
-	res, err := s.execTx(ctx, `UPDATE services SET state=?, exit_code=?, exit_reason=?, exit_acked=0, updated_at=? WHERE service_id=? AND pid=? AND start_ticks=? AND state NOT IN (?,?,?);`,
-		state, nullableInt(exitCode), strings.TrimSpace(exitReason), updatedAt, id, pid, ticks, ServiceStateExited, ServiceStateStopped, "failed")
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	var changed bool
+	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE services SET state=?, exit_code=?, exit_reason=?, exit_acked=0, updated_at=? WHERE service_id=? AND pid=? AND start_ticks=? AND state NOT IN (?,?,?);`,
+			state, nullableInt(exitCode), strings.TrimSpace(exitReason), updatedAt, id, pid, ticks, ServiceStateExited, ServiceStateStopped, "failed")
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		changed = n > 0
+		if changed && isTerminalServiceState(state) {
+			return pruneTerminalServicesTx(ctx, tx)
+		}
+		return nil
+	})
+	return changed, err
 }
 func (s *Store) AcknowledgeServiceExit(ctx context.Context, id string, pid, ticks int64) (bool, error) {
-	res, err := s.execTx(ctx, `UPDATE services SET exit_acked=1 WHERE service_id=? AND pid=? AND start_ticks=? AND state=? AND exit_acked=0;`, id, pid, ticks, ServiceStateExited)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	var changed bool
+	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE services SET exit_acked=1 WHERE service_id=? AND pid=? AND start_ticks=? AND state=? AND exit_acked=0;`, id, pid, ticks, ServiceStateExited)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		changed = n > 0
+		if changed {
+			return pruneTerminalServicesTx(ctx, tx)
+		}
+		return nil
+	})
+	return changed, err
 }
 func (s *Store) DeleteServiceIfState(ctx context.Context, id, state string) (bool, error) {
 	res, err := s.execTx(ctx, `DELETE FROM services WHERE service_id=? AND state=?;`, id, state)
@@ -187,6 +262,13 @@ func (s *Store) GetService(ctx context.Context, id string) (ServiceRecord, bool,
 	return rec, err == nil, err
 }
 func (s *Store) ListServices(ctx context.Context) ([]ServiceRecord, error) {
+	recs, err := queryAll(ctx, s.db.Writer, func(r *sql.Rows) (ServiceRecord, error) { return scanServiceRow(r) }, `SELECT `+serviceCols+` FROM services ORDER BY created_at ASC, service_id ASC;`)
+	if err != nil || len(recs) <= listServicesPruneThreshold {
+		return recs, err
+	}
+	if pErr := s.PruneTerminalServices(ctx); pErr != nil {
+		return recs, nil
+	}
 	return queryAll(ctx, s.db.Writer, func(r *sql.Rows) (ServiceRecord, error) { return scanServiceRow(r) }, `SELECT `+serviceCols+` FROM services ORDER BY created_at ASC, service_id ASC;`)
 }
 func (s *Store) InsertJob(ctx context.Context, r JobRecord) error {

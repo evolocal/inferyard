@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"inferyard/internal/localnode"
 	"inferyard/internal/platforms"
 	"inferyard/internal/supervisor"
 )
@@ -69,6 +70,28 @@ func (s *ServiceSupervisor) classifyWaitFailure(svc *managedService, reason stri
 	return &StartFailureError{Failure: failure}
 }
 
+func (s *ServiceSupervisor) classifyLocalNodeFailure(svc *managedService, rec localnode.ServiceRecord, hasRec bool) error {
+	if !hasRec {
+		return s.classifyWaitFailure(svc, "exited", 0, "")
+	}
+	reason := strings.TrimSpace(rec.ExitReason)
+	if strings.HasPrefix(reason, supervisor.PreloadFailureReasonPrefix) {
+		return s.classifyWaitFailure(svc, reason, 0, "")
+	}
+	if strings.HasPrefix(reason, "readiness_timeout") {
+		return s.classifyWaitFailure(svc, "timeout", 0, "")
+	}
+	exitCode := 0
+	if rec.ExitCode != nil {
+		exitCode = *rec.ExitCode
+	}
+	exitSig := ""
+	if strings.HasPrefix(reason, "signal:") {
+		exitSig = strings.TrimSpace(strings.TrimPrefix(reason, "signal:"))
+	}
+	return s.classifyWaitFailure(svc, "exited", exitCode, exitSig)
+}
+
 func measureModelPathBytes(params map[string]any) int64 {
 	raw := strings.TrimSpace(asString(params["model_path"]))
 	if raw == "" {
@@ -113,11 +136,21 @@ func allocateFreeLoopbackPort() (int, error) {
 
 func mergeProcessEnv(family string, raw any) []string {
 	var overrides map[string]string
-	if rawMap := asMap(raw); len(rawMap) > 0 {
-		overrides = make(map[string]string, len(rawMap))
-		for k, v := range rawMap {
-			if str, ok := v.(string); ok {
-				overrides[k] = str
+	switch m := raw.(type) {
+	case map[string]string:
+		if len(m) > 0 {
+			overrides = make(map[string]string, len(m))
+			for k, v := range m {
+				overrides[k] = v
+			}
+		}
+	case map[string]any:
+		if len(m) > 0 {
+			overrides = make(map[string]string, len(m))
+			for k, v := range m {
+				if str, ok := v.(string); ok {
+					overrides[k] = str
+				}
 			}
 		}
 	}

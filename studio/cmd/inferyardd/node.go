@@ -14,7 +14,7 @@ import (
 	"syscall"
 
 	"inferyard/internal/logging"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 	"inferyard/studio/internal/remotenode"
 )
 

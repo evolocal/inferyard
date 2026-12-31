@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"inferyard/internal/supervisor/proctree"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 func TestSweepLocalOwnerWaitReadyCrashTimeoutLogTailAndPortReuse(t *testing.T) {

@@ -14,8 +14,9 @@ import (
 
 	"inferyard/internal/catalog"
 	"inferyard/internal/engine"
+	"inferyard/internal/localnode"
 	"inferyard/internal/preparation"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/supervisor"
 )
 
 func cleanNonEmptyPath(raw string) string {
@@ -353,7 +354,10 @@ func (s *Service) classifyLocalOwnerFailure(rec localnode.ServiceRecord, meta En
 	case strings.HasPrefix(lowReason, "readiness_timeout"):
 		timedOut = true
 	case reason != "" && rec.ExitCode == nil:
-		preloadDetail = reason
+		preloadDetail = strings.TrimSpace(strings.TrimPrefix(reason, supervisor.PreloadFailureReasonPrefix))
+		if preloadDetail == "" {
+			preloadDetail = reason
+		}
 	}
 	wasHealthy := meta.State == "running" || meta.State == primaryObservedRunningState || (meta.State == "failed" && meta.Error != nil && meta.Error.Code == "engine_exited")
 	apiErr := classifyEngineMonitorFailure(exitCode, signal, logPath, preloadDetail, timedOut, wasHealthy)

@@ -23,7 +23,7 @@ import (
 	"inferyard/internal/tuning"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 	"inferyard/studio/internal/remote"
 	"math"
 	"net"

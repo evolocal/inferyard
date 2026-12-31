@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"inferyard/internal/catalog"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 func (b *localOwnerBridge) setCachedServicesWithVersion(recs []localnode.ServiceRecord, pid, ticks int64, rev uint64) {

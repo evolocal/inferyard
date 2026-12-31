@@ -7,9 +7,11 @@ import (
 	"testing"
 
 	"inferyard/internal/hostlock"
+	"inferyard/internal/localnode"
 )
 
 func TestMain(m *testing.M) {
+	localnode.SetDefaultForceEphemeral(true)
 	var ownedLockDir string
 	if strings.TrimSpace(os.Getenv(hostlock.LockDirEnv)) == "" {
 		if dir, err := os.MkdirTemp("", "inferyard-matrix-hostlock-*"); err == nil {

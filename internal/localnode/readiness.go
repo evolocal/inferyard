@@ -96,6 +96,9 @@ func (d *Daemon) startReadinessMonitor(rec ServiceRecord, fam string, reqMLXVLM 
 			fatalErr := strings.TrimSpace(res.Health.FatalErr)
 			if fatalErr != "" || time.Now().After(deadline) {
 				reason := fatalErr
+				if reason != "" && res.Health.FailureReason == "preload_failed" && !strings.HasPrefix(reason, supervisor.PreloadFailureReasonPrefix) {
+					reason = supervisor.PreloadFailureReasonPrefix + reason
+				}
 				if reason == "" {
 					reason = "readiness_timeout"
 					if fr := strings.TrimSpace(res.Health.FailureReason); fr != "" {

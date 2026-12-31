@@ -17,7 +17,7 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	"inferyard/internal/supervisor/proctree"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 func writeStep3D2LocalCandidate(t *testing.T, ws, candDir, exePath string, port int, env map[string]string) string {

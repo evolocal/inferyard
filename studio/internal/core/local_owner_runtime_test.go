@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"inferyard/internal/platforms"
-	"inferyard/studio/internal/localnode"
+	"inferyard/internal/localnode"
 )
 
 func TestLocalOwnerWatcherCrossSessionShutdownBusyUpgradeAndRouting(t *testing.T) {
