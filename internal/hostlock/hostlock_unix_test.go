@@ -225,4 +225,22 @@ func TestSharedGroupLockDirAllows0660AndRejectsWorldAccessibleDir(t *testing.T) 
 	if _, err := Acquire(wLock, filepath.Join(worldDir, StateFileName)); !IsCode(err, ErrCodeUnsafeHostLock) {
 		t.Fatalf("0660 lock in 0775 world-accessible dir err = %v, want unsafe_host_lock", err)
 	}
+
+	privInShared := filepath.Join(t.TempDir(), "shared-priv")
+	if err := os.Mkdir(privInShared, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(privInShared, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	pLock := filepath.Join(privInShared, LockFileName)
+	if err := os.WriteFile(pLock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(pLock, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Acquire(pLock, filepath.Join(privInShared, StateFileName)); !IsCode(err, ErrCodeUnsafeHostLock) {
+		t.Fatalf("0600 lock in 0770 shared dir err = %v, want unsafe_host_lock", err)
+	}
 }

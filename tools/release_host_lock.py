@@ -353,12 +353,9 @@ def _unix_host_lock_dirs(
     if resolved_shared is not None and _is_verified_shared_group_dir(resolved_shared):
         candidates.append(resolved_shared)
     candidates.append(default_dir)
-    seen: set[str] = set()
     ordered: list[Path] = []
     for cand in candidates:
-        key = os.path.normpath(str(cand))
-        if key not in seen:
-            seen.add(key)
+        if cand not in ordered:
             ordered.append(cand)
     return ordered
 

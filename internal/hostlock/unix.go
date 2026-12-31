@@ -68,7 +68,7 @@ func isSafeFileInfoForDir(dir string, info os.FileInfo) bool {
 	}
 	perm := uint32(st.Mode) & 0o7777
 	if sharedGid, shared := isSharedGroupDir(dir); shared {
-		return st.Gid == sharedGid && (perm == 0o660 || (int(st.Uid) == os.Getuid() && perm == 0o600))
+		return st.Gid == sharedGid && perm == 0o660
 	}
 	return int(st.Uid) == os.Getuid() && perm == 0o600
 }

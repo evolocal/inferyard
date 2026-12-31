@@ -429,6 +429,23 @@ class ReleaseHostLockTests(unittest.TestCase):
             self.assertFalse(release_host_lock._is_verified_shared_group_dir(world_dir))
             self.assertTrue(release_host_lock._is_verified_shared_group_dir(shared_dir))
 
+            (default_dir / "inferyard-host.state.json").write_text(
+                json.dumps({"dirty": True, "run_id": "symlink-bypass-test"}),
+                encoding="utf-8",
+            )
+            nested_empty = root / "nested" / "sub"
+            nested_empty.mkdir(parents=True)
+            sym_dir = root / "sym-parent"
+            sym_dir.symlink_to(nested_empty)
+            tricky_env = f"{sym_dir}/../{default_dir.name}"
+            with mock.patch.dict(os.environ, {"INFERYARD_HOST_LOCK_DIR": tricky_env}, clear=False):
+                reason_sym = release_host_lock._check_unix_host_lock(
+                    None, default_dir=default_dir, shared_dir=None
+                )
+            self.assertIsNotNone(reason_sym)
+            assert reason_sym is not None
+            self.assertIn("symlink-bypass-test", reason_sym)
+
 
 if __name__ == "__main__":
     unittest.main()

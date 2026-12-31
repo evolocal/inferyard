@@ -74,6 +74,9 @@ func checkExclusiveLoopback(port int) error {
 		_ = ln.Close()
 		return nil
 	}
+	if isExclusiveBindCollisionErr(err) {
+		return err
+	}
 	if conn, dErr := net.DialTimeout("tcp4", addr, 50*time.Millisecond); dErr == nil {
 		_ = conn.Close()
 		return err

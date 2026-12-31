@@ -17,3 +17,7 @@ func disableReuseAddrControl(_, _ string, c syscall.RawConn) error {
 	}
 	return setErr
 }
+
+func isExclusiveBindCollisionErr(_ error) bool {
+	return false
+}
