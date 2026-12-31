@@ -125,7 +125,8 @@ type (
 		Status           string                    `json:"status"`
 		QualityFloor     float64                   `json:"quality_floor,omitempty"`
 		BelowFloorCount  int                       `json:"below_floor_count,omitempty"`
-		Frontier         []StarterAlternative      `json:"frontier,omitempty"`
+		Frontier         []StarterAlternative      `json:"frontier"`
+		FallbackModels   []StarterAlternative      `json:"fallback_models,omitempty"`
 		DiskFreeBytes    *int64                    `json:"disk_free_bytes,omitempty"`
 		Reason           string                    `json:"reason,omitempty"`
 		GPU              *StarterRecommendationGPU `json:"gpu,omitempty"`

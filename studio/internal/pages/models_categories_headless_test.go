@@ -210,6 +210,20 @@ func TestModelsRecommendedCategoriesHeadless(t *testing.T) {
 		t2Assert(t, s.modelsTab == modelsTabDownloadable, "browse downloadable must switch tab, got %d", s.modelsTab)
 		t2Assert(t, s.modelCatalog.intentFilter == catalog.IntentCommunityTuned, "browse downloadable intent = %q", s.modelCatalog.intentFilter)
 	})
+
+	t.Run("prior_backed_cpu_frontier_renders_score_and_estimated_speed", func(t *testing.T) {
+		linuxCPU16G := `{"hardware":{"platform":"Linux","cpu_model":"Intel Core i5-12400","logical_cpus":12,"memory":{"total_bytes":17179869184},"models_disk_free_bytes":214748364800,"gpu":{"devices":[]}}}`
+		s := modelsCategoryTestState(t, nil, linuxCPU16G)
+		s.markModelsTabManual(modelsTabRecommended)
+		snap := s.launchableSpotlight(s.modelCatalogSnapshotFor("local", s.device.Snapshot))
+		t2Assert(t, len(snap.Frontier.Points) > 0 && snap.Frontier.Points[0].SpeedMetric == "estimated_tps", "expected estimated_tps prior frontier on 16G Linux CPU, got %+v", snap.Frontier.Points)
+		tt := renderThemed(s.view, 1440, 1600)
+		defer tt.Close()
+		requireTexts(t, tt,
+			"113/120",
+			tr("models.catalog.metric.estimated_speed"),
+		)
+	})
 }
 
 func TestModelsDownloadableCategoryIntentsHeadless(t *testing.T) {

@@ -51,7 +51,14 @@ func formatStarterFrontierLines(st map[string]any, add func(string, ...any)) {
 				}
 			}
 			if spd, ok := dcNum(b["speed_tps"]); ok && spd > 0 {
-				bench = append(bench, fmt.Sprintf("%s %.1f tok/s", pick(b["speed_metric"] == "decode_tps", "解码", "输出"), spd))
+				label := "输出"
+				switch stringField(b, "speed_metric") {
+				case "decode_tps":
+					label = "解码"
+				case "estimated_tps":
+					label = "估算"
+				}
+				bench = append(bench, fmt.Sprintf("%s %.1f tok/s", label, spd))
 			}
 		}
 		ra := stringSliceFromAny(it["recommended_args"])

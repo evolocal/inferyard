@@ -314,6 +314,7 @@ type FrontierPoint struct {
 	Total         int      `json:"total"`
 	SpeedTPS      float64  `json:"speed_tps"`
 	SpeedMetric   string   `json:"speed_metric"`
+	ReasoningMode string   `json:"reasoning_mode,omitempty"`
 	MemUsedBytes  int64    `json:"mem_used_bytes"`
 	ReferenceOnly bool     `json:"reference_only,omitempty"`
 	Roles         []string `json:"roles,omitempty"`

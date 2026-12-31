@@ -30,7 +30,13 @@ func ParseStarterRecommendation(snapshot json.RawMessage) (StarterRecommendation
 		}
 	}
 	keep := func(b *StarterBenchmark) *StarterBenchmark {
-		return pick(b != nil && b.ReasoningMode == ReasoningModeOn, b, nil)
+		if b == nil || b.Total <= 0 {
+			return nil
+		}
+		if b.ReasoningMode == ReasoningModeOn || (b.ReferenceOnly && b.SpeedMetric == "estimated_tps" && b.ReasoningMode == "") {
+			return b
+		}
+		return nil
 	}
 	rec.FromSnapshot = true
 	for _, list := range [][]StarterAlternative{rec.Frontier, rec.PolystrataModels} {
@@ -53,17 +59,16 @@ func StaticFallbackStarterRecommendation() StarterRecommendation {
 		ModelTitle:             primaryTitle,
 		ModelFormat:            "gguf",
 		FitLevel:               "fits",
-		Roles:                  []string{catalog.FrontierRoleLowestMemory},
 		RecommendedContext:     8192,
 		EstimatedDownloadBytes: primaryBytes,
 		EstimatedRAMBytes:      2147483648,
 	}}
 	for _, sp := range []struct {
-		id, role string
+		id       string
 		ctx, ram int64
 	}{
-		{"model-qwen3-4b-q4km", catalog.FrontierRoleBestQuality, 8192, 6442450944},
-		{"model-smollm2-135m", catalog.FrontierRoleFastest, 4096, 1073741824},
+		{"model-qwen3-4b-q4km", 8192, 6442450944},
+		{"model-smollm2-135m", 4096, 1073741824},
 	} {
 		if e, ok := CatalogEntryByID(sp.id); ok {
 			items = append(items, StarterAlternative{
@@ -73,7 +78,6 @@ func StaticFallbackStarterRecommendation() StarterRecommendation {
 				ModelTitle:             e.Title,
 				ModelFormat:            "gguf",
 				FitLevel:               "fits",
-				Roles:                  []string{sp.role},
 				RecommendedContext:     sp.ctx,
 				EstimatedDownloadBytes: e.Bytes,
 				EstimatedRAMBytes:      sp.ram,
@@ -81,11 +85,12 @@ func StaticFallbackStarterRecommendation() StarterRecommendation {
 		}
 	}
 	return StarterRecommendation{
-		Definition:   StarterRecommendationDefinition,
-		Status:       "fallback_static",
-		QualityFloor: catalog.DefaultQualityFloor,
-		Frontier:     items,
-		Reason:       "device_snapshot_unavailable",
+		Definition:     StarterRecommendationDefinition,
+		Status:         "fallback_static",
+		QualityFloor:   catalog.DefaultQualityFloor,
+		Frontier:       []StarterAlternative{},
+		FallbackModels: items,
+		Reason:         "device_snapshot_unavailable",
 	}
 }
 

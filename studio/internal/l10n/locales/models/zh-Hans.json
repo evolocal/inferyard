@@ -155,6 +155,7 @@
   "models.catalog.metric.score": "综合能力",
   "models.catalog.metric.speed": "实测生成速度",
   "models.catalog.metric.reference_speed": "参考速度",
+  "models.catalog.metric.estimated_speed": "估算速度",
   "models.catalog.metric.reference_rate": "参考 {rate} tok/s",
   "models.catalog.metric.decode": "生成速度",
   "models.catalog.metric.output": "输出速度",

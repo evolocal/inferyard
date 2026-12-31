@@ -23,7 +23,7 @@ type paretoCandidate struct {
 	passed, total                                    int
 	passRate                                         float64
 	decodeTPS, outputTPS, estimatedTPS, speedTPS     float64
-	speedMetric                                      string
+	speedMetric, reasoningMode                       string
 	memBytes                                         int64
 	direct, atContext, coding, core, thinking, local bool
 }
@@ -121,10 +121,11 @@ func buildParetoCandidate(index int, familyID, artifactID string, ctx int64, c C
 		passed:       passed,
 		total:        total,
 		passRate:     passRate,
-		decodeTPS:    dec,
-		outputTPS:    out,
-		estimatedTPS: est,
-		memBytes:     candidateMemoryBytes(c.Fit, memEv, c.DownloadBytes),
+		decodeTPS:     dec,
+		outputTPS:     out,
+		estimatedTPS:  est,
+		reasoningMode: activeEv.ReasoningMode,
+		memBytes:      candidateMemoryBytes(c.Fit, memEv, c.DownloadBytes),
 		direct:       direct,
 		atContext:    intent == "long_context" && direct && activeEv.context() == LongContext && !referenceOnly,
 		coding:       coding,
@@ -387,6 +388,7 @@ func BuildFrontier(families []RecommendedModel, intent string, qualityFloor floa
 			Total:         c.total,
 			SpeedTPS:      c.speedTPS,
 			SpeedMetric:   c.speedMetric,
+			ReasoningMode: c.reasoningMode,
 			MemUsedBytes:  c.memBytes,
 			ReferenceOnly: !c.local,
 		})

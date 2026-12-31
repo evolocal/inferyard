@@ -176,7 +176,7 @@ func (s *viewState) renderCatalogFrontierCard(fam mdlCatFam, targetVar mdlCatVar
 			mdlFn(plan.assess.Live.Known || plan.assess.Hardware.Known, func() { renderDualLayerMemoryBadges(plan.assess, plan.installed) }),
 			mdlFn(cmpDelta != nil, func() { renderCatalogComparisonStrip(*cmpDelta, !cmpDelta.sameFamily) }),
 			func() { renderLiveMemoryBudgetHint(plan) },
-			func() { renderCatalogSpotlightMetrics(v, plan.localSpeed, plan.assess) },
+			func() { renderCatalogSpotlightMetrics(v, pt, plan.localSpeed, plan.assess) },
 		)()
 		toolbarRow(mdlDo(func() { hCenter(g.Atomic, stepsFn).Style(mdlNoShr, mdlFullW) }, func() { s.renderCatalogNextAction(fam, v, opts, plan) })).Style(mdlMin0, mdlSpBet)
 	})

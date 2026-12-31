@@ -1036,14 +1036,26 @@ func compactCatalogSpeed(v mdlCatVar) string {
 		return pick(v.ReferenceOnly, trf("models.catalog.metric.reference_rate", "rate", mdlFmt("%.1f", *v.Evidence.SpeedTPS)), mdlFmt("%.1f tok/s", *v.Evidence.SpeedTPS))
 	}))
 }
-func renderCatalogSpotlightMetrics(v mdlCatVar, localSpeed float64, assess core.DualLayerMemoryAssessment) {
+func renderCatalogSpotlightMetrics(v mdlCatVar, pt mdlCatPoint, localSpeed float64, assess core.DualLayerMemoryAssessment) {
 	t, unm := design.TokensOf(), tr("models.catalog.unmeasured")
 	g, c, ty := t.Space.Rel, t.Color, t.Type
 	scoreVal, tpsVal, tpsLabel := unm, unm, tr("models.catalog.metric.speed")
 	sc, okSc := mdlEvScore(v)
-	mdlWhen(okSc, func() { scoreVal = sc })
+	if okSc {
+		scoreVal = sc
+	} else if pt.Total > 0 {
+		scoreVal = mdlFmt("%d/%d", pt.Passed, pt.Total)
+	}
 	if localSpeed > 0 {
 		tpsVal, tpsLabel = mdlFmt("%.1f tok/s", localSpeed), tr("models.catalog.metric.local_speed")
+	} else if pt.SpeedTPS > 0 {
+		key := "models.catalog.metric.reference_speed"
+		if !pt.ReferenceOnly {
+			key = cmp.Or(mdlSpeedMetricKeys[pt.SpeedMetric], "models.catalog.metric.speed")
+		} else if pt.SpeedMetric == "estimated_tps" {
+			key = "models.catalog.metric.estimated_speed"
+		}
+		tpsVal, tpsLabel = mdlFmt("%.1f tok/s", pt.SpeedTPS), tr(key)
 	} else if catalogSpeedAtContext(v) {
 		key := pick(v.ReferenceOnly, "models.catalog.metric.reference_speed", "models.catalog.metric.speed")
 		mdlWhen(!v.ReferenceOnly && v.Evidence.SpeedMetric != nil, func() { key = cmp.Or(mdlSpeedMetricKeys[*v.Evidence.SpeedMetric], key) })

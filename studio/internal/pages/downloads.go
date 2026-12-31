@@ -1012,7 +1012,8 @@ func starterOptions(rec core.StarterRecommendation) (opts []starterOption) {
 	if rec.Status == "blocked" {
 		return nil
 	}
-	dlEach(rec.Frontier, func(alt starterOption) {
+	source := pick(len(rec.Frontier) > 0, rec.Frontier, rec.FallbackModels)
+	dlEach(source, func(alt starterOption) {
 		alt.RecommendedArgs = slices.Clone(alt.RecommendedArgs)
 		alt.Roles = slices.Clone(alt.Roles)
 		pushIf(&opts, trim(alt.Engine) != "" && trim(alt.ModelID) != "", alt)

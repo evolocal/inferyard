@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"inferyard/internal/catalog"
+	"inferyard/internal/engine"
 )
 
 func publicStarterItem(item map[string]any, roles []string) map[string]any {
@@ -77,25 +78,34 @@ func buildStarterFrontierResponse(
 		if chosenGPU == nil && item["_gpu"] != nil {
 			chosenGPU = item["_gpu"]
 		}
-		if asString(item["engine"]) == "polystrata" {
+		if caps, ok := engine.CapabilitiesOf(asString(item["engine"])); ok && caps.SupportsCustomSizing {
 			hasPoly = true
 		}
 		estRAM := asInt64Default(item["estimated_ram_bytes"], 0)
 		if hw.RAMAvailableBytes != nil && *hw.RAMAvailableBytes < int64(float64(estRAM)*0.6) {
 			hasTightMem = true
 		}
-		if item["benchmark"] == nil && pt.Total > 0 {
-			item["benchmark"] = map[string]any{
-				"suite":          "zh-core",
-				"passed":         int64(pt.Passed),
-				"total":          int64(pt.Total),
-				"pass_rate":      pt.PassRate,
-				"speed_tps":      pt.SpeedTPS,
-				"speed_metric":   pt.SpeedMetric,
-				"reference_only": pt.ReferenceOnly,
+		entry := publicStarterItem(item, pt.Roles)
+		if pt.Total > 0 {
+			bench := map[string]any{}
+			if prev, ok := entry["benchmark"].(map[string]any); ok {
+				for k, v := range prev {
+					bench[k] = v
+				}
 			}
+			bench["suite"] = firstNonBlankText(asString(bench["suite"]), "zh-core")
+			if mode := firstNonBlankText(pt.ReasoningMode, asString(bench["reasoning_mode"])); mode != "" {
+				bench["reasoning_mode"] = mode
+			}
+			bench["passed"] = int64(pt.Passed)
+			bench["total"] = int64(pt.Total)
+			bench["pass_rate"] = pt.PassRate
+			bench["speed_tps"] = pt.SpeedTPS
+			bench["speed_metric"] = pt.SpeedMetric
+			bench["reference_only"] = pt.ReferenceOnly
+			entry["benchmark"] = bench
 		}
-		frontierItems = append(frontierItems, publicStarterItem(item, pt.Roles))
+		frontierItems = append(frontierItems, entry)
 	}
 	if chosenGPU == nil {
 		chosenGPU = gpu

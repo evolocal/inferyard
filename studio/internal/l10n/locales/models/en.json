@@ -155,6 +155,7 @@
   "models.catalog.metric.score": "Score",
   "models.catalog.metric.speed": "Measured speed",
   "models.catalog.metric.reference_speed": "Reference speed",
+  "models.catalog.metric.estimated_speed": "Estimated speed",
   "models.catalog.metric.reference_rate": "Reference · {rate} tok/s",
   "models.catalog.metric.decode": "Decode speed",
   "models.catalog.metric.output": "Output speed",

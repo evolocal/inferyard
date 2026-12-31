@@ -120,6 +120,19 @@ func TestRecommendStarterAdaptsAcrossHardwareTiers(t *testing.T) {
 			if rate, _ := bench["pass_rate"].(float64); rate+1e-9 < catalog.DefaultQualityFloor {
 				t.Fatalf("%s: frontier item %v pass_rate=%.3f below floor", tc.name, item["model_id"], rate)
 			}
+			if tc.name == "mac-m2-16gb" {
+				if asString(bench["speed_metric"]) != "estimated_tps" || bench["reference_only"] != true || asString(bench["hardware_label"]) == "" {
+					t.Fatalf("mac-m2-16gb: expected estimated_tps with provenance, got %+v", bench)
+				}
+				if spd, _ := bench["speed_tps"].(float64); spd <= 0 || spd >= 20 {
+					t.Fatalf("mac-m2-16gb: expected M2 bandwidth-scaled speed < 20 tok/s (not reference 26.32), got %.2f", spd)
+				}
+			}
+			if tc.name == "linux-cpu-16gb" {
+				if asString(bench["reasoning_mode"]) != catalog.RecommendationReasoningMode || asString(bench["speed_metric"]) != "estimated_tps" || bench["reference_only"] != true {
+					t.Fatalf("linux-cpu-16gb: expected reasoning_mode=on estimated_tps prior benchmark, got %+v", bench)
+				}
+			}
 			parts = append(parts, asString(item["model_id"])+"|"+asString(item["engine"])+"|"+asString(item["backend"]))
 		}
 		seen[strings.Join(parts, ",")] = true
