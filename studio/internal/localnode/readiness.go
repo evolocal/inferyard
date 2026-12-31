@@ -1,7 +1,6 @@
 package localnode
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 	"strings"
@@ -43,7 +42,11 @@ func (d *Daemon) startReadinessMonitor(rec ServiceRecord, fam string, reqMLXVLM 
 	d.wg.Add(1)
 	d.mu.Unlock()
 
-	timeout := cmp.Or(readyTimeout, defaultReadinessTimeout)
+	timeout := defaultReadinessTimeout
+	if readyTimeout > 0 {
+		timeout = readyTimeout
+	}
+	probeTimeout := min(2*time.Second, max(timeout, 100*time.Millisecond))
 	resolvedFam := resolveReadinessFamily(fam, rec)
 
 	go func() {
@@ -60,7 +63,7 @@ func (d *Daemon) startReadinessMonitor(rec ServiceRecord, fam string, reqMLXVLM 
 			}
 		}()
 
-		health := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 2}}
+		health := &http.Client{Timeout: probeTimeout, Transport: &http.Transport{MaxIdleConnsPerHost: 2}}
 		defer health.CloseIdleConnections()
 
 		deadline := time.Now().Add(timeout)
@@ -78,7 +81,7 @@ func (d *Daemon) startReadinessMonitor(rec ServiceRecord, fam string, reqMLXVLM 
 				AllowModelsFallback: true,
 				UseModelsFallback:   useModelsFallback,
 				RequireMLXVLM:       reqMLXVLM,
-				Timeout:             2 * time.Second,
+				Timeout:             probeTimeout,
 			})
 			if probeCtx.Err() != nil {
 				return
@@ -90,7 +93,15 @@ func (d *Daemon) startReadinessMonitor(rec ServiceRecord, fam string, reqMLXVLM 
 				cancel()
 				return
 			}
-			if res.Health.FatalErr != "" || time.Now().After(deadline) {
+			fatalErr := strings.TrimSpace(res.Health.FatalErr)
+			if fatalErr != "" || time.Now().After(deadline) {
+				reason := fatalErr
+				if reason == "" {
+					reason = "readiness_timeout"
+					if fr := strings.TrimSpace(res.Health.FailureReason); fr != "" {
+						reason = "readiness_timeout: " + fr
+					}
+				}
 				d.logger().Warn("localnode_service_readiness_failed",
 					"service_id", rec.ServiceID,
 					"pid", rec.PID,
@@ -98,11 +109,7 @@ func (d *Daemon) startReadinessMonitor(rec ServiceRecord, fam string, reqMLXVLM 
 					"fatal_err", res.Health.FatalErr,
 					"failure_reason", res.Health.FailureReason,
 				)
-				if d.isServiceStillStarting(rec.ServiceID, rec.PID, rec.StartTicks) {
-					ctx, cancel := dbCtx()
-					_, _ = d.stopService(ctx, rec.ServiceID)
-					cancel()
-				}
+				d.failStartingService(rec.ServiceID, rec.PID, rec.StartTicks, reason)
 				return
 			}
 			select {

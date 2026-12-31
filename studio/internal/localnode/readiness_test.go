@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -198,5 +199,131 @@ func TestWaitDaemonDownWaitsForLockRelease(t *testing.T) {
 	defer func() { _ = lock2.Close() }()
 	if err := waitDaemonDown(t.Context(), stateDir, sockPath, 15*time.Millisecond, 80*time.Millisecond); err == nil {
 		t.Fatalf("expected waitDaemonDown timeout while lock remains held")
+	}
+}
+
+func TestFailStartingServiceFatalErrTimeoutAndGuards(t *testing.T) {
+	ctx := context.Background()
+	stateDir := testStateDir(t)
+	d, err := Start(Config{StateDir: stateDir, AdoptPollInterval: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	c, err := Dial(ctx, d.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if _, err := c.RegisterClient(ctx, "studio-ready", ClientKindStudio); err != nil {
+		t.Fatal(err)
+	}
+
+	fatalSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model_ready":false,"preload_failures":["out of memory allocating kv cache"]}`))
+	}))
+	defer fatalSrv.Close()
+
+	pFatal := sleeperParams(t, "svc-fatal-ready", RetentionKeepOnExit, false)
+	pFatal.InitialState = ServiceStateStarting
+	pFatal.Endpoint = fatalSrv.URL
+	pFatal.Family = "mlx-lm"
+	pFatal.RequireMLXVLM = true
+	recFatal, err := c.StartService(ctx, pFatal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = c.StopService(cleanCtx, "svc-fatal-ready")
+	})
+	gotFatal := waitForServiceRecord(t, ctx, c, "svc-fatal-ready", func(r ServiceRecord) bool {
+		return r.State == ServiceStateExited
+	})
+	waitProcessGone(t, recFatal.PID, recFatal.StartTicks)
+	if !strings.Contains(gotFatal.ExitReason, "out of memory") || gotFatal.ExitAcked {
+		t.Fatalf("unexpected fatal readiness record: %+v", gotFatal)
+	}
+
+	timeoutSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "loading", http.StatusServiceUnavailable)
+	}))
+	defer timeoutSrv.Close()
+
+	pTimeout := sleeperParams(t, "svc-timeout-ready", RetentionKeepOnExit, false)
+	pTimeout.InitialState = ServiceStateStarting
+	pTimeout.Endpoint = timeoutSrv.URL
+	pTimeout.Family = "vllm"
+	pTimeout.ReadyTimeoutMs = 250
+	recTimeout, err := c.StartService(ctx, pTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = c.StopService(cleanCtx, "svc-timeout-ready")
+	})
+	gotTimeout := waitForServiceRecord(t, ctx, c, "svc-timeout-ready", func(r ServiceRecord) bool {
+		return r.State == ServiceStateExited
+	})
+	waitProcessGone(t, recTimeout.PID, recTimeout.StartTicks)
+	if !strings.HasPrefix(gotTimeout.ExitReason, "readiness_timeout") || gotTimeout.ExitAcked {
+		t.Fatalf("expected readiness_timeout ExitReason, got: %+v", gotTimeout)
+	}
+
+	pGuard := sleeperParams(t, "svc-guard-ready", RetentionKeepOnExit, false)
+	pGuard.InitialState = ServiceStateStarting
+	recGuard, err := c.StartService(ctx, pGuard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = c.StopService(cleanCtx, "svc-guard-ready")
+	})
+	if _, err := c.MarkServiceReady(ctx, "svc-guard-ready", recGuard.PID, recGuard.StartTicks); err != nil {
+		t.Fatal(err)
+	}
+	d.failStartingService("svc-guard-ready", recGuard.PID, recGuard.StartTicks, "late_timeout")
+	afterRunning, found, err := d.Store().GetService(ctx, "svc-guard-ready")
+	if err != nil || !found || afterRunning.State != ServiceStateRunning || afterRunning.ExitReason != "" {
+		t.Fatalf("failStartingService overwrote running service: found=%v rec=%+v err=%v", found, afterRunning, err)
+	}
+	if _, err := c.StopService(ctx, "svc-guard-ready"); err != nil {
+		t.Fatal(err)
+	}
+	d.failStartingService("svc-guard-ready", recGuard.PID, recGuard.StartTicks, "late_timeout")
+	afterStopped, found, err := d.Store().GetService(ctx, "svc-guard-ready")
+	if err != nil || !found || afterStopped.State != ServiceStateStopped || afterStopped.ExitReason != "" {
+		t.Fatalf("failStartingService overwrote intentional stop: found=%v rec=%+v err=%v", found, afterStopped, err)
+	}
+
+	closedReaped := make(chan struct{})
+	close(closedReaped)
+	now := nowRFC3339()
+	reapedRec := ServiceRecord{
+		ServiceID: "svc-reaped-guard", OwnerClientID: "studio-ready", OwnerKind: ClientKindStudio,
+		Cmd: "/bin/engine", PID: 99999995, StartTicks: 55555, Retention: RetentionKeepOnExit,
+		State: ServiceStateStarting, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := d.Store().UpsertService(ctx, reapedRec); err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.services["svc-reaped-guard"] = &managedService{rec: reapedRec, leases: map[string]struct{}{}, reaped: closedReaped}
+	d.mu.Unlock()
+	d.failStartingService("svc-reaped-guard", 99999995, 55555, "readiness_timeout")
+	d.mu.Lock()
+	ms := d.services["svc-reaped-guard"]
+	stillStarting := ms != nil && !ms.stopping && ms.rec.State == ServiceStateStarting
+	delete(d.services, "svc-reaped-guard")
+	d.mu.Unlock()
+	if !stillStarting {
+		t.Fatalf("failStartingService must skip already-reaped service")
 	}
 }

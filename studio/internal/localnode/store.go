@@ -13,7 +13,7 @@ import (
 	"inferyard/internal/supervisor/proctree"
 )
 
-const serviceCols = `service_id, owner_client_id, owner_kind, cmd, args_json, pid, start_ticks, retention, state, endpoint, model, served_model, context_size, require_mlx_vlm, engine, port, log_file, workers_json, extra_args_json, origin, created_at, updated_at`
+const serviceCols = `service_id, owner_client_id, owner_kind, cmd, args_json, pid, start_ticks, retention, state, endpoint, model, served_model, context_size, require_mlx_vlm, engine, port, log_file, workers_json, extra_args_json, origin, exit_code, exit_reason, exit_acked, created_at, updated_at`
 
 type Store struct{ db *store.DB }
 
@@ -25,9 +25,9 @@ func OpenStore(dbPath string) (*Store, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var ver int
-	if err = db.Writer.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&ver); err == nil && ver > 3 {
-		err = fmt.Errorf("unsupported sqlite schema version %d > 3", ver)
-	} else if err == nil && ver < 3 {
+	if err = db.Writer.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&ver); err == nil && ver > 4 {
+		err = fmt.Errorf("unsupported sqlite schema version %d > 4", ver)
+	} else if err == nil && ver < 4 {
 		err = db.WriteTx(ctx, func(tx *sql.Tx) error {
 			var stmts []string
 			if ver < 1 {
@@ -41,10 +41,15 @@ func OpenStore(dbPath string) (*Store, error) {
 					stmts = append(stmts, "ALTER TABLE services ADD COLUMN "+col+";")
 				}
 			}
-			for _, col := range []string{"served_model TEXT NOT NULL DEFAULT ''", "context_size INTEGER NOT NULL DEFAULT 0", "require_mlx_vlm INTEGER NOT NULL DEFAULT 0"} {
+			if ver < 3 {
+				for _, col := range []string{"served_model TEXT NOT NULL DEFAULT ''", "context_size INTEGER NOT NULL DEFAULT 0", "require_mlx_vlm INTEGER NOT NULL DEFAULT 0"} {
+					stmts = append(stmts, "ALTER TABLE services ADD COLUMN "+col+";")
+				}
+			}
+			for _, col := range []string{"exit_code INTEGER", "exit_reason TEXT NOT NULL DEFAULT ''", "exit_acked INTEGER NOT NULL DEFAULT 0"} {
 				stmts = append(stmts, "ALTER TABLE services ADD COLUMN "+col+";")
 			}
-			for _, stmt := range append(stmts, "PRAGMA user_version = 3;") {
+			for _, stmt := range append(stmts, "PRAGMA user_version = 4;") {
 				if _, e := tx.ExecContext(ctx, stmt); e != nil {
 					return e
 				}
@@ -106,9 +111,16 @@ func boolToInt(v bool) int {
 	return 0
 }
 
+func nullableInt(v *int) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
 func (s *Store) UpsertService(ctx context.Context, r ServiceRecord) error {
-	_, err := s.execTx(ctx, `INSERT INTO services (`+serviceCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(service_id) DO UPDATE SET owner_client_id=excluded.owner_client_id, owner_kind=excluded.owner_kind, cmd=excluded.cmd, args_json=excluded.args_json, pid=excluded.pid, start_ticks=excluded.start_ticks, retention=excluded.retention, state=excluded.state, endpoint=excluded.endpoint, model=excluded.model, served_model=excluded.served_model, context_size=excluded.context_size, require_mlx_vlm=excluded.require_mlx_vlm, engine=excluded.engine, port=excluded.port, log_file=excluded.log_file, workers_json=excluded.workers_json, extra_args_json=excluded.extra_args_json, origin=excluded.origin, created_at=excluded.created_at, updated_at=excluded.updated_at;`,
-		r.ServiceID, r.OwnerClientID, r.OwnerKind, r.Cmd, marshalSlice(r.Args, "[]"), r.PID, r.StartTicks, r.Retention, r.State, r.Endpoint, r.Model, r.ServedModel, r.ContextSize, boolToInt(r.RequireMLXVLM), r.Engine, r.Port, r.LogFile, marshalSlice(r.Workers, ""), marshalSlice(r.ExtraArgs, ""), r.Origin, r.CreatedAt, r.UpdatedAt)
+	_, err := s.execTx(ctx, `INSERT INTO services (`+serviceCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(service_id) DO UPDATE SET owner_client_id=excluded.owner_client_id, owner_kind=excluded.owner_kind, cmd=excluded.cmd, args_json=excluded.args_json, pid=excluded.pid, start_ticks=excluded.start_ticks, retention=excluded.retention, state=excluded.state, endpoint=excluded.endpoint, model=excluded.model, served_model=excluded.served_model, context_size=excluded.context_size, require_mlx_vlm=excluded.require_mlx_vlm, engine=excluded.engine, port=excluded.port, log_file=excluded.log_file, workers_json=excluded.workers_json, extra_args_json=excluded.extra_args_json, origin=excluded.origin, exit_code=excluded.exit_code, exit_reason=excluded.exit_reason, exit_acked=excluded.exit_acked, created_at=excluded.created_at, updated_at=excluded.updated_at;`,
+		r.ServiceID, r.OwnerClientID, r.OwnerKind, r.Cmd, marshalSlice(r.Args, "[]"), r.PID, r.StartTicks, r.Retention, r.State, r.Endpoint, r.Model, r.ServedModel, r.ContextSize, boolToInt(r.RequireMLXVLM), r.Engine, r.Port, r.LogFile, marshalSlice(r.Workers, ""), marshalSlice(r.ExtraArgs, ""), r.Origin, nullableInt(r.ExitCode), strings.TrimSpace(r.ExitReason), boolToInt(r.ExitAcked), r.CreatedAt, r.UpdatedAt)
 	return err
 }
 func (s *Store) UpdateServiceReadyIfMatch(ctx context.Context, id string, pid, ticks int64, servedModel string, contextSize int64, updatedAt string) (bool, error) {
@@ -127,6 +139,31 @@ func (s *Store) UpdateServiceStateIfMatch(ctx context.Context, id string, pid, t
 		q, args = q+` AND state NOT IN (?,?,?)`, append(args, ServiceStateExited, ServiceStateStopped, "failed")
 	}
 	res, err := s.execTx(ctx, q+";", args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+func (s *Store) UpdateServiceExitIfMatch(ctx context.Context, id string, pid, ticks int64, state string, exitCode *int, exitReason, updatedAt string) (bool, error) {
+	res, err := s.execTx(ctx, `UPDATE services SET state=?, exit_code=?, exit_reason=?, exit_acked=0, updated_at=? WHERE service_id=? AND pid=? AND start_ticks=? AND state NOT IN (?,?,?);`,
+		state, nullableInt(exitCode), strings.TrimSpace(exitReason), updatedAt, id, pid, ticks, ServiceStateExited, ServiceStateStopped, "failed")
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+func (s *Store) AcknowledgeServiceExit(ctx context.Context, id string, pid, ticks int64) (bool, error) {
+	res, err := s.execTx(ctx, `UPDATE services SET exit_acked=1 WHERE service_id=? AND pid=? AND start_ticks=? AND state=? AND exit_acked=0;`, id, pid, ticks, ServiceStateExited)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+func (s *Store) DeleteServiceIfState(ctx context.Context, id, state string) (bool, error) {
+	res, err := s.execTx(ctx, `DELETE FROM services WHERE service_id=? AND state=?;`, id, state)
 	if err != nil {
 		return false, err
 	}
@@ -187,11 +224,17 @@ func (s *Store) ListJobs(ctx context.Context) ([]JobRecord, error) {
 
 func scanServiceRow(sc interface{ Scan(dest ...any) error }) (rec ServiceRecord, err error) {
 	var a, w, x string
-	var reqVLM int
-	if err = sc.Scan(&rec.ServiceID, &rec.OwnerClientID, &rec.OwnerKind, &rec.Cmd, &a, &rec.PID, &rec.StartTicks, &rec.Retention, &rec.State, &rec.Endpoint, &rec.Model, &rec.ServedModel, &rec.ContextSize, &reqVLM, &rec.Engine, &rec.Port, &rec.LogFile, &w, &x, &rec.Origin, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+	var reqVLM, exitAcked int
+	var exitCode sql.NullInt64
+	if err = sc.Scan(&rec.ServiceID, &rec.OwnerClientID, &rec.OwnerKind, &rec.Cmd, &a, &rec.PID, &rec.StartTicks, &rec.Retention, &rec.State, &rec.Endpoint, &rec.Model, &rec.ServedModel, &rec.ContextSize, &reqVLM, &rec.Engine, &rec.Port, &rec.LogFile, &w, &x, &rec.Origin, &exitCode, &rec.ExitReason, &exitAcked, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 		return ServiceRecord{}, err
 	}
 	rec.RequireMLXVLM = reqVLM != 0
+	rec.ExitAcked = exitAcked != 0
+	if exitCode.Valid {
+		v := int(exitCode.Int64)
+		rec.ExitCode = &v
+	}
 	for i, raw := range []string{a, w, x} {
 		dst := []any{&rec.Args, &rec.Workers, &rec.ExtraArgs}[i]
 		if s := strings.TrimSpace(raw); s != "" && s != "null" && s != "[]" {

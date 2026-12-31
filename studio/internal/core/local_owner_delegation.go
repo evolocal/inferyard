@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"maps"
 	"net"
 	"path/filepath"
 	"slices"
@@ -19,12 +18,18 @@ import (
 	"inferyard/studio/internal/localnode"
 )
 
+func localOwnedRecordOrigin(raw string) string {
+	return normalizeEngineOrigin(cmp.Or(strings.TrimSpace(raw), EngineOriginStandalone))
+}
+
 func (b *localOwnerBridge) setCachedServices(recs []localnode.ServiceRecord) {
 	if b == nil {
 		return
 	}
+	isStudio := b.isStudioClient()
 	copied := make([]localnode.ServiceRecord, len(recs))
 	active := make(map[string]localnode.ServiceRecord, len(recs))
+	pendingExit := make(map[string]localnode.ServiceRecord)
 	for i, r := range recs {
 		r.Args = slices.Clone(r.Args)
 		r.ExtraArgs = slices.Clone(r.ExtraArgs)
@@ -33,6 +38,8 @@ func (b *localOwnerBridge) setCachedServices(recs []localnode.ServiceRecord) {
 		copied[i] = r
 		if isLocalOwnedVisibleState(r.State) {
 			active[r.ServiceID] = r
+		} else if isStudio && r.State == localnode.ServiceStateExited && !r.ExitAcked && r.OwnerKind == localnode.ClientKindStudio && localOwnedRecordOrigin(r.Origin) == EngineOriginStandalone {
+			pendingExit[r.ServiceID] = r
 		}
 	}
 	b.cacheMu.Lock()
@@ -40,8 +47,19 @@ func (b *localOwnerBridge) setCachedServices(recs []localnode.ServiceRecord) {
 	b.hasCache = true
 	for id, m := range b.metaByID {
 		rec, ok := active[id]
+		if !ok {
+			if ex, exOK := pendingExit[id]; exOK && b.reportedExits[id] != localOwnerExitKey(ex) {
+				rec, ok = ex, true
+			}
+		}
 		if !ok || (rec.PID > 0 && m.Pid > 0 && (rec.PID != m.Pid || rec.StartTicks != m.StartTicks)) {
 			delete(b.metaByID, id)
+		}
+	}
+	for id, m := range b.memByID {
+		rec, ok := active[id]
+		if !ok || rec.State != localnode.ServiceStateRunning || rec.PID != m.pid || rec.StartTicks != m.ticks {
+			delete(b.memByID, id)
 		}
 	}
 	b.cacheMu.Unlock()
@@ -68,10 +86,25 @@ func (b *localOwnerBridge) snapshotCached() ([]localnode.ServiceRecord, map[stri
 	recs := make([]localnode.ServiceRecord, len(b.cachedServices))
 	copy(recs, b.cachedServices)
 	var meta map[string]EngineState
-	if len(b.metaByID) > 0 {
-		meta = make(map[string]EngineState, len(b.metaByID))
+	if len(b.metaByID) > 0 || len(b.memByID) > 0 {
+		meta = make(map[string]EngineState, len(b.metaByID)+len(b.memByID))
 		for k, v := range b.metaByID {
 			meta[k] = clone(v)
+		}
+		for _, r := range b.cachedServices {
+			if r.State != localnode.ServiceStateRunning {
+				continue
+			}
+			m, ok := b.memByID[r.ServiceID]
+			if !ok || m.gb == nil || r.PID != m.pid || r.StartTicks != m.ticks {
+				continue
+			}
+			st, exists := meta[r.ServiceID]
+			if !exists || (r.PID > 0 && st.Pid > 0 && (st.Pid != r.PID || st.StartTicks != r.StartTicks)) {
+				st = EngineState{ServiceID: r.ServiceID, Pid: r.PID, StartTicks: r.StartTicks, Local: true}
+			}
+			st.RuntimeMemoryGB = cloneValPtr(m.gb)
+			meta[r.ServiceID] = st
 		}
 	}
 	return recs, meta
@@ -139,10 +172,7 @@ func isLocalOwnedVisibleState(state string) bool {
 }
 
 func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, hasPrev bool, meta EngineState, hasMeta bool) EngineState {
-	origin := strings.TrimSpace(r.Origin)
-	if origin == "" {
-		origin = EngineOriginStandalone
-	}
+	origin := localOwnedRecordOrigin(r.Origin)
 	state := r.State
 	var stateErr *ApiError
 	if state == localnode.ServiceStateIdentityUnverified {
@@ -150,26 +180,26 @@ func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, 
 		stateErr = apiErrorWithDetail(localnode.ErrIdentityUnverified.Error(), "local node service identity unverified")
 	}
 	p := EngineState{
-		ServiceID:  r.ServiceID,
-		StartTicks: r.StartTicks,
-		Local:      true,
-		Adopted:    r.Adopted,
-		Origin:     origin,
-		Family:     r.Engine,
-		EngineName: r.Engine,
-		Executable: r.Cmd,
-		Command:    pick(r.Cmd != "", append([]string{r.Cmd}, r.Args...), nil),
-		StartedAt:  r.CreatedAt,
-		State:      state,
-		Pid:        r.PID,
+		ServiceID:   r.ServiceID,
+		StartTicks:  r.StartTicks,
+		Local:       true,
+		Adopted:     r.Adopted,
+		Origin:      origin,
+		Family:      r.Engine,
+		EngineName:  r.Engine,
+		Executable:  r.Cmd,
+		Command:     pick(r.Cmd != "", append([]string{r.Cmd}, r.Args...), nil),
+		StartedAt:   r.CreatedAt,
+		State:       state,
+		Pid:         r.PID,
 		Endpoint:    r.Endpoint,
 		Port:        r.Port,
 		Model:       r.Model,
 		ServedModel: r.ServedModel,
 		ContextSize: r.ContextSize,
 		LogPath:     r.LogFile,
-		ExtraArgs:  slices.Clone(r.ExtraArgs),
-		Error:      stateErr,
+		ExtraArgs:   slices.Clone(r.ExtraArgs),
+		Error:       stateErr,
 	}
 	if hasMeta && (r.PID <= 0 || meta.Pid <= 0 || (meta.Pid == r.PID && meta.StartTicks == r.StartTicks)) {
 		p.Local = meta.Local
@@ -200,6 +230,9 @@ func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, 
 		p.Candidate = meta.Candidate
 		if len(meta.Command) > 0 {
 			p.Command = slices.Clone(meta.Command)
+		}
+		if r.State == localnode.ServiceStateRunning && meta.RuntimeMemoryGB != nil {
+			p.RuntimeMemoryGB = cloneValPtr(meta.RuntimeMemoryGB)
 		}
 	}
 	if hasPrev {
@@ -257,59 +290,6 @@ func mergeLocalOwnedServicesWithMeta(existing []EngineState, owned []localnode.S
 		}
 		return out[i].ServiceID < out[j].ServiceID
 	})
-	return out
-}
-
-func (s *Service) localOwnerServiceLocked(serviceID string) (EngineState, bool) {
-	if s == nil || s.localOwner == nil {
-		return EngineState{}, false
-	}
-	recs, meta := s.localOwner.snapshotCached()
-	for _, r := range recs {
-		if r.ServiceID == serviceID && isLocalOwnedVisibleState(r.State) {
-			m, hasMeta := meta[r.ServiceID]
-			return localOwnedRecordToEngineState(r, EngineState{}, false, m, hasMeta), true
-		}
-	}
-	return EngineState{}, false
-}
-
-func (s *Service) mergeLocalOwnerPortsLocked(ports map[int]bool) {
-	for p := range s.localOwnerActivePortsLocked() {
-		ports[p] = true
-	}
-}
-
-func (s *Service) localOwnerActivePortsLocked() map[int]bool {
-	if s == nil || s.localOwner == nil {
-		return nil
-	}
-	recs, _ := s.localOwner.snapshotCached()
-	var ports map[int]bool
-	for _, r := range recs {
-		if r.State != localnode.ServiceStateRunning && r.State != localnode.ServiceStateStarting {
-			continue
-		}
-		p := cmp.Or(r.Port, portFromEndpoint(r.Endpoint))
-		if p > 0 {
-			if ports == nil {
-				ports = map[int]bool{}
-			}
-			ports[p] = true
-		}
-	}
-	return ports
-}
-
-func formatEnvPairs(env map[string]string) []string {
-	if len(env) == 0 {
-		return nil
-	}
-	keys := slices.Sorted(maps.Keys(env))
-	out := make([]string, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, k+"="+env[k])
-	}
 	return out
 }
 
@@ -460,6 +440,7 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		Command: preparation.DisplayCommand(append([]string{st.Path}, st.Args...)), StartedAt: cmp.Or(rec.CreatedAt, now()),
 		WebUIDisabled: st.WebUIDisabled, Pid: rec.PID, StartTicks: rec.StartTicks, Endpoint: endpoint, LogPath: logPath, Candidate: slug,
 	}
+	s.localOwner.clearStaleExitReport(serviceID, rec.PID, rec.StartTicks)
 	s.localOwner.setServiceMeta(state)
 	s.invalidateGatewayEndpoints(endpoint)
 	releasePort()
@@ -467,16 +448,4 @@ func (s *Service) startManagedViaLocalOwner(st Startup, slug, serviceID string, 
 		s.pub("services.state", map[string]any{"services": s.ManagedServices()})
 	}
 	return state, nil
-}
-
-func (s *Service) stopManagedViaLocalOwner(ctx context.Context, serviceID string) (EngineState, *ApiError) {
-	rec, err := s.StopLocalOwnedService(ctx, serviceID)
-	if err != nil {
-		return EngineState{}, err
-	}
-	st := localOwnedRecordToEngineState(rec, EngineState{}, false, EngineState{}, false)
-	if st.State == "" {
-		st.State = "stopped"
-	}
-	return st, nil
 }

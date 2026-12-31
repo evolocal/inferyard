@@ -64,7 +64,13 @@ func (d *Daemon) adoptPersistedServices() ([]ServiceRecord, error) {
 				next = ServiceStateStarting
 			}
 			if next != rec.State {
-				if _, uErr := d.store.UpdateServiceStateIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, next, now); uErr != nil {
+				var uErr error
+				if next == ServiceStateExited {
+					_, uErr = d.store.UpdateServiceExitIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, next, nil, "", now)
+				} else {
+					_, uErr = d.store.UpdateServiceStateIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, next, now)
+				}
+				if uErr != nil {
 					d.logger().Warn("localnode_adopt_state_update_failed",
 						"service_id", rec.ServiceID,
 						"pid", rec.PID,
@@ -73,6 +79,9 @@ func (d *Daemon) adoptPersistedServices() ([]ServiceRecord, error) {
 					)
 				}
 				rec.State, rec.UpdatedAt = next, now
+				if next == ServiceStateExited {
+					rec.ExitCode, rec.ExitReason, rec.ExitAcked = nil, "", false
+				}
 			}
 			if rec.State != ServiceStateExited {
 				rec.Adopted = true
