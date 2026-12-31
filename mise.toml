@@ -157,12 +157,17 @@ run = [
   "go test -short ./internal/... ./cmd/...",
 ]
 
+[tasks."hooks:install"]
+description = "Enable repository Git pre-commit hooks (.githooks)"
+run = "git config core.hooksPath .githooks"
+
 [tasks."check:governance"]
 description = "Run Century Standard governance checks (topology, zero-comments, file-size ratchet, doc contracts, design invariants)"
 run = [
   "go test ./internal/governance",
   "go test -C studio ./internal/design -run 'TestGestaltSpaceTokensAnd4pxGuardrail|TestWCAG21PaletteContrastGate|TestSpaceAndControlTokenInvariants|TestPagesAvoidRawHexColorsAndHardcodedAnimationDurations'",
   "python tools/sync_org_avatars.py --check",
+  "python tools/check_repo_hygiene.py --tracked",
   "python -m unittest tools/test_governance.py",
 ]
 

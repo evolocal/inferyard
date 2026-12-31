@@ -1,4 +1,7 @@
 # Repository-level local data and caches; subprojects carry their own .gitignore.
+/inferyard
+/inferyard.exe
+*.test
 /artifacts/
 /validation/
 /dist/
