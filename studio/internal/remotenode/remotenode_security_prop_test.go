@@ -121,10 +121,6 @@ func TestPropCleanupBlocksSymlinkAncestorsAndCorruptOwnerDB(t *testing.T) {
 				}
 			}
 		case 1:
-			wdb, err := store.OpenWorkspaceDB(wsDir, store.OpenOptions{RootDir: wsDir, AllowDeleteFallback: true})
-			if err != nil {
-				r.Fatalf("OpenWorkspaceDB: %v", err)
-			}
 			pathMode := rapid.IntRange(0, 2).Draw(r, "owner_path_mode")
 			ownerLogRef := activeLogName
 			if pathMode == 1 {
@@ -133,15 +129,20 @@ func TestPropCleanupBlocksSymlinkAncestorsAndCorruptOwnerDB(t *testing.T) {
 				ownerLogRef = activeLogPath
 			}
 			ownerRaw, _ := json.Marshal(map[string]any{"pid": 0, "start_ticks": 0, "log_file": ownerLogRef})
-			if err := wdb.UpsertServiceOwner(context.Background(), store.ServiceOwnerRow{
-				ServiceID: "svc-owner-1",
-				IsPrimary: true,
-				OwnerJSON: string(ownerRaw),
-			}); err != nil {
-				_ = wdb.Close()
-				r.Fatalf("UpsertServiceOwner: %v", err)
-			}
-			_ = wdb.Close()
+			func() {
+				wdb, err := store.OpenWorkspaceDB(wsDir, store.OpenOptions{RootDir: wsDir, AllowDeleteFallback: true})
+				if err != nil {
+					r.Fatalf("OpenWorkspaceDB: %v", err)
+				}
+				defer func() { _ = wdb.Close() }()
+				if err := wdb.UpsertServiceOwner(context.Background(), store.ServiceOwnerRow{
+					ServiceID: "svc-owner-1",
+					IsPrimary: true,
+					OwnerJSON: string(ownerRaw),
+				}); err != nil {
+					r.Fatalf("UpsertServiceOwner: %v", err)
+				}
+			}()
 			if !withPrepJSON {
 				if _, cleanErr := agent.handleAssetOrWorkspaceClean(json.RawMessage(`{}`), false); cleanErr != nil {
 					r.Fatalf("clean on valid workspace.db failed: %+v", cleanErr)
