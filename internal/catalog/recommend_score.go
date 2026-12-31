@@ -19,6 +19,7 @@ type Candidate struct {
 	QualityPrior              *RawEvidence
 	Hardware                  HardwareProfile
 	Traits                    ModelTraits
+	EvidenceCov               ModelEvidenceCoverage
 	Engine                    string
 	DownloadBytes             int64
 	EstimatedMemGB            float64
@@ -91,6 +92,10 @@ func hasPhysicalModelTraits(c Candidate) bool {
 	return c.Traits.TotalParamsB > 0 || c.Traits.QuantBits > 0 || c.EstimatedMemGB > 0
 }
 
+func hasModelScaleTraits(c Candidate) bool {
+	return c.Traits.TotalParamsB > 0 || c.Traits.QuantBits > 0
+}
+
 func computeDeviceCapacityBonus(hwCap DeviceCapability, c Candidate, directMeasured bool, intent string) float64 {
 	if !hwCap.Known || !hasPhysicalModelTraits(c) {
 		return 0
@@ -140,7 +145,7 @@ func computeDeviceCapacityBonus(hwCap DeviceCapability, c Candidate, directMeasu
 
 	officialBonus := 0.0
 	if !c.Traits.CommunityTuned && (intent == "" || intent == "all" || intent == "balanced") {
-		officialBonus = 0.012
+		officialBonus = 0.007
 	}
 
 	trustBonus := 0.0
@@ -151,11 +156,16 @@ func computeDeviceCapacityBonus(hwCap DeviceCapability, c Candidate, directMeasu
 		}
 	}
 
+	confDelta := 0.0
+	if hasModelScaleTraits(c) && c.EvidenceCov.RunCount > 0 {
+		confDelta = computeEvidenceConfidence(c.EvidenceCov) - 0.95
+	}
+
 	switch intent {
 	case "fast":
-		return 0.012*(utilScore-0.75) + 0.012*(quantScore-0.75) + archBonus + trustBonus
+		return 0.028*(utilScore-0.75) + 0.020*(quantScore-0.75) + archBonus + trustBonus + 0.06*confDelta
 	case "quality":
-		return 0.020*(utilScore-0.75) + 0.070*(quantScore-0.75) + 0.040*(scaleScore-0.75) + trustBonus
+		return 0.040*(utilScore-0.75) + 0.084*(quantScore-0.75) + 0.046*(scaleScore-0.75) + trustBonus + 0.08*confDelta
 	case "coding":
 		codingBonus := 0.0
 		if c.Traits.CodingFocused {
@@ -163,15 +173,34 @@ func computeDeviceCapacityBonus(hwCap DeviceCapability, c Candidate, directMeasu
 		} else if c.Traits.CodingCapable {
 			codingBonus = 0.006
 		}
-		return 0.024*(utilScore-0.75) + 0.060*(quantScore-0.75) + 0.024*(scaleScore-0.75) + codingBonus + trustBonus
+		return 0.044*(utilScore-0.75) + 0.072*(quantScore-0.75) + 0.030*(scaleScore-0.75) + codingBonus + trustBonus + 0.08*confDelta
 	case "long_context":
 		headroomBonus := 0.0
 		if capGB > 0 && memGB > 0 && memGB/capGB <= 0.78 {
-			headroomBonus = 0.008
+			headroomBonus = 0.016
 		}
-		return 0.024*(utilScore-0.75) + 0.048*(quantScore-0.75) + headroomBonus + trustBonus
+		return 0.048*(utilScore-0.75) + 0.056*(quantScore-0.75) + headroomBonus + trustBonus + 0.08*confDelta
 	default:
-		return 0.036*(utilScore-0.75) + 0.056*(quantScore-0.75) + 0.022*(scaleScore-0.75) + archBonus + officialBonus + trustBonus
+		return 0.064*(utilScore-0.75) + 0.072*(quantScore-0.75) + 0.030*(scaleScore-0.75) + archBonus + officialBonus + trustBonus + 0.08*confDelta
+	}
+}
+
+func computeSpeedQualityBonus(hwCap DeviceCapability, c Candidate, effTPS, floorTPS float64, intent string) float64 {
+	if !hwCap.Known || !hasModelScaleTraits(c) || effTPS <= 0 || floorTPS <= 0 {
+		return 0
+	}
+	speedScore := clampUnit(math.Log1p(effTPS/floorTPS) / math.Log1p(8.0))
+	switch intent {
+	case "fast":
+		return 0.060 * (speedScore - 0.50)
+	case "quality":
+		return 0.008 * (speedScore - 0.50)
+	case "coding":
+		return 0.022 * (speedScore - 0.50)
+	case "long_context":
+		return 0.030 * (speedScore - 0.50)
+	default:
+		return 0.055 * (speedScore - 0.50)
 	}
 }
 
@@ -213,7 +242,6 @@ func rankCandidate(i int, c Candidate, intent string) candidateRank {
 		r.coding, r.passed, r.total = true, *activeEv.CodingPassed, *activeEv.CodingTotal
 	}
 	r.rate = float64(r.passed) / float64(r.total)
-	r.effQuality = r.rate + r.deviceBonus
 
 	if direct && !c.ReferenceOnly && positive(ev.SpeedTPS) {
 		r.effTPS = *ev.SpeedTPS
@@ -226,6 +254,7 @@ func rankCandidate(i int, c Candidate, intent string) candidateRank {
 	if hwCap.Known && hwCap.InteractiveSpeedFloorTPS > 0 {
 		floorTPS = hwCap.InteractiveSpeedFloorTPS
 	}
+	r.effQuality = r.rate + r.deviceBonus + computeSpeedQualityBonus(hwCap, c, r.effTPS, floorTPS, intent)
 
 	switch intent {
 	case "quality", "coding":

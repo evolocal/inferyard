@@ -259,6 +259,7 @@ type RecommendedVariant struct {
 	device              string
 	hw                  HardwareProfile
 	traits              ModelTraits
+	evidenceCov         ModelEvidenceCoverage
 	qualityPrior        *RawEvidence
 	ReferenceOnly       bool           `json:"reference_only,omitempty"`
 	ID                  string         `json:"id"`

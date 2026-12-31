@@ -121,6 +121,7 @@ func (v RecommendedVariant) MatchesFilters(intents []string, maxContext int64, i
 
 func evaluateFamilyVariants(fam RawModel, evidence map[string][]RawEvidence, hw HardwareProfile, opts RecommendOptions) []RecommendedVariant {
 	var variants []RecommendedVariant
+	cov := computeFamilyEvidenceCoverage(fam, evidence)
 	for _, art := range fam.Artifacts {
 		profiles := art.Profiles
 		if len(profiles) == 0 {
@@ -132,7 +133,9 @@ func evaluateFamilyVariants(fam RawModel, evidence map[string][]RawEvidence, hw 
 		}
 		traits := ExtractModelTraits(fam, art)
 		for _, profile := range profiles {
-			v, ok := evaluateVariant(art, profile, evidence[art.ID], hw, traits, opts.Intent).forEngine(opts.Engine, hw)
+			v := evaluateVariant(art, profile, evidence[art.ID], hw, opts.Intent)
+			v.traits, v.evidenceCov = traits, cov
+			v, ok := v.forEngine(opts.Engine, hw)
 			if ok && v.MatchesFilters(fam.Intents, fam.MaxContext, opts.Intent, opts.Curation) && (!opts.OnlyCompatible || v.Fit.Level != FitIncompatible) {
 				variants = append(variants, v)
 			}
@@ -141,7 +144,7 @@ func evaluateFamilyVariants(fam RawModel, evidence map[string][]RawEvidence, hw 
 	return variants
 }
 
-func evaluateVariant(art RawArtifact, profile RawProfile, evEntries []RawEvidence, hw HardwareProfile, traits ModelTraits, intent string) RecommendedVariant {
+func evaluateVariant(art RawArtifact, profile RawProfile, evEntries []RawEvidence, hw HardwareProfile, intent string) RecommendedVariant {
 	fit := EvaluateArtifactFit(art, profile, hw)
 	var installedFit *FitResult
 	if fit.ReasonCode == "insufficient_disk" {
@@ -161,7 +164,7 @@ func evaluateVariant(art RawArtifact, profile RawProfile, evEntries []RawEvidenc
 	}
 	v := RecommendedVariant{
 		installedProfileFit: installedFit, profileContext: ctx, profileEstimatedMem: profile.EstimatedMemBytes,
-		measurements: evEntries, device: device, hw: hw, traits: traits,
+		measurements: evEntries, device: device, hw: hw,
 		ID: art.ID, Title: art.Title, Summary: art.Summary, Note: art.Note, Format: art.Format,
 		Quantization: art.Quantization, Publisher: art.Publisher, Platform: art.Platform,
 		DownloadBytes: art.DownloadBytes, SHA256: art.SHA256, Engine: engName, RecommendedContext: ctx,

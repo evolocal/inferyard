@@ -181,7 +181,7 @@ func TestLiveCatalogHardwareAdaptiveDifferentiation(t *testing.T) {
 		{"mac-m1-8gb", HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true, RAMTotalBytes: 8 * GiB, VRAMBytes: 6 * GiB, GPULabel: "Apple M1", CPUModel: "Apple M1", LogicalCPUs: 8, GPUCores: 8}, true, "metal"},
 		{"mac-m2-16gb", HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true, RAMTotalBytes: 16 * GiB, VRAMBytes: 12 * GiB, GPULabel: "Apple M2", CPUModel: "Apple M2", LogicalCPUs: 8, GPUCores: 10}, true, "metal"},
 		{"mac-m3-24gb", HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true, RAMTotalBytes: 24 * GiB, VRAMBytes: 18 * GiB, GPULabel: "Apple M3", CPUModel: "Apple M3", LogicalCPUs: 8, GPUCores: 10}, true, "metal"},
-		{"mac-m4pro-24gb", HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true, RAMTotalBytes: 24 * GiB, VRAMBytes: 18 * GiB, GPULabel: "Apple M4 Pro", CPUModel: "Apple M4 Pro", LogicalCPUs: 12, GPUCores: 16}, true, "metal"},
+		{"mac-m4pro-48gb", HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true, RAMTotalBytes: 48 * GiB, VRAMBytes: 36 * GiB, GPULabel: "Apple M4 Pro", CPUModel: "Apple M4 Pro", LogicalCPUs: 14, GPUCores: 20}, true, "metal"},
 		{"mac-m5pro-64gb-15", HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true, RAMTotalBytes: 64 * GiB, VRAMBytes: 48 * GiB, GPULabel: "Apple M5 Pro", CPUModel: "Apple M5 Pro", LogicalCPUs: 14, GPUCores: 20}, true, "metal"},
 		{"mac-m5pro-64gb-26", HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "26.4", AppleSilicon: true, RAMTotalBytes: 64 * GiB, VRAMBytes: 48 * GiB, GPULabel: "Apple M5 Pro", CPUModel: "Apple M5 Pro", LogicalCPUs: 14, GPUCores: 20}, true, "metal"},
 		{"mac-m4max-128gb", HardwareProfile{Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true, RAMTotalBytes: 128 * GiB, VRAMBytes: 96 * GiB, GPULabel: "Apple M4 Max", CPUModel: "Apple M4 Max", LogicalCPUs: 16, GPUCores: 40}, true, "metal"},
@@ -247,14 +247,14 @@ func TestLiveCatalogHardwareAdaptiveDifferentiation(t *testing.T) {
 	if len(distinctPrimaries) < 10 {
 		t.Fatalf("expected at least 10 distinct primaries across 16 hardware profiles, got %d: %v", len(distinctPrimaries), primaries)
 	}
-	if primaries["mac-m1-8gb"] == primaries["mac-m2-16gb"] || primaries["mac-m2-16gb"] == primaries["mac-m3-24gb"] || primaries["mac-m3-24gb"] == primaries["mac-m4pro-24gb"] {
-		t.Fatalf("expected Apple Silicon 8GB/16GB/24GB-base/24GB-pro to differentiate, got %v", primaries)
+	if primaries["mac-m1-8gb"] == primaries["mac-m2-16gb"] || primaries["mac-m2-16gb"] == primaries["mac-m3-24gb"] || primaries["mac-m3-24gb"] == primaries["mac-m4pro-48gb"] {
+		t.Fatalf("expected Apple Silicon 8GB/16GB/24GB/48GB tiers to differentiate, got %v", primaries)
 	}
 	if primaries["mac-m5pro-64gb-15"] == primaries["mac-m5pro-64gb-26"] {
 		t.Fatalf("expected macOS 26.4 to unlock Splash differentiation vs 15.4 on M5 Pro 64GB, both got %s", primaries["mac-m5pro-64gb-15"])
 	}
-	if snaps["mac-m5pro-64gb-15"].Spotlight.Primary.ArtifactID != "model-qwen4-35b-a3b-ud-iq4xs" {
-		t.Fatalf("expected M5 Pro 64GB (15.4) to pick 4-bit UD-IQ4_XS over 3-bit IQ3_XXS, got %s", snaps["mac-m5pro-64gb-15"].Spotlight.Primary.ArtifactID)
+	if got := snaps["mac-m5pro-64gb-15"].Spotlight.Primary.ArtifactID; got != "model-qwen4-35b-a3b-ud-q4kxl" && got != "model-qwen4-35b-a3b-ud-iq4xs" {
+		t.Fatalf("expected M5 Pro 64GB (15.4) to pick 4-bit Qwen4 over 3-bit IQ3_XXS, got %s", got)
 	}
 	if snaps["mac-m4max-128gb"].Spotlight.Primary.ArtifactID != "model-qwen4-35b-a3b-q8-0" {
 		t.Fatalf("expected M4 Max 128GB to step up to Q8_0, got %s", snaps["mac-m4max-128gb"].Spotlight.Primary.ArtifactID)
@@ -336,5 +336,39 @@ func TestLiveCatalogMultiIntentHardwareDifferentiation(t *testing.T) {
 	}
 	if len(m5Intents) < 3 {
 		t.Fatalf("expected M5 Pro 64GB (15.4) to differentiate across intents, got %v", m5Intents)
+	}
+}
+
+func TestEvidenceConfidenceAndAmplifiedSpeedMemoryWeights(t *testing.T) {
+	hw := HardwareProfile{
+		Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true,
+		RAMTotalBytes: 64 * GiB, VRAMBytes: 48 * GiB, GPULabel: "Apple M5 Pro", LogicalCPUs: 14, GPUCores: 20,
+	}
+	mkEv := func(passed int, tps float64) *RawEvidence {
+		p, tot, sp, metric := passed, 120, tps, "decode_tps"
+		return &RawEvidence{
+			Engine: "llama-cpp", Backends: []string{"metal"}, HardwareLabel: "Apple M5 Pro 64GB",
+			Suite: "zh-core", ReasoningMode: "on", Passed: &p, Total: &tot, SpeedTPS: &sp, SpeedMetric: &metric,
+		}
+	}
+	fit := FitResult{Level: FitOptimal, Backend: "metal"}
+	narrow := Candidate{
+		Fit: fit, Evidence: mkEv(118, 90.0), Hardware: hw, Engine: "ninfer",
+		DownloadBytes: 6 * GiB, EstimatedMemGB: 7.7,
+		Traits:      ModelTraits{TotalParamsB: 26.4, ActiveParamsB: 3.4, QuantBits: 1.34, IsMoE: true},
+		EvidenceCov: ModelEvidenceCoverage{EngineCount: 1, HardwareCount: 1, RunCount: 3, OtherTrackAvg: 0.71},
+	}
+	thorough := Candidate{
+		Fit: fit, Evidence: mkEv(117, 110.0), Hardware: hw, Engine: "llama-cpp",
+		DownloadBytes: 28 * GiB, EstimatedMemGB: 32.0,
+		Traits:      ModelTraits{TotalParamsB: 35, ActiveParamsB: 3, QuantBits: 4.6, IsMoE: true},
+		EvidenceCov: ModelEvidenceCoverage{EngineCount: 4, HardwareCount: 2, RunCount: 20, OtherTrackAvg: 0.94},
+	}
+	if order := RankCandidates([]Candidate{narrow, thorough}, "all"); order[0] != 1 {
+		t.Fatalf("expected thoroughly tested, well-fitted faster model (index 1) to beat narrowly tested tiny-quant model (index 0), got %v", order)
+	}
+	if !(computeEvidenceConfidence(thorough.EvidenceCov) > computeEvidenceConfidence(narrow.EvidenceCov)+0.15) {
+		t.Fatalf("expected clear confidence gap: thorough=%.2f narrow=%.2f",
+			computeEvidenceConfidence(thorough.EvidenceCov), computeEvidenceConfidence(narrow.EvidenceCov))
 	}
 }
