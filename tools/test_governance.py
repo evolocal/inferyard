@@ -447,10 +447,18 @@ class TestGovernanceZeroComments(unittest.TestCase):
             self.assertIn("studio/studio.exe", blocked.stderr)
 
             subprocess.run(["git", "reset", "-q", "HEAD", "studio/studio", "studio/studio.exe"], cwd=root, check=True)
-            (root / "notes.txt").write_text("clean text\n", encoding="utf-8")
+            (root / "notes.txt").write_bytes(b"1234567\n" * 524288)
             subprocess.run(["git", "add", "notes.txt"], cwd=root, check=True)
             ok = subprocess.run(["git", "commit", "-q", "-m", "clean"], cwd=root, capture_output=True, text=True, check=False)
             self.assertEqual(ok.returncode, 0, msg=ok.stderr)
+
+            subprocess.run(["git", "mv", "notes.txt", "expanded.txt"], cwd=root, check=True)
+            with (root / "expanded.txt").open("ab") as fh:
+                fh.write(b"4567890\n" * 262144)
+            subprocess.run(["git", "add", "expanded.txt"], cwd=root, check=True)
+            renamed_blocked = subprocess.run(["git", "commit", "-m", "rename-expand"], cwd=root, capture_output=True, text=True, check=False)
+            self.assertNotEqual(renamed_blocked.returncode, 0)
+            self.assertIn("BLOCKED expanded.txt: oversized", renamed_blocked.stderr)
 
 
 if __name__ == "__main__":

@@ -77,7 +77,7 @@ def _check_blob(rel_path: str, size: int, header: bytes, max_bytes: int) -> list
 
 
 def check_staged(repo_root: Path, *, max_bytes: int = MAX_TRACKED_FILE_BYTES) -> list[HygieneViolation]:
-    raw = _git_output(repo_root, ["diff", "--cached", "--name-only", "--diff-filter=AM", "-z"])
+    raw = _git_output(repo_root, ["diff", "--cached", "--no-renames", "--name-only", "--diff-filter=AM", "-z"])
     violations: list[HygieneViolation] = []
     for entry in raw.split(b"\x00"):
         if not entry:

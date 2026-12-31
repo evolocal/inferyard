@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,9 +17,10 @@ type localOwnerBridge struct {
 	mu                     sync.Mutex
 	dialCfg                localnode.DialConfig
 	socketPath             string
-	clientID, clientKind   string
-	client                 *localnode.Client
-	watchInterval          time.Duration
+	clientID, clientKind     string
+	client                   *localnode.Client
+	capabilities             []string
+	watchInterval            time.Duration
 	watcherWG              sync.WaitGroup
 	closed, hasObserved      bool
 	lastPID, lastTicks       int64
@@ -62,13 +64,14 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 	kind := cmp.Or(strings.TrimSpace(copied.ClientKind), localnode.ClientKindStudio)
 	cid := cmp.Or(strings.TrimSpace(copied.ClientID), pickStr(kind == localnode.ClientKindCLI, "cli-", "studio-")+uuid())
 	copied.ClientID, copied.ClientKind = cid, kind
-	if _, err := client.RegisterClientWithHandshake(ctx, localnode.RegisterClientParams{
+	reg, err := client.RegisterClientWithHandshake(ctx, localnode.RegisterClientParams{
 		ClientID:           cid,
 		ClientKind:         kind,
 		ClientVersion:      Version,
 		MinProtocolVersion: cmp.Or(copied.MinProtocolVersion, localnode.CurrentProtocolVersion),
 		MaxProtocolVersion: localnode.CurrentProtocolVersion,
-	}); err != nil {
+	})
+	if err != nil {
 		_ = client.Close()
 		return nil, err
 	}
@@ -81,12 +84,17 @@ func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOw
 		}
 		fbPID, fbTicks = ping.PID, ping.StartTicks
 	}
+	caps := slices.Clone(reg.Capabilities)
+	if len(caps) == 0 {
+		caps = slices.Clone(ping.Capabilities)
+	}
 	bridge := &localOwnerBridge{
 		dialCfg:       copied,
 		socketPath:    localnode.ResolveSocketPath(copied.StateDir, copied.SocketPath),
 		clientID:      cid,
 		clientKind:    kind,
 		client:        client,
+		capabilities:  caps,
 		hasObserved:   ping.PID > 0,
 		lastPID:       ping.PID,
 		lastTicks:     ping.StartTicks,
@@ -143,15 +151,21 @@ func (b *localOwnerBridge) reconnect(ctx context.Context) (*localnode.Client, er
 	if err != nil {
 		return nil, err
 	}
-	if _, err := fresh.RegisterClientWithHandshake(ctx, localnode.RegisterClientParams{
+	reg, err := fresh.RegisterClientWithHandshake(ctx, localnode.RegisterClientParams{
 		ClientID:           cid,
 		ClientKind:         kind,
 		ClientVersion:      Version,
 		MinProtocolVersion: cmp.Or(cfg.MinProtocolVersion, localnode.CurrentProtocolVersion),
 		MaxProtocolVersion: localnode.CurrentProtocolVersion,
-	}); err != nil {
+	})
+	if err != nil {
 		_ = fresh.Close()
 		return nil, err
+	}
+	freshPing, pErr := fresh.Ping(ctx)
+	caps := slices.Clone(reg.Capabilities)
+	if len(caps) == 0 && pErr == nil {
+		caps = slices.Clone(freshPing.Capabilities)
 	}
 	b.mu.Lock()
 	if b.closed {
@@ -160,11 +174,12 @@ func (b *localOwnerBridge) reconnect(ctx context.Context) (*localnode.Client, er
 		return nil, errors.New("local owner closed")
 	}
 	b.client = fresh
+	b.capabilities = caps
 	if !keptFallback {
 		b.fallbackPID, b.fallbackTicks = 0, 0
 	}
 	b.mu.Unlock()
-	if freshPing, pErr := fresh.Ping(ctx); pErr == nil {
+	if pErr == nil {
 		if svcs, lErr := fresh.ListServices(ctx); lErr == nil {
 			b.setCachedServicesWithVersion(svcs, freshPing.PID, freshPing.StartTicks, freshPing.Revision)
 		}
@@ -284,8 +299,10 @@ func (b *localOwnerBridge) disconnect(ctx context.Context, stopOwned bool) error
 	}
 	var client *localnode.Client
 	var cid, kind string
+	var supportsCrossStop bool
 	b.mu.Lock()
 	if !b.closed {
+		supportsCrossStop = slices.Contains(b.capabilities, "stop_unleased_same_kind")
 		b.closed, client, cid, kind, b.client = true, b.client, b.clientID, b.clientKind, nil
 	}
 	b.mu.Unlock()
@@ -298,14 +315,30 @@ func (b *localOwnerBridge) disconnect(ctx context.Context, stopOwned bool) error
 		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 	}
+	wantCrossStop := stopOwned && kind == localnode.ClientKindStudio
 	if res, err := client.ClientDisconnectWithOptions(ctx, localnode.ClientDisconnectParams{
 		ClientID:             cid,
 		StopOwnedServices:    stopOwned,
-		StopUnleasedSameKind: stopOwned && kind == localnode.ClientKindStudio,
+		StopUnleasedSameKind: wantCrossStop && supportsCrossStop,
 	}); err != nil {
 		return fmt.Errorf("local owner disconnect: %w", err)
 	} else if len(res.FailedServices) > 0 {
 		return fmt.Errorf("local owner disconnect failed to stop %d service(s): %v", len(res.FailedServices), res.FailedServices)
+	}
+	if wantCrossStop && !supportsCrossStop {
+		svcs, err := client.ListServices(ctx)
+		if err != nil {
+			return fmt.Errorf("local owner disconnect verify cross-session stop: %w", err)
+		}
+		var leftover []string
+		for _, r := range svcs {
+			if (r.State == localnode.ServiceStateRunning || r.State == localnode.ServiceStateStarting) && r.OwnerKind == localnode.ClientKindStudio && len(r.LeaseHolders) == 0 {
+				leftover = append(leftover, r.ServiceID)
+			}
+		}
+		if len(leftover) > 0 {
+			return fmt.Errorf("local owner daemon lacks stop_unleased_same_kind capability; studio service(s) still running: %v", leftover)
+		}
 	}
 	return nil
 }
