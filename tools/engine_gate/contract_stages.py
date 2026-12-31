@@ -13,12 +13,10 @@ import urllib.request
 from pathlib import Path
 
 from ._util import (
-    append_candidate_startup_args,
-    patch_linux_env_admission,
-    resolve_splash_draft_model,
-    terminate_process_tree,
+    append_candidate_startup_args, patch_linux_env_admission,
+    resolve_splash_draft_model, terminate_process_tree,
 )
-from .engines import DEFAULT_SERVED_MODEL, EnginePlan, LaunchSpec, expected_mlx_versions
+from .engines import DEFAULT_SERVED_MODEL, NINFER_MODEL_FILENAME, EnginePlan, LaunchSpec, expected_mlx_versions
 from .manifest import get_driver_manifest
 from .models import STATUS_FAIL, STATUS_PASS, JsonData, StageOutcome
 
@@ -401,10 +399,9 @@ def prepare_benchmark_candidate(
 
     cand_dir, bundle_path = bench_ops / "candidate", bench_ops / "bundles" / "zh-svg-pelican.json"
     create_cmd = [
-        str(inferyard_bin), "config", "create", "--installation", str(resolved_inst),
-        "--model", str(model_path), "--context-size", "2048", "--max-tokens", "64",
-        "--bundle", str(bundle_path), "--results", str(results_dir), "--port", str(port),
-        "--out", str(cand_dir),
+        str(inferyard_bin), "config", "create", "--installation", str(resolved_inst), "--model", str(model_path),
+        "--context-size", "4096" if plan.family == "vllm" else "2048", "--max-tokens", "64",
+        "--bundle", str(bundle_path), "--results", str(results_dir), "--port", str(port), "--out", str(cand_dir),
     ]
     driver = plan.driver or get_driver_manifest().get(plan.family)
     requires_rt_cfg = driver is not None and driver.requires_runtime_config
@@ -416,12 +413,15 @@ def prepare_benchmark_candidate(
         raise RuntimeError(f"inferyard config create failed: {err}")
 
     cand_toml = cand_dir / "candidate.toml"
-    if platform.system() == "Linux" and cand_toml.is_file():
-        patch_linux_env_admission(cand_toml)
-    if plan.family == "splash" and cand_toml.is_file():
-        if draft_val := resolve_splash_draft_model(model_path):
+    if cand_toml.is_file():
+        if platform.system() == "Linux":
+            patch_linux_env_admission(cand_toml)
+        if plan.family == "splash" and (draft_val := resolve_splash_draft_model(model_path)):
             append_candidate_startup_args(cand_toml, ("--draft-model", draft_val))
-
+        elif plan.family == "vllm":
+            append_candidate_startup_args(cand_toml, ("--max-num-batched-tokens", "4096"))
+        elif plan.family == "ninfer" and model_path.name == NINFER_MODEL_FILENAME:
+            append_candidate_startup_args(cand_toml, ("--vision",))
     parsed = tomllib.loads(cand_toml.read_text(encoding="utf-8"))
     eng = parsed.get("engine")
     if not isinstance(eng, dict):
