@@ -24,4 +24,5 @@ All contributions follow the Century Standard defined in [MAINTENANCE.md](MAINTE
 ## Verification and Review
 
 - Develop on a dedicated branch and run the repository verification tasks defined in [mise.toml](mise.toml) before opening a pull request.
+- Any pull request that changes Studio UI must attach screenshots showing the affected views and states in the pull request description.
 - Complete the checklist in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) before requesting review or merge.

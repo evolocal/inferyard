@@ -1,7 +1,8 @@
 <!--
 For agents: read AGENTS.md, MAINTENANCE.md, and CONTRIBUTING.md first, fill in
 every section, and keep each one short. Never remove the AI disclosure: name
-your tool and your exact model.
+your tool and your exact model. Attach Studio UI screenshots whenever Studio UI
+changes.
 -->
 
 ## Summary
@@ -25,6 +26,12 @@ Tested on:
 - [ ] Windows
 - [ ] Linux
 - [ ] Other: (specify here)
+
+## Studio UI Screenshots
+
+<!-- Required whenever this PR changes Studio UI (layouts, components, themes, copy, or visual states). Include before/after screenshots where helpful, or write "N/A" when Studio UI is unchanged. -->
+
+- [ ] Attached screenshots of all changed Studio UI views/states (or write `N/A` when Studio UI is unchanged)
 
 ## Copy (i18n) & Documentation Checklist
 
