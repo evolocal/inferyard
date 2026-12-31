@@ -61,75 +61,92 @@ func TestSetExternalSuitesValidationAndConflicts(t *testing.T) {
 
 	errs := SetExternalSuites([]ExternalSuite{
 		{
-			Name:          "ext:zeta.v1",
-			Version:       "1.0.0",
-			DisplayName:   "Zeta Eval",
-			Description:   "External zeta suite",
-			Tags:          []string{"custom", "code"},
-			ScorerVersion: "ext-scorer.v1",
-			NeedsJudge:    true,
-			Cases:         []map[string]any{sampleExternalCase("z1")},
+			Name:             "ext:zeta.v1",
+			Version:          "1.0.0",
+			DisplayName:      "Zeta Eval",
+			Description:      "External zeta suite",
+			PredictsWorkload: "Custom code review workflow",
+			Tags:             []string{"custom", "code"},
+			ScorerVersion:    "ext-scorer.v1",
+			NeedsJudge:       true,
+			Cases:            []map[string]any{sampleExternalCase("z1")},
 		},
 		{
-			Name:      "ext:" + maxSuffix,
-			Version:   "2.0.0",
-			LoadCases: loader,
+			Name:             "ext:" + maxSuffix,
+			Version:          "2.0.0",
+			PredictsWorkload: "Lazy-loaded custom workflow",
+			LoadCases:        loader,
 		},
 		{
-			Name:    "ext:zeta.v1",
-			Version: "9.9.9",
-			Cases:   []map[string]any{sampleExternalCase("dup")},
+			Name:             "ext:zeta.v1",
+			Version:          "9.9.9",
+			PredictsWorkload: "Duplicate workload",
+			Cases:            []map[string]any{sampleExternalCase("dup")},
 		},
 		{
-			Name:    "custom-suite",
-			Version: "1.0.0",
-			Cases:   []map[string]any{sampleExternalCase("c1")},
+			Name:             "custom-suite",
+			Version:          "1.0.0",
+			PredictsWorkload: "Invalid name workload",
+			Cases:            []map[string]any{sampleExternalCase("c1")},
 		},
 		{
-			Name:    builtinName,
-			Version: "1.0.0",
-			Cases:   []map[string]any{sampleExternalCase("b1")},
+			Name:             builtinName,
+			Version:          "1.0.0",
+			PredictsWorkload: "Builtin conflict workload",
+			Cases:            []map[string]any{sampleExternalCase("b1")},
 		},
 		{
-			Name:    "ext:",
-			Version: "1.0.0",
-			Cases:   []map[string]any{sampleExternalCase("e1")},
+			Name:             "ext:",
+			Version:          "1.0.0",
+			PredictsWorkload: "Empty suffix workload",
+			Cases:            []map[string]any{sampleExternalCase("e1")},
 		},
 		{
-			Name:    "ext:UpperCase",
-			Version: "1.0.0",
-			Cases:   []map[string]any{sampleExternalCase("u1")},
+			Name:             "ext:UpperCase",
+			Version:          "1.0.0",
+			PredictsWorkload: "Uppercase workload",
+			Cases:            []map[string]any{sampleExternalCase("u1")},
 		},
 		{
-			Name:    "ext:-bad-start",
-			Version: "1.0.0",
-			Cases:   []map[string]any{sampleExternalCase("s1")},
+			Name:             "ext:-bad-start",
+			Version:          "1.0.0",
+			PredictsWorkload: "Bad start workload",
+			Cases:            []map[string]any{sampleExternalCase("s1")},
 		},
 		{
-			Name:    "ext:" + longSuffix,
-			Version: "1.0.0",
-			Cases:   []map[string]any{sampleExternalCase("l1")},
+			Name:             "ext:" + longSuffix,
+			Version:          "1.0.0",
+			PredictsWorkload: "Too long name workload",
+			Cases:            []map[string]any{sampleExternalCase("l1")},
 		},
 		{
-			Name:    "ext:no-version",
-			Version: "   ",
-			Cases:   []map[string]any{sampleExternalCase("v1")},
+			Name:             "ext:no-version",
+			Version:          "   ",
+			PredictsWorkload: "Missing version workload",
+			Cases:            []map[string]any{sampleExternalCase("v1")},
 		},
 		{
-			Name:    "ext:empty-cases",
-			Version: "1.0.0",
+			Name:             "ext:no-workload",
+			Version:          "1.0.0",
+			PredictsWorkload: "   ",
+			Cases:            []map[string]any{sampleExternalCase("w1")},
+		},
+		{
+			Name:             "ext:empty-cases",
+			Version:          "1.0.0",
+			PredictsWorkload: "Missing cases workload",
 		},
 	})
 
-	if len(errs) != 9 {
-		t.Fatalf("expected 9 validation errors, got %d: %v", len(errs), errs)
+	if len(errs) != 10 {
+		t.Fatalf("expected 10 validation errors, got %d: %v", len(errs), errs)
 	}
 
 	if builtinID != "" {
 		idErrs := SetExternalSuites([]ExternalSuite{
-			{Name: builtinID, Version: "1.0.0", Cases: []map[string]any{sampleExternalCase("id1")}},
-			{Name: "ext:zeta.v1", Version: "1.0.0", Tags: []string{"custom"}, Cases: []map[string]any{sampleExternalCase("z1")}},
-			{Name: "ext:" + maxSuffix, Version: "2.0.0", LoadCases: loader},
+			{Name: builtinID, Version: "1.0.0", PredictsWorkload: "Conflict workload", Cases: []map[string]any{sampleExternalCase("id1")}},
+			{Name: "ext:zeta.v1", Version: "1.0.0", PredictsWorkload: "Custom code review workflow", Tags: []string{"custom"}, Cases: []map[string]any{sampleExternalCase("z1")}},
+			{Name: "ext:" + maxSuffix, Version: "2.0.0", PredictsWorkload: "Lazy-loaded custom workflow", LoadCases: loader},
 		})
 		if len(idErrs) != 1 || !strings.Contains(idErrs[0].Error(), "built-in") {
 			t.Fatalf("expected built-in bundle_id conflict error, got %v", idErrs)
@@ -205,16 +222,18 @@ func TestExternalSuitesDoNotPolluteBuiltins(t *testing.T) {
 
 	errs := SetExternalSuites([]ExternalSuite{
 		{
-			Name:        "ext:bench-alpha",
-			Version:     "3.1.0",
-			DisplayName: "Bench Alpha",
-			Tags:        []string{"quality", "agent"},
-			Cases:       []map[string]any{sampleExternalCase("a1")},
+			Name:             "ext:bench-alpha",
+			Version:          "3.1.0",
+			DisplayName:      "Bench Alpha",
+			PredictsWorkload: "Custom agent task verification",
+			Tags:             []string{"quality", "agent"},
+			Cases:            []map[string]any{sampleExternalCase("a1")},
 		},
 		{
-			Name:    "ext:bench-beta",
-			Version: "1.0.0",
-			Cases:   []map[string]any{sampleExternalCase("b1")},
+			Name:             "ext:bench-beta",
+			Version:          "1.0.0",
+			PredictsWorkload: "Custom text extraction workflow",
+			Cases:            []map[string]any{sampleExternalCase("b1")},
 		},
 	})
 	if len(errs) != 0 {
@@ -272,10 +291,11 @@ func TestExternalSuitesConcurrentRace(t *testing.T) {
 				if i%3 == 0 {
 					SetExternalSuites([]ExternalSuite{
 						{
-							Name:    fmt.Sprintf("ext:suite-%d", id%4),
-							Version: fmt.Sprintf("1.%d.0", i),
-							Tags:    []string{"race"},
-							Cases:   []map[string]any{sampleExternalCase(fmt.Sprintf("c-%d-%d", id, i))},
+							Name:             fmt.Sprintf("ext:suite-%d", id%4),
+							Version:          fmt.Sprintf("1.%d.0", i),
+							PredictsWorkload: "Concurrent registry safety workload",
+							Tags:             []string{"race"},
+							Cases:            []map[string]any{sampleExternalCase(fmt.Sprintf("c-%d-%d", id, i))},
 						},
 					})
 				} else if i%7 == 0 {

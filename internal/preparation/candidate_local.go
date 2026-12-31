@@ -157,7 +157,7 @@ func candLoadLocalBundle(bundlePath string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return bundles.ValidateBundleBytes(raw)
+	return bundles.ValidateStandaloneBundleBytes(raw)
 }
 
 func candRequestedTargetPairs(opts CreateCandidateOptions) ([][2]string, error) {

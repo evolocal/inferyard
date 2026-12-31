@@ -72,12 +72,13 @@ type extEngineSummary struct {
 }
 
 type extEvalSummary struct {
-	ID            string   `json:"id"`
-	Version       string   `json:"version"`
-	DisplayName   string   `json:"display_name"`
-	ScorerVersion string   `json:"scorer_version"`
-	NeedsJudge    bool     `json:"needs_judge"`
-	Tags          []string `json:"tags,omitempty"`
+	ID               string   `json:"id"`
+	Version          string   `json:"version"`
+	DisplayName      string   `json:"display_name"`
+	PredictsWorkload string   `json:"predicts_workload"`
+	ScorerVersion    string   `json:"scorer_version"`
+	NeedsJudge       bool     `json:"needs_judge"`
+	Tags             []string `json:"tags,omitempty"`
 }
 
 type extTunerSummary struct {
@@ -122,12 +123,13 @@ func summarizeExtensionsRegistry(reg *extensions.Registry, diags []extensions.Di
 	for _, e := range reg.Evals {
 		m := e.Manifest()
 		evalsOut = append(evalsOut, extEvalSummary{
-			ID:            m.ID,
-			Version:       m.Version,
-			DisplayName:   m.DisplayName,
-			ScorerVersion: e.ScorerVersion(),
-			NeedsJudge:    m.NeedsJudge,
-			Tags:          m.Tags,
+			ID:               m.ID,
+			Version:          m.Version,
+			DisplayName:      m.DisplayName,
+			PredictsWorkload: m.PredictsWorkload,
+			ScorerVersion:    e.ScorerVersion(),
+			NeedsJudge:       m.NeedsJudge,
+			Tags:             m.Tags,
 		})
 	}
 	tunersOut := make([]extTunerSummary, 0, len(reg.Tuners))

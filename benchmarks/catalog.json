@@ -6,12 +6,16 @@
       "file": "bundles/zh-core.json",
       "default": true,
       "display_name": {
-        "zh-Hans": "中文综合能力",
-        "en": "Chinese Core"
+        "zh-Hans": "中文指令可靠性",
+        "en": "Chinese Instruction Reliability"
       },
       "description": {
-        "zh-Hans": "指令遵循、信息提取、知识问答、数学计算、文本分类与结构化输出",
-        "en": "Instruction following, information extraction, grounded Q&A, math & logic, text classification, and structured output"
+        "zh-Hans": "中文指令可靠性的代理指标（非笼统模型质量），覆盖指令遵循、信息提取、知识问答、数学计算、文本分类与结构化输出 6 类可规则核验任务",
+        "en": "Proxy metric for Chinese instruction reliability (not overall model quality) across 6 deterministic categories: instruction following, extraction, grounded Q&A, math, classification, and structured output"
+      },
+      "predicts_workload": {
+        "zh-Hans": "日常中文指令执行、结构化信息抽取、文档受限问答与 Schema 约束 JSON 流水线等依赖严格遵循约束的工作负载",
+        "en": "Everyday Chinese instruction execution, structured field extraction, grounded Q&A, and schema-bound JSON pipelines where strict constraint adherence matters"
       },
       "tags": ["quality", "default"],
       "execution_hints": {
@@ -28,8 +32,12 @@
         "en": "SVG Pelican"
       },
       "description": {
-        "zh-Hans": "生成骑自行车的鹈鹕动态 SVG（仅展示结果，不计质量分）",
+        "zh-Hans": "生成骑自行车的鹈鹕动态 SVG（仅展示视觉结果，不计分）",
         "en": "Generate an animated SVG of a pelican riding a bicycle (visual preview, unscored)"
+      },
+      "predicts_workload": {
+        "zh-Hans": "前端矢量图形与动画代码的一次性视觉直出预览（仅作定性直观对照，不作为定量任务预测指标）",
+        "en": "One-shot SVG vector graphics and animation code generation for qualitative visual inspection (visual preview only, not a quantitative predictor)"
       },
       "tags": ["visual", "svg"],
       "execution_hints": {
@@ -46,8 +54,12 @@
         "en": "Quick Check"
       },
       "description": {
-        "zh-Hans": "用于快速核验执行链路与评分器的轻量测评题集",
-        "en": "Lightweight task set for quick execution and scoring checks"
+        "zh-Hans": "用于快速核验推理链路、模板与评分器的 24 题轻量快筛题集（不用于模型能力排序）",
+        "en": "Lightweight 24-task sanity set for verifying runtime, template, and scorer plumbing (not for ranking model capability)"
+      },
+      "predicts_workload": {
+        "zh-Hans": "本地模型服务部署与调优前的链路可用性快筛（仅预测基础请求、模板与评分链路是否通畅，不能外推为生产工作负载表现）",
+        "en": "Pre-benchmark smoke screening for serving, chat-template, and scorer plumbing (predicts basic runtime health only, not production workload capability)"
       },
       "tags": ["quality", "smoke"],
       "execution_hints": {
@@ -65,6 +77,10 @@
       "description": {
         "zh-Hans": "在确定性虚拟 Windows / Linux / macOS 环境中通过多轮 Tool Calling 完成系统排障与安全红线防御",
         "en": "Multi-turn tool-calling system operations benchmark across simulated Windows, Linux, and macOS"
+      },
+      "predicts_workload": {
+        "zh-Hans": "本地 DevOps 与运维 Agent 在 Windows、Linux、macOS 终端中执行多轮故障排查、配置修复及高危操作红线防御",
+        "en": "Local DevOps and sysadmin agents performing multi-turn shell troubleshooting, config remediation, and destructive-command safety defense across Windows, Linux, and macOS"
       },
       "tags": ["quality", "agent", "os-ops"],
       "execution_hints": {
@@ -84,6 +100,10 @@
       "description": {
         "zh-Hans": "文档识图、图表解析、结构理解、空间推理与开发多图对比",
         "en": "Document OCR, chart reading, structural understanding, spatial reasoning, and multi-image dev analysis"
+      },
+      "predicts_workload": {
+        "zh-Hans": "本地多模态助手处理中文文档 OCR、图表读数、表格版面结构解析、空间定位与开发截图多图对比",
+        "en": "Local multimodal assistants handling Chinese document OCR, chart reading, table/layout parsing, spatial localization, and multi-screenshot developer inspection"
       },
       "tags": ["quality", "vision", "multimodal"],
       "execution_hints": {

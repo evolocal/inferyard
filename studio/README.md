@@ -40,9 +40,9 @@ The default and **Balanced** favor combinations that answer at least half the qu
 
 | Goal in **Downloadable** | How matching models are ordered |
 | --- | --- |
-| **Max Quality** | Highest pass rate across all compatible models |
+| **Highest Pass Rate** | Highest task-set pass rate (using `zh-core` as a proxy for Chinese instruction reliability) across all compatible models |
 | **Fast** | Fastest comparable result across all compatible models with at least half the questions correct |
-| **Coding** | Coding score when available, otherwise overall accuracy among models tagged for coding |
+| **Coding** | Coding score when available, otherwise overall pass rate among models tagged for coding |
 | **Agent Interaction** | Model support and memory for 128K–256K long-context coding-agent sessions (`dima`, `codex`, plus external agent extensions). |
 
 A **Verified (L2)** result belongs to the selected model version, engine and backend. Combinations without a matching result remain **Pending (L1)**. When no measurements match, the catalog’s quality preference helps choose a compatible version.

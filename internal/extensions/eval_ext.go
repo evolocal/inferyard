@@ -25,17 +25,18 @@ var (
 )
 
 type EvalManifest struct {
-	SchemaVersion int               `json:"schema_version"`
-	ID            string            `json:"id"`
-	Version       string            `json:"version"`
-	DisplayName   string            `json:"display_name"`
-	Description   string            `json:"description,omitempty"`
-	Tags          []string          `json:"tags,omitempty"`
-	ScorerVersion string            `json:"scorer_version,omitempty"`
-	Command       string            `json:"command"`
-	Args          []string          `json:"args,omitempty"`
-	NeedsJudge    bool              `json:"needs_judge,omitempty"`
-	Env           map[string]string `json:"env,omitempty"`
+	SchemaVersion    int               `json:"schema_version"`
+	ID               string            `json:"id"`
+	Version          string            `json:"version"`
+	DisplayName      string            `json:"display_name"`
+	Description      string            `json:"description,omitempty"`
+	PredictsWorkload string            `json:"predicts_workload"`
+	Tags             []string          `json:"tags,omitempty"`
+	ScorerVersion    string            `json:"scorer_version,omitempty"`
+	Command          string            `json:"command"`
+	Args             []string          `json:"args,omitempty"`
+	NeedsJudge       bool              `json:"needs_judge,omitempty"`
+	Env              map[string]string `json:"env,omitempty"`
 }
 
 func ParseEvalManifest(raw []byte) (*EvalManifest, error) {
@@ -64,9 +65,9 @@ func (m *EvalManifest) Validate() error {
 	if !evalIDPattern.MatchString(m.ID) {
 		return fmt.Errorf("eval manifest: invalid id %q (must match %s)", m.ID, evalIDPattern.String())
 	}
-	m.Version, m.DisplayName, m.Command = strings.TrimSpace(m.Version), strings.TrimSpace(m.DisplayName), strings.TrimSpace(m.Command)
-	if m.Version == "" || m.DisplayName == "" || m.Command == "" {
-		return errors.New("eval manifest: version, display_name, and command are required")
+	m.Version, m.DisplayName, m.PredictsWorkload, m.Command = strings.TrimSpace(m.Version), strings.TrimSpace(m.DisplayName), strings.TrimSpace(m.PredictsWorkload), strings.TrimSpace(m.Command)
+	if m.Version == "" || m.DisplayName == "" || m.PredictsWorkload == "" || m.Command == "" {
+		return errors.New("eval manifest: version, display_name, predicts_workload, and command are required")
 	}
 	m.ScorerVersion = strings.TrimSpace(m.ScorerVersion)
 	if m.ScorerVersion == "" {
@@ -129,7 +130,8 @@ func (e *EvalExtension) ScorerVersion() string { return e.manifest.ScorerVersion
 func (e *EvalExtension) Suite() bundles.ExternalSuite {
 	return bundles.ExternalSuite{
 		Name: e.manifest.ID, Version: e.manifest.Version, DisplayName: e.manifest.DisplayName,
-		Description: e.manifest.Description, Tags: slices.Clone(e.manifest.Tags),
+		Description: e.manifest.Description, PredictsWorkload: e.manifest.PredictsWorkload,
+		Tags: slices.Clone(e.manifest.Tags),
 		ScorerVersion: e.manifest.ScorerVersion, NeedsJudge: e.manifest.NeedsJudge,
 		LoadCases: func(ctx context.Context) ([]map[string]any, error) {
 			client, err := e.evalSpawnRPC(ctx)

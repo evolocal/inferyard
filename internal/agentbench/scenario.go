@@ -28,6 +28,7 @@ type ScenarioCatalogEntry struct {
 	Default               bool              `json:"default"`
 	DisplayName           map[string]string `json:"display_name"`
 	Description           map[string]string `json:"description"`
+	PredictsWorkload      map[string]string `json:"predicts_workload"`
 	DefaultContextTier    int64             `json:"default_context_tier"`
 	SupportedContextTiers []int64           `json:"supported_context_tiers"`
 }
@@ -64,6 +65,7 @@ type ScenarioDefinition struct {
 	SupportedContextTiers []int64                 `json:"supported_context_tiers"`
 	DisplayName           map[string]string       `json:"display_name"`
 	Description           map[string]string       `json:"description"`
+	PredictsWorkload      map[string]string       `json:"predicts_workload"`
 	Defects               []ScenarioDefect        `json:"defects"`
 	WorkspaceFiles        []ScenarioWorkspaceFile `json:"workspace_files"`
 	FillerModules         []ScenarioFillerModule  `json:"filler_modules"`
@@ -109,6 +111,9 @@ func LoadScenarioCatalogFromFS(fsys fs.FS) (ScenarioCatalog, error) {
 		id := strings.TrimSpace(entry.ID)
 		if id == "" || strings.TrimSpace(entry.File) == "" || strings.TrimSpace(entry.Version) == "" {
 			return ScenarioCatalog{}, fmt.Errorf("invalid agent scenario catalog entry %q", entry.ID)
+		}
+		if strings.TrimSpace(entry.PredictsWorkload["en"]) == "" || strings.TrimSpace(entry.PredictsWorkload["zh-Hans"]) == "" {
+			return ScenarioCatalog{}, fmt.Errorf("agent scenario %q requires bilingual predicts_workload", id)
 		}
 		if seen[id] {
 			return ScenarioCatalog{}, fmt.Errorf("duplicate agent scenario id %q", id)
@@ -165,6 +170,9 @@ func validateScenarioDefinition(def ScenarioDefinition, entry ScenarioCatalogEnt
 	}
 	if strings.TrimSpace(def.Version) == "" || def.Version != entry.Version {
 		return fmt.Errorf("scenario %q version mismatch: def=%q catalog=%q", entry.ID, def.Version, entry.Version)
+	}
+	if strings.TrimSpace(def.PredictsWorkload["en"]) == "" || strings.TrimSpace(def.PredictsWorkload["zh-Hans"]) == "" {
+		return fmt.Errorf("scenario %q requires bilingual predicts_workload", entry.ID)
 	}
 	if def.Seed == 0 || len(def.Defects) == 0 || len(def.WorkspaceFiles) == 0 || len(def.FillerModules) == 0 || len(def.Assertions) == 0 {
 		return fmt.Errorf("scenario %q definition incomplete", entry.ID)
