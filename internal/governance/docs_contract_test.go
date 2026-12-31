@@ -25,6 +25,7 @@ func TestGovernanceAndTopologyFilesExist(t *testing.T) {
 		"AGENTS.md",
 		"DESIGN.md",
 		"CONTRIBUTING.md",
+		".github/PULL_REQUEST_TEMPLATE.md",
 		"report/glossary.md",
 		"topology/topology.json",
 		"topology/topology.schema.json",
@@ -148,6 +149,41 @@ func TestMarkdownRelativeLinksResolve(t *testing.T) {
 					t.Errorf("%s:%d broken relative link %q (resolved %s)", rel, idx+1, rawTarget, resolved)
 				}
 			}
+		}
+	}
+}
+
+func TestAIContributionContract(t *testing.T) {
+	root := repoRoot(t)
+	contributing, err := os.ReadFile(filepath.Join(root, "CONTRIBUTING.md"))
+	if err != nil {
+		t.Fatalf("read CONTRIBUTING.md: %v", err)
+	}
+	contributingText := string(contributing)
+	for _, required := range []string{
+		"## AI-Assisted Contributions",
+		".github/PULL_REQUEST_TEMPLATE.md",
+		"AI Disclosure",
+	} {
+		if !strings.Contains(contributingText, required) {
+			t.Errorf("CONTRIBUTING.md missing required AI contribution marker %q", required)
+		}
+	}
+
+	prTemplate, err := os.ReadFile(filepath.Join(root, ".github", "PULL_REQUEST_TEMPLATE.md"))
+	if err != nil {
+		t.Fatalf("read .github/PULL_REQUEST_TEMPLATE.md: %v", err)
+	}
+	prText := string(prTemplate)
+	for _, required := range []string{
+		"Never remove the AI disclosure",
+		"## AI Disclosure",
+		"- Tool and model:",
+		"- Used for:",
+		"- [ ] A human read every line of this change and can explain it.",
+	} {
+		if !strings.Contains(prText, required) {
+			t.Errorf(".github/PULL_REQUEST_TEMPLATE.md missing required AI disclosure marker %q", required)
 		}
 	}
 }
