@@ -805,7 +805,7 @@ func DiscoverHubLAN(ctx context.Context, code string, opts DiscoverOptions) (Dis
 			}
 			wg.Wait()
 		}()
-		probeInterval := min(max(150*time.Millisecond, timeout/6), 350*time.Millisecond)
+		probeInterval := min(max(500*time.Millisecond, timeout/4), time.Second)
 		for discCtx.Err() == nil {
 			for _, e := range sockets {
 				for _, dst := range e.dests {

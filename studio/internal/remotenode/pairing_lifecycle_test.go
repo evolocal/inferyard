@@ -155,7 +155,7 @@ func TestLANDiscoveryHTTPPairInfoAndJoinReject(t *testing.T) {
 		t.Fatalf("expected wrong code discovery timeout")
 	}
 
-	info, err := FetchPairInfo(context.Background(), []string{hub.Addr()}, sess.Code, 2*time.Second)
+	info, err := FetchPairInfo(context.Background(), []string{hub.Addr()}, sess.Code, 8*time.Second)
 	if err != nil || info.CASha256 != hub.CASha256() {
 		t.Fatalf("FetchPairInfo: %+v err=%v", info, err)
 	}

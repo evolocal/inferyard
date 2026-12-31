@@ -1,13 +1,11 @@
 package supervisor
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
 	"strconv"
 	"syscall"
-	"time"
 )
 
 func CheckLoopbackPortAvailable(port int, lanAccess bool) error {
@@ -25,7 +23,7 @@ func CheckLoopbackPortAvailable(port int, lanAccess bool) error {
 		}
 		_ = ln.Close()
 	}
-	if err := checkExclusiveLoopback(port); err != nil {
+	if err := checkExclusiveLoopback(port, lanAccess); err != nil {
 		return err
 	}
 	if ln6, err := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port))); err != nil {
@@ -64,24 +62,6 @@ func ReserveLoopbackPort(preferred int) (int, error) {
 		}
 	}
 	return 0, errors.New("no free loopback port")
-}
-
-func checkExclusiveLoopback(port int) error {
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	lc := net.ListenConfig{Control: disableReuseAddrControl}
-	ln, err := lc.Listen(context.Background(), "tcp4", addr)
-	if err == nil {
-		_ = ln.Close()
-		return nil
-	}
-	if isExclusiveBindCollisionErr(err) {
-		return err
-	}
-	if conn, dErr := net.DialTimeout("tcp4", addr, 50*time.Millisecond); dErr == nil {
-		_ = conn.Close()
-		return err
-	}
-	return nil
 }
 
 func isIPv6UnavailableErr(err error) bool {
