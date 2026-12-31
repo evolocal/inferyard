@@ -72,6 +72,8 @@ var (
 		"abba confirmation failed":                                 "sweep.strata.progress.abba_failed",
 		"abba confirmation did not confirm improvement":            "sweep.strata.progress.abba_no_gain",
 		"abba baseline drift exceeded limit; downgraded to leaning": "sweep.strata.progress.abba_baseline_drift",
+		"waiting for thermal washout between abba blocks":          "sweep.strata.progress.abba_washout",
+		"abba thermal carryover or throttling exceeded limit; downgraded to leaning": "sweep.strata.progress.abba_thermal_carryover",
 		"abba confirmation downgraded result to leaning":           "sweep.strata.progress.abba_leaning",
 	}
 

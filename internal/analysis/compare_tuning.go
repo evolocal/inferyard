@@ -44,8 +44,9 @@ type TuningBlockSummary struct {
 	ParamVerifiedCount    int64    `json:"param_verified_count"`
 	ParamObservedCount    int64    `json:"param_observed_count"`
 	ParamMismatchCount    int64    `json:"param_mismatch_count"`
-	ParamUnverifiedCount  int64    `json:"param_unverified_count"`
-	ParamMismatches       []string `json:"param_mismatches"`
+	ParamUnverifiedCount  int64                    `json:"param_unverified_count"`
+	ParamMismatches       []string                 `json:"param_mismatches"`
+	Thermal               *tuning.ABBAThermalBlock `json:"thermal,omitempty"`
 }
 type TuningSideSummary struct {
 	Role               string   `json:"role"`
@@ -132,6 +133,7 @@ type extractedTuningBlock struct {
 	caseDecodeTPS, caseOutputTPS map[string]float64
 	caseQualities                map[string]string
 	startup                      trialStartupObs
+	thermal                      extractedBlockThermal
 }
 
 func tuningMedianPtr(vals []float64) *float64 {
@@ -185,7 +187,7 @@ func AnalyzeTuningComparison(frozen *config.FrozenTuningPlan, blockDirs []string
 			seenRuns[rid] = true
 		}
 		slot := frozen.Slots[i]
-		if extracted[i], err = extractTuningBlock(slot, pick(slot.Side == "b", frozen.ConfigB, frozen.ConfigA), resolved, td); err != nil {
+		if extracted[i], err = extractTuningBlockWithPolicy(slot, pick(slot.Side == "b", frozen.ConfigB, frozen.ConfigA), resolved, td, frozen.Washout); err != nil {
 			return nil, err
 		}
 	}
@@ -220,6 +222,11 @@ func AnalyzeTuningComparison(frozen *config.FrozenTuningPlan, blockDirs []string
 		}
 		return s
 	})
+	washoutSum := summarizeTuningWashout(frozen, extracted, blocks)
+	if washoutSum != nil && washoutSum.ThermalThrottled && !hasPaused {
+		hasNoisy = true
+		noisyR.add("thermal_throttled")
+	}
 	noiseAssess := pick(hasPaused, tuning.NoiseAssessment{Status: tuning.NoisePaused, Reasons: pausedR.sorted()},
 		pick(hasNoisy, tuning.NoiseAssessment{Status: tuning.NoiseNoisy, Reasons: noisyR.sorted()}, tuning.NoiseAssessment{Status: tuning.NoiseClean}))
 	startupSum := aggregateStartupObs(mapSlice(extracted, func(b *extractedTuningBlock) trialStartupObs { return b.startup }))
@@ -259,7 +266,7 @@ func AnalyzeTuningComparison(frozen *config.FrozenTuningPlan, blockDirs []string
 	}
 	abbaRes := tuning.EvaluateABBA(tuning.ABBASeries{
 		Base1: base1, Cand: cand, Base2: base2, HigherIsBetter: true, PairedDeltas: pairedDeltas,
-		DriftTolP10: opts.DriftTolP10, NoiseBandPct: opts.NoiseBandPct, NoiseStatus: noiseAssess.Status,
+		DriftTolP10: opts.DriftTolP10, NoiseBandPct: opts.NoiseBandPct, NoiseStatus: noiseAssess.Status, Washout: washoutSum,
 	})
 	tol := pick(opts.QualityTieTolerance != nil && deref(opts.QualityTieTolerance) >= 0, deref(opts.QualityTieTolerance), DefaultTuningQualityTolerance)
 	qualSum, family := summarizeTuningQuality(extracted, tol), asString(frozen.Plan["engine_family"])
@@ -280,6 +287,9 @@ func AnalyzeTuningComparison(frozen *config.FrozenTuningPlan, blockDirs []string
 	limSet.addConds(
 		condTag{startupSum.MismatchCount > 0, "startup_parameter_mismatch"}, condTag{noiseAssess.Status == tuning.NoisePaused, "noise_paused"},
 		condTag{noiseAssess.Status == tuning.NoiseNoisy, "noisy_environment"}, condTag{abbaRes.DriftP10 != nil && !abbaRes.Stable, "baseline_drift"},
+		condTag{washoutSum != nil && washoutSum.CarryoverDetected, "thermal_carryover"}, condTag{washoutSum != nil && washoutSum.ThermalThrottled, "thermal_throttled"},
+		condTag{washoutSum != nil && washoutSum.FreqDropExceeded && !washoutSum.ThermalThrottled, "freq_below_baseline"}, condTag{washoutSum != nil && washoutSum.IncompleteEvidence, "incomplete_thermal_evidence"},
+		condTag{washoutSum != nil && washoutSum.ShortGapDetected, "washout_gap_short"},
 		condTag{lossy.Lossy, "lossy_track"}, condTag{verdict == tuning.VerdictBlocked, "comparison_verdict_blocked"},
 	)
 	return &TuningComparisonResult{
@@ -296,6 +306,10 @@ func AnalyzeTuningComparison(frozen *config.FrozenTuningPlan, blockDirs []string
 }
 
 func extractTuningBlock(slot config.TuningComparisonSlot, slotCfg dict, blockDir string, td *TrialData) (*extractedTuningBlock, error) {
+	return extractTuningBlockWithPolicy(slot, slotCfg, blockDir, td, config.DefaultTuningWashoutPolicy())
+}
+
+func extractTuningBlockWithPolicy(slot config.TuningComparisonSlot, slotCfg dict, blockDir string, td *TrialData, washoutPolicy config.TuningWashoutPolicy) (*extractedTuningBlock, error) {
 	obsCfgSHA := asString(td.Selection["config_sha256"])
 	if obsCfgSHA == "" && td.Config != nil {
 		if raw, err := canonicaljson.MarshalCompact(td.Config); err == nil {
@@ -381,7 +395,10 @@ func extractTuningBlock(slot config.TuningComparisonSlot, slotCfg dict, blockDir
 			}
 		}
 	}
-	noiseAssess, sp := tuning.AssessNoise(tuning.NoiseSignalsFromMeasurementContext(asMap(td.Summary["measurement_context"]))), extractTrialStartupObs(td)
+	therm := extractTuningBlockThermal(slot, td, washoutPolicy)
+	noiseSig := tuning.NoiseSignalsFromMeasurementContext(asMap(td.Summary["measurement_context"]))
+	noiseSig.ThermalThrottled = noiseSig.ThermalThrottled || therm.block.ThermalThrottled
+	noiseAssess, sp := tuning.AssessNoise(noiseSig), extractTrialStartupObs(td)
 	return &extractedTuningBlock{
 		summary: TuningBlockSummary{
 			Block: slot.Block, Side: slot.Side, WorkloadID: slot.WorkloadID, RunID: asString(td.Run["run_id"]),
@@ -391,8 +408,9 @@ func extractTuningBlock(slot config.TuningComparisonSlot, slotCfg dict, blockDir
 			NoiseStatus: noiseAssess.Status, NoiseReasons: noiseAssess.Reasons,
 			ParamStatus: sp.status, ParamVerifiedCount: sp.verified, ParamObservedCount: sp.observedCnt,
 			ParamMismatchCount: sp.mismatchCnt, ParamUnverifiedCount: sp.unverified, ParamMismatches: sp.mismatches,
+			Thermal: &therm.block,
 		},
-		caseIDs: caseIDs, caseDecodeTPS: medByCase(decByCase), caseOutputTPS: medByCase(outByCase), caseQualities: caseQuals, startup: sp,
+		caseIDs: caseIDs, caseDecodeTPS: medByCase(decByCase), caseOutputTPS: medByCase(outByCase), caseQualities: caseQuals, startup: sp, thermal: therm,
 	}, nil
 }
 

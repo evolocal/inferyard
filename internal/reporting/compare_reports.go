@@ -617,12 +617,7 @@ func tuningLedgerEntry(res *analysis.TuningComparisonResult) tuning.LedgerEntry 
 }
 
 func renderTuningComparisonMarkdown(res *analysis.TuningComparisonResult) string {
-	fmtF := func(p *float64, layout string, scale float64) string {
-		if p == nil {
-			return "—"
-		}
-		return fmt.Sprintf(layout, *p*scale)
-	}
+	fmtF := fmtOptFloat
 	fmtGiB := func(p *int64) string {
 		if p == nil {
 			return "—"
@@ -669,6 +664,7 @@ func renderTuningComparisonMarkdown(res *analysis.TuningComparisonResult) string
 	fmt.Fprintf(&b, "| Peak Process Memory (GiB) | %s | %s | — |\n", fmtGiB(res.SideA.PeakRSSBytes), fmtGiB(res.SideB.PeakRSSBytes))
 	fmt.Fprintf(&b, "| Noise / Startup Params / Lossy | — | — | noise=`%s`, params=`%s` (mismatch=%d), lossy=%t |\n",
 		res.Noise.Status, res.StartupParameters.Status, res.StartupParameters.MismatchCount, res.Lossy.Lossy)
+	appendTuningThermalSummaryRow(&b, res)
 	b.WriteString("\n## Blocks\n\n| Block | Side | Run ID | Speed (tok/s) | Passed | Peak RSS (GiB) | Noise | Params |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, blk := range res.Blocks {
 		var pf *float64
@@ -678,6 +674,7 @@ func renderTuningComparisonMarkdown(res *analysis.TuningComparisonResult) string
 		fmt.Fprintf(&b, "| %d | %s | `%s` | %s | %s | %s | `%s` | `%s` (mismatch=%d) |\n",
 			blk.Block, blk.Side, blk.RunID, fmtF(blk.SpeedTPS, "%.2f", 1), fmtQual(pf, blk.Total), fmtGiB(blk.PeakRSSBytes), blk.NoiseStatus, blk.ParamStatus, blk.ParamMismatchCount)
 	}
+	appendTuningThermalSection(&b, res)
 	if len(res.PairedDeltas) > 0 {
 		b.WriteString("\n## Adjacent Paired Deltas\n\n")
 		for i, d := range res.PairedDeltas {

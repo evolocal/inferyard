@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	tuneCLIBaseSpec      = "engine/engine-dir@ installation@ model!@ draft-model@ context:i=8192 plan:b+ mode{quick|thorough}=quick goal~=speed use{chat|coding}=chat allow-lossy:b+ allow-unsafe-model:b+ minutes:f=0 boot-timeout:i=0 out@ json:b+"
+	tuneCLIBaseSpec      = "engine/engine-dir@ installation@ model!@ draft-model@ context:i=8192 plan:b+ mode{quick|thorough}=quick goal~=speed use{chat|coding}=chat allow-lossy:b+ allow-unsafe-model:b+ minutes:f=0 boot-timeout:i=0 washout-min-seconds:f=-1 washout-max-seconds:f=-1 washout-temp-tolerance:f=-1 no-washout:b+ out@ json:b+"
 	tuneCLISmallDiffFlag = " allow-small-differences:b+"
 )
 
@@ -61,12 +61,17 @@ func handleTuneCLI(
 		return code
 	}
 	goal := strings.ToLower(cmp.Or(a.s("goal"), "speed"))
+	washMin, washMax, washTemp := a.fp("washout-min-seconds"), a.fp("washout-max-seconds"), a.fp("washout-temp-tolerance")
 	if c := checkArgs(cmd,
 		argCheck{a.has("engine") && a.has("installation"), "specify only one of --engine/--engine-dir or --installation"},
 		argCheck{a.has("context") && a.i("context") <= 0, "--context must be a positive integer"},
 		argCheck{goal != "speed" && goal != "room", "invalid --goal: use speed or room"},
 		argCheck{math.IsNaN(a.f("minutes")) || math.IsInf(a.f("minutes"), 0) || a.f("minutes") < 0, "--minutes must be a non-negative finite number"},
 		argCheck{a.i("boot-timeout") < 0, "--boot-timeout must be a non-negative integer"},
+		argCheck{washMin != nil && (math.IsNaN(*washMin) || math.IsInf(*washMin, 0) || *washMin < 0), "--washout-min-seconds must be a non-negative finite number"},
+		argCheck{washMax != nil && (math.IsNaN(*washMax) || math.IsInf(*washMax, 0) || *washMax < 0), "--washout-max-seconds must be a non-negative finite number"},
+		argCheck{washTemp != nil && (math.IsNaN(*washTemp) || math.IsInf(*washTemp, 0) || *washTemp <= 0), "--washout-temp-tolerance must be a positive finite number"},
+		argCheck{washMin != nil && washMax != nil && *washMax > 0 && *washMax < *washMin, "--washout-max-seconds must be >= --washout-min-seconds"},
 	); c >= 0 {
 		return c
 	}
@@ -133,6 +138,10 @@ func handleTuneCLI(
 			AllowUnsafeModel:      a.b("allow-unsafe-model"),
 			Minutes:               a.f("minutes"),
 			BootTimeoutSeconds:    a.i("boot-timeout"),
+			WashoutMinSeconds:     washMin,
+			WashoutMaxSeconds:     washMax,
+			WashoutTempToleranceC: washTemp,
+			NoWashout:             a.b("no-washout"),
 		},
 	}
 

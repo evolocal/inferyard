@@ -612,7 +612,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 		ServedModel:   "demo-8b",
 		ContextSize:   4096,
 		BaseExtraArgs: []string{"--kv-format", "int8"},
-		Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "chat", BootTimeoutSeconds: 15},
+		Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "chat", BootTimeoutSeconds: 15, NoWashout: true},
 		FactsOverride: &dense,
 	}, nil)
 	if err != nil {

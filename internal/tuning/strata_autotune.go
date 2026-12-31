@@ -73,6 +73,10 @@ type StrataTuneOptions struct {
 	NoQuietCheck          bool
 	BootTimeoutSeconds    int
 	WorkDir               string
+	WashoutMinSeconds     *float64
+	WashoutMaxSeconds     *float64
+	WashoutTempToleranceC *float64
+	NoWashout             bool
 }
 
 type StrataTunePlanArm struct {

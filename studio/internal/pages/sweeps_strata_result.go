@@ -193,12 +193,24 @@ func (v *viewState) renderStrataAutoTuneProgressCard(job *core.StrataAutoTuneJob
 	})
 }
 
+func strataTuneLeaningKeys(errCode string) (string, string) {
+	switch errCode {
+	case "abba_baseline_drift":
+		return "sweep.strata.result.leaning_drift", "sweep.strata.result.leaning_drift_desc"
+	case "abba_thermal_carryover":
+		return "sweep.strata.result.leaning_thermal", "sweep.strata.result.leaning_thermal_desc"
+	default:
+		return "sweep.strata.result.leaning", "sweep.strata.result.leaning_desc"
+	}
+}
+
 func strataTuneOutcomeHeadline(res *tuning.StrataTuneResult, engDisplay string) string {
 	if res == nil {
 		return trf("sweep.strata.result.title", "engine", engDisplay)
 	}
 	if core.IsStrataTuneLeaning(res.Outcome) {
-		return tr(pick(res.ErrorCode == "abba_baseline_drift", "sweep.strata.result.leaning_drift", "sweep.strata.result.leaning"))
+		titleKey, _ := strataTuneLeaningKeys(res.ErrorCode)
+		return tr(titleKey)
 	}
 	if core.IsStrataTuneDefaultConfirmed(res.Outcome) {
 		return tr("sweep.strata.result.default_confirmed")
@@ -281,7 +293,8 @@ func (v *viewState) renderStrataAutoTuneResultCard(job *core.StrataAutoTuneJob) 
 		vStack(0, func() {
 			vStack(rel.Group, func() {
 				if leaning {
-					secondaryCaption(tr(pick(res.ErrorCode == "abba_baseline_drift", "sweep.strata.result.leaning_drift_desc", "sweep.strata.result.leaning_desc")))
+					_, descKey := strataTuneLeaningKeys(res.ErrorCode)
+					secondaryCaption(tr(descKey))
 				} else if desc := strataAnswerClassDesc(res.AnswerClass, res.AnswerNotice); desc != "" {
 					secondaryCaption(desc)
 				}

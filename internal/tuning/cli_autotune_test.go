@@ -716,7 +716,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 			Backend:       "cpu",
 			System:        "Linux",
 			BaseExtraArgs: []string{"--flash-attn", "off"},
-			Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", BootTimeoutSeconds: 15},
+			Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", BootTimeoutSeconds: 15, NoWashout: true},
 			FactsOverride: &facts,
 		}, nil)
 		if err != nil {
@@ -789,7 +789,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 			ServedModel:   "demo-mlx",
 			ContextSize:   65536,
 			StateDir:      filepath.Join(tmp, "state"),
-			Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", BootTimeoutSeconds: 15},
+			Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", BootTimeoutSeconds: 15, NoWashout: true},
 			FactsOverride: &facts,
 		}, nil)
 		if err != nil {
@@ -858,7 +858,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 			ContextSize:   4096,
 			Backend:       "metal",
 			System:        "Darwin",
-			Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", BootTimeoutSeconds: 15},
+			Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", BootTimeoutSeconds: 15, NoWashout: true},
 			FactsOverride: &facts,
 		}, nil)
 		if err != nil {

@@ -282,22 +282,24 @@ type ABBASeries struct {
 	DriftTolP10    float64
 	NoiseBandPct   float64
 	NoiseStatus    string
+	Washout        *ABBAWashoutSummary
 }
 
 type ABBAResult struct {
-	Stable         bool     `json:"stable"`
-	DriftP10       *float64 `json:"drift_p10,omitempty"`
-	BaseMedian     *float64 `json:"base_median,omitempty"`
-	CandMedian     *float64 `json:"cand_median,omitempty"`
-	BaseP10        *float64 `json:"base_p10,omitempty"`
-	BaseP90        *float64 `json:"base_p90,omitempty"`
-	CandP10        *float64 `json:"cand_p10,omitempty"`
-	CandP90        *float64 `json:"cand_p90,omitempty"`
-	DeltaPct       *float64 `json:"delta_pct,omitempty"`
-	RobustWin      bool     `json:"robust_win"`
-	PairedSignRate *float64 `json:"paired_sign_rate,omitempty"`
-	Verdict        string   `json:"verdict"`
-	Reasons        []string `json:"reasons,omitempty"`
+	Stable         bool                `json:"stable"`
+	DriftP10       *float64            `json:"drift_p10,omitempty"`
+	BaseMedian     *float64            `json:"base_median,omitempty"`
+	CandMedian     *float64            `json:"cand_median,omitempty"`
+	BaseP10        *float64            `json:"base_p10,omitempty"`
+	BaseP90        *float64            `json:"base_p90,omitempty"`
+	CandP10        *float64            `json:"cand_p10,omitempty"`
+	CandP90        *float64            `json:"cand_p90,omitempty"`
+	DeltaPct       *float64            `json:"delta_pct,omitempty"`
+	RobustWin      bool                `json:"robust_win"`
+	PairedSignRate *float64            `json:"paired_sign_rate,omitempty"`
+	Washout        *ABBAWashoutSummary `json:"washout,omitempty"`
+	Verdict        string              `json:"verdict"`
+	Reasons        []string            `json:"reasons,omitempty"`
 }
 
 func EvaluateABBA(s ABBASeries) ABBAResult {
@@ -360,6 +362,7 @@ func EvaluateABBA(s ABBASeries) ABBAResult {
 	if count > 0 {
 		res.PairedSignRate = floatPtr(sum / float64(count))
 	}
+	res.Washout = s.Washout
 	if s.NoiseStatus == NoisePaused {
 		res.Verdict, res.Reasons = VerdictBlocked, []string{"noise_paused"}
 		return res
@@ -374,6 +377,9 @@ func EvaluateABBA(s ABBASeries) ABBAResult {
 			reasons = append(reasons, "performance_regression")
 			if res.DriftP10 != nil && !res.Stable {
 				reasons = append(reasons, "baseline_drift")
+			}
+			applyABBAWashoutGate(&res, s.Washout, &reasons)
+			if (res.DriftP10 != nil && !res.Stable) || hasABBAThermalConfounder(s.Washout) {
 				res.Verdict, res.Reasons = VerdictLeaning, sortedUniqueStrings(reasons)
 				return res
 			}
@@ -401,6 +407,7 @@ func EvaluateABBA(s ABBASeries) ABBAResult {
 	if res.PairedSignRate != nil && *res.PairedSignRate < pairedSignMinRate {
 		reasons = append(reasons, "sign_near_half")
 	}
+	applyABBAWashoutGate(&res, s.Washout, &reasons)
 	if len(reasons) > 0 {
 		res.Verdict, res.Reasons = VerdictLeaning, sortedUniqueStrings(reasons)
 		return res
