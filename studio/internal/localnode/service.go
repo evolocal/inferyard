@@ -429,6 +429,10 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 		return ListServicesResult{recs}, err
 	case "StopService":
 		return d.stopService(ctx, p.ServiceID)
+	case "DiscardService":
+		return d.discardService(ctx, p.ServiceID)
+	case "AckServiceExit":
+		return d.ackServiceExit(ctx, p.ServiceID, p.PID, p.StartTicks)
 	case "CancelJob":
 		if p.JobID == "" {
 			return nil, errors.New("job_id is required")
@@ -499,6 +503,9 @@ func (d *Daemon) dispatch(sess *connSession, method string, rawParams json.RawMe
 }
 
 func (d *Daemon) recordExit(id string, pid, ticks int64, state string, adoptedOnly bool) {
+	d.recordExitWithDetail(id, pid, ticks, state, nil, "", adoptedOnly)
+}
+func (d *Daemon) recordExitWithDetail(id string, pid, ticks int64, state string, exitCode *int, exitReason string, adoptedOnly bool) {
 	ts := nowRFC3339()
 	d.mu.Lock()
 	if ms := d.services[id]; d.closing || ms == nil || (adoptedOnly && !ms.rec.Adopted) || ms.stopping || ms.rec.PID != pid || ms.rec.StartTicks != ticks {
@@ -511,7 +518,10 @@ func (d *Daemon) recordExit(id string, pid, ticks int64, state string, adoptedOn
 	}
 	d.dbUpdateWG.Add(1)
 	d.mu.Unlock()
-	if _, uErr := d.updateServiceDB(id, pid, ticks, state, ts); uErr != nil {
+	ctx, cancel := dbCtx()
+	_, uErr := d.store.UpdateServiceExitIfMatch(ctx, id, pid, ticks, state, exitCode, exitReason, ts)
+	cancel()
+	if uErr != nil {
 		d.logger().Error("localnode_record_exit_db_failed", "service_id", id, "pid", pid, "state", state, "error", uErr)
 	}
 	d.dbUpdateWG.Done()
@@ -658,10 +668,11 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 		}
 		d.mu.Unlock()
 		close(ms.reaped)
+		exitCode, exitReason := waitExitDetail(cmd, waitErr)
 		if !stopping {
 			_ = d.sweepServiceWorkers(p.ServiceID, pid, ticks, prevWorkers)
 		}
-		d.recordExit(p.ServiceID, pid, ticks, ServiceStateExited, false)
+		d.recordExitWithDetail(p.ServiceID, pid, ticks, ServiceStateExited, exitCode, exitReason, false)
 	}()
 	return rec, nil
 }
@@ -734,6 +745,10 @@ func (d *Daemon) stopService(ctx context.Context, serviceID string) (ServiceReco
 }
 
 func (d *Daemon) executeStop(rec ServiceRecord, reaped <-chan struct{}) (ServiceRecord, error) {
+	return d.executeStopWithState(rec, reaped, ServiceStateStopped, nil, "")
+}
+
+func (d *Daemon) executeStopWithState(rec ServiceRecord, reaped <-chan struct{}, doneState string, exitCode *int, exitReason string) (ServiceRecord, error) {
 	fam := strings.TrimSpace(rec.Engine)
 	if !supervisor.SupportsGracefulUnload(fam) {
 		fam = resolveFamily("", rec.Cmd, rec.Args)
@@ -756,12 +771,18 @@ func (d *Daemon) executeStop(rec ServiceRecord, reaped <-chan struct{}) (Service
 		d.mu.Unlock()
 		return ServiceRecord{}, err
 	}
-	newState, ts := ServiceStateStopped, nowRFC3339()
+	newState, ts := cmp.Or(doneState, ServiceStateStopped), nowRFC3339()
 	if unverified {
 		newState = ServiceStateIdentityUnverified
 	}
 	ctx, cancel := dbCtx()
-	updated, storeErr := d.store.UpdateServiceStateIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, newState, ts)
+	var updated bool
+	var storeErr error
+	if newState == ServiceStateExited {
+		updated, storeErr = d.store.UpdateServiceExitIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, newState, exitCode, exitReason, ts)
+	} else {
+		updated, storeErr = d.store.UpdateServiceStateIfMatch(ctx, rec.ServiceID, rec.PID, rec.StartTicks, newState, ts)
+	}
 	got, found, getErr := d.store.GetService(ctx, rec.ServiceID)
 	cancel()
 	terminalKeep := unverified && storeErr == nil && !updated && found && got.PID == rec.PID && got.StartTicks == rec.StartTicks &&

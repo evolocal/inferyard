@@ -13,25 +13,32 @@ import (
 	"inferyard/studio/internal/localnode"
 )
 
+type localOwnerMemSample struct {
+	pid, ticks int64
+	gb         *float64
+}
+
 type localOwnerBridge struct {
-	mu                     sync.Mutex
-	dialCfg                localnode.DialConfig
-	socketPath             string
-	clientID, clientKind     string
-	client                   *localnode.Client
-	capabilities             []string
-	watchInterval            time.Duration
-	watcherWG              sync.WaitGroup
-	closed, hasObserved      bool
-	lastPID, lastTicks       int64
+	mu                         sync.Mutex
+	dialCfg                    localnode.DialConfig
+	socketPath                 string
+	clientID, clientKind       string
+	client                     *localnode.Client
+	capabilities               []string
+	watchInterval              time.Duration
+	watcherWG                  sync.WaitGroup
+	closed, hasObserved        bool
+	lastPID, lastTicks         int64
 	fallbackPID, fallbackTicks int64
-	lastRevision             uint64
-	cacheMu                sync.Mutex
-	hasCache               bool
-	cachePID, cacheTicks   int64
-	cacheRevision          uint64
-	cachedServices         []localnode.ServiceRecord
-	metaByID               map[string]EngineState
+	lastRevision               uint64
+	cacheMu                    sync.Mutex
+	hasCache                   bool
+	cachePID, cacheTicks       int64
+	cacheRevision              uint64
+	cachedServices             []localnode.ServiceRecord
+	metaByID                   map[string]EngineState
+	reportedExits              map[string]string
+	memByID                    map[string]localOwnerMemSample
 }
 
 func connectLocalOwner(ctx context.Context, cfg *localnode.DialConfig) (*localOwnerBridge, error) {
@@ -455,41 +462,4 @@ func (s *Service) mergeLocalOwnerIntoSlice(slice *NodeRuntimeSlice) error {
 	}
 	slice.Tasks = out
 	return nil
-}
-
-func localOwnerRPCError(err error) *ApiError {
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return Err("cancelled")
-	}
-	msg := err.Error()
-	for _, code := range []string{
-		localnode.ErrIdentityUnverified.Error(),
-		localnode.ErrCredentialArgumentForbidden.Error(),
-		localnode.ErrProtocolMismatch.Error(),
-		localnode.ErrVersionMismatch.Error(),
-	} {
-		if strings.Contains(msg, code) {
-			return apiErrorWithDetail(code, msg)
-		}
-	}
-	for _, reason := range []string{
-		localnode.ErrServiceAlreadyRunning.Error(),
-		localnode.ErrServiceStarting.Error(),
-		localnode.ErrServiceNotRunning.Error(),
-		localnode.ErrJobAlreadyExists.Error(),
-		localnode.ErrClientIDInUse.Error(),
-		localnode.ErrDaemonBusy.Error(),
-		localnode.ErrDaemonDraining.Error(),
-	} {
-		if strings.Contains(msg, reason) {
-			return Conflict(reason)
-		}
-	}
-	if strings.Contains(msg, localnode.ErrServiceNotFound.Error()) || strings.Contains(msg, localnode.ErrJobNotFound.Error()) {
-		return apiErrorWithDetail("not_found", msg)
-	}
-	return apiErrorWithDetail("internal_error", msg)
 }

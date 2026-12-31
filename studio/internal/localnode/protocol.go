@@ -126,6 +126,9 @@ type (
 		Origin        string              `json:"origin,omitempty"`
 		Adopted       bool                `json:"adopted"`
 		LeaseHolders  []string            `json:"lease_holders,omitempty"`
+		ExitCode      *int                `json:"exit_code,omitempty"`
+		ExitReason    string              `json:"exit_reason,omitempty"`
+		ExitAcked     bool                `json:"exit_acked,omitempty"`
 		CreatedAt     string              `json:"created_at"`
 		UpdatedAt     string              `json:"updated_at"`
 	}
@@ -378,6 +381,16 @@ func (c *Client) ReleaseLease(ctx context.Context, id string) (LeaseResult, erro
 }
 func (c *Client) StopService(ctx context.Context, id string) (ServiceRecord, error) {
 	return rpcCall[ServiceRecord](c, ctx, "StopService", map[string]string{"service_id": id})
+}
+func (c *Client) DiscardService(ctx context.Context, id string) (ServiceRecord, error) {
+	return rpcCall[ServiceRecord](c, ctx, "DiscardService", map[string]string{"service_id": id})
+}
+func (c *Client) AckServiceExit(ctx context.Context, id string, pid, startTicks int64) (bool, error) {
+	var res struct {
+		Acknowledged bool `json:"acknowledged"`
+	}
+	err := c.Call(ctx, "AckServiceExit", map[string]any{"service_id": id, "pid": pid, "start_ticks": startTicks}, &res)
+	return res.Acknowledged, err
 }
 func (c *Client) EnqueueJob(ctx context.Context, jobID, ownerID string) (JobRecord, error) {
 	return rpcCall[JobRecord](c, ctx, "EnqueueJob", map[string]string{"job_id": jobID, "owner_client_id": ownerID})
