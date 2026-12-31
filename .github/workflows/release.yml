@@ -474,7 +474,9 @@ jobs:
             --install-ps1 scripts/install.ps1
           python3 tools/ensure_r2_cors.py \
             --bucket "$R2_BUCKET" \
-            --endpoint-url "$ENDPOINT"
+            --endpoint-url "$ENDPOINT" \
+            --public-probe-url "https://updates.evolocal.ai/latest.json" \
+            --public-probe-url "https://updates.evolocal.ai/releases/${TAG}/SHA256SUMS"
 
   post-release-verify:
     name: Post-release R2 & CDN verification

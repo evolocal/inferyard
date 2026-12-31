@@ -116,15 +116,55 @@ def _validate_acao(headers: ProbeHeaders, *, origin: str, request_origin: str, s
     return True, ""
 
 
+def _safe_probe_url_label(raw: str) -> str:
+    if not raw or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        return "<invalid-url>"
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+        hostname = parsed.hostname
+    except ValueError:
+        return "<invalid-url>"
+    if not parsed.scheme or not hostname:
+        return "<invalid-url>"
+    host_port = parsed.netloc.rsplit("@", 1)[-1]
+    return urllib.parse.urlunsplit((parsed.scheme.lower(), host_port, parsed.path, "", ""))
+
+
+def _sanitize_probe_error(
+    exc: BaseException,
+    *,
+    probe_url: str,
+    safe_url: str,
+    query: str,
+    fragment: str,
+) -> str:
+    text = str(exc)
+    if probe_url and probe_url != safe_url:
+        text = text.replace(probe_url, safe_url)
+    for sensitive in (query, fragment):
+        if sensitive:
+            text = text.replace(sensitive, "<redacted>")
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
 def verify_public_cors(
     probe_url: str,
     *,
     origin: str = "*",
     http_probe: HttpProbe = _default_http_probe,
 ) -> tuple[bool, str]:
-    parsed = urllib.parse.urlsplit(probe_url)
-    if parsed.scheme.lower() != "https" or not parsed.netloc:
-        return False, f"public probe URL must use https://: {probe_url}"
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in probe_url):
+        return False, "public probe URL contains unsafe whitespace or control characters: <invalid-url>"
+    try:
+        parsed = urllib.parse.urlsplit(probe_url)
+        hostname = parsed.hostname
+    except ValueError:
+        return False, "public probe URL is malformed: <invalid-url>"
+    safe_url = _safe_probe_url_label(probe_url)
+    if parsed.scheme.lower() != "https" or not hostname:
+        return False, f"public probe URL must use https://: {safe_url}"
+    if parsed.username is not None or parsed.password is not None:
+        return False, f"public probe URL must not contain embedded credentials: {safe_url}"
     request_origin = "https://evolocal.ai" if origin == "*" else origin
     required_headers = {"accept", "cache-control", "if-none-match"}
     required_expose = {"etag", "last-modified", "content-length"}
@@ -139,10 +179,13 @@ def verify_public_cors(
                 "Access-Control-Request-Headers": "Accept, Cache-Control, If-None-Match",
             },
         )
-    except OSError as exc:
-        return False, f"OPTIONS {probe_url} error: {exc}"
+    except (OSError, http.client.HTTPException) as exc:
+        err = _sanitize_probe_error(
+            exc, probe_url=probe_url, safe_url=safe_url, query=parsed.query, fragment=parsed.fragment
+        )
+        return False, f"OPTIONS {safe_url} error: {err}"
     if opt_status not in (200, 204):
-        return False, f"OPTIONS {probe_url} returned HTTP {opt_status}"
+        return False, f"OPTIONS {safe_url} returned HTTP {opt_status}"
     opt_ok, opt_err = _validate_acao(opt_headers, origin=origin, request_origin=request_origin, stage="OPTIONS")
     if not opt_ok:
         return False, opt_err
@@ -162,10 +205,13 @@ def verify_public_cors(
                 "Origin": request_origin,
             },
         )
-    except OSError as exc:
-        return False, f"HEAD {probe_url} error: {exc}"
+    except (OSError, http.client.HTTPException) as exc:
+        err = _sanitize_probe_error(
+            exc, probe_url=probe_url, safe_url=safe_url, query=parsed.query, fragment=parsed.fragment
+        )
+        return False, f"HEAD {safe_url} error: {err}"
     if not (200 <= head_status < 300):
-        return False, f"HEAD {probe_url} returned HTTP {head_status}"
+        return False, f"HEAD {safe_url} returned HTTP {head_status}"
     head_ok, head_err = _validate_acao(head_headers, origin=origin, request_origin=request_origin, stage="HEAD")
     if not head_ok:
         return False, head_err
@@ -175,24 +221,51 @@ def verify_public_cors(
     return True, ""
 
 
+def _normalize_probe_urls(public_probe_url: str | Sequence[str]) -> list[str]:
+    if isinstance(public_probe_url, str):
+        return [public_probe_url] if public_probe_url else []
+    urls: list[str] = []
+    for item in public_probe_url:
+        if item not in urls:
+            urls.append(item)
+    return urls
+
+
+def _verify_public_probe_urls(
+    probe_urls: Sequence[str],
+    *,
+    origin: str,
+    http_probe: HttpProbe,
+) -> tuple[bool, list[str]]:
+    failures: list[str] = []
+    for url in probe_urls:
+        ok, detail = verify_public_cors(url, origin=origin, http_probe=http_probe)
+        if not ok:
+            safe_url = _safe_probe_url_label(url)
+            failures.append(detail if safe_url in detail else f"{safe_url}: {detail}")
+    return not failures, failures
+
+
 def _handle_access_denied(
     operation: str,
     returncode: int,
     *,
     origin: str,
     allow_access_denied: bool,
-    public_probe_url: str,
+    public_probe_url: str | Sequence[str],
     http_probe: HttpProbe,
 ) -> int:
-    if public_probe_url:
-        ok, detail = verify_public_cors(public_probe_url, origin=origin, http_probe=http_probe)
+    probe_urls = _normalize_probe_urls(public_probe_url)
+    if probe_urls:
+        ok, failures = _verify_public_probe_urls(probe_urls, origin=origin, http_probe=http_probe)
         if ok:
+            safe_labels = [_safe_probe_url_label(url) for url in probe_urls]
             print(
-                f"R2 credentials lack {operation} permission, but live public CORS is verified at {public_probe_url}."
+                f"R2 credentials lack {operation} permission, but live public CORS is verified at {', '.join(safe_labels)}."
             )
             return 0
         _error_manual_cors(
-            f"R2 credentials lack {operation} permission and public CORS probe failed ({detail})",
+            f"R2 credentials lack {operation} permission and public CORS probe failed ({'; '.join(failures)})",
             origin,
         )
         return returncode or 1
@@ -250,7 +323,7 @@ def ensure_r2_cors(
     origin: str = "*",
     dry_run: bool = False,
     allow_access_denied: bool = False,
-    public_probe_url: str = "",
+    public_probe_url: str | Sequence[str] = "",
     runner: Runner = _default_runner,
     http_probe: HttpProbe = _default_http_probe,
 ) -> int:
@@ -310,14 +383,19 @@ def ensure_r2_cors(
     return put_res.returncode or 1
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    runner: Runner | None = None,
+    http_probe: HttpProbe | None = None,
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bucket", required=True)
     parser.add_argument("--endpoint-url", required=True)
     parser.add_argument("--origin", default="*")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--allow-access-denied", action="store_true")
-    parser.add_argument("--public-probe-url", default="")
+    parser.add_argument("--public-probe-url", action="append", default=[])
     args = parser.parse_args(argv)
     return ensure_r2_cors(
         args.bucket,
@@ -326,6 +404,8 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
         allow_access_denied=args.allow_access_denied,
         public_probe_url=args.public_probe_url,
+        runner=runner if runner is not None else _default_runner,
+        http_probe=http_probe if http_probe is not None else _default_http_probe,
     )
 
 
