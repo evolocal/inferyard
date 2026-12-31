@@ -5,25 +5,24 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
 	"inferyard/studio/internal/localnode"
 )
 
-func TestInferyarddServeHandshakeShutdownAndIdleUpgradeHandoff(t *testing.T) {
-	binDir := t.TempDir()
-	binName := "inferyardd"
-	if runtime.GOOS == "windows" {
-		binName += ".exe"
+func TestMain(m *testing.M) {
+	if len(os.Args) > 2 && os.Args[1] == "node" && os.Args[2] == "serve" {
+		os.Exit(runWithIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	binPath := filepath.Join(binDir, binName)
-	buildCmd := exec.CommandContext(t.Context(), "go", "build", "-o", binPath, ".")
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build inferyardd failed: %v\n%s", err, string(out))
+	os.Exit(m.Run())
+}
+
+func TestInferyarddServeHandshakeShutdownAndIdleUpgradeHandoff(t *testing.T) {
+	binPath, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable failed: %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

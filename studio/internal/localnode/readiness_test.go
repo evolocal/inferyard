@@ -1,6 +1,7 @@
 package localnode
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -114,8 +115,14 @@ func TestAdoptPersistedStartingServicesRaceVLMAndMetadata(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = c2.Close() })
 	t.Cleanup(func() {
-		_, _ = c2.StopService(t.Context(), "svc-adopt-normal")
-		_, _ = c2.StopService(t.Context(), "svc-adopt-vlm")
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, sErr := c2.StopService(cleanCtx, "svc-adopt-normal"); sErr != nil {
+			t.Errorf("cleanup StopService(svc-adopt-normal): %v", sErr)
+		}
+		if _, sErr := c2.StopService(cleanCtx, "svc-adopt-vlm"); sErr != nil {
+			t.Errorf("cleanup StopService(svc-adopt-vlm): %v", sErr)
+		}
 	})
 
 	var gotNormal ServiceRecord
