@@ -167,6 +167,16 @@ func TestAnalyzeTuningComparison(t *testing.T) {
 	if _, err := AnalyzeTuningComparison(frozen, []string{dirA, dirB}, TuningCompareOptions{}); err == nil {
 		t.Fatal("expected slot count mismatch error")
 	}
+	badSched := *frozen
+	badSched.Schedule = "abab"
+	if _, err := AnalyzeTuningComparison(&badSched, []string{dirA, dirB, dirB, dirA}, TuningCompareOptions{}); err == nil {
+		t.Fatal("expected non-ABBA schedule error")
+	}
+	badOrder := *frozen
+	badOrder.Slots = []config.TuningComparisonSlot{frozen.Slots[0], frozen.Slots[1], frozen.Slots[3], frozen.Slots[2]}
+	if _, err := AnalyzeTuningComparison(&badOrder, []string{dirA, dirB, dirA, dirB}, TuningCompareOptions{}); err == nil {
+		t.Fatal("expected non-sandwich ABAB slot order error")
+	}
 	blkA, err := extractTuningBlock(frozen.Slots[0], tdA.Config, dirA, tdA)
 	blkB, err := extractTuningBlock(frozen.Slots[1], tdB.Config, dirB, tdB)
 	if err != nil || blkA == nil || blkB == nil || blkA.summary.ConfigMatch != "exact_sha256" {

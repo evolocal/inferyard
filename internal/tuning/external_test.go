@@ -188,18 +188,25 @@ func TestExternalTuneStrategyPlanSanitizeAndRun(t *testing.T) {
 		t.Fatal("expected forbidden flag error from external SanitizeOverlay")
 	}
 
+	var extCalls []string
 	res, err := RunCLITune(context.Background(), CLITuneRequest{
 		Family:      "acme-engine",
 		ServedModel: "demo-7b",
 		Options:     AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "chat"},
-		ProbeFn: func(_ context.Context, _ CLITuneRequest, armName string, _ map[string]any, _ int) (CLITuneProbeResult, error) {
+		ProbeFn: func(_ context.Context, _ CLITuneRequest, armName string, armArgs map[string]any, _ int) (CLITuneProbeResult, error) {
+			extCalls = append(extCalls, armName)
 			switch armName {
-			case "baseline":
+			case "baseline", "abba_base_1", "abba_base_2":
 				return CLITuneProbeResult{DecodeTokS: 50.0, PeakMemoryMiB: 4096}, nil
 			case "batch_512":
 				return CLITuneProbeResult{DecodeTokS: 56.0, PeakMemoryMiB: 4096}, nil
 			case "kv_fp8":
 				return CLITuneProbeResult{DecodeTokS: 62.0, PeakMemoryMiB: 3200}, nil
+			case "abba_cand_1", "abba_cand_2":
+				if armArgs["--kv-dtype"] == "fp8" {
+					return CLITuneProbeResult{DecodeTokS: 62.0, PeakMemoryMiB: 3200}, nil
+				}
+				return CLITuneProbeResult{DecodeTokS: 50.0, PeakMemoryMiB: 4096}, nil
 			default:
 				return CLITuneProbeResult{}, fmt.Errorf("unexpected arm %q", armName)
 			}
@@ -207,6 +214,9 @@ func TestExternalTuneStrategyPlanSanitizeAndRun(t *testing.T) {
 	}, nil)
 	if err != nil {
 		t.Fatalf("RunCLITune(acme-engine): %v", err)
+	}
+	if len(extCalls) < 4 || !slices.Equal(extCalls[len(extCalls)-4:], []string{"abba_base_1", "abba_cand_1", "abba_cand_2", "abba_base_2"}) {
+		t.Fatalf("external quick tune missing ABBA tail: calls=%v", extCalls)
 	}
 	if res.Outcome != "tuned" || res.Overlay.Source != "acme_tuner_v1" {
 		t.Fatalf("unexpected RunCLITune result: %+v", res)
@@ -240,18 +250,25 @@ func TestAdaptiveExternalTuneStrategyRunCLITune(t *testing.T) {
 		t.Fatalf("SetExternalTuneStrategies: %v", errs)
 	}
 
+	var adaptiveCalls []string
 	res, err := RunCLITune(context.Background(), CLITuneRequest{
 		Family:      "bayes-engine",
 		ServedModel: "demo-7b",
 		Options:     AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "chat"},
-		ProbeFn: func(_ context.Context, _ CLITuneRequest, armName string, _ map[string]any, _ int) (CLITuneProbeResult, error) {
+		ProbeFn: func(_ context.Context, _ CLITuneRequest, armName string, armArgs map[string]any, _ int) (CLITuneProbeResult, error) {
+			adaptiveCalls = append(adaptiveCalls, armName)
 			switch armName {
-			case "baseline":
+			case "baseline", "abba_base_1", "abba_base_2":
 				return CLITuneProbeResult{DecodeTokS: 40.0, PeakMemoryMiB: 2048}, nil
 			case "iter_1":
 				return CLITuneProbeResult{}, errors.New("probe boom")
 			case "iter_2":
 				return CLITuneProbeResult{DecodeTokS: 52.0, PeakMemoryMiB: 2048}, nil
+			case "abba_cand_1", "abba_cand_2":
+				if armArgs["--threads"] == 8 {
+					return CLITuneProbeResult{DecodeTokS: 52.0, PeakMemoryMiB: 2048}, nil
+				}
+				return CLITuneProbeResult{DecodeTokS: 40.0, PeakMemoryMiB: 2048}, nil
 			default:
 				return CLITuneProbeResult{}, fmt.Errorf("unexpected arm %q", armName)
 			}
@@ -259,6 +276,9 @@ func TestAdaptiveExternalTuneStrategyRunCLITune(t *testing.T) {
 	}, nil)
 	if err != nil {
 		t.Fatalf("RunCLITune(bayes-engine): %v", err)
+	}
+	if len(adaptiveCalls) < 4 || !slices.Equal(adaptiveCalls[len(adaptiveCalls)-4:], []string{"abba_base_1", "abba_cand_1", "abba_cand_2", "abba_base_2"}) {
+		t.Fatalf("adaptive quick tune missing ABBA tail: calls=%v", adaptiveCalls)
 	}
 	if res.Outcome != "tuned" || res.Overlay.Source != "bayes_tuner" {
 		t.Fatalf("unexpected adaptive result: %+v", res)

@@ -485,8 +485,8 @@ func TestRunSplashTuneRoomGoalCodingNoGainAndCancellation(t *testing.T) {
 		ModelPath:     dense.ModelPath,
 		FactsOverride: &dense,
 		Options:       AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "coding"},
-		ProbeFn: func(_ context.Context, _ SplashTuneRequest, armName string, _ map[string]any, _ int) (SplashProbeResult, error) {
-			if armName == "kv_bf16" {
+		ProbeFn: func(_ context.Context, _ SplashTuneRequest, _ string, armArgs map[string]any, _ int) (SplashProbeResult, error) {
+			if armArgs["--kv-format"] == "bf16" {
 				return SplashProbeResult{DecodeTokS: 50.5, PromptTokS: 700.0}, nil
 			}
 			return SplashProbeResult{DecodeTokS: 50.0, PromptTokS: 500.0}, nil

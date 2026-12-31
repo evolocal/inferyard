@@ -368,13 +368,9 @@ func parseStrataTuneResultObj(resObj map[string]any, opts StrataTuneOptions, exi
 	}
 	if !hasStrataTuneResultSchema(resObj) {
 		errMsg := firstNonEmptyStr(msg, "missing recognized strata tune result payload")
-		return StrataTuneResult{
-			Outcome: "failed", Supported: true,
-			ErrorCode: firstNonEmptyStr(errCode, "invalid_result_payload"),
-			Message:   errMsg, RawResult: maps.Clone(resObj),
-		}, errors.New(errMsg)
+		return StrataTuneResult{Outcome: "failed", Supported: true, ErrorCode: firstNonEmptyStr(errCode, "invalid_result_payload"), Message: errMsg, RawResult: maps.Clone(resObj)}, errors.New(errMsg)
 	}
-	isKnownOK := rawOutcome == "" || rawOutcome == "improved" || rawOutcome == "tuned" || rawOutcome == "default_confirmed" || rawOutcome == "no_gain"
+	isKnownOK := rawOutcome == "" || rawOutcome == "improved" || rawOutcome == "tuned" || rawOutcome == "default_confirmed" || rawOutcome == "no_gain" || rawOutcome == VerdictLeaning
 	if !isKnownOK || exitCode != 0 {
 		errMsg := firstNonEmptyStr(msg, rawOutcome, fmt.Sprintf("strata tune exited with code %d", exitCode))
 		return StrataTuneResult{Outcome: "failed", Supported: true, ErrorCode: firstNonEmptyStr(errCode, rawOutcome), Message: errMsg, RawResult: maps.Clone(resObj)}, errors.New(errMsg)
@@ -416,15 +412,16 @@ func parseStrataTuneResultObj(resObj map[string]any, opts StrataTuneOptions, exi
 	if err != nil {
 		return StrataTuneResult{Outcome: "failed", Supported: true, Message: err.Error()}, err
 	}
-	outcome := "no_gain"
-	if rawOutcome == "improved" || rawOutcome == "tuned" || (rawOutcome == "" && (sanitized.HasChanges() || (sanitized.GainPct != nil && *sanitized.GainPct > 0))) {
+	outcome, overlay := "no_gain", sanitized
+	if rawOutcome == VerdictLeaning {
+		outcome, overlay = VerdictLeaning, StrataTuneOverlay{}
+	} else if rawOutcome == "improved" || rawOutcome == "tuned" || (rawOutcome == "" && (sanitized.HasChanges() || (sanitized.GainPct != nil && *sanitized.GainPct > 0))) {
 		outcome = "tuned"
 	}
 	return StrataTuneResult{
-		Outcome: outcome, Supported: true, Overlay: sanitized,
-		GainPct: sanitized.GainPct, BaseDecodeTokS: sanitized.BaseDecodeTokS,
-		ChosenDecodeTokS: sanitized.ChosenDecodeTokS, Pairs: sanitized.Pairs,
-		FasterPairs: sanitized.FasterPairs, AnswerClass: sanitized.AnswerClass,
+		Outcome: outcome, Supported: true, ErrorCode: errCode, Message: msg, Overlay: overlay,
+		GainPct: sanitized.GainPct, BaseDecodeTokS: sanitized.BaseDecodeTokS, ChosenDecodeTokS: sanitized.ChosenDecodeTokS,
+		Pairs: sanitized.Pairs, FasterPairs: sanitized.FasterPairs, AnswerClass: sanitized.AnswerClass,
 		AnswerNotice: sanitized.AnswerNotice, RawResult: maps.Clone(resObj),
 	}, nil
 }

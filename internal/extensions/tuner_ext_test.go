@@ -395,14 +395,19 @@ func TestTunerExtensionEndToEndStatic(t *testing.T) {
 		t.Fatal("expected forbidden flag error from sanitize_overlay RPC")
 	}
 
-	req.ProbeFn = func(_ context.Context, _ tuning.CLITuneRequest, armName string, _ map[string]any, _ int) (tuning.CLITuneProbeResult, error) {
+	req.ProbeFn = func(_ context.Context, _ tuning.CLITuneRequest, armName string, armArgs map[string]any, _ int) (tuning.CLITuneProbeResult, error) {
 		switch armName {
-		case "baseline":
+		case "baseline", "abba_base_1", "abba_base_2":
 			return tuning.CLITuneProbeResult{DecodeTokS: 50.0, PeakMemoryMiB: 4096}, nil
 		case "batch_512":
 			return tuning.CLITuneProbeResult{DecodeTokS: 56.0, PeakMemoryMiB: 4096}, nil
 		case "kv_fp8":
 			return tuning.CLITuneProbeResult{DecodeTokS: 63.0, PeakMemoryMiB: 3200}, nil
+		case "abba_cand_1", "abba_cand_2":
+			if armArgs["--kv-dtype"] == "fp8" {
+				return tuning.CLITuneProbeResult{DecodeTokS: 63.0, PeakMemoryMiB: 3200}, nil
+			}
+			return tuning.CLITuneProbeResult{DecodeTokS: 50.0, PeakMemoryMiB: 4096}, nil
 		default:
 			return tuning.CLITuneProbeResult{}, fmt.Errorf("unexpected arm %q", armName)
 		}
@@ -429,7 +434,7 @@ func TestTunerExtensionEndToEndAdaptive(t *testing.T) {
 		Options: tuning.AutoTuneOptions{Mode: "quick", Goal: "speed", Use: "chat"},
 		ProbeFn: func(_ context.Context, _ tuning.CLITuneRequest, armName string, armArgs map[string]any, _ int) (tuning.CLITuneProbeResult, error) {
 			switch armName {
-			case "baseline":
+			case "baseline", "abba_base_1", "abba_base_2":
 				return tuning.CLITuneProbeResult{DecodeTokS: 40.0, PeakMemoryMiB: 2048}, nil
 			case "iter_1":
 				if armArgs["--threads"] != float64(4) {
@@ -441,6 +446,11 @@ func TestTunerExtensionEndToEndAdaptive(t *testing.T) {
 					return tuning.CLITuneProbeResult{}, fmt.Errorf("unexpected iter_2 args: %+v", armArgs)
 				}
 				return tuning.CLITuneProbeResult{DecodeTokS: 54.0, PeakMemoryMiB: 2048}, nil
+			case "abba_cand_1", "abba_cand_2":
+				if armArgs["--threads"] == float64(8) {
+					return tuning.CLITuneProbeResult{DecodeTokS: 54.0, PeakMemoryMiB: 2048}, nil
+				}
+				return tuning.CLITuneProbeResult{DecodeTokS: 40.0, PeakMemoryMiB: 2048}, nil
 			default:
 				return tuning.CLITuneProbeResult{}, fmt.Errorf("unexpected arm %q", armName)
 			}

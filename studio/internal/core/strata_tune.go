@@ -91,10 +91,9 @@ func cloneStrataTuneOverlay(ov *tuning.StrataTuneOverlay) *tuning.StrataTuneOver
 	return &cp
 }
 
-func IsStrataTuneImproved(outcome string) bool { return outcome == "tuned" || outcome == "improved" }
-func IsStrataTuneDefaultConfirmed(outcome string) bool {
-	return outcome == "no_gain" || outcome == "default_confirmed"
-}
+func IsStrataTuneImproved(outcome string) bool         { return outcome == "tuned" || outcome == "improved" }
+func IsStrataTuneDefaultConfirmed(outcome string) bool { return outcome == "no_gain" || outcome == "default_confirmed" }
+func IsStrataTuneLeaning(outcome string) bool          { return outcome == tuning.VerdictLeaning }
 func IsStrataTuneBenchmarkable(res *tuning.StrataTuneResult) bool {
 	return res != nil && res.Supported && (IsStrataTuneImproved(res.Outcome) || IsStrataTuneDefaultConfirmed(res.Outcome))
 }

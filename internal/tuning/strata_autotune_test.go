@@ -316,4 +316,19 @@ exit 0
 	if runErr == nil || runRes.Outcome != "failed" || runRes.ErrorCode != "oom" {
 		t.Fatalf("RunStrataTune with leading log JSON: got res=%+v err=%v, want failed/oom", runRes, runErr)
 	}
+
+	leaningRes, leaningErr := parseStrataTuneResultObj(map[string]any{
+		"outcome":  "leaning",
+		"code":     "abba_baseline_drift",
+		"message":  "ABBA baseline drift exceeded limit",
+		"gain_pct": 8.5,
+		"settings": map[string]any{
+			"args":        map[string]any{"--kv-grow": true},
+			"env":         map[string]any{"STRATA_CUDA_GRAPHS": "1"},
+			"per_request": map[string]any{"draft_len": 4},
+		},
+	}, StrataTuneOptions{Mode: "quick", Goal: "speed", Use: "chat"}, 0)
+	if leaningErr != nil || leaningRes.Outcome != VerdictLeaning || leaningRes.ErrorCode != "abba_baseline_drift" || !leaningRes.Overlay.IsEmpty() || leaningRes.Overlay.GainPct != nil || leaningRes.GainPct == nil || *leaningRes.GainPct != 8.5 {
+		t.Fatalf("leaning result must keep measurement gain while clearing applicable overlay: res=%+v err=%v", leaningRes, leaningErr)
+	}
 }
