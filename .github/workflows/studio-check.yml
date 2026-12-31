@@ -363,17 +363,10 @@ jobs:
               mise exec -- go vet ./internal/... ./cmd/...
               mise exec -- go run ./cmd/export-schemas --check
               # shellcheck disable=SC2086
-              target_pkgs="$(mise exec -- go list $CORE_PKGS ./internal/engine ./internal/adapters | sort -u)"
-              if [ "$FULL_CI" = "true" ] && [ -n "$CORE_L2_PKGS" ]; then
+              target_pkgs="$(mise exec -- go list $CORE_PKGS $CORE_L2_PKGS ./internal/engine ./internal/adapters | sort -u)"
+              if [ "$FULL_CI" = "true" ]; then
                 # shellcheck disable=SC2086
-                l2_pkgs="$(mise exec -- go list $CORE_L2_PKGS | sort -u)"
-                short_pkgs="$(comm -23 <(printf '%s\n' "$target_pkgs") <(printf '%s\n' "$l2_pkgs"))"
-                if [ -n "$short_pkgs" ]; then
-                  # shellcheck disable=SC2086
-                  mise exec -- go test -short $short_pkgs
-                fi
-                # shellcheck disable=SC2086
-                mise exec -- go test $l2_pkgs
+                mise exec -- go test $target_pkgs
               else
                 # shellcheck disable=SC2086
                 mise exec -- go test -short $target_pkgs
@@ -385,32 +378,35 @@ jobs:
               mise exec -- go -C studio test -tags release,mygo_noinspector .
               pages_import="$(mise exec -- go -C studio list ./internal/pages)"
               # shellcheck disable=SC2086
-              studio_all="$(mise exec -- go -C studio list $STUDIO_PKGS | sort -u)"
-              studio_l2=""
-              if [ "$FULL_CI" = "true" ] && [ -n "$STUDIO_L2_PKGS" ]; then
-                # shellcheck disable=SC2086
-                studio_l2="$(mise exec -- go -C studio list $STUDIO_L2_PKGS | sort -u)"
-                studio_short="$(comm -23 <(printf '%s\n' "$studio_all") <(printf '%s\n' "$studio_l2"))"
-              else
-                studio_short="$studio_all"
-              fi
-              if printf '%s\n' "$studio_short" | grep -Fxq "$pages_import"; then
-                other_short="$(printf '%s\n' "$studio_short" | grep -Fvx "$pages_import" || true)"
-                if [ -n "$other_short" ]; then
-                  # shellcheck disable=SC2086
-                  mise exec -- go -C studio test -short $other_short
+              studio_all="$(mise exec -- go -C studio list $STUDIO_PKGS $STUDIO_L2_PKGS | sort -u)"
+              if printf '%s\n' "$studio_all" | grep -Fxq "$pages_import"; then
+                other_studio="$(printf '%s\n' "$studio_all" | grep -Fvx "$pages_import" || true)"
+                if [ "$FULL_CI" = "true" ]; then
+                  if [ -n "$other_studio" ]; then
+                    # shellcheck disable=SC2086
+                    mise exec -- go -C studio test $other_studio
+                  fi
+                  mise exec -- python3 studio/scripts/run_go_test_parallel.py \
+                    --dir studio \
+                    --package ./internal/pages
+                else
+                  if [ -n "$other_studio" ]; then
+                    # shellcheck disable=SC2086
+                    mise exec -- go -C studio test -short $other_studio
+                  fi
+                  mise exec -- python3 studio/scripts/run_go_test_parallel.py \
+                    --dir studio \
+                    --short \
+                    --package ./internal/pages
                 fi
-                mise exec -- python3 studio/scripts/run_go_test_parallel.py \
-                  --dir studio \
-                  --short \
-                  --package ./internal/pages
-              elif [ -n "$studio_short" ]; then
-                # shellcheck disable=SC2086
-                mise exec -- go -C studio test -short $studio_short
-              fi
-              if [ -n "$studio_l2" ]; then
-                # shellcheck disable=SC2086
-                mise exec -- go -C studio test $studio_l2
+              elif [ -n "$studio_all" ]; then
+                if [ "$FULL_CI" = "true" ]; then
+                  # shellcheck disable=SC2086
+                  mise exec -- go -C studio test $studio_all
+                else
+                  # shellcheck disable=SC2086
+                  mise exec -- go -C studio test -short $studio_all
+                fi
               fi
             fi
             if [ "$RUN_CROSS" = "true" ]; then

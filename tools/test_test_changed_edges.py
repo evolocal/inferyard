@@ -39,13 +39,19 @@ class TestScopePlanEmbeddedAndGovernanceEdges(unittest.TestCase):
             ("scripts/install.sh", ("scripts", "tools")),
             ("scripts/install.ps1", ("scripts", "tools")),
             ("studio/tests/ui/run_release.py", ("studio/tests/ui", "tools")),
-            ("internal/governance/no_comments_test.go", ("tools",)),
             (".github/workflows/release.yml", ("tools",)),
         ):
             with self.subTest(tools_gov=rel):
                 plan = test_changed.compute_scope_plan(REPO_ROOT, [rel], scope_only=True)
                 self.assertTrue(plan.run_python)
                 self.assertEqual(plan.python_test_dirs, want_dirs)
+
+        gov_go = test_changed.compute_scope_plan(
+            REPO_ROOT, ["internal/governance/no_comments_test.go"], scope_only=True
+        )
+        self.assertTrue(gov_go.run_governance)
+        self.assertFalse(gov_go.run_python)
+        self.assertIn("./internal/governance", gov_go.core_pkgs)
 
         self.assertIn("./internal/pages/widgets", test_changed.FULL_RACE_STUDIO_PKGS)
         full_plan = test_changed.compute_scope_plan(REPO_ROOT, ["go.mod"], scope_only=True)
