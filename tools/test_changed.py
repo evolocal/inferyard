@@ -362,7 +362,7 @@ def compute_scope_plan(
             run_contracts = True
         if py_hit := [target for prefix, target in _PY_DIR_PREFIXES if rel.startswith(prefix)]:
             py_dirs.update(py_hit)
-        if rel.endswith((".py", ".sh", ".ps1")) or rel in GOVERNANCE_DOCS or rel.startswith((".github/workflows/", ".github/actions/", "internal/governance/", "topology/")):
+        if rel.endswith((".py", ".sh", ".ps1")) or rel.startswith((".github/workflows/", ".github/actions/")):
             py_dirs.add("tools")
         if rel.startswith("cmd/inferyard/"):
             core_l2.add("./cmd/inferyard")

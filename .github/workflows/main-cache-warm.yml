@@ -19,16 +19,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Compute 4-hour UTC cache bucket
+      - name: Compute daily UTC cache bucket
         id: bucket
         shell: bash
         run: |
-          slot="$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 4))"
+          slot="$(date -u +%Y%m%d)"
           echo "slot=${slot}" >> "$GITHUB_OUTPUT"
           echo "Cache bucket: ${slot}"
+      - name: Restore mise tools cache
+        id: misetools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
+      - name: Save mise tools cache
+        if: steps.misetools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
       - name: Restore Go modules cache
         id: gomod
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -48,15 +60,18 @@ jobs:
           restore-keys: |
             uv-tools-${{ runner.os }}-v2-
             uv-tools-${{ runner.os }}-
-      - name: Restore Go build cache (nocgo)
+      - name: Check daily Go build cache (nocgo)
         id: gobuild
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/go-build
           key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
-          restore-keys: |
-            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
-            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Check daily Go cross-compile cache
+        id: gocross
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /tmp/go-build-cross
+          key: go-build-${{ runner.os }}-cross-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
       - name: Download Go modules
         if: steps.gomod.outputs.cache-hit != 'true'
         shell: bash
@@ -81,6 +96,18 @@ jobs:
           mise exec -- go -C studio build -tags release,mygo_noinspector -o /dev/null .
           mise exec -- go -C studio test -exec=true . ./internal/...
           mise exec -- go clean -testcache
+      - name: Warm Go cross-compile cache (darwin/arm64 & windows/amd64)
+        if: steps.gocross.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/go-build-cross
+          for target in "darwin arm64" "windows amd64"; do
+            read -r goos goarch <<< "$target"
+            GOCACHE=/tmp/go-build-cross GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null .
+            GOCACHE=/tmp/go-build-cross GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -tags release,mygo_noinspector -o /dev/null .
+            GOCACHE=/tmp/go-build-cross GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null ./cmd/inferyardd
+          done
       - name: Save Go modules cache
         if: steps.gomod.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -101,6 +128,12 @@ jobs:
         with:
           path: ~/.cache/go-build
           key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
+      - name: Save Go cross-compile cache
+        if: steps.gocross.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /tmp/go-build-cross
+          key: go-build-${{ runner.os }}-cross-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
 
   warm-linux-race:
     name: warm linux race cache (ubuntu-24.04)
@@ -113,16 +146,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Compute 4-hour UTC cache bucket
+      - name: Compute daily UTC cache bucket
         id: bucket
         shell: bash
         run: |
-          slot="$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 4))"
+          slot="$(date -u +%Y%m%d)"
           echo "slot=${slot}" >> "$GITHUB_OUTPUT"
           echo "Cache bucket: ${slot}"
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -130,15 +170,12 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-
-      - name: Restore Go build cache (race)
+      - name: Check daily Go build cache (race)
         id: gobuild
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/go-build
           key: go-build-${{ runner.os }}-race-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
-          restore-keys: |
-            go-build-${{ runner.os }}-race-v1-${{ hashFiles('go.sum') }}-
-            go-build-${{ runner.os }}-race-v1-
       - name: Warm Go race build cache
         if: steps.gobuild.outputs.cache-hit != 'true'
         shell: bash
@@ -168,16 +205,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Compute 4-hour UTC cache bucket
+      - name: Compute daily UTC cache bucket
         id: bucket
         shell: bash
         run: |
-          slot="$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 4))"
+          slot="$(date -u +%Y%m%d)"
           echo "slot=${slot}" >> "$GITHUB_OUTPUT"
           echo "Cache bucket: ${slot}"
+      - name: Restore mise tools cache
+        id: misetools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
+      - name: Save mise tools cache
+        if: steps.misetools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
       - name: Restore Go modules cache
         id: gomod
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -186,15 +235,12 @@ jobs:
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-mod-${{ runner.os }}-
-      - name: Restore Go build cache (nocgo)
+      - name: Check daily Go build cache (nocgo)
         id: gobuild
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/AppData/Local/go-build
           key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
-          restore-keys: |
-            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
-            go-build-${{ runner.os }}-nocgo-v1-
       - name: Download Go modules
         if: steps.gomod.outputs.cache-hit != 'true'
         shell: bash

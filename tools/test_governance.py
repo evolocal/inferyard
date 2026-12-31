@@ -356,6 +356,10 @@ class TestGovernanceZeroComments(unittest.TestCase):
         self.assertIn("\n  warm-windows:\n", warm_wf)
         self.assertIn("~/AppData/Local/go-build", warm_wf)
         self.assertIn("~/.local/share/uv/python", warm_wf)
+        self.assertIn("mise-tools-${{ runner.os }}-v1-", warm_wf)
+        self.assertNotIn("/ 4)", warm_wf)
+        self.assertNotIn("cache: true", studio_check)
+        self.assertNotIn("cache: true", warm_wf)
 
     def test_ci_merge_queue_cancel_and_windows_defender_contracts(self) -> None:
         studio_check = (REPO_ROOT / ".github/workflows/studio-check.yml").read_text(encoding="utf-8")
@@ -377,19 +381,23 @@ class TestGovernanceZeroComments(unittest.TestCase):
         self.assertIn("!cancelled()", ci_gate_block)
         self.assertNotIn("always()", ci_gate_block)
 
-        pages_race_block = studio_check.split("\n  mq-pages-race:\n", 1)[1].split("\n  mq-windows-full:\n", 1)[0]
+        pages_race_block = studio_check.split("\n  mq-pages-race:\n", 1)[1].split("\n  mq-windows-core:\n", 1)[0]
         self.assertIn("fail-fast: true", pages_race_block)
         self.assertNotIn("fail-fast: false", pages_race_block)
 
         win_pr_block = studio_check.split("\n  windows-pr-gate:\n", 1)[1].split("\n  race-pr-gate:\n", 1)[0]
-        mq_win_block = studio_check.split("\n  mq-windows-full:\n", 1)[1].split("\n  ci-gate:\n", 1)[0]
+        mq_win_core = studio_check.split("\n  mq-windows-core:\n", 1)[1].split("\n  mq-windows-studio:\n", 1)[0]
+        mq_win_studio = studio_check.split("\n  mq-windows-studio:\n", 1)[1].split("\n  mq-windows-ui:\n", 1)[0]
+        mq_win_ui = studio_check.split("\n  mq-windows-ui:\n", 1)[1].split("\n  ci-gate:\n", 1)[0]
         warm_wf = (REPO_ROOT / ".github/workflows/main-cache-warm.yml").read_text(encoding="utf-8")
         warm_win_block = warm_wf.split("\n  warm-windows:\n", 1)[1]
         train_wf = (REPO_ROOT / ".github/workflows/hardware-train.yml").read_text(encoding="utf-8")
         release_wf = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         for label, block in (
             ("studio-check windows-pr-gate", win_pr_block),
-            ("studio-check mq-windows-full", mq_win_block),
+            ("studio-check mq-windows-core", mq_win_core),
+            ("studio-check mq-windows-studio", mq_win_studio),
+            ("studio-check mq-windows-ui", mq_win_ui),
             ("main-cache-warm warm-windows", warm_win_block),
             ("hardware-train windows-full-a", train_wf.split("\n  windows-full-a:\n", 1)[1].split("\n  windows-full-b:\n", 1)[0]),
             ("hardware-train windows-full-b", train_wf.split("\n  windows-full-b:\n", 1)[1].split("\n  linux-hardware:\n", 1)[0]),
