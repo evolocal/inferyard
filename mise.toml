@@ -23,15 +23,27 @@ run = "python tools/dev.py stop"
 description = "L0: Run cached -short checks only for packages/files touched by local changes"
 run = "python tools/test_changed.py"
 
+[tasks."test:batch"]
+description = "Run a local multi-revision or custom test batch with a temporary Go cache (pass -- COMMAND [ARGS...])"
+run = "python studio/scripts/go_test_batch.py"
+
 [tasks."test:unit"]
 description = "L1: Run pure unit tests (-short) across Go core and Studio"
+run = "python studio/scripts/go_test_batch.py mise run _batch:unit"
+
+[tasks."_batch:unit"]
+hide = true
 run = [
   "go test -short ./internal/... ./cmd/...",
   "python studio/scripts/run_go_test_parallel.py --dir studio --short --package ./internal/pages --also-test . --also-test ./internal/... --also-test ./cmd/inferyardd",
 ]
 
 [tasks."test:integration"]
-description = "L2: Run full non-short Go unit and integration tests (cached)"
+description = "L2: Run full non-short Go unit and integration tests"
+run = "python studio/scripts/go_test_batch.py mise run _batch:integration"
+
+[tasks."_batch:integration"]
+hide = true
 run = [
   "go test ./internal/... ./cmd/...",
   "go test -C studio . ./internal/... ./cmd/inferyardd",
@@ -39,12 +51,16 @@ run = [
 
 [tasks."test:e2e"]
 description = "L3: Run Studio real-CLI E2E and Go -race checks"
+run = "python studio/scripts/go_test_batch.py mise run _batch:e2e"
+
+[tasks."_batch:e2e"]
+hide = true
 depends = ["test:studio:e2e", "test:go-core:race", "test:studio:race"]
 
 [tasks."test:studio"]
-description = "Run Studio Go unit tests across all packages (cached)"
+description = "Run Studio Go unit tests across all packages"
 dir = "studio"
-run = "go test . ./internal/..."
+run = "python scripts/go_test_batch.py go test . ./internal/..."
 
 [tasks."test:studio:all"]
 description = "Run Studio Go unit and headless UI tests across all packages in a single pass"
@@ -65,12 +81,12 @@ run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race 
 [tasks."test:go-core:race"]
 description = "Run root Go core race-detector tests across concurrency-sensitive packages"
 env = { CGO_ENABLED = "1" }
-run = "go test -race ./internal/evidence ./internal/hostlock ./internal/logging ./internal/runtime ./internal/store"
+run = "python studio/scripts/go_test_batch.py go test -race ./internal/evidence ./internal/hostlock ./internal/logging ./internal/runtime ./internal/store"
 
 [tasks."test:studio:e2e"]
 description = "Run Studio Go e2e tests"
 dir = "studio"
-run = "go test ./tests/e2e/ -count=1"
+run = "python scripts/go_test_batch.py go test ./tests/e2e/ -count=1"
 
 [tasks."test:studio:e2e:polystrata"]
 description = "Run real-machine Studio PolyStrata e2e lifecycle using existing local assets"
@@ -142,7 +158,11 @@ description = "Verify root engines/verified.json schema, references, and Tier 2 
 run = "go run ./cmd/inferyard engine verify-catalog --file engines/verified.json"
 
 [tasks."test:go-core"]
-description = "Run root Go core vet, schema export check, boundary, and unit tests (cached)"
+description = "Run root Go core vet, schema export check, boundary, and unit tests"
+run = "python studio/scripts/go_test_batch.py mise run _batch:go-core"
+
+[tasks."_batch:go-core"]
+hide = true
 run = [
   "go vet ./internal/... ./cmd/...",
   "go run ./cmd/export-schemas --check",
@@ -150,7 +170,11 @@ run = [
 ]
 
 [tasks."test:go-core:short"]
-description = "L1: Run root Go core vet, schema export check, and -short unit tests (cached)"
+description = "L1: Run root Go core vet, schema export check, and -short unit tests"
+run = "python studio/scripts/go_test_batch.py mise run _batch:go-core:short"
+
+[tasks."_batch:go-core:short"]
+hide = true
 run = [
   "go vet ./internal/... ./cmd/...",
   "go run ./cmd/export-schemas --check",
@@ -168,7 +192,11 @@ run = [
 
 [tasks."check:fast"]
 description = "L1: Run PR-equivalent fast lint, architecture, schema, benchmark, model/engine catalog, governance, Studio boundary, and -short Go checks"
-depends = ["lint", "lint:arch", "schemas", "check:benchmarks", "check:models", "check:engines", "check:governance", "lint:studio", "test:go-core:short", "test:studio:short"]
+run = "python studio/scripts/go_test_batch.py mise run _batch:check-fast"
+
+[tasks."_batch:check-fast"]
+hide = true
+depends = ["lint", "lint:arch", "schemas", "check:benchmarks", "check:models", "check:engines", "check:governance", "lint:studio", "_batch:go-core:short", "test:studio:short"]
 
 [tasks."test:tools"]
 description = "Run release, packaging, installer, and Nightly UI runner Python tests"
@@ -181,13 +209,21 @@ run = [
 
 [tasks."regress:fast"]
 description = "L1: Run PR-equivalent fast regression gate (check:fast + test:tools)"
-depends = ["check:fast", "test:tools"]
+run = "python studio/scripts/go_test_batch.py mise run _batch:regress-fast"
+
+[tasks."_batch:regress-fast"]
+hide = true
+depends = ["_batch:check-fast", "test:tools"]
 
 [tasks."regress:local"]
 description = "L2+L3: Run local cross-stack regression (check:fast, test:tools, full Go integration, Studio real-CLI E2E)"
-depends = ["regress:fast"]
+run = "python studio/scripts/go_test_batch.py mise run _batch:regress-local"
+
+[tasks."_batch:regress-local"]
+hide = true
+depends = ["_batch:regress-fast"]
 run = [
-  "mise run test:integration",
+  "mise run _batch:integration",
   "mise run test:studio:e2e",
 ]
 
