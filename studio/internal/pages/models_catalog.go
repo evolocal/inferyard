@@ -1021,7 +1021,7 @@ func (s *viewState) renderCatalogSpotlight(snap inferyard.ModelCatalogSnapshot, 
 	})
 }
 func catalogSpeedAtContext(v mdlCatVar) bool {
-	return v.Evidence != nil && v.Evidence.SpeedTPS != nil && pick(v.Evidence.ContextSize == nil, v.RecommendedContext < catalog.LongContext, v.RecommendedContext <= 0 || (v.Evidence.ContextSize != nil && *v.Evidence.ContextSize == v.RecommendedContext))
+	return v.Evidence != nil && v.Evidence.SpeedTPS != nil && pick(v.RecommendedContext >= catalog.LongContext, v.Evidence.ContextSize != nil && *v.Evidence.ContextSize == v.RecommendedContext, v.Evidence.ContextSize == nil || *v.Evidence.ContextSize < catalog.LongContext)
 }
 func compactCatalogSpeed(v mdlCatVar) string {
 	return pick(!catalogSpeedAtContext(v), tr("models.catalog.unmeasured"), mdlCond(catalogSpeedAtContext(v), func() string {

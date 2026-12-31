@@ -21,7 +21,6 @@
   "internal/catalog/curation.go": 1208,
   "internal/catalog/evidence_import.go": 548,
   "internal/catalog/fit.go": 780,
-  "internal/catalog/recommend.go": 533,
   "internal/clientconnect/config_writers.go": 504,
   "internal/community/launch_config_test.go": 576,
   "internal/community/projection.go": 1226,

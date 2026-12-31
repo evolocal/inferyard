@@ -72,32 +72,6 @@ func nowUTC(fn func() time.Time) time.Time {
 	return fn().UTC()
 }
 
-func ExtractHardwareProfile(snapshotJSON []byte) HardwareProfile {
-	if doc, err := decodeJSONObjectUseNumber(bytes.TrimSpace(snapshotJSON)); err == nil {
-		return ExtractHardwareProfileFromMap(doc)
-	}
-	return HardwareProfile{Platform: "Unknown", Backend: "cpu"}
-}
-
-func ExtractHardwareProfileFromMap(doc map[string]any) HardwareProfile {
-	hw := unwrapHardwareDoc(doc)
-	system, mem, storage := asString(hw["platform"]), asMap(hw["memory"]), asMap(hw["storage"])
-	ramTotal := derefInt64(firstBytes(true, hw["memory_total_bytes"], mem["total_bytes"]))
-	devices := mapSlice(asMap(hw["gpu"])["devices"])
-	backend, vramBytes, gpuLabel, ok := detectAppleMetal(hw, devices, system, ramTotal)
-	var freeVRAM *int64
-	if !ok {
-		backend, vramBytes, gpuLabel, freeVRAM = detectDiscreteGPU(devices)
-	}
-	return HardwareProfile{
-		cpuLabel: asString(hw["cpu_model"]), Platform: cmp.Or(system, "Unknown"), Backend: backend,
-		OSVersion:     strings.TrimSpace(asString(hw["os_version"])),
-		RAMTotalBytes: ramTotal, RAMAvailableBytes: firstBytes(false, hw["memory_available_bytes"], mem["available_bytes"]),
-		VRAMBytes: vramBytes, VRAMAvailableBytes: freeVRAM, GPULabel: gpuLabel,
-		DiskFreeBytes: firstNonnegInt(hw["models_disk_free_bytes"], hw["disk_free_bytes"], storage["models_disk_free_bytes"], storage["disk_free_bytes"]),
-	}
-}
-
 func DetectLocalHardware(diskPath string) HardwareProfile {
 	p := strings.TrimSpace(diskPath)
 	if p == "" {
@@ -107,7 +81,7 @@ func DetectLocalHardware(diskPath string) HardwareProfile {
 	return detectLocalHardwarePlatform(p)
 }
 
-func probeNVIDIAGPU() (int64, string, bool) {
+func probeNVIDIAGPU() (int64, string, string, int, int64, bool) {
 	query := func(fields string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -118,29 +92,39 @@ func probeNVIDIAGPU() (int64, string, bool) {
 	hasCap := err == nil
 	if err != nil {
 		if out, err = query("name,memory.total"); err != nil {
-			return 0, "", false
+			return 0, "", "", 0, 0, false
 		}
 	}
-	var bestVRAM int64
-	var bestName string
+	var bestVRAM, totalVRAM int64
+	var bestName, bestCap string
+	var count int
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		parts := strings.Split(line, ",")
 		if len(parts) < 2 {
 			continue
 		}
+		capStr := ""
+		if hasCap && len(parts) >= 3 {
+			capStr = strings.TrimSpace(parts[2])
+		}
 		mib, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-		if err != nil || mib <= 0 || (hasCap && len(parts) >= 3 && strings.TrimSpace(parts[2]) != "" &&
-			!isEligibleNVIDIA(map[string]any{"compute_capability": strings.TrimSpace(parts[2])})) {
+		if err != nil || mib <= 0 || (capStr != "" && !isEligibleNVIDIA(map[string]any{"compute_capability": capStr})) {
 			continue
 		}
-		if b := int64(mib * 1024 * 1024); b > bestVRAM {
-			bestVRAM, bestName = b, strings.TrimSpace(parts[0])
+		b := int64(mib * 1024 * 1024)
+		count++
+		totalVRAM += b
+		if b > bestVRAM {
+			bestVRAM, bestName, bestCap = b, strings.TrimSpace(parts[0]), capStr
 		}
 	}
 	if bestVRAM <= 0 {
-		return 0, "", false
+		return 0, "", "", 0, 0, false
 	}
-	return bestVRAM, cmp.Or(bestName, "NVIDIA GPU"), true
+	if count <= 1 {
+		count, totalVRAM = 0, 0
+	}
+	return bestVRAM, cmp.Or(bestName, "NVIDIA GPU"), bestCap, count, totalVRAM, true
 }
 
 func unwrapHardwareDoc(doc map[string]any) map[string]any {
@@ -170,31 +154,6 @@ func parseVersion(raw any, limit int) []int {
 func isEligibleNVIDIA(dev map[string]any) bool {
 	capVer := parseVersion(dev["compute_capability"], 3)
 	return capVer == nil || (len(capVer) >= 2 && slices.Compare(capVer[:2], []int{MinNVIDIAComputeMajor, MinNVIDIAComputeMinor}) >= 0)
-}
-
-func detectAppleMetal(hw map[string]any, devices []map[string]any, system string, ramTotal int64) (string, int64, string, bool) {
-	if system != "Darwin" {
-		return "", 0, "", false
-	}
-	name, found := "", false
-	for _, onlyMetal := range []bool{true, false} {
-		if onlyMetal && !asBool(hw["apple_silicon"]) {
-			continue
-		}
-		for _, dev := range devices {
-			if asBool(dev["metal_supported"]) || (!onlyMetal && strings.ToLower(asString(dev["vendor"])) == "apple") {
-				name, found = strings.TrimSpace(asString(dev["name"])), true
-				break
-			}
-		}
-		if found {
-			break
-		}
-	}
-	if osVer := parseVersion(hw["os_version"], 3); !found || (osVer != nil && slices.Compare(osVer, []int{MinMacOSMetalMajor, MinMacOSMetalMinor}) < 0) {
-		return "", 0, "", false
-	}
-	return "metal", int64(float64(ramTotal) * 0.75), cmp.Or(name, "Apple Silicon"), true
 }
 
 func decodeJSONUseNumber(raw []byte) (any, error) {

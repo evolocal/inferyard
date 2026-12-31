@@ -388,10 +388,12 @@
               "platforms": {
                 "Linux": [
                   "cuda",
+                  "hip",
                   "cpu"
                 ],
                 "Windows": [
                   "cuda",
+                  "hip",
                   "cpu"
                 ]
               },
@@ -471,11 +473,6 @@
               "estimated_mem_bytes": 44283239987,
               "min_disk_bytes": 42949672960,
               "min_ram_bytes": 47244640256,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 90,
               "recommended_args": [
                 "-fa",
@@ -519,11 +516,6 @@
               "estimated_mem_bytes": 63727526233,
               "min_disk_bytes": 57982058496,
               "min_ram_bytes": 55834574848,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 93,
               "recommended_args": [
                 "-fa",
@@ -572,11 +564,6 @@
               "estimated_mem_bytes": 39051182080,
               "min_disk_bytes": 42949672960,
               "min_ram_bytes": 51539607552,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 91,
               "recommended_args": [
                 "-fa",
@@ -625,11 +612,6 @@
               "estimated_mem_bytes": 34711633920,
               "min_disk_bytes": 38654705664,
               "min_ram_bytes": 45097156608,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 94,
               "recommended_args": [
                 "-fa",
@@ -678,11 +660,6 @@
               "estimated_mem_bytes": 50561859584,
               "min_disk_bytes": 68719476736,
               "min_ram_bytes": 64424509440,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 92,
               "recommended_args": [
                 "-fa",
@@ -734,11 +711,6 @@
               "estimated_mem_bytes": 31061999616,
               "min_disk_bytes": 34359738368,
               "min_ram_bytes": 38654705664,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 91,
               "recommended_args": [
                 "-fa",
@@ -822,14 +794,6 @@
               "estimated_mem_bytes": 34874310656,
               "min_disk_bytes": 36507222016,
               "min_ram_bytes": 36507222016,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ],
-                "Linux": [
-                  "cpu"
-                ]
-              },
               "quality_rank": 91,
               "recommended_args": [
                 "-fa",
@@ -896,14 +860,6 @@
               "estimated_mem_bytes": 30473453568,
               "min_disk_bytes": 40802189312,
               "min_ram_bytes": 32212254720,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ],
-                "Linux": [
-                  "cpu"
-                ]
-              },
               "quality_rank": 89,
               "recommended_args": [
                 "-fa",
@@ -970,11 +926,6 @@
               "estimated_mem_bytes": 31504449536,
               "min_disk_bytes": 42949672960,
               "min_ram_bytes": 38654705664,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 91,
               "recommended_args": [
                 "-fa",
@@ -1112,12 +1063,7 @@
               "recommended_args": [
                 "-fa",
                 "on"
-              ],
-              "platforms": {
-                "Linux": [
-                  "cpu"
-                ]
-              }
+              ]
             }
           ],
           "publisher": "Unsloth",
@@ -1163,12 +1109,7 @@
               "recommended_args": [
                 "-fa",
                 "on"
-              ],
-              "platforms": {
-                "Linux": [
-                  "cpu"
-                ]
-              }
+              ]
             }
           ],
           "publisher": "Unsloth",
@@ -1234,12 +1175,7 @@
               "recommended_args": [
                 "-fa",
                 "on"
-              ],
-              "platforms": {
-                "Linux": [
-                  "cpu"
-                ]
-              }
+              ]
             }
           ],
           "publisher": "ISTA-DASLab",
@@ -1285,12 +1221,7 @@
               "recommended_args": [
                 "-fa",
                 "on"
-              ],
-              "platforms": {
-                "Linux": [
-                  "cpu"
-                ]
-              }
+              ]
             }
           ],
           "publisher": "bartowski",
@@ -1637,10 +1568,12 @@
               "platforms": {
                 "Linux": [
                   "cuda",
+                  "hip",
                   "cpu"
                 ],
                 "Windows": [
                   "cuda",
+                  "hip",
                   "cpu"
                 ]
               },
@@ -1806,19 +1739,6 @@
               "min_disk_bytes": 23622320128,
               "min_ram_bytes": 34359738368,
               "min_vram_bytes": 21474836480,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ],
-                "Linux": [
-                  "cuda",
-                  "hip"
-                ],
-                "Windows": [
-                  "cuda",
-                  "hip"
-                ]
-              },
               "quality_rank": 91,
               "recommended_args": [
                 "-fa",
@@ -2032,19 +1952,6 @@
               "min_disk_bytes": 12884901888,
               "min_ram_bytes": 17179869184,
               "min_vram_bytes": 10737418240,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ],
-                "Linux": [
-                  "cuda",
-                  "hip"
-                ],
-                "Windows": [
-                  "cuda",
-                  "hip"
-                ]
-              },
               "quality_rank": 89,
               "recommended_args": [
                 "-fa",
@@ -2055,7 +1962,15 @@
                 "q8_0",
                 "--no-mmap"
               ],
-              "recommended_context": 8192
+              "recommended_context": 8192,
+              "cpu_recommended_args": [
+                "-fa",
+                "on",
+                "-ctk",
+                "q8_0",
+                "-ctv",
+                "q8_0"
+              ]
             }
           ],
           "publisher": "Qwen",
@@ -2242,11 +2157,6 @@
               "estimated_mem_bytes": 58010509619,
               "min_disk_bytes": 53687091200,
               "min_ram_bytes": 62277025792,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 89,
               "recommended_args": [
                 "-fa",
@@ -2319,14 +2229,6 @@
               "min_disk_bytes": 7516192768,
               "min_ram_bytes": 10737418240,
               "min_vram_bytes": 6442450944,
-              "platforms": {
-                "Linux": [
-                  "cuda"
-                ],
-                "Windows": [
-                  "cuda"
-                ]
-              },
               "quality_rank": 88,
               "recommended_args": [
                 "-fa",
@@ -2337,7 +2239,15 @@
                 "q8_0",
                 "--no-mmap"
               ],
-              "recommended_context": 8192
+              "recommended_context": 8192,
+              "cpu_recommended_args": [
+                "-fa",
+                "on",
+                "-ctk",
+                "q8_0",
+                "-ctv",
+                "q8_0"
+              ]
             }
           ],
           "publisher": "Qwen",
@@ -2458,6 +2368,14 @@
               "platforms": {
                 "Darwin": [
                   "metal"
+                ],
+                "Linux": [
+                  "cuda",
+                  "cpu"
+                ],
+                "Windows": [
+                  "cuda",
+                  "cpu"
                 ]
               },
               "quality_rank": 87,
@@ -2503,6 +2421,14 @@
               "platforms": {
                 "Darwin": [
                   "metal"
+                ],
+                "Linux": [
+                  "cuda",
+                  "cpu"
+                ],
+                "Windows": [
+                  "cuda",
+                  "cpu"
                 ]
               },
               "quality_rank": 60,
@@ -2670,14 +2596,6 @@
               "min_disk_bytes": 8589934592,
               "min_ram_bytes": 12884901888,
               "min_vram_bytes": 7516192768,
-              "platforms": {
-                "Linux": [
-                  "cuda"
-                ],
-                "Windows": [
-                  "cuda"
-                ]
-              },
               "quality_rank": 86,
               "recommended_args": [
                 "-fa",
@@ -2688,7 +2606,15 @@
                 "q8_0",
                 "--no-mmap"
               ],
-              "recommended_context": 8192
+              "recommended_context": 8192,
+              "cpu_recommended_args": [
+                "-fa",
+                "on",
+                "-ctk",
+                "q8_0",
+                "-ctv",
+                "q8_0"
+              ]
             }
           ],
           "publisher": "Unsloth",
@@ -2753,14 +2679,6 @@
               "min_disk_bytes": 7516192768,
               "min_ram_bytes": 10737418240,
               "min_vram_bytes": 6442450944,
-              "platforms": {
-                "Linux": [
-                  "cuda"
-                ],
-                "Windows": [
-                  "cuda"
-                ]
-              },
               "quality_rank": 85,
               "recommended_args": [
                 "-fa",
@@ -2771,7 +2689,15 @@
                 "q8_0",
                 "--no-mmap"
               ],
-              "recommended_context": 8192
+              "recommended_context": 8192,
+              "cpu_recommended_args": [
+                "-fa",
+                "on",
+                "-ctk",
+                "q8_0",
+                "-ctv",
+                "q8_0"
+              ]
             }
           ],
           "publisher": "Unsloth",
@@ -2822,10 +2748,12 @@
               "platforms": {
                 "Linux": [
                   "cuda",
+                  "hip",
                   "cpu"
                 ],
                 "Windows": [
                   "cuda",
+                  "hip",
                   "cpu"
                 ]
               },
@@ -3573,11 +3501,6 @@
               "estimated_mem_bytes": 38004703232,
               "min_disk_bytes": 45097156608,
               "min_ram_bytes": 51539607552,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 85,
               "recommended_args": [
                 "-fa",
@@ -3620,11 +3543,6 @@
               "estimated_mem_bytes": 35641655296,
               "min_disk_bytes": 42949672960,
               "min_ram_bytes": 47244640256,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 80,
               "recommended_args": [
                 "-fa",
@@ -3667,11 +3585,6 @@
               "estimated_mem_bytes": 35974397952,
               "min_disk_bytes": 42949672960,
               "min_ram_bytes": 47244640256,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 81,
               "recommended_args": [
                 "-fa",
@@ -4149,12 +4062,7 @@
               "recommended_args": [
                 "-fa",
                 "on"
-              ],
-              "platforms": {
-                "Linux": [
-                  "cpu"
-                ]
-              }
+              ]
             }
           ],
           "publisher": "Yanauto",
@@ -4246,11 +4154,6 @@
               "estimated_mem_bytes": 37707874304,
               "min_disk_bytes": 48318382080,
               "min_ram_bytes": 47244640256,
-              "platforms": {
-                "Darwin": [
-                  "metal"
-                ]
-              },
               "quality_rank": 80,
               "recommended_args": [
                 "-fa",
