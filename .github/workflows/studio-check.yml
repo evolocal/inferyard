@@ -120,12 +120,20 @@ jobs:
         shell: bash
         run: |
           python3 -c "import re, pathlib; v = pathlib.Path('studio/VERSION').read_text(encoding='utf-8').strip(); assert re.fullmatch(r'\d+\.\d+\.\d+', v), f'invalid studio/VERSION: {v!r}'; print(f'studio/VERSION OK: {v}')"
+      - name: Restore mise tools cache
+        if: needs.scope.outputs.fast_path == 'engines_verified_only' || needs.scope.outputs.fast_path == 'docs_only'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         if: needs.scope.outputs.fast_path == 'engines_verified_only' || needs.scope.outputs.fast_path == 'docs_only'
         env:
           MISE_DISABLE_TOOLS: python,uv
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         if: needs.scope.outputs.fast_path == 'engines_verified_only' || needs.scope.outputs.fast_path == 'docs_only'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -185,6 +193,22 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Restore mise tools cache
+        if: >-
+          needs.scope.outputs.run_pluvy == 'true' ||
+          needs.scope.outputs.run_core == 'true' ||
+          needs.scope.outputs.run_studio == 'true' ||
+          needs.scope.outputs.run_studio_e2e == 'true' ||
+          needs.scope.outputs.run_python == 'true' ||
+          needs.scope.outputs.run_contracts == 'true' ||
+          needs.scope.outputs.run_governance == 'true' ||
+          needs.scope.outputs.run_cross == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         if: >-
           needs.scope.outputs.run_pluvy == 'true' ||
@@ -196,7 +220,7 @@ jobs:
           needs.scope.outputs.run_governance == 'true' ||
           needs.scope.outputs.run_cross == 'true'
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         if: >-
           needs.scope.outputs.run_core == 'true' ||
@@ -226,6 +250,15 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-nocgo-v1-
+      - name: Restore Go build cache (cross)
+        if: needs.scope.outputs.run_cross == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /tmp/go-build-cross
+          key: go-build-${{ runner.os }}-cross-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-cross-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-cross-v1-
       - name: Restore uv tools cache (Pluvy & Ruff)
         if: needs.scope.outputs.run_pluvy == 'true' || needs.scope.outputs.run_python == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -311,8 +344,10 @@ jobs:
               mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
             fi
             if [ "$RUN_GOVERNANCE" = "true" ]; then
-              echo ">>> Governance Python checks"
-              mise exec -- python3 -m unittest tools/test_governance.py
+              if [ "$RUN_PYTHON" != "true" ] || [[ " $PYTHON_TEST_DIRS " != *" tools "* ]]; then
+                echo ">>> Governance Python checks"
+                mise exec -- python3 -m unittest tools/test_governance.py
+              fi
             fi
           }
 
@@ -329,7 +364,7 @@ jobs:
               mise exec -- go run ./cmd/export-schemas --check
               # shellcheck disable=SC2086
               target_pkgs="$(mise exec -- go list $CORE_PKGS ./internal/engine ./internal/adapters | sort -u)"
-              if [ -n "$CORE_L2_PKGS" ]; then
+              if [ "$FULL_CI" = "true" ] && [ -n "$CORE_L2_PKGS" ]; then
                 # shellcheck disable=SC2086
                 l2_pkgs="$(mise exec -- go list $CORE_L2_PKGS | sort -u)"
                 short_pkgs="$(comm -23 <(printf '%s\n' "$target_pkgs") <(printf '%s\n' "$l2_pkgs"))"
@@ -352,7 +387,7 @@ jobs:
               # shellcheck disable=SC2086
               studio_all="$(mise exec -- go -C studio list $STUDIO_PKGS | sort -u)"
               studio_l2=""
-              if [ -n "$STUDIO_L2_PKGS" ]; then
+              if [ "$FULL_CI" = "true" ] && [ -n "$STUDIO_L2_PKGS" ]; then
                 # shellcheck disable=SC2086
                 studio_l2="$(mise exec -- go -C studio list $STUDIO_L2_PKGS | sort -u)"
                 studio_short="$(comm -23 <(printf '%s\n' "$studio_all") <(printf '%s\n' "$studio_l2"))"
@@ -379,12 +414,17 @@ jobs:
               fi
             fi
             if [ "$RUN_CROSS" = "true" ]; then
+              mkdir -p /tmp/go-build-cross
               for target in "linux amd64" "darwin arm64" "windows amd64"; do
                 read -r goos goarch <<< "$target"
                 echo ">>> Cross-compile ${goos}/${goarch} (default, release, and inferyardd)"
-                GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null .
-                GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -tags release,mygo_noinspector -o /dev/null .
-                GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null ./cmd/inferyardd
+                cache_env=()
+                if [ "$goos" != "linux" ]; then
+                  cache_env=(GOCACHE=/tmp/go-build-cross)
+                fi
+                env "${cache_env[@]}" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null .
+                env "${cache_env[@]}" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -tags release,mygo_noinspector -o /dev/null .
+                env "${cache_env[@]}" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null ./cmd/inferyardd
               done
             fi
           }
@@ -452,9 +492,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         if: needs.scope.outputs.win_core_pkgs != '' || needs.scope.outputs.win_studio_pkgs != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -556,9 +603,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -579,19 +633,31 @@ jobs:
         shell: bash
         env:
           CGO_ENABLED: "1"
+          FULL_CI: ${{ needs.scope.outputs.full_ci }}
           RACE_CORE_PKGS: ${{ needs.scope.outputs.race_core_pkgs }}
         run: |
           set -euo pipefail
+          short_flag=()
+          if [ "$FULL_CI" != "true" ]; then
+            short_flag=(-short)
+          fi
           # shellcheck disable=SC2086
-          mise exec -- go test -race -timeout 10m $RACE_CORE_PKGS
+          mise exec -- go test -race "${short_flag[@]}" -timeout 10m $RACE_CORE_PKGS
       - name: Studio lock-core race tests
         if: needs.scope.outputs.race_studio_pkgs != ''
         shell: bash
         env:
           CGO_ENABLED: "1"
+          FULL_CI: ${{ needs.scope.outputs.full_ci }}
           RACE_STUDIO_PKGS: ${{ needs.scope.outputs.race_studio_pkgs }}
         run: |
           set -euo pipefail
+          short_flag=()
+          py_short=()
+          if [ "$FULL_CI" != "true" ]; then
+            short_flag=(-short)
+            py_short=(--short)
+          fi
           has_pages=false
           other_pkgs=()
           for pkg in $RACE_STUDIO_PKGS; do
@@ -602,13 +668,14 @@ jobs:
             fi
           done
           if [ "${#other_pkgs[@]}" -gt 0 ]; then
-            mise exec -- go -C studio test -race -timeout 10m "${other_pkgs[@]}"
+            mise exec -- go -C studio test -race "${short_flag[@]}" -timeout 10m "${other_pkgs[@]}"
           fi
           if [ "$has_pages" = "true" ]; then
             mise exec -- python3 studio/scripts/run_go_test_parallel.py \
               --dir studio \
               --package ./internal/pages \
               --race \
+              "${py_short[@]}" \
               --batch-size 3 \
               --timeout 10m
           fi
@@ -624,9 +691,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -652,7 +726,7 @@ jobs:
           restore-keys: |
             uv-tools-${{ runner.os }}-v2-
             uv-tools-${{ runner.os }}-
-      - name: Run concurrent Linux MQ checks (Lane A Pluvy & version || Lane B Python, contracts, Go core & Studio L2)
+      - name: Run concurrent Linux MQ checks (Lane A Pluvy, Python & contracts || Lane B Go core, Studio L2 & E2E)
         shell: bash
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -676,15 +750,27 @@ jobs:
             if [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
               mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --base "$BASE_SHA"
             fi
-          }
-
-          lane_b() {
-            set -euo pipefail
+            echo ">>> Full Python lint (Ruff) and test suites"
+            mise exec -- uvx ruff==0.17.3 check \
+              --target-version py315 \
+              --line-length 100 \
+              --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE \
+              scripts tools studio/scripts studio/tests/ui
+            mise exec -- python3 -m unittest discover -s tools -p 'test_*.py'
+            mise exec -- python3 -m unittest discover -s studio/scripts -p 'test_*.py'
+            mise exec -- python3 -m unittest discover -s studio/tests/ui -p 'test_*.py'
+            if [ -d scripts ]; then
+              mise exec -- python3 -m unittest discover -s scripts -p 'test_*.py'
+            fi
             echo ">>> Verify exported schemas, benchmark bundles, model catalog, and verified engine catalog"
             mise exec -- go run ./cmd/export-schemas --check
             mise exec -- go run ./cmd/inferyard bundles verify
             mise exec -- go run ./cmd/inferyard catalog verify
             mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
+          }
+
+          lane_b() {
+            set -euo pipefail
             echo ">>> Full Go core vet and L2 unit tests"
             mise exec -- go vet ./internal/... ./cmd/...
             mise exec -- go test -count=1 ./internal/... ./cmd/...
@@ -699,18 +785,6 @@ jobs:
               --also-test ./cmd/inferyardd
             echo ">>> Studio boundary E2E"
             mise exec -- go -C studio test -count=1 -timeout 10m ./tests/e2e
-            echo ">>> Full Python lint (Ruff) and test suites"
-            mise exec -- uvx ruff==0.17.3 check \
-              --target-version py315 \
-              --line-length 100 \
-              --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE \
-              scripts tools studio/scripts studio/tests/ui
-            mise exec -- python3 -m unittest discover -s tools -p 'test_*.py'
-            mise exec -- python3 -m unittest discover -s studio/scripts -p 'test_*.py'
-            mise exec -- python3 -m unittest discover -s studio/tests/ui -p 'test_*.py'
-            if [ -d scripts ]; then
-              mise exec -- python3 -m unittest discover -s scripts -p 'test_*.py'
-            fi
           }
 
           ( lane_a ) >"$lane_a_log" 2>&1 &
@@ -723,7 +797,7 @@ jobs:
           wait "$pid_a" || rc_a=$?
           wait "$pid_b" || rc_b=$?
 
-          for spec in "Lane A (Version & Pluvy)|${rc_a}|${lane_a_log}" "Lane B (Python, Contracts, Go Core & Studio L2)|${rc_b}|${lane_b_log}"; do
+          for spec in "Lane A (Version, Pluvy, Python & Contracts)|${rc_a}|${lane_a_log}" "Lane B (Go Core, Studio L2 & Boundary E2E)|${rc_b}|${lane_b_log}"; do
             IFS='|' read -r title rc logfile <<< "$spec"
             if [ "$rc" -eq 0 ]; then
               echo "::group::${title} [PASS]"
@@ -753,9 +827,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -793,9 +874,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -811,10 +899,19 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-nocgo-v1-
+      - name: Restore Go build cache (cross)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /tmp/go-build-cross
+          key: go-build-${{ runner.os }}-cross-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-cross-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-cross-v1-
       - name: Cross-compile release targets (linux/amd64, darwin/arm64, windows/amd64)
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p /tmp/go-build-cross
           log_dir="$(mktemp -d)"
           trap 'rm -rf "$log_dir"' EXIT
 
@@ -822,10 +919,14 @@ jobs:
             local goos="$1"
             local goarch="$2"
             local procs="$3"
+            local cache_env=()
+            if [ "$goos" != "linux" ]; then
+              cache_env=(GOCACHE=/tmp/go-build-cross)
+            fi
             echo ">>> Building ${goos}/${goarch} (default, release, and inferyardd)..."
-            GOMAXPROCS="$procs" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null .
-            GOMAXPROCS="$procs" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -tags release,mygo_noinspector -o /dev/null .
-            GOMAXPROCS="$procs" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null ./cmd/inferyardd
+            env "${cache_env[@]}" GOMAXPROCS="$procs" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null .
+            env "${cache_env[@]}" GOMAXPROCS="$procs" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -tags release,mygo_noinspector -o /dev/null .
+            env "${cache_env[@]}" GOMAXPROCS="$procs" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null ./cmd/inferyardd
           }
 
           build_target linux amd64 4
@@ -873,9 +974,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -911,12 +1019,12 @@ jobs:
             --timeout 10m \
             "${extra[@]}"
 
-  mq-windows-full:
-    name: merge queue windows full (windows-2025)
+  mq-windows-core:
+    name: merge queue windows core (windows-2025)
     needs: scope
     if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 15
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
@@ -927,9 +1035,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -945,12 +1060,96 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-nocgo-v1-
-      - name: Windows OS-sensitive Go core & backend unit tests
+      - name: Windows OS-sensitive Go core unit tests
         shell: bash
-        run: |
-          set -euo pipefail
-          mise exec -- go test -count=1 ./internal/supervisor/... ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
-          mise exec -- go test -C studio -count=1 ./internal/core/... ./internal/localnode ./internal/remotenode ./cmd/inferyardd
+        run: mise exec -- go test -count=1 ./internal/supervisor/... ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
+
+  mq-windows-studio:
+    name: merge queue windows studio (windows-2025)
+    needs: scope
+    if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
+    steps:
+      - name: Exclude CI workspace and Go caches from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: false
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Windows Studio backend unit tests
+        shell: bash
+        run: mise exec -- go test -C studio -count=1 ./internal/core/... ./internal/localnode ./internal/remotenode ./cmd/inferyardd
+
+  mq-windows-ui:
+    name: merge queue windows ui & tooling (windows-2025)
+    needs: scope
+    if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
+    steps:
+      - name: Exclude CI workspace and Go caches from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: false
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
       - name: Windows Studio headless UI layout tests (DirectWrite)
         working-directory: studio
         shell: bash
@@ -969,7 +1168,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [scope, fast-path, linux-pr-gate, windows-pr-gate, race-pr-gate, mq-linux-full, mq-backend-race, mq-pages-race, mq-cross-compile, mq-windows-full]
+    needs: [scope, fast-path, linux-pr-gate, windows-pr-gate, race-pr-gate, mq-linux-full, mq-backend-race, mq-pages-race, mq-cross-compile, mq-windows-core, mq-windows-studio, mq-windows-ui]
     if: github.event.action != 'destroyed' && !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'ci:full')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -986,7 +1185,9 @@ jobs:
           RES_MQ_BACKEND_RACE: ${{ needs.mq-backend-race.result }}
           RES_MQ_PAGES_RACE: ${{ needs.mq-pages-race.result }}
           RES_MQ_CROSS: ${{ needs.mq-cross-compile.result }}
-          RES_MQ_WINDOWS: ${{ needs.mq-windows-full.result }}
+          RES_MQ_WINDOWS_CORE: ${{ needs.mq-windows-core.result }}
+          RES_MQ_WINDOWS_STUDIO: ${{ needs.mq-windows-studio.result }}
+          RES_MQ_WINDOWS_UI: ${{ needs.mq-windows-ui.result }}
         run: |
           set -euo pipefail
           failed=0
@@ -1012,7 +1213,9 @@ jobs:
           check_job "mq-backend-race" "$RES_MQ_BACKEND_RACE"
           check_job "mq-pages-race" "$RES_MQ_PAGES_RACE"
           check_job "mq-cross-compile" "$RES_MQ_CROSS"
-          check_job "mq-windows-full" "$RES_MQ_WINDOWS"
+          check_job "mq-windows-core" "$RES_MQ_WINDOWS_CORE"
+          check_job "mq-windows-studio" "$RES_MQ_WINDOWS_STUDIO"
+          check_job "mq-windows-ui" "$RES_MQ_WINDOWS_UI"
           if [ "$failed" -ne 0 ]; then
             exit 1
           fi
