@@ -1210,6 +1210,9 @@ jobs:
             echo "need_model_fallback=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ -n "${INFERYARD_HOST_LOCK_DIR:-}" ]; then
+            mkdir -p "$INFERYARD_HOST_LOCK_DIR"
+          fi
           set +e
           reason="$(python3 tools/release_ci.py check-host-lock 2>&1)"
           status=$?

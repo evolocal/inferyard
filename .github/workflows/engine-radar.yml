@@ -268,6 +268,19 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Install mise tools (self-hosted macOS)
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          missing="$(mise ls --current --missing --json)"
+          if [ "$missing" = "{}" ] || [ "$missing" = "[]" ]; then
+            echo "All mise tools already installed; skipping mise install."
+          else
+            mise install
+          fi
       - name: Clean previous workspace artifacts
         shell: bash
         run: rm -rf "${{ runner.temp }}/engine-gate-work"
@@ -285,6 +298,9 @@ jobs:
           WORK_ROOT: ${{ runner.temp }}/engine-gate-work
         run: |
           set -euo pipefail
+          if [ -n "${INFERYARD_HOST_LOCK_DIR:-}" ]; then
+            mkdir -p "${INFERYARD_HOST_LOCK_DIR}"
+          fi
           args=(
             run-host
             --base "${WORK_ROOT}/plan/base-verified.json"

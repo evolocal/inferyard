@@ -11,6 +11,7 @@ final class ReleaseUITests: StudioUITestCase {
             appEnvKey: "INFERYARD_RELEASE_APP",
             homeEnvKey: "INFERYARD_RELEASE_HOME",
             skipReason: "Production package smoke requires run_release.py",
+            hostLockDirEnvKey: "INFERYARD_RELEASE_HOST_LOCK_DIR",
             activate: false,
             windowTimeout: 15,
             exactWindowTitle: "InferYard Studio"

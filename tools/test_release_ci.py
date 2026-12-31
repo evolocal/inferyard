@@ -337,6 +337,38 @@ class ReleaseCITests(unittest.TestCase):
                     assert reason is not None
                     self.assertIn(expected, reason)
 
+    def test_self_hosted_macos_workflows_support_aquarun_offscreen_isolation(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        for rel_path, job_marker in (
+            (".github/workflows/release.yml", "\n  studio:\n"),
+            (".github/workflows/hardware-train.yml", "\n  macos-hardware:\n"),
+            (".github/workflows/engine-radar.yml", "\n  engine-gate-macos:\n"),
+        ):
+            text = (root / rel_path).read_text(encoding="utf-8")
+            job_block = text.split(job_marker, 1)[1]
+            idx = job_block.index("- name: Install mise tools (self-hosted macOS)\n")
+            nxt = job_block.find("\n      - name: ", idx + 1)
+            step_block = job_block[idx:] if nxt == -1 else job_block[idx:nxt]
+            for token in (
+                "timeout-minutes: 5",
+                "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+                'missing="$(mise ls --current --missing --json)"',
+            ):
+                self.assertIn(token, step_block, msg=f"{rel_path} missing {token}")
+
+        train_text = (root / ".github/workflows/hardware-train.yml").read_text(encoding="utf-8")
+        lock_step = train_text.split("- name: Check macOS host lock for model E2E\n", 1)[1].split("\n      - name: ", 1)[0]
+        self.assertIn('if [ -n "${INFERYARD_HOST_LOCK_DIR:-}" ]; then', lock_step)
+        self.assertIn('mkdir -p "$INFERYARD_HOST_LOCK_DIR"', lock_step)
+
+        radar_text = (root / ".github/workflows/engine-radar.yml").read_text(encoding="utf-8")
+        radar_step = radar_text.split("- name: Run pipelined macOS integration gate\n", 1)[1].split("\n      - name: ", 1)[0]
+        self.assertIn('if [ -n "${INFERYARD_HOST_LOCK_DIR:-}" ]; then', radar_step)
+        self.assertIn('mkdir -p "${INFERYARD_HOST_LOCK_DIR}"', radar_step)
+
+        release_swift = (root / "studio/tests/ui/ReleaseUITests.swift").read_text(encoding="utf-8")
+        self.assertIn('hostLockDirEnvKey: "INFERYARD_RELEASE_HOST_LOCK_DIR"', release_swift)
+
 
 if __name__ == "__main__":
     unittest.main()

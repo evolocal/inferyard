@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,7 +33,11 @@ func TestMain(m *testing.M) {
 
 func testStateDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "ln-*")
+	base := ""
+	if runtime.GOOS != "windows" && len(os.TempDir()) > 40 {
+		base = "/tmp"
+	}
+	dir, err := os.MkdirTemp(base, "ln-*")
 	if err != nil {
 		t.Fatal(err)
 	}

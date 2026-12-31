@@ -88,11 +88,7 @@ func TestDaemonWorkerDiscoveryStopCrashSweepAndLaunchOptions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 
-	stateDir, err := os.MkdirTemp("", "ln-proctree-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+	stateDir := testStateDir(t)
 	sockPath := filepath.Join(stateDir, DefaultSocketName)
 
 	d, err := Start(Config{
@@ -261,11 +257,7 @@ func TestDaemonWorkerDiscoveryStopCrashSweepAndLaunchOptions(t *testing.T) {
 
 func TestAdoptDeadRootSweepsPersistedVerifiedWorkers(t *testing.T) {
 	ctx := context.Background()
-	stateDir, err := os.MkdirTemp("", "ln-adopt-sweep-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+	stateDir := testStateDir(t)
 
 	workerCmd := exec.Command(os.Args[0], "-test.run=^TestLocalnodeProcTreeHelper$")
 	workerCmd.Env = append(os.Environ(), "INFERYARD_LOCALNODE_PROCTREE_HELPER=worker")

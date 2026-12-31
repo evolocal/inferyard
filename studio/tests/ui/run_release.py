@@ -17,10 +17,11 @@ from ui_runner_common import (
 PASS_MARKER = "Test Case '-[PreviewUITests.ReleaseUITests testProductionPagesAndRealReport]' passed"
 
 
-def prepare_home(output: Path, e2e_root: Path) -> tuple[Path, Path]:
-    home, workspace = output / "home", e2e_root / "workspace"
+def prepare_home(output: Path, e2e_root: Path) -> tuple[Path, Path, Path]:
+    home, workspace, host_lock_dir = output / "home", e2e_root / "workspace", output / "host-lock"
+    host_lock_dir.mkdir(parents=True, exist_ok=True)
     write_studio_settings(home, workspace)
-    return home, workspace
+    return home, workspace, host_lock_dir
 
 
 def xcode_command(output: Path | None, derived_data: Path, *, test_without_building: bool = False, build_only: bool = False) -> list[str]:
@@ -56,8 +57,14 @@ def main() -> int:
         p.error(f"expected one real E2E studio.json, found {len(reports)}")
     preflight_desktop(p, require_unlocked_desktop)
     output = Path(tempfile.mkdtemp(prefix="run-", dir=args.output_root.resolve()))
-    home, workspace = prepare_home(output, e2e_root)
-    env = dict(os.environ, TEST_RUNNER_INFERYARD_RELEASE_APP=str(app), TEST_RUNNER_INFERYARD_RELEASE_HOME=str(home), TEST_RUNNER_INFERYARD_RELEASE_WORKSPACE=str(workspace))
+    home, workspace, host_lock_dir = prepare_home(output, e2e_root)
+    env = dict(
+        os.environ,
+        TEST_RUNNER_INFERYARD_RELEASE_APP=str(app),
+        TEST_RUNNER_INFERYARD_RELEASE_HOME=str(home),
+        TEST_RUNNER_INFERYARD_RELEASE_WORKSPACE=str(workspace),
+        TEST_RUNNER_INFERYARD_RELEASE_HOST_LOCK_DIR=str(host_lock_dir),
+    )
     return execute_xcode_suite(
         xcode_command(output, derived_data, test_without_building=args.test_without_building),
         env, output, suite="release", label="Production UI smoke", pass_marker=PASS_MARKER,
