@@ -101,6 +101,10 @@ func TestLocalOwnerPrimaryOriginIsolationAndShutdownRetention(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
+	origSampler := sampleProcessTreeRSSFunc
+	t.Cleanup(func() { sampleProcessTreeRSSFunc = origSampler })
+	sampleProcessTreeRSSFunc = func(_ []int) *float64 { return nil }
+
 	stateDir, d := startParityDaemon(t, localnode.ProcessOps{})
 	ws := initTestWorkspace(t)
 	s := newTestService(t, ws, func(o *Options) {
