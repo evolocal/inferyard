@@ -184,6 +184,8 @@ func TestAllBuiltinAutoTunePlansHaveLocalizedArmsAndSkipReasons(t *testing.T) {
 			"sweep.strata.progress.combination_result",
 			"sweep.strata.progress.arm_result",
 			"sweep.strata.progress.tuned_summary",
+			"sweep.strata.result.leaning_thermal",
+			"sweep.strata.result.leaning_thermal_desc",
 		} {
 			for _, lang := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
 				if !l10n.HasMessage(lang, extraKey) {
@@ -337,6 +339,16 @@ func TestAutoTunePlanPreviewAndProgressLocalizedInZhHansHeadless(t *testing.T) {
 				prog:   tuning.AutoTuneProgress{Step: 4, TotalSteps: 6, Phase: "confirming", CurrentArm: "combination", Message: "running paired ABBA confirmation"},
 				want:   tr("sweep.strata.progress.confirming_abba"),
 				forbid: "running paired ABBA confirmation",
+			},
+			{
+				prog:   tuning.AutoTuneProgress{Step: 4, TotalSteps: 6, Phase: "confirming", CurrentArm: "combination", Message: "waiting for thermal washout between ABBA blocks"},
+				want:   tr("sweep.strata.progress.abba_washout"),
+				forbid: "waiting for thermal washout between ABBA blocks",
+			},
+			{
+				prog:   tuning.AutoTuneProgress{Step: 6, TotalSteps: 6, Phase: "done", CurrentArm: "combination", Message: "ABBA thermal carryover or throttling exceeded limit; downgraded to leaning"},
+				want:   tr("sweep.strata.progress.abba_thermal_carryover"),
+				forbid: "ABBA thermal carryover or throttling exceeded limit; downgraded to leaning",
 			},
 			{
 				prog:   tuning.AutoTuneProgress{Step: 3, TotalSteps: 6, Phase: "evaluating", CurrentArm: "no_mmap", Message: "arm skipped (probe failed)"},

@@ -35,7 +35,7 @@ func init() {
 		"plan":            optCmd("plan", "experiment!$ dry-run:b+ out$", handlePlan),
 		"compare":         optCmd("compare", "left# right# out# mode", handleCompare),
 		"compare-engines": optCmd("compare-engines", "plan# batch# block:ss out# ledger#", handleCompareEngines),
-		"compare-plan":    optCmd("compare-plan", "left-config:ss right-config:ss bundle:ss mode=engine schedule experiment-id dry-run:b+ out$", handleComparePlan),
+		"compare-plan":    optCmd("compare-plan", "left-config:ss right-config:ss bundle:ss mode=engine schedule experiment-id washout-min-seconds:f=-1 washout-temp-tolerance:f=-1 washout-freq-drop-pct:f=-1 dry-run:b+ out$", handleComparePlan),
 		"matrix":          sub("matrix", "run", map[string]func([]string) int{"run": optCmd("matrix run", "plan!$ out!$ reports-root prune-raw:b+ json:b+", handleMatrixRun)}),
 		"mcp": optCmd("mcp", "", func(*parsedOpts) int {
 			if err := matrix.NewMCPServer(effectiveVersion()).Serve(os.Stdin, os.Stdout); err != nil {
@@ -241,9 +241,15 @@ func handleCompareEngines(a *parsedOpts) int {
 func handleComparePlan(a *parsedOpts) int {
 	const cmd = "compare-plan"
 	mode := strings.ToLower(strings.TrimSpace(a.s("mode")))
+	washMin, washTemp, washFreq := a.fp("washout-min-seconds"), a.fp("washout-temp-tolerance"), a.fp("washout-freq-drop-pct")
+	hasWash := washMin != nil || washTemp != nil || washFreq != nil
 	if c := checkArgs(cmd,
 		argCheck{mode != "engine" && mode != "tuning", fmt.Sprintf("invalid --mode %q: expected engine or tuning", a.s("mode"))},
 		argCheck{a.has("schedule") && mode != "tuning", "--schedule is only supported with --mode tuning"},
+		argCheck{hasWash && mode != "tuning", "--washout-* options are only supported with --mode tuning"},
+		argCheck{washMin != nil && (math.IsNaN(*washMin) || math.IsInf(*washMin, 0) || *washMin < 0), "--washout-min-seconds must be a non-negative finite number"},
+		argCheck{washTemp != nil && (math.IsNaN(*washTemp) || math.IsInf(*washTemp, 0) || *washTemp <= 0), "--washout-temp-tolerance must be a positive finite number"},
+		argCheck{washFreq != nil && (math.IsNaN(*washFreq) || math.IsInf(*washFreq, 0) || *washFreq <= 0 || *washFreq >= 100), "--washout-freq-drop-pct must be a finite percentage in (0, 100)"},
 		argCheck{len(a.ss("left-config")) == 0, "--left-config is required"},
 		argCheck{len(a.ss("right-config")) == 0, "--right-config is required"},
 	); c >= 0 {
@@ -261,6 +267,7 @@ func handleComparePlan(a *parsedOpts) int {
 		plan, err := config.FreezeTuningComparisonPlan(config.TuningComparisonPlanOptions{
 			LeftConfigs: a.ss("left-config"), RightConfigs: a.ss("right-config"), Bundles: a.ss("bundle"),
 			Schedule: a.s("schedule"), ExperimentID: a.s("experiment-id"), HasExperimentID: hasExpID, Destination: resolvedOut,
+			WashoutMinSeconds: washMin, WashoutMaxTempDeltaC: washTemp, WashoutMaxFreqDropPct: washFreq,
 		})
 		return emitPlanResult(cmd, dryRun, resolvedOut, plan, err)
 	}

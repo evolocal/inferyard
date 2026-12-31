@@ -57,9 +57,11 @@ type CLITuneRequest struct {
 	System        string
 	StateDir      string
 	BaseExtraArgs []string
-	Options       AutoTuneOptions
-	FactsOverride any
-	ProbeFn       CLITuneProbeFunc
+	Options        AutoTuneOptions
+	FactsOverride  any
+	ProbeFn        CLITuneProbeFunc
+	ThermalSampler platforms.HostThermalSampler
+	WashoutClock   *WashoutClock
 }
 
 type cliPlannedArm struct {
@@ -249,6 +251,9 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 		}
 		onProgress(prog)
 	}
+
+	washSampler, initialThermal, closeWashSampler := openCLIWashoutSession(ctx, req)
+	defer closeWashSampler()
 
 	emit("baseline", "baseline", "measuring baseline performance")
 	baseRes, baseErr := probe(ctx, req, "baseline", nil, pairsPerProbe)
@@ -519,8 +524,8 @@ func RunCLITune(ctx context.Context, req CLITuneRequest, onProgress func(AutoTun
 		}, nil
 	}
 	emit("confirming", winner.name, "running paired ABBA confirmation")
-	abbaOK, abbaBaseDecode, abbaCandDecode, abbaGainPct, abbaMemSaved, abbaCandMem, abbaPairs, abbaFaster, abbaRes, abbaErr := runCLIABBA(
-		ctx, req, probe, winner, baseRes, use, roomGoal, pairsPerProbe,
+	abbaOK, abbaBaseDecode, abbaCandDecode, abbaGainPct, abbaMemSaved, abbaCandMem, abbaPairs, abbaFaster, abbaRes, abbaErr := runCLIABBAWithWashout(
+		ctx, req, probe, winner, baseRes, use, roomGoal, pairsPerProbe, mode, budgetDeadline, washSampler, initialThermal, emit,
 	)
 	if ctx.Err() != nil || errors.Is(abbaErr, context.Canceled) {
 		return AutoTuneResult{Outcome: "cancelled", Supported: true, Message: "cancelled"}, nil
@@ -931,92 +936,22 @@ func runCLIABBA(
 	abbaRes ABBAResult,
 	err error,
 ) {
-	b1, err := probe(ctx, req, "abba_base_1", nil, pairsPerProbe)
-	if err != nil {
-		return false, 0, 0, 0, 0, 0, 0, 0, ABBAResult{}, err
+	localReq := req
+	if localReq.ProbeFn == nil && probe != nil {
+		localReq.ProbeFn = probe
 	}
-	c1, err := probe(ctx, req, "abba_cand_1", winner.args, pairsPerProbe)
-	if err != nil {
-		return false, 0, 0, 0, 0, 0, 0, 0, ABBAResult{}, err
-	}
-	c2, err := probe(ctx, req, "abba_cand_2", winner.args, pairsPerProbe)
-	if err != nil {
-		return false, 0, 0, 0, 0, 0, 0, 0, ABBAResult{}, err
-	}
-	b2, err := probe(ctx, req, "abba_base_2", nil, pairsPerProbe)
-	if err != nil {
-		return false, 0, 0, 0, 0, 0, 0, 0, ABBAResult{}, err
-	}
-
-	b1 = normalizeCLIProbeResult(b1, pairsPerProbe)
-	c1 = normalizeCLIProbeResult(c1, pairsPerProbe)
-	c2 = normalizeCLIProbeResult(c2, pairsPerProbe)
-	b2 = normalizeCLIProbeResult(b2, pairsPerProbe)
-
-	base1Primary := cliPrimarySamples(refBase, b1, use)
-	cand1Primary := cliPrimarySamples(refBase, c1, use)
-	cand2Primary := cliPrimarySamples(refBase, c2, use)
-	base2Primary := cliPrimarySamples(refBase, b2, use)
-	allCandPrimary := append(slices.Clone(cand1Primary), cand2Primary...)
-
-	var pairedDeltas []float64
-	pairAndRecord := func(bSamples, cSamples []float64) {
-		n := min(len(bSamples), len(cSamples))
-		for i := range n {
-			if bSamples[i] <= 0 || !isFinite(bSamples[i]) || !isFinite(cSamples[i]) {
-				continue
-			}
-			totalPairs++
-			if cSamples[i] > bSamples[i] {
-				fasterPairs++
-			}
-			pairedDeltas = append(pairedDeltas, (cSamples[i]-bSamples[i])/bSamples[i])
-		}
-	}
-	pairAndRecord(base1Primary, cand1Primary)
-	pairAndRecord(base2Primary, cand2Primary)
-
-	abbaNoiseBand := cliSpeedMinGainPct
-	if roomGoal && winner.isRoomSaver {
-		abbaNoiseBand = (1.0 - cliRoomMinSpeedRatio) * 100.0
-	}
-	abbaRes = EvaluateABBA(ABBASeries{
-		Base1:          base1Primary,
-		Cand:           allCandPrimary,
-		Base2:          base2Primary,
-		HigherIsBetter: true,
-		PairedDeltas:   pairedDeltas,
-		NoiseBandPct:   abbaNoiseBand,
-	})
-
-	allBaseDecode := append(slices.Clone(b1.DecodeSamples), b2.DecodeSamples...)
-	allCandDecode := append(slices.Clone(c1.DecodeSamples), c2.DecodeSamples...)
-	baseDecode = Percentile(allBaseDecode, 0.50)
-	candDecode = Percentile(allCandDecode, 0.50)
-
-	if abbaRes.DeltaPct != nil {
-		gainPct = *abbaRes.DeltaPct
-	} else if baseDecode > 0 {
-		gainPct = (candDecode - baseDecode) / baseDecode * 100.0
-	}
-
-	baseMem := maxPositiveFloat(b1.PeakMemoryMiB, b2.PeakMemoryMiB)
-	candMemMiB = maxPositiveFloat(c1.PeakMemoryMiB, c2.PeakMemoryMiB)
-	if baseMem > 0 && candMemMiB > 0 {
-		memSavedPct = (baseMem - candMemMiB) / baseMem * 100.0
-	}
-
-	if roomGoal && memSavedPct >= cliRoomMinSavedPct && baseDecode > 0 && candDecode/baseDecode >= cliRoomMinSpeedRatio && abbaRes.Verdict != VerdictFailed && abbaRes.Verdict != VerdictBlocked && abbaRes.Stable {
-		confirmed = true
-	} else if abbaRes.Verdict == VerdictPassed && gainPct >= cliSpeedMinGainPct {
-		confirmed = true
-	}
-	return confirmed, baseDecode, candDecode, gainPct, memSavedPct, candMemMiB, totalPairs, fasterPairs, abbaRes, nil
+	return runCLIABBAWithWashout(
+		ctx, localReq, probe, winner, refBase, use, roomGoal, pairsPerProbe,
+		normalizeCLITuneMode(localReq.Options.Mode), time.Time{}, localReq.ThermalSampler, ThermalReading{}, nil,
+	)
 }
 
 func cliABBAUnconfirmedOutcome(abbaRes ABBAResult) (outcome, errCode, msg string) {
 	if abbaRes.DriftP10 != nil && !abbaRes.Stable {
 		return VerdictLeaning, "abba_baseline_drift", "ABBA baseline drift exceeded limit; downgraded to leaning"
+	}
+	if hasABBAThermalConfounder(abbaRes.Washout) {
+		return VerdictLeaning, "abba_thermal_carryover", "ABBA thermal carryover or throttling exceeded limit; downgraded to leaning"
 	}
 	if abbaRes.Verdict == VerdictLeaning {
 		return VerdictLeaning, "abba_unconfirmed", "ABBA confirmation downgraded result to leaning"

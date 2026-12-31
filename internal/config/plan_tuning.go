@@ -3,6 +3,7 @@ package config
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,8 +15,11 @@ import (
 )
 
 const (
-	TuningComparisonPlanDefinition = "tuning-comparison-plan.v1"
-	TuningScheduleABBA             = "abba"
+	TuningComparisonPlanDefinition     = "tuning-comparison-plan.v1"
+	TuningScheduleABBA                 = "abba"
+	DefaultTuningWashoutMinSeconds     = 0.0
+	DefaultTuningWashoutMaxTempDeltaC  = 3.0
+	DefaultTuningWashoutMaxFreqDropPct = 5.0
 )
 
 var (
@@ -35,14 +39,31 @@ type TuningComparisonSlot struct {
 	BundleSHA256 string `json:"bundle_sha256"`
 }
 
+type TuningWashoutPolicy struct {
+	MinSeconds     float64 `json:"min_seconds"`
+	MaxTempDeltaC  float64 `json:"max_temp_delta_c"`
+	MaxFreqDropPct float64 `json:"max_freq_drop_pct"`
+}
+
+func DefaultTuningWashoutPolicy() TuningWashoutPolicy {
+	return TuningWashoutPolicy{
+		MinSeconds:     DefaultTuningWashoutMinSeconds,
+		MaxTempDeltaC:  DefaultTuningWashoutMaxTempDeltaC,
+		MaxFreqDropPct: DefaultTuningWashoutMaxFreqDropPct,
+	}
+}
+
 type TuningComparisonPlanOptions struct {
-	LeftConfigs     []string
-	RightConfigs    []string
-	Bundles         []string
-	Schedule        string
-	ExperimentID    string
-	HasExperimentID bool
-	Destination     string
+	LeftConfigs           []string
+	RightConfigs          []string
+	Bundles               []string
+	Schedule              string
+	ExperimentID          string
+	HasExperimentID       bool
+	Destination           string
+	WashoutMinSeconds     *float64
+	WashoutMaxTempDeltaC  *float64
+	WashoutMaxFreqDropPct *float64
 }
 
 type FrozenTuningPlan struct {
@@ -58,6 +79,66 @@ type FrozenTuningPlan struct {
 	Bundle       map[string]any
 	BundleKey    string
 	BundleSHA256 string
+	Washout      TuningWashoutPolicy
+}
+
+func resolveTuningWashoutPolicy(opts TuningComparisonPlanOptions) (TuningWashoutPolicy, error) {
+	pol := DefaultTuningWashoutPolicy()
+	if opts.WashoutMinSeconds != nil {
+		v := *opts.WashoutMinSeconds
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return TuningWashoutPolicy{}, planContractErr("compare_plan.washout.min_seconds", "must be a non-negative finite number")
+		}
+		pol.MinSeconds = v
+	}
+	if opts.WashoutMaxTempDeltaC != nil {
+		v := *opts.WashoutMaxTempDeltaC
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			return TuningWashoutPolicy{}, planContractErr("compare_plan.washout.max_temp_delta_c", "must be a positive finite number")
+		}
+		pol.MaxTempDeltaC = v
+	}
+	if opts.WashoutMaxFreqDropPct != nil {
+		v := *opts.WashoutMaxFreqDropPct
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v >= 100 {
+			return TuningWashoutPolicy{}, planContractErr("compare_plan.washout.max_freq_drop_pct", "must be a finite percentage in (0, 100)")
+		}
+		pol.MaxFreqDropPct = v
+	}
+	return pol, nil
+}
+
+func parseFrozenTuningWashout(raw any) (TuningWashoutPolicy, error) {
+	pol := DefaultTuningWashoutPolicy()
+	if raw == nil {
+		return pol, nil
+	}
+	m, ok := asMap(raw)
+	if !ok {
+		return TuningWashoutPolicy{}, planContractErr("plan.washout", "washout policy must be an object")
+	}
+	if v, exists := m["min_seconds"]; exists && v != nil {
+		f, okF := asFloat64(v)
+		if !okF || f < 0 {
+			return TuningWashoutPolicy{}, planContractErr("plan.washout.min_seconds", "must be a non-negative finite number")
+		}
+		pol.MinSeconds = f
+	}
+	if v, exists := m["max_temp_delta_c"]; exists && v != nil {
+		f, okF := asFloat64(v)
+		if !okF || f <= 0 {
+			return TuningWashoutPolicy{}, planContractErr("plan.washout.max_temp_delta_c", "must be a positive finite number")
+		}
+		pol.MaxTempDeltaC = f
+	}
+	if v, exists := m["max_freq_drop_pct"]; exists && v != nil {
+		f, okF := asFloat64(v)
+		if !okF || f <= 0 || f >= 100 {
+			return TuningWashoutPolicy{}, planContractErr("plan.washout.max_freq_drop_pct", "must be a finite percentage in (0, 100)")
+		}
+		pol.MaxFreqDropPct = f
+	}
+	return pol, nil
 }
 
 func NormalizeTuningSchedule(raw string) (string, []string, error) {
@@ -70,6 +151,10 @@ func NormalizeTuningSchedule(raw string) (string, []string, error) {
 
 func FreezeTuningComparisonPlan(opts TuningComparisonPlanOptions) (map[string]any, error) {
 	schedule, sides, err := NormalizeTuningSchedule(opts.Schedule)
+	if err != nil {
+		return nil, err
+	}
+	washout, err := resolveTuningWashoutPolicy(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -138,8 +223,14 @@ func FreezeTuningComparisonPlan(opts TuningComparisonPlanOptions) (map[string]an
 		"plan_sha256": strings.Repeat("0", 64), "experiment_id": expID, "mode": "tuning", "schedule": schedule, "engine_family": family,
 		"model":  map[string]any{"display_name": strAt(modelDoc, "display_name"), "local_path": strAt(modelDoc, "local_path"), "repo": strAt(modelDoc, "repo")},
 		"bundle": map[string]any{"key": leftKey, "bundle_id": strAt(leftEntry.bundle, "bundle_id"), "version": strAt(leftEntry.bundle, "version"), "path": bundlePath, "sha256": bundleSHA},
-		"sides":  map[string]any{"a": sideDesc("baseline", "config-a.json", shaA, cfgA), "b": sideDesc("candidate", "config-b.json", shaB, cfgB)},
-		"slots":  slotList, "limitations": deepCopyValue(defaultTuningPlanLimitations),
+		"sides": map[string]any{"a": sideDesc("baseline", "config-a.json", shaA, cfgA), "b": sideDesc("candidate", "config-b.json", shaB, cfgB)},
+		"slots": slotList,
+		"washout": map[string]any{
+			"min_seconds":       washout.MinSeconds,
+			"max_temp_delta_c":  washout.MaxTempDeltaC,
+			"max_freq_drop_pct": washout.MaxFreqDropPct,
+		},
+		"limitations": deepCopyValue(defaultTuningPlanLimitations),
 	}
 	if plan["plan_sha256"], err = PlanHash(plan); err != nil {
 		return nil, err
@@ -243,7 +334,15 @@ func ReadFrozenTuningPlan(planPath string) (*FrozenTuningPlan, error) {
 		}
 		slots[i] = TuningComparisonSlot{int(blockNum), side, strAt(rs, "bundle_key"), strAt(rs, "workload_id"), want[0], want[1], bndPath, bndSHA}
 	}
-	return &FrozenTuningPlan{root, resolvedFile, plan, schedule, slots, cfgA, cfgB, shaA, shaB, bndDoc, bndKey, bndSHA}, nil
+	washout, err := parseFrozenTuningWashout(plan["washout"])
+	if err != nil {
+		return nil, err
+	}
+	return &FrozenTuningPlan{
+		Root: root, PlanPath: resolvedFile, Plan: plan, Schedule: schedule, Slots: slots,
+		ConfigA: cfgA, ConfigB: cfgB, ConfigASHA: shaA, ConfigBSHA: shaB,
+		Bundle: bndDoc, BundleKey: bndKey, BundleSHA256: bndSHA, Washout: washout,
+	}, nil
 }
 
 func ValidateTuningConfigPair(leftCfg, rightCfg map[string]any) []string {
