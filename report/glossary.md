@@ -12,18 +12,20 @@
 
 | 中文标准术语 | English Standard Term | 定义与口径说明 |
 | :--- | :--- | :--- |
-| **测评** | **Benchmark** | 对本地模型服务执行确定性质量、速度或资源测量的统称（全仓统一用“测评”，不混用“评测”或“基准测试”）。 |
-| **常规测评** | **Standard Benchmark** | 按固定测评题集执行的常规质量与性能测评（默认运行 `zh-core`，可选附加 `zh-svg-pelican`）。 |
-| **测评题集** | **Task Set** | 人工审核并冻结的测试题目集合（仅 CLI 命令、文件名与 Schema 字段名保留 `bundle`；不称“题库”“题包”“套题”）。 |
+| **测评** | **Benchmark** | 对本地模型服务执行确定性题集通过率、速度或资源测量的统称（全仓统一用“测评”，不混用“评测”或“基准测试”）。 |
+| **常规测评** | **Standard Benchmark** | 按固定测评题集执行的常规题集与性能测评（默认运行 `zh-core` 作为中文指令可靠性代理指标，可选附加 `zh-svg-pelican`、`zh-os-ops`、`zh-vision` 等题集）。 |
+| **测评题集** | **Task Set** | 人工审核并冻结的测试题目集合；任何新增题集都必须在 `predicts_workload` 中说明它预测哪个真实工作负载，不得以笼统的“模型质量”概括（仅 CLI 命令、文件名与 Schema 字段名保留 `bundle`；不称“题库”“题包”“套题”）。 |
 | **测评配置** | **Benchmark Config** | 声明目标引擎、模型、启动参数与生成条件的配置文件（`config.toml`）。 |
-| **Agent 交互** | **Agent Interaction** | 在 `128K / 200K / 256K` 长上下文档位驱动真实本地编码 Agent CLI（`dima` / `codex`）经观测代理完成多轮工具调用、测量冷启动预填充、热轮次 TTFT、KV 缓存命中率、前缀稳定性与任务通过率的测评模式（套件标识 `agent-interaction`；界面不简称“专项”或“专项测评”）。 |
+| **Agent 交互** | **Agent Interaction** | 在 `128K / 200K / 256K` 长上下文档位驱动真实本地编码 Agent CLI（`dima` / `codex`）经观测代理完成多轮工具调用、测量冷启动预填充、热轮次 TTFT、KV 缓存命中率、前缀稳定性与任务通过率的测评模式，预测真实长上下文编码 Agent 排障工作负载（套件标识 `agent-interaction`；界面不简称“专项”或“专项测评”）。 |
 | **调优** | **Tune** | Studio 中自动对比多套候选组合或启动参数并推荐最优配置的模式，包含 **选组合**（**Pick Combo**）与 **调参数**（**Tune Parameters**）两种方式；运行历史归属徽章称 **优选批次**（**Config Batch**），结果状态含 **速度下限**（**Speed Floor**）、**低于下限**（**Below Floor**）、**第一轮晋级**（**Promoted**）、**未参与排名**（**Unranked**）与 **硬件已变化**（**Hardware Changed**）。 |
 | **矩阵测评** | **Matrix Run** | CLI 无人值守批量执行「引擎 × 模型 × 上下文长度 × 启动参数变体」的自动化命令（`inferyard matrix run`），与 Studio 的 **调优** 定位对应。 |
-| **`zh-core`**（**中文综合能力**） | **`zh-core`** (**Chinese Core**) | 内置 120 题中文综合测评题集，含以下 6 个固定类别（每类 20 题）：<br>• **指令遵循** ↔ **Instruction Following** (`instruction`)<br>• **信息提取** ↔ **Information Extraction** (`extraction`)<br>• **知识问答** ↔ **Grounded Q&A** (`qa`)<br>• **数学计算** ↔ **Math & Logic** (`math`)<br>• **文本分类** ↔ **Text Classification** (`classification`)<br>• **结构化输出** ↔ **Structured Output** (`structured`) |
-| **`zh-core` 得分** | **`zh-core` Score** | `zh-core` 120 道题中回答通过的题数与通过率（如 `98/120 (81.7%)`；通用比率称 **通过率** / **Pass Rate**，不混用 `zh-core accuracy`）。 |
+| **`zh-core`**（**中文指令可靠性**） | **`zh-core`** (**Chinese Instruction Reliability**) | 内置 120 题**中文指令可靠性代理指标**题集（不作为笼统的“模型质量”总评），用于预测日常中文指令执行、结构化信息抽取、受限问答与 Schema 约束 JSON 流水线等依赖严格遵循约束的工作负载，含以下 6 个固定类别（每类 20 题）：<br>• **指令遵循** ↔ **Instruction Following** (`instruction`)<br>• **信息提取** ↔ **Information Extraction** (`extraction`)<br>• **知识问答** ↔ **Grounded Q&A** (`qa`)<br>• **数学计算** ↔ **Math & Logic** (`math`)<br>• **文本分类** ↔ **Text Classification** (`classification`)<br>• **结构化输出** ↔ **Structured Output** (`structured`) |
+| **`zh-core` 得分** | **`zh-core` Score** | `zh-core` 120 道题中回答通过的题数与通过率（如 `98/120 (81.7%)`），反映中文指令可靠性代理表现，而非笼统的模型质量（通用比率称 **通过率** / **Pass Rate**，不混用 `zh-core accuracy`）。 |
 | **六类分项得分** | **Category Breakdown** | 按“指令遵循 / 信息提取 / 知识问答 / 数学计算 / 文本分类 / 结构化输出”顺序排列的单类通过题数（每项满分 `20`）。 |
-| **`zh-svg-pelican`**（**SVG 鹈鹕骑车**） | **`zh-svg-pelican`** (**SVG Pelican**) | 内置 1 道动画 SVG 绘图展示题集，原始证据保留生成内容并在 Studio 渲染预览，不计质量分。 |
-| **`zh-smoke`**（**快速检查**） | **`zh-smoke`** (**Quick Check**) | 内置 24 道轻量题集（覆盖全部 6 个质量类别，每类 4 题），用于快速检查执行链路与评分器（对外不使用 QA 黑话“冒烟测试 / Smoke”）。 |
+| **`zh-os-ops`**（**跨平台系统操作**） | **`zh-os-ops`** (**Cross-OS Operations**) | 内置 30 道跨平台虚拟系统多轮工具调用题集，预测本地 DevOps 与运维 Agent 在 Windows / Linux / macOS 终端中的多轮排障、配置修复与防误删红线防御表现。 |
+| **`zh-vision`**（**中文视觉与多模态**） | **`zh-vision`** (**Chinese Vision**) | 内置 30 道中文视觉多模态题集（34 张图），预测本地多模态助手处理中文文档 OCR、图表读数、表格版面结构解析、空间定位与开发截图多图对比的表现。 |
+| **`zh-svg-pelican`**（**SVG 鹈鹕骑车**） | **`zh-svg-pelican`** (**SVG Pelican**) | 内置 1 道动画 SVG 绘图展示题集，原始证据保留生成内容并在 Studio 渲染预览，不计分（仅作一次性 SVG 视觉直出定性预览，不作为定量工作负载预测指标）。 |
+| **`zh-smoke`**（**快速检查**） | **`zh-smoke`** (**Quick Check**) | 内置 24 道轻量快筛题集（覆盖全部 6 个类别，每类 4 题），仅预测基础推理链路、模板与评分器是否通畅，不能外推为生产工作负载能力（对外不使用 QA 黑话“冒烟测试 / Smoke”）。 |
 | **续测** | **Resume** | 从中断或未完成的测评记录继续执行剩余题目或配置（不混用“续跑”“断点续跑”）。 |
 | **测评报告** / **原始证据** | **Benchmark Report** / **Raw Evidence** | 原始证据指落盘封存的逐题输入输出、计时与资源采样；测评报告指由原始证据离线核验后生成的 `studio.json` 报告。 |
 | **工作区** / **设备检查** | **Workspace** / **Device Check** | 存放结果、模型、引擎与报告的统一根目录；启动前的只读硬件与环境检查在界面统一称 **设备检查**（不向用户暴露 `Preflight` / “预检”）。 |

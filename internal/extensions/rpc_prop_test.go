@@ -273,13 +273,14 @@ func TestPropManifestHandshakeRequiresMatchingNonEmptyID(t *testing.T) {
 		var err error
 		if targetKind == "eval" {
 			ext, newErr := NewEvalExtension(baseTmp, &EvalManifest{
-				SchemaVersion: EvalManifestSchemaVersion,
-				ID:            evalID,
-				Version:       "1.0.0",
-				DisplayName:   "Prop Eval",
-				Command:       helperCmd,
-				Args:          helperArgs,
-				Env:           map[string]string{propExtManifestHelperEnv: helperPayload},
+				SchemaVersion:    EvalManifestSchemaVersion,
+				ID:               evalID,
+				Version:          "1.0.0",
+				DisplayName:      "Prop Eval",
+				PredictsWorkload: "Property test eval handshake workload",
+				Command:          helperCmd,
+				Args:             helperArgs,
+				Env:              map[string]string{propExtManifestHelperEnv: helperPayload},
 			})
 			if newErr != nil {
 				rt.Fatalf("NewEvalExtension: %v", newErr)

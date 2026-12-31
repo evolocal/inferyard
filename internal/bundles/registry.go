@@ -127,6 +127,10 @@ func loadCatalogOnce() (map[string]any, []map[string]any, error) {
 				cachedCatalogE = packageResourceErr()
 				return
 			}
+			if !hasBilingualLocalizedText(entry["predicts_workload"]) {
+				cachedCatalogE = packageResourceErr()
+				return
+			}
 			if hints, exists := entry["execution_hints"]; exists {
 				if err := validateExecutionHints(hints, "catalog.execution_hints"); err != nil {
 					cachedCatalogE = packageResourceErr()
@@ -397,10 +401,36 @@ func RecommendedContextSize(bundle map[string]any, name string) int {
 	}
 }
 
+func hasBilingualLocalizedText(v any) bool {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	en, okEn := m["en"].(string)
+	zh, okZh := m["zh-Hans"].(string)
+	return okEn && okZh && strings.TrimSpace(en) != "" && strings.TrimSpace(zh) != ""
+}
+
+func hasNonEmptyLocalizedText(v any) bool {
+	if s, ok := v.(string); ok {
+		return strings.TrimSpace(s) != ""
+	}
+	m, ok := v.(map[string]any)
+	if !ok || len(m) == 0 {
+		return false
+	}
+	for _, raw := range m {
+		if s, ok := raw.(string); ok && strings.TrimSpace(s) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func EffectiveMetadata(bundle map[string]any, name string) map[string]any {
 	meta := map[string]any{}
 	if entry := matchingCatalogEntry(bundle, name); entry != nil {
-		for _, k := range []string{"display_name", "description", "tags"} {
+		for _, k := range []string{"display_name", "description", "predicts_workload", "tags"} {
 			if v, exists := entry[k]; exists {
 				meta[k] = deepCopyValue(v)
 			}

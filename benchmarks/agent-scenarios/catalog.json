@@ -14,6 +14,10 @@
         "zh-Hans": "在 128K–200K 上下文下通过多轮工具调用排查并修复跨模块配置与逻辑缺陷",
         "en": "Multi-turn tool-calling codebase debugging and verification inside a 128K–200K context window"
       },
+      "predicts_workload": {
+        "zh-Hans": "真实本地编码 Agent（dima / codex 等）在 128K–256K 长上下文仓库中多轮调用工具排障，并保持 KV 缓存命中与低热首字延迟",
+        "en": "Real local coding agents (dima, codex, etc.) performing multi-turn tool-calling debugging in 128K–256K repositories while sustaining KV cache hits and low warm TTFT"
+      },
       "default_context_tier": 204800,
       "supported_context_tiers": [131072, 204800, 262144]
     }

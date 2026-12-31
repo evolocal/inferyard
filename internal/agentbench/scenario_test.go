@@ -17,6 +17,9 @@ func TestScenarioDefinitionLoadedFromJSONDrivesMaterialization(t *testing.T) {
 	if def.ID != DefaultScenarioID || def.Version != BundleVersion || def.Seed != 20261224 || len(def.Defects) != 3 || len(def.FillerModules) != 4 {
 		t.Fatalf("unexpected embedded scenario definition: %+v", def)
 	}
+	if strings.TrimSpace(def.PredictsWorkload["en"]) == "" || strings.TrimSpace(def.PredictsWorkload["zh-Hans"]) == "" {
+		t.Fatalf("embedded scenario missing bilingual predicts_workload: %+v", def.PredictsWorkload)
+	}
 
 	customCatalog := `{
 		"schema_version": 1,
@@ -27,6 +30,7 @@ func TestScenarioDefinitionLoadedFromJSONDrivesMaterialization(t *testing.T) {
 			"default": true,
 			"display_name": {"en": "Custom Debug", "zh-Hans": "自定义排障"},
 			"description": {"en": "Driven by JSON", "zh-Hans": "由 JSON 驱动"},
+			"predicts_workload": {"en": "Multi-turn repo debugging workflow", "zh-Hans": "多轮仓库排障工作负载"},
 			"default_context_tier": 131072,
 			"supported_context_tiers": [131072]
 		}]
@@ -40,6 +44,7 @@ func TestScenarioDefinitionLoadedFromJSONDrivesMaterialization(t *testing.T) {
 		"supported_context_tiers": [131072],
 		"display_name": {"en": "Custom Debug", "zh-Hans": "自定义排障"},
 		"description": {"en": "Driven by JSON", "zh-Hans": "由 JSON 驱动"},
+		"predicts_workload": {"en": "Multi-turn repo debugging workflow", "zh-Hans": "多轮仓库排障工作负载"},
 		"defects": [
 			{"id": "BUG-01", "file": "config/limits.json", "symbol": "max_retries", "symptom": "custom-symptom-sentinel", "expected_fix": "custom-fix-sentinel"}
 		],
@@ -100,5 +105,12 @@ func TestScenarioDefinitionLoadedFromJSONDrivesMaterialization(t *testing.T) {
 	}
 	if _, err := LoadScenarioDefinitionFromFS(badFS, "custom-repo-debug-v2"); err == nil {
 		t.Fatal("expected validation failure for mismatched id / incomplete definition")
+	}
+
+	missingWorkloadFS := fstest.MapFS{
+		"benchmarks/agent-scenarios/catalog.json": &fstest.MapFile{Data: []byte(`{"schema_version":1,"scenarios":[{"id":"s1","file":"agent-scenarios/s1.json","version":"1.0.0","default":true,"display_name":{"en":"S","zh-Hans":"S"},"description":{"en":"D","zh-Hans":"D"},"default_context_tier":131072,"supported_context_tiers":[131072]}]}`)},
+	}
+	if _, err := LoadScenarioCatalogFromFS(missingWorkloadFS); err == nil || !strings.Contains(err.Error(), "predicts_workload") {
+		t.Fatalf("expected predicts_workload error for scenario catalog, got %v", err)
 	}
 }

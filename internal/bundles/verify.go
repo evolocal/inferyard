@@ -144,6 +144,9 @@ func verifyLocalBundle(resolved string) (map[string]any, error) {
 	if err := validateBundleSemantics(doc); err != nil {
 		return nil, err
 	}
+	if !hasNonEmptyLocalizedText(EffectiveMetadata(doc, name)["predicts_workload"]) {
+		return nil, &ContractError{Field: "bundle.metadata.predicts_workload", Reason: "required field missing"}
+	}
 	return verifyOne(name, raw, resolved, nil, doc)
 }
 
@@ -188,21 +191,22 @@ func verifyOne(name string, raw []byte, source string, entry, doc map[string]any
 		tags = []any{}
 	}
 	return map[string]any{
-		"name":            name,
-		"bundle_id":       doc["bundle_id"],
-		"version":         doc["version"],
-		"language":        doc["language"],
-		"task_protocol":   doc["task_protocol"],
-		"case_count":      len(cases),
-		"categories":      categories,
-		"default":         isDefault,
-		"display_name":    meta["display_name"],
-		"description":     meta["description"],
-		"tags":            tags,
-		"execution_hints": hints,
-		"content_sha256":  digest,
-		"file_sha256":     sha256Hex(raw),
-		"source":          source,
+		"name":              name,
+		"bundle_id":         doc["bundle_id"],
+		"version":           doc["version"],
+		"language":          doc["language"],
+		"task_protocol":     doc["task_protocol"],
+		"case_count":        len(cases),
+		"categories":        categories,
+		"default":           isDefault,
+		"display_name":      meta["display_name"],
+		"description":       meta["description"],
+		"predicts_workload": meta["predicts_workload"],
+		"tags":              tags,
+		"execution_hints":   hints,
+		"content_sha256":    digest,
+		"file_sha256":       sha256Hex(raw),
+		"source":            source,
 	}, nil
 }
 

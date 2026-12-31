@@ -316,7 +316,7 @@ for line in sys.stdin:
 	if err := os.WriteFile(filepath.Join(evalDir, "eval_judge.py"), []byte(pyJudgeEval), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	evalManifest := `{"schema_version":1,"id":"ext:live-metal-judge","version":"1.0.0","display_name":"Live Metal Judge","needs_judge":true,"command":"python3","args":["eval_judge.py"]}`
+	evalManifest := `{"schema_version":1,"id":"ext:live-metal-judge","version":"1.0.0","display_name":"Live Metal Judge","predicts_workload":"Judge-backed evaluation plumbing check","needs_judge":true,"command":"python3","args":["eval_judge.py"]}`
 	if err := os.WriteFile(filepath.Join(evalDir, "extension.json"), []byte(evalManifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func TestCheckAllRejectsInvalidManifestHandshakes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(evalDir, "bad.py"), []byte("import json,sys\nr=json.loads(sys.stdin.readline())\nsys.stdout.write(json.dumps({'jsonrpc':'2.0','id':r['id']})+'\\n')\nsys.stdout.flush()\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(evalDir, "extension.json"), []byte(`{"schema_version":1,"id":"ext:bad-eval","version":"1.0.0","display_name":"Bad Eval","command":"python3","args":["bad.py"]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(evalDir, "extension.json"), []byte(`{"schema_version":1,"id":"ext:bad-eval","version":"1.0.0","display_name":"Bad Eval","predicts_workload":"Negative handshake test workload","command":"python3","args":["bad.py"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	tunerDir := filepath.Join(extDir, "tuners", "bad_tuner")

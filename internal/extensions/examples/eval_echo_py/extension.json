@@ -3,6 +3,7 @@
   "id": "ext:echo-demo",
   "version": "1.0.0",
   "display_name": "Echo Demo Eval",
+  "predicts_workload": "Minimal RPC plumbing check for exact, substring, and JSON key-value custom eval extensions",
   "command": "python3",
   "args": [
     "eval_echo.py"
