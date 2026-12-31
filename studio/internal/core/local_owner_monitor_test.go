@@ -51,14 +51,10 @@ func TestCoreLocalOwnerParityHelper(_ *testing.T) {
 func startParityDaemon(t *testing.T, ops localnode.ProcessOps) (string, *localnode.Daemon) {
 	t.Helper()
 	stateDir, err := os.MkdirTemp("", "ln-core-parity-*")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
 	d, err := localnode.Start(localnode.Config{StateDir: stateDir, Version: "0.9.0", AdoptPollInterval: 50 * time.Millisecond, ProcessOps: ops})
-	if err != nil {
-		t.Fatalf("localnode.Start: %v", err)
-	}
+	must(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	return stateDir, d
 }
@@ -70,13 +66,10 @@ func dialParityCfg(stateDir, sock, clientID string) *localnode.DialConfig {
 func dialParityCLI(t *testing.T, ctx context.Context, sock, clientID string) *localnode.Client {
 	t.Helper()
 	c, err := localnode.Dial(ctx, sock)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	t.Cleanup(func() { _ = c.Close() })
-	if _, err := c.RegisterClient(ctx, clientID, localnode.ClientKindCLI); err != nil {
-		t.Fatal(err)
-	}
+	_, err = c.RegisterClient(ctx, clientID, localnode.ClientKindCLI)
+	must(t, err)
 	return c
 }
 
@@ -411,7 +404,20 @@ func TestLocalOwnerRuntimeMemorySampling(t *testing.T) {
 		return &v
 	}
 
-	stateDir, d := startParityDaemon(t, localnode.ProcessOps{})
+	var fakeWorkerPID atomic.Int64
+	stateDir, d := startParityDaemon(t, localnode.ProcessOps{
+		ReadTicks: func(pid int64) (int64, error) {
+			if wp := fakeWorkerPID.Load(); wp > 0 && pid == wp {
+				return 0, os.ErrNotExist
+			}
+			return proctree.StartTicks(pid)
+		},
+		DiscoverWorkers: func(root proctree.Identity, _ int64, _ []proctree.Identity, _ bool) ([]proctree.Identity, error) {
+			wp := root.PID + 100000
+			fakeWorkerPID.Store(wp)
+			return []proctree.Identity{{PID: root.PID, StartTicks: root.StartTicks}, {PID: wp, StartTicks: 77}, {PID: wp, StartTicks: 77}}, nil
+		},
+	})
 	extCli := dialParityCLI(t, ctx, d.SocketPath(), "cli-mem-1")
 	rec, err := extCli.StartService(ctx, localnode.StartServiceParams{
 		ServiceID: "svc-mem-1", Cmd: os.Args[0], Args: []string{"-test.run=^TestCoreLocalOwnerParityHelper$"},
@@ -428,39 +434,29 @@ func TestLocalOwnerRuntimeMemorySampling(t *testing.T) {
 	})
 
 	workerPID := rec.PID + 100000
-	if ok, wErr := d.Store().UpdateServiceWorkersIfMatch(ctx, "svc-mem-1", rec.PID, rec.StartTicks, []proctree.Identity{
-		{PID: rec.PID, StartTicks: rec.StartTicks},
-		{PID: workerPID, StartTicks: 77},
-		{PID: workerPID, StartTicks: 77},
-	}, time.Now().UTC().Format(time.RFC3339Nano)); wErr != nil || !ok {
-		t.Fatalf("UpdateServiceWorkersIfMatch: ok=%v err=%v", ok, wErr)
+	fakeWorkerPID.Store(workerPID)
+	okW, wErr := d.Store().UpdateServiceWorkersIfMatch(ctx, "svc-mem-1", rec.PID, rec.StartTicks, []proctree.Identity{{PID: rec.PID, StartTicks: rec.StartTicks}, {PID: workerPID, StartTicks: 77}, {PID: workerPID, StartTicks: 77}}, time.Now().UTC().Format(time.RFC3339Nano))
+	if wErr != nil || !okW {
+		t.Fatalf("UpdateServiceWorkersIfMatch: ok=%v err=%v", okW, wErr)
 	}
-
 	ws := initTestWorkspace(t)
-	s1 := newTestService(t, ws, func(o *Options) {
-		o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-mem-1")
-	})
+	s1 := newTestService(t, ws, func(o *Options) { o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-mem-1") })
 	s1.withLock(func() { s1.runtimeMemInterval = 40 * time.Millisecond })
-
 	subCh, unsub, cur := s1.SubscribeRuntime()
 	defer unsub()
-
 	ev1 := waitBusEvent(t, s1, subCh, &cur, "services.memory", nil, 5*time.Second)
 	var p1 struct {
 		Services []EngineState `json:"services"`
 		Engine   EngineState   `json:"engine"`
 	}
-	if err := json.Unmarshal(ev1.Data, &p1); err != nil {
-		t.Fatalf("unmarshal services.memory: %v", err)
-	}
+	must(t, json.Unmarshal(ev1.Data, &p1))
 	if p1.Engine.ServiceID != "svc-mem-1" || p1.Engine.RuntimeMemoryGB == nil || *p1.Engine.RuntimeMemoryGB != 4.25 {
 		t.Fatalf("unexpected services.memory engine payload: %+v", p1.Engine)
 	}
 	pidsMu.Lock()
 	gotPIDs := slices.Clone(capturedPIDs)
 	pidsMu.Unlock()
-	wantPIDs := []int{int(rec.PID), int(workerPID)}
-	if !slices.Equal(gotPIDs, wantPIDs) {
+	if wantPIDs := []int{int(rec.PID), int(workerPID)}; !slices.Equal(gotPIDs, wantPIDs) {
 		t.Fatalf("sampled PIDs = %v, want %v", gotPIDs, wantPIDs)
 	}
 	if st, ok := s1.ManagedService("svc-mem-1"); !ok || st.RuntimeMemoryGB == nil || *st.RuntimeMemoryGB != 4.25 {
@@ -469,19 +465,14 @@ func TestLocalOwnerRuntimeMemorySampling(t *testing.T) {
 	if sum := s1.CurrentServiceMemorySummary(); sum.UsedGB != 4.25 {
 		t.Fatalf("CurrentServiceMemorySummary().UsedGB = %v, want 4.25", sum.UsedGB)
 	}
-	slice, _, rErr := s1.ReadNodeRuntime(LocalNodeID)
-	if rErr != nil || len(slice.Services) != 1 || slice.Services[0].RuntimeMemoryGB == nil || *slice.Services[0].RuntimeMemoryGB != 4.25 {
+	if slice, _, rErr := s1.ReadNodeRuntime(LocalNodeID); rErr != nil || len(slice.Services) != 1 || slice.Services[0].RuntimeMemoryGB == nil || *slice.Services[0].RuntimeMemoryGB != 4.25 {
 		t.Fatalf("ReadNodeRuntime missing RuntimeMemoryGB: err=%v services=%+v", rErr, slice.Services)
 	}
-
 	rssBits.Store(math.Float64bits(5.75))
-	waitBusEvent(t, s1, subCh, &cur, "services.memory", func(ev Event) bool {
-		return strings.Contains(string(ev.Data), "5.75")
-	}, 5*time.Second)
+	waitBusEvent(t, s1, subCh, &cur, "services.memory", func(ev Event) bool { return strings.Contains(string(ev.Data), "5.75") }, 5*time.Second)
 	if sum := s1.CurrentServiceMemorySummary(); sum.UsedGB != 5.75 {
 		t.Fatalf("updated CurrentServiceMemorySummary().UsedGB = %v, want 5.75", sum.UsedGB)
 	}
-
 	if _, stopErr := s1.StopManagedService("svc-mem-1"); stopErr != nil {
 		t.Fatalf("StopManagedService: %+v", stopErr)
 	}

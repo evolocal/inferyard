@@ -247,6 +247,13 @@ func (b *localOwnerBridge) hasCapability(cap string) bool {
 	return withMu(&b.mu, func() bool { return slices.Contains(b.capabilities, cap) })
 }
 
+func (b *localOwnerBridge) isStudioClient() bool {
+	if b == nil {
+		return false
+	}
+	return withMu(&b.mu, func() bool { return b.clientKind == localnode.ClientKindStudio })
+}
+
 func (b *localOwnerBridge) ackServiceExit(ctx context.Context, serviceID string, pid, startTicks int64) (bool, *ApiError) {
 	if b == nil || !b.hasCapability("ack_service_exit") || strings.TrimSpace(serviceID) == "" || pid <= 0 || startTicks <= 0 {
 		return false, nil

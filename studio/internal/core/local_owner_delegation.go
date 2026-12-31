@@ -18,10 +18,15 @@ import (
 	"inferyard/studio/internal/localnode"
 )
 
+func localOwnedRecordOrigin(raw string) string {
+	return normalizeEngineOrigin(cmp.Or(strings.TrimSpace(raw), EngineOriginStandalone))
+}
+
 func (b *localOwnerBridge) setCachedServices(recs []localnode.ServiceRecord) {
 	if b == nil {
 		return
 	}
+	isStudio := b.isStudioClient()
 	copied := make([]localnode.ServiceRecord, len(recs))
 	active := make(map[string]localnode.ServiceRecord, len(recs))
 	pendingExit := make(map[string]localnode.ServiceRecord)
@@ -33,7 +38,7 @@ func (b *localOwnerBridge) setCachedServices(recs []localnode.ServiceRecord) {
 		copied[i] = r
 		if isLocalOwnedVisibleState(r.State) {
 			active[r.ServiceID] = r
-		} else if r.State == localnode.ServiceStateExited && !r.ExitAcked {
+		} else if isStudio && r.State == localnode.ServiceStateExited && !r.ExitAcked && r.OwnerKind == localnode.ClientKindStudio && localOwnedRecordOrigin(r.Origin) == EngineOriginStandalone {
 			pendingExit[r.ServiceID] = r
 		}
 	}
@@ -167,10 +172,7 @@ func isLocalOwnedVisibleState(state string) bool {
 }
 
 func localOwnedRecordToEngineState(r localnode.ServiceRecord, prev EngineState, hasPrev bool, meta EngineState, hasMeta bool) EngineState {
-	origin := strings.TrimSpace(r.Origin)
-	if origin == "" {
-		origin = EngineOriginStandalone
-	}
+	origin := localOwnedRecordOrigin(r.Origin)
 	state := r.State
 	var stateErr *ApiError
 	if state == localnode.ServiceStateIdentityUnverified {

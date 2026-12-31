@@ -358,3 +358,121 @@ func TestLocalOwnerWatcherCrossSessionShutdownBusyUpgradeAndRouting(t *testing.T
 		t.Fatalf("svc-stop-eng-e survived StopEngine()")
 	}
 }
+
+func TestLocalOwnerR1RegressionsMCPOriginAndStaleRSS(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	stateDir, d := startParityDaemon(t, localnode.ProcessOps{})
+	ws := initTestWorkspace(t)
+	ts := time.Now().UTC().Format(time.RFC3339Nano)
+	exit17 := 17
+	for _, r := range []localnode.ServiceRecord{
+		{
+			ServiceID: "svc-r1-mcp", OwnerClientID: "studio-prev", OwnerKind: localnode.ClientKindStudio,
+			Cmd: "/bin/false", PID: 21001, StartTicks: 201, Retention: localnode.RetentionKeepOnExit,
+			State: localnode.ServiceStateExited, Model: "m-mcp.gguf", Engine: "llama-cpp",
+			Origin: EngineOriginStandalone, ExitCode: &exit17, CreatedAt: ts, UpdatedAt: ts,
+		},
+		{
+			ServiceID: "svc-r1-empty-origin", OwnerClientID: "studio-prev", OwnerKind: localnode.ClientKindStudio,
+			Cmd: "/bin/false", PID: 21002, StartTicks: 202, Retention: localnode.RetentionKeepOnExit,
+			State: localnode.ServiceStateExited, Model: "m-empty.gguf", Engine: "llama-cpp",
+			Origin: "", ExitCode: &exit17, CreatedAt: ts, UpdatedAt: ts,
+		},
+		{
+			ServiceID: "svc-r1-agentbench", OwnerClientID: "studio-prev", OwnerKind: localnode.ClientKindStudio,
+			Cmd: "/bin/false", PID: 21003, StartTicks: 203, Retention: localnode.RetentionKeepOnExit,
+			State: localnode.ServiceStateExited, Model: "m-ab.gguf", Engine: "llama-cpp",
+			Origin: EngineOriginAgentBench, ExitCode: &exit17, CreatedAt: ts, UpdatedAt: ts,
+		},
+	} {
+		must(t, d.Store().UpsertService(ctx, r))
+	}
+
+	mcpSvc := newTestService(t, ws, func(o *Options) {
+		cfg := dialParityCfg(stateDir, d.SocketPath(), "cli-mcp-r1")
+		cfg.ClientKind = localnode.ClientKindCLI
+		o.LocalNode = cfg
+	})
+	if err := mcpSvc.syncLocalOwnerState(ctx); err != nil {
+		t.Fatalf("mcpSvc.syncLocalOwnerState: %v", err)
+	}
+	if got := mcpSvc.ExitedServiceNotices(); len(got) != 0 {
+		t.Fatalf("CLI/MCP client must not consume Studio exit notices, got %+v", got)
+	}
+	for _, id := range []string{"svc-r1-mcp", "svc-r1-empty-origin"} {
+		rec, ok, err := d.Store().GetService(ctx, id)
+		if err != nil || !ok || rec.ExitAcked {
+			t.Fatalf("CLI/MCP client must not ack %s: ok=%v rec=%+v err=%v", id, ok, rec, err)
+		}
+	}
+
+	studioSvc := newTestService(t, ws, func(o *Options) {
+		o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-desktop-r1")
+	})
+	notices := studioSvc.ExitedServiceNotices()
+	seen := map[string]bool{}
+	for _, n := range notices {
+		seen[n.ServiceID] = true
+	}
+	if !seen["svc-r1-mcp"] || !seen["svc-r1-empty-origin"] || seen["svc-r1-agentbench"] || len(notices) != 2 {
+		t.Fatalf("expected studio notices for svc-r1-mcp and empty-origin only, got %+v", notices)
+	}
+	waitExitAcked(t, ctx, d, "svc-r1-mcp")
+	waitExitAcked(t, ctx, d, "svc-r1-empty-origin")
+	if err := mcpSvc.ShutdownWithOptions(ctx, false); err != nil {
+		t.Fatalf("mcpSvc shutdown: %v", err)
+	}
+	if err := studioSvc.ShutdownWithOptions(ctx, false); err != nil {
+		t.Fatalf("studioSvc shutdown: %v", err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var hooked atomic.Bool
+	origSampler := sampleProcessTreeRSSFunc
+	t.Cleanup(func() { sampleProcessTreeRSSFunc = origSampler })
+	sampleProcessTreeRSSFunc = func(_ []int) *float64 {
+		if hooked.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+		}
+		v := 3.5
+		return &v
+	}
+
+	extCli := dialParityCLI(t, ctx, d.SocketPath(), "cli-r1-rss")
+	_, err := extCli.StartService(ctx, localnode.StartServiceParams{
+		ServiceID: "svc-r1-rss", Cmd: os.Args[0], Args: []string{"-test.run=^TestCoreLocalOwnerParityHelper$"},
+		Env: []string{"INFERYARD_CORE_PARITY_HELPER=1"}, Retention: localnode.RetentionKeepOnExit,
+		Model: "rss.gguf", Engine: "llama-cpp", Origin: EngineOriginStandalone,
+	})
+	must(t, err)
+
+	rssSvc := newTestService(t, ws, func(o *Options) {
+		o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-rss-r1")
+	})
+	rssSvc.withLock(func() { rssSvc.runtimeMemInterval = 25 * time.Millisecond })
+	_, unsub, cur := rssSvc.SubscribeRuntime()
+	defer unsub()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for RSS sampler entry")
+	}
+	if _, err := extCli.StopService(ctx, "svc-r1-rss"); err != nil {
+		close(release)
+		t.Fatalf("extCli.StopService: %v", err)
+	}
+	close(release)
+	time.Sleep(150 * time.Millisecond)
+
+	events, _, _ := rssSvc.Bus.After(cur)
+	for _, ev := range events {
+		if ev.Type == "services.memory" && strings.Contains(string(ev.Data), "svc-r1-rss") {
+			t.Fatalf("stale services.memory published after external stop: %s", string(ev.Data))
+		}
+	}
+}

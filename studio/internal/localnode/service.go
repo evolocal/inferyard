@@ -660,16 +660,16 @@ func (d *Daemon) startService(ctx context.Context, clientID, clientKind string, 
 			d.logger().Info("localnode_service_exited", "service_id", p.ServiceID, "pid", pid)
 		}
 		var prevWorkers []proctree.Identity
+		shouldSweep := false
 		d.mu.Lock()
-		stopping := d.closing
-		if cur := d.services[p.ServiceID]; cur != nil && cur.rec.PID == pid && cur.rec.StartTicks == ticks {
+		if cur := d.services[p.ServiceID]; !d.closing && cur != nil && !cur.stopping && cur.rec.PID == pid && cur.rec.StartTicks == ticks && cur.rec.State != ServiceStateIdentityUnverified {
 			prevWorkers = slices.Clone(cur.rec.Workers)
-			stopping = stopping || cur.stopping
+			shouldSweep = true
 		}
 		d.mu.Unlock()
 		close(ms.reaped)
 		exitCode, exitReason := waitExitDetail(cmd, waitErr)
-		if !stopping {
+		if shouldSweep {
 			_ = d.sweepServiceWorkers(p.ServiceID, pid, ticks, prevWorkers)
 		}
 		d.recordExitWithDetail(p.ServiceID, pid, ticks, ServiceStateExited, exitCode, exitReason, false)

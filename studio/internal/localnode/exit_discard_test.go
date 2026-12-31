@@ -59,34 +59,41 @@ func waitForServiceRecord(t *testing.T, ctx context.Context, c *Client, id strin
 	return ServiceRecord{}
 }
 
-func TestExitCodeCaptureRestartResetAndAckServiceExit(t *testing.T) {
-	ctx := context.Background()
-	stateDir := testStateDir(t)
-	d, err := Start(Config{StateDir: stateDir, AdoptPollInterval: 50 * time.Millisecond})
+func startTestDaemonClient(t *testing.T, cfg Config, clientID string) (*Daemon, *Client) {
+	t.Helper()
+	if cfg.StateDir == "" {
+		cfg.StateDir = testStateDir(t)
+	}
+	if cfg.AdoptPollInterval == 0 {
+		cfg.AdoptPollInterval = 50 * time.Millisecond
+	}
+	d, err := Start(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-
-	c, err := Dial(ctx, d.SocketPath())
+	c, err := Dial(context.Background(), d.SocketPath())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
+	if clientID != "" {
+		if _, err := c.RegisterClient(context.Background(), clientID, ClientKindStudio); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return d, c
+}
 
-	ping, err := c.Ping(ctx)
-	if err != nil {
-		t.Fatal(err)
+func TestExitCodeCaptureRestartResetAndAckServiceExit(t *testing.T) {
+	ctx := context.Background()
+	_, c := startTestDaemonClient(t, Config{}, "")
+
+	if ping, err := c.Ping(ctx); err != nil || !slices.Contains(ping.Capabilities, "discard_service") || !slices.Contains(ping.Capabilities, "ack_service_exit") {
+		t.Fatalf("missing step 3d-1 capabilities in Ping: (%+v, %v)", ping, err)
 	}
-	if !slices.Contains(ping.Capabilities, "discard_service") || !slices.Contains(ping.Capabilities, "ack_service_exit") {
-		t.Fatalf("missing step 3d-1 capabilities in Ping: %v", ping.Capabilities)
-	}
-	reg, err := c.RegisterClient(ctx, "studio-exit", ClientKindStudio)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(reg.Capabilities, "discard_service") || !slices.Contains(reg.Capabilities, "ack_service_exit") {
-		t.Fatalf("missing step 3d-1 capabilities in RegisterClient: %v", reg.Capabilities)
+	if reg, err := c.RegisterClient(ctx, "studio-exit", ClientKindStudio); err != nil || !slices.Contains(reg.Capabilities, "discard_service") || !slices.Contains(reg.Capabilities, "ack_service_exit") {
+		t.Fatalf("missing step 3d-1 capabilities in RegisterClient: (%+v, %v)", reg, err)
 	}
 
 	exe, err := os.Executable()
@@ -94,19 +101,13 @@ func TestExitCodeCaptureRestartResetAndAckServiceExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	started42, err := c.StartService(ctx, StartServiceParams{
-		ServiceID: "svc-exit-code",
-		Cmd:       exe,
-		Args:      []string{"-test.run=^TestLocalnodeExitHelper$"},
-		Env:       []string{"INFERYARD_LOCALNODE_EXIT_MODE=code", "INFERYARD_LOCALNODE_EXIT_CODE=42"},
-		Retention: RetentionKeepOnExit,
+		ServiceID: "svc-exit-code", Cmd: exe, Args: []string{"-test.run=^TestLocalnodeExitHelper$"},
+		Env: []string{"INFERYARD_LOCALNODE_EXIT_MODE=code", "INFERYARD_LOCALNODE_EXIT_CODE=42"}, Retention: RetentionKeepOnExit,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	exited42 := waitForServiceRecord(t, ctx, c, "svc-exit-code", func(r ServiceRecord) bool {
-		return r.State == ServiceStateExited
-	})
-	if exited42.ExitCode == nil || *exited42.ExitCode != 42 || exited42.ExitReason != "" || exited42.ExitAcked {
+	if exited42 := waitForServiceRecord(t, ctx, c, "svc-exit-code", func(r ServiceRecord) bool { return r.State == ServiceStateExited }); exited42.ExitCode == nil || *exited42.ExitCode != 42 || exited42.ExitReason != "" || exited42.ExitAcked {
 		t.Fatalf("unexpected non-zero exit record: %+v", exited42)
 	}
 
@@ -133,7 +134,6 @@ func TestExitCodeCaptureRestartResetAndAckServiceExit(t *testing.T) {
 	if err != nil || p1.Revision != p0.Revision {
 		t.Fatalf("revision bumped on no-op acks: before=%d after=%d err=%v", p0.Revision, p1.Revision, err)
 	}
-
 	if ack, err := c.AckServiceExit(ctx, "svc-exit-code", started42.PID, started42.StartTicks); err != nil || !ack {
 		t.Fatalf("valid AckServiceExit = (%v, %v)", ack, err)
 	}
@@ -144,12 +144,10 @@ func TestExitCodeCaptureRestartResetAndAckServiceExit(t *testing.T) {
 	if ack, err := c.AckServiceExit(ctx, "svc-exit-code", started42.PID, started42.StartTicks); err != nil || ack {
 		t.Fatalf("repeat AckServiceExit = (%v, %v)", ack, err)
 	}
-	p3, err := c.Ping(ctx)
-	if err != nil || p3.Revision != p2.Revision {
+	if p3, err := c.Ping(ctx); err != nil || p3.Revision != p2.Revision {
 		t.Fatalf("revision bumped on repeat ack: before=%d after=%d err=%v", p2.Revision, p3.Revision, err)
 	}
-	ackedRec := waitForServiceRecord(t, ctx, c, "svc-exit-code", func(r ServiceRecord) bool { return r.ExitAcked })
-	if ackedRec.ExitCode == nil || *ackedRec.ExitCode != 42 {
+	if ackedRec := waitForServiceRecord(t, ctx, c, "svc-exit-code", func(r ServiceRecord) bool { return r.ExitAcked }); ackedRec.ExitCode == nil || *ackedRec.ExitCode != 42 {
 		t.Fatalf("acked record lost exit code: %+v", ackedRec)
 	}
 
@@ -162,10 +160,7 @@ func TestExitCodeCaptureRestartResetAndAckServiceExit(t *testing.T) {
 		defer cancel()
 		_, _ = c.StopService(cleanCtx, "svc-exit-code")
 	})
-	liveRec := waitForServiceRecord(t, ctx, c, "svc-exit-code", func(r ServiceRecord) bool {
-		return r.State == ServiceStateRunning && r.PID == restarted.PID
-	})
-	if liveRec.ExitCode != nil || liveRec.ExitReason != "" || liveRec.ExitAcked {
+	if liveRec := waitForServiceRecord(t, ctx, c, "svc-exit-code", func(r ServiceRecord) bool { return r.State == ServiceStateRunning && r.PID == restarted.PID }); liveRec.ExitCode != nil || liveRec.ExitReason != "" || liveRec.ExitAcked {
 		t.Fatalf("restarted service did not reset exit fields: %+v", liveRec)
 	}
 	if ack, err := c.AckServiceExit(ctx, "svc-exit-code", restarted.PID, restarted.StartTicks); err != nil || ack {
@@ -178,36 +173,24 @@ func TestExitCodeCaptureRestartResetAndAckServiceExit(t *testing.T) {
 		t.Fatalf("stopped service must not ack: (%v, %v)", ack, err)
 	}
 
-	if _, err := c.StartService(ctx, StartServiceParams{
-		ServiceID: "svc-exit-zero",
-		Cmd:       exe,
-		Args:      []string{"-test.run=^TestLocalnodeExitHelper$"},
-		Env:       []string{"INFERYARD_LOCALNODE_EXIT_MODE=code", "INFERYARD_LOCALNODE_EXIT_CODE=0"},
-		Retention: RetentionKeepOnExit,
-	}); err != nil {
-		t.Fatal(err)
+	if rec, err := c.StartService(ctx, StartServiceParams{
+		ServiceID: "svc-exit-zero", Cmd: exe, Args: []string{"-test.run=^TestLocalnodeExitHelper$"},
+		Env: []string{"INFERYARD_LOCALNODE_EXIT_MODE=code", "INFERYARD_LOCALNODE_EXIT_CODE=0"}, Retention: RetentionKeepOnExit,
+	}); err != nil || rec.PID <= 0 {
+		t.Fatalf("start svc-exit-zero: (%+v, %v)", rec, err)
 	}
-	exited0 := waitForServiceRecord(t, ctx, c, "svc-exit-zero", func(r ServiceRecord) bool {
-		return r.State == ServiceStateExited
-	})
-	if exited0.ExitCode == nil || *exited0.ExitCode != 0 || exited0.ExitAcked {
+	if exited0 := waitForServiceRecord(t, ctx, c, "svc-exit-zero", func(r ServiceRecord) bool { return r.State == ServiceStateExited }); exited0.ExitCode == nil || *exited0.ExitCode != 0 || exited0.ExitAcked {
 		t.Fatalf("unexpected zero exit record: %+v", exited0)
 	}
 
 	if runtime.GOOS != "windows" {
 		if _, err := c.StartService(ctx, StartServiceParams{
-			ServiceID: "svc-exit-kill",
-			Cmd:       exe,
-			Args:      []string{"-test.run=^TestLocalnodeExitHelper$"},
-			Env:       []string{"INFERYARD_LOCALNODE_EXIT_MODE=kill"},
-			Retention: RetentionKeepOnExit,
+			ServiceID: "svc-exit-kill", Cmd: exe, Args: []string{"-test.run=^TestLocalnodeExitHelper$"},
+			Env: []string{"INFERYARD_LOCALNODE_EXIT_MODE=kill"}, Retention: RetentionKeepOnExit,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		exitedKill := waitForServiceRecord(t, ctx, c, "svc-exit-kill", func(r ServiceRecord) bool {
-			return r.State == ServiceStateExited
-		})
-		if exitedKill.ExitCode == nil || *exitedKill.ExitCode != 137 || exitedKill.ExitReason != "signal: killed" || exitedKill.ExitAcked {
+		if exitedKill := waitForServiceRecord(t, ctx, c, "svc-exit-kill", func(r ServiceRecord) bool { return r.State == ServiceStateExited }); exitedKill.ExitCode == nil || *exitedKill.ExitCode != 137 || exitedKill.ExitReason != "signal: killed" || exitedKill.ExitAcked {
 			t.Fatalf("unexpected SIGKILL exit record: %+v", exitedKill)
 		}
 	}
@@ -427,36 +410,89 @@ func TestAdoptedDeadServiceSetsExitAckedFalseForWhileAway(t *testing.T) {
 		},
 	}
 
-	d, err := Start(Config{StateDir: stateDir, ProcessOps: ops, AdoptPollInterval: 30 * time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
+	_, c := startTestDaemonClient(t, Config{StateDir: stateDir, ProcessOps: ops, AdoptPollInterval: 30 * time.Millisecond}, "")
 
-	c, err := Dial(ctx, d.SocketPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Close() })
-
-	deadOnAdopt := waitForServiceRecord(t, ctx, c, "svc-dead-on-adopt", func(r ServiceRecord) bool {
-		return r.State == ServiceStateExited
-	})
+	deadOnAdopt := waitForServiceRecord(t, ctx, c, "svc-dead-on-adopt", func(r ServiceRecord) bool { return r.State == ServiceStateExited })
 	if deadOnAdopt.ExitAcked || deadOnAdopt.ExitCode != nil {
 		t.Fatalf("adoptPersistedServices must leave exit_acked=false: %+v", deadOnAdopt)
 	}
 	if ack, err := c.AckServiceExit(ctx, "svc-dead-on-adopt", 99999991, 123456); err != nil || !ack {
 		t.Fatalf("AckServiceExit(svc-dead-on-adopt) = (%v, %v)", ack, err)
 	}
-
 	adoptedAlive.Store(false)
-	diesAfterAdopt := waitForServiceRecord(t, ctx, c, "svc-dies-after-adopt", func(r ServiceRecord) bool {
-		return r.State == ServiceStateExited
-	})
+	diesAfterAdopt := waitForServiceRecord(t, ctx, c, "svc-dies-after-adopt", func(r ServiceRecord) bool { return r.State == ServiceStateExited })
 	if diesAfterAdopt.ExitAcked || diesAfterAdopt.ExitCode != nil {
 		t.Fatalf("adoptLivenessLoop must leave exit_acked=false: %+v", diesAfterAdopt)
 	}
 	if ack, err := c.AckServiceExit(ctx, "svc-dies-after-adopt", 99999992, 654321); err != nil || !ack {
 		t.Fatalf("AckServiceExit(svc-dies-after-adopt) = (%v, %v)", ack, err)
+	}
+}
+
+func TestDiscardServiceSkipsWorkerSweepOnLaterRootExit(t *testing.T) {
+	ctx := context.Background()
+	var mismatchPID, workerPIDAtomic atomic.Int64
+	var workerSignals atomic.Int32
+	ops := ProcessOps{
+		ReadTicks: func(pid int64) (int64, error) {
+			if pid == mismatchPID.Load() {
+				return 99999999, nil
+			}
+			return proctree.StartTicks(pid)
+		},
+		Signal: func(pid int64, sig os.Signal) error {
+			if w := workerPIDAtomic.Load(); w > 0 && pid == w {
+				workerSignals.Add(1)
+			}
+			return proctree.SignalPID(pid, sig)
+		},
+		DiscoverWorkers: proctree.FreshOps().DiscoverWorkers,
+	}
+	_, c := startTestDaemonClient(t, Config{ProcessOps: ops, AdoptPollInterval: 30 * time.Millisecond}, "studio-discard-worker")
+	pidFile := filepath.Join(t.TempDir(), "worker.pid")
+	exitFile := filepath.Join(t.TempDir(), "root.exit")
+	rec, err := c.StartService(ctx, StartServiceParams{
+		ServiceID: "svc-discard-worker", Family: "vllm", Cmd: os.Args[0],
+		Args: []string{"-test.run=^TestLocalnodeProcTreeHelper$"},
+		Env: []string{
+			"INFERYARD_LOCALNODE_PROCTREE_HELPER=root_with_worker",
+			"INFERYARD_PROCTREE_PID_FILE=" + pidFile,
+			"INFERYARD_PROCTREE_EXIT_FILE=" + exitFile,
+		},
+		Retention: RetentionKeepOnExit,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wPID := waitForPIDFile(t, pidFile)
+	wTicks, err := proctree.StartTicks(wPID)
+	if err != nil || wTicks <= 0 {
+		t.Fatalf("worker StartTicks(%d): %d, %v", wPID, wTicks, err)
+	}
+	workerPIDAtomic.Store(wPID)
+	t.Cleanup(func() {
+		_ = proctree.SignalPID(wPID, os.Kill)
+		_ = proctree.SignalPID(rec.PID, os.Kill)
+		waitProcessGone(t, wPID, wTicks)
+	})
+	waitForServiceRecord(t, ctx, c, "svc-discard-worker", func(r ServiceRecord) bool {
+		return slices.ContainsFunc(r.Workers, func(w proctree.Identity) bool { return w.PID == wPID && w.StartTicks == wTicks })
+	})
+	mismatchPID.Store(rec.PID)
+	if _, err := c.StopService(ctx, "svc-discard-worker"); err == nil || !strings.Contains(err.Error(), ErrIdentityUnverified.Error()) {
+		t.Fatalf("expected ErrIdentityUnverified, got %v", err)
+	}
+	if _, err := c.DiscardService(ctx, "svc-discard-worker"); err != nil {
+		t.Fatalf("DiscardService failed: %v", err)
+	}
+	mismatchPID.Store(0)
+	if err := os.WriteFile(exitFile, []byte("exit"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitProcessGone(t, rec.PID, rec.StartTicks)
+	time.Sleep(150 * time.Millisecond)
+	alive, idErr := checkIdentity(ProcessOps{}, wPID, wTicks, true)
+	if workerSignals.Load() != 0 || idErr != nil || !alive {
+		t.Fatalf("discarded service swept worker on later root exit: signals=%d alive=%v err=%v", workerSignals.Load(), alive, idErr)
 	}
 }

@@ -90,12 +90,12 @@ func (s *Service) syncLocalOwnerState(ctx context.Context) error {
 }
 
 func (s *Service) reconcileLocalOwnerExits(ctx context.Context, prevMeta map[string]EngineState, recs []localnode.ServiceRecord, whileAway bool) {
-	if s == nil || s.localOwner == nil || len(recs) == 0 || s.Closing() {
+	if s == nil || s.localOwner == nil || !s.localOwner.isStudioClient() || len(recs) == 0 || s.Closing() {
 		return
 	}
 	ws := str(workspaceRoot(s.userSettings()))
 	for _, r := range recs {
-		if r.State != localnode.ServiceStateExited || r.ExitAcked || r.OwnerKind != localnode.ClientKindStudio || normalizeEngineOrigin(r.Origin) != EngineOriginStandalone {
+		if r.State != localnode.ServiceStateExited || r.ExitAcked || r.OwnerKind != localnode.ClientKindStudio || localOwnedRecordOrigin(r.Origin) != EngineOriginStandalone {
 			continue
 		}
 		exitKey := localOwnerExitKey(r)
@@ -187,8 +187,20 @@ func (s *Service) maybeSampleLocalOwnerMemory(ctx context.Context, last *time.Ti
 			continue
 		}
 		sampled := sampleProcessTreeRSSFunc(pids)
-		if updated, changed := s.localOwner.applyMemSample(r.ServiceID, r.PID, r.StartTicks, sampled); changed && s.Bus != nil && !s.Closing() {
-			s.pub("services.memory", map[string]any{"services": s.ManagedServices(), "engine": clone(updated)})
+		if s.Closing() || (ctx != nil && ctx.Err() != nil) {
+			return
+		}
+		if s.localOwner.refreshIfChanged(ctx) != nil {
+			continue
+		}
+		if _, changed := s.localOwner.applyMemSample(r.ServiceID, r.PID, r.StartTicks, sampled); changed && s.Bus != nil && !s.Closing() {
+			services := withMu(&s.mu, s.managedServicesLocked)
+			idx := slices.IndexFunc(services, func(st EngineState) bool {
+				return st.ServiceID == r.ServiceID && st.State == "running" && st.Pid == r.PID && st.StartTicks == r.StartTicks
+			})
+			if idx >= 0 {
+				s.pub("services.memory", map[string]any{"services": services, "engine": clone(services[idx])})
+			}
 		}
 	}
 	if fullSweep && last != nil {
