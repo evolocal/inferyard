@@ -62,6 +62,7 @@ type EngineState struct {
 	StartTicks        int64                     `json:"start_ticks"`
 	Local             bool                      `json:"local"`
 	Adopted           bool                      `json:"adopted,omitempty"`
+	LeaseProtected    bool                      `json:"lease_protected,omitempty"`
 	Origin            string                    `json:"origin,omitempty"`
 	Family            string                    `json:"family,omitempty"`
 	Adapter           string                    `json:"adapter,omitempty"`

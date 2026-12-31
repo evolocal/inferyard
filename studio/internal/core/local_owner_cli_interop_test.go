@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -197,6 +198,50 @@ func TestStopAllAndReclaimProtectActivelyCLILeasedService(t *testing.T) {
 	}
 	if !slices.Contains(reclaimIDs, "svc-studio-stop-target") {
 		t.Fatalf("expected Studio standalone service to remain reclaimable: %v", reclaimIDs)
+	}
+
+	managed := s.ManagedServices()
+	var cliProj, studioProj EngineState
+	for _, st := range managed {
+		switch st.ServiceID {
+		case "cli-leased-standalone-origin":
+			cliProj = st
+		case "svc-studio-stop-target":
+			studioProj = st
+		}
+	}
+	if !cliProj.LeaseProtected {
+		t.Fatalf("expected ManagedServices() to project LeaseProtected=true for CLI-leased service: %+v", cliProj)
+	}
+	if studioProj.LeaseProtected {
+		t.Fatalf("expected ManagedServices() to project LeaseProtected=false for Studio service: %+v", studioProj)
+	}
+	cliMem := 8.0
+	cliProj.RuntimeMemoryGB = &cliMem
+	studioMem := 2.0
+	studioProj.RuntimeMemoryGB = &studioMem
+	hwSnap := json.RawMessage(`{"hardware":{"unified_memory":true,"memory_total_bytes":17179869184,"memory_available_bytes":4294967296}}`)
+	targetModel := ModelAsset{Name: "big-target.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(6 * catalog.GiB))}
+	dual := AssessDualLayerMemory(hwSnap, nil, []EngineState{cliProj, studioProj}, targetModel, "llama-cpp", 4096, nil, nil, "")
+	if dual.Live.ManagedUsedGB < 9.9 {
+		t.Fatalf("expected ManagedUsedGB to retain CLI-leased + Studio usage (~10 GiB), got %.2f", dual.Live.ManagedUsedGB)
+	}
+	if slices.Contains(dual.Live.ReclaimableServiceIDs, "cli-leased-standalone-origin") {
+		t.Fatalf("AssessDualLayerMemory must exclude CLI-leased service from reclaimable IDs: %v", dual.Live.ReclaimableServiceIDs)
+	}
+	if !slices.Contains(dual.Live.ReclaimableServiceIDs, "svc-studio-stop-target") {
+		t.Fatalf("AssessDualLayerMemory must retain Studio service in reclaimable IDs: %v", dual.Live.ReclaimableServiceIDs)
+	}
+	cliOnly := AssessDualLayerMemory(hwSnap, nil, []EngineState{cliProj}, targetModel, "llama-cpp", 4096, nil, nil, "")
+	if len(cliOnly.Live.ReclaimableServiceIDs) != 0 || cliOnly.Live.ReclaimableGB != 0 || cliOnly.Live.RunnableAfterStop {
+		t.Fatalf("CLI-only leased memory must not be marked reclaimable: %+v", cliOnly.Live)
+	}
+
+	if err := s.ReclaimManagedServiceAndWait(ctx, "cli-leased-standalone-origin"); err != nil {
+		t.Fatalf("ReclaimManagedServiceAndWait(cli): %+v", err)
+	}
+	if rec, ok, gErr := d.Store().GetService(ctx, "cli-leased-standalone-origin"); gErr != nil || !ok || rec.State != localnode.ServiceStateRunning || rec.PID != cliRec.PID {
+		t.Fatalf("ReclaimManagedServiceAndWait must not stop actively CLI-leased service: ok=%v rec=%+v err=%v", ok, rec, gErr)
 	}
 
 	if err := s.StopAllLocalOwnedServices(ctx); err != nil {
