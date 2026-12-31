@@ -92,3 +92,48 @@ func assertPerIPPairingLockout(t *testing.T, h *hub, handler http.Handler, code 
 		t.Fatalf("legitimate peer status = %d, want %d", otherRec.Code, http.StatusOK)
 	}
 }
+
+func TestDiscoveryOfferCachesVerifiedKeyWithoutCachingFailures(t *testing.T) {
+	h := startTestHub(t)
+	session, err := h.hub.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
+	must(t, err)
+
+	nonce := "0123456789abcdef0123456789abcdef"
+	key, err := DiscoveryMACKey(session.Code, nonce)
+	must(t, err)
+	validMAC := DiscoveryProbeMAC(key, nonce)
+	badMAC := strings.Repeat("0", len(validMAC))
+	if badMAC == validMAC {
+		badMAC = strings.Repeat("1", len(validMAC))
+	}
+
+	if _, ok := h.hub.verifyAndBuildDiscoveryOffer(nonce, badMAC); ok {
+		t.Fatal("verifyAndBuildDiscoveryOffer accepted invalid MAC")
+	}
+	h.hub.mu.RLock()
+	_, cachedAfterBad := h.hub.pairing.verifiedKeys[nonce]
+	h.hub.mu.RUnlock()
+	if cachedAfterBad {
+		t.Fatal("failed probe must not populate verifiedKeys")
+	}
+
+	first, ok := h.hub.verifyAndBuildDiscoveryOffer(nonce, validMAC)
+	if !ok {
+		t.Fatal("verifyAndBuildDiscoveryOffer rejected valid MAC")
+	}
+	h.hub.mu.RLock()
+	_, cachedAfterGood := h.hub.pairing.verifiedKeys[nonce]
+	h.hub.mu.RUnlock()
+	if !cachedAfterGood {
+		t.Fatal("valid probe must cache verified key for duplicate UDP retries")
+	}
+
+	second, ok := h.hub.verifyAndBuildDiscoveryOffer(nonce, validMAC)
+	if !ok || second.MAC != first.MAC {
+		t.Fatalf("cached duplicate probe mismatch: first=%+v second=%+v ok=%v", first, second, ok)
+	}
+	tampered := validMAC[:len(validMAC)-1] + map[bool]string{true: "0", false: "1"}[validMAC[len(validMAC)-1] != '0']
+	if _, ok := h.hub.verifyAndBuildDiscoveryOffer(nonce, tampered); ok {
+		t.Fatal("cached key must still reject tampered MAC")
+	}
+}

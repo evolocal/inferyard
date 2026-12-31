@@ -80,18 +80,35 @@ func (h *hub) verifyAndBuildDiscoveryOffer(nonce, macHex string) (discoveryOffer
 	}
 	h.mu.RLock()
 	_, failed := active.failedProbes[probeKey]
+	cachedKey := active.verifiedKeys[nonce]
 	sameActive := h.pairing == active
 	h.mu.RUnlock()
 	if !sameActive || failed {
 		return discoveryOffer{}, false
 	}
-	key, err := DiscoveryMACKey(session.Code, nonce)
-	if err != nil {
-		return discoveryOffer{}, false
+	key := cachedKey
+	if len(key) == 0 {
+		var err error
+		key, err = DiscoveryMACKey(session.Code, nonce)
+		if err != nil {
+			return discoveryOffer{}, false
+		}
 	}
 	if !hmac.Equal([]byte(macLower), []byte(DiscoveryProbeMAC(key, nonce))) {
 		h.recordDiscoveryFailure(active, probeKey)
 		return discoveryOffer{}, false
+	}
+	if len(cachedKey) == 0 {
+		h.mu.Lock()
+		if h.pairing == active {
+			if active.verifiedKeys == nil {
+				active.verifiedKeys = make(map[string][]byte)
+			}
+			if len(active.verifiedKeys) < 64 {
+				active.verifiedKeys[nonce] = key
+			}
+		}
+		h.mu.Unlock()
 	}
 	port := listenerPort(h.Addr())
 	if cur, _, stillOK := h.activePairingHandle(); !stillOK || cur != active || port == 0 {

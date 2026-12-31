@@ -23,7 +23,7 @@ const (
 	kvKeyWorkspace       = "workspace"
 	kvKeyModelRoots      = "model_roots"
 	kvKeyAutostart       = "autostart"
-	agentDBTimeout       = 5 * time.Second
+	agentDBTimeout       = 15 * time.Second
 	agentDBSchemaDDL     = `
 CREATE TABLE IF NOT EXISTS agent_config_kv (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS remote_services (service_id TEXT PRIMARY KEY, receipt_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
@@ -61,7 +61,7 @@ func openAgentDB(stateDir string) (*agentDB, error) {
 				}
 			}
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
 		defer cancel()
 		var ver int
 		check(db.Writer.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&ver))
@@ -103,8 +103,6 @@ func (h *agentDBRef) Close() error {
 }
 
 func withAgentDBCtx(ref *agentDBRef, stateDir string, create bool, fn func(context.Context, *agentDB) error) error {
-	ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
-	defer cancel()
 	if ref != nil {
 		ref.mu.Lock()
 		if ref.db == nil && !ref.closed && (create || agentDBFileExists(ref.stateDir)) {
@@ -116,7 +114,9 @@ func withAgentDBCtx(ref *agentDBRef, stateDir string, create bool, fn func(conte
 			}
 		}
 		if ref.db != nil || !ref.closed {
+			ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
 			err := fn(ctx, ref.db)
+			cancel()
 			ref.mu.Unlock()
 			return err
 		}
@@ -124,6 +124,8 @@ func withAgentDBCtx(ref *agentDBRef, stateDir string, create bool, fn func(conte
 		ref.mu.Unlock()
 	}
 	if strings.TrimSpace(stateDir) == "" || (!create && !agentDBFileExists(stateDir)) {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
 		return fn(ctx, nil)
 	}
 	db, err := openAgentDB(stateDir)
@@ -135,6 +137,8 @@ func withAgentDBCtx(ref *agentDBRef, stateDir string, create bool, fn func(conte
 			logging.Component("remotenode").Warn("remotenode_db_close_failed", "stage", "ephemeral_ctx", "error", cErr)
 		}
 	}()
+	ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+	defer cancel()
 	return fn(ctx, db)
 }
 

@@ -34,11 +34,11 @@ var (
 )
 
 type activePairing struct {
-	session           PairingSession
-	failedAttempts    int
-	failedProbes      map[string]struct{}
-	httpFailuresByIP  map[string]int
-	httpFailuresTotal int
+	session                           PairingSession
+	failedAttempts, httpFailuresTotal int
+	failedProbes                      map[string]struct{}
+	verifiedKeys                      map[string][]byte
+	httpFailuresByIP                  map[string]int
 }
 
 type pairingResult struct {

@@ -25,7 +25,9 @@ func TestPropLaunchSanitizePathsHostCredsAndTokenizer(t *testing.T) {
 		}
 
 		hostIP := fmt.Sprintf("127.0.0.%d", rapid.IntRange(1, 254).Draw(t, "octet"))
-		inlineFlag := "--" + rapid.StringMatching(`[a-z]{3,8}`).Draw(t, "inlineFlag")
+		inlineFlag := "--" + rapid.StringMatching(`[a-z]{3,8}`).Filter(func(s string) bool {
+			return !isSecretLaunchKey(s)
+		}).Draw(t, "inlineFlag")
 		cmdIn := []string{"/opt/bin/llama-server", "-h", hostIP, inlineFlag + "=" + relPath, "--flash-attn"}
 		cmdOut := SanitizeLaunchCommand(cmdIn)
 		for _, tok := range cmdOut {
@@ -35,6 +37,9 @@ func TestPropLaunchSanitizePathsHostCredsAndTokenizer(t *testing.T) {
 		}
 		if !slices.Contains(cmdOut, "--flash-attn") {
 			t.Fatalf("SanitizeLaunchCommand dropped benign flag from %v", cmdOut)
+		}
+		if credOut := SanitizeLaunchCommand([]string{"/opt/bin/llama-server", "-h", hostIP, "--key=" + relPath, "--flash-attn"}); credOut != nil {
+			t.Fatalf("SanitizeLaunchCommand accepted credential inline flag --key: %v", credOut)
 		}
 
 		tokEnvKey := rapid.SampledFrom([]string{"TOKENIZER_THREADS", "HF_TOKENIZER_MODE", "FAST_TOKENIZER_CACHE"}).Draw(t, "tokEnvKey")

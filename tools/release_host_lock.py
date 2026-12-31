@@ -7,6 +7,7 @@ import ctypes
 import errno
 import json
 import os
+import stat
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ except ImportError:
 
 HOST_LOCK_UNAVAILABLE_EXIT_CODE = 75
 _DEFAULT_UNIX_HOST_LOCK_DIR = Path("/var/tmp")
+_DARWIN_SHARED_HOST_LOCK_DIR = Path("/Users/Shared/inferyard-host-lock")
 _HOST_LOCK_FILENAME = "inferyard-host.lock"
 _HOST_STATE_FILENAME = "inferyard-host.state.json"
 
@@ -316,13 +318,50 @@ def _check_windows_host_lock(
     return state_summary if state_dirty else None
 
 
-def _check_unix_host_lock(lock_dir: Path | None = None) -> str | None:
-    if _FCNTL is None:
-        return "unix host lock probe unavailable (fcntl missing)"
+def _is_verified_shared_group_dir(path: Path) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode) or (st.st_mode & 0o7777) != 0o770:
+        return False
+    getuid = getattr(os, "getuid", None)
+    getegid = getattr(os, "getegid", None)
+    getgroups = getattr(os, "getgroups", None)
+    if getuid is not None and st.st_uid == getuid():
+        return True
+    if getegid is not None and st.st_gid == getegid():
+        return True
+    return getgroups is not None and st.st_gid in getgroups()
+
+
+def _unix_host_lock_dirs(
+    lock_dir: Path | None = None,
+    *,
+    default_dir: Path = _DEFAULT_UNIX_HOST_LOCK_DIR,
+    shared_dir: Path | None = None,
+) -> list[Path]:
+    if lock_dir is not None:
+        return [lock_dir]
+    candidates: list[Path] = []
     env_dir = os.environ.get("INFERYARD_HOST_LOCK_DIR", "").strip()
-    target_dir = lock_dir if lock_dir is not None else (
-        Path(env_dir) if env_dir else _DEFAULT_UNIX_HOST_LOCK_DIR
-    )
+    if env_dir:
+        candidates.append(Path(env_dir))
+    resolved_shared = shared_dir
+    if resolved_shared is None and sys.platform == "darwin":
+        resolved_shared = _DARWIN_SHARED_HOST_LOCK_DIR
+    if resolved_shared is not None and _is_verified_shared_group_dir(resolved_shared):
+        candidates.append(resolved_shared)
+    candidates.append(default_dir)
+    ordered: list[Path] = []
+    for cand in candidates:
+        if cand not in ordered:
+            ordered.append(cand)
+    return ordered
+
+
+def _check_unix_host_lock_dir(target_dir: Path) -> str | None:
+    assert _FCNTL is not None
     lock_path = target_dir / _HOST_LOCK_FILENAME
     state_path = target_dir / _HOST_STATE_FILENAME
     state_dirty, state_summary = _describe_host_state(state_path)
@@ -352,6 +391,21 @@ def _check_unix_host_lock(lock_dir: Path | None = None) -> str | None:
         os.close(fd)
 
     return state_summary if state_dirty else None
+
+
+def _check_unix_host_lock(
+    lock_dir: Path | None = None,
+    *,
+    default_dir: Path = _DEFAULT_UNIX_HOST_LOCK_DIR,
+    shared_dir: Path | None = None,
+) -> str | None:
+    if _FCNTL is None:
+        return "unix host lock probe unavailable (fcntl missing)"
+    for target_dir in _unix_host_lock_dirs(lock_dir, default_dir=default_dir, shared_dir=shared_dir):
+        reason = _check_unix_host_lock_dir(target_dir)
+        if reason is not None:
+            return reason
+    return None
 
 
 def check_host_lock(lock_dir: Path | None = None) -> str | None:

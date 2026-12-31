@@ -167,3 +167,80 @@ func TestProbeLockRootChecksFIFOAndENOTDIR(t *testing.T) {
 		t.Fatalf("FIFO Acquire err = %v, want unsafe_host_lock", err)
 	}
 }
+
+func TestSharedGroupLockDirAllows0660AndRejectsWorldAccessibleDir(t *testing.T) {
+	sharedDir := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(sharedDir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sharedDir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(sharedDir, LockFileName)
+	statePath := filepath.Join(sharedDir, StateFileName)
+	lk, err := Acquire(lockPath, statePath)
+	if err != nil {
+		t.Fatalf("Acquire in 0770 shared dir: %v", err)
+	}
+	lInfo, err := os.Lstat(lockPath)
+	if err != nil || lInfo.Mode().Perm() != 0o660 {
+		_ = lk.Release()
+		t.Fatalf("shared lock file mode = (%v, %v), want 0660", lInfo, err)
+	}
+	sInfo, err := os.Lstat(statePath)
+	if err != nil || sInfo.Mode().Perm() != 0o660 {
+		_ = lk.Release()
+		t.Fatalf("shared state file mode = (%v, %v), want 0660", sInfo, err)
+	}
+	if held, pErr := ProbeLock(lockPath); pErr != nil || !held {
+		_ = lk.Release()
+		t.Fatalf("ProbeLock in 0770 shared dir = (%v, %v), want (true, nil)", held, pErr)
+	}
+	if _, err := lk.MarkDirty("run-shared-1", "http://127.0.0.1:8080", 123, 456, "req-1", "run"); err != nil {
+		_ = lk.Release()
+		t.Fatalf("MarkDirty in 0770 shared dir: %v", err)
+	}
+	if err := lk.MarkClean(); err != nil {
+		_ = lk.Release()
+		t.Fatalf("MarkClean in 0770 shared dir: %v", err)
+	}
+	if err := lk.Release(); err != nil {
+		t.Fatalf("Release in 0770 shared dir: %v", err)
+	}
+
+	worldDir := filepath.Join(t.TempDir(), "world")
+	if err := os.Mkdir(worldDir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(worldDir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	wLock := filepath.Join(worldDir, LockFileName)
+	if err := os.WriteFile(wLock, nil, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(wLock, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Acquire(wLock, filepath.Join(worldDir, StateFileName)); !IsCode(err, ErrCodeUnsafeHostLock) {
+		t.Fatalf("0660 lock in 0775 world-accessible dir err = %v, want unsafe_host_lock", err)
+	}
+
+	privInShared := filepath.Join(t.TempDir(), "shared-priv")
+	if err := os.Mkdir(privInShared, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(privInShared, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	pLock := filepath.Join(privInShared, LockFileName)
+	if err := os.WriteFile(pLock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(pLock, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Acquire(pLock, filepath.Join(privInShared, StateFileName)); !IsCode(err, ErrCodeUnsafeHostLock) {
+		t.Fatalf("0600 lock in 0770 shared dir err = %v, want unsafe_host_lock", err)
+	}
+}

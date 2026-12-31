@@ -32,13 +32,7 @@ func (r *Redactor) Text(value string) string {
 	if r == nil || len(r.secrets) == 0 || value == "" {
 		return value
 	}
-	for _, secret := range r.secrets {
-		if strings.Contains(value, secret) {
-			r.changed.Store(true)
-			value = strings.ReplaceAll(value, secret, redactedPlaceholder)
-		}
-	}
-	return value
+	return r.Stream().Feed(value, true)
 }
 
 func (r *Redactor) HasSecrets() bool { return r != nil && len(r.secrets) > 0 }
@@ -119,18 +113,35 @@ func (s *StreamRedactor) Feed(chunk string, final bool) string {
 			out.WriteString(text[emitFrom:pos])
 			return out.String()
 		}
-		matched := 0
-		for _, sec := range s.redactor.secrets {
-			if len(sec) > matched && strings.HasPrefix(text[pos:], sec) {
-				matched = len(sec)
-			}
-		}
+		matched := s.longestMatchAt(text, pos)
 		if matched > 0 {
+			end := pos + matched
+			deferred := false
+			for k := pos + 1; k < end; k++ {
+				if !s.startBytes[text[k]] {
+					continue
+				}
+				if !final && len(text)-k < s.maxByteLen && s.isSecretPrefix(text[k:]) {
+					deferred = true
+					break
+				}
+				if ext := s.longestMatchAt(text, k); ext > 0 && k+ext > end {
+					end = k + ext
+				}
+			}
+			if deferred {
+				s.pending = text[pos:]
+				if emitFrom == 0 {
+					return text[:pos]
+				}
+				out.WriteString(text[emitFrom:pos])
+				return out.String()
+			}
 			out.WriteString(text[emitFrom:pos])
 			out.WriteString(redactedPlaceholder)
 			s.changed.Store(true)
 			s.redactor.changed.Store(true)
-			pos += matched
+			pos = end
 			emitFrom = pos
 			continue
 		}
@@ -144,6 +155,16 @@ func (s *StreamRedactor) Feed(chunk string, final bool) string {
 }
 
 func (s *StreamRedactor) Changed() bool { return s != nil && s.changed.Load() }
+
+func (s *StreamRedactor) longestMatchAt(text string, pos int) int {
+	matched := 0
+	for _, sec := range s.redactor.secrets {
+		if len(sec) > matched && strings.HasPrefix(text[pos:], sec) {
+			matched = len(sec)
+		}
+	}
+	return matched
+}
 
 func (s *StreamRedactor) isSecretPrefix(suffix string) bool {
 	for _, sec := range s.redactor.secrets {

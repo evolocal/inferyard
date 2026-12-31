@@ -19,6 +19,7 @@ type localOwnerMemSample struct {
 }
 
 type localOwnerBridge struct {
+	syncMu                     sync.Mutex
 	mu                         sync.Mutex
 	dialCfg                    localnode.DialConfig
 	socketPath                 string
@@ -260,6 +261,8 @@ func (b *localOwnerBridge) syncBusIfChangedDetailed(ctx context.Context, bus *Ev
 	if b == nil {
 		return false, nil
 	}
+	b.syncMu.Lock()
+	defer b.syncMu.Unlock()
 	ping, _, apiErr := b.pingRaw(ctx)
 	if apiErr != nil {
 		return false, apiErr

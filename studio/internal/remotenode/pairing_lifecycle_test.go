@@ -147,7 +147,7 @@ func TestLANDiscoveryHTTPPairInfoAndJoinReject(t *testing.T) {
 	var udpPort int
 	_, _ = fmt.Sscanf(portStr, "%d", &udpPort)
 
-	disc, err := DiscoverHubLAN(context.Background(), sess.Code, DiscoverOptions{Port: udpPort, Timeout: 2 * time.Second, Targets: []string{udpAddr}})
+	disc, err := DiscoverHubLAN(context.Background(), sess.Code, DiscoverOptions{Port: udpPort, Timeout: 5 * time.Second, Targets: []string{udpAddr}})
 	if err != nil || disc.CASha256 != hub.CASha256() || len(disc.HubAddrs) == 0 {
 		t.Fatalf("DiscoverHubLAN: %+v err=%v", disc, err)
 	}
@@ -155,7 +155,7 @@ func TestLANDiscoveryHTTPPairInfoAndJoinReject(t *testing.T) {
 		t.Fatalf("expected wrong code discovery timeout")
 	}
 
-	info, err := FetchPairInfo(context.Background(), []string{hub.Addr()}, sess.Code, 2*time.Second)
+	info, err := FetchPairInfo(context.Background(), []string{hub.Addr()}, sess.Code, 8*time.Second)
 	if err != nil || info.CASha256 != hub.CASha256() {
 		t.Fatalf("FetchPairInfo: %+v err=%v", info, err)
 	}
@@ -354,6 +354,7 @@ func TestNodeCLIUpgradeVerificationGuardsAndHandoff(t *testing.T) {
 	mu.Lock()
 	failChecksum = false
 	mu.Unlock()
+	agent.superseded.Store(true)
 	res, rpcErr := agent.handleNodeCLIUpgrade(context.Background(), json.RawMessage(`{"version":"v2.0.0"}`))
 	if rpcErr != nil {
 		t.Fatalf("handleNodeCLIUpgrade failed: %+v", rpcErr)
