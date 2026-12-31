@@ -965,15 +965,16 @@ func extractUpdateTarGz(archivePath, destDir string) (string, error) {
 	}
 	return "", errors.New("extracted archive does not contain inferyard-studio executable")
 }
-func applyLinuxExtracted(extractedRoot, exePath string) error {
-	targetDir := filepath.Dir(exePath)
-	if err := checkDirWritable(targetDir); err != nil {
+func applyLinuxExtracted(extractedRoot, exePath string) (err error) {
+	type repl struct{ src, dst, staged, backup string }
+	targetDir, repls := filepath.Dir(exePath), []repl{{src: filepath.Join(extractedRoot, "inferyard-studio"), dst: exePath}}
+	if err = checkDirWritable(targetDir); err != nil {
 		return newUpdateErr("update_path_unwritable", "core.update.err.linux_dir_unwritable", err)
 	}
-	type repl struct{ src, dst, staged, backup string }
-	repls := []repl{{src: filepath.Join(extractedRoot, "inferyard-studio"), dst: exePath}}
-	if cliSrc := filepath.Join(extractedRoot, "inferyard"); regularFileExists(cliSrc) {
-		repls = append(repls, repl{src: cliSrc, dst: filepath.Join(targetDir, "inferyard")})
+	for _, name := range []string{"inferyard", "inferyardd"} {
+		if src := filepath.Join(extractedRoot, name); regularFileExists(src) {
+			repls = append(repls, repl{src: src, dst: filepath.Join(targetDir, name)})
+		}
 	}
 	defer func() {
 		for _, r := range repls {
@@ -981,7 +982,6 @@ func applyLinuxExtracted(extractedRoot, exePath string) error {
 		}
 	}()
 	for i := range repls {
-		var err error
 		if repls[i].staged, err = stageCopyFile(repls[i].src, repls[i].dst, 0o755); err == nil {
 			if info, sErr := os.Lstat(repls[i].dst); sErr == nil && info.Mode().IsRegular() {
 				repls[i].backup, err = stageCopyFile(repls[i].dst, repls[i].dst, info.Mode().Perm())

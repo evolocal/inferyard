@@ -13,13 +13,16 @@ for target in darwin/arm64 windows/amd64 linux/amd64; do
   arch=${target#*/}
   output="build/$os-$arch/inferyard-studio"
   cli_output="build/$os-$arch/inferyard"
+  daemon_output="build/$os-$arch/inferyardd"
   if [ "$os" = windows ]; then
     output="$output.exe"
     cli_output="$cli_output.exe"
+    daemon_output="$daemon_output.exe"
   fi
   mkdir -p "build/$os-$arch"
   CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -tags release,mygo_noinspector -ldflags "$ldflags" -o "$output" .
   CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -ldflags "$cli_ldflags" -o "$cli_output" ../cmd/inferyard
+  CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -ldflags "$cli_ldflags" -o "$daemon_output" ./cmd/inferyardd
   printf '%s: go build exit=0\n' "$target"
 done
 mise exec -- python scripts/package.py

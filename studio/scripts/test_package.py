@@ -52,7 +52,7 @@ def fake_run(
 
 class SingleTargetPackageTests(unittest.TestCase):
     def seed_target_binaries(
-        self, root: Path, target: str, *, include_cli: bool = True
+        self, root: Path, target: str, *, include_cli: bool = True, include_daemon: bool = True
     ) -> tuple[Path, Path]:
         binary = root / "build" / target / common.executable_name(target)
         binary.parent.mkdir(parents=True, exist_ok=True)
@@ -60,6 +60,8 @@ class SingleTargetPackageTests(unittest.TestCase):
         cli_binary = root / "build" / target / common.cli_executable_name(target)
         if include_cli:
             cli_binary.write_bytes(f"cli-binary-{target}".encode())
+        if include_daemon:
+            (root / "build" / target / common.daemon_executable_name(target)).write_bytes(f"daemon-binary-{target}".encode())
         return binary, cli_binary
 
     def fake_packaging_run(
@@ -73,12 +75,8 @@ class SingleTargetPackageTests(unittest.TestCase):
             )
             self.assertTrue((staging / "Applications").is_symlink())
             self.assertEqual((staging / "Applications").readlink(), Path("/Applications"))
-            self.assertTrue(
-                (staging / "InferYard Studio.app/Contents/MacOS/inferyard-studio").is_file()
-            )
-            self.assertTrue(
-                (staging / "InferYard Studio.app/Contents/MacOS/inferyard").is_file()
-            )
+            for rel in ("inferyard-studio", "inferyard", "inferyardd"):
+                self.assertTrue((staging / f"InferYard Studio.app/Contents/MacOS/{rel}").is_file())
             self.assertTrue(
                 (staging / "InferYard Studio.app/Contents/Resources/AppIcon.icns").is_file()
             )
@@ -394,20 +392,21 @@ class SingleTargetPackageTests(unittest.TestCase):
                 )
 
         ordered = [cmd[0] for cmd in commands if cmd[0] in ("codesign", "hdiutil")]
-        self.assertEqual(ordered, ["codesign", "codesign", "hdiutil", "codesign"])
+        self.assertEqual(ordered, ["codesign", "codesign", "codesign", "hdiutil", "codesign"])
         codesign_cmds = [cmd for cmd in commands if cmd[0] == "codesign"]
         for cmd, suffix in (
             (codesign_cmds[0], "InferYard Studio.app/Contents/MacOS/inferyard"),
-            (codesign_cmds[1], "InferYard Studio.app"),
+            (codesign_cmds[1], "InferYard Studio.app/Contents/MacOS/inferyardd"),
+            (codesign_cmds[2], "InferYard Studio.app"),
         ):
             self.assertIn("--options", cmd)
             self.assertIn("runtime", cmd)
             self.assertIn("--timestamp", cmd)
             self.assertIn("--keychain", cmd)
             self.assertTrue(Path(cmd[-1]).as_posix().endswith(suffix), cmd[-1])
-        self.assertNotIn("--options", codesign_cmds[2])
-        self.assertIn("--timestamp", codesign_cmds[2])
-        self.assertTrue(codesign_cmds[2][-1].endswith(".dmg"))
+        self.assertNotIn("--options", codesign_cmds[3])
+        self.assertIn("--timestamp", codesign_cmds[3])
+        self.assertTrue(codesign_cmds[3][-1].endswith(".dmg"))
 
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, "sign_keychain requires sign_identity"):

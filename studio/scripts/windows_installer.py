@@ -158,6 +158,7 @@ def inno_path(path: Path) -> str:
 def render_windows_installer_script(archive: Path, distribution: Path, version: str) -> str:
     executable = common.executable_name("windows-amd64")
     cli_path = distribution / common.packaged_cli_relpath("windows-amd64")
+    daemon_path = distribution / common.packaged_daemon_relpath("windows-amd64")
     header = f"""[Setup]
 AppName=InferYard Studio
 AppVersion={version}
@@ -193,6 +194,7 @@ Name: "addtopath"; Description: "Add InferYard CLI (inferyard) to user PATH"
 [Files]
 Source: "{inno_path(distribution / executable)}"; DestDir: "{{app}}"; Flags: ignoreversion
 Source: "{inno_path(cli_path)}"; DestDir: "{{app}}\\bin"; Flags: ignoreversion
+Source: "{inno_path(daemon_path)}"; DestDir: "{{app}}\\bin"; Flags: ignoreversion
 Source: "{inno_path(distribution / "LICENSE")}"; DestDir: "{{app}}"; Flags: ignoreversion
 Source: "{inno_path(distribution / "THIRD_PARTY_NOTICES.txt")}"; DestDir: "{{app}}"; Flags: ignoreversion
 Source: "{inno_path(distribution / "README.txt")}"; DestDir: "{{app}}"; Flags: ignoreversion
