@@ -18,6 +18,8 @@ import (
 	"inferyard/studio/internal/localnode"
 )
 
+const primaryObservedRunningState = "running_observed"
+
 func localOwnedRecordOrigin(raw string) string {
 	return normalizeEngineOrigin(cmp.Or(strings.TrimSpace(raw), EngineOriginStandalone))
 }
@@ -63,6 +65,13 @@ func (b *localOwnerBridge) setCachedServices(recs []localnode.ServiceRecord) {
 			} else {
 				delete(b.metaByID, id)
 			}
+		} else if rec.State == localnode.ServiceStateRunning && m.State != "running" {
+			if id == primaryEngineServiceKey {
+				m.State = primaryObservedRunningState
+			} else {
+				m.State = "running"
+			}
+			b.metaByID[id] = m
 		}
 	}
 	if pRec, ok := active[primaryEngineServiceKey]; ok && (pRec.State == localnode.ServiceStateStarting || pRec.State == localnode.ServiceStateRunning) {
@@ -71,7 +80,7 @@ func (b *localOwnerBridge) setCachedServices(recs []localnode.ServiceRecord) {
 				b.metaByID = map[string]EngineState{}
 			}
 			obs := localOwnedRecordToEngineState(pRec, EngineState{}, false, EngineState{}, false)
-			obs.State = ""
+			obs.State = pickStr(pRec.State == localnode.ServiceStateRunning, primaryObservedRunningState, "")
 			b.metaByID[primaryEngineServiceKey] = obs
 		}
 	}

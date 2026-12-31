@@ -322,7 +322,11 @@ func (s *Service) localOwnerRecordByID(ctx context.Context, serviceID string) (l
 	recs, meta := s.localOwner.snapshotCached()
 	for _, r := range recs {
 		if r.ServiceID == id {
-			return r, meta[id], true, nil
+			m := meta[id]
+			if m.State == primaryObservedRunningState {
+				m.State = "running"
+			}
+			return r, m, true, nil
 		}
 	}
 	return localnode.ServiceRecord{}, EngineState{}, false, nil
@@ -351,9 +355,13 @@ func (s *Service) classifyLocalOwnerFailure(rec localnode.ServiceRecord, meta En
 	case reason != "" && rec.ExitCode == nil:
 		preloadDetail = reason
 	}
-	apiErr := classifyEngineMonitorFailure(exitCode, signal, logPath, preloadDetail, timedOut, false)
+	wasHealthy := meta.State == "running" || meta.State == primaryObservedRunningState || (meta.State == "failed" && meta.Error != nil && meta.Error.Code == "engine_exited")
+	apiErr := classifyEngineMonitorFailure(exitCode, signal, logPath, preloadDetail, timedOut, wasHealthy)
 	if apiErr != nil && reason != "" && apiErr.Code == "engine_exited" && detectServiceExitHintFromInput(rec.ExitCode, signal, []string{reason}, false, isHostLowAvailableMemory()) == ExitHintOOM {
-		return classifyEngineMonitorFailure(137, signal, logPath, "", false, false)
+		return classifyEngineMonitorFailure(137, signal, logPath, "", false, wasHealthy)
+	}
+	if !wasHealthy && apiErr != nil && apiErr.Code == "engine_exited" {
+		apiErr.Code = "engine_start_failed"
 	}
 	return apiErr
 }
@@ -372,7 +380,7 @@ func (s *Service) localOwnerBusyServicesLocked(sweepID string) []string {
 		if sweepID != "" && m.SweepID == sweepID {
 			continue
 		}
-		busy = append(busy, cmp.Or(m.ModelName, r.Model, r.ServiceID))
+		busy = append(busy, r.ServiceID)
 	}
 	return busy
 }

@@ -170,7 +170,7 @@ func (s *Service) startFromStartupLocked(st Startup, origin, ref string) (Engine
 	return state, err
 }
 func (s *Service) startManagedServiceLocked(st Startup, slug, serviceID string, reservedPort int, wantWS string) (EngineState, *ApiError) {
-	if s.localOwner != nil {
+	if s.localOwner != nil && st.Local {
 		return s.startManagedViaLocalOwner(st, slug, serviceID, reservedPort, wantWS)
 	}
 	state, cleanup, err := s.startEngineEntry(st, EngineOriginStandalone, slug, serviceID, reservedPort, wantWS)
@@ -1786,7 +1786,7 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		delete(s.reservedPorts, reservedPort)
 		s.clearExitNoticesForServiceLocked(serviceID, req.Model, req.Engine)
 	})
-	if state.Port != reservedPort || s.localOwner != nil {
+	if state.Port != reservedPort || (s.localOwner != nil && st.Local) {
 		releaseProcessPort(reservedPort)
 	}
 	reservedPort = 0

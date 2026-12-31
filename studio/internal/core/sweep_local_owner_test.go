@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -162,27 +163,38 @@ func TestSweepLocalOwnerActiveServiceBlocksSweepStrataMemoryAndUpdates(t *testin
 
 	stateDir, d := startParityDaemon(t, localnode.ProcessOps{})
 	ws := initTestWorkspace(t)
+	mustWriteFile(t, filepath.Join(ws, "models", "active-guard.gguf"), buildCoreTestGGUF("qwen3"), 0o600)
+	engBin := filepath.Join(ws, "engines", "llama-cpp-guard", "llama-server")
+	if runtime.GOOS == "windows" {
+		engBin += ".exe"
+	}
+	mustWriteFile(t, engBin, []byte("#!/bin/sh\n"), 0o755)
 	s1 := newTestService(t, ws, func(o *Options) {
 		o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-guard-1")
 	})
+	s1.postSetupWG.Wait()
 	t.Cleanup(func() {
 		c, cCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cCancel()
 		_ = s1.ShutdownWithOptions(c, false)
 	})
 
+	reg := s1.Registry()
+	modelName, engineName := reg.Models[0].Name, reg.Engines[0].Name
+	svcID := ServiceIDFor(modelName, engineName)
+
 	extCli := dialParityCLI(t, ctx, d.SocketPath(), "cli-guard-1")
 	port := freeLocalPort(t)
 	if _, err := extCli.StartService(ctx, localnode.StartServiceParams{
-		ServiceID: "svc-active-guard",
+		ServiceID: svcID,
 		Cmd:       os.Args[0],
 		Args:      []string{"-test.run=^TestCoreLocalOwnerParityHelper$"},
 		Env:       []string{"INFERYARD_CORE_PARITY_HELPER=1"},
 		Retention: localnode.RetentionKeepOnExit,
 		Endpoint:  fmt.Sprintf("http://127.0.0.1:%d", port),
 		Port:      port,
-		Model:     "active-guard.gguf",
-		Engine:    "llama-cpp-guard",
+		Model:     modelName,
+		Engine:    engineName,
 		Origin:    EngineOriginStandalone,
 	}); err != nil {
 		t.Fatalf("extCli.StartService: %v", err)
@@ -190,14 +202,14 @@ func TestSweepLocalOwnerActiveServiceBlocksSweepStrataMemoryAndUpdates(t *testin
 	t.Cleanup(func() {
 		c, cCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cCancel()
-		_, _ = extCli.StopService(c, "svc-active-guard")
+		_, _ = extCli.StopService(c, svcID)
 	})
 
-	if _, swErr := s1.claimSweepOn("sw-blocked", LocalNodeID, false); swErr == nil || swErr.Code != "conflict" || swErr.Details["reason"] != "sweep_services_running" {
-		t.Fatalf("claimSweepOn with active daemon service = %+v, want sweep_services_running", swErr)
+	if _, swErr := s1.claimSweepOn("sw-blocked", LocalNodeID, false); swErr == nil || swErr.Code != "conflict" || swErr.Details["reason"] != "sweep_services_running" || fmt.Sprint(swErr.Details["services"]) != fmt.Sprint([]string{svcID}) {
+		t.Fatalf("claimSweepOn with active daemon service = %+v, want sweep_services_running [%s]", swErr, svcID)
 	}
-	if _, _, _, _, stErr := s1.claimStrataTuneSlot(ctx, "tune-blocked", false, nil, nil); stErr == nil || stErr.Code != "conflict" || stErr.Details["reason"] != "sweep_services_running" {
-		t.Fatalf("claimStrataTuneSlot with active daemon service = %+v, want sweep_services_running", stErr)
+	if _, _, _, _, stErr := s1.claimStrataTuneSlot(ctx, "tune-blocked", false, nil, nil); stErr == nil || stErr.Code != "conflict" || stErr.Details["reason"] != "sweep_services_running" || fmt.Sprint(stErr.Details["services"]) != fmt.Sprint([]string{svcID}) {
+		t.Fatalf("claimStrataTuneSlot with active daemon service = %+v, want sweep_services_running [%s]", stErr, svcID)
 	}
 
 	capAt := time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
@@ -207,23 +219,23 @@ func TestSweepLocalOwnerActiveServiceBlocksSweepStrataMemoryAndUpdates(t *testin
 	})
 	hw := cachedHardwareMemoryBudget(testMac64Snapshot(10), false)
 	reclaimable := withMu(&s1.mu, func() []string { return s1.reclaimableServiceIDsForPoolLocked(hw, "") })
-	if !slices.Contains(reclaimable, "svc-active-guard") {
-		t.Fatalf("reclaimableServiceIDsForPoolLocked = %v, missing svc-active-guard", reclaimable)
+	if !slices.Contains(reclaimable, svcID) {
+		t.Fatalf("reclaimableServiceIDsForPoolLocked = %v, missing %s", reclaimable, svcID)
 	}
-	if dual := s1.AssessServiceMemory(StandaloneStartRequest{Model: "next.gguf", Engine: "llama-cpp", ContextSize: 8192}); !slices.Contains(dual.Live.ReclaimableServiceIDs, "svc-active-guard") {
-		t.Fatalf("AssessServiceMemory.Live.ReclaimableServiceIDs = %v, missing svc-active-guard", dual.Live.ReclaimableServiceIDs)
+	if dual := s1.AssessServiceMemory(StandaloneStartRequest{Model: "next.gguf", Engine: "llama-cpp", ContextSize: 8192}); !slices.Contains(dual.Live.ReclaimableServiceIDs, svcID) {
+		t.Fatalf("AssessServiceMemory.Live.ReclaimableServiceIDs = %v, missing %s", dual.Live.ReclaimableServiceIDs, svcID)
 	}
-	if excluded := withMu(&s1.mu, func() []string { return s1.reclaimableServiceIDsForPoolLocked(hw, "svc-active-guard") }); slices.Contains(excluded, "svc-active-guard") {
-		t.Fatalf("reclaimableServiceIDsForPoolLocked did not exclude svc-active-guard: %v", excluded)
+	if excluded := withMu(&s1.mu, func() []string { return s1.reclaimableServiceIDsForPoolLocked(hw, svcID) }); slices.Contains(excluded, svcID) {
+		t.Fatalf("reclaimableServiceIDsForPoolLocked did not exclude %s: %v", svcID, excluded)
 	}
 	s1.withLock(func() {
-		s1.services["svc-active-guard"] = &engineEntry{state: EngineState{ServiceID: "svc-active-guard", State: "running"}}
+		s1.services[svcID] = &engineEntry{state: EngineState{ServiceID: svcID, State: "running"}}
 	})
 	deduped := withMu(&s1.mu, func() []string { return s1.reclaimableServiceIDsForPoolLocked(hw, "") })
-	s1.withLock(func() { delete(s1.services, "svc-active-guard") })
+	s1.withLock(func() { delete(s1.services, svcID) })
 	count := 0
 	for _, id := range deduped {
-		if id == "svc-active-guard" {
+		if id == svcID {
 			count++
 		}
 	}
@@ -234,7 +246,7 @@ func TestSweepLocalOwnerActiveServiceBlocksSweepStrataMemoryAndUpdates(t *testin
 	exeDir := cleanOrCanonical(filepath.Dir(os.Args[0]))
 	unusedDir := filepath.Join(ws, "engines", "unused-dir")
 	s1.mu.Lock()
-	activeByName := s1.isEngineActiveLocked("llama-cpp-guard", registryEntry{engine: EngineAsset{Name: "llama-cpp-guard", Family: "llama-cpp"}})
+	activeByName := s1.isEngineActiveLocked(engineName, registryEntry{engine: EngineAsset{Name: engineName, Family: "llama-cpp"}})
 	activeByPath := s1.isEngineActiveLocked("other-name", registryEntry{path: os.Args[0], engine: EngineAsset{Name: "other-name", Family: "llama-cpp"}})
 	activeUnrelated := s1.isEngineActiveLocked("unrelated", registryEntry{path: filepath.Join(unusedDir, "bin"), engine: EngineAsset{Name: "unrelated", Family: "mlx-lm"}})
 	dirInUse := s1.isEngineDirInUseLocked(exeDir)
@@ -247,25 +259,48 @@ func TestSweepLocalOwnerActiveServiceBlocksSweepStrataMemoryAndUpdates(t *testin
 		t.Fatalf("isEngineDirInUseLocked mismatch: inUse=%v unused=%v", dirInUse, dirUnused)
 	}
 
-	if _, err := extCli.StopService(ctx, "svc-active-guard"); err != nil {
-		t.Fatalf("extCli.StopService: %v", err)
+	managed := s1.ManagedServices()
+	if len(managed) != 1 || managed[0].ServiceID != svcID {
+		t.Fatalf("ManagedServices = %+v, want [%s]", managed, svcID)
+	}
+	s1.sweepTarget = &fakeSweepTarget{online: true, runPassRate: 0.9, decodeTPS: 42}
+	swReq := SweepStartRequest{
+		Base: StandaloneStartRequest{Model: modelName, Engine: engineName, ContextSize: 4096},
+		Axes: []SweepAxis{{Field: SweepAxisContextSize, Values: []string{"4096", "8192"}}},
+	}
+	if _, swErr := s1.StartSweep(ctx, swReq); swErr == nil || swErr.Details["reason"] != "sweep_services_running" || fmt.Sprint(swErr.Details["services"]) != fmt.Sprint([]string{svcID}) {
+		t.Fatalf("StartSweep unconfirmed = %+v, want sweep_services_running [%s]", swErr, svcID)
+	}
+	swReq.StopRunningServices = true
+	swReq.ConfirmedStopServices = []string{managed[0].ServiceID}
+	startedSweep, swErr := s1.StartSweep(ctx, swReq)
+	if swErr != nil {
+		t.Fatalf("StartSweep with confirmed ServiceID %s failed: %+v", managed[0].ServiceID, swErr)
+	}
+	for dl := time.Now().Add(10 * time.Second); s1.ActiveSweepID() == startedSweep.ID && time.Now().Before(dl); time.Sleep(20 * time.Millisecond) {
+	}
+	if s1.ActiveSweepID() != "" {
+		t.Fatalf("sweep %s did not finish", startedSweep.ID)
+	}
+	if _, still := s1.ManagedService(svcID); still {
+		t.Fatalf("confirmed daemon service %s still active after StartSweep", svcID)
 	}
 	claim, swErr := s1.claimSweepOn("sw-unblocked", LocalNodeID, false)
 	if swErr != nil {
-		t.Fatalf("claimSweepOn after daemon service stopped: %+v", swErr)
+		t.Fatalf("claimSweepOn after StartSweep stopped daemon service: %+v", swErr)
 	}
 	s1.abortClaim(claim)
 	jobID, _, jobCancel, jobDone, stErr := s1.claimStrataTuneSlot(ctx, "tune-unblocked", false, nil, nil)
 	if stErr != nil {
-		t.Fatalf("claimStrataTuneSlot after daemon service stopped: %+v", stErr)
+		t.Fatalf("claimStrataTuneSlot after StartSweep stopped daemon service: %+v", stErr)
 	}
 	s1.releaseStrataTuneClaim(jobID, jobCancel, jobDone)
 
-	if afterReclaim := withMu(&s1.mu, func() []string { return s1.reclaimableServiceIDsForPoolLocked(hw, "") }); slices.Contains(afterReclaim, "svc-active-guard") {
+	if afterReclaim := withMu(&s1.mu, func() []string { return s1.reclaimableServiceIDsForPoolLocked(hw, "") }); slices.Contains(afterReclaim, svcID) {
 		t.Fatalf("stopped daemon service still reclaimable: %v", afterReclaim)
 	}
 	s1.mu.Lock()
-	stillActive := s1.isEngineActiveLocked("llama-cpp-guard", registryEntry{path: os.Args[0], engine: EngineAsset{Name: "llama-cpp-guard", Family: "llama-cpp"}})
+	stillActive := s1.isEngineActiveLocked(engineName, registryEntry{path: os.Args[0], engine: EngineAsset{Name: engineName, Family: "llama-cpp"}})
 	stillDirInUse := s1.isEngineDirInUseLocked(exeDir)
 	s1.mu.Unlock()
 	if stillActive || stillDirInUse {

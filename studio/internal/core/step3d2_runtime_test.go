@@ -39,25 +39,19 @@ func writeStep3D2LocalCandidate(t *testing.T, ws, candDir, exePath string, port 
 		envDoc[k] = v
 	}
 	rtDoc := map[string]any{
-		"schema_version": int64(3),
-		"definition":     iyconfig.LocalRuntimeDefinition,
+		"schema_version": int64(3), "definition": iyconfig.LocalRuntimeDefinition,
 		"installation": map[string]any{
-			"schema_version":    int64(3),
-			"definition":        iyconfig.LocalInstallationDefinition,
-			"family":            "llama-cpp",
-			"executable":        exePath,
-			"working_directory": ws,
-			"runtime_roots":     []any{ws, filepath.Dir(exePath)},
-			"environment":       envDoc,
+			"schema_version": int64(3), "definition": iyconfig.LocalInstallationDefinition,
+			"family": "llama-cpp", "executable": exePath, "working_directory": ws,
+			"runtime_roots": []any{ws, filepath.Dir(exePath)}, "environment": envDoc,
 		},
-		"python": nil,
+		"python": nil, "unresolved_libraries": []any{},
 		"roots": []any{map[string]any{
 			"path": exePath,
 			"entries": []any{map[string]any{
 				"path": filepath.Base(exePath), "sha256": exeID.SHA256, "size": exeID.Size, "symlink": nil,
 			}},
 		}},
-		"unresolved_libraries": []any{},
 	}
 	rtBytes, err := canonicaljson.MarshalCompact(rtDoc)
 	must(t, err)
@@ -127,21 +121,30 @@ root = "results"
 	return candDir
 }
 
+func startStep3D2Ready(t *testing.T, ctx context.Context, s *Service, candDir string) EngineState {
+	t.Helper()
+	st, apiErr := s.StartEngine(candDir)
+	if apiErr != nil {
+		t.Fatalf("StartEngine: %+v", apiErr)
+	}
+	ready, waitErr := s.awaitSingleEngineReady(ctx, st, true)
+	if waitErr != nil || ready.State != "running" {
+		t.Fatalf("awaitSingleEngineReady: st=%+v err=%+v", ready, waitErr)
+	}
+	return ready
+}
+
 func TestStep3D2PrimaryLifecycleReuseHandoffAndStops(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-
 	stateDir, d := startParityDaemon(t, localnode.ProcessOps{})
 	ws := initTestWorkspace(t)
 	mustWriteFile(t, filepath.Join(ws, "models", "step3d2-fixture.gguf"), buildCoreTestGGUF("qwen3"), 0o600)
 	mustWriteFile(t, filepath.Join(ws, "engines", "llama-cpp", pickStr(runtime.GOOS == "windows", "llama-server.exe", "llama-server")), []byte("#!/bin/sh\n"), 0o755)
-	s := newTestService(t, ws, func(o *Options) {
-		o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-step3d2-life")
-	})
+	s := newTestService(t, ws, func(o *Options) { o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-step3d2-life") })
 	s.postSetupWG.Wait()
 	bin, err := os.Executable()
 	must(t, err)
-
 	standPort := freeLocalPort(t)
 	standStartup := Startup{
 		Kind: "direct_process", Path: bin, Args: []string{"--host", "127.0.0.1", "--port", strconv.Itoa(standPort)},
@@ -153,17 +156,12 @@ func TestStep3D2PrimaryLifecycleReuseHandoffAndStops(t *testing.T) {
 	if _, apiErr := s.startManagedServiceLocked(standStartup, "stand-llama", "svc-step3d2-stand", 0, ws); apiErr != nil {
 		t.Fatalf("start standalone: %+v", apiErr)
 	}
-	pollUntilCond(t, 5*time.Second, func() bool {
-		cur, ok := s.ManagedService("svc-step3d2-stand")
-		return ok && cur.State == "running"
-	})
-
+	pollUntilCond(t, 5*time.Second, func() bool { cur, ok := s.ManagedService("svc-step3d2-stand"); return ok && cur.State == "running" })
 	port := freeLocalPort(t)
 	candDir := writeStep3D2LocalCandidate(t, ws, filepath.Join(ws, "candidates", "c-primary"), bin, port, map[string]string{"ENGINE_HELPER": "1"})
-
-	st, apiErr := s.StartEngine(candDir)
-	if apiErr != nil {
-		t.Fatalf("StartEngine: %+v", apiErr)
+	ready := startStep3D2Ready(t, ctx, s, candDir)
+	if ready.Pid <= 0 || ready.StartTicks <= 0 || ready.Port != port {
+		t.Fatalf("unexpected ready state: %+v", ready)
 	}
 	rec, found, err := d.Store().GetService(ctx, primaryEngineServiceKey)
 	if err != nil || !found || rec.Retention != localnode.RetentionStopWithOwner || rec.Origin != EngineOriginBenchmark {
@@ -173,11 +171,6 @@ func TestStep3D2PrimaryLifecycleReuseHandoffAndStops(t *testing.T) {
 		if svc.ServiceID == primaryEngineServiceKey {
 			t.Fatalf("primary leaked into ManagedServices: %+v", svc)
 		}
-	}
-
-	ready, waitErr := s.awaitSingleEngineReady(ctx, st, true)
-	if waitErr != nil || ready.State != "running" || ready.Pid <= 0 || ready.StartTicks <= 0 || ready.Port != port {
-		t.Fatalf("awaitSingleEngineReady: state=%+v err=%+v", ready, waitErr)
 	}
 	eng := s.Engine()
 	if eng.State != "running" || eng.Pid != ready.Pid || eng.StartTicks != ready.StartTicks {
@@ -220,13 +213,21 @@ func TestStep3D2PrimaryLifecycleReuseHandoffAndStops(t *testing.T) {
 	}
 
 	s.withLock(func() { s.runs = nil })
-	st2, apiErr := s.StartEngine(candDir)
-	if apiErr != nil {
-		t.Fatalf("second StartEngine: %+v", apiErr)
+	startStep3D2Ready(t, ctx, s, candDir)
+	abRun := &runEntry{Task: RunTask{TaskId: "ab-r1", Kind: "agent_bench", State: "running"}, commandActive: true}
+	otherRun := &runEntry{Task: RunTask{TaskId: "other-r1", Kind: "run", State: "running"}, commandActive: true}
+	s.withLock(func() { s.runs = []*runEntry{abRun, otherRun} })
+	s.stopAgentBenchEngine(abRun)
+	if !withMu(&s.mu, s.localOwnerPrimaryActiveLocked) {
+		t.Fatal("stopAgentBenchEngine must remain blocked while another run has commandActive=true")
 	}
-	if _, waitErr := s.awaitSingleEngineReady(ctx, st2, true); waitErr != nil {
-		t.Fatalf("second awaitSingleEngineReady: %+v", waitErr)
+	s.withLock(func() { abRun.commandActive, otherRun.commandActive = true, false })
+	s.stopAgentBenchEngine(abRun)
+	if withMu(&s.mu, s.localOwnerPrimaryActiveLocked) || withMu(&s.mu, func() bool { return abRun.commandActive }) {
+		t.Fatal("stopAgentBenchEngine failed to clear own commandActive and stop daemon primary")
 	}
+	s.withLock(func() { s.runs = nil })
+	startStep3D2Ready(t, ctx, s, candDir)
 	if err := s.StopPrimaryEngineAndWait(ctx); err != nil {
 		t.Fatalf("StopPrimaryEngineAndWait: %+v", err)
 	}
@@ -236,14 +237,7 @@ func TestStep3D2PrimaryLifecycleReuseHandoffAndStops(t *testing.T) {
 	if stand, ok := s.ManagedService("svc-step3d2-stand"); !ok || stand.State != "running" {
 		t.Fatalf("StopPrimaryEngineAndWait must not stop standalone: ok=%v st=%+v", ok, stand)
 	}
-
-	st3, apiErr := s.StartEngine(candDir)
-	if apiErr != nil {
-		t.Fatalf("third StartEngine: %+v", apiErr)
-	}
-	if _, waitErr := s.awaitSingleEngineReady(ctx, st3, true); waitErr != nil {
-		t.Fatalf("third awaitSingleEngineReady: %+v", waitErr)
-	}
+	startStep3D2Ready(t, ctx, s, candDir)
 	if _, stopErr := s.StopEngine(); stopErr != nil {
 		t.Fatalf("StopEngine (primary priority): %+v", stopErr)
 	}
@@ -298,27 +292,19 @@ func TestStep3D2AwaitSingleEngineReadyWakeAndClassifiedFailures(t *testing.T) {
 	t.Run("classified_oom", func(t *testing.T) {
 		stateDir, d := startParityDaemon(t, localnode.ProcessOps{})
 		ws := initTestWorkspace(t)
-		s := newTestService(t, ws, func(o *Options) {
-			o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-step3d2-oom")
-		})
-		port := freeLocalPort(t)
-		candDir := writeStep3D2LocalCandidate(t, ws, filepath.Join(ws, "candidates", "c-oom"), bin, port, map[string]string{
-			"ENGINE_HELPER": "1", "ENGINE_HELPER_EXIT": "1",
-			"ENGINE_HELPER_CRASH_LOG": "CUDA out of memory while allocating kv cache\n",
+		s := newTestService(t, ws, func(o *Options) { o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-step3d2-oom") })
+		candDir := writeStep3D2LocalCandidate(t, ws, filepath.Join(ws, "candidates", "c-oom"), bin, freeLocalPort(t), map[string]string{
+			"ENGINE_HELPER": "1", "ENGINE_HELPER_EXIT": "1", "ENGINE_HELPER_CRASH_LOG": "CUDA out of memory while allocating kv cache\n",
 		})
 		st, apiErr := s.StartEngine(candDir)
 		if apiErr != nil {
 			t.Fatalf("StartEngine: %+v", apiErr)
 		}
-		failed, waitErr := s.awaitSingleEngineReady(ctx, st, true)
-		if waitErr == nil || waitErr.Code != "engine_oom" {
+		if failed, waitErr := s.awaitSingleEngineReady(ctx, st, true); waitErr == nil || waitErr.Code != "engine_oom" {
 			t.Fatalf("expected engine_oom, got st=%+v err=%+v", failed, waitErr)
 		}
-		if cur := s.Engine(); cur.State != "failed" || cur.Error == nil || cur.Error.Code != "engine_oom" {
-			t.Fatalf("Engine() expected failed/engine_oom, got %+v", cur)
-		}
-		if notices := s.ExitedServiceNotices(); len(notices) != 0 {
-			t.Fatalf("primary OOM must not create ServiceExitNotice: %+v", notices)
+		if cur := s.Engine(); cur.State != "failed" || cur.Error == nil || cur.Error.Code != "engine_oom" || len(s.ExitedServiceNotices()) != 0 {
+			t.Fatalf("unexpected OOM state=%+v notices=%+v", cur, s.ExitedServiceNotices())
 		}
 	})
 
@@ -329,23 +315,18 @@ func TestStep3D2AwaitSingleEngineReadyWakeAndClassifiedFailures(t *testing.T) {
 			o.EngineStartTimeout = 250 * time.Millisecond
 			o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-step3d2-timeout")
 		})
-		port := freeLocalPort(t)
-		candDir := writeStep3D2LocalCandidate(t, ws, filepath.Join(ws, "candidates", "c-to"), bin, port, map[string]string{
+		candDir := writeStep3D2LocalCandidate(t, ws, filepath.Join(ws, "candidates", "c-to"), bin, freeLocalPort(t), map[string]string{
 			"ENGINE_HELPER": "1", "ENGINE_HELPER_NOREADY": "1",
 		})
 		st, apiErr := s.StartEngine(candDir)
 		if apiErr != nil {
 			t.Fatalf("StartEngine: %+v", apiErr)
 		}
-		failed, waitErr := s.awaitSingleEngineReady(ctx, st, true)
-		if waitErr == nil || waitErr.Code != "engine_start_timeout" {
+		if failed, waitErr := s.awaitSingleEngineReady(ctx, st, true); waitErr == nil || waitErr.Code != "engine_start_timeout" {
 			t.Fatalf("expected engine_start_timeout, got st=%+v err=%+v", failed, waitErr)
 		}
-		if cur := s.Engine(); cur.State != "failed" || cur.Error == nil || cur.Error.Code != "engine_start_timeout" {
-			t.Fatalf("Engine() expected failed/engine_start_timeout, got %+v", cur)
-		}
-		if notices := s.ExitedServiceNotices(); len(notices) != 0 {
-			t.Fatalf("primary timeout must not create ServiceExitNotice: %+v", notices)
+		if cur := s.Engine(); cur.State != "failed" || cur.Error == nil || cur.Error.Code != "engine_start_timeout" || len(s.ExitedServiceNotices()) != 0 {
+			t.Fatalf("unexpected timeout state=%+v notices=%+v", cur, s.ExitedServiceNotices())
 		}
 	})
 }
@@ -459,6 +440,22 @@ func TestStep3D2SweepDelegationAndNilLocalNodeFallback(t *testing.T) {
 		s.withLock(func() { s.activeSweep, s.activeSweepNode = "", "" })
 		if _, ok := s.ManagedService("svc-step3d2-sw"); ok {
 			t.Fatal("sweep service survived stopManagedServiceAndWait")
+		}
+		t.Setenv("ENGINE_HELPER", "1")
+		nlPort := freeLocalPort(t)
+		nlStartup := Startup{
+			Kind: "direct_process", Path: bin, Args: []string{"--host", "127.0.0.1", "--port", strconv.Itoa(nlPort)},
+			Family: "llama-cpp", EngineName: "llama-cpp", ModelName: "nl.gguf", Local: false,
+			Endpoint: fmt.Sprintf("http://127.0.0.1:%d", nlPort), ServiceID: "svc-step3d2-nonlocal", SweepID: "sw-nl",
+		}
+		if _, apiErr := s.startManagedServiceLocked(nlStartup, "nl-llama", "svc-step3d2-nonlocal", 0, ws); apiErr != nil {
+			t.Fatalf("startManagedServiceLocked(!Local): %+v", apiErr)
+		}
+		if rec, found, err := d.Store().GetService(ctx, "svc-step3d2-nonlocal"); err != nil || found {
+			t.Fatalf("!Local managed service must fall back in-process, daemon found=%v rec=%+v err=%v", found, rec, err)
+		}
+		if err := s.stopManagedServiceAndWait(ctx, "svc-step3d2-nonlocal", "sw-nl"); err != nil {
+			t.Fatalf("stopManagedServiceAndWait(!Local): %+v", err)
 		}
 	})
 

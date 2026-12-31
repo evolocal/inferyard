@@ -440,12 +440,12 @@ func TestLocalOwnerVisibilityHelpers(t *testing.T) {
 
 	busyAll := s.localOwnerBusyServicesLocked("")
 	slices.Sort(busyAll)
-	if want := []string{"CPU Model", "GPU Model", "Sweep Model", "bench.gguf"}; !slices.Equal(busyAll, want) {
+	if want := []string{primaryEngineServiceKey, "svc-cpu", "svc-gpu", "svc-sweep"}; !slices.Equal(busyAll, want) {
 		t.Fatalf("localOwnerBusyServicesLocked(\"\") = %v, want %v", busyAll, want)
 	}
 	busyOther := s.localOwnerBusyServicesLocked("sw-42")
 	slices.Sort(busyOther)
-	if want := []string{"CPU Model", "GPU Model", "bench.gguf"}; !slices.Equal(busyOther, want) {
+	if want := []string{primaryEngineServiceKey, "svc-cpu", "svc-gpu"}; !slices.Equal(busyOther, want) {
 		t.Fatalf("localOwnerBusyServicesLocked(\"sw-42\") = %v, want %v", busyOther, want)
 	}
 
@@ -468,5 +468,14 @@ func TestLocalOwnerVisibilityHelpers(t *testing.T) {
 	}
 	if !s.localOwnerEngineDirInUseLocked(engRoot) || s.localOwnerEngineDirInUseLocked("/old/dir") || s.localOwnerEngineDirInUseLocked(filepath.Join(t.TempDir(), "unused")) {
 		t.Fatal("unexpected localOwnerEngineDirInUseLocked result")
+	}
+
+	exit3 := 3
+	preRec := localnode.ServiceRecord{ServiceID: "svc-pre", State: localnode.ServiceStateExited, ExitCode: &exit3}
+	if got := s.classifyLocalOwnerFailure(preRec, EngineState{ServiceID: "svc-pre", State: "starting"}); got == nil || got.Code != "engine_start_failed" {
+		t.Fatalf("pre-ready non-OOM exit must classify engine_start_failed, got %+v", got)
+	}
+	if got := s.classifyLocalOwnerFailure(preRec, EngineState{ServiceID: "svc-pre", State: "running"}); got == nil || got.Code != "engine_exited" {
+		t.Fatalf("post-ready non-OOM exit must classify engine_exited, got %+v", got)
 	}
 }
