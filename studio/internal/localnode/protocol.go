@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,6 +92,11 @@ type (
 		ServiceID    string   `json:"service_id"`
 		LeaseHolders []string `json:"lease_holders"`
 		Stopped      bool     `json:"stopped"`
+	}
+	ClientDisconnectParams struct {
+		ClientID             string `json:"client_id"`
+		StopOwnedServices    bool   `json:"stop_owned_services"`
+		StopUnleasedSameKind bool   `json:"stop_unleased_same_kind,omitempty"`
 	}
 	ClientDisconnectResult struct {
 		StoppedServiceIDs []string          `json:"stopped_service_ids"`
@@ -218,7 +225,18 @@ func ResolveSocketPath(stateDir, socket string) string {
 		if stateDir == "" {
 			return ""
 		}
-		return filepath.Join(stateDir, DefaultSocketName)
+		cleanState := filepath.Clean(stateDir)
+		candidate := filepath.Join(cleanState, DefaultSocketName)
+		limit := min(maxSunPath, 100)
+		if len(candidate) >= limit {
+			sum := sha256.Sum256([]byte(cleanState))
+			short := filepath.Join(os.TempDir(), "iyd-"+hex.EncodeToString(sum[:6]), DefaultSocketName)
+			if runtime.GOOS != "windows" && len(short) >= limit {
+				short = filepath.Join("/tmp", "iyd-"+hex.EncodeToString(sum[:6]), DefaultSocketName)
+			}
+			return short
+		}
+		return candidate
 	}
 	if stateDir == "" || filepath.IsAbs(s) || strings.ContainsAny(s, string(filepath.Separator)+"/") {
 		return filepath.Clean(s)
@@ -371,7 +389,10 @@ func (c *Client) CheckHostLock(ctx context.Context) (HostLockCheckResult, error)
 	return rpcCall[HostLockCheckResult](c, ctx, "CheckHostLock", nil)
 }
 func (c *Client) ClientDisconnect(ctx context.Context, clientID string, stopOwned bool) (ClientDisconnectResult, error) {
-	return rpcCall[ClientDisconnectResult](c, ctx, "ClientDisconnect", map[string]any{"client_id": clientID, "stop_owned_services": stopOwned})
+	return c.ClientDisconnectWithOptions(ctx, ClientDisconnectParams{ClientID: clientID, StopOwnedServices: stopOwned})
+}
+func (c *Client) ClientDisconnectWithOptions(ctx context.Context, p ClientDisconnectParams) (ClientDisconnectResult, error) {
+	return rpcCall[ClientDisconnectResult](c, ctx, "ClientDisconnect", p)
 }
 func (c *Client) ListServices(ctx context.Context) ([]ServiceRecord, error) {
 	r, err := rpcCall[ListServicesResult](c, ctx, "ListServices", nil)

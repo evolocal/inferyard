@@ -92,7 +92,7 @@ func (d *Daemon) idleWatchLoop() {
 	}
 }
 
-func (d *Daemon) handleDisconnect(connID uint64, clientID, clientKind string, stopOwned bool) (res ClientDisconnectResult, err error) {
+func (d *Daemon) handleDisconnect(connID uint64, clientID, clientKind string, stopOwned, stopUnleasedSameKind bool) (res ClientDisconnectResult, err error) {
 	type stopTarget struct {
 		rec    ServiceRecord
 		reaped <-chan struct{}
@@ -114,7 +114,9 @@ func (d *Daemon) handleDisconnect(connID uint64, clientID, clientKind string, st
 		if shouldStopServiceOnDisconnect(ms.rec.OwnerClientID == clientID, ms.rec.Retention, stopOwned) {
 			ms.pendingStop = true
 		}
-		if ms.pendingStop && len(ms.leases) == 0 && !ms.stopping {
+		sameKindUnleased := stopUnleasedSameKind && clientKind == ClientKindStudio && ms.rec.OwnerKind == ClientKindStudio &&
+			(ms.rec.State == ServiceStateRunning || ms.rec.State == ServiceStateStarting) && len(ms.leases) == 0
+		if (ms.pendingStop || sameKindUnleased) && len(ms.leases) == 0 && !ms.stopping {
 			ms.stopping = true
 			cp := ms.rec
 			cp.Workers = slices.Clone(ms.rec.Workers)

@@ -547,7 +547,7 @@
         },
         {
           "name": "repository governance tests",
-          "paths": ["internal/governance/*"]
+          "paths": ["internal/governance/*", "tools/check_repo_hygiene.py"]
         },
         {
           "name": "cli installer tests",

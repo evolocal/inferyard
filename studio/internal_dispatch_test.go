@@ -12,6 +12,8 @@ import (
 
 	"inferyard/internal/embedded"
 	"inferyard/internal/matrix"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/localnode"
 )
 
 func seedStudioMatrixResumeFixture(t *testing.T, ver string) (string, string) {
@@ -180,4 +182,74 @@ func TestStudioInternalMatrixRunDispatchWithoutGUI(t *testing.T) {
 	if summary["inferyard_version"] != ver {
 		t.Fatalf("matrix-summary inferyard_version = %v, want %q", summary["inferyard_version"], ver)
 	}
+}
+
+func TestResolveStudioLocalNodeConfig(t *testing.T) {
+	daemonBin := filepath.Join(t.TempDir(), "inferyardd")
+	if err := os.WriteFile(daemonBin, []byte("daemon"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("disabled_by_env", func(t *testing.T) {
+		t.Setenv("INFERYARD_LOCAL_NODE", "0")
+		t.Setenv(localnode.EnvDaemonBinary, daemonBin)
+		cfg, reason := resolveStudioLocalNodeConfig(nil, "0.0.80", "")
+		if cfg != nil || reason != "disabled_by_env" {
+			t.Fatalf("got (%+v, %q), want (nil, disabled_by_env)", cfg, reason)
+		}
+	})
+
+	t.Run("missing_binary_disables_gracefully", func(t *testing.T) {
+		t.Setenv("INFERYARD_LOCAL_NODE", "")
+		t.Setenv(localnode.EnvDaemonBinary, filepath.Join(t.TempDir(), "missing-inferyardd"))
+		cfg, reason := resolveStudioLocalNodeConfig(nil, "0.0.80", "")
+		if cfg != nil || reason != "binary_not_found" {
+			t.Fatalf("got (%+v, %q), want (nil, binary_not_found)", cfg, reason)
+		}
+	})
+
+	t.Run("dev_profile_isolates_state_dir_and_host_lock", func(t *testing.T) {
+		t.Setenv("INFERYARD_LOCAL_NODE", "")
+		t.Setenv("INFERYARD_NODE_STATE_DIR", "")
+		t.Setenv("INFERYARD_NODE_SOCKET", "")
+		t.Setenv(localnode.EnvDaemonBinary, daemonBin)
+		profileDir := filepath.Join(t.TempDir(), "profile")
+		hostDir := filepath.Join(t.TempDir(), "hostlock")
+		bound := &core.BoundPaths{Settings: filepath.Join(profileDir, "settings.json")}
+		cfg, reason := resolveStudioLocalNodeConfig(bound, "0.0.80", filepath.Join(hostDir, "host-state.json"))
+		if cfg == nil || reason != "" {
+			t.Fatalf("got (%+v, %q), want valid config", cfg, reason)
+		}
+		wantState := filepath.Join(profileDir, "node")
+		if cfg.StateDir != wantState || cfg.HostLockDir != hostDir || cfg.ExpectedVersion != "0.0.80" || cfg.MinProtocolVersion != localnode.CurrentProtocolVersion {
+			t.Fatalf("unexpected dev localnode config: %+v", cfg)
+		}
+	})
+
+	t.Run("long_state_dir_uses_short_socket_path", func(t *testing.T) {
+		t.Setenv("INFERYARD_LOCAL_NODE", "")
+		t.Setenv("INFERYARD_NODE_SOCKET", "")
+		t.Setenv(localnode.EnvDaemonBinary, daemonBin)
+		longState := filepath.Join(t.TempDir(), "very-long-worktree-segment-0123456789", "another-very-long-segment-0123456789", "profile", "node")
+		t.Setenv("INFERYARD_NODE_STATE_DIR", longState)
+		cfg, reason := resolveStudioLocalNodeConfig(nil, "0.0.80", "")
+		if cfg == nil || reason != "" {
+			t.Fatalf("got (%+v, %q)", cfg, reason)
+		}
+		wantSock := localnode.ResolveSocketPath(longState, "")
+		if cfg.SocketPath == "" || len(cfg.SocketPath) >= 100 || cfg.SocketPath != wantSock {
+			t.Fatalf("expected shared short socket path %q for long stateDir, got %q (len=%d)", wantSock, cfg.SocketPath, len(cfg.SocketPath))
+		}
+	})
+
+	t.Run("explicit_socket_env_preserved", func(t *testing.T) {
+		t.Setenv("INFERYARD_LOCAL_NODE", "")
+		t.Setenv(localnode.EnvDaemonBinary, daemonBin)
+		explicitSock := filepath.Join(t.TempDir(), "custom.sock")
+		t.Setenv("INFERYARD_NODE_SOCKET", explicitSock)
+		cfg, reason := resolveStudioLocalNodeConfig(nil, "0.0.80", "")
+		if cfg == nil || reason != "" || cfg.SocketPath != explicitSock {
+			t.Fatalf("got (%+v, %q), want SocketPath=%q", cfg, reason, explicitSock)
+		}
+	})
 }

@@ -597,7 +597,20 @@ func (s *Service) stopEntryAsync(key string) (EngineState, *ApiError) {
 }
 
 func (s *Service) StopEngine() (EngineState, *ApiError) {
-	return s.stopEntryAsync(primaryEngineServiceKey)
+	st, err := s.stopEntryAsync(primaryEngineServiceKey)
+	if err != nil || st.State == "stopping" || isActiveServiceState(st.State) || s.localOwner == nil {
+		return st, err
+	}
+	if rErr := s.localOwner.refreshIfChanged(s.ctx); rErr != nil {
+		return EngineState{}, rErr
+	}
+	var target EngineState
+	var ok bool
+	s.withLock(func() { target, ok = s.firstActiveLocalOwnedLocked() })
+	if !ok {
+		return st, nil
+	}
+	return s.stopManagedViaLocalOwner(s.ctx, target.ServiceID)
 }
 func (s *Service) stopEngineForHandoff(ctx context.Context) *ApiError {
 	return s.stopEntriesAndWait(ctx, stopModeHandoff, "", "")
@@ -631,7 +644,13 @@ func (s *Service) StopActiveServicesAndWait(ctx context.Context) *ApiError {
 	return nil
 }
 func (s *Service) stopActiveServicesAndWait(ctx context.Context, sw string) *ApiError {
-	return s.stopEntriesAndWait(ctx, stopModeAll, "", sw)
+	if err := s.stopEntriesAndWait(ctx, stopModeAll, "", sw); err != nil {
+		return err
+	}
+	if s.localOwner != nil {
+		return s.stopAllLocalOwnedServicesForSweep(ctx, sw)
+	}
+	return nil
 }
 func (s *Service) stopManagedServiceAndWait(ctx context.Context, serviceID, sweepID string) *ApiError {
 	if id := strings.TrimSpace(serviceID); id == "" || id == primaryEngineServiceKey {

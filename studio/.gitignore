@@ -1,4 +1,9 @@
 node_modules/
+/studio
+/studio.exe
+/inferyardd
+/inferyardd.exe
+*.test
 /dist/
 /build/
 /.mygo/
