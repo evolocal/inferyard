@@ -24,6 +24,7 @@ sys.path.insert(0, str(MODEL_E2E_DIR))
 import ci_model_e2e
 import fetch_assets
 import linux_candidate
+import workspace_layout
 
 
 class _HealthHandler(http.server.BaseHTTPRequestHandler):
@@ -343,6 +344,30 @@ class ModelE2ETests(unittest.TestCase):
             ])
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(buf.getvalue()), [{"track": "llama-cpp-prism-win", "backend": "cuda"}])
+
+    def test_slice_smoke_bundle_populates_predicts_workload_metadata(self) -> None:
+        src = REPO_ROOT / "benchmarks" / "bundles" / "zh-smoke.json"
+        catalog = json.loads((REPO_ROOT / "benchmarks" / "catalog.json").read_text(encoding="utf-8"))
+        want_pw = next(b["predicts_workload"] for b in catalog["bundles"] if b["name"] == "zh-smoke")
+        with tempfile.TemporaryDirectory() as td:
+            copied = Path(td) / "zh-smoke.json"
+            copied.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+            kept = workspace_layout.slice_smoke_bundle(copied, 6)
+            self.assertEqual(kept, 6)
+            sliced = json.loads(copied.read_text(encoding="utf-8"))
+            self.assertEqual(len(sliced["cases"]), 6)
+            self.assertEqual(sliced["review_records"], [])
+            self.assertEqual(sliced["metadata"]["predicts_workload"], want_pw)
+
+            custom = Path(td) / "custom-smoke.json"
+            custom_doc = json.loads(src.read_text(encoding="utf-8"))
+            custom_doc["metadata"] = {"predicts_workload": {"en": "Custom smoke", "zh-Hans": "自定义快筛"}}
+            custom.write_text(json.dumps(custom_doc, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(workspace_layout.slice_smoke_bundle(custom, 4), 4)
+            self.assertEqual(
+                json.loads(custom.read_text(encoding="utf-8"))["metadata"]["predicts_workload"],
+                {"en": "Custom smoke", "zh-Hans": "自定义快筛"},
+            )
 
 
 if __name__ == "__main__":

@@ -21,6 +21,28 @@ RESOURCE_FILES = ("external-cpu.jsonl.gz", "request-environment.jsonl.gz")
 REPORT_FILES = ("studio.json",)
 
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+_FALLBACK_SMOKE_PREDICTS_WORKLOAD: dict[str, str] = {
+    "zh-Hans": "本地模型服务部署与调优前的链路可用性快筛（仅预测基础请求、模板与评分链路是否通畅，不能外推为生产工作负载表现）",
+    "en": "Pre-benchmark smoke screening for serving, chat-template, and scorer plumbing (predicts basic runtime health only, not production workload capability)",
+}
+
+
+def _resolve_predicts_workload(bundle_name: str) -> JsonData:
+    catalog_path = REPO_ROOT / "benchmarks" / "catalog.json"
+    if catalog_path.is_file():
+        catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+        for entry in catalog.get("bundles", ()):
+            if not isinstance(entry, dict):
+                continue
+            entry_file = str(entry.get("file", ""))
+            if entry.get("name") == bundle_name or Path(entry_file).stem == bundle_name:
+                val = entry.get("predicts_workload")
+                if val:
+                    return val
+    return dict(_FALLBACK_SMOKE_PREDICTS_WORKLOAD)
+
+
 def slice_smoke_bundle(bundle_path: Path, count: int) -> int:
     """Trim a copied zh-smoke bundle to a balanced representative subset across all categories."""
     doc = json.loads(bundle_path.read_text(encoding="utf-8"))
@@ -46,6 +68,11 @@ def slice_smoke_bundle(bundle_path: Path, count: int) -> int:
         idx += 1
     doc["cases"] = selected
     doc["review_records"] = []
+    meta = doc.get("metadata")
+    metadata: dict[str, JsonData] = dict(meta) if isinstance(meta, dict) else {}
+    if not metadata.get("predicts_workload"):
+        metadata["predicts_workload"] = _resolve_predicts_workload(bundle_path.stem)
+    doc["metadata"] = metadata
     bundle_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return len(selected)
 
