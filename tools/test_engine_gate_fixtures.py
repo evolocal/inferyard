@@ -423,6 +423,72 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             other_poly = build_launch_spec(plans["polystrata"], executable=eng_dir / "py", engine_dir=eng_dir, model_path=other_gguf, port=48857, work_dir=root / "w4")
             self.assertNotIn('"vision"', (root / "w4" / "strata-gate-config.json").read_text(encoding="utf-8"))
 
+    def test_build_launch_spec_vllm_mm_budget_and_ninfer_vision_flag(self) -> None:
+        cuda_host = _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+        vllm_plan = plan_track_runs(self.catalog, cuda_host, tracks=("vllm",))[0][0]
+        vllm_launch = build_launch_spec(
+            vllm_plan, executable=Path("/tmp/python"), engine_dir=Path("/tmp/eng"),
+            model_path=Path("/tmp/hf"), port=19002, work_dir=Path("/tmp"),
+        )
+        self.assertEqual(vllm_launch.argv[vllm_launch.argv.index("--max-model-len") + 1], "4096")
+        self.assertEqual(vllm_launch.argv[vllm_launch.argv.index("--max-num-batched-tokens") + 1], "4096")
+
+        win_host = _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+        ninfer_plan = plan_track_runs(self.catalog, win_host, tracks=("ninfer",))[0][0]
+        vl_launch = build_launch_spec(
+            ninfer_plan, executable=Path("C:/eng/ninfer-serve.exe"), engine_dir=Path("C:/eng"),
+            model_path=Path(f"C:/models/{NINFER_MODEL_FILENAME}"), port=19003, work_dir=Path("C:/tmp"),
+        )
+        self.assertIn("--vision", vl_launch.argv)
+        text_launch = build_launch_spec(
+            ninfer_plan, executable=Path("C:/eng/ninfer-serve.exe"), engine_dir=Path("C:/eng"),
+            model_path=Path("C:/models/qwen3.ninfer"), port=19004, work_dir=Path("C:/tmp"),
+        )
+        self.assertNotIn("--vision", text_launch.argv)
+
+    def test_prepare_benchmark_candidate_vllm_and_ninfer_startup_args(self) -> None:
+        import json as _json
+        import tomllib as _tomllib
+        from engine_gate import contract_stages as cs
+        from engine_gate.models import HostCapabilities, JsonData
+
+        def run_case(family: str, host: HostCapabilities, model_name: str, want_ctx: str) -> None:
+            plan = plan_track_runs(self.catalog, host, tracks=(family,))[0][0]
+            with tempfile.TemporaryDirectory() as tmp:
+                root, seen_ctx = Path(tmp), []
+                inst, model_path = root / "installation.json", root / model_name
+                inst.write_text('{"executable":"/bin/eng","working_directory":"/tmp"}\n', encoding="utf-8")
+                model_path.write_bytes(b"M")
+
+                def fake_run_cli(cmd: list[str], *, env: dict[str, str], timeout_s: float) -> tuple[int, dict[str, JsonData], str]:
+                    self.assertIsInstance(env, dict)
+                    self.assertGreater(timeout_s, 0)
+                    if cmd[1:3] == ["config", "create"]:
+                        ctx, out_dir = cmd[cmd.index("--context-size") + 1], Path(cmd[cmd.index("--out") + 1])
+                        seen_ctx.append(ctx)
+                        out_dir.mkdir(parents=True, exist_ok=True)
+                        base = ["-m", "vllm.entrypoints.openai.api_server", "--max-model-len", ctx] if family == "vllm" else [str(model_path), "--max-context", ctx]
+                        (out_dir / "candidate.toml").write_text(f'[engine]\nbinary_path = "/bin/eng"\nworking_directory = "{root.as_posix()}"\nstartup_args = {_json.dumps(base)}\n', encoding="utf-8")
+                    return 0, {}, ""
+
+                with patch.object(cs, "run_cli", side_effect=fake_run_cli):
+                    _, cand_toml, launch = cs.prepare_benchmark_candidate(
+                        plan, inferyard_bin=Path("/bin/inferyard"), executable=Path("/bin/eng"), inst_path=inst,
+                        engine_dir=root, model_path=model_path, port=19005, work_dir=root, iso_env={},
+                    )
+                cand_args = _tomllib.loads(cand_toml.read_text(encoding="utf-8"))["engine"]["startup_args"]
+                self.assertEqual((seen_ctx, list(launch.argv[1:])), ([want_ctx], cand_args))
+                if family == "vllm":
+                    self.assertEqual((cand_args[cand_args.index("--max-model-len") + 1], cand_args[cand_args.index("--max-num-batched-tokens") + 1]), ("4096", "4096"))
+                else:
+                    self.assertEqual("--vision" in cand_args, model_name == NINFER_MODEL_FILENAME)
+
+        cuda_h = _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+        win_h = _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+        run_case("vllm", cuda_h, "hf", "4096")
+        run_case("ninfer", win_h, NINFER_MODEL_FILENAME, "2048")
+        run_case("ninfer", win_h, "qwen3.ninfer", "2048")
+
 
 if __name__ == "__main__":
     unittest.main()

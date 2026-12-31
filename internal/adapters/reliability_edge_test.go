@@ -371,7 +371,7 @@ func TestMalformedSSEParsingEdgeCases(t *testing.T) {
 	})
 
 	t.Run("prism_oversized_sse_frame", func(t *testing.T) {
-		chunk := strings.Repeat("a", 32*1024)
+		chunk := strings.Repeat("a", 256*1024)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "data: ")
@@ -391,7 +391,7 @@ func TestMalformedSSEParsingEdgeCases(t *testing.T) {
 		defer adapter.Close()
 
 		body := map[string]any{"model": "m", "messages": []any{map[string]any{"role": "user", "content": "hi"}}, "stream": true}
-		term, err := adapter.Generate(context.Background(), body, 5*time.Second, nil, nil)
+		term, err := adapter.Generate(context.Background(), body, 15*time.Second, nil, nil)
 		if err != nil {
 			t.Fatalf("Generate: %v", err)
 		}

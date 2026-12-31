@@ -450,8 +450,8 @@ def build_launch_spec(
         extra_env.update({"VLLM_NO_USAGE_STATS": "1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"})
         args = [
             str(executable), "-m", "vllm.entrypoints.openai.api_server", "--model", str(model_path),
-            "--max-model-len", "2048", "--max-num-seqs", "1", "--gpu-memory-utilization", "0.40",
-            "--served-model-name", served,
+            "--max-model-len", "4096", "--max-num-batched-tokens", "4096", "--max-num-seqs", "1",
+            "--gpu-memory-utilization", "0.40", "--served-model-name", served,
         ]
         if plan.build.platform.startswith("darwin/") or plan.build.backend == "cpu":
             args.append("--enforce-eager")
@@ -490,10 +490,9 @@ def build_launch_spec(
         return LaunchSpec(tuple(args), engine_dir, extra_env, served, model_path)
 
     if plan.family == "ninfer":
-        argv = (
-            str(executable), str(model_path), "--max-context", "2048", "--model-id", served,
-            "--kv-dtype", "int8", "--host-cache-mib", "1024", *host_args,
-        )
-        return LaunchSpec(argv, executable.parent, extra_env, served, model_path)
+        args = [str(executable), str(model_path), "--max-context", "2048", "--model-id", served, "--kv-dtype", "int8", "--host-cache-mib", "1024"]
+        if model_path.name == NINFER_MODEL_FILENAME:
+            args.append("--vision")
+        return LaunchSpec((*args, *host_args), executable.parent, extra_env, served, model_path)
 
     raise ValueError(f"unsupported launch family: {plan.family!r}")
