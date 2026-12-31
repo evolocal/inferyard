@@ -453,6 +453,39 @@ class TestSmokeCrossOS(unittest.TestCase):
         self.assertIn("if (Test-UiaInvokable $target ([bool]$step.is_tab)) { break }", script)
         self.assertNotIn('supports neither InvokePattern nor SelectionItemPattern"\n            break', script)
 
+    def test_build_release_binary_and_shutdown_isolated_daemon(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            built_cmds: list[list[str]] = []
+
+            def fake_build(cmd: Sequence[str], **_: bool | float | Path | Mapping[str, str] | None) -> subprocess.CompletedProcess[str]:
+                built_cmds.append(list(cmd))
+                Path(cmd[cmd.index("-o") + 1]).write_text("bin", encoding="utf-8")
+                return subprocess.CompletedProcess(list(cmd), 0, "", "")
+
+            studio_bin = smoke_common.build_release_studio_binary(root / "out-lin", target_platform="linux", runner=fake_build)
+            self.assertEqual([c[-1] for c in built_cmds], [".", "./cmd/inferyardd"])
+            self.assertEqual(smoke_common.resolve_sibling_daemon_binary(studio_bin, target_platform="linux"), studio_bin.parent / "inferyardd")
+            iso = smoke_common.build_isolated_env(
+                root / "run-lin", target_platform="linux",
+                base_env={"INFERYARD_NODE_SOCKET": str(root / "external.sock"), "INFERYARD_DAEMON_BINARY": "/opt/old/inferyardd"},
+            )
+            self.assertNotIn("INFERYARD_NODE_SOCKET", iso.env)
+            self.assertNotIn("INFERYARD_DAEMON_BINARY", iso.env)
+            calls: list[list[str]] = []
+
+            def fake_daemon(cmd: Sequence[str], **_: bool | float | Path | Mapping[str, str] | None) -> subprocess.CompletedProcess[str]:
+                calls.append(list(cmd))
+                return subprocess.CompletedProcess(list(cmd), 0 if "shutdown" in cmd else 1, "", "")
+
+            smoke_common.shutdown_isolated_daemon(studio_bin, iso, target_platform="linux", runner=fake_daemon, timeout=0.5)
+            self.assertEqual(calls[0][1:5], ["node", "shutdown", "--state-dir", str(iso.node_state_dir)])
+            self.assertEqual(calls[1][1:3], ["status", "--state-dir"])
+            no_daemon_bin = root / "alone" / "inferyard-studio.exe"
+            no_daemon_bin.parent.mkdir()
+            no_daemon_bin.write_text("bin", encoding="utf-8")
+            self.assertIsNone(smoke_common.resolve_sibling_daemon_binary(no_daemon_bin, target_platform="win32"))
+
 
 if __name__ == "__main__":
     unittest.main()
