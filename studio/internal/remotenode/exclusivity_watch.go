@@ -19,8 +19,8 @@ var (
 )
 
 type ownConnKey struct {
-	addr netip.Addr
-	port int
+	server, client netip.Addr
+	port           int
 }
 
 func probeExclusivity(serverPID, port int) string {
@@ -56,20 +56,18 @@ func probeExclusivity(serverPID, port int) string {
 	if err != nil {
 		return exclusivityUnknown
 	}
-	ownExact, ownLoopback := map[ownConnKey]struct{}{}, map[int]struct{}{}
+	ownExact := map[ownConnKey]struct{}{}
 	for _, c := range ownConns {
-		if c.RemotePort != port || !c.RemoteIP.IsValid() {
+		if c.RemotePort != port || !c.RemoteIP.IsValid() || !c.LocalIP.IsValid() {
 			continue
 		}
-		ownExact[ownConnKey{c.RemoteIP.Unmap(), c.LocalPort}] = struct{}{}
-		if platforms.IsLoopbackAddr(c.RemoteIP) {
-			ownLoopback[c.LocalPort] = struct{}{}
-		}
+		ownExact[ownConnKey{c.RemoteIP.Unmap(), c.LocalIP.Unmap(), c.LocalPort}] = struct{}{}
 	}
 	for _, c := range est {
-		_, exact := ownExact[ownConnKey{c.LocalIP.Unmap(), c.RemotePort}]
-		_, loopback := ownLoopback[c.RemotePort]
-		if !exact && !(loopback && platforms.IsLoopbackAddr(c.RemoteIP)) {
+		if !c.LocalIP.IsValid() {
+			return exclusivityExternal
+		}
+		if _, exact := ownExact[ownConnKey{c.LocalIP.Unmap(), c.RemoteIP.Unmap(), c.RemotePort}]; !exact {
 			return exclusivityExternal
 		}
 	}

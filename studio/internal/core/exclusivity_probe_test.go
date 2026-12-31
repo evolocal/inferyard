@@ -61,6 +61,19 @@ func TestProbeServerPortNativeExcludesOwnNonLoopbackConnections(t *testing.T) {
 			wantStatus: ExclusivityExclusive,
 		},
 		{
+			name: "other LAN client with same source port as own connection stays external",
+			serverConns: []platforms.TCPSocket{
+				{PID: serverPID, State: platforms.TCPSocketListen, LocalIP: lanIP, LocalPort: port},
+				{PID: serverPID, State: platforms.TCPSocketEstablished, LocalIP: lanIP, LocalPort: port, RemoteIP: lanIP, RemotePort: 51234},
+				{PID: serverPID, State: platforms.TCPSocketEstablished, LocalIP: lanIP, LocalPort: port, RemoteIP: lanPeer, RemotePort: 51234},
+			},
+			ownConns: []platforms.TCPSocket{
+				{PID: selfPID, State: platforms.TCPSocketEstablished, LocalIP: lanIP, LocalPort: 51234, RemoteIP: lanIP, RemotePort: port},
+			},
+			wantStatus:   ExclusivityExternal,
+			wantContains: "LAN (192.168.1.99)",
+		},
+		{
 			name: "other LAN client stays external",
 			serverConns: []platforms.TCPSocket{
 				{PID: serverPID, State: platforms.TCPSocketListen, LocalIP: lanIP, LocalPort: port},

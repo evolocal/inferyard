@@ -134,8 +134,8 @@ func (t *tunnelTracker) handleOpen(ctx context.Context, dialFn dialFunc, hubAddr
 					done <- struct{}{}
 				}()
 				defer recoverAgentGoroutine(log, "tunnel_copy", "stream_id", frame.StreamID, "direction", direction)
-				n, cpErr := io.Copy(dst, src)
-				t.recordPortTraffic(frame.TargetPort, uint64(max(n, 0)))
+				srcReader := io.Reader(trafficCountingReader{r: src, onRead: func(n int64) { t.recordPortTraffic(frame.TargetPort, uint64(n)) }})
+				_, cpErr := io.Copy(dst, srcReader)
 				if cpErr != nil {
 					if !errors.Is(cpErr, net.ErrClosed) && !errors.Is(cpErr, io.EOF) {
 						log.Debug("remotenode_tunnel_copy_ended", "stream_id", frame.StreamID, "direction", direction, "error", cpErr)
@@ -159,6 +159,19 @@ func (t *tunnelTracker) handleOpen(ctx context.Context, dialFn dialFunc, hubAddr
 			closeBoth()
 		})
 	})
+}
+
+type trafficCountingReader struct {
+	r      io.Reader
+	onRead func(int64)
+}
+
+func (c trafficCountingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 && c.onRead != nil {
+		c.onRead(int64(n))
+	}
+	return n, err
 }
 
 func closeWriteTunnelConn(conn net.Conn) bool {

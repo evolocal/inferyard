@@ -2,11 +2,41 @@ package remotenode
 
 import (
 	"context"
+	"io"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestTrafficCountingReaderCountsBeforeEOF(t *testing.T) {
+	const port = 18082
+	tracker := &tunnelTracker{}
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	defer pw.Close()
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, trafficCountingReader{r: pr, onRead: func(n int64) { tracker.recordPortTraffic(port, uint64(n)) }})
+		done <- err
+	}()
+	for i := 0; i < 3; i++ {
+		if _, err := pw.Write([]byte("0123456789abcdef")); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+		deadline := time.Now().Add(time.Second)
+		for tracker.portTrafficCount(port) < uint64((i+1)*16) && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if got := tracker.portTrafficCount(port); got != uint64((i+1)*16) {
+			t.Fatalf("after write %d traffic=%d want %d before EOF", i, got, (i+1)*16)
+		}
+	}
+	pw.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("copy: %v", err)
+	}
+}
 
 func TestTunnelTrackerPortTrafficCount(t *testing.T) {
 	var nilTracker *tunnelTracker
