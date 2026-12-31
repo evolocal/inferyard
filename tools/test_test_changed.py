@@ -176,7 +176,7 @@ class TestScopePlanRules(unittest.TestCase):
                 self.assertTrue(plan.full_ci)
                 self.assertEqual(plan.fast_path, "none")
                 self.assertEqual(plan.core_pkgs, ("./internal/...", "./cmd/..."))
-                self.assertEqual(plan.studio_pkgs, (".", "./internal/..."))
+                self.assertEqual(plan.studio_pkgs, (".", "./internal/...", "./cmd/inferyardd"))
                 self.assertTrue(plan.run_pluvy)
                 self.assertTrue(plan.run_core)
                 self.assertTrue(plan.run_studio)
@@ -489,7 +489,7 @@ class TestCLIOutputs(unittest.TestCase):
         payload = json.loads(stdout_buf.getvalue())
         self.assertTrue(payload["full_ci"])
         self.assertEqual(payload["core_pkgs"], ["./internal/...", "./cmd/..."])
-        self.assertEqual(payload["studio_pkgs"], [".", "./internal/..."])
+        self.assertEqual(payload["studio_pkgs"], [".", "./internal/...", "./cmd/inferyardd"])
         self.assertIn("defaulting to full CI scope", stderr_buf.getvalue())
 
 

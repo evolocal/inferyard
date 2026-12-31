@@ -6,5 +6,5 @@ func (s *Service) hasStartingOrRunningServicesLocked() bool {
 			return true
 		}
 	}
-	return false
+	return s.localOwnerHasActiveLocked()
 }

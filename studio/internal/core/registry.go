@@ -1740,7 +1740,7 @@ func workspaceBusyError() *ApiError {
 	return e
 }
 func (s *Service) assetWorkspaceBusyLocked() bool {
-	return len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked() || s.hasActiveServicesLocked() ||
+	return len(s.orphanedServices) > 0 || s.localOwnerHasOrphanLocked() || len(s.preparingServices) > 0 || s.deletingAssets > 0 || s.activeSweep != "" || s.runsActiveLocked() || s.hasActiveServicesLocked() ||
 		slices.ContainsFunc(s.downloads, func(d *downloadEntry) bool { return d.Task.State == "downloading" })
 }
 func (s *Service) findAssetRawPath(kind, name, canonPath string) string {

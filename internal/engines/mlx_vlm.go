@@ -301,12 +301,7 @@ func ResolveMLXStandaloneServer(modelDir, execPath string, runtimeRoots ...strin
 }
 
 func MLXArgsUseVLMServer(args []string) bool {
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "-m" && strings.TrimSpace(args[i+1]) == "mlx_vlm.server" {
-			return true
-		}
-	}
-	return false
+	return engine.MLXArgsUseVLMServer(args)
 }
 
 func normalizePythonDistName(name string) string {

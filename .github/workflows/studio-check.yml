@@ -505,6 +505,7 @@ jobs:
               --also-test ./internal/core/... \
               --also-test ./internal/localnode \
               --also-test ./internal/remotenode \
+              --also-test ./cmd/inferyardd \
               --also-test ./internal/icons/... \
               --also-test ./internal/l10n
           else
@@ -694,7 +695,8 @@ jobs:
               --dir studio \
               --package ./internal/pages \
               --also-test . \
-              --also-test ./internal/...
+              --also-test ./internal/... \
+              --also-test ./cmd/inferyardd
             echo ">>> Studio boundary E2E"
             mise exec -- go -C studio test -count=1 -timeout 10m ./tests/e2e
             echo ">>> Full Python lint (Ruff) and test suites"
@@ -775,7 +777,7 @@ jobs:
           CGO_ENABLED: "1"
         run: >-
           mise exec -- go test -race
-          . ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp ./internal/remote ../internal/evidence ../internal/hostlock ../internal/logging ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n
+          . ./cmd/inferyardd ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp ./internal/remote ../internal/evidence ../internal/hostlock ../internal/logging ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n
           -timeout 10m
 
   mq-cross-compile:
@@ -948,7 +950,7 @@ jobs:
         run: |
           set -euo pipefail
           mise exec -- go test -count=1 ./internal/supervisor/... ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
-          mise exec -- go test -C studio -count=1 ./internal/core/... ./internal/localnode ./internal/remotenode
+          mise exec -- go test -C studio -count=1 ./internal/core/... ./internal/localnode ./internal/remotenode ./cmd/inferyardd
       - name: Windows Studio headless UI layout tests (DirectWrite)
         working-directory: studio
         shell: bash

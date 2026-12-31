@@ -3,9 +3,11 @@
 package proctree
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 func parseLinuxProcStatFields(raw []byte) ([]string, error) {
@@ -27,6 +29,9 @@ func readLinuxProcStatFields(pid int64) ([]string, error) {
 	}
 	raw, err := os.ReadFile("/proc/" + strconv.FormatInt(pid, 10) + "/stat")
 	if err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return nil, os.ErrNotExist
+		}
 		return nil, err
 	}
 	return parseLinuxProcStatFields(raw)
@@ -42,6 +47,9 @@ func StartTicks(pid int64) (int64, error) {
 	}
 	raw, err := os.ReadFile("/proc/" + strconv.FormatInt(pid, 10) + "/stat")
 	if err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return 0, os.ErrNotExist
+		}
 		return 0, err
 	}
 	return ParseProcStat(raw)

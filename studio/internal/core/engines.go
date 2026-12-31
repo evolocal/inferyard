@@ -793,7 +793,7 @@ func (s *Service) stageManagedInstallWheels(ctx context.Context, wheelURLs []str
 	return nil, nil, apiErr
 }
 func (s *Service) beginAssetDelete(busyFn func() bool) (UserSettings, *BoundPaths, func(), *ApiError) {
-	s.mu.Lock()
+	s.refreshLocalOwnerAndLock()
 	defer s.mu.Unlock()
 	if (busyFn != nil && busyFn()) || (busyFn == nil && s.assetWorkspaceBusyLocked()) {
 		return UserSettings{}, nil, nil, workspaceBusyError()
