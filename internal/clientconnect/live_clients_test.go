@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/dimahome"
 	"inferyard/internal/proxy"
 )
 
@@ -149,11 +150,6 @@ func (g *liveGateway) gatewayInfo(modelID string) GatewayInfo {
 func liveIsolatedHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
-	dimHome, err := os.MkdirTemp("", "iy-dim-")
-	if err != nil {
-		t.Fatalf("mkdir short dima home: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dimHome) })
 	env := map[string]string{
 		"HOME":                home,
 		"USERPROFILE":         home,
@@ -166,7 +162,6 @@ func liveIsolatedHome(t *testing.T) string {
 		"CODEX_HOME":          filepath.Join(home, ".codex"),
 		"PI_CODING_AGENT_DIR": filepath.Join(home, ".pi", "agent"),
 		"DSH_HOME":            filepath.Join(home, ".dsh"),
-		"DIMCODE_HOME":        dimHome,
 	}
 	for k, v := range env {
 		t.Setenv(k, v)
@@ -257,6 +252,20 @@ func TestLiveClientsAgainstLocalGateway(t *testing.T) {
 	t.Run("dima", func(t *testing.T) {
 		requireLiveClient(t, "dima")
 		home := liveIsolatedHome(t)
+		dimaHome, err := dimahome.Open("iy-dim-")
+		if err != nil {
+			t.Fatalf("open isolated dima home: %v", err)
+		}
+		dimaBin := "dima"
+		t.Cleanup(func() {
+			if closeErr := dimaHome.Close(dimaBin, nil); closeErr != nil {
+				t.Errorf("close isolated dima home: %v", closeErr)
+			}
+			if orphans, orphanErr := dimahome.FindDeletedHomeOrphans(); orphanErr == nil && len(orphans) > 0 {
+				t.Errorf("detected deleted-home orphan dima daemons: %+v", orphans)
+			}
+		})
+		t.Setenv(dimahome.EnvKey, dimaHome.EnvValue())
 		t.Setenv("DIM_API_KEY", "stale-key")
 		t.Setenv("DIM_AUTH_TOKEN", "stale-token")
 		gw := newLiveGateway(t, liveMockModel)
@@ -265,12 +274,7 @@ func TestLiveClientsAgainstLocalGateway(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PrepareLaunch(dima): %v", err)
 		}
-		dimHome := os.Getenv("DIMCODE_HOME")
-		t.Cleanup(func() {
-			stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			_ = exec.CommandContext(stopCtx, plan.Binary, "daemon", "stop", "--home", dimHome).Run()
-		})
+		dimaBin = plan.Binary
 		stdout, stderr, code := runLiveClient(t, plan.Binary, []string{"exec", "-p", "Reply with the marker."}, plan, nil, liveWorkDir(t, home))
 		liveAssertReply(t, "dima", stdout, stderr, code)
 		req := liveChatRequest(t, gw)

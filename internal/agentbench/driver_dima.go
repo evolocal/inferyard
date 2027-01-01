@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"inferyard/internal/dimahome"
 	"inferyard/internal/evidence"
 	"inferyard/internal/proxy"
 )
@@ -54,16 +55,17 @@ func (d dimaDriver) Detect(ctx context.Context, binaryOverride string) DriverInf
 	return info
 }
 
-func (d dimaDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOutcome, error) {
+func (d dimaDriver) Run(ctx context.Context, req DriverRunRequest) (outcome DriverRunOutcome, retErr error) {
 	binPath, err := resolveBinary("dima", req.BinaryPath)
 	if err != nil {
 		return DriverRunOutcome{ExitCode: -1, ErrorMessage: err.Error()}, fmt.Errorf("locate dima binary: %w", err)
 	}
 
-	shortHome, err := shortTempDir("iy-d-")
+	home, err := dimahome.Open("iy-d-")
 	if err != nil {
 		return DriverRunOutcome{ExitCode: -1, ErrorMessage: err.Error()}, fmt.Errorf("create short dima home: %w", err)
 	}
+	shortHome := home.Dir
 
 	env := sanitizedEnv(
 		[]string{"OPENAI_", "ANTHROPIC_", "GEMINI_", "DIM_"},
@@ -75,12 +77,9 @@ func (d dimaDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOut
 	)
 
 	defer func() {
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stopCancel()
-		stopCmd := exec.CommandContext(stopCtx, binPath, "--home", shortHome, "daemon", "stop")
-		stopCmd.Env = env
-		_ = stopCmd.Run()
-		_ = os.RemoveAll(shortHome)
+		if closeErr := home.Close(binPath, env); closeErr != nil && retErr == nil {
+			retErr = closeErr
+		}
 	}()
 
 	providerKind := strings.TrimSpace(req.DriverOptions["provider_kind"])
@@ -135,7 +134,7 @@ func (d dimaDriver) Run(ctx context.Context, req DriverRunRequest) (DriverRunOut
 	_ = eventsFile.Close()
 	_ = stderrFile.Close()
 
-	outcome := DriverRunOutcome{
+	outcome = DriverRunOutcome{
 		ExitCode:   exitCodeFromErr(runErr),
 		EventsFile: eventsRel,
 		StderrFile: stderrRel,

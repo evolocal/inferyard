@@ -421,6 +421,7 @@ func TestLiveDimaDriverEndToEnd(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(runDir, "agent-session.json")); err != nil {
 		t.Fatalf("expected exported dima agent-session.json: %v", err)
 	}
+	assertNoDeletedDimaOrphans(t)
 }
 
 func TestLiveCodexDriverEndToEnd(t *testing.T) {

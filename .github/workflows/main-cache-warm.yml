@@ -47,8 +47,6 @@ jobs:
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-
       - name: Restore uv tools cache (Pluvy & Ruff)
         id: uv
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -233,8 +231,6 @@ jobs:
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-
       - name: Check daily Go build cache (nocgo)
         id: gobuild
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -267,3 +263,77 @@ jobs:
         with:
           path: ~/AppData/Local/go-build
           key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-${{ steps.bucket.outputs.slot }}
+
+  prune-stale-caches:
+    name: prune stale Actions caches (ubuntu-24.04)
+    needs: [warm-linux, warm-linux-race, warm-windows]
+    if: always() && !cancelled() && github.ref == 'refs/heads/main' && (needs.warm-linux.result == 'success' || needs.warm-linux-race.result == 'success' || needs.warm-windows.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prune superseded daily and legacy Actions caches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOMOD_HASH: ${{ hashFiles('go.mod', 'go.sum') }}
+          GOSUM_HASH: ${{ hashFiles('go.sum') }}
+          MISE_HASH: ${{ hashFiles('mise.toml') }}
+          WARM_LINUX: ${{ needs.warm-linux.result }}
+          WARM_LINUX_RACE: ${{ needs.warm-linux-race.result }}
+          WARM_WINDOWS: ${{ needs.warm-windows.result }}
+        run: |
+          set -euo pipefail
+          TODAY="$(date -u +%Y%m%d)"
+          export TODAY
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          today = os.environ["TODAY"]
+          gomod_hash = os.environ["GOMOD_HASH"]
+          gosum_hash = os.environ["GOSUM_HASH"]
+          mise_hash = os.environ["MISE_HASH"]
+          warm_linux = os.environ.get("WARM_LINUX") == "success"
+          warm_linux_race = os.environ.get("WARM_LINUX_RACE") == "success"
+          warm_windows = os.environ.get("WARM_WINDOWS") == "success"
+
+          raw = subprocess.check_output(
+              ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/actions/caches?per_page=100"],
+              text=True,
+          )
+          caches = [c for page in json.loads(raw) for c in page.get("actions_caches", [])]
+          main_caches = [c for c in caches if c.get("ref") == "refs/heads/main"]
+          main_keys = {c["key"] for c in main_caches}
+          to_delete: dict[int, str] = {}
+
+          rules: list[tuple[bool, tuple[str, ...], str]] = [
+              (warm_linux, ("go-build-Linux-nocgo-v1-",), f"go-build-Linux-nocgo-v1-{gosum_hash}-{today}"),
+              (warm_linux, ("go-build-Linux-cross-v1-",), f"go-build-Linux-cross-v1-{gosum_hash}-{today}"),
+              (warm_linux, ("go-mod-Linux-",), f"go-mod-Linux-{gomod_hash}"),
+              (warm_linux, ("mise-tools-Linux-v1-", "mise-v1-linux-"), f"mise-tools-Linux-v1-{mise_hash}"),
+              (warm_linux_race, ("go-build-Linux-race-v1-",), f"go-build-Linux-race-v1-{gosum_hash}-{today}"),
+              (warm_windows, ("go-build-Windows-nocgo-v1-",), f"go-build-Windows-nocgo-v1-{gosum_hash}-{today}"),
+              (warm_windows, ("go-mod-Windows-",), f"go-mod-Windows-{gomod_hash}"),
+              (warm_windows, ("mise-tools-Windows-v1-", "mise-v1-windows-"), f"mise-tools-Windows-v1-{mise_hash}"),
+          ]
+          for warm_ok, prefixes, want in rules:
+              if not warm_ok or want not in main_keys:
+                  continue
+              want_group = sorted((c for c in main_caches if c["key"] == want), key=lambda x: x["id"])
+              for dup in want_group[:-1]:
+                  to_delete[dup["id"]] = f"dup:{want}"
+              for c in main_caches:
+                  if c["key"] != want and any(c["key"].startswith(p) for p in prefixes):
+                      to_delete[c["id"]] = c["key"]
+
+          print(f"Found {len(caches)} caches ({len(main_caches)} on main); pruning {len(to_delete)} superseded entries.")
+          for cid, reason in sorted(to_delete.items()):
+              res = subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/caches/{cid}"], capture_output=True, text=True)
+              print(f"  delete {cid} ({reason}): rc={res.returncode}")
+          PY
