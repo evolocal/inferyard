@@ -259,15 +259,6 @@ func sanitizedEnv(stripPrefixes []string, extra map[string]string) []string {
 	return out
 }
 
-func shortTempDir(prefix string) (string, error) {
-	if runtime.GOOS != "windows" {
-		if info, err := os.Stat("/tmp"); err == nil && info.IsDir() {
-			return os.MkdirTemp("/tmp", prefix)
-		}
-	}
-	return os.MkdirTemp("", prefix)
-}
-
 func exitCodeFromErr(err error) int {
 	if err == nil {
 		return 0
