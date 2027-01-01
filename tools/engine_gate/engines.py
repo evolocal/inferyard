@@ -247,7 +247,7 @@ def _default_fixture_path(model_kind: str, cache_dir: Path) -> Path | None:
     rel = {
         "gguf": f"gguf/{GGUF_MODEL_FILENAME}",
         "mlx_dir": "mlx/inferyard-tiny-gemma4-vl-mlx-4bit",
-        "hf_dir": "hf/inferyard-tiny-gemma4-vl",
+        "hf_dir": "hf/inferyard-tiny-gemma4-vl-hd256",
         "polystrata": f"polystrata/inferyard-tiny-gemma4-vl/{POLYSTRATA_MODEL_FILENAME}",
         "strata": f"strata/inferyard-tiny-muse-glimmer/{STRATA_MODEL_FILENAME}",
         "splash": f"splash/inferyard-tiny-splash-flint/{SPLASH_MODEL_FILENAME}",
@@ -397,6 +397,10 @@ def _find_strata_server_script(engine_dir: Path) -> Path:
     return engine_dir / "serve" / "server.py"
 
 
+def vllm_gpu_memory_utilization(plan: EnginePlan, gpu_vram_mib: int = 0) -> str:
+    return "0.80" if plan.build.backend == "cuda" and 0 < gpu_vram_mib <= 4096 else "0.40"
+
+
 def build_launch_spec(
     plan: EnginePlan,
     *,
@@ -406,6 +410,7 @@ def build_launch_spec(
     port: int,
     work_dir: Path,
     repo_root: Path = REPO_ROOT,
+    gpu_vram_mib: int = 0,
 ) -> LaunchSpec:
     """Build exact server command line, cwd, and env for launching an engine on localhost."""
     extra_env: dict[str, str] = {}
@@ -439,7 +444,7 @@ def build_launch_spec(
         args = [
             str(executable), "-m", "vllm.entrypoints.openai.api_server", "--model", str(model_path),
             "--max-model-len", "4096", "--max-num-batched-tokens", "4096", "--max-num-seqs", "1",
-            "--gpu-memory-utilization", "0.40", "--served-model-name", served,
+            "--gpu-memory-utilization", vllm_gpu_memory_utilization(plan, gpu_vram_mib), "--served-model-name", served,
         ]
         if plan.build.platform.startswith("darwin/") or plan.build.backend == "cpu":
             args.append("--enforce-eager")

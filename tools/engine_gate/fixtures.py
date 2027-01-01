@@ -39,10 +39,10 @@ MLX_MODEL_FALLBACK_SOURCE = f"{_HF_RESOLVE}/inferyard-tiny-gemma4-vl-MLX-4bit/tr
 VLM_MODEL_ID = MLX_MODEL_ID
 VLM_MODEL_SOURCE = MLX_MODEL_SOURCE
 VLM_MODEL_FALLBACK_SOURCE = MLX_MODEL_FALLBACK_SOURCE
-HF_MODEL_ID = "EvoLocal/inferyard-tiny-gemma4-vl"
-HF_MODEL_BASE = f"{_MS_RESOLVE}/inferyard-tiny-gemma4-vl/resolve/a917e354ec60a8af14315df958b61e0ff9916dad"
-HF_MODEL_FALLBACK_BASE = f"{_HF_RESOLVE}/inferyard-tiny-gemma4-vl/resolve/290afa9bdad7fe6db71e10fe8ff23c3ec3ccb5b1"
-HF_MODEL_WEIGHTS_SHA256 = "914eeb7fa3bc803ba7bfe64c7bf917afab962817a7bb96fbb0a3086d3146a264"
+HF_MODEL_ID = "EvoLocal/inferyard-tiny-gemma4-vl-hd256"
+HF_MODEL_BASE = f"{_MS_RESOLVE}/inferyard-tiny-gemma4-vl-hd256/resolve/c000384fc66e287ce7edb09ad4c3f85b16c8971f"
+HF_MODEL_FALLBACK_BASE = f"{_HF_RESOLVE}/inferyard-tiny-gemma4-vl-hd256/resolve/5f64d8c9c9521fbe737bd37ec705f55cb36723e3"
+HF_MODEL_WEIGHTS_SHA256 = "cdc8a957a685a2cfcb1082e9f23eb844273d2c1f3ba371e3479e6d8484d2b526"
 HF_MODEL_FILES: tuple[str, ...] = (
     "chat_template.jinja", "config.json", "generation_config.json",
     "model.safetensors", "processor_config.json", "tokenizer.json",
