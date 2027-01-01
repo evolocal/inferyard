@@ -67,7 +67,7 @@ jobs:
       windows_self_hosted: ${{ steps.runners.outputs.windows_is_self_hosted }}
       windows_runner_json: ${{ steps.runners.outputs.windows_runner_json }}
       source_staged: ${{ steps.source_stage.outputs.source_staged || 'false' }}
-      source_sha256: ${{ steps.source_stage.outputs.source_sha256 || '' }}
+      source_sha256: ${{ steps.source_pack.outputs.source_sha256 || '' }}
       source_r2_url: ${{ steps.source_stage.outputs.source_r2_url || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -285,16 +285,10 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: python3 tools/release_ci.py probe-runners
 
-      - name: Package and stage source archive for no-proxy Windows self-hosted runners
-        id: source_stage
+      - name: Package source archive for no-proxy Windows self-hosted runners
+        id: source_pack
         if: steps.runners.outputs.windows_is_self_hosted == 'true' && (steps.scope.outputs.run_windows_hardware == 'true' || steps.scope.outputs.run_weekly_windows_ui == 'true')
         shell: bash
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           rm -rf /tmp/daily-source
@@ -302,10 +296,24 @@ jobs:
           git archive --format=tar.gz --output /tmp/daily-source/repo-source.tar.gz HEAD
           sha="$(sha256sum /tmp/daily-source/repo-source.tar.gz | awk '{print $1}')"
           echo "source_sha256=${sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Stage source archive to R2 on trusted main runs
+        id: source_stage
+        if: github.ref == 'refs/heads/main' && steps.runners.outputs.windows_is_self_hosted == 'true' && (steps.scope.outputs.run_windows_hardware == 'true' || steps.scope.outputs.run_weekly_windows_ui == 'true') && steps.source_pack.outputs.source_sha256 != ''
+        shell: bash
+        env:
+          SOURCE_SHA256: ${{ steps.source_pack.outputs.source_sha256 }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
           r2_url=""
           staged=false
-          if [ "${GITHUB_REF}" = "refs/heads/main" ] && [ -n "${R2_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ] && [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ]; then
-            key="engines/staging/${sha}/repo-source.tar.gz"
+          if [ -n "${R2_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ] && [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ]; then
+            key="engines/staging/${SOURCE_SHA256}/repo-source.tar.gz"
             if AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
               python3 tools/release_r2_guard.py stage-source \
                 --file /tmp/daily-source/repo-source.tar.gz \
@@ -326,7 +334,7 @@ jobs:
           echo "source_staged=${staged}" >> "$GITHUB_OUTPUT"
 
       - name: Upload source archive artifact for no-proxy Windows fallback
-        if: steps.source_stage.outputs.source_sha256 != ''
+        if: steps.source_pack.outputs.source_sha256 != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: daily-repo-source

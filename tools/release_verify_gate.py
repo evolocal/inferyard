@@ -49,21 +49,22 @@ def evaluate_release_gate(
         errors.append(f"metadata job did not succeed (result={meta})")
         return errors
 
+    formal_publish = allow_release and not is_draft and not candidate_only and trusted_ref is True
     if est is not None:
         if est in ("failure", "cancelled"):
             errors.append(f"r2-preflight-estimate failed or cancelled (result={est})")
-        elif trusted_ref is True and not is_draft and est != "success":
-            errors.append(f"trusted non-draft run requires r2-preflight-estimate=success (got {est})")
-        elif (trusted_ref is False or is_draft) and est != "skipped":
-            errors.append(f"draft or untrusted run must skip r2-preflight-estimate (got {est})")
+        elif formal_publish and est != "success":
+            errors.append(f"trusted non-draft formal release requires r2-preflight-estimate=success (got {est})")
+        elif not formal_publish and est != "skipped":
+            errors.append(f"candidate, draft, or untrusted run must skip r2-preflight-estimate (got {est})")
 
     if cand_pre is not None:
         if cand_pre in ("failure", "cancelled"):
             errors.append(f"candidate-r2-preflight failed or cancelled (result={cand_pre})")
-        elif candidate_only and trusted_ref is True and cand == "success" and cand_pre != "success":
-            errors.append(f"trusted candidate_only run requires candidate-r2-preflight=success (got {cand_pre})")
-        elif (not candidate_only or trusted_ref is False) and cand_pre != "skipped":
-            errors.append(f"non-candidate or untrusted run must skip candidate-r2-preflight (got {cand_pre})")
+        elif candidate_only and cand == "success" and cand_pre != "success":
+            errors.append(f"candidate_only run requires public candidate-r2-preflight=success (got {cand_pre})")
+        elif not candidate_only and cand_pre != "skipped":
+            errors.append(f"non-candidate run must skip candidate-r2-preflight (got {cand_pre})")
 
     if rel == "success" and not is_draft and ver != "success":
         errors.append(

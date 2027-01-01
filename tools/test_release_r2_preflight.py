@@ -476,6 +476,18 @@ class ReleaseR2PreflightTests(unittest.TestCase):
         self.assertEqual(pub_only["upload_plan"]["r2_account_audit"], "skipped_public_only")
         self.assertFalse(pub_only["permission_boundary"]["write_permission_verified"])
 
+        assets, _, sh, ps1 = self._seed_release("v0.0.81")
+        (assets / "candidate-manifest.json").write_text('{"tag":"v0.0.81"}\n', encoding="utf-8")
+        expected_bundle = sum(p.stat().st_size for p in assets.iterdir() if p.name != "candidate-manifest.json") + sh.stat().st_size + ps1.stat().st_size
+        cand_pub = preflight.run_preflight(
+            mode="candidate", tag="v0.0.81", public_only=True, assets_dir=assets, install_sh=sh, install_ps1=ps1,
+            opener=_make_public_opener(v80), http_probe=_ok_cors_probe,
+        )
+        self.assertEqual(cand_pub["status"], "PASS", msg=cand_pub["errors"])
+        self.assertEqual(cand_pub["upload_plan"]["r2_account_audit"], "skipped_public_only")
+        self.assertEqual(cand_pub["upload_plan"]["coverage_scope"], "public_channel_and_candidate_bundle_only")
+        self.assertEqual(cand_pub["upload_plan"]["candidate_bundle_bytes"], expected_bundle)
+
 
 if __name__ == "__main__":
     unittest.main()

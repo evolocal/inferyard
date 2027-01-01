@@ -377,10 +377,25 @@ def run_preflight(
         except (budget.AccountBudgetError, OSError, ValueError, json.JSONDecodeError) as exc:
             errors.append(f"R2 capacity and plan preflight failed (fail-closed): {exc}")
     elif public_only:
-        pub_raw = public_report.get("public_manifest_assets_bytes")
-        est_b = estimated_release_bytes or (pub_raw if isinstance(pub_raw, int) else None) or DEFAULT_ESTIMATED_RELEASE_BYTES
-        upload_plan_summary = {"kind": "public_estimate_only", "estimated_full_release_bytes": est_b + DEFAULT_METADATA_OVERHEAD_BYTES, "r2_account_audit": "skipped_public_only"}
-        warnings.append("Running in --public-only mode: account-wide R2 capacity audit was NOT executed.")
+        if mode == "candidate" and assets_dir is not None and install_sh is not None and install_ps1 is not None:
+            try:
+                cand_assets = publisher.collect_release_assets(assets_dir, ignore_names=_CANDIDATE_IGNORED_ASSETS)
+                cand_bytes = sum(p.stat().st_size for p in cand_assets) + install_sh.stat().st_size + install_ps1.stat().st_size
+                upload_plan_summary = {
+                    "kind": "public_candidate_bundle_only", "candidate_asset_count": len(cand_assets),
+                    "candidate_bundle_bytes": cand_bytes, "r2_account_audit": "skipped_public_only",
+                    "coverage_scope": "public_channel_and_candidate_bundle_only",
+                }
+            except (OSError, ValueError) as exc:
+                errors.append(f"candidate bundle validation failed: {exc}")
+        else:
+            pub_raw = public_report.get("public_manifest_assets_bytes")
+            est_b = estimated_release_bytes or (pub_raw if isinstance(pub_raw, int) else None) or DEFAULT_ESTIMATED_RELEASE_BYTES
+            upload_plan_summary = {
+                "kind": "public_estimate_only", "estimated_full_release_bytes": est_b + DEFAULT_METADATA_OVERHEAD_BYTES,
+                "r2_account_audit": "skipped_public_only", "coverage_scope": "public_channel_only",
+            }
+        warnings.append("Running in --public-only mode without R2 write credentials: account-wide R2 capacity audit was NOT executed and remains enforced in trusted formal-release preflight.")
 
     return {
         "status": _STATUS_PASS if not errors else _STATUS_FAIL, "mode": mode, "tag": clean_tag, "public_only": public_only,

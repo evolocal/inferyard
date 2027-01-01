@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -21,6 +22,7 @@ import r2_account_budget as budget
 import release_r2_smoke as smoke
 
 _TAG_RE = re.compile(r"^v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _STAGING_KEY_RE = re.compile(r"^engines/staging/([0-9a-f]{64})/([^/\\\x00]+)$")
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _USER_AGENT = "inferyard-r2-guard/1.0"
@@ -60,21 +62,9 @@ def _http_get_bytes(url: str, *, timeout: float, opener: smoke.UrlOpener | None)
         return None, b"", f"network error: {detail}"
 
 
-def wait_cache_safety_window(
-    *,
-    tag: str,
-    manifest_url: str = smoke.DEFAULT_MANIFEST_URL,
-    safety_window_seconds: int = budget.DEFAULT_CACHE_SAFETY_WINDOW_SECONDS,
-    timeout: float = 15.0,
-    opener: smoke.UrlOpener | None = None,
-    sleep_fn: SleepFn = time.sleep,
-    now_fn: NowFn = _default_now,
-) -> dict[str, budget.JsonData]:
-    """Wait outside the R2 write lock until public latest.json ages past the cache safety window."""
-    clean_tag = tag.strip()
-    target_ver = _parse_semver(clean_tag)
-    if safety_window_seconds < 0 or timeout <= 0 or not smoke.is_safe_url(manifest_url):
-        raise ValueError(f"invalid wait_cache_safety_window input: safety={safety_window_seconds}, url={manifest_url!r}")
+def _verify_public_target(
+    *, clean_tag: str, manifest_url: str, expected_checksums_sha256: str | None, timeout: float, opener: smoke.UrlOpener | None
+) -> str:
     status, body, err = _http_get_bytes(manifest_url, timeout=timeout, opener=opener)
     if status != 200 or not body:
         raise budget.AccountBudgetError(f"failed to read public latest.json ({manifest_url}): {err or f'HTTP {status}'}")
@@ -83,17 +73,63 @@ def wait_cache_safety_window(
         raise budget.AccountBudgetError(j_err or "public latest.json root must be a JSON object")
     raw_pub = doc.get("tag_name")
     pub_tag = raw_pub.strip() if isinstance(raw_pub, str) and raw_pub.strip() else None
-    if _parse_semver(pub_tag) < target_ver:
-        raise budget.AccountBudgetError(f"public latest.json ({pub_tag}) has not converged to {clean_tag}")
+    if pub_tag != clean_tag:
+        raise budget.AccountBudgetError(f"public latest.json ({pub_tag!r}) does not match verified target {clean_tag!r}")
+    if expected_checksums_sha256 is not None:
+        base = smoke.derive_update_base(manifest_url)
+        s_status, s_body, s_err = _http_get_bytes(f"{base}/releases/{clean_tag}/SHA256SUMS", timeout=timeout, opener=opener)
+        if s_status != 200 or not s_body:
+            raise budget.AccountBudgetError(f"failed to read public SHA256SUMS for {clean_tag}: {s_err or f'HTTP {s_status}'}")
+        actual = hashlib.sha256(s_body).hexdigest()
+        if actual != expected_checksums_sha256:
+            raise budget.AccountBudgetError(f"public SHA256SUMS digest mismatch for {clean_tag}: expected={expected_checksums_sha256} actual={actual}")
+    return pub_tag
+
+
+def wait_cache_safety_window(
+    *,
+    tag: str,
+    manifest_url: str = smoke.DEFAULT_MANIFEST_URL,
+    safety_window_seconds: int = budget.DEFAULT_CACHE_SAFETY_WINDOW_SECONDS,
+    verified_at: datetime | str | None = None,
+    expected_checksums_sha256: str | None = None,
+    timeout: float = 15.0,
+    opener: smoke.UrlOpener | None = None,
+    sleep_fn: SleepFn = time.sleep,
+    now_fn: NowFn = _default_now,
+) -> dict[str, budget.JsonData]:
+    """Wait outside the R2 write lock for the full cache safety window anchored to post-release verification."""
+    clean_tag = tag.strip()
+    _parse_semver(clean_tag)
+    if safety_window_seconds < 0 or timeout <= 0 or not smoke.is_safe_url(manifest_url):
+        raise ValueError(f"invalid wait_cache_safety_window input: safety={safety_window_seconds}, url={manifest_url!r}")
+    want_sha = expected_checksums_sha256.strip().lower() if isinstance(expected_checksums_sha256, str) and expected_checksums_sha256.strip() else None
+    if want_sha is not None and _SHA256_RE.fullmatch(want_sha) is None:
+        raise ValueError(f"invalid expected_checksums_sha256: {expected_checksums_sha256!r}")
+    pub_tag = _verify_public_target(
+        clean_tag=clean_tag, manifest_url=manifest_url, expected_checksums_sha256=want_sha, timeout=timeout, opener=opener
+    )
+    current = now_fn()
+    if verified_at is None:
+        anchor = current
+    else:
+        parsed_anchor = budget.parse_utc_timestamp(verified_at)
+        if parsed_anchor is None:
+            raise ValueError(f"invalid verified_at UTC timestamp: {verified_at!r}")
+        anchor = parsed_anchor
     remaining = budget.cache_safety_window_remaining_seconds(
-        doc, safety_window_seconds=safety_window_seconds, now=now_fn()
+        anchor, safety_window_seconds=safety_window_seconds, now=current
     )
     if remaining > 0:
         sleep_fn(remaining)
+        pub_tag = _verify_public_target(
+            clean_tag=clean_tag, manifest_url=manifest_url, expected_checksums_sha256=want_sha, timeout=timeout, opener=opener
+        )
     return {
         "status": _STATUS_PASS,
         "tag": clean_tag,
         "public_tag": pub_tag,
+        "verified_at": anchor.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "safety_window_seconds": safety_window_seconds,
         "waited_seconds": round(remaining, 3),
     }
@@ -163,6 +199,8 @@ def _build_parser() -> argparse.ArgumentParser:
     w = sub.add_parser("wait-cache-window")
     w.add_argument("--tag", required=True)
     w.add_argument("--manifest-url", default=smoke.DEFAULT_MANIFEST_URL)
+    w.add_argument("--verified-at", default=None)
+    w.add_argument("--expected-checksums-sha256", default=None)
     w.add_argument("--safety-window-seconds", type=int, default=budget.DEFAULT_CACHE_SAFETY_WINDOW_SECONDS)
     w.add_argument("--timeout", type=float, default=15.0)
     s = sub.add_parser("stage-source")
@@ -189,8 +227,9 @@ def main(
         if args.cmd == "wait-cache-window":
             res = wait_cache_safety_window(
                 tag=str(args.tag), manifest_url=str(args.manifest_url),
-                safety_window_seconds=int(args.safety_window_seconds), timeout=float(args.timeout),
-                opener=opener, sleep_fn=sleep_fn,
+                safety_window_seconds=int(args.safety_window_seconds),
+                verified_at=args.verified_at, expected_checksums_sha256=args.expected_checksums_sha256,
+                timeout=float(args.timeout), opener=opener, sleep_fn=sleep_fn,
             )
             print(f"PASS: cache safety window satisfied for {res['tag']} (public={res['public_tag']}, waited={res['waited_seconds']}s)")
             return 0
