@@ -124,7 +124,7 @@ func TestPropUVParsingCompatibilityAndPolystrataFallback(t *testing.T) {
 		uvBin = "uv.exe"
 	}
 
-	t.Run("parse_uv_version", func(t *testing.T) {
+	t.Run("find_uv_version_parsing", func(t *testing.T) {
 		origLookPath, origStat, origOut := installLookPath, installStat, installCommandOutput
 		t.Cleanup(func() {
 			installLookPath, installStat, installCommandOutput = origLookPath, origStat, origOut

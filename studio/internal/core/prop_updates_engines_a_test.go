@@ -333,7 +333,7 @@ func TestPropStudioDownloadUpdateSHA256SumsAndBodyLimit(t *testing.T) {
 		})
 	})
 
-	t.Run("fetch_expected_checksum_rejects_over_1mib", func(t *testing.T) {
+	t.Run("download_update_checksum_rejects_over_1mib", func(t *testing.T) {
 		const oneMiB = 1 << 20
 		targetName := "inferyard-studio-v1.0.0-linux-amd64.tar.gz"
 		payload := []byte("ok-binary")
