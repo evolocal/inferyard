@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"inferyard/internal/redaction"
 	"inferyard/internal/supervisor"
 	"inferyard/internal/supervisor/proctree"
 )
@@ -212,7 +213,7 @@ func (c *RPCClient) Call(ctx context.Context, method string, params any, result 
 }
 
 func (c *RPCClient) errWithStderr(err error) error {
-	stderr := strings.TrimSpace(c.Stderr())
+	stderr := strings.TrimSpace(redaction.RedactSensitiveText(c.Stderr()))
 	if stderr == "" {
 		return err
 	}

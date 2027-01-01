@@ -54,10 +54,12 @@ For the CLI, copy the examples into the directory reported by `inferyard ext lis
 EXT_DIR="${INFERYARD_EXT_DIR:-$(inferyard ext list | python3 -c "import json,sys; print(json.load(sys.stdin)['details']['dir'])")}"
 ```
 
+When `pi` or `dsh` is installed outside `PATH`, point the run at its binary explicitly: `inferyard agent-bench run --agent pi --agent-binary /path/to/pi ...`.
+
 ## Quick Start / 快速拷贝试用
 
 ```bash
-EXT_DIR="${INFERYARD_EXT_DIR:-$HOME/.local/share/mise/shims/../inferyard/extensions}"
+EXT_DIR="${INFERYARD_EXT_DIR:-$(inferyard ext list | python3 -c "import json,sys; print(json.load(sys.stdin)['details']['dir'])")}"
 mkdir -p "$EXT_DIR/engines" "$EXT_DIR/evals" "$EXT_DIR/tuners" "$EXT_DIR/agents" "$EXT_DIR/clients"
 
 cp internal/extensions/examples/sglang.engine.json "$EXT_DIR/engines/"

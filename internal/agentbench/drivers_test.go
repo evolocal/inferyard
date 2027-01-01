@@ -55,10 +55,10 @@ func (s *stubExternalDriver) Run(ctx context.Context, req DriverRunRequest) (Dri
 func TestDriverRegistryAndDefaultProtocolMode(t *testing.T) {
 	t.Cleanup(func() { SetExternalDrivers(nil) })
 
-	if !ValidDriverID("pi-intention-review-probe") || !ValidDriverID("dsh-1.0_beta") || ValidDriverID("") || ValidDriverID("Pi") || ValidDriverID("-bad") || ValidDriverID(strings.Repeat("a", 33)) {
+	if !ValidDriverID("pi") || !ValidDriverID("dsh-1.0_beta") || ValidDriverID("") || ValidDriverID("Pi") || ValidDriverID("-bad") || ValidDriverID(strings.Repeat("a", 33)) {
 		t.Fatal("ValidDriverID checks failed")
 	}
-	if !IsBuiltin("dima") || !IsBuiltin("CODEX") || IsBuiltin("pi-intention-review-probe") {
+	if !IsBuiltin("dima") || !IsBuiltin("CODEX") || IsBuiltin("pi") {
 		t.Fatal("IsBuiltin checks failed")
 	}
 

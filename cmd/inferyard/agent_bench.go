@@ -20,7 +20,7 @@ func init() {
 			"drivers": optCmd("agent-bench drivers", "", handleAgentBenchDrivers),
 			"run": optCmd(
 				"agent-bench run",
-				fmt.Sprintf("agent! endpoint!%% model!%% context-size:i=%d scenario=%s reasoning-mode{off}=off engine-family backend server-pid:i=0 repeats:i=1 out@ timeout-seconds:i=900 agent-binary# allow-unsafe-model:b+", agentbench.Tier200K, agentbench.DefaultScenarioID),
+				fmt.Sprintf("agent! endpoint!%% model!%% context-size:i=%d scenario=%s reasoning-mode{off}=off engine-family backend server-pid:i=0 repeats:i=1 out@ timeout-seconds:i=900 agent-binary allow-unsafe-model:b+", agentbench.Tier200K, agentbench.DefaultScenarioID),
 				handleAgentBenchRun,
 			),
 			"results": optCmd("agent-bench results", "run#%", handleAgentBenchResults),

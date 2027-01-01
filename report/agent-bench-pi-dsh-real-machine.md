@@ -49,12 +49,12 @@
 
 ## 4. 修复明细
 
-- `internal/extensions/rpc_client.go`：`rpcAbortErr` 与 `Call` 失败路径拼入 `Stderr()`（≤64 KiB），诊断不再只见 EOF；`AgentExtension.Detect/Check` 继承该错误。
+- `internal/extensions/rpc_client.go`：`rpcAbortErr` 与 `Call` 失败路径拼入 `Stderr()`（截断到 4 KiB），诊断不再只见 EOF；`AgentExtension.Detect/Check` 继承该错误。
 - `internal/agentbench/drivers.go`：`resolveBinary` 在 `LookPath` 失败后按常见安装目录（Homebrew、`~/.local/bin`、mise shims / node 版本目录、nvm、npm-global、Volta、bun、pnpm、cargo 等，与 clientconnect 对齐）做可执行文件回退。
 - `cmd/inferyard/agent_bench.go`：`agent-bench run` 新增 `--agent-binary`，透传 `RunOptions.AgentBinary`。
 - `internal/extensions/examples/README.md`：更新目录语义（CLI/Studio/远端节点 + `INFERYARD_EXT_DIR`），声明 Python ≥ 3.12。
 - 新增测试：
-  - `internal/agentbench/drivers_test.go`：fallback 目录解析（按版本目录取最新、可执行位、去重）。
+  - `internal/agentbench/drivers_test.go`：fallback 目录解析（按版本目录取最新、跳过不可执行文件）。
   - `internal/extensions/rpc_client_test.go`：子进程 stderr 并入错误。
   - `internal/extensions/agentbench_live_test.go`：pi/dsh 真机冒烟（真实二进制 + 本地 mock 上游 + 完整 Run，缺二进制或 python 版本不足时 skip，-short 跳过）。
   - Agent bench CLI `--agent-binary` 单测。
