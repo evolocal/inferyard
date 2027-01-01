@@ -3,6 +3,7 @@ package dimahome
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -102,5 +103,87 @@ func TestExtractDimaDaemonHomeAndDeletedOrphanClassification(t *testing.T) {
 	}
 	if orphans[1].PID != 102 || orphans[1].Reason != "deleted-home" || orphans[1].HomePath != filepath.Join(deletedDir, "rust") {
 		t.Fatalf("unexpected second orphan: %+v", orphans[1])
+	}
+}
+
+func TestExtractDimaDaemonHomeSeparatorsAndEmptyHome(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "nested", ".dimcode")
+	expectedRust := filepath.Join(base, "rust")
+
+	fromCommand, isDaemon := extractDimaDaemonHome(procEntry{
+		Command: "/opt/node/bin/dim-sharing --home " + base + "/rust serve " + base + "/rust/daemon.sock",
+	})
+	if !isDaemon || fromCommand != expectedRust {
+		t.Fatalf("expected native command home %q, got (%q, %v)", expectedRust, fromCommand, isDaemon)
+	}
+
+	fromArgv, isDaemon := extractDimaDaemonHome(procEntry{
+		Argv: []string{
+			filepath.Join(base, "rust", "dimcode-server"),
+			"app-server",
+			"--home",
+			base + "/rust",
+		},
+	})
+	if !isDaemon || fromArgv != expectedRust {
+		t.Fatalf("expected native argv home %q, got (%q, %v)", expectedRust, fromArgv, isDaemon)
+	}
+
+	emptyHome, isDaemon := extractDimaDaemonHome(procEntry{
+		Command: "/opt/node/bin/dim-sharing --version",
+	})
+	if !isDaemon || emptyHome != "" {
+		t.Fatalf("expected empty home without path flags, got (%q, %v)", emptyHome, isDaemon)
+	}
+}
+
+func TestClassifyDeletedHomeOrphansPreservesSymlinkDotDotResolution(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows normalizes .. lexically before symlink traversal")
+	}
+	root := t.TempDir()
+	realProject := filepath.Join(root, "data", "project")
+	realHome := filepath.Join(root, "data", ".dimcode")
+	if err := os.MkdirAll(realProject, 0o755); err != nil {
+		t.Fatalf("mkdir realProject: %v", err)
+	}
+	if err := os.MkdirAll(realHome, 0o755); err != nil {
+		t.Fatalf("mkdir realHome: %v", err)
+	}
+	symlink := filepath.Join(root, "current")
+	if err := os.Symlink(realProject, symlink); err != nil {
+		t.Skipf("symlink creation unavailable on this host: %v", err)
+	}
+
+	existingViaSymlink := symlink + string(filepath.Separator) + ".." + string(filepath.Separator) + ".dimcode"
+	missingViaSymlink := symlink + string(filepath.Separator) + ".." + string(filepath.Separator) + ".dimcode-missing"
+	if _, err := os.Stat(existingViaSymlink); err != nil {
+		t.Fatalf("expected symlink parent home to exist: %v", err)
+	}
+
+	procs := []procEntry{
+		{
+			PID:     401,
+			PPID:    1,
+			Command: "/opt/bin/dimcode-server app-server --product-home " + existingViaSymlink,
+		},
+		{
+			PID:  402,
+			PPID: 1,
+			Argv: []string{
+				"/opt/bin/dimcode-server",
+				"app-server",
+				"--product-home",
+				missingViaSymlink,
+			},
+		},
+	}
+
+	orphans := classifyDeletedHomeOrphans(procs, 9999, os.Stat)
+	if len(orphans) != 1 {
+		t.Fatalf("expected only missing symlink-parent home to be orphan, got %d: %+v", len(orphans), orphans)
+	}
+	if orphans[0].PID != 402 || orphans[0].HomePath != missingViaSymlink {
+		t.Fatalf("unexpected orphan: %+v", orphans[0])
 	}
 }
