@@ -211,7 +211,7 @@ class TestSmokeLinuxX11(unittest.TestCase):
                 rc = smoke_linux_atspi.main(
                     ["--binary", str(binary), "--out-dir", str(out), "--locale", "zh-Hans", "--timeout", "3.0"],
                     platform_name="linux", host_home=hh,
-                    env_override={"WAYLAND_DISPLAY": "wayland-1", "DISPLAY": ":0"},
+                    env_override={"WAYLAND_DISPLAY": "wayland-1", "DISPLAY": ":0", "GDK_BACKEND": "wayland,x11,*"},
                     desktop_loader=lambda: (desk, ""),
                 )
             doc = json.loads((out / "run.json").read_text(encoding="utf-8"))

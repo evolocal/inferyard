@@ -1380,13 +1380,16 @@ jobs:
               --out-dir "$work/out"
             )
           fi
-          if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
-            if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
-              smoke_cmd=(xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- "${smoke_cmd[@]}")
-            else
-              smoke_cmd=(xvfb-run -a -s "-screen 0 1440x900x24" "${smoke_cmd[@]}")
-            fi
+          if ! command -v xvfb-run >/dev/null 2>&1 || ! command -v dbus-run-session >/dev/null 2>&1; then
+            echo "::error::weekly-linux-ui requires xvfb-run and dbus-run-session on the self-hosted Linux runner (install xorg-server-xvfb)." >&2
+            exit 1
           fi
+          smoke_cmd=(
+            env -u WAYLAND_DISPLAY -u DISPLAY -u GDK_BACKEND -u XDG_SESSION_TYPE \
+              -u XDG_CURRENT_DESKTOP -u HYPRLAND_INSTANCE_SIGNATURE -u GDK_SCALE -u DBUS_SESSION_BUS_ADDRESS \
+              xvfb-run -a -s "-screen 0 1440x900x24" \
+              dbus-run-session -- "${smoke_cmd[@]}"
+          )
           set +e
           GIO_USE_VFS=local "${smoke_cmd[@]}"
           rc=$?

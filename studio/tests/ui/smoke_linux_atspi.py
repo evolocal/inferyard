@@ -413,7 +413,7 @@ def main(
         )
     base_env = os.environ if env_override is None else env_override
     extra_env = {"GTK_A11Y": "atspi", "NO_AT_BRIDGE": "0"}
-    if base_env.get("DISPLAY", "").strip() and not base_env.get("GDK_BACKEND", "").strip():
+    if base_env.get("DISPLAY", "").strip():
         extra_env["GDK_BACKEND"] = "x11"
     isolated = build_isolated_env(
         out_dir, locale=args.locale, target_platform="linux", base_env=env_override,
