@@ -408,12 +408,14 @@ class SyncR2EnginesTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(
                 events,
-                [f"rm:{expired_key}", f"rm:{old_rel_key}", f"cp:{new_asset['r2_key']}", "cp:engines/manifest.json"],
+                [f"rm:{expired_key}", f"cp:{new_asset['r2_key']}", "cp:engines/manifest.json"],
             )
+            self.assertIn(old_rel_key, bucket_state[BUCKET])
             summary = json.loads(summary_path.read_text(encoding="utf-8"))
             self.assertEqual(summary["status"], budget.STATUS_WARN)
-            self.assertEqual(summary["freed_bytes"], int(1.7 * GB))
-            self.assertEqual(summary["final_account_bytes"], int(8.0 * GB))
+            self.assertEqual(summary["deleted_release_keys"], [])
+            self.assertEqual(summary["freed_bytes"], int(1.2 * GB))
+            self.assertEqual(summary["final_account_bytes"], int(8.5 * GB))
 
     def test_14_day_grace_period_protects_fresh_retired_and_prunes_expired_orphans(self) -> None:
         now = datetime(2026, 12, 20, 12, 0, 0, tzinfo=timezone.utc)

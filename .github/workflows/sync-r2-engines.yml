@@ -8,13 +8,9 @@ on:
         type: boolean
         default: false
       prune:
-        description: Prune expired retired engine blobs and old release directories within budget
+        description: Prune expired retired engine blobs and old engine snapshots within budget
         type: boolean
         default: true
-      keep_releases:
-        description: Number of recent Studio/CLI release versions to keep when pruning (default 1 = latest only)
-        type: string
-        default: "1"
       grace_days:
         description: Grace period in days before pruning retired engine blobs
         type: string
@@ -109,7 +105,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
           PRUNE: ${{ github.event_name != 'workflow_dispatch' || inputs.prune == true }}
-          KEEP_RELEASES: ${{ inputs.keep_releases || '1' }}
           GRACE_DAYS: ${{ inputs.grace_days || '1' }}
           KEEP_SNAPSHOTS: ${{ inputs.keep_snapshots || '20' }}
           ROLLBACK_SHA256: ${{ inputs.rollback_sha256 || '' }}
@@ -120,13 +115,12 @@ jobs:
               --bucket "$R2_BUCKET" --account-id "$R2_ACCOUNT_ID" --endpoint-url "$ENDPOINT"
               --soft-gb 7.5 --hard-gb 9.0)
           else
-            case "$KEEP_RELEASES" in ''|*[!0-9]*) echo "Invalid keep_releases: $KEEP_RELEASES" >&2; exit 1 ;; esac
             case "$GRACE_DAYS" in ''|*[!0-9]*) echo "Invalid grace_days: $GRACE_DAYS" >&2; exit 1 ;; esac
             case "$KEEP_SNAPSHOTS" in ''|*[!0-9]*) echo "Invalid keep_snapshots: $KEEP_SNAPSHOTS" >&2; exit 1 ;; esac
             args=(tools/sync_r2_engines.py --manifest-json /tmp/engine-mirror-manifest.json
               --verified-json engines/verified.json
               --bucket "$R2_BUCKET" --account-id "$R2_ACCOUNT_ID" --endpoint-url "$ENDPOINT"
-              --soft-gb 7.5 --hard-gb 9.0 --grace-days "$GRACE_DAYS" --keep-releases "$KEEP_RELEASES" --keep-snapshots "$KEEP_SNAPSHOTS")
+              --soft-gb 7.5 --hard-gb 9.0 --release-reserve-gb 1.2 --grace-days "$GRACE_DAYS" --keep-snapshots "$KEEP_SNAPSHOTS")
             if [ "$PRUNE" = "true" ]; then args+=(--prune); fi
           fi
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi

@@ -54,13 +54,13 @@ def content_type_for_asset(name: str) -> str:
     return BINARY_CONTENT_TYPE
 
 
-def collect_release_assets(assets_dir: Path) -> list[Path]:
+def collect_release_assets(assets_dir: Path, *, ignore_names: frozenset[str] = frozenset()) -> list[Path]:
     """Return all release asset files sorted with SHA256SUMS last."""
     if not assets_dir.is_dir():
         raise ValueError(f"release assets directory does not exist: {assets_dir}")
 
     files = sorted(
-        (p for p in assets_dir.iterdir() if p.is_file()),
+        (p for p in assets_dir.iterdir() if p.is_file() and p.name not in ignore_names),
         key=lambda p: p.name,
     )
     if not files:
@@ -87,13 +87,14 @@ def build_upload_plan(
     manifest_path: Path,
     install_sh: Path,
     install_ps1: Path,
+    ignore_asset_names: frozenset[str] = frozenset(),
 ) -> list[UploadSpec]:
     """Build the ordered R2 upload plan: assets, install scripts, then latest.json last."""
     if not tag or tag != tag.strip() or _SAFE_TAG_RE.fullmatch(tag) is None or ".." in tag:
         raise ValueError(f"invalid release tag: {tag!r}")
     clean_tag = tag
 
-    assets = collect_release_assets(assets_dir)
+    assets = collect_release_assets(assets_dir, ignore_names=ignore_asset_names)
     for label, path in (
         ("manifest", manifest_path),
         ("install.sh", install_sh),
@@ -164,6 +165,7 @@ def _check_account_budget(
     *, tag: str, bucket: str, endpoint_url: str, upload_bytes: int, account_id: str | None,
     soft_limit_gb: float, hard_limit_gb: float, keep_releases: int, dry_run: bool,
     runner: Runner, api_token: str | None, api_fetcher: r2_account_budget.ApiFetcher | None,
+    reserve_bytes: int = 0,
 ) -> bool:
     """Enforce account-wide R2 budget before uploading; return whether upload is allowed."""
     _ensure_tools_path()
@@ -172,7 +174,7 @@ def _check_account_budget(
     fetcher = api_fetcher if api_fetcher is not None else budget._default_cf_api_fetcher
     try:
         _, verdict = budget.measure_and_evaluate_budget(
-            bucket=bucket, endpoint_url=endpoint_url, net_delta_bytes=upload_bytes,
+            bucket=bucket, endpoint_url=endpoint_url, net_delta_bytes=upload_bytes, reserve_bytes=reserve_bytes,
             account_id=account_id, api_token=api_token, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
             runner=runner, api_fetcher=fetcher,
         )
@@ -182,7 +184,7 @@ def _check_account_budget(
             )
             print(f"Pre-upload release prune ({plan.bucket}): pruned={list(plan.pruned_tags)}, freed={budget.format_gb(freed)}")
             _, verdict = budget.measure_and_evaluate_budget(
-                bucket=bucket, endpoint_url=endpoint_url, net_delta_bytes=upload_bytes,
+                bucket=bucket, endpoint_url=endpoint_url, net_delta_bytes=upload_bytes, reserve_bytes=reserve_bytes,
                 account_id=account_id, api_token=api_token, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
                 runner=runner, api_fetcher=fetcher,
             )
@@ -199,6 +201,25 @@ def _check_account_budget(
     return True
 
 
+def _effective_reserve_bytes(
+    *, bucket: str, endpoint_url: str, staging_reserve_gb: float, engine_reserve_gb: float, runner: Runner
+) -> int:
+    if staging_reserve_gb == 0 and engine_reserve_gb == 0:
+        return 0
+    _ensure_tools_path()
+    import r2_account_budget as budget
+
+    staging_cap = budget.nonneg_gb_to_bytes(staging_reserve_gb, "staging_reserve_gb")
+    engine_cap = budget.nonneg_gb_to_bytes(engine_reserve_gb, "engine_reserve_gb")
+    existing_staging = (
+        sum(o.size for o in budget.list_bucket_objects(bucket, endpoint_url, prefix="engines/staging/", runner=runner))
+        if staging_cap > 0 else 0
+    )
+    return budget.effective_account_reserve_bytes(
+        existing_staging_bytes=existing_staging, staging_reserve_bytes=staging_cap, engine_reserve_bytes=engine_cap,
+    )
+
+
 def publish_r2_release(
     *,
     tag: str,
@@ -209,6 +230,10 @@ def publish_r2_release(
     install_sh: Path,
     install_ps1: Path,
     dry_run: bool = False,
+    incremental: bool = False,
+    recheck_budget_before_manifest: bool = False,
+    staging_reserve_gb: float = 0.0,
+    engine_reserve_gb: float = 0.0,
     runner: Runner = _default_runner,
     account_id: str | None = None,
     enforce_account_budget: bool = False,
@@ -245,9 +270,21 @@ def publish_r2_release(
         install_sh=install_sh,
         install_ps1=install_ps1,
     )
+    if incremental:
+        _ensure_tools_path()
+        import r2_account_budget as budget
+        import release_backfill as backfill
+
+        try:
+            plan = backfill.pending_uploads(clean_bucket, clean_endpoint, tag, plan, runner=runner)
+        except (budget.AccountBudgetError, ValueError) as exc:
+            print(f"Incremental release asset verification failed: {exc}", file=sys.stderr)
+            return 1
 
     return publish_upload_plan(
-        plan, tag=tag, bucket=clean_bucket, endpoint_url=clean_endpoint, dry_run=dry_run, runner=runner,
+        plan, tag=tag, bucket=clean_bucket, endpoint_url=clean_endpoint, dry_run=dry_run, resume=incremental,
+        recheck_budget_before_manifest=recheck_budget_before_manifest,
+        staging_reserve_gb=staging_reserve_gb, engine_reserve_gb=engine_reserve_gb, runner=runner,
         account_id=account_id, enforce_account_budget=enforce_account_budget, keep_releases=keep_releases,
         soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb, api_token=api_token, api_fetcher=api_fetcher,
     )
@@ -271,22 +308,64 @@ def peak_upload_bytes(
 
 def publish_upload_plan(
     plan: list[UploadSpec], *, tag: str, bucket: str, endpoint_url: str, dry_run: bool = False, resume: bool = False,
+    recheck_budget_before_manifest: bool = False, staging_reserve_gb: float = 0.0, engine_reserve_gb: float = 0.0,
     runner: Runner = _default_runner, account_id: str | None = None, enforce_account_budget: bool = True,
     soft_limit_gb: float = _DEFAULT_SOFT_LIMIT_GB, hard_limit_gb: float = _DEFAULT_HARD_LIMIT_GB,
     keep_releases: int = 0, api_token: str | None = None, api_fetcher: r2_account_budget.ApiFetcher | None = None,
 ) -> int:
     clean_bucket, clean_endpoint = bucket, endpoint_url
     if enforce_account_budget:
-        upload_bytes = peak_upload_bytes(plan, bucket, endpoint_url, runner=runner) if resume else sum(spec.source.stat().st_size for spec in plan)
+        _ensure_tools_path()
+        import r2_account_budget as budget
+
+        try:
+            reserve_b = _effective_reserve_bytes(
+                bucket=clean_bucket, endpoint_url=clean_endpoint,
+                staging_reserve_gb=staging_reserve_gb, engine_reserve_gb=engine_reserve_gb, runner=runner,
+            )
+            upload_bytes = (
+                peak_upload_bytes(plan, bucket, endpoint_url, runner=runner)
+                if resume else sum(spec.source.stat().st_size for spec in plan)
+            )
+        except (budget.AccountBudgetError, OSError, ValueError) as exc:
+            print(f"R2 upload budget preparation failed (fail-closed): {exc}", file=sys.stderr)
+            return 1
         if not _check_account_budget(
             tag=tag, bucket=clean_bucket, endpoint_url=clean_endpoint, upload_bytes=upload_bytes,
-            account_id=account_id, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+            reserve_bytes=reserve_b, account_id=account_id, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
             keep_releases=keep_releases, dry_run=dry_run, runner=runner,
             api_token=api_token, api_fetcher=api_fetcher,
         ):
             return 1
 
+    uploaded_non_manifest = False
     for spec in plan:
+        if (
+            spec.key == "latest.json"
+            and recheck_budget_before_manifest
+            and enforce_account_budget
+            and not dry_run
+            and uploaded_non_manifest
+        ):
+            _ensure_tools_path()
+            import r2_account_budget as budget
+
+            try:
+                final_reserve = _effective_reserve_bytes(
+                    bucket=clean_bucket, endpoint_url=clean_endpoint,
+                    staging_reserve_gb=staging_reserve_gb, engine_reserve_gb=engine_reserve_gb, runner=runner,
+                )
+                manifest_delta = peak_upload_bytes([spec], clean_bucket, clean_endpoint, runner=runner)
+            except (budget.AccountBudgetError, OSError, ValueError) as exc:
+                print(f"R2 pre-manifest budget recheck failed (fail-closed): {exc}", file=sys.stderr)
+                return 1
+            if not _check_account_budget(
+                tag=tag, bucket=clean_bucket, endpoint_url=clean_endpoint, upload_bytes=manifest_delta,
+                reserve_bytes=final_reserve, account_id=account_id, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
+                keep_releases=0, dry_run=False, runner=runner, api_token=api_token, api_fetcher=api_fetcher,
+            ):
+                print("Aborting before switching latest.json due to R2 budget change during upload.", file=sys.stderr)
+                return 1
         target = f"s3://{clean_bucket}/{spec.key}"
         if dry_run:
             print(f"[dry-run] {spec.source} -> {target} ({spec.content_type}; {spec.cache_control})")
@@ -297,6 +376,8 @@ def publish_upload_plan(
             detail = (res.stderr or res.stdout or "").strip()
             print(f"Failed to upload {spec.source} to {target}: {detail}", file=sys.stderr)
             return res.returncode or 1
+        if spec.key != "latest.json":
+            uploaded_non_manifest = True
         print(f"Uploaded {spec.source.name} -> {target} ({spec.content_type}; {spec.cache_control})")
 
     if keep_releases > 0 and not dry_run:
@@ -324,6 +405,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install-sh", type=Path, required=True, help="Path to scripts/install.sh")
     parser.add_argument("--install-ps1", type=Path, required=True, help="Path to scripts/install.ps1")
     parser.add_argument("--dry-run", action="store_true", help="Print upload plan without running aws")
+    parser.add_argument("--incremental", action="store_true", help="Verify and skip already uploaded immutable release assets")
+    parser.add_argument("--recheck-budget-before-manifest", action="store_true", help="Re-check account budget before switching latest.json")
+    parser.add_argument("--staging-reserve-gb", type=float, default=0.0, help="Concurrent staging reserve ceiling in GB")
+    parser.add_argument("--engine-reserve-gb", type=float, default=0.0, help="Concurrent engine sync reserve in GB")
     parser.add_argument("--account-id", default=None, help="Cloudflare R2 account ID")
     parser.add_argument("--enforce-account-budget", action="store_true", help="Enforce account-wide R2 budget before upload")
     parser.add_argument("--soft-gb", type=float, default=_DEFAULT_SOFT_LIMIT_GB)
@@ -334,6 +419,8 @@ def main(argv: list[str] | None = None) -> int:
         tag=args.tag, bucket=args.bucket, endpoint_url=args.endpoint_url,
         assets_dir=args.assets_dir, manifest_path=args.manifest,
         install_sh=args.install_sh, install_ps1=args.install_ps1, dry_run=args.dry_run,
+        incremental=args.incremental, recheck_budget_before_manifest=args.recheck_budget_before_manifest,
+        staging_reserve_gb=args.staging_reserve_gb, engine_reserve_gb=args.engine_reserve_gb,
         account_id=args.account_id, enforce_account_budget=args.enforce_account_budget,
         soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb, keep_releases=args.keep_releases,
     )

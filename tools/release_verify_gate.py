@@ -32,6 +32,9 @@ def evaluate_release_gate(
     candidate_result: str,
     release_result: str,
     verify_result: str,
+    trusted_ref: bool | None = None,
+    preflight_estimate_result: str | None = None,
+    candidate_preflight_result: str | None = None,
 ) -> list[str]:
     errors: list[str] = []
     meta = _norm_result(metadata_result, "metadata")
@@ -39,10 +42,29 @@ def evaluate_release_gate(
     cand = _norm_result(candidate_result, "candidate-bundle")
     rel = _norm_result(release_result, "github-release")
     ver = _norm_result(verify_result, "post-release-verify")
+    est = _norm_result(preflight_estimate_result, "r2-preflight-estimate") if preflight_estimate_result is not None else None
+    cand_pre = _norm_result(candidate_preflight_result, "candidate-r2-preflight") if candidate_preflight_result is not None else None
 
     if meta != "success":
         errors.append(f"metadata job did not succeed (result={meta})")
         return errors
+
+    formal_publish = allow_release and not is_draft and not candidate_only and trusted_ref is True
+    if est is not None:
+        if est in ("failure", "cancelled"):
+            errors.append(f"r2-preflight-estimate failed or cancelled (result={est})")
+        elif formal_publish and est != "success":
+            errors.append(f"trusted non-draft formal release requires r2-preflight-estimate=success (got {est})")
+        elif not formal_publish and est != "skipped":
+            errors.append(f"candidate, draft, or untrusted run must skip r2-preflight-estimate (got {est})")
+
+    if cand_pre is not None:
+        if cand_pre in ("failure", "cancelled"):
+            errors.append(f"candidate-r2-preflight failed or cancelled (result={cand_pre})")
+        elif candidate_only and cand == "success" and cand_pre != "success":
+            errors.append(f"candidate_only run requires public candidate-r2-preflight=success (got {cand_pre})")
+        elif not candidate_only and cand_pre != "skipped":
+            errors.append(f"non-candidate run must skip candidate-r2-preflight (got {cand_pre})")
 
     if rel == "success" and not is_draft and ver != "success":
         errors.append(
@@ -139,6 +161,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 candidate_result=os.environ.get("CANDIDATE_RESULT", ""),
                 release_result=os.environ.get("RELEASE_RESULT", ""),
                 verify_result=os.environ.get("VERIFY_RESULT", ""),
+                trusted_ref=_parse_bool(os.environ["TRUSTED_REF"]) if "TRUSTED_REF" in os.environ else None,
+                preflight_estimate_result=os.environ["PREFLIGHT_ESTIMATE_RESULT"] if "PREFLIGHT_ESTIMATE_RESULT" in os.environ else None,
+                candidate_preflight_result=os.environ["CANDIDATE_PREFLIGHT_RESULT"] if "CANDIDATE_PREFLIGHT_RESULT" in os.environ else None,
             )
         else:
             errors = evaluate_recovery_gate(
