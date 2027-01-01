@@ -1,0 +1,91 @@
+name: Recover published release on R2
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Latest stable GitHub release tag
+        type: string
+        required: true
+      commit:
+        description: Full commit SHA targeted by the release and tag
+        type: string
+        required: true
+      checksums_sha256:
+        description: Verified SHA-256 of the published SHA256SUMS file
+        type: string
+        required: true
+      retirement_sha256:
+        description: Optional approved plan digest for blobs retired at least seven days ago
+        type: string
+      apply:
+        description: Apply the verified plan. Leave unchecked to preview without writing.
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: r2-updates-publish
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: github-release
+    env:
+      TAG: ${{ inputs.tag }}
+      MISE_DISABLE_TOOLS: go,uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d
+      - name: Verify the latest release and download its original assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          CHECKSUMS_SHA256: ${{ inputs.checksums_sha256 }}
+        run: |
+          mise exec -- python tools/release_recovery.py --tag "$TAG" --commit "$COMMIT" \
+            --checksums-sha256 "$CHECKSUMS_SHA256" --out "$RUNNER_TEMP/recovery"
+      - name: Check capacity and publish only when requested
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RETIREMENT_SHA256: ${{ inputs.retirement_sha256 }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          args=(--tag "$TAG" --out "$RUNNER_TEMP/recovery" --retirement-sha256 "$RETIREMENT_SHA256")
+          if [ "$APPLY" = true ]; then args+=(--apply); fi
+          mise exec -- python tools/release_retention.py "${args[@]}"
+      - name: Verify public CORS, update manifest, GitHub fallback and engine mirror
+        if: inputs.apply
+        run: |
+          mise exec -- python - <<'PY'
+          import os, sys, time
+          sys.path.insert(0, "tools")
+          from ensure_r2_cors import verify_public_cors
+          from release_r2_smoke import run_smoke
+          tag = os.environ["TAG"]
+          for attempt in range(12):
+              result = run_smoke()
+              if result["status"] == "PASS" and f"v{result['version']}" == tag:
+                  break
+              print(result["errors"], flush=True)
+              time.sleep(30)
+          else:
+              sys.exit("R2 did not converge to the requested release")
+          for path in ["latest.json", f"releases/{tag}/SHA256SUMS"]:
+              ok, error = verify_public_cors(f"https://updates.evolocal.ai/{path}")
+              if not ok:
+                  sys.exit(error)
+              print(f"CORS verified for {path}")
+          PY
+          mise exec -- python tools/release_r2_smoke.py --check-fallback-urls --check-engines
