@@ -43,6 +43,8 @@ _PROVISIONING_SHARED = frozenset({"engine_catalog.go", "engine_prepare.go", "man
 _CROSS_PREFIXES = ("studio/cmd/", "studio/internal/desktop/", "internal/platforms/", "internal/supervisor/", "internal/osenv/")
 _PY_DIR_PREFIXES = (("scripts/", "scripts"), ("studio/scripts/", "studio/scripts"), ("studio/tests/ui/", "studio/tests/ui"), ("tools/", "tools"))
 _DATA_ONLY_PREFIXES = ("models/", "benchmarks/", "internal/embedded/models/", "internal/embedded/benchmarks/")
+_MODEL_DATA_CORE_PKGS = ("./internal/catalog", "./internal/community", "./internal/embedded", "./internal/governance", "./internal/platforms", "./internal/scoring")
+_BENCH_DATA_CORE_PKGS = ("./internal/agentbench", "./internal/bundles", "./internal/contracts/canonicaljson", "./internal/embedded", "./internal/governance", "./internal/osenv", "./internal/reporting", "./internal/runtime", "./internal/scoring")
 _CONTRACT_SEED_RULES = (("schemas/", False, ("internal/contracts/schemas", "internal/embedded")), ("benchmarks/", True, ("internal/bundles", "internal/embedded")), ("models/", True, ("internal/catalog", "internal/embedded")))
 _GO_SKIP_PARTS = frozenset({".git", "build", "dist", "testdata", "node_modules", "__pycache__"})
 _MOD_PATH_RE = re.compile(r"^module\s+(\S+)", re.MULTILINE)
@@ -326,10 +328,10 @@ def compute_scope_plan(repo_root: Path, changed: list[str] | None, *, force_full
     if all(rel.endswith(".md") and not rel.startswith(_DOCS_ONLY_EXCLUDED_PREFIXES) for rel in changed_set):
         return ScopePlan(fast_path="docs_only", run_core=bool(changed_set & GOVERNANCE_DOCS), core_pkgs=("./internal/governance",) if (changed_set & GOVERNANCE_DOCS) else (), run_governance=True)
     if all(rel.startswith(_DATA_ONLY_PREFIXES) and not rel.endswith((".go", ".py", ".sh", ".ps1")) for rel in changed_set):
-        pkgs = ["./internal/embedded", "./internal/governance"]
-        pkgs.extend(("./internal/catalog", "./internal/scoring")) if any(rel.startswith(("models/", "internal/embedded/models/")) for rel in changed_set) else None
-        pkgs.append("./internal/bundles") if any(rel.startswith(("benchmarks/", "internal/embedded/benchmarks/")) for rel in changed_set) else None
-        return ScopePlan(run_core=True, core_pkgs=tuple(sorted(pkgs)), run_contracts=True, run_governance=True)
+        has_m = any(rel.startswith(("models/", "internal/embedded/models/")) for rel in changed_set)
+        has_b = any(rel.startswith(("benchmarks/", "internal/embedded/benchmarks/")) for rel in changed_set)
+        pkgs = sorted({*(_MODEL_DATA_CORE_PKGS if has_m else ()), *(_BENCH_DATA_CORE_PKGS if has_b else ())})
+        return ScopePlan(run_core=True, core_pkgs=tuple(pkgs), run_studio=has_m, studio_pkgs=("./internal/core", "./internal/pages") if has_m else (), run_contracts=True, run_governance=True)
 
     resolved_graph = graph if graph is not None else (build_go_reverse_graph(repo_root, use_go_list=not scope_only) if _needs_go_graph(changed) else None)
     seeds, extra_core, extra_studio, extra_win_core, extra_win_studio = set[str](), set[str](), set[str](), set[str](), set[str]()

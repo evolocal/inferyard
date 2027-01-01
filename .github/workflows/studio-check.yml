@@ -539,17 +539,14 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$FULL_CI" = "true" ]; then
+            mise exec -- go test -short ./internal/core/... ./internal/remotenode ./cmd/inferyardd ./internal/l10n
             mise exec -- python scripts/run_go_test_parallel.py \
               --short \
               --package ./internal/pages \
               --also-test ./internal/pages/widgets \
               --also-test ./internal/design/... \
               --also-test ./internal/dots \
-              --also-test ./internal/core/... \
-              --also-test ./internal/remotenode \
-              --also-test ./cmd/inferyardd \
-              --also-test ./internal/icons/... \
-              --also-test ./internal/l10n
+              --also-test ./internal/icons/...
           else
             has_pages=false
             other_pkgs=()

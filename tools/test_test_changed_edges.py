@@ -64,14 +64,42 @@ class TestScopePlanEmbeddedAndGovernanceEdges(unittest.TestCase):
         )
         self.assertEqual(model_data_plan.fast_path, "none")
         self.assertTrue(model_data_plan.run_core)
+        self.assertTrue(model_data_plan.run_studio)
         self.assertTrue(model_data_plan.run_contracts)
         self.assertTrue(model_data_plan.run_governance)
         self.assertFalse(model_data_plan.run_windows)
-        self.assertFalse(model_data_plan.run_studio)
+        self.assertEqual(model_data_plan.studio_pkgs, ("./internal/core", "./internal/pages"))
         self.assertEqual(
             model_data_plan.core_pkgs,
-            ("./internal/catalog", "./internal/embedded", "./internal/governance", "./internal/scoring"),
+            ("./internal/catalog", "./internal/community", "./internal/embedded", "./internal/governance", "./internal/platforms", "./internal/scoring"),
         )
+
+        catalog_only = test_changed.compute_scope_plan(REPO_ROOT, ["models/catalog.json"], scope_only=True)
+        self.assertEqual(catalog_only.fast_path, "none")
+        self.assertTrue(catalog_only.run_studio)
+        self.assertIn("./internal/pages", catalog_only.studio_pkgs)
+        self.assertIn("./internal/catalog", catalog_only.core_pkgs)
+        self.assertFalse(catalog_only.run_windows)
+
+        bench_only = test_changed.compute_scope_plan(REPO_ROOT, ["benchmarks/bundles/zh-core.json"], scope_only=True)
+        self.assertEqual(bench_only.fast_path, "none")
+        self.assertTrue(bench_only.run_core)
+        self.assertTrue(bench_only.run_contracts)
+        self.assertTrue(bench_only.run_governance)
+        self.assertFalse(bench_only.run_studio)
+        self.assertFalse(bench_only.run_windows)
+        for pkg in (
+            "./internal/agentbench",
+            "./internal/bundles",
+            "./internal/contracts/canonicaljson",
+            "./internal/embedded",
+            "./internal/governance",
+            "./internal/osenv",
+            "./internal/reporting",
+            "./internal/runtime",
+            "./internal/scoring",
+        ):
+            self.assertIn(pkg, bench_only.core_pkgs)
 
 
 if __name__ == "__main__":
