@@ -616,10 +616,10 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 			return nil, strataErr("setup_engine", "strata_engine_install_failed", cmp.Or(pick(rc != 0, stdout, exe), stdout, stderr))
 		}
 		engineComponent = filepath.Dir(resolved)
+		ensureStrataOptionalShape(ctx, pyExec, "glimmer", feedURL, components, terminalPath, env, timeout)
 	}
 	failIf(&err, fileio.ExistsLstat(dataPath) && !isRegularDir(dataPath), "invalid_input")
-	tryDo(&err, func() error { return mkdirDisk(dataPath) })
-	if err != nil {
+	if tryDo(&err, func() error { return mkdirDisk(dataPath) }); err != nil {
 		return nil, err
 	}
 	opts.Emitter.Emit("verifying", 0, nil, ptr(4), ptr(4), nil, "verifying Strata Terminal", true)

@@ -2,8 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import json
 from pathlib import Path
+from typing import Protocol
+
+
+class EnsureCachedFn(Protocol):
+    def __call__(
+        self,
+        url: str,
+        dest: Path,
+        *,
+        expected_sha256: str = "",
+        fallback_urls: Sequence[str] = (),
+    ) -> Path: ...
 
 _MS_RESOLVE = "https://modelscope.cn/models/EvoLocal"
 _HF_RESOLVE = "https://huggingface.co/evolocal"
@@ -46,12 +59,95 @@ POLYSTRATA_TOKENIZER_FILES: tuple[str, ...] = (
     "tokenizer/vocab.json",
 )
 LEGACY_POLYSTRATA_AUTO_DIRS: tuple[str, ...] = ("inferyard-tiny-gemma4",)
+STRATA_MODEL_ID = "EvoLocal/inferyard-tiny-muse-glimmer-GGUF"
+STRATA_MODEL_FILENAME = "inferyard-tiny-muse-glimmer-q8_0.gguf"
+STRATA_MODEL_BASE = f"{_MS_RESOLVE}/inferyard-tiny-muse-glimmer-GGUF/resolve/ba4a45612c22d5e179aa56510be82e858ce72175"
+STRATA_MODEL_FALLBACK_BASE = f"{_HF_RESOLVE}/inferyard-tiny-muse-glimmer-GGUF/resolve/5581117b8941f181f46fe9afc5e2a089e073d3f8"
+STRATA_MODEL_SHA256 = "8317c625e4722523ed65dfd29fdb91e814d5ff9b9284fde9b873bb62390b724f"
+STRATA_TOKENIZER_FILES: tuple[str, ...] = (
+    "strata-tokenizer/chat_template.jinja", "strata-tokenizer/merges.txt",
+    "strata-tokenizer/token_type.json", "strata-tokenizer/tokenizer.json",
+    "strata-tokenizer/vocab.json",
+)
+SPLASH_MODEL_ID = "EvoLocal/inferyard-tiny-splash-flint-GGUF"
+SPLASH_MODEL_FILENAME = "flint-e8-q4_0.gguf"
+SPLASH_MODEL_BASE = f"{_MS_RESOLVE}/inferyard-tiny-splash-flint-GGUF/resolve/8b09a41b9682eda9614676b03c0abb9a9162fdaa"
+SPLASH_MODEL_FALLBACK_BASE = f"{_HF_RESOLVE}/inferyard-tiny-splash-flint-GGUF/resolve/edda2cc450ca1ef6adbd3d6f76fda4088ec0b322"
+SPLASH_MODEL_SHA256 = "2e0bdcf85e0d9d35ac1d2daf17436b96c2f5642bc3a82d77f57502ca8af347b9"
+SPLASH_DRAFT_CONFIG_SHA256 = "6e16d9e3cc33de72979f81a9e68a345f0ea98af7dfadaa3aeab7414c7f3f5045"
+SPLASH_DRAFT_WEIGHTS_SHA256 = "38a0825ab8c37261ff3fee7b60d47d5aac01cb724a131025865aae8bcb3a71a4"
+SPLASH_DRAFT_FILES: tuple[tuple[str, str], ...] = (
+    ("draft/config.json", SPLASH_DRAFT_CONFIG_SHA256),
+    ("draft/model.safetensors", SPLASH_DRAFT_WEIGHTS_SHA256),
+)
 NINFER_MODEL_ID = "EvoLocal/inferyard-tiny-gemma4-vl-ninfer"
 NINFER_MODEL_FILENAME = "inferyard-tiny-gemma4-vl.ninfer"
 NINFER_MODEL_URL = f"{_MS_RESOLVE}/inferyard-tiny-gemma4-vl-ninfer/resolve/0f3032d739b3cbed3cc261568385c3cf7178b64f/{NINFER_MODEL_FILENAME}"
 NINFER_MODEL_FALLBACK_URL = f"{_HF_RESOLVE}/inferyard-tiny-gemma4-vl-ninfer/resolve/6cb5981d433ebc5fad7e416c7c679d9e6b3cd830/{NINFER_MODEL_FILENAME}"
 NINFER_MODEL_SHA256 = "4f787b96823538d98b1405484c8b90ddabaed4af715229fc50c2fa24fde471d4"
 DEFAULT_SERVED_MODEL = "inferyard-tiny-gate"
+
+
+def download_strata_fixture(auto_gguf: Path, ensure_fn: EnsureCachedFn) -> Path:
+    auto_dir = auto_gguf.parent
+    ensure_fn(
+        f"{STRATA_MODEL_BASE}/{STRATA_MODEL_FILENAME}",
+        auto_gguf,
+        expected_sha256=STRATA_MODEL_SHA256,
+        fallback_urls=(f"{STRATA_MODEL_FALLBACK_BASE}/{STRATA_MODEL_FILENAME}",),
+    )
+    for rel in STRATA_TOKENIZER_FILES:
+        ensure_fn(
+            f"{STRATA_MODEL_BASE}/{rel}",
+            auto_dir / rel,
+            fallback_urls=(f"{STRATA_MODEL_FALLBACK_BASE}/{rel}",),
+        )
+    return auto_gguf
+
+
+def download_splash_fixture(auto_gguf: Path, ensure_fn: EnsureCachedFn) -> Path:
+    auto_dir = auto_gguf.parent
+    ensure_fn(
+        f"{SPLASH_MODEL_BASE}/{SPLASH_MODEL_FILENAME}",
+        auto_gguf,
+        expected_sha256=SPLASH_MODEL_SHA256,
+        fallback_urls=(f"{SPLASH_MODEL_FALLBACK_BASE}/{SPLASH_MODEL_FILENAME}",),
+    )
+    for rel, sha in SPLASH_DRAFT_FILES:
+        ensure_fn(
+            f"{SPLASH_MODEL_BASE}/{rel}",
+            auto_dir / rel,
+            expected_sha256=sha,
+            fallback_urls=(f"{SPLASH_MODEL_FALLBACK_BASE}/{rel}",),
+        )
+    return auto_gguf
+
+
+def find_prestaged_fixture(
+    fam_cache: Path,
+    *,
+    ignored_dirs: Sequence[Path],
+    include_configs: bool = False,
+    include_config_dirs: bool = False,
+) -> Path | None:
+    if not fam_cache.is_dir():
+        return None
+    if include_configs:
+        for cfg in sorted(fam_cache.rglob("strata-*.json")):
+            if cfg.is_file() and not any(cfg.is_relative_to(skip) for skip in ignored_dirs):
+                return cfg
+    for gguf in sorted(fam_cache.rglob("*.gguf")):
+        if (
+            gguf.is_file()
+            and not any(gguf.is_relative_to(skip) for skip in ignored_dirs)
+            and not gguf.name.lower().startswith("mmproj")
+        ):
+            return gguf
+    if include_config_dirs:
+        for cfg in sorted(fam_cache.rglob("config.json")):
+            if cfg.is_file() and not any(cfg.is_relative_to(skip) for skip in ignored_dirs):
+                return cfg.parent
+    return None
 
 
 def resolve_declared_mmproj(model_path: Path) -> Path | None:

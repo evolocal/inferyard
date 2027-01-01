@@ -417,7 +417,7 @@ def prepare_benchmark_candidate(
         if platform.system() == "Linux":
             patch_linux_env_admission(cand_toml)
         if plan.family == "splash" and (draft_val := resolve_splash_draft_model(model_path)):
-            append_candidate_startup_args(cand_toml, ("--draft-model", draft_val))
+            append_candidate_startup_args(cand_toml, ("--draft-model", draft_val, "--offline"))
         elif plan.family == "vllm":
             append_candidate_startup_args(cand_toml, ("--max-num-batched-tokens", "4096"))
         elif plan.family == "ninfer" and model_path.name == NINFER_MODEL_FILENAME:

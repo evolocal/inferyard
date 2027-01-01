@@ -29,10 +29,18 @@ from .fixtures import (
     POLYSTRATA_MODEL_BASE as POLYSTRATA_MODEL_BASE, POLYSTRATA_MODEL_FALLBACK_BASE as POLYSTRATA_MODEL_FALLBACK_BASE,
     POLYSTRATA_MODEL_FILENAME as POLYSTRATA_MODEL_FILENAME, POLYSTRATA_MODEL_ID as POLYSTRATA_MODEL_ID,
     POLYSTRATA_MODEL_SHA256 as POLYSTRATA_MODEL_SHA256, POLYSTRATA_TOKENIZER_FILES as POLYSTRATA_TOKENIZER_FILES,
+    SPLASH_DRAFT_CONFIG_SHA256 as SPLASH_DRAFT_CONFIG_SHA256, SPLASH_DRAFT_FILES as SPLASH_DRAFT_FILES,
+    SPLASH_DRAFT_WEIGHTS_SHA256 as SPLASH_DRAFT_WEIGHTS_SHA256, SPLASH_MODEL_BASE as SPLASH_MODEL_BASE,
+    SPLASH_MODEL_FALLBACK_BASE as SPLASH_MODEL_FALLBACK_BASE, SPLASH_MODEL_FILENAME as SPLASH_MODEL_FILENAME,
+    SPLASH_MODEL_ID as SPLASH_MODEL_ID, SPLASH_MODEL_SHA256 as SPLASH_MODEL_SHA256,
+    STRATA_MODEL_BASE as STRATA_MODEL_BASE, STRATA_MODEL_FALLBACK_BASE as STRATA_MODEL_FALLBACK_BASE,
+    STRATA_MODEL_FILENAME as STRATA_MODEL_FILENAME, STRATA_MODEL_ID as STRATA_MODEL_ID,
+    STRATA_MODEL_SHA256 as STRATA_MODEL_SHA256, STRATA_TOKENIZER_FILES as STRATA_TOKENIZER_FILES,
     VLM_MODEL_FALLBACK_SOURCE as VLM_MODEL_FALLBACK_SOURCE, VLM_MODEL_ID as VLM_MODEL_ID,
-    VLM_MODEL_SOURCE as VLM_MODEL_SOURCE, resolve_declared_mmproj,
+    VLM_MODEL_SOURCE as VLM_MODEL_SOURCE, download_splash_fixture, download_strata_fixture,
+    find_prestaged_fixture, resolve_declared_mmproj,
 )
-from .manifest import get_driver_manifest, load_driver_manifest, resolve_builds_for_host, unsupported_reason
+from .manifest import get_driver_manifest, resolve_builds_for_host, unsupported_reason
 from .models import (
     EXIT_SKIPPED_UNSUPPORTED, STATUS_SKIPPED_UNSUPPORTED,
     BuildSpec, DriverManifest, EngineRunResult, HostCapabilities, JsonData, ReleaseSpec, VerifiedCatalog,
@@ -52,9 +60,11 @@ _SPLASH_HEALTH_PATHS: tuple[str, ...] = ("/ready", "/health", "/v1/models")
 def _resolve_model_spec(family: str, driver: DriverManifest) -> tuple[str, str, str, bool, bool]:
     """Derive test fixture model_id, model_kind, env_var, cleanup_large, supports_vlm from DriverManifest."""
     if family == "splash":
-        return "local-splash-fixture", "splash", "INFERYARD_GATE_SPLASH_MODEL", False, False
+        return SPLASH_MODEL_ID, "splash", "INFERYARD_GATE_SPLASH_MODEL", False, False
     if family == "polystrata":
         return POLYSTRATA_MODEL_ID, "polystrata", "INFERYARD_GATE_POLYSTRATA_MODEL", False, False
+    if family == "strata":
+        return STRATA_MODEL_ID, "strata", "INFERYARD_GATE_STRATA_MODEL", False, False
 
     primary = driver.primary_format
     has_mlx_vlm = "mlx-vlm" in driver.companion_packages
@@ -239,6 +249,8 @@ def _default_fixture_path(model_kind: str, cache_dir: Path) -> Path | None:
         "mlx_dir": "mlx/inferyard-tiny-gemma4-vl-mlx-4bit",
         "hf_dir": "hf/inferyard-tiny-gemma4-vl",
         "polystrata": f"polystrata/inferyard-tiny-gemma4-vl/{POLYSTRATA_MODEL_FILENAME}",
+        "strata": f"strata/inferyard-tiny-muse-glimmer/{STRATA_MODEL_FILENAME}",
+        "splash": f"splash/inferyard-tiny-splash-flint/{SPLASH_MODEL_FILENAME}",
         "ninfer": f"ninfer/{NINFER_MODEL_FILENAME}",
     }.get(model_kind)
     return cache_dir / rel if rel is not None else None
@@ -311,73 +323,43 @@ def resolve_model_fixture(
         return default_dst
 
     if plan.model_kind == "polystrata" and default_dst is not None:
-        fam_cache, auto_dir, auto_gguf = cache_dir / "polystrata", default_dst.parent, default_dst
+        fam_cache, auto_dir = cache_dir / "polystrata", default_dst.parent
         ignored_auto_dirs = (auto_dir, *(fam_cache / name for name in LEGACY_POLYSTRATA_AUTO_DIRS))
-        if fam_cache.is_dir():
-            for cfg in sorted(fam_cache.rglob("strata-*.json")):
-                if cfg.is_file():
-                    return cfg
-            for gguf in sorted(fam_cache.rglob("*.gguf")):
-                if (
-                    gguf.is_file()
-                    and not any(gguf.is_relative_to(skip) for skip in ignored_auto_dirs)
-                    and not gguf.name.lower().startswith("mmproj")
-                ):
-                    return gguf
+        if (found := find_prestaged_fixture(fam_cache, ignored_dirs=ignored_auto_dirs, include_configs=True)) is not None:
+            return found
         for cfg in sorted(cache_dir.glob("strata-*.json")):
             if cfg.is_file():
                 return cfg
         with _model_cache_lock(f"polystrata:{auto_dir}"):
-            ensure_cached_file(
-                f"{POLYSTRATA_MODEL_BASE}/{POLYSTRATA_MODEL_FILENAME}", auto_gguf,
-                expected_sha256=POLYSTRATA_MODEL_SHA256,
-                fallback_urls=(f"{POLYSTRATA_MODEL_FALLBACK_BASE}/{POLYSTRATA_MODEL_FILENAME}",),
-            )
-            ensure_cached_file(
-                f"{POLYSTRATA_MODEL_BASE}/{GGUF_MMPROJ_FILENAME}", auto_dir / GGUF_MMPROJ_FILENAME,
-                expected_sha256=GGUF_MMPROJ_SHA256,
-                fallback_urls=(f"{POLYSTRATA_MODEL_FALLBACK_BASE}/{GGUF_MMPROJ_FILENAME}",),
-            )
-            ensure_cached_file(
-                f"{POLYSTRATA_MODEL_BASE}/source.json", auto_dir / "source.json",
-                fallback_urls=(f"{POLYSTRATA_MODEL_FALLBACK_BASE}/source.json",),
-            )
+            ensure_cached_file(f"{POLYSTRATA_MODEL_BASE}/{POLYSTRATA_MODEL_FILENAME}", default_dst, expected_sha256=POLYSTRATA_MODEL_SHA256, fallback_urls=(f"{POLYSTRATA_MODEL_FALLBACK_BASE}/{POLYSTRATA_MODEL_FILENAME}",))
+            ensure_cached_file(f"{POLYSTRATA_MODEL_BASE}/{GGUF_MMPROJ_FILENAME}", auto_dir / GGUF_MMPROJ_FILENAME, expected_sha256=GGUF_MMPROJ_SHA256, fallback_urls=(f"{POLYSTRATA_MODEL_FALLBACK_BASE}/{GGUF_MMPROJ_FILENAME}",))
+            ensure_cached_file(f"{POLYSTRATA_MODEL_BASE}/source.json", auto_dir / "source.json", fallback_urls=(f"{POLYSTRATA_MODEL_FALLBACK_BASE}/source.json",))
             for rel in POLYSTRATA_TOKENIZER_FILES:
                 ensure_cached_file(f"{POLYSTRATA_MODEL_BASE}/{rel}", auto_dir / rel, fallback_urls=(f"{POLYSTRATA_MODEL_FALLBACK_BASE}/{rel}",))
-        return auto_gguf
+        return default_dst
 
     if plan.model_kind in {"strata_pack", "strata"}:
         fam_cache = cache_dir / plan.family
-        if fam_cache.is_dir():
-            for cfg in sorted(fam_cache.rglob("strata-*.json")):
-                if cfg.is_file():
-                    return cfg
-            for gguf in sorted(fam_cache.rglob("*.gguf")):
-                if gguf.is_file():
-                    return gguf
+        ignored = (default_dst.parent,) if default_dst is not None else ()
+        if (found := find_prestaged_fixture(fam_cache, ignored_dirs=ignored, include_configs=True)) is not None:
+            return found
         for cfg in sorted(cache_dir.glob("strata-*.json")):
             if cfg.is_file():
                 return cfg
-        raise FileNotFoundError(
-            f"{plan.family} requires a model fixture: set {plan.model_env_var} "
-            f"to a compatible strata-*.json config or supported MoE GGUF (or place it under --cache-dir/{plan.family}/)"
-        )
+        if plan.model_kind == "strata" and default_dst is not None:
+            with _model_cache_lock(f"strata:{default_dst.parent}"):
+                return download_strata_fixture(default_dst, ensure_cached_file)
+        raise FileNotFoundError(f"{plan.family} requires a model fixture: set {plan.model_env_var} to a compatible strata-*.json config or supported MoE GGUF (or place it under --cache-dir/{plan.family}/)")
 
     if plan.model_kind == "splash":
         fam_cache = cache_dir / "splash"
-        if fam_cache.is_dir():
-            for gguf in sorted(fam_cache.rglob("*.gguf")):
-                if gguf.is_file():
-                    return gguf
-            for cfg in sorted(fam_cache.rglob("config.json")):
-                if cfg.is_file():
-                    return cfg.parent
-        raise FileNotFoundError(
-            "splash requires a model fixture: set INFERYARD_GATE_SPLASH_MODEL "
-            "to a compatible GGUF file or MLX directory (optionally set "
-            "INFERYARD_GATE_SPLASH_DRAFT_MODEL for a DFlash2 draft model, "
-            "or place a .gguf / MLX directory under --cache-dir/splash/)"
-        )
+        ignored = (default_dst.parent,) if default_dst is not None else ()
+        if (found := find_prestaged_fixture(fam_cache, ignored_dirs=ignored, include_config_dirs=True)) is not None:
+            return found
+        if default_dst is not None:
+            with _model_cache_lock(f"splash:{default_dst.parent}"):
+                return download_splash_fixture(default_dst, ensure_cached_file)
+        raise FileNotFoundError("splash requires a model fixture: set INFERYARD_GATE_SPLASH_MODEL")
 
     if plan.model_kind == "ninfer" and default_dst is not None:
         with _model_cache_lock(f"ninfer:{default_dst}"):
@@ -386,9 +368,15 @@ def resolve_model_fixture(
     raise ValueError(f"unsupported model_kind: {plan.model_kind!r}")
 
 
-def _write_strata_gguf_config(gguf_path: Path, work_dir: Path, backend: str, engine_dir: Path | None = None) -> Path:
+def _write_strata_gguf_config(gguf_path: Path, work_dir: Path, backend: str, engine_dir: Path | None = None, *, family: str = "") -> Path:
     cfg_path = work_dir / "strata-gate-config.json"
     doc: dict[str, JsonData] = {"model": str(gguf_path), "backend": backend or "metal", "context": 2048, "parallel": 1}
+    if family == "strata":
+        doc.update({"arch": "muse-glimmer", "exe": "component:strata-glimmer", "args": ["--model", str(gguf_path), "--max-context", "2048"]})
+        for sub in ("strata-tokenizer", "tokenizer"):
+            if (cand := gguf_path.parent / sub).is_dir() and (cand / "vocab.json").is_file():
+                doc["tokenizer"] = str(cand)
+                break
     mmproj = resolve_declared_mmproj(gguf_path)
     if engine_dir is not None and mmproj is not None:
         vname = "strata-vision.exe" if platform.system() == "Windows" else "strata-vision"
@@ -473,7 +461,7 @@ def build_launch_spec(
     driver = plan.driver or get_driver_manifest().get(plan.family)
     if driver is not None and driver.requires_runtime_config:
         extra_env.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"})
-        runtime_cfg = model_path if model_path.suffix.lower() == ".json" else _write_strata_gguf_config(model_path, work_dir, plan.build.backend, engine_dir=engine_dir)
+        runtime_cfg = model_path if model_path.suffix.lower() == ".json" else _write_strata_gguf_config(model_path, work_dir, plan.build.backend, engine_dir=engine_dir, family=plan.family)
         argv = (str(executable), str(_find_strata_server_script(engine_dir)), "--engine", "strata", "--config", str(runtime_cfg), *host_args)
         return LaunchSpec(argv, engine_dir, extra_env, served, runtime_cfg)
 
@@ -485,7 +473,7 @@ def build_launch_spec(
             "--max-context", "2048", "--max-concurrent-requests", "1", "--no-webui",
         ]
         if draft_val := resolve_splash_draft_model(model_path):
-            args.extend(["--draft-model", draft_val])
+            args.extend(["--draft-model", draft_val, "--offline"])
         args.extend(host_args)
         return LaunchSpec(tuple(args), engine_dir, extra_env, served, model_path)
 

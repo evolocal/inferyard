@@ -37,12 +37,10 @@ from engine_gate.engines import (
     NINFER_MODEL_FILENAME,
     NINFER_MODEL_ID,
     NINFER_MODEL_SHA256,
-    POLYSTRATA_MODEL_FILENAME,
-    POLYSTRATA_MODEL_ID,
-    POLYSTRATA_MODEL_SHA256,
-    POLYSTRATA_TOKENIZER_FILES,
-    attested_model_id,
-    build_launch_spec,
+    POLYSTRATA_MODEL_FILENAME, POLYSTRATA_MODEL_ID, POLYSTRATA_MODEL_SHA256, POLYSTRATA_TOKENIZER_FILES,
+    SPLASH_DRAFT_FILES, SPLASH_MODEL_FILENAME, SPLASH_MODEL_ID, SPLASH_MODEL_SHA256,
+    STRATA_MODEL_FILENAME, STRATA_MODEL_ID, STRATA_MODEL_SHA256, STRATA_TOKENIZER_FILES,
+    attested_model_id, build_launch_spec,
     is_multimodal_fixture,
     plan_track_runs,
     resolve_model_fixture,
@@ -181,8 +179,8 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
         self.assertEqual((mac_plans["omlx"].model_id, mac_plans["omlx"].model_kind), (MLX_MODEL_ID, "mlx_dir"))
         self.assertEqual((mac_plans["vllm"].model_id, mac_plans["vllm"].model_kind), (HF_MODEL_ID, "hf_dir"))
         self.assertEqual((mac_plans["polystrata"].model_id, mac_plans["polystrata"].model_kind), (POLYSTRATA_MODEL_ID, "polystrata"))
-        self.assertEqual((mac_plans["strata"].model_id, mac_plans["strata"].model_kind), ("local-strata-fixture", "strata_pack"))
-        self.assertEqual((mac_plans["splash"].model_id, mac_plans["splash"].model_kind), ("local-splash-fixture", "splash"))
+        self.assertEqual((mac_plans["strata"].model_id, mac_plans["strata"].model_kind), (STRATA_MODEL_ID, "strata"))
+        self.assertEqual((mac_plans["splash"].model_id, mac_plans["splash"].model_kind), (SPLASH_MODEL_ID, "splash"))
 
         win_host = _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
         ninfer_plan = plan_track_runs(self.catalog, win_host, tracks=("ninfer",))[0][0]
@@ -247,11 +245,19 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
             self.assertTrue(is_multimodal_fixture(poly_plan, got_again, cache))
             self.assertEqual(downloads[0][2], POLYSTRATA_MODEL_SHA256)
 
-            with patch.dict(os.environ, clean_env, clear=False):
-                with self.assertRaises(FileNotFoundError):
-                    resolve_model_fixture(strata_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
-                with self.assertRaises(FileNotFoundError):
-                    resolve_model_fixture(splash_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+            downloads.clear()
+            with patch.dict(os.environ, clean_env, clear=False), patch.object(engines, "ensure_cached_file", side_effect=fake_ensure):
+                strata_got = resolve_model_fixture(strata_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+                splash_got = resolve_model_fixture(splash_plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+            self.assertEqual(strata_got, cache / "strata" / "inferyard-tiny-muse-glimmer" / STRATA_MODEL_FILENAME)
+            self.assertEqual(splash_got, cache / "splash" / "inferyard-tiny-splash-flint" / SPLASH_MODEL_FILENAME)
+            self.assertFalse(is_multimodal_fixture(strata_plan, strata_got, cache))
+            self.assertFalse(is_multimodal_fixture(splash_plan, splash_got, cache))
+            dl_shas = {d[1].name: d[2] for d in downloads}
+            self.assertEqual(dl_shas[STRATA_MODEL_FILENAME], STRATA_MODEL_SHA256)
+            self.assertEqual(dl_shas[SPLASH_MODEL_FILENAME], SPLASH_MODEL_SHA256)
+            self.assertTrue((strata_got.parent / STRATA_TOKENIZER_FILES[0]).is_file())
+            self.assertTrue((splash_got.parent / SPLASH_DRAFT_FILES[1][0]).is_file())
 
             override_gguf = root / "override.gguf"
             override_gguf.write_bytes(b"OVR")
