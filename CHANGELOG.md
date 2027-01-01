@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.0.81
+
+- **Before upgrading**, let active local jobs finish and shut down any running `inferyardd` normally. The new daemon automatically upgrades `node.db` from schema v2 to v4. Back up the daemon state before upgrading if you need to roll back to v0.0.80. Existing workspaces remain on database schema v6. (#947, #958)
+- **Linux Studio users upgrading from v0.0.80** should install the full desktop archive to get the matching `inferyardd` binary. The previous built-in updater only replaces Studio and the CLI. (#951, #954)
+- Update scripts that consume recommendation JSON. `model-catalog-recommendation.v2` replaces `spotlight` with `frontier.points`, and `starter-recommendation.v2` replaces the single recommended model and `alternatives` with a `frontier` array and recommendation roles. (#957)
+- Regenerate existing ABAB tuning plans with the ABBA schedule. Tuning comparisons now require ABBA and can return `leaning` when the evidence does not confirm a win. (#956, #969)
+- Add a non-empty `metadata.predicts_workload` to standalone benchmark bundles and `predicts_workload` to external evaluation manifests. Agent scenario catalogs and definitions require both English and Simplified Chinese descriptions. (#955)
+- Review custom PolyStrata installations that relied on automatic discovery of `Strata-data`. PolyStrata now looks for its own `PolyStrata-data` or local `data` directory. (#984)
+- Bundle `inferyardd` with desktop distributions and enable local daemon supervision by default in Studio. Share engine supervision across Studio, CLI benchmarks, AgentBench, tuning, and parameter sweeps. (#947, #951, #954, #961, #970)
+- Track engine worker processes, report unexpected service exits, and show live resident memory usage. Protect services with active CLI leases and coordinate port allocation across clients. (#947, #958, #971)
+- Recommend models using hardware-specific speed and memory estimates, task pass rates, and evidence confidence. Compare the fastest, highest-pass-rate, lowest-memory, and balanced options on a Pareto frontier. Set the minimum pass rate with `inferyard catalog recommend --quality-floor`. (#952, #957)
+- Add configurable cooldown periods and thermal checks to tuning comparisons. Account for baseline drift, throttling, and clock frequency changes before applying tuned settings. (#956, #969)
+- Clarify what each benchmark predicts and present `zh-core` as a proxy for Chinese instruction reliability. Keep task pass rates separate from speed and resource measurements. (#955)
+- Let users select a compatible engine in One-Click Run. Prefer an installed engine when available and show engine choices for the selected local or remote node. (#984)
+- Distinguish Strata and PolyStrata packs throughout Studio. Align model scanning with launch validation, recognize additional Qwen4 MTP layouts, and prevent downloads or retries for one engine family from blocking the other. (#984)
+- Support `strata-glimmer` runtime discovery and model preparation for Muse-Glimmer GGUF models. Recognize compatible Strata installations when selecting an engine. (#980, #984)
+- Extend Linux Studio support to GTK 4.6 and later, including Ubuntu 22.04 LTS and Debian 12, with MyGo v1.0.0-beta.20. The existing Linux x86-64 desktop archive covers these distributions. (#983)
+- Honor `/NOICONS` during silent Windows Studio installation to suppress Start Menu shortcuts. Combine it with `/TASKS="!addtopath"` to leave the user PATH unchanged. Default installations continue to create a Start Menu shortcut. (#987)
+- Add Qwen3.5 4B, 9B, and 35B-A3B Q4_K_M GGUF variants with llama.cpp benchmark results from an Apple M5 Pro with 64 GB of unified memory. (#968)
+- Add long-context Dima coding-agent benchmark results for Qwen4-35B-A3B, Ornith-1.5-35B-A3B, NemoChonk, and Nemotron Labs Cascade 3. Include oMLX `zh-core` and `zh-os-ops` results for Nemotron Labs Cascade 3 MLX 4bit. (#972, #973, #974, #978)
+- Add Codex CLI 0.180.0 benchmark results for 14 model variants across Qwen4-35B-A3B, Ornith-1.5-35B-A3B, NemoChonk Nano 95B-A7B Preview, and Nemotron Labs Cascade 3. All 14 runs passed all five task assertions at the 200K context tier on an Apple M5 Pro with 64 GB of unified memory. Thirteen used Splash 1.9.3 with native Responses support, and one used oMLX 0.8.5 through the Responses-to-Chat bridge. (#981, #982, #985)
+- Improve vLLM engine verification on low-memory CUDA GPUs with a dedicated multimodal test fixture and hardware-aware memory allocation. (#986)
+- Reduce false external-traffic warnings during local and remote benchmarks. Fix overlapping secret redaction, wildcard port collisions, and cross-user host locking. (#950, #966)
+
 ## 0.0.80
 
 - **Before upgrading**, let active local jobs finish and shut down any running v0.0.79 `inferyardd node serve` process normally before starting the new daemon. The previous daemon does not support the new shutdown handshake. If you use a custom socket directory, make sure it is private to your user account. Existing v0.0.79 workspaces remain on database schema v6. (#934)
