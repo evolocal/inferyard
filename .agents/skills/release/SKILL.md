@@ -49,10 +49,12 @@ mise run release <target>
 
 ## 异常恢复与结果汇报
 
-- **尚未发布前的 `release.yml` 失败（自愈并复用 Tag）**：若 `vX.Y.Z` tag 已推但 `release.yml` 因构建/测试问题失败，且 **GitHub Release 与 Cloudflare R2 `latest.json` 均未发布（skipped / 未执行）**，直接自主完成恢复与重发，无需停下二次确认：
-  1. 定位首个真实失败步骤并新建分支修复问题，跑完相关本地验证；
-  2. 提交修复 PR，等待 PR CI 通过后 `--squash --delete-branch` 合入 `main`；
-  3. 切回并同步 `main`，删除本地与远端同名 `vX.Y.Z` tag（`git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z`），在最新 `main` 上重新打 `vX.Y.Z` annotated tag 并推送，持续监听新的 `release.yml` 直到发布成功。
-  4. 若仅为 CI 偶发抖动而非代码/测试问题，直接执行 `gh run rerun <run_id> --failed` 重跑并监听至成功。
-- **已发布边界与其他阶段失败**：一旦 GitHub Release **已经发布**，严禁覆盖已发布的 Release 或删除/强推重写已发布 tag；若在本地分支或发版 PR 阶段失败，按 `tools/release.py` 输出的 `Recovery:` 指引定位修复后继续完成发版。
-- **发布成功**：简明汇报版本号、合并 PR 链接（含任何自愈修复 PR）、tag、GitHub Release 链接、Cloudflare R2 版本资产与 `latest.json` 更新状态及 `release.yml` 运行结果。
+- **禁止删除或改写已推送的远端版本 Tag**：任何失败场景下都不得自行删除、移动或强推远端 `vX.Y.Z` tag 来复用版本或掩盖候选提交变化。
+- **GitHub Release 尚未公开时的 `release.yml` 失败**：
+  1. 若仅为 CI 偶发抖动且源码、版本与固定候选提交未变化，直接执行 `gh run rerun <run_id> --failed` 重跑失败 job 并监听至完成；
+  2. 若为真实构建、打包或测试缺陷，先在独立分支修复并通过 PR 合入 `main`，再按新的固定候选提交与明确版本号推进，不删除已有 tag。
+- **GitHub Release 已公开但 R2 同步或公网验收失败（唯一恢复入口）**：
+  - 严禁重新构建、覆盖已公开的 GitHub Release 或删除/改写已发布 tag；
+  - 统一通过 `.github/workflows/recover-release-r2.yml`（须在 `refs/heads/main` 上触发）恢复：提供已公开的 `tag`、目标完整 `commit` SHA 与已核验的 `SHA256SUMS` 摘要，先用默认 `apply=false` 预演核对，确认容量与计划后再以 `apply=true` 执行增量补传（仅补缺失不可变资产、拒绝摘要冲突与版本倒退、恢复期间不清理旧版；若 R2 已为完整同版本则零写入并直接重跑公网验收），并等待统一的 `post-release-verify`（清单、全量资产、校验摘要、GitHub fallback、公网 CORS 与 Tier 2 引擎镜像）全部通过。
+- **本地分支或发版 PR 阶段失败**：按 `tools/release.py` 输出的 `Recovery:` 指引定位修复后继续完成发版。
+- **发布成功**：简明汇报版本号、合并 PR 链接、tag、GitHub Release 链接、Cloudflare R2 版本资产与 `latest.json` 更新状态，以及统一的 `post-release-verify` 公网验收结果。
