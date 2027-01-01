@@ -129,11 +129,11 @@ func TestRemoteNodeTSNetReal(t *testing.T) {
 	ctrl, ok := hub.(remote.HubTSNetController)
 	require(t, ok, "Hub must implement HubTSNetController")
 	env.Options.RemoteHub = hub
-	svc := newTestService(t, env, 10*time.Second, false)
+	svc := newPairingService(t, env)
 	t.Cleanup(func() {
 		outCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		_ = ctrl.LogoutTSNet(outCtx)
-		cancel()
+		defer cancel()
+		mustOK(t, ctrl.LogoutTSNet(outCtx), "logout tsnet Hub")
 	})
 
 	mustOK(t, ctrl.ConfigureTSNet(remote.TSNetConfig{
@@ -197,16 +197,16 @@ func TestRemoteNodeTSNetReal(t *testing.T) {
 	mustAPI(t, apiErr, "DecideNodePairing")
 
 	evidence := map[string]any{
-		"node_id":           creds.NodeID,
-		"hostname":          pairReq.Hostname,
-		"platform":          pairReq.Platform,
-		"source_ip":         pairReq.SourceIP,
-		"source_hint":       pairReq.SourceHint,
-		"hub_tsnet_ipv4":    tsStatus.IPv4,
-		"hub_tsnet_dns":     tsStatus.DNSName,
-		"hub_tsnet_listen":  tsStatus.ListenAddr,
-		"tunnel_checked":    false,
-		"device_rpc_ok":     false,
+		"node_id":          creds.NodeID,
+		"hostname":         pairReq.Hostname,
+		"platform":         pairReq.Platform,
+		"source_ip":        pairReq.SourceIP,
+		"source_hint":      pairReq.SourceHint,
+		"hub_tsnet_ipv4":   tsStatus.IPv4,
+		"hub_tsnet_dns":    tsStatus.DNSName,
+		"hub_tsnet_listen": tsStatus.ListenAddr,
+		"tunnel_checked":   false,
+		"device_rpc_ok":    false,
 	}
 
 	if strings.TrimSpace(os.Getenv("INFERYARD_TSNET_SKIP_AGENT")) != "1" {
@@ -222,6 +222,7 @@ func TestRemoteNodeTSNetReal(t *testing.T) {
 		devResp, apiErr := svc.RefreshNodeDevice(context.Background(), creds.NodeID)
 		require(t, apiErr == nil && len(devResp.Snapshot) > 0, "cross-network RefreshNodeDevice failed: %+v %#v", devResp, apiErr)
 		evidence["device_rpc_ok"] = true
+		evidence["snapshot_bytes"] = len(devResp.Snapshot)
 
 		if tunnelPort > 0 {
 			tun, tErr := hub.OpenTunnel(context.Background(), remote.OpenTunnelRequest{
@@ -230,7 +231,7 @@ func TestRemoteNodeTSNetReal(t *testing.T) {
 				RemotePort: tunnelPort,
 			})
 			mustOK(t, tErr, "OpenTunnel over tsnet")
-			defer func() { _ = hub.CloseTunnel(tun.TunnelID) }()
+			defer func() { mustOK(t, hub.CloseTunnel(tun.TunnelID), "close tsnet tunnel") }()
 
 			httpClient := &http.Client{Timeout: 15 * time.Second}
 			resp, gErr := httpClient.Get(strings.TrimSuffix(tun.LocalURL, "/v1") + "/")
@@ -243,6 +244,7 @@ func TestRemoteNodeTSNetReal(t *testing.T) {
 				require(t, strings.Contains(string(body), tunnelExpect), "tunnel HTTP body %q missing %q", string(body), tunnelExpect)
 			}
 			evidence["tunnel_checked"] = true
+			evidence["tunnel_port"] = tunnelPort
 			evidence["tunnel_status"] = resp.StatusCode
 			evidence["tunnel_body"] = strings.TrimSpace(string(body))
 		}

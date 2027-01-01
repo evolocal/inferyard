@@ -269,7 +269,9 @@ def parse_ps_leftovers(
 
 def _query_leftovers(target_pid: int, run_dir: Path) -> tuple[int, ...]:
     proc = subprocess.run(["ps", "-eo", "pid=,ppid=,args="], capture_output=True, text=True, check=False)
-    return parse_ps_leftovers(proc.stdout, target_pid, run_dir) if proc.returncode == 0 else ()
+    if proc.returncode != 0 or not any(row.split()[:1] == [str(os.getpid())] for row in proc.stdout.splitlines()):
+        raise RuntimeError("Unable to query Linux processes")
+    return parse_ps_leftovers(proc.stdout, target_pid, run_dir)
 
 
 def _all_markers_present(texts: Sequence[str], markers: Sequence[str]) -> bool:

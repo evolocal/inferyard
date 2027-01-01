@@ -230,7 +230,7 @@ $res | ConvertTo-Json -Depth 6 -Compress
 LEFTOVER_PROCESSES_PS = r"""
 param([int]$TargetPid, [string]$RunDir)
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$pids = @(Get-CimInstance Win32_Process | Where-Object {
+$pids = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
     $_.ProcessId -eq $TargetPid -or (($_.Name -in @("inferyard-studio.exe", "inferyardd.exe")) -and $_.CommandLine -and $_.CommandLine.Contains($RunDir))
 } | ForEach-Object { [int]$_.ProcessId })
 @{ pids = $pids } | ConvertTo-Json -Compress
@@ -356,18 +356,14 @@ def parse_uia_probe_output(stdout: str, stderr: str, returncode: int) -> UiaProb
 
 
 def parse_leftover_pids(stdout: str) -> tuple[int, ...]:
-    if not stdout.strip():
-        return ()
     try:
         doc = json.loads(_extract_json_line(stdout))
-    except json.JSONDecodeError:
-        return ()
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("Invalid process inventory") from exc
     raw = doc.get("pids") if isinstance(doc, dict) else None
-    if isinstance(raw, int):
-        return (raw,)
-    if isinstance(raw, list):
-        return tuple(sorted({int(item) for item in raw if isinstance(item, int)}))
-    return ()
+    if not isinstance(raw, list) or any(type(item) is not int or item <= 0 for item in raw):
+        raise RuntimeError("Invalid process inventory")
+    return tuple(sorted(set(raw)))
 
 
 def check_windows_desktop(
@@ -387,7 +383,9 @@ def _query_leftovers(shell: str, pid: int, run_dir: Path) -> tuple[int, ...]:
     escaped = str(run_dir).replace("'", "''")
     script = f"& {{ {LEFTOVER_PROCESSES_PS} }} {pid} '{escaped}'"
     proc = subprocess.run(_ps_command(shell, script), capture_output=True, text=True, encoding="utf-8", timeout=15.0, check=False)
-    return parse_leftover_pids(proc.stdout) if proc.returncode == 0 else ()
+    if proc.returncode != 0:
+        raise RuntimeError("Unable to query Windows processes")
+    return parse_leftover_pids(proc.stdout)
 
 
 def main(

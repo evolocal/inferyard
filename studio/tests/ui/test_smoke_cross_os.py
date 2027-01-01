@@ -289,6 +289,15 @@ class TestSmokeCrossOS(unittest.TestCase):
             rp = smoke_common.write_run_report(root / "out", smoke_common.SmokeRunReport(suite="u", platform="linux", status="passed", exit_code=0, binary="/b", locale="zh-Hans", elapsed_seconds=1.2345))
             self.assertEqual(json.loads(rp.read_text(encoding="utf-8"))["elapsed_seconds"], 1.234)
 
+    def test_cleanup_requires_a_successful_process_inventory(self) -> None:
+        for status, payload in ((1, ''), (0, ''), (0, '{}'), (0, '{"pids": [false]}')):
+            result = subprocess.CompletedProcess([], status, stdout=payload)
+            with self.subTest(status=status, payload=payload), patch.object(subprocess, 'run', return_value=result):
+                with self.assertRaises(RuntimeError):
+                    smoke_windows_uia._query_leftovers('powershell', 123, Path.cwd())
+                with self.assertRaises(RuntimeError):
+                    smoke_linux_atspi._query_leftovers(123, Path.cwd())
+
     def test_windows_uia_guards_and_scenarios(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(smoke_windows_uia.main(["--check-desktop"], platform_name="darwin"), smoke_common.EXIT_SKIPPED_OFFLINE)
