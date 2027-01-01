@@ -23,7 +23,7 @@ if _TOOLS_DIR not in sys.path:
 import r2_account_budget as budget
 import r2_registry as registry
 
-DEFAULT_PUBLIC_BASE, DEFAULT_GRACE_DAYS, DEFAULT_KEEP_SNAPSHOTS = "https://updates.evolocal.ai", 14, 20
+DEFAULT_PUBLIC_BASE, DEFAULT_GRACE_DAYS, DEFAULT_KEEP_SNAPSHOTS = "https://updates.evolocal.ai", 1, 20
 MANIFEST_R2_KEY, VERIFIED_R2_KEY, BLOBS_PREFIX, VERIFIED_SNAPSHOTS_PREFIX = "engines/manifest.json", "engines/verified.json", "engines/blobs/", "engines/snapshots/"
 IMMUTABLE_CACHE_CONTROL, MUTABLE_CACHE_CONTROL, JSON_CONTENT_TYPE = registry.IMMUTABLE_CACHE_CONTROL, registry.MUTABLE_CACHE_CONTROL, registry.JSON_CONTENT_TYPE
 _USER_AGENT, _CHUNK_SIZE, _SHA256_RE = "inferyard-sync-r2-engines", 1024 * 1024, registry.SHA256_RE
