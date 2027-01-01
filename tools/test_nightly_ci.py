@@ -444,7 +444,7 @@ class NightlyCITests(unittest.TestCase):
             self.assertNotIn("::warning::", block, msg=f"{label} must not downgrade exit 75/76 to warning")
             for token in ("75", "76", "::error::", "if: always()", "./cmd/inferyardd"):
                 self.assertIn(token, block, msg=f"{label} missing {token}")
-        for tok in ('xvfb-run -a -s "-screen 0 1440x900x24"', "from gi.repository import Atspi", "dbus-run-session --", 'exit "$rc"'):
+        for tok in ('xvfb-run -a -s "-screen 0 1440x900x24"', "ATSPI_DBUS_IMPLEMENTATION=dbus-daemon", "from gi.repository import Atspi", "dbus-run-session --", 'exit "$rc"'):
             self.assertIn(tok, linux_block)
         win_script = _extract_step_script(".github/workflows/hardware-train.yml", "Build release Studio binary and run Windows UIA smoke")
         self.assertIn("$LASTEXITCODE", win_script)
@@ -467,7 +467,7 @@ class NightlyCITests(unittest.TestCase):
                 for tool in ("bash", "env", "mkdir", "rm"): (tools_dir / tool).symlink_to(shutil.which(tool) or f"/usr/bin/{tool}")
                 sys_py = bin_dir / "sys-python3"
                 sys_py.write_text(f'#!/bin/sh\n[ "$1" = "-c" ] && exit {0 if sys_gi else 1}\necho "syspy:${{GIO_USE_VFS:-}}:$*" >> "$STUB_LOG"\nexit "$STUB_SMOKE_RC"\n', encoding="utf-8"); sys_py.chmod(0o755)
-                stubs = {"mise": '#!/bin/sh\necho "mise:${GIO_USE_VFS:-}:$*" >> "$STUB_LOG"\ncase "$*" in *smoke_linux_atspi.py*) echo "mise-env:${WAYLAND_DISPLAY:-unset}:${DISPLAY:-unset}:${GDK_BACKEND:-unset}:${HYPRLAND_INSTANCE_SIGNATURE:-unset}:${XDG_SESSION_TYPE:-unset}:${XDG_CURRENT_DESKTOP:-unset}:${GDK_SCALE:-unset}" >> "$STUB_LOG"; exit "$STUB_SMOKE_RC" ;; esac\nexit 0\n', "dbus-run-session": '#!/bin/sh\necho "dbus-run-session:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n', **({"xvfb-run": '#!/bin/sh\necho "xvfb-run:$1:$2:$3" >> "$STUB_LOG"\necho "xvfb-env:${WAYLAND_DISPLAY:-unset}:${DISPLAY:-unset}:${GDK_BACKEND:-unset}:${DBUS_SESSION_BUS_ADDRESS:-unset}:${XDG_SESSION_TYPE:-unset}:${XDG_CURRENT_DESKTOP:-unset}:${HYPRLAND_INSTANCE_SIGNATURE:-unset}:${GDK_SCALE:-unset}" >> "$STUB_LOG"\nshift 3\nexec "$@"\n'} if with_xvfb else {})}
+                stubs = {"mise": '#!/bin/sh\necho "mise:${GIO_USE_VFS:-}:$*" >> "$STUB_LOG"\ncase "$*" in *smoke_linux_atspi.py*) echo "mise-env:${WAYLAND_DISPLAY:-unset}:${DISPLAY:-unset}:${GDK_BACKEND:-unset}:${HYPRLAND_INSTANCE_SIGNATURE:-unset}:${XDG_SESSION_TYPE:-unset}:${XDG_CURRENT_DESKTOP:-unset}:${GDK_SCALE:-unset}" >> "$STUB_LOG"; exit "$STUB_SMOKE_RC" ;; esac\nexit 0\n', "dbus-run-session": '#!/bin/sh\necho "dbus-run-session:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n', **({"xvfb-run": '#!/bin/sh\necho "xvfb-run:$1:$2:$3" >> "$STUB_LOG"\necho "xvfb-env:${WAYLAND_DISPLAY:-unset}:${DISPLAY:-unset}:${GDK_BACKEND:-unset}:${DBUS_SESSION_BUS_ADDRESS:-unset}:${XDG_SESSION_TYPE:-unset}:${XDG_CURRENT_DESKTOP:-unset}:${HYPRLAND_INSTANCE_SIGNATURE:-unset}:${GDK_SCALE:-unset}:${ATSPI_DBUS_IMPLEMENTATION:-unset}" >> "$STUB_LOG"\nshift 3\nexec "$@"\n'} if with_xvfb else {})}
                 for name, body in stubs.items(): (bin_dir / name).write_text(body, encoding="utf-8"); (bin_dir / name).chmod(0o755)
                 base_env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "GDK_BACKEND", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "HYPRLAND_INSTANCE_SIGNATURE", "GDK_SCALE")}
                 base_env.update({"WAYLAND_DISPLAY": "wayland-1", "GDK_BACKEND": "wayland,x11,*", "XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "Hyprland", "HYPRLAND_INSTANCE_SIGNATURE": "sig-desktop", "GDK_SCALE": "2"})
@@ -475,7 +475,7 @@ class NightlyCITests(unittest.TestCase):
                 res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], env=env, capture_output=True, text=True, check=False)
                 return res.returncode, res.stdout, res.stderr, (log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else [])
 
-        stripped_env, stripped_smoke_env = "xvfb-env" + ":unset" * 8, "mise-env" + ":unset" * 7
+        stripped_env, stripped_smoke_env = "xvfb-env" + ":unset" * 8 + ":dbus-daemon", "mise-env" + ":unset" * 7
         rc0, out0, err0, calls0 = run_linux_step(smoke_rc=0)
         self.assertEqual((rc0, "::warning::" in out0, "::error::" in err0, "xvfb-run:-a:-s:-screen 0 1440x900x24" in calls0, "dbus-run-session:--" in calls0, stripped_env in calls0), (0, False, False, True, True, True))
         self.assertTrue(any(c.startswith("mise:local:exec -- python studio/tests/ui/smoke_linux_atspi.py") for c in calls0))
