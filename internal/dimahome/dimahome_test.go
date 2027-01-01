@@ -3,6 +3,7 @@ package dimahome
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -137,6 +138,9 @@ func TestExtractDimaDaemonHomeSeparatorsAndEmptyHome(t *testing.T) {
 }
 
 func TestClassifyDeletedHomeOrphansPreservesSymlinkDotDotResolution(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows normalizes .. lexically before symlink traversal")
+	}
 	root := t.TempDir()
 	realProject := filepath.Join(root, "data", "project")
 	realHome := filepath.Join(root, "data", ".dimcode")
