@@ -369,6 +369,47 @@ class ReleaseCITests(unittest.TestCase):
         release_swift = (root / "studio/tests/ui/ReleaseUITests.swift").read_text(encoding="utf-8")
         self.assertIn('hostLockDirEnvKey: "INFERYARD_RELEASE_HOST_LOCK_DIR"', release_swift)
 
+    def test_verify_sha256sums_and_release_r2_sync_backfill_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            assets = Path(td)
+            ver = "0.0.81"
+            for name in (
+                f"inferyard-studio-v{ver}-darwin-arm64.dmg",
+                f"inferyard-studio-v{ver}-linux-amd64.tar.gz",
+                f"inferyard-studio-v{ver}-windows-amd64.exe",
+                f"inferyardd-v{ver}-darwin-arm64",
+                f"inferyardd-v{ver}-darwin-amd64",
+                f"inferyardd-v{ver}-linux-amd64",
+                f"inferyardd-v{ver}-linux-arm64",
+                f"inferyardd-v{ver}-windows-amd64.exe",
+                f"inferyard-v{ver}-darwin-arm64",
+                f"inferyard-v{ver}-darwin-amd64",
+                f"inferyard-v{ver}-linux-amd64",
+                f"inferyard-v{ver}-linux-arm64",
+                f"inferyard-v{ver}-windows-amd64.exe",
+            ):
+                (assets / name).write_bytes(f"payload-{name}".encode("utf-8"))
+            sha_path = release_ci.generate_sha256sums(assets)
+            self.assertEqual(release_ci.verify_sha256sums(assets, expected_version=f"v{ver}"), sha_path)
+            with self.assertRaisesRegex(SystemExit, "version mismatch"):
+                release_ci.verify_sha256sums(assets, expected_version="0.0.80")
+            (assets / f"inferyard-v{ver}-linux-amd64").write_bytes(b"tampered")
+            with self.assertRaisesRegex(SystemExit, "SHA256 mismatch"):
+                release_ci.verify_sha256sums(assets, expected_version=ver)
+
+        root = Path(__file__).resolve().parents[1]
+        release_yml = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        for token in (
+            "r2_sync_tag:",
+            "r2_sync_only:",
+            "if: needs.metadata.outputs.r2_sync_only != 'true'",
+            "if: needs.metadata.outputs.r2_sync_only == 'true'",
+            "gh release download",
+            "python3 tools/release_ci.py verify-sha256sums release-assets",
+            'if [ "$latest_tag" != "$TAG" ]; then',
+        ):
+            self.assertIn(token, release_yml, msg=f"release.yml missing {token!r}")
+
 
 if __name__ == "__main__":
     unittest.main()

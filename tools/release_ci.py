@@ -275,7 +275,7 @@ def _validate_asset_group(
     return next(iter(versions))
 
 
-def generate_sha256sums(assets_dir: Path, *, expected_count: int = 13) -> Path:
+def _validate_release_asset_files(assets_dir: Path, *, expected_count: int = 13) -> tuple[list[Path], str]:
     ignored = {"SHA256SUMS", "candidate-manifest.json"}
     files = sorted(p for p in assets_dir.iterdir() if p.is_file() and p.name not in ignored)
     names = [p.name for p in files]
@@ -289,10 +289,51 @@ def generate_sha256sums(assets_dir: Path, *, expected_count: int = 13) -> Path:
         )
     if len(files) != expected_count:
         raise SystemExit(f"expected {expected_count} release assets, got {names}")
+    return files, studio_version
+
+
+def generate_sha256sums(assets_dir: Path, *, expected_count: int = 13) -> Path:
+    files, _ = _validate_release_asset_files(assets_dir, expected_count=expected_count)
     lines = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files]
     out = assets_dir / "SHA256SUMS"
     out.write_text("".join(lines), encoding="utf-8")
     return out
+
+
+def verify_sha256sums(
+    assets_dir: Path, *, expected_version: str = "", expected_count: int = 13
+) -> Path:
+    files, asset_version = _validate_release_asset_files(assets_dir, expected_count=expected_count)
+    want_ver = expected_version.strip().lstrip("v")
+    if want_ver and asset_version != want_ver:
+        raise SystemExit(f"release asset version mismatch: expected {want_ver}, got {asset_version}")
+    sha_path = assets_dir / "SHA256SUMS"
+    if not sha_path.is_file():
+        raise SystemExit(f"SHA256SUMS missing from {assets_dir}")
+    recorded: dict[str, str] = {}
+    for raw_line in sha_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split("  ", 1)
+        if len(parts) != 2 or not re.fullmatch(r"[0-9a-f]{64}", parts[0].lower()):
+            raise SystemExit(f"malformed SHA256SUMS entry: {raw_line!r}")
+        digest, name = parts[0].lower(), parts[1].strip()
+        if name in recorded:
+            raise SystemExit(f"duplicate SHA256SUMS entry: {name!r}")
+        recorded[name] = digest
+    expected_names = {p.name for p in files}
+    if set(recorded) != expected_names:
+        raise SystemExit(
+            f"SHA256SUMS file set mismatch: recorded={sorted(recorded)} actual={sorted(expected_names)}"
+        )
+    for path in files:
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != recorded[path.name]:
+            raise SystemExit(
+                f"SHA256 mismatch for {path.name}: expected {recorded[path.name]}, got {actual}"
+            )
+    return sha_path
 
 
 def write_candidate_manifest(
@@ -353,6 +394,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("verify-dmg-entries")
     sha_p = sub.add_parser("generate-sha256sums")
     sha_p.add_argument("assets_dir", type=Path, default=Path("release-assets"), nargs="?")
+    ver_p = sub.add_parser("verify-sha256sums")
+    ver_p.add_argument("assets_dir", type=Path, default=Path("release-assets"), nargs="?")
+    ver_p.add_argument("--expected-version", default="")
     cand_p = sub.add_parser("write-candidate-manifest")
     cand_p.add_argument("assets_dir", type=Path, default=Path("release-assets"), nargs="?")
     cand_p.add_argument("--version", required=True)
@@ -410,6 +454,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "generate-sha256sums":
         generate_sha256sums(args.assets_dir)
+        return 0
+    if args.cmd == "verify-sha256sums":
+        verify_sha256sums(args.assets_dir, expected_version=args.expected_version)
         return 0
     if args.cmd == "write-candidate-manifest":
         write_candidate_manifest(
