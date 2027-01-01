@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"inferyard/internal/dimahome"
 	"inferyard/internal/proxy"
 )
 
@@ -222,5 +223,16 @@ func TestBuildCodexExecArgsFeatureDetection(t *testing.T) {
 	}
 	if got := buildCodexExecArgs(olderHelp, "/ws", "/out.txt"); !slices.Equal(got, wantOlder) {
 		t.Fatalf("older help args = %v, want %v", got, wantOlder)
+	}
+}
+
+func assertNoDeletedDimaOrphans(t *testing.T) {
+	t.Helper()
+	orphans, err := dimahome.FindDeletedHomeOrphans()
+	if err != nil {
+		t.Fatalf("scan deleted-home dima orphans: %v", err)
+	}
+	if len(orphans) > 0 {
+		t.Fatalf("detected deleted-home orphan dima daemons: %+v", orphans)
 	}
 }

@@ -42,6 +42,7 @@
         {
           "name": "Core pure leaf packages do not depend on other internal packages",
           "sources": [
+            "internal/dimahome/*",
             "internal/embedded/zipfs/*",
             "internal/engine/*",
             "internal/fileio/*",
@@ -449,6 +450,10 @@
           "paths": ["internal/proxy/*"]
         },
         {
+          "name": "dima isolated home lifecycle",
+          "paths": ["internal/dimahome/*"]
+        },
+        {
           "name": "client connection and launch",
           "paths": ["internal/clientconnect/*"]
         },
@@ -575,7 +580,11 @@
         },
         {
           "name": "repository governance tests",
-          "paths": ["internal/governance/*", "tools/check_repo_hygiene.py"]
+          "paths": [
+            "internal/governance/*",
+            "tools/check_repo_hygiene.py",
+            "tools/check_dima_orphans.py"
+          ]
         },
         {
           "name": "cli installer tests",
