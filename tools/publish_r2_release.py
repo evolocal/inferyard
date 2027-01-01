@@ -246,8 +246,38 @@ def publish_r2_release(
         install_ps1=install_ps1,
     )
 
+    return publish_upload_plan(
+        plan, tag=tag, bucket=clean_bucket, endpoint_url=clean_endpoint, dry_run=dry_run, runner=runner,
+        account_id=account_id, enforce_account_budget=enforce_account_budget, keep_releases=keep_releases,
+        soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb, api_token=api_token, api_fetcher=api_fetcher,
+    )
+
+
+def peak_upload_bytes(
+    plan: list[UploadSpec], bucket: str, endpoint_url: str, *, runner: Runner = _default_runner,
+) -> int:
+    _ensure_tools_path()
+    import r2_account_budget as budget
+
+    roots = {"latest.json", "install.sh", "install.ps1"}
+    sizes = {o.key: o.size for o in budget.list_bucket_objects(bucket, endpoint_url, runner=runner) if o.key in roots}
+    delta = peak = 0
+    for spec in plan:
+        delta += spec.source.stat().st_size
+        peak = max(peak, delta)
+        delta -= sizes.pop(spec.key, 0)
+    return peak
+
+
+def publish_upload_plan(
+    plan: list[UploadSpec], *, tag: str, bucket: str, endpoint_url: str, dry_run: bool = False, resume: bool = False,
+    runner: Runner = _default_runner, account_id: str | None = None, enforce_account_budget: bool = True,
+    soft_limit_gb: float = _DEFAULT_SOFT_LIMIT_GB, hard_limit_gb: float = _DEFAULT_HARD_LIMIT_GB,
+    keep_releases: int = 0, api_token: str | None = None, api_fetcher: r2_account_budget.ApiFetcher | None = None,
+) -> int:
+    clean_bucket, clean_endpoint = bucket, endpoint_url
     if enforce_account_budget:
-        upload_bytes = sum(spec.source.stat().st_size for spec in plan)
+        upload_bytes = peak_upload_bytes(plan, bucket, endpoint_url, runner=runner) if resume else sum(spec.source.stat().st_size for spec in plan)
         if not _check_account_budget(
             tag=tag, bucket=clean_bucket, endpoint_url=clean_endpoint, upload_bytes=upload_bytes,
             account_id=account_id, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,

@@ -150,6 +150,7 @@
         "scripts/install.sh",
         "scripts/install.ps1",
         "tools/publish_r2_release.py",
+        "tools/release_backfill.py",
         "tools/publish_r2_catalog.py",
         "tools/r2_registry.py",
         "tools/sync_r2_engines.py"
@@ -169,7 +170,9 @@
         "studio/internal/core/update.go",
         "scripts/install.sh",
         "scripts/install.ps1",
-        ".github/workflows/release.yml"
+        ".github/workflows/release.yml",
+        "tools/release_recovery.py",
+        ".github/workflows/recover-release-r2.yml"
       ]
     },
     {
@@ -230,6 +233,7 @@
         ".github/workflows/catalog-security.yml",
         ".github/workflows/engine-gate.yml",
         ".github/workflows/release.yml",
+        ".github/workflows/recover-release-r2.yml",
         ".github/workflows/publish-catalog.yml",
         ".github/workflows/publish-install-scripts.yml",
         ".github/workflows/sync-r2-engines.yml"
@@ -504,6 +508,8 @@
       "data_contract": "r2-release-catalog-installers-and-engines",
       "source_refs": [
         "tools/publish_r2_release.py",
+        "tools/release_backfill.py",
+        ".github/workflows/recover-release-r2.yml",
         "tools/publish_r2_catalog.py",
         "tools/r2_registry.py",
         "tools/sync_r2_engines.py",
@@ -525,6 +531,8 @@
       "data_contract": "github-release-assets-and-notes",
       "source_refs": [
         ".github/workflows/release.yml",
+        "tools/release_recovery.py",
+        ".github/workflows/recover-release-r2.yml",
         "tools/release_ci.py",
         "tools/release_manifest.py"
       ]
@@ -638,6 +646,24 @@
       ]
     },
     {
+      "id": "release-artifacts-recover-r2",
+      "mode": "release_artifacts",
+      "trigger": "workflow_dispatch on main",
+      "target": "r2-updates-cdn",
+      "workflows": [
+        ".github/workflows/recover-release-r2.yml"
+      ],
+      "source_refs": [
+        ".github/workflows/recover-release-r2.yml",
+        "tools/release_recovery.py",
+        "tools/release_backfill.py",
+        "tools/publish_r2_release.py",
+        "tools/r2_account_budget.py",
+        "tools/ensure_r2_cors.py",
+        "tools/release_r2_smoke.py"
+      ]
+    },
+    {
       "id": "catalog-cdn-publish",
       "mode": "catalog_cdn",
       "trigger": "push to main on models/**, workflow_dispatch",
@@ -718,7 +744,9 @@
         "cmd/inferyard/maintenance.go",
         "studio/internal/core/update.go",
         "tools/release_manifest.py",
-        ".github/workflows/release.yml"
+        ".github/workflows/release.yml",
+        "tools/release_recovery.py",
+        ".github/workflows/recover-release-r2.yml"
       ]
     },
     {
