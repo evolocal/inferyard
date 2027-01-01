@@ -412,7 +412,7 @@ def main(
             exit_code=EXIT_SKIPPED_BUSY, accessibility_mode="atspi", reason=desktop_status.reason,
         )
     base_env = os.environ if env_override is None else env_override
-    extra_env = {"GTK_A11Y": "atspi", "NO_AT_BRIDGE": "0"}
+    extra_env = {"GTK_A11Y": "atspi", "NO_AT_BRIDGE": "0", "ATSPI_DBUS_IMPLEMENTATION": "dbus-daemon"}
     if base_env.get("DISPLAY", "").strip():
         extra_env["GDK_BACKEND"] = "x11"
     isolated = build_isolated_env(

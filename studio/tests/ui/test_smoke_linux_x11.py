@@ -211,13 +211,14 @@ class TestSmokeLinuxX11(unittest.TestCase):
                 rc = smoke_linux_atspi.main(
                     ["--binary", str(binary), "--out-dir", str(out), "--locale", "zh-Hans", "--timeout", "3.0"],
                     platform_name="linux", host_home=hh,
-                    env_override={"WAYLAND_DISPLAY": "wayland-1", "DISPLAY": ":0", "GDK_BACKEND": "wayland,x11,*"},
+                    env_override={"WAYLAND_DISPLAY": "wayland-1", "DISPLAY": ":0", "GDK_BACKEND": "wayland,x11,*", "ATSPI_DBUS_IMPLEMENTATION": "dbus-broker"},
                     desktop_loader=lambda: (desk, ""),
                 )
             doc = json.loads((out / "run.json").read_text(encoding="utf-8"))
             self.assertEqual(rc, smoke_common.EXIT_PASS, doc.get("reason", ""))
             self.assertEqual(len(doc["pages_visited"]), 9)
             self.assertEqual(launched[0].env.get("GDK_BACKEND"), "x11")
+            self.assertEqual(launched[0].env.get("ATSPI_DBUS_IMPLEMENTATION"), "dbus-daemon")
             self.assertGreaterEqual(len(desk.click_hits), 10)
 
 
