@@ -104,3 +104,34 @@ func TestExtractDimaDaemonHomeAndDeletedOrphanClassification(t *testing.T) {
 		t.Fatalf("unexpected second orphan: %+v", orphans[1])
 	}
 }
+
+func TestExtractDimaDaemonHomeNormalizesPaths(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "nested", ".dimcode")
+	expectedRust := filepath.Join(base, "rust")
+
+	fromCommand, isDaemon := extractDimaDaemonHome(procEntry{
+		Command: "/opt/node/bin/dim-sharing --home " + base + "/rust/ serve " + base + "/rust/daemon.sock",
+	})
+	if !isDaemon || fromCommand != expectedRust {
+		t.Fatalf("expected cleaned command home %q, got (%q, %v)", expectedRust, fromCommand, isDaemon)
+	}
+
+	fromArgv, isDaemon := extractDimaDaemonHome(procEntry{
+		Argv: []string{
+			filepath.Join(base, "rust", "dimcode-server"),
+			"app-server",
+			"--home",
+			base + "/rust/.",
+		},
+	})
+	if !isDaemon || fromArgv != expectedRust {
+		t.Fatalf("expected cleaned argv home %q, got (%q, %v)", expectedRust, fromArgv, isDaemon)
+	}
+
+	emptyHome, isDaemon := extractDimaDaemonHome(procEntry{
+		Command: "/opt/node/bin/dim-sharing --version",
+	})
+	if !isDaemon || emptyHome != "" {
+		t.Fatalf("expected empty home without path flags, got (%q, %v)", emptyHome, isDaemon)
+	}
+}

@@ -284,10 +284,18 @@ func isDimaDaemonToken(tok string) bool {
 }
 
 func extractDimaDaemonHome(proc procEntry) (string, bool) {
+	var homePath string
+	var isDaemon bool
 	if len(proc.Argv) > 0 {
-		return extractDimaDaemonHomeFromArgv(proc.Argv)
+		homePath, isDaemon = extractDimaDaemonHomeFromArgv(proc.Argv)
+	} else {
+		homePath, isDaemon = extractDimaDaemonHomeFromCommand(proc.Command)
 	}
-	return extractDimaDaemonHomeFromCommand(proc.Command)
+	homePath = strings.TrimSpace(homePath)
+	if homePath != "" {
+		homePath = filepath.Clean(homePath)
+	}
+	return homePath, isDaemon
 }
 
 func extractDimaDaemonHomeFromArgv(argv []string) (string, bool) {
