@@ -675,8 +675,8 @@ jobs:
               --timeout 10m
           fi
 
-  mq-linux-full:
-    name: merge queue linux full (ubuntu-24.04)
+  mq-linux-static:
+    name: merge queue linux static & python (ubuntu-24.04)
     needs: scope
     if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
     runs-on: ubuntu-24.04
@@ -721,7 +721,7 @@ jobs:
           restore-keys: |
             uv-tools-${{ runner.os }}-v2-
             uv-tools-${{ runner.os }}-
-      - name: Run concurrent Linux MQ checks (Lane A Pluvy, Python & contracts || Lane B Go core, Studio L2 & E2E)
+      - name: Run static, Python, and contract checks (Pluvy & contracts || Ruff & Python suites)
         shell: bash
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -745,6 +745,15 @@ jobs:
             if [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
               mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --base "$BASE_SHA"
             fi
+            echo ">>> Verify exported schemas, benchmark bundles, model catalog, and verified engine catalog"
+            CGO_ENABLED=0 mise exec -- go run ./cmd/export-schemas --check
+            CGO_ENABLED=0 mise exec -- go run ./cmd/inferyard bundles verify
+            CGO_ENABLED=0 mise exec -- go run ./cmd/inferyard catalog verify
+            CGO_ENABLED=0 mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
+          }
+
+          lane_b() {
+            set -euo pipefail
             echo ">>> Full Python lint (Ruff) and test suites"
             mise exec -- uvx ruff==0.17.3 check \
               --target-version py315 \
@@ -757,29 +766,6 @@ jobs:
             if [ -d scripts ]; then
               mise exec -- python3 -m unittest discover -s scripts -p 'test_*.py'
             fi
-            echo ">>> Verify exported schemas, benchmark bundles, model catalog, and verified engine catalog"
-            mise exec -- go run ./cmd/export-schemas --check
-            mise exec -- go run ./cmd/inferyard bundles verify
-            mise exec -- go run ./cmd/inferyard catalog verify
-            mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
-          }
-
-          lane_b() {
-            set -euo pipefail
-            echo ">>> Full Go core vet and L2 unit tests"
-            mise exec -- go vet ./internal/... ./cmd/...
-            mise exec -- go test -count=1 ./internal/... ./cmd/...
-            echo ">>> Full Studio vet, release boundary, and L2 unit tests"
-            mise exec -- go -C studio vet ./...
-            mise exec -- go -C studio test -tags release,mygo_noinspector . -count=1
-            mise exec -- python3 studio/scripts/run_go_test_parallel.py \
-              --dir studio \
-              --package ./internal/pages \
-              --also-test . \
-              --also-test ./internal/... \
-              --also-test ./cmd/inferyardd
-            echo ">>> Studio boundary E2E"
-            mise exec -- go -C studio test -count=1 -timeout 10m ./tests/e2e
           }
 
           ( lane_a ) >"$lane_a_log" 2>&1 &
@@ -792,7 +778,7 @@ jobs:
           wait "$pid_a" || rc_a=$?
           wait "$pid_b" || rc_b=$?
 
-          for spec in "Lane A (Version, Pluvy, Python & Contracts)|${rc_a}|${lane_a_log}" "Lane B (Go Core, Studio L2 & Boundary E2E)|${rc_b}|${lane_b_log}"; do
+          for spec in "Lane A (Version, Pluvy & Contracts)|${rc_a}|${lane_a_log}" "Lane B (Ruff & Python Suites)|${rc_b}|${lane_b_log}"; do
             IFS='|' read -r title rc logfile <<< "$spec"
             if [ "$rc" -eq 0 ]; then
               echo "::group::${title} [PASS]"
@@ -806,9 +792,106 @@ jobs:
           done
 
           if [ "$rc_a" -ne 0 ] || [ "$rc_b" -ne 0 ]; then
-            echo "::error::mq-linux-full failed (lane_a=${rc_a}, lane_b=${rc_b})."
+            echo "::error::mq-linux-static failed (lane_a=${rc_a}, lane_b=${rc_b})."
             exit 1
           fi
+
+  mq-linux-core:
+    name: merge queue linux core (ubuntu-24.04)
+    needs: scope
+    if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: python,uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: false
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Full Go core vet and L2 unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise exec -- go vet ./internal/... ./cmd/...
+          mise exec -- go test -count=1 ./internal/... ./cmd/...
+
+  mq-linux-studio:
+    name: merge queue linux studio & e2e (ubuntu-24.04)
+    needs: scope
+    if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: false
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Full Studio vet, release boundary, L2 unit tests, and Boundary E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise exec -- go -C studio vet ./...
+          mise exec -- go -C studio test -tags release,mygo_noinspector . -count=1
+          mise exec -- python3 studio/scripts/run_go_test_parallel.py \
+            --dir studio \
+            --package ./internal/pages \
+            --also-test . \
+            --also-test ./internal/... \
+            --also-test ./cmd/inferyardd
+          mise exec -- go -C studio test -count=1 -timeout 10m ./tests/e2e
 
   mq-backend-race:
     name: merge queue backend race (ubuntu-24.04)
@@ -857,11 +940,15 @@ jobs:
           -timeout 10m
 
   mq-cross-compile:
-    name: merge queue cross-compile (ubuntu-24.04)
+    name: merge queue cross-compile (${{ matrix.target }})
     needs: scope
     if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        target: ["linux/amd64", "darwin/arm64", "windows/amd64"]
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: python,uv
@@ -887,6 +974,7 @@ jobs:
           restore-keys: |
             go-mod-${{ runner.os }}-
       - name: Restore Go build cache (nocgo)
+        if: matrix.target == 'linux/amd64'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/go-build
@@ -895,6 +983,7 @@ jobs:
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-nocgo-v1-
       - name: Restore Go build cache (cross)
+        if: matrix.target != 'linux/amd64'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: /tmp/go-build-cross
@@ -902,56 +991,21 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-cross-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-cross-v1-
-      - name: Cross-compile release targets (linux/amd64, darwin/arm64, windows/amd64)
+      - name: Cross-compile release target (${{ matrix.target }})
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/go-build-cross
-          log_dir="$(mktemp -d)"
-          trap 'rm -rf "$log_dir"' EXIT
-
-          build_target() {
-            local goos="$1"
-            local goarch="$2"
-            local procs="$3"
-            local cache_env=()
-            if [ "$goos" != "linux" ]; then
-              cache_env=(GOCACHE=/tmp/go-build-cross)
-            fi
-            echo ">>> Building ${goos}/${goarch} (default, release, and inferyardd)..."
-            env "${cache_env[@]}" GOMAXPROCS="$procs" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null .
-            env "${cache_env[@]}" GOMAXPROCS="$procs" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -tags release,mygo_noinspector -o /dev/null .
-            env "${cache_env[@]}" GOMAXPROCS="$procs" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null ./cmd/inferyardd
-          }
-
-          build_target linux amd64 4
-          ( build_target darwin arm64 2 ) >"$log_dir/darwin.log" 2>&1 &
-          pid_darwin=$!
-          ( build_target windows amd64 2 ) >"$log_dir/windows.log" 2>&1 &
-          pid_windows=$!
-
-          rc_darwin=0
-          rc_windows=0
-          wait "$pid_darwin" || rc_darwin=$?
-          wait "$pid_windows" || rc_windows=$?
-
-          for spec in "darwin/arm64|${rc_darwin}|$log_dir/darwin.log" "windows/amd64|${rc_windows}|$log_dir/windows.log"; do
-            IFS='|' read -r title rc logfile <<< "$spec"
-            if [ "$rc" -eq 0 ]; then
-              echo "::group::Cross-compile ${title} [PASS]"
-              cat "$logfile"
-              echo "::endgroup::"
-            else
-              echo "===== Cross-compile ${title} [FAIL exit=${rc}] ====="
-              cat "$logfile"
-              echo "===== END ${title} ====="
-            fi
-          done
-
-          if [ "$rc_darwin" -ne 0 ] || [ "$rc_windows" -ne 0 ]; then
-            echo "::error::mq-cross-compile failed (darwin=${rc_darwin}, windows=${rc_windows})."
-            exit 1
+          IFS='/' read -r goos goarch <<< "$TARGET"
+          if [ "$goos" != "linux" ]; then
+            mkdir -p /tmp/go-build-cross
+            export GOCACHE=/tmp/go-build-cross
           fi
+          echo ">>> Building ${goos}/${goarch} (default, release, and inferyardd)..."
+          GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null .
+          GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -tags release,mygo_noinspector -o /dev/null .
+          GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null ./cmd/inferyardd
 
   mq-pages-race:
     name: merge queue pages race (${{ matrix.shard }})
@@ -1057,14 +1111,66 @@ jobs:
             go-build-${{ runner.os }}-nocgo-v1-
       - name: Windows OS-sensitive Go core unit tests
         shell: bash
-        run: mise exec -- go test -count=1 ./internal/supervisor/... ./internal/localnode ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
+        run: mise exec -- go test -count=1 ./internal/supervisor/... ./internal/localnode ./internal/store ./internal/evidence ./internal/platforms ./internal/preparation
+
+  mq-windows-runtime:
+    name: merge queue windows runtime & remotenode (windows-2025)
+    needs: scope
+    if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
+    steps:
+      - name: Exclude CI workspace and Go caches from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: false
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Windows Go runtime parallel unit tests and remotenode backend tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise exec -- python studio/scripts/run_go_test_parallel.py --dir . --package ./internal/runtime --workers 4
+          mise exec -- go test -C studio -count=1 ./internal/remotenode ./cmd/inferyardd
 
   mq-windows-studio:
-    name: merge queue windows studio (windows-2025)
+    name: merge queue windows studio (${{ matrix.shard }})
     needs: scope
     if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
     runs-on: windows-2025
     timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ["1/2", "2/2"]
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
@@ -1100,16 +1206,34 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-nocgo-v1-
-      - name: Windows Studio backend unit tests
+      - name: Windows Studio core unit tests (${{ matrix.shard }})
         shell: bash
-        run: mise exec -- go test -C studio -count=1 ./internal/core/... ./internal/remotenode ./cmd/inferyardd
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$SHARD" = "1/2" ]; then
+            extra=(--also-test ./internal/core/sysproxy --also-test ./internal/core/version)
+          fi
+          mise exec -- python studio/scripts/run_go_test_parallel.py \
+            --dir studio \
+            --package ./internal/core \
+            --shard "$SHARD" \
+            --workers 1 \
+            --batch-size 16 \
+            "${extra[@]}"
 
   mq-windows-ui:
-    name: merge queue windows ui & tooling (windows-2025)
+    name: merge queue windows ui & tooling (${{ matrix.shard }})
     needs: scope
     if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
     runs-on: windows-2025
     timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ["1/2", "2/2"]
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
@@ -1145,16 +1269,23 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-nocgo-v1-
-      - name: Windows Studio headless UI layout tests (DirectWrite)
+      - name: Windows Studio headless UI layout tests (DirectWrite ${{ matrix.shard }})
         working-directory: studio
         shell: bash
-        run: >-
-          mise exec -- python scripts/run_go_test_parallel.py
-          --package ./internal/pages
-          --also-test ./internal/pages/widgets
-          --also-test ./internal/design/...
-          --also-test ./internal/dots
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$SHARD" = "1/2" ]; then
+            extra=(--also-test ./internal/pages/widgets --also-test ./internal/design/... --also-test ./internal/dots)
+          fi
+          mise exec -- python scripts/run_go_test_parallel.py \
+            --package ./internal/pages \
+            --shard "$SHARD" \
+            "${extra[@]}"
       - name: Windows PowerShell install.ps1 and Python tooling tests
+        if: matrix.shard == '2/2'
         shell: pwsh
         run: |
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py' -v
@@ -1163,7 +1294,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [scope, fast-path, linux-pr-gate, windows-pr-gate, race-pr-gate, mq-linux-full, mq-backend-race, mq-pages-race, mq-cross-compile, mq-windows-core, mq-windows-studio, mq-windows-ui]
+    needs: [scope, fast-path, linux-pr-gate, windows-pr-gate, race-pr-gate, mq-linux-static, mq-linux-core, mq-linux-studio, mq-backend-race, mq-pages-race, mq-cross-compile, mq-windows-core, mq-windows-runtime, mq-windows-studio, mq-windows-ui]
     if: github.event.action != 'destroyed' && !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'ci:full')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1176,11 +1307,14 @@ jobs:
           RES_LINUX_PR: ${{ needs.linux-pr-gate.result }}
           RES_WINDOWS_PR: ${{ needs.windows-pr-gate.result }}
           RES_RACE_PR: ${{ needs.race-pr-gate.result }}
-          RES_MQ_LINUX: ${{ needs.mq-linux-full.result }}
+          RES_MQ_LINUX_STATIC: ${{ needs.mq-linux-static.result }}
+          RES_MQ_LINUX_CORE: ${{ needs.mq-linux-core.result }}
+          RES_MQ_LINUX_STUDIO: ${{ needs.mq-linux-studio.result }}
           RES_MQ_BACKEND_RACE: ${{ needs.mq-backend-race.result }}
           RES_MQ_PAGES_RACE: ${{ needs.mq-pages-race.result }}
           RES_MQ_CROSS: ${{ needs.mq-cross-compile.result }}
           RES_MQ_WINDOWS_CORE: ${{ needs.mq-windows-core.result }}
+          RES_MQ_WINDOWS_RUNTIME: ${{ needs.mq-windows-runtime.result }}
           RES_MQ_WINDOWS_STUDIO: ${{ needs.mq-windows-studio.result }}
           RES_MQ_WINDOWS_UI: ${{ needs.mq-windows-ui.result }}
         run: |
@@ -1204,11 +1338,14 @@ jobs:
           check_job "linux-pr-gate" "$RES_LINUX_PR"
           check_job "windows-pr-gate" "$RES_WINDOWS_PR"
           check_job "race-pr-gate" "$RES_RACE_PR"
-          check_job "mq-linux-full" "$RES_MQ_LINUX"
+          check_job "mq-linux-static" "$RES_MQ_LINUX_STATIC"
+          check_job "mq-linux-core" "$RES_MQ_LINUX_CORE"
+          check_job "mq-linux-studio" "$RES_MQ_LINUX_STUDIO"
           check_job "mq-backend-race" "$RES_MQ_BACKEND_RACE"
           check_job "mq-pages-race" "$RES_MQ_PAGES_RACE"
           check_job "mq-cross-compile" "$RES_MQ_CROSS"
           check_job "mq-windows-core" "$RES_MQ_WINDOWS_CORE"
+          check_job "mq-windows-runtime" "$RES_MQ_WINDOWS_RUNTIME"
           check_job "mq-windows-studio" "$RES_MQ_WINDOWS_STUDIO"
           check_job "mq-windows-ui" "$RES_MQ_WINDOWS_UI"
           if [ "$failed" -ne 0 ]; then

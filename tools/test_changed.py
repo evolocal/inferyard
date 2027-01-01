@@ -42,6 +42,7 @@ _ENGINE_NAME_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 _PROVISIONING_SHARED = frozenset({"engine_catalog.go", "engine_prepare.go", "managed_runtime.go", "python_venv.go"})
 _CROSS_PREFIXES = ("studio/cmd/", "studio/internal/desktop/", "internal/platforms/", "internal/supervisor/", "internal/osenv/")
 _PY_DIR_PREFIXES = (("scripts/", "scripts"), ("studio/scripts/", "studio/scripts"), ("studio/tests/ui/", "studio/tests/ui"), ("tools/", "tools"))
+_DATA_ONLY_PREFIXES = ("models/", "benchmarks/", "internal/embedded/models/", "internal/embedded/benchmarks/")
 _CONTRACT_SEED_RULES = (("schemas/", False, ("internal/contracts/schemas", "internal/embedded")), ("benchmarks/", True, ("internal/bundles", "internal/embedded")), ("models/", True, ("internal/catalog", "internal/embedded")))
 _GO_SKIP_PARTS = frozenset({".git", "build", "dist", "testdata", "node_modules", "__pycache__"})
 _MOD_PATH_RE = re.compile(r"^module\s+(\S+)", re.MULTILINE)
@@ -271,14 +272,11 @@ def _diff_verified_engine_tracks(repo_root: Path, base_ref: str | None) -> set[s
         proc = subprocess.run(["git", "show", f"{ref}:engines/verified.json"], cwd=repo_root, capture_output=True, text=True, check=False)
     except OSError:
         return set(cur_tracks)
-    if proc.returncode != 0 or (base := _extract_manifest_tracks(proc.stdout)) is None:
+    if proc.returncode != 0 or (base := _extract_manifest_tracks(proc.stdout)) is None or cur_mirror != base[3]:
         return set(cur_tracks)
-    base_tracks, base_refs, base_shared, base_mirror = base
-    if cur_mirror != base_mirror:
-        return set(cur_tracks)
+    base_tracks, base_refs, base_shared, _ = base
     changed = {t for t in set(cur_tracks) | set(base_tracks) if cur_tracks.get(t) != base_tracks.get(t)}
-    changed_rts = {k for k in set(cur_shared) | set(base_shared) if cur_shared.get(k) != base_shared.get(k)}
-    if changed_rts:
+    if changed_rts := {k for k in set(cur_shared) | set(base_shared) if cur_shared.get(k) != base_shared.get(k)}:
         changed.update(t for m in (cur_refs, base_refs) for t, refs in m.items() if refs & changed_rts)
     return changed
 
@@ -313,10 +311,7 @@ def _needs_go_graph(changed: list[str]) -> bool:
     return any((rel.endswith(".go") and not rel.startswith("studio/tests/")) or rel.startswith(("internal/", "cmd/", "schemas/", "benchmarks/", "models/", "engines/")) or (rel.startswith("studio/") and not rel.startswith(("studio/scripts/", "studio/tests/", "studio/README.md"))) for rel in changed)
 
 
-def compute_scope_plan(
-    repo_root: Path, changed: list[str] | None, *, force_full: bool = False,
-    scope_only: bool = False, graph: GoDependencyGraph | None = None, base_ref: str | None = None,
-) -> ScopePlan:
+def compute_scope_plan(repo_root: Path, changed: list[str] | None, *, force_full: bool = False, scope_only: bool = False, graph: GoDependencyGraph | None = None, base_ref: str | None = None) -> ScopePlan:
     if force_full or changed is None:
         return _full_scope_plan(ALL_ENGINE_TRACKS)
     if not changed:
@@ -329,9 +324,12 @@ def compute_scope_plan(
     if changed_set == {"engines/verified.json"}:
         return ScopePlan(fast_path="engines_verified_only", run_contracts=True, engine_tracks=tuple(sorted(_diff_verified_engine_tracks(repo_root, base_ref))))
     if all(rel.endswith(".md") and not rel.startswith(_DOCS_ONLY_EXCLUDED_PREFIXES) for rel in changed_set):
-        if changed_set & GOVERNANCE_DOCS:
-            return ScopePlan(fast_path="docs_only", run_core=True, core_pkgs=("./internal/governance",), run_governance=True)
-        return ScopePlan(fast_path="docs_only", run_governance=True)
+        return ScopePlan(fast_path="docs_only", run_core=bool(changed_set & GOVERNANCE_DOCS), core_pkgs=("./internal/governance",) if (changed_set & GOVERNANCE_DOCS) else (), run_governance=True)
+    if all(rel.startswith(_DATA_ONLY_PREFIXES) and not rel.endswith((".go", ".py", ".sh", ".ps1")) for rel in changed_set):
+        pkgs = ["./internal/embedded", "./internal/governance"]
+        pkgs.extend(("./internal/catalog", "./internal/scoring")) if any(rel.startswith(("models/", "internal/embedded/models/")) for rel in changed_set) else None
+        pkgs.append("./internal/bundles") if any(rel.startswith(("benchmarks/", "internal/embedded/benchmarks/")) for rel in changed_set) else None
+        return ScopePlan(run_core=True, core_pkgs=tuple(sorted(pkgs)), run_contracts=True, run_governance=True)
 
     resolved_graph = graph if graph is not None else (build_go_reverse_graph(repo_root, use_go_list=not scope_only) if _needs_go_graph(changed) else None)
     seeds, extra_core, extra_studio, extra_win_core, extra_win_studio = set[str](), set[str](), set[str](), set[str](), set[str]()
@@ -457,13 +455,13 @@ def _write_text_ensure(path: Path, text: str, *, append: bool = False) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default=None, help="Git base revision")
-    parser.add_argument("--full", action="store_true", help="Omit -short for L2 tests")
-    parser.add_argument("--dry-run", action="store_true", help="Print commands without running")
-    parser.add_argument("--emit-json", default=None, help="Write ScopePlan JSON (or '-' for stdout)")
-    parser.add_argument("--scope-only", action="store_true", help="Pure-Python ScopePlan without go list")
-    parser.add_argument("--force-full", action="store_true", help="Fail-closed full CI ScopePlan")
-    parser.add_argument("--github-output", default=None, help="Append key=value ScopePlan outputs")
+    for flag, kw in (
+        ("--base", {"default": None, "help": "Git base revision"}), ("--full", {"action": "store_true", "help": "Omit -short for L2 tests"}),
+        ("--dry-run", {"action": "store_true", "help": "Print commands without running"}), ("--emit-json", {"default": None, "help": "Write ScopePlan JSON (or '-' for stdout)"}),
+        ("--scope-only", {"action": "store_true", "help": "Pure-Python ScopePlan without go list"}), ("--force-full", {"action": "store_true", "help": "Fail-closed full CI ScopePlan"}),
+        ("--github-output", {"default": None, "help": "Append key=value ScopePlan outputs"}),
+    ):
+        parser.add_argument(flag, **kw)
     args = parser.parse_args(argv)
     if args.emit_json or args.scope_only or args.github_output:
         changed: list[str] | None = None

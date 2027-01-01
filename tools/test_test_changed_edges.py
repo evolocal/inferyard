@@ -57,6 +57,22 @@ class TestScopePlanEmbeddedAndGovernanceEdges(unittest.TestCase):
         full_plan = test_changed.compute_scope_plan(REPO_ROOT, ["go.mod"], scope_only=True)
         self.assertIn("./internal/pages/widgets", full_plan.race_studio_pkgs)
 
+        model_data_plan = test_changed.compute_scope_plan(
+            REPO_ROOT,
+            ["internal/embedded/models/assets.zip", "models/evidence/model-qwen4-35b-a3b-ud-q3kxl.json"],
+            scope_only=True,
+        )
+        self.assertEqual(model_data_plan.fast_path, "none")
+        self.assertTrue(model_data_plan.run_core)
+        self.assertTrue(model_data_plan.run_contracts)
+        self.assertTrue(model_data_plan.run_governance)
+        self.assertFalse(model_data_plan.run_windows)
+        self.assertFalse(model_data_plan.run_studio)
+        self.assertEqual(
+            model_data_plan.core_pkgs,
+            ("./internal/catalog", "./internal/embedded", "./internal/governance", "./internal/scoring"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
