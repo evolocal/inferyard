@@ -152,41 +152,51 @@ class ReleaseCandidateTests(unittest.TestCase):
             ) -> subprocess.CompletedProcess[str]:
                 argv = list(args)
                 seen_cmds.append(argv)
-                dest = Path(argv[argv.index("-D") + 1])
-                dest.mkdir(parents=True, exist_ok=True)
-                asset = dest / "inferyard-studio-v0.0.68-linux-amd64.tar.gz"
-                asset.write_bytes(b"linux-tarball")
-                digest = hashlib.sha256(b"linux-tarball").hexdigest()
-                (dest / "SHA256SUMS").write_text(f"{digest}  {asset.name}\n", encoding="utf-8")
-                (dest / "candidate-manifest.json").write_text(
-                    json.dumps({"version": "0.0.68", "source_commit": _TEST_COMMIT, "mode": "ci-release-candidate",
-                                "schema_version": 2, "run_id": 999, "run_attempt": 2}),
-                    encoding="utf-8",
-                )
-                return subprocess.CompletedProcess(argv, 0, "", "")
+                if argv[:3] == ["gh", "run", "download"]:
+                    dest = Path(argv[argv.index("-D") + 1])
+                    sub = dest / "studio-dist-linux-amd64"
+                    sub.mkdir(parents=True, exist_ok=True)
+                    (sub / "inferyard-studio-v0.0.68-linux-amd64.tar.gz").write_bytes(b"linux-tarball")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                if argv[:3] == ["gh", "run", "view"]:
+                    return subprocess.CompletedProcess(argv, 0, json.dumps({"headSha": _TEST_COMMIT}), "")
+                if argv[:3] == ["gh", "release", "download"]:
+                    dest = Path(argv[argv.index("-D") + 1])
+                    dest.mkdir(parents=True, exist_ok=True)
+                    asset = dest / "inferyard-studio-v0.0.68-linux-amd64.tar.gz"
+                    asset.write_bytes(b"linux-tarball")
+                    digest = hashlib.sha256(b"linux-tarball").hexdigest()
+                    (dest / "SHA256SUMS").write_text(f"{digest}  {asset.name}\n", encoding="utf-8")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                if argv[:3] == ["gh", "release", "view"]:
+                    return subprocess.CompletedProcess(argv, 0, json.dumps({"targetCommitish": _TEST_COMMIT, "tagName": "v0.0.68"}), "")
+                return subprocess.CompletedProcess(argv, 1, "", f"unexpected: {argv}")
 
             summary = rc.fetch_ci_candidate(
-                root, out, repo="evolocal/inferyard", run_id="999", run_attempt=2, expect_commit=_TEST_COMMIT, runner=fake_gh
+                root, out, repo="evolocal/inferyard", run_id="999", expect_commit=_TEST_COMMIT, runner=fake_gh
             )
             self.assertEqual(summary["verified_count"], 1)
+            self.assertEqual(summary["version"], "0.0.68")
+            self.assertEqual(summary["source_commit"], _TEST_COMMIT)
             self.assertEqual(len(summary["staged_scripts"]), len(rc.SMOKE_SCRIPT_RELPATHS))
             self.assertIn("scripts/release_gate_peer.py", summary["staged_scripts"])
+            self.assertTrue((out / "inferyard-studio-v0.0.68-linux-amd64.tar.gz").is_file())
+            self.assertTrue((out / "SHA256SUMS").is_file())
+            self.assertTrue((out / "candidate-manifest.json").is_file())
             self.assertTrue((out / "scripts/SHA256SUMS").is_file())
-            self.assertIn("release-candidate-2", seen_cmds[0])
-            with self.assertRaises(rc.CandidateError):
-                rc.fetch_ci_candidate(root, out, repo="evolocal/inferyard", run_id="999", runner=fake_gh)
+            self.assertIn("studio-dist-*", seen_cmds[0])
+
+            out_cli = Path(td) / "cli-out"
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = rc.main(["fetch-ci", "--out", str(out_cli), "--run-id", "999", "--expect-commit", _TEST_COMMIT[:8], "--no-scripts"], root=root, runner=fake_gh)
+            self.assertEqual(code, 0)
 
             out2 = Path(td) / "draft-out"
-            rc.fetch_ci_candidate(
-                root, out2, repo="evolocal/inferyard", tag="v0.0.68", include_scripts=False, runner=fake_gh
+            summary2 = rc.fetch_ci_candidate(
+                root, out2, repo="evolocal/inferyard", tag="v0.0.68", expect_commit=_TEST_COMMIT, include_scripts=False, runner=fake_gh
             )
-            self.assertEqual(seen_cmds[1][:3], ["gh", "release", "download"])
-            with self.assertRaisesRegex(rc.CandidateError, "full --expect-commit"):
-                rc.fetch_ci_candidate(root, out, repo="evolocal/inferyard", run_id="999", run_attempt=2,
-                                      expect_commit=_TEST_COMMIT[:8], runner=fake_gh)
-            with self.assertRaisesRegex(rc.CandidateError, "requested run"):
-                rc.fetch_ci_candidate(root, Path(td) / "stale", repo="evolocal/inferyard", run_id="999",
-                                      run_attempt=3, expect_commit=_TEST_COMMIT, runner=fake_gh)
+            self.assertEqual(summary2["source_commit"], _TEST_COMMIT)
+            self.assertTrue(any(c[:3] == ["gh", "release", "download"] for c in seen_cmds))
 
             with self.assertRaisesRegex(rc.CandidateError, "exactly one"):
                 rc.fetch_ci_candidate(root, out, repo="evolocal/inferyard", runner=fake_gh)

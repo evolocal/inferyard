@@ -116,7 +116,7 @@ To cross-build unsigned distributions (`darwin-arm64`, `windows-amd64`, `linux-a
 mise exec -- sh scripts/build-all.sh
 ```
 
-[Release](../.github/workflows/release.yml) builds pinned, unpublished Studio installers and matching standalone `inferyard` and `inferyardd` binaries. See the [candidate and recovery guide](../.agents/skills/release/SKILL.md). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
+[Release](../.github/workflows/release.yml) builds, signs/notarizes, and publishes Studio installers and standalone `inferyard` / `inferyardd` binaries to GitHub Releases and Cloudflare R2 (with optional `draft=true` and `run_device_acceptance=true` inputs). See the [release and recovery guide](../.agents/skills/release/SKILL.md). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
 
 ## Verification
 

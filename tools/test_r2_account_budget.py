@@ -365,24 +365,44 @@ class R2AccountBudgetTests(unittest.TestCase):
         self.assertEqual(verdict.status, budget.STATUS_BLOCKED)
         self.assertEqual(verdict.projected_bytes, 9_050_000_000)
 
+    def test_parse_utc_timestamp_accepts_iso8601_and_rfc2822(self) -> None:
+        from datetime import datetime, timezone
+
+        want = datetime(2027, 1, 1, 11, 55, 0, tzinfo=timezone.utc)
+        self.assertEqual(budget.parse_utc_timestamp("2027-01-01T11:55:00Z"), want)
+        self.assertEqual(budget.parse_utc_timestamp("Fri, 01 Jan 2027 11:55:00 GMT"), want)
+        self.assertIsNone(budget.parse_utc_timestamp("not-a-date"))
+
     def test_latest_only_release_retention_mechanism_enforced_across_workflows(self) -> None:
         self.assertEqual(budget.DEFAULT_KEEP_RELEASES, 1)
         repo_root = Path(__file__).resolve().parent.parent
-        release_yml = (repo_root / ".github/workflows/promote-release.yml").read_text(encoding="utf-8")
+        release_yml = (repo_root / ".github/workflows/release.yml").read_text(encoding="utf-8")
         radar_yml = (repo_root / ".github/workflows/engine-radar.yml").read_text(encoding="utf-8")
         sync_yml = (repo_root / ".github/workflows/sync-r2-engines.yml").read_text(encoding="utf-8")
 
-        self.assertIn("tools/r2_account_budget.py", release_yml)
-        self.assertIn("--enforce-account-budget", release_yml)
-        self.assertIn("--keep-releases 1", release_yml)
-        self.assertIn("--verified-at", release_yml)
-        self.assertIn("--expected-tag", release_yml)
+        prune_step = release_yml.split("- name: Prune aged superseded Studio release directories on R2\n", 1)[1].split("\n      - name: ", 1)[0]
+        preflight_step = release_yml.split("- name: Preflight Cloudflare R2 capacity and anti-downgrade check\n", 1)[1].split("\n      - name: ", 1)[0]
+        publish_step = release_yml.split("- name: Publish release assets and latest.json to Cloudflare R2\n", 1)[1].split("\n  post-release-verify:\n", 1)[0]
+
+        self.assertIn("tools/publish_r2_release.py prune-old", prune_step)
+        self.assertIn("--keep-releases 1", prune_step)
+        self.assertIn("--safety-window-seconds 600", prune_step)
+
+        for tok in ("tools/publish_r2_release.py publish", "--enforce-account-budget", "--check-downgrade", "--incremental", "--keep-releases 0", "--check-only"):
+            self.assertIn(tok, preflight_step)
+        self.assertNotIn("--prune-stale", preflight_step)
+
+        for tok in ("tools/publish_r2_release.py publish", "--enforce-account-budget", "--check-downgrade", "--incremental", "--keep-releases 0"):
+            self.assertIn(tok, publish_step)
+        self.assertNotIn("--check-only", publish_step)
+
         self.assertIn("CLOUDFLARE_API_TOKEN", release_yml)
-        self.assertNotIn("--keep-releases", radar_yml)
-        self.assertNotIn("--keep-releases", sync_yml)
+        self.assertNotIn("--keep-releases 2", radar_yml)
+        self.assertIn("tools/publish_r2_release.py prune-old", radar_yml)
         self.assertIn("--release-reserve-gb 1.2", radar_yml)
         self.assertIn("--release-reserve-gb 1.2", sync_yml)
-        for name, text in (("promote-release.yml", release_yml), ("engine-radar.yml", radar_yml), ("sync-r2-engines.yml", sync_yml)):
+        self.assertLess(sync_yml.index("tools/publish_r2_release.py prune-old"), sync_yml.index("tools/sync_r2_engines.py"))
+        for name, text in (("release.yml", release_yml), ("engine-radar.yml", radar_yml), ("sync-r2-engines.yml", sync_yml)):
             self.assertIn("group: r2-updates-publish", text, msg=f"{name} must serialize R2 updates")
             self.assertIn("cancel-in-progress: false", text, msg=f"{name} must not cancel running R2 updates")
 

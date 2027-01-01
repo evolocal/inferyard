@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -284,7 +285,7 @@ class ReleaseCITests(unittest.TestCase):
     def test_self_hosted_workflow_unit_steps_isolate_host_lock_dir(self) -> None:
         root = Path(__file__).resolve().parents[1]
         release_yml = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        studio_block = release_yml.split("\n  studio:\n", 1)[1].split("\n  candidate-bundle:\n", 1)[0]
+        studio_block = release_yml.split("\n  studio:\n", 1)[1].split("\n  device-acceptance:\n", 1)[0]
         studio_header, studio_steps = studio_block.split("\n    steps:\n", 1)
         self.assertNotIn("runner.", studio_header)
         self.assertIn("HOST_LOCK_DIR: ${{ runner.temp }}/inferyard-host-lock", studio_steps)
@@ -398,7 +399,6 @@ class ReleaseCITests(unittest.TestCase):
         release_yml = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
         for retired in ("r2_sync_tag:", "r2_sync_only:", "existing_release"):
             self.assertNotIn(retired, release_yml, msg=f"release.yml must retire parallel backfill {retired!r}")
-        release_yml = (root / ".github/workflows/promote-release.yml").read_text(encoding="utf-8")
         for token in (
             "checksums_sha256:",
             "tools/release_post_verify.py",
@@ -406,9 +406,73 @@ class ReleaseCITests(unittest.TestCase):
             "!failure()",
             "!cancelled()",
             "needs.metadata.result == 'success'",
-            "needs.github-release.result == 'success'",
+            "needs.publish.result == 'success'",
         ):
             self.assertIn(token, release_yml, msg=f"release.yml missing {token!r}")
+
+    def test_validate_release_source_checks_version_changelog_and_ancestry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            subprocess.run(["git", "init", "-b", "main", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "t@example.invalid"], cwd=repo, check=True)
+            (repo / "studio").mkdir()
+            (repo / "studio/VERSION").write_text("0.0.82\n", encoding="utf-8")
+            (repo / "CHANGELOG.md").write_text("# Changelog\n\n## 0.0.82 (2027-01-02)\n\n- Fast release\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "chore: v0.0.82", "-q"], cwd=repo, check=True)
+            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, text=True, capture_output=True).stdout.strip()
+
+            out = release_ci.validate_release_source(root=repo, version="0.0.82", source_commit=head, check_remote_tag=False)
+            self.assertEqual(out, {"version": "0.0.82", "tag": "v0.0.82", "source_commit": head})
+
+            subprocess.run(["git", "tag", "v0.0.82"], cwd=repo, check=True)
+            with self.assertRaisesRegex(SystemExit, "already exists locally"):
+                release_ci.validate_release_source(root=repo, version="0.0.82", source_commit=head, check_remote_tag=False)
+            self.assertEqual(release_ci.validate_release_source(root=repo, version="0.0.82", source_commit=head, allow_existing_tag=True, check_remote_tag=False)["tag"], "v0.0.82")
+            subprocess.run(["git", "tag", "-d", "v0.0.82"], cwd=repo, check=True, capture_output=True)
+
+            real_run = subprocess.run
+            for rc, out_s, err_s, regex in ((0, f"{head}\trefs/tags/v0.0.82\n", "", "already exists on origin"), (128, "", "net err", "git ls-remote failed")):
+                def _ls_remote(cmd: list[str], r: int = rc, o: str = out_s, e: str = err_s, **kw: Path | bool) -> subprocess.CompletedProcess[str]:
+                    return subprocess.CompletedProcess(cmd, r, o, e) if cmd[:2] == ["git", "ls-remote"] else real_run(cmd, **kw)
+                with mock.patch("release_ci.subprocess.run", side_effect=_ls_remote), self.assertRaisesRegex(SystemExit, regex):
+                    release_ci.validate_release_source(root=repo, version="0.0.82", source_commit=head, check_remote_tag=True)
+
+            with self.assertRaisesRegex(SystemExit, "does not match requested version"):
+                release_ci.validate_release_source(root=repo, version="0.0.83", source_commit=head, check_remote_tag=False)
+
+            for cl_body, regex in (("# Changelog\n\n## 0.0.82\n\n\n## 0.0.81\n\n- Old\n", "empty|missing"), ("# Changelog\n\n## 0.0.82.1\n\n- Collision\n", "missing")):
+                (repo / "CHANGELOG.md").write_text(cl_body, encoding="utf-8")
+                subprocess.run(["git", "add", "CHANGELOG.md"], cwd=repo, check=True)
+                subprocess.run(["git", "commit", "-m", "update changelog", "-q"], cwd=repo, check=True)
+                with self.assertRaisesRegex(SystemExit, regex):
+                    release_ci.validate_release_source(root=repo, version="0.0.82", check_remote_tag=False)
+
+            (repo / "CHANGELOG.md").write_text("# Changelog\n\n## v0.0.82\n\n- Prefixed\n", encoding="utf-8")
+            subprocess.run(["git", "add", "CHANGELOG.md"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "v prefixed section", "-q"], cwd=repo, check=True)
+            self.assertEqual(release_ci.validate_release_source(root=repo, version="0.0.82", check_remote_tag=False)["version"], "0.0.82")
+
+    def test_verify_binary_vcs_and_generate_sha256sums_expected_version(self) -> None:
+        commit = "A" * 40
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fake_bin = root / "inferyard"
+            fake_bin.write_bytes(b"bin")
+            def _meta(rev: str, mod: str | None) -> subprocess.CompletedProcess[str]:
+                settings = [{"Key": "vcs.revision", "Value": rev}, {"Key": "GOOS", "Value": "linux"}, {"Key": "GOARCH", "Value": "amd64"}, *([{"Key": "vcs.modified", "Value": mod}] if mod is not None else [])]
+                return subprocess.CompletedProcess([], 0, json.dumps({"Settings": settings}), "")
+            with mock.patch("release_ci.subprocess.run", return_value=_meta(commit.lower(), "false")):
+                release_ci.verify_binary_vcs(fake_bin, expected_commit=commit, target="linux-amd64")
+            for rev, mod, regex in (("b" * 40, "false", "vcs.revision="), (commit.lower(), "true", "vcs.modified"), (commit.lower(), None, "vcs.modified")):
+                with mock.patch("release_ci.subprocess.run", return_value=_meta(rev, mod)), self.assertRaisesRegex(SystemExit, regex):
+                    release_ci.verify_binary_vcs(fake_bin, expected_commit=commit, target="linux-amd64")
+            assets = root / "assets"
+            self._seed_release_assets(assets, version="0.0.82")
+            self.assertEqual(release_ci.generate_sha256sums(assets, expected_version="0.0.82"), assets / "SHA256SUMS")
+            with self.assertRaisesRegex(SystemExit, "version mismatch"):
+                release_ci.generate_sha256sums(assets, expected_version="0.0.83")
 
 
 if __name__ == "__main__":

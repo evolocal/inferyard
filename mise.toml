@@ -359,7 +359,7 @@ dir = "studio"
 run = "python tests/ui/smoke_linux_atspi.py"
 
 [tasks.release]
-description = "Prepare or resume a version PR and optionally build a pinned, unpublished candidate"
+description = "Prepare a release PR and optionally enable auto-merge and dispatch release.yml"
 run = "python tools/release.py"
 
 [tasks."ops:preflight"]

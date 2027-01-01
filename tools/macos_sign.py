@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -304,7 +305,7 @@ def _submit_notary(
 ) -> str:
     auth_args = ["--key", str(p8_path), "--key-id", key_id, "--issuer", issuer_id]
     proc = runner(
-        ["xcrun", "notarytool", "submit", str(artifact), *auth_args, "--wait", "--output-format", "json"],
+        ["xcrun", "notarytool", "submit", str(artifact), *auth_args, "--wait", "--timeout", "25m", "--output-format", "json"],
         capture_output=True,
         text=True,
     )
@@ -319,7 +320,7 @@ def _submit_notary(
     submission_id = str(payload.get("id") or "")
     status = str(payload.get("status") or "")
     if proc.returncode == 0 and status == "Accepted":
-        print(f"Notarized {artifact.name}: status={status} id={submission_id}")
+        print(f"Notarized {artifact.name}: status={status} id={submission_id}", flush=True)
         return submission_id
 
     log_detail = ""
@@ -366,26 +367,38 @@ def sign_and_notarize(
             runner=runner,
         )
 
-    _submit_notary(dmg_path, p8_path=p8_path, key_id=key_id, issuer_id=issuer_id, runner=runner)
-    _run(["xcrun", "stapler", "staple", str(dmg_path)], runner=runner)
+    if not cli_paths:
+        _submit_notary(dmg_path, p8_path=p8_path, key_id=key_id, issuer_id=issuer_id, runner=runner)
+        _run(["xcrun", "stapler", "staple", str(dmg_path)], runner=runner)
+        return
 
-    if cli_paths:
-        stage_dir = state_dir / "cli-notary-stage"
-        zip_path = state_dir / "darwin-cli-notary.zip"
-        if stage_dir.exists():
-            shutil.rmtree(stage_dir)
-        zip_path.unlink(missing_ok=True)
-        stage_dir.mkdir(parents=True, mode=0o700)
-        try:
-            for cli in cli_paths:
-                shutil.copy2(cli, stage_dir / cli.name)
-            _run(["ditto", "-c", "-k", str(stage_dir), str(zip_path)], runner=runner)
-            _submit_notary(
-                zip_path, p8_path=p8_path, key_id=key_id, issuer_id=issuer_id, runner=runner
+    stage_dir = state_dir / "cli-notary-stage"
+    zip_path = state_dir / "darwin-cli-notary.zip"
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    zip_path.unlink(missing_ok=True)
+    stage_dir.mkdir(parents=True, mode=0o700)
+    try:
+        for cli in cli_paths:
+            shutil.copy2(cli, stage_dir / cli.name)
+        _run(["ditto", "-c", "-k", str(stage_dir), str(zip_path)], runner=runner)
+        errors: list[str] = []
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = (
+                pool.submit(_submit_notary, dmg_path, p8_path=p8_path, key_id=key_id, issuer_id=issuer_id, runner=runner),
+                pool.submit(_submit_notary, zip_path, p8_path=p8_path, key_id=key_id, issuer_id=issuer_id, runner=runner),
             )
-        finally:
-            shutil.rmtree(stage_dir, ignore_errors=True)
-            zip_path.unlink(missing_ok=True)
+            for fut in futures:
+                try:
+                    fut.result()
+                except SystemExit as exc:
+                    errors.append(str(exc))
+        if errors:
+            raise SystemExit("\n\n".join(errors))
+        _run(["xcrun", "stapler", "staple", str(dmg_path)], runner=runner)
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        zip_path.unlink(missing_ok=True)
 
 
 def assert_codesign_metadata(

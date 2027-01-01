@@ -13,7 +13,7 @@ _RELEASE_CHORE_BULLET_RE = re.compile(r"^\s*[-*•]\s+chore\(release\):", re.IGN
 
 def extract_changelog_section(changelog_text: str, version: str) -> str:
     """Return the markdown body under ``## <version>`` (or ``## v<version>``), if present."""
-    target_re = re.compile(rf"^##\s+v?{re.escape(version)}\s*$")
+    target_re = re.compile(rf"^##\s+v?{re.escape(version)}(?:\s|$)")
     capturing = False
     collected: list[str] = []
 

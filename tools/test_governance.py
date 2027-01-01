@@ -407,7 +407,7 @@ class TestGovernanceZeroComments(unittest.TestCase):
             ("hardware-train windows-full-a", train_wf.split("\n  windows-full-a:\n", 1)[1].split("\n  windows-full-b:\n", 1)[0]),
             ("hardware-train windows-full-b", train_wf.split("\n  windows-full-b:\n", 1)[1].split("\n  linux-hardware:\n", 1)[0]),
             ("hardware-train windows-hardware", train_wf.split("\n  windows-hardware:\n", 1)[1].split("\n  macos-hardware:\n", 1)[0]),
-            ("release studio", release_wf.split("\n  studio:\n", 1)[1].split("\n  candidate-bundle:\n", 1)[0]),
+            ("release studio", release_wf.split("\n  studio:\n", 1)[1].split("\n  device-acceptance:\n", 1)[0]),
         ):
             self.assertIn("Add-MpPreference -ExclusionPath", block, msg=label)
             self.assertIn('"$env:TEMP"', block, msg=label)
