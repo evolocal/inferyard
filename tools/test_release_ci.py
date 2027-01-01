@@ -399,14 +399,16 @@ class ReleaseCITests(unittest.TestCase):
 
         root = Path(__file__).resolve().parents[1]
         release_yml = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        for retired in ("r2_sync_tag:", "r2_sync_only:", "existing_release"):
+            self.assertNotIn(retired, release_yml, msg=f"release.yml must retire parallel backfill {retired!r}")
         for token in (
-            "r2_sync_tag:",
-            "r2_sync_only:",
-            "if: needs.metadata.outputs.r2_sync_only != 'true'",
-            "if: needs.metadata.outputs.r2_sync_only == 'true'",
-            "gh release download",
-            "python3 tools/release_ci.py verify-sha256sums release-assets",
-            'if [ "$latest_tag" != "$TAG" ]; then',
+            "checksums_sha256:",
+            "tools/release_post_verify.py",
+            "--expected-checksums-sha256",
+            "!failure()",
+            "!cancelled()",
+            "needs.metadata.result == 'success'",
+            "needs.github-release.result == 'success'",
         ):
             self.assertIn(token, release_yml, msg=f"release.yml missing {token!r}")
 

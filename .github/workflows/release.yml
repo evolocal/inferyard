@@ -17,10 +17,6 @@ on:
         description: Allow falling back to GitHub-hosted macos-15 if the self-hosted macos-build runner is busy or offline
         type: boolean
         default: true
-      r2_sync_tag:
-        description: Sync an already-published latest GitHub Release tag (e.g. v0.0.81) to Cloudflare R2 without rebuilding or modifying GitHub Releases
-        type: string
-        default: ""
 permissions: {}
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -32,45 +28,14 @@ jobs:
     permissions:
       contents: read
     outputs:
-      version: ${{ steps.r2_sync.outputs.version || steps.version.outputs.version }}
-      tag: ${{ steps.r2_sync.outputs.tag || steps.version.outputs.tag }}
-      allow_release: ${{ steps.r2_sync.outputs.allow_release || steps.version.outputs.allow_release }}
-      is_tag_push: ${{ steps.version.outputs.is_tag_push || 'false' }}
-      r2_sync_only: ${{ steps.r2_sync.outputs.r2_sync_only || 'false' }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      allow_release: ${{ steps.version.outputs.allow_release }}
+      is_tag_push: ${{ steps.version.outputs.is_tag_push }}
       darwin_runner_json: ${{ steps.darwin_runner.outputs.runner_json || '"macos-15"' }}
       darwin_is_self_hosted: ${{ steps.darwin_runner.outputs.is_self_hosted || 'false' }}
     steps:
-      - name: Validate R2 release backfill request
-        id: r2_sync
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.r2_sync_tag != '' }}
-        shell: bash
-        env:
-          REF: ${{ github.ref }}
-          R2_SYNC_TAG: ${{ inputs.r2_sync_tag }}
-          IS_DRAFT: ${{ inputs.draft == true }}
-          CANDIDATE_ONLY: ${{ inputs.candidate_only == true }}
-        run: |
-          set -euo pipefail
-          if [ "$REF" != "refs/heads/main" ]; then
-            echo "r2_sync_tag backfill must run on refs/heads/main (got $REF)" >&2
-            exit 1
-          fi
-          if [ "$IS_DRAFT" = "true" ] || [ "$CANDIDATE_ONLY" = "true" ]; then
-            echo "r2_sync_tag cannot be combined with draft=true or candidate_only=true" >&2
-            exit 1
-          fi
-          if ! [[ "$R2_SYNC_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "invalid r2_sync_tag (expected vX.Y.Z): $R2_SYNC_TAG" >&2
-            exit 1
-          fi
-          {
-            echo "r2_sync_only=true"
-            echo "tag=${R2_SYNC_TAG}"
-            echo "version=${R2_SYNC_TAG#v}"
-            echo "allow_release=false"
-          } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.r2_sync_tag != '') }}
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -80,7 +45,6 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Read and validate release version
         id: version
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.r2_sync_tag != '') }}
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -91,7 +55,6 @@ jobs:
         run: python3 tools/release_ci.py validate-version
       - name: Select macOS Studio runner
         id: darwin_runner
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.r2_sync_tag != '') }}
         shell: bash
         env:
           RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
@@ -103,7 +66,6 @@ jobs:
   studio:
     name: Studio (${{ matrix.target }})
     needs: metadata
-    if: needs.metadata.outputs.r2_sync_only != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     permissions:
@@ -406,10 +368,8 @@ jobs:
       !failure() &&
       !cancelled() &&
       needs.metadata.result == 'success' &&
-      (
-        (needs.studio.result == 'success' && needs.metadata.outputs.allow_release == 'true') ||
-        needs.metadata.outputs.r2_sync_only == 'true'
-      )
+      needs.studio.result == 'success' &&
+      needs.metadata.outputs.allow_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: github-release
@@ -418,6 +378,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+    outputs:
+      checksums_sha256: ${{ steps.checksums.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -435,17 +397,19 @@ jobs:
             tools/release_notes.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: needs.metadata.outputs.r2_sync_only != 'true'
         with:
           pattern: studio-dist-*
           path: release-assets
           merge-multiple: true
       - name: Generate SHA256SUMS and verify artifact set
-        if: needs.metadata.outputs.r2_sync_only != 'true'
+        id: checksums
         shell: bash
-        run: python3 tools/release_ci.py generate-sha256sums release-assets
+        run: |
+          set -euo pipefail
+          python3 tools/release_ci.py generate-sha256sums release-assets
+          sha="$(python3 -c 'import hashlib, pathlib; print(hashlib.sha256(pathlib.Path("release-assets/SHA256SUMS").read_bytes()).hexdigest())')"
+          echo "sha256=${sha}" >> "$GITHUB_OUTPUT"
       - name: Refuse a release tag pointing at another source commit
-        if: needs.metadata.outputs.r2_sync_only != 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           TAG: ${{ needs.metadata.outputs.tag }}
@@ -467,7 +431,6 @@ jobs:
               throw new Error(`Release tag ${process.env.TAG} points at another commit (${object.sha})`);
             }
       - name: Build release notes
-        if: needs.metadata.outputs.r2_sync_only != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -479,7 +442,6 @@ jobs:
           gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$SOURCE_COMMIT" --jq .body > generated-notes.md
           python3 tools/release_notes.py --version "$VERSION" --changelog CHANGELOG.md --generated generated-notes.md --out release-notes.md
       - name: Publish GitHub Release
-        if: needs.metadata.outputs.r2_sync_only != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -498,41 +460,12 @@ jobs:
           args=(release create "$TAG" release-assets/* --target "$SOURCE_COMMIT" --title "$TAG" --notes-file release-notes.md)
           if [ "$IS_DRAFT" = "true" ]; then args+=(--draft); fi
           gh "${args[@]}"
-      - name: Download and verify published GitHub Release assets
-        id: existing_release
-        if: needs.metadata.outputs.r2_sync_only == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.metadata.outputs.tag }}
-        run: |
-          set -euo pipefail
-          latest_tag="$(gh release view --repo "$GH_REPO" --json tagName --jq '.tagName')"
-          if [ "$latest_tag" != "$TAG" ]; then
-            echo "Refusing R2 backfill for $TAG: latest published GitHub Release is $latest_tag." >&2
-            exit 1
-          fi
-          meta_json="$(gh release view "$TAG" --repo "$GH_REPO" --json tagName,isDraft,isPrerelease,body,publishedAt)"
-          is_draft="$(printf '%s' "$meta_json" | python3 -c 'import json,sys; print(str(bool(json.load(sys.stdin).get("isDraft"))).lower())')"
-          is_pre="$(printf '%s' "$meta_json" | python3 -c 'import json,sys; print(str(bool(json.load(sys.stdin).get("isPrerelease"))).lower())')"
-          if [ "$is_draft" != "false" ] || [ "$is_pre" != "false" ]; then
-            echo "Refusing R2 backfill for $TAG: draft=$is_draft prerelease=$is_pre." >&2
-            exit 1
-          fi
-          printf '%s' "$meta_json" | python3 -c 'import json,pathlib,sys; pathlib.Path("release-notes.md").write_text(json.load(sys.stdin).get("body") or "", encoding="utf-8")'
-          published_at="$(printf '%s' "$meta_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("publishedAt") or "")')"
-          echo "published_at=${published_at}" >> "$GITHUB_OUTPUT"
-          mkdir -p release-assets
-          gh release download "$TAG" --repo "$GH_REPO" --dir release-assets
-          python3 tools/release_ci.py verify-sha256sums release-assets --expected-version "${TAG#v}"
       - name: Publish release assets and latest.json to Cloudflare R2
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.draft == true) }}
         shell: bash
         env:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.metadata.outputs.tag }}
-          PUBLISHED_AT: ${{ steps.existing_release.outputs.published_at || '' }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -545,9 +478,7 @@ jobs:
           for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
             if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
           done
-          manifest_args=(tools/release_manifest.py --tag "$TAG" --repo "$GH_REPO" --notes-file release-notes.md --assets-dir release-assets --out latest.json)
-          if [ -n "$PUBLISHED_AT" ]; then manifest_args+=(--published-at "$PUBLISHED_AT"); fi
-          python3 "${manifest_args[@]}"
+          python3 tools/release_manifest.py --tag "$TAG" --repo "$GH_REPO" --notes-file release-notes.md --assets-dir release-assets --out latest.json
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           python3 tools/publish_r2_release.py \
             --tag "$TAG" \
@@ -569,9 +500,14 @@ jobs:
   post-release-verify:
     name: Post-release R2 & CDN verification
     needs: [metadata, github-release]
-    if: needs.github-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.draft == true)
+    if: >-
+      !failure() &&
+      !cancelled() &&
+      needs.metadata.result == 'success' &&
+      needs.github-release.result == 'success' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.draft == true)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     env:
@@ -582,26 +518,21 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             mise.toml
+            tools/ensure_r2_cors.py
+            tools/release_post_verify.py
             tools/release_r2_smoke.py
           sparse-checkout-cone-mode: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           cache: true
-      - name: Wait for Cloudflare R2/CDN propagation and verify release + engines
+      - name: Verify published R2 release, CORS, fallback and engine mirror
         shell: bash
         env:
           EXPECTED_TAG: ${{ needs.metadata.outputs.tag }}
+          EXPECTED_CHECKSUMS_SHA256: ${{ needs.github-release.outputs.checksums_sha256 }}
         run: |
           set -euo pipefail
-          sleep 15
-          mise exec -- python tools/release_r2_smoke.py --summary-json /tmp/r2-release-smoke.json
-          mise exec -- python - <<'PY'
-          import json, os, pathlib, sys
-          doc = json.loads(pathlib.Path("/tmp/r2-release-smoke.json").read_text(encoding="utf-8"))
-          expected = os.environ["EXPECTED_TAG"]
-          actual = f"v{doc.get('version', '')}"
-          if actual != expected:
-              sys.exit(f"R2 latest.json tag mismatch: expected={expected!r} actual={actual!r}")
-          print(f"Verified published R2 latest.json tag: {actual}")
-          PY
-          mise exec -- python tools/release_r2_smoke.py --engines-only
+          mise exec -- python tools/release_post_verify.py \
+            --tag "$EXPECTED_TAG" \
+            --expected-checksums-sha256 "$EXPECTED_CHECKSUMS_SHA256" \
+            --summary-json /tmp/r2-post-release-verify.json

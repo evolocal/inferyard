@@ -18,26 +18,46 @@ on:
         description: Apply the verified plan. Leave unchecked to preview without writing.
         type: boolean
         default: false
-permissions:
-  contents: read
-concurrency:
-  group: r2-updates-publish
-  cancel-in-progress: false
+permissions: {}
 jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require refs/heads/main
+        shell: bash
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "recover-release-r2 must run on refs/heads/main (got $REF)" >&2
+            exit 1
+          fi
+
   recover:
+    needs: [validate]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: github-release
+    concurrency:
+      group: r2-updates-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    outputs:
+      already_complete: ${{ steps.backfill.outputs.already_complete }}
+      pending_uploads: ${{ steps.backfill.outputs.pending_uploads }}
     env:
       TAG: ${{ inputs.tag }}
       MISE_DISABLE_TOOLS: go,uv
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
       - name: Verify the latest release and download its original assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,6 +67,7 @@ jobs:
           mise exec -- python tools/release_recovery.py --tag "$TAG" --commit "$COMMIT" \
             --checksums-sha256 "$CHECKSUMS_SHA256" --out "$RUNNER_TEMP/recovery"
       - name: Check capacity and publish only when requested
+        id: backfill
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
@@ -58,30 +79,44 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           APPLY: ${{ inputs.apply }}
         run: |
-          args=(--tag "$TAG" --out "$RUNNER_TEMP/recovery")
+          args=(--tag "$TAG" --out "$RUNNER_TEMP/recovery" --github-output "$GITHUB_OUTPUT")
           if [ "$APPLY" = true ]; then args+=(--apply); fi
           mise exec -- python tools/release_backfill.py "${args[@]}"
-      - name: Verify public CORS, update manifest, GitHub fallback and engine mirror
-        if: inputs.apply
+
+  post-release-verify:
+    name: Post-release R2 & CDN verification
+    needs: [validate, recover]
+    if: >-
+      !failure() &&
+      !cancelled() &&
+      needs.validate.result == 'success' &&
+      needs.recover.result == 'success' &&
+      (inputs.apply == true || needs.recover.outputs.already_complete == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      MISE_DISABLE_TOOLS: go,uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            mise.toml
+            tools/ensure_r2_cors.py
+            tools/release_post_verify.py
+            tools/release_r2_smoke.py
+          sparse-checkout-cone-mode: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: Verify published R2 release, CORS, fallback and engine mirror
+        shell: bash
+        env:
+          EXPECTED_TAG: ${{ inputs.tag }}
+          EXPECTED_CHECKSUMS_SHA256: ${{ inputs.checksums_sha256 }}
         run: |
-          mise exec -- python - <<'PY'
-          import os, sys, time
-          sys.path.insert(0, "tools")
-          from ensure_r2_cors import verify_public_cors
-          from release_r2_smoke import run_smoke
-          tag = os.environ["TAG"]
-          for attempt in range(12):
-              result = run_smoke()
-              if result["status"] == "PASS" and f"v{result['version']}" == tag:
-                  break
-              print(result["errors"], flush=True)
-              time.sleep(30)
-          else:
-              sys.exit("R2 did not converge to the requested release")
-          for path in ["latest.json", f"releases/{tag}/SHA256SUMS"]:
-              ok, error = verify_public_cors(f"https://updates.evolocal.ai/{path}")
-              if not ok:
-                  sys.exit(error)
-              print(f"CORS verified for {path}")
-          PY
-          mise exec -- python tools/release_r2_smoke.py --check-fallback-urls --check-engines
+          set -euo pipefail
+          mise exec -- python tools/release_post_verify.py \
+            --tag "$EXPECTED_TAG" \
+            --expected-checksums-sha256 "$EXPECTED_CHECKSUMS_SHA256" \
+            --summary-json /tmp/r2-post-release-verify.json

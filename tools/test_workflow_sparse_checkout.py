@@ -242,8 +242,23 @@ class WorkflowSparseCheckoutTests(unittest.TestCase):
         with self.subTest(job="post-release-verify"), tempfile.TemporaryDirectory() as td:
             work = Path(td)
             _copy_sparse_entries(REPO_ROOT, by_job["post-release-verify"], work)
-            proc = subprocess.run(
+            for cmd in (
                 [sys.executable, "tools/release_r2_smoke.py", "--help"],
+                [sys.executable, "tools/release_post_verify.py", "--help"],
+            ):
+                proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, check=False)
+                self.assertEqual(proc.returncode, 0, msg=f"{cmd}: {proc.stderr}")
+
+        recover_by_job = {
+            job_name: entries
+            for job_name, entries, _ in _parse_sparse_checkouts(REPO_ROOT / ".github/workflows/recover-release-r2.yml")
+        }
+        self.assertIn("post-release-verify", recover_by_job)
+        with self.subTest(job="recover-post-release-verify"), tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            _copy_sparse_entries(REPO_ROOT, recover_by_job["post-release-verify"], work)
+            proc = subprocess.run(
+                [sys.executable, "tools/release_post_verify.py", "--help"],
                 cwd=work, capture_output=True, text=True, check=False,
             )
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)
