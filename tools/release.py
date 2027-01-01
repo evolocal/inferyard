@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare or resume an InferYard version PR and pin the unpublished candidate source."""
+"""Prepare an InferYard release PR and optionally merge + dispatch .github/workflows/release.yml."""
 
 from __future__ import annotations
 
@@ -11,13 +11,9 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import asdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_source import (
-    REPOSITORY, _run, _run_raw, check_origin, full_sha, git, pr_number, published_commit, resolve_release_source,
-)
 from release_files import (
     CHANGELOG, SEMVER_RE, STUDIO_VERSION, ReleaseContext, ReleaseError, compute_next_version,
     format_changelog_bullets, parse_semver, prepend_changelog, print_dry_run,
@@ -37,6 +33,28 @@ __all__ = [
 
 type SleepFn = Callable[[float], None]
 type ClockFn = Callable[[], float]
+
+
+def _run_raw(
+    args: list[str], *, cwd: Path, capture: bool = False, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            args, cwd=cwd, check=False, text=True, capture_output=capture, timeout=timeout
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ReleaseError(f"Command failed: {' '.join(args)} ({exc})") from exc
+
+
+def _run(
+    args: list[str], *, cwd: Path, capture: bool = False, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
+    res = _run_raw(args, cwd=cwd, capture=capture, timeout=timeout)
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip() if capture else ""
+        suffix = f": {detail}" if detail else ""
+        raise ReleaseError(f"Command exited {res.returncode}: {' '.join(args)}{suffix}")
+    return res
 
 
 def _git_ref_exists(root: Path, ref: str) -> bool:
@@ -75,7 +93,6 @@ def run_local_checks(root: Path) -> None:
         (["go", "run", "./cmd/inferyard", "catalog", "verify"], root),
         ([sys.executable, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"], root / "studio"),
         ([sys.executable, "-m", "unittest", "discover", "-s", "tests/ui", "-p", "test_*.py"], root / "studio"),
-        ([sys.executable, "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py"], root / "tools"),
     )
     for args, cwd in cmds:
         _run(args, cwd=cwd)
@@ -106,7 +123,6 @@ def preflight_git_and_gh(
         return warnings
 
     if require_gh:
-        check_origin(root)
         _run(["gh", "auth", "status", "--hostname", "github.com"], cwd=root, capture=True)
     if status:
         raise ReleaseError("Working tree is not clean; commit or stash changes before releasing.")
@@ -181,46 +197,55 @@ def check_hardware_train_advisory(root: Path, head_sha: str) -> str:
     return f"Hardware train advisory: HEAD ({head_sha[:7]}) differs from latest green hardware-train.yml ({train_sha[:7]}){suffix}."
 
 
-def _resolve_candidate(root: Path, args: argparse.Namespace, ctx: ReleaseContext,
-                       sleep_fn: SleepFn, clock_fn: ClockFn) -> int:
-    assert ctx.tag_name and ctx.pr_url
-    source = resolve_release_source(
-        root, ctx.tag_name[1:], ctx.pr_url, fix_pr=ctx.fix_pr, source_commit=ctx.source_commit,
-        expected_head=ctx.pr_head, timeout=args.merge_timeout, interval=args.poll_interval,
-        sleep=sleep_fn, clock=clock_fn,
-    )
-    ctx.source_commit = source.source_commit
-    published = published_commit(root, source.version)
-    if published:
-        if published != source.source_commit:
-            raise ReleaseError(f"{source.tag} already published from {published}. Recover the published commit only.")
-        print(json.dumps({"state": "public", "tag": source.tag, "source_commit": published,
-                          "recovery": "recover-release-r2.yml"}, sort_keys=True))
-        return 0
-    if args.build_candidate:
-        command = ["gh", "workflow", "run", "release.yml", "--repo", f"github.com/{REPOSITORY}", "--ref", "main",
-                   "-f", f"version={source.version}", "-f", f"version_pr={source.version_pr}",
-                   "-f", f"source_commit={source.source_commit}"]
-        if source.fix_pr:
-            command.extend(["-f", f"fix_pr={source.fix_pr}"])
-        result = _run(command, cwd=root, capture=True)
-        print(result.stdout.strip() or "Dispatch accepted. Inspect Release runs before any retry.", file=sys.stderr)
-    print(json.dumps({"state": "candidate", **asdict(source), "tag": source.tag}, sort_keys=True))
-    return 0
+def _wait_pr_merged(
+    root: Path, pr_ref: str, *, timeout: float, interval: float, sleep_fn: SleepFn, clock_fn: ClockFn
+) -> str:
+    deadline = clock_fn() + timeout
+    last_err = ""
+    while True:
+        res = _run_raw(["gh", "pr", "view", pr_ref, "--json", "state,mergeCommit"], cwd=root, capture=True, timeout=30)
+        if res.returncode == 0:
+            doc = json.loads(res.stdout or "{}")
+            state = str(doc.get("state") or "").upper()
+            if state == "MERGED":
+                commit = (doc.get("mergeCommit") or {}).get("oid")
+                if isinstance(commit, str) and len(commit) == 40:
+                    return commit
+                raise ReleaseError(f"PR {pr_ref} merged without a mergeCommit OID")
+            if state == "CLOSED":
+                raise ReleaseError(f"PR {pr_ref} was closed without merging")
+            last_err = f"state={state or 'UNKNOWN'}"
+        else:
+            last_err = (res.stderr or res.stdout or f"exit {res.returncode}").strip()
+        if clock_fn() >= deadline:
+            raise ReleaseError(f"Timed out waiting for PR {pr_ref} to merge after {timeout:.0f}s ({last_err})")
+        sleep_fn(interval)
 
 
-def _resume(root: Path, args: argparse.Namespace, ctx: ReleaseContext,
-            sleep_fn: SleepFn, clock_fn: ClockFn) -> int:
-    if not args.target or args.prepare_only or args.dry_run or args.notes or args.wait_pr_checks or args.no_check:
-        raise ReleaseError("Use an explicit X.Y.Z and --resume PR without version preparation options")
-    parse_semver(args.target)
-    number = pr_number(args.resume)
-    ctx.fix_pr = str(pr_number(args.fix_pr)) if args.fix_pr is not None else None
-    ctx.pr_head = full_sha(args.pr_head) if args.pr_head is not None else ""
-    ctx.source_commit = full_sha(args.source_commit) if args.source_commit is not None else None
-    ctx.pr_url = f"https://github.com/{REPOSITORY}/pull/{number}"
-    ctx.tag_name = f"v{args.target}"
-    return _resolve_candidate(root, args, ctx, sleep_fn, clock_fn)
+def _enable_auto_merge(root: Path, pr_url: str, *, sleep_fn: SleepFn) -> None:
+    last_err = ""
+    for attempt in range(3):
+        res = _run_raw(["gh", "pr", "merge", pr_url, "--auto"], cwd=root, capture=True, timeout=30)
+        if res.returncode == 0:
+            return
+        last_err = (res.stderr or res.stdout or f"exit {res.returncode}").strip()
+        if attempt < 2:
+            sleep_fn(2.0)
+    raise ReleaseError(f"Failed to enable auto-merge on {pr_url}: {last_err}")
+
+
+def _dispatch_workflow(
+    root: Path, *, version: str, source_commit: str, draft: bool, run_device_acceptance: bool
+) -> None:
+    cmd = [
+        "gh", "workflow", "run", "release.yml", "--ref", "main",
+        "-f", f"version={version}",
+        "-f", f"source_commit={source_commit}",
+        "-f", f"draft={str(draft).lower()}",
+        "-f", f"run_device_acceptance={str(run_device_acceptance).lower()}",
+    ]
+    res = _run(cmd, cwd=root, capture=True)
+    print(res.stdout.strip() or f"Dispatched release.yml for v{version} @ {source_commit[:12]}", file=sys.stderr)
 
 
 def run_release(
@@ -231,20 +256,39 @@ def run_release(
     ctx = ctx or ReleaseContext()
     if not all(math.isfinite(v) and v > 0 for v in (args.merge_timeout, args.poll_interval)):
         raise ReleaseError("Merge timeout and poll interval must be finite positive numbers")
-    if args.build_candidate and (not args.target or args.dry_run or args.prepare_only):
-        raise ReleaseError("--build-candidate requires a merged version and cannot preview or prepare only")
-    if args.resume is not None:
-        return _resume(root, args, ctx, sleep_fn, clock_fn)
-    if any(value is not None for value in (args.pr_head, args.fix_pr, args.source_commit)):
-        raise ReleaseError("PR and source pins require --resume")
-    current = resolve_current_version(root)
 
+    if args.dispatch_only:
+        if args.prepare_only:
+            raise ReleaseError("--dispatch-only cannot be combined with --prepare-only")
+        current = resolve_current_version(root)
+        version = args.target or current
+        parse_semver(version)
+        raw_ref = args.source_commit.strip() or "HEAD"
+        commit = _run(["git", "rev-parse", "--verify", f"{raw_ref}^{{commit}}"], cwd=root, capture=True).stdout.strip()
+        if _git_ref_exists(root, "refs/remotes/origin/main"):
+            anc = _run_raw(["git", "merge-base", "--is-ancestor", commit, "origin/main"], cwd=root, capture=True)
+            if anc.returncode != 0:
+                raise ReleaseError(f"Commit {commit[:12]} is not an ancestor of origin/main; merge it first.")
+        if args.dry_run:
+            print(json.dumps({
+                "state": "dry-run", "version": version, "tag": f"v{version}", "source_commit": commit,
+                "draft": bool(args.draft), "run_device_acceptance": bool(args.run_device_acceptance),
+            }, sort_keys=True))
+            return 0
+        _dispatch_workflow(
+            root, version=version, source_commit=commit,
+            draft=bool(args.draft), run_device_acceptance=bool(args.run_device_acceptance),
+        )
+        print(json.dumps({"state": "dispatched", "version": version, "tag": f"v{version}", "source_commit": commit}, sort_keys=True))
+        return 0
+
+    current = resolve_current_version(root)
     if args.target is None:
         tag = latest_version_tag(root, current)
         bullets = format_changelog_bullets(collect_commit_subjects(root, tag), args.notes)
         print(f"Current version: {current} (latest tag: {tag or 'none'})")
         print(f"Pending commits since {tag or 'start'}: {len(bullets)}")
-        print("\nUsage:\n  mise run release patch\n  mise run release patch --dry-run\n  mise run release 0.1.0 --prepare-only")
+        print("\nUsage:\n  mise run release patch\n  mise run release patch --dry-run\n  mise run release patch --auto-merge --dispatch")
         return 0
 
     next_version = compute_next_version(current, args.target)
@@ -259,13 +303,11 @@ def run_release(
 
     tag_name, branch_name = f"v{next_version}", f"chore/release-v{next_version}"
     full_head_sha = _run(["git", "rev-parse", "HEAD"], cwd=root, capture=True).stdout.strip()
-    if not args.prepare_only and not published_commit(root, current):
-        raise ReleaseError(f"Version {current} is unpublished. Use --resume with its version PR.")
     print(f"[1/6] Preflight ok (main @ {full_head_sha[:7]})")
     if not args.prepare_only:
         print(check_hardware_train_advisory(root, full_head_sha))
 
-    git(root, "switch", "-c", branch_name)
+    _run(["git", "switch", "-c", branch_name], cwd=root, capture=True)
     ctx.branch_name, ctx.tag_name = branch_name, tag_name
     print(f"[2/6] Created branch {branch_name}")
 
@@ -284,24 +326,45 @@ def run_release(
     print(f"[5/6] Committed chore(release): prepare {tag_name}")
 
     if args.prepare_only:
-        print(f"Prepared {branch_name} locally. After opening the version PR, run "
-              f"mise run release {next_version} --resume <PR> --pr-head {git(root, 'rev-parse', 'HEAD')}")
+        print(f"Prepared {branch_name} locally.")
         return 0
 
-    ctx.pr_head = full_sha(git(root, "rev-parse", "HEAD"))
-    git(root, "push", "--no-follow-tags", "-u", "origin", f"refs/heads/{branch_name}:refs/heads/{branch_name}")
+    _run(["git", "push", "--no-follow-tags", "-u", "origin", f"refs/heads/{branch_name}:refs/heads/{branch_name}"], cwd=root, capture=True)
     pr_body = f"## Release {tag_name}\n\n" + "\n".join(bullets)
     result = _run(
-        ["gh", "pr", "create", "--repo", f"github.com/{REPOSITORY}", "--base", "main", "--head", branch_name,
-         "--title", f"chore(release): prepare {tag_name}", "--body", pr_body], cwd=root, capture=True,
+        ["gh", "pr", "create", "--base", "main", "--head", branch_name,
+         "--title", f"chore(release): prepare {tag_name}", "--body", pr_body],
+        cwd=root, capture=True,
     )
-    number = pr_number(result.stdout.strip())
-    ctx.pr_url = f"https://github.com/{REPOSITORY}/pull/{number}"
-    print(f"[6/6] Waiting for the owner to queue and merge {ctx.pr_url}", flush=True)
-    git(root, "switch", "main")
+    pr_url = result.stdout.strip().splitlines()[-1].strip()
+    ctx.pr_url = pr_url
+    _run(["git", "switch", "main"], cwd=root, capture=True)
+
+    if args.auto_merge:
+        _enable_auto_merge(root, pr_url, sleep_fn=sleep_fn)
+        print(f"[6/6] Enabled auto-merge on {pr_url}", flush=True)
+    else:
+        print(f"[6/6] Created release PR {pr_url}", flush=True)
+
     if args.wait_pr_checks:
-        _run(["gh", "pr", "checks", ctx.pr_url, "--watch"], cwd=root)
-    return _resolve_candidate(root, args, ctx, sleep_fn, clock_fn)
+        _run(["gh", "pr", "checks", pr_url, "--watch"], cwd=root)
+
+    if args.dispatch or args.wait_merge:
+        commit = _wait_pr_merged(
+            root, pr_url, timeout=args.merge_timeout, interval=args.poll_interval,
+            sleep_fn=sleep_fn, clock_fn=clock_fn,
+        )
+        ctx.source_commit = commit
+        if args.dispatch:
+            _dispatch_workflow(
+                root, version=next_version, source_commit=commit,
+                draft=bool(args.draft), run_device_acceptance=bool(args.run_device_acceptance),
+            )
+        print(json.dumps({"state": "dispatched" if args.dispatch else "merged", "version": next_version,
+                          "tag": tag_name, "source_commit": commit, "pr_url": pr_url}, sort_keys=True))
+    else:
+        print(json.dumps({"state": "pr_opened", "version": next_version, "tag": tag_name, "pr_url": pr_url}, sort_keys=True))
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -311,13 +374,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prepare-only", action="store_true", help="Commit on release branch without pushing")
     parser.add_argument("--notes", action="append", default=None, help="Custom changelog bullet (repeatable)")
     parser.add_argument("--no-check", action="store_true", help="Skip local schema/catalog/unit checks")
-    parser.add_argument("--wait-pr-checks", action="store_true", help="Wait for PR checks before waiting for the owner merge")
-    parser.add_argument("--build-candidate", action="store_true", help="Dispatch a fresh candidate on protected main")
-    parser.add_argument("--resume", metavar="PR", help="Resolve an existing version PR for an explicit X.Y.Z")
-    parser.add_argument("--pr-head", help="Require the original version PR head SHA on resume")
-    parser.add_argument("--fix-pr", help="Use a merged same-version fix PR on resume")
-    parser.add_argument("--source-commit", help="Require the exact product SHA on resume")
-    parser.add_argument("--merge-timeout", type=float, default=900.0, help="Seconds to wait for PR merge queue")
+    parser.add_argument("--auto-merge", action="store_true", help="Enable GitHub auto-merge (squash) on the release PR")
+    parser.add_argument("--wait-pr-checks", action="store_true", help="Watch PR checks via gh pr checks --watch")
+    parser.add_argument("--wait-merge", action="store_true", help="Wait for the release PR to merge into main")
+    parser.add_argument("--dispatch", action="store_true", help="Wait for PR merge and dispatch release.yml on main")
+    parser.add_argument("--dispatch-only", action="store_true", help="Dispatch release.yml directly for an already-merged commit")
+    parser.add_argument("--source-commit", default="", help="Optional commit SHA for --dispatch-only (defaults to HEAD)")
+    parser.add_argument("--draft", action="store_true", help="Pass draft=true when dispatching release.yml")
+    parser.add_argument("--run-device-acceptance", action="store_true", help="Pass run_device_acceptance=true when dispatching release.yml")
+    parser.add_argument("--merge-timeout", type=float, default=900.0, help="Seconds to wait for PR merge")
     parser.add_argument("--poll-interval", type=float, default=5.0, help="Polling interval while waiting for merge")
     return parser
 

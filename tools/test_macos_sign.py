@@ -158,6 +158,59 @@ class MacOSSignTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "duplicate CLI binary basename"):
                 macos_sign.sign_and_notarize(dmg_path=dmg, cli_paths=[ca, cb], identity=SAMPLE_SHA1, keychain=state / "kc", p8_path=p8, key_id=SAMPLE_KEY_ID, issuer_id=SAMPLE_ISSUER, state_dir=state, runner=ok_run)
 
+    def test_sign_and_notarize_submits_dmg_and_cli_zip_concurrently(self) -> None:
+        import threading
+
+        barrier = threading.Barrier(2, timeout=2.0)
+        seen_submits: list[list[str]] = []
+
+        def concurrent_run(cmd: list[str], **_: bool) -> subprocess.CompletedProcess[str]:
+            if cmd[0] == "ditto":
+                Path(cmd[-1]).write_bytes(b"zip")
+            elif cmd[:3] == ["xcrun", "notarytool", "submit"]:
+                seen_submits.append(list(cmd))
+                barrier.wait()
+                return _cp(0, stdout=json.dumps({"id": "sub-par", "status": "Accepted"}))
+            return _cp(0)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            state = root / "state"
+            state.mkdir()
+            dmg = root / "inferyard-studio-v0.0.82-darwin-arm64.dmg"
+            dmg.write_bytes(b"dmg")
+            cli = root / "inferyard-v0.0.82-darwin-arm64"
+            cli.write_bytes(b"mach-o")
+            p8 = state / "AuthKey.p8"
+            p8.write_text("key", encoding="utf-8")
+            macos_sign.sign_and_notarize(
+                dmg_path=dmg, cli_paths=[cli], identity=SAMPLE_SHA1, keychain=state / "kc",
+                p8_path=p8, key_id=SAMPLE_KEY_ID, issuer_id=SAMPLE_ISSUER, state_dir=state, runner=concurrent_run,
+            )
+            self.assertEqual(len(seen_submits), 2)
+            for cmd in seen_submits:
+                self.assertIn("--timeout", cmd)
+                self.assertEqual(cmd[cmd.index("--timeout") + 1], "25m")
+
+            def both_fail_run(cmd: list[str], **_: bool) -> subprocess.CompletedProcess[str]:
+                if cmd[0] == "ditto":
+                    Path(cmd[-1]).write_bytes(b"zip")
+                elif cmd[:3] == ["xcrun", "notarytool", "submit"]:
+                    tag = "dmg-err" if cmd[3].endswith(".dmg") else "cli-err"
+                    return _cp(0, stdout=json.dumps({"id": tag, "status": "Invalid"}))
+                elif cmd[:3] == ["xcrun", "notarytool", "log"]:
+                    return _cp(0, stdout=f'{{"log": "{cmd[3]}"}}')
+                return _cp(0)
+
+            with self.assertRaises(SystemExit) as ctx:
+                macos_sign.sign_and_notarize(
+                    dmg_path=dmg, cli_paths=[cli], identity=SAMPLE_SHA1, keychain=state / "kc",
+                    p8_path=p8, key_id=SAMPLE_KEY_ID, issuer_id=SAMPLE_ISSUER, state_dir=state, runner=both_fail_run,
+                )
+            msg = str(ctx.exception)
+            self.assertIn("dmg-err", msg)
+            self.assertIn("cli-err", msg)
+
     def test_verify_metadata_and_cleanup(self) -> None:
         app_dvv = f"CodeDirectory v=20500 flags=0x10000(runtime)\nAuthority=Developer ID Application: Corp ({SAMPLE_TEAM})\nTeamIdentifier={SAMPLE_TEAM}\nTimestamp=Dec 13, 2026\n"
         dmg_dvv = f"Authority=Developer ID Application: Corp ({SAMPLE_TEAM})\nTeamIdentifier={SAMPLE_TEAM}\nTimestamp=Dec 13, 2026\n"

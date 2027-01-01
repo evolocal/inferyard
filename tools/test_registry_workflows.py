@@ -63,9 +63,7 @@ class RegistryWorkflowDecouplingTests(unittest.TestCase):
         self.assertIn('--public-probe-url "https://updates.evolocal.ai/engines/verified.json"', radar)
         self.assertIn('--public-probe-url "https://updates.evolocal.ai/catalog/v1/catalog-meta.json"', pub_cat)
         self.assertIn('--public-probe-url "https://updates.evolocal.ai/engines/verified.json"', sync_eng)
-        release = (wf_dir / "promote-release.yml").read_text(encoding="utf-8")
-        self.assertIn('--public-probe-url "https://updates.evolocal.ai/latest.json"', release)
-        self.assertIn('--public-probe-url "https://updates.evolocal.ai/releases/${TAG}/SHA256SUMS"', release)
+        self.assertIn("tools/release_post_verify.py", release)
 
         hw = (wf_dir / "hardware-train.yml").read_text(encoding="utf-8")
         for wf_name, wf_text in (("engine-radar.yml", radar), ("hardware-train.yml", hw)):
@@ -173,21 +171,14 @@ class RegistryWorkflowDecouplingTests(unittest.TestCase):
         by_workflow: dict[str, list[list[str]]] = {}
         for wf_name, probes in invocations:
             by_workflow.setdefault(wf_name, []).append(probes)
-        self.assertGreaterEqual(len(invocations), 5)
+        self.assertGreaterEqual(len(invocations), 4)
         self.assertEqual(
             set(by_workflow),
-            {"engine-radar.yml", "publish-catalog.yml", "promote-release.yml", "sync-r2-engines.yml"},
+            {"engine-radar.yml", "publish-catalog.yml", "sync-r2-engines.yml"},
         )
-        self.assertEqual(
-            by_workflow["promote-release.yml"],
-            [[
-                "https://updates.evolocal.ai/latest.json",
-                "https://updates.evolocal.ai/releases/${TAG}/SHA256SUMS",
-            ]],
-        )
-        release_text = (wf_dir / "promote-release.yml").read_text(encoding="utf-8")
+        release_text = (wf_dir / "release.yml").read_text(encoding="utf-8")
         post_verify_block = release_text.split("\n  post-release-verify:\n", 1)[1]
-        self.assertIn("needs.github-release.result == 'success'", post_verify_block)
+        self.assertIn("needs.publish.result == 'success'", post_verify_block)
 
 
 if __name__ == "__main__":

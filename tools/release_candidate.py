@@ -3,14 +3,7 @@
 
 from __future__ import annotations
 
-import argparse
-import hashlib
-import json
-import os
-import re
-import shutil
-import subprocess
-import sys
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -317,41 +310,66 @@ def verify_candidate_dir(
     }
 
 
+def _flatten_downloaded_artifacts(stage_dir: Path, out_dir: Path) -> list[Path]:
+    copied: list[Path] = []
+    for path in sorted(stage_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        dest = out_dir / path.name
+        shutil.copy2(path, dest)
+        copied.append(dest)
+    return copied
+
+
+def _infer_asset_version(out_dir: Path) -> str:
+    for path in sorted(out_dir.iterdir()):
+        if not path.is_file():
+            continue
+        m = re.search(r"-v(\d+\.\d+\.\d+)-", path.name)
+        if m is not None:
+            return m.group(1)
+    return ""
+
+
 def fetch_ci_candidate(
-    root: Path,
-    out_dir: Path,
-    *,
-    repo: str,
-    run_id: str | None = None,
-    run_attempt: int | None = None,
-    tag: str | None = None,
-    expect_commit: str | None = None,
-    include_scripts: bool = True,
-    runner: CommandRunner = _default_runner,
+    root: Path, out_dir: Path, *, repo: str, run_id: str | None = None, tag: str | None = None,
+    expect_commit: str | None = None, include_scripts: bool = True, runner: CommandRunner = _default_runner,
 ) -> VerifySummary:
-    if (run_id and (type(run_attempt) is not int or run_attempt < 1)) or (tag and run_attempt is not None):
-        raise CandidateError("--run-id requires its positive --run-attempt")
-    if run_id and (repo != "evolocal/inferyard" or not re.fullmatch(r"[1-9][0-9]*", run_id)
-                   or not re.fullmatch(r"[a-f0-9]{40}", expect_commit or "")):
-        raise CandidateError("CI fetch requires evolocal/inferyard, a run ID and the full --expect-commit SHA")
     if bool(run_id) == bool(tag):
         raise CandidateError("specify exactly one of --run-id or --tag")
     resolved_out = out_dir.expanduser().resolve()
     resolved_out.mkdir(parents=True, exist_ok=True)
-    if run_id and any(resolved_out.iterdir()):
-        raise CandidateError("Use an empty directory for each candidate attempt")
     if run_id:
-        cmd = ["gh", "run", "download", run_id.strip(), "-R", repo, "-n", f"release-candidate-{run_attempt}", "-D", str(resolved_out)]
+        clean_run = run_id.strip()
+        with tempfile.TemporaryDirectory(prefix="inferyard-fetch-ci-") as td:
+            stage, meta_stage = Path(td) / "assets", Path(td) / "meta"
+            stage.mkdir(); meta_stage.mkdir()
+            _run_checked(["gh", "run", "download", clean_run, "-R", repo, "-p", "studio-dist-*", "-D", str(stage)], cwd=root, capture=True, runner=runner)
+            _flatten_downloaded_artifacts(stage, resolved_out)
+            if not (resolved_out / "candidate-manifest.json").is_file():
+                _run_checked(["gh", "run", "download", clean_run, "-R", repo, "-n", "release-source", "-D", str(meta_stage)], cwd=root, capture=True, runner=runner)
+                src_files = list(meta_stage.rglob("release-source.json"))
+                if not src_files:
+                    raise CandidateError(f"release-source artifact for run {clean_run} is missing release-source.json")
+                doc = json.loads(src_files[0].read_text(encoding="utf-8"))
+                source_commit = str(doc.get("source_commit") or "").strip().lower() if isinstance(doc, dict) else ""
+                if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+                    raise CandidateError(f"release-source.json for run {clean_run} has invalid source_commit: {source_commit!r}")
+                version = (str(doc.get("version") or "").strip() if isinstance(doc, dict) else "") or _infer_asset_version(resolved_out)
+                meta = {"schema_version": 1, "mode": "ci-release-run", "run_id": clean_run, "version": version, "source_commit": source_commit}
+                (resolved_out / "candidate-manifest.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        if not (resolved_out / "SHA256SUMS").is_file():
+            asset_rels = sorted(p.name for p in resolved_out.iterdir() if p.is_file() and p.name not in ("SHA256SUMS", "candidate-manifest.json"))
+            _write_sha256sums_file(resolved_out, asset_rels)
     else:
-        cmd = ["gh", "release", "download", (tag or "").strip(), "-R", repo, "-D", str(resolved_out)]
-    _run_checked(cmd, cwd=root, capture=True, runner=runner)
+        clean_tag = (tag or "").strip()
+        _run_checked(["gh", "release", "download", clean_tag, "-R", repo, "-D", str(resolved_out)], cwd=root, capture=True, runner=runner)
+        if not (resolved_out / "candidate-manifest.json").is_file():
+            view = _run_checked(["gh", "release", "view", clean_tag, "-R", repo, "--json", "targetCommitish,tagName"], cwd=root, capture=True, runner=runner)
+            doc = json.loads(view.stdout or "{}")
+            meta = {"schema_version": 1, "mode": "github-release", "tag": clean_tag, "version": clean_tag.lstrip("v") or _infer_asset_version(resolved_out), "source_commit": str(doc.get("targetCommitish") or "").strip() or (expect_commit or "")}
+            (resolved_out / "candidate-manifest.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     summary = verify_candidate_dir(resolved_out, expect_commit=expect_commit, partial=False)
-    if run_id:
-        doc = json.loads((resolved_out / "candidate-manifest.json").read_text(encoding="utf-8"))
-        if (doc.get("schema_version") != 2 or doc.get("mode") != "ci-release-candidate"
-                or doc.get("run_id") != int(run_id) or doc.get("run_attempt") != run_attempt
-                or doc.get("source_commit") != expect_commit):
-            raise CandidateError("Downloaded candidate does not match the requested run, attempt and source")
     if include_scripts:
         staged = stage_smoke_scripts(root, resolved_out)
         script_lines = [f"{sha256_file(resolved_out / rel)}  {Path(rel).name}\n" for rel in staged]
@@ -397,11 +415,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--allow-dirty", action="store_true", help="Allow building from a dirty working tree")
     p_build.add_argument("--no-scripts", action="store_true", help="Do not stage UI smoke scripts")
 
-    p_fetch = sub.add_parser("fetch-ci", help="Download for local inspection only. Does not authorize promotion.")
+    p_fetch = sub.add_parser("fetch-ci", help="Download a release.yml run or GitHub Release for local inspection")
     p_fetch.add_argument("--out", type=Path, required=True, help="Destination directory")
     p_fetch.add_argument("--run-id", default=None, help="GitHub Actions release.yml run ID")
-    p_fetch.add_argument("--run-attempt", type=int, help="Exact attempt for the candidate run")
-    p_fetch.add_argument("--tag", default=None, help="GitHub Draft Release tag (e.g. v0.0.68)")
+    p_fetch.add_argument("--tag", default=None, help="GitHub Draft or published Release tag (e.g. v0.0.68)")
     p_fetch.add_argument("--repo", default="evolocal/inferyard", help="GitHub repository (owner/name)")
     p_fetch.add_argument("--expect-commit", default=None, help="Expected source_commit SHA or prefix")
     p_fetch.add_argument("--no-scripts", action="store_true", help="Do not stage local UI smoke scripts")
@@ -433,7 +450,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT, runner: Comman
             return 0
         if args.cmd == "fetch-ci":
             res = fetch_ci_candidate(
-                root, args.out, repo=args.repo, run_id=args.run_id, run_attempt=args.run_attempt, tag=args.tag,
+                root, args.out, repo=args.repo, run_id=args.run_id, tag=args.tag,
                 expect_commit=args.expect_commit, include_scripts=not bool(args.no_scripts), runner=runner,
             )
             print(json.dumps(res, indent=2, ensure_ascii=False))

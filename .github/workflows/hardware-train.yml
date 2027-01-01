@@ -314,16 +314,19 @@ jobs:
           staged=false
           if [ -n "${R2_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ] && [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ]; then
             key="engines/staging/${SOURCE_SHA256}/repo-source.tar.gz"
+            size_bytes="$(wc -c < /tmp/daily-source/repo-source.tar.gz | tr -d '[:space:]')"
             if AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
-              python3 tools/release_r2_guard.py stage-source \
-                --file /tmp/daily-source/repo-source.tar.gz \
-                --bucket "${R2_BUCKET}" \
-                --key "${key}" \
-                --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+              python3 tools/r2_account_budget.py \
                 --account-id "${R2_ACCOUNT_ID}" \
+                --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+                --delta-bytes "${size_bytes}" \
                 --soft-gb 7.5 \
-                --hard-gb 9.0 \
-                --release-reserve-gb 1.2; then
+                --hard-gb 7.5 && \
+              AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
+              aws s3 cp /tmp/daily-source/repo-source.tar.gz "s3://${R2_BUCKET}/${key}" \
+                --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+                --content-type application/gzip \
+                --no-progress; then
               r2_url="https://updates.evolocal.ai/${key}"
               staged=true
             else

@@ -92,6 +92,27 @@ jobs:
             echo "::notice::CLOUDFLARE_API_TOKEN is unset; falling back to account-wide S3 ListBuckets budget audit (fail-closed if denied)."
           fi
 
+      - name: Prune aged superseded Studio release directories on R2
+        if: ${{ inputs.rollback_sha256 == '' && (github.event_name != 'workflow_dispatch' || inputs.prune == true) }}
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
+        run: |
+          args=(tools/publish_r2_release.py prune-old
+            --bucket "$R2_BUCKET"
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            --keep-releases 1
+            --safety-window-seconds 600)
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          mise exec -- python "${args[@]}"
+
       - name: Sync Tier 2 engine blobs and manifest to Cloudflare R2
         shell: bash
         env:

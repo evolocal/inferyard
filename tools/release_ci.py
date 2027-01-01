@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -175,6 +176,95 @@ def verify_dmg_entries(mount_point: Path) -> None:
         raise SystemExit(f"unexpected DMG entries: {entries}")
 
 
+_SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+_FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_TARGET_GO_MAP = {
+    "darwin-arm64": ("darwin", "arm64"),
+    "darwin-amd64": ("darwin", "amd64"),
+    "linux-amd64": ("linux", "amd64"),
+    "linux-arm64": ("linux", "arm64"),
+    "windows-amd64": ("windows", "amd64"),
+}
+
+
+def validate_release_source(
+    *,
+    root: Path,
+    version: str,
+    source_commit: str = "",
+    allow_existing_tag: bool = False,
+    check_remote_tag: bool = True,
+) -> dict[str, str]:
+    """Validate version, CHANGELOG section, main ancestry, and unused tag for a release commit."""
+    clean_version = version.strip().lstrip("v")
+    if _SEMVER_RE.fullmatch(clean_version) is None:
+        raise SystemExit(f"invalid release version: {version!r} (expected X.Y.Z)")
+    tag = f"v{clean_version}"
+
+    def _git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=check)
+
+    raw_ref = source_commit.strip() or "HEAD"
+    rev = _git("rev-parse", "--verify", f"{raw_ref}^{{commit}}", check=False)
+    if rev.returncode != 0:
+        raise SystemExit(f"cannot resolve source_commit {raw_ref!r}: {rev.stderr.strip()}")
+    commit = rev.stdout.strip().lower()
+    if _FULL_SHA_RE.fullmatch(commit) is None:
+        raise SystemExit(f"unexpected resolved commit SHA: {commit!r}")
+
+    base_ref = "origin/main" if _git("rev-parse", "--verify", "--quiet", "origin/main", check=False).returncode == 0 else "HEAD"
+    anc = _git("merge-base", "--is-ancestor", commit, base_ref, check=False)
+    if anc.returncode != 0:
+        raise SystemExit(f"source_commit {commit} is not an ancestor of {base_ref}")
+
+    ver_proc = _git("show", f"{commit}:studio/VERSION", check=False)
+    if ver_proc.returncode != 0 or ver_proc.stdout.strip() != clean_version:
+        raise SystemExit(
+            f"{commit}:studio/VERSION ({ver_proc.stdout.strip()!r}) does not match requested version {clean_version!r}"
+        )
+
+    cl_proc = _git("show", f"{commit}:CHANGELOG.md", check=False)
+    from release_notes import extract_changelog_section
+
+    if cl_proc.returncode != 0 or not extract_changelog_section(cl_proc.stdout, clean_version):
+        raise SystemExit(f"{commit}:CHANGELOG.md is missing non-empty highlights for {clean_version}")
+
+    if not allow_existing_tag:
+        local_tag = _git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}", check=False)
+        if local_tag.returncode == 0:
+            raise SystemExit(
+                f"tag {tag} already exists locally; bump version or use recover-release-r2.yml for R2 recovery"
+            )
+    if check_remote_tag and not allow_existing_tag:
+        ls = _git("ls-remote", "--tags", "origin", f"refs/tags/{tag}", check=False)
+        if ls.returncode != 0:
+            raise SystemExit(f"git ls-remote failed while checking tag {tag}: {ls.stderr.strip()}")
+        if ls.stdout.strip():
+            raise SystemExit(
+                f"tag {tag} already exists on origin; bump version or use recover-release-r2.yml for R2 recovery"
+            )
+
+    return {"version": clean_version, "tag": tag, "source_commit": commit}
+
+
+def verify_binary_vcs(binary: Path, *, expected_commit: str, target: str) -> None:
+    """Verify Go buildinfo VCS revision, clean status, and GOOS/GOARCH for a standalone binary."""
+    if target not in _TARGET_GO_MAP:
+        raise SystemExit(f"unsupported target for VCS check: {target!r}")
+    want_os, want_arch = _TARGET_GO_MAP[target]
+    proc = subprocess.run(["go", "version", "-m", "-json", str(binary)], capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise SystemExit(f"go version -m failed for {binary.name}: {proc.stderr.strip()}")
+    doc = json.loads(proc.stdout)
+    settings = {item["Key"]: item["Value"] for item in doc.get("Settings", []) if isinstance(item, dict) and "Key" in item}
+    if str(settings.get("vcs.revision") or "").lower() != expected_commit.strip().lower():
+        raise SystemExit(f"{binary.name}: vcs.revision={settings.get('vcs.revision')!r} != {expected_commit!r}")
+    if settings.get("vcs.modified") != "false":
+        raise SystemExit(f"{binary.name}: unexpected vcs.modified={settings.get('vcs.modified')!r} (expected 'false')")
+    if settings.get("GOOS") != want_os or settings.get("GOARCH") != want_arch:
+        raise SystemExit(f"{binary.name}: GOOS/GOARCH={settings.get('GOOS')}/{settings.get('GOARCH')} != {want_os}/{want_arch}")
+
+
 _REQUIRED_STUDIO_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "inferyard-studio-v*-darwin-arm64.dmg",
@@ -254,8 +344,11 @@ def _validate_release_asset_files(assets_dir: Path, *, expected_count: int = 13)
     return files, studio_version
 
 
-def generate_sha256sums(assets_dir: Path, *, expected_count: int = 13) -> Path:
-    files, _ = _validate_release_asset_files(assets_dir, expected_count=expected_count)
+def generate_sha256sums(assets_dir: Path, *, expected_version: str = "", expected_count: int = 13) -> Path:
+    files, asset_version = _validate_release_asset_files(assets_dir, expected_count=expected_count)
+    want_ver = expected_version.strip().lstrip("v")
+    if want_ver and asset_version != want_ver:
+        raise SystemExit(f"release asset version mismatch: expected {want_ver}, got {asset_version}")
     lines = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files]
     out = assets_dir / "SHA256SUMS"
     out.write_text("".join(lines), encoding="utf-8")
@@ -309,9 +402,20 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("verify-dmg-entries")
     sha_p = sub.add_parser("generate-sha256sums")
     sha_p.add_argument("assets_dir", type=Path, default=Path("release-assets"), nargs="?")
+    sha_p.add_argument("--expected-version", default="")
     ver_p = sub.add_parser("verify-sha256sums")
     ver_p.add_argument("assets_dir", type=Path, default=Path("release-assets"), nargs="?")
     ver_p.add_argument("--expected-version", default="")
+    val_p = sub.add_parser("validate-release-source")
+    val_p.add_argument("--version", required=True)
+    val_p.add_argument("--source-commit", default="")
+    val_p.add_argument("--allow-existing-tag", action="store_true")
+    val_p.add_argument("--skip-remote-tag-check", action="store_true")
+    val_p.add_argument("--out-json", type=Path, default=None)
+    vcs_p = sub.add_parser("verify-binary-vcs")
+    vcs_p.add_argument("binary", type=Path)
+    vcs_p.add_argument("--expected-commit", required=True)
+    vcs_p.add_argument("--target", required=True)
     args = parser.parse_args(argv)
 
     if args.cmd == "select-darwin-runner":
@@ -351,10 +455,27 @@ def main(argv: list[str] | None = None) -> int:
         verify_dmg_entries(Path(os.environ["MOUNT_POINT"]))
         return 0
     if args.cmd == "generate-sha256sums":
-        generate_sha256sums(args.assets_dir)
+        generate_sha256sums(args.assets_dir, expected_version=args.expected_version)
         return 0
     if args.cmd == "verify-sha256sums":
         verify_sha256sums(args.assets_dir, expected_version=args.expected_version)
+        return 0
+    if args.cmd == "validate-release-source":
+        outputs = validate_release_source(
+            root=Path.cwd(),
+            version=args.version,
+            source_commit=args.source_commit,
+            allow_existing_tag=args.allow_existing_tag,
+            check_remote_tag=not args.skip_remote_tag_check,
+        )
+        if args.out_json is not None:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(json.dumps(outputs, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(f"Validated release source: {outputs['tag']} @ {outputs['source_commit']}")
+        _write_github_output(outputs)
+        return 0
+    if args.cmd == "verify-binary-vcs":
+        verify_binary_vcs(args.binary, expected_commit=args.expected_commit, target=args.target)
         return 0
     return 1
 
