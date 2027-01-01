@@ -165,7 +165,9 @@ class WorkflowSparseCheckoutTests(unittest.TestCase):
         repo_version = (REPO_ROOT / "studio/VERSION").read_text(encoding="utf-8").strip()
         by_job = {
             job_name: entries
-            for job_name, entries, _ in _parse_sparse_checkouts(REPO_ROOT / ".github/workflows/release.yml")
+            for workflow in ("release.yml", "promote-release.yml")
+            for job_name, entries, _ in _parse_sparse_checkouts(REPO_ROOT / ".github/workflows" / workflow)
+            if workflow != "promote-release.yml" or job_name != "metadata"
         }
         self.assertTrue(
             {
@@ -220,6 +222,7 @@ class WorkflowSparseCheckoutTests(unittest.TestCase):
             _seed_release_assets(work / "release-assets", repo_version)
             for cmd in (
                 [sys.executable, "tools/release_ci.py", "generate-sha256sums", "release-assets"],
+                [sys.executable, "tools/release_delivery.py", "--help"],
                 [sys.executable, "tools/release_notes.py", "--help"],
                 [sys.executable, "tools/release_manifest.py", "--help"],
                 [sys.executable, "tools/release_r2_preflight.py", "--help"],

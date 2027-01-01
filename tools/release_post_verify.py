@@ -10,6 +10,7 @@ import re
 import sys
 import time
 from collections.abc import Callable, Sequence
+from http.client import HTTPException
 from pathlib import Path
 from urllib import error as url_error, parse as url_parse, request as url_request
 
@@ -25,6 +26,10 @@ from release_r2_smoke import (
     JsonData,
     STATUS_PASS,
     UrlOpener,
+    _HttpResponse,
+    parse_manifest,
+    parse_sha256sums,
+    required_binary_assets,
     derive_update_base,
     is_safe_url,
     run_smoke,
@@ -38,6 +43,14 @@ _USER_AGENT = "inferyard-post-release-verify/1.0"
 type SleepFn = Callable[[float], None]
 
 
+def _open(req: url_request.Request, timeout: float, opener: UrlOpener | None) -> _HttpResponse:
+    if opener is not None:
+        return opener(req, timeout=timeout)
+    if (url_parse.urlsplit(req.full_url).hostname or "").lower() in _LOCAL_HOSTS:
+        return url_request.build_opener(url_request.ProxyHandler({})).open(req, timeout=timeout)
+    return url_request.urlopen(req, timeout=timeout)
+
+
 def _fetch_bytes(
     url: str,
     *,
@@ -46,18 +59,13 @@ def _fetch_bytes(
 ) -> tuple[int | None, bytes, str]:
     req = url_request.Request(url, method="GET", headers={"User-Agent": _USER_AGENT})
     try:
-        host = (url_parse.urlsplit(req.full_url).hostname or "").lower()
-        stream = opener(req, timeout=timeout) if opener is not None else (
-            url_request.build_opener(url_request.ProxyHandler({})).open(req, timeout=timeout)
-            if host in _LOCAL_HOSTS else url_request.urlopen(req, timeout=timeout)
-        )
-        with stream as resp:
+        with _open(req, timeout, opener) as resp:
             return int(resp.status), resp.read(), ""
     except url_error.HTTPError as exc:
         code = int(exc.code)
         exc.close()
         return code, b"", f"HTTP {code}"
-    except (url_error.URLError, TimeoutError, OSError) as exc:
+    except (url_error.URLError, TimeoutError, OSError, HTTPException) as exc:
         detail = str(exc.reason) if isinstance(exc, url_error.URLError) else str(exc)
         return None, b"", f"network error: {detail}"
 
@@ -68,20 +76,74 @@ def _verify_checksums_digest(
     *,
     timeout: float,
     opener: UrlOpener | None,
-) -> tuple[bool, bool, str, str]:
+) -> tuple[bool, bool, str, str, bytes]:
     status, body, err = _fetch_bytes(checksums_url, timeout=timeout, opener=opener)
     if status != 200 or not body:
         detail = err or (f"HTTP {status}" if status is not None else "empty body")
-        return False, False, "", f"failed to fetch public SHA256SUMS ({checksums_url}): {detail}"
+        return False, False, "", f"failed to fetch public SHA256SUMS ({checksums_url}): {detail}", b""
     actual = hashlib.sha256(body).hexdigest()
     if actual != expected_sha256:
         return (
             False,
             True,
             actual,
-            f"public SHA256SUMS digest mismatch ({checksums_url}): expected={expected_sha256} actual={actual}",
+            f"public SHA256SUMS digest mismatch ({checksums_url}): expected={expected_sha256} actual={actual}", b"",
         )
-    return True, False, actual, ""
+    return True, False, actual, "", body
+
+
+def _download_digest(url: str, timeout: float, opener: UrlOpener | None) -> str:
+    req = url_request.Request(url, method="GET", headers={"User-Agent": _USER_AGENT, "Accept-Encoding": "identity"})
+    with _open(req, timeout, opener) as response:
+        if response.status != 200 or response.headers.get("Content-Range") is not None:
+            raise ValueError(f"expected complete HTTP 200, got {response.status}")
+        length = response.headers.get("Content-Length")
+        expected = int(length) if length is not None else None
+        digest = hashlib.sha256()
+        total = 0
+        while chunk := response.read(1024 * 1024):
+            digest.update(chunk)
+            total += len(chunk)
+            if expected is not None and total >= expected:
+                break
+        if not total or (expected is not None and total != expected):
+            raise ValueError("empty or incomplete response")
+        return digest.hexdigest()
+
+
+def _verify_downloads(tag: str, manifest_url: str, checksums: bytes, expected_sha: str,
+                      timeout: float, opener: UrlOpener | None, verified: dict[str, JsonData]) -> None:
+    names = required_binary_assets(tag[1:])
+    text = checksums.decode("utf-8")
+    sums, errors = parse_sha256sums(text)
+    if errors or set(sums) != set(names) or sum(bool(line.strip()) for line in text.splitlines()) != len(names):
+        raise ValueError("Pinned SHA256SUMS must contain each required binary exactly once")
+    status, raw, error = _fetch_bytes(manifest_url, timeout=timeout, opener=opener)
+    if status != 200:
+        raise ValueError(f"Cannot confirm release download URLs: {error}")
+    observed, _, assets, errors = parse_manifest(json.loads(raw))
+    if errors or observed != tag or set(assets) != {*names, "SHA256SUMS"}:
+        raise ValueError("Unexpected public release manifest during content verification")
+    primary = f"{derive_update_base(manifest_url)}/releases/{tag}"
+    fallback = f"https://github.com/evolocal/inferyard/releases/download/{tag}"
+    for name, urls in assets.items():
+        if urls != (f"{primary}/{name}", f"{fallback}/{name}"):
+            raise ValueError(f"Unexpected public download URLs for {name}")
+    sums["SHA256SUMS"] = expected_sha
+    for channel, base in (("r2", primary), ("github", fallback)):
+        results: dict[str, JsonData] = {}
+        verified[channel] = results
+        for name, expected in sums.items():
+            if name == "SHA256SUMS" and channel == "r2":
+                actual = hashlib.sha256(checksums).hexdigest()
+            else:
+                try:
+                    actual = _download_digest(f"{base}/{name}", timeout, opener)
+                except (OSError, HTTPException, ValueError) as exc:
+                    raise ValueError(f"{channel} download failed for {name}: {exc}") from exc
+            if actual != expected:
+                raise ValueError(f"{channel} digest mismatch for {name}: expected={expected} actual={actual}")
+            results[name] = actual
 
 
 def verify_post_release(
@@ -131,6 +193,7 @@ def verify_post_release(
     release_smoke: dict[str, JsonData] = {}
     engines_smoke: dict[str, JsonData] = {}
     cors_results: dict[str, JsonData] = {}
+    verified: dict[str, JsonData] = {}
     checksums_verified = False
     actual_checksum = ""
     attempts_used = 0
@@ -139,7 +202,7 @@ def verify_post_release(
     for attempt in range(1, attempts + 1):
         attempts_used = attempt
         attempt_errors: list[str] = []
-        ok_sha, hard_fail, actual_checksum, sha_err = _verify_checksums_digest(
+        ok_sha, hard_fail, actual_checksum, sha_err, checksums = _verify_checksums_digest(
             checksums_url, want_checksum, timeout=timeout, opener=opener
         )
         checksums_verified = ok_sha
@@ -204,8 +267,15 @@ def verify_post_release(
             else:
                 errors.append("R2 engine mirror smoke failed")
 
+    if converged and not errors:
+        try:
+            _verify_downloads(clean_tag, manifest_url, checksums, want_checksum, timeout, opener, verified)
+        except ValueError as exc:
+            errors.append(str(exc))
+
     return {
         "status": STATUS_PASS if not errors else "FAIL",
+        "verified_downloads": verified,
         "tag": clean_tag,
         "attempts": attempts_used,
         "converged": converged,
@@ -262,7 +332,8 @@ def main(
     if summary["status"] == STATUS_PASS:
         print(
             f"PASS: post-release verification {summary['tag']} "
-            f"(attempts={summary['attempts']}, checksums_verified={summary['checksums_sha256_verified']})"
+            f"(attempts={summary['attempts']}, checksums_verified={summary['checksums_sha256_verified']}, "
+            f"binaries_per_channel={len(required_binary_assets(str(summary['tag'])[1:]))})"
         )
         return 0
 

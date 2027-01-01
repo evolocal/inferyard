@@ -395,7 +395,7 @@ func TestRemoteNodeHostInterfacesAndHyperVFilter(t *testing.T) {
 	hub, err := remote.NewHub(remote.HubConfig{DataDir: filepath.Join(t.TempDir(), "hub-ifaces"), ListenAddr: ":0", CLIVersion: "0.0.25"})
 	mustOK(t, err, "NewHub")
 	mustOK(t, hub.Start(context.Background()), "hub.Start")
-	defer func() { _ = hub.Close() }()
+	defer func() { mustOK(t, hub.Close(), "close interface probe Hub") }()
 	session, err := hub.StartPairingSession(context.Background(), remote.PairingSessionOptions{})
 	mustOK(t, err, "StartPairingSession")
 	candidateSet := make(map[string]bool, len(session.Candidates))
@@ -437,7 +437,7 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 	mustOK(t, err, "NewHub")
 	mustOK(t, hub.Start(context.Background()), "hub.Start")
 	env.Options.RemoteHub = hub
-	svc := newTestService(t, env, 10*time.Second, false)
+	svc := newPairingService(t, env)
 
 	session, apiErr := svc.StartNodePairing(context.Background(), remote.PairingSessionOptions{})
 	mustAPI(t, apiErr, "StartNodePairing")
@@ -471,7 +471,9 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 	if udpPort != fmt.Sprint(remote.DefaultHubPort) {
 		joinStep = fmt.Sprintf("inferyardd node join %s --discover-port %s --state-dir <tmp-dir> --no-autostart", session.FormattedCode, udpPort)
 	}
-	t.Logf("=== LAN REAL E2E HUB READY === code=%s hub=%s udp=%s hosts=%v cmd=%s", session.FormattedCode, hub.Addr(), udpProvider.UDPAddr(), lanHosts, joinStep)
+	if os.Getenv("INFERYARD_LAN_READY_FILE") == "" {
+		t.Logf("=== LAN REAL E2E HUB READY === code=%s hub=%s udp=%s hosts=%v cmd=%s", session.FormattedCode, hub.Addr(), udpProvider.UDPAddr(), lanHosts, joinStep)
+	}
 
 	var pairReq remote.PairingRequest
 	waitUntil(t, parseEnvDuration("INFERYARD_LAN_WAIT_TIMEOUT", 3*time.Minute), 100*time.Millisecond, "remote LAN peer to join", func() bool {
@@ -488,11 +490,7 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 	creds, apiErr := svc.DecideNodePairing(remote.PairingDecision{RequestID: pairReq.RequestID, Option: remote.PairingApprove, DisplayName: "LAN-Real-E2E-Peer"})
 	mustAPI(t, apiErr, "DecideNodePairing")
 	if strings.TrimSpace(os.Getenv("INFERYARD_LAN_SKIP_AGENT")) != "1" {
-		waitNode(t, svc, creds.NodeID, parseEnvDuration("INFERYARD_LAN_AGENT_TIMEOUT", 60*time.Second), 150*time.Millisecond, "LAN peer online", func(s core.NodeSnapshot) bool { return s.Online })
-		snap, _ := svc.Node(creds.NodeID)
-		require(t, strings.Contains(snap.Record.Platform, "/"), "expected os/arch platform, got %q", snap.Record.Platform)
-		devResp, apiErr := svc.RefreshNodeDevice(context.Background(), creds.NodeID)
-		require(t, apiErr == nil && len(devResp.Snapshot) > 0, "cross-host RefreshNodeDevice failed: %+v %#v", devResp, apiErr)
+		verifyLANPeer(t, svc, hub, pairReq, creds.NodeID)
 	}
 }
 

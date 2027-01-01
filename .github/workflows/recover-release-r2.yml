@@ -2,6 +2,10 @@ name: Recover published release on R2
 on:
   workflow_dispatch:
     inputs:
+      promotion_run_id:
+        description: Authorized promotion run that published this release
+        type: string
+        required: true
       tag:
         description: Latest stable GitHub release tag
         type: string
@@ -37,7 +41,7 @@ jobs:
 
   recover:
     needs: [validate]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.ref_protected && github.repository_id == '1409506294' && github.workflow_sha == github.sha && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: github-release
@@ -46,6 +50,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      actions: read
     outputs:
       already_complete: ${{ steps.backfill.outputs.already_complete }}
       pending_uploads: ${{ steps.backfill.outputs.pending_uploads }}
@@ -58,6 +63,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: Verify prior approval and published release binding
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_WORKFLOW_ID: ${{ vars.RELEASE_RECOVERY_WORKFLOW_ID }}
+          PROMOTION_WORKFLOW_ID: ${{ vars.RELEASE_PROMOTION_WORKFLOW_ID }}
+          RELEASE_APPROVER_IDS: ${{ vars.RELEASE_APPROVER_IDS }}
+          PROMOTION_RUN_ID: ${{ inputs.promotion_run_id }}
+          COMMIT: ${{ inputs.commit }}
+          CHECKSUMS_SHA256: ${{ inputs.checksums_sha256 }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          RELEASE_CLAIMS_BUCKET: ${{ secrets.RELEASE_CLAIMS_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASE_CLAIMS_READ_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASE_CLAIMS_READ_SECRET_ACCESS_KEY }}
+        run: mise exec -- python tools/release_delivery.py recover
       - name: Verify the latest release and download its original assets
         env:
           GH_TOKEN: ${{ github.token }}

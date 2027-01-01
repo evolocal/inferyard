@@ -82,57 +82,11 @@ jobs:
 
   r2-preflight-estimate:
     name: R2 preflight estimate (read-only)
-    needs: metadata
-    if: ${{ false }}
+    if: github.event_name != 'workflow_dispatch'
+    permissions: {}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    environment: github-release
-    permissions:
-      contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/install.sh
-            scripts/install.ps1
-            tools/ensure_r2_cors.py
-            tools/publish_r2_release.py
-            tools/r2_account_budget.py
-            tools/r2_registry.py
-            tools/release_backfill.py
-            tools/release_r2_preflight.py
-            tools/release_r2_smoke.py
-          sparse-checkout-cone-mode: false
-      - name: Estimate R2 capacity, access conditions, and public CDN health
-        shell: bash
-        env:
-          TAG: ${{ needs.metadata.outputs.tag }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-            if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
-          done
-          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          python3 tools/release_r2_preflight.py \
-            --mode estimate \
-            --tag "$TAG" \
-            --bucket "$R2_BUCKET" \
-            --endpoint-url "$ENDPOINT" \
-            --account-id "$R2_ACCOUNT_ID" \
-            --install-sh scripts/install.sh \
-            --install-ps1 scripts/install.ps1 \
-            --staging-reserve-gb 0.25 \
-            --engine-reserve-gb 0.25 \
-            --summary-json /tmp/r2-preflight-estimate.json
+      - run: exit 1
 
   studio:
     name: Studio (${{ matrix.target }})
@@ -467,11 +421,16 @@ jobs:
           ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
         run: python3 tools/release_workflow.py reference
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: reference
         with:
           name: candidate-ref-${{ github.run_attempt }}
           path: candidate-ref.json
           retention-days: 7
           if-no-files-found: error
+      - name: Print acceptance input
+        env:
+          REFERENCE_ID: ${{ steps.reference.outputs.artifact-id }}
+        run: echo "Candidate reference artifact ID $REFERENCE_ID" >> "$GITHUB_STEP_SUMMARY"
 
   candidate-r2-preflight:
     name: Candidate public CDN & bundle preflight (no R2 secrets)
@@ -517,221 +476,23 @@ jobs:
             --summary-json /tmp/r2-candidate-preflight.json
 
   github-release:
-    needs: [metadata, r2-preflight-estimate, studio, candidate-bundle, candidate-r2-preflight]
-    if: >-
-      false && !failure() && !cancelled() && github.ref == 'refs/heads/main' &&
-      needs.studio.result == 'success' && needs.candidate-bundle.result == 'success' &&
-      needs.metadata.result == 'success' &&
-      needs.r2-preflight-estimate.result == 'success' &&
-      needs.candidate-r2-preflight.result == 'success'
+    if: github.event_name != 'workflow_dispatch'
+    permissions: {}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment: github-release
-    concurrency:
-      group: r2-updates-publish
-      cancel-in-progress: false
-    permissions:
-      contents: read
-    outputs:
-      checksums_sha256: ${{ steps.checksums.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          sparse-checkout: |
-            CHANGELOG.md
-            scripts/install.sh
-            scripts/install.ps1
-            tools/ensure_r2_cors.py
-            tools/publish_r2_release.py
-            tools/r2_account_budget.py
-            tools/r2_registry.py
-            tools/release_backfill.py
-            tools/release_ci.py
-            tools/release_host_lock.py
-            tools/release_manifest.py
-            tools/release_notes.py
-            tools/release_r2_preflight.py
-            tools/release_r2_smoke.py
-          sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          artifact-ids: ${{ needs.candidate-bundle.outputs.artifact_id }}
-          path: release-assets
-          merge-multiple: true
-      - name: Generate SHA256SUMS and verify artifact set
-        id: checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm release-assets/candidate-manifest.json
-          python3 tools/release_ci.py verify-sha256sums release-assets
-          sha="$(python3 -c 'import hashlib, pathlib; print(hashlib.sha256(pathlib.Path("release-assets/SHA256SUMS").read_bytes()).hexdigest())')"
-          echo "sha256=${sha}" >> "$GITHUB_OUTPUT"
-      - name: Refuse a release tag pointing at another source commit
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        env:
-          TAG: ${{ needs.metadata.outputs.tag }}
-          SOURCE_COMMIT: ${{ needs.metadata.outputs.source_commit }}
-        with:
-          script: |
-            let ref;
-            try {
-              ref = (await github.rest.git.getRef({ ...context.repo, ref: `tags/${process.env.TAG}` })).data;
-            } catch (error) {
-              throw error;
-            }
-            let object = ref.object;
-            while (object.type === 'tag') {
-              object = (await github.rest.git.getTag({ ...context.repo, tag_sha: object.sha })).data.object;
-            }
-            if (object.type !== 'commit' || object.sha !== process.env.SOURCE_COMMIT) {
-              throw new Error(`Release tag ${process.env.TAG} points at another commit (${object.sha})`);
-            }
-      - name: Build release notes
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.metadata.outputs.tag }}
-          VERSION: ${{ needs.metadata.outputs.version }}
-          SOURCE_COMMIT: ${{ needs.metadata.outputs.source_commit }}
-        run: |
-          gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$SOURCE_COMMIT" --jq .body > generated-notes.md
-          git show "$SOURCE_COMMIT:CHANGELOG.md" > candidate-changelog.md
-          python3 tools/release_notes.py --version "$VERSION" --changelog candidate-changelog.md --generated generated-notes.md --out release-notes.md
-      - name: Preflight R2 capacity, access conditions, and public CDN before publishing
-        if: github.ref == 'refs/heads/main' && github.ref_protected && needs.r2-preflight-estimate.result == 'success'
-        shell: bash
-        env:
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.metadata.outputs.tag }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-            if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
-          done
-          python3 tools/release_manifest.py --tag "$TAG" --repo "$GH_REPO" --notes-file release-notes.md --assets-dir release-assets --out latest.json
-          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          python3 tools/release_r2_preflight.py \
-            --mode release \
-            --tag "$TAG" \
-            --bucket "$R2_BUCKET" \
-            --endpoint-url "$ENDPOINT" \
-            --account-id "$R2_ACCOUNT_ID" \
-            --assets-dir release-assets \
-            --manifest latest.json \
-            --install-sh scripts/install.sh \
-            --install-ps1 scripts/install.ps1 \
-            --staging-reserve-gb 0.25 \
-            --engine-reserve-gb 0.25 \
-            --summary-json /tmp/r2-release-preflight.json
-      - name: Publish GitHub Release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.metadata.outputs.tag }}
-          SOURCE_COMMIT: ${{ needs.metadata.outputs.source_commit }}
-        run: |
-          set -euo pipefail
-          gh release create "$TAG" release-assets/* --verify-tag --target "$SOURCE_COMMIT" --title "$TAG" --notes-file release-notes.md
-      - name: Publish release assets and latest.json to Cloudflare R2
-        if: github.ref == 'refs/heads/main' && github.ref_protected && needs.r2-preflight-estimate.result == 'success'
-        shell: bash
-        env:
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.metadata.outputs.tag }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-            if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
-          done
-          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          python3 tools/publish_r2_release.py \
-            --tag "$TAG" \
-            --bucket "$R2_BUCKET" \
-            --endpoint-url "$ENDPOINT" \
-            --account-id "$R2_ACCOUNT_ID" \
-            --enforce-account-budget \
-            --incremental \
-            --recheck-budget-before-manifest \
-            --staging-reserve-gb 0.25 \
-            --engine-reserve-gb 0.25 \
-            --keep-releases 0 \
-            --assets-dir release-assets \
-            --manifest latest.json \
-            --install-sh scripts/install.sh \
-            --install-ps1 scripts/install.ps1
-          python3 tools/ensure_r2_cors.py \
-            --bucket "$R2_BUCKET" \
-            --endpoint-url "$ENDPOINT" \
-            --public-probe-url "https://updates.evolocal.ai/latest.json" \
-            --public-probe-url "https://updates.evolocal.ai/releases/${TAG}/SHA256SUMS"
+      - run: exit 1
 
-  post-release-verify:
-    name: Post-release R2 & CDN verification
-    needs: [metadata, github-release]
-    if: >-
-      !failure() &&
-      !cancelled() &&
-      needs.metadata.result == 'success' &&
-      needs.github-release.result == 'success'
+  post-release-cleanup:
+    name: Deferred R2 old-release cleanup
+    if: github.event_name != 'workflow_dispatch'
+    permissions: {}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    outputs:
-      verified_at: ${{ steps.verify.outputs.verified_at }}
-    env:
-      MISE_DISABLE_TOOLS: go,uv
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            mise.toml
-            tools/ensure_r2_cors.py
-            tools/release_post_verify.py
-            tools/release_r2_smoke.py
-          sparse-checkout-cone-mode: false
-      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-        with:
-          cache: true
-      - name: Verify published R2 release, CORS, fallback and engine mirror
-        id: verify
-        shell: bash
-        env:
-          EXPECTED_TAG: ${{ needs.metadata.outputs.tag }}
-          EXPECTED_CHECKSUMS_SHA256: ${{ needs.github-release.outputs.checksums_sha256 }}
-        run: |
-          set -euo pipefail
-          mise exec -- python tools/release_post_verify.py \
-            --tag "$EXPECTED_TAG" \
-            --expected-checksums-sha256 "$EXPECTED_CHECKSUMS_SHA256" \
-            --summary-json /tmp/r2-post-release-verify.json
-          echo "verified_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      - run: exit 1
 
   verify-gate:
     name: Enforce post-release verification outcome
-    needs: [metadata, r2-preflight-estimate, studio, candidate-bundle, candidate-r2-preflight, github-release, post-release-verify]
+    needs: [metadata, r2-preflight-estimate, studio, candidate-bundle, candidate-r2-preflight, github-release, post-release-cleanup]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -747,9 +508,6 @@ jobs:
       - name: Verify release workflow outcome
         shell: bash
         env:
-          IS_DRAFT: "false"
-          CANDIDATE_ONLY: "true"
-          ALLOW_RELEASE: "false"
           TRUSTED_REF: ${{ github.ref == 'refs/heads/main' && github.ref_protected }}
           METADATA_RESULT: ${{ needs.metadata.result }}
           PREFLIGHT_ESTIMATE_RESULT: ${{ needs.r2-preflight-estimate.result }}
@@ -757,99 +515,5 @@ jobs:
           CANDIDATE_RESULT: ${{ needs.candidate-bundle.result }}
           CANDIDATE_PREFLIGHT_RESULT: ${{ needs.candidate-r2-preflight.result }}
           RELEASE_RESULT: ${{ needs.github-release.result }}
-          VERIFY_RESULT: ${{ needs.post-release-verify.result }}
-        run: python3 tools/release_verify_gate.py --mode release
-
-  cache-safety-window:
-    name: Wait for latest.json cache safety window
-    needs: [metadata, github-release, post-release-verify]
-    if: >-
-      !failure() &&
-      !cancelled() &&
-      needs.metadata.result == 'success' &&
-      false &&
-      needs.github-release.result == 'success' &&
-      needs.post-release-verify.result == 'success' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            tools/r2_account_budget.py
-            tools/release_r2_guard.py
-            tools/release_r2_smoke.py
-          sparse-checkout-cone-mode: false
-      - name: Wait outside R2 write lock until post-verification cache safety window elapses
-        shell: bash
-        env:
-          EXPECTED_TAG: ${{ needs.metadata.outputs.tag }}
-          VERIFIED_AT: ${{ needs.post-release-verify.outputs.verified_at }}
-          EXPECTED_CHECKSUMS_SHA256: ${{ needs.github-release.outputs.checksums_sha256 }}
-        run: |
-          set -euo pipefail
-          python3 tools/release_r2_guard.py wait-cache-window \
-            --tag "$EXPECTED_TAG" \
-            --verified-at "$VERIFIED_AT" \
-            --expected-checksums-sha256 "$EXPECTED_CHECKSUMS_SHA256" \
-            --safety-window-seconds 360
-
-  post-release-cleanup:
-    name: Deferred R2 old-release cleanup
-    needs: [metadata, github-release, post-release-verify, cache-safety-window]
-    if: >-
-      !failure() &&
-      !cancelled() &&
-      needs.metadata.result == 'success' &&
-      false &&
-      needs.github-release.result == 'success' &&
-      needs.post-release-verify.result == 'success' &&
-      needs.cache-safety-window.result == 'success' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment: github-release
-    concurrency:
-      group: r2-updates-publish
-      cancel-in-progress: false
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            tools/r2_account_budget.py
-          sparse-checkout-cone-mode: false
-      - name: Prune superseded R2 release directories after verification and safety window
-        shell: bash
-        env:
-          EXPECTED_TAG: ${{ needs.metadata.outputs.tag }}
-          VERIFIED_AT: ${{ needs.post-release-verify.outputs.verified_at }}
-          EXPECTED_CHECKSUMS_SHA256: ${{ needs.github-release.outputs.checksums_sha256 }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          set -euo pipefail
-          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
-            if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
-          done
-          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          python3 tools/r2_account_budget.py \
-            --prune-releases-bucket "$R2_BUCKET" \
-            --endpoint-url "$ENDPOINT" \
-            --account-id "$R2_ACCOUNT_ID" \
-            --keep-releases 1 \
-            --expected-tag "$EXPECTED_TAG" \
-            --verified-at "$VERIFIED_AT" \
-            --expected-checksums-sha256 "$EXPECTED_CHECKSUMS_SHA256" \
-            --safety-window-seconds 360 \
-            --require-public-latest
+          CLEANUP_RESULT: ${{ needs.post-release-cleanup.result }}
+        run: python3 tools/release_verify_gate.py --mode candidate

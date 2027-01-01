@@ -148,10 +148,21 @@ def evaluate_recovery_gate(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--mode", choices=("release", "recover"), required=True)
+    parser.add_argument("--mode", choices=("release", "recover", "promotion", "candidate"), required=True)
     args = parser.parse_args(list(argv) if argv is not None else None)
     try:
-        if args.mode == "release":
+        if args.mode in ("promotion", "candidate"):
+            keys = ("RELEASE_RESULT", "VERIFY_RESULT") if args.mode == "promotion" else (
+                "STUDIO_RESULT", "CANDIDATE_RESULT", "CANDIDATE_PREFLIGHT_RESULT",
+            )
+            errors = [f"{name} did not succeed" for name in ("METADATA_RESULT", *keys) if os.environ.get(name) != "success"]
+            if args.mode == "candidate":
+                if os.environ.get("TRUSTED_REF") != "true":
+                    errors.append("untrusted candidate workflow")
+                for job in ("PREFLIGHT_ESTIMATE_RESULT", "RELEASE_RESULT", "CLEANUP_RESULT"):
+                    if os.environ.get(job) != "skipped":
+                        errors.append(f"{job} must be skipped for candidates")
+        elif args.mode == "release":
             errors = evaluate_release_gate(
                 is_draft=_parse_bool(os.environ.get("IS_DRAFT", "")),
                 candidate_only=_parse_bool(os.environ.get("CANDIDATE_ONLY", "")),
