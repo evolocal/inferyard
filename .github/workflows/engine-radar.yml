@@ -679,7 +679,7 @@ jobs:
             --manifest-json /tmp/engine-mirror-manifest.json \
             --verified-json "${VERIFIED_FILE}" \
             --bucket "${R2_BUCKET}" --account-id "${R2_ACCOUNT_ID}" --endpoint-url "${ENDPOINT}" \
-            --soft-gb 7.5 --hard-gb 9.0 --grace-days 14 --keep-releases 1 --keep-snapshots 20 --prune
+            --soft-gb 7.5 --hard-gb 9.0 --grace-days 1 --keep-releases 1 --keep-snapshots 20 --prune
           mise exec -- python tools/ensure_r2_cors.py \
             --bucket "${R2_BUCKET}" --endpoint-url "${ENDPOINT}" \
             --public-probe-url "https://updates.evolocal.ai/engines/verified.json"
@@ -732,7 +732,7 @@ jobs:
             --manifest-json /tmp/engine-mirror-manifest.json \
             --verified-json "${VERIFIED_FILE}" \
             --bucket "${R2_BUCKET}" --account-id "${R2_ACCOUNT_ID}" --endpoint-url "${ENDPOINT}" \
-            --soft-gb 7.5 --hard-gb 9.0 --grace-days 14 --keep-releases 1 --keep-snapshots 20 --prune
+            --soft-gb 7.5 --hard-gb 9.0 --grace-days 1 --keep-releases 1 --keep-snapshots 20 --prune
           mise exec -- python tools/ensure_r2_cors.py \
             --bucket "${R2_BUCKET}" --endpoint-url "${ENDPOINT}" \
             --public-probe-url "https://updates.evolocal.ai/engines/verified.json"

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -301,6 +302,82 @@ class SyncR2EngineSnapshotTests(unittest.TestCase):
                 )
         self.assertEqual(state["engines/manifest.json"], prev_manifest)
         self.assertEqual(state["engines/verified.json"], live_verified)
+
+    def test_default_one_day_grace_period_enforced_across_tool_and_workflows(self) -> None:
+        self.assertEqual(sync_mod.DEFAULT_GRACE_DAYS, 1)
+        now = datetime(2027, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        active_payload = b"active-engine"
+        active_sha = _sha(active_payload)
+        active_key = f"engines/blobs/{active_sha}/active.tar.gz"
+        fresh_orphan = f"engines/blobs/{'4' * 64}/twelve-hours-old.tar.gz"
+        expired_orphan = f"engines/blobs/{'5' * 64}/two-days-old.tar.gz"
+
+        existing_blobs = [
+            {"Key": active_key, "Size": len(active_payload)},
+            {"Key": fresh_orphan, "Size": 100},
+            {"Key": expired_orphan, "Size": 200},
+        ]
+        prev_manifest = {
+            "schema_version": 1, "tier": "tier2", "mirror_base": "https://updates.evolocal.ai",
+            "total_bytes": 0, "assets": [],
+            "retired": [
+                {"r2_key": fresh_orphan, "sha256": "4" * 64, "bytes": 100, "retired_at": "2027-01-01T00:00:00Z"},
+                {"r2_key": expired_orphan, "sha256": "5" * 64, "bytes": 200, "retired_at": "2026-12-30T12:00:00Z"},
+            ],
+        }
+        desired_manifest = {
+            "schema_version": 1, "tier": "tier2", "mirror_base": "https://updates.evolocal.ai",
+            "total_bytes": len(active_payload), "retired": [],
+            "assets": [{
+                "id": "active", "family": "llama.cpp", "release_id": "b5000", "platform": "darwin-arm64",
+                "role": "runtime", "filename": "active.tar.gz",
+                "upstream_url": "https://github.com/ggml-org/llama.cpp/releases/download/b5000/active.tar.gz",
+                "r2_key": active_key, "r2_url": f"https://updates.evolocal.ai/{active_key}",
+                "sha256": active_sha, "bytes": len(active_payload),
+            }],
+        }
+        deleted: list[str] = []
+
+        def fake_runner(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["aws", "s3api", "list-buckets"]:
+                return _cp(0, json.dumps({"Buckets": [{"Name": BUCKET}]}))
+            if cmd[:3] == ["aws", "s3api", "list-objects-v2"]:
+                prefix = cmd[cmd.index("--prefix") + 1] if "--prefix" in cmd else ""
+                items = existing_blobs if prefix in ("", "engines/blobs/") else []
+                return _cp(0, json.dumps({"Contents": items, "IsTruncated": False}))
+            if cmd[:3] == ["aws", "s3", "cp"] and cmd[4] == "-":
+                if cmd[3].endswith("/engines/manifest.json"):
+                    return _cp(0, json.dumps(prev_manifest))
+                return _cp(1, stderr="404 Not Found")
+            if cmd[:3] == ["aws", "s3", "cp"]:
+                return _cp(0)
+            if cmd[:3] == ["aws", "s3", "rm"]:
+                deleted.append(cmd[3].removeprefix(f"s3://{BUCKET}/"))
+                return _cp(0)
+            raise AssertionError(f"unexpected cmd: {cmd}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mpath = Path(tmp) / "manifest.json"
+            mpath.write_text(json.dumps(desired_manifest), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": ""}, clear=False):
+                rc = sync_mod.sync_r2_engines(
+                    bucket=BUCKET, endpoint_url=ENDPOINT, manifest_json=mpath,
+                    prune=True, keep_releases=1, now=now, runner=fake_runner,
+                )
+        self.assertEqual(rc, 0)
+        self.assertEqual(deleted, [expired_orphan])
+
+        repo_root = Path(__file__).resolve().parent.parent
+        radar_yml = (repo_root / ".github/workflows/engine-radar.yml").read_text(encoding="utf-8")
+        sync_yml = (repo_root / ".github/workflows/sync-r2-engines.yml").read_text(encoding="utf-8")
+        self.assertNotIn("--grace-days 14", radar_yml)
+        self.assertEqual(radar_yml.count("--grace-days 1"), 2)
+        self.assertNotIn("inputs.grace_days || '14'", sync_yml)
+        self.assertIn("inputs.grace_days || '1'", sync_yml)
+        self.assertRegex(
+            sync_yml,
+            r"grace_days:\s*\n\s*description:[^\n]*\n\s*type:\s*string\s*\n\s*default:\s*\"1\"",
+        )
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ on:
       grace_days:
         description: Grace period in days before pruning retired engine blobs
         type: string
-        default: "14"
+        default: "1"
       keep_snapshots:
         description: Number of immutable verified.json snapshots to retain when pruning
         type: string
@@ -110,7 +110,7 @@ jobs:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
           PRUNE: ${{ github.event_name != 'workflow_dispatch' || inputs.prune == true }}
           KEEP_RELEASES: ${{ inputs.keep_releases || '1' }}
-          GRACE_DAYS: ${{ inputs.grace_days || '14' }}
+          GRACE_DAYS: ${{ inputs.grace_days || '1' }}
           KEEP_SNAPSHOTS: ${{ inputs.keep_snapshots || '20' }}
           ROLLBACK_SHA256: ${{ inputs.rollback_sha256 || '' }}
         run: |
