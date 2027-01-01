@@ -181,6 +181,94 @@
       "speed_tps": 171.75,
       "suite": "agent-interaction",
       "total": 5
+    },
+    {
+      "agent_id": "dima",
+      "agent_metrics": {
+        "actual_context_max_tokens": 146127,
+        "actual_context_median_tokens": 144856,
+        "actual_context_min_tokens": 139118,
+        "agent_id": "dima",
+        "agent_overhead_s": 1.0320989579999988,
+        "agent_prefix_stability": 0.9999951070611743,
+        "agent_version": "dimcode 0.1.0-alpha.42",
+        "cache_hit_rate": 0.9933365597520817,
+        "cold_prefill_tps": 3426.587509189751,
+        "cold_ttft_s": 41.230076916,
+        "compaction_count": 0,
+        "completion_status": "completed",
+        "context_tier": 204800,
+        "decode_curve": [
+          {
+            "bucket": "128k",
+            "decode_tps_median": 175.42666757326444,
+            "max_tokens": 146127,
+            "min_tokens": 139118,
+            "turns": 7,
+            "warm_ttft_median_ms": 158.8835205
+          }
+        ],
+        "decode_tps_median": 175.42666757326444,
+        "incremental_prefill_tps": 2031.6642188743072,
+        "model_time_s": 53.788967292,
+        "prefill_source": "engine",
+        "primary_turns": 7,
+        "protocol_errors": 0,
+        "protocol_mode": "native_chat",
+        "scenario_id": "agent-repo-debug-v1",
+        "sweet_spot_reached": false,
+        "total_tool_calls": 15,
+        "valid_tool_call_rate": 1,
+        "wall_time_s": 54.82106625,
+        "warm_ttft_p50_ms": 158.8835205,
+        "warm_ttft_p95_ms": 1045.8301984999998
+      },
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "context_size": 204800,
+      "decode_tps": 175.43,
+      "engine": "splash",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 158.88,
+      "latency_p95_ms": 1045.83,
+      "launch_config": {
+        "command": [
+          "splash",
+          "serve",
+          "--model",
+          "<model>",
+          "--max-context",
+          "204800",
+          "--served-model-name",
+          "Qwen4-35B-A3B-GSQ-RCO-IQ3_S",
+          "--announce-served-name",
+          "--no-webui",
+          "--max-concurrent-requests",
+          "1"
+        ],
+        "context_size": 204800,
+        "startup_args": [
+          "--served-model-name",
+          "Qwen4-35B-A3B-GSQ-RCO-IQ3_S",
+          "--announce-served-name",
+          "--no-webui",
+          "--max-concurrent-requests",
+          "1"
+        ]
+      },
+      "measured_at": "2027-01-01T04:30:24.102502+00:00",
+      "pass_rate": 1,
+      "passed": 5,
+      "peak_mem_bytes": 2161262592,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "agent-dima-20270101T042929Z-59155a2c",
+      "speed_metric": "decode_tps",
+      "speed_tps": 175.43,
+      "suite": "agent-interaction",
+      "total": 5
     }
   ],
   "schema_version": 1
