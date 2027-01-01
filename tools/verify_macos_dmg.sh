@@ -4,6 +4,7 @@ set -euo pipefail
 : "${VERSION:?VERSION is required}"
 : "${MOUNT_POINT:?MOUNT_POINT is required}"
 
+tools_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$MOUNT_POINT"
 hdiutil attach \
   "dist/studio-darwin-arm64/inferyard-studio-v${VERSION}-darwin-arm64.dmg" \
@@ -16,10 +17,10 @@ cli_binary="$MOUNT_POINT/InferYard Studio.app/Contents/MacOS/inferyard"
 test -x "$cli_binary"
 bundled_daemon="$MOUNT_POINT/InferYard Studio.app/Contents/MacOS/inferyardd"
 test -x "$bundled_daemon"
-mise exec -- python ../tools/release_ci.py verify-dmg-entries
+mise exec -- python "$tools_dir/release_ci.py" verify-dmg-entries
 if [ "${MACOS_SIGNED:-false}" = "true" ]; then
   : "${APPLE_TEAM_ID:?APPLE_TEAM_ID is required when MACOS_SIGNED=true}"
-  mise exec -- python ../tools/macos_sign.py verify \
+  mise exec -- python -I "$tools_dir/macos_sign.py" verify \
     --dmg "dist/studio-darwin-arm64/inferyard-studio-v${VERSION}-darwin-arm64.dmg" \
     --app "$MOUNT_POINT/InferYard Studio.app" \
     --cli "$cli_binary" \

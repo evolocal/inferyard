@@ -633,13 +633,18 @@
     {
       "id": "release-artifacts-publish",
       "mode": "release_artifacts",
-      "trigger": "push tag v*, workflow_dispatch",
-      "target": "github-releases + r2-updates-cdn",
+      "trigger": "workflow_dispatch on protected main with a merged version PR and pinned product commit",
+      "target": "github-actions-ci (sealed candidate only, publication disabled)",
       "workflows": [
         ".github/workflows/release.yml"
       ],
       "source_refs": [
         ".github/workflows/release.yml",
+        "tools/release.py",
+        "tools/release_source.py",
+        "tools/release_identity.py",
+        "tools/release_workflow.py",
+        "studio/scripts/package.py",
         "tools/publish_r2_release.py",
         "tools/r2_account_budget.py",
         "tools/release_post_verify.py",

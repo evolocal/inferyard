@@ -39,10 +39,6 @@ def _runner_opener(body: bytes) -> Callable[[urllib.request.Request], _FakeResp]
 
 
 class ReleaseCITests(unittest.TestCase):
-    def _seed_version(self, root: Path, studio: str) -> None:
-        (root / "studio").mkdir(parents=True, exist_ok=True)
-        (root / "studio/VERSION").write_text(f"{studio}\n", encoding="utf-8")
-
     def _seed_release_assets(self, assets: Path, version: str = "0.0.45") -> dict[str, bytes]:
         assets.mkdir(parents=True, exist_ok=True)
         payloads = {
@@ -56,29 +52,11 @@ class ReleaseCITests(unittest.TestCase):
         return payloads
 
     def test_validate_version_tag_push_dispatch_and_rejections(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            with self.assertRaises(SystemExit):
-                release_ci.validate_version(root, event_name="push", ref="refs/tags/v0.0.41", ref_type="tag", ref_name="v0.0.41")
+        for retired in ("validate-version", "write-candidate-manifest"):
+            with self.subTest(command=retired), mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as error:
+                release_ci.main([retired])
+            self.assertEqual(error.exception.code, 2)
 
-            self._seed_version(root, "0.0.41")
-            out = release_ci.validate_version(root, event_name="push", ref="refs/tags/v0.0.41", ref_type="tag", ref_name="v0.0.41")
-            self.assertEqual(out, {"version": "0.0.41", "tag": "v0.0.41", "allow_release": "true", "is_tag_push": "true"})
-
-            main_d = release_ci.validate_version(root, event_name="workflow_dispatch", ref="refs/heads/main", ref_type="branch", ref_name="main")
-            self.assertEqual((main_d["allow_release"], main_d["is_tag_push"]), ("true", "false"))
-            cand_d = release_ci.validate_version(root, event_name="workflow_dispatch", ref="refs/heads/main", ref_type="branch", ref_name="main", candidate_only=True)
-            self.assertEqual((cand_d["allow_release"], cand_d["is_tag_push"]), ("false", "false"))
-            feat_d = release_ci.validate_version(root, event_name="workflow_dispatch", ref="refs/heads/feat/demo", ref_type="branch", ref_name="feat/demo")
-            self.assertEqual(feat_d["allow_release"], "false")
-
-            with self.assertRaisesRegex(SystemExit, "unexpected push ref"):
-                release_ci.validate_version(root, event_name="push", ref="refs/heads/main", ref_type="branch", ref_name="main")
-
-            for bad in ("", "v0.0.41", "0.0.41\n0.0.42", "0.0.40"):
-                self._seed_version(root, bad)
-                with self.subTest(bad=bad), self.assertRaises(SystemExit):
-                    release_ci.validate_version(root, event_name="push", ref="refs/tags/v0.0.41", ref_type="tag", ref_name="v0.0.41")
 
     def test_select_darwin_runner_api_and_fallback(self) -> None:
         build_labels = [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}, {"name": "macos-build"}]
@@ -216,17 +194,36 @@ class ReleaseCITests(unittest.TestCase):
             self.assertEqual(release_ci.generate_sha256sums(assets).read_text(encoding="utf-8").splitlines(), expected)
             self.assertEqual(release_ci.generate_sha256sums(assets).read_text(encoding="utf-8").splitlines(), expected)
 
-            sha = "a" * 40
-            mpath = release_ci.write_candidate_manifest(
-                assets, version="0.0.45", source_commit=sha, ref="refs/heads/main", run_id="12345"
-            )
-            doc = json.loads(mpath.read_text(encoding="utf-8"))
-            self.assertEqual((doc["version"], doc["source_commit"], doc["run_id"], len(doc["assets"])), ("0.0.45", sha, "12345", 13))
-            self.assertEqual(release_ci.generate_sha256sums(assets).read_text(encoding="utf-8").splitlines(), expected)
-            with self.assertRaisesRegex(SystemExit, "invalid candidate source_commit"):
-                release_ci.write_candidate_manifest(assets, version="0.0.45", source_commit="not-a-sha", ref="refs/heads/main")
-            with self.assertRaisesRegex(SystemExit, "does not match asset set"):
-                release_ci.write_candidate_manifest(assets, version="0.0.46", source_commit=sha, ref="refs/heads/main")
+            self.assertEqual(release_ci.verify_sha256sums(assets, expected_version="0.0.45"), assets / "SHA256SUMS")
+            with self.assertRaisesRegex(SystemExit, "version mismatch"):
+                release_ci.verify_sha256sums(assets, expected_version="0.0.46")
+
+    def test_candidate_checksums_reject_stale_extra_and_ambiguous_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            directory = Path(td)
+            self._seed_release_assets(directory)
+            with self.assertRaisesRegex(SystemExit, "SHA256SUMS missing"):
+                release_ci.verify_sha256sums(directory)
+            sums = release_ci.generate_sha256sums(directory)
+            original = sums.read_bytes()
+            first, *rest = original.splitlines(keepends=True)
+            for content, reason in ((first + original, "duplicate"), (b"bad  unknown\n", "malformed"),
+                                    (b"".join(rest), "file set mismatch")):
+                sums.write_bytes(content)
+                with self.subTest(reason=reason), self.assertRaisesRegex(SystemExit, reason):
+                    release_ci.verify_sha256sums(directory)
+                self.assertEqual(sums.read_bytes(), content)
+            sums.write_bytes(original)
+            self.assertEqual(release_ci.verify_sha256sums(directory), sums)
+            self.assertEqual(sums.read_bytes(), original)
+            manifest = directory / "candidate-manifest.json"
+            manifest.write_bytes(b"{}")
+            self.assertEqual(release_ci.verify_sha256sums(directory), sums)
+            self.assertEqual(manifest.read_bytes(), b"{}")
+            (directory / "candidate-ref.json").write_bytes(b"{}")
+            with self.assertRaisesRegex(SystemExit, "expected 13 release assets"):
+                release_ci.verify_sha256sums(directory)
+            self.assertEqual(sums.read_bytes(), original)
 
     def test_generate_sha256sums_rejects_invalid_asset_sets(self) -> None:
         for kind in ("inferyardd", "inferyard"):

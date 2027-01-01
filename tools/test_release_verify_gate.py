@@ -243,7 +243,7 @@ class ReleaseVerifyGateTests(unittest.TestCase):
             1,
         )
 
-        draft_runs = _eval_gha_job_runs(
+        verify_despite_legacy_draft_input = _eval_gha_job_runs(
             rel_verify_if,
             ancestor_results={"metadata": "success", "studio": "success", "github-release": "success"},
             direct_results={"metadata": "success", "github-release": "success"},
@@ -252,7 +252,9 @@ class ReleaseVerifyGateTests(unittest.TestCase):
             event_name="workflow_dispatch",
             ref="refs/heads/main",
         )
-        self.assertFalse(draft_runs)
+        self.assertTrue(verify_despite_legacy_draft_input)
+        self.assertNotIn("inputs.draft", release_yml)
+        self.assertNotIn("inputs.candidate_only", release_yml)
 
         rec_verify_if = _extract_job_if(_extract_job_block(recover_yml, "post-release-verify"))
         rec_gate_if = _extract_job_if(_extract_job_block(recover_yml, "verify-gate"))
@@ -293,9 +295,11 @@ class ReleaseVerifyGateTests(unittest.TestCase):
         gh_release_block = _extract_job_block(release_yml, "github-release")
         gh_release_if = _extract_job_if(gh_release_block)
         cleanup_if = _extract_job_if(_extract_job_block(release_yml, "post-release-cleanup"))
-        self.assertIn("needs: [metadata, r2-preflight-estimate, studio]", gh_release_block)
+        self.assertIn("needs: [metadata, r2-preflight-estimate, studio, candidate-bundle, candidate-r2-preflight]", gh_release_block)
 
-        for est_res, expected_runs in (("failure", False), ("skipped", False), ("success", True)):
+        self.assertIn("needs.r2-preflight-estimate.result == 'success'", gh_release_if)
+        self.assertIn("needs.candidate-r2-preflight.result == 'success'", gh_release_if)
+        for est_res, expected_runs in (("failure", False), ("skipped", False), ("success", False)):
             with self.subTest(formal_estimate=est_res):
                 runs = _eval_gha_job_runs(
                     gh_release_if,
@@ -317,7 +321,7 @@ class ReleaseVerifyGateTests(unittest.TestCase):
             event_name="workflow_dispatch",
             ref="refs/heads/main",
         )
-        self.assertTrue(draft_runs)
+        self.assertFalse(draft_runs)
 
         cleanup_on_failed_release = _eval_gha_job_runs(
             cleanup_if,
@@ -380,7 +384,7 @@ class ReleaseVerifyGateTests(unittest.TestCase):
             ("refs/heads/main", True, True, "false", False),
             ("refs/heads/main", True, False, "true", False),
             ("refs/heads/feat/x", False, True, "false", False),
-            ("refs/heads/main", False, False, "true", True),
+            ("refs/heads/main", False, False, "true", False),
         ):
             with self.subTest(est_combo=(ref, draft, cand)):
                 expr = est_if.replace("startsWith(github.ref, 'refs/tags/v')", str(ref.startswith("refs/tags/v")))

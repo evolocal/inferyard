@@ -16,7 +16,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _JOB_HEADER_RE = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 _SPARSE_HEADER_RE = re.compile(r"^(\s*)sparse-checkout:\s*\|\s*$")
-_SCRIPT_REF_RE = re.compile(r"\b((?:tools|scripts)/[A-Za-z0-9_./-]+\.py)\b")
+_SCRIPT_REF_RE = re.compile(r"\b((?:tools|studio/scripts|scripts)/[A-Za-z0-9_./-]+\.py)\b")
 _GO_TARGETS = ("darwin-arm64", "darwin-amd64", "linux-amd64", "linux-arm64", "windows-amd64.exe")
 
 
@@ -184,26 +184,12 @@ class WorkflowSparseCheckoutTests(unittest.TestCase):
         with self.subTest(job="metadata"), tempfile.TemporaryDirectory() as td:
             work = Path(td)
             _copy_sparse_entries(REPO_ROOT, by_job["metadata"], work)
-            gh_out = work / "meta.out"
-            env = {
-                **os.environ,
-                "EVENT_NAME": "workflow_dispatch",
-                "REF": "refs/heads/main",
-                "REF_TYPE": "branch",
-                "REF_NAME": "main",
-                "CANDIDATE_ONLY": "true",
-                "GITHUB_OUTPUT": str(gh_out),
-            }
             proc = subprocess.run(
-                [sys.executable, "tools/release_ci.py", "validate-version"],
-                cwd=work, env=env, capture_output=True, text=True, check=False,
+                [sys.executable, "tools/release_workflow.py", "resolve"], cwd=work, capture_output=True, text=True,
+                env={**os.environ, "GITHUB_WORKFLOW_SHA": "a" * 40, "GITHUB_REF": "refs/tags/v0.0.81"},
             )
-            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
-            parsed = dict(line.split("=", 1) for line in gh_out.read_text(encoding="utf-8").splitlines() if "=" in line)
-            self.assertEqual(
-                parsed,
-                {"version": repo_version, "tag": f"v{repo_version}", "allow_release": "false", "is_tag_push": "false"},
-            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("GitHub candidate metadata mismatch", proc.stderr)
             runner_out = work / "runner.out"
             runner_env = {
                 **os.environ,
@@ -222,18 +208,11 @@ class WorkflowSparseCheckoutTests(unittest.TestCase):
         with self.subTest(job="candidate-bundle"), tempfile.TemporaryDirectory() as td:
             work = Path(td)
             _copy_sparse_entries(REPO_ROOT, by_job["candidate-bundle"], work)
-            _seed_release_assets(work / "release-assets", repo_version)
-            for cmd in (
-                [sys.executable, "tools/release_ci.py", "generate-sha256sums", "release-assets"],
-                [
-                    sys.executable, "tools/release_ci.py", "write-candidate-manifest", "release-assets",
-                    "--version", repo_version, "--source-commit", "a" * 40, "--ref", "refs/heads/main", "--run-id", "52873662892",
-                ],
-            ):
-                proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, check=False)
-                self.assertEqual(proc.returncode, 0, msg=f"{cmd}: {proc.stderr}")
-            manifest = json.loads((work / "release-assets/candidate-manifest.json").read_text(encoding="utf-8"))
-            self.assertEqual((manifest["version"], len(manifest["assets"])), (repo_version, 13))
+            proc = subprocess.run([sys.executable, "tools/release_workflow.py", "--help"],
+                                  cwd=work, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertIn("assemble", proc.stdout)
+            self.assertIn("reference", proc.stdout)
 
         with self.subTest(job="github-release"), tempfile.TemporaryDirectory() as td:
             work = Path(td)

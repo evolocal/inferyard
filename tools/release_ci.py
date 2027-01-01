@@ -56,44 +56,6 @@ def _write_github_output(values: dict[str, str], output_path: str | None = None)
             out.write(f"{key}={val}\n")
 
 
-def validate_version(
-    root: Path,
-    *,
-    event_name: str,
-    ref: str,
-    ref_type: str,
-    ref_name: str,
-    candidate_only: bool = False,
-) -> dict[str, str]:
-    version_path = root / "studio/VERSION"
-    if not version_path.is_file():
-        raise SystemExit("release version missing in studio/VERSION")
-    version = version_path.read_text(encoding="utf-8").strip()
-    if not version:
-        raise SystemExit("release version missing in studio/VERSION")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise SystemExit(f"invalid release version in studio/VERSION (expected X.Y.Z): {version}")
-    expected_tag = f"v{version}"
-    if ref_type == "tag" and ref_name != expected_tag:
-        raise SystemExit(f"tag mismatch: ref={ref_name} expected={expected_tag}")
-    is_release_tag = ref == f"refs/tags/{expected_tag}"
-    is_main_branch = ref == "refs/heads/main"
-    is_tag_push = event_name == "push" and is_release_tag
-    allow_release = is_tag_push or (
-        event_name == "workflow_dispatch"
-        and not candidate_only
-        and (is_main_branch or is_release_tag)
-    )
-    if event_name == "push" and not is_tag_push:
-        raise SystemExit(f"unexpected push ref: {ref} expected=refs/tags/{expected_tag}")
-    return {
-        "version": version,
-        "tag": expected_tag,
-        "allow_release": str(allow_release).lower(),
-        "is_tag_push": str(is_tag_push).lower(),
-    }
-
-
 _MACOS_BUILD_RUNNER_LABELS = ["self-hosted", "macOS", "ARM64", "macos-build"]
 _MACOS_GUI_RUNNER_LABELS = ["self-hosted", "macOS", "ARM64", "macos-gui"]
 _LINUX_RUNNER_LABELS = ["self-hosted", "Linux", "X64"]
@@ -336,56 +298,9 @@ def verify_sha256sums(
     return sha_path
 
 
-def write_candidate_manifest(
-    assets_dir: Path,
-    *,
-    version: str,
-    source_commit: str,
-    ref: str,
-    run_id: str = "",
-    mode: str = "ci-release-candidate",
-) -> Path:
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version.strip()):
-        raise SystemExit(f"invalid candidate version (expected X.Y.Z): {version!r}")
-    commit = source_commit.strip().lower()
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise SystemExit(f"invalid candidate source_commit (expected 40-char hex SHA): {source_commit!r}")
-    sha_path = generate_sha256sums(assets_dir)
-    expected_marker = f"inferyard-studio-v{version.strip()}-darwin-arm64.dmg"
-    assets: list[dict[str, str | int]] = []
-    for raw_line in sha_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        digest, name = line.split("  ", 1)
-        target_path = assets_dir / name
-        assets.append(
-            {"name": name, "relpath": name, "size": target_path.stat().st_size, "sha256": digest}
-        )
-    if not any(entry["name"] == expected_marker for entry in assets):
-        raise SystemExit(
-            f"candidate manifest version {version.strip()} does not match asset set ({expected_marker} missing)"
-        )
-    manifest: dict[str, str | int | list[dict[str, str | int]]] = {
-        "schema_version": 1,
-        "kind": "inferyard-release-candidate",
-        "mode": mode,
-        "version": version.strip(),
-        "tag": f"v{version.strip()}",
-        "source_commit": commit,
-        "ref": ref.strip(),
-        "run_id": run_id.strip(),
-        "assets": assets,
-    }
-    out = assets_dir / "candidate-manifest.json"
-    out.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return out
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("validate-version")
     sub.add_parser("select-darwin-runner")
     sub.add_parser("probe-runners")
     lock_p = sub.add_parser("check-host-lock")
@@ -397,25 +312,8 @@ def main(argv: list[str] | None = None) -> int:
     ver_p = sub.add_parser("verify-sha256sums")
     ver_p.add_argument("assets_dir", type=Path, default=Path("release-assets"), nargs="?")
     ver_p.add_argument("--expected-version", default="")
-    cand_p = sub.add_parser("write-candidate-manifest")
-    cand_p.add_argument("assets_dir", type=Path, default=Path("release-assets"), nargs="?")
-    cand_p.add_argument("--version", required=True)
-    cand_p.add_argument("--source-commit", required=True)
-    cand_p.add_argument("--ref", default="")
-    cand_p.add_argument("--run-id", default="")
     args = parser.parse_args(argv)
 
-    if args.cmd == "validate-version":
-        outputs = validate_version(
-            Path.cwd(),
-            event_name=os.environ.get("EVENT_NAME", ""),
-            ref=os.environ.get("REF", ""),
-            ref_type=os.environ.get("REF_TYPE", ""),
-            ref_name=os.environ.get("REF_NAME", ""),
-            candidate_only=os.environ.get("CANDIDATE_ONLY", "").strip().lower() == "true",
-        )
-        _write_github_output(outputs)
-        return 0
     if args.cmd == "select-darwin-runner":
         raw_fallback = os.environ.get("ALLOW_HOSTED_MACOS_FALLBACK", "").strip()
         allow_fallback = True if not raw_fallback else _is_truthy(raw_fallback)
@@ -457,15 +355,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "verify-sha256sums":
         verify_sha256sums(args.assets_dir, expected_version=args.expected_version)
-        return 0
-    if args.cmd == "write-candidate-manifest":
-        write_candidate_manifest(
-            args.assets_dir,
-            version=args.version,
-            source_commit=args.source_commit,
-            ref=args.ref,
-            run_id=args.run_id,
-        )
         return 0
     return 1
 

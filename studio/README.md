@@ -116,7 +116,7 @@ To cross-build unsigned distributions (`darwin-arm64`, `windows-amd64`, `linux-a
 mise exec -- sh scripts/build-all.sh
 ```
 
-Formal release artifacts (`.dmg`, Inno Setup `.exe`, `.tar.gz`—each bundling the matching `inferyard` CLI—plus 5-target standalone `inferyard` CLI and `inferyardd` binaries with `SHA256SUMS`) are built natively with `-tags release,mygo_noinspector` by [release.yml](../.github/workflows/release.yml). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
+[Release](../.github/workflows/release.yml) builds pinned, unpublished Studio installers and matching standalone `inferyard` and `inferyardd` binaries. See the [candidate and recovery guide](../.agents/skills/release/SKILL.md). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
 
 ## Verification
 
