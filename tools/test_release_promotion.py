@@ -48,6 +48,7 @@ class ConditionalStore:
         self.barrier: Barrier | None = None
         self.drop_response = False
         self.ignore_condition = False
+        self.conflict_code = "PreconditionFailed"
         with closing(sqlite3.connect(self.database)) as db:
             db.execute("CREATE TABLE objects (bucket TEXT, name TEXT, proof TEXT, PRIMARY KEY(bucket, name))")
 
@@ -60,7 +61,7 @@ class ConditionalStore:
             with closing(sqlite3.connect(self.database)) as db:
                 proof, = db.execute("SELECT proof FROM objects WHERE bucket=? AND name=?", (
                     cmd[cmd.index("--bucket") + 1], cmd[cmd.index("--key") + 1])).fetchone()
-            return subprocess.CompletedProcess(cmd, 0, json.dumps({"Metadata": {"binding": proof}, "ContentLength": 0}), "")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"Metadata": json.loads(proof), "ContentLength": 0, "ETag": "fixture"}), "")
         if (cmd[:3] != ["aws", "s3api", "put-object"] or cmd[cmd.index("--if-none-match") + 1] != "*"
                 or cmd[cmd.index("--content-length") + 1] != "0" or "--body" in cmd or "--metadata" not in cmd
                 or env.get("AWS_MAX_ATTEMPTS") != "1" or "GH_TOKEN" in env or options.get("check") is not False):
@@ -71,11 +72,13 @@ class ConditionalStore:
             self.barrier.wait(timeout=5)
         with closing(sqlite3.connect(self.database)) as db:
             try:
-                db.execute("INSERT INTO objects VALUES(?, ?, ?)", (bucket, key, cmd[cmd.index("--metadata") + 1].removeprefix("binding=")))
+                metadata = dict(field.split("=", 1) for field in cmd[cmd.index("--metadata") + 1].split(","))
+                db.execute("INSERT INTO objects VALUES(?, ?, ?)", (bucket, key, json.dumps(metadata)))
                 db.commit()
             except sqlite3.IntegrityError:
                 if not self.ignore_condition:
-                    return subprocess.CompletedProcess(cmd, 254, "", "An error occurred (PreconditionFailed) during PutObject")
+                    error = f"An error occurred ({self.conflict_code}) when calling the PutObject operation: rejected"
+                    return subprocess.CompletedProcess(cmd, 254, "", error)
         if self.drop_response:
             raise subprocess.TimeoutExpired(cmd, 45)
         return subprocess.CompletedProcess(cmd, 0, '{"ETag":"fixture"}', "")
@@ -333,6 +336,13 @@ class PromotionTests(unittest.TestCase):
             self.stage()
 
     def test_two_runner_directories_contend_for_one_approval(self) -> None:
+        self._assert_one_winner()
+
+    def test_bucket_lock_allows_exactly_one_runner_and_no_replay(self) -> None:
+        self.store.conflict_code = "ObjectLockedByBucketPolicy"
+        self._assert_one_winner()
+
+    def _assert_one_winner(self) -> None:
         self.store.barrier = Barrier(2)
 
         def contend(work: Path) -> str:

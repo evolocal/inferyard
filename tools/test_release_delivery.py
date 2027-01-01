@@ -108,7 +108,7 @@ class DeliveryTests(unittest.TestCase):
                     delivery.recovery(self.repo)
             with patch.dict(job["steps"][0], conclusion="skipped"), self.assertRaises(ReleaseError):
                 delivery.recovery(self.repo)
-            with patch.object(release_claim, "aws_run", side_effect=FileNotFoundError), self.assertRaises(FileNotFoundError):
+            with patch.object(release_claim, "aws_run", side_effect=FileNotFoundError), self.assertRaises(ReleaseError):
                 delivery.recovery(self.repo)
         self.assertEqual(len(self.f.store.keys()), 1)
 
