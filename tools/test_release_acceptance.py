@@ -26,9 +26,11 @@ from release_acceptance_platform import smoke_common as smoke
 class Fixture:
     version: str = "1.2.3"
     source_commit: str = "c" * 40
+    source_tree: str = "e" * 40
 
 
 PRODUCT = Fixture()
+HUB_IDENTITY = PRODUCT.source_commit, PRODUCT.source_tree
 TEAM = "AB12CD34EF"
 MAC, WIN, LINUX = "darwin-arm64", "windows-amd64", "linux-amd64"
 
@@ -234,20 +236,20 @@ class ReleaseAcceptanceTests(unittest.TestCase):
             "tunnel_body": "probe", "tunnel_port": 23456,
         }
         path.write_text(json.dumps(doc), encoding="utf-8")
-        hub = acceptance._hub_report(self.ref, "tsnet", LINUX, events, path, 23456, "probe")
+        hub = acceptance._hub_report(self.ref, "tsnet", LINUX, events, path, 23456, "probe", HUB_IDENTITY)
         self.assertEqual((hub.node_id, hub.snapshot_bytes), ("node", 123))
         for output in ("", events.replace("pass", "skip"), events.replace("pass", "fail")):
             with self.subTest(events=output), self.assertRaises(ValueError):
-                acceptance._hub_report(self.ref, "tsnet", LINUX, output, path, 23456, "probe")
+                acceptance._hub_report(self.ref, "tsnet", LINUX, output, path, 23456, "probe", HUB_IDENTITY)
         for key, bad in (("route_kind", "lan"), ("source_hint", "LAN"), ("device_rpc_ok", False), ("snapshot_bytes", 0),
                          ("platform", "windows/amd64"), ("tunnel_status", 500), ("tunnel_checked", False),
                          ("node_id", ""), ("tunnel_body", "wrong"), ("tunnel_port", 0)):
             path.write_text(json.dumps({**doc, key: bad}), encoding="utf-8")
             with self.subTest(key=key), self.assertRaises(ValueError):
-                acceptance._hub_report(self.ref, "tsnet", LINUX, events, path, 23456, "probe")
+                acceptance._hub_report(self.ref, "tsnet", LINUX, events, path, 23456, "probe", HUB_IDENTITY)
         path.write_text(json.dumps({**doc, "platform": "windows/amd64", "route_kind": "lan", "source_hint": "LAN"}), encoding="utf-8")
         events = "\n".join(json.dumps({"Test": test, "Action": "pass"}) for test in acceptance.HUB_TESTS["lan"])
-        self.assertEqual(acceptance._hub_report(self.ref, "lan", WIN, events, path, 23456, "").node_id, "node")
+        self.assertEqual(acceptance._hub_report(self.ref, "lan", WIN, events, path, 23456, "", HUB_IDENTITY).node_id, "node")
 
     def test_peer_requires_actual_candidate_daemon_and_probe_hits(self) -> None:
         name = packages.standalone_names(PRODUCT.version, LINUX)[1]
@@ -298,7 +300,13 @@ class ReleaseAcceptanceTests(unittest.TestCase):
             Path(env["INFERYARD_LAN_EVIDENCE_FILE"]).write_text('{"device_rpc_ok": true}', encoding="utf-8")
             raise subprocess.CalledProcessError(1, cmd)
 
-        with (patch.object(acceptance, "native_target", return_value=MAC), patch.object(subprocess, "run", side_effect=fail)):
+        def prepare(control: Path, product: Path, source: Fixture, env: dict[str, str]) -> str:
+            self.assertTrue(control.is_dir() and source == PRODUCT and env["GOWORK"] == "off")
+            (product / "studio").mkdir(parents=True)
+            return "f" * 40
+
+        with (patch.object(acceptance, "native_target", return_value=MAC), patch.object(subprocess, "run", side_effect=fail),
+              patch.object(acceptance, "prepare_hub", side_effect=prepare), patch.object(acceptance, "inspect_hub", return_value=HUB_IDENTITY)):
             with self.assertRaises(subprocess.CalledProcessError):
                 acceptance.measure_hub(self.ref, "lan", WIN, ready, port=23456)
             self.assertFalse(ready.exists())
@@ -323,7 +331,7 @@ class ReleaseAcceptanceTests(unittest.TestCase):
             node = f"{mode}-{target}"
             daemon = self.sums[packages.standalone_names(PRODUCT.version, target)[1]]
             port, body = (23456, node) if mode == "tsnet" else (0, "")
-            hubs.append(acceptance.HubEvidence(self.ref, mode, target, node, 1024, port, body))
+            hubs.append(acceptance.HubEvidence(self.ref, mode, target, node, 1024, port, body, *HUB_IDENTITY))
             peers.append(acceptance.PeerEvidence(self.ref, mode, target, node, daemon, port, 1, body))
 
         def verify() -> None:

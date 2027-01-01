@@ -92,6 +92,52 @@ class DeliveryTests(unittest.TestCase):
                 delivery.deliver(self.repo, "authorize", work)
         self.assertEqual(len(self.f.store.keys()), 1)
 
+    def test_wrong_hub_cannot_be_sealed_or_approved_on_any_route(self) -> None:
+        doc = json.loads(self.f.raw)
+        first = TARGETS[0]
+        self.assertEqual(first, "darwin-arm64")
+        needs: dict[str, JsonData] = {}
+        for index, target in enumerate(TARGETS, 101):
+            measurement = {"run_id": 20, "run_attempt": 3, "harness_commit": "d" * 40,
+                           "platforms": [p for p in doc["platforms"] if p["package"]["target"] == target],
+                           "hubs": doc["hubs"] if target == first else [],
+                           "peers": [p for p in doc["peers"] if p["target"] == target]}
+            if target == first:
+                mac = measurement
+            path = self.f.root / f"{target}.zip"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("measurement.json", canonical(measurement))
+            meta = self.repo.artifact(index, f"measure-3-{target}", self.f.run, path)
+            needs[target] = {"result": "success", "outputs": {"artifact_id": str(index), "digest": meta["digest"]}}
+        sums = (self.f.originals / CHECKSUMS).read_bytes()
+        for hub in doc["hubs"]:
+            for field in ("hub_commit", "hub_tree"):
+                with self.subTest(mode=hub["mode"], target=hub["target"], field=field), patch.dict(hub, {field: "d" * 40}):
+                    path = self.repo.downloads[101]
+                    with ZipFile(path, "w") as archive:
+                        archive.writestr("measurement.json", canonical(mac))
+                    meta = self.repo.artifact(101, f"measure-3-{first}", self.f.run, path)
+                    needs[first]["outputs"]["digest"] = meta["digest"]
+                    with patch.object(measure, "trusted_checkout", return_value=(20, 3, "d" * 40)), patch.dict(os.environ, self.env):
+                        with self.assertRaisesRegex(ValueError, "Hub product source mismatch"):
+                            measure.seal(self.repo, self.f.candidate, sums, needs)
+                    self.f.upload(canonical(doc))
+                    with self.assertRaisesRegex(ReleaseError, "acceptance measurements"):
+                        self.f.stage()
+        self.assertFalse(self.f.store.keys())
+
+    def test_missing_skipped_or_failed_acceptance_gate_blocks_promotion(self) -> None:
+        gate = self.f.jobs.pop()
+        self.assertEqual(gate["name"], auth.OUTCOME)
+        with self.assertRaises(ReleaseError):
+            self.f.stage()
+        self.f.jobs.append(gate)
+        for entry in (gate, gate["steps"][0]):
+            for state in ("failure", "skipped", "cancelled"):
+                with patch.dict(entry, conclusion=state), self.assertRaises(ReleaseError):
+                    self.f.stage()
+        self.assertFalse(self.f.store.keys())
+
     def test_recovery_needs_the_original_private_binding(self) -> None:
         self.f.stage()
         self.f.approval.update(status="completed", conclusion="failure")

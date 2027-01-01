@@ -164,10 +164,12 @@ class PromotionTests(unittest.TestCase):
         self.enterContext(patch("release_identity._github", side_effect=github))
         self.enterContext(patch("release_identity.git", return_value=""))
         self.run = self.repo.run(20, 3, 81, auth.ACCEPTANCE_PATH, "d" * 40,
-                                 (*(f"Accept ({target})" for target in TARGETS), auth.SEAL))
+                                 (*(f"Accept ({target})" for target in TARGETS), auth.SEAL, auth.OUTCOME))
         self.jobs = self.repo.responses[f"{auth.ACTIONS}/runs/20/attempts/3/jobs?per_page=100"]["jobs"]
         for job in self.jobs:
             steps = ("Check coverage", auth.UPLOAD) if job["name"] == auth.SEAL else ("Measure package", "Measure connections", "Upload measurements", "Verify candidate and source", "Remove isolated acceptance files")
+            if job["name"] == auth.OUTCOME:
+                steps = (auth.OUTCOME_STEP,)
             job["steps"] = [{**SUCCESS, "name": step, "started_at": STAMP, "completed_at": STAMP} for step in steps]
         self.approval = self.dispatch(30)
         self.raw = self.measurements()
@@ -231,7 +233,8 @@ class PromotionTests(unittest.TestCase):
             node = mode + target
             port, body = (23456, node) if mode == "tsnet" else (0, "")
             daemon = sums[standalone_names(self.source.version, target)[1]]
-            hubs.append(HubEvidence(self.candidate, mode, target, node, 123, port, body))
+            hubs.append(HubEvidence(self.candidate, mode, target, node, 123, port, body,
+                                      self.source.source_commit, self.source.source_tree))
             peers.append(PeerEvidence(self.candidate, mode, target, node, daemon, port, int(bool(port)), body))
         return acceptance_receipt(self.candidate, checksums, self.policy.apple_team, run_id=20, run_attempt=3,
                                   harness_commit=self.policy.acceptance_commit, platforms=platforms, hubs=hubs, peers=peers)

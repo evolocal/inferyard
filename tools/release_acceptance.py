@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import release_gate_peer as peer
+from release_hub import hub_environment, inspect_hub, prepare_hub
 from release_acceptance_assets import (
     ROOT, candidate_sums, common, digest, native_target, require, sealed_package, standalone_names,
 )
@@ -49,6 +50,8 @@ class HubEvidence:
     snapshot_bytes: int
     tunnel_port: int
     body: str
+    hub_commit: str
+    hub_tree: str
 
 
 def _node_id(value: common.JsonData) -> str:
@@ -86,7 +89,8 @@ def measure_peer(candidate: CandidateRef, assets: Path, checksums: bytes, *, mod
     return result
 
 
-def _hub_report(candidate: CandidateRef, mode: str, target: str, events: str, path: Path, port: int, body: str) -> HubEvidence:
+def _hub_report(candidate: CandidateRef, mode: str, target: str, events: str, path: Path, port: int, body: str,
+                identity: tuple[str, str]) -> HubEvidence:
     passed: list[str] = []
     for line in events.splitlines():
         event = json.loads(line)
@@ -104,7 +108,7 @@ def _hub_report(candidate: CandidateRef, mode: str, target: str, events: str, pa
                 and positive(doc.get("tunnel_port")) and doc["tunnel_port"] == port
                 and bool(body.strip()) and doc.get("tunnel_body") == body, "missing Hub tunnel response")
     return HubEvidence(candidate, mode, target, _node_id(doc.get("node_id")), doc["snapshot_bytes"],
-                       port if mode == "tsnet" else 0, body if mode == "tsnet" else "")
+                       port if mode == "tsnet" else 0, body if mode == "tsnet" else "", *identity)
 
 
 def measure_hub(candidate: CandidateRef, mode: str, target: str, ready: Path, *, port: int, body: str = "") -> HubEvidence:
@@ -113,18 +117,25 @@ def measure_hub(candidate: CandidateRef, mode: str, target: str, ready: Path, *,
     prefix = f"INFERYARD_{mode.upper()}_"
     with tempfile.TemporaryDirectory(prefix="acceptance-hub-") as tmp:
         path = Path(tmp) / "evidence.json"
-        env = {**os.environ, prefix + "E2E": "1", prefix + "SKIP_AGENT": "0", prefix + "READY_FILE": str(ready.absolute()),
+        product = Path(tmp) / "product"
+        source = candidate.build.source
+        clean = hub_environment()
+        harness = prepare_hub(ROOT, product, source, clean)
+        identity = inspect_hub(product, source, harness, clean)
+        env = {**clean, prefix + "E2E": "1", prefix + "SKIP_AGENT": "0", prefix + "READY_FILE": str(ready.absolute()),
                prefix + "EVIDENCE_FILE": str(path), "INFERYARD_LAN_ALLOW_LOOPBACK": "0"}
         if mode == "tsnet":
             require(bool(body.strip()), "missing tunnel challenge")
-            env.update(INFERYARD_TSNET_TUNNEL_EXPECT=body, INFERYARD_TSNET_TUNNEL_PORT=str(port))
+            env.update(INFERYARD_TSNET_TUNNEL_EXPECT=body, INFERYARD_TSNET_TUNNEL_PORT=str(port),
+                       INFERYARD_TS_AUTHKEY=os.environ.get("INFERYARD_TS_AUTHKEY", ""))
         else:
             env["INFERYARD_LAN_HUB_PORT"] = str(port)
         tests = "|".join(HUB_TESTS[mode])
         try:
-            proc = subprocess.run(["go", "test", "-json", "-timeout", "10m", "-count=1", "-run", f"^({tests})$", "./tests/e2e/"],
-                                  cwd=ROOT / "studio", env=env, text=True, capture_output=True, check=True)
-            return _hub_report(candidate, mode, target, proc.stdout, path, port, body)
+            proc = subprocess.run(["go", "test", "-mod=readonly", "-json", "-timeout", "10m", "-count=1", "-run", f"^({tests})$", "./tests/e2e/"],
+                                  cwd=product / "studio", env=env, text=True, capture_output=True, check=True)
+            require(inspect_hub(product, source, harness, clean) == identity, "Hub source changed during execution")
+            return _hub_report(candidate, mode, target, proc.stdout, path, port, body, identity)
         finally:
             ready.unlink(missing_ok=True)
 
@@ -149,6 +160,8 @@ def check_coverage(candidate: CandidateRef, checksums: bytes,
         require(sorted((e.mode, e.target) for e in endpoints) == sorted(LINKS), "incomplete network coverage")
     by_route = {(p.mode, p.target): p for p in peers}
     for hub in hubs:
+        source = candidate.build.source
+        require((hub.hub_commit, hub.hub_tree) == (source.source_commit, source.source_tree), "Hub product source mismatch")
         remote = by_route[hub.mode, hub.target]
         require(_node_id(hub.node_id) == remote.node_id and positive(hub.snapshot_bytes), "unmatched pairing or RPC")
         require(remote.daemon == sums[standalone_names(candidate.build.source.version, hub.target)[1]], "wrong peer daemon")

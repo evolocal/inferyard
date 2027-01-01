@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
+import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -290,6 +292,59 @@ class ReleaseVerifyGateTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(gate_rc, 0)
+
+    def test_credential_free_acceptance_gate_runs_even_if_all_dependencies_skip(self) -> None:
+        workflow = (REPO_ROOT / ".github/workflows/release-acceptance.yml").read_text(encoding="utf-8")
+        gate = _extract_job_block(workflow, "outcome")
+        self.assertEqual(_extract_job_if(gate), "always()")
+        self.assertIn("permissions: {}", gate)
+        for forbidden in ("uses:", "secrets.", "environment:", "self-hosted"):
+            self.assertNotIn(forbidden, gate)
+        dependencies = ("darwin-arm64", "linux-amd64", "windows-amd64", "seal")
+        self.assertIn(f"needs: [{', '.join(dependencies)}]", gate)
+        self.assertIn(f"needs: [{', '.join(dependencies[:-1])}]", _extract_job_block(workflow, "seal"))
+        variables = dict(re.findall(r"(\w+): \$\{\{ needs\.([\w-]+)\.result \}\}", gate))
+        self.assertCountEqual(variables.values(), dependencies)
+        script = textwrap.dedent(gate.split("run: |\n", 1)[1])
+        env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY_ID": "1409506294",
+               "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true", "GITHUB_SHA": "a" * 40,
+               "GITHUB_WORKFLOW_SHA": "a" * 40, **dict.fromkeys(variables, "success")}
+
+        def run(values: dict[str, str]) -> int:
+            return subprocess.run(["bash", "--noprofile", "--norc", "-c", script], capture_output=True,
+                                  env={"PATH": os.environ["PATH"], **values}, check=False).returncode
+
+        self.assertEqual(run(env), 0)
+        for var in variables:
+            for status in ("", "skipped", "failure", "cancelled"):
+                with self.subTest(job=var, status=status):
+                    self.assertNotEqual(run({**env, var: status}), 0)
+        for var, value in (("GITHUB_REF", "refs/heads/topic"), ("GITHUB_REF_PROTECTED", "false"),
+                           ("GITHUB_REPOSITORY_ID", "1"), ("GITHUB_EVENT_NAME", "push"), ("GITHUB_WORKFLOW_SHA", "b" * 40)):
+            with self.subTest(field=var):
+                self.assertNotEqual(run({**env, var: value}), 0)
+        self.assertNotEqual(run({**env, "GITHUB_REF": "refs/heads/topic", **dict.fromkeys(variables, "skipped")}), 0)
+
+    def test_failed_public_download_verification_blocks_both_workflows_and_cleanup(self) -> None:
+        promotion = (REPO_ROOT / ".github/workflows/promote-release.yml").read_text(encoding="utf-8")
+        recovery = (REPO_ROOT / ".github/workflows/recover-release-r2.yml").read_text(encoding="utf-8")
+        for workflow in (promotion, recovery):
+            self.assertIn("tools/release_post_verify.py", _extract_job_block(workflow, "post-release-verify"))
+            self.assertIn("needs.post-release-verify.result", _extract_job_block(workflow, "verify-gate"))
+        self.assertNotIn("post-release-cleanup:", recovery)
+        for status in ("failure", "skipped", "cancelled"):
+            with self.subTest(status=status):
+                self.assertEqual(self._run_gate("promotion", {"METADATA_RESULT": "success", "RELEASE_RESULT": "success",
+                                                               "VERIFY_RESULT": status}), 1)
+                self.assertEqual(self._run_gate("recover", {"APPLY": "true", "ALREADY_COMPLETE": "false",
+                                                             "VALIDATE_RESULT": "success", "RECOVER_RESULT": "success",
+                                                             "VERIFY_RESULT": status}), 1)
+                results = {"metadata": "success", "github-release": "success", "post-release-verify": status,
+                           "cache-safety-window": "success"}
+                for job in ("cache-safety-window", "post-release-cleanup"):
+                    condition = _extract_job_if(_extract_job_block(promotion, job))
+                    self.assertFalse(_eval_gha_job_runs(condition, ancestor_results=results, direct_results=results,
+                                                        inputs={}, outputs={}, event_name="workflow_dispatch", ref="refs/heads/main"))
 
     def test_preflight_failure_blocks_release_writes_and_fails_verify_gate(self) -> None:
         release_yml = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")

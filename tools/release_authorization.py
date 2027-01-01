@@ -22,6 +22,8 @@ ACTIONS = f"repos/{REPOSITORY}/actions"
 ACCEPTANCE_PATH = ".github/workflows/release-acceptance.yml"
 PROMOTION_PATH = ".github/workflows/promote-release.yml"
 SEAL = "Seal acceptance"
+OUTCOME = "Verify acceptance outcome"
+OUTCOME_STEP = "Require trusted dispatch and complete acceptance"
 UPLOAD = "Upload acceptance"
 
 
@@ -126,13 +128,15 @@ def verify_producer(repo: Repository, policy: PromotionPolicy, ref: Verification
                        ACCEPTANCE_PATH, policy.acceptance_commit)
     _require(run, status="completed", conclusion="success")
     jobs = attempt_jobs(repo, ref.run_id, ref.run_attempt)
-    names = {*(f"Accept ({target})" for target in TARGETS), SEAL}
+    names = {*(f"Accept ({target})" for target in TARGETS), SEAL, OUTCOME}
     if len(jobs) != len(names) or {job.get("name") for job in jobs} != names:
         raise ReleaseError("Missing, duplicate or unexpected acceptance jobs")
     for job in jobs:
         _require(job, run_id=ref.run_id, run_attempt=ref.run_attempt, head_sha=policy.acceptance_commit,
                  status="completed", conclusion="success")
-        if job["name"] != SEAL:
+        if job["name"] == OUTCOME:
+            _step(job, OUTCOME_STEP)
+        elif job["name"] != SEAL:
             _step(job, "Verify candidate and source")
             _step(job, "Upload measurements")
             _step(job, "Remove isolated acceptance files")

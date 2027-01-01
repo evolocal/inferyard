@@ -39,7 +39,7 @@ _GOOD_CORS_HEADERS: dict[str, str] = {
 class _FakeHttpResponse:
     def __init__(self, status: int, body: bytes, headers: dict[str, str] | None = None) -> None:
         self.status = status
-        self._body = body
+        self._body = io.BytesIO(body)
         self._hdrs = headers or {}
         if "Content-Length" not in self._hdrs:
             self._hdrs["Content-Length"] = str(len(body))
@@ -49,7 +49,7 @@ class _FakeHttpResponse:
         return self._hdrs
 
     def read(self, amt: int | None = None) -> bytes:
-        return self._body if amt is None else self._body[:amt]
+        return self._body.read(amt)
 
     def __enter__(self) -> _FakeHttpResponse:
         return self
@@ -205,6 +205,78 @@ class ReleasePostVerifyTests(unittest.TestCase):
             self.assertTrue(summary["engines_smoke"]["engines_checked"])
             probed_urls = {url for _, url in cors_seen}
             self.assertEqual(probed_urls, {_MANIFEST_URL, f"{_BASE}/releases/{_TAG}/SHA256SUMS"})
+
+    def test_same_length_corruption_must_fail_on_each_public_channel(self) -> None:
+        name = f"inferyard-v{_VER}-linux-amd64"
+        for base in (f"{_BASE}/releases", "https://github.com/evolocal/inferyard/releases/download"):
+            with self.subTest(channel=base):
+                routes, sha = _build_release_fixture(_VER)
+                url = f"{base}/{_TAG}/{name}"
+                original = routes[url]
+                routes[url] = bytes([original[0] ^ 1]) + original[1:]
+                result = release_post_verify.verify_post_release(
+                    tag=_TAG, expected_checksums_sha256=sha, opener=self._make_opener(routes),
+                    http_probe=_good_cors_probe, sleep_fn=_noop_sleep,
+                )
+                self.assertEqual(result["status"], "FAIL")
+                self.assertIn(name, str(result["errors"]))
+                self.assertIn("digest mismatch", str(result["errors"]))
+
+    def test_content_verification_runs_once_per_binary_only_after_convergence(self) -> None:
+        routes, sha = _build_release_fixture(_VER)
+        stale, _ = _build_release_fixture("0.0.80")
+        get = self._make_opener(routes, stale_manifest_polls=1, stale_manifest_body=stale[_MANIFEST_URL])
+        downloads: list[str] = []
+        names = release_r2_smoke.required_binary_assets(_VER)
+
+        def record(req: urllib.request.Request, *, timeout: float) -> _FakeHttpResponse:
+            if req.get_method() == "GET" and req.full_url.split("/")[-1] in names:
+                self.assertIsNone(req.get_header("Range"))
+                downloads.append(req.full_url)
+            return get(req, timeout=timeout)
+
+        result = release_post_verify.verify_post_release(tag=_TAG, expected_checksums_sha256=sha, attempts=2,
+                                                         interval=0, opener=record, http_probe=_good_cors_probe)
+        self.assertEqual(result["status"], "PASS", result["errors"])
+        self.assertEqual(result["attempts"], 2)
+        self.assertCountEqual(downloads, [url for url in routes if url.split("/")[-1] in names])
+        self.assertEqual(len(downloads), 2 * len(names))
+        for channel in ("r2", "github"):
+            digests = result["verified_downloads"][channel]
+            self.assertEqual(set(digests), {*names, "SHA256SUMS"})
+            self.assertEqual(digests["SHA256SUMS"], sha)
+            for name in names:
+                self.assertEqual(digests[name], hashlib.sha256(routes[f"{_BASE}/releases/{_TAG}/{name}"]).hexdigest())
+        downloads.clear()
+        release_r2_smoke.run_smoke(check_fallback_urls=True, opener=record)
+        self.assertEqual(downloads, [])
+
+    def test_content_fails_on_truncation_swapped_channel_or_fallback_checksum(self) -> None:
+        routes, sha = _build_release_fixture(_VER)
+        gh_base = f"https://github.com/evolocal/inferyard/releases/download/{_TAG}"
+        name = release_r2_smoke.required_binary_assets(_VER)[0]
+        for case in ("short", "partial", "swapped", "github-checksums"):
+            with self.subTest(case=case):
+                data = routes.copy()
+                if case == "swapped":
+                    manifest = json.loads(data[_MANIFEST_URL])
+                    item = manifest["assets"][0]
+                    item["fallback_download_url"] = item["browser_download_url"]
+                    data[_MANIFEST_URL] = json.dumps(manifest).encode()
+                if case == "github-checksums":
+                    data[f"{gh_base}/SHA256SUMS"] += b"\n"
+                get = self._make_opener(data)
+
+                def broken(req: urllib.request.Request, *, timeout: float, failure: str = case,
+                           source: release_r2_smoke.UrlOpener = get) -> _FakeHttpResponse:
+                    if req.get_method() == "GET" and req.full_url == f"{gh_base}/{name}" and failure in ("short", "partial"):
+                        return _FakeHttpResponse(206 if failure == "partial" else 200, routes[req.full_url][:-1])
+                    return source(req, timeout=timeout)
+
+                summary = release_post_verify.verify_post_release(tag=_TAG, expected_checksums_sha256=sha, attempts=1,
+                                                                  opener=broken, http_probe=_good_cors_probe)
+                self.assertEqual(summary["status"], "FAIL")
+                self.assertTrue(summary["errors"])
 
     def test_aborts_immediately_on_public_checksums_digest_conflict(self) -> None:
         routes, checksums_sha = _build_release_fixture(_VER)

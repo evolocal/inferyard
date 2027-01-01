@@ -131,3 +131,32 @@ jobs:
           ARTIFACT_ID: ${{ steps.receipt.outputs.artifact-id }}
           ARTIFACT_DIGEST: ${{ steps.receipt.outputs.artifact-digest }}
         run: python3 tools/release_measure.py reference
+  outcome:
+    name: Verify acceptance outcome
+    needs: [darwin-arm64, linux-amd64, windows-amd64, seal]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require trusted dispatch and complete acceptance
+        shell: bash
+        env:
+          DARWIN: ${{ needs.darwin-arm64.result }}
+          LINUX: ${{ needs.linux-amd64.result }}
+          WINDOWS: ${{ needs.windows-amd64.result }}
+          SEAL: ${{ needs.seal.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REPOSITORY_ID" != 1409506294 ||
+                "$GITHUB_REF" != refs/heads/main || "$GITHUB_REF_PROTECTED" != true ||
+                -z "$GITHUB_SHA" || "$GITHUB_WORKFLOW_SHA" != "$GITHUB_SHA" ]]; then
+            echo '::error::Acceptance requires a dispatch from protected main'
+            exit 1
+          fi
+          for job in DARWIN LINUX WINDOWS SEAL; do
+            if [[ "${!job}" != success ]]; then
+              echo "::error::$job did not complete successfully"
+              exit 1
+            fi
+          done
