@@ -117,7 +117,7 @@ func isStrataRoot(dir string) bool {
 		return false
 	}
 	return config.VersionedTerminal(dir) != "" ||
-		len(config.Q4LiteEngineDirs(dir, "")) > 0 ||
+		len(config.StrataEngineDirs(dir, "")) > 0 ||
 		fileio.IsDir(filepath.Join(dir, "Strata-data")) ||
 		fileio.IsRegularFile(filepath.Join(dir, "strata.py"))
 }
@@ -219,7 +219,7 @@ func strataRuntimeRoots(root, executable, system string) []string {
 			dirs = append(dirs, filepath.Join(term, n))
 		}
 	}
-	dirs = append(dirs, config.Q4LiteEngineDirs(root, system)...)
+	dirs = append(dirs, config.StrataEngineDirs(root, system)...)
 	return collectCleanRuntimeRoots(dirs, root)
 }
 

@@ -636,7 +636,7 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 				dirs = append(dirs, filepath.Join(term, n))
 			}
 		}
-		if instMap, err = buildRuntimeInstallation("strata", pyExec, outPath, dataPath, append(dirs, config.Q4LiteEngineDirs(cwdRes, system)...)); err != nil {
+		if instMap, err = buildRuntimeInstallation("strata", pyExec, outPath, dataPath, append(dirs, config.StrataEngineDirs(cwdRes, system)...)); err != nil {
 			err = dlErr(err.Error(), "verifying", err.Error())
 		}
 	}

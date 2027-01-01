@@ -142,6 +142,13 @@ class SplashDraftAndPrunerTests(unittest.TestCase):
                 check = verify_splash_draft(Path(built["draft_dir"]), family, vocab_override=512)
                 self.assertTrue(check["ok"], f"{family}: {check['errors']}")
                 self.assertGreater(built["bytes"], 0)
+            st_file = Path(td) / "draft-flint" / "model.safetensors"
+            with st_file.open("rb") as fh:
+                hdr_len = int.from_bytes(fh.read(8), "little")
+            st_file.write_bytes(st_file.read_bytes()[: 8 + hdr_len])
+            trunc = verify_splash_draft(st_file.parent, "flint", vocab_override=512)
+            self.assertFalse(trunc["ok"])
+            self.assertTrue(any("exceeds payload size" in e for e in trunc["errors"]))
 
     def test_streaming_moe_pruner_preserves_selected_experts_across_shards(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -164,6 +171,7 @@ class SplashDraftAndPrunerTests(unittest.TestCase):
             w1.add_u32("flint.expert_used_count", 6)
             w1.add_u32("split.no", 0)
             w1.add_u32("split.count", 2)
+            w1.add_u32("split.tensors.count", 4)
             w1.add_str("tokenizer.ggml.model", "gpt2")
             w1.add_str("tokenizer.ggml.pre", "flint")
             w1.add_array("tokenizer.ggml.tokens", GGUF_TYPE_STRING, [f"t{i}" for i in range(64)])
@@ -205,6 +213,8 @@ class SplashDraftAndPrunerTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 prune_moe_gguf([shard1, shard2], out, keep_experts=6)
+            with self.assertRaises(ValueError):
+                prune_moe_gguf([shard1], out, keep_experts=keep_e)
 
     def test_verify_splash_gguf_rejects_mismatched_dimensions(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -213,7 +213,7 @@ func resolveExistingStrataOrPolyJSON(opts PolystrataResolveOptions, configFile, 
 			derived[k] = deepCopyAny(v)
 		}
 	}
-	logicalExe := strVal(payload["exe"])
+	logicalExe := canonicalStrataComponentRef(strVal(payload["exe"]))
 	derived["exe"], derived["cwd"], derived["model_name"] = map[bool]string{true: logicalExe, false: targetExe}[isStrataComponentRef(logicalExe)], instRoot, resolvedServed
 	if !includeVision {
 		delete(derived, "vision")
@@ -645,7 +645,7 @@ func discoverPolystrataLibDirs(installation map[string]any, targetExe, system, b
 }
 
 func readBuildBackend(root, engineDir, system string) string {
-	dirs := append([]string{engineDir}, config.Q4LiteEngineDirs(root, system)...)
+	dirs := append([]string{engineDir}, config.StrataEngineDirs(root, system)...)
 	for _, rel := range polystrataEngineRelDirs {
 		dirs = append(dirs, filepath.Join(append([]string{root}, rel...)...))
 	}

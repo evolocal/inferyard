@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+import struct
 from pathlib import Path
 from typing import BinaryIO, TypedDict
 
@@ -225,6 +227,17 @@ def verify_splash_draft(draft_dir: Path, family_key: str, *, vocab_override: int
         }
 
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    file_size = st_path.stat().st_size
+    if file_size < 8:
+        errors.append(f"safetensors file truncated: {file_size} bytes")
+        return {"ok": False, "engine": "splash-draft", "family": spec.family_name, "draft_dir": str(draft_dir), "bytes": file_size, "errors": errors}
+    with st_path.open("rb") as fh:
+        header_len = struct.unpack("<Q", fh.read(8))[0]
+    data_start = 8 + header_len
+    if data_start > file_size:
+        errors.append(f"safetensors header length {header_len} exceeds file size {file_size}")
+        return {"ok": False, "engine": "splash-draft", "family": spec.family_name, "draft_dir": str(draft_dir), "bytes": file_size, "errors": errors}
+    data_len = file_size - data_start
     hdr = read_safetensors_header(st_path)
     vocab = spec.vocab_size if vocab_override is None else vocab_override
     hidden = spec.hidden_size
@@ -281,12 +294,32 @@ def verify_splash_draft(draft_dir: Path, family_key: str, *, vocab_override: int
             errors.append(f"draft tensor {name} dtype={meta.get('dtype')!r}, expected 'BF16'")
         elif meta.get("shape") != want_shape:
             errors.append(f"draft tensor {name} shape={meta.get('shape')}, expected {want_shape}")
+        else:
+            offsets = meta.get("data_offsets")
+            want_bytes = 2 * math.prod(want_shape)
+            if not isinstance(offsets, list) or len(offsets) != 2:
+                errors.append(f"draft tensor {name} has invalid data_offsets={offsets!r}")
+            else:
+                start, end = int(offsets[0]), int(offsets[1])
+                if start < 0 or end < start or (end - start) != want_bytes:
+                    errors.append(f"draft tensor {name} span {offsets} != expected {want_bytes} bytes")
+                elif end > data_len:
+                    errors.append(f"draft tensor {name} offset end {end} exceeds payload size {data_len}")
+
+    for name, meta in hdr.items():
+        if name in expected:
+            continue
+        offsets = meta.get("data_offsets")
+        if isinstance(offsets, list) and len(offsets) == 2:
+            start, end = int(offsets[0]), int(offsets[1])
+            if start < 0 or end < start or end > data_len:
+                errors.append(f"draft tensor {name} offsets {offsets} out of file payload bounds {data_len}")
 
     return {
         "ok": not errors,
         "engine": "splash-draft",
         "family": spec.family_name,
         "draft_dir": str(draft_dir),
-        "bytes": st_path.stat().st_size,
+        "bytes": file_size,
         "errors": errors,
     }

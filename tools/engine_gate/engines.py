@@ -461,6 +461,8 @@ def build_launch_spec(
     driver = plan.driver or get_driver_manifest().get(plan.family)
     if driver is not None and driver.requires_runtime_config:
         extra_env.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"})
+        if plan.family == "strata" and (components_dir := engine_dir / "components").is_dir():
+            extra_env["STRATA_COMPONENTS_DIR"] = str(components_dir)
         runtime_cfg = model_path if model_path.suffix.lower() == ".json" else _write_strata_gguf_config(model_path, work_dir, plan.build.backend, engine_dir=engine_dir, family=plan.family)
         argv = (str(executable), str(_find_strata_server_script(engine_dir)), "--engine", "strata", "--config", str(runtime_cfg), *host_args)
         return LaunchSpec(argv, engine_dir, extra_env, served, runtime_cfg)

@@ -20,6 +20,14 @@ func isStrataComponentRef(raw string) bool {
 	return strings.HasPrefix(trimmed, "component:strata-q4-lite") || strataGlimmerRoles[trimmed]
 }
 
+func canonicalStrataComponentRef(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if strataGlimmerRoles[trimmed] {
+		return "component:strata-glimmer"
+	}
+	return trimmed
+}
+
 func resolveQ4LiteReference(root, reference, system, backend string) string {
 	role, ok := q4LiteRoles[reference]
 	if !ok {

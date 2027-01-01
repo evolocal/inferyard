@@ -96,6 +96,38 @@ def _stream_full_tensor(reader: GGUFReader, info: GGUFTensorInfo) -> StreamWrite
     return _writer
 
 
+def _validate_and_order_shards(readers: Sequence[GGUFReader]) -> list[GGUFReader]:
+    split_counts = [r.get("split.count") for r in readers]
+    has_split = len(readers) > 1 or any(
+        r.get("split.count") is not None or r.get("split.no") is not None or r.get("split.tensors.count") is not None
+        for r in readers
+    )
+    if not has_split:
+        return list(readers)
+    if any(not isinstance(c, int) or c < 1 for c in split_counts) or len(set(split_counts)) != 1:
+        raise ValueError(f"inconsistent or missing split.count across shards: {split_counts!r}")
+    expected_count = int(split_counts[0])
+    if len(readers) != expected_count:
+        present = sorted(r.get_int("split.no", -1) for r in readers)
+        raise ValueError(f"incomplete split GGUF: expected {expected_count} shards, got {len(readers)} (present split.no={present})")
+    ordered: list[tuple[int, GGUFReader]] = []
+    for r in readers:
+        no = r.get("split.no")
+        if not isinstance(no, int):
+            raise ValueError(f"shard {r.path} missing integer split.no")
+        ordered.append((no, r))
+    seen_nos = {no for no, _ in ordered}
+    if seen_nos != set(range(expected_count)):
+        raise ValueError(f"invalid split.no set {sorted(seen_nos)}; expected 0..{expected_count - 1}")
+    ordered.sort(key=lambda item: item[0])
+    sorted_readers = [r for _, r in ordered]
+    declared_tensors = sorted_readers[0].get_int("split.tensors.count")
+    actual_tensors = sum(len(r.tensors) for r in sorted_readers)
+    if declared_tensors > 0 and actual_tensors != declared_tensors:
+        raise ValueError(f"split tensor count mismatch: got {actual_tensors} across {expected_count} shards, header declares {declared_tensors}")
+    return sorted_readers
+
+
 def prune_moe_gguf(
     src_paths: Sequence[Path],
     out_path: Path,
@@ -106,7 +138,7 @@ def prune_moe_gguf(
     """Stream-prune a Splash-supported MoE GGUF (single or split) to fewer routed experts."""
     if not src_paths:
         raise ValueError("at least one source GGUF path is required")
-    readers = [GGUFReader(p) for p in src_paths]
+    readers = _validate_and_order_shards([GGUFReader(p) for p in src_paths])
     primary = readers[0]
     arch = str(primary.get("general.architecture") or "")
     spec = ARCH_TO_FAMILY.get(arch)

@@ -103,10 +103,11 @@ func StrataShapeEngineDirs(root, shape, system string) []string {
 
 func Q4LiteEngineDirs(root, system string) []string  { return StrataShapeEngineDirs(root, "q4_lite", system) }
 func GlimmerEngineDirs(root, system string) []string { return StrataShapeEngineDirs(root, "glimmer", system) }
+func StrataEngineDirs(root, system string) []string  { return append(Q4LiteEngineDirs(root, system), GlimmerEngineDirs(root, system)...) }
 
 func WithStrataComponentsEnvironment(installation map[string]any) map[string]any {
 	root := strAt(installation, "working_directory")
-	if strAt(installation, "family") != "strata" || (len(Q4LiteEngineDirs(root, "")) == 0 && len(GlimmerEngineDirs(root, "")) == 0) {
+	if strAt(installation, "family") != "strata" || len(StrataEngineDirs(root, "")) == 0 {
 		return installation
 	}
 	if _, exists := mapAt(installation, "environment")["STRATA_COMPONENTS_DIR"]; exists {

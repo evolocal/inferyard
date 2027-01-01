@@ -47,7 +47,7 @@ func setupStrataGlimmerInstall(t *testing.T, system, marker string) (string, map
 		"family":            "strata",
 		"working_directory": realRoot,
 		"executable":        pyBin,
-		"runtime_roots":     []string{realRoot},
+		"runtime_roots":     append([]string{filepath.Join(realRoot, "terminal", "0.1.100", "serve")}, config.StrataEngineDirs(realRoot, system)...),
 	}
 	return realRoot, inst, glimmerBin
 }
@@ -123,5 +123,29 @@ func TestResolveDirectStrataGlimmerGGUFWithSiblingTokenizer(t *testing.T) {
 	}
 	if resJSON.DerivedConfig["exe"] != "component:strata-glimmer" {
 		t.Fatalf("expected logical component exe preserved, got %v (bin=%s)", resJSON.DerivedConfig["exe"], glimmerBin)
+	}
+
+	museCfgPath := filepath.Join(modelDir, "strata-muse.json")
+	rawMuseCfg, _ := json.Marshal(map[string]any{
+		"arch":       "muse-glimmer",
+		"exe":        "component:strata-muse",
+		"model_name": "tiny-muse",
+		"tokenizer":  tokDir,
+		"args":       []string{"--model", ggufPath, "--max-context", "2048"},
+	})
+	if err := os.WriteFile(museCfgPath, rawMuseCfg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resMuse, err := ResolveStrataModel(PolystrataResolveOptions{
+		Installation: inst,
+		ModelInput:   museCfgPath,
+		OutDir:       outDir,
+		System:       "Darwin",
+	})
+	if err != nil {
+		t.Fatalf("ResolveStrataModel(strata-muse.json) failed: %v", err)
+	}
+	if resMuse.DerivedConfig["exe"] != "component:strata-glimmer" {
+		t.Fatalf("expected component:strata-muse normalized to component:strata-glimmer, got %v", resMuse.DerivedConfig["exe"])
 	}
 }
