@@ -179,4 +179,7 @@ func TestAgentBenchCLIDynamicExternalDriverDiscovery(t *testing.T) {
 
 	code, out, _ = runCLICmd(t, bin, env, "agent-bench", "run", "--agent", "pi", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "65536")
 	want(t, code == exitBlocked && strings.Contains(out, "context-size"), "expected external agent pi to pass driver lookup and reach context-size check: code=%d out=%s", code, out)
+
+	code, out, _ = runCLICmd(t, bin, env, "agent-bench", "run", "--agent", "pi", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "65536", "--agent-binary", "/nonexistent/pi")
+	want(t, code == exitBlocked && strings.Contains(out, "context-size"), "expected --agent-binary to parse and reach context-size check: code=%d out=%s", code, out)
 }

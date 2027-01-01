@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -53,10 +55,10 @@ func (s *stubExternalDriver) Run(ctx context.Context, req DriverRunRequest) (Dri
 func TestDriverRegistryAndDefaultProtocolMode(t *testing.T) {
 	t.Cleanup(func() { SetExternalDrivers(nil) })
 
-	if !ValidDriverID("pi") || !ValidDriverID("dsh-1.0_beta") || ValidDriverID("") || ValidDriverID("Pi") || ValidDriverID("-bad") || ValidDriverID(strings.Repeat("a", 33)) {
+	if !ValidDriverID("pi-intention-review-probe") || !ValidDriverID("dsh-1.0_beta") || ValidDriverID("") || ValidDriverID("Pi") || ValidDriverID("-bad") || ValidDriverID(strings.Repeat("a", 33)) {
 		t.Fatal("ValidDriverID checks failed")
 	}
-	if !IsBuiltin("dima") || !IsBuiltin("CODEX") || IsBuiltin("pi") {
+	if !IsBuiltin("dima") || !IsBuiltin("CODEX") || IsBuiltin("pi-intention-review-probe") {
 		t.Fatal("IsBuiltin checks failed")
 	}
 
@@ -234,5 +236,54 @@ func assertNoDeletedDimaOrphans(t *testing.T) {
 	}
 	if len(orphans) > 0 {
 		t.Fatalf("detected deleted-home orphan dima daemons: %+v", orphans)
+	}
+}
+
+func TestResolveBinaryFromCommonDirs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("common install dir layout test is POSIX-only")
+	}
+	home := t.TempDir()
+	node24 := filepath.Join(home, ".local", "share", "mise", "installs", "node", "24.22.1", "bin")
+	node20 := filepath.Join(home, ".local", "share", "mise", "installs", "node", "20.11.0", "bin")
+	for _, dir := range []string{node24, node20} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+	oldBin := filepath.Join(node20, "pi-intention-review-probe")
+	newBin := filepath.Join(node24, "pi-intention-review-probe")
+	for _, p := range []string{oldBin, newBin} {
+		if err := os.WriteFile(p, []byte("#!/bin/sh\necho stub\n"), 0o755); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/nonexistent")
+	got, err := resolveBinary("pi-intention-review-probe", "")
+	if err != nil {
+		t.Fatalf("resolveBinary via mise fallback: %v", err)
+	}
+	if got != newBin {
+		t.Fatalf("resolveBinary = %q, want latest mise version %q", got, newBin)
+	}
+
+	nonExec := filepath.Join(home, ".local", "bin", "pi-intention-review-probe")
+	if err := os.MkdirAll(filepath.Dir(nonExec), 0o755); err != nil {
+		t.Fatalf("mkdir local bin: %v", err)
+	}
+	if err := os.WriteFile(nonExec, []byte("#!/bin/sh\necho stub\n"), 0o644); err != nil {
+		t.Fatalf("write non-exec: %v", err)
+	}
+	if got, err = resolveBinary("pi-intention-review-probe", ""); err != nil {
+		t.Fatalf("resolveBinary after non-exec candidate: %v", err)
+	}
+	if got != newBin {
+		t.Fatalf("resolveBinary skipped non-exec %q but returned %q, want mise %q", nonExec, got, newBin)
+	}
+
+	t.Setenv("HOME", t.TempDir())
+	if _, err = resolveBinary("pi-intention-review-probe", ""); err == nil {
+		t.Fatal("expected resolveBinary to fail with empty common dirs")
 	}
 }
