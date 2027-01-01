@@ -80,19 +80,19 @@
       "bundle_version": "1.0.0",
       "category_scores": {
         "os_linux": {
+          "pass_rate": 0.2,
           "passed": 2,
-          "total": 10,
-          "pass_rate": 0.2
+          "total": 10
         },
         "os_macos": {
+          "pass_rate": 0.4,
           "passed": 4,
-          "total": 10,
-          "pass_rate": 0.4
+          "total": 10
         },
         "os_windows": {
+          "pass_rate": 0.2,
           "passed": 2,
-          "total": 10,
-          "pass_rate": 0.2
+          "total": 10
         }
       },
       "context_size": 32768,
@@ -110,11 +110,11 @@
           "--served-model-name",
           "inferyard-local-model"
         ],
+        "context_size": 32768,
         "startup_args": [
           "--served-model-name",
           "inferyard-local-model"
-        ],
-        "context_size": 32768
+        ]
       },
       "measured_at": "2026-12-30T00:36:25.025681+00:00",
       "output_tps": 38.41,
@@ -220,6 +220,145 @@
       "speed_tps": 57.39,
       "suite": "agent-interaction",
       "total": 5
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "category_scores": {
+        "classification": {
+          "pass_rate": 0.7,
+          "passed": 14,
+          "total": 20
+        },
+        "extraction": {
+          "pass_rate": 0.5,
+          "passed": 10,
+          "total": 20
+        },
+        "instruction": {
+          "pass_rate": 0.2,
+          "passed": 4,
+          "total": 20
+        },
+        "math": {
+          "pass_rate": 0.65,
+          "passed": 13,
+          "total": 20
+        },
+        "qa": {
+          "pass_rate": 0.8,
+          "passed": 16,
+          "total": 20
+        },
+        "structured": {
+          "pass_rate": 0.75,
+          "passed": 15,
+          "total": 20
+        }
+      },
+      "context_size": 8192,
+      "decode_tps": 111.06,
+      "engine": "omlx",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 7551.33,
+      "latency_p95_ms": 38086.05,
+      "launch_config": {
+        "command": [
+          "omlx",
+          "serve",
+          "--model-dir",
+          "<model>",
+          "--no-hf-cache",
+          "--headless",
+          "--max-concurrent-requests",
+          "1",
+          "--no-cache"
+        ],
+        "context_size": 8192,
+        "startup_args": [
+          "--no-hf-cache",
+          "--headless",
+          "--max-concurrent-requests",
+          "1",
+          "--no-cache"
+        ]
+      },
+      "measured_at": "2027-01-01T00:56:31.011161+00:00",
+      "output_tps": 107.97,
+      "pass_rate": 0.6,
+      "passed": 72,
+      "peak_mem_bytes": 18538496000,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "omlx-nemotron-cascade3-zh-core-20270101",
+      "speed_metric": "decode_tps",
+      "speed_tps": 111.06,
+      "suite": "zh-core",
+      "total": 120
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "passed": 3,
+          "total": 10,
+          "pass_rate": 0.3
+        },
+        "os_macos": {
+          "passed": 3,
+          "total": 10,
+          "pass_rate": 0.3
+        },
+        "os_windows": {
+          "passed": 3,
+          "total": 10,
+          "pass_rate": 0.3
+        }
+      },
+      "context_size": 32768,
+      "decode_tps": 109.58,
+      "engine": "omlx",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 59005.95,
+      "latency_p95_ms": 112393.9,
+      "launch_config": {
+        "command": [
+          "omlx",
+          "serve",
+          "--model-dir",
+          "<model>",
+          "--no-hf-cache",
+          "--headless",
+          "--max-concurrent-requests",
+          "1",
+          "--no-cache"
+        ],
+        "startup_args": [
+          "--no-hf-cache",
+          "--headless",
+          "--max-concurrent-requests",
+          "1",
+          "--no-cache"
+        ],
+        "context_size": 32768
+      },
+      "measured_at": "2027-01-01T00:56:31.043311+00:00",
+      "output_tps": 37.73,
+      "pass_rate": 0.3,
+      "passed": 9,
+      "peak_mem_bytes": 18517032960,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "omlx-nemotron-cascade3-zh-os-ops-20270101",
+      "speed_metric": "decode_tps",
+      "speed_tps": 109.58,
+      "suite": "zh-os-ops",
+      "total": 30
     }
   ],
   "schema_version": 1
