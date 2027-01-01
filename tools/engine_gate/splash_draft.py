@@ -109,6 +109,10 @@ def _is_splash_qwen4_model(model_path: Path) -> bool:
 def resolve_splash_draft_model(model_path: Path | None = None) -> str:
     if draft_raw := os.environ.get("INFERYARD_GATE_SPLASH_DRAFT_MODEL", "").strip():
         return str(Path(draft_raw).expanduser()) if draft_raw.startswith("~") else draft_raw
+    if model_path is not None:
+        sibling_draft = (model_path.parent if model_path.is_file() else model_path) / "draft"
+        if (sibling_draft / "config.json").is_file() and (sibling_draft / "model.safetensors").is_file():
+            return str(sibling_draft)
     if model_path is not None and not _is_splash_qwen4_model(model_path):
         return ""
     roots: list[Path] = [

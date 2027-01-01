@@ -553,6 +553,10 @@
           "paths": ["tools/model_e2e/*"]
         },
         {
+          "name": "tiny test fixture builders",
+          "paths": ["tools/tiny_fixtures/*"]
+        },
+        {
           "name": "catalog security and tsnet credential tooling",
           "paths": [
             "tools/check_catalog_hf_security.py",

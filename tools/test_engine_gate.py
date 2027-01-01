@@ -772,8 +772,6 @@ class TestDiscoverAndPromote(unittest.TestCase):
             (cache / "gguf" / GGUF_MODEL_FILENAME).write_bytes(b"GGUF")
             mac_plans, _ = plan_track_runs(self.base_catalog, _host("darwin", "arm64", metal=True), tracks=("strata", "polystrata", "omlx"))
             by_t = {p.track: p for p in mac_plans}
-            with self.assertRaises(FileNotFoundError):
-                resolve_model_fixture(by_t["strata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env)
             poly_urls: list[str] = []
 
             def _fake_ensure(url: str, dest: Path, **_: float | str | tuple[str, ...]) -> Path:
@@ -783,12 +781,13 @@ class TestDiscoverAndPromote(unittest.TestCase):
                 return dest
 
             with patch.object(engines, "ensure_cached_file", side_effect=_fake_ensure):
+                strata_got = resolve_model_fixture(by_t["strata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env)
                 poly_got = resolve_model_fixture(by_t["polystrata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env)
+            self.assertEqual(strata_got.name, engines.STRATA_MODEL_FILENAME)
+            self.assertNotEqual(strata_got.parent, cache / "gguf")
             self.assertEqual(poly_got.name, POLYSTRATA_MODEL_FILENAME)
             self.assertNotEqual(poly_got.parent, cache / "gguf")
             self.assertTrue(any(u.endswith(POLYSTRATA_MODEL_FILENAME) for u in poly_urls))
-            with self.assertRaises(FileNotFoundError):
-                resolve_model_fixture(by_t["strata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env)
             cfg = cache / "strata-qwen4.json"
             cfg.write_text("{}", encoding="utf-8")
             self.assertEqual(resolve_model_fixture(by_t["strata"], cache_dir=cache, inferyard_bin=Path("/bin/true"), env=env), cfg)
@@ -1092,15 +1091,16 @@ class TestSplashIntegration(unittest.TestCase):
     def test_splash_plan_prepare_fixture_launch_and_wrapper_discovery(self) -> None:
         from unittest.mock import patch
         from engine_gate.contract_stages import discover_executable, poll_server_ready
+        from engine_gate import engines as _engines
         from engine_gate.diagnose import ACTION_FIX_ENV_FIXTURE, CLASS_MISSING_FIXTURE, classify_failure
-        from engine_gate.engines import DEFAULT_SERVED_MODEL, GGUF_MODEL_FILENAME, resolve_model_fixture
+        from engine_gate.engines import DEFAULT_SERVED_MODEL, GGUF_MODEL_FILENAME, SPLASH_MODEL_FILENAME, SPLASH_MODEL_ID, resolve_model_fixture
 
         m5_host = _host("darwin", "arm64", metal=True, macos_version="27.2.1", apple_silicon_gen=5)
         plans, skipped = plan_track_runs(self.catalog, m5_host, tracks=("splash",))
         self.assertEqual(skipped, [])
         self.assertEqual(len(plans), 1)
         plan = plans[0]
-        self.assertEqual(plan.model_id, "local-splash-fixture")
+        self.assertEqual(plan.model_id, SPLASH_MODEL_ID)
         self.assertEqual(plan.model_kind, "splash")
         self.assertEqual(plan.model_env_var, "INFERYARD_GATE_SPLASH_MODEL")
         self.assertEqual(plan.health_paths, ("/ready", "/health", "/v1/models"))
@@ -1117,15 +1117,14 @@ class TestSplashIntegration(unittest.TestCase):
             cache = root / "cache"
             (cache / "gguf").mkdir(parents=True)
             (cache / "gguf" / GGUF_MODEL_FILENAME).write_bytes(b"GGUF")
+            self.assertEqual(
+                classify_failure("prepare", "splash requires a model fixture: set INFERYARD_GATE_SPLASH_MODEL"),
+                (CLASS_MISSING_FIXTURE, ACTION_FIX_ENV_FIXTURE),
+            )
             with patch.dict("os.environ", {"INFERYARD_GATE_SPLASH_MODEL": "", "INFERYARD_GATE_SPLASH_DRAFT_MODEL": ""}, clear=False):
-                with self.assertRaises(FileNotFoundError) as missing_ctx:
-                    resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
-                self.assertIn("INFERYARD_GATE_SPLASH_MODEL", str(missing_ctx.exception))
-                self.assertIn("INFERYARD_GATE_SPLASH_DRAFT_MODEL", str(missing_ctx.exception))
-                self.assertEqual(
-                    classify_failure("prepare", str(missing_ctx.exception)),
-                    (CLASS_MISSING_FIXTURE, ACTION_FIX_ENV_FIXTURE),
-                )
+                with patch.object(_engines, "ensure_cached_file", side_effect=lambda u, d, **_: (self.assertTrue(u), d.parent.mkdir(parents=True, exist_ok=True), d.write_bytes(b"SP"), d)[3]):
+                    auto_splash = resolve_model_fixture(plan, cache_dir=cache, inferyard_bin=Path("/bin/true"), env={})
+                self.assertEqual(auto_splash, cache / "splash" / "inferyard-tiny-splash-flint" / SPLASH_MODEL_FILENAME)
 
                 mlx_dir = cache / "splash" / "qwen3.8-mlx"
                 mlx_dir.mkdir(parents=True)

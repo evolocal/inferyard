@@ -75,7 +75,7 @@ func inspectStrataOrPoly(isStrata bool, payload map[string]any, bases []string, 
 func findStrataEngineBinary(isStrata, isPoly bool, root, system string) string {
 	if isStrata {
 		bins := config.FindStrataEngineBinaries(root, system, "")
-		return firstNonEmpty(bins["strata"], bins["strata_q4"])
+		return firstNonEmpty(bins["strata"], bins["strata_q4"], bins["strata_glimmer"])
 	}
 	bins := config.FindPolystrataOnlyEngineBinaries(root, system, "")
 	return map[bool]string{true: bins["poly"], false: firstNonEmpty(bins["strata"], bins["poly"])}[isPoly]
@@ -165,8 +165,8 @@ func resolveExistingStrataOrPolyJSON(opts PolystrataResolveOptions, configFile, 
 	runtimeRoots := installationRuntimeRoots(opts.Installation)
 	origBases := config.OrderedBases(payload, baseTuple, true)
 	targetExe, exeRebound := "", false
-	if trimmed := strings.TrimSpace(strVal(payload["exe"])); strings.HasPrefix(trimmed, "component:strata-q4-lite") {
-		if comp := resolveQ4LiteReference(instRoot, trimmed, system, strings.ToLower(strings.TrimSpace(strVal(payload["backend"])))); isStrata && comp != "" && inRoots(comp, runtimeRoots) {
+	if trimmed := strings.TrimSpace(strVal(payload["exe"])); isStrataComponentRef(trimmed) {
+		if comp := resolveStrataComponentReference(instRoot, trimmed, system, strings.ToLower(strings.TrimSpace(strVal(payload["backend"])))); isStrata && comp != "" && inRoots(comp, runtimeRoots) {
 			targetExe, exeRebound = comp, true
 		} else {
 			return strataErr("local_engine_polystrata_engine_missing")
@@ -213,8 +213,8 @@ func resolveExistingStrataOrPolyJSON(opts PolystrataResolveOptions, configFile, 
 			derived[k] = deepCopyAny(v)
 		}
 	}
-	logicalExe := strVal(payload["exe"])
-	derived["exe"], derived["cwd"], derived["model_name"] = map[bool]string{true: logicalExe, false: targetExe}[strings.HasPrefix(logicalExe, "component:strata-q4-lite")], instRoot, resolvedServed
+	logicalExe := canonicalStrataComponentRef(strVal(payload["exe"]))
+	derived["exe"], derived["cwd"], derived["model_name"] = map[bool]string{true: logicalExe, false: targetExe}[isStrataComponentRef(logicalExe)], instRoot, resolvedServed
 	if !includeVision {
 		delete(derived, "vision")
 	} else if reboundVision != nil {
@@ -325,6 +325,9 @@ func resolveDirectStrataOrPolyGGUF(opts PolystrataResolveOptions, system string,
 	}
 	arch := strVal(md["general.architecture"])
 	if isStrata {
+		if arch == "muse-glimmer" {
+			return resolveDirectStrataGlimmerGGUF(opts, md, system, port)
+		}
 		if arch != "qwen4exp" {
 			return strataErr("polystrata_gguf_architecture_unsupported")
 		}
@@ -431,7 +434,7 @@ func isPolyConfig(payload map[string]any) bool {
 }
 
 func configTargetFamily(payload map[string]any, configFile string) string {
-	if config.IsQwen4Payload(payload) || strings.HasPrefix(strings.TrimSpace(strVal(payload["exe"])), "component:strata-q4-lite") {
+	if config.IsQwen4Payload(payload) || isStrataComponentRef(strVal(payload["exe"])) || payload["arch"] == "muse-glimmer" {
 		return "strata"
 	}
 	if isPolyConfig(payload) {
@@ -453,7 +456,7 @@ func configTargetFamily(payload map[string]any, configFile string) string {
 			return "polystrata"
 		}
 		if slices.ContainsFunc(parts, func(p string) bool { return p == "strata-data" || strings.HasPrefix(p, "strata-v") }) ||
-			(slices.Contains(parts, "components") && slices.Contains(parts, "q4_lite")) {
+			(slices.Contains(parts, "components") && (slices.Contains(parts, "q4_lite") || slices.Contains(parts, "glimmer"))) {
 			return "strata"
 		}
 	}
@@ -510,7 +513,7 @@ func discoverPolystrataTokenizerDir(installation map[string]any, modelInput stri
 		}
 	}
 	modelParent, _ := splitRawParentBase(modelInput)
-	if res := validTokenizerDir(evidence.JoinRaw(modelParent, "tokenizer")); res != "" {
+	if res := discoverSiblingTokenizerDir(modelParent); res != "" {
 		return res
 	}
 	bestRank, bestNegLen, bestRes, sl, ss := 99, 0, "", strings.ToLower(pathStem(modelInput)), slugName(pathStem(modelInput))
@@ -642,7 +645,7 @@ func discoverPolystrataLibDirs(installation map[string]any, targetExe, system, b
 }
 
 func readBuildBackend(root, engineDir, system string) string {
-	dirs := append([]string{engineDir}, config.Q4LiteEngineDirs(root, system)...)
+	dirs := append([]string{engineDir}, config.StrataEngineDirs(root, system)...)
 	for _, rel := range polystrataEngineRelDirs {
 		dirs = append(dirs, filepath.Join(append([]string{root}, rel...)...))
 	}
@@ -651,24 +654,6 @@ func readBuildBackend(root, engineDir, system string) string {
 			if data, found := readPolystrataBuildJSON(dir, false); found {
 				return normalizeStrataBackend(strVal(data["backend"]))
 			}
-		}
-	}
-	return ""
-}
-
-func resolveQ4LiteReference(root, reference, system, backend string) string {
-	role, ok := q4LiteRoles[reference]
-	if !ok {
-		return ""
-	}
-	backend = firstNonEmpty(backend, map[bool]string{true: "metal", false: "cuda"}[system == "Darwin"])
-	binName := map[bool]string{true: "strata-q4-lite", false: "strata"}[role == "strata_q4"] + map[bool]string{true: ".exe"}[system == "Windows"]
-	for _, p := range config.Q4LiteEngineDirs(root, system) {
-		if name := filepath.Base(p); strings.HasSuffix(name, "-"+backend) || strings.Contains(name, "-"+backend+"-") {
-			if cand := filepath.Join(p, binName); !fileio.IsLinkedPath(cand) && isUsableBinary(cand, system) {
-				return resolveStrictOrEmpty(cand)
-			}
-			return ""
 		}
 	}
 	return ""

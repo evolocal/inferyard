@@ -54,6 +54,18 @@ class TestSplashDraftDiscovery(unittest.TestCase):
             with patch.dict("os.environ", {"INFERYARD_GATE_SPLASH_DRAFT_MODEL": explicit, "HF_HUB_CACHE": str(hf_hub)}, clear=False):
                 self.assertEqual(resolve_splash_draft_model(qwen3_in_qwen4_dir), explicit)
 
+    def test_discovers_sibling_draft_directory_for_flint_fixture(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flint_gguf = root / "flint-e8-q4_0.gguf"
+            flint_gguf.write_bytes(_make_gguf("inferyard-tiny-flint-e8", "flint"))
+            draft_dir = root / "draft"
+            draft_dir.mkdir()
+            (draft_dir / "config.json").write_text("{}", encoding="utf-8")
+            (draft_dir / "model.safetensors").write_bytes(b"BF16")
+            with patch.dict("os.environ", {"INFERYARD_GATE_SPLASH_DRAFT_MODEL": ""}, clear=False):
+                self.assertEqual(resolve_splash_draft_model(flint_gguf), str(draft_dir))
+
 
 if __name__ == "__main__":
     unittest.main()

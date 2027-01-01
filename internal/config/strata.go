@@ -91,8 +91,8 @@ func VersionedTerminal(root string) string {
 	return ""
 }
 
-func Q4LiteEngineDirs(root, system string) []string {
-	cands := versionedChildDirs(filepath.Join(root, "components", "shapes", "q4_lite", "engine"))
+func StrataShapeEngineDirs(root, shape, system string) []string {
+	cands := versionedChildDirs(filepath.Join(root, "components", "shapes", shape, "engine"))
 	if system == "" {
 		return cands
 	}
@@ -101,8 +101,13 @@ func Q4LiteEngineDirs(root, system string) []string {
 	})
 }
 
+func Q4LiteEngineDirs(root, system string) []string  { return StrataShapeEngineDirs(root, "q4_lite", system) }
+func GlimmerEngineDirs(root, system string) []string { return StrataShapeEngineDirs(root, "glimmer", system) }
+func StrataEngineDirs(root, system string) []string  { return append(Q4LiteEngineDirs(root, system), GlimmerEngineDirs(root, system)...) }
+
 func WithStrataComponentsEnvironment(installation map[string]any) map[string]any {
-	if strAt(installation, "family") != "strata" || len(Q4LiteEngineDirs(strAt(installation, "working_directory"), "")) == 0 {
+	root := strAt(installation, "working_directory")
+	if strAt(installation, "family") != "strata" || len(StrataEngineDirs(root, "")) == 0 {
 		return installation
 	}
 	if _, exists := mapAt(installation, "environment")["STRATA_COMPONENTS_DIR"]; exists {
@@ -175,19 +180,28 @@ func findStrataFamilyBinaries(root, system, backend string, poly bool) map[strin
 	if poly {
 		return found
 	}
-	cands := Q4LiteEngineDirs(root, system)
-	if backend != "" {
-		cands = slices.DeleteFunc(cands, func(p string) bool {
+	filterBackend := func(dirs []string) []string {
+		if backend == "" {
+			return dirs
+		}
+		return slices.DeleteFunc(dirs, func(p string) bool {
 			name := filepath.Base(p)
 			return !strings.HasSuffix(name, "-"+backend) && !strings.Contains(name, "-"+backend+"-")
 		})
 	}
-	if len(cands) > 0 {
+	if cands := filterBackend(Q4LiteEngineDirs(root, system)); len(cands) > 0 {
 		for _, pair := range [][2]string{{"strata", "strata"}, {"strata_q4", "strata-q4-lite"}} {
 			if cand := filepath.Join(cands[0], pair[1]+suffix); found[pair[0]] == "" && !fileio.IsLinkedPath(cand) && isUsableBinary(cand, system) {
 				if res, ok := safeResolveStrict(cand); ok {
 					found[pair[0]] = res
 				}
+			}
+		}
+	}
+	if gcands := filterBackend(GlimmerEngineDirs(root, system)); len(gcands) > 0 {
+		if cand := filepath.Join(gcands[0], "strata-glimmer"+suffix); found["strata_glimmer"] == "" && !fileio.IsLinkedPath(cand) && isUsableBinary(cand, system) {
+			if res, ok := safeResolveStrict(cand); ok {
+				found["strata_glimmer"] = res
 			}
 		}
 	}
