@@ -7,6 +7,7 @@ import shutil
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -58,22 +59,28 @@ def _stage_originals(archive: Path, candidate: CandidateRef, public: Path) -> tu
     return checksums, tuple(public / name for name in (*names, CHECKSUMS))
 
 
+def prepare_originals(repo: Repository, policy: PromotionPolicy, root: Path, source: ReleaseSource, tag: str,
+                      candidate: CandidateRef, verification: VerificationRef) -> tuple[tuple[Path, ...], datetime]:
+    if tag != source.tag or candidate.build.source != source:
+        raise ReleaseError("Promotion tag or product source mismatch")
+    archive, receipt = root / "candidate.zip", root / "acceptance.zip"
+    repo.download(candidate.artifact_id, archive)
+    repo.download(verification.artifact_id, receipt)
+    verify_github_candidate(repo.root, candidate, source=source, archive=archive)
+    checksums, files = _stage_originals(archive, candidate, root / "public")
+    accepted_at = verify_producer(repo, policy, verification)
+    verify_receipt(receipt, verification, candidate, checksums, policy.apple_team, policy.acceptance_commit)
+    _require_unpublished(repo, candidate, checksums)
+    return files, accepted_at
+
+
 @contextmanager
 def stage_promotion(repo: Repository, policy: PromotionPolicy, *, source: ReleaseSource, tag: str,
                     candidate: CandidateRef, verification: VerificationRef,
                     promotion_run_id: int) -> Iterator[tuple[Path, ...]]:
-    if tag != source.tag or candidate.build.source != source:
-        raise ReleaseError("Promotion tag or product source mismatch")
     with tempfile.TemporaryDirectory(prefix="release-promotion-") as tmp:
-        root = Path(tmp)
-        archive, receipt = root / "candidate.zip", root / "acceptance.zip"
-        repo.download(candidate.artifact_id, archive)
-        repo.download(verification.artifact_id, receipt)
-        verify_github_candidate(repo.root, candidate, source=source, archive=archive)
-        checksums, files = _stage_originals(archive, candidate, root / "public")
-        accepted_at = verify_producer(repo, policy, verification)
-        verify_receipt(receipt, verification, candidate, checksums, policy.apple_team, policy.acceptance_commit)
-        _require_unpublished(repo, candidate, checksums)
+        files, accepted_at = prepare_originals(repo, policy, Path(tmp), source, tag, candidate, verification)
+        checksums = files[-1].read_bytes()
         consume_dispatch(repo, policy, promotion_run_id, candidate, verification, accepted_at)
         _require_unpublished(repo, candidate, checksums)
         yield files

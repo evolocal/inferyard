@@ -57,7 +57,7 @@ class ConditionalStore:
 
     def put(self, cmd: list[str], *, cwd: Path, env: dict[str, str], **options: int | bool) -> subprocess.CompletedProcess[str]:
         if (cmd[:3] != ["aws", "s3api", "put-object"] or cmd[cmd.index("--if-none-match") + 1] != "*"
-                or cmd[cmd.index("--content-length") + 1] != "0" or "--body" in cmd or "--metadata" in cmd
+                or cmd[cmd.index("--content-length") + 1] != "0" or "--body" in cmd or "--metadata" not in cmd
                 or env.get("AWS_MAX_ATTEMPTS") != "1" or "GH_TOKEN" in env or options.get("check") is not False):
             raise AssertionError("Unexpected write or credential handoff")
         bucket, key = cmd[cmd.index("--bucket") + 1], cmd[cmd.index("--key") + 1]
@@ -133,7 +133,7 @@ class PromotionTests(unittest.TestCase):
             "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true",
             "GITHUB_WORKFLOW_REF": f"{REPOSITORY}/{auth.PROMOTION_PATH}@refs/heads/main", "GITHUB_RUN_ID": "30",
             "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "e" * 40, "GITHUB_WORKFLOW_SHA": "e" * 40,
-            "GITHUB_ACTOR_ID": "91", "GH_TOKEN": "fixture", "R2_ACCOUNT_ID": "1" * 32, "R2_BUCKET": "offline-fixture",
+            "GITHUB_ACTOR_ID": "91", "GH_TOKEN": "fixture", "R2_ACCOUNT_ID": "1" * 32, "R2_BUCKET": "offline-fixture", "RELEASE_CLAIMS_BUCKET": "offline-private",
             "AWS_ACCESS_KEY_ID": "fixture", "AWS_SECRET_ACCESS_KEY": "fixture",
         }
         self.enterContext(patch.object(auth, "environ", self.env))
@@ -159,7 +159,7 @@ class PromotionTests(unittest.TestCase):
                                  (*(f"Accept ({target})" for target in TARGETS), auth.SEAL))
         self.jobs = self.repo.responses[f"{auth.ACTIONS}/runs/20/attempts/3/jobs?per_page=100"]["jobs"]
         for job in self.jobs:
-            steps = ("Check coverage", auth.UPLOAD) if job["name"] == auth.SEAL else ("Measure package", "Measure connections")
+            steps = ("Check coverage", auth.UPLOAD) if job["name"] == auth.SEAL else ("Measure package", "Measure connections", "Upload measurements", "Verify candidate and source", "Remove isolated acceptance files")
             job["steps"] = [{**SUCCESS, "name": step, "started_at": STAMP, "completed_at": STAMP} for step in steps]
         self.approval = self.dispatch(30)
         self.raw = self.measurements()
@@ -170,7 +170,7 @@ class PromotionTests(unittest.TestCase):
         approval.update(status="in_progress", conclusion=None, actor={"id": 91, "type": "User"},
                         triggering_actor={"id": 91, "type": "User"})
         self.repo.responses[f"{auth.ACTIONS}/runs/{run_id}/attempts/1/jobs?per_page=100"]["jobs"][0].update(
-            status="in_progress", conclusion=None)
+            status="in_progress", conclusion=None, steps=[{**SUCCESS, "name": "Preflight accepted release"}])
         return approval
 
     def published_metadata(self) -> bytes:
@@ -351,8 +351,8 @@ class PromotionTests(unittest.TestCase):
             self.stage()
 
     def test_run_changes_during_consumption_burn_the_approval(self) -> None:
-        def change_after_claim(root: Path, run_id: int, environment: Mapping[str, str]) -> None:
-            release_claim.claim_dispatch(root, run_id, environment)
+        def change_after_claim(root: Path, run_id: int, environment: Mapping[str, str], proof: str) -> None:
+            release_claim.claim_dispatch(root, run_id, environment, proof)
             self.run["run_attempt"] = 4
 
         with patch.object(auth, "claim_dispatch", side_effect=change_after_claim), self.assertRaisesRegex(ReleaseError, "run_attempt"):
@@ -402,6 +402,8 @@ class PromotionTests(unittest.TestCase):
             with self.subTest(key=key), patch.dict(self.env, {key: ""}), self.assertRaises(ReleaseError):
                 self.stage()
         self.assertFalse(self.store.keys())
+        with patch.dict(self.env, RELEASE_CLAIMS_BUCKET=self.env["R2_BUCKET"]), self.assertRaises(ReleaseError):
+            self.stage()
         self.store.ignore_condition = True
         with self.assertRaisesRegex(ReleaseError, "conditional creation"):
             self.stage()

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Protocol
 
 import release_source
-from release_claim import claim_dispatch
+from release_claim import binding, claim_dispatch
 from release_files import ReleaseError
 from release_identity import CandidateRef, GitHubMetadata, TARGETS, _require
 from release_receipt import VerificationRef, canonical
@@ -133,6 +133,9 @@ def verify_producer(repo: Repository, policy: PromotionPolicy, ref: Verification
         _require(job, run_id=ref.run_id, run_attempt=ref.run_attempt, head_sha=policy.acceptance_commit,
                  status="completed", conclusion="success")
         if job["name"] != SEAL:
+            _step(job, "Verify candidate and source")
+            _step(job, "Upload measurements")
+            _step(job, "Remove isolated acceptance files")
             _step(job, "Measure package")
             _step(job, "Measure connections")
     seal = next(job for job in jobs if job["name"] == SEAL)
@@ -179,7 +182,8 @@ def consume_dispatch(repo: Repository, policy: PromotionPolicy, run_id: int, can
     if len(publishing) != 1:
         raise ReleaseError("Missing or duplicate promotion job")
     _require(publishing[0], run_id=run_id, run_attempt=1, head_sha=policy.promotion_commit, status="in_progress")
-    claim_dispatch(repo.root, run_id, environ)
+    _step(publishing[0], "Preflight accepted release")
+    claim_dispatch(repo.root, run_id, environ, binding(title, candidate.checksums_sha256))
     for current_id, attempt, status, conclusion in (
         (candidate.build.run_id, candidate.build.run_attempt, "completed", "success"),
         (verification.run_id, verification.run_attempt, "completed", "success"),

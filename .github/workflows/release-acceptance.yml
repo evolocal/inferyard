@@ -1,0 +1,128 @@
+name: Accept sealed release candidate
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_reference_id:
+        description: ID of the candidate-ref artifact from the successful build attempt
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: release-acceptance-devices
+  cancel-in-progress: false
+env:
+  CANDIDATE_REFERENCE_ID: ${{ inputs.candidate_reference_id }}
+  ACCEPTANCE_WORKFLOW_ID: ${{ vars.RELEASE_ACCEPTANCE_WORKFLOW_ID }}
+  APPLE_TEAM_ID: ${{ vars.RELEASE_APPLE_TEAM_ID }}
+jobs:
+  darwin-arm64:
+    name: Accept (darwin-arm64)
+    if: &protected >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.repository_id == '1409506294' && github.workflow_sha == github.sha
+    runs-on: [self-hosted, macOS, ARM64, macos-gui, release-offscreen]
+    timeout-minutes: 120
+    environment: release-acceptance
+    permissions: &reader
+      contents: read
+      actions: read
+      pull-requests: read
+    env:
+      TARGET: darwin-arm64
+      RELEASE_AQUA_USER: ${{ vars.RELEASE_AQUA_USER }}
+    outputs: &outputs
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps: &measure
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify candidate and source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise exec -- python tools/release_measure.py fetch
+      - name: Measure connections
+        shell: bash
+        env:
+          LAN_PORT: ${{ vars.RELEASE_LAN_PORT }}
+          TUNNEL_PORT: ${{ vars.RELEASE_TUNNEL_PORT }}
+          INFERYARD_TS_OAUTH_CLIENT_ID: ${{ secrets.INFERYARD_TS_OAUTH_CLIENT_ID }}
+          INFERYARD_TS_OAUTH_CLIENT_SECRET: ${{ secrets.INFERYARD_TS_OAUTH_CLIENT_SECRET }}
+        run: mise exec -- python tools/release_measure.py connections
+      - name: Measure package
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" = linux-amd64 ]; then
+            env -u WAYLAND_DISPLAY -u DISPLAY -u GDK_BACKEND -u XDG_SESSION_TYPE -u DBUS_SESSION_BUS_ADDRESS \
+              xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- "${LINUX_ATSPI_PYTHON:-/usr/bin/python3}" tools/release_measure.py package
+          else
+            mise exec -- python tools/release_measure.py package
+          fi
+      - name: Upload measurements
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: measure-${{ github.run_attempt }}-${{ env.TARGET }}
+          path: ${{ runner.temp }}/studio-acceptance/measurement.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove isolated acceptance files
+        if: always()
+        shell: bash
+        run: mise exec -- python tools/release_measure.py clean
+  linux-amd64:
+    name: Accept (linux-amd64)
+    if: *protected
+    runs-on: [self-hosted, Linux, X64, release-offscreen]
+    timeout-minutes: 120
+    environment: release-acceptance
+    permissions: *reader
+    env:
+      TARGET: linux-amd64
+    outputs: *outputs
+    steps: *measure
+  windows-amd64:
+    name: Accept (windows-amd64)
+    if: *protected
+    runs-on: [self-hosted, Windows, X64, release-offscreen]
+    timeout-minutes: 120
+    environment: release-acceptance
+    permissions: *reader
+    env:
+      TARGET: windows-amd64
+    outputs: *outputs
+    steps: *measure
+  seal:
+    name: Seal acceptance
+    needs: [darwin-arm64, linux-amd64, windows-amd64]
+    if: *protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: *reader
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check coverage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEVICE_JOBS: ${{ toJSON(needs) }}
+        run: python3 tools/release_measure.py seal
+      - name: Upload acceptance
+        id: receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-acceptance-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/studio-acceptance/acceptance.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Print bound promotion request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.receipt.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.receipt.outputs.artifact-digest }}
+        run: python3 tools/release_measure.py reference
