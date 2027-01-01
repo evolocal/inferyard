@@ -101,14 +101,14 @@ def verify_post_release(
     clean_tag = tag.strip()
     if _TAG_RE.fullmatch(clean_tag) is None:
         raise ValueError(f"invalid release tag (expected vX.Y.Z): {tag!r}")
-    want_checksum: str | None = None
-    if expected_checksums_sha256 is not None:
-        cleaned_sha = expected_checksums_sha256.strip()
-        if _SHA256_RE.fullmatch(cleaned_sha) is None:
-            raise ValueError(
-                f"invalid expected_checksums_sha256 (expected 64 lowercase hex chars): {expected_checksums_sha256!r}"
-            )
-        want_checksum = cleaned_sha
+    if expected_checksums_sha256 is None:
+        raise ValueError("expected_checksums_sha256 is required (expected 64 lowercase hex chars)")
+    cleaned_sha = expected_checksums_sha256.strip()
+    if _SHA256_RE.fullmatch(cleaned_sha) is None:
+        raise ValueError(
+            f"invalid expected_checksums_sha256 (expected 64 lowercase hex chars): {expected_checksums_sha256!r}"
+        )
+    want_checksum = cleaned_sha
     if attempts < 1:
         raise ValueError(f"attempts must be >= 1 (got {attempts})")
     if interval < 0:
@@ -131,7 +131,7 @@ def verify_post_release(
     release_smoke: dict[str, JsonData] = {}
     engines_smoke: dict[str, JsonData] = {}
     cors_results: dict[str, JsonData] = {}
-    checksums_verified = want_checksum is None
+    checksums_verified = False
     actual_checksum = ""
     attempts_used = 0
     converged = False
@@ -139,16 +139,15 @@ def verify_post_release(
     for attempt in range(1, attempts + 1):
         attempts_used = attempt
         attempt_errors: list[str] = []
-        if want_checksum is not None:
-            ok_sha, hard_fail, actual_checksum, sha_err = _verify_checksums_digest(
-                checksums_url, want_checksum, timeout=timeout, opener=opener
-            )
-            checksums_verified = ok_sha
-            if hard_fail:
-                errors.append(sha_err)
-                break
-            if not ok_sha:
-                attempt_errors.append(sha_err)
+        ok_sha, hard_fail, actual_checksum, sha_err = _verify_checksums_digest(
+            checksums_url, want_checksum, timeout=timeout, opener=opener
+        )
+        checksums_verified = ok_sha
+        if hard_fail:
+            errors.append(sha_err)
+            break
+        if not ok_sha:
+            attempt_errors.append(sha_err)
 
         release_smoke = run_smoke(
             manifest_url=manifest_url,
@@ -232,7 +231,7 @@ def main(
     parser.add_argument("--manifest-url", default=DEFAULT_MANIFEST_URL)
     parser.add_argument("--fallback-url", default=DEFAULT_FALLBACK_URL)
     parser.add_argument("--engines-manifest-url", default=DEFAULT_ENGINES_MANIFEST_URL)
-    parser.add_argument("--expected-checksums-sha256", default=None)
+    parser.add_argument("--expected-checksums-sha256", required=True)
     parser.add_argument("--attempts", type=int, default=12)
     parser.add_argument("--interval", type=float, default=30.0)
     parser.add_argument("--timeout", type=float, default=15.0)

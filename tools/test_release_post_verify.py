@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -308,13 +309,47 @@ class ReleasePostVerifyTests(unittest.TestCase):
             self.assertEqual(summary["status"], "FAIL")
             self.assertTrue(any("engine asset unreachable" in str(e) for e in summary["errors"]))
 
+    def test_rejects_missing_reference_digest_on_cli_and_api(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_path = Path(tmp) / "summary.json"
+            with self.assertRaises(SystemExit) as cli_exit:
+                release_post_verify.main(
+                    ["--tag", _TAG, "--summary-json", str(summary_path)],
+                    opener=_unexpected_opener,
+                    http_probe=_unexpected_cors,
+                )
+            self.assertNotEqual(cli_exit.exception.code, 0)
+            self.assertFalse(summary_path.exists())
+
+            proc = subprocess.run(
+                [sys.executable, str(TOOLS_DIR / "release_post_verify.py"), "--tag", _TAG, "--summary-json", str(summary_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("--expected-checksums-sha256", proc.stderr)
+            self.assertFalse(summary_path.exists())
+
+        for omitted in (None, "", "   "):
+            with self.subTest(expected_checksums_sha256=omitted):
+                with self.assertRaisesRegex(ValueError, "expected_checksums_sha256"):
+                    release_post_verify.verify_post_release(
+                        tag=_TAG,
+                        expected_checksums_sha256=omitted,
+                        opener=_unexpected_opener,
+                        http_probe=_unexpected_cors,
+                        sleep_fn=_noop_sleep,
+                    )
+
     def test_rejects_invalid_inputs_fail_closed(self) -> None:
+        valid_sha = "a" * 64
         for bad_args in (
-            ["--tag", "0.0.81"],
+            ["--tag", "0.0.81", "--expected-checksums-sha256", valid_sha],
             ["--tag", _TAG, "--expected-checksums-sha256", ""],
             ["--tag", _TAG, "--expected-checksums-sha256", "Z" * 64],
-            ["--tag", _TAG, "--manifest-url", "http://updates.evolocal.ai/latest.json"],
-            ["--tag", _TAG, "--attempts", "0"],
+            ["--tag", _TAG, "--expected-checksums-sha256", valid_sha, "--manifest-url", "http://updates.evolocal.ai/latest.json"],
+            ["--tag", _TAG, "--expected-checksums-sha256", valid_sha, "--attempts", "0"],
         ):
             with self.subTest(args=bad_args):
                 rc = release_post_verify.main(
