@@ -256,6 +256,94 @@
       "speed_tps": 94.08,
       "suite": "agent-interaction",
       "total": 5
+    },
+    {
+      "agent_id": "codex",
+      "agent_metrics": {
+        "actual_context_max_tokens": 145774,
+        "actual_context_median_tokens": 142695,
+        "actual_context_min_tokens": 137678,
+        "agent_id": "codex",
+        "agent_overhead_s": 0.9166115430000019,
+        "agent_prefix_stability": 0.999995642949407,
+        "agent_version": "codex-cli 0.180.0",
+        "cache_hit_rate": 0.9922376499163322,
+        "cold_prefill_tps": 1851.517739432909,
+        "cold_ttft_s": 74.452525333,
+        "compaction_count": 0,
+        "completion_status": "completed",
+        "context_tier": 204800,
+        "decode_curve": [
+          {
+            "bucket": "128k",
+            "decode_tps_median": 109.43249608964385,
+            "max_tokens": 145774,
+            "min_tokens": 137678,
+            "turns": 6,
+            "warm_ttft_median_ms": 229.0665
+          }
+        ],
+        "decode_tps_median": 109.43249608964385,
+        "incremental_prefill_tps": 1209.0059537840366,
+        "model_time_s": 118.846542999,
+        "prefill_source": "engine",
+        "primary_turns": 6,
+        "protocol_errors": 0,
+        "protocol_mode": "native_responses",
+        "scenario_id": "agent-repo-debug-v1",
+        "sweet_spot_reached": false,
+        "total_tool_calls": 5,
+        "valid_tool_call_rate": 1,
+        "wall_time_s": 119.763154542,
+        "warm_ttft_p50_ms": 229.0665,
+        "warm_ttft_p95_ms": 1792.0744416
+      },
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "context_size": 204800,
+      "decode_tps": 109.43,
+      "engine": "splash",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 229.07,
+      "latency_p95_ms": 1792.07,
+      "launch_config": {
+        "command": [
+          "splash",
+          "serve",
+          "--model",
+          "<model>",
+          "--max-context",
+          "204800",
+          "--served-model-name",
+          "NemoChonk-Nano-95B-A7B-Preview",
+          "--announce-served-name",
+          "--no-webui",
+          "--max-concurrent-requests",
+          "1"
+        ],
+        "context_size": 204800,
+        "startup_args": [
+          "--served-model-name",
+          "NemoChonk-Nano-95B-A7B-Preview",
+          "--announce-served-name",
+          "--no-webui",
+          "--max-concurrent-requests",
+          "1"
+        ]
+      },
+      "measured_at": "2027-01-01T03:51:38.205829+00:00",
+      "pass_rate": 1,
+      "passed": 5,
+      "peak_mem_bytes": 1226768384,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "agent-codex-20270101T034938Z-990f01e6",
+      "speed_metric": "decode_tps",
+      "speed_tps": 109.43,
+      "suite": "agent-interaction",
+      "total": 5
     }
   ],
   "schema_version": 1
