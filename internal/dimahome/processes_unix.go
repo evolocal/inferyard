@@ -108,8 +108,8 @@ func listLinuxProcFS() ([]procEntry, error) {
 		if err != nil || len(rawCmd) == 0 {
 			continue
 		}
-		cmdStr := strings.TrimSpace(string(bytes.ReplaceAll(rawCmd, []byte{0}, []byte{' '})))
-		if cmdStr == "" {
+		argv := splitNullArgv(rawCmd)
+		if len(argv) == 0 {
 			continue
 		}
 		ppid, alive := readLinuxProcStat(filepath.Join("/proc", ent.Name(), "stat"))
@@ -119,10 +119,23 @@ func listLinuxProcFS() ([]procEntry, error) {
 		out = append(out, procEntry{
 			PID:     pid,
 			PPID:    ppid,
-			Command: cmdStr,
+			Command: strings.Join(argv, " "),
+			Argv:    argv,
 		})
 	}
 	return out, nil
+}
+
+func splitNullArgv(raw []byte) []string {
+	parts := bytes.Split(raw, []byte{0})
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if len(p) == 0 {
+			continue
+		}
+		out = append(out, string(p))
+	}
+	return out
 }
 
 func readLinuxProcStat(statPath string) (int, bool) {
@@ -162,26 +175,23 @@ func signalKill(pid int) error {
 	return nil
 }
 
-func ProbeUpdateLock(lockPath string) (bool, error) {
-	f, err := os.OpenFile(lockPath, os.O_RDWR, 0)
+func isPIDAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		return false
+	}
+	if runtime.GOOS == "linux" {
+		_, alive := readLinuxProcStat(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+		return alive
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/bin/ps", "-p", strconv.Itoa(pid), "-o", "state=").Output()
 	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		if os.IsPermission(err) {
-			f, err = os.Open(lockPath)
-		}
-		if err != nil {
-			return false, err
-		}
+		return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-			return true, nil
-		}
-		return false, err
-	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	return false, nil
+	state := strings.TrimSpace(string(out))
+	return state != "" && !strings.HasPrefix(state, "Z")
 }

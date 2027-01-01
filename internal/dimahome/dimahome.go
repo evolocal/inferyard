@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 )
@@ -37,6 +36,7 @@ type procEntry struct {
 	PID     int
 	PPID    int
 	Command string
+	Argv    []string
 }
 
 func Open(prefix string) (*Handle, error) {
@@ -116,27 +116,27 @@ func (h *Handle) CloseWithOptions(binPath string, env []string, opts CloseOption
 
 	targets := h.matchTargets()
 	remaining, scanErr := findProcessesForTargets(targets)
+	var trackedPIDs []int
 	if scanErr == nil && len(remaining) > 0 {
+		trackedPIDs = appendUniquePIDs(trackedPIDs, remaining)
 		for _, proc := range remaining {
 			_ = signalTerminate(proc.PID)
 		}
-		remaining, scanErr = waitProcessesGone(targets, termGrace)
+		remaining, trackedPIDs, scanErr = waitProcessesGone(targets, trackedPIDs, termGrace)
 	}
-	if scanErr == nil && len(remaining) > 0 {
-		for _, proc := range remaining {
-			_ = signalKill(proc.PID)
+	if scanErr == nil && (len(remaining) > 0 || len(trackedPIDs) > 0) {
+		trackedPIDs = appendUniquePIDs(trackedPIDs, remaining)
+		for _, pid := range trackedPIDs {
+			_ = signalKill(pid)
 		}
-		remaining, scanErr = waitProcessesGone(targets, killGrace)
+		remaining, trackedPIDs, scanErr = waitProcessesGone(targets, trackedPIDs, killGrace)
 	}
 	if scanErr != nil {
 		return fmt.Errorf("scan surviving dima processes for %s (stop_err=%v): %w", h.Dir, stopErr, scanErr)
 	}
-	if len(remaining) > 0 {
-		pids := make([]int, 0, len(remaining))
-		for _, proc := range remaining {
-			pids = append(pids, proc.PID)
-		}
-		return fmt.Errorf("dima processes still alive for %s after reaping (stop_err=%v): pids=%v", h.Dir, stopErr, pids)
+	survivingPIDs := appendUniquePIDs(trackedPIDs, remaining)
+	if len(survivingPIDs) > 0 {
+		return fmt.Errorf("dima processes still alive for %s after reaping (stop_err=%v): pids=%v", h.Dir, stopErr, survivingPIDs)
 	}
 	if err := os.RemoveAll(h.Dir); err != nil {
 		return fmt.Errorf("remove isolated dima home %s: %w", h.Dir, err)
@@ -144,16 +144,44 @@ func (h *Handle) CloseWithOptions(binPath string, env []string, opts CloseOption
 	return nil
 }
 
-func waitProcessesGone(targets []string, timeout time.Duration) ([]procEntry, error) {
+func appendUniquePIDs(existing []int, procs []procEntry) []int {
+	seen := make(map[int]bool, len(existing)+len(procs))
+	out := make([]int, 0, len(existing)+len(procs))
+	for _, pid := range existing {
+		if pid > 0 && !seen[pid] {
+			seen[pid] = true
+			out = append(out, pid)
+		}
+	}
+	for _, proc := range procs {
+		if proc.PID > 0 && !seen[proc.PID] {
+			seen[proc.PID] = true
+			out = append(out, proc.PID)
+		}
+	}
+	return out
+}
+
+func waitProcessesGone(targets []string, trackedPIDs []int, timeout time.Duration) ([]procEntry, []int, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		remaining, err := findProcessesForTargets(targets)
-		if err != nil || len(remaining) == 0 {
-			return remaining, err
+		if err != nil {
+			return remaining, trackedPIDs, err
+		}
+		var stillAlive []int
+		for _, pid := range trackedPIDs {
+			if isPIDAlive(pid) {
+				stillAlive = append(stillAlive, pid)
+			}
+		}
+		if len(remaining) == 0 && len(stillAlive) == 0 {
+			return nil, nil, nil
 		}
 		if time.Now().After(deadline) {
-			return remaining, nil
+			return remaining, stillAlive, nil
 		}
+		trackedPIDs = appendUniquePIDs(stillAlive, remaining)
 		time.Sleep(25 * time.Millisecond)
 	}
 }
@@ -175,8 +203,12 @@ func filterProcessesForTargets(procs []procEntry, selfPID int, targets []string)
 		if proc.PID <= 0 || proc.PID == selfPID {
 			continue
 		}
+		homePath, isDaemon := extractDimaDaemonHome(proc)
+		if !isDaemon || homePath == "" {
+			continue
+		}
 		for _, target := range targets {
-			if commandMatchesTarget(proc.Command, target) {
+			if homePathMatchesTarget(homePath, target) {
 				matched = append(matched, proc)
 				break
 			}
@@ -185,33 +217,21 @@ func filterProcessesForTargets(procs []procEntry, selfPID int, targets []string)
 	return matched
 }
 
-func commandMatchesTarget(cmd, target string) bool {
-	if cmd == "" || target == "" {
+func homePathMatchesTarget(homePath, target string) bool {
+	if homePath == "" || target == "" {
 		return false
 	}
-	start := 0
-	for {
-		idx := strings.Index(cmd[start:], target)
-		if idx < 0 {
-			return false
-		}
-		absStart := start + idx
-		absEnd := absStart + len(target)
-		leftOK := absStart == 0 || isPathBoundaryLeft(cmd[absStart-1])
-		rightOK := absEnd == len(cmd) || isPathBoundaryRight(cmd[absEnd])
-		if leftOK && rightOK {
-			return true
-		}
-		start = absStart + 1
+	cleanHome := normalizePathForMatch(homePath)
+	cleanTarget := normalizePathForMatch(target)
+	if cleanHome == cleanTarget {
+		return true
 	}
+	return strings.HasPrefix(cleanHome, cleanTarget+"/")
 }
 
-func isPathBoundaryLeft(b byte) bool {
-	return b == ' ' || b == '\t' || b == '=' || b == ':' || b == '"' || b == '\''
-}
-
-func isPathBoundaryRight(b byte) bool {
-	return b == ' ' || b == '\t' || b == '/' || b == '\\' || b == ':' || b == '"' || b == '\''
+func normalizePathForMatch(raw string) string {
+	cleaned := filepath.Clean(strings.Trim(raw, `"'`))
+	return strings.ReplaceAll(cleaned, `\`, "/")
 }
 
 func FindDeletedHomeOrphans() ([]OrphanProcess, error) {
@@ -228,7 +248,7 @@ func classifyDeletedHomeOrphans(procs []procEntry, selfPID int, statFn func(stri
 		if proc.PID <= 0 || proc.PID == selfPID {
 			continue
 		}
-		homePath, isDaemon := extractDimaDaemonHome(proc.Command)
+		homePath, isDaemon := extractDimaDaemonHome(proc)
 		if !isDaemon || homePath == "" {
 			continue
 		}
@@ -245,16 +265,35 @@ func classifyDeletedHomeOrphans(procs []procEntry, selfPID int, statFn func(stri
 	return orphans
 }
 
-func extractDimaDaemonHome(cmd string) (string, bool) {
-	fields := strings.Fields(cmd)
-	if len(fields) == 0 {
-		return "", false
+func isDimaDaemonToken(tok string) bool {
+	trimmed := strings.Trim(tok, `"'`)
+	if trimmed == "" {
+		return false
 	}
+	slashIdx := strings.LastIndexAny(trimmed, `/\`)
+	base := trimmed
+	if slashIdx >= 0 {
+		base = trimmed[slashIdx+1:]
+	}
+	switch strings.ToLower(base) {
+	case "dimcode-server", "dimcode-server.exe", "dim-sharing", "dim-sharing.exe":
+		return true
+	default:
+		return false
+	}
+}
+
+func extractDimaDaemonHome(proc procEntry) (string, bool) {
+	if len(proc.Argv) > 0 {
+		return extractDimaDaemonHomeFromArgv(proc.Argv)
+	}
+	return extractDimaDaemonHomeFromCommand(proc.Command)
+}
+
+func extractDimaDaemonHomeFromArgv(argv []string) (string, bool) {
 	isDaemon := false
-	for _, tok := range fields {
-		base := filepath.Base(strings.Trim(tok, `"'`))
-		lower := strings.ToLower(base)
-		if lower == "dimcode-server" || lower == "dimcode-server.exe" || lower == "dim-sharing" || lower == "dim-sharing.exe" {
+	for _, tok := range argv {
+		if isDimaDaemonToken(tok) {
 			isDaemon = true
 			break
 		}
@@ -263,16 +302,16 @@ func extractDimaDaemonHome(cmd string) (string, bool) {
 		return "", false
 	}
 	var productHome, rustHome, sockParent string
-	for i := 0; i < len(fields); i++ {
-		tok := fields[i]
+	for i := 0; i < len(argv); i++ {
+		tok := argv[i]
 		switch {
-		case tok == "--product-home" && i+1 < len(fields):
-			productHome = strings.Trim(fields[i+1], `"'`)
+		case tok == "--product-home" && i+1 < len(argv):
+			productHome = strings.Trim(argv[i+1], `"'`)
 			i++
 		case strings.HasPrefix(tok, "--product-home="):
 			productHome = strings.Trim(strings.TrimPrefix(tok, "--product-home="), `"'`)
-		case tok == "--home" && i+1 < len(fields):
-			rustHome = strings.Trim(fields[i+1], `"'`)
+		case tok == "--home" && i+1 < len(argv):
+			rustHome = strings.Trim(argv[i+1], `"'`)
 			i++
 		case strings.HasPrefix(tok, "--home="):
 			rustHome = strings.Trim(strings.TrimPrefix(tok, "--home="), `"'`)
@@ -289,36 +328,77 @@ func extractDimaDaemonHome(cmd string) (string, bool) {
 	if rustHome != "" {
 		return rustHome, true
 	}
-	if sockParent != "" {
-		return sockParent, true
+	return sockParent, true
+}
+
+func extractDimaDaemonHomeFromCommand(cmd string) (string, bool) {
+	fields := strings.Fields(cmd)
+	if len(fields) == 0 {
+		return "", false
+	}
+	isDaemon := false
+	for _, tok := range fields {
+		if isDimaDaemonToken(tok) {
+			isDaemon = true
+			break
+		}
+	}
+	if !isDaemon {
+		return "", false
+	}
+	if val := extractDelimitedFlagValue(cmd, "--product-home"); val != "" {
+		return val, true
+	}
+	if val := extractDelimitedFlagValue(cmd, "--home"); val != "" {
+		return val, true
+	}
+	if sockPath := extractServeSocketPath(cmd); sockPath != "" {
+		return filepath.Dir(sockPath), true
 	}
 	return "", true
 }
 
-func ResolveUpdateLockPath(binPath string) (string, bool) {
-	if strings.TrimSpace(binPath) == "" {
-		return "", false
-	}
-	resolved, err := filepath.EvalSymlinks(binPath)
-	if err != nil {
-		resolved = binPath
-	}
-	dir := filepath.Dir(filepath.Clean(resolved))
-	var visited []string
-	for depth := 0; depth < 10; depth++ {
-		if slices.Contains(visited, dir) {
-			break
+func extractDelimitedFlagValue(cmd, flag string) string {
+	for _, sep := range []string{" ", "="} {
+		needle := " " + flag + sep
+		idx := strings.Index(cmd, needle)
+		if idx < 0 {
+			if strings.HasPrefix(cmd, flag+sep) {
+				idx = -1
+			} else {
+				continue
+			}
 		}
-		visited = append(visited, dir)
-		candidate := filepath.Join(dir, ".dimcode-update.lock")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate, true
+		rest := strings.TrimLeft(cmd[idx+len(needle):], " \t")
+		if rest == "" {
+			continue
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
+		end := len(rest)
+		if nextFlag := strings.Index(rest, " --"); nextFlag >= 0 && nextFlag < end {
+			end = nextFlag
 		}
-		dir = parent
+		if flag == "--home" {
+			if serveIdx := strings.Index(rest, " serve "); serveIdx >= 0 && serveIdx < end {
+				end = serveIdx
+			}
+		}
+		return strings.Trim(strings.TrimSpace(rest[:end]), `"'`)
 	}
-	return "", false
+	return ""
+}
+
+func extractServeSocketPath(cmd string) string {
+	idx := strings.Index(cmd, " serve ")
+	if idx < 0 {
+		return ""
+	}
+	rest := strings.TrimLeft(cmd[idx+len(" serve "):], " \t")
+	if nextFlag := strings.Index(rest, " --"); nextFlag >= 0 {
+		rest = rest[:nextFlag]
+	}
+	trimmed := strings.Trim(strings.TrimSpace(rest), `"'`)
+	if strings.HasSuffix(trimmed, "/daemon.sock") || strings.HasSuffix(trimmed, `\daemon.sock`) {
+		return trimmed
+	}
+	return ""
 }

@@ -186,7 +186,7 @@ description = "Enable repository Git pre-commit hooks (.githooks)"
 run = "git config core.hooksPath .githooks"
 
 [tasks."check:dima-orphans"]
-description = "Detect orphaned dima daemons (deleted or temp homes) and blocked .dimcode-update.lock"
+description = "Detect deleted-home orphaned dima daemons and blocked .dimcode-update.lock"
 run = "python tools/check_dima_orphans.py"
 
 [tasks."check:governance"]

@@ -18,7 +18,7 @@ import check_dima_orphans
 
 
 class TestCheckDimaOrphans(unittest.TestCase):
-    def test_parse_ps_and_classify_deleted_and_temp_orphans(self) -> None:
+    def test_parse_ps_and_classify_deleted_homes_and_spaces(self) -> None:
         raw = (
             "78861 1 Ss /private/var/folders/b6/abc/T/tmp.ISymV8nYf9/.dimcode/rust/dimcode-server "
             "app-server --home /private/var/folders/b6/abc/T/tmp.ISymV8nYf9/.dimcode/rust "
@@ -28,27 +28,35 @@ class TestCheckDimaOrphans(unittest.TestCase):
             "serve /private/var/folders/b6/abc/T/tmp.ISymV8nYf9/.dimcode/rust/daemon.sock\n"
             "90001 1 Ss /tmp/iy-d-12345/rust/dimcode-server app-server "
             "--home /tmp/iy-d-12345/rust --product-home /tmp/iy-d-12345\n"
-            "90002 1 Ss /Users/xd/.dimcode-alpha/rust/dimcode-server app-server "
-            "--home /Users/xd/.dimcode-alpha/rust --product-home /Users/xd/.dimcode-alpha\n"
+            "90002 1 Ss /Users/example/.dimcode-alpha/rust/dimcode-server app-server "
+            "--home /Users/example/.dimcode-alpha/rust "
+            "--product-home /Users/example/.dimcode-alpha\n"
             "90003 1 Z /tmp/iy-d-zombie/rust/dimcode-server app-server "
             "--home /tmp/iy-d-zombie/rust --product-home /tmp/iy-d-zombie\n"
+            "90004 1 Ss /tmp/iy-d-space/Project Data/.dimcode-alpha/rust/dimcode-server "
+            "app-server --home /tmp/iy-d-space/Project Data/.dimcode-alpha/rust "
+            "--product-home /tmp/iy-d-space/Project Data/.dimcode-alpha --web-assets /opt/web\n"
         )
         procs = check_dima_orphans.parse_ps_output(raw)
-        existing = {"/tmp/iy-d-12345", "/Users/xd/.dimcode-alpha"}
+        existing = {
+            "/tmp/iy-d-12345",
+            "/Users/example/.dimcode-alpha",
+            "/tmp/iy-d-space/Project Data/.dimcode-alpha",
+        }
 
-        all_orphans = check_dima_orphans.classify_orphans(
-            procs, self_pid=99999, deleted_only=False, path_exists=lambda p: p in existing
+        orphans = check_dima_orphans.classify_orphans(
+            procs, self_pid=99999, path_exists=lambda p: p in existing
         )
-        self.assertEqual([o.pid for o in all_orphans], [78861, 78862, 90001])
-        self.assertEqual(
-            [o.reason for o in all_orphans],
-            ["deleted-home", "deleted-home", "temp-orphan"],
-        )
+        self.assertEqual([o.pid for o in orphans], [78861, 78862])
+        self.assertEqual([o.reason for o in orphans], ["deleted-home", "deleted-home"])
 
-        deleted_only = check_dima_orphans.classify_orphans(
-            procs, self_pid=99999, deleted_only=True, path_exists=lambda p: p in existing
+        scoped = check_dima_orphans.classify_orphans(
+            procs,
+            self_pid=99999,
+            home_prefix=Path("/tmp/other-scope"),
+            path_exists=lambda p: p in existing,
         )
-        self.assertEqual([o.pid for o in deleted_only], [78861, 78862])
+        self.assertEqual(scoped, [])
 
     @unittest.skipUnless(os.name == "posix", "POSIX flock and setsid reproduction")
     def test_detects_and_reaps_live_deleted_home_orphan_holding_update_lock(self) -> None:
@@ -107,7 +115,15 @@ class TestCheckDimaOrphans(unittest.TestCase):
 
                 tool_path = Path(__file__).resolve().parent / "check_dima_orphans.py"
                 detected = subprocess.run(
-                    [sys.executable, str(tool_path), "--json", "--lock-path", str(lock_path)],
+                    [
+                        sys.executable,
+                        str(tool_path),
+                        "--json",
+                        "--home-prefix",
+                        str(ephemeral),
+                        "--lock-path",
+                        str(lock_path),
+                    ],
                     capture_output=True,
                     text=True,
                     check=False,
@@ -116,9 +132,8 @@ class TestCheckDimaOrphans(unittest.TestCase):
                 report = json.loads(detected.stdout)
                 self.assertFalse(report["ok"])
                 self.assertTrue(report["update_lock_blocked"])
-                matched = [o for o in report["orphans"] if o["pid"] == proc.pid]
-                self.assertEqual(len(matched), 1, msg=report)
-                self.assertEqual(matched[0]["reason"], "deleted-home")
+                self.assertEqual([o["pid"] for o in report["orphans"]], [proc.pid])
+                self.assertEqual(report["orphans"][0]["reason"], "deleted-home")
 
                 reaped = subprocess.run(
                     [
@@ -126,6 +141,8 @@ class TestCheckDimaOrphans(unittest.TestCase):
                         str(tool_path),
                         "--json",
                         "--reap",
+                        "--home-prefix",
+                        str(ephemeral),
                         "--lock-path",
                         str(lock_path),
                     ],
@@ -136,7 +153,7 @@ class TestCheckDimaOrphans(unittest.TestCase):
                 self.assertEqual(reaped.returncode, 0, msg=reaped.stdout + reaped.stderr)
                 reap_report = json.loads(reaped.stdout)
                 self.assertTrue(reap_report["ok"])
-                self.assertIn(proc.pid, reap_report["reaped_pids"])
+                self.assertEqual(reap_report["reaped_pids"], [proc.pid])
                 self.assertFalse(reap_report["update_lock_blocked"])
                 proc.wait(timeout=5)
             finally:

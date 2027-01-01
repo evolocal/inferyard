@@ -79,9 +79,18 @@ func signalKill(pid int) error {
 	return proc.Kill()
 }
 
-func ProbeUpdateLock(lockPath string) (bool, error) {
-	if _, err := os.Stat(lockPath); os.IsNotExist(err) {
-		return false, nil
+func isPIDAlive(pid int) bool {
+	if pid <= 0 {
+		return false
 	}
-	return false, nil
+	procs, err := listProcesses()
+	if err != nil {
+		return false
+	}
+	for _, proc := range procs {
+		if proc.PID == pid {
+			return true
+		}
+	}
+	return false
 }

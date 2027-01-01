@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -127,11 +128,20 @@ func runHelperFakeDimaCLI(args []string) {
 	if err != nil {
 		os.Exit(4)
 	}
+	rustDir := filepath.Join(homeDir, "rust")
+	if err := os.MkdirAll(rustDir, 0o700); err != nil {
+		os.Exit(4)
+	}
+	daemonBin := filepath.Join(rustDir, "dimcode-server")
+	_ = os.Remove(daemonBin)
+	if err := os.Symlink(exe, daemonBin); err != nil {
+		os.Exit(4)
+	}
 	daemonArgs := []string{
 		"-test.run=^TestDimaOrphanHelperProcess$",
 		"--",
 		"helper-daemon",
-		"--home", filepath.Join(homeDir, "rust"),
+		"--home", rustDir,
 		"--product-home", homeDir,
 		"--lock", os.Getenv("INFERYARD_TEST_DIMA_LOCK"),
 		"--pid-file", os.Getenv("INFERYARD_TEST_DIMA_PID_FILE"),
@@ -140,7 +150,7 @@ func runHelperFakeDimaCLI(args []string) {
 	if os.Getenv("INFERYARD_TEST_DIMA_IGNORE_SIGTERM") == "1" {
 		daemonArgs = append(daemonArgs, "--ignore-sigterm")
 	}
-	daemonCmd := exec.Command(exe, daemonArgs...)
+	daemonCmd := exec.Command(daemonBin, daemonArgs...)
 	daemonCmd.Env = append(os.Environ(), "INFERYARD_TEST_DIMA_HELPER=1")
 	daemonCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := daemonCmd.Start(); err != nil {
@@ -245,7 +255,7 @@ func TestDimaDriverReapsOrphanDaemonAndReleasesUpdateLock(t *testing.T) {
 			}
 			recordedHome := strings.TrimSpace(string(rawHome))
 
-			if killErr := syscall.Kill(pid, 0); !errors.Is(killErr, syscall.ESRCH) {
+			if isHelperPIDAlive(pid) {
 				_, statErr := os.Stat(recordedHome)
 				t.Errorf("orphan daemon PID %d still alive after dimaDriver.Run returned (home %q stat=%v)", pid, recordedHome, statErr)
 			}
@@ -266,4 +276,23 @@ func TestDimaDriverReapsOrphanDaemonAndReleasesUpdateLock(t *testing.T) {
 			}
 		})
 	}
+}
+
+func isHelperPIDAlive(pid int) bool {
+	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		return false
+	}
+	if runtime.GOOS == "linux" {
+		raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+		if err != nil {
+			return false
+		}
+		if idx := strings.LastIndexByte(string(raw), ')'); idx >= 0 && idx+2 < len(raw) {
+			fields := strings.Fields(string(raw[idx+2:]))
+			if len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X") {
+				return false
+			}
+		}
+	}
+	return true
 }
