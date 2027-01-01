@@ -183,6 +183,7 @@ VersionInfoCompany=EvoLocal Lab
 VersionInfoDescription=InferYard Studio Installer
 VersionInfoProductName=InferYard Studio
 VersionInfoProductVersion={version}.0
+AllowNoIcons=yes
 DisableProgramGroupPage=yes
 WizardStyle=modern
 Compression=lzma2
@@ -202,7 +203,7 @@ Source: "{inno_path(distribution / "icon.ico")}"; DestDir: "{{app}}"; Flags: ign
 Source: "{inno_path(distribution / "catalog.bundle.json")}"; DestDir: "{{app}}"; Flags: ignoreversion
 
 [Icons]
-Name: "{{group}}\\InferYard Studio"; Filename: "{{app}}\\inferyard-studio.exe"; IconFilename: "{{app}}\\icon.ico"
+Name: "{{group}}\\InferYard Studio"; Filename: "{{app}}\\inferyard-studio.exe"; IconFilename: "{{app}}\\icon.ico"; Check: not WizardNoIcons
 
 [Registry]
 Root: HKCU; Subkey: "Software\\Classes\\inferyard"; ValueType: string; ValueName: ""; ValueData: "URL:InferYard Protocol"; Flags: uninsdeletekey
