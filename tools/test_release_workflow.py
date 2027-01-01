@@ -100,6 +100,8 @@ class WorkflowSourceTests(unittest.TestCase):
         build = _extract_job_block(text, "studio")
         self.assertIn("ref: ${{ needs.metadata.outputs.source_commit }}", build)
         self.assertNotIn("github.sha", build)
+        self.assertNotIn(" ../tools/", build)
+        self.assertIn("../../tools/verify_windows_installer.ps1", build)
         self.assertLess(build.index("id: notarize"), build.index("id: dmg"))
         self.assertLess(build.index("id: dmg"), build.index("release_workflow.py receipt"))
         self.assertLess(build.index("release_workflow.py receipt"), build.index("Detach macOS DMG"))

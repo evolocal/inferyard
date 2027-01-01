@@ -277,7 +277,7 @@ jobs:
           "$binary" --help > /dev/null
           "$binary" --versions > "$RUNNER_TEMP/versions.json"
           "$binary" --schema studio_report > "$RUNNER_TEMP/studio_report.schema.json"
-          mise exec -- python ../tools/release_ci.py verify-cli-smoke
+          mise exec -- python ../../tools/release_ci.py verify-cli-smoke
           if [ "$TARGET" = darwin-arm64 ]; then
             GOOS=darwin GOARCH=amd64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/dist/studio-${TARGET}/inferyard-v${VERSION}-darwin-amd64" ./cmd/inferyard
           elif [ "$TARGET" = linux-amd64 ]; then
@@ -391,7 +391,7 @@ jobs:
         shell: bash
         env:
           MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release-dmg-${{ github.run_id }}-${{ github.run_attempt }}
-        run: bash ../tools/detach_macos_dmg.sh
+        run: bash ../../tools/detach_macos_dmg.sh
       - name: Clean up macOS signing environment
         if: ${{ always() && matrix.target == 'darwin-arm64' && steps.macos_sign.outputs.state_dir != '' }}
         shell: bash
@@ -407,7 +407,7 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ needs.metadata.outputs.version }}
-        run: '& ../tools/verify_windows_installer.ps1'
+        run: '& ../../tools/verify_windows_installer.ps1'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: studio-dist-${{ github.run_attempt }}-${{ matrix.target }}
