@@ -17,35 +17,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from engine_gate._util import DEFAULT_MANIFEST_PATH
 from engine_gate.contract import ContractOptions, run_engine_contract
 from engine_gate.diagnose import (
-    ACTION_AUTO_HEAL,
-    ACTION_BLOCK_AND_REPORT,
-    ACTION_FIX_ENV_FIXTURE,
-    ACTION_RETRY_TRANSIENT,
-    CLASS_API_CONTRACT,
-    CLASS_CLI_OR_STARTUP,
-    CLASS_DEPENDENCY_CONFLICT,
-    CLASS_DOWNLOAD_OR_CHECKSUM,
-    CLASS_INFRA_TRANSIENT,
-    CLASS_MISSING_FIXTURE,
-    CLASS_MODEL_INCOMPATIBLE,
-    CLASS_UPSTREAM_CRASH,
-    FailureDiagnosis,
-    classify_failure,
-    redact_text,
-    suspect_files_for,
+    ACTION_AUTO_HEAL, ACTION_BLOCK_AND_REPORT, ACTION_FIX_ENV_FIXTURE, ACTION_RETRY_TRANSIENT,
+    CLASS_API_CONTRACT, CLASS_CLI_OR_STARTUP, CLASS_DEPENDENCY_CONFLICT, CLASS_DOWNLOAD_OR_CHECKSUM,
+    CLASS_INFRA_TRANSIENT, CLASS_MISSING_FIXTURE, CLASS_MODEL_INCOMPATIBLE, CLASS_UPSTREAM_CRASH,
+    FailureDiagnosis, classify_failure, redact_text, suspect_files_for,
 )
 from engine_gate.engines import EnginePlan, LaunchSpec, plan_track_runs
 from engine_gate.healer import build_heal_plan, render_heal_markdown, report_blocked_issues
 from engine_gate.manifest import load_catalog
 from engine_gate.models import (
-    REQUIRED_STAGES,
-    STATUS_FAIL,
-    STATUS_PASS,
-    Attestation,
-    HostCapabilities,
-    ReleaseSpec,
-    VerificationSpec,
-    VerifiedCatalog,
+    REQUIRED_STAGES, STATUS_FAIL, STATUS_PASS, Attestation,
+    HostCapabilities, ReleaseSpec, VerificationSpec, VerifiedCatalog,
 )
 from engine_gate.promote import evaluate_promotion, render_pr_body
 
@@ -414,7 +396,9 @@ class TestReviewHardeningRegressions(unittest.TestCase):
         self.assertEqual([p.track for p in evaluate_promotion(base_cat, cand_nf_cat, [_pass_att(ninfer_cand, "windows/amd64:cuda", _SHA_C, now_iso)], now=now).promoted], ["ninfer"])
 
     def test_redacted_summary_orphan_process_group_cleanup_and_null_tok_per_sec(self) -> None:
+        import secrets
         import socket
+        import time
         from engine_gate import contract_stages, runner
 
         txt, tps = contract_stages.extract_chat_metrics({"choices": [{"message": {"content": "hello world"}}]}, 0.5)
@@ -439,37 +423,44 @@ class TestReviewHardeningRegressions(unittest.TestCase):
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 sock.listen()
-                sock.settimeout(3.0)
-                child_code = f"import socket; s=socket.create_connection({sock.getsockname()!r}, timeout=10); s.recv(1)"
+                token = secrets.token_hex(8).encode("ascii") + b"\n"
+                child_code = f"import socket; s=socket.create_connection({sock.getsockname()!r}, timeout=10); s.sendall({token!r}); s.recv(1)"
                 if sys.platform == "win32":
-                    server_code = f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-B', '-c', {child_code!r}])\ntime.sleep(30)\n"
-                    teardown_health_timeout = 2.0
+                    server_code, teardown_health_timeout = f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-B', '-c', {child_code!r}])\ntime.sleep(30)\n", 2.0
                 else:
-                    server_code = f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-B', '-c', {child_code!r}])\nsys.exit(1)\n"
-                    teardown_health_timeout = 4.0
+                    server_code, teardown_health_timeout = f"import subprocess, sys\nsubprocess.Popen([sys.executable, '-B', '-c', {child_code!r}])\nsys.exit(1)\n", 4.0
                 _write_exec(root / "flaky_server.py", server_code)
                 cli = _write_exec(root / "fake_cli.py", _MINI_CLI_BODY)
                 model = root / "m.gguf"
                 model.write_bytes(b"GGUF")
                 res_tree = run_engine_contract(
                     catalog, plan, host, ContractOptions(cli, root / "cache", health_timeout_s=teardown_health_timeout, skip_benchmark=True),
-                    model_resolver=lambda *_: model,
-                    launch_builder=partial(_launch_spec_builder, cwd_engine_dir=True),
+                    model_resolver=lambda *_: model, launch_builder=partial(_launch_spec_builder, cwd_engine_dir=True),
                 )
-                self.assertEqual(res_tree.status, STATUS_FAIL)
-                assert res_tree.attestation is not None
-                self.assertEqual(res_tree.attestation.stages["teardown"], STATUS_PASS)
-                try:
-                    conn, _ = sock.accept()
-                except TimeoutError:
-                    return
-                with conn:
-                    conn.settimeout(0.5)
+                self.assertEqual((res_tree.status, res_tree.attestation.stages["teardown"] if res_tree.attestation else None), (STATUS_FAIL, STATUS_PASS))
+                deadline = time.monotonic() + 3.0
+                while (remaining := deadline - time.monotonic()) > 0:
+                    sock.settimeout(remaining)
                     try:
-                        data = conn.recv(1)
-                    except ConnectionResetError:
-                        data = b""
-                    self.assertEqual(data, b"", "orphan child process remained alive after teardown")
+                        conn, _ = sock.accept()
+                    except TimeoutError:
+                        return
+                    with conn:
+                        conn.settimeout(0.5)
+                        header = b""
+                        try:
+                            while len(header) < len(token) and (chunk := conn.recv(len(token) - len(header))):
+                                header += chunk
+                        except (ConnectionResetError, TimeoutError):
+                            continue
+                        if header != token:
+                            continue
+                        try:
+                            data = conn.recv(1)
+                        except ConnectionResetError:
+                            data = b""
+                        self.assertEqual(data, b"", "orphan child process remained alive after teardown")
+                        return
 
     def test_shared_runtime_atomic_promotion_relative_diag_hints_and_windows_teardown(self) -> None:
         from unittest.mock import patch

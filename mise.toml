@@ -185,6 +185,10 @@ run = [
 description = "Enable repository Git pre-commit hooks (.githooks)"
 run = "git config core.hooksPath .githooks"
 
+[tasks."check:dima-orphans"]
+description = "Detect deleted-home orphaned dima daemons and blocked .dimcode-update.lock"
+run = "python tools/check_dima_orphans.py"
+
 [tasks."check:governance"]
 description = "Run Century Standard governance checks (topology, zero-comments, file-size ratchet, doc contracts, design invariants)"
 run = [

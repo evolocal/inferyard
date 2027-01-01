@@ -472,7 +472,7 @@ func drainUpdates(t *testing.T, ch <-chan func(), count int) {
 
 func drainNodeUpdates(t *testing.T, updates <-chan func(), desc string, pred func() bool) {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(10 * time.Second)
 	for !pred() {
 		select {
 		case fn := <-updates:

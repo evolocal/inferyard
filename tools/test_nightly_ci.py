@@ -302,10 +302,10 @@ class NightlyCITests(unittest.TestCase):
             for pkg in ("./internal/pages", "./internal/pages/widgets", "./internal/design", "./internal/dots"):
                 self.assertIn(pkg, block, msg=f"{label} missing {pkg}")
         ci_gate_block = _extract_job_block(studio_text, "ci-gate")
-        for job in ("scope", "fast-path", "linux-pr-gate", "windows-pr-gate", "race-pr-gate", "mq-linux-full", "mq-backend-race", "mq-pages-race", "mq-cross-compile", "mq-windows-core", "mq-windows-studio", "mq-windows-ui"):
+        for job in ("scope", "fast-path", "linux-pr-gate", "windows-pr-gate", "race-pr-gate", "mq-linux-static", "mq-linux-core", "mq-linux-studio", "mq-backend-race", "mq-pages-race", "mq-cross-compile", "mq-windows-core", "mq-windows-runtime", "mq-windows-studio", "mq-windows-ui"):
             self.assertIn(job, ci_gate_block, msg=f"ci-gate missing dependency/check for {job}")
         self.assertIn("run_studio_e2e: ${{ steps.changes.outputs.run_studio_e2e }}", _extract_job_block(studio_text, "scope"))
-        linux_pr_block, mq_linux_block = _extract_job_block(studio_text, "linux-pr-gate"), _extract_job_block(studio_text, "mq-linux-full")
+        linux_pr_block, mq_linux_block = _extract_job_block(studio_text, "linux-pr-gate"), _extract_job_block(studio_text, "mq-linux-studio")
         for tok in ("needs.scope.outputs.run_studio_e2e == 'true'", "needs.scope.outputs.run_governance == 'true'", "go -C studio test -c -o /dev/null ./tests/e2e", "go -C studio build -o /dev/null ./tests/e2e/fakeclient", "go -C studio test -count=1 -timeout 10m ./tests/e2e"):
             self.assertIn(tok, linux_pr_block, msg=f"linux-pr-gate missing {tok}")
         self.assertIn("go -C studio test -count=1 -timeout 10m ./tests/e2e", mq_linux_block)
