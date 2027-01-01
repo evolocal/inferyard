@@ -332,7 +332,9 @@ class ReleasePostVerifyTests(unittest.TestCase):
         for retired in ("r2_sync_tag", "r2_sync_only", "existing_release"):
             self.assertNotIn(retired, release_yml, msg=f"release.yml still contains retired {retired!r}")
 
-        release_verify = release_yml.split("\n  post-release-verify:\n", 1)[1]
+        release_verify, release_gate = release_yml.split("\n  post-release-verify:\n", 1)[1].split(
+            "\n  verify-gate:\n", 1
+        )
         for token in (
             "!failure()",
             "!cancelled()",
@@ -342,6 +344,12 @@ class ReleasePostVerifyTests(unittest.TestCase):
             "--expected-checksums-sha256",
         ):
             self.assertIn(token, release_verify, msg=f"release.yml post-release-verify missing {token!r}")
+        for token in (
+            "!cancelled()",
+            "tools/release_verify_gate.py --mode release",
+            "VERIFY_RESULT: ${{ needs.post-release-verify.result }}",
+        ):
+            self.assertIn(token, release_gate, msg=f"release.yml verify-gate missing {token!r}")
 
         self.assertIn("validate:", recover_yml)
         self.assertIn('if [ "$REF" != "refs/heads/main" ]; then', recover_yml)
@@ -350,7 +358,9 @@ class ReleasePostVerifyTests(unittest.TestCase):
         self.assertNotIn("contents: write", recover_yml)
         self.assertIn("group: r2-updates-publish", recover_yml)
 
-        recover_verify = recover_yml.split("\n  post-release-verify:\n", 1)[1]
+        recover_verify, recover_gate = recover_yml.split("\n  post-release-verify:\n", 1)[1].split(
+            "\n  verify-gate:\n", 1
+        )
         for token in (
             "!failure()",
             "!cancelled()",
@@ -361,6 +371,12 @@ class ReleasePostVerifyTests(unittest.TestCase):
             "--expected-checksums-sha256",
         ):
             self.assertIn(token, recover_verify, msg=f"recover-release-r2.yml post-release-verify missing {token!r}")
+        for token in (
+            "!cancelled()",
+            "tools/release_verify_gate.py --mode recover",
+            "VERIFY_RESULT: ${{ needs.post-release-verify.result }}",
+        ):
+            self.assertIn(token, recover_gate, msg=f"recover-release-r2.yml verify-gate missing {token!r}")
 
         self.assertNotIn("git tag -d", skill_md)
         self.assertNotIn("push origin :refs/tags/", skill_md)

@@ -536,3 +536,31 @@ jobs:
             --tag "$EXPECTED_TAG" \
             --expected-checksums-sha256 "$EXPECTED_CHECKSUMS_SHA256" \
             --summary-json /tmp/r2-post-release-verify.json
+
+  verify-gate:
+    name: Enforce post-release verification outcome
+    needs: [metadata, studio, candidate-bundle, github-release, post-release-verify]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/release_verify_gate.py
+          sparse-checkout-cone-mode: false
+      - name: Verify release workflow outcome
+        shell: bash
+        env:
+          IS_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft == true }}
+          CANDIDATE_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_only == true }}
+          ALLOW_RELEASE: ${{ needs.metadata.outputs.allow_release }}
+          METADATA_RESULT: ${{ needs.metadata.result }}
+          STUDIO_RESULT: ${{ needs.studio.result }}
+          CANDIDATE_RESULT: ${{ needs.candidate-bundle.result }}
+          RELEASE_RESULT: ${{ needs.github-release.result }}
+          VERIFY_RESULT: ${{ needs.post-release-verify.result }}
+        run: python3 tools/release_verify_gate.py --mode release

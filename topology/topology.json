@@ -643,6 +643,7 @@
         "tools/publish_r2_release.py",
         "tools/r2_account_budget.py",
         "tools/release_post_verify.py",
+        "tools/release_verify_gate.py",
         "tools/release_r2_smoke.py",
         "studio/VERSION"
       ]
@@ -663,6 +664,7 @@
         "tools/r2_account_budget.py",
         "tools/ensure_r2_cors.py",
         "tools/release_post_verify.py",
+        "tools/release_verify_gate.py",
         "tools/release_r2_smoke.py"
       ]
     },

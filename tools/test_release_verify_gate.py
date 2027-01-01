@@ -1,0 +1,293 @@
+"""Negative and workflow-graph contract tests for tools/release_verify_gate.py."""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parent
+sys.path.insert(0, str(TOOLS_DIR))
+
+import release_verify_gate
+
+_STATUS_FN_RE = re.compile(r"\b(?:always|success|failure|cancelled)\s*\(\s*\)")
+
+
+def _extract_job_block(workflow_text: str, job_name: str) -> str:
+    marker = f"\n  {job_name}:\n"
+    after = workflow_text.split(marker, 1)[1]
+    nxt = re.search(r"\n  [A-Za-z0-9_-]+:\n", after)
+    return after if nxt is None else after[: nxt.start()]
+
+
+def _extract_job_if(job_block: str) -> str:
+    lines = job_block.splitlines()
+    for idx, line in enumerate(lines):
+        if not line.startswith("    if:"):
+            continue
+        inline = line.split("if:", 1)[1].strip()
+        if inline in (">-", ">", "|", "|-"):
+            parts: list[str] = []
+            for sub in lines[idx + 1 :]:
+                if sub and not sub.startswith("      "):
+                    break
+                if sub.strip():
+                    parts.append(sub.strip())
+            return " ".join(parts)
+        return inline.removeprefix("${{").removesuffix("}}").strip()
+    return ""
+
+
+def _eval_gha_job_runs(
+    expr: str,
+    *,
+    ancestor_results: dict[str, str],
+    direct_results: dict[str, str],
+    inputs: dict[str, bool],
+    outputs: dict[str, str],
+    event_name: str,
+    ref: str,
+) -> bool:
+    has_status_fn = bool(_STATUS_FN_RE.search(expr))
+    implicit_success = all(res == "success" for res in ancestor_results.values())
+    if not expr:
+        return implicit_success
+
+    has_failure = any(res == "failure" for res in ancestor_results.values())
+    has_cancelled = any(res == "cancelled" for res in ancestor_results.values())
+
+    py_expr = expr
+    py_expr = py_expr.replace("!failure()", str(not has_failure))
+    py_expr = py_expr.replace("!cancelled()", str(not has_cancelled))
+    py_expr = py_expr.replace("success()", str(implicit_success))
+    py_expr = py_expr.replace("github.event_name", repr(event_name))
+    py_expr = py_expr.replace("github.ref", repr(ref))
+    for key, val in inputs.items():
+        py_expr = py_expr.replace(f"inputs.{key}", str(val))
+    for job, res in direct_results.items():
+        py_expr = py_expr.replace(f"needs.{job}.result", repr(res))
+    for key, val in outputs.items():
+        py_expr = py_expr.replace(f"needs.{key}", repr(val))
+    py_expr = re.sub(r"\btrue\b", "True", py_expr)
+    py_expr = re.sub(r"\bfalse\b", "False", py_expr)
+    py_expr = py_expr.replace("&&", " and ").replace("||", " or ")
+    py_expr = re.sub(r"!(?!=)", " not ", py_expr)
+
+    result = bool(eval(py_expr, {"__builtins__": {}}, {}))
+    return result if has_status_fn else (implicit_success and result)
+
+
+class ReleaseVerifyGateTests(unittest.TestCase):
+    def _run_gate(self, mode: str, env: dict[str, str]) -> int:
+        with patch.dict(os.environ, env, clear=True):
+            return release_verify_gate.main(["--mode", mode])
+
+    def test_release_gate_rejects_missing_skipped_or_failed_verification_on_publish(self) -> None:
+        base = {
+            "IS_DRAFT": "false",
+            "CANDIDATE_ONLY": "false",
+            "ALLOW_RELEASE": "true",
+            "METADATA_RESULT": "success",
+            "STUDIO_RESULT": "success",
+            "CANDIDATE_RESULT": "skipped",
+            "RELEASE_RESULT": "success",
+            "VERIFY_RESULT": "success",
+        }
+        self.assertEqual(self._run_gate("release", base), 0)
+        self.assertEqual(self._run_gate("release", {**base, "STUDIO_RESULT": "skipped"}), 0)
+
+        for bad_verify in ("skipped", "failure", "cancelled", ""):
+            with self.subTest(verify=bad_verify):
+                self.assertEqual(self._run_gate("release", {**base, "VERIFY_RESULT": bad_verify}), 1)
+                self.assertEqual(
+                    self._run_gate("release", {**base, "STUDIO_RESULT": "skipped", "VERIFY_RESULT": bad_verify}),
+                    1,
+                )
+
+        with self.subTest(case="release_failed"):
+            self.assertEqual(
+                self._run_gate("release", {**base, "RELEASE_RESULT": "failure", "VERIFY_RESULT": "skipped"}),
+                1,
+            )
+        with self.subTest(case="metadata_failed"):
+            self.assertEqual(
+                self._run_gate("release", {**base, "METADATA_RESULT": "failure", "RELEASE_RESULT": "skipped", "VERIFY_RESULT": "skipped"}),
+                1,
+            )
+
+    def test_release_gate_distinguishes_candidate_only_and_draft_from_formal_publish(self) -> None:
+        candidate_ok = {
+            "IS_DRAFT": "false",
+            "CANDIDATE_ONLY": "true",
+            "ALLOW_RELEASE": "false",
+            "METADATA_RESULT": "success",
+            "STUDIO_RESULT": "success",
+            "CANDIDATE_RESULT": "success",
+            "RELEASE_RESULT": "skipped",
+            "VERIFY_RESULT": "skipped",
+        }
+        self.assertEqual(self._run_gate("release", candidate_ok), 0)
+        self.assertEqual(self._run_gate("release", {**candidate_ok, "RELEASE_RESULT": "success"}), 1)
+        self.assertEqual(self._run_gate("release", {**candidate_ok, "CANDIDATE_RESULT": "skipped"}), 1)
+        self.assertEqual(self._run_gate("release", {**candidate_ok, "STUDIO_RESULT": "failure"}), 1)
+
+        draft_ok = {
+            "IS_DRAFT": "true",
+            "CANDIDATE_ONLY": "false",
+            "ALLOW_RELEASE": "true",
+            "METADATA_RESULT": "success",
+            "STUDIO_RESULT": "success",
+            "CANDIDATE_RESULT": "success",
+            "RELEASE_RESULT": "success",
+            "VERIFY_RESULT": "skipped",
+        }
+        self.assertEqual(self._run_gate("release", draft_ok), 0)
+        self.assertEqual(self._run_gate("release", {**draft_ok, "RELEASE_RESULT": "failure"}), 1)
+        self.assertEqual(self._run_gate("release", {**draft_ok, "VERIFY_RESULT": "failure"}), 1)
+        self.assertEqual(self._run_gate("release", {**draft_ok, "VERIFY_RESULT": "success"}), 1)
+
+    def test_recovery_gate_covers_apply_zero_write_reverify_and_preview_only(self) -> None:
+        apply_ok = {
+            "APPLY": "true",
+            "ALREADY_COMPLETE": "false",
+            "VALIDATE_RESULT": "success",
+            "RECOVER_RESULT": "success",
+            "VERIFY_RESULT": "success",
+        }
+        self.assertEqual(self._run_gate("recover", apply_ok), 0)
+        for bad_verify in ("skipped", "failure", "cancelled", ""):
+            with self.subTest(mode="apply", verify=bad_verify):
+                self.assertEqual(self._run_gate("recover", {**apply_ok, "VERIFY_RESULT": bad_verify}), 1)
+
+        for apply_val in ("true", "false"):
+            zero_write_ok = {**apply_ok, "APPLY": apply_val, "ALREADY_COMPLETE": "true"}
+            self.assertEqual(self._run_gate("recover", zero_write_ok), 0)
+            for bad_verify in ("skipped", "failure", ""):
+                with self.subTest(mode=f"zero_write_apply_{apply_val}", verify=bad_verify):
+                    self.assertEqual(self._run_gate("recover", {**zero_write_ok, "VERIFY_RESULT": bad_verify}), 1)
+
+        preview_ok = {
+            "APPLY": "false",
+            "ALREADY_COMPLETE": "false",
+            "VALIDATE_RESULT": "success",
+            "RECOVER_RESULT": "success",
+            "VERIFY_RESULT": "skipped",
+        }
+        self.assertEqual(self._run_gate("recover", preview_ok), 0)
+        self.assertEqual(self._run_gate("recover", {**preview_ok, "VERIFY_RESULT": "failure"}), 1)
+        self.assertEqual(self._run_gate("recover", {**preview_ok, "ALREADY_COMPLETE": ""}), 1)
+        self.assertEqual(
+            self._run_gate(
+                "recover",
+                {**preview_ok, "VALIDATE_RESULT": "failure", "RECOVER_RESULT": "skipped", "VERIFY_RESULT": "skipped"},
+            ),
+            1,
+        )
+        self.assertEqual(
+            self._run_gate("recover", {**preview_ok, "RECOVER_RESULT": "failure", "VERIFY_RESULT": "skipped"}),
+            1,
+        )
+
+    def test_actual_workflow_yaml_conditions_and_gate_prevent_false_green(self) -> None:
+        release_yml = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        recover_yml = (REPO_ROOT / ".github/workflows/recover-release-r2.yml").read_text(encoding="utf-8")
+
+        rel_verify_if = _extract_job_if(_extract_job_block(release_yml, "post-release-verify"))
+        rel_gate_if = _extract_job_if(_extract_job_block(release_yml, "verify-gate"))
+        self.assertTrue(_STATUS_FN_RE.search(rel_verify_if))
+        self.assertTrue(_STATUS_FN_RE.search(rel_gate_if))
+
+        runs_with_skipped_studio = _eval_gha_job_runs(
+            rel_verify_if,
+            ancestor_results={"metadata": "success", "studio": "skipped", "github-release": "success"},
+            direct_results={"metadata": "success", "github-release": "success"},
+            inputs={"draft": False, "candidate_only": False},
+            outputs={},
+            event_name="push",
+            ref="refs/tags/v0.0.82",
+        )
+        self.assertTrue(runs_with_skipped_studio)
+
+        legacy_if_without_status_fn = (
+            "needs.github-release.result == 'success' && !(github.event_name == 'workflow_dispatch' && inputs.draft == true)"
+        )
+        legacy_runs = _eval_gha_job_runs(
+            legacy_if_without_status_fn,
+            ancestor_results={"metadata": "success", "studio": "skipped", "github-release": "success"},
+            direct_results={"metadata": "success", "github-release": "success"},
+            inputs={"draft": False, "candidate_only": False},
+            outputs={},
+            event_name="workflow_dispatch",
+            ref="refs/heads/main",
+        )
+        self.assertFalse(legacy_runs)
+        self.assertEqual(
+            self._run_gate(
+                "release",
+                {
+                    "IS_DRAFT": "false",
+                    "CANDIDATE_ONLY": "false",
+                    "ALLOW_RELEASE": "true",
+                    "METADATA_RESULT": "success",
+                    "STUDIO_RESULT": "skipped",
+                    "CANDIDATE_RESULT": "skipped",
+                    "RELEASE_RESULT": "success",
+                    "VERIFY_RESULT": "skipped",
+                },
+            ),
+            1,
+        )
+
+        draft_runs = _eval_gha_job_runs(
+            rel_verify_if,
+            ancestor_results={"metadata": "success", "studio": "success", "github-release": "success"},
+            direct_results={"metadata": "success", "github-release": "success"},
+            inputs={"draft": True, "candidate_only": False},
+            outputs={},
+            event_name="workflow_dispatch",
+            ref="refs/heads/main",
+        )
+        self.assertFalse(draft_runs)
+
+        rec_verify_if = _extract_job_if(_extract_job_block(recover_yml, "post-release-verify"))
+        rec_gate_if = _extract_job_if(_extract_job_block(recover_yml, "verify-gate"))
+        self.assertTrue(_STATUS_FN_RE.search(rec_verify_if))
+        self.assertTrue(_STATUS_FN_RE.search(rec_gate_if))
+
+        for apply_flag, already_complete, expected_runs in (
+            (True, "false", True),
+            (True, "true", True),
+            (False, "true", True),
+            (False, "false", False),
+        ):
+            with self.subTest(apply=apply_flag, already_complete=already_complete):
+                actual_runs = _eval_gha_job_runs(
+                    rec_verify_if,
+                    ancestor_results={"validate": "success", "recover": "success"},
+                    direct_results={"validate": "success", "recover": "success"},
+                    inputs={"apply": apply_flag},
+                    outputs={"recover.outputs.already_complete": already_complete},
+                    event_name="workflow_dispatch",
+                    ref="refs/heads/main",
+                )
+                self.assertEqual(actual_runs, expected_runs)
+                gate_rc = self._run_gate(
+                    "recover",
+                    {
+                        "APPLY": str(apply_flag).lower(),
+                        "ALREADY_COMPLETE": already_complete,
+                        "VALIDATE_RESULT": "success",
+                        "RECOVER_RESULT": "success",
+                        "VERIFY_RESULT": "success" if actual_runs else "skipped",
+                    },
+                )
+                self.assertEqual(gate_rc, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

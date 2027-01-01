@@ -120,3 +120,28 @@ jobs:
             --tag "$EXPECTED_TAG" \
             --expected-checksums-sha256 "$EXPECTED_CHECKSUMS_SHA256" \
             --summary-json /tmp/r2-post-release-verify.json
+
+  verify-gate:
+    name: Enforce post-release verification outcome
+    needs: [validate, recover, post-release-verify]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/release_verify_gate.py
+          sparse-checkout-cone-mode: false
+      - name: Verify recovery workflow outcome
+        shell: bash
+        env:
+          APPLY: ${{ inputs.apply == true }}
+          ALREADY_COMPLETE: ${{ needs.recover.outputs.already_complete }}
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          RECOVER_RESULT: ${{ needs.recover.result }}
+          VERIFY_RESULT: ${{ needs.post-release-verify.result }}
+        run: python3 tools/release_verify_gate.py --mode recover

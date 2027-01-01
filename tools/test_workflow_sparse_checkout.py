@@ -253,7 +253,8 @@ class WorkflowSparseCheckoutTests(unittest.TestCase):
             job_name: entries
             for job_name, entries, _ in _parse_sparse_checkouts(REPO_ROOT / ".github/workflows/recover-release-r2.yml")
         }
-        self.assertIn("post-release-verify", recover_by_job)
+        self.assertTrue({"post-release-verify", "verify-gate"} <= set(recover_by_job))
+        self.assertIn("verify-gate", by_job)
         with self.subTest(job="recover-post-release-verify"), tempfile.TemporaryDirectory() as td:
             work = Path(td)
             _copy_sparse_entries(REPO_ROOT, recover_by_job["post-release-verify"], work)
@@ -262,6 +263,15 @@ class WorkflowSparseCheckoutTests(unittest.TestCase):
                 cwd=work, capture_output=True, text=True, check=False,
             )
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        for label, entries in (("release-verify-gate", by_job["verify-gate"]), ("recover-verify-gate", recover_by_job["verify-gate"])):
+            with self.subTest(job=label), tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                _copy_sparse_entries(REPO_ROOT, entries, work)
+                proc = subprocess.run(
+                    [sys.executable, "tools/release_verify_gate.py", "--help"],
+                    cwd=work, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(proc.returncode, 0, msg=proc.stderr)
 
 
 if __name__ == "__main__":

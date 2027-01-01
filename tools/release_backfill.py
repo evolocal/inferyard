@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import r2_account_budget as budget
 import r2_registry as registry
 
 _INSTALLER_KEYS = frozenset({"install.sh", "install.ps1"})
+_NOT_FOUND_MARKERS = ("404", "nosuchkey", "not found", "does not exist")
 
 
 def _version(tag: str | None) -> tuple[int, int, int]:
@@ -39,6 +41,14 @@ def _write_github_output(values: dict[str, str], output_path: Path | None = None
     with target.open("a", encoding="utf-8") as handle:
         for key, val in values.items():
             handle.write(f"{key}={val}\n")
+
+
+def normalize_text_eol(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def normalized_text_sha256(data: bytes) -> str:
+    return hashlib.sha256(normalize_text_eol(data)).hexdigest()
 
 
 def _normalize_manifest_assets(doc: dict[str, budget.JsonData], label: str) -> dict[str, tuple[str, str, int]]:
@@ -98,6 +108,80 @@ def remote_digest(bucket: str, endpoint_url: str, key: str) -> str:
         return registry.sha256_file(target)[0]
 
 
+def read_remote_bytes(bucket: str, endpoint_url: str, key: str) -> bytes | None:
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "existing"
+        res = subprocess.run(
+            ["aws", "s3", "cp", f"s3://{bucket}/{key}", str(target), "--endpoint-url", endpoint_url, "--no-progress"],
+            capture_output=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout or b"").decode("utf-8", errors="replace").strip()
+            if any(marker in detail.lower() for marker in _NOT_FOUND_MARKERS):
+                return None
+            raise RuntimeError(f"failed to read s3://{bucket}/{key}: {detail}")
+        return target.read_bytes()
+
+
+def _git_installer_history(
+    tag: str,
+    key: str,
+    repo_root: Path | None = None,
+) -> tuple[frozenset[str], frozenset[str]]:
+    cwd = str(repo_root) if repo_root is not None else None
+    rel_path = f"scripts/{key}"
+
+    def _collect(rev_spec: str) -> frozenset[str]:
+        log_res = subprocess.run(
+            ["git", "log", "--format=%H", rev_spec, "--", rel_path],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if log_res.returncode != 0:
+            return frozenset()
+        hashes: set[str] = set()
+        for commit in (line.strip() for line in log_res.stdout.splitlines() if line.strip()):
+            blob_res = subprocess.run(
+                ["git", "show", f"{commit}:{rel_path}"],
+                cwd=cwd,
+                capture_output=True,
+                check=False,
+            )
+            if blob_res.returncode == 0 and blob_res.stdout.strip():
+                hashes.add(normalized_text_sha256(blob_res.stdout))
+        return frozenset(hashes)
+
+    newer = _collect(f"refs/tags/{tag}..HEAD")
+    older = _collect(f"refs/tags/{tag}^")
+    return newer, older
+
+
+def installer_needs_upload(
+    *,
+    key: str,
+    remote_bytes: bytes | None,
+    stage_bytes: bytes,
+    newer_normalized_shas: frozenset[str] = frozenset(),
+    older_normalized_shas: frozenset[str] = frozenset(),
+) -> bool:
+    if remote_bytes is None or not remote_bytes.strip():
+        return True
+    remote_norm = normalized_text_sha256(remote_bytes)
+    stage_norm = normalized_text_sha256(stage_bytes)
+    if remote_norm == stage_norm:
+        return False
+    if remote_norm in newer_normalized_shas:
+        print(f"Preserving newer independently published {key} on R2; skipping overwrite.")
+        return False
+    if remote_norm in older_normalized_shas:
+        return True
+    print(f"Preserving non-ancestor existing {key} on R2; skipping overwrite.")
+    return False
+
+
 def pending_uploads(
     bucket: str,
     endpoint_url: str,
@@ -119,12 +203,39 @@ def pending_uploads(
     return pending
 
 
+def _filter_installer_specs(
+    *,
+    bucket: str,
+    endpoint_url: str,
+    tag: str,
+    specs: list[publisher.UploadSpec],
+    repo_root: Path | None = None,
+) -> list[publisher.UploadSpec]:
+    filtered: list[publisher.UploadSpec] = []
+    for spec in specs:
+        if spec.key not in _INSTALLER_KEYS:
+            filtered.append(spec)
+            continue
+        remote_bytes = read_remote_bytes(bucket, endpoint_url, spec.key)
+        newer_shas, older_shas = _git_installer_history(tag, spec.key, repo_root=repo_root)
+        if installer_needs_upload(
+            key=spec.key,
+            remote_bytes=remote_bytes,
+            stage_bytes=spec.source.read_bytes(),
+            newer_normalized_shas=newer_shas,
+            older_normalized_shas=older_shas,
+        ):
+            filtered.append(spec)
+    return filtered
+
+
 def plan_backfill(
     *,
     bucket: str,
     endpoint_url: str,
     tag: str,
     root: Path,
+    repo_root: Path | None = None,
 ) -> tuple[list[publisher.UploadSpec], bool]:
     target_ver = _version(tag)
     remote_manifest = budget.read_s3_json_object(bucket, endpoint_url, "latest.json")
@@ -143,7 +254,16 @@ def plan_backfill(
     )
     pending = pending_uploads(bucket, endpoint_url, tag, full_plan)
     if remote_ver < target_ver:
-        return pending, False
+        return (
+            _filter_installer_specs(
+                bucket=bucket,
+                endpoint_url=endpoint_url,
+                tag=tag,
+                specs=pending,
+                repo_root=repo_root,
+            ),
+            False,
+        )
 
     if not isinstance(remote_manifest, dict):
         raise ValueError("Expected an existing stable release version")
@@ -152,18 +272,14 @@ def plan_backfill(
         raise ValueError("Verified recovery latest.json must be a JSON object")
     _validate_same_version_manifest(remote_manifest, expected_raw, tag)
 
-    existing_installers = {
-        o.key: o.size
-        for o in budget.list_bucket_objects(bucket, endpoint_url, prefix="install.")
-        if o.key in _INSTALLER_KEYS
-    }
-    prefix = f"releases/{tag}/"
-    filtered: list[publisher.UploadSpec] = []
-    for spec in pending:
-        if spec.key.startswith(prefix):
-            filtered.append(spec)
-        elif spec.key in _INSTALLER_KEYS and existing_installers.get(spec.key, 0) <= 0:
-            filtered.append(spec)
+    without_manifest = [spec for spec in pending if spec.key != "latest.json"]
+    filtered = _filter_installer_specs(
+        bucket=bucket,
+        endpoint_url=endpoint_url,
+        tag=tag,
+        specs=without_manifest,
+        repo_root=repo_root,
+    )
     return filtered, not filtered
 
 
