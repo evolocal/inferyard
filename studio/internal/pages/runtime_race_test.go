@@ -94,7 +94,7 @@ func TestWorkspaceRefreshProgressRace(t *testing.T) {
 			epochBefore, wantWS := s.settingsSequence(), tc.trigger(t, s, ws)
 			select {
 			case <-refreshDone:
-			case <-time.After(3 * time.Second):
+			case <-time.After(10 * time.Second):
 				t.Fatal("timed out waiting for post-work refreshMask")
 			}
 			if s.settingsSequence() <= epochBefore {

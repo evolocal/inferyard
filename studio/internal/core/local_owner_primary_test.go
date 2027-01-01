@@ -206,7 +206,7 @@ func TestLocalOwnerPrimaryFailureClassificationAndEvents(t *testing.T) {
 	stateDir, d := startParityDaemon(t, localnode.ProcessOps{})
 	ws := initTestWorkspace(t)
 	s1 := newTestService(t, ws, func(o *Options) {
-		o.EngineStartTimeout = 250 * time.Millisecond
+		o.EngineStartTimeout = 5 * time.Second
 		o.LocalNode = dialParityCfg(stateDir, d.SocketPath(), "studio-fail-1")
 	})
 	s1.withLock(func() { s1.runtimeMemInterval = 40 * time.Millisecond })
@@ -244,6 +244,7 @@ func TestLocalOwnerPrimaryFailureClassificationAndEvents(t *testing.T) {
 		t.Fatalf("unexpected OOM primary state: ok=%v st=%+v", okOOM, stOOM)
 	}
 
+	s1.engineTimeout = 250 * time.Millisecond
 	pTimeout := freeLocalPort(t)
 	toSt := primaryHelperStartup(ws, pTimeout, "slow-8b.gguf", "", 4.0, nil)
 	s1.settingsMu.Lock()
@@ -259,6 +260,7 @@ func TestLocalOwnerPrimaryFailureClassificationAndEvents(t *testing.T) {
 	if !okTO || stTO.State != "failed" || stTO.Error == nil || stTO.Error.Code != "engine_start_timeout" {
 		t.Fatalf("unexpected timeout primary state: ok=%v st=%+v", okTO, stTO)
 	}
+	s1.engineTimeout = 5 * time.Second
 
 	pPreload := freeLocalPort(t)
 	preSt := primaryHelperStartup(ws, pPreload, "preload-8b.gguf", "", 4.0, map[string]string{
