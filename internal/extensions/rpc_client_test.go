@@ -113,6 +113,9 @@ func TestHelperProcess(_ *testing.T) {
 				"id":      req.ID,
 				"result":  map[string]bool{"ok": true},
 			})
+		case "stderr_exit":
+			_, _ = os.Stderr.WriteString("PROBE_STDERR_TAIL")
+			os.Exit(3)
 		default:
 			_ = encoder.Encode(map[string]any{
 				"jsonrpc": "2.0",
@@ -379,6 +382,20 @@ func TestRPCCredentialArgumentRejected(t *testing.T) {
 				t.Fatalf("expected ErrCredentialArgumentForbidden, got %v", err)
 			}
 		})
+	}
+}
+
+func TestRPCCallSurfacesSubprocessStderrOnAbort(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client := rpcTestSpawnHelper(t, ctx, nil)
+	var out map[string]any
+	err := client.Call(ctx, "stderr_exit", nil, &out)
+	if err == nil {
+		t.Fatal("expected stderr_exit helper to abort the call")
+	}
+	if !strings.Contains(err.Error(), "PROBE_STDERR_TAIL") {
+		t.Fatalf("error should surface subprocess stderr, got: %v", err)
 	}
 }
 

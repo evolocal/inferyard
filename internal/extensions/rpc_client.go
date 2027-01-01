@@ -178,37 +178,49 @@ func (c *RPCClient) Call(ctx context.Context, method string, params any, result 
 	var resp rpcResponse
 	if err := json.Unmarshal(bytes.TrimRight(line, "\r\n"), &resp); err != nil {
 		_ = c.Close()
-		return fmt.Errorf("rpc decode response %q: %w", method, err)
+		return c.errWithStderr(fmt.Errorf("rpc decode response %q: %w", method, err))
 	}
 	if resp.JSONRPC != "2.0" || resp.ID == nil || *resp.ID != reqID {
 		_ = c.Close()
-		return fmt.Errorf("rpc response id mismatch for %q: version=%q want=%d", method, resp.JSONRPC, reqID)
+		return c.errWithStderr(fmt.Errorf("rpc response id mismatch for %q: version=%q want=%d", method, resp.JSONRPC, reqID))
 	}
 	hasResult := len(bytes.TrimSpace(resp.Result)) > 0
 	trimmedErr := bytes.TrimSpace(resp.Error)
 	hasError := len(trimmedErr) > 0
 	if hasResult == hasError {
 		_ = c.Close()
-		return fmt.Errorf("rpc invalid response for %q: must contain exactly one of result or error", method)
+		return c.errWithStderr(fmt.Errorf("rpc invalid response for %q: must contain exactly one of result or error", method))
 	}
 	if hasError {
 		if bytes.Equal(trimmedErr, []byte("null")) {
 			_ = c.Close()
-			return fmt.Errorf("rpc invalid error object for %q: null error", method)
+			return c.errWithStderr(fmt.Errorf("rpc invalid error object for %q: null error", method))
 		}
 		var rpcErr RPCError
 		if err := json.Unmarshal(trimmedErr, &rpcErr); err != nil {
 			_ = c.Close()
-			return fmt.Errorf("rpc decode error %q: %w", method, err)
+			return c.errWithStderr(fmt.Errorf("rpc decode error %q: %w", method, err))
 		}
 		return &rpcErr
 	}
 	if result != nil {
 		if err := json.Unmarshal(resp.Result, result); err != nil {
-			return fmt.Errorf("rpc decode result %q: %w", method, err)
+			return c.errWithStderr(fmt.Errorf("rpc decode result %q: %w", method, err))
 		}
 	}
 	return nil
+}
+
+func (c *RPCClient) errWithStderr(err error) error {
+	stderr := strings.TrimSpace(c.Stderr())
+	if stderr == "" {
+		return err
+	}
+	const maxStderr = 4096
+	if len(stderr) > maxStderr {
+		stderr = stderr[len(stderr)-maxStderr:]
+	}
+	return fmt.Errorf("%w (subprocess stderr: %s)", err, stderr)
 }
 
 func (c *RPCClient) rpcAbortErr(ctx context.Context, op, method string, err error) error {
@@ -219,7 +231,7 @@ func (c *RPCClient) rpcAbortErr(ctx context.Context, op, method string, err erro
 	if c.spawnCtx.Err() != nil {
 		return c.spawnCtx.Err()
 	}
-	return fmt.Errorf("rpc %s %q: %w", op, method, err)
+	return c.errWithStderr(fmt.Errorf("rpc %s %q: %w", op, method, err))
 }
 
 func (c *RPCClient) Stderr() string {

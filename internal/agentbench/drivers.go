@@ -161,14 +161,132 @@ func resolveBinary(defaultName, override string) (string, error) {
 		return abs, nil
 	}
 	resolved, err := exec.LookPath(target)
-	if err != nil {
-		return "", err
+	if err == nil {
+		abs, absErr := filepath.Abs(resolved)
+		if absErr != nil {
+			return resolved, nil
+		}
+		return abs, nil
 	}
-	abs, err := filepath.Abs(resolved)
-	if err != nil {
-		return resolved, nil
+	if fallback := resolveFromCommonDirs(target); fallback != "" {
+		return fallback, nil
 	}
-	return abs, nil
+	return "", err
+}
+
+func resolveFromCommonDirs(target string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	var dirs []string
+	switch runtime.GOOS {
+	case "darwin":
+		dirs = []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"}
+		if home != "" {
+			dirs = append(dirs,
+				filepath.Join(home, ".local", "bin"),
+				filepath.Join(home, ".local", "share", "mise", "shims"),
+				filepath.Join(home, ".asdf", "shims"),
+				filepath.Join(home, ".volta", "bin"),
+				filepath.Join(home, ".bun", "bin"),
+				filepath.Join(home, ".npm-global", "bin"),
+				filepath.Join(home, "Library", "pnpm"),
+				filepath.Join(home, ".pnpm"),
+				filepath.Join(home, ".cargo", "bin"),
+				filepath.Join(home, "go", "bin"),
+			)
+			dirs = append(dirs, versionedNodeBins(
+				filepath.Join(home, ".local", "share", "mise", "installs", "node"), "bin",
+				filepath.Join(home, ".nvm", "versions", "node"), "bin",
+				filepath.Join(home, ".fnm", "node-versions"), filepath.Join("installation", "bin"),
+			)...)
+		}
+	case "windows":
+		if appData := os.Getenv("APPDATA"); appData != "" {
+			dirs = append(dirs, filepath.Join(appData, "npm"))
+		}
+		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+			dirs = append(dirs,
+				filepath.Join(localAppData, "pnpm"),
+				filepath.Join(localAppData, "Volta", "bin"),
+			)
+		}
+		if home != "" {
+			dirs = append(dirs,
+				filepath.Join(home, ".local", "bin"),
+				filepath.Join(home, ".volta", "bin"),
+				filepath.Join(home, ".bun", "bin"),
+				filepath.Join(home, ".cargo", "bin"),
+				filepath.Join(home, "go", "bin"),
+			)
+		}
+	default:
+		dirs = []string{"/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"}
+		if home != "" {
+			dirs = append(dirs,
+				filepath.Join(home, ".local", "bin"),
+				filepath.Join(home, ".local", "share", "mise", "shims"),
+				filepath.Join(home, ".asdf", "shims"),
+				filepath.Join(home, ".volta", "bin"),
+				filepath.Join(home, ".bun", "bin"),
+				filepath.Join(home, ".npm-global", "bin"),
+				filepath.Join(home, ".local", "share", "pnpm"),
+				filepath.Join(home, ".cargo", "bin"),
+				filepath.Join(home, "go", "bin"),
+			)
+			dirs = append(dirs, versionedNodeBins(
+				filepath.Join(home, ".local", "share", "mise", "installs", "node"), "bin",
+				filepath.Join(home, ".nvm", "versions", "node"), "bin",
+			)...)
+		}
+	}
+	for _, dir := range dirs {
+		for _, cand := range candidateAgentNames(target) {
+			full := filepath.Join(dir, cand)
+			if info, err := os.Stat(full); err == nil && !info.IsDir() {
+				if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+					continue
+				}
+				return full
+			}
+		}
+	}
+	return ""
+}
+
+func candidateAgentNames(target string) []string {
+	if runtime.GOOS != "windows" || filepath.Ext(target) != "" {
+		return []string{target}
+	}
+	exts := []string{".exe", ".cmd", ".bat", ".com"}
+	out := make([]string, 0, len(exts))
+	for _, e := range exts {
+		out = append(out, target+e)
+	}
+	return out
+}
+
+func versionedNodeBins(pairs ...string) []string {
+	var dirs []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		parent, suffix := pairs[i], pairs[i+1]
+		entries, err := os.ReadDir(parent)
+		if err != nil || len(entries) == 0 {
+			continue
+		}
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if e.IsDir() {
+				names = append(names, e.Name())
+			}
+		}
+		slices.Sort(names)
+		for i := len(names) - 1; i >= 0; i-- {
+			dirs = append(dirs, filepath.Join(parent, names[i], suffix))
+		}
+	}
+	return dirs
 }
 
 func hashBinaryResolved(binPath string) *string {

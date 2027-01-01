@@ -76,6 +76,9 @@ func TestAgentExtensionReferencePiAndDSHDrivers(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell fake agent scripts skipped on Windows")
 	}
+	if !python312OrNewer() {
+		t.Skip("example extension scripts require Python 3.12+")
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

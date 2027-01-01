@@ -3,12 +3,29 @@
 Zero-SDK, zero-third-party-dependency reference extensions built with plain JSON and Python stdlib (`sys`, `json`, `urllib.request`, `subprocess`).
 零专用 SDK、零第三方依赖的参考标杆扩展（纯 JSON + Python 标准库）。
 
+> **Python requirement:** the example extension scripts use Python 3.12+ type-alias syntax (`type X = ...`, PEP 695).
+> The manifest declares `"command": "python3"`, so `python3` must resolve to Python 3.12 or newer on `PATH` for these examples to run.
+> macOS ships 3.9 at `/usr/bin/python3`; install a newer Python (e.g. via mise, Homebrew, or python.org) and ensure it comes first on `PATH`.
+> **Python 版本要求：** 示例脚本使用 Python 3.12+ 类型别名语法（`type X = ...`，PEP 695）。
+> manifest 声明 `"command": "python3"`，因此 `PATH` 上的 `python3` 必须为 Python 3.12 或更高版本才能运行这些示例。
+> macOS 自带 `/usr/bin/python3` 是 3.9；请安装新版 Python（mise / Homebrew / python.org）并确保它在 `PATH` 最前。
+
 ## Directory Layout / 扩展目录结构
 
-Place extensions under `<stateDir>/extensions/` (default `~/.inferyard/extensions/`):
+The loader honors `INFERYARD_EXT_DIR` first, then falls back to a defaults directory that differs per surface:
+加载器优先读取 `INFERYARD_EXT_DIR`，否则回退到各端默认目录（不一致）：
 
 ```text
-<stateDir>/extensions/
+$INFERYARD_EXT_DIR          # env override, honored by CLI, Studio, and remote node alike
+~/Library/Application Support/inferyard/extensions          # CLI default (macOS)
+~/Library/Application Support/InferYard Studio/extensions  # Studio default (macOS)
+<stateDir>/extensions                                      # remote node (inferyardd) default
+```
+
+Layout inside the extensions directory:
+
+```text
+<extDir>/
 ├── engines/
 │   └── sglang.engine.json          # Declarative EngineSpec (schema_version: 1)
 ├── evals/
@@ -31,10 +48,18 @@ Place extensions under `<stateDir>/extensions/` (default `~/.inferyard/extension
     └── <name>/extension.json       # Optional NDJSON JSON-RPC 2.0 client connector
 ```
 
+For the CLI, copy the examples into the directory reported by `inferyard ext list` (or pass `INFERYARD_EXT_DIR`) so `agent-bench drivers` detects `pi` and `dsh`. The CLI default is `<UserConfigDir>/inferyard/extensions` (macOS: `~/Library/Application Support/inferyard/extensions`; Linux: `~/.config/inferyard/extensions`):
+
+```bash
+EXT_DIR="${INFERYARD_EXT_DIR:-$(inferyard ext list | python3 -c "import json,sys; print(json.load(sys.stdin)['details']['dir'])")}"
+```
+
+When `pi` or `dsh` is installed outside `PATH`, point the run at its binary explicitly: `inferyard agent-bench run --agent pi --agent-binary /path/to/pi ...`.
+
 ## Quick Start / 快速拷贝试用
 
 ```bash
-EXT_DIR="${INFERYARD_STATE_DIR:-$HOME/.inferyard}/extensions"
+EXT_DIR="${INFERYARD_EXT_DIR:-$(inferyard ext list | python3 -c "import json,sys; print(json.load(sys.stdin)['details']['dir'])")}"
 mkdir -p "$EXT_DIR/engines" "$EXT_DIR/evals" "$EXT_DIR/tuners" "$EXT_DIR/agents" "$EXT_DIR/clients"
 
 cp internal/extensions/examples/sglang.engine.json "$EXT_DIR/engines/"
@@ -43,6 +68,13 @@ cp -R internal/extensions/examples/tuner_py "$EXT_DIR/tuners/"
 cp -R internal/extensions/examples/agents/pi_py "$EXT_DIR/agents/"
 cp -R internal/extensions/examples/agents/dsh_py "$EXT_DIR/agents/"
 cp internal/extensions/examples/clients/custom-cli.client.json "$EXT_DIR/clients/"
+```
+
+For a one-shot trial without touching the default directory, point `INFERYARD_EXT_DIR` at this directory directly:
+
+```bash
+INFERYARD_EXT_DIR="$(pwd)/internal/extensions/examples" inferyard agent-bench drivers
+INFERYARD_EXT_DIR="$(pwd)/internal/extensions/examples" inferyard ext check
 ```
 
 ## Included Examples / 示例清单
