@@ -159,7 +159,7 @@ func TestPropSettingsSaveGatedOnPathValidityAndDraftIsolation(t *testing.T) {
 	})
 }
 
-func TestPropDirectoryStateUnprobedAndMismatchedReadinessPath(t *testing.T) {
+func TestPropWorkspaceSettingsViewUnprobedAndMismatchedReadinessPath(t *testing.T) {
 	locales := []string{l10n.LanguageEn, l10n.LanguageZhHans}
 
 	rapid.Check(t, func(rt *rapid.T) {

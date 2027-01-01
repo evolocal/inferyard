@@ -127,7 +127,7 @@ func TestParseModelTraitsAndSpeedEstimation(t *testing.T) {
 	}
 }
 
-func TestWindowWinnerComparesAgainstCurrentWinnerNotTop(t *testing.T) {
+func TestRankCandidatesOrdersFrontierAheadOfDominated(t *testing.T) {
 	hw := HardwareProfile{
 		Platform: "Darwin", Backend: "metal", OSVersion: "15.4", AppleSilicon: true,
 		RAMTotalBytes: 192 * GiB, VRAMBytes: 144 * GiB, GPULabel: "Apple M2 Ultra", LogicalCPUs: 24, GPUCores: 76,

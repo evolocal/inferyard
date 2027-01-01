@@ -287,7 +287,7 @@ func TestPropPelicanContextBudgetAndStandaloneReuseGate(t *testing.T) {
 	})
 }
 
-func TestPropPreflightReadyAndStageActionSkipDeviceCheckConsistency(t *testing.T) {
+func TestPropPreflightReadyAndStepSkipDeviceCheckConsistency(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		wsInit := rapid.Bool().Draw(rt, "wsInit")
 		hasEngines := rapid.Bool().Draw(rt, "hasEngines")

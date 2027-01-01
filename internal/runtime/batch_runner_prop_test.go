@@ -192,7 +192,7 @@ func TestPropRunBatchAlwaysFinalizesDBBatchStatusOnEveryExit(t *testing.T) {
 				PlanDir: planBudget, OutputRoot: batchDir, SourceIdentity: strings.Repeat("d", 64),
 			})
 			if sErr != nil {
-				rt.Fatalf("OpenOrCreateBatchState: %v", sErr)
+				rt.Fatalf("OpenOrCreateBatchStateWithOptions: %v", sErr)
 			}
 			firstTrial := asMapSlice(st.Plan["trials"])[0]
 			remainBudget := 0.75

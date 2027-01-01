@@ -20,7 +20,7 @@ import (
 	"pgregory.net/rapid"
 )
 
-func TestPropCollectMatrixStoppedServicesFailsClosed(t *testing.T) {
+func TestPropCollectMatrixIntermediatesFailsClosed(t *testing.T) {
 	base := t.TempDir()
 
 	rapid.Check(t, func(rt *rapid.T) {

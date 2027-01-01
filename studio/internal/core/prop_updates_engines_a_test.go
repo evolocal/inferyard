@@ -252,8 +252,8 @@ func TestPropStudioUpdaterURLHostLoopbackPolicy(t *testing.T) {
 	})
 }
 
-func TestPropStudioParseSHA256SumsAndBodyLimit(t *testing.T) {
-	t.Run("parse_sha256sums_conflict_detection", func(t *testing.T) {
+func TestPropStudioDownloadUpdateSHA256SumsAndBodyLimit(t *testing.T) {
+	t.Run("sha256sums_conflict_detection", func(t *testing.T) {
 		targetName := "inferyard-studio-v1.2.3-darwin-arm64.dmg"
 		payload := []byte("valid-update-binary-v1.2.3")
 		goodSum := sha256.Sum256(payload)

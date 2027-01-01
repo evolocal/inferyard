@@ -86,7 +86,7 @@ func TestMagpieConnectUpdatesOnReturnHeadless(t *testing.T) {
 	t1Must(t, f.calls.Load() == calls && !f.s.clients.detecting, "no check while client status is off screen")
 }
 
-func TestMagpieAdvancedCopyHeadless(t *testing.T) {
+func TestMagpieClientAdvancedGatewayCopyHeadless(t *testing.T) {
 	f := newClientsFixture(t)
 	f.magpie.ProviderURLMatches = false
 	f.focus(t, "initial check")

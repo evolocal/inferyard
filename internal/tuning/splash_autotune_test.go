@@ -541,7 +541,7 @@ func TestRunSplashTuneRoomGoalCodingNoGainAndCancellation(t *testing.T) {
 	}
 }
 
-func TestDefaultSplashProbeEndToEndFakeServer(t *testing.T) {
+func TestSplashDefaultProbeEndToEndFakeServer(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell stub requires /bin/sh and python3")
 	}
@@ -616,7 +616,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 		FactsOverride: &dense,
 	}, nil)
 	if err != nil {
-		t.Fatalf("RunSplashTune(real defaultSplashProbe): %v", err)
+		t.Fatalf("RunSplashTune(real DefaultProbe): %v", err)
 	}
 	if res.Outcome != "tuned" || res.Overlay.Args["--kv-format"] != "bf16" {
 		t.Fatalf("unexpected end-to-end probe result: %+v", res)

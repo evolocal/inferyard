@@ -78,7 +78,7 @@ func startSupervisorRawProcess(t *testing.T, sup *ServiceSupervisor, argv []stri
 	return svc
 }
 
-func TestTerminateServiceTreeKillsOrphanWorkersAndBypassesTableCache(t *testing.T) {
+func TestSupervisorStopKillsOrphanWorkersAndBypassesTableCache(t *testing.T) {
 	t.Run("root_exits_on_sigterm_worker_ignores_sigterm", func(t *testing.T) {
 		sup, err := NewServiceSupervisor(t.TempDir(), 30*time.Second)
 		if err != nil {
