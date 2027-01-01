@@ -79,7 +79,7 @@
 | **量化精度** | **Quantization Precision** | 模型权重压缩规格，如 8 位（`8bit`、`Q8_0`）、6 位（`6bit`）、4 位（`4bit`、`mxfp4`、`OptiQ-4bit`、`Q4_K_M`、`UD-Q4_K_XL`、`MXFP4-Q8`）及 2–3 位（`3bit`、`IQ3_XXS`、`Q2_0`、`PQ2_0`、`IQ2_XXS`）。 |
 | **`GGUF`** (`.gguf`) | **`GGUF`** (`.gguf`) | `llama.cpp` 生态通用的单文件（或多分片）模型格式。 |
 | **目录模型** | **Directory Model** | 包含配置文件、分词器与多分片权重（如 MLX 或 Hugging Face Safetensors）的文件夹模型格式。 |
-| **PolyStrata 模型包** | **PolyStrata Pack** | `PolyStrata` 引擎受管下载与预处理的专用模型包格式（内部标识 `strata_pack`，对外不再称 `Strata Pack`）。 |
+| **Strata 模型包** / **PolyStrata 模型包** | **Strata Pack** / **PolyStrata Pack** | 分别对应官方 `Strata` 与社区 `PolyStrata` 引擎的专用模型包格式（内部共享 `strata_pack` 标识，按 `PackFamily` 严格隔离展示与引擎匹配）。 |
 | **NInfer 容器** (`.ninfer`) | **NInfer Container** (`.ninfer`) | `NInfer` 引擎专用的模型容器格式，可同时封装主干权重与 `MTP` 预测头。 |
 
 ---
@@ -108,7 +108,8 @@
 | **`mlx-lm`** | **`mlx-lm`** | Apple Silicon 原生 MLX 目录模型推理引擎（全仓统一使用小写 `mlx-lm`，不写 `MLX-LM`）。 |
 | **`oMLX`** | **`oMLX`** | Apple Silicon 原生 MLX 推理服务，支持连续批处理、分级前缀缓存与内置 `/admin` Web UI。 |
 | **`vLLM`** / **`vllm-metal`** | **`vLLM`** / **`vllm-metal`** | 高吞吐目录模型推理引擎及其 Apple Silicon Metal 后端版本。 |
-| **`PolyStrata`** | **`PolyStrata`** | 面向混合专家模型（`MoE`）优化的高性能推理引擎（支持 GPU 全量加载与 SSD 按需加载）。 |
+| **`Strata`** | **`Strata`** | 官方 Strata Terminal 推理引擎（支持 `GGUF` 与 `.strata` 模型包及原生自动调优）。 |
+| **`PolyStrata`** | **`PolyStrata`** | 社区多架构 PolyStrata 推理引擎（支持兼容 `GGUF` 与 `PolyStrata 模型包`）。 |
 | **`NInfer`** | **`NInfer`** | 随社区 `KVMem` 项目发布的 CUDA 原生推理引擎，支持 `.ninfer` 容器、`MTP`、`INT8` KV 缓存与 `KVMem` 缓存分层。 |
 | **`KVMem`** | **`KVMem`** | 社区独立 KV 缓存分层服务（`llama-kvmem-server`）。 |
 | `-c <数值>` | `-c <tokens>` | 指定 `llama.cpp` / `PolyStrata` 最大上下文长度。 |

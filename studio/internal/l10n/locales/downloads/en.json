@@ -300,6 +300,7 @@
   "downloads.url_eval.drawer.subtitle_run_remote": "Preflight and run this model on {node}",
   "downloads.url_eval.drawer.title_eval": "One-Click Evaluate",
   "downloads.url_eval.drawer.title_run": "One-Click Run",
+  "downloads.url_eval.engine_auto": "Auto-install recommended ({engine})",
   "downloads.url_eval.engine_line": "Target engine: {engine}",
   "downloads.url_eval.engine_manual": "Manual engine setup required",
   "downloads.url_eval.entry.eval": "One-Click Evaluate",

@@ -247,7 +247,7 @@ func (s *viewState) resolveHistoryRerunSelection(r core.RunSummary) (string, str
 	return pick(ok, ch.Name, ""), pick(ok && comp(ch), m.Name, "")
 }
 func modelLabel(m core.ModelAsset) string {
-	return pick(m.Format == "directory", l10n.TRf("models.label.directory", "name", m.Name), pick(m.Format == "gguf", m.Name+" · GGUF", pick(m.Format == "strata_pack", m.Name+" · PolyStrata", m.Name)))
+	return pick(m.Format == "directory", l10n.TRf("models.label.directory", "name", m.Name), pick(m.Format == "gguf", m.Name+" · GGUF", pick(m.Format == "strata_pack", m.Name+" · "+pick(m.PackFamily == inferyard.StrataFamily, "Strata", "PolyStrata"), m.Name)))
 }
 func (s *viewState) hasUncheckedRegistryEngine() bool {
 	return s.checks.Supported && slices.ContainsFunc(s.registry.Engines, func(e svcEA) bool { _, ok := s.checks.Engines[e.Name]; return !ok })

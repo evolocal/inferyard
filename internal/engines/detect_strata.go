@@ -295,15 +295,11 @@ func strataReleaseFromDir(root string) string {
 }
 
 func (f strataFlavor) defaultDataDir(root string) string {
-	parent := filepath.Dir(root)
-	cands := []string{
-		filepath.Join(root, "Strata-data"),
-		filepath.Join(root, "data"),
-		filepath.Join(parent, "Strata-data"),
-	}
+	parent, name := filepath.Dir(root), "Strata-data"
 	if f.extraParentDir != "" {
-		cands = append(cands, filepath.Join(parent, f.extraParentDir))
+		name = f.extraParentDir
 	}
+	cands := []string{filepath.Join(root, name), filepath.Join(root, "data"), filepath.Join(parent, name)}
 	for _, cand := range cands {
 		if fileio.IsDir(cand) && !fileio.IsLinkedPath(cand) {
 			if res, ok := safeResolve(cand); ok {

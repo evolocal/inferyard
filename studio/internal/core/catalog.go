@@ -123,7 +123,7 @@ var (
 	}
 	catalogLabelKeys = map[string]string{
 		"ch:stable": "core.engine_catalog.channel.stable", "ch:latest": "core.engine_catalog.channel.latest", "ch:prerelease": "core.engine_catalog.channel.prerelease", "ch:snapshot": "core.engine_catalog.channel.snapshot", "d:ggml-org": "core.engine_catalog.distribution.ggml_org", "d:prismml": "core.engine_catalog.distribution.prismml",
-		"a:direct_download": "core.engine_catalog.acquire.direct", "a:managed_setup": "core.engine_catalog.acquire.managed_setup", "a:managed_venv": "core.engine_catalog.acquire.managed_venv", "a:manual_archive": "core.engine_catalog.acquire.manual_archive", "a:external_page": "core.engine_catalog.acquire.external_page", "f:directory": "core.engine_catalog.model_format.directory", "f:gguf_mlx": "core.engine_catalog.model_format.gguf_mlx", "f:strata_pack": "core.engine_catalog.model_format.polystrata_pack", "f:strata": "core.engine_catalog.model_format.strata", "f:ninfer": "core.engine_catalog.model_format.ninfer",
+		"a:direct_download": "core.engine_catalog.acquire.direct", "a:managed_setup": "core.engine_catalog.acquire.managed_setup", "a:managed_venv": "core.engine_catalog.acquire.managed_venv", "a:manual_archive": "core.engine_catalog.acquire.manual_archive", "a:external_page": "core.engine_catalog.acquire.external_page", "f:directory": "core.engine_catalog.model_format.directory", "f:gguf_mlx": "core.engine_catalog.model_format.gguf_mlx", "f:strata_pack": "core.engine_catalog.model_format.polystrata_pack", "f:strata_pack_official": "core.engine_catalog.model_format.strata_pack", "f:strata": "core.engine_catalog.model_format.strata", "f:ninfer": "core.engine_catalog.model_format.ninfer",
 	}
 )
 

@@ -120,7 +120,7 @@ func (s *viewState) renderOverviewLocalModelCard(isRemote bool, _ core.NodeSnaps
 		"installed":       "overview.local_ready.badge.installed",
 	}[cand.sourceKind]
 	ident := s.modelIdentityForAsset(m, nil)
-	specs := nonEmptyStrings(ident.Org, core.ModelFormatLabel(m.Format), quant, sizeVal, tr(sourceBadgeKey))
+	specs := nonEmptyStrings(ident.Org, core.ModelAssetFormatLabel(m), quant, sizeVal, tr(sourceBadgeKey))
 
 	var chosenEng core.EngineAsset
 	hasReady := len(ch.ready) > 0

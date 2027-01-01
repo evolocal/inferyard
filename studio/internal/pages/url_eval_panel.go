@@ -37,7 +37,7 @@ var (
 
 type (
 	urlEvalPanelState struct {
-		source, tokenEnv, nodeID, variantID, note, intent, overrideKey string
+		source, tokenEnv, nodeID, variantID, engineName, note, intent, overrideKey string
 		suiteSel                                                       map[string]bool
 		allowUnsafe, allowMemoryOverride, starting                     bool
 		inspect                                                        *inferyard.ModelInspectResult
@@ -218,8 +218,9 @@ func (v *viewState) urlEvalStartAction(res *modelResolveState, panel *urlEvalPan
 			panel.note = urlEvalStartBlockedReason(ok, variant, ins, panel.allowUnsafe, verdict, mode)
 			return
 		}
+		_, selEng := v.syncURLEvalEngineChoice(panel, nodeID, ins, variant)
 		panel.starting, panel.note = true, ""
-		req := core.URLEvalRequest{NodeID: nodeID, SourceURL: trm, Variant: variant.ID, Mode: mode, Suites: panel.suites(), TokenEnv: tok, AllowUnsafeModel: panel.allowUnsafe, ForceMemoryOverride: panel.allowMemoryOverride}
+		req := core.URLEvalRequest{NodeID: nodeID, SourceURL: trm, Variant: variant.ID, Mode: mode, Suites: panel.suites(), Engine: selEng, TokenEnv: tok, AllowUnsafeModel: panel.allowUnsafe, ForceMemoryOverride: panel.allowMemoryOverride}
 		reqCtx, cancel := context.WithCancel(v.nodeContext())
 		p := panel
 		panel.cancel = cancel
@@ -325,10 +326,11 @@ func (v *viewState) renderURLEvalPreflight(panel *urlEvalPanelState, res *modelR
 				selectField(tr("downloads.url_eval.variant_label"), "", &panel.variantID, opts)
 			})
 			emitIf(hasVariant, func() {
-				eng, memTxt := trim(cmp.Or(ins.Engine.Family, variant.EngineFamily)+" "+ins.Engine.Version), urlEvalMemorySummaryText(variant, verdict)
+				selEng := v.renderURLEvalEnginePicker(panel, nodeID, ins, variant)
+				eng, memTxt := pick(selEng != "", "", trim(cmp.Or(ins.Engine.Family, variant.EngineFamily)+" "+ins.Engine.Version)), urlEvalMemorySummaryText(variant, verdict)
 				hWrapCenter(g.Tight, func() {
 					emitIf(eng != "", func() { captionNum(trf("downloads.url_eval.engine_line", "engine", eng)) })
-					emitIf(ins.Engine.ManualOnly, func() { capTxt(tr("downloads.url_eval.engine_manual"), stateCol(design.StateWarning)) })
+					emitIf(selEng == "" && ins.Engine.ManualOnly, func() { capTxt(tr("downloads.url_eval.engine_manual"), stateCol(design.StateWarning)) })
 					emitIf(eng != "" && memTxt != "", func() { mutedCaption("·") })
 					emitIf(memTxt != "", func() { captionNum(memTxt) })
 					ui.Row().Style(dlNoSh, style.Align(style.Center), style.Gap(g.Tight)).Children(func() {
