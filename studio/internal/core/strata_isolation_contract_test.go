@@ -87,6 +87,28 @@ func TestStrataScanLaunchParityContract(t *testing.T) {
 	})
 	mustWriteFile(t, validRelCfg, rawValidRel, 0o644)
 
+	cfgWeightsDir := filepath.Join(workDir, "install", "weights")
+	cfgPackDir := filepath.Join(cfgWeightsDir, "pack")
+	must(t, os.MkdirAll(cfgPackDir, 0o755))
+	mustWriteFile(t, filepath.Join(cfgWeightsDir, "trunk40.gguf"), buildCoreTestGGUF("qwen4exp"), 0o644)
+	mustWriteFile(t, filepath.Join(cfgWeightsDir, "dense.gguf"), []byte("dense"), 0o644)
+	mustWriteFile(t, filepath.Join(cfgWeightsDir, "ple.gguf"), []byte("ple"), 0o644)
+	validCfgCwd := filepath.Join(workDir, "install", "strata-valid-cfg-cwd.json")
+	rawValidCfgCwd, _ := json.Marshal(map[string]any{
+		"arch":       "qwen4exp_q4_lite",
+		"model_name": "qwen4-35b-a3b-balanced",
+		"exe":        strataBin,
+		"cwd":        "weights",
+		"args": []string{
+			"--native", "trunk40.gguf",
+			"--native-dense-gguf", "dense.gguf",
+			"--pack", "pack",
+			"--ple-gguf", "ple.gguf",
+			"--max-context", "8192",
+		},
+	})
+	mustWriteFile(t, validCfgCwd, rawValidCfgCwd, 0o644)
+
 	ggufB, _, packB, pleB := makePack("broken-no-dense")
 	brokenNoDenseCfg := filepath.Join(workDir, "install", "strata-broken-no-dense.json")
 	rawBrokenNoDense, _ := json.Marshal(map[string]any{
@@ -129,6 +151,7 @@ func TestStrataScanLaunchParityContract(t *testing.T) {
 
 	wantAvail := map[string]bool{
 		cleanOrCanonical(validRelCfg):      true,
+		cleanOrCanonical(validCfgCwd):      true,
 		cleanOrCanonical(brokenNoDenseCfg): false,
 		cleanOrCanonical(brokenMTPCfg):     false,
 	}

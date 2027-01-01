@@ -199,7 +199,7 @@ func TestPropStrataDownloadWorkspaceRootAndRetryExclusion(t *testing.T) {
 	modelsDir := filepath.Join(wsDir, "models")
 	outsideDir := t.TempDir()
 
-	polyClass := []string{"polystrata", "polystrata_model", core.ManagedStrataInstallMode}
+	polyClass := []string{"polystrata", "polystrata_model"}
 	allKinds := []string{"model", "engine", "polystrata", "polystrata_model", core.ManagedStrataInstallMode}
 
 	rapid.Check(t, func(rt *rapid.T) {
@@ -235,8 +235,13 @@ func TestPropStrataDownloadWorkspaceRootAndRetryExclusion(t *testing.T) {
 
 		gotRetryActive := s.downloadRetryActive(t1)
 		bothPoly := slices.Contains(polyClass, k1) && slices.Contains(polyClass, k2)
-		if otherState == "downloading" && bothPoly && !gotRetryActive {
+		bothStrata := k1 == core.ManagedStrataInstallMode && k2 == core.ManagedStrataInstallMode
+		crossStrataPoly := (slices.Contains(polyClass, k1) && k2 == core.ManagedStrataInstallMode) || (k1 == core.ManagedStrataInstallMode && slices.Contains(polyClass, k2))
+		if otherState == "downloading" && (bothPoly || bothStrata) && !gotRetryActive {
 			rt.Fatalf("downloadRetryActive=false when downloading %q coexists with failed %q", k2, k1)
+		}
+		if otherState == "downloading" && crossStrataPoly && gotRetryActive {
+			rt.Fatalf("downloadRetryActive=true when downloading %q coexists with failed %q across isolated families", k2, k1)
 		}
 		if otherState != "downloading" && gotRetryActive {
 			rt.Fatalf("downloadRetryActive=true when other task is terminal (%q)", otherState)

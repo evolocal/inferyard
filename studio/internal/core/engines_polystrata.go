@@ -775,15 +775,7 @@ func collectNonSymlinkDirFiles(root string, maxDepth int) (files []assetFileSize
 	return files
 }
 func resolveStrataConfigAssets(args []string, rawMap map[string]any, cwd, workDir, cfgDir, dataDir string, strict bool) ([]assetFileSize, []string, int64, bool) {
-	c, bases := strings.TrimSpace(cwd), []string(nil)
-	for _, d := range []string{pickStr(c == "", "", pickStr(filepath.IsAbs(c), c, filepath.Join(cmp.Or(strings.TrimSpace(workDir), cfgDir), c))), workDir, cfgDir, dataDir} {
-		if d = strings.TrimSpace(d); d != "" {
-			if info, err := os.Stat(d); err == nil && info.IsDir() {
-				bases = append(bases, d)
-			}
-		}
-	}
-	bases = uniqueCleanPaths(bases)
+	bases := strataConfigAssetBases(rawMap, cwd, workDir, cfgDir, dataDir, strict)
 	candsFor := func(rel string) (out []string) {
 		if filepath.IsAbs(rel) {
 			return []string{rel}

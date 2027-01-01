@@ -203,3 +203,31 @@ func TestOneClickRunAllowsSelectingInstalledStrataHeadless(t *testing.T) {
 		t.Fatalf("One-Click Run StartURLEval Engine = %q, want installed compatible %q", gotReq.Engine, strataEng.Name)
 	}
 }
+
+func TestOneClickRunRemoteNodeOmitsAutoInstallOption(t *testing.T) {
+	s := readyState("models")
+	s.nodes.snapshots = []core.NodeSnapshot{{
+		Record:         core.NodeRecord{NodeID: testWinNodeID, DisplayName: "Win-RTX4090", OS: "windows", Arch: "amd64", Platform: "windows/amd64", Transport: core.NodeTransportMTLS},
+		Online:         true,
+		DeviceSnapshot: core.DeviceResponse{Snapshot: testNodeDeviceJSON("windows", "amd64", "Ryzen 9", 64, "NVIDIA GeForce RTX 4090", 24, 1)},
+		AssetsSnapshot: core.AssetsState{Snapshot: testNodeAssetsJSON(`D:\ws\models`, nil, []inferyard.ScannedEngine{{
+			Path: `D:\ws\engines\strata\installation.json`, Family: inferyard.StrataFamily, Backend: "cuda", Version: "v0.2.46", InstallMode: "strata", Managed: ptr(true),
+		}})},
+	}}
+	ins := inferyard.ModelInspectResult{
+		Kind:     "gguf",
+		Filename: "Qwen4-35B-A3B-Q4_K_M.gguf",
+		Engine:   inferyard.ModelInspectEngine{Family: "llama-cpp", Version: "b13707"},
+	}
+	variant := inferyard.ModelInspectVariant{
+		ID: "q4km", Kind: "gguf", Filename: "Qwen4-35B-A3B-Q4_K_M.gguf", EngineFamily: "llama-cpp",
+	}
+	panel := &urlEvalPanelState{engineName: urlEvalEngineAuto}
+	opts, sel := s.syncURLEvalEngineChoice(panel, testWinNodeID, ins, variant)
+	if len(opts) != 1 || opts[0].Value == urlEvalEngineAuto {
+		t.Fatalf("remote syncURLEvalEngineChoice opts = %+v, want only installed Strata without auto-install", opts)
+	}
+	if sel != opts[0].Value || panel.engineName != opts[0].Value {
+		t.Fatalf("remote syncURLEvalEngineChoice selected = (%q, %q), want %q", sel, panel.engineName, opts[0].Value)
+	}
+}

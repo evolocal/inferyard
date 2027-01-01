@@ -15,7 +15,7 @@ func urlEvalDownloadMatchesFamily(d DownloadTask, family string) bool {
 	if want == "" || terminal(d.State) {
 		return false
 	}
-	if want == inferyard.PolystrataFamily && d.Kind == "polystrata" {
+	if want == inferyard.PolystrataFamily && d.Kind == inferyard.PolystrataFamily {
 		return true
 	}
 	if want == inferyard.StrataFamily && d.Kind == ManagedStrataInstallMode {

@@ -69,7 +69,7 @@ func (v *viewState) syncURLEvalEngineChoice(panel *urlEvalPanelState, nodeID str
 			preferredMatch = e.Name
 		}
 	}
-	if preferredMatch == "" && recFam != "" {
+	if core.CanonicalNodeID(nodeID) == core.LocalNodeID && preferredMatch == "" && recFam != "" {
 		recLabel := trim(recFam + " " + ins.Engine.Version)
 		opts = append(opts, design.NativeSelectOption[string]{
 			Value: urlEvalEngineAuto,
