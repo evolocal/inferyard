@@ -294,12 +294,13 @@ def _run_engine_contract_once(
                 bench_ops, cand_toml, launch = prepare_benchmark_candidate(
                     plan, inferyard_bin=options.inferyard_bin, executable=executable, inst_path=inst_path,
                     engine_dir=engine_dir, model_path=model_path, port=port, work_dir=work_dir, iso_env=iso_env,
+                    gpu_vram_mib=host.gpu_vram_mib,
                 )
                 prepared_bench = (bench_ops, cand_toml)
             else:
                 launch = build_launch_spec(
                     plan, executable=executable, engine_dir=engine_dir, model_path=model_path,
-                    port=port, work_dir=work_dir, repo_root=options.repo_root,
+                    port=port, work_dir=work_dir, repo_root=options.repo_root, gpu_vram_mib=host.gpu_vram_mib,
                 )
             creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if platform.system() == "Windows" else 0
             with log_path.open("w", encoding="utf-8") as log_fh:

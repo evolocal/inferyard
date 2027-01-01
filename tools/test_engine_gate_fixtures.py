@@ -307,7 +307,7 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
 
             self.assertEqual(nf_got, cache / "ninfer" / NINFER_MODEL_FILENAME)
             self.assertEqual(gg_got, cache / "gguf" / GGUF_MODEL_FILENAME)
-            self.assertEqual(hf_got, cache / "hf" / "inferyard-tiny-gemma4-vl")
+            self.assertEqual(hf_got, cache / "hf" / "inferyard-tiny-gemma4-vl-hd256")
             self.assertTrue(all(url.startswith("https://modelscope.cn/models/EvoLocal/") for url, _, _, _ in calls))
             self.assertTrue(all(fbs and fbs[0].startswith("https://huggingface.co/evolocal/") for _, _, _, fbs in calls))
 
@@ -437,9 +437,9 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
     def test_build_launch_spec_vllm_mm_budget_and_ninfer_vision_flag(self) -> None:
         cuda_host = _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
         vllm_plan = plan_track_runs(self.catalog, cuda_host, tracks=("vllm",))[0][0]
-        vllm_launch = build_launch_spec(vllm_plan, executable=Path("/tmp/python"), engine_dir=Path("/tmp/eng"), model_path=Path("/tmp/hf"), port=19002, work_dir=Path("/tmp"))
-        self.assertEqual(vllm_launch.argv[vllm_launch.argv.index("--max-model-len") + 1], "4096")
-        self.assertEqual(vllm_launch.argv[vllm_launch.argv.index("--max-num-batched-tokens") + 1], "4096")
+        vllm_launch = build_launch_spec(vllm_plan, executable=Path("/tmp/python"), engine_dir=Path("/tmp/eng"), model_path=Path("/tmp/hf"), port=19002, work_dir=Path("/tmp"), gpu_vram_mib=24576)
+        low_vram_launch = build_launch_spec(vllm_plan, executable=Path("/tmp/python"), engine_dir=Path("/tmp/eng"), model_path=Path("/tmp/hf"), port=19002, work_dir=Path("/tmp"), gpu_vram_mib=2048)
+        self.assertEqual((vllm_launch.argv[vllm_launch.argv.index("--max-model-len") + 1], vllm_launch.argv[vllm_launch.argv.index("--max-num-batched-tokens") + 1], vllm_launch.argv[vllm_launch.argv.index("--gpu-memory-utilization") + 1], low_vram_launch.argv[low_vram_launch.argv.index("--gpu-memory-utilization") + 1]), ("4096", "4096", "0.40", "0.80"))
 
         win_host = _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
         ninfer_plan = plan_track_runs(self.catalog, win_host, tracks=("ninfer",))[0][0]
@@ -469,25 +469,27 @@ class TestTinyModelFixtureResolution(unittest.TestCase):
                         ctx, out_dir = cmd[cmd.index("--context-size") + 1], Path(cmd[cmd.index("--out") + 1])
                         seen_ctx.append(ctx)
                         out_dir.mkdir(parents=True, exist_ok=True)
-                        base = ["-m", "vllm.entrypoints.openai.api_server", "--max-model-len", ctx] if family == "vllm" else [str(model_path), "--max-context", ctx]
+                        base = ["-m", "vllm.entrypoints.openai.api_server", "--max-model-len", ctx, "--gpu-memory-utilization", "0.40"] if family == "vllm" else [str(model_path), "--max-context", ctx]
                         (out_dir / "candidate.toml").write_text(f'[engine]\nbinary_path = "/bin/eng"\nworking_directory = "{root.as_posix()}"\nstartup_args = {_json.dumps(base)}\n', encoding="utf-8")
                     return 0, {}, ""
 
                 with patch.object(cs, "run_cli", side_effect=fake_run_cli):
                     _, cand_toml, launch = cs.prepare_benchmark_candidate(
                         plan, inferyard_bin=Path("/bin/inferyard"), executable=Path("/bin/eng"), inst_path=inst,
-                        engine_dir=root, model_path=model_path, port=19005, work_dir=root, iso_env={},
+                        engine_dir=root, model_path=model_path, port=19005, work_dir=root, iso_env={}, gpu_vram_mib=host.gpu_vram_mib,
                     )
                 cand_args = _tomllib.loads(cand_toml.read_text(encoding="utf-8"))["engine"]["startup_args"]
                 self.assertEqual((seen_ctx, list(launch.argv[1:])), ([want_ctx], cand_args))
                 if family == "vllm":
-                    self.assertEqual((cand_args[cand_args.index("--max-model-len") + 1], cand_args[cand_args.index("--max-num-batched-tokens") + 1]), ("4096", "4096"))
+                    want_util = "0.80" if 0 < host.gpu_vram_mib <= 4096 else "0.40"
+                    self.assertEqual((cand_args.count("--gpu-memory-utilization"), cand_args[cand_args.index("--gpu-memory-utilization") + 1], cand_args[cand_args.index("--max-model-len") + 1], cand_args[cand_args.index("--max-num-batched-tokens") + 1]), (1, want_util, "4096", "4096"))
                 else:
                     self.assertEqual("--vision" in cand_args, model_name == NINFER_MODEL_FILENAME)
 
-        cuda_h = _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
+        cuda_h, low_h = _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40"), _host("linux", "amd64", cuda=True, gpu="NVIDIA GeForce MX550", vram=2048)
         win_h = _host("windows", "amd64", cuda=True, gpu="NVIDIA GeForce RTX 4090", vram=24576, rtx="40")
         run_case("vllm", cuda_h, "hf", "4096")
+        run_case("vllm", low_h, "hf", "4096")
         run_case("ninfer", win_h, NINFER_MODEL_FILENAME, "2048")
         run_case("ninfer", win_h, "qwen3.ninfer", "2048")
 

@@ -12,11 +12,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from ._util import (
-    append_candidate_startup_args, patch_linux_env_admission,
-    resolve_splash_draft_model, terminate_process_tree,
-)
-from .engines import DEFAULT_SERVED_MODEL, NINFER_MODEL_FILENAME, EnginePlan, LaunchSpec, expected_mlx_versions
+from ._util import append_candidate_startup_args, patch_linux_env_admission, resolve_splash_draft_model, set_candidate_startup_arg, terminate_process_tree
+from .engines import DEFAULT_SERVED_MODEL, NINFER_MODEL_FILENAME, EnginePlan, LaunchSpec, expected_mlx_versions, vllm_gpu_memory_utilization
 from .manifest import get_driver_manifest
 from .models import STATUS_FAIL, STATUS_PASS, JsonData, StageOutcome
 
@@ -379,7 +376,7 @@ def _verify_vlm_apc(base: str, vlm_served: str, inference_timeout_s: float) -> N
 
 def prepare_benchmark_candidate(
     plan: EnginePlan, *, inferyard_bin: Path, executable: Path, inst_path: Path | None,
-    engine_dir: Path, model_path: Path, port: int, work_dir: Path, iso_env: dict[str, str],
+    engine_dir: Path, model_path: Path, port: int, work_dir: Path, iso_env: dict[str, str], gpu_vram_mib: int = 0,
 ) -> tuple[Path, Path, LaunchSpec]:
     """Create candidate.toml via InferYard CLI and extract its authoritative LaunchSpec."""
     bench_ops, results_dir = work_dir / "bench-ops", work_dir / "bench-results"
@@ -420,6 +417,8 @@ def prepare_benchmark_candidate(
             append_candidate_startup_args(cand_toml, ("--draft-model", draft_val, "--offline"))
         elif plan.family == "vllm":
             append_candidate_startup_args(cand_toml, ("--max-num-batched-tokens", "4096"))
+            if (gpu_util := vllm_gpu_memory_utilization(plan, gpu_vram_mib)) != "0.40":
+                set_candidate_startup_arg(cand_toml, "--gpu-memory-utilization", gpu_util)
         elif plan.family == "ninfer" and model_path.name == NINFER_MODEL_FILENAME:
             append_candidate_startup_args(cand_toml, ("--vision",))
     parsed = tomllib.loads(cand_toml.read_text(encoding="utf-8"))

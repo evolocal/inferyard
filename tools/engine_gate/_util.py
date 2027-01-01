@@ -368,6 +368,30 @@ def append_candidate_startup_args(candidate_toml: Path, extra_args: Sequence[str
         candidate_toml.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def set_candidate_startup_arg(candidate_toml: Path, flag: str, value: str) -> None:
+    """Replace or append a `--flag value` pair in [engine].startup_args of candidate.toml."""
+    parsed = tomllib.loads(candidate_toml.read_text(encoding="utf-8"))
+    eng = parsed.get("engine")
+    if not isinstance(eng, dict) or not isinstance(eng.get("startup_args"), list):
+        return
+    args, out, replaced, i = [str(a) for a in eng["startup_args"]], [], False, 0
+    while i < len(args):
+        is_pair, is_eq = args[i] == flag and i + 1 < len(args), args[i].startswith(f"{flag}=")
+        if is_pair or is_eq:
+            if not replaced:
+                out.extend((flag, value))
+                replaced = True
+            i += 2 if is_pair else 1
+        else:
+            out.append(args[i])
+            i += 1
+    if not replaced:
+        out.extend((flag, value))
+    eng["startup_args"], lines = out, []
+    _render_toml_table(parsed, [], lines)
+    candidate_toml.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def resolve_inferyard_binary(
     explicit: Path | None,
     work_root: Path,
