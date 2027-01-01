@@ -288,6 +288,86 @@ class ReleaseVerifyGateTests(unittest.TestCase):
                 )
                 self.assertEqual(gate_rc, 0)
 
+    def test_preflight_failure_blocks_release_writes_and_fails_verify_gate(self) -> None:
+        release_yml = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        gh_release_block = _extract_job_block(release_yml, "github-release")
+        gh_release_if = _extract_job_if(gh_release_block)
+        cleanup_if = _extract_job_if(_extract_job_block(release_yml, "post-release-cleanup"))
+        self.assertIn("needs: [metadata, r2-preflight-estimate, studio]", gh_release_block)
+
+        for est_res, expected_runs in (("failure", False), ("skipped", False), ("success", True)):
+            with self.subTest(formal_estimate=est_res):
+                runs = _eval_gha_job_runs(
+                    gh_release_if,
+                    ancestor_results={"metadata": "success", "r2-preflight-estimate": est_res, "studio": "success"},
+                    direct_results={"metadata": "success", "r2-preflight-estimate": est_res, "studio": "success"},
+                    inputs={"draft": False, "candidate_only": False},
+                    outputs={"metadata.outputs.allow_release": "true"},
+                    event_name="push",
+                    ref="refs/tags/v0.0.82",
+                )
+                self.assertEqual(runs, expected_runs)
+
+        draft_runs = _eval_gha_job_runs(
+            gh_release_if,
+            ancestor_results={"metadata": "success", "r2-preflight-estimate": "skipped", "studio": "success"},
+            direct_results={"metadata": "success", "r2-preflight-estimate": "skipped", "studio": "success"},
+            inputs={"draft": True, "candidate_only": False},
+            outputs={"metadata.outputs.allow_release": "true"},
+            event_name="workflow_dispatch",
+            ref="refs/heads/main",
+        )
+        self.assertTrue(draft_runs)
+
+        cleanup_on_failed_release = _eval_gha_job_runs(
+            cleanup_if,
+            ancestor_results={"metadata": "success", "github-release": "failure", "post-release-verify": "skipped", "cache-safety-window": "skipped"},
+            direct_results={"metadata": "success", "github-release": "failure", "post-release-verify": "skipped", "cache-safety-window": "skipped"},
+            inputs={"draft": False, "candidate_only": False},
+            outputs={},
+            event_name="push",
+            ref="refs/tags/v0.0.82",
+        )
+        self.assertFalse(cleanup_on_failed_release)
+
+        formal_base = {
+            "IS_DRAFT": "false", "CANDIDATE_ONLY": "false", "ALLOW_RELEASE": "true", "TRUSTED_REF": "true",
+            "METADATA_RESULT": "success", "PREFLIGHT_ESTIMATE_RESULT": "success", "STUDIO_RESULT": "success",
+            "CANDIDATE_RESULT": "skipped", "CANDIDATE_PREFLIGHT_RESULT": "skipped",
+            "RELEASE_RESULT": "success", "VERIFY_RESULT": "success",
+        }
+        self.assertEqual(self._run_gate("release", formal_base), 0)
+        for bad_est in ("failure", "cancelled", "skipped", ""):
+            self.assertEqual(self._run_gate("release", {**formal_base, "PREFLIGHT_ESTIMATE_RESULT": bad_est}), 1)
+        self.assertEqual(
+            self._run_gate("release", {**formal_base, "PREFLIGHT_ESTIMATE_RESULT": "failure", "RELEASE_RESULT": "skipped", "VERIFY_RESULT": "skipped"}),
+            1,
+        )
+
+        cand_trusted = {
+            "IS_DRAFT": "false", "CANDIDATE_ONLY": "true", "ALLOW_RELEASE": "false", "TRUSTED_REF": "true",
+            "METADATA_RESULT": "success", "PREFLIGHT_ESTIMATE_RESULT": "success", "STUDIO_RESULT": "success",
+            "CANDIDATE_RESULT": "success", "CANDIDATE_PREFLIGHT_RESULT": "success",
+            "RELEASE_RESULT": "skipped", "VERIFY_RESULT": "skipped",
+        }
+        self.assertEqual(self._run_gate("release", cand_trusted), 0)
+        for bad_cand_pre in ("failure", "cancelled", "skipped", ""):
+            self.assertEqual(self._run_gate("release", {**cand_trusted, "CANDIDATE_PREFLIGHT_RESULT": bad_cand_pre}), 1)
+        self.assertEqual(self._run_gate("release", {**cand_trusted, "PREFLIGHT_ESTIMATE_RESULT": "failure"}), 1)
+
+        cand_untrusted = {
+            **cand_trusted, "TRUSTED_REF": "false",
+            "PREFLIGHT_ESTIMATE_RESULT": "skipped", "CANDIDATE_PREFLIGHT_RESULT": "skipped",
+        }
+        self.assertEqual(self._run_gate("release", cand_untrusted), 0)
+        self.assertEqual(self._run_gate("release", {**cand_untrusted, "CANDIDATE_PREFLIGHT_RESULT": "failure"}), 1)
+
+        draft_gate = {
+            **formal_base, "IS_DRAFT": "true", "PREFLIGHT_ESTIMATE_RESULT": "skipped",
+            "CANDIDATE_RESULT": "success", "VERIFY_RESULT": "skipped",
+        }
+        self.assertEqual(self._run_gate("release", draft_gate), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

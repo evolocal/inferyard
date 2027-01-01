@@ -484,13 +484,17 @@ jobs:
             --summary-json /tmp/r2-candidate-preflight.json
 
   github-release:
-    needs: [metadata, studio]
+    needs: [metadata, r2-preflight-estimate, studio]
     if: >-
       !failure() &&
       !cancelled() &&
       needs.metadata.result == 'success' &&
       needs.studio.result == 'success' &&
-      needs.metadata.outputs.allow_release == 'true'
+      needs.metadata.outputs.allow_release == 'true' &&
+      (
+        needs.r2-preflight-estimate.result == 'success' ||
+        (github.event_name == 'workflow_dispatch' && inputs.draft == true && needs.r2-preflight-estimate.result == 'skipped')
+      )
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: github-release
@@ -702,7 +706,7 @@ jobs:
 
   verify-gate:
     name: Enforce post-release verification outcome
-    needs: [metadata, studio, candidate-bundle, github-release, post-release-verify]
+    needs: [metadata, r2-preflight-estimate, studio, candidate-bundle, candidate-r2-preflight, github-release, post-release-verify]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -721,9 +725,12 @@ jobs:
           IS_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft == true }}
           CANDIDATE_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_only == true }}
           ALLOW_RELEASE: ${{ needs.metadata.outputs.allow_release }}
+          TRUSTED_REF: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
           METADATA_RESULT: ${{ needs.metadata.result }}
+          PREFLIGHT_ESTIMATE_RESULT: ${{ needs.r2-preflight-estimate.result }}
           STUDIO_RESULT: ${{ needs.studio.result }}
           CANDIDATE_RESULT: ${{ needs.candidate-bundle.result }}
+          CANDIDATE_PREFLIGHT_RESULT: ${{ needs.candidate-r2-preflight.result }}
           RELEASE_RESULT: ${{ needs.github-release.result }}
           VERIFY_RESULT: ${{ needs.post-release-verify.result }}
         run: python3 tools/release_verify_gate.py --mode release
