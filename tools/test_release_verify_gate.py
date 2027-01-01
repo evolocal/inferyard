@@ -66,6 +66,7 @@ def _eval_gha_job_runs(
     py_expr = py_expr.replace("!cancelled()", str(not has_cancelled))
     py_expr = py_expr.replace("success()", str(implicit_success))
     py_expr = py_expr.replace("github.event_name", repr(event_name))
+    py_expr = py_expr.replace("github.ref_protected", str(ref == "refs/heads/main"))
     py_expr = py_expr.replace("github.ref", repr(ref))
     for key, val in inputs.items():
         py_expr = py_expr.replace(f"inputs.{key}", str(val))
@@ -194,7 +195,7 @@ class ReleaseVerifyGateTests(unittest.TestCase):
         )
 
     def test_actual_workflow_yaml_conditions_and_gate_prevent_false_green(self) -> None:
-        release_yml = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        release_yml = (REPO_ROOT / ".github/workflows/promote-release.yml").read_text(encoding="utf-8")
         recover_yml = (REPO_ROOT / ".github/workflows/recover-release-r2.yml").read_text(encoding="utf-8")
 
         rel_verify_if = _extract_job_if(_extract_job_block(release_yml, "post-release-verify"))
@@ -292,13 +293,15 @@ class ReleaseVerifyGateTests(unittest.TestCase):
 
     def test_preflight_failure_blocks_release_writes_and_fails_verify_gate(self) -> None:
         release_yml = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        gh_release_block = _extract_job_block(release_yml, "github-release")
+        promotion = (REPO_ROOT / ".github/workflows/promote-release.yml").read_text(encoding="utf-8")
+        gh_release_block = _extract_job_block(promotion, "github-release")
         gh_release_if = _extract_job_if(gh_release_block)
-        cleanup_if = _extract_job_if(_extract_job_block(release_yml, "post-release-cleanup"))
-        self.assertIn("needs: [metadata, r2-preflight-estimate, studio, candidate-bundle, candidate-r2-preflight]", gh_release_block)
+        cleanup_if = _extract_job_if(_extract_job_block(promotion, "post-release-cleanup"))
+        self.assertIn("needs: [metadata, r2-preflight-estimate]", gh_release_block)
 
         self.assertIn("needs.r2-preflight-estimate.result == 'success'", gh_release_if)
-        self.assertIn("needs.candidate-r2-preflight.result == 'success'", gh_release_if)
+        self.assertEqual(_extract_job_if(_extract_job_block(release_yml, "github-release")), "github.event_name != 'workflow_dispatch'")
+        self.assertIn("github.ref_protected", gh_release_if)
         for est_res, expected_runs in (("failure", False), ("skipped", False), ("success", False)):
             with self.subTest(formal_estimate=est_res):
                 runs = _eval_gha_job_runs(

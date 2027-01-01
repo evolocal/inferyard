@@ -46,6 +46,11 @@ jobs:
       - name: Measure connections
         shell: bash
         env:
+          RELEASE_PAIRING_ACCOUNT_ID: ${{ secrets.RELEASE_PAIRING_ACCOUNT_ID }}
+          RELEASE_PAIRING_BUCKET: ${{ secrets.RELEASE_PAIRING_BUCKET }}
+          RELEASE_PAIRING_ACCESS_KEY_ID: ${{ secrets.RELEASE_PAIRING_ACCESS_KEY_ID }}
+          RELEASE_PAIRING_SECRET_ACCESS_KEY: ${{ secrets.RELEASE_PAIRING_SECRET_ACCESS_KEY }}
+          RELEASE_PAIRING_KEY: ${{ secrets.RELEASE_PAIRING_KEY }}
           LAN_PORT: ${{ vars.RELEASE_LAN_PORT }}
           TUNNEL_PORT: ${{ vars.RELEASE_TUNNEL_PORT }}
           INFERYARD_TS_OAUTH_CLIENT_ID: ${{ secrets.INFERYARD_TS_OAUTH_CLIENT_ID }}

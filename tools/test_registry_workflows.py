@@ -63,6 +63,7 @@ class RegistryWorkflowDecouplingTests(unittest.TestCase):
         self.assertIn('--public-probe-url "https://updates.evolocal.ai/engines/verified.json"', radar)
         self.assertIn('--public-probe-url "https://updates.evolocal.ai/catalog/v1/catalog-meta.json"', pub_cat)
         self.assertIn('--public-probe-url "https://updates.evolocal.ai/engines/verified.json"', sync_eng)
+        release = (wf_dir / "promote-release.yml").read_text(encoding="utf-8")
         self.assertIn('--public-probe-url "https://updates.evolocal.ai/latest.json"', release)
         self.assertIn('--public-probe-url "https://updates.evolocal.ai/releases/${TAG}/SHA256SUMS"', release)
 
@@ -175,16 +176,16 @@ class RegistryWorkflowDecouplingTests(unittest.TestCase):
         self.assertGreaterEqual(len(invocations), 5)
         self.assertEqual(
             set(by_workflow),
-            {"engine-radar.yml", "publish-catalog.yml", "release.yml", "sync-r2-engines.yml"},
+            {"engine-radar.yml", "publish-catalog.yml", "promote-release.yml", "sync-r2-engines.yml"},
         )
         self.assertEqual(
-            by_workflow["release.yml"],
+            by_workflow["promote-release.yml"],
             [[
                 "https://updates.evolocal.ai/latest.json",
                 "https://updates.evolocal.ai/releases/${TAG}/SHA256SUMS",
             ]],
         )
-        release_text = (wf_dir / "release.yml").read_text(encoding="utf-8")
+        release_text = (wf_dir / "promote-release.yml").read_text(encoding="utf-8")
         post_verify_block = release_text.split("\n  post-release-verify:\n", 1)[1]
         self.assertIn("needs.github-release.result == 'success'", post_verify_block)
 

@@ -368,7 +368,7 @@ class R2AccountBudgetTests(unittest.TestCase):
     def test_latest_only_release_retention_mechanism_enforced_across_workflows(self) -> None:
         self.assertEqual(budget.DEFAULT_KEEP_RELEASES, 1)
         repo_root = Path(__file__).resolve().parent.parent
-        release_yml = (repo_root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        release_yml = (repo_root / ".github/workflows/promote-release.yml").read_text(encoding="utf-8")
         radar_yml = (repo_root / ".github/workflows/engine-radar.yml").read_text(encoding="utf-8")
         sync_yml = (repo_root / ".github/workflows/sync-r2-engines.yml").read_text(encoding="utf-8")
 
@@ -382,7 +382,7 @@ class R2AccountBudgetTests(unittest.TestCase):
         self.assertNotIn("--keep-releases", sync_yml)
         self.assertIn("--release-reserve-gb 1.2", radar_yml)
         self.assertIn("--release-reserve-gb 1.2", sync_yml)
-        for name, text in (("release.yml", release_yml), ("engine-radar.yml", radar_yml), ("sync-r2-engines.yml", sync_yml)):
+        for name, text in (("promote-release.yml", release_yml), ("engine-radar.yml", radar_yml), ("sync-r2-engines.yml", sync_yml)):
             self.assertIn("group: r2-updates-publish", text, msg=f"{name} must serialize R2 updates")
             self.assertIn("cancel-in-progress: false", text, msg=f"{name} must not cancel running R2 updates")
 

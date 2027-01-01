@@ -112,7 +112,10 @@ class WorkflowSourceTests(unittest.TestCase):
         self.assertLess(bundle.index("release_workflow.py assemble"), bundle.index("id: bundle"))
         self.assertLess(bundle.index("id: bundle"), bundle.index("release_workflow.py reference"))
         self.assertNotIn("secrets.", bundle)
-        self.assertIn("--verify-tag", _extract_job_block(text, "github-release"))
+        self.assertNotIn("gh release create", text)
+        self.assertNotIn("secrets.R2_", text)
+        promote = (Path(__file__).resolve().parents[1] / ".github/workflows/promote-release.yml").read_text()
+        self.assertIn("--verify-tag", _extract_job_block(promote, "github-release"))
 
 
 class CandidateReceiptTests(unittest.TestCase):

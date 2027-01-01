@@ -471,7 +471,9 @@ func TestRemoteNodeLANRealBroadcast(t *testing.T) {
 	if udpPort != fmt.Sprint(remote.DefaultHubPort) {
 		joinStep = fmt.Sprintf("inferyardd node join %s --discover-port %s --state-dir <tmp-dir> --no-autostart", session.FormattedCode, udpPort)
 	}
-	t.Logf("=== LAN REAL E2E HUB READY === code=%s hub=%s udp=%s hosts=%v cmd=%s", session.FormattedCode, hub.Addr(), udpProvider.UDPAddr(), lanHosts, joinStep)
+	if os.Getenv("INFERYARD_LAN_READY_FILE") == "" {
+		t.Logf("=== LAN REAL E2E HUB READY === code=%s hub=%s udp=%s hosts=%v cmd=%s", session.FormattedCode, hub.Addr(), udpProvider.UDPAddr(), lanHosts, joinStep)
+	}
 
 	var pairReq remote.PairingRequest
 	waitUntil(t, parseEnvDuration("INFERYARD_LAN_WAIT_TIMEOUT", 3*time.Minute), 100*time.Millisecond, "remote LAN peer to join", func() bool {

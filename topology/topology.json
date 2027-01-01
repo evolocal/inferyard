@@ -170,7 +170,7 @@
         "studio/internal/core/update.go",
         "scripts/install.sh",
         "scripts/install.ps1",
-        ".github/workflows/release.yml",
+        ".github/workflows/promote-release.yml",
         "tools/release_recovery.py",
         ".github/workflows/recover-release-r2.yml"
       ]
@@ -236,7 +236,33 @@
         ".github/workflows/recover-release-r2.yml",
         ".github/workflows/publish-catalog.yml",
         ".github/workflows/publish-install-scripts.yml",
-        ".github/workflows/sync-r2-engines.yml"
+        ".github/workflows/sync-r2-engines.yml",
+        ".github/workflows/release-acceptance.yml",
+        ".github/workflows/promote-release.yml"
+      ]
+    },
+    {
+      "id": "r2-acceptance-relay",
+      "kind": "object_storage",
+      "runtime": "cloudflare-r2",
+      "exposure": "private_network",
+      "endpoints": [],
+      "source_refs": [
+        "tools/release_relay.py",
+        "tools/release_pairing.mjs",
+        ".github/workflows/release-acceptance.yml"
+      ]
+    },
+    {
+      "id": "r2-release-claims",
+      "kind": "object_storage",
+      "runtime": "cloudflare-r2",
+      "exposure": "private_network",
+      "endpoints": [],
+      "source_refs": [
+        "tools/release_claim.py",
+        ".github/workflows/promote-release.yml",
+        ".github/workflows/recover-release-r2.yml"
       ]
     }
   ],
@@ -514,7 +540,7 @@
         "tools/r2_registry.py",
         "tools/sync_r2_engines.py",
         "tools/r2_account_budget.py",
-        ".github/workflows/release.yml",
+        ".github/workflows/promote-release.yml",
         ".github/workflows/hardware-train.yml",
         ".github/workflows/engine-radar.yml",
         ".github/workflows/publish-catalog.yml",
@@ -530,7 +556,7 @@
       "auth": "bearer_secret",
       "data_contract": "github-release-assets-and-notes",
       "source_refs": [
-        ".github/workflows/release.yml",
+        ".github/workflows/promote-release.yml",
         "tools/release_recovery.py",
         ".github/workflows/recover-release-r2.yml",
         "tools/release_ci.py",
@@ -546,6 +572,32 @@
       "data_contract": "github-workflow-dispatch.v1",
       "source_refs": [
         ".github/workflows/publish-catalog.yml"
+      ]
+    },
+    {
+      "id": "ci-to-r2-acceptance-relay",
+      "from": "github-actions-ci",
+      "to": "r2-acceptance-relay",
+      "protocol": "s3_https",
+      "auth": "aws_sigv4",
+      "data_contract": "encrypted-ephemeral-pairing",
+      "source_refs": [
+        "tools/release_relay.py",
+        "tools/release_pairing.mjs",
+        ".github/workflows/release-acceptance.yml"
+      ]
+    },
+    {
+      "id": "ci-to-r2-release-claims",
+      "from": "github-actions-ci",
+      "to": "r2-release-claims",
+      "protocol": "s3_https",
+      "auth": "aws_sigv4",
+      "data_contract": "create-only-authorization-binding",
+      "source_refs": [
+        "tools/release_claim.py",
+        ".github/workflows/promote-release.yml",
+        ".github/workflows/recover-release-r2.yml"
       ]
     }
   ],
@@ -633,10 +685,12 @@
     {
       "id": "release-artifacts-publish",
       "mode": "release_artifacts",
-      "trigger": "workflow_dispatch on protected main with a merged version PR and pinned product commit",
-      "target": "github-actions-ci (sealed candidate only, publication disabled)",
+      "trigger": "protected main dispatches for build, device acceptance and explicitly approved promotion",
+      "target": "github-actions-ci + github-releases + r2-updates-cdn",
       "workflows": [
-        ".github/workflows/release.yml"
+        ".github/workflows/release.yml",
+        ".github/workflows/release-acceptance.yml",
+        ".github/workflows/promote-release.yml"
       ],
       "source_refs": [
         ".github/workflows/release.yml",
@@ -652,7 +706,13 @@
         "tools/release_r2_preflight.py",
         "tools/release_verify_gate.py",
         "tools/release_r2_smoke.py",
-        "studio/VERSION"
+        "studio/VERSION",
+        ".github/workflows/release-acceptance.yml",
+        ".github/workflows/promote-release.yml",
+        "tools/release_delivery.py",
+        "tools/release_measure.py",
+        "tools/release_authorization.py",
+        "tools/release_promotion.py"
       ]
     },
     {
@@ -756,7 +816,7 @@
         "cmd/inferyard/maintenance.go",
         "studio/internal/core/update.go",
         "tools/release_manifest.py",
-        ".github/workflows/release.yml",
+        ".github/workflows/promote-release.yml",
         "tools/release_recovery.py",
         ".github/workflows/recover-release-r2.yml"
       ]

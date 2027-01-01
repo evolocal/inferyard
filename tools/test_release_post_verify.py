@@ -367,7 +367,8 @@ class ReleasePostVerifyTests(unittest.TestCase):
         for retired in ("r2_sync_tag", "r2_sync_only", "existing_release"):
             self.assertNotIn(retired, release_yml, msg=f"release.yml still contains retired {retired!r}")
 
-        release_verify, release_gate = release_yml.split("\n  post-release-verify:\n", 1)[1].split(
+        promotion = (REPO_ROOT / ".github/workflows/promote-release.yml").read_text(encoding="utf-8")
+        release_verify, release_gate = promotion.split("\n  post-release-verify:\n", 1)[1].split(
             "\n  verify-gate:\n", 1
         )
         for token in (
@@ -381,7 +382,7 @@ class ReleasePostVerifyTests(unittest.TestCase):
             self.assertIn(token, release_verify, msg=f"release.yml post-release-verify missing {token!r}")
         for token in (
             "!cancelled()",
-            "tools/release_verify_gate.py --mode release",
+            "tools/release_verify_gate.py --mode promotion",
             "VERIFY_RESULT: ${{ needs.post-release-verify.result }}",
         ):
             self.assertIn(token, release_gate, msg=f"release.yml verify-gate missing {token!r}")

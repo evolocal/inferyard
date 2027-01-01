@@ -398,6 +398,7 @@ class ReleaseCITests(unittest.TestCase):
         release_yml = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
         for retired in ("r2_sync_tag:", "r2_sync_only:", "existing_release"):
             self.assertNotIn(retired, release_yml, msg=f"release.yml must retire parallel backfill {retired!r}")
+        release_yml = (root / ".github/workflows/promote-release.yml").read_text(encoding="utf-8")
         for token in (
             "checksums_sha256:",
             "tools/release_post_verify.py",

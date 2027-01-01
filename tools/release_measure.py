@@ -8,12 +8,11 @@ import os
 import shutil
 import subprocess
 import tempfile
-import time
 from dataclasses import asdict
 from pathlib import Path
 
 from mint_tsnet_key import mint_ephemeral_keys
-from release_acceptance import LINKS, HubEvidence, PeerEvidence, measure_hub, measure_peer
+from release_acceptance import LINKS, HubEvidence, PeerEvidence, measure_peer
 from release_acceptance_assets import ROOT, native_target, require
 from release_acceptance_platform import measure_platform
 from release_artifacts import document, fetch_candidate, positive_id, trusted_checkout
@@ -22,30 +21,12 @@ from release_files import ReleaseError
 from release_host_lock import check_host_lock
 from release_identity import CHECKSUMS, TARGETS, CandidateRef, _require
 from release_receipt import RESULT, VerificationRef, _platform, _records, acceptance_receipt, canonical
+from release_relay import PairingRelay
 from release_source import JsonData
 
 
-def _wait(path: Path, timeout: int = 900) -> dict[str, JsonData]:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if path.is_symlink():
-            raise ReleaseError("Unexpected rendezvous link")
-        if path.is_file():
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                time.sleep(0.2)
-                continue
-            if not isinstance(data, dict):
-                raise ReleaseError("Invalid rendezvous data")
-            return data
-        time.sleep(0.5)
-    raise ReleaseError("Timed out waiting for the other acceptance device")
-
-
 def _connections(candidate: CandidateRef, work: Path, target: str) -> tuple[list[HubEvidence], list[PeerEvidence]]:
-    share = Path(os.environ["INFERYARD_RELEASE_RENDEZVOUS"])
-    require(share.is_absolute() and share.is_dir() and not share.is_symlink(), "Missing private runner rendezvous")
+    relay = PairingRelay.from_environment(work)
     run, attempt = (positive_id(os.environ[k]) for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
     prefix = f"{run}-{attempt}-{candidate.artifact_id}"
     hub = target == "darwin-arm64"
@@ -59,23 +40,22 @@ def _connections(candidate: CandidateRef, work: Path, target: str) -> tuple[list
         if not hub and remote != target:
             continue
         key = f"{prefix}-{mode}-{remote}"
-        ready, waiting = share / f"{key}.json", share / f"{key}.waiting"
+        ready, waiting = f"{key}.ready", f"{key}.waiting"
         port = positive_id(os.environ["LAN_PORT" if mode == "lan" else "TUNNEL_PORT"])
         body = key if mode == "tsnet" else ""
         if hub:
-            _wait(waiting)
+            relay.receive(waiting)
         else:
-            with waiting.open("x", encoding="utf-8") as marker:
-                marker.write("{}")
+            relay.send(waiting, {})
         try:
-            details = {} if hub else _wait(ready)
+            details = {} if hub else relay.receive(ready)
             if mode == "tsnet":
                 with tempfile.TemporaryDirectory() as tmp:
                     key_file = Path(tmp) / "ephemeral"
                     mint_ephemeral_keys(out_paths=[key_file], tags=[], env=oauth)
                     os.environ["INFERYARD_TS_AUTHKEY"] = key_file.read_text(encoding="utf-8").strip()
             if hub:
-                hubs.append(measure_hub(candidate, mode, remote, ready, port=port, body=body))
+                hubs.append(relay.hub(candidate, mode, remote, ready, port, body))
             else:
                 addrs = details.get("tsnet_addrs")
                 peers.append(measure_peer(candidate, assets, checksums, mode=mode, code=details["code"], port=port,
@@ -83,7 +63,7 @@ def _connections(candidate: CandidateRef, work: Path, target: str) -> tuple[list
         finally:
             os.environ.pop("INFERYARD_TS_AUTHKEY", None)
             if not hub:
-                waiting.unlink(missing_ok=True)
+                relay.remove(waiting)
     return hubs, peers
 
 
@@ -105,7 +85,10 @@ def _device(stage: str, work: Path, target: str) -> None:
     _check_device(target)
     candidate = _load(work)
     if stage == "connections":
-        hubs, peers = _connections(candidate, work, target)
+        try:
+            hubs, peers = _connections(candidate, work, target)
+        except Exception:
+            raise ReleaseError("Cross-device acceptance or private exchange failed") from None
         result = {"hubs": [asdict(h) for h in hubs], "peers": [asdict(p) for p in peers]}
         (work / "connections.json").write_bytes(canonical(result))
     else:

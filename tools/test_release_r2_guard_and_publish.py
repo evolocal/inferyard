@@ -371,10 +371,11 @@ class ReleaseR2GuardAndPublishTests(unittest.TestCase):
         radar_yml = (wf_dir / "engine-radar.yml").read_text(encoding="utf-8")
         train_yml = (wf_dir / "hardware-train.yml").read_text(encoding="utf-8")
 
-        for job_hdr in ("r2-preflight-estimate:", "candidate-r2-preflight:", "cache-safety-window:", "post-release-cleanup:"):
+        for job_hdr in ("r2-preflight-estimate:", "candidate-r2-preflight:"):
             self.assertIn(f"\n  {job_hdr}\n", release_yml)
         est_job = release_yml.split("\n  r2-preflight-estimate:\n", 1)[1].split("\n  studio:\n", 1)[0]
-        self.assertIn("if: ${{ false }}", est_job)
+        self.assertIn("if: github.event_name != 'workflow_dispatch'", est_job)
+        self.assertNotIn("secrets.", est_job)
         self.assertNotIn("inputs.draft", release_yml)
         self.assertNotIn("inputs.candidate_only", release_yml)
         cand_job = release_yml.split("\n  candidate-r2-preflight:\n", 1)[1].split("\n  github-release:\n", 1)[0]
@@ -382,6 +383,8 @@ class ReleaseR2GuardAndPublishTests(unittest.TestCase):
         self.assertNotIn("environment: github-release", cand_job)
         self.assertNotIn("secrets.", cand_job)
 
+        release_yml = (wf_dir / "promote-release.yml").read_text(encoding="utf-8")
+        self.assertIn("  r2-preflight-estimate:", release_yml)
         gh_rel = release_yml.split("\n  github-release:\n", 1)[1].split("\n  post-release-verify:\n", 1)[0]
         self.assertIn("group: r2-updates-publish", gh_rel)
         self.assertLess(gh_rel.index("python3 tools/release_r2_preflight.py"), gh_rel.index("- name: Publish GitHub Release"))

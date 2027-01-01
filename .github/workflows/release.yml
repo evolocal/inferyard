@@ -82,7 +82,7 @@ jobs:
 
   r2-preflight-estimate:
     name: R2 preflight estimate (read-only)
-    if: ${{ false }}
+    if: github.event_name != 'workflow_dispatch'
     permissions: {}
     runs-on: ubuntu-24.04
     steps:
@@ -476,7 +476,7 @@ jobs:
             --summary-json /tmp/r2-candidate-preflight.json
 
   github-release:
-    if: ${{ false }}
+    if: github.event_name != 'workflow_dispatch'
     permissions: {}
     runs-on: ubuntu-24.04
     steps:
@@ -484,7 +484,7 @@ jobs:
 
   post-release-cleanup:
     name: Deferred R2 old-release cleanup
-    if: ${{ false }}
+    if: github.event_name != 'workflow_dispatch'
     permissions: {}
     runs-on: ubuntu-24.04
     steps:

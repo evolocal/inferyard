@@ -49,13 +49,18 @@ class ConditionalStore:
         self.drop_response = False
         self.ignore_condition = False
         with closing(sqlite3.connect(self.database)) as db:
-            db.execute("CREATE TABLE objects (bucket TEXT, name TEXT, PRIMARY KEY(bucket, name))")
+            db.execute("CREATE TABLE objects (bucket TEXT, name TEXT, proof TEXT, PRIMARY KEY(bucket, name))")
 
     def keys(self) -> list[str]:
         with closing(sqlite3.connect(self.database)) as db:
             return [row[0] for row in db.execute("SELECT name FROM objects")]
 
     def put(self, cmd: list[str], *, cwd: Path, env: dict[str, str], **options: int | bool) -> subprocess.CompletedProcess[str]:
+        if cmd[:3] == ["aws", "s3api", "head-object"]:
+            with closing(sqlite3.connect(self.database)) as db:
+                proof, = db.execute("SELECT proof FROM objects WHERE bucket=? AND name=?", (
+                    cmd[cmd.index("--bucket") + 1], cmd[cmd.index("--key") + 1])).fetchone()
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"Metadata": {"binding": proof}, "ContentLength": 0}), "")
         if (cmd[:3] != ["aws", "s3api", "put-object"] or cmd[cmd.index("--if-none-match") + 1] != "*"
                 or cmd[cmd.index("--content-length") + 1] != "0" or "--body" in cmd or "--metadata" not in cmd
                 or env.get("AWS_MAX_ATTEMPTS") != "1" or "GH_TOKEN" in env or options.get("check") is not False):
@@ -66,7 +71,7 @@ class ConditionalStore:
             self.barrier.wait(timeout=5)
         with closing(sqlite3.connect(self.database)) as db:
             try:
-                db.execute("INSERT INTO objects VALUES(?, ?)", (bucket, key))
+                db.execute("INSERT INTO objects VALUES(?, ?, ?)", (bucket, key, cmd[cmd.index("--metadata") + 1].removeprefix("binding=")))
                 db.commit()
             except sqlite3.IntegrityError:
                 if not self.ignore_condition:
@@ -196,9 +201,13 @@ class PromotionTests(unittest.TestCase):
             for path in self.originals.iterdir():
                 bundle.write(path, path.name)
         self.build_run = self.repo.run(10, 2, WORKFLOW_ID, WORKFLOW_PATH, build.workflow_commit, (
-            ASSEMBLY_JOB, "metadata", "R2 preflight estimate (read-only)", "Candidate R2 exact preflight (read-only)",
+            ASSEMBLY_JOB, "metadata", "R2 preflight estimate (read-only)", "github-release",
+            "Deferred R2 old-release cleanup", "Candidate public CDN & bundle preflight (no R2 secrets)",
             "Enforce post-release verification outcome", *(f"Studio ({target})" for target in TARGETS)))
         jobs = self.repo.responses[f"{auth.ACTIONS}/runs/10/attempts/2/jobs?per_page=100"]["jobs"]
+        for job in jobs:
+            if job["name"] in ("R2 preflight estimate (read-only)", "github-release", "Deferred R2 old-release cleanup"):
+                job["conclusion"] = "skipped"
         self.signing = next(job for job in jobs if job["name"] == "Studio (darwin-arm64)")
         self.signing["steps"] = [{**SUCCESS, "name": name} for name in (
             "Sign and notarize macOS release artifacts", "Mount and check macOS DMG")]

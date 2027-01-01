@@ -147,7 +147,7 @@ func TestRemoteNodeTSNetReal(t *testing.T) {
 	waitUntil(t, parseEnvDuration("INFERYARD_TSNET_LOGIN_TIMEOUT", 2*time.Minute), 200*time.Millisecond, "embedded tsnet Hub connected", func() bool {
 		st := ctrl.TSNetStatus()
 		tsStatus = st
-		if st.State == remote.TSNetStateNeedsLogin && st.AuthURL != "" && st.AuthURL != lastAuthURL {
+		if interactive && st.State == remote.TSNetStateNeedsLogin && st.AuthURL != "" && st.AuthURL != lastAuthURL {
 			lastAuthURL = st.AuthURL
 			t.Logf("=== TSNET REAL E2E HUB AUTH URL === %s", st.AuthURL)
 		}
@@ -176,8 +176,9 @@ func TestRemoteNodeTSNetReal(t *testing.T) {
 			"expires_at":        session.ExpiresAt.Format(time.RFC3339),
 		})
 		mustOK(t, err, "write INFERYARD_TSNET_READY_FILE")
+	} else {
+		t.Logf("=== TSNET REAL E2E HUB READY === code=%s addr=%s cmd=%s", session.FormattedCode, tsStatus.ListenAddr, session.TSNetCommand)
 	}
-	t.Logf("=== TSNET REAL E2E HUB READY === code=%s addr=%s cmd=%s", session.FormattedCode, tsStatus.ListenAddr, session.TSNetCommand)
 
 	var pairReq remote.PairingRequest
 	waitUntil(t, waitTimeout, 150*time.Millisecond, "remote tsnet peer pairing request", func() bool {
