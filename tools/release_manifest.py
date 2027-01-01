@@ -4,13 +4,22 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NotRequired, TypedDict
 from urllib.parse import quote
 
 DEFAULT_R2_RELEASES_BASE = "https://updates.evolocal.ai/releases"
+_MANIFEST_IGNORED_NAMES = frozenset({"candidate-manifest.json"})
+
+
+def sha256_file(path: Path) -> str:
+    """Compute lowercase SHA-256 hex digest of a file using streaming reads."""
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 class ReleaseAsset(TypedDict):
@@ -52,7 +61,7 @@ def build_release_manifest(
         raise ValueError("download_base must not be empty")
 
     asset_files = sorted(
-        (p for p in assets_dir.iterdir() if p.is_file()),
+        (p for p in assets_dir.iterdir() if p.is_file() and p.name not in _MANIFEST_IGNORED_NAMES),
         key=lambda p: p.name,
     )
     if not asset_files:
@@ -119,7 +128,11 @@ def main(argv: list[str] | None = None) -> int:
         help=f"Primary release asset download base URL (default: {DEFAULT_R2_RELEASES_BASE})",
     )
     parser.add_argument("--out", type=Path, required=True, help="Output JSON path")
+    parser.add_argument("--github-output", type=Path, default=None, help="Optional GITHUB_OUTPUT file to write checksums_sha256")
     args = parser.parse_args(argv)
+
+    sums_path = args.assets_dir / "SHA256SUMS"
+    checksums_sha = sha256_file(sums_path) if sums_path.is_file() else ""
 
     notes = args.notes_file.read_text(encoding="utf-8") if args.notes_file.is_file() else ""
     manifest = build_release_manifest(
@@ -132,6 +145,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    gh_out = args.github_output or (Path(os.environ["GITHUB_OUTPUT"]) if os.environ.get("GITHUB_OUTPUT") else None)
+    if gh_out is not None and checksums_sha:
+        with gh_out.open("a", encoding="utf-8") as stream:
+            stream.write(f"checksums_sha256={checksums_sha}\n")
     return 0
 
 

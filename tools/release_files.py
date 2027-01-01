@@ -24,18 +24,16 @@ class ReleaseContext:
     branch_name: str | None = None
     tag_name: str | None = None
     pr_url: str | None = None
-    pr_head: str = ""
-    fix_pr: str | None = None
     source_commit: str | None = None
 
 
 def print_recovery_hint(ctx: ReleaseContext) -> None:
-    if ctx.pr_url and ctx.tag_name:
-        command = f"mise run release {ctx.tag_name[1:]} --resume {ctx.pr_url}"
-        for option, value in (("--pr-head", ctx.pr_head), ("--fix-pr", ctx.fix_pr), ("--source-commit", ctx.source_commit)):
-            if value:
-                command += f" {option} {value}"
-        print(f"Inspect the existing PR and release state before retrying.\n  {command}", file=sys.stderr)
+    if ctx.tag_name and ctx.source_commit:
+        cmd = f"mise run release {ctx.tag_name[1:]} --dispatch-only --source-commit {ctx.source_commit}"
+        print(f"Release PR already merged. Dispatch when ready:\n  {cmd}", file=sys.stderr)
+    elif ctx.pr_url and ctx.tag_name:
+        cmd = f"mise run release {ctx.tag_name[1:]} --dispatch-only"
+        print(f"Inspect PR {ctx.pr_url}; once merged to main, dispatch with:\n  {cmd}", file=sys.stderr)
     elif ctx.branch_name:
         print(f"Inspect git status and any existing PR for {ctx.branch_name} before retrying.", file=sys.stderr)
 
@@ -52,7 +50,7 @@ def print_dry_run(
     print("\n".join(bullets) if bullets else "  (no commits since previous tag; pass --notes)")
     if warnings:
         print("\nPreflight warnings:\n" + "\n".join(f"  ! {w}" for w in warnings))
-    mode = "prepare-only (local commit)" if prepare_only else "version PR -> wait for owner merge -> pin candidate source"
+    mode = "prepare-only (local commit)" if prepare_only else "version PR -> merge to main -> dispatch release.yml"
     print(f"\nMode: {mode}")
 
 
@@ -131,7 +129,7 @@ def format_changelog_bullets(
 
 def prepend_changelog(text: str, version: str, bullets: list[str]) -> str:
     """Insert ``## <version>`` highlights under ``# Changelog``."""
-    if re.search(rf"^##\s+v?{re.escape(version)}\s*$", text, re.M):
+    if re.search(rf"^##\s+v?{re.escape(version)}(?:\s|$)", text, re.M):
         raise ReleaseError(f"{CHANGELOG.as_posix()} already has a section for {version}.")
     if not bullets:
         raise ReleaseError(

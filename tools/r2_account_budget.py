@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import os
@@ -124,7 +125,10 @@ def parse_utc_timestamp(raw: JsonData | datetime) -> datetime | None:
     try:
         dt = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
     except ValueError:
-        return None
+        try:
+            dt = parsedate_to_datetime(text)
+        except (TypeError, ValueError):
+            return None
     return dt.astimezone(timezone.utc) if dt.tzinfo is not None else None
 
 def cache_safety_window_remaining_seconds(verified_at: datetime | str | None, *, safety_window_seconds: int, now: datetime | None = None) -> float:

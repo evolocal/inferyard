@@ -166,6 +166,35 @@ class ReleaseManifestTest(unittest.TestCase):
                     download_base="   ",
                 )
 
+    def test_ignores_candidate_manifest_and_emits_checksums_sha256_github_output(self) -> None:
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "inferyard-v0.10.0-linux-amd64").write_bytes(b"cli-bytes")
+            sums = assets / "SHA256SUMS"
+            sums.write_text("deadbeef  inferyard-v0.10.0-linux-amd64\n", encoding="utf-8")
+            (assets / "candidate-manifest.json").write_text('{"ignored": true}\n', encoding="utf-8")
+            notes = root / "notes.md"
+            notes.write_text("notes\n", encoding="utf-8")
+            out_path = root / "latest.json"
+            gh_out = root / "gh_output.txt"
+
+            want_sha = hashlib.sha256(sums.read_bytes()).hexdigest()
+            self.assertEqual(release_manifest.sha256_file(sums), want_sha)
+
+            rc = release_manifest.main([
+                "--tag", "v0.10.0", "--repo", "evolocal/inferyard",
+                "--notes-file", str(notes), "--assets-dir", str(assets),
+                "--out", str(out_path), "--github-output", str(gh_out),
+            ])
+            self.assertEqual(rc, 0)
+            payload = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertNotIn("candidate-manifest.json", [a["name"] for a in payload["assets"]])
+            self.assertIn(f"checksums_sha256={want_sha}", gh_out.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

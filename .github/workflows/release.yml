@@ -3,90 +3,83 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Exact candidate version (X.Y.Z)
-        type: string
-        required: true
-      version_pr:
-        description: Merged version PR number
+        description: Release version (X.Y.Z)
         type: string
         required: true
       source_commit:
-        description: Full product SHA from the version or fix PR
-        type: string
-        required: true
-      fix_pr:
-        description: Merged same-version fix PR number
+        description: Optional merged commit SHA on main (defaults to main HEAD)
         type: string
         required: false
+        default: ""
+      draft:
+        description: Publish as a GitHub Draft Release and skip Cloudflare R2 publish
+        type: boolean
+        default: false
+      run_device_acceptance:
+        description: Run optional three-platform self-hosted native UI acceptance before publishing
+        type: boolean
+        default: false
       allow_hosted_macos_fallback:
         description: Allow falling back to GitHub-hosted macos-15 if the self-hosted macos-build runner is busy or offline
         type: boolean
         default: true
+
 permissions: {}
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+
 jobs:
   metadata:
-    if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && github.repository_id == '1409506294' && github.workflow_sha == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: read
-      actions: read
     outputs:
-      source: ${{ steps.version.outputs.source }}
-      source_commit: ${{ steps.version.outputs.source_commit }}
-      source_tree: ${{ steps.version.outputs.source_tree }}
-      version: ${{ steps.version.outputs.version }}
-      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.source.outputs.version }}
+      tag: ${{ steps.source.outputs.tag }}
+      source_commit: ${{ steps.source.outputs.source_commit }}
       darwin_runner_json: ${{ steps.darwin_runner.outputs.runner_json || '"macos-15"' }}
       darwin_is_self_hosted: ${{ steps.darwin_runner.outputs.is_self_hosted || 'false' }}
     steps:
+      - name: Require workflow_dispatch on main
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] || [ "$GIT_REF" != "refs/heads/main" ]; then
+            echo "::error::Release must run via workflow_dispatch on refs/heads/main (got $EVENT_NAME on $GIT_REF)"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          persist-credentials: false
           fetch-depth: 0
-          sparse-checkout: |
-            studio/scripts/release_common.py
-            tools/release_files.py
-            tools/release_identity.py
-            tools/release_notes.py
-            tools/release_r2_smoke.py
-            tools/release_source.py
-            tools/release_workflow.py
-            tools/release_ci.py
-            tools/release_host_lock.py
-          sparse-checkout-cone-mode: false
-      - name: Resolve merged candidate against protected main
-        id: version
+          persist-credentials: false
+      - name: Validate release version and source commit on main
+        id: source
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-          VERSION_PR: ${{ inputs.version_pr }}
-          FIX_PR: ${{ inputs.fix_pr }}
-          SOURCE_COMMIT: ${{ inputs.source_commit }}
-        run: python3 tools/release_workflow.py resolve
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SOURCE_COMMIT: ${{ inputs.source_commit }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          args=(tools/release_ci.py validate-release-source --version "$INPUT_VERSION" --source-commit "$INPUT_SOURCE_COMMIT" --out-json "$RUNNER_TEMP/release-source.json")
+          if [ "$INPUT_DRAFT" = "true" ]; then args+=(--allow-existing-tag); fi
+          python3 "${args[@]}"
+      - name: Upload resolved release source metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-source
+          path: ${{ runner.temp }}/release-source.json
+          retention-days: 7
+          if-no-files-found: error
       - name: Select macOS Studio runner
         id: darwin_runner
         shell: bash
         env:
           RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
           MACOS_SELF_HOSTED_RUNNER: ${{ vars.MACOS_SELF_HOSTED_RUNNER }}
-          ALLOW_HOSTED_MACOS_FALLBACK: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_hosted_macos_fallback == false && 'false' || 'true' }}
+          ALLOW_HOSTED_MACOS_FALLBACK: ${{ inputs.allow_hosted_macos_fallback == false && 'false' || 'true' }}
           REPOSITORY: ${{ github.repository }}
         run: python3 tools/release_ci.py select-darwin-runner
-
-  r2-preflight-estimate:
-    name: R2 preflight estimate (read-only)
-    if: github.event_name != 'workflow_dispatch'
-    permissions: {}
-    runs-on: ubuntu-24.04
-    steps:
-      - run: exit 1
 
   studio:
     name: Studio (${{ matrix.target }})
@@ -97,12 +90,13 @@ jobs:
       contents: read
     env:
       SOURCE_COMMIT: ${{ needs.metadata.outputs.source_commit }}
+      VERSION: ${{ needs.metadata.outputs.version }}
       GOFLAGS: -buildvcs=true
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
     defaults:
       run:
-        working-directory: product/studio
+        working-directory: studio
     strategy:
       fail-fast: false
       matrix:
@@ -119,27 +113,11 @@ jobs:
         working-directory: .
         shell: pwsh
         run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
-      - name: Check out trusted workflow tools
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          ref: ${{ github.workflow_sha }}
-      - name: Check out the exact product
+      - name: Check out pinned release source commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           ref: ${{ needs.metadata.outputs.source_commit }}
-          path: product
-      - name: Verify the product tree before building
-        shell: bash
-        working-directory: product
-        env:
-          EXPECTED_TREE: ${{ needs.metadata.outputs.source_tree }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
-          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
-          test -z "$(git status --porcelain)"
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           install: ${{ !(matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true') }}
@@ -195,8 +173,6 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.metadata.outputs.version }}
-          SOURCE_COMMIT: ${{ needs.metadata.outputs.source_commit }}
         run: |
           binary="build/$TARGET/inferyard-studio"
           if [ "$TARGET" = windows-amd64 ]; then binary="$binary.exe"; fi
@@ -217,9 +193,7 @@ jobs:
       - name: Build and smoke-test standalone inferyard CLI binary
         shell: bash
         env:
-          CGO_ENABLED: "0"
           TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.metadata.outputs.version }}
           EXPECTED_VERSION: ${{ needs.metadata.outputs.version }}
         run: |
           ext=""
@@ -231,11 +205,16 @@ jobs:
           "$binary" --help > /dev/null
           "$binary" --versions > "$RUNNER_TEMP/versions.json"
           "$binary" --schema studio_report > "$RUNNER_TEMP/studio_report.schema.json"
-          mise exec -- python ../../tools/release_ci.py verify-cli-smoke
+          mise exec -- python ../tools/release_ci.py verify-cli-smoke
+          mise exec -- python ../tools/release_ci.py verify-binary-vcs "$binary" --expected-commit "$SOURCE_COMMIT" --target "$TARGET"
           if [ "$TARGET" = darwin-arm64 ]; then
-            GOOS=darwin GOARCH=amd64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/dist/studio-${TARGET}/inferyard-v${VERSION}-darwin-amd64" ./cmd/inferyard
+            alt="dist/studio-${TARGET}/inferyard-v${VERSION}-darwin-amd64"
+            GOOS=darwin GOARCH=amd64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/${alt}" ./cmd/inferyard
+            mise exec -- python ../tools/release_ci.py verify-binary-vcs "$alt" --expected-commit "$SOURCE_COMMIT" --target darwin-amd64
           elif [ "$TARGET" = linux-amd64 ]; then
-            GOOS=linux GOARCH=arm64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/dist/studio-${TARGET}/inferyard-v${VERSION}-linux-arm64" ./cmd/inferyard
+            alt="dist/studio-${TARGET}/inferyard-v${VERSION}-linux-arm64"
+            GOOS=linux GOARCH=arm64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/${alt}" ./cmd/inferyard
+            mise exec -- python ../tools/release_ci.py verify-binary-vcs "$alt" --expected-commit "$SOURCE_COMMIT" --target linux-arm64
           fi
       - name: Check Windows installer compiler
         if: matrix.target == 'windows-amd64'
@@ -254,13 +233,11 @@ jobs:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_P12_PASSWORD: ${{ secrets.MACOS_CERT_P12_PASSWORD }}
           APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
-        run: mise exec -- python -I ../../tools/macos_sign.py setup --state-root "$RUNNER_TEMP"
+        run: mise exec -- python -I ../tools/macos_sign.py setup --state-root "$RUNNER_TEMP"
       - name: Build and smoke-test standalone inferyardd binary
         shell: bash
         env:
-          CGO_ENABLED: "0"
           TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.metadata.outputs.version }}
         run: |
           ext=""
           if [ "$TARGET" = windows-amd64 ]; then ext=".exe"; fi
@@ -271,17 +248,20 @@ jobs:
           output="$("$binary" --version | tr -d '\r')"
           expected="inferyardd ${VERSION}"
           if [ "$output" != "$expected" ]; then echo "Expected inferyardd --version '$expected', got '$output'" >&2; exit 1; fi
+          mise exec -- python ../tools/release_ci.py verify-binary-vcs "$binary" --expected-commit "$SOURCE_COMMIT" --target "$TARGET"
           if [ "$TARGET" = darwin-arm64 ]; then
-            GOOS=darwin GOARCH=amd64 mise exec -- go build -ldflags "$ldflags" -o "dist/studio-${TARGET}/inferyardd-v${VERSION}-darwin-amd64" ./cmd/inferyardd
+            alt="dist/studio-${TARGET}/inferyardd-v${VERSION}-darwin-amd64"
+            GOOS=darwin GOARCH=amd64 mise exec -- go build -ldflags "$ldflags" -o "$alt" ./cmd/inferyardd
+            mise exec -- python ../tools/release_ci.py verify-binary-vcs "$alt" --expected-commit "$SOURCE_COMMIT" --target darwin-amd64
           elif [ "$TARGET" = linux-amd64 ]; then
-            GOOS=linux GOARCH=arm64 mise exec -- go build -ldflags "$ldflags" -o "dist/studio-${TARGET}/inferyardd-v${VERSION}-linux-arm64" ./cmd/inferyardd
+            alt="dist/studio-${TARGET}/inferyardd-v${VERSION}-linux-arm64"
+            GOOS=linux GOARCH=arm64 mise exec -- go build -ldflags "$ldflags" -o "$alt" ./cmd/inferyardd
+            mise exec -- python ../tools/release_ci.py verify-binary-vcs "$alt" --expected-commit "$SOURCE_COMMIT" --target linux-arm64
           fi
       - name: Package Studio archive
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.metadata.outputs.version }}
-          SOURCE_COMMIT: ${{ needs.metadata.outputs.source_commit }}
           MACOS_SIGN_ENABLED: ${{ steps.macos_sign.outputs.enabled }}
           MACOS_SIGN_IDENTITY: ${{ steps.macos_sign.outputs.identity }}
           MACOS_SIGN_KEYCHAIN: ${{ steps.macos_sign.outputs.keychain }}
@@ -297,12 +277,11 @@ jobs:
             args+=(--sign-identity "$MACOS_SIGN_IDENTITY" --sign-keychain "$MACOS_SIGN_KEYCHAIN")
           fi
           mise exec -- python "${args[@]}"
-      - name: Sign and notarize macOS release artifacts
+      - name: Sign and concurrently notarize macOS release artifacts
         id: notarize
         if: ${{ matrix.target == 'darwin-arm64' && steps.macos_sign.outputs.enabled == 'true' }}
         shell: bash
         env:
-          VERSION: ${{ needs.metadata.outputs.version }}
           MACOS_SIGN_IDENTITY: ${{ steps.macos_sign.outputs.identity }}
           MACOS_SIGN_KEYCHAIN: ${{ steps.macos_sign.outputs.keychain }}
           MACOS_NOTARY_P8_PATH: ${{ steps.macos_sign.outputs.p8_path }}
@@ -310,7 +289,7 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
-          mise exec -- python -I ../../tools/macos_sign.py notarize \
+          mise exec -- python -I ../tools/macos_sign.py notarize \
             --dmg "dist/studio-darwin-arm64/inferyard-studio-v${VERSION}-darwin-arm64.dmg" \
             --cli "dist/studio-darwin-arm64/inferyardd-v${VERSION}-darwin-arm64" \
             --cli "dist/studio-darwin-arm64/inferyardd-v${VERSION}-darwin-amd64" \
@@ -321,31 +300,19 @@ jobs:
             --p8 "$MACOS_NOTARY_P8_PATH" \
             --state-dir "$MACOS_SIGN_STATE_DIR"
       - name: Mount and check macOS DMG
-        id: dmg
         if: matrix.target == 'darwin-arm64'
         shell: bash
         env:
-          VERSION: ${{ needs.metadata.outputs.version }}
-          MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release-dmg-${{ github.run_id }}-${{ github.run_attempt }}
+          MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release-dmg-${{ github.run_id }}
           MACOS_SIGNED: ${{ steps.macos_sign.outputs.enabled }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bash ../../tools/verify_macos_dmg.sh
-      - name: Bind the final package and embedded binaries to this attempt
-        shell: bash
-        env:
-          SOURCE_JSON: ${{ needs.metadata.outputs.source }}
-          TARGET: ${{ matrix.target }}
-          MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release-dmg-${{ github.run_id }}-${{ github.run_attempt }}
-          SIGNING_ENABLED: ${{ steps.macos_sign.outputs.enabled }}
-          NOTARIZE_RESULT: ${{ steps.notarize.outcome }}
-          DMG_RESULT: ${{ steps.dmg.outcome }}
-        run: mise exec -- python ../../tools/release_workflow.py receipt
+        run: bash ../tools/verify_macos_dmg.sh
       - name: Detach macOS DMG
         if: ${{ always() && matrix.target == 'darwin-arm64' }}
         shell: bash
         env:
-          MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release-dmg-${{ github.run_id }}-${{ github.run_attempt }}
-        run: bash ../../tools/detach_macos_dmg.sh
+          MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release-dmg-${{ github.run_id }}
+        run: bash ../tools/detach_macos_dmg.sh
       - name: Clean up macOS signing environment
         if: ${{ always() && matrix.target == 'darwin-arm64' && steps.macos_sign.outputs.state_dir != '' }}
         shell: bash
@@ -353,89 +320,285 @@ jobs:
           MACOS_SIGN_KEYCHAIN: ${{ steps.macos_sign.outputs.keychain }}
           MACOS_SIGN_STATE_DIR: ${{ steps.macos_sign.outputs.state_dir }}
         run: |
-          mise exec -- python -I ../../tools/macos_sign.py cleanup \
+          mise exec -- python -I ../tools/macos_sign.py cleanup \
             --keychain "$MACOS_SIGN_KEYCHAIN" \
             --state-dir "$MACOS_SIGN_STATE_DIR"
       - name: Install and check Windows installer
         if: matrix.target == 'windows-amd64'
         shell: pwsh
-        env:
-          VERSION: ${{ needs.metadata.outputs.version }}
-        run: '& ../../tools/verify_windows_installer.ps1'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        run: '& ../tools/verify_windows_installer.ps1'
+      - name: Upload per-platform release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: studio-dist-${{ github.run_attempt }}-${{ matrix.target }}
+          name: studio-dist-${{ matrix.target }}
           path: |
-            product/studio/dist/studio-${{ matrix.target }}/receipt.json
-            product/studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.dmg
-            product/studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.exe
-            product/studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.tar.gz
-            product/studio/dist/studio-${{ matrix.target }}/inferyardd-v${{ needs.metadata.outputs.version }}-*
-            product/studio/dist/studio-${{ matrix.target }}/inferyard-v${{ needs.metadata.outputs.version }}-*
-          retention-days: 1
+            studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.dmg
+            studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.exe
+            studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.tar.gz
+            studio/dist/studio-${{ matrix.target }}/inferyardd-v${{ needs.metadata.outputs.version }}-*
+            studio/dist/studio-${{ matrix.target }}/inferyard-v${{ needs.metadata.outputs.version }}-*
+          compression-level: 1
+          retention-days: 7
           if-no-files-found: error
 
-  candidate-bundle:
-    name: Assemble release-candidate bundle
+  device-acceptance:
+    name: Native device acceptance (${{ matrix.target }})
     needs: [metadata, studio]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    if: inputs.run_device_acceptance == true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    concurrency:
+      group: release-device-acceptance-${{ matrix.target }}
+      cancel-in-progress: false
     permissions:
       contents: read
-      actions: read
-    outputs:
-      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
-      artifact_digest: ${{ steps.bundle.outputs.artifact-digest }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            os: [self-hosted, macOS, ARM64, macos-gui]
+          - target: linux-amd64
+            os: [self-hosted, Linux, X64]
+          - target: windows-amd64
+            os: [self-hosted, Windows, X64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.metadata.outputs.source_commit }}
           persist-credentials: false
-          sparse-checkout: |
-            studio/scripts/release_common.py
-            tools/release_files.py
-            tools/release_identity.py
-            tools/release_notes.py
-            tools/release_r2_smoke.py
-            tools/release_source.py
-            tools/release_workflow.py
-          sparse-checkout-cone-mode: false
+      - name: Clean stale downloaded platform assets (Unix)
+        if: matrix.target != 'windows-amd64'
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/platform-assets"
+      - name: Clean stale downloaded platform assets (Windows)
+        if: matrix.target == 'windows-amd64'
+        shell: pwsh
+        run: Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'platform-assets') -ErrorAction SilentlyContinue
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: studio-dist-${{ github.run_attempt }}-*
-          path: incoming
-      - name: Validate package evidence and seal the candidate
+          name: studio-dist-${{ matrix.target }}
+          path: ${{ runner.temp }}/platform-assets
+      - name: Install missing mise tools (macOS)
+        if: matrix.target == 'darwin-arm64'
+        timeout-minutes: 5
+        shell: bash
         env:
-          SOURCE_JSON: ${{ needs.metadata.outputs.source }}
-        run: python3 tools/release_workflow.py assemble
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        id: bundle
-        with:
-          name: release-candidate-${{ github.run_attempt }}
-          path: release-assets
-          retention-days: 7
-          if-no-files-found: error
-      - name: Record the immutable upload and its digest
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          missing="$(mise ls --current --missing --json)"
+          if [ "$missing" = "{}" ] || [ "$missing" = "[]" ]; then
+            echo "All mise tools already installed; skipping mise install."
+          else
+            mise install
+          fi
+      - name: Install missing mise tools (Windows)
+        if: matrix.target == 'windows-amd64'
+        timeout-minutes: 5
+        shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ steps.bundle.outputs.artifact-id }}
-          ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
-        run: python3 tools/release_workflow.py reference
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        id: reference
-        with:
-          name: candidate-ref-${{ github.run_attempt }}
-          path: candidate-ref.json
-          retention-days: 7
-          if-no-files-found: error
-      - name: Print acceptance input
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $missing = (mise ls --current --missing --json | Out-String).Trim()
+          if ($missing -eq '{}' -or $missing -eq '[]') {
+            Write-Output 'All mise tools already installed; skipping mise install.'
+          } else {
+            mise install
+          }
+      - name: Run standalone native package and UI acceptance (Unix)
+        if: matrix.target != 'windows-amd64'
+        shell: bash
         env:
-          REFERENCE_ID: ${{ steps.reference.outputs.artifact-id }}
-        run: echo "Candidate reference artifact ID $REFERENCE_ID" >> "$GITHUB_STEP_SUMMARY"
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+          ASSETS_DIR: ${{ runner.temp }}/platform-assets
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" = linux-amd64 ]; then
+            atspi_py="${LINUX_ATSPI_PYTHON:-/usr/bin/python3}"
+            if [ -x "$atspi_py" ] && "$atspi_py" -c "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi" >/dev/null 2>&1; then
+              py_cmd=("$atspi_py")
+            else
+              py_cmd=(mise exec -- python)
+            fi
+            GIO_USE_VFS=local env -u WAYLAND_DISPLAY -u DISPLAY -u GDK_BACKEND -u XDG_SESSION_TYPE \
+              -u XDG_CURRENT_DESKTOP -u HYPRLAND_INSTANCE_SIGNATURE -u GDK_SCALE -u DBUS_SESSION_BUS_ADDRESS \
+              ATSPI_DBUS_IMPLEMENTATION=dbus-daemon \
+              xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- "${py_cmd[@]}" \
+              tools/release_acceptance_platform.py --version "$VERSION" --target "$TARGET" --assets-dir "$ASSETS_DIR"
+          else
+            mise exec -- python tools/release_acceptance_platform.py \
+              --version "$VERSION" --target "$TARGET" --assets-dir "$ASSETS_DIR"
+          fi
+      - name: Run standalone native package and UI acceptance (Windows)
+        if: matrix.target == 'windows-amd64'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+          ASSETS_DIR: ${{ runner.temp }}/platform-assets
+        run: |
+          $ErrorActionPreference = 'Stop'
+          mise exec -- python tools/release_acceptance_platform.py `
+            --version $env:VERSION --target $env:TARGET --assets-dir $env:ASSETS_DIR
+      - name: Clean downloaded platform assets (Unix)
+        if: ${{ always() && matrix.target != 'windows-amd64' }}
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/platform-assets"
+      - name: Clean downloaded platform assets (Windows)
+        if: ${{ always() && matrix.target == 'windows-amd64' }}
+        shell: pwsh
+        run: Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'platform-assets') -ErrorAction SilentlyContinue
 
-  candidate-r2-preflight:
-    name: Candidate public CDN & bundle preflight (no R2 secrets)
-    needs: [metadata, candidate-bundle]
-    if: github.ref == 'refs/heads/main' && needs.metadata.result == 'success' && needs.candidate-bundle.result == 'success'
+  publish:
+    name: Publish GitHub Release & Cloudflare R2
+    needs: [metadata, studio, device-acceptance]
+    if: >-
+      !failure() &&
+      !cancelled() &&
+      needs.metadata.result == 'success' &&
+      needs.studio.result == 'success' &&
+      (inputs.run_device_acceptance != true || needs.device-acceptance.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: github-release
+    concurrency:
+      group: r2-updates-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.metadata.outputs.tag }}
+      VERSION: ${{ needs.metadata.outputs.version }}
+      SOURCE_COMMIT: ${{ needs.metadata.outputs.source_commit }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    outputs:
+      checksums_sha256: ${{ steps.manifest.outputs.checksums_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.metadata.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: studio-dist-*
+          merge-multiple: true
+          path: release-assets
+      - name: Generate SHA256SUMS, release notes, and latest.json
+        id: manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/release_ci.py generate-sha256sums release-assets --expected-version "$VERSION"
+          gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$SOURCE_COMMIT" --jq .body > generated-notes.md
+          python3 tools/release_notes.py --version "$VERSION" --changelog CHANGELOG.md --generated generated-notes.md --out release-notes.md
+          python3 tools/release_manifest.py \
+            --tag "$TAG" \
+            --repo "$GH_REPO" \
+            --notes-file release-notes.md \
+            --assets-dir release-assets \
+            --out latest.json
+      - name: Prune aged superseded Studio release directories on R2
+        if: inputs.draft != true
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          set -euo pipefail
+          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
+          done
+          python3 tools/publish_r2_release.py prune-old \
+            --bucket "$R2_BUCKET" \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --keep-releases 1 \
+            --safety-window-seconds 600
+      - name: Preflight Cloudflare R2 capacity and anti-downgrade check
+        if: inputs.draft != true
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 tools/publish_r2_release.py publish \
+            --tag "$TAG" \
+            --bucket "$R2_BUCKET" \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --account-id "$R2_ACCOUNT_ID" \
+            --assets-dir release-assets \
+            --manifest latest.json \
+            --install-sh scripts/install.sh \
+            --install-ps1 scripts/install.ps1 \
+            --enforce-account-budget \
+            --check-downgrade \
+            --incremental \
+            --keep-releases 0 \
+            --check-only
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          args=("$TAG" release-assets/* --target "$SOURCE_COMMIT" --title "$TAG" --notes-file release-notes.md)
+          if [ "$INPUT_DRAFT" = "true" ]; then
+            args+=(--draft)
+          fi
+          gh release create "${args[@]}"
+      - name: Publish release assets and latest.json to Cloudflare R2
+        if: inputs.draft != true
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 tools/publish_r2_release.py publish \
+            --tag "$TAG" \
+            --bucket "$R2_BUCKET" \
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --account-id "$R2_ACCOUNT_ID" \
+            --assets-dir release-assets \
+            --manifest latest.json \
+            --install-sh scripts/install.sh \
+            --install-ps1 scripts/install.ps1 \
+            --enforce-account-budget \
+            --check-downgrade \
+            --incremental \
+            --keep-releases 0
+
+  post-release-verify:
+    name: Post-release R2 & CDN verification
+    needs: [metadata, publish]
+    if: >-
+      !failure() &&
+      !cancelled() &&
+      needs.metadata.result == 'success' &&
+      needs.publish.result == 'success' &&
+      inputs.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -444,76 +607,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          sparse-checkout: |
-            scripts/install.sh
-            scripts/install.ps1
-            tools/ensure_r2_cors.py
-            tools/publish_r2_release.py
-            tools/r2_account_budget.py
-            tools/r2_registry.py
-            tools/release_backfill.py
-            tools/release_r2_preflight.py
-            tools/release_r2_smoke.py
-          sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          artifact-ids: ${{ needs.candidate-bundle.outputs.artifact_id }}
-          merge-multiple: true
-          path: release-assets
-      - name: Preflight candidate bundle and public CDN health (read-only, public-only)
+      - name: Verify public latest.json, CORS, SHA256SUMS, and asset HEAD checks
         shell: bash
         env:
           TAG: ${{ needs.metadata.outputs.tag }}
+          EXPECTED_CHECKSUMS_SHA256: ${{ needs.publish.outputs.checksums_sha256 }}
         run: |
-          set -euo pipefail
-          python3 tools/release_r2_preflight.py \
-            --mode candidate \
-            --public-only \
+          python3 tools/release_post_verify.py \
             --tag "$TAG" \
-            --assets-dir release-assets \
-            --install-sh scripts/install.sh \
-            --install-ps1 scripts/install.ps1 \
-            --summary-json /tmp/r2-candidate-preflight.json
-
-  github-release:
-    if: github.event_name != 'workflow_dispatch'
-    permissions: {}
-    runs-on: ubuntu-24.04
-    steps:
-      - run: exit 1
-
-  post-release-cleanup:
-    name: Deferred R2 old-release cleanup
-    if: github.event_name != 'workflow_dispatch'
-    permissions: {}
-    runs-on: ubuntu-24.04
-    steps:
-      - run: exit 1
-
-  verify-gate:
-    name: Enforce post-release verification outcome
-    needs: [metadata, r2-preflight-estimate, studio, candidate-bundle, candidate-r2-preflight, github-release, post-release-cleanup]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            tools/release_verify_gate.py
-          sparse-checkout-cone-mode: false
-      - name: Verify release workflow outcome
-        shell: bash
-        env:
-          TRUSTED_REF: ${{ github.ref == 'refs/heads/main' && github.ref_protected }}
-          METADATA_RESULT: ${{ needs.metadata.result }}
-          PREFLIGHT_ESTIMATE_RESULT: ${{ needs.r2-preflight-estimate.result }}
-          STUDIO_RESULT: ${{ needs.studio.result }}
-          CANDIDATE_RESULT: ${{ needs.candidate-bundle.result }}
-          CANDIDATE_PREFLIGHT_RESULT: ${{ needs.candidate-r2-preflight.result }}
-          RELEASE_RESULT: ${{ needs.github-release.result }}
-          CLEANUP_RESULT: ${{ needs.post-release-cleanup.result }}
-        run: python3 tools/release_verify_gate.py --mode candidate
+            --expected-checksums-sha256 "$EXPECTED_CHECKSUMS_SHA256" \
+            --summary-json /tmp/r2-post-release-verify.json

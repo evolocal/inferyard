@@ -150,7 +150,6 @@
         "scripts/install.sh",
         "scripts/install.ps1",
         "tools/publish_r2_release.py",
-        "tools/release_backfill.py",
         "tools/publish_r2_catalog.py",
         "tools/r2_registry.py",
         "tools/sync_r2_engines.py"
@@ -170,8 +169,8 @@
         "studio/internal/core/update.go",
         "scripts/install.sh",
         "scripts/install.ps1",
-        ".github/workflows/promote-release.yml",
-        "tools/release_recovery.py",
+        ".github/workflows/release.yml",
+        "tools/publish_r2_release.py",
         ".github/workflows/recover-release-r2.yml"
       ]
     },
@@ -236,33 +235,7 @@
         ".github/workflows/recover-release-r2.yml",
         ".github/workflows/publish-catalog.yml",
         ".github/workflows/publish-install-scripts.yml",
-        ".github/workflows/sync-r2-engines.yml",
-        ".github/workflows/release-acceptance.yml",
-        ".github/workflows/promote-release.yml"
-      ]
-    },
-    {
-      "id": "r2-acceptance-relay",
-      "kind": "object_storage",
-      "runtime": "cloudflare-r2",
-      "exposure": "private_network",
-      "endpoints": [],
-      "source_refs": [
-        "tools/release_relay.py",
-        "tools/release_pairing.mjs",
-        ".github/workflows/release-acceptance.yml"
-      ]
-    },
-    {
-      "id": "r2-release-claims",
-      "kind": "object_storage",
-      "runtime": "cloudflare-r2",
-      "exposure": "private_network",
-      "endpoints": [],
-      "source_refs": [
-        "tools/release_claim.py",
-        ".github/workflows/promote-release.yml",
-        ".github/workflows/recover-release-r2.yml"
+        ".github/workflows/sync-r2-engines.yml"
       ]
     }
   ],
@@ -534,13 +507,12 @@
       "data_contract": "r2-release-catalog-installers-and-engines",
       "source_refs": [
         "tools/publish_r2_release.py",
-        "tools/release_backfill.py",
+        ".github/workflows/release.yml",
         ".github/workflows/recover-release-r2.yml",
         "tools/publish_r2_catalog.py",
         "tools/r2_registry.py",
         "tools/sync_r2_engines.py",
         "tools/r2_account_budget.py",
-        ".github/workflows/promote-release.yml",
         ".github/workflows/hardware-train.yml",
         ".github/workflows/engine-radar.yml",
         ".github/workflows/publish-catalog.yml",
@@ -556,9 +528,9 @@
       "auth": "bearer_secret",
       "data_contract": "github-release-assets-and-notes",
       "source_refs": [
-        ".github/workflows/promote-release.yml",
-        "tools/release_recovery.py",
+        ".github/workflows/release.yml",
         ".github/workflows/recover-release-r2.yml",
+        "tools/publish_r2_release.py",
         "tools/release_ci.py",
         "tools/release_manifest.py"
       ]
@@ -572,32 +544,6 @@
       "data_contract": "github-workflow-dispatch.v1",
       "source_refs": [
         ".github/workflows/publish-catalog.yml"
-      ]
-    },
-    {
-      "id": "ci-to-r2-acceptance-relay",
-      "from": "github-actions-ci",
-      "to": "r2-acceptance-relay",
-      "protocol": "s3_https",
-      "auth": "aws_sigv4",
-      "data_contract": "encrypted-ephemeral-pairing",
-      "source_refs": [
-        "tools/release_relay.py",
-        "tools/release_pairing.mjs",
-        ".github/workflows/release-acceptance.yml"
-      ]
-    },
-    {
-      "id": "ci-to-r2-release-claims",
-      "from": "github-actions-ci",
-      "to": "r2-release-claims",
-      "protocol": "s3_https",
-      "auth": "aws_sigv4",
-      "data_contract": "create-only-authorization-binding",
-      "source_refs": [
-        "tools/release_claim.py",
-        ".github/workflows/promote-release.yml",
-        ".github/workflows/recover-release-r2.yml"
       ]
     }
   ],
@@ -685,34 +631,23 @@
     {
       "id": "release-artifacts-publish",
       "mode": "release_artifacts",
-      "trigger": "protected main dispatches for build, device acceptance and explicitly approved promotion",
+      "trigger": "workflow_dispatch on main",
       "target": "github-actions-ci + github-releases + r2-updates-cdn",
       "workflows": [
-        ".github/workflows/release.yml",
-        ".github/workflows/release-acceptance.yml",
-        ".github/workflows/promote-release.yml"
+        ".github/workflows/release.yml"
       ],
       "source_refs": [
         ".github/workflows/release.yml",
         "tools/release.py",
-        "tools/release_source.py",
-        "tools/release_identity.py",
-        "tools/release_workflow.py",
+        "tools/release_ci.py",
+        "tools/release_manifest.py",
+        "tools/macos_sign.py",
         "studio/scripts/package.py",
         "tools/publish_r2_release.py",
         "tools/r2_account_budget.py",
         "tools/release_post_verify.py",
-        "tools/release_r2_guard.py",
-        "tools/release_r2_preflight.py",
-        "tools/release_verify_gate.py",
-        "tools/release_r2_smoke.py",
-        "studio/VERSION",
-        ".github/workflows/release-acceptance.yml",
-        ".github/workflows/promote-release.yml",
-        "tools/release_delivery.py",
-        "tools/release_measure.py",
-        "tools/release_authorization.py",
-        "tools/release_promotion.py"
+        "tools/release_acceptance_platform.py",
+        "studio/VERSION"
       ]
     },
     {
@@ -725,14 +660,9 @@
       ],
       "source_refs": [
         ".github/workflows/recover-release-r2.yml",
-        "tools/release_recovery.py",
-        "tools/release_backfill.py",
         "tools/publish_r2_release.py",
         "tools/r2_account_budget.py",
-        "tools/ensure_r2_cors.py",
-        "tools/release_post_verify.py",
-        "tools/release_verify_gate.py",
-        "tools/release_r2_smoke.py"
+        "tools/release_post_verify.py"
       ]
     },
     {
@@ -816,8 +746,8 @@
         "cmd/inferyard/maintenance.go",
         "studio/internal/core/update.go",
         "tools/release_manifest.py",
-        ".github/workflows/promote-release.yml",
-        "tools/release_recovery.py",
+        ".github/workflows/release.yml",
+        "tools/publish_r2_release.py",
         ".github/workflows/recover-release-r2.yml"
       ]
     },
