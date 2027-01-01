@@ -126,7 +126,7 @@ jobs:
             args=(tools/sync_r2_engines.py --manifest-json /tmp/engine-mirror-manifest.json
               --verified-json engines/verified.json
               --bucket "$R2_BUCKET" --account-id "$R2_ACCOUNT_ID" --endpoint-url "$ENDPOINT"
-              --soft-gb 7.5 --hard-gb 9.0 --grace-days "$GRACE_DAYS" --keep-releases "$KEEP_RELEASES" --keep-snapshots "$KEEP_SNAPSHOTS")
+              --soft-gb 7.5 --hard-gb 9.0 --release-reserve-gb 1.2 --safety-window-seconds 360 --grace-days "$GRACE_DAYS" --keep-releases "$KEEP_RELEASES" --keep-snapshots "$KEEP_SNAPSHOTS")
             if [ "$PRUNE" = "true" ]; then args+=(--prune); fi
           fi
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi

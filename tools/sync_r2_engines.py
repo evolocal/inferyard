@@ -302,30 +302,19 @@ def _execute_prune(
     return [o.key for o in expired_objs], [o.key for o in old_release_objs], freed
 
 def sync_r2_engines(
-    *,
-    bucket: str,
-    endpoint_url: str,
-    manifest_json: Path | None = None,
-    verified_json: Path | None = None,
-    account_id: str | None = None,
-    api_token: str | None = None,
-    public_base: str = DEFAULT_PUBLIC_BASE,
-    soft_limit_gb: float = budget.DEFAULT_SOFT_LIMIT_GB,
-    hard_limit_gb: float = budget.DEFAULT_HARD_LIMIT_GB,
-    grace_days: int = DEFAULT_GRACE_DAYS,
-    keep_releases: int = budget.DEFAULT_KEEP_RELEASES,
-    keep_snapshots: int = DEFAULT_KEEP_SNAPSHOTS,
-    prune: bool = False,
-    dry_run: bool = False,
-    summary_json: Path | None = None,
-    now: datetime | None = None,
-    runner: budget.Runner = budget._default_runner,
-    api_fetcher: budget.ApiFetcher = budget._default_cf_api_fetcher,
+    *, bucket: str, endpoint_url: str, manifest_json: Path | None = None, verified_json: Path | None = None,
+    account_id: str | None = None, api_token: str | None = None, public_base: str = DEFAULT_PUBLIC_BASE,
+    soft_limit_gb: float = budget.DEFAULT_SOFT_LIMIT_GB, hard_limit_gb: float = budget.DEFAULT_HARD_LIMIT_GB,
+    release_reserve_gb: float = 0.0, safety_window_seconds: int = 0, grace_days: int = DEFAULT_GRACE_DAYS,
+    keep_releases: int = budget.DEFAULT_KEEP_RELEASES, keep_snapshots: int = DEFAULT_KEEP_SNAPSHOTS,
+    prune: bool = False, dry_run: bool = False, summary_json: Path | None = None, now: datetime | None = None,
+    runner: budget.Runner = budget._default_runner, api_fetcher: budget.ApiFetcher = budget._default_cf_api_fetcher,
     downloader: Downloader = _default_downloader,
 ) -> int:
     """Sync Tier 2 engine archives to R2 under account-wide <= 9.0 GB hard gate and dual GC."""
-    if grace_days < 0 or keep_releases < 0 or keep_snapshots < 1:
-        raise ValueError(f"grace_days ({grace_days}), keep_releases ({keep_releases}), and keep_snapshots ({keep_snapshots}) are invalid")
+    if grace_days < 0 or keep_releases < 0 or keep_snapshots < 1 or safety_window_seconds < 0:
+        raise ValueError(f"grace_days ({grace_days}), keep_releases ({keep_releases}), keep_snapshots ({keep_snapshots}), or safety_window_seconds ({safety_window_seconds}) invalid")
+    reserve_bytes = budget.nonneg_gb_to_bytes(release_reserve_gb, "release_reserve_gb")
     clean_bucket, clean_ep = budget.validate_bucket(bucket), budget.validate_endpoint_url(endpoint_url)
     current_time = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
 
@@ -348,15 +337,20 @@ def sync_r2_engines(
 
     old_release_objs: tuple[budget.S3Object, ...] = ()
     if prune and keep_releases > 0:
-        latest_tag = budget.fetch_latest_release_tag(clean_bucket, clean_ep, runner=runner)
+        latest_doc = budget.read_s3_json_object(clean_bucket, clean_ep, "latest.json", runner=runner)
+        raw_latest = latest_doc.get("tag_name") if isinstance(latest_doc, dict) else None
+        latest_tag = raw_latest.strip() if isinstance(raw_latest, str) and raw_latest.strip() else None
+        eff_keep = max(keep_releases, 2) if (
+            safety_window_seconds > 0 and budget.cache_safety_window_remaining_seconds(latest_doc, safety_window_seconds=safety_window_seconds, now=current_time) > 0
+        ) else keep_releases
         rel_objs = budget.list_bucket_objects(clean_bucket, clean_ep, prefix="releases/", runner=runner)
         old_release_objs = budget.plan_release_prune(
-            bucket=clean_bucket, objects=rel_objs, keep_releases=keep_releases, keep_tags=(latest_tag,) if latest_tag else ()
+            bucket=clean_bucket, objects=rel_objs, keep_releases=eff_keep, keep_tags=(latest_tag,) if latest_tag else ()
         ).objects_to_delete
 
     upload_bytes = sum(a.bytes for a in missing)
     usage, verdict = budget.measure_and_evaluate_budget(
-        bucket=clean_bucket, endpoint_url=clean_ep, net_delta_bytes=upload_bytes,
+        bucket=clean_bucket, endpoint_url=clean_ep, net_delta_bytes=upload_bytes, reserve_bytes=reserve_bytes,
         account_id=account_id, api_token=api_token, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
         runner=runner, api_fetcher=api_fetcher,
     )
@@ -370,7 +364,7 @@ def sync_r2_engines(
         )
         pruned_pre_upload = True
         usage, verdict = budget.measure_and_evaluate_budget(
-            bucket=clean_bucket, endpoint_url=clean_ep, net_delta_bytes=upload_bytes,
+            bucket=clean_bucket, endpoint_url=clean_ep, net_delta_bytes=upload_bytes, reserve_bytes=reserve_bytes,
             account_id=account_id, api_token=api_token, soft_limit_gb=soft_limit_gb, hard_limit_gb=hard_limit_gb,
             runner=runner, api_fetcher=api_fetcher,
         )
@@ -474,6 +468,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--public-base", default=DEFAULT_PUBLIC_BASE)
     p.add_argument("--soft-gb", type=float, default=budget.DEFAULT_SOFT_LIMIT_GB)
     p.add_argument("--hard-gb", type=float, default=budget.DEFAULT_HARD_LIMIT_GB)
+    p.add_argument("--release-reserve-gb", type=float, default=0.0)
+    p.add_argument("--safety-window-seconds", type=int, default=0)
     p.add_argument("--grace-days", type=int, default=DEFAULT_GRACE_DAYS)
     p.add_argument("--keep-releases", type=int, default=budget.DEFAULT_KEEP_RELEASES)
     p.add_argument("--keep-snapshots", type=int, default=DEFAULT_KEEP_SNAPSHOTS)
@@ -484,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.rollback_sha256:
             return rollback_verified_catalog(bucket=args.bucket, endpoint_url=args.endpoint_url, rollback_sha256=args.rollback_sha256, account_id=args.account_id, public_base=args.public_base, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb, dry_run=args.dry_run, summary_json=args.summary_json)
-        return sync_r2_engines(bucket=args.bucket, endpoint_url=args.endpoint_url, manifest_json=args.manifest_json, verified_json=args.verified_json, account_id=args.account_id, public_base=args.public_base, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb, grace_days=args.grace_days, keep_releases=args.keep_releases, keep_snapshots=args.keep_snapshots, prune=args.prune, dry_run=args.dry_run, summary_json=args.summary_json)
+        return sync_r2_engines(bucket=args.bucket, endpoint_url=args.endpoint_url, manifest_json=args.manifest_json, verified_json=args.verified_json, account_id=args.account_id, public_base=args.public_base, soft_limit_gb=args.soft_gb, hard_limit_gb=args.hard_gb, release_reserve_gb=args.release_reserve_gb, safety_window_seconds=args.safety_window_seconds, grace_days=args.grace_days, keep_releases=args.keep_releases, keep_snapshots=args.keep_snapshots, prune=args.prune, dry_run=args.dry_run, summary_json=args.summary_json)
     except (EngineSyncError, budget.AccountBudgetError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

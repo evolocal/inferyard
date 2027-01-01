@@ -11,7 +11,7 @@ description: "Run InferYard's fast PR-compliant release workflow (`mise run rele
 
 - **触发范围**：仅在用户明确要求发版、预演发版或提升版本时启用；普通提交、合并 PR 或单独修改文档不得触发。
 - **版本约束**：Studio、独立 `inferyard` CLI 与 `inferyardd` 必须保持同一严格数字版本 `X.Y.Z`（唯一版本真相源为 [studio/VERSION](../../../studio/VERSION)；Windows Inno Setup 要求，不支持 `v` 前缀或 `-rc` 后缀）。
-- **不可逆边界**：推送 `vX.Y.Z` tag 后，`.github/workflows/release.yml` 会直接发布正式 GitHub Release（含 Studio 安装包、5 目标 `inferyard` CLI 与 `inferyardd` 二进制及 `SHA256SUMS`），并将全量版本资产与 `latest.json` 同步发布至 Cloudflare R2。
+- **不可逆边界**：推送 `vX.Y.Z` tag 后，`.github/workflows/release.yml` 会先在共享 R2 写入保护内完成只读容量、同账户预留、访问条件与公网渠道预检（超限、缺权或公网异常时直接阻断，绝不删除现有资源、切换 `latest.json` 或公开 GitHub Release），预检通过后再发布正式 GitHub Release（含 Studio 安装包、5 目标 `inferyard` CLI 与 `inferyardd` 二进制及 `SHA256SUMS`）并增量同步至 Cloudflare R2；旧版本清理延迟到统一公网验收与缓存安全窗口之后执行。
 
 ## 标准执行步骤（直接执行发版）
 

@@ -167,7 +167,19 @@ class WorkflowSparseCheckoutTests(unittest.TestCase):
             job_name: entries
             for job_name, entries, _ in _parse_sparse_checkouts(REPO_ROOT / ".github/workflows/release.yml")
         }
-        self.assertTrue({"metadata", "candidate-bundle", "github-release", "post-release-verify"} <= set(by_job))
+        self.assertTrue(
+            {
+                "metadata",
+                "r2-preflight-estimate",
+                "candidate-bundle",
+                "candidate-r2-preflight",
+                "github-release",
+                "post-release-verify",
+                "cache-safety-window",
+                "post-release-cleanup",
+            }
+            <= set(by_job)
+        )
 
         with self.subTest(job="metadata"), tempfile.TemporaryDirectory() as td:
             work = Path(td)
@@ -231,6 +243,7 @@ class WorkflowSparseCheckoutTests(unittest.TestCase):
                 [sys.executable, "tools/release_ci.py", "generate-sha256sums", "release-assets"],
                 [sys.executable, "tools/release_notes.py", "--help"],
                 [sys.executable, "tools/release_manifest.py", "--help"],
+                [sys.executable, "tools/release_r2_preflight.py", "--help"],
                 [sys.executable, "tools/publish_r2_release.py", "--help"],
                 [sys.executable, "tools/r2_account_budget.py", "--help"],
                 [sys.executable, "tools/ensure_r2_cors.py", "--help"],
@@ -238,6 +251,18 @@ class WorkflowSparseCheckoutTests(unittest.TestCase):
                 proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, check=False)
                 self.assertEqual(proc.returncode, 0, msg=f"{cmd}: {proc.stderr}")
             self.assertTrue((work / "release-assets/SHA256SUMS").is_file())
+
+        for job_name, script in (
+            ("r2-preflight-estimate", "tools/release_r2_preflight.py"),
+            ("candidate-r2-preflight", "tools/release_r2_preflight.py"),
+            ("cache-safety-window", "tools/release_r2_guard.py"),
+            ("post-release-cleanup", "tools/r2_account_budget.py"),
+        ):
+            with self.subTest(job=job_name), tempfile.TemporaryDirectory() as td:
+                work = Path(td)
+                _copy_sparse_entries(REPO_ROOT, by_job[job_name], work)
+                proc = subprocess.run([sys.executable, script, "--help"], cwd=work, capture_output=True, text=True, check=False)
+                self.assertEqual(proc.returncode, 0, msg=f"{job_name}: {proc.stderr}")
 
         with self.subTest(job="post-release-verify"), tempfile.TemporaryDirectory() as td:
             work = Path(td)

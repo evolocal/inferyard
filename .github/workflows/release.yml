@@ -63,6 +63,63 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: python3 tools/release_ci.py select-darwin-runner
 
+  r2-preflight-estimate:
+    name: R2 preflight estimate (read-only)
+    needs: metadata
+    if: >-
+      needs.metadata.result == 'success' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.draft == true) &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: github-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/install.sh
+            scripts/install.ps1
+            tools/ensure_r2_cors.py
+            tools/publish_r2_release.py
+            tools/r2_account_budget.py
+            tools/r2_registry.py
+            tools/release_backfill.py
+            tools/release_r2_preflight.py
+            tools/release_r2_smoke.py
+          sparse-checkout-cone-mode: false
+      - name: Estimate R2 capacity, access conditions, and public CDN health
+        shell: bash
+        env:
+          TAG: ${{ needs.metadata.outputs.tag }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
+          done
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          python3 tools/release_r2_preflight.py \
+            --mode estimate \
+            --tag "$TAG" \
+            --bucket "$R2_BUCKET" \
+            --endpoint-url "$ENDPOINT" \
+            --account-id "$R2_ACCOUNT_ID" \
+            --install-sh scripts/install.sh \
+            --install-ps1 scripts/install.ps1 \
+            --staging-reserve-gb 0.25 \
+            --engine-reserve-gb 0.25 \
+            --summary-json /tmp/r2-preflight-estimate.json
+
   studio:
     name: Studio (${{ matrix.target }})
     needs: metadata
@@ -362,6 +419,70 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  candidate-r2-preflight:
+    name: Candidate R2 exact preflight (read-only)
+    needs: [metadata, candidate-bundle]
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.candidate_only == true &&
+      needs.metadata.result == 'success' &&
+      needs.candidate-bundle.result == 'success' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: github-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/install.sh
+            scripts/install.ps1
+            tools/ensure_r2_cors.py
+            tools/publish_r2_release.py
+            tools/r2_account_budget.py
+            tools/r2_registry.py
+            tools/release_backfill.py
+            tools/release_r2_preflight.py
+            tools/release_r2_smoke.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-candidate
+          path: release-assets
+      - name: Preflight candidate bundle against R2 account budget, access, and public CDN
+        shell: bash
+        env:
+          TAG: ${{ needs.metadata.outputs.tag }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
+          done
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          python3 tools/release_r2_preflight.py \
+            --mode candidate \
+            --tag "$TAG" \
+            --bucket "$R2_BUCKET" \
+            --endpoint-url "$ENDPOINT" \
+            --account-id "$R2_ACCOUNT_ID" \
+            --assets-dir release-assets \
+            --install-sh scripts/install.sh \
+            --install-ps1 scripts/install.ps1 \
+            --staging-reserve-gb 0.25 \
+            --engine-reserve-gb 0.25 \
+            --summary-json /tmp/r2-candidate-preflight.json
+
   github-release:
     needs: [metadata, studio]
     if: >-
@@ -391,10 +512,14 @@ jobs:
             tools/ensure_r2_cors.py
             tools/publish_r2_release.py
             tools/r2_account_budget.py
+            tools/r2_registry.py
+            tools/release_backfill.py
             tools/release_ci.py
             tools/release_host_lock.py
             tools/release_manifest.py
             tools/release_notes.py
+            tools/release_r2_preflight.py
+            tools/release_r2_smoke.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -441,6 +566,40 @@ jobs:
         run: |
           gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$SOURCE_COMMIT" --jq .body > generated-notes.md
           python3 tools/release_notes.py --version "$VERSION" --changelog CHANGELOG.md --generated generated-notes.md --out release-notes.md
+      - name: Preflight R2 capacity, access conditions, and public CDN before publishing
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.draft == true) }}
+        shell: bash
+        env:
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.metadata.outputs.tag }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
+          done
+          python3 tools/release_manifest.py --tag "$TAG" --repo "$GH_REPO" --notes-file release-notes.md --assets-dir release-assets --out latest.json
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          python3 tools/release_r2_preflight.py \
+            --mode release \
+            --tag "$TAG" \
+            --bucket "$R2_BUCKET" \
+            --endpoint-url "$ENDPOINT" \
+            --account-id "$R2_ACCOUNT_ID" \
+            --assets-dir release-assets \
+            --manifest latest.json \
+            --install-sh scripts/install.sh \
+            --install-ps1 scripts/install.ps1 \
+            --staging-reserve-gb 0.25 \
+            --engine-reserve-gb 0.25 \
+            --summary-json /tmp/r2-release-preflight.json
       - name: Publish GitHub Release
         shell: bash
         env:
@@ -475,10 +634,10 @@ jobs:
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
+          set -euo pipefail
           for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
             if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
           done
-          python3 tools/release_manifest.py --tag "$TAG" --repo "$GH_REPO" --notes-file release-notes.md --assets-dir release-assets --out latest.json
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           python3 tools/publish_r2_release.py \
             --tag "$TAG" \
@@ -486,7 +645,11 @@ jobs:
             --endpoint-url "$ENDPOINT" \
             --account-id "$R2_ACCOUNT_ID" \
             --enforce-account-budget \
-            --keep-releases 1 \
+            --incremental \
+            --recheck-budget-before-manifest \
+            --staging-reserve-gb 0.25 \
+            --engine-reserve-gb 0.25 \
+            --keep-releases 0 \
             --assets-dir release-assets \
             --manifest latest.json \
             --install-sh scripts/install.sh \
@@ -564,3 +727,87 @@ jobs:
           RELEASE_RESULT: ${{ needs.github-release.result }}
           VERIFY_RESULT: ${{ needs.post-release-verify.result }}
         run: python3 tools/release_verify_gate.py --mode release
+
+  cache-safety-window:
+    name: Wait for latest.json cache safety window
+    needs: [metadata, github-release, post-release-verify]
+    if: >-
+      !failure() &&
+      !cancelled() &&
+      needs.metadata.result == 'success' &&
+      needs.github-release.result == 'success' &&
+      needs.post-release-verify.result == 'success' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.draft == true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/r2_account_budget.py
+            tools/release_r2_guard.py
+            tools/release_r2_smoke.py
+          sparse-checkout-cone-mode: false
+      - name: Wait outside R2 write lock until cache safety window elapses
+        shell: bash
+        env:
+          EXPECTED_TAG: ${{ needs.metadata.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 tools/release_r2_guard.py wait-cache-window \
+            --tag "$EXPECTED_TAG" \
+            --safety-window-seconds 360
+
+  post-release-cleanup:
+    name: Deferred R2 old-release cleanup
+    needs: [metadata, github-release, post-release-verify, cache-safety-window]
+    if: >-
+      !failure() &&
+      !cancelled() &&
+      needs.metadata.result == 'success' &&
+      needs.github-release.result == 'success' &&
+      needs.post-release-verify.result == 'success' &&
+      needs.cache-safety-window.result == 'success' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.draft == true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: github-release
+    concurrency:
+      group: r2-updates-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/r2_account_budget.py
+          sparse-checkout-cone-mode: false
+      - name: Prune superseded R2 release directories after verification and safety window
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
+          done
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          python3 tools/r2_account_budget.py \
+            --prune-releases-bucket "$R2_BUCKET" \
+            --endpoint-url "$ENDPOINT" \
+            --account-id "$R2_ACCOUNT_ID" \
+            --keep-releases 1 \
+            --safety-window-seconds 360 \
+            --require-public-latest

@@ -643,6 +643,8 @@
         "tools/publish_r2_release.py",
         "tools/r2_account_budget.py",
         "tools/release_post_verify.py",
+        "tools/release_r2_guard.py",
+        "tools/release_r2_preflight.py",
         "tools/release_verify_gate.py",
         "tools/release_r2_smoke.py",
         "studio/VERSION"

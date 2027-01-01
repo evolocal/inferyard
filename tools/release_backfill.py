@@ -98,13 +98,23 @@ def _validate_same_version_manifest(
         raise ValueError(f"Existing R2 latest.json assets conflict with verified release {tag}")
 
 
-def remote_digest(bucket: str, endpoint_url: str, key: str) -> str:
+def remote_digest(
+    bucket: str,
+    endpoint_url: str,
+    key: str,
+    *,
+    runner: budget.Runner | None = None,
+) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "existing"
-        subprocess.run(
-            ["aws", "s3", "cp", f"s3://{bucket}/{key}", str(target), "--endpoint-url", endpoint_url, "--no-progress"],
-            check=True,
-        )
+        cmd = ["aws", "s3", "cp", f"s3://{bucket}/{key}", str(target), "--endpoint-url", endpoint_url, "--no-progress"]
+        if runner is None:
+            subprocess.run(cmd, check=True)
+        else:
+            res = runner(cmd)
+            if res.returncode != 0:
+                detail = (res.stderr or res.stdout or "").strip()
+                raise budget.AccountBudgetError(f"failed to fetch s3://{bucket}/{key} for digest verification: {detail}")
         return registry.sha256_file(target)[0]
 
 
@@ -187,16 +197,26 @@ def pending_uploads(
     endpoint_url: str,
     tag: str,
     plan: list[publisher.UploadSpec],
+    *,
+    runner: budget.Runner | None = None,
 ) -> list[publisher.UploadSpec]:
     prefix = f"releases/{tag}/"
-    existing = {o.key: o.size for o in budget.list_bucket_objects(bucket, endpoint_url, prefix=prefix)}
+    existing_objs = (
+        budget.list_bucket_objects(bucket, endpoint_url, prefix=prefix)
+        if runner is None
+        else budget.list_bucket_objects(bucket, endpoint_url, prefix=prefix, runner=runner)
+    )
+    existing = {o.key: o.size for o in existing_objs}
     pending: list[publisher.UploadSpec] = []
     for spec in plan:
         if spec.key not in existing:
             pending.append(spec)
             continue
         sha, size = registry.sha256_file(spec.source)
-        if size != existing.pop(spec.key) or sha != remote_digest(bucket, endpoint_url, spec.key):
+        actual_sha = remote_digest(bucket, endpoint_url, spec.key) if runner is None else remote_digest(
+            bucket, endpoint_url, spec.key, runner=runner
+        )
+        if size != existing.pop(spec.key) or sha != actual_sha:
             raise ValueError(f"Existing immutable asset differs: {spec.key}")
     if existing:
         raise ValueError("Unexpected objects under the release prefix")
