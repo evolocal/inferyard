@@ -176,7 +176,7 @@ def _check_head(
                 if expected_size is not None and actual_size != expected_size:
                     return f"GET Range {url} size {actual_size} != expected {expected_size}"
                 return None if actual_size > 0 else f"GET Range {url} returned empty asset"
-            status, err = r_status, r_err
+            status, hdrs, err = r_status, r_hdrs, r_err
         if status == 200:
             raw_len = (hdrs.get("content-length") or [""])[-1].strip()
             if not raw_len.isdigit():
@@ -205,7 +205,7 @@ def verify_public_release(
     install_sh_url: str = DEFAULT_INSTALL_SH_URL,
     install_ps1_url: str = DEFAULT_INSTALL_PS1_URL,
     origin: str = DEFAULT_ORIGIN,
-    attempts: int = 12,
+    attempts: int = 24,
     interval_seconds: float = 15.0,
     timeout: float = 15.0,
     check_fallback_urls: bool = True,
@@ -371,7 +371,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--manifest-url", default=DEFAULT_MANIFEST_URL)
     parser.add_argument("--install-sh-url", default=DEFAULT_INSTALL_SH_URL)
     parser.add_argument("--install-ps1-url", default=DEFAULT_INSTALL_PS1_URL)
-    parser.add_argument("--attempts", type=int, default=12)
+    parser.add_argument("--attempts", type=int, default=24)
     parser.add_argument("--interval-seconds", type=float, default=15.0)
     parser.add_argument("--timeout", type=float, default=15.0)
     parser.add_argument("--skip-fallback-urls", action="store_true")

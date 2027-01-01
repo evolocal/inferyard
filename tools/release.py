@@ -258,6 +258,8 @@ def run_release(
         raise ReleaseError("Merge timeout and poll interval must be finite positive numbers")
 
     if args.dispatch_only:
+        if args.prepare_only:
+            raise ReleaseError("--dispatch-only cannot be combined with --prepare-only")
         current = resolve_current_version(root)
         version = args.target or current
         parse_semver(version)
@@ -267,6 +269,12 @@ def run_release(
             anc = _run_raw(["git", "merge-base", "--is-ancestor", commit, "origin/main"], cwd=root, capture=True)
             if anc.returncode != 0:
                 raise ReleaseError(f"Commit {commit[:12]} is not an ancestor of origin/main; merge it first.")
+        if args.dry_run:
+            print(json.dumps({
+                "state": "dry-run", "version": version, "tag": f"v{version}", "source_commit": commit,
+                "draft": bool(args.draft), "run_device_acceptance": bool(args.run_device_acceptance),
+            }, sort_keys=True))
+            return 0
         _dispatch_workflow(
             root, version=version, source_commit=commit,
             draft=bool(args.draft), run_device_acceptance=bool(args.run_device_acceptance),

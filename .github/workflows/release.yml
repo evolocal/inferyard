@@ -61,9 +61,16 @@ jobs:
           INPUT_SOURCE_COMMIT: ${{ inputs.source_commit }}
           INPUT_DRAFT: ${{ inputs.draft }}
         run: |
-          args=(tools/release_ci.py validate-release-source --version "$INPUT_VERSION" --source-commit "$INPUT_SOURCE_COMMIT")
+          args=(tools/release_ci.py validate-release-source --version "$INPUT_VERSION" --source-commit "$INPUT_SOURCE_COMMIT" --out-json "$RUNNER_TEMP/release-source.json")
           if [ "$INPUT_DRAFT" = "true" ]; then args+=(--allow-existing-tag); fi
           python3 "${args[@]}"
+      - name: Upload resolved release source metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-source
+          path: ${{ runner.temp }}/release-source.json
+          retention-days: 7
+          if-no-files-found: error
       - name: Select macOS Studio runner
         id: darwin_runner
         shell: bash

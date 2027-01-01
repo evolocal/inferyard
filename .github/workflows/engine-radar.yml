@@ -227,13 +227,23 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           r2_url=""
           staged=false
           if [ -n "${R2_ACCOUNT_ID}" ] && [ -n "${R2_BUCKET}" ] && [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ]; then
             key="engines/staging/${SOURCE_SHA256}/repo-source.tar.gz"
+            size_bytes="$(wc -c < /tmp/daily-source/repo-source.tar.gz | tr -d '[:space:]')"
             if AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
+              python3 tools/r2_account_budget.py \
+                --account-id "${R2_ACCOUNT_ID}" \
+                --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+                --delta-bytes "${size_bytes}" \
+                --soft-gb 7.5 \
+                --hard-gb 9.0 \
+                --reserve-gb 1.2 && \
+              AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
               aws s3 cp /tmp/daily-source/repo-source.tar.gz "s3://${R2_BUCKET}/${key}" \
                 --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
                 --content-type application/gzip \
@@ -241,7 +251,7 @@ jobs:
               r2_url="https://updates.evolocal.ai/${key}"
               staged=true
             else
-              echo "::warning::Failed to stage repo-source.tar.gz to R2; Windows self-hosted will fall back to Actions artifact."
+              echo "::warning::Failed to stage repo-source.tar.gz to R2 (or blocked by budget/release reserve); Windows self-hosted will fall back to Actions artifact."
             fi
           fi
           echo "source_r2_url=${r2_url}" >> "$GITHUB_OUTPUT"

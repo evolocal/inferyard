@@ -173,6 +173,17 @@ class ReleaseHelperTests(unittest.TestCase):
                 with self.assertRaisesRegex(release.ReleaseError, "origin/main"):
                     release.run_release(bad_args, root=work)
 
+                dry_args = release.build_parser().parse_args(["0.0.7", "--dispatch-only", "--source-commit", head[:10], "--dry-run"])
+                dry_buf = io.StringIO()
+                with contextlib.redirect_stdout(dry_buf):
+                    self.assertEqual(release.run_release(dry_args, root=work), 0)
+                self.assertEqual(dispatched, [])
+                self.assertEqual(json.loads(dry_buf.getvalue())["state"], "dry-run")
+
+                conflict_args = release.build_parser().parse_args(["0.0.7", "--dispatch-only", "--prepare-only"])
+                with self.assertRaisesRegex(release.ReleaseError, "cannot be combined"):
+                    release.run_release(conflict_args, root=work)
+
                 ok_args = release.build_parser().parse_args(["0.0.7", "--dispatch-only", "--source-commit", head[:10]])
                 with contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(release.run_release(ok_args, root=work), 0)

@@ -29,6 +29,7 @@ class _ServerState:
         self.include_checksums_asset = True
         self.redirect_fallback = False
         self.head_405_fallback = False
+        self.head_405_get200_fallback = False
         self.omit_content_length = False
         self.redirect_target_methods: list[str] = []
         self.base_url = ""
@@ -106,6 +107,8 @@ def _start_server(state: _ServerState) -> ThreadingHTTPServer:
                 elif state.head_405_fallback and self.headers.get("Range") == "bytes=0-0":
                     total = len(state.fallback_payload)
                     self._send(206, state.fallback_payload[:1], head=False, extra_headers={"Content-Range": f"bytes 0-0/{total}"})
+                elif state.head_405_get200_fallback and head:
+                    self._send(405, b"", head=True)
                 else:
                     self._send(200, state.fallback_payload, head=head)
             elif self.path == "/cdn-target/asset":
@@ -239,6 +242,18 @@ class ReleasePostVerifyTests(unittest.TestCase):
             )
             self.assertEqual(res_405["status"], "PASS")
             state.head_405_fallback = False
+
+            state.head_405_get200_fallback = True
+            res_200 = pv.verify_public_release(
+                tag="v0.0.82",
+                manifest_url=f"{state.base_url}/latest.json",
+                install_sh_url=f"{state.base_url}/install.sh",
+                install_ps1_url=f"{state.base_url}/install.ps1",
+                attempts=1,
+                sleep_fn=lambda _: None,
+            )
+            self.assertEqual(res_200["status"], "PASS")
+            state.head_405_get200_fallback = False
 
             state.omit_content_length = True
             with self.assertRaisesRegex(RuntimeError, "Content-Length"):

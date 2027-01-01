@@ -27,6 +27,26 @@
     "unused.function": {"enabled": false},
     "unused.field": {"enabled": false},
     "unused.return": {"enabled": false},
+    "test.deletion": {
+      "paths": [
+        "*_test.go",
+        "scripts/test_*.py",
+        "studio/scripts/test_*.py",
+        "studio/tests/ui/test_*.py",
+        "tools/test_[!rw]*.py",
+        "tools/test_r[!e]*.py",
+        "tools/test_re[!l]*.py",
+        "tools/test_release_acceptance_platform.py",
+        "tools/test_release_candidate.py",
+        "tools/test_release_ci.py",
+        "tools/test_release_gate_peer.py",
+        "tools/test_release_host_lock.py",
+        "tools/test_release_manifest.py",
+        "tools/test_release_notes.py",
+        "tools/test_release_properties.py",
+        "tools/test_release_r2_smoke.py"
+      ]
+    },
     "architecture.import": {
       "boundaries": [
         {

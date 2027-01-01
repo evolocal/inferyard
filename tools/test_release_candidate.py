@@ -154,12 +154,17 @@ class ReleaseCandidateTests(unittest.TestCase):
                 seen_cmds.append(argv)
                 if argv[:3] == ["gh", "run", "download"]:
                     dest = Path(argv[argv.index("-D") + 1])
+                    if "-n" in argv and argv[argv.index("-n") + 1] == "release-source":
+                        dest.mkdir(parents=True, exist_ok=True)
+                        (dest / "release-source.json").write_text(
+                            json.dumps({"version": "0.0.68", "tag": "v0.0.68", "source_commit": _TEST_COMMIT}),
+                            encoding="utf-8",
+                        )
+                        return subprocess.CompletedProcess(argv, 0, "", "")
                     sub = dest / "studio-dist-linux-amd64"
                     sub.mkdir(parents=True, exist_ok=True)
                     (sub / "inferyard-studio-v0.0.68-linux-amd64.tar.gz").write_bytes(b"linux-tarball")
                     return subprocess.CompletedProcess(argv, 0, "", "")
-                if argv[:3] == ["gh", "run", "view"]:
-                    return subprocess.CompletedProcess(argv, 0, json.dumps({"headSha": _TEST_COMMIT}), "")
                 if argv[:3] == ["gh", "release", "download"]:
                     dest = Path(argv[argv.index("-D") + 1])
                     dest.mkdir(parents=True, exist_ok=True)
@@ -185,6 +190,10 @@ class ReleaseCandidateTests(unittest.TestCase):
             self.assertTrue((out / "candidate-manifest.json").is_file())
             self.assertTrue((out / "scripts/SHA256SUMS").is_file())
             self.assertIn("studio-dist-*", seen_cmds[0])
+            self.assertIn("release-source", seen_cmds[1])
+
+            with self.assertRaisesRegex(rc.CandidateError, "source_commit mismatch"):
+                rc.fetch_ci_candidate(root, Path(td) / "wrong-sha", repo="evolocal/inferyard", run_id="999", expect_commit="f" * 40, include_scripts=False, runner=fake_gh)
 
             out_cli = Path(td) / "cli-out"
             with contextlib.redirect_stdout(io.StringIO()):

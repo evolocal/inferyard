@@ -402,6 +402,12 @@ class R2AccountBudgetTests(unittest.TestCase):
         self.assertIn("--release-reserve-gb 1.2", radar_yml)
         self.assertIn("--release-reserve-gb 1.2", sync_yml)
         self.assertLess(sync_yml.index("tools/publish_r2_release.py prune-old"), sync_yml.index("tools/sync_r2_engines.py"))
+        train_yml = (repo_root / ".github/workflows/hardware-train.yml").read_text(encoding="utf-8")
+        for wf_name, wf_text in (("engine-radar.yml", radar_yml), ("hardware-train.yml", train_yml)):
+            stage_step = wf_text.split("id: source_stage\n", 1)[1].split("\n      - name: ", 1)[0]
+            self.assertIn("CLOUDFLARE_API_TOKEN", stage_step, wf_name)
+            self.assertIn("tools/r2_account_budget.py", stage_step, wf_name)
+            self.assertIn("--reserve-gb 1.2", stage_step, wf_name)
         for name, text in (("release.yml", release_yml), ("engine-radar.yml", radar_yml), ("sync-r2-engines.yml", sync_yml)):
             self.assertIn("group: r2-updates-publish", text, msg=f"{name} must serialize R2 updates")
             self.assertIn("cancel-in-progress: false", text, msg=f"{name} must not cancel running R2 updates")

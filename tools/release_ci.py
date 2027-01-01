@@ -411,6 +411,7 @@ def main(argv: list[str] | None = None) -> int:
     val_p.add_argument("--source-commit", default="")
     val_p.add_argument("--allow-existing-tag", action="store_true")
     val_p.add_argument("--skip-remote-tag-check", action="store_true")
+    val_p.add_argument("--out-json", type=Path, default=None)
     vcs_p = sub.add_parser("verify-binary-vcs")
     vcs_p.add_argument("binary", type=Path)
     vcs_p.add_argument("--expected-commit", required=True)
@@ -467,6 +468,9 @@ def main(argv: list[str] | None = None) -> int:
             allow_existing_tag=args.allow_existing_tag,
             check_remote_tag=not args.skip_remote_tag_check,
         )
+        if args.out_json is not None:
+            args.out_json.parent.mkdir(parents=True, exist_ok=True)
+            args.out_json.write_text(json.dumps(outputs, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(f"Validated release source: {outputs['tag']} @ {outputs['source_commit']}")
         _write_github_output(outputs)
         return 0

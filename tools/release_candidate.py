@@ -342,14 +342,22 @@ def fetch_ci_candidate(
     if run_id:
         clean_run = run_id.strip()
         with tempfile.TemporaryDirectory(prefix="inferyard-fetch-ci-") as td:
-            stage = Path(td)
+            stage, meta_stage = Path(td) / "assets", Path(td) / "meta"
+            stage.mkdir(); meta_stage.mkdir()
             _run_checked(["gh", "run", "download", clean_run, "-R", repo, "-p", "studio-dist-*", "-D", str(stage)], cwd=root, capture=True, runner=runner)
             _flatten_downloaded_artifacts(stage, resolved_out)
-        if not (resolved_out / "candidate-manifest.json").is_file():
-            view = _run_checked(["gh", "run", "view", clean_run, "-R", repo, "--json", "headSha"], cwd=root, capture=True, runner=runner)
-            doc = json.loads(view.stdout or "{}")
-            meta = {"schema_version": 1, "mode": "ci-release-run", "run_id": clean_run, "version": _infer_asset_version(resolved_out), "source_commit": str(doc.get("headSha") or "").strip() or (expect_commit or "")}
-            (resolved_out / "candidate-manifest.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+            if not (resolved_out / "candidate-manifest.json").is_file():
+                _run_checked(["gh", "run", "download", clean_run, "-R", repo, "-n", "release-source", "-D", str(meta_stage)], cwd=root, capture=True, runner=runner)
+                src_files = list(meta_stage.rglob("release-source.json"))
+                if not src_files:
+                    raise CandidateError(f"release-source artifact for run {clean_run} is missing release-source.json")
+                doc = json.loads(src_files[0].read_text(encoding="utf-8"))
+                source_commit = str(doc.get("source_commit") or "").strip().lower() if isinstance(doc, dict) else ""
+                if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+                    raise CandidateError(f"release-source.json for run {clean_run} has invalid source_commit: {source_commit!r}")
+                version = (str(doc.get("version") or "").strip() if isinstance(doc, dict) else "") or _infer_asset_version(resolved_out)
+                meta = {"schema_version": 1, "mode": "ci-release-run", "run_id": clean_run, "version": version, "source_commit": source_commit}
+                (resolved_out / "candidate-manifest.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
         if not (resolved_out / "SHA256SUMS").is_file():
             asset_rels = sorted(p.name for p in resolved_out.iterdir() if p.is_file() and p.name not in ("SHA256SUMS", "candidate-manifest.json"))
             _write_sha256sums_file(resolved_out, asset_rels)
