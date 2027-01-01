@@ -359,6 +359,90 @@
       "speed_tps": 109.58,
       "suite": "zh-os-ops",
       "total": 30
+    },
+    {
+      "agent_id": "codex",
+      "agent_metrics": {
+        "actual_context_max_tokens": 147327,
+        "actual_context_median_tokens": 144409,
+        "actual_context_min_tokens": 143403,
+        "agent_id": "codex",
+        "agent_overhead_s": 0.5675650430000019,
+        "agent_prefix_stability": 0.9999941849941197,
+        "agent_version": "codex-cli 0.180.0",
+        "cache_hit_rate": 0.9977156592020403,
+        "cold_prefill_tps": 966.71,
+        "cold_ttft_s": 148.417089459,
+        "compaction_count": 0,
+        "completion_status": "completed",
+        "context_tier": 204800,
+        "decode_curve": [
+          {
+            "bucket": "128k",
+            "decode_tps_median": 57.17,
+            "max_tokens": 147327,
+            "min_tokens": 143403,
+            "turns": 13,
+            "warm_ttft_median_ms": 695.5943955
+          }
+        ],
+        "decode_tps_median": 57.17,
+        "incremental_prefill_tps": 318.75,
+        "model_time_s": 196.367447874,
+        "prefill_source": "engine",
+        "primary_turns": 13,
+        "protocol_errors": 0,
+        "protocol_mode": "responses_to_chat_bridge",
+        "scenario_id": "agent-repo-debug-v1",
+        "sweet_spot_reached": false,
+        "total_tool_calls": 26,
+        "valid_tool_call_rate": 1,
+        "wall_time_s": 196.935012917,
+        "warm_ttft_p50_ms": 695.5943955,
+        "warm_ttft_p95_ms": 2009.1364169999995
+      },
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "context_size": 204800,
+      "decode_tps": 57.17,
+      "engine": "omlx",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 695.59,
+      "latency_p95_ms": 2009.14,
+      "launch_config": {
+        "command": [
+          "python3",
+          "-m",
+          "omlx.cli",
+          "serve",
+          "--model-dir",
+          "<model>",
+          "--no-hf-cache",
+          "--headless",
+          "--max-concurrent-requests",
+          "1"
+        ],
+        "context_size": 204800,
+        "startup_args": [
+          "--no-hf-cache",
+          "--headless",
+          "--max-concurrent-requests",
+          "1"
+        ]
+      },
+      "measured_at": "2027-01-01T02:37:18.747527+00:00",
+      "pass_rate": 1,
+      "passed": 5,
+      "peak_mem_bytes": 19010928640,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "agent-codex-20270101T023400Z-60194d6f",
+      "speed_metric": "decode_tps",
+      "speed_tps": 57.17,
+      "suite": "agent-interaction",
+      "total": 5
     }
   ],
   "schema_version": 1
