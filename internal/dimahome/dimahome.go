@@ -293,7 +293,7 @@ func extractDimaDaemonHome(proc procEntry) (string, bool) {
 	}
 	homePath = strings.TrimSpace(homePath)
 	if homePath != "" {
-		homePath = filepath.Clean(homePath)
+		homePath = filepath.FromSlash(homePath)
 	}
 	return homePath, isDaemon
 }
