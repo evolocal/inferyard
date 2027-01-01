@@ -434,7 +434,7 @@ func (ch modelEngineChoices) speed(e core.EngineAsset) core.EngineSpeedRecord {
 	return ch.evidence.RecommendationRecord(e)
 }
 func (ch modelEngineChoices) reason(m core.ModelAsset, e core.EngineAsset, entry *core.CatalogEntry) string {
-	return pick(core.IsPrismOnlyGGUF(m), tr("models.card.prism_required"), pick(entry != nil && entry.Family == e.Family, tr("models.card.catalog_engine"), pick(len(ch.ready)+len(ch.install) == 1, tr("models.card.only_engine"), trf("models.card.supports_format", "format", core.ModelFormatLabel(m.Format)))))
+	return pick(core.IsPrismOnlyGGUF(m), tr("models.card.prism_required"), pick(entry != nil && entry.Family == e.Family, tr("models.card.catalog_engine"), pick(len(ch.ready)+len(ch.install) == 1, tr("models.card.only_engine"), trf("models.card.supports_format", "format", core.ModelAssetFormatLabel(m)))))
 }
 func (s *viewState) modelEngineChoices(m mdlModel, inv modelEngineInventory) modelEngineChoices {
 	ev, seen := s.modelEngineEvidence(m), map[string]bool{}
@@ -833,7 +833,7 @@ func (s *viewState) renderInstalledModelCardUnified(isRem bool, node core.NodeSn
 				mdlWhen(sizeVal != "", func() { mdlTxt(sizeVal, ty.Caption, 500, c.FgSecondary, mdlTnum, noShrink, mdlOneLn) })
 			}).Style(sy.MinHeight(t.Control.XS), sy.Align(sy.Start))
 
-			fl := mdlCond(isRem || m.Format != "", func() string { return core.ModelFormatLabel(m.Format) })
+			fl := mdlCond(isRem || m.Format != "", func() string { return core.ModelAssetFormatLabel(m) })
 			srcLbl, roLbl := installedModelSourceParts(isRem, m)
 			specTail := joinParts(nonEmptyStrings(params, archVal, ctxVal, srcLbl, roLbl))
 			hasDerived := ident.Derived != nil && mdlTrim(ident.Derived.ModelName) != ""
@@ -1066,7 +1066,7 @@ func (s *viewState) filterInstalledModelsWithEngine(models []core.ModelAsset, qu
 		if okM := fam == "all" || installedModelMatchesEngine(m, fam, def, engs); !okM || q == "" {
 			return okM
 		}
-		ps := []string{m.Name, modelLabel(m), m.Format, core.ModelFormatLabel(m.Format), m.Architecture, formatModelBrandArch(m.Architecture), inferModelQuantBadge(m.Name), m.Path, modelSourceDisplayLabel(m)}
+		ps := []string{m.Name, modelLabel(m), m.Format, core.ModelAssetFormatLabel(m), m.Architecture, formatModelBrandArch(m.Architecture), inferModelQuantBadge(m.Name), m.Path, modelSourceDisplayLabel(m)}
 		if e, ok := s.matchCatalogEntryForModel(m); ok {
 			ps = append(ps, e.Publisher, e.Parameters, e.Quantization, e.Summary, modelCatalogEngineLabel(e))
 		}
@@ -1158,10 +1158,10 @@ func (s *viewState) downloadTaskInCurrentWorkspace(tk core.DownloadTask) bool {
 	return tk.Kind == "polystrata" || tk.Kind == "polystrata_model" || root == "" || tk.OutDir == "" || (filepath.IsAbs(tk.OutDir) && err == nil)
 }
 func (s *viewState) downloadRetryActive(tk core.DownloadTask) bool {
-	pK := tk.Kind == "polystrata" || tk.Kind == "polystrata_model" || tk.Kind == core.ManagedStrataInstallMode
-	return slices.ContainsFunc(s.downloads, func(o core.DownloadTask) bool {
-		return o.TaskId != tk.TaskId && o.State == "downloading" && ((pK && (o.Kind == "polystrata" || o.Kind == "polystrata_model" || o.Kind == core.ManagedStrataInstallMode)) || (tk.Kind == o.Kind && tk.SourceUrl != "" && tk.SourceUrl == o.SourceUrl && s.downloadTaskInCurrentWorkspace(o)))
-	})
+	if tk.Kind == "polystrata" || tk.Kind == "polystrata_model" {
+		return slices.ContainsFunc(s.downloads, func(o core.DownloadTask) bool { return o.TaskId != tk.TaskId && o.State == "downloading" && (o.Kind == "polystrata" || o.Kind == "polystrata_model") })
+	}
+	return slices.ContainsFunc(s.downloads, func(o core.DownloadTask) bool { return o.TaskId != tk.TaskId && o.State == "downloading" && pick(tk.Kind == core.ManagedStrataInstallMode, o.Kind == core.ManagedStrataInstallMode, tk.Kind == o.Kind && tk.SourceUrl != "" && tk.SourceUrl == o.SourceUrl && s.downloadTaskInCurrentWorkspace(o)) })
 }
 func (s *viewState) downloadActions(tk core.DownloadTask, cancelling bool, cStore *cancellingDownloadsState) {
 	if tk.State == "downloading" || (s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == tk.TaskId) {

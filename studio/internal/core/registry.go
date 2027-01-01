@@ -1033,7 +1033,7 @@ func installationEntries(paths []string) []registryEntry {
 		family, displayName := "local", ""
 		if decl, ok := readInstallationDecl(p); ok && engine.Has(decl.Family) {
 			family = decl.Family
-			if family == "polystrata" || family == "llama-cpp" || filepath.Base(p) == "installation.json" {
+			if family == "polystrata" || family == "strata" || family == "llama-cpp" || filepath.Base(p) == "installation.json" {
 				displayName = installationDisplayName(p, decl)
 			}
 		} else if filepath.Base(p) == "installation.json" {

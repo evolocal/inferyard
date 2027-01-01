@@ -102,6 +102,7 @@
   "core.engine_catalog.model_format.ninfer": "NInfer 容器",
   "core.engine_catalog.model_format.polystrata_pack": "PolyStrata 模型包",
   "core.engine_catalog.model_format.strata": "Strata / GGUF",
+  "core.engine_catalog.model_format.strata_pack": "Strata 模型包",
   "core.engine_catalog.note.download_and_extract_register": "下载并解压后注册本地引擎。",
   "core.engine_catalog.note.download_extract_register": "下载解压后注册本地引擎。",
   "core.engine_catalog.note.gpu_archive_register": "按显卡下载对应压缩包后注册本地引擎。",

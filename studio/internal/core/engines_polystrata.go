@@ -775,15 +775,7 @@ func collectNonSymlinkDirFiles(root string, maxDepth int) (files []assetFileSize
 	return files
 }
 func resolveStrataConfigAssets(args []string, rawMap map[string]any, cwd, workDir, cfgDir, dataDir string, strict bool) ([]assetFileSize, []string, int64, bool) {
-	c, bases := strings.TrimSpace(cwd), []string(nil)
-	for _, d := range []string{pickStr(c == "", "", pickStr(filepath.IsAbs(c), c, filepath.Join(cmp.Or(strings.TrimSpace(workDir), cfgDir), c))), workDir, cfgDir, dataDir} {
-		if d = strings.TrimSpace(d); d != "" {
-			if info, err := os.Stat(d); err == nil && info.IsDir() {
-				bases = append(bases, d)
-			}
-		}
-	}
-	bases = uniqueCleanPaths(bases)
+	bases := strataConfigAssetBases(rawMap, cwd, workDir, cfgDir, dataDir, strict)
 	candsFor := func(rel string) (out []string) {
 		if filepath.IsAbs(rel) {
 			return []string{rel}
@@ -853,14 +845,14 @@ func resolveStrataConfigAssets(args []string, rawMap map[string]any, cwd, workDi
 			}
 		}
 	}
-	for fl, opt := range map[string][2]bool{"--model": {true, false}, "--native": {true, false}, "--draft-model": {true, false}, "--ple-gguf": {}, "--embd-gguf": {}, "--mmproj": {}, "--pack": {false, true}, "--mtp": {false, true}} {
+	for fl, opt := range map[string][2]bool{"--model": {true, false}, "--native": {true, false}, "--native-dense-gguf": {true, false}, "--draft-model": {true, false}, "--ple-gguf": {}, "--embd-gguf": {}, "--mmproj": {}, "--pack": {false, true}, "--mtp": {false, true}} {
 		for _, v := range extractAllStrataArgValues(args, fl) {
 			if _, err := strconv.Atoi(v); fl != "--mtp" || err != nil {
 				handleRef(v, fl, opt[0], opt[1])
 			}
 		}
 	}
-	for k, opt := range map[string][2]bool{"gguf": {true, false}, "gguf_path": {true, false}, "model_path": {true, false}, "weights_path": {true, false}, "model_dir": {true, true}, "pack_dir": {true, true}, "weights_dir": {true, true}, "tokenizer": {false, true}, "tokenizer_path": {false, true}, "tokenizer_dir": {false, true}, "vision": {}} {
+	for k, opt := range map[string][2]bool{"gguf": {true, false}, "gguf_path": {true, false}, "model_path": {true, false}, "weights_path": {true, false}, "model_dir": {true, true}, "pack_dir": {true, true}, "weights_dir": {true, true}, "tokenizer": {false, true}, "tokenizer_path": {false, true}, "tokenizer_dir": {false, true}, "qwen4_mtp": {false, true}, "qwen4_loop": {false, true}, "vision": {}} {
 		if v := strings.TrimSpace(mapString(pick(k == "vision", obj(rawMap["vision"]), rawMap), pickStr(k == "vision", "mmproj", k))); v != "" {
 			handleRef(v, "", opt[0], opt[1])
 		}
@@ -978,9 +970,10 @@ func scanPolystrataModelConfigs(installPaths, extraDataDirs []string) ([]registr
 		if strings.TrimSpace(cfg.Exe) == "" || cfg.Args == nil {
 			continue
 		}
+		packFam, base := inferStrataPackFamily(cfg.declFamily, cfg.resolved, cfg.rawMap), filepath.Base(cfg.resolved)
 		assetFiles, resolvedDirs, resident, assetOK := resolveStrataConfigAssets(cfg.Args, cfg.rawMap, cfg.Cwd, cfg.workDir, filepath.Dir(cfg.full), cfg.dataDir, true)
 		total, coveredPaths := int64(0), []string(nil)
-		if assetOK {
+		if assetOK = assetOK && (packFam != inferyard.StrataFamily || validateStrataConfigForScan(cfg, packFam)); assetOK {
 			for _, f := range assetFiles {
 				total, scope.coveredFiles[f.path], coveredPaths = total+f.size, true, append(coveredPaths, f.path)
 			}
@@ -997,9 +990,8 @@ func scanPolystrataModelConfigs(installPaths, extraDataDirs []string) ([]registr
 				}
 			}
 		}
-		base := filepath.Base(cfg.resolved)
 		disp := cmp.Or(strings.Join(strings.Fields(mapString(cfg.rawMap, "display_name")), " "), strings.Join(strings.Fields(mapString(cfg.rawMap, "model_name")), " "), strings.TrimSuffix(base, filepath.Ext(base)), base)
-		entries = append(entries, registryEntry{path: cfg.resolved, rawPath: cfg.full, source: l10n.TR("core.registry.source.polystrata_config"), displayName: disp, assetFiles: assetFiles, model: ModelAsset{Name: disp, Format: "strata_pack", PackFamily: inferStrataPackFamily(cfg.declFamily, cfg.resolved, cfg.rawMap), SizeBytes: optPositiveInt64(total), ResidentBytes: pick(assetOK && resident > 0 && resident < total, ptr(resident), (*int64)(nil)), ContextLength: ctxLen, Available: assetOK, Reason: pickStr(assetOK, "", "polystrata_config_model_missing"), CoveredPaths: coveredPaths}})
+		entries = append(entries, registryEntry{path: cfg.resolved, rawPath: cfg.full, source: l10n.TR("core.registry.source.polystrata_config"), displayName: disp, assetFiles: assetFiles, model: ModelAsset{Name: disp, Format: "strata_pack", PackFamily: packFam, SizeBytes: optPositiveInt64(total), ResidentBytes: pick(assetOK && resident > 0 && resident < total, ptr(resident), (*int64)(nil)), ContextLength: ctxLen, Available: assetOK, Reason: pickStr(assetOK, "", "polystrata_config_model_missing"), CoveredPaths: coveredPaths}})
 	}
 	return entries, scope
 }

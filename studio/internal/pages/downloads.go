@@ -351,7 +351,7 @@ func (v *viewState) isEngineFamilyDownloading(fam dlFam) bool {
 		return dlAny(fam.Releases, func(r dlRel) bool { return dlAny(r.Builds, okB) })
 	}
 	return dlAny(v.downloads, func(t dlTask) bool {
-		return dlAct(t.State) && ((fam.ID == "polystrata" && t.Kind == "polystrata") || ((t.Kind == "engine" || t.Kind == "engine_install") && v.downloadTaskInCurrentWorkspace(t) && (strings.HasPrefix(t.RequestedSourceUrl, fam.ID+":") || (fam.ID == "llama-cpp" && (t.DisplayName == "llama-server" || dlHas(dlLow(t.SourceUrl), "llama"))) || hasU(t.SourceUrl))))
+		return dlAct(t.State) && ((fam.ID == "polystrata" && t.Kind == "polystrata") || (fam.ID == inferyard.StrataFamily && t.Kind == core.ManagedStrataInstallMode) || ((t.Kind == "engine" || t.Kind == "engine_install") && v.downloadTaskInCurrentWorkspace(t) && (strings.HasPrefix(t.RequestedSourceUrl, fam.ID+":") || (fam.ID == "llama-cpp" && (t.DisplayName == "llama-server" || dlHas(dlLow(t.SourceUrl), "llama"))) || hasU(t.SourceUrl))))
 	})
 }
 func polystrataEngineRequestForBuild(rel core.EngineRelease, b core.EnginePlatformBuild) core.PolystrataSetupRequest {
@@ -389,8 +389,8 @@ func (v *viewState) startLocalEngineDownload(fam dlFam, rel dlRel, b dlBld, host
 	q := func(k string, fn func() (dlTask, *core.ApiError)) func() { return func() { v.dlTaskToast(k, fn) } }
 	_, hwDetail := v.engineHardwareIncompat(false, ndSnap{}, fam.ID, host)
 	if b.AcquireMode == core.EngineAcquireManagedSetup && (b.Platform == host || b.Platform == "any") && hwDetail == "" {
-		sm := core.ManagedStrataInstallMode
-		isB := func(t dlTask) bool { return dlAct(t.State) && (t.Kind == "polystrata" || t.Kind == sm) }
+		wantKind := pick(fam.ID == inferyard.StrataFamily, core.ManagedStrataInstallMode, "polystrata")
+		isB := func(t dlTask) bool { return dlAct(t.State) && t.Kind == wantKind }
 		sR, pR := strataEngineRequestForBuild(rel, b), polystrataEngineRequestForBuild(rel, b)
 		onS, onP := q("downloads.toast.queued", func() (dlTask, *core.ApiError) { return v.service.CreateStrataSetup(sR, nil) }), q("downloads.toast.polystrata_started", func() (dlTask, *core.ApiError) { return v.service.CreatePolystrataSetup(pR) })
 		return "install", dlAny(v.downloads, isB), pick(fam.ID == inferyard.StrataFamily, onS, onP)

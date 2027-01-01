@@ -283,7 +283,7 @@ func CheckNoPlaintextCredentials(payload map[string]any) error {
 
 func OrderedBases(payload map[string]any, bases []string, rejectSymlink bool) []string {
 	var ordered []string
-	if cwd := strTrim(payload, "cwd"); cwd != "" && fileio.IsDir(cwd) && (!rejectSymlink || !fileio.IsLinkedPath(cwd)) {
+	if cwd := resolvePayloadCwd(strTrim(payload, "cwd"), bases, rejectSymlink); cwd != "" {
 		ordered = append(ordered, cwd)
 	}
 	for _, b := range bases {
@@ -467,24 +467,21 @@ func ValidateQwen4Assets(payload map[string]any, modelAsset string, bases []stri
 	if ple := ArgValues(args, "--ple-gguf"); len(ple) != 1 || !hasPath(ple[0], 0) {
 		return missingErr
 	}
-	if raw := payload["qwen4_loop"]; raw != nil {
-		if s, ok := raw.(string); !ok || !hasPath(s, -1) {
-			return missingErr
-		}
+	if s, present, valid := optionalQwen4AssetRef(payload["qwen4_loop"]); !valid || (present && !hasPath(s, -1)) {
+		return missingErr
 	}
-	if raw := payload["qwen4_mtp"]; raw != nil {
-		s, ok := raw.(string)
+	if s, present, valid := optionalQwen4AssetRef(payload["qwen4_mtp"]); !valid {
+		return missingErr
+	} else if present {
 		resolved, mInfo, err := requireQwen4Path(s, bases, -1)
-		if !ok || err != nil || (!mInfo.IsDir() && !mInfo.Mode().IsRegular()) {
+		if err != nil || (!mInfo.IsDir() && !mInfo.Mode().IsRegular()) {
 			return missingErr
 		}
-		target := resolved
 		if mInfo.IsDir() {
-			if target = filepath.Join(resolved, "dense.bin"); qwen4Tier(payload) != "" {
-				target = filepath.Join(filepath.Dir(resolved), "mtp-q2_0.gguf")
+			if !hasValidQwen4MTPDir(resolved, payload) {
+				return missingErr
 			}
-		}
-		if tInfo, err := os.Stat(target); err != nil || !tInfo.Mode().IsRegular() || tInfo.Size() <= 0 {
+		} else if !hasRegularNonEmptyFile(resolved) {
 			return missingErr
 		}
 	}

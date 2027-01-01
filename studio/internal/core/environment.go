@@ -880,6 +880,9 @@ func compatibleStandaloneEngineWithHW(model ModelAsset, eng EngineAsset, osVer, 
 		return model.PackFamily == "" || model.PackFamily == fam
 	case engine.ModelFormatGGUF:
 		if caps.RequiresRuntimeConfig {
+			if fam == inferyard.StrataFamily {
+				return strings.EqualFold(strings.TrimSpace(model.Architecture), "muse-glimmer")
+			}
 			return fam == inferyard.PolystrataFamily && slices.Contains(polystrataSupportedGGUFArchs, model.Architecture)
 		}
 		return true

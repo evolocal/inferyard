@@ -569,7 +569,7 @@ func (v *viewState) swpComboSelection() {
 		return swpPickItem{e.Name, computeBackendChoiceLabel(e.Name, b), func() { engineIconBox(v.engineIconHint(e.Name), 22, t.Radius.SM) }, func() { computeBackendBadge(b) }}
 	})
 	mdlItems := swpSlice(models, func(m swpMA) swpPickItem {
-		tag := core.ModelFormatLabel(m.Format)
+		tag := core.ModelAssetFormatLabel(m)
 		return swpPickItem{m.Name, modelLabel(m), func() { modelIconBox(v.modelIconHint(m.Name), 22, t.Radius.SM) }, func() { swpBadges(swpBadgeSpec{tag != "", tag, swpSN, badgeOutline}) }}
 	})
 	pickedEng, pickedMdl, eT, mT := 0, 0, tr("sweep.combo.engines"), tr("sweep.combo.models")

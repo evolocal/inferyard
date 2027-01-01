@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"inferyard/internal/engine"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 )
@@ -312,24 +311,8 @@ func pickURLEvalEngineBuild(family, plat string) (EngineFamilyCatalog, EngineRel
 }
 
 func (s *Service) activeEngineDownloadForFamily(family string) (DownloadTask, bool) {
-	want := strings.ToLower(strings.TrimSpace(family))
-	if want == "" {
-		return DownloadTask{}, false
-	}
-	tokens := []string{want}
-	if drv, ok := engine.Lookup(want); ok {
-		for _, raw := range append(drv.Aliases(), drv.Meta().DisplayName, drv.Protocol().ServeBinaryHint) {
-			if tok := strings.ToLower(strings.TrimSpace(raw)); tok != "" {
-				tokens = append(tokens, tok)
-			}
-		}
-	}
 	for _, d := range s.Downloads() {
-		if terminal(d.State) || (d.Kind != "engine" && d.Kind != "engine_update") {
-			continue
-		}
-		hay := strings.ToLower(strings.Join([]string{d.DisplayName, d.OutName, d.RequestedSourceUrl, d.SourceUrl}, " "))
-		if slices.ContainsFunc(tokens, func(tok string) bool { return strings.Contains(hay, tok) }) {
+		if urlEvalDownloadMatchesFamily(d, family) {
 			return d, true
 		}
 	}
@@ -352,7 +335,9 @@ func (s *Service) ensureLocalURLEvalEngine(ctx context.Context, taskID, outDir, 
 			return "", false, Err("not_found")
 		}
 		var apiErr *ApiError
-		if build.CanManagedVenvInstallOn(plat) {
+		if build.AcquireMode == EngineAcquireManagedSetup {
+			engTask, apiErr = s.startURLEvalManagedSetup(fam, rel, build)
+		} else if build.CanManagedVenvInstallOn(plat) {
 			engTask, apiErr = s.CreateManagedEngineInstall(ctx, ManagedEngineInstallRequest{Family: fam.ID, ReleaseID: rel.ID, BuildID: build.ID, TargetPlatform: plat})
 		} else if src := strings.TrimSpace(build.PrimaryURL()); src != "" {
 			engTask, apiErr = s.CreateEngineDownload(src, "")

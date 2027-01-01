@@ -102,6 +102,7 @@
   "core.engine_catalog.model_format.ninfer": "NInfer Container",
   "core.engine_catalog.model_format.polystrata_pack": "PolyStrata Pack",
   "core.engine_catalog.model_format.strata": "Strata / GGUF",
+  "core.engine_catalog.model_format.strata_pack": "Strata Pack",
   "core.engine_catalog.note.download_and_extract_register": "Download and extract, then register the local engine.",
   "core.engine_catalog.note.download_extract_register": "Download, extract, and register the local engine.",
   "core.engine_catalog.note.gpu_archive_register": "Download the archive matching your GPU, then register the local engine.",
