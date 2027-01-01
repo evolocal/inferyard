@@ -373,9 +373,10 @@ class ReleaseR2GuardAndPublishTests(unittest.TestCase):
 
         for job_hdr in ("r2-preflight-estimate:", "candidate-r2-preflight:", "cache-safety-window:", "post-release-cleanup:"):
             self.assertIn(f"\n  {job_hdr}\n", release_yml)
-        est_job = release_yml.split("\n  r2-preflight-estimate:\n", 1)[1].split("\n  build-cli:\n", 1)[0]
-        for tok in ("needs.metadata.outputs.allow_release == 'true'", "inputs.draft == true", "inputs.candidate_only == true"):
-            self.assertIn(tok, est_job)
+        est_job = release_yml.split("\n  r2-preflight-estimate:\n", 1)[1].split("\n  studio:\n", 1)[0]
+        self.assertIn("if: ${{ false }}", est_job)
+        self.assertNotIn("inputs.draft", release_yml)
+        self.assertNotIn("inputs.candidate_only", release_yml)
         cand_job = release_yml.split("\n  candidate-r2-preflight:\n", 1)[1].split("\n  github-release:\n", 1)[0]
         self.assertIn("--public-only", cand_job)
         self.assertNotIn("environment: github-release", cand_job)

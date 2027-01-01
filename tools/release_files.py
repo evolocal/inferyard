@@ -24,33 +24,20 @@ class ReleaseContext:
     branch_name: str | None = None
     tag_name: str | None = None
     pr_url: str | None = None
-    merged: bool = False
-    merge_sha: str | None = None
+    pr_head: str = ""
+    fix_pr: str | None = None
+    source_commit: str | None = None
 
 
 def print_recovery_hint(ctx: ReleaseContext) -> None:
-    if ctx.merged and ctx.tag_name:
-        target = f" {ctx.merge_sha}" if ctx.merge_sha else ""
-        print(
-            f"Recovery: PR {ctx.pr_url} is already merged on main.\n"
-            f"  git fetch origin main && git checkout main && git pull --ff-only origin main\n"
-            f"  git tag -a {ctx.tag_name}{target} -m 'Release {ctx.tag_name}' && git push origin {ctx.tag_name}",
-            file=sys.stderr,
-        )
-    elif ctx.pr_url and ctx.tag_name:
-        print(
-            f"Recovery: Release PR is open at {ctx.pr_url}.\n"
-            f"  gh pr merge {ctx.pr_url} --auto --squash --delete-branch\n"
-            f"  git fetch origin main && git checkout main && git pull --ff-only origin main\n"
-            f"  git tag -a {ctx.tag_name} <merge_sha> -m 'Release {ctx.tag_name}' && git push origin {ctx.tag_name}",
-            file=sys.stderr,
-        )
+    if ctx.pr_url and ctx.tag_name:
+        command = f"mise run release {ctx.tag_name[1:]} --resume {ctx.pr_url}"
+        for option, value in (("--pr-head", ctx.pr_head), ("--fix-pr", ctx.fix_pr), ("--source-commit", ctx.source_commit)):
+            if value:
+                command += f" {option} {value}"
+        print(f"Inspect the existing PR and release state before retrying.\n  {command}", file=sys.stderr)
     elif ctx.branch_name:
-        print(
-            f"Recovery: local branch {ctx.branch_name} may still exist with uncommitted edits.\n"
-            f"  git status && git restore --staged --worktree . && git checkout main && git branch -D {ctx.branch_name}",
-            file=sys.stderr,
-        )
+        print(f"Inspect git status and any existing PR for {ctx.branch_name} before retrying.", file=sys.stderr)
 
 
 def print_dry_run(
@@ -65,7 +52,7 @@ def print_dry_run(
     print("\n".join(bullets) if bullets else "  (no commits since previous tag; pass --notes)")
     if warnings:
         print("\nPreflight warnings:\n" + "\n".join(f"  ! {w}" for w in warnings))
-    mode = "prepare-only (local commit)" if prepare_only else "PR -> squash merge -> tag -> watch CI"
+    mode = "prepare-only (local commit)" if prepare_only else "version PR -> wait for owner merge -> pin candidate source"
     print(f"\nMode: {mode}")
 
 

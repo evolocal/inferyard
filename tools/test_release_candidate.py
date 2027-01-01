@@ -159,25 +159,34 @@ class ReleaseCandidateTests(unittest.TestCase):
                 digest = hashlib.sha256(b"linux-tarball").hexdigest()
                 (dest / "SHA256SUMS").write_text(f"{digest}  {asset.name}\n", encoding="utf-8")
                 (dest / "candidate-manifest.json").write_text(
-                    json.dumps({"version": "0.0.68", "source_commit": _TEST_COMMIT, "mode": "ci-release-candidate"}),
+                    json.dumps({"version": "0.0.68", "source_commit": _TEST_COMMIT, "mode": "ci-release-candidate",
+                                "schema_version": 2, "run_id": 999, "run_attempt": 2}),
                     encoding="utf-8",
                 )
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
             summary = rc.fetch_ci_candidate(
-                root, out, repo="evolocal/inferyard", run_id="999", expect_commit=_TEST_COMMIT, runner=fake_gh
+                root, out, repo="evolocal/inferyard", run_id="999", run_attempt=2, expect_commit=_TEST_COMMIT, runner=fake_gh
             )
             self.assertEqual(summary["verified_count"], 1)
             self.assertEqual(len(summary["staged_scripts"]), len(rc.SMOKE_SCRIPT_RELPATHS))
             self.assertIn("scripts/release_gate_peer.py", summary["staged_scripts"])
             self.assertTrue((out / "scripts/SHA256SUMS").is_file())
-            self.assertIn("release-candidate", seen_cmds[0])
+            self.assertIn("release-candidate-2", seen_cmds[0])
+            with self.assertRaises(rc.CandidateError):
+                rc.fetch_ci_candidate(root, out, repo="evolocal/inferyard", run_id="999", runner=fake_gh)
 
             out2 = Path(td) / "draft-out"
             rc.fetch_ci_candidate(
                 root, out2, repo="evolocal/inferyard", tag="v0.0.68", include_scripts=False, runner=fake_gh
             )
             self.assertEqual(seen_cmds[1][:3], ["gh", "release", "download"])
+            with self.assertRaisesRegex(rc.CandidateError, "full --expect-commit"):
+                rc.fetch_ci_candidate(root, out, repo="evolocal/inferyard", run_id="999", run_attempt=2,
+                                      expect_commit=_TEST_COMMIT[:8], runner=fake_gh)
+            with self.assertRaisesRegex(rc.CandidateError, "requested run"):
+                rc.fetch_ci_candidate(root, Path(td) / "stale", repo="evolocal/inferyard", run_id="999",
+                                      run_attempt=3, expect_commit=_TEST_COMMIT, runner=fake_gh)
 
             with self.assertRaisesRegex(rc.CandidateError, "exactly one"):
                 rc.fetch_ci_candidate(root, out, repo="evolocal/inferyard", runner=fake_gh)
