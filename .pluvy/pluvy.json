@@ -32,7 +32,7 @@
         "*_test.go",
         "scripts/test_*.py",
         "studio/scripts/test_*.py",
-        "studio/tests/ui/test_*.py",
+        "*/tests/*",
         "tools/test_[!rw]*.py",
         "tools/test_r[!e]*.py",
         "tools/test_re[!l]*.py",
