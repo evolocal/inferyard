@@ -54,7 +54,7 @@ func TestDistributionAndRequestTiming(t *testing.T) {
 	}
 }
 
-func TestQualityObservationsThroughputAndFirstBody(t *testing.T) {
+func TestQualitySummaryBuildObservationsThroughputAndFirstBody(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 	validScore := func(cat, state string) map[string]any {
 		return map[string]any{

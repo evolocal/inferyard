@@ -39,7 +39,7 @@ func TestDotsEngineVariants(t *testing.T) {
 	}
 }
 
-func TestChartsAndPipelineRail(t *testing.T) {
+func TestChartsAndPipelineCard(t *testing.T) {
 	grp, st := &ResourceHoverGroupState{}, &ChartState{}
 	data := ChartData{
 		Labels: []string{"10:00", "10:01", "10:02", "10:03"},

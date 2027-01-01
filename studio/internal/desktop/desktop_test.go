@@ -64,7 +64,7 @@ func TestDesktopNotifications(t *testing.T) {
 	}
 }
 
-func TestProjectTrayServicesAndProgress(t *testing.T) {
+func TestProjectServicesAndProgress(t *testing.T) {
 	services := []core.EngineState{
 		{ServiceID: "s1", ModelName: "Qwen3-8B", EngineName: "llama.cpp", Family: "llama-cpp", State: "running", Port: 8081, Endpoint: "http://0.0.0.0:8081", LANAccess: true},
 		{ServiceID: "s2", ModelName: "SmolLM2", EngineName: "mlx-lm", Family: "mlx-lm", State: "running", Port: 8082, Endpoint: "http://127.0.0.1:8082"},

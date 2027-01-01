@@ -125,7 +125,7 @@ func TestPropCompositeRowAndCardAXSubtreeNonPruning(t *testing.T) {
 	})
 }
 
-func TestPropDisabledSelectFieldAXPopupRoleAndValue(t *testing.T) {
+func TestPropDisabledSelectFieldStableHintWithMinHAXPopupRoleAndValue(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		name := rapid.SampledFrom([]string{"Engine", "Model", "推理引擎", "目标模型"}).Draw(rt, "name")
 		desc := rapid.SampledFrom([]string{"", "Select an engine first", "请先安装引擎"}).Draw(rt, "desc")
@@ -144,7 +144,7 @@ func TestPropDisabledSelectFieldAXPopupRoleAndValue(t *testing.T) {
 		for i := range tt.AccessAll() {
 			n := tt.AccessAll()[i]
 			if n.Role == ui.RoleMenuButton && n.Name == name {
-				rt.Fatalf("disabledSelectField exposed RoleMenuButton instead of RolePopUpButton")
+				rt.Fatalf("disabledSelectFieldStableHintWithMinH exposed RoleMenuButton instead of RolePopUpButton")
 			}
 			if n.Role == ui.RolePopUpButton && n.Name == name {
 				cp := n
@@ -155,16 +155,16 @@ func TestPropDisabledSelectFieldAXPopupRoleAndValue(t *testing.T) {
 			rt.Fatalf("missing RolePopUpButton named %q", name)
 		}
 		if !found.Disabled {
-			rt.Fatalf("disabledSelectField %q must have Disabled=true", name)
+			rt.Fatalf("disabledSelectFieldStableHintWithMinH %q must have Disabled=true", name)
 		}
 		if found.Value != placeholder {
-			rt.Fatalf("disabledSelectField %q Value=%q want=%q", name, found.Value, placeholder)
+			rt.Fatalf("disabledSelectFieldStableHintWithMinH %q Value=%q want=%q", name, found.Value, placeholder)
 		}
 		beforeNodes := len(tt.AccessAll())
 		tt.ClickAt(found.Bounds.Center())
 		tt.Frame()
 		if len(tt.AccessAll()) != beforeNodes {
-			rt.Fatalf("clicking disabledSelectField altered AX tree node count: %d -> %d", beforeNodes, len(tt.AccessAll()))
+			rt.Fatalf("clicking disabledSelectFieldStableHintWithMinH altered AX tree node count: %d -> %d", beforeNodes, len(tt.AccessAll()))
 		}
 	})
 }

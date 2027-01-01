@@ -323,7 +323,7 @@ func TestRecommendationSteadyStateCalibratedMemoryAndDiskExempt(t *testing.T) {
 	}
 }
 
-func TestBuildSpotlightDeduplicatesBaseModelGroup(t *testing.T) {
+func TestRecommendCatalogFrontierSelectionAndRoles(t *testing.T) {
 	cat, ev, hw := rankedFixture()
 	mkFam := func(id string, passed int, speed float64, memGiB int64) RawModel {
 		ev[id] = []RawEvidence{rankedMeasurement("llama-cpp", passed, speed)}

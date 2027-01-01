@@ -264,7 +264,7 @@ func TestPropSweepFileIOAtomicityAndLoadInterleaved(t *testing.T) {
 		})
 	})
 
-	t.Run("load_sweep_interleaved_never_downgrades_just_completed", func(t *testing.T) {
+	t.Run("load_sweep_never_downgrades_just_completed", func(t *testing.T) {
 		terminals := []string{SweepStateCompleted, SweepStateCancelled, SweepStateInterrupted}
 		rapid.Check(t, func(rt *rapid.T) {
 			ws := t.TempDir()

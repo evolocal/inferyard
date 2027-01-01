@@ -69,7 +69,7 @@ func TestPropMatrixStateLoadRejectsAnyPlanSHAMismatch(t *testing.T) {
 	})
 }
 
-func TestPropMatrixEncodeTrialRowUsesRunIDNotRunPath(t *testing.T) {
+func TestPropMatrixTrialRowUsesRunIDNotRunPath(t *testing.T) {
 	idGen := rapid.StringMatching(`[a-z0-9_-]{1,16}`)
 	statuses := []string{"pending", "running", "done", "failed", "smoke_blocked"}
 

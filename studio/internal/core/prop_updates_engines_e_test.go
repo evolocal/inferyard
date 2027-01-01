@@ -382,7 +382,7 @@ func TestPropEngineReceiptResolutionAndCandidateArgs(t *testing.T) {
 	})
 }
 
-func TestPropEngineCheckKeySymlinkLibsAndReceiptChanges(t *testing.T) {
+func TestPropLibraryFingerprintSymlinkLibsAndReceiptChanges(t *testing.T) {
 	libExt := map[string]string{"windows": ".dll", "linux": ".so"}[runtime.GOOS]
 	if libExt == "" {
 		libExt = ".dylib"

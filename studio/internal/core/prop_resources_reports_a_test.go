@@ -319,7 +319,7 @@ func TestPropAggregateRFC3339SortCanonicalPathAndResumableIsolation(t *testing.T
 		})
 	})
 
-	t.Run("canonical_run_path_key_and_scan_symlink_parity", func(t *testing.T) {
+	t.Run("clean_or_canonical_and_scan_symlink_parity", func(t *testing.T) {
 		base := t.TempDir()
 		realRoot := filepath.Join(base, "real-results")
 		ws := filepath.Join(base, "ws")

@@ -69,7 +69,7 @@ func TestPropWorkspaceCleanupDirectChildAndActiveEngineLogs(t *testing.T) {
 		})
 	})
 
-	t.Run("collect_workspace_logs_boundary", func(t *testing.T) {
+	t.Run("clean_workspace_artifacts_logs_boundary", func(t *testing.T) {
 		rapid.Check(t, func(rt *rapid.T) {
 			base := t.TempDir()
 			ws := filepath.Join(base, "ws")

@@ -269,7 +269,7 @@ func TestPropHostLockStateMachineAndPostPublishConsistency(t *testing.T) {
 	})
 }
 
-func TestPropHostLockPublishNoReplaceAtomicity(t *testing.T) {
+func TestPropHostLockPublishStateBytesExclusiveAtomicity(t *testing.T) {
 	base := t.TempDir()
 
 	rapid.Check(t, func(rt *rapid.T) {

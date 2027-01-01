@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestWindowsEnvironmentQualificationAndPowerPolicy(t *testing.T) {
+func TestWindowsEnvironmentAssessmentAndPowerPolicy(t *testing.T) {
 	winSnap := func(ac any, plan any) map[string]any {
 		m := map[string]any{
 			"platform":           "Windows",
