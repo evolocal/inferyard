@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -459,33 +460,33 @@ class NightlyCITests(unittest.TestCase):
             return
         script = _extract_step_script(".github/workflows/hardware-train.yml", "Build release Studio binary and run Linux AT-SPI smoke")
 
-        def run_linux_step(*, smoke_rc: int, display: str = "", dbus: str = "", sys_gi: bool = False) -> tuple[int, str, str, list[str]]:
+        def run_linux_step(*, smoke_rc: int, display: str = "", dbus: str = "", sys_gi: bool = False, with_xvfb: bool = True) -> tuple[int, str, str, list[str]]:
             with tempfile.TemporaryDirectory() as tmp:
-                bin_dir, runner_temp, log_file = Path(tmp) / "bin", Path(tmp) / "temp", Path(tmp) / "calls.log"
-                bin_dir.mkdir(); runner_temp.mkdir()
+                bin_dir, tools_dir, runner_temp, log_file = Path(tmp) / "bin", Path(tmp) / "tools", Path(tmp) / "temp", Path(tmp) / "calls.log"
+                bin_dir.mkdir(); tools_dir.mkdir(); runner_temp.mkdir()
+                for tool in ("bash", "env", "mkdir", "rm"): (tools_dir / tool).symlink_to(shutil.which(tool) or f"/usr/bin/{tool}")
                 sys_py = bin_dir / "sys-python3"
-                sys_py.write_text(f'#!/bin/sh\n[ "$1" = "-c" ] && exit {0 if sys_gi else 1}\necho "syspy:${{GIO_USE_VFS:-}}:$*" >> "$STUB_LOG"\nexit "$STUB_SMOKE_RC"\n', encoding="utf-8")
-                sys_py.chmod(0o755)
-                for name, body in (
-                    ("mise", '#!/bin/sh\necho "mise:${GIO_USE_VFS:-}:$*" >> "$STUB_LOG"\ncase "$*" in *smoke_linux_atspi.py*) exit "$STUB_SMOKE_RC" ;; esac\nexit 0\n'),
-                    ("xvfb-run", '#!/bin/sh\necho "xvfb-run:$1:$2:$3" >> "$STUB_LOG"\nshift 3\nexec "$@"\n'),
-                    ("dbus-run-session", '#!/bin/sh\necho "dbus-run-session:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n'),
-                ):
-                    (bin_dir / name).write_text(body, encoding="utf-8"); (bin_dir / name).chmod(0o755)
-                env = {**{k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "RUNNER_TEMP": str(runner_temp), "STUB_LOG": str(log_file), "STUB_SMOKE_RC": str(smoke_rc), "LINUX_ATSPI_PYTHON": str(sys_py), **({"DISPLAY": display} if display else {}), **({"DBUS_SESSION_BUS_ADDRESS": dbus} if dbus else {})}
+                sys_py.write_text(f'#!/bin/sh\n[ "$1" = "-c" ] && exit {0 if sys_gi else 1}\necho "syspy:${{GIO_USE_VFS:-}}:$*" >> "$STUB_LOG"\nexit "$STUB_SMOKE_RC"\n', encoding="utf-8"); sys_py.chmod(0o755)
+                stubs = {"mise": '#!/bin/sh\necho "mise:${GIO_USE_VFS:-}:$*" >> "$STUB_LOG"\ncase "$*" in *smoke_linux_atspi.py*) echo "mise-env:${WAYLAND_DISPLAY:-unset}:${DISPLAY:-unset}:${GDK_BACKEND:-unset}:${HYPRLAND_INSTANCE_SIGNATURE:-unset}:${XDG_SESSION_TYPE:-unset}:${XDG_CURRENT_DESKTOP:-unset}:${GDK_SCALE:-unset}" >> "$STUB_LOG"; exit "$STUB_SMOKE_RC" ;; esac\nexit 0\n', "dbus-run-session": '#!/bin/sh\necho "dbus-run-session:$1" >> "$STUB_LOG"\nshift\nexec "$@"\n', **({"xvfb-run": '#!/bin/sh\necho "xvfb-run:$1:$2:$3" >> "$STUB_LOG"\necho "xvfb-env:${WAYLAND_DISPLAY:-unset}:${DISPLAY:-unset}:${GDK_BACKEND:-unset}:${DBUS_SESSION_BUS_ADDRESS:-unset}:${XDG_SESSION_TYPE:-unset}:${XDG_CURRENT_DESKTOP:-unset}:${HYPRLAND_INSTANCE_SIGNATURE:-unset}:${GDK_SCALE:-unset}" >> "$STUB_LOG"\nshift 3\nexec "$@"\n'} if with_xvfb else {})}
+                for name, body in stubs.items(): (bin_dir / name).write_text(body, encoding="utf-8"); (bin_dir / name).chmod(0o755)
+                base_env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "GDK_BACKEND", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "HYPRLAND_INSTANCE_SIGNATURE", "GDK_SCALE")}
+                base_env.update({"WAYLAND_DISPLAY": "wayland-1", "GDK_BACKEND": "wayland,x11,*", "XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "Hyprland", "HYPRLAND_INSTANCE_SIGNATURE": "sig-desktop", "GDK_SCALE": "2"})
+                env = {**base_env, "PATH": f"{bin_dir}:{tools_dir}", "RUNNER_TEMP": str(runner_temp), "STUB_LOG": str(log_file), "STUB_SMOKE_RC": str(smoke_rc), "LINUX_ATSPI_PYTHON": str(sys_py), **({"DISPLAY": display} if display else {}), **({"DBUS_SESSION_BUS_ADDRESS": dbus} if dbus else {})}
                 res = subprocess.run(["bash", "--noprofile", "--norc", "-c", script], env=env, capture_output=True, text=True, check=False)
                 return res.returncode, res.stdout, res.stderr, (log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else [])
 
+        stripped_env, stripped_smoke_env = "xvfb-env" + ":unset" * 8, "mise-env" + ":unset" * 7
         rc0, out0, err0, calls0 = run_linux_step(smoke_rc=0)
-        self.assertEqual((rc0, "::warning::" in out0, "::error::" in err0, "xvfb-run:-a:-s:-screen 0 1440x900x24" in calls0, "dbus-run-session:--" in calls0), (0, False, False, True, True))
+        self.assertEqual((rc0, "::warning::" in out0, "::error::" in err0, "xvfb-run:-a:-s:-screen 0 1440x900x24" in calls0, "dbus-run-session:--" in calls0, stripped_env in calls0), (0, False, False, True, True, True))
         self.assertTrue(any(c.startswith("mise:local:exec -- python studio/tests/ui/smoke_linux_atspi.py") for c in calls0))
         rc_sys, out_sys, err_sys, calls_sys = run_linux_step(smoke_rc=0, sys_gi=True)
-        self.assertEqual((rc_sys, "::warning::" in out_sys, "::error::" in err_sys), (0, False, False))
+        self.assertEqual((rc_sys, "::warning::" in out_sys, "::error::" in err_sys, stripped_env in calls_sys), (0, False, False, True))
         self.assertTrue(any(c.startswith("syspy:local:studio/tests/ui/smoke_linux_atspi.py") for c in calls_sys))
-        rc_dbus, _, _, calls_dbus = run_linux_step(smoke_rc=0, dbus="unix:path=/tmp/bus")
-        self.assertEqual((rc_dbus, "xvfb-run:-a:-s:-screen 0 1440x900x24" in calls_dbus, any(c.startswith("dbus-run-session:") for c in calls_dbus)), (0, True, False))
-        rc_disp, _, _, calls_disp = run_linux_step(smoke_rc=0, display=":0")
-        self.assertEqual((rc_disp, any(c.startswith("xvfb-run:") for c in calls_disp)), (0, False))
+        for kwargs in ({"dbus": "unix:path=/tmp/bus"}, {"display": ":0"}, {"display": ":0", "dbus": "unix:path=/tmp/bus"}):
+            rc_case, _, _, calls_case = run_linux_step(smoke_rc=0, **kwargs)
+            self.assertEqual((rc_case, "xvfb-run:-a:-s:-screen 0 1440x900x24" in calls_case, any(c.startswith("dbus-run-session:") for c in calls_case), stripped_env in calls_case, stripped_smoke_env in calls_case), (0, True, True, True, True))
+        rc_missing, _, err_missing, calls_missing = run_linux_step(smoke_rc=0, with_xvfb=False)
+        self.assertEqual((rc_missing, "::error::" in err_missing, "xvfb-run" in err_missing, any("smoke_linux_atspi.py" in c for c in calls_missing)), (1, True, True, False))
         for fail_rc in (75, 76, 1):
             with self.subTest(fail_rc=fail_rc):
                 rc_fail, out_fail, err_fail, _ = run_linux_step(smoke_rc=fail_rc)
