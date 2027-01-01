@@ -14,9 +14,6 @@ on:
         description: Verified SHA-256 of the published SHA256SUMS file
         type: string
         required: true
-      retirement_sha256:
-        description: Optional approved plan digest for blobs retired at least seven days ago
-        type: string
       apply:
         description: Apply the verified plan. Leave unchecked to preview without writing.
         type: boolean
@@ -59,12 +56,11 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          RETIREMENT_SHA256: ${{ inputs.retirement_sha256 }}
           APPLY: ${{ inputs.apply }}
         run: |
-          args=(--tag "$TAG" --out "$RUNNER_TEMP/recovery" --retirement-sha256 "$RETIREMENT_SHA256")
+          args=(--tag "$TAG" --out "$RUNNER_TEMP/recovery")
           if [ "$APPLY" = true ]; then args+=(--apply); fi
-          mise exec -- python tools/release_retention.py "${args[@]}"
+          mise exec -- python tools/release_backfill.py "${args[@]}"
       - name: Verify public CORS, update manifest, GitHub fallback and engine mirror
         if: inputs.apply
         run: |
