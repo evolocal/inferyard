@@ -10,6 +10,11 @@ import (
 	"sync"
 )
 
+const (
+	publicAggregateOrderQuery  = "suite=neq." + SVGSuite + "&order=sample_count.desc,artifact_id.asc,hardware_class.asc,engine.asc,backend.asc,suite.asc,bundle_version.asc,reasoning_mode.asc,speed_metric.asc,agent_id.asc,context_tier.asc,scenario_id.asc,scorer_version.asc"
+	publicSubmissionOrderQuery = "suite=neq." + SVGSuite + "&order=verified_at.desc,id.desc"
+)
+
 type publicBenchmarksEdgePayload struct {
 	Aggregates      []AggregateEntry   `json:"aggregates"`
 	Submissions     []PublicSubmission `json:"submissions"`
@@ -136,6 +141,17 @@ func fetchPublicBenchmarksFromEdge(ctx context.Context, client *http.Client, end
 	}
 	publicBenchmarksEdgeCacheMu.Unlock()
 	return res, false, nil
+}
+
+func projectionOrderQuery(query, cols string) string {
+	colList := strings.Split(strings.ReplaceAll(cols, " ", ""), ",")
+	for _, col := range []string{"scenario_id", "context_tier", "agent_id"} {
+		token := "," + col + ".asc"
+		if strings.Contains(query, token) && !slices.Contains(colList, col) {
+			query = strings.ReplaceAll(query, token, "")
+		}
+	}
+	return query
 }
 
 func fetchPublicBenchmarksPostgREST(ctx context.Context, client *http.Client) (PublicBenchmarksResult, error) {
