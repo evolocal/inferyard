@@ -658,6 +658,29 @@ jobs:
           path: /tmp/engine-gate-finalize
           if-no-files-found: warn
           retention-days: 14
+      - name: Clean up ephemeral R2 staging objects
+        if: always() && github.ref == 'refs/heads/main' && inputs.dry_run != true && needs.plan.outputs.engine_should_run == 'true'
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
+            exit 0
+          fi
+          args=(
+            tools/engine_gate/r2_staging.py cleanup
+            --bucket "${R2_BUCKET}"
+            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            --max-age-hours 24
+          )
+          if [ -f /tmp/engine-gate-artifacts/engine-gate-candidate/r2-staged-keys.json ]; then
+            args+=(--staged-manifest /tmp/engine-gate-artifacts/engine-gate-candidate/r2-staged-keys.json)
+          fi
+          mise exec -- python "${args[@]}"
       - name: Sync promoted verified engines to Cloudflare R2
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.dry_run != true && ((steps.finalize.outputs.promoted_count != '' && steps.finalize.outputs.promoted_count != '0') || steps.finalize.outputs.pr_merged == 'true') }}
         shell: bash
@@ -783,29 +806,6 @@ jobs:
           AWAITING_TRACKS: ${{ steps.finalize.outputs.awaiting_runner_tracks }}
         run: |
           echo "::warning::Engine gate left ${AWAITING_COUNT} track(s) unverified (AWAIT_RUNNER): ${AWAITING_TRACKS}. Inspect engine-gate-finalize/heal-plan.md and self-hosted host lock state."
-      - name: Clean up ephemeral R2 staging objects
-        if: always() && github.ref == 'refs/heads/main' && inputs.dry_run != true && needs.plan.outputs.engine_should_run == 'true'
-        shell: bash
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_BUCKET}" ] || [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ]; then
-            exit 0
-          fi
-          args=(
-            tools/engine_gate/r2_staging.py cleanup
-            --bucket "${R2_BUCKET}"
-            --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-            --max-age-hours 24
-          )
-          if [ -f /tmp/engine-gate-artifacts/engine-gate-candidate/r2-staged-keys.json ]; then
-            args+=(--staged-manifest /tmp/engine-gate-artifacts/engine-gate-candidate/r2-staged-keys.json)
-          fi
-          mise exec -- python "${args[@]}"
 
   cleanup-source-staging:
     name: Clean up ephemeral R2 source archive

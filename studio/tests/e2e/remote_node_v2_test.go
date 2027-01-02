@@ -812,7 +812,7 @@ func TestRemoteNodeUnifiedUXLifecycle(t *testing.T) {
 	reg = core.ProjectNodeRegistry(snap)
 	require(t, len(reg.Engines) == 1 && reg.Engines[0].Name == "llama-cpp · b9000", "expected llama-cpp · b9000: %+v", reg.Engines)
 
-	startedSvc, apiErr := svc.StartTargetService(ctx, nodeID, core.StandaloneStartRequest{Model: DisplayName, Engine: "llama-cpp · b9000", ContextSize: 8192})
+	startedSvc, apiErr := svc.StartTargetService(ctx, nodeID, core.StandaloneStartRequest{Model: DisplayName, Engine: "llama-cpp · b9000", ContextSize: 8192, Port: freePortInt(t)})
 	mustAPI(t, apiErr, "StartTargetService\nagent:\n%s", agentOut.String())
 	runningSvc := waitRemoteServiceRunning(t, svc, nodeID, startedSvc.ServiceID, agentOut)
 	require(t, runningSvc.Port > 0 && runningSvc.ServedModel != "", "expected port/served_model: %+v", runningSvc)

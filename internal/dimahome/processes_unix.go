@@ -113,7 +113,7 @@ func listLinuxProcFS() ([]procEntry, error) {
 			continue
 		}
 		ppid, alive := readLinuxProcStat(filepath.Join("/proc", ent.Name(), "stat"))
-		if !alive {
+		if !alive && !isLinuxProcessAlive("/proc", pid) {
 			continue
 		}
 		out = append(out, procEntry{
@@ -183,8 +183,7 @@ func isPIDAlive(pid int) bool {
 		return false
 	}
 	if runtime.GOOS == "linux" {
-		_, alive := readLinuxProcStat(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-		return alive
+		return isLinuxProcessAlive("/proc", pid)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -194,4 +193,21 @@ func isPIDAlive(pid int) bool {
 	}
 	state := strings.TrimSpace(string(out))
 	return state != "" && !strings.HasPrefix(state, "Z")
+}
+
+func isLinuxProcessAlive(procRoot string, pid int) bool {
+	procDir := filepath.Join(procRoot, strconv.Itoa(pid))
+	if _, alive := readLinuxProcStat(filepath.Join(procDir, "stat")); alive {
+		return true
+	}
+	tasks, err := os.ReadDir(filepath.Join(procDir, "task"))
+	if err != nil {
+		return false
+	}
+	for _, task := range tasks {
+		if _, alive := readLinuxProcStat(filepath.Join(procDir, "task", task.Name(), "stat")); alive {
+			return true
+		}
+	}
+	return false
 }
