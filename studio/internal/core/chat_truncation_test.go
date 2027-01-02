@@ -8,15 +8,15 @@ import (
 	"testing"
 )
 
-func TestStreamChatCompletionRecordsLengthFinishReasonAndRaisesThinkingDefaultBudget(t *testing.T) {
-	var gotMaxTokens float64
+func TestStreamChatCompletionRecordsLengthFinishReasonAndRespectsExactSessionMaxTokens(t *testing.T) {
+	var sentMaxTokens []float64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Errorf("decode request body: %v", err)
 		}
 		if v, ok := body["max_tokens"].(float64); ok {
-			gotMaxTokens = v
+			sentMaxTokens = append(sentMaxTokens, v)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
@@ -30,7 +30,11 @@ func TestStreamChatCompletionRecordsLengthFinishReasonAndRaisesThinkingDefaultBu
 	defer srv.Close()
 
 	params := DefaultChatParams()
-	params.ThinkingMode = true
+	ApplyChatThinkingModeDefault(&params, true)
+	if params.MaxTokens != 8192 {
+		t.Fatalf("ApplyChatThinkingModeDefault(true) max_tokens=%d, want 8192", params.MaxTokens)
+	}
+
 	metrics, err := StreamChatCompletion(t.Context(), srv.Client(), ChatSendRequest{
 		Endpoint:     srv.URL,
 		Model:        "qwen3-8b",
@@ -40,9 +44,6 @@ func TestStreamChatCompletionRecordsLengthFinishReasonAndRaisesThinkingDefaultBu
 	}, nil, nil)
 	if err != nil {
 		t.Fatalf("StreamChatCompletion: %v", err)
-	}
-	if gotMaxTokens < 8192 {
-		t.Fatalf("expected thinking mode default max_tokens >= 8192, sent %v", gotMaxTokens)
 	}
 	raw, err := json.Marshal(metrics)
 	if err != nil {
@@ -54,5 +55,32 @@ func TestStreamChatCompletionRecordsLengthFinishReasonAndRaisesThinkingDefaultBu
 	}
 	if decoded["finish_reason"] != "length" {
 		t.Fatalf("expected finish_reason=%q in serialized metrics, got %v (raw=%s)", "length", decoded["finish_reason"], string(raw))
+	}
+
+	params.MaxTokens = 4096
+	if _, err := StreamChatCompletion(t.Context(), srv.Client(), ChatSendRequest{
+		Endpoint:     srv.URL,
+		Model:        "qwen3-8b",
+		EngineFamily: "llama-cpp",
+		Prompt:       "Retry with explicit 4096",
+		Params:       params,
+	}, nil, nil); err != nil {
+		t.Fatalf("StreamChatCompletion explicit 4096: %v", err)
+	}
+
+	ApplyChatThinkingModeDefault(&params, false)
+	if params.MaxTokens != 4096 {
+		t.Fatalf("explicit custom max_tokens must not be overwritten when toggling thinking off, got %d", params.MaxTokens)
+	}
+
+	defaultThink := DefaultChatParams()
+	ApplyChatThinkingModeDefault(&defaultThink, true)
+	ApplyChatThinkingModeDefault(&defaultThink, false)
+	if defaultThink.MaxTokens != 2048 {
+		t.Fatalf("toggling thinking back off from default 8192 should restore 2048, got %d", defaultThink.MaxTokens)
+	}
+
+	if len(sentMaxTokens) != 2 || sentMaxTokens[0] != 8192 || sentMaxTokens[1] != 4096 {
+		t.Fatalf("expected sent max_tokens [8192 4096], got %v", sentMaxTokens)
 	}
 }

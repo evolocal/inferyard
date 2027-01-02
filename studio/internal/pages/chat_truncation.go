@@ -6,14 +6,28 @@ import (
 	"inferyard/studio/internal/design"
 )
 
-func chatThinkingShouldStayExpanded(msg *core.ChatMessage, hiddenThink, userExpanded, isThinking, settled, hasVisBody bool) bool {
-	if msg != nil && !isThinking && !hasVisBody && swpTrim(msg.Thinking) != "" {
-		return true
+func chatThinkingAutoExpand(msg *core.ChatMessage, hiddenThink, hasVisBody bool) bool {
+	return msg != nil && msg.Status == core.ChatStatusDone && !hiddenThink && !hasVisBody && swpTrim(msg.Thinking) != ""
+}
+
+func (v *viewState) chatThinkingEffectiveExpanded(msg *core.ChatMessage, hiddenThink, isThinking, settled, hasVisBody bool) bool {
+	if msg != nil {
+		if val, explicit := v.chat.expandedThinking[msg.ID]; explicit {
+			return val
+		}
 	}
 	if hiddenThink {
-		return userExpanded
+		return false
 	}
-	return userExpanded || isThinking || !settled
+	return isThinking || !settled || chatThinkingAutoExpand(msg, hiddenThink, hasVisBody)
+}
+
+func (v *viewState) chatToggleThinking(enabled bool) {
+	if sess := v.activeChatSession(); sess != nil {
+		core.ApplyChatThinkingModeDefault(&sess.Params, enabled)
+		v.chatSyncParamInputs()
+	}
+	v.chatSaveParams()
 }
 
 func (v *viewState) renderChatAssistantBodyAndNotices(msg *core.ChatMessage, visibleBody string, bodyBuf *design.StreamBuffer, hasVisBody bool) {

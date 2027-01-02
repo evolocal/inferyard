@@ -222,7 +222,7 @@ func StreamChatCompletion(ctx context.Context, client *http.Client, req ChatSend
 	if u := strings.TrimSpace(req.Prompt); u != "" {
 		msgs = append(msgs, map[string]string{"role": "user", "content": u})
 	}
-	payload := map[string]any{"model": strings.TrimSpace(req.Model), "messages": msgs, "stream": true, "stream_options": map[string]any{"include_usage": true}, "temperature": p.Temperature, "top_p": p.TopP, "max_tokens": effectiveChatMaxTokens(p)}
+	payload := map[string]any{"model": strings.TrimSpace(req.Model), "messages": msgs, "stream": true, "stream_options": map[string]any{"include_usage": true}, "temperature": p.Temperature, "top_p": p.TopP, "max_tokens": p.MaxTokens}
 	applyChatThinkingPayload(payload, req.EngineFamily, p.ThinkingMode)
 	body, err := json.Marshal(payload)
 	if err != nil {

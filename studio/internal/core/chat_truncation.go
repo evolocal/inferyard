@@ -23,9 +23,14 @@ func normalizeChatParams(p ChatParams) ChatParams {
 	}
 }
 
-func effectiveChatMaxTokens(p ChatParams) int {
-	if p.ThinkingMode && p.MaxTokens == defaultChatMaxTokens {
-		return defaultThinkingChatMaxTokens
+func ApplyChatThinkingModeDefault(p *ChatParams, enabled bool) {
+	if p == nil {
+		return
 	}
-	return p.MaxTokens
+	p.ThinkingMode = enabled
+	if enabled && p.MaxTokens == defaultChatMaxTokens {
+		p.MaxTokens = defaultThinkingChatMaxTokens
+	} else if !enabled && p.MaxTokens == defaultThinkingChatMaxTokens {
+		p.MaxTokens = defaultChatMaxTokens
+	}
 }
