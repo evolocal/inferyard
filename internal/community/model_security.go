@@ -73,6 +73,36 @@ func readOptionalRunJSON(path string) []byte {
 	return raw
 }
 
+func extractInputsDocFromBytes(raw []byte, key string) json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	var top map[string]json.RawMessage
+	if json.Unmarshal(raw, &top) != nil {
+		return nil
+	}
+	if docsRaw, ok := top["documents"]; ok {
+		var nested map[string]json.RawMessage
+		if json.Unmarshal(docsRaw, &nested) == nil && len(nested) > 0 {
+			top = nested
+		}
+	}
+	entry := top[key]
+	var wrapper struct{ Payload json.RawMessage }
+	if len(entry) > 0 && json.Unmarshal(entry, &wrapper) == nil && len(wrapper.Payload) > 0 && string(wrapper.Payload) != "null" {
+		return wrapper.Payload
+	}
+	return entry
+}
+
+func readInputsDoc(runDir, key string) json.RawMessage {
+	raw, err := os.ReadFile(filepath.Join(runDir, "inputs.json"))
+	if err != nil {
+		return nil
+	}
+	return extractInputsDocFromBytes(raw, key)
+}
+
 func detectRunSecurityOverride(runDir, configSnapshotJSON string) bool {
 	if strings.TrimSpace(configSnapshotJSON) != "" && detectSecurityOverrideFromJSON([]byte(configSnapshotJSON)) {
 		return true
@@ -81,20 +111,25 @@ func detectRunSecurityOverride(runDir, configSnapshotJSON string) bool {
 	if dir == "" {
 		return false
 	}
-	for _, name := range []string{"manifest.json", "inputs.json", "preparation.json", "candidate.json", "config.json"} {
+	for _, name := range []string{"manifest.json", "preparation.json", "candidate.json", "config.json"} {
 		if raw := readOptionalRunJSON(filepath.Join(dir, name)); detectSecurityOverrideFromJSON(raw) {
 			return true
 		}
 	}
-	if rawCfg := readInputsDoc(dir, "config"); len(rawCfg) > 0 {
-		if detectSecurityOverrideFromJSON(rawCfg) {
+	if rawInputs := readOptionalRunJSON(filepath.Join(dir, "inputs.json")); len(rawInputs) > 0 {
+		if detectSecurityOverrideFromJSON(rawInputs) {
 			return true
 		}
-		var cfg frozenConfigPayload
-		if json.Unmarshal(rawCfg, &cfg) == nil {
-			for _, mp := range []string{cfg.Model.LocalPath, cfg.Model.Path} {
-				if sourceJSONHasSecurityOverride(mp) {
-					return true
+		if rawCfg := extractInputsDocFromBytes(rawInputs, "config"); len(rawCfg) > 0 {
+			if detectSecurityOverrideFromJSON(rawCfg) {
+				return true
+			}
+			var cfg frozenConfigPayload
+			if json.Unmarshal(rawCfg, &cfg) == nil {
+				for _, mp := range []string{cfg.Model.LocalPath, cfg.Model.Path} {
+					if sourceJSONHasSecurityOverride(mp) {
+						return true
+					}
 				}
 			}
 		}
@@ -115,7 +150,15 @@ func sourceJSONHasSecurityOverride(modelPath string) bool {
 }
 
 func validateSubmissionSecurity(payload SubmissionPayload, runDir string) error {
-	if payload.SecurityOverride || (runDir != "" && detectRunSecurityOverride(runDir, "")) {
+	return validateSubmissionSecurityCore(payload, runDir, runDir != "")
+}
+
+func validateProjectedSubmissionSecurity(payload SubmissionPayload, runDir string) error {
+	return validateSubmissionSecurityCore(payload, runDir, false)
+}
+
+func validateSubmissionSecurityCore(payload SubmissionPayload, runDir string, scanRunDirOverride bool) error {
+	if payload.SecurityOverride || (scanRunDirOverride && detectRunSecurityOverride(runDir, "")) {
 		return errors.New(ErrorCodeSecurityOverrideNotAllowed)
 	}
 	pol := modelguard.ActivePolicy()
@@ -176,23 +219,4 @@ func unmarshalNonEmptyJSON(s string, dst any) {
 	if t := strings.TrimSpace(s); t != "" && t != "{}" {
 		_ = json.Unmarshal([]byte(t), dst)
 	}
-}
-
-func parseSubmitResponseResult(status int, raw []byte, payload SubmissionPayload) (CLISubmitResult, error) {
-	extra := map[string]any{}
-	unmarshalErr := json.Unmarshal(raw, &extra)
-	var typed SubmitResult
-	typedErr := json.Unmarshal(raw, &typed)
-	if status != 200 && status != 201 {
-		return CLISubmitResult{}, fmt.Errorf("submit_failed (%d): %s", status, feedbackErrorMessage(status, raw, typed.Error, unmarshalErr))
-	}
-	if unmarshalErr != nil || typedErr != nil || extra == nil || (typed.Outcome != "created" && typed.Outcome != "duplicate") || typed.Error != "" {
-		return CLISubmitResult{}, ErrInvalidSubmissionResponse
-	}
-	res := CLISubmitResult{Outcome: typed.Outcome, Status: typed.Status, Visibility: typed.Visibility, WorkspaceURL: WebsiteURL() + "/me", Submission: payload, Extra: extra}
-	if _, hasID := extra["submission_id"]; hasID {
-		id := typed.SubmissionID
-		res.SubmissionID = &id
-	}
-	return res, nil
 }

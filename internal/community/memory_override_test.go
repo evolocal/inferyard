@@ -143,9 +143,9 @@ func TestMemoryOverrideEndToEndProjectionAndCommunitySubmitAllowed(t *testing.T)
 		t.Fatal(err)
 	}
 
-	subRes, err := SubmitPayload(context.Background(), payload, srv.Client())
+	subRes, err := SubmitPayloadForUser(context.Background(), "", payload, srv.Client())
 	if err != nil {
-		t.Fatalf("SubmitPayload with memory_override failed: %v", err)
+		t.Fatalf("SubmitPayloadForUser with memory_override failed: %v", err)
 	}
 	if subRes.Outcome != "created" || !strings.Contains(receivedBody, `"memory_override":true`) {
 		t.Fatalf("expected created submission carrying memory_override=true, res=%+v body=%s", subRes, receivedBody)

@@ -377,3 +377,41 @@ func TestSupabaseHeadersOmitAuthorizationForNewAPIKeys(t *testing.T) {
 		t.Fatalf("legacy key should retain Authorization header, got %+v", legacy)
 	}
 }
+
+func TestUpdateMyProfileRefreshAndEmptyUserID(t *testing.T) {
+	var seenQuery string
+	var patchCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/auth/v1/token":
+			_, _ = w.Write([]byte(`{"access_token":"fresh-tok","refresh_token":"fresh-ref"}`))
+		case "/auth/v1/user":
+			_, _ = w.Write([]byte(`{"id":"uid-prof","identities":[{"provider":"github","identity_data":{"user_name":"alice"}}]}`))
+		case "/rest/v1/user_profiles":
+			patchCalls.Add(1)
+			seenQuery = r.URL.RawQuery
+			if r.Header.Get("Authorization") != "Bearer fresh-tok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`[{"id":1,"user_id":"uid-prof","github_login":"alice","display_name":"New Name","bio":"Bio"}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	writeTestCredentials(t, srv.URL, "", "alice", "stale-tok", "ref-1")
+	if _, err := UpdateMyProfile(context.Background(), "", "New Name", "Bio", srv.Client()); !errors.Is(err, ErrNotAuthenticated) {
+		t.Fatalf("expected ErrNotAuthenticated for empty user_id, got %v", err)
+	}
+	if patchCalls.Load() != 0 {
+		t.Fatalf("expected 0 HTTP calls for empty user_id, got %d", patchCalls.Load())
+	}
+
+	writeTestCredentials(t, srv.URL, "uid-prof", "alice", "stale-tok", "ref-1")
+	prof, err := UpdateMyProfile(context.Background(), "", "New Name", "Bio", srv.Client())
+	if err != nil || prof == nil || prof.DisplayName != "New Name" || patchCalls.Load() != 2 || !strings.Contains(seenQuery, "user_id=eq.uid-prof") {
+		t.Fatalf("UpdateMyProfile refresh failed: prof=%+v calls=%d query=%q err=%v", prof, patchCalls.Load(), seenQuery, err)
+	}
+}

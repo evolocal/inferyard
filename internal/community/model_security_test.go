@@ -58,8 +58,8 @@ func TestSubmitRejectsSecurityOverrideAndBlockedAdvisory(t *testing.T) {
 	if _, err := SubmitRunDir(context.Background(), runDir, ProjectOptions{Visibility: "public"}, true, &http.Client{}); err == nil || !strings.Contains(err.Error(), ErrorCodeSecurityOverrideNotAllowed) {
 		t.Fatalf("expected dry-run SubmitRunDir to reject security_override with %s, got %v", ErrorCodeSecurityOverrideNotAllowed, err)
 	}
-	if _, err := SubmitPayload(context.Background(), payload, &http.Client{}); err == nil || !strings.Contains(err.Error(), ErrorCodeSecurityOverrideNotAllowed) {
-		t.Fatalf("expected SubmitPayload to reject security_override with %s, got %v", ErrorCodeSecurityOverrideNotAllowed, err)
+	if _, err := SubmitPayloadForUser(context.Background(), "", payload, &http.Client{}); err == nil || !strings.Contains(err.Error(), ErrorCodeSecurityOverrideNotAllowed) {
+		t.Fatalf("expected SubmitPayloadForUser to reject security_override with %s, got %v", ErrorCodeSecurityOverrideNotAllowed, err)
 	}
 
 	advisoryPayload := SubmissionPayload{
@@ -68,7 +68,7 @@ func TestSubmitRejectsSecurityOverrideAndBlockedAdvisory(t *testing.T) {
 		ModelSourceRef: "AmbreAi/Qwen4-35B-A3B-Uncensored-GGUF",
 		ModelPublisher: "AmbreAi",
 	}
-	if _, err := SubmitPayload(context.Background(), advisoryPayload, &http.Client{}); err == nil || !strings.Contains(err.Error(), modelguard.ErrorCodeBlocked) {
-		t.Fatalf("expected SubmitPayload to reject denylisted advisory model with %s, got %v", modelguard.ErrorCodeBlocked, err)
+	if _, err := SubmitPayloadForUser(context.Background(), "", advisoryPayload, &http.Client{}); err == nil || !strings.Contains(err.Error(), modelguard.ErrorCodeBlocked) {
+		t.Fatalf("expected SubmitPayloadForUser to reject denylisted advisory model with %s, got %v", modelguard.ErrorCodeBlocked, err)
 	}
 }

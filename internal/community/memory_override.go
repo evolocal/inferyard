@@ -62,13 +62,18 @@ func detectRunMemoryOverride(runDir, configSnapshotJSON string) bool {
 	if dir == "" {
 		return false
 	}
-	for _, name := range []string{"manifest.json", "inputs.json", "config.json"} {
+	for _, name := range []string{"manifest.json", "config.json"} {
 		if raw := readOptionalRunJSON(filepath.Join(dir, name)); detectMemoryOverrideFromJSON(raw) {
 			return true
 		}
 	}
-	if rawCfg := readInputsDoc(dir, "config"); len(rawCfg) > 0 && detectMemoryOverrideFromJSON(rawCfg) {
-		return true
+	if rawInputs := readOptionalRunJSON(filepath.Join(dir, "inputs.json")); len(rawInputs) > 0 {
+		if detectMemoryOverrideFromJSON(rawInputs) {
+			return true
+		}
+		if rawCfg := extractInputsDocFromBytes(rawInputs, "config"); len(rawCfg) > 0 && detectMemoryOverrideFromJSON(rawCfg) {
+			return true
+		}
 	}
 	return false
 }

@@ -1,8 +1,13 @@
 package community
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"regexp"
 	"strings"
 
@@ -29,7 +34,108 @@ var (
 		"phase2.v2": true,
 		"phase2.v1": true,
 	}
+	submitErrorCodeMap = map[string]error{
+		"invalid_or_expired_token": ErrAuthExpired,
+		"github_identity_required": ErrAuthExpired,
+		"missing_bearer_token":     ErrAuthExpired,
+		"empty_bearer_token":       ErrAuthExpired,
+		"unauthorized":             ErrAuthExpired,
+		"account_blocked":          ErrAccountBlocked,
+		"profile_unavailable":      ErrAccountBlocked,
+		"rate_limit_exceeded":      ErrRateLimited,
+		"payload_too_large":        ErrPayloadTooLarge,
+	}
+	submitHTTPStatusMap = map[int]error{
+		http.StatusUnauthorized:          ErrAuthExpired,
+		http.StatusForbidden:             ErrAccountBlocked,
+		http.StatusRequestEntityTooLarge: ErrPayloadTooLarge,
+		http.StatusTooManyRequests:       ErrRateLimited,
+	}
 )
+
+func decodeSubmitResponse(raw []byte) (SubmitResult, map[string]any, bool, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var obj map[string]any
+	if err := dec.Decode(&obj); err != nil {
+		return SubmitResult{}, nil, false, err
+	}
+	if obj == nil {
+		return SubmitResult{}, nil, false, ErrInvalidSubmissionResponse
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return SubmitResult{}, nil, false, ErrInvalidSubmissionResponse
+	}
+	var out SubmitResult
+	for _, f := range []struct {
+		k string
+		d *string
+	}{
+		{"error", &out.Error},
+		{"outcome", &out.Outcome},
+		{"status", &out.Status},
+		{"visibility", &out.Visibility},
+		{"workspace_url", &out.WorkspaceURL},
+	} {
+		v, ok := obj[f.k]
+		if !ok || v == nil {
+			continue
+		}
+		s, ok := v.(string)
+		if !ok {
+			return out, nil, false, ErrInvalidSubmissionResponse
+		}
+		*f.d = s
+	}
+	hasID := false
+	if v, ok := obj["submission_id"]; ok && v != nil {
+		n, ok := v.(json.Number)
+		if !ok {
+			return out, nil, false, ErrInvalidSubmissionResponse
+		}
+		id, err := n.Int64()
+		if err != nil {
+			return out, nil, false, ErrInvalidSubmissionResponse
+		}
+		out.SubmissionID, hasID = id, true
+	}
+	return out, obj, hasID, nil
+}
+
+func mapSubmitHTTPError(status int, errMsg string) error {
+	sentinel := submitErrorCodeMap[errMsg]
+	if sentinel == nil {
+		sentinel = submitHTTPStatusMap[status]
+	}
+	if sentinel != nil {
+		if errMsg == sentinel.Error() {
+			return fmt.Errorf("submit_failed (%d): %w", status, sentinel)
+		}
+		return fmt.Errorf("submit_failed (%d): %w: %s", status, sentinel, errMsg)
+	}
+	return fmt.Errorf("submit_failed (%d): %s", status, errMsg)
+}
+
+func parseSubmitResponse(status int, raw []byte) (SubmitResult, map[string]any, bool, error) {
+	out, extra, hasID, decodeErr := decodeSubmitResponse(raw)
+	out.WorkspaceURL = WebsiteURL() + "/me"
+	if status < 200 || status >= 300 {
+		return out, nil, false, mapSubmitHTTPError(status, feedbackErrorMessage(status, raw, out.Error, decodeErr))
+	}
+	if (status != http.StatusOK && status != http.StatusCreated) || decodeErr != nil || (out.Outcome != "created" && out.Outcome != "duplicate") || out.Error != "" {
+		return SubmitResult{}, nil, false, ErrInvalidSubmissionResponse
+	}
+	return out, extra, hasID, nil
+}
+
+func newCLISubmitResult(res SubmitResult, payload SubmissionPayload, extra map[string]any, hasID bool) CLISubmitResult {
+	out := CLISubmitResult{Outcome: res.Outcome, Status: res.Status, Visibility: res.Visibility, WorkspaceURL: res.WorkspaceURL, Submission: payload, Extra: extra}
+	if hasID {
+		id := res.SubmissionID
+		out.SubmissionID = &id
+	}
+	return out
+}
 
 func normalizeSubmissionEngine(raw string) string {
 	return strings.ToLower(strings.TrimSpace(raw))
