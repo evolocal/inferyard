@@ -416,7 +416,7 @@ func (s *viewState) renderDrawerCommunityBenchmarks(artifactID, preferredHW stri
 									}))
 								})
 							})
-						}).Key(lbFmt("comm-agg-%s-%s-%s-%s", row.ArtifactID, hw, row.Engine, row.ReasoningMode)).Style(lbMin0, st.Padding(in.NestedY, in.NestedX))
+						}).Key("comm-agg-"+communityAggregateRowKey(row)).Style(lbMin0, st.Padding(in.NestedY, in.NestedX))
 					}
 				})
 			}

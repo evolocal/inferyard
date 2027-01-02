@@ -85,6 +85,79 @@ func lbNormalizeOSOpsSort(f *leaderboardFilters) {
 	emitIf(!isOSOpsSuite(f.Suite) && (f.SortKey == leaderboardSortOSWindows || f.SortKey == leaderboardSortOSLinux || f.SortKey == leaderboardSortOSMacOS), func() { f.SortKey, f.SortAsc = leaderboardSortPassRate, false })
 }
 
+func communityAggregateRowKey(a community.AggregateEntry) string {
+	rsn := strings.ToLower(lbTrim(a.ReasoningMode))
+	if rsn == "" {
+		rsn = leaderboardReasonOff
+	}
+	agentID := lbTrim(a.AgentID)
+	contextTier := a.ContextTier
+	scenarioID := lbTrim(a.ScenarioID)
+	if m := a.MedianAgentMetrics; m != nil {
+		if agentID == "" {
+			agentID = lbTrim(m.AgentID)
+		}
+		if contextTier <= 0 && m.ContextTier > 0 {
+			contextTier = int(m.ContextTier)
+		}
+		if scenarioID == "" {
+			scenarioID = lbTrim(m.ScenarioID)
+		}
+	}
+	return lbFmt(
+		"%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d|%s",
+		lbTrim(a.ArtifactID),
+		lbTrim(a.HardwareClass),
+		lbTrim(a.Engine),
+		lbTrim(a.Backend),
+		lbTrim(a.Suite),
+		lbTrim(a.BundleVersion),
+		lbTrim(a.ScorerVersion),
+		rsn,
+		lbTrim(a.SpeedMetric),
+		agentID,
+		contextTier,
+		scenarioID,
+	)
+}
+
+func aggregateToLeaderboardRow(a community.AggregateEntry, metaIdx map[string]leaderboardArtifactMeta, hw hardwareIndex) leaderboardRow {
+	mm := resolveLeaderboardModelMeta(metaIdx, a.ArtifactID, "", "", "")
+	hk, rsn := hw.resolve(a.HardwareClass), pick(strings.EqualFold(a.ReasoningMode, "on"), leaderboardReasonOn, leaderboardReasonOff)
+	return leaderboardRow{
+		Key:                     "agg|" + communityAggregateRowKey(a),
+		ArtifactID:              a.ArtifactID,
+		ModelTitle:              mm.Title,
+		Quantization:            mm.Quantization,
+		Publisher:               mm.Publisher,
+		ArtifactPublisher:       mm.ArtifactPublisher,
+		BaseModel:               mm.BaseModel,
+		SourceURL:               mm.SourceURL,
+		HardwareKey:             hk,
+		HardwareLabel:           hw.label(hk),
+		Engine:                  a.Engine,
+		Backend:                 a.Backend,
+		Suite:                   a.Suite,
+		BundleVersion:           a.BundleVersion,
+		ReasoningMode:           rsn,
+		PassRate:                a.MedianPassRate,
+		MedianCategoryPassRates: a.MedianCategoryPassRates,
+		LaunchConfig:            a.RecommendedLaunchConfig,
+		AgentID:                 lbTrim(a.AgentID),
+		AgentMetrics:            a.MedianAgentMetrics,
+		SpeedTPS:                a.MedianTPS,
+		SpeedMetric:             a.SpeedMetric,
+		SpeedRange:              pick(a.SampleCount > 1 && a.P25TPS != nil && a.P75TPS != nil, lbFmt("%.0f-%.0f", lbPtr(a.P25TPS), lbPtr(a.P75TPS)), ""),
+		PeakMemBytes:            a.MedianPeakMemBytes,
+		PeakGPUMemBytes:         a.MedianPeakGPUMemBytes,
+		LatencyP50Ms:            a.MedianLatencyP50Ms,
+		Date:                    a.UpdatedAt,
+		SampleCount:             a.SampleCount,
+		ContributorCount:        a.ContributorCount,
+		ContextTier:             a.ContextTier,
+	}
+}
+
 func (s *viewState) renderLeaderboardTableTab(lb *leaderboardUIState) {
 	s.lbRetryBanner("leaderboard-fetch-error", "community.leaderboard.load_failed", pick(lb.tab != leaderboardTabOfficial, lb.publicError, ""), func() { s.ensureLeaderboardPublicLoaded(true) })
 	rawRows := lb.officialRows
@@ -92,9 +165,7 @@ func (s *viewState) renderLeaderboardTableTab(lb *leaderboardUIState) {
 		hw := buildHardwareIndex(lb.officialRows, lb.submissions, lb.aggregates)
 		if lb.tab == leaderboardTabAggregates {
 			rawRows = lbFilterMap(lb.aggregates, func(a community.AggregateEntry) (leaderboardRow, bool) {
-				mm := resolveLeaderboardModelMeta(lb.metaIdx, a.ArtifactID, "", "", "")
-				hk, rsn := hw.resolve(a.HardwareClass), pick(strings.EqualFold(a.ReasoningMode, "on"), leaderboardReasonOn, leaderboardReasonOff)
-				return leaderboardRow{Key: lbFmt("agg|%s|%s|%s|%s|%s|%s|%s|%s|%d", a.ArtifactID, a.HardwareClass, a.Engine, a.Backend, a.Suite, a.BundleVersion, rsn, lbTrim(a.AgentID), a.ContextTier), ArtifactID: a.ArtifactID, ModelTitle: mm.Title, Quantization: mm.Quantization, Publisher: mm.Publisher, ArtifactPublisher: mm.ArtifactPublisher, BaseModel: mm.BaseModel, SourceURL: mm.SourceURL, HardwareKey: hk, HardwareLabel: hw.label(hk), Engine: a.Engine, Backend: a.Backend, Suite: a.Suite, BundleVersion: a.BundleVersion, ReasoningMode: rsn, PassRate: a.MedianPassRate, MedianCategoryPassRates: a.MedianCategoryPassRates, LaunchConfig: a.RecommendedLaunchConfig, AgentID: lbTrim(a.AgentID), AgentMetrics: a.MedianAgentMetrics, SpeedTPS: a.MedianTPS, SpeedMetric: a.SpeedMetric, SpeedRange: pick(a.SampleCount > 1 && a.P25TPS != nil && a.P75TPS != nil, lbFmt("%.0f-%.0f", lbPtr(a.P25TPS), lbPtr(a.P75TPS)), ""), PeakMemBytes: a.MedianPeakMemBytes, PeakGPUMemBytes: a.MedianPeakGPUMemBytes, LatencyP50Ms: a.MedianLatencyP50Ms, Date: a.UpdatedAt, SampleCount: a.SampleCount, ContributorCount: a.ContributorCount, ContextTier: a.ContextTier}, a.Suite != community.SVGSuite
+				return aggregateToLeaderboardRow(a, lb.metaIdx, hw), a.Suite != community.SVGSuite
 			})
 		} else {
 			rawRows = lbFilterMap(lb.submissions, func(sub community.PublicSubmission) (leaderboardRow, bool) {

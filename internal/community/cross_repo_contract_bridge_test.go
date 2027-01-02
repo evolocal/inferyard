@@ -23,6 +23,7 @@ type contractAggregateExpectation struct {
 	Suite                     string `json:"suite"`
 	AgentID                   string `json:"agent_id"`
 	ContextTier               int    `json:"context_tier"`
+	ScenarioID                string `json:"scenario_id,omitempty"`
 	ExpectedMedianPeakMem     int64  `json:"expected_median_peak_mem_bytes"`
 	ExpectedMedianPeakGPUMem  int64  `json:"expected_median_peak_gpu_mem_bytes"`
 	ExpectedSampleCount       int    `json:"expected_sample_count"`
@@ -283,7 +284,7 @@ func runContractBridgeVerifyAggregates(t *testing.T) {
 	}
 	for _, exp := range input.Expectations {
 		idx := slices.IndexFunc(entries, func(e AggregateEntry) bool {
-			return e.ArtifactID == exp.ArtifactID && e.Suite == exp.Suite && e.AgentID == exp.AgentID && e.ContextTier == exp.ContextTier
+			return e.ArtifactID == exp.ArtifactID && e.Suite == exp.Suite && e.AgentID == exp.AgentID && e.ContextTier == exp.ContextTier && (exp.ScenarioID == "" || e.ScenarioID == exp.ScenarioID)
 		})
 		if idx < 0 {
 			t.Fatalf("missing expected aggregate %+v in %+v", exp, entries)
@@ -300,7 +301,7 @@ func runContractBridgeVerifyAggregates(t *testing.T) {
 		if exp.RequireCategoryPassRates && len(got.MedianCategoryPassRates) == 0 {
 			t.Fatalf("%s/%s missing median_category_pass_rates", exp.Suite, exp.ArtifactID)
 		}
-		if exp.RequireMedianAgentMetrics && (got.MedianAgentMetrics == nil || got.MedianAgentMetrics.AgentID != exp.AgentID || int(got.MedianAgentMetrics.ContextTier) != exp.ContextTier) {
+		if exp.RequireMedianAgentMetrics && (got.MedianAgentMetrics == nil || got.MedianAgentMetrics.AgentID != exp.AgentID || int(got.MedianAgentMetrics.ContextTier) != exp.ContextTier || (exp.ScenarioID != "" && got.MedianAgentMetrics.ScenarioID != exp.ScenarioID)) {
 			t.Fatalf("%s/%s invalid median_agent_metrics: %+v", exp.Suite, exp.ArtifactID, got.MedianAgentMetrics)
 		}
 	}
@@ -312,6 +313,14 @@ func runContractBridgeVerifyAggregates(t *testing.T) {
 	var roundtripped []AggregateEntry
 	if err := json.Unmarshal(reencoded, &roundtripped); err != nil {
 		t.Fatalf("unmarshal reencoded aggregates: %v", err)
+	}
+	if len(roundtripped) != len(entries) {
+		t.Fatalf("roundtripped count=%d want %d", len(roundtripped), len(entries))
+	}
+	for i := range entries {
+		if roundtripped[i].ScenarioID != entries[i].ScenarioID {
+			t.Fatalf("roundtripped[%d].ScenarioID=%q want %q", i, roundtripped[i].ScenarioID, entries[i].ScenarioID)
+		}
 	}
 }
 

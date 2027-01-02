@@ -36,8 +36,6 @@ const (
 	aggregatesCacheFile            = "community-aggregates.json"
 	leaderboardAggregatesCacheFile = "community-leaderboard-aggregates.json"
 	publicBenchmarksEdgePath       = "/functions/v1/public-benchmarks"
-	publicAggregateOrderQuery      = "suite=neq." + SVGSuite + "&order=sample_count.desc,artifact_id.asc,hardware_class.asc,engine.asc,backend.asc,suite.asc,bundle_version.asc,reasoning_mode.asc,speed_metric.asc,agent_id.asc,context_tier.asc,scorer_version.asc"
-	publicSubmissionOrderQuery     = "suite=neq." + SVGSuite + "&order=verified_at.desc,id.desc"
 	postgRESTPageSize              = 1000
 	postgRESTMaxRows               = 5000
 	postgRESTMaxBodyBytes          = 16 << 20
@@ -71,7 +69,7 @@ var (
 	defaultCommunityHTTPClient = &http.Client{Timeout: 20 * time.Second, Transport: sharedHTTPTransport}
 	defaultStorageHTTPClient   = &http.Client{Timeout: 30 * time.Second, Transport: sharedHTTPTransport}
 
-	aggregateProjections        = []string{aggMetricCols + ",median_category_pass_rates,recommended_launch_config,agent_id,context_tier,median_agent_metrics", aggMetricCols + ",median_category_pass_rates,recommended_launch_config,agent_id,median_agent_metrics", aggMetricCols + ",median_category_pass_rates,recommended_launch_config", aggMetricCols + ",median_category_pass_rates", aggMetricCols, aggBaseCols}
+	aggregateProjections        = []string{aggMetricCols + ",median_category_pass_rates,recommended_launch_config,agent_id,context_tier,scenario_id,median_agent_metrics", aggMetricCols + ",median_category_pass_rates,recommended_launch_config,agent_id,context_tier,median_agent_metrics", aggMetricCols + ",median_category_pass_rates,recommended_launch_config,agent_id,median_agent_metrics", aggMetricCols + ",median_category_pass_rates,recommended_launch_config", aggMetricCols + ",median_category_pass_rates", aggMetricCols, aggBaseCols}
 	publicSubmissionProjections = []string{pubSubFullCols + ",category_scores,launch_config,agent_id,agent_metrics,hardware_spec", pubSubFullCols + ",category_scores,launch_config,agent_id,agent_metrics", pubSubFullCols + ",category_scores,launch_config", pubSubFullCols + ",category_scores", pubSubFullCols, pubSubMetCols, pubSubBaseCols}
 	svgGalleryProjections       = []string{svgBaseCols + ",model_title,model_quantization,model_publisher", svgBaseCols}
 	mySubmissionProjections     = []string{mySubMetCols + ",category_scores,launch_config,agent_id,agent_metrics", mySubMetCols + ",category_scores,launch_config", mySubMetCols + ",category_scores", mySubMetCols, mySubBaseCols}
@@ -148,6 +146,7 @@ type AggregateEntry struct {
 	RecommendedLaunchConfig *LaunchConfig                     `json:"recommended_launch_config,omitempty"`
 	AgentID                 string                            `json:"agent_id,omitempty"`
 	ContextTier             int                               `json:"context_tier,omitempty"`
+	ScenarioID              string                            `json:"scenario_id,omitempty"`
 	MedianAgentMetrics      *agentbench.CommunityAgentMetrics `json:"median_agent_metrics,omitempty"`
 }
 
@@ -905,16 +904,6 @@ func fetchPostgRESTRows[T any](ctx context.Context, client *http.Client, expecte
 		}
 	}
 	return rows, 0, false, partial, nil
-}
-
-func projectionOrderQuery(query, cols string) string {
-	if strings.Contains(query, ",context_tier.asc") && !strings.Contains(cols, "context_tier") {
-		query = strings.ReplaceAll(query, ",context_tier.asc", "")
-	}
-	if strings.Contains(query, ",agent_id.asc") && !strings.Contains(cols, "agent_id") {
-		query = strings.ReplaceAll(query, ",agent_id.asc", "")
-	}
-	return query
 }
 
 func fetchPostgRESTPaged[T any](ctx context.Context, client *http.Client, resource, query string, projections []string) ([]T, int, error) {

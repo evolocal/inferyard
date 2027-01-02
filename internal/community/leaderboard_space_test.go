@@ -265,7 +265,7 @@ func TestFetchPublicBenchmarksEdgePrimaryETagAndFallbacks(t *testing.T) {
 			if err != nil {
 				t.Fatalf("FetchPublicBenchmarks(%s): %v", tc.name, err)
 			}
-			wantOrder := "sample_count.desc,artifact_id.asc,hardware_class.asc,engine.asc,backend.asc,suite.asc,bundle_version.asc,reasoning_mode.asc,speed_metric.asc,agent_id.asc,context_tier.asc,scorer_version.asc"
+			wantOrder := "sample_count.desc,artifact_id.asc,hardware_class.asc,engine.asc,backend.asc,suite.asc,bundle_version.asc,reasoning_mode.asc,speed_metric.asc,agent_id.asc,context_tier.asc,scenario_id.asc,scorer_version.asc"
 			if seenOrder != wantOrder {
 				t.Fatalf("PostgREST order = %q, want %q", seenOrder, wantOrder)
 			}
@@ -345,7 +345,7 @@ func TestFetchPublicBenchmarksEdgePrimaryETagAndFallbacks(t *testing.T) {
 		if err != nil || len(res.Aggregates) != 1 || res.Aggregates[0].ArtifactID != "legacy-view-model" {
 			t.Fatalf("FetchPublicBenchmarks(legacy view) = (%+v, %v)", res, err)
 		}
-		if len(aggOrders) < 2 || !strings.Contains(aggOrders[0], "agent_id.asc") || strings.Contains(aggOrders[len(aggOrders)-1], "agent_id") {
+		if len(aggOrders) < 2 || !strings.Contains(aggOrders[0], "agent_id.asc") || strings.Contains(aggOrders[len(aggOrders)-1], "agent_id") || strings.Contains(aggOrders[len(aggOrders)-1], "scenario_id") {
 			t.Fatalf("unexpected aggregate orders across fallback: %v", aggOrders)
 		}
 	})
