@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"inferyard/internal/agentbench"
@@ -192,5 +193,100 @@ func TestAnalyzeAndBackfillAgentInteractionRun(t *testing.T) {
 	}
 	if _, err := AnalyzeAgentInteractionRun(runDir); err == nil {
 		t.Fatalf("expected fail-closed error on tampered verification.json")
+	}
+}
+
+func TestBackfillAgentInteractionPersistsOverrides(t *testing.T) {
+	tmp := t.TempDir()
+	runDir := filepath.Join(tmp, "run-ov")
+	writeSealedAgentRunFixture(t, runDir)
+
+	mPath := filepath.Join(runDir, "manifest.json")
+	rawM, err := os.ReadFile(mPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mDoc map[string]any
+	if err := json.Unmarshal(rawM, &mDoc); err != nil {
+		t.Fatal(err)
+	}
+	mDoc["security_override"] = true
+	mDoc["memory_override"] = true
+	updated, err := json.Marshal(mDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mPath, updated, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := AnalyzeAgentInteractionRun(runDir)
+	if err != nil {
+		t.Fatalf("AnalyzeAgentInteractionRun: %v", err)
+	}
+	if !res.SecurityOverride || !res.MemoryOverride {
+		t.Fatalf("expected Result overrides true, got sec=%v mem=%v", res.SecurityOverride, res.MemoryOverride)
+	}
+
+	wdb, err := store.OpenWorkspaceDB(filepath.Join(tmp, "ws"), store.OpenOptions{})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	defer func() { _ = wdb.Close() }()
+
+	rec, err := BackfillAgentInteractionToStore(context.Background(), wdb, runDir, "")
+	if err != nil {
+		t.Fatalf("BackfillAgentInteractionToStore: %v", err)
+	}
+	stored, found, err := wdb.GetRun(context.Background(), rec.RunID)
+	if err != nil || !found {
+		t.Fatalf("GetRun: found=%v err=%v", found, err)
+	}
+	if !rec.MemoryOverride || !stored.MemoryOverride {
+		t.Fatalf("expected MemoryOverride persisted, got rec=%v stored=%v", rec.MemoryOverride, stored.MemoryOverride)
+	}
+	if !strings.Contains(stored.ConfigSnapshotJSON, `"security_override":true`) || !strings.Contains(stored.ConfigSnapshotJSON, `"memory_override":true`) {
+		t.Fatalf("expected ConfigSnapshotJSON to persist overrides, got %s", stored.ConfigSnapshotJSON)
+	}
+}
+
+func TestDetectTrialOverridesInspectsSidecarsAndSourceJSON(t *testing.T) {
+	tmp := t.TempDir()
+	cleanDir := filepath.Join(tmp, "clean")
+	if err := os.MkdirAll(cleanDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if sec, mem := detectTrialOverrides(&TrialData{Config: dict{"model": dict{"display_name": "safe"}}}, cleanDir); sec || mem {
+		t.Fatalf("clean dir triggered overrides: sec=%v mem=%v", sec, mem)
+	}
+
+	for _, name := range []string{"preparation.json", "candidate.json"} {
+		dir := filepath.Join(tmp, "sidecar-"+name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(`{"security":{"override":true},"launch_config":{"memory_override":true}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sec, mem := detectTrialOverrides(&TrialData{}, dir)
+		if !sec || !mem {
+			t.Fatalf("%s: expected sec=true mem=true, got sec=%v mem=%v", name, sec, mem)
+		}
+	}
+
+	modelDir := filepath.Join(tmp, "model-dir")
+	if err := os.MkdirAll(modelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	modelFile := filepath.Join(modelDir, "m.gguf")
+	if err := os.WriteFile(modelFile, []byte("GGUF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modelDir, "source.json"), []byte(`{"security_override":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	td := &TrialData{Config: dict{"model": dict{"local_path": modelFile}}}
+	if sec, mem := detectTrialOverrides(td, cleanDir); !sec || mem {
+		t.Fatalf("source.json override: got sec=%v mem=%v, want true/false", sec, mem)
 	}
 }

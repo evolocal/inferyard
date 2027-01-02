@@ -233,7 +233,11 @@ func BackfillTrialToStore(ctx context.Context, wdb *store.WorkspaceDB, td *Trial
 		sealParams.FinishedAt, sealParams.TelemetryIndexed, sealParams.RunDigest = existing.FinishedAt, true, existing.RunDigest
 		existing.RunDigest = guard(&g, func() (string, error) { return wdb.SealRun(ctx, sealParams) })
 		if g.err == nil {
+			if refreshed, ok, err := wdb.GetRun(ctx, runID); err == nil && ok {
+				return refreshed, nil
+			}
 			existing.TelemetryIndexed = true
+			existing.MemoryOverride = existing.MemoryOverride || sealParams.MemoryOverride
 			if sealParams.SVGOutputsJSON != "" {
 				existing.SVGOutputsJSON = sealParams.SVGOutputsJSON
 			}
@@ -321,8 +325,7 @@ func buildStoreRecordsFromTrial(td *TrialData, canonDir, batchID, bundleSHA stri
 	l05StatsJSON := guard(&g, func() (string, error) { return marshalCompactStrict(m.L05Stats, "{}", "l05_stats") })
 	startupParamsJSON := guard(&g, func() (string, error) { return marshalCompactStrict(m.StartupParams, "{}", "startup_params") })
 	envSnapshotJSON := guard(&g, func() (string, error) { return marshalCompactStrict(td.EnvironmentStart, "{}", "env_snapshot") })
-	memOverride := asBool(asMap(td.Manifest)["memory_override"])
-	secOverride := asBool(asMap(td.Manifest)["security_override"])
+	secOverride, memOverride := detectTrialOverrides(td, canonDir)
 	cfgForSnap := td.Config
 	if memOverride || secOverride {
 		cfgCopy := make(map[string]any, len(td.Config)+2)

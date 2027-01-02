@@ -9,11 +9,11 @@ import (
 )
 
 const (
-	SchemaVersion     = 3
-	SuiteID           = "agent-interaction"
-	ProfileID         = "agent-interaction.v1"
-	ResultKind        = "agent_interaction_result.v1"
-	ManifestKind      = "agent_interaction_manifest.v1"
+	SchemaVersion       = 3
+	SuiteID             = "agent-interaction"
+	ProfileID           = "agent-interaction.v1"
+	ResultKind          = "agent_interaction_result.v1"
+	ManifestKind        = "agent_interaction_manifest.v1"
 	BundleVersion       = "2.0.0"
 	ScenarioIDRadixKVv2 = "agent-radix-kv-v2"
 	DefaultScenarioID   = ScenarioIDRadixKVv2
@@ -319,27 +319,29 @@ type ResultError struct {
 }
 
 type Result struct {
-	SchemaVersion  int                    `json:"schema_version"`
-	Kind           string                 `json:"kind"`
-	ReadState      string                 `json:"read_state"`
-	Profile        string                 `json:"profile,omitempty"`
-	Suite          string                 `json:"suite,omitempty"`
-	RunID          string                 `json:"run_id,omitempty"`
-	StartedAt      string                 `json:"started_at,omitempty"`
-	FinishedAt     string                 `json:"finished_at,omitempty"`
-	ManifestSHA256 *string                `json:"manifest_sha256,omitempty"`
-	Sealed         bool                   `json:"sealed,omitempty"`
-	Model          *ModelInfo             `json:"model,omitempty"`
-	Engine         *EngineInfo            `json:"engine,omitempty"`
-	Agent          *AgentInfo             `json:"agent,omitempty"`
-	Scenario       *ScenarioInfo          `json:"scenario,omitempty"`
-	Calibration    *CalibrationResult     `json:"calibration,omitempty"`
-	Metrics        *CommunityAgentMetrics `json:"metrics,omitempty"`
-	TurnsSummary   *TurnsSummary          `json:"turns_summary,omitempty"`
-	Verification   *VerificationResult    `json:"verification,omitempty"`
-	Resources      *ResourceSummary       `json:"resources,omitempty"`
-	Execution      *ExecutionSummary      `json:"execution,omitempty"`
-	Error          *ResultError           `json:"error,omitempty"`
+	SchemaVersion    int                    `json:"schema_version"`
+	Kind             string                 `json:"kind"`
+	ReadState        string                 `json:"read_state"`
+	Profile          string                 `json:"profile,omitempty"`
+	Suite            string                 `json:"suite,omitempty"`
+	RunID            string                 `json:"run_id,omitempty"`
+	StartedAt        string                 `json:"started_at,omitempty"`
+	FinishedAt       string                 `json:"finished_at,omitempty"`
+	ManifestSHA256   *string                `json:"manifest_sha256,omitempty"`
+	Sealed           bool                   `json:"sealed,omitempty"`
+	SecurityOverride bool                   `json:"security_override,omitempty"`
+	MemoryOverride   bool                   `json:"memory_override,omitempty"`
+	Model            *ModelInfo             `json:"model,omitempty"`
+	Engine           *EngineInfo            `json:"engine,omitempty"`
+	Agent            *AgentInfo             `json:"agent,omitempty"`
+	Scenario         *ScenarioInfo          `json:"scenario,omitempty"`
+	Calibration      *CalibrationResult     `json:"calibration,omitempty"`
+	Metrics          *CommunityAgentMetrics `json:"metrics,omitempty"`
+	TurnsSummary     *TurnsSummary          `json:"turns_summary,omitempty"`
+	Verification     *VerificationResult    `json:"verification,omitempty"`
+	Resources        *ResourceSummary       `json:"resources,omitempty"`
+	Execution        *ExecutionSummary      `json:"execution,omitempty"`
+	Error            *ResultError           `json:"error,omitempty"`
 }
 
 type errorResultWire struct {

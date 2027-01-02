@@ -8,10 +8,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"inferyard/internal/fileio"
 	"inferyard/internal/logging"
 	"inferyard/internal/modelguard"
+	"inferyard/internal/store"
+	"inferyard/internal/toml"
 )
 
 const ErrorCodeSecurityOverrideNotAllowed = "security_override_not_allowed"
@@ -38,6 +42,12 @@ func valueHasSecurityOverride(raw any, depth int) bool {
 				return true
 			}
 		}
+	case []map[string]any:
+		for _, item := range v {
+			if valueHasSecurityOverride(item, depth+1) {
+				return true
+			}
+		}
 	case map[string]any:
 		if b, ok := v["security_override"].(bool); ok && b {
 			return true
@@ -52,7 +62,7 @@ func valueHasSecurityOverride(raw any, depth int) bool {
 		}
 		for _, child := range v {
 			switch child.(type) {
-			case map[string]any, []any:
+			case map[string]any, []any, []map[string]any:
 				if valueHasSecurityOverride(child, depth+1) {
 					return true
 				}
@@ -103,17 +113,209 @@ func readInputsDoc(runDir, key string) json.RawMessage {
 	return extractInputsDocFromBytes(raw, key)
 }
 
+type submissionSecurityProvenance struct {
+	runDir           string
+	modelPaths       []string
+	modelRepos       []string
+	modelDisplayName string
+}
+
+func (p SubmissionPayload) provenanceRunDir() string {
+	if p.securityProvenance == nil {
+		return ""
+	}
+	return p.securityProvenance.runDir
+}
+
+func (p SubmissionPayload) provenanceModelPaths() []string {
+	if p.securityProvenance == nil {
+		return nil
+	}
+	return p.securityProvenance.modelPaths
+}
+
+func (p SubmissionPayload) provenanceModelRepos() []string {
+	if p.securityProvenance == nil {
+		return nil
+	}
+	return p.securityProvenance.modelRepos
+}
+
+func (p SubmissionPayload) provenanceModelDisplayName() string {
+	if p.securityProvenance == nil {
+		return ""
+	}
+	return p.securityProvenance.modelDisplayName
+}
+
+func resolveEffectiveStoreRunDir(diskRunDir, storeRunPath string) string {
+	if d := strings.TrimSpace(diskRunDir); d != "" && !strings.HasPrefix(d, "db://") {
+		return d
+	}
+	if p := strings.TrimSpace(storeRunPath); p != "" && !strings.HasPrefix(p, "db://") {
+		return p
+	}
+	return ""
+}
+
+func appendUniqueNonEmpty(dst []string, items ...string) []string {
+	for _, s := range items {
+		t := strings.TrimSpace(s)
+		if t == "" || slices.Contains(dst, t) {
+			continue
+		}
+		dst = append(dst, t)
+	}
+	return dst
+}
+
+func extractModelConfigFromJSON(raw []byte) ([]string, string, string) {
+	if len(raw) == 0 {
+		return nil, "", ""
+	}
+	var cfg frozenConfigPayload
+	if json.Unmarshal(raw, &cfg) != nil {
+		return nil, "", ""
+	}
+	return collectNonEmpty(cfg.Model.LocalPath, cfg.Model.Path), strings.TrimSpace(cfg.Model.Repo), strings.TrimSpace(cfg.Model.DisplayName)
+}
+
+func mapStringField(m map[string]any, key string) string {
+	s, _ := m[key].(string)
+	return strings.TrimSpace(s)
+}
+
+func extractModelConfigAndOverrideFromTOML(path string) ([]string, string, string, bool) {
+	if !fileio.IsRegularFile(path) {
+		return nil, "", "", false
+	}
+	var doc map[string]any
+	if _, err := toml.DecodeFile(path, &doc); err != nil {
+		return nil, "", "", false
+	}
+	var paths []string
+	var repo, displayName string
+	if m, ok := doc["model"].(map[string]any); ok {
+		paths = collectNonEmpty(mapStringField(m, "local_path"), mapStringField(m, "path"))
+		repo = mapStringField(m, "repo")
+		displayName = mapStringField(m, "display_name")
+	}
+	return paths, repo, displayName, valueHasSecurityOverride(doc, 0)
+}
+
+func extractModelConfigFromRunDir(runDir string) ([]string, []string, string) {
+	dir := strings.TrimSpace(runDir)
+	if dir == "" {
+		return nil, nil, ""
+	}
+	var paths, repos []string
+	var displayName string
+	for _, raw := range [][]byte{readInputsDoc(dir, "config"), readOptionalRunJSON(filepath.Join(dir, "config.json"))} {
+		p, r, d := extractModelConfigFromJSON(raw)
+		paths = appendUniqueNonEmpty(paths, p...)
+		repos = appendUniqueNonEmpty(repos, r)
+		displayName = cmp.Or(displayName, d)
+	}
+	for _, name := range []string{"candidate.toml", "config.toml"} {
+		p, r, d, _ := extractModelConfigAndOverrideFromTOML(filepath.Join(dir, name))
+		paths = appendUniqueNonEmpty(paths, p...)
+		repos = appendUniqueNonEmpty(repos, r)
+		displayName = cmp.Or(displayName, d)
+	}
+	return paths, repos, displayName
+}
+
+func buildSubmissionSecurityProvenance(runDir, configSnapshotJSON string, extraModelPaths []string, modelRepo, modelDisplayName string) *submissionSecurityProvenance {
+	dir := strings.TrimSpace(runDir)
+	paths := appendUniqueNonEmpty(nil, extraModelPaths...)
+	repos := appendUniqueNonEmpty(nil, modelRepo)
+	display := strings.TrimSpace(modelDisplayName)
+	if strings.TrimSpace(configSnapshotJSON) != "" {
+		p, r, d := extractModelConfigFromJSON([]byte(configSnapshotJSON))
+		paths = appendUniqueNonEmpty(paths, p...)
+		repos = appendUniqueNonEmpty(repos, r)
+		display = cmp.Or(display, d)
+	}
+	if dir != "" {
+		p, r, d := extractModelConfigFromRunDir(dir)
+		paths = appendUniqueNonEmpty(paths, p...)
+		repos = appendUniqueNonEmpty(repos, r...)
+		display = cmp.Or(display, d)
+	}
+	if dir == "" && len(paths) == 0 && len(repos) == 0 && display == "" {
+		return nil
+	}
+	return &submissionSecurityProvenance{
+		runDir:           dir,
+		modelPaths:       paths,
+		modelRepos:       repos,
+		modelDisplayName: display,
+	}
+}
+
+func applySealedStoreOverrides(sub *SubmissionPayload, rec *store.RunRecord, preloaded *StudioRunInput) {
+	if preloaded != nil {
+		sub.SecurityOverride = sub.SecurityOverride || preloaded.SecurityOverride
+		sub.LaunchConfig = applyMemoryOverrideToLaunchConfig(sub.LaunchConfig, preloaded.MemoryOverride)
+	}
+	if rec == nil {
+		return
+	}
+	cfgPaths, cfgRepo, cfgDisplay := extractModelConfigFromJSON([]byte(rec.ConfigSnapshotJSON))
+	extraPaths := appendUniqueNonEmpty(cfgPaths, rec.ModelPath)
+	if detectRunSecurityOverrideWithPaths("", rec.ConfigSnapshotJSON, extraPaths...) {
+		sub.SecurityOverride = true
+	}
+	if rec.MemoryOverride || detectRunMemoryOverride("", rec.ConfigSnapshotJSON) {
+		sub.LaunchConfig = applyMemoryOverrideToLaunchConfig(sub.LaunchConfig, true)
+	}
+	if sub.securityProvenance == nil {
+		sub.securityProvenance = buildSubmissionSecurityProvenance("", rec.ConfigSnapshotJSON, extraPaths, cfgRepo, cmp.Or(cfgDisplay, rec.ModelName))
+		return
+	}
+	sub.securityProvenance.modelPaths = appendUniqueNonEmpty(sub.securityProvenance.modelPaths, extraPaths...)
+	sub.securityProvenance.modelRepos = appendUniqueNonEmpty(sub.securityProvenance.modelRepos, cfgRepo)
+	sub.securityProvenance.modelDisplayName = cmp.Or(sub.securityProvenance.modelDisplayName, cfgDisplay, strings.TrimSpace(rec.ModelName))
+}
+
 func detectRunSecurityOverride(runDir, configSnapshotJSON string) bool {
-	if strings.TrimSpace(configSnapshotJSON) != "" && detectSecurityOverrideFromJSON([]byte(configSnapshotJSON)) {
-		return true
+	return detectRunSecurityOverrideWithPaths(runDir, configSnapshotJSON)
+}
+
+func detectRunSecurityOverrideWithPaths(runDir, configSnapshotJSON string, extraModelPaths ...string) bool {
+	if strings.TrimSpace(configSnapshotJSON) != "" {
+		rawSnap := []byte(configSnapshotJSON)
+		if detectSecurityOverrideFromJSON(rawSnap) {
+			return true
+		}
+		paths, _, _ := extractModelConfigFromJSON(rawSnap)
+		for _, mp := range paths {
+			if sourceJSONHasSecurityOverride(mp) {
+				return true
+			}
+		}
+	}
+	for _, mp := range extraModelPaths {
+		if sourceJSONHasSecurityOverride(mp) {
+			return true
+		}
 	}
 	dir := strings.TrimSpace(runDir)
 	if dir == "" {
 		return false
 	}
 	for _, name := range []string{"manifest.json", "preparation.json", "candidate.json", "config.json"} {
-		if raw := readOptionalRunJSON(filepath.Join(dir, name)); detectSecurityOverrideFromJSON(raw) {
+		raw := readOptionalRunJSON(filepath.Join(dir, name))
+		if detectSecurityOverrideFromJSON(raw) {
 			return true
+		}
+		if name == "config.json" && len(raw) > 0 {
+			paths, _, _ := extractModelConfigFromJSON(raw)
+			for _, mp := range paths {
+				if sourceJSONHasSecurityOverride(mp) {
+					return true
+				}
+			}
 		}
 	}
 	if rawInputs := readOptionalRunJSON(filepath.Join(dir, "inputs.json")); len(rawInputs) > 0 {
@@ -124,13 +326,22 @@ func detectRunSecurityOverride(runDir, configSnapshotJSON string) bool {
 			if detectSecurityOverrideFromJSON(rawCfg) {
 				return true
 			}
-			var cfg frozenConfigPayload
-			if json.Unmarshal(rawCfg, &cfg) == nil {
-				for _, mp := range []string{cfg.Model.LocalPath, cfg.Model.Path} {
-					if sourceJSONHasSecurityOverride(mp) {
-						return true
-					}
+			paths, _, _ := extractModelConfigFromJSON(rawCfg)
+			for _, mp := range paths {
+				if sourceJSONHasSecurityOverride(mp) {
+					return true
 				}
+			}
+		}
+	}
+	for _, name := range []string{"candidate.toml", "config.toml"} {
+		paths, _, _, tomlSec := extractModelConfigAndOverrideFromTOML(filepath.Join(dir, name))
+		if tomlSec {
+			return true
+		}
+		for _, mp := range paths {
+			if sourceJSONHasSecurityOverride(mp) {
+				return true
 			}
 		}
 	}
@@ -150,15 +361,40 @@ func sourceJSONHasSecurityOverride(modelPath string) bool {
 }
 
 func validateSubmissionSecurity(payload SubmissionPayload, runDir string) error {
-	return validateSubmissionSecurityCore(payload, runDir, runDir != "")
+	effectiveDir := cmp.Or(strings.TrimSpace(runDir), payload.provenanceRunDir())
+	scanOverride := effectiveDir != "" || len(payload.provenanceModelPaths()) > 0
+	return validateSubmissionSecurityCore(payload, effectiveDir, scanOverride)
 }
 
 func validateProjectedSubmissionSecurity(payload SubmissionPayload, runDir string) error {
-	return validateSubmissionSecurityCore(payload, runDir, false)
+	effectiveDir := cmp.Or(strings.TrimSpace(runDir), payload.provenanceRunDir())
+	return validateSubmissionSecurityCore(payload, effectiveDir, false)
+}
+
+func repoSourceIdentity(repo, displayName string) modelguard.SourceIdentity {
+	r := strings.TrimSpace(repo)
+	d := strings.TrimSpace(displayName)
+	id := modelguard.SourceIdentity{
+		Repo:      r,
+		ModelName: cmp.Or(r, d),
+	}
+	if strings.Contains(r, "://") {
+		id.SourceURL = r
+		id.Repo = extractRepoCandidate(r)
+	}
+	return id
 }
 
 func validateSubmissionSecurityCore(payload SubmissionPayload, runDir string, scanRunDirOverride bool) error {
-	if payload.SecurityOverride || (scanRunDirOverride && detectRunSecurityOverride(runDir, "")) {
+	modelPaths := appendUniqueNonEmpty(nil, payload.provenanceModelPaths()...)
+	var dirRepos []string
+	var dirDisplay string
+	if strings.TrimSpace(runDir) != "" {
+		dirPaths, r, d := extractModelConfigFromRunDir(runDir)
+		modelPaths = appendUniqueNonEmpty(modelPaths, dirPaths...)
+		dirRepos, dirDisplay = r, d
+	}
+	if payload.SecurityOverride || (scanRunDirOverride && detectRunSecurityOverrideWithPaths(runDir, "", modelPaths...)) {
 		return errors.New(ErrorCodeSecurityOverrideNotAllowed)
 	}
 	pol := modelguard.ActivePolicy()
@@ -182,23 +418,22 @@ func validateSubmissionSecurityCore(payload SubmissionPayload, runDir string, sc
 			ModelName: strings.TrimSpace(payload.ModelTitle),
 		})
 	}
-	if strings.TrimSpace(runDir) != "" {
-		if rawCfg := readInputsDoc(runDir, "config"); len(rawCfg) > 0 {
-			var cfg frozenConfigPayload
-			if json.Unmarshal(rawCfg, &cfg) == nil {
-				if cfg.Model.Repo != "" || cfg.Model.DisplayName != "" {
-					identities = append(identities, modelguard.SourceIdentity{
-						Repo:      strings.TrimSpace(cfg.Model.Repo),
-						ModelName: cmp.Or(strings.TrimSpace(cfg.Model.Repo), strings.TrimSpace(cfg.Model.DisplayName)),
-					})
-				}
-				for _, mp := range []string{cfg.Model.LocalPath, cfg.Model.Path} {
-					if strings.TrimSpace(mp) != "" {
-						identities = append(identities, modelguard.ReadSourceIdentityFromDir(mp))
-					}
-				}
-			}
-		}
+	provDisplay := payload.provenanceModelDisplayName()
+	provRepos := payload.provenanceModelRepos()
+	for _, r := range provRepos {
+		identities = append(identities, repoSourceIdentity(r, provDisplay))
+	}
+	if len(provRepos) == 0 && provDisplay != "" {
+		identities = append(identities, repoSourceIdentity("", provDisplay))
+	}
+	for _, r := range dirRepos {
+		identities = append(identities, repoSourceIdentity(r, dirDisplay))
+	}
+	if len(dirRepos) == 0 && dirDisplay != "" {
+		identities = append(identities, repoSourceIdentity("", dirDisplay))
+	}
+	for _, mp := range modelPaths {
+		identities = append(identities, modelguard.ReadSourceIdentityFromDir(mp))
 	}
 	for _, id := range identities {
 		for _, f := range modelguard.MatchAdvisory(id, pol) {

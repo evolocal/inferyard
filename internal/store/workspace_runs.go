@@ -404,11 +404,11 @@ func (w *WorkspaceDB) SealRun(ctx context.Context, p RunSealParams) (string, err
 		normalizeRunDefaults(&merged)
 		if existing.Sealed {
 			backfill := !existing.TelemetryIndexed && merged.TelemetryIndexed
-			if !(merged.RunDigest == existing.RunDigest && merged.StartedAt == existing.StartedAt &&
-				(!existing.TelemetryIndexed || merged.TelemetryIndexed) && sameRunContent(existing, merged)) {
+			ok, enriched := sameOrEnrichedSealedRun(existing, merged)
+			if !(merged.RunDigest == existing.RunDigest && merged.StartedAt == existing.StartedAt && (!existing.TelemetryIndexed || merged.TelemetryIndexed) && ok) {
 				return fmt.Errorf("%w: cannot re-seal run %q with different data", errRunSealed, p.RunID)
 			}
-			if backfill {
+			if backfill || enriched {
 				if err := insertRunV6Tx(ctx, tx, merged); err != nil {
 					return err
 				}

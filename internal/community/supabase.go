@@ -188,6 +188,7 @@ type SubmissionPayload struct {
 	AgentID              *string                           `json:"agent_id,omitempty"`
 	AgentMetrics         *agentbench.CommunityAgentMetrics `json:"agent_metrics,omitempty"`
 	SecurityOverride     bool                              `json:"security_override,omitempty"`
+	securityProvenance   *submissionSecurityProvenance
 }
 
 type SubmitResult struct {
@@ -665,9 +666,7 @@ type PendingGitHubLogin struct {
 	errCh        chan error
 }
 
-func StartGitHubLogin() (*PendingGitHubLogin, error) {
-	return StartGitHubLoginWithPort(0)
-}
+func StartGitHubLogin() (*PendingGitHubLogin, error) { return StartGitHubLoginWithPort(0) }
 
 func (p *PendingGitHubLogin) Close() {
 	if p != nil && p.srv != nil {

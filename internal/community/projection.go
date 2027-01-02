@@ -642,9 +642,8 @@ func buildSubmission(
 		ArtifactID: boundID, ModelSourceRef: safeModelSourceRef(modelCandidates),
 		ModelTitle: desc.title, ModelQuantization: desc.quantization, ModelPublisher: desc.publisher,
 		BindingConfidence: confidence,
-		Engine:            engineName,
-		Backend:           backendName,
-		Suite:             suite, BundleVersion: bver, ScorerVersion: scorerVer, ReasoningMode: reasoning,
+		Engine:            engineName, Backend: backendName,
+		Suite: suite, BundleVersion: bver, ScorerVersion: scorerVer, ReasoningMode: reasoning,
 		SpeedMetric: speedMetric, SpeedTPS: speedTPS, Passed: passed, Total: total, PassRate: passRate,
 		CategoryScores: sanitizeCategoryScores(in.CategoryScores, in.QualityComplete),
 		PeakMemBytes:   peakMem, PeakGPUMemBytes: peakGPU,
@@ -654,7 +653,8 @@ func buildSubmission(
 		HardwareSpec: DeriveHardwareSpec(hwLabel, NormalizeHardwareClass(hwLabel)),
 		Visibility:   visibility, Note: note, SVGOutputs: svgOutputs, LaunchConfig: launchCfg,
 		AgentID: in.AgentID, AgentMetrics: in.AgentMetrics,
-		SecurityOverride: in.SecurityOverride || detectRunSecurityOverride(runDir, ""),
+		SecurityOverride:   in.SecurityOverride || detectRunSecurityOverrideWithPaths(runDir, "", cfg.Model.LocalPath, cfg.Model.Path),
+		securityProvenance: buildSubmissionSecurityProvenance(runDir, "", collectNonEmpty(cfg.Model.LocalPath, cfg.Model.Path), cfg.Model.Repo, cmp.Or(cfg.Model.DisplayName, in.Model)),
 	}
 	if err := validateSubmissionPayload(sub); err != nil {
 		return SubmissionPayload{}, err
@@ -788,33 +788,22 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 		ModelQuantization:    desc.quantization,
 		ModelPublisher:       desc.publisher,
 		BindingConfidence:    confidence,
-		Engine:               engName,
-		Backend:              backend,
-		Suite:                agentbench.SuiteID,
-		BundleVersion:        bundleVer,
-		ScorerVersion:        scoring.ScorerVersion,
-		ReasoningMode:        reasoning,
-		SpeedMetric:          "decode_tps",
-		SpeedTPS:             decodeTPS,
-		Passed:               passed,
-		Total:                total,
-		PassRate:             passRate,
-		PeakMemBytes:         peakMem,
-		PeakGPUMemBytes:      peakGPU,
-		DecodeTPS:            decodeTPS,
-		OutputTPS:            nil,
-		LatencyP50Ms:         latP50,
-		LatencyP95Ms:         latP95,
-		ContextSize:          ctxSize,
-		HardwareLabel:        hwLabel,
-		HardwareClass:        NormalizeHardwareClass(hwLabel),
-		HardwareSpec:         DeriveHardwareSpec(hwLabel, NormalizeHardwareClass(hwLabel)),
-		Visibility:           visibility,
-		Note:                 note,
-		LaunchConfig:         enriched.buildLaunchConfig(engName, ctxSize, runDir),
-		AgentID:              &agentIDCopy,
-		AgentMetrics:         metrics,
-		SecurityOverride:     detectRunSecurityOverride(runDir, enriched.configSnapshotJSON),
+		Engine:               engName, Backend: backend,
+		Suite: agentbench.SuiteID, BundleVersion: bundleVer, ScorerVersion: scoring.ScorerVersion, ReasoningMode: reasoning,
+		SpeedMetric: "decode_tps",
+		SpeedTPS:    decodeTPS,
+		Passed:      passed, Total: total, PassRate: passRate,
+		PeakMemBytes: peakMem, PeakGPUMemBytes: peakGPU,
+		DecodeTPS: decodeTPS, OutputTPS: nil,
+		LatencyP50Ms: latP50, LatencyP95Ms: latP95,
+		ContextSize:   ctxSize,
+		HardwareLabel: hwLabel, HardwareClass: NormalizeHardwareClass(hwLabel),
+		HardwareSpec: DeriveHardwareSpec(hwLabel, NormalizeHardwareClass(hwLabel)),
+		Visibility:   visibility, Note: note,
+		LaunchConfig: enriched.buildLaunchConfig(engName, ctxSize, runDir, res.MemoryOverride),
+		AgentID:      &agentIDCopy, AgentMetrics: metrics,
+		SecurityOverride:   res.SecurityOverride || detectRunSecurityOverrideWithPaths(runDir, enriched.configSnapshotJSON, enriched.modelPaths...),
+		securityProvenance: buildSubmissionSecurityProvenance(runDir, enriched.configSnapshotJSON, enriched.modelPaths, enriched.modelRepo, cmp.Or(enriched.modelDisplayName, modelDisplay)),
 	}
 	if err := validateSubmissionPayload(sub); err != nil {
 		return SubmissionPayload{}, err
@@ -842,19 +831,22 @@ func projectVerifiedRun(runDir string, preloaded *StudioRunInput, opts ProjectOp
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
+	origPreloaded := preloaded
+	var unindexedRec *store.RunRecord
 	if wdb, rec, closeFn, found := findSealedStoreRun(context.Background(), opts.WorkspaceDB, runDir, opts.RunID); found {
 		defer closeFn()
 		if rec.Diagnostic {
 			return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
 		}
 		if rec.TelemetryIndexed {
-			sub, err := ProjectStoreRun(context.Background(), wdb, rec.RunID, opts)
-			if err == nil && !sub.SecurityOverride && detectRunSecurityOverride(runDir, "") {
-				sub.SecurityOverride = true
+			sub, err := projectStoreRunWithDir(context.Background(), wdb, rec.RunID, runDir, opts)
+			if err == nil {
+				applySealedStoreOverrides(&sub, nil, preloaded)
 			}
 			return sub, err
 		}
-		manifestSHA, preloaded = rec.RunDigest, nil
+		rc := rec
+		manifestSHA, preloaded, unindexedRec = rec.RunDigest, nil, &rc
 	}
 	var in StudioRunInput
 	if preloaded != nil {
@@ -863,7 +855,11 @@ func projectVerifiedRun(runDir string, preloaded *StudioRunInput, opts ProjectOp
 		return SubmissionPayload{}, err
 	}
 	backfillStudioRunHardware(runDir, &in)
-	return buildSubmission(manifestSHA, runDir, in, nil, nil, nil, nil, visibility, note, opts)
+	sub, err := buildSubmission(manifestSHA, runDir, in, nil, nil, nil, nil, visibility, note, opts)
+	if err == nil {
+		applySealedStoreOverrides(&sub, unindexedRec, origPreloaded)
+	}
+	return sub, err
 }
 
 func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (SubmissionPayload, error) {
@@ -895,78 +891,11 @@ func ResolveRunShareDigest(ctx context.Context, wsDB *store.WorkspaceDB, runDir,
 	return ManifestSHA256(trimmedDir)
 }
 
-func findSealedStoreRun(ctx context.Context, provided *store.WorkspaceDB, runDir, runID string) (*store.WorkspaceDB, store.RunRecord, func(), bool) {
-	if provided != nil {
-		if rec, found, err := lookupSealedStoreRun(ctx, provided, runDir, runID); err == nil && found {
-			return provided, rec, func() {}, true
-		}
-	}
-	wsDir := discoverOwningWorkspaceDir(runDir)
-	if wsDir == "" || (provided != nil && provided.DB() != nil && canonicalDirPath(filepath.Dir(provided.DB().Path())) == canonicalDirPath(wsDir)) {
-		return nil, store.RunRecord{}, func() {}, false
-	}
-	wdb, err := store.OpenWorkspaceDB(wsDir, store.OpenOptions{RootDir: wsDir, AllowDeleteFallback: true})
-	if err != nil {
-		return nil, store.RunRecord{}, func() {}, false
-	}
-	if rec, found, err := lookupSealedStoreRun(ctx, wdb, runDir, runID); err == nil && found {
-		return wdb, rec, func() { _ = wdb.Close() }, true
-	}
-	_ = wdb.Close()
-	return nil, store.RunRecord{}, func() {}, false
-}
-
-func lookupSealedStoreRun(ctx context.Context, wdb *store.WorkspaceDB, runDir, runID string) (store.RunRecord, bool, error) {
-	canonDir := canonicalDirPath(runDir)
-	for _, p := range collectNonEmpty(canonDir, filepath.Clean(strings.TrimSpace(runDir))) {
-		if p != "." {
-			if rec, found, err := wdb.GetRunByPath(ctx, p); err != nil {
-				return store.RunRecord{}, false, err
-			} else if found {
-				return rec, rec.Sealed && store.IsValidHexSHA256(rec.RunDigest), nil
-			}
-		}
-	}
-	if trimmedID := strings.TrimSpace(runID); trimmedID != "" {
-		if cand, ok, err := wdb.GetRun(ctx, trimmedID); err != nil {
-			return store.RunRecord{}, false, err
-		} else if ok && (canonDir == "" || strings.HasPrefix(cand.RunPath, "db://") || canonicalDirPath(cand.RunPath) == canonDir) {
-			return cand, cand.Sealed && store.IsValidHexSHA256(cand.RunDigest), nil
-		}
-	}
-	return store.RunRecord{}, false, nil
-}
-
-func discoverOwningWorkspaceDir(runDir string) string {
-	for cur, i := canonicalDirPath(runDir), 0; i < 4 && cur != "" && filepath.Dir(cur) != cur; i++ {
-		cur = filepath.Dir(cur)
-		prepPath := filepath.Join(cur, "preparation.json")
-		if fileio.IsRegularNonSymlink(prepPath) && fileio.IsRegularNonSymlink(filepath.Join(cur, store.WorkspaceDBFileName)) {
-			var doc struct{ Kind string }
-			if raw, err := os.ReadFile(prepPath); err == nil && json.Unmarshal(raw, &doc) == nil && doc.Kind == "community_init.v1" {
-				return cur
-			}
-		}
-	}
-	return ""
-}
-
-func canonicalDirPath(p string) string {
-	trimmed := strings.TrimSpace(p)
-	if trimmed == "" || strings.HasPrefix(trimmed, "db://") {
-		return ""
-	}
-	abs, err := filepath.Abs(trimmed)
-	if err != nil {
-		return filepath.Clean(trimmed)
-	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
-	}
-	return filepath.Clean(abs)
-}
-
 func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string, opts ProjectOptions) (SubmissionPayload, error) {
+	return projectStoreRunWithDir(ctx, wsDB, runID, "", opts)
+}
+
+func projectStoreRunWithDir(ctx context.Context, wsDB *store.WorkspaceDB, runID, diskRunDir string, opts ProjectOptions) (SubmissionPayload, error) {
 	if wsDB == nil {
 		return SubmissionPayload{}, fmt.Errorf("missing_workspace_db")
 	}
@@ -1065,8 +994,10 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 		agentIDPtr = &aid
 		agentMetricsPtr = &am
 	}
+	effectiveRunDir := resolveEffectiveStoreRunDir(diskRunDir, run.RunPath)
+	modelPaths := collectNonEmpty(cfg.Model.LocalPath, cfg.Model.Path, run.ModelPath)
 	in := StudioRunInput{
-		Diagnostic: run.Diagnostic, SecurityOverride: detectRunSecurityOverride("", run.ConfigSnapshotJSON), MemoryOverride: run.MemoryOverride || detectRunMemoryOverride("", run.ConfigSnapshotJSON), Model: run.ModelName, BundleLabel: suite + " · " + bundleVer,
+		Diagnostic: run.Diagnostic, SecurityOverride: detectRunSecurityOverrideWithPaths(effectiveRunDir, run.ConfigSnapshotJSON, modelPaths...), MemoryOverride: run.MemoryOverride || detectRunMemoryOverride(effectiveRunDir, run.ConfigSnapshotJSON), Model: run.ModelName, BundleLabel: suite + " · " + bundleVer,
 		ScorerVersion: cmp.Or(strings.TrimSpace(run.ScorerVersion), scoring.ScorerVersion),
 		ReasoningMode: cmp.Or(run.ReasoningMode, cfg.Generation.ReasoningMode),
 		EngineFamily:  cmp.Or(strings.TrimSpace(run.EngineFamily), strings.TrimSpace(cfg.Engine.Family)),
@@ -1083,8 +1014,8 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 	}
 	extraCands := collectNonEmpty(cfg.Model.ArtifactID, cfg.Model.LocalPath, cfg.Model.Path, cfg.Model.Repo, run.ModelPath, run.ModelName, cfg.Model.DisplayName)
 	sub, err := buildSubmission(run.RunDigest, "", in, extraCands, nonNegInt64Ptr(run.PeakMemoryBytes), nonNegInt64Ptr(run.PeakGPUMemoryBytes), svgs, visibility, note, opts)
-	if err != nil {
-		return SubmissionPayload{}, err
+	if err == nil {
+		sub.securityProvenance = buildSubmissionSecurityProvenance(effectiveRunDir, run.ConfigSnapshotJSON, modelPaths, cfg.Model.Repo, cmp.Or(cfg.Model.DisplayName, run.ModelName))
 	}
-	return sub, nil
+	return sub, err
 }
