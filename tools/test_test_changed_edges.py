@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 import unittest
 
@@ -100,6 +101,82 @@ class TestScopePlanEmbeddedAndGovernanceEdges(unittest.TestCase):
             "./internal/scoring",
         ):
             self.assertIn(pkg, bench_only.core_pkgs)
+
+    def test_all_windows_go_packages_covered_by_pr_and_merge_queue_ci(self) -> None:
+        studio_check = (REPO_ROOT / ".github/workflows/studio-check.yml").read_text(encoding="utf-8")
+        errs = _validate_windows_ci_coverage(REPO_ROOT, test_changed.WIN_CORE_PREFIXES, studio_check)
+        self.assertEqual(errs, [], msg="\n".join(errs))
+
+        missing_dimahome = tuple(p for p in test_changed.WIN_CORE_PREFIXES if p != "./internal/dimahome")
+        bad_errs = _validate_windows_ci_coverage(REPO_ROOT, missing_dimahome, studio_check)
+        self.assertTrue(any("./internal/dimahome" in e for e in bad_errs), msg=bad_errs)
+
+        for rel_file, expected_pkg in (
+            ("internal/dimahome/dimahome.go", "./internal/dimahome"),
+            ("cmd/inferyard/agent_bench_test.go", "./cmd/inferyard"),
+        ):
+            plan = test_changed.compute_scope_plan(REPO_ROOT, [rel_file], scope_only=True)
+            self.assertTrue(plan.run_windows, msg=f"{rel_file} must trigger windows-pr-gate")
+            self.assertIn(expected_pkg, plan.win_core_pkgs, msg=f"{rel_file} must select {expected_pkg}")
+
+
+def _discover_windows_go_packages(repo_root: pathlib.Path) -> list[str]:
+    pkgs: set[str] = set()
+    for root_name in ("internal", "cmd"):
+        base = repo_root / root_name
+        if not base.is_dir():
+            continue
+        for win_file in base.rglob("*_windows.go"):
+            rel_dir = win_file.parent.relative_to(repo_root).as_posix()
+            pkgs.add(f"./{rel_dir}")
+    return sorted(pkgs)
+
+
+def _extract_job_block(workflow_text: str, job_name: str) -> str:
+    marker = f"\n  {job_name}:\n"
+    start = workflow_text.index(marker) + 1
+    rest = workflow_text[start + len(marker) - 1 :]
+    nxt = re.search(r"\n  [a-zA-Z0-9_-]+:\n", rest)
+    return rest if nxt is None else workflow_text[start : start + len(marker) - 1 + nxt.start()]
+
+
+def _extract_pkg_tokens(text: str) -> tuple[str, ...]:
+    return tuple(sorted(set(re.findall(r"\./(?:internal|cmd)/[A-Za-z0-9_./-]+", text))))
+
+
+def _pkg_covered_by_tokens(pkg: str, tokens: tuple[str, ...]) -> bool:
+    for tok in tokens:
+        if tok == pkg:
+            return True
+        if tok.endswith("/..."):
+            prefix = tok[:-4]
+            if pkg == prefix or pkg.startswith(f"{prefix}/"):
+                return True
+    return False
+
+
+def _validate_windows_ci_coverage(
+    repo_root: pathlib.Path,
+    win_core_prefixes: tuple[str, ...],
+    studio_check_text: str,
+) -> list[str]:
+    required_pkgs = _discover_windows_go_packages(repo_root)
+    win_pr_block = _extract_job_block(studio_check_text, "windows-pr-gate")
+    mq_core_block = _extract_job_block(studio_check_text, "mq-windows-core")
+    mq_runtime_block = _extract_job_block(studio_check_text, "mq-windows-runtime")
+
+    pr_tokens = _extract_pkg_tokens(win_pr_block)
+    mq_tokens = _extract_pkg_tokens(mq_core_block + "\n" + mq_runtime_block)
+
+    errors: list[str] = []
+    for pkg in required_pkgs:
+        if not any(pkg == p or pkg.startswith(f"{p}/") for p in win_core_prefixes):
+            errors.append(f"tools/test_changed.py WIN_CORE_PREFIXES missing Windows package: {pkg}")
+        if not _pkg_covered_by_tokens(pkg, pr_tokens):
+            errors.append(f"studio-check.yml windows-pr-gate (FULL_CI) missing Windows package: {pkg}")
+        if not _pkg_covered_by_tokens(pkg, mq_tokens):
+            errors.append(f"studio-check.yml mq-windows-core/runtime missing Windows package: {pkg}")
+    return errors
 
 
 if __name__ == "__main__":
