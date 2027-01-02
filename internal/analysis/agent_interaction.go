@@ -193,18 +193,15 @@ func buildStoreRecordFromAgentResult(res *agentbench.Result, canonDir, batchID s
 }
 
 func agentStatusAndCompleteness(completionStatus string, exec *agentbench.ExecutionSummary) (string, string) {
-	switch completionStatus {
-	case agentbench.CompletionStatusCompleted:
-		return "completed", "complete"
-	case agentbench.CompletionStatusTaskFailed:
-		if exec != nil && exec.DriverExitCode != 0 {
-			return "failed", "partial"
-		}
-		return "completed", "complete"
-	case agentbench.CompletionStatusCancelled:
+	if completionStatus == agentbench.CompletionStatusCancelled || (exec != nil && exec.Cancelled) {
 		return "cancelled", "partial"
-	case agentbench.CompletionStatusTimeout:
+	}
+	if exec != nil && (exec.DriverExitCode != 0 || exec.TimedOut) {
 		return "failed", "partial"
+	}
+	switch completionStatus {
+	case agentbench.CompletionStatusCompleted, agentbench.CompletionStatusTaskFailed:
+		return "completed", "complete"
 	default:
 		return "failed", "partial"
 	}

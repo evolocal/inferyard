@@ -31,7 +31,7 @@ type (
 	agentStage uint8
 	agentTask  struct {
 		nodeID, selectionModel, selectionEngine, id, model, engine, backend, startedAt, reason string
-		agentID, agentVersion, scenario, reasoningMode, runDir                                 string
+		agentID, agentVersion, scenario, reasoningMode, runDir, completionStatus               string
 		context, currentTurn, primaryTurns, toolCallsCount, stoppedPhase                       int
 		passedAssertions, totalAssertions                                                      int
 		currentPromptTokens                                                                    int64
@@ -235,6 +235,7 @@ func (r *agentTask) toRunTask() bmTask {
 			LastTTFTMS:          r.lastTTFTMS,
 			LastDecodeTPS:       r.lastDecodeTPS,
 			ToolCallsCount:      r.toolCallsCount,
+			CompletionStatus:    r.completionStatus,
 			PassedAssertions:    r.passedAssertions,
 			TotalAssertions:     r.totalAssertions,
 			RunDir:              r.runDir,
@@ -787,6 +788,9 @@ func (s *viewState) loadAgentBenchTaskAsync(sel *agentTask, fetch func() (agentR
 				cp.context = int(res.Scenario.ContextTier)
 			}
 		}
+		if res.Metrics != nil {
+			cp.completionStatus = cmp.Or(strings.TrimSpace(res.Metrics.CompletionStatus), cp.completionStatus)
+		}
 		if res.Verification != nil && res.Verification.TotalCount > 0 {
 			cp.passedAssertions = res.Verification.PassedCount
 			cp.totalAssertions = res.Verification.TotalCount
@@ -850,6 +854,7 @@ func agentBenchFromTask(t bmTask) *agentTask {
 		r.lastTTFTMS = v.LastTTFTMS
 		r.lastDecodeTPS = v.LastDecodeTPS
 		r.toolCallsCount = v.ToolCallsCount
+		r.completionStatus = v.CompletionStatus
 		r.passedAssertions = v.PassedAssertions
 		r.totalAssertions = v.TotalAssertions
 		r.result = v.Result

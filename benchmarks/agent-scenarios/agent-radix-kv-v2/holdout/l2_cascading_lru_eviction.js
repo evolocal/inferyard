@@ -62,17 +62,19 @@ assert.strictEqual(cache.hasPage(pB), true, "B was not a leaf until C was evicte
 assert.strictEqual(cache.evictOne(20), true);
 assert.strictEqual(cache.hasPage(pB), false, "cascading parent eviction must evict newly-leaf B (tick=3) before tick=5 leaves");
 
-// Eviction #3: F and G both have lastAccessTick = 5; tie-break by smallest pageId (pF < pG)
-assert.strictEqual(pF < pG, true);
+// Eviction #3: F and G both have lastAccessTick = 5; tie-break by smallest pageId
+const smallerFG = Math.min(pF, pG);
+const largerFG = Math.max(pF, pG);
+assert.notStrictEqual(pF, pG);
 assert.strictEqual(cache.evictOne(20), true);
-assert.strictEqual(cache.hasPage(pF), false, "LRU tie-break must evict smaller pageId pF first");
-assert.strictEqual(cache.hasPage(pG), true);
+assert.strictEqual(cache.hasPage(smallerFG), false, "LRU tie-break must evict smaller pageId first");
+assert.strictEqual(cache.hasPage(largerFG), true);
 
 // Now call evictUntilFree(totalPages = 8) while A -> D is STILL pinned!
-// Must evict G, then cascade to E, and MUST STOP without evicting pinned D or active ancestor A!
+// Must evict the remaining tick=5 leaf, then cascade to E, and MUST STOP without evicting pinned D or active ancestor A!
 const evicted = cache.evictUntilFree(8, 25);
-assert.strictEqual(evicted, 2, "must evict G and cascade to E, stopping before pinned A -> D");
-assert.strictEqual(cache.hasPage(pG), false);
+assert.strictEqual(evicted, 2, "must evict remaining tick=5 leaf and cascade to E, stopping before pinned A -> D");
+assert.strictEqual(cache.hasPage(largerFG), false);
 assert.strictEqual(cache.hasPage(pE), false, "E must be evicted via cascading parent eviction after F and G are gone");
 assert.strictEqual(cache.hasPage(pD), true, "pinned leaf D must never be evicted");
 assert.strictEqual(cache.hasPage(pA), true, "pinned ancestor A must never be evicted");

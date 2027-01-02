@@ -74,12 +74,20 @@ func agentTaskStatusLabel(r *agentTask) (string, bmKind) {
 	if r == nil {
 		return "—", lbSNeut
 	}
-	if !r.active() && r.result != nil && r.result.Metrics != nil && r.result.Metrics.CompletionStatus != "" {
+	if !r.active() {
+		status := strings.TrimSpace(r.completionStatus)
 		passed, total := r.passedAssertions, r.totalAssertions
-		if r.result.Verification != nil && r.result.Verification.TotalCount > 0 {
-			passed, total = r.result.Verification.PassedCount, r.result.Verification.TotalCount
+		if r.result != nil {
+			if r.result.Metrics != nil && strings.TrimSpace(r.result.Metrics.CompletionStatus) != "" {
+				status = strings.TrimSpace(r.result.Metrics.CompletionStatus)
+			}
+			if r.result.Verification != nil && r.result.Verification.TotalCount > 0 {
+				passed, total = r.result.Verification.PassedCount, r.result.Verification.TotalCount
+			}
 		}
-		return agentCompletionStatusLabel(r.result.Metrics.CompletionStatus, passed, total)
+		if status != "" {
+			return agentCompletionStatusLabel(status, passed, total)
+		}
 	}
 	return tr(agentStageKeys[r.stage]), agentBadgeKind(r.stage)
 }

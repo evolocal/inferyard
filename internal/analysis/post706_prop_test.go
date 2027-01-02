@@ -69,9 +69,7 @@ func TestPropAgentStatusAndCompletenessTaskFailedExitCode(t *testing.T) {
 
 		wantStatus, wantComp := "failed", "partial"
 		switch compStatus {
-		case agentbench.CompletionStatusCompleted:
-			wantStatus, wantComp = "completed", "complete"
-		case agentbench.CompletionStatusTaskFailed:
+		case agentbench.CompletionStatusCompleted, agentbench.CompletionStatusTaskFailed:
 			if !hasExec || exitCode == 0 {
 				wantStatus, wantComp = "completed", "complete"
 			}

@@ -25,6 +25,7 @@ type agentFixtureOpts struct {
 	httpStatus     int
 	toolCalls      int
 	zeroPass       bool
+	allPass        bool
 }
 
 func writeCustomPartialAgentRunFixture(t *testing.T, runDir string, cfg agentFixtureOpts) {
@@ -121,7 +122,20 @@ func writeCustomPartialAgentRunFixture(t *testing.T, runDir string, cfg agentFix
 			{ID: "a4", Passed: false, Message: "assertion failed"},
 		},
 	}
-	if cfg.zeroPass {
+	if cfg.allPass {
+		verif = agentbench.VerificationResult{
+			Passed:      true,
+			PassedCount: 4,
+			TotalCount:  4,
+			Score:       1.0,
+			Assertions: []agentbench.AssertionResult{
+				{ID: "a1", Passed: true, Message: "ok"},
+				{ID: "a2", Passed: true, Message: "ok"},
+				{ID: "a3", Passed: true, Message: "ok"},
+				{ID: "a4", Passed: true, Message: "ok"},
+			},
+		}
+	} else if cfg.zeroPass {
 		verif = agentbench.VerificationResult{
 			Passed:      false,
 			PassedCount: 0,
@@ -283,6 +297,13 @@ func TestProjectAgentInteractionRejectsInterruptedErroredAndZeroPass(t *testing.
 			wantCompleteness: "partial",
 			wantStatus:       "failed",
 			wantStop:         agentbench.CompletionStatusTaskFailed,
+		},
+		{
+			name:             "driver_nonzero_exit_all_pass",
+			cfg:              agentFixtureOpts{runID: "agent-driver-exit1-allpass-01", driverExitCode: 1, toolCalls: 1, allPass: true},
+			wantCompleteness: "partial",
+			wantStatus:       "failed",
+			wantStop:         agentbench.CompletionStatusCompleted,
 		},
 		{
 			name:             "zero_pass_task_failed",

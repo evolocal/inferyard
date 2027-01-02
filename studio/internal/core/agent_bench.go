@@ -47,6 +47,7 @@ type AgentBenchTask struct {
 	LastTTFTMS          *float64           `json:"last_ttft_ms,omitempty"`
 	LastDecodeTPS       *float64           `json:"last_decode_tps,omitempty"`
 	ToolCallsCount      int                `json:"tool_calls_count"`
+	CompletionStatus    string             `json:"completion_status,omitempty"`
 	PassedAssertions    int                `json:"passed_assertions,omitempty"`
 	TotalAssertions     int                `json:"total_assertions,omitempty"`
 	RunDir              string             `json:"run_dir,omitempty"`
@@ -608,8 +609,8 @@ func (s *Service) executeAgentBench(t *runEntry) {
 					ab.AgentVersion = res.Agent.Version
 				}
 				if res.Metrics != nil {
-					ab.PrimaryTurns = res.Metrics.PrimaryTurns
-					ab.ToolCallsCount = res.Metrics.TotalToolCalls
+					ab.PrimaryTurns, ab.ToolCallsCount = res.Metrics.PrimaryTurns, res.Metrics.TotalToolCalls
+					ab.CompletionStatus = strings.TrimSpace(res.Metrics.CompletionStatus)
 					if res.Metrics.ActualContextMaxTokens != nil {
 						ab.CurrentPromptTokens = *res.Metrics.ActualContextMaxTokens
 					}
@@ -645,8 +646,11 @@ func (s *Service) saveAgentBenchTaskDB(wsRoot string, task RunTask) error {
 		return os.ErrInvalid
 	}
 	persisted := clone(task)
-	if persisted.AgentBench != nil {
-		persisted.AgentBench.Result = nil
+	if ab := persisted.AgentBench; ab != nil {
+		if ab.CompletionStatus == "" && ab.Result != nil && ab.Result.Metrics != nil {
+			ab.CompletionStatus = strings.TrimSpace(ab.Result.Metrics.CompletionStatus)
+		}
+		ab.Result = nil
 	}
 	raw, err := json.Marshal(agentBenchTaskWire{Version: 1, Task: persisted})
 	if err != nil {
@@ -660,11 +664,7 @@ func (s *Service) saveAgentBenchTaskDB(wsRoot string, task RunTask) error {
 		TaskJSON:  string(raw),
 	}
 	if ab := task.AgentBench; ab != nil {
-		row.Stage = ab.Stage
-		row.AgentID = ab.AgentID
-		row.ScenarioID = ab.Scenario
-		row.ContextTier = int64(ab.Context)
-		row.RunPath = ab.RunDir
+		row.Stage, row.AgentID, row.ScenarioID, row.ContextTier, row.RunPath = ab.Stage, ab.AgentID, ab.Scenario, int64(ab.Context), ab.RunDir
 	}
 	ok, err := s.withWorkspaceDB(wsRoot, true, func(ctx context.Context, wdb *store.WorkspaceDB) error {
 		return wdb.UpsertAgentBenchTask(ctx, row)
@@ -811,8 +811,8 @@ func (s *Service) AgentBenchHistory() ([]RunTask, *ApiError) {
 				ab.Scenario, ab.Context = res.Scenario.ID, int(res.Scenario.ContextTier)
 			}
 			if res.Metrics != nil {
-				ab.PrimaryTurns = res.Metrics.PrimaryTurns
-				ab.ToolCallsCount = res.Metrics.TotalToolCalls
+				ab.PrimaryTurns, ab.ToolCallsCount = res.Metrics.PrimaryTurns, res.Metrics.TotalToolCalls
+				ab.CompletionStatus = strings.TrimSpace(res.Metrics.CompletionStatus)
 				ab.LastCacheHitRate = cloneValPtr(res.Metrics.CacheHitRate)
 				ab.LastTTFTMS = cloneValPtr(res.Metrics.WarmTTFTP50MS)
 				ab.LastDecodeTPS = cloneValPtr(res.Metrics.DecodeTPSMedian)

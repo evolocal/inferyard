@@ -273,13 +273,13 @@ func Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	if turnsLogErr := proxySrv.LastTurnsLogError(); turnsLogErr != nil {
 		return nil, fmt.Errorf("persist turns log (%d write error(s)): %w", proxySrv.TurnsLogErrorCount(), turnsLogErr)
 	}
-
 	if drvErr != nil && outcome.ErrorMessage == "" {
 		outcome.ErrorMessage = drvErr.Error()
 	}
-
 	emitProgress("stage", "verifying", "Running deterministic workspace verification", nil)
-	verif, diffText, err := VerifyWorkspaceForScenario(ctx, mat.ScenarioID, workspaceDir)
+	verifCtx, verifCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer verifCancel()
+	verif, diffText, err := VerifyWorkspaceForScenario(verifCtx, mat.ScenarioID, workspaceDir)
 	if err != nil {
 		return nil, fmt.Errorf("verify workspace: %w", err)
 	}
