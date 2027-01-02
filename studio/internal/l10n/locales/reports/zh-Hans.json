@@ -199,7 +199,7 @@
   "reports.community.public_attribution": "公开署名 @{login}",
   "reports.community.summary": "分享模型、硬件和测评指标",
   "reports.community.summary_anonymous": "分享模型、硬件和测评指标，隐藏署名",
-  "reports.community.redaction_summary": "推送前将自动脱敏移除本地路径、令牌与凭据，仅上传硬件、引擎、指标与脱敏启动参数。",
+  "reports.community.redaction_summary": "推送前会自动脱敏启动命令与参数中的本地路径与令牌；备注内容将按原文上传，请勿在备注中填写个人路径或密钥。",
   "reports.community.preview_toggle": "查看上传内容",
   "reports.community.preview_hide": "收起上传内容",
   "reports.community.preview_hardware": "硬件",

@@ -1,6 +1,9 @@
 package pages
 
 import (
+	"net"
+	"strconv"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -61,6 +64,17 @@ func (v *viewState) renderPairingStatusStrip(sess *remote.PairingSession, active
 	})
 }
 
+func pairingSessionPort(sess *remote.PairingSession) string {
+	if sess != nil {
+		for _, addr := range sess.CandidateAddrs {
+			if _, port, err := net.SplitHostPort(strings.TrimSpace(addr)); err == nil && port != "" {
+				return port
+			}
+		}
+	}
+	return strconv.Itoa(remote.DefaultHubPort)
+}
+
 func (v *viewState) renderPairingTroubleshootingStrip(sess *remote.PairingSession, active bool) {
 	show := active && pairingWaitExceedsTroubleshootingThreshold(sess, pairingClock())
 	t := design.TokensOf()
@@ -70,7 +84,7 @@ func (v *viewState) renderPairingTroubleshootingStrip(sess *remote.PairingSessio
 				ndBox(func() { decorIcon(remixicon.TriangleAlert, 15, acc) }, dlNoSh)
 				vGrow(t.Space.Rel.Atomic, func() {
 					ui.Text(tr("nodes.pairing.troubleshoot_title")).Style(s.FontSize(t.Type.Caption), s.FontWeight(600), s.TextColor(t.Color.FgPrimary))
-					prettyText(tr("nodes.pairing.troubleshoot_body")).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgSecondary))
+					prettyText(trf("nodes.pairing.troubleshoot_body", "port", pairingSessionPort(sess))).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgSecondary))
 					callIf(v.nodes.pairMode != 2, func() {
 						inlineButton(design.ButtonSecondary, tr("nodes.pairing.troubleshoot_switch_tsnet")).
 							Key("pairing-troubleshoot-tsnet-btn").

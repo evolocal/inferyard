@@ -152,8 +152,14 @@ func TestWave3PairingErrorsAndWaitOver15sTroubleshooting(t *testing.T) {
 	bumpTestTester(tt)
 	settleFrames(tt)
 	requireTexts(t, tt, tr("nodes.pairing.troubleshoot_title"))
-	if !hasTextContaining(tt, "48855") || !hasTextContaining(tt, "--tsnet") {
-		t.Fatalf("expected pairing troubleshooting strip to mention port 48855 and --tsnet")
+	if !hasTextContaining(tt, "48860") || !hasTextContaining(tt, "--tsnet") {
+		t.Fatalf("expected pairing troubleshooting strip to mention default port 48860 and --tsnet")
+	}
+	s.nodes.pairing.CandidateAddrs = []string{"192.168.1.10:49123"}
+	bumpTestTester(tt)
+	settleFrames(tt)
+	if !hasTextContaining(tt, "49123") {
+		t.Fatalf("expected pairing troubleshooting strip to show active session port 49123")
 	}
 
 	overlayClickSettle(t, tt, tr("nodes.pairing.troubleshoot_switch_tsnet"))

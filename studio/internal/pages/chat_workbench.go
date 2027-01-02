@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"math"
 	"strconv"
 
 	s "github.com/egoist/mygo/style"
@@ -199,14 +200,14 @@ func (v *viewState) renderChatParamsBody() {
 					return err == nil && n >= int(lo) && n <= int(hi)
 				}
 				n, err := strconv.ParseFloat(trimmed, 64)
-				return err == nil && (n > lo || (!ex && n >= lo)) && n <= hi
+				return err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && (n > lo || (!ex && n >= lo)) && n <= hi
 			}
 			ui.Field(lbl, func() {
 				sig := bindSignal(p, true, func(val string) {
 					if di != nil {
 						n, err := strconv.Atoi(swpTrim(val))
 						emitIf(err == nil && n >= int(lo) && n <= int(hi), func() { *di = n; v.chatSaveParams() })
-					} else if n, err := strconv.ParseFloat(swpTrim(val), 64); err == nil && (n > lo || (!ex && n >= lo)) && n <= hi {
+					} else if n, err := strconv.ParseFloat(swpTrim(val), 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && (n > lo || (!ex && n >= lo)) && n <= hi {
 						*df = n
 						v.chatSaveParams()
 					}
@@ -226,13 +227,20 @@ func (v *viewState) renderChatParamsBody() {
 						v.notify()
 						return
 					}
-					if n, err := strconv.ParseFloat(trimmed, 64); err == nil {
-						minVal := pick(ex, 0.01, lo)
-						clamped := min(hi, max(minVal, n))
+					if n, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+						clamped := n
+						if ex && clamped <= lo {
+							clamped = 0.01
+						} else if !ex && clamped < lo {
+							clamped = lo
+						}
+						if clamped > hi {
+							clamped = hi
+						}
 						*df = clamped
-						*p = strconv.FormatFloat(clamped, 'g', 4, 64)
+						*p = strconv.FormatFloat(clamped, 'g', 6, 64)
 					} else {
-						*p = strconv.FormatFloat(*df, 'g', 4, 64)
+						*p = strconv.FormatFloat(*df, 'g', 6, 64)
 					}
 					sig.Set(*p)
 					v.chatSaveParams()

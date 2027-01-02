@@ -22,13 +22,13 @@ func TestNodeJoinFailureActionableHints(t *testing.T) {
 			name:     "hub_discovery_timeout",
 			err:      &remotenode.PairingError{Reason: "hub_discovery_timeout", Message: "no active InferYard Studio pairing session found on LAN"},
 			wantCode: 2,
-			needles:  []string{"LAN", "48855", "--tsnet"},
+			needles:  []string{"LAN", "48860", "--tsnet"},
 		},
 		{
 			name:     "pairing_connection_failed",
 			err:      &remotenode.PairingError{Reason: "pairing_connection_failed", Message: "dial tcp: i/o timeout"},
 			wantCode: 2,
-			needles:  []string{"LAN", "48855", "--tsnet"},
+			needles:  []string{"LAN", "48860", "--tsnet"},
 		},
 		{
 			name:     "pairing_code_invalid",
@@ -58,13 +58,13 @@ func TestNodeJoinFailureActionableHints(t *testing.T) {
 			name:     "generic_deadline_exceeded",
 			err:      context.DeadlineExceeded,
 			wantCode: 1,
-			needles:  []string{"48855", "--tsnet"},
+			needles:  []string{"48860", "--tsnet"},
 		},
 		{
 			name:     "generic_unreachable",
 			err:      errors.New("dial tcp 192.168.1.50:48860: connect: host is unreachable"),
 			wantCode: 1,
-			needles:  []string{"48855", "--tsnet"},
+			needles:  []string{"48860", "--tsnet"},
 		},
 	}
 

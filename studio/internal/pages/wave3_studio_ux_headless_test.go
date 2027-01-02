@@ -169,8 +169,9 @@ func TestWave3SettingsCLIConflictRecoveryHint(t *testing.T) {
 	}
 	tt := renderThemed(s.cliSettingRow, 920, 260)
 	defer tt.Close()
-	if !hasTextContaining(tt, "which inferyard") {
-		t.Fatalf("expected conflict recovery hint mentioning `which inferyard`")
+	wantCmd := cliConflictInspectCommand()
+	if !hasTextContaining(tt, wantCmd) {
+		t.Fatalf("expected conflict recovery hint mentioning %q", wantCmd)
 	}
 }
 

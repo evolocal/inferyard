@@ -441,7 +441,9 @@ func (r *trialRequests) finalizeTerminal(ctx context.Context, phase, key string,
 			policy := asMap(r.Bundle["answer_policy"])
 			if r.BuiltinScorer {
 				var rtok int64
-				if f, ok := asFloat64(terminal["reasoning_tokens"]); ok && f > 0 {
+				if lastState != nil && lastState.ReasoningTokens != nil && *lastState.ReasoningTokens > 0 {
+					rtok = *lastState.ReasoningTokens
+				} else if f, ok := asFloat64(terminal["reasoning_tokens"]); ok && f > 0 {
 					rtok = int64(f)
 				}
 				score, err = r.Scoring.ScoreWithMetadata(asString(caseDoc["case_id"]), asString(terminal["content"]), policy, "", scoring.ScoreMetadata{

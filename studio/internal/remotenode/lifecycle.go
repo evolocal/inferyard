@@ -603,6 +603,7 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 		}
 		cfg, err := SavePairing(stateDir, resp, pinnedCA, autoMode, opts.aclCfg)
 		checkPair(err, pick(errors.Is(err, os.ErrExist), "credentials_exist", "pairing_save_failed"), "")
+		clearCertRevoked(stateDir)
 		creds, lastErr := LoadCredentials(stateDir)
 		verified := false
 		if lastErr == nil {
@@ -1174,8 +1175,8 @@ func RenderLaunchAgentPlist(stateDir string, command []string) ([]byte, error) {
 		mustErr(stateDir != "" && !strings.ContainsRune(stateDir, 0), "invalid state directory for launch agent")
 		args := strings.Join(mapSlice(reqAutostartCommand(stateDir, command), func(arg string) string { return "\t\t<string>" + xmlEsc(arg) + "</string>\n" }), "")
 		logPath := xmlEsc(filepath.Join(stateDir, "agent.log"))
-		return []byte(fmt.Sprintf("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t<string>%s</string>\n\t<key>ProgramArguments</key>\n\t<array>\n%s\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n\t<key>ProcessType</key>\n\t<string>Background</string>\n\t<key>StandardOutPath</key>\n\t<string>%s</string>\n\t<key>StandardErrorPath</key>\n\t<string>%s</string>\n</dict>\n</plist>\n",
-			xmlEsc(LaunchAgentLabel), args, logPath, logPath))
+		return []byte(fmt.Sprintf("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t<string>%s</string>\n\t<key>ProgramArguments</key>\n\t<array>\n%s\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<dict>\n\t\t<key>PathState</key>\n\t\t<dict>\n\t\t\t<key>%s</key>\n\t\t\t<false/>\n\t\t</dict>\n\t</dict>\n\t<key>ProcessType</key>\n\t<string>Background</string>\n\t<key>StandardOutPath</key>\n\t<string>%s</string>\n\t<key>StandardErrorPath</key>\n\t<string>%s</string>\n</dict>\n</plist>\n",
+			xmlEsc(LaunchAgentLabel), args, xmlEsc(certRevokedMarkerPath(stateDir)), logPath, logPath))
 	})
 }
 
@@ -1190,7 +1191,7 @@ func RenderSystemdUnit(stateDir string, command []string) (string, error) {
 			quoted[i] = `"` + pick(i > 0, strings.ReplaceAll(esc, `$`, `$$`), esc) + `"`
 		}
 		return "[Unit]\nDescription=InferYard Node Agent\nAfter=network-online.target\n\n[Service]\nType=simple\nKillMode=process\nExecStart=" +
-			strings.Join(quoted, " ") + "\nRestart=on-failure\nRestartSec=5\nWorkingDirectory=" + strings.ReplaceAll(stateDir, `%`, `%%`) + "\n\n[Install]\nWantedBy=default.target\n"
+			strings.Join(quoted, " ") + "\nRestart=on-failure\nRestartPreventExitStatus=78\nRestartSec=5\nWorkingDirectory=" + strings.ReplaceAll(stateDir, `%`, `%%`) + "\n\n[Install]\nWantedBy=default.target\n"
 	})
 }
 

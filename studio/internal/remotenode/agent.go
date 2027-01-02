@@ -72,6 +72,9 @@ type Agent struct {
 func NewAgent(opts AgentOptions) (*Agent, error) {
 	return catchVal(func() *Agent {
 		creds := must(LoadCredentials(opts.StateDir))
+		if isCertSerialRevoked(creds.StateDir, clientCertSerialHex(creds)) {
+			check(certRevokedError("stored_credentials_revoked"))
+		}
 		hubAddrs := creds.Config.HubAddrs
 		if len(opts.HubAddrs) > 0 {
 			hubAddrs = must(normalizeHubList(opts.HubAddrs, false))
@@ -159,6 +162,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			backoff = initBackoff
 		}
 		if a.revoked.Load() {
+			markCertRevoked(a.creds.StateDir, clientCertSerialHex(a.creds))
 			return certRevokedError("")
 		}
 		if ctx.Err() != nil || a.superseded.Load() {
@@ -171,6 +175,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}
 	if a.revoked.Load() {
+		markCertRevoked(a.creds.StateDir, clientCertSerialHex(a.creds))
 		return certRevokedError("")
 	}
 	return nil

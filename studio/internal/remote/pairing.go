@@ -46,6 +46,7 @@ type pairingResult struct {
 	issued      issuedClientCredentials
 	decision    PairingOption
 	err         error
+	errorCode   string
 }
 
 type pendingPairing struct {
@@ -89,8 +90,9 @@ func (h *hub) drainPairRequestsLocked(code string) []*pendingPairing {
 }
 
 func (h *hub) resolvePairingErrors(reqs []*pendingPairing, err error, reason string) {
+	code := pairingResultErrorCode(err, reason)
 	for _, p := range reqs {
-		p.finish(pairingResult{decision: PairingReject, err: err})
+		p.finish(pairingResult{decision: PairingReject, err: err, errorCode: code})
 		req := p.request
 		h.events.emit(HubEvent{Type: HubEventPairingResolved, Pairing: &req, Reason: reason})
 	}
@@ -335,7 +337,7 @@ func (h *hub) handlePairingWithRoute(conn *tls.Conn, reader *bufio.Reader, route
 			if dec == "" {
 				dec = PairingReject
 			}
-			_ = writeJSONLine(conn, map[string]any{"ok": false, "decision": dec, "error": "pair_rejected"})
+			_ = writeJSONLine(conn, map[string]any{"ok": false, "decision": dec, "error": pairingWireErrorCode(result)})
 			return
 		}
 		issued := result.issued

@@ -506,16 +506,9 @@ func (r *chatStreamRunner) acceptUsage(event map[string]any, ts int64) error {
 		return r.protoErr("invalid_usage", "lab_generation_usage")
 	}
 	if r.isPrism() {
-		nextComp := r.cfg.state.CompletionTokens
-		if err := setOptUsageCounter(usage, "completion_tokens", &nextComp); err != nil {
+		if err := applyPrismUsage(usage, r.cfg.state); err != nil {
 			return err
 		}
-		nextPrompt := r.cfg.state.PromptTokens
-		if err := setOptUsageCounter(usage, "prompt_tokens", &nextPrompt); err != nil {
-			return err
-		}
-		r.cfg.state.CompletionTokens = nextComp
-		r.cfg.state.PromptTokens = nextPrompt
 		return SafeEmit(r.cfg.emit, "usage", UsagePayload(r.cfg.state.PromptTokens, r.cfg.state.CompletionTokens), ts)
 	}
 	for _, k := range []string{"prompt_tokens", "completion_tokens", "total_tokens"} {
@@ -547,6 +540,9 @@ func (r *chatStreamRunner) acceptUsage(event map[string]any, ts int64) error {
 	}
 	if hasC {
 		r.cfg.state.CompletionTokens = int64Ptr(c)
+	}
+	if hasRe {
+		r.cfg.state.ReasoningTokens = int64Ptr(re)
 	}
 	changed := !r.hasPrevUsage || !sameOptInt64(r.prevPrompt, r.cfg.state.PromptTokens) || !sameOptInt64(r.prevComp, r.cfg.state.CompletionTokens)
 	if changed && (r.cfg.state.PromptTokens != nil || r.cfg.state.CompletionTokens != nil) {

@@ -167,3 +167,29 @@ func (h *hub) recordHTTPPairingFailure(target *activePairing, peerIP string) {
 	h.mu.Unlock()
 	h.resolvePairingErrors(pending, ErrPairingExpired, "pairing_locked")
 }
+
+func pairingResultErrorCode(err error, reason string) string {
+	switch strings.TrimSpace(reason) {
+	case "pairing_locked", PairingErrorCodeLocked:
+		return PairingErrorCodeLocked
+	case PairingErrorCodeExpired:
+		return PairingErrorCodeExpired
+	case string(PairingReject), PairingErrorRejected:
+		return PairingErrorRejected
+	}
+	switch {
+	case errors.Is(err, ErrPairingExpired):
+		return PairingErrorCodeExpired
+	case errors.Is(err, ErrPairingRejected):
+		return PairingErrorRejected
+	default:
+		return PairingErrorRejected
+	}
+}
+
+func pairingWireErrorCode(result pairingResult) string {
+	if code := strings.TrimSpace(result.errorCode); code != "" {
+		return code
+	}
+	return pairingResultErrorCode(result.err, "")
+}

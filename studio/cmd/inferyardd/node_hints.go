@@ -13,7 +13,9 @@ import (
 
 var nodeJoinFn = remotenode.Join
 
-const nodeJoinLANFirewallHint = "Hint: ensure both machines are on the same LAN and allow Hub firewall port 48855 (TCP/UDP, default Hub port 48860), or retry across networks with --tsnet."
+func nodeJoinLANFirewallHint() string {
+	return fmt.Sprintf("Hint: ensure both machines are on the same LAN and allow Hub firewall port %d (TCP/UDP), or retry across networks with --tsnet.", remote.DefaultHubPort)
+}
 
 func formatNodeJoinError(err error) (int, string) {
 	var pairErr *remotenode.PairingError
@@ -26,7 +28,7 @@ func formatNodeJoinError(err error) (int, string) {
 	}
 	base := fmt.Sprintf("node join failed: %v", err)
 	if isNodeJoinNetworkErr(err) {
-		return 1, base + "\n" + nodeJoinLANFirewallHint
+		return 1, base + "\n" + nodeJoinLANFirewallHint()
 	}
 	return 1, base
 }
@@ -34,7 +36,7 @@ func formatNodeJoinError(err error) (int, string) {
 func nodeJoinPairingReasonHint(reason string) string {
 	switch strings.TrimSpace(reason) {
 	case "hub_discovery_timeout", "pairing_connection_failed", "paired_hub_verification_failed":
-		return nodeJoinLANFirewallHint
+		return nodeJoinLANFirewallHint()
 	case remote.PairingErrorCodeInvalid:
 		return "Hint: verify the 6-digit pairing code shown in InferYard Studio and retry."
 	case remote.PairingErrorCodeLocked:

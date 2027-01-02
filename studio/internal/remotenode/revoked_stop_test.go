@@ -148,5 +148,67 @@ func TestAgentStopsReconnectLoopWhenCertificateRevoked(t *testing.T) {
 		if strings.Contains(logBuf.String(), "remotenode_reconnect_backoff") {
 			t.Fatalf("agent must not enter reconnect backoff after cert revoke:\n%s", logBuf.String())
 		}
+		if _, err := NewAgent(AgentOptions{StateDir: stateDir}); !errors.Is(err, ErrNodeCertRevoked) {
+			t.Fatalf("second NewAgent after revoke err = %v, want ErrNodeCertRevoked", err)
+		}
+		plist, err := RenderLaunchAgentPlist(stateDir, nil)
+		if err != nil {
+			t.Fatalf("RenderLaunchAgentPlist: %v", err)
+		}
+		if strings.Contains(string(plist), "<key>KeepAlive</key>\n\t<true/>") || !strings.Contains(string(plist), certRevokedMarkerFilename) {
+			t.Fatalf("launchd plist must guard KeepAlive on %s:\n%s", certRevokedMarkerFilename, string(plist))
+		}
+		unit, err := RenderSystemdUnit(stateDir, nil)
+		if err != nil {
+			t.Fatalf("RenderSystemdUnit: %v", err)
+		}
+		if !strings.Contains(unit, "RestartPreventExitStatus=78") {
+			t.Fatalf("systemd unit must include RestartPreventExitStatus=78:\n%s", unit)
+		}
 	})
+}
+
+func TestJoinPendingCodeRotationReturnsPairingExpired(t *testing.T) {
+	hub := startTestHub(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	sess, err := hub.StartPairingSession(ctx, remote.PairingSessionOptions{TTL: time.Minute})
+	if err != nil {
+		t.Fatalf("StartPairingSession: %v", err)
+	}
+	events, unsub := hub.SubscribeEvents()
+	defer unsub()
+
+	resCh := make(chan error, 1)
+	go func() {
+		_, jErr := Join(ctx, JoinOptions{
+			Code:        sess.Code,
+			Hubs:        []string{hub.Addr()},
+			CASha256:    hub.CASha256(),
+			StateDir:    t.TempDir(),
+			NoAutostart: true,
+		})
+		resCh <- jErr
+	}()
+
+	for {
+		select {
+		case ev := <-events:
+			if ev.Type != remote.HubEventPairingRequested {
+				continue
+			}
+			if _, err := hub.StartPairingSession(ctx, remote.PairingSessionOptions{TTL: time.Minute}); err != nil {
+				t.Fatalf("rotate StartPairingSession: %v", err)
+			}
+		case jErr := <-resCh:
+			var pe *PairingError
+			if !errors.As(jErr, &pe) || pe.Reason != remote.PairingErrorCodeExpired {
+				t.Fatalf("rotated pending join err = %v, want reason %q", jErr, remote.PairingErrorCodeExpired)
+			}
+			return
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for rotated join response: %v", ctx.Err())
+		}
+	}
 }

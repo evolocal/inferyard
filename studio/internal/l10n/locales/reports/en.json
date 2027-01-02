@@ -199,7 +199,7 @@
   "reports.community.public_attribution": "Shown publicly as @{login}",
   "reports.community.summary": "Share model, hardware, and benchmark metrics",
   "reports.community.summary_anonymous": "Share metrics and hardware without your name",
-  "reports.community.redaction_summary": "Local file paths, tokens, and credentials are stripped automatically before upload.",
+  "reports.community.redaction_summary": "Launch commands and arguments are automatically redacted before upload; notes are uploaded as entered, so avoid including personal paths or secrets.",
   "reports.community.preview_toggle": "Preview Payload",
   "reports.community.preview_hide": "Hide Payload",
   "reports.community.preview_hardware": "Hardware",
