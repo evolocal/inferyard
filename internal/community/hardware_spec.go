@@ -2,7 +2,6 @@ package community
 
 import (
 	"math"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -166,30 +165,4 @@ func DeriveHardwareSpec(hardwareLabel, hardwareClass string) *HardwareSpec {
 		RAMGB:       ramGB,
 		VRAMGB:      vramGB,
 	}
-}
-
-func BenchmarksTrackWebURL(suite, hardwareClass string) string {
-	base := WebsiteURL()
-	s := strings.ToLower(strings.TrimSpace(suite))
-	path := "/benchmarks"
-	switch s {
-	case "zh-core", "zh-core-v3":
-		path = "/benchmarks/core"
-	case "zh-vision", "zh-vision-v1":
-		path = "/benchmarks/vision"
-	case "zh-os-ops", "zh-os-ops-v1":
-		path = "/benchmarks/os-ops"
-	case "agent-interaction", "agent-interaction-v1", "agent-interaction-v2":
-		path = "/benchmarks/agent"
-	case "zh-svg-pelican", "zh-svg-pelican-v1":
-		return base + "/benchmarks/pelican"
-	}
-	hw := NormalizeHardwareClass(hardwareClass)
-	if hw != "" && hw != "all" && hw != "unknown" && hw != "unknown-hardware" {
-		if path == "/benchmarks" {
-			return base + "/benchmarks/hardware?hw=" + url.QueryEscape(hw)
-		}
-		return base + path + "?hw=" + url.QueryEscape(hw)
-	}
-	return base + path
 }

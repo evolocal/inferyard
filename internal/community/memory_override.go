@@ -6,21 +6,6 @@ import (
 	"strings"
 )
 
-func derefStr(p *string) string {
-	if p != nil {
-		return *p
-	}
-	return ""
-}
-
-func nonNegInt64Ptr(p *int64) *int64 {
-	if p == nil || *p < 0 {
-		return nil
-	}
-	v := *p
-	return &v
-}
-
 func detectMemoryOverrideFromJSON(raw []byte) bool {
 	if len(raw) == 0 {
 		return false

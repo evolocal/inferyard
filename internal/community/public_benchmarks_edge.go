@@ -28,20 +28,6 @@ var (
 	publicBenchmarksEdgeCache   *publicBenchmarksEdgeCacheEntry
 )
 
-func isNewSupabaseAPIKey(key string) bool {
-	return strings.HasPrefix(key, "sb_publishable_") || strings.HasPrefix(key, "sb_secret_")
-}
-
-func projectionOrderQuery(query, cols string) string {
-	if strings.Contains(query, ",context_tier.asc") && !strings.Contains(cols, "context_tier") {
-		query = strings.ReplaceAll(query, ",context_tier.asc", "")
-	}
-	if strings.Contains(query, ",agent_id.asc") && !strings.Contains(cols, "agent_id") {
-		query = strings.ReplaceAll(query, ",agent_id.asc", "")
-	}
-	return query
-}
-
 func resetPublicBenchmarksEdgeCache() {
 	publicBenchmarksEdgeCacheMu.Lock()
 	publicBenchmarksEdgeCache = nil

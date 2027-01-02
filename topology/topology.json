@@ -213,7 +213,8 @@
         "/storage/v1/object/authenticated/feedback-attachments"
       ],
       "source_refs": [
-        "internal/community/supabase.go"
+        "internal/community/supabase.go",
+        "internal/community/feedback.go"
       ]
     },
     {
@@ -472,7 +473,8 @@
       "auth": "bearer_jwt",
       "data_contract": "community-submission-feedback-and-benchmarks",
       "source_refs": [
-        "internal/community/supabase.go"
+        "internal/community/supabase.go",
+        "internal/community/feedback.go"
       ]
     },
     {
@@ -484,7 +486,8 @@
       "data_contract": "community-submission-and-feedback",
       "source_refs": [
         "cmd/inferyard/catalog_community.go",
-        "internal/community/supabase.go"
+        "internal/community/supabase.go",
+        "internal/community/feedback.go"
       ]
     },
     {
