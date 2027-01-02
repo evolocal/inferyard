@@ -21,7 +21,7 @@
   "internal/catalog/fit.go": 780,
   "internal/clientconnect/config_writers.go": 504,
   "internal/community/projection.go": 1090,
-  "internal/community/supabase.go": 1200,
+  "internal/community/supabase.go": 1142,
   "internal/contracts/canonicaljson/codec.go": 965,
   "internal/engines/startup_validate.go": 581,
   "internal/evidence/errors_values.go": 536,
