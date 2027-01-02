@@ -15,7 +15,27 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"inferyard/internal/contracts/stream"
 )
+
+func parseResponsesSSEStream(raw []byte) ([]stream.SSEEvent, map[string]map[string]any) {
+	p := stream.NewSSEDecoder(stream.SSEOptions{DropEmptyData: true})
+	fed, _ := p.Feed(raw)
+	tail, _ := p.Finish()
+	events := append(fed, tail...)
+	byType := make(map[string]map[string]any)
+	for _, ev := range events {
+		if obj, ok := stream.DecodeJSONObject([]byte(ev.Data)); ok {
+			t, _ := obj["type"].(string)
+			if t == "" {
+				t = ev.Event
+			}
+			byType[t] = obj
+		}
+	}
+	return events, byType
+}
 
 func boolPtr(v bool) *bool { return &v }
 

@@ -16,9 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/stream"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 )
@@ -343,47 +343,9 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-var ErrInvalidUTF8 = errors.New("invalid utf-8 sequence")
+var ErrInvalidUTF8 = stream.ErrInvalidUTF8
 
-type IncrementalUTF8Decoder struct{ carry []byte }
-
-func (d *IncrementalUTF8Decoder) PendingLen() int { return len(d.carry) }
-
-func (d *IncrementalUTF8Decoder) Decode(raw []byte, final bool) (string, error) {
-	if len(d.carry) == 0 && len(raw) == 0 {
-		return "", nil
-	}
-	buf := raw
-	if len(d.carry) > 0 {
-		buf = make([]byte, len(d.carry)+len(raw))
-		copy(buf, d.carry)
-		copy(buf[len(d.carry):], raw)
-		d.carry = nil
-	}
-	var out strings.Builder
-	out.Grow(len(buf))
-	for i := 0; i < len(buf); {
-		if buf[i] < utf8.RuneSelf {
-			out.WriteByte(buf[i])
-			i++
-			continue
-		}
-		if !utf8.FullRune(buf[i:]) {
-			if final {
-				return "", ErrInvalidUTF8
-			}
-			d.carry = append([]byte(nil), buf[i:]...)
-			return out.String(), nil
-		}
-		r, sz := utf8.DecodeRune(buf[i:])
-		if r == utf8.RuneError && sz == 1 {
-			return "", ErrInvalidUTF8
-		}
-		out.WriteRune(r)
-		i += sz
-	}
-	return out.String(), nil
-}
+type IncrementalUTF8Decoder = stream.IncrementalUTF8Decoder
 
 type SSEDecoderOptions struct {
 	MaxBufferBytes     int
@@ -396,17 +358,7 @@ type SSEDecoderOptions struct {
 }
 
 type SSEDecoder struct {
-	utf8         IncrementalUTF8Decoder
-	buffer       string
-	data         []string
-	frameBytes   int
-	maxBytes     int
-	errFactory   func(string) error
-	tooLarge     string
-	incomplete   string
-	invalidField string
-	allowed      []string
-	utf8Reason   string
+	inner *stream.SSEDecoder
 }
 
 func NewSSEDecoder(opts SSEDecoderOptions) *SSEDecoder {
@@ -427,77 +379,37 @@ func NewSSEDecoder(opts SSEDecoderOptions) *SSEDecoder {
 		incomplete = "incomplete_sse_event"
 	}
 	return &SSEDecoder{
-		maxBytes: maxBytes, errFactory: factory, tooLarge: tooLarge, incomplete: incomplete,
-		invalidField: opts.InvalidFieldReason, allowed: append([]string(nil), opts.AllowedPrefixes...),
-		utf8Reason: opts.UTF8Reason,
+		inner: stream.NewSSEDecoder(stream.SSEOptions{
+			ValidateUTF8:       true,
+			MaxBufferBytes:     maxBytes,
+			StrictEOF:          true,
+			DropEmptyData:      false,
+			ErrorFactory:       factory,
+			TooLargeReason:     tooLarge,
+			IncompleteReason:   incomplete,
+			InvalidFieldReason: opts.InvalidFieldReason,
+			AllowedPrefixes:    opts.AllowedPrefixes,
+			UTF8Reason:         opts.UTF8Reason,
+		}),
 	}
-}
-
-func (d *SSEDecoder) decode(raw []byte, final bool) (string, error) {
-	s, err := d.utf8.Decode(raw, final)
-	if err != nil {
-		if d.utf8Reason != "" {
-			return "", d.errFactory(d.utf8Reason)
-		}
-		return "", err
-	}
-	return s, nil
 }
 
 func (d *SSEDecoder) Feed(raw []byte) ([]string, error) {
-	decoded, err := d.decode(raw, false)
+	events, err := d.inner.Feed(raw)
 	if err != nil {
 		return nil, err
 	}
-	d.buffer += decoded
-	var events []string
-	for {
-		idx := strings.IndexByte(d.buffer, '\n')
-		if idx < 0 {
-			break
-		}
-		rawLine := d.buffer[:idx]
-		d.buffer = d.buffer[idx+1:]
-		d.frameBytes += len(rawLine) + 1
-		if d.frameBytes > d.maxBytes {
-			return nil, d.errFactory(d.tooLarge)
-		}
-		line := strings.TrimSuffix(rawLine, "\r")
-		if line == "" {
-			if len(d.data) > 0 {
-				events = append(events, strings.Join(d.data, "\n"))
-				d.data = d.data[:0]
-			}
-			d.frameBytes = 0
-		} else if strings.HasPrefix(line, "data:") {
-			d.data = append(d.data, strings.TrimPrefix(line[5:], " "))
-		} else if d.invalidField != "" && !hasAnyPrefix(line, d.allowed) {
-			return nil, d.errFactory(d.invalidField)
-		}
+	if len(events) == 0 {
+		return nil, nil
 	}
-	if d.frameBytes+len(d.buffer)+d.utf8.PendingLen() > d.maxBytes {
-		return nil, d.errFactory(d.tooLarge)
+	out := make([]string, len(events))
+	for i, ev := range events {
+		out[i] = ev.Data
 	}
-	return events, nil
+	return out, nil
 }
 
 func (d *SSEDecoder) Finish() error {
-	tail, err := d.decode(nil, true)
-	if err != nil {
-		return err
-	}
-	d.buffer += tail
-	if d.buffer != "" || len(d.data) > 0 {
-		return d.errFactory(d.incomplete)
-	}
-	return nil
-}
-
-func hasAnyPrefix(s string, prefixes []string) bool {
-	for _, p := range prefixes {
-		if strings.HasPrefix(s, p) {
-			return true
-		}
-	}
-	return false
+	_, err := d.inner.Finish()
+	return err
 }

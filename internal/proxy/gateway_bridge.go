@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/stream"
 )
 
 const (
@@ -78,7 +79,7 @@ func (b *ResponsesGatewayBridge) ServeHTTP(
 		writeProxyError(w, http.StatusServiceUnavailable, "server_error", "invalid_upstream", "upstream service endpoint must be loopback HTTP")
 		return
 	}
-	payload, ok := decodeJSONMap(rawBody)
+	payload, ok := stream.DecodeJSONObject(rawBody)
 	if !ok {
 		writeProxyError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "request body must be a JSON object")
 		return
@@ -189,7 +190,7 @@ func (b *ResponsesGatewayBridge) serveBridged(
 			return
 		}
 	} else {
-		obs.streaming = false
+		obs.setStreaming(false)
 		rawChat, readErr := readLimitedBody(resp.Body, maxResponseBodyBytes)
 		if readErr != nil {
 			code := classifyUpstreamReadError(readErr)
