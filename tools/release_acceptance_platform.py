@@ -49,6 +49,11 @@ XCTEST = (
     ("full-surface", "run_full_surface.py", run_full_surface.PASS_MARKER),
     (run_remote_node.SUITE_NAME, "run_remote_node.py", run_remote_node.PASS_MARKER),
 )
+DEFAULT_MACOS_CACHE_ROOT = Path(".cache/inferyard-ci")
+DEFAULT_MACOS_DERIVED_DATA = DEFAULT_MACOS_CACHE_ROOT / "ui-derived-data"
+DEFAULT_MACOS_ENGINE_CACHE = DEFAULT_MACOS_CACHE_ROOT / "engines-ui-cache"
+_DIAGNOSTIC_FILES = ("run.json", "xcodebuild.log", "studio.json", "stub-receipts.json")
+_DIAGNOSTIC_DIRS = ("Results.xcresult", "screenshots")
 
 
 @dataclass(frozen=True)
@@ -305,6 +310,38 @@ def host_snapshot() -> dict[str, dict[str, str] | None]:
     return state
 
 
+def _collect_acceptance_diagnostics(work: Path, diagnostics_dir: Path) -> None:
+    dst_root = diagnostics_dir.expanduser().resolve()
+    dst_root.mkdir(parents=True, exist_ok=True)
+    for suite, _, _ in XCTEST:
+        suite_dir = work / suite
+        if not suite_dir.is_dir():
+            continue
+        for run_dir in sorted(suite_dir.glob("run-*")):
+            if not run_dir.is_dir():
+                continue
+            target_dir = dst_root / suite / run_dir.name
+            for name in _DIAGNOSTIC_FILES:
+                src = run_dir / name
+                if src.is_file():
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, target_dir / name)
+            for name in _DIAGNOSTIC_DIRS:
+                src_dir = run_dir / name
+                if src_dir.is_dir():
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copytree(src_dir, target_dir / name, dirs_exist_ok=True)
+    ui_dir = work / "ui"
+    if ui_dir.is_dir():
+        ui_dst = dst_root / "ui"
+        for item in sorted(ui_dir.rglob("*")):
+            if item.is_file() and item.suffix.lower() in (".json", ".log", ".png", ".txt"):
+                rel = item.relative_to(ui_dir)
+                out_file = ui_dst / rel
+                out_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, out_file)
+
+
 def run_platform_acceptance(
     *,
     version: str,
@@ -313,6 +350,7 @@ def run_platform_acceptance(
     apple_team_id: str = "",
     derived_data: Path | None = None,
     engine_cache_dir: Path | None = None,
+    diagnostics_dir: Path | None = None,
 ) -> dict[str, str | dict[str, str]]:
     actual_target = native_target()
     if target:
@@ -320,26 +358,30 @@ def run_platform_acceptance(
     if (lock_reason := check_host_lock()) is not None:
         raise RuntimeError(f"Acceptance host is busy or unavailable: {lock_reason}")
 
-    resolved_derived = (derived_data or (Path.home() / ".cache/inferyard-acceptance-derived-data")).expanduser().resolve()
-    resolved_cache = (engine_cache_dir or (Path.home() / ".cache/inferyard-acceptance-engines")).expanduser().resolve()
+    resolved_derived = (derived_data or (Path.home() / DEFAULT_MACOS_DERIVED_DATA)).expanduser().resolve()
+    resolved_cache = (engine_cache_dir or (Path.home() / DEFAULT_MACOS_ENGINE_CACHE)).expanduser().resolve()
     before = host_snapshot()
     with tempfile.TemporaryDirectory(prefix="studio-acceptance-") as tmp:
         work = Path(tmp).resolve()
-        with open_package(assets_dir.resolve(), work, version=version, target=actual_target, apple_team_id=apple_team_id) as programs:
-            _run_cli_checks(programs, version, actual_target, work / "cli")
-            if actual_target in SMOKES:
-                suite, _, _, script = SMOKES[actual_target]
-                out = work / "ui"
-                subprocess.run(
-                    [sys.executable, str(UI_DIR / script), "--binary", str(programs.studio), "--out-dir", str(out)],
-                    env={**os.environ, "GIO_USE_VFS": "local", "INFERYARD_SKIP_USER_PATH_MUTATION": "1"},
-                    check=True,
-                )
-                doc = load_json_dict(out / "run.json")
-                _require(doc.get("status") == "passed" and doc.get("exit_code") == 0, f"{suite} failed: {doc}")
-                reports = {suite: sha256_file(out / "run.json")}
-            else:
-                reports = _run_mac_ui(programs, work, derived_data=resolved_derived, engine_cache_dir=resolved_cache)
+        try:
+            with open_package(assets_dir.resolve(), work, version=version, target=actual_target, apple_team_id=apple_team_id) as programs:
+                _run_cli_checks(programs, version, actual_target, work / "cli")
+                if actual_target in SMOKES:
+                    suite, _, _, script = SMOKES[actual_target]
+                    out = work / "ui"
+                    subprocess.run(
+                        [sys.executable, str(UI_DIR / script), "--binary", str(programs.studio), "--out-dir", str(out)],
+                        env={**os.environ, "GIO_USE_VFS": "local", "INFERYARD_SKIP_USER_PATH_MUTATION": "1"},
+                        check=True,
+                    )
+                    doc = load_json_dict(out / "run.json")
+                    _require(doc.get("status") == "passed" and doc.get("exit_code") == 0, f"{suite} failed: {doc}")
+                    reports = {suite: sha256_file(out / "run.json")}
+                else:
+                    reports = _run_mac_ui(programs, work, derived_data=resolved_derived, engine_cache_dir=resolved_cache)
+        finally:
+            if diagnostics_dir is not None:
+                _collect_acceptance_diagnostics(work, diagnostics_dir)
     _require(before == host_snapshot(), "host state changed during acceptance")
     return {"status": "PASS", "target": actual_target, "version": version, "reports": reports}
 
@@ -352,12 +394,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--apple-team-id", default=os.environ.get("APPLE_TEAM_ID", ""))
     parser.add_argument("--derived-data", type=Path, default=None)
     parser.add_argument("--engine-cache-dir", type=Path, default=None)
+    parser.add_argument("--diagnostics-dir", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
         summary = run_platform_acceptance(
             version=args.version, assets_dir=args.assets_dir, target=args.target,
             apple_team_id=args.apple_team_id, derived_data=args.derived_data,
-            engine_cache_dir=args.engine_cache_dir,
+            engine_cache_dir=args.engine_cache_dir, diagnostics_dir=args.diagnostics_dir,
         )
         print(json.dumps(summary, indent=2, sort_keys=True))
     except (RuntimeError, ValueError, subprocess.CalledProcessError) as exc:

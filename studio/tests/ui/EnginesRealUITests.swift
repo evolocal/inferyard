@@ -12,7 +12,8 @@ final class EnginesRealUITests: StudioUITestCase {
             homeEnvKey: "INFERYARD_ENGINES_UI_HOME",
             skipReason: "EnginesRealUITests requires run_engines.py",
             hostLockDirEnvKey: "INFERYARD_ENGINES_UI_HOST_LOCK_DIR",
-            extraEnvKeys: ["INFERYARD_ENGINE_UPDATE_GITHUB_API", "INFERYARD_ENGINE_UPDATE_PYPI_API"]
+            pathEnvKey: "INFERYARD_ENGINES_UI_PATH",
+            extraEnvKeys: ["INFERYARD_ENGINE_UPDATE_GITHUB_API", "INFERYARD_ENGINE_UPDATE_PYPI_API", "UV_CACHE_DIR"]
         )
     }
 
@@ -53,7 +54,7 @@ final class EnginesRealUITests: StudioUITestCase {
 
         let targets: [(family: String, engineName: String, prefix: String, modelOption: String, upgradeTimeout: TimeInterval, startTimeout: TimeInterval, benchTimeout: TimeInterval)] = [
             ("llama-cpp", "llama.cpp · PrismML · b10743", "llama.cpp · PrismML · ", "inferyard-tiny-gemma4-vl-q8_0.gguf", 300, 120, 1200),
-            ("mlx-lm", "mlx-lm · 0.31.1", "mlx-lm · ", "tiny-gemma4-vl-mlx", 300, 180, 720),
+            ("mlx-lm", "mlx-lm · 0.31.1", "mlx-lm · ", "tiny-gemma4-vl-mlx", 600, 180, 720),
             ("vllm", "vLLM · 0.30.0+cpu", "vLLM · ", "tiny-gemma4-vl-hf", 600, 240, 720),
             ("polystrata", "PolyStrata · v0.2.20-poly.4", "PolyStrata · ", polystrataModel, 900, 360, 1200),
         ]

@@ -285,7 +285,7 @@ class ReleaseCITests(unittest.TestCase):
     def test_self_hosted_workflow_unit_steps_isolate_host_lock_dir(self) -> None:
         root = Path(__file__).resolve().parents[1]
         release_yml = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        studio_block = release_yml.split("\n  studio:\n", 1)[1].split("\n  device-acceptance:\n", 1)[0]
+        studio_block = release_yml.split("\n  studio:\n", 1)[1].split("\n  publish:\n", 1)[0]
         studio_header, studio_steps = studio_block.split("\n    steps:\n", 1)
         self.assertNotIn("runner.", studio_header)
         self.assertIn("HOST_LOCK_DIR: ${{ runner.temp }}/inferyard-host-lock", studio_steps)

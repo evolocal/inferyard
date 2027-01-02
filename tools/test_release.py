@@ -127,7 +127,8 @@ class ReleaseHelperTests(unittest.TestCase):
             self.assertIn("version=0.0.8", wf_cmd)
             self.assertIn(f"source_commit={merged_sha}", wf_cmd)
             self.assertIn("draft=true", wf_cmd)
-            self.assertIn("run_device_acceptance=false", wf_cmd)
+            self.assertIn("allow_hosted_macos_fallback=true", wf_cmd)
+            self.assertFalse(any(arg.startswith("run_device_acceptance=") for arg in wf_cmd))
 
     def test_preflight_dispatch_only_wait_retry_advisory_and_changelog_guards(self) -> None:
         import release_files

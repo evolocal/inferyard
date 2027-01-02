@@ -235,15 +235,23 @@ def _enable_auto_merge(root: Path, pr_url: str, *, sleep_fn: SleepFn) -> None:
 
 
 def _dispatch_workflow(
-    root: Path, *, version: str, source_commit: str, draft: bool, run_device_acceptance: bool
+    root: Path,
+    *,
+    version: str,
+    source_commit: str,
+    draft: bool,
+    allow_hosted_macos_fallback: bool = True,
+    promote_from_run_id: str = "",
 ) -> None:
     cmd = [
         "gh", "workflow", "run", "release.yml", "--ref", "main",
         "-f", f"version={version}",
         "-f", f"source_commit={source_commit}",
         "-f", f"draft={str(draft).lower()}",
-        "-f", f"run_device_acceptance={str(run_device_acceptance).lower()}",
+        "-f", f"allow_hosted_macos_fallback={str(allow_hosted_macos_fallback).lower()}",
     ]
+    if clean_promote := promote_from_run_id.strip():
+        cmd.extend(["-f", f"promote_from_run_id={clean_promote}"])
     res = _run(cmd, cwd=root, capture=True)
     print(res.stdout.strip() or f"Dispatched release.yml for v{version} @ {source_commit[:12]}", file=sys.stderr)
 
@@ -275,12 +283,16 @@ def run_release(
         if args.dry_run:
             print(json.dumps({
                 "state": "dry-run", "version": version, "tag": f"v{version}", "source_commit": commit,
-                "draft": bool(args.draft), "run_device_acceptance": bool(args.run_device_acceptance),
+                "draft": bool(args.draft),
+                "allow_hosted_macos_fallback": bool(args.allow_hosted_macos_fallback),
+                "promote_from_run_id": args.promote_from_run_id.strip(),
             }, sort_keys=True))
             return 0
         _dispatch_workflow(
             root, version=version, source_commit=commit,
-            draft=bool(args.draft), run_device_acceptance=bool(args.run_device_acceptance),
+            draft=bool(args.draft),
+            allow_hosted_macos_fallback=bool(args.allow_hosted_macos_fallback),
+            promote_from_run_id=args.promote_from_run_id.strip(),
         )
         print(json.dumps({"state": "dispatched", "version": version, "tag": f"v{version}", "source_commit": commit}, sort_keys=True))
         return 0
@@ -361,7 +373,9 @@ def run_release(
         if args.dispatch:
             _dispatch_workflow(
                 root, version=next_version, source_commit=commit,
-                draft=bool(args.draft), run_device_acceptance=bool(args.run_device_acceptance),
+                draft=bool(args.draft),
+                allow_hosted_macos_fallback=bool(args.allow_hosted_macos_fallback),
+                promote_from_run_id=args.promote_from_run_id.strip(),
             )
         print(json.dumps({"state": "dispatched" if args.dispatch else "merged", "version": next_version,
                           "tag": tag_name, "source_commit": commit, "pr_url": pr_url}, sort_keys=True))
@@ -378,14 +392,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--notes", action="append", default=None, help="Custom changelog bullet (repeatable)")
     parser.add_argument("--check", action="store_true", help="Run local schema/catalog/unit checks before committing")
     parser.add_argument("--no-check", action="store_true", help="No-op (local checks are skipped by default)")
-    parser.add_argument("--auto-merge", action="store_true", help="Enable GitHub auto-merge (squash) on the release PR")
+    parser.add_argument("--auto-merge", action="store_true", help="Enable GitHub auto-merge via Merge Queue on the release PR")
     parser.add_argument("--wait-pr-checks", action="store_true", help="Watch PR checks via gh pr checks --watch")
     parser.add_argument("--wait-merge", action="store_true", help="Wait for the release PR to merge into main")
     parser.add_argument("--dispatch", action="store_true", help="Wait for PR merge and dispatch release.yml on main")
     parser.add_argument("--dispatch-only", action="store_true", help="Dispatch release.yml directly for an already-merged commit")
     parser.add_argument("--source-commit", default="", help="Optional commit SHA for --dispatch-only (defaults to HEAD)")
     parser.add_argument("--draft", action="store_true", help="Pass draft=true when dispatching release.yml")
-    parser.add_argument("--run-device-acceptance", action="store_true", help="Pass run_device_acceptance=true when dispatching release.yml")
+    parser.add_argument("--no-hosted-macos-fallback", dest="allow_hosted_macos_fallback", action="store_false", default=True, help="Pass allow_hosted_macos_fallback=false when dispatching release.yml")
+    parser.add_argument("--promote-from-run-id", default="", help="Completed Release run ID whose verified artifacts to promote without rebuilding")
     parser.add_argument("--merge-timeout", type=float, default=900.0, help="Seconds to wait for PR merge")
     parser.add_argument("--poll-interval", type=float, default=5.0, help="Polling interval while waiting for merge")
     return parser

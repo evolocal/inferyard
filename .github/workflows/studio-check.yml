@@ -115,11 +115,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-      - name: Verify studio/VERSION semver format
+      - name: Verify studio/VERSION semver format and release readiness
         if: needs.scope.outputs.fast_path == 'release_version_only'
         shell: bash
         run: |
           python3 -c "import re, pathlib; v = pathlib.Path('studio/VERSION').read_text(encoding='utf-8').strip(); assert re.fullmatch(r'\d+\.\d+\.\d+', v), f'invalid studio/VERSION: {v!r}'; print(f'studio/VERSION OK: {v}')"
+          python3 tools/release_readiness_audit.py
       - name: Restore mise tools cache
         if: needs.scope.outputs.fast_path == 'engines_verified_only' || needs.scope.outputs.fast_path == 'docs_only'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -160,6 +161,7 @@ jobs:
           set -euo pipefail
           mise exec -- go run ./cmd/export-schemas --check
           mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
+          python3 tools/release_readiness_audit.py
           if [ -n "$BASE_SHA" ]; then
             git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA"
             python3 tools/engine_gate/promote.py --verify-manifest engines/verified.json --base-ref "$BASE_SHA"

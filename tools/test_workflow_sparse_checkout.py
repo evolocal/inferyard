@@ -136,6 +136,8 @@ class WorkflowSparseCheckoutTests(unittest.TestCase):
             "tools/release_notes.py",
             "tools/publish_r2_release.py",
             "tools/release_post_verify.py",
+            "tools/release_promote.py",
+            "tools/release_readiness_audit.py",
             "tools/release_acceptance_platform.py",
         ):
             with self.subTest(script=script):

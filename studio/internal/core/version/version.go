@@ -13,7 +13,7 @@ import (
 
 var (
 	buildVersionPattern           = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])b(\d{3,})(?:[^0-9]|$)`)
-	semverVersionPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9a-zA-Z.-]+)|\.(dev)(\d+)|(a|b|rc)(\d+))?(?:\.post(\d+))?(?:\+[0-9a-zA-Z.-]+)?$`)
+	semverVersionPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9a-zA-Z.-]+?)|\.(dev)(\d+)|(a|b|rc)(\d+))?(?:\.post(\d+))?(?:\+[0-9a-zA-Z.-]+)?$`)
 	ninferVersionPattern          = regexp.MustCompile(`(?i)^v?(\d+)\.(\d+)\.ninfer(\d+)$`)
 	calverVersionPattern          = regexp.MustCompile(`(?i)^(?:ninfer-serve\s+)?v?(\d{4})-(\d{2})-(\d{2})(?:\.(\d+))?(?:\+[0-9a-zA-Z.-]+)?$`)
 	llamaServerVersionLinePattern = regexp.MustCompile(`(?i)\bversion:\s*(\d{3,})\b`)

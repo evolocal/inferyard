@@ -95,6 +95,10 @@ func TestPEP440DevAndPrereleaseEngineVersions(t *testing.T) {
 		{"0.8.10.dev1", "0.8.10", -1},
 		{"0.8.10", "0.8.10.dev1", 1},
 		{"0.8.10", "0.8.10.post1", -1},
+		{"1.0.0-a.14", "1.0.0-a.14.post1", -1},
+		{"1.0.0-a.14.post1", "1.0.0-a.14.post2", -1},
+		{"1.0.0-a.14.post2", "1.0.0-a.14.post1", 1},
+		{"1.0.0-a.14.post1", "1.0.0a14.post1", 0},
 	}
 	for _, tc := range cmps {
 		got, ok := CompareEngineVersions(tc.a, tc.b)

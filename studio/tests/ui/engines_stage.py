@@ -120,15 +120,19 @@ def _download_file(url: str, dst: Path, *, fallback_urls: Sequence[str] = (), ex
         raise last_exc
 
 
-def _ensure_cached_venv(venv_dir: Path, dist_glob: str, packages: tuple[str, ...]) -> Path:
+def _ensure_cached_venv(venv_dir: Path, dist_glob: str, packages: tuple[str, ...], *, uv_cache_dir: Path | None = None) -> Path:
     py_bin = venv_dir / "bin/python3"
     if not py_bin.is_file() or not any(venv_dir.glob(f"lib/python*/site-packages/{dist_glob}-*.dist-info/METADATA")):
         shutil.rmtree(venv_dir, ignore_errors=True)
         venv_dir.parent.mkdir(parents=True, exist_ok=True)
         if not (uv := shutil.which("uv")):
             raise FileNotFoundError("uv executable is required on PATH to stage Python engine venvs")
-        subprocess.run([uv, "venv", "--python", "3.12", str(venv_dir)], check=True)
-        subprocess.run([uv, "pip", "install", "--python", str(py_bin), *packages], check=True)
+        uv_env = dict(os.environ)
+        if uv_cache_dir is not None:
+            uv_cache_dir.mkdir(parents=True, exist_ok=True)
+            uv_env["UV_CACHE_DIR"] = str(uv_cache_dir)
+        subprocess.run([uv, "venv", "--python", "3.12", str(venv_dir)], env=uv_env, check=True)
+        subprocess.run([uv, "pip", "install", "--python", str(py_bin), *packages], env=uv_env, check=True)
     return venv_dir
 
 
@@ -184,8 +188,10 @@ def downgrade_staged_polystrata_version(work_dir: Path) -> None:
 def stage_engines_environment(
     output: Path, cli: Path, cache_dir: Path, engines: tuple[str, ...], *,
     polystrata_installation: Path | None = None, host_home: Path | None = None,
+    uv_cache_dir: Path | None = None,
 ) -> StagedEnginesEnv:
     user_home = host_home if host_home is not None else Path.home()
+    resolved_uv_cache = uv_cache_dir if uv_cache_dir is not None else (cache_dir / "uv-cache")
     host_inf, host_snap = snapshot_host_inferyard(user_home)
     workspace, host_lock_dir = bootstrap_cli_workspace(output, cli)
     cli_env = dict(os.environ, INFERYARD_HOST_LOCK_DIR=str(host_lock_dir))
@@ -209,12 +215,12 @@ def stage_engines_environment(
         clone_tree_cow(eng_dir, workspace / "engines/llama-prism-b10743")
         clone_tree_cow(gguf_dir, workspace / f"models/{GGUF_MODEL_DIR}")
     if "mlx-lm" in engines:
-        mlx_venv = _ensure_cached_venv(cache_dir / "engines/mlx-lm-base", "mlx_lm", (f"mlx-lm=={MLX_BASE_VERSION}",))
+        mlx_venv = _ensure_cached_venv(cache_dir / "engines/mlx-lm-base", "mlx_lm", (f"mlx-lm=={MLX_BASE_VERSION}",), uv_cache_dir=resolved_uv_cache)
         mlx_mod = _ensure_cli_model(cache_dir / f"models/{MLX_MODEL_NAME}", cache_dir / f"models/{MLX_MODEL_NAME}/config.json", cli, cli_env, "directory", MLX_MODEL_URL, fallback_source=MLX_MODEL_FALLBACK_URL)
         installations.append(str(_init_managed_venv_engine(cli, cli_env, mlx_venv, workspace / "engines/mlx-lm-managed", family="mlx-lm", version=MLX_BASE_VERSION, release_id="mlx-lm-0.31.1", build_id="mlx-lm-darwin-arm64", source_url="https://pypi.org/project/mlx-lm/")))
         clone_tree_cow(mlx_mod, workspace / f"models/{MLX_MODEL_NAME}")
     if "vllm" in engines:
-        vllm_venv = _ensure_cached_venv(cache_dir / f"engines/vllm-base-{VLLM_BASE_VERSION}", "vllm_metal", VLLM_BASE_WHEELS)
+        vllm_venv = _ensure_cached_venv(cache_dir / f"engines/vllm-base-{VLLM_BASE_VERSION}", "vllm_metal", VLLM_BASE_WHEELS, uv_cache_dir=resolved_uv_cache)
         hf_mod = cache_dir / f"models/{HF_MODEL_NAME}"
         if not (hf_mod / "model.safetensors").is_file():
             shutil.rmtree(hf_mod, ignore_errors=True); hf_mod.mkdir(parents=True, exist_ok=True)
