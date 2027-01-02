@@ -231,8 +231,8 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 	require(t, svc.ServeSupported(ctx), "expected built-in Studio core to support standalone serve")
 	modelName, engineName := discoverFakeAssets(t, svc, func(m core.ModelAsset) bool { return strings.HasSuffix(m.Name, ".gguf") })
 
-	const wantCtx int64 = 2048
-	st, apiErr := svc.StartStandalone(ctx, core.StandaloneStartRequest{Model: modelName, Engine: engineName, ContextSize: wantCtx})
+	wantCtx, port := int64(2048), freePortInt(t)
+	st, apiErr := svc.StartStandalone(ctx, core.StandaloneStartRequest{Model: modelName, Engine: engineName, ContextSize: wantCtx, Port: port})
 	mustAPI(t, apiErr, "StartStandalone")
 	require(t, st.Origin == core.EngineOriginStandalone, "origin=%q want standalone", st.Origin)
 	waitEngineState(t, svc, "running", 30*time.Second)
@@ -261,7 +261,7 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 	assertServiceOwnerInDB(t, ctx, env.Workspace, serviceID, false, "")
 
 	planMark := markCachedServePlan(t, env.Workspace)
-	_, apiErr = svc.StartStandalone(ctx, core.StandaloneStartRequest{Model: modelName, Engine: engineName, ContextSize: wantCtx})
+	_, apiErr = svc.StartStandalone(ctx, core.StandaloneStartRequest{Model: modelName, Engine: engineName, ContextSize: wantCtx, Port: port})
 	mustAPI(t, apiErr, "2nd StartStandalone")
 	waitEngineState(t, svc, "running", 30*time.Second)
 	assertServePlanReused(t, env.Workspace, planMark)

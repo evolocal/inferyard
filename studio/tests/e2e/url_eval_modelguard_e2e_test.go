@@ -21,7 +21,6 @@ import (
 )
 
 func TestURLEvalRealCLIE2E(t *testing.T) {
-	allowParallel(t)
 	cli := ResolveCLI(t)
 	env := NewEnv(t, cli)
 	home := filepath.Join(t.TempDir(), "home")

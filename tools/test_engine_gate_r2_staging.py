@@ -374,6 +374,18 @@ class TestR2EphemeralStaging(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_engine_radar_cleans_r2_staging_before_r2_sync_budget_checks(self) -> None:
+        radar_path = Path(__file__).resolve().parent.parent / ".github/workflows/engine-radar.yml"
+        radar_text = radar_path.read_text(encoding="utf-8")
+        fin_start = radar_text.index("  engine-gate-finalize:\n")
+        fin_end = radar_text.index("\n  cleanup-source-staging:\n", fin_start)
+        fin_block = radar_text[fin_start:fin_end]
+        clean_idx = fin_block.index("- name: Clean up ephemeral R2 staging objects\n")
+        sync_idx = fin_block.index("- name: Sync promoted verified engines to Cloudflare R2\n")
+        gc_idx = fin_block.index("- name: Weekly R2 budget GC and mirror health check\n")
+        self.assertLess(clean_idx, sync_idx)
+        self.assertLess(clean_idx, gc_idx)
+
 
 if __name__ == "__main__":
     unittest.main()

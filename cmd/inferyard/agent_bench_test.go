@@ -183,6 +183,10 @@ func TestAgentBenchCLIDynamicExternalDriverDiscovery(t *testing.T) {
 	code, out, _ = runCLICmd(t, bin, env, "agent-bench", "run", "--agent", "pi", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "65536", "--agent-binary", "/nonexistent/pi")
 	want(t, code == exitBlocked && strings.Contains(out, "context-size"), "expected --agent-binary to parse and reach context-size check: code=%d out=%s", code, out)
 
-	code, out, _ = runCLICmd(t, bin, env, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "131072", "--agent-binary", "/nonexistent/dima")
-	want(t, code > 0 && strings.Contains(out, "/nonexistent/dima"), "expected --agent-binary to be passed to the driver and fail on the missing binary: code=%d out=%s", code, out)
+	missingDima := filepath.Join(t.TempDir(), "nonexistent-dima")
+	code, out, _ = runCLICmd(t, bin, env, "agent-bench", "run", "--agent", "dima", "--endpoint", "http://127.0.0.1:18080/v1", "--model", "m", "--context-size", "131072", "--agent-binary", missingDima)
+	missingEnv := decodeJSONEnv(t, out)
+	missingDet, _ := missingEnv["details"].(M)
+	missingDetail, _ := missingDet["detail"].(string)
+	want(t, code > 0 && strings.Contains(missingDetail, missingDima), "expected --agent-binary to be passed to the driver and fail on the missing binary: code=%d out=%s", code, out)
 }
