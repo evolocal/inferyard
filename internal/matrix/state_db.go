@@ -32,6 +32,7 @@ type matrixState struct {
 	StartedAt      string
 	Trials         map[string]map[string]any
 	Smoke          map[string]map[string]any
+	Tiebreaks      map[string]map[string]any
 	CaseQualities  map[string]map[string]string
 	LedgerRecorded map[string]bool
 }
@@ -122,16 +123,7 @@ func (s *matrixStateStore) loadState(ctx context.Context) (*matrixState, bool, e
 		}
 		if doc, ok := parsed.(map[string]any); ok {
 			st.StartedAt = asString(doc["started_at"])
-			for k, v := range asMap(doc["smoke"]) {
-				if m := asMap(v); m != nil {
-					st.Smoke[k] = m
-				}
-			}
-			for k, v := range asMap(doc["ledger_recorded"]) {
-				if asBool(v) {
-					st.LedgerRecorded[k] = true
-				}
-			}
+			loadMatrixStateMaps(doc, st)
 		}
 	}
 	trialRows, err := s.db.ListMatrixTrials(opCtx, runRow.MatrixID)
@@ -175,8 +167,9 @@ func (s *matrixStateStore) runRow(status string, st *matrixState) (store.MatrixR
 	raw, err := json.Marshal(struct {
 		StartedAt      string                    `json:"started_at"`
 		Smoke          map[string]map[string]any `json:"smoke,omitempty"`
+		Tiebreaks      map[string]map[string]any `json:"tiebreaks,omitempty"`
 		LedgerRecorded map[string]bool           `json:"ledger_recorded,omitempty"`
-	}{st.StartedAt, st.Smoke, st.LedgerRecorded})
+	}{st.StartedAt, st.Smoke, st.Tiebreaks, st.LedgerRecorded})
 	if err != nil {
 		return store.MatrixRunRow{}, err
 	}
@@ -290,11 +283,8 @@ func readMatrixProgressFromDB(outDir string) (any, bool) {
 
 func newMatrixState(startedAt string) *matrixState {
 	return &matrixState{
-		StartedAt:      startedAt,
-		Trials:         map[string]map[string]any{},
-		Smoke:          map[string]map[string]any{},
-		CaseQualities:  map[string]map[string]string{},
-		LedgerRecorded: map[string]bool{},
+		StartedAt: startedAt, Trials: map[string]map[string]any{}, Smoke: map[string]map[string]any{},
+		Tiebreaks: map[string]map[string]any{}, CaseQualities: map[string]map[string]string{}, LedgerRecorded: map[string]bool{},
 	}
 }
 

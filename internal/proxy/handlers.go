@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/stream"
 	"inferyard/internal/logging"
 )
 
@@ -17,7 +18,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	payload, ok := decodeJSONMap(rawBody)
+	payload, ok := stream.DecodeJSONObject(rawBody)
 	if !ok {
 		writeProxyError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "request body must be a JSON object")
 		return
@@ -84,14 +85,14 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	abortStream := false
 	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
 		var streamErr error
-		abortStream, streamErr = s.passthroughSSE(r.Context(), w, resp, func(ev sseEvent, now int64) {
+		abortStream, streamErr = s.passthroughSSE(r.Context(), w, resp, func(ev stream.SSEEvent, now int64) {
 			obs.observeChatEvent(ev.Data, now)
 		})
 		if streamErr != nil {
 			base.ErrorCategory = stringPtr("stream_error")
 		}
 	} else {
-		obs.streaming = false
+		obs.setStreaming(false)
 		body, readErr := readLimitedBody(resp.Body, maxResponseBodyBytes)
 		endNS := s.nowMonoNS()
 		if readErr != nil {
@@ -119,7 +120,7 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	payload, ok := decodeJSONMap(rawBody)
+	payload, ok := stream.DecodeJSONObject(rawBody)
 	if !ok {
 		writeProxyError(w, http.StatusBadRequest, "invalid_request_error", "invalid_json", "request body must be a JSON object")
 		return
@@ -207,14 +208,14 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	abortStream := false
 	if streaming && !isJSONContentType(resp.Header.Get("Content-Type")) {
 		var streamErr error
-		abortStream, streamErr = s.passthroughSSE(r.Context(), w, resp, func(ev sseEvent, now int64) {
+		abortStream, streamErr = s.passthroughSSE(r.Context(), w, resp, func(ev stream.SSEEvent, now int64) {
 			obs.observeResponsesSSE(ev, now)
 		})
 		if streamErr != nil {
 			base.ErrorCategory = stringPtr("stream_error")
 		}
 	} else {
-		obs.streaming = false
+		obs.setStreaming(false)
 		body, readErr := readLimitedBody(resp.Body, maxResponseBodyBytes)
 		endNS := s.nowMonoNS()
 		if readErr != nil {
@@ -309,7 +310,7 @@ func (s *Server) handleResponsesBridge(w http.ResponseWriter, r *http.Request, p
 			bridgeFailed = true
 		}
 	} else {
-		obs.streaming = false
+		obs.setStreaming(false)
 		rawChat, readErr := readLimitedBody(resp.Body, maxResponseBodyBytes)
 		endNS := s.nowMonoNS()
 		if readErr != nil {

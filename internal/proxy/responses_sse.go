@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+
+	"inferyard/internal/contracts/stream"
 )
 
 type bridgeToolSlot struct {
@@ -127,7 +129,7 @@ func (b *responsesSSEBridge) handleChatSSEData(data string) {
 		b.sawDone = true
 		return
 	}
-	obj, ok := decodeJSONMap([]byte(trimmed))
+	obj, ok := stream.DecodeJSONObject([]byte(trimmed))
 	if !ok {
 		b.upstreamErr = map[string]any{
 			"code":    "invalid_upstream_response",
@@ -156,11 +158,7 @@ func (b *responsesSSEBridge) handleChatSSEData(data string) {
 		return
 	}
 
-	reasoning, _ := delta["reasoning_content"].(string)
-	if reasoning == "" {
-		reasoning, _ = delta["reasoning"].(string)
-	}
-	if reasoning != "" {
+	if reasoning, ok, _ := stream.ExtractReasoning(delta, stream.ReasoningOptions{IncludeReasoningContent: true}); ok && reasoning != "" {
 		b.onReasoningDelta(reasoning)
 	}
 	if c, ok := delta["content"].(string); ok && c != "" {
@@ -305,7 +303,7 @@ func (b *responsesSSEBridge) onToolCallDeltas(items []any) {
 			continue
 		}
 		idx := pos
-		if n, nOK := asNonNegInt(m["index"]); nOK {
+		if n, nOK := stream.AsNonNegInt(m["index"]); nOK {
 			idx = int(n)
 		}
 		slot := b.toolSlots[idx]
@@ -475,13 +473,14 @@ func bridgeChatStreamToResponsesSSE(
 	bridge := newResponsesSSEBridge(w, respID, model, createdAt)
 	bridge.start()
 
-	var parser sseParser
+	parser := stream.NewSSEDecoder(stream.SSEOptions{DropEmptyData: true})
 	buf := make([]byte, 32*1024)
 	for {
 		n, readErr := body.Read(buf)
 		if n > 0 {
 			now := nowMono()
-			for _, ev := range parser.Feed(buf[:n]) {
+			events, _ := parser.Feed(buf[:n])
+			for _, ev := range events {
 				obs.observeChatEvent(ev.Data, now)
 				bridge.handleChatSSEData(ev.Data)
 				if bridge.writeErr != nil {
@@ -505,7 +504,8 @@ func bridgeChatStreamToResponsesSSE(
 		}
 	}
 	now := nowMono()
-	for _, ev := range parser.Finish() {
+	events, _ := parser.Finish()
+	for _, ev := range events {
 		obs.observeChatEvent(ev.Data, now)
 		bridge.handleChatSSEData(ev.Data)
 		if bridge.writeErr != nil {

@@ -394,6 +394,7 @@ type Service struct {
 	sweepTarget                                                                                                                                                                  sweepTarget
 	strataTuneJob                                                                                                                                                                *StrataAutoTuneJob
 	strataTuneHooks                                                                                                                                                              *StrataAutoTuneHooks
+	sweepTiebreakHooks                                                                                                                                                           *SweepTiebreakHooks
 	noiseAssessor                                                                                                                                                                func(tuning.NoiseSignals) tuning.NoiseAssessment
 	device                                                                                                                                                                       DeviceResponse
 	assets                                                                                                                                                                       AssetsState
@@ -415,9 +416,7 @@ func (s *Service) withLock(fn func())             { s.mu.Lock(); defer s.mu.Unlo
 func withMu[T any](mu *sync.Mutex, fn func() T) T { mu.Lock(); defer mu.Unlock(); return fn() }
 func unjson[T any](raw []byte) (v T, ok bool)     { return v, json.Unmarshal(raw, &v) == nil }
 func (s *Service) pub(kind string, v any) {
-	if s != nil && s.Bus != nil {
-		_ = s.Bus.Publish(kind, v)
-	}
+	if s != nil && s.Bus != nil { _ = s.Bus.Publish(kind, v) }
 }
 
 func New(ctx context.Context, o Options) (*Service, error) {

@@ -9,7 +9,7 @@ import (
 	"inferyard/internal/evidence"
 )
 
-var matrixPruneRawDirs = []string{"smoke", "trials", NodeStateDir}
+var matrixPruneRawDirs = []string{"smoke", "trials", "tiebreak", NodeStateDir}
 
 type pruneRawOutcome struct {
 	PrunedRaw      bool

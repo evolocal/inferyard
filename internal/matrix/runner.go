@@ -60,6 +60,8 @@ func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (i
 	}
 
 	suite := asString(plan["suite"])
+	tbSession := openMatrixTiebreakSession(ctx, plan, deps)
+	defer tbSession.close()
 	oomFailed := seedOOMShortCircuit(trials, records)
 	blockedReason := ""
 	for i, trial := range trials {
@@ -120,6 +122,20 @@ func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (i
 	if deps.Executor != nil {
 		deps.Executor.ReleaseKeptService(true)
 	}
+	var tiebreaks []map[string]any
+	if blockedReason == "" {
+		var tbBlocked string
+		var tbErr error
+		if tiebreaks, tbBlocked, tbErr = runMatrixCloseWinnerTiebreaks(ctx, plan, trials, records, outDir, st, ms, deps, tbSession); tbErr != nil {
+			if errors.Is(tbErr, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
+				_ = ms.saveRunHeader(ctx, "interrupted", st)
+				return ExitInterrupted, nil, context.Canceled
+			}
+			return 0, nil, tbErr
+		} else if tbBlocked != "" {
+			blockedReason = tbBlocked
+		}
+	}
 
 	studioReport, exportProblem := exportMatrixReport(ctx, suite, records, outDir, deps)
 	enrichSummaryTuningVerdicts(trials, records, st.CaseQualities, studioReport)
@@ -139,6 +155,9 @@ func RunMatrix(ctx context.Context, planPath, outDir string, deps MatrixDeps) (i
 		"status": status, "blocked_reason": nullableNonEmpty(finalReason), "studio_report": nullableNonEmpty(studioReport),
 		"started_at": st.StartedAt, "finished_at": nowISO(deps.Now),
 		"smoke": orderedSmokeEntries(trials, st.Smoke), "trials": records,
+	}
+	if len(tiebreaks) > 0 {
+		summary["tiebreaks"] = tiebreaks
 	}
 	if err := ValidateSummaryDocument(summary); err != nil {
 		return 0, nil, err
@@ -175,30 +194,7 @@ func runSingleMatrixTrial(ctx context.Context, plan map[string]any, trial Trial,
 	}
 
 	admit := func(keptOnly bool) error {
-		probes := DefaultProbes()
-		if deps.Probes != nil {
-			probes = deps.Probes.withDefaults()
-		}
-		if keptOnly {
-			if probes.HostDirty(ctx) {
-				logMatrix(deps.Stderr, fmt.Sprintf("preflight blocked before %s: host_lock_dirty", trial.TrialID))
-				return &MatrixBlockedError{Reason: "host_lock_dirty"}
-			}
-			return nil
-		}
-		settle := defaultPreflightSettle
-		if deps.SettleDuration != nil {
-			settle = *deps.SettleDuration
-		}
-		reason, err := Admit(ctx, trial.Preflight, probes, defaultPreflightAttempts, settle)
-		if err != nil {
-			return err
-		}
-		if reason != "" {
-			logMatrix(deps.Stderr, fmt.Sprintf("preflight blocked before %s: %s", trial.TrialID, reason))
-			return &MatrixBlockedError{Reason: reason}
-		}
-		return nil
+		return admitMatrixTrial(ctx, trial, deps, keptOnly)
 	}
 
 	exec := deps.Executor

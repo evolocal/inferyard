@@ -138,6 +138,10 @@ func sweepStageLabel(stage string) string {
 		return tr("sweep.stage.benchmark")
 	case core.SweepStageReporting:
 		return tr("sweep.stage.reporting")
+	case core.SweepStageTiebreakWashout:
+		return tr("sweep.stage.tiebreak_washout")
+	case core.SweepStageTiebreakABBA:
+		return tr("sweep.stage.tiebreak_abba")
 	default:
 		return ""
 	}

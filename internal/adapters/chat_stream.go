@@ -5,10 +5,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/stream"
 	"inferyard/internal/contracts/timing"
 	"inferyard/internal/evidence"
 	"inferyard/internal/redaction"
@@ -41,6 +41,7 @@ type chatStreamRunner struct {
 	cfg             chatStreamConfig
 	contentStream   *redaction.StreamRedactor
 	reasoningStream *redaction.StreamRedactor
+	timing          *stream.TimingTracker
 	toolCalls       ToolCallAccumulator
 	labUsage        map[string]int64
 	prevPrompt      *int64
@@ -51,12 +52,28 @@ type chatStreamRunner struct {
 }
 
 func newChatStreamRunner(cfg chatStreamConfig) *chatStreamRunner {
+	var sendNS int64
+	if cfg.state != nil {
+		sendNS = cfg.state.TSendNS
+	}
+	isPrism := cfg.mode == chatModePrism
 	return &chatStreamRunner{
 		cfg:             cfg,
 		contentStream:   cfg.redactor.Stream(),
 		reasoningStream: cfg.redactor.Stream(),
-		labUsage:        make(map[string]int64, 5),
+		timing: stream.NewTimingTracker(sendNS, stream.TimingPolicy{
+			Streaming:            cfg.streaming,
+			MarkNonStreaming:     true,
+			RequireNonWhitespace: !isPrism,
+			ToolCallMarksAnswer:  false,
+		}),
+		labUsage: make(map[string]int64, 5),
 	}
+}
+
+func (r *chatStreamRunner) syncTimingState() {
+	r.cfg.state.TFirstContentNS = r.timing.FirstTokenNS()
+	r.cfg.state.TFirstAnswerNS = r.timing.FirstAnswerNS()
 }
 
 func (r *chatStreamRunner) isPrism() bool { return r.cfg.mode == chatModePrism }
@@ -373,12 +390,8 @@ func (r *chatStreamRunner) acceptTimings(event map[string]any, final bool, ts in
 		return nil
 	}
 	if r.cfg.mode == chatModeNative {
-		if rawTimings, ok := asMap(event["timings"]); ok {
-			r.capturedTimings = rawTimings
-		} else if usage, ok := asMap(event["usage"]); ok {
-			if extracted := ExtractOMLXTimings(usage); extracted != nil {
-				r.capturedTimings = extracted
-			}
+		if extracted := stream.ExtractRawTimings(event); extracted != nil {
+			r.capturedTimings = extracted
 		}
 	}
 	return nil
@@ -388,20 +401,15 @@ func (r *chatStreamRunner) acceptTextAndTools(container map[string]any, ts int64
 	if err := r.acceptText("content", container["content"], ts, streaming); err != nil {
 		return err
 	}
-	if r.isPrism() {
-		rawReasoning, err := r.selectPrismReasoning(container)
-		if err != nil {
-			return err
-		}
-		if err := r.acceptText("reasoning", rawReasoning, ts, streaming); err != nil {
-			return err
-		}
-	} else {
-		rawReasoning := container["reasoning"]
-		if rawReasoning == nil && r.cfg.mode == chatModeNative {
-			rawReasoning = container["reasoning_content"]
-		}
-		if err := r.acceptText("reasoning", rawReasoning, ts, streaming); err != nil {
+	reasoning, hasReasoning, err := stream.ExtractReasoning(container, stream.ReasoningOptions{
+		IncludeReasoningContent: r.cfg.mode != chatModeLab,
+		StrictTypes:             true,
+	})
+	if err != nil {
+		return r.protoErr("invalid_content_type", "lab_generation_delta")
+	}
+	if hasReasoning {
+		if err := r.acceptText("reasoning", reasoning, ts, streaming); err != nil {
 			return err
 		}
 	}
@@ -412,33 +420,10 @@ func (r *chatStreamRunner) acceptTextAndTools(container map[string]any, ts int64
 		if err := r.toolCalls.AcceptDelta(container["tool_calls"]); err != nil {
 			return r.protoErr("invalid_delta", "lab_generation_delta")
 		}
-		if r.cfg.state.TFirstContentNS == nil {
-			r.cfg.state.TFirstContentNS = int64Ptr(ts)
-		}
+		r.timing.ObserveToolCall(ts)
+		r.syncTimingState()
 	}
 	return nil
-}
-
-func (r *chatStreamRunner) selectPrismReasoning(container map[string]any) (any, error) {
-	rawRC := container["reasoning_content"]
-	rawR := container["reasoning"]
-	var rc string
-	if rawRC != nil {
-		s, ok := rawRC.(string)
-		if !ok {
-			return nil, r.protoErr("invalid_content_type", "lab_generation_delta")
-		}
-		rc = s
-	}
-	if rawR != nil {
-		if _, ok := rawR.(string); !ok {
-			return nil, r.protoErr("invalid_content_type", "lab_generation_delta")
-		}
-	}
-	if rc != "" {
-		return rc, nil
-	}
-	return rawR, nil
 }
 
 func (r *chatStreamRunner) acceptText(channel string, raw any, ts int64, streaming bool) error {
@@ -452,25 +437,23 @@ func (r *chatStreamRunner) acceptText(channel string, raw any, ts int64, streami
 	if streaming && text != "" && r.cfg.state.HasFinishReason {
 		return r.protoErr("content_after_finish", "lab_generation_finish_reason")
 	}
-	triggersTTFT := text != "" && (r.isPrism() || strings.TrimSpace(text) != "")
-	if triggersTTFT {
+	ch := stream.ChannelReasoning
+	if channel == "content" {
+		ch = stream.ChannelContent
+	}
+	if r.timing.ObserveText(ch, text, ts) {
 		if r.cfg.captureArrivals && r.cfg.state.BlockIntervals != nil {
 			r.cfg.state.BlockIntervals.Record(ts)
 		}
-		if r.cfg.state.TFirstContentNS == nil {
-			r.cfg.state.TFirstContentNS = int64Ptr(ts)
-		}
-		if channel == "content" && r.cfg.state.TFirstAnswerNS == nil {
-			r.cfg.state.TFirstAnswerNS = int64Ptr(ts)
-		}
+		r.syncTimingState()
 	}
-	stream := r.reasoningStream
+	redactorStream := r.reasoningStream
 	target := &r.cfg.state.Reasoning
 	if channel == "content" {
-		stream = r.contentStream
+		redactorStream = r.contentStream
 		target = &r.cfg.state.Content
 	}
-	if safe := stream.Feed(text, false); safe != "" {
+	if safe := redactorStream.Feed(text, false); safe != "" {
 		*target = append(*target, safe)
 		return SafeEmit(r.cfg.emit, channel, map[string]any{"text": safe}, ts)
 	}
@@ -724,60 +707,5 @@ func isTruthy(v any) bool {
 }
 
 func ExtractOMLXTimings(usage map[string]any) map[string]any {
-	if usage == nil {
-		return nil
-	}
-	_, hasGenDur := usage["generation_duration"]
-	_, hasGenTPS := usage["generation_tokens_per_second"]
-	_, hasPromptTPS := usage["prompt_tokens_per_second"]
-	if !hasGenDur && !hasGenTPS && !hasPromptTPS {
-		return nil
-	}
-	promptTokens, pOK := asNonNegInt(usage["prompt_tokens"])
-	completionTokens, cOK := asNonNegInt(usage["completion_tokens"])
-	if !pOK || !cOK {
-		return nil
-	}
-	var cached int64
-	if details := usage["prompt_tokens_details"]; details != nil {
-		m, ok := asMap(details)
-		if !ok {
-			return nil
-		}
-		if raw := m["cached_tokens"]; raw != nil {
-			v, ok := asNonNegInt(raw)
-			if !ok {
-				return nil
-			}
-			cached = v
-		}
-	}
-	optFloat := func(key string) (float64, bool, bool) {
-		raw := usage[key]
-		if raw == nil {
-			return 0, false, true
-		}
-		f, ok := asStrictFloat64(raw)
-		return f, true, ok && f >= 0
-	}
-	promptDur, _, pdOK := optFloat("prompt_eval_duration")
-	genDur, _, gdOK := optFloat("generation_duration")
-	promptTPS, hasPTPS, ptOK := optFloat("prompt_tokens_per_second")
-	genTPS, hasGTPS, gtOK := optFloat("generation_tokens_per_second")
-	if !pdOK || !gdOK || !ptOK || !gtOK {
-		return nil
-	}
-	promptN := max(promptTokens-cached, 0)
-	var pTPSAny, gTPSAny any
-	if hasPTPS {
-		pTPSAny = promptTPS
-	}
-	if hasGTPS {
-		gTPSAny = genTPS
-	}
-	return map[string]any{
-		"cache_n": cached, "prompt_n": promptN, "predicted_n": completionTokens,
-		"prompt_ms": promptDur * 1000.0, "predicted_ms": genDur * 1000.0,
-		"prompt_per_second": pTPSAny, "predicted_per_second": gTPSAny,
-	}
+	return stream.ExtractOMLXRawTimings(usage)
 }

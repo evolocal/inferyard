@@ -1,6 +1,10 @@
 package proxy
 
-import "net/http"
+import (
+	"net/http"
+
+	"inferyard/internal/contracts/stream"
+)
 
 type ProtocolMode string
 
@@ -30,17 +34,7 @@ type Config struct {
 	HTTPClient                *http.Client
 }
 
-type EngineTimings struct {
-	Definition         string   `json:"definition,omitempty"`
-	Speculative        bool     `json:"speculative"`
-	CacheN             *int64   `json:"cache_n"`
-	PromptN            *int64   `json:"prompt_n"`
-	PredictedN         *int64   `json:"predicted_n"`
-	PromptMS           *float64 `json:"prompt_ms"`
-	PredictedMS        *float64 `json:"predicted_ms"`
-	PromptPerSecond    *float64 `json:"prompt_per_second"`
-	PredictedPerSecond *float64 `json:"predicted_per_second"`
-}
+type EngineTimings = stream.EngineTimings
 
 type TurnRecord struct {
 	TurnIndex          int            `json:"turn_index"`
@@ -92,23 +86,12 @@ func cloneTurnRecord(src TurnRecord) TurnRecord {
 	if src.ToolNames != nil {
 		dst.ToolNames = append([]string(nil), src.ToolNames...)
 	}
-	if src.EngineTimings != nil {
-		et := *src.EngineTimings
-		et.CacheN = cloneInt64Ptr(et.CacheN)
-		et.PromptN = cloneInt64Ptr(et.PromptN)
-		et.PredictedN = cloneInt64Ptr(et.PredictedN)
-		et.PromptMS = cloneFloat64Ptr(et.PromptMS)
-		et.PredictedMS = cloneFloat64Ptr(et.PredictedMS)
-		et.PromptPerSecond = cloneFloat64Ptr(et.PromptPerSecond)
-		et.PredictedPerSecond = cloneFloat64Ptr(et.PredictedPerSecond)
-		dst.EngineTimings = &et
-	}
+	dst.EngineTimings = src.EngineTimings.Clone()
 	return dst
 }
 
-func int64Ptr(v int64) *int64       { return &v }
-func float64Ptr(v float64) *float64 { return &v }
-func stringPtr(v string) *string    { return &v }
+func int64Ptr(v int64) *int64    { return &v }
+func stringPtr(v string) *string { return &v }
 
 func cloneInt64Ptr(p *int64) *int64 {
 	if p == nil {

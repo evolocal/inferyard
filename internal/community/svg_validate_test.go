@@ -1,10 +1,63 @@
 package community
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 
 	"inferyard/internal/analysis"
+	"inferyard/internal/store"
 )
+
+func projectStoreRunWithSVGs(t *testing.T, runID string, outputs []analysis.SVGRequestOutput) SubmissionPayload {
+	t.Helper()
+	ctx := context.Background()
+	ws := t.TempDir()
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	t.Cleanup(func() { _ = wdb.Close() })
+	type svgRow struct {
+		CaseID       string `json:"case_id"`
+		ResponseText string `json:"response_text"`
+	}
+	rows := make([]svgRow, 0, len(outputs))
+	for _, item := range outputs {
+		resp := ""
+		if item.SVG != nil {
+			resp = *item.SVG
+		}
+		rows = append(rows, svgRow{CaseID: item.CaseID, ResponseText: resp})
+	}
+	svgJSON, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatalf("marshal svg outputs: %v", err)
+	}
+	cfgJSON := `{"model":{"display_name":"Qwen3-4B-Q4_K_M","artifact_id":"Qwen3-4B-Q4_K_M.gguf"},"engine":{"adapter":"prism_llama_server_v1","family":"llama-cpp","backend":"metal"},"conditions":{"context_size":8192},"generation":{"reasoning_mode":"off"}}`
+	envJSON := `{"gpu_model":"Apple M3 Max","cpu_model":"Apple M3 Max","memory_total_bytes":68719476736}`
+	totalCases := int64(max(len(rows), 1))
+	if err := wdb.BeginRun(ctx, store.RunRecord{
+		RunID: runID, RunPath: "db://runs/" + runID, BundleID: "zh-svg-pelican", BundleVersion: "1.0.0",
+		ModelName: "Qwen3-4B-Q4_K_M", EngineName: "prism_llama_server_v1", EngineFamily: "llama-cpp", Backend: "metal",
+		ContextSize: 8192, TotalCases: totalCases, ConfigSnapshotJSON: cfgJSON, EnvSnapshotJSON: envJSON,
+	}); err != nil {
+		t.Fatalf("BeginRun: %v", err)
+	}
+	decodeTPS := 50.0
+	if _, err := wdb.SealRun(ctx, store.RunSealParams{
+		RunID: runID, Status: "complete", Completeness: "complete", StopReason: "plan_finished",
+		ScorerVersion: "phase2.v3", BundleVersion: "1.0.0", TotalCases: totalCases,
+		DecodeTPS: &decodeTPS, ConfigSnapshotJSON: cfgJSON, EnvSnapshotJSON: envJSON, SVGOutputsJSON: string(svgJSON),
+	}); err != nil {
+		t.Fatalf("SealRun: %v", err)
+	}
+	sub, err := ProjectStoreRun(ctx, wdb, runID, ProjectOptions{Visibility: "public"})
+	if err != nil {
+		t.Fatalf("ProjectStoreRun: %v", err)
+	}
+	return sub
+}
 
 func TestIsAcceptableSubmissionSVGWhitelistAndCDATA(t *testing.T) {
 	accepted := []struct {
@@ -25,8 +78,9 @@ func TestIsAcceptableSubmissionSVGWhitelistAndCDATA(t *testing.T) {
 		},
 	}
 	for _, tc := range accepted {
-		if !isAcceptableSubmissionSVG(tc.svg) {
-			t.Errorf("expected accepted for %s", tc.name)
+		svg := tc.svg
+		if got := ShareableSVGCount("zh-svg-pelican · 1.0.0", []analysis.SVGRequestOutput{{CaseID: "case-1", Status: "ok", SVG: &svg}}); got != 1 {
+			t.Errorf("expected accepted for %s, ShareableSVGCount=%d", tc.name, got)
 		}
 	}
 
@@ -47,10 +101,13 @@ func TestIsAcceptableSubmissionSVGWhitelistAndCDATA(t *testing.T) {
 		{name: "style_split_cdata_js", svg: `<svg><style>a{background:url(java<![CDATA[script:alert(1)]]>)}</style></svg>`},
 		{name: "style_cdata_unclosed", svg: `<svg><style><![CDATA[.a{fill:red;}</style></svg>`},
 		{name: "style_comment_lt", svg: `<svg><style><!-- <script>alert(1)</script> --></style></svg>`},
+		{name: "mixed_case_css_lpar", svg: `<svg><style>a{background:url&Lpar;javascript&CoLoN;alert(1)&Rpar;}</style></svg>`},
+		{name: "mixed_case_tab_space", svg: `<svg><a href="java&Tab;script&NewLine;&Colon;alert(1)"><rect width="1" height="1"/></a></svg>`},
 	}
 	for _, tc := range rejected {
-		if isAcceptableSubmissionSVG(tc.svg) {
-			t.Errorf("expected rejected for %s", tc.name)
+		svg := tc.svg
+		if got := ShareableSVGCount("zh-svg-pelican · 1.0.0", []analysis.SVGRequestOutput{{CaseID: "case-1", Status: "ok", SVG: &svg}}); got != 0 {
+			t.Errorf("expected rejected for %s, ShareableSVGCount=%d", tc.name, got)
 		}
 	}
 }
@@ -74,15 +131,15 @@ func TestSelectSubmissionSVGsFiltersUnsafeWithoutDroppingValid(t *testing.T) {
 		{CaseID: "case-good-plain", Status: "ok", SVG: &goodPlain},
 	}
 
-	got := selectSubmissionSVGs(outputs)
-	if len(got) != 2 {
-		t.Fatalf("expected 2 valid SVGs, got %d: %+v", len(got), got)
-	}
-	if got[0].CaseID != "case-good-cdata" || got[1].CaseID != "case-good-plain" {
-		t.Fatalf("unexpected selected case IDs: %+v", got)
-	}
 	if cnt := ShareableSVGCount("zh-svg-pelican · 1.0.0", outputs); cnt != 2 {
 		t.Fatalf("ShareableSVGCount=%d want 2", cnt)
+	}
+	sub := projectStoreRunWithSVGs(t, "db-svg-filter", outputs)
+	if len(sub.SVGOutputs) != 2 {
+		t.Fatalf("expected 2 valid SVGs, got %d: %+v", len(sub.SVGOutputs), sub.SVGOutputs)
+	}
+	if sub.SVGOutputs[0].CaseID != "case-good-cdata" || sub.SVGOutputs[1].CaseID != "case-good-plain" {
+		t.Fatalf("unexpected selected case IDs: %+v", sub.SVGOutputs)
 	}
 }
 

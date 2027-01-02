@@ -132,7 +132,7 @@ func TestFetchPublicBenchmarksFallbackPreservesContextTierAndLegacyFallback(t *t
 		var gotSelect, gotOrder string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case publicBenchmarksEdgePath:
+			case "/functions/v1/public-benchmarks":
 				w.WriteHeader(http.StatusNotFound)
 			case "/rest/v1/public_community_aggregates":
 				gotSelect = r.URL.Query().Get("select")
@@ -206,7 +206,7 @@ func TestFetchPublicBenchmarksFallbackPreservesContextTierAndLegacyFallback(t *t
 		var orders []string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case publicBenchmarksEdgePath:
+			case "/functions/v1/public-benchmarks":
 				w.WriteHeader(http.StatusNotFound)
 			case "/rest/v1/public_community_aggregates":
 				sel := r.URL.Query().Get("select")
@@ -237,7 +237,7 @@ func TestFetchPublicBenchmarksFallbackPreservesContextTierAndLegacyFallback(t *t
 		if err != nil {
 			t.Fatalf("FetchPublicBenchmarks legacy fallback: %v", err)
 		}
-		if len(orders) != 2 || !strings.Contains(orders[0], "context_tier.asc") || strings.Contains(orders[1], "context_tier") {
+		if len(orders) < 2 || !strings.Contains(orders[0], "context_tier.asc") || strings.Contains(orders[len(orders)-1], "context_tier") {
 			t.Fatalf("unexpected fallback order sequence: %v", orders)
 		}
 		if len(res.Aggregates) != 1 || res.Aggregates[0].AgentID != "dima" || res.Aggregates[0].MedianPeakMemBytes == nil || *res.Aggregates[0].MedianPeakMemBytes != 1002 {

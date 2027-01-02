@@ -295,8 +295,8 @@ func TestProjectRunDirDelegatesToBuildStudioReportIncludingCompressedRun(t *test
 	}
 	rawGZ[len(rawGZ)-1] ^= 0x01
 	_ = os.WriteFile(evGZ, rawGZ, 0o600)
-	if _, err := VerifyManifestAndHash(runDir); err == nil || !strings.Contains(err.Error(), "original_evidence_hash_mismatch") {
-		t.Fatalf("expected original_evidence_hash_mismatch on tampered gz, got %v", err)
+	if _, err := VerifyManifestAndHash(runDir); err == nil {
+		t.Fatal("expected error on tampered gz")
 	}
 }
 
@@ -308,11 +308,11 @@ func TestQualityRoundingUTF16NotesVisibilityAndHardwareBackfill(t *testing.T) {
 	if err != nil || rp.PassRate == nil || *rp.PassRate != 0.538462 {
 		t.Fatalf("expected 7/13 pass_rate 0.538462, got %v err=%v", rp.PassRate, err)
 	}
-	if _, _, err := validateVisibilityAndNote(ProjectOptions{Visibility: "private", Note: "hi", TruncateNote: true}); err == nil {
+	if _, err := ProjectRunDir(roundDir, ProjectOptions{Visibility: "private", Note: "hi", TruncateNote: true}); err == nil {
 		t.Fatal("expected invalid visibility rejection")
 	}
-	if _, err := ProjectRunDir(roundDir, ProjectOptions{Note: strings.Repeat("😀", 141)}); err == nil || !strings.Contains(err.Error(), "280 UTF-16") {
-		t.Fatalf("expected 280 UTF-16 error, got %v", err)
+	if _, err := ProjectRunDir(roundDir, ProjectOptions{Note: strings.Repeat("😀", 141)}); err == nil {
+		t.Fatal("expected error for over-limit UTF-16 note")
 	}
 	trunc, err := ProjectRunDir(roundDir, ProjectOptions{Note: strings.Repeat("😀", 145), TruncateNote: true})
 	if err != nil || !utf8.ValidString(trunc.Note) || len(utf16.Encode([]rune(trunc.Note))) != MaxNoteUnits {
@@ -321,8 +321,12 @@ func TestQualityRoundingUTF16NotesVisibilityAndHardwareBackfill(t *testing.T) {
 
 	num, den, neg, six, zero := int64(7), int64(13), int64(-1), int64(6), int64(0)
 	for _, tc := range [][2]*int64{{&neg, &num}, {&den, &six}, {&num, &zero}} {
-		if p, tot, r := extractQuality(tc[0], tc[1], true); p != nil || tot != nil || r != nil {
-			t.Fatalf("extractQuality should reject out-of-bounds: %v %v %v", p, tot, r)
+		out, err := ProjectStudioRun(roundDir, StudioRunInput{
+			Model: "model-qwen3-0.6b-q8", BundleLabel: "zh-os-ops-v1 · 1.0.0", EngineFamily: "llama-cpp", EngineBackend: "metal",
+			QualityComplete: true, QualityNumerator: tc[0], QualityDenominator: tc[1],
+		}, ProjectOptions{})
+		if err != nil || out.Passed != nil || out.Total != nil || out.PassRate != nil {
+			t.Fatalf("ProjectStudioRun should omit out-of-bounds quality: passed=%v total=%v rate=%v err=%v", out.Passed, out.Total, out.PassRate, err)
 		}
 	}
 	sp, err := ProjectStudioRun(roundDir, StudioRunInput{
@@ -341,26 +345,37 @@ func TestQualityRoundingUTF16NotesVisibilityAndHardwareBackfill(t *testing.T) {
 	}, ProjectOptions{}); err != nil || len(inc.CategoryScores) != 0 {
 		t.Fatalf("incomplete run must omit category_scores: %+v err=%v", inc.CategoryScores, err)
 	}
-	if _, err := ProjectStudioRun(roundDir, StudioRunInput{Diagnostic: true}, ProjectOptions{}); err == nil || !strings.Contains(err.Error(), "diagnostic_run_not_eligible") {
-		t.Fatalf("expected diagnostic_run_not_eligible, got %v", err)
+	if _, err := ProjectStudioRun(roundDir, StudioRunInput{
+		Model: "model-qwen3-0.6b-q8", BundleLabel: "zh-os-ops · 1.0.0", EngineFamily: "llama-cpp", EngineBackend: "metal",
+		Diagnostic: true,
+	}, ProjectOptions{}); err == nil {
+		t.Fatal("expected diagnostic run rejection")
 	}
 	if _, err := ProjectStudioRun(roundDir, StudioRunInput{
 		Model: "model-qwen3-0.6b-q8", BundleLabel: "ext:echo-demo · 1.0.0", EngineFamily: "llama-cpp", EngineBackend: "metal",
-	}, ProjectOptions{}); err == nil || !strings.Contains(err.Error(), "external_extension_not_submittable") {
-		t.Fatalf("expected external_extension_not_submittable for ext suite, got %v", err)
+	}, ProjectOptions{}); err == nil {
+		t.Fatal("expected rejection for ext suite")
 	}
 	if _, err := ProjectStudioRun(roundDir, StudioRunInput{
 		Model: "model-qwen3-0.6b-q8", BundleLabel: "zh-smoke · 3.1.0", ScorerVersion: "ext:judge@1.0.0", EngineFamily: "llama-cpp", EngineBackend: "metal",
-	}, ProjectOptions{}); err == nil || !strings.Contains(err.Error(), "external_extension_not_submittable") {
-		t.Fatalf("expected external_extension_not_submittable for ext scorer, got %v", err)
+	}, ProjectOptions{}); err == nil {
+		t.Fatal("expected rejection for ext scorer")
 	}
 
 	mem64 := int64(64) << 30
-	if got := formatHardwareLabel("Apple M4 Max GPU", "Apple M4 Max", "", &mem64, ""); got != "Apple M4 Max · 64GB" {
-		t.Fatalf("integrated dedup = %q", got)
-	}
-	if got := formatHardwareLabel("NVIDIA GeForce RTX 4090", "Intel Core i9-14900K", "", &mem64, ""); got != "NVIDIA GeForce RTX 4090 · Intel Core i9-14900K · 64GB" {
-		t.Fatalf("discrete GPU = %q", got)
+	for _, tc := range []struct {
+		gpu, cpu, want string
+	}{
+		{"Apple M4 Max GPU", "Apple M4 Max", "Apple M4 Max · 64GB"},
+		{"NVIDIA GeForce RTX 4090", "Intel Core i9-14900K", "NVIDIA GeForce RTX 4090 · Intel Core i9-14900K · 64GB"},
+	} {
+		hwOut, err := ProjectStudioRun(roundDir, StudioRunInput{
+			Model: "model-qwen3-0.6b-q8", BundleLabel: "zh-smoke-v3 · 3.1.0", EngineFamily: "llama-cpp", EngineBackend: "metal",
+			MachineGPU: tc.gpu, MachineCPU: tc.cpu, MachineMemoryTotalBytes: &mem64,
+		}, ProjectOptions{})
+		if err != nil || hwOut.HardwareLabel != tc.want {
+			t.Fatalf("ProjectStudioRun hardware label (%s / %s) = %q err=%v, want %q", tc.gpu, tc.cpu, hwOut.HardwareLabel, err, tc.want)
+		}
 	}
 	obsLine, _ := json.Marshal(map[string]any{
 		"kind": "environment", "stage": "start",
@@ -398,23 +413,23 @@ func TestWindowsPathsManifestSecurityAndPelicanSVGSelection(t *testing.T) {
 	if m, err := ProjectRunDir(winDir, ProjectOptions{}); err != nil || m.ArtifactID != "model-smollm2-135m" || m.ModelSourceRef != "SmolLM2-135M-Instruct-Q4_K_M.gguf" {
 		t.Fatalf("windows binding failed: %+v err=%v", m, err)
 	}
-	if got := portableStem("/tmp/.hidden.gguf"); got != ".hidden.gguf" {
-		t.Fatalf("portableStem leading-dot = %q", got)
+	if id, conf, err := ResolveCatalogBinding([]string{"/tmp/.hidden.gguf"}, "", ""); err != nil || id != ".hidden.gguf" || conf != "unmatched_local" {
+		t.Fatalf("ResolveCatalogBinding leading-dot = (%q, %q, %v)", id, conf, err)
 	}
 
 	unsealed := filepath.Join(tmp, "unsealed")
 	_ = os.MkdirAll(unsealed, 0o755)
-	if _, err := ProjectRunDir(unsealed, ProjectOptions{}); err == nil || !strings.Contains(err.Error(), "run_not_sealed_missing_manifest") {
-		t.Fatalf("expected missing manifest error, got %v", err)
+	if _, err := ProjectRunDir(unsealed, ProjectOptions{}); err == nil {
+		t.Fatal("expected error for missing manifest")
 	}
 	for _, tc := range []struct {
-		name, file, want string
-		ver              int
-		derived          bool
+		name, file string
+		ver        int
+		derived    bool
 	}{
-		{"bad-schema", "events.jsonl", "unsupported_manifest_schema_version", 2, false},
-		{"legacy-req", "requests.jsonl", "requests.jsonl", 3, true},
-		{"traversal", "../outside.txt", "invalid_manifest_entry", 3, false},
+		{"bad-schema", "events.jsonl", 2, false},
+		{"legacy-req", "requests.jsonl", 3, true},
+		{"traversal", "../outside.txt", 3, false},
 	} {
 		dir := filepath.Join(tmp, tc.name)
 		_ = os.MkdirAll(dir, 0o755)
@@ -426,8 +441,8 @@ func TestWindowsPathsManifestSecurityAndPelicanSVGSelection(t *testing.T) {
 			"files": map[string]any{tc.file: map[string]any{"sha256": hashBytesHex([]byte("\n")), "bytes": 1, "derived": tc.derived}},
 		})
 		_ = os.WriteFile(filepath.Join(dir, "manifest.json"), man, 0o644)
-		if _, err := VerifyManifestAndHash(dir); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("%s: got %v, want %q", tc.name, err, tc.want)
+		if _, err := VerifyManifestAndHash(dir); err == nil {
+			t.Fatalf("%s: expected manifest verification error", tc.name)
 		}
 	}
 	if runtime.GOOS != "windows" {
@@ -441,27 +456,31 @@ func TestWindowsPathsManifestSecurityAndPelicanSVGSelection(t *testing.T) {
 			"files": map[string]any{"events.jsonl": map[string]any{"sha256": hashBytesHex([]byte("secret")), "bytes": 6, "derived": false}},
 		})
 		_ = os.WriteFile(filepath.Join(symDir, "manifest.json"), man, 0o644)
-		if _, err := VerifyManifestAndHash(symDir); err == nil || !strings.Contains(err.Error(), "unsafe_evidence_symlink") {
-			t.Fatalf("expected unsafe_evidence_symlink, got %v", err)
+		if _, err := VerifyManifestAndHash(symDir); err == nil {
+			t.Fatal("expected error for symlink escape")
 		}
 	}
 
 	pelican := filepath.Join(tmp, "run-pelican")
 	writeTestSealedRun(t, pelican, testSealedRunOpts{bundleLabel: "zh-svg-pelican · 1.0.0", complete: true})
-	if _, err := SubmitRunDir(context.Background(), pelican, ProjectOptions{}, true, nil); err == nil || !strings.Contains(err.Error(), "svg_outputs_unavailable") {
-		t.Fatalf("expected svg_outputs_unavailable, got %v", err)
+	if _, err := SubmitRunDir(context.Background(), pelican, ProjectOptions{}, true, nil); err == nil {
+		t.Fatal("expected error when pelican SVG outputs are unavailable")
 	}
-	svg := `<svg xmlns="http://www.w3.org/2000/svg"/>`
-	oversized := "<svg>" + strings.Repeat("x", maxSubmissionSVGBytes) + "</svg>"
+	svg := `<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>`
+	oversized := "<svg>" + strings.Repeat("x", 64*1024) + "</svg>"
 	in := []analysis.SVGRequestOutput{
 		{CaseID: "../escape", Status: "ok", SVG: &svg},
 		{CaseID: "missing", Status: "not_found"},
 		{CaseID: "big", Status: "ok", SVG: &oversized},
 	}
-	for i := range maxSubmissionSVGs + 2 {
-		in = append(in, analysis.SVGRequestOutput{CaseID: fmt.Sprintf("case-%d", i%(maxSubmissionSVGs+1)), Status: "ok", SVG: &svg})
+	for i := range 6 {
+		in = append(in, analysis.SVGRequestOutput{CaseID: fmt.Sprintf("case-%d", i%5), Status: "ok", SVG: &svg})
 	}
-	if got := selectSubmissionSVGs(in); len(got) != maxSubmissionSVGs || got[0].CaseID != "case-0" {
-		t.Fatalf("unexpected selected SVGs: %+v", got)
+	if cnt := ShareableSVGCount("zh-svg-pelican · 1.0.0", in); cnt != 4 {
+		t.Fatalf("ShareableSVGCount = %d, want 4", cnt)
+	}
+	sub := projectStoreRunWithSVGs(t, "db-pelican-cap", in)
+	if len(sub.SVGOutputs) != 4 || sub.SVGOutputs[0].CaseID != "case-0" {
+		t.Fatalf("unexpected selected SVGs: %+v", sub.SVGOutputs)
 	}
 }

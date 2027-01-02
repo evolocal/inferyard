@@ -65,6 +65,65 @@
     "preflight": {
       "$ref": "#/$defs/preflight"
     },
+    "tiebreak_abba": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "noise_band_pct": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 50
+        },
+        "quality_tie_tolerance": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "drift_tol_p10": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "cohort",
+            "group"
+          ]
+        },
+        "washout": {
+          "type": "object",
+          "properties": {
+            "disabled": {
+              "type": "boolean"
+            },
+            "min_seconds": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max_seconds": {
+              "type": "number",
+              "minimum": 0
+            },
+            "poll_interval_seconds": {
+              "type": "number",
+              "minimum": 0.5
+            },
+            "temp_tolerance_c": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "freq_drop_tolerance_pct": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "groups": {
       "type": "array",
       "items": {
