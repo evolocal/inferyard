@@ -1,14 +1,28 @@
 package remote
 
 import (
+	"context"
+	"crypto/subtle"
+	"crypto/tls"
+	"errors"
 	"net"
 	"strings"
+	"time"
 )
 
 const (
 	maxHTTPPairingFailureIPs     = 256
 	maxGlobalHTTPPairingFailures = 100
+
+	PairingErrorCodeInvalid = "pairing_code_invalid"
+	PairingErrorCodeLocked  = "pairing_code_locked"
+	PairingErrorCodeExpired = "pairing_expired"
+	PairingErrorRejected    = "pair_rejected"
+	NodeErrorCertRevoked    = "node_cert_revoked"
+	EventNodeCertRevoked    = "node.cert_revoked"
 )
+
+var ErrNodeCertRevoked = errors.New(NodeErrorCertRevoked)
 
 func pairingClientIPKey(remoteAddr string) string {
 	trimmed := strings.TrimSpace(remoteAddr)
@@ -45,10 +59,75 @@ func (h *hub) recordDiscoveryFailure(target *activePairing, probeKey string) {
 	var pending []*pendingPairing
 	if target.failedAttempts >= maxPairingFailures {
 		h.pairing = nil
+		h.pairingLockedUntil = target.session.ExpiresAt
 		pending = h.drainPairRequestsLocked(target.session.Code)
 	}
 	h.mu.Unlock()
 	h.resolvePairingErrors(pending, ErrPairingExpired, "pairing_locked")
+}
+
+func (h *hub) validatePairingAttempt(rawCode string) (PairingSession, string, string) {
+	code, codeErr := normalizePairCode(rawCode)
+	active, session, ok := h.activePairingHandle()
+	if !ok {
+		h.mu.Lock()
+		locked := !h.pairingLockedUntil.IsZero() && time.Now().Before(h.pairingLockedUntil)
+		if !locked && !h.pairingLockedUntil.IsZero() {
+			h.pairingLockedUntil = time.Time{}
+		}
+		h.mu.Unlock()
+		if locked {
+			return PairingSession{}, "", PairingErrorCodeLocked
+		}
+		return PairingSession{}, "", PairingErrorCodeExpired
+	}
+	if codeErr == nil && subtle.ConstantTimeCompare([]byte(session.Code), []byte(code)) == 1 {
+		return session, code, ""
+	}
+	h.recordDiscoveryFailure(active, "")
+	h.mu.RLock()
+	lockedNow := h.pairing != active && !h.pairingLockedUntil.IsZero() && time.Now().Before(h.pairingLockedUntil)
+	h.mu.RUnlock()
+	if lockedNow {
+		return PairingSession{}, "", PairingErrorCodeLocked
+	}
+	return PairingSession{}, "", PairingErrorCodeInvalid
+}
+
+func closeControlAuthFailure(conn *tls.Conn, err error) {
+	if errors.Is(err, ErrNodeCertRevoked) {
+		_ = conn.SetDeadline(time.Now().Add(supersededFlushTimeout))
+		_ = WriteControlV2Frame(conn, ControlV2Frame{
+			Type:   ControlV2FrameEvent,
+			Event:  EventNodeCertRevoked,
+			Reason: NodeErrorCertRevoked,
+		})
+		_ = conn.CloseWrite()
+		var drain [512]byte
+		_, _ = conn.Read(drain[:])
+	}
+	_ = conn.Close()
+}
+
+func closeRevokedPeer(peer *controlV2Peer) error {
+	ctx, cancel := context.WithTimeout(context.Background(), supersededFlushTimeout)
+	if peer.enqueueHigh(ctx, ControlV2Frame{
+		Type:   ControlV2FrameEvent,
+		Event:  EventNodeCertRevoked,
+		Reason: NodeErrorCertRevoked,
+	}) == nil {
+		t := time.NewTimer(supersededFlushTimeout)
+		select {
+		case <-peer.done:
+		case <-t.C:
+		}
+		t.Stop()
+	}
+	cancel()
+	if err := peer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return nil
 }
 
 func (h *hub) isHTTPPeerLockedOut(target *activePairing, peerIP string) bool {
@@ -82,6 +161,7 @@ func (h *hub) recordHTTPPairingFailure(target *activePairing, peerIP string) {
 	var pending []*pendingPairing
 	if target.httpFailuresTotal >= maxGlobalHTTPPairingFailures {
 		h.pairing = nil
+		h.pairingLockedUntil = target.session.ExpiresAt
 		pending = h.drainPairRequestsLocked(target.session.Code)
 	}
 	h.mu.Unlock()

@@ -96,6 +96,7 @@
   "agent_bench.select.agent_driver": "Coding Agent",
   "agent_bench.select.context_tier": "Context Tier",
   "agent_bench.select.spec_summary": "Paged Radix KV-Cache kernel debugging · {range} multi-turn ramp · 12 deterministic checks",
+  "agent_bench.select.eta_summary": "Est. ~{min}–{max} min (timeout cap {timeout} min; varies by model speed & hardware)",
   "agent_bench.select.tier_200k_default": "200K (Default)",
   "agent_bench.stage.calibrating": "Calibrating",
   "agent_bench.stage.cancelled": "Cancelled",

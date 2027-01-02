@@ -1,6 +1,6 @@
 {
   "nodes.switcher.label": "当前目标机器",
-  "nodes.overview.assets_heading": "节点模型与引擎",
+  "nodes.overview.assets_heading": "机器模型与引擎",
   "nodes.overview.no_reports_short": "尚无测评记录，可随时发起测评并查看报告",
   "nodes.switcher.list_aria": "可用机器",
   "nodes.switcher.add": "添加新机器…",
@@ -27,6 +27,9 @@
   "nodes.pairing.refresh": "刷新配对码",
   "nodes.pairing.waiting": "正在等待新机器连入 · 配对码 {code}",
   "nodes.pairing.expired": "配对码已过期，请刷新后重试。",
+  "nodes.pairing.troubleshoot_title": "等待超过 15 秒仍未连入？",
+  "nodes.pairing.troubleshoot_body": "请确认两台机器处于同一局域网并放行本机 Hub 端口 48855；若跨网段或防火墙受限，请改用 --tsnet 或切换到上方「跨网互联」。",
+  "nodes.pairing.troubleshoot_switch_tsnet": "切换至跨网互联",
   "nodes.pairing.display_name": "机器名称",
   "nodes.pairing.display_name_placeholder": "用于在侧边栏区分此机器",
   "nodes.pairing.source": "来源地址：{ip} · {network}",

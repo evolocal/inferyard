@@ -34,8 +34,10 @@ var builtinRuleCheckKindKeys = map[string]string{
 	"label":                   "detail.rules.kind.label",
 	"episode_snapshot_valid":  "detail.rules.kind.episode_snapshot_valid",
 	"judge_verdict":           "detail.rules.kind.judge_verdict",
-	"valid_json_object":       "detail.rules.kind.valid_json_object",
-	"expected_kv_match":       "detail.rules.kind.expected_kv_match",
+	"valid_json_object":         "detail.rules.kind.valid_json_object",
+	"expected_kv_match":         "detail.rules.kind.expected_kv_match",
+	"thinking_tag_leak":         "detail.rules.kind.thinking_tag_leak",
+	"thinking_budget_exhausted": "detail.rules.kind.thinking_budget_exhausted",
 }
 
 var assertRuleCheckKindKeys = map[string]string{
@@ -296,6 +298,12 @@ func localizeRuleCheckMessage(raw string) string {
 	msg := strings.TrimSpace(raw)
 	if msg == "" {
 		return ""
+	}
+	if msg == "thinking_tag_leak" || strings.HasPrefix(msg, "thinking_tag_leak:") {
+		return tr("err.thinking_tag_leak")
+	}
+	if msg == "thinking_budget_exhausted" || strings.HasPrefix(msg, "thinking_budget_exhausted:") {
+		return tr("err.thinking_budget_exhausted")
 	}
 	if strings.HasPrefix(msg, "Missing fields: ") || strings.HasPrefix(msg, "Unexpected extra fields: ") {
 		parts := strings.Split(msg, "; ")

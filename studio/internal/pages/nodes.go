@@ -1039,7 +1039,7 @@ func (v *viewState) pairingNetworkPicker(cands []remote.PairingCandidate, candSi
 func (v *viewState) addNodeDialog() {
 	t, nd, title := design.TokensOf(), &v.nodes, tr("nodes.dialog.title")
 	hasReq, sess, at, ti, nx, cap, fg1, fg2 := len(nd.pairingRequests) > 0, nd.pairing, t.Space.Rel.Atomic, t.Space.Rel.Tight, t.Space.Inset.NestedX, t.Type.Caption, t.Color.FgPrimary, t.Color.FgSecondary
-	active := sess != nil && (sess.ExpiresAt.IsZero() || time.Now().Before(sess.ExpiresAt))
+	active := sess != nil && (sess.ExpiresAt.IsZero() || pairingClock().Before(sess.ExpiresAt))
 	body := func() {
 		if hasReq {
 			req, hw := nd.pairingRequests[0], core.FormatNodeHardwareSummary(nd.pairingRequests[0].HardwareSummary, nd.pairingRequests[0].DeviceSnapshot)
@@ -1077,42 +1077,12 @@ func (v *viewState) addNodeDialog() {
 			})
 		})
 		dlErrRev("pairing-error", nd.pairingErr)
-		design.ApplyMaterial(ui.Row().Key("pairing-status-strip").Style(dlFill, s.MinHeight(stripH), s.Align(s.Center), s.Gap(ti), s.Padding(t.Space.Inset.ControlY, nx), s.Radius(t.Radius.Control), siblingPositionTransition()), design.MaterialSunken).Children(func() {
-			ndIf(active || nd.pairingLoading, func() {
-				centerBox(16, 16, func() { ndDot(dots.PatternRadar, 16, stateCol(dlSA)) })
-				ndIf(active && sess != nil, func() {
-					truncText(trf("nodes.pairing.waiting", "code", sess.FormattedCode), cap, 400, fg1, true).Style(dlGrow)
-					callIf(!sess.ExpiresAt.IsZero(), func() {
-						c, exp, sec, tu := ui.Current(), sess.ExpiresAt, time.Second, time.Until
-						fmtCD := func() string { r := max(0, int(tu(exp).Round(sec).Seconds())); return dlFmt("%02d:%02d", r/60, r%60) }
-						cd := ui.NewSignal(fmtCD())
-						callIf(c != nil, func() {
-							cancel, tick, stopped, expD, ms10 := ndF(nil), ndF(nil), false, func() { cd.Set(""); v.notifyAsync() }, 10*time.Millisecond
-							onTick := func() { cancel = nil; callIf(!stopped, func() { cd.Set(fmtCD()); tick() }) }
-							tick = func() {
-								rem := tu(exp)
-								sc := func() { cancel = c.After(min(rem+ms10, pick(rem%sec <= 0, sec, rem%sec)), onTick) }
-								callIf(!stopped, func() { ndIf(rem <= 0, expD, sc) })
-							}
-							tick()
-							ui.OnCleanup(func() { stopped = true; callIf(cancel != nil, func() { cancel(); cancel = nil }) })
-						})
-						ui.Textf("%s", cd).Style(s.FontSize(cap), s.TextColor(fg2), dlTN, dlNoSh)
-					})
-				}, func() { truncText(tr("common.dots.loading"), cap, 400, fg2, false).Style(dlGrow) })
-			}, dlDo(func() { centerBox(16, 16, func() { decorIcon(remixicon.Clock, 15, stateCol(dlSW)) }) }, func() { mutedCaption(tr("nodes.pairing.expired")).Style(dlGrow, dlMin0) }))
-			ndOIB(remixicon.RefreshCw, tr("nodes.pairing.refresh"), nd.pairingLoading, v.act(v.refreshNodePairing))
-		})
+		v.renderPairingStatusStrip(sess, active, stripH)
+		v.renderPairingTroubleshootingStrip(sess, active)
 	}
 	req0, clF := pick(hasReq, func() remote.PairingRequest { return nd.pairingRequests[0] }, func() remote.PairingRequest { return remote.PairingRequest{} })(), v.ndClose(&nd.addOpen)
 	rj, ap := v.act(func() { v.submitPairingDecision(req0, remote.PairingReject) }), v.act(func() { v.submitPairingDecision(req0, remote.PairingApprove) })
-	reqF := dlDo(func() { dangerButton(tr("nodes.pairing.reject")).OnClick(rj) }, func() { primaryButton(tr("nodes.pairing.approve")).OnClick(ap) })
-	ft := func() { ndIf(hasReq, reqF, func() { button(tr("common.close")).OnClick(clF) }) }
-	hdrBadge := func() {
-		if !hasReq && active && sess != nil && sess.FormattedCode != "" {
-			dlSoft(sess.FormattedCode, dlSA)
-		}
-	}
+	ft, hdrBadge := func() { ndIf(hasReq, dlDo(func() { dangerButton(tr("nodes.pairing.reject")).OnClick(rj) }, func() { primaryButton(tr("nodes.pairing.approve")).OnClick(ap) }), func() { button(tr("common.close")).OnClick(clF) }) }, func() { callIf(!hasReq && active && sess != nil && sess.FormattedCode != "", func() { dlSoft(sess.FormattedCode, dlSA) }) }
 	v.nodeModalDialog(&nd.addOpen, "add-node-dialog", "add-node-dialog-scroll", title, currentTheme().Space(160), true, hdrBadge, body, ft)
 }
 func (v *viewState) remoteLogDialog() {

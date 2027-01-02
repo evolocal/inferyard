@@ -5,6 +5,8 @@ set -eu
 DEFAULT_REPO="evolocal/inferyard"
 DEFAULT_UPDATE_BASE="https://updates.evolocal.ai"
 DEFAULT_GITHUB_BASE="https://github.com"
+DEFAULT_CURL_CONNECT_TIMEOUT="15"
+DEFAULT_CURL_MAX_TIME="300"
 TMP_DIR=""
 TMP_BIN=""
 TMP_LINK_DIR=""
@@ -18,7 +20,7 @@ Install the standalone pure-Go InferYard CLI (inferyard).
 Usage:
   install.sh [options]
   curl -fsSL https://updates.evolocal.ai/install.sh | sh
-  curl -fsSL https://updates.evolocal.ai/install.sh | sh -s -- --version 0.0.49
+  curl -fsSL https://updates.evolocal.ai/install.sh | sh -s -- --version <X.Y.Z>
 
 Options:
   --version <X.Y.Z>      Install a specific release version (leading 'v' optional).
@@ -40,6 +42,8 @@ Environment variables:
   INFERYARD_DOWNLOAD_BASE         Same as --download-base
   INFERYARD_STUDIO_CLI            Same as --studio-cli
   INFERYARD_IGNORE_SYSTEM_STUDIO  Set to 1 to skip macOS Applications Studio detection
+  INFERYARD_CURL_CONNECT_TIMEOUT  Override curl connect timeout in seconds (default: 15)
+  INFERYARD_CURL_MAX_TIME         Override curl max transfer time in seconds (default: 300)
 EOF
 }
 
@@ -156,20 +160,84 @@ detect_studio_cli() {
   return 0
 }
 
+resolve_timeout_seconds() {
+  _val="$1"; _def="$2"
+  case "$_val" in
+    ""|*[!0-9]*|0) printf '%s\n' "$_def" ;;
+    *) printf '%s\n' "$_val" ;;
+  esac
+}
+
+check_install_dir_writable() {
+  _dir="$1"
+  _probe="$_dir"
+  case "$_probe" in -*) _probe="./$_probe" ;; esac
+  if [ -e "$_probe" ] && [ ! -d "$_probe" ]; then
+    die "Install directory path exists and is not a directory: $_dir"
+  fi
+  if [ -L "$_probe" ] && [ ! -e "$_probe" ]; then
+    die "Install directory path is a dangling symlink: $_dir"
+  fi
+  while [ ! -e "$_probe" ]; do
+    _parent=$(dirname -- "$_probe")
+    if [ "$_parent" = "$_probe" ]; then
+      break
+    fi
+    _probe="$_parent"
+  done
+  if [ ! -d "$_probe" ] || [ ! -w "$_probe" ]; then
+    printf 'Error: Install directory is not writable: %s\n' "$_dir" >&2
+    if [ "$_probe" != "$_dir" ] && [ "$_probe" != "./$_dir" ]; then
+      printf '  Parent directory is not writable: %s\n' "$_probe" >&2
+    fi
+    printf 'Choose one of:\n' >&2
+    printf '  1. Install to a user-writable directory: --dir "%s/.local/bin"\n' "${HOME:-\$HOME}" >&2
+    printf '  2. Re-run with elevated privileges (e.g. sudo) if installing to a system directory\n' >&2
+    exit 1
+  fi
+}
+
 print_path_hint() {
   _dir="$1"
   case ":${PATH:-}:" in
-    *":${_dir}:"*|*":${_dir}/:"*) ;;
-    *)
-      printf '\nAdd %s to your PATH to run inferyard directly:\n' "$_dir"
+    *":${_dir}:"*|*":${_dir}/:"*) return 0 ;;
+  esac
+  _shell_name=$(basename -- "${SHELL:-sh}" 2>/dev/null || printf 'sh')
+  printf '\nAdd %s to your PATH to run inferyard directly:\n' "$_dir"
+  case "$_shell_name" in
+    fish)
+      case "$_dir" in
+        *[[:space:]]*) printf '  fish_add_path "%s"\n' "$_dir" ;;
+        *) printf '  fish_add_path %s\n' "$_dir" ;;
+      esac
+      ;;
+    zsh)
       printf '  export PATH="%s:$PATH"\n' "$_dir"
+      printf 'To make it persistent in zsh (~/.zshrc):\n'
+      printf '  echo '\''export PATH="%s:$PATH"'\'' >> ~/.zshrc\n' "$_dir"
+      ;;
+    bash)
+      printf '  export PATH="%s:$PATH"\n' "$_dir"
+      if [ "${OS:-}" = "darwin" ]; then
+        printf 'To make it persistent in bash (~/.bash_profile or ~/.bashrc):\n'
+        printf '  echo '\''export PATH="%s:$PATH"'\'' >> ~/.bash_profile\n' "$_dir"
+      else
+        printf 'To make it persistent in bash (~/.bashrc or ~/.bash_profile):\n'
+        printf '  echo '\''export PATH="%s:$PATH"'\'' >> ~/.bashrc\n' "$_dir"
+      fi
+      ;;
+    *)
+      printf '  export PATH="%s:$PATH"\n' "$_dir"
+      printf 'To make it persistent, add the line above to your shell profile (~/.profile, ~/.bashrc, or ~/.zshrc).\n'
       ;;
   esac
 }
 
 curl_download() {
   _url="$1"; _dest="$2"; _quiet="${3:-0}"
-  set -- --fail --silent --location
+  _ct=$(resolve_timeout_seconds "${INFERYARD_CURL_CONNECT_TIMEOUT:-}" "$DEFAULT_CURL_CONNECT_TIMEOUT")
+  _mt=$(resolve_timeout_seconds "${INFERYARD_CURL_MAX_TIME:-}" "$DEFAULT_CURL_MAX_TIME")
+  set -- --fail --silent --location --connect-timeout "$_ct" --max-time "$_mt"
   [ "$_quiet" = "1" ] || set -- "$@" --show-error
   case "$_url" in
     https://*) set -- "$@" --proto '=https' --proto-redir '=https' --tlsv1.2 ;;
@@ -185,9 +253,11 @@ curl_download() {
 
 curl_effective_url() {
   _url="$1"
+  _ct=$(resolve_timeout_seconds "${INFERYARD_CURL_CONNECT_TIMEOUT:-}" "$DEFAULT_CURL_CONNECT_TIMEOUT")
+  _mt=$(resolve_timeout_seconds "${INFERYARD_CURL_MAX_TIME:-}" "$DEFAULT_CURL_MAX_TIME")
   case "$_url" in
-    https://*) curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "$_url" ;;
-    http://*)  curl --fail --silent --show-error --location --proto '=http,https' --proto-redir '=http,https' -o /dev/null -w '%{url_effective}' "$_url" ;;
+    https://*) curl --fail --silent --show-error --location --connect-timeout "$_ct" --max-time "$_mt" --proto '=https' --proto-redir '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "$_url" ;;
+    http://*)  curl --fail --silent --show-error --location --connect-timeout "$_ct" --max-time "$_mt" --proto '=http,https' --proto-redir '=http,https' -o /dev/null -w '%{url_effective}' "$_url" ;;
     *) return 1 ;;
   esac
 }
@@ -391,6 +461,8 @@ main() {
 
   command -v curl >/dev/null 2>&1 || die "curl is required to install inferyard"
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || die "Neither sha256sum nor shasum is available to verify SHA-256 checksums"
+  check_install_dir_writable "$TARGET_DIR"
+  if [ -d "$TARGET_BIN" ]; then die "Install destination is an existing directory: $TARGET_BIN"; fi
   TMP_DIR=$(mktemp -d)
 
   if [ -z "$VERSION" ]; then

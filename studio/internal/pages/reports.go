@@ -613,13 +613,13 @@ func (v *viewState) renderCommunityShare(src *shareSource) {
 				}
 			})
 		})
+		v.renderCommunityShareRedactionAndPreview(src, key, share)
 		collapseReveal("community-share-note-"+key.manifest, signedIn && share.noteOpen && !share.busy, 0, func() {
 			_ = bindSignal(&share.note, true)
 			cntW, units := tabularSampleWidth(rptFmt("%d / %d", community.MaxNoteUnits, community.MaxNoteUnits), ty.Caption, 400), community.NoteUnits(share.note)
 			cntA, cntS := rptPushIf([]s.Attr{rpt1L}, units > community.MaxNoteUnits, s.TextColor(design.StateScale(rptSD).Fg)), rptFmt("%d / %d", units, community.MaxNoteUnits)
 			fillRow(g.Group, func() {
-				field := studioTextBox(&share.note, design.TextBoxOptions{Placeholder: trc("note_placeholder")}).Label(trc("note_label")).Style(rptG1, rptM0).AutoFocus()
-				var counter ui.Element
+				field, counter := studioTextBox(&share.note, design.TextBoxOptions{Placeholder: trc("note_placeholder")}).Label(trc("note_label")).Style(rptG1, rptM0).AutoFocus(), ui.Element{}
 				ui.Row().Style(s.MinWidth(cntW), rptNS, s.Justify(s.End)).Children(func() { counter = captionNum(cntS).Style(cntA...) })
 				field.DescribedBy(counter)
 			})

@@ -189,6 +189,10 @@ func compileInstructionRegexes(cid string, rules map[string]any, dst map[string]
 }
 
 func (c *Context) Score(caseID, answer string, policy map[string]any, version, finishReason string) (map[string]any, error) {
+	return c.ScoreWithMetadata(caseID, answer, policy, version, ScoreMetadata{FinishReason: finishReason})
+}
+
+func (c *Context) ScoreWithMetadata(caseID, answer string, policy map[string]any, version string, meta ScoreMetadata) (map[string]any, error) {
 	if version == "" {
 		version = ScorerVersion
 	}
@@ -208,7 +212,8 @@ func (c *Context) Score(caseID, answer string, policy map[string]any, version, f
 	if err != nil {
 		return nil, err
 	}
-	markTruncated(res, stringField(pc.data, "category"), finishReason)
+	markTruncated(res, stringField(pc.data, "category"), meta.FinishReason)
+	AnnotateThinkingDiagnostic(res, answer, meta)
 	if version != ScorerVersion {
 		reviseResult(res, verID, version)
 	}

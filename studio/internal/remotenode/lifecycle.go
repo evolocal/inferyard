@@ -585,7 +585,8 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 			enc, _ := json.Marshal(errs)
 			check(pairErr("pairing_connection_failed", string(enc), nil))
 		case resp.Decision == string(remote.PairingReject) || !resp.OK:
-			check(pairErr("pair_rejected", cmp.Or(strings.TrimSpace(resp.Message), strings.TrimSpace(resp.Error), "pairing rejected"), nil))
+			reason := mapPairingServerErrorReason(resp)
+			check(pairErr(reason, cmp.Or(strings.TrimSpace(resp.Message), strings.TrimSpace(resp.Error), reason), nil))
 		case resp.Decision != string(remote.PairingApprove):
 			check(pairErr("pairing_response_invalid", "", nil))
 		}

@@ -81,7 +81,7 @@ func (s *viewState) renderCatalogFrontier(snap inferyard.ModelCatalogSnapshot, o
 						mdlWhen(!opts.hideHeading, func() {
 							heading(trf("models.catalog.spot.heading", "target", opts.targetLabel), 3).Style(mdlGrow0)
 						})
-						smBadge(floorBadge, mdlSA, badgeSoft)
+						design.Tooltip(smBadge(floorBadge, mdlSA, badgeSoft), tr("models.catalog.spot.frontier_tip"))
 						secondaryCaption(metaText)
 					}).Style(mdlGrow1, mdlMin0)
 				}

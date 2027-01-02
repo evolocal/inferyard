@@ -160,7 +160,7 @@
   "err.ple_companion_missing": "缺少必需的配套 PLE 词表文件，请重新下载该模型或恢复配套文件后再启动。",
   "err.mmproj_companion_missing": "缺少必需的多模态视觉投影器（mmproj）配套文件，请重新下载该模型或恢复 mmproj 配套文件后再启动。",
   "err.splash_ple_embedded_missing": "该 GGUF 缺少 Splash 所需的内嵌逐层 PLE 张量。Fable5 这类独立 PLE companion 模型请改用 llama.cpp 或 Strata，或换用内嵌 per_layer_token_embd.weight 的分片 GGUF。",
-  "err.splash_draft_snapshot_missing": "Splash 需要默认 DFlash2 draft（incoai/Qwen4-35B-A3B-DFlash2），但本地 Hugging Face Hub 缓存缺少完整快照。请先下载该 draft 快照，或显式传入 --draft-model。",
+  "err.splash_draft_snapshot_missing": "Splash 默认推测草稿模型（incoai/Qwen4-35B-A3B-DFlash2）尚未在本地缓存中就绪。请先下载该草稿快照，或在高级参数中指定其他草稿模型。",
   "err.directory_quant_incompatible": "所选目录模型的量化格式与当前引擎不兼容。",
   "err.python_runtime_unavailable": "此操作需要目标机器安装 inferyard Python CLI，请在该机器安装后重试。",
   "err.mlx_vlm_required": "该模型架构需要在 mlx-lm 虚拟环境中安装 mlx-vlm（>= 0.8.4）。请修复或更新 mlx-lm 引擎后重试。",
@@ -168,5 +168,12 @@
   "err.model_security_blocked": "检测到该模型存在安全投毒或高危代码执行风险，已拦截加载并阻止落盘。",
   "err.insufficient_memory": "可用内存或显存不足，无法启动该模型。请调低上下文长度、停止运行中服务或换用更小的量化版本。",
   "err.insufficient_disk_space": "可用磁盘空间不足，无法下载该模型。请清理磁盘空间或换用更小的量化版本。",
-  "err.insufficient_disk_space_detail": "需要 {required}，当前可用 {available}。"
+  "err.insufficient_disk_space_detail": "需要 {required}，当前可用 {available}。",
+  "err.thinking_tag_leak": "模型最终回答泄漏了未闭合或原始思考标签（如 <think>），请检查引擎推理标签解析或关闭思考模式后重试。",
+  "err.thinking_budget_exhausted": "模型在思考阶段耗尽了输出 token 上限，未能输出最终答案；请调大输出上限或关闭思考模式后重试。",
+  "err.pairing_code_invalid": "配对码无效，请核对 Studio 中显示的 6 位配对码后重试。",
+  "err.pairing_code_locked": "配对码错误次数过多已锁定，请在 Studio 中刷新配对码后再试。",
+  "err.pairing_expired": "配对码已过期，请在 Studio 中刷新生成新的配对码。",
+  "err.pair_rejected": "本次配对请求已被 Studio 拒绝。",
+  "err.node_cert_revoked": "该机器的配对凭证已被吊销，请重新配对后再连接。"
 }

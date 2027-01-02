@@ -41,7 +41,15 @@ func ExtractRuleChecks(score map[string]any, caseDoc map[string]any) []RuleCheck
 		return synthesizeFallbackChecks(score, qState, explanation, topReason, extScore)
 	}
 
-	checks := make([]RuleCheck, 0, len(rawRules)+1)
+	checks := make([]RuleCheck, 0, len(rawRules)+2)
+	if qState == "fail" && isThinkingDiagnosticReason(topReason) {
+		checks = append(checks, sanitizeRuleCheck(RuleCheck{
+			Rule:    topReason,
+			Label:   topReason,
+			Passed:  false,
+			Message: topReason,
+		}, 0))
+	}
 	allPassed := true
 	for i, rr := range rawRules {
 		chk := buildSingleRuleCheck(rr, i, len(rawRules), score, caseRules, topReason, explanation, extScore)
@@ -51,12 +59,16 @@ func ExtractRuleChecks(score map[string]any, caseDoc map[string]any) []RuleCheck
 		checks = append(checks, chk)
 	}
 
-	if qState == "fail" && allPassed {
+	if qState == "fail" && allPassed && !isThinkingDiagnosticReason(topReason) {
 		if extra, ok := synthesizeImplicitFailureCheck(explanation, topReason); ok {
 			checks = append(checks, extra)
 		}
 	}
 	return checks
+}
+
+func isThinkingDiagnosticReason(reason string) bool {
+	return reason == ReasonThinkingTagLeak || reason == ReasonThinkingBudgetExhausted
 }
 
 func buildSingleRuleCheck(
@@ -106,7 +118,9 @@ func synthesizeFallbackChecks(score map[string]any, qState, explanation, topReas
 	}
 	passed := qState == "pass" || (qState == "" && boolField(score, "passed"))
 	rule, label := "ext_eval", "External evaluation"
-	if boolField(score, "judge_used") || strings.HasPrefix(explanation, "judge_") {
+	if qState == "fail" && isThinkingDiagnosticReason(topReason) {
+		rule, label = topReason, topReason
+	} else if boolField(score, "judge_used") || strings.HasPrefix(explanation, "judge_") {
 		rule, label = "judge_verdict", "Judge verdict"
 	} else if explanation == "output_truncated" {
 		rule, label = "complete_output", "Complete output"

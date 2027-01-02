@@ -168,7 +168,7 @@ func (h *hub) StartPairingSession(ctx context.Context, opts PairingSessionOption
 	if h.pairing != nil {
 		old = h.drainPairRequestsLocked(h.pairing.session.Code)
 	}
-	h.pairing = &activePairing{session: session}
+	h.pairing, h.pairingLockedUntil = &activePairing{session: session}, time.Time{}
 	h.mu.Unlock()
 	h.resolvePairingErrors(old, ErrPairingExpired, "pairing_expired")
 	return session, nil
@@ -195,7 +195,7 @@ func (h *hub) CancelPairingSession(code string) error {
 		h.mu.Unlock()
 		return ErrPairingExpired
 	}
-	h.pairing = nil
+	h.pairing, h.pairingLockedUntil = nil, time.Time{}
 	pending := h.drainPairRequestsLocked(normalized)
 	h.mu.Unlock()
 	h.resolvePairingErrors(pending, ErrPairingExpired, "pairing_expired")
@@ -240,7 +240,7 @@ func (h *hub) DecidePairing(decision PairingDecision) (PairedNodeCredentials, er
 	}
 	var others []*pendingPairing
 	if decision.Option == PairingApprove {
-		h.pairing = nil
+		h.pairing, h.pairingLockedUntil = nil, time.Time{}
 		others = h.drainPairRequestsLocked(pending.request.Code)
 	}
 	request := pending.request
@@ -276,13 +276,9 @@ func (h *hub) handlePairingWithRoute(conn *tls.Conn, reader *bufio.Reader, route
 	if err != nil || json.Unmarshal(line, &hello) != nil {
 		return
 	}
-	code, err := normalizePairCode(hello.Code)
-	active, session, ok := h.activePairingHandle()
-	if err != nil || !ok || subtle.ConstantTimeCompare([]byte(session.Code), []byte(code)) != 1 {
-		if err == nil && ok {
-			h.recordDiscoveryFailure(active, "")
-		}
-		_ = writeJSONLine(conn, map[string]any{"ok": false, "error": "pairing_expired"})
+	session, code, pairErrCode := h.validatePairingAttempt(hello.Code)
+	if pairErrCode != "" {
+		_ = writeJSONLine(conn, map[string]any{"ok": false, "error": pairErrCode})
 		return
 	}
 	requestID, err := randomID("pair-")

@@ -231,6 +231,7 @@
   "services.quit_dialog.message": "Local model service ({model}) is currently running. Choose whether to keep it running in the background or stop it before quitting.",
   "services.quit_dialog.message_multi": "{count} local model services are currently running. Choose whether to keep them running in the background or stop all services before quitting.",
   "services.quit_dialog.keep_and_quit": "Keep Service Running & Quit",
+  "services.quit_dialog.minimize_to_tray": "Minimize to Tray",
   "services.quit_dialog.stop_all_and_quit": "Stop All Services & Quit",
   "sidebar.status.service_running": "Service running",
   "sidebar.status.services_running_count": "{count} services running",

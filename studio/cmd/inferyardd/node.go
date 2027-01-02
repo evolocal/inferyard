@@ -324,13 +324,10 @@ func runNodeJoin(args []string, stdout, stderr io.Writer) int {
 	if !noAutostart {
 		joinOpts.AutostartManager = remotenode.NewAutostartManager(resolvedDir)
 	}
-	result, err := remotenode.Join(ctx, joinOpts)
+	result, err := nodeJoinFn(ctx, joinOpts)
 	if err != nil {
-		var pairErr *remotenode.PairingError
-		if errors.As(err, &pairErr) {
-			return failf(stderr, 2, "node join failed (%s): %s", pairErr.Reason, pairErr.Error())
-		}
-		return failf(stderr, 1, "node join failed: %v", err)
+		code, msg := formatNodeJoinError(err)
+		return failf(stderr, code, "%s", msg)
 	}
 	if jsonOutput {
 		return emitJSON(stdout, stderr, "join result", result)

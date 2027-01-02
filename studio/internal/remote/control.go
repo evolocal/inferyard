@@ -624,23 +624,23 @@ func (l *chanListener) Close() error {
 type hub struct {
 	cfg                 HubConfig
 	ca                  *certificateAuthority
-	mu                  sync.RWMutex
-	listener, httpLn    net.Listener
-	muxHTTP             *chanListener
-	httpSrv             *http.Server
-	udpConn             net.PacketConn
-	tlsCfg              *tls.Config
-	tsOpMu              sync.Mutex
-	tsBackend           TSNetBackend
-	tsListener          net.Listener
-	tsStatus            TSNetStatus
-	tsGen               uint64
-	started, closed     bool
-	ctx                 context.Context
-	cancel              context.CancelFunc
-	wg                  sync.WaitGroup
-	events              eventBus
-	pairing             *activePairing
+	mu                         sync.RWMutex
+	listener, httpLn, tsListener net.Listener
+	muxHTTP                    *chanListener
+	httpSrv                    *http.Server
+	udpConn                    net.PacketConn
+	tlsCfg                     *tls.Config
+	tsOpMu                     sync.Mutex
+	tsBackend                  TSNetBackend
+	tsStatus                   TSNetStatus
+	tsGen                      uint64
+	started, closed            bool
+	ctx                        context.Context
+	cancel                     context.CancelFunc
+	wg                         sync.WaitGroup
+	events                     eventBus
+	pairing                    *activePairing
+	pairingLockedUntil         time.Time
 	pairRequests        map[string]*pendingPairing
 	pendingConns        map[net.Conn]struct{}
 	peers               map[string]*controlV2Peer
@@ -1240,7 +1240,7 @@ func (h *hub) RevokeNode(nodeID string) error {
 		_ = t.close()
 	}
 	if peer != nil {
-		return peer.Close()
+		return closeRevokedPeer(peer)
 	}
 	return nil
 }
@@ -1248,7 +1248,7 @@ func (h *hub) RevokeNode(nodeID string) error {
 func (h *hub) handleControlV2WithRoute(conn *tls.Conn, reader *bufio.Reader, routeKind, remoteLabel string) {
 	nodeID, err := h.authenticatedNode(conn)
 	if err != nil {
-		_ = conn.Close()
+		closeControlAuthFailure(conn, err)
 		return
 	}
 	peerCerts := slices.Clone(conn.ConnectionState().PeerCertificates)

@@ -160,7 +160,7 @@
   "err.ple_companion_missing": "The required external PLE engram table file is missing. Re-download the model or restore the companion file before starting.",
   "err.mmproj_companion_missing": "The required multimodal vision projector (mmproj) companion file is missing. Re-download the model or restore the mmproj companion file before starting.",
   "err.splash_ple_embedded_missing": "This GGUF lacks the embedded per-layer PLE tensor required by Splash. Standalone PLE companion models (such as Fable5) must run on llama.cpp or Strata; alternatively use a split GGUF with an embedded per_layer_token_embd.weight shard.",
-  "err.splash_draft_snapshot_missing": "Splash requires the default DFlash2 draft incoai/Qwen4-35B-A3B-DFlash2, but the local Hugging Face Hub cache has no complete snapshot. Download that draft snapshot first or pass --draft-model.",
+  "err.splash_draft_snapshot_missing": "Splash's default DFlash2 draft model (incoai/Qwen4-35B-A3B-DFlash2) is not in the local Hugging Face cache yet. Download that draft snapshot first, or specify another draft model in advanced settings.",
   "err.directory_quant_incompatible": "Selected directory model quantization format is not compatible with this engine.",
   "err.python_runtime_unavailable": "This action requires the inferyard Python CLI on the target machine. Install it on that machine and retry.",
   "err.mlx_vlm_required": "This model architecture requires mlx-vlm (>= 0.8.4) in the mlx-lm virtual environment. Repair or update the mlx-lm engine and retry.",
@@ -168,5 +168,12 @@
   "err.model_security_blocked": "Model blocked by security policy due to detected poisoning or unsafe code execution risk.",
   "err.insufficient_memory": "Not enough available memory to launch this model. Lower context length, stop running services, or choose a smaller quantization.",
   "err.insufficient_disk_space": "Insufficient available disk space to download this model. Free up disk space or choose a smaller quantization.",
-  "err.insufficient_disk_space_detail": "Need {required}, {available} available."
+  "err.insufficient_disk_space_detail": "Need {required}, {available} available.",
+  "err.thinking_tag_leak": "Final answer leaked raw or unclosed thinking tags (e.g. <think>). Check engine reasoning parser settings or retry with Thinking Mode off.",
+  "err.thinking_budget_exhausted": "Model exhausted its output token budget while thinking and produced no final answer. Raise max tokens or retry with Thinking Mode off.",
+  "err.pairing_code_invalid": "Invalid pairing code. Check the 6-digit code shown in Studio and try again.",
+  "err.pairing_code_locked": "Too many failed attempts; this pairing code is locked. Refresh the pairing code in Studio and retry.",
+  "err.pairing_expired": "Pairing code expired. Refresh to generate a new pairing code in Studio.",
+  "err.pair_rejected": "This pairing request was rejected in Studio.",
+  "err.node_cert_revoked": "This machine's pairing certificate was revoked. Pair it again to reconnect."
 }

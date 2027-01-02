@@ -24,6 +24,9 @@ var shareCodeProblems = map[string]string{
 	community.ErrorCodeSecurityOverrideNotAllowed: "reports.community.error_security_override",
 	"launch_config_credentials_forbidden":         "reports.community.error_credentials",
 	"ineligible_agent_outcome":                    "reports.community.error_agent_ineligible",
+	"diagnostic_run_not_eligible":                 "reports.community.error_diagnostic",
+	"retired_agent_scenario":                      "reports.community.error_retired_scenario",
+	"unknown_artifact":                            "reports.community.error_unknown_artifact",
 }
 
 func classifyCommunityShareError(res community.SubmitResult, err error) string {
@@ -69,10 +72,28 @@ func classifyCommunityShareError(res community.SubmitResult, err error) string {
 func classifyProjectShareError(err error) string {
 	msg := strings.TrimSpace(err.Error())
 	switch {
-	case strings.HasPrefix(msg, "unsupported_suite_or_bundle_version"):
+	case msg == "diagnostic_run_not_eligible", strings.HasPrefix(msg, "diagnostic_run_not_eligible:"):
+		return "reports.community.error_diagnostic"
+	case strings.HasPrefix(msg, "unsupported_suite_or_bundle_version"), strings.HasPrefix(msg, "unsupported_scorer_version"):
 		return "reports.community.error_suite"
+	case strings.HasPrefix(msg, "external_extension_not_submittable"):
+		return "reports.community.error_external_suite"
 	case msg == "ineligible_agent_outcome", strings.HasPrefix(msg, "ineligible_agent_outcome:"):
 		return "reports.community.error_agent_ineligible"
+	case msg == "retired_agent_scenario", strings.HasPrefix(msg, "retired_agent_scenario:"):
+		return "reports.community.error_retired_scenario"
+	case msg == "unknown_artifact", strings.HasPrefix(msg, "unknown_artifact:"),
+		msg == "unmatched_artifact", strings.HasPrefix(msg, "unmatched_artifact:"),
+		msg == "artifact_not_recognized", strings.HasPrefix(msg, "artifact_not_recognized:"):
+		return "reports.community.error_unknown_artifact"
+	case msg == "run_not_sealed", msg == "run_not_sealed_missing_manifest", strings.HasPrefix(msg, "run_not_sealed:"):
+		return "reports.community.error_not_sealed"
+	case msg == "blocked_model_security", strings.HasPrefix(msg, "blocked_model_security:"):
+		return "reports.community.error_security"
+	case msg == community.ErrorCodeSecurityOverrideNotAllowed, strings.HasPrefix(msg, community.ErrorCodeSecurityOverrideNotAllowed+":"):
+		return "reports.community.error_security_override"
+	case msg == "launch_config_credentials_forbidden", strings.HasPrefix(msg, "launch_config_credentials_forbidden:"):
+		return "reports.community.error_credentials"
 	default:
 		return "reports.community.error_evidence"
 	}

@@ -231,6 +231,7 @@
   "services.quit_dialog.message": "当前有本地模型服务（{model}）正在运行。退出时要保持服务继续运行，还是同时停止？",
   "services.quit_dialog.message_multi": "当前有 {count} 个本地模型服务正在运行。退出时要保持服务继续运行，还是同时停止所有服务？",
   "services.quit_dialog.keep_and_quit": "保持服务运行并退出",
+  "services.quit_dialog.minimize_to_tray": "最小化到托盘",
   "services.quit_dialog.stop_all_and_quit": "同时停止所有服务并退出",
   "sidebar.status.service_running": "服务运行中",
   "sidebar.status.services_running_count": "{count} 个服务运行中",

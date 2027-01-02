@@ -402,10 +402,10 @@ func renderCommunityLoadingCard(k, lblKey string, lines int) {
 	sunkenColumn(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() { hCenter(t.Space.Rel.Tight, h); design.Skeleton(sk) }).Key(k)
 }
 func communityPageHeader(title string, refresh, busy bool, onRefresh func(), webURL string) pageHeaderSpec {
-	c, rLbl, oLbl := ui.Current(), tr("community.action.refresh"), tr("community.action.open_in_browser")
+	c, rLbl, oLbl, targetURL := ui.Current(), tr("community.action.refresh"), tr("community.action.open_in_browser"), localizedCommunityWebURL(webURL)
 	return pageHeaderSpec{title: title, actions: func() {
 		emitIf(refresh, func() { headerRefreshIconButton(rLbl, busy).OnClick(guardClick(busy, onRefresh)) })
-		headerPlainIconButton(remixicon.ExternalLink, oLbl).OnClick(func() { c.OpenURLThen(webURL, nil) })
+		headerPlainIconButton(remixicon.ExternalLink, oLbl).OnClick(func() { c.OpenURLThen(targetURL, nil) })
 	}}
 }
 func (s *viewState) renderLightboxDialog(k, title string, open *bool, modalW float32, onClose func(), onPanel func(ui.Element), hdr func(func()), body, rFoot func()) {
@@ -496,7 +496,7 @@ func (s *viewState) leaderboardPageHeader() pageHeaderSpec {
 	pel := lb.tab == leaderboardTabPelican
 	busy := (pel && lb.pelicanFetching) || ((lb.tab == leaderboardTabAggregates || lb.tab == leaderboardTabSubmissions) && lb.publicFetching)
 	onRef := pick(pel, func() { s.loadPelicanSVGs(true, true) }, func() { lb.officialLoaded = false; s.ensureLeaderboardPublicLoaded(true) })
-	base := communityPageHeader(tr("community.leaderboard.title"), true, busy, s.lbN(onRef), pick(pel, community.PelicanWebURL(), community.BenchmarksTrackWebURL(lb.filters.Suite, lb.filters.Hardware)))
+	base := communityPageHeader(tr("community.leaderboard.title"), true, busy, s.lbN(onRef), leaderboardTabWebURL(lb))
 	origActions := base.actions
 	base.actions = func() {
 		emitIf(origActions != nil, origActions)

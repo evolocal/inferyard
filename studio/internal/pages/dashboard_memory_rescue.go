@@ -174,26 +174,32 @@ func (w *viewState) renderBenchmarkMemoryRescueBar(checked []string, assess core
 		emitIf(detail != "", func() {
 			capTxt(detail, c.FgSecondary, sy.FontFeatures("tnum"), sy.Pretty(true))
 		})
-		emitIf((len(reclaimIDs) > 0 && assess.Live.ReclaimableGB > 0) || lighter.Found, func() {
-			hWrapCenter(g.Atomic, func() {
-				emitIf(len(reclaimIDs) > 0 && assess.Live.ReclaimableGB > 0, func() {
-					sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Square, trf("dashboard.memory_rescue.stop_services", "gb", formatMemoryGiB(assess.Live.ReclaimableGB))).
-						Key("dashboard-rescue-stop-services").
-						Disabled(w.busy || w.stoppingForHandoff).
-						OnClick(w.act(func() { w.reclaimRunningServicesForLaunch(reclaimIDs) }))
-				})
-				emitIf(lighter.Found, func() {
-					btn := sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Layers, tr("dashboard.memory_rescue.switch_lighter")).
-						Key("dashboard-rescue-switch-lighter").
-						OnClick(w.act(func() {
-							w.model = lighter.Model.Name
-							w.engine = lighter.Engine.Name
-							w.benchForceMemoryOverride = false
-						}))
-					design.Tooltip(btn, trf("dashboard.memory_rescue.switch_lighter_tip", "model", lighter.Model.Name))
-				})
-			}).Style(fillMin0)
-		})
+		hWrapCenter(g.Atomic, func() {
+			emitIf(len(reclaimIDs) > 0 && assess.Live.ReclaimableGB > 0, func() {
+				sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Square, trf("dashboard.memory_rescue.stop_services", "gb", formatMemoryGiB(assess.Live.ReclaimableGB))).
+					Key("dashboard-rescue-stop-services").
+					Disabled(w.busy || w.stoppingForHandoff).
+					OnClick(w.act(func() { w.reclaimRunningServicesForLaunch(reclaimIDs) }))
+			})
+			emitIf(lighter.Found, func() {
+				btn := sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Layers, tr("dashboard.memory_rescue.switch_lighter")).
+					Key("dashboard-rescue-switch-lighter").
+					OnClick(w.act(func() {
+						w.model = lighter.Model.Name
+						w.engine = lighter.Engine.Name
+						w.benchForceMemoryOverride = false
+					}))
+				design.Tooltip(btn, trf("dashboard.memory_rescue.switch_lighter_tip", "model", lighter.Model.Name))
+			})
+			emitIf(!lighter.Found, func() {
+				sizedIconLabelButton(design.ButtonSecondary, design.SizeSM, buttonIconLeading, remixicon.Layers, tr("dashboard.memory_rescue.browse_smaller")).
+					Key("dashboard-rescue-browse-smaller").
+					OnClick(w.act(func() {
+						w.markModelsTabManual(modelsTabRecommended)
+						w.navigateTo("models", "")
+					}))
+			})
+		}).Style(fillMin0)
 		cbSig := bindSignal(&w.benchForceMemoryOverride, true)
 		design.Checkbox(cbSig, tr("dashboard.memory_rescue.force_override"))
 	})

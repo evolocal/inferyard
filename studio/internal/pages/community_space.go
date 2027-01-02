@@ -21,7 +21,6 @@ import (
 
 	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"inferyard/internal/analysis"
 	"inferyard/internal/catalog"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/core"
@@ -104,8 +103,8 @@ type (
 var (
 	communityAuthDiskRev atomic.Uint64
 	csConfirmTable       = map[spaceConfirmAction]csConfirmMeta{spaceConfirmWithdrawSubmission: {"community.space.confirm.withdraw_title", "community.space.confirm.withdraw_desc", "community.space.submissions.withdraw", "community.space.toast.submission_withdrawn", community.WithdrawMySubmission}, spaceConfirmDeleteSubmission: {"community.space.confirm.delete_sub_title", "community.space.confirm.delete_sub_desc", "community.space.submissions.delete", "community.space.toast.submission_deleted", community.DeleteMyWithdrawnSubmission}, spaceConfirmDeleteFeedback: {"community.space.confirm.delete_fb_title", "community.space.confirm.delete_fb_desc", "community.space.feedback.delete", "community.space.toast.feedback_deleted", community.DeleteMyFeedbackTicket}}
-	csBadgeK             = map[string]string{"trusted": "community.space.trust.trusted", "blocked": "community.space.trust.blocked", "approved": "reports.community.approved", "pending": "reports.community.pending", "rejected": "reports.community.rejected", "withdrawn": "community.space.submissions.status_withdrawn", "open": "community.space.feedback.status.open", "new": "community.space.feedback.status.open", "triaged": "community.space.feedback.status.in_progress", "in_progress": "community.space.feedback.status.in_progress", "resolved": "community.space.feedback.status.resolved", "closed": "community.space.feedback.status.closed"}
-	csBadgeS             = map[string]design.StateKind{"trusted": lbSSuc, "blocked": lbSDng, "approved": lbSSuc, "pending": lbSInfo, "rejected": lbSWarn, "withdrawn": lbSNeut, "open": lbSInfo, "new": lbSInfo, "triaged": lbSWarn, "in_progress": lbSWarn, "resolved": lbSSuc, "closed": lbSNeut}
+	csBadgeK             = map[string]string{"trusted": "community.space.trust.trusted", "blocked": "community.space.trust.blocked", "approved": "reports.community.approved", "pending": "reports.community.pending", "rejected": "reports.community.rejected", "withdrawn": "community.space.submissions.status_withdrawn", "open": "community.space.feedback.status.open", "new": "community.space.feedback.status.open", "triaged": "community.space.feedback.status.in_progress", "in_progress": "community.space.feedback.status.in_progress", "investigating": "community.space.feedback.status.investigating", "resolved": "community.space.feedback.status.resolved", "closed": "community.space.feedback.status.closed"}
+	csBadgeS             = map[string]design.StateKind{"trusted": lbSSuc, "blocked": lbSDng, "approved": lbSSuc, "pending": lbSInfo, "rejected": lbSWarn, "withdrawn": lbSNeut, "open": lbSInfo, "new": lbSInfo, "triaged": lbSWarn, "in_progress": lbSWarn, "investigating": lbSWarn, "resolved": lbSSuc, "closed": lbSNeut}
 	fbCategoryKeys       = map[string]string{"bug": "feedback.category.bug", "feature": "feedback.category.feature", "model_request": "feedback.category.model_request", "ux": "community.space.feedback.category.ux", "benchmark": "community.space.feedback.category.benchmark"}
 )
 
@@ -429,19 +428,6 @@ func (s *viewState) resolveShareDigest(dir, runID string) (h string) {
 	}
 	return
 }
-func (s *viewState) renderReportCommunityShare(_ ui.Element, ref string, run *core.ReportRun) {
-	s.renderCommunityShare(pageWindowState([2]any{ref, run}, func() shareSource {
-		dir := s.resolveLocalRunDirForReport(ref, *run)
-		hash := s.resolveShareDigest(dir, run.Source.RunID)
-		src := shareSource{dir: dir, runID: run.Source.RunID, manifest: hash, reportRun: run, service: s.service}
-		if hash != "" && community.SharesSVG(run.Facets.BundleLabel) {
-			src.svg, src.svgCount = true, community.ShareableSVGCount(run.Facets.BundleLabel, lbMap(run.SVGOutputs, func(x core.ReportSVGOutput) analysis.SVGRequestOutput {
-				return analysis.SVGRequestOutput{CaseID: x.CaseID, Status: x.Status, SVG: x.SVG, Bytes: int(x.Bytes)}
-			}))
-		}
-		return src
-	}))
-}
 func (s *viewState) renderRunCommunityShare(_ ui.Element, run core.RunSummary) {
 	if !s.remoteView() && run.Sealed && run.Path != "" && bmRunDone(run.Status) && emptyText(run.StopReason) != "diagnostic_run_not_formal" {
 		s.renderCommunityShare(pageWindowState("share-"+run.Path, func() shareSource {
@@ -628,7 +614,7 @@ func (s *viewState) spacePageHeader() pageHeaderSpec {
 		return s.publicUserPageHeader()
 	}
 	auth, sp := s.ensureCommunityAuthLoaded(), &s.community.space
-	return communityPageHeader(tr("community.space.title"), auth.Authenticated, sp.loading, s.lbN(func() { s.ensureSpaceLoaded(true) }), community.MySpaceWebURL())
+	return communityPageHeader(tr("community.space.title"), auth.Authenticated, sp.loading, s.lbN(func() { s.ensureSpaceLoaded(true) }), spaceTabWebURL(sp))
 }
 func (s *viewState) spaceView() {
 	if s.isViewingPublicUserFrom("space") {
@@ -748,7 +734,7 @@ func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
 				}).Style(lbNoShr)
 			})
 			emitIf(sub.Status == "rejected" && r != "", func() { compactNotice(lbSWarn, trf("community.space.submissions.reject_reason", "reason", r)) })
-			if editing {
+			if editing && sub.Status != "rejected" {
 				ek, saving, units := lbFmt("my-sub-edit-%d", sub.ID), sp.savingSubID == sub.ID, community.NoteUnits(sp.draftSubNote)
 				tooLong, vl, vo := units > community.MaxNoteUnits, tr("community.space.submissions.visibility_label"), trNativeOpts(false, "public", "reports.community.visibility_public", "anonymous", "reports.community.visibility_anonymous")
 				sunkenColumn(in.NestedY, in.NestedX, rel.Tight, func() {
@@ -782,7 +768,7 @@ func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
 				hWrap(rel.Atomic, func() {
 					ask := func(c spaceConfirmAction) func() { return s.lbN(func() { sp.confirmKind, sp.confirmID = c, sub.ID }) }
 					onEdit := s.lbN(func() { sp.editSubID, sp.draftSubVis, sp.draftSubNote, sp.subActionErr = sub.ID, vis, sub.Note, "" })
-					csBtn(sub.Status != "withdrawn", lbBSec, k+"-edit", "community.space.submissions.edit", busy, onEdit)
+					csBtn(sub.Status != "withdrawn" && sub.Status != "rejected", lbBSec, k+"-edit", "community.space.submissions.edit", busy, onEdit)
 					csBtn(sub.Status == "pending" || sub.Status == "approved", lbBGhost, k+"-withdraw", "community.space.submissions.withdraw", busy, ask(spaceConfirmWithdrawSubmission), st.MarginEnd(-in.ControlCompact))
 					csBtn(sub.Status == "withdrawn", lbBDng, k+"-delete", "community.space.submissions.delete", busy, ask(spaceConfirmDeleteSubmission))
 				}).Style(st.Justify(st.End))

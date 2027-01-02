@@ -42,6 +42,7 @@ type evalResult struct {
 	Extra            map[string]any
 	AllowUnsafe      bool
 	Yes              bool
+	JSONOutput       bool
 	TokenEnv         string
 	VariantSelector  string
 	Message          string
@@ -90,6 +91,10 @@ func emitEvalResultWithLims(code int, prog evalProgress, r *evalResult, lims []s
 	}
 	if msg := prog.human(stderrMsg); msg != "" && prog.w != nil {
 		_, _ = fmt.Fprintln(prog.w, msg)
+	}
+	if !r.JSONOutput && evalStdoutIsTTY() {
+		printEvalHuman(os.Stdout, r, lims)
+		return code
 	}
 	return emitStatus(code, "eval", status, comp, ev, lims, evalResultMap(r))
 }
