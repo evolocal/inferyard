@@ -420,7 +420,10 @@ func isNewSupabaseAPIKey(key string) bool {
 }
 
 func supabaseHeaders(token, ua string, extra map[string]string) map[string]string {
-	key := SupabasePublishableKey()
+	return supabaseHeadersWithKey(SupabasePublishableKey(), token, ua, extra)
+}
+
+func supabaseHeadersWithKey(key, token, ua string, extra map[string]string) map[string]string {
 	h := map[string]string{"apikey": key, "Accept": "application/json", "User-Agent": cmp.Or(ua, studioUserAgent)}
 	if token != "" {
 		h["Authorization"] = "Bearer " + token
@@ -469,8 +472,11 @@ func doAuthedWithRefresh(ctx context.Context, expectedUserID string, client *htt
 	if err != nil || status != http.StatusUnauthorized {
 		return status, raw, rh, err
 	}
-	refreshed, rErr := RefreshToken(ctx, client)
+	refreshed, rErr := refreshTokenIfStale(ctx, creds.AccessToken, client)
 	if rErr != nil {
+		if ctx != nil && ctx.Err() != nil && errors.Is(rErr, ctx.Err()) {
+			return 0, nil, nil, rErr
+		}
 		return 0, nil, nil, fmt.Errorf("%w: %v", ErrAuthExpired, rErr)
 	}
 	if wantUserID := cmp.Or(expectedUserID, creds.UserID); wantUserID != "" && refreshed.UserID != wantUserID {
@@ -535,6 +541,10 @@ func AuthCredentialsPath() string {
 }
 
 func readCredsUnlocked(path string) (*Credentials, error) {
+	return readCredsForURL(path, SupabaseURL())
+}
+
+func readCredsForURL(path, supabaseURL string) (*Credentials, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -546,7 +556,7 @@ func readCredsUnlocked(path string) (*Credentials, error) {
 	if strings.TrimSpace(c.AccessToken) == "" {
 		return nil, fmt.Errorf("empty_access_token")
 	}
-	if strings.TrimRight(strings.TrimSpace(c.SupabaseURL), "/") != SupabaseURL() {
+	if strings.TrimRight(strings.TrimSpace(c.SupabaseURL), "/") != supabaseURL {
 		return nil, fmt.Errorf("credentials_project_mismatch")
 	}
 	return &c, nil
@@ -640,79 +650,11 @@ func LogoutWithResult() (LogoutResult, error) {
 	return res, err
 }
 
-func exchangeAuthToken(ctx context.Context, client *http.Client, grantType string, body map[string]string) (Credentials, error) {
-	status, raw, _, err := httpJSONWithHeaders(ctx, client, http.MethodPost, SupabaseURL()+"/auth/v1/token?grant_type="+grantType,
-		supabaseHeaders("", "", map[string]string{"Content-Type": "application/json"}), body)
-	if err != nil || status != http.StatusOK {
-		return Credentials{}, fmt.Errorf("%s_failed: status=%d err=%v", grantType, status, err)
-	}
-	var tr struct {
-		AccessToken  string `json:"access_token"`
-		RefreshToken string `json:"refresh_token"`
-	}
-	if json.Unmarshal(raw, &tr) != nil || tr.AccessToken == "" || tr.RefreshToken == "" {
-		return Credentials{}, fmt.Errorf("invalid_token_response")
-	}
-	uStatus, uRaw, _, err := httpJSONWithHeaders(ctx, client, http.MethodGet, SupabaseURL()+"/auth/v1/user",
-		supabaseHeaders(tr.AccessToken, "", nil), nil)
-	if err != nil || uStatus != http.StatusOK {
-		return Credentials{}, fmt.Errorf("supabase_user_fetch_failed: status=%d err=%v", uStatus, err)
-	}
-	var doc struct {
-		ID         string `json:"id"`
-		Identities []struct {
-			Provider     string         `json:"provider"`
-			IdentityData map[string]any `json:"identity_data"`
-		} `json:"identities"`
-		UserMetadata map[string]any `json:"user_metadata"`
-	}
-	if json.Unmarshal(uRaw, &doc) != nil || doc.ID == "" {
-		return Credentials{}, fmt.Errorf("invalid_supabase_user_payload")
-	}
-	pick := func(m map[string]any, keys ...string) string {
-		for _, k := range keys {
-			if s, _ := m[k].(string); strings.TrimSpace(s) != "" {
-				return strings.TrimSpace(s)
-			}
-		}
-		return ""
-	}
-	login, avatar := pick(doc.UserMetadata, "user_name", "preferred_username"), pick(doc.UserMetadata, "avatar_url")
-	for _, it := range doc.Identities {
-		if it.Provider == "github" {
-			if l := pick(it.IdentityData, "user_name", "preferred_username"); l != "" {
-				login, avatar = l, pick(it.IdentityData, "avatar_url")
-				break
-			}
-		}
-	}
-	return Credentials{
-		SchemaVersion: 1, SupabaseURL: SupabaseURL(), AccessToken: tr.AccessToken, RefreshToken: tr.RefreshToken,
-		UserID: doc.ID, GitHubLogin: login, AvatarURL: avatar, UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
-	}, nil
-}
-
-func RefreshToken(ctx context.Context, client *http.Client) (*Credentials, error) {
-	path := AuthCredentialsPath()
-	var updated *Credentials
-	err := withCredentialsLock(path, func() error {
-		cur, err := readCredsUnlocked(path)
-		if err != nil || cur.RefreshToken == "" {
-			return ErrNotAuthenticated
-		}
-		next, err := exchangeAuthToken(ctx, client, "refresh_token", map[string]string{"refresh_token": cur.RefreshToken})
-		if err == nil {
-			err = writeCredsAtomic(path, next)
-		}
-		if err == nil {
-			updated = &next
-		}
-		return err
-	})
-	return updated, err
-}
-
-const authAuthorizePath = "/auth/v1/authorize"
+const (
+	authAuthorizePath = "/auth/v1/authorize"
+	authTokenPath     = "/auth/v1/token"
+	authUserPath      = "/auth/v1/user"
+)
 
 type PendingGitHubLogin struct {
 	AuthURL      string
