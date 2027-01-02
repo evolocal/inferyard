@@ -115,9 +115,14 @@ func TestBuildFeedbackDiagnosticsRedactsSanitizesAndBounds(t *testing.T) {
 	if fitted, err := json.Marshal(p); err != nil || len(fitted) > MaxFeedbackBodyBytes {
 		t.Fatalf("FitFeedbackPayload exceeded cap: len=%d err=%v", len(fitted), err)
 	}
-	boundDiagnosticsBytes(p.Diagnostics, p.Diagnostics, 200)
-	if trimmed, err := json.Marshal(p.Diagnostics); err != nil || len(trimmed) > 200 {
-		t.Fatalf("boundDiagnosticsBytes exceeded 200: len=%d err=%v", len(trimmed), err)
+
+	ctrlOnly := FeedbackPayload{Source: FeedbackSourceStudio, Category: FeedbackCategoryBug, Title: "\x00\x01\t\n"}
+	if err := ValidateFeedbackPayload(&ctrlOnly); err == nil {
+		t.Fatal("ValidateFeedbackPayload must reject control-only title")
+	}
+	ctrlCleaned := FeedbackPayload{Source: FeedbackSourceStudio, Category: FeedbackCategoryBug, Title: "Crash\x00\ton\nlaunch", Description: "line1\r\n\x07line2"}
+	if err := ValidateFeedbackPayload(&ctrlCleaned); err != nil || ctrlCleaned.Title != "Crash on launch" || ctrlCleaned.Description != "line1\nline2" {
+		t.Fatalf("ValidateFeedbackPayload control cleanup mismatch: title=%q desc=%q err=%v", ctrlCleaned.Title, ctrlCleaned.Description, err)
 	}
 }
 
@@ -190,7 +195,8 @@ func TestFeedbackAttachmentValidationFormatsAndFiles(t *testing.T) {
 			t.Fatalf("ValidateFeedbackAttachment(%s): got %+v err=%v", tc.file, att, err)
 		}
 	}
-	for _, bad := range [][]byte{nil, []byte("<svg></svg>"), pngMagicBytes, append(append([]byte(nil), pngMagicBytes...), make([]byte, 16)...), {0xFF, 0xD8, 0xFF}, {0xFF, 0xD8, 0xFF, 0xD9}, {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x00}, []byte("RIFF\x00\x00\x00\x00WEBP")} {
+	pngSig := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
+	for _, bad := range [][]byte{nil, []byte("<svg></svg>"), pngSig, append(append([]byte(nil), pngSig...), make([]byte, 16)...), {0xFF, 0xD8, 0xFF}, {0xFF, 0xD8, 0xFF, 0xD9}, {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x00}, []byte("RIFF\x00\x00\x00\x00WEBP")} {
 		if _, err := ValidateFeedbackAttachment("bad.png", bad); !errors.Is(err, ErrInvalidScreenshot) {
 			t.Errorf("expected ErrInvalidScreenshot for len=%d, got %v", len(bad), err)
 		}
@@ -219,7 +225,7 @@ func TestFeedbackAttachmentValidationFormatsAndFiles(t *testing.T) {
 func TestSubmitDeleteFeedbackAndFetchAttachment(t *testing.T) {
 	pngA, jpgB := makeTestImage(t, "png", 40, 30), makeTestImage(t, "jpeg", 50, 20)
 	var calls, storageCalls atomic.Int32
-	var gotJSONCT, gotTitle string
+	var gotJSONCT, gotTitle, forcedErrCode string
 	var gotFiles, gotCTs []string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -229,6 +235,12 @@ func TestSubmitDeleteFeedbackAndFetchAttachment(t *testing.T) {
 		case r.URL.Path == "/auth/v1/user":
 			_, _ = w.Write([]byte(`{"id":"uid-1","identities":[{"provider":"github","identity_data":{"user_name":"alice"}}]}`))
 		case r.URL.Path == "/functions/v1/inferyard-feedback" && r.Method == http.MethodPost:
+			if forcedErrCode != "" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = fmt.Fprintf(w, `{"error":%q}`, forcedErrCode)
+				return
+			}
 			n := calls.Add(1)
 			ct := r.Header.Get("Content-Type")
 			if strings.HasPrefix(ct, "application/json") {
@@ -309,10 +321,13 @@ func TestSubmitDeleteFeedbackAndFetchAttachment(t *testing.T) {
 		t.Fatalf("expected client-side ErrTooManyScreenshots, err=%v", err)
 	}
 	for code, want := range map[string]error{"too_many_screenshots": ErrTooManyScreenshots, "screenshot_too_large": ErrScreenshotTooLarge, "invalid_screenshot_type": ErrInvalidScreenshot, "screenshot_upload_failed": ErrScreenshotUploadFailed, "screenshot_upload_incomplete": ErrScreenshotUploadIncomplete} {
-		if err := mapFeedbackHTTPError(http.StatusBadRequest, code); !errors.Is(err, want) {
+		forcedErrCode = code
+		_, err := SubmitFeedback(context.Background(), payload, SubmitFeedbackOptions{ExpectedUserID: "uid-1", Client: srv.Client()})
+		if !errors.Is(err, want) {
 			t.Errorf("code=%q -> %v want %v", code, err, want)
 		}
 	}
+	forcedErrCode = ""
 	if err := DeleteMyFeedbackTicket(context.Background(), "uid-1", 42, srv.Client()); err != nil {
 		t.Fatalf("delete 42: %v", err)
 	}

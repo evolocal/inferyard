@@ -2,6 +2,7 @@ package community
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -268,140 +269,6 @@ func TestSplashLaunchConfigRetainsWeightsModeAndDropsLocalPaths(t *testing.T) {
 	}
 }
 
-func TestSplashAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
-	ctx := int64(16384)
-	splashArgs := []string{
-		"serve", "--model", "local/qwen", "--model-dir", "/Users/alice/models/qwen.gguf",
-		"--max-context", "16384", "--kv-format", "bf16", "--disable-ane",
-	}
-	splashTuning := map[string]any{
-		"source":       "splash_auto",
-		"answer_class": "placement",
-		"mode":         "quick",
-		"gain_pct":     18.4,
-	}
-
-	lc := BuildLaunchConfigFromRunEngineWithTuning("splash", nil, splashArgs, "", &ctx, splashTuning)
-	if lc == nil || lc.Tuning == nil {
-		t.Fatalf("expected non-nil Splash LaunchConfig with Tuning, got %+v", lc)
-	}
-	if !slices.Equal(lc.StartupArgs, []string{"--kv-format", "bf16", "--disable-ane"}) {
-		t.Fatalf("StartupArgs = %v", lc.StartupArgs)
-	}
-	if lc.Tuning.Source != "splash_auto" || lc.Tuning.AnswerClass != "placement" || lc.Tuning.Mode != "quick" || lc.Tuning.GainPct == nil || *lc.Tuning.GainPct != 18.4 {
-		t.Fatalf("unexpected Splash Tuning: %+v", lc.Tuning)
-	}
-	if reSan := SanitizeLaunchConfig(lc); reSan == nil || reSan.Tuning == nil || reSan.Tuning.Source != "splash_auto" || *reSan.Tuning.GainPct != 18.4 {
-		t.Fatalf("SanitizeLaunchConfig dropped Splash tuning: %+v", reSan)
-	}
-
-	lcBadSrc := BuildLaunchConfigFromRunEngineWithTuning("splash", nil, splashArgs, "", &ctx, map[string]any{"source": "bogus", "gain_pct": 12.0})
-	if lcBadSrc == nil || lcBadSrc.Tuning != nil {
-		t.Fatalf("expected invalid source tuning to be dropped, got %+v", lcBadSrc)
-	}
-	lcBadGain := BuildLaunchConfigFromRunEngineWithTuning("splash", nil, splashArgs, "", &ctx, map[string]any{"source": "splash_auto", "gain_pct": 99999.0})
-	if lcBadGain == nil || lcBadGain.Tuning == nil || lcBadGain.Tuning.Source != "splash_auto" || lcBadGain.Tuning.GainPct != nil {
-		t.Fatalf("expected out-of-range gain_pct to be stripped while keeping valid source, got %+v", lcBadGain)
-	}
-
-	tmp := t.TempDir()
-	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(tmp, "empty-cache"))
-	runDir := filepath.Join(tmp, "run-splash-tuned")
-	writeTestSealedRun(t, runDir, testSealedRunOpts{
-		artifactID:  "Qwen3-8B-Q4_K_M.gguf",
-		bundleLabel: "zh-core-v3 · 3.1.0",
-		complete:    true,
-		inputsDoc: map[string]any{
-			"documents": map[string]any{
-				"config": map[string]any{
-					"payload": map[string]any{
-						"conditions": map[string]any{"context_size": int64(16384)},
-						"engine": map[string]any{
-							"family":       "splash",
-							"backend":      "metal",
-							"startup_args": splashArgs,
-							"tuning":       splashTuning,
-						},
-					},
-				},
-			},
-		},
-		runExtra: map[string]any{
-			"profile": map[string]any{
-				"engine":  map[string]any{"family": "splash", "backend": "metal"},
-				"machine": map[string]any{"gpu": "Apple M4 Max", "memory_total_bytes": int64(64) << 30},
-			},
-		},
-	})
-	sub, err := ProjectRunDir(runDir, ProjectOptions{Visibility: "public"})
-	if err != nil {
-		t.Fatalf("ProjectRunDir(splash tuned): %v", err)
-	}
-	if sub.LaunchConfig == nil || sub.LaunchConfig.Tuning == nil ||
-		sub.LaunchConfig.Tuning.Source != "splash_auto" ||
-		sub.LaunchConfig.Tuning.AnswerClass != "placement" ||
-		sub.LaunchConfig.Tuning.Mode != "quick" ||
-		sub.LaunchConfig.Tuning.GainPct == nil || *sub.LaunchConfig.Tuning.GainPct != 18.4 {
-		t.Fatalf("unexpected projected splash launch_config: %+v", sub.LaunchConfig)
-	}
-	if !slices.Equal(sub.LaunchConfig.StartupArgs, []string{"--kv-format", "bf16", "--disable-ane"}) {
-		t.Fatalf("projected splash StartupArgs = %v", sub.LaunchConfig.StartupArgs)
-	}
-
-	ws := t.TempDir()
-	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
-	if err != nil {
-		t.Fatalf("OpenWorkspaceDB: %v", err)
-	}
-	defer func() { _ = wdb.Close() }()
-	cfgJSON := `{
-		"model": {"display_name": "Qwen3-8B-Q4_K_M", "artifact_id": "Qwen3-8B-Q4_K_M.gguf"},
-		"engine": {
-			"adapter": "local_openai_v1", "family": "splash", "backend": "metal",
-			"startup_args": ["serve", "--model", "local/qwen", "--model-dir", "/Users/alice/qwen.gguf", "--max-context", "16384", "--kv-format", "bf16", "--disable-ane"],
-			"tuning": {"source": "splash_auto", "answer_class": "placement", "mode": "quick", "gain_pct": 18.4}
-		},
-		"conditions": {"context_size": 16384},
-		"generation": {"reasoning_mode": "off"}
-	}`
-	if err := wdb.BeginRun(context.Background(), store.RunRecord{
-		RunID: "db-splash-tuned", RunPath: "db://runs/db-splash-tuned",
-		BundleID: "zh-smoke-v3", BundleVersion: "3.0.0", ModelName: "Qwen3-8B-Q4_K_M",
-		EngineFamily: "splash", Backend: "metal", ContextSize: 16384, TotalCases: 1,
-		ConfigSnapshotJSON: cfgJSON, EnvSnapshotJSON: `{"gpu_model": "Apple M4 Max", "memory_total_bytes": 68719476736}`,
-	}); err != nil {
-		t.Fatalf("BeginRun: %v", err)
-	}
-	decodeTPS, latP50 := 82.0, 14.5
-	if _, err := wdb.SealRun(context.Background(), store.RunSealParams{
-		RunID: "db-splash-tuned", Status: "complete", Completeness: "complete", StopReason: "plan_finished",
-		ScorerVersion: "phase2.v3", BundleVersion: "3.0.0", PassedCases: 1, ValidCases: 1, TotalCases: 1,
-		DecodeTPS: &decodeTPS, LatencyP50MS: &latP50, CategoryScoresJSON: `{"math":{"passed":1,"total":1,"pass_rate":1}}`,
-		ConfigSnapshotJSON: cfgJSON, EnvSnapshotJSON: `{"gpu_model": "Apple M4 Max", "memory_total_bytes": 68719476736}`,
-	}); err != nil {
-		t.Fatalf("SealRun: %v", err)
-	}
-	dbSub, err := ProjectStoreRun(context.Background(), wdb, "db-splash-tuned", ProjectOptions{Visibility: "public"})
-	if err != nil {
-		t.Fatalf("ProjectStoreRun(splash tuned): %v", err)
-	}
-	if dbSub.LaunchConfig == nil || dbSub.LaunchConfig.Tuning == nil ||
-		dbSub.LaunchConfig.Tuning.Source != "splash_auto" || dbSub.LaunchConfig.Tuning.AnswerClass != "placement" ||
-		dbSub.LaunchConfig.Tuning.Mode != "quick" || dbSub.LaunchConfig.Tuning.GainPct == nil || *dbSub.LaunchConfig.Tuning.GainPct != 18.4 {
-		t.Fatalf("unexpected store-projected splash launch_config: %+v", dbSub.LaunchConfig)
-	}
-
-	rawURL := buildLaunchDeepLink(DeepLinkLaunchTarget{
-		ArtifactID: "qwen3-8b-q4-k-m", Engine: "splash", ContextSize: 16384,
-		ExtraArgs: []string{"--kv-format", "bf16", "--disable-ane"},
-		Tuning:    &LaunchTuning{Source: "splash_auto", AnswerClass: "placement", Mode: "quick"},
-	})
-	parsed, err := ParseLaunchDeepLink(rawURL)
-	if err != nil || parsed.Tuning == nil || parsed.Tuning.Source != "splash_auto" || parsed.Tuning.AnswerClass != "placement" || parsed.Tuning.Mode != "quick" {
-		t.Fatalf("ParseLaunchDeepLink(splash_auto) = %+v err=%v", parsed, err)
-	}
-}
-
 func TestMultiEngineAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 	ctx := int64(16384)
 	tmp := t.TempDir()
@@ -423,7 +290,22 @@ func TestMultiEngineAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 		answerClass     string
 		mode            string
 		gainPct         float64
+		checkStore      bool
 	}{
+		{
+			name:            "splash_auto",
+			engine:          "splash",
+			backend:         "metal",
+			gpu:             "Apple M4 Max",
+			artifactID:      "Qwen3-8B-Q4_K_M.gguf",
+			startupArgs:     []string{"serve", "--model", "local/qwen", "--model-dir", "/Users/alice/models/qwen.gguf", "--max-context", "16384", "--kv-format", "bf16", "--disable-ane"},
+			wantStartupArgs: []string{"--kv-format", "bf16", "--disable-ane"},
+			source:          "splash_auto",
+			answerClass:     "placement",
+			mode:            "quick",
+			gainPct:         18.4,
+			checkStore:      true,
+		},
 		{
 			name:            "llama_cpp_auto",
 			engine:          "llama-cpp",
@@ -468,52 +350,47 @@ func TestMultiEngineAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tuningMap := map[string]any{
-				"source":       tc.source,
-				"answer_class": tc.answerClass,
-				"mode":         tc.mode,
-				"gain_pct":     tc.gainPct,
+				"source": tc.source, "answer_class": tc.answerClass, "mode": tc.mode, "gain_pct": tc.gainPct,
+			}
+			assertTuning := func(label string, got *LaunchConfig) {
+				t.Helper()
+				if got == nil || got.Tuning == nil ||
+					got.Tuning.Source != tc.source || got.Tuning.AnswerClass != tc.answerClass ||
+					got.Tuning.Mode != tc.mode || got.Tuning.GainPct == nil || *got.Tuning.GainPct != tc.gainPct {
+					t.Fatalf("%s: unexpected launch_config tuning: %+v", label, got)
+				}
+				if !slices.Equal(got.StartupArgs, tc.wantStartupArgs) {
+					t.Fatalf("%s: StartupArgs = %v, want %v", label, got.StartupArgs, tc.wantStartupArgs)
+				}
+				if tc.wantGPULayers != nil && (got.GPULayers == nil || *got.GPULayers != *tc.wantGPULayers) {
+					t.Fatalf("%s: GPULayers = %v, want %d", label, got.GPULayers, *tc.wantGPULayers)
+				}
+				if tc.wantThreads != nil && (got.Threads == nil || *got.Threads != *tc.wantThreads) {
+					t.Fatalf("%s: Threads = %v, want %d", label, got.Threads, *tc.wantThreads)
+				}
 			}
 
 			lc := BuildLaunchConfigFromRunEngineWithTuning(tc.engine, nil, tc.startupArgs, "", &ctx, tuningMap)
-			if lc == nil || lc.Tuning == nil {
-				t.Fatalf("expected non-nil LaunchConfig with Tuning, got %+v", lc)
-			}
-			if !slices.Equal(lc.StartupArgs, tc.wantStartupArgs) {
-				t.Fatalf("StartupArgs = %v, want %v", lc.StartupArgs, tc.wantStartupArgs)
-			}
-			if tc.wantGPULayers != nil && (lc.GPULayers == nil || *lc.GPULayers != *tc.wantGPULayers) {
-				t.Fatalf("GPULayers = %v, want %d", lc.GPULayers, *tc.wantGPULayers)
-			}
-			if tc.wantThreads != nil && (lc.Threads == nil || *lc.Threads != *tc.wantThreads) {
-				t.Fatalf("Threads = %v, want %d", lc.Threads, *tc.wantThreads)
-			}
-			if lc.Tuning.Source != tc.source || lc.Tuning.AnswerClass != tc.answerClass || lc.Tuning.Mode != tc.mode || lc.Tuning.GainPct == nil || *lc.Tuning.GainPct != tc.gainPct {
-				t.Fatalf("unexpected Tuning: %+v", lc.Tuning)
-			}
-			reSan := SanitizeLaunchConfig(lc)
-			if reSan == nil || reSan.Tuning == nil || reSan.Tuning.Source != tc.source || reSan.Tuning.AnswerClass != tc.answerClass || reSan.Tuning.Mode != tc.mode || reSan.Tuning.GainPct == nil || *reSan.Tuning.GainPct != tc.gainPct {
-				t.Fatalf("SanitizeLaunchConfig altered tuning: %+v", reSan)
-			}
-			if !slices.Equal(reSan.StartupArgs, tc.wantStartupArgs) {
-				t.Fatalf("SanitizeLaunchConfig StartupArgs = %v, want %v", reSan.StartupArgs, tc.wantStartupArgs)
+			assertTuning("build", lc)
+			assertTuning("sanitize", SanitizeLaunchConfig(lc))
+			if tc.checkStore {
+				if lcBadSrc := BuildLaunchConfigFromRunEngineWithTuning(tc.engine, nil, tc.startupArgs, "", &ctx, map[string]any{"source": "bogus", "gain_pct": 12.0}); lcBadSrc == nil || lcBadSrc.Tuning != nil {
+					t.Fatalf("expected invalid source tuning to be dropped, got %+v", lcBadSrc)
+				}
+				if lcBadGain := BuildLaunchConfigFromRunEngineWithTuning(tc.engine, nil, tc.startupArgs, "", &ctx, map[string]any{"source": tc.source, "gain_pct": 99999.0}); lcBadGain == nil || lcBadGain.Tuning == nil || lcBadGain.Tuning.Source != tc.source || lcBadGain.Tuning.GainPct != nil {
+					t.Fatalf("expected out-of-range gain_pct to be stripped while keeping valid source, got %+v", lcBadGain)
+				}
 			}
 
 			runDir := filepath.Join(tmp, "run-"+tc.name)
 			writeTestSealedRun(t, runDir, testSealedRunOpts{
-				artifactID:  tc.artifactID,
-				bundleLabel: "zh-core-v3 · 3.1.0",
-				complete:    true,
+				artifactID: tc.artifactID, bundleLabel: "zh-core-v3 · 3.1.0", complete: true,
 				inputsDoc: map[string]any{
 					"documents": map[string]any{
 						"config": map[string]any{
 							"payload": map[string]any{
 								"conditions": map[string]any{"context_size": ctx},
-								"engine": map[string]any{
-									"family":       tc.engine,
-									"backend":      tc.backend,
-									"startup_args": tc.startupArgs,
-									"tuning":       tuningMap,
-								},
+								"engine":     map[string]any{"family": tc.engine, "backend": tc.backend, "startup_args": tc.startupArgs, "tuning": tuningMap},
 							},
 						},
 					},
@@ -529,31 +406,51 @@ func TestMultiEngineAutoTuneLaunchConfigProjectionAndDeepLink(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ProjectRunDir(%s): %v", tc.name, err)
 			}
-			if sub.LaunchConfig == nil || sub.LaunchConfig.Tuning == nil ||
-				sub.LaunchConfig.Tuning.Source != tc.source ||
-				sub.LaunchConfig.Tuning.AnswerClass != tc.answerClass ||
-				sub.LaunchConfig.Tuning.Mode != tc.mode ||
-				sub.LaunchConfig.Tuning.GainPct == nil || *sub.LaunchConfig.Tuning.GainPct != tc.gainPct {
-				t.Fatalf("unexpected projected launch_config: %+v", sub.LaunchConfig)
-			}
-			if !slices.Equal(sub.LaunchConfig.StartupArgs, tc.wantStartupArgs) {
-				t.Fatalf("projected StartupArgs = %v, want %v", sub.LaunchConfig.StartupArgs, tc.wantStartupArgs)
-			}
-			if tc.wantGPULayers != nil && (sub.LaunchConfig.GPULayers == nil || *sub.LaunchConfig.GPULayers != *tc.wantGPULayers) {
-				t.Fatalf("projected GPULayers = %v, want %d", sub.LaunchConfig.GPULayers, *tc.wantGPULayers)
-			}
-			if tc.wantThreads != nil && (sub.LaunchConfig.Threads == nil || *sub.LaunchConfig.Threads != *tc.wantThreads) {
-				t.Fatalf("projected Threads = %v, want %d", sub.LaunchConfig.Threads, *tc.wantThreads)
+			assertTuning("ProjectRunDir", sub.LaunchConfig)
+
+			if tc.checkStore {
+				ws := t.TempDir()
+				wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
+				if err != nil {
+					t.Fatalf("OpenWorkspaceDB: %v", err)
+				}
+				defer func() { _ = wdb.Close() }()
+				cfgRaw, _ := json.Marshal(map[string]any{
+					"model":      map[string]any{"display_name": "Qwen3-8B-Q4_K_M", "artifact_id": tc.artifactID},
+					"engine":     map[string]any{"adapter": "local_openai_v1", "family": tc.engine, "backend": tc.backend, "startup_args": tc.startupArgs, "tuning": tuningMap},
+					"conditions": map[string]any{"context_size": ctx},
+					"generation": map[string]any{"reasoning_mode": "off"},
+				})
+				cfgJSON := string(cfgRaw)
+				envJSON := `{"gpu_model": "Apple M4 Max", "memory_total_bytes": 68719476736}`
+				runID := "db-" + tc.name
+				if err := wdb.BeginRun(context.Background(), store.RunRecord{
+					RunID: runID, RunPath: "db://runs/" + runID, BundleID: "zh-smoke-v3", BundleVersion: "3.0.0",
+					ModelName: "Qwen3-8B-Q4_K_M", EngineFamily: tc.engine, Backend: tc.backend, ContextSize: ctx, TotalCases: 1,
+					ConfigSnapshotJSON: cfgJSON, EnvSnapshotJSON: envJSON,
+				}); err != nil {
+					t.Fatalf("BeginRun: %v", err)
+				}
+				decodeTPS, latP50 := 82.0, 14.5
+				if _, err := wdb.SealRun(context.Background(), store.RunSealParams{
+					RunID: runID, Status: "complete", Completeness: "complete", StopReason: "plan_finished",
+					ScorerVersion: "phase2.v3", BundleVersion: "3.0.0", PassedCases: 1, ValidCases: 1, TotalCases: 1,
+					DecodeTPS: &decodeTPS, LatencyP50MS: &latP50, CategoryScoresJSON: `{"math":{"passed":1,"total":1,"pass_rate":1}}`,
+					ConfigSnapshotJSON: cfgJSON, EnvSnapshotJSON: envJSON,
+				}); err != nil {
+					t.Fatalf("SealRun: %v", err)
+				}
+				dbSub, err := ProjectStoreRun(context.Background(), wdb, runID, ProjectOptions{Visibility: "public"})
+				if err != nil {
+					t.Fatalf("ProjectStoreRun(%s): %v", tc.name, err)
+				}
+				assertTuning("ProjectStoreRun", dbSub.LaunchConfig)
 			}
 
 			rawURL := buildLaunchDeepLink(DeepLinkLaunchTarget{
-				ArtifactID:  tc.artifactID,
-				Engine:      tc.engine,
-				ContextSize: ctx,
-				GPULayers:   tc.wantGPULayers,
-				Threads:     tc.wantThreads,
-				ExtraArgs:   tc.wantStartupArgs,
-				Tuning:      &LaunchTuning{Source: tc.source, AnswerClass: tc.answerClass, Mode: tc.mode},
+				ArtifactID: tc.artifactID, Engine: tc.engine, ContextSize: ctx,
+				GPULayers: tc.wantGPULayers, Threads: tc.wantThreads, ExtraArgs: tc.wantStartupArgs,
+				Tuning: &LaunchTuning{Source: tc.source, AnswerClass: tc.answerClass, Mode: tc.mode},
 			})
 			parsed, err := ParseLaunchDeepLink(rawURL)
 			if err != nil {

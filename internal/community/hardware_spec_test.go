@@ -1,6 +1,9 @@
 package community
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDeriveHardwareSpec(t *testing.T) {
 	apple := DeriveHardwareSpec("Apple M5 Pro 64GB", "apple-m5-pro-64gb")
@@ -78,5 +81,38 @@ func TestBenchmarksTrackWebURL(t *testing.T) {
 		if got := BenchmarksTrackWebURL(tc.suite, tc.hw); got != tc.want {
 			t.Errorf("BenchmarksTrackWebURL(%q, %q) = %q, want %q", tc.suite, tc.hw, got, tc.want)
 		}
+	}
+}
+
+func TestHardwareSpecAppleTitleCaseTBBoundsAndNormalizeClass(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		want  string
+	}{
+		{"Apple M4 Max 64GB", "Apple M4 Max"},
+		{"Apple M5 Pro 64GB", "Apple M5 Pro"},
+		{"Apple M3-Ultra 192GB", "Apple M3 Ultra"},
+		{"Apple M4 24GB", "Apple M4"},
+	} {
+		spec := DeriveHardwareSpec(tc.label, "")
+		if spec == nil || spec.ChipFamily != tc.want {
+			t.Fatalf("DeriveHardwareSpec(%q) = %+v, want chip_family=%q", tc.label, spec, tc.want)
+		}
+	}
+
+	if spec := DeriveHardwareSpec("Server 65TB RAM", "server-65tb-ram"); spec == nil || spec.RAMGB != nil {
+		t.Fatalf("expected 65TB RAM rejected to nil, got %+v", spec)
+	}
+	if spec := DeriveHardwareSpec("Server 64TB RAM", "server-64tb-ram"); spec == nil || spec.RAMGB == nil || *spec.RAMGB != 65536 {
+		t.Fatalf("DeriveHardwareSpec(64TB) = %+v, want RAMGB=65536", spec)
+	}
+	if spec := DeriveHardwareSpec("Server 1.11TB RAM", "server-1-11tb-ram"); spec == nil || spec.RAMGB == nil || *spec.RAMGB != 1136.6 {
+		t.Fatalf("DeriveHardwareSpec(1.11TB) = %+v, want RAMGB=1136.6", spec)
+	}
+
+	hwInput := strings.Repeat("a", 119) + " " + strings.Repeat("b", 10)
+	gotHW := NormalizeHardwareClass(hwInput)
+	if len(gotHW) > 120 || strings.HasSuffix(gotHW, "-") || gotHW != strings.Repeat("a", 119) {
+		t.Fatalf("NormalizeHardwareClass trailing dash bug: got %q (len=%d)", gotHW, len(gotHW))
 	}
 }

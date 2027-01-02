@@ -179,28 +179,34 @@ func TestSanitizeLaunchTuningSecurityCapsAndLegacyCompat(t *testing.T) {
 	}
 	manyReq = append([]string{"auth_token", "BadUpper"}, manyReq...)
 
-	got := sanitizeLaunchTuning(&LaunchTuning{
-		Source:               "vllm_auto",
-		BaseTPS:              &zero,
-		TunedTPS:             &over,
-		GainPct:              &nanVal,
-		ChangedArgs:          manyArgs,
-		ChangedEnv:           manyEnv,
-		ChangedRequestParams: manyReq,
+	gotCfg := SanitizeLaunchConfig(&LaunchConfig{
+		Tuning: &LaunchTuning{
+			Source:               "vllm_auto",
+			BaseTPS:              &zero,
+			TunedTPS:             &over,
+			GainPct:              &nanVal,
+			ChangedArgs:          manyArgs,
+			ChangedEnv:           manyEnv,
+			ChangedRequestParams: manyReq,
+		},
 	})
-	if got == nil || got.BaseTPS != nil || got.TunedTPS != nil || got.GainPct != nil {
-		t.Fatalf("expected invalid numeric bounds to be stripped, got %+v", got)
+	if gotCfg == nil || gotCfg.Tuning == nil || gotCfg.Tuning.BaseTPS != nil || gotCfg.Tuning.TunedTPS != nil || gotCfg.Tuning.GainPct != nil {
+		t.Fatalf("expected invalid numeric bounds to be stripped, got %+v", gotCfg)
 	}
+	got := gotCfg.Tuning
 	if len(got.ChangedArgs) != 16 || len(got.ChangedEnv) != 8 || len(got.ChangedRequestParams) != 8 {
 		t.Fatalf("unexpected caps: args=%d env=%d req=%d", len(got.ChangedArgs), len(got.ChangedEnv), len(got.ChangedRequestParams))
 	}
-	if gotNeg := sanitizeLaunchTuning(&LaunchTuning{Source: "vllm_auto", BaseTPS: &neg}); gotNeg.BaseTPS != nil {
+	if gotNeg := SanitizeLaunchConfig(&LaunchConfig{Tuning: &LaunchTuning{Source: "vllm_auto", BaseTPS: &neg}}); gotNeg == nil || gotNeg.Tuning == nil || gotNeg.Tuning.BaseTPS != nil {
 		t.Fatalf("negative BaseTPS must be stripped: %+v", gotNeg)
 	}
 
 	gain := 12.5
-	legacy := sanitizeLaunchTuning(&LaunchTuning{Source: "manual", AnswerClass: "exact", GainPct: &gain})
-	raw, err := json.Marshal(legacy)
+	legacyCfg := SanitizeLaunchConfig(&LaunchConfig{Tuning: &LaunchTuning{Source: "manual", AnswerClass: "exact", GainPct: &gain}})
+	if legacyCfg == nil || legacyCfg.Tuning == nil {
+		t.Fatalf("expected non-nil legacy tuning, got %+v", legacyCfg)
+	}
+	raw, err := json.Marshal(legacyCfg.Tuning)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,5 +343,76 @@ func TestSanitizeLaunchStripsDanglingLocalPathFlags(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestLaunchConfigCredentialTokenFlagsDeepLinkMemoryOverrideAndScalarSafety(t *testing.T) {
+	if cmd := SanitizeLaunchCommand([]string{"llama-server", "--custom-secret", "abc"}); cmd != nil {
+		t.Fatalf("SanitizeLaunchCommand leaked --custom-secret: %v", cmd)
+	}
+	if cmd := SanitizeLaunchCommand([]string{"llama-server", "--num-speculative-tokens", "4", "--max-tokens-per-request", "2048"}); cmd == nil {
+		t.Fatal("SanitizeLaunchCommand rejected safe token count flags")
+	}
+	san := SanitizeLaunchConfig(&LaunchConfig{
+		StartupArgs: []string{
+			"--max-context", "8192",
+			"--max-ctx=8192",
+			"--secret", "topsecret",
+			"--access-token=tok",
+			"chat.jinja",
+			"chat.jinja2",
+			"tmpl.j2",
+			"qwen.ninfer",
+			"--num-speculative-tokens", "4",
+			"--max-tokens-per-request", "2048",
+		},
+	})
+	wantArgs := []string{"--num-speculative-tokens", "4", "--max-tokens-per-request", "2048"}
+	if san == nil || !slices.Equal(san.StartupArgs, wantArgs) {
+		t.Fatalf("SanitizeLaunchConfig() = %+v, want %v", san, wantArgs)
+	}
+
+	target := DeepLinkLaunchTarget{
+		ArtifactID:     "qwen3-8b",
+		Engine:         "llama-cpp",
+		ContextSize:    16384,
+		MemoryOverride: true,
+		RequestParams: map[string]any{
+			"code":   "007",
+			"flag":   "true",
+			"numstr": "42",
+			"lit":    "str:hello",
+			"temp":   0.25,
+			"top_k":  int64(40),
+			"fast":   true,
+		},
+	}
+	raw := buildLaunchDeepLink(target)
+	if !strings.Contains(raw, "memory_override=1") {
+		t.Fatalf("buildLaunchDeepLink missing memory_override=1: %q", raw)
+	}
+	parsed, err := ParseLaunchDeepLink(raw)
+	if err != nil {
+		t.Fatalf("ParseLaunchDeepLink(%q): %v", raw, err)
+	}
+	if !parsed.MemoryOverride {
+		t.Fatal("expected parsed.MemoryOverride=true")
+	}
+	if cfg := SanitizeLaunchConfig(&LaunchConfig{
+		ContextSize:    &parsed.ContextSize,
+		MemoryOverride: parsed.MemoryOverride,
+		RequestParams:  parsed.RequestParams,
+	}); cfg == nil || !cfg.MemoryOverride || cfg.ContextSize == nil || *cfg.ContextSize != 16384 {
+		t.Fatalf("expected sanitized LaunchConfig.MemoryOverride=true and ContextSize=16384, got %+v", cfg)
+	}
+	if parsed.RequestParams["code"] != "007" || parsed.RequestParams["flag"] != "true" || parsed.RequestParams["numstr"] != "42" || parsed.RequestParams["lit"] != "str:hello" {
+		t.Fatalf("destructive coercion occurred in RequestParams: %#v", parsed.RequestParams)
+	}
+	if parsed.RequestParams["temp"] != 0.25 || parsed.RequestParams["top_k"] != int64(40) || parsed.RequestParams["fast"] != true {
+		t.Fatalf("numeric/bool RequestParams altered: %#v", parsed.RequestParams)
+	}
+	parsedTrue, err := ParseLaunchDeepLink("inferyard://launch?artifact_id=a&memory_override=true&req_param=hex=0x1p2&req_param=sep=1_000&req_param=plus=%2B1")
+	if err != nil || !parsedTrue.MemoryOverride || parsedTrue.RequestParams["hex"] != "0x1p2" || parsedTrue.RequestParams["sep"] != "1_000" || parsedTrue.RequestParams["plus"] != "+1" {
+		t.Fatalf("unexpected parse for memory_override=true and non-canonical strings: %+v err=%v", parsedTrue, err)
 	}
 }

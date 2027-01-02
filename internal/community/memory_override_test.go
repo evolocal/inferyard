@@ -107,10 +107,6 @@ func TestMemoryOverrideEndToEndProjectionAndCommunitySubmitAllowed(t *testing.T)
 		t.Fatalf("expected ProjectStudioRun LaunchConfig.MemoryOverride=true, got %+v", studioPayload.LaunchConfig)
 	}
 
-	if err := validateSubmissionSecurity(payload, runDir); err != nil {
-		t.Fatalf("validateSubmissionSecurity must allow memory_override, got %v", err)
-	}
-
 	dryRes, err := SubmitRunDir(context.Background(), runDir, ProjectOptions{Visibility: "public"}, true, &http.Client{})
 	if err != nil {
 		t.Fatalf("dry-run SubmitRunDir must allow memory_override, got %v", err)
@@ -131,17 +127,7 @@ func TestMemoryOverrideEndToEndProjectionAndCommunitySubmitAllowed(t *testing.T)
 	}))
 	defer srv.Close()
 
-	t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
-	t.Setenv("INFERYARD_SUPABASE_ANON_KEY", "test-anon")
-	if err := writeCredsAtomic(filepath.Join(tmp, "auth.json"), Credentials{
-		SchemaVersion: 1,
-		SupabaseURL:   srv.URL,
-		AccessToken:   "tok-test",
-		RefreshToken:  "ref-test",
-		UserID:        "11111111-1111-1111-1111-111111111111",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	writeTestCredentials(t, srv.URL, "11111111-1111-1111-1111-111111111111", "alice", "tok-test", "ref-test")
 
 	subRes, err := SubmitPayloadForUser(context.Background(), "", payload, srv.Client())
 	if err != nil {

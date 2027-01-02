@@ -3,7 +3,10 @@ package community
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -362,5 +365,113 @@ func TestProjectStoreRunEdgeCasesSanitizationAndCategoryCap(t *testing.T) {
 				t.Fatalf("json.Marshal(%s) failed: %v", tc.name, err)
 			}
 		})
+	}
+}
+
+func TestResolveCatalogBindingPolystrata(t *testing.T) {
+	dir := t.TempDir()
+	doc := `{
+		"definition": "model-catalog.v1",
+		"models": [{
+			"id": "poly-fam",
+			"title": "Poly Model",
+			"artifacts": [
+				{
+					"id": "poly-unique",
+					"sources": {
+						"polystrata": {
+							"family": "gemma4",
+							"size": "26b",
+							"gguf_sources": {
+								"huggingface_repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+								"modelscope_repo": "msorg/gemma-4-ms-GGUF",
+								"filename": "gemma-4-26B-UD-Q3_K_M.gguf"
+							}
+						}
+					}
+				},
+				{
+					"id": "poly-shared-a",
+					"sources": {
+						"polystrata": {
+							"family": "qwen36",
+							"size": "35b",
+							"gguf_sources": {
+								"huggingface_repo": "unsloth/Qwen3.6-Shared-GGUF",
+								"filename": "Qwen3.6-Q4.gguf"
+							}
+						}
+					}
+				},
+				{
+					"id": "poly-shared-b",
+					"sources": {
+						"polystrata": {
+							"family": "qwen36",
+							"size": "35b",
+							"gguf_sources": {
+								"huggingface_repo": "unsloth/Qwen3.6-Shared-GGUF",
+								"filename": "Qwen3.6-Q3.gguf"
+							}
+						}
+					}
+				}
+			]
+		}]
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "catalog.json"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, cand := range []string{"unsloth/gemma-4-26B-A4B-it-GGUF", "msorg/gemma-4-ms-GGUF", "/models/gemma-4-26B-UD-Q3_K_M.gguf"} {
+		id, conf, err := ResolveCatalogBinding([]string{cand}, "", dir)
+		if err != nil || id != "poly-unique" || conf != "catalog_matched" {
+			t.Fatalf("ResolveCatalogBinding(%q) = (%q, %q, %v), want poly-unique/catalog_matched", cand, id, conf, err)
+		}
+	}
+	if _, conf, err := ResolveCatalogBinding([]string{"unsloth/Qwen3.6-Shared-GGUF"}, "", dir); err != nil || conf != "unmatched_local" {
+		t.Fatalf("shared ambiguous polystrata repo should stay unmatched_local, got conf=%q err=%v", conf, err)
+	}
+}
+
+func TestSubmissionLatencyClampAndPreUploadBoundsValidation(t *testing.T) {
+	tmp := t.TempDir()
+	runDir := filepath.Join(tmp, "run-bounds")
+	writeTestSealedRun(t, runDir, testSealedRunOpts{complete: true})
+
+	p50, p95 := 120.5, 95.0
+	clamped, err := ProjectStudioRun(runDir, StudioRunInput{
+		Model: "qwen3-8b", BundleLabel: "zh-core · 3.1.0",
+		EngineFamily: "llama-cpp", EngineBackend: "metal",
+		LatencyP50Ms: &p50, LatencyP95Ms: &p95,
+	}, ProjectOptions{})
+	if err != nil || clamped.LatencyP50Ms == nil || clamped.LatencyP95Ms == nil || *clamped.LatencyP95Ms != 120.5 {
+		t.Fatalf("expected latency_p95_ms clamped to 120.5, got p50=%v p95=%v err=%v", clamped.LatencyP50Ms, clamped.LatencyP95Ms, err)
+	}
+
+	const maxSafeInt = int64(9007199254740991)
+	tooFast, tooSlow := 100001.0, 0.00001
+	tooBigMem := float64(maxSafeInt) + 1024
+	for name, in := range map[string]StudioRunInput{
+		"speed_over_max": {Model: "m", BundleLabel: "zh-core · 3.1.0", EngineFamily: "llama-cpp", EngineBackend: "metal", DecodeTokensPerSecond: &tooFast},
+		"speed_under":    {Model: "m", BundleLabel: "zh-core · 3.1.0", EngineFamily: "llama-cpp", EngineBackend: "metal", DecodeTokensPerSecond: &tooSlow},
+		"peak_mem_over":  {Model: "m", BundleLabel: "zh-core · 3.1.0", EngineFamily: "llama-cpp", EngineBackend: "metal", SampledPeakRSSBytes: &tooBigMem},
+		"bad_engine":     {Model: "m", BundleLabel: "zh-core · 3.1.0", EngineFamily: "bad engine!", EngineBackend: "metal"},
+		"bad_backend":    {Model: "m", BundleLabel: "zh-core · 3.1.0", EngineFamily: "llama-cpp", EngineBackend: "a/b/c/d/e/f/g"},
+		"bad_scorer":     {Model: "m", BundleLabel: "zh-core · 3.1.0", EngineFamily: "llama-cpp", EngineBackend: "metal", ScorerVersion: "phase9.v9"},
+	} {
+		if _, err := ProjectStudioRun(runDir, in, ProjectOptions{}); err == nil {
+			t.Errorf("ProjectStudioRun(%s) succeeded, want validation error", name)
+		}
+	}
+
+	overSafeInt := maxSafeInt + 1
+	badSub := SubmissionPayload{
+		SchemaVersion: SubmissionSchemaVersion, ArtifactID: "m", Engine: "llama-cpp", Backend: "metal",
+		ScorerVersion: "phase2.v3", PeakMemBytes: &overSafeInt,
+	}
+	t.Setenv("INFERYARD_AUTH_PATH", filepath.Join(t.TempDir(), "missing-auth.json"))
+	if _, err := SubmitPayloadForUser(context.Background(), "", badSub, &http.Client{}); err == nil || errors.Is(err, ErrNotAuthenticated) {
+		t.Fatalf("SubmitPayloadForUser should reject peak_mem_bytes > MAX_SAFE_INTEGER before auth, got %v", err)
 	}
 }
