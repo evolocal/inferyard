@@ -214,9 +214,3 @@ func extractRepoCandidate(raw string) string {
 	_, repo, _ := modelguard.ExtractRepoAndPublisher(raw)
 	return repo
 }
-
-func unmarshalNonEmptyJSON(s string, dst any) {
-	if t := strings.TrimSpace(s); t != "" && t != "{}" {
-		_ = json.Unmarshal([]byte(t), dst)
-	}
-}

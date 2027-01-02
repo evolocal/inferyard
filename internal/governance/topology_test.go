@@ -312,11 +312,16 @@ func TestTopologyBidirectionalDriftAgainstCodeAndWorkflows(t *testing.T) {
 		t.Errorf("evolocal-community-website runtime = %q, want cloudflare-workers", webNode.Runtime)
 	}
 
-	supaRaw, err := os.ReadFile(filepath.Join(root, "internal", "community", "supabase.go"))
-	if err != nil {
-		t.Fatalf("read internal/community/supabase.go: %v", err)
+	var supaSrcBuf strings.Builder
+	for _, name := range []string{"supabase.go", "feedback.go"} {
+		raw, err := os.ReadFile(filepath.Join(root, "internal", "community", name))
+		if err != nil {
+			t.Fatalf("read internal/community/%s: %v", name, err)
+		}
+		supaSrcBuf.Write(raw)
+		supaSrcBuf.WriteByte('\n')
 	}
-	supaSrc := string(supaRaw)
+	supaSrc := supaSrcBuf.String()
 	supaNode, ok := nodesByID["supabase-community-functions"]
 	if !ok {
 		t.Fatal("missing supabase-community-functions node")
@@ -332,7 +337,7 @@ func TestTopologyBidirectionalDriftAgainstCodeAndWorkflows(t *testing.T) {
 		"/rest/v1/rpc/ensure_my_profile",
 	} {
 		if !strings.Contains(supaSrc, ep) {
-			t.Errorf("internal/community/supabase.go missing expected endpoint %q", ep)
+			t.Errorf("internal/community/{supabase,feedback}.go missing expected endpoint %q", ep)
 		}
 		if !slices.Contains(supaNode.Endpoints, ep) {
 			t.Errorf("supabase-community-functions node missing endpoint %q", ep)
