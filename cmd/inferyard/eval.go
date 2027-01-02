@@ -15,7 +15,7 @@ import (
 	"inferyard/internal/provisioning"
 )
 
-const evalSpec = "url~ suite:ss variant~=auto context:i=0 engine~=auto token-env* out@ dry-run:b+ yes/y:b skip-bench:b+ allow-unsafe-model:b+ progress-json:b+ proxy-origin* timeout-seconds:f=1800 reports-root~ prune-raw:b+"
+const evalSpec = "url~ suite:ss variant~=auto context:i=0 engine~=auto token-env* out@ dry-run:b+ yes/y:b skip-bench:b+ allow-unsafe-model:b+ progress-json:b+ proxy-origin* timeout-seconds:f=1800 reports-root~ prune-raw:b+ json:b+"
 
 var (
 	evalBuiltinSuites = []string{"zh-core", "zh-smoke", "zh-os-ops", "zh-vision", "zh-svg-pelican", "agent-interaction"}
@@ -107,7 +107,7 @@ func runEvalWithDeps(ctx context.Context, args []string, deps evalDeps) int {
 	}
 	prog := evalProgress{w: deps.stderr, json: a.b("progress-json")}
 	res := &evalResult{RawURL: rawURL, Suites: suites, AllowUnsafe: a.b("allow-unsafe-model"), Yes: a.b("yes"),
-		TokenEnv: strings.TrimSpace(a.s("token-env")), VariantSelector: strings.TrimSpace(a.s("variant"))}
+		JSONOutput: a.b("json"), TokenEnv: strings.TrimSpace(a.s("token-env")), VariantSelector: strings.TrimSpace(a.s("variant"))}
 	block := func(reason, msg string) int {
 		res.Status, res.Reason, res.Message = "blocked", reason, msg
 		prog.event(1, "failed", msg)

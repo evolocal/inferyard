@@ -59,6 +59,11 @@ func localizeCaseErrorCategory(raw string) string {
 	if trimmed == core.CaseSkipErrorCategory {
 		return tr("detail.error_category.user_skipped")
 	}
+	if trimmed == "thinking_tag_leak" || trimmed == "thinking_budget_exhausted" {
+		if msg, ok := humanKnown(trimmed); ok {
+			return msg
+		}
+	}
 	return trimmed
 }
 

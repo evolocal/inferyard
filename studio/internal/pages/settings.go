@@ -670,12 +670,6 @@ func (s *viewState) refreshCLILinkAsync() {
 		s.updateViewIfActive(func() { s.cliLink.status, s.cliLink.loaded, s.cliLink.loading = st, true, false })
 	}()
 }
-func cliLinkConflictPath(st core.CLILinkStatus) string {
-	if len(st.Conflicts) > 0 && strings.TrimSpace(st.Conflicts[0].Path) != "" {
-		return st.Conflicts[0].Path
-	}
-	return cmp.Or(strings.TrimSpace(st.ActivePath), strings.TrimSpace(st.LinkPath))
-}
 func cliLinkDisplayDir(p string) string {
 	return pick(strings.TrimSpace(p) != "", filepath.Dir(strings.TrimSpace(p)), "~/.local/bin")
 }
@@ -795,6 +789,7 @@ func (s *viewState) cliSettingRow() {
 			})
 			emitIf(desc != "", func() {
 				attachCompactPathTip(capTxt(desc, pick(descState != design.StateNeutral, t.State.ForKind(descState), t.Color.FgSecondary), style.Pretty(true), style.FontFeatures("tnum")), desc, rawPath)
+				s.renderCLIConflictRecoveryHint(st)
 			})
 		})
 		emitIf(s.service != nil && !loading && st.State != core.CLILinkNotBundled, func() {

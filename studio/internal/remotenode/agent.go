@@ -62,7 +62,7 @@ type Agent struct {
 	rootsMu, workspaceMu, upgradeMu   sync.Mutex
 	assetOpMu                         sync.RWMutex
 	eventCh                           chan remote.ControlV2Frame
-	superseded, jobsReconciled        atomic.Bool
+	superseded, revoked, jobsReconciled atomic.Bool
 	upgrading                         bool
 	jobsPreparing, downloadsPreparing int
 	pendingHandoff                    *pendingAutostartHandoff
@@ -72,6 +72,9 @@ type Agent struct {
 func NewAgent(opts AgentOptions) (*Agent, error) {
 	return catchVal(func() *Agent {
 		creds := must(LoadCredentials(opts.StateDir))
+		if isCertSerialRevoked(creds.StateDir, clientCertSerialHex(creds)) {
+			check(certRevokedError("stored_credentials_revoked"))
+		}
 		hubAddrs := creds.Config.HubAddrs
 		if len(opts.HubAddrs) > 0 {
 			hubAddrs = must(normalizeHubList(opts.HubAddrs, false))
@@ -125,6 +128,7 @@ func (a *Agent) Close() error {
 func (a *Agent) Run(ctx context.Context) error {
 	ctx = ctxOrBg(ctx)
 	a.superseded.Store(false)
+	a.revoked.Store(false)
 	defer func() {
 		if a.superseded.Load() {
 			withLock(&a.tunnels.mu, func() { a.tunnels.closed = true })
@@ -152,10 +156,14 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}()
 	initBackoff, maxBackoff := durationOr(a.opts.InitialBackoff, defaultInitialBackoff), durationOr(a.opts.MaxBackoff, defaultMaxBackoff)
-	for backoff := initBackoff; ctx.Err() == nil && !a.superseded.Load(); backoff = min(backoff*2, maxBackoff) {
+	for backoff := initBackoff; ctx.Err() == nil && !a.superseded.Load() && !a.revoked.Load(); backoff = min(backoff*2, maxBackoff) {
 		wasConnected := a.connectAndServeDirect(ctx)
 		if wasConnected {
 			backoff = initBackoff
+		}
+		if a.revoked.Load() {
+			markCertRevoked(a.creds.StateDir, clientCertSerialHex(a.creds))
+			return certRevokedError("")
 		}
 		if ctx.Err() != nil || a.superseded.Load() {
 			return nil
@@ -165,6 +173,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		if !sleepWithContext(ctx, wait) {
 			return nil
 		}
+	}
+	if a.revoked.Load() {
+		markCertRevoked(a.creds.StateDir, clientCertSerialHex(a.creds))
+		return certRevokedError("")
 	}
 	return nil
 }

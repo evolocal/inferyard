@@ -1,6 +1,6 @@
 {
   "nodes.switcher.label": "Current machine",
-  "nodes.overview.assets_heading": "Node Models & Engines",
+  "nodes.overview.assets_heading": "Machine Models & Engines",
   "nodes.overview.no_reports_short": "No benchmark reports yet. Run a benchmark anytime.",
   "nodes.switcher.list_aria": "Available machines",
   "nodes.switcher.add": "Add a machine…",
@@ -27,6 +27,9 @@
   "nodes.pairing.refresh": "Refresh pairing code",
   "nodes.pairing.waiting": "Waiting for new machine · Code {code}",
   "nodes.pairing.expired": "Pairing code expired. Refresh to generate a new code.",
+  "nodes.pairing.troubleshoot_title": "Still waiting after 15 seconds?",
+  "nodes.pairing.troubleshoot_body": "Confirm both machines are on the same LAN and Hub port {port} is reachable, or retry with --tsnet (or switch to Cross-Network above).",
+  "nodes.pairing.troubleshoot_switch_tsnet": "Switch to Cross-Network",
   "nodes.pairing.display_name": "Machine name",
   "nodes.pairing.display_name_placeholder": "Shown in the sidebar machine switcher",
   "nodes.pairing.source": "Source: {ip} · {network}",

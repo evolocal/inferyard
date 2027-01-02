@@ -686,20 +686,7 @@ func (s *viewState) serviceDrawersAndDialogs() {
 		k, tk, opt := recentPresetKey(p), pick(trim(p.PresetName) != "", "services.recent.toast.preset_deleted", "services.recent.toast.removed"), destructiveOption{kind: destructiveDeletePreset, id: recentPresetUniqueID(p), label: tr("services.recent.delete_preset.title"), confirmLabel: tr("services.recent.delete_preset.confirm"), prompt: trf("services.recent.delete_preset.prompt", "name", trim(p.PresetName), "model", recentPresetDisplayTitle(p.Model))}
 		s.destructiveDialogModal(opt, s.act(func() { s.pendingDeletePreset = nil; s.deleteRecentPresets([]svcPK{k}, true, tk) }))
 	}, func() { s.pendingDeletePreset = nil })
-	setIf(&s.quitDialog.quitApp, !s.quitDialog.open, false)
-	qBody := func() {
-		act := s.localStandaloneServices()
-		prettyText(pick(len(act) == 1, func() string { return trf("services.quit_dialog.message", "model", s.serviceModelTitle(act[0])) }, func() string { return trf("services.quit_dialog.message_multi", "count", max(1, len(act))) })()).Style(sy.TextColor(design.TokensOf().Color.FgSecondary))
-		callIf(s.anyClientUsesGateway(), func() {
-			prettyText(tr("services.clients.quit_hint")).Key("quit-clients-hint").Style(sy.TextColor(design.TokensOf().Color.FgSecondary))
-		})
-	}
-	qActs := func() {
-		svcLblBtn(true, button, "common.cancel", false, s.act(func() { s.quitDialog.open, s.quitDialog.quitApp, s.quitDialog.appQuitting = false, false, false }))
-		svcLblBtn(true, dangerButton, "services.quit_dialog.stop_all_and_quit", false, s.act(func() { s.confirmQuitWithServicePolicy(false) }))
-		svcLblBtn(true, primaryButton, "services.quit_dialog.keep_and_quit", false, s.act(func() { s.confirmQuitWithServicePolicy(true) }))
-	}
-	alertDialogScaffold(&s.quitDialog.open, alertDialogSpec{Key: "quit-service-confirm-dialog", Title: tr("services.quit_dialog.title"), WidthSpaces: 135, Body: qBody, Actions: qActs})
+	s.renderQuitServiceConfirmDialog()
 	s.extConnCheckDialog()
 	s.processCloseDialog()
 	s.clientsDetailDrawer()

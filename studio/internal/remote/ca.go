@@ -230,10 +230,7 @@ func (ca *certificateAuthority) verifyPeer(certs []*x509.Certificate) (string, e
 		return "", fmt.Errorf("client certificate required")
 	}
 	leaf, nodeID := certs[0], certs[0].Subject.CommonName
-	ca.mu.RLock()
-	revoked, allowed := ca.revoked[nodeID], ca.allowedAfterRevoke[nodeID]
-	ca.mu.RUnlock()
-	if !validTokenID(nodeID) || (revoked && (allowed == "" || leaf.SerialNumber == nil || leaf.SerialNumber.String() != allowed)) {
+	if !validTokenID(nodeID) {
 		return "", fmt.Errorf("node certificate revoked or invalid")
 	}
 	inter := x509.NewCertPool()
@@ -242,6 +239,12 @@ func (ca *certificateAuthority) verifyPeer(certs []*x509.Certificate) (string, e
 	}
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: ca.pool, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return "", fmt.Errorf("verify node certificate: %w", err)
+	}
+	ca.mu.RLock()
+	revoked, allowed := ca.revoked[nodeID], ca.allowedAfterRevoke[nodeID]
+	ca.mu.RUnlock()
+	if revoked && (allowed == "" || leaf.SerialNumber == nil || leaf.SerialNumber.String() != allowed) {
+		return "", fmt.Errorf("%w: node certificate revoked or invalid", ErrNodeCertRevoked)
 	}
 	return nodeID, nil
 }

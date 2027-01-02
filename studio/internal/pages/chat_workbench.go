@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"math"
 	"strconv"
 
 	s "github.com/egoist/mygo/style"
@@ -156,7 +157,7 @@ func (v *viewState) renderChatParamsBody() {
 	if sess == nil {
 		return
 	}
-	if curKey := cmp.Or(sess.ID, "blank"); c.tempInput == "" || c.syncedParamsSessionID != curKey {
+	if curKey := cmp.Or(sess.ID, "blank"); c.syncedParamsSessionID != curKey {
 		v.chatSyncParamInputs()
 	}
 	target := v.activeChatTarget()
@@ -190,27 +191,75 @@ func (v *viewState) renderChatParamsBody() {
 		}
 		vStack(rel.Atomic, swpDo(func() { hRow(rel.Tight, pIn).Style(bH) }, func() { segmentedControlNoClamp(segK, pLbl, &c.samplingPreset, presetOpts).Style(aS) }))
 		host := ui.Column().Key("chat-param-numeric-host").Style(fillMin0, s.Gap(rel.Tight))
-		nf := func(lk, k string, p *string, lo, hi float64, ex bool, df *float64, di *int) {
+		nf := func(lk, ek, k string, p *string, lo, hi float64, ex bool, df *float64, di *int) {
 			lbl := tr(lk)
+			validVal := func(raw string) bool {
+				trimmed := swpTrim(raw)
+				if di != nil {
+					n, err := strconv.Atoi(trimmed)
+					return err == nil && n >= int(lo) && n <= int(hi)
+				}
+				n, err := strconv.ParseFloat(trimmed, 64)
+				return err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && (n > lo || (!ex && n >= lo)) && n <= hi
+			}
 			ui.Field(lbl, func() {
-				bindSignal(p, false, func(val string) {
+				sig := bindSignal(p, true, func(val string) {
 					if di != nil {
 						n, err := strconv.Atoi(swpTrim(val))
 						emitIf(err == nil && n >= int(lo) && n <= int(hi), func() { *di = n; v.chatSaveParams() })
-					} else if n, err := strconv.ParseFloat(swpTrim(val), 64); err == nil && (n > lo || (!ex && n >= lo)) && n <= hi {
+					} else if n, err := strconv.ParseFloat(swpTrim(val), 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && (n > lo || (!ex && n >= lo)) && n <= hi {
 						*df = n
 						v.chatSaveParams()
 					}
 				})
-				studioTextBox(p).Key(k).Style(swpWFill, s.FontFeatures("tnum")).Label(lbl)
+				clampOnSubmit := func() {
+					trimmed := swpTrim(cmp.Or(sig.Peek(), *p))
+					if di != nil {
+						if n, err := strconv.Atoi(trimmed); err == nil {
+							clamped := min(int(hi), max(int(lo), n))
+							*di = clamped
+							*p = strconv.Itoa(clamped)
+						} else {
+							*p = strconv.Itoa(*di)
+						}
+						sig.Set(*p)
+						v.chatSaveParams()
+						v.notify()
+						return
+					}
+					if n, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+						clamped := n
+						if ex && clamped <= lo {
+							clamped = 0.01
+						} else if !ex && clamped < lo {
+							clamped = lo
+						}
+						if clamped > hi {
+							clamped = hi
+						}
+						*df = clamped
+						*p = strconv.FormatFloat(clamped, 'g', 6, 64)
+					} else {
+						*p = strconv.FormatFloat(*df, 'g', 6, 64)
+					}
+					sig.Set(*p)
+					v.chatSaveParams()
+					v.notify()
+				}
+				studioTextBox(p, design.TextBoxOptions{OnSubmit: clampOnSubmit}).Key(k).Style(swpWFill, s.FontFeatures("tnum")).Label(lbl)
+				ui.Dynamic(func() {
+					if !validVal(sig.Get()) {
+						prettyText(tr(ek)).Key(k + "-err").Role(ui.RoleAlert).Style(s.FontSize(t.Type.Caption), s.TextColor(clr.Danger.Fg))
+					}
+				})
 			})
 		}
 		host.Children(func() {
-			gridCols(2, rel.Tight, s.Align(s.End)).Children(func() {
-				nf("chat.params.temperature", "chat-params-temp", &c.tempInput, 0, 2, false, &sp.Temperature, nil)
-				nf("chat.params.top_p", "chat-params-top-p", &c.topPInput, 0, 1, true, &sp.TopP, nil)
+			gridCols(2, rel.Tight, s.Align(s.Start)).Children(func() {
+				nf("chat.params.temperature", "chat.params.err.temperature", "chat-params-temp", &c.tempInput, 0, 2, false, &sp.Temperature, nil)
+				nf("chat.params.top_p", "chat.params.err.top_p", "chat-params-top-p", &c.topPInput, 0, 1, true, &sp.TopP, nil)
 			})
-			nf("chat.params.max_tokens", "chat-params-max-tokens", &c.maxTokensInput, 64, 65536, false, nil, &sp.MaxTokens)
+			nf("chat.params.max_tokens", "chat.params.err.max_tokens", "chat-params-max-tokens", &c.maxTokensInput, 64, 65536, false, nil, &sp.MaxTokens)
 		})
 	})
 }

@@ -140,6 +140,19 @@ func agentContextLabel(n int) string {
 	return pick(n > 0, lbFmt("%gK", float64(n)/1024), "—")
 }
 
+const agentBenchTimeoutMinutes = 20
+
+func agentContextTierETARange(tier int) (int, int) {
+	switch tier {
+	case inferyard.AgentInteractionTier128K:
+		return 5, 12
+	case inferyard.AgentInteractionTier256K:
+		return 10, 20
+	default:
+		return 8, 18
+	}
+}
+
 func agentContextTierRampRange(tier int) string {
 	switch tier {
 	case inferyard.AgentInteractionTier128K:
@@ -453,6 +466,12 @@ func (s *viewState) renderAgentBenchConfigPanel(spec agentConfigPanelSpec) {
 	hWrap(rel.Tight, func() {
 		svgGlyph(remixicon.Code, 14, col.FgSecondary)
 		prettyText(spTxt).Style(st.FontSize(cs), st.TextColor(col.FgSecondary), lbTnum, st.Grow(1), lbMin0)
+	})
+	etaMin, etaMax := agentContextTierETARange(w.context)
+	etaTxt := trf("agent_bench.select.eta_summary", "min", etaMin, "max", etaMax, "timeout", agentBenchTimeoutMinutes)
+	hWrap(rel.Tight, func() {
+		svgGlyph(remixicon.Clock, 14, col.FgSecondary)
+		prettyText(etaTxt).Style(st.FontSize(cs), st.TextColor(col.FgSecondary), lbTnum, st.Grow(1), lbMin0)
 	})
 
 	showNotice := spec.stopAction != nil || (spec.reason != "" && !isQuietAgentBenchSelectionReason(spec.reason))

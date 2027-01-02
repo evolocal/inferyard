@@ -157,6 +157,7 @@ type ResponseState struct {
 	HasFinishReason   bool
 	CompletionTokens  *int64
 	PromptTokens      *int64
+	ReasoningTokens   *int64
 	Content           []string
 	Reasoning         []string
 	AllowToolCalls    bool

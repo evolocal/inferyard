@@ -120,6 +120,7 @@
   "community.space.feedback.category.benchmark": "Benchmark",
   "community.space.feedback.status.open": "Open",
   "community.space.feedback.status.in_progress": "In Progress",
+  "community.space.feedback.status.investigating": "Investigating",
   "community.space.feedback.status.resolved": "Resolved",
   "community.space.feedback.status.closed": "Closed",
   "community.space.confirm.withdraw_title": "Withdraw Submission?",

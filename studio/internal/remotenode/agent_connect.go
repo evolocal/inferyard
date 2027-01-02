@@ -84,6 +84,10 @@ func (a *Agent) connectAndServeDirect(ctx context.Context) bool {
 			conn, hubAddr = c, addr
 			break
 		}
+		if isTLSCertRevokedAlert(err) {
+			a.markCertRevoked(addr, err.Error())
+			return false
+		}
 		if ctx.Err() == nil {
 			log.Warn("remotenode_dial_failed", "hub_addr", addr, "transport", "direct", "has_tsnet_fallback", hasTSNetFallback, "error", err)
 		}
@@ -107,6 +111,10 @@ func (a *Agent) connectAndServeDirect(ctx context.Context) bool {
 					if err == nil {
 						conn, hubAddr, activeDialFn = c, addr, tsSess.Dial
 						break
+					}
+					if isTLSCertRevokedAlert(err) {
+						a.markCertRevoked(addr, err.Error())
+						return false
 					}
 					if ctx.Err() == nil {
 						log.Warn("remotenode_dial_failed", "hub_addr", addr, "transport", "tsnet", "error", err)
@@ -143,7 +151,12 @@ func (a *Agent) connectAndServeDirect(ctx context.Context) bool {
 		return false
 	}
 	if wErr := writer.writeFrame(remote.ControlV2Frame{Type: remote.ControlV2FrameHello, Data: helloData}); wErr != nil {
-		log.Error("remotenode_hello_failed", "hub_addr", hubAddr, "transport", transport, "stage", "write", "error", wErr)
+		_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		if frame, rErr := remote.ReadControlV2Frame(reader); rErr == nil && isCertRevokedFrame(frame) {
+			a.markCertRevoked(hubAddr, frame.Reason)
+		} else {
+			log.Error("remotenode_hello_failed", "hub_addr", hubAddr, "transport", transport, "stage", "write", "error", wErr)
+		}
 		if cErr := conn.Close(); cErr != nil && !errors.Is(cErr, net.ErrClosed) {
 			log.Debug("remotenode_conn_close_failed", "hub_addr", hubAddr, "stage", "hello_write", "error", cErr)
 		}
@@ -193,7 +206,7 @@ func (a *Agent) connectAndServeDirect(ctx context.Context) bool {
 	if a.opts.OnConnected != nil {
 		a.opts.OnConnected(hubAddr)
 	}
-	for readTimeout := durationOr(a.opts.ReadTimeout, defaultReadTimeout); sessionCtx.Err() == nil && !a.superseded.Load(); {
+	for readTimeout := durationOr(a.opts.ReadTimeout, defaultReadTimeout); sessionCtx.Err() == nil && !a.superseded.Load() && !a.revoked.Load(); {
 		if dErr := conn.SetReadDeadline(time.Now().Add(readTimeout)); dErr != nil && sessionCtx.Err() == nil && !errors.Is(dErr, net.ErrClosed) {
 			log.Debug("remotenode_set_read_deadline_failed", "hub_addr", hubAddr, "error", dErr)
 		}
@@ -203,6 +216,7 @@ func (a *Agent) connectAndServeDirect(ctx context.Context) bool {
 				"hub_addr", hubAddr,
 				"transport", transport,
 				"superseded", a.superseded.Load(),
+				"revoked", a.revoked.Load(),
 				"ctx_canceled", sessionCtx.Err() != nil,
 				"error", err,
 			)
@@ -223,10 +237,30 @@ func (a *Agent) connectAndServeDirect(ctx context.Context) bool {
 			if frame.Event == remote.EventPeerSuperseded {
 				log.Info("remotenode_peer_superseded", "hub_addr", hubAddr)
 				a.superseded.Store(true)
+			} else if isCertRevokedFrame(frame) {
+				a.markCertRevoked(hubAddr, frame.Reason)
+				return false
 			}
 		}
 	}
-	return true
+	return !a.revoked.Load()
+}
+
+func isCertRevokedFrame(frame remote.ControlV2Frame) bool {
+	return frame.Type == remote.ControlV2FrameEvent && (frame.Event == remote.EventNodeCertRevoked || frame.Reason == remote.NodeErrorCertRevoked)
+}
+
+func (a *Agent) markCertRevoked(hubAddr, detail string) {
+	if a.revoked.Swap(true) {
+		return
+	}
+	a.logger().Error("remotenode_cert_revoked",
+		"reason", remote.NodeErrorCertRevoked,
+		"hub_addr", hubAddr,
+		"state_dir", a.creds.StateDir,
+		"detail", detail,
+		"action", "node certificate revoked; re-pair with 'inferyardd node join <CODE>'",
+	)
 }
 
 func durationOr(v, fallback time.Duration) time.Duration { return pick(v > 0, v, fallback) }

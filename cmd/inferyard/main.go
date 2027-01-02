@@ -541,26 +541,23 @@ func emitCmdError(cmd string, err error, cfg cmdErrCfg) int {
 			map[string]any{"field": ce.Field, "reason": cmp.Or(redaction.RedactSensitiveText(strings.TrimSpace(ce.Reason)), "invalid_input")})
 	case errors.As(err, &pfe):
 		code := safeReason(cmp.Or(pfe.Code, pfe.Message), "preflight_blocked")
+		rawMsg := cmp.Or(pfe.Message, pfe.Error())
 		logCLIFailure(cmd, exitBlocked, "blocked", code, err)
-		return emitFailure(cmd, exitBlocked, "blocked", code,
-			pick(code == "windows_phase2_live_not_supported", "Windows live experiments are not supported yet", "preflight blocked; verify configuration, identity and service readiness"),
-			safeCauseDetails(code, cmp.Or(pfe.Message, pfe.Error())))
+		return emitFailure(cmd, exitBlocked, "blocked", code, formatPreflightStderr(code, rawMsg), safeCauseDetails(code, rawMsg))
 	case errors.As(err, &hl):
 		code := safeReason(cmp.Or(hl.Code, hl.Message), "preflight_blocked")
+		rawMsg := cmp.Or(hl.Message, hl.Error())
 		logCLIFailure(cmd, exitBlocked, "blocked", code, err)
-		return emitFailure(cmd, exitBlocked, "blocked", code,
-			"preflight blocked; verify configuration, identity and service readiness",
-			safeCauseDetails(code, cmp.Or(hl.Message, hl.Error())))
+		return emitFailure(cmd, exitBlocked, "blocked", code, formatHostLockStderr(code, rawMsg), safeCauseDetails(code, rawMsg))
 	case errors.As(err, &ee):
 		code := safeReason(cmp.Or(ee.Code, ee.Message), "evidence_error")
+		rawMsg := cmp.Or(ee.Message, ee.Error())
 		logCLIFailure(cmd, exitError, "error", code, err)
-		return emitFailure(cmd, exitError, "error", code, "evidence integrity or storage error",
-			safeCauseDetails(code, cmp.Or(ee.Message, ee.Error())))
+		return emitFailure(cmd, exitError, "error", code, formatEvidenceStderr(code, rawMsg), safeCauseDetails(code, rawMsg))
 	case errors.As(err, &aee):
 		code := safeReason(aee.Code, "evidence_error")
 		logCLIFailure(cmd, exitError, "error", code, err)
-		return emitFailure(cmd, exitError, "error", code, "evidence integrity or storage error",
-			safeCauseDetails(code, aee.Error()))
+		return emitFailure(cmd, exitError, "error", code, formatEvidenceStderr(code, aee.Error()), safeCauseDetails(code, aee.Error()))
 	case isOSError(err):
 		if cfg.rawIOStderr {
 			return emitIOError(cmd, err)

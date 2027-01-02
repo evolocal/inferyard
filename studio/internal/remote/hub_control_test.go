@@ -385,7 +385,7 @@ func TestPairingLifecycleLockoutDiscoveryAndCandidateHosts(t *testing.T) {
 	if p1 := decodePairingResponse(t, r1); !p1.OK || p1.NodeID != creds.NodeID {
 		t.Fatalf("p1=%+v", p1)
 	}
-	if p2 := decodePairingResponse(t, r2); p2.OK || p2.Error != "pair_rejected" {
+	if p2 := decodePairingResponse(t, r2); p2.OK || p2.Error != PairingErrorCodeExpired {
 		t.Fatalf("p2=%+v", p2)
 	}
 	if _, ok := h.hub.ActivePairingSession(); ok {
@@ -403,7 +403,7 @@ func TestPairingLifecycleLockoutDiscoveryAndCandidateHosts(t *testing.T) {
 	if _, err := h.hub.DecidePairing(PairingDecision{RequestID: reqRej.RequestID, Option: PairingReject}); !errors.Is(err, ErrPairingRejected) {
 		t.Fatal(err)
 	}
-	if pr := decodePairingResponse(t, rRej); pr.OK || pr.Decision != string(PairingReject) {
+	if pr := decodePairingResponse(t, rRej); pr.OK || pr.Decision != string(PairingReject) || pr.Error != PairingErrorRejected {
 		t.Fatalf("reject resp=%+v", pr)
 	}
 

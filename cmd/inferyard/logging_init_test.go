@@ -43,7 +43,7 @@ func TestCLIEmitCmdErrorStructuredLogAndRedactedCauseDetails(t *testing.T) {
 	if code != exitBlocked {
 		t.Fatalf("exit code = %d, want %d", code, exitBlocked)
 	}
-	if !strings.Contains(stderr, "preflight blocked; verify configuration, identity and service readiness") {
+	if !strings.Contains(stderr, "preflight blocked (endpoint_auth_failed)") || strings.Contains(stderr, "secret-cli-tok-123") {
 		t.Fatalf("unexpected stderr: %q", stderr)
 	}
 	var env map[string]any

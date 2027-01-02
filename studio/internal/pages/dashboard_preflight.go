@@ -19,6 +19,14 @@ var dashBundleDescKeys = map[string]string{
 	inferyard.DefaultBundleVision:  "dashboard.bundle.desc_vision",
 }
 
+var dashBundleWorkloadKeys = map[string]string{
+	inferyard.DefaultBundleCore:    "dashboard.bundle.workload_core",
+	inferyard.DefaultBundlePelican: "dashboard.bundle.workload_pelican",
+	inferyard.DefaultBundleOSOps:   "dashboard.bundle.workload_os_ops",
+	inferyard.DefaultBundleVision:  "dashboard.bundle.workload_vision",
+	"zh-smoke":                     "dashboard.bundle.workload_smoke",
+}
+
 func benchmarkBundleMeta(bundle string) (questions, minMin, maxMin int, known bool) {
 	return benchmarkBundleMetaFor(bundle, benchmarkETAProfile{})
 }
@@ -184,6 +192,9 @@ func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundle
 					tile.OnClick(s.withNotify(func() { next := !s.selectedBundles[name]; s.selectedBundles[name] = next; cbSig.Set(next) })).Children(func() {
 						hWrap(t.Space.Rel.Tight, func() {
 							design.Checkbox(cbSig, name)
+							emitIf(name == inferyard.DefaultBundlePelican, func() {
+								smBadge(tr("dashboard.bundle.badge_unscored"), design.StateNeutral, badgeSoft)
+							})
 							emitIf(showPhase && !(bundle.Phase == "preflight_missing" && s.preflightReady()), func() {
 								ui.Box().Style(style.Grow(1))
 								smBadge(stateLabel(bundle.Phase), bundlePhaseKind(bundle.Phase), badgeSoft)
@@ -194,6 +205,10 @@ func (s *viewState) renderBundlePicker(keyPrefix, requiredSlotKey string, bundle
 						emitIf(desc != "", func() {
 							tipTrunc(capTxt(desc, t.Color.FgSecondary, style.Pretty(true), style.MinWidth(0), style.MaxLines(2)), desc, t.Type.Caption, false)
 						})
+						if wkKey := dashBundleWorkloadKeys[name]; wkKey != "" {
+							wkLine := trf("dashboard.bundle.predicts_workload", "workload", tr(wkKey))
+							tipTrunc(txtOf(wkLine, t.Type.ShellLabel, t.Color.FgTertiary, style.Pretty(true), style.MinWidth(0), style.MaxLines(2)), wkLine, t.Type.ShellLabel, false)
+						}
 						ui.Spacer()
 						metaText := benchmarkBundleMetaTextFor(name, s.benchmarkETAProfile())
 						hCenter(t.Space.Rel.Atomic, func() {

@@ -343,7 +343,7 @@
   "downloads.url_eval.rescue.summary_est": "预计占用 {est}，超出当前设备可运行上限",
   "downloads.url_eval.rescue.summary_generic": "该版本超出当前设备可运行内存上限",
   "downloads.url_eval.rescue.switch_variant": "改选 {variant}",
-  "downloads.url_eval.rescue.switch_node": "切到节点 {node}",
+  "downloads.url_eval.rescue.switch_node": "切到机器 {node}",
   "downloads.url_eval.rescue.force_override": "知晓可能卡顿或崩溃，仍要强制继续",
   "downloads.url_eval.status.heading": "一键任务状态",
   "downloads.url_eval.stage.downloading": "下载中",

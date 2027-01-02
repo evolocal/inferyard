@@ -283,6 +283,7 @@ func TestBenchmarksHistoryAndResumeHeadless(t *testing.T) {
 		s.resumeSource = &src
 		tt := t3Render(t, s.resumeDialog, 960, 720)
 		requireTexts(t, tt, trf("dashboard.resume.heading", "id", "run-res-1"))
+		overlayClickSettle(t, tt, tr("dashboard.resume.advanced_attach_fold"))
 		t3Type(t, tt, tr("dashboard.resume.endpoint_label"), "http://127.0.0.1:8080")
 		requireTexts(t, tt, tr("common.validation.endpoint_pid_pair"))
 		t3ClickCheck(t, tt, tr("dashboard.resume.confirm_button"), func() bool { return s.failure != nil && s.failure.Code == "invalid_request" })
@@ -292,9 +293,7 @@ func TestBenchmarksHistoryAndResumeHeadless(t *testing.T) {
 		requireTexts(t, tt, tr("dashboard.resume.discard_title"))
 		t3ClickCheck(t, tt, tr("dashboard.resume.discard_cancel"), func() bool { return !s.resumeDiscardConfirm && s.resumeSource != nil })
 		overlayClickSettle(t, tt, tr("dashboard.resume.close_button"))
-		t3ClickCheck(t, tt, tr("dashboard.resume.discard_confirm"), func() bool {
-			return s.resumeSource == nil && s.endpoint == "" && s.pid == "" && !s.resumeDiscardConfirm
-		})
+		t3ClickCheck(t, tt, tr("dashboard.resume.discard_confirm"), func() bool { return s.resumeSource == nil && s.endpoint == "" && s.pid == "" && !s.resumeDiscardConfirm })
 		s.failure, s.resumeSource = nil, &src
 		t3Notify(s, tt)
 		click(t, tt, tr("dashboard.resume.confirm_button"))

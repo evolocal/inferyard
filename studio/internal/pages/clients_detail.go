@@ -51,7 +51,7 @@ func (s *viewState) clientPhaseText(cs core.ClientStatus, routes []core.GatewayR
 	case clientconnect.PhaseModelsOutdated:
 		return trf("services.clients.text.models_outdated", "client", name)
 	default:
-		if model := s.effectiveClientDisplayModel(routes); model != "" {
+		if model := formatClientRouteDisplay(s.effectiveClientDisplayModel(routes)); model != "" {
 			return trf("services.clients.text.ready", "client", name, "model", model)
 		}
 		return trf("services.clients.text.ready_no_model", "client", name)
@@ -136,13 +136,6 @@ func (s *viewState) renderClientInlineInspector(cs core.ClientStatus, hasClient 
 			s.renderClientDetailBody(cs, gw, func() {
 				s.renderClientPrimaryCTA(cs, gw)
 			})
-			if cs.CanRestore {
-				cardDivider()
-				hRow(g.Atomic, func() {
-					svgGlyph(remixicon.Check, 13, c.Success.Fg)
-					prettyText(tr("services.clients.inspector.lossless_hint")).Key("clients-inspector-lossless-hint").Style(sy.FontSize(ty.Caption), sy.TextColor(c.FgSecondary), svcGrow0)
-				}).Style(svcFill0, sy.Align(sy.Center))
-			}
 		}).Key("clients-wide-inspector").Role(ui.RoleGroup).Label(tr("services.clients.detail.title"))
 	})
 }
@@ -224,6 +217,7 @@ func (s *viewState) renderClientDetailBody(cs core.ClientStatus, gw core.Gateway
 				s.renderClientAdvanced(cs, isMagpie)
 			})
 		}
+		s.renderClientLosslessHint(cs)
 	})
 }
 
@@ -284,6 +278,7 @@ func (s *viewState) renderClientQuickLaunch(cs core.ClientStatus, routes []core.
 						sy.TextColor(c.FgPrimary), sy.Font("monospace"), svcTNum,
 					).Selectable()
 				})
+				s.renderClientLaunchCLILinkHint(cs.ClientID, launchCmd)
 			})
 		}
 	})

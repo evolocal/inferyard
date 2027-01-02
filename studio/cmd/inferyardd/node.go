@@ -193,6 +193,9 @@ func runNodeConnect(args []string, stderr io.Writer) int {
 	agent, err := remotenode.NewAgent(remotenode.AgentOptions{StateDir: resolvedDir, HubAddrs: hubs.addrs, CLIVersion: effectiveVersion(), Logger: logger})
 	if err != nil {
 		logger.Error("inferyardd_remotenode_init_failed", "state_dir", resolvedDir, "error", err)
+		if errors.Is(err, remotenode.ErrNodeCertRevoked) {
+			return failf(stderr, remotenode.ExitCodeNodeCertRevoked, "remote node agent: %v", err)
+		}
 		return failf(stderr, 1, "init remote node agent: %v", err)
 	}
 	defer func() { _ = agent.Close() }()
@@ -200,6 +203,9 @@ func runNodeConnect(args []string, stderr io.Writer) int {
 	defer stop()
 	if err := agent.Run(ctx); err != nil {
 		logger.Error("inferyardd_remotenode_failed", "state_dir", resolvedDir, "error", err)
+		if errors.Is(err, remotenode.ErrNodeCertRevoked) {
+			return failf(stderr, remotenode.ExitCodeNodeCertRevoked, "remote node agent: %v", err)
+		}
 		return failf(stderr, 1, "remote node agent: %v", err)
 	}
 	logger.Info("inferyardd_remotenode_stopped", "state_dir", resolvedDir)
@@ -324,13 +330,10 @@ func runNodeJoin(args []string, stdout, stderr io.Writer) int {
 	if !noAutostart {
 		joinOpts.AutostartManager = remotenode.NewAutostartManager(resolvedDir)
 	}
-	result, err := remotenode.Join(ctx, joinOpts)
+	result, err := nodeJoinFn(ctx, joinOpts)
 	if err != nil {
-		var pairErr *remotenode.PairingError
-		if errors.As(err, &pairErr) {
-			return failf(stderr, 2, "node join failed (%s): %s", pairErr.Reason, pairErr.Error())
-		}
-		return failf(stderr, 1, "node join failed: %v", err)
+		code, msg := formatNodeJoinError(err)
+		return failf(stderr, code, "%s", msg)
 	}
 	if jsonOutput {
 		return emitJSON(stdout, stderr, "join result", result)

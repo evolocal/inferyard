@@ -82,6 +82,46 @@ inferyard matrix run --plan ./matrix-plan.json --out ./mx-out --prune-raw
 
 也可从 [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) 直接下载独立预编译二进制（覆盖 5 个目标：macOS Apple Silicon / Intel、Linux x64 / ARM64、Windows x64；参数见 [install.sh](scripts/install.sh) / [install.ps1](scripts/install.ps1)），或使用 Go `1.27.4+` 从源码编译（`go build -o inferyard ./cmd/inferyard`）。
 
+### 远端节点守护进程（`inferyardd`）
+
+使用独立 `inferyardd` 守护进程将远端 macOS、Linux 或 Windows 机器接入 InferYard Studio（可从 [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) 下载，或通过 Studio 内 **添加远端机器** 一键脚本安装）：
+
+```sh
+inferyardd node join <6位配对码>                      # 局域网自动发现 Studio Hub 并配置开机自启
+inferyardd node join <6位配对码> --tsnet --hub <tailscale-ip:port> --ca-sha256 <hex>
+inferyardd node connect                              # 前台运行远端节点连接
+inferyardd node autostart install                    # 安装当前用户后台自启动
+inferyardd node autostart uninstall                  # 卸载当前用户后台自启动
+```
+
+### 独立 MCP 服务（`inferyard mcp`）
+
+在未安装 Studio 的无头或纯终端环境下，可通过 `inferyard mcp` 直接以 stdio 模式启动独立 Model Context Protocol（MCP）服务，并在 MCP 客户端中配置：
+
+```json
+{
+  "mcpServers": {
+    "inferyard": {
+      "command": "inferyard",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+如使用桌面端 InferYard Studio，建议连接 Studio 内置的实时工作区 MCP 桥接（`inferyard-studio mcp`），详见 [studio/README.md#local-mcp-server](studio/README.md#local-mcp-server)。
+
+### 卸载
+
+- **macOS 与 Linux：**
+  1. 如已启用 `inferyardd` 自启动，先执行 `inferyardd node autostart uninstall`。
+  2. 删除 CLI / 守护进程二进制（`rm -f ~/.local/bin/inferyard ~/.local/bin/inferyardd`，或自定义 `--dir` 中的文件）；如安装了 Studio，将 `InferYard Studio.app` 移至废纸篓（macOS）或卸载对应 Linux 安装包。
+  3. *（可选）* 删除本地工作区与配置（`rm -rf ~/.inferyard`，以及 macOS 上的 `~/Library/Application Support/InferYard Studio` 或 Linux 上的 `~/.config/InferYard Studio`），并从 `~/.zshrc`、`~/.bashrc` 或 `fish` 中移除对应的 `PATH` 配置。
+- **Windows：**
+  1. 如已启用 `inferyardd` 自启动，先执行 `inferyardd node autostart uninstall`。
+  2. 通过 **设置 → 应用 → 安装的应用** 卸载 InferYard Studio；独立 CLI 版可直接删除 `%LOCALAPPDATA%\inferyard\bin\inferyard.exe` 并从用户 `PATH` 中移除 `%LOCALAPPDATA%\inferyard\bin`。
+  3. *（可选）* 删除 `%USERPROFILE%\.inferyard` 与 `%APPDATA%\InferYard Studio`。
+
 ## 内置测评题集
 
 每个题集都对应明确的工作负载预测边界，而非笼统的“模型质量”。任何新增内置、独立或扩展题集都必须通过 `predicts_workload` 说明它预测哪个真实工作负载。

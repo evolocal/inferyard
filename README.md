@@ -82,6 +82,46 @@ inferyard matrix run --plan ./matrix-plan.json --out ./mx-out --prune-raw
 
 Prebuilt standalone binaries (5 targets: macOS Apple Silicon/Intel, Linux x64/ARM64, Windows x64) are also available on [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) (see [install.sh](scripts/install.sh) / [install.ps1](scripts/install.ps1) for options), or build from source with Go `1.27.4+` (`go build -o inferyard ./cmd/inferyard`).
 
+### Remote node daemon (`inferyardd`)
+
+Pair a remote macOS, Linux, or Windows machine with InferYard Studio using the standalone `inferyardd` daemon (available on [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) or installed via Studio's **Add Remote Machine** one-liner):
+
+```sh
+inferyardd node join <6-digit-code>                  # Auto-discover Studio Hub on LAN and install autostart
+inferyardd node join <6-digit-code> --tsnet --hub <tailscale-ip:port> --ca-sha256 <hex>
+inferyardd node connect                              # Run agent in the foreground
+inferyardd node autostart install                    # Install per-user background autostart
+inferyardd node autostart uninstall                  # Remove per-user background autostart
+```
+
+### Standalone MCP server (`inferyard mcp`)
+
+For headless or CLI-only setups without Studio, `inferyard mcp` exposes a stdio Model Context Protocol (MCP) server directly from the CLI. Point any MCP client at `inferyard mcp`:
+
+```json
+{
+  "mcpServers": {
+    "inferyard": {
+      "command": "inferyard",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+When using InferYard Studio, connect to Studio's live workspace MCP bridge (`inferyard-studio mcp`) instead — see [studio/README.md#local-mcp-server](studio/README.md#local-mcp-server).
+
+### Uninstall
+
+- **macOS & Linux:**
+  1. If `inferyardd` autostart was installed, run `inferyardd node autostart uninstall`.
+  2. Remove the CLI / daemon binaries (`rm -f ~/.local/bin/inferyard ~/.local/bin/inferyardd`, or from your custom `--dir`) and remove InferYard Studio if installed (move `InferYard Studio.app` to Trash on macOS or remove the Linux package).
+  3. *(Optional)* Delete local workspace/data (`rm -rf ~/.inferyard` and `~/Library/Application Support/InferYard Studio` on macOS or `~/.config/InferYard Studio` on Linux) and remove the `PATH` line added to `~/.zshrc`, `~/.bashrc`, or `fish`.
+- **Windows:**
+  1. If `inferyardd` autostart was installed, run `inferyardd node autostart uninstall`.
+  2. Uninstall InferYard Studio from **Settings → Apps → Installed apps**, or delete `%LOCALAPPDATA%\inferyard\bin\inferyard.exe` (and remove `%LOCALAPPDATA%\inferyard\bin` from user `PATH`) for standalone installs.
+  3. *(Optional)* Delete `%USERPROFILE%\.inferyard` and `%APPDATA%\InferYard Studio`.
+
 ## Built-in task sets
 
 Each task set targets a specific real-world workload rather than a vague "model quality" label. Every new built-in, standalone, or external task set must declare `predicts_workload` stating what real workload it predicts.
