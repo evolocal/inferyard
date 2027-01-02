@@ -32,13 +32,22 @@ func insufficientDiskSpaceError(modelBytes, freeBytes int64) *ApiError {
 	}
 }
 
+func localDiskFreeForRoot(root string, fallback *int64) *int64 {
+	if strings.TrimSpace(root) != "" {
+		if free := localDiskFreeBytesFn(root); free != nil {
+			return free
+		}
+		if free := localDiskFreeBytesFn(filepath.Dir(root)); free != nil {
+			return free
+		}
+	}
+	return fallback
+}
+
 func (s *Service) localModelDiskFreeBytes() *int64 {
 	u := s.userSettings()
 	if root := s.modelsRoot(u); root != nil && strings.TrimSpace(*root) != "" {
-		if free := localDiskFreeBytesFn(*root); free != nil {
-			return free
-		}
-		if free := localDiskFreeBytesFn(filepath.Dir(*root)); free != nil {
+		if free := localDiskFreeForRoot(*root, nil); free != nil {
 			return free
 		}
 	}

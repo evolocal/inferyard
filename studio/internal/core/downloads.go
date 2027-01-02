@@ -475,7 +475,9 @@ func (s *Service) startTransferDownload(kind, sourceURL, reqSource, reqOutName, 
 			return existing, nil
 		}
 	}
-	s.cleanupSwitchedMirrorDirLocked(root, retry)
+	if s.cleanupSwitchedMirrorDirLocked(root, retry) && kind == "model" {
+		freeDisk = localDiskFreeForRoot(root, freeDisk)
+	}
 	outName, dir, resume, partBytes, failure := s.resolveOutputWithRetryLocked(root, kind, u, sourceURL, reqOutName, pickStr(preferredBase != "" && ValidDownloadName(preferredBase), preferredBase, SuggestDownloadSlug(kind, sourceURL)), retry)
 	if failure != nil {
 		return DownloadTask{}, failure

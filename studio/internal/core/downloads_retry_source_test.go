@@ -236,3 +236,83 @@ func TestRetryDownloadDiskPreflightDeductsPreservedPartBytesOnResume(t *testing.
 		return false
 	})
 }
+
+func TestRetryDownloadMirrorSwitchReSamplesDiskAfterCleaningOldParts(t *testing.T) {
+	entry := findDualMirrorCatalogModel(t)
+	ws := initTestWorkspace(t)
+	s := newTestService(t, ws)
+
+	totalBytes := entry.Bytes
+	if totalBytes <= 0 {
+		totalBytes = 10 * catalog.GiB
+	}
+	requiredFull := catalog.DefaultMinDiskBytes(totalBytes)
+	reclaimedBytes := int64(4 * catalog.GiB)
+	baseFreeAfterClean := requiredFull + catalog.GiB
+
+	oldDir := filepath.Join(ws, "models", "mirror-reclaim-model")
+	if err := os.MkdirAll(oldDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldPart := filepath.Join(oldDir, "stale.gguf.part")
+	f, err := os.Create(oldPart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(reclaimedBytes); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(SetTestLocalDiskFreeBytes(func(string) *int64 {
+		used := int64(0)
+		if info, sErr := os.Stat(oldPart); sErr == nil {
+			used = info.Size()
+		}
+		return ptr(baseFreeAfterClean - used)
+	}))
+
+	s.mu.Lock()
+	s.downloads = append(s.downloads, &downloadEntry{
+		Task: DownloadTask{
+			TaskId:     "failed-hf-mirror",
+			Kind:       "model",
+			State:      "failed",
+			SourceUrl:  entry.URL,
+			OutName:    "mirror-reclaim-model",
+			OutDir:     oldDir,
+			TotalBytes: ptr(totalBytes),
+		},
+	})
+	s.mu.Unlock()
+
+	if _, apiErr := s.UpdateSettings(map[string]json.RawMessage{
+		"download_source": json.RawMessage(`"modelscope"`),
+	}); apiErr != nil {
+		t.Fatalf("UpdateSettings: %+v", apiErr)
+	}
+
+	t.Cleanup(SetTestAcquireModel(func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
+		if opts.Source != entry.MirrorURL {
+			t.Errorf("got source %q, want %q", opts.Source, entry.MirrorURL)
+		}
+		mustWriteFile(t, filepath.Join(opts.OutDir, "model.gguf"), []byte("GGUF"), 0o600)
+		return map[string]any{"bytes": totalBytes, "sha256": strings.Repeat("c", 64)}, nil
+	}))
+
+	retried, apiErr := s.RetryDownload("failed-hf-mirror")
+	if apiErr != nil {
+		t.Fatalf("expected mirror-switch retry to pass after reclaiming old .part bytes, got %+v", apiErr)
+	}
+	pollUntilCond(t, 5*time.Second, func() bool {
+		for _, d := range s.Downloads() {
+			if d.TaskId == retried.TaskId && d.State == "done" {
+				return true
+			}
+		}
+		return false
+	})
+}

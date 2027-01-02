@@ -56,18 +56,18 @@ func (s *Service) retryModelDownload(task DownloadTask, tokenEnv string, allowUn
 	return s.startTransferDownload("model", srcURL, reqURL, "", "", "", tokenEnv, allowUnsafe, 0, "", nil, retry, s.download)
 }
 
-func (s *Service) cleanupSwitchedMirrorDirLocked(root string, retry *downloadRetrySpec) {
+func (s *Service) cleanupSwitchedMirrorDirLocked(root string, retry *downloadRetrySpec) bool {
 	if retry == nil || !retry.switchedMirror {
-		return
+		return false
 	}
 	prevDir := strings.TrimSpace(retry.prevOutDir)
 	retry.prevOutDir = ""
 	if prevDir == "" {
-		return
+		return false
 	}
 	prev, err := Resolve(root, prevDir)
 	if err != nil {
-		return
+		return false
 	}
 	if slices.ContainsFunc(s.downloads, func(o *downloadEntry) bool {
 		if o.Task.State != "downloading" && o.Task.State != "done" {
@@ -79,19 +79,23 @@ func (s *Service) cleanupSwitchedMirrorDirLocked(root string, retry *downloadRet
 		resolved, rErr := Resolve(root, o.Task.OutDir)
 		return rErr == nil && resolved == prev
 	}) {
-		return
+		return false
 	}
 	canClean, _ := inspectResumeDirectory(prev)
 	if !canClean {
-		return
+		return false
 	}
 	entries, rErr := os.ReadDir(prev)
 	if rErr != nil {
-		return
+		return false
 	}
+	removed := false
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".part") {
-			_ = os.Remove(filepath.Join(prev, e.Name()))
+			if os.Remove(filepath.Join(prev, e.Name())) == nil {
+				removed = true
+			}
 		}
 	}
+	return removed
 }
