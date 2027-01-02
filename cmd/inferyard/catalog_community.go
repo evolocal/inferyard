@@ -259,13 +259,10 @@ func handleAuthLogin(a *parsedOpts) int {
 		NoBrowser:   noBrowser,
 		OpenBrowser: authOpenBrowserFn,
 		OnAuthURL: func(authURL string, callbackPort int) {
-			_, _ = fmt.Fprintf(os.Stderr, "Open this URL to sign in with GitHub:\n  %s\nWaiting for OAuth callback on http://127.0.0.1:%d/auth/callback\n", authURL, callbackPort)
-			if noBrowser {
-				_, _ = fmt.Fprintf(os.Stderr, "Headless / SSH session: forward the callback port from your local machine:\n  ssh -L %d:127.0.0.1:%d <host>\n", callbackPort, callbackPort)
-			}
+			_, _ = fmt.Fprintf(os.Stderr, "Open this URL to sign in with GitHub:\n  %s\nWaiting for OAuth callback on http://127.0.0.1:%d/auth/callback\nHeadless / SSH session: forward the callback port from your local machine:\n  ssh -L %d:127.0.0.1:%d <host>\n", authURL, callbackPort, callbackPort, callbackPort)
 		},
-		OnBrowserOpenError: func(openErr error, _ string, callbackPort int) {
-			_, _ = fmt.Fprintf(os.Stderr, "Warning: could not open browser automatically (%v). Open the URL above manually; still waiting for callback.\nHeadless / SSH session: forward the callback port from your local machine:\n  ssh -L %d:127.0.0.1:%d <host>\n", openErr, callbackPort, callbackPort)
+		OnBrowserOpenError: func(openErr error, _ string, _ int) {
+			_, _ = fmt.Fprintf(os.Stderr, "Warning: could not open browser automatically (%v). Open the URL above manually; still waiting for callback.\n", openErr)
 		},
 	}, authLoginHTTPClient)
 	if err != nil {

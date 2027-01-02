@@ -94,6 +94,35 @@ func TestBenchmarkDeepLinkHandlingAndResume(t *testing.T) {
 			t.Fatalf("expected unapplied env/request_params toast containing LLAMA_FLASH and draft_len, got %v", msgs)
 		}
 	})
+
+	t.Run("placeholder_mmproj_stripped_from_runtime_extra_args_and_pending_slots_do_not_block_each_other", func(t *testing.T) {
+		s := newRegistryState("overview",
+			[]core.EngineAsset{{Name: "llama-cpp-b5000", Family: "llama-cpp", Backend: "metal"}},
+			nil,
+		)
+		s.ctx = t.Context()
+		_, req := s.buildLaunchRecipePresetAndRequest(
+			core.ModelAsset{Name: "Qwen3-VL-8B.gguf", Format: "gguf", Available: true, Path: "/models/Qwen3-VL-8B.gguf"},
+			"llama-cpp-b5000", "llama-cpp",
+			community.DeepLinkLaunchTarget{ArtifactID: "Qwen3-VL-8B.gguf", Engine: "llama-cpp", ExtraArgs: []string{"--mmproj", "<mmproj>", "--mmproj=<mmproj>", "-fa", "on"}},
+		)
+		if slices.Contains(req.ExtraArgs, "--mmproj") || slices.Contains(req.ExtraArgs, "<mmproj>") || slices.Contains(req.ExtraArgs, "--mmproj=<mmproj>") {
+			t.Fatalf("placeholder --mmproj leaked into runtime ExtraArgs: %v", req.ExtraArgs)
+		}
+		if !slices.Equal(req.ExtraArgs, []string{"-fa", "on"}) {
+			t.Fatalf("expected remaining flags preserved, got %v", req.ExtraArgs)
+		}
+
+		s.handleLaunchDeepLink("inferyard://launch?artifact_id=OldMissing.gguf&engine=llama-cpp")
+		s.handleLaunchDeepLink("inferyard://benchmark?artifact_id=Qwen3-8B.gguf&engine=llama-cpp&suite=zh-core")
+		if s.community.pendingLaunchRecipe != nil || s.pendingBenchmarkRecipe == nil {
+			t.Fatalf("expected benchmark link to replace pending launch link: launch=%v bench=%v", s.community.pendingLaunchRecipe, s.pendingBenchmarkRecipe)
+		}
+		s.registry.Models = []core.ModelAsset{{Name: "Qwen3-8B.gguf", Format: "gguf", Available: true, Path: "/models/Qwen3-8B.gguf"}}
+		if !s.consumePendingDeepLinkRecipeIfReady() || s.selected != "benchmarks" {
+			t.Fatalf("expected pending benchmark resumed on install, page=%q", s.selected)
+		}
+	})
 }
 
 func TestLeaderboardParitySmokeSecurityAndTrackBadgesHeadless(t *testing.T) {

@@ -72,26 +72,6 @@ func hasVisionMarkerInText(raw string) bool {
 	return false
 }
 
-func hasSiblingMMProjFile(modelPath string) bool {
-	if strings.TrimSpace(modelPath) == "" {
-		return false
-	}
-	entries, err := os.ReadDir(filepath.Dir(modelPath))
-	if err != nil {
-		return false
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		low := strings.ToLower(e.Name())
-		if strings.Contains(low, "mmproj") && strings.HasSuffix(low, ".gguf") {
-			return true
-		}
-	}
-	return false
-}
-
 func directoryConfigVisionState(dirPath string) (known bool, hasVision bool) {
 	if strings.TrimSpace(dirPath) == "" {
 		return false, false
@@ -119,7 +99,7 @@ func directoryConfigVisionState(dirPath string) (known bool, hasVision bool) {
 	if hasVisionMarkerInText(mt) {
 		return true, true
 	}
-	if strings.TrimSpace(mt) != "" || cfg["architectures"] != nil {
+	if norm := strings.ToLower(strings.TrimSpace(mt)); norm != "" && textOnlyArchSet[norm] {
 		return true, false
 	}
 	return false, false
@@ -175,11 +155,11 @@ func matchBundledCatalogModelForAsset(m core.ModelAsset) *catalog.RawModel {
 	return nil
 }
 
-func modelMissingMMProjForVision(m core.ModelAsset) bool {
+func modelMissingMMProjForVision(m core.ModelAsset, isRemote bool) bool {
 	if strings.EqualFold(strings.TrimSpace(m.Reason), "mmproj_companion_missing") {
 		return true
 	}
-	if strings.TrimSpace(m.Path) == "" {
+	if isRemote || strings.TrimSpace(m.Path) == "" {
 		return false
 	}
 	comp := config.ResolveModelCompanions(m.Path)
@@ -188,7 +168,7 @@ func modelMissingMMProjForVision(m core.ModelAsset) bool {
 	}
 	if m.Format == "gguf" && len(comp.MMProjPaths) == 0 {
 		if info, err := os.Stat(m.Path); err == nil && !info.IsDir() {
-			if !hasSiblingMMProjFile(m.Path) && hasVisionMarkerInText(m.Name+" "+m.Architecture+" "+filepath.Base(m.Path)) {
+			if hasVisionMarkerInText(m.Name + " " + m.Architecture + " " + filepath.Base(m.Path)) {
 				return true
 			}
 		}
@@ -196,24 +176,21 @@ func modelMissingMMProjForVision(m core.ModelAsset) bool {
 	return false
 }
 
-func isKnownTextOnlyModelForVision(m core.ModelAsset) bool {
-	if m.Path != "" {
+func isKnownTextOnlyModelForVision(m core.ModelAsset, isRemote bool) bool {
+	if !isRemote && m.Path != "" {
 		comp := config.ResolveModelCompanions(m.Path)
 		if len(comp.MMProjPaths) > 0 || comp.HasMissingMMProj() {
 			return false
 		}
-		if m.Format == "gguf" && hasSiblingMMProjFile(m.Path) {
-			return false
+		if m.Format == "directory" {
+			if known, hasVis := directoryConfigVisionState(m.Path); known {
+				return !hasVis
+			}
 		}
-	}
-	if m.Format == "directory" {
-		if known, hasVis := directoryConfigVisionState(m.Path); known {
-			return !hasVis
-		}
-	}
-	if m.Format == "strata_pack" {
-		if known, hasVis := strataPackVisionState(m.Path); known {
-			return !hasVis
+		if m.Format == "strata_pack" {
+			if known, hasVis := strataPackVisionState(m.Path); known {
+				return !hasVis
+			}
 		}
 	}
 	if hasVisionMarkerInText(m.Name + " " + m.Architecture) {
@@ -248,16 +225,10 @@ func stripLanguageOnlyArgs(args []string) ([]string, bool) {
 }
 
 func (s *viewState) splashLanguageOnlySources(modelName, engineName string) (editable bool, runningService bool) {
-	if s.serviceParams.model == modelName && s.serviceParams.engine == engineName {
+	if s.serviceParams.open && s.serviceParams.model == modelName && s.serviceParams.engine == engineName {
 		ux, _ := splitExtraArgs(s.serviceParams.extraArgsText)
 		if s.serviceParams.splashLanguageOnly || extraArgsContainLanguageOnly(ux) {
 			editable = true
-		}
-	}
-	for _, p := range s.activeRecentServices() {
-		if p.Model == modelName && p.Engine == engineName && extraArgsContainLanguageOnly(p.ExtraArgs) {
-			editable = true
-			break
 		}
 	}
 	if svc, ok := s.reusableStandaloneService(modelName, engineName); ok && extraArgsContainLanguageOnly(svc.ExtraArgs) {
@@ -267,33 +238,11 @@ func (s *viewState) splashLanguageOnlySources(modelName, engineName string) (edi
 }
 
 func (s *viewState) removeSplashLanguageOnlyForBenchmark(modelName, engineName string) {
-	if s.serviceParams.model == modelName && s.serviceParams.engine == engineName {
+	if s.serviceParams.open && s.serviceParams.model == modelName && s.serviceParams.engine == engineName {
 		s.serviceParams.splashLanguageOnly = false
 		if ux, ok := splitExtraArgs(s.serviceParams.extraArgsText); ok {
 			if stripped, changed := stripLanguageOnlyArgs(ux); changed {
 				s.serviceParams.extraArgsText = strings.Join(stripped, " ")
-			}
-		}
-	}
-	for i := range s.recentServices {
-		p := &s.recentServices[i]
-		if p.Model == modelName && p.Engine == engineName {
-			if stripped, changed := stripLanguageOnlyArgs(p.ExtraArgs); changed {
-				p.ExtraArgs = stripped
-				if s.service != nil {
-					_ = s.service.SaveServicePreset(*p)
-				}
-			}
-		}
-	}
-	if s.remoteView() && s.nodes.recentServices != nil {
-		id := s.activeNodeID()
-		list := s.nodes.recentServices[id]
-		for i := range list {
-			if list[i].Model == modelName && list[i].Engine == engineName {
-				if stripped, changed := stripLanguageOnlyArgs(list[i].ExtraArgs); changed {
-					list[i].ExtraArgs = stripped
-				}
 			}
 		}
 	}
@@ -303,30 +252,31 @@ func (s *viewState) evaluateBenchmarkVisionPreflight(checked []string) visionPre
 	if s == nil || !slices.Contains(checked, inferyard.DefaultBundleVision) {
 		return visionPreflightIssue{}
 	}
-	m := s.selectedModel()
-	eng := s.selectedEngineAsset()
-	if m == nil || eng == nil {
+	m, hasM := s.findModelAsset(s.model)
+	eng, hasE := s.findEngineAsset(s.engine)
+	if !hasM || !hasE {
 		return visionPreflightIssue{}
 	}
-	if modelMissingMMProjForVision(*m) {
+	isRemote := s.remoteView()
+	if modelMissingMMProjForVision(m, isRemote) {
 		return visionPreflightIssue{
 			Kind:    visionBlockMissingMMProj,
 			Message: tr("dashboard.vision_preflight.missing_mmproj"),
 		}
 	}
-	if isKnownTextOnlyModelForVision(*m) {
+	if isKnownTextOnlyModelForVision(m, isRemote) {
 		return visionPreflightIssue{
 			Kind:    visionBlockTextOnly,
 			Message: trf("dashboard.vision_preflight.text_only", "model", m.Name),
 		}
 	}
 	fam := cmp.Or(strings.TrimSpace(eng.Family), s.serviceParamsEngineFamily(eng.Name))
-	if strings.EqualFold(fam, "mlx-lm") && !core.EngineHasMLXVLM(*eng) {
+	if strings.EqualFold(fam, "mlx-lm") && !core.EngineHasMLXVLM(eng) {
 		return visionPreflightIssue{
 			Kind:            visionBlockMLXVLMRequired,
 			Message:         trf("dashboard.vision_preflight.mlx_vlm_required", "version", engines.MinMLXVLMVersion),
-			RepairEngine:    *eng,
-			CanRepairMLXVLM: s.isMLXLMRepairable(s.remoteView(), *eng),
+			RepairEngine:    eng,
+			CanRepairMLXVLM: s.isMLXLMRepairable(isRemote, eng),
 		}
 	}
 	if strings.EqualFold(fam, "splash") {

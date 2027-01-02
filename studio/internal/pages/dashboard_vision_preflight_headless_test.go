@@ -3,6 +3,7 @@ package pages
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -176,23 +177,36 @@ func TestVisionPreflightSplashLanguageOnlyBlockedWithRemove(t *testing.T) {
 	model := core.ModelAsset{Name: "Qwen3-VL-8B-Q4_K_M.gguf", Format: "gguf", Available: true, Path: ggufPath}
 	s := newVisionPreflightBenchState(t, eng, model)
 	s.recentServices = []core.ServicePreset{{
-		Model:     model.Name,
-		Engine:    eng.Name,
-		ExtraArgs: []string{"--kv-format", "bf16", "--language-only"},
+		PresetName: "coding",
+		Model:      model.Name,
+		Engine:     eng.Name,
+		ExtraArgs:  []string{"--kv-format", "bf16", "--language-only"},
 	}}
+	if s.benchmarkVisionBlocked(s.checkedBundles()) {
+		t.Fatal("unrelated saved preset with --language-only must NOT block fresh benchmark")
+	}
+
+	s.serviceParams.open = true
+	s.serviceParams.model = model.Name
+	s.serviceParams.engine = eng.Name
+	s.serviceParams.splashLanguageOnly = true
+	s.serviceParams.extraArgsText = "--kv-format bf16 --language-only"
 
 	tt := renderThemed(s.reactiveSection(s.candidateFields), 1120, 1200)
 	defer tt.Close()
 	settleFrames(tt)
 
 	if !s.benchmarkVisionBlocked(s.checkedBundles()) {
-		t.Fatal("expected Splash with --language-only to block zh-vision")
+		t.Fatal("expected open Splash draft with --language-only to block zh-vision")
 	}
 	requireTexts(t, tt, tr("dashboard.vision_preflight.splash_language_only"), tr("dashboard.vision_preflight.action.remove_language_only"))
 	click(t, tt, tr("dashboard.vision_preflight.action.remove_language_only"))
 	settleFrames(tt)
 	if s.benchmarkVisionBlocked(s.checkedBundles()) {
-		t.Fatal("expected Splash unblocked after removing --language-only")
+		t.Fatal("expected Splash unblocked after removing --language-only from active draft")
+	}
+	if !slices.Contains(s.recentServices[0].ExtraArgs, "--language-only") {
+		t.Fatal("unrelated saved preset must remain untouched")
 	}
 	startBtn := requireRole(t, tt, ui.RoleButton, tr("dashboard.candidate.start"))
 	if startBtn.Disabled {
@@ -228,5 +242,21 @@ func TestVisionPreflightValidVisionModelPassesUnblocked(t *testing.T) {
 	sCustom := newVisionPreflightBenchState(t, customEng, customModel)
 	if sCustom.benchmarkVisionBlocked(sCustom.checkedBundles()) {
 		t.Fatal("expected unknown custom model without text-only metadata NOT to false-positive block zh-vision")
+	}
+
+	unknownDir := t.TempDir()
+	writeTestFile(t, filepath.Join(unknownDir, "config.json"), []byte(`{"model_type":"custom_v2","architectures":["CustomForConditionalGeneration"]}`))
+	sUnknownDir := newVisionPreflightBenchState(t, eng, core.ModelAsset{Name: "custom-mlx", Format: "directory", QuantFormat: "mlx", Available: true, Path: unknownDir})
+	if sUnknownDir.benchmarkVisionBlocked(sUnknownDir.checkedBundles()) {
+		t.Fatal("expected unknown directory model_type NOT to be misclassified as text-only")
+	}
+
+	siblingDir := t.TempDir()
+	textGGUF := filepath.Join(siblingDir, "Qwen3-8B-Q4_K_M.gguf")
+	writeTestFile(t, textGGUF, []byte("GGUF"))
+	writeTestFile(t, filepath.Join(siblingDir, "mmproj-LLaVA.gguf"), []byte("GGUF"))
+	sSibling := newVisionPreflightBenchState(t, customEng, core.ModelAsset{Name: "Qwen3-8B-Q4_K_M.gguf", Architecture: "qwen3", Format: "gguf", Path: textGGUF, Available: true})
+	if !sSibling.benchmarkVisionBlocked(sSibling.checkedBundles()) {
+		t.Fatal("expected unrelated sibling mmproj NOT to bypass qwen3 text-only gate")
 	}
 }

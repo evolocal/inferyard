@@ -34,13 +34,17 @@ func (s *viewState) applyBenchmarkDeepLinkTarget(target community.DeepLinkBenchm
 	modelAsset, found := s.resolveInstalledModelForRecipe(target.ArtifactID, target.Title)
 	secTarget := community.DeepLinkLaunchTarget{ArtifactID: target.ArtifactID, Title: target.Title}
 	if s.checkLaunchRecipeSecurity(secTarget, pick(found, &modelAsset, (*core.ModelAsset)(nil))) {
+		s.community.pendingLaunchRecipe = nil
 		s.pendingBenchmarkRecipe = nil
+		s.pendingDeepLinkNodeID = ""
 		return
 	}
 	if !found {
 		query := cmp.Or(strings.TrimSpace(target.Title), strings.TrimSpace(target.ArtifactID))
 		cp := target
+		s.community.pendingLaunchRecipe = nil
 		s.pendingBenchmarkRecipe = &cp
+		s.pendingDeepLinkNodeID = s.activeNodeID()
 		s.browseModels("all", "")
 		if query != "" {
 			s.modelLibrary.catalogQuery = query
@@ -48,7 +52,9 @@ func (s *viewState) applyBenchmarkDeepLinkTarget(target community.DeepLinkBenchm
 		s.enqueueStatusToast(trf("community.benchmark.deeplink.missing_model", "model", cmp.Or(query, "model")))
 		return
 	}
+	s.community.pendingLaunchRecipe = nil
 	s.pendingBenchmarkRecipe = nil
+	s.pendingDeepLinkNodeID = ""
 	engineName := ""
 	if strings.TrimSpace(target.Engine) != "" {
 		if engAsset, ok := s.resolveInstalledEngineAssetForRecipe(target.Engine); ok && s.compatibleBenchmarkEngineForView(modelAsset, engAsset) {

@@ -338,6 +338,7 @@ func (s *viewState) applyRefreshNodeAndProgress(b refreshBatch, mask refreshMask
 	s.ready = b.ready
 	if b.nodeSnap.valid {
 		s.applyNodeStateSnapshot(b.nodeSnap)
+		emitIf(s.remoteView(), func() { s.consumePendingDeepLinkRecipeIfReady() })
 	} else if s.isHeadlessView() {
 		s.syncNodeState()
 	}

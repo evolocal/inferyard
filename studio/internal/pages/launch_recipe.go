@@ -305,15 +305,47 @@ func (s *viewState) resolveInstalledEngineAssetForRecipe(wanted string) (core.En
 	return core.EngineAsset{}, false
 }
 
+func stripPlaceholderProjectorArgs(args []string) []string {
+	if len(args) == 0 {
+		return args
+	}
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		tok := strings.TrimSpace(args[i])
+		if strings.EqualFold(tok, "--mmproj") {
+			if i+1 < len(args) && strings.TrimSpace(args[i+1]) == "<mmproj>" {
+				i++
+				continue
+			}
+			if i+1 >= len(args) {
+				continue
+			}
+		}
+		if key, val, hasEq := strings.Cut(tok, "="); hasEq && strings.EqualFold(strings.TrimSpace(key), "--mmproj") && strings.TrimSpace(val) == "<mmproj>" {
+			continue
+		}
+		out = append(out, args[i])
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunchTarget, directStart bool) {
 	modelAsset, found := s.resolveInstalledModelForRecipe(target.ArtifactID, target.Title)
 	if s.checkLaunchRecipeSecurity(target, pick(found, &modelAsset, (*core.ModelAsset)(nil))) {
+		s.community.pendingLaunchRecipe = nil
+		s.pendingBenchmarkRecipe = nil
+		s.pendingDeepLinkNodeID = ""
 		return
 	}
 	if !found {
 		query := cmp.Or(strings.TrimSpace(target.Title), strings.TrimSpace(target.ArtifactID))
 		cp := target
 		s.community.pendingLaunchRecipe = &cp
+		s.pendingBenchmarkRecipe = nil
+		s.pendingDeepLinkNodeID = s.activeNodeID()
 		s.browseModels("all", "")
 		if query != "" {
 			s.modelLibrary.catalogQuery = query
@@ -322,6 +354,8 @@ func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunc
 		return
 	}
 	s.community.pendingLaunchRecipe = nil
+	s.pendingBenchmarkRecipe = nil
+	s.pendingDeepLinkNodeID = ""
 	engAsset, engFound := s.resolveInstalledEngineAssetForRecipe(target.Engine)
 	engineName := cmp.Or(engAsset.Name, target.Engine)
 	family := cmp.Or(engAsset.Family, s.serviceParamsEngineFamily(engineName))
@@ -343,7 +377,7 @@ func (s *viewState) launchCommunityRecipeWithMode(target community.DeepLinkLaunc
 
 func (s *viewState) buildLaunchRecipePresetAndRequest(modelAsset core.ModelAsset, engineName, family string, target community.DeepLinkLaunchTarget) (core.ServicePreset, core.StandaloneStartRequest) {
 	formal := target.Formal && (family == "" || engineSupportsFormalMode(family))
-	extraArgs := slices.Clone(target.ExtraArgs)
+	extraArgs := stripPlaceholderProjectorArgs(slices.Clone(target.ExtraArgs))
 	if cleaned, err := preparation.SanitizeExtraArgs(extraArgs); err == nil {
 		extraArgs = cleaned
 	} else {
@@ -388,6 +422,9 @@ func (s *viewState) buildLaunchRecipePresetAndRequest(modelAsset core.ModelAsset
 }
 
 func (s *viewState) consumePendingDeepLinkRecipeIfReady() bool {
+	if s.pendingDeepLinkNodeID != "" && s.pendingDeepLinkNodeID != s.activeNodeID() {
+		return false
+	}
 	if s.community.pendingLaunchRecipe == nil {
 		return s.consumePendingBenchmarkDeepLinkIfReady()
 	}

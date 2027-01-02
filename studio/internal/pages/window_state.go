@@ -153,6 +153,7 @@ type benchmarksViewState struct {
 	cancelRun, cancelRound                                                                                            func(string) (core.RunTask, *core.ApiError)
 	runTasks                                                                                                          func() []core.RunTask
 	pendingBenchmarkRecipe                                                                                            *community.DeepLinkBenchmarkTarget
+	pendingDeepLinkNodeID                                                                                             string
 }
 type sweepsViewState struct {
 	sweep                                 *sweepLauncher

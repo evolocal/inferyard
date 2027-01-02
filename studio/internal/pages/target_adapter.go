@@ -211,7 +211,7 @@ func (v *viewState) remoteBenchmarkFlowView() {
 			avail, selB := remoteWorkspaceBundles(), v.remoteSelectedBundleIDs()
 			v.renderBundlePicker("remote-bundle-", "remote-bundle-required-slot", avail, false, len(selB))
 			dlDo(v.benchmarkReasoningView, func() { v.renderBenchmarkProcessInterference("remote-candidate-process-interference", true) })()
-			can, busy, onGo := node.Online && !v.busy && !remoteNodeHasActiveJob(node) && hasM && v.engine != "" && len(selB) > 0 && !v.benchmarkMemoryBlocked(selB), v.actionBusy("start-remote-candidate"), v.act(func() { v.startRemoteBenchmark(false) })
+			can, busy, onGo := node.Online && !v.busy && !remoteNodeHasActiveJob(node) && hasM && v.engine != "" && len(selB) > 0 && !v.benchmarkMemoryBlocked(selB) && !v.benchmarkVisionBlocked(selB), v.actionBusy("start-remote-candidate"), v.act(func() { v.startRemoteBenchmark(false) })
 			v.renderRemoteBenchmarkCostSummaryBar(selB, !can, busy, onGo)
 		}
 		bd := func(_ bool) {
@@ -267,7 +267,7 @@ func (v *viewState) startRemoteBenchmark(isAgent bool) {
 			return
 		}
 		bnds, fn := v.remoteSelectedBundleIDs(), ndFn3E(v, v.nodes.startCandidateBenchmarkFn, (*core.Service).StartNodeCandidateBenchmark)
-		callIf(len(bnds) > 0 && fn != nil && !v.benchmarkMemoryBlocked(bnds), func() {
+		callIf(len(bnds) > 0 && fn != nil && !v.benchmarkMemoryBlocked(bnds) && !v.benchmarkVisionBlocked(bnds), func() {
 			reuseID := ""
 			if ex, ok := v.findRunningServiceByModelEngine(v.model, v.engine); ok && ex.State == "running" {
 				eng, hasE := v.findEngineAsset(v.engine)
