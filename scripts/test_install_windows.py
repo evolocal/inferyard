@@ -38,6 +38,7 @@ def _clean_ps_env(local_app_data: Path | str, env_overrides: dict[str, str] | No
     for k in (
         "INFERYARD_VERSION", "INFERYARD_INSTALL_DIR", "INFERYARD_REPO", "INFERYARD_DOWNLOAD_BASE",
         "INFERYARD_UPDATE_BASE", "INFERYARD_GITHUB_BASE", "INFERYARD_STUDIO_CLI",
+        "INFERYARD_LINK_STUDIO", "INFERYARD_FORCE_STANDALONE",
         "INFERYARD_IGNORE_SYSTEM_STUDIO", "INFERYARD_SKIP_USER_PATH_MUTATION", "HTTP_PROXY", "HTTPS_PROXY",
     ):
         env.pop(k, None)
@@ -45,6 +46,7 @@ def _clean_ps_env(local_app_data: Path | str, env_overrides: dict[str, str] | No
         env.pop(k, None)
     env["LOCALAPPDATA"] = str(local_app_data)
     env["INFERYARD_IGNORE_SYSTEM_STUDIO"] = "1"
+    env["INFERYARD_SKIP_USER_PATH_MUTATION"] = "1"
     if env_overrides:
         env.update(env_overrides)
     return env

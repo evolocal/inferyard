@@ -396,5 +396,15 @@
   "dashboard.memory_rescue.stop_services": "停止运行中服务腾出 {gb} GB",
   "dashboard.memory_rescue.switch_lighter": "换用更小模型",
   "dashboard.memory_rescue.switch_lighter_tip": "切换为当前可运行模型：{model}",
-  "dashboard.memory_rescue.force_override": "强制覆盖内存限制继续测评（提交榜单将标注覆写）"
+  "dashboard.memory_rescue.force_override": "强制覆盖内存限制继续测评（提交榜单将标注覆写）",
+  "dashboard.vision_preflight.title": "zh-vision 多模态运行前置检查",
+  "dashboard.vision_preflight.missing_mmproj": "所选模型缺少必需的 mmproj 视觉投影器配套文件。",
+  "dashboard.vision_preflight.text_only": "{model} 为纯文本模型，无法处理 zh-vision 所需的图像输入。",
+  "dashboard.vision_preflight.mlx_vlm_required": "在 mlx-lm 上运行 zh-vision 需要引擎环境安装 mlx-vlm（>= {version}）。",
+  "dashboard.vision_preflight.splash_language_only": "Splash 当前启用了 --language-only，会禁用视觉编码器，无法运行 zh-vision。",
+  "dashboard.vision_preflight.action.uncheck": "取消勾选 zh-vision",
+  "dashboard.vision_preflight.action.repair_mlx_vlm": "修复 mlx-vlm",
+  "dashboard.vision_preflight.action.remove_language_only": "移除 --language-only",
+  "dashboard.vision_preflight.action.browse_models": "浏览模型",
+  "dashboard.vision_preflight.action.open_services": "前往服务"
 }

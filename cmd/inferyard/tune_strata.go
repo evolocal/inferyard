@@ -355,6 +355,7 @@ func printStrataTuneResultHuman(w io.Writer, modelName string, ctxSize int, res 
 	}
 	_, _ = fmt.Fprintf(w, "\nNext steps (formal benchmark & community submission):\n")
 	_, _ = fmt.Fprintf(w, "  1. Prepare formal benchmark:\n     inferyard config create --installation %q --model %q --context-size %d --bundle zh-core --results ./results --out ./bench-cand\n", engineRef, targetCfg, max(ctxSize, 8192))
-	_, _ = fmt.Fprintf(w, "  2. Run benchmark:\n     inferyard run --config ./bench-cand/candidate.toml\n")
-	_, _ = fmt.Fprintf(w, "  3. Preview & submit to Evolocal community:\n     inferyard submit --run <run_dir> --dry-run\n     inferyard submit --run <run_dir>\n")
+	_, _ = fmt.Fprintf(w, "  2. Start the Strata server from ./bench-cand/candidate.toml, then bind its PID & endpoint:\n     inferyard config bind --candidate ./bench-cand/candidate.toml --pid <server_pid> --endpoint http://127.0.0.1:48857 --out ./bench-bound\n")
+	_, _ = fmt.Fprintf(w, "  3. Run benchmark:\n     inferyard run --config ./bench-bound/config.toml\n")
+	_, _ = fmt.Fprintf(w, "  4. Preview & submit to Evolocal community:\n     inferyard submit --run <run_dir> --dry-run\n     inferyard submit --run <run_dir>\n")
 }

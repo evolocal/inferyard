@@ -77,7 +77,7 @@ func hasControlRunes(s string) bool {
 
 func looksLikeLocalPath(s string) bool {
 	trimmed := strings.TrimSpace(s)
-	if trimmed == "" || trimmed == "<model>" || trimmed == "<config>" {
+	if trimmed == "" || trimmed == "<model>" || trimmed == "<config>" || trimmed == "<mmproj>" {
 		return false
 	}
 	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, "./") || strings.HasPrefix(trimmed, "../") || strings.HasPrefix(trimmed, `\\`) {

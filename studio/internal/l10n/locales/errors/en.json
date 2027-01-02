@@ -158,6 +158,7 @@
   "err.auxiliary_gguf_not_standalone": "Selected GGUF is an auxiliary MTP weight file and cannot run as a standalone model.",
   "err.split_gguf_incomplete": "Split GGUF model shards are incomplete or inconsistent. Download all shards before starting.",
   "err.ple_companion_missing": "The required external PLE engram table file is missing. Re-download the model or restore the companion file before starting.",
+  "err.mmproj_companion_missing": "The required multimodal vision projector (mmproj) companion file is missing. Re-download the model or restore the mmproj companion file before starting.",
   "err.splash_ple_embedded_missing": "This GGUF lacks the embedded per-layer PLE tensor required by Splash. Standalone PLE companion models (such as Fable5) must run on llama.cpp or Strata; alternatively use a split GGUF with an embedded per_layer_token_embd.weight shard.",
   "err.splash_draft_snapshot_missing": "Splash requires the default DFlash2 draft incoai/Qwen4-35B-A3B-DFlash2, but the local Hugging Face Hub cache has no complete snapshot. Download that draft snapshot first or pass --draft-model.",
   "err.directory_quant_incompatible": "Selected directory model quantization format is not compatible with this engine.",
@@ -166,5 +167,6 @@
   "err.tiktoken_required": "This model tokenizer requires tiktoken in the mlx-lm virtual environment. Update or repair the mlx-lm engine and retry.",
   "err.model_security_blocked": "Model blocked by security policy due to detected poisoning or unsafe code execution risk.",
   "err.insufficient_memory": "Not enough available memory to launch this model. Lower context length, stop running services, or choose a smaller quantization.",
-  "err.insufficient_disk_space": "Insufficient available disk space to download this model. Free up disk space or choose a smaller quantization."
+  "err.insufficient_disk_space": "Insufficient available disk space to download this model. Free up disk space or choose a smaller quantization.",
+  "err.insufficient_disk_space_detail": "Need {required}, {available} available."
 }

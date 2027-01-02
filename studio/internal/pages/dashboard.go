@@ -734,7 +734,7 @@ func (w *viewState) candidateFields() {
 	})
 	w.localSelectionView()
 	createDisabled := w.environmentMissing() || !w.preflightReady() || w.busy || !engineReady || w.model == "" || len(compatModels) == 0 ||
-		revoked || !hasEligible || len(checked) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != "" || w.benchmarkMemoryBlocked(checked)
+		revoked || !hasEligible || len(checked) == 0 || w.engineState.State == "orphaned" || w.localSelectionError() != "" || w.benchmarkMemoryBlocked(checked) || w.benchmarkVisionBlocked(checked)
 	hintRow := func(lead func(), text string, tail func()) {
 		lead()
 		prettyText(text).Style(style.Grow(1), style.MinWidth(160))
@@ -753,7 +753,7 @@ func (w *viewState) candidateFields() {
 		}
 		hintRow(func() { svgGlyph(remixicon.Cpu, 14, t.Color.FgSecondary) }, tr("dashboard.candidate.no_engines"), func() {
 			tipRow(t.Space.Rel.Tight, func() {
-				outlineIconButton(remixicon.Download, tr("common.action.go_overview")).OnClick(w.withNotify(func() { w.navigateTo("engines", "") }))
+				outlineIconButton(remixicon.Download, tr("library.hw.go_engines")).OnClick(w.withNotify(func() { w.navigateTo("engines", "") }))
 				outlineIconButton(remixicon.Link, tr("common.action.register_local_engine")).OnClick(w.withNotify(func() { w.openLocalEngineWizard("") }))
 			}, noShrink)
 		})
@@ -1464,7 +1464,7 @@ func (s *viewState) finishBenchmarkRunUI(e *core.ApiError) {
 	})
 }
 func (s *viewState) canStartLocalBenchmark(names []string) bool {
-	return !s.environmentMissing() && s.preflightReady() && !s.busy && !s.probingReuse && len(names) > 0 && s.model != "" && s.hasSelectedUsableEngine() && s.engineState.State != "orphaned" && s.localSelectionError() == "" && !s.benchmarkMemoryBlocked(names)
+	return !s.environmentMissing() && s.preflightReady() && !s.busy && !s.probingReuse && len(names) > 0 && s.model != "" && s.hasSelectedUsableEngine() && s.engineState.State != "orphaned" && s.localSelectionError() == "" && !s.benchmarkMemoryBlocked(names) && !s.benchmarkVisionBlocked(names)
 }
 func (w *viewState) startBenchmark() {
 	names := w.checkedBundles()

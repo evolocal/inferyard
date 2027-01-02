@@ -153,5 +153,13 @@
   "community.leaderboard.local_hw_filter": "只看本机硬件",
   "community.leaderboard.local_hw_filter_active": "已筛选本机硬件",
   "community.leaderboard.local_hw_label": "本机配置参考：{hardware}",
-  "community.leaderboard.local_hw_unknown": "本机配置参考：尚未采集硬件信息（可在总览页刷新）"
+  "community.leaderboard.local_hw_unknown": "本机配置参考：尚未采集硬件信息（可在总览页刷新）",
+  "community.leaderboard.filter.include_smoke": "包含 zh-smoke 冒烟测",
+  "community.leaderboard.badge.agent": "Agent",
+  "community.leaderboard.badge.vision": "视觉",
+  "community.leaderboard.agent.calls_valid": "{calls} 次调用 · {rate}% 有效",
+  "community.leaderboard.agent.calls": "{calls} 次工具调用",
+  "community.leaderboard.launch.unapplied_params": "当前引擎未应用配方中的参数：{keys}。",
+  "community.benchmark.deeplink.missing_model": "未安装 {model}，已定位到模型目录并暂存测评配置。",
+  "community.benchmark.deeplink.applied": "已载入 {model} 的测评配置。"
 }

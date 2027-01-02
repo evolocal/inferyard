@@ -191,7 +191,7 @@ func run(args []string) int {
 	cleanupLog := initCLILogging()
 	defer cleanupLog()
 	if len(args) == 0 || isHelpArg(args[0]) || args[0] == "help" {
-		_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)\nusage: inferyard [--version | --versions | --schema <name> | <command> ...]\ncommands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, feedback, plan, probe, run, resume, verify, agent-bench, report, compare, compare-engines, compare-plan, assets, service, serve, launch, tune, model, runtime, engine, ext, matrix, eval, clean, doctor, update, mcp")
+		printRootHelp(os.Stdout)
 		return exitOK
 	}
 	if h, ok := commandHandlers[args[0]]; ok {
@@ -356,8 +356,7 @@ func parseOptsCore(cmd string, args []string, spec string, maxArgs int, ioMsg st
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	p := &parsedOpts{fs: fs, set: map[string]bool{}, v: map[string]any{}}
-	type rule struct{ name, mods, enum string }
-	var rules []rule
+	var rules []optRule
 	aliasMap := map[string]string{}
 	for _, tok := range strings.Fields(spec) {
 		lhs, def, _ := strings.Cut(tok, "=")
@@ -391,7 +390,7 @@ func parseOptsCore(cmd string, args []string, spec string, maxArgs int, ioMsg st
 			aliasMap[alias] = name
 			fs.Var(fs.Lookup(name).Value, alias, "")
 		}
-		rules = append(rules, rule{name, mods, enum})
+		rules = append(rules, optRule{name: name, alias: alias, typ: typ, mods: mods, enum: enum, def: def})
 	}
 	fs.SetOutput(io.Discard)
 	err := pick[error](hasHelpFlag(args), flag.ErrHelp, nil)
@@ -399,9 +398,7 @@ func parseOptsCore(cmd string, args []string, spec string, maxArgs int, ioMsg st
 		err = fs.Parse(args)
 	}
 	if errors.Is(err, flag.ErrHelp) {
-		fs.SetOutput(os.Stdout)
-		_, _ = fmt.Fprintf(os.Stdout, "usage: inferyard %s [options]\n", cmd)
-		fs.PrintDefaults()
+		printCommandHelp(os.Stdout, cmd, rules)
 		return nil, exitOK
 	}
 	if err != nil {

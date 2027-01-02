@@ -15,8 +15,11 @@ var (
 	configPathFlags = map[string]bool{
 		"--config": true,
 	}
+	mmprojPathFlags = map[string]bool{
+		"--mmproj": true,
+	}
 	dropLocalPathFlags = map[string]bool{
-		"--paged-ssd-cache-dir": true, "--base-path": true, "--log-file": true, "--mmproj": true, "--lora": true,
+		"--paged-ssd-cache-dir": true, "--base-path": true, "--log-file": true, "--lora": true,
 		"--cache-dir": true, "--chat-template": true, "--chat-template-file": true,
 		"--serve-record": true, "-md": true, "--model-draft": true, "--draft-model": true, "--ple": true, "--ple-gguf": true,
 	}
@@ -185,10 +188,12 @@ func scanLaunchTokens(raw []string, opts launchTokenScanOptions) launchTokenScan
 			continue
 		}
 		if opts.commandTemplate {
-			if configPathFlags[lowKey] || modelPathFlags[lowKey] {
+			if configPathFlags[lowKey] || modelPathFlags[lowKey] || mmprojPathFlags[lowKey] {
 				placeholder := "<model>"
 				if configPathFlags[lowKey] {
 					placeholder = "<config>"
+				} else if mmprojPathFlags[lowKey] {
+					placeholder = "<mmproj>"
 				}
 				out = appendCommandPathFlag(out, raw, &i, tok, key, val, hasEq, placeholder, opts.maxTokens)
 				continue
@@ -240,6 +245,20 @@ func scanLaunchTokens(raw []string, opts launchTokenScanOptions) launchTokenScan
 				}
 			} else if vStr, ok := nextVal(); ok {
 				if isValidLaunchToken(vStr) && !looksLikeLocalPath(vStr) && !isLaunchCredentialToken(vStr) && canEmit(2) {
+					out = append(out, tok, vStr)
+				}
+			}
+		case mmprojPathFlags[lowKey]:
+			if hasEq {
+				if looksLikeLocalPath(val) {
+					out = append(out, key+"=<mmproj>")
+				} else if isValidLaunchToken(tok) && strings.TrimSpace(val) != "" && !isLaunchCredentialToken(val) {
+					out = append(out, tok)
+				}
+			} else if vStr, ok := nextVal(); ok {
+				if looksLikeLocalPath(vStr) && canEmit(2) {
+					out = append(out, tok, "<mmproj>")
+				} else if isValidLaunchToken(vStr) && !isLaunchCredentialToken(vStr) && canEmit(2) {
 					out = append(out, tok, vStr)
 				}
 			}

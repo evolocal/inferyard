@@ -45,6 +45,7 @@ func (s *viewState) overviewView() {
 				} else {
 					renderHWSlot()
 				}
+				s.renderActiveDownloadsCard(downloadsScopeAll)
 				s.renderExitedServiceCard()
 				s.renderOverviewLocalModelCard(isRemote, node)
 				if hasLive {
@@ -60,6 +61,7 @@ func (s *viewState) overviewView() {
 				func() {
 					collapseReveal("overview-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
 					renderTopLive()
+					s.renderActiveDownloadsCard(downloadsScopeAll)
 					s.renderExitedServiceCard()
 					s.renderOverviewLocalModelCard(isRemote, node)
 					s.renderOverviewModelSpotlight(isRemote, node)
@@ -309,10 +311,10 @@ func (s *viewState) enginesPageView() {
 	s.renderActiveLibraryDrawers()
 }
 func (s *viewState) collectVisibleDownloadErrors(cur string, add func(*core.ApiError)) {
-	if cur != "models" && cur != "engines" {
+	if cur != "overview" && cur != "models" && cur != "engines" {
 		return
 	}
-	scope := pick(cur == "engines", downloadsScopeEngines, downloadsScopeModels)
+	scope := pick(cur == "overview", downloadsScopeAll, pick(cur == "engines", downloadsScopeEngines, downloadsScopeModels))
 	for _, d := range s.downloads {
 		emitIf(s.isDownloadVisibleInCard(d) && scope.includes(d.Kind), func() { add(d.Error) })
 	}

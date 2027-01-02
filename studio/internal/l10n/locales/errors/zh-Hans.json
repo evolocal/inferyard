@@ -158,6 +158,7 @@
   "err.auxiliary_gguf_not_standalone": "所选 GGUF 为 MTP 辅助权重文件，不能作为独立模型启动。",
   "err.split_gguf_incomplete": "分片 GGUF 模型文件不完整或分片信息不一致，请补齐全部分片后再启动。",
   "err.ple_companion_missing": "缺少必需的配套 PLE 词表文件，请重新下载该模型或恢复配套文件后再启动。",
+  "err.mmproj_companion_missing": "缺少必需的多模态视觉投影器（mmproj）配套文件，请重新下载该模型或恢复 mmproj 配套文件后再启动。",
   "err.splash_ple_embedded_missing": "该 GGUF 缺少 Splash 所需的内嵌逐层 PLE 张量。Fable5 这类独立 PLE companion 模型请改用 llama.cpp 或 Strata，或换用内嵌 per_layer_token_embd.weight 的分片 GGUF。",
   "err.splash_draft_snapshot_missing": "Splash 需要默认 DFlash2 draft（incoai/Qwen4-35B-A3B-DFlash2），但本地 Hugging Face Hub 缓存缺少完整快照。请先下载该 draft 快照，或显式传入 --draft-model。",
   "err.directory_quant_incompatible": "所选目录模型的量化格式与当前引擎不兼容。",
@@ -166,5 +167,6 @@
   "err.tiktoken_required": "该模型的分词器需要在 mlx-lm 虚拟环境中安装 tiktoken。请更新或修复 mlx-lm 引擎后重试。",
   "err.model_security_blocked": "检测到该模型存在安全投毒或高危代码执行风险，已拦截加载并阻止落盘。",
   "err.insufficient_memory": "可用内存或显存不足，无法启动该模型。请调低上下文长度、停止运行中服务或换用更小的量化版本。",
-  "err.insufficient_disk_space": "可用磁盘空间不足，无法下载该模型。请清理磁盘空间或换用更小的量化版本。"
+  "err.insufficient_disk_space": "可用磁盘空间不足，无法下载该模型。请清理磁盘空间或换用更小的量化版本。",
+  "err.insufficient_disk_space_detail": "需要 {required}，当前可用 {available}。"
 }

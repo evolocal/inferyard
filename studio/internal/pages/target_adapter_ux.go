@@ -103,6 +103,7 @@ func (v *viewState) renderRemoteBenchmarkCostSummaryBar(checked []string, create
 		s.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface),
 		styleIf(len(checked) > 0, border1(t.Color.Accent.Alpha(0.32))),
 	), design.MaterialCard).Children(func() {
+		v.renderBenchmarkVisionPreflightBar(checked)
 		v.renderBenchmarkMemoryRescueBar(checked, assess, ctxSz)
 		hWrapCenter(t.Space.Rel.Group, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(220), s.Gap(t.Space.Rel.Atomic)).Children(func() {

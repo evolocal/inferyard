@@ -31,7 +31,8 @@ func TestDownloadTasksPagePlacementAndAutoHideOnDone(t *testing.T) {
 	for _, w := range []int{1440, 880} {
 		ttOv := renderThemed(s.overviewView, w, 900)
 		settleFrames(ttOv)
-		requireNoTexts(t, ttOv, tr("downloads.section.tasks"), engActive, engDone, modActive, modDone)
+		requireTexts(t, ttOv, tr("downloads.section.tasks"), engActive, modActive)
+		requireNoTexts(t, ttOv, engDone, modDone)
 		ttOv.Close()
 	}
 
@@ -118,7 +119,8 @@ func TestDownloadTasksVisualAudit(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 	advanceSettle(tt, time.Second)
-	requireNoTexts(t, tt, tr("downloads.section.tasks"), "PolyStrata · v0.2.20-poly.18", "Splash · 1.9.2")
+	requireTexts(t, tt, tr("downloads.section.tasks"), "llama.cpp · b13722", "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.gguf")
+	requireNoTexts(t, tt, "PolyStrata · v0.2.20-poly.18", "Splash · 1.9.2")
 	dumpVisualPNG(t, tt, "01_overview_clean_1440.png")
 
 	s.selected = "engines"
@@ -189,6 +191,7 @@ func TestDownloadTasksVisualAudit(t *testing.T) {
 	defer ttCompact.Close()
 	ttCompact.Frame()
 	advanceSettle(ttCompact, time.Second)
-	requireNoTexts(t, ttCompact, tr("downloads.section.tasks"))
+	requireTexts(t, ttCompact, tr("downloads.section.tasks"), "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.gguf")
+	requireNoTexts(t, ttCompact, "Splash · 1.9.2")
 	dumpVisualPNG(t, ttCompact, "08_overview_compact_960.png")
 }

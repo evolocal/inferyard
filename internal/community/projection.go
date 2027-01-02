@@ -806,13 +806,17 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 	}
 	agentID := strings.TrimSpace(res.Agent.ID)
 	metrics.AgentID = agentID
+	enriched := enrichAgentInteractionRun(runDir, res.RunID, opts)
+	if enriched.diagnostic {
+		return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
+	}
 
 	var modelDisplay, servedModel string
 	if res.Model != nil {
 		modelDisplay = strings.TrimSpace(res.Model.DisplayName)
 		servedModel = strings.TrimSpace(res.Model.ServedModel)
 	}
-	modelCandidates := collectNonEmpty(opts.ArtifactID, modelDisplay, servedModel)
+	modelCandidates := append(collectNonEmpty(opts.ArtifactID, modelDisplay, servedModel), enriched.extraModelCands...)
 	boundID, confidence, err := ResolveCatalogBinding(modelCandidates, opts.ArtifactID, opts.ModelsDir)
 	if err != nil {
 		return SubmissionPayload{}, err
@@ -823,20 +827,11 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 	if res.Engine != nil {
 		engAdapter = strings.TrimSpace(res.Engine.Adapter)
 	}
-	engName := strings.TrimSpace(opts.Engine)
-	if engName == "" {
-		engName = engine.CanonicalID(engAdapter)
-	}
-	if engName == "" {
-		engName = cmp.Or(engAdapter, "unknown")
-	}
+	engName := cmp.Or(strings.TrimSpace(opts.Engine), engine.CanonicalID(engAdapter), engine.CanonicalID(enriched.engineFamily), engine.CanonicalID(enriched.engineAdapter), engAdapter, enriched.engineFamily, enriched.engineAdapter, "unknown")
 	engName = normalizeSubmissionEngine(truncateRunes(engName, 64))
-	backend := normalizeSubmissionBackend(truncateRunes(cmp.Or(strings.TrimSpace(opts.Backend), "unknown"), 64))
+	backend := normalizeSubmissionBackend(truncateRunes(cmp.Or(strings.TrimSpace(opts.Backend), enriched.backend, "unknown"), 64))
 
-	reasoning := "off"
-	if m := strings.ToLower(strings.TrimSpace(opts.ReasoningMode)); m == "on" || m == "off" {
-		reasoning = m
-	}
+	reasoning := cmp.Or(normalizeReasoningOption(opts.ReasoningMode), enriched.reasoningMode, "off")
 
 	var passed, total *int
 	var passRate *float64
@@ -869,7 +864,7 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 		peakGPU = nonNegInt64Ptr(res.Resources.PeakVRAMBytes)
 	}
 
-	hwLabel := formatHardwareLabel("", "", "", nil, opts.HardwareLabel)
+	hwLabel := enriched.resolveHardwareLabel(opts.HardwareLabel)
 	bundleVer := agentbench.BundleVersion
 	if res.Scenario != nil && strings.TrimSpace(res.Scenario.Version) != "" {
 		bundleVer = strings.TrimSpace(res.Scenario.Version)
@@ -907,10 +902,10 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 		HardwareSpec:         DeriveHardwareSpec(hwLabel, NormalizeHardwareClass(hwLabel)),
 		Visibility:           visibility,
 		Note:                 note,
-		LaunchConfig:         applyMemoryOverrideToLaunchConfig(nil, detectRunMemoryOverride(runDir, "")),
+		LaunchConfig:         enriched.buildLaunchConfig(engName, ctxSize, runDir),
 		AgentID:              &agentIDCopy,
 		AgentMetrics:         metrics,
-		SecurityOverride:     detectRunSecurityOverride(runDir, ""),
+		SecurityOverride:     detectRunSecurityOverride(runDir, enriched.configSnapshotJSON),
 	}
 	if err := validateSubmissionPayload(sub); err != nil {
 		return SubmissionPayload{}, err

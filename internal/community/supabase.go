@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -17,7 +14,6 @@ import (
 	"maps"
 	"math"
 	"mime/multipart"
-	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
@@ -718,58 +714,19 @@ func RefreshToken(ctx context.Context, client *http.Client) (*Credentials, error
 	return updated, err
 }
 
+const authAuthorizePath = "/auth/v1/authorize"
+
 type PendingGitHubLogin struct {
-	AuthURL, verifier string
-	srv               *http.Server
-	codeCh            chan string
-	errCh             chan error
+	AuthURL      string
+	CallbackPort int
+	verifier     string
+	srv          *http.Server
+	codeCh       chan string
+	errCh        chan error
 }
 
 func StartGitHubLogin() (*PendingGitHubLogin, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return nil, err
-	}
-	verifier := base64.RawURLEncoding.EncodeToString(b)
-	sum := sha256.Sum256([]byte(verifier))
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
-	redirectURI := fmt.Sprintf("http://127.0.0.1:%d/auth/callback", ln.Addr().(*net.TCPAddr).Port)
-	authURL := fmt.Sprintf("%s/auth/v1/authorize?provider=github&redirect_to=%s&code_challenge=%s&code_challenge_method=s256",
-		SupabaseURL(), url.QueryEscape(redirectURI), url.QueryEscape(base64.RawURLEncoding.EncodeToString(sum[:])))
-	codeCh, errCh := make(chan string, 1), make(chan error, 1)
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/auth/callback" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		lang, q := r.Header.Get("Accept-Language"), r.URL.Query()
-		fail := func(detail string, e error) {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(renderOAuthCallbackPage(lang, false, "", detail)))
-			select {
-			case errCh <- e:
-			default:
-			}
-		}
-		if e := q.Get("error"); e != "" {
-			desc := q.Get("error_description")
-			fail(strings.TrimSpace(e+" "+desc), fmt.Errorf("oauth_callback_error: %s %s", e, desc))
-		} else if code := q.Get("code"); code == "" {
-			fail("missing_oauth_code", fmt.Errorf("missing_oauth_code"))
-		} else {
-			_, _ = w.Write([]byte(renderOAuthCallbackPage(lang, true, WebsiteURL()+"/me", "")))
-			select {
-			case codeCh <- code:
-			default:
-			}
-		}
-	})}
-	go func() { _ = srv.Serve(ln) }()
-	return &PendingGitHubLogin{AuthURL: authURL, verifier: verifier, srv: srv, codeCh: codeCh, errCh: errCh}, nil
+	return StartGitHubLoginWithPort(0)
 }
 
 func (p *PendingGitHubLogin) Close() {
