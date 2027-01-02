@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -277,5 +278,147 @@ func TestUnifiedLaunchScannerGPULayersAndThreadsConsistency(t *testing.T) {
 	}
 	if !slices.Equal(built.StartupArgs, []string{"-fa", "on"}) {
 		t.Fatalf("StartupArgs = %v, want [-fa on]", built.StartupArgs)
+	}
+}
+
+func TestParseLaunchDeepLinkRejectsInvalidURLs(t *testing.T) {
+	invalidURLs := []struct {
+		name string
+		raw  string
+	}{
+		{name: "https_launch", raw: "https://launch?artifact_id=a"},
+		{name: "http_launch", raw: "http://launch?artifact_id=a"},
+		{name: "https_external_host", raw: "https://example.com/launch?artifact_id=a"},
+		{name: "javascript_scheme", raw: "javascript:alert(1)"},
+		{name: "unsupported_action", raw: "inferyard://delete?artifact_id=a"},
+		{name: "missing_model", raw: "inferyard://launch?engine=llama-cpp"},
+		{name: "zero_context_size", raw: "inferyard://launch?artifact_id=a&context_size=0"},
+		{name: "oversized_context_size", raw: "inferyard://launch?artifact_id=a&context_size=99999999"},
+		{name: "gpu_layers_below_min", raw: "inferyard://launch?artifact_id=a&gpu_layers=-2"},
+		{name: "zero_threads", raw: "inferyard://launch?artifact_id=a&threads=0"},
+		{name: "secret_env_key", raw: "inferyard://launch?artifact_id=a&env=API_KEY=sk-secret123456"},
+		{name: "secret_env_value", raw: "inferyard://launch?artifact_id=a&env=SAFE_OPT=hf_secret123456"},
+		{name: "bogus_tune_source", raw: "inferyard://launch?artifact_id=a&tune_source=bogus"},
+	}
+
+	for _, tc := range invalidURLs {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := ParseLaunchDeepLink(tc.raw); err == nil {
+				t.Fatalf("ParseLaunchDeepLink(%q) unexpectedly accepted -> %+v", tc.raw, got)
+			}
+		})
+	}
+}
+
+func TestLaunchDeepLinkRoundTrip(t *testing.T) {
+	intPtr := func(v int) *int { return &v }
+	cases := []struct {
+		name string
+		want DeepLinkLaunchTarget
+	}{
+		{
+			name: "lower_bounds_llama_cpp",
+			want: DeepLinkLaunchTarget{
+				ArtifactID:  "art-lower-01",
+				Title:       "Model Lower",
+				Engine:      "llama-cpp",
+				ContextSize: 1,
+				GPULayers:   intPtr(-1),
+				Threads:     intPtr(1),
+				ExtraArgs:   []string{"--flash-attn", "--temp", "0.7"},
+				Env:         map[string]string{"LLAMA_THREADS": "1", "TOKENIZER_MODE": "fast"},
+				RequestParams: map[string]any{
+					"temperature": 0.6,
+					"top_k":       int64(40),
+					"stream":      true,
+					"mode":        "auto",
+				},
+				Tuning: &LaunchTuning{
+					Source:      "llama_cpp_auto",
+					AnswerClass: "exact",
+					Mode:        "quick",
+				},
+			},
+		},
+		{
+			name: "upper_bounds_mlx_lm_str_prefixed_params",
+			want: DeepLinkLaunchTarget{
+				ArtifactID:     "art-upper-99",
+				Title:          "Model Upper",
+				Engine:         "mlx-lm",
+				ContextSize:    10_000_000,
+				GPULayers:      intPtr(9999),
+				Threads:        intPtr(4096),
+				ExtraArgs:      []string{"--kv-quant", "q8_0"},
+				Formal:         true,
+				MemoryOverride: true,
+				Env:            map[string]string{"MLX_METAL_CACHE": "on"},
+				RequestParams: map[string]any{
+					"stream":       false,
+					"bool_str":     "true",
+					"false_str":    "false",
+					"int_str":      "42",
+					"float_str":    "0.5",
+					"prefixed_str": "str:literal",
+				},
+				Tuning: &LaunchTuning{
+					Source:      "strata_auto",
+					AnswerClass: "placement",
+					Mode:        "thorough",
+				},
+			},
+		},
+		{
+			name: "zero_gpu_layers_vllm",
+			want: DeepLinkLaunchTarget{
+				ArtifactID:  "art-vllm-00",
+				Title:       "Model vLLM",
+				Engine:      "vllm",
+				ContextSize: 32768,
+				GPULayers:   intPtr(0),
+				Threads:     intPtr(16),
+				Formal:      true,
+				Env:         map[string]string{"VLLM_WORKER_MODE": "mp"},
+				RequestParams: map[string]any{
+					"repetition_penalty": 1.15,
+					"seed":               int64(0),
+				},
+				Tuning: &LaunchTuning{
+					Source:      "splash_auto",
+					AnswerClass: "quality",
+					Mode:        "quick",
+				},
+			},
+		},
+		{
+			name: "splash_manual_memory_override",
+			want: DeepLinkLaunchTarget{
+				ArtifactID:     "art-splash-01",
+				Title:          "Model Splash",
+				Engine:         "splash",
+				ContextSize:    8192,
+				GPULayers:      intPtr(64),
+				Threads:        intPtr(8),
+				MemoryOverride: true,
+				Tuning: &LaunchTuning{
+					Source:      "manual",
+					AnswerClass: "nonrepeatable",
+					Mode:        "thorough",
+				},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := buildLaunchDeepLink(tc.want)
+			got, err := ParseLaunchDeepLink(raw)
+			if err != nil {
+				t.Fatalf("ParseLaunchDeepLink(%q) failed: %v", raw, err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("deep-link round-trip mismatch:\n got  %+v\n want %+v", got, tc.want)
+			}
+		})
 	}
 }

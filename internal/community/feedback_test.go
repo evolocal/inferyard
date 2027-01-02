@@ -121,6 +121,47 @@ func TestBuildFeedbackDiagnosticsRedactsSanitizesAndBounds(t *testing.T) {
 	}
 }
 
+func TestFitFeedbackPayloadShrinksOversizedBody(t *testing.T) {
+	p := FeedbackPayload{
+		SchemaVersion: FeedbackSchemaVersion,
+		Source:        FeedbackSourceStudio,
+		Category:      FeedbackCategoryBug,
+		Title:         "Oversized payload",
+		Description:   strings.Repeat("d", 3900),
+		Diagnostics: &FeedbackDiagnostics{
+			SchemaVersion: FeedbackDiagnosticsSchemaVersion,
+			Client:        FeedbackSourceStudio,
+			LogTail:       strings.Repeat("L", 32000),
+			ErrorDetails: map[string]any{
+				"detail_a": strings.Repeat("a", 24000),
+				"detail_b": strings.Repeat("b", 24000),
+			},
+			Context:      map[string]any{"k": strings.Repeat("c", 10000)},
+			RecentEvents: []string{strings.Repeat("e", 1000), strings.Repeat("f", 1000)},
+		},
+	}
+	rawBefore, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("marshal before FitFeedbackPayload: %v", err)
+	}
+	if len(rawBefore) <= MaxFeedbackBodyBytes {
+		t.Fatalf("expected oversized fixture > %d bytes before FitFeedbackPayload, got %d", MaxFeedbackBodyBytes, len(rawBefore))
+	}
+
+	FitFeedbackPayload(&p)
+
+	rawAfter, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("marshal after FitFeedbackPayload: %v", err)
+	}
+	if len(rawAfter) > MaxFeedbackBodyBytes {
+		t.Fatalf("FitFeedbackPayload exceeded cap: len=%d limit=%d", len(rawAfter), MaxFeedbackBodyBytes)
+	}
+	if err := ValidateFeedbackPayload(&p); err != nil {
+		t.Fatalf("ValidateFeedbackPayload after FitFeedbackPayload failed: %v", err)
+	}
+}
+
 func TestFeedbackAttachmentValidationFormatsAndFiles(t *testing.T) {
 	var vp8l [5]byte
 	vp8l[0] = 0x2F

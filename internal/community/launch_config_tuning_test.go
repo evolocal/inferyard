@@ -299,3 +299,43 @@ func TestLaunchConfigHostFlagRelativePathTokenizerAndCredentialParity(t *testing
 		t.Fatalf("expected placeholder and safe flag in Command: %v", inlineCfg.Command)
 	}
 }
+
+func TestSanitizeLaunchStripsDanglingLocalPathFlags(t *testing.T) {
+	dropFlags := []string{
+		"--serve-record", "-md", "--model-draft", "--draft-model",
+		"--ple", "--ple-gguf", "--chat-template", "--chat-template-file",
+	}
+	for _, flag := range dropFlags {
+		for _, useEq := range []bool{false, true} {
+			name := fmt.Sprintf("%s_eq_%v", flag, useEq)
+			t.Run(name, func(t *testing.T) {
+				tag := "leak_token_99"
+				pathVal := "/var/tmp/" + tag + ".gguf"
+				argv := []string{"/usr/local/bin/llama-server", "--flash-attn"}
+				if useEq {
+					argv = append(argv, flag+"="+pathVal)
+				} else {
+					argv = append(argv, flag, pathVal)
+				}
+				argv = append(argv, "-ngl", "99")
+
+				cmdOut := SanitizeLaunchCommand(argv)
+				cfgOut := SanitizeLaunchConfig(&LaunchConfig{Command: argv, StartupArgs: argv[1:]})
+				if cfgOut == nil {
+					t.Fatalf("SanitizeLaunchConfig returned nil for %s", name)
+				}
+				for _, toks := range [][]string{cmdOut, cfgOut.Command, cfgOut.StartupArgs} {
+					for _, tok := range toks {
+						key, _, _ := strings.Cut(tok, "=")
+						if strings.EqualFold(key, flag) || strings.Contains(tok, tag) {
+							t.Fatalf("dangling flag %q or path leaked into %v", flag, toks)
+						}
+					}
+					if !slices.Contains(toks, "--flash-attn") {
+						t.Fatalf("benign --flash-attn stripped from %v", toks)
+					}
+				}
+			})
+		}
+	}
+}

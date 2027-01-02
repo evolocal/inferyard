@@ -85,3 +85,59 @@ func TestSelectSubmissionSVGsFiltersUnsafeWithoutDroppingValid(t *testing.T) {
 		t.Fatalf("ShareableSVGCount=%d want 2", cnt)
 	}
 }
+
+func TestShareableSVGCountRejectsAdvancedXSSVectorsAndAcceptsClean(t *testing.T) {
+	malicious := []struct {
+		name string
+		svg  string
+	}{
+		{name: "css_hex_escape_url", svg: `<svg xmlns="http://www.w3.org/2000/svg"><style>body{background:\75 rl(javascript:alert(1))}</style><rect width="10" height="10"/></svg>`},
+		{name: "css_hex_escape_data_url", svg: `<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:url(\64 ata:text/html,x)}</style><rect width="10" height="10"/></svg>`},
+		{name: "css_hex_escape_import", svg: `<svg xmlns="http://www.w3.org/2000/svg"><style>@im\70 ort url(https://evil.invalid/a.css);</style><rect width="10" height="10"/></svg>`},
+		{name: "css_comment_expression", svg: `<svg xmlns="http://www.w3.org/2000/svg"><style>rect{width:ex/*c*/pression(alert(1))}</style><rect width="10" height="10"/></svg>`},
+		{name: "inline_style_css_hex_escape", svg: `<svg xmlns="http://www.w3.org/2000/svg"><rect style="background:\75 rl(javascript:alert(1))" width="10" height="10"/></svg>`},
+		{name: "doctype_entity_decl", svg: `<!DOCTYPE svg [<!ENTITY x "y">]><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>`},
+		{name: "animate_attributename_href", svg: `<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="href" to="https://evil.invalid"/></svg>`},
+		{name: "xhtml_namespace", svg: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><rect width="10" height="10"/></svg>`},
+		{name: "numeric_entity_js_scheme", svg: `<svg xmlns="http://www.w3.org/2000/svg"><a href="&#106;avascript:alert(1)"><rect width="10" height="10"/></a></svg>`},
+		{name: "hex_and_named_entity_js", svg: `<svg xmlns="http://www.w3.org/2000/svg"><a href="&#x6a;avascript&colon;alert(1)"><rect width="10" height="10"/></a></svg>`},
+		{name: "mixed_case_named_entity", svg: `<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript&CoLoN;alert(1)"><rect width="10" height="10"/></a></svg>`},
+		{name: "tab_in_js_scheme", svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"><a href=\"java\tscript:alert(1)\"><rect width=\"10\" height=\"10\"/></a></svg>"},
+		{name: "vbscript_scheme", svg: `<svg xmlns="http://www.w3.org/2000/svg"><a href="vbscript:msgbox(1)"><rect width="10" height="10"/></a></svg>`},
+		{name: "namespaced_event_attr", svg: `<svg xmlns="http://www.w3.org/2000/svg"><rect x:onload="alert(1)" width="10" height="10"/></svg>`},
+		{name: "forbidden_iframe_tag", svg: `<svg xmlns="http://www.w3.org/2000/svg"><iframe>alert(1)</iframe></svg>`},
+		{name: "forbidden_portal_tag", svg: `<svg xmlns="http://www.w3.org/2000/svg"><portal>alert(1)</portal></svg>`},
+	}
+
+	for _, tc := range malicious {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := tc.svg
+			got := ShareableSVGCount("zh-svg-pelican · 1.0.0", []analysis.SVGRequestOutput{{
+				CaseID: "case_01",
+				Status: "ok",
+				SVG:    &raw,
+			}})
+			if got != 0 {
+				t.Fatalf("ShareableSVGCount accepted malicious SVG %s: %s", tc.name, raw)
+			}
+		})
+	}
+
+	cleanPlain := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 160"><style>.c{fill:#112233;}</style><g><rect class="c" width="100" height="80"/></g></svg>`
+	cleanWithDecl := `<?xml version="1.0" encoding="UTF-8"?>` + cleanPlain
+	for _, tc := range []struct {
+		name string
+		svg  string
+	}{
+		{name: "clean_plain", svg: cleanPlain},
+		{name: "clean_with_xml_decl", svg: cleanWithDecl},
+	} {
+		raw := tc.svg
+		if got := ShareableSVGCount("zh-svg-pelican · 1.0.0", []analysis.SVGRequestOutput{{CaseID: "case_ok", Status: "ok", SVG: &raw}}); got != 1 {
+			t.Fatalf("ShareableSVGCount(%s) = %d, want 1", tc.name, got)
+		}
+	}
+	if got := ShareableSVGCount("zh-core · 3.1.0", []analysis.SVGRequestOutput{{CaseID: "case_ok", Status: "ok", SVG: &cleanPlain}}); got != 0 {
+		t.Fatalf("ShareableSVGCount(non-svg suite) = %d, want 0", got)
+	}
+}

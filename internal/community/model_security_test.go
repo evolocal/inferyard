@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"inferyard/internal/modelguard"
@@ -70,5 +72,76 @@ func TestSubmitRejectsSecurityOverrideAndBlockedAdvisory(t *testing.T) {
 	}
 	if _, err := SubmitPayloadForUser(context.Background(), "", advisoryPayload, &http.Client{}); err == nil || !strings.Contains(err.Error(), modelguard.ErrorCodeBlocked) {
 		t.Fatalf("expected SubmitPayloadForUser to reject denylisted advisory model with %s, got %v", modelguard.ErrorCodeBlocked, err)
+	}
+}
+
+func TestSubmitPayloadForUserBlocksActiveAdvisoryAndAllowsRevoked(t *testing.T) {
+	t.Cleanup(modelguard.ClearRuntimePolicy)
+
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/functions/v1/inferyard-submit" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"outcome":"created","submission_id":91,"status":"pending","visibility":"public"}`))
+	}))
+	defer srv.Close()
+
+	const userID = "11111111-1111-1111-1111-111111111111"
+	writeTestCredentials(t, srv.URL, userID, "alice", "tok-adv", "ref-adv")
+
+	const repo = "exampleorg/guarded-model"
+	pol := modelguard.Policy{
+		SchemaVersion: modelguard.PolicySchemaVersion,
+		Definition:    modelguard.PolicyDefinition,
+		Advisories: []modelguard.Advisory{{
+			ID:       "EVO-SEC-COMM-0091",
+			Status:   "active",
+			Severity: modelguard.VerdictBlock,
+			Scope:    "repo",
+			Platform: "huggingface",
+			Repo:     repo,
+			Summary:  "blocked in test",
+			AddedAt:  "2026-12-26",
+		}},
+	}
+	speed := 55.0
+	payload := SubmissionPayload{
+		SchemaVersion:        SubmissionSchemaVersion,
+		SourceManifestSHA256: strings.Repeat("b", 64),
+		ArtifactID:           "guarded-model",
+		ModelSourceRef:       "https://huggingface.co/" + repo,
+		ModelPublisher:       "exampleorg",
+		BindingConfidence:    "unmatched_local",
+		Engine:               "llama-cpp",
+		Backend:              "metal",
+		Suite:                "zh-core",
+		BundleVersion:        "3.1.0",
+		ScorerVersion:        "phase2.v3",
+		ReasoningMode:        "off",
+		SpeedMetric:          "decode_tps",
+		SpeedTPS:             &speed,
+		HardwareLabel:        "Apple M4 Max",
+		HardwareClass:        "apple-m4-max",
+		Visibility:           "public",
+	}
+
+	modelguard.SetRuntimePolicy(pol)
+	if _, err := SubmitPayloadForUser(context.Background(), userID, payload, srv.Client()); err == nil || !strings.Contains(err.Error(), modelguard.ErrorCodeBlocked) {
+		t.Fatalf("active block advisory allowed SubmitPayloadForUser: err=%v", err)
+	}
+	if requests.Load() != 0 {
+		t.Fatalf("active block advisory still sent %d HTTP requests", requests.Load())
+	}
+
+	pol.Advisories[0].Status = "revoked"
+	modelguard.SetRuntimePolicy(pol)
+	res, err := SubmitPayloadForUser(context.Background(), userID, payload, srv.Client())
+	if err != nil || res.Outcome != "created" || res.SubmissionID != 91 || requests.Load() != 1 {
+		t.Fatalf("revoked advisory SubmitPayloadForUser failed: res=%+v calls=%d err=%v", res, requests.Load(), err)
 	}
 }
