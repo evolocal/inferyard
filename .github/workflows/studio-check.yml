@@ -525,7 +525,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$FULL_CI" = "true" ]; then
-            mise exec -- go test -short ./internal/supervisor/... ./internal/localnode ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
+            mise exec -- go test -short ./cmd/inferyard ./internal/catalog ./internal/community ./internal/config ./internal/dimahome ./internal/evidence ./internal/fileio ./internal/hostlock ./internal/localnode ./internal/logging ./internal/platforms ./internal/preparation ./internal/provisioning ./internal/runtime ./internal/store ./internal/supervisor/...
           else
             # shellcheck disable=SC2086
             mise exec -- go test -short $WIN_CORE_PKGS
@@ -1109,7 +1109,10 @@ jobs:
             go-build-${{ runner.os }}-nocgo-v1-
       - name: Windows OS-sensitive Go core unit tests
         shell: bash
-        run: mise exec -- go test -count=1 ./internal/supervisor/... ./internal/localnode ./internal/store ./internal/evidence ./internal/platforms ./internal/preparation
+        run: |
+          set -euo pipefail
+          mise exec -- go test -count=1 ./internal/supervisor/... ./internal/localnode ./internal/store ./internal/evidence ./internal/platforms ./internal/preparation ./internal/dimahome ./internal/fileio ./internal/hostlock ./internal/config ./internal/catalog ./internal/logging ./internal/community ./cmd/inferyard
+          mise exec -- go test -short -count=1 ./internal/provisioning
 
   mq-windows-runtime:
     name: merge queue windows runtime & remotenode (windows-2025)

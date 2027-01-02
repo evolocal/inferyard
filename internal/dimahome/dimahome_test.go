@@ -1,10 +1,12 @@
 package dimahome
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestFilterProcessesForTargetsIdentityAndBoundaries(t *testing.T) {
@@ -185,5 +187,95 @@ func TestClassifyDeletedHomeOrphansPreservesSymlinkDotDotResolution(t *testing.T
 	}
 	if orphans[0].PID != 402 || orphans[0].HomePath != missingViaSymlink {
 		t.Fatalf("unexpected orphan: %+v", orphans[0])
+	}
+}
+
+func TestCloseTracksPreStopPIDWhenDaemonStopClearsCmdline(t *testing.T) {
+	homeDir := filepath.Join(t.TempDir(), "isolated-dima")
+	if err := os.MkdirAll(homeDir, 0o700); err != nil {
+		t.Fatalf("mkdir homeDir: %v", err)
+	}
+	h := &Handle{Dir: homeDir, canonicalDir: homeDir}
+
+	stopRan := false
+	alivePolls := 0
+	termCalls := 0
+	killCalls := 0
+
+	deps := closeDeps{
+		runStop: func(_ context.Context, _, _ string, _ []string) error {
+			stopRan = true
+			return nil
+		},
+		findProcesses: func(_ []string) ([]procEntry, error) {
+			if !stopRan {
+				return []procEntry{{PID: 4242, PPID: 1, Command: homeDir + "/rust/dimcode-server --product-home " + homeDir}}, nil
+			}
+			return nil, nil
+		},
+		signalTerm: func(_ int) error {
+			termCalls++
+			return nil
+		},
+		signalKill: func(_ int) error {
+			killCalls++
+			return nil
+		},
+		isPIDAlive: func(pid int) bool {
+			if pid != 4242 {
+				return false
+			}
+			alivePolls++
+			return alivePolls < 3
+		},
+	}
+
+	if err := h.closeWithDeps("fake-dima", nil, CloseOptions{TermGrace: time.Second, KillGrace: time.Second}, deps); err != nil {
+		t.Fatalf("closeWithDeps failed: %v", err)
+	}
+	if alivePolls < 3 {
+		t.Fatalf("expected closeWithDeps to wait until pre-stop PID worker threads exited after daemon stop cleared cmdline, got alivePolls=%d", alivePolls)
+	}
+	if termCalls != 0 || killCalls != 0 {
+		t.Fatalf("expected graceful wait without spurious signals while daemon stop exited, got term=%d kill=%d", termCalls, killCalls)
+	}
+}
+
+func TestCloseNeverKillsUnconfirmedRecycledPreStopPID(t *testing.T) {
+	homeDir := filepath.Join(t.TempDir(), "isolated-dima-recycled")
+	if err := os.MkdirAll(homeDir, 0o700); err != nil {
+		t.Fatalf("mkdir homeDir: %v", err)
+	}
+	h := &Handle{Dir: homeDir, canonicalDir: homeDir}
+	recycled := procEntry{PID: 4242, PPID: 1, Argv: []string{"dimcode-server", "--product-home", homeDir}}
+	termCalls := 0
+	killCalls := 0
+
+	deps := closeDeps{
+		runStop: func(_ context.Context, _, _ string, _ []string) error {
+			recycled.Argv = []string{"unrelated-editor"}
+			return nil
+		},
+		findProcesses: func(targets []string) ([]procEntry, error) {
+			return filterProcessesForTargets([]procEntry{recycled}, os.Getpid(), targets), nil
+		},
+		signalTerm: func(_ int) error {
+			termCalls++
+			return nil
+		},
+		signalKill: func(_ int) error {
+			killCalls++
+			return nil
+		},
+		isPIDAlive: func(pid int) bool {
+			return pid == 4242
+		},
+	}
+
+	if err := h.closeWithDeps("fake-dima", nil, CloseOptions{TermGrace: 50 * time.Millisecond, KillGrace: 50 * time.Millisecond}, deps); err != nil {
+		t.Fatalf("closeWithDeps failed on recycled PID: %v", err)
+	}
+	if termCalls != 0 || killCalls != 0 {
+		t.Fatalf("must never signal unconfirmed recycled pre-stop PID, got term=%d kill=%d", termCalls, killCalls)
 	}
 }

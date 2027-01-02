@@ -601,7 +601,7 @@ func TestRemoteNodeSweepLifecycle(t *testing.T) {
 	_, apiErr := svc.RefreshNodeAssets(ctx, nodeID)
 	mustAPI(t, apiErr, "RefreshNodeAssets\nagent:\n%s", agentOut.String())
 	started, apiErr := svc.StartSweep(ctx, core.SweepStartRequest{
-		NodeID: nodeID, Base: core.StandaloneStartRequest{Model: DisplayName, Engine: "llama-cpp · b9000", ContextSize: 4096},
+		NodeID: nodeID, Base: core.StandaloneStartRequest{Model: DisplayName, Engine: "llama-cpp · b9000", ContextSize: 4096, Port: freePortInt(t)},
 		Axes: []core.SweepAxis{{Field: core.RunParamFlashAttn, Values: []string{"on"}}}, ReasoningMode: core.ReasoningModeOn, SpeedFloorTPS: 10,
 	})
 	mustAPI(t, apiErr, "StartSweep remote\nagent:\n%s", agentOut.String())
