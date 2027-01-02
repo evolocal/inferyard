@@ -356,9 +356,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -480,9 +487,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -537,11 +551,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
-      - name: Cache Go modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+          cache: false
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
@@ -600,11 +621,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
-      - name: Cache Go modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+          cache: false
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
@@ -668,10 +696,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache (cloud fallback)
+        if: needs.plan.outputs.linux_self_hosted != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         if: needs.plan.outputs.linux_self_hosted != 'true'
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache (cloud fallback)
         if: needs.plan.outputs.linux_self_hosted != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -899,13 +935,21 @@ jobs:
         if: needs.plan.outputs.windows_self_hosted != 'true' || needs.plan.outputs.source_sha256 == ''
         with:
           persist-credentials: false
+      - name: Restore mise tools cache (cloud fallback)
+        if: needs.plan.outputs.windows_self_hosted != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         if: needs.plan.outputs.windows_self_hosted != 'true'
         with:
-          cache: true
-      - name: Cache Go modules (cloud fallback)
+          cache: false
+      - name: Restore Go modules cache (cloud fallback)
         if: needs.plan.outputs.windows_self_hosted != 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
@@ -1089,10 +1133,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache (cloud fallback)
+        if: needs.plan.outputs.macos_self_hosted != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           install: ${{ needs.plan.outputs.macos_self_hosted != 'true' }}
-          cache: ${{ needs.plan.outputs.macos_self_hosted != 'true' }}
+          cache: false
       - name: Install mise tools (self-hosted macOS)
         if: needs.plan.outputs.macos_self_hosted == 'true'
         timeout-minutes: 5
@@ -1329,9 +1381,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Cache Go modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -1580,9 +1639,16 @@ jobs:
             tools/r2_account_budget.py
             tools/release_host_lock.py
           sparse-checkout-cone-mode: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Delete staged repo-source archive and expired staging orphans
         shell: bash
         env:

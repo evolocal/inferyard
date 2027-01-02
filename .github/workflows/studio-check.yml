@@ -174,20 +174,16 @@ jobs:
           mise exec -- go test -count=1 ./internal/governance
           python3 tools/check_repo_hygiene.py --tracked
 
-  linux-pr-gate:
-    name: studio linux fast (ubuntu-24.04)
+  linux-pr-static:
+    name: studio linux static & python (ubuntu-24.04)
     needs: scope
     if: >-
       needs.scope.outputs.is_merge_group != 'true' &&
       needs.scope.outputs.fast_path == 'none' &&
       (needs.scope.outputs.run_pluvy == 'true' ||
-       needs.scope.outputs.run_core == 'true' ||
-       needs.scope.outputs.run_studio == 'true' ||
-       needs.scope.outputs.run_studio_e2e == 'true' ||
        needs.scope.outputs.run_python == 'true' ||
        needs.scope.outputs.run_contracts == 'true' ||
        needs.scope.outputs.run_governance == 'true' ||
-       needs.scope.outputs.run_cross == 'true' ||
        needs.scope.outputs.run_version == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -199,13 +195,9 @@ jobs:
       - name: Restore mise tools cache
         if: >-
           needs.scope.outputs.run_pluvy == 'true' ||
-          needs.scope.outputs.run_core == 'true' ||
-          needs.scope.outputs.run_studio == 'true' ||
-          needs.scope.outputs.run_studio_e2e == 'true' ||
           needs.scope.outputs.run_python == 'true' ||
           needs.scope.outputs.run_contracts == 'true' ||
-          needs.scope.outputs.run_governance == 'true' ||
-          needs.scope.outputs.run_cross == 'true'
+          needs.scope.outputs.run_governance == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.local/share/mise
@@ -215,23 +207,13 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         if: >-
           needs.scope.outputs.run_pluvy == 'true' ||
-          needs.scope.outputs.run_core == 'true' ||
-          needs.scope.outputs.run_studio == 'true' ||
-          needs.scope.outputs.run_studio_e2e == 'true' ||
           needs.scope.outputs.run_python == 'true' ||
           needs.scope.outputs.run_contracts == 'true' ||
-          needs.scope.outputs.run_governance == 'true' ||
-          needs.scope.outputs.run_cross == 'true'
+          needs.scope.outputs.run_governance == 'true'
         with:
           cache: false
       - name: Restore Go modules cache
-        if: >-
-          needs.scope.outputs.run_core == 'true' ||
-          needs.scope.outputs.run_studio == 'true' ||
-          needs.scope.outputs.run_studio_e2e == 'true' ||
-          needs.scope.outputs.run_contracts == 'true' ||
-          needs.scope.outputs.run_governance == 'true' ||
-          needs.scope.outputs.run_cross == 'true'
+        if: needs.scope.outputs.run_contracts == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/go/pkg/mod
@@ -239,13 +221,7 @@ jobs:
           restore-keys: |
             go-mod-${{ runner.os }}-
       - name: Restore Go build cache (nocgo)
-        if: >-
-          needs.scope.outputs.run_core == 'true' ||
-          needs.scope.outputs.run_studio == 'true' ||
-          needs.scope.outputs.run_studio_e2e == 'true' ||
-          needs.scope.outputs.run_contracts == 'true' ||
-          needs.scope.outputs.run_governance == 'true' ||
-          needs.scope.outputs.run_cross == 'true'
+        if: needs.scope.outputs.run_contracts == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/go-build
@@ -253,15 +229,6 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-nocgo-v1-
-      - name: Restore Go build cache (cross)
-        if: needs.scope.outputs.run_cross == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: /tmp/go-build-cross
-          key: go-build-${{ runner.os }}-cross-v1-${{ hashFiles('go.sum') }}-
-          restore-keys: |
-            go-build-${{ runner.os }}-cross-v1-${{ hashFiles('go.sum') }}-
-            go-build-${{ runner.os }}-cross-v1-
       - name: Restore uv tools cache (Pluvy & Ruff)
         if: needs.scope.outputs.run_pluvy == 'true' || needs.scope.outputs.run_python == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -273,7 +240,7 @@ jobs:
           restore-keys: |
             uv-tools-${{ runner.os }}-v2-
             uv-tools-${{ runner.os }}-
-      - name: Run concurrent Linux PR checks (Lane A static/Python/contracts || Lane B Go/Studio/cross)
+      - name: Run Linux PR static, Python, and contract checks
         shell: bash
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -285,24 +252,38 @@ jobs:
           RUN_PLUVY: ${{ needs.scope.outputs.run_pluvy }}
           RUN_CONTRACTS: ${{ needs.scope.outputs.run_contracts }}
           RUN_GOVERNANCE: ${{ needs.scope.outputs.run_governance }}
-          RUN_CORE: ${{ needs.scope.outputs.run_core }}
-          CORE_PKGS: ${{ needs.scope.outputs.core_pkgs }}
-          CORE_L2_PKGS: ${{ needs.scope.outputs.core_l2_pkgs }}
-          RUN_STUDIO: ${{ needs.scope.outputs.run_studio }}
-          STUDIO_PKGS: ${{ needs.scope.outputs.studio_pkgs }}
-          STUDIO_L2_PKGS: ${{ needs.scope.outputs.studio_l2_pkgs }}
-          RUN_CROSS: ${{ needs.scope.outputs.run_cross }}
         run: |
           set -euo pipefail
-          if [ "$RUN_PLUVY" = "true" ] && [ -n "$BASE_SHA" ]; then
-            git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA" || true
+          has_base=false
+          if [ "$RUN_PLUVY" = "true" ]; then
+            mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --version
+            if [ -n "$BASE_SHA" ]; then
+              git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA" || true
+              if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+                has_base=true
+              fi
+            fi
           fi
           log_dir="$(mktemp -d)"
           trap 'rm -rf "$log_dir"' EXIT
-          lane_a_log="$log_dir/lane-a.log"
-          lane_b_log="$log_dir/lane-b.log"
+          pluvy_all_log="$log_dir/pluvy-all.log"
+          pluvy_base_log="$log_dir/pluvy-base.log"
+          other_log="$log_dir/other.log"
 
-          lane_a() {
+          run_pluvy_all=false
+          run_pluvy_base=false
+          if [ "$RUN_PLUVY" = "true" ]; then
+            if [ "$FULL_CI" != "true" ] && [ "$has_base" = "true" ]; then
+              run_pluvy_base=true
+            else
+              run_pluvy_all=true
+              if [ "$has_base" = "true" ]; then
+                run_pluvy_base=true
+              fi
+            fi
+          fi
+
+          lane_other() {
             set -euo pipefail
             if [ "$RUN_VERSION" = "true" ]; then
               echo ">>> Verify studio/VERSION semver format"
@@ -328,23 +309,12 @@ jobs:
                 done
               fi
             fi
-            if [ "$RUN_PLUVY" = "true" ]; then
-              echo ">>> Architecture, suppression, and test-deletion gates (Pluvy)"
-              if [ "$FULL_CI" != "true" ] && [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-                mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --base "$BASE_SHA"
-              else
-                mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --all
-                if [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-                  mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --base "$BASE_SHA"
-                fi
-              fi
-            fi
             if [ "$RUN_CONTRACTS" = "true" ]; then
               echo ">>> Verify schemas, bundles, model catalog, and verified engines"
-              mise exec -- go run ./cmd/export-schemas --check
-              mise exec -- go run ./cmd/inferyard bundles verify
-              mise exec -- go run ./cmd/inferyard catalog verify
-              mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
+              CGO_ENABLED=0 mise exec -- go run ./cmd/export-schemas --check
+              CGO_ENABLED=0 mise exec -- go run ./cmd/inferyard bundles verify
+              CGO_ENABLED=0 mise exec -- go run ./cmd/inferyard catalog verify
+              CGO_ENABLED=0 mise exec -- go run ./cmd/inferyard engine verify-catalog --file engines/verified.json
             fi
             if [ "$RUN_GOVERNANCE" = "true" ]; then
               if [ "$RUN_PYTHON" != "true" ] || [[ " $PYTHON_TEST_DIRS " != *" tools "* ]]; then
@@ -354,91 +324,30 @@ jobs:
             fi
           }
 
-          lane_b() {
-            set -euo pipefail
-            if [ "$RUN_GOVERNANCE" = "true" ]; then
-              echo ">>> Governance, design invariants, and l10n checks"
-              mise exec -- go test ./internal/governance
-              mise exec -- go -C studio test ./internal/design ./internal/l10n
-            fi
-            if [ "$RUN_CORE" = "true" ]; then
-              echo ">>> Go core vet, schema export, and affected tests"
-              mise exec -- go vet ./internal/... ./cmd/...
-              mise exec -- go run ./cmd/export-schemas --check
-              # shellcheck disable=SC2086
-              target_pkgs="$(mise exec -- go list $CORE_PKGS $CORE_L2_PKGS ./internal/engine ./internal/adapters | sort -u)"
-              if [ "$FULL_CI" = "true" ]; then
-                # shellcheck disable=SC2086
-                mise exec -- go test $target_pkgs
-              else
-                # shellcheck disable=SC2086
-                mise exec -- go test -short $target_pkgs
-              fi
-            fi
-            if [ "$RUN_STUDIO" = "true" ]; then
-              echo ">>> Studio vet, release boundary, and affected tests"
-              mise exec -- go -C studio vet ./...
-              mise exec -- go -C studio test -tags release,mygo_noinspector .
-              pages_import="$(mise exec -- go -C studio list ./internal/pages)"
-              # shellcheck disable=SC2086
-              studio_all="$(mise exec -- go -C studio list $STUDIO_PKGS $STUDIO_L2_PKGS | sort -u)"
-              if printf '%s\n' "$studio_all" | grep -Fxq "$pages_import"; then
-                other_studio="$(printf '%s\n' "$studio_all" | grep -Fvx "$pages_import" || true)"
-                if [ "$FULL_CI" = "true" ]; then
-                  if [ -n "$other_studio" ]; then
-                    # shellcheck disable=SC2086
-                    mise exec -- go -C studio test $other_studio
-                  fi
-                  mise exec -- python3 studio/scripts/run_go_test_parallel.py \
-                    --dir studio \
-                    --package ./internal/pages
-                else
-                  if [ -n "$other_studio" ]; then
-                    # shellcheck disable=SC2086
-                    mise exec -- go -C studio test -short $other_studio
-                  fi
-                  mise exec -- python3 studio/scripts/run_go_test_parallel.py \
-                    --dir studio \
-                    --short \
-                    --package ./internal/pages
-                fi
-              elif [ -n "$studio_all" ]; then
-                if [ "$FULL_CI" = "true" ]; then
-                  # shellcheck disable=SC2086
-                  mise exec -- go -C studio test $studio_all
-                else
-                  # shellcheck disable=SC2086
-                  mise exec -- go -C studio test -short $studio_all
-                fi
-              fi
-            fi
-            if [ "$RUN_CROSS" = "true" ]; then
-              mkdir -p /tmp/go-build-cross
-              for target in "linux amd64" "darwin arm64" "windows amd64"; do
-                read -r goos goarch <<< "$target"
-                echo ">>> Cross-compile ${goos}/${goarch} (default, release, and inferyardd)"
-                cache_env=()
-                if [ "$goos" != "linux" ]; then
-                  cache_env=(GOCACHE=/tmp/go-build-cross)
-                fi
-                env "${cache_env[@]}" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null .
-                env "${cache_env[@]}" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -tags release,mygo_noinspector -o /dev/null .
-                env "${cache_env[@]}" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null ./cmd/inferyardd
-              done
-            fi
-          }
+          pid_all=""
+          pid_base=""
+          if [ "$run_pluvy_all" = "true" ]; then
+            ( set -euo pipefail; echo ">>> Pluvy full-repo gate (--all)"; mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --all ) >"$pluvy_all_log" 2>&1 &
+            pid_all=$!
+          fi
+          if [ "$run_pluvy_base" = "true" ]; then
+            ( set -euo pipefail; echo ">>> Pluvy diff gate (--base $BASE_SHA)"; mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --base "$BASE_SHA" ) >"$pluvy_base_log" 2>&1 &
+            pid_base=$!
+          fi
+          ( lane_other ) >"$other_log" 2>&1 &
+          pid_other=$!
 
-          ( lane_a ) >"$lane_a_log" 2>&1 &
-          pid_a=$!
-          ( lane_b ) >"$lane_b_log" 2>&1 &
-          pid_b=$!
+          rc_all=0
+          rc_base=0
+          rc_other=0
+          if [ -n "$pid_all" ]; then wait "$pid_all" || rc_all=$?; fi
+          if [ -n "$pid_base" ]; then wait "$pid_base" || rc_base=$?; fi
+          wait "$pid_other" || rc_other=$?
 
-          rc_a=0
-          rc_b=0
-          wait "$pid_a" || rc_a=$?
-          wait "$pid_b" || rc_b=$?
-
-          for spec in "Lane A (Static, Python, Contracts)|${rc_a}|${lane_a_log}" "Lane B (Go Core, Studio, Cross-Compile)|${rc_b}|${lane_b_log}"; do
+          specs=("Version, Python & Contracts|${rc_other}|${other_log}")
+          if [ "$run_pluvy_all" = "true" ]; then specs+=("Pluvy --all|${rc_all}|${pluvy_all_log}"); fi
+          if [ "$run_pluvy_base" = "true" ]; then specs+=("Pluvy --base|${rc_base}|${pluvy_base_log}"); fi
+          for spec in "${specs[@]}"; do
             IFS='|' read -r title rc logfile <<< "$spec"
             if [ "$rc" -eq 0 ]; then
               echo "::group::${title} [PASS]"
@@ -451,9 +360,149 @@ jobs:
             fi
           done
 
-          if [ "$rc_a" -ne 0 ] || [ "$rc_b" -ne 0 ]; then
-            echo "::error::linux-pr-gate failed (lane_a=${rc_a}, lane_b=${rc_b})."
+          if [ "$rc_all" -ne 0 ] || [ "$rc_base" -ne 0 ] || [ "$rc_other" -ne 0 ]; then
+            echo "::error::linux-pr-static failed (pluvy_all=${rc_all}, pluvy_base=${rc_base}, other=${rc_other})."
             exit 1
+          fi
+
+  linux-pr-go:
+    name: studio linux go & studio (ubuntu-24.04)
+    needs: scope
+    if: >-
+      needs.scope.outputs.is_merge_group != 'true' &&
+      needs.scope.outputs.fast_path == 'none' &&
+      (needs.scope.outputs.run_core == 'true' ||
+       needs.scope.outputs.run_studio == 'true' ||
+       needs.scope.outputs.run_studio_e2e == 'true' ||
+       needs.scope.outputs.run_governance == 'true' ||
+       needs.scope.outputs.run_cross == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: false
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Restore Go build cache (cross)
+        if: needs.scope.outputs.run_cross == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /tmp/go-build-cross
+          key: go-build-${{ runner.os }}-cross-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-cross-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-cross-v1-
+      - name: Run Linux PR Go core, Studio, and cross-compile checks
+        shell: bash
+        env:
+          FULL_CI: ${{ needs.scope.outputs.full_ci }}
+          RUN_GOVERNANCE: ${{ needs.scope.outputs.run_governance }}
+          RUN_CORE: ${{ needs.scope.outputs.run_core }}
+          CORE_PKGS: ${{ needs.scope.outputs.core_pkgs }}
+          CORE_L2_PKGS: ${{ needs.scope.outputs.core_l2_pkgs }}
+          RUN_STUDIO: ${{ needs.scope.outputs.run_studio }}
+          STUDIO_PKGS: ${{ needs.scope.outputs.studio_pkgs }}
+          STUDIO_L2_PKGS: ${{ needs.scope.outputs.studio_l2_pkgs }}
+          RUN_CROSS: ${{ needs.scope.outputs.run_cross }}
+        run: |
+          set -euo pipefail
+          if [ "$RUN_GOVERNANCE" = "true" ]; then
+            echo ">>> Governance, design invariants, and l10n checks"
+            mise exec -- go test ./internal/governance
+            mise exec -- go -C studio test ./internal/design ./internal/l10n
+          fi
+          if [ "$RUN_CORE" = "true" ]; then
+            echo ">>> Go core vet, schema export, and affected tests"
+            mise exec -- go vet ./internal/... ./cmd/...
+            mise exec -- go run ./cmd/export-schemas --check
+            # shellcheck disable=SC2086
+            target_pkgs="$(mise exec -- go list $CORE_PKGS $CORE_L2_PKGS ./internal/engine ./internal/adapters | sort -u)"
+            if [ "$FULL_CI" = "true" ]; then
+              # shellcheck disable=SC2086
+              mise exec -- go test $target_pkgs
+            else
+              # shellcheck disable=SC2086
+              mise exec -- go test -short $target_pkgs
+            fi
+          fi
+          if [ "$RUN_STUDIO" = "true" ]; then
+            echo ">>> Studio vet, release boundary, and affected tests"
+            mise exec -- go -C studio vet ./...
+            mise exec -- go -C studio test -tags release,mygo_noinspector .
+            pages_import="$(mise exec -- go -C studio list ./internal/pages)"
+            # shellcheck disable=SC2086
+            studio_all="$(mise exec -- go -C studio list $STUDIO_PKGS $STUDIO_L2_PKGS | sort -u)"
+            if printf '%s\n' "$studio_all" | grep -Fxq "$pages_import"; then
+              other_studio="$(printf '%s\n' "$studio_all" | grep -Fvx "$pages_import" || true)"
+              if [ "$FULL_CI" = "true" ]; then
+                if [ -n "$other_studio" ]; then
+                  # shellcheck disable=SC2086
+                  mise exec -- go -C studio test $other_studio
+                fi
+                mise exec -- python3 studio/scripts/run_go_test_parallel.py \
+                  --dir studio \
+                  --package ./internal/pages
+              else
+                if [ -n "$other_studio" ]; then
+                  # shellcheck disable=SC2086
+                  mise exec -- go -C studio test -short $other_studio
+                fi
+                mise exec -- python3 studio/scripts/run_go_test_parallel.py \
+                  --dir studio \
+                  --short \
+                  --package ./internal/pages
+              fi
+            elif [ -n "$studio_all" ]; then
+              if [ "$FULL_CI" = "true" ]; then
+                # shellcheck disable=SC2086
+                mise exec -- go -C studio test $studio_all
+              else
+                # shellcheck disable=SC2086
+                mise exec -- go -C studio test -short $studio_all
+              fi
+            fi
+          fi
+          if [ "$RUN_CROSS" = "true" ]; then
+            mkdir -p /tmp/go-build-cross
+            for target in "linux amd64" "darwin arm64" "windows amd64"; do
+              read -r goos goarch <<< "$target"
+              echo ">>> Cross-compile ${goos}/${goarch} (default, release, and inferyardd)"
+              cache_env=()
+              if [ "$goos" != "linux" ]; then
+                cache_env=(GOCACHE=/tmp/go-build-cross)
+              fi
+              env "${cache_env[@]}" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null .
+              env "${cache_env[@]}" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -tags release,mygo_noinspector -o /dev/null .
+              env "${cache_env[@]}" GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 mise exec -- go -C studio build -o /dev/null ./cmd/inferyardd
+            done
           fi
       - name: Compile Studio boundary E2E suite
         if: >-
@@ -472,13 +521,14 @@ jobs:
             mise exec -- go -C studio test -count=1 -timeout 10m ./tests/e2e
           fi
 
-  windows-pr-gate:
-    name: studio windows fast (windows-2025)
+  windows-pr-core:
+    name: studio windows core & tooling (windows-2025)
     needs: scope
     if: >-
       needs.scope.outputs.is_merge_group != 'true' &&
       needs.scope.outputs.fast_path == 'none' &&
-      needs.scope.outputs.run_windows == 'true'
+      needs.scope.outputs.run_windows == 'true' &&
+      (needs.scope.outputs.win_core_pkgs != '' || needs.scope.outputs.win_install == 'true')
     runs-on: windows-2025
     timeout-minutes: 15
     env:
@@ -502,7 +552,7 @@ jobs:
         with:
           cache: false
       - name: Restore Go modules cache
-        if: needs.scope.outputs.win_core_pkgs != '' || needs.scope.outputs.win_studio_pkgs != ''
+        if: needs.scope.outputs.win_core_pkgs != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/go/pkg/mod
@@ -510,7 +560,7 @@ jobs:
           restore-keys: |
             go-mod-${{ runner.os }}-
       - name: Restore Go build cache (nocgo)
-        if: needs.scope.outputs.win_core_pkgs != '' || needs.scope.outputs.win_studio_pkgs != ''
+        if: needs.scope.outputs.win_core_pkgs != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/AppData/Local/go-build
@@ -532,8 +582,61 @@ jobs:
             # shellcheck disable=SC2086
             mise exec -- go test -short $WIN_CORE_PKGS
           fi
-      - name: Windows affected Studio headless UI & backend tests (-short)
-        if: needs.scope.outputs.win_studio_pkgs != ''
+      - name: Windows PowerShell install.ps1 and UI tooling tests
+        if: needs.scope.outputs.win_install == 'true'
+        shell: pwsh
+        run: |
+          mise exec -- python -m unittest discover -s scripts -p 'test_*.py' -v
+          mise exec -- python -m unittest discover -s studio/scripts -p 'test_*.py' -v
+          mise exec -- python -m unittest discover -s studio/tests/ui -p 'test_*.py' -v
+
+  windows-pr-studio:
+    name: studio windows backend (windows-2025)
+    needs: scope
+    if: >-
+      needs.scope.outputs.is_merge_group != 'true' &&
+      needs.scope.outputs.fast_path == 'none' &&
+      needs.scope.outputs.run_windows == 'true' &&
+      needs.scope.outputs.win_studio_pkgs != '' &&
+      (needs.scope.outputs.full_ci == 'true' || needs.scope.outputs.win_studio_pkgs != './internal/pages')
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
+    steps:
+      - name: Exclude CI workspace and Go caches from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: false
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Windows affected Studio backend tests (-short)
         working-directory: studio
         shell: bash
         env:
@@ -543,19 +646,11 @@ jobs:
           set -euo pipefail
           if [ "$FULL_CI" = "true" ]; then
             mise exec -- go test -short ./internal/core/... ./internal/remotenode ./cmd/inferyardd ./internal/l10n
-            mise exec -- python scripts/run_go_test_parallel.py \
-              --short \
-              --package ./internal/pages \
-              --also-test ./internal/pages/widgets \
-              --also-test ./internal/design/... \
-              --also-test ./internal/dots \
-              --also-test ./internal/icons/...
           else
-            has_pages=false
             other_pkgs=()
             for pkg in $WIN_STUDIO_PKGS; do
               if [ "$pkg" = "./internal/pages" ]; then
-                has_pages=true
+                continue
               elif [ "$pkg" = "./internal/design" ]; then
                 other_pkgs+=(./internal/design/...)
               elif [ "$pkg" = "./internal/core" ]; then
@@ -571,25 +666,84 @@ jobs:
               # shellcheck disable=SC2086
               mise exec -- go test -short $deduped
             fi
-            if [ "$has_pages" = "true" ]; then
-              mise exec -- python scripts/run_go_test_parallel.py --short --package ./internal/pages
-            fi
           fi
-      - name: Windows PowerShell install.ps1 and UI tooling tests
-        if: needs.scope.outputs.win_install == 'true'
-        shell: pwsh
-        run: |
-          mise exec -- python -m unittest discover -s scripts -p 'test_*.py' -v
-          mise exec -- python -m unittest discover -s studio/scripts -p 'test_*.py' -v
-          mise exec -- python -m unittest discover -s studio/tests/ui -p 'test_*.py' -v
 
-  race-pr-gate:
-    name: studio lock-core race (ubuntu-24.04)
+  windows-pr-ui:
+    name: studio windows ui (${{ matrix.shard }})
     needs: scope
     if: >-
       needs.scope.outputs.is_merge_group != 'true' &&
       needs.scope.outputs.fast_path == 'none' &&
-      needs.scope.outputs.run_race == 'true'
+      needs.scope.outputs.run_windows == 'true' &&
+      (needs.scope.outputs.full_ci == 'true' || contains(format(' {0} ', needs.scope.outputs.win_studio_pkgs), ' ./internal/pages '))
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ["1/2", "2/2"]
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
+    steps:
+      - name: Exclude CI workspace and Go caches from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go", "$env:RUNNER_TEMP", "$env:TEMP" -ErrorAction SilentlyContinue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: false
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (nocgo)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-nocgo-v1-
+      - name: Windows affected Studio headless UI tests (-short ${{ matrix.shard }})
+        working-directory: studio
+        shell: bash
+        env:
+          FULL_CI: ${{ needs.scope.outputs.full_ci }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$FULL_CI" = "true" ] && [ "$SHARD" = "1/2" ]; then
+            extra=(--also-test ./internal/pages/widgets --also-test ./internal/design/... --also-test ./internal/dots --also-test ./internal/icons/...)
+          fi
+          mise exec -- python scripts/run_go_test_parallel.py \
+            --short \
+            --package ./internal/pages \
+            --shard "$SHARD" \
+            "${extra[@]}"
+
+  race-pr-backend:
+    name: studio backend race (ubuntu-24.04)
+    needs: scope
+    if: >-
+      needs.scope.outputs.is_merge_group != 'true' &&
+      needs.scope.outputs.fast_path == 'none' &&
+      needs.scope.outputs.run_race == 'true' &&
+      (needs.scope.outputs.race_core_pkgs != '' ||
+       (needs.scope.outputs.race_studio_pkgs != '' && needs.scope.outputs.race_studio_pkgs != './internal/pages'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -638,8 +792,8 @@ jobs:
           fi
           # shellcheck disable=SC2086
           mise exec -- go test -race "${short_flag[@]}" -timeout 10m $RACE_CORE_PKGS
-      - name: Studio lock-core race tests
-        if: needs.scope.outputs.race_studio_pkgs != ''
+      - name: Studio backend lock-core race tests
+        if: needs.scope.outputs.race_studio_pkgs != '' && needs.scope.outputs.race_studio_pkgs != './internal/pages'
         shell: bash
         env:
           CGO_ENABLED: "1"
@@ -648,35 +802,173 @@ jobs:
         run: |
           set -euo pipefail
           short_flag=()
-          py_short=()
           if [ "$FULL_CI" != "true" ]; then
             short_flag=(-short)
-            py_short=(--short)
           fi
-          has_pages=false
           other_pkgs=()
           for pkg in $RACE_STUDIO_PKGS; do
-            if [ "$pkg" = "./internal/pages" ]; then
-              has_pages=true
-            else
+            if [ "$pkg" != "./internal/pages" ]; then
               other_pkgs+=("$pkg")
             fi
           done
           if [ "${#other_pkgs[@]}" -gt 0 ]; then
             mise exec -- go -C studio test -race "${short_flag[@]}" -timeout 10m "${other_pkgs[@]}"
           fi
-          if [ "$has_pages" = "true" ]; then
-            mise exec -- python3 studio/scripts/run_go_test_parallel.py \
-              --dir studio \
-              --package ./internal/pages \
-              --race \
-              "${py_short[@]}" \
-              --batch-size 3 \
-              --timeout 10m
+
+  race-pr-pages:
+    name: studio pages race (${{ matrix.shard }})
+    needs: scope
+    if: >-
+      needs.scope.outputs.is_merge_group != 'true' &&
+      needs.scope.outputs.fast_path == 'none' &&
+      needs.scope.outputs.run_race == 'true' &&
+      contains(format(' {0} ', needs.scope.outputs.race_studio_pkgs), ' ./internal/pages ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ["1/2", "2/2"]
+    env:
+      MISE_DISABLE_TOOLS: uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: false
+      - name: Restore Go modules cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+      - name: Restore Go build cache (race)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-race-v1-${{ hashFiles('go.sum') }}-
+          restore-keys: |
+            go-build-${{ runner.os }}-race-v1-${{ hashFiles('go.sum') }}-
+            go-build-${{ runner.os }}-race-v1-
+      - name: Studio pages race-detector tests (${{ matrix.shard }})
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+          FULL_CI: ${{ needs.scope.outputs.full_ci }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          py_short=()
+          if [ "$FULL_CI" != "true" ]; then
+            py_short=(--short)
+          fi
+          mise exec -- python3 studio/scripts/run_go_test_parallel.py \
+            --dir studio \
+            --package ./internal/pages \
+            --shard "$SHARD" \
+            --race \
+            "${py_short[@]}" \
+            --batch-size 3 \
+            --timeout 10m
+
+  mq-linux-pluvy:
+    name: merge queue linux pluvy (ubuntu-24.04)
+    needs: scope
+    if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MISE_DISABLE_TOOLS: go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          cache: false
+      - name: Restore uv tools cache (Pluvy & Ruff)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cache/uv
+            ~/.local/share/uv/python
+          key: uv-tools-${{ runner.os }}-v2-pluvy-0.0.8-ruff-0.17.3
+          restore-keys: |
+            uv-tools-${{ runner.os }}-v2-
+            uv-tools-${{ runner.os }}-
+      - name: Run Pluvy full-repo and diff gates in parallel
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --version
+          has_base=false
+          if [ -n "$BASE_SHA" ]; then
+            git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA" || true
+            if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+              has_base=true
+            fi
+          fi
+          log_dir="$(mktemp -d)"
+          trap 'rm -rf "$log_dir"' EXIT
+          all_log="$log_dir/pluvy-all.log"
+          base_log="$log_dir/pluvy-base.log"
+
+          ( set -euo pipefail; echo ">>> Architecture, suppression, and test-deletion gates (Pluvy --all)"; mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --all ) >"$all_log" 2>&1 &
+          pid_all=$!
+          pid_base=""
+          if [ "$has_base" = "true" ]; then
+            ( set -euo pipefail; echo ">>> Diff gate (Pluvy --base $BASE_SHA)"; mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --base "$BASE_SHA" ) >"$base_log" 2>&1 &
+            pid_base=$!
           fi
 
-  mq-linux-static:
-    name: merge queue linux static & python (ubuntu-24.04)
+          rc_all=0
+          rc_base=0
+          wait "$pid_all" || rc_all=$?
+          if [ -n "$pid_base" ]; then wait "$pid_base" || rc_base=$?; fi
+
+          specs=("Pluvy --all|${rc_all}|${all_log}")
+          if [ "$has_base" = "true" ]; then specs+=("Pluvy --base|${rc_base}|${base_log}"); fi
+          for spec in "${specs[@]}"; do
+            IFS='|' read -r title rc logfile <<< "$spec"
+            if [ "$rc" -eq 0 ]; then
+              echo "::group::${title} [PASS]"
+              cat "$logfile"
+              echo "::endgroup::"
+            else
+              echo "===== ${title} [FAIL exit=${rc}] ====="
+              cat "$logfile"
+              echo "===== END ${title} ====="
+            fi
+          done
+
+          if [ "$rc_all" -ne 0 ] || [ "$rc_base" -ne 0 ]; then
+            echo "::error::mq-linux-pluvy failed (pluvy_all=${rc_all}, pluvy_base=${rc_base})."
+            exit 1
+          fi
+
+  mq-linux-python:
+    name: merge queue linux python & contracts (ubuntu-24.04)
     needs: scope
     if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
     runs-on: ubuntu-24.04
@@ -721,16 +1013,12 @@ jobs:
           restore-keys: |
             uv-tools-${{ runner.os }}-v2-
             uv-tools-${{ runner.os }}-
-      - name: Run static, Python, and contract checks (Pluvy & contracts || Ruff & Python suites)
+      - name: Run Python suites and contract checks (Version & Contracts || Ruff & Python Suites)
         shell: bash
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
         run: |
           set -euo pipefail
-          if [ -n "$BASE_SHA" ]; then
-            git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA" || true
-          fi
           log_dir="$(mktemp -d)"
           trap 'rm -rf "$log_dir"' EXIT
           lane_a_log="$log_dir/lane-a.log"
@@ -740,11 +1028,6 @@ jobs:
             set -euo pipefail
             echo ">>> Verify studio/VERSION semver format"
             python3 -c "import re, pathlib; v = pathlib.Path('studio/VERSION').read_text(encoding='utf-8').strip(); assert re.fullmatch(r'\d+\.\d+\.\d+', v), f'invalid studio/VERSION: {v!r}'; print(f'studio/VERSION OK: {v}')"
-            echo ">>> Architecture, suppression, and test-deletion gates (Pluvy)"
-            mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --all
-            if [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-              mise exec -- uvx --python 3.13 --from pluvy==0.0.8 pluvy --base "$BASE_SHA"
-            fi
             echo ">>> Verify exported schemas, benchmark bundles, model catalog, and verified engine catalog"
             CGO_ENABLED=0 mise exec -- go run ./cmd/export-schemas --check
             CGO_ENABLED=0 mise exec -- go run ./cmd/inferyard bundles verify
@@ -778,7 +1061,7 @@ jobs:
           wait "$pid_a" || rc_a=$?
           wait "$pid_b" || rc_b=$?
 
-          for spec in "Lane A (Version, Pluvy & Contracts)|${rc_a}|${lane_a_log}" "Lane B (Ruff & Python Suites)|${rc_b}|${lane_b_log}"; do
+          for spec in "Lane A (Version & Contracts)|${rc_a}|${lane_a_log}" "Lane B (Ruff & Python Suites)|${rc_b}|${lane_b_log}"; do
             IFS='|' read -r title rc logfile <<< "$spec"
             if [ "$rc" -eq 0 ]; then
               echo "::group::${title} [PASS]"
@@ -792,7 +1075,7 @@ jobs:
           done
 
           if [ "$rc_a" -ne 0 ] || [ "$rc_b" -ne 0 ]; then
-            echo "::error::mq-linux-static failed (lane_a=${rc_a}, lane_b=${rc_b})."
+            echo "::error::mq-linux-python failed (lane_a=${rc_a}, lane_b=${rc_b})."
             exit 1
           fi
 
@@ -1069,11 +1352,15 @@ jobs:
             "${extra[@]}"
 
   mq-windows-core:
-    name: merge queue windows core (windows-2025)
+    name: merge queue windows core (${{ matrix.shard }})
     needs: scope
     if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
     runs-on: windows-2025
     timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ["1/2", "2/2"]
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
@@ -1109,19 +1396,28 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-nocgo-v1-
-      - name: Windows OS-sensitive Go core unit tests
+      - name: Windows OS-sensitive Go core unit tests (${{ matrix.shard }})
         shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          mise exec -- go test -count=1 ./internal/supervisor/... ./internal/localnode ./internal/store ./internal/evidence ./internal/platforms ./internal/preparation ./internal/dimahome ./internal/fileio ./internal/hostlock ./internal/config ./internal/catalog ./internal/logging ./internal/community ./cmd/inferyard
-          mise exec -- go test -short -count=1 ./internal/provisioning
+          if [ "$SHARD" = "1/2" ]; then
+            mise exec -- go test -count=1 ./internal/evidence ./internal/hostlock ./internal/platforms ./internal/dimahome ./internal/fileio ./internal/config ./internal/catalog ./internal/logging ./internal/supervisor/...
+          else
+            mise exec -- go test -count=1 ./internal/store ./cmd/inferyard ./internal/localnode ./internal/preparation ./internal/community
+          fi
 
   mq-windows-runtime:
-    name: merge queue windows runtime & remotenode (windows-2025)
+    name: merge queue windows runtime & remotenode (${{ matrix.shard }})
     needs: scope
     if: needs.scope.outputs.is_merge_group == 'true' && needs.scope.outputs.fast_path == 'none'
     runs-on: windows-2025
     timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ["1/2", "2/2"]
     env:
       CGO_ENABLED: "0"
       MISE_DISABLE_TOOLS: uv
@@ -1157,12 +1453,18 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-nocgo-v1-${{ hashFiles('go.sum') }}-
             go-build-${{ runner.os }}-nocgo-v1-
-      - name: Windows Go runtime parallel unit tests and remotenode backend tests
+      - name: Windows Go runtime, provisioning, and remotenode unit tests (${{ matrix.shard }})
         shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          mise exec -- python studio/scripts/run_go_test_parallel.py --dir . --package ./internal/runtime --workers 4
-          mise exec -- go test -C studio -count=1 ./internal/remotenode ./cmd/inferyardd
+          mise exec -- python studio/scripts/run_go_test_parallel.py --dir . --package ./internal/runtime --shard "$SHARD" --workers 4
+          if [ "$SHARD" = "1/2" ]; then
+            mise exec -- go test -short -count=1 ./internal/provisioning
+          else
+            mise exec -- go test -C studio -count=1 ./internal/remotenode ./cmd/inferyardd
+          fi
 
   mq-windows-studio:
     name: merge queue windows studio (${{ matrix.shard }})
@@ -1297,7 +1599,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [scope, fast-path, linux-pr-gate, windows-pr-gate, race-pr-gate, mq-linux-static, mq-linux-core, mq-linux-studio, mq-backend-race, mq-pages-race, mq-cross-compile, mq-windows-core, mq-windows-runtime, mq-windows-studio, mq-windows-ui]
+    needs: [scope, fast-path, linux-pr-static, linux-pr-go, windows-pr-core, windows-pr-studio, windows-pr-ui, race-pr-backend, race-pr-pages, mq-linux-pluvy, mq-linux-python, mq-linux-core, mq-linux-studio, mq-backend-race, mq-pages-race, mq-cross-compile, mq-windows-core, mq-windows-runtime, mq-windows-studio, mq-windows-ui]
     if: github.event.action != 'destroyed' && !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'ci:full')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1307,10 +1609,15 @@ jobs:
         env:
           RES_SCOPE: ${{ needs.scope.result }}
           RES_FAST_PATH: ${{ needs.fast-path.result }}
-          RES_LINUX_PR: ${{ needs.linux-pr-gate.result }}
-          RES_WINDOWS_PR: ${{ needs.windows-pr-gate.result }}
-          RES_RACE_PR: ${{ needs.race-pr-gate.result }}
-          RES_MQ_LINUX_STATIC: ${{ needs.mq-linux-static.result }}
+          RES_LINUX_PR_STATIC: ${{ needs.linux-pr-static.result }}
+          RES_LINUX_PR_GO: ${{ needs.linux-pr-go.result }}
+          RES_WINDOWS_PR_CORE: ${{ needs.windows-pr-core.result }}
+          RES_WINDOWS_PR_STUDIO: ${{ needs.windows-pr-studio.result }}
+          RES_WINDOWS_PR_UI: ${{ needs.windows-pr-ui.result }}
+          RES_RACE_PR_BACKEND: ${{ needs.race-pr-backend.result }}
+          RES_RACE_PR_PAGES: ${{ needs.race-pr-pages.result }}
+          RES_MQ_LINUX_PLUVY: ${{ needs.mq-linux-pluvy.result }}
+          RES_MQ_LINUX_PYTHON: ${{ needs.mq-linux-python.result }}
           RES_MQ_LINUX_CORE: ${{ needs.mq-linux-core.result }}
           RES_MQ_LINUX_STUDIO: ${{ needs.mq-linux-studio.result }}
           RES_MQ_BACKEND_RACE: ${{ needs.mq-backend-race.result }}
@@ -1338,10 +1645,15 @@ jobs:
             fi
           }
           check_job "fast-path" "$RES_FAST_PATH"
-          check_job "linux-pr-gate" "$RES_LINUX_PR"
-          check_job "windows-pr-gate" "$RES_WINDOWS_PR"
-          check_job "race-pr-gate" "$RES_RACE_PR"
-          check_job "mq-linux-static" "$RES_MQ_LINUX_STATIC"
+          check_job "linux-pr-static" "$RES_LINUX_PR_STATIC"
+          check_job "linux-pr-go" "$RES_LINUX_PR_GO"
+          check_job "windows-pr-core" "$RES_WINDOWS_PR_CORE"
+          check_job "windows-pr-studio" "$RES_WINDOWS_PR_STUDIO"
+          check_job "windows-pr-ui" "$RES_WINDOWS_PR_UI"
+          check_job "race-pr-backend" "$RES_RACE_PR_BACKEND"
+          check_job "race-pr-pages" "$RES_RACE_PR_PAGES"
+          check_job "mq-linux-pluvy" "$RES_MQ_LINUX_PLUVY"
+          check_job "mq-linux-python" "$RES_MQ_LINUX_PYTHON"
           check_job "mq-linux-core" "$RES_MQ_LINUX_CORE"
           check_job "mq-linux-studio" "$RES_MQ_LINUX_STUDIO"
           check_job "mq-backend-race" "$RES_MQ_BACKEND_RACE"

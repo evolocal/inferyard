@@ -72,10 +72,18 @@ jobs:
           fi
           echo "is_weekly=${is_weekly}" >> "$GITHUB_OUTPUT"
 
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
+
       - name: Setup mise toolchain
         uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
 
       - name: Resolve effective base verified manifest (R2 live or git baseline)
         id: base_manifest
@@ -356,11 +364,19 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Restore mise tools cache (GitHub-hosted fallback only)
+        if: needs.plan.outputs.linux_runs_on == '"ubuntu-24.04"'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - name: Setup mise toolchain (GitHub-hosted fallback only)
         if: needs.plan.outputs.linux_runs_on == '"ubuntu-24.04"'
         uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Clean previous workspace artifacts
         shell: bash
         run: rm -rf "${{ runner.temp }}/engine-gate-work"
@@ -577,10 +593,17 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - name: Setup mise toolchain
         uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Restore Go modules cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -826,9 +849,16 @@ jobs:
             tools/r2_account_budget.py
             tools/release_host_lock.py
           sparse-checkout-cone-mode: false
+      - name: Restore mise tools cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.local/share/mise
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
-          cache: true
+          cache: false
       - name: Delete staged repo-source archive and expired staging orphans
         shell: bash
         env:

@@ -293,7 +293,7 @@ class NightlyCITests(unittest.TestCase):
         studio_text = (wf_dir / "studio-check.yml").read_text(encoding="utf-8")
         train_text = (wf_dir / "hardware-train.yml").read_text(encoding="utf-8")
         for label, block in (
-            ("studio-check windows-pr-gate", _extract_job_block(studio_text, "windows-pr-gate")),
+            ("studio-check windows-pr-ui", _extract_job_block(studio_text, "windows-pr-ui")),
             ("studio-check mq-pages-race", _extract_job_block(studio_text, "mq-pages-race")),
             ("studio-check mq-windows-ui", _extract_job_block(studio_text, "mq-windows-ui")),
             ("hardware-train linux-race", _extract_job_block(train_text, "linux-race")),
@@ -302,12 +302,12 @@ class NightlyCITests(unittest.TestCase):
             for pkg in ("./internal/pages", "./internal/pages/widgets", "./internal/design", "./internal/dots"):
                 self.assertIn(pkg, block, msg=f"{label} missing {pkg}")
         ci_gate_block = _extract_job_block(studio_text, "ci-gate")
-        for job in ("scope", "fast-path", "linux-pr-gate", "windows-pr-gate", "race-pr-gate", "mq-linux-static", "mq-linux-core", "mq-linux-studio", "mq-backend-race", "mq-pages-race", "mq-cross-compile", "mq-windows-core", "mq-windows-runtime", "mq-windows-studio", "mq-windows-ui"):
+        for job in ("scope", "fast-path", "linux-pr-static", "linux-pr-go", "windows-pr-core", "windows-pr-studio", "windows-pr-ui", "race-pr-backend", "race-pr-pages", "mq-linux-pluvy", "mq-linux-python", "mq-linux-core", "mq-linux-studio", "mq-backend-race", "mq-pages-race", "mq-cross-compile", "mq-windows-core", "mq-windows-runtime", "mq-windows-studio", "mq-windows-ui"):
             self.assertIn(job, ci_gate_block, msg=f"ci-gate missing dependency/check for {job}")
         self.assertIn("run_studio_e2e: ${{ steps.changes.outputs.run_studio_e2e }}", _extract_job_block(studio_text, "scope"))
-        linux_pr_block, mq_linux_block = _extract_job_block(studio_text, "linux-pr-gate"), _extract_job_block(studio_text, "mq-linux-studio")
+        linux_pr_block, mq_linux_block = _extract_job_block(studio_text, "linux-pr-go"), _extract_job_block(studio_text, "mq-linux-studio")
         for tok in ("needs.scope.outputs.run_studio_e2e == 'true'", "needs.scope.outputs.run_governance == 'true'", "go -C studio test -c -o /dev/null ./tests/e2e", "go -C studio build -o /dev/null ./tests/e2e/fakeclient", "go -C studio test -count=1 -timeout 10m ./tests/e2e"):
-            self.assertIn(tok, linux_pr_block, msg=f"linux-pr-gate missing {tok}")
+            self.assertIn(tok, linux_pr_block, msg=f"linux-pr-go missing {tok}")
         self.assertIn("go -C studio test -count=1 -timeout 10m ./tests/e2e", mq_linux_block)
         self.assertNotIn("actions/cache@", studio_text)
         self.assertNotIn("actions/cache/save@", studio_text)
@@ -332,7 +332,7 @@ class NightlyCITests(unittest.TestCase):
             self.assertNotIn(hardcoded, blk)
             self.assertNotIn(bad_mkdir, blk)
         self.assertNotIn('"$RUNNER_TEMP/inferyard-e2e"', _extract_job_block(train_text, "linux-hardware").split("go build")[0].split("rm -rf")[1])
-        sc_win = _extract_job_block((REPO_ROOT / ".github/workflows/studio-check.yml").read_text(encoding="utf-8"), "windows-pr-gate")
+        sc_win = _extract_job_block((REPO_ROOT / ".github/workflows/studio-check.yml").read_text(encoding="utf-8"), "windows-pr-ui")
         self.assertIn("--also-test ./internal/icons/...", sc_win)
         self.assertIn("--also-test ./internal/pages/widgets", sc_win)
         script = _extract_step_script(".github/workflows/hardware-train.yml", "Compute hardware train scope and job plan")

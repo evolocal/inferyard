@@ -132,10 +132,18 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.metadata.outputs.source_commit }}
+      - name: Restore mise tools cache
+        if: ${{ !(matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true') }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/mise' || '~/.local/share/mise' }}
+          key: mise-tools-${{ runner.os }}-v1-${{ hashFiles('mise.toml') }}
+          restore-keys: |
+            mise-tools-${{ runner.os }}-v1-
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           install: ${{ !(matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true') }}
-          cache: ${{ !(matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true') }}
+          cache: false
       - name: Install mise tools (self-hosted macOS)
         if: ${{ matrix.target == 'darwin-arm64' && needs.metadata.outputs.darwin_is_self_hosted == 'true' }}
         timeout-minutes: 5

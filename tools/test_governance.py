@@ -340,29 +340,37 @@ class TestGovernanceZeroComments(unittest.TestCase):
         self.assertIn("python3 tools/test_changed.py", studio_check)
         self.assertIn("fast_path == 'docs_only'", studio_check)
         self.assertIn("promote.py --verify-manifest engines/verified.json", studio_check)
-        linux_pr = studio_check.split("\n  linux-pr-gate:\n", 1)[1].split("\n  windows-pr-gate:\n", 1)[0]
+        linux_pr_static = studio_check.split("\n  linux-pr-static:\n", 1)[1].split("\n  linux-pr-go:\n", 1)[0]
+        linux_pr_go = studio_check.split("\n  linux-pr-go:\n", 1)[1].split("\n  windows-pr-core:\n", 1)[0]
+        for tok in (
+            "needs.scope.outputs.run_governance == 'true'",
+            "RUN_GOVERNANCE: ${{ needs.scope.outputs.run_governance }}",
+            "mise exec -- python3 -m unittest tools/test_governance.py",
+        ):
+            self.assertIn(tok, linux_pr_static, msg=f"linux-pr-static missing {tok}")
         for tok in (
             "needs.scope.outputs.run_governance == 'true'",
             "RUN_GOVERNANCE: ${{ needs.scope.outputs.run_governance }}",
             "mise exec -- go test ./internal/governance",
             "mise exec -- go -C studio test ./internal/design ./internal/l10n",
-            "mise exec -- python3 -m unittest tools/test_governance.py",
         ):
-            self.assertIn(tok, linux_pr, msg=f"linux-pr-gate missing {tok}")
+            self.assertIn(tok, linux_pr_go, msg=f"linux-pr-go missing {tok}")
         backend_race = studio_check.split("\n  mq-backend-race:\n", 1)[1].split("\n  mq-cross-compile:\n", 1)[0]
         self.assertIn("go-build-${{ runner.os }}-race-v1-", backend_race)
         self.assertNotIn("go-build-${{ runner.os }}-nocgo-v1-", backend_race)
         warm_wf = (REPO_ROOT / ".github/workflows/main-cache-warm.yml").read_text(encoding="utf-8")
-        engine_gate_wf = (REPO_ROOT / ".github/workflows/engine-gate.yml").read_text(encoding="utf-8")
         self.assertIn("\n  warm-windows:\n", warm_wf)
         self.assertIn("\n  prune-stale-caches:\n", warm_wf)
         self.assertIn("~/AppData/Local/go-build", warm_wf)
         self.assertIn("~/.local/share/uv/python", warm_wf)
         self.assertIn("mise-tools-${{ runner.os }}-v1-", warm_wf)
         self.assertNotIn("/ 4)", warm_wf)
-        self.assertNotIn("cache: true", studio_check)
-        self.assertNotIn("cache: true", warm_wf)
-        self.assertNotIn("cache: true", engine_gate_wf)
+        for wf_path in sorted((REPO_ROOT / ".github/workflows").glob("*.yml")):
+            wf_text = wf_path.read_text(encoding="utf-8")
+            self.assertNotIn("cache: true", wf_text, msg=wf_path.name)
+            for blk in wf_text.split("jdx/mise-action@")[1:]:
+                step_blk = blk.split("\n      - ", 1)[0]
+                self.assertIn("cache: false", step_blk, msg=f"{wf_path.name} missing cache: false on mise-action")
 
     def test_ci_merge_queue_cancel_and_windows_defender_contracts(self) -> None:
         studio_check = (REPO_ROOT / ".github/workflows/studio-check.yml").read_text(encoding="utf-8")
@@ -388,7 +396,9 @@ class TestGovernanceZeroComments(unittest.TestCase):
         self.assertIn("fail-fast: true", pages_race_block)
         self.assertNotIn("fail-fast: false", pages_race_block)
 
-        win_pr_block = studio_check.split("\n  windows-pr-gate:\n", 1)[1].split("\n  race-pr-gate:\n", 1)[0]
+        win_pr_core = studio_check.split("\n  windows-pr-core:\n", 1)[1].split("\n  windows-pr-studio:\n", 1)[0]
+        win_pr_studio = studio_check.split("\n  windows-pr-studio:\n", 1)[1].split("\n  windows-pr-ui:\n", 1)[0]
+        win_pr_ui = studio_check.split("\n  windows-pr-ui:\n", 1)[1].split("\n  race-pr-backend:\n", 1)[0]
         mq_win_core = studio_check.split("\n  mq-windows-core:\n", 1)[1].split("\n  mq-windows-runtime:\n", 1)[0]
         mq_win_runtime = studio_check.split("\n  mq-windows-runtime:\n", 1)[1].split("\n  mq-windows-studio:\n", 1)[0]
         mq_win_studio = studio_check.split("\n  mq-windows-studio:\n", 1)[1].split("\n  mq-windows-ui:\n", 1)[0]
@@ -398,7 +408,9 @@ class TestGovernanceZeroComments(unittest.TestCase):
         train_wf = (REPO_ROOT / ".github/workflows/hardware-train.yml").read_text(encoding="utf-8")
         release_wf = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         for label, block in (
-            ("studio-check windows-pr-gate", win_pr_block),
+            ("studio-check windows-pr-core", win_pr_core),
+            ("studio-check windows-pr-studio", win_pr_studio),
+            ("studio-check windows-pr-ui", win_pr_ui),
             ("studio-check mq-windows-core", mq_win_core),
             ("studio-check mq-windows-runtime", mq_win_runtime),
             ("studio-check mq-windows-studio", mq_win_studio),
