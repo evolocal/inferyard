@@ -23,7 +23,12 @@ func TestShareErrorClassificationMappingsAndSentinels(t *testing.T) {
 	}{
 		{
 			name: "wrapped_err_auth_expired",
-			err:  fmt.Errorf("%w: token_refresh_failed (400): invalid_grant", community.ErrAuthExpired),
+			err:  fmt.Errorf("%w: refresh_token_failed: status=400 err=<nil>", community.ErrAuthExpired),
+			want: "reports.community.error_auth",
+		},
+		{
+			name: "invalid_token_response",
+			err:  errors.New("invalid_token_response"),
 			want: "reports.community.error_auth",
 		},
 		{
@@ -200,5 +205,8 @@ func TestShareSourceSubmitMapsRealExpiredTokenAndServerErrors(t *testing.T) {
 	}
 	if got := classifyProjectShareError(errors.New("unsupported_suite_or_bundle_version: agent-interaction@1.0.0")); got != "reports.community.error_suite" {
 		t.Fatalf("classifyProjectShareError(unsupported_suite) = %q", got)
+	}
+	if got := classifyCommunityErrorKey("refresh_token_failed: status=400 err=<nil>"); got != "err.auth_required" {
+		t.Fatalf("classifyCommunityErrorKey(refresh_token_failed) = %q, want err.auth_required", got)
 	}
 }

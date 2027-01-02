@@ -11,12 +11,10 @@ import (
 )
 
 type publicBenchmarksEdgePayload struct {
-	Aggregates           []AggregateEntry   `json:"aggregates"`
-	Submissions          []PublicSubmission `json:"submissions"`
-	AggregateTotal       *int               `json:"aggregateTotal"`
-	SubmissionTotal      *int               `json:"submissionTotal"`
-	AggregateTotalSnake  *int               `json:"aggregate_total"`
-	SubmissionTotalSnake *int               `json:"submission_total"`
+	Aggregates      []AggregateEntry   `json:"aggregates"`
+	Submissions     []PublicSubmission `json:"submissions"`
+	AggregateTotal  *int               `json:"aggregateTotal"`
+	SubmissionTotal *int               `json:"submissionTotal"`
 }
 
 type publicBenchmarksEdgeCacheEntry struct {
@@ -68,13 +66,7 @@ func parsePublicBenchmarksEdgeResponse(raw []byte) (PublicBenchmarksResult, bool
 		return PublicBenchmarksResult{}, false
 	}
 	aggTotal := payload.AggregateTotal
-	if aggTotal == nil {
-		aggTotal = payload.AggregateTotalSnake
-	}
 	subTotal := payload.SubmissionTotal
-	if subTotal == nil {
-		subTotal = payload.SubmissionTotalSnake
-	}
 	if aggTotal == nil || subTotal == nil || *aggTotal < 0 || *subTotal < 0 {
 		return PublicBenchmarksResult{}, false
 	}
