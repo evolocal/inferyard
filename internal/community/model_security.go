@@ -27,10 +27,6 @@ func detectSecurityOverrideFromJSON(raw []byte) bool {
 	return valueHasSecurityOverride(doc, 0)
 }
 
-func mapHasSecurityOverride(doc map[string]any) bool {
-	return valueHasSecurityOverride(doc, 0)
-}
-
 func valueHasSecurityOverride(raw any, depth int) bool {
 	if depth > 5 || raw == nil {
 		return false

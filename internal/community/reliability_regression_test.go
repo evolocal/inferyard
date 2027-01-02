@@ -163,7 +163,7 @@ func TestEnsureAndFetchMyProfileErrorHandlingAndFallback(t *testing.T) {
 		{"rpc_200_corrupt_html_surfaces_error", http.StatusOK, `<html>502 Bad Gateway</html>`, `[]`, true, ""},
 		{"rpc_404_falls_back_to_user_profiles", http.StatusNotFound, `{"code":"PGRST202","message":"not found"}`, `[{"id":2,"user_id":"uid-1","github_login":"alice"}]`, false, "uid-1"},
 		{"rpc_204_falls_back_to_user_profiles", http.StatusNoContent, ``, `[{"id":3,"user_id":"uid-1","github_login":"alice"}]`, false, "uid-1"},
-		{"rpc_200_array_decoded_directly", http.StatusOK, `[{"id":4,"user_id":"uid-1","github_login":"alice"}]`, `[]`, false, "uid-1"},
+		{"rpc_200_array_surfaces_error", http.StatusOK, `[{"id":4,"user_id":"uid-1","github_login":"alice"}]`, `[]`, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

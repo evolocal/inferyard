@@ -46,7 +46,6 @@ const (
 	cliUserAgent                   = "InferYard-CLI/1"
 	SubmissionSchemaVersion        = "community-submission.v1"
 	SVGSuite                       = "zh-svg-pelican"
-	AgentInteractionSuite          = agentbench.SuiteID
 	aggregatesCacheFile            = "community-aggregates.json"
 	leaderboardAggregatesCacheFile = "community-leaderboard-aggregates.json"
 	publicBenchmarksEdgePath       = "/functions/v1/public-benchmarks"
@@ -85,7 +84,7 @@ var (
 	publicSubmissionProjections = []string{pubSubFullCols + ",category_scores,launch_config,agent_id,agent_metrics,hardware_spec", pubSubFullCols + ",category_scores,launch_config,agent_id,agent_metrics", pubSubFullCols + ",category_scores,launch_config", pubSubFullCols + ",category_scores", pubSubFullCols, pubSubMetCols, pubSubBaseCols}
 	svgGalleryProjections       = []string{svgBaseCols + ",model_title,model_quantization,model_publisher", svgBaseCols}
 	mySubmissionProjections     = []string{mySubMetCols + ",category_scores,launch_config,agent_id,agent_metrics", mySubMetCols + ",category_scores,launch_config", mySubMetCols + ",category_scores", mySubMetCols, mySubBaseCols}
-	myFeedbackProjections       = []string{myFbBaseCols + ",attachments", myFbBaseCols}
+	myFeedbackProjections       = []string{myFbBaseCols + ",attachments"}
 )
 
 type CategoryScore = catalog.CategoryScore
@@ -404,9 +403,8 @@ func SupabasePublishableKey() string {
 func WebsiteURL() string {
 	return strings.TrimRight(cmp.Or(strings.TrimSpace(os.Getenv("INFERYARD_COMMUNITY_WEBSITE_URL")), DefaultWebsiteURL), "/")
 }
-func BenchmarksWebURL() string { return WebsiteURL() + "/benchmarks" }
-func PelicanWebURL() string    { return WebsiteURL() + "/benchmarks/pelican" }
-func MySpaceWebURL() string    { return WebsiteURL() + "/me" }
+func PelicanWebURL() string { return WebsiteURL() + "/benchmarks/pelican" }
+func MySpaceWebURL() string { return WebsiteURL() + "/me" }
 func PublicUserWebURL(login string) string {
 	return WebsiteURL() + "/u?login=" + url.QueryEscape(strings.TrimSpace(login))
 }
@@ -1163,20 +1161,11 @@ func EnsureAndFetchMyProfile(ctx context.Context, expectedUserID string, client 
 		trimmed := bytes.TrimSpace(raw)
 		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 			var profile UserProfile
-			if err := json.Unmarshal(trimmed, &profile); err == nil {
-				if profile.UserID != "" {
-					return &profile, nil
-				}
-			} else if trimmed[0] == '[' {
-				var rows []UserProfile
-				if arrErr := json.Unmarshal(trimmed, &rows); arrErr != nil {
-					return nil, fmt.Errorf("ensure_my_profile_invalid_response: %w", arrErr)
-				}
-				if len(rows) > 0 && rows[0].UserID != "" {
-					return &rows[0], nil
-				}
-			} else {
+			if err := json.Unmarshal(trimmed, &profile); err != nil {
 				return nil, fmt.Errorf("ensure_my_profile_invalid_response: %w", err)
+			}
+			if profile.UserID != "" {
+				return &profile, nil
 			}
 		}
 	} else if status != http.StatusNotFound {

@@ -33,7 +33,6 @@ import (
 
 const (
 	MaxNoteUnits          = 280
-	svgSuite              = "zh-svg-pelican"
 	maxSubmissionSVGs     = 4
 	maxSubmissionSVGBytes = 64 * 1024
 )
@@ -41,12 +40,7 @@ const (
 var (
 	suiteAliases = map[string]string{
 		"zh-core-v3": "zh-core", "zh-smoke-v3": "zh-smoke", "zh-svg-pelican-v1": "zh-svg-pelican",
-		"zh-os-ops-v1": "zh-os-ops", "zh-vision-v1": "zh-vision", "agent-interaction-v1": "agent-interaction", "agent-interaction-v2": "agent-interaction",
-	}
-	scoredCategories = map[string]bool{
-		"instruction": true, "extraction": true, "qa": true, "math": true,
-		"classification": true, "structured": true, "os_windows": true, "os_linux": true, "os_macos": true,
-		"vision_ocr": true, "vision_chart": true, "vision_struct": true, "vision_spatial": true, "vision_dev_multi": true,
+		"zh-os-ops-v1": "zh-os-ops", "zh-vision-v1": "zh-vision", "agent-interaction-v2": "agent-interaction",
 	}
 	modelFileExts         = []string{".gguf", ".strata", ".safetensors", ".bin", ".mlx", ".jinja", ".jinja2", ".j2", ".ninfer"}
 	quantTokenRe          = regexp.MustCompile(`(?i)(?:^|[-_.\s/])((?:UD-)?I?Q\d+(?:_[A-Z0-9]+)*|MXFP4(?:-Q\d+)?|PT?Q\d+(?:_\d+)?|\d+-?bit|BF16|F16)(?:$|[-_.\s/])`)
@@ -69,19 +63,19 @@ type SubmissionSVG struct {
 
 type StudioRunInput struct {
 	Diagnostic, QualityComplete, SecurityOverride, MemoryOverride bool
-	Model, BundleLabel, ScorerVersion, ReasoningMode string
-	EngineAdapter, EngineFamily, EngineBackend       string
-	MachineGPU, MachineCPU, MachineRAMLabel          string
-	ProfileHardwareLabel                             string
-	MachineMemoryTotalBytes, ContextSize             *int64
-	QualityNumerator, QualityDenominator             *int64
-	DecodeTokensPerSecond, OutputTokensPerSecond     *float64
-	SampledPeakRSSBytes, SampledPeakGPUBytes         *float64
-	LatencyP50Ms, LatencyP95Ms                       *float64
-	CategoryScores                                   map[string]CategoryScore
-	LaunchConfig                                     *LaunchConfig
-	AgentID                                          *string
-	AgentMetrics                                     *agentbench.CommunityAgentMetrics
+	Model, BundleLabel, ScorerVersion, ReasoningMode              string
+	EngineAdapter, EngineFamily, EngineBackend                    string
+	MachineGPU, MachineCPU, MachineRAMLabel                       string
+	ProfileHardwareLabel                                          string
+	MachineMemoryTotalBytes, ContextSize                          *int64
+	QualityNumerator, QualityDenominator                          *int64
+	DecodeTokensPerSecond, OutputTokensPerSecond                  *float64
+	SampledPeakRSSBytes, SampledPeakGPUBytes                      *float64
+	LatencyP50Ms, LatencyP95Ms                                    *float64
+	CategoryScores                                                map[string]CategoryScore
+	LaunchConfig                                                  *LaunchConfig
+	AgentID                                                       *string
+	AgentMetrics                                                  *agentbench.CommunityAgentMetrics
 }
 
 type frozenConfigPayload struct {
@@ -99,11 +93,11 @@ type frozenConfigPayload struct {
 		ContextSize *int64 `json:"context_size"`
 	} `json:"conditions"`
 	Engine struct {
-		Family, Name, Adapter, Backend string
-		PolystrataConfigPath           string         `json:"polystrata_config_path"`
-		StartupArgs                    []string       `json:"startup_args"`
-		Command                        []string       `json:"command"`
-		Tuning                         map[string]any `json:"tuning"`
+		Family, Adapter, Backend string
+		PolystrataConfigPath     string         `json:"polystrata_config_path"`
+		StartupArgs              []string       `json:"startup_args"`
+		Command                  []string       `json:"command"`
+		Tuning                   map[string]any `json:"tuning"`
 	} `json:"engine"`
 }
 
@@ -395,7 +389,7 @@ func selectSubmissionSVGs(outputs []analysis.SVGRequestOutput) []SubmissionSVG {
 
 func SharesSVG(bundleLabel string) bool {
 	suite, _ := parseBundleLabelParts(bundleLabel)
-	return normalizeSuiteName(suite) == svgSuite
+	return normalizeSuiteName(suite) == SVGSuite
 }
 
 func ShareableSVGCount(bundleLabel string, outputs []analysis.SVGRequestOutput) int {
@@ -545,7 +539,7 @@ func readRunScorerVersion(runDir, fallback string) (string, error) {
 	}); err != nil {
 		return "", fmt.Errorf("read_run_scorer_version: %w", err)
 	}
-	return cmp.Or(found, strings.TrimSpace(fallback), "phase2.v3"), nil
+	return cmp.Or(found, strings.TrimSpace(fallback), scoring.ScorerVersion), nil
 }
 
 func collectNonEmpty(items ...string) []string {
@@ -711,7 +705,7 @@ func buildSubmission(
 			break
 		}
 	}
-	scorerVer := cmp.Or(strings.TrimSpace(in.ScorerVersion), "phase2.v3")
+	scorerVer := cmp.Or(strings.TrimSpace(in.ScorerVersion), scoring.ScorerVersion)
 	if runDir != "" {
 		var err error
 		scorerVer, err = readRunScorerVersion(runDir, in.ScorerVersion)
@@ -733,13 +727,13 @@ func buildSubmission(
 		ctx = nil
 	}
 	svgOutputs := preloadedSVGs
-	if suite == svgSuite && preloadedSVGs == nil && runDir != "" {
+	if suite == SVGSuite && preloadedSVGs == nil && runDir != "" {
 		data, err := analysis.ReadTrial(runDir, analysis.ReadTrialOptions{})
 		if err != nil {
 			return SubmissionPayload{}, fmt.Errorf("svg_outputs_unavailable: %w", err)
 		}
 		svgOutputs = selectSubmissionSVGs(analysis.InspectSVGRequests(data))
-	} else if suite != svgSuite {
+	} else if suite != SVGSuite {
 		svgOutputs = nil
 	}
 	hwLabel := formatHardwareLabel(in.MachineGPU, in.MachineCPU, in.MachineRAMLabel, in.MachineMemoryTotalBytes, in.ProfileHardwareLabel)
@@ -773,7 +767,7 @@ func buildSubmission(
 		ContextSize: ctx, HardwareLabel: hwLabel, HardwareClass: NormalizeHardwareClass(hwLabel),
 		HardwareSpec: DeriveHardwareSpec(hwLabel, NormalizeHardwareClass(hwLabel)),
 		Visibility:   visibility, Note: note, SVGOutputs: svgOutputs, LaunchConfig: launchCfg,
-		AgentID:          in.AgentID, AgentMetrics: in.AgentMetrics,
+		AgentID: in.AgentID, AgentMetrics: in.AgentMetrics,
 		SecurityOverride: in.SecurityOverride || detectRunSecurityOverride(runDir, ""),
 	}
 	if err := validateSubmissionPayload(sub); err != nil {
@@ -917,7 +911,7 @@ func ProjectAgentInteractionRun(runDir string, opts ProjectOptions) (SubmissionP
 		Backend:              backend,
 		Suite:                agentbench.SuiteID,
 		BundleVersion:        bundleVer,
-		ScorerVersion:        "phase2.v3",
+		ScorerVersion:        scoring.ScorerVersion,
 		ReasoningMode:        reasoning,
 		SpeedMetric:          "decode_tps",
 		SpeedTPS:             decodeTPS,
@@ -1142,7 +1136,7 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 		ctxSize = &v
 	}
 	var svgs []SubmissionSVG
-	if suite == svgSuite && strings.TrimSpace(run.SVGOutputsJSON) != "" {
+	if suite == SVGSuite && strings.TrimSpace(run.SVGOutputsJSON) != "" {
 		var rawSVGs []struct {
 			CaseID       string `json:"case_id"`
 			ResponseText string `json:"response_text"`
